@@ -65,7 +65,7 @@ export class InternalService {
       })
       : null;
     const creatorRole = String(user.role) === 'CREATOR' || String(user.role) === 'INSTRUCTOR';
-    const credentialStatus = credential ? credential.status : (approvedApplication ? 'ACTIVE' : 'REVOKED');
+    const credentialStatus = credential?.status ?? 'REVOKED';
     return {
       success: true,
       code: 200,

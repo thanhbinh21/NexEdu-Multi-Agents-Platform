@@ -17,6 +17,7 @@ import { LocalUploadRoutesGuard } from '../common/guards/local-upload.guard.js';
 import { CourseAttachmentAuthorizationService } from '../media/course-attachment-authorization.service.js';
 import { isAllowlistedYoutubeUrl } from '../media/external-reference.js';
 import { parsePrivateDeliveryProvenance, resolveLegacyCloudinaryUploadExpiry, PrivateUploadConflictError, type PrivateDeliveryProvenance } from '../storage/storage.interface.js';
+import { isSupportedCreatorEvidenceDescriptor, matchesCreatorEvidenceFileSignature, MAX_CREATOR_APPLICATION_EVIDENCE_BYTES } from './creator-evidence-file.js';
 
 type PrivateUploadSpoolFailure = 'too-large' | 'size-mismatch' | 'staging-unavailable';
 
@@ -173,7 +174,7 @@ const presignedUploadSchema = z.object({
   mimeType: z.string().min(1, 'MIME type la bat buoc'),
   size: z.number().int().min(1, 'Kich thuoc file phai > 0').max(100 * 1024 * 1024, 'File vuot qua 100MB'),
   type: z.enum(['VIDEO', 'IMAGE', 'DOCUMENT']).default('VIDEO'),
-  accessClass: z.literal('PUBLIC_CATALOG').optional(),
+  accessClass: z.enum(['PUBLIC_CATALOG', 'CREATOR_APPLICATION_EVIDENCE']).optional(),
   courseId: z.string().uuid('Course ID khong hop le').optional(),
   lessonId: z.string().uuid('Lesson ID khong hop le').optional(),
 });
@@ -249,6 +250,15 @@ export class UploadController {
         return res.status(400).json(bad);
       }
 
+      if (accessClass === 'CREATOR_APPLICATION_EVIDENCE'
+        && (type !== 'DOCUMENT' || courseId || lessonId || !isSupportedCreatorEvidenceDescriptor(filename, mimeType, size))) {
+        return res.status(400).json({
+          success: false, code: 400,
+          message: 'Creator evidence must be an unlinked PDF, DOC or DOCX document up to 10 MiB',
+          data: null, trace_id: traceId,
+        } satisfies ApiResponse<null>);
+      }
+
       if (accessClass === 'PUBLIC_CATALOG' && (type !== 'IMAGE' || lessonId)) {
         const bad: ApiResponse<null> = {
           success: false, code: 400,
@@ -264,7 +274,14 @@ export class UploadController {
           success: false, code: account.status!, message: account.message!, data: null, trace_id: traceId,
         } satisfies ApiResponse<null>);
       }
-      if (accessClass !== 'PUBLIC_CATALOG') {
+      if (accessClass === 'CREATOR_APPLICATION_EVIDENCE') {
+        const evidenceAccess = await this.courseAuthorization.authorizeCreatorApplicationEvidence(uploaderId, uploaderRole, traceId);
+        if (!evidenceAccess.allowed) {
+          return res.status(evidenceAccess.status!).json({
+            success: false, code: evidenceAccess.status!, message: evidenceAccess.message!, data: null, trace_id: traceId,
+          } satisfies ApiResponse<null>);
+        }
+      } else if (accessClass !== 'PUBLIC_CATALOG') {
         const creator = await this.courseAuthorization.authorizePrivateCreatorUpload(uploaderId, uploaderRole, traceId);
         if (!creator.allowed) {
           return res.status(creator.status!).json({
@@ -405,7 +422,9 @@ export class UploadController {
     if (!account.allowed) {
       return respondAndCloseUnreadRequest(req, res, account.status!, account.message!);
     }
-    const creator = await this.courseAuthorization.authorizePrivateCreatorUpload(actorId, actorRole, traceId);
+    const creator = media.accessClass === 'CREATOR_APPLICATION_EVIDENCE'
+      ? await this.courseAuthorization.authorizeCreatorApplicationEvidence(actorId, actorRole, traceId)
+      : await this.courseAuthorization.authorizePrivateCreatorUpload(actorId, actorRole, traceId);
     if (!creator.allowed) {
       return respondAndCloseUnreadRequest(req, res, creator.status!, creator.message!);
     }
@@ -440,6 +459,12 @@ export class UploadController {
         media.size > MAX_PRIVATE_UPLOAD_BYTES ? 'File exceeds the 100MB upload limit' : 'Declared media size is invalid',
       );
     }
+    if (media.accessClass === 'CREATOR_APPLICATION_EVIDENCE'
+      && (media.type !== 'DOCUMENT' || media.courseId || media.lessonId
+        || !isSupportedCreatorEvidenceDescriptor(media.filename, media.mimeType, media.size)
+        || media.size > MAX_CREATOR_APPLICATION_EVIDENCE_BYTES)) {
+      return respondAndCloseUnreadRequest(req, res, 400, 'Creator evidence must be an unlinked PDF, DOC or DOCX document up to 10 MiB');
+    }
 
     const tempPath = path.join(tmpdir(), `nexedu-private-upload-${crypto.randomUUID()}.tmp`);
     let spoolResult: PrivateUploadSpoolResult;
@@ -456,6 +481,19 @@ export class UploadController {
             ? 'Uploaded size does not match the declared media size'
             : 'Private upload staging is unavailable';
       return respondAndCloseUnreadRequest(req, res, status, message);
+    }
+
+    if (media.accessClass === 'CREATOR_APPLICATION_EVIDENCE') {
+      try {
+        const bytes = await fs.readFile(tempPath);
+        if (!matchesCreatorEvidenceFileSignature(media.filename, media.mimeType, bytes)) {
+          await fs.unlink(tempPath).catch(() => undefined);
+          return respondAndCloseUnreadRequest(req, res, 415, 'File content does not match the selected PDF, DOC or DOCX type');
+        }
+      } catch {
+        await fs.unlink(tempPath).catch(() => undefined);
+        return respondAndCloseUnreadRequest(req, res, 503, 'Creator evidence could not be validated');
+      }
     }
 
     try {
@@ -644,9 +682,9 @@ export class UploadController {
         } satisfies ApiResponse<null>);
       }
       if (media.accessClass !== 'PUBLIC_CATALOG') {
-        const creator = await this.courseAuthorization.authorizePrivateCreatorUpload(
-          uploaderId, uploaderRole, traceId,
-        );
+        const creator = media.accessClass === 'CREATOR_APPLICATION_EVIDENCE'
+          ? await this.courseAuthorization.authorizeCreatorApplicationEvidence(uploaderId, uploaderRole, traceId)
+          : await this.courseAuthorization.authorizePrivateCreatorUpload(uploaderId, uploaderRole, traceId);
         if (!creator.allowed) {
           return res.status(creator.status!).json({
             success: false, code: creator.status!, message: creator.message!, data: null, trace_id: traceId,

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { InstructorRequestService } from '../../src/instructor-request/instructor-request.service';
 import { InternalService } from '../../src/internal/internal.service';
 
@@ -15,6 +15,7 @@ function prismaMock() {
   const prisma: any = {
     user: { findUnique: vi.fn(), findMany: vi.fn().mockResolvedValue([]) },
     instructorRequest: { findUnique: vi.fn(), update: vi.fn(), updateMany: vi.fn(), findFirst: vi.fn(), create: vi.fn() },
+    creatorCredential: { findUnique: vi.fn() },
     notificationOutbox: { upsert: vi.fn().mockResolvedValue({}) },
   };
   prisma.$transaction = vi.fn(async (work: (client: typeof prisma) => unknown) => work(prisma));
@@ -23,6 +24,10 @@ function prismaMock() {
 
 describe('Creator application lifecycle', () => {
   beforeEach(() => vi.clearAllMocks());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
 
   it('accepts a knowledge contributor application without a Course proposal', async () => {
     const prisma = prismaMock();
@@ -38,6 +43,7 @@ describe('Creator application lifecycle', () => {
       expertise: 'Web accessibility',
       experienceYears: 3,
       bio: 'I write practical accessibility guides.',
+      professionalEvidence: [{ kind: 'ARTICLE', url: 'https://portfolio.example.test/accessibility', description: 'Accessibility guide' }],
     }, 'creator-1', 'trace-1');
 
     expect(result.success).toBe(true);
@@ -46,6 +52,7 @@ describe('Creator application lifecycle', () => {
         courseTitle: null,
         courseCategory: null,
         courseDescription: null,
+        professionalEvidence: [{ kind: 'ARTICLE', url: 'https://portfolio.example.test/accessibility', description: 'Accessibility guide' }],
         status: 'pending',
       }),
     }));
@@ -61,15 +68,98 @@ describe('Creator application lifecycle', () => {
     const result = await service.create({
       fullName: 'Public Contributor', phone: '0901234567', expertise: 'Web accessibility', experienceYears: 3,
       bio: 'I write practical accessibility guides.', cvFile: 'https://portfolio.example.test/cv.pdf',
+      professionalEvidence: [{ kind: 'TEACHING_SAMPLE', url: 'https://portfolio.example.test/sample', description: 'Bài dạy về accessibility' }],
     }, 'creator-1', 'trace-reference');
 
     expect(result.data.cvFile).toBe('EXTERNAL_REFERENCE:https://portfolio.example.test/cv.pdf');
-    expect(result.message).toContain('tham chiếu bên ngoài');
-    expect(result.message).toContain('không phải tệp đã tải lên hoặc lưu trữ');
+    expect(result.message).toContain('được gửi thành công');
     expect(prisma.instructorRequest.create).toHaveBeenCalledWith(expect.objectContaining({
-      data: expect.objectContaining({ cvFile: 'EXTERNAL_REFERENCE:https://portfolio.example.test/cv.pdf' }),
+      data: expect.objectContaining({
+        cvFile: 'EXTERNAL_REFERENCE:https://portfolio.example.test/cv.pdf',
+        professionalEvidence: [{ kind: 'TEACHING_SAMPLE', url: 'https://portfolio.example.test/sample', description: 'Bài dạy về accessibility' }],
+      }),
     }));
     expect(mocks.axiosPost).not.toHaveBeenCalled();
+  });
+
+  it('persists private Media IDs only after Media confirms ownership, type, status and access class', async () => {
+    vi.stubEnv('MEDIA_SERVICE_URL', 'http://media.test');
+    vi.stubEnv('INTERNAL_SERVICE_SECRET', 'internal-test-secret');
+    const cvMediaId = '11111111-1111-4111-8111-111111111111';
+    const certificateMediaId = '22222222-2222-4222-8222-222222222222';
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      success: true, code: 200, message: 'Media readiness fetched', trace_id: 'trace-media-check',
+      data: [cvMediaId, certificateMediaId].map((id) => ({
+        id, type: 'DOCUMENT', status: 'UPLOADED', uploaderId: 'creator-1', courseId: null, lessonId: null,
+        accessClass: 'CREATOR_APPLICATION_EVIDENCE',
+      })),
+    }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const prisma = prismaMock();
+    prisma.user.findUnique.mockResolvedValue({ id: 'creator-1', email: 'creator@example.test', role: 'CREATOR' });
+    prisma.instructorRequest.findFirst.mockResolvedValue(null);
+    prisma.instructorRequest.create.mockImplementation(async ({ data }: any) => ({ id: 'application-1', ...data }));
+    const service = new InstructorRequestService(prisma as any);
+
+    const result = await service.create({
+      fullName: 'Public Contributor', phone: '0901234567', expertise: 'Web accessibility', experienceYears: 3,
+      bio: 'I write practical accessibility guides.', cvMediaId, certificateMediaId,
+      professionalEvidence: [{ kind: 'ARTICLE', url: 'https://portfolio.example.test/accessibility', description: 'Accessibility guide' }],
+    }, 'creator-1', 'trace-creator-media-evidence');
+
+    expect(result.data).toMatchObject({ cvMediaId, certificateMediaId });
+    expect(fetchMock).toHaveBeenCalledWith('http://media.test/internal/media-assets/readiness', expect.objectContaining({
+      method: 'POST',
+      headers: expect.objectContaining({
+        'x-internal-call': 'auth-service', 'x-internal-secret': 'internal-test-secret', 'x-trace-id': 'trace-creator-media-evidence',
+      }),
+      body: JSON.stringify({ mediaAssetIds: [cvMediaId, certificateMediaId] }),
+    }));
+    expect(prisma.instructorRequest.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ cvMediaId, certificateMediaId }),
+    }));
+  });
+
+  it.each([
+    ['foreign owner', { uploaderId: 'creator-2' }],
+    ['unconfirmed upload', { status: 'PENDING' }],
+    ['wrong Media access class', { accessClass: 'PRIVATE_DRAFT' }],
+  ])('rejects Creator evidence with %s before persisting the application', async (_label, changed) => {
+    vi.stubEnv('MEDIA_SERVICE_URL', 'http://media.test');
+    vi.stubEnv('INTERNAL_SERVICE_SECRET', 'internal-test-secret');
+    const cvMediaId = '11111111-1111-4111-8111-111111111111';
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      success: true, code: 200, message: 'Media readiness fetched', trace_id: '',
+      data: [{ id: cvMediaId, type: 'DOCUMENT', status: 'UPLOADED', uploaderId: 'creator-1', courseId: null, lessonId: null, accessClass: 'CREATOR_APPLICATION_EVIDENCE', ...changed }],
+    }), { status: 200 })));
+    const prisma = prismaMock();
+    prisma.user.findUnique.mockResolvedValue({ id: 'creator-1', email: 'creator@example.test', role: 'CREATOR' });
+    prisma.instructorRequest.findFirst.mockResolvedValue(null);
+    const service = new InstructorRequestService(prisma as any);
+
+    await expect(service.create({
+      fullName: 'Public Contributor', phone: '0901234567', expertise: 'Web accessibility', experienceYears: 3,
+      bio: 'I write practical accessibility guides.', cvMediaId,
+      professionalEvidence: [{ kind: 'ARTICLE', url: 'https://portfolio.example.test/accessibility', description: 'Accessibility guide' }],
+    }, 'creator-1', 'trace-invalid-creator-media')).rejects.toMatchObject({ status: 400 });
+    expect(prisma.instructorRequest.create).not.toHaveBeenCalled();
+  });
+
+  it('keeps an application unsent when Media cannot validate the selected file', async () => {
+    vi.stubEnv('MEDIA_SERVICE_URL', 'http://media.test');
+    vi.stubEnv('INTERNAL_SERVICE_SECRET', 'internal-test-secret');
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('Media unavailable')));
+    const prisma = prismaMock();
+    prisma.user.findUnique.mockResolvedValue({ id: 'creator-1', email: 'creator@example.test', role: 'CREATOR' });
+    prisma.instructorRequest.findFirst.mockResolvedValue(null);
+    const service = new InstructorRequestService(prisma as any);
+
+    await expect(service.create({
+      fullName: 'Public Contributor', phone: '0901234567', expertise: 'Web accessibility', experienceYears: 3,
+      bio: 'I write practical accessibility guides.', cvMediaId: '11111111-1111-4111-8111-111111111111',
+      professionalEvidence: [{ kind: 'ARTICLE', url: 'https://portfolio.example.test/accessibility', description: 'Accessibility guide' }],
+    }, 'creator-1', 'trace-media-unavailable')).rejects.toMatchObject({ status: 503 });
+    expect(prisma.instructorRequest.create).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -83,31 +173,56 @@ describe('Creator application lifecycle', () => {
     await expect(service.create({
       fullName: 'Public Contributor', phone: '0901234567', expertise: 'Web accessibility', experienceYears: 3,
       bio: 'I write practical accessibility guides.', cvFile,
+      professionalEvidence: [{ kind: 'ARTICLE', url: 'https://portfolio.example.test/accessibility', description: 'Accessibility guide' }],
     }, 'creator-1', 'trace-invalid-reference')).rejects.toMatchObject({ status: 400 });
     expect(prisma.instructorRequest.create).not.toHaveBeenCalled();
     expect(mocks.axiosPost).not.toHaveBeenCalled();
   });
 
-  it('does not direct an existing Learner to create a second account', async () => {
+  it('requires at least one teaching sample, project, or article on a new application', async () => {
+    const prisma = prismaMock();
+    const service = new InstructorRequestService(prisma as any);
+
+    await expect(service.create({
+      fullName: 'Public Contributor', phone: '0901234567', expertise: 'Web accessibility', experienceYears: 3,
+      bio: 'I write practical accessibility guides.',
+      professionalEvidence: [{ kind: 'PROFESSIONAL_PROFILE', url: 'https://portfolio.example.test/about', description: 'Professional profile' }],
+    }, 'creator-1', 'trace-missing-proof-of-work')).rejects.toMatchObject({ status: 400 });
+    expect(prisma.user.findUnique).not.toHaveBeenCalled();
+    expect(prisma.instructorRequest.create).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['non-HTTPS link', 'http://portfolio.example.test/sample'],
+    ['credential-bearing link', 'https://user:pass@portfolio.example.test/sample'],
+    ['signed link', 'https://portfolio.example.test/sample?token=private'],
+  ])('rejects a %s as professional evidence', async (_label, url) => {
+    const prisma = prismaMock();
+    const service = new InstructorRequestService(prisma as any);
+
+    await expect(service.create({
+      fullName: 'Public Contributor', phone: '0901234567', expertise: 'Web accessibility', experienceYears: 3,
+      bio: 'I write practical accessibility guides.',
+      professionalEvidence: [{ kind: 'ARTICLE', url, description: 'Accessibility guide' }],
+    }, 'creator-1', 'trace-invalid-professional-evidence')).rejects.toMatchObject({ status: 400 });
+    expect(prisma.instructorRequest.create).not.toHaveBeenCalled();
+  });
+
+  it('does not let an existing Learner submit a Creator application', async () => {
     const prisma = prismaMock();
     prisma.user.findUnique.mockResolvedValue({ id: 'learner-1', email: 'learner@example.test', role: 'STUDENT' });
     const service = new InstructorRequestService(prisma as any);
 
-    prisma.instructorRequest.create.mockImplementation(async ({ data }: any) => ({ id: 'learner-application', ...data }));
-    const result = await service.create({
+    await expect(service.create({
       fullName: 'Existing Learner',
       phone: '0901234567',
       expertise: 'Web accessibility',
       experienceYears: 3,
       bio: 'I write practical accessibility guides.',
-    }, 'learner-1', 'trace-learner-creator');
-    expect(result.data.userId).toBe('learner-1');
-    expect(result.data.status).toBe('pending');
-    expect(mocks.writeAuditLog).toHaveBeenCalledWith(expect.objectContaining({
-      actorId: 'learner-1',
-      actorRole: 'STUDENT',
-      action: 'CREATOR_APPLICATION_SUBMITTED',
-    }), prisma);
+      professionalEvidence: [{ kind: 'ARTICLE', url: 'https://portfolio.example.test/accessibility', description: 'Accessibility guide' }],
+    }, 'learner-1', 'trace-learner-creator')).rejects.toMatchObject({ status: 403 });
+    expect(prisma.instructorRequest.create).not.toHaveBeenCalled();
+    expect(mocks.writeAuditLog).not.toHaveBeenCalled();
   });
 
   it('explains inactive Learner applications as an account-status restriction', async () => {
@@ -121,24 +236,57 @@ describe('Creator application lifecycle', () => {
       expertise: 'Web accessibility',
       experienceYears: 3,
       bio: 'I write practical accessibility guides.',
+      professionalEvidence: [{ kind: 'ARTICLE', url: 'https://portfolio.example.test/accessibility', description: 'Accessibility guide' }],
     }, 'learner-1', 'trace-inactive-creator')).rejects.toMatchObject({
       response: expect.objectContaining({ message: expect.stringContaining('chưa hoạt động') }),
     });
     expect(prisma.instructorRequest.create).not.toHaveBeenCalled();
   });
 
-  it('resolves application status only from the authenticated caller identity', async () => {
+  it('returns the latest application and current credential eligibility for its Creator account', async () => {
     const prisma = prismaMock();
-    prisma.instructorRequest.findFirst.mockResolvedValue({ id: 'own-application', userId: 'learner-2', status: 'rejected' });
+    prisma.user.findUnique.mockResolvedValue({ id: 'creator-2', role: 'CREATOR', status: 'ACTIVE' });
+    prisma.instructorRequest.findFirst.mockImplementation(async ({ where }: any) => where.status === 'approved'
+      ? { id: 'original-application' }
+      : { id: 'evidence-update', userId: 'creator-2', requestType: 'EVIDENCE_UPDATE', status: 'pending' });
+    prisma.creatorCredential.findUnique.mockResolvedValue({
+      id: 'credential-2', status: 'ACTIVE', version: 3, policyVersion: 'v1', reason: null, effectiveAt: new Date(), appealStatus: null,
+    });
     const service = new InstructorRequestService(prisma as any);
 
-    const result = await service.getMyRequest('learner-2', 'trace-own-application');
+    const result = await service.getMyRequest('creator-2', 'trace-own-application');
 
-    expect(prisma.instructorRequest.findFirst).toHaveBeenCalledWith({
-      where: { userId: 'learner-2' },
-      orderBy: { createdAt: 'desc' },
+    expect(result.data.request).toMatchObject({ id: 'evidence-update', userId: 'creator-2', requestType: 'EVIDENCE_UPDATE', status: 'pending' });
+    expect(result.data.eligibility).toMatchObject({
+      eligible: true,
+      role: 'CREATOR',
+      accountStatus: 'ACTIVE',
+      credentialStatus: 'ACTIVE',
+      credential: { id: 'credential-2', status: 'ACTIVE' },
+      applicationStatus: 'pending',
+      applicationType: 'EVIDENCE_UPDATE',
     });
-    expect(result.data.request).toMatchObject({ id: 'own-application', userId: 'learner-2', status: 'rejected' });
+  });
+
+  it('does not expose a historical Learner application through the Creator status endpoint', async () => {
+    const prisma = prismaMock();
+    prisma.user.findUnique.mockResolvedValue({ id: 'learner-2', role: 'LEARNER', status: 'ACTIVE' });
+    const service = new InstructorRequestService(prisma as any);
+
+    await expect(service.getMyRequest('learner-2', 'trace-learner-status')).rejects.toMatchObject({ status: 403 });
+    expect(prisma.instructorRequest.findFirst).not.toHaveBeenCalled();
+  });
+
+  it('includes the applicant role for Admin review without exposing an account mutation', async () => {
+    const prisma = prismaMock();
+    prisma.instructorRequest.findUnique.mockResolvedValue({ id: 'legacy-application', userId: 'learner-2', status: 'pending' });
+    prisma.user.findUnique.mockResolvedValue({ role: 'LEARNER' });
+    const service = new InstructorRequestService(prisma as any);
+
+    const result = await service.getById('legacy-application', 'trace-admin-detail');
+
+    expect(result.data).toMatchObject({ id: 'legacy-application', applicantRole: 'LEARNER' });
+    expect(prisma.user.update).toBeUndefined();
   });
 
   it('rejects a partial Course proposal while keeping a fully Course-free application valid', async () => {
@@ -151,18 +299,19 @@ describe('Creator application lifecycle', () => {
       expertise: 'Web accessibility',
       experienceYears: 3,
       bio: 'I write practical accessibility guides.',
+      professionalEvidence: [{ kind: 'ARTICLE', url: 'https://portfolio.example.test/accessibility', description: 'Accessibility guide' }],
       courseTitle: 'Optional course idea',
     }, 'creator-1', 'trace-1')).rejects.toMatchObject({ status: 400 });
     expect(prisma.user.findUnique).not.toHaveBeenCalled();
   });
 
-  it('approves a Learner application by granting Creator capability to that same user', async () => {
+  it('does not approve a historical Learner application or change its role', async () => {
     const prisma = prismaMock();
     const request = { id: 'application-1', userId: 'learner-1', status: 'pending', requestType: 'APPLICATION', fullName: 'Learner' };
     const tx = {
       user: {
         findUnique: vi.fn().mockResolvedValue({ id: 'learner-1', role: 'LEARNER', status: 'ACTIVE' }),
-        update: vi.fn().mockResolvedValue({ id: 'learner-1', role: 'CREATOR' }),
+        update: vi.fn(),
       },
       instructorRequest: {
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
@@ -175,30 +324,38 @@ describe('Creator application lifecycle', () => {
     prisma.instructorRequest.findUnique.mockResolvedValue(request);
     const service = new InstructorRequestService(prisma as any);
 
-    const result = await service.approve('application-1', {}, 'admin-1', 'trace-1');
+    await expect(service.approve('application-1', {}, 'admin-1', 'trace-1')).rejects.toMatchObject({ status: 409 });
+    expect(tx.user.update).not.toHaveBeenCalled();
+    expect(tx.instructorRequest.updateMany).not.toHaveBeenCalled();
+    expect(tx.creatorCredential.upsert).not.toHaveBeenCalled();
+    expect(mocks.writeAuditLog).not.toHaveBeenCalled();
+  });
+
+  it('approves a Creator application by granting a credential without changing the account role', async () => {
+    const prisma = prismaMock();
+    const request = { id: 'application-creator', userId: 'creator-1', status: 'pending', requestType: 'APPLICATION', fullName: 'Creator' };
+    const tx = {
+      user: {
+        findUnique: vi.fn().mockResolvedValue({ id: 'creator-1', role: 'CREATOR', status: 'ACTIVE' }),
+        update: vi.fn(),
+      },
+      instructorRequest: {
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+        findUnique: vi.fn().mockResolvedValue({ ...request, status: 'approved' }),
+      },
+      creatorCredential: { upsert: vi.fn().mockResolvedValue({ id: 'credential-1', userId: 'creator-1', status: 'ACTIVE' }) },
+      notificationOutbox: { upsert: vi.fn() },
+    };
+    (prisma as any).$transaction = vi.fn(async (work: (client: typeof tx) => unknown) => work(tx));
+    prisma.instructorRequest.findUnique.mockResolvedValue(request);
+    const service = new InstructorRequestService(prisma as any);
+
+    const result = await service.approve('application-creator', {}, 'admin-1', 'trace-creator');
 
     expect(result.success).toBe(true);
-    expect(result.data.userId).toBe('learner-1');
-    expect(tx.instructorRequest.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { id: 'application-1', status: 'pending' },
-      data: expect.objectContaining({ status: 'approved' }),
-    }));
-    expect(tx.user.update).toHaveBeenCalledWith({ where: { id: 'learner-1' }, data: { role: 'CREATOR' } });
-    expect(tx.creatorCredential.upsert).toHaveBeenCalledWith({
-      where: { userId: 'learner-1' },
-      create: {
-        userId: 'learner-1',
-        status: 'ACTIVE',
-        reason: 'Approved Creator application',
-        reviewedBy: 'admin-1',
-      },
-      update: {},
-    });
-    expect(tx.notificationOutbox.upsert).toHaveBeenCalledWith(expect.objectContaining({
-      where: { eventId: 'creator-application-approved:application-1' },
-      create: expect.objectContaining({ recipientUserId: 'learner-1', recipientRole: 'CREATOR' }),
-    }));
-    expect(mocks.writeAuditLog).toHaveBeenCalledWith(expect.objectContaining({ action: 'CREATOR_APPLICATION_APPROVED' }), tx);
+    expect(result.data.userId).toBe('creator-1');
+    expect(tx.user.update).not.toHaveBeenCalled();
+    expect(tx.creatorCredential.upsert).toHaveBeenCalledWith(expect.objectContaining({ where: { userId: 'creator-1' } }));
   });
 
   it('does not reactivate a revoked Creator credential when approving another application', async () => {
@@ -283,6 +440,7 @@ describe('Creator application lifecycle', () => {
   it('does not overwrite an application when a second Admin review wins the race', async () => {
     const prisma = prismaMock();
     prisma.instructorRequest.findUnique.mockResolvedValue({ id: 'application-1', userId: 'creator-1', status: 'pending', requestType: 'APPLICATION', fullName: 'Creator' });
+    prisma.user.findUnique.mockResolvedValue({ id: 'creator-1', role: 'CREATOR', status: 'ACTIVE' });
     prisma.instructorRequest.updateMany.mockResolvedValue({ count: 0 });
     const service = new InstructorRequestService(prisma as any);
 
@@ -330,6 +488,7 @@ describe('Creator application lifecycle', () => {
       if (where.status === 'approved') return { id: 'application-1' };
       return { id: 'evidence-update-1', status: 'pending', requestType: 'EVIDENCE_UPDATE' };
     });
+    prisma.creatorCredential.findUnique.mockResolvedValue({ id: 'credential-1', status: 'ACTIVE', version: 2, policyVersion: 'v1' });
     const service = new InternalService(prisma as any);
 
     const result = await service.getCreatorEligibility('creator-1', 'trace-1');
@@ -352,5 +511,19 @@ describe('Creator application lifecycle', () => {
 
     expect(result.data).toMatchObject({ eligible: false, role: 'CREATOR', accountStatus: 'ACTIVE', credentialStatus: 'REVOKED' });
     expect(prisma.user.update).toBeUndefined();
+  });
+
+  it('does not infer an active Creator credential from an approved application when the credential row is missing', async () => {
+    const prisma = prismaMock();
+    prisma.user.findUnique.mockResolvedValue({ id: 'creator-1', role: 'CREATOR', status: 'ACTIVE' });
+    prisma.instructorRequest.findFirst
+      .mockResolvedValueOnce({ id: 'application-1', status: 'approved', requestType: 'APPLICATION' })
+      .mockResolvedValueOnce({ id: 'application-1' });
+    (prisma as any).creatorCredential = { findUnique: vi.fn().mockResolvedValue(null) };
+    const service = new InternalService(prisma as any);
+
+    const result = await service.getCreatorEligibility('creator-1', 'trace-missing-credential');
+
+    expect(result.data).toMatchObject({ eligible: false, credentialStatus: 'REVOKED', credential: null });
   });
 });

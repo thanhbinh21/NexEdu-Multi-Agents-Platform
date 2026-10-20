@@ -54,13 +54,28 @@ describe('Creator eligibility response contract', () => {
       role: 'CREATOR',
       accountStatus: 'ACTIVE',
       credentialStatus: 'ACTIVE',
-      credential: { status: 'ACTIVE' },
+      credential: { id: 'credential-1', status: 'ACTIVE' },
       applicationStatus: 'approved',
       applicationId: 'application-1',
     } }));
 
     await expect(checkCreatorMutationEligibility('creator-1', 'CREATOR'))
       .resolves.toMatchObject({ allowed: true });
+  });
+
+  it('fails closed when eligibility claims ACTIVE without a persisted credential row', async () => {
+    fetchMock.mockResolvedValueOnce(authResponse({ success: true, code: 200, data: {
+      eligible: true,
+      role: 'CREATOR',
+      accountStatus: 'ACTIVE',
+      credentialStatus: 'ACTIVE',
+      credential: null,
+      applicationStatus: 'approved',
+      applicationId: 'application-1',
+    } }));
+
+    await expect(checkCreatorMutationEligibility('creator-1', 'CREATOR'))
+      .resolves.toMatchObject({ allowed: false });
   });
 
   it('denies an old Creator token when Auth now reports a different account role', async () => {
@@ -79,12 +94,13 @@ describe('Creator eligibility response contract', () => {
   });
 
   it.each([
-    ['missing current role', { eligible: true, accountStatus: 'ACTIVE', credentialStatus: 'ACTIVE', credential: { status: 'ACTIVE' } }],
-    ['missing account status', { eligible: true, role: 'CREATOR', credentialStatus: 'ACTIVE', credential: { status: 'ACTIVE' } }],
-    ['unknown account status', { eligible: true, role: 'CREATOR', accountStatus: 'PAUSED', credentialStatus: 'ACTIVE', credential: { status: 'ACTIVE' } }],
-    ['missing credential status', { eligible: true, role: 'CREATOR', accountStatus: 'ACTIVE', credential: { status: 'ACTIVE' } }],
+    ['missing current role', { eligible: true, accountStatus: 'ACTIVE', credentialStatus: 'ACTIVE', credential: { id: 'credential-1', status: 'ACTIVE' } }],
+    ['missing account status', { eligible: true, role: 'CREATOR', credentialStatus: 'ACTIVE', credential: { id: 'credential-1', status: 'ACTIVE' } }],
+    ['unknown account status', { eligible: true, role: 'CREATOR', accountStatus: 'PAUSED', credentialStatus: 'ACTIVE', credential: { id: 'credential-1', status: 'ACTIVE' } }],
+    ['missing credential status', { eligible: true, role: 'CREATOR', accountStatus: 'ACTIVE', credential: { id: 'credential-1', status: 'ACTIVE' } }],
     ['missing credential shape', { eligible: true, role: 'CREATOR', accountStatus: 'ACTIVE', credentialStatus: 'ACTIVE' }],
-    ['contradictory credential status', { eligible: true, role: 'CREATOR', accountStatus: 'ACTIVE', credentialStatus: 'ACTIVE', credential: { status: 'REVOKED' } }],
+    ['contradictory credential status', { eligible: true, role: 'CREATOR', accountStatus: 'ACTIVE', credentialStatus: 'ACTIVE', credential: { id: 'credential-1', status: 'REVOKED' } }],
+    ['credential without persisted ID', { eligible: true, role: 'CREATOR', accountStatus: 'ACTIVE', credentialStatus: 'ACTIVE', credential: { id: ' ', status: 'ACTIVE' } }],
   ])('fails closed with 503 for %s', async (_label, data) => {
     fetchMock.mockResolvedValueOnce(authResponse({ success: true, code: 200, data }));
 
@@ -98,7 +114,7 @@ describe('Creator eligibility response contract', () => {
       role: 'CREATOR',
       accountStatus: 'SUSPENDED',
       credentialStatus: 'ACTIVE',
-      credential: { status: 'ACTIVE' },
+      credential: { id: 'credential-1', status: 'ACTIVE' },
       applicationStatus: 'approved',
       applicationId: 'application-1',
     } }));
@@ -110,8 +126,8 @@ describe('Creator eligibility response contract', () => {
   it.each([
     ['non-boolean success', { success: 'true', data: { eligible: true } }],
     ['non-boolean eligible', { success: true, code: 200, data: { eligible: 'true' } }],
-    ['missing API code', { success: true, data: { eligible: true, role: 'CREATOR', accountStatus: 'ACTIVE', credentialStatus: 'ACTIVE', credential: { status: 'ACTIVE' } } }],
-    ['mismatched API code', { success: true, code: 201, data: { eligible: true, role: 'CREATOR', accountStatus: 'ACTIVE', credentialStatus: 'ACTIVE', credential: { status: 'ACTIVE' } } }],
+    ['missing API code', { success: true, data: { eligible: true, role: 'CREATOR', accountStatus: 'ACTIVE', credentialStatus: 'ACTIVE', credential: { id: 'credential-1', status: 'ACTIVE' } } }],
+    ['mismatched API code', { success: true, code: 201, data: { eligible: true, role: 'CREATOR', accountStatus: 'ACTIVE', credentialStatus: 'ACTIVE', credential: { id: 'credential-1', status: 'ACTIVE' } } }],
   ])('fails closed with 503 for %s in a protected mutation decision', async (_label, body) => {
     fetchMock.mockResolvedValueOnce(authResponse(body));
 
@@ -149,7 +165,7 @@ describe('Creator eligibility response contract', () => {
       role: 'CREATOR',
       accountStatus: 'ACTIVE',
       credentialStatus: 'REVOKED',
-      credential: { status: 'REVOKED' },
+      credential: { id: 'credential-1', status: 'REVOKED' },
       applicationStatus: 'pending',
       applicationId: 'application-1',
     } }));

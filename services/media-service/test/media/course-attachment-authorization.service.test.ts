@@ -146,6 +146,48 @@ describe('CourseAttachmentAuthorizationService private media account status', ()
     expect(fetchMock.mock.calls.filter(([url]) => String(url).includes('/internal/creators/'))).toHaveLength(2);
   });
 
+  it('allows an active Creator to upload application evidence without granting authoring preview', async () => {
+    const fetchMock = vi.fn(async (url: string | URL | Request) => String(url).includes('/internal/users/')
+      ? new Response(JSON.stringify({ success: true, code: 200, data: { id: 'creator-1', role: 'CREATOR', status: 'ACTIVE' } }), { status: 200 })
+      : new Response(JSON.stringify({ success: true, code: 200, data: { eligible: false } }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(service.authorizeCreatorApplicationEvidence('creator-1', 'CREATOR', 'trace-evidence-upload'))
+      .resolves.toEqual({ allowed: true });
+    expect(String(fetchMock.mock.calls[0][0])).toBe('http://auth.test/internal/users/creator-1');
+
+    await expect(service.authorizeRead({
+      actorId: 'creator-1', actorRole: 'CREATOR', uploaderId: 'creator-1', mediaAssetId: 'evidence-1',
+      mediaType: 'DOCUMENT', accessClass: 'PRIVATE_DRAFT', traceId: 'trace-authoring-still-locked',
+    })).resolves.toMatchObject({ allowed: false, status: 403 });
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).includes('/internal/creators/'))).toHaveLength(1);
+  });
+
+  it('does not allow a Learner account to use Creator application evidence upload', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      success: true, code: 200, data: { id: 'learner-1', role: 'LEARNER', status: 'ACTIVE' },
+    }), { status: 200 })));
+
+    await expect(service.authorizeCreatorApplicationEvidence('learner-1', 'LEARNER', 'trace-learner-evidence'))
+      .resolves.toMatchObject({ allowed: false, status: 403 });
+  });
+
+  it('allows a pending Creator to read only their own application evidence after current account verification', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ success: true, code: 200, data: { id: 'creator-1', role: 'CREATOR', status: 'ACTIVE' } }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ success: true, code: 200, data: { id: 'creator-2', role: 'CREATOR', status: 'ACTIVE' } }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(service.authorizeRead({
+      actorId: 'creator-1', actorRole: 'CREATOR', uploaderId: 'creator-1', mediaAssetId: 'evidence-1',
+      mediaType: 'DOCUMENT', accessClass: 'CREATOR_APPLICATION_EVIDENCE', traceId: 'trace-own-evidence',
+    })).resolves.toEqual({ allowed: true });
+    await expect(service.authorizeRead({
+      actorId: 'creator-2', actorRole: 'CREATOR', uploaderId: 'creator-1', mediaAssetId: 'evidence-1',
+      mediaType: 'DOCUMENT', accessClass: 'CREATOR_APPLICATION_EVIDENCE', traceId: 'trace-foreign-evidence',
+    })).resolves.toMatchObject({ allowed: false, status: 403 });
+  });
+
   it('requires exact CourseVersion-bound free proof before authorizing a lesson preview', async () => {
     const proof = {
       courseVersionId: 'version-v2',

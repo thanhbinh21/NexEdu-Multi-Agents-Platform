@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, type ComponentType } from 'react';
+import { useEffect, useRef, useState, type ComponentType } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
@@ -22,7 +22,12 @@ import { Button } from '@/components/ui/button';
 import { useAppSelector } from '@/lib/redux/hooks';
 import { useHydrated } from '@/hooks/use-hydrated';
 import { AppShell } from '@/components/layout/AppShell';
+import { ErrorState, LoadingState } from '@/components/ui/empty-state';
 import { withReturnIntent } from '@/lib/return-intent';
+import { getMyPendingInstructorRequestAction } from '@/app/actions/instructor';
+import { getStudioEntryDestination } from '@/lib/studio-entry';
+import { scheduleTask } from '@/lib/schedule-task';
+import { cacheCreatorApplicationSnapshot } from '@/lib/creator-application-snapshot';
 
 interface NavLink {
   label: string;
@@ -92,30 +97,81 @@ export default function InstructorLayout({ children }: { children: React.ReactNo
   const { user, isAuthenticated, isLoading } = useAppSelector((state) => state.auth);
   const mounted = useHydrated();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const identity = user ? `${user.id}:${user.role}` : '';
+  const startedLookupKeyRef = useRef<string | null>(null);
+  const [verification, setVerification] = useState<{ identity: string; status: 'loading' | 'allowed' | 'denied' | 'error'; message?: string }>({ identity: '', status: 'loading' });
 
   useEffect(() => {
-    if (isLoading) return;
+    if (!mounted || isLoading) return;
 
     if (!isAuthenticated) {
       const currentPath = `${window.location.pathname}${window.location.search}`;
       router.replace(withReturnIntent('/login', currentPath));
-    } else if (user?.role === 'ADMIN') {
-      router.replace('/');
-    } else if (user?.role !== 'INSTRUCTOR' && user?.role !== 'CREATOR') {
-      router.replace('/dashboard');
+      return;
     }
-  }, [user, isAuthenticated, isLoading, router]);
+    if (user?.role?.toUpperCase() === 'ADMIN') {
+      router.replace('/');
+      return;
+    }
+    if (!user?.id || !['INSTRUCTOR', 'CREATOR'].includes(user.role.toUpperCase())) {
+      router.replace('/dashboard');
+      return;
+    }
+
+    const expectedUserId = user.id;
+    const expectedRole = user.role;
+    const expectedIdentity = `${expectedUserId}:${expectedRole}`;
+    const lookupKey = `${expectedIdentity}:${attempt}`;
+    let active = true;
+    setVerification({ identity: expectedIdentity, status: 'loading' });
+    const cancel = scheduleTask(() => {
+      if (!active || startedLookupKeyRef.current === lookupKey) return;
+      startedLookupKeyRef.current = lookupKey;
+      void getMyPendingInstructorRequestAction(expectedUserId).then((result) => {
+        if (!active) return;
+        if (!result.success || !result.eligibility) {
+          setVerification({ identity: expectedIdentity, status: 'error', message: result.message || 'Không thể xác nhận credential Creator hiện hành.' });
+          return;
+        }
+        const destination = getStudioEntryDestination({ authLoading: false, isAuthenticated: true, role: expectedRole, eligibility: result.eligibility });
+        if (destination === '/creator') {
+          setVerification({ identity: expectedIdentity, status: 'allowed' });
+          return;
+        }
+        if (destination) cacheCreatorApplicationSnapshot(expectedUserId, { request: result.request, eligibility: result.eligibility });
+        setVerification({ identity: expectedIdentity, status: 'denied' });
+        router.replace(destination || '/creator/status');
+      }).catch(() => {
+        if (active) setVerification({ identity: expectedIdentity, status: 'error', message: 'Không thể kết nối để xác nhận quyền Creator. Hãy thử lại.' });
+      });
+    });
+    return () => { active = false; cancel(); };
+  }, [attempt, isAuthenticated, isLoading, mounted, router, user?.id, user?.role]);
 
   if (!mounted || isLoading || !user) {
     return (
-      <div className="flex min-h-screen items-center justify-center">
-        <p className="text-sm font-medium text-muted-foreground">Đang tải Creator Studio...</p>
-      </div>
+      <div className="mx-auto flex min-h-screen max-w-3xl items-center px-4"><div className="w-full" role="status" aria-live="polite"><LoadingState title="Đang tải Creator Studio..." /></div></div>
     );
   }
 
-  if (user.role !== 'INSTRUCTOR' && user.role !== 'CREATOR') {
+  if (!isAuthenticated || user.role?.toUpperCase() === 'ADMIN' || !['INSTRUCTOR', 'CREATOR'].includes(user.role?.toUpperCase() || '')) {
     return null;
+  }
+
+  if (verification.identity !== identity || verification.status === 'loading' || verification.status === 'denied') {
+    return <div className="mx-auto flex min-h-screen max-w-3xl items-center px-4"><div className="w-full" role="status" aria-live="polite"><LoadingState title="Đang xác nhận credential Creator..." description="Role tài khoản chưa đủ để mở workspace." /></div></div>;
+  }
+
+  if (verification.status === 'error') {
+    return (
+      <main className="glass-page flex min-h-screen items-center justify-center px-4 py-10 text-foreground">
+        <div className="w-full max-w-2xl space-y-4">
+          <div role="alert"><ErrorState title="Không thể xác nhận quyền vào Studio" description={verification.message || 'Lỗi tra cứu không đồng nghĩa với việc chưa gửi hồ sơ. Creator Studio đang được khóa.'} onRetry={() => setAttempt((value) => value + 1)} retryLabel="Thử kiểm tra lại" /></div>
+          <div className="flex justify-center"><Button asChild variant="outline"><Link href="/creator/status">Xem trạng thái hồ sơ</Link></Button></div>
+        </div>
+      </main>
+    );
   }
 
   return (

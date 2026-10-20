@@ -20,7 +20,7 @@ describe('AdminService Creator role policy', () => {
 
   afterEach(() => vi.unstubAllEnvs());
 
-  it('requires reviewed application approval instead of direct learner-to-Creator role changes', async () => {
+  it('rejects direct learner-to-Creator role changes and directs the Admin to a separate account', async () => {
     await expect(service.updateUserRole(
       'user-1',
       { role: 'INSTRUCTOR', reason: 'Manual approval after identity verification' },
@@ -28,8 +28,19 @@ describe('AdminService Creator role policy', () => {
       'trace-role',
     )).rejects.toMatchObject({
       status: 409,
-      response: expect.objectContaining({ message: 'Use the Creator application on this same account; approval preserves identity and learning history.' }),
+      response: expect.objectContaining({ message: 'Account roles cannot be changed through this action. To become a Creator, register a separate Creator account with an unused email.' }),
     });
+
+    expect(prisma.user.update).not.toHaveBeenCalled();
+    expect(auditMock.writeAuditLog).not.toHaveBeenCalled();
+  });
+
+  it('does not rewrite a legacy Instructor role to Creator through the role endpoint', async () => {
+    prisma.user.findUnique.mockResolvedValue({ id: 'user-1', email: 'creator@example.test', role: 'INSTRUCTOR' });
+
+    await expect(service.updateUserRole(
+      'user-1', { role: 'CREATOR', reason: 'Normalize a legacy role' }, 'admin-1', 'trace-legacy-role',
+    )).rejects.toMatchObject({ status: 409 });
 
     expect(prisma.user.update).not.toHaveBeenCalled();
     expect(auditMock.writeAuditLog).not.toHaveBeenCalled();

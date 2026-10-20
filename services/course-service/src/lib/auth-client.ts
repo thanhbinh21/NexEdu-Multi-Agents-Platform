@@ -163,7 +163,7 @@ export interface CreatorEligibility {
   role: string;
   accountStatus?: string;
   credentialStatus?: string;
-  credential?: { status?: string; reason?: string | null } | null;
+  credential?: { id?: string; status?: string; reason?: string | null } | null;
   applicationStatus: string;
   applicationId: string | null;
 }
@@ -252,12 +252,14 @@ function isCreatorMutationEligibility(value: unknown): value is CreatorEligibili
   if (!Object.prototype.hasOwnProperty.call(data, 'credential')) return false;
 
   if (data.credential === null) {
-    return data.credentialStatus === 'ACTIVE' || data.credentialStatus === 'REVOKED';
+    return data.credentialStatus === 'REVOKED' && data.eligible === false;
   }
   if (data.credential === undefined || typeof data.credential !== 'object' || Array.isArray(data.credential)) return false;
 
-  const credential = data.credential as { status?: unknown };
-  return typeof credential.status === 'string'
+  const credential = data.credential as { id?: unknown; status?: unknown };
+  return typeof credential.id === 'string'
+    && credential.id.trim().length > 0
+    && typeof credential.status === 'string'
     && validCredentialStatuses.includes(credential.status)
     && credential.status === data.credentialStatus;
 }

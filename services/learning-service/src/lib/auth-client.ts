@@ -96,8 +96,10 @@ export async function checkCreatorMutationEligibility(
       return { allowed: false, statusCode: 503, message: 'Creator eligibility response is unavailable; mutation remains blocked' };
     }
     if (!Object.prototype.hasOwnProperty.call(eligibility, 'credential')
-      || (eligibility.credential !== null
-        && (!isRecord(eligibility.credential) || eligibility.credential.status !== eligibility.credentialStatus))) {
+      || !isRecord(eligibility.credential)
+      || typeof eligibility.credential.id !== 'string'
+      || !eligibility.credential.id.trim()
+      || eligibility.credential.status !== eligibility.credentialStatus) {
       return { allowed: false, statusCode: 503, message: 'Creator eligibility response is unavailable; mutation remains blocked' };
     }
     return { allowed: true };

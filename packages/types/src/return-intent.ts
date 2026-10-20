@@ -33,6 +33,7 @@ const routeRules: Array<{ path: RegExp; query: ReadonlySet<string> }> = [
   { path: /^\/community\/new$/, query: new Set(['returnTo']) },
   { path: /^\/community\/threads\/[a-z0-9_-]+$/i, query: new Set(['reply', 'returnTo']) },
   { path: /^\/creator\/apply$/, query: new Set() },
+  { path: /^\/creator\/status$/, query: new Set() },
   { path: /^\/admin\/instructor-requests(?:\/[a-z0-9_-]{1,128})?$/i, query: new Set() },
   { path: /^\/dashboard$/, query: new Set(['resume', 'returnTo']) },
   { path: /^\/dashboard\/knowledge-paths$/, query: new Set(['entryNodeId']) },
@@ -156,7 +157,8 @@ export function loginDestination(role: string | undefined, returnTo: string | nu
   if (safeReturnTo && (!isAdminDestination || normalizedRole === 'ADMIN' && isSupportedAdminContinuation)
     && (!isInstructorContinuation || isInstructorRole)) return safeReturnTo;
   if (normalizedRole === 'ADMIN') return '/admin';
-  if (normalizedRole === 'INSTRUCTOR' || normalizedRole === 'CREATOR') return '/studio';
+  if (normalizedRole === 'CREATOR') return '/creator/apply';
+  if (normalizedRole === 'INSTRUCTOR') return '/studio';
   return '/dashboard';
 }
 

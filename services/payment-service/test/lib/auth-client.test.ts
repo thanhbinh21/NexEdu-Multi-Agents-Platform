@@ -19,7 +19,7 @@ function eligibilityBody(data: Record<string, unknown>) {
       role: 'CREATOR',
       accountStatus: 'ACTIVE',
       credentialStatus: 'ACTIVE',
-      credential: { status: 'ACTIVE' },
+      credential: { id: 'credential-1', status: 'ACTIVE' },
       applicationStatus: 'approved',
       applicationId: 'application-1',
       ...data,
@@ -123,11 +123,11 @@ describe('Payment creator mutation eligibility', () => {
       .resolves.toMatchObject({ allowed: false, statusCode: 403 });
   });
 
-  it('allows legacy approved Creator records without a credential row when Auth reports ACTIVE credential status', async () => {
+  it('fails closed for an approved Creator without a current credential row', async () => {
     fetchMock.mockResolvedValue(eligibilityResponse(eligibilityBody({ credential: null })));
 
-    await expect(checkCreatorMutationEligibility('creator-1', 'CREATOR', 'trace-legacy-credential'))
-      .resolves.toEqual({ allowed: true });
+    await expect(checkCreatorMutationEligibility('creator-1', 'CREATOR', 'trace-missing-current-credential'))
+      .resolves.toMatchObject({ allowed: false, statusCode: 503 });
   });
 
   it('fails closed when a positive eligibility response omits the credential field', async () => {

@@ -13,13 +13,14 @@ async function loginAsStudent(page: Page) {
   await page.waitForURL('**/dashboard', { timeout: 60_000 });
 }
 
-test('Student sees Creator application guidance and a Roadmap route, not a blocked draft link', async ({ page }) => {
+test('Student sees separate Creator-account guidance and a learning route, not an application request', async ({ page }) => {
   await loginAsStudent(page);
   await page.goto('/studio');
 
-  await expect(page.getByRole('link', { name: 'Khám phá Roadmap' })).toHaveAttribute('href', '/roadmaps');
-  await expect(page.getByRole('link', { name: /Gửi hồ sơ Creator/ })).toHaveAttribute('href', '/creator/apply');
-  await expect(page.getByText(/Sau khi được duyệt.*gửi nội dung để Admin xét duyệt; Admin quyết định.*xuất bản/i)).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Tiếp tục học tập' })).toHaveAttribute('href', '/roadmaps');
+  await expect(page.getByRole('link', { name: 'Chuyển sang đăng ký Creator' })).toHaveAttribute('href', '/register/creator');
+  await expect(page.getByText(/Không có dữ liệu học tập hay đơn hàng nào được chuyển/i)).toBeVisible();
+  await expect(page.getByRole('link', { name: /Gửi hồ sơ Creator/ })).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'Mở draft' })).toHaveCount(0);
 });
 
