@@ -26,7 +26,11 @@ test('eligible Creators cannot read or mutate each others drafts and metadata/pr
   try {
     await ok(undefined, '/auth/register', 'POST', { accountType: 'CREATOR', email: otherEmail, password: process.env.E2E_PASSWORD, name: 'Development ownership Creator' }, 201);
     const applicant = await login(otherEmail); otherUserId = applicant.user.id;
-    const application = await ok(applicant.accessToken, '/auth/creator/application', 'POST', { fullName: 'Development ownership Creator', phone: '0900000000', expertise: 'Software testing', experienceYears: 1, bio: 'Technical fixture for checking two independently eligible Creator accounts.' }, 201);
+    const application = await ok(applicant.accessToken, '/auth/creator/application', 'POST', {
+      fullName: 'Development ownership Creator', phone: '0900000000', expertise: 'Software testing', experienceYears: 1,
+      bio: 'Technical fixture for checking two independently eligible Creator accounts.',
+      professionalEvidence: [{ kind: 'PROJECT', url: 'https://example.test/development-project', description: 'Bounded course ownership fixture.' }],
+    }, 201);
     await ok(admin, `/auth/admin/creator/applications/${application.request?.id || application.id}/approve`, 'PUT', {});
     const other = (await login(otherEmail)).accessToken;
     const categories = await ok(owner, '/course/api/categories');

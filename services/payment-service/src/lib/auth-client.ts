@@ -172,13 +172,13 @@ export async function checkCreatorMutationEligibility(
     if (!Object.prototype.hasOwnProperty.call(eligibility, 'credential')) {
       return { allowed: false, statusCode: 503, message: 'Creator eligibility response is unavailable; mutation remains blocked' };
     }
-    if (eligibility.credential !== null) {
-      if (!eligibility.credential || typeof eligibility.credential !== 'object' || Array.isArray(eligibility.credential)) {
-        return { allowed: false, statusCode: 503, message: 'Creator eligibility response is unavailable; mutation remains blocked' };
-      }
-      if ((eligibility.credential as { status?: unknown }).status !== credentialStatus) {
-        return { allowed: false, statusCode: 503, message: 'Creator eligibility response is unavailable; mutation remains blocked' };
-      }
+    if (!eligibility.credential || typeof eligibility.credential !== 'object' || Array.isArray(eligibility.credential)) {
+      return { allowed: false, statusCode: 503, message: 'Creator eligibility response is unavailable; mutation remains blocked' };
+    }
+    if (typeof (eligibility.credential as { id?: unknown }).id !== 'string'
+      || !(eligibility.credential as { id: string }).id.trim()
+      || (eligibility.credential as { status?: unknown }).status !== credentialStatus) {
+      return { allowed: false, statusCode: 503, message: 'Creator eligibility response is unavailable; mutation remains blocked' };
     }
     return { allowed: true };
   } catch {

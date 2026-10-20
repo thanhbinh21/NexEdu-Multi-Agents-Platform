@@ -14,7 +14,7 @@ export class InstructorRequestController {
   }
 
   @Get(['instructor/my-request', 'creator/application/me'])
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, CurrentAccountGuard)
   async getMyRequest(@UserId() userId: string, @TraceId() traceId: string) {
     return this.service.getMyRequest(userId, traceId);
   }

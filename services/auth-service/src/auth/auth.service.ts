@@ -107,7 +107,7 @@ export class AuthService {
       user = await withRetry(() => this.prisma.user.create({
         data: {
           email: parsed.data.email, password: hashedPassword, name: parsed.data.name,
-          username, role: 'LEARNER', sourceType: 'CREDENTIALS',
+          username, role: parsed.data.accountType, sourceType: 'CREDENTIALS',
         },
         select: { id: true, email: true, name: true, username: true, avatar: true, role: true, createdAt: true },
       }));

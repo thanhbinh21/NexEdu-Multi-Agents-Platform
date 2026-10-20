@@ -52,6 +52,10 @@ export class CourseAttachmentAuthorizationService {
     const account = await this.authorizeActiveAccount(input.actorId, input.actorRole, input.traceId);
     if (!account.allowed) return account;
     if (input.actorRole.toUpperCase() === 'ADMIN') return { allowed: true };
+    if (input.accessClass === 'CREATOR_APPLICATION_EVIDENCE') {
+      if (canonicalRole(input.actorRole) === 'creator' && input.uploaderId === input.actorId) return { allowed: true };
+      return { allowed: false, status: 403, message: 'Forbidden - Creator application evidence belongs to another account' };
+    }
     if (input.accessClass !== 'COURSE_CONTENT') {
       if (input.uploaderId === input.actorId) return this.authorizeCreatorPreview(input.actorId, input.traceId);
       return { allowed: false, status: 403, message: 'Forbidden - private media asset' };
@@ -239,6 +243,15 @@ export class CourseAttachmentAuthorizationService {
       return { allowed: false, status: 403, message: 'Private media upload requires an eligible Creator account' };
     }
     return this.authorizeCreatorPreview(actorId, traceId);
+  }
+
+  async authorizeCreatorApplicationEvidence(actorId: string, actorRole: string, traceId: string): Promise<AttachmentDecision> {
+    const account = await this.authorizeActiveAccount(actorId, actorRole, traceId);
+    if (!account.allowed) return account;
+    if (canonicalRole(actorRole) !== 'creator') {
+      return { allowed: false, status: 403, message: 'Creator application evidence upload requires a Creator account' };
+    }
+    return { allowed: true };
   }
 
   private async authorizeCreatorPreview(actorId: string, traceId: string): Promise<AttachmentDecision> {

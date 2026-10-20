@@ -224,8 +224,11 @@ model InstructorRequest {
   youtube           String?
   cvFile            String?   @map("cv_file")
   certificateFile   String?   @map("certificate_file")
+  cvMediaId         String?   @map("cv_media_id")
+  certificateMediaId String?  @map("certificate_media_id")
   identityCard      String?   @map("identity_card")
   avatar            String?
+  professionalEvidence Json?  @map("professional_evidence")
   courseTitle       String?   @map("course_title")
   courseCategory    String?   @map("course_category")
   courseDescription String?   @map("course_description")

@@ -105,7 +105,7 @@ Home cho guest là landing page giới thiệu giá trị nền tảng, sơ đ�
 
 ### Creator / Admin
 
-Creator dùng cùng identity với learner; quyền authoring là capability hiện có (`INSTRUCTOR` ở auth hiện tại), không tạo tài khoản thứ hai hoặc đổi auth enum chỉ để đổi nhãn UI. Creator tạo tài nguyên, xem preview, đề xuất mapping vào Items kèm phạm vi/giá trị bổ sung/quyền sử dụng; Admin/editor rà soát và publish. Creator tiếp tục học như mọi learner.
+Creator đăng ký một identity riêng với role `CREATOR` ngay từ đầu; không nâng cấp Learner/User thành Creator và không tạo tài khoản khi duyệt hồ sơ. Hai loại tài khoản dùng chung Auth service, User model, đăng nhập và cơ chế email duy nhất. Creator có thể học như learner bằng tài khoản Creator. Admin duyệt application để cấp `CreatorCredential`; role không đổi, và Creator chưa được duyệt chưa có quyền authoring/publish. Creator tạo tài nguyên, xem preview, đề xuất mapping vào Items kèm phạm vi/giá trị bổ sung/quyền sử dụng; Admin/editor rà soát và publish.
 
 Admin quản lý canonical Roadmaps, Items, relationships, coverage, nguồn và mappings bằng form có preview/diff/validation. Editor và reviewer phải là actor khác cho cùng revision; dev có thể dùng hai development identities. Review fixture chứng minh separation of duties, không chứng minh có nhân lực biên tập thật.
 

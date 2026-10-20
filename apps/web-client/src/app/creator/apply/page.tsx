@@ -10,7 +10,7 @@ export default function CreatorApplicationPage() {
         <PublicPageHeader
           eyebrow="Đóng góp kiến thức"
           title="Chia sẻ chuyên môn với người học"
-          description="Gửi hồ sơ trên tài khoản NexEdu hiện tại. Nếu được duyệt, bạn có thể đề xuất tài nguyên; Admin vẫn duyệt riêng từng nội dung trước khi xuất bản."
+          description="Gửi hồ sơ từ tài khoản Creator mới của bạn. Nếu được duyệt, bạn có thể đề xuất tài nguyên; Admin vẫn duyệt riêng từng nội dung trước khi xuất bản. Tài khoản Learner và lịch sử học không được chuyển đổi hoặc gộp."
         />
         <BecomeInstructorForm />
       </div>

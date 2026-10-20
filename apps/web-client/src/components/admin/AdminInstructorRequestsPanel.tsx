@@ -9,6 +9,7 @@ import {
   listInstructorRequestsAdminAction,
   rejectInstructorRequestAction,
   type InstructorRequestDto,
+  type ProfessionalEvidenceKind,
 } from '@/app/actions/instructor';
 import { Button } from '@/components/ui/button';
 import { PageHeader } from '@/components/ui/page-header';
@@ -75,6 +76,47 @@ function EvidenceReferenceField({ label, value }: { label: string; value?: strin
       </div>
     </div>
   );
+}
+
+function EvidenceFileField({ label, mediaId }: { label: string; mediaId?: string | null }) {
+  if (!mediaId) return null;
+  return (
+    <div className="space-y-1">
+      <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">{label}</p>
+      <div className="rounded-xl border border-white/70 bg-white/60 px-4 py-3 text-xs leading-relaxed shadow-xs">
+        <p className="text-muted-foreground">Tệp riêng tư được lưu trong Media Service. Chỉ Creator sở hữu hồ sơ và Admin đã đăng nhập mới xem được.</p>
+        <a
+          href={`/api/media/${encodeURIComponent(mediaId)}/content`}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="mt-2 inline-block font-medium text-primary underline underline-offset-2"
+        >
+          Mở tệp đã tải lên
+        </a>
+      </div>
+    </div>
+  );
+}
+
+function ProfessionalEvidenceField({ kind, description, url }: { kind: ProfessionalEvidenceKind; description: string; url: string }) {
+  const labels: Record<ProfessionalEvidenceKind, string> = {
+    TEACHING_SAMPLE: 'Bài dạy mẫu', PROJECT: 'Dự án đã thực hiện', ARTICLE: 'Bài viết chuyên môn',
+    TEACHING_ORGANIZATION: 'Nơi từng giảng dạy', PROFESSIONAL_PROFILE: 'Hồ sơ chuyên môn',
+  };
+  let safeHref: string | null = null;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol === 'https:' && !parsed.username && !parsed.password) safeHref = parsed.toString();
+  } catch { /* Keep invalid legacy evidence visible as plain text. */ }
+
+  return <div className="space-y-1 md:col-span-2">
+    <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">{labels[kind] || 'Minh chứng chuyên môn'}</p>
+    <div className="rounded-xl border border-white/70 bg-white/60 px-4 py-3 text-xs leading-relaxed shadow-xs">
+      <p className="whitespace-pre-wrap text-foreground">{description}</p>
+      {safeHref ? <a href={safeHref} target="_blank" rel="noopener noreferrer" className="mt-2 block break-all font-medium text-primary underline underline-offset-2">Mở liên kết minh chứng</a> : <p className="mt-2 break-all text-foreground">{url}</p>}
+      <p className="mt-2 text-muted-foreground">Liên kết do ứng viên cung cấp; cần tự xem xét nội dung và không xem approval là xác minh độc lập.</p>
+    </div>
+  </div>;
 }
 
 export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackToList }: AdminInstructorRequestsPanelProps) {
@@ -168,9 +210,11 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
   }, [requestId]);
 
   const canReview = useMemo(() => normalizeStatus(detail?.status) === 'PENDING', [detail?.status]);
+  const isLegacyLearnerApplicant = ['LEARNER', 'STUDENT'].includes((detail?.applicantRole || '').toUpperCase());
+  const canApprove = canReview && !isLegacyLearnerApplicant;
 
   const handleApprove = async () => {
-    if (!requestId || !detail || !canReview) return false;
+    if (!requestId || !detail || !canApprove) return false;
     setActionLoading(true);
     setDetailError('');
     try {
@@ -254,6 +298,7 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
         ) : detail ? (
           <>
             {detailError && <StatusMessage type="error" message={detailError} />}
+            {canReview && isLegacyLearnerApplicant && <div role="note" className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">Tài khoản này là Learner cũ. Không thể duyệt hồ sơ để chuyển thành Creator; hãy từ chối hồ sơ này hoặc giữ nguyên trạng thái để bảo toàn lịch sử.</div>}
 
             <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
               <div>
@@ -284,7 +329,7 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
                   </div>
 
                   <div className="flex flex-wrap gap-2">
-                    <Button type="button" disabled={actionLoading} className="gap-1.5 rounded-xl font-bold text-xs shadow-xs" onClick={() => setConfirmDialog({ isOpen: true, mode: 'approve' })}>
+                    <Button type="button" disabled={actionLoading || !canApprove} title={!canApprove ? 'Learner không thể được chuyển thành Creator bằng cách duyệt hồ sơ.' : undefined} className="gap-1.5 rounded-xl font-bold text-xs shadow-xs" onClick={() => setConfirmDialog({ isOpen: true, mode: 'approve' })}>
                       <CheckCircle className="size-3.5" />
                       Duyệt
                     </Button>
@@ -309,6 +354,7 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
               </CardHeader>
               <CardContent className="grid gap-5 md:grid-cols-2 pt-5">
                 <Field label="Loại hồ sơ" value={detail.requestType === 'EVIDENCE_UPDATE' ? 'Cập nhật thông tin Creator' : 'Đăng ký Creator'} />
+                <Field label="Loại tài khoản" value={detail.applicantRole || 'Không xác định'} />
                 <Field label="Email" value={detail.email} />
                 <Field label="Điện thoại" value={detail.phone} />
                 <Field label="Chuyên môn" value={detail.expertise} />
@@ -323,10 +369,13 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
                 <Field label="LinkedIn" value={detail.linkedin} />
                 <Field label="Website cá nhân" value={detail.website} />
                 <Field label="Kênh YouTube" value={detail.youtube} />
-                <EvidenceReferenceField label="Tham chiếu CV" value={detail.cvFile} />
-                <EvidenceReferenceField label="Tham chiếu chứng chỉ chuyên môn" value={detail.certificateFile} />
+                <EvidenceFileField label="Tệp CV" mediaId={detail.cvMediaId} />
+                <EvidenceFileField label="Tệp chứng chỉ chuyên môn" mediaId={detail.certificateMediaId} />
+                <EvidenceReferenceField label="Tham chiếu CV lịch sử" value={detail.cvFile} />
+                <EvidenceReferenceField label="Tham chiếu chứng chỉ lịch sử" value={detail.certificateFile} />
                 <EvidenceReferenceField label="Tham chiếu giấy tờ chuyên môn" value={detail.identityCard} />
                 <EvidenceReferenceField label="Tham chiếu ảnh đại diện" value={detail.avatar} />
+                {detail.professionalEvidence?.map((evidence, index) => <ProfessionalEvidenceField key={`${evidence.kind}-${index}`} kind={evidence.kind} description={evidence.description} url={evidence.url} />)}
                 <div className="text-xs font-semibold text-muted-foreground md:col-span-2">
                   Ngày gửi: {new Date(detail.createdAt).toLocaleString('vi-VN')}
                 </div>

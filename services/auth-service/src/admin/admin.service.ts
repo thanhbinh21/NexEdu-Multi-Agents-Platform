@@ -193,13 +193,12 @@ export class AdminService {
     const existing = await this.prisma.user.findUnique({ where: { id } });
     if (!existing) throw new HttpException({ success: false, code: 404, message: 'User not found', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.NOT_FOUND);
     if (existing.role === 'ADMIN') throw new HttpException({ success: false, code: 403, message: 'Cannot modify admin account', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.FORBIDDEN);
-    const canonical = (value: string) => value === 'STUDENT' ? 'LEARNER' : value === 'INSTRUCTOR' ? 'CREATOR' : value;
     const isPromotingToAdmin = role === 'ADMIN';
     if (isPromotingToAdmin && !isAdminEmailAllowed(existing.email)) {
       throw new HttpException({ success: false, code: 403, message: 'Target email is not authorized for Admin access', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.FORBIDDEN);
     }
-    if (!isPromotingToAdmin && canonical(role) !== canonical(String(existing.role))) {
-      throw new HttpException({ success: false, code: 409, message: 'Use the Creator application on this same account; approval preserves identity and learning history.', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.CONFLICT);
+    if (!isPromotingToAdmin && role !== String(existing.role).toUpperCase()) {
+      throw new HttpException({ success: false, code: 409, message: 'Account roles cannot be changed through this action. To become a Creator, register a separate Creator account with an unused email.', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.CONFLICT);
     }
 
     const updated = await this.prisma.user.update({ where: { id }, data: { role: role as any }, select: USER_SELECT });

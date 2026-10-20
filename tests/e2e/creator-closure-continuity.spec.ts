@@ -12,7 +12,7 @@ async function login(request: APIRequestContext, email: string) {
     data: { email, password: process.env.E2E_PASSWORD },
   });
   expect(response.status()).toBe(200);
-  return (await response.json()).data as { accessToken: string; user: { id: string } };
+  return (await response.json()).data as { accessToken: string; user: { id: string; role: string } };
 }
 
 async function ownerDb(service: string) {
@@ -27,7 +27,7 @@ async function ownerDb(service: string) {
   return db;
 }
 
-test('Exact reviewed discovery preserves the selected need through same-ID Learner to Creator approval', async ({ page, request }) => {
+test('Learner discovery history stays on its account and cannot be converted by Creator approval', async ({ page, request }) => {
   test.setTimeout(180_000);
   const email = `m4-closure-${Date.now()}@nexedu.test`;
   const registration = await request.post(`${gateway}/auth/register`, { data: {
@@ -38,7 +38,6 @@ test('Exact reviewed discovery preserves the selected need through same-ID Learn
   const headers = { Authorization: `Bearer ${learner.accessToken}` };
   const learning = await ownerDb('learning');
   const auth = await ownerDb('auth');
-  let applicationId: string | undefined;
   try {
     const packVersionId = '0b4a8f5d-b0c4-4abc-a481-3574fe930b5b';
     const unitId = '2128409c-ed09-487b-8873-265e3913f0bb';
@@ -77,35 +76,29 @@ test('Exact reviewed discovery preserves the selected need through same-ID Learn
     await expect(page.getByRole('link', { name: 'Quay lại nhu cầu trước', exact: true })).toHaveAttribute('href', '/dashboard?resume=goal');
     await page.getByRole('link', { name: 'Quay lại nhu cầu trước', exact: true }).click();
     await expect(discovery).toBeVisible({ timeout: 30_000 });
-    // Dashboard journey reconciliation can refresh updatedAt before approval.
-    // Snapshot the full populated history at the identity transition boundary.
+    // Snapshot the populated learner history before checking the Creator boundary.
     const history = (await (await request.get(`${gateway}/learning/api/goal-plans/history`, { headers })).json()).data;
     const application = await request.post(`${gateway}/auth/creator/application`, { headers, data: {
       fullName: 'M4 development continuity fixture', phone: '0000000000', expertise: 'Development technical scenario',
       experienceYears: 0, bio: 'Agent-generated development application; not a human qualification or correctness claim.',
+      professionalEvidence: [{ kind: 'ARTICLE', url: 'https://example.test/learner-proof', description: 'Valid proof supplied to isolate the account-role guard.' }],
     } });
-    expect(application.status()).toBe(201);
-    applicationId = (await application.json()).data.id;
-    const admin = await login(request, process.env.E2E_ADMIN_EMAIL!);
-    const approve = await request.put(`${gateway}/auth/admin/creator/applications/${applicationId}/approve`, {
-      headers: { Authorization: `Bearer ${admin.accessToken}` }, data: {},
-    });
-    expect(approve.status()).toBe(200);
+    expect(application.status()).toBe(403);
     const creator = await login(request, email);
     expect(creator.user.id).toBe(learner.user.id);
+    expect(creator.user.role).toBe('LEARNER');
     const creatorHeaders = { Authorization: `Bearer ${creator.accessToken}` };
     expect((await (await request.get(`${gateway}/learning/api/goal-plans/history`, { headers: creatorHeaders })).json()).data).toEqual(history);
     expect((await (await request.get(`${gateway}/learning/api/foundation/practice-attempts`, { headers: creatorHeaders })).json()).data).toEqual(attempts);
     const journey = (await (await request.get(`${gateway}/learning/api/learning-journey/current`, { headers: creatorHeaders })).json()).data;
     expect(journey).toMatchObject({ goalPlanId, packVersionId });
-    expect((await request.get(`${gateway}/course/api/creator/goal-packs`, { headers: creatorHeaders })).status()).toBe(200);
+    expect((await request.get(`${gateway}/course/api/creator/goal-packs`, { headers: creatorHeaders })).status()).toBe(403);
   } finally {
     await learning.query('DELETE FROM learning_journey_events WHERE user_id = $1', [learner.user.id]);
     await learning.query('DELETE FROM foundation_practice_attempts WHERE user_id = $1', [learner.user.id]);
     await learning.query('DELETE FROM goal_plans WHERE user_id = $1', [learner.user.id]);
     await learning.end();
     await auth.query('DELETE FROM notification_outbox WHERE recipient_user_id = $1', [learner.user.id]);
-    if (applicationId) await auth.query('DELETE FROM audit_logs WHERE resource_id = $1', [applicationId]);
     await auth.query('DELETE FROM users WHERE id = $1 AND email = $2', [learner.user.id, email]);
     await auth.end();
     const notifications = await ownerDb('notification');
