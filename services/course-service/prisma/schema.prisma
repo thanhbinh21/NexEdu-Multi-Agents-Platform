@@ -69,6 +69,7 @@ model Course {
   id              String       @id @default(uuid())
   title           String
   slug            String       @unique
+  creatorResourceKind String    @default("COURSE") @map("creator_resource_kind")
   description     String?
   thumbnail       String?
   price           Decimal      @default(0) @db.Decimal(10, 2)
@@ -112,6 +113,7 @@ model Course {
   knowledgeResourceMappings KnowledgeResourceMapping[]
 
   @@index([instructorId])
+  @@index([instructorId, creatorResourceKind, status])
 
   @@index([status])
   @@index([categoryId])
@@ -123,6 +125,92 @@ model Course {
   @@index([status, level])
   @@index([status, createdAt(sort: Desc)])
   @@map("courses")
+}
+
+// Creator paths are Course-owned editorial aggregates. They store stable
+// references to Course and canonical Item records, never copied Item content.
+model CreatorLearningPath {
+  id                  String   @id @default(uuid())
+  slug                String   @unique
+  creatorId           String   @map("creator_id")
+  status              String   @default("DRAFT")
+  draftDocument       Json     @map("draft_document")
+  draftRevision       Int      @default(0) @map("draft_revision")
+  publicSnapshot      Json?    @map("public_snapshot")
+  publicRevision      Int?     @map("public_revision")
+  publicFingerprint   String?  @map("public_fingerprint")
+  publishedAt         DateTime? @map("published_at")
+  archivedAt          DateTime? @map("archived_at")
+  createdAt           DateTime @default(now()) @map("created_at")
+  updatedAt           DateTime @updatedAt @map("updated_at")
+
+  submissions         CreatorLearningPathSubmission[]
+  commands            CreatorLearningPathCommand[]
+  auditEvents         CreatorLearningPathAudit[]
+
+  @@index([creatorId, updatedAt(sort: Desc)])
+  @@index([status, publishedAt(sort: Desc)])
+  @@map("creator_learning_paths")
+}
+
+model CreatorLearningPathSubmission {
+  id                 String   @id @default(uuid())
+  pathId             String   @map("path_id")
+  submittedBy        String   @map("submitted_by")
+  draftRevision      Int      @map("draft_revision")
+  fingerprint        String
+  snapshot           Json
+  revision           Int      @default(1)
+  status             String   @default("SUBMITTED")
+  reason             String?  @db.Text
+  reviewedBy         String?  @map("reviewed_by")
+  reviewedAt         DateTime? @map("reviewed_at")
+  createdAt          DateTime @default(now()) @map("created_at")
+  updatedAt          DateTime @updatedAt @map("updated_at")
+
+  path               CreatorLearningPath @relation(fields: [pathId], references: [id], onDelete: Cascade)
+
+  @@index([pathId, createdAt(sort: Desc)])
+  @@index([status, createdAt, id])
+  @@map("creator_learning_path_submissions")
+}
+
+model CreatorLearningPathCommand {
+  id          String   @id @default(uuid())
+  actorId     String   @map("actor_id")
+  commandId   String   @map("command_id")
+  operation   String
+  subjectId   String   @map("subject_id")
+  pathId      String?  @map("path_id")
+  requestHash String   @map("request_hash")
+  result      Json
+  traceId     String?  @map("trace_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  path        CreatorLearningPath? @relation(fields: [pathId], references: [id], onDelete: Cascade)
+
+  @@unique([actorId, commandId])
+  @@index([pathId, createdAt, id])
+  @@map("creator_learning_path_commands")
+}
+
+model CreatorLearningPathAudit {
+  id          String   @id @default(uuid())
+  pathId      String   @map("path_id")
+  actorId     String   @map("actor_id")
+  action      String
+  fromState   String?  @map("from_state")
+  toState     String   @map("to_state")
+  revision    Int
+  fingerprint String?
+  reason      String?  @db.Text
+  traceId     String?  @map("trace_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  path        CreatorLearningPath @relation(fields: [pathId], references: [id], onDelete: Cascade)
+
+  @@index([pathId, createdAt, id])
+  @@map("creator_learning_path_audits")
 }
 
 model CourseModerationAction {
@@ -197,6 +285,7 @@ model CourseVersion {
   id            String              @id @default(uuid())
   courseId      String              @map("course_id")
   versionNumber Int                 @map("version_number")
+  creatorResourceKind String        @default("COURSE") @map("creator_resource_kind")
   status        CourseVersionStatus @default(DRAFT)
   title         String
   categoryId    String?              @map("category_id")
@@ -218,6 +307,7 @@ model CourseVersion {
   accessibilitySummary String?      @map("accessibility_summary")
   completionPolicy    Json          @default("{}") @map("completion_policy")
   creatorContent      Json?         @map("creator_content")
+  creatorComposition  Json?         @map("creator_composition")
 
   publishedAt   DateTime?           @map("published_at")
   createdAt     DateTime            @default(now()) @map("created_at")

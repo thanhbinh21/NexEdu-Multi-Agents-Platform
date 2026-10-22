@@ -368,7 +368,7 @@ function CreatorApplicationForm({ user, isAuthLoading }: {
 
   if (!user) {
     return <Card className="glass-panel border-white/60">
-      <CardHeader><CardTitle>Tạo tài khoản Creator để gửi hồ sơ</CardTitle><CardDescription>Creator là tài khoản mới riêng biệt. Sau khi đăng ký, bạn sẽ quay lại đây để bổ sung thông tin và chờ Admin xét duyệt.</CardDescription></CardHeader>
+      <CardHeader><CardTitle>Tạo tài khoản Creator để gửi hồ sơ</CardTitle><CardDescription>Creator là tài khoản mới riêng biệt. Sau khi đăng ký, bạn sẽ quay lại đây để bổ sung hồ sơ và chờ Admin cấp credential cho quyền đóng góp.</CardDescription></CardHeader>
       <CardContent className="flex flex-wrap gap-3"><Button asChild><Link href="/register/creator">Tạo tài khoản Creator</Link></Button><Button asChild variant="outline"><Link href={withReturnIntent('/login', '/creator/apply')}>Đăng nhập tài khoản Creator</Link></Button></CardContent>
     </Card>;
   }
@@ -378,7 +378,7 @@ function CreatorApplicationForm({ user, isAuthLoading }: {
   return <Card className="glass-panel border-white/60 shadow-lg shadow-primary/5">
     <CardHeader className="space-y-2 border-b border-primary/10 px-5 py-5 sm:px-8">
       <CardTitle className="flex items-center gap-2 text-xl"><FileText className="size-5 text-primary" />Hồ sơ Creator</CardTitle>
-      <CardDescription>Điền thông tin liên quan đến chuyên môn của bạn. Việc được duyệt hồ sơ cấp quyền đóng góp, còn từng tài nguyên vẫn được Admin xem xét riêng.</CardDescription>
+      <CardDescription>Điền thông tin liên quan đến chuyên môn của bạn. Credential ACTIVE cho phép tự xuất bản Course/Skill đạt readiness; Creator Learning Path và mapping vào Item chuẩn được review riêng.</CardDescription>
     </CardHeader>
     <CardContent className="space-y-6 px-5 py-6 sm:px-8">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -404,7 +404,7 @@ function CreatorApplicationForm({ user, isAuthLoading }: {
           <ol className="grid gap-3 text-sm text-muted-foreground sm:grid-cols-2">
             <li><span className="font-semibold text-foreground">1.</span> Gửi thông tin và liên kết tham khảo chuyên môn.</li>
             <li><span className="font-semibold text-foreground">2.</span> Admin xử lý hồ sơ cấp quyền đóng góp.</li>
-            <li><span className="font-semibold text-foreground">3.</span> Từng tài nguyên được xem xét riêng trước khi xuất bản.</li>
+            <li><span className="font-semibold text-foreground">3.</span> Tự xuất bản Course/Skill của bạn khi readiness đạt; Creator Learning Path và mapping vào Item chuẩn được xét duyệt riêng.</li>
             <li><span className="font-semibold text-foreground">4.</span> Sau khi được cấp quyền, bạn có thể tạo Course hoặc đóng góp tài nguyên miễn phí.</li>
           </ol>
         </div>

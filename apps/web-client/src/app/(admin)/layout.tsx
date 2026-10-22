@@ -18,6 +18,7 @@ import {
   Menu,
   Receipt,
   Settings2,
+  ShieldAlert,
   Shapes,
   Sparkles,
   Star,
@@ -87,6 +88,8 @@ const navGroups: NavGroup[] = [
     label: 'Nội dung & chất lượng',
     links: [
       { label: 'Nội dung Creator', description: 'Theo dõi và ẩn nội dung khi cần', href: '/admin/courses', icon: BookOpen },
+      { label: 'Báo cáo FAQ', description: 'Rà soát câu trả lời đã ghim', href: '/admin/course-faq-reports', icon: ShieldAlert },
+      { label: 'Duyệt lộ trình Creator', description: 'Xét snapshot lộ trình độc lập với Roadmap chuẩn', href: '/admin/creator-learning-paths', icon: GitBranch },
       { label: 'Cập nhật công nghệ', description: 'Biên tập learning opportunities', href: '/admin/technology', icon: Sparkles },
       { label: 'Danh mục', description: 'Nhóm chủ đề và thứ tự hiển thị', href: '/admin/categories', icon: Shapes },
       { label: 'Đánh giá', description: 'Gắn cờ và xử lý review vi phạm', href: '/admin/reviews', icon: Star },

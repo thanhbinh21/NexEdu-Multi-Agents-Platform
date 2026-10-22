@@ -44,6 +44,17 @@ describe('Course Version Validators (P2-02)', () => {
     expect(parsed.instructorRelevanceStatement).toContain('NestJS');
   });
 
+  it('requires scope for included Q&A without inventing a response-time SLA', () => {
+    const promise = {
+      outcomes: ['Explain bounded retries'], targetLearners: ['Web developers'], prerequisites: [],
+      workload: 'One short lesson', language: 'vi', completionSummary: 'Read the lesson and pass the check.',
+      supportPromise: { hasDirectSupport: true, supportedTypes: ['QA_QUESTION'], supportTermsSummary: 'Hỏi đáp về nội dung khóa học.' },
+    };
+    expect(validateCoursePromise(promise).supportPromise?.expectedResponseWindowHours).toBeUndefined();
+    expect(() => validateCoursePromise({ ...promise, supportPromise: { ...promise.supportPromise, supportTermsSummary: undefined } }))
+      .toThrow('Included Q&A support requires an explicit support promise and terms');
+  });
+
   it('should reject promise without outcomes or target learners', () => {
     expect(() =>
       validateCoursePromise({

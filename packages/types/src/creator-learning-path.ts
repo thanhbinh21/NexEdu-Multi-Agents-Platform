@@ -1,0 +1,250 @@
+export interface CreatorLearningPathCourseEntry {
+  id: string;
+  kind: 'COURSE';
+  courseId: string;
+  context: string;
+}
+
+export interface CreatorLearningPathSystemItemEntry {
+  id: string;
+  kind: 'SYSTEM_ITEM';
+  itemId: string;
+  context: string;
+}
+
+export interface CreatorLearningPathExternalEntry {
+  id: string;
+  kind: 'EXTERNAL_FREE';
+  url: string;
+  title: string;
+  context: string;
+}
+
+export type CreatorLearningPathEntry =
+  | CreatorLearningPathCourseEntry
+  | CreatorLearningPathSystemItemEntry
+  | CreatorLearningPathExternalEntry;
+
+export interface CreatorLearningPathStage {
+  id: string;
+  title: string;
+  description?: string;
+  entries: CreatorLearningPathEntry[];
+}
+
+/** A versioned, reference-only Creator path document owned by Course service. */
+export interface CreatorLearningPathDocument {
+  title: string;
+  description: string;
+  goal: string;
+  targetAudience: string;
+  prerequisites: string[];
+  estimatedHours: number | null;
+  stages: CreatorLearningPathStage[];
+}
+
+export interface CreatorLearningPathCommandInput {
+  commandId: string;
+  expectedRevision: number;
+}
+
+export interface CreatorLearningPathOwnerDto {
+  id: string;
+  slug: string;
+  creatorId: string;
+  status: 'DRAFT' | 'SUBMITTED' | 'CHANGES_REQUESTED' | 'REJECTED' | 'APPROVED' | 'PUBLISHED' | 'ARCHIVED';
+  draftRevision: number;
+  document: CreatorLearningPathDocument;
+  publicRevision: number | null;
+  publicFingerprint: string | null;
+  archivedAt: string | null;
+  updatedAt: string;
+  latestSubmission?: {
+    id: string;
+    status: string;
+    revision: number;
+    draftRevision: number;
+    fingerprint: string;
+    reason: string | null;
+  } | null;
+}
+
+export interface CreatorLearningPathReferencesDto {
+  courses: Array<{ id: string; title: string; slug: string; price: number }>;
+  items: Array<{ id: string; title: string; href: string }>;
+}
+
+export interface CreatorLearningPathPublicEntryView {
+  id: string;
+  kind: 'COURSE' | 'SYSTEM_ITEM' | 'EXTERNAL_FREE';
+  title: string;
+  context: string;
+  href: string | null;
+  availability: 'AVAILABLE' | 'UNAVAILABLE';
+  access: 'FREE' | 'PAID' | 'EXTERNAL' | 'UNKNOWN';
+  price: number | null;
+  reason: string | null;
+}
+
+export interface CreatorLearningPathPublicStageView {
+  id: string;
+  title: string;
+  description?: string;
+  entries: CreatorLearningPathPublicEntryView[];
+}
+
+export interface CreatorLearningPathPublicDto {
+  id: string;
+  slug: string;
+  creatorId: string;
+  creatorName: string | null;
+  title: string;
+  description: string;
+  goal: string;
+  targetAudience: string;
+  prerequisites: string[];
+  estimatedHours: number | null;
+  stages: CreatorLearningPathPublicStageView[];
+  publishedAt: string;
+  fingerprint: string;
+}
+
+export class CreatorLearningPathContractError extends Error {
+  constructor(readonly code: string, message: string) {
+    super(`${code}: ${message}`);
+    this.name = 'CreatorLearningPathContractError';
+  }
+}
+
+type RecordValue = Record<string, unknown>;
+
+const ID_PATTERN = /^[A-Za-z0-9._:-]{1,160}$/;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const CONTROL_PATTERN = /[\u0000-\u001f\u007f]/;
+
+function isRecord(value: unknown): value is RecordValue {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function assertKeys(value: RecordValue, keys: string[], path: string): void {
+  const unknown = Object.keys(value).find((key) => !keys.includes(key));
+  if (unknown) throw new CreatorLearningPathContractError('UNKNOWN_FIELDS', `${path}.${unknown} is not supported`);
+}
+
+function boundedText(value: unknown, field: string, min: number, max: number, allowEmpty = false): string {
+  if (typeof value !== 'string') throw new CreatorLearningPathContractError('INVALID_TEXT', `${field} must be text`);
+  const trimmed = value.trim();
+  if ((!allowEmpty && trimmed.length < min) || trimmed.length > max || CONTROL_PATTERN.test(value)) {
+    throw new CreatorLearningPathContractError('INVALID_TEXT', `${field} must contain ${min} to ${max} safe characters`);
+  }
+  return value;
+}
+
+function boundedId(value: unknown, field: string): string {
+  if (typeof value !== 'string' || !ID_PATTERN.test(value)) {
+    throw new CreatorLearningPathContractError('INVALID_ID', `${field} is invalid`);
+  }
+  return value;
+}
+
+function publicHttpsUrl(value: unknown): string {
+  if (typeof value !== 'string' || value.length > 2_048) {
+    throw new CreatorLearningPathContractError('INVALID_EXTERNAL_URL', 'External links must be public HTTPS URLs');
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(value);
+  } catch {
+    throw new CreatorLearningPathContractError('INVALID_EXTERNAL_URL', 'External links must be public HTTPS URLs');
+  }
+  const host = parsed.hostname.toLowerCase();
+  const ipv4 = /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host);
+  if (parsed.protocol !== 'https:' || !host.includes('.') || host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal') || ipv4 || parsed.username || parsed.password) {
+    throw new CreatorLearningPathContractError('INVALID_EXTERNAL_URL', 'External links must be public HTTPS URLs');
+  }
+  return value;
+}
+
+function parseEntry(value: unknown, path: string): CreatorLearningPathEntry {
+  if (!isRecord(value)) throw new CreatorLearningPathContractError('INVALID_ENTRY', `${path} must be an object`);
+  const id = boundedId(value.id, `${path}.id`);
+  const context = boundedText(value.context, `${path}.context`, 1, 1_000);
+  if (value.kind === 'COURSE') {
+    assertKeys(value, ['id', 'kind', 'courseId', 'context'], path);
+    if (typeof value.courseId !== 'string' || !UUID_PATTERN.test(value.courseId)) {
+      throw new CreatorLearningPathContractError('INVALID_COURSE_REFERENCE', `${path}.courseId must be a course UUID`);
+    }
+    return { id, kind: 'COURSE', courseId: value.courseId, context };
+  }
+  if (value.kind === 'SYSTEM_ITEM') {
+    assertKeys(value, ['id', 'kind', 'itemId', 'context'], path);
+    return { id, kind: 'SYSTEM_ITEM', itemId: boundedId(value.itemId, `${path}.itemId`), context };
+  }
+  if (value.kind === 'EXTERNAL_FREE') {
+    assertKeys(value, ['id', 'kind', 'url', 'title', 'context'], path);
+    return {
+      id,
+      kind: 'EXTERNAL_FREE',
+      url: publicHttpsUrl(value.url),
+      title: boundedText(value.title, `${path}.title`, 1, 200),
+      context,
+    };
+  }
+  throw new CreatorLearningPathContractError('INVALID_ENTRY_KIND', `${path}.kind is not supported`);
+}
+
+export function parseCreatorLearningPathDocument(value: unknown): CreatorLearningPathDocument {
+  if (!isRecord(value)) throw new CreatorLearningPathContractError('INVALID_DOCUMENT', 'document must be an object');
+  assertKeys(value, ['title', 'description', 'goal', 'targetAudience', 'prerequisites', 'estimatedHours', 'stages'], 'document');
+  if (!Array.isArray(value.prerequisites) || value.prerequisites.length > 20) {
+    throw new CreatorLearningPathContractError('INVALID_PREREQUISITES', 'prerequisites must contain at most 20 entries');
+  }
+  const prerequisites = value.prerequisites.map((entry, index) => boundedText(entry, `prerequisites[${index}]`, 1, 300));
+  if (!Array.isArray(value.stages) || value.stages.length > 50) {
+    throw new CreatorLearningPathContractError('INVALID_STAGES', 'stages must contain at most 50 entries');
+  }
+  let entryCount = 0;
+  const seenIds = new Set<string>();
+  const stages = value.stages.map((stageValue, index): CreatorLearningPathStage => {
+    const path = `stages[${index}]`;
+    if (!isRecord(stageValue)) throw new CreatorLearningPathContractError('INVALID_STAGE', `${path} must be an object`);
+    assertKeys(stageValue, ['id', 'title', 'description', 'entries'], path);
+    const id = boundedId(stageValue.id, `${path}.id`);
+    const title = boundedText(stageValue.title, `${path}.title`, 1, 200);
+    const description = stageValue.description === undefined ? undefined : boundedText(stageValue.description, `${path}.description`, 0, 1_000, true);
+    if (!Array.isArray(stageValue.entries) || stageValue.entries.length > 50) {
+      throw new CreatorLearningPathContractError('INVALID_ENTRIES', `${path}.entries must contain at most 50 entries`);
+    }
+    const entries = stageValue.entries.map((entry, entryIndex) => parseEntry(entry, `${path}.entries[${entryIndex}]`));
+    entryCount += entries.length;
+    if (entryCount > 200) throw new CreatorLearningPathContractError('PATH_TOO_LARGE', 'A path may contain at most 200 entries');
+    for (const item of [{ id }, ...entries]) {
+      if (seenIds.has(item.id)) throw new CreatorLearningPathContractError('DUPLICATE_ID', `Stable IDs must be unique: ${item.id}`);
+      seenIds.add(item.id);
+    }
+    return { id, title, ...(description === undefined ? {} : { description }), entries };
+  });
+  let estimatedHours: number | null;
+  if (value.estimatedHours === null) estimatedHours = null;
+  else if (typeof value.estimatedHours === 'number' && Number.isFinite(value.estimatedHours) && value.estimatedHours >= 0 && value.estimatedHours <= 10_000) estimatedHours = value.estimatedHours;
+  else throw new CreatorLearningPathContractError('INVALID_ESTIMATE', 'estimatedHours must be null or from 0 to 10000');
+
+  return {
+    title: boundedText(value.title, 'title', 3, 150),
+    description: boundedText(value.description, 'description', 0, 2_000, true),
+    goal: boundedText(value.goal, 'goal', 0, 1_000, true),
+    targetAudience: boundedText(value.targetAudience, 'targetAudience', 0, 1_000, true),
+    prerequisites,
+    estimatedHours,
+    stages,
+  };
+}
+
+export function validateCreatorLearningPathForSubmission(value: unknown): CreatorLearningPathDocument {
+  const document = parseCreatorLearningPathDocument(value);
+  const entryCount = document.stages.reduce((total, stage) => total + stage.entries.length, 0);
+  if (entryCount === 0 || document.stages.some((stage) => stage.entries.length === 0)) {
+    throw new CreatorLearningPathContractError('PATH_CONTENT_REQUIRED', 'Add at least one entry to every stage before submitting');
+  }
+  return document;
+}

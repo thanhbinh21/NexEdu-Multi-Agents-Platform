@@ -99,6 +99,8 @@ export interface InstructorRequestStatsDto {
 }
 
 export interface CourseDto {
+  creatorResourceKind?: import('@lms/types').CreatorResourceKind;
+  creatorComposition?: import('@lms/types').CreatorSkillComposition | null;
   creatorContent?: import('@lms/types').CreatorContentSnapshot | null;
   id: string;
   title: string;
@@ -120,10 +122,12 @@ export interface CourseDto {
   draftRevision?: number;
   activeVersionId?: string | null;
   activeVersionNumber?: number | null;
+  publishedVersions?: Array<{ id: string; versionNumber: number; title: string; status: string; publishedAt: string | null }>;
   promise?: CourseCurriculumDto['promise'] | null;
   completionPolicy?: { completionMode?: 'CONTENT_ONLY' | 'ASSESSED'; requiredAssessmentKeys?: string[]; outcomeMappings?: import('@lms/types').CourseOutcomeMapping[] } | null;
   authoringDraft?: {
     creatorContent?: import('@lms/types').CreatorContentSnapshot | null;
+    creatorComposition?: import('@lms/types').CreatorSkillComposition | null;
     promise: import('@lms/types').CoursePromise;
     completionPolicy: { requiredAssessmentKeys: string[]; outcomeMappings: import('@lms/types').CourseOutcomeMapping[] };
   } | null;
@@ -186,6 +190,8 @@ export interface MediaUploadRequestInput {
 }
 
 export interface CourseCurriculumDto {
+  creatorResourceKind?: import('@lms/types').CreatorResourceKind;
+  includedSkills?: Array<{ title: string; versionNumber: number; lessonCount: number }>;
   creatorContent?: import('@lms/types').CreatorContentSnapshot | null;
   id: string;
   title: string;

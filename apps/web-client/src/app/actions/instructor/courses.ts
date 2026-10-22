@@ -54,12 +54,18 @@ export async function getCourseCurriculumAction(courseId: string) {
   return callApi<CourseCurriculumDto>(`/course/api/courses/${courseId}/curriculum`, { method: 'GET' }, true);
 }
 
-export async function createCourseAction(title: string, description: string) {
+export async function createCourseAction(
+  title: string,
+  description: string,
+  creatorResourceKind: 'COURSE' | 'SKILL' = 'COURSE',
+  idempotencyKey?: string,
+  price = 0,
+) {
   const result = await callApi<CourseDto>(
     '/course/api/courses',
     {
       method: 'POST',
-      body: JSON.stringify({ title, description }),
+      body: JSON.stringify({ title, description, creatorResourceKind, ...(idempotencyKey ? { idempotencyKey } : {}), price }),
     },
     true,
   );
@@ -69,6 +75,26 @@ export async function createCourseAction(title: string, description: string) {
   }
 
   return { success: true, message: result.message, courseId: result.data.id };
+}
+
+export async function importCreatorSkillIntoCourseAction(courseId: string, input: {
+  commandId: string;
+  expectedRevision: number;
+  sourceSkillId: string;
+  sourceVersionId: string;
+  replaceExisting?: boolean;
+}) {
+  const result = await callApi<import('@lms/types').CreatorSkillImportResult>(
+    `/course/api/instructor/courses/${encodeURIComponent(courseId)}/skill-imports`,
+    { method: 'POST', body: JSON.stringify(input) },
+    true,
+  );
+  if (result.success) {
+    revalidatePath(`/instructor/courses/${courseId}`);
+    revalidatePath('/instructor/courses');
+    revalidatePath('/instructor/skills');
+  }
+  return { success: result.success, code: result.code, message: result.message, data: result.data };
 }
 
 export async function updateCourseAction(courseId: string, data: Partial<CourseDto> & { expectedRevision?: number }) {
@@ -83,6 +109,8 @@ export async function updateCourseAction(courseId: string, data: Partial<CourseD
 
   revalidatePath(`/instructor/courses/${courseId}`);
   revalidatePath(`/instructor/courses/${courseId}/detail`);
+  revalidatePath(`/instructor/skills/${courseId}`);
+  revalidatePath(`/instructor/skills/${courseId}/detail`);
   revalidateTag('courses', 'max');
   revalidateTag('categories', 'max');
   return { success: result.success, code: result.code, message: result.message, data: result.data, traceId: result.trace_id };
@@ -101,6 +129,8 @@ export async function publishCourseAction(courseId: string, input: CoursePublish
 
   revalidatePath(`/instructor/courses/${courseId}`);
   revalidatePath(`/instructor/courses/${courseId}/detail`);
+  revalidatePath(`/instructor/skills/${courseId}`);
+  revalidatePath(`/instructor/skills/${courseId}/detail`);
   revalidatePath('/courses');
   revalidateTag('courses', 'max');
   revalidateTag('categories', 'max');

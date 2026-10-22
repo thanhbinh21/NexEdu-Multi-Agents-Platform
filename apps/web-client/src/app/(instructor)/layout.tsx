@@ -17,6 +17,7 @@ import {
   Settings,
   UserCircle,
   X,
+  Sparkles,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useAppSelector } from '@/lib/redux/hooks';
@@ -51,7 +52,9 @@ const navGroups: NavGroup[] = [
   {
     title: 'Nội dung Creator',
     links: [
-      { label: 'Khóa học', description: 'Soạn, sửa và gửi duyệt nội dung', href: '/instructor/courses', icon: BookOpen },
+      { label: 'Khóa học', description: 'Soạn, sửa và xuất bản nội dung', href: '/instructor/courses', icon: BookOpen },
+      { label: 'Skills', description: 'Tạo kỹ năng chuyên sâu miễn phí hoặc trả phí', href: '/instructor/skills', icon: Sparkles },
+      { label: 'Lộ trình Creator', description: 'Kết nối Course, Roadmap và tài liệu miễn phí', href: '/instructor/learning-paths', icon: Compass },
       { label: 'Bài thực hành', description: 'Xem bài cần phản hồi', href: '/instructor/reviews', icon: ClipboardCheck },
       { label: 'Hỏi & Đáp (Q&A)', description: 'Giải đáp thắc mắc học viên', href: '/instructor/qa', icon: MessageSquare },
       { label: 'Cập nhật công nghệ', description: 'Nối thay đổi với cơ hội học', href: '/instructor/technology', icon: Compass },

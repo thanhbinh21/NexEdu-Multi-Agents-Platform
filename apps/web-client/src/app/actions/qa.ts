@@ -38,10 +38,13 @@ export async function listQuestionsAction(
   courseId: string,
   lessonId?: string,
   unanswered?: boolean,
+  options?: { query?: string; courseVersionId?: string },
 ): Promise<ApiResponse<QaQuestion[]>> {
   const params = new URLSearchParams();
   if (lessonId) params.set('lessonId', lessonId);
   if (unanswered) params.set('unanswered', 'true');
+  if (options?.query?.trim()) params.set('q', options.query.trim());
+  if (options?.courseVersionId) params.set('courseVersionId', options.courseVersionId);
   const query = params.toString() ? `?${params.toString()}` : '';
   return callApi(`/learning/api/courses/${courseId}/qa${query}`, { method: 'GET' }, true);
 }
@@ -60,10 +63,10 @@ export async function getQuestionAction(questionId: string, expectedUserId?: str
   return callApi(`/learning/api/qa/${encodeURIComponent(questionId)}`, { method: 'GET' }, true, undefined, expectedUserId);
 }
 
-export async function createQuestionAction(courseId: string, input: { title: string; content: string; lessonId?: string }): Promise<ApiResponse<QaQuestion>> {
+export async function createQuestionAction(courseId: string, input: { title: string; content: string; lessonId?: string; idempotencyKey: string }): Promise<ApiResponse<QaQuestion>> {
   return callApi(`/learning/api/courses/${courseId}/qa`, { method: 'POST', body: JSON.stringify(input) }, true);
 }
 
-export async function answerQuestionAction(courseId: string, questionId: string, content: string, expectedUserId?: string): Promise<ApiResponse<QaAnswer>> {
-  return callApi(`/learning/api/courses/${courseId}/qa/${questionId}/answers`, { method: 'POST', body: JSON.stringify({ content }) }, true, undefined, expectedUserId);
+export async function answerQuestionAction(courseId: string, questionId: string, content: string, idempotencyKey: string, expectedUserId?: string): Promise<ApiResponse<QaAnswer>> {
+  return callApi(`/learning/api/courses/${courseId}/qa/${questionId}/answers`, { method: 'POST', body: JSON.stringify({ content, idempotencyKey }) }, true, undefined, expectedUserId);
 }

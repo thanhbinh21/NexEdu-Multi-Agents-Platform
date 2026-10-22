@@ -52,6 +52,7 @@ function QuestionThreadForOwner({
   const currentOwnerId = useRef(ownerId);
   const requestVersion = useRef(0);
   const submittingRef = useRef(false);
+  const answerRequestKeys = useRef(new Map<string, string>());
 
   useLayoutEffect(() => {
     currentOwnerId.current = ownerId;
@@ -99,14 +100,18 @@ function QuestionThreadForOwner({
     if (!question || questionOwnerId !== ownerId || !ownerId || !answer.trim() || submittingRef.current) return;
     const requestOwnerId = ownerId;
     const content = answer.trim();
+    const fingerprint = JSON.stringify([question.courseId, question.id, requestOwnerId, content]);
+    const idempotencyKey = answerRequestKeys.current.get(fingerprint) || crypto.randomUUID();
+    answerRequestKeys.current.set(fingerprint, idempotencyKey);
     submittingRef.current = true;
     setBusy(true);
     setMessage(null);
 
     try {
-      const result = await answerQuestionAction(question.courseId, question.id, content, requestOwnerId);
+      const result = await answerQuestionAction(question.courseId, question.id, content, idempotencyKey, requestOwnerId);
       if (currentOwnerId.current !== requestOwnerId) return;
       if (result.success) {
+        answerRequestKeys.current.delete(fingerprint);
         setAnswer('');
         setMessage({ type: 'success', text: 'Đã gửi trả lời.' });
         await load();

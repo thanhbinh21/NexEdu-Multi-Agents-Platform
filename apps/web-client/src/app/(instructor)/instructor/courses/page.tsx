@@ -44,7 +44,7 @@ export default function InstructorCoursesPage() {
       return;
     }
 
-    const mapped = result.data.map((course: CourseDto) => ({
+    const mapped = result.data.filter((course: CourseDto) => course.creatorResourceKind !== 'SKILL').map((course: CourseDto) => ({
       id: course.id,
       title: course.title,
       status: (course.status || 'DRAFT') as InstructorCourseView['status'],
@@ -101,7 +101,7 @@ export default function InstructorCoursesPage() {
       <PageHeader
         eyebrow="Creator Studio"
         title="Tài nguyên của tôi"
-        description="Quản lý khóa học, bài viết, video, xem trước và gửi duyệt nội dung cho học viên."
+        description="Quản lý nội dung, bản xem trước và trạng thái xuất bản theo từng loại tài nguyên."
         variant="workspace"
         actions={
           <Button onClick={() => router.push('/instructor/courses/create')} className="rounded-xl font-bold shadow-xs">

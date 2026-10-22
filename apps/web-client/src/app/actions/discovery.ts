@@ -1,5 +1,6 @@
 'use server';
 import { unstable_cache } from 'next/cache';
+import type { CreatorResourceKind } from '@lms/types';
 
 const GATEWAY_URL = process.env.GATEWAY_URL || 'http://localhost:8000';
 
@@ -17,6 +18,7 @@ export interface DiscoveryParams {
 
 export interface DiscoveryCourse {
   id: string;
+  creatorResourceKind?: CreatorResourceKind;
   title: string;
   slug: string;
   description: string | null;

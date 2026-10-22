@@ -69,6 +69,9 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
 
   const course = result.data;
   const creatorContent = course.creatorContent?.format === 'SINGLE_VIDEO' ? course.creatorContent : null;
+  const supportPromise = course.promise?.supportPromise;
+  const hasQaSupportCommitment = supportPromise?.hasDirectSupport === true
+    && supportPromise.supportedTypes?.includes('QA_QUESTION') === true;
   const isDemo = isDevelopmentDemoCourse(course.slug ?? slug, course.description);
   const resourceQuery = new URLSearchParams({ ...(resourceVersionId ? { resourceVersionId } : {}), ...(resourceKey ? { resourceKey } : {}) });
   const coursePath = `/courses/${encodeURIComponent(course.slug ?? slug)}${resourceQuery.size ? `?${resourceQuery.toString()}` : ''}`;
@@ -180,7 +183,7 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
         <div className="grid gap-8 lg:grid-cols-[1fr_340px]">
           <div>
               <PublicPageHeader
-              eyebrow={creatorContent ? 'Nội dung Creator' : 'Chi tiết khóa học'}
+              eyebrow={course.creatorResourceKind === 'SKILL' ? 'Kỹ năng của Creator' : creatorContent ? 'Nội dung Creator' : 'Chi tiết khóa học'}
               title={course.title}
               description={course.description || 'Khóa học đang được Creator cập nhật nội dung chi tiết.'}
                 className="py-0"
@@ -188,6 +191,7 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
               {isDemo ? <p className="mt-3 text-sm text-muted-foreground">Dữ liệu demo phát triển. Nội dung dùng thử không chứng minh đánh giá từ người học thật, doanh thu hoặc kết quả học tập.</p> : null}
             <div className="mt-5 flex flex-wrap gap-2">
               <Badge className="bg-primary/10 text-primary hover:bg-primary/10">{levelLabel(course.level)}</Badge>
+              <Badge variant="secondary">{course.creatorResourceKind === 'SKILL' ? 'Skill Creator' : 'Khóa học Creator'}</Badge>
               {creatorContent ? (
                 <Badge variant="secondary">Nội dung video</Badge>
               ) : (
@@ -226,6 +230,25 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
           </Card>
         </div>
       </section>
+
+      {course.includedSkills && course.includedSkills.length > 0 ? (
+        <section aria-labelledby="included-skills-title" className="space-y-3">
+          <div>
+            <h2 id="included-skills-title" className="text-xl font-bold">Skill trong khóa học</h2>
+            <p className="text-sm text-muted-foreground">Đây là các snapshot thuộc đúng phiên bản Course đang xem.</p>
+          </div>
+          <Card className="glass-panel rounded-2xl border-white/70">
+            <CardContent className="divide-y divide-border/60 p-0">
+              {course.includedSkills.map((skill) => (
+                <div key={`${skill.title}:${skill.versionNumber}`} className="flex flex-wrap items-center justify-between gap-2 px-5 py-4">
+                  <p className="font-semibold text-foreground">{skill.title}</p>
+                  <p className="text-sm text-muted-foreground">Bản {skill.versionNumber} · {skill.lessonCount} bài học</p>
+                </div>
+              ))}
+            </CardContent>
+          </Card>
+        </section>
+      ) : null}
 
       {course.promise && !creatorContent ? (
         <section className="grid gap-4 md:grid-cols-2" aria-labelledby="course-promise-title">
@@ -370,17 +393,17 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
               ) : null}
               {creatorContent?.support.mode === 'NONE' ? (
                 <p>Video và tài liệu không bao gồm hỏi đáp hoặc hỗ trợ riêng từ Creator.</p>
-              ) : course.promise?.supportPromise?.hasDirectSupport ? (
+              ) : hasQaSupportCommitment ? (
                 <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-3.5 space-y-1 text-slate-800">
                   <p className="font-semibold text-emerald-950">Cam kết hỗ trợ từ Creator:</p>
                   <p>
                     Creator cam kết hỗ trợ giải đáp trực tiếp qua Q&A bài học
-                    {course.promise.supportPromise.expectedResponseWindowHours
-                      ? ` (dự kiến trong vòng ${course.promise.supportPromise.expectedResponseWindowHours} giờ)`
+                    {supportPromise.expectedResponseWindowHours
+                      ? ` (dự kiến trong vòng ${supportPromise.expectedResponseWindowHours} giờ)`
                       : ''}.
                   </p>
-                  {course.promise.supportPromise.supportTermsSummary ? (
-                    <p className="text-xs text-slate-600">Phạm vi: {course.promise.supportPromise.supportTermsSummary}</p>
+                  {supportPromise.supportTermsSummary ? (
+                    <p className="text-xs text-slate-600">Phạm vi: {supportPromise.supportTermsSummary}</p>
                   ) : null}
                 </div>
               ) : (
@@ -393,8 +416,18 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
           ) : (
             <p>{creatorContent ? 'Nội dung này miễn phí. Bạn có thể ghi danh để mở video và tài liệu riêng tư, đồng thời lưu tiến độ.' : 'Khóa học này miễn phí. Bạn có thể ghi danh để mở nội dung và lưu tiến độ học.'}</p>
           )}
-          {price === 0 && creatorContent?.support.mode === 'NONE' ? (
-            <p>Nội dung miễn phí không bao gồm hỏi đáp hoặc hỗ trợ riêng từ Creator.</p>
+          {price === 0 && (creatorContent?.support.mode === 'INCLUDED' || supportPromise) ? (
+            hasQaSupportCommitment ? (
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-3.5 text-sm text-slate-800">
+                <p className="font-semibold text-emerald-950">CourseVersion này có Q&A cùng Creator.</p>
+                {supportPromise?.supportTermsSummary && <p className="mt-1 text-xs text-slate-600">Phạm vi: {supportPromise.supportTermsSummary}</p>}
+                {supportPromise?.expectedResponseWindowHours && <p className="mt-1 text-xs text-slate-600">Thời gian phản hồi dự kiến: {supportPromise.expectedResponseWindowHours} giờ.</p>}
+              </div>
+            ) : (
+              <p>{creatorContent?.support.mode === 'NONE'
+                ? 'Nội dung không bao gồm hỏi đáp hoặc hỗ trợ riêng từ Creator.'
+                : supportPromise?.supportTermsSummary || 'CourseVersion này không bao gồm Q&A cùng Creator.'}</p>
+            )
           ) : null}
           {creatorContent && course.completionPolicy?.certificateEligible === false && price === 0 ? (
             <p>Nội dung này không cấp chứng chỉ.</p>

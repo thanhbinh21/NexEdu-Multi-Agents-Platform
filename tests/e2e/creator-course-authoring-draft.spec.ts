@@ -163,6 +163,13 @@ test('Step 1 language preserves the saved promise and policy across reload, auto
   });
   expect(seededResponse.status()).toBe(200);
 
+  await page.goto(`/instructor/courses/${courseId}?step=4`);
+  const [lessonVideoPicker] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    page.getByText('Upload video', { exact: true }).click(),
+  ]);
+  await lessonVideoPicker.setFiles([]);
+
   await page.goto(`/instructor/courses/${courseId}?step=5`);
   await page.locator('#course-outcomes').fill(outcome);
   await page.locator('#target-learners').fill(learner);
@@ -265,6 +272,11 @@ test('Step 1 language preserves the saved promise and policy across reload, auto
   expect((await readCourse(page, courseId)).authoringDraft?.promise.outcomes).toEqual([outcome]);
 
   await page.goto(`/instructor/courses/${courseId}?step=2`);
+  const [thumbnailPicker] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    page.getByText('Upload ảnh bìa', { exact: true }).click(),
+  ]);
+  await thumbnailPicker.setFiles([]);
   await page.getByPlaceholder('Nhập mô tả chi tiết về khóa học...').fill(description);
   await page.locator('#course-thumbnail-url').fill(thumbnail);
   await page.getByRole('button', { name: 'Lưu chi tiết' }).click({ timeout: 15_000 });

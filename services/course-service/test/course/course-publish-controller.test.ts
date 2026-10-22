@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { UnprocessableEntityException } from '@nestjs/common';
+import { checkCreatorMutationEligibility } from '../../src/lib/auth-client.js';
 
 vi.mock('@lms/cache', () => ({ cacheInvalidate: vi.fn(), cacheInvalidatePattern: vi.fn() }));
 vi.mock('../../src/lib/auth-client.js', () => ({
@@ -249,11 +250,111 @@ describe('Course publish command', () => {
     expect(guard.emptyArticleLessonTitles).toEqual(['Empty article']);
   });
 
-  it('rejects direct course publish without an approved submission with 403', async () => {
+  it('allows an eligible Creator to directly publish owned Courses and Skills after readiness', async () => {
+    for (const creatorResourceKind of ['COURSE', 'SKILL'] as const) {
+      const draft = {
+        id: 'course-1', instructorId: 'owner-1', creatorResourceKind,
+        thumbnail: 'cover.jpg', price: 0, status: 'DRAFT',
+      };
+      const published = { ...draft, status: 'PUBLISHED' };
+      prisma.course.findUnique.mockReset().mockResolvedValueOnce(draft).mockResolvedValueOnce(published);
+      publisher.publish.mockResolvedValueOnce({ id: 'version-1', versionNumber: 1, status: 'PUBLISHED' });
+      const res = response();
+
+      await controller.publishCourse({
+        ...request(),
+        user: { userId: 'owner-1', userRole: 'CREATOR' },
+        body: { promise, expectedSourceFingerprint: 'a'.repeat(64) },
+      } as any, res);
+
+      expect(res.statusCode).toBe(200);
+      expect(res.body.data).toMatchObject({ status: 'PUBLISHED', activeVersionId: 'version-1', activeVersionNumber: 1 });
+      expect(publisher.publish).toHaveBeenCalledWith('course-1', expect.objectContaining({
+        promise,
+        expectedSourceFingerprint: 'a'.repeat(64),
+        traceId: 'trace-publish',
+      }));
+      expect(reviewService.publishApprovedSubmission).not.toHaveBeenCalled();
+    }
+  });
+
+  it('keeps direct publish closed to legacy Instructor roles while allowing Creator single-video Courses', async () => {
     const res = response();
-    await controller.publishCourse(request(), res);
+    await controller.publishCourse({
+      ...request(),
+      user: { userId: 'owner-1', userRole: 'INSTRUCTOR' },
+    } as any, res);
     expect(res.statusCode).toBe(403);
-    expect(res.body.message).toContain('Direct course publish is disallowed');
+    expect(res.body.message).toContain('require an approved review submission');
+
+    prisma.course.findUnique.mockResolvedValueOnce({
+      id: 'course-1', instructorId: 'owner-1', creatorResourceKind: 'COURSE', status: 'DRAFT',
+      authoringDraft: { creatorContent: { format: 'SINGLE_VIDEO' } },
+    }).mockResolvedValueOnce({
+      id: 'course-1', instructorId: 'owner-1', creatorResourceKind: 'COURSE', status: 'PUBLISHED',
+    });
+    publisher.publish.mockResolvedValueOnce({ id: 'version-video-1', versionNumber: 1, status: 'PUBLISHED' });
+    const singleVideoRes = response();
+    await controller.publishCourse({
+      ...request(),
+      user: { userId: 'owner-1', userRole: 'CREATOR' },
+      body: { promise, expectedSourceFingerprint: 'b'.repeat(64) },
+    } as any, singleVideoRes);
+    expect(singleVideoRes.statusCode).toBe(200);
+    expect(publisher.publish).toHaveBeenCalledWith('course-1', expect.objectContaining({
+      promise,
+      expectedSourceFingerprint: 'b'.repeat(64),
+    }));
+    expect(reviewService.publishApprovedSubmission).not.toHaveBeenCalled();
+  });
+
+  it('requires an active Creator credential before direct publishing', async () => {
+    vi.mocked(checkCreatorMutationEligibility).mockResolvedValueOnce({
+      allowed: false, statusCode: 403, message: 'Current Creator credential is not active',
+    } as any);
+    prisma.course.findUnique.mockResolvedValueOnce({
+      id: 'course-1', instructorId: 'owner-1', creatorResourceKind: 'COURSE',
+    });
+    const res = response();
+
+    await controller.publishCourse({
+      ...request(),
+      user: { userId: 'owner-1', userRole: 'CREATOR' },
+    } as any, res);
+
+    expect(res.statusCode).toBe(403);
+    expect(res.body.message).toContain('Current Creator credential');
+    expect(publisher.publish).not.toHaveBeenCalled();
+  });
+
+  it('requires a preflight source fingerprint for direct Creator publication', async () => {
+    prisma.course.findUnique.mockResolvedValueOnce({
+      id: 'course-1', instructorId: 'owner-1', creatorResourceKind: 'COURSE',
+    });
+    const res = response();
+
+    await controller.publishCourse({
+      ...request(),
+      user: { userId: 'owner-1', userRole: 'CREATOR' },
+    } as any, res);
+
+    expect(res.statusCode).toBe(400);
+    expect(res.body.message).toContain('readiness');
+    expect(publisher.publish).not.toHaveBeenCalled();
+  });
+
+  it('rejects a direct Creator publication for a Course owned by another account', async () => {
+    prisma.course.findUnique.mockResolvedValueOnce({
+      id: 'course-1', instructorId: 'creator-2', creatorResourceKind: 'COURSE',
+    });
+    const res = response();
+    await controller.publishCourse({
+      ...request(),
+      user: { userId: 'owner-1', userRole: 'CREATOR' },
+    } as any, res);
+    expect(res.statusCode).toBe(403);
+    expect(res.body.message).toContain('khong phai khoa hoc cua ban');
+    expect(publisher.publish).not.toHaveBeenCalled();
     expect(reviewService.publishApprovedSubmission).not.toHaveBeenCalled();
   });
 

@@ -165,3 +165,4 @@ export * from './knowledge-foundation.js';
 export * from './roadmap.js';
 export * from './personal-roadmap.js';
 export * from './creator-resource.js';
+export * from './creator-learning-path.js';

@@ -282,7 +282,10 @@ export default function LessonPage() {
   const isVideoLesson = lesson.contentType === 'VIDEO' || lesson.contentType === 'YOUTUBE' || !!lesson.videoUrl || !!lesson.mediaAssetId;
   const isCompleted = lesson.progress?.isCompleted || false;
   const creatorContent = data.course.creatorContent?.format === 'SINGLE_VIDEO' ? data.course.creatorContent : null;
-  const hasDedicatedCreatorQa = creatorAllowsDedicatedQa(data.course.creatorContent);
+  const hasDedicatedCreatorQa = creatorAllowsDedicatedQa(
+    data.course.creatorContent,
+    data.course.completionPolicy?.supportPromise,
+  );
 
   return (
     <div className="min-h-screen bg-slate-50 pb-24">
@@ -447,7 +450,7 @@ export default function LessonPage() {
           </div>
         )}
 
-        {hasDedicatedCreatorQa ? <QaPanel courseId={courseId} lessonId={lesson.id} /> : null}
+        {data.enrolled ? <QaPanel courseId={courseId} lessonId={lesson.id} supportEnabled={hasDedicatedCreatorQa} /> : null}
       </div>
 
       {/* Floating Bottom Bar */}

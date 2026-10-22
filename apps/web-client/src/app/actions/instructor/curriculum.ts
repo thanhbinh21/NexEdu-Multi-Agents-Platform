@@ -94,11 +94,12 @@ export async function updateChapterAction(courseId: string, chapterId: string, d
   return { success: result.success, message: result.message, chapter: result.data };
 }
 
-export async function deleteChapterAction(courseId: string, chapterId: string) {
+export async function deleteChapterAction(courseId: string, chapterId: string, expectedRevision?: number) {
   const result = await callApi<null>(
     `/course/api/courses/${courseId}/chapters/${chapterId}`,
     {
       method: 'DELETE',
+      ...(expectedRevision !== undefined ? { body: JSON.stringify({ expectedRevision }) } : {}),
     },
     true,
   );

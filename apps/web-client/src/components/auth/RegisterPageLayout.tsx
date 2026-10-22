@@ -38,7 +38,7 @@ export default function RegisterPageLayout({ accountType = 'LEARNER' }: { accoun
             </h1>
             <p className="max-w-lg pb-4 text-lg font-medium leading-relaxed text-muted-foreground">
               {isCreator
-                ? 'Tạo tài khoản Creator mới, gửi hồ sơ chuyên môn và chờ Admin xét duyệt trước khi đóng góp nội dung.'
+                ? 'Tạo tài khoản Creator riêng và gửi hồ sơ để Admin cấp quyền. Khi credential được duyệt, bạn có thể tự xuất bản Course/Skill đạt readiness; lộ trình Creator và mapping Item chuẩn được review riêng.'
                 : 'Tạo tài khoản miễn phí để khám phá lộ trình nghề nghiệp và kỹ năng công nghệ.'}
             </p>
           </div>

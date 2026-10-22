@@ -462,6 +462,7 @@ model Question {
   lessonId        String?  @map("lesson_id")
   enrollmentId    String?  @map("enrollment_id")
   userId          String   @map("user_id")
+    clientRequestId String?  @map("client_request_id")
   title           String
   content         String   @db.Text
   kind            String   @default("QUESTION")
@@ -490,6 +491,7 @@ model Question {
   @@index([userId])
   @@index([topicKey, createdAt])
   @@index([contextType, contextId, createdAt])
+    @@unique([userId, courseId, clientRequestId])
   @@map("questions")
 }
 
@@ -498,6 +500,7 @@ model Answer {
   questionId   String   @map("question_id")
   enrollmentId String?  @map("enrollment_id")
   userId       String   @map("user_id")
+    clientRequestId String? @map("client_request_id")
   userRole     String   @default("STUDENT") @map("user_role")
   content      String   @db.Text
   isInstructor Boolean  @default(false) @map("is_instructor")
@@ -513,7 +516,58 @@ model Answer {
 
   @@index([questionId])
   @@index([userId])
+    @@unique([userId, questionId, clientRequestId])
   @@map("answers")
+}
+
+model CourseFaq {
+    id                 String    @id @default(uuid())
+    courseId           String    @map("course_id")
+    courseVersionId    String    @map("course_version_id")
+    lessonId           String?   @map("lesson_id")
+    question           String    @db.Text
+    answer             String    @db.Text
+    sourceQuestionId   String?   @map("source_question_id")
+    sourceAnswerId     String?   @map("source_answer_id")
+    revision           Int       @default(0)
+    displayOrder       Int       @default(0) @map("display_order")
+    isPublished        Boolean   @default(false) @map("is_published")
+    publishedById      String?   @map("published_by_id")
+    publishedAt        DateTime? @map("published_at")
+    hiddenById         String?   @map("hidden_by_id")
+    hiddenAt           DateTime? @map("hidden_at")
+    hiddenReason       String?   @map("hidden_reason") @db.Text
+    clientRequestId    String    @unique @map("client_request_id")
+    createdById        String    @map("created_by_id")
+    updatedById        String    @map("updated_by_id")
+    createdAt          DateTime  @default(now()) @map("created_at")
+    updatedAt          DateTime  @updatedAt @map("updated_at")
+
+    reports CourseFaqReport[]
+
+    @@index([courseId, courseVersionId, isPublished, hiddenAt, displayOrder])
+    @@index([sourceQuestionId, sourceAnswerId])
+    @@map("course_faqs")
+}
+
+model CourseFaqReport {
+    id             String    @id @default(uuid())
+    faqId          String    @map("faq_id")
+    reporterId     String    @map("reporter_id")
+    reason         String    @db.Text
+    status         String    @default("OPEN")
+    resolutionReason String? @map("resolution_reason") @db.Text
+    resolvedById   String?   @map("resolved_by_id")
+    resolvedAt     DateTime? @map("resolved_at")
+    idempotencyKey String    @unique @map("idempotency_key")
+    createdAt      DateTime  @default(now()) @map("created_at")
+    updatedAt      DateTime  @updatedAt @map("updated_at")
+
+    faq CourseFaq @relation(fields: [faqId], references: [id], onDelete: Cascade)
+
+    @@unique([faqId, reporterId])
+    @@index([status, createdAt(sort: Desc)])
+    @@map("course_faq_reports")
 }
 
 model CommunityReport {
