@@ -82,6 +82,74 @@ describe('LearningController Certificate & Invariant Evaluation (TDD / ARC-115)'
     controller = new LearningController(mockPrisma, completionService);
   });
 
+  it('persists player progress and completes video when a CourseVersion duration is missing', async () => {
+    mockPrisma.enrollment.findUnique.mockResolvedValue({
+      id: 'enrollment-1', courseVersionId: 'version-1', revokedAt: null,
+    });
+    mockPrisma.lessonResumeState.findUnique.mockResolvedValue(null);
+    mockPrisma.lessonResumeState.upsert.mockResolvedValue({
+      id: 'resume-1', enrollmentId: 'enrollment-1', lessonVersionId: 'lesson-version-1', positionSec: 5,
+    });
+    mockPrisma.lessonProgress.upsert.mockResolvedValue({ id: 'progress-1', lastWatched: 5 });
+    courseClientMock.getCourseVersionById.mockResolvedValue({
+      id: 'version-1', courseId: 'course-1', versionNumber: 1,
+      sections: [{ lessons: [{
+        id: 'lesson-version-1', stableLessonKey: 'lesson:lesson-1', title: 'Short video', order: 1,
+        type: 'VIDEO', duration: 0, completionRule: { type: 'WATCH_THRESHOLD', thresholdPercent: 80 },
+      }] }],
+    });
+
+    const invalidDuration = await controller.updateLessonProgress({
+      headers: { 'x-trace-id': 'trace-video-invalid-duration' },
+      params: { lessonId: 'lesson-1' },
+      body: { courseId: 'course-1', lastWatched: 5, mediaDurationSec: 86_401 },
+      query: {}, method: 'POST', url: '/api/lessons/lesson-1/progress',
+      user: { userId: 'learner-1', userRole: 'STUDENT' },
+    });
+    expect(invalidDuration).toMatchObject({ success: false, code: 400, trace_id: 'trace-video-invalid-duration' });
+    expect(mockPrisma.lessonResumeState.upsert).not.toHaveBeenCalled();
+
+    const response = await controller.updateLessonProgress({
+      headers: { 'x-trace-id': 'trace-video-progress' },
+      params: { lessonId: 'lesson-1' },
+      body: { courseId: 'course-1', lastWatched: 5, mediaDurationSec: 5 },
+      query: {}, method: 'POST', url: '/api/lessons/lesson-1/progress',
+      user: { userId: 'learner-1', userRole: 'STUDENT' },
+    });
+
+    expect(response).toMatchObject({ success: true, code: 200, trace_id: 'trace-video-progress' });
+    expect(mockPrisma.lessonResumeState.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({ positionSec: 5 }),
+    }));
+    expect(mockPrisma.lessonProgress.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({ lastWatched: 5 }),
+    }));
+
+    mockPrisma.lessonResumeState.findUnique.mockResolvedValue({
+      id: 'resume-1', enrollmentId: 'enrollment-1', lessonVersionId: 'lesson-version-1', positionSec: 5,
+    });
+    mockPrisma.lessonCompletionEvidence.findUnique.mockResolvedValue(null);
+    mockPrisma.lessonCompletionEvidence.create.mockResolvedValue({ id: 'evidence-1' });
+    mockPrisma.$queryRaw.mockResolvedValue([]);
+    completionService.reconcileEnrollment.mockResolvedValue({
+      decision: { outcome: 'INELIGIBLE', evidenceSummary: { completedLessonKeys: ['lesson:lesson-1'] } },
+      certificate: null,
+    });
+
+    const completion = await controller.completeLesson({
+      headers: { 'x-trace-id': 'trace-video-complete' },
+      params: { lessonId: 'lesson-1' },
+      body: { courseId: 'course-1', mediaDurationSec: 5 },
+      query: {}, method: 'POST', url: '/api/lessons/lesson-1/complete',
+      user: { userId: 'learner-1', userRole: 'STUDENT' },
+    });
+
+    expect(completion).toMatchObject({ success: true, code: 200, trace_id: 'trace-video-complete' });
+    expect(mockPrisma.lessonCompletionEvidence.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ evidenceSnapshot: { watchedSeconds: 5, totalDuration: 5 } }),
+    }));
+  });
+
   it('returns the canonical certificate when CompletionDecision is completed', async () => {
     completionService.reconcileEnrollment.mockResolvedValue({
       decision: {

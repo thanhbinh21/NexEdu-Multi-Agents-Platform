@@ -65,6 +65,21 @@ function isKnownRelativeRoute(value: string, role?: string): boolean {
 
 export function resolveNotificationTarget(notification: NotificationTargetInput, role?: string): string {
   const metadata = recordMetadata(notification.metadata);
+
+  if (notification.type === 'QA_QUESTION_CREATED') {
+    const normalizedRole = role?.toUpperCase();
+    if (normalizedRole !== 'CREATOR' && normalizedRole !== 'INSTRUCTOR') return fallbackRouteByRole(role);
+
+    const safeId = (value: unknown) => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,160}$/.test(value) ? value : '';
+    const courseId = safeId(metadata?.courseId);
+    const questionId = safeId(metadata?.questionId);
+    const params = new URLSearchParams();
+    if (courseId) params.set('courseId', courseId);
+    if (questionId) params.set('questionId', questionId);
+    const query = params.toString();
+    return `/instructor/qa${query ? `?${query}` : ''}`;
+  }
+
   const routeValue = typeof metadata?.route === 'string'
     ? metadata.route
     : typeof metadata?.href === 'string'

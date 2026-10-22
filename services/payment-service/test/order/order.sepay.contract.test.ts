@@ -177,6 +177,46 @@ describe('OrderController SePay checkout contract', () => {
     expect(res.status).toHaveBeenCalledWith(201);
     expect(transactionOrderCreateMock).toHaveBeenCalledOnce();
     expect(sepayMock.buildSePayPaymentInfo).toHaveBeenCalled();
+    const paymentCode = transactionOrderCreateMock.mock.calls[0]![0].data.paymentCode as string;
+    // SePay extraction supports at most 30 alphanumeric characters after the prefix.
+    expect(paymentCode).toMatch(/^NEX[A-F0-9]{30}$/);
+    expect(sepayMock.buildSePayPaymentInfo).toHaveBeenCalledWith(
+      expect.anything(),
+      { orderCode: paymentCode, amount: 250_000 },
+    );
+    expect(orderEventsMock.appendOrderEvents).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.any(String),
+      expect.arrayContaining([
+        expect.objectContaining({ payload: expect.objectContaining({ paymentCode }) }),
+      ]),
+    );
+  });
+
+  it('reuses an unexpired legacy payment code without rewriting its order or QR', async () => {
+    process.env.PAYMENT_DEVELOPMENT_CHECKOUT_ENABLED = 'true';
+    const legacyOrder = await prismaMock.order.findUnique({ where: { id: 'order-1' } });
+    transactionOrderFindFirstMock.mockResolvedValueOnce(null).mockResolvedValueOnce(legacyOrder);
+    const res = response();
+
+    await new OrderController(prismaMock as never).createOrder(
+      { body: { courseId: 'course-1' }, headers: { 'x-trace-id': 'trace-legacy-code' } } as never,
+      res as never,
+    );
+
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        orderId: 'order-1',
+        paymentInfo: expect.objectContaining({ paymentCode: 'NEXEDU-ORDER-1' }),
+      }),
+    }));
+    expect(transactionOrderCreateMock).not.toHaveBeenCalled();
+    expect(orderEventsMock.appendOrderEvents).not.toHaveBeenCalled();
+    expect(sepayMock.buildSePayPaymentInfo).toHaveBeenCalledWith(
+      expect.anything(),
+      { orderCode: 'NEXEDU-ORDER-1', amount: 250_000 },
+    );
   });
 
   it('keeps completed access available while Course serving and new priced checkout are unavailable', async () => {

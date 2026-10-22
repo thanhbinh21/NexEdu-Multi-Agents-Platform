@@ -181,7 +181,15 @@ test('included CourseVersion Q&A leads to a reviewed FAQ and moderation hides it
     const questionList = await ok(creator, `/learning/api/courses/${courseId}/qa?courseVersionId=${course.activeVersionId}`);
     const createdQuestion = questionList.find((item: { title: string }) => item.title === questionTitle);
     expect(createdQuestion).toBeTruthy();
-    await waitForNotification(creator!, 'QA_QUESTION_CREATED', createdQuestion.id);
+    const questionNotification = await waitForNotification(creator!, 'QA_QUESTION_CREATED', createdQuestion.id);
+    expect(questionNotification.metadata).toMatchObject({ courseId, questionId: createdQuestion.id });
+
+    await creatorPage.getByRole('button', { name: /Thông báo/ }).click();
+    await creatorPage.getByRole('button').filter({ hasText: questionTitle }).click();
+    await creatorPage.waitForURL((url) => url.pathname === '/instructor/qa'
+      && url.searchParams.get('courseId') === courseId
+      && url.searchParams.get('questionId') === createdQuestion.id);
+    await expect(creatorPage.locator(`#qa-question-${createdQuestion.id}`)).toHaveAttribute('aria-current', 'true');
 
     const answerContent = 'Retry the same operation with the same idempotency key after a timeout; do not create a new request key.';
     const answerResult = await ok(creator, `/learning/api/courses/${courseId}/qa/${createdQuestion.id}/answers`, 'POST', {

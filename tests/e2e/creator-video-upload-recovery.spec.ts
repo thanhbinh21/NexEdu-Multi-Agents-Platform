@@ -197,6 +197,16 @@ test('Creator video upload, transcript gates, Skill composition and enrolled pla
         await expect.poll(() => video.evaluate(element => (element as HTMLVideoElement).seeking)).toBe(false);
         await player.locator('summary').filter({ hasText: 'Transcript đã duyệt' }).click();
         await expect(player.getByRole('list', { name: 'Transcript theo thời gian' })).toContainText(transcriptText);
+        await video.evaluate(async element => {
+          const video = element as HTMLVideoElement;
+          video.currentTime = 0;
+          video.playbackRate = 4;
+          await video.play();
+        });
+        const completeButton = player.getByRole('button', { name: 'Đánh dấu hoàn thành bài học', exact: true });
+        await expect(completeButton).toBeEnabled({ timeout: 10_000 });
+        await completeButton.click();
+        await expect(player.getByText(/Bạn đã hoàn thành bài học/)).toBeVisible({ timeout: 10_000 });
       }
     } finally { await learnerContext.close(); }
     const guestContext = await browser.newContext({ baseURL: process.env.E2E_BASE_URL || 'http://localhost:3000' });

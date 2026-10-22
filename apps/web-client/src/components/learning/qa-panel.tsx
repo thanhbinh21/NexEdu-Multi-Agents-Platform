@@ -113,6 +113,13 @@ export function QaPanel({ courseId, lessonId, supportEnabled }: { courseId: stri
         )}
       </div>
 
+      {!supportEnabled && (
+        <div role="status" aria-label="Trạng thái hỏi đáp" className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700">
+          <p className="font-semibold">Phiên bản khóa học này chưa bao gồm Q&A cùng Creator.</p>
+          <p className="mt-1 text-muted-foreground">Bạn vẫn có thể đọc FAQ ở trên. Câu hỏi mới chỉ mở trên phiên bản mà Creator đã bật Q&A.</p>
+        </div>
+      )}
+
       {supportEnabled && (
         <div className="space-y-4 border-t border-slate-200 pt-5">
           <div>

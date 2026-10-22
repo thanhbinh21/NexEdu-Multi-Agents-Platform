@@ -254,7 +254,7 @@ describe('Course publish command', () => {
     for (const creatorResourceKind of ['COURSE', 'SKILL'] as const) {
       const draft = {
         id: 'course-1', instructorId: 'owner-1', creatorResourceKind,
-        thumbnail: 'cover.jpg', price: 0, status: 'DRAFT',
+        thumbnail: 'cover.jpg', price: creatorResourceKind === 'COURSE' ? 99000 : 0, status: 'DRAFT',
       };
       const published = { ...draft, status: 'PUBLISHED' };
       prisma.course.findUnique.mockReset().mockResolvedValueOnce(draft).mockResolvedValueOnce(published);
@@ -271,11 +271,33 @@ describe('Course publish command', () => {
       expect(res.body.data).toMatchObject({ status: 'PUBLISHED', activeVersionId: 'version-1', activeVersionNumber: 1 });
       expect(publisher.publish).toHaveBeenCalledWith('course-1', expect.objectContaining({
         promise,
+        requirePaidCreatorQa: creatorResourceKind === 'COURSE',
         expectedSourceFingerprint: 'a'.repeat(64),
         traceId: 'trace-publish',
       }));
       expect(reviewService.publishApprovedSubmission).not.toHaveBeenCalled();
     }
+  });
+
+  it('passes the Creator Course Q&A policy from the authenticated role into preflight', async () => {
+    prisma.course.findUnique.mockResolvedValue({
+      id: 'course-1', instructorId: 'owner-1', creatorResourceKind: 'COURSE',
+      thumbnail: 'cover.jpg', price: 99000, draftPrice: 99000, draftRevision: 3,
+    });
+    (controller as any).validateCourseBeforePublish = vi.fn().mockResolvedValue(null);
+    publisher.preflight = vi.fn().mockResolvedValue({ ready: true, sourceFingerprint: 'a'.repeat(64), lessonCount: 1, assessmentCount: 1 });
+    const res = response();
+
+    await controller.preflightCoursePublish({
+      headers: { 'x-trace-id': 'trace-paid-creator-preflight' }, params: { id: 'course-1' },
+      user: { userId: 'owner-1', userRole: 'CREATOR' }, body: { promise },
+    } as any, res);
+
+    expect(res.statusCode).toBe(200);
+    expect(publisher.preflight).toHaveBeenCalledWith('course-1', expect.objectContaining({
+      requirePaidCreatorQa: true,
+      promise,
+    }));
   });
 
   it('keeps direct publish closed to legacy Instructor roles while allowing Creator single-video Courses', async () => {

@@ -32,6 +32,7 @@ interface EnrollButtonProps {
   isAccessStatusAvailable?: boolean;
   isFree?: boolean;
   price?: number;
+  resourceLabel?: 'Skill' | 'khóa học';
   returnToAfterLogin?: string;
   resourceVersionReviewRequired?: boolean;
   resourceVersionUnverified?: boolean;
@@ -39,7 +40,7 @@ interface EnrollButtonProps {
   currentVersionNumber?: number;
 }
 
-export function EnrollButton({ courseId, courseSlug, courseTitle, isEnrolled, isAccessRevoked = false, pendingOrder = null, isOrderHistoryAvailable = true, isAccessStatusAvailable = true, isFree = true, price = 0, returnToAfterLogin, resourceVersionReviewRequired = false, resourceVersionUnverified = false, currentResourceVersionId, currentVersionNumber }: EnrollButtonProps) {
+export function EnrollButton({ courseId, courseSlug, courseTitle, isEnrolled, isAccessRevoked = false, pendingOrder = null, isOrderHistoryAvailable = true, isAccessStatusAvailable = true, isFree = true, price = 0, resourceLabel = 'khóa học', returnToAfterLogin, resourceVersionReviewRequired = false, resourceVersionUnverified = false, currentResourceVersionId, currentVersionNumber }: EnrollButtonProps) {
   const router = useRouter();
   const { isAuthenticated } = useAppSelector((state) => state.auth);
   const [isLoading, setIsLoading] = useState(false);
@@ -89,7 +90,7 @@ export function EnrollButton({ courseId, courseSlug, courseTitle, isEnrolled, is
         } else if (currentAccess.data.status === 'REVOKED') {
           setErrorStr('Quyền học đã bị thu hồi. Ghi danh hoặc thanh toán lại không tự khôi phục quyền truy cập.');
         } else {
-          setErrorStr(result.message || 'Không thể ghi danh khóa học lúc này.');
+          setErrorStr(result.message || `Không thể ghi danh ${resourceLabel} lúc này.`);
         }
       } else {
         setErrorStr(result.message || 'Có lỗi xảy ra');
@@ -104,7 +105,7 @@ export function EnrollButton({ courseId, courseSlug, courseTitle, isEnrolled, is
 
     if (!orderRes.success || !orderRes.data?.paymentInfo) {
       if (orderRes.code === 401) {
-        setErrorStr('Vui lòng đăng nhập để mua khóa học');
+        setErrorStr(`Vui lòng đăng nhập để mua ${resourceLabel}`);
         setTimeout(() => router.push(withReturnIntent('/login', loginReturnTo)), 1500);
       } else if (orderRes.code === 409) {
         const currentAccess = await getEnrollmentStatusAction(courseId).catch(() => null);
@@ -125,7 +126,7 @@ export function EnrollButton({ courseId, courseSlug, courseTitle, isEnrolled, is
           ? 'Đơn hàng đã thanh toán nhưng quyền học chưa được xác nhận. Hãy kiểm tra trạng thái đơn hàng.'
           : detail.includes('active published version')
             ? 'Khóa học chưa có phiên bản đang công bố để tạo đơn. Vui lòng thử lại sau.'
-            : orderRes.message || 'Không thể tạo đơn cho khóa học này.');
+            : orderRes.message || `Không thể tạo đơn cho ${resourceLabel} này.`);
       } else {
         setErrorStr(orderRes.message || 'Không thể tạo đơn hàng');
       }
@@ -136,50 +137,48 @@ export function EnrollButton({ courseId, courseSlug, courseTitle, isEnrolled, is
   };
 
   if (isEnrolled) {
-    return (
-      <Button onClick={() => router.push(learnHref)}>Vào học ngay</Button>
-    );
+    return <Button className="w-full" onClick={() => router.push(learnHref)}>Vào học ngay</Button>;
   }
 
   if (isAccessRevoked) {
-    return <div className="max-w-sm space-y-2 text-right">
+    return <div className="space-y-2 text-left">
       <p role="status" className="text-sm font-semibold text-rose-700">Quyền học đã bị thu hồi. Ghi danh hoặc thanh toán lại không tự khôi phục quyền truy cập.</p>
-      <Button asChild variant="outline"><Link href={withNestedReturnIntent('/support', loginReturnTo)}>Liên hệ hỗ trợ</Link></Button>
+      <Button asChild variant="outline" className="w-full"><Link href={withNestedReturnIntent('/support', loginReturnTo)}>Liên hệ hỗ trợ</Link></Button>
     </div>;
   }
 
   if (!isEnrolled && resourceVersionUnverified) {
-    return <div className="space-y-2 text-right">
+    return <div className="space-y-2 text-left">
       <p role="status" className="text-sm font-semibold text-amber-800">Chưa xác minh được phiên bản Course đang công bố. Tải lại thông tin khóa học trước khi ghi danh.</p>
-      <Button type="button" variant="outline" onClick={() => router.refresh()}>Tải lại khóa học</Button>
+      <Button type="button" variant="outline" className="w-full" onClick={() => router.refresh()}>Tải lại khóa học</Button>
     </div>;
   }
 
   if (!isEnrolled && resourceVersionReviewRequired && reviewedResourceVersionId !== currentResourceVersionId) {
-    return <div className="max-w-sm space-y-2 text-right">
+    return <div className="space-y-2 text-left">
       <p role="status" className="text-sm font-semibold text-amber-800">Gợi ý nối tới phiên bản Course khác. Xem lại phiên bản, nội dung và giá hiện đang công bố trước khi ghi danh.</p>
-      <Button type="button" variant="outline" onClick={() => setReviewedResourceVersionId(currentResourceVersionId ?? null)}>
+      <Button type="button" variant="outline" className="w-full" onClick={() => setReviewedResourceVersionId(currentResourceVersionId ?? null)}>
         Tiếp tục với CourseVersion {currentVersionNumber ? `v${currentVersionNumber}` : 'hiện hành'}
       </Button>
     </div>;
   }
 
   if (!isAccessStatusAvailable) {
-    return <div className="space-y-2 text-right">
+    return <div className="space-y-2 text-left">
       <p role="status" className="text-sm font-semibold text-amber-800">Chưa xác minh được quyền học hiện có. Tải lại trạng thái trước khi ghi danh hoặc thanh toán.</p>
-      <Button type="button" variant="outline" onClick={() => router.refresh()}>Kiểm tra lại</Button>
+      <Button type="button" variant="outline" className="w-full" onClick={() => router.refresh()}>Kiểm tra lại</Button>
     </div>;
   }
 
-  if (isAuthenticated && !isOrderHistoryAvailable && !pendingOrder) {
-    return <div className="space-y-2 text-right">
+  if (isAuthenticated && !isFree && !isOrderHistoryAvailable && !pendingOrder) {
+    return <div className="space-y-2 text-left">
       <p role="status" className="text-sm font-semibold text-amber-800">Chưa kiểm tra được đơn hàng và quyền học hiện có. Tải lại trạng thái trước khi tạo đơn mới.</p>
-      <Button type="button" variant="outline" onClick={() => router.refresh()}>Kiểm tra lại</Button>
+      <Button type="button" variant="outline" className="w-full" onClick={() => router.refresh()}>Kiểm tra lại</Button>
     </div>;
   }
 
   return (
-    <div className="flex flex-col items-end gap-2">
+    <div className="flex w-full flex-col items-stretch gap-2">
       {pendingOrder ? (
         <PaymentStatusPanel
           orderId={pendingOrder.id}
@@ -193,12 +192,12 @@ export function EnrollButton({ courseId, courseSlug, courseTitle, isEnrolled, is
           triggerLabel={pendingOrder.status === 'COMPLETED' ? 'Kiểm tra quyền học đã thanh toán' : 'Tiếp tục đơn hàng đang chờ'}
         />
       ) : (
-        <Button onClick={handleClick} disabled={isLoading} className="font-bold px-8 shadow-md">
+        <Button onClick={handleClick} disabled={isLoading} className="w-full whitespace-normal px-3 text-center font-bold shadow-md">
           {isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
           {!isLoading && !isFree && <ShoppingCart className="mr-2 h-4 w-4" />}
           {isFree
-            ? 'Đăng ký miễn phí'
-            : `Mua khóa học — ${Number(price).toLocaleString('vi-VN')}đ`}
+            ? `Đăng ký ${resourceLabel} miễn phí`
+            : `Mua ${resourceLabel} — ${Number(price).toLocaleString('vi-VN')}đ`}
         </Button>
       )}
       {payment && (

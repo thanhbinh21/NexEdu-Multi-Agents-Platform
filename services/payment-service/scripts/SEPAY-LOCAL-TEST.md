@@ -2,7 +2,36 @@
 
 The NexEdu callback is `POST /payment/api/sepay/webhook` at Kong (`http://localhost:8000/payment/api/sepay/webhook` locally). The payment-service owner route behind Kong is `POST /api/sepay/webhook` on port `3003`.
 
-For SePay's dashboard, set the webhook destination to the public HTTPS Kong URL ending in `/payment/api/sepay/webhook`. SePay cannot reach `localhost`; this task does not establish a tunnel or public ingress. To test the local service without provider delivery, use the signed development helper below.
+For SePay's dashboard, set the webhook destination to the public HTTPS Kong URL ending in `/payment/api/sepay/webhook`. SePay cannot reach `localhost`. To test the local service without provider delivery, use the signed development helper below.
+
+## Authorized Test mode integration
+
+The 2026-10-22 authorization in Master Plan §0 permits a bounded provider-backed sandbox journey through the existing Kong runtime. Real transfers, settlement, payout and refund confirmation remain outside this scope.
+
+1. Enable **Test mode** in SePay. Under bank accounts, create a test account or copy the Live account into Test mode. Create a separate API token under Test mode → API Access and a separate JSON inbound webhook with HMAC-SHA256. Store the token and webhook secret only in the payment-service local `.env`.
+2. Verify the token using `GET https://userapi-sandbox.sepay.vn/v2/bank-accounts` with server-side Bearer authorization. Confirm the configured recipient appears before setting `SEPAY_SANDBOX_ACCOUNT` and `SEPAY_SANDBOX_CONFIRMED=true`. A matching number alone does not establish Test mode; Live tokens do not authenticate against the sandbox API.
+3. In Test mode → Configuration, enable payment-code recognition and add an active structure with prefix `NEX`, minimum and maximum suffix length **30**, and alphanumeric characters. New orders use 15 cryptographically random bytes as 30 uppercase hex characters; existing order codes are not rewritten.
+4. Reuse a persistent Dev Tunnel to Kong, with anonymous access for provider delivery:
+
+   ```powershell
+   devtunnel create nexedu-sepay --allow-anonymous
+   devtunnel port create nexedu-sepay -p 8000 --protocol http
+   devtunnel host nexedu-sepay
+   ```
+
+   Create the tunnel/port once; subsequently run only `devtunnel host nexedu-sepay`. Copy the HTTPS URL printed by the CLI and append `/payment/api/sepay/webhook` in the Test mode webhook. Keep the host process running.
+5. Start/restart Payment using the existing development runtime. Require HTTP 200 from `/payment/health` through both local Kong and the tunnel. Enable `PAYMENT_DEVELOPMENT_CHECKOUT_ENABLED` only for the authorized sandbox journey. Leave payout and development refund confirmation disabled.
+6. Create a development order through Kong for a published paid CourseVersion. Use Test mode → Simulate transaction with the exact amount and payment code; verify SePay extracted the entire code, the webhook result, order completion, pinned Learning enrollment and one earning. Replay must not duplicate those effects. Use existing contract tests for invalid signatures/amounts and retry boundaries. Clean up scenario data through owner workflows and disable development checkout after the bounded check.
+
+Reference: [SePay Test mode accounts](https://developer.sepay.vn/vi/tien-ich-khac/test-mode/tai-khoan-ngan-hang), [sandbox API token](https://developer.sepay.vn/vi/tien-ich-khac/test-mode/api-access), [payment-code structure](https://developer.sepay.vn/vi/tien-ich-khac/test-mode/cau-hinh), [Dev Tunnel CLI](https://learn.microsoft.com/en-us/azure/developer/dev-tunnels/cli-commands).
+
+### Verified checkpoint — 2026-10-22
+
+The bounded 49,000 VND development order completed from an actual SePay Test mode webhook through Dev Tunnel/Kong. HMAC was valid; the completion outbox was PUBLISHED, Learning enrolled the isolated learner against the purchased CourseVersion, and Payment created one AVAILABLE earning (34,300 VND Creator / 14,700 VND platform). A locally signed synthetic replay of the stored provider payload returned ALREADY_CONFIRMED; receipt, completion event, outbox, enrollment and earning counts remained one. Synthetic wrong-signature and wrong-amount probes were rejected without granting access. Focused Payment tests passed 47/47 and the service build passed.
+
+The initial provider failures were distinguished from successful delivery: HTTP 502 while Payment was stopped; then HTTP 400 when SePay's configured `DH` pattern left `code` empty. Saving the `NEX` + 30 alphanumeric suffix structure and sending a new simulation resolved extraction. Replaying an already-invalid payload does not populate its missing code.
+
+Cleanup suspended the scenario learner through Auth and resolved the expected negative/replay reconciliation records through Payment. Sandbox ledger/audit history remains retained. Checkout, development refund confirmation and payout creation are disabled afterward. Payment runs the existing `start` script with `NODE_ENV=development`; rebuild/restart after source or ENV changes. The development watcher had caused intermittent recompilation during verification. This checkpoint establishes sandbox delivery, not Live payment or settlement qualification.
 
 ## SePay dashboard authentication
 
@@ -20,7 +49,7 @@ Configure the payment-service development environment with:
 
 `SEPAY_API_TOKEN` is not used to authenticate callbacks or complete orders. Keep development checkout and refund confirmation flags false unless a separately authorized development scenario needs them. A placeholder `SEPAY_WEBHOOK_SECRET` is rejected at startup.
 
-Provider-backed checkout has not been qualified in the current local environment: `PAYMENT_DEVELOPMENT_CHECKOUT_ENABLED` is unset/false and the sandbox credentials are not verified against a real SePay transaction. Do not enable checkout for this readiness check. If a later authorized sandbox-order test needs it, set `PAYMENT_DEVELOPMENT_CHECKOUT_ENABLED=true` in the payment-service development `.env` and restart that service; turn it off again afterward. No step here creates a provider transfer or treats a callback as real settlement.
+Provider-backed checkout is not qualified merely by saving ENV or starting the service. Readiness probes below keep `PAYMENT_DEVELOPMENT_CHECKOUT_ENABLED` unset/false. The authorized Test mode journey above may temporarily enable it after sandbox account verification; turn it off again afterward. No probe below creates a provider transfer or treats a callback as real settlement.
 
 ## Send one local development callback
 
