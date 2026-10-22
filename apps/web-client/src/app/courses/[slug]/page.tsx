@@ -96,7 +96,8 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
     getCourseProgressAction(course.id),
     course.instructor?.slug ? getInstructorBySlugAction(course.instructor.slug).catch(() => null) : Promise.resolve(null),
     getEnrollmentStatusAction(course.id),
-    getMyOrdersAction(),
+    // Free enrollment creates no payment order, so it must not depend on Payment availability.
+    price > 0 ? getMyOrdersAction() : Promise.resolve(null),
   ]);
   const creatorCredibility = creatorProfileRes?.success ? creatorProfileRes.data?.profile.creatorCredibility : null;
   const requiredLessonCount = course.completionPolicy?.requiredLessonKeys?.length;
@@ -116,11 +117,31 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
   const canOpenCurrentVersionResources = Boolean(isEnrolled
     && course.activeVersionId
     && enrollmentStatusRes.data?.courseVersionId === course.activeVersionId);
-  const pendingOrder: OrderDto | null = isEnrolled || isAccessRevoked || !ordersRes.success
+  const pendingOrder: OrderDto | null = isEnrolled || isAccessRevoked || price === 0 || !ordersRes?.success
     ? null
     : [...(ordersRes.data ?? [])]
       .filter((order) => order.courseId === course.id && order.status !== 'REFUNDED')
       .sort((left, right) => right.createdAt.localeCompare(left.createdAt))[0] ?? null;
+  const enrollmentAction = (
+    <EnrollButton
+      courseId={course.id}
+      courseSlug={course.slug ?? slug}
+      courseTitle={course.title}
+      isEnrolled={isEnrolled}
+      isAccessRevoked={isAccessRevoked}
+      pendingOrder={pendingOrder}
+      isOrderHistoryAvailable={price === 0 || ordersRes?.success === true}
+      isAccessStatusAvailable={enrollmentStatusRes.success || enrollmentStatusRes.code === 401}
+      isFree={price === 0}
+      price={price}
+      resourceLabel={course.creatorResourceKind === 'SKILL' ? 'Skill' : 'khóa học'}
+      returnToAfterLogin={courseReturnPath}
+      resourceVersionReviewRequired={resourceVersionMismatch}
+      resourceVersionUnverified={resourceVersionUnverified}
+      currentResourceVersionId={course.activeVersionId}
+      currentVersionNumber={course.activeVersionNumber}
+    />
+  );
   const progressDataAvailable = isEnrolled
     && progressRes.success
     && progressRes.code === 200
@@ -148,8 +169,7 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
             Quay lại danh sách khóa học
           </Link>
         )}
-        <div className="flex flex-wrap items-center gap-3">
-          <EnrollButton courseId={course.id} courseSlug={course.slug ?? slug} courseTitle={course.title} isEnrolled={isEnrolled} isAccessRevoked={isAccessRevoked} pendingOrder={pendingOrder} isOrderHistoryAvailable={ordersRes.success} isAccessStatusAvailable={enrollmentStatusRes.success || enrollmentStatusRes.code === 401} isFree={price === 0} price={price} returnToAfterLogin={courseReturnPath} resourceVersionReviewRequired={resourceVersionMismatch} resourceVersionUnverified={resourceVersionUnverified} currentResourceVersionId={course.activeVersionId} currentVersionNumber={course.activeVersionNumber} />
+        <div className="flex flex-wrap items-center justify-end gap-3">
           <Link href={withNestedReturnIntent(`/community?contextType=COURSE&contextId=${encodeURIComponent(course.id)}`, courseReturnPath)} className="inline-flex items-center gap-2 rounded-xl border border-border/70 bg-white/70 px-4 py-2 text-sm font-semibold text-muted-foreground transition-colors hover:text-primary"><MessageCircle className="size-4" />Thảo luận khóa học</Link>
         </div>
       </div>
@@ -205,9 +225,9 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
           </div>
 
           <Card className="rounded-2xl border-white/70 bg-white/60">
-            <CardContent className="space-y-4 p-5">
+            <CardContent className="flex h-full flex-col gap-4 p-5">
               <div>
-                <p className="text-sm font-semibold text-muted-foreground">{creatorContent ? 'Giá nội dung' : 'Giá khóa học'}</p>
+                <p className="text-sm font-semibold text-muted-foreground">{creatorContent || course.creatorResourceKind === 'SKILL' ? 'Giá nội dung' : 'Giá khóa học'}</p>
                 <p className="mt-1 text-3xl font-extrabold text-primary">{formattedPrice}</p>
               </div>
               <div className="grid gap-3 text-sm">
@@ -225,6 +245,9 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
                   <Clock3 className="size-4" />
                   Cập nhật {updatedLabel}
                 </div>
+              </div>
+              <div className="mt-auto border-t border-border/60 pt-4">
+                {enrollmentAction}
               </div>
             </CardContent>
           </Card>

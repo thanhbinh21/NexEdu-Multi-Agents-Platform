@@ -652,7 +652,7 @@ export async function getCourseProgressAction(courseId: string) {
 
 export async function updateLessonProgressAction(
   lessonId: string,
-  data: { lastPosition: number; courseId: string } | boolean,
+  data: { lastPosition: number; courseId: string; mediaDurationSec?: number } | boolean,
   lastPosition = 0,
 ) {
   const payload = typeof data === 'boolean'
@@ -667,6 +667,9 @@ export async function updateLessonProgressAction(
           ),
         ),
         ...(data.courseId ? { courseId: data.courseId } : {}),
+        ...(typeof data.mediaDurationSec === 'number' && Number.isFinite(data.mediaDurationSec) && data.mediaDurationSec > 0
+          ? { mediaDurationSec: Math.floor(data.mediaDurationSec) }
+          : {}),
       };
 
   return callApi<LessonProgressDto>(

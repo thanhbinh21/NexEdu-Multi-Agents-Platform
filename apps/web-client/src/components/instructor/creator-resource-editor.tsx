@@ -417,6 +417,8 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
   const [completionSummary, setCompletionSummary] = useState('');
   const [accessibilitySummary, setAccessibilitySummary] = useState('');
   const [hasDirectSupport, setHasDirectSupport] = useState(false);
+  const creatorCourseQnaRequired = actorRole === 'CREATOR' && !isSkill && pricingMode === 'PAID';
+  const qnaEnabled = hasDirectSupport || creatorCourseQnaRequired;
   const [expectedResponseWindowHours, setExpectedResponseWindowHours] = useState('');
   const [supportTermsSummary, setSupportTermsSummary] = useState('');
   const [instructorRelevanceStatement, setInstructorRelevanceStatement] = useState('');
@@ -482,7 +484,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
     optionalPracticeMinutes,
     completionSummary,
     accessibilitySummary,
-    hasDirectSupport,
+    hasDirectSupport: qnaEnabled,
     expectedResponseWindowHours,
     supportTermsSummary,
     instructorRelevanceStatement,
@@ -491,7 +493,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
   }), [title, categoryId, level, language, description, thumbnail, price, pricingMode,
     outcomesText, targetLearnersText, prerequisitesText, workload,
     guidedLearningMinutes, optionalPracticeMinutes, completionSummary,
-    accessibilitySummary, hasDirectSupport, expectedResponseWindowHours,
+    accessibilitySummary, qnaEnabled, expectedResponseWindowHours,
     supportTermsSummary, instructorRelevanceStatement, requiredAssessmentKeys, outcomeMappings]);
   const currentDraftFingerprint = useMemo(() => draftFingerprint(currentDraftFields), [currentDraftFields]);
   const publishInput = useMemo<CoursePublishInput>(() => {
@@ -512,7 +514,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
         language,
         completionSummary: completionSummary.trim(),
         accessibilitySummary: accessibilitySummary.trim() || undefined,
-        supportPromise: hasDirectSupport ? {
+        supportPromise: qnaEnabled ? {
           hasDirectSupport: true,
           supportedTypes: ['QA_QUESTION'],
           expectedResponseWindowHours: expectedResponseWindowHours.trim() ? Number(expectedResponseWindowHours) : null,
@@ -526,7 +528,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
     };
   }, [thumbnail, requiredAssessmentKeys, outcomeMappings, outcomesText, targetLearnersText, prerequisitesText,
     workload, guidedLearningMinutes, optionalPracticeMinutes, language, completionSummary, accessibilitySummary,
-    hasDirectSupport, expectedResponseWindowHours, supportTermsSummary, instructorRelevanceStatement, price, course?.activeVersionId, course?.completionPolicy?.completionMode]);
+    qnaEnabled, expectedResponseWindowHours, supportTermsSummary, instructorRelevanceStatement, price, course?.activeVersionId, course?.completionPolicy?.completionMode]);
   const authoringDraft = useMemo<NonNullable<CourseDto['authoringDraft']>>(() => ({
     promise: publishInput.promise,
     completionPolicy: {
@@ -781,7 +783,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
     if (title.trim().length < 3) { setStatus('error', 'Tiêu đề cần ít nhất 3 ký tự.'); return false; }
     if (!categoryId.trim()) { setStatus('error', 'Vui lòng chọn danh mục.'); return false; }
 
-    const savedFields = lastServerDraftRef.current ?? currentDraftFields;
+    const savedFields = { ...(lastServerDraftRef.current ?? currentDraftFields), hasDirectSupport: qnaEnabled };
     const toLines = (value: string) => value.split('\n').map((item) => item.trim()).filter(Boolean);
     const originalCreatorContent = course.authoringDraft?.creatorContent ?? course.creatorContent;
     if (savedFields.hasDirectSupport && !savedFields.supportTermsSummary.trim()) {
@@ -863,7 +865,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
     setLastSavedAt(new Date());
     if (!silent) setStatus('success', 'Đã lưu thông tin cơ bản.');
     return true;
-  }, [course, title, categoryId, level, language, currentDraftFields, currentDraftFingerprint, localDraftKey]);
+  }, [course, title, categoryId, level, language, currentDraftFields, currentDraftFingerprint, localDraftKey, qnaEnabled]);
 
 
   const saveTemplateSelection = useCallback(async (): Promise<boolean> => {
@@ -2179,20 +2181,28 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <p className="font-semibold text-sm text-foreground">Cam kết hỗ trợ từ Creator (Support Promise)</p>
-                        <p className="text-xs text-muted-foreground">Q&A là tùy chọn theo CourseVersion. Không đặt thời hạn phản hồi mặc định.</p>
+                        <p id="creator-qa-policy" className="text-xs text-muted-foreground">
+                          {creatorCourseQnaRequired
+                            ? 'Khóa học Creator trả phí bắt buộc có Q&A trong CourseVersion này. Không đặt thời hạn phản hồi mặc định.'
+                            : actorRole === 'CREATOR' && !isSkill
+                              ? 'Khóa học Creator miễn phí có thể bật hoặc tắt Q&A theo CourseVersion. Không đặt thời hạn phản hồi mặc định.'
+                              : 'Q&A là tùy chọn theo CourseVersion. Không đặt thời hạn phản hồi mặc định.'}
+                        </p>
                       </div>
-                      <label className="flex items-center gap-2 cursor-pointer text-sm font-semibold text-foreground">
+                      <label className={`flex items-center gap-2 text-sm font-semibold text-foreground ${creatorCourseQnaRequired ? 'cursor-not-allowed' : 'cursor-pointer'}`}>
                         <input
                           type="checkbox"
                           id="has-direct-support"
-                          checked={hasDirectSupport}
+                          checked={qnaEnabled}
+                          disabled={creatorCourseQnaRequired}
+                          aria-describedby="creator-qa-policy"
                           onChange={(e) => setHasDirectSupport(e.target.checked)}
                           className="size-4 rounded border-slate-300 text-primary focus:ring-primary"
                         />
-                        Cho phép học viên đặt câu hỏi Q&A
+                        {creatorCourseQnaRequired ? 'Q&A bắt buộc cho khóa trả phí' : 'Cho phép học viên đặt câu hỏi Q&A'}
                       </label>
                     </div>
-                    {hasDirectSupport && (
+                    {qnaEnabled && (
                       <div className="grid gap-3 pt-2 sm:grid-cols-2">
                         <div>
                           <label htmlFor="response-window-hours" className="mb-1 block text-xs font-semibold text-foreground">Thời gian phản hồi dự kiến (giờ, tùy chọn)</label>
@@ -2219,7 +2229,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
                         </div>
                       </div>
                     )}
-                    {!hasDirectSupport && (
+                    {!qnaEnabled && (
                       <p className="text-xs text-slate-500 italic">
                         {resourceTitle} được đánh dấu là tự học (self-paced), không cam kết giải đáp 1-1.
                       </p>

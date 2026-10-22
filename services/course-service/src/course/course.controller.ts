@@ -1775,6 +1775,7 @@ export class CourseController {
       }
 
       const result = await this.courseVersionService.preflight(course.id, {
+        requirePaidCreatorQa: userRole.toUpperCase() === 'CREATOR' && course.creatorResourceKind === 'COURSE',
         promise: payload.promise,
         completionMode: payload.completionMode,
         requiredAssessmentKeys: payload.requiredAssessmentKeys,
@@ -3027,6 +3028,7 @@ export class CourseController {
         }
 
         const publishResult = await this.courseVersionService.publish(course.id, {
+          requirePaidCreatorQa: course.creatorResourceKind === 'COURSE',
           promise: payload.promise,
           completionMode: payload.completionMode,
           requiredAssessmentKeys: payload.requiredAssessmentKeys,

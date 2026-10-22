@@ -38,6 +38,46 @@ function prismaMock() {
 }
 
 describe('Course publish preflight', () => {
+  it('requires Q&A for paid Creator Courses while keeping it optional for free Courses', () => {
+    const creatorCourse = { ...course, creatorResourceKind: 'COURSE', price: 99000, draftPrice: 99000 };
+    const creatorInput = { ...input, requirePaidCreatorQa: true };
+
+    expect(() => buildPublishedSnapshot(creatorCourse as any, creatorInput))
+      .toThrow('Paid Creator courses must include Q&A support');
+    expect(() => buildPublishedSnapshot({ ...creatorCourse, price: 0, draftPrice: 0 } as any, creatorInput))
+      .not.toThrow();
+    expect(() => buildPublishedSnapshot({ ...creatorCourse, creatorResourceKind: 'SKILL' } as any, creatorInput))
+      .not.toThrow();
+    expect(() => buildPublishedSnapshot(creatorCourse as any, input))
+      .not.toThrow();
+
+    const paidWithQa = {
+      ...creatorInput,
+      promise: {
+        ...creatorInput.promise,
+        supportPromise: {
+          hasDirectSupport: true,
+          supportedTypes: ['QA_QUESTION'],
+          supportTermsSummary: 'Questions about course lessons.',
+        },
+      },
+    };
+    expect(() => buildPublishedSnapshot(creatorCourse as any, paidWithQa)).not.toThrow();
+    expect(() => buildPublishedSnapshot({ ...creatorCourse, price: 0, draftPrice: 0 } as any, paidWithQa)).not.toThrow();
+  });
+
+  it('uses the paid Creator Q&A rule in both preflight and publish', async () => {
+    const paidCreatorCourse = { ...course, creatorResourceKind: 'COURSE', price: 99000, draftPrice: 99000 };
+    const prisma = prismaMock();
+    prisma.course.findUnique.mockResolvedValue(paidCreatorCourse);
+    const service = new CourseVersionService(prisma as any);
+    const creatorInput = { ...input, requirePaidCreatorQa: true };
+
+    await expect(service.preflight('course-1', creatorInput)).rejects.toThrow('Paid Creator courses must include Q&A support');
+    await expect(service.publish('course-1', creatorInput)).rejects.toThrow('Paid Creator courses must include Q&A support');
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
   it('freezes the effective category in the version fingerprint', () => {
     const categorizedCourse = {
       ...course,

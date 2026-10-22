@@ -112,6 +112,8 @@ function SingleVideoCourseEditorPage({ courseId, actorId, actorRole }: { courseI
   const [resources, setResources] = useState<CreatorResource[]>([]);
   const [sources, setSources] = useState<SourceDraft[]>([]);
   const [qaSupportIncluded, setQaSupportIncluded] = useState(false);
+  const qnaRequired = isCreator && accessMode === 'PAID';
+  const qnaIncluded = qaSupportIncluded || qnaRequired;
   const [expectedResponseWindowHours, setExpectedResponseWindowHours] = useState('');
   const [supportTermsSummary, setSupportTermsSummary] = useState('');
   const [videoUrl, setVideoUrl] = useState('');
@@ -247,7 +249,7 @@ function SingleVideoCourseEditorPage({ courseId, actorId, actorRole }: { courseI
 
   const buildCreatorContent = (): CreatorContentSnapshot | null => {
     if (!lesson) return null;
-    if (qaSupportIncluded && !supportTermsSummary.trim()) {
+    if (qnaIncluded && !supportTermsSummary.trim()) {
       setStatus('error', 'Hãy mô tả phạm vi câu hỏi Q&A trước khi lưu policy hỗ trợ.');
       return null;
     }
@@ -281,7 +283,7 @@ function SingleVideoCourseEditorPage({ courseId, actorId, actorRole }: { courseI
         ...(source.locator?.trim() ? { locator: source.locator.trim() } : {}),
         ...(source.accessedAt ? { accessedAt: source.accessedAt } : {}),
       } satisfies ContentSourceReference)),
-      support: qaSupportIncluded
+      support: qnaIncluded
         ? { mode: 'INCLUDED', types: ['QA_QUESTION'], termsSummary: supportTermsSummary.trim() }
         : { mode: 'NONE' },
     };
@@ -296,7 +298,7 @@ function SingleVideoCourseEditorPage({ courseId, actorId, actorRole }: { courseI
     optionalPracticeMinutes: null,
     language: 'vi',
     completionSummary: 'Xem video chính và tài liệu đi kèm.',
-    supportPromise: qaSupportIncluded
+    supportPromise: qnaIncluded
       ? {
           hasDirectSupport: true,
           supportedTypes: ['QA_QUESTION'],
@@ -885,7 +887,9 @@ function SingleVideoCourseEditorPage({ courseId, actorId, actorRole }: { courseI
               <option value="PAID">Trả phí</option>
             </select>
             {accessMode === 'PAID' && <Input aria-label="Giá nội dung" type="number" min={1} step={1} value={price} onChange={(event) => { setPrice(event.target.value); markDirty(); }} placeholder="Giá (VND)" className="rounded-xl" />}
-            <p className="text-xs text-muted-foreground">{qaSupportIncluded ? 'Policy Q&A được lưu theo CourseVersion.' : 'Q&A đang tắt cho CourseVersion mới.'}</p>
+            <p className="text-xs text-muted-foreground">{qnaRequired
+              ? 'Course trả phí bắt buộc có Q&A trong CourseVersion này.'
+              : qnaIncluded ? 'Policy Q&A được lưu theo CourseVersion.' : 'Q&A đang tắt cho CourseVersion mới.'}</p>
           </div>
           <div className="space-y-2">
             <label htmlFor="single-video-audience" className="text-sm font-semibold">Người xem phù hợp *</label>
@@ -1024,11 +1028,18 @@ function SingleVideoCourseEditorPage({ courseId, actorId, actorRole }: { courseI
         <CardHeader className="border-b border-white/50 pb-4"><CardTitle className="text-base font-bold text-foreground">Quyền truy cập và Q&A</CardTitle><CardDescription className="text-xs text-muted-foreground">Policy được đóng băng theo CourseVersion và hiển thị trước khi ghi danh.</CardDescription></CardHeader>
         <CardContent className="space-y-3 pt-5 text-sm">
           <p className="font-semibold">{accessMode === 'FREE' ? 'Miễn phí' : price.trim() ? `Trả phí · ${Number(price).toLocaleString('vi-VN')} ₫` : 'Trả phí · cần nhập giá'}</p>
-          <label htmlFor="single-video-qa-enabled" className="flex cursor-pointer items-start gap-3 rounded-xl border border-border bg-background/70 p-3">
-            <input id="single-video-qa-enabled" type="checkbox" checked={qaSupportIncluded} onChange={(event) => { setQaSupportIncluded(event.target.checked); markDirty(); }} className="mt-1 size-4 rounded border-slate-300 text-primary focus:ring-primary" />
-            <span><span className="block font-semibold">Cho phép học viên hỏi Creator</span><span className="mt-1 block text-xs text-muted-foreground">Chỉ enrollment hợp lệ ghim CourseVersion này mới có thể dùng Q&A.</span></span>
+          <label htmlFor="single-video-qa-enabled" className={`flex items-start gap-3 rounded-xl border border-border bg-background/70 p-3 ${qnaRequired ? 'cursor-not-allowed' : 'cursor-pointer'}`}>
+            <input id="single-video-qa-enabled" type="checkbox" checked={qnaIncluded} disabled={qnaRequired} aria-describedby="single-video-qa-policy" onChange={(event) => { setQaSupportIncluded(event.target.checked); markDirty(); }} className="mt-1 size-4 rounded border-slate-300 text-primary focus:ring-primary" />
+            <span>
+              <span className="block font-semibold">{qnaRequired ? 'Q&A bắt buộc cho khóa trả phí' : 'Cho phép học viên hỏi Creator'}</span>
+              <span id="single-video-qa-policy" className="mt-1 block text-xs text-muted-foreground">
+                {qnaRequired
+                  ? 'Course trả phí cần có Q&A trong phiên bản được publish. Không đặt thời hạn phản hồi mặc định.'
+                  : 'Course miễn phí có thể bật hoặc tắt Q&A. Chỉ enrollment hợp lệ ghim CourseVersion này mới có thể dùng Q&A.'}
+              </span>
+            </span>
           </label>
-          {qaSupportIncluded ? (
+          {qnaIncluded ? (
             <div className="grid gap-3 sm:grid-cols-2">
               <label htmlFor="single-video-qa-terms" className="grid gap-1 text-xs font-semibold">Phạm vi câu hỏi *<textarea id="single-video-qa-terms" value={supportTermsSummary} onChange={(event) => { setSupportTermsSummary(event.target.value); markDirty(); }} maxLength={2000} className="min-h-20 rounded-xl border border-input bg-background/80 p-3 text-sm font-normal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" placeholder="Nêu chủ đề câu hỏi Creator sẽ phản hồi" /></label>
               <label htmlFor="single-video-response-hours" className="grid content-start gap-1 text-xs font-semibold">Thời gian phản hồi dự kiến (giờ, tùy chọn)<Input id="single-video-response-hours" type="number" min={1} max={168} value={expectedResponseWindowHours} onChange={(event) => { setExpectedResponseWindowHours(event.target.value); markDirty(); }} placeholder="Không cam kết thời hạn" className="rounded-xl text-sm font-normal" /></label>

@@ -842,10 +842,11 @@ export class LearningController {
     const traceId = (req.headers['x-trace-id'] as string) || '';
     const userId = req.user?.userId || '';
     const { lessonId } = req.params;
-    const { lastWatched, courseId: requestedCourseId, revision } = (req.body ?? {}) as {
+    const { lastWatched, courseId: requestedCourseId, revision, mediaDurationSec } = (req.body ?? {}) as {
       lastWatched?: number;
       courseId?: string;
       revision?: number;
+      mediaDurationSec?: number;
     };
 
     try {
@@ -882,9 +883,22 @@ export class LearningController {
       if (!version || !versionLesson || version.courseId !== courseId) {
         return res.status(409).json({ success: false, code: 409, message: 'Bài học không thuộc phiên bản đã ghi danh', data: null, trace_id: traceId });
       }
+      if (mediaDurationSec !== undefined && (
+        typeof mediaDurationSec !== 'number'
+        || !Number.isFinite(mediaDurationSec)
+        || mediaDurationSec < 1
+        || mediaDurationSec > 86_400
+      )) {
+        return res.status(400).json({
+          success: false, code: 400, message: 'mediaDurationSec must be between 1 and 86400 seconds', data: null, trace_id: traceId,
+        });
+      }
+      const progressDuration = versionLesson.type === 'VIDEO' && mediaDurationSec !== undefined
+        ? Math.floor(mediaDurationSec)
+        : versionLesson.duration;
       const nextPosition = Math.min(
         Math.max(0, Number.isFinite(lastWatched) ? Math.floor(lastWatched ?? 0) : 0),
-        Math.max(0, versionLesson.duration),
+        Math.max(0, progressDuration),
       );
       const existingResume = await this.prisma.lessonResumeState.findUnique({
         where: { enrollmentId_lessonVersionId: { enrollmentId: enrollment.id, lessonVersionId: versionLesson.id } },

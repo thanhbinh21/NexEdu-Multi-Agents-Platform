@@ -1,13 +1,13 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import {
   CheckCircle2,
   Filter,
   HelpCircle,
   Loader2,
-  MessageSquare,
   RefreshCw,
   Send,
   User,
@@ -31,9 +31,21 @@ import {
 } from '@/app/actions/qa';
 
 export default function InstructorQaInboxPage() {
+  return (
+    <Suspense fallback={<LoadingState title="Đang tải hộp thư Q&A..." />}>
+      <InstructorQaInboxContent />
+    </Suspense>
+  );
+}
+
+function InstructorQaInboxContent() {
+  const searchParams = useSearchParams();
+  const requestedCourseId = searchParams.get('courseId')?.trim() || '';
+  const requestedQuestionId = searchParams.get('questionId')?.trim() || '';
   const [courses, setCourses] = useState<CourseDto[]>([]);
   const [selectedCourseId, setSelectedCourseId] = useState<string>('');
   const [questions, setQuestions] = useState<QaQuestion[]>([]);
+  const [questionsCourseId, setQuestionsCourseId] = useState('');
   const [filterUnanswered, setFilterUnanswered] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadingQuestions, setLoadingQuestions] = useState(false);
@@ -41,6 +53,7 @@ export default function InstructorQaInboxPage() {
   const [replyContentByQuestion, setReplyContentByQuestion] = useState<Record<string, string>>({});
   const [submittingQuestionId, setSubmittingQuestionId] = useState('');
   const answerRequestKeys = useRef(new Map<string, string>());
+  const appliedCourseQuery = useRef<string | null>(null);
 
   // Load instructor courses
   useEffect(() => {
@@ -49,9 +62,6 @@ export default function InstructorQaInboxPage() {
       const res = await getInstructorCoursesAction();
       if (res.success && res.data) {
         setCourses(res.data);
-        if (res.data.length > 0) {
-          setSelectedCourseId(res.data[0].id);
-        }
       } else {
         setErrorMessage(res.message || 'Không thể tải danh sách khóa học.');
       }
@@ -59,6 +69,14 @@ export default function InstructorQaInboxPage() {
     }
     void loadCourses();
   }, []);
+
+  useEffect(() => {
+    if (courses.length === 0 || appliedCourseQuery.current === requestedCourseId) return;
+
+    appliedCourseQuery.current = requestedCourseId;
+    const requestedCourse = courses.find((course) => course.id === requestedCourseId);
+    setSelectedCourseId(requestedCourse?.id || courses[0].id);
+  }, [courses, requestedCourseId]);
 
   // Load Q&A questions for selected course
   const loadQuestions = useCallback(async (courseId: string, unanswered: boolean) => {
@@ -68,7 +86,9 @@ export default function InstructorQaInboxPage() {
     const res = await listQuestionsAction(courseId, undefined, unanswered);
     if (res.success && res.data) {
       setQuestions(res.data);
+      setQuestionsCourseId(courseId);
     } else {
+      setQuestionsCourseId('');
       setErrorMessage(res.message || 'Không thể tải danh sách câu hỏi Q&A.');
     }
     setLoadingQuestions(false);
@@ -83,6 +103,16 @@ export default function InstructorQaInboxPage() {
     }
     return undefined;
   }, [selectedCourseId, filterUnanswered, loadQuestions]);
+
+  useEffect(() => {
+    if (!requestedQuestionId || loadingQuestions || !selectedCourseId || questionsCourseId !== selectedCourseId) return;
+    const target = document.getElementById(`qa-question-${requestedQuestionId}`);
+    if (!target) return;
+
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    target.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'center' });
+    target.focus({ preventScroll: true });
+  }, [loadingQuestions, questions, questionsCourseId, requestedQuestionId, selectedCourseId]);
 
   const handleSendReply = async (questionId: string) => {
     const content = (replyContentByQuestion[questionId] || '').trim();
@@ -196,12 +226,18 @@ export default function InstructorQaInboxPage() {
           questions.map((q) => {
             const hasAnswers = q.answers && q.answers.length > 0;
             const replyText = replyContentByQuestion[q.id] || '';
+            const isNotificationTarget = q.id === requestedQuestionId;
 
             return (
               <Card
                 key={q.id}
+                id={`qa-question-${q.id}`}
+                tabIndex={isNotificationTarget ? -1 : undefined}
+                aria-current={isNotificationTarget ? 'true' : undefined}
                 className={`rounded-2xl border border-white/60 bg-white/60 backdrop-blur-md shadow-sm transition-all ${
                   !hasAnswers ? 'border-amber-300/80 bg-amber-50/30' : ''
+                } ${
+                  isNotificationTarget ? 'ring-2 ring-primary ring-offset-2' : ''
                 }`}
               >
                 <CardHeader className="pb-3">

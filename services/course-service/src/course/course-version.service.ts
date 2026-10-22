@@ -119,6 +119,8 @@ function sameServingTranscripts(
 }
 
 export interface PublishCourseVersionInput {
+  /** Set only by the authenticated Creator publish/preflight route for Creator Courses. */
+  requirePaidCreatorQa?: boolean;
   completionMode?: 'CONTENT_ONLY' | 'ASSESSED';
   promise: CoursePromise;
   requiredAssessmentKeys?: string[];
@@ -191,11 +193,17 @@ export function buildPublishedSnapshot(course: LegacyCourse, input: PublishCours
     }
   }
   const promise = validateCoursePromise(input.promise, { allowEmptyOutcomes: Boolean(creatorContent) });
+  const paidCreatorCourseRequiresQa = input.requirePaidCreatorQa === true
+    && (course.creatorResourceKind ?? 'COURSE') === 'COURSE'
+    && Number(course.draftPrice ?? course.price) > 0;
+  const promiseIncludesQa = promise.supportPromise?.hasDirectSupport === true
+    && promise.supportPromise.supportedTypes?.includes('QA_QUESTION') === true;
+  if (paidCreatorCourseRequiresQa && !promiseIncludesQa) {
+    throw new UnprocessableEntityException('Paid Creator courses must include Q&A support in the published CourseVersion');
+  }
   if (creatorContent) {
     const creatorContentIncludesQa = creatorContent.support.mode === 'INCLUDED'
       && creatorContent.support.types?.includes('QA_QUESTION') === true;
-    const promiseIncludesQa = promise.supportPromise?.hasDirectSupport === true
-      && promise.supportPromise.supportedTypes?.includes('QA_QUESTION') === true;
     if (creatorContentIncludesQa !== promiseIncludesQa) {
       throw new UnprocessableEntityException('Single-video Q&A policy must match the Course support promise');
     }
