@@ -429,3 +429,110 @@ export function validatePersonalResourceSelections(
 
   return errors;
 }
+export type CreatorResourceKind = 'COURSE' | 'SKILL';
+
+export const CreatorResourceKindSchema = {
+  parse(value: unknown): CreatorResourceKind {
+    if (value === 'COURSE' || value === 'SKILL') return value;
+    throw new CreatorContractError('CREATOR_RESOURCE_KIND_INVALID');
+  },
+};
+
+export interface CreatorSkillImportCommand {
+  commandId: string;
+  expectedRevision: number;
+  sourceSkillId: string;
+  sourceVersionId: string;
+  replaceExisting: boolean;
+}
+
+export const CreatorSkillImportCommandSchema = {
+  parse(value: unknown): CreatorSkillImportCommand {
+    if (!record(value)) throw new CreatorContractError('SKILL_IMPORT_COMMAND_INVALID');
+    const allowed = ['commandId', 'expectedRevision', 'sourceSkillId', 'sourceVersionId', 'replaceExisting'];
+    if (Object.keys(value).some((key) => !allowed.includes(key))) throw new CreatorContractError('SKILL_IMPORT_COMMAND_INVALID');
+    if (typeof value.commandId !== 'string' || !UUID_REGEX.test(value.commandId)
+      || typeof value.expectedRevision !== 'number' || !Number.isSafeInteger(value.expectedRevision) || value.expectedRevision < 0
+      || typeof value.sourceSkillId !== 'string' || !value.sourceSkillId.trim() || value.sourceSkillId.length > 100
+      || typeof value.sourceVersionId !== 'string' || !value.sourceVersionId.trim() || value.sourceVersionId.length > 100
+      || (value.replaceExisting !== undefined && typeof value.replaceExisting !== 'boolean')) {
+      throw new CreatorContractError('SKILL_IMPORT_COMMAND_INVALID');
+    }
+    return {
+      commandId: value.commandId,
+      expectedRevision: value.expectedRevision,
+      sourceSkillId: value.sourceSkillId,
+      sourceVersionId: value.sourceVersionId,
+      replaceExisting: value.replaceExisting === true,
+    };
+  },
+};
+
+export interface CreatorSkillCompositionEntry {
+  sourceSkillId: string;
+  sourceSkillTitle: string;
+  sourceVersionId: string;
+  sourceVersionNumber: number;
+  sourceFingerprint: string;
+  targetSectionKeys: string[];
+  targetLessonKeys: string[];
+}
+
+export interface CreatorSkillComposition {
+  schemaVersion: 1;
+  imports: CreatorSkillCompositionEntry[];
+}
+
+function isCreatorSkillCompositionEntry(value: unknown): value is CreatorSkillCompositionEntry {
+  if (!record(value)) return false;
+  return typeof value.sourceSkillId === 'string' && value.sourceSkillId.length > 0 && value.sourceSkillId.length <= 100
+    && typeof value.sourceSkillTitle === 'string' && value.sourceSkillTitle.trim().length > 0 && value.sourceSkillTitle.length <= 160
+    && typeof value.sourceVersionId === 'string' && value.sourceVersionId.length > 0 && value.sourceVersionId.length <= 100
+    && typeof value.sourceVersionNumber === 'number' && Number.isSafeInteger(value.sourceVersionNumber) && value.sourceVersionNumber > 0
+    && typeof value.sourceFingerprint === 'string' && value.sourceFingerprint.length > 0 && value.sourceFingerprint.length <= 128
+    && Array.isArray(value.targetSectionKeys) && value.targetSectionKeys.length > 0 && value.targetSectionKeys.length <= 100
+    && value.targetSectionKeys.every((key) => typeof key === 'string' && key.length > 0 && key.length <= 100)
+    && Array.isArray(value.targetLessonKeys) && value.targetLessonKeys.length > 0 && value.targetLessonKeys.length <= 1000
+    && value.targetLessonKeys.every((key) => typeof key === 'string' && key.length > 0 && key.length <= 100);
+}
+
+export const CreatorSkillCompositionSchema = {
+  parse(value: unknown): CreatorSkillComposition {
+    const result = this.safeParse(value);
+    if (!result.success) throw new CreatorContractError('SKILL_COMPOSITION_INVALID');
+    return result.data;
+  },
+  safeParse(value: unknown): { success: true; data: CreatorSkillComposition } | { success: false } {
+    if (!record(value) || Object.keys(value).some((key) => !['schemaVersion', 'imports'].includes(key))
+      || value.schemaVersion !== 1 || !Array.isArray(value.imports) || value.imports.length > 100
+      || !value.imports.every(isCreatorSkillCompositionEntry)
+      || new Set(value.imports.map((entry) => (entry as CreatorSkillCompositionEntry).sourceSkillId)).size !== value.imports.length) {
+      return { success: false };
+    }
+    return { success: true, data: value as unknown as CreatorSkillComposition };
+  },
+};
+
+export interface CreatorSkillImportResult extends Record<string, unknown> {
+  courseId: string;
+  draftRevision: number;
+  sourceSkillId: string;
+  sourceVersionId: string;
+  importedLessonCount: number;
+  sections: Array<{
+    id: string;
+    title: string;
+    order: number;
+    lessons: Array<{
+      id: string;
+      title: string;
+      order: number;
+      duration: number;
+      sourceType: 'UPLOAD' | 'YOUTUBE';
+      videoUrl: string | null;
+      mediaAssetId: string | null;
+      content: string | null;
+      isFree: boolean;
+    }>;
+  }>;
+}

@@ -9,6 +9,19 @@ describe('new content policy and legacy dispatch', () => {
     expect(creatorAllowsDedicatedQa({ ...content, support: { mode: 'INCLUDED', types: ['QA_QUESTION'], termsSummary: 'Questions on this topic.' } })).toBe(true);
     expect(creatorAllowsDedicatedQa({ ...content, support: { mode: 'INCLUDED', types: ['QA_QUESTION'] } })).toBe(false);
   });
+  it('derives modern Course Q&A from the pinned support promise and fails closed on disagreement', () => {
+    const includedPromise = { hasDirectSupport: true, supportedTypes: ['QA_QUESTION'], supportTermsSummary: 'Hỏi đáp về nội dung khóa học.' };
+    const nonePromise = { hasDirectSupport: false, supportedTypes: [], supportTermsSummary: 'Tự học theo tiến độ.' };
+    const includedContent = { ...content, support: { mode: 'INCLUDED', types: ['QA_QUESTION'], termsSummary: includedPromise.supportTermsSummary } } as const;
+
+    expect(creatorAllowsDedicatedQa(null, includedPromise)).toBe(true);
+    expect(creatorAllowsDedicatedQa(null, nonePromise)).toBe(false);
+    expect(creatorAllowsDedicatedQa(includedContent, includedPromise)).toBe(true);
+    expect(creatorAllowsDedicatedQa(includedContent, nonePromise)).toBe(false);
+    expect(creatorAllowsDedicatedQa(content, includedPromise)).toBe(false);
+    expect(creatorAllowsDedicatedQa(null, { hasDirectSupport: true, supportedTypes: ['PRACTICAL_REVIEW'] })).toBe(false);
+    expect(creatorAllowsDedicatedQa(null, null)).toBe(true);
+  });
   it('requires explicit eligibility on new policy and preserves historical policy default', () => {
     expect(isCertificateEligible({ schemaVersion: 1 })).toBe(true);
     expect(isCertificateEligible({ schemaVersion: 2, certificateEligible: false })).toBe(false);

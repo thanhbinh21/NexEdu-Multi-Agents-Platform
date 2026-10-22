@@ -2,14 +2,15 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { ArrowLeft, FileUp, Layers, LayoutList, Loader2, Plus, Save, Send, Trash2, UploadCloud } from 'lucide-react';
+import { ArrowLeft, FileUp, Layers, LayoutList, Loader2, Plus, Rocket, Save, Send, Trash2, UploadCloud } from 'lucide-react';
 import type { ContentSourceReference, CreatorContentSnapshot, CreatorResource } from '@lms/types';
-import { confirmLessonUploadAction, confirmMediaUploadAction, registerYoutubeMediaAction, requestLessonUploadAction, requestMediaUploadAction } from '@/app/actions/instructor/media';
+import { confirmLessonUploadAction, confirmMediaUploadAction, registerYoutubeMediaAction, requestCourseThumbnailUploadAction, requestLessonUploadAction, requestMediaUploadAction } from '@/app/actions/instructor/media';
 import { getCourseByIdAction, getCourseCurriculumAction } from '@/app/actions/instructor/courses';
 import { updateLessonAction } from '@/app/actions/instructor/curriculum';
 import {
   saveSingleVideoCourseDraftAction,
   preflightSingleVideoCourseAction,
+  publishSingleVideoCourseAction,
   submitCourseForReviewAction,
   getCourseSubmissionsAction,
   type CourseReviewSubmissionDto,
@@ -18,6 +19,7 @@ import type { CourseCurriculumDto, CourseDto, LessonDto } from '@/app/actions/in
 import { TranscriptReviewPanel } from '@/components/instructor/transcript-review-panel';
 import { CreatorDraftRecoveryBar } from '@/components/instructor/creator-draft-recovery';
 import { CreatorReviewPanel } from '@/components/instructor/creator-review-panel';
+import { CreatorDirectPublishPanel } from '@/components/instructor/creator-direct-publish-panel';
 import { CreatorItemMappingPanel } from '@/components/instructor/creator-item-mapping-panel';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -61,6 +63,9 @@ function uploadWithPresigned(presignedUrl: string, file: File, fields?: Record<s
     };
     xhr.onload = () => resolve(xhr.status >= 200 && xhr.status < 300);
     xhr.onerror = () => resolve(false);
+    xhr.onabort = () => resolve(false);
+    xhr.ontimeout = () => resolve(false);
+    xhr.timeout = 60_000;
     if (fields) {
       const formData = new FormData();
       Object.entries(fields).forEach(([key, value]) => formData.append(key, value));
@@ -74,18 +79,22 @@ function uploadWithPresigned(presignedUrl: string, file: File, fields?: Record<s
 
 export function SingleVideoCourseEditor({ courseId }: { courseId: string }) {
   const actorId = useAppSelector(state => state.auth.user?.id);
-  return <SingleVideoCourseEditorPage key={`${actorId ?? 'guest'}:${courseId}`} courseId={courseId} actorId={actorId} />;
+  const actorRole = useAppSelector(state => state.auth.user?.role);
+  return <SingleVideoCourseEditorPage key={`${actorId ?? 'guest'}:${courseId}`} courseId={courseId} actorId={actorId} actorRole={actorRole} />;
 }
 
-function SingleVideoCourseEditorPage({ courseId, actorId }: { courseId: string; actorId?: string }) {
+function SingleVideoCourseEditorPage({ courseId, actorId, actorRole }: { courseId: string; actorId?: string; actorRole?: string }) {
+  const isCreator = actorRole?.toUpperCase() === 'CREATOR';
   const submitAttemptStorageKey = actorId ? `single-video-submit-attempt-${actorId}-${courseId}` : null;
   const router = useRouter();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [publishing, setPublishing] = useState(false);
+  const [checkingReadiness, setCheckingReadiness] = useState(false);
   const [submitUncertain, setSubmitUncertain] = useState(false);
   const [workflowUnavailable, setWorkflowUnavailable] = useState(true);
   const [uploadingVideo, setUploadingVideo] = useState(false);
+  const [uploadingThumbnail, setUploadingThumbnail] = useState(false);
   const [uploadingResourceKey, setUploadingResourceKey] = useState('');
   const [uploadProgress, setUploadProgress] = useState(0);
   const [course, setCourse] = useState<CourseDto | null>(null);
@@ -102,6 +111,9 @@ function SingleVideoCourseEditorPage({ courseId, actorId }: { courseId: string; 
   const [tipsText, setTipsText] = useState('');
   const [resources, setResources] = useState<CreatorResource[]>([]);
   const [sources, setSources] = useState<SourceDraft[]>([]);
+  const [qaSupportIncluded, setQaSupportIncluded] = useState(false);
+  const [expectedResponseWindowHours, setExpectedResponseWindowHours] = useState('');
+  const [supportTermsSummary, setSupportTermsSummary] = useState('');
   const [videoUrl, setVideoUrl] = useState('');
   const [message, setMessage] = useState('');
   const [messageType, setMessageType] = useState<'success' | 'error'>('success');
@@ -174,6 +186,13 @@ function SingleVideoCourseEditorPage({ courseId, actorId }: { courseId: string; 
     setTipsText(creatorContent.tips.join('\n'));
     setResources(creatorContent.resources);
     setSources(creatorContent.sources.map((source) => ({ ...source })));
+    const supportPromise = current.authoringDraft?.promise.supportPromise;
+    const hasSupportPromise = supportPromise !== null && supportPromise !== undefined;
+    setQaSupportIncluded(hasSupportPromise
+      ? supportPromise.hasDirectSupport && supportPromise.supportedTypes?.includes('QA_QUESTION') === true
+      : creatorContent.support.mode === 'INCLUDED');
+    setExpectedResponseWindowHours(supportPromise?.expectedResponseWindowHours?.toString() ?? '');
+    setSupportTermsSummary(supportPromise?.supportTermsSummary ?? creatorContent.support.termsSummary ?? '');
     setVideoUrl(primary?.sourceType === 'YOUTUBE' ? primary.videoUrl || '' : '');
     setPreflightFingerprint('');
     if (workflowAvailable && submissionsResult.data) {
@@ -196,8 +215,10 @@ function SingleVideoCourseEditorPage({ courseId, actorId }: { courseId: string; 
         }
       }
     } else {
-      setMessage(submissionsResult.message || 'Không tải được trạng thái workflow; nội dung đang khóa.');
-      setMessageType('error');
+      if (!isCreator) {
+        setMessage(submissionsResult.message || 'Không tải được trạng thái workflow; nội dung đang khóa.');
+        setMessageType('error');
+      }
       if (submitAttemptStorageKey) {
         try {
           const attempt = JSON.parse(window.localStorage.getItem(submitAttemptStorageKey) || 'null') as Parameters<typeof submitCourseForReviewAction>[1] | null;
@@ -212,7 +233,7 @@ function SingleVideoCourseEditorPage({ courseId, actorId }: { courseId: string; 
     }
     setIsDirty(false);
     setLoading(false);
-  }, [courseId, router, submitAttemptStorageKey]);
+  }, [courseId, isCreator, router, submitAttemptStorageKey]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => { void load(); }, 0);
@@ -226,6 +247,10 @@ function SingleVideoCourseEditorPage({ courseId, actorId }: { courseId: string; 
 
   const buildCreatorContent = (): CreatorContentSnapshot | null => {
     if (!lesson) return null;
+    if (qaSupportIncluded && !supportTermsSummary.trim()) {
+      setStatus('error', 'Hãy mô tả phạm vi câu hỏi Q&A trước khi lưu policy hỗ trợ.');
+      return null;
+    }
     const incompleteSource = sources.find((source) => !source.title.trim() || !source.uri.trim());
     if (incompleteSource) {
       setStatus('error', 'Mỗi nguồn tham khảo cần có tên và URL, hoặc hãy xóa dòng chưa hoàn chỉnh.');
@@ -256,7 +281,9 @@ function SingleVideoCourseEditorPage({ courseId, actorId }: { courseId: string; 
         ...(source.locator?.trim() ? { locator: source.locator.trim() } : {}),
         ...(source.accessedAt ? { accessedAt: source.accessedAt } : {}),
       } satisfies ContentSourceReference)),
-      support: { mode: 'NONE' },
+      support: qaSupportIncluded
+        ? { mode: 'INCLUDED', types: ['QA_QUESTION'], termsSummary: supportTermsSummary.trim() }
+        : { mode: 'NONE' },
     };
   };
 
@@ -269,7 +296,14 @@ function SingleVideoCourseEditorPage({ courseId, actorId }: { courseId: string; 
     optionalPracticeMinutes: null,
     language: 'vi',
     completionSummary: 'Xem video chính và tài liệu đi kèm.',
-    supportPromise: { hasDirectSupport: false, supportedTypes: [], supportTermsSummary: 'Không bao gồm hỗ trợ riêng từ Creator.' },
+    supportPromise: qaSupportIncluded
+      ? {
+          hasDirectSupport: true,
+          supportedTypes: ['QA_QUESTION'],
+          expectedResponseWindowHours: expectedResponseWindowHours.trim() ? Number(expectedResponseWindowHours) : null,
+          supportTermsSummary: supportTermsSummary.trim(),
+        }
+      : { hasDirectSupport: false, supportedTypes: [], supportTermsSummary: 'Không bao gồm hỏi đáp riêng từ Creator.' },
   });
 
   const validateBasics = () => {
@@ -287,9 +321,9 @@ function SingleVideoCourseEditorPage({ courseId, actorId }: { courseId: string; 
 
   const saveDraft = async () => {
     if (!course || !lesson) return false;
-    if (workflowUnavailable) { setStatus('error', 'Không thể lưu khi trạng thái duyệt chưa tải được. Hãy tải lại trạng thái workflow.'); return false; }
-    if (['SUBMITTED', 'APPROVED'].includes(activeSubmission?.status || '')) { setStatus('error', 'Bản gửi đang chờ duyệt hoặc đã được phê duyệt; không thể sửa bản nháp.'); return false; }
-    if (pendingSubmitRef.current) { setStatus('error', 'Thử lại yêu cầu gửi duyệt đang chờ xác nhận trước khi sửa bản nháp.'); return false; }
+    if (!isCreator && workflowUnavailable) { setStatus('error', 'Không thể lưu khi trạng thái duyệt chưa tải được. Hãy tải lại trạng thái workflow.'); return false; }
+    if (!isCreator && ['SUBMITTED', 'APPROVED'].includes(activeSubmission?.status || '')) { setStatus('error', 'Bản gửi đang chờ duyệt hoặc đã được phê duyệt; không thể sửa bản nháp.'); return false; }
+    if (!isCreator && pendingSubmitRef.current) { setStatus('error', 'Thử lại yêu cầu gửi duyệt đang chờ xác nhận trước khi sửa bản nháp.'); return false; }
     const error = validateBasics();
     if (error) { setStatus('error', error); return false; }
     const creatorContent = buildCreatorContent();
@@ -380,47 +414,173 @@ function SingleVideoCourseEditorPage({ courseId, actorId }: { courseId: string; 
     },
   ], [title, description, thumbnail, lesson, accessMode, targetLearners, usageSummary]);
 
+  const creatorPublishReadinessItems = useMemo(() => [
+    ...readinessItems,
+    {
+      id: 'server-preflight',
+      label: 'Video, transcript và CourseVersion',
+      ready: Boolean(preflightFingerprint),
+      hint: preflightFingerprint
+        ? 'Preflight phía Course xác nhận nội dung đủ điều kiện.'
+        : 'Cần chạy preflight; video phải có transcript nguyên văn đã duyệt.',
+    },
+  ], [preflightFingerprint, readinessItems]);
+
+  const checkCreatorPublishReadiness = async (): Promise<boolean> => {
+    if (!isCreator || !course) return false;
+    setCheckingReadiness(true);
+    try {
+      if (!readinessItems.every((item) => item.ready)) {
+        setPreflightFingerprint('');
+        setStatus('error', readinessItems.filter((item) => !item.ready).map((item) => item.hint || item.label).join('. '));
+        return false;
+      }
+      if (!await saveDraft()) return false;
+      const result = await preflightSingleVideoCourseAction(course.id, {
+        promise: buildPromise(),
+        thumbnail: thumbnail.trim(),
+      });
+      if (!result.success || !result.data) {
+        setPreflightFingerprint('');
+        setStatus('error', result.message || 'Không kiểm tra được điều kiện xuất bản. Hãy thử lại.');
+        return false;
+      }
+      if (!result.data.ready) {
+        setPreflightFingerprint('');
+        const blockers = result.data.blockers?.map(preflightBlockerMessage).filter(Boolean).join(' ');
+        setStatus('error', blockers || 'Preflight chưa đạt. Kiểm tra lại video, transcript, tài liệu và ảnh bìa.');
+        return false;
+      }
+      const fingerprint = result.data.sourceFingerprint || '';
+      if (!fingerprint) {
+        setPreflightFingerprint('');
+        setStatus('error', 'Preflight chưa trả về fingerprint. Hãy kiểm tra readiness lại trước khi xuất bản.');
+        return false;
+      }
+      setPreflightFingerprint(fingerprint);
+      setStatus('success', 'Readiness đạt. Video và transcript đã qua kiểm tra xuất bản.');
+      return true;
+    } catch {
+      setPreflightFingerprint('');
+      setStatus('error', 'Không thể kiểm tra readiness lúc này. Bản nháp đã lưu; bạn có thể thử lại.');
+      return false;
+    } finally {
+      setCheckingReadiness(false);
+    }
+  };
+
+  const publishCreatorCourse = async (): Promise<boolean> => {
+    if (!isCreator || !course || !preflightFingerprint) {
+      setStatus('error', 'Hãy kiểm tra readiness thành công trước khi xuất bản.');
+      return false;
+    }
+    setPublishing(true);
+    try {
+      const result = await publishSingleVideoCourseAction(course.id, {
+        promise: buildPromise(),
+        thumbnail: thumbnail.trim() || undefined,
+        expectedSourceFingerprint: preflightFingerprint,
+      });
+      if (!result.success) {
+        setPreflightFingerprint('');
+        setStatus('error', result.message || 'Không thể xuất bản. Kiểm tra readiness rồi thử lại.');
+        return false;
+      }
+      setPreflightFingerprint('');
+      setStatus('success', 'Đã xuất bản khóa học. Phiên bản CourseVersion mới đã được mở công khai.');
+      await load();
+      return true;
+    } catch {
+      setPreflightFingerprint('');
+      setStatus('error', 'Chưa xác nhận được kết quả xuất bản. Tải lại trạng thái khóa học trước khi thử lại.');
+      return false;
+    } finally {
+      setPublishing(false);
+    }
+  };
+
   const attachUploadedVideo = async (file?: File | null) => {
     if (!course || !chapter || !lesson || !file) return;
     setUploadingVideo(true);
     setUploadProgress(0);
-    const request = await requestLessonUploadAction({
-      filename: file.name, mimeType: file.type || 'video/mp4', size: file.size,
-      courseId: course.id, lessonId: lesson.id,
-    });
-    if (!request.success || !request.data) {
+    try {
+      const request = await requestLessonUploadAction({
+        filename: file.name, mimeType: file.type || 'video/mp4', size: file.size,
+        courseId: course.id, lessonId: lesson.id,
+      });
+      if (!request.success || !request.data) {
+        setStatus('error', request.message || 'Không chuẩn bị được video để tải lên.');
+        return;
+      }
+      const uploaded = await uploadWithPresigned(
+        request.data.presignedUrl,
+        file,
+        request.data.uploadMethod === 'POST_FORM' ? request.data.uploadFields : undefined,
+        setUploadProgress,
+      );
+      if (!uploaded) {
+        setStatus('error', 'Tải video thất bại. Bạn có thể thử lại cùng bản nháp này.');
+        return;
+      }
+      const confirmed = await confirmLessonUploadAction(request.data.mediaId);
+      if (!confirmed.success) {
+        setStatus('error', confirmed.message || 'Không xác nhận được video đã tải lên.');
+        return;
+      }
+      const attached = await updateLessonAction(course.id, chapter.id, lesson.id, {
+        sourceType: 'UPLOAD', videoUrl: null, mediaAssetId: request.data.mediaId, isFree: accessMode === 'FREE',
+      });
+      if (!attached.success) {
+        setStatus('error', attached.message || 'Video đã tải lên nhưng chưa gắn được vào bản nháp.');
+        return;
+      }
+      setVideoUrl('');
+      setStatus('success', 'Đã gắn video chính vào bản nháp.');
+      await load();
+    } catch {
+      setStatus('error', 'Không thể hoàn tất upload video. Bản nháp vẫn được giữ; hãy kiểm tra kết nối rồi thử lại.');
+    } finally {
       setUploadingVideo(false);
-      setStatus('error', request.message || 'Không chuẩn bị được video để tải lên.');
-      return;
+      setUploadProgress(0);
     }
-    const uploaded = await uploadWithPresigned(
-      request.data.presignedUrl,
-      file,
-      request.data.uploadMethod === 'POST_FORM' ? request.data.uploadFields : undefined,
-      setUploadProgress,
-    );
-    if (!uploaded) {
-      setUploadingVideo(false);
-      setStatus('error', 'Tải video thất bại. Bạn có thể thử lại cùng bản nháp này.');
-      return;
+  };
+
+  const attachUploadedThumbnail = async (file?: File | null) => {
+    if (!course || !file) return;
+    setUploadingThumbnail(true);
+    try {
+      const request = await requestCourseThumbnailUploadAction({
+        filename: file.name,
+        mimeType: file.type || 'image/jpeg',
+        size: file.size,
+        courseId: course.id,
+      });
+      if (!request.success || !request.data) {
+        setStatus('error', request.message || 'Không chuẩn bị được ảnh bìa để tải lên.');
+        return;
+      }
+      const uploaded = await uploadWithPresigned(
+        request.data.presignedUrl,
+        file,
+        request.data.uploadMethod === 'POST_FORM' ? request.data.uploadFields : undefined,
+      );
+      if (!uploaded) {
+        setStatus('error', 'Tải ảnh bìa thất bại. Bạn có thể thử lại cùng bản nháp này.');
+        return;
+      }
+      const confirmed = await confirmMediaUploadAction(request.data.mediaId);
+      if (!confirmed.success || !confirmed.data?.url) {
+        setStatus('error', confirmed.message || 'Không xác nhận được ảnh bìa đã tải lên.');
+        return;
+      }
+      setThumbnail(confirmed.data.url);
+      markDirty();
+      setStatus('success', 'Đã tải ảnh bìa lên. Nhấn “Lưu bản nháp” để lưu thay đổi.');
+    } catch {
+      setStatus('error', 'Không thể hoàn tất upload ảnh bìa. Hãy kiểm tra kết nối rồi thử lại.');
+    } finally {
+      setUploadingThumbnail(false);
     }
-    const confirmed = await confirmLessonUploadAction(request.data.mediaId);
-    if (!confirmed.success) {
-      setUploadingVideo(false);
-      setStatus('error', confirmed.message || 'Không xác nhận được video đã tải lên.');
-      return;
-    }
-    const attached = await updateLessonAction(course.id, chapter.id, lesson.id, {
-      sourceType: 'UPLOAD', videoUrl: null, mediaAssetId: request.data.mediaId, isFree: accessMode === 'FREE',
-    });
-    setUploadingVideo(false);
-    if (!attached.success) {
-      setStatus('error', attached.message || 'Video đã tải lên nhưng chưa gắn được vào bản nháp.');
-      return;
-    }
-    setVideoUrl('');
-    setStatus('success', 'Đã gắn video chính vào bản nháp.');
-    await load();
   };
 
   const attachPublicVideo = async () => {
@@ -477,6 +637,10 @@ function SingleVideoCourseEditorPage({ courseId, actorId }: { courseId: string; 
   };
 
   const preflightAndSubmit = async (): Promise<boolean> => {
+    if (isCreator) {
+      setStatus('error', 'Creator hãy dùng mục “Xuất bản & Trạng thái” để tự kiểm tra readiness và xuất bản.');
+      return false;
+    }
     if (!course || publishing) return false;
     if (workflowUnavailable && !pendingSubmitRef.current) {
       setStatus('error', 'Không thể gửi khi trạng thái duyệt chưa tải được. Hãy tải lại trạng thái workflow.');
@@ -566,7 +730,10 @@ function SingleVideoCourseEditorPage({ courseId, actorId }: { courseId: string; 
           <h1 className="text-h1">Studio nội dung video</h1>
           <p className="mt-2 text-sm text-muted-foreground">Một video chính, kinh nghiệm thực tế và tài liệu có nguồn rõ ràng.</p>
         </div>
-        <span className="rounded-full border border-primary/20 bg-primary/10 px-3 py-1.5 text-xs font-semibold text-primary">Nội dung video đơn</span>
+        <div className="flex flex-wrap items-center gap-2">
+          {course.activeVersionId && <Button type="button" variant="outline" size="sm" onClick={() => router.push(`/instructor/courses/${course.id}/faqs`)}>Biên tập FAQ</Button>}
+          <span className="rounded-full border border-primary/20 bg-primary/10 px-3 py-1.5 text-xs font-semibold text-primary">Nội dung video đơn</span>
+        </div>
       </div>
 
       <CreatorDraftRecoveryBar
@@ -587,7 +754,7 @@ function SingleVideoCourseEditorPage({ courseId, actorId }: { courseId: string; 
         }}
       />
 
-      {submitUncertain && (
+      {!isCreator && submitUncertain && (
         <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/30 bg-primary/5 p-4 text-sm text-foreground">
           Kết quả gửi duyệt chưa được xác nhận. Thử lại sẽ giữ nguyên mã lệnh, phiên bản, fingerprint và nội dung gửi.
           <Button type="button" variant="outline" disabled={publishing} onClick={() => void preflightAndSubmit()}>
@@ -595,7 +762,7 @@ function SingleVideoCourseEditorPage({ courseId, actorId }: { courseId: string; 
           </Button>
         </div>
       )}
-      {workflowUnavailable && (
+      {!isCreator && workflowUnavailable && (
         <div role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
           Chưa tải được trạng thái duyệt. Bản nháp đang khóa cho đến khi có thể tải lại workflow.
           <Button type="button" size="sm" variant="outline" className="ml-3" onClick={() => void load()}>Thử tải lại</Button>
@@ -622,8 +789,8 @@ function SingleVideoCourseEditorPage({ courseId, actorId }: { courseId: string; 
           onClick={() => setActiveTab('review')}
         >
           <FileUp className="mr-1.5 size-3.5" />
-          Kiểm duyệt & Trạng thái
-          {activeSubmission && (
+          {isCreator ? 'Xuất bản & Trạng thái' : 'Kiểm duyệt & Trạng thái'}
+          {!isCreator && activeSubmission && (
             <span className="ml-1.5 rounded-full bg-primary/20 px-1.5 py-0.5 text-[10px] text-primary">
               {activeSubmission.status}
             </span>
@@ -643,7 +810,18 @@ function SingleVideoCourseEditorPage({ courseId, actorId }: { courseId: string; 
 
       {message && <StatusMessage type={messageType} message={message} />}
 
-      {activeTab === 'review' ? (
+      {activeTab === 'review' && isCreator ? (
+        <CreatorDirectPublishPanel
+          resourceKind="COURSE"
+          resourceTitle={course.title}
+          draftRevision={course.draftRevision ?? 0}
+          isPublished={course.status === 'PUBLISHED' || Boolean(course.activeVersionId)}
+          readinessItems={creatorPublishReadinessItems}
+          checkingReadiness={checkingReadiness}
+          onCheckReadiness={checkCreatorPublishReadiness}
+          onPublish={publishCreatorCourse}
+        />
+      ) : activeTab === 'review' ? (
         <CreatorReviewPanel
           courseId={course.id}
           courseTitle={course.title}
@@ -663,7 +841,7 @@ function SingleVideoCourseEditorPage({ courseId, actorId }: { courseId: string; 
           courseVersionId={course.activeVersionId || ''}
         />
       ) : (
-        <fieldset disabled={saving || publishing || submitUncertain || workflowUnavailable || uploadingVideo || Boolean(uploadingResourceKey) || ['SUBMITTED', 'APPROVED'].includes(activeSubmission?.status || '')} className="flex min-w-0 flex-col gap-6">
+        <fieldset disabled={saving || publishing || (!isCreator && submitUncertain) || (!isCreator && workflowUnavailable) || uploadingVideo || uploadingThumbnail || Boolean(uploadingResourceKey) || (!isCreator && ['SUBMITTED', 'APPROVED'].includes(activeSubmission?.status || ''))} className="flex min-w-0 flex-col gap-6">
           <Card className="glass-panel rounded-2xl border-white/70">
         <CardHeader className="border-b border-white/50 pb-4">
           <CardTitle className="text-base font-bold text-foreground">Chủ đề và bối cảnh</CardTitle>
@@ -679,8 +857,21 @@ function SingleVideoCourseEditorPage({ courseId, actorId }: { courseId: string; 
             <textarea id="single-video-description" value={description} onChange={(event) => { setDescription(event.target.value); markDirty(); }} className="min-h-28 w-full rounded-xl border border-input bg-background/80 p-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" maxLength={4_000} />
           </div>
           <div className="space-y-2">
-            <label htmlFor="single-video-thumbnail" className="text-sm font-semibold">URL ảnh bìa *</label>
+            <label htmlFor="single-video-thumbnail" className="text-sm font-semibold">Ảnh bìa *</label>
             <Input id="single-video-thumbnail" type="url" value={thumbnail} onChange={(event) => { setThumbnail(event.target.value); markDirty(); }} placeholder="https://…" className="rounded-xl" />
+            <label className={`inline-flex h-10 items-center rounded-xl border border-dashed px-4 text-sm font-semibold transition-colors focus-within:outline-none focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2 ${uploadingThumbnail ? 'cursor-not-allowed opacity-60' : 'cursor-pointer border-slate-300/80 bg-white/70 text-slate-600 hover:border-primary hover:text-primary'}`}>
+              <UploadCloud className="mr-2 size-4" />
+              {uploadingThumbnail ? 'Đang upload ảnh bìa…' : 'Upload ảnh bìa'}
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp,image/gif"
+                className="sr-only"
+                aria-label="Upload ảnh bìa"
+                disabled={uploadingThumbnail}
+                onChange={(event) => { const file = event.target.files?.[0]; void attachUploadedThumbnail(file); event.currentTarget.value = ''; }}
+              />
+            </label>
+            <p className="text-xs text-muted-foreground">Nhập URL hoặc chọn ảnh JPG, PNG, WebP hay GIF.</p>
           </div>
           <div className="space-y-2">
             <label htmlFor="single-video-price" className="text-sm font-semibold">Quyền truy cập</label>
@@ -694,7 +885,7 @@ function SingleVideoCourseEditorPage({ courseId, actorId }: { courseId: string; 
               <option value="PAID">Trả phí</option>
             </select>
             {accessMode === 'PAID' && <Input aria-label="Giá nội dung" type="number" min={1} step={1} value={price} onChange={(event) => { setPrice(event.target.value); markDirty(); }} placeholder="Giá (VND)" className="rounded-xl" />}
-            <p className="text-xs text-muted-foreground">Nội dung mới không bao gồm hỏi đáp hay hỗ trợ riêng từ Creator.</p>
+            <p className="text-xs text-muted-foreground">{qaSupportIncluded ? 'Policy Q&A được lưu theo CourseVersion.' : 'Q&A đang tắt cho CourseVersion mới.'}</p>
           </div>
           <div className="space-y-2">
             <label htmlFor="single-video-audience" className="text-sm font-semibold">Người xem phù hợp *</label>
@@ -722,17 +913,31 @@ function SingleVideoCourseEditorPage({ courseId, actorId }: { courseId: string; 
             {lesson.mediaAssetId ? (
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <p className="text-sm font-semibold text-foreground">Video riêng tư đã gắn vào bản nháp.</p>
-                <label className="cursor-pointer text-sm font-semibold text-primary hover:underline">
+                <label className={`inline-flex items-center text-sm font-semibold text-primary underline-offset-4 hover:underline focus-within:outline-none focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2 ${uploadingVideo ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'}`}>
                   Thay video
-                  <input type="file" accept="video/*" className="sr-only" disabled={uploadingVideo} onChange={(event) => { void attachUploadedVideo(event.target.files?.[0]); event.currentTarget.value = ''; }} />
+                  <input
+                    type="file"
+                    accept="video/*"
+                    className="sr-only"
+                    aria-label="Thay video chính"
+                    disabled={uploadingVideo}
+                    onChange={(event) => { void attachUploadedVideo(event.target.files?.[0]); event.currentTarget.value = ''; }}
+                  />
                 </label>
               </div>
             ) : (
-              <label className="flex cursor-pointer flex-col items-center gap-2 py-4 text-center">
+              <label className={`relative inline-flex h-auto w-full flex-col items-center gap-2 whitespace-normal rounded-xl py-4 text-center focus-within:outline-none focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2 ${uploadingVideo ? 'cursor-not-allowed opacity-60' : 'cursor-pointer hover:bg-primary/10 hover:text-primary'}`}>
                 <UploadCloud className="size-7 text-primary" />
                 <span className="text-sm font-semibold">Chọn video chính để tải lên</span>
                 <span className="text-xs text-slate-600">Video được lưu cùng bản nháp và kiểm tra quyền truy cập khi xuất bản.</span>
-                <input type="file" accept="video/*" className="sr-only" disabled={uploadingVideo} onChange={(event) => { void attachUploadedVideo(event.target.files?.[0]); event.currentTarget.value = ''; }} />
+                <input
+                  type="file"
+                  accept="video/*"
+                  className="sr-only"
+                  aria-label="Chọn video chính để tải lên"
+                  disabled={uploadingVideo}
+                  onChange={(event) => { void attachUploadedVideo(event.target.files?.[0]); event.currentTarget.value = ''; }}
+                />
               </label>
             )}
             {uploadingVideo && <div className="mt-3 flex items-center gap-2 text-xs text-muted-foreground"><Loader2 className="size-3.5 animate-spin" /> Đang tải video {uploadProgress}%</div>}
@@ -816,10 +1021,19 @@ function SingleVideoCourseEditorPage({ courseId, actorId }: { courseId: string; 
       </Card>
 
       <Card className="glass-panel rounded-2xl border-white/70">
-        <CardHeader className="border-b border-white/50 pb-4"><CardTitle className="text-base font-bold text-foreground">Quyền truy cập và hỗ trợ</CardTitle><CardDescription className="text-xs text-muted-foreground">Thông tin này xuất hiện công khai với nội dung.</CardDescription></CardHeader>
-        <CardContent className="space-y-2 pt-5 text-sm">
+        <CardHeader className="border-b border-white/50 pb-4"><CardTitle className="text-base font-bold text-foreground">Quyền truy cập và Q&A</CardTitle><CardDescription className="text-xs text-muted-foreground">Policy được đóng băng theo CourseVersion và hiển thị trước khi ghi danh.</CardDescription></CardHeader>
+        <CardContent className="space-y-3 pt-5 text-sm">
           <p className="font-semibold">{accessMode === 'FREE' ? 'Miễn phí' : price.trim() ? `Trả phí · ${Number(price).toLocaleString('vi-VN')} ₫` : 'Trả phí · cần nhập giá'}</p>
-          <p className="text-muted-foreground">Video và tài liệu theo quyền truy cập của nội dung. Không bao gồm hỏi đáp hay hỗ trợ riêng từ Creator.</p>
+          <label htmlFor="single-video-qa-enabled" className="flex cursor-pointer items-start gap-3 rounded-xl border border-border bg-background/70 p-3">
+            <input id="single-video-qa-enabled" type="checkbox" checked={qaSupportIncluded} onChange={(event) => { setQaSupportIncluded(event.target.checked); markDirty(); }} className="mt-1 size-4 rounded border-slate-300 text-primary focus:ring-primary" />
+            <span><span className="block font-semibold">Cho phép học viên hỏi Creator</span><span className="mt-1 block text-xs text-muted-foreground">Chỉ enrollment hợp lệ ghim CourseVersion này mới có thể dùng Q&A.</span></span>
+          </label>
+          {qaSupportIncluded ? (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label htmlFor="single-video-qa-terms" className="grid gap-1 text-xs font-semibold">Phạm vi câu hỏi *<textarea id="single-video-qa-terms" value={supportTermsSummary} onChange={(event) => { setSupportTermsSummary(event.target.value); markDirty(); }} maxLength={2000} className="min-h-20 rounded-xl border border-input bg-background/80 p-3 text-sm font-normal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" placeholder="Nêu chủ đề câu hỏi Creator sẽ phản hồi" /></label>
+              <label htmlFor="single-video-response-hours" className="grid content-start gap-1 text-xs font-semibold">Thời gian phản hồi dự kiến (giờ, tùy chọn)<Input id="single-video-response-hours" type="number" min={1} max={168} value={expectedResponseWindowHours} onChange={(event) => { setExpectedResponseWindowHours(event.target.value); markDirty(); }} placeholder="Không cam kết thời hạn" className="rounded-xl text-sm font-normal" /></label>
+            </div>
+          ) : <p className="text-muted-foreground">CourseVersion này không nhận câu hỏi mới từ học viên.</p>}
           <p className="text-xs text-muted-foreground">Việc xuất bản không tự bật thanh toán hoặc checkout.</p>
         </CardContent>
       </Card>
@@ -836,11 +1050,11 @@ function SingleVideoCourseEditorPage({ courseId, actorId }: { courseId: string; 
       </Card>
 
       <div className="flex flex-wrap justify-end gap-3 pt-2">
-        <Button type="button" variant="outline" className="rounded-xl font-bold bg-white/70 shadow-xs" onClick={() => void saveDraft()} disabled={saving || publishing}><Save className="mr-2 size-4" />{saving ? 'Đang lưu…' : 'Lưu bản nháp'}</Button>
-        <Button type="button" className="rounded-xl font-bold shadow-xs" onClick={() => void preflightAndSubmit()} disabled={saving || publishing || uploadingVideo || Boolean(uploadingResourceKey)}>
+        <Button type="button" variant="outline" className="rounded-xl font-bold bg-white/70 shadow-xs" onClick={() => void saveDraft()} disabled={saving || publishing || uploadingThumbnail}><Save className="mr-2 size-4" />{saving ? 'Đang lưu…' : 'Lưu bản nháp'}</Button>
+        <Button type="button" className="rounded-xl font-bold shadow-xs" onClick={() => isCreator ? setActiveTab('review') : void preflightAndSubmit()} disabled={saving || publishing || uploadingVideo || uploadingThumbnail || Boolean(uploadingResourceKey)}>
           {(publishing || saving) && <Loader2 className="mr-2 size-4 animate-spin" />}
-          <Send className="mr-2 size-4" />
-          Kiểm tra và gửi duyệt
+          {isCreator ? <Rocket className="mr-2 size-4" /> : <Send className="mr-2 size-4" />}
+          {isCreator ? 'Kiểm tra và xuất bản' : 'Kiểm tra và gửi duyệt'}
         </Button>
       </div>
         </fieldset>

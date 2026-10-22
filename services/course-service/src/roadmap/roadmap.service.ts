@@ -277,4 +277,23 @@ export class RoadmapService {
     const sourceIds=new Set([...item.content.sourceIds,...resources.map(r=>r.sourceId)]);
     return {item,resourceMappings:mappings.filter(m=>available.has(m.resourceId)),resources,sources:dataset.sources.filter(s=>sourceIds.has(s.id))};
   }
+  /** Resolve only public presentation metadata for Creator paths; never return canonical Item bodies here. */
+  async getPublicItemReference(id: string): Promise<{ title: string; href: string } | null> {
+    const dataset = await this.getPublicDataset();
+    const item = dataset.items.find((candidate) => candidate.id === id);
+    if (!item) return null;
+    const roadmap = dataset.roadmaps.find((candidate) => candidate.placements.some((placement) => placement.itemId === id));
+    if (!roadmap) return null;
+    return {
+      title: item.title,
+      href: `/roadmaps/${encodeURIComponent(roadmap.slug)}/items/${encodeURIComponent(id)}`,
+    };
+  }
+  async listPublicItemReferences(): Promise<Array<{ id: string; title: string; href: string }>> {
+    const dataset = await this.getPublicDataset();
+    return dataset.items.flatMap((item) => {
+      const roadmap = dataset.roadmaps.find((candidate) => candidate.placements.some((placement) => placement.itemId === item.id));
+      return roadmap ? [{ id: item.id, title: item.title, href: `/roadmaps/${encodeURIComponent(roadmap.slug)}/items/${encodeURIComponent(item.id)}` }] : [];
+    });
+  }
 }

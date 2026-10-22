@@ -1,6 +1,6 @@
 'use server';
 
-import type { CatalogSelectionSnapshot, ContentSourceReference, CreatorContentSnapshot, LearningPathCatalogDto, PersonalPathItem, PersonalPathSnapshot, SavePersonalPathInput, PublicContributionEditorialReview, CreatorContributionMetadata, StudyGuide } from '@lms/types';
+import type { CatalogSelectionSnapshot, ContentSourceReference, CreatorContentSnapshot, CourseSupportPromise, LearningPathCatalogDto, PersonalPathItem, PersonalPathSnapshot, SavePersonalPathInput, PublicContributionEditorialReview, CreatorContributionMetadata, StudyGuide } from '@lms/types';
 import { callApi, type ApiResponse } from '@/lib/api-client';
 
 const LEARNING_PREFIX = process.env.NEXT_PUBLIC_LEARNING_PREFIX || '/learning';
@@ -55,7 +55,7 @@ export interface LearnDataDto {
     instructorId: string;
     courseVersionId?: string;
     courseVersionNumber?: number;
-    completionPolicy?: { schemaVersion?: number; certificateEligible?: boolean; requiredLessonKeys: string[]; requiredAssessmentKeys: string[]; minPassScore?: number };
+    completionPolicy?: { schemaVersion?: number; certificateEligible?: boolean; requiredLessonKeys: string[]; requiredAssessmentKeys: string[]; minPassScore?: number; supportPromise?: CourseSupportPromise | null };
     creatorContent?: CreatorContentSnapshot | null;
   };
   enrolled: boolean;

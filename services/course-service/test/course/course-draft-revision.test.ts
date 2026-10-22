@@ -62,7 +62,7 @@ describe('CourseController draft revision', () => {
         findMany: vi.fn().mockResolvedValue([]),
       },
       courseReviewSubmission: { findFirst: vi.fn().mockResolvedValue(null) },
-      courseVersion: { count: vi.fn().mockResolvedValue(0) },
+      courseVersion: { count: vi.fn().mockResolvedValue(0), findMany: vi.fn().mockResolvedValue([]) },
       $queryRaw: vi.fn().mockResolvedValue([lockedCourseRow(courseFixture())]),
       $transaction: vi.fn(async (cb: (tx: any) => Promise<any>) => cb(prisma)),
     };
@@ -178,6 +178,27 @@ describe('CourseController draft revision', () => {
     expect(state.body).toMatchObject({ success: true, data: { authoringDraft } });
     expect(prisma.course.findUnique).toHaveBeenCalledWith(expect.objectContaining({
       where: { id: 'course-1', instructorId: 'instructor-1' },
+    }));
+  });
+
+  it('returns only published CourseVersion metadata for version-scoped Creator FAQ editing', async () => {
+    const publishedVersions = [{ id: 'version-2', versionNumber: 2, title: 'Published history', status: 'RETIRED', publishedAt: new Date() }];
+    prisma.course.findUnique.mockResolvedValue({
+      ...courseFixture(3), authoringDraft: null, versions: [{ id: 'version-3', versionNumber: 3, title: 'Current', completionPolicy: null }], _count: { chapters: 0 },
+    });
+    prisma.courseVersion.findMany.mockResolvedValue(publishedVersions);
+    const { response, state } = responseRecorder();
+
+    await controller.getInstructorCourseById({
+      headers: { 'x-trace-id': 'trace-course-faq-version-list' }, params: { id: 'course-1' },
+      user: { userId: 'instructor-1' },
+    } as any, response);
+
+    expect(state.status).toBe(200);
+    expect(state.body.data.publishedVersions).toEqual(publishedVersions);
+    expect(prisma.courseVersion.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { courseId: 'course-1', publishedAt: { not: null } },
+      orderBy: { versionNumber: 'desc' }, take: 50,
     }));
   });
 

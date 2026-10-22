@@ -2,7 +2,9 @@ import crypto from 'node:crypto';
 import { Controller, Delete, NotFoundException, Post, Put, Req, Res, UseGuards } from '@nestjs/common';
 import type { Request, Response } from '../common/http.js';
 import { z } from 'zod';
-import type { ApiResponse } from '@lms/types';
+import { ConflictException } from '@nestjs/common';
+import { CreatorSkillCompositionSchema, type ApiResponse } from '@lms/types';
+import type { Prisma } from '../generated/prisma/index.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { handlePrismaError } from '../lib/prisma-errors.js';
 import { AuthGuard, RoleGuard, Roles } from '@lms/nestjs-common';
@@ -196,20 +198,50 @@ export class ChapterController {
           throw new NotFoundException('Chapter not found');
         }
 
+        const currentDraft = locked.course.authoringDraft ?? {};
+        const rawComposition = (currentDraft as Record<string, unknown>).creatorComposition;
+        const parsedComposition = CreatorSkillCompositionSchema.safeParse(rawComposition ?? { schemaVersion: 1, imports: [] });
+        if (!parsedComposition.success) {
+          throw new ConflictException('Course Skill composition metadata is invalid; reload the latest draft before removing content.');
+        }
+        const owningImport = parsedComposition.data.imports.find((entry) => entry.targetSectionKeys
+          .some((key) => key === `section:${req.params.chapterId}`));
+        const sectionIds = owningImport
+          ? owningImport.targetSectionKeys.map((key) => key.replace(/^section:/, ''))
+          : [req.params.chapterId];
+        const activeSections = await tx.chapter.findMany({
+          where: { id: { in: sectionIds }, courseId: req.params.courseId, draftRemovedAt: null },
+          select: { id: true },
+        });
+
         const removedAt = new Date();
-        await tx.chapter.update({
-          where: { id: req.params.chapterId, courseId: req.params.courseId },
+        await tx.chapter.updateMany({
+          where: { id: { in: activeSections.map((section) => section.id) }, courseId: req.params.courseId, draftRemovedAt: null },
           data: { draftRemovedAt: removedAt },
         });
         await tx.lesson.updateMany({
-          where: { chapterId: req.params.chapterId, draftRemovedAt: null },
+          where: { chapterId: { in: activeSections.map((section) => section.id) }, draftRemovedAt: null },
           data: { draftRemovedAt: removedAt },
+        });
+        const nextComposition = owningImport
+          ? { schemaVersion: 1 as const, imports: parsedComposition.data.imports.filter((entry) => entry.sourceSkillId !== owningImport.sourceSkillId) }
+          : parsedComposition.data;
+        const lessonTotals = await tx.lesson.aggregate({
+          where: { draftRemovedAt: null, chapter: { courseId: req.params.courseId, draftRemovedAt: null } },
+          _count: { _all: true },
+          _sum: { duration: true },
         });
         await tx.course.update({
           where: { id: req.params.courseId },
           data: {
             draftRevision: locked.nextRevision,
             draftEditorIds: locked.editorIds,
+            authoringDraft: {
+              ...currentDraft,
+              creatorComposition: nextComposition,
+            } as unknown as Prisma.InputJsonValue,
+            totalLessons: lessonTotals._count._all,
+            totalDuration: lessonTotals._sum.duration ?? 0,
           },
         });
       });

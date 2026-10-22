@@ -70,6 +70,7 @@ describe('Creator Review & Sole Publish Workflow (WP03)', () => {
         updateMany: vi.fn(),
         aggregate: vi.fn().mockResolvedValue({ _max: { versionNumber: 1 } }),
       },
+      sectionVersion: { findMany: vi.fn().mockResolvedValue([]) },
       courseReviewSubmission: {
         findUnique: vi.fn(),
         findFirst: vi.fn(),
@@ -98,6 +99,67 @@ describe('Creator Review & Sole Publish Workflow (WP03)', () => {
   });
 
   describe('Submit draft for review (POST /api/instructor/courses/:id/submissions)', () => {
+    it('freezes the Creator resource kind and Skill composition in the reviewed CourseVersion', async () => {
+      const composition = {
+        schemaVersion: 1,
+        imports: [{
+          sourceSkillId: 'skill-1',
+          sourceSkillTitle: 'TypeScript Skill',
+          sourceVersionId: 'skill-version-1',
+          sourceVersionNumber: 1,
+          sourceFingerprint: 'skill-fingerprint',
+          targetSectionKeys: ['section:imported'],
+          targetLessonKeys: ['lesson:imported'],
+        }],
+      };
+      prisma.$queryRaw.mockResolvedValue([{
+        id: 'course-1', title: 'Skill', status: 'DRAFT', instructor_id: 'creator-1',
+        draft_revision: 3, draft_editor_ids: ['creator-1'],
+      }]);
+      prisma.courseReviewSubmission.findFirst.mockResolvedValue(null);
+      prisma.course.findUnique.mockResolvedValue({
+        id: 'course-1', instructorId: 'creator-1', creatorResourceKind: 'SKILL',
+        title: 'Skill', description: 'Description', thumbnail: 'https://example.test/thumbnail.png',
+        price: 0, draftPrice: null, level: 'BEGINNER', categoryId: 'typescript',
+        authoringDraft: { creatorComposition: composition },
+        chapters: [{ id: 'imported', title: 'Imported Skill', order: 0, lessons: [{
+          id: 'lesson-1', title: 'Lesson', order: 0, sourceType: 'UPLOAD', videoUrl: null,
+          content: 'A complete text lesson for review.', duration: 0, isFree: true, transcripts: [],
+        }] }],
+      });
+      prisma.courseVersion.findFirst.mockResolvedValue(null);
+      prisma.courseVersion.create.mockResolvedValue({ id: 'version-1' });
+      prisma.courseReviewSubmission.create.mockResolvedValue({ id: 'submission-1' });
+
+      await reviewService.createSubmission('course-1', 'creator-1', 'CREATOR', {
+        commandId: '88888888-8888-4888-8888-888888888888',
+        expectedRevision: 3,
+        publishInput: {
+          completionMode: 'CONTENT_ONLY',
+          promise: {
+            outcomes: ['Apply TypeScript union narrowing'],
+            targetLearners: ['Frontend developers'],
+            prerequisites: [],
+            workload: 'One hour',
+            language: 'vi',
+            completionSummary: 'Read the lesson',
+          },
+          outcomeMappings: [{
+            outcome: 'Apply TypeScript union narrowing',
+            lessonKeys: ['lesson:lesson-1'],
+            assessmentVersionIds: [],
+          }],
+        },
+      }, 'trace-skill-submission');
+
+      expect(prisma.courseVersion.create).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({
+          creatorResourceKind: 'SKILL',
+          creatorComposition: composition,
+        }),
+      }));
+    });
+
     it('rejects with 409 SUBMISSION_LOCKED if active submission already exists', async () => {
       const mockCourseRow = {
         id: 'course-1',
@@ -484,7 +546,7 @@ describe('Creator Review & Sole Publish Workflow (WP03)', () => {
       );
 
       expect(state.status).toBe(403);
-      expect(state.body.message).toContain('Direct course publish is disallowed');
+      expect(state.body.message).toContain('Direct publication is available only to an eligible Creator');
       expect(prisma.courseVersion.create).not.toHaveBeenCalled();
     });
 

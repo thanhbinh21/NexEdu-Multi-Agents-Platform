@@ -369,6 +369,8 @@ services:
                       or path:match("^/course/api/public/learning%-units/[^/]+$")
                       or path:match("^/course/api/public/creator%-resources/[^/]+$")
                       or path:match("^/course/api/public/creator%-resources/[^/]+/preview$")
+                      or path == "/course/api/creator-learning-paths"
+                      or path:match("^/course/api/creator%-learning%-paths/[^/]+$")
                       or path:match("^/course/api/public/course%-versions/[^/]+/free%-preview$")
                       or path:match("^/course/api/public/course%-versions/[^/]+/lessons/[^/]+/free%-preview$")
                     then

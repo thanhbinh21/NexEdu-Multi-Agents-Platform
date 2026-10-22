@@ -1,0 +1,339 @@
+'use client';
+
+import Link from 'next/link';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowDown, ArrowLeft, ArrowUp, ExternalLink, Plus, Save, Send, Trash2 } from 'lucide-react';
+import type {
+  CreatorLearningPathDocument,
+  CreatorLearningPathEntry,
+  CreatorLearningPathOwnerDto,
+  CreatorLearningPathReferencesDto,
+  CreatorLearningPathStage,
+} from '@lms/types';
+import {
+  archiveCreatorLearningPathAction,
+  getCreatorLearningPathAction,
+  getCreatorLearningPathReferencesAction,
+  publishCreatorLearningPathAction,
+  saveCreatorLearningPathAction,
+  submitCreatorLearningPathAction,
+} from '@/app/actions/creator-learning-path';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
+
+const EMPTY_DOCUMENT: CreatorLearningPathDocument = {
+  title: '', description: '', goal: '', targetAudience: '', prerequisites: [], estimatedHours: null, stages: [],
+};
+
+const STATUS_LABELS: Record<string, string> = {
+  DRAFT: 'Bản nháp', SUBMITTED: 'Đang chờ Admin duyệt', CHANGES_REQUESTED: 'Cần chỉnh sửa theo phản hồi',
+  REJECTED: 'Đã từ chối', APPROVED: 'Đã duyệt, có thể xuất bản', PUBLISHED: 'Đang công khai', ARCHIVED: 'Đã ẩn khỏi danh mục',
+};
+
+function moveItem<T>(items: T[], index: number, offset: number): T[] {
+  const target = index + offset;
+  if (target < 0 || target >= items.length) return items;
+  const next = [...items];
+  [next[index], next[target]] = [next[target], next[index]];
+  return next;
+}
+
+function newEntry(kind: CreatorLearningPathEntry['kind']): CreatorLearningPathEntry {
+  const id = crypto.randomUUID();
+  if (kind === 'COURSE') return { id, kind, courseId: '', context: 'Bổ trợ cho mục tiêu của chặng này.' };
+  if (kind === 'SYSTEM_ITEM') return { id, kind, itemId: '', context: 'Đọc nội dung nền tảng trước khi tiếp tục.' };
+  return { id, kind, url: 'https://developer.mozilla.org/', title: 'Tài liệu tham khảo', context: 'Tài liệu học miễn phí.' };
+}
+
+function entrySelection(entry: CreatorLearningPathEntry): string {
+  if (entry.kind === 'COURSE') return entry.courseId ? `COURSE:${entry.courseId}` : '';
+  if (entry.kind === 'SYSTEM_ITEM') return entry.itemId ? `SYSTEM_ITEM:${entry.itemId}` : '';
+  return 'EXTERNAL_FREE';
+}
+
+export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
+  const [path, setPath] = useState<CreatorLearningPathOwnerDto | null>(null);
+  const [document, setDocument] = useState<CreatorLearningPathDocument>(EMPTY_DOCUMENT);
+  const [references, setReferences] = useState<CreatorLearningPathReferencesDto>({ courses: [], items: [] });
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [canRetrySave, setCanRetrySave] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [referenceError, setReferenceError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [conflict, setConflict] = useState<CreatorLearningPathOwnerDto | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const pendingSave = useRef<{ commandId: string; documentJson: string } | null>(null);
+  const pendingSubmit = useRef<{ commandId: string; revision: number } | null>(null);
+  const pendingPublish = useRef<{ commandId: string; key: string } | null>(null);
+  const pendingArchive = useRef<{ commandId: string; key: string } | null>(null);
+  const documentJson = useMemo(() => JSON.stringify(document), [document]);
+
+  useEffect(() => {
+    let active = true;
+    void Promise.all([getCreatorLearningPathAction(pathId), getCreatorLearningPathReferencesAction()]).then(([pathResult, referenceResult]) => {
+      if (!active) return;
+      if (pathResult.success && pathResult.data) {
+        setPath(pathResult.data);
+        setDocument(pathResult.data.document);
+        pendingSave.current = null;
+        pendingSubmit.current = null;
+        setConflict(null);
+      } else {
+        setError(pathResult.message || 'Không tải được bản nháp.');
+      }
+      if (referenceResult.success && referenceResult.data) {
+        setReferences(referenceResult.data);
+        setReferenceError(null);
+      } else {
+        setReferenceError(referenceResult.message || 'Không tải được danh sách Course và Item.');
+      }
+      setLoading(false);
+    }).catch(() => {
+      if (active) { setError('Không thể kết nối để tải bản nháp.'); setLoading(false); }
+    });
+    return () => { active = false; };
+  }, [pathId, attempt]);
+
+  function updateDocument(update: (current: CreatorLearningPathDocument) => CreatorLearningPathDocument) {
+    pendingSave.current = null;
+    setCanRetrySave(false);
+    setNotice(null);
+    setDocument(update);
+  }
+
+  async function saveDraft(): Promise<boolean> {
+    if (!path || saving) return false;
+    const pending = pendingSave.current?.documentJson === documentJson
+      ? pendingSave.current
+      : { commandId: crypto.randomUUID(), documentJson };
+    pendingSave.current = pending;
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await saveCreatorLearningPathAction(path.id, {
+        commandId: pending.commandId, expectedRevision: path.draftRevision, document,
+      });
+      if (!result.success || !result.data) {
+        if (result.code === 409) {
+          pendingSave.current = null;
+          setCanRetrySave(false);
+          const latest = await getCreatorLearningPathAction(path.id);
+          if (latest.success && latest.data) setConflict(latest.data);
+        } else {
+          setCanRetrySave(result.code === 503);
+        }
+        setError(result.message || 'Chưa lưu được bản nháp. Nội dung đang nhập vẫn được giữ lại.');
+        return false;
+      }
+      setPath(result.data);
+      pendingSave.current = null;
+      setCanRetrySave(false);
+      setConflict(null);
+      setNotice('Đã lưu bản nháp.');
+      return true;
+    } catch {
+      setCanRetrySave(true);
+      setError('Không thể kết nối để lưu. Nội dung đang nhập được giữ lại; hãy thử lưu lại.');
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function submitForReview() {
+    if (!path || submitting || path.status === 'SUBMITTED') return;
+    setSubmitting(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const saved = await saveDraft();
+      if (!saved) return;
+      const currentRevision = path.draftRevision + 1;
+      const pending = pendingSubmit.current?.revision === currentRevision
+        ? pendingSubmit.current
+        : { commandId: crypto.randomUUID(), revision: currentRevision };
+      pendingSubmit.current = pending;
+      const result = await submitCreatorLearningPathAction(path.id, { commandId: pending.commandId, expectedRevision: pending.revision });
+      if (!result.success || !result.data) {
+        setError(result.message || 'Chưa gửi được lộ trình.');
+        return;
+      }
+      pendingSubmit.current = null;
+      setNotice('Đã gửi lộ trình. Bạn có thể tiếp tục theo dõi trạng thái tại đây.');
+      setLoading(true);
+      setAttempt((value) => value + 1);
+    } catch {
+      setError('Không thể kết nối để gửi xét duyệt. Hãy thử lại; mã thao tác sẽ được giữ nguyên.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function publishApproved() {
+    const submission = path?.latestSubmission;
+    if (!path || !submission || submission.status !== 'APPROVED') return;
+    setError(null);
+    const key = `${submission.id}:${submission.fingerprint}`;
+    const pending = pendingPublish.current?.key === key ? pendingPublish.current : { commandId: crypto.randomUUID(), key };
+    pendingPublish.current = pending;
+    const result = await publishCreatorLearningPathAction(path.id, {
+      commandId: pending.commandId, expectedRevision: submission.draftRevision,
+      submissionId: submission.id, expectedFingerprint: submission.fingerprint,
+    });
+    if (!result.success) { setError(result.message || 'Chưa xuất bản được lộ trình.'); return; }
+    pendingPublish.current = null;
+    setNotice('Lộ trình đã được xuất bản.');
+    setLoading(true);
+    setAttempt((value) => value + 1);
+  }
+
+  async function archivePath() {
+    if (!path || !window.confirm('Ẩn lộ trình này khỏi danh mục công khai?')) return;
+    const key = `${path.id}:${path.draftRevision}`;
+    const pending = pendingArchive.current?.key === key ? pendingArchive.current : { commandId: crypto.randomUUID(), key };
+    pendingArchive.current = pending;
+    const result = await archiveCreatorLearningPathAction(path.id, {
+      commandId: pending.commandId, expectedRevision: path.draftRevision, reason: 'Creator chủ động ẩn lộ trình',
+    });
+    if (!result.success) { setError(result.message || 'Chưa ẩn được lộ trình.'); return; }
+    pendingArchive.current = null;
+    setNotice('Lộ trình đã được ẩn khỏi danh mục công khai.');
+    setLoading(true);
+    setAttempt((value) => value + 1);
+  }
+
+  function setStage(index: number, update: (stage: CreatorLearningPathStage) => CreatorLearningPathStage) {
+    updateDocument((current) => ({ ...current, stages: current.stages.map((stage, position) => position === index ? update(stage) : stage) }));
+  }
+
+  function setEntry(stageIndex: number, entryIndex: number, update: (entry: CreatorLearningPathEntry) => CreatorLearningPathEntry) {
+    setStage(stageIndex, (stage) => ({ ...stage, entries: stage.entries.map((entry, position) => position === entryIndex ? update(entry) : entry) }));
+  }
+
+  if (loading) return <main className="glass-page min-h-screen px-4 py-10 text-foreground"><div className="mx-auto max-w-5xl" role="status" aria-live="polite">Đang tải bản nháp Creator…</div></main>;
+  if (error && !path) return <main className="glass-page min-h-screen px-4 py-10 text-foreground"><div className="mx-auto max-w-3xl space-y-4"><div role="alert" className="rounded-lg border border-destructive/30 bg-white/70 p-5 text-sm">{error}</div><Button variant="outline" onClick={() => { setLoading(true); setAttempt((value) => value + 1); }}>Thử tải lại</Button><Button asChild variant="ghost"><Link href="/instructor/learning-paths">Quay lại danh sách</Link></Button></div></main>;
+  if (!path) return null;
+
+  return (
+    <main className="glass-page min-h-screen px-4 py-8 text-foreground sm:px-6 lg:px-8">
+      <div className="mx-auto max-w-5xl space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <Button asChild variant="ghost" size="sm"><Link href="/instructor/learning-paths"><ArrowLeft className="mr-2 size-4" aria-hidden="true" />Lộ trình của tôi</Link></Button>
+          <span className="rounded-full bg-primary/10 px-3 py-1 text-sm font-semibold text-primary">{STATUS_LABELS[path.status] ?? path.status} · bản sửa {path.draftRevision}</span>
+        </div>
+        <header className="space-y-2">
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-primary">Creator Studio · Lộ trình</p>
+          <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">Biên tập lộ trình</h1>
+          <p className="max-w-3xl text-sm text-muted-foreground">Lộ trình chỉ lưu liên kết tham chiếu. Course vẫn dùng quyền truy cập hiện có; Item canonical không bị sao chép hay chỉnh sửa từ đây.</p>
+        </header>
+
+        {error && <div role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">{error}</div>}
+        {notice && <p role="status" aria-live="polite" className="rounded-lg border border-emerald-700/20 bg-emerald-50 p-4 text-sm text-emerald-900">{notice}</p>}
+        {path.latestSubmission?.reason && <div className="rounded-lg border border-amber-700/20 bg-amber-50 p-4"><h2 className="font-semibold text-amber-950">Phản hồi của Admin</h2><p className="mt-1 text-sm text-amber-900">{path.latestSubmission.reason}</p></div>}
+
+        {conflict && <Card className="border-amber-700/30 bg-amber-50/85"><CardHeader><CardTitle className="text-lg">Có bản mới hơn trên máy chủ</CardTitle></CardHeader><CardContent className="space-y-3">
+          <p className="text-sm">Bản trên máy chủ là revision {conflict.draftRevision}. Nội dung đang nhập của bạn vẫn được giữ để so sánh.</p>
+          <details><summary className="cursor-pointer font-medium">Xem bản máy chủ</summary><pre className="mt-3 max-h-72 overflow-auto rounded bg-white/80 p-3 text-xs">{JSON.stringify(conflict.document, null, 2)}</pre></details>
+          <Button variant="outline" onClick={() => { setPath(conflict); setDocument(conflict.document); pendingSave.current = null; setCanRetrySave(false); setConflict(null); setError(null); }}>Nạp revision {conflict.draftRevision} vào biểu mẫu</Button>
+        </CardContent></Card>}
+
+        {referenceError && <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-700/25 bg-amber-50 p-4 text-sm text-amber-950"><span>{referenceError}</span><Button variant="outline" size="sm" onClick={() => setAttempt((value) => value + 1)}>Tải lại danh sách</Button></div>}
+
+        <Card className="border-white/70 bg-white/65 shadow-sm"><CardHeader><CardTitle>Thông tin lộ trình</CardTitle></CardHeader><CardContent className="grid gap-4 sm:grid-cols-2">
+          <label className="space-y-1.5 text-sm font-medium sm:col-span-2">Tên lộ trình
+            <Input value={document.title} maxLength={150} onChange={(event) => updateDocument((current) => ({ ...current, title: event.target.value }))} placeholder="Ví dụ: Nền tảng phát triển Frontend" />
+          </label>
+          <label className="space-y-1.5 text-sm font-medium sm:col-span-2">Mô tả
+            <Textarea value={document.description} maxLength={2000} rows={3} onChange={(event) => updateDocument((current) => ({ ...current, description: event.target.value }))} placeholder="Lộ trình giúp người học hiểu và thực hành điều gì?" />
+          </label>
+          <label className="space-y-1.5 text-sm font-medium sm:col-span-2">Mục tiêu
+            <Textarea value={document.goal} maxLength={1000} rows={2} onChange={(event) => updateDocument((current) => ({ ...current, goal: event.target.value }))} placeholder="Kết quả mong đợi sau khi tự chọn các nội dung trong lộ trình." />
+          </label>
+          <label className="space-y-1.5 text-sm font-medium">Đối tượng phù hợp
+            <Input value={document.targetAudience} maxLength={1000} onChange={(event) => updateDocument((current) => ({ ...current, targetAudience: event.target.value }))} placeholder="Người mới bắt đầu…" />
+          </label>
+          <label className="space-y-1.5 text-sm font-medium">Ước lượng thời gian (giờ)
+            <Input type="number" min="0" max="10000" step="0.5" value={document.estimatedHours ?? ''} onChange={(event) => updateDocument((current) => ({ ...current, estimatedHours: event.target.value === '' ? null : Number(event.target.value) }))} placeholder="Không bắt buộc" />
+          </label>
+          <label className="space-y-1.5 text-sm font-medium sm:col-span-2">Kiến thức đầu vào
+            <Input value={document.prerequisites.join(', ')} onChange={(event) => updateDocument((current) => ({ ...current, prerequisites: event.target.value.split(',').map((item) => item.trim()).filter(Boolean).slice(0, 20) }))} placeholder="Phân tách bằng dấu phẩy" />
+          </label>
+        </CardContent></Card>
+
+        <section aria-labelledby="stages-heading" className="space-y-4">
+          <div className="flex flex-wrap items-end justify-between gap-3"><div><h2 id="stages-heading" className="text-2xl font-bold">Các chặng</h2><p className="mt-1 text-sm text-muted-foreground">Người học có thể mở bất kỳ nội dung nào; thứ tự là gợi ý.</p></div>
+            <Button variant="outline" onClick={() => updateDocument((current) => ({ ...current, stages: [...current.stages, { id: crypto.randomUUID(), title: 'Chặng mới', entries: [] }] }))}><Plus className="mr-2 size-4" aria-hidden="true" />Thêm chặng</Button>
+          </div>
+          {document.stages.map((stage, stageIndex) => (
+            <Card key={stage.id} className="border-white/70 bg-white/65 shadow-sm"><CardHeader className="gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex min-w-0 flex-1 items-center gap-3"><span className="grid size-9 shrink-0 place-items-center rounded-full bg-primary/10 text-sm font-bold text-primary" aria-hidden="true">{stageIndex + 1}</span><label className="min-w-0 flex-1"><span className="sr-only">Tên chặng {stageIndex + 1}</span><Input value={stage.title} maxLength={200} onChange={(event) => setStage(stageIndex, (current) => ({ ...current, title: event.target.value }))} /></label></div>
+              <div className="flex flex-wrap items-center gap-1">
+                <Button type="button" size="icon" variant="ghost" aria-label={`Chuyển chặng ${stageIndex + 1} lên`} disabled={stageIndex === 0} onClick={() => updateDocument((current) => ({ ...current, stages: moveItem(current.stages, stageIndex, -1) }))}><ArrowUp className="size-4" aria-hidden="true" /></Button>
+                <Button type="button" size="icon" variant="ghost" aria-label={`Chuyển chặng ${stageIndex + 1} xuống`} disabled={stageIndex === document.stages.length - 1} onClick={() => updateDocument((current) => ({ ...current, stages: moveItem(current.stages, stageIndex, 1) }))}><ArrowDown className="size-4" aria-hidden="true" /></Button>
+                <Button type="button" size="icon" variant="ghost" aria-label={`Xóa chặng ${stageIndex + 1}`} onClick={() => updateDocument((current) => ({ ...current, stages: current.stages.filter((_, index) => index !== stageIndex) }))}><Trash2 className="size-4" aria-hidden="true" /></Button>
+              </div>
+              <label className="w-full space-y-1 text-sm font-medium sm:basis-full">Mô tả chặng <Textarea value={stage.description ?? ''} maxLength={1000} rows={2} onChange={(event) => setStage(stageIndex, (current) => ({ ...current, description: event.target.value }))} placeholder="Mô tả ngắn nội dung của chặng." /></label>
+            </CardHeader>
+              <CardContent className="space-y-3">
+                {stage.entries.map((entry, entryIndex) => (
+                  <div key={entry.id} className="grid gap-3 rounded-lg border bg-white/75 p-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:p-4">
+                    <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+                      <label className="space-y-1 text-sm font-medium">Loại nội dung
+                        <select className="flex h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={entry.kind === 'EXTERNAL_FREE' ? entry.kind : entrySelection(entry)} onChange={(event) => {
+                          const value = event.target.value;
+                          if (value === 'EXTERNAL_FREE') { setEntry(stageIndex, entryIndex, (current) => ({ ...newEntry('EXTERNAL_FREE'), id: current.id })); return; }
+                          const [kind, referenceId] = value.split(':', 2);
+                          if (kind === 'COURSE') setEntry(stageIndex, entryIndex, (current) => ({ id: current.id, kind: 'COURSE', courseId: referenceId ?? '', context: current.context }));
+                          if (kind === 'SYSTEM_ITEM') setEntry(stageIndex, entryIndex, (current) => ({ id: current.id, kind: 'SYSTEM_ITEM', itemId: referenceId ?? '', context: current.context }));
+                        }}>
+                          <option value="">Chọn Course hoặc Item đã công khai</option>
+                          <optgroup label="Course đã xuất bản của bạn">{references.courses.map((course) => <option key={course.id} value={`COURSE:${course.id}`}>{course.title} · {course.price > 0 ? 'Có phí' : 'Miễn phí'}</option>)}</optgroup>
+                          <optgroup label="Item trong Roadmap chuẩn">{references.items.map((item) => <option key={item.id} value={`SYSTEM_ITEM:${item.id}`}>{item.title}</option>)}</optgroup>
+                          <option value="EXTERNAL_FREE">Liên kết học miễn phí</option>
+                        </select>
+                      </label>
+                      {entry.kind === 'EXTERNAL_FREE' ? <label className="space-y-1 text-sm font-medium">Tên tài liệu
+                        <Input value={entry.title} maxLength={200} onChange={(event) => setEntry(stageIndex, entryIndex, (current) => current.kind === 'EXTERNAL_FREE' ? { ...current, title: event.target.value } : current)} />
+                      </label> : <div className="flex items-end text-xs text-muted-foreground">Chỉ tham chiếu ID; nội dung và quyền truy cập thuộc hệ thống gốc.</div>}
+                      {entry.kind === 'EXTERNAL_FREE' && <label className="space-y-1 text-sm font-medium sm:col-span-2">Địa chỉ HTTPS
+                        <Input type="url" inputMode="url" value={entry.url} maxLength={2048} onChange={(event) => setEntry(stageIndex, entryIndex, (current) => current.kind === 'EXTERNAL_FREE' ? { ...current, url: event.target.value } : current)} placeholder="https://example.org/resource" />
+                      </label>}
+                      <label className="space-y-1 text-sm font-medium sm:col-span-2">Vì sao nội dung này hữu ích?
+                        <Textarea value={entry.context} maxLength={1000} rows={2} onChange={(event) => setEntry(stageIndex, entryIndex, (current) => ({ ...current, context: event.target.value }))} />
+                      </label>
+                    </div>
+                    <div className="flex items-start justify-end gap-1 sm:flex-col">
+                      <Button type="button" size="icon" variant="ghost" aria-label={`Chuyển mục ${entryIndex + 1} lên trong chặng ${stageIndex + 1}`} disabled={entryIndex === 0} onClick={() => setStage(stageIndex, (current) => ({ ...current, entries: moveItem(current.entries, entryIndex, -1) }))}><ArrowUp className="size-4" aria-hidden="true" /></Button>
+                      <Button type="button" size="icon" variant="ghost" aria-label={`Chuyển mục ${entryIndex + 1} xuống trong chặng ${stageIndex + 1}`} disabled={entryIndex === stage.entries.length - 1} onClick={() => setStage(stageIndex, (current) => ({ ...current, entries: moveItem(current.entries, entryIndex, 1) }))}><ArrowDown className="size-4" aria-hidden="true" /></Button>
+                      <Button type="button" size="icon" variant="ghost" aria-label={`Xóa mục ${entryIndex + 1} trong chặng ${stageIndex + 1}`} onClick={() => setStage(stageIndex, (current) => ({ ...current, entries: current.entries.filter((_, index) => index !== entryIndex) }))}><Trash2 className="size-4" aria-hidden="true" /></Button>
+                    </div>
+                  </div>
+                ))}
+                <div className="flex flex-wrap gap-2">
+                  <Button type="button" size="sm" variant="outline" onClick={() => setStage(stageIndex, (current) => ({ ...current, entries: [...current.entries, newEntry('COURSE')] }))}><Plus className="mr-2 size-4" aria-hidden="true" />Thêm nội dung</Button>
+                </div>
+              </CardContent>
+            </Card>
+          ))}
+          {document.stages.length === 0 && <div className="rounded-lg border border-dashed bg-white/40 p-6 text-sm text-muted-foreground">Chưa có chặng. Thêm chặng để sắp xếp nội dung.</div>}
+        </section>
+
+        <div className="sticky bottom-3 z-10 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/70 bg-background/90 p-3 shadow-lg backdrop-blur">
+          <p className="text-xs text-muted-foreground">Lưu bản nháp không làm thay đổi lộ trình đang công khai.</p>
+          <div className="flex flex-wrap gap-2">
+            {path.publicFingerprint && !path.archivedAt && <Button asChild variant="ghost" size="sm"><Link href={`/creator-paths/${encodeURIComponent(path.slug)}`}><ExternalLink className="mr-2 size-4" aria-hidden="true" />Xem bản công khai</Link></Button>}
+            {path.latestSubmission?.status === 'APPROVED' && <Button onClick={publishApproved} size="sm">Xuất bản bản đã duyệt</Button>}
+            {path.status !== 'SUBMITTED' && <Button onClick={submitForReview} disabled={submitting || saving} variant="outline" size="sm"><Send className="mr-2 size-4" aria-hidden="true" />{submitting ? 'Đang gửi…' : 'Gửi Admin duyệt'}</Button>}
+            <Button onClick={saveDraft} disabled={saving || submitting} size="sm"><Save className="mr-2 size-4" aria-hidden="true" />{saving ? 'Đang lưu…' : canRetrySave ? 'Thử lưu lại' : 'Lưu bản nháp'}</Button>
+            {path.publicFingerprint && !path.archivedAt && <Button onClick={archivePath} variant="ghost" size="sm">Ẩn lộ trình</Button>}
+          </div>
+        </div>
+      </div>
+    </main>
+  );
+}

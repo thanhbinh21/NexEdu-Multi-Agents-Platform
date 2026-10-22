@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
+import type { CreatorResourceKind } from '@lms/types';
 import { BookOpen, CheckCircle2, Clock3, Star, Users } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
@@ -8,6 +9,7 @@ import { isDevelopmentDemoCourse } from '@/lib/development-demo';
 
 export interface PublicCourseCardData {
   id: string;
+  creatorResourceKind?: CreatorResourceKind;
   title: string;
   slug: string;
   description?: string | null;
@@ -81,6 +83,9 @@ export function PublicCourseCard({ course, isEnrolled = false, action, className
           <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-slate-950/45 to-transparent" />
           <div className="absolute left-3 top-3 flex flex-wrap gap-2">
             {isDemo ? <Badge variant="secondary">Dữ liệu demo</Badge> : null}
+            {course.creatorResourceKind === 'SKILL' ? (
+              <Badge variant="secondary" className="bg-white/90 text-foreground hover:bg-white">Skill Creator</Badge>
+            ) : null}
             <Badge className="border-none bg-white/90 text-primary hover:bg-white">{levelLabel}</Badge>
             {course.category?.name ? (
               <Badge variant="secondary" className="bg-white/80 text-foreground hover:bg-white">

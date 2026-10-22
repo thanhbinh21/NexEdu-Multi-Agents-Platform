@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   CheckCircle2,
@@ -40,6 +40,7 @@ export default function InstructorQaInboxPage() {
   const [errorMessage, setErrorMessage] = useState('');
   const [replyContentByQuestion, setReplyContentByQuestion] = useState<Record<string, string>>({});
   const [submittingQuestionId, setSubmittingQuestionId] = useState('');
+  const answerRequestKeys = useRef(new Map<string, string>());
 
   // Load instructor courses
   useEffect(() => {
@@ -91,10 +92,14 @@ export default function InstructorQaInboxPage() {
     }
 
     setSubmittingQuestionId(questionId);
-    const res = await answerQuestionAction(selectedCourseId, questionId, content);
+    const fingerprint = JSON.stringify([selectedCourseId, questionId, content]);
+    const idempotencyKey = answerRequestKeys.current.get(fingerprint) || crypto.randomUUID();
+    answerRequestKeys.current.set(fingerprint, idempotencyKey);
+    const res = await answerQuestionAction(selectedCourseId, questionId, content, idempotencyKey);
     setSubmittingQuestionId('');
 
     if (res.success) {
+      answerRequestKeys.current.delete(fingerprint);
       toast('success', 'Đã gửi câu trả lời thành công');
       setReplyContentByQuestion((prev) => ({ ...prev, [questionId]: '' }));
       await loadQuestions(selectedCourseId, filterUnanswered);

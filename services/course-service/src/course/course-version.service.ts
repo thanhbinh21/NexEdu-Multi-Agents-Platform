@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { ConflictException, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
-import type { CoursePromise, CompletionPolicySnapshot, CreatorContentSnapshot, LessonCompletionRule, CourseOutcomeMapping } from '@lms/types';
+import { CreatorSkillCompositionSchema, type CoursePromise, type CompletionPolicySnapshot, type CreatorContentSnapshot, type CreatorSkillComposition, type LessonCompletionRule, type CourseOutcomeMapping } from '@lms/types';
 import type { Prisma } from '../generated/prisma/index.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { hasUsableLessonContent, validateCompletionPolicy, validateCoursePromise, validateCreatorContent } from './course-version.validator.js';
@@ -43,6 +43,7 @@ type LegacyLesson = {
 type LegacyCourse = {
   id: string;
   instructorId: string;
+  creatorResourceKind?: string;
   categoryId?: string | null;
   title: string;
   description: string | null;
@@ -136,6 +137,16 @@ function courseCreatorContent(course: LegacyCourse): CreatorContentSnapshot | nu
   return value === null || value === undefined ? null : validateCreatorContent(value);
 }
 
+function courseCreatorComposition(course: LegacyCourse): CreatorSkillComposition | null {
+  const authoringDraft = course.authoringDraft;
+  if (!authoringDraft || typeof authoringDraft !== 'object' || Array.isArray(authoringDraft)) return null;
+  const value = (authoringDraft as Record<string, unknown>).creatorComposition;
+  if (value === null || value === undefined) return null;
+  const parsed = CreatorSkillCompositionSchema.safeParse(value);
+  if (!parsed.success) throw new UnprocessableEntityException('Course Skill composition provenance is invalid');
+  return parsed.data;
+}
+
 function isUuid(value: string | null | undefined): value is string {
   return typeof value === 'string'
     && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
@@ -158,12 +169,12 @@ function lessonRule(lesson: LegacyLesson): LessonCompletionRule {
 
 export function buildPublishedSnapshot(course: LegacyCourse, input: PublishCourseVersionInput) {
   const creatorContent = courseCreatorContent(course);
+  const creatorComposition = courseCreatorComposition(course);
   const contentOnly = input.completionMode === 'CONTENT_ONLY';
   if (contentOnly && Number(course.draftPrice ?? course.price) !== 0 && !creatorContent) throw new UnprocessableEntityException('Content-first completion is only available for free courses');
   if (contentOnly && (input.requiredAssessmentKeys?.length || input.outcomeMappings?.some(mapping => mapping.assessmentVersionIds.length || mapping.assessmentEvidence?.length))) throw new UnprocessableEntityException('Content-first policy cannot declare required assessment evidence');
   if (creatorContent) {
     if (input.completionMode !== 'CONTENT_ONLY') throw new UnprocessableEntityException('Single-video content must use content-only completion');
-    if (creatorContent.support.mode !== 'NONE') throw new UnprocessableEntityException('Included Creator support is not enabled for new single-video content');
     const lessons = course.chapters.flatMap((chapter) => chapter.lessons);
     if (course.chapters.length !== 1 || lessons.length !== 1 || !isVideoLesson(lessons[0])) {
       throw new UnprocessableEntityException('Single-video content must contain exactly one primary VIDEO lesson');
@@ -180,6 +191,15 @@ export function buildPublishedSnapshot(course: LegacyCourse, input: PublishCours
     }
   }
   const promise = validateCoursePromise(input.promise, { allowEmptyOutcomes: Boolean(creatorContent) });
+  if (creatorContent) {
+    const creatorContentIncludesQa = creatorContent.support.mode === 'INCLUDED'
+      && creatorContent.support.types?.includes('QA_QUESTION') === true;
+    const promiseIncludesQa = promise.supportPromise?.hasDirectSupport === true
+      && promise.supportPromise.supportedTypes?.includes('QA_QUESTION') === true;
+    if (creatorContentIncludesQa !== promiseIncludesQa) {
+      throw new UnprocessableEntityException('Single-video Q&A policy must match the Course support promise');
+    }
+  }
   const allowLegacyIncompleteTranscript = input.definitionQuality === 'LEGACY_PARTIAL';
   const sections = course.chapters.map((chapter) => ({
     stableSectionKey: `section:${chapter.id}`,
@@ -287,6 +307,7 @@ export function buildPublishedSnapshot(course: LegacyCourse, input: PublishCours
 
   const definition = {
     courseId: course.id,
+    creatorResourceKind: course.creatorResourceKind ?? 'COURSE',
     categoryId: effective.categoryId,
     title: effective.title,
     description: effective.description,
@@ -297,6 +318,7 @@ export function buildPublishedSnapshot(course: LegacyCourse, input: PublishCours
     workloadBreakdown,
     completionPolicy,
     sections,
+    ...(creatorComposition ? { creatorComposition } : {}),
     ...(creatorContent ? { creatorContent } : {}),
   };
 
@@ -324,9 +346,11 @@ export class CourseVersionService {
       include: {
         versions: { orderBy: { versionNumber: 'desc' }, take: 1, select: { completionPolicy: true } },
         chapters: {
+          where: { draftRemovedAt: null },
           orderBy: { order: 'asc' },
           include: {
             lessons: {
+              where: { draftRemovedAt: null },
               orderBy: { order: 'asc' },
               include: {
                 transcripts: {
@@ -346,6 +370,9 @@ export class CourseVersionService {
     if (!course) throw new NotFoundException('Course not found');
     const free = Number(course.draftPrice ?? course.price) === 0;
     const creatorContent = courseCreatorContent(course as LegacyCourse);
+    const creatorComposition = courseCreatorComposition(course as LegacyCourse);
+    const activeSectionKeys = new Set(course.chapters.map((chapter) => `section:${chapter.id}`));
+    const activeLessonKeys = new Set(course.chapters.flatMap((chapter) => chapter.lessons.map((lesson) => `lesson:${lesson.id}`)));
     const priorPolicy = course.versions?.[0]?.completionPolicy as unknown as { completionMode?: 'CONTENT_ONLY' | 'ASSESSED' } | undefined;
     if (creatorContent) {
       if (input.completionMode && input.completionMode !== 'CONTENT_ONLY') throw new UnprocessableEntityException('Single-video content must use content-only completion');
@@ -368,12 +395,47 @@ export class CourseVersionService {
       throw new UnprocessableEntityException('Uploaded video lessons and Creator resources require valid media asset references');
     }
     const mediaReadiness = await fetchInternalMediaReadiness(assetIds as string[], input.traceId);
+    const importedMediaBindings = new Map<string, { sourceSkillId: string; sourceLessonId: string }>();
+    for (const entry of creatorComposition?.imports ?? []) {
+      const sourceVersion = await this.prisma.courseVersion.findUnique({
+        where: { id: entry.sourceVersionId },
+        include: {
+          course: { select: { id: true, instructorId: true, creatorResourceKind: true } },
+          sections: {
+            orderBy: { order: 'asc' },
+            include: { lessons: { orderBy: { order: 'asc' }, select: { stableLessonKey: true, mediaAssetId: true } } },
+          },
+        },
+      });
+      const sourceLessons = sourceVersion?.sections.flatMap((section) => section.lessons) ?? [];
+      if (!sourceVersion || sourceVersion.courseId !== entry.sourceSkillId
+        || sourceVersion.course.creatorResourceKind !== 'SKILL'
+        || sourceVersion.course.instructorId !== course.instructorId
+        || !['PUBLISHED', 'RETIRED'].includes(sourceVersion.status)
+        || sourceVersion.sourceFingerprint !== entry.sourceFingerprint
+        || sourceLessons.length !== entry.targetLessonKeys.length
+        || entry.targetSectionKeys.some((key) => !activeSectionKeys.has(key))
+        || entry.targetLessonKeys.some((key) => !activeLessonKeys.has(key))) {
+        throw new UnprocessableEntityException(`Imported Skill version ${entry.sourceVersionId} is no longer verifiable`);
+      }
+      sourceLessons.forEach((lesson, index) => {
+        if (!lesson.mediaAssetId) return;
+        importedMediaBindings.set(entry.targetLessonKeys[index], {
+          sourceSkillId: entry.sourceSkillId,
+          sourceLessonId: lesson.stableLessonKey.replace(/^lesson:/, ''),
+        });
+      });
+    }
     for (const lesson of uploadLessons) {
       const mediaAssetId = uploadMediaAssetId(lesson);
       const media = mediaReadiness.get(mediaAssetId!);
+      const directBinding = media?.courseId === course.id && media.lessonId === lesson.id;
+      const importedBinding = importedMediaBindings.get(`lesson:${lesson.id}`);
+      const importedAssetMatches = Boolean(importedBinding && media?.courseId === importedBinding.sourceSkillId
+        && media.lessonId === importedBinding.sourceLessonId);
       if (!media || media.type !== 'VIDEO' || !['UPLOADED', 'PROCESSED'].includes(media.status)
-        || media.accessClass !== 'COURSE_CONTENT'
-        || media.courseId !== course.id || media.lessonId !== lesson.id || media.uploaderId !== course.instructorId) {
+        || media.accessClass !== 'COURSE_CONTENT' || media.uploaderId !== course.instructorId
+        || (!directBinding && !importedAssetMatches)) {
         throw new UnprocessableEntityException(`Uploaded video for lesson ${lesson.id} is not ready for this course`);
       }
     }
@@ -507,6 +569,7 @@ export class CourseVersionService {
           courseId,
           versionNumber: (aggregate._max.versionNumber ?? 0) + 1,
           status: 'PUBLISHED',
+          creatorResourceKind: snapshot.creatorResourceKind,
           sourceFingerprint: snapshot.sourceFingerprint,
           definitionQuality: input.definitionQuality ?? 'NATIVE_V2',
           title: snapshot.title,
@@ -524,6 +587,7 @@ export class CourseVersionService {
           completionSummary: snapshot.promise.completionSummary,
           accessibilitySummary: snapshot.promise.accessibilitySummary,
           completionPolicy: snapshot.completionPolicy as unknown as Prisma.InputJsonValue,
+          creatorComposition: (snapshot.creatorComposition as unknown as Prisma.InputJsonValue | undefined) ?? undefined,
           creatorContent: (snapshot.creatorContent as unknown as Prisma.InputJsonValue | undefined) ?? undefined,
           publishedAt: new Date(),
           sections: {

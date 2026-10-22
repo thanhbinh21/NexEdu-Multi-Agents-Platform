@@ -126,7 +126,7 @@ export default function RegisterForm({ accountType = 'LEARNER' }: { accountType?
         <CardTitle className="text-3xl font-bold tracking-tight">{isCreatorRegistration ? 'Tạo tài khoản Creator' : 'Tạo Tài Khoản'}</CardTitle>
         <CardDescription className="text-base text-muted-foreground font-medium">
           {isCreatorRegistration
-            ? 'Đây là tài khoản mới riêng biệt. Sau khi đăng ký, bạn sẽ bổ sung hồ sơ chuyên môn và chờ Admin xét duyệt.'
+            ? 'Đây là tài khoản Creator riêng. Sau khi đăng ký, bạn bổ sung hồ sơ để Admin cấp quyền tự xuất bản Course/Skill; lộ trình Creator và mapping Item chuẩn được xét duyệt riêng.'
             : 'Tạo tài khoản để lưu lộ trình và theo dõi tiến độ học tập'}
         </CardDescription>
       </CardHeader>

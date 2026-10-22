@@ -104,6 +104,25 @@ describe('Course publish preflight', () => {
     expect(snapshot.sections.flatMap((section) => section.lessons)).toHaveLength(1);
     expect(snapshot.sections.flatMap((section) => section.lessons)[0]).toMatchObject({ isFree: false });
 
+    const includedPromise = {
+      ...paidContentOnly.promise,
+      supportPromise: { hasDirectSupport: true, supportedTypes: ['QA_QUESTION'], supportTermsSummary: 'Hỏi đáp về nội dung khóa học.' },
+    };
+    const includedContent = {
+      ...singleVideo,
+      authoringDraft: {
+        creatorContent: {
+          ...singleVideo.authoringDraft.creatorContent,
+          support: { mode: 'INCLUDED', types: ['QA_QUESTION'], termsSummary: 'Hỏi đáp về nội dung khóa học.' },
+        },
+      },
+    };
+    const includedSnapshot = buildPublishedSnapshot(includedContent as any, { ...paidContentOnly, promise: includedPromise });
+    expect(includedSnapshot.creatorContent).toMatchObject({ support: { mode: 'INCLUDED', types: ['QA_QUESTION'] } });
+    expect(includedSnapshot.completionPolicy.supportPromise).toMatchObject({ hasDirectSupport: true, supportedTypes: ['QA_QUESTION'] });
+    expect(() => buildPublishedSnapshot(singleVideo as any, { ...paidContentOnly, promise: includedPromise }))
+      .toThrow('Single-video Q&A policy must match the Course support promise');
+
     const freeSnapshot = buildPublishedSnapshot({ ...singleVideo, price: 100000, draftPrice: 0 } as any, paidContentOnly);
     expect(freeSnapshot.sections.flatMap((section) => section.lessons)[0]).toMatchObject({ isFree: true });
 
