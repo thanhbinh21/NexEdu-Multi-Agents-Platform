@@ -1,0 +1,151 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2060" height="1160" viewBox="0 0 2060 1160" role="img" aria-labelledby="title desc">
+<title id="title">01 / KIẾN TRÚC TỔNG THỂ</title>
+<desc id="desc">Kiến trúc sau review, chờ PO phê duyệt. Derived từ canonical personal-learning-operator.drawio; không runtime PASS.</desc>
+<rect width="2060" height="1160" fill="#F8FAFD"/>
+<defs><marker id="normal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#657C94"/></marker><marker id="future" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#8C79AC"/></marker></defs>
+<rect x="350.0" y="170.0" width="1320.0" height="840.0" rx="18" fill="#FFFFFF" stroke="#CCD9E6" stroke-width="2"/>
+<text x="370.0" y="198.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="600" text-anchor="start">Learning Service hiện hữu / module Operator cần xây</text>
+<path d="M170 310 L170 380" fill="none" stroke="#657C94" stroke-width="2" marker-end="url(#normal)"/>
+<path d="M170 480 L170 550" fill="none" stroke="#657C94" stroke-width="2" marker-end="url(#normal)"/>
+<path d="M290 600 L340 600 L340 260 L400 260" fill="none" stroke="#657C94" stroke-width="2" marker-end="url(#normal)"/>
+<path d="M660 260 L780 260" fill="none" stroke="#657C94" stroke-width="2" marker-end="url(#normal)"/>
+<path d="M1080 260 L1170 260" fill="none" stroke="#657C94" stroke-width="2" marker-end="url(#normal)"/>
+<path d="M930 310 L930 430" fill="none" stroke="#657C94" stroke-width="2" marker-end="url(#normal)"/>
+<path d="M780 480 L660 480" fill="none" stroke="#657C94" stroke-width="2" marker-end="url(#normal)"/>
+<path d="M530 530 L530 650" fill="none" stroke="#657C94" stroke-width="2" marker-end="url(#normal)"/>
+<path d="M930 530 L930 650" fill="none" stroke="#657C94" stroke-width="2" marker-end="url(#normal)"/>
+<path d="M780 700 L660 700" fill="none" stroke="#657C94" stroke-width="2" marker-end="url(#normal)"/>
+<path d="M530 750 L530 825 L835 825 L835 870" fill="none" stroke="#657C94" stroke-width="2" marker-end="url(#normal)"/>
+<path d="M400 260 L370 260 L370 920 L540 920" fill="none" stroke="#657C94" stroke-width="2" marker-end="url(#normal)"/>
+<path d="M530 210 L530 155 L20 155 L20 940 L50 940" fill="none" stroke="#657C94" stroke-width="2" marker-end="url(#normal)"/>
+<path d="M1080 480 L1170 480" fill="none" stroke="#657C94" stroke-width="2" marker-end="url(#normal)"/>
+<path d="M1320 530 L1320 650" fill="none" stroke="#8C79AC" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#future)"/>
+<path d="M530 530 L530 570 L1140 570 L1140 920 L1740 920" fill="none" stroke="#657C94" stroke-width="2" marker-end="url(#normal)"/>
+<path d="M1470 260 L1740 260" fill="none" stroke="#657C94" stroke-width="2" marker-end="url(#normal)"/>
+<path d="M1470 480 L1740 480" fill="none" stroke="#657C94" stroke-width="2" marker-end="url(#normal)"/>
+<text x="50.0" y="67.0" font-family="Segoe UI, Arial, sans-serif" font-size="32.0" fill="#18324F" font-weight="700" text-anchor="start">01 / KIẾN TRÚC TỔNG THỂ</text>
+<text x="50.0" y="125.0" font-family="Segoe UI, Arial, sans-serif" font-size="18.0" fill="#526B88" font-weight="400" text-anchor="start">Một module Learning: SKILLS slice trước; provider adapter/tools nội bộ, remote model/nguồn tách rõ.</text>
+<g data-node-id="learner"><rect x="50.0" y="210.0" width="240.0" height="100.0" rx="14" fill="#EFF4FA" stroke="#526B88" stroke-width="2"/>
+<text x="68.0" y="235.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#526B88" font-weight="600" text-anchor="start">ACTOR</text>
+<text x="68.0" y="262.0" font-family="Segoe UI, Arial, sans-serif" font-size="20" fill="#18324F" font-weight="700" text-anchor="start">Người học</text>
+<text x="68.0" y="283.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">Student / Learner</text>
+</g>
+<g data-node-id="web"><rect x="50.0" y="380.0" width="240.0" height="100.0" rx="14" fill="#EAF3FF" stroke="#517BAB" stroke-width="2"/>
+<text x="68.0" y="405.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#517BAB" font-weight="600" text-anchor="start">REUSE</text>
+<text x="68.0" y="432.0" font-family="Segoe UI, Arial, sans-serif" font-size="20" fill="#18324F" font-weight="700" text-anchor="start">Web + BFF</text>
+<text x="68.0" y="453.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">Session · CSRF ·</text>
+<text x="68.0" y="472.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">no-store</text>
+</g>
+<g data-node-id="kong"><rect x="50.0" y="550.0" width="240.0" height="100.0" rx="14" fill="#EAF3FF" stroke="#517BAB" stroke-width="2"/>
+<text x="68.0" y="575.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#517BAB" font-weight="600" text-anchor="start">REUSE</text>
+<text x="68.0" y="602.0" font-family="Segoe UI, Arial, sans-serif" font-size="20" fill="#18324F" font-weight="700" text-anchor="start">Kong Gateway</text>
+<text x="68.0" y="623.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">JWT → identity tin cậy</text>
+</g>
+<g data-node-id="entry"><rect x="400.0" y="210.0" width="260.0" height="100.0" rx="14" fill="#E6F6F2" stroke="#238174" stroke-width="2"/>
+<text x="418.0" y="235.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#238174" font-weight="600" text-anchor="start">BUILD</text>
+<text x="418.0" y="262.0" font-family="Segoe UI, Arial, sans-serif" font-size="20" fill="#18324F" font-weight="700" text-anchor="start">Operator entry</text>
+<text x="418.0" y="283.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">Task scope · active</text>
+<text x="418.0" y="302.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">account</text>
+</g>
+<g data-node-id="operator"><rect x="780.0" y="210.0" width="300.0" height="100.0" rx="14" fill="#E6F6F2" stroke="#238174" stroke-width="2"/>
+<text x="798.0" y="235.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#238174" font-weight="600" text-anchor="start">BUILD</text>
+<text x="798.0" y="262.0" font-family="Segoe UI, Arial, sans-serif" font-size="20" fill="#18324F" font-weight="700" text-anchor="start">Agent 1 / Operator</text>
+<text x="798.0" y="283.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">Goal → Skill / dynamic tools</text>
+</g>
+<g data-node-id="context"><rect x="400.0" y="430.0" width="260.0" height="100.0" rx="14" fill="#E6F6F2" stroke="#238174" stroke-width="2"/>
+<text x="418.0" y="455.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#238174" font-weight="600" text-anchor="start">BUILD</text>
+<text x="418.0" y="482.0" font-family="Segoe UI, Arial, sans-serif" font-size="20" fill="#18324F" font-weight="700" text-anchor="start">Context adapters</text>
+<text x="418.0" y="503.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">Public catalog +</text>
+<text x="418.0" y="522.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">personal reads</text>
+</g>
+<g data-node-id="tools"><rect x="780.0" y="430.0" width="300.0" height="100.0" rx="14" fill="#FFF3D9" stroke="#AD7928" stroke-width="2"/>
+<text x="798.0" y="455.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#AD7928" font-weight="600" text-anchor="start">CONTROL</text>
+<text x="798.0" y="482.0" font-family="Segoe UI, Arial, sans-serif" font-size="20" fill="#18324F" font-weight="700" text-anchor="start">Tool dispatcher</text>
+<text x="798.0" y="503.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">Schema · quyền · giới hạn</text>
+</g>
+<g data-node-id="owners"><rect x="400.0" y="650.0" width="260.0" height="100.0" rx="14" fill="#EAF3FF" stroke="#517BAB" stroke-width="2"/>
+<text x="418.0" y="675.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#517BAB" font-weight="600" text-anchor="start">REUSE + BUILD GATE</text>
+<text x="418.0" y="702.0" font-family="Segoe UI, Arial, sans-serif" font-size="20" fill="#18324F" font-weight="700" text-anchor="start">Personal owner</text>
+<text x="418.0" y="723.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">Native SKILLS /</text>
+<text x="418.0" y="742.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">effective prepare</text>
+</g>
+<g data-node-id="commit"><rect x="780.0" y="650.0" width="300.0" height="100.0" rx="14" fill="#FFF3D9" stroke="#AD7928" stroke-width="2"/>
+<text x="798.0" y="675.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#AD7928" font-weight="600" text-anchor="start">CONTROL</text>
+<text x="798.0" y="702.0" font-family="Segoe UI, Arial, sans-serif" font-size="20" fill="#18324F" font-weight="700" text-anchor="start">Commit executor</text>
+<text x="798.0" y="723.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">Recipe + effective hash /</text>
+<text x="798.0" y="742.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">grant + tx</text>
+</g>
+<g data-node-id="store"><rect x="540.0" y="870.0" width="590.0" height="100.0" rx="14" fill="#EAF3FF" stroke="#517BAB" stroke-width="2"/>
+<text x="558.0" y="895.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#517BAB" font-weight="600" text-anchor="start">REUSE + BUILD</text>
+<text x="558.0" y="922.0" font-family="Segoe UI, Arial, sans-serif" font-size="20" fill="#18324F" font-weight="700" text-anchor="start">Learning database</text>
+<text x="558.0" y="943.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">Plan/receipt reuse; run/grant state cần xây</text>
+</g>
+<g data-node-id="auth"><rect x="50.0" y="890.0" width="240.0" height="100.0" rx="14" fill="#EAF3FF" stroke="#517BAB" stroke-width="2"/>
+<text x="68.0" y="915.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#517BAB" font-weight="600" text-anchor="start">REUSE</text>
+<text x="68.0" y="942.0" font-family="Segoe UI, Arial, sans-serif" font-size="20" fill="#18324F" font-weight="700" text-anchor="start">Auth owner</text>
+<text x="68.0" y="963.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">Current account / role</text>
+<text x="68.0" y="982.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">check</text>
+</g>
+<g data-node-id="provider"><rect x="1170.0" y="210.0" width="300.0" height="100.0" rx="14" fill="#E6F6F2" stroke="#238174" stroke-width="2"/>
+<text x="1188.0" y="235.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#238174" font-weight="600" text-anchor="start">BUILD</text>
+<text x="1188.0" y="262.0" font-family="Segoe UI, Arial, sans-serif" font-size="20" fill="#18324F" font-weight="700" text-anchor="start">Provider adapter</text>
+<text x="1188.0" y="283.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">NexEdu execute / policy /</text>
+<text x="1188.0" y="302.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">usage</text>
+</g>
+<g data-node-id="research"><rect x="1170.0" y="430.0" width="300.0" height="100.0" rx="14" fill="#E6F6F2" stroke="#238174" stroke-width="2"/>
+<text x="1188.0" y="455.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#238174" font-weight="600" text-anchor="start">FUTURE SCOPE G3</text>
+<text x="1188.0" y="482.0" font-family="Segoe UI, Arial, sans-serif" font-size="20" fill="#18324F" font-weight="700" text-anchor="start">Research boundary</text>
+<text x="1188.0" y="503.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">Workflow + tools / scoped</text>
+<text x="1188.0" y="522.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">brief</text>
+</g>
+<g data-node-id="a2"><rect x="1170.0" y="650.0" width="300.0" height="100.0" rx="14" fill="#F2EEFA" stroke="#8C79AC" stroke-width="2" stroke-dasharray="7 5"/>
+<text x="1188.0" y="675.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#8C79AC" font-weight="600" text-anchor="start">FUTURE</text>
+<text x="1188.0" y="702.0" font-family="Segoe UI, Arial, sans-serif" font-size="20" fill="#18324F" font-weight="700" text-anchor="start">Agent 2 / Researcher</text>
+<text x="1188.0" y="723.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">Logical module / read +</text>
+<text x="1188.0" y="742.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">prepare</text>
+</g>
+<g data-node-id="course"><rect x="1740.0" y="870.0" width="280.0" height="100.0" rx="14" fill="#EAF3FF" stroke="#517BAB" stroke-width="2"/>
+<text x="1758.0" y="895.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#517BAB" font-weight="600" text-anchor="start">REUSE</text>
+<text x="1758.0" y="922.0" font-family="Segoe UI, Arial, sans-serif" font-size="20" fill="#18324F" font-weight="700" text-anchor="start">Course owner API</text>
+<text x="1758.0" y="943.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">Public Items / resources /</text>
+<text x="1758.0" y="962.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">scope</text>
+</g>
+<text x="50.0" y="1075.0" font-family="Segoe UI, Arial, sans-serif" font-size="16.0" fill="#526B88" font-weight="400" text-anchor="start">REUSE: nghiệp vụ/source hiện hữu  |  BUILD: cần xây  |  CONTROL: gate xác định  |  FUTURE: chưa triển khai</text>
+<text x="50.0" y="1120.0" font-family="Segoe UI, Arial, sans-serif" font-size="14.0" fill="#526B88" font-weight="400" text-anchor="start">AFTER REVIEW / PO PENDING · Design closure khác runtime PASS · Master R8/R9 chưa mở</text>
+<g data-node-id="remote-provider"><rect x="1740.0" y="210.0" width="280.0" height="100.0" rx="14" fill="#EEF2F7" stroke="#526B88" stroke-width="2"/>
+<text x="1758.0" y="235.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#526B88" font-weight="600" text-anchor="start">EXTERNAL</text>
+<text x="1758.0" y="262.0" font-family="Segoe UI, Arial, sans-serif" font-size="20" fill="#18324F" font-weight="700" text-anchor="start">Remote model API</text>
+<text x="1758.0" y="283.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">Model/vendor chưa chốt;</text>
+<text x="1758.0" y="302.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">không owner tools</text>
+</g>
+<g data-node-id="remote-sources"><rect x="1740.0" y="430.0" width="280.0" height="100.0" rx="14" fill="#EEF2F7" stroke="#526B88" stroke-width="2"/>
+<text x="1758.0" y="455.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#526B88" font-weight="600" text-anchor="start">EXTERNAL</text>
+<text x="1758.0" y="482.0" font-family="Segoe UI, Arial, sans-serif" font-size="20" fill="#18324F" font-weight="700" text-anchor="start">Approved web sources</text>
+<text x="1758.0" y="503.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">G3 tương lai / ngoài slice</text>
+<text x="1758.0" y="522.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">đầu</text>
+</g>
+<rect x="305.0" y="332.0" width="70.0" height="36.0" rx="5" fill="#F8FAFD"/>
+<text x="340.0" y="355.0" font-family="Segoe UI, Arial, sans-serif" font-size="14" fill="#526B88" font-weight="400" text-anchor="middle">request</text>
+<rect x="1082.0" y="242.0" width="86.0" height="36.0" rx="5" fill="#F8FAFD"/>
+<text x="1125.0" y="265.0" font-family="Segoe UI, Arial, sans-serif" font-size="14" fill="#526B88" font-weight="400" text-anchor="middle">model call</text>
+<rect x="665.0" y="452.0" width="110.0" height="36.0" rx="5" fill="#F8FAFD"/>
+<text x="720.0" y="475.0" font-family="Segoe UI, Arial, sans-serif" font-size="14" fill="#526B88" font-weight="400" text-anchor="middle">read / prepare</text>
+<rect x="839.0" y="577.0" width="182.0" height="36.0" rx="5" fill="#F8FAFD"/>
+<text x="930.0" y="600.0" font-family="Segoe UI, Arial, sans-serif" font-size="14" fill="#526B88" font-weight="400" text-anchor="middle">approved effects only</text>
+<rect x="661.0" y="672.0" width="118.0" height="36.0" rx="5" fill="#F8FAFD"/>
+<text x="720.0" y="695.0" font-family="Segoe UI, Arial, sans-serif" font-size="14" fill="#526B88" font-weight="400" text-anchor="middle">owner command</text>
+<rect x="327.0" y="772.0" width="86.0" height="36.0" rx="5" fill="#F8FAFD"/>
+<text x="370.0" y="795.0" font-family="Segoe UI, Arial, sans-serif" font-size="14" fill="#526B88" font-weight="400" text-anchor="middle">run state</text>
+<rect x="75.0" y="800.0" width="70.0" height="36.0" rx="5" fill="#F8FAFD"/>
+<text x="110.0" y="823.0" font-family="Segoe UI, Arial, sans-serif" font-size="14" fill="#526B88" font-weight="400" text-anchor="middle">recheck</text>
+<rect x="1090.0" y="462.0" width="70.0" height="36.0" rx="5" fill="#F8FAFD"/>
+<text x="1125.0" y="485.0" font-family="Segoe UI, Arial, sans-serif" font-size="14" fill="#526B88" font-weight="400" text-anchor="middle">G3</text>
+<rect x="1228.0" y="572.0" width="184.0" height="36.0" rx="5" fill="#F8FAFD"/>
+<text x="1320.0" y="595.0" font-family="Segoe UI, Arial, sans-serif" font-size="14" fill="#526B88" font-weight="400" text-anchor="middle">future brief / result</text>
+<rect x="1497.0" y="902.0" width="86.0" height="36.0" rx="5" fill="#F8FAFD"/>
+<text x="1540.0" y="925.0" font-family="Segoe UI, Arial, sans-serif" font-size="14" fill="#526B88" font-weight="400" text-anchor="middle">owner API</text>
+<rect x="1540.0" y="242.0" width="130.0" height="36.0" rx="5" fill="#F8FAFD"/>
+<text x="1605.0" y="265.0" font-family="Segoe UI, Arial, sans-serif" font-size="14" fill="#526B88" font-weight="400" text-anchor="middle">remote model</text>
+<rect x="1540.0" y="462.0" width="130.0" height="36.0" rx="5" fill="#F8FAFD"/>
+<text x="1605.0" y="485.0" font-family="Segoe UI, Arial, sans-serif" font-size="14" fill="#526B88" font-weight="400" text-anchor="middle">G3 source fetch</text>
+</svg>

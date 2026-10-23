@@ -1,4 +1,10 @@
 import { test, expect as baseExpect } from '@playwright/test';
+import { randomUUID } from 'node:crypto';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import pg from 'pg';
+import type { Page } from '@playwright/test';
+import type { PersonalRoadmapView, RoadmapDataset } from '@lms/types';
 const expect = baseExpect.configure({ timeout: 30000 });
 
 test('R2 guest graph, drawer and browser history preserve exploration', async ({ page }) => {
@@ -215,3 +221,344 @@ test('Home landing page and authentication recovery flows render correctly', asy
 });
 
 
+
+const gateway = process.env.E2E_GATEWAY_URL || 'http://localhost:8000';
+const ownedActors = new Set<string>();
+
+async function login(page: Page, role: 'student' | 'admin' = 'student', returnTo = '/my-roadmaps') {
+  const email = role === 'admin' ? process.env.E2E_ADMIN_EMAIL : process.env.E2E_STUDENT_FREE_EMAIL;
+  test.skip(!email || !process.env.E2E_PASSWORD, `Requires the configured development ${role} account.`);
+  await page.goto(`/login?returnTo=${encodeURIComponent(returnTo)}`);
+  await page.getByLabel('Email', { exact: true }).fill(email!);
+  await page.getByLabel('Mật khẩu', { exact: true }).fill(process.env.E2E_PASSWORD!);
+  await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
+  await page.waitForURL(url => url.pathname === returnTo.split('?')[0], { waitUntil: 'domcontentloaded', timeout: 30_000 });
+}
+
+async function readPlan(page: Page, id: string): Promise<PersonalRoadmapView> {
+  const response = await page.request.get(`/api/my-roadmaps/${id}`);
+  expect(response.status()).toBe(200);
+  const body = await response.json();
+  if (!body.data) throw new Error('Personal roadmap response did not contain a plan.');
+  return body.data as PersonalRoadmapView;
+}
+
+test('public discovery clears only the query, hides draft branches, and numbers placements consistently', async ({ page }) => {
+  test.setTimeout(90_000);
+  const publicResponse = await page.request.get(`${gateway}/course/api/public/roadmaps`);
+  expect(publicResponse.status()).toBe(200);
+  const dataset = (await publicResponse.json()).data.dataset as RoadmapDataset;
+  expect(dataset.roadmaps.length).toBeGreaterThan(0);
+  expect(dataset.roadmaps.every(roadmap => ['PREVIEW', 'SUPPORTED'].includes(roadmap.status))).toBe(true);
+
+  await page.goto('/roadmaps?domain=backend&q=redis');
+  await page.getByRole('textbox', { name: /Bạn muốn tìm lộ trình nghề nghiệp/ }).waitFor();
+  await page.getByRole('link', { name: 'Xóa từ khóa tìm kiếm' }).click();
+  await page.waitForURL(url => url.pathname === '/roadmaps' && url.searchParams.get('domain') === 'backend' && !url.searchParams.has('q'));
+  await expect(page.getByRole('textbox', { name: /Bạn muốn tìm lộ trình nghề nghiệp/ })).toHaveValue('');
+  await expect(page.locator('a[href="/roadmaps/redis"]').first()).toBeVisible();
+
+  await page.goto('/roadmaps/frontend');
+  await expect(page.getByRole('button', { name: 'Chọn theo học', exact: true })).toBeDisabled();
+  await expect(page.locator('#roadmap-follow-disabled-reason')).toContainText('nhánh bắt buộc chưa được công bố');
+  await expect(page.getByRole('heading', { name: 'Nhánh đang chuẩn bị/chưa công bố' })).toBeVisible();
+
+  await page.goto('/roadmaps/typescript?view=sections');
+  const placementNumbers = async () => page.locator('[data-placement-id]').evaluateAll(nodes => Object.fromEntries(
+    nodes.map(node => [node.getAttribute('data-placement-id'), node.textContent?.match(/#(\d{2})/)?.[1] ?? null]),
+  ));
+  const sections = await placementNumbers();
+  expect(Object.keys(sections).length).toBeGreaterThan(1);
+  expect(Object.values(sections)).toEqual(Object.keys(sections).map((_, index) => String(index + 1).padStart(2, '0')));
+  await page.getByRole('button', { name: 'Sơ đồ lộ trình (Graph)' }).click();
+  await expect.poll(placementNumbers).toEqual(sections);
+});
+
+test('Admin can search references and reuse saved records at 1024px without editing identity', async ({ page }) => {
+  test.setTimeout(120_000);
+  await login(page, 'admin', '/admin');
+  await page.setViewportSize({ width: 1024, height: 900 });
+  await page.goto('/admin/roadmaps');
+  await expect(page.getByRole('heading', { name: 'Roadmap & Item' })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+
+  const collections = page.getByRole('navigation', { name: 'Nhóm dữ liệu biên tập' });
+  await collections.getByRole('button', { name: /^Items/ }).click();
+  const itemSearch = page.locator('input[placeholder^="Tìm Items"]');
+  await expect(itemSearch).toBeVisible();
+  expect(await itemSearch.evaluate(element => element.getBoundingClientRect().width)).toBeGreaterThan(180);
+  await itemSearch.fill('graphql');
+  const itemRow = page.getByRole('button', { name: /GraphQL/i }).first();
+  await expect(itemRow).toBeVisible();
+  await itemRow.click();
+  const savedId = page.getByLabel('Mã bản ghi', { exact: true });
+  await expect(savedId).toHaveAttribute('readonly', '');
+  expect(await savedId.evaluate(element => element.getBoundingClientRect().width)).toBeGreaterThan(280);
+  const sourceRefs = page.getByRole('group', { name: 'Nguồn tham chiếu' }).first();
+  const sourceSearch = sourceRefs.getByRole('searchbox', { name: 'Tìm trong nguồn tham chiếu' });
+  await expect(sourceSearch).toBeVisible();
+  expect(await sourceSearch.evaluate(element => element.getBoundingClientRect().width)).toBeGreaterThan(280);
+  await sourceSearch.fill('graphql');
+  await expect(sourceRefs.getByRole('status').first()).toContainText('8 kết quả');
+
+  await collections.getByRole('button', { name: /^Roadmaps/ }).click();
+  await page.getByPlaceholder('Tìm Roadmaps…').fill('graphql');
+  await page.getByRole('button', { name: /GraphQL/i }).first().click();
+  await page.getByRole('button', { name: 'Thêm kiến thức có sẵn' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Thêm kiến thức có sẵn vào lộ trình' });
+  await expect(dialog).toBeVisible();
+  await dialog.getByLabel('Tìm kiếm kiến thức').fill('GraphQL');
+  await expect(dialog.getByText(/graphql/i).first()).toBeVisible();
+  await dialog.getByRole('button', { name: 'Đóng', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Lưu bản nháp' })).toBeDisabled();
+});
+
+test.describe('owner-scoped learner workspace journey', () => {
+  let actorId: string | undefined;
+
+  test.beforeEach(async ({ page }) => {
+    const email = `ecosystem-${randomUUID()}@nexedu.test`;
+    const password = `Development!${randomUUID()}`;
+    const registered = await page.request.post(`${gateway}/auth/register`, { data: { email, password, name: 'Roadmap ecosystem technical acceptance' } });
+    expect(registered.status()).toBe(201);
+    actorId = (await registered.json()).data.user.id as string;
+    ownedActors.add(actorId);
+    await page.goto(`/login?returnTo=${encodeURIComponent('/my-roadmaps')}`);
+    await page.getByLabel('Email', { exact: true }).fill(email);
+    await page.getByLabel('Mật khẩu', { exact: true }).fill(password);
+    await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
+    await page.waitForURL(url => url.pathname === '/my-roadmaps', { waitUntil: 'domcontentloaded' });
+  });
+
+  test.afterEach(async () => {
+    if (!actorId || !ownedActors.has(actorId)) return;
+    const { resolveAndVerifyDevelopmentTargets } = await new Function('specifier', 'return import(specifier)')(pathToFileURL(path.resolve('scripts/lib/development-targets.mjs')).href);
+    const targets = await resolveAndVerifyDevelopmentTargets(['learning', 'auth']);
+    for (const service of ['learning', 'auth']) {
+      const target = targets.find((entry: { service: string }) => entry.service === service);
+      if (!target) throw new Error(`Missing verified ${service} development database target.`);
+      const db = new pg.Client({ connectionString: target.connectionString, connectionTimeoutMillis: 15_000 });
+      await db.connect();
+      try {
+        await db.query('BEGIN');
+        if (service === 'learning') {
+          await db.query('DELETE FROM personal_roadmap_commands WHERE owner_id = $1', [actorId]);
+          await db.query('DELETE FROM personal_roadmaps WHERE owner_id = $1', [actorId]);
+          await db.query('DELETE FROM roadmap_item_progress WHERE user_id = $1', [actorId]);
+          await db.query('DELETE FROM roadmap_progress_states WHERE user_id = $1', [actorId]);
+          await db.query('DELETE FROM roadmap_cursors WHERE user_id = $1', [actorId]);
+        } else {
+          await db.query('DELETE FROM refresh_tokens WHERE user_id = $1', [actorId]);
+          await db.query('DELETE FROM users WHERE id = $1', [actorId]);
+        }
+        await db.query('COMMIT');
+      } catch (error) { await db.query('ROLLBACK'); throw error; }
+      finally { await db.end(); }
+    }
+    ownedActors.delete(actorId);
+    actorId = undefined;
+  });
+
+  test('searches, retains canonical learner edits, archives, filters, and restores only this new plan', async ({ page }) => {
+    test.setTimeout(180_000);
+    const title = `Roadmap final ${randomUUID().slice(0, 8)}`;
+    const created = await page.request.post('/api/my-roadmaps', { headers: { Origin: process.env.E2E_BASE_URL || 'http://localhost:3000' }, data: { commandId: randomUUID(), mode: 'BLANK', title } });
+    expect(created.status()).toBe(201);
+    const planId = (await created.json()).data.planId as string;
+
+    await page.goto(`/my-roadmaps/${planId}?edit=1`);
+    await expect(page.getByLabel('Tên lộ trình')).toHaveValue(title);
+    await page.getByRole('button', { name: 'Thêm mục đầu tiên' }).click();
+    const picker = page.getByRole('dialog', { name: 'Thêm vào lộ trình' });
+    await expect(picker).toBeVisible();
+    await expect(picker.getByText(/Đang hiển thị 30 trong/)).toBeVisible();
+    await picker.getByRole('button', { name: 'Xem thêm 30 chủ đề', exact: true }).focus();
+    await page.keyboard.press('Enter');
+    await expect(picker.getByText(/Đang hiển thị 60 trong/)).toBeVisible();
+    await picker.locator('#personal-item-search').fill('GraphQL');
+    const graphqlRow = picker.locator('li').filter({ hasText: /GraphQL/i }).first();
+    await expect(graphqlRow).toBeVisible();
+    await graphqlRow.getByRole('button', { name: 'Thêm', exact: true }).click();
+    await page.keyboard.press('Escape');
+    const saving = page.waitForResponse(response => response.url().endsWith(`/api/my-roadmaps/${planId}`) && response.request().method() === 'PUT');
+    await page.getByRole('button', { name: 'Lưu thay đổi', exact: true }).click();
+    expect((await saving).status()).toBe(200);
+    const saved = await readPlan(page, planId);
+    expect(saved.title).toBe(title);
+    expect(saved.document.placements).toHaveLength(1);
+    expect(saved.document.placements[0].ref).toMatchObject({ kind: 'CANONICAL', itemId: expect.stringMatching(/graphql/i) });
+
+    await page.goto('/my-roadmaps');
+    await page.getByPlaceholder('Tìm theo tên lộ trình...').fill(title);
+    const card = page.getByRole('article', { name: title });
+    await expect(card).toBeVisible();
+    await card.getByRole('button', { name: 'Đổi tên', exact: true }).click();
+    const newTitle = `${title} renamed`;
+    await page.getByLabel('Tên lộ trình', { exact: true }).fill(newTitle);
+    await page.getByRole('button', { name: 'Lưu tên mới', exact: true }).click();
+    await expect(page.getByRole('article', { name: newTitle })).toBeVisible();
+    await page.getByPlaceholder('Tìm theo tên lộ trình...').fill('no-such-plan');
+    await expect(page.getByText(/Không tìm thấy lộ trình phù hợp/)).toBeVisible();
+    await page.getByRole('button', { name: 'Xóa bộ lọc tìm kiếm' }).click();
+    const renamed = page.getByRole('article', { name: newTitle });
+    await expect(renamed).toBeVisible();
+    await renamed.getByRole('button', { name: 'Lưu trữ', exact: true }).click();
+    await page.getByRole('button', { name: 'Đã lưu trữ' }).click();
+    const archived = page.getByRole('article', { name: newTitle });
+    await expect(archived).toBeVisible();
+    await archived.getByRole('button', { name: 'Khôi phục', exact: true }).click();
+    await page.getByRole('button', { name: 'Đã chọn theo học' }).click();
+    await expect(page.getByRole('article', { name: newTitle })).toBeVisible();
+    expect((await readPlan(page, planId)).status).toBe('ACTIVE');
+  });
+
+  test('searches beyond page one, preserves archived page state, and recovers cross-source title conflicts', async ({ page }) => {
+    test.setTimeout(180_000);
+    const anchorTitle = `Roadmap fixture ${randomUUID().slice(0, 8)}`;
+    const created = await page.request.post('/api/my-roadmaps', { headers: { Origin: process.env.E2E_BASE_URL || 'http://localhost:3000' }, data: { commandId: randomUUID(), mode: 'BLANK', title: anchorTitle } });
+    expect(created.status()).toBe(201);
+    const anchorId = (await created.json()).data.planId as string;
+    const anchor = await readPlan(page, anchorId);
+    const searchTarget = `Off page one ${randomUUID().slice(0, 8)}`;
+    const targetTime = new Date(Date.now() - 86_400_000);
+    const baseTime = Date.now();
+    const catalogResponse = await page.request.get(`${gateway}/course/api/public/roadmaps`);
+    expect(catalogResponse.status()).toBe(200);
+    const catalog = (await catalogResponse.json()).data.dataset as RoadmapDataset;
+    const graphqlRoadmap = catalog.roadmaps.find(roadmap => roadmap.id === 'roadmap.graphql');
+    const otherSource = catalog.roadmaps.find(roadmap => roadmap.id !== graphqlRoadmap?.id);
+    expect(graphqlRoadmap).toBeTruthy();
+    expect(otherSource).toBeTruthy();
+
+    const fixtures = [
+      ...Array.from({ length: 50 }, (_, index) => ({
+        id: randomUUID(), ownerId: actorId!, title: `Page one filler ${index + 1} ${randomUUID().slice(0, 4)}`,
+        sourceRoadmapId: null, status: 'ACTIVE', revision: 1, document: anchor.document, learningState: {},
+        createdAt: new Date(baseTime + index * 1000), updatedAt: new Date(baseTime + (index + 1) * 1000), archivedAt: null,
+      })),
+      {
+        id: randomUUID(), ownerId: actorId!, title: searchTarget, sourceRoadmapId: null, status: 'ACTIVE', revision: 1,
+        document: anchor.document, learningState: {}, createdAt: targetTime, updatedAt: targetTime, archivedAt: null,
+      },
+      {
+        id: randomUUID(), ownerId: actorId!, title: graphqlRoadmap!.title, sourceRoadmapId: otherSource!.id, status: 'ACTIVE', revision: 1,
+        document: anchor.document, learningState: {}, createdAt: new Date(baseTime - 1000), updatedAt: new Date(baseTime - 1000), archivedAt: null,
+      },
+      ...Array.from({ length: 51 }, (_, index) => ({
+        id: randomUUID(), ownerId: actorId!, title: `Archived fixture ${index + 1} ${randomUUID().slice(0, 4)}`,
+        sourceRoadmapId: null, status: 'ARCHIVED', revision: 1, document: anchor.document, learningState: {},
+        createdAt: new Date(baseTime + index * 1000), updatedAt: new Date(baseTime + (index + 1) * 1000), archivedAt: new Date(baseTime + (index + 1) * 1000),
+      })),
+    ];
+    const { resolveAndVerifyDevelopmentTargets } = await new Function('specifier', 'return import(specifier)')(pathToFileURL(path.resolve('scripts/lib/development-targets.mjs')).href);
+    const learningTarget = (await resolveAndVerifyDevelopmentTargets(['learning'])).find((entry: { service: string }) => entry.service === 'learning');
+    if (!learningTarget) throw new Error('Missing verified Learning development database target.');
+    const db = new pg.Client({ connectionString: learningTarget.connectionString, connectionTimeoutMillis: 15_000 });
+    await db.connect();
+    try {
+      const params: unknown[] = [];
+      const values = fixtures.map((fixture, index) => {
+        const start = index * 11;
+        params.push(fixture.id, fixture.ownerId, fixture.title, fixture.sourceRoadmapId, fixture.status, fixture.revision,
+          JSON.stringify(fixture.document), JSON.stringify(fixture.learningState), fixture.createdAt, fixture.updatedAt, fixture.archivedAt);
+        return `($${start + 1}, $${start + 2}, $${start + 3}, $${start + 4}, $${start + 5}, $${start + 6}, $${start + 7}::jsonb, $${start + 8}::jsonb, $${start + 9}, $${start + 10}, $${start + 11})`;
+      });
+      await db.query(`INSERT INTO personal_roadmaps (id, owner_id, title, source_roadmap_id, status, revision, document, learning_state, created_at, updated_at, archived_at) VALUES ${values.join(', ')}`, params);
+    } finally { await db.end(); }
+
+    const firstPage = await page.request.get('/api/my-roadmaps?status=ACTIVE&page=1&pageSize=50');
+    expect(firstPage.status()).toBe(200);
+    expect((await firstPage.json()).data.entries.some((entry: { title: string }) => entry.title === searchTarget)).toBe(false);
+    const searched = await page.request.get(`/api/my-roadmaps?status=ACTIVE&page=1&pageSize=50&search=${encodeURIComponent(searchTarget)}`);
+    expect(searched.status()).toBe(200);
+    expect((await searched.json()).data).toMatchObject({ total: 1, entries: [{ title: searchTarget }] });
+
+    await page.getByPlaceholder('Tìm theo tên lộ trình...').fill(searchTarget);
+    await expect(page.getByRole('article', { name: searchTarget })).toBeVisible();
+    await page.goto('/my-roadmaps?status=ARCHIVED&page=2');
+    await expect(page).toHaveURL(/status=ARCHIVED&page=2/);
+    await expect(page.getByRole('navigation', { name: 'Trang lộ trình' })).toContainText('Trang 2 / 2');
+    const secondArchivedPage = await page.request.get('/api/my-roadmaps?status=ARCHIVED&page=2&pageSize=50');
+    expect(secondArchivedPage.status()).toBe(200);
+    expect((await secondArchivedPage.json()).data).toMatchObject({ total: 51, page: 2, entries: [{ status: 'ARCHIVED' }] });
+
+    await page.goto(`/my-roadmaps/new?source=${encodeURIComponent(graphqlRoadmap!.id)}`);
+    const previewButton = page.getByRole('button', { name: 'Xem nội dung', exact: true });
+    await expect(previewButton).toBeEnabled();
+    await previewButton.click();
+    const titleField = page.getByLabel('Tên lộ trình của bạn', { exact: true });
+    await expect(titleField).toHaveValue(`${graphqlRoadmap!.title} (1)`);
+    await titleField.fill(graphqlRoadmap!.title);
+    const conflictResponse = page.waitForResponse(response => response.url().endsWith('/api/my-roadmaps') && response.request().method() === 'POST' && response.status() === 409);
+    await page.getByRole('button', { name: /Theo dõi roadmap này|Tạo thêm một bản cá nhân/ }).click();
+    const conflict = await conflictResponse;
+    const conflictBody = await conflict.json();
+    expect(conflictBody.data).toEqual({ suggestedTitle: `${graphqlRoadmap!.title} (1)` });
+    await expect(page.getByRole('alert').filter({ hasText: 'TITLE_CONFLICT' })).toBeVisible();
+    await page.getByRole('button', { name: `Dùng tên gợi ý: ${graphqlRoadmap!.title} (1)`, exact: true }).click();
+    await expect(titleField).toHaveValue(`${graphqlRoadmap!.title} (1)`);
+    const successfulCreate = page.waitForResponse(response => response.url().endsWith('/api/my-roadmaps') && response.request().method() === 'POST' && response.status() === 201);
+    await page.getByRole('button', { name: /Theo dõi roadmap này|Tạo thêm một bản cá nhân/ }).click();
+    expect((await successfulCreate).status()).toBe(201);
+    await page.waitForURL(url => /^\/my-roadmaps\/[0-9a-f-]{36}$/.test(url.pathname), { waitUntil: 'domcontentloaded' });
+    const finalPlan = await readPlan(page, page.url().split('/').at(-1)!);
+    expect(finalPlan.title).toBe(`${graphqlRoadmap!.title} (1)`);
+    expect(finalPlan.sourceRoadmapId).toBe(graphqlRoadmap!.id);
+  });
+});
+
+test('career review keeps select-all controls and adds manual skills only from the catalog', async ({ page }) => {
+  test.setTimeout(90_000);
+  await login(page, 'student', '/my-roadmaps/intelligence');
+  await page.getByTestId('career-source-tab-JD').click();
+  const jdText = 'Required: Docker and Kubernetes. Nice to have: SQL.';
+  await page.getByTestId('career-source-jd').fill(jdText);
+  await page.locator('input[type="checkbox"][aria-label]').check();
+
+  const analysis = page.waitForResponse(response => response.url().endsWith('/roadmap-intelligence/analyze') && response.request().method() === 'POST');
+  await page.getByTestId('career-analyze').click();
+  const analysisResponse = await analysis;
+  expect(analysisResponse.status()).toBe(200);
+  expect(analysisResponse.request().postDataJSON().useAi).toBe(false);
+  const requirements = (await analysisResponse.json()).data.requirements as Array<{ id: string; label: string; priority: string; sourceKind: string; sourceText: string; start: number; end: number }>;
+  expect(requirements.length).toBeGreaterThan(0);
+  for (const requirement of requirements) {
+    expect(requirement.sourceKind).toBe('JD');
+    expect(requirement.start).toBeGreaterThanOrEqual(0);
+    expect(requirement.end).toBeGreaterThan(requirement.start);
+    expect(jdText.slice(requirement.start, requirement.end)).toBe(requirement.sourceText);
+  }
+  expect(requirements.find(requirement => requirement.label.toLowerCase() === 'docker')?.priority).toBe('MUST');
+  expect(requirements.find(requirement => requirement.label.toLowerCase() === 'kubernetes')?.priority).toBe('MUST');
+  expect(requirements.find(requirement => requirement.label.toLowerCase() === 'sql')?.priority).toBe('NICE');
+
+  await page.getByTestId('career-select-all').click();
+  for (const requirement of requirements) await expect(page.getByTestId('career-requirement-' + requirement.id)).toBeChecked();
+  await page.getByTestId('career-clear-all').click();
+  for (const requirement of requirements) await expect(page.getByTestId('career-requirement-' + requirement.id)).not.toBeChecked();
+
+  const catalogSearch = page.getByTestId('career-catalog-search');
+  await catalogSearch.fill('UncataloguedQuantumWidget');
+  await expect(page.locator('[data-testid^="career-catalog-result-"]')).toHaveCount(0);
+  await catalogSearch.fill('GraphQL');
+  const graphQlResult = page.getByTestId('career-catalog-result-roadmap.graphql');
+  await expect(graphQlResult).toBeVisible();
+  await graphQlResult.click();
+  await page.locator('section[aria-labelledby="career-catalog-title"] button').filter({ hasText: /Th.m v.o danh s.ch/ }).click();
+  await expect(page.getByText('GraphQL', { exact: true })).toBeVisible();
+
+  await page.getByTestId('career-select-all').click();
+  const previewWait = page.waitForResponse(response => response.url().endsWith('/api/my-roadmaps/preview') && response.request().method() === 'POST');
+  await page.getByTestId('career-match').click();
+  const previewResponse = await previewWait;
+  expect(previewResponse.status()).toBe(200);
+  const previewRequest = previewResponse.request().postDataJSON();
+  expect(previewRequest.mode).toBe('SKILLS');
+  expect(previewRequest.skills).toEqual(expect.arrayContaining([
+    expect.objectContaining({ label: 'GraphQL', catalogRef: { kind: 'ROADMAP', id: 'roadmap.graphql' } }),
+  ]));
+  expect(previewRequest.skills.some((skill: { label: string }) => skill.label.toLowerCase() === 'sql')).toBe(true);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});

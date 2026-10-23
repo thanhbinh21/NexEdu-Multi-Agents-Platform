@@ -1,0 +1,20 @@
+{
+  "kind": "PO_EXPLICIT_SINGLE_SMOKE",
+  "observedAt": "2026-10-22T05:50:31.514Z",
+  "model": "openai/gpt-oss-120b",
+  "provider": "groq",
+  "plan": "Free",
+  "paidUsd": 0,
+  "selectedCaseId": "G-001",
+  "goal": "I need a beginner learning path for writing simple SQL queries and filtering the rows I need.",
+  "maxTasks": 1,
+  "allowApply": false,
+  "maxDecisions": 8,
+  "maxTools": 12,
+  "maxCallMs": 15000,
+  "maxActiveMs": 120000,
+  "authorizeConfirmCreate": false,
+  "authorizeRerun": false,
+  "qualificationPass": false,
+  "source": "Current user message: WP09 Limited Groq Real-Model Smoke Test"
+}

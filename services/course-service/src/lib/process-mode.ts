@@ -4,10 +4,9 @@
  * - HTTP (`main.ts`): API only unless embedded workers enabled.
  * - Separate processes:
  *   - enrollment consumer (`workers/enrollment.worker.ts`)
- *   - transcript worker (`workers/transcript.worker.ts`)
  *
  * COURSE_EMBEDDED_WORKERS:
- *   - "true"  → HTTP process also runs kafka enrollment (+ transcript if flags allow)
+ *   - "true"  → HTTP process also runs kafka enrollment
  *   - "false" → HTTP process never starts those workers
  *   - unset   → embed in non-production (local DX), separate in production
  */
@@ -17,11 +16,3 @@ export function isCourseEmbeddedWorkersEnabled(): boolean {
   return process.env.NODE_ENV !== 'production';
 }
 
-export function isTranscriptWorkerEnabled(): boolean {
-  const provider = process.env.TRANSCRIPT_STT_PROVIDER || 'disabled';
-  return (
-    process.env.TRANSCRIPT_AUTO_STT_ENABLED === 'true'
-    && process.env.TRANSCRIPT_WORKER_ENABLED === 'true'
-    && provider !== 'disabled'
-  );
-}

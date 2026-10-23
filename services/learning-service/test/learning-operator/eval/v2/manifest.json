@@ -1,0 +1,174 @@
+{
+  "budget": {
+    "freeTierOnly": true,
+    "paidUsd": 0,
+    "accountQuotaVerified": false,
+    "callTokenDayBatchCeilings": null,
+    "quotaConfigPath": "docs/evidence/agent1/wp09-20261022-bounded-v2/groq-quota-config.json",
+    "evaluatorEnforcedQuota": false
+  },
+  "arms": [
+    "A",
+    "D"
+  ],
+  "frozen": {
+    "profileBinding": null,
+    "expectedOutcomesFrozenBeforeCalls": true,
+    "holdoutTuningAllowed": false,
+    "sourceBindings": [
+      {
+        "path": "docs/evidence/agent1/wp09-20261021/public-catalog.json",
+        "sha256": "9c4037b0c7b4281b3a522a619bf087d367c89a30eccf39c6a1f49f0387f456ee",
+        "name": "approved-public-catalog-capture",
+        "canonicalJsonSha256": "27eeeb19a27b79fba742beae686ceb871a6ae69f9f5c0a837b9d1ffb71006f27"
+      },
+      {
+        "name": "groq-console-confirmation",
+        "path": "docs/evidence/agent1/wp09-20261021/groq-console-confirmation.json",
+        "sha256": "882de6d309be21698c40d5679ed58ddb14d61da6c33dcc7c1290d8201dac1670"
+      },
+      {
+        "name": "bounded-smoke-quota-template-NOT-AUTHORIZED",
+        "path": "docs/evidence/agent1/wp09-20261022-bounded-v2/groq-quota-config.json",
+        "sha256": "6b844bf077e1f6fca10e01cb0a85868c4dfdd8232dfc39a28918f8bc6be03027"
+      }
+    ],
+    "corpusFrozen": true,
+    "status": "SMOKE_PENDING_PO_APPROVAL",
+    "profiles": {
+      "A": "wp09-groq-free-minimal-v2",
+      "D": "part2-deterministic-v1"
+    }
+  },
+  "claims": {
+    "providerCallsMade": false,
+    "humanValidation": "PENDING",
+    "modelPass": false,
+    "wp08": "PARTIAL",
+    "qualificationPass": false
+  },
+  "limits": {
+    "maxToolCallsPerTask": 12,
+    "maxDecisionsPerTask": 8,
+    "maxActiveMs": 120000,
+    "activeTasks": 1,
+    "maxCallMs": 15000
+  },
+  "provider": {
+    "approved": false,
+    "profileVersion": null,
+    "primary": "groq",
+    "model": "openai/gpt-oss-120b",
+    "geminiFallback": false
+  },
+  "casesPath": "./cases.json",
+  "status": "SMOKE_PENDING_PO_APPROVAL",
+  "stages": {
+    "TASK": {
+      "status": "UNAUTHORIZED_PENDING_GROUNDING_AND_PO_APPROVAL",
+      "categoryCounts": {
+        "source-title-drift": 4,
+        "clear": 12,
+        "unsupported": 4,
+        "cancel-retry-stale": 6,
+        "ambiguous": 8,
+        "multi-skill": 6
+      },
+      "allowApply": false,
+      "splitCounts": {
+        "HOLDOUT": 12,
+        "DEV": 28
+      },
+      "caseCount": 40,
+      "authorized": false
+    },
+    "GROUNDING": {
+      "status": "APPROVED_NARROW_SKILL_ITEM_SELECTION_REASON_REFUSAL_MAPPING",
+      "categoryCounts": {
+        "unanswerable": 12,
+        "injection": 8,
+        "answerable": 24,
+        "access-privacy": 8,
+        "conflicting": 8
+      },
+      "allowApply": false,
+      "splitCounts": {
+        "HOLDOUT": 20,
+        "DEV": 40
+      },
+      "caseCount": 60
+    }
+  },
+  "catalog": {
+    "status": "REVIEWED_PUBLIC_CATALOG_CAPTURE",
+    "skillRefs": [
+      {
+        "status": "PREVIEW",
+        "title": "SQL",
+        "id": "roadmap.sql",
+        "kind": "ROADMAP"
+      },
+      {
+        "status": "PREVIEW",
+        "title": "Python",
+        "id": "roadmap.python",
+        "kind": "ROADMAP"
+      }
+    ],
+    "sourceSha256": "9c4037b0c7b4281b3a522a619bf087d367c89a30eccf39c6a1f49f0387f456ee",
+    "itemRefs": [
+      {
+        "id": "python-advanced-paradigms",
+        "title": "Python nâng cao: Generators, Decorators và Context Managers"
+      },
+      {
+        "id": "python-fundamentals",
+        "title": "Nền tảng Python"
+      },
+      {
+        "id": "python-packages-virtualenvs",
+        "title": "Đóng gói Python, Virtual Environments và Quản lý phụ thuộc"
+      },
+      {
+        "id": "sql",
+        "title": "SQL"
+      },
+      {
+        "id": "sql-advanced-queries",
+        "title": "Subquery, CTE và window function"
+      },
+      {
+        "id": "sql-query-plans",
+        "title": "Index và đọc query plan"
+      },
+      {
+        "id": "sql-schema-evolution",
+        "title": "DDL và migration an toàn"
+      },
+      {
+        "id": "sql-transactions",
+        "title": "Transaction, isolation và ràng buộc dữ liệu"
+      }
+    ],
+    "sourcePath": "docs/evidence/agent1/wp09-20261021/public-catalog.json",
+    "sha256": "9c4037b0c7b4281b3a522a619bf087d367c89a30eccf39c6a1f49f0387f456ee",
+    "canonicalJsonSha256": "27eeeb19a27b79fba742beae686ceb871a6ae69f9f5c0a837b9d1ffb71006f27"
+  },
+  "stageOrder": [
+    "GROUNDING",
+    "TASK"
+  ],
+  "schemaVersion": 1,
+  "evaluationId": "wp09-20261022-bounded-v2",
+  "casesSha256": "4d46aa75642a12f17cf71b666ed1d7981fe125c28a827f8bf874b37f5fc60169",
+  "approval": {
+    "groundingScope": "NARROW_SKILL_ITEM_SELECTION_REASON_REFUSAL",
+    "profileQuotaEvidence": "PENDING",
+    "taskStage": "CONDITIONAL_AFTER_GROUNDING_ACCEPTANCE",
+    "providerCallsAuthorized": false
+  },
+  "evidencePath": "docs/evidence/agent1/wp09-20261022-bounded-v2",
+  "caseSemantics": {
+    "allowedToolPaths": "permitted actions, not mandatory calls. read_item is optional; preview_skills is required before present to prepare the native candidate."
+  }
+}

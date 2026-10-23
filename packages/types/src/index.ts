@@ -164,4 +164,8 @@ export * from './knowledge-resource-mapping.js';
 export * from './knowledge-foundation.js';
 export * from './roadmap.js';
 export * from './personal-roadmap.js';
+export * from './career-intelligence.js';
+export * from './career-skill-composition.js';
+export * from './career-catalog-search.js';
+export * from './learning-operator.js';
 export * from './creator-resource.js';

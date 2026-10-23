@@ -24427,6 +24427,456 @@
         "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
         "editorId": "nexedu.knowledge-enrichment"
       }
+    },
+    {
+      "id": "graphql-schema-operations",
+      "title": "GraphQL: Schema, Query và Mutation",
+      "aliases": [
+        "GraphQL"
+      ],
+      "tags": [
+        "graphql",
+        "api"
+      ],
+      "summary": "Đọc SDL, chọn dữ liệu bằng query có variables và mô tả thay đổi dữ liệu bằng mutation có input rõ ràng.",
+      "content": {
+        "scope": "Nền tảng GraphQL độc lập framework: kiểu dữ liệu, schema, query và mutation. Đây là phần nhập môn, không phải toàn bộ năng lực vận hành GraphQL production.",
+        "inScope": [
+          "SDL, Object, Input và Non-Null/List",
+          "Query, fields, arguments, variables và fragments",
+          "Mutation và validation trước execution"
+        ],
+        "outOfScope": [
+          "Federation và schema governance nhiều nhóm",
+          "Cài đặt một GraphQL server production hoàn chỉnh"
+        ],
+        "outcomes": [
+          {
+            "id": "graphql.schema",
+            "description": "Đọc SDL và phân biệt kiểu input/output, nullable và danh sách."
+          },
+          {
+            "id": "graphql.query",
+            "description": "Viết query có variables, chọn trường cần thiết và giải thích validation theo schema."
+          },
+          {
+            "id": "graphql.mutation",
+            "description": "Thiết kế mutation input rõ ràng và phân biệt schema validation với business validation."
+          }
+        ],
+        "coreIdeas": [
+          {
+            "id": "graphql.sdl",
+            "title": "Schema là hợp đồng trường và kiểu dữ liệu",
+            "explanation": "SDL mô tả các kiểu và trường client được phép yêu cầu; schema không phải bản sao trực tiếp của bảng database. Phân biệt Book với BookInput: kiểu input chỉ nhận dữ liệu đầu vào. Book! không được trả null; [Book!]! cho phép danh sách rỗng nhưng không cho phép danh sách hoặc phần tử null. Chỉ hứa Non-Null khi resolver có thể giữ hợp đồng đó.",
+            "sourceIds": [
+              "graphql.schema"
+            ],
+            "outcomeIds": [
+              "graphql.schema"
+            ]
+          },
+          {
+            "id": "graphql.query-variables",
+            "title": "Chọn trường và truyền variables",
+            "explanation": "Client chọn các trường cần đọc trong query; server kiểm tên trường, kiểu và đối số theo schema trước khi thực thi. Variables tách giá trị runtime khỏi operation, tránh ghép chuỗi query từ input. Fragment giúp dùng lại tập trường nhưng không tự giảm chi phí truy vấn. Query hợp lệ về kiểu vẫn cần kiểm quyền và giới hạn tài nguyên.",
+            "sourceIds": [
+              "graphql.queries"
+            ],
+            "outcomeIds": [
+              "graphql.query"
+            ]
+          },
+          {
+            "id": "graphql.mutation-input",
+            "title": "Mutation mô tả thao tác thay đổi, không thay transaction",
+            "explanation": "Đặt thao tác ghi ở mutation và dùng input object có ý nghĩa thay vì cho client sửa tùy ý mọi trường. Validation theo schema không kiểm được tồn kho, quyền sở hữu hoặc quy tắc nghiệp vụ. Những điều đó thuộc domain/service. Các root mutation fields được thực thi tuần tự; đây không phải cam kết transaction ACID chung cho toàn operation.",
+            "sourceIds": [
+              "graphql.mutations"
+            ],
+            "outcomeIds": [
+              "graphql.mutation"
+            ]
+          }
+        ],
+        "sourceIds": [
+          "graphql.schema",
+          "graphql.queries",
+          "graphql.mutations"
+        ],
+        "learningReferences": [
+          {
+            "sourceId": "graphql.schema",
+            "supports": "SDL, input types và kiểu nullable/list.",
+            "coreIdeaIds": [
+              "graphql.sdl"
+            ]
+          },
+          {
+            "sourceId": "graphql.queries",
+            "supports": "Selection set, variables và fragments.",
+            "coreIdeaIds": [
+              "graphql.query-variables"
+            ]
+          },
+          {
+            "sourceId": "graphql.mutations",
+            "supports": "Mutation input và trình tự root mutation fields.",
+            "coreIdeaIds": [
+              "graphql.mutation-input"
+            ]
+          }
+        ],
+        "examples": [
+          {
+            "title": "Đọc đúng hợp đồng danh sách sách",
+            "language": "graphql",
+            "code": "type Book { id: ID!, title: String! }\ntype Query { books(limit: Int!): [Book!]! }\nquery ReadBooks($limit: Int!) { books(limit: $limit) { id title } }",
+            "explanation": "Variables {\"limit\": 5} là dữ liệu riêng với operation. Server vẫn phải chặn limit âm hoặc quá lớn trong logic nghiệp vụ; Int! chỉ bảo đảm một số nguyên không null.",
+            "expectedResult": "Danh sách rỗng hợp lệ. Nếu resolver trả null cho title, lỗi Non-Null lan tới cha nullable gần nhất; với chuỗi [Book!]! tại root này, data thành null kèm errors."
+          }
+        ],
+        "reviewQuestions": [
+          {
+            "id": "graphql.schema.check",
+            "prompt": "[Book!]! có cho phép [] và [null] không?",
+            "answer": "Cho phép []; không cho phép [null] hoặc null thay cả danh sách.",
+            "explanation": "Dấu ! ở phần tử và ở danh sách là hai ràng buộc riêng.",
+            "coreIdeaIds": [
+              "graphql.sdl"
+            ]
+          },
+          {
+            "id": "graphql.query.check",
+            "prompt": "Vì sao nên dùng variables thay vì ghép input vào chuỗi operation?",
+            "answer": "Giữ operation tách khỏi giá trị runtime và để GraphQL kiểm kiểu biến theo khai báo.",
+            "explanation": "Variables không thay thế kiểm quyền hay business validation.",
+            "coreIdeaIds": [
+              "graphql.query-variables"
+            ]
+          },
+          {
+            "id": "graphql.mutation.check",
+            "prompt": "Hai mutation fields tuần tự có tự bảo đảm cùng transaction database không?",
+            "answer": "Không. Transaction và rollback vẫn phải do domain/service triển khai.",
+            "explanation": "Trình tự execution không đồng nghĩa atomicity của hệ lưu trữ.",
+            "coreIdeaIds": [
+              "graphql.mutation-input"
+            ]
+          }
+        ]
+      },
+      "provenance": {
+        "topic": "GraphQL",
+        "derivation": "BOOTSTRAP_PARAPHRASE",
+        "sourceIds": [
+          "graphql.schema",
+          "graphql.queries",
+          "graphql.mutations"
+        ],
+        "accessedAt": "2026-10-18",
+        "sourceRevision": "GraphQL official Learn pages; independently authored Vietnamese development content 2026-10-18",
+        "editorId": "nexedu.roadmap-ecosystem-editor"
+      }
+    },
+    {
+      "id": "graphql-resolvers-dataloader",
+      "title": "GraphQL: Resolver, lỗi từng trường và DataLoader",
+      "tags": [
+        "graphql",
+        "backend",
+        "performance"
+      ],
+      "summary": "Theo dõi execution qua resolver, xử lý null/error và giảm N+1 bằng batching có cache cô lập theo request.",
+      "content": {
+        "scope": "Resolver execution và truy xuất dữ liệu cho một GraphQL API; minh họa JavaScript, không phụ thuộc framework server.",
+        "inScope": [
+          "Resolver parent/args/context/info",
+          "Partial data, field errors và Non-Null propagation",
+          "N+1, batch ordering và request-scoped DataLoader"
+        ],
+        "outOfScope": [
+          "Cache phân tán giữa nhiều request",
+          "Tối ưu query planner cho federation"
+        ],
+        "outcomes": [
+          {
+            "id": "graphql.resolve",
+            "description": "Theo một query qua các field resolver và giữ authorization ở ranh giới truy cập dữ liệu."
+          },
+          {
+            "id": "graphql.errors",
+            "description": "Giải thích partial data và cách lỗi Non-Null lan lên parent có thể null."
+          },
+          {
+            "id": "graphql.batch",
+            "description": "Nhận diện N+1 và viết batch trả đúng thứ tự key, cô lập cache theo request."
+          }
+        ],
+        "coreIdeas": [
+          {
+            "id": "graphql.resolver",
+            "title": "Resolver lấy dữ liệu cho từng trường",
+            "explanation": "Resolver nhận parent, args, context và info. Parent là kết quả của trường cha; args chứa đối số đã được kiểm theo schema; context mang actor và các dịch vụ của request. Trả object cho phép engine tiếp tục các trường con. Resolver không nên bỏ qua domain authorization chỉ vì request đã có token.",
+            "sourceIds": [
+              "graphql.execution",
+              "graphql.authorization"
+            ],
+            "outcomeIds": [
+              "graphql.resolve"
+            ]
+          },
+          {
+            "id": "graphql.field-errors",
+            "title": "Một lỗi không nhất thiết xóa toàn bộ data",
+            "explanation": "Lỗi resolver có thể khiến một trường nullable thành null cùng thông tin errors, trong khi các trường khác vẫn trả dữ liệu. Nếu trường bị lỗi là Non-Null, null lan lên parent cho đến ranh giới nullable; có thể làm data của operation thành null. Client phải đọc cả data và errors thay vì chỉ nhìn HTTP status.",
+            "sourceIds": [
+              "graphql.execution"
+            ],
+            "outcomeIds": [
+              "graphql.errors"
+            ]
+          },
+          {
+            "id": "graphql.dataloader",
+            "title": "Batching giảm N+1, cache giữ trong request",
+            "explanation": "Query danh sách N bài viết rồi gọi riêng tác giả cho từng bài dễ tạo N+1 lần đọc. DataLoader gom các key thành batch; batch function phải trả mảng cùng độ dài và thứ tự key, kể cả key không có kết quả. Tạo loader theo request/actor để tránh rò dữ liệu giữa người dùng. Sau mutation, clear/prime cache liên quan; loader không tự thay authorization hoặc transaction.",
+            "sourceIds": [
+              "graphql.dataloader"
+            ],
+            "outcomeIds": [
+              "graphql.batch"
+            ]
+          }
+        ],
+        "sourceIds": [
+          "graphql.execution",
+          "graphql.authorization",
+          "graphql.dataloader"
+        ],
+        "learningReferences": [
+          {
+            "sourceId": "graphql.execution",
+            "supports": "Field resolution và lan truyền lỗi nullable/non-null.",
+            "coreIdeaIds": [
+              "graphql.resolver",
+              "graphql.field-errors"
+            ]
+          },
+          {
+            "sourceId": "graphql.authorization",
+            "supports": "Domain authorization dùng chung cho resolver.",
+            "coreIdeaIds": [
+              "graphql.resolver"
+            ]
+          },
+          {
+            "sourceId": "graphql.dataloader",
+            "supports": "Batch ordering, per-request cache và cache invalidation.",
+            "coreIdeaIds": [
+              "graphql.dataloader"
+            ]
+          }
+        ],
+        "examples": [
+          {
+            "title": "Giữ thứ tự của key trong batch",
+            "language": "javascript",
+            "code": "const rows = await repository.findAuthorizedUsers(actor, ids);\nconst byId = new Map(rows.map(row => [row.id, row]));\nreturn ids.map(id => byId.get(id) ?? null);",
+            "explanation": "Repository đã áp quyền của actor. Nếu backend trả rows theo thứ tự khác hoặc thiếu một ID, map lại theo ids để kết quả đúng từng key.",
+            "expectedResult": "Keys [3, 1, 9], chỉ có rows 1 và 3 → trả [row3, row1, null]."
+          }
+        ],
+        "reviewQuestions": [
+          {
+            "id": "graphql.resolver.check",
+            "prompt": "Token hợp lệ có cho phép resolver đọc mọi object theo ID client gửi không?",
+            "answer": "Không. Phải kiểm quyền của actor với object cụ thể trong domain/data access.",
+            "explanation": "Authentication và resource authorization là hai quyết định khác nhau.",
+            "coreIdeaIds": [
+              "graphql.resolver"
+            ]
+          },
+          {
+            "id": "graphql.errors.check",
+            "prompt": "Một field Non-Null lỗi có thể ảnh hưởng parent như thế nào?",
+            "answer": "Null lan lên đến parent nullable; nếu không có ranh giới đó, toàn data có thể null.",
+            "explanation": "Non-Null là hợp đồng cần cân nhắc, không chỉ trang trí schema.",
+            "coreIdeaIds": [
+              "graphql.field-errors"
+            ]
+          },
+          {
+            "id": "graphql.batch.check",
+            "prompt": "Có nên dùng một DataLoader global cho mọi người dùng không?",
+            "answer": "Không dùng cache mặc định chung giữa các actor; tạo loader theo request để cô lập dữ liệu.",
+            "explanation": "Batch vẫn phải áp permission và trả đúng thứ tự key.",
+            "coreIdeaIds": [
+              "graphql.dataloader"
+            ]
+          }
+        ]
+      },
+      "provenance": {
+        "topic": "GraphQL",
+        "derivation": "BOOTSTRAP_PARAPHRASE",
+        "sourceIds": [
+          "graphql.execution",
+          "graphql.authorization",
+          "graphql.dataloader"
+        ],
+        "accessedAt": "2026-10-18",
+        "sourceRevision": "GraphQL Learn execution/authorization and graphql/dataloader README reviewed 2026-10-18",
+        "editorId": "nexedu.roadmap-ecosystem-editor"
+      }
+    },
+    {
+      "id": "graphql-subscriptions-security",
+      "title": "GraphQL: Subscription và kiểm soát chi phí truy vấn",
+      "tags": [
+        "graphql",
+        "security"
+      ],
+      "summary": "Phân biệt event stream với query, kiểm quyền đọc dữ liệu và đặt giới hạn chi phí cho GraphQL API.",
+      "content": {
+        "scope": "Nền tảng subscription và demand control; không cam kết triển khai realtime production hoặc giao thức transport cụ thể.",
+        "inScope": [
+          "Subscription event stream và vòng đời kết nối",
+          "Authorization theo resource",
+          "Pagination, depth/breadth/complexity limits và rate limits"
+        ],
+        "outOfScope": [
+          "Vận hành pub/sub cluster hoặc đảm bảo exactly-once delivery",
+          "Federation security và giao thức realtime vendor-specific"
+        ],
+        "outcomes": [
+          {
+            "id": "graphql.subscription",
+            "description": "Giải thích subscription sinh chuỗi kết quả từ event source và cần quản lý vòng đời."
+          },
+          {
+            "id": "graphql.access",
+            "description": "Áp quyền actor/resource ở domain khi đọc query, ghi mutation và phát dữ liệu subscription."
+          },
+          {
+            "id": "graphql.cost",
+            "description": "Chọn các lớp giới hạn truy vấn dựa trên số lượng, độ sâu và chi phí field."
+          }
+        ],
+        "coreIdeas": [
+          {
+            "id": "graphql.event-stream",
+            "title": "Subscription là chuỗi kết quả, không phải query lặp",
+            "explanation": "Query trả một kết quả; subscription nối event source với execution để tạo nhiều kết quả theo thời gian. Pub/sub và transport là phần triển khai riêng; GraphQL không bắt buộc chỉ dùng WebSocket. Cần hủy subscription khi client rời trang và xử lý reconnect, duplicate hoặc event bị lỡ theo contract của hệ thống.",
+            "sourceIds": [
+              "graphql.subscriptions"
+            ],
+            "outcomeIds": [
+              "graphql.subscription"
+            ]
+          },
+          {
+            "id": "graphql.authorization",
+            "title": "Giữ một chính sách quyền ở domain",
+            "explanation": "Quyền truy cập phải theo actor và resource, không theo việc client biết tên field hoặc đã mở được kết nối. Đặt business authorization ở domain/service để query, mutation và subscription dùng chung. Dữ liệu event gửi ra vẫn phải theo phạm vi actor được đọc; đừng coi filter client truyền là bằng chứng được phép.",
+            "sourceIds": [
+              "graphql.authorization"
+            ],
+            "outcomeIds": [
+              "graphql.access"
+            ]
+          },
+          {
+            "id": "graphql.demand-control",
+            "title": "Kiểm soát chi phí bằng nhiều lớp",
+            "explanation": "Một request có thể chọn nhiều alias, trường lồng sâu và collection lớn. Đặt pagination cùng max page size; cân nhắc depth, breadth/batch và complexity limit theo chi phí field. Rate limit số request đơn thuần không bảo đảm chi phí mỗi request thấp. Không coi tắt introspection là thay thế authorization hoặc cost control; theo dõi truy vấn bị từ chối để điều chỉnh giới hạn.",
+            "sourceIds": [
+              "graphql.security"
+            ],
+            "outcomeIds": [
+              "graphql.cost"
+            ]
+          }
+        ],
+        "sourceIds": [
+          "graphql.subscriptions",
+          "graphql.authorization",
+          "graphql.security"
+        ],
+        "learningReferences": [
+          {
+            "sourceId": "graphql.subscriptions",
+            "supports": "Event stream, transport và vòng đời subscription.",
+            "coreIdeaIds": [
+              "graphql.event-stream"
+            ]
+          },
+          {
+            "sourceId": "graphql.authorization",
+            "supports": "Business authorization dùng chung thay vì rải rule khác nhau vào resolver.",
+            "coreIdeaIds": [
+              "graphql.authorization"
+            ]
+          },
+          {
+            "sourceId": "graphql.security",
+            "supports": "Pagination và nhiều lớp demand control.",
+            "coreIdeaIds": [
+              "graphql.demand-control"
+            ]
+          }
+        ],
+        "examples": [
+          {
+            "title": "Một request vẫn có thể rất đắt",
+            "language": "graphql",
+            "code": "query {\n  projects(first: 100) {\n    members(first: 100) { activity(first: 100) { id } }\n  }\n}",
+            "explanation": "Ba collection có thể tạo số lượng phần tử rất lớn dù chỉ có một HTTP request. Giới hạn từng page chưa đủ: cần budget tổng và đo chi phí resolver.",
+            "expectedResult": "API từ chối operation vượt budget trước khi tạo truy vấn dữ liệu quá tốn kém; không chỉ dựa vào rate limit theo request."
+          }
+        ],
+        "reviewQuestions": [
+          {
+            "id": "graphql.subscription.check",
+            "prompt": "GraphQL subscription có tự bảo đảm nhận đủ event đúng một lần không?",
+            "answer": "Không. Delivery/reconnect/replay thuộc contract của pub/sub và ứng dụng.",
+            "explanation": "Event stream không tự tạo bảo đảm exactly-once.",
+            "coreIdeaIds": [
+              "graphql.event-stream"
+            ]
+          },
+          {
+            "id": "graphql.access.check",
+            "prompt": "Client tự truyền projectId có đủ để được nhận event của project đó không?",
+            "answer": "Không. Domain phải kiểm quyền actor đối với project và dữ liệu sự kiện.",
+            "explanation": "Biết ID hoặc kết nối thành công không chứng minh ownership.",
+            "coreIdeaIds": [
+              "graphql.authorization"
+            ]
+          },
+          {
+            "id": "graphql.cost.check",
+            "prompt": "Tại sao rate limit 10 request/phút vẫn chưa chặn query rất đắt?",
+            "answer": "Mỗi request vẫn có thể lồng nhiều collection, alias và field tốn chi phí.",
+            "explanation": "Kết hợp pagination, giới hạn hình dạng/complexity và request budget.",
+            "coreIdeaIds": [
+              "graphql.demand-control"
+            ]
+          }
+        ]
+      },
+      "provenance": {
+        "topic": "GraphQL",
+        "derivation": "BOOTSTRAP_PARAPHRASE",
+        "sourceIds": [
+          "graphql.subscriptions",
+          "graphql.authorization",
+          "graphql.security"
+        ],
+        "accessedAt": "2026-10-18",
+        "sourceRevision": "GraphQL official subscription, authorization and security guidance reviewed 2026-10-18",
+        "editorId": "nexedu.roadmap-ecosystem-editor"
+      }
     }
   ],
   "roadmaps": [
@@ -25402,9 +25852,9 @@
       "id": "roadmap.android-developer",
       "slug": "android-developer",
       "title": "Lập trình viên Android",
-      "description": "[CANDIDATE] Lộ trình lập trình ứng dụng di động Android: lập trình hướng đối tượng với Java, kiến trúc component ứng dụng di động, kết nối mạng HTTP RESTful, lưu trữ dữ liệu an toàn và quy trình kiểm thử tự động.",
+      "description": "Lộ trình lập trình ứng dụng di động Android: lập trình hướng đối tượng với Java, kiến trúc component ứng dụng di động, kết nối mạng HTTP RESTful, lưu trữ dữ liệu an toàn và quy trình kiểm thử tự động.",
       "kind": "ROLE_BASED",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
         "inScope": [
@@ -25419,7 +25869,7 @@
         "outcomes": [
           {
             "id": "scope.android-developer",
-            "description": "[CANDIDATE] Lộ trình lập trình ứng dụng di động Android: lập trình hướng đối tượng với Java, kiến trúc component ứng dụng di động, kết nối mạng HTTP RESTful, lưu trữ dữ liệu an toàn và quy trình kiểm thử tự động."
+            "description": "Lộ trình lập trình ứng dụng di động Android: lập trình hướng đối tượng với Java, kiến trúc component ứng dụng di động, kết nối mạng HTTP RESTful, lưu trữ dữ liệu an toàn và quy trình kiểm thử tự động."
           }
         ]
       },
@@ -25584,9 +26034,9 @@
       "id": "roadmap.angular",
       "slug": "angular",
       "title": "Angular",
-      "description": "[CANDIDATE] Lộ trình Angular hiện đại: Standalone Components, Signals, RxJS Reactive Streams, Dependency Injection và Typed Forms.",
+      "description": "Lộ trình Angular hiện đại: Standalone Components, Signals, RxJS Reactive Streams, Dependency Injection và Typed Forms.",
       "kind": "SKILL_BASED",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
         "inScope": [
@@ -25601,7 +26051,7 @@
         "outcomes": [
           {
             "id": "scope.angular",
-            "description": "[CANDIDATE] Lộ trình Angular hiện đại: Standalone Components, Signals, RxJS Reactive Streams, Dependency Injection và Typed Forms."
+            "description": "Lộ trình Angular hiện đại: Standalone Components, Signals, RxJS Reactive Streams, Dependency Injection và Typed Forms."
           }
         ]
       },
@@ -25864,9 +26314,9 @@
       "id": "roadmap.ansible",
       "slug": "ansible",
       "title": "Ansible",
-      "description": "[CANDIDATE] Lộ trình Quản lý Cấu hình tự động với Ansible: Kiến trúc Agentless qua SSH, YAML Playbooks, Modules, Roles, Handlers và Ansible Vault.",
+      "description": "Lộ trình Quản lý Cấu hình tự động với Ansible: Kiến trúc Agentless qua SSH, YAML Playbooks, Modules, Roles, Handlers và Ansible Vault.",
       "kind": "SKILL_BASED",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
         "inScope": [
@@ -25881,7 +26331,7 @@
         "outcomes": [
           {
             "id": "scope.ansible",
-            "description": "[CANDIDATE] Lộ trình Quản lý Cấu hình tự động với Ansible: Kiến trúc Agentless qua SSH, YAML Playbooks, Modules, Roles, Handlers và Ansible Vault."
+            "description": "Lộ trình Quản lý Cấu hình tự động với Ansible: Kiến trúc Agentless qua SSH, YAML Playbooks, Modules, Roles, Handlers và Ansible Vault."
           }
         ]
       },
@@ -26126,9 +26576,9 @@
       "id": "roadmap.apache-kafka",
       "slug": "apache-kafka",
       "title": "Apache Kafka",
-      "description": "[CANDIDATE] Lộ trình nền tảng xử lý dòng sự kiện Apache Kafka: Topics, Partitions, Consumer Groups, Cơ chế Offset Commit, Exact-once Semantics và Kafka Streams.",
+      "description": "Lộ trình nền tảng xử lý dòng sự kiện Apache Kafka: Topics, Partitions, Consumer Groups, Cơ chế Offset Commit, Exact-once Semantics và Kafka Streams.",
       "kind": "SKILL_BASED",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
         "inScope": [
@@ -26143,7 +26593,7 @@
         "outcomes": [
           {
             "id": "scope.apache-kafka",
-            "description": "[CANDIDATE] Lộ trình nền tảng xử lý dòng sự kiện Apache Kafka: Topics, Partitions, Consumer Groups, Cơ chế Offset Commit, Exact-once Semantics và Kafka Streams."
+            "description": "Lộ trình nền tảng xử lý dòng sự kiện Apache Kafka: Topics, Partitions, Consumer Groups, Cơ chế Offset Commit, Exact-once Semantics và Kafka Streams."
           }
         ]
       },
@@ -26724,9 +27174,9 @@
       "id": "roadmap.api-designer",
       "slug": "api-designer",
       "title": "Kỹ sư Thiết kế và Phát triển API",
-      "description": "[CANDIDATE] Lộ trình thiết kế kiến trúc giao diện lập trình ứng dụng (API): nguyên tắc RESTful API, hợp đồng dữ liệu chuẩn hóa, xác thực và bảo mật truy cập OAuth/JWT, kiến trúc hướng sự kiện, nhất quán bộ nhớ đệm và kiểm thử tự động hợp đồng.",
+      "description": "Lộ trình thiết kế kiến trúc giao diện lập trình ứng dụng (API): nguyên tắc RESTful API, hợp đồng dữ liệu chuẩn hóa, xác thực và bảo mật truy cập OAuth/JWT, kiến trúc hướng sự kiện, nhất quán bộ nhớ đệm và kiểm thử tự động hợp đồng.",
       "kind": "ROLE_BASED",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
         "inScope": [
@@ -26741,7 +27191,7 @@
         "outcomes": [
           {
             "id": "scope.api-designer",
-            "description": "[CANDIDATE] Lộ trình thiết kế kiến trúc giao diện lập trình ứng dụng (API): nguyên tắc RESTful API, hợp đồng dữ liệu chuẩn hóa, xác thực và bảo mật truy cập OAuth/JWT, kiến trúc hướng sự kiện, nhất quán bộ nhớ đệm và kiểm thử tự động hợp đồng."
+            "description": "Lộ trình thiết kế kiến trúc giao diện lập trình ứng dụng (API): nguyên tắc RESTful API, hợp đồng dữ liệu chuẩn hóa, xác thực và bảo mật truy cập OAuth/JWT, kiến trúc hướng sự kiện, nhất quán bộ nhớ đệm và kiểm thử tự động hợp đồng."
           }
         ]
       },
@@ -26899,9 +27349,9 @@
       "id": "roadmap.aspnet-core",
       "slug": "aspnet-core",
       "title": "ASP.NET Core",
-      "description": "[CANDIDATE] Lộ trình ASP.NET Core Web API: Middleware Pipeline, Dependency Injection, Controller routing, Model validation và Entity Framework Core.",
+      "description": "Lộ trình ASP.NET Core Web API: Middleware Pipeline, Dependency Injection, Controller routing, Model validation và Entity Framework Core.",
       "kind": "SKILL_BASED",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
         "inScope": [
@@ -26916,7 +27366,7 @@
         "outcomes": [
           {
             "id": "scope.aspnet-core",
-            "description": "[CANDIDATE] Lộ trình ASP.NET Core Web API: Middleware Pipeline, Dependency Injection, Controller routing, Model validation và Entity Framework Core."
+            "description": "Lộ trình ASP.NET Core Web API: Middleware Pipeline, Dependency Injection, Controller routing, Model validation và Entity Framework Core."
           }
         ]
       },
@@ -27223,9 +27673,9 @@
       "id": "roadmap.aws",
       "slug": "aws",
       "title": "Amazon Web Services (AWS)",
-      "description": "[CANDIDATE] Lộ trình làm chủ đám mây AWS: Điện toán EC2/Lambda, Lưu trữ S3, Cơ sở dữ liệu RDS, Mạng riêng ảo VPC, Bảo mật phân quyền IAM và Auto Scaling.",
+      "description": "Lộ trình làm chủ đám mây AWS: Điện toán EC2/Lambda, Lưu trữ S3, Cơ sở dữ liệu RDS, Mạng riêng ảo VPC, Bảo mật phân quyền IAM và Auto Scaling.",
       "kind": "SKILL_BASED",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
         "inScope": [
@@ -27240,7 +27690,7 @@
         "outcomes": [
           {
             "id": "scope.aws",
-            "description": "[CANDIDATE] Lộ trình làm chủ đám mây AWS: Điện toán EC2/Lambda, Lưu trữ S3, Cơ sở dữ liệu RDS, Mạng riêng ảo VPC, Bảo mật phân quyền IAM và Auto Scaling."
+            "description": "Lộ trình làm chủ đám mây AWS: Điện toán EC2/Lambda, Lưu trữ S3, Cơ sở dữ liệu RDS, Mạng riêng ảo VPC, Bảo mật phân quyền IAM và Auto Scaling."
           }
         ]
       },
@@ -32249,9 +32699,9 @@
       "id": "roadmap.bash",
       "slug": "bash",
       "title": "Bash Scripting",
-      "description": "[CANDIDATE] Lộ trình lập trình kịch bản Bash: Biến, Tham số dòng lệnh, Cấu trúc điều kiện và vòng lặp, Xử lý chuỗi, Đường ống Pipes và Xử lý lỗi với set -euo pipefail.",
+      "description": "Lộ trình lập trình kịch bản Bash: Biến, Tham số dòng lệnh, Cấu trúc điều kiện và vòng lặp, Xử lý chuỗi, Đường ống Pipes và Xử lý lỗi với set -euo pipefail.",
       "kind": "SKILL_BASED",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
         "inScope": [
@@ -32266,7 +32716,7 @@
         "outcomes": [
           {
             "id": "scope.bash",
-            "description": "[CANDIDATE] Lộ trình lập trình kịch bản Bash: Biến, Tham số dòng lệnh, Cấu trúc điều kiện và vòng lặp, Xử lý chuỗi, Đường ống Pipes và Xử lý lỗi với set -euo pipefail."
+            "description": "Lộ trình lập trình kịch bản Bash: Biến, Tham số dòng lệnh, Cấu trúc điều kiện và vòng lặp, Xử lý chuỗi, Đường ống Pipes và Xử lý lỗi với set -euo pipefail."
           }
         ]
       },
@@ -32511,9 +32961,9 @@
       "id": "roadmap.bi-analyst",
       "slug": "bi-analyst",
       "title": "Chuyên viên Phân tích BI",
-      "description": "[CANDIDATE] Lộ trình chuyên viên Phân tích Nghiệp vụ Thông minh (Business Intelligence): thiết kế mô hình dữ liệu quan hệ và đa chiều (Star Schema), xử lý câu lệnh SQL phân tích phức tạp, xây dựng kho dữ liệu và trực quan hóa số liệu phân tích.",
+      "description": "Lộ trình chuyên viên Phân tích Nghiệp vụ Thông minh (Business Intelligence): thiết kế mô hình dữ liệu quan hệ và đa chiều (Star Schema), xử lý câu lệnh SQL phân tích phức tạp, xây dựng kho dữ liệu và trực quan hóa số liệu phân tích.",
       "kind": "ROLE_BASED",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
         "inScope": [
@@ -32528,7 +32978,7 @@
         "outcomes": [
           {
             "id": "scope.bi-analyst",
-            "description": "[CANDIDATE] Lộ trình chuyên viên Phân tích Nghiệp vụ Thông minh (Business Intelligence): thiết kế mô hình dữ liệu quan hệ và đa chiều (Star Schema), xử lý câu lệnh SQL phân tích phức tạp, xây dựng kho dữ liệu và trực quan hóa số liệu phân tích."
+            "description": "Lộ trình chuyên viên Phân tích Nghiệp vụ Thông minh (Business Intelligence): thiết kế mô hình dữ liệu quan hệ và đa chiều (Star Schema), xử lý câu lệnh SQL phân tích phức tạp, xây dựng kho dữ liệu và trực quan hóa số liệu phân tích."
           }
         ]
       },
@@ -32845,9 +33295,9 @@
       "id": "roadmap.cicd",
       "slug": "cicd",
       "title": "CI/CD Pipelines",
-      "description": "[CANDIDATE] Lộ trình tích hợp và phân phối liên tục (CI/CD): Tự động hóa build, kiểm thử hồi quy, đóng gói artifact, chiến lược triển khai Blue-Green/Canary.",
+      "description": "Lộ trình tích hợp và phân phối liên tục (CI/CD): Tự động hóa build, kiểm thử hồi quy, đóng gói artifact, chiến lược triển khai Blue-Green/Canary.",
       "kind": "SKILL_BASED",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
         "inScope": [
@@ -32862,7 +33312,7 @@
         "outcomes": [
           {
             "id": "scope.cicd",
-            "description": "[CANDIDATE] Lộ trình tích hợp và phân phối liên tục (CI/CD): Tự động hóa build, kiểm thử hồi quy, đóng gói artifact, chiến lược triển khai Blue-Green/Canary."
+            "description": "Lộ trình tích hợp và phân phối liên tục (CI/CD): Tự động hóa build, kiểm thử hồi quy, đóng gói artifact, chiến lược triển khai Blue-Green/Canary."
           }
         ]
       },
@@ -33088,9 +33538,9 @@
       "id": "roadmap.cloud-engineer",
       "slug": "cloud-engineer",
       "title": "Kỹ sư Điện toán đám mây",
-      "description": "[CANDIDATE] Lộ trình đào tạo kỹ sư Cloud: mô hình trách nhiệm chung, kiến trúc hạ tầng tính toán, lưu trữ, mạng ảo VPC, bảo mật IAM và tự động hóa với Terraform.",
+      "description": "Lộ trình đào tạo kỹ sư Cloud: mô hình trách nhiệm chung, kiến trúc hạ tầng tính toán, lưu trữ, mạng ảo VPC, bảo mật IAM và tự động hóa với Terraform.",
       "kind": "ROLE_BASED",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
         "inScope": [
@@ -33105,7 +33555,7 @@
         "outcomes": [
           {
             "id": "scope.cloud-engineer",
-            "description": "[CANDIDATE] Lộ trình đào tạo kỹ sư Cloud: mô hình trách nhiệm chung, kiến trúc hạ tầng tính toán, lưu trữ, mạng ảo VPC, bảo mật IAM và tự động hóa với Terraform."
+            "description": "Lộ trình đào tạo kỹ sư Cloud: mô hình trách nhiệm chung, kiến trúc hạ tầng tính toán, lưu trữ, mạng ảo VPC, bảo mật IAM và tự động hóa với Terraform."
           }
         ]
       },
@@ -34427,9 +34877,9 @@
       "id": "roadmap.cpp",
       "slug": "cpp",
       "title": "C++",
-      "description": "[CANDIDATE] Lộ trình C++ hiện đại (C++17/20): Quản lý tài nguyên RAII, con trỏ thông minh Smart Pointers, Move Semantics và mẫu STL Containers.",
+      "description": "Lộ trình C++ hiện đại (C++17/20): Quản lý tài nguyên RAII, con trỏ thông minh Smart Pointers, Move Semantics và mẫu STL Containers.",
       "kind": "SKILL_BASED",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
         "inScope": [
@@ -34444,7 +34894,7 @@
         "outcomes": [
           {
             "id": "scope.cpp",
-            "description": "[CANDIDATE] Lộ trình C++ hiện đại (C++17/20): Quản lý tài nguyên RAII, con trỏ thông minh Smart Pointers, Move Semantics và mẫu STL Containers."
+            "description": "Lộ trình C++ hiện đại (C++17/20): Quản lý tài nguyên RAII, con trỏ thông minh Smart Pointers, Move Semantics và mẫu STL Containers."
           }
         ]
       },
@@ -34646,9 +35096,9 @@
       "id": "roadmap.csharp",
       "slug": "csharp",
       "title": "C#",
-      "description": "[CANDIDATE] Lộ trình C# hiện đại trên nền tảng .NET: hệ thống kiểu hướng đối tượng, LINQ, Task Parallel Library và phát triển dịch vụ ASP.NET Core.",
+      "description": "Lộ trình C# hiện đại trên nền tảng .NET: hệ thống kiểu hướng đối tượng, LINQ, Task Parallel Library và phát triển dịch vụ ASP.NET Core.",
       "kind": "SKILL_BASED",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
         "inScope": [
@@ -34663,7 +35113,7 @@
         "outcomes": [
           {
             "id": "scope.csharp",
-            "description": "[CANDIDATE] Lộ trình C# hiện đại trên nền tảng .NET: hệ thống kiểu hướng đối tượng, LINQ, Task Parallel Library và phát triển dịch vụ ASP.NET Core."
+            "description": "Lộ trình C# hiện đại trên nền tảng .NET: hệ thống kiểu hướng đối tượng, LINQ, Task Parallel Library và phát triển dịch vụ ASP.NET Core."
           }
         ]
       },
@@ -34933,9 +35383,9 @@
       "id": "roadmap.css",
       "slug": "css",
       "title": "CSS",
-      "description": "[CANDIDATE] Lộ trình CSS hiện đại: Cascade & Specificity, Bố cục Flexbox và Grid, Responsive Design, CSS Variables và Animations.",
+      "description": "Lộ trình CSS hiện đại: Cascade & Specificity, Bố cục Flexbox và Grid, Responsive Design, CSS Variables và Animations.",
       "kind": "SKILL_BASED",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
         "inScope": [
@@ -34950,7 +35400,7 @@
         "outcomes": [
           {
             "id": "scope.css",
-            "description": "[CANDIDATE] Lộ trình CSS hiện đại: Cascade & Specificity, Bố cục Flexbox và Grid, Responsive Design, CSS Variables và Animations."
+            "description": "Lộ trình CSS hiện đại: Cascade & Specificity, Bố cục Flexbox và Grid, Responsive Design, CSS Variables và Animations."
           }
         ]
       },
@@ -35109,9 +35559,9 @@
       "id": "roadmap.data-analyst",
       "slug": "data-analyst",
       "title": "Chuyên viên Phân tích Dữ liệu",
-      "description": "[CANDIDATE] Lộ trình phân tích dữ liệu kinh doanh: trích xuất dữ liệu nâng cao với SQL, tư duy thống kê thực nghiệm, tiền xử lý và khám phá dữ liệu (EDA) với Python, mô hình hóa kho dữ liệu và trực quan hóa Dashboard.",
+      "description": "Lộ trình phân tích dữ liệu kinh doanh: trích xuất dữ liệu nâng cao với SQL, tư duy thống kê thực nghiệm, tiền xử lý và khám phá dữ liệu (EDA) với Python, mô hình hóa kho dữ liệu và trực quan hóa Dashboard.",
       "kind": "ROLE_BASED",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
         "inScope": [
@@ -35126,7 +35576,7 @@
         "outcomes": [
           {
             "id": "scope.data-analyst",
-            "description": "[CANDIDATE] Lộ trình phân tích dữ liệu kinh doanh: trích xuất dữ liệu nâng cao với SQL, tư duy thống kê thực nghiệm, tiền xử lý và khám phá dữ liệu (EDA) với Python, mô hình hóa kho dữ liệu và trực quan hóa Dashboard."
+            "description": "Lộ trình phân tích dữ liệu kinh doanh: trích xuất dữ liệu nâng cao với SQL, tư duy thống kê thực nghiệm, tiền xử lý và khám phá dữ liệu (EDA) với Python, mô hình hóa kho dữ liệu và trực quan hóa Dashboard."
           }
         ]
       },
@@ -35799,9 +36249,9 @@
       "id": "roadmap.data-warehousing",
       "slug": "data-warehousing",
       "title": "Kho Dữ liệu (Data Warehousing)",
-      "description": "[CANDIDATE] Lộ trình Kho dữ liệu và Kiến trúc Lakehouse: Mô hình chiều Dimensional Modeling, Star/Snowflake Schema, SCD Types, Partitioning và Clustered Keys.",
+      "description": "Lộ trình Kho dữ liệu và Kiến trúc Lakehouse: Mô hình chiều Dimensional Modeling, Star/Snowflake Schema, SCD Types, Partitioning và Clustered Keys.",
       "kind": "SKILL_BASED",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
         "inScope": [
@@ -35816,7 +36266,7 @@
         "outcomes": [
           {
             "id": "scope.data-warehousing",
-            "description": "[CANDIDATE] Lộ trình Kho dữ liệu và Kiến trúc Lakehouse: Mô hình chiều Dimensional Modeling, Star/Snowflake Schema, SCD Types, Partitioning và Clustered Keys."
+            "description": "Lộ trình Kho dữ liệu và Kiến trúc Lakehouse: Mô hình chiều Dimensional Modeling, Star/Snowflake Schema, SCD Types, Partitioning và Clustered Keys."
           }
         ]
       },
@@ -36060,9 +36510,9 @@
       "id": "roadmap.database-administrator",
       "slug": "database-administrator",
       "title": "Quản trị viên Cơ sở Dữ liệu (DBA)",
-      "description": "[CANDIDATE] Lộ trình quản trị cơ sở dữ liệu quan hệ chuyên sâu: thiết kế mô hình dữ liệu quan hệ, kiểm soát giao dịch ACID và mức cô lập dữ liệu, tối ưu hóa chỉ mục và kế hoạch thực thi, sao lưu phục hồi và quản trị động cơ lưu trữ PostgreSQL/MySQL.",
+      "description": "Lộ trình quản trị cơ sở dữ liệu quan hệ chuyên sâu: thiết kế mô hình dữ liệu quan hệ, kiểm soát giao dịch ACID và mức cô lập dữ liệu, tối ưu hóa chỉ mục và kế hoạch thực thi, sao lưu phục hồi và quản trị động cơ lưu trữ PostgreSQL/MySQL.",
       "kind": "ROLE_BASED",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
         "inScope": [
@@ -36077,7 +36527,7 @@
         "outcomes": [
           {
             "id": "scope.database-administrator",
-            "description": "[CANDIDATE] Lộ trình quản trị cơ sở dữ liệu quan hệ chuyên sâu: thiết kế mô hình dữ liệu quan hệ, kiểm soát giao dịch ACID và mức cô lập dữ liệu, tối ưu hóa chỉ mục và kế hoạch thực thi, sao lưu phục hồi và quản trị động cơ lưu trữ PostgreSQL/MySQL."
+            "description": "Lộ trình quản trị cơ sở dữ liệu quan hệ chuyên sâu: thiết kế mô hình dữ liệu quan hệ, kiểm soát giao dịch ACID và mức cô lập dữ liệu, tối ưu hóa chỉ mục và kế hoạch thực thi, sao lưu phục hồi và quản trị động cơ lưu trữ PostgreSQL/MySQL."
           }
         ]
       },
@@ -37487,9 +37937,9 @@
       "id": "roadmap.devsecops",
       "slug": "devsecops",
       "title": "Kỹ sư DevSecOps",
-      "description": "[CANDIDATE] Lộ trình tích hợp an toàn thông tin vào quy trình phát triển và vận hành phần mềm: quản lý lỗ hổng mã nguồn SAST/DAST, bảo mật container, quản lý bí mật (Secrets Management) và tuân thủ hạ tầng dưới dạng mã.",
+      "description": "Lộ trình tích hợp an toàn thông tin vào quy trình phát triển và vận hành phần mềm: quản lý lỗ hổng mã nguồn SAST/DAST, bảo mật container, quản lý bí mật (Secrets Management) và tuân thủ hạ tầng dưới dạng mã.",
       "kind": "ROLE_BASED",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
         "inScope": [
@@ -37504,7 +37954,7 @@
         "outcomes": [
           {
             "id": "scope.devsecops",
-            "description": "[CANDIDATE] Lộ trình tích hợp an toàn thông tin vào quy trình phát triển và vận hành phần mềm: quản lý lỗ hổng mã nguồn SAST/DAST, bảo mật container, quản lý bí mật (Secrets Management) và tuân thủ hạ tầng dưới dạng mã."
+            "description": "Lộ trình tích hợp an toàn thông tin vào quy trình phát triển và vận hành phần mềm: quản lý lỗ hổng mã nguồn SAST/DAST, bảo mật container, quản lý bí mật (Secrets Management) và tuân thủ hạ tầng dưới dạng mã."
           }
         ]
       },
@@ -37684,9 +38134,9 @@
       "id": "roadmap.django",
       "slug": "django",
       "title": "Django",
-      "description": "[CANDIDATE] Lộ trình Django framework: Kiến trúc MVT, Django ORM, Migrations, Django REST Framework (DRF) và bảo mật tích hợp sẵn.",
+      "description": "Lộ trình Django framework: Kiến trúc MVT, Django ORM, Migrations, Django REST Framework (DRF) và bảo mật tích hợp sẵn.",
       "kind": "SKILL_BASED",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
         "inScope": [
@@ -37701,7 +38151,7 @@
         "outcomes": [
           {
             "id": "scope.django",
-            "description": "[CANDIDATE] Lộ trình Django framework: Kiến trúc MVT, Django ORM, Migrations, Django REST Framework (DRF) và bảo mật tích hợp sẵn."
+            "description": "Lộ trình Django framework: Kiến trúc MVT, Django ORM, Migrations, Django REST Framework (DRF) và bảo mật tích hợp sẵn."
           }
         ]
       },
@@ -38536,9 +38986,9 @@
       "id": "roadmap.fastapi",
       "slug": "fastapi",
       "title": "FastAPI",
-      "description": "[CANDIDATE] Lộ trình FastAPI hiệu năng cao: Python Type Hints, Pydantic data validation, async/await handlers, Dependency Injection và OpenAPI docs.",
+      "description": "Lộ trình FastAPI hiệu năng cao: Python Type Hints, Pydantic data validation, async/await handlers, Dependency Injection và OpenAPI docs.",
       "kind": "SKILL_BASED",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
         "inScope": [
@@ -38553,7 +39003,7 @@
         "outcomes": [
           {
             "id": "scope.fastapi",
-            "description": "[CANDIDATE] Lộ trình FastAPI hiệu năng cao: Python Type Hints, Pydantic data validation, async/await handlers, Dependency Injection và OpenAPI docs."
+            "description": "Lộ trình FastAPI hiệu năng cao: Python Type Hints, Pydantic data validation, async/await handlers, Dependency Injection và OpenAPI docs."
           }
         ]
       },
@@ -42591,9 +43041,9 @@
       "id": "roadmap.golang",
       "slug": "golang",
       "title": "Go (Golang)",
-      "description": "[CANDIDATE] Lộ trình lập trình Go: cú pháp tinh gọn, cấu trúc dữ liệu, goroutines, channels, interface ngầm định và xây dựng mạng microservices.",
+      "description": "Lộ trình lập trình Go: cú pháp tinh gọn, cấu trúc dữ liệu, goroutines, channels, interface ngầm định và xây dựng mạng microservices.",
       "kind": "SKILL_BASED",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
         "inScope": [
@@ -42608,7 +43058,7 @@
         "outcomes": [
           {
             "id": "scope.golang",
-            "description": "[CANDIDATE] Lộ trình lập trình Go: cú pháp tinh gọn, cấu trúc dữ liệu, goroutines, channels, interface ngầm định và xây dựng mạng microservices."
+            "description": "Lộ trình lập trình Go: cú pháp tinh gọn, cấu trúc dữ liệu, goroutines, channels, interface ngầm định và xây dựng mạng microservices."
           }
         ]
       },
@@ -42886,37 +43336,45 @@
       "id": "roadmap.graphql",
       "slug": "graphql",
       "title": "GraphQL",
-      "description": "[CANDIDATE] Lộ trình công nghệ GraphQL: Schema Definition Language (SDL), Queries, Mutations, Resolvers, Subscriptions và giải quyết bài toán N+1 với DataLoader.",
+      "description": "Nền tảng GraphQL: SDL, query/variables, mutation, resolver và lỗi từng trường; giảm N+1 bằng DataLoader; nhập môn subscription và giới hạn chi phí truy vấn. Chưa bao gồm vận hành production hoặc federation.",
       "kind": "SKILL_BASED",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "scope": {
-        "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
+        "audience": "Người học đã biết HTTP/API và nền tảng JavaScript/Node.js, muốn hiểu cách xây GraphQL API có kiểm quyền.",
         "inScope": [
-          "GraphQL"
+          "SDL, query và mutation",
+          "Resolver, errors và DataLoader",
+          "Subscription, authorization và demand control"
         ],
         "outOfScope": [
-          "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
+          "Federation và schema governance nhiều nhóm",
+          "Vận hành pub/sub, tải production và cam kết job-ready"
         ],
         "entryAssumptions": [
-          "Đọc scope và prerequisite trước khi chọn nhánh."
+          "Đọc HTTP/API, xử lý async Node.js và kiểm quyền theo resource."
         ],
         "outcomes": [
           {
             "id": "scope.graphql",
-            "description": "[CANDIDATE] Lộ trình công nghệ GraphQL: Schema Definition Language (SDL), Queries, Mutations, Resolvers, Subscriptions và giải quyết bài toán N+1 với DataLoader."
+            "description": "Giải thích và thực hành các cơ chế GraphQL nền tảng trong scope công bố; tự ôn không xác nhận năng lực production."
           }
         ]
       },
       "groups": [
         {
           "id": "gql-schema",
-          "title": "Đặc tả Lược đồ Schema và Resolvers",
+          "title": "Nền tảng API và Schema GraphQL",
           "order": 0
         },
         {
           "id": "gql-perf",
-          "title": "Tối ưu hóa Hiệu năng và Caching",
+          "title": "Resolver, hiệu năng và quyền truy cập",
           "order": 1
+        },
+        {
+          "id": "gql-live",
+          "title": "Subscription và kiểm soát chi phí",
+          "order": 2
         }
       ],
       "placements": [
@@ -42926,7 +43384,7 @@
           "groupId": "gql-schema",
           "order": 0,
           "importance": "REQUIRED",
-          "context": "So sánh hạn chế của REST với GraphQL."
+          "context": "Nền tảng HTTP/API; phần này không dạy GraphQL."
         },
         {
           "id": "sk.gql.node",
@@ -42934,7 +43392,7 @@
           "groupId": "gql-schema",
           "order": 1,
           "importance": "REQUIRED",
-          "context": "Triển khai máy chủ GraphQL trên Node.js runtime."
+          "context": "Nền tảng async và xử lý lỗi Node.js trước khi viết resolver."
         },
         {
           "id": "sk.gql.sec",
@@ -42942,7 +43400,31 @@
           "groupId": "gql-perf",
           "order": 10,
           "importance": "REQUIRED",
-          "context": "Phòng chống tấn công quá tải qua Query Depth Limiting."
+          "context": "Authentication, authorization và ownership dùng chung cho API; không thay demand control GraphQL."
+        },
+        {
+          "id": "sk.gql.schema",
+          "itemId": "graphql-schema-operations",
+          "groupId": "gql-schema",
+          "order": 2,
+          "importance": "REQUIRED",
+          "context": "Đọc SDL, viết query có variables và mutation input rõ ràng."
+        },
+        {
+          "id": "sk.gql.resolvers",
+          "itemId": "graphql-resolvers-dataloader",
+          "groupId": "gql-perf",
+          "order": 11,
+          "importance": "REQUIRED",
+          "context": "Theo resolver execution, lỗi nullable và batching N+1 có cache theo request."
+        },
+        {
+          "id": "sk.gql.subscription",
+          "itemId": "graphql-subscriptions-security",
+          "groupId": "gql-live",
+          "order": 20,
+          "importance": "REQUIRED",
+          "context": "Hiểu event stream, quyền theo resource và giới hạn chi phí truy vấn."
         }
       ],
       "choiceSets": [],
@@ -42959,7 +43441,35 @@
           "fromPlacementId": "sk.gql.node",
           "toPlacementId": "sk.gql.sec",
           "type": "PREREQUISITE",
-          "reason": "Xây dựng resolver trước khi cấu hình giới hạn truy vấn bảo mật."
+          "reason": "Hiểu ranh giới runtime trước khi áp authentication và ownership."
+        },
+        {
+          "id": "sk.gql.r3",
+          "fromPlacementId": "sk.gql.node",
+          "toPlacementId": "sk.gql.schema",
+          "type": "RECOMMENDED_BEFORE",
+          "reason": "Nền tảng async/runtime hỗ trợ đọc resolver examples."
+        },
+        {
+          "id": "sk.gql.r4",
+          "fromPlacementId": "sk.gql.schema",
+          "toPlacementId": "sk.gql.resolvers",
+          "type": "PREREQUISITE",
+          "reason": "Đọc schema và operation trước khi theo dõi execution."
+        },
+        {
+          "id": "sk.gql.r5",
+          "fromPlacementId": "sk.gql.sec",
+          "toPlacementId": "sk.gql.subscription",
+          "type": "PREREQUISITE",
+          "reason": "Giữ authorization theo resource khi phát dữ liệu sự kiện."
+        },
+        {
+          "id": "sk.gql.r6",
+          "fromPlacementId": "sk.gql.resolvers",
+          "toPlacementId": "sk.gql.subscription",
+          "type": "RECOMMENDED_BEFORE",
+          "reason": "Hiểu chi phí resolver trước khi thiết kế demand control."
         }
       ],
       "links": [
@@ -42971,7 +43481,17 @@
         }
       ],
       "coverageManifest": {
-        "benchmarks": [],
+        "benchmarks": [
+          {
+            "url": "https://graphql.org/learn/",
+            "title": "GraphQL official Learn curriculum",
+            "publisher": "GraphQL Foundation",
+            "accessedAt": "2026-10-18",
+            "version": "Official Learn curriculum inspected 2026-10-18",
+            "category": "OFFICIAL",
+            "useBasis": "Bounded GraphQL foundations: schema/operations/execution, batching, subscriptions and security; production/federation outside current scope."
+          }
+        ],
         "requirements": [
           {
             "id": "http-api-fundamentals",
@@ -43249,6 +43769,211 @@
                 ]
               }
             ]
+          },
+          {
+            "id": "graphql-schema-operations",
+            "topic": "GraphQL: Schema, Query và Mutation",
+            "importance": "REQUIRED",
+            "status": "PARTIAL",
+            "outcomes": [
+              {
+                "id": "graphql.schema",
+                "description": "Đọc SDL và phân biệt kiểu input/output, nullable và danh sách.",
+                "scopeOutcomeIds": [
+                  "scope.graphql"
+                ],
+                "status": "PARTIAL",
+                "mappings": [
+                  {
+                    "itemId": "graphql-schema-operations",
+                    "outcomeId": "graphql.schema",
+                    "coreIdeaIds": [
+                      "graphql.sdl"
+                    ],
+                    "resourceIds": [
+                      "resource.graphql.schema"
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "graphql.query",
+                "description": "Viết query có variables, chọn trường cần thiết và giải thích validation theo schema.",
+                "scopeOutcomeIds": [
+                  "scope.graphql"
+                ],
+                "status": "PARTIAL",
+                "mappings": [
+                  {
+                    "itemId": "graphql-schema-operations",
+                    "outcomeId": "graphql.query",
+                    "coreIdeaIds": [
+                      "graphql.query-variables"
+                    ],
+                    "resourceIds": [
+                      "resource.graphql.queries"
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "graphql.mutation",
+                "description": "Thiết kế mutation input rõ ràng và phân biệt schema validation với business validation.",
+                "scopeOutcomeIds": [
+                  "scope.graphql"
+                ],
+                "status": "PARTIAL",
+                "mappings": [
+                  {
+                    "itemId": "graphql-schema-operations",
+                    "outcomeId": "graphql.mutation",
+                    "coreIdeaIds": [
+                      "graphql.mutation-input"
+                    ],
+                    "resourceIds": [
+                      "resource.graphql.mutations"
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "graphql-resolvers-dataloader",
+            "topic": "GraphQL: Resolver, lỗi từng trường và DataLoader",
+            "importance": "REQUIRED",
+            "status": "PARTIAL",
+            "outcomes": [
+              {
+                "id": "graphql.resolve",
+                "description": "Theo một query qua các field resolver và giữ authorization ở ranh giới truy cập dữ liệu.",
+                "scopeOutcomeIds": [
+                  "scope.graphql"
+                ],
+                "status": "PARTIAL",
+                "mappings": [
+                  {
+                    "itemId": "graphql-resolvers-dataloader",
+                    "outcomeId": "graphql.resolve",
+                    "coreIdeaIds": [
+                      "graphql.resolver"
+                    ],
+                    "resourceIds": [
+                      "resource.graphql.execution",
+                      "resource.graphql.authorization"
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "graphql.errors",
+                "description": "Giải thích partial data và cách lỗi Non-Null lan lên parent có thể null.",
+                "scopeOutcomeIds": [
+                  "scope.graphql"
+                ],
+                "status": "PARTIAL",
+                "mappings": [
+                  {
+                    "itemId": "graphql-resolvers-dataloader",
+                    "outcomeId": "graphql.errors",
+                    "coreIdeaIds": [
+                      "graphql.field-errors"
+                    ],
+                    "resourceIds": [
+                      "resource.graphql.execution"
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "graphql.batch",
+                "description": "Nhận diện N+1 và viết batch trả đúng thứ tự key, cô lập cache theo request.",
+                "scopeOutcomeIds": [
+                  "scope.graphql"
+                ],
+                "status": "PARTIAL",
+                "mappings": [
+                  {
+                    "itemId": "graphql-resolvers-dataloader",
+                    "outcomeId": "graphql.batch",
+                    "coreIdeaIds": [
+                      "graphql.dataloader"
+                    ],
+                    "resourceIds": [
+                      "resource.graphql.dataloader"
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "graphql-subscriptions-security",
+            "topic": "GraphQL: Subscription và kiểm soát chi phí truy vấn",
+            "importance": "REQUIRED",
+            "status": "PARTIAL",
+            "outcomes": [
+              {
+                "id": "graphql.subscription",
+                "description": "Giải thích subscription sinh chuỗi kết quả từ event source và cần quản lý vòng đời.",
+                "scopeOutcomeIds": [
+                  "scope.graphql"
+                ],
+                "status": "PARTIAL",
+                "mappings": [
+                  {
+                    "itemId": "graphql-subscriptions-security",
+                    "outcomeId": "graphql.subscription",
+                    "coreIdeaIds": [
+                      "graphql.event-stream"
+                    ],
+                    "resourceIds": [
+                      "resource.graphql.subscriptions"
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "graphql.access",
+                "description": "Áp quyền actor/resource ở domain khi đọc query, ghi mutation và phát dữ liệu subscription.",
+                "scopeOutcomeIds": [
+                  "scope.graphql"
+                ],
+                "status": "PARTIAL",
+                "mappings": [
+                  {
+                    "itemId": "graphql-subscriptions-security",
+                    "outcomeId": "graphql.access",
+                    "coreIdeaIds": [
+                      "graphql.authorization"
+                    ],
+                    "resourceIds": [
+                      "resource.graphql.authorization"
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "graphql.cost",
+                "description": "Chọn các lớp giới hạn truy vấn dựa trên số lượng, độ sâu và chi phí field.",
+                "scopeOutcomeIds": [
+                  "scope.graphql"
+                ],
+                "status": "PARTIAL",
+                "mappings": [
+                  {
+                    "itemId": "graphql-subscriptions-security",
+                    "outcomeId": "graphql.cost",
+                    "coreIdeaIds": [
+                      "graphql.demand-control"
+                    ],
+                    "resourceIds": [
+                      "resource.graphql.security"
+                    ]
+                  }
+                ]
+              }
+            ]
           }
         ]
       },
@@ -43258,9 +43983,9 @@
       "id": "roadmap.html",
       "slug": "html",
       "title": "HTML5",
-      "description": "[CANDIDATE] Lộ trình chuẩn mực HTML5: Cấu trúc ngữ nghĩa (Semantic markup), Biểu mẫu xác thực phía client, Trợ năng WCAG và SEO kỹ thuật.",
+      "description": "Lộ trình chuẩn mực HTML5: Cấu trúc ngữ nghĩa (Semantic markup), Biểu mẫu xác thực phía client, Trợ năng WCAG và SEO kỹ thuật.",
       "kind": "SKILL_BASED",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
         "inScope": [
@@ -43275,7 +44000,7 @@
         "outcomes": [
           {
             "id": "scope.html",
-            "description": "[CANDIDATE] Lộ trình chuẩn mực HTML5: Cấu trúc ngữ nghĩa (Semantic markup), Biểu mẫu xác thực phía client, Trợ năng WCAG và SEO kỹ thuật."
+            "description": "Lộ trình chuẩn mực HTML5: Cấu trúc ngữ nghĩa (Semantic markup), Biểu mẫu xác thực phía client, Trợ năng WCAG và SEO kỹ thuật."
           }
         ]
       },
@@ -43457,9 +44182,9 @@
       "id": "roadmap.ios-developer",
       "slug": "ios-developer",
       "title": "Lập trình viên iOS",
-      "description": "[CANDIDATE] Lộ trình lập trình ứng dụng di động iOS: tư duy kiến trúc hướng đối tượng, kiến trúc ứng dụng di động, kết nối mạng API an toàn, xử lý dữ liệu và kiểm thử chất lượng mã nguồn.",
+      "description": "Lộ trình lập trình ứng dụng di động iOS: tư duy kiến trúc hướng đối tượng, kiến trúc ứng dụng di động, kết nối mạng API an toàn, xử lý dữ liệu và kiểm thử chất lượng mã nguồn.",
       "kind": "ROLE_BASED",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
         "inScope": [
@@ -43474,7 +44199,7 @@
         "outcomes": [
           {
             "id": "scope.ios-developer",
-            "description": "[CANDIDATE] Lộ trình lập trình ứng dụng di động iOS: tư duy kiến trúc hướng đối tượng, kiến trúc ứng dụng di động, kết nối mạng API an toàn, xử lý dữ liệu và kiểm thử chất lượng mã nguồn."
+            "description": "Lộ trình lập trình ứng dụng di động iOS: tư duy kiến trúc hướng đối tượng, kiến trúc ứng dụng di động, kết nối mạng API an toàn, xử lý dữ liệu và kiểm thử chất lượng mã nguồn."
           }
         ]
       },
@@ -45507,9 +46232,9 @@
       "id": "roadmap.microservices",
       "slug": "microservices",
       "title": "Kiến trúc Microservices",
-      "description": "[CANDIDATE] Lộ trình Kiến trúc Vi dịch vụ: Phân rã theo Domain-Driven Design (DDD), Database-per-service, API Gateway, Service Mesh và Quản trị giao dịch Saga.",
+      "description": "Lộ trình Kiến trúc Vi dịch vụ: Phân rã theo Domain-Driven Design (DDD), Database-per-service, API Gateway, Service Mesh và Quản trị giao dịch Saga.",
       "kind": "SKILL_BASED",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
         "inScope": [
@@ -45524,7 +46249,7 @@
         "outcomes": [
           {
             "id": "scope.microservices",
-            "description": "[CANDIDATE] Lộ trình Kiến trúc Vi dịch vụ: Phân rã theo Domain-Driven Design (DDD), Database-per-service, API Gateway, Service Mesh và Quản trị giao dịch Saga."
+            "description": "Lộ trình Kiến trúc Vi dịch vụ: Phân rã theo Domain-Driven Design (DDD), Database-per-service, API Gateway, Service Mesh và Quản trị giao dịch Saga."
           }
         ]
       },
@@ -45792,9 +46517,9 @@
       "id": "roadmap.mlops-engineer",
       "slug": "mlops-engineer",
       "title": "Kỹ sư MLOps",
-      "description": "[CANDIDATE] Lộ trình vận hành hệ thống học máy (Machine Learning Operations): tự động hóa pipeline CI/CD cho mô hình, quản lý vòng đời huấn luyện và phiên bản, đóng gói container phục vụ suy luận API và giám sát độ lệch dữ liệu sản xuất.",
+      "description": "Lộ trình vận hành hệ thống học máy (Machine Learning Operations): tự động hóa pipeline CI/CD cho mô hình, quản lý vòng đời huấn luyện và phiên bản, đóng gói container phục vụ suy luận API và giám sát độ lệch dữ liệu sản xuất.",
       "kind": "ROLE_BASED",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
         "inScope": [
@@ -45809,7 +46534,7 @@
         "outcomes": [
           {
             "id": "scope.mlops-engineer",
-            "description": "[CANDIDATE] Lộ trình vận hành hệ thống học máy (Machine Learning Operations): tự động hóa pipeline CI/CD cho mô hình, quản lý vòng đời huấn luyện và phiên bản, đóng gói container phục vụ suy luận API và giám sát độ lệch dữ liệu sản xuất."
+            "description": "Lộ trình vận hành hệ thống học máy (Machine Learning Operations): tự động hóa pipeline CI/CD cho mô hình, quản lý vòng đời huấn luyện và phiên bản, đóng gói container phục vụ suy luận API và giám sát độ lệch dữ liệu sản xuất."
           }
         ]
       },
@@ -45982,9 +46707,9 @@
       "id": "roadmap.mobile-developer",
       "slug": "mobile-developer",
       "title": "Lập trình viên Di động",
-      "description": "[CANDIDATE] Lộ trình cho nhà phát triển ứng dụng di động: lập trình đa nền tảng với React Native, quản lý trạng thái cục bộ, tích hợp API an toàn và tối ưu hóa hiệu năng render 60fps.",
+      "description": "Lộ trình cho nhà phát triển ứng dụng di động: lập trình đa nền tảng với React Native, quản lý trạng thái cục bộ, tích hợp API an toàn và tối ưu hóa hiệu năng render 60fps.",
       "kind": "ROLE_BASED",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
         "inScope": [
@@ -45999,7 +46724,7 @@
         "outcomes": [
           {
             "id": "scope.mobile-developer",
-            "description": "[CANDIDATE] Lộ trình cho nhà phát triển ứng dụng di động: lập trình đa nền tảng với React Native, quản lý trạng thái cục bộ, tích hợp API an toàn và tối ưu hóa hiệu năng render 60fps."
+            "description": "Lộ trình cho nhà phát triển ứng dụng di động: lập trình đa nền tảng với React Native, quản lý trạng thái cục bộ, tích hợp API an toàn và tối ưu hóa hiệu năng render 60fps."
           }
         ]
       },
@@ -46495,9 +47220,9 @@
       "id": "roadmap.mongodb",
       "slug": "mongodb",
       "title": "MongoDB",
-      "description": "[CANDIDATE] Lộ trình cơ sở dữ liệu tài liệu MongoDB: Lược đồ Document BSON, Aggregation Pipeline, Chỉ mục đa khóa và Chiến lược Sharding ngang.",
+      "description": "Lộ trình cơ sở dữ liệu tài liệu MongoDB: Lược đồ Document BSON, Aggregation Pipeline, Chỉ mục đa khóa và Chiến lược Sharding ngang.",
       "kind": "SKILL_BASED",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
         "inScope": [
@@ -46512,7 +47237,7 @@
         "outcomes": [
           {
             "id": "scope.mongodb",
-            "description": "[CANDIDATE] Lộ trình cơ sở dữ liệu tài liệu MongoDB: Lược đồ Document BSON, Aggregation Pipeline, Chỉ mục đa khóa và Chiến lược Sharding ngang."
+            "description": "Lộ trình cơ sở dữ liệu tài liệu MongoDB: Lược đồ Document BSON, Aggregation Pipeline, Chỉ mục đa khóa và Chiến lược Sharding ngang."
           }
         ]
       },
@@ -46777,9 +47502,9 @@
       "id": "roadmap.mysql",
       "slug": "mysql",
       "title": "MySQL",
-      "description": "[CANDIDATE] Lộ trình MySQL và InnoDB engine: Buffer Pool, Redo/Undo Log, cơ chế khóa hàng Row Locking, mô hình sao chép Replication và Partitioning.",
+      "description": "Lộ trình MySQL và InnoDB engine: Buffer Pool, Redo/Undo Log, cơ chế khóa hàng Row Locking, mô hình sao chép Replication và Partitioning.",
       "kind": "SKILL_BASED",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
         "inScope": [
@@ -46794,7 +47519,7 @@
         "outcomes": [
           {
             "id": "scope.mysql",
-            "description": "[CANDIDATE] Lộ trình MySQL và InnoDB engine: Buffer Pool, Redo/Undo Log, cơ chế khóa hàng Row Locking, mô hình sao chép Replication và Partitioning."
+            "description": "Lộ trình MySQL và InnoDB engine: Buffer Pool, Redo/Undo Log, cơ chế khóa hàng Row Locking, mô hình sao chép Replication và Partitioning."
           }
         ]
       },
@@ -47038,9 +47763,9 @@
       "id": "roadmap.nestjs",
       "slug": "nestjs",
       "title": "NestJS",
-      "description": "[CANDIDATE] Lộ trình NestJS cho kỹ sư TypeScript: Kiến trúc Module, Controllers, Services, Dependency Injection, Pipes, Guards và Interceptors.",
+      "description": "Lộ trình NestJS cho kỹ sư TypeScript: Kiến trúc Module, Controllers, Services, Dependency Injection, Pipes, Guards và Interceptors.",
       "kind": "SKILL_BASED",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
         "inScope": [
@@ -47055,7 +47780,7 @@
         "outcomes": [
           {
             "id": "scope.nestjs",
-            "description": "[CANDIDATE] Lộ trình NestJS cho kỹ sư TypeScript: Kiến trúc Module, Controllers, Services, Dependency Injection, Pipes, Guards và Interceptors."
+            "description": "Lộ trình NestJS cho kỹ sư TypeScript: Kiến trúc Module, Controllers, Services, Dependency Injection, Pipes, Guards và Interceptors."
           }
         ]
       },
@@ -47424,9 +48149,9 @@
       "id": "roadmap.network-engineer",
       "slug": "network-engineer",
       "title": "Kỹ sư Mạng và Hạ tầng",
-      "description": "[CANDIDATE] Lộ trình kỹ sư mạng và hạ tầng kết nối: mô hình phân tầng OSI/TCP-IP, cấp phát địa chỉ IP/Subnetting, giao thức vận chuyển TCP/UDP, phân giải tên miền DNS, an toàn kết nối TLS và chẩn đoán luồng gói tin hệ điều hành.",
+      "description": "Lộ trình kỹ sư mạng và hạ tầng kết nối: mô hình phân tầng OSI/TCP-IP, cấp phát địa chỉ IP/Subnetting, giao thức vận chuyển TCP/UDP, phân giải tên miền DNS, an toàn kết nối TLS và chẩn đoán luồng gói tin hệ điều hành.",
       "kind": "ROLE_BASED",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
         "inScope": [
@@ -47441,7 +48166,7 @@
         "outcomes": [
           {
             "id": "scope.network-engineer",
-            "description": "[CANDIDATE] Lộ trình kỹ sư mạng và hạ tầng kết nối: mô hình phân tầng OSI/TCP-IP, cấp phát địa chỉ IP/Subnetting, giao thức vận chuyển TCP/UDP, phân giải tên miền DNS, an toàn kết nối TLS và chẩn đoán luồng gói tin hệ điều hành."
+            "description": "Lộ trình kỹ sư mạng và hạ tầng kết nối: mô hình phân tầng OSI/TCP-IP, cấp phát địa chỉ IP/Subnetting, giao thức vận chuyển TCP/UDP, phân giải tên miền DNS, an toàn kết nối TLS và chẩn đoán luồng gói tin hệ điều hành."
           }
         ]
       },
@@ -48236,9 +48961,9 @@
       "id": "roadmap.nextjs",
       "slug": "nextjs",
       "title": "Next.js",
-      "description": "[CANDIDATE] Lộ trình Next.js App Router: React Server Components, Server Actions, Static/Dynamic Rendering, Streaming và tối ưu hóa tài nguyên.",
+      "description": "Lộ trình Next.js App Router: React Server Components, Server Actions, Static/Dynamic Rendering, Streaming và tối ưu hóa tài nguyên.",
       "kind": "SKILL_BASED",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
         "inScope": [
@@ -48253,7 +48978,7 @@
         "outcomes": [
           {
             "id": "scope.nextjs",
-            "description": "[CANDIDATE] Lộ trình Next.js App Router: React Server Components, Server Actions, Static/Dynamic Rendering, Streaming và tối ưu hóa tài nguyên."
+            "description": "Lộ trình Next.js App Router: React Server Components, Server Actions, Static/Dynamic Rendering, Streaming và tối ưu hóa tài nguyên."
           }
         ]
       },
@@ -49117,9 +49842,9 @@
       "id": "roadmap.postgresql",
       "slug": "postgresql",
       "title": "PostgreSQL",
-      "description": "[CANDIDATE] Lộ trình cơ sở dữ liệu PostgreSQL chuyên sâu: Kiểu dữ liệu JSONB, Chỉ mục GIN/GiST, MVCC, VACUUM và cấu hình tối ưu bộ nhớ máy chủ.",
+      "description": "Lộ trình cơ sở dữ liệu PostgreSQL chuyên sâu: Kiểu dữ liệu JSONB, Chỉ mục GIN/GiST, MVCC, VACUUM và cấu hình tối ưu bộ nhớ máy chủ.",
       "kind": "SKILL_BASED",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
         "inScope": [
@@ -49134,7 +49859,7 @@
         "outcomes": [
           {
             "id": "scope.postgresql",
-            "description": "[CANDIDATE] Lộ trình cơ sở dữ liệu PostgreSQL chuyên sâu: Kiểu dữ liệu JSONB, Chỉ mục GIN/GiST, MVCC, VACUUM và cấu hình tối ưu bộ nhớ máy chủ."
+            "description": "Lộ trình cơ sở dữ liệu PostgreSQL chuyên sâu: Kiểu dữ liệu JSONB, Chỉ mục GIN/GiST, MVCC, VACUUM và cấu hình tối ưu bộ nhớ máy chủ."
           }
         ]
       },
@@ -51167,9 +51892,9 @@
       "id": "roadmap.redis",
       "slug": "redis",
       "title": "Redis",
-      "description": "[CANDIDATE] Lộ trình cấu trúc dữ liệu in-memory Redis: Strings, Hashes, Lists, Sets, Sorted Sets, Mẫu Caching Cache-Aside, TTL và Khóa phân tán.",
+      "description": "Lộ trình cấu trúc dữ liệu in-memory Redis: Strings, Hashes, Lists, Sets, Sorted Sets, Mẫu Caching Cache-Aside, TTL và Khóa phân tán.",
       "kind": "SKILL_BASED",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
         "inScope": [
@@ -51184,7 +51909,7 @@
         "outcomes": [
           {
             "id": "scope.redis",
-            "description": "[CANDIDATE] Lộ trình cấu trúc dữ liệu in-memory Redis: Strings, Hashes, Lists, Sets, Sorted Sets, Mẫu Caching Cache-Aside, TTL và Khóa phân tán."
+            "description": "Lộ trình cấu trúc dữ liệu in-memory Redis: Strings, Hashes, Lists, Sets, Sorted Sets, Mẫu Caching Cache-Aside, TTL và Khóa phân tán."
           }
         ]
       },
@@ -51386,9 +52111,9 @@
       "id": "roadmap.rust",
       "slug": "rust",
       "title": "Rust",
-      "description": "[CANDIDATE] Lộ trình lập trình hệ thống an toàn bộ nhớ với Rust: Ownership, Borrowing, Lifetimes, Pattern Matching, Traits và Concurrency.",
+      "description": "Lộ trình lập trình hệ thống an toàn bộ nhớ với Rust: Ownership, Borrowing, Lifetimes, Pattern Matching, Traits và Concurrency.",
       "kind": "SKILL_BASED",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
         "inScope": [
@@ -51403,7 +52128,7 @@
         "outcomes": [
           {
             "id": "scope.rust",
-            "description": "[CANDIDATE] Lộ trình lập trình hệ thống an toàn bộ nhớ với Rust: Ownership, Borrowing, Lifetimes, Pattern Matching, Traits và Concurrency."
+            "description": "Lộ trình lập trình hệ thống an toàn bộ nhớ với Rust: Ownership, Borrowing, Lifetimes, Pattern Matching, Traits và Concurrency."
           }
         ]
       },
@@ -51670,9 +52395,9 @@
       "id": "roadmap.security-engineer",
       "slug": "security-engineer",
       "title": "Kỹ sư Bảo mật",
-      "description": "[CANDIDATE] Lộ trình toàn diện cho kỹ sư an ninh mạng và bảo mật phần mềm: nguyên lý an toàn thông tin, mật mã học ứng dụng, bảo mật ứng dụng web OWASP Top 10 và tích hợp DevSecOps vào CI/CD.",
+      "description": "Lộ trình toàn diện cho kỹ sư an ninh mạng và bảo mật phần mềm: nguyên lý an toàn thông tin, mật mã học ứng dụng, bảo mật ứng dụng web OWASP Top 10 và tích hợp DevSecOps vào CI/CD.",
       "kind": "ROLE_BASED",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
         "inScope": [
@@ -51687,7 +52412,7 @@
         "outcomes": [
           {
             "id": "scope.security-engineer",
-            "description": "[CANDIDATE] Lộ trình toàn diện cho kỹ sư an ninh mạng và bảo mật phần mềm: nguyên lý an toàn thông tin, mật mã học ứng dụng, bảo mật ứng dụng web OWASP Top 10 và tích hợp DevSecOps vào CI/CD."
+            "description": "Lộ trình toàn diện cho kỹ sư an ninh mạng và bảo mật phần mềm: nguyên lý an toàn thông tin, mật mã học ứng dụng, bảo mật ứng dụng web OWASP Top 10 và tích hợp DevSecOps vào CI/CD."
           }
         ]
       },
@@ -53182,9 +53907,9 @@
       "id": "roadmap.sre-engineer",
       "slug": "sre-engineer",
       "title": "Kỹ sư SRE",
-      "description": "[CANDIDATE] Lộ trình Kỹ sư Độ tin cậy Hệ thống (Site Reliability Engineering): thiết lập ngân sách lỗi và chỉ số SLO/SLI, quản trị hệ thống Linux nâng cao, tự động hóa hạ tầng Kubernetes, phân tích sự cố phân tán và kỹ thuật phục hồi sau thảm họa.",
+      "description": "Lộ trình Kỹ sư Độ tin cậy Hệ thống (Site Reliability Engineering): thiết lập ngân sách lỗi và chỉ số SLO/SLI, quản trị hệ thống Linux nâng cao, tự động hóa hạ tầng Kubernetes, phân tích sự cố phân tán và kỹ thuật phục hồi sau thảm họa.",
       "kind": "ROLE_BASED",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
         "inScope": [
@@ -53199,7 +53924,7 @@
         "outcomes": [
           {
             "id": "scope.sre-engineer",
-            "description": "[CANDIDATE] Lộ trình Kỹ sư Độ tin cậy Hệ thống (Site Reliability Engineering): thiết lập ngân sách lỗi và chỉ số SLO/SLI, quản trị hệ thống Linux nâng cao, tự động hóa hạ tầng Kubernetes, phân tích sự cố phân tán và kỹ thuật phục hồi sau thảm họa."
+            "description": "Lộ trình Kỹ sư Độ tin cậy Hệ thống (Site Reliability Engineering): thiết lập ngân sách lỗi và chỉ số SLO/SLI, quản trị hệ thống Linux nâng cao, tự động hóa hạ tầng Kubernetes, phân tích sự cố phân tán và kỹ thuật phục hồi sau thảm họa."
           }
         ]
       },
@@ -53372,9 +54097,9 @@
       "id": "roadmap.system-architect",
       "slug": "system-architect",
       "title": "Kiến trúc sư phần mềm",
-      "description": "[CANDIDATE] Lộ trình đỉnh cao cho kỹ sư thiết kế hệ thống lớn: nguyên lý phân tán CAP, phân rã microservices theo Domain-Driven Design, kiến trúc hướng sự kiện (EDA) và giải pháp chịu lỗi.",
+      "description": "Lộ trình đỉnh cao cho kỹ sư thiết kế hệ thống lớn: nguyên lý phân tán CAP, phân rã microservices theo Domain-Driven Design, kiến trúc hướng sự kiện (EDA) và giải pháp chịu lỗi.",
       "kind": "ROLE_BASED",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
         "inScope": [
@@ -53389,7 +54114,7 @@
         "outcomes": [
           {
             "id": "scope.system-architect",
-            "description": "[CANDIDATE] Lộ trình đỉnh cao cho kỹ sư thiết kế hệ thống lớn: nguyên lý phân tán CAP, phân rã microservices theo Domain-Driven Design, kiến trúc hướng sự kiện (EDA) và giải pháp chịu lỗi."
+            "description": "Lộ trình đỉnh cao cho kỹ sư thiết kế hệ thống lớn: nguyên lý phân tán CAP, phân rã microservices theo Domain-Driven Design, kiến trúc hướng sự kiện (EDA) và giải pháp chịu lỗi."
           }
         ]
       },
@@ -53788,9 +54513,9 @@
       "id": "roadmap.system-design",
       "slug": "system-design",
       "title": "Thiết kế Hệ thống (System Design)",
-      "description": "[CANDIDATE] Lộ trình Thiết kế Hệ thống quy mô lớn: Định lý CAP, Mở rộng ngang (Horizontal Scaling), Cân bằng tải (Load Balancing), Caching và Sharding.",
+      "description": "Lộ trình Thiết kế Hệ thống quy mô lớn: Định lý CAP, Mở rộng ngang (Horizontal Scaling), Cân bằng tải (Load Balancing), Caching và Sharding.",
       "kind": "SKILL_BASED",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
         "inScope": [
@@ -53805,7 +54530,7 @@
         "outcomes": [
           {
             "id": "scope.system-design",
-            "description": "[CANDIDATE] Lộ trình Thiết kế Hệ thống quy mô lớn: Định lý CAP, Mở rộng ngang (Horizontal Scaling), Cân bằng tải (Load Balancing), Caching và Sharding."
+            "description": "Lộ trình Thiết kế Hệ thống quy mô lớn: Định lý CAP, Mở rộng ngang (Horizontal Scaling), Cân bằng tải (Load Balancing), Caching và Sharding."
           }
         ]
       },
@@ -54073,9 +54798,9 @@
       "id": "roadmap.tailwind",
       "slug": "tailwind",
       "title": "Tailwind CSS",
-      "description": "[CANDIDATE] Lộ trình Utility-first CSS với Tailwind: Design Tokens, Responsive Modifiers, State Variants (hover, focus, dark mode) và cấu hình theme.",
+      "description": "Lộ trình Utility-first CSS với Tailwind: Design Tokens, Responsive Modifiers, State Variants (hover, focus, dark mode) và cấu hình theme.",
       "kind": "SKILL_BASED",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
         "inScope": [
@@ -54090,7 +54815,7 @@
         "outcomes": [
           {
             "id": "scope.tailwind",
-            "description": "[CANDIDATE] Lộ trình Utility-first CSS với Tailwind: Design Tokens, Responsive Modifiers, State Variants (hover, focus, dark mode) và cấu hình theme."
+            "description": "Lộ trình Utility-first CSS với Tailwind: Design Tokens, Responsive Modifiers, State Variants (hover, focus, dark mode) và cấu hình theme."
           }
         ]
       },
@@ -54751,9 +55476,9 @@
       "id": "roadmap.vue",
       "slug": "vue",
       "title": "Vue.js",
-      "description": "[CANDIDATE] Lộ trình làm chủ Vue 3: Composition API, ref/reactive, Single File Components, Vue Router và quản lý trạng thái tập trung Pinia.",
+      "description": "Lộ trình làm chủ Vue 3: Composition API, ref/reactive, Single File Components, Vue Router và quản lý trạng thái tập trung Pinia.",
       "kind": "SKILL_BASED",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
         "inScope": [
@@ -54768,7 +55493,7 @@
         "outcomes": [
           {
             "id": "scope.vue",
-            "description": "[CANDIDATE] Lộ trình làm chủ Vue 3: Composition API, ref/reactive, Single File Components, Vue Router và quản lý trạng thái tập trung Pinia."
+            "description": "Lộ trình làm chủ Vue 3: Composition API, ref/reactive, Single File Components, Vue Router và quản lý trạng thái tập trung Pinia."
           }
         ]
       },
@@ -59787,6 +60512,86 @@
       "accessedAt": "2026-10-14",
       "language": "en",
       "useBasis": "Array access and iteration as concrete examples of collection operations"
+    },
+    {
+      "id": "graphql.schema",
+      "title": "GraphQL: Schemas and Types",
+      "publisher": "GraphQL Foundation",
+      "url": "https://graphql.org/learn/schema/",
+      "version": "Official Learn page inspected 2026-10-18",
+      "accessedAt": "2026-10-18",
+      "language": "en",
+      "useBasis": "SDL, named types, input objects, List and Non-Null semantics."
+    },
+    {
+      "id": "graphql.queries",
+      "title": "GraphQL: Queries",
+      "publisher": "GraphQL Foundation",
+      "url": "https://graphql.org/learn/queries/",
+      "version": "Official Learn page inspected 2026-10-18",
+      "accessedAt": "2026-10-18",
+      "language": "en",
+      "useBasis": "Selection sets, arguments, variables and reusable fragments."
+    },
+    {
+      "id": "graphql.mutations",
+      "title": "GraphQL: Mutations",
+      "publisher": "GraphQL Foundation",
+      "url": "https://graphql.org/learn/mutations/",
+      "version": "Official Learn page inspected 2026-10-18",
+      "accessedAt": "2026-10-18",
+      "language": "en",
+      "useBasis": "Mutation input and serial execution of root mutation fields; domain transaction scope remains explicit."
+    },
+    {
+      "id": "graphql.execution",
+      "title": "GraphQL: Execution",
+      "publisher": "GraphQL Foundation",
+      "url": "https://graphql.org/learn/execution/",
+      "version": "Official Learn page inspected 2026-10-18",
+      "accessedAt": "2026-10-18",
+      "language": "en",
+      "useBasis": "Field resolver arguments, partial results and non-null error propagation."
+    },
+    {
+      "id": "graphql.dataloader",
+      "title": "DataLoader: batching and request-scoped caching",
+      "publisher": "GraphQL DataLoader maintainers",
+      "url": "https://github.com/graphql/dataloader",
+      "version": "Maintainer README inspected 2026-10-18",
+      "accessedAt": "2026-10-18",
+      "language": "en",
+      "useBasis": "Batch output order, per-request caching and clear/prime after changes; not a shared authorization cache."
+    },
+    {
+      "id": "graphql.subscriptions",
+      "title": "GraphQL: Subscriptions",
+      "publisher": "GraphQL Foundation",
+      "url": "https://graphql.org/learn/subscriptions/",
+      "version": "Official Learn page inspected 2026-10-18",
+      "accessedAt": "2026-10-18",
+      "language": "en",
+      "useBasis": "Event-driven result streams, resolver execution and implementation-dependent pub/sub and transport."
+    },
+    {
+      "id": "graphql.authorization",
+      "title": "GraphQL: Authorization",
+      "publisher": "GraphQL Foundation",
+      "url": "https://graphql.org/learn/authorization/",
+      "version": "Official Learn page inspected 2026-10-18",
+      "accessedAt": "2026-10-18",
+      "language": "en",
+      "useBasis": "Business authorization in domain logic, shared across API entry points."
+    },
+    {
+      "id": "graphql.security",
+      "title": "GraphQL: Security and demand control",
+      "publisher": "GraphQL Foundation",
+      "url": "https://graphql.org/learn/security/",
+      "version": "Official Learn page inspected 2026-10-18",
+      "accessedAt": "2026-10-18",
+      "language": "en",
+      "useBasis": "Pagination, depth/breadth/complexity and rate limits; introspection controls are not authorization."
     }
   ],
   "resources": [
@@ -60294,7 +61099,7 @@
       "kind": "DOCUMENTATION",
       "language": "en",
       "level": "Direct technical reference; scope and dialect follow the source",
-      "reviewStatus": "PENDING"
+      "reviewStatus": "REVIEWED"
     },
     {
       "id": "resource.network.book.ipv4",
@@ -60833,7 +61638,7 @@
       "kind": "DOCUMENTATION",
       "language": "en",
       "level": "Direct technical reference; scope and dialect follow the source",
-      "reviewStatus": "PENDING"
+      "reviewStatus": "REVIEWED"
     },
     {
       "id": "resource.src.html-standard",
@@ -60855,7 +61660,7 @@
       "kind": "DOCUMENTATION",
       "language": "en",
       "level": "Direct technical reference; scope and dialect follow the source",
-      "reviewStatus": "PENDING"
+      "reviewStatus": "REVIEWED"
     },
     {
       "id": "resource.src.js-guide",
@@ -60866,7 +61671,7 @@
       "kind": "DOCUMENTATION",
       "language": "en",
       "level": "Direct technical reference; scope and dialect follow the source",
-      "reviewStatus": "PENDING"
+      "reviewStatus": "REVIEWED"
     },
     {
       "id": "resource.src.k8s",
@@ -60877,7 +61682,7 @@
       "kind": "DOCUMENTATION",
       "language": "en",
       "level": "Direct technical reference; scope and dialect follow the source",
-      "reviewStatus": "PENDING"
+      "reviewStatus": "REVIEWED"
     },
     {
       "id": "resource.src.learn.de-airflow",
@@ -60954,7 +61759,7 @@
       "kind": "DOCUMENTATION",
       "language": "en",
       "level": "Direct technical reference; scope and dialect follow the source",
-      "reviewStatus": "PENDING"
+      "reviewStatus": "REVIEWED"
     },
     {
       "id": "resource.src.learn.docker-rootless",
@@ -60965,7 +61770,7 @@
       "kind": "DOCUMENTATION",
       "language": "en",
       "level": "Direct technical reference; scope and dialect follow the source",
-      "reviewStatus": "PENDING"
+      "reviewStatus": "REVIEWED"
     },
     {
       "id": "resource.src.learn.docker-runtime",
@@ -60976,7 +61781,7 @@
       "kind": "DOCUMENTATION",
       "language": "en",
       "level": "Direct technical reference; scope and dialect follow the source",
-      "reviewStatus": "PENDING"
+      "reviewStatus": "REVIEWED"
     },
     {
       "id": "resource.src.learn.docker-secrets",
@@ -60987,7 +61792,7 @@
       "kind": "DOCUMENTATION",
       "language": "en",
       "level": "Direct technical reference; scope and dialect follow the source",
-      "reviewStatus": "PENDING"
+      "reviewStatus": "REVIEWED"
     },
     {
       "id": "resource.src.learn.docker-volumes",
@@ -60998,7 +61803,7 @@
       "kind": "DOCUMENTATION",
       "language": "en",
       "level": "Direct technical reference; scope and dialect follow the source",
-      "reviewStatus": "PENDING"
+      "reviewStatus": "REVIEWED"
     },
     {
       "id": "resource.src.learn.js-async",
@@ -61009,7 +61814,7 @@
       "kind": "DOCUMENTATION",
       "language": "en",
       "level": "Direct technical reference; scope and dialect follow the source",
-      "reviewStatus": "PENDING"
+      "reviewStatus": "REVIEWED"
     },
     {
       "id": "resource.src.learn.k8s-probes",
@@ -61020,7 +61825,7 @@
       "kind": "DOCUMENTATION",
       "language": "en",
       "level": "Direct technical reference; scope and dialect follow the source",
-      "reviewStatus": "PENDING"
+      "reviewStatus": "REVIEWED"
     },
     {
       "id": "resource.src.learn.k8s-resources",
@@ -61031,7 +61836,7 @@
       "kind": "DOCUMENTATION",
       "language": "en",
       "level": "Direct technical reference; scope and dialect follow the source",
-      "reviewStatus": "PENDING"
+      "reviewStatus": "REVIEWED"
     },
     {
       "id": "resource.src.learn.k8s-services",
@@ -61042,7 +61847,7 @@
       "kind": "DOCUMENTATION",
       "language": "en",
       "level": "Direct technical reference; scope and dialect follow the source",
-      "reviewStatus": "PENDING"
+      "reviewStatus": "REVIEWED"
     },
     {
       "id": "resource.src.learn.llm-evals",
@@ -61141,7 +61946,7 @@
       "kind": "DOCUMENTATION",
       "language": "en",
       "level": "Direct technical reference; scope and dialect follow the source",
-      "reviewStatus": "PENDING"
+      "reviewStatus": "REVIEWED"
     },
     {
       "id": "resource.src.learn.node-loop",
@@ -61152,7 +61957,7 @@
       "kind": "DOCUMENTATION",
       "language": "en",
       "level": "Direct technical reference; scope and dialect follow the source",
-      "reviewStatus": "PENDING"
+      "reviewStatus": "REVIEWED"
     },
     {
       "id": "resource.src.learn.node-modules",
@@ -61163,7 +61968,7 @@
       "kind": "DOCUMENTATION",
       "language": "en",
       "level": "Direct technical reference; scope and dialect follow the source",
-      "reviewStatus": "PENDING"
+      "reviewStatus": "REVIEWED"
     },
     {
       "id": "resource.src.learn.obs-signals",
@@ -61174,7 +61979,7 @@
       "kind": "DOCUMENTATION",
       "language": "en",
       "level": "Direct technical reference; scope and dialect follow the source",
-      "reviewStatus": "PENDING"
+      "reviewStatus": "REVIEWED"
     },
     {
       "id": "resource.src.learn.obs-slo",
@@ -61185,7 +61990,7 @@
       "kind": "DOCUMENTATION",
       "language": "en",
       "level": "Direct technical reference; scope and dialect follow the source",
-      "reviewStatus": "PENDING"
+      "reviewStatus": "REVIEWED"
     },
     {
       "id": "resource.src.learn.security-authz",
@@ -61405,7 +62210,7 @@
       "kind": "DOCUMENTATION",
       "language": "en",
       "level": "Direct technical reference; scope and dialect follow the source",
-      "reviewStatus": "PENDING"
+      "reviewStatus": "REVIEWED"
     },
     {
       "id": "resource.src.node",
@@ -61416,7 +62221,7 @@
       "kind": "DOCUMENTATION",
       "language": "en",
       "level": "Direct technical reference; scope and dialect follow the source",
-      "reviewStatus": "PENDING"
+      "reviewStatus": "REVIEWED"
     },
     {
       "id": "resource.src.official.angular",
@@ -61438,7 +62243,7 @@
       "kind": "DOCUMENTATION",
       "language": "en",
       "level": "Direct technical reference; scope and dialect follow the source",
-      "reviewStatus": "PENDING"
+      "reviewStatus": "REVIEWED"
     },
     {
       "id": "resource.src.official.aspnet-core",
@@ -61449,7 +62254,7 @@
       "kind": "DOCUMENTATION",
       "language": "en",
       "level": "Direct technical reference; scope and dialect follow the source",
-      "reviewStatus": "PENDING"
+      "reviewStatus": "REVIEWED"
     },
     {
       "id": "resource.src.official.aws",
@@ -61471,7 +62276,7 @@
       "kind": "DOCUMENTATION",
       "language": "en",
       "level": "Direct technical reference; scope and dialect follow the source",
-      "reviewStatus": "PENDING"
+      "reviewStatus": "REVIEWED"
     },
     {
       "id": "resource.src.official.cpp",
@@ -61493,7 +62298,7 @@
       "kind": "DOCUMENTATION",
       "language": "en",
       "level": "Direct technical reference; scope and dialect follow the source",
-      "reviewStatus": "PENDING"
+      "reviewStatus": "REVIEWED"
     },
     {
       "id": "resource.src.official.css",
@@ -61515,7 +62320,7 @@
       "kind": "DOCUMENTATION",
       "language": "en",
       "level": "Direct technical reference; scope and dialect follow the source",
-      "reviewStatus": "PENDING"
+      "reviewStatus": "REVIEWED"
     },
     {
       "id": "resource.src.official.docker",
@@ -61537,7 +62342,7 @@
       "kind": "DOCUMENTATION",
       "language": "en",
       "level": "Direct technical reference; scope and dialect follow the source",
-      "reviewStatus": "PENDING"
+      "reviewStatus": "REVIEWED"
     },
     {
       "id": "resource.src.official.git",
@@ -61581,7 +62386,7 @@
       "kind": "DOCUMENTATION",
       "language": "en",
       "level": "Direct technical reference; scope and dialect follow the source",
-      "reviewStatus": "PENDING"
+      "reviewStatus": "REVIEWED"
     },
     {
       "id": "resource.src.official.ietf-tls",
@@ -61592,7 +62397,7 @@
       "kind": "DOCUMENTATION",
       "language": "en",
       "level": "Direct technical reference; scope and dialect follow the source",
-      "reviewStatus": "PENDING"
+      "reviewStatus": "REVIEWED"
     },
     {
       "id": "resource.src.official.istqb",
@@ -61614,7 +62419,7 @@
       "kind": "DOCUMENTATION",
       "language": "en",
       "level": "Direct technical reference; scope and dialect follow the source",
-      "reviewStatus": "PENDING"
+      "reviewStatus": "REVIEWED"
     },
     {
       "id": "resource.src.official.kubernetes",
@@ -61647,7 +62452,7 @@
       "kind": "DOCUMENTATION",
       "language": "en",
       "level": "Direct technical reference; scope and dialect follow the source",
-      "reviewStatus": "PENDING"
+      "reviewStatus": "REVIEWED"
     },
     {
       "id": "resource.src.official.martin-fowler-microservices",
@@ -61658,7 +62463,7 @@
       "kind": "DOCUMENTATION",
       "language": "en",
       "level": "Direct technical reference; scope and dialect follow the source",
-      "reviewStatus": "PENDING"
+      "reviewStatus": "REVIEWED"
     },
     {
       "id": "resource.src.official.mlflow",
@@ -61691,7 +62496,7 @@
       "kind": "DOCUMENTATION",
       "language": "en",
       "level": "Direct technical reference; scope and dialect follow the source",
-      "reviewStatus": "PENDING"
+      "reviewStatus": "REVIEWED"
     },
     {
       "id": "resource.src.official.nestjs",
@@ -61702,7 +62507,7 @@
       "kind": "DOCUMENTATION",
       "language": "en",
       "level": "Direct technical reference; scope and dialect follow the source",
-      "reviewStatus": "PENDING"
+      "reviewStatus": "REVIEWED"
     },
     {
       "id": "resource.src.official.nextjs",
@@ -61757,7 +62562,7 @@
       "kind": "DOCUMENTATION",
       "language": "en",
       "level": "Direct technical reference; scope and dialect follow the source",
-      "reviewStatus": "PENDING"
+      "reviewStatus": "REVIEWED"
     },
     {
       "id": "resource.src.official.php",
@@ -61790,7 +62595,7 @@
       "kind": "DOCUMENTATION",
       "language": "en",
       "level": "Direct technical reference; scope and dialect follow the source",
-      "reviewStatus": "PENDING"
+      "reviewStatus": "REVIEWED"
     },
     {
       "id": "resource.src.official.python",
@@ -61823,7 +62628,7 @@
       "kind": "DOCUMENTATION",
       "language": "en",
       "level": "Direct technical reference; scope and dialect follow the source",
-      "reviewStatus": "PENDING"
+      "reviewStatus": "REVIEWED"
     },
     {
       "id": "resource.src.official.react-native",
@@ -61845,7 +62650,7 @@
       "kind": "DOCUMENTATION",
       "language": "en",
       "level": "Direct technical reference; scope and dialect follow the source",
-      "reviewStatus": "PENDING"
+      "reviewStatus": "REVIEWED"
     },
     {
       "id": "resource.src.official.rust",
@@ -61878,7 +62683,7 @@
       "kind": "DOCUMENTATION",
       "language": "en",
       "level": "Direct technical reference; scope and dialect follow the source",
-      "reviewStatus": "PENDING"
+      "reviewStatus": "REVIEWED"
     },
     {
       "id": "resource.src.official.spring-boot",
@@ -61955,7 +62760,7 @@
       "kind": "DOCUMENTATION",
       "language": "en",
       "level": "Direct technical reference; scope and dialect follow the source",
-      "reviewStatus": "PENDING"
+      "reviewStatus": "REVIEWED"
     },
     {
       "id": "resource.src.perf",
@@ -61966,7 +62771,7 @@
       "kind": "DOCUMENTATION",
       "language": "en",
       "level": "Direct technical reference; scope and dialect follow the source",
-      "reviewStatus": "PENDING"
+      "reviewStatus": "REVIEWED"
     },
     {
       "id": "resource.src.python",
@@ -61977,7 +62782,7 @@
       "kind": "DOCUMENTATION",
       "language": "en",
       "level": "Direct technical reference; scope and dialect follow the source",
-      "reviewStatus": "PENDING"
+      "reviewStatus": "REVIEWED"
     },
     {
       "id": "resource.src.python-controlflow",
@@ -61988,7 +62793,7 @@
       "kind": "DOCUMENTATION",
       "language": "en",
       "level": "Direct technical reference; scope and dialect follow the source",
-      "reviewStatus": "PENDING"
+      "reviewStatus": "REVIEWED"
     },
     {
       "id": "resource.src.python-errors",
@@ -61999,7 +62804,7 @@
       "kind": "DOCUMENTATION",
       "language": "en",
       "level": "Direct technical reference; scope and dialect follow the source",
-      "reviewStatus": "PENDING"
+      "reviewStatus": "REVIEWED"
     },
     {
       "id": "resource.src.python-modules",
@@ -62010,7 +62815,7 @@
       "kind": "DOCUMENTATION",
       "language": "en",
       "level": "Direct technical reference; scope and dialect follow the source",
-      "reviewStatus": "PENDING"
+      "reviewStatus": "REVIEWED"
     },
     {
       "id": "resource.src.python-typing",
@@ -62021,7 +62826,7 @@
       "kind": "DOCUMENTATION",
       "language": "en",
       "level": "Direct technical reference; scope and dialect follow the source",
-      "reviewStatus": "PENDING"
+      "reviewStatus": "REVIEWED"
     },
     {
       "id": "resource.src.pytorch",
@@ -62043,7 +62848,7 @@
       "kind": "DOCUMENTATION",
       "language": "en",
       "level": "Direct technical reference; scope and dialect follow the source",
-      "reviewStatus": "PENDING"
+      "reviewStatus": "REVIEWED"
     },
     {
       "id": "resource.src.terraform",
@@ -62054,7 +62859,7 @@
       "kind": "DOCUMENTATION",
       "language": "en",
       "level": "Direct technical reference; scope and dialect follow the source",
-      "reviewStatus": "PENDING"
+      "reviewStatus": "REVIEWED"
     },
     {
       "id": "resource.src.testing-syllabus-v4-0-1",
@@ -62076,7 +62881,7 @@
       "kind": "DOCUMENTATION",
       "language": "en",
       "level": "Direct technical reference; scope and dialect follow the source",
-      "reviewStatus": "PENDING"
+      "reviewStatus": "REVIEWED"
     },
     {
       "id": "resource.src.typescript-generics",
@@ -62087,7 +62892,7 @@
       "kind": "DOCUMENTATION",
       "language": "en",
       "level": "Direct technical reference; scope and dialect follow the source",
-      "reviewStatus": "PENDING"
+      "reviewStatus": "REVIEWED"
     },
     {
       "id": "resource.src.wcag",
@@ -62132,6 +62937,94 @@
       "language": "en",
       "level": "Relational modeling principles; vendor examples follow the source",
       "reviewStatus": "REVIEWED"
+    },
+    {
+      "id": "resource.graphql.schema",
+      "sourceId": "graphql.schema",
+      "title": "GraphQL: Schemas and Types",
+      "origin": "EXTERNAL",
+      "access": "FREE",
+      "kind": "DOCUMENTATION",
+      "language": "en",
+      "level": "Nền tảng GraphQL; đối chiếu theo phạm vi từng tài liệu",
+      "reviewStatus": "REVIEWED"
+    },
+    {
+      "id": "resource.graphql.queries",
+      "sourceId": "graphql.queries",
+      "title": "GraphQL: Queries",
+      "origin": "EXTERNAL",
+      "access": "FREE",
+      "kind": "DOCUMENTATION",
+      "language": "en",
+      "level": "Nền tảng GraphQL; đối chiếu theo phạm vi từng tài liệu",
+      "reviewStatus": "REVIEWED"
+    },
+    {
+      "id": "resource.graphql.mutations",
+      "sourceId": "graphql.mutations",
+      "title": "GraphQL: Mutations",
+      "origin": "EXTERNAL",
+      "access": "FREE",
+      "kind": "DOCUMENTATION",
+      "language": "en",
+      "level": "Nền tảng GraphQL; đối chiếu theo phạm vi từng tài liệu",
+      "reviewStatus": "REVIEWED"
+    },
+    {
+      "id": "resource.graphql.execution",
+      "sourceId": "graphql.execution",
+      "title": "GraphQL: Execution",
+      "origin": "EXTERNAL",
+      "access": "FREE",
+      "kind": "DOCUMENTATION",
+      "language": "en",
+      "level": "Nền tảng GraphQL; đối chiếu theo phạm vi từng tài liệu",
+      "reviewStatus": "REVIEWED"
+    },
+    {
+      "id": "resource.graphql.dataloader",
+      "sourceId": "graphql.dataloader",
+      "title": "DataLoader: batching and request-scoped caching",
+      "origin": "EXTERNAL",
+      "access": "FREE",
+      "kind": "DOCUMENTATION",
+      "language": "en",
+      "level": "Nền tảng GraphQL; đối chiếu theo phạm vi từng tài liệu",
+      "reviewStatus": "REVIEWED"
+    },
+    {
+      "id": "resource.graphql.subscriptions",
+      "sourceId": "graphql.subscriptions",
+      "title": "GraphQL: Subscriptions",
+      "origin": "EXTERNAL",
+      "access": "FREE",
+      "kind": "DOCUMENTATION",
+      "language": "en",
+      "level": "Nền tảng GraphQL; đối chiếu theo phạm vi từng tài liệu",
+      "reviewStatus": "REVIEWED"
+    },
+    {
+      "id": "resource.graphql.authorization",
+      "sourceId": "graphql.authorization",
+      "title": "GraphQL: Authorization",
+      "origin": "EXTERNAL",
+      "access": "FREE",
+      "kind": "DOCUMENTATION",
+      "language": "en",
+      "level": "Nền tảng GraphQL; đối chiếu theo phạm vi từng tài liệu",
+      "reviewStatus": "REVIEWED"
+    },
+    {
+      "id": "resource.graphql.security",
+      "sourceId": "graphql.security",
+      "title": "GraphQL: Security and demand control",
+      "origin": "EXTERNAL",
+      "access": "FREE",
+      "kind": "DOCUMENTATION",
+      "language": "en",
+      "level": "Nền tảng GraphQL; đối chiếu theo phạm vi từng tài liệu",
+      "reviewStatus": "REVIEWED"
     }
   ],
   "itemResourceMappings": [
@@ -62163,7 +63056,7 @@
         "ansible.outcome.playbook",
         "ansible.outcome.idempotent"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "ansible-roles-vault",
@@ -62173,7 +63066,7 @@
         "ansible-roles-vault.out.1",
         "ansible-roles-vault.out.2"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "api-contract-testing",
@@ -62183,7 +63076,7 @@
         "pact.outcome.contract",
         "pact.outcome.independent-deploy"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "appsec-owasp-top10",
@@ -62203,7 +63096,7 @@
         "aspnet-arch.outcome.middleware",
         "aspnet-arch.outcome.lifecycles"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "aspnet-efcore-data",
@@ -62213,7 +63106,7 @@
         "efcore.outcome.migrations",
         "efcore.outcome.performance"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "aws-compute-storage",
@@ -62448,7 +63341,7 @@
         "bash-advanced-automation.out.1",
         "bash-advanced-automation.out.2"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "bash-scripting-core",
@@ -62458,7 +63351,7 @@
         "bash.outcome.strict-mode",
         "bash.outcome.automation"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "cicd-fundamentals",
@@ -62557,7 +63450,7 @@
         "csharp-basics.outcome.linq",
         "csharp-basics.outcome.records"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "css-modern-layouts",
@@ -62651,7 +63544,7 @@
         "data-lakehouse-architecture.out.1",
         "data-lakehouse-architecture.out.2"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "data-pipeline-quality",
@@ -62683,7 +63576,7 @@
         "data-wh.outcome.star-schema",
         "data-wh.outcome.scd2"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "deep-learning-fundamentals",
@@ -62732,7 +63625,7 @@
         "django-orm.outcome.querysets",
         "django-orm.outcome.migrations"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "docker",
@@ -62741,7 +63634,7 @@
       "outcomeIds": [
         "docker.outcome.1"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "docker",
@@ -62750,7 +63643,7 @@
       "outcomeIds": [
         "docker.outcome.2"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "docker",
@@ -62759,7 +63652,7 @@
       "outcomeIds": [
         "docker.outcome.2"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "docker",
@@ -62769,7 +63662,7 @@
         "docker.outcome.3",
         "docker.outcome.4"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "docker",
@@ -62778,7 +63671,7 @@
       "outcomeIds": [
         "docker.outcome.3"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "docker",
@@ -62787,7 +63680,7 @@
       "outcomeIds": [
         "docker.outcome.4"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "docker-compose-orchestration",
@@ -62828,7 +63721,7 @@
         "eda-visualization.outcome.2",
         "eda-visualization.outcome.3"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "eda-visualization",
@@ -62839,7 +63732,7 @@
         "eda-visualization.outcome.2",
         "eda-visualization.outcome.3"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "event-driven-architecture",
@@ -62849,7 +63742,7 @@
         "eda.outcome.outbox",
         "eda.outcome.idempotent-consumer"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "fastapi-endpoints-pydantic",
@@ -62859,7 +63752,7 @@
         "fastapi.outcome.validation",
         "fastapi.outcome.di"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "frontend-performance-delivery",
@@ -63141,7 +64034,7 @@
         "infrastructure-as-code.outcome.2",
         "infrastructure-as-code.outcome.3"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "integration-testing",
@@ -63350,7 +64243,7 @@
         "javascript-fundamentals.outcome.2",
         "javascript-fundamentals.outcome.3"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "kafka-consumer-groups-delivery",
@@ -63360,7 +64253,7 @@
         "kafka-consumer-groups-delivery.out.1",
         "kafka-consumer-groups-delivery.out.2"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "kafka-event-streaming",
@@ -63370,7 +64263,7 @@
         "kafka.outcome.partitions",
         "kafka.outcome.consumer-group"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "kubernetes-fundamentals",
@@ -63380,7 +64273,7 @@
         "kubernetes-fundamentals.outcome.1",
         "kubernetes-fundamentals.outcome.2"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "kubernetes-fundamentals",
@@ -63389,7 +64282,7 @@
       "outcomeIds": [
         "kubernetes-fundamentals.outcome.3"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "kubernetes-fundamentals",
@@ -63398,7 +64291,7 @@
       "outcomeIds": [
         "kubernetes-fundamentals.outcome.4"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "kubernetes-fundamentals",
@@ -63407,7 +64300,7 @@
       "outcomeIds": [
         "kubernetes-fundamentals.outcome.4"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "kubernetes-networking-ingress",
@@ -63426,7 +64319,7 @@
       "outcomeIds": [
         "linux-admin.outcome.systemd"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "linux-system-administration",
@@ -63435,7 +64328,7 @@
       "outcomeIds": [
         "linux-admin.outcome.troubleshoot"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "llm-applications",
@@ -63502,7 +64395,7 @@
         "lb-cache.outcome.cdn",
         "lb-cache.outcome.stampede"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "machine-learning-fundamentals",
@@ -63550,7 +64443,7 @@
         "microservices.outcome.boundaries",
         "microservices.outcome.database-per-service"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "ml-feature-engineering",
@@ -63590,7 +64483,7 @@
         "mobile.outcome.cross-platform",
         "mobile.outcome.performance"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "mongodb-aggregation-pipeline",
@@ -63620,7 +64513,7 @@
         "mysql-innodb.outcome.clustered",
         "mysql-innodb.outcome.locking"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "nestjs-middleware-guards",
@@ -63630,7 +64523,7 @@
         "nestjs-pipeline.outcome.guards",
         "nestjs-pipeline.outcome.interceptors"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "nestjs-modules-controllers",
@@ -63640,7 +64533,7 @@
         "nestjs-arch.outcome.di",
         "nestjs-arch.outcome.validation"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "network-addressing-routing",
@@ -63678,7 +64571,7 @@
       "outcomeIds": [
         "net-proto.outcome.dns"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "network-protocols-core",
@@ -63687,7 +64580,7 @@
       "outcomeIds": [
         "net-proto.outcome.tls"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "networking-dns-resolution",
@@ -63929,7 +64822,7 @@
       "outcomeIds": [
         "nodejs-backend-fundamentals.outcome.1"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "nodejs-backend-fundamentals",
@@ -63938,7 +64831,7 @@
       "outcomeIds": [
         "nodejs-backend-fundamentals.outcome.1"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "nodejs-backend-fundamentals",
@@ -63948,7 +64841,7 @@
         "nodejs-backend-fundamentals.outcome.2",
         "nodejs-backend-fundamentals.outcome.4"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "nodejs-backend-fundamentals",
@@ -63957,7 +64850,7 @@
       "outcomeIds": [
         "nodejs-backend-fundamentals.outcome.2"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "nodejs-backend-fundamentals",
@@ -63966,7 +64859,7 @@
       "outcomeIds": [
         "nodejs-backend-fundamentals.outcome.3"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "nodejs-backend-fundamentals",
@@ -63975,7 +64868,7 @@
       "outcomeIds": [
         "nodejs-backend-fundamentals.outcome.4"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "nodejs-streams-buffers",
@@ -63994,7 +64887,7 @@
       "outcomeIds": [
         "observability-performance-fundamentals.outcome.1"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "observability-performance-fundamentals",
@@ -64005,7 +64898,7 @@
         "observability-performance-fundamentals.outcome.3",
         "observability-performance-fundamentals.outcome.4"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "observability-performance-fundamentals",
@@ -64014,7 +64907,7 @@
       "outcomeIds": [
         "observability-performance-fundamentals.outcome.4"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "php-modern-syntax",
@@ -64044,7 +64937,7 @@
         "postgres-jsonb.outcome.query",
         "postgres-jsonb.outcome.gin"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "programming-foundations",
@@ -64074,7 +64967,7 @@
         "python-fundamentals.outcome.2",
         "python-fundamentals.outcome.3"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "python-fundamentals",
@@ -64085,7 +64978,7 @@
         "python-fundamentals.outcome.3",
         "python-fundamentals.outcome.4"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "python-fundamentals",
@@ -64094,7 +64987,7 @@
       "outcomeIds": [
         "python-fundamentals.outcome.4"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "python-fundamentals",
@@ -64103,7 +64996,7 @@
       "outcomeIds": [
         "python-fundamentals.outcome.4"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "python-fundamentals",
@@ -64112,7 +65005,7 @@
       "outcomeIds": [
         "python-fundamentals.outcome.4"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "python-packages-virtualenvs",
@@ -64165,7 +65058,7 @@
         "react-fundamentals.outcome.3",
         "react-fundamentals.outcome.4"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "react-native-navigation-storage",
@@ -64185,7 +65078,7 @@
         "redis.outcome.structures",
         "redis.outcome.cache-aside"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "rust-ownership-borrowing",
@@ -64565,7 +65458,7 @@
         "sql-index.outcome.explain",
         "sql-index.outcome.composite"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "sql-query-plans",
@@ -64648,7 +65541,7 @@
         "sql-acid.outcome.isolation",
         "sql-acid.outcome.locking"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "statistics-experimental-reasoning",
@@ -64659,7 +65552,7 @@
         "statistics-experimental-reasoning.outcome.2",
         "statistics-experimental-reasoning.outcome.3"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "system-design-principles",
@@ -64669,7 +65562,7 @@
         "sys-design.outcome.cap",
         "sys-design.outcome.scale-out"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "tailwind-utility-first",
@@ -64679,7 +65572,7 @@
         "tailwind.outcome.utilities",
         "tailwind.outcome.variants"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "terraform-hcl-state",
@@ -64720,7 +65613,7 @@
         "typescript-fundamentals.outcome.2",
         "typescript-fundamentals.outcome.4"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "typescript-fundamentals",
@@ -64729,7 +65622,7 @@
       "outcomeIds": [
         "typescript-fundamentals.outcome.3"
       ],
-      "status": "PENDING"
+      "status": "REVIEWED"
     },
     {
       "itemId": "vue-reactivity-composition",
@@ -64891,6 +65784,88 @@
       "supports": "Mạng máy chủ và phân giải tên",
       "outcomeIds": [
         "linux-fundamentals.outcome.3"
+      ],
+      "status": "REVIEWED"
+    },
+    {
+      "itemId": "graphql-schema-operations",
+      "resourceId": "resource.graphql.schema",
+      "supports": "SDL, input types và kiểu nullable/list.",
+      "outcomeIds": [
+        "graphql.schema"
+      ],
+      "status": "REVIEWED"
+    },
+    {
+      "itemId": "graphql-schema-operations",
+      "resourceId": "resource.graphql.queries",
+      "supports": "Selection set, variables và fragments.",
+      "outcomeIds": [
+        "graphql.query"
+      ],
+      "status": "REVIEWED"
+    },
+    {
+      "itemId": "graphql-schema-operations",
+      "resourceId": "resource.graphql.mutations",
+      "supports": "Mutation input và trình tự root mutation fields.",
+      "outcomeIds": [
+        "graphql.mutation"
+      ],
+      "status": "REVIEWED"
+    },
+    {
+      "itemId": "graphql-resolvers-dataloader",
+      "resourceId": "resource.graphql.execution",
+      "supports": "Field resolution và lan truyền lỗi nullable/non-null.",
+      "outcomeIds": [
+        "graphql.resolve",
+        "graphql.errors"
+      ],
+      "status": "REVIEWED"
+    },
+    {
+      "itemId": "graphql-resolvers-dataloader",
+      "resourceId": "resource.graphql.authorization",
+      "supports": "Domain authorization dùng chung cho resolver.",
+      "outcomeIds": [
+        "graphql.resolve"
+      ],
+      "status": "REVIEWED"
+    },
+    {
+      "itemId": "graphql-resolvers-dataloader",
+      "resourceId": "resource.graphql.dataloader",
+      "supports": "Batch ordering, per-request cache và cache invalidation.",
+      "outcomeIds": [
+        "graphql.batch"
+      ],
+      "status": "REVIEWED"
+    },
+    {
+      "itemId": "graphql-subscriptions-security",
+      "resourceId": "resource.graphql.subscriptions",
+      "supports": "Event stream, transport và vòng đời subscription.",
+      "outcomeIds": [
+        "graphql.subscription"
+      ],
+      "status": "REVIEWED"
+    },
+    {
+      "itemId": "graphql-subscriptions-security",
+      "resourceId": "resource.graphql.authorization",
+      "supports": "Business authorization dùng chung thay vì rải rule khác nhau vào resolver.",
+      "outcomeIds": [
+        "graphql.access"
+      ],
+      "status": "REVIEWED"
+    },
+    {
+      "itemId": "graphql-subscriptions-security",
+      "resourceId": "resource.graphql.security",
+      "supports": "Pagination và nhiều lớp demand control.",
+      "outcomeIds": [
+        "graphql.cost"
       ],
       "status": "REVIEWED"
     }

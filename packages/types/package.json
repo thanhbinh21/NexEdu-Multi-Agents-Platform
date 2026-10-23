@@ -17,6 +17,9 @@
     "dev": "tsc --watch",
     "test": "vitest run"
   },
+  "dependencies": {
+    "zod": "^3.22.4"
+  },
   "devDependencies": {
     "@types/node": "^20.10.6",
     "typescript": "^5.7.2",

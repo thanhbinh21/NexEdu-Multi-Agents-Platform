@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1760" height="1160" viewBox="0 0 1760 1160" role="img" aria-labelledby="title desc">
+<title id="title">05 / MỞ RỘNG TỐI ĐA HAI AGENT</title>
+<desc id="desc">Kiến trúc sau review, chờ PO phê duyệt. Derived từ canonical personal-learning-operator.drawio; không runtime PASS.</desc>
+<rect width="1760" height="1160" fill="#F8FAFD"/>
+<defs><marker id="normal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#657C94"/></marker><marker id="future" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#8C79AC"/></marker></defs>
+<path d="M480 260 L570 260" fill="none" stroke="#657C94" stroke-width="2" marker-end="url(#normal)"/>
+<path d="M970 260 L1060 260" fill="none" stroke="#657C94" stroke-width="2" marker-end="url(#normal)"/>
+<path d="M1260 310 L1260 450" fill="none" stroke="#8C79AC" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#future)"/>
+<path d="M1060 260 L1010 260 L1010 500 L970 500" fill="none" stroke="#657C94" stroke-width="2" marker-end="url(#normal)"/>
+<path d="M1060 500 L970 500" fill="none" stroke="#8C79AC" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#future)"/>
+<path d="M280 310 L280 450" fill="none" stroke="#657C94" stroke-width="2" marker-end="url(#normal)"/>
+<path d="M280 550 L280 690" fill="none" stroke="#657C94" stroke-width="2" marker-end="url(#normal)"/>
+<path d="M770 550 L770 690" fill="none" stroke="#657C94" stroke-width="2" marker-end="url(#normal)"/>
+<path d="M570 740 L480 740" fill="none" stroke="#657C94" stroke-width="2" marker-end="url(#normal)"/>
+<path d="M570 500 L530 500 L530 260 L480 260" fill="none" stroke="#657C94" stroke-width="2" marker-end="url(#normal)"/>
+<path d="M280 790 L280 900" fill="none" stroke="#657C94" stroke-width="2" marker-end="url(#normal)"/>
+<path d="M1460 260 L1600 260 L1600 740 L1460 740" fill="none" stroke="#657C94" stroke-width="2" marker-end="url(#normal)"/>
+<path d="M1260 550 L1260 690" fill="none" stroke="#8C79AC" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#future)"/>
+<text x="50.0" y="67.0" font-family="Segoe UI, Arial, sans-serif" font-size="32.0" fill="#18324F" font-weight="700" text-anchor="start">05 / MỞ RỘNG TỐI ĐA HAI AGENT</text>
+<text x="50.0" y="125.0" font-family="Segoe UI, Arial, sans-serif" font-size="18.0" fill="#526B88" font-weight="400" text-anchor="start">Ngoài slice đầu / G3: workflow có thể thay bằng Researcher sau gate; owner writes ở Operator.</text>
+<g data-node-id="operator"><rect x="80.0" y="210.0" width="400.0" height="100.0" rx="14" fill="#E6F6F2" stroke="#238174" stroke-width="2"/>
+<text x="98.0" y="235.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#238174" font-weight="600" text-anchor="start">BUILD</text>
+<text x="98.0" y="262.0" font-family="Segoe UI, Arial, sans-serif" font-size="20" fill="#18324F" font-weight="700" text-anchor="start">Agent 1 / Operator</text>
+<text x="98.0" y="283.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">Sở hữu learner intent và task</text>
+</g>
+<g data-node-id="brief"><rect x="570.0" y="210.0" width="400.0" height="100.0" rx="14" fill="#E6F6F2" stroke="#238174" stroke-width="2"/>
+<text x="588.0" y="235.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#238174" font-weight="600" text-anchor="start">BUILD</text>
+<text x="588.0" y="262.0" font-family="Segoe UI, Arial, sans-serif" font-size="20" fill="#18324F" font-weight="700" text-anchor="start">Research brief có scope</text>
+<text x="588.0" y="283.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">Revision · constraints · rights · budget</text>
+</g>
+<g data-node-id="workflow"><rect x="1060.0" y="210.0" width="400.0" height="100.0" rx="14" fill="#E6F6F2" stroke="#238174" stroke-width="2"/>
+<text x="1078.0" y="235.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#238174" font-weight="600" text-anchor="start">BUILD</text>
+<text x="1078.0" y="262.0" font-family="Segoe UI, Arial, sans-serif" font-size="20" fill="#18324F" font-weight="700" text-anchor="start">Preparation workflow / G3</text>
+<text x="1078.0" y="283.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">Research/prepare theo flow của code</text>
+</g>
+<g data-node-id="state"><rect x="80.0" y="450.0" width="400.0" height="100.0" rx="14" fill="#E6F6F2" stroke="#238174" stroke-width="2"/>
+<text x="98.0" y="475.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#238174" font-weight="600" text-anchor="start">BUILD</text>
+<text x="98.0" y="502.0" font-family="Segoe UI, Arial, sans-serif" font-size="20" fill="#18324F" font-weight="700" text-anchor="start">Run state + cancellation</text>
+<text x="98.0" y="523.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">Không chia full CV/chat/profile</text>
+</g>
+<g data-node-id="validate"><rect x="570.0" y="450.0" width="400.0" height="100.0" rx="14" fill="#FFF3D9" stroke="#AD7928" stroke-width="2"/>
+<text x="588.0" y="475.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#AD7928" font-weight="600" text-anchor="start">CONTROL</text>
+<text x="588.0" y="502.0" font-family="Segoe UI, Arial, sans-serif" font-size="20" fill="#18324F" font-weight="700" text-anchor="start">Nhận và kiểm artifact</text>
+<text x="588.0" y="523.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">Brief còn hiệu lực · sources · fit</text>
+</g>
+<g data-node-id="researcher"><rect x="1060.0" y="450.0" width="400.0" height="100.0" rx="14" fill="#F2EEFA" stroke="#8C79AC" stroke-width="2" stroke-dasharray="7 5"/>
+<text x="1078.0" y="475.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#8C79AC" font-weight="600" text-anchor="start">FUTURE</text>
+<text x="1078.0" y="502.0" font-family="Segoe UI, Arial, sans-serif" font-size="20" fill="#18324F" font-weight="700" text-anchor="start">Agent 2 / Researcher</text>
+<text x="1078.0" y="523.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">Dynamic search/compare; READ/PREPARE</text>
+</g>
+<g data-node-id="review"><rect x="80.0" y="690.0" width="400.0" height="100.0" rx="14" fill="#FFF3D9" stroke="#AD7928" stroke-width="2"/>
+<text x="98.0" y="715.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#AD7928" font-weight="600" text-anchor="start">CONTROL</text>
+<text x="98.0" y="742.0" font-family="Segoe UI, Arial, sans-serif" font-size="20" fill="#18324F" font-weight="700" text-anchor="start">Operator trình review</text>
+<text x="98.0" y="763.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">Dùng / sửa hữu hạn / bỏ; exact confirm</text>
+</g>
+<g data-node-id="artifact"><rect x="570.0" y="690.0" width="400.0" height="100.0" rx="14" fill="#E6F6F2" stroke="#238174" stroke-width="2"/>
+<text x="588.0" y="715.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#238174" font-weight="600" text-anchor="start">BUILD</text>
+<text x="588.0" y="742.0" font-family="Segoe UI, Arial, sans-serif" font-size="20" fill="#18324F" font-weight="700" text-anchor="start">Artifact draft / gaps</text>
+<text x="588.0" y="763.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">Resources / questions / uncertainty</text>
+</g>
+<g data-node-id="sources"><rect x="1060.0" y="690.0" width="400.0" height="100.0" rx="14" fill="#E6F6F2" stroke="#238174" stroke-width="2"/>
+<text x="1078.0" y="715.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#238174" font-weight="600" text-anchor="start">BUILD</text>
+<text x="1078.0" y="742.0" font-family="Segoe UI, Arial, sans-serif" font-size="20" fill="#18324F" font-weight="700" text-anchor="start">Nguồn NexEdu / ngoài cho phép</text>
+<text x="1078.0" y="763.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">Đúng visibility / rights / source policy</text>
+</g>
+<g data-node-id="owner"><rect x="80.0" y="900.0" width="400.0" height="100.0" rx="14" fill="#EAF3FF" stroke="#517BAB" stroke-width="2"/>
+<text x="98.0" y="925.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#517BAB" font-weight="600" text-anchor="start">REUSE</text>
+<text x="98.0" y="952.0" font-family="Segoe UI, Arial, sans-serif" font-size="20" fill="#18324F" font-weight="700" text-anchor="start">Owner commit + readback</text>
+<text x="98.0" y="973.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">Chỉ executor Agent 1 yêu cầu ghi</text>
+</g>
+<text x="50.0" y="1075.0" font-family="Segoe UI, Arial, sans-serif" font-size="16.0" fill="#526B88" font-weight="400" text-anchor="start">REUSE: nghiệp vụ/source hiện hữu  |  BUILD: cần xây  |  CONTROL: gate xác định  |  FUTURE: chưa triển khai</text>
+<text x="50.0" y="1120.0" font-family="Segoe UI, Arial, sans-serif" font-size="14.0" fill="#526B88" font-weight="400" text-anchor="start">AFTER REVIEW / PO PENDING · Design closure khác runtime PASS · Master R8/R9 chưa mở</text>
+<rect x="1140.0" y="382.0" width="240.0" height="36.0" rx="5" fill="#F8FAFD"/>
+<text x="1260.0" y="405.0" font-family="Segoe UI, Arial, sans-serif" font-size="14" fill="#526B88" font-weight="400" text-anchor="middle">future backend / thay workflow</text>
+<rect x="955.0" y="322.0" width="134.0" height="36.0" rx="5" fill="#F8FAFD"/>
+<text x="1022.0" y="345.0" font-family="Segoe UI, Arial, sans-serif" font-size="14" fill="#526B88" font-weight="400" text-anchor="middle">workflow result</text>
+<rect x="975.0" y="567.0" width="170.0" height="36.0" rx="5" fill="#F8FAFD"/>
+<text x="1060.0" y="590.0" font-family="Segoe UI, Arial, sans-serif" font-size="14" fill="#526B88" font-weight="400" text-anchor="middle">structured result</text>
+<rect x="403.0" y="362.0" width="254.0" height="36.0" rx="5" fill="#F8FAFD"/>
+<text x="530.0" y="385.0" font-family="Segoe UI, Arial, sans-serif" font-size="14" fill="#526B88" font-weight="400" text-anchor="middle">clarify / stale / insufficient</text>
+<rect x="1537.0" y="582.0" width="126.0" height="36.0" rx="5" fill="#F8FAFD"/>
+<text x="1600.0" y="605.0" font-family="Segoe UI, Arial, sans-serif" font-size="14" fill="#526B88" font-weight="400" text-anchor="middle">workflow tools</text>
+<rect x="1193.0" y="612.0" width="134.0" height="36.0" rx="5" fill="#F8FAFD"/>
+<text x="1260.0" y="635.0" font-family="Segoe UI, Arial, sans-serif" font-size="14" fill="#526B88" font-weight="400" text-anchor="middle">scoped research</text>
+</svg>

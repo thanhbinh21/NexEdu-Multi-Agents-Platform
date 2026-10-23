@@ -1,11 +1,10 @@
 import Link from 'next/link';
-import { ArrowLeft, ArrowRight, CopyPlus, Sparkles, Route, Layers, GitBranch } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Sparkles, Route, Layers, GitBranch } from 'lucide-react';
 import { getRoadmap, getRoadmapCatalog } from '@/app/actions/roadmap';
 import { PublicPageShell, PublicState } from '@/components/shared/public-page';
 import { RoadmapJourney } from '@/components/roadmap/roadmap-journey';
 import { RoadmapScopeNotice } from '@/components/roadmap/roadmap-scope';
 import { RoadmapRetry } from '@/components/roadmap/roadmap-retry';
-import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { getRoadmapKindTheme } from '@/components/roadmap/roadmap-tech-theme';
 
@@ -53,12 +52,6 @@ export default async function RoadmapPage({ params }: { params: Promise<{ slug: 
                 </div>
               </div>
 
-              <Button asChild variant="outline" className="self-start md:self-auto shrink-0 shadow-2xs font-semibold">
-                <Link prefetch={false} href={`/my-roadmaps/new?source=${encodeURIComponent(roadmap.id)}`}>
-                  <CopyPlus className="size-4 mr-1.5" aria-hidden="true" />
-                  Chọn theo học
-                </Link>
-              </Button>
             </div>
 
             {/* Metadata Tags Bar */}

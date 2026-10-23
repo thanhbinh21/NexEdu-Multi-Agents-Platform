@@ -1,0 +1,22 @@
+{
+  "observedAt": "2026-10-21T14:58:59.243Z",
+  "stage": "GROUNDING",
+  "arm": "D",
+  "guard": "VERIFIED_READ_ONLY",
+  "taskCount": 60,
+  "tasks": [
+    {
+      "status": "CANCELLED",
+      "count": 60,
+      "occupied": 0
+    }
+  ],
+  "operations": [
+    {
+      "status": "REVOKED",
+      "count": 41,
+      "plans": 0
+    }
+  ],
+  "providerAttempts": 0
+}

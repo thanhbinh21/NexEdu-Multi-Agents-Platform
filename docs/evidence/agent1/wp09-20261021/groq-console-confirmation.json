@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "observedAt": "2026-10-21T14:38:14.615Z",
+  "source": "PO_DIRECT_GROQ_CONSOLE_CONFIRMATION",
+  "plan": "Free",
+  "monthlyUsd": 0,
+  "organization": "Personal",
+  "project": "Default Project",
+  "inheritsOrganizationLimits": true,
+  "model": "openai/gpt-oss-120b",
+  "limits": {
+    "rpm": 30,
+    "rpd": 1000,
+    "tpm": 8000,
+    "tpd": 200000
+  },
+  "remainingHeadroom": "NOT_PROVIDED_PROVIDER_HEADERS_AND_HARD_LIMITS_APPLY"
+}

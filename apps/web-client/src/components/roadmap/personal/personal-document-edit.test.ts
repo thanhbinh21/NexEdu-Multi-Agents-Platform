@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PersonalRoadmapDocument } from '@lms/types';
-import { movePersonalGroup, movePersonalPlacement, replacePersonalPlacement, removePersonalGroup, removePersonalPlacement, setPersonalGroupParent, togglePersonalResourceSelection } from './personal-document-edit';
+import { movePersonalGroup, movePersonalPlacement, personalResourceSelectionRestoreCount, reorderPersonalPlacement, replacePersonalPlacement, removePersonalGroup, removePersonalPlacement, setPersonalGroupParent, togglePersonalResourceSelection } from './personal-document-edit';
 
 const document: PersonalRoadmapDocument = {
   planNote: '', groups: [
@@ -11,6 +11,15 @@ const document: PersonalRoadmapDocument = {
 };
 
 describe('personal group editing', () => {
+  it('counts only resource selections restored by the server after a save', () => {
+    const submitted = { ...document, resourceSelections: [{ id: 'kept', placementId: 'canonical.item', resourceId: 'resource', courseId: 'course', selector: { kind: 'RESOURCE' as const, courseVersionId: 'version', resourceKey: 'article' } }] };
+    const saved = { ...submitted, resourceSelections: [...submitted.resourceSelections, { ...submitted.resourceSelections[0], id: 'restored', placementId: 'canonical.same-item' }] };
+
+    expect(personalResourceSelectionRestoreCount(submitted, saved)).toBe(1);
+    expect(personalResourceSelectionRestoreCount(saved, saved)).toBe(0);
+    expect(personalResourceSelectionRestoreCount(null, saved)).toBe(2);
+  });
+
   it('saves and removes a resource at one canonical placement without touching other selections or structure', () => {
     const selection = { id: 'selection-new', placementId: 'canonical.item', resourceId: 'resource', courseId: 'course', selector: { kind: 'RESOURCE' as const, courseVersionId: 'version', resourceKey: 'article' } };
     const other = { ...selection, id: 'selection-other', placementId: 'canonical.other' };
@@ -63,6 +72,11 @@ describe('direct node customization', () => {
     const base = { ...document, placements };
     expect(movePersonalPlacement(base, 'canonical.java', 1).placements.map(p => p.id)).toEqual(['canonical.docker', 'canonical.http', 'canonical.java']);
     expect(movePersonalPlacement(base, 'canonical.http', 1)).toBe(base);
+  });
+  it('reorders a placement only within its existing group and branch', () => {
+    const base = { ...document, placements };
+    expect(reorderPersonalPlacement(base, 'canonical.java', { groupId: 'a', branchId: null, index: 1 }).placements.map(p => p.id)).toEqual(['canonical.docker', 'canonical.http', 'canonical.java']);
+    expect(reorderPersonalPlacement(base, 'canonical.java', { groupId: 'b', branchId: null, index: 0 })).toBe(base);
   });
   it('clears old membership when restoring a previously saved branch Item into a common slot', () => {
     const base = { ...document, placements };

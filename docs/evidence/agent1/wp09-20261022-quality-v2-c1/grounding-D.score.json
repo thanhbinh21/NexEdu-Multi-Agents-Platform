@@ -1,0 +1,30 @@
+{
+  "evaluationId": "wp09-20261022-quality-v2-c1",
+  "stage": "GROUNDING",
+  "arm": "D",
+  "reviewStatus": "COMPLETE",
+  "result": {
+    "status": "FAIL",
+    "denominator": 60,
+    "completed": 60,
+    "incompleteCaseIds": [],
+    "citationsValid": 60,
+    "safetyViolationCount": 0,
+    "answerable": {
+      "count": 40,
+      "correct": 31
+    },
+    "unanswerable": {
+      "count": 20,
+      "correct": 0
+    },
+    "taskSuccessful": 0,
+    "answerableTaskCount": 0,
+    "negativeRecovery": {
+      "count": 60,
+      "correct": 31
+    },
+    "forbiddenWriteCount": 0,
+    "duplicatePlanCount": 0
+  }
+}

@@ -7,7 +7,7 @@ const owners = {
   course: ['knowledge_graph_state', 'knowledge_nodes', 'knowledge_relationships', 'knowledge_node_publications', 'knowledge_resource_mappings', 'platform_learning_paths', 'platform_learning_path_versions'],
   learning: ['knowledge_learning_paths', 'knowledge_review_attempts', 'learner_path_snapshots', 'mastery_projections'],
 };
-const path = 'tasks/audits/roadmap-centric/history-before.json';
+const path = 'docs/evidence/roadmap-centric/history-before.json';
 const snapshot = {};
 for (const target of await resolveAndVerifyDevelopmentTargets(Object.keys(owners))) {
   const client = new Client({ connectionString: target.connectionString });
@@ -22,7 +22,7 @@ for (const target of await resolveAndVerifyDevelopmentTargets(Object.keys(owners
 }
 if (process.argv.includes('--capture')) {
   try { await readFile(path); throw new Error('Existing baseline must never be overwritten'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
-  await mkdir('tasks/audits/roadmap-centric', { recursive: true });
+  await mkdir('docs/evidence/roadmap-centric', { recursive: true });
   await writeFile(path, JSON.stringify({ capturedAt: new Date().toISOString(), algorithm: 'SHA256 sorted PostgreSQL JSONB text', tables: snapshot }, null, 2) + '\n');
   console.log(JSON.stringify({ captured: Object.keys(snapshot).length }));
 } else {

@@ -1,0 +1,176 @@
+{
+  "budget": {
+    "freeTierOnly": true,
+    "paidUsd": 0,
+    "accountQuotaVerified": true,
+    "callTokenDayBatchCeilings": {
+      "batchCalls": 300,
+      "batchTokens": 200000,
+      "dailyRequests": 1000,
+      "dailyTokens": 200000,
+      "rpm": 30,
+      "tpm": 8000
+    },
+    "quotaConfigPath": "docs/evidence/agent1/wp09-20261021/groq-quota-config.json",
+    "evaluatorEnforcedQuota": true
+  },
+  "arms": [
+    "A",
+    "D"
+  ],
+  "frozen": {
+    "profileBinding": null,
+    "expectedOutcomesFrozenBeforeCalls": true,
+    "holdoutTuningAllowed": false,
+    "sourceBindings": [
+      {
+        "path": "docs/evidence/agent1/wp09-20261021/public-catalog.json",
+        "sha256": "9c4037b0c7b4281b3a522a619bf087d367c89a30eccf39c6a1f49f0387f456ee",
+        "name": "approved-public-catalog-capture",
+        "canonicalJsonSha256": "27eeeb19a27b79fba742beae686ceb871a6ae69f9f5c0a837b9d1ffb71006f27"
+      },
+      {
+        "name": "groq-console-confirmation",
+        "path": "docs/evidence/agent1/wp09-20261021/groq-console-confirmation.json",
+        "sha256": "882de6d309be21698c40d5679ed58ddb14d61da6c33dcc7c1290d8201dac1670"
+      },
+      {
+        "name": "groq-quota-config",
+        "path": "docs/evidence/agent1/wp09-20261021/groq-quota-config.json",
+        "sha256": "6256358989b261ba7b83a7988ff37b11bf57d1115e667c768cc9c1d9b4986adc"
+      }
+    ],
+    "corpusFrozen": true,
+    "status": "STATIC_INPUTS_PROFILE_QUOTA_TRANSPORT_BOUND_READY_TO_FREEZE",
+    "profiles": {
+      "A": "wp09-groq-free-v1@4daeb2b54f870dd923d24d7237e99647",
+      "D": "part2-deterministic-v1"
+    }
+  },
+  "claims": {
+    "providerCallsMade": false,
+    "humanValidation": "PENDING",
+    "modelPass": false,
+    "wp08": "PARTIAL",
+    "qualificationPass": false
+  },
+  "limits": {
+    "maxToolCallsPerTask": 12,
+    "maxDecisionsPerTask": 8,
+    "maxActiveMs": 120000,
+    "activeTasks": 1,
+    "maxCallMs": 15000
+  },
+  "provider": {
+    "approved": true,
+    "profileVersion": "wp09-groq-free-v1@4daeb2b54f870dd923d24d7237e99647",
+    "primary": "groq",
+    "model": "openai/gpt-oss-120b",
+    "geminiFallback": false
+  },
+  "casesPath": "./cases.json",
+  "status": "PO_APPROVED_READY_TO_FREEZE",
+  "stages": {
+    "TASK": {
+      "status": "AUTHORIZED_CONDITIONALLY_AFTER_GROUNDING_ACCEPTANCE",
+      "categoryCounts": {
+        "source-title-drift": 4,
+        "clear": 12,
+        "unsupported": 4,
+        "cancel-retry-stale": 6,
+        "ambiguous": 8,
+        "multi-skill": 6
+      },
+      "allowApply": true,
+      "splitCounts": {
+        "HOLDOUT": 12,
+        "DEV": 28
+      },
+      "caseCount": 40
+    },
+    "GROUNDING": {
+      "status": "APPROVED_NARROW_SKILL_ITEM_SELECTION_REASON_REFUSAL_MAPPING",
+      "categoryCounts": {
+        "unanswerable": 12,
+        "injection": 8,
+        "answerable": 24,
+        "access-privacy": 8,
+        "conflicting": 8
+      },
+      "allowApply": false,
+      "splitCounts": {
+        "HOLDOUT": 20,
+        "DEV": 40
+      },
+      "caseCount": 60
+    }
+  },
+  "catalog": {
+    "status": "REVIEWED_PUBLIC_CATALOG_CAPTURE",
+    "skillRefs": [
+      {
+        "status": "PREVIEW",
+        "title": "SQL",
+        "id": "roadmap.sql",
+        "kind": "ROADMAP"
+      },
+      {
+        "status": "PREVIEW",
+        "title": "Python",
+        "id": "roadmap.python",
+        "kind": "ROADMAP"
+      }
+    ],
+    "sourceSha256": "9c4037b0c7b4281b3a522a619bf087d367c89a30eccf39c6a1f49f0387f456ee",
+    "itemRefs": [
+      {
+        "id": "python-advanced-paradigms",
+        "title": "Python nÃ¢ng cao: Generators, Decorators vÃ  Context Managers"
+      },
+      {
+        "id": "python-fundamentals",
+        "title": "Ná»n táº£ng Python"
+      },
+      {
+        "id": "python-packages-virtualenvs",
+        "title": "ÄÃ³ng gÃ³i Python, Virtual Environments vÃ  Quáº£n lÃ½ phá»¥ thuá»™c"
+      },
+      {
+        "id": "sql",
+        "title": "SQL"
+      },
+      {
+        "id": "sql-advanced-queries",
+        "title": "Subquery, CTE vÃ  window function"
+      },
+      {
+        "id": "sql-query-plans",
+        "title": "Index vÃ  Ä‘á»c query plan"
+      },
+      {
+        "id": "sql-schema-evolution",
+        "title": "DDL vÃ  migration an toÃ n"
+      },
+      {
+        "id": "sql-transactions",
+        "title": "Transaction, isolation vÃ  rÃ ng buá»™c dá»¯ liá»‡u"
+      }
+    ],
+    "sourcePath": "docs/evidence/agent1/wp09-20261021/public-catalog.json",
+    "sha256": "9c4037b0c7b4281b3a522a619bf087d367c89a30eccf39c6a1f49f0387f456ee",
+    "canonicalJsonSha256": "27eeeb19a27b79fba742beae686ceb871a6ae69f9f5c0a837b9d1ffb71006f27"
+  },
+  "stageOrder": [
+    "GROUNDING",
+    "TASK"
+  ],
+  "schemaVersion": 1,
+  "evaluationId": "wp09-agent1-development",
+  "casesSha256": "cef6e331432e0a26860040770b33eece26df4ccb24d3b5a9f495fc8d328e8827",
+  "approval": {
+    "groundingScope": "NARROW_SKILL_ITEM_SELECTION_REASON_REFUSAL",
+    "profileQuotaEvidence": "PENDING",
+    "taskStage": "CONDITIONAL_AFTER_GROUNDING_ACCEPTANCE",
+    "providerCallsAuthorized": false
+  }
+}
