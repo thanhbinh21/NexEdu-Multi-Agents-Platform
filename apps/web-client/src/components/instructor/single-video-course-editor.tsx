@@ -25,6 +25,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { StatusMessage } from '@/components/ui/status-message';
+import { toast } from '@/components/ui/toast';
 import { useAppSelector } from '@/lib/redux/hooks';
 
 interface SourceDraft {
@@ -45,10 +46,6 @@ function preflightBlockerMessage(blocker: { code: string; message: string }): st
     || (blocker.code === 'PUBLISH_CONTRACT_INVALID'
       && blocker.message === 'Single-video content must contain exactly one primary VIDEO lesson')) {
     return 'Bản nháp cần đúng một video chính. Chọn video ở mục “Video chính”, rồi kiểm tra lại.';
-  }
-  if (blocker.code === 'PUBLISH_CONTRACT_INVALID'
-    && blocker.message.includes('requires an approved verbatim transcript before publish')) {
-    return 'Video chính cần bản chép lời nguyên văn đã được duyệt trước khi xuất bản. Hoàn tất và duyệt bản chép lời trong mục “Video chính”, rồi kiểm tra lại.';
   }
   return blocker.message;
 }
@@ -420,11 +417,11 @@ function SingleVideoCourseEditorPage({ courseId, actorId, actorRole }: { courseI
     ...readinessItems,
     {
       id: 'server-preflight',
-      label: 'Video, transcript và CourseVersion',
+      label: 'Video và CourseVersion',
       ready: Boolean(preflightFingerprint),
       hint: preflightFingerprint
         ? 'Preflight phía Course xác nhận nội dung đủ điều kiện.'
-        : 'Cần chạy preflight; video phải có transcript nguyên văn đã duyệt.',
+        : 'Kiểm tra điều kiện xuất bản. Transcript là tùy chọn.',
     },
   ], [preflightFingerprint, readinessItems]);
 
@@ -450,7 +447,7 @@ function SingleVideoCourseEditorPage({ courseId, actorId, actorRole }: { courseI
       if (!result.data.ready) {
         setPreflightFingerprint('');
         const blockers = result.data.blockers?.map(preflightBlockerMessage).filter(Boolean).join(' ');
-        setStatus('error', blockers || 'Preflight chưa đạt. Kiểm tra lại video, transcript, tài liệu và ảnh bìa.');
+        setStatus('error', blockers || 'Preflight chưa đạt. Kiểm tra lại video, tài liệu và ảnh bìa.');
         return false;
       }
       const fingerprint = result.data.sourceFingerprint || '';
@@ -460,7 +457,7 @@ function SingleVideoCourseEditorPage({ courseId, actorId, actorRole }: { courseI
         return false;
       }
       setPreflightFingerprint(fingerprint);
-      setStatus('success', 'Readiness đạt. Video và transcript đã qua kiểm tra xuất bản.');
+      setStatus('success', 'Readiness đạt. Nội dung đã đủ điều kiện xuất bản.');
       return true;
     } catch {
       setPreflightFingerprint('');
@@ -489,8 +486,9 @@ function SingleVideoCourseEditorPage({ courseId, actorId, actorRole }: { courseI
         return false;
       }
       setPreflightFingerprint('');
-      setStatus('success', 'Đã xuất bản khóa học. Phiên bản CourseVersion mới đã được mở công khai.');
-      await load();
+      toast('success', 'Thao tác thành công', 'Đã xuất bản khóa học. Phiên bản mới đã được mở công khai.');
+      const publishedSlug = result.data?.slug || course.slug;
+      router.push(`/courses/${encodeURIComponent(publishedSlug)}`);
       return true;
     } catch {
       setPreflightFingerprint('');
@@ -669,7 +667,7 @@ function SingleVideoCourseEditorPage({ courseId, actorId, actorRole }: { courseI
     }
     if (!readiness.data?.ready) {
       const blockerMessage = readiness.data?.blockers?.map(preflightBlockerMessage).filter(Boolean).join(' ');
-      setStatus('error', blockerMessage || 'Preflight chưa đạt. Kiểm tra video, bản chép lời, tài liệu và ảnh bìa trước khi gửi duyệt.');
+      setStatus('error', blockerMessage || 'Preflight chưa đạt. Kiểm tra video, tài liệu và ảnh bìa trước khi gửi duyệt.');
       return false;
     }
     const fingerprint = readiness.data.sourceFingerprint || '';
@@ -952,7 +950,7 @@ function SingleVideoCourseEditorPage({ courseId, actorId, actorRole }: { courseI
               <Button type="button" variant="outline" disabled={!videoUrl.trim() || saving} onClick={() => void attachPublicVideo()}>Gắn video công khai</Button>
             </div>
           )}
-          {lesson.mediaAssetId || videoUrl ? <TranscriptReviewPanel lessonId={lesson.id} /> : <p className="text-xs text-muted-foreground">Thêm transcript nguyên văn đã duyệt trước khi xuất bản.</p>}
+          {lesson.mediaAssetId || videoUrl ? <TranscriptReviewPanel lessonId={lesson.id} /> : <p className="text-xs text-muted-foreground">Sau khi thêm video, bạn có thể bổ sung transcript nếu cần.</p>}
         </CardContent>
       </Card>
 

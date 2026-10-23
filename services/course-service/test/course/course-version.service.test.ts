@@ -276,6 +276,22 @@ describe('Course serving fingerprint', () => {
     }] }],
   };
 
+  it('allows missing or unapproved video transcripts without including them in the serving fingerprint', () => {
+    const withTranscripts = (transcripts: unknown[]) => ({
+      ...videoCourse,
+      chapters: [{ ...videoCourse.chapters[0], lessons: [{ ...videoCourse.chapters[0].lessons[0], transcripts }] }],
+    });
+    const missing = buildPublishedSnapshot(withTranscripts([]) as any, input);
+    for (const reviewStatus of ['PENDING', 'REJECTED']) {
+      const unapproved = buildPublishedSnapshot(withTranscripts([{ ...transcript, reviewStatus }]) as any, input);
+      expect(unapproved.servingTranscripts).toEqual([]);
+      expect(unapproved.sourceFingerprint).toBe(missing.sourceFingerprint);
+    }
+    expect(missing.sections[0].lessons[0].type).toBe('VIDEO');
+    expect(missing.servingTranscripts).toEqual([]);
+    expect(buildPublishedSnapshot(videoCourse as any, input).sourceFingerprint).not.toBe(missing.sourceFingerprint);
+  });
+
   it('revises when approved transcript content changes but ignores review-job identity', () => {
     const firstFingerprint = buildPublishedSnapshot(videoCourse as any, input).sourceFingerprint;
     const changedCaption = {

@@ -13,7 +13,6 @@ import {
   Menu,
   MessageSquare,
   Compass,
-  FileText,
   Settings,
   UserCircle,
   X,
@@ -58,13 +57,6 @@ const navGroups: NavGroup[] = [
       { label: 'Bài thực hành', description: 'Xem bài cần phản hồi', href: '/creator/studio/reviews', icon: ClipboardCheck },
       { label: 'Hỏi & Đáp (Q&A)', description: 'Giải đáp thắc mắc học viên', href: '/creator/studio/qa', icon: MessageSquare },
       { label: 'Cập nhật công nghệ', description: 'Nối thay đổi với cơ hội học', href: '/creator/studio/technology', icon: Compass },
-    ],
-  },
-  {
-    title: 'Nghĩa vụ nội dung cũ',
-    links: [
-      { label: 'Pack đã có', description: 'Tra cứu lịch sử và xử lý nội dung đã xuất bản', href: '/creator/studio/learning-packs', icon: FileText },
-      { label: 'Mapping Knowledge cũ', description: 'Xem và xử lý mapping đã tạo trước đây', href: '/creator/studio/knowledge-mappings', icon: FileText },
     ],
   },
   {

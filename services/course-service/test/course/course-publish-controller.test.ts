@@ -382,14 +382,14 @@ describe('Course publish command', () => {
 
   it('preserves readiness errors from the publisher instead of returning 500', async () => {
     prisma.lesson.findMany.mockResolvedValue([{ title: 'Article', content: 'Useful text' }]);
-    reviewService.publishApprovedSubmission.mockRejectedValue(new UnprocessableEntityException('Approved transcript required'));
+    reviewService.publishApprovedSubmission.mockRejectedValue(new UnprocessableEntityException('Video media is not ready for publish'));
     const res = response();
     await controller.publishCourse({
       ...request(),
       body: { ...request().body, submissionId: 'sub-1' },
     }, res);
     expect(res.statusCode).toBe(422);
-    expect(res.body).toEqual({ success: false, code: 422, message: 'Approved transcript required', data: null, trace_id: 'trace-publish' });
+    expect(res.body).toEqual({ success: false, code: 422, message: 'Video media is not ready for publish', data: null, trace_id: 'trace-publish' });
   });
 
   it('returns the committed course projection after publish updates lesson totals', async () => {

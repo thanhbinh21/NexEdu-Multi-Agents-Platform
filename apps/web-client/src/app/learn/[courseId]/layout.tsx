@@ -226,12 +226,13 @@ export default function LearnLayout({ children }: { children: React.ReactNode })
               totalLessons={data.totalLessons}
               progressPercent={data.progressPercent}
               returnTo={origin}
+              onLessonNavigate={() => setSidebarOpen(false)}
             />
           </aside>
         </div>
       ) : null}
 
-      <main className="flex flex-1 flex-col overflow-y-auto">
+      <main id="learn-scroll-region" className="flex flex-1 flex-col overflow-y-auto">
         <header className={cn('sticky top-0 z-30 flex items-center gap-3 border-b border-white/70 bg-white/70 px-4 py-2.5 backdrop-blur-xl shadow-xs')}>
           <Button variant="ghost" size="icon" className="shrink-0 lg:hidden" onClick={() => setSidebarOpen(true)} aria-label="Mở giáo trình">
             <Menu className="size-5" />
