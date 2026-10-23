@@ -92,7 +92,7 @@ describe('Course publish preflight endpoint', () => {
     const res = response();
 
     await controller.preflightCoursePublish({
-      ...request(), user: { userId: 'owner-1', userRole: 'INSTRUCTOR' },
+      ...request(), user: { userId: 'owner-1', userRole: 'CREATOR' },
     } as any, res);
 
     expect(res.statusCode).toBe(503);

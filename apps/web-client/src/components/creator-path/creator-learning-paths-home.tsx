@@ -58,7 +58,7 @@ export function CreatorLearningPathsHome() {
       if (result.success && result.data) {
         createRetry.current = null;
         setHasCreateRetry(false);
-        router.push(`/instructor/learning-paths/${encodeURIComponent(result.data.id)}`);
+        router.push(`/creator/studio/learning-paths/${encodeURIComponent(result.data.id)}`);
       } else {
         setError(result.message || 'Chưa tạo được bản nháp. Có thể thử lại mà không tạo lộ trình trùng.');
       }
@@ -107,7 +107,7 @@ export function CreatorLearningPathsHome() {
                   {path.latestSubmission?.reason && <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900">Phản hồi: {path.latestSubmission.reason}</p>}
                   <div className="mt-auto flex items-center justify-between gap-4 text-xs text-muted-foreground">
                     <span>Bản sửa {path.draftRevision} · {path.document.stages.length} chặng</span>
-                    <Button asChild size="sm" variant="outline"><Link href={`/instructor/learning-paths/${encodeURIComponent(path.id)}`}>Mở <ArrowRight className="ml-2 size-4" aria-hidden="true" /></Link></Button>
+                    <Button asChild size="sm" variant="outline"><Link href={`/creator/studio/learning-paths/${encodeURIComponent(path.id)}`}>Mở <ArrowRight className="ml-2 size-4" aria-hidden="true" /></Link></Button>
                   </div>
                 </CardContent>
               </Card>

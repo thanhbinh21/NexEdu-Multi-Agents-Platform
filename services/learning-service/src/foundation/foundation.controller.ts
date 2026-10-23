@@ -14,7 +14,7 @@ import {
   type SkillEvidenceInput,
   type SkillGapProjection,
 } from '@lms/types';
-import { AuthGuard, InstructorGuard, hashEvidence, internalHeaders } from '@lms/nestjs-common';
+import { AuthGuard, CreatorGuard, hashEvidence, internalHeaders } from '@lms/nestjs-common';
 import { ActiveAccountGuard } from '../auth/active-account.guard.js';
 import type { Request, Response } from '../common/http.js';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -935,10 +935,10 @@ export class FoundationController {
   }
 
   @Get('api/creator/practical-tasks')
-  @UseGuards(AuthGuard, ActiveAccountGuard, InstructorGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard, CreatorGuard)
   async listCreatorTasks(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
-    if (role(req) !== 'CREATOR' && role(req) !== 'INSTRUCTOR' && role(req) !== 'ADMIN') {
+    if (role(req) !== 'CREATOR' && role(req) !== 'ADMIN') {
       return fail(res, trace, 403, 'Yêu cầu quyền Creator, Instructor hoặc Admin');
     }
     const goalId = typeof req.query.goalId === 'string' ? req.query.goalId : undefined;
@@ -1038,7 +1038,7 @@ export class FoundationController {
   }
 
   @Post('api/practical-tasks')
-  @UseGuards(AuthGuard, ActiveAccountGuard, InstructorGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard, CreatorGuard)
   async createTask(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
     const parsed = taskSchema.safeParse(req.body);
@@ -1123,14 +1123,14 @@ export class FoundationController {
   }
 
   @Post('api/practical-submissions/:submissionId/review')
-  @UseGuards(AuthGuard, ActiveAccountGuard, InstructorGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard, CreatorGuard)
   async reviewSubmission(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
     const parsed = reviewSchema.safeParse(req.body);
     if (!parsed.success) return fail(res, trace, 400, parsed.error.issues[0]?.message || 'Review không hợp lệ');
     try {
-      if (role(req) !== 'INSTRUCTOR' && role(req) !== 'CREATOR' && role(req) !== 'ADMIN') {
-        return fail(res, trace, 403, 'Yêu cầu quyền Creator, Instructor hoặc Admin');
+      if (role(req) !== 'CREATOR' && role(req) !== 'ADMIN') {
+        return fail(res, trace, 403, 'Yêu cầu quyền Creator hoặc Admin');
       }
       const submission = await this.prisma.practicalSubmission.findUnique({ where: { id: req.params.submissionId }, include: { task: true, reviews: { orderBy: { reviewedAt: 'asc' } } } });
       if (!submission) return fail(res, trace, 404, 'Không tìm thấy submission');
@@ -1426,7 +1426,7 @@ export class FoundationController {
   }
 
   @Get('api/instructor/practical-reviews/queue')
-  @UseGuards(AuthGuard, ActiveAccountGuard, InstructorGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard, CreatorGuard)
   async practicalReviewQueue(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
     const limitRaw = Number(req.query.limit || 25);

@@ -70,9 +70,9 @@ async function upsertUser(input: { key: string; email: string; name: string; use
 async function seedUsers() {
   const admin = await upsertUser({ key: 'admin', email: 'admin@nexedu.test', name: 'NexEdu Admin', username: 'nexedu_admin', role: 'ADMIN' });
   const creators = await Promise.all([
-    upsertUser({ key: 'creator', email: 'creator@nexedu.test', name: 'NexEdu Creator', username: 'nexedu_creator', role: 'INSTRUCTOR' }),
-    upsertUser({ key: 'creator-frontend', email: 'frontend.creator@nexedu.test', name: 'Nguyễn Minh Frontend', username: 'nexedu_frontend_creator', role: 'INSTRUCTOR' }),
-    upsertUser({ key: 'creator-data', email: 'data.creator@nexedu.test', name: 'Trần An Data', username: 'nexedu_data_creator', role: 'INSTRUCTOR' }),
+    upsertUser({ key: 'creator', email: 'creator@nexedu.test', name: 'NexEdu Creator', username: 'nexedu_creator', role: 'CREATOR' }),
+    upsertUser({ key: 'creator-frontend', email: 'frontend.creator@nexedu.test', name: 'Nguyễn Minh Frontend', username: 'nexedu_frontend_creator', role: 'CREATOR' }),
+    upsertUser({ key: 'creator-data', email: 'data.creator@nexedu.test', name: 'Trần An Data', username: 'nexedu_data_creator', role: 'CREATOR' }),
   ]);
   const learners = await Promise.all([
     upsertUser({ key: 'student-free', email: 'learner@nexedu.test', name: 'NexEdu Learner', username: 'nexedu_learner', role: 'STUDENT' }),

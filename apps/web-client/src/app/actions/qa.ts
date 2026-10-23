@@ -5,7 +5,9 @@ import { callApi, type ApiResponse } from '@/lib/api-client';
 export type QaAnswer = {
   id: string;
   content: string;
-  isInstructor: boolean;
+  isCreator?: boolean;
+  /** Retained while older Learning responses still expose the legacy field. */
+  isInstructor?: boolean;
   userRole: string;
   userName?: string;
   createdAt: string;

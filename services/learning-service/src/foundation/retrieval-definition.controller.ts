@@ -1,5 +1,5 @@
 import { Body, Controller, Get, HttpException, Param, Post, Req, UseGuards } from '@nestjs/common';
-import { AuthGuard, InstructorGuard, InternalGuard, InternalScopes, TraceId, UserId, UserRole } from '@lms/nestjs-common';
+import { AuthGuard, CreatorGuard, InternalGuard, InternalScopes, TraceId, UserId, UserRole } from '@lms/nestjs-common';
 import { createErrorResponse, createSuccessResponse } from '@lms/types';
 import { z } from 'zod';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -25,7 +25,7 @@ export class RetrievalDefinitionController {
   constructor(private readonly prisma: PrismaService) {}
 
   @Get('api/creator/retrieval-definitions')
-  @UseGuards(AuthGuard, ActiveAccountGuard, InstructorGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard, CreatorGuard)
   async list(@UserId() userId: string, @UserRole() userRole: string, @TraceId() traceId: string) {
     const definitions = await this.prisma.retrievalDefinition.findMany({
       where: isAdmin(userRole) ? undefined : { createdBy: userId },
@@ -36,7 +36,7 @@ export class RetrievalDefinitionController {
   }
 
   @Post('api/creator/retrieval-definitions')
-  @UseGuards(AuthGuard, ActiveAccountGuard, InstructorGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard, CreatorGuard)
   async create(@Body() body: unknown, @UserId() userId: string, @TraceId() traceId: string) {
     const parsed = retrievalDefinitionSchema.safeParse(body);
     if (!parsed.success) throw new HttpException(createErrorResponse(parsed.error.errors[0]?.message || 'Invalid retrieval definition', 400, traceId), 400);
@@ -50,7 +50,7 @@ export class RetrievalDefinitionController {
   }
 
   @Post('api/creator/retrieval-definitions/:id/publish')
-  @UseGuards(AuthGuard, ActiveAccountGuard, InstructorGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard, CreatorGuard)
   async publish(@Param('id') id: string, @UserId() userId: string, @UserRole() userRole: string, @TraceId() traceId: string) {
     const definition = await this.prisma.retrievalDefinition.findUnique({ where: { id } });
     if (!definition) throw new HttpException(createErrorResponse('Retrieval definition not found', 404, traceId), 404);

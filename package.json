@@ -23,6 +23,7 @@
     "test:architecture": "vitest run tests/architecture tests/seed tests/tooling",
     "test:smoke": "vitest run --config vitest.smoke.config.ts",
     "test:e2e": "playwright test --config tests/e2e/playwright.config.ts",
+    "test:creator:ui": "playwright test --config tests/e2e/playwright.creator.config.ts",
     "test:a11y": "playwright test --config tests/e2e/playwright.config.ts --grep @a11y",
     "inventory": "tsx scripts/generate-inventory.ts",
     "data:verify": "tsx data/canonical/verify.ts",

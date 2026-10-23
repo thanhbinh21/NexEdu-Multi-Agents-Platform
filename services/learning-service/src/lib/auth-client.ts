@@ -61,6 +61,9 @@ export async function checkCreatorMutationEligibility(
   userRole: string | undefined,
   traceId = '',
 ): Promise<CreatorMutationDecision> {
+  if (String(userRole || '').trim().toUpperCase() === 'INSTRUCTOR') {
+    return { allowed: false, statusCode: 403, message: 'Instructor role is retired; Creator role is required' };
+  }
   if (canonicalRole(userRole) !== 'creator') return { allowed: true };
 
   try {
@@ -91,7 +94,7 @@ export async function checkCreatorMutationEligibility(
     if (body.data.eligible === false) return { allowed: false, statusCode: 403, message: 'Creator account or credential is not eligible for mutation' };
 
     const eligibility = body.data;
-    const creatorRole = eligibility.role === 'CREATOR' || eligibility.role === 'INSTRUCTOR';
+    const creatorRole = eligibility.role === 'CREATOR';
     if (!creatorRole || eligibility.accountStatus !== 'ACTIVE' || eligibility.credentialStatus !== 'ACTIVE') {
       return { allowed: false, statusCode: 503, message: 'Creator eligibility response is unavailable; mutation remains blocked' };
     }

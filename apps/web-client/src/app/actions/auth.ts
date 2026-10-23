@@ -20,12 +20,12 @@ interface AuthResponse {
     name: string;
     username: string | null;
     avatar?: string | null;
-    role: 'LEARNER' | 'CREATOR' | 'ADMIN' | 'STUDENT' | 'INSTRUCTOR';
+    role: 'LEARNER' | 'CREATOR' | 'ADMIN' | 'STUDENT';
   };
   accessToken?: string;
 }
 
-type UserRole = 'LEARNER' | 'CREATOR' | 'ADMIN' | 'STUDENT' | 'INSTRUCTOR';
+type UserRole = 'LEARNER' | 'CREATOR' | 'ADMIN' | 'STUDENT';
 
 interface TokenPayload {
   userId: string;
@@ -65,7 +65,8 @@ function clearAuthCookie(cookieStore: CookieStore, name: string) {
 function normalizeRole(role?: string | null): UserRole {
   if (!role) return 'LEARNER';
   const normalized = role.toUpperCase();
-  if (normalized === 'INSTRUCTOR' || normalized === 'CREATOR') return 'CREATOR';
+  // Access tokens issued before the role migration may remain valid briefly.
+  if (normalized === 'CREATOR' || normalized === 'INSTRUCTOR') return 'CREATOR';
   if (normalized === 'LEARNER' || normalized === 'STUDENT') return 'LEARNER';
   if (normalized === 'ADMIN') return 'ADMIN';
   return 'LEARNER';

@@ -32,7 +32,8 @@ describe('Creator eligibility response contract', () => {
     await expect(fetchCreatorEligibility('creator-1')).resolves.toEqual(eligibility);
   });
 
-  it.each(['CREATOR', 'INSTRUCTOR'])('denies %s applicants from preparing Creator drafts before approval', async (role) => {
+  it('denies a Creator applicant from preparing drafts before approval', async () => {
+    const role = 'CREATOR';
     const eligibility = {
       eligible: false,
       role,
@@ -46,6 +47,12 @@ describe('Creator eligibility response contract', () => {
 
     await expect(checkCreatorMutationEligibility('creator-1', role, 'trace-draft'))
       .resolves.toMatchObject({ allowed: false, statusCode: 403 });
+  });
+
+  it('rejects the retired Instructor role without consulting Auth', async () => {
+    await expect(checkCreatorMutationEligibility('creator-1', 'INSTRUCTOR', 'trace-retired-role'))
+      .resolves.toMatchObject({ allowed: false, statusCode: 403 });
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('allows a currently eligible Creator using the authoritative eligibility response', async () => {

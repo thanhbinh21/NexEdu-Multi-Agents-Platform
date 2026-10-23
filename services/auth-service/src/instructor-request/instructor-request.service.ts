@@ -183,7 +183,7 @@ export class InstructorRequestService {
 
     const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { id: true, email: true, role: true, status: true } });
     if (!user) throw new HttpException({ success: false, code: 401, message: 'Không tìm thấy người dùng', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.UNAUTHORIZED);
-    if (!['CREATOR', 'INSTRUCTOR'].includes(String(user.role)) || (user.status && user.status !== 'ACTIVE')) {
+    if (user.role !== 'CREATOR' || (user.status && user.status !== 'ACTIVE')) {
       const inactive = Boolean(user.status && user.status !== 'ACTIVE');
       const message = inactive
         ? 'Tài khoản hiện chưa hoạt động. Vui lòng khôi phục quyền truy cập trước khi gửi hồ sơ Creator.'
@@ -280,7 +280,7 @@ export class InstructorRequestService {
         HttpStatus.NOT_FOUND,
       );
     }
-    if (!['CREATOR', 'INSTRUCTOR'].includes(String(user.role))) {
+    if (user.role !== 'CREATOR') {
       throw new HttpException(
         { success: false, code: 403, message: 'Trạng thái hồ sơ này chỉ dành cho tài khoản Creator riêng.', data: null, trace_id: traceId } as ApiResponse<null>,
         HttpStatus.FORBIDDEN,
@@ -351,7 +351,7 @@ export class InstructorRequestService {
     const request = await this.prisma.$transaction(async (tx) => {
         const applicant = await tx.user.findUnique({ where: { id: found.userId }, select: { role: true, status: true } });
         if (!applicant || applicant.status !== 'ACTIVE') throw new HttpException('Applicant is not active', HttpStatus.CONFLICT);
-        if (!['CREATOR', 'INSTRUCTOR'].includes(String(applicant.role))) {
+        if (applicant.role !== 'CREATOR') {
           throw new HttpException({ success: false, code: 409, message: 'Không thể duyệt hồ sơ này: tài khoản không phải Creator. Learner cần đăng ký tài khoản Creator riêng.', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.CONFLICT);
         }
         const transition = await tx.instructorRequest.updateMany({ where: { id, status: 'pending' }, data: { status: 'approved', rejectionReason: null, reviewedBy: adminId, reviewedAt: new Date() } });

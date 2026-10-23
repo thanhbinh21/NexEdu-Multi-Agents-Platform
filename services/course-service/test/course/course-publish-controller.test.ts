@@ -300,11 +300,11 @@ describe('Course publish command', () => {
     }));
   });
 
-  it('keeps direct publish closed to legacy Instructor roles while allowing Creator single-video Courses', async () => {
+  it('keeps direct publish closed without an approved review submission while allowing Creator single-video Courses', async () => {
     const res = response();
     await controller.publishCourse({
       ...request(),
-      user: { userId: 'owner-1', userRole: 'INSTRUCTOR' },
+      user: { userId: 'owner-1', userRole: 'CREATOR' },
     } as any, res);
     expect(res.statusCode).toBe(403);
     expect(res.body.message).toContain('require an approved review submission');

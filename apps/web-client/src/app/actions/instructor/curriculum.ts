@@ -41,7 +41,7 @@ export async function updateCurriculumOrderAction(courseId: string, orderedChapt
   );
 
   if (result.success) {
-    revalidatePath(`/instructor/courses/${courseId}/curriculum`);
+    revalidatePath(`/creator/studio/courses/${courseId}/curriculum`);
   }
   return { success: result.success, message: result.message };
 }
@@ -61,7 +61,7 @@ export async function updateLessonOrderAction(courseId: string, chapterId: strin
   );
 
   if (result.success) {
-    revalidatePath(`/instructor/courses/${courseId}/curriculum`);
+    revalidatePath(`/creator/studio/courses/${courseId}/curriculum`);
   }
   return { success: result.success, message: result.message };
 }
@@ -76,7 +76,7 @@ export async function createChapterAction(courseId: string, title: string) {
     true,
   );
 
-  revalidatePath(`/instructor/courses/${courseId}/curriculum`);
+  revalidatePath(`/creator/studio/courses/${courseId}/curriculum`);
   return { success: result.success, message: result.message, chapter: result.data };
 }
 
@@ -90,7 +90,7 @@ export async function updateChapterAction(courseId: string, chapterId: string, d
     true,
   );
 
-  revalidatePath(`/instructor/courses/${courseId}/curriculum`);
+  revalidatePath(`/creator/studio/courses/${courseId}/curriculum`);
   return { success: result.success, message: result.message, chapter: result.data };
 }
 
@@ -104,7 +104,7 @@ export async function deleteChapterAction(courseId: string, chapterId: string, e
     true,
   );
 
-  revalidatePath(`/instructor/courses/${courseId}/curriculum`);
+  revalidatePath(`/creator/studio/courses/${courseId}/curriculum`);
   return { success: result.success, message: result.message };
 }
 
@@ -136,7 +136,7 @@ export async function createLessonAction(
     true,
   );
 
-  revalidatePath(`/instructor/courses/${courseId}/curriculum`);
+  revalidatePath(`/creator/studio/courses/${courseId}/curriculum`);
   return { success: result.success, message: result.message, lesson: result.data };
 }
 
@@ -164,7 +164,7 @@ export async function updateLessonAction(
     true,
   );
 
-  revalidatePath(`/instructor/courses/${courseId}/curriculum`);
+  revalidatePath(`/creator/studio/courses/${courseId}/curriculum`);
   return { success: result.success, message: result.message, lesson: result.data };
 }
 
@@ -177,6 +177,6 @@ export async function deleteLessonAction(courseId: string, chapterId: string, le
     true,
   );
 
-  revalidatePath(`/instructor/courses/${courseId}/curriculum`);
+  revalidatePath(`/creator/studio/courses/${courseId}/curriculum`);
   return { success: result.success, message: result.message };
 }

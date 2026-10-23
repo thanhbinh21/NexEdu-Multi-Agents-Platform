@@ -1327,7 +1327,7 @@ export class CourseController {
 
   /** GET /api/instructor/certificate-templates */
   @Get('api/instructor/certificate-templates')
-  @Roles('instructor', 'admin')
+  @Roles('creator', 'admin')
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async listInstructorCertificateTemplates(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
@@ -1354,7 +1354,7 @@ export class CourseController {
 
   /** POST /api/instructor/certificate-templates */
   @Post('api/instructor/certificate-templates')
-  @Roles('instructor', 'admin')
+  @Roles('creator', 'admin')
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async createInstructorCertificateTemplate(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
@@ -1398,7 +1398,7 @@ export class CourseController {
 
   /** PUT /api/instructor/certificate-templates/:id */
   @Put('api/instructor/certificate-templates/:id')
-  @Roles('instructor', 'admin')
+  @Roles('creator', 'admin')
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async updateInstructorCertificateTemplate(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
@@ -1467,7 +1467,7 @@ export class CourseController {
 
   /** DELETE /api/instructor/certificate-templates/:id */
   @Delete('api/instructor/certificate-templates/:id')
-  @Roles('instructor', 'admin')
+  @Roles('creator', 'admin')
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async deleteInstructorCertificateTemplate(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
@@ -1529,7 +1529,7 @@ export class CourseController {
 
   /** GET /api/instructor/courses/:id/certificate-templates */
   @Get('api/instructor/courses/:id/certificate-templates')
-  @Roles('instructor', 'admin')
+  @Roles('creator', 'admin')
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async getCourseCertificateTemplates(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
@@ -1581,7 +1581,7 @@ export class CourseController {
 
   /** PUT /api/instructor/courses/:id/certificate-templates */
   @Put('api/instructor/courses/:id/certificate-templates')
-  @Roles('instructor', 'admin')
+  @Roles('creator', 'admin')
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async updateCourseCertificateTemplates(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
@@ -1675,7 +1675,7 @@ export class CourseController {
 
   /** GET /api/instructor/courses/:id/publish-guard */
   @Get('api/instructor/courses/:id/publish-guard')
-  @Roles('instructor', 'admin')
+  @Roles('creator', 'admin')
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async getCoursePublishGuard(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
@@ -1724,7 +1724,7 @@ export class CourseController {
 
   /** POST /api/instructor/courses/:id/publish-preflight - same read-only validators as publish */
   @Post('api/instructor/courses/:id/publish-preflight')
-  @Roles('instructor', 'admin')
+  @Roles('creator', 'admin')
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async preflightCoursePublish(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
@@ -1801,7 +1801,7 @@ export class CourseController {
 
   /** GET /api/courses/:id/curriculum - Lay curriculum cho giang vien/admin theo courseId */
   @Get('api/courses/:id/curriculum')
-  @Roles('instructor', 'admin')
+  @Roles('creator', 'admin')
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async getCourseCurriculum(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
@@ -1873,7 +1873,7 @@ export class CourseController {
 
   /** POST /api/courses - Tao khoa hoc moi */
   @Post('api/courses')
-  @Roles('instructor', 'admin')
+  @Roles('creator', 'admin')
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async createCourse(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
@@ -2099,7 +2099,7 @@ export class CourseController {
 
   /** PUT /api/courses/:id - Cap nhat khoa hoc */
   @Put('api/courses/:id')
-  @Roles('instructor', 'admin')
+  @Roles('creator', 'admin')
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async updateCourse(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
@@ -2233,7 +2233,7 @@ export class CourseController {
 
   /** POST /api/instructor/courses/:id/draft-save - Luu ban nhap nguyen tu (CAS + Receipt) */
   @Post('api/instructor/courses/:id/draft-save')
-  @Roles('instructor', 'admin')
+  @Roles('creator', 'admin')
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async saveInstructorCourseDraft(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
@@ -2396,7 +2396,7 @@ export class CourseController {
 
   /** POST /api/instructor/courses/:id/skill-imports - Import immutable Skill content into a Course draft. */
   @Post('api/instructor/courses/:id/skill-imports')
-  @Roles('instructor', 'admin')
+  @Roles('creator', 'admin')
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async importCreatorSkillIntoCourse(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
@@ -2623,7 +2623,7 @@ export class CourseController {
 
   /** POST /api/instructor/courses/:id/draft-archive - Luu tru ban nhap chua tung xuat ban */
   @Post('api/instructor/courses/:id/draft-archive')
-  @Roles('instructor', 'admin')
+  @Roles('creator', 'admin')
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async archiveInstructorCourseDraft(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
@@ -2705,7 +2705,7 @@ export class CourseController {
 
   /** POST /api/instructor/courses/:id/draft-restore - Khoi phuc ban nhap luu tru */
   @Post('api/instructor/courses/:id/draft-restore')
-  @Roles('instructor', 'admin')
+  @Roles('creator', 'admin')
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async restoreInstructorCourseDraft(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
@@ -2787,7 +2787,7 @@ export class CourseController {
 
   /** GET /api/instructor/courses/:id/preview - Private draft preview */
   @Get('api/instructor/courses/:id/preview')
-  @Roles('instructor', 'admin')
+  @Roles('creator', 'admin')
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async getInstructorCoursePreview(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
@@ -2819,7 +2819,7 @@ export class CourseController {
 
   /** GET /api/instructor/courses/:id/workflow - Chi tiet trang thai workflow & submissions */
   @Get('api/instructor/courses/:id/workflow')
-  @Roles('instructor', 'admin')
+  @Roles('creator', 'admin')
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async getInstructorCourseWorkflow(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
@@ -2907,7 +2907,7 @@ export class CourseController {
 
   /** POST /api/instructor/courses/:id/submissions - Gui ban nhap de xet duyet */
   @Post('api/instructor/courses/:id/submissions')
-  @Roles('instructor', 'admin')
+  @Roles('creator', 'admin')
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async submitCourseForReview(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
@@ -2946,7 +2946,7 @@ export class CourseController {
 
   /** POST /api/instructor/submissions/:id/withdraw - Rut ban gui xet duyet */
   @Post('api/instructor/submissions/:id/withdraw')
-  @Roles('instructor', 'admin')
+  @Roles('creator', 'admin')
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async withdrawCourseSubmission(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
@@ -2985,7 +2985,7 @@ export class CourseController {
 
   /** POST /api/courses/:id/publish - Xuat ban khoa hoc (chi owner/admin) */
   @Post('api/courses/:id/publish')
-  @Roles('instructor', 'admin')
+  @Roles('creator', 'admin')
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async publishCourse(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
@@ -3334,7 +3334,7 @@ export class CourseController {
 
   /** DELETE /api/courses/:id - Xoa khoa hoc (chi DRAFT, admin duoc phep) */
   @Delete('api/courses/:id')
-  @Roles('instructor', 'admin')
+  @Roles('creator', 'admin')
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async deleteCourse(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();

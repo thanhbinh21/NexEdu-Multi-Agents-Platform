@@ -1,0 +1,45 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const callApiMock = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/api-client', () => ({ callApi: callApiMock }));
+
+import { getInstructorEarningsSummaryAction } from './earnings';
+
+describe('Creator earnings summary action', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('preserves a verified zero balance returned by the Payment owner', async () => {
+    const response = {
+      success: true,
+      code: 200,
+      message: 'Summary fetched',
+      data: {
+        grossSales: 0,
+        platformFees: 0,
+        totalEarned: 0,
+        availableBalance: 0,
+        pendingBalance: 0,
+        allocatedBalance: 0,
+        withdrawnBalance: 0,
+        totalOrders: 0,
+        refundGrossAmount: 0,
+        refundNetAmount: 0,
+        refundOrderCount: 0,
+        refundedAfterPayoutGrossAmount: 0,
+        refundedAfterPayoutNetAmount: 0,
+        refundedAfterPayoutCount: 0,
+      },
+    };
+    callApiMock.mockResolvedValueOnce(response);
+
+    await expect(getInstructorEarningsSummaryAction()).resolves.toEqual(response);
+    expect(callApiMock).toHaveBeenCalledWith('/payment/api/instructor/earnings/summary', { method: 'GET' }, true);
+  });
+
+  it('preserves owner API errors instead of manufacturing a zero balance', async () => {
+    const response = { success: false, code: 503, message: 'Payment unavailable', data: null };
+    callApiMock.mockResolvedValueOnce(response);
+
+    await expect(getInstructorEarningsSummaryAction()).resolves.toEqual(response);
+  });
+});

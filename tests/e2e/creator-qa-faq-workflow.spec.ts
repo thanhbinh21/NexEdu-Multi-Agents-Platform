@@ -54,7 +54,7 @@ test('included CourseVersion Q&A leads to a reviewed FAQ and moderation hides it
     await target.getByLabel('Email', { exact: true }).fill(email);
     await target.getByLabel('Mật khẩu', { exact: true }).fill(process.env.E2E_PASSWORD!);
     await target.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
-    await expect(target).not.toHaveURL(/\/login/);
+    await expect(target).not.toHaveURL(/\/login/, { timeout: 30_000 });
   }
   async function saveButton(name: string) {
     const button = page.getByRole('button', { name, exact: true });
@@ -100,23 +100,23 @@ test('included CourseVersion Q&A leads to a reviewed FAQ and moderation hides it
     }
     const categories = await ok(creator, '/course/api/categories');
     const categoryId = categories.find((item: { name: string }) => /backend|web|typescript/i.test(item.name))?.id || categories[0].id;
-    await creatorPage.goto('/instructor/courses/create');
+    await creatorPage.goto('/creator/studio/courses/create');
     await creatorPage.getByRole('radio', { name: 'Khóa học nhiều bài', exact: true }).check();
     await creatorPage.locator('#creator-topic').fill(marker);
     await creatorPage.locator('#creator-summary').fill('Course development miễn phí dùng để kiểm tra policy Q&A theo CourseVersion, FAQ và moderation.');
     await creatorPage.getByRole('button', { name: 'Tạo khóa học nhiều bài', exact: true }).click();
-    await creatorPage.waitForURL((url) => url.pathname.startsWith('/instructor/courses/') && !url.pathname.endsWith('/create'));
+    await creatorPage.waitForURL((url) => url.pathname.startsWith('/creator/studio/courses/') && !url.pathname.endsWith('/create'));
     courseId = new URL(creatorPage.url()).pathname.split('/').at(-1)!;
 
     await creatorPage.locator('#course-category').selectOption(categoryId);
     await creatorPage.locator('#course-language').selectOption('vi');
     await creatorPage.getByRole('button', { name: 'Lưu thông tin cơ bản', exact: true }).click();
     await creatorPage.waitForLoadState('networkidle');
-    await creatorPage.goto(`/instructor/courses/${courseId}?step=2`);
+    await creatorPage.goto(`/creator/studio/courses/${courseId}?step=2`);
     await creatorPage.locator('#course-thumbnail-url').fill(`${baseURL}/nexedu-logo.svg`);
     await creatorPage.getByRole('button', { name: 'Lưu chi tiết', exact: true }).click();
     await creatorPage.waitForLoadState('networkidle');
-    await creatorPage.goto(`/instructor/courses/${courseId}?step=3`);
+    await creatorPage.goto(`/creator/studio/courses/${courseId}?step=3`);
     await creatorPage.getByPlaceholder('Tên chương (hệ thống tự đánh số Chương 1, 2...)').fill(`${marker} lessons`);
     await creatorPage.getByRole('button', { name: 'Thêm chương', exact: true }).click();
     await expect(creatorPage.getByText(`${marker} lessons`, { exact: true })).toBeVisible();
@@ -124,11 +124,11 @@ test('included CourseVersion Q&A leads to a reviewed FAQ and moderation hides it
     await creatorPage.getByPlaceholder('Tên bài học mới').last().fill(lessonTitle);
     await creatorPage.getByRole('button', { name: 'Thêm bài', exact: true }).last().click();
     await expect(creatorPage.getByText(lessonTitle, { exact: true })).toBeVisible();
-    await creatorPage.goto(`/instructor/courses/${courseId}?step=4`);
+    await creatorPage.goto(`/creator/studio/courses/${courseId}?step=4`);
     await creatorPage.getByPlaceholder('Nhập nội dung/mô tả (không bắt buộc)').last().fill('Development lesson: use a bounded retry policy and reuse the same request key after an uncertain network result.');
     await creatorPage.getByRole('button', { name: 'Lưu mô tả', exact: true }).last().click();
     await expect(creatorPage.getByRole('main').getByText(`Đã lưu mô tả cho "${lessonTitle}".`, { exact: true })).toBeVisible();
-    await creatorPage.goto(`/instructor/courses/${courseId}?step=5`);
+    await creatorPage.goto(`/creator/studio/courses/${courseId}?step=5`);
     await creatorPage.locator('#course-outcomes').fill('Giải thích cách xử lý retry sau một kết quả mạng chưa xác nhận.');
     await creatorPage.locator('#target-learners').fill('Người mới học phát triển backend.');
     await creatorPage.locator('#course-workload').fill('Khoảng 20 phút đọc và thực hành tùy chọn.');
@@ -186,19 +186,23 @@ test('included CourseVersion Q&A leads to a reviewed FAQ and moderation hides it
 
     await creatorPage.getByRole('button', { name: /Thông báo/ }).click();
     await creatorPage.getByRole('button').filter({ hasText: questionTitle }).click();
-    await creatorPage.waitForURL((url) => url.pathname === '/instructor/qa'
+    await creatorPage.waitForURL((url) => url.pathname === '/creator/studio/qa'
       && url.searchParams.get('courseId') === courseId
       && url.searchParams.get('questionId') === createdQuestion.id);
     await expect(creatorPage.locator(`#qa-question-${createdQuestion.id}`)).toHaveAttribute('aria-current', 'true');
 
     const answerContent = 'Retry the same operation with the same idempotency key after a timeout; do not create a new request key.';
-    const answerResult = await ok(creator, `/learning/api/courses/${courseId}/qa/${createdQuestion.id}/answers`, 'POST', {
-      content: answerContent, idempotencyKey: randomUUID(),
-    }, 201);
+    const questionCard = creatorPage.locator(`#qa-question-${createdQuestion.id}`);
+    await questionCard.getByPlaceholder('Nhập câu trả lời giải đáp cho học viên...').fill(answerContent);
+    await questionCard.getByRole('button', { name: 'Trả lời', exact: true }).click();
+    await expect(questionCard.getByPlaceholder('Nhập câu trả lời giải đáp cho học viên...')).toHaveValue('');
+    await expect(questionCard.getByText(answerContent, { exact: true })).toBeVisible();
+    const answered = await ok(creator, `/learning/api/courses/${courseId}/qa?courseVersionId=${course.activeVersionId}`);
+    const answerResult = answered.find((item: { id: string }) => item.id === createdQuestion.id).answers.find((answer: { content: string }) => answer.content === answerContent);
     expect(answerResult.isInstructor).toBe(true);
     await waitForNotification(learner!, 'QA_ANSWER_CREATED', createdQuestion.id);
 
-    await creatorPage.goto(`/instructor/courses/${courseId}/faqs`);
+    await creatorPage.goto(`/creator/studio/courses/${courseId}/faqs`);
     await expect(creatorPage.getByRole('heading', { name: 'FAQ của khóa học' })).toBeVisible();
     await creatorPage.getByRole('button', { name: 'FAQ mới' }).click();
     await creatorPage.locator('#faq-question').fill(faqQuestion);

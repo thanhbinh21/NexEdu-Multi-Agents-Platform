@@ -54,7 +54,8 @@ describe('Payment creator mutation eligibility', () => {
       .resolves.toEqual({ kind: 'UNAVAILABLE' });
   });
 
-  it.each(['CREATOR', 'INSTRUCTOR'])('allows an Auth-confirmed eligible %s identity', async (role) => {
+  it('allows an Auth-confirmed eligible Creator identity', async () => {
+    const role = 'CREATOR';
     fetchMock.mockResolvedValue(eligibilityResponse(eligibilityBody({ role })));
 
     await expect(checkCreatorMutationEligibility('creator-1', role, 'trace-eligible'))
@@ -99,7 +100,7 @@ describe('Payment creator mutation eligibility', () => {
   it('blocks a valid response that reports the Creator as ineligible', async () => {
     fetchMock.mockResolvedValue(eligibilityResponse(eligibilityBody({ eligible: false, credentialStatus: 'REVOKED', credential: null })));
 
-    await expect(checkCreatorMutationEligibility('creator-1', 'INSTRUCTOR', 'trace-revoked'))
+    await expect(checkCreatorMutationEligibility('creator-1', 'CREATOR', 'trace-revoked'))
       .resolves.toMatchObject({ allowed: false, statusCode: 403 });
   });
 
@@ -142,13 +143,15 @@ describe('Payment creator mutation eligibility', () => {
   it('does not treat non-Creator roles as eligible for payout mutations', async () => {
     await expect(checkCreatorMutationEligibility('admin-1', 'ADMIN', 'trace-admin'))
       .resolves.toMatchObject({ allowed: false, statusCode: 403 });
+    await expect(checkCreatorMutationEligibility('creator-1', 'INSTRUCTOR', 'trace-retired-role'))
+      .resolves.toMatchObject({ allowed: false, statusCode: 403 });
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('fails closed as unavailable when Auth cannot be reached', async () => {
     fetchMock.mockRejectedValue(new Error('Auth unavailable'));
 
-    await expect(checkCreatorMutationEligibility('creator-1', 'INSTRUCTOR', 'trace-unavailable'))
+    await expect(checkCreatorMutationEligibility('creator-1', 'CREATOR', 'trace-unavailable'))
       .resolves.toMatchObject({ allowed: false, statusCode: 503 });
   });
 });

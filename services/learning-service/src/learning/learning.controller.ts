@@ -321,7 +321,7 @@ export class LearningController {
       if (!canPreviewAsOwnerOrAdmin
         && !hasActiveLearnerPin
         && course.instructorId === userId
-        && ['CREATOR', 'INSTRUCTOR'].includes(actorRole)) {
+        && actorRole === 'CREATOR') {
         const eligibility = await checkCreatorMutationEligibility(userId, actorRole, traceId);
         if (!eligibility.allowed && eligibility.statusCode === 503) {
           throw new ServiceUnavailableException(eligibility.message);
@@ -2040,14 +2040,24 @@ export class LearningController {
         courseTitle: course?.title || null,
         courseSlug: course?.slug || null,
         lessonTitle: lesson?.title || null,
-        answers: (question.answers || []).map((answer: any) => ({
-          ...answer,
-          userName: usersMap[answer.userId]?.name || 'Người dùng',
-          userRole: usersMap[answer.userId]?.role || 'STUDENT',
-          isInstructor: usersMap[answer.userId]?.role === 'INSTRUCTOR' || usersMap[answer.userId]?.role === 'CREATOR' || usersMap[answer.userId]?.role === 'ADMIN',
-        })),
+        answers: (question.answers || []).map((answer: any) => {
+          const userRole = usersMap[answer.userId]?.role || 'STUDENT';
+          const isCreator = userRole === 'CREATOR' || userRole === 'ADMIN';
+          return {
+            ...answer,
+            userName: usersMap[answer.userId]?.name || 'Người dùng',
+            userRole,
+            isCreator,
+            isInstructor: isCreator,
+          };
+        }),
       };
     });
+  }
+
+  private presentQaAnswer(answer: any) {
+    const isCreator = Boolean(answer.isInstructor) || answer.userRole === 'CREATOR' || answer.userRole === 'ADMIN';
+    return { ...answer, isCreator, isInstructor: isCreator };
   }
 
   @Get('api/qa/my')
@@ -2118,9 +2128,10 @@ export class LearningController {
       }
 
       const isAdmin = userRole === 'ADMIN';
-      const hasCreatorRole = userRole === 'INSTRUCTOR' || userRole === 'CREATOR';
+      const hasCreatorRole = userRole === 'CREATOR';
+      const isThreadAuthor = question.userId === userId;
       let isCourseOwner = false;
-      if (!isAdmin && hasCreatorRole && question.courseId) {
+      if (!isAdmin && hasCreatorRole && !isThreadAuthor && question.courseId) {
         let course;
         try {
           course = await getCourseById(question.courseId, { throwOnUnavailable: true });
@@ -2129,7 +2140,7 @@ export class LearningController {
         }
         isCourseOwner = course?.instructorId === userId;
       }
-      if (!isAdmin && !isCourseOwner) {
+      if (!isAdmin && !isCourseOwner && !isThreadAuthor) {
         if (!question.courseId) {
           return res.status(403).json({ success: false, code: 403, message: 'Bạn không có quyền xem thread Q&A này', data: null, trace_id: traceId });
         }
@@ -2198,7 +2209,7 @@ export class LearningController {
       const userRole = String(req.user?.userRole || req.headers['x-user-role'] || '').toUpperCase();
       const isEnrolled = Boolean(enrollment && !enrollment.revokedAt);
       const isAdmin = userRole === 'ADMIN';
-      const hasCreatorRole = userRole === 'INSTRUCTOR' || userRole === 'CREATOR';
+      const hasCreatorRole = userRole === 'CREATOR';
       let isCourseOwner = false;
       if (!isAdmin && hasCreatorRole) {
         let course;
@@ -2224,6 +2235,9 @@ export class LearningController {
       let pinnedVersion: CourseVersionInfo | null = null;
       let includesLegacyThreads = false;
       const isLearnerRead = isEnrolled && !isAdmin && !isCourseOwner;
+      if (isLearnerRead && !enrollment?.courseVersionId) {
+        return res.status(409).json({ success: false, code: 409, message: 'Enrollment chưa được pin vào CourseVersion', data: null, trace_id: traceId });
+      }
       if (isLearnerRead && enrollment?.courseVersionId) {
         try {
           pinnedVersion = await getCourseVersionById(enrollment.courseVersionId, { throwOnUnavailable: true });
@@ -2242,10 +2256,6 @@ export class LearningController {
           return res.status(400).json({ success: false, code: 400, message: 'Bài học không thuộc CourseVersion đã ghim', data: null, trace_id: traceId });
         }
       }
-      if (isLearnerRead && !enrollment?.courseVersionId && lessonId) {
-        return res.status(400).json({ success: false, code: 400, message: 'Enrollment chưa được pin vào CourseVersion để lọc theo bài học', data: null, trace_id: traceId });
-      }
-
       let selectedOwnerVersionId: string | undefined;
       if (!isLearnerRead && requestedVersionId) {
         let selectedVersion: CourseVersionInfo | null;
@@ -2313,12 +2323,17 @@ export class LearningController {
         ...q,
         userName: usersMap[q.userId]?.name || 'Học viên',
         userRole: usersMap[q.userId]?.role || 'STUDENT',
-        answers: q.answers.map((a) => ({
-          ...a,
-          userName: usersMap[a.userId]?.name || 'Người dùng',
-          userRole: usersMap[a.userId]?.role || 'STUDENT',
-          isInstructor: usersMap[a.userId]?.role === 'INSTRUCTOR' || usersMap[a.userId]?.role === 'CREATOR' || usersMap[a.userId]?.role === 'ADMIN',
-        })),
+        answers: q.answers.map((a) => {
+          const userRole = usersMap[a.userId]?.role || 'STUDENT';
+          const isCreator = userRole === 'CREATOR' || userRole === 'ADMIN';
+          return {
+            ...a,
+            userName: usersMap[a.userId]?.name || 'Người dùng',
+            userRole,
+            isCreator,
+            isInstructor: isCreator,
+          };
+        }),
       }));
 
       return res.status(200).json({
@@ -2495,7 +2510,7 @@ export class LearningController {
         where: { userId_courseId: { userId, courseId } },
       });
 
-      const hasCreatorRole = userRole === 'INSTRUCTOR' || userRole === 'CREATOR';
+      const hasCreatorRole = userRole === 'CREATOR';
       let course = null;
       if (hasCreatorRole) {
         try {
@@ -2510,13 +2525,13 @@ export class LearningController {
           return res.status(503).json({ success: false, code: 503, message: 'Course owner is unavailable; retry this answer', data: null, trace_id: traceId });
         }
       }
-      const isInstructor = userRole === 'ADMIN' || course?.instructorId === userId;
+      const canAnswerWithoutEnrollment = userRole === 'ADMIN' || course?.instructorId === userId;
 
-      if ((!enrollment || enrollment.revokedAt) && !isInstructor) {
-        return res.status(403).json({ success: false, code: 403, message: 'Chỉ học viên hoặc giảng viên mới được trả lời', data: null, trace_id: traceId });
+      if ((!enrollment || enrollment.revokedAt) && !canAnswerWithoutEnrollment) {
+        return res.status(403).json({ success: false, code: 403, message: 'Cần enrollment đang hiệu lực hoặc quyền Creator sở hữu Course để trả lời', data: null, trace_id: traceId });
       }
 
-      if (isInstructor && userRole !== 'ADMIN') {
+      if (canAnswerWithoutEnrollment && userRole !== 'ADMIN') {
         const eligibility = await checkCreatorMutationEligibility(userId, userRole, traceId);
         if (!eligibility.allowed) {
           return res.status(eligibility.statusCode).json({
@@ -2531,7 +2546,7 @@ export class LearningController {
 
       if (
         question.courseVersionId &&
-        !isInstructor &&
+        !canAnswerWithoutEnrollment &&
         enrollment?.courseVersionId !== question.courseVersionId
       ) {
         return res.status(403).json({ success: false, code: 403, message: 'Thread Q&A này thuộc phiên bản khóa học khác', data: null, trace_id: traceId });
@@ -2551,7 +2566,7 @@ export class LearningController {
         if (!creatorAllowsDedicatedQa(threadVersion.creatorContent, threadVersion.completionPolicy?.supportPromise)) {
           return res.status(403).json({ success: false, code: 403, message: 'Nội dung này không bao gồm Q&A riêng với Creator', data: null, trace_id: traceId });
         }
-      } else if (!isInstructor && enrollment?.courseVersionId) {
+      } else if (!canAnswerWithoutEnrollment && enrollment?.courseVersionId) {
         let pinnedVersion;
         try {
           pinnedVersion = await getCourseVersionById(enrollment.courseVersionId, { throwOnUnavailable: true });
@@ -2572,11 +2587,11 @@ export class LearningController {
         });
         if (existing) {
           if (existing.content !== normalizedContent) return res.status(409).json({ success: false, code: 409, message: 'Idempotency key was already used for a different answer', data: null, trace_id: traceId });
-          return res.status(200).json({ success: true, code: 200, message: 'Answer request already completed', data: existing, trace_id: traceId });
+          return res.status(200).json({ success: true, code: 200, message: 'Answer request already completed', data: this.presentQaAnswer(existing), trace_id: traceId });
         }
       }
       const answer = await this.prisma.$transaction(async (tx) => {
-        if (!isInstructor && enrollment) {
+        if (!canAnswerWithoutEnrollment && enrollment) {
           await tx.$queryRaw`SELECT id FROM "enrollments" WHERE id = ${enrollment.id} FOR UPDATE`;
           const current = await tx.enrollment.findUnique({ where: { id: enrollment.id } });
           if (!current || current.revokedAt || current.courseVersionId !== enrollment.courseVersionId) {
@@ -2590,7 +2605,7 @@ export class LearningController {
             userId,
             userRole,
             content: normalizedContent,
-            isInstructor,
+            isInstructor: canAnswerWithoutEnrollment,
             ...(idempotencyKey ? { clientRequestId: idempotencyKey } : {}),
           },
         });
@@ -2600,7 +2615,7 @@ export class LearningController {
           data: { isAnswered: true },
         });
 
-        if (isInstructor && question.userId !== userId) {
+        if (canAnswerWithoutEnrollment && question.userId !== userId) {
           await enqueueQaAnswerCreatedOutbox(tx, {
             answer_id: created.id,
             question_id: question.id,
@@ -2620,7 +2635,7 @@ export class LearningController {
         success: true,
         code: 201,
         message: 'Answer created successfully',
-        data: answer,
+        data: this.presentQaAnswer(answer),
         trace_id: traceId,
       });
     } catch (err) {
@@ -2633,7 +2648,7 @@ export class LearningController {
             where: { userId_questionId_clientRequestId: { userId, questionId, clientRequestId: idempotencyKey } },
           });
           if (existing?.content === content.trim()) {
-            return res.status(200).json({ success: true, code: 200, message: 'Answer request already completed', data: existing, trace_id: traceId });
+          return res.status(200).json({ success: true, code: 200, message: 'Answer request already completed', data: this.presentQaAnswer(existing), trace_id: traceId });
           }
           return res.status(409).json({ success: false, code: 409, message: 'Idempotency key was already used for a different answer', data: null, trace_id: traceId });
         } catch (replayError) {
@@ -2681,7 +2696,7 @@ export class LearningController {
 
       if (isAdmin) {
         courseVersionId = requestedVersionId;
-      } else if (userRole === 'CREATOR' || userRole === 'INSTRUCTOR') {
+      } else if (userRole === 'CREATOR') {
         try {
           course = await getCourseById(courseId, { throwOnUnavailable: true });
         } catch {

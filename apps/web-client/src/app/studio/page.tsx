@@ -17,11 +17,11 @@ export default function StudioEntryPage() {
   const isHydrated = useHydrated();
   const { user, isAuthenticated, isLoading } = useAppSelector((state) => state.auth);
   const role = user?.role?.toUpperCase();
-  const isCreatorAccount = role === 'CREATOR' || role === 'INSTRUCTOR';
+  const isCreatorAccount = role === 'CREATOR';
 
   useEffect(() => {
     if (!isHydrated || isLoading || !isAuthenticated || !user?.id || !isCreatorAccount) return;
-    return scheduleTask(() => router.replace('/instructor'));
+    return scheduleTask(() => router.replace('/creator/studio'));
   }, [isAuthenticated, isCreatorAccount, isHydrated, isLoading, router, user?.id]);
 
   if (!isHydrated || isLoading) {
@@ -37,7 +37,7 @@ export default function StudioEntryPage() {
             <CardHeader><CardTitle>Đăng nhập để tiếp tục</CardTitle><CardDescription>Tài khoản Creator là identity riêng. Đăng ký Creator chưa tự cấp quyền authoring.</CardDescription></CardHeader>
             <CardContent className="flex flex-wrap gap-3">
               <Button asChild><Link href="/register/creator">Đăng ký Creator</Link></Button>
-              <Button asChild variant="outline"><Link href={withReturnIntent('/login', '/studio')}>Đăng nhập Creator</Link></Button>
+              <Button asChild variant="outline"><Link href={withReturnIntent('/login', '/creator/studio')}>Đăng nhập Creator</Link></Button>
             </CardContent>
           </Card>
         </div>

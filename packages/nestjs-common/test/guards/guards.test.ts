@@ -2,7 +2,7 @@ import { HttpException, type ExecutionContext } from '@nestjs/common';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AuthGuard } from '../../src/guards/auth.guard';
 import { InternalGuard } from '../../src/guards/internal.guard';
-import { AdminGuard, InstructorGuard, canonicalRole } from '../../src/guards/roles.guard';
+import { AdminGuard, CreatorGuard, canonicalRole } from '../../src/guards/roles.guard';
 import { createInternalToken } from '../../src/governance';
 
 function makeJwt(payload: Record<string, unknown>): string {
@@ -83,10 +83,10 @@ describe('AuthGuard', () => {
 });
 
 describe('canonical account roles', () => {
-  it('maps legacy student/instructor vocabulary to learner/creator', () => {
+  it('maps Student to Learner while keeping Creator as the only Creator role', () => {
     expect(canonicalRole('STUDENT')).toBe('learner');
     expect(canonicalRole('LEARNER')).toBe('learner');
-    expect(canonicalRole('INSTRUCTOR')).toBe('creator');
+    expect(canonicalRole('INSTRUCTOR')).toBe('instructor');
     expect(canonicalRole('CREATOR')).toBe('creator');
     expect(canonicalRole('ADMIN')).toBe('admin');
   });
@@ -221,10 +221,10 @@ describe('InternalGuard', () => {
   });
 });
 
-describe('InstructorGuard', () => {
-  const guard = new InstructorGuard();
+describe('CreatorGuard', () => {
+  const guard = new CreatorGuard();
 
-  it('allows CREATOR and INSTRUCTOR roles', () => {
+  it('allows the CREATOR role', () => {
     const { context: ctxCreator, req: reqCreator } = createHttpContext({
       'x-user-id': 'creator-1',
       'x-user-role': 'CREATOR',
@@ -233,13 +233,16 @@ describe('InstructorGuard', () => {
     expect(guard.canActivate(ctxCreator)).toBe(true);
     expect(reqCreator.userId).toBe('creator-1');
 
-    const { context: ctxInstructor, req: reqInstructor } = createHttpContext({
+  });
+
+  it('rejects the retired INSTRUCTOR role', () => {
+    const { context } = createHttpContext({
       'x-user-id': 'instructor-1',
       'x-user-role': 'INSTRUCTOR',
-      'x-trace-id': 'trace-inst-2',
+      'x-trace-id': 'trace-retired-role',
     });
-    expect(guard.canActivate(ctxInstructor)).toBe(true);
-    expect(reqInstructor.userId).toBe('instructor-1');
+
+    expect(() => guard.canActivate(context)).toThrow(HttpException);
   });
 
   it('allows ADMIN role to access creator routes', () => {

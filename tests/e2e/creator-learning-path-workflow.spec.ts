@@ -183,10 +183,7 @@ test('Creator path requires an active credential, receives independent Admin rev
     guestPage.on('pageerror', (error) => pageErrors.push(error.message));
     await guestPage.goto('/creator-paths');
     await expect(guestPage.getByRole('heading', { name: pathTitle, exact: true })).toBeVisible();
-    await guestPage.getByRole('region', { name: 'Lộ trình Creator đã xuất bản' })
-      .filter({ hasText: pathTitle })
-      .getByRole('link', { name: 'Xem lộ trình' })
-      .click();
+    await guestPage.locator(`a[href="/creator-paths/${pathSlug}"]`).click();
     await expect(guestPage.getByRole('heading', { name: pathTitle, exact: true })).toBeVisible();
     await expect(guestPage.getByRole('link', { name: 'Mở tài liệu' })).toHaveAttribute('href', 'https://developer.mozilla.org/');
     await guestPage.setViewportSize({ width: 390, height: 844 });

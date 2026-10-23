@@ -116,7 +116,7 @@ export async function checkCreatorMutationEligibility(
   traceId = '',
 ): Promise<CreatorMutationDecision> {
   const role = String(userRole || '').trim().toUpperCase();
-  if (role !== 'CREATOR' && role !== 'INSTRUCTOR') {
+  if (role !== 'CREATOR') {
     return { allowed: false, statusCode: 403, message: 'Creator credential is not available for mutation' };
   }
 
@@ -158,7 +158,7 @@ export async function checkCreatorMutationEligibility(
     }
     if (!eligible) return { allowed: false, statusCode: 403, message: 'Creator account or credential is not eligible for mutation' };
 
-    const creatorRole = eligibility.role === 'CREATOR' || eligibility.role === 'INSTRUCTOR';
+    const creatorRole = eligibility.role === 'CREATOR';
     const accountStatuses = ['ACTIVE', 'BANNED', 'SUSPENDED'];
     const credentialStatuses = ['ACTIVE', 'REVOKED', 'SUSPENDED'];
     const credentialStatus = eligibility.credentialStatus;

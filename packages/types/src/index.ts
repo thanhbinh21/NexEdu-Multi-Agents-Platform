@@ -22,7 +22,7 @@ export function createErrorResponse(message: string, code = 500, traceId = ''): 
 export interface UserContext {
   userId: string;
   email: string;
-  role: 'student' | 'instructor' | 'learner' | 'creator' | 'admin';
+  role: 'student' | 'learner' | 'creator' | 'admin';
 }
 
 // Headers tu Kong Gateway

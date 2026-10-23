@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Readable } from 'node:stream';
+import { Reflector } from '@nestjs/core';
+import { RoleGuard } from '@lms/nestjs-common';
 import { UploadController } from '../../src/upload/upload.controller.js';
 
 const { mockFs, mockFileHandle, mockGetAbsolutePath } = vi.hoisted(() => {
@@ -47,6 +49,21 @@ vi.mock('@lms/logger', () => {
 });
 
 describe('UploadController', () => {
+  it('permits canonical Creator external media registration and rejects the retired role', () => {
+    const guard = new RoleGuard(new Reflector());
+    const context = (role: string): any => ({
+      getHandler: () => UploadController.prototype.registerExternalMedia,
+      getClass: () => UploadController,
+      switchToHttp: () => ({
+        getRequest: () => ({ headers: { 'x-user-id': 'creator-fixture', 'x-user-role': role } }),
+        getResponse: () => ({ locals: {} }),
+      }),
+    });
+    expect(guard.canActivate(context('CREATOR'))).toBe(true);
+    expect(() => guard.canActivate(context('INSTRUCTOR'))).toThrow();
+    expect(() => guard.canActivate(context('LEARNER'))).toThrow();
+  });
+
   let uploadController: UploadController;
   let prismaMock: any;
   let storageServiceMock: any;
@@ -162,7 +179,7 @@ describe('UploadController', () => {
       const jsonMock = vi.fn();
       const res: any = {
         status: vi.fn().mockReturnValue({ json: jsonMock }),
-        locals: { userId: 'foreign-instructor', userRole: 'INSTRUCTOR' },
+        locals: { userId: 'foreign-creator', userRole: 'CREATOR' },
       };
 
       await uploadController.requestPresignedUpload(req, res);
@@ -867,7 +884,7 @@ describe('UploadController', () => {
       const jsonMock = vi.fn();
       const res: any = {
         status: vi.fn().mockReturnValue({ json: jsonMock }),
-        locals: { userId: 'user-owner', userRole: 'INSTRUCTOR' },
+        locals: { userId: 'user-owner', userRole: 'CREATOR' },
       };
       prismaMock.mediaAsset.findUnique.mockResolvedValue(pendingPrivateAsset());
 
@@ -887,7 +904,7 @@ describe('UploadController', () => {
       const jsonMock = vi.fn();
       const res: any = {
         status: vi.fn().mockReturnValue({ json: jsonMock }),
-        locals: { userId: 'user-owner', userRole: 'INSTRUCTOR' },
+        locals: { userId: 'user-owner', userRole: 'CREATOR' },
       };
       prismaMock.mediaAsset.findUnique.mockResolvedValue(pendingPrivateAsset());
 

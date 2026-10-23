@@ -121,7 +121,7 @@ export async function fetchInternalInstructors(traceId?: string): Promise<Intern
       return [];
     }
 
-    return json.data.users.filter((user) => user.role === 'INSTRUCTOR' || user.role === 'CREATOR');
+    return json.data.users.filter((user) => user.role === 'CREATOR');
   } catch {
     return [];
   }
@@ -242,7 +242,7 @@ function isCreatorMutationEligibility(value: unknown): value is CreatorEligibili
   if (!isCreatorEligibility(value)) return false;
 
   const data = value as CreatorEligibility & Record<string, unknown>;
-  const validRoles = ['CREATOR', 'INSTRUCTOR', 'LEARNER', 'STUDENT', 'ADMIN'];
+  const validRoles = ['CREATOR', 'LEARNER', 'STUDENT', 'ADMIN'];
   const validAccountStatuses = ['ACTIVE', 'BANNED', 'SUSPENDED'];
   const validCredentialStatuses = ['ACTIVE', 'REVOKED', 'SUSPENDED'];
 
@@ -286,6 +286,9 @@ export async function checkCreatorMutationEligibility(
   userRole: string | undefined,
   traceId?: string,
 ): Promise<CreatorMutationDecision> {
+  if (String(userRole || '').trim().toUpperCase() === 'INSTRUCTOR') {
+    return { allowed: false, statusCode: 403, message: 'Instructor role is retired; Creator role is required' };
+  }
   if (canonicalRole(userRole) !== 'creator') return { allowed: true };
 
   try {
@@ -313,7 +316,7 @@ export async function checkCreatorMutationEligibility(
       return { allowed: false, statusCode: 503, message: 'Creator eligibility response is unavailable; mutation remains blocked' };
     }
 
-    if (!['CREATOR', 'INSTRUCTOR'].includes(json.data.role)) {
+    if (json.data.role !== 'CREATOR') {
       return { allowed: false, statusCode: 403, message: 'Creator account is not available for mutation' };
     }
     if (json.data.accountStatus !== 'ACTIVE') {

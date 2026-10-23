@@ -148,7 +148,7 @@ export function QaPanel({ courseId, lessonId, supportEnabled }: { courseId: stri
               <article key={question.id} className="rounded-xl border border-slate-200 p-4">
                 <h4 className="font-semibold text-slate-800">{question.title}</h4>
                 <p className="mt-1 whitespace-pre-wrap text-sm text-slate-700">{question.content}</p>
-                <div className="mt-3 space-y-2">{question.answers.map((reply) => <div key={reply.id} className="rounded-lg bg-slate-50 p-3 text-sm"><span className="font-semibold">{reply.isInstructor ? 'Creator' : 'Học viên'}:</span> {reply.content}</div>)}</div>
+                <div className="mt-3 space-y-2">{question.answers.map((reply) => <div key={reply.id} className="rounded-lg bg-slate-50 p-3 text-sm"><span className="font-semibold">{(reply.isCreator ?? reply.isInstructor) ? 'Creator' : 'Học viên'}:</span> {reply.content}</div>)}</div>
                 <div className="mt-3 flex flex-col gap-2 sm:flex-row">
                   <Input aria-label={`Trả lời ${question.title}`} value={answers[question.id] || ''} onChange={(event) => setAnswers((current) => ({ ...current, [question.id]: event.target.value }))} maxLength={5000} placeholder="Trả lời câu hỏi" />
                   <Button type="button" size="sm" className="w-full sm:w-auto" disabled={busy || !answers[question.id]?.trim()} onClick={() => void answer(question.id)}><Send className="mr-2 size-4" />Gửi trả lời</Button>

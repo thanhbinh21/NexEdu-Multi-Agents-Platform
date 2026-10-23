@@ -64,7 +64,7 @@ const navGroups: NavGroup[] = [
       {
         label: 'Đơn Creator',
         description: 'Duyệt hồ sơ trở thành Creator',
-        href: '/admin/instructor-requests',
+        href: '/admin/creator-applications',
         icon: GraduationCap,
       },
       { label: 'Hỗ trợ', description: 'Ticket từ học viên và Creator', href: '/admin/support', icon: Headphones },

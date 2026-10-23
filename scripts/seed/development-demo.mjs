@@ -987,7 +987,7 @@ async function runApply() {
   await verifyDemoDevelopmentTargets();
   const identities = resolveDevelopmentIdentities();
   const learnerIdentity = identities.find((identity) => identity.role === 'STUDENT');
-  const creatorIdentity = identities.find((identity) => identity.role === 'INSTRUCTOR');
+  const creatorIdentity = identities.find((identity) => identity.role === 'CREATOR');
   const adminIdentity = identities.find((identity) => identity.id === 'nexedu-canonical-admin');
   const reviewerIdentity = identities.find((identity) => identity.id === 'nexedu-knowledge-reviewer');
   if (!learnerIdentity || !creatorIdentity || !adminIdentity || !reviewerIdentity) {

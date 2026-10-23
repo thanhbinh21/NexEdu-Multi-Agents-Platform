@@ -64,7 +64,7 @@ const payment = new PaymentPrisma({ datasources: { db: { url: paymentUrl } } }) 
 
 const day = (daysAgo: number, hours = 0) => new Date(Date.now() - (daysAgo * 24 + hours) * 60 * 60 * 1000);
 
-async function upsertUser(input: { id: string; email: string; name: string; username: string; role: 'ADMIN' | 'INSTRUCTOR' | 'STUDENT' }, password: string) {
+async function upsertUser(input: { id: string; email: string; name: string; username: string; role: 'ADMIN' | 'CREATOR' | 'STUDENT' }, password: string) {
   return auth.user.upsert({
     where: { id: input.id },
     update: { email: input.email, name: input.name, username: input.username, role: input.role },
@@ -254,7 +254,7 @@ async function upsertJourneyEvent(input: { userId: string; eventType: 'ENROLLMEN
 async function main(): Promise<void> {
   const password = await bcrypt.hash(DEMO_PASSWORD, 10);
   const admin = await upsertUser({ id: `${PREFIX}-admin`, email: 'admin@nexedu.test', name: 'NexEdu Admin', username: 'nexedu_admin', role: 'ADMIN' }, password);
-  const instructor = await upsertUser({ id: `${PREFIX}-instructor`, email: 'creator@nexedu.test', name: 'NexEdu Creator', username: 'nexedu_creator', role: 'INSTRUCTOR' }, password);
+  const instructor = await upsertUser({ id: `${PREFIX}-instructor`, email: 'creator@nexedu.test', name: 'NexEdu Creator', username: 'nexedu_creator', role: 'CREATOR' }, password);
   const freeStudent = await upsertUser({ id: `${PREFIX}-student-free`, email: 'learner@nexedu.test', name: 'NexEdu Learner', username: 'nexedu_learner', role: 'STUDENT' }, password);
   const paidStudent = await upsertUser({ id: `${PREFIX}-student-paid`, email: 'paid.learner@nexedu.test', name: 'NexEdu Paid Learner', username: 'nexedu_paid_learner', role: 'STUDENT' }, password);
   const refundedStudent = await upsertUser({ id: `${PREFIX}-student-refunded`, email: 'refunded.learner@nexedu.test', name: 'NexEdu Refunded Learner', username: 'nexedu_refunded_learner', role: 'STUDENT' }, password);

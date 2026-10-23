@@ -186,13 +186,16 @@ function QuestionThreadForOwner({
               <p className="rounded-xl border border-dashed border-border p-4 text-sm text-muted-foreground">Chưa có trả lời. Thread sẽ giữ nguyên để bạn quay lại sau.</p>
             ) : (
               <section className="space-y-3" aria-label="Các câu trả lời">
-                {currentQuestion.answers.map((item) => (
-                  <article key={item.id} className={`rounded-xl p-4 text-sm ${item.isInstructor ? 'border border-primary/20 bg-primary/5' : 'bg-slate-50'}`}>
-                    <p className="font-bold">{item.isInstructor ? 'Creator' : item.userName || 'Học viên'}</p>
-                    <p className="mt-1 whitespace-pre-wrap leading-6 text-foreground">{item.content}</p>
-                    <p className="mt-2 text-xs text-muted-foreground">{new Date(item.createdAt).toLocaleString('vi-VN')}</p>
-                  </article>
-                ))}
+                {currentQuestion.answers.map((item) => {
+                  const isCreator = item.isCreator ?? item.isInstructor ?? false;
+                  return (
+                    <article key={item.id} className={`rounded-xl p-4 text-sm ${isCreator ? 'border border-primary/20 bg-primary/5' : 'bg-slate-50'}`}>
+                      <p className="font-bold">{isCreator ? 'Creator' : item.userName || 'Học viên'}</p>
+                      <p className="mt-1 whitespace-pre-wrap leading-6 text-foreground">{item.content}</p>
+                      <p className="mt-2 text-xs text-muted-foreground">{new Date(item.createdAt).toLocaleString('vi-VN')}</p>
+                    </article>
+                  );
+                })}
               </section>
             )}
             <form className="space-y-3 border-t border-border/60 pt-4" onSubmit={(event) => { event.preventDefault(); void submitAnswer(); }}>

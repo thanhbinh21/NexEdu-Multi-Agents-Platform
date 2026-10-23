@@ -473,7 +473,7 @@ async function ensureApplication(persona, applicant, admin, manifest, mutate) {
     throw new Error(`Creator application ${request.id} is ${request.status}; the script will not rewrite historical review decisions.`);
   }
   const refreshed = await login(persona.email, demoPassword);
-  if (refreshed.id !== applicant.id || !['CREATOR', 'INSTRUCTOR'].includes(refreshed.role)) {
+  if (refreshed.id !== applicant.id || refreshed.role !== 'CREATOR') {
     throw new Error(`Creator approval did not preserve and activate the applicant identity for ${persona.email}.`);
   }
   manifest.applications[persona.email] = { id: request.id, status: 'approved', userId: refreshed.id };

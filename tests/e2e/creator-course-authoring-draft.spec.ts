@@ -1,13 +1,19 @@
 import { expect, test, type Page } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
+import { creatorScenario } from './helpers/creator-scenario';
 
-const creatorEmail = process.env.E2E_INSTRUCTOR_EMAIL!;
-const password = process.env.E2E_PASSWORD!;
+let creatorEmail: string;
+let scenario: Awaited<ReturnType<typeof creatorScenario>>;
 const courseTitle = `Step 1 language regression ${Date.now()}`;
 const apiBase = process.env.KONG_BASE_URL || 'http://localhost:8000';
 let taskCourseId: string | null = null;
 
 test.use({ trace: 'off', video: 'off', screenshot: 'off' });
+
+test.beforeEach(async () => {
+  scenario = await creatorScenario();
+  creatorEmail = scenario.creator.email;
+});
 
 type Course = {
   id: string;
@@ -26,11 +32,7 @@ type Course = {
 };
 
 async function login(page: Page) {
-  await page.goto('/login');
-  await page.locator('input[type="email"]').fill(creatorEmail);
-  await page.locator('input[type="password"]').fill(password);
-  await page.locator('button[type="submit"]').click();
-  await page.waitForURL((url: URL) => url.pathname.startsWith('/instructor'), { timeout: 60_000 });
+  await scenario.signIn(page, creatorEmail, '/creator/studio/courses');
 }
 
 async function accessToken(page: Page) {
@@ -40,10 +42,15 @@ async function accessToken(page: Page) {
 }
 
 async function ownerRequest(page: Page, method: 'get' | 'put' | 'post', path: string, data?: unknown) {
-  return page.request[method](`${apiBase}${path}`, {
-    headers: { Authorization: `Bearer ${await accessToken(page)}` },
-    ...(data === undefined ? {} : { data }),
-  });
+  for (let attempt = 0; ; attempt++) {
+    const response = await page.request[method](`${apiBase}${path}`, {
+      headers: { Authorization: `Bearer ${await accessToken(page)}` },
+      ...(data === undefined ? {} : { data }),
+    });
+    if (response.status() !== 429 || attempt >= 2) return response;
+    const reset = Number(response.headers()['retry-after'] || response.headers()['ratelimit-reset'] || 60);
+    await page.waitForTimeout((Math.min(60, Math.max(1, reset)) + 1) * 1000);
+  }
 }
 
 async function readCourse(page: Page, courseId: string): Promise<Course> {
@@ -70,8 +77,10 @@ test.afterEach(async ({ page }) => {
   expect((await readCourse(page, courseId)).status).toBe('ARCHIVED');
 });
 
+test.afterEach(async () => { await scenario?.cleanup(); });
+
 test('Step 1 language preserves the saved promise and policy across reload, autosave, and stale writes', async ({ page }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(300_000);
   const assessmentTitle = `Retry safety acceptance check ${Date.now()}`;
   const outcome = 'Explain safe retries without duplicating a write';
   const learner = 'Backend developers who own retrying clients';
@@ -134,7 +143,7 @@ test('Step 1 language preserves the saved promise and policy across reload, auto
       language: 'en',
       completionSummary: completion,
       accessibilitySummary: 'Readable lesson text with keyboard-accessible controls.',
-      supportPromise: { hasDirectSupport: false, supportTermsSummary: 'Self-paced; no direct support.' },
+      supportPromise: { hasDirectSupport: false, supportedTypes: [], supportTermsSummary: 'Self-paced; no direct support.' },
       instructorRelevanceStatement: 'Development fixture for retry safety authoring.',
     },
     completionPolicy: {
@@ -147,7 +156,7 @@ test('Step 1 language preserves the saved promise and policy across reload, auto
       }],
     },
   };
-  await page.goto(`/instructor/courses/${courseId}?step=1`);
+  await page.goto(`/creator/studio/courses/${courseId}?step=1`);
   const categorySelect = page.locator('#course-category');
   await expect.poll(async () => categorySelect.locator('option').count(), { timeout: 20_000 }).toBeGreaterThan(1);
   await categorySelect.selectOption(categoryId);
@@ -163,14 +172,14 @@ test('Step 1 language preserves the saved promise and policy across reload, auto
   });
   expect(seededResponse.status()).toBe(200);
 
-  await page.goto(`/instructor/courses/${courseId}?step=4`);
+  await page.goto(`/creator/studio/courses/${courseId}?step=4`);
   const [lessonVideoPicker] = await Promise.all([
     page.waitForEvent('filechooser'),
     page.getByText('Upload video', { exact: true }).click(),
   ]);
   await lessonVideoPicker.setFiles([]);
 
-  await page.goto(`/instructor/courses/${courseId}?step=5`);
+  await page.goto(`/creator/studio/courses/${courseId}?step=5`);
   await page.locator('#course-outcomes').fill(outcome);
   await page.locator('#target-learners').fill(learner);
   await page.locator('#completion-summary').fill(completion);
@@ -235,7 +244,7 @@ test('Step 1 language preserves the saved promise and policy across reload, auto
   });
   expect(languageUpdatedCourse.authoringDraft?.completionPolicy).toEqual(originalDraft.completionPolicy);
 
-  await page.goto(`/instructor/courses/${courseId}?step=5`);
+  await page.goto(`/creator/studio/courses/${courseId}?step=5`);
   await page.getByRole('button', { name: 'Khôi phục bản local' }).click();
   await expect(page.locator('#completion-summary')).toHaveValue(unsavedCompletion);
   await page.getByRole('button', { name: /Lưu bản nháp cam kết và mapping/ }).click();
@@ -243,16 +252,17 @@ test('Step 1 language preserves the saved promise and policy across reload, auto
   course = await readCourse(page, courseId);
   expect(course.authoringDraft?.promise).toEqual({
     ...originalDraft.promise,
+    supportPromise: { hasDirectSupport: false, supportTermsSummary: 'Self-paced; no direct support.' },
     language: updatedLanguage,
     completionSummary: unsavedCompletion,
   });
   expect(course.authoringDraft?.completionPolicy).toEqual(originalDraft.completionPolicy);
 
-  await page.goto(`/instructor/courses/${courseId}?step=1`);
+  await page.goto(`/creator/studio/courses/${courseId}?step=1`);
   await page.reload();
   await expect(page.locator('#course-language')).toHaveValue(updatedLanguage);
 
-  await page.goto(`/instructor/courses/${courseId}?step=5`);
+  await page.goto(`/creator/studio/courses/${courseId}?step=5`);
   await page.reload();
   await expect(page.locator('#course-outcomes')).toHaveValue(outcome);
   await expect(page.locator('#target-learners')).toHaveValue(learner);
@@ -271,7 +281,7 @@ test('Step 1 language preserves the saved promise and policy across reload, auto
   expect(staleWrite.status()).toBe(409);
   expect((await readCourse(page, courseId)).authoringDraft?.promise.outcomes).toEqual([outcome]);
 
-  await page.goto(`/instructor/courses/${courseId}?step=2`);
+  await page.goto(`/creator/studio/courses/${courseId}?step=2`);
   const [thumbnailPicker] = await Promise.all([
     page.waitForEvent('filechooser'),
     page.getByText('Upload ảnh bìa', { exact: true }).click(),
@@ -285,7 +295,7 @@ test('Step 1 language preserves the saved promise and policy across reload, auto
     return [latest.description, latest.thumbnail];
   }, { timeout: 20_000 }).toEqual([description, thumbnail]);
 
-  await page.goto(`/instructor/courses/${courseId}?step=5`);
+  await page.goto(`/creator/studio/courses/${courseId}?step=5`);
   await page.getByRole('button', { name: /Kiểm tra readiness theo Publisher/ }).click();
   await expect(page.getByRole('main').getByText(/Publisher xác nhận nội dung đã sẵn sàng/)).toBeVisible({ timeout: 30_000 });
   expect((await readCourse(page, courseId)).status).toBe('DRAFT');

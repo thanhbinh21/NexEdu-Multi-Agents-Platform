@@ -49,7 +49,7 @@ export async function createCourseFaqAction(courseId: string, input: {
   const result = await callApi<CourseFaqDto>(`/learning/api/courses/${encodeURIComponent(courseId)}/faqs`, {
     method: 'POST', body: JSON.stringify(input),
   }, true);
-  revalidatePath(`/instructor/courses/${courseId}/faqs`);
+  revalidatePath(`/creator/studio/courses/${courseId}/faqs`);
   return result;
 }
 
@@ -66,7 +66,7 @@ export async function updateCourseFaqAction(courseId: string, faqId: string, inp
   const result = await callApi<CourseFaqDto>(`/learning/api/courses/${encodeURIComponent(courseId)}/faqs/${encodeURIComponent(faqId)}`, {
     method: 'PUT', body: JSON.stringify(input),
   }, true);
-  revalidatePath(`/instructor/courses/${courseId}/faqs`);
+  revalidatePath(`/creator/studio/courses/${courseId}/faqs`);
   return result;
 }
 

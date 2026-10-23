@@ -8,7 +8,7 @@ async function login(page: Page) {
   await page.getByLabel('Email').fill(creatorEmail);
   await page.getByLabel('Mật khẩu').fill(password);
   await page.getByRole('button', { name: 'Đăng nhập' }).click();
-  await page.waitForURL((url: URL) => url.pathname.startsWith('/instructor'), { timeout: 60_000 });
+  await page.waitForURL((url: URL) => url.pathname.startsWith('/creator/studio'), { timeout: 60_000 });
 }
 
 test('Creator sees verified zero earnings and cannot request a disabled payout', async ({ page }) => {
@@ -19,14 +19,14 @@ test('Creator sees verified zero earnings and cannot request a disabled payout',
   page.on('pageerror', (error) => pageErrors.push(error.message));
 
   await login(page);
-  await page.goto('/instructor/analytics');
+  await page.goto('/creator/studio/analytics');
   await expect(page.getByRole('heading', { name: 'Phân tích kênh' })).toBeVisible();
   await expect(page.getByText('Payout chưa được bật. Thu nhập vẫn được ghi nhận, nhưng hiện chưa thể rút.')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Bảng kê theo đơn hàng' })).toBeVisible();
   await expect(page.getByText('Chưa có earning theo đơn hàng')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Làm mới số liệu' })).toBeVisible();
 
-  const analyticsAction = '**/instructor/analytics**';
+  const analyticsAction = '**/creator/studio/analytics**';
   await page.route(analyticsAction, async (route) => {
     if (route.request().method() === 'POST') await route.abort();
     else await route.continue();
@@ -43,7 +43,7 @@ test('Creator sees verified zero earnings and cannot request a disabled payout',
   await expect(page.getByRole('heading', { name: 'Bảng kê theo đơn hàng' })).toBeVisible();
   await expect(page.getByText('Chưa có earning theo đơn hàng')).toBeVisible();
 
-  await page.goto('/instructor/settings');
+  await page.goto('/creator/studio/settings');
   await expect(page.getByText('Payout chưa khả dụng trong pilot')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Gửi yêu cầu rút tiền' })).toHaveCount(0);
   await expect(page.getByText('Tính năng tạo payout chỉ khả dụng sau khi capability được bật.')).toBeVisible();
