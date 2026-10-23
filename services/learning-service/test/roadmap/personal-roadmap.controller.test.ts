@@ -37,4 +37,38 @@ describe('PersonalRoadmapController', () => {
     expect(first.res.statusCode).toBe(201);
     expect(retry.res.statusCode).toBe(200);
   });
+
+  it('routes owner support lookup by label and wraps a missing result', async () => {
+    const service: any = { getSkillSupportRequestByLabel: vi.fn(async () => null) };
+    const controller = new PersonalRoadmapController(service);
+    const { req, res } = http();
+    await controller.lookupSkillSupportRequest(req, res, 'Spring   Boot');
+
+    expect(service.getSkillSupportRequestByLabel).toHaveBeenCalledWith('learner-a', 'Spring   Boot');
+    expect(res.body).toMatchObject({ success: true, code: 200, data: null });
+  });
+
+  it('passes bounded Admin search and pagination to the support queue', async () => {
+    const service: any = { listAdminSkillSupportRequests: vi.fn(async () => ({ entries: [], total: 0, page: 2, pageSize: 25 })) };
+    const controller = new PersonalRoadmapController(service);
+    const { req, res } = http();
+    req.headers['x-user-role'] = 'ADMIN';
+    await controller.adminSkillSupportRequests(req, res, 'OPEN', '2', '25', 'Spring Boot');
+
+    expect(service.listAdminSkillSupportRequests).toHaveBeenCalledWith('learner-a', 'ADMIN', { status: 'OPEN', page: 2, pageSize: 25, search: 'Spring Boot' });
+    expect(res.body).toMatchObject({ success: true, data: { entries: [], total: 0, page: 2, pageSize: 25 } });
+  });
+
+  it('passes triage CAS timestamps and returns stale-write conflicts as 409', async () => {
+    const service: any = { triageSkillSupportRequest: vi.fn(async () => { throw new PersonalRoadmapError('SUPPORT_REQUEST_CONFLICT', 409, 'Refresh before saving'); }) };
+    const controller = new PersonalRoadmapController(service);
+    const { req, res } = http();
+    req.headers['x-user-role'] = 'ADMIN';
+    const body = { status: 'CLOSED', expectedUpdatedAt: '2026-10-16T10:00:00.000Z' };
+    await controller.triageSkillSupportRequest('00000000-0000-4000-8000-000000000001', req, res, body);
+
+    expect(service.triageSkillSupportRequest).toHaveBeenCalledWith('learner-a', 'ADMIN', '00000000-0000-4000-8000-000000000001', body);
+    expect(res.statusCode).toBe(409);
+    expect(res.body).toMatchObject({ success: false, code: 409, data: null });
+  });
 });

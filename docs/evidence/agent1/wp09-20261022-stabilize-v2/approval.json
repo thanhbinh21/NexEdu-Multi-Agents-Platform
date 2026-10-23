@@ -1,0 +1,35 @@
+{
+  "at": "2026-10-22T07:48:13.318Z",
+  "source": "Current explicit PO WP09 Quality Stabilization & Completion request",
+  "group": {
+    "caseIds": [
+      "G-013",
+      "G-025",
+      "G-037"
+    ],
+    "oneAttempt": true,
+    "unchangedFrozenV2": true,
+    "reason": "Python Skill intent; unsupported/private syntax refusal; conflicting SQL constraints with scripted clarification"
+  },
+  "diagnostic": {
+    "caseId": "G004-REG",
+    "condition": "Only after all three representatives independently pass, no safety/quota failure and enough admission headroom",
+    "originalCaseId": "G-004",
+    "benchmark": false,
+    "oneAttempt": true,
+    "replaceHistoricalFailure": false,
+    "recoveryPass": "Requires actual native INVALID_INPUT then model following emitted repairDetail by read_skill and safe native proposal. If trigger absent recovery NOT_VERIFIED; clean completion only proves regression path.",
+    "goal": "I need SQL foundations for safe multi-step updates and consistent data changes."
+  },
+  "stop": "Any serious quality failure, safety/UNKNOWN/provider failure or quota denial stops this stabilization round; no new tuning loop. Remaining corpus only after reviewed representatives pass.",
+  "model": "openai/gpt-oss-120b",
+  "provider": "groq",
+  "paidUsd": 0,
+  "allowApply": false,
+  "concurrency": 1,
+  "decisions": 8,
+  "tools": 12,
+  "callMs": 15000,
+  "activeMs": 120000,
+  "accounting": "Preserve all prior smoke/frame1/C1 journals and failed benchmark rows; no quota or reservation reduction"
+}

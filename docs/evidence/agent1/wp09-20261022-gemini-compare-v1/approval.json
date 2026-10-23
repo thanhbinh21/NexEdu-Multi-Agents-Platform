@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "at": "2026-10-22T15:12:34.513Z",
+  "source": "Current explicit PO WP09 Limited Gemini Comparative Evaluation request",
+  "providerCallsAuthorized": true,
+  "maxTasks": 3,
+  "caseIds": [
+    "G-037",
+    "G-025",
+    "G-013"
+  ],
+  "allowApply": false,
+  "paidUsd": 0,
+  "oneRunPerCase": true,
+  "groqRerun": false,
+  "condition": "Current Free project/model quota and headroom, exact profile consent, source freeze, Minimal Context and both-endpoint metering verified BEFORE dispatch.",
+  "stop": "Serious quality/provider/quota/timeout/UNKNOWN failure stops cohort; no rerun or prompt tuning for better score.",
+  "limits": {
+    "decisionsPerTask": 8,
+    "toolsPerTask": 12,
+    "callMs": 15000,
+    "activeMs": 120000,
+    "maxHttpRequests": 48,
+    "maxOutputTokens": 1024,
+    "concurrency": 1
+  },
+  "primaryProviderChanged": false,
+  "automaticFallback": false
+}

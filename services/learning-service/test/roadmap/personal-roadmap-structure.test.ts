@@ -10,6 +10,21 @@ const template: any = {
   relations: [{ id: 'edge.a', type: 'PREREQUISITE', fromPlacementId: 'placement.a', toPlacementId: 'placement.b', reason: 'Foundation' }],
 };
 describe('personal structural composition', () => {
+  it('retains verified skill coverage through customization and rejects client-fabricated provenance', () => {
+    const previous = clonePersonalTemplate(template).document;
+    previous.skillSources = [{ id: 'skill.sql', label: 'SQL', support: 'FULL_ROADMAP', roadmapId: 'roadmap.sql', itemIds: ['item.a', 'item.b'] }];
+    const next = structuredClone(previous);
+    next.placements.reverse().forEach((placement, order) => { placement.order = order; });
+    expect(reconcilePersonalDocument(previous, next, null).skillSources).toEqual(previous.skillSources);
+    const forged = structuredClone(next); forged.skillSources![0].label = 'Fake provenance';
+    expect(() => reconcilePersonalDocument(previous, forged, null)).toThrow(/provenance/i);
+  });
+  it('rejects cloning a required track with no released candidates', () => {
+    const pending = structuredClone(template);
+    pending.choiceSets[0].required = true;
+    pending.choiceSets[0].candidates = [];
+    expect(() => clonePersonalTemplate(pending)).toThrow(/CHOICE_UNAVAILABLE|chưa có nhánh/i);
+  });
   it('creates a known empty document with a group and no learner/content copies', () => {
     expect(blankPersonalDocument()).toMatchObject({ planNote: '', placements: [], privateItems: [], groups: [{ title: 'Chưa phân nhóm', order: 0 }] });
   });
@@ -27,6 +42,10 @@ describe('personal structural composition', () => {
   it('clones every currently public canonical template into a valid personal document', () => {
     const catalog = publicRoadmapDataset(ROADMAP_DATASET);
     for (const roadmap of catalog.roadmaps) {
+      if (roadmap.choiceSets.some(choice => choice.required && choice.candidates.length === 0)) {
+        expect(() => clonePersonalTemplate(roadmap)).toThrow(/chưa có nhánh/);
+        continue;
+      }
       const choices = Object.fromEntries(roadmap.choiceSets.map(choice => [choice.id, choice.candidates[0].id]));
       const { document, initialSelectedChoices } = clonePersonalTemplate(roadmap, choices);
       expect(validatePersonalRoadmapDocument(document).errors, roadmap.id).toEqual([]);

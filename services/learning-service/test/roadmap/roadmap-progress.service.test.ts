@@ -56,6 +56,16 @@ function createProgressStore() {
 
 describe('RoadmapProgressService', () => {
   vi.spyOn(roadmapClient, 'getRoadmapCatalogSnapshot').mockImplementation(async () => snapshot as any);
+  vi.spyOn(roadmapClient, 'getPublicRoadmapCatalog').mockImplementation(async () => snapshot as any);
+
+  it('rejects progress writes for Items only present on unreleased internal branches', async () => {
+    const internal = structuredClone(snapshot);
+    internal.dataset.roadmaps[0].placements.push({ id: 'placement.draft', itemId: 'item.draft', groupId: 'group.core', order: 2, importance: 'REQUIRED', context: 'Unreleased' } as any);
+    vi.mocked(roadmapClient.getRoadmapCatalogSnapshot).mockResolvedValueOnce(internal as any);
+    const { service, prisma } = createProgressStore();
+    await expect(service.updateProgress('learner-1', 'roadmap.backend', { expectedRevision: 0, itemId: 'item.draft', status: 'COMPLETED' })).rejects.toMatchObject({ statusCode: 400 });
+    expect(prisma.roadmapItemProgress.upsert).not.toHaveBeenCalled();
+  });
 
   it('omits removed cursor/choices when reading the current canonical roadmap', async () => {
     const {service,prisma}=createProgressStore();

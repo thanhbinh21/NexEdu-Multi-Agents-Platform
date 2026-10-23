@@ -504,7 +504,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.network.book.ipv4",
@@ -1043,7 +1043,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.html-standard",
@@ -1065,7 +1065,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.js-guide",
@@ -1076,7 +1076,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.k8s",
@@ -1087,7 +1087,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.learn.de-airflow",
@@ -1164,7 +1164,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.learn.docker-rootless",
@@ -1175,7 +1175,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.learn.docker-runtime",
@@ -1186,7 +1186,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.learn.docker-secrets",
@@ -1197,7 +1197,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.learn.docker-volumes",
@@ -1208,7 +1208,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.learn.js-async",
@@ -1219,7 +1219,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.learn.k8s-probes",
@@ -1230,7 +1230,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.learn.k8s-resources",
@@ -1241,7 +1241,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.learn.k8s-services",
@@ -1252,7 +1252,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.learn.llm-evals",
@@ -1351,7 +1351,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.learn.node-loop",
@@ -1362,7 +1362,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.learn.node-modules",
@@ -1373,7 +1373,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.learn.obs-signals",
@@ -1384,7 +1384,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.learn.obs-slo",
@@ -1395,7 +1395,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.learn.security-authz",
@@ -1615,7 +1615,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.node",
@@ -1626,7 +1626,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.official.angular",
@@ -1648,7 +1648,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.official.aspnet-core",
@@ -1659,7 +1659,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.official.aws",
@@ -1681,7 +1681,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.official.cpp",
@@ -1703,7 +1703,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.official.css",
@@ -1725,7 +1725,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.official.docker",
@@ -1747,7 +1747,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.official.git",
@@ -1791,7 +1791,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.official.ietf-tls",
@@ -1802,7 +1802,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.official.istqb",
@@ -1824,7 +1824,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.official.kubernetes",
@@ -1857,7 +1857,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.official.martin-fowler-microservices",
@@ -1868,7 +1868,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.official.mlflow",
@@ -1901,7 +1901,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.official.nestjs",
@@ -1912,7 +1912,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.official.nextjs",
@@ -1967,7 +1967,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.official.php",
@@ -2000,7 +2000,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.official.python",
@@ -2033,7 +2033,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.official.react-native",
@@ -2055,7 +2055,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.official.rust",
@@ -2088,7 +2088,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.official.spring-boot",
@@ -2165,7 +2165,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.perf",
@@ -2176,7 +2176,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.python",
@@ -2187,7 +2187,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.python-controlflow",
@@ -2198,7 +2198,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.python-errors",
@@ -2209,7 +2209,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.python-modules",
@@ -2220,7 +2220,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.python-typing",
@@ -2231,7 +2231,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.pytorch",
@@ -2253,7 +2253,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.terraform",
@@ -2264,7 +2264,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.testing-syllabus-v4-0-1",
@@ -2286,7 +2286,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.typescript-generics",
@@ -2297,7 +2297,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.wcag",

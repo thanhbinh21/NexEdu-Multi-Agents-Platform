@@ -1,3 +1,4 @@
+import { matchCareerRoadmaps } from '../../packages/types/src/career-intelligence.js';
 import {describe,it,expect} from 'vitest';
 import {buildRoadmapCatalog,WAVE_A_SLUGS,MASTER_PLAN_SLUGS} from '../../data/canonical/build-catalog.js';
 import {ROADMAP_DATASET} from '../../data/canonical/dataset.js';
@@ -19,8 +20,8 @@ describe('canonical Roadmap seed',()=>{
   });
   it('builds one catalog with all six complete minimum mappings and shared Backend branch closure',()=>{
     const data=buildRoadmapCatalog();expect(validateRoadmapDataset(data)).toEqual([]);expect(data).toEqual(ROADMAP_DATASET);expect(data.roadmaps).toHaveLength(70);
-    expect(data.roadmaps.filter(r=>MASTER_PLAN_SLUGS.includes(r.slug))).toHaveLength(20);expect(data.roadmaps.filter(r=>!MASTER_PLAN_SLUGS.includes(r.slug))).toHaveLength(50);
-    const visible=publicRoadmapDataset(data);expect(visible.roadmaps).toHaveLength(20);expect(visible.roadmaps.every(r=>r.status==='PREVIEW')).toBe(true);expect(validateRoadmapDataset(visible)).toEqual([]);
+    expect(data.roadmaps.filter(r=>MASTER_PLAN_SLUGS.includes(r.slug))).toHaveLength(45);expect(data.roadmaps.filter(r=>!MASTER_PLAN_SLUGS.includes(r.slug))).toHaveLength(25);
+    const visible=publicRoadmapDataset(data);expect(visible.roadmaps).toHaveLength(45);expect(visible.roadmaps.every(r=>r.status==='PREVIEW')).toBe(true);expect(validateRoadmapDataset(visible)).toEqual([]);
     expect(data.items.find(i=>i.id==='data-modeling-fundamentals')!.content.coreIdeas.find(i=>i.id==='dm.tradeoffs')!.outcomeIds).toEqual(['data-modeling-fundamentals.outcome.4']);
     expect(data.itemResourceMappings.find(m=>m.itemId==='linux-fundamentals'&&m.resourceId==='resource.src.linux-resolv')!.outcomeIds).toEqual(['linux-fundamentals.outcome.3']);
     expect(new Set(data.items.map(i=>JSON.stringify(i.content.coreIdeas.map(c=>c.explanation)))) .size).toBe(data.items.length);
@@ -39,5 +40,37 @@ describe('canonical Roadmap seed',()=>{
     expect(data.items.find(i=>i.id==='networking-fundamentals')!.content.coreIdeas.find(i=>i.id==='network.request-diagnosis')!.outcomeIds).toEqual(['networking-fundamentals.outcome.request-trace']);
     const noResource=structuredClone(data);noResource.resources.find(r=>r.id===java.coverageManifest.requirements[0].outcomes[0].mappings[0].resourceIds[0])!.reviewStatus='PENDING';expect(validateRoadmapDataset(noResource)).not.toEqual([]);
     const noCandidate=structuredClone(data);noCandidate.roadmaps.find(r=>r.slug==='backend')!.choiceSets[0].candidates.push({id:'missing.choice',kind:'ITEM',itemId:'java-io-streams'});expect(validateRoadmapDataset(noCandidate)).not.toEqual([]);
+  });
+});
+
+describe('GraphQL learning coverage', () => {
+  it('teaches its advertised skills with canonical content, direct free references and outcome mappings', () => {
+    const dataset = buildRoadmapCatalog();
+    const roadmap = dataset.roadmaps.find(roadmap => roadmap.slug === 'graphql')!;
+    const ids = ['graphql-schema-operations', 'graphql-resolvers-dataloader', 'graphql-subscriptions-security'];
+    expect(roadmap.status).toBe('PREVIEW');
+    expect(roadmap.placements.map(placement => placement.id)).toEqual(expect.arrayContaining(['sk.gql.http', 'sk.gql.node', 'sk.gql.sec']));
+    for (const id of ids) {
+      const item = dataset.items.find(item => item.id === id);
+      expect(item, `Canonical teaching content is missing: ${id}`).toBeDefined();
+      expect(roadmap.placements.some(placement => placement.itemId === id)).toBe(true);
+      expect(item!.content.coreIdeas.length).toBeGreaterThanOrEqual(2);
+      for (const outcome of item!.content.outcomes) {
+        expect(item!.content.coreIdeas.some(idea => idea.outcomeIds.includes(outcome.id))).toBe(true);
+        const mappings = dataset.itemResourceMappings.filter(mapping => mapping.itemId === id && mapping.outcomeIds.includes(outcome.id));
+        expect(mappings.some(mapping => mapping.status === 'REVIEWED' && dataset.resources.some(resource => resource.id === mapping.resourceId && resource.access === 'FREE' && resource.reviewStatus === 'REVIEWED'))).toBe(true);
+        expect(roadmap.coverageManifest.requirements.some(requirement => requirement.outcomes.some(entry => entry.mappings.some(mapping => mapping.itemId === id && mapping.outcomeId === outcome.id)))).toBe(true);
+      }
+      expect(item!.content.sourceIds.every(id => dataset.sources.some(source => source.id === id && /^https:\/\/(graphql\.org|github\.com\/graphql\/)/.test(source.url)))).toBe(true);
+    }
+    expect(validateRoadmapDataset(dataset)).toEqual([]);
+  });
+
+  it('matches GraphQL to real published teaching content without a matcher exception', async () => {
+    const result = await matchCareerRoadmaps(publicRoadmapDataset(buildRoadmapCatalog()), {
+      requirements: [{ id: 'graphql', label: 'GraphQL', sourceKind: 'JD', sourceText: 'GraphQL', start: 0, end: 7,
+        priority: 'MUST', negated: false, statementType: 'REQUIREMENT', intent: 'LEARN', confirmed: true }],
+    });
+    expect(result.mappings[0]).toMatchObject({ status: 'EXACT', itemIds: ['graphql-schema-operations'] });
   });
 });

@@ -18,6 +18,22 @@ const item = { id: 'a', title: 'Original Item', provenance: { topic: 'Original t
 } as unknown as RoadmapItem;
 
 describe('read-only personal review', () => {
+  it('lists nested review stages in the same parent-first order as learning', () => {
+    const nested = { ...view, document: { ...view.document, groups: [
+      { id: 'child', title: 'Child', order: 0, parentId: 'parent' },
+      { id: 'parent', title: 'Parent', order: 0 },
+      { id: 'root', title: 'Other root', order: 1 },
+    ] } } as unknown as PersonalRoadmapView;
+    const html = renderToStaticMarkup(<PersonalRoadmapReview view={nested} items={[item]} mode="questions" />);
+    expect(html.indexOf('value="stage:parent"')).toBeLessThan(html.indexOf('value="stage:child"'));
+    expect(html.indexOf('value="stage:child"')).toBeLessThan(html.indexOf('value="stage:root"'));
+  });
+
+  it('explains that self-review is not stored as learning evidence', () => {
+    const html = renderToStaticMarkup(<PersonalRoadmapReview view={view} items={[item]} mode="questions" />);
+    expect(html).toContain('không lưu lượt tự ôn hay đánh giá năng lực');
+  });
+
   it('keeps the canonical answer hidden initially with its exact Item Reader provenance', () => {
     const html = renderToStaticMarkup(<PersonalRoadmapReview view={view} items={[item]} mode="questions" />);
     expect(html).toContain('Canonical prompt');

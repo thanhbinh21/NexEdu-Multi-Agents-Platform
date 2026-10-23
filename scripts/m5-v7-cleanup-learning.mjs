@@ -1,6 +1,0 @@
-import fs from 'node:fs';import {createRequire}from'node:module';import{resolveAndVerifyDevelopmentTargets}from'./lib/development-targets.mjs';
-const f=JSON.parse(fs.readFileSync('scripts/fixtures/m5-v7-runtime-fixture.json','utf8'));
-const{PrismaClient}=await import('../services/learning-service/src/generated/prisma/index.js');const{PrismaPg}=createRequire(new URL('../services/learning-service/package.json',import.meta.url))('@prisma/adapter-pg');
-const[{connectionString}]=await resolveAndVerifyDevelopmentTargets(['learning']);const u=new URL(connectionString),ssl=u.searchParams.get('sslmode');u.searchParams.delete('sslmode');u.searchParams.delete('channel_binding');
-const db=new PrismaClient({adapter:new PrismaPg({connectionString:u.toString(),ssl:ssl?{rejectUnauthorized:!['require','prefer','no-verify'].includes(ssl)}:undefined})});
-try{const ids=[f.unitId,f.learnerUnitId,f.versionId,f.learnerVersionId];const r=await db.learningJourneyEvent.deleteMany({where:{entityId:{in:ids}}});fs.writeFileSync('scripts/fixtures/m5-v7-learning-cleanup.json',JSON.stringify({observedAt:new Date().toISOString(),classification:'TECHNICAL_DEVELOPMENT_EVIDENCE',exactFixtureIds:ids,deleted:r.count},null,2)+'\n');console.log(JSON.stringify({deleted:r.count}));}finally{await db.$disconnect();}

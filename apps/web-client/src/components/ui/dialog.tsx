@@ -14,10 +14,11 @@ export interface DialogProps {
   'aria-labelledby'?: string;
   'aria-describedby'?: string;
   focusTrapOptions?: FocusTrapProps['focusTrapOptions'];
+  contentClassName?: string;
   children: React.ReactNode;
 }
 
-export function Dialog({ open, onOpenChange, 'aria-labelledby': labelledBy, 'aria-describedby': describedBy, focusTrapOptions, children }: DialogProps) {
+export function Dialog({ open, onOpenChange, 'aria-labelledby': labelledBy, 'aria-describedby': describedBy, focusTrapOptions, contentClassName, children }: DialogProps) {
   React.useEffect(() => {
     if (!open) return;
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -35,7 +36,7 @@ export function Dialog({ open, onOpenChange, 'aria-labelledby': labelledBy, 'ari
     <DialogPortal>
       <FocusTrap focusTrapOptions={focusTrapOptions ?? { escapeDeactivates: false, returnFocusOnDeactivate: true }}>
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 overflow-y-auto"
           role="dialog"
           aria-modal="true"
           aria-labelledby={labelledBy}
@@ -46,7 +47,7 @@ export function Dialog({ open, onOpenChange, 'aria-labelledby': labelledBy, 'ari
             className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs transition-opacity"
             onClick={() => onOpenChange(false)}
           />
-          <div className="relative z-10 w-full max-w-lg">{children}</div>
+          <div className={cn("relative z-10 w-full max-w-lg", contentClassName)}>{children}</div>
         </div>
       </FocusTrap>
     </DialogPortal>

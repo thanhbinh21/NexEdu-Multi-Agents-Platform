@@ -2,6 +2,9 @@ import { getRoadmapCatalog } from '@/app/actions/roadmap';
 import { PublicPageShell, PublicPageHeader, PublicState } from '@/components/shared/public-page';
 import { RoadmapExplore } from '@/components/roadmap/roadmap-explore';
 import { RoadmapRetry } from '@/components/roadmap/roadmap-retry';
+import { Button } from '@/components/ui/button';
+import Link from 'next/link';
+import { Sparkles } from 'lucide-react';
 
 export default async function RoadmapsPage({
   searchParams,
@@ -18,6 +21,7 @@ export default async function RoadmapsPage({
       <PublicPageHeader
         title="Khám phá Roadmap"
         description="Chọn một nghề nghiệp hoặc kỹ năng. Đọc kiến thức cốt lõi tiếng Việt và học từ tài nguyên miễn phí, theo nhịp của bạn."
+        actions={<Button asChild variant="outline"><Link prefetch={false} href="/my-roadmaps/intelligence"><Sparkles aria-hidden="true" />Tạo lộ trình từ CV/JD</Link></Button>}
       />
       {!result.success || !result.data ? (
         <PublicState

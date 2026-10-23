@@ -22,6 +22,7 @@ out
 .env.production.local
 
 # Sensitive files 
+/.npmrc
 .codex/
 .codegraph/
 .vscode/
@@ -53,6 +54,11 @@ coverage
 .nyc_output
 test-results
 playwright-report
+**/.last-run.json
+*.env.backup
+*.env.bak
+# Local development CVs contain personal data.
+/tests/CV_*.pdf
 
 # Database
 *.db
@@ -98,3 +104,28 @@ Thumbs.db
 
 
 .playwright-mcp/
+/.tmp/
+/artifacts/playwright/
+# Agent evaluation preparation/checkpoints stay local; executed manifests and raw runs remain reviewable.
+/docs/evidence/agent1/**/manifest.preflight.json
+/docs/evidence/agent1/**/preflight-status.json
+/docs/evidence/agent1/**/profile.pending.env
+/docs/evidence/agent1/**/checkpoint-*.jsonl
+/docs/evidence/agent1/**/stopped-services.json
+tests/
+!/tests/
+/tests/*
+!/tests/e2e/
+/tests/e2e/*
+!/tests/e2e/career-intelligence.spec.ts
+!/tests/e2e/my-roadmap-stabilization.spec.ts
+!/tests/e2e/learning-operator.spec.ts
+!/tests/seed/
+/tests/seed/*
+!/tests/seed/roadmap-export.test.ts
+!/tests/tooling/
+/tests/tooling/*
+!/tests/tooling/knowledge-history-baseline.test.ts
+tasks/
+!/apps/web-client/src/app/api/learning-operator/tasks/
+!/apps/web-client/src/app/api/learning-operator/tasks/**

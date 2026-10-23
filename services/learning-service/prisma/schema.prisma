@@ -1051,6 +1051,76 @@ model PersonalRoadmapCommand {
   @@map("personal_roadmap_commands")
 }
 
+model SkillSupportRequest {
+  id                       String   @id @default(uuid())
+  ownerId                  String   @map("owner_id")
+  commandId                String   @map("command_id")
+  payloadHash              String   @map("payload_hash")
+  normalizedLabel          String   @map("normalized_label")
+  label                    String
+  status                   String   @default("OPEN")
+  resolvedCanonicalItemIds Json?    @map("resolved_canonical_item_ids")
+  adminNote                String?  @map("admin_note")
+  createdAt                DateTime @default(now()) @map("created_at")
+  updatedAt                DateTime @updatedAt @map("updated_at")
+  commands                 SkillSupportRequestCommand[]
+
+  @@unique([ownerId, commandId])
+  @@unique([ownerId, normalizedLabel])
+  @@index([status, updatedAt])
+  @@map("skill_support_requests")
+}
+
+model SkillSupportRequestCommand {
+  id          String             @id @default(uuid())
+  ownerId     String             @map("owner_id")
+  commandId   String             @map("command_id")
+  payloadHash String             @map("payload_hash")
+  requestId   String             @map("request_id")
+  createdAt   DateTime           @default(now()) @map("created_at")
+  request     SkillSupportRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+
+  @@unique([ownerId, commandId])
+  @@index([requestId])
+  @@map("skill_support_request_commands")
+}
+
+model CareerAiUsageReceipt {
+  id               String   @id @default(uuid())
+  ownerId          String   @map("owner_id")
+  requestId        String   @map("request_id")
+  requestHash      String   @map("request_hash")
+  provider         String
+  model            String
+  policyVersion    String   @map("policy_version")
+  status           String
+  reservedUsdMicros BigInt  @map("reserved_usd_micros")
+  actualUsdMicros  BigInt?  @map("actual_usd_micros")
+  outcome          String?
+  deadlineAt       DateTime @map("deadline_at")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+  settledAt        DateTime? @map("settled_at")
+
+  @@unique([ownerId, requestId])
+  @@index([ownerId, createdAt])
+  @@index([createdAt])
+  @@map("career_ai_usage_receipts")
+}
+
+model CareerAiDailyUsage {
+  id                String   @id @default(uuid())
+  scopeKey          String   @map("scope_key")
+  day               DateTime @db.Date
+  reservedUsdMicros BigInt   @map("reserved_usd_micros")
+  actualUsdMicros   BigInt   @default(0) @map("actual_usd_micros")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  @@unique([scopeKey, day])
+  @@index([day])
+  @@map("career_ai_daily_usage")
+}
+
 model RoadmapProgressState {
   userId          String   @map("user_id")
   revision        Int      @default(0)
@@ -1059,6 +1129,121 @@ model RoadmapProgressState {
   @@id([userId])
   @@index([userId, updatedAt(sort: Desc)])
   @@map("roadmap_progress_states")
+}
+
+// Default-off Operator state is owned exclusively by Learning.
+model LearningOperatorTask {
+  id                 String   @id @default(uuid())
+  ownerId            String
+  requestId          String
+  requestHash        String
+  kind               String
+  status             String   @default("QUEUED")
+  taskRevision       Int      @default(1)
+  executionMode      String   @default("OPERATOR")
+  evalBatchId        String?
+  evalBatchStartDay  DateTime? @db.Date
+  payload            Json?
+  checkpoint         Json?
+  controls           Json     @default("{}")
+  consentVersion     String
+  profileVersion     String
+  manifestVersion    String
+  policyVersion      String
+  currentOperationId String?
+  leaseToken         Int      @default(0)
+  leaseUntil         DateTime?
+  heartbeatAt        DateTime?
+  workerSlot         Int?     @unique
+  activeUsedMs       Int      @default(0)
+  segmentStartedAt   DateTime?
+  decisionCount      Int      @default(0)
+  toolCount          Int      @default(0)
+  reservedUsdMicros  BigInt   @default(0)
+  actualUsdMicros    BigInt   @default(0)
+  outcome            Json?
+  acceptedAt         DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+  expiresAt          DateTime
+  workingExpiresAt   DateTime
+  metadataExpiresAt  DateTime
+  operations         LearningOperatorOperation[]
+  attempts           LearningOperatorUsageAttempt[]
+
+  @@unique([ownerId, requestId])
+  @@index([status, acceptedAt])
+  @@index([leaseUntil])
+  @@index([expiresAt])
+  @@index([workingExpiresAt])
+  @@index([metadataExpiresAt])
+  @@map("learning_operator_tasks")
+}
+
+model LearningOperatorOperation {
+  id                String   @id @default(uuid())
+  taskId            String
+  ownerId           String
+  proposalRevision  Int
+  kind              String
+  payload           Json?
+  projection        Json?
+  recipeHash        String
+  effectiveHash     String
+  sourceFingerprint String
+  documentHash      String
+  initStateHash     String
+  commandId         String
+  grantAt           DateTime?
+  grantExpiresAt    DateTime?
+  grantFence        Int?
+  grantPolicy       String?
+  status            String   @default("DRAFT")
+  proof             Json?
+  receiptKey        String?
+  planId            String?
+  readback          Json?
+  createdAt         DateTime @default(now())
+  task              LearningOperatorTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@unique([ownerId, commandId])
+  @@unique([taskId, proposalRevision])
+  @@index([taskId, status])
+  @@map("learning_operator_operations")
+}
+
+model LearningOperatorUsageAttempt {
+  id                String   @id @default(uuid())
+  taskId            String
+  attemptNumber     Int
+  requestId         String   @unique
+  profileVersion    String
+  pricingVersion    String
+  dispatchDay       DateTime @db.Date
+  reservedUsdMicros BigInt
+  actualUsdMicros   BigInt?
+  status            String   @default("PENDING")
+  deadlineAt        DateTime
+  outcome           String?
+  createdAt         DateTime @default(now())
+  settledAt         DateTime?
+  task              LearningOperatorTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@unique([taskId, attemptNumber])
+  @@index([status, deadlineAt])
+  @@map("learning_operator_usage_attempts")
+}
+
+model LearningOperatorDailyUsage {
+  id                String   @id @default(uuid())
+  scopeKey          String
+  day               DateTime @db.Date
+  reservedUsdMicros BigInt   @default(0)
+  actualUsdMicros   BigInt   @default(0)
+  updatedAt         DateTime @updatedAt
+
+  @@unique([scopeKey, day])
+  @@index([day])
+  @@map("learning_operator_daily_usage")
 }
 
 model RoadmapItemProgress {

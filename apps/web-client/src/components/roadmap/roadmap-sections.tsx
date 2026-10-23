@@ -6,13 +6,17 @@ import { importanceLabels } from './roadmap-graph';
 import { progressLabels } from './roadmap-learner-provider';
 import { getTechTheme } from './roadmap-tech-theme';
 import { orderedRoadmapGroups } from './roadmap-group-order';
+import { orderedRoadmapPlacements } from './roadmap-placement-order';
 
-export function RoadmapSections({ roadmap, items, progress, itemHref, onOpen, itemLabels, statusLabels = progressLabels }: {
+export function RoadmapSections({ roadmap, items, progress, itemHref, onOpen, itemLabels, statusLabels = progressLabels, informationalItemIds }: {
  roadmap: Roadmap; items: RoadmapItem[]; progress?: RoadmapProgressView | null;
  itemHref: (id: string) => string;
  onOpen: (event: React.MouseEvent<HTMLAnchorElement>, id: string) => void;
  itemLabels?: Record<string, string>; statusLabels?: Record<string, string>;
+ informationalItemIds?: ReadonlySet<string>;
 }) {
+ const orderedPlacements = orderedRoadmapPlacements(roadmap);
+ const placementNumbers = new Map(orderedPlacements.map((placement, index) => [placement.id, index + 1] as const));
  return (
         <div className="flex flex-col gap-10">
           {orderedRoadmapGroups(roadmap.groups).map((group, groupIdx) => (
@@ -30,7 +34,7 @@ export function RoadmapSections({ roadmap, items, progress, itemHref, onOpen, it
               </div>
 
               <ol className="divide-y divide-border/60 rounded-2xl border border-border/80 bg-card/90 shadow-2xs backdrop-blur-sm overflow-hidden">
-                {roadmap.placements.filter(p => p.groupId === group.id).sort((a, b) => a.order - b.order).map(placement => {
+                {orderedPlacements.filter(p => p.groupId === group.id).map(placement => {
                   const item = items.find(i => i.id === placement.itemId);
                   const theme = getTechTheme(placement.itemId, item?.title, placement.context);
                   const DomainIcon = theme.icon;
@@ -44,7 +48,7 @@ export function RoadmapSections({ roadmap, items, progress, itemHref, onOpen, it
                       <div className="flex items-start gap-3.5">
                         <div className="flex flex-col items-center gap-1.5 shrink-0 pt-0.5">
                           <span className="flex size-7 items-center justify-center rounded-md border border-border/80 bg-background font-mono text-xs font-bold tabular-nums text-foreground">
-                            #{String(placement.order + 1).padStart(2, '0')}
+                            #{String(placementNumbers.get(placement.id) ?? 0).padStart(2, '0')}
                           </span>
                           <div className={cn("flex size-7 items-center justify-center rounded-md", theme.iconStyles)}>
                             <DomainIcon className="size-3.5" aria-hidden="true" />
@@ -73,7 +77,7 @@ export function RoadmapSections({ roadmap, items, progress, itemHref, onOpen, it
 
                           <p className="text-sm leading-relaxed text-muted-foreground">{placement.context}</p>
 
-                          {progress && (
+                          {informationalItemIds?.has(placement.itemId) ? <p className="text-xs text-muted-foreground">Chưa được NexEdu hỗ trợ · chỉ thông tin</p> : progress && (
                             <p className="text-xs text-primary font-medium mt-1">
                               {item?.title ?? itemLabels?.[placement.itemId]} · {statusLabels[progress.statuses[placement.itemId] ?? 'NOT_STARTED']}
                             </p>
@@ -86,7 +90,7 @@ export function RoadmapSections({ roadmap, items, progress, itemHref, onOpen, it
                         return (
                           <div key={relation.id} className="ml-11 rounded-lg bg-muted/40 p-2 text-xs leading-relaxed text-muted-foreground flex items-center gap-1.5">
                             <span className="font-semibold text-foreground/80">
-                              {relation.type === 'PREREQUISITE' ? 'Nền tảng trước' : 'Khuyến nghị học trước'}:
+                              {relation.type === 'PREREQUISITE' ? 'Nền tảng nên học trước' : 'Khuyến nghị học trước'}:
                             </span>
                             <a
                               href={itemHref(from.itemId)}

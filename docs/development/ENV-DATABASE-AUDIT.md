@@ -12,7 +12,7 @@ Ngày: 2026-10-11. Authority: [Master Plan](../roadmap/MASTER-PRODUCT-PLAN.md), 
 
 ## Lịch sử checkpoint checkout chính — R3 và cleanup development ENV trước R4
 
-Phần bên dưới là checkpoint recovery trước khi tích hợp R3; các nhận định “chỉ trong worktree”, “chưa xóa local values” và “R3 PARTIAL vì UI chưa bàn giao” là lịch sử. R3 logic hiện đã tích hợp vào Web 3000 và sáu services chính, giữ các thay đổi visual của Agent UI. Acceptance hiện tại nằm ở [R3 checkpoint](../../tasks/audits/roadmap-centric/R3-TECHNICAL-CHECKPOINT.md).
+Phần bên dưới là checkpoint recovery trước khi tích hợp R3; các nhận định “chỉ trong worktree”, “chưa xóa local values” và “R3 PARTIAL vì UI chưa bàn giao” là lịch sử. R3 logic hiện đã tích hợp vào Web 3000 và sáu services chính, giữ các thay đổi visual của Agent UI. Acceptance hiện tại nằm ở [R3 checkpoint](../../tasks/audits/README.md#r3).
 
 - Đã bỏ 23 keys khỏi root active `.env`: 16 owner/AI/Community DB URLs, hai Redis aliases, `GEMINI_MODEL`, `GEMINI_FALLBACK_MODEL`, `NEXEDU_M2_ADMIN_PASSWORD`, `M4_CREATOR_EMAIL`, `M4_CREATOR_PASSWORD`. Owner DB/cache tiếp tục lấy từ service files. Các bản root Payment/Media/Notification URL khác owner được loại khỏi active precedence; không sửa database hoặc xóa history.
 - `GEMINI_MODEL` có consumer Learning: giá trị cũ đã chuyển sang Learning owner và recovery. Owner DB/cache values được giữ nguyên trong ignored `.env.config-recovery`; V1 recovery files giữ nguyên. Không revoke provider keys.
@@ -58,7 +58,7 @@ Community feature vẫn active trong Learning: [AppModule](../../services/learni
 
 | Nhóm | Quyết định |
 |---|---|
-| Canonical Roadmaps/Items/groups/relations/branches/resources/provenance | Restore từ [dataset](../../scripts/roadmap-centric/dataset.ts) và [corpus](../../tasks/audits/roadmap-centric/CANONICAL-CORPUS.json) đã kiểm chứng, giữ stable IDs và một canonical model. |
+| Canonical Roadmaps/Items/groups/relations/branches/resources/provenance | Restore từ [dataset](../../data/canonical/dataset.ts) và [corpus](../../data/generated/CANONICAL-CORPUS.json) đã kiểm chứng, giữ stable IDs và một canonical model. |
 | Draft/editorial state vận hành V1 | Chưa có export. Review/publish source trên V2 không khôi phục lịch sử chỉnh sửa hoặc state riêng của V1. |
 | Course/CourseVersion/SectionVersion/LessonVersion/published content | Phải chuyển nguyên trạng từ V1 hoặc exact-ID backup hợp lệ. Chưa khôi phục; không suy từ title hoặc publish seed với IDs mới. |
 | Media/uploads/transcripts | Giữ Media DB và storage; `mediaAssetId`, `courseId`, `lessonId` phải khớp exact recovery. Chưa xác minh delivery cho Course versions thiếu. |

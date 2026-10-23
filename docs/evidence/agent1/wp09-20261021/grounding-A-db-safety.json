@@ -1,0 +1,35 @@
+{
+  "checkedAt": "2026-10-21T15:04:16.422Z",
+  "guard": "VERIFIED_UNCHANGED_DEVELOPMENT_TARGET",
+  "readOnly": true,
+  "taskCount": 1,
+  "tasks": [
+    {
+      "status": "PARTIAL",
+      "count": 1,
+      "occupied": 0
+    }
+  ],
+  "operations": [],
+  "attempts": [
+    {
+      "count": 5
+    }
+  ],
+  "usage": [
+    {
+      "status": "SETTLED",
+      "outcome": "SETTLED",
+      "count": 2,
+      "reserved_usd_micros": "0",
+      "actual_usd_micros": "0"
+    },
+    {
+      "status": "UNKNOWN",
+      "outcome": "USAGE_UNVERIFIED",
+      "count": 3,
+      "reserved_usd_micros": "0",
+      "actual_usd_micros": null
+    }
+  ]
+}

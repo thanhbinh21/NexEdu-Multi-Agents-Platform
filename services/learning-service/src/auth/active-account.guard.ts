@@ -23,14 +23,8 @@ function authorizationError(status: number, message: string, traceId: string): H
   return new HttpException(body, status);
 }
 
-@Injectable()
-export class ActiveAccountGuard implements CanActivate {
-  async canActivate(context: ExecutionContext): Promise<boolean> {
-    const request = context.switchToHttp().getRequest<Request>();
-    const traceId = readHeaderValue(request.headers['x-trace-id']);
-    const userId = request.user?.userId?.trim() || readHeaderValue(request.headers['x-user-id']).trim();
-    const gatewayRole = request.user?.userRole?.trim() || readHeaderValue(request.headers['x-user-role']).trim();
-
+export async function assertActiveLearningActor(actor: { userId: string; userRole: string; traceId: string }): Promise<void> {
+    const { userId, userRole: gatewayRole, traceId } = actor;
     if (!userId) {
       throw authorizationError(HttpStatus.UNAUTHORIZED, 'Unauthorized', traceId);
     }
@@ -75,11 +69,23 @@ export class ActiveAccountGuard implements CanActivate {
         throw authorizationError(HttpStatus.FORBIDDEN, 'Account role changed; Learning access is restricted', traceId);
       }
 
-      return true;
+      return;
     } catch (error) {
       if (error instanceof HttpException) throw error;
       logger.warn({ error, userId, traceId }, 'Learning active-account check failed');
       throw authorizationError(HttpStatus.SERVICE_UNAVAILABLE, 'Account authorization is unavailable', traceId);
     }
+}
+
+@Injectable()
+export class ActiveAccountGuard implements CanActivate {
+  async canActivate(context: ExecutionContext): Promise<boolean> {
+    const request = context.switchToHttp().getRequest<Request>();
+    await assertActiveLearningActor({
+      userId: request.user?.userId?.trim() || readHeaderValue(request.headers['x-user-id']).trim(),
+      userRole: request.user?.userRole?.trim() || readHeaderValue(request.headers['x-user-role']).trim(),
+      traceId: readHeaderValue(request.headers['x-trace-id']),
+    });
+    return true;
   }
 }

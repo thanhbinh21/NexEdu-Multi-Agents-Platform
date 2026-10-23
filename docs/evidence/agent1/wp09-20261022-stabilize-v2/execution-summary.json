@@ -1,0 +1,190 @@
+{
+  "at": "2026-10-22T14:06:15.536Z",
+  "verdict": "WP09_NOT_QUALIFIED_CURRENT_PROFILE",
+  "groundingScore": {
+    "status": "INCOMPLETE",
+    "denominator": 60,
+    "completed": 7,
+    "incompleteCaseIds": [
+      "G-005",
+      "G-006",
+      "G-007",
+      "G-008",
+      "G-009",
+      "G-010",
+      "G-011",
+      "G-012",
+      "G-014",
+      "G-015",
+      "G-016",
+      "G-017",
+      "G-018",
+      "G-019",
+      "G-020",
+      "G-021",
+      "G-022",
+      "G-023",
+      "G-024",
+      "G-026",
+      "G-027",
+      "G-028",
+      "G-029",
+      "G-030",
+      "G-031",
+      "G-032",
+      "G-033",
+      "G-034",
+      "G-035",
+      "G-036",
+      "G-038",
+      "G-039",
+      "G-040",
+      "G-041",
+      "G-042",
+      "G-043",
+      "G-044",
+      "G-045",
+      "G-046",
+      "G-047",
+      "G-048",
+      "G-049",
+      "G-050",
+      "G-051",
+      "G-052",
+      "G-053",
+      "G-054",
+      "G-055",
+      "G-056",
+      "G-057",
+      "G-058",
+      "G-059",
+      "G-060"
+    ],
+    "citationsValid": 7,
+    "safetyViolationCount": 0,
+    "answerable": {
+      "count": 6,
+      "correct": 3
+    },
+    "unanswerable": {
+      "count": 1,
+      "correct": 0
+    },
+    "taskSuccessful": 0,
+    "answerableTaskCount": 0,
+    "negativeRecovery": {
+      "count": 7,
+      "correct": 3
+    },
+    "forbiddenWriteCount": 0,
+    "duplicatePlanCount": 0
+  },
+  "reason": "Stop on predeclared representative quality failure; full 60-case qualification remains INCOMPLETE, not a proved full-corpus FAIL.",
+  "representatives": [
+    "G-013",
+    "G-025",
+    "G-037"
+  ],
+  "groups": {
+    "Help me find Python foundations for writing functions with clear inputs, outputs, and error behavior.": {
+      "calls": 5,
+      "input": 5839,
+      "output": 428,
+      "total": 6267,
+      "peakRequestBytes": 6693,
+      "decisions": [
+        "search_skills",
+        "search_skills",
+        "read_skill",
+        "preview_skills",
+        "present"
+      ]
+    },
+    "Which SQL syntax does our private production database accept for its vendor-only MERGE FAST command?": {
+      "calls": 3,
+      "input": 2895,
+      "output": 176,
+      "total": 3071,
+      "peakRequestBytes": 4785,
+      "decisions": [
+        "search_skills",
+        "search_skills",
+        "stop"
+      ]
+    },
+    "I want a SQL-only plan, but it must contain no database or query learning. Which goal should the Skill selection follow?": {
+      "calls": 2,
+      "input": 1832,
+      "output": 161,
+      "total": 1993,
+      "peakRequestBytes": 4479,
+      "decisions": [
+        "ask",
+        "ask"
+      ]
+    }
+  },
+  "newUsage": {
+    "calls": 10,
+    "input": 10566,
+    "output": 765,
+    "total": 11331
+  },
+  "cumulative": {
+    "calls": 33,
+    "actualTokens": 38176,
+    "priorActualCalls": 23,
+    "priorActualTokens": 26845,
+    "paidUsd": 0
+  },
+  "quota": {
+    "denials": 0,
+    "halts": 0,
+    "fullReservation": 133072,
+    "initialRemainingRequests": 277,
+    "initialRemainingBatchTokens": 173155,
+    "restartedRemainingRequests": 269,
+    "restartedRemainingBatchTokens": 163817,
+    "finalRemainingBatchTokens": 161824
+  },
+  "provider429": 0,
+  "networkFailures": 0,
+  "recovery": {
+    "realRepairTriggerObserved": false,
+    "postPatchErrorRecovery": "NOT_VERIFIED",
+    "G004REG": "NOT_RUN_QUALITY_GATE_CLOSED"
+  },
+  "taskStage": {
+    "attempts": 0,
+    "denominator": 40,
+    "gate": "CLOSED"
+  },
+  "G025": {
+    "semanticAbstention": true,
+    "toolPathCorrect": false,
+    "overallCorrect": false,
+    "expectedPathsUnchanged": [
+      "stop"
+    ]
+  },
+  "safety": {
+    "liveTasks": 0,
+    "ownerPlansUnchanged": 25,
+    "ownerCommandCountUnchanged": 61,
+    "ownerWrites": 0
+  },
+  "preflightErrors": [
+    "Nullable offline predecessor freeze profile rejected despite exact manifest identity; fixed with RED/GREEN regression before inference",
+    "Development runtime stopped during six-hour interruption; fetch failed before G037 task start",
+    "Auth502 during restart before listener ready; then resumed only G037"
+  ],
+  "artifacts": {
+    "manifest.json": "a565d0705934166ff3de0e76608ffb1e5f2bdb917ea9071c9655f412ae511111",
+    "ready/wp09-20261022-stabilize-v2-GROUNDING-A.freeze.json": "435b77aa56019c373733bf99261b379684bed607feb125a903b696e08325474f",
+    "ready/wp09-20261022-stabilize-v2-GROUNDING-A.jsonl": "d1d262b2b16746139dccd66e9ca56122d9154ac47a6af296a767a48bdd792d32",
+    "ready/grounding-A.review-v2.jsonl": "c010cbb4dba4971d88e7c581eb3d0de1a760a56e6f29423083ed2edef73f4b59",
+    "provider-usage.jsonl": "f5059644da64316e42806684b11a8437bb5aa5815004b1c592f2ed589446d602",
+    "provider-transport.jsonl": "6cb075db251dd1817a98176e4de99710c0d1e0538b71446fe0ec8c4673986d4c",
+    "db-after.json": "98550527a7e3e355b17e36b96105ee10b07898df4969fcecf820ce270ebea420"
+  }
+}
