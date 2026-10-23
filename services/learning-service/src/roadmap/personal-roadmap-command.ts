@@ -24,6 +24,11 @@ export function personalFingerprint(value: unknown): string {
 export interface CommandAck { planId: string; revision: number; progressRevision?: number; commandId: string; replayed: boolean }
 type Receipt = { payloadHash: string; result: unknown };
 type CommandResult = CommandAck & { privateData?: unknown };
+export interface PersonalCommandBoundary<T> {
+  beforeTransaction?(): Promise<void>;
+  authorize(tx: Prisma.TransactionClient, prepared: T): Promise<void>;
+  afterReceipt(tx: Prisma.TransactionClient, ack: CommandAck, prepared: T): Promise<void>;
+}
 function publicAck(result: CommandResult, replayed: boolean): CommandAck {
   return { planId: result.planId, revision: result.revision, ...(result.progressRevision === undefined ? {} : { progressRevision: result.progressRevision }), commandId: result.commandId, replayed };
 }
@@ -43,6 +48,7 @@ export async function runPersonalCommand<T = undefined>(
   prisma: PrismaClient, actor: string, operation: string, target: string | null, commandId: string,
   payload: unknown, mutation: (tx: Prisma.TransactionClient, prepared: T) => Promise<CommandResult>,
   prepare?: () => Promise<T>,
+  boundary?: PersonalCommandBoundary<T>,
 ): Promise<CommandAck> {
   if (!PERSONAL_UUID.test(commandId)) throw new PersonalRoadmapError('INVALID_INPUT', 400, 'commandId phải là UUID');
   const key = { ownerId_commandId: { ownerId: actor, commandId } };
@@ -50,16 +56,19 @@ export async function runPersonalCommand<T = undefined>(
   const prior = await prisma.personalRoadmapCommand.findUnique({ where: key });
   if (prior) return replay(prior, hash);
   const prepared = prepare ? await prepare() : undefined as T;
+  await boundary?.beforeTransaction?.();
   try {
     return await prisma.$transaction(async tx => {
       const existing = await tx.personalRoadmapCommand.findUnique({ where: key });
       if (existing) return replay(existing, hash);
+      await boundary?.authorize(tx, prepared);
       const result = await mutation(tx, prepared);
       const ack = publicAck(result, false);
       await tx.personalRoadmapCommand.create({ data: {
         ownerId: actor, commandId, planId: ack.planId, operation, payloadHash: hash,
         result: result as unknown as Prisma.InputJsonValue,
       } });
+      await boundary?.afterReceipt(tx, ack, prepared);
       return ack;
     }, { isolationLevel: 'Serializable', maxWait: 10_000, timeout: 30_000 });
   } catch (error) {

@@ -2,17 +2,14 @@
 
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Archive,
   ArrowRight,
-  BookOpen,
   Calendar,
   CheckCircle2,
   Clock,
   Compass,
-  GraduationCap,
-  Layers,
   Pencil,
   PlayCircle,
   Plus,
@@ -20,7 +17,6 @@ import {
   Route,
   Search,
   Sparkles,
-  Target,
   TrendingUp,
   X,
 } from 'lucide-react';
@@ -43,6 +39,18 @@ import { personalRoadmapListHref, type PersonalRoadmapListStatus } from './perso
 import { personalRoadmapConflictSuggestion, suggestOwnerPersonalRoadmapTitle } from './personal-roadmap-title-suggestion';
 
 const PERSONAL_SUMMARY_CONCURRENCY = 5;
+
+function LearningOperatorEntry({ actorId }: { actorId: string | null }) {
+  const [enabled, setEnabled] = useState(false);
+  useEffect(() => {
+    if (!actorId) return;
+    const controller = new AbortController();
+    void personalApi<{ enabled: boolean }>('/api/learning-operator/capabilities', { signal: controller.signal }, actorId)
+      .then((result) => { if (!controller.signal.aborted) setEnabled(result.success && result.data?.enabled === true); });
+    return () => controller.abort();
+  }, [actorId]);
+  return enabled ? <Button asChild variant="outline"><Link prefetch={false} href="/my-roadmaps/operator"><Sparkles aria-hidden="true" />Tạo theo mục tiêu</Link></Button> : null;
+}
 
 export function filterPersonalRoadmapEntries(entries: PersonalRoadmapListEntry[], query: string): PersonalRoadmapListEntry[] {
   const trimmed = query.trim();
@@ -403,6 +411,7 @@ function PersonalRoadmapListPage({ actorId, variant = 'public', initialStatus, i
       description="Các roadmap bạn đã chọn theo học. Lượt xem roadmap chuẩn gần đây vẫn nằm trong lịch sử học riêng."
       variant="workspace"
       actions={<>
+        <LearningOperatorEntry actorId={actorId} />
         <Button asChild variant="outline"><Link prefetch={false} href="/my-roadmaps/intelligence"><Sparkles aria-hidden="true" />Tạo từ CV/JD</Link></Button>
         {hasHeldDraft ? (
           <Button type="button" disabled>
@@ -422,6 +431,7 @@ function PersonalRoadmapListPage({ actorId, variant = 'public', initialStatus, i
       title="Lộ trình của tôi"
       description="Các roadmap bạn đã chọn theo học. Lượt xem roadmap chuẩn gần đây vẫn nằm trong lịch sử học riêng."
       actions={<>
+        <LearningOperatorEntry actorId={actorId} />
         <Button asChild variant="outline"><Link prefetch={false} href="/my-roadmaps/intelligence"><Sparkles aria-hidden="true" />Tạo từ CV/JD</Link></Button>
         {hasHeldDraft ? (
           <Button type="button" disabled>
@@ -438,7 +448,7 @@ function PersonalRoadmapListPage({ actorId, variant = 'public', initialStatus, i
     />
   );
 
-  const stats = useMemo(() => {
+  const stats = (() => {
     const activeEntries = entries.filter((e) => e.status === 'ACTIVE');
     const loadedList = Object.values(summaries);
     let totalCompleted = 0;
@@ -457,7 +467,7 @@ function PersonalRoadmapListPage({ actorId, variant = 'public', initialStatus, i
       totalRequired,
       avgPercent: percent,
     };
-  }, [entries, summaries]);
+  })();
 
   const mainContent = (
     <>

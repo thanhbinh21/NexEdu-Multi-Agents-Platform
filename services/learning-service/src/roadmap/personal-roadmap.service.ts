@@ -1,17 +1,20 @@
 import { randomUUID } from 'node:crypto';
-import { buildCareerSkillComposition, isCareerSkillSelections } from '@lms/types';
-import type { CareerSkillComposition, CareerSkillSelection } from '@lms/types';
+import { isCareerSkillSelections } from '@lms/types';
 import { Injectable } from '@nestjs/common';
 import { careerCatalogFingerprint, creatorSelectorKey, normalizePersonalRoadmapTitle, normalizeSkillSupportLabel, personalPlacementId, personalRoadmapProgressSummary, personalRoadmapWarnings, suggestPersonalRoadmapTitle, validatePersonalResourceSelections, validatePersonalRoadmapDocument } from '@lms/types';
 import type { AdminSkillSupportRequestPage, AdminSkillSupportRequestView, PersonalItemRef, PersonalProgressView, PersonalRoadmapCommandAck, PersonalRoadmapCreateComposition, PersonalRoadmapCreateInput, PersonalRoadmapDocument, PersonalRoadmapExpectedMapping, PersonalRoadmapItemView, PersonalRoadmapLegacyPreview, PersonalRoadmapLegacySource, PersonalRoadmapListQuery, PersonalRoadmapListResult, PersonalRoadmapPreview, PersonalRoadmapPreviewInput, PersonalRoadmapProgressInput, PersonalRoadmapSaveInput, PersonalRoadmapView, Roadmap, RoadmapCatalogSnapshot, RoadmapProgressStatus, SkillSupportRequestInput, SkillSupportRequestListQuery, SkillSupportRequestStatus, SkillSupportRequestTriageInput, SkillSupportRequestView } from '@lms/types';
 import type { Prisma } from '../generated/prisma/index.js';
+import type { CommandAck, PersonalCommandBoundary } from './personal-roadmap-command.js';
+import type { PreparedSkillsCreate, SkillsCreateRecipe, SkillsCreateDraftInput } from './personal-roadmap-skills.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { getPublicRoadmapCatalog, getPublicRoadmapItem } from './course-roadmap-client.js';
 import { MAX_REVISION, PERSONAL_UUID, PersonalRoadmapError, lockPersonalPlan, personalCommandHash, personalFingerprint, personalRecord, requirePersonalRevision, runPersonalCommand } from './personal-roadmap-command.js';
 import { composePersonalLegacy, personalLegacyPreview, readPersonalLegacy, type PersonalLegacyKind } from './personal-roadmap-legacy.js';
 import { blankPersonalDocument, clonePersonalTemplate, personalOrigin, reconcilePersonalDocument } from './personal-roadmap-structure.js';
+import { composePersonalSkills, resolvePersonalSkills, prepareSkillsCreate } from './personal-roadmap-skills.js';
 
 type Row = Record<string, any>;
+export interface OwnerArchivePreparation { planId: string; title: string; revision: number; status: string }
 type ResourceSelection = NonNullable<PersonalRoadmapDocument['resourceSelections']>[number];
 type ResourceSelectionHistory = Map<string, { itemId: string; selection: ResourceSelection }>;
 type ResourceSelectionEvent = { kind: 'ARCHIVE'; itemId: string; selection: ResourceSelection } | { kind: 'RESTORE'; selectionId: string };
@@ -183,8 +186,8 @@ export class PersonalRoadmapService {
     if (input.mode === 'BLANK') return { mode: 'BLANK', title: 'My Roadmap', document: blankPersonalDocument(), initialSelectedChoices: {}, warnings: [] };
     if (input.mode === 'SKILLS') {
       const catalog = await getPublicRoadmapCatalog();
-      const composition = await this.resolveSkills(catalog, input.skills);
-      const document = this.composeSkills(catalog, composition);
+      const composition = await resolvePersonalSkills(catalog, input.skills);
+      const document = composePersonalSkills(catalog, composition);
       validateDocument(document);
       return { mode: 'SKILLS', title: input.skills.length ? `Lộ trình ${input.skills.slice(0, 3).map(skill => skill.label).join(' · ')}`.slice(0, 200) : 'My Roadmap',
         document, initialSelectedChoices: {}, warnings: [], sourceFingerprint: composition.fingerprint, skillComposition: composition };
@@ -201,6 +204,19 @@ export class PersonalRoadmapService {
   }
 
   async create(actor: string, raw: unknown): Promise<PersonalRoadmapCommandAck> {
+    return this.createCommand(actor, raw);
+  }
+
+  async prepareSkillsCreate(actor: string, input: SkillsCreateDraftInput, catalog?: RoadmapCatalogSnapshot): Promise<PreparedSkillsCreate> {
+    this.requireActor(actor);
+    return prepareSkillsCreate(catalog ?? await getPublicRoadmapCatalog(), input);
+  }
+
+  async createSkillsWithBoundary(actor: string, recipe: SkillsCreateRecipe, boundary: PersonalCommandBoundary<PreparedSkillsCreate>): Promise<CommandAck> {
+    return this.createCommand(actor, recipe, boundary);
+  }
+
+  private async createCommand(actor: string, raw: unknown, boundary?: PersonalCommandBoundary<PreparedSkillsCreate>): Promise<PersonalRoadmapCommandAck> {
     this.requireActor(actor);
     const input = this.parseCreate(raw); const title = titleValue(input.title);
     const commandId = input.commandId;
@@ -211,7 +227,7 @@ export class PersonalRoadmapService {
       else if (input.mode === 'SKILLS') {
         if (!prepared?.catalog || !prepared.skillComposition) throw err('INVALID_INPUT', 400, 'Missing skill composition');
         if (prepared.skillComposition.fingerprint !== input.sourceFingerprint) throw err('SOURCE_CHANGED', 409, 'The request could not be completed');
-        document = this.composeSkills(prepared.catalog, prepared.skillComposition);
+        document = composePersonalSkills(prepared.catalog, prepared.skillComposition);
         if (!document.placements.length) throw err('INVALID_INPUT', 400, 'Select at least one skill with NexEdu learning content');
       }
       else if (input.mode === 'CLONE') {
@@ -237,7 +253,8 @@ export class PersonalRoadmapService {
     }, async () => {
       if (input.mode === 'SKILLS') {
         const catalog = await getPublicRoadmapCatalog();
-        return { catalog, visibleItems: new Set<string>(), skillComposition: await this.resolveSkills(catalog, input.skills!) };
+        return { catalog, visibleItems: new Set<string>(), skillComposition: await resolvePersonalSkills(catalog, input.skills!),
+          effective: boundary ? await prepareSkillsCreate(catalog, { commandId, title, skills: input.skills! }) : undefined };
       }
       if (input.mode === 'CLONE') return { catalog: await getPublicRoadmapCatalog(), visibleItems: new Set<string>() };
       if (input.mode === 'LEGACY') {
@@ -246,7 +263,17 @@ export class PersonalRoadmapService {
         return { catalog, visibleItems: new Set(catalog.dataset.items.map(item => item.id)) };
       }
       return undefined;
-    });
+    }, boundary ? {
+      beforeTransaction: boundary.beforeTransaction,
+      authorize: async (tx, prepared) => {
+        if (!prepared || !('effective' in prepared) || !prepared.effective) throw err('INVALID_INPUT', 400, 'Missing owner preparation');
+        await boundary.authorize(tx, prepared.effective);
+      },
+      afterReceipt: async (tx, ack, prepared) => {
+        if (!prepared || !('effective' in prepared) || !prepared.effective) throw err('INVALID_INPUT', 400, 'Missing owner preparation');
+        await boundary.afterReceipt(tx, ack, prepared.effective);
+      },
+    } : undefined);
   }
 
   async list(actor: string, query: PersonalRoadmapListQuery = {}): Promise<PersonalRoadmapListResult> {
@@ -560,6 +587,31 @@ export class PersonalRoadmapService {
   }
 
   async archive(actor: string, id: string, raw: unknown): Promise<PersonalRoadmapCommandAck> { return this.lifecycle(actor, id, raw, 'ARCHIVE'); }
+  async archiveWithBoundary(actor: string, id: string, raw: unknown, boundary: PersonalCommandBoundary<OwnerArchivePreparation>): Promise<CommandAck> {
+    return this.lifecycle(actor, id, raw, 'ARCHIVE', boundary);
+  }
+
+  async lookupPersonalReceipt(actor: string, commandId: string, payloadHash: string): Promise<CommandAck | null> {
+    this.requireActor(actor);
+    const receipt = await this.prisma.personalRoadmapCommand.findUnique({ where: { ownerId_commandId: { ownerId: actor, commandId } } });
+    if (!receipt) return null;
+    if (receipt.payloadHash !== payloadHash) throw err('COMMAND_MISMATCH', 409, 'Command payload mismatch');
+    const result = receipt.result as unknown as CommandAck;
+    return { planId: result.planId, revision: result.revision, commandId: result.commandId, replayed: true,
+      ...(result.progressRevision === undefined ? {} : { progressRevision: result.progressRevision }) };
+  }
+
+  async readVerificationSnapshot(actor: string, id: string) {
+    this.requireActor(actor); this.requirePlanId(id);
+    return this.prisma.$transaction(async tx => {
+      const plan = await tx.personalRoadmap.findFirst({ where: { id, ownerId: actor } });
+      if (!plan) throw err('PLAN_NOT_FOUND', 404, 'My Roadmap was not found');
+      const progress = await tx.roadmapProgressState.findUnique({ where: { userId: actor } });
+      return { ownerId: actor, planId: id, title: plan.title, status: plan.status, planRevision: plan.revision,
+        sourceRoadmapId: plan.sourceRoadmapId, document: documentOf(plan), learningState: plan.learningState,
+        progressRevision: progress?.revision ?? 0 };
+    }, { isolationLevel: 'RepeatableRead' });
+  }
   async restore(actor: string, id: string, raw: unknown): Promise<PersonalRoadmapCommandAck> { return this.lifecycle(actor, id, raw, 'RESTORE'); }
 
   async updateProgress(actor: string, id: string, raw: unknown): Promise<PersonalRoadmapCommandAck> {
@@ -622,7 +674,7 @@ export class PersonalRoadmapService {
     });
   }
 
-  private async lifecycle(actor: string, id: string, raw: unknown, op: 'ARCHIVE' | 'RESTORE'): Promise<PersonalRoadmapCommandAck> {
+  private async lifecycle(actor: string, id: string, raw: unknown, op: 'ARCHIVE' | 'RESTORE', boundary?: PersonalCommandBoundary<OwnerArchivePreparation>): Promise<PersonalRoadmapCommandAck> {
     this.requireActor(actor); this.requirePlanId(id);
     const allowed = op === 'RESTORE' ? ['commandId', 'expectedRevision', 'title'] : ['commandId', 'expectedRevision'];
     if (!object(raw) || !exact(raw, allowed) || !Number.isSafeInteger(raw.expectedRevision) || Number(raw.expectedRevision) < 1) throw err('INVALID_INPUT', 400, 'The request could not be completed');
@@ -648,7 +700,10 @@ export class PersonalRoadmapService {
       });
       if (claimed.count !== 1) throw err('REVISION_CONFLICT', 409, 'The request could not be completed');
       return { planId: id, revision: expectedRevision + 1, commandId, replayed: false };
-    });
+    }, boundary ? async () => {
+      const current = await this.readVerificationSnapshot(actor, id);
+      return { planId: id, title: current.title, revision: current.planRevision, status: current.status };
+    } : undefined, boundary);
   }
 
   private async assertUniqueActiveTitle(tx: Prisma.TransactionClient, actor: string, title: string, excludePlanId?: string): Promise<void> {
@@ -770,34 +825,6 @@ export class PersonalRoadmapService {
       document.placements.push({ id: personalPlacementId(ref), ref, groupId: groupId!, order: order++, importance: skill.importance,
         context: skill.intent === 'REVIEW' ? 'Mục tiêu cá nhân: Ôn tập.' : '' });
     }
-    return document;
-  }
-  private async resolveSkills(catalog: RoadmapCatalogSnapshot, skills: CareerSkillSelection[]): Promise<CareerSkillComposition> {
-    try { return await buildCareerSkillComposition(catalog.dataset, skills); }
-    catch (error) {
-      if (error instanceof TypeError) throw err('SOURCE_CHANGED', 409, 'Selected catalog content is unavailable; review your skills and retry');
-      throw error;
-    }
-  }
-  private composeSkills(catalog: RoadmapCatalogSnapshot, composition: CareerSkillComposition): PersonalRoadmapDocument {
-    const document: PersonalRoadmapDocument = {
-      planNote: '', groups: [], placements: [], relations: [], branches: [], choiceSets: [], privateItems: [],
-      skillSources: composition.outcomes.map(outcome => ({ id: outcome.skillId, label: outcome.label, support: outcome.status,
-        ...(outcome.roadmapId ? { roadmapId: outcome.roadmapId } : {}), itemIds: outcome.itemIds })),
-    };
-    const usedGroups = new Set(composition.canonicalItems.map(item => item.groupId));
-    document.groups = composition.groups.filter(group => usedGroups.has(group.id)).map((group, order) => ({ id: group.id, title: group.title.slice(0, 200), order }));
-    for (const [order, item] of composition.canonicalItems.entries()) {
-      const roadmap = catalog.dataset.roadmaps.find(roadmap => item.sourceRoadmapIds.includes(roadmap.id) && roadmap.placements.some(p => p.itemId === item.itemId))
-        ?? catalog.dataset.roadmaps.find(roadmap => roadmap.placements.some(p => p.itemId === item.itemId));
-      const placement = roadmap?.placements.find(p => p.itemId === item.itemId);
-      if (!roadmap || !placement) throw err('SOURCE_CHANGED', 409, 'Canonical source is no longer available');
-      const ref = { kind: 'CANONICAL' as const, itemId: item.itemId };
-      document.placements.push({ id: personalPlacementId(ref), ref, groupId: item.groupId, order, importance: item.importance,
-        context: `Kỹ năng: ${composition.outcomes.filter(outcome => item.sourceSkillIds.includes(outcome.skillId)).map(outcome => outcome.label).join(', ')}`.slice(0, 5000),
-        origin: personalOrigin(roadmap, placement.id) });
-    }
-    // Independent templates can prescribe conflicting order; retain prerequisite advice in each origin instead of inventing a merged DAG.
     return document;
   }
   private requireActor(actor: string) { if (!actor || actor.length > 200) throw err('UNAUTHENTICATED', 401, 'The request could not be completed'); }

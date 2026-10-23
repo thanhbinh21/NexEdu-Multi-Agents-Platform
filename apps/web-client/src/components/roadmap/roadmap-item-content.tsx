@@ -207,7 +207,7 @@ export function RoadmapItemContent({
                           </span>
                         </div>
                         {example.language && (
-                          <span className="text-[11px] uppercase tracking-wider text-slate-500 font-semibold">{example.language}</span>
+                          <span className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">{example.language}</span>
                         )}
                       </div>
                       <pre

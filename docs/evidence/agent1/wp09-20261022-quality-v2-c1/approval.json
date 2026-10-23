@@ -1,0 +1,16 @@
+{
+  "source": "PO WP09 final implementation permits bounded NexEdu correctness fixes and continued evaluation",
+  "at": "2026-10-22T07:13:12.952Z",
+  "correction": "Request TPM reservation uses hard requested completion cap; new tasks cap1024 within2000 approved ceiling. Cumulative batch limits/UNKNOWN persist across days.",
+  "preserve": "All previous outcomes and failed G002; exact once/case/arm; import hash-bound predecessor source/profile evidence. Not a fresh favorable rerun.",
+  "paidUsd": 0,
+  "allowApply": false,
+  "provider": "groq",
+  "model": "openai/gpt-oss-120b",
+  "activeTasks": 1,
+  "maxDecisions": 8,
+  "maxTools": 12,
+  "maxCallMs": 15000,
+  "maxActiveMs": 120000,
+  "stop": "No further tuning/correction loop if same profile still cannot fit; checkpoint on quota/safety/provider/UNKNOWN; task-stage only matching reviewed grounding PASS."
+}

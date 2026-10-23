@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1760" height="1160" viewBox="0 0 1760 1160" role="img" aria-labelledby="title desc">
+<title id="title">03 / TOOL VÀ ACTION EXECUTION</title>
+<desc id="desc">Kiến trúc sau review, chờ PO phê duyệt. Derived từ canonical personal-learning-operator.drawio; không runtime PASS.</desc>
+<rect width="1760" height="1160" fill="#F8FAFD"/>
+<defs><marker id="normal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#657C94"/></marker><marker id="future" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#8C79AC"/></marker></defs>
+<path d="M460 260 L600 260" fill="none" stroke="#657C94" stroke-width="2" marker-end="url(#normal)"/>
+<path d="M980 260 L1120 260" fill="none" stroke="#657C94" stroke-width="2" marker-end="url(#normal)"/>
+<path d="M790 310 L790 440" fill="none" stroke="#657C94" stroke-width="2" marker-end="url(#normal)"/>
+<path d="M980 490 L1120 490" fill="none" stroke="#657C94" stroke-width="2" marker-end="url(#normal)"/>
+<path d="M1120 490 L1050 490 L1050 170 L270 170 L270 210" fill="none" stroke="#657C94" stroke-width="2" marker-end="url(#normal)"/>
+<path d="M600 260 L540 260 L540 390 L270 390 L270 440" fill="none" stroke="#657C94" stroke-width="2" marker-end="url(#normal)"/>
+<path d="M270 540 L270 670" fill="none" stroke="#657C94" stroke-width="2" marker-end="url(#normal)"/>
+<path d="M460 720 L600 720" fill="none" stroke="#657C94" stroke-width="2" marker-end="url(#normal)"/>
+<path d="M980 720 L1120 720" fill="none" stroke="#657C94" stroke-width="2" marker-end="url(#normal)"/>
+<path d="M1340 770 L1340 900" fill="none" stroke="#657C94" stroke-width="2" marker-end="url(#normal)"/>
+<path d="M1120 950 L980 950" fill="none" stroke="#657C94" stroke-width="2" marker-end="url(#normal)"/>
+<path d="M600 950 L40 950 L40 260 L80 260" fill="none" stroke="#657C94" stroke-width="2" marker-end="url(#normal)"/>
+<text x="50.0" y="67.0" font-family="Segoe UI, Arial, sans-serif" font-size="32.0" fill="#18324F" font-weight="700" text-anchor="start">03 / TOOL VÀ ACTION EXECUTION</text>
+<text x="50.0" y="125.0" font-family="Segoe UI, Arial, sans-serif" font-size="18.0" fill="#526B88" font-weight="400" text-anchor="start">Slice đầu chỉ SKILLS create; Save/preservation scope sau dùng cùng owner effective contract.</text>
+<g data-node-id="model"><rect x="80.0" y="210.0" width="380.0" height="100.0" rx="14" fill="#E6F6F2" stroke="#238174" stroke-width="2"/>
+<text x="98.0" y="235.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#238174" font-weight="600" text-anchor="start">BUILD</text>
+<text x="98.0" y="262.0" font-family="Segoe UI, Arial, sans-serif" font-size="20" fill="#18324F" font-weight="700" text-anchor="start">Agent decision</text>
+<text x="98.0" y="283.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">Tool name + arguments / không actor</text>
+</g>
+<g data-node-id="dispatch"><rect x="600.0" y="210.0" width="380.0" height="100.0" rx="14" fill="#FFF3D9" stroke="#AD7928" stroke-width="2"/>
+<text x="618.0" y="235.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#AD7928" font-weight="600" text-anchor="start">CONTROL</text>
+<text x="618.0" y="262.0" font-family="Segoe UI, Arial, sans-serif" font-size="20" fill="#18324F" font-weight="700" text-anchor="start">Typed dispatcher</text>
+<text x="618.0" y="283.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">Allowlist · schema · scope · budget</text>
+</g>
+<g data-node-id="reject"><rect x="1120.0" y="210.0" width="440.0" height="100.0" rx="14" fill="#FFF3D9" stroke="#AD7928" stroke-width="2"/>
+<text x="1138.0" y="235.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#AD7928" font-weight="600" text-anchor="start">CONTROL</text>
+<text x="1138.0" y="262.0" font-family="Segoe UI, Arial, sans-serif" font-size="20" fill="#18324F" font-weight="700" text-anchor="start">Từ chối / dừng</text>
+<text x="1138.0" y="283.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">Unknown tool · forged actor · invalid args</text>
+</g>
+<g data-node-id="prepare"><rect x="80.0" y="440.0" width="380.0" height="100.0" rx="14" fill="#E6F6F2" stroke="#238174" stroke-width="2"/>
+<text x="98.0" y="465.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#238174" font-weight="600" text-anchor="start">BUILD</text>
+<text x="98.0" y="492.0" font-family="Segoe UI, Arial, sans-serif" font-size="20" fill="#18324F" font-weight="700" text-anchor="start">Owner effective projection</text>
+<text x="98.0" y="513.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">Reuse compose / không raw model diff</text>
+</g>
+<g data-node-id="read"><rect x="600.0" y="440.0" width="380.0" height="100.0" rx="14" fill="#E6F6F2" stroke="#238174" stroke-width="2"/>
+<text x="618.0" y="465.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#238174" font-weight="600" text-anchor="start">BUILD</text>
+<text x="618.0" y="492.0" font-family="Segoe UI, Arial, sans-serif" font-size="20" fill="#18324F" font-weight="700" text-anchor="start">Read / prepare adapter</text>
+<text x="618.0" y="513.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">Existing APIs / approved sources</text>
+</g>
+<g data-node-id="obs"><rect x="1120.0" y="440.0" width="440.0" height="100.0" rx="14" fill="#E6F6F2" stroke="#238174" stroke-width="2"/>
+<text x="1138.0" y="465.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#238174" font-weight="600" text-anchor="start">BUILD</text>
+<text x="1138.0" y="492.0" font-family="Segoe UI, Arial, sans-serif" font-size="20" fill="#18324F" font-weight="700" text-anchor="start">Observation chuẩn hóa</text>
+<text x="1138.0" y="513.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">Data / needs-input / denied / conflict</text>
+</g>
+<g data-node-id="review"><rect x="80.0" y="670.0" width="380.0" height="100.0" rx="14" fill="#FFF3D9" stroke="#AD7928" stroke-width="2"/>
+<text x="98.0" y="695.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#AD7928" font-weight="600" text-anchor="start">CONTROL</text>
+<text x="98.0" y="722.0" font-family="Segoe UI, Arial, sans-serif" font-size="20" fill="#18324F" font-weight="700" text-anchor="start">Confirm → frozen grant</text>
+<text x="98.0" y="743.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">Recipe hash + full effect hash</text>
+</g>
+<g data-node-id="executor"><rect x="600.0" y="670.0" width="380.0" height="100.0" rx="14" fill="#FFF3D9" stroke="#AD7928" stroke-width="2"/>
+<text x="618.0" y="695.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#AD7928" font-weight="600" text-anchor="start">CONTROL</text>
+<text x="618.0" y="722.0" font-family="Segoe UI, Arial, sans-serif" font-size="20" fill="#18324F" font-weight="700" text-anchor="start">Commit executor</text>
+<text x="618.0" y="743.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">Owner re-prepare / verify current hash</text>
+</g>
+<g data-node-id="owner"><rect x="1120.0" y="670.0" width="440.0" height="100.0" rx="14" fill="#EAF3FF" stroke="#517BAB" stroke-width="2"/>
+<text x="1138.0" y="695.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#517BAB" font-weight="600" text-anchor="start">REUSE + BUILD GATE</text>
+<text x="1138.0" y="722.0" font-family="Segoe UI, Arial, sans-serif" font-size="20" fill="#18324F" font-weight="700" text-anchor="start">Native SKILLS owner</text>
+<text x="1138.0" y="743.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">Grant/fence/effect/receipt cùng tx</text>
+</g>
+<g data-node-id="feedback"><rect x="600.0" y="900.0" width="380.0" height="100.0" rx="14" fill="#E6F6F2" stroke="#238174" stroke-width="2"/>
+<text x="618.0" y="925.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#238174" font-weight="600" text-anchor="start">BUILD</text>
+<text x="618.0" y="952.0" font-family="Segoe UI, Arial, sans-serif" font-size="20" fill="#18324F" font-weight="700" text-anchor="start">Trả outcome về Operator</text>
+<text x="618.0" y="973.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">Applied / partial / unknown / stale</text>
+</g>
+<g data-node-id="receipt"><rect x="1120.0" y="900.0" width="440.0" height="100.0" rx="14" fill="#EAF3FF" stroke="#517BAB" stroke-width="2"/>
+<text x="1138.0" y="925.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#517BAB" font-weight="600" text-anchor="start">REUSE + BUILD</text>
+<text x="1138.0" y="952.0" font-family="Segoe UI, Arial, sans-serif" font-size="20" fill="#18324F" font-weight="700" text-anchor="start">Receipt + actual readback</text>
+<text x="1138.0" y="973.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">Bind planId/revision / no new command</text>
+</g>
+<text x="50.0" y="1075.0" font-family="Segoe UI, Arial, sans-serif" font-size="16.0" fill="#526B88" font-weight="400" text-anchor="start">REUSE: nghiệp vụ/source hiện hữu  |  BUILD: cần xây  |  CONTROL: gate xác định  |  FUTURE: chưa triển khai</text>
+<text x="50.0" y="1120.0" font-family="Segoe UI, Arial, sans-serif" font-size="14.0" fill="#526B88" font-weight="400" text-anchor="start">AFTER REVIEW / PO PENDING · Design closure khác runtime PASS · Master R8/R9 chưa mở</text>
+<rect x="995.0" y="232.0" width="110.0" height="36.0" rx="5" fill="#F8FAFD"/>
+<text x="1050.0" y="255.0" font-family="Segoe UI, Arial, sans-serif" font-size="14" fill="#526B88" font-weight="400" text-anchor="middle">không hợp lệ</text>
+<rect x="727.0" y="367.0" width="126.0" height="36.0" rx="5" fill="#F8FAFD"/>
+<text x="790.0" y="390.0" font-family="Segoe UI, Arial, sans-serif" font-size="14" fill="#526B88" font-weight="400" text-anchor="middle">read / prepare</text>
+<rect x="691.0" y="152.0" width="198.0" height="36.0" rx="5" fill="#F8FAFD"/>
+<text x="790.0" y="175.0" font-family="Segoe UI, Arial, sans-serif" font-size="14" fill="#526B88" font-weight="400" text-anchor="middle">observe → next decision</text>
+<rect x="373.0" y="372.0" width="134.0" height="36.0" rx="5" fill="#F8FAFD"/>
+<text x="440.0" y="395.0" font-family="Segoe UI, Arial, sans-serif" font-size="14" fill="#526B88" font-weight="400" text-anchor="middle">mutation intent</text>
+<rect x="60.0" y="1005.0" width="174.0" height="36.0" rx="5" fill="#F8FAFD"/>
+<text x="147.0" y="1028.0" font-family="Segoe UI, Arial, sans-serif" font-size="14" fill="#526B88" font-weight="400" text-anchor="middle">task tiếp / kết thúc</text>
+</svg>

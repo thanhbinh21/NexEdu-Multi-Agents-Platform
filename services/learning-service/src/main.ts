@@ -40,6 +40,7 @@ async function bootstrap(): Promise<void> {
 
   app.use('/api/my-roadmaps', boundedJson('512kb', 'My Roadmap JSON body exceeds 512 KB'));
   app.use('/api/roadmap-intelligence', boundedJson('128kb', 'Intelligence JSON body exceeds 128 KB'));
+  app.use('/api/learning-operator', boundedJson('16kb', 'Operator JSON body exceeds 16 KB'));
   app.use(helmet());
   app.enableCors({
     origin: process.env.CORS_ORIGIN || 'http://localhost:3000',
