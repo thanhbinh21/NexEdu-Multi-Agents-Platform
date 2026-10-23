@@ -1,0 +1,363 @@
+{
+  "observedAt": "2026-10-22T05:57:53.675Z",
+  "elapsedMs": 20199,
+  "task": {
+    "taskId": "0018f8a5-f277-40e9-821d-4574500a6f82",
+    "revision": 2,
+    "kind": "GOAL_TO_SKILLS",
+    "status": "WAITING_CONFIRMATION",
+    "executionMode": "OPERATOR",
+    "reviewedGoal": "I need a beginner learning path for writing simple SQL queries and filtering the rows I need.",
+    "question": "Bạn muốn giữ phương án này hay góp ý để tôi điều chỉnh?",
+    "evaluationEvidence": {
+      "conversation": [],
+      "question": "Bạn muốn giữ phương án này hay góp ý để tôi điều chỉnh?",
+      "toolCalls": [
+        {
+          "name": "search_skills",
+          "args": {
+            "query": "SQL beginner learning path simple queries filtering rows",
+            "page": 1,
+            "limit": 5
+          },
+          "observation": {
+            "status": "data",
+            "truncated": false,
+            "sourceRefs": [
+              "ROADMAP:roadmap.sql"
+            ],
+            "data": {
+              "results": [
+                {
+                  "roadmapId": "roadmap.sql",
+                  "title": "SQL",
+                  "kind": "SKILL_BASED",
+                  "status": "PREVIEW",
+                  "summary": "Lộ trình học SQL được ghép từ các Item NexEdu có thể tái sử dụng. Người học có thể chọn thứ tự khác; thứ tự hiển thị chỉ"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "read_skill",
+          "args": {
+            "roadmapId": "roadmap.sql",
+            "page": 1,
+            "limit": 5
+          },
+          "observation": {
+            "status": "data",
+            "nextPage": 2,
+            "truncated": true,
+            "sourceRefs": [
+              "ROADMAP:roadmap.sql",
+              "ITEM:data-modeling-fundamentals",
+              "ITEM:sql",
+              "ITEM:sql-advanced-queries",
+              "ITEM:sql-schema-evolution",
+              "ITEM:sql-transactions"
+            ],
+            "data": {
+              "id": "roadmap.sql",
+              "title": "SQL",
+              "kind": "SKILL_BASED",
+              "status": "PREVIEW",
+              "summary": "Lộ trình học SQL được ghép từ các Item NexEdu có thể tái sử dụng. Người học có thể chọn thứ tự khác; thứ tự hiển thị chỉ mang tính định hướng, không chứng minh ",
+              "scope": {
+                "audience": "Người tự học SQL",
+                "inScope": [
+                  "SQL"
+                ],
+                "outOfScope": [
+                  "Không chứng minh mastery hoặc job readiness"
+                ]
+              },
+              "items": [
+                {
+                  "id": "data-modeling-fundamentals",
+                  "title": "Nền tảng Mô hình hóa Dữ liệu",
+                  "kind": "ITEM",
+                  "summary": "Chuyển quy tắc miền nghiệp vụ thành cấu trúc dữ liệu bền vững bằng entity, quan hệ, khóa, chuẩn "
+                },
+                {
+                  "id": "sql",
+                  "title": "SQL",
+                  "kind": "ITEM",
+                  "summary": "Truy vấn và cập nhật dữ liệu quan hệ bằng join, lọc, tổng hợp, constraint và transaction; suy lu"
+                },
+                {
+                  "id": "sql-advanced-queries",
+                  "title": "Subquery, CTE và window function",
+                  "kind": "ITEM",
+                  "summary": "Chia truy vấn nhiều bước mà vẫn giữ grain đầu ra và phân biệt phép tổng hợp với phép tính trên c"
+                },
+                {
+                  "id": "sql-schema-evolution",
+                  "title": "DDL và migration an toàn",
+                  "kind": "ITEM",
+                  "summary": "Tạo constraint và tiến hóa schema theo bước tương thích với ứng dụng đang chạy."
+                },
+                {
+                  "id": "sql-transactions",
+                  "title": "Transaction, isolation và ràng buộc dữ liệu",
+                  "kind": "ITEM",
+                  "summary": "Giữ invariant qua commit/rollback, nhận biết cạnh tranh giao dịch và đặt integrity rule trong sc"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "preview_skills",
+          "args": {
+            "roadmapIds": [
+              "roadmap.sql"
+            ],
+            "title": "Beginner SQL queries and filtering"
+          },
+          "observation": {
+            "status": "data",
+            "candidateId": "93832cd1-b821-4bd2-8fa0-68a8efbdaad7",
+            "truncated": false,
+            "sourceRefs": [
+              "ROADMAP:roadmap.sql"
+            ],
+            "data": {
+              "title": "Beginner SQL queries and filtering",
+              "skillRoadmapIds": [
+                "roadmap.sql"
+              ],
+              "itemCount": 7,
+              "gapCount": 0
+            }
+          }
+        }
+      ]
+    },
+    "proposal": {
+      "operationId": "139ebbf3-a40c-42ee-9bc6-5c359b229633",
+      "revision": 1,
+      "planRevision": 1,
+      "recipeHash": "e9519e677a729ac955f53c0ce644046d4e906973257218571532a19dce6bbee5",
+      "effectiveHash": "2172415ac57050423cf31c2d763330da3061a2e16e46c047a7a52d56ab55c477",
+      "operationStatus": "DRAFT",
+      "title": "Beginner SQL queries and filtering",
+      "status": "ACTIVE",
+      "sourceRoadmapId": null,
+      "document": {
+        "groups": [
+          {
+            "id": "skill.roadmap.sql",
+            "order": 0,
+            "title": "SQL"
+          }
+        ],
+        "branches": [],
+        "planNote": "",
+        "relations": [],
+        "choiceSets": [],
+        "placements": [
+          {
+            "id": "canonical.data-modeling-fundamentals",
+            "ref": {
+              "kind": "CANONICAL",
+              "itemId": "data-modeling-fundamentals"
+            },
+            "order": 0,
+            "origin": {
+              "roadmapId": "roadmap.sql",
+              "placementId": "data-modeling-fundamentals",
+              "prerequisites": []
+            },
+            "context": "Kỹ năng: SQL",
+            "groupId": "skill.roadmap.sql",
+            "importance": "REQUIRED"
+          },
+          {
+            "id": "canonical.sql",
+            "ref": {
+              "kind": "CANONICAL",
+              "itemId": "sql"
+            },
+            "order": 1,
+            "origin": {
+              "roadmapId": "roadmap.sql",
+              "placementId": "sql",
+              "prerequisites": [
+                {
+                  "itemId": "data-modeling-fundamentals",
+                  "reason": "Identity và cardinality giúp giải thích grain của query."
+                }
+              ]
+            },
+            "context": "Kỹ năng: SQL",
+            "groupId": "skill.roadmap.sql",
+            "importance": "REQUIRED"
+          },
+          {
+            "id": "canonical.sql-advanced-queries",
+            "ref": {
+              "kind": "CANONICAL",
+              "itemId": "sql-advanced-queries"
+            },
+            "order": 2,
+            "origin": {
+              "roadmapId": "roadmap.sql",
+              "placementId": "sql-advanced-queries",
+              "prerequisites": [
+                {
+                  "itemId": "sql",
+                  "reason": "Join và aggregation là nền để đọc CTE/window đúng grain."
+                }
+              ]
+            },
+            "context": "Kỹ năng: SQL",
+            "groupId": "skill.roadmap.sql",
+            "importance": "REQUIRED"
+          },
+          {
+            "id": "canonical.sql-schema-evolution",
+            "ref": {
+              "kind": "CANONICAL",
+              "itemId": "sql-schema-evolution"
+            },
+            "order": 3,
+            "origin": {
+              "roadmapId": "roadmap.sql",
+              "placementId": "sql-schema-evolution",
+              "prerequisites": []
+            },
+            "context": "Kỹ năng: SQL",
+            "groupId": "skill.roadmap.sql",
+            "importance": "REQUIRED"
+          },
+          {
+            "id": "canonical.sql-transactions",
+            "ref": {
+              "kind": "CANONICAL",
+              "itemId": "sql-transactions"
+            },
+            "order": 4,
+            "origin": {
+              "roadmapId": "roadmap.sql",
+              "placementId": "sql-transactions",
+              "prerequisites": [
+                {
+                  "itemId": "sql",
+                  "reason": "Transaction bảo vệ một đơn vị thay đổi dữ liệu."
+                }
+              ]
+            },
+            "context": "Kỹ năng: SQL",
+            "groupId": "skill.roadmap.sql",
+            "importance": "REQUIRED"
+          },
+          {
+            "id": "canonical.sql-query-plans",
+            "ref": {
+              "kind": "CANONICAL",
+              "itemId": "sql-query-plans"
+            },
+            "order": 5,
+            "origin": {
+              "roadmapId": "roadmap.sql",
+              "placementId": "sql-query-plans",
+              "prerequisites": [
+                {
+                  "itemId": "sql",
+                  "reason": "Đọc query trước khi đánh giá access path của nó."
+                }
+              ]
+            },
+            "context": "Kỹ năng: SQL",
+            "groupId": "skill.roadmap.sql",
+            "importance": "REQUIRED"
+          },
+          {
+            "id": "canonical.sql-safe-queries",
+            "ref": {
+              "kind": "CANONICAL",
+              "itemId": "sql-safe-queries"
+            },
+            "order": 6,
+            "origin": {
+              "roadmapId": "roadmap.sql",
+              "placementId": "sql-safe-queries",
+              "prerequisites": []
+            },
+            "context": "Kỹ năng: SQL",
+            "groupId": "skill.roadmap.sql",
+            "importance": "REQUIRED"
+          }
+        ],
+        "privateItems": [],
+        "skillSources": [
+          {
+            "id": "skill.roadmap.sql",
+            "label": "SQL",
+            "itemIds": [
+              "data-modeling-fundamentals",
+              "sql",
+              "sql-advanced-queries",
+              "sql-schema-evolution",
+              "sql-transactions",
+              "sql-query-plans",
+              "sql-safe-queries"
+            ],
+            "support": "FULL_ROADMAP",
+            "roadmapId": "roadmap.sql"
+          }
+        ]
+      },
+      "skillRoadmapIds": [
+        "roadmap.sql"
+      ],
+      "reasonClaims": [
+        {
+          "text": "The preview matches the beginner goal of learning simple SQL queries and row filtering.",
+          "sourceRefs": [
+            "ROADMAP:roadmap.sql"
+          ]
+        }
+      ]
+    },
+    "budget": {
+      "reservedUsdMicros": "0",
+      "actualUsdMicros": "0"
+    },
+    "counters": {
+      "decisions": 4,
+      "tools": 3
+    },
+    "toolTrace": [
+      {
+        "name": "search_skills",
+        "status": "data",
+        "sourceRefs": [
+          "ROADMAP:roadmap.sql"
+        ]
+      },
+      {
+        "name": "read_skill",
+        "status": "data",
+        "sourceRefs": [
+          "ROADMAP:roadmap.sql",
+          "ITEM:data-modeling-fundamentals",
+          "ITEM:sql",
+          "ITEM:sql-advanced-queries",
+          "ITEM:sql-schema-evolution",
+          "ITEM:sql-transactions"
+        ]
+      },
+      {
+        "name": "preview_skills",
+        "status": "data",
+        "sourceRefs": [
+          "ROADMAP:roadmap.sql"
+        ]
+      }
+    ]
+  },
+  "clarification": "If WAITING_INPUT occurs without a preapproved fixture answer, stop rather than invent a response or expand fixture allowlist."
+}

@@ -15,7 +15,6 @@
     "prisma:migrate:deploy": "node ../../scripts/prisma-migrate-retry.js",
     "prisma:migrate:status": "node ../../scripts/with-development-database.mjs --service learning -- prisma migrate status",
     "backfill:learning-state": "node ../../scripts/with-development-database.mjs --service learning -- tsx src/scripts/backfill-phase2.ts",
-    "metrics:baseline": "tsx src/scripts/collect-phase2-metrics.ts",
     "metrics:learning": "tsx src/scripts/metrics-learning.ts",
     "evaluate:engineering": "tsx src/scripts/evaluate-phase19.ts",
     "career:holdout": "node --experimental-strip-types scripts/evaluate-career-intelligence-holdout.ts",

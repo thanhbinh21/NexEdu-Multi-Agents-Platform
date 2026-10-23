@@ -1,0 +1,107 @@
+{
+  "verdict": "GROQ_SMOKE_PASS",
+  "scope": "ONE_G001_SQL_NATIVE_PREVIEW_ONLY",
+  "observedAt": "2026-10-22T06:01:06.165Z",
+  "actualTokens": {
+    "input": 4654,
+    "output": 289,
+    "total": 4943
+  },
+  "calls": [
+    {
+      "call": 1,
+      "requestBytes": 4213,
+      "inputTokens": 888,
+      "outputTokens": 56,
+      "totalTokens": 944,
+      "elapsedMs": 839,
+      "httpStatus": 200,
+      "decision": {
+        "name": "search_skills",
+        "arguments": "{\"limit\":5,\"page\":1,\"query\":\"SQL beginner learning path simple queries filtering rows\"}"
+      }
+    },
+    {
+      "call": 2,
+      "requestBytes": 4646,
+      "inputTokens": 988,
+      "outputTokens": 53,
+      "totalTokens": 1041,
+      "elapsedMs": 889,
+      "httpStatus": 200,
+      "decision": {
+        "name": "read_skill",
+        "arguments": "{\"limit\":5,\"page\":1,\"roadmapId\":\"roadmap.sql\"}"
+      }
+    },
+    {
+      "call": 3,
+      "requestBytes": 6545,
+      "inputTokens": 1395,
+      "outputTokens": 69,
+      "totalTokens": 1464,
+      "elapsedMs": 1547,
+      "httpStatus": 200,
+      "decision": {
+        "name": "preview_skills",
+        "arguments": "{\"roadmapIds\":[\"roadmap.sql\"],\"title\":\"Beginner SQL queries and filtering\"}"
+      }
+    },
+    {
+      "call": 4,
+      "requestBytes": 6426,
+      "inputTokens": 1383,
+      "outputTokens": 111,
+      "totalTokens": 1494,
+      "elapsedMs": 669,
+      "httpStatus": 200,
+      "decision": {
+        "name": "present",
+        "arguments": "{\"candidateId\":\"93832cd1-b821-4bd2-8fa0-68a8efbdaad7\",\"reasonClaims\":[{\"locators\":null,\"sourceRefs\":[\"ROADMAP:roadmap.sql\"],\"text\":\"The preview matches the beginner goal of learning simple SQL queries and row filtering.\"}]}"
+      }
+    }
+  ],
+  "wallToProposalMs": 20199,
+  "activeUsedMs": 17232,
+  "decisions": 4,
+  "tools": 3,
+  "allowApply": false,
+  "paidUsd": 0,
+  "taskId": "0018f8a5-f277-40e9-821d-4574500a6f82",
+  "proposalStatus": "WAITING_CONFIRMATION",
+  "cleanupStatus": "CANCELLED",
+  "nativePlacements": 7,
+  "privateItems": 0,
+  "ownerPlansUnchanged": true,
+  "ownerPlanCount": 25,
+  "ownerCommandCountUnchanged": 61,
+  "localDenials": 0,
+  "provider429": 0,
+  "networkFailures": 0,
+  "unknownAttempts": 0,
+  "invalidToolDecisions": 0,
+  "reruns": 0,
+  "preDispatchFailures": {
+    "capabilities502": 4,
+    "guardArmedBoots": 3,
+    "causes": [
+      "Windows --import needs file URL",
+      "Native TypeScript strip mode does not support parameter properties",
+      "Pino transport worker inherited preload and hit same-process journal lock",
+      "Manifest initially used bare profile label instead of runtime consent fingerprint"
+    ],
+    "disposition": "Temporary launcher/pre-freeze binding corrected; no production edit, task/provider rerun, guard bypass, journal reset or discarded usage. Failed preflight API events retained."
+  },
+  "independentReview": {
+    "reviewer": "/root/smoke_review",
+    "kind": "READ_ONLY_SOURCE_AND_RUNTIME_ARTIFACT_REVIEW",
+    "verdict": "GROQ_SMOKE_PASS_ONE_SQL_SCOPE",
+    "newProviderOrDbCalls": 0
+  },
+  "limits": [
+    "No Python, clarification, refusal, source-drift, recovery, owner write or browser exercised",
+    "Whole-Skill seven-Item preview; not beginner-only Item tailoring",
+    "Pre-first-call shared live headroom unavailable; PO Console proof plus local admission, real headers used thereafter",
+    "Not full60/40 qualification, A-vs-D comparison, pilot, production, or human validation"
+  ]
+}

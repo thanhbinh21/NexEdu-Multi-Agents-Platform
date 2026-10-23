@@ -1131,6 +1131,121 @@ model RoadmapProgressState {
   @@map("roadmap_progress_states")
 }
 
+// Default-off Operator state is owned exclusively by Learning.
+model LearningOperatorTask {
+  id                 String   @id @default(uuid())
+  ownerId            String
+  requestId          String
+  requestHash        String
+  kind               String
+  status             String   @default("QUEUED")
+  taskRevision       Int      @default(1)
+  executionMode      String   @default("OPERATOR")
+  evalBatchId        String?
+  evalBatchStartDay  DateTime? @db.Date
+  payload            Json?
+  checkpoint         Json?
+  controls           Json     @default("{}")
+  consentVersion     String
+  profileVersion     String
+  manifestVersion    String
+  policyVersion      String
+  currentOperationId String?
+  leaseToken         Int      @default(0)
+  leaseUntil         DateTime?
+  heartbeatAt        DateTime?
+  workerSlot         Int?     @unique
+  activeUsedMs       Int      @default(0)
+  segmentStartedAt   DateTime?
+  decisionCount      Int      @default(0)
+  toolCount          Int      @default(0)
+  reservedUsdMicros  BigInt   @default(0)
+  actualUsdMicros    BigInt   @default(0)
+  outcome            Json?
+  acceptedAt         DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+  expiresAt          DateTime
+  workingExpiresAt   DateTime
+  metadataExpiresAt  DateTime
+  operations         LearningOperatorOperation[]
+  attempts           LearningOperatorUsageAttempt[]
+
+  @@unique([ownerId, requestId])
+  @@index([status, acceptedAt])
+  @@index([leaseUntil])
+  @@index([expiresAt])
+  @@index([workingExpiresAt])
+  @@index([metadataExpiresAt])
+  @@map("learning_operator_tasks")
+}
+
+model LearningOperatorOperation {
+  id                String   @id @default(uuid())
+  taskId            String
+  ownerId           String
+  proposalRevision  Int
+  kind              String
+  payload           Json?
+  projection        Json?
+  recipeHash        String
+  effectiveHash     String
+  sourceFingerprint String
+  documentHash      String
+  initStateHash     String
+  commandId         String
+  grantAt           DateTime?
+  grantExpiresAt    DateTime?
+  grantFence        Int?
+  grantPolicy       String?
+  status            String   @default("DRAFT")
+  proof             Json?
+  receiptKey        String?
+  planId            String?
+  readback          Json?
+  createdAt         DateTime @default(now())
+  task              LearningOperatorTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@unique([ownerId, commandId])
+  @@unique([taskId, proposalRevision])
+  @@index([taskId, status])
+  @@map("learning_operator_operations")
+}
+
+model LearningOperatorUsageAttempt {
+  id                String   @id @default(uuid())
+  taskId            String
+  attemptNumber     Int
+  requestId         String   @unique
+  profileVersion    String
+  pricingVersion    String
+  dispatchDay       DateTime @db.Date
+  reservedUsdMicros BigInt
+  actualUsdMicros   BigInt?
+  status            String   @default("PENDING")
+  deadlineAt        DateTime
+  outcome           String?
+  createdAt         DateTime @default(now())
+  settledAt         DateTime?
+  task              LearningOperatorTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@unique([taskId, attemptNumber])
+  @@index([status, deadlineAt])
+  @@map("learning_operator_usage_attempts")
+}
+
+model LearningOperatorDailyUsage {
+  id                String   @id @default(uuid())
+  scopeKey          String
+  day               DateTime @db.Date
+  reservedUsdMicros BigInt   @default(0)
+  actualUsdMicros   BigInt   @default(0)
+  updatedAt         DateTime @updatedAt
+
+  @@unique([scopeKey, day])
+  @@index([day])
+  @@map("learning_operator_daily_usage")
+}
+
 model RoadmapItemProgress {
   userId          String   @map("user_id")
   itemId          String   @map("item_id")

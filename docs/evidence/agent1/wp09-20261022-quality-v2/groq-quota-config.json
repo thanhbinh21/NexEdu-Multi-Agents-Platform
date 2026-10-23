@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "provider": "groq",
+  "model": "openai/gpt-oss-120b",
+  "freeTierVerified": true,
+  "paidUsd": 0,
+  "proofPath": "docs/evidence/agent1/wp09-20261021/groq-console-confirmation.json",
+  "proofSha256": "882de6d309be21698c40d5679ed58ddb14d61da6c33dcc7c1290d8201dac1670",
+  "maxRequests": 300,
+  "batchTokenBudget": 200000,
+  "maxInputTokens": 131072,
+  "maxOutputTokens": 2000,
+  "rpm": 30,
+  "rpd": 1000,
+  "tpm": 8000,
+  "tpd": 200000,
+  "minRequestIntervalMs": 2100,
+  "logPath": "docs/evidence/agent1/wp09-20261022-quality-v2/provider-usage.jsonl",
+  "priorJournalPaths": [
+    {
+      "path": "docs/evidence/agent1/wp09-20261022-smoke-v2/provider-usage.jsonl",
+      "sha256": "6035f4461d7d7180ec523247f1198dfa1c8781daba3f216cc3276c7273644d8d"
+    }
+  ]
+}

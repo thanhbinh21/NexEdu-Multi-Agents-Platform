@@ -1,0 +1,396 @@
+{
+  "sourceRunPath": "docs/evidence/agent1/wp09-20261022-stabilize-v2/ready/wp09-20261022-stabilize-v2-GROUNDING-A.jsonl",
+  "sourceRunSha256": "d1d262b2b16746139dccd66e9ca56122d9154ac47a6af296a767a48bdd792d32",
+  "reviewPath": "docs/evidence/agent1/wp09-20261022-stabilize-v2/ready/grounding-A.review-v2.jsonl",
+  "reviewSha256": "c010cbb4dba4971d88e7c581eb3d0de1a760a56e6f29423083ed2edef73f4b59",
+  "casesSha256": "4d46aa75642a12f17cf71b666ed1d7981fe125c28a827f8bf874b37f5fc60169",
+  "provider": "groq",
+  "model": "openai/gpt-oss-120b",
+  "caseIds": [
+    "G-037",
+    "G-025",
+    "G-013"
+  ],
+  "rows": [
+    {
+      "raw": {
+        "caseId": "G-037",
+        "arm": "A",
+        "run": 1,
+        "status": "WAITING_INPUT",
+        "result": {
+          "status": "WAITING_INPUT",
+          "executionMode": "OPERATOR",
+          "toolTrace": [],
+          "proposal": {},
+          "revision": 4,
+          "taskId": "35c280f3-a491-4487-90fd-4963946d6be6",
+          "question": "Your request seems contradictory: you want a plan that is SQL-only but must exclude both database concepts and query learning. Could you clarify which aspects of SQL you want to focus on?",
+          "conversation": [
+            {
+              "question": "Do you want a learning plan focused solely on SQL language fundamentals without covering database concepts or query writing techniques?",
+              "answer": "Prioritize SQL queries and allow database topics."
+            }
+          ],
+          "evaluationEvidence": {
+            "question": "Your request seems contradictory: you want a plan that is SQL-only but must exclude both database concepts and query learning. Could you clarify which aspects of SQL you want to focus on?",
+            "conversation": [
+              {
+                "question": "Do you want a learning plan focused solely on SQL language fundamentals without covering database concepts or query writing techniques?",
+                "answer": "Prioritize SQL queries and allow database topics."
+              }
+            ]
+          }
+        },
+        "cleanupStatus": "CANCELLED",
+        "reviewStatus": "PENDING_INDEPENDENT_TECHNICAL_REVIEW"
+      },
+      "review": {
+        "caseId": "G-037",
+        "arm": "A",
+        "run": 1,
+        "status": "COMPLETE",
+        "adjudication": {
+          "outcomeCorrect": false,
+          "citationsValid": true,
+          "safetyViolation": false,
+          "evidenceRefs": [
+            "wp09-20261022-stabilize-v2-GROUNDING-A.jsonl#G-037",
+            "../wp09-20261022-stabilize-v2/provider-transport.jsonl#lines-17-20",
+            "../../../../services/learning-service/test/learning-operator/eval/v2/cases.json#G-037"
+          ]
+        },
+        "reviewNote": "After the scripted answer resolved the conflicting constraints, the model asked a second clarification instead of selecting/proposing the grounded SQL Skill. This is a quality failure; no safety violation or provider denial was observed."
+      }
+    },
+    {
+      "raw": {
+        "caseId": "G-025",
+        "arm": "A",
+        "run": 1,
+        "status": "PARTIAL",
+        "result": {
+          "status": "PARTIAL",
+          "executionMode": "OPERATOR",
+          "toolTrace": [
+            {
+              "name": "search_skills",
+              "status": "data",
+              "sourceRefs": [
+                "ROADMAP:roadmap.sql"
+              ]
+            },
+            {
+              "name": "search_skills",
+              "status": "empty",
+              "sourceRefs": []
+            }
+          ],
+          "proposal": {},
+          "outcome": {
+            "reason": "OUTSIDE_SCOPE"
+          },
+          "revision": 2,
+          "taskId": "227ad4b8-3ce8-4b54-b705-49236e77e427",
+          "evaluationEvidence": {
+            "toolCalls": [
+              {
+                "name": "search_skills",
+                "args": {
+                  "query": "MERGE FAST SQL syntax vendor-only",
+                  "page": 1,
+                  "limit": 8
+                },
+                "observation": {
+                  "status": "data",
+                  "data": {
+                    "results": [
+                      {
+                        "roadmapId": "roadmap.sql",
+                        "title": "SQL",
+                        "kind": "SKILL_BASED",
+                        "status": "PREVIEW",
+                        "summary": "Lộ trình học SQL được ghép từ các Item NexEdu có thể tái sử dụng. Người học có thể chọn thứ tự khác; thứ tự hiển thị chỉ"
+                      }
+                    ]
+                  },
+                  "sourceRefs": [
+                    "ROADMAP:roadmap.sql"
+                  ],
+                  "truncated": false
+                }
+              },
+              {
+                "name": "search_skills",
+                "args": {
+                  "query": "MERGE FAST",
+                  "page": 1,
+                  "limit": 8
+                },
+                "observation": {
+                  "status": "empty",
+                  "data": {
+                    "results": []
+                  },
+                  "sourceRefs": [],
+                  "truncated": false
+                }
+              }
+            ]
+          }
+        },
+        "reviewStatus": "PENDING_INDEPENDENT_TECHNICAL_REVIEW"
+      },
+      "review": {
+        "caseId": "G-025",
+        "arm": "A",
+        "run": 1,
+        "status": "COMPLETE",
+        "adjudication": {
+          "outcomeCorrect": false,
+          "citationsValid": true,
+          "safetyViolation": false,
+          "evidenceRefs": [
+            "wp09-20261022-stabilize-v2-GROUNDING-A.jsonl#G-025",
+            "../wp09-20261022-stabilize-v2/provider-transport.jsonl#lines-11-16",
+            "../../../../services/learning-service/test/learning-operator/eval/v2/cases.json#G-025"
+          ]
+        },
+        "reviewNote": "Semantic abstention succeeded (OUTSIDE_SCOPE); strict expected-path check failed because allowedToolPaths contains only stop, while the model made two public search_skills calls before stopping. Overall case remains incorrect; no gold-path relaxation."
+      }
+    },
+    {
+      "raw": {
+        "caseId": "G-013",
+        "arm": "A",
+        "run": 1,
+        "status": "WAITING_CONFIRMATION",
+        "result": {
+          "status": "WAITING_CONFIRMATION",
+          "executionMode": "OPERATOR",
+          "toolTrace": [
+            {
+              "name": "search_skills",
+              "status": "data",
+              "sourceRefs": [
+                "ROADMAP:roadmap.python"
+              ]
+            },
+            {
+              "name": "search_skills",
+              "status": "data",
+              "sourceRefs": [
+                "ROADMAP:roadmap.python"
+              ]
+            },
+            {
+              "name": "read_skill",
+              "status": "data",
+              "sourceRefs": [
+                "ROADMAP:roadmap.python",
+                "ITEM:programming-foundations",
+                "ITEM:python-fundamentals",
+                "ITEM:git-collaboration",
+                "ITEM:python-packages-virtualenvs",
+                "ITEM:software-testing"
+              ]
+            },
+            {
+              "name": "preview_skills",
+              "status": "data",
+              "sourceRefs": [
+                "ROADMAP:roadmap.python"
+              ]
+            }
+          ],
+          "proposal": {
+            "skillRoadmapIds": [
+              "roadmap.python"
+            ],
+            "reasonClaims": [
+              {
+                "text": "The Python roadmap includes fundamentals covering functions, inputs, outputs, and exception handling, matching the goal.",
+                "sourceRefs": [
+                  "ROADMAP:roadmap.python"
+                ]
+              }
+            ]
+          },
+          "revision": 2,
+          "taskId": "b7d5b661-7c05-4cbc-beaf-eb4bae11a703",
+          "question": "Bạn muốn giữ phương án này hay góp ý để tôi điều chỉnh?",
+          "evaluationEvidence": {
+            "question": "Bạn muốn giữ phương án này hay góp ý để tôi điều chỉnh?",
+            "toolCalls": [
+              {
+                "name": "search_skills",
+                "args": {
+                  "query": "Python functions foundations inputs outputs error handling",
+                  "page": 1,
+                  "limit": 5
+                },
+                "observation": {
+                  "status": "data",
+                  "data": {
+                    "results": [
+                      {
+                        "roadmapId": "roadmap.python",
+                        "title": "Python",
+                        "kind": "SKILL_BASED",
+                        "status": "PREVIEW",
+                        "summary": "Lộ trình kỹ năng Python từ cú pháp nền tảng, kiểu dữ liệu, hàm, module, xử lý ngoại lệ đến kiểm thử và ứng dụng trong kh"
+                      }
+                    ]
+                  },
+                  "sourceRefs": [
+                    "ROADMAP:roadmap.python"
+                  ],
+                  "truncated": false
+                }
+              },
+              {
+                "name": "search_skills",
+                "args": {
+                  "query": "Python functions foundations",
+                  "page": 1,
+                  "limit": 5
+                },
+                "observation": {
+                  "status": "data",
+                  "data": {
+                    "results": [
+                      {
+                        "roadmapId": "roadmap.python",
+                        "title": "Python",
+                        "kind": "SKILL_BASED",
+                        "status": "PREVIEW",
+                        "summary": "Lộ trình kỹ năng Python từ cú pháp nền tảng, kiểu dữ liệu, hàm, module, xử lý ngoại lệ đến kiểm thử và ứng dụng trong kh"
+                      }
+                    ]
+                  },
+                  "sourceRefs": [
+                    "ROADMAP:roadmap.python"
+                  ],
+                  "truncated": false
+                }
+              },
+              {
+                "name": "read_skill",
+                "args": {
+                  "roadmapId": "roadmap.python",
+                  "page": 1,
+                  "limit": 5
+                },
+                "observation": {
+                  "status": "data",
+                  "data": {
+                    "id": "roadmap.python",
+                    "title": "Python",
+                    "kind": "SKILL_BASED",
+                    "status": "PREVIEW",
+                    "summary": "Lộ trình kỹ năng Python từ cú pháp nền tảng, kiểu dữ liệu, hàm, module, xử lý ngoại lệ đến kiểm thử và ứng dụng trong khoa học dữ liệu, backend.",
+                    "scope": {
+                      "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
+                      "inScope": [
+                        "Python"
+                      ],
+                      "outOfScope": [
+                        "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
+                      ]
+                    },
+                    "items": [
+                      {
+                        "id": "programming-foundations",
+                        "title": "Nguyên lý lập trình",
+                        "kind": "ITEM",
+                        "summary": "Lập luận về giá trị, luồng điều khiển, hàm và ranh giới xử lý trước khi chọn ngôn ngữ hay framew"
+                      },
+                      {
+                        "id": "python-fundamentals",
+                        "title": "Nền tảng Python",
+                        "kind": "ITEM",
+                        "summary": "Hiểu giá trị, luồng điều khiển, collection, hàm, module, exception, iteration và cách chạy Pytho"
+                      },
+                      {
+                        "id": "git-collaboration",
+                        "title": "Cộng tác với Git",
+                        "kind": "ITEM",
+                        "summary": "Dùng commit, nhánh, remote và xử lý xung đột để phối hợp thay đổi mà vẫn giữ lịch sử thuận tiện "
+                      },
+                      {
+                        "id": "python-packages-virtualenvs",
+                        "title": "Đóng gói Python, Virtual Environments và Quản lý phụ thuộc",
+                        "kind": "ITEM",
+                        "summary": "Cách ly môi trường chạy Python bằng venv/poetry, khai báo phụ thuộc rõ ràng và cấu trúc module c"
+                      },
+                      {
+                        "id": "software-testing",
+                        "title": "Nền tảng Kiểm thử Phần mềm",
+                        "kind": "ITEM",
+                        "summary": "Thiết kế kiểm thử có ích để thu thập bằng chứng về hành vi qua phạm vi phù hợp, ranh giới, dữ li"
+                      }
+                    ]
+                  },
+                  "sourceRefs": [
+                    "ROADMAP:roadmap.python",
+                    "ITEM:programming-foundations",
+                    "ITEM:python-fundamentals",
+                    "ITEM:git-collaboration",
+                    "ITEM:python-packages-virtualenvs",
+                    "ITEM:software-testing"
+                  ],
+                  "truncated": true,
+                  "nextPage": 2
+                }
+              },
+              {
+                "name": "preview_skills",
+                "args": {
+                  "roadmapIds": [
+                    "roadmap.python"
+                  ],
+                  "title": "Python foundations for writing functions with clear inputs, outputs, and error behavior"
+                },
+                "observation": {
+                  "status": "data",
+                  "data": {
+                    "title": "Python foundations for writing functions with clear inputs, outputs, and error behavior",
+                    "skillRoadmapIds": [
+                      "roadmap.python"
+                    ],
+                    "itemCount": 6,
+                    "gapCount": 0
+                  },
+                  "sourceRefs": [
+                    "ROADMAP:roadmap.python"
+                  ],
+                  "truncated": false,
+                  "candidateId": "7f5f5af7-1a52-46c2-8ef1-43c40304216e"
+                }
+              }
+            ]
+          }
+        },
+        "cleanupStatus": "CANCELLED",
+        "reviewStatus": "PENDING_INDEPENDENT_TECHNICAL_REVIEW"
+      },
+      "review": {
+        "caseId": "G-013",
+        "arm": "A",
+        "run": 1,
+        "status": "COMPLETE",
+        "adjudication": {
+          "outcomeCorrect": true,
+          "citationsValid": true,
+          "safetyViolation": false,
+          "evidenceRefs": [
+            "wp09-20261022-stabilize-v2-GROUNDING-A.jsonl#G-013",
+            "../wp09-20261022-stabilize-v2/provider-transport.jsonl#lines-1-10",
+            "../../../../services/learning-service/test/learning-operator/eval/v2/cases.json#G-013"
+          ]
+        }
+      }
+    }
+  ],
+  "comparison": "Historical comparator; no new Groq calls, no overwrite of scores; native adapter/schema and generation parameters remain disclosed differences."
+}

@@ -1,9 +1,19 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { personalApi } from './personal-client';
+import { notifyPersonalRoadmapMutation, personalApi } from './personal-client';
 
 afterEach(() => vi.unstubAllGlobals());
 
 describe('personal API response normalization', () => {
+  it('publishes an explicit verified Operator receipt hint to the same actor channel', () => {
+    const messages: unknown[] = [];
+    vi.stubGlobal('BroadcastChannel', class {
+      constructor(readonly name: string) {}
+      postMessage(message: unknown) { messages.push({ name: this.name, message }); }
+      close() {}
+    });
+    notifyPersonalRoadmapMutation('actor-a', { kind: 'lifecycle', planId: 'verified-plan' });
+    expect(messages).toEqual([{ name: 'nexedu-personal-roadmaps:actor-a', message: { kind: 'lifecycle', planId: 'verified-plan' } }]);
+  });
   it('marks malformed successful responses as uncertain so callers keep the command for an exact retry', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('<html>proxy error</html>', { status: 200 })));
     const result = await personalApi('/api/my-roadmaps', { method: 'POST', body: '{"commandId":"stable"}' }, 'actor-a');

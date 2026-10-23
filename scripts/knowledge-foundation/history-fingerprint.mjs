@@ -10,7 +10,7 @@ const owners = {
   payment: ['orders', 'order_events', 'payment_provider_transactions', 'refunds'],
 };
 const check = process.argv.includes('--check');
-const file = 'tasks/audits/knowledge-first/history-fingerprint.json';
+const file = 'docs/evidence/knowledge-first/history-fingerprint.json';
 const snapshot = {};
 for (const target of await resolveAndVerifyDevelopmentTargets(Object.keys(owners))) {
   const client = new Client({ connectionString: target.connectionString });
@@ -33,6 +33,6 @@ if (check) {
   if (changed.length) process.exitCode = 1;
 } else {
   if (Object.keys(snapshot).length !== Object.values(owners).flat().length) throw new Error('History fingerprint requires every expected table');
-  await writeFile(file, `${JSON.stringify(snapshot, null, 2)}\n`);
+  await writeFile(file, `${JSON.stringify(snapshot, null, 2)}\n`, { flag: 'wx' });
   console.log(JSON.stringify({ captured: Object.keys(snapshot).length }));
 }

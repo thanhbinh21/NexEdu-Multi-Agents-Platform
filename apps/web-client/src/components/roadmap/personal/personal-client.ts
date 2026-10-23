@@ -25,10 +25,15 @@ function broadcastSuccessfulPersonalMutation(actorId: string | null | undefined,
   } else return;
 
   if (!planId) return;
+  notifyPersonalRoadmapMutation(actorId, { kind, planId });
+}
+
+export function notifyPersonalRoadmapMutation(actorId: string | null | undefined, notice: PersonalRoadmapRefreshNotice) {
+  if (!actorId || typeof BroadcastChannel === 'undefined') return;
   let channel: BroadcastChannel | null = null;
   try {
     channel = new BroadcastChannel(`nexedu-personal-roadmaps:${actorId}`);
-    channel.postMessage({ kind, planId } satisfies PersonalRoadmapRefreshNotice);
+    channel.postMessage(notice);
   } catch {
     // Refresh hints are best-effort; the mutation result remains authoritative.
   } finally {

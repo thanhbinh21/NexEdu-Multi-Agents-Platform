@@ -1,0 +1,11 @@
+{
+  "at": "2026-10-22T07:52:03.230Z",
+  "executable": "services/learning-service/scripts/.wp09-stabilize-quota.mjs",
+  "archivedBinding": "docs/evidence/agent1/wp09-20261022-stabilize-v2/quota-preload.mjs",
+  "executableSha256": "40c9d9d02e74dee9905bffa3f51913aa4f2d8ef8e2e138ed754fa60f87c32af6",
+  "frozenBindingSha256": "40c9d9d02e74dee9905bffa3f51913aa4f2d8ef8e2e138ed754fa60f87c32af6",
+  "equal": true,
+  "providerCompiledSha256": "4a293588e04797efde19b0cb9b713b619c4046bb9ab441892f3dad8740a94eaf",
+  "quotaGuardArmedPid": 13548,
+  "dispatchesBeforeIdentityCheck": 0
+}

@@ -12,6 +12,18 @@ function store() {
   return { prisma, tx };
 }
 describe('personal roadmap command receipts', () => {
+  it('authorizes before mutation and binds proof after receipt in the same transaction', async () => {
+    const { prisma, tx } = store();
+    const order: string[] = [];
+    const boundary = {
+      authorize: async (client: unknown, prepared: unknown) => { expect(client).toBe(tx); expect(prepared).toBe('prepared'); order.push('authorize'); },
+      afterReceipt: async (client: unknown) => { expect(client).toBe(tx); expect(tx.personalRoadmapCommand.create).toHaveBeenCalledOnce(); order.push('proof'); },
+    };
+    await runPersonalCommand(prisma, 'owner', 'CREATE', null, commandId, {}, async () => { order.push('effect'); return { planId: 'p', revision: 1, commandId, replayed: false }; }, async () => 'prepared', boundary);
+    expect(order).toEqual(['authorize', 'effect', 'proof']);
+    await runPersonalCommand(prisma, 'owner', 'CREATE', null, commandId, {}, async () => { throw new Error('must replay'); }, async () => { throw new Error('source unavailable'); }, boundary);
+    expect(order).toEqual(['authorize', 'effect', 'proof']);
+  });
   it('hashes sorted object keys but preserves actor, operation, target and array order', () => {
     expect(personalCommandHash('a', 'SAVE', 'p', { b: 2, a: 1 })).toBe(personalCommandHash('a', 'SAVE', 'p', { a: 1, b: 2 }));
     const original = personalCommandHash('a', 'SAVE', 'p', { order: ['x', 'y'] });

@@ -1,0 +1,5 @@
+{"kind":"gemini-diagnostic-run","schemaVersion":1,"evaluationId":"wp09-gemini-compare-20261022-v1","manifestSha256":"30a85e1fa7fa5f57dc3735f72bd3babe8e38098e3fa062f0ae97365bc6853f4b","casesSha256":"4d46aa75642a12f17cf71b666ed1d7981fe125c28a827f8bf874b37f5fc60169","catalogSha256":"9c4037b0c7b4281b3a522a619bf087d367c89a30eccf39c6a1f49f0387f456ee","profileVersion":"wp09-gemini-compare-20261022@8fdb8525d9408d6d4de94e4b80a1ba39","reviewStatus":"PENDING_INDEPENDENT_TECHNICAL_REVIEW"}
+{"caseId":"G-037","status":"CAPTURED","result":{"requestId":"bad0e221-99ae-407c-a60c-1ea70b9bc0c5","task":{"status":"PARTIAL","executionMode":"OPERATOR","toolTrace":[],"proposal":{},"outcome":{"reason":"OUTSIDE_SCOPE"},"revision":2,"taskId":"14ede743-483d-4a96-9299-058b511e5921"}},"requestId":"bad0e221-99ae-407c-a60c-1ea70b9bc0c5","taskId":"14ede743-483d-4a96-9299-058b511e5921"}
+{"caseId":"G-025","status":"MISSING","result":null}
+{"caseId":"G-013","status":"MISSING","result":null}
+{"kind":"run-stop","reason":"INDEPENDENT_REVIEW_G037_CORE_CLARIFICATION_FAILURE_NO_RERUN"}

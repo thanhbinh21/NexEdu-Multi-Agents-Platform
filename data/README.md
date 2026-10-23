@@ -6,10 +6,10 @@ Tài liệu hướng dẫn cấu trúc tổ chức và lưu trữ dữ liệu n�
 
 | Phân loại | Thư mục | Mục đích | Bản chất |
 |---|---|---|---|
-| **Canonical Source Data** | `data/canonical/` | Dữ liệu nguồn chuẩn xác được tác giả biên soạn (Roadmaps, Items, Relations, Resources, Sources, Coverage) | Authoritative source of truth |
-| **Generated Artifacts** | `data/generated/` | Dữ liệu biên dịch, projected snapshot, coverage reports (`CANONICAL-CORPUS.json`, `WAVE-A-COVERAGE.json`) | Build output (Read-only) |
+| **Canonical Source Data** | `data/canonical/` | Dữ liệu biên soạn cho importer/tooling (Roadmaps, Items, Relations, Resources, Sources, Coverage); runtime draft/publication vẫn do Course PostgreSQL sở hữu | Authoritative authored input |
+| **Generated Artifacts** | `data/generated/` | Một corpus biên dịch duy nhất (`CANONICAL-CORPUS.json`), không fallback sang task snapshots | Build output (Read-only) |
 | **Test Fixtures** | `data/fixtures/`, `scripts/fixtures/` | Dữ liệu kiểm thử, synthetic benchmark corpora, checkpoint seed state | Testing & Verification |
-| **Documentation & Audits** | `data/README.md`, `tasks/audits/` | Tài liệu kiến trúc và hồ sơ bằng chứng kiểm toán kỹ thuật lịch sử | Documentation & Evidence |
+| **Documentation & Evidence** | `data/README.md`, `docs/evidence/` | Kiến trúc dữ liệu và bằng chứng theo ngày; không import research/evaluation JSON thành dataset | Documentation & Evidence |
 
 ---
 
@@ -17,23 +17,23 @@ Tài liệu hướng dẫn cấu trúc tổ chức và lưu trữ dữ liệu n�
 
 ```
 data/canonical/
-├── items/                             # 139 Canonical Roadmap Items phân tách theo domain
+├── items/                             # Canonical Roadmap Items phân tách theo domain
 │   ├── part1-frontend-backend.ts      # 34 items: Frontend, Node.js, Spring Boot, Java
 │   ├── part2-backend-data.ts          # 35 items: SQL, PostgreSQL, Redis, Kafka, Microservices
 │   ├── part3-devops-cloud.ts          # 35 items: Docker, Kubernetes, Linux, Git, CI/CD, Cloud
 │   ├── part4-aiml-security-qa.ts      # 35 items: AI/ML, PyTorch, LLM, Security, QA, Testing
-│   └── index.ts                       # Aggregator xuất CANONICAL_ITEMS (139 items)
+│   └── index.ts                       # Aggregator xuất CANDIDATE_ITEMS
 ├── roadmaps/                          # 70 Roadmaps (25 Role-based, 45 Skill-based)
 │   ├── roles.ts                       # Base role roadmaps (Backend, Frontend, DevOps, AI, etc.)
 │   ├── roles-expanded.ts              # Specialized & expanded role roadmaps
 │   ├── skills.ts                      # Skill-based technology roadmaps
 │   └── index.ts                       # Aggregator xuất ALL_CANDIDATE_ROADMAPS (70 roadmaps)
-├── sources/                           # 284 Canonical Sources (Tài liệu đặc tả, chuẩn kỹ thuật)
+├── sources/                           # Canonical Sources (Tài liệu đặc tả, chuẩn kỹ thuật)
 │   ├── sources.ts
-│   └── index.ts                       # Xuất CANDIDATE_SOURCES (284 sources)
-├── resources/                         # 213 Curated Resources & 287 Item-Resource Mappings
-│   ├── resources.ts                   # 213 educational resources
-│   ├── mappings.ts                    # 287 verified associations
+│   └── index.ts                       # Xuất CANDIDATE_SOURCES
+├── resources/                         # Curated Resources & Item-Resource Mappings
+│   ├── resources.ts                   # Educational resources
+│   ├── mappings.ts                    # Verified associations
 │   └── index.ts                       # Xuất ROADMAP_RESOURCES & ITEM_RESOURCE_MAPPINGS
 ├── coverage/                          # Historical crosswalk & coverage manifests
 │   ├── family-crosswalk.json          # 40 historical family crosswalk entries
@@ -48,19 +48,19 @@ data/canonical/
 
 ## 3. Các bất biến dữ liệu bắt buộc (Data Invariants)
 
-- **Dataset Content SHA-256 Hash**: `872cf2bbca22a1c805a8e3fb4c79faf4571f21bdf880407a888a1b75916611a0`
-- **Roadmaps Total**: `70` (Role-based: `25`, Skill-based: `45`; Master Plan: `20`, Expanded: `50`; Wave A Content-ready: `6`)
-- **Canonical Items Total**: `139` (Unique stable IDs: 139)
-- **Sources Total**: `284`
-- **Resources Total**: `213`
-- **Item-Resource Mappings Total**: `287`
+- **Dataset Content SHA-256 Hash**: `5d0c6af5b3ee01ccfbb6fd1693c12c7a80def36ed59c88b1735f30d274ebf438`
+- **Roadmaps Total**: `70` (Role-based: `25`, Skill-based: `45`; không suy editorial acceptance từ số lượng)
+- **Canonical Items Total**: `142` (Unique stable IDs: 142)
+- **Sources Total**: `486`
+- **Resources Total**: `221`
+- **Item-Resource Mappings Total**: `296`
 - **Historical Family Entries**: `40`
 
 ---
 
 ## 4. Tương thích ngược (Backward Compatibility)
 
-Các shim files tại `scripts/roadmap-centric/` được duy trì để re-export trực tiếp từ `data/canonical/`. Mọi tooling, CI scripts, tests và tiến trình R3 song song đều hoạt động bình thường mà không bị ảnh hưởng.
+Các shim re-export cũ tại `scripts/roadmap-centric/` đã được bỏ sau khi xác minh không còn caller. Tooling và tests import trực tiếp từ `data/canonical/`; thư mục scripts chỉ giữ các lệnh import/export, kiểm tra resources/history và content-delta đang dùng.
 
 ---
 
@@ -73,7 +73,7 @@ pnpm exec tsx data/canonical/verify.ts
 # Chạy preflight validation của roadmap dataset
 pnpm exec tsx scripts/roadmap-centric/import.ts
 
-# Xuất catalog ra các tệp generated artifacts và audit evidence
+# Xuất duy nhất data/generated/CANONICAL-CORPUS.json; không ghi đè evidence
 pnpm exec tsx scripts/roadmap-centric/export-catalog.ts
 
 # Chạy bộ kiểm thử seed và catalog

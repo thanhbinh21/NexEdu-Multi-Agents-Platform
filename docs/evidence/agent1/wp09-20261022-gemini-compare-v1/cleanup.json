@@ -1,0 +1,38 @@
+{
+  "at": "2026-10-22T15:32:24.236Z",
+  "guard": "VERIFIED_READ_ONLY",
+  "liveTasks": 0,
+  "workerSlotsHeld": 0,
+  "ownerPlansUnchanged": 25,
+  "ownerCommandsUnchanged": 61,
+  "ownerOperations": 0,
+  "ownerWrites": 0,
+  "usageAttemptsSettled": 1,
+  "unknownUsage": 0,
+  "taskTerminal": "PARTIAL_OUTSIDE_SCOPE",
+  "services": [
+    {
+      "service": "learning",
+      "pid": 1864,
+      "stopped": true
+    },
+    {
+      "service": "course",
+      "pid": 14676,
+      "stopped": true
+    },
+    {
+      "service": "auth",
+      "pid": 11404,
+      "stopped": true
+    }
+  ],
+  "containersRestoredStopped": [
+    "nexedu-course-postgres",
+    "lms-kong-gateway",
+    "lms-kafka"
+  ],
+  "databaseReset": false,
+  "historicalGroqHashesVerified": true,
+  "newFrozenSourceBindingsVerified": true
+}

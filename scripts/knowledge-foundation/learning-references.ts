@@ -1,6 +1,6 @@
 import type { KnowledgeLearningReference, KnowledgeSource, KnowledgeSourceType } from '../../packages/types/src/knowledge-foundation.js';
 
-// Editorial selection is documented in tasks/audits/knowledge-first/learning-references/.
+// Editorial selection is documented in docs/evidence/knowledge-first/learning-references/.
 // Sources remain in the single registry. Coverage/order belongs to Unit content, not graph Nodes.
 export const LEARNING_SOURCES: KnowledgeSource[] = [];
 export const UNIT_LEARNING_REFERENCES: Record<string, KnowledgeLearningReference[]> = {};

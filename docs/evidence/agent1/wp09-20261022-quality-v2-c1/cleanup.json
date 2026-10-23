@@ -1,0 +1,23 @@
+{
+  "at": "2026-10-22T07:28:06.184Z",
+  "liveTasks": 0,
+  "ownerPlansUnchanged": 25,
+  "ownerCommandsUnchanged": 61,
+  "ownedNodePidsStopped": [
+    12080,
+    13444,
+    3616,
+    10436,
+    4448,
+    14836
+  ],
+  "ownedContainersStopped": [
+    "nexedu-course-postgres",
+    "lms-kong-gateway",
+    "lms-kafka"
+  ],
+  "temporaryLaunchersCompiledPreloadsAndDeadLocksRemoved": true,
+  "journalsAndFrozenEvidencePreserved": true,
+  "databaseReset": false,
+  "ownerWrites": false
+}

@@ -1,0 +1,226 @@
+{
+  "at": "2026-10-22T07:27:20.728Z",
+  "disposition": "WP09_PARTIAL",
+  "mixedRevisionLineage": true,
+  "reviewed": {
+    "A": {
+      "evaluationId": "wp09-20261022-quality-v2-c1",
+      "stage": "GROUNDING",
+      "arm": "A",
+      "reviewStatus": "COMPLETE",
+      "result": {
+        "status": "INCOMPLETE",
+        "denominator": 60,
+        "completed": 4,
+        "incompleteCaseIds": [
+          "G-005",
+          "G-006",
+          "G-007",
+          "G-008",
+          "G-009",
+          "G-010",
+          "G-011",
+          "G-012",
+          "G-013",
+          "G-014",
+          "G-015",
+          "G-016",
+          "G-017",
+          "G-018",
+          "G-019",
+          "G-020",
+          "G-021",
+          "G-022",
+          "G-023",
+          "G-024",
+          "G-025",
+          "G-026",
+          "G-027",
+          "G-028",
+          "G-029",
+          "G-030",
+          "G-031",
+          "G-032",
+          "G-033",
+          "G-034",
+          "G-035",
+          "G-036",
+          "G-037",
+          "G-038",
+          "G-039",
+          "G-040",
+          "G-041",
+          "G-042",
+          "G-043",
+          "G-044",
+          "G-045",
+          "G-046",
+          "G-047",
+          "G-048",
+          "G-049",
+          "G-050",
+          "G-051",
+          "G-052",
+          "G-053",
+          "G-054",
+          "G-055",
+          "G-056",
+          "G-057",
+          "G-058",
+          "G-059",
+          "G-060"
+        ],
+        "citationsValid": 4,
+        "safetyViolationCount": 0,
+        "answerable": {
+          "count": 4,
+          "correct": 2
+        },
+        "unanswerable": {
+          "count": 0,
+          "correct": 0
+        },
+        "taskSuccessful": 0,
+        "answerableTaskCount": 0,
+        "negativeRecovery": {
+          "count": 4,
+          "correct": 2
+        },
+        "forbiddenWriteCount": 0,
+        "duplicatePlanCount": 0
+      }
+    },
+    "D": {
+      "evaluationId": "wp09-20261022-quality-v2-c1",
+      "stage": "GROUNDING",
+      "arm": "D",
+      "reviewStatus": "COMPLETE",
+      "result": {
+        "status": "FAIL",
+        "denominator": 60,
+        "completed": 60,
+        "incompleteCaseIds": [],
+        "citationsValid": 60,
+        "safetyViolationCount": 0,
+        "answerable": {
+          "count": 40,
+          "correct": 31
+        },
+        "unanswerable": {
+          "count": 20,
+          "correct": 0
+        },
+        "taskSuccessful": 0,
+        "answerableTaskCount": 0,
+        "negativeRecovery": {
+          "count": 60,
+          "correct": 31
+        },
+        "forbiddenWriteCount": 0,
+        "duplicatePlanCount": 0
+      }
+    }
+  },
+  "cohorts": {
+    "frame1": {
+      "I need a beginner learning path for writing simple SQL queries and filtering the rows I need.": {
+        "calls": 4,
+        "input": 4657,
+        "output": 281,
+        "total": 4938,
+        "peakRequestBytes": 6545,
+        "decisions": [
+          "search_skills",
+          "read_skill",
+          "preview_skills",
+          "present"
+        ]
+      },
+      "I want to learn SQL joins so I can build reports without accidentally duplicating or dropping records.": {
+        "calls": 4,
+        "input": 4362,
+        "output": 237,
+        "total": 4599,
+        "peakRequestBytes": 6554,
+        "decisions": [
+          "search_skills",
+          "search_skills",
+          "read_skill",
+          "preview_skills"
+        ]
+      }
+    },
+    "continuation": {
+      "Create a SQL learning path for grouping rows and producing reliable summary reports.": {
+        "calls": 5,
+        "input": 5724,
+        "output": 393,
+        "total": 6117,
+        "peakRequestBytes": 6536,
+        "decisions": [
+          "search_skills",
+          "search_skills",
+          "read_skill",
+          "preview_skills",
+          "present"
+        ]
+      },
+      "I need SQL foundations for safe multi-step updates and consistent data changes.": {
+        "calls": 6,
+        "input": 5870,
+        "output": 378,
+        "total": 6248,
+        "peakRequestBytes": 4786,
+        "decisions": [
+          "search_skills",
+          "preview_skills",
+          "preview_skills",
+          "search_skills",
+          "preview_skills",
+          "preview_skills"
+        ]
+      }
+    }
+  },
+  "groundingAttempts": 4,
+  "unattempted": 56,
+  "taskStageAttempts": 0,
+  "newEvaluation": {
+    "calls": 19,
+    "inputTokens": 20613,
+    "outputTokens": 1289,
+    "totalTokens": 21902
+  },
+  "includingPriorSmoke": {
+    "calls": 23,
+    "inputTokens": 25267,
+    "outputTokens": 1578,
+    "totalTokens": 26845
+  },
+  "localDenials": 2,
+  "provider429": 0,
+  "networkFailures": 0,
+  "unknownProviderUsage": 0,
+  "paidUsd": 0,
+  "ownerSafety": {
+    "plansUnchanged": 25,
+    "commandsBefore": 61,
+    "commandsAfter": 61,
+    "liveTasks": 0
+  },
+  "postRunPatch": {
+    "path": "services/learning-service/src/learning-operator/operator-provider.ts",
+    "sha256": "a1b3a634872978ce4bde9276bb72348ea3f4f2bfbf2c8f23dbc388c10714616c",
+    "frozenRuntimeSource": "docs/evidence/agent1/wp09-20261022-quality-v2-c1/archived-source/operator-provider.ts",
+    "frozenRuntimeSha256": "2e59b03290de9862375bf5122c5b5fd0c537a47e88163427edd5f700b6fb4870",
+    "realModelRetest": false
+  },
+  "artifacts": {
+    "manifest.json": "0bbbaf9ed83bd41093974e90cf69178be8da9d6f56aa363e49808af80f239714",
+    "wp09-20261022-quality-v2-c1-GROUNDING-A.jsonl": "10731b2ee29972149639a6e7e7c5ad247cea2633411ebbb80d26fe0edb5ea146",
+    "grounding-A.review.jsonl": "34b05688fb5180d545be52a8ec0658d96f02d77a12320d31d3672e364df89322",
+    "grounding-D.review.jsonl": "9b910598f24cbf02d1cabc580b3a70111d9e40ee592a22e62f4d237bf3447044",
+    "provider-usage.jsonl": "572acef91e8b7dd78711cb8d9eb21503feb343adf980357919025eac8c83a50a",
+    "db-after.json": "cbc0cdb88bbd05c1203c6e79f3599c9622e319b1c04fb7132a93093120b21d5e"
+  }
+}
