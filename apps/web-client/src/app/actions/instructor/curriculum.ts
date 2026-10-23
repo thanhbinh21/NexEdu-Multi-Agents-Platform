@@ -26,8 +26,9 @@ import type {
   TranscriptDto,
 } from './types';
 
-export async function updateCurriculumOrderAction(courseId: string, orderedChapterIds: string[]) {
+export async function updateCurriculumOrderAction(courseId: string, orderedChapterIds: string[], expectedRevision: number) {
   const payload = {
+    expectedRevision,
     chapters: orderedChapterIds.map((id, order) => ({ id, order })),
   };
 

@@ -73,9 +73,9 @@ export async function creatorScenario() {
     }
   }
 
-  async function article(kind: 'COURSE' | 'SKILL', publish = true) {
+  async function article(kind: 'COURSE' | 'SKILL', publish = true, titleSuffix = '') {
     const categories = await ok(creator.token, '/course/api/categories');
-    const title = `${marker} ${kind}`;
+    const title = `${marker} ${kind}${titleSuffix ? ` ${titleSuffix}` : ''}`;
     let course = await ok(creator.token, '/course/api/courses', 'POST', {
       title, description: 'A complete development article explaining safe HTTP retry behavior.',
       price: 0, creatorResourceKind: kind, categoryId: categories[0].id,

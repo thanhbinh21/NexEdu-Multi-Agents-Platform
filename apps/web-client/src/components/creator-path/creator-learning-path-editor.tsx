@@ -77,6 +77,7 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
     void Promise.all([getCreatorLearningPathAction(pathId), getCreatorLearningPathReferencesAction()]).then(([pathResult, referenceResult]) => {
       if (!active) return;
       if (pathResult.success && pathResult.data) {
+        setError(null);
         setPath(pathResult.data);
         setDocument(pathResult.data.document);
         pendingSave.current = null;
@@ -181,15 +182,19 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
     const key = `${submission.id}:${submission.fingerprint}`;
     const pending = pendingPublish.current?.key === key ? pendingPublish.current : { commandId: crypto.randomUUID(), key };
     pendingPublish.current = pending;
-    const result = await publishCreatorLearningPathAction(path.id, {
-      commandId: pending.commandId, expectedRevision: submission.draftRevision,
-      submissionId: submission.id, expectedFingerprint: submission.fingerprint,
-    });
-    if (!result.success) { setError(result.message || 'Chưa xuất bản được lộ trình.'); return; }
-    pendingPublish.current = null;
-    setNotice('Lộ trình đã được xuất bản.');
-    setLoading(true);
-    setAttempt((value) => value + 1);
+    try {
+      const result = await publishCreatorLearningPathAction(path.id, {
+        commandId: pending.commandId, expectedRevision: submission.draftRevision,
+        submissionId: submission.id, expectedFingerprint: submission.fingerprint,
+      });
+      if (!result.success) { setError(result.message || 'Chưa xuất bản được lộ trình.'); return; }
+      pendingPublish.current = null;
+      setNotice('Lộ trình đã được xuất bản.');
+      setLoading(true);
+      setAttempt((value) => value + 1);
+    } catch {
+      setError('Không thể kết nối để xuất bản. Hãy thử lại; mã thao tác vẫn được giữ nguyên.');
+    }
   }
 
   async function archivePath() {
@@ -197,14 +202,19 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
     const key = `${path.id}:${path.draftRevision}`;
     const pending = pendingArchive.current?.key === key ? pendingArchive.current : { commandId: crypto.randomUUID(), key };
     pendingArchive.current = pending;
-    const result = await archiveCreatorLearningPathAction(path.id, {
-      commandId: pending.commandId, expectedRevision: path.draftRevision, reason: 'Creator chủ động ẩn lộ trình',
-    });
-    if (!result.success) { setError(result.message || 'Chưa ẩn được lộ trình.'); return; }
-    pendingArchive.current = null;
-    setNotice('Lộ trình đã được ẩn khỏi danh mục công khai.');
-    setLoading(true);
-    setAttempt((value) => value + 1);
+    setError(null);
+    try {
+      const result = await archiveCreatorLearningPathAction(path.id, {
+        commandId: pending.commandId, expectedRevision: path.draftRevision, reason: 'Creator chủ động ẩn lộ trình',
+      });
+      if (!result.success) { setError(result.message || 'Chưa ẩn được lộ trình.'); return; }
+      pendingArchive.current = null;
+      setNotice('Lộ trình đã được ẩn khỏi danh mục công khai.');
+      setLoading(true);
+      setAttempt((value) => value + 1);
+    } catch {
+      setError('Không thể kết nối để ẩn lộ trình. Hãy thử lại; mã thao tác vẫn được giữ nguyên.');
+    }
   }
 
   function setStage(index: number, update: (stage: CreatorLearningPathStage) => CreatorLearningPathStage) {

@@ -1,6 +1,7 @@
 import { BadRequestException, Controller, Get, HttpException, NotFoundException, Param, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
 import { AuthGuard, RoleGuard, Roles } from '@lms/nestjs-common';
 import type { ApiResponse } from '@lms/types';
+import { CreatorLearningPathContractError } from '@lms/types';
 import { ActiveAccountGuard } from '../auth/active-account.guard.js';
 import type { Request, Response } from '../common/http.js';
 import { CreatorLearningPathService } from './creator-learning-path.service.js';
@@ -158,6 +159,9 @@ export class CreatorLearningPathController {
   private async run<T>(req: Request, res: Response, operation: () => Promise<T>, message: string, successStatus = 200): Promise<Response> {
     try { return send(res, actor(req).traceId, successStatus, await operation(), message); }
     catch (error) {
+      if (error instanceof CreatorLearningPathContractError) {
+        return send(res, actor(req).traceId, 400, null, error.message);
+      }
       if (error instanceof HttpException) {
         const status = error.getStatus();
         const response = error.getResponse();
