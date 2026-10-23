@@ -17,6 +17,7 @@ import {
 } from '@/app/actions/creator-course';
 import type { CourseCurriculumDto, CourseDto, LessonDto } from '@/app/actions/instructor/types';
 import { TranscriptReviewPanel } from '@/components/instructor/transcript-review-panel';
+import { CreatorThumbnailPicker } from '@/components/instructor/creator-thumbnail-picker';
 import { CreatorDraftRecoveryBar } from '@/components/instructor/creator-draft-recovery';
 import { CreatorReviewPanel } from '@/components/instructor/creator-review-panel';
 import { CreatorDirectPublishPanel } from '@/components/instructor/creator-direct-publish-panel';
@@ -546,7 +547,7 @@ function SingleVideoCourseEditorPage({ courseId, actorId, actorRole }: { courseI
   };
 
   const attachUploadedThumbnail = async (file?: File | null) => {
-    if (!course || !file) return;
+    if (!course || !file) return false;
     setUploadingThumbnail(true);
     try {
       const request = await requestCourseThumbnailUploadAction({
@@ -557,7 +558,7 @@ function SingleVideoCourseEditorPage({ courseId, actorId, actorRole }: { courseI
       });
       if (!request.success || !request.data) {
         setStatus('error', request.message || 'Không chuẩn bị được ảnh bìa để tải lên.');
-        return;
+        return false;
       }
       const uploaded = await uploadWithPresigned(
         request.data.presignedUrl,
@@ -566,18 +567,20 @@ function SingleVideoCourseEditorPage({ courseId, actorId, actorRole }: { courseI
       );
       if (!uploaded) {
         setStatus('error', 'Tải ảnh bìa thất bại. Bạn có thể thử lại cùng bản nháp này.');
-        return;
+        return false;
       }
       const confirmed = await confirmMediaUploadAction(request.data.mediaId);
       if (!confirmed.success || !confirmed.data?.url) {
         setStatus('error', confirmed.message || 'Không xác nhận được ảnh bìa đã tải lên.');
-        return;
+        return false;
       }
       setThumbnail(confirmed.data.url);
       markDirty();
-      setStatus('success', 'Đã tải ảnh bìa lên. Nhấn “Lưu bản nháp” để lưu thay đổi.');
+      setStatus('success', 'Đã chọn ảnh bìa đã cắt. Nhấn “Lưu bản nháp” để lưu thay đổi.');
+      return true;
     } catch {
       setStatus('error', 'Không thể hoàn tất upload ảnh bìa. Hãy kiểm tra kết nối rồi thử lại.');
+      return false;
     } finally {
       setUploadingThumbnail(false);
     }
@@ -859,18 +862,7 @@ function SingleVideoCourseEditorPage({ courseId, actorId, actorRole }: { courseI
           <div className="space-y-2">
             <label htmlFor="single-video-thumbnail" className="text-sm font-semibold">Ảnh bìa *</label>
             <Input id="single-video-thumbnail" type="url" value={thumbnail} onChange={(event) => { setThumbnail(event.target.value); markDirty(); }} placeholder="https://…" className="rounded-xl" />
-            <label className={`inline-flex h-10 items-center rounded-xl border border-dashed px-4 text-sm font-semibold transition-colors focus-within:outline-none focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2 ${uploadingThumbnail ? 'cursor-not-allowed opacity-60' : 'cursor-pointer border-slate-300/80 bg-white/70 text-slate-600 hover:border-primary hover:text-primary'}`}>
-              <UploadCloud className="mr-2 size-4" />
-              {uploadingThumbnail ? 'Đang upload ảnh bìa…' : 'Upload ảnh bìa'}
-              <input
-                type="file"
-                accept="image/jpeg,image/png,image/webp,image/gif"
-                className="sr-only"
-                aria-label="Upload ảnh bìa"
-                disabled={uploadingThumbnail}
-                onChange={(event) => { const file = event.target.files?.[0]; void attachUploadedThumbnail(file); event.currentTarget.value = ''; }}
-              />
-            </label>
+            <CreatorThumbnailPicker disabled={uploadingThumbnail} onConfirm={attachUploadedThumbnail} />
             <p className="text-xs text-muted-foreground">Nhập URL hoặc chọn ảnh JPG, PNG, WebP hay GIF.</p>
           </div>
           <div className="space-y-2">

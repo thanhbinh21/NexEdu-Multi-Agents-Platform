@@ -8,6 +8,7 @@ const providerOwners = [
   [/^(GEMINI_API_KEY|GEMINI_MODEL)$/, ['course', 'learning']],
   [/^GROQ_API_KEY$/, ['course', 'learning']],
   [/^(OPENAI_API_KEY|DEEPGRAM_API_KEY|DRAFT_ASSISTANCE_.*|TRANSCRIPT_.*)$/, ['course']],
+  [/^COURSE_METADATA_/, ['course']],
   [/^SEPAY_/, ['payment']],
   [/^SMTP_/, ['notification']],
   [/^(CLOUDINARY_URL|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|AWS_SESSION_TOKEN|S3_.*|MEDIA_DELIVERY_SECRET)$/, ['media']],

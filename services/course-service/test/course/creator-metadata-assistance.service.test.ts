@@ -2,9 +2,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const auth = vi.hoisted(() => ({ checkCreatorMutationEligibility: vi.fn() }));
 const authoring = vi.hoisted(() => ({ withCourseDraftLock: vi.fn(), computeEffectiveCourseMetadata: vi.fn() }));
+const generator = vi.hoisted(() => ({ generateMetadata: vi.fn() }));
 
 vi.mock('../../src/lib/auth-client.js', () => auth);
 vi.mock('../../src/course/course-authoring-command.js', () => authoring);
+vi.mock('../../src/course/creator-metadata-generation.js', async (original) => ({ ...await original<typeof import('../../src/course/creator-metadata-generation.js')>(), ...generator }));
 
 import { CreatorMetadataAssistanceService } from '../../src/course/creator-metadata-assistance.service.js';
 import {
@@ -59,7 +61,7 @@ function setup() {
           appliedDraftRevision: null,
           appliedAt: null,
           rejectedAt: null,
-          createdAt: new Date('2026-10-23T00:00:00.000Z'),
+          createdAt: new Date(),
           updatedAt: new Date('2026-10-23T00:00:00.000Z'),
           ...data,
         };
@@ -71,6 +73,13 @@ function setup() {
         return row && row.courseId === where.courseId && row.actorId === where.actorId ? row : null;
       }),
       findMany: vi.fn(async ({ where }: any) => [...proposals.values()].filter((row) => row.courseId === where.courseId && row.actorId === where.actorId)),
+      count: vi.fn().mockResolvedValue(0),
+      updateMany: vi.fn(async ({ where, data }: any) => {
+        const row = proposals.get(where.id);
+        if (!row || row.status !== where.status) return { count: 0 };
+        proposals.set(row.id, { ...row, ...data });
+        return { count: 1 };
+      }),
       update: vi.fn(async ({ where, data }: any) => {
         const row = proposals.get(where.id);
         const updated = { ...row, ...data };
@@ -93,6 +102,7 @@ function setup() {
     },
     courseVersion: { count: vi.fn().mockResolvedValue(0) },
     $queryRaw: vi.fn().mockResolvedValue([{ id: courseId }]),
+    $executeRaw: vi.fn().mockResolvedValue(1),
   };
   const prisma: any = {
     ...tx,
@@ -131,6 +141,7 @@ describe('Creator Course metadata assistance service', () => {
     auth.checkCreatorMutationEligibility.mockReset();
     authoring.withCourseDraftLock.mockReset();
     authoring.computeEffectiveCourseMetadata.mockReset();
+    generator.generateMetadata.mockReset();
   });
 
   it('requires the exact Creator role, active account and active Creator credential', async () => {
@@ -144,6 +155,53 @@ describe('Creator Course metadata assistance service', () => {
     });
     await expect(service.capability(courseId, actor)).rejects.toMatchObject({ status: 403 });
     expect(prisma.course.findFirst).not.toHaveBeenCalled();
+  });
+
+  it('commits one provider reservation before dispatch and never redispatches concurrent or completed retries', async () => {
+    const { service, proposals, tx } = setup();
+    vi.stubEnv('COURSE_METADATA_ASSISTANCE_MODE', 'gemini');
+    vi.stubEnv('COURSE_METADATA_GEMINI_API_KEY', 'fixture');
+    vi.stubEnv('COURSE_METADATA_FREE_TIER_CONFIRMED', 'true');
+    let complete!: (value: unknown) => void;
+    generator.generateMetadata.mockImplementation(() => new Promise((resolve) => { complete = resolve; }));
+    const input = { commandId, expectedRevision: 4, context, targets, providerConsent: true as const, brief: { topic: 'API fundamentals', audience: 'New developers', outcomes: 'Build safe HTTP retries', language: 'en' as const, instructions: '' } };
+    const first = service.create(courseId, input, actor);
+    await vi.waitFor(() => expect(generator.generateMetadata).toHaveBeenCalledTimes(1));
+    expect(tx.creatorWorkflowCommand.create).toHaveBeenCalledTimes(1);
+    expect([...proposals.values()][0].status).toBe('GENERATING');
+    expect(await service.create(courseId, input, actor)).toMatchObject({ replayed: true, status: 'GENERATING' });
+    complete({ patch: { courseTitle: 'Safe HTTP retries', courseDescription: 'Build resilient HTTP clients through bounded retry examples.' }, model: 'gemini-3.8-flash', usage: { providerCalls: 1, mocked: false, cost: null } });
+    expect(await first).toMatchObject({ status: 'PROPOSED' });
+    expect(await service.create(courseId, input, actor)).toMatchObject({ replayed: true, status: 'PROPOSED' });
+    expect(generator.generateMetadata).toHaveBeenCalledTimes(1);
+    expect(tx.course.update).not.toHaveBeenCalled();
+  });
+
+  it('preserves a failed generation without using mock output or retrying its provider command', async () => {
+    const { service, tx } = setup();
+    vi.stubEnv('COURSE_METADATA_ASSISTANCE_MODE', 'gemini');
+    vi.stubEnv('COURSE_METADATA_GEMINI_API_KEY', 'fixture');
+    vi.stubEnv('COURSE_METADATA_FREE_TIER_CONFIRMED', 'true');
+    generator.generateMetadata.mockRejectedValue(new Error('provider failure'));
+    const input = { commandId, expectedRevision: 4, context, targets, providerConsent: true as const, brief: { topic: 'API fundamentals', audience: 'New developers', outcomes: 'Build safe HTTP retries', language: 'en' as const, instructions: '' } };
+    expect(await service.create(courseId, input, actor)).toMatchObject({ status: 'FAILED' });
+    expect(await service.create(courseId, input, actor)).toMatchObject({ status: 'FAILED', replayed: true });
+    expect(generator.generateMetadata).toHaveBeenCalledTimes(1);
+    expect(tx.course.update).not.toHaveBeenCalled();
+  });
+
+  it('rejects the daily generation limit before dispatch or reservation creation', async () => {
+    const { service, tx } = setup();
+    vi.stubEnv('COURSE_METADATA_ASSISTANCE_MODE', 'gemini');
+    vi.stubEnv('COURSE_METADATA_GEMINI_API_KEY', 'fixture');
+    vi.stubEnv('COURSE_METADATA_FREE_TIER_CONFIRMED', 'true');
+    tx.courseMetadataProposal.count.mockResolvedValue(10);
+    await expect(service.create(courseId, {
+      commandId, expectedRevision: 4, context, targets, providerConsent: true,
+      brief: { topic: 'API fundamentals', audience: 'New developers', outcomes: 'Build safe HTTP retries', language: 'en', instructions: '' },
+    }, actor)).rejects.toMatchObject({ status: 503 });
+    expect(generator.generateMetadata).not.toHaveBeenCalled();
+    expect(tx.courseMetadataProposal.create).not.toHaveBeenCalled();
   });
 
   it('does not create a proposal when the feature flag is off', async () => {
@@ -263,5 +321,28 @@ describe('Creator Course metadata assistance service', () => {
     expect(tx.chapter.update).toHaveBeenCalledWith({ where: { id: sectionId }, data: { title: expect.any(String) } });
     expect(tx.chapter.update.mock.calls[0][0].data).not.toHaveProperty('order');
     expect(tx.course.update).toHaveBeenCalledTimes(1);
+  });
+
+  it('applies Creator edits only to selected targets and binds them to command replay', async () => {
+    const { service, tx, proposals } = setup();
+    const created = await service.create(courseId, { commandId, expectedRevision: 4, context, targets }, actor);
+    const original = proposals.get(created.proposalId).patch;
+    const input = { commandId: applyCommandId, expectedRevision: 4, targets: [{ field: 'courseTitle' as const }], overrides: { courseTitle: 'API an toàn qua dự án thực hành' } };
+    await service.apply(courseId, created.proposalId, input, actor);
+    expect(tx.course.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ title: input.overrides.courseTitle }) }));
+    expect(tx.course.update.mock.calls[0][0].data).not.toHaveProperty('description');
+    expect(proposals.get(created.proposalId).patch).toEqual(original);
+    expect(await service.apply(courseId, created.proposalId, input, actor)).toMatchObject({ replayed: true });
+    await expect(service.apply(courseId, created.proposalId, { ...input, overrides: { courseTitle: 'Another edited title' } }, actor)).rejects.toMatchObject({ status: 409 });
+    expect(tx.course.update).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects edits to fields outside the Apply selection before any draft mutation', async () => {
+    const { service, tx } = setup();
+    const created = await service.create(courseId, { commandId, expectedRevision: 4, context, targets }, actor);
+    await expect(service.apply(courseId, created.proposalId, {
+      commandId: applyCommandId, expectedRevision: 4, targets: [{ field: 'courseTitle' }], overrides: { courseTitle: 'Edited title', courseDescription: 'This description was not selected.' },
+    }, actor)).rejects.toMatchObject({ status: 409 });
+    expect(tx.course.update).not.toHaveBeenCalled();
   });
 });

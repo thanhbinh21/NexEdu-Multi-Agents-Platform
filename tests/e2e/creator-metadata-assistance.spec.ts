@@ -25,7 +25,7 @@ test(`Creator metadata ${mode}: UI creation, permissions and explicit draft chan
     await expect(page.getByText('Existing HTTP chapter', { exact: true }).first()).toBeVisible();
     const endpoint = `/course/api/creator/courses/${id}/metadata-assistance`;
     const capability = await s.ok(s.creator.token, `${endpoint}/capability`);
-    expect(capability).toMatchObject({ mode, enabled: mode === 'mock', mockOnly: true });
+    expect(capability).toMatchObject({ mode, enabled: mode !== 'disabled', mockOnly: mode !== 'gemini' });
     const context = 'HTTP request safety for beginning backend developers. Explain bounded retries and idempotency keys.';
     const before = await s.readCourse(id);
     const curriculum = await s.ok(s.creator.token, `/course/api/courses/${id}/curriculum`);
@@ -38,6 +38,31 @@ test(`Creator metadata ${mode}: UI creation, permissions and explicit draft chan
       expect((await s.call(s.creator.token, `${endpoint}/proposals`, 'POST', createInput)).response.status()).toBe(503);
       expect(await s.ok(s.creator.token, `${endpoint}/proposals`)).toHaveLength(proposals.length);
       expect((await s.readCourse(id)).draftRevision).toBe(before.draftRevision);
+      return;
+    }
+
+    if (mode === 'gemini') {
+      // Opt-in only: the default regression run never dispatches a provider.
+      await page.getByRole('checkbox', { name: /Tiêu đề khóa học ·/ }).check();
+      await page.getByRole('checkbox', { name: /Mô tả khóa học ·/ }).check();
+      await page.getByRole('checkbox', { name: /Existing HTTP chapter/ }).check();
+      await page.locator('#metadata-topic').fill('Safe HTTP retries for beginning backend developers');
+      await page.locator('#metadata-audience').fill('Beginning backend developers who know HTTP and REST.');
+      await page.locator('#metadata-outcomes').fill('Handle uncertain HTTP timeouts with bounded retries and idempotency keys.');
+      await page.locator('#metadata-language').selectOption('en');
+      await page.locator('#creator-metadata-context').fill(context);
+      await page.getByRole('checkbox', { name: /Tôi có quyền sử dụng brief/ }).check();
+      await page.getByRole('button', { name: 'Tạo đề xuất bằng AI', exact: true }).click();
+      await expect(page.getByRole('heading', { name: 'Diff proposal · PROPOSED', exact: true })).toBeVisible({ timeout: 50_000 });
+      const proposal = (await s.ok(s.creator.token, `${endpoint}/proposals`))[0];
+      expect(proposal).toMatchObject({ mode: 'gemini', usage: { mocked: false, providerCalls: 1, billingPolicy: 'FREE_TIER_ONLY' } });
+      expect((await s.readCourse(id)).draftRevision).toBe(before.draftRevision);
+      await page.getByRole('textbox', { name: 'Sửa đề xuất Tiêu đề khóa học', exact: true }).fill(`${s.marker} HTTP retries`);
+      await page.getByRole('checkbox', { name: 'Chọn áp dụng Tiêu đề khóa học', exact: true }).check();
+      await page.getByRole('button', { name: 'Apply (1 trường)', exact: true }).click();
+      await expect(page.getByRole('heading', { name: 'Diff proposal · APPLIED', exact: true })).toBeVisible();
+      const applied = await s.readCourse(id);
+      expect(applied).toMatchObject({ title: `${s.marker} HTTP retries`, description: before.description, draftRevision: before.draftRevision + 1 });
       return;
     }
 

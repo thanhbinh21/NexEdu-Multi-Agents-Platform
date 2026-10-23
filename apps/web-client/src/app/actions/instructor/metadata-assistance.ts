@@ -8,12 +8,21 @@ export type CreatorMetadataTarget =
   | { field: 'courseDescription' }
   | { field: 'sectionTitle'; sectionId: string };
 
+export interface CreatorMetadataBrief {
+  topic: string;
+  audience: string;
+  outcomes: string;
+  language: 'vi' | 'en';
+  instructions: string;
+}
+
 export interface CreatorMetadataProposalDto {
   id: string;
   courseId: string;
   baseDraftRevision: number;
   sourceHash: string;
   context: string;
+  brief?: CreatorMetadataBrief;
   targets: CreatorMetadataTarget[];
   baseValues: Record<string, string>;
   patch: {
@@ -21,12 +30,13 @@ export interface CreatorMetadataProposalDto {
     courseDescription?: string;
     sectionTitles?: Array<{ sectionId: string; title: string }>;
   };
-  mode: 'mock';
-  model: 'mock:creator-metadata-v1';
+  appliedPatch?: CreatorMetadataProposalDto['patch'] | null;
+  mode: 'mock' | 'gemini';
+  model: string;
   promptVersion: string;
   schemaVersion: string;
-  usage: { providerCalls: 0; inputTokens: 0; outputTokens: 0; cost: 0; mocked: true };
-  status: 'PROPOSED' | 'APPLIED' | 'REJECTED';
+  usage: { providerCalls: number | null; inputTokens?: number | null; outputTokens?: number | null; cost: number | null; mocked: boolean; errorCode?: string };
+  status: 'GENERATING' | 'FAILED' | 'PROPOSED' | 'APPLIED' | 'REJECTED';
   selectedTargets: CreatorMetadataTarget[] | null;
   appliedDraftRevision: number | null;
   appliedAt: string | null;
@@ -40,7 +50,7 @@ const metadataAssistancePath = (courseId: string) =>
   `/course/api/creator/courses/${encodeURIComponent(courseId)}/metadata-assistance`;
 
 export async function getCreatorMetadataAssistanceCapabilityAction(courseId: string) {
-  return callApi<{ enabled: boolean; mode: 'disabled' | 'mock'; mockOnly: true; message: string }>(
+  return callApi<{ enabled: boolean; mode: 'disabled' | 'mock' | 'gemini'; mockOnly: boolean; message: string }>(
     `${metadataAssistancePath(courseId)}/capability`, { method: 'GET' }, true,
   );
 }
@@ -62,9 +72,11 @@ export async function createCreatorMetadataProposalAction(courseId: string, inpu
   expectedRevision: number;
   context: string;
   targets: CreatorMetadataTarget[];
+  brief?: CreatorMetadataBrief;
+  providerConsent?: true;
 }) {
-  return callApi<{ proposalId: string; courseId: string; status: 'PROPOSED'; draftRevision: number; replayed: boolean }>(
-    `${metadataAssistancePath(courseId)}/proposals`, { method: 'POST', body: JSON.stringify(input) }, true,
+  return callApi<{ proposalId: string; courseId: string; status: CreatorMetadataProposalDto['status']; draftRevision: number; replayed: boolean }>(
+    `${metadataAssistancePath(courseId)}/proposals`, { method: 'POST', body: JSON.stringify(input), signal: AbortSignal.timeout(40_000) }, true,
   );
 }
 
@@ -72,6 +84,7 @@ export async function applyCreatorMetadataProposalAction(courseId: string, propo
   commandId: string;
   expectedRevision: number;
   targets: CreatorMetadataTarget[];
+  overrides?: CreatorMetadataProposalDto['patch'];
 }) {
   const result = await callApi<{
     proposalId: string;
