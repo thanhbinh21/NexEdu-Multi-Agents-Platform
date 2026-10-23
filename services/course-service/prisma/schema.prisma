@@ -1296,6 +1296,7 @@ model CourseMetadataProposal {
 
   @@index([courseId, createdAt])
   @@index([actorId, status, createdAt])
+  @@index([actorId, mode, createdAt])
   @@map("course_metadata_proposals")
 }
 

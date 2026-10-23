@@ -44,7 +44,7 @@ async function respond<T>(res: Response, trace: string, work: () => Promise<T>, 
     const responseMessage = typeof exceptionResponse === 'object' && exceptionResponse !== null
       ? (exceptionResponse as { message?: unknown }).message
       : error instanceof Error ? error.message : '';
-    const safeMessage = statusCode >= 500
+    const safeMessage = statusCode >= 500 && !(error instanceof HttpException && statusCode === 503)
       ? 'Course metadata assistance is temporarily unavailable.'
       : Array.isArray(responseMessage) ? String(responseMessage[0]) : String(responseMessage || 'Metadata assistance request failed.');
     return send(res, trace, statusCode, null, safeMessage);
@@ -92,7 +92,7 @@ export class CreatorMetadataAssistanceController {
         throw error;
       }
       return this.service.create(courseId, input, currentActor);
-    }, 'Mocked metadata proposal created', 201);
+    }, 'Metadata generation request processed', 201);
   }
 
   @Post('api/creator/courses/:courseId/metadata-assistance/proposals/:proposalId/apply')
