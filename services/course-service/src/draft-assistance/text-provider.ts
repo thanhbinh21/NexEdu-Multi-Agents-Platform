@@ -19,6 +19,8 @@ export type DraftTextProviderRequest = {
   candidates: readonly ProviderCandidate[];
   maxOutputTokens?: number;
   timeoutMs?: number;
+  /** One candidate, no retries; give that attempt the bounded total deadline. */
+  singleAttempt?: boolean;
 };
 
 export type ProviderUsage = {
@@ -501,6 +503,7 @@ export class DraftTextProviderAdapter {
     let options: ReturnType<typeof validateRequest>;
     try {
       options = validateRequest(request);
+      if (request.singleAttempt && request.candidates.length !== 1) throw new ProviderAttemptFailure('PROVIDER_CONFIGURATION_INVALID', 400);
     } catch (error) {
       throw asPublicError(error instanceof ProviderAttemptFailure
         ? error
@@ -528,7 +531,7 @@ export class DraftTextProviderAdapter {
         let result: ProviderCandidateResult | undefined;
         let providerHttpStatus: ProviderAttemptHttpStatus | null = null;
         let failureDetails: SafeFailureDetails | undefined;
-        const attemptsRemaining = request.candidates.length - candidateIndex + (retried503 ? 0 : 1);
+        const attemptsRemaining = request.singleAttempt ? 1 : request.candidates.length - candidateIndex + (retried503 ? 0 : 1);
         const attemptBudgetMs = Math.max(1, Math.floor(remainingMs / attemptsRemaining));
         try {
           result = await this.callCandidate(
@@ -536,7 +539,7 @@ export class DraftTextProviderAdapter {
             request,
             options.maxOutputTokens,
             options.schemaJson,
-            Math.min(remainingMs, MAX_ATTEMPT_MS, attemptBudgetMs),
+            Math.min(remainingMs, request.singleAttempt ? options.totalDeadlineMs : MAX_ATTEMPT_MS, attemptBudgetMs),
           );
         } catch (error) {
           failureDetails = safeFailureDetails(error);
@@ -578,7 +581,7 @@ export class DraftTextProviderAdapter {
           latencyMs: Math.max(0, Date.now() - attemptStartedAt),
         });
 
-        if (failure.code === 'PROVIDER_UNAVAILABLE' && !retried503) {
+        if (failure.code === 'PROVIDER_UNAVAILABLE' && !retried503 && !request.singleAttempt) {
           const waitMs = retryDelayMs(failure.rateLimits);
           const currentRemainingMs = totalDeadline - Date.now();
           if (waitMs < currentRemainingMs) {
