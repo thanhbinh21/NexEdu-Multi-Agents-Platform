@@ -22,7 +22,7 @@ export function createErrorResponse(message: string, code = 500, traceId = ''): 
 export interface UserContext {
   userId: string;
   email: string;
-  role: 'student' | 'instructor' | 'learner' | 'creator' | 'admin';
+  role: 'student' | 'learner' | 'creator' | 'admin';
 }
 
 // Headers tu Kong Gateway
@@ -169,3 +169,4 @@ export * from './career-skill-composition.js';
 export * from './career-catalog-search.js';
 export * from './learning-operator.js';
 export * from './creator-resource.js';
+export * from './creator-learning-path.js';

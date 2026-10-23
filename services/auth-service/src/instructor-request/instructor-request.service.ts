@@ -2,6 +2,7 @@ import { Injectable, HttpException, HttpStatus } from '@nestjs/common';
 import { z } from 'zod';
 import { isIP } from 'node:net';
 import { logger } from '@lms/logger';
+import { internalHeaders } from '@lms/nestjs-common';
 import type { ApiResponse } from '@lms/types';
 import { PrismaService } from '../prisma/prisma.service';
 import { writeAuditLog } from '../lib/audit';
@@ -42,6 +43,12 @@ const optionalExternalEvidenceReference = z.preprocess(
   z.string().trim().url().max(2_048).refine(isSafeExternalEvidenceReference, 'Liên kết tham chiếu phải dùng HTTPS, không chứa thông tin đăng nhập hoặc mã truy cập.').optional(),
 );
 
+const professionalEvidenceSchema = z.object({
+  kind: z.enum(['TEACHING_SAMPLE', 'PROJECT', 'ARTICLE', 'TEACHING_ORGANIZATION', 'PROFESSIONAL_PROFILE']),
+  url: z.string().trim().url().max(2_048).refine(isSafeExternalEvidenceReference, 'Liên kết minh chứng phải dùng HTTPS, không chứa thông tin đăng nhập hoặc mã truy cập.'),
+  description: z.string().trim().min(3, 'Mô tả minh chứng tối thiểu 3 ký tự').max(500, 'Mô tả minh chứng tối đa 500 ký tự'),
+});
+
 function storeExternalEvidenceReference(value: string | undefined): string | null {
   return value ? `${EXTERNAL_EVIDENCE_PREFIX}${value}` : null;
 }
@@ -67,10 +74,26 @@ const createRequestSchema = z.object({
   youtube: z.string().url().optional().or(z.literal('')),
   cvFile: optionalExternalEvidenceReference,
   certificateFile: optionalExternalEvidenceReference,
+  cvMediaId: z.string().uuid('Media ID CV không hợp lệ').optional(),
+  certificateMediaId: z.string().uuid('Media ID chứng chỉ không hợp lệ').optional(),
   identityCard: optionalExternalEvidenceReference,
   avatar: optionalExternalEvidenceReference,
+  professionalEvidence: z.array(professionalEvidenceSchema).max(10, 'Tối đa 10 minh chứng').default([]),
   targetStudents: z.string().optional(),
 }).superRefine((value, context) => {
+  if (value.cvFile && value.cvMediaId) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['cvMediaId'], message: 'Chỉ chọn tệp CV hoặc tham chiếu cũ, không gửi cả hai.' });
+  }
+  if (value.certificateFile && value.certificateMediaId) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['certificateMediaId'], message: 'Chỉ chọn tệp chứng chỉ hoặc tham chiếu cũ, không gửi cả hai.' });
+  }
+  if (value.submissionType === 'APPLICATION' && !value.professionalEvidence.some((evidence) => ['TEACHING_SAMPLE', 'PROJECT', 'ARTICLE'].includes(evidence.kind))) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['professionalEvidence'],
+      message: 'Hồ sơ mới cần ít nhất một bài dạy mẫu, dự án hoặc bài viết chuyên môn.',
+    });
+  }
   const hasCourseProposal = Boolean(value.courseTitle || value.courseCategory || value.courseDescription);
   if (!hasCourseProposal) return;
   if (!value.courseTitle) context.addIssue({ code: z.ZodIssueCode.custom, path: ['courseTitle'], message: 'Hãy điền đủ thông tin Course proposal hoặc để trống cả ba trường.' });
@@ -92,6 +115,66 @@ const listQuerySchema = z.object({
 export class InstructorRequestService {
   constructor(private readonly prisma: PrismaService) {}
 
+  private async validateCreatorEvidenceFiles(mediaIds: string[], userId: string, traceId: string): Promise<void> {
+    if (mediaIds.length === 0) return;
+    const mediaServiceUrl = (process.env.MEDIA_SERVICE_URL || 'http://localhost:3004').replace(/\/$/, '');
+    const internalSecret = process.env.INTERNAL_SERVICE_SECRET || '';
+    if (!internalSecret) {
+      throw new HttpException({
+        success: false, code: 503, message: 'Không thể xác minh tệp minh chứng lúc này. Hãy thử lại sau.', data: null, trace_id: traceId,
+      } satisfies ApiResponse<null>, HttpStatus.SERVICE_UNAVAILABLE);
+    }
+
+    let response: Response;
+    let payload: ApiResponse<Array<{
+      id: string; type: string; status: string; uploaderId: string; courseId: string | null; lessonId: string | null; accessClass: string;
+    }>> | null;
+    try {
+      response = await fetch(`${mediaServiceUrl}/internal/media-assets/readiness`, {
+        method: 'POST',
+        headers: { ...internalHeaders('auth-service', traceId, internalSecret), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mediaAssetIds: [...new Set(mediaIds)] }),
+        signal: AbortSignal.timeout(5_000),
+      });
+      payload = await response.json().catch(() => null) as typeof payload;
+    } catch {
+      throw new HttpException({
+        success: false, code: 503, message: 'Không thể kết nối tới Media để xác minh tệp. Hãy thử lại sau.', data: null, trace_id: traceId,
+      } satisfies ApiResponse<null>, HttpStatus.SERVICE_UNAVAILABLE);
+    }
+    if (!response.ok || !payload?.success || !Array.isArray(payload.data)) {
+      throw new HttpException({
+        success: false, code: 503, message: 'Media chưa xác nhận được tệp minh chứng. Hãy thử lại sau.', data: null, trace_id: traceId,
+      } satisfies ApiResponse<null>, HttpStatus.SERVICE_UNAVAILABLE);
+    }
+    if (payload.data.some((asset) => !asset || typeof asset.id !== 'string' || typeof asset.type !== 'string'
+      || typeof asset.status !== 'string' || typeof asset.uploaderId !== 'string'
+      || (asset.courseId !== null && typeof asset.courseId !== 'string')
+      || (asset.lessonId !== null && typeof asset.lessonId !== 'string')
+      || typeof asset.accessClass !== 'string')) {
+      throw new HttpException({
+        success: false, code: 503, message: 'Media trả về dữ liệu tệp không hợp lệ. Hãy thử lại sau.', data: null, trace_id: traceId,
+      } satisfies ApiResponse<null>, HttpStatus.SERVICE_UNAVAILABLE);
+    }
+
+    const assets = new Map(payload.data.map((asset) => [asset.id, asset]));
+    const valid = mediaIds.every((mediaId) => {
+      const asset = assets.get(mediaId);
+      return asset?.id === mediaId
+        && asset.type === 'DOCUMENT'
+        && asset.status === 'UPLOADED'
+        && asset.uploaderId === userId
+        && asset.accessClass === 'CREATOR_APPLICATION_EVIDENCE'
+        && asset.courseId === null
+        && asset.lessonId === null;
+    });
+    if (!valid) {
+      throw new HttpException({
+        success: false, code: 400, message: 'Tệp CV hoặc chứng chỉ chưa tải xong hoặc không thuộc tài khoản Creator này.', data: null, trace_id: traceId,
+      } satisfies ApiResponse<null>, HttpStatus.BAD_REQUEST);
+    }
+  }
+
   async create(body: any, userId: string, traceId: string) {
     const parsed = createRequestSchema.safeParse(body);
     if (!parsed.success) {
@@ -100,12 +183,12 @@ export class InstructorRequestService {
 
     const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { id: true, email: true, role: true, status: true } });
     if (!user) throw new HttpException({ success: false, code: 401, message: 'Không tìm thấy người dùng', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.UNAUTHORIZED);
-    if (!['CREATOR', 'INSTRUCTOR', 'LEARNER', 'STUDENT'].includes(String(user.role)) || (user.status && user.status !== 'ACTIVE')) {
+    if (user.role !== 'CREATOR' || (user.status && user.status !== 'ACTIVE')) {
       const inactive = Boolean(user.status && user.status !== 'ACTIVE');
       const message = inactive
         ? 'Tài khoản hiện chưa hoạt động. Vui lòng khôi phục quyền truy cập trước khi gửi hồ sơ Creator.'
-        : 'Tài khoản này chưa có quyền gửi hồ sơ Creator.';
-      throw new HttpException({ success: false, code: 400, message, data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.BAD_REQUEST);
+        : 'Hồ sơ Creator chỉ dành cho tài khoản Creator mới. Tài khoản Learner hiện tại không thể chuyển đổi.';
+      throw new HttpException({ success: false, code: inactive ? 400 : 403, message, data: null, trace_id: traceId } as ApiResponse<null>, inactive ? HttpStatus.BAD_REQUEST : HttpStatus.FORBIDDEN);
     }
 
     const existingPending = await this.prisma.instructorRequest.findFirst({ where: { userId, status: 'pending' } });
@@ -123,6 +206,12 @@ export class InstructorRequestService {
       throw new HttpException({ success: false, code: 409, message: 'Hồ sơ Creator của tài khoản này đã được duyệt', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.CONFLICT);
     }
 
+    await this.validateCreatorEvidenceFiles(
+      [v.cvMediaId, v.certificateMediaId].filter((mediaId): mediaId is string => Boolean(mediaId)),
+      userId,
+      traceId,
+    );
+
     const cvFile = storeExternalEvidenceReference(v.cvFile);
     const certificateFile = storeExternalEvidenceReference(v.certificateFile);
     const identityCard = storeExternalEvidenceReference(v.identityCard);
@@ -139,7 +228,9 @@ export class InstructorRequestService {
             currentJob: v.currentJob || null, bio: v.bio,
             github: v.github || null, linkedin: v.linkedin || null,
             website: v.website || null, youtube: v.youtube || null,
-            cvFile, certificateFile, identityCard, avatar,
+            cvFile, certificateFile, cvMediaId: v.cvMediaId || null, certificateMediaId: v.certificateMediaId || null,
+            identityCard, avatar,
+            professionalEvidence: v.professionalEvidence,
             courseTitle: v.courseTitle || null, courseCategory: v.courseCategory || null,
             courseDescription: v.courseDescription || null,
             targetStudents: v.targetStudents || null,
@@ -174,16 +265,51 @@ export class InstructorRequestService {
         return created;
       });
 
-    const evidenceReferenceCount = [cvFile, certificateFile, identityCard, avatar].filter(Boolean).length;
-    const message = evidenceReferenceCount > 0
-      ? `Hồ sơ Creator đã được gửi. ${evidenceReferenceCount} tham chiếu bên ngoài đã ghi nhận; đây không phải tệp đã tải lên hoặc lưu trữ.`
-      : 'Hồ sơ Creator đã được gửi thành công.';
+    const message = 'Hồ sơ Creator đã được gửi thành công. Tệp minh chứng (nếu có) được lưu riêng tư để Creator và Admin xem xét.';
     return { success: true, code: 201, message, data: request, trace_id: traceId } as ApiResponse<any>;
   }
 
   async getMyRequest(userId: string, traceId: string) {
-    const request = await this.prisma.instructorRequest.findFirst({ where: { userId }, orderBy: { createdAt: 'desc' } });
-    return { success: true, code: 200, message: 'OK', data: { request }, trace_id: traceId } as ApiResponse<any>;
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, role: true, status: true },
+    });
+    if (!user) {
+      throw new HttpException(
+        { success: false, code: 404, message: 'Không tìm thấy tài khoản', data: null, trace_id: traceId } as ApiResponse<null>,
+        HttpStatus.NOT_FOUND,
+      );
+    }
+    if (user.role !== 'CREATOR') {
+      throw new HttpException(
+        { success: false, code: 403, message: 'Trạng thái hồ sơ này chỉ dành cho tài khoản Creator riêng.', data: null, trace_id: traceId } as ApiResponse<null>,
+        HttpStatus.FORBIDDEN,
+      );
+    }
+
+    const [request, approvedApplication, credential] = await Promise.all([
+      this.prisma.instructorRequest.findFirst({ where: { userId }, orderBy: { createdAt: 'desc' } }),
+      this.prisma.instructorRequest.findFirst({
+        where: { userId, status: 'approved', requestType: 'APPLICATION' },
+        select: { id: true },
+      }),
+      this.prisma.creatorCredential.findUnique({
+        where: { userId },
+        select: { id: true, status: true, version: true, policyVersion: true, reason: true, effectiveAt: true, appealStatus: true },
+      }),
+    ]);
+    const credentialStatus = credential?.status ?? 'REVOKED';
+    const eligibility = {
+      eligible: user.status === 'ACTIVE' && credentialStatus === 'ACTIVE' && Boolean(approvedApplication),
+      role: user.role,
+      accountStatus: user.status,
+      credentialStatus,
+      credential,
+      applicationStatus: request?.status || 'not_submitted',
+      applicationId: request?.id || null,
+      applicationType: request?.requestType || 'APPLICATION',
+    };
+    return { success: true, code: 200, message: 'OK', data: { request, eligibility }, trace_id: traceId } as ApiResponse<any>;
   }
 
   async getStats(traceId: string) {
@@ -213,7 +339,8 @@ export class InstructorRequestService {
   async getById(id: string, traceId: string) {
     const request = await this.prisma.instructorRequest.findUnique({ where: { id } });
     if (!request) throw new HttpException({ success: false, code: 404, message: 'Không tìm thấy đơn đăng ký', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.NOT_FOUND);
-    return { success: true, code: 200, message: 'OK', data: request, trace_id: traceId } as ApiResponse<any>;
+    const applicant = await this.prisma.user.findUnique({ where: { id: request.userId }, select: { role: true } });
+    return { success: true, code: 200, message: 'OK', data: { ...request, applicantRole: applicant?.role ?? null }, trace_id: traceId } as ApiResponse<any>;
   }
 
   async approve(id: string, _body: any, adminId: string, traceId: string) {
@@ -221,15 +348,16 @@ export class InstructorRequestService {
     if (!found) throw new HttpException({ success: false, code: 404, message: 'Không tìm thấy đơn đăng ký', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.NOT_FOUND);
     if (found.status !== 'pending') throw new HttpException({ success: false, code: 400, message: 'Đơn này đã được xử lý', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.BAD_REQUEST);
 
-    // Same identity acquires contribution capability; Learning history remains owned by userId.
     const request = await this.prisma.$transaction(async (tx) => {
+        const applicant = await tx.user.findUnique({ where: { id: found.userId }, select: { role: true, status: true } });
+        if (!applicant || applicant.status !== 'ACTIVE') throw new HttpException('Applicant is not active', HttpStatus.CONFLICT);
+        if (applicant.role !== 'CREATOR') {
+          throw new HttpException({ success: false, code: 409, message: 'Không thể duyệt hồ sơ này: tài khoản không phải Creator. Learner cần đăng ký tài khoản Creator riêng.', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.CONFLICT);
+        }
         const transition = await tx.instructorRequest.updateMany({ where: { id, status: 'pending' }, data: { status: 'approved', rejectionReason: null, reviewedBy: adminId, reviewedAt: new Date() } });
         if (transition.count !== 1) throw new HttpException({ success: false, code: 409, message: 'Hồ sơ đã được Admin khác xử lý', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.CONFLICT);
         const updated = await tx.instructorRequest.findUnique({ where: { id } });
         if (!updated) throw new HttpException({ success: false, code: 404, message: 'Không tìm thấy hồ sơ Creator', data: null, trace_id: traceId }, HttpStatus.NOT_FOUND);
-        const applicant = await tx.user.findUnique({ where: { id: found.userId }, select: { role: true, status: true } });
-        if (!applicant || applicant.status !== 'ACTIVE') throw new HttpException('Applicant is not active', HttpStatus.CONFLICT);
-        if (updated.requestType === 'APPLICATION' && ['LEARNER', 'STUDENT'].includes(String(applicant.role))) await tx.user.update({ where: { id: found.userId }, data: { role: 'CREATOR' as any } });
         const isEvidenceUpdate = updated.requestType === 'EVIDENCE_UPDATE';
         if (updated.requestType === 'APPLICATION') {
           // An approved application grants the Creator credential in the same
@@ -245,7 +373,7 @@ export class InstructorRequestService {
           recipientUserId: found.userId, recipientRole: 'CREATOR', type: 'CREATOR_CREDENTIAL',
           title: isEvidenceUpdate ? 'Cập nhật hồ sơ Creator đã được xử lý' : 'Hồ sơ Creator đã được duyệt',
           body: isEvidenceUpdate ? 'Admin đã xử lý yêu cầu cập nhật hồ sơ. Quyền publish hiện tại của bạn không đổi; thao tác này không phải chứng nhận chuyên môn độc lập.' : 'Bạn có thể vào Creator Studio để đóng góp nội dung và publish. Việc duyệt hồ sơ không xác nhận mọi nội dung bạn gửi.',
-          eventId: `creator-application-approved:${updated.id}`, metadata: { requestId: updated.id, route: '/studio' },
+          eventId: `creator-application-approved:${updated.id}`, metadata: { requestId: updated.id, route: '/creator/status' },
           sourceResourceType: 'CREATOR_APPLICATION', sourceResourceId: updated.id, traceId,
         });
         return updated;
@@ -282,7 +410,7 @@ export class InstructorRequestService {
           recipientUserId: found.userId, recipientRole: 'CREATOR', type: 'CREATOR_CREDENTIAL',
           title: isEvidenceUpdate ? 'Bằng chứng chuyên môn cần cập nhật' : 'Hồ sơ Creator cần cập nhật',
           body: isEvidenceUpdate ? `${parsed.data.reason} Hồ sơ chuyên môn đã được duyệt trước đó và quyền publish được giữ nguyên.` : parsed.data.reason,
-          eventId: `instructor-request-rejected:${updated.id}`, metadata: { requestId: updated.id, reason: parsed.data.reason, route: '/creator/apply' },
+          eventId: `instructor-request-rejected:${updated.id}`, metadata: { requestId: updated.id, reason: parsed.data.reason, route: '/creator/status' },
           sourceResourceType: 'CREATOR_APPLICATION', sourceResourceId: updated.id, traceId,
         });
         return updated;

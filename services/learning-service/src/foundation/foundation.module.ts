@@ -1,5 +1,5 @@
 import { Module } from '@nestjs/common';
-import { AdminGuard, AuthGuard, InstructorGuard, InternalGuard } from '@lms/nestjs-common';
+import { AdminGuard, AuthGuard, CreatorGuard, InternalGuard } from '@lms/nestjs-common';
 import { FoundationController, FoundationFeatureInterceptor } from './foundation.controller.js';
 import { RetrievalDefinitionController } from './retrieval-definition.controller.js';
 import { ObservationController } from './observation.controller.js';
@@ -11,6 +11,6 @@ import { ActiveAccountGuard } from '../auth/active-account.guard.js';
 
 @Module({
   controllers: [FoundationController, PersonalPathController, ObservationController, RetrievalDefinitionController],
-  providers: [AdminGuard, AuthGuard, InstructorGuard, InternalGuard, ActiveAccountGuard, FoundationFeatureInterceptor, KnowledgeStateService, GoalJourneyService, PersonalPathService],
+  providers: [AdminGuard, AuthGuard, CreatorGuard, InternalGuard, ActiveAccountGuard, FoundationFeatureInterceptor, KnowledgeStateService, GoalJourneyService, PersonalPathService],
 })
 export class FoundationModule {}

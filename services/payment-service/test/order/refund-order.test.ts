@@ -141,6 +141,10 @@ describe('OrderController refund settlement', () => {
     expect(eventLog.indexOf('order-lock:order-1')).toBeLessThan(eventLog.indexOf('order-read'));
     expect(eventLog.indexOf('earning-lock')).toBeLessThan(eventLog.indexOf('earning-read'));
     expect(prisma.order.updateMany).toHaveBeenCalledWith({ where: { id: 'order-1', status: 'COMPLETED' }, data: { status: 'REFUNDED' } });
+    expect(prisma.instructorEarning.updateMany).toHaveBeenCalledWith({
+      where: { orderId: 'order-1', status: 'AVAILABLE' },
+      data: { status: 'REFUNDED' },
+    });
     expect(appendOrderEvents).toHaveBeenCalledWith(prisma, 'order-1', [expect.objectContaining({
       eventType: 'ORDER_REFUNDED',
       payload: expect.objectContaining({ orderId: 'order-1', refundId: 'refund-1' }),
@@ -199,6 +203,7 @@ describe('OrderController refund settlement', () => {
     ['course version is missing', createOrder({ courseVersionId: null }), { status: 'AVAILABLE', payoutAllocation: null }],
     ['order is not completed', createOrder({ status: 'PENDING' }), { status: 'AVAILABLE', payoutAllocation: null }],
     ['payout is still pending', createOrder(), { status: 'PENDING', payoutAllocation: { payout: { status: 'PENDING' } } }],
+    ['payout is approved', createOrder(), { status: 'PENDING', payoutAllocation: { payout: { status: 'APPROVED' } } }],
     ['payout is already settled', createOrder(), { status: 'WITHDRAWN', payoutAllocation: { payout: { status: 'PAID' } } }],
   ] as const)('does not confirm when %s', async (_description, invalidOrder, earning) => {
     order = invalidOrder;
@@ -212,6 +217,7 @@ describe('OrderController refund settlement', () => {
 
     expect(result).toMatchObject({ success: false, code: 409 });
     expect(prisma.order.updateMany).not.toHaveBeenCalled();
+    expect(prisma.instructorEarning.updateMany).not.toHaveBeenCalled();
     expect(prisma.refund.update).not.toHaveBeenCalled();
     expect(appendOrderEvents).not.toHaveBeenCalled();
     expect(prisma.refundEvent.create).not.toHaveBeenCalled();

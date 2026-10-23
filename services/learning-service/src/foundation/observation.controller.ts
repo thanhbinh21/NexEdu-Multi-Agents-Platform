@@ -77,7 +77,7 @@ export class ObservationController {
     }
 
     const role = userRole(req);
-    const isReviewerRole = role === 'CREATOR' || role === 'INSTRUCTOR' || role === 'ADMIN';
+    const isReviewerRole = role === 'CREATOR' || role === 'ADMIN';
 
     try {
       let goalPlanId = parsed.data.goalPlanId;

@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Readable } from 'node:stream';
+import { Reflector } from '@nestjs/core';
+import { RoleGuard } from '@lms/nestjs-common';
 import { UploadController } from '../../src/upload/upload.controller.js';
 
 const { mockFs, mockFileHandle, mockGetAbsolutePath } = vi.hoisted(() => {
@@ -47,6 +49,21 @@ vi.mock('@lms/logger', () => {
 });
 
 describe('UploadController', () => {
+  it('permits canonical Creator external media registration and rejects the retired role', () => {
+    const guard = new RoleGuard(new Reflector());
+    const context = (role: string): any => ({
+      getHandler: () => UploadController.prototype.registerExternalMedia,
+      getClass: () => UploadController,
+      switchToHttp: () => ({
+        getRequest: () => ({ headers: { 'x-user-id': 'creator-fixture', 'x-user-role': role } }),
+        getResponse: () => ({ locals: {} }),
+      }),
+    });
+    expect(guard.canActivate(context('CREATOR'))).toBe(true);
+    expect(() => guard.canActivate(context('INSTRUCTOR'))).toThrow();
+    expect(() => guard.canActivate(context('LEARNER'))).toThrow();
+  });
+
   let uploadController: UploadController;
   let prismaMock: any;
   let storageServiceMock: any;
@@ -87,12 +104,68 @@ describe('UploadController', () => {
       authorizeAttachment: vi.fn().mockResolvedValue({ allowed: true }),
       authorizeActiveAccount: vi.fn().mockResolvedValue({ allowed: true }),
       authorizePrivateCreatorUpload: vi.fn().mockResolvedValue({ allowed: true }),
+      authorizeCreatorApplicationEvidence: vi.fn().mockResolvedValue({ allowed: true }),
     };
 
     uploadController = new UploadController(prismaMock, storageServiceMock, courseAuthorizationMock);
   });
 
   describe('requestPresignedUpload', () => {
+    it('allows a pending active Creator to request private document evidence without authoring eligibility', async () => {
+      const req: any = {
+        body: {
+          filename: 'cv.pdf', mimeType: 'application/pdf', size: 1_024, type: 'DOCUMENT',
+          accessClass: 'CREATOR_APPLICATION_EVIDENCE',
+        },
+        headers: { 'x-trace-id': 'trace-creator-evidence-upload' },
+      };
+      const jsonMock = vi.fn();
+      const res: any = {
+        status: vi.fn().mockReturnValue({ json: jsonMock }),
+        locals: { userId: 'creator-pending', userRole: 'CREATOR' },
+      };
+      prismaMock.mediaAsset.create.mockResolvedValue({ id: 'evidence-asset' });
+
+      await uploadController.requestPresignedUpload(req, res);
+
+      expect(courseAuthorizationMock.authorizeCreatorApplicationEvidence).toHaveBeenCalledWith(
+        'creator-pending', 'CREATOR', 'trace-creator-evidence-upload',
+      );
+      expect(courseAuthorizationMock.authorizePrivateCreatorUpload).not.toHaveBeenCalled();
+      expect(prismaMock.mediaAsset.create).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({
+          accessClass: 'CREATOR_APPLICATION_EVIDENCE', type: 'DOCUMENT', courseId: null, lessonId: null,
+        }),
+      }));
+      expect(jsonMock).toHaveBeenCalledWith(expect.objectContaining({ success: true, code: 201 }));
+    });
+
+    it('rejects oversized or course-attached Creator evidence before creating storage records', async () => {
+      const oversizedReq: any = {
+        body: {
+          filename: 'cv.pdf', mimeType: 'application/pdf', size: 10 * 1024 * 1024 + 1, type: 'DOCUMENT',
+          accessClass: 'CREATOR_APPLICATION_EVIDENCE',
+        },
+        headers: {},
+      };
+      const jsonMock = vi.fn();
+      const res: any = { status: vi.fn().mockReturnValue({ json: jsonMock }), locals: { userId: 'creator-1', userRole: 'CREATOR' } };
+      await uploadController.requestPresignedUpload(oversizedReq, res);
+      expect(res.status).toHaveBeenCalledWith(400);
+      expect(prismaMock.mediaAsset.create).not.toHaveBeenCalled();
+
+      const attachedReq: any = {
+        body: {
+          filename: 'cv.pdf', mimeType: 'application/pdf', size: 1_024, type: 'DOCUMENT',
+          accessClass: 'CREATOR_APPLICATION_EVIDENCE', courseId: '12345678-1234-1234-1234-123456789012',
+        },
+        headers: {},
+      };
+      await uploadController.requestPresignedUpload(attachedReq, res);
+      expect(res.status).toHaveBeenLastCalledWith(400);
+      expect(prismaMock.mediaAsset.create).not.toHaveBeenCalled();
+    });
+
     it('denies a foreign course attachment before generating a URL or creating an asset', async () => {
       courseAuthorizationMock.authorizeAttachment.mockResolvedValue({
         allowed: false, status: 403, message: 'Forbidden - you do not own this course',
@@ -106,7 +179,7 @@ describe('UploadController', () => {
       const jsonMock = vi.fn();
       const res: any = {
         status: vi.fn().mockReturnValue({ json: jsonMock }),
-        locals: { userId: 'foreign-instructor', userRole: 'INSTRUCTOR' },
+        locals: { userId: 'foreign-creator', userRole: 'CREATOR' },
       };
 
       await uploadController.requestPresignedUpload(req, res);
@@ -381,6 +454,33 @@ describe('UploadController', () => {
   });
 
   describe('confirmUpload', () => {
+    it('confirms application evidence for a pending Creator without requesting authoring eligibility', async () => {
+      const mediaId = '12345678-1234-1234-1234-123456789012';
+      const req: any = { body: { mediaId }, headers: { 'x-trace-id': 'trace-confirm-creator-evidence' } };
+      const jsonMock = vi.fn();
+      const res: any = {
+        status: vi.fn().mockReturnValue({ json: jsonMock }),
+        locals: { userId: 'creator-pending', userRole: 'CREATOR' },
+      };
+      prismaMock.mediaAsset.findUnique.mockResolvedValue({
+        id: mediaId, uploaderId: 'creator-pending', status: 'PENDING', filename: 'cv.pdf',
+        type: 'DOCUMENT', mimeType: 'application/pdf', size: 1_024,
+        accessClass: 'CREATOR_APPLICATION_EVIDENCE', courseId: null, lessonId: null,
+        storageKey: 'local/private/creator/cv.pdf', presignedExp: new Date(Date.now() + 60_000),
+        privateDeliveryProvenance: { sourceStorageKey: 'local/private/creator/cv.pdf', urls: [] },
+      });
+      storageProviderMock.fileExists.mockResolvedValue(true);
+
+      await uploadController.confirmUpload(req, res);
+
+      expect(courseAuthorizationMock.authorizeCreatorApplicationEvidence).toHaveBeenCalledWith(
+        'creator-pending', 'CREATOR', 'trace-confirm-creator-evidence',
+      );
+      expect(courseAuthorizationMock.authorizePrivateCreatorUpload).not.toHaveBeenCalled();
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(jsonMock).toHaveBeenCalledWith(expect.objectContaining({ success: true, data: expect.objectContaining({ status: 'UPLOADED', url: null }) }));
+    });
+
     it('should return 404 if media asset not found', async () => {
       const req: any = { body: { mediaId: '99999999-9999-9999-9999-999999999999' }, headers: {} };
       const jsonMock = vi.fn();
@@ -784,7 +884,7 @@ describe('UploadController', () => {
       const jsonMock = vi.fn();
       const res: any = {
         status: vi.fn().mockReturnValue({ json: jsonMock }),
-        locals: { userId: 'user-owner', userRole: 'INSTRUCTOR' },
+        locals: { userId: 'user-owner', userRole: 'CREATOR' },
       };
       prismaMock.mediaAsset.findUnique.mockResolvedValue(pendingPrivateAsset());
 
@@ -804,7 +904,7 @@ describe('UploadController', () => {
       const jsonMock = vi.fn();
       const res: any = {
         status: vi.fn().mockReturnValue({ json: jsonMock }),
-        locals: { userId: 'user-owner', userRole: 'INSTRUCTOR' },
+        locals: { userId: 'user-owner', userRole: 'CREATOR' },
       };
       prismaMock.mediaAsset.findUnique.mockResolvedValue(pendingPrivateAsset());
 

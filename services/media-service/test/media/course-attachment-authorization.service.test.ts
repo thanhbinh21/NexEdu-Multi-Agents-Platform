@@ -146,6 +146,48 @@ describe('CourseAttachmentAuthorizationService private media account status', ()
     expect(fetchMock.mock.calls.filter(([url]) => String(url).includes('/internal/creators/'))).toHaveLength(2);
   });
 
+  it('allows an active Creator to upload application evidence without granting authoring preview', async () => {
+    const fetchMock = vi.fn(async (url: string | URL | Request) => String(url).includes('/internal/users/')
+      ? new Response(JSON.stringify({ success: true, code: 200, data: { id: 'creator-1', role: 'CREATOR', status: 'ACTIVE' } }), { status: 200 })
+      : new Response(JSON.stringify({ success: true, code: 200, data: { eligible: false } }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(service.authorizeCreatorApplicationEvidence('creator-1', 'CREATOR', 'trace-evidence-upload'))
+      .resolves.toEqual({ allowed: true });
+    expect(String(fetchMock.mock.calls[0][0])).toBe('http://auth.test/internal/users/creator-1');
+
+    await expect(service.authorizeRead({
+      actorId: 'creator-1', actorRole: 'CREATOR', uploaderId: 'creator-1', mediaAssetId: 'evidence-1',
+      mediaType: 'DOCUMENT', accessClass: 'PRIVATE_DRAFT', traceId: 'trace-authoring-still-locked',
+    })).resolves.toMatchObject({ allowed: false, status: 403 });
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).includes('/internal/creators/'))).toHaveLength(1);
+  });
+
+  it('does not allow a Learner account to use Creator application evidence upload', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      success: true, code: 200, data: { id: 'learner-1', role: 'LEARNER', status: 'ACTIVE' },
+    }), { status: 200 })));
+
+    await expect(service.authorizeCreatorApplicationEvidence('learner-1', 'LEARNER', 'trace-learner-evidence'))
+      .resolves.toMatchObject({ allowed: false, status: 403 });
+  });
+
+  it('allows a pending Creator to read only their own application evidence after current account verification', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ success: true, code: 200, data: { id: 'creator-1', role: 'CREATOR', status: 'ACTIVE' } }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ success: true, code: 200, data: { id: 'creator-2', role: 'CREATOR', status: 'ACTIVE' } }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(service.authorizeRead({
+      actorId: 'creator-1', actorRole: 'CREATOR', uploaderId: 'creator-1', mediaAssetId: 'evidence-1',
+      mediaType: 'DOCUMENT', accessClass: 'CREATOR_APPLICATION_EVIDENCE', traceId: 'trace-own-evidence',
+    })).resolves.toEqual({ allowed: true });
+    await expect(service.authorizeRead({
+      actorId: 'creator-2', actorRole: 'CREATOR', uploaderId: 'creator-1', mediaAssetId: 'evidence-1',
+      mediaType: 'DOCUMENT', accessClass: 'CREATOR_APPLICATION_EVIDENCE', traceId: 'trace-foreign-evidence',
+    })).resolves.toMatchObject({ allowed: false, status: 403 });
+  });
+
   it('requires exact CourseVersion-bound free proof before authorizing a lesson preview', async () => {
     const proof = {
       courseVersionId: 'version-v2',
@@ -350,7 +392,7 @@ describe('CourseAttachmentAuthorizationService private media account status', ()
         : value.includes('/internal/courses/')
           ? { id: 'course-1', instructorId: 'creator-1', servingStatus: 'AVAILABLE' }
           : value.includes('/course-versions')
-            ? { versions: [{ courseId: 'course-1', courseVersionId: 'version-6' }] }
+            ? { versions: [{ courseId: 'course-1', courseVersionId: 'version-6', servingStatus: 'AVAILABLE' }] }
             : { enrolled, courseVersionId: 'version-6', reason: enrolled ? 'ACTIVE' : 'REVOKED' };
       return new Response(JSON.stringify({ success: true, code: 200, data }), { status: 200 });
     });
@@ -372,8 +414,8 @@ describe('CourseAttachmentAuthorizationService private media account status', ()
         ? { id: 'learner-1', role: 'LEARNER', status: 'ACTIVE' }
         : value.includes('/internal/courses/')
           ? { id: 'course-1', instructorId: 'creator-1', servingStatus: 'UNAVAILABLE' }
-          : value.includes('/course-versions')
-            ? { versions: [{ courseId: 'course-1', courseVersionId: 'version-6' }] }
+        : value.includes('/course-versions')
+            ? { versions: [{ courseId: 'course-1', courseVersionId: 'version-6', servingStatus: 'UNAVAILABLE' }] }
             : { enrolled: true, courseVersionId: 'version-6', reason: 'ACTIVE' };
       return new Response(JSON.stringify({ success: true, code: 200, data }), { status: 200 });
     });
@@ -384,11 +426,35 @@ describe('CourseAttachmentAuthorizationService private media account status', ()
       mediaType: 'DOCUMENT', courseId: 'course-1', accessClass: 'COURSE_CONTENT', traceId: 'trace-course-serving',
     })).resolves.toMatchObject({ allowed: false, status: 403 });
 
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual([
       'http://auth.test/internal/users/learner-1',
       'http://course.test/internal/courses/course-1',
+      'http://course.test/internal/media-assets/asset-doc-1/course-versions',
     ]);
+  });
+
+  it('serves a Skill video through an available Course snapshot after the source Skill becomes unavailable', async () => {
+    const fetchMock = vi.fn(async (url: string | URL | Request) => {
+      const value = String(url);
+      const data = value.includes('/internal/users/')
+        ? { id: 'learner-1', role: 'LEARNER', status: 'ACTIVE' }
+        : value.includes('/internal/courses/')
+          ? { id: 'skill-1', instructorId: 'creator-1', servingStatus: 'UNAVAILABLE' }
+          : value.includes('/course-versions')
+            ? { versions: [
+                { courseId: 'skill-1', courseVersionId: 'skill-v1', servingStatus: 'UNAVAILABLE' },
+                { courseId: 'course-1', courseVersionId: 'course-v3', servingStatus: 'AVAILABLE', isFree: true },
+              ] }
+            : null;
+      return new Response(JSON.stringify({ success: true, code: 200, data }), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(service.authorizeRead({
+      actorId: 'learner-1', actorRole: 'LEARNER', uploaderId: 'creator-1', mediaAssetId: 'skill-video-1',
+      mediaType: 'VIDEO', courseId: 'skill-1', accessClass: 'COURSE_CONTENT', traceId: 'trace-skill-snapshot',
+    })).resolves.toEqual({ allowed: true });
   });
 
   it('fails closed when the enrollment owner returns a truthy non-boolean decision', async () => {
@@ -399,7 +465,7 @@ describe('CourseAttachmentAuthorizationService private media account status', ()
         : value.includes('/internal/courses/')
           ? { id: 'course-1', instructorId: 'creator-1', servingStatus: 'AVAILABLE' }
           : value.includes('/course-versions')
-            ? { versions: [{ courseId: 'course-1', courseVersionId: 'version-6' }] }
+            ? { versions: [{ courseId: 'course-1', courseVersionId: 'version-6', servingStatus: 'AVAILABLE' }] }
             : { enrolled: 'true', courseVersionId: 'version-6', reason: 'ACTIVE' };
       return new Response(JSON.stringify({ success: true, code: 200, data }), { status: 200 });
     });
@@ -418,7 +484,7 @@ describe('CourseAttachmentAuthorizationService private media account status', ()
         || (condition === 'learning-outage' && value.includes('/enrollment/check'))) return new Response('', { status: 503 });
       const data = value.includes('/internal/users/') ? { id: 'learner-1', role: 'LEARNER', status: 'ACTIVE' }
         : value.includes('/internal/courses/') ? { id: 'course-1', instructorId: 'creator-1', servingStatus: 'AVAILABLE' }
-        : value.includes('/course-versions') ? { versions: [{ courseId: 'course-1', courseVersionId: 'resource-v2' }] }
+        : value.includes('/course-versions') ? { versions: [{ courseId: 'course-1', courseVersionId: 'resource-v2', servingStatus: 'AVAILABLE' }] }
         : { enrolled: true, courseVersionId: 'pinned-v1', reason: 'ACTIVE' };
       return new Response(JSON.stringify({ success: true, code: 200, data }), { status: 200 });
     }));
@@ -436,7 +502,7 @@ describe('CourseAttachmentAuthorizationService private media account status', ()
         : value.includes('/internal/courses/')
           ? { id: 'course-1', instructorId: 'creator-1', servingStatus: 'AVAILABLE' }
           : value.includes('/course-versions')
-            ? { versions: [{ courseId: 'course-1', courseVersionId: 'version-free-1', isFree: true }] }
+            ? { versions: [{ courseId: 'course-1', courseVersionId: 'version-free-1', servingStatus: 'AVAILABLE', isFree: true }] }
             : null;
       return new Response(JSON.stringify({ success: true, code: 200, data }), { status: 200 });
     });

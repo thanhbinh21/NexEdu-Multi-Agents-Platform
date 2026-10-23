@@ -64,4 +64,15 @@ describe('logout recovery', () => {
 
     expect(result.user).toMatchObject({ id: 'current-account', avatar: 'https://images.example.test/current-account.png' });
   });
+
+  it('normalizes a still-valid legacy Instructor token to the Creator role', async () => {
+    const payload = Buffer.from(JSON.stringify({
+      userId: 'creator-account', email: 'creator@example.test', role: 'INSTRUCTOR', exp: Math.floor(Date.now() / 1000) + 600,
+    })).toString('base64url');
+    session.values.set('accessToken', `header.${payload}.signature`);
+
+    const result = await restoreSessionAction();
+
+    expect(result).toMatchObject({ success: true, user: { id: 'creator-account', role: 'CREATOR' } });
+  });
 });

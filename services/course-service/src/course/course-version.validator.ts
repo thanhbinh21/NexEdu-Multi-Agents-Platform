@@ -143,6 +143,10 @@ export function validateCoursePromise(data: unknown, options: { allowEmptyOutcom
   if (parsed.targetLearners.length === 0) throw new UnprocessableEntityException('Course promise requires at least one target learner');
   if (!parsed.workload.trim()) throw new UnprocessableEntityException('Course promise requires an estimated workload');
   if (parsed.completionSummary.trim().length < 5) throw new UnprocessableEntityException('Course promise requires a completion summary');
+  if (parsed.supportPromise?.supportedTypes?.includes('QA_QUESTION')
+    && (!parsed.supportPromise.hasDirectSupport || !parsed.supportPromise.supportTermsSummary?.trim())) {
+    throw new UnprocessableEntityException('Included Q&A support requires an explicit support promise and terms');
+  }
   return parsed;
 }
 

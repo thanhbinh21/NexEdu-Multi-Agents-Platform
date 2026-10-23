@@ -8,7 +8,7 @@ async function login(page: Page) {
   await page.getByLabel('Email').fill(creatorEmail);
   await page.getByLabel('Mật khẩu').fill(password);
   await page.getByRole('button', { name: 'Đăng nhập' }).click();
-  await page.waitForURL((url: URL) => url.pathname.startsWith('/instructor'), { timeout: 60_000 });
+  await page.waitForURL((url: URL) => url.pathname.startsWith('/creator/studio'), { timeout: 60_000 });
 }
 
 test('Creator analytics explains per-order fees, refunds, reserved and paid payout states', async ({ page }) => {
@@ -19,7 +19,7 @@ test('Creator analytics explains per-order fees, refunds, reserved and paid payo
   page.on('pageerror', (error) => pageErrors.push(error.message));
 
   await login(page);
-  await page.goto('/instructor/analytics');
+  await page.goto('/creator/studio/analytics');
   await expect(page.getByRole('heading', { name: 'Phân tích kênh' })).toBeVisible();
   await expect(page.getByText('12.000 đ', { exact: true })).toBeVisible();
   await expect(page.getByText('3.800 đ', { exact: true })).toBeVisible();
@@ -45,7 +45,7 @@ test('Creator analytics explains per-order fees, refunds, reserved and paid payo
   await page.setViewportSize({ width: 390, height: 844 });
   const dimensions = await page.evaluate(() => ({ viewport: window.innerWidth, document: document.documentElement.scrollWidth }));
   expect(dimensions.document).toBeLessThanOrEqual(dimensions.viewport + 1);
-  await page.goto('/instructor/settings');
+  await page.goto('/creator/studio/settings');
   await expect(page.getByText('Payout chưa khả dụng trong pilot')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Gửi yêu cầu rút tiền' })).toHaveCount(0);
   expect(consoleErrors).toEqual([]);

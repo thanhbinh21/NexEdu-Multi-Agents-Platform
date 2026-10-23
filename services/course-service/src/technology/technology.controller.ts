@@ -504,7 +504,7 @@ export class TechnologyController {
     traceId: string,
     opportunityId: string,
   ): Promise<{ status: number; message: string } | null> {
-    if (role === 'CREATOR' || role === 'INSTRUCTOR') {
+    if (role === 'CREATOR') {
       const mutationEligibility = await checkCreatorMutationEligibility(actorId, role, traceId);
       if (!mutationEligibility.allowed) {
         return { status: mutationEligibility.statusCode, message: mutationEligibility.message };

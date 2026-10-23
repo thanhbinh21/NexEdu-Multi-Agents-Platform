@@ -4,6 +4,7 @@ import { revalidatePath, revalidateTag } from 'next/cache';
 import { callApi, type ApiResponse } from '@/lib/api-client';
 import type {
   BecomeInstructorInput,
+  CreatorEligibilityDto,
   InstructorRequestDto,
   InstructorRequestStatsDto,
   CourseDto,
@@ -52,8 +53,9 @@ export async function getMyPendingInstructorRequestAction(expectedUserId?: strin
   success: boolean;
   message: string;
   request: InstructorRequestDto | null;
+  eligibility: CreatorEligibilityDto | null;
 }> {
-  const result = await callApi<{ request: InstructorRequestDto | null }>(
+  const result = await callApi<{ request: InstructorRequestDto | null; eligibility: CreatorEligibilityDto }>(
     '/auth/creator/application/me',
     { method: 'GET' },
     true,
@@ -61,10 +63,31 @@ export async function getMyPendingInstructorRequestAction(expectedUserId?: strin
     expectedUserId,
   );
 
+  const eligibility = result.success && result.data?.eligibility ? result.data.eligibility : null;
+  const validCredential = eligibility?.credential === null
+    ? eligibility.credentialStatus === 'REVOKED' && eligibility.eligible === false
+    : Boolean(eligibility?.credential
+      && typeof eligibility.credential.id === 'string'
+      && eligibility.credential.id.trim().length > 0
+      && eligibility.credential.status === eligibility.credentialStatus);
+  const validSnapshot = Boolean(eligibility
+    && typeof eligibility.eligible === 'boolean'
+    && typeof eligibility.role === 'string'
+    && ['ACTIVE', 'BANNED', 'SUSPENDED'].includes(eligibility.accountStatus)
+    && ['ACTIVE', 'SUSPENDED', 'REVOKED'].includes(eligibility.credentialStatus)
+    && typeof eligibility.applicationStatus === 'string'
+    && validCredential
+    && (!eligibility.eligible || (eligibility.role === 'CREATOR'
+      && eligibility.accountStatus === 'ACTIVE'
+      && eligibility.credentialStatus === 'ACTIVE')));
+
   return {
-    success: result.success,
-    message: result.message,
-    request: result.success && result.data ? result.data.request : null,
+    success: result.success && validSnapshot,
+    message: result.success && !validSnapshot
+      ? 'Không thể xác nhận trạng thái Creator hiện tại. Hãy thử tải lại.'
+      : result.message,
+    request: result.success && validSnapshot && result.data ? result.data.request : null,
+    eligibility: validSnapshot ? eligibility : null,
   };
 }
 
@@ -128,8 +151,8 @@ export async function approveInstructorRequestAction(id: string): Promise<{ succ
   const result = await callApi<unknown>(`/auth/admin/creator/applications/${id}/approve`, { method: 'PUT' }, true);
   if (result.success) {
     revalidatePath('/profile');
-    revalidatePath('/admin/instructor-requests');
-    revalidatePath(`/admin/instructor-requests/${id}`);
+    revalidatePath('/admin/creator-applications');
+    revalidatePath(`/admin/creator-applications/${id}`);
   }
   return { success: result.success, message: result.message };
 }
@@ -145,8 +168,8 @@ export async function rejectInstructorRequestAction(id: string, reason: string):
   );
   if (result.success) {
     revalidatePath('/profile');
-    revalidatePath('/admin/instructor-requests');
-    revalidatePath(`/admin/instructor-requests/${id}`);
+    revalidatePath('/admin/creator-applications');
+    revalidatePath(`/admin/creator-applications/${id}`);
   }
   return { success: result.success, message: result.message };
 }

@@ -113,7 +113,7 @@ export class LessonController {
 
   /** POST - Them bai hoc vao chuong */
   @Post('api/courses/:courseId/chapters/:chapterId/lessons')
-  @Roles('instructor', 'admin')
+  @Roles('creator', 'admin')
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async createLesson(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
@@ -194,9 +194,70 @@ export class LessonController {
     }
   }
 
+  /** PUT - Sap xep lai bai hoc trong chuong */
+  @Put('api/courses/:courseId/chapters/:chapterId/lessons/reorder')
+  @Roles('creator', 'admin')
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
+  async reorderLessons(@Req() req: Request, @Res() res: Response) {
+    const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
+    const instructorId = req.user?.userId || '';
+    const userRole = req.user?.userRole || '';
+
+    try {
+      const blocked = await creatorMutationBlock(req, res, traceId);
+      if (blocked) return blocked;
+
+      const { lessons } = reorderLessonsSchema.parse(req.body);
+      const expectedRevision = typeof (req.body as Record<string, unknown>)?.expectedRevision === 'number'
+        ? (req.body as Record<string, unknown>).expectedRevision as number
+        : undefined;
+
+      await this.prisma.$transaction(async (tx) => {
+        const locked = await withCourseDraftLock(
+          tx,
+          req.params.courseId,
+          expectedRevision,
+          { userId: instructorId, userRole },
+        );
+
+        const chapter = await tx.chapter.findFirst({
+          where: { id: req.params.chapterId, courseId: req.params.courseId, draftRemovedAt: null },
+          select: { id: true },
+        });
+        if (!chapter) throw new NotFoundException('Chapter not found in this Course');
+
+        for (const item of lessons) {
+          await tx.lesson.updateMany({
+            where: { id: item.id, chapterId: req.params.chapterId, draftRemovedAt: null },
+            data: { order: item.order },
+          });
+        }
+
+        await tx.course.update({
+          where: { id: req.params.courseId },
+          data: {
+            draftRevision: locked.nextRevision,
+            draftEditorIds: locked.editorIds,
+          },
+        });
+      });
+
+      const response: ApiResponse<null> = {
+        success: true, code: 200, message: 'Lessons reordered successfully', data: null, trace_id: traceId,
+      };
+      return res.status(200).json(response);
+    } catch (err) {
+      if (err instanceof z.ZodError) {
+        const response: ApiResponse<null> = { success: false, code: 400, message: err.errors[0].message, data: null, trace_id: traceId };
+        return res.status(400).json(response);
+      }
+      return handlePrismaError(err, res, traceId, 'reorderLessons');
+    }
+  }
+
   /** PUT - Cap nhat bai hoc */
   @Put('api/courses/:courseId/chapters/:chapterId/lessons/:lessonId')
-  @Roles('instructor', 'admin')
+  @Roles('creator', 'admin')
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async updateLesson(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
@@ -296,7 +357,7 @@ export class LessonController {
 
   /** DELETE - Xoa bai hoc */
   @Delete('api/courses/:courseId/chapters/:chapterId/lessons/:lessonId')
-  @Roles('instructor', 'admin')
+  @Roles('creator', 'admin')
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async deleteLesson(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
@@ -351,61 +412,6 @@ export class LessonController {
     }
   }
 
-  /** PUT - Sap xep lai bai hoc trong chuong */
-  @Put('api/courses/:courseId/chapters/:chapterId/lessons/reorder')
-  @Roles('instructor', 'admin')
-  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
-  async reorderLessons(@Req() req: Request, @Res() res: Response) {
-    const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
-    const instructorId = req.user?.userId || '';
-    const userRole = req.user?.userRole || '';
-
-    try {
-      const blocked = await creatorMutationBlock(req, res, traceId);
-      if (blocked) return blocked;
-
-      const { lessons } = reorderLessonsSchema.parse(req.body);
-      const expectedRevision = typeof (req.body as Record<string, unknown>)?.expectedRevision === 'number'
-        ? (req.body as Record<string, unknown>).expectedRevision as number
-        : undefined;
-
-      await this.prisma.$transaction(async (tx) => {
-        const locked = await withCourseDraftLock(
-          tx,
-          req.params.courseId,
-          expectedRevision,
-          { userId: instructorId, userRole },
-        );
-
-        for (const item of lessons) {
-          await tx.lesson.updateMany({
-            where: { id: item.id, chapterId: req.params.chapterId, draftRemovedAt: null },
-            data: { order: item.order },
-          });
-        }
-
-        await tx.course.update({
-          where: { id: req.params.courseId },
-          data: {
-            draftRevision: locked.nextRevision,
-            draftEditorIds: locked.editorIds,
-          },
-        });
-      });
-
-      const response: ApiResponse<null> = {
-        success: true, code: 200, message: 'Lessons reordered successfully', data: null, trace_id: traceId,
-      };
-      return res.status(200).json(response);
-    } catch (err) {
-      if (err instanceof z.ZodError) {
-        const response: ApiResponse<null> = { success: false, code: 400, message: err.errors[0].message, data: null, trace_id: traceId };
-        return res.status(400).json(response);
-      }
-      return handlePrismaError(err, res, traceId, 'reorderLessons');
-    }
-  }
-
   /** Playback reads immutable lesson content from the learner's pinned course version. */
   @Get('api/course-versions/:courseVersionId/lessons/:lessonVersionId/playback')
   async getLessonPlayback(@Req() req: Request, @Res() res: Response) {
@@ -451,7 +457,7 @@ export class LessonController {
       const actorRole = String(req.headers['x-user-role'] || '').trim().toUpperCase();
       const hasCurrentIdentity = userId.trim().length > 0;
       const isAdmin = hasCurrentIdentity && actorRole === 'ADMIN';
-      const isCreatorOwner = hasCurrentIdentity && version.course.instructorId === userId && ['CREATOR', 'INSTRUCTOR'].includes(actorRole);
+      const isCreatorOwner = hasCurrentIdentity && version.course.instructorId === userId && actorRole === 'CREATOR';
       let creatorPreview = false;
 
       if (hasCurrentIdentity && (!lesson.isFree || version.course.servingStatus === 'UNAVAILABLE')) {

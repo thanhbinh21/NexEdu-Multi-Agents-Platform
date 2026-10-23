@@ -33,7 +33,7 @@ type SimplificationFixture = {
 };
 
 type ApiBody<T> = { success: boolean; code: number; message: string; data: T; trace_id: string };
-type Identity = { id: string; email: string; token: string; name?: string };
+type Identity = { id: string; email: string; token: string; name?: string; role?: string };
 
 // These journeys use only bounded development identities and never seed/reset runtime history.
 test.use({ trace: 'off', video: 'off', screenshot: 'off' });
@@ -63,7 +63,7 @@ async function login(request: APIRequestContext, email: string): Promise<Identit
   const response = await request.post(`${gateway}/auth/login`, { data: { email, password: process.env.E2E_PASSWORD } });
   expect(response.status()).toBe(200);
   const body = (await response.json()).data;
-  return { id: body.user.id, email, token: body.accessToken, name: body.user.name };
+  return { id: body.user.id, email, token: body.accessToken, name: body.user.name, role: body.user.role };
 }
 
 async function loginInBrowser(page: Page, email: string) {
@@ -100,6 +100,18 @@ async function registerLearner(request: APIRequestContext, label: string): Promi
     data: { email, password, name: `NEXEDU policy ${label}`, accountType: 'LEARNER' },
   });
   expect(response.status()).toBe(201);
+  return login(request, email);
+}
+
+async function registerCreator(request: APIRequestContext, label: string): Promise<Identity> {
+  const password = process.env.E2E_PASSWORD;
+  expect(password, 'E2E_PASSWORD must be configured for bounded development identities').toBeTruthy();
+  const email = `nextedu-policy-${label}-${randomUUID()}@nexedu.test`;
+  const response = await request.post(`${gateway}/auth/register`, {
+    data: { email, password, name: `NEXEDU policy ${label}`, accountType: 'CREATOR' },
+  });
+  expect(response.status()).toBe(201);
+  expect((await response.json()).data.user.role).toBe('CREATOR');
   return login(request, email);
 }
 
@@ -625,19 +637,33 @@ test('A14 exact course-version resources honor the old enrollment pin and reject
   }
 });
 
-test('A17 same-ID Creator credential exit blocks authoring and keeps history readable', async ({ request }) => {
+test('A17 a separate Creator credential exit leaves the Learner identity and history unchanged', async ({ request }) => {
   test.setTimeout(180_000);
-  const data = fixture();
   const learner = await registerLearner(request, 'creator-exit');
+  const creator = await registerCreator(request, 'creator-exit');
   let applicationId: string | undefined;
   try {
     const historyBefore = await api<any[]>(request, learner, 'get', '/learning/api/goal-plans/history');
     expect(historyBefore.response.status()).toBe(200);
     expect(historyBefore.body.data).toEqual([]);
 
-    const application = await api<any>(request, learner, 'post', '/auth/creator/application', {
+    const duplicateCreatorRegistration = await request.post(`${gateway}/auth/register`, { data: {
+      accountType: 'CREATOR', email: learner.email, name: 'Must not replace the existing Learner', password: process.env.E2E_PASSWORD,
+    } });
+    expect(duplicateCreatorRegistration.status()).toBe(409);
+
+    const learnerApplication = await api<any>(request, learner, 'post', '/auth/creator/application', {
       fullName: `NEXEDU technical ${learner.id}`, phone: '0000000000', expertise: 'Technical development scenario',
       experienceYears: 0, bio: 'Agent-generated acceptance fixture; not a human qualification claim.',
+      professionalEvidence: [{ kind: 'ARTICLE', url: 'https://example.test/learner-application', description: 'Valid proof to isolate the account-role guard.' }],
+    });
+    expect(learnerApplication.response.status()).toBe(403);
+    expect(learner.role).toBe('LEARNER');
+
+    const application = await api<any>(request, creator, 'post', '/auth/creator/application', {
+      fullName: `NEXEDU technical ${creator.id}`, phone: '0000000000', expertise: 'Technical development scenario',
+      experienceYears: 0, bio: 'Agent-generated acceptance fixture; not a human qualification claim.',
+      professionalEvidence: [{ kind: 'PROJECT', url: 'https://example.test/creator-project', description: 'Bounded account separation and credential-exit fixture.' }],
     });
     expect(application.response.status()).toBe(201);
     applicationId = application.body.data.id;
@@ -645,41 +671,44 @@ test('A17 same-ID Creator credential exit blocks authoring and keeps history rea
     const approved = await api<any>(request, admin, 'put', `/auth/admin/creator/applications/${applicationId}/approve`, {});
     expect(approved.response.status()).toBe(200);
 
-    const creator = await login(request, learner.email);
-    expect(creator.id).toBe(learner.id);
-    expect((await api<any[]>(request, creator, 'get', '/learning/api/goal-plans/history')).body.data).toEqual(historyBefore.body.data);
+    const approvedCreator = await login(request, creator.email);
+    expect(approvedCreator.id).toBe(creator.id);
+    expect(approvedCreator.id).not.toBe(learner.id);
+    expect(approvedCreator.role).toBe('CREATOR');
+    expect((await api<any[]>(request, learner, 'get', '/learning/api/goal-plans/history')).body.data).toEqual(historyBefore.body.data);
     expect((await api<any>(request, creator, 'get', '/course/api/creator/goal-packs')).response.status()).toBe(200);
 
     const auth = await ownerDb('auth');
     let currentCredential: { status: string; version: number };
     try {
-      const result = await auth.query('SELECT status, version FROM creator_credentials WHERE user_id = $1', [learner.id]);
+      const result = await auth.query('SELECT status, version FROM creator_credentials WHERE user_id = $1', [creator.id]);
       expect(result.rowCount).toBe(1);
       currentCredential = result.rows[0];
     } finally {
       await auth.end();
     }
-    const revoked = await api<any>(request, admin, 'patch', `/auth/admin/users/${learner.id}/creator-credential`, {
+    const revoked = await api<any>(request, admin, 'patch', `/auth/admin/users/${creator.id}/creator-credential`, {
       status: 'REVOKED', expectedVersion: currentCredential!.version,
       reason: 'Bounded development credential-exit regression; no person or historical account is involved.',
-      idempotencyKey: `policy-exit-${learner.id}`,
+      idempotencyKey: `policy-exit-${creator.id}`,
     });
     expect(revoked.response.status()).toBe(200);
     expect(revoked.body.data).toMatchObject({ credentialStatus: 'REVOKED', eligible: false });
 
-    const afterExit = await login(request, learner.email);
-    expect(afterExit.id).toBe(learner.id);
+    const afterExit = await login(request, creator.email);
+    expect(afterExit.id).toBe(creator.id);
     const historyAfter = await api<any[]>(request, afterExit, 'get', '/learning/api/goal-plans/history');
     expect(historyAfter.response.status()).toBe(200);
     expect(historyAfter.body.data).toEqual(historyBefore.body.data);
     const directAuthoring = await api<any>(request, afterExit, 'post', '/course/api/courses', {
-      format: 'SINGLE_VIDEO', idempotencyKey: randomUUID(), title: `Forbidden policy fixture ${learner.id}`,
+      format: 'SINGLE_VIDEO', idempotencyKey: randomUUID(), title: `Forbidden policy fixture ${creator.id}`,
     });
     expect(directAuthoring.response.status()).toBe(403);
-    // Credential exit denies new mutations while keeping the same actor's authoring history readable.
+    // Credential exit denies new mutations while keeping the Creator identity active.
     expect((await api<any>(request, afterExit, 'get', '/course/api/creator/goal-packs')).response.status()).toBe(200);
   } finally {
-    await cleanupIdentity(learner, { applicationId });
+    await cleanupIdentity(learner);
+    await cleanupIdentity(creator, { applicationId });
   }
 });
 

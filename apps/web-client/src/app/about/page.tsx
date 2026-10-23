@@ -19,7 +19,7 @@ export default function AboutPage() {
           <p className="mt-3 max-w-2xl leading-relaxed text-muted-foreground">Tài nguyên Creator là lựa chọn bổ sung. Chúng không thay thế kiến thức nền miễn phí hoặc quyết định tiến độ học của bạn.</p>
           <div className="mt-6 flex flex-wrap gap-3">
             <Button asChild><Link href="/roadmaps"><Map className="mr-2 size-4" />Khám phá lộ trình</Link></Button>
-            <Button asChild variant="outline"><Link href="/instructors"><Users className="mr-2 size-4" />Khám phá Creator</Link></Button>
+            <Button asChild variant="outline"><Link href="/creators"><Users className="mr-2 size-4" />Khám phá Creator</Link></Button>
           </div>
         </div>
         <aside className="rounded-2xl border border-primary/15 bg-primary/5 p-6">

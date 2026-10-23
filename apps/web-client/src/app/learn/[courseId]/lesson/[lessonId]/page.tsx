@@ -147,6 +147,11 @@ export default function LessonPage() {
     };
   }, [fetchData]);
 
+  useEffect(() => {
+    const scrollRegion = document.getElementById('learn-scroll-region');
+    if (scrollRegion) scrollRegion.scrollTop = 0;
+  }, [normalizedLessonId]);
+
   const mediaDeliveryKey = useMemo(() => lesson
     ? getMediaDeliveryKey(lesson, courseVersionId)
     : '', [lesson, courseVersionId]);
@@ -248,6 +253,38 @@ export default function LessonPage() {
     };
   }, [data, lesson]);
 
+  if (loading && data && lesson) {
+    const nextLesson = data.chapters.flatMap((chapter) => chapter.lessons).find((item) => item.id === normalizedLessonId);
+
+    return (
+      <div className="mx-auto flex min-h-[60vh] w-full max-w-5xl items-start px-4 py-8 md:px-8" aria-busy="true">
+        <section className="w-full" role="status" aria-live="polite">
+          <div className="mb-5 flex items-center gap-3">
+            <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+              <Loader2 className="size-5 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+            </span>
+            <span className="min-w-0">
+              <span className="block text-sm font-semibold text-foreground">Đang chuyển bài học</span>
+              <span className="block truncate text-xs text-muted-foreground">
+                {nextLesson?.title ? `Đang mở “${nextLesson.title}”…` : 'Đang tải nội dung bài học mới…'}
+              </span>
+            </span>
+          </div>
+          <div className="space-y-4" aria-hidden="true">
+            <div className="h-6 w-2/5 rounded-md bg-slate-200 motion-safe:animate-pulse motion-reduce:animate-none" />
+            <div className="aspect-video w-full rounded-2xl bg-slate-200 motion-safe:animate-pulse motion-reduce:animate-none" />
+            <div className="h-20 w-full rounded-2xl border border-slate-200 bg-white/80 motion-safe:animate-pulse motion-reduce:animate-none" />
+          </div>
+        </section>
+        <div className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200/80 bg-white/95 backdrop-blur-xl lg:left-80" aria-hidden="true">
+          <div className="mx-auto flex max-w-5xl justify-end px-4 py-3">
+            <div className="h-12 w-full max-w-[22rem] rounded-xl bg-primary/15 motion-safe:animate-pulse motion-reduce:animate-none" />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (loading) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-slate-50">
@@ -282,12 +319,15 @@ export default function LessonPage() {
   const isVideoLesson = lesson.contentType === 'VIDEO' || lesson.contentType === 'YOUTUBE' || !!lesson.videoUrl || !!lesson.mediaAssetId;
   const isCompleted = lesson.progress?.isCompleted || false;
   const creatorContent = data.course.creatorContent?.format === 'SINGLE_VIDEO' ? data.course.creatorContent : null;
-  const hasDedicatedCreatorQa = creatorAllowsDedicatedQa(data.course.creatorContent);
+  const hasDedicatedCreatorQa = creatorAllowsDedicatedQa(
+    data.course.creatorContent,
+    data.course.completionPolicy?.supportPromise,
+  );
 
   return (
     <div className="min-h-screen bg-slate-50 pb-24">
       {/* Video / Content Area */}
-      <div className="mx-auto max-w-5xl space-y-4 px-4 pt-4">
+      <div key={lesson.id} className="mx-auto max-w-5xl space-y-4 px-4 pt-4 animate-in fade-in duration-200 motion-reduce:animate-none">
         {/* Meta Bar */}
         <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-slate-500">
           {creatorContent ? (
@@ -414,6 +454,9 @@ export default function LessonPage() {
               Cần đạt {data.course.completionPolicy!.requiredAssessmentKeys.length} bài đánh giá bắt buộc.
             </p>
           )}
+          {!creatorContent && lessonMeta.next && (data.course.completionPolicy?.requiredAssessmentKeys.length || 0) > 0 && (
+            <p className="mt-1 text-sm text-slate-600">Bài đánh giá tổng kết sẽ xuất hiện sau bài học cuối.</p>
+          )}
           {data.completionDecision?.outcome === 'COMPLETED' ? (
             <p className="mt-3 font-semibold text-emerald-700">{creatorContent
               ? 'Bạn đã xem xong nội dung trong phiên bản này; trạng thái này ghi nhận việc tiêu thụ nội dung.'
@@ -447,29 +490,29 @@ export default function LessonPage() {
           </div>
         )}
 
-        {hasDedicatedCreatorQa ? <QaPanel courseId={courseId} lessonId={lesson.id} /> : null}
+        {data.enrolled ? <QaPanel courseId={courseId} lessonId={lesson.id} supportEnabled={hasDedicatedCreatorQa} /> : null}
       </div>
 
       {/* Floating Bottom Bar */}
-      <div className="fixed bottom-0 inset-x-0 z-30 border-t border-slate-200/80 bg-white/95 backdrop-blur-xl shadow-[0_-4px_24px_rgba(0,0,0,0.08)]">
-        <div className="mx-auto flex max-w-5xl items-center justify-between gap-3 px-4 py-3">
+      <div className="fixed bottom-0 inset-x-0 z-30 border-t border-slate-200/80 bg-white/95 backdrop-blur-xl shadow-[0_-4px_24px_rgba(0,0,0,0.08)] lg:left-80">
+        <div className="mx-auto grid max-w-5xl grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 px-4 py-3">
           {/* Prev */}
           {lessonMeta.prev ? (
-            <Link href={withNestedReturnIntent(`/learn/${courseId}/lesson/${lessonMeta.prev.id}`, origin)} data-nav="prev" className="min-w-0 flex-1">
-              <Button
-                variant="ghost"
-                className="w-full justify-start gap-1.5 rounded-xl px-3 py-5 h-auto text-xs font-semibold"
-              >
+            <Button asChild variant="ghost" className="h-auto min-w-0 w-full max-w-[22rem] justify-self-start justify-start gap-2 rounded-xl px-3 py-2.5 text-left text-xs font-semibold">
+              <Link href={withNestedReturnIntent(`/learn/${courseId}/lesson/${lessonMeta.prev.id}`, origin)} data-nav="prev">
                 <ChevronLeft className="size-4 shrink-0" />
-                <span className="truncate">{lessonMeta.prev.title}</span>
-              </Button>
-            </Link>
+                <span className="min-w-0">
+                  <span className="block text-[10px] font-medium text-muted-foreground">BÀI TRƯỚC</span>
+                  <span className="block max-w-[32vw] truncate">{lessonMeta.prev.title}</span>
+                </span>
+              </Link>
+            </Button>
           ) : (
-            <div className="flex-1" />
+            <div aria-hidden="true" />
           )}
 
           {/* Action Icons */}
-          <div className="flex items-center gap-2">
+          <div className="flex items-center justify-center gap-2">
             {/* Complete Toggle */}
             {!isVideoLesson && (
               <button
@@ -493,22 +536,23 @@ export default function LessonPage() {
 
           {/* Next */}
           {lessonMeta.next ? (
-              <Link href={withNestedReturnIntent(`/learn/${courseId}/lesson/${lessonMeta.next.id}`, origin)} data-nav="next" className="min-w-0 flex-1">
-              <Button
-                className="w-full justify-end gap-1.5 rounded-xl px-3 py-5 h-auto text-xs font-semibold shadow-md shadow-primary/20"
-              >
-                <span className="truncate">{lessonMeta.next.title}</span>
+            <Button asChild className="h-auto min-w-0 w-full max-w-[22rem] justify-self-end justify-between gap-2 rounded-xl px-4 py-2.5 text-left text-xs font-semibold shadow-md shadow-primary/20">
+              <Link href={withNestedReturnIntent(`/learn/${courseId}/lesson/${lessonMeta.next.id}`, origin)} data-nav="next">
+                <span className="min-w-0">
+                  <span className="block text-[10px] font-medium text-primary-foreground/75">TIẾP THEO</span>
+                  <span className="block max-w-[32vw] truncate">{lessonMeta.next.title}</span>
+                </span>
                 <ChevronRight className="size-4 shrink-0" />
-              </Button>
-            </Link>
+              </Link>
+            </Button>
           ) : (
-            <div className="flex-1 flex justify-end">
+            <div className="flex justify-self-end">
               {isCompleted && !lessonMeta.next && (
-                <Link href={origin ? withNestedReturnIntent(`/courses/${encodeURIComponent(data.course.slug)}`, origin) : '/courses'}>
-                  <Button className="rounded-xl px-4 py-5 h-auto text-xs font-semibold shadow-md shadow-primary/20">
+                <Button asChild className="h-auto rounded-xl px-4 py-3 text-xs font-semibold shadow-md shadow-primary/20">
+                  <Link href={origin ? withNestedReturnIntent(`/courses/${encodeURIComponent(data.course.slug)}`, origin) : '/courses'}>
                     Về danh sách
-                  </Button>
-                </Link>
+                  </Link>
+                </Button>
               )}
             </div>
           )}

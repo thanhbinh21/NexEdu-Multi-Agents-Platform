@@ -9,7 +9,12 @@ type AttachmentDecision = {
 
 type CourseInfo = { id: string; instructorId: string; servingStatus: 'AVAILABLE' | 'UNAVAILABLE' };
 type LessonInfo = { id: string; courseId: string };
-type CourseVersionMediaInfo = { versions: Array<{ courseId: string; courseVersionId: string; isFree?: boolean }> };
+type CourseVersionMediaInfo = { versions: Array<{
+  courseId: string;
+  courseVersionId: string;
+  servingStatus: 'AVAILABLE' | 'UNAVAILABLE';
+  isFree?: boolean;
+}> };
 type EnrollmentStatus = { enrolled: boolean; courseVersionId: string | null; reason: string };
 
 const ACCOUNT_ROLES = ['learner', 'creator', 'admin'];
@@ -33,6 +38,8 @@ function isCourseVersionMediaInfo(value: unknown): value is CourseVersionMediaIn
     && Boolean((version as Record<string, unknown>).courseId)
     && typeof (version as Record<string, unknown>).courseVersionId === 'string'
     && Boolean((version as Record<string, unknown>).courseVersionId)
+    && ((version as Record<string, unknown>).servingStatus === 'AVAILABLE'
+      || (version as Record<string, unknown>).servingStatus === 'UNAVAILABLE')
   ));
 }
 
@@ -52,6 +59,10 @@ export class CourseAttachmentAuthorizationService {
     const account = await this.authorizeActiveAccount(input.actorId, input.actorRole, input.traceId);
     if (!account.allowed) return account;
     if (input.actorRole.toUpperCase() === 'ADMIN') return { allowed: true };
+    if (input.accessClass === 'CREATOR_APPLICATION_EVIDENCE') {
+      if (canonicalRole(input.actorRole) === 'creator' && input.uploaderId === input.actorId) return { allowed: true };
+      return { allowed: false, status: 403, message: 'Forbidden - Creator application evidence belongs to another account' };
+    }
     if (input.accessClass !== 'COURSE_CONTENT') {
       if (input.uploaderId === input.actorId) return this.authorizeCreatorPreview(input.actorId, input.traceId);
       return { allowed: false, status: 403, message: 'Forbidden - private media asset' };
@@ -69,10 +80,6 @@ export class CourseAttachmentAuthorizationService {
       if (creatorAccess.allowed) return creatorAccess;
       creatorCheckUnavailable = creatorAccess.status === 503;
     }
-    if (course.data.servingStatus === 'UNAVAILABLE') {
-      return { allowed: false, status: 403, message: 'Course content is unavailable for delivery' };
-    }
-
     const references = await this.fetchInternal<CourseVersionMediaInfo>(
       `/internal/media-assets/${encodeURIComponent(input.mediaAssetId)}/course-versions`,
       input.traceId,
@@ -81,10 +88,15 @@ export class CourseAttachmentAuthorizationService {
     if (!Array.isArray(references.data.versions) || references.data.versions.some((version) => (
       !version || typeof version.courseId !== 'string' || !version.courseId
       || typeof version.courseVersionId !== 'string' || !version.courseVersionId
+      || !['AVAILABLE', 'UNAVAILABLE'].includes(version.servingStatus)
     ))) {
       return { allowed: false, status: 503, message: 'Media version authorization data is invalid' };
     }
-    const pinnedVersions = references.data.versions.filter((item) => item.courseId === input.courseId);
+    // A single uploaded asset can be pinned by its original Skill and by one or
+    // more Course snapshots. Authorize delivery against each currently served
+    // published version, then let Learning verify paid access for that exact
+    // version. The original Skill's availability does not grant Course access.
+    const pinnedVersions = references.data.versions.filter((item) => item.servingStatus === 'AVAILABLE');
     if (pinnedVersions.length === 0) {
       return creatorCheckUnavailable
         ? { allowed: false, status: 503, message: 'Creator authorization is unavailable' }
@@ -239,6 +251,15 @@ export class CourseAttachmentAuthorizationService {
       return { allowed: false, status: 403, message: 'Private media upload requires an eligible Creator account' };
     }
     return this.authorizeCreatorPreview(actorId, traceId);
+  }
+
+  async authorizeCreatorApplicationEvidence(actorId: string, actorRole: string, traceId: string): Promise<AttachmentDecision> {
+    const account = await this.authorizeActiveAccount(actorId, actorRole, traceId);
+    if (!account.allowed) return account;
+    if (canonicalRole(actorRole) !== 'creator') {
+      return { allowed: false, status: 403, message: 'Creator application evidence upload requires a Creator account' };
+    }
+    return { allowed: true };
   }
 
   private async authorizeCreatorPreview(actorId: string, traceId: string): Promise<AttachmentDecision> {

@@ -64,8 +64,8 @@ export class InternalService {
         select: { id: true, status: true, version: true, policyVersion: true, reason: true, effectiveAt: true, reviewedBy: true, appealStatus: true },
       })
       : null;
-    const creatorRole = String(user.role) === 'CREATOR' || String(user.role) === 'INSTRUCTOR';
-    const credentialStatus = credential ? credential.status : (approvedApplication ? 'ACTIVE' : 'REVOKED');
+    const creatorRole = user.role === 'CREATOR';
+    const credentialStatus = credential?.status ?? 'REVOKED';
     return {
       success: true,
       code: 200,
@@ -91,7 +91,7 @@ export class InternalService {
       INNER JOIN "creator_credentials" AS credential
         ON credential."user_id" = u.id
         AND credential.status = 'ACTIVE'
-      WHERE u.role IN ('CREATOR', 'INSTRUCTOR')
+      WHERE u.role = 'CREATOR'
         AND u.status = 'ACTIVE'
         AND u.id NOT IN (${Prisma.join(NON_PUBLIC_TECHNICAL_CREATOR_IDS)})
         AND EXISTS (
@@ -159,7 +159,7 @@ export class InternalService {
 
   async getInstructors(traceId: string) {
     const instructors = await this.prisma.user.findMany({
-      where: { role: { in: ['CREATOR', 'INSTRUCTOR'] as any } },
+      where: { role: 'CREATOR' },
       select: { id: true, name: true, email: true, username: true, role: true },
       orderBy: { name: 'asc' },
     });

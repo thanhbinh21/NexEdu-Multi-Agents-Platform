@@ -3,7 +3,7 @@ import type { Request, Response } from 'express';
 import type { ApiResponse } from '@lms/types';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { z } from 'zod';
-import { AuthGuard, InstructorGuard } from '@lms/nestjs-common';
+import { AuthGuard, CreatorGuard } from '@lms/nestjs-common';
 import { checkCreatorMutationEligibility } from '../lib/auth-client.js';
 import { ActiveAccountGuard } from '../auth/active-account.guard.js';
 import { summarizeCreatorEarnings } from './earnings-summary.js';
@@ -43,7 +43,7 @@ function maskBankAccount(value: string): string {
 }
 
 @Controller('api/instructor')
-@UseGuards(AuthGuard, InstructorGuard, ActiveAccountGuard)
+@UseGuards(AuthGuard, CreatorGuard, ActiveAccountGuard)
 export class EarningsController {
   constructor(private readonly prisma: PrismaService) {}
 

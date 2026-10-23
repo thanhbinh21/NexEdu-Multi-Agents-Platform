@@ -212,7 +212,7 @@ export class FoundationController {
 
   @Post('api/learning-paths')
   @UseGuards(AuthGuard, RoleGuard)
-  @Roles('INSTRUCTOR', 'ADMIN')
+  @Roles('CREATOR', 'ADMIN')
   async createPath(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
     const parsed = createPathSchema.safeParse(req.body);
@@ -252,7 +252,7 @@ export class FoundationController {
 
   @Post('api/skills/mappings')
   @UseGuards(AuthGuard, RoleGuard)
-  @Roles('INSTRUCTOR', 'ADMIN')
+  @Roles('CREATOR', 'ADMIN')
   async mapSkill(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
     const parsed = mapSkillSchema.safeParse(req.body);
@@ -279,7 +279,7 @@ export class FoundationController {
 
   @Put('api/courses/:courseId/freshness')
   @UseGuards(AuthGuard, RoleGuard)
-  @Roles('INSTRUCTOR', 'ADMIN')
+  @Roles('CREATOR', 'ADMIN')
   async upsertFreshness(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
     const parsed = freshnessSchema.safeParse(req.body);
@@ -313,7 +313,7 @@ export class FoundationController {
 
   @Post('api/skill-frameworks/:versionId/course-mappings')
   @UseGuards(AuthGuard, RoleGuard)
-  @Roles('INSTRUCTOR', 'ADMIN')
+  @Roles('CREATOR', 'ADMIN')
   async mapVersionedSkill(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
     const parsed = versionedMapSkillSchema.safeParse(req.body);

@@ -21,9 +21,20 @@ export interface BecomeInstructorInput {
   youtube?: string;
   cvFile?: string;
   certificateFile?: string;
+  cvMediaId?: string;
+  certificateMediaId?: string;
   identityCard?: string;
   avatar?: string;
+  professionalEvidence?: ProfessionalEvidenceDto[];
   targetStudents?: string;
+}
+
+export type ProfessionalEvidenceKind = 'TEACHING_SAMPLE' | 'PROJECT' | 'ARTICLE' | 'TEACHING_ORGANIZATION' | 'PROFESSIONAL_PROFILE';
+
+export interface ProfessionalEvidenceDto {
+  kind: ProfessionalEvidenceKind;
+  url: string;
+  description: string;
 }
 
 export interface InstructorRequestDto {
@@ -46,15 +57,38 @@ export interface InstructorRequestDto {
   youtube?: string | null;
   cvFile?: string | null;
   certificateFile?: string | null;
+  cvMediaId?: string | null;
+  certificateMediaId?: string | null;
   identityCard?: string | null;
   avatar?: string | null;
+  professionalEvidence?: ProfessionalEvidenceDto[] | null;
   courseTitle?: string | null;
   courseCategory?: string | null;
   courseDescription?: string | null;
   targetStudents?: string | null;
   status: string;
+  applicantRole?: string | null;
   rejectionReason?: string | null;
   createdAt: string;
+}
+
+export interface CreatorEligibilityDto {
+  eligible: boolean;
+  role: string;
+  accountStatus: string;
+  credentialStatus: 'ACTIVE' | 'SUSPENDED' | 'REVOKED';
+  credential: {
+    id: string;
+    status: 'ACTIVE' | 'SUSPENDED' | 'REVOKED';
+    version: number;
+    policyVersion: string;
+    reason?: string | null;
+    effectiveAt?: string | null;
+    appealStatus?: string | null;
+  } | null;
+  applicationStatus: string;
+  applicationId: string | null;
+  applicationType: 'APPLICATION' | 'EVIDENCE_UPDATE' | string;
 }
 
 export interface InstructorRequestStatsDto {
@@ -65,6 +99,8 @@ export interface InstructorRequestStatsDto {
 }
 
 export interface CourseDto {
+  creatorResourceKind?: import('@lms/types').CreatorResourceKind;
+  creatorComposition?: import('@lms/types').CreatorSkillComposition | null;
   creatorContent?: import('@lms/types').CreatorContentSnapshot | null;
   id: string;
   title: string;
@@ -86,10 +122,12 @@ export interface CourseDto {
   draftRevision?: number;
   activeVersionId?: string | null;
   activeVersionNumber?: number | null;
+  publishedVersions?: Array<{ id: string; versionNumber: number; title: string; status: string; publishedAt: string | null }>;
   promise?: CourseCurriculumDto['promise'] | null;
   completionPolicy?: { completionMode?: 'CONTENT_ONLY' | 'ASSESSED'; requiredAssessmentKeys?: string[]; outcomeMappings?: import('@lms/types').CourseOutcomeMapping[] } | null;
   authoringDraft?: {
     creatorContent?: import('@lms/types').CreatorContentSnapshot | null;
+    creatorComposition?: import('@lms/types').CreatorSkillComposition | null;
     promise: import('@lms/types').CoursePromise;
     completionPolicy: { requiredAssessmentKeys: string[]; outcomeMappings: import('@lms/types').CourseOutcomeMapping[] };
   } | null;
@@ -146,12 +184,14 @@ export interface MediaUploadRequestInput {
   mimeType: string;
   size: number;
   type: 'VIDEO' | 'IMAGE' | 'DOCUMENT';
-  accessClass?: 'PUBLIC_CATALOG';
+  accessClass?: 'PUBLIC_CATALOG' | 'CREATOR_APPLICATION_EVIDENCE';
   courseId?: string;
   lessonId?: string;
 }
 
 export interface CourseCurriculumDto {
+  creatorResourceKind?: import('@lms/types').CreatorResourceKind;
+  includedSkills?: Array<{ title: string; versionNumber: number; lessonCount: number }>;
   creatorContent?: import('@lms/types').CreatorContentSnapshot | null;
   id: string;
   title: string;

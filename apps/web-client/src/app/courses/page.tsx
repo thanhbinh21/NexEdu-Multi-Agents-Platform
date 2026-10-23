@@ -1,5 +1,6 @@
 import { DiscoveryLayout } from '@/components/discovery/DiscoveryLayout';
 import { PublicPageShell } from '@/components/shared/public-page';
+import { listPublicCreatorLearningPathsAction } from '@/app/actions/creator-learning-path';
 import {
   discoverCoursesAction,
   getCategoriesAction,
@@ -14,7 +15,7 @@ export default async function CoursesPage({
 }) {
   const params = await searchParams;
 
-  const [coursesResult, categoriesResult] = await Promise.all([
+  const [coursesResult, categoriesResult, pathsResult] = await Promise.all([
     discoverCoursesAction({
       q: params.q || undefined,
       category: params.category || undefined,
@@ -27,6 +28,7 @@ export default async function CoursesPage({
       limit: 12,
     }),
     getCategoriesAction(),
+    listPublicCreatorLearningPathsAction({ q: params.q || undefined, limit: 50 }),
   ]);
 
   const data: DiscoveryData | null = coursesResult.success ? coursesResult.data : null;
@@ -34,7 +36,7 @@ export default async function CoursesPage({
 
   return (
     <PublicPageShell mainClassName="space-y-8 py-8 md:py-10">
-      <DiscoveryLayout data={data} categories={categories} />
+      <DiscoveryLayout data={data} categories={categories} paths={pathsResult.success ? pathsResult.data ?? [] : null} />
     </PublicPageShell>
   );
 }

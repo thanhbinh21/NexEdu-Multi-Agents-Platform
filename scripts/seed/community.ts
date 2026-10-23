@@ -23,7 +23,7 @@ const id = (suffix: string) => `${PREFIX}-community-${suffix}`;
 async function main() {
   await verifyDevelopmentTargets(developmentTargets);
   const learners = await auth.user.findMany({ where: { id: { startsWith: `${PREFIX}-student-` }, role: 'STUDENT', status: 'ACTIVE' }, orderBy: { id: 'asc' }, take: 6 });
-  const creators = await auth.user.findMany({ where: { id: { startsWith: `${PREFIX}-creator` }, role: 'INSTRUCTOR', status: 'ACTIVE' }, orderBy: { id: 'asc' }, take: 3 });
+  const creators = await auth.user.findMany({ where: { id: { startsWith: `${PREFIX}-creator` }, role: 'CREATOR', status: 'ACTIVE' }, orderBy: { id: 'asc' }, take: 3 });
   const courses = await course.course.findMany({ where: { status: 'PUBLISHED' }, orderBy: { createdAt: 'asc' }, take: 6 });
   const news = await course.technologyOpportunity.findMany({ where: { status: 'PUBLISHED', isHidden: false }, orderBy: { publishedAt: 'desc' }, take: 6 });
   const publicRaceUnits = await course.learningUnit.findMany({ where: { key: 'WEB_API_REQUEST_RACE', courseId: null }, select: { id: true } });
@@ -120,8 +120,8 @@ async function main() {
       const replyContent = index === 0 ? mappedReplies[replyIndex]! : `Development reply ${replyIndex + 1} cho thread ${index + 1}.`;
       await learning.answer.upsert({
         where: { id: id(`reply-${String(index + 1).padStart(2, '0')}-${replyIndex + 1}`) },
-        update: { questionId: id(`thread-${String(index + 1).padStart(2, '0')}`), enrollmentId: null, userId: replyAuthor.id, userRole: replyAuthor.role, content: replyContent, isInstructor: replyAuthor.role === 'INSTRUCTOR', isHidden: false, deletedAt: null, deletedReason: null, createdAt: day(18 - index, replyIndex), updatedAt: day(18 - index, replyIndex) },
-        create: { id: id(`reply-${String(index + 1).padStart(2, '0')}-${replyIndex + 1}`), questionId: id(`thread-${String(index + 1).padStart(2, '0')}`), enrollmentId: null, userId: replyAuthor.id, userRole: replyAuthor.role, content: replyContent, isInstructor: replyAuthor.role === 'INSTRUCTOR', createdAt: day(18 - index, replyIndex), updatedAt: day(18 - index, replyIndex) },
+        update: { questionId: id(`thread-${String(index + 1).padStart(2, '0')}`), enrollmentId: null, userId: replyAuthor.id, userRole: replyAuthor.role, content: replyContent, isInstructor: replyAuthor.role === 'CREATOR', isHidden: false, deletedAt: null, deletedReason: null, createdAt: day(18 - index, replyIndex), updatedAt: day(18 - index, replyIndex) },
+        create: { id: id(`reply-${String(index + 1).padStart(2, '0')}-${replyIndex + 1}`), questionId: id(`thread-${String(index + 1).padStart(2, '0')}`), enrollmentId: null, userId: replyAuthor.id, userRole: replyAuthor.role, content: replyContent, isInstructor: replyAuthor.role === 'CREATOR', createdAt: day(18 - index, replyIndex), updatedAt: day(18 - index, replyIndex) },
       });
       replies += 1;
     }

@@ -345,9 +345,7 @@ export class NotificationEventsService implements OnModuleInit, OnApplicationShu
               courseId: event.data.course_id,
               courseVersionId: event.data.course_version_id ?? null,
               lessonId: event.data.lesson_id ?? null,
-              route: event.data.lesson_id
-                ? `/learn/${encodeURIComponent(event.data.course_id)}/lesson/${encodeURIComponent(event.data.lesson_id)}`
-                : `/learn/${encodeURIComponent(event.data.course_id)}`,
+              route: `/instructor/qa?courseId=${encodeURIComponent(event.data.course_id)}&questionId=${encodeURIComponent(event.data.question_id)}`,
             },
             eventId: event.event_id,
             traceId: event.trace_id,

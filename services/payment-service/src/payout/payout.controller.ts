@@ -8,7 +8,7 @@ import { handlePrismaError } from '../lib/prisma-errors.js';
 import { checkCreatorMutationEligibility, fetchAdminUsers, fetchUsersByIds } from '../lib/auth-client.js';
 import { enqueuePaymentNotificationIntent } from '../lib/notification-outbox.js';
 import { writeAuditLog } from '../lib/audit.js';
-import { AdminGuard, AuthGuard, InstructorGuard } from '@lms/nestjs-common';
+import { AdminGuard, AuthGuard, CreatorGuard } from '@lms/nestjs-common';
 import { ActiveAccountGuard } from '../auth/active-account.guard.js';
 
 const listPayoutsQuerySchema = z.object({
@@ -84,7 +84,7 @@ export class PayoutController {
   }
 
   @Get('api/instructor/payouts/my')
-  @UseGuards(AuthGuard, InstructorGuard, ActiveAccountGuard)
+  @UseGuards(AuthGuard, CreatorGuard, ActiveAccountGuard)
   async listMyPayouts(@Req() req: Request, @Res() res: Response) {
     const traceId = readHeaderValue(req.headers['x-trace-id']) || crypto.randomUUID();
     const instructorId = res.locals.userId as string;
@@ -110,7 +110,7 @@ export class PayoutController {
   }
 
   @Get('api/instructor/payout-capability')
-  @UseGuards(AuthGuard, InstructorGuard, ActiveAccountGuard)
+  @UseGuards(AuthGuard, CreatorGuard, ActiveAccountGuard)
   async getPayoutCapability(@Req() req: Request, @Res() res: Response) {
     const traceId = readHeaderValue(req.headers['x-trace-id']) || crypto.randomUUID();
     const response: ApiResponse<{ enabled: boolean }> = {
@@ -124,7 +124,7 @@ export class PayoutController {
   }
 
   @Post('api/instructor/payouts')
-  @UseGuards(AuthGuard, InstructorGuard, ActiveAccountGuard)
+  @UseGuards(AuthGuard, CreatorGuard, ActiveAccountGuard)
   async createPayout(@Req() req: Request, @Res() res: Response) {
     const traceId = readHeaderValue(req.headers['x-trace-id']) || crypto.randomUUID();
     const instructorId = res.locals.userId as string;
@@ -271,7 +271,7 @@ export class PayoutController {
           title: 'Yêu cầu rút tiền đã được tiếp nhận',
           body: 'Yêu cầu rút tiền của bạn đã được ghi nhận và đang chờ Admin xử lý.',
           eventId: `payout-request:${created.id}:creator`,
-          metadata: { payoutId: created.id, instructorId, amount, route: '/instructor/settings' },
+          metadata: { payoutId: created.id, instructorId, amount, route: '/creator/studio/settings' },
           sourceResourceType: 'PAYOUT',
           sourceResourceId: created.id,
           traceId,
@@ -281,7 +281,7 @@ export class PayoutController {
 
       await writeAuditLog({
         actorId: instructorId,
-        actorRole: 'INSTRUCTOR',
+        actorRole: 'CREATOR',
         action: 'PAYOUT_REQUEST_CREATED',
         resourceType: 'PAYOUT',
         resourceId: payout.id,
@@ -462,7 +462,7 @@ export class PayoutController {
             ? parsed.data.adminNote || 'Admin đã từ chối yêu cầu rút tiền của bạn.'
             : 'Yêu cầu rút tiền của bạn đã được duyệt và đang chờ thanh toán.',
           eventId: `payout-update:${updated.id}:${nextStatus}`,
-          metadata: { payoutId: updated.id, status: nextStatus, route: '/instructor/settings' },
+          metadata: { payoutId: updated.id, status: nextStatus, route: '/creator/studio/settings' },
           sourceResourceType: 'PAYOUT',
           sourceResourceId: updated.id,
           traceId,
@@ -539,7 +539,7 @@ export class PayoutController {
           title: 'Yêu cầu rút tiền đã thanh toán',
           body: 'Khoản rút tiền của bạn đã được xác nhận settlement.',
           eventId: `payout-update:${settled.id}:PAID`,
-          metadata: { payoutId: settled.id, status: 'PAID', route: '/instructor/settings' },
+          metadata: { payoutId: settled.id, status: 'PAID', route: '/creator/studio/settings' },
           sourceResourceType: 'PAYOUT',
           sourceResourceId: settled.id,
           traceId,

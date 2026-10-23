@@ -52,6 +52,7 @@ function QuestionThreadForOwner({
   const currentOwnerId = useRef(ownerId);
   const requestVersion = useRef(0);
   const submittingRef = useRef(false);
+  const answerRequestKeys = useRef(new Map<string, string>());
 
   useLayoutEffect(() => {
     currentOwnerId.current = ownerId;
@@ -99,14 +100,18 @@ function QuestionThreadForOwner({
     if (!question || questionOwnerId !== ownerId || !ownerId || !answer.trim() || submittingRef.current) return;
     const requestOwnerId = ownerId;
     const content = answer.trim();
+    const fingerprint = JSON.stringify([question.courseId, question.id, requestOwnerId, content]);
+    const idempotencyKey = answerRequestKeys.current.get(fingerprint) || crypto.randomUUID();
+    answerRequestKeys.current.set(fingerprint, idempotencyKey);
     submittingRef.current = true;
     setBusy(true);
     setMessage(null);
 
     try {
-      const result = await answerQuestionAction(question.courseId, question.id, content, requestOwnerId);
+      const result = await answerQuestionAction(question.courseId, question.id, content, idempotencyKey, requestOwnerId);
       if (currentOwnerId.current !== requestOwnerId) return;
       if (result.success) {
+        answerRequestKeys.current.delete(fingerprint);
         setAnswer('');
         setMessage({ type: 'success', text: 'Đã gửi trả lời.' });
         await load();
@@ -181,13 +186,16 @@ function QuestionThreadForOwner({
               <p className="rounded-xl border border-dashed border-border p-4 text-sm text-muted-foreground">Chưa có trả lời. Thread sẽ giữ nguyên để bạn quay lại sau.</p>
             ) : (
               <section className="space-y-3" aria-label="Các câu trả lời">
-                {currentQuestion.answers.map((item) => (
-                  <article key={item.id} className={`rounded-xl p-4 text-sm ${item.isInstructor ? 'border border-primary/20 bg-primary/5' : 'bg-slate-50'}`}>
-                    <p className="font-bold">{item.isInstructor ? 'Creator' : item.userName || 'Học viên'}</p>
-                    <p className="mt-1 whitespace-pre-wrap leading-6 text-foreground">{item.content}</p>
-                    <p className="mt-2 text-xs text-muted-foreground">{new Date(item.createdAt).toLocaleString('vi-VN')}</p>
-                  </article>
-                ))}
+                {currentQuestion.answers.map((item) => {
+                  const isCreator = item.isCreator ?? item.isInstructor ?? false;
+                  return (
+                    <article key={item.id} className={`rounded-xl p-4 text-sm ${isCreator ? 'border border-primary/20 bg-primary/5' : 'bg-slate-50'}`}>
+                      <p className="font-bold">{isCreator ? 'Creator' : item.userName || 'Học viên'}</p>
+                      <p className="mt-1 whitespace-pre-wrap leading-6 text-foreground">{item.content}</p>
+                      <p className="mt-2 text-xs text-muted-foreground">{new Date(item.createdAt).toLocaleString('vi-VN')}</p>
+                    </article>
+                  );
+                })}
               </section>
             )}
             <form className="space-y-3 border-t border-border/60 pt-4" onSubmit={(event) => { event.preventDefault(); void submitAnswer(); }}>

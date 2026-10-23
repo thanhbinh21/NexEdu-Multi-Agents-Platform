@@ -17,7 +17,7 @@ export async function createSingleVideoCourseAction(input: {
     body: JSON.stringify({ ...input, format: 'SINGLE_VIDEO', price: 0 }),
   }, true);
 
-  if (result.success) revalidatePath('/instructor/courses');
+  if (result.success) revalidatePath('/creator/studio/courses');
   return { success: result.success, code: result.code, message: result.message, data: result.data };
 }
 
@@ -69,8 +69,8 @@ export async function saveSingleVideoCourseDraftAction(courseId: string, input: 
     }),
   }, true);
 
-  revalidatePath(`/instructor/courses/${courseId}`);
-  revalidatePath(`/instructor/courses/${courseId}/detail`);
+  revalidatePath(`/creator/studio/courses/${courseId}`);
+  revalidatePath(`/creator/studio/courses/${courseId}/detail`);
   revalidateTag('courses', 'max');
   return { success: result.success, code: result.code, message: result.message, data: result.data };
 }
@@ -127,8 +127,8 @@ export async function publishSingleVideoCourseAction(courseId: string, input: {
     signal: AbortSignal.timeout(45_000),
   }, true);
 
-  revalidatePath(`/instructor/courses/${courseId}`);
-  revalidatePath(`/instructor/courses/${courseId}/detail`);
+  revalidatePath(`/creator/studio/courses/${courseId}`);
+  revalidatePath(`/creator/studio/courses/${courseId}/detail`);
   revalidatePath('/courses');
   revalidateTag('courses', 'max');
   return { success: result.success, code: result.code, message: result.message, data: result.data };
@@ -232,9 +232,9 @@ export async function submitCourseForReviewAction(courseId: string, input: {
   }, true);
 
   if (result.success) {
-    revalidatePath(`/instructor/courses/${courseId}`);
-    revalidatePath(`/instructor/courses/${courseId}/detail`);
-    revalidatePath('/instructor/courses');
+    revalidatePath(`/creator/studio/courses/${courseId}`);
+    revalidatePath(`/creator/studio/courses/${courseId}/detail`);
+    revalidatePath('/creator/studio/courses');
     revalidatePath('/admin/courses');
   }
   return result;
@@ -260,7 +260,7 @@ export async function withdrawCourseSubmissionAction(submissionId: string, input
   }, true);
 
   if (result.success) {
-    revalidatePath('/instructor/courses');
+    revalidatePath('/creator/studio/courses');
     revalidatePath('/admin/courses');
   }
   return result;
@@ -345,7 +345,7 @@ export async function proposeItemMappingAction(input: {
   }, true);
 
   if (result.success) {
-    revalidatePath('/instructor/courses');
+    revalidatePath('/creator/studio/courses');
     revalidatePath('/admin/roadmaps');
   }
   return result;
@@ -370,7 +370,7 @@ export async function updateItemMappingProposalAction(id: string, input: {
   }, true);
 
   if (result.success) {
-    revalidatePath('/instructor/courses');
+    revalidatePath('/creator/studio/courses');
     revalidatePath('/admin/roadmaps');
   }
   return result;
@@ -392,7 +392,7 @@ export async function withdrawItemMappingProposalAction(id: string, input: {
   }, true);
 
   if (result.success) {
-    revalidatePath('/instructor/courses');
+    revalidatePath('/creator/studio/courses');
     revalidatePath('/admin/roadmaps');
   }
   return result;
@@ -470,7 +470,7 @@ export async function reviewAdminCourseSubmissionAction(id: string, input: {
   if (result.success) {
     revalidatePath('/admin/courses');
     revalidatePath(`/admin/courses/submissions/${id}`);
-    revalidatePath('/instructor/courses');
+    revalidatePath('/creator/studio/courses');
   }
   return result;
 }
@@ -490,7 +490,7 @@ export async function publishApprovedCourseSubmissionAction(courseId: string, su
 
   if (result.success) {
     revalidatePath(`/admin/courses`);
-    revalidatePath(`/instructor/courses/${courseId}`);
+    revalidatePath(`/creator/studio/courses/${courseId}`);
     revalidatePath('/courses');
   }
   return result;
@@ -541,7 +541,7 @@ export async function reviewAdminRoadmapMappingAction(id: string, input: {
 
   if (result.success) {
     revalidatePath('/admin/roadmaps');
-    revalidatePath('/instructor/courses');
+    revalidatePath('/creator/studio/courses');
   }
   return result;
 }

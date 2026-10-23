@@ -1100,7 +1100,7 @@ export class MediaController {
   }
 
   @Delete('api/media/:id')
-  @Roles('instructor', 'admin')
+  @Roles('creator', 'admin')
   @UseGuards(AuthGuard, RolesGuard)
   async deleteMediaAsset(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();

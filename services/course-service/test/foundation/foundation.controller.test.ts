@@ -18,7 +18,7 @@ function response() {
   return result;
 }
 
-function request(body: unknown, role = 'INSTRUCTOR') {
+function request(body: unknown, role = 'CREATOR') {
   return {
     headers: { 'x-trace-id': 'trace-course-foundation' },
     params: { courseId: '11111111-1111-4111-8111-111111111111' },

@@ -1,71 +1,63 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { ArrowRight, Loader2 } from 'lucide-react';
-import { getMyPendingInstructorRequestAction } from '@/app/actions/instructor';
+import { scheduleTask } from '@/lib/schedule-task';
 import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { LoadingState } from '@/components/ui/empty-state';
+import { PublicPageHeader, PublicPageShell } from '@/components/shared/public-page';
+import { useHydrated } from '@/hooks/use-hydrated';
+import { withReturnIntent } from '@/lib/return-intent';
 import { useAppSelector } from '@/lib/redux/hooks';
-import { getStudioEntryDestination } from '@/lib/studio-entry';
 
 export default function StudioEntryPage() {
   const router = useRouter();
+  const isHydrated = useHydrated();
   const { user, isAuthenticated, isLoading } = useAppSelector((state) => state.auth);
-  const [status, setStatus] = useState<string>('loading');
+  const role = user?.role?.toUpperCase();
+  const isCreatorAccount = role === 'CREATOR';
 
   useEffect(() => {
-    if (isLoading) return;
-    const existingRoleDestination = getStudioEntryDestination({
-      authLoading: isLoading,
-      isAuthenticated,
-      role: user?.role,
-    });
-    if (existingRoleDestination) {
-      router.replace(existingRoleDestination);
-      return;
-    }
+    if (!isHydrated || isLoading || !isAuthenticated || !user?.id || !isCreatorAccount) return;
+    return scheduleTask(() => router.replace('/creator/studio'));
+  }, [isAuthenticated, isCreatorAccount, isHydrated, isLoading, router, user?.id]);
 
-    let active = true;
-    getMyPendingInstructorRequestAction().then((result) => {
-      if (!active) return;
-      const next = result.request?.status?.toLowerCase() || 'not_submitted';
-      const destination = getStudioEntryDestination({
-        authLoading: isLoading,
-        isAuthenticated,
-        role: user?.role,
-        latestRequest: result.request,
-      });
-      if (destination) {
-        router.replace(destination);
-        return;
-      }
-      setStatus(next);
-    }).catch(() => active && setStatus('not_submitted'));
-    return () => { active = false; };
-  }, [isAuthenticated, isLoading, router, user?.role]);
-
-  if (status === 'loading') {
-    return <main className="flex min-h-screen items-center justify-center"><Loader2 className="size-6 animate-spin text-primary" /></main>;
+  if (!isHydrated || isLoading) {
+    return <PublicPageShell mainClassName="py-8 md:py-10"><div className="mx-auto w-full max-w-3xl" role="status" aria-live="polite"><LoadingState title="Đang kiểm tra tài khoản..." /></div></PublicPageShell>;
   }
 
-  return (
-    <main className="glass-page flex min-h-screen items-center justify-center px-4 py-12 text-foreground">
-      <section className="w-full max-w-xl space-y-6 rounded-3xl border border-border/60 bg-card/80 p-8 shadow-xl">
-        <p className="text-sm font-semibold uppercase tracking-[0.18em] text-primary">Creator Studio</p>
-        <h1 className="text-3xl font-bold tracking-tight">Gửi hồ sơ Creator để đóng góp nội dung</h1>
-        <p className="text-muted-foreground">
-          {status === 'rejected'
-            ? 'Hồ sơ Creator cần được cập nhật trước khi gửi lại. Sau khi được duyệt, bạn có thể soạn và gửi nội dung để Admin xét duyệt; Admin quyết định nội dung nào được xuất bản.'
-            : status === 'pending'
-              ? 'Hồ sơ Creator đang chờ Admin xem xét. Sau khi được duyệt, bạn có thể soạn và gửi nội dung để Admin xét duyệt; Admin quyết định nội dung nào được xuất bản.'
-              : 'Gửi hồ sơ Creator để Admin xem xét. Sau khi được duyệt, bạn có thể soạn và gửi nội dung để Admin xét duyệt; Admin quyết định nội dung nào được xuất bản.'}
-        </p>
-        <div className="flex flex-wrap gap-3">
-          <Button asChild><Link href="/creator/apply">{status === 'rejected' ? 'Cập nhật hồ sơ' : status === 'pending' ? 'Xem hồ sơ Creator' : 'Gửi hồ sơ Creator'} <ArrowRight className="ml-2 size-4" /></Link></Button>
-          <Button asChild variant="outline"><Link href="/roadmaps">Khám phá Roadmap</Link></Button>
+  if (!isAuthenticated || !user) {
+    return (
+      <PublicPageShell mainClassName="space-y-6 py-8 md:py-10">
+        <div className="mx-auto w-full max-w-3xl space-y-5">
+          <PublicPageHeader title="Creator Studio" description="Đăng nhập bằng tài khoản Creator đã được cấp credential hoặc đăng ký tài khoản Creator mới." />
+          <Card className="glass-panel border-white/60">
+            <CardHeader><CardTitle>Đăng nhập để tiếp tục</CardTitle><CardDescription>Tài khoản Creator là identity riêng. Đăng ký Creator chưa tự cấp quyền authoring.</CardDescription></CardHeader>
+            <CardContent className="flex flex-wrap gap-3">
+              <Button asChild><Link href="/register/creator">Đăng ký Creator</Link></Button>
+              <Button asChild variant="outline"><Link href={withReturnIntent('/login', '/creator/studio')}>Đăng nhập Creator</Link></Button>
+            </CardContent>
+          </Card>
         </div>
-      </section>
-    </main>
-  );
+      </PublicPageShell>
+    );
+  }
+
+  if (!isCreatorAccount) {
+    return (
+      <PublicPageShell mainClassName="space-y-6 py-8 md:py-10">
+        <div className="mx-auto w-full max-w-3xl space-y-5">
+          <PublicPageHeader title="Dùng tài khoản Creator riêng" description="Tài khoản và lịch sử học Learner hiện tại vẫn được giữ nguyên." />
+          <Card className="glass-panel border-white/60">
+            <CardHeader><CardTitle>Tài khoản này không có quyền Creator</CardTitle><CardDescription>Hãy đăng xuất có chủ ý rồi đăng nhập hoặc tạo tài khoản Creator riêng. Không có dữ liệu học tập hay đơn hàng nào được chuyển.</CardDescription></CardHeader>
+            <CardContent className="flex flex-wrap gap-3"><Button asChild><Link href="/register/creator">Chuyển sang đăng ký Creator</Link></Button><Button asChild variant="outline"><Link href="/roadmaps">Tiếp tục học tập</Link></Button></CardContent>
+          </Card>
+        </div>
+      </PublicPageShell>
+    );
+  }
+
+  return <PublicPageShell mainClassName="py-8 md:py-10"><div className="mx-auto w-full max-w-3xl" role="status" aria-live="polite"><LoadingState title="Đang mở Creator Studio..." description="Auth sẽ xác nhận credential hiện hành trước khi mở workspace." /></div></PublicPageShell>;
 }
