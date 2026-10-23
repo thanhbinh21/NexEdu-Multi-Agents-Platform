@@ -14,7 +14,6 @@ import {
   type TranscriptCandidate,
 } from '../lib/transcript-context.js';
 import { buildLessonAiContext } from '../lib/lesson-ai-context.js';
-import { enqueueAutoSttJob } from '../lib/transcript-jobs.js';
 import { canDeliverLearnerTranscript } from './transcript-entitlement.js';
 import { replayEnrollmentCreatedEvent } from '../lib/kafka-consumer.js';
 import { parseCreatorContributionMetadata } from '../goal-pack/contribution-metadata.js';
@@ -1701,86 +1700,6 @@ export class InternalController {
       data: { reviewStatus: decision!, reviewedBy: reviewerId, reviewedAt: new Date() },
     });
     return res.status(200).json({ success: true, code: 200, message: `Transcript ${decision?.toLowerCase()}`, data: updated, trace_id: traceId });
-  }
-
-  /**
-   * Helper shared implementation for retryTranscript
-   */
-  private async handleRetryTranscript(req: Request, res: Response, traceId: string): Promise<Response | void> {
-    const instructorId = req.user?.userId || '';
-    const userRole = req.user?.userRole;
-    const { id } = req.params;
-
-    try {
-      const lesson = await this.prisma.lesson.findUnique({
-        where: { id },
-        select: {
-          id: true,
-          title: true,
-          content: true,
-          videoUrl: true,
-          sourceType: true,
-          duration: true,
-          chapter: { select: { course: { select: { instructorId: true } } } },
-        },
-      });
-
-      if (!lesson) {
-        const response: ApiResponse<null> = {
-          success: false, code: 404, message: 'Lesson not found', data: null, trace_id: traceId,
-        };
-        return res.status(404).json(response);
-      }
-
-      if (lesson.chapter.course.instructorId !== instructorId && userRole?.toLowerCase() !== 'admin') {
-        const response: ApiResponse<null> = {
-          success: false, code: 403, message: 'Forbidden', data: null, trace_id: traceId,
-        };
-        return res.status(403).json(response);
-      }
-
-      if (!lesson.videoUrl) {
-        const response: ApiResponse<null> = {
-          success: false, code: 400, message: 'Lesson has no video source for AUTO_STT', data: null, trace_id: traceId,
-        };
-        return res.status(400).json(response);
-      }
-
-      const queued = await enqueueAutoSttJob(lesson, traceId, { force: true });
-      logger.info({ lessonId: id, instructorId, traceId, queued }, 'Transcript retry requested');
-
-      const responseMessage = queued.queued
-        ? 'Transcript retry queued'
-        : 'AUTO_STT is disabled; AI uses keyword context';
-      const response: ApiResponse<{ lessonId: string; status: string; jobId: string | null; reason?: string }> = {
-        success: true,
-        code: queued.queued ? 202 : 200,
-        message: responseMessage,
-        data: { lessonId: id, status: queued.queued ? 'QUEUED' : 'SKIPPED', jobId: queued.jobId, reason: queued.reason },
-        trace_id: traceId,
-      };
-      return res.status(response.code).json(response);
-    } catch (err) {
-      logger.error({ err, id }, 'retryTranscript error');
-      const response: ApiResponse<null> = {
-        success: false, code: 500, message: 'Internal Server Error', data: null, trace_id: traceId,
-      };
-      return res.status(500).json(response);
-    }
-  }
-
-  @Post('internal/lessons/:id/transcript/retry')
-  @UseGuards(InternalGuard)
-  async retryTranscriptInternal(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
-    const traceId = (req.headers['x-trace-id'] as string) || '';
-    return this.handleRetryTranscript(req, res, traceId);
-  }
-
-  @Post('api/lessons/:id/transcript/retry')
-  @UseGuards(AuthGuard)
-  async retryTranscript(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
-    const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
-    return this.handleRetryTranscript(req, res, traceId);
   }
 
   /**

@@ -9,11 +9,7 @@ import { initCache, closeCache } from '@lms/cache';
 import prisma from './lib/prisma.js';
 import { disconnectProducer } from './lib/kafka-producer.js';
 import { startKafkaConsumers, stopKafkaConsumers } from './lib/kafka-consumer.js';
-import {
-  isCourseEmbeddedWorkersEnabled,
-  isTranscriptWorkerEnabled,
-} from './lib/process-mode.js';
-import { startTranscriptWorker } from './workers/transcript.worker.js';
+import { isCourseEmbeddedWorkersEnabled } from './lib/process-mode.js';
 import { AppModule } from './app.module.js';
 import { CourseExceptionFilter } from './common/filters/course-exception.filter.js';
 import { ResponseStatusInterceptor } from './common/http.js';
@@ -21,20 +17,17 @@ import { ResponseStatusInterceptor } from './common/http.js';
 validateCourseServiceEnv();
 
 const PORT = process.env.PORT || 3002;
-let transcriptWorker: ReturnType<typeof startTranscriptWorker> | null = null;
 
 /**
  * Optional background work inside the HTTP process (local DX / COURSE_EMBEDDED_WORKERS=true).
  * Production should set COURSE_EMBEDDED_WORKERS=false and run:
  *   - start:enrollment-consumer
- *   - start:transcript-worker (when STT enabled)
  */
 function startEmbeddedBackgroundServices(): void {
   if (!isCourseEmbeddedWorkersEnabled()) {
     logger.info(
       {
         enrollment: 'pnpm --filter @lms/course-service start:enrollment-consumer',
-        transcript: 'pnpm --filter @lms/course-service start:transcript-worker',
       },
       '[COURSE-SERVICE] HTTP-only mode — background workers run as separate processes',
     );
@@ -42,20 +35,8 @@ function startEmbeddedBackgroundServices(): void {
   }
 
   logger.warn(
-    '[COURSE-SERVICE] COURSE_EMBEDDED_WORKERS enabled — kafka/transcript may run in HTTP process',
+    '[COURSE-SERVICE] COURSE_EMBEDDED_WORKERS enabled — kafka enrollment consumer may run in HTTP process',
   );
-
-  if (isTranscriptWorkerEnabled()) {
-    transcriptWorker = startTranscriptWorker();
-  } else {
-    logger.warn(
-      {
-        provider: process.env.TRANSCRIPT_STT_PROVIDER || 'disabled',
-        enabled: process.env.TRANSCRIPT_WORKER_ENABLED,
-      },
-      '[COURSE-SERVICE] Bo qua embedded transcript worker',
-    );
-  }
 
   if (process.env.KAFKA_BROKER) {
     startKafkaConsumers().catch((err) => {
@@ -105,7 +86,6 @@ async function bootstrap(): Promise<void> {
 
     try {
       await app.close();
-      await transcriptWorker?.stop(signal);
       await stopKafkaConsumers();
       await disconnectProducer();
       await prisma.$disconnect();

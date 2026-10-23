@@ -1,0 +1,24 @@
+{
+  "observedAt": "2026-10-22T15:25:09.170Z",
+  "source": "PO_DIRECT_GEMINI_AI_STUDIO_CONFIRMATION",
+  "plan": "Free",
+  "monthlyUsd": 0,
+  "project": "M5-NexEdu-Sys",
+  "model": "gemini-3.1-flash-lite",
+  "limits": {
+    "rpm": 15,
+    "rpd": 500,
+    "tpm": 250000
+  },
+  "headroom": {
+    "rpm": 15,
+    "rpd": 48,
+    "tpm": 250000
+  },
+  "headroomBasis": "PO_AUTHORIZED_BOUNDED_CEILINGS",
+  "remainingExternalUsage": "NOT_VERIFIED; numeric headroom fields are bounded run ceilings, not remaining project quota.",
+  "configuredKeyFingerprintSha256": "de5310350457b829d171bb15de08f93a2413d1134b496db46375aaa33ca60571",
+  "projectAssociation": "PO authorized existing key after confirming project Free; no independent key-to-project lookup.",
+  "authorization": "PO: dùng key đang có test gemini đi; không cần mở Google AI Studio.",
+  "stop": "First quota/provider failure, timeout or UNKNOWN stops cohort; no paid upgrade, alternative key/model/provider or manual rerun."
+}

@@ -66,16 +66,17 @@ export interface TechThemeConfig {
 
 export function getTechTheme(itemId: string, title?: string, context?: string): TechThemeConfig {
   const normalized = `${itemId} ${title ?? ''} ${context ?? ''}`.toLowerCase();
+  const tokens: string[] = normalized.match(/[a-z0-9]+/g) ?? [];
+  const has = (...terms: string[]) => terms.some((term) => {
+    const words: string[] = term.toLowerCase().match(/[a-z0-9]+/g) ?? [];
+    if (words.length === 1) return tokens.includes(words[0]);
+    return tokens.some((_, index) => words.every((word, offset) => tokens[index + offset] === word));
+  });
+  const networking = has('network', 'http', 'https', 'api', 'dns', 'rest', 'socket', 'tcp');
 
   // AI & Machine Learning
   if (
-    normalized.includes('ai') ||
-    normalized.includes('machine-learning') ||
-    normalized.includes('deep-learning') ||
-    normalized.includes('neural') ||
-    normalized.includes('llm') ||
-    normalized.includes('rag') ||
-    normalized.includes('statistics')
+    has('ai', 'ml', 'machine-learning', 'deep-learning', 'neural', 'llm', 'rag', 'statistics')
   ) {
     return {
       domain: 'ai-ml',
@@ -92,16 +93,7 @@ export function getTechTheme(itemId: string, title?: string, context?: string): 
 
   // Database, SQL, Cache
   if (
-    normalized.includes('sql') ||
-    normalized.includes('database') ||
-    normalized.includes('relational') ||
-    normalized.includes('transaction') ||
-    normalized.includes('query') ||
-    normalized.includes('cache') ||
-    normalized.includes('data-modeling') ||
-    normalized.includes('postgres') ||
-    normalized.includes('mysql') ||
-    normalized.includes('indexing')
+    !networking && has('sql', 'nosql', 'database', 'relational', 'transaction', 'query', 'cache', 'data-modeling', 'postgres', 'mysql', 'indexing')
   ) {
     return {
       domain: 'database',
@@ -118,15 +110,7 @@ export function getTechTheme(itemId: string, title?: string, context?: string): 
 
   // DevOps, Container, Cloud, CI/CD, Linux, Docker, K8s
   if (
-    normalized.includes('docker') ||
-    normalized.includes('container') ||
-    normalized.includes('kubernetes') ||
-    normalized.includes('devops') ||
-    normalized.includes('cicd') ||
-    normalized.includes('pipeline') ||
-    normalized.includes('cloud') ||
-    normalized.includes('linux') ||
-    normalized.includes('deployment')
+    has('docker', 'container', 'kubernetes', 'devops', 'cicd', 'pipeline', 'cloud', 'linux', 'deployment')
   ) {
     return {
       domain: 'devops',
@@ -143,13 +127,7 @@ export function getTechTheme(itemId: string, title?: string, context?: string): 
 
   // Security, Identity, Auth, Cryptography
   if (
-    normalized.includes('security') ||
-    normalized.includes('auth') ||
-    normalized.includes('tls') ||
-    normalized.includes('certificate') ||
-    normalized.includes('permission') ||
-    normalized.includes('jwt') ||
-    normalized.includes('injection')
+    has('security', 'auth', 'authentication', 'authorization', 'tls', 'certificate', 'permission', 'jwt', 'injection')
   ) {
     return {
       domain: 'security',
@@ -165,15 +143,7 @@ export function getTechTheme(itemId: string, title?: string, context?: string): 
   }
 
   // Networking, HTTP, API Protocols, Webhook
-  if (
-    normalized.includes('network') ||
-    normalized.includes('http') ||
-    normalized.includes('api') ||
-    normalized.includes('dns') ||
-    normalized.includes('rest') ||
-    normalized.includes('socket') ||
-    normalized.includes('tcp')
-  ) {
+  if (networking) {
     return {
       domain: 'networking',
       domainLabel: 'Mạng & Giao thức API',
@@ -189,14 +159,7 @@ export function getTechTheme(itemId: string, title?: string, context?: string): 
 
   // Frontend, UI, React, Vue, CSS, DOM, Web
   if (
-    normalized.includes('frontend') ||
-    normalized.includes('react') ||
-    normalized.includes('vue') ||
-    normalized.includes('angular') ||
-    normalized.includes('css') ||
-    normalized.includes('dom') ||
-    normalized.includes('browser') ||
-    normalized.includes('component')
+    has('frontend', 'react', 'vue', 'angular', 'css', 'dom', 'browser', 'component')
   ) {
     return {
       domain: 'frontend',
@@ -213,11 +176,7 @@ export function getTechTheme(itemId: string, title?: string, context?: string): 
 
   // Testing & QA
   if (
-    normalized.includes('testing') ||
-    normalized.includes('qa') ||
-    normalized.includes('junit') ||
-    normalized.includes('test') ||
-    normalized.includes('debugging')
+    has('testing', 'qa', 'junit', 'test', 'tests', 'debugging')
   ) {
     return {
       domain: 'testing',
@@ -234,14 +193,7 @@ export function getTechTheme(itemId: string, title?: string, context?: string): 
 
   // Programming Languages & Runtimes (Java, Python, JS, TS, Go, Rust, C#)
   if (
-    normalized.includes('java') ||
-    normalized.includes('python') ||
-    normalized.includes('javascript') ||
-    normalized.includes('typescript') ||
-    normalized.includes('spring') ||
-    normalized.includes('nodejs') ||
-    normalized.includes('golang') ||
-    normalized.includes('rust')
+    has('java', 'python', 'javascript', 'typescript', 'spring', 'nodejs', 'golang', 'rust')
   ) {
     return {
       domain: 'language',
@@ -258,12 +210,7 @@ export function getTechTheme(itemId: string, title?: string, context?: string): 
 
   // Distributed Architecture & System Design
   if (
-    normalized.includes('distributed') ||
-    normalized.includes('microservices') ||
-    normalized.includes('observability') ||
-    normalized.includes('architecture') ||
-    normalized.includes('queue') ||
-    normalized.includes('background')
+    has('distributed', 'microservices', 'observability', 'architecture', 'queue', 'background')
   ) {
     return {
       domain: 'architecture',
@@ -279,7 +226,7 @@ export function getTechTheme(itemId: string, title?: string, context?: string): 
   }
 
   // Git & Version Control
-  if (normalized.includes('git') || normalized.includes('version-control')) {
+  if (has('git', 'github', 'gitlab', 'version-control')) {
     return {
       domain: 'foundations',
       domainLabel: 'Quản lý Phiên bản & Cộng tác',

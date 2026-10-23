@@ -1,0 +1,34 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { extractPdfText } from './personal-roadmap-intelligence';
+
+const { getDocument } = vi.hoisted(() => ({ getDocument: vi.fn() }));
+vi.mock('pdfjs-dist', () => ({ getDocument, GlobalWorkerOptions: {} }));
+
+const file = () => new File(['%PDF-1.4 synthetic development content'], 'synthetic.pdf', { type: 'application/pdf' });
+
+afterEach(() => vi.resetAllMocks());
+
+describe('local PDF recovery', () => {
+  it('explains password protection and releases the PDF task', async () => {
+    const destroy = vi.fn(async () => undefined);
+    getDocument.mockReturnValue({ promise: Promise.reject(new Error('PasswordException: No password given')), destroy });
+
+    await expect(extractPdfText(file(), new AbortController().signal)).rejects.toThrow('PDF được bảo vệ bằng mật khẩu');
+    expect(destroy).toHaveBeenCalledOnce();
+  });
+
+  it('aborts an active PDF worker without returning partial text', async () => {
+    let rejectTask!: (error: Error) => void;
+    const task = new Promise<never>((_resolve, reject) => { rejectTask = reject; });
+    const destroy = vi.fn(async () => { rejectTask(new Error('Worker destroyed')); });
+    getDocument.mockReturnValue({ promise: task, destroy });
+    const controller = new AbortController();
+    const reading = extractPdfText(file(), controller.signal);
+    const result = expect(reading).rejects.toMatchObject({ name: 'AbortError' });
+    await vi.waitFor(() => expect(getDocument).toHaveBeenCalledOnce());
+    controller.abort();
+
+    await result;
+    expect(destroy).toHaveBeenCalled();
+  });
+});

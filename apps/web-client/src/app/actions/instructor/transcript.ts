@@ -50,16 +50,6 @@ export async function createManualTranscriptAction(
   );
 }
 
-export async function retryTranscriptAction(
-  lessonId: string,
-): Promise<ApiResponse<unknown>> {
-  return callApi<unknown>(
-    `/course/api/lessons/${lessonId}/transcript/retry`,
-    { method: 'POST' },
-    true,
-  );
-}
-
 export async function reviewTranscriptAction(
   lessonId: string,
   transcriptId: string,

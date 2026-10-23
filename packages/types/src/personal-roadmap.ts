@@ -6,7 +6,9 @@ import type {
   RoadmapProgressStatus,
 } from './roadmap.js';
 import { normalizeReturnIntent } from './return-intent.js';
+import { orderedRoadmapGroups } from './roadmap.js';
 import type { PersonalCreatorResourceSelection } from './creator-resource.js';
+import type { CareerSkillComposition, CareerSkillSelection } from './career-skill-composition.js';
 import { validatePersonalResourceSelections } from './creator-resource.js';
 
 export type { PersonalCreatorResourceSelection };
@@ -20,6 +22,7 @@ export interface PersonalPrivateItem {
   title: string;
   description: string;
   link?: { kind: 'EXTERNAL'; url: string } | { kind: 'HISTORICAL'; path: string };
+  purpose?: 'UNSUPPORTED_SKILL';
 }
 
 export interface PersonalPlacementOrigin {
@@ -57,6 +60,8 @@ export interface PersonalRoadmapDocument {
   choiceSets: { id: string; title: string; required: boolean; candidates: PersonalChoiceCandidate[] }[];
   privateItems: PersonalPrivateItem[];
   resourceSelections?: PersonalCreatorResourceSelection[];
+  /** Source-free skill coverage at creation; canonical learning content remains shared. */
+  skillSources?: { id: string; label: string; support: 'FULL_ROADMAP' | 'ITEM_ONLY' | 'UNSUPPORTED' | 'AMBIGUOUS'; roadmapId?: string; itemIds: string[] }[];
   legacyImport?: {
     kind: 'GOAL_PERSONAL_PATH' | 'KNOWLEDGE_PATH';
     sourceId: string;
@@ -119,18 +124,20 @@ export interface PersonalRoadmapProgressSummary {
 }
 
 export interface PersonalRoadmapPreview {
-  mode: 'BLANK' | 'CLONE' | 'LEGACY';
+  mode: 'BLANK' | 'CLONE' | 'LEGACY' | 'SKILLS';
   title: string;
   document: PersonalRoadmapDocument;
   initialSelectedChoices: Record<string, string>;
   sourceRoadmapId?: string;
   sourceFingerprint?: string;
   warnings: PersonalRoadmapWarning[];
+  skillComposition?: CareerSkillComposition;
   unmapped?: { legacyRefKey: string; title: string; legacyPath?: string; resolution: 'UNMAPPED' }[];
 }
 
 export type PersonalRoadmapPreviewInput =
   | { mode: 'BLANK' }
+  | { mode: 'SKILLS'; skills: CareerSkillSelection[] }
   | { mode: 'CLONE'; sourceRoadmapId: string; selectedChoices?: Record<string, string> }
   | { mode: 'LEGACY'; source: { kind: 'GOAL_PERSONAL_PATH' | 'KNOWLEDGE_PATH'; id: string } };
 
@@ -144,8 +151,13 @@ export interface PersonalRoadmapCommandAck {
 
 export interface PersonalRoadmapListQuery {
   status?: 'ACTIVE' | 'ARCHIVED';
+  search?: string;
   page?: number;
   pageSize?: number;
+}
+
+export interface PersonalRoadmapTitleConflict {
+  suggestedTitle: string;
 }
 
 export interface PersonalRoadmapListEntry {
@@ -186,6 +198,7 @@ export interface PersonalRoadmapView {
   summary: PersonalRoadmapProgressSummary;
   warnings: PersonalRoadmapWarning[];
   resolutions: PersonalRoadmapResolutions[];
+  currentPrerequisites?: Record<string, string[]>;
 }
 
 export interface PersonalProgressView extends PersonalRoadmapProgress {
@@ -213,10 +226,13 @@ export type PersonalRoadmapItemView = {
 export interface PersonalRoadmapCreateInput {
   commandId: string;
   title: string;
-  mode: 'BLANK' | 'CLONE' | 'LEGACY';
+  mode: 'BLANK' | 'CLONE' | 'LEGACY' | 'SKILLS';
+  skills?: CareerSkillSelection[];
   sourceRoadmapId?: string;
   selectedChoices?: Record<string, string>;
   sourceFingerprint?: string;
+  expectedMapping?: PersonalRoadmapExpectedMapping;
+  composition?: PersonalRoadmapCreateComposition;
   legacy?: {
     source: { kind: 'GOAL_PERSONAL_PATH' | 'KNOWLEDGE_PATH'; id: string };
     mappings: { legacyRefKey: string; canonicalItemId: string }[];
@@ -225,17 +241,111 @@ export interface PersonalRoadmapCreateInput {
   };
 }
 
+export interface PersonalRoadmapCreateCanonicalItem {
+  itemId: string;
+  importance: RoadmapImportance;
+  intent: 'LEARN' | 'REVIEW';
+}
+
+export interface PersonalRoadmapCreateUnsupportedSkill {
+  id: string;
+  label: string;
+  importance: RoadmapImportance;
+  intent: 'LEARN' | 'REVIEW';
+}
+
+/** Bounded, source-text-free learner choices composed atomically with a public clone. */
+export interface PersonalRoadmapCreateComposition {
+  canonicalItems: PersonalRoadmapCreateCanonicalItem[];
+  unsupportedSkills: PersonalRoadmapCreateUnsupportedSkill[];
+}
+
 export interface PersonalRoadmapSaveInput {
   commandId: string;
   expectedRevision: number;
   title: string;
   document: PersonalRoadmapDocument;
   originRequests?: { placementId: string; roadmapId: string; sourcePlacementId: string }[];
+  placementReplacements?: { fromPlacementId: string; toPlacementId: string }[];
+  expectedMapping?: PersonalRoadmapExpectedMapping;
+}
+
+export interface PersonalRoadmapExpectedMapping {
+  itemIds: string[];
+  fingerprint: string;
+}
+
+export type SkillSupportRequestStatus = 'OPEN' | 'RESOLVED' | 'CLOSED';
+
+export function normalizeSkillSupportLabel(value: string): string {
+  return value.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+export function normalizePersonalRoadmapTitle(value: string): string {
+  return value.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+function personalRoadmapTitlePrefix(value: string, maxLength: number): string {
+  const prefix = value.slice(0, Math.max(0, maxLength));
+  return /[\uD800-\uDBFF]$/.test(prefix) ? prefix.slice(0, -1) : prefix;
+}
+
+export function suggestPersonalRoadmapTitle(baseTitle: string, existingTitles: string[]): string {
+  const normalizedExisting = new Set(existingTitles.map(normalizePersonalRoadmapTitle));
+  const clean = baseTitle.trim();
+  let counter = 1;
+  while (true) {
+    const suffix = ` (${counter})`;
+    const candidate = `${personalRoadmapTitlePrefix(clean, 200 - suffix.length)}${suffix}`;
+    if (!normalizedExisting.has(normalizePersonalRoadmapTitle(candidate))) return candidate;
+    counter += 1;
+  }
+}
+
+export interface SkillSupportRequestListQuery {
+  status?: SkillSupportRequestStatus;
+  search?: string;
+  page?: number;
+  pageSize?: number;
+}
+
+export interface AdminSkillSupportRequestPage {
+  entries: AdminSkillSupportRequestView[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+export interface SkillSupportRequestInput {
+  commandId: string;
+  skillLabel: string;
+}
+
+export interface SkillSupportRequestView {
+  id: string;
+  label: string;
+  status: SkillSupportRequestStatus;
+  createdAt: string;
+  updatedAt: string;
+  resolvedCanonicalItemIds?: string[];
+}
+
+export interface AdminSkillSupportRequestView extends SkillSupportRequestView {
+  ownerId: string;
+  adminNote?: string;
+}
+
+export interface SkillSupportRequestTriageInput {
+  status: SkillSupportRequestStatus;
+  expectedUpdatedAt: string;
+  resolvedCanonicalItemIds?: string[];
+  note?: string;
 }
 
 export interface PersonalRoadmapLifecycleInput {
   commandId: string;
   expectedRevision: number;
+  title?: string;
 }
 
 export interface PersonalRoadmapProgressInput {
@@ -305,6 +415,7 @@ const MAX_PLACEMENTS = 500;
 const MAX_GROUPS = 100;
 const MAX_RELATIONS = 2_000;
 const MAX_CHOICES = 50;
+const MAX_ACTIVE_PRIVATE_ITEMS = 500;
 
 export function validatePersonalRoadmapDocument(value: unknown): PersonalRoadmapValidationResult {
   const errors: PersonalRoadmapValidationError[] = [];
@@ -313,7 +424,24 @@ export function validatePersonalRoadmapDocument(value: unknown): PersonalRoadmap
   if (!own(value)) {
     return { errors: [{ path: '$', reason: 'INVALID_DOCUMENT' }], warnings };
   }
-  for (const key of Object.keys(value)) if (!['planNote', 'groups', 'placements', 'relations', 'branches', 'choiceSets', 'privateItems', 'legacyImport', 'resourceSelections'].includes(key)) fail(key, 'UNKNOWN_FIELD');
+  for (const key of Object.keys(value)) if (!['planNote', 'groups', 'placements', 'relations', 'branches', 'choiceSets', 'privateItems', 'legacyImport', 'resourceSelections', 'skillSources'].includes(key)) fail(key, 'UNKNOWN_FIELD');
+  if (value.skillSources !== undefined) {
+    if (!Array.isArray(value.skillSources) || value.skillSources.length > 100) fail('skillSources', 'INVALID_SKILL_SOURCES');
+    else {
+      const seen = new Set<string>();
+      value.skillSources.forEach((source, index) => {
+        const path = `skillSources[${index}]`;
+        if (!own(source) || !exactKeys(source, ['id', 'label', 'support', 'roadmapId', 'itemIds'])
+          || typeof source.id !== 'string' || !CANONICAL_ID.test(source.id) || forbiddenKeys.has(source.id) || seen.has(source.id)
+          || typeof source.label !== 'string' || !source.label.trim() || source.label.length > 200 || /[\u0000-\u001f\u007f]/.test(source.label)
+          || !['FULL_ROADMAP', 'ITEM_ONLY', 'UNSUPPORTED', 'AMBIGUOUS'].includes(String(source.support))
+          || source.roadmapId !== undefined && (typeof source.roadmapId !== 'string' || !CANONICAL_ID.test(source.roadmapId))
+          || !Array.isArray(source.itemIds) || source.itemIds.length > MAX_PLACEMENTS
+          || source.itemIds.some(id => typeof id !== 'string' || !CANONICAL_ID.test(id)) || new Set(source.itemIds).size !== source.itemIds.length) fail(path, 'INVALID_SKILL_SOURCE');
+        if (own(source) && typeof source.id === 'string') seen.add(source.id);
+      });
+    }
+  }
   let serialized: string;
   try { serialized = JSON.stringify(value); } catch { return { errors: [{ path: '$', reason: 'INVALID_DOCUMENT' }], warnings }; }
   if (new TextEncoder().encode(serialized).byteLength > MAX_BYTES) fail('$', 'DOCUMENT_TOO_LARGE');
@@ -323,7 +451,6 @@ export function validatePersonalRoadmapDocument(value: unknown): PersonalRoadmap
   if (Array.isArray(value.placements) && value.placements.length > MAX_PLACEMENTS) fail('placements', 'LIMIT_EXCEEDED');
   if (Array.isArray(value.relations) && value.relations.length > MAX_RELATIONS) fail('relations', 'LIMIT_EXCEEDED');
   if (Array.isArray(value.choiceSets) && value.choiceSets.length > MAX_CHOICES) fail('choiceSets', 'LIMIT_EXCEEDED');
-  if (Array.isArray(value.privateItems) && value.privateItems.length > 500) fail('privateItems', 'LIMIT_EXCEEDED');
   if (Array.isArray(value.branches) && value.branches.length > 100) fail('branches', 'LIMIT_EXCEEDED');
 
   const ids = new Map<string, string>();
@@ -344,20 +471,27 @@ export function validatePersonalRoadmapDocument(value: unknown): PersonalRoadmap
   if (Array.isArray(value.groups)) {
     const siblings = new Map<string, number[]>();
     value.groups.forEach((g) => { if (own(g) && typeof g.id === 'string' && Number.isSafeInteger(g.order)) { const key = typeof g.parentId === 'string' ? g.parentId : ''; siblings.set(key, [...(siblings.get(key) ?? []), g.order as number]); } });
-    for (const orders of siblings.values()) if (orders.some((order, index) => order !== index)) fail('groups', 'INVALID_SIBLING_ORDER');
+    for (const orders of siblings.values()) if (orders.sort((a, b) => a - b).some((order, index) => order !== index)) fail('groups', 'INVALID_SIBLING_ORDER');
   }
   const parents = new Map<string, string | undefined>();
   if (Array.isArray(value.groups)) value.groups.forEach((g) => { if (own(g) && typeof g.id === 'string') parents.set(g.id, typeof g.parentId === 'string' ? g.parentId : undefined); });
   for (const id of parents.keys()) { const seen = new Set<string>(); let at: string | undefined = id; let depth = 0; while (at) { if (seen.has(at)) { fail('groups', 'GROUP_CYCLE'); break; } seen.add(at); at = parents.get(at); if (++depth > 8) { fail('groups', 'GROUP_DEPTH_EXCEEDED'); break; } } }
 
   const privateIds = new Set<string>();
+  const unsupportedIds = new Set<string>();
+  if (Array.isArray(value.privateItems)) value.privateItems.forEach(item => {
+    if (own(item) && item.purpose === 'UNSUPPORTED_SKILL' && typeof item.id === 'string') unsupportedIds.add(item.id.toLowerCase());
+  });
   if (Array.isArray(value.privateItems)) value.privateItems.forEach((item, i) => {
     const path = `privateItems[${i}]`;
-    if (!own(item) || !exactKeys(item, ['id', 'title', 'description', 'link'])) { fail(path, 'INVALID_PRIVATE_ITEM'); return; }
+    if (!own(item) || !exactKeys(item, ['id', 'title', 'description', 'link', 'purpose'])) { fail(path, 'INVALID_PRIVATE_ITEM'); return; }
+    if (item.purpose !== undefined && item.purpose !== 'UNSUPPORTED_SKILL') fail(`${path}.purpose`, 'INVALID_PRIVATE_PURPOSE');
     register(item.id, `${path}.id`); if (typeof item.id === 'string') privateIds.add(item.id.toLowerCase());
     if (typeof item.id !== 'string' || !UUID.test(item.id)) fail(`${path}.id`, 'INVALID_PRIVATE_ID');
+    if (typeof item.id === 'string' && unsupportedIds.has(item.id.toLowerCase()) && item.id !== item.id.toLowerCase()) fail(`${path}.id`, 'INVALID_UNSUPPORTED_ID');
     if (typeof item.title !== 'string' || !item.title.trim() || item.title.length > 200) fail(`${path}.title`, 'INVALID_TEXT');
     if (typeof item.description !== 'string' || item.description.length > 5000) fail(`${path}.description`, 'INVALID_TEXT');
+    if (item.purpose === 'UNSUPPORTED_SKILL' && (item.description !== '' || item.link !== undefined)) fail(path, 'UNSUPPORTED_PRIVATE_CONTENT');
     if (item.link !== undefined) {
       const safeExternal = own(item.link) && item.link.kind === 'EXTERNAL' && exactKeys(item.link, ['kind', 'url']) && typeof item.link.url === 'string' && item.link.url.length <= 2048 && safeExternalUrl(item.link.url);
       const safeHistorical = own(item.link) && item.link.kind === 'HISTORICAL' && exactKeys(item.link, ['kind', 'path']) && typeof item.link.path === 'string'
@@ -365,6 +499,12 @@ export function validatePersonalRoadmapDocument(value: unknown): PersonalRoadmap
       if (!safeExternal && !safeHistorical) fail(`${path}.link`, 'UNSAFE_LINK');
     }
   });
+
+  const referencedPrivateIds = new Set(Array.isArray(value.placements) ? value.placements.flatMap(placement =>
+    own(placement) && own(placement.ref) && placement.ref.kind === 'PRIVATE' && typeof placement.ref.privateItemId === 'string'
+      ? [placement.ref.privateItemId.toLowerCase()] : []) : []);
+  const activePrivateIds = new Set([...privateIds].filter(id => referencedPrivateIds.has(id)));
+  if (activePrivateIds.size > MAX_ACTIVE_PRIVATE_ITEMS) fail('privateItems', 'LIMIT_EXCEEDED');
 
   const refs = new Set<string>(); const placements = new Map<string, Record<string, unknown>>();
   if (Array.isArray(value.placements)) value.placements.forEach((p, i) => {
@@ -376,6 +516,7 @@ export function validatePersonalRoadmapDocument(value: unknown): PersonalRoadmap
     if (expected && p.id !== expected) fail(`${path}.id`, 'PLACEMENT_ID_MISMATCH');
     if (refKey && refs.has(refKey)) fail(`${path}.ref`, 'DUPLICATE_ITEM_REF'); else if (refKey) refs.add(refKey);
     if (own(p.ref) && p.ref.kind === 'PRIVATE' && typeof p.ref.privateItemId === 'string' && !privateIds.has(p.ref.privateItemId.toLowerCase())) fail(`${path}.ref`, 'UNKNOWN_PRIVATE_ITEM');
+    if (own(p.ref) && p.ref.kind === 'PRIVATE' && typeof p.ref.privateItemId === 'string' && unsupportedIds.has(p.ref.privateItemId.toLowerCase()) && p.ref.privateItemId !== p.ref.privateItemId.toLowerCase()) fail(`${path}.ref`, 'INVALID_UNSUPPORTED_ID');
     if (typeof p.groupId !== 'string' || !groupIds.has(p.groupId)) fail(`${path}.groupId`, 'UNKNOWN_GROUP');
     if (!Number.isSafeInteger(p.order) || (p.order as number) < 0) fail(`${path}.order`, 'INVALID_ORDER');
     if (typeof p.importance !== 'string' || !['REQUIRED', 'RECOMMENDED', 'OPTIONAL'].includes(p.importance)) fail(`${path}.importance`, 'INVALID_IMPORTANCE');
@@ -479,7 +620,9 @@ export function personalRoadmapProgressSummary(document: PersonalRoadmapDocument
   const unresolvedRequiredChoices = document.choiceSets.filter((choice) => choice.required && !safeRecordValue(progress.selectedChoices, choice.id)).map((choice) => choice.id);
   const selected = selectedPlacementIds(document, progress.selectedChoices);
   const statusFor = (placement: PersonalPlacement): RoadmapProgressStatus | undefined => safeRecordValue(progress.statuses, placement.id) as RoadmapProgressStatus | undefined;
-  const count = (importance: RoadmapImportance) => document.placements.filter((p) => selected.has(p.id) && p.importance === importance);
+  const unsupported = new Set(document.privateItems.filter(item => item.purpose === 'UNSUPPORTED_SKILL').map(item => item.id));
+  const count = (importance: RoadmapImportance) => document.placements.filter((p) => selected.has(p.id) && p.importance === importance
+    && !(p.ref.kind === 'PRIVATE' && unsupported.has(p.ref.privateItemId)));
   const required = count('REQUIRED'); const recommended = count('RECOMMENDED'); const optional = count('OPTIONAL');
   const completed = (placements: PersonalPlacement[]) => placements.filter((p) => statusFor(p) === 'COMPLETED').length;
   const unavailable = new Set(resolutions.filter((r) => r.state === 'UNAVAILABLE').map((r) => r.itemId));
@@ -498,18 +641,20 @@ export function personalRoadmapProgressSummary(document: PersonalRoadmapDocument
 
 export function personalRoadmapNextPlacement(document: PersonalRoadmapDocument, progress: PersonalRoadmapProgress, resolutions: PersonalResolution[] = []): string | null {
   const placements = new Map(document.placements.map((placement) => [placement.id, placement]));
+  const unsupported = new Set(document.privateItems.filter(item => item.purpose === 'UNSUPPORTED_SKILL').map(item => item.id));
   const cursor = progress.cursorPlacementId;
-  if (cursor && placements.has(cursor)) return cursor;
+  if (cursor && placements.has(cursor) && !(placements.get(cursor)!.ref.kind === 'PRIVATE' && unsupported.has((placements.get(cursor)!.ref as Extract<PersonalItemRef, { kind: 'PRIVATE' }>).privateItemId))) return cursor;
   const selected = selectedPlacementIds(document, progress.selectedChoices);
   const unavailable = new Set(resolutions.filter((r) => r.state === 'UNAVAILABLE').map((r) => r.itemId));
-  return document.placements.find((p) => {
+  const groupOrder = new Map(orderedRoadmapGroups(document.groups).map((group, index) => [group.id, index]));
+  return [...document.placements].sort((a, b) => (groupOrder.get(a.groupId) ?? 0) - (groupOrder.get(b.groupId) ?? 0) || a.order - b.order).find((p) => {
     if (!selected.has(p.id) || progress.skippedPlacementIds.includes(p.id)) return false;
-    if (p.ref.kind === 'PRIVATE') return safeRecordValue(progress.statuses, p.id) !== 'COMPLETED';
+    if (p.ref.kind === 'PRIVATE') return !unsupported.has(p.ref.privateItemId) && safeRecordValue(progress.statuses, p.id) !== 'COMPLETED';
     return safeRecordValue(progress.statuses, p.id) !== 'COMPLETED' && !unavailable.has(p.ref.itemId);
   })?.id ?? null;
 }
 
-export function personalRoadmapWarnings(document: PersonalRoadmapDocument, progress: PersonalRoadmapProgress, resolutions: PersonalResolution[] = []): PersonalRoadmapWarning[] {
+export function personalRoadmapWarnings(document: PersonalRoadmapDocument, progress: PersonalRoadmapProgress, resolutions: PersonalResolution[] = [], currentPrerequisites?: Record<string, string[]>): PersonalRoadmapWarning[] {
   const warnings: PersonalRoadmapWarning[] = [];
   const selected = selectedPlacementIds(document, progress.selectedChoices);
   const cursor = document.placements.find(p => p.id === progress.cursorPlacementId);
@@ -517,10 +662,11 @@ export function personalRoadmapWarnings(document: PersonalRoadmapDocument, progr
   for (const choice of document.choiceSets) if (choice.required && !safeRecordValue(progress.selectedChoices, choice.id)) warnings.push({ reason: 'UNRESOLVED_REQUIRED_CHOICE', relatedId: choice.id });
   for (const placement of document.placements) {
     if (!selected.has(placement.id)) continue;
-    for (const prerequisite of placement.origin?.prerequisites ?? []) {
-      const candidate = document.placements.find(candidate => candidate.ref.kind === 'CANONICAL' && candidate.ref.itemId === prerequisite.itemId);
+    const prerequisites = currentPrerequisites?.[placement.id] ?? placement.origin?.prerequisites.map(prerequisite => prerequisite.itemId) ?? [];
+    for (const prerequisiteItemId of prerequisites) {
+      const candidate = document.placements.find(candidate => candidate.ref.kind === 'CANONICAL' && candidate.ref.itemId === prerequisiteItemId);
       if (!candidate) {
-        warnings.push({ reason: 'MISSING_PREREQUISITE', placementId: placement.id, relatedId: prerequisite.itemId });
+        warnings.push({ reason: 'MISSING_PREREQUISITE', placementId: placement.id, relatedId: prerequisiteItemId });
       } else if (!selected.has(candidate.id)) warnings.push({ reason: 'INACTIVE_PREREQUISITE', placementId: placement.id, relatedId: candidate.id });
     }
     if (placement.ref.kind === 'CANONICAL') {

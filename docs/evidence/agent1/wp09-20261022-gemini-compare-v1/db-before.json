@@ -1,0 +1,186 @@
+{
+  "observedAt": "2026-10-22T15:27:22.220Z",
+  "targetGuard": "VERIFIED_READ_ONLY",
+  "liveTasks": 0,
+  "ownerPlans": [
+    {
+      "id": "01c7bf1d-7eae-4f7a-bd26-05de8be3fb1e",
+      "status": "ACTIVE",
+      "revision": 1,
+      "document_hash": "3a1eedffc752da05adf8a389a846ded1",
+      "learning_hash": "8a36ae74b1b415f6f417aa1ba6d873d6"
+    },
+    {
+      "id": "0795b3c9-e5c4-45c0-bb02-0cc349334607",
+      "status": "ARCHIVED",
+      "revision": 2,
+      "document_hash": "fcf9f4e168031bc36c831831ee94d738",
+      "learning_hash": "8a36ae74b1b415f6f417aa1ba6d873d6"
+    },
+    {
+      "id": "0f14528f-de50-4cd9-b05b-f92530b071aa",
+      "status": "ARCHIVED",
+      "revision": 4,
+      "document_hash": "5131a358b09521e5f66baa2e84df5ca8",
+      "learning_hash": "8a36ae74b1b415f6f417aa1ba6d873d6"
+    },
+    {
+      "id": "1e709b8e-0122-4b67-aa2c-a79b7b44ef32",
+      "status": "ARCHIVED",
+      "revision": 2,
+      "document_hash": "fcf9f4e168031bc36c831831ee94d738",
+      "learning_hash": "8a36ae74b1b415f6f417aa1ba6d873d6"
+    },
+    {
+      "id": "31061815-3a06-49bb-8145-15118dd51238",
+      "status": "ARCHIVED",
+      "revision": 2,
+      "document_hash": "fcf9f4e168031bc36c831831ee94d738",
+      "learning_hash": "8a36ae74b1b415f6f417aa1ba6d873d6"
+    },
+    {
+      "id": "31688c3d-7da9-4eab-99b6-d3754e655a76",
+      "status": "ARCHIVED",
+      "revision": 2,
+      "document_hash": "4439a8b185e893dd2efadcb3926d59d6",
+      "learning_hash": "8a36ae74b1b415f6f417aa1ba6d873d6"
+    },
+    {
+      "id": "37a05c2c-0679-4dab-9c8e-53b0dd4085bf",
+      "status": "ARCHIVED",
+      "revision": 2,
+      "document_hash": "fcf9f4e168031bc36c831831ee94d738",
+      "learning_hash": "8a36ae74b1b415f6f417aa1ba6d873d6"
+    },
+    {
+      "id": "5087b64f-6564-4c90-b662-8f9d6453f0b6",
+      "status": "ARCHIVED",
+      "revision": 2,
+      "document_hash": "fcf9f4e168031bc36c831831ee94d738",
+      "learning_hash": "8a36ae74b1b415f6f417aa1ba6d873d6"
+    },
+    {
+      "id": "5720016d-a006-45b3-9ae4-def740166a7e",
+      "status": "ARCHIVED",
+      "revision": 2,
+      "document_hash": "fcf9f4e168031bc36c831831ee94d738",
+      "learning_hash": "8a36ae74b1b415f6f417aa1ba6d873d6"
+    },
+    {
+      "id": "6b84b021-bbb8-44e4-a94d-79548990e6f4",
+      "status": "ARCHIVED",
+      "revision": 2,
+      "document_hash": "fcf9f4e168031bc36c831831ee94d738",
+      "learning_hash": "8a36ae74b1b415f6f417aa1ba6d873d6"
+    },
+    {
+      "id": "739a3e4d-7e8d-4204-88bd-42bb46158cf8",
+      "status": "ARCHIVED",
+      "revision": 2,
+      "document_hash": "fcf9f4e168031bc36c831831ee94d738",
+      "learning_hash": "8a36ae74b1b415f6f417aa1ba6d873d6"
+    },
+    {
+      "id": "80d21355-3bcf-4b4c-be51-9bc2e82b613d",
+      "status": "ACTIVE",
+      "revision": 1,
+      "document_hash": "83bca84d52aeed62e9806e16aa2cf100",
+      "learning_hash": "8a36ae74b1b415f6f417aa1ba6d873d6"
+    },
+    {
+      "id": "83312260-086e-4ada-9346-2f6a54944d11",
+      "status": "ACTIVE",
+      "revision": 3,
+      "document_hash": "28a3354ef1ea889170268a833312ba55",
+      "learning_hash": "9210b8659eefce652fd21138f447ffb1"
+    },
+    {
+      "id": "9380e1ff-a4cc-44e0-bd83-427345f451af",
+      "status": "ACTIVE",
+      "revision": 2,
+      "document_hash": "bbda87bc74db77aa23e3955aedb4d23a",
+      "learning_hash": "8a36ae74b1b415f6f417aa1ba6d873d6"
+    },
+    {
+      "id": "955b35bf-4ff6-4766-a761-6ea33b5b774b",
+      "status": "ARCHIVED",
+      "revision": 4,
+      "document_hash": "60a34d84239278be358fdaa4c14af6bd",
+      "learning_hash": "c396333b210333968e355dc23bed4173"
+    },
+    {
+      "id": "a035d43d-e1fe-4548-9291-c67e4e31cced",
+      "status": "ACTIVE",
+      "revision": 3,
+      "document_hash": "874d3f08307f4983756488ff3de25533",
+      "learning_hash": "3c2a918e831e83b815f89465818b7e21"
+    },
+    {
+      "id": "a1261295-2430-4ffc-99c7-dc4b230a702f",
+      "status": "ARCHIVED",
+      "revision": 2,
+      "document_hash": "1a4c5678a0defd3d75806466bd2ae4f3",
+      "learning_hash": "3786cb1a64904314732f8bcf842ff4d2"
+    },
+    {
+      "id": "c945d635-77de-4a48-9041-238089550125",
+      "status": "ARCHIVED",
+      "revision": 2,
+      "document_hash": "fcf9f4e168031bc36c831831ee94d738",
+      "learning_hash": "8a36ae74b1b415f6f417aa1ba6d873d6"
+    },
+    {
+      "id": "cbde29e2-22e9-4c09-bb6a-e40394232ceb",
+      "status": "ACTIVE",
+      "revision": 1,
+      "document_hash": "17dc659df330d28d0afa2f0c9761c7c8",
+      "learning_hash": "3fda3db197afab411dd5b4f3ab2be879"
+    },
+    {
+      "id": "cfe219fd-68c1-4c2d-b211-d8dac515ef07",
+      "status": "ARCHIVED",
+      "revision": 2,
+      "document_hash": "cb9cdbe7e109e26cb3a4d5da2f10e34f",
+      "learning_hash": "8a36ae74b1b415f6f417aa1ba6d873d6"
+    },
+    {
+      "id": "e93ade8b-2382-4384-8ff6-76ac4833df92",
+      "status": "ARCHIVED",
+      "revision": 4,
+      "document_hash": "28d4ab31c2ab9b5d079173e4374e8b1b",
+      "learning_hash": "8a36ae74b1b415f6f417aa1ba6d873d6"
+    },
+    {
+      "id": "f1d9921a-ad7f-4c85-8bc2-03192a5626ce",
+      "status": "ACTIVE",
+      "revision": 1,
+      "document_hash": "3fe047a6c61e7fec5f6693dedeb484d9",
+      "learning_hash": "8a36ae74b1b415f6f417aa1ba6d873d6"
+    },
+    {
+      "id": "f7641798-71a4-44a1-bd9b-089e728e145d",
+      "status": "ARCHIVED",
+      "revision": 2,
+      "document_hash": "42a6df875e3413dd3dcdb68e0567c8fc",
+      "learning_hash": "8a36ae74b1b415f6f417aa1ba6d873d6"
+    },
+    {
+      "id": "fa308f77-b3d7-452a-93e2-ab97bd3c1e9e",
+      "status": "ACTIVE",
+      "revision": 2,
+      "document_hash": "f442b51654adf58572db06cae67bba3b",
+      "learning_hash": "7bb8bfe2070cd2506917839cc7dac96d"
+    },
+    {
+      "id": "ffb398d8-1c3b-44ce-a396-7af0951607e9",
+      "status": "ARCHIVED",
+      "revision": 2,
+      "document_hash": "5ff93f9eef66f9a509b72d71f4aeda71",
+      "learning_hash": "8a36ae74b1b415f6f417aa1ba6d873d6"
+    }
+  ],
+  "ownerCommandCount": 61,
+  "tasks": [],
+  "operations": [],
+  "attempts": []
+}

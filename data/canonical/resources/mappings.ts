@@ -28,7 +28,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
       "ansible.outcome.playbook",
       "ansible.outcome.idempotent"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "ansible-roles-vault",
@@ -38,7 +38,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
       "ansible-roles-vault.out.1",
       "ansible-roles-vault.out.2"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "api-contract-testing",
@@ -48,7 +48,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
       "pact.outcome.contract",
       "pact.outcome.independent-deploy"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "appsec-owasp-top10",
@@ -68,7 +68,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
       "aspnet-arch.outcome.middleware",
       "aspnet-arch.outcome.lifecycles"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "aspnet-efcore-data",
@@ -78,7 +78,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
       "efcore.outcome.migrations",
       "efcore.outcome.performance"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "aws-compute-storage",
@@ -313,7 +313,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
       "bash-advanced-automation.out.1",
       "bash-advanced-automation.out.2"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "bash-scripting-core",
@@ -323,7 +323,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
       "bash.outcome.strict-mode",
       "bash.outcome.automation"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "cicd-fundamentals",
@@ -422,7 +422,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
       "csharp-basics.outcome.linq",
       "csharp-basics.outcome.records"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "css-modern-layouts",
@@ -516,7 +516,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
       "data-lakehouse-architecture.out.1",
       "data-lakehouse-architecture.out.2"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "data-pipeline-quality",
@@ -548,7 +548,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
       "data-wh.outcome.star-schema",
       "data-wh.outcome.scd2"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "deep-learning-fundamentals",
@@ -597,7 +597,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
       "django-orm.outcome.querysets",
       "django-orm.outcome.migrations"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "docker",
@@ -606,7 +606,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
     "outcomeIds": [
       "docker.outcome.1"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "docker",
@@ -615,7 +615,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
     "outcomeIds": [
       "docker.outcome.2"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "docker",
@@ -624,7 +624,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
     "outcomeIds": [
       "docker.outcome.2"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "docker",
@@ -634,7 +634,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
       "docker.outcome.3",
       "docker.outcome.4"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "docker",
@@ -643,7 +643,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
     "outcomeIds": [
       "docker.outcome.3"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "docker",
@@ -652,7 +652,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
     "outcomeIds": [
       "docker.outcome.4"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "docker-compose-orchestration",
@@ -693,7 +693,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
       "eda-visualization.outcome.2",
       "eda-visualization.outcome.3"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "eda-visualization",
@@ -704,7 +704,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
       "eda-visualization.outcome.2",
       "eda-visualization.outcome.3"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "event-driven-architecture",
@@ -714,7 +714,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
       "eda.outcome.outbox",
       "eda.outcome.idempotent-consumer"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "fastapi-endpoints-pydantic",
@@ -724,7 +724,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
       "fastapi.outcome.validation",
       "fastapi.outcome.di"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "frontend-performance-delivery",
@@ -1006,7 +1006,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
       "infrastructure-as-code.outcome.2",
       "infrastructure-as-code.outcome.3"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "integration-testing",
@@ -1215,7 +1215,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
       "javascript-fundamentals.outcome.2",
       "javascript-fundamentals.outcome.3"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "kafka-consumer-groups-delivery",
@@ -1225,7 +1225,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
       "kafka-consumer-groups-delivery.out.1",
       "kafka-consumer-groups-delivery.out.2"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "kafka-event-streaming",
@@ -1235,7 +1235,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
       "kafka.outcome.partitions",
       "kafka.outcome.consumer-group"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "kubernetes-fundamentals",
@@ -1245,7 +1245,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
       "kubernetes-fundamentals.outcome.1",
       "kubernetes-fundamentals.outcome.2"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "kubernetes-fundamentals",
@@ -1254,7 +1254,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
     "outcomeIds": [
       "kubernetes-fundamentals.outcome.3"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "kubernetes-fundamentals",
@@ -1263,7 +1263,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
     "outcomeIds": [
       "kubernetes-fundamentals.outcome.4"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "kubernetes-fundamentals",
@@ -1272,7 +1272,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
     "outcomeIds": [
       "kubernetes-fundamentals.outcome.4"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "kubernetes-networking-ingress",
@@ -1291,7 +1291,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
     "outcomeIds": [
       "linux-admin.outcome.systemd"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "linux-system-administration",
@@ -1300,7 +1300,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
     "outcomeIds": [
       "linux-admin.outcome.troubleshoot"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "llm-applications",
@@ -1367,7 +1367,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
       "lb-cache.outcome.cdn",
       "lb-cache.outcome.stampede"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "machine-learning-fundamentals",
@@ -1415,7 +1415,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
       "microservices.outcome.boundaries",
       "microservices.outcome.database-per-service"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "ml-feature-engineering",
@@ -1455,7 +1455,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
       "mobile.outcome.cross-platform",
       "mobile.outcome.performance"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "mongodb-aggregation-pipeline",
@@ -1485,7 +1485,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
       "mysql-innodb.outcome.clustered",
       "mysql-innodb.outcome.locking"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "nestjs-middleware-guards",
@@ -1495,7 +1495,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
       "nestjs-pipeline.outcome.guards",
       "nestjs-pipeline.outcome.interceptors"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "nestjs-modules-controllers",
@@ -1505,7 +1505,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
       "nestjs-arch.outcome.di",
       "nestjs-arch.outcome.validation"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "network-addressing-routing",
@@ -1543,7 +1543,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
     "outcomeIds": [
       "net-proto.outcome.dns"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "network-protocols-core",
@@ -1552,7 +1552,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
     "outcomeIds": [
       "net-proto.outcome.tls"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "networking-dns-resolution",
@@ -1794,7 +1794,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
     "outcomeIds": [
       "nodejs-backend-fundamentals.outcome.1"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "nodejs-backend-fundamentals",
@@ -1803,7 +1803,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
     "outcomeIds": [
       "nodejs-backend-fundamentals.outcome.1"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "nodejs-backend-fundamentals",
@@ -1813,7 +1813,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
       "nodejs-backend-fundamentals.outcome.2",
       "nodejs-backend-fundamentals.outcome.4"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "nodejs-backend-fundamentals",
@@ -1822,7 +1822,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
     "outcomeIds": [
       "nodejs-backend-fundamentals.outcome.2"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "nodejs-backend-fundamentals",
@@ -1831,7 +1831,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
     "outcomeIds": [
       "nodejs-backend-fundamentals.outcome.3"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "nodejs-backend-fundamentals",
@@ -1840,7 +1840,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
     "outcomeIds": [
       "nodejs-backend-fundamentals.outcome.4"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "nodejs-streams-buffers",
@@ -1859,7 +1859,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
     "outcomeIds": [
       "observability-performance-fundamentals.outcome.1"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "observability-performance-fundamentals",
@@ -1870,7 +1870,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
       "observability-performance-fundamentals.outcome.3",
       "observability-performance-fundamentals.outcome.4"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "observability-performance-fundamentals",
@@ -1879,7 +1879,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
     "outcomeIds": [
       "observability-performance-fundamentals.outcome.4"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "php-modern-syntax",
@@ -1909,7 +1909,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
       "postgres-jsonb.outcome.query",
       "postgres-jsonb.outcome.gin"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "programming-foundations",
@@ -1939,7 +1939,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
       "python-fundamentals.outcome.2",
       "python-fundamentals.outcome.3"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "python-fundamentals",
@@ -1950,7 +1950,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
       "python-fundamentals.outcome.3",
       "python-fundamentals.outcome.4"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "python-fundamentals",
@@ -1959,7 +1959,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
     "outcomeIds": [
       "python-fundamentals.outcome.4"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "python-fundamentals",
@@ -1968,7 +1968,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
     "outcomeIds": [
       "python-fundamentals.outcome.4"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "python-fundamentals",
@@ -1977,7 +1977,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
     "outcomeIds": [
       "python-fundamentals.outcome.4"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "python-packages-virtualenvs",
@@ -2030,7 +2030,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
       "react-fundamentals.outcome.3",
       "react-fundamentals.outcome.4"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "react-native-navigation-storage",
@@ -2050,7 +2050,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
       "redis.outcome.structures",
       "redis.outcome.cache-aside"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "rust-ownership-borrowing",
@@ -2430,7 +2430,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
       "sql-index.outcome.explain",
       "sql-index.outcome.composite"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "sql-query-plans",
@@ -2513,7 +2513,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
       "sql-acid.outcome.isolation",
       "sql-acid.outcome.locking"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "statistics-experimental-reasoning",
@@ -2524,7 +2524,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
       "statistics-experimental-reasoning.outcome.2",
       "statistics-experimental-reasoning.outcome.3"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "system-design-principles",
@@ -2534,7 +2534,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
       "sys-design.outcome.cap",
       "sys-design.outcome.scale-out"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "tailwind-utility-first",
@@ -2544,7 +2544,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
       "tailwind.outcome.utilities",
       "tailwind.outcome.variants"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "terraform-hcl-state",
@@ -2585,7 +2585,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
       "typescript-fundamentals.outcome.2",
       "typescript-fundamentals.outcome.4"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "typescript-fundamentals",
@@ -2594,7 +2594,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
     "outcomeIds": [
       "typescript-fundamentals.outcome.3"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "vue-reactivity-composition",

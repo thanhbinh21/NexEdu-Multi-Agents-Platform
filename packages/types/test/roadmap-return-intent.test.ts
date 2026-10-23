@@ -13,6 +13,14 @@ describe('roadmap login return',()=>{
 });
 
 describe('personal roadmap login return', () => {
+ it('returns to Operator task recovery without accepting private or malformed URL state', () => {
+  const path = '/my-roadmaps/operator?task=4e96f590-25ea-4ddc-b901-9fcbd78382c1';
+  expect(loginDestination('STUDENT', '/my-roadmaps/operator')).toBe('/my-roadmaps/operator');
+  expect(normalizeReturnIntent(path)).toBe(path);
+  for (const value of ['/my-roadmaps/operator?goal=private', '/my-roadmaps/operator?task=invalid', `${path}&task=4e96f590-25ea-4ddc-b901-9fcbd78382c1`]) {
+   expect(normalizeReturnIntent(value)).toBeNull();
+  }
+ });
  it('preserves only the supported personal roadmap route and view state', () => {
   const planId = '4e96f590-25ea-4ddc-b901-9fcbd78382c1';
   const detail = `/my-roadmaps/${planId}?view=sections&item=canonical.web.html`;

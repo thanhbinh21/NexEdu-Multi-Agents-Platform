@@ -1,4 +1,5 @@
-import { writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { dirname } from 'node:path';
 import { ROADMAP_DATASET } from '../../data/canonical/dataset.js';
 const selected = new Set(process.argv.includes('--all-sources') ? ROADMAP_DATASET.sources.map(s => s.id) : ROADMAP_DATASET.resources.flatMap(r => r.access === 'FREE' ? [r.sourceId] : []));
 const sources = ROADMAP_DATASET.sources.filter(s => selected.has(s.id));
@@ -21,8 +22,9 @@ async function main() {
   await Promise.all(Array.from({ length: 5 }, () => worker()));
   results.sort((a,b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   const outputIndex = process.argv.indexOf('--output');
-  const output = outputIndex >= 0 ? process.argv[outputIndex + 1] : 'tasks/audits/roadmap-centric/RESOURCE-DESTINATIONS.json';
+  const output = outputIndex >= 0 ? process.argv[outputIndex + 1] : 'tmp/roadmap-resource-destinations.json';
   if (!output || output.startsWith('--')) throw new Error('--output requires a file path');
+  await mkdir(dirname(output), { recursive: true });
   await writeFile(output, JSON.stringify({ checkedAt: new Date().toISOString(), method: 'Direct HTTP destination/title verification; does not establish topic relevance, rights, or pedagogical effectiveness', results }, null, 2) + '\n');
   console.log(JSON.stringify({ checked: results.length, verified: results.filter(r => r.verified).length, unresolved: results.filter(r => !r.verified).map(r => ({ id: r.id, status: r.status })) }));
 }

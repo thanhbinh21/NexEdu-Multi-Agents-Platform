@@ -4,7 +4,7 @@ import type { PersonalRoadmapItemView, PersonalRoadmapView, RoadmapItem } from '
 import { Button } from '@/components/ui/button';
 import { PersonalRoadmapReview } from './personal-roadmap-review';
 import { personalApi } from './personal-client';
-import { personalReviewPlacements, personalReviewScope } from './personal-learning';
+import { invalidatePersonalReviewCache, personalReviewPlacements, personalReviewScope } from './personal-learning';
 
 /** Historical custom plans may reference published Items outside today's visible catalog roadmaps. */
 export function PersonalReviewContent({ view, items, actorId, mode, initialNode }: { view: PersonalRoadmapView; items: RoadmapItem[]; actorId: string; mode: 'questions' | 'knowledge'; initialNode?: string }) {
@@ -14,8 +14,12 @@ export function PersonalReviewContent({ view, items, actorId, mode, initialNode 
   const [retry, setRetry] = useState(0);
   const [scopeValue, setScopeValue] = useState(initialNode ? `node:${initialNode}` : 'current');
   const cache = useRef(new Map<string, RoadmapItem>());
+  const catalogItems = useRef(items);
   useEffect(() => {
     let active = true;
+    const invalidated = invalidatePersonalReviewCache(cache.current, items, catalogItems.current !== items);
+    catalogItems.current = items;
+    if (invalidated) setExtra([...cache.current.values()]);
     const timer = window.setTimeout(async () => {
       setLoading(true); setFailure(false);
       const known = new Set([...items.map(item => item.id), ...cache.current.keys()]);

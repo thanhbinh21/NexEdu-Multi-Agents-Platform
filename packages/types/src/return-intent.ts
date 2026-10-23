@@ -13,6 +13,8 @@ const routeRules: Array<{ path: RegExp; query: ReadonlySet<string> }> = [
   { path: /^\/instructor\/courses\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i, query: new Set(['step']) },
   { path: /^\/roadmaps\/[a-z0-9._-]+(?:\/items\/[a-z0-9._-]+)?$/i, query: new Set() },
   { path: /^\/my-roadmaps$/, query: new Set(['status', 'page']) },
+  { path: /^\/my-roadmaps\/intelligence$/, query: new Set() },
+  { path: /^\/my-roadmaps\/operator$/, query: new Set(['task']) },
   { path: /^\/my-roadmaps\/new$/, query: new Set(['source', 'returnTo']) },
   { path: /^\/my-roadmaps\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i, query: new Set(['view', 'item']) },
   { path: /^\/my-roadmaps\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\/items\/[a-z0-9][a-z0-9._:-]{0,159}$/i, query: new Set() },
@@ -109,6 +111,7 @@ function normalizeContinuation(value: string | null | undefined, depth: number):
     if (isRoadmapContext && (key === 'item' || isRoadmapChoice) && !/^[a-z0-9][a-z0-9._-]{0,119}$/i.test(queryValue)) return null;
     if (parsed.pathname === '/my-roadmaps' && key === 'status' && !['ACTIVE', 'ARCHIVED'].includes(queryValue)) return null;
     if (parsed.pathname === '/my-roadmaps' && key === 'page' && !/^[1-9]\d{0,8}$/.test(queryValue)) return null;
+    if (parsed.pathname === '/my-roadmaps/operator' && key === 'task' && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(queryValue)) return null;
     if (parsed.pathname.startsWith('/my-roadmaps/') && /^\/my-roadmaps\/[0-9a-f-]{36}$/i.test(parsed.pathname)
       && key === 'view' && !['graph', 'sections'].includes(queryValue)) return null;
     if (parsed.pathname.startsWith('/my-roadmaps/') && /^\/my-roadmaps\/[0-9a-f-]{36}$/i.test(parsed.pathname)

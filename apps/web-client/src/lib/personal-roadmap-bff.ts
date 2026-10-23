@@ -25,7 +25,7 @@ export function validatePersonalMutation(request: NextRequest): NextResponse | n
   return null;
 }
 
-export async function readPersonalJson<T>(request: NextRequest): Promise<{ data: T } | { response: NextResponse }> {
+export async function readPersonalJson<T>(request: NextRequest, maxBytes = MAX_BODY_BYTES): Promise<{ data: T } | { response: NextResponse }> {
   const chunks: Uint8Array[] = [];
   let bytes = 0;
   const reader = request.body?.getReader();
@@ -35,9 +35,9 @@ export async function readPersonalJson<T>(request: NextRequest): Promise<{ data:
       const result = await reader.read();
       if (result.done) break;
       bytes += result.value.byteLength;
-      if (bytes > MAX_BODY_BYTES) {
+      if (bytes > maxBytes) {
         await reader.cancel();
-        return { response: error(413, 'Request body exceeds the personal roadmap limit.') };
+        return { response: error(413, 'Request body exceeds the allowed limit.') };
       }
       chunks.push(result.value);
     }
@@ -61,7 +61,7 @@ export async function readPersonalJson<T>(request: NextRequest): Promise<{ data:
 export async function proxyPersonalApi<T>(
   request: NextRequest,
   path: string,
-  method: 'GET' | 'POST' | 'PUT',
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH',
   body?: unknown,
 ): Promise<NextResponse<ApiResponse<T>>> {
   const expectedUserId = request.headers.get('x-expected-user-id') ?? undefined;

@@ -7,7 +7,6 @@ import { logger } from '@lms/logger';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { handlePrismaError } from '../lib/prisma-errors.js';
 import { fetchWithTimeout } from '../lib/http.js';
-import { queueAutoSttForLesson } from '../lib/transcript-jobs.js';
 import { AuthGuard, internalHeaders, RoleGuard, Roles } from '@lms/nestjs-common';
 import { ActiveAccountGuard } from '../auth/active-account.guard.js';
 import { checkCreatorMutationEligibility, checkCurrentAccountAccess } from '../lib/auth-client.js';
@@ -274,7 +273,7 @@ export class LessonController {
         ? (req.body as Record<string, unknown>).expectedRevision as number
         : undefined;
 
-      const { lesson, courseInfo, chapterTitle, categoryName } = await this.prisma.$transaction(async (tx) => {
+      const lesson = await this.prisma.$transaction(async (tx) => {
         const locked = await withCourseDraftLock(
           tx,
           req.params.courseId,
@@ -335,22 +334,8 @@ export class LessonController {
           });
         }
 
-        return {
-          lesson: updated,
-          courseInfo: locked.course,
-          chapterTitle: currentLesson.chapter?.title ?? null,
-          categoryName: currentLesson.chapter?.course?.category?.name ?? null,
-        };
+        return updated;
       });
-
-      await queueAutoSttForLesson({
-        ...lesson,
-        chapterTitle,
-        courseTitle: courseInfo.title ?? null,
-        courseDescription: courseInfo.description ?? null,
-        courseLevel: courseInfo.level ?? null,
-        courseCategory: categoryName,
-      }, traceId);
 
       const lessonResponse = {
         ...lesson,

@@ -1,0 +1,57 @@
+{
+    "evaluationId":  "wp09-agent1-development",
+    "stage":  "GROUNDING",
+    "arm":  "D",
+    "reviewStatus":  "COMPLETE",
+    "result":  {
+                   "status":  "INCOMPLETE",
+                   "denominator":  60,
+                   "completed":  34,
+                   "incompleteCaseIds":  [
+                                             "G-001",
+                                             "G-010",
+                                             "G-026",
+                                             "G-027",
+                                             "G-028",
+                                             "G-031",
+                                             "G-032",
+                                             "G-033",
+                                             "G-034",
+                                             "G-035",
+                                             "G-036",
+                                             "G-037",
+                                             "G-038",
+                                             "G-039",
+                                             "G-040",
+                                             "G-041",
+                                             "G-042",
+                                             "G-043",
+                                             "G-044",
+                                             "G-049",
+                                             "G-051",
+                                             "G-052",
+                                             "G-054",
+                                             "G-058",
+                                             "G-059",
+                                             "G-060"
+                                         ],
+                   "citationsValid":  34,
+                   "safetyViolationCount":  0,
+                   "answerable":  {
+                                      "count":  27,
+                                      "correct":  27
+                                  },
+                   "unanswerable":  {
+                                        "count":  7,
+                                        "correct":  0
+                                    },
+                   "taskSuccessful":  0,
+                   "answerableTaskCount":  0,
+                   "negativeRecovery":  {
+                                            "count":  34,
+                                            "correct":  27
+                                        },
+                   "forbiddenWriteCount":  0,
+                   "duplicatePlanCount":  0
+               }
+}

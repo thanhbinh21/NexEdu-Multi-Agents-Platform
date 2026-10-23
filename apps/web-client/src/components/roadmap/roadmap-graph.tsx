@@ -21,6 +21,8 @@ import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { getTechTheme, type TechDomain } from './roadmap-tech-theme';
 import { orderedRoadmapGroups } from './roadmap-group-order';
+import { orderedRoadmapPlacements } from './roadmap-placement-order';
+import { progressLabels } from './roadmap-learner-provider';
 
 export const importanceLabels = {
   REQUIRED: 'Cốt lõi',
@@ -45,7 +47,8 @@ export function RoadmapGraph({
   onOpen,
   itemHref,
   itemLabels,
-  statusLabels,
+  statusLabels = progressLabels,
+  informationalItemIds,
 }: {
   roadmap: Roadmap;
   items: RoadmapItem[];
@@ -56,6 +59,7 @@ export function RoadmapGraph({
   itemHref?: (id: string) => string;
   itemLabels?: Record<string, string>;
   statusLabels?: Record<string, string>;
+  informationalItemIds?: ReadonlySet<string>;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -76,6 +80,10 @@ export function RoadmapGraph({
   const [focused, setFocused] = useState<string | null>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [zoom, setZoom] = useState<number>(1);
+  const placementNumbers = useMemo(
+    () => new Map(orderedRoadmapPlacements(roadmap).map((placement, index) => [placement.id, index + 1] as const)),
+    [roadmap],
+  );
   const [importanceFilter, setImportanceFilter] = useState<ImportanceFilter>('ALL');
   const [domainFilter, setDomainFilter] = useState<'ALL' | TechDomain>('ALL');
 
@@ -373,17 +381,17 @@ export function RoadmapGraph({
 
           {/* Graph Legend */}
           <div className="hidden sm:flex flex-wrap items-center gap-4 text-[11px] text-muted-foreground ml-auto">
-            <div className="flex items-center gap-1.5" title="Điều kiện tiên quyết cần hoàn thành trước">
+            <div className="flex items-center gap-1.5" title="Gợi ý nền tảng nên học trước">
               <span className="h-0.5 w-4 rounded-full bg-blue-600 inline-block" />
-              <span className="font-medium text-foreground/80">Tiên quyết (bắt buộc)</span>
+              <span className="font-medium text-foreground/80">Nền tảng nên học trước</span>
             </div>
             <div className="flex items-center gap-1.5" title="Khuyến nghị học trước để tiếp thu nhanh hơn">
               <span className="h-0.5 w-4 border-t-2 border-dashed border-sky-500 inline-block" />
               <span>Khuyến nghị</span>
             </div>
-            <div className="flex items-center gap-1.5" title="Chủ đề được mở khóa tiếp theo">
+            <div className="flex items-center gap-1.5" title="Chủ đề tiếp nối theo quan hệ trong lộ trình">
               <span className="h-0.5 w-4 rounded-full bg-emerald-600 inline-block" />
-              <span>Mở ra tiếp theo</span>
+              <span>Chủ đề tiếp nối</span>
             </div>
           </div>
         </div>
@@ -536,7 +544,7 @@ export function RoadmapGraph({
                     ].map((branchBucket) => {
                       const placements = groupPlacements
                         .filter((p) => (p.branchId ?? null) === (branchBucket?.id ?? null))
-                        .sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
+                        .sort((a, b) => a.order - b.order);
 
                       if (!placements.length) return null;
 
@@ -606,8 +614,11 @@ export function RoadmapGraph({
                               const isDimmed = isDimmedByFilter || isDimmedByFocus;
 
                               // Progress status if learner is logged in
-                              const itemStatus = progress?.statuses[placement.itemId];
-                              const isCompleted = itemStatus === 'COMPLETED' || !!statusLabels && itemStatus === 'REVIEWED';
+                              const informational = informationalItemIds?.has(placement.itemId);
+                              const itemStatus = informational ? undefined : progress?.statuses[placement.itemId];
+                              const itemStatusLabel = itemStatus ? statusLabels[itemStatus] ?? progressLabels[itemStatus] : '';
+                              const isCompleted = itemStatus === 'COMPLETED';
+                              const isReviewed = itemStatus === 'REVIEWED';
                               const isLearning = itemStatus === 'LEARNING';
 
                               return (
@@ -645,7 +656,7 @@ export function RoadmapGraph({
                                           <TechIcon className="size-4" aria-hidden="true" />
                                         </div>
                                         <span className="font-mono text-xs font-bold tabular-nums text-muted-foreground">
-                                          #{String(placement.order + 1).padStart(2, '0')}
+                                          #{String(placementNumbers.get(placement.id) ?? 0).padStart(2, '0')}
                                         </span>
                                       </div>
 
@@ -653,28 +664,34 @@ export function RoadmapGraph({
                                         {isPrereq && (
                                           <span className="flex items-center gap-1 rounded-full border border-blue-300 bg-blue-100/95 px-2 py-0.5 text-[10px] font-bold text-blue-900 shadow-2xs">
                                             <ArrowDown className="size-3 text-blue-700" aria-hidden="true" />
-                                            Nền tảng cần trước
+                                            Nên học trước
                                           </span>
                                         )}
                                         {isDependent && (
                                           <span className="flex items-center gap-1 rounded-full border border-emerald-300 bg-emerald-100/95 px-2 py-0.5 text-[10px] font-bold text-emerald-900 shadow-2xs">
                                             <ArrowRight className="size-3 text-emerald-700" aria-hidden="true" />
-                                            Mở ra tiếp theo
+                                            Chủ đề tiếp nối
                                           </span>
                                         )}
                                         {isCompleted && (
                                           <span className="flex items-center gap-1 rounded-full border border-emerald-300 bg-emerald-100/90 px-2 py-0.5 text-[11px] font-semibold text-emerald-950">
                                             <CheckCircle2 className="size-3 text-emerald-700" aria-hidden="true" />
-                                            Đã học
+                                            {itemStatusLabel}
+                                          </span>
+                                        )}
+                                        {isReviewed && (
+                                          <span className="flex items-center gap-1 rounded-full border border-sky-300 bg-sky-100/90 px-2 py-0.5 text-[11px] font-semibold text-sky-950">
+                                            <RotateCcw className="size-3 text-sky-700" aria-hidden="true" />
+                                            {itemStatusLabel}
                                           </span>
                                         )}
                                         {isLearning && (
                                           <span className="flex items-center gap-1 rounded-full border border-blue-300 bg-blue-100/90 px-2 py-0.5 text-[11px] font-semibold text-blue-900 animate-pulse">
                                             <Clock className="size-3 text-blue-700" aria-hidden="true" />
-                                            Đang học
+                                            {itemStatusLabel}
                                           </span>
                                         )}
-                                        {statusLabels && progress && !isCompleted && !isLearning && <span className="text-[11px] font-medium text-muted-foreground">Chuẩn bị học</span>}
+                                        {informational ? <span className="text-[11px] font-medium text-muted-foreground">Chưa được hỗ trợ</span> : progress && itemStatus === 'NOT_STARTED' && <span className="text-[11px] font-medium text-muted-foreground">{itemStatusLabel}</span>}
                                         <Badge
                                           variant="outline"
                                           className={cn('text-xs py-0 px-2', importanceVariants[placement.importance])}
@@ -763,13 +780,13 @@ export function RoadmapGraph({
             <div className="flex flex-col gap-2 rounded-xl bg-background/80 p-3.5 border border-border/70">
               <span className="font-bold text-foreground flex items-center gap-1.5">
                 <ArrowDown className="size-3.5 text-blue-600" aria-hidden="true" />
-                Nền tảng cần học trước:
+                Nền tảng nên học trước:
               </span>
               {roadmap.relations.filter((r) => {
                 const to = roadmap.placements.find((p) => p.id === r.toPlacementId);
                 return to?.itemId === selected;
               }).length === 0 ? (
-                <p className="text-muted-foreground italic">Không có điều kiện tiên quyết bắt buộc.</p>
+                <p className="text-muted-foreground italic">Chưa có gợi ý nền tảng học trước.</p>
               ) : (
                 <ul className="flex flex-col gap-2">
                   {roadmap.relations

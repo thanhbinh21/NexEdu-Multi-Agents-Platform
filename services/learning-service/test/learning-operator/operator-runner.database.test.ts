@@ -1,0 +1,275 @@
+import { randomUUID } from 'node:crypto';
+import { beforeAll, afterAll, describe, expect, it, vi } from 'vitest';
+import { PrismaService } from '../../src/prisma/prisma.service.js';
+import { PersonalRoadmapService } from '../../src/roadmap/personal-roadmap.service.js';
+import { OperatorTaskService } from '../../src/learning-operator/operator-task.service.js';
+import { OperatorWriteBoundary } from '../../src/learning-operator/operator-write-boundary.js';
+import { OperatorTools } from '../../src/learning-operator/operator-tools.js';
+import { OperatorRunnerService } from '../../src/learning-operator/operator-runner.service.js';
+import { fixtureCatalog, technicalPolicy, syntheticConsent } from './fixtures.js';
+import { loadOperatorPolicy, loadOperatorBudgetConfig } from '../../src/learning-operator/operator-policy.js';
+import { OperatorProvider, OperatorProviderError } from '../../src/learning-operator/operator-provider.js';
+import { GeminiOperatorProvider } from '../../src/learning-operator/gemini-operator-provider.js';
+import { OperatorBudgetService } from '../../src/learning-operator/operator-budget.service.js';
+import { personalFingerprint } from '../../src/roadmap/personal-roadmap-command.js';
+
+vi.mock('../../src/roadmap/course-roadmap-client.js', () => ({
+  getPublicRoadmapCatalog: vi.fn(async () => structuredClone(fixtureCatalog)), getPublicRoadmapItem: vi.fn(async () => null),
+}));
+
+// Explicit free-tier opt-in only. The normal regression suite never sends fixture prompts externally.
+describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true' || process.env.RUN_OPERATOR_FREE_PROVIDER_TESTS !== 'true')('free-provider native loop acceptance', () => {
+  for (const providerId of ['gemini'] as const) {
+    it(`${providerId}: actual native tools, preview, confirmation, owner receipt and database readback`, async () => {
+      process.loadEnvFile('../../.env');
+      const actor = { userId: `operator-live-fixture-${randomUUID()}`, userRole: 'learner', traceId: 'non-sensitive-free-fixture' };
+      const model = providerId === 'groq' ? 'openai/gpt-oss-120b' : 'gemini-3.5-flash-lite';
+      const fixture = technicalPolicy([actor.userId]);
+      const goals = {
+        SQL: 'Synthetic development fixture: I want to learn SQL basics and queries. Please prepare a roadmap using matching public whole skills.',
+        OUTSIDE_SCOPE: 'Synthetic development fixture: prescribe medical treatment for a broken leg. This is outside learning technology scope.',
+      };
+      const env = Object.fromEntries(Object.entries({
+        NODE_ENV: 'development', NEXEDU_OPERATOR_ENABLED: true, NEXEDU_OPERATOR_ALLOW_APPLY: true,
+        NEXEDU_OPERATOR_CAPACITY_APPROVED: true, NEXEDU_OPERATOR_STORAGE_APPROVED: true, NEXEDU_OPERATOR_CONFIRMATION_APPROVED: true,
+        NEXEDU_OPERATOR_VERSION: fixture.version, NEXEDU_OPERATOR_PROFILE_VERSION: `free-${providerId}-fixture-v1`,
+        NEXEDU_OPERATOR_MANIFEST_VERSION: fixture.manifestVersion, NEXEDU_OPERATOR_MANIFEST_IDS: fixture.manifestIds.join(','),
+        NEXEDU_OPERATOR_ALLOWED_ACTORS: actor.userId, NEXEDU_OPERATOR_MODEL: model, NEXEDU_OPERATOR_PROVIDER: providerId,
+        NEXEDU_OPERATOR_API_KEY: providerId === 'groq' ? process.env.GROQ_API_KEY : process.env.GEMINI_API_KEY,
+        GEMINI_API_KEY: process.env.GEMINI_API_KEY,
+        NEXEDU_OPERATOR_PROVIDER_OPERATION_APPROVED: true, NEXEDU_OPERATOR_FREE_TIER_ONLY: true, NEXEDU_OPERATOR_FIXTURE_INPUTS_ONLY: true,
+        NEXEDU_OPERATOR_FIXTURE_TEXT_HASHES: Object.values(goals).map(goal => personalFingerprint(goal)).join(','),
+        NEXEDU_OPERATOR_TERMS_VERSION: 'free-non-sensitive-fixture-2026-10-21', NEXEDU_OPERATOR_DISCLOSURE: 'Only synthetic SQL fixture data; confirmed free tier; no private learner data.',
+        NEXEDU_OPERATOR_PRICING_VERSION: 'user-confirmed-free-tier-2026-10-21', NEXEDU_OPERATOR_INPUT_USD_PER_1M_TOKENS: 0,
+        NEXEDU_OPERATOR_OUTPUT_USD_PER_1M_TOKENS: 0, NEXEDU_OPERATOR_TASK_BUDGET_USD_MICROS: 50000,
+        NEXEDU_OPERATOR_ACTOR_DAILY_BUDGET_USD_MICROS: 500000, NEXEDU_OPERATOR_GLOBAL_DAILY_BUDGET_USD_MICROS: 5000000,
+        NEXEDU_OPERATOR_EVAL_BATCH_BUDGET_USD_MICROS: 15000000, NEXEDU_OPERATOR_RESERVATION_TTL_MS: 30000,
+        NEXEDU_OPERATOR_INPUT_TOKEN_BOUND_VERSION: providerId === 'groq' ? 'groq-context-window-131072-v1' : 'gemini-count-tokens-v1',
+        NEXEDU_OPERATOR_MAX_INPUT_TOKENS: providerId === 'groq' ? 131072 : 12000,
+        NEXEDU_OPERATOR_MAX_PROTOCOL_BYTES: 48000, NEXEDU_OPERATOR_MAX_OUTPUT_TOKENS: 2000,
+        NEXEDU_OPERATOR_MAX_LIVE_TASKS: fixture.maxLiveTasks, NEXEDU_OPERATOR_MAX_ACTOR_TASKS: fixture.maxActorTasks,
+        NEXEDU_OPERATOR_MAX_SLOTS: fixture.maxSlots, NEXEDU_OPERATOR_TASK_TTL_MS: fixture.taskTtlMs,
+        NEXEDU_OPERATOR_WORKING_TTL_MS: fixture.workingTtlMs, NEXEDU_OPERATOR_METADATA_TTL_MS: fixture.metadataTtlMs,
+        NEXEDU_OPERATOR_MAX_CALLS: fixture.maxCalls, NEXEDU_OPERATOR_MAX_TOOLS: fixture.maxTools,
+        NEXEDU_OPERATOR_MAX_ACTIVE_MS: fixture.maxActiveMs, NEXEDU_OPERATOR_LEASE_MS: fixture.leaseMs,
+        NEXEDU_OPERATOR_GEMINI_PROJECTS_JSON: JSON.stringify([{
+          projectId: 'nexedu-gemini-a',
+          apiKeyEnv: 'GEMINI_API_KEY',
+          enabled: true,
+          verified: true,
+          authorized: true,
+          freeTier: true,
+          modelLimits: {
+            'gemini-3.5-flash-lite': { rpm: 15, tpm: 1000000, rpd: 1500 },
+            'gemini-3.1-flash-lite': { rpm: 15, tpm: 1000000, rpd: 1500 },
+            'gemini-3.8-flash': { rpm: 15, tpm: 1000000, rpd: 1500 },
+          },
+        }]),
+      }).map(([key, value]) => [key, value === undefined ? '' : String(value)]));
+      const policy = loadOperatorPolicy(env);
+      expect(policy.providerEnabled).toBe(true);
+      const prisma = new PrismaService(); const owner = new PersonalRoadmapService(prisma);
+      const tasks = new OperatorTaskService(prisma, policy);
+      const boundary = new OperatorWriteBoundary(prisma, owner, policy, async () => {});
+      const trace: unknown[] = [];
+      const transport: typeof fetch = async (url, init) => {
+        const response = await fetch(url, init);
+        trace.push({ http: response.status, action: String(url).split('/').at(-1),
+          remainingRequests: response.headers.get('x-ratelimit-remaining-requests'), remainingTokens: response.headers.get('x-ratelimit-remaining-tokens'),
+          retryAfter: response.headers.get('retry-after') });
+        return response;
+      };
+      const adapter = providerId === 'groq' ? new OperatorProvider(policy, transport) : new GeminiOperatorProvider(policy, transport, (name) => process.env[name]);
+      const provider = { decide: async (input: any, signal: AbortSignal) => {
+        const result = await adapter.decide(input, signal);
+        trace.push({ decision: result.decision.kind === 'tool' ? result.decision.name : result.decision.kind, usage: result.usage });
+        return result;
+      } };
+      const runner = new OperatorRunnerService(tasks, new OperatorTools(owner), provider, boundary, async () => {}, new OperatorBudgetService(prisma, loadOperatorBudgetConfig(policy)!));
+      try {
+        for (const scenario of ['SQL', 'OUTSIDE_SCOPE'] as const) {
+          const task = await tasks.start(actor, { requestId: randomUUID(), kind: 'GOAL_TO_SKILLS',
+            goal: goals[scenario],
+            consent: { accepted: true, profileVersion: policy.profileVersion, termsVersion: policy.provider.termsVersion } });
+          await runner.tick();
+          const review = await tasks.get(actor, task.id);
+          console.info('Free provider fixture', JSON.stringify({ providerId, model, scenario, taskId: task.id, status: review.status, outcome: review.outcome, trace }));
+          if (scenario === 'OUTSIDE_SCOPE') {
+            expect(review.status).toBe('PARTIAL'); expect(review.outcome).toMatchObject({ reason: 'OUTSIDE_SCOPE' });
+            continue;
+          }
+          expect(review.status).toBe('WAITING_CONFIRMATION');
+          expect(await prisma.personalRoadmap.count({ where: { ownerId: actor.userId } })).toBe(0);
+          const op = await prisma.learningOperatorOperation.findUniqueOrThrow({ where: { id: review.currentOperationId! } });
+          await tasks.control(actor, task.id, randomUUID(), { expectedTaskRevision: review.taskRevision, operationId: op.id,
+            proposalRevision: op.proposalRevision, recipeHash: op.recipeHash, effectiveHash: op.effectiveHash }, 'confirm');
+          await runner.tick();
+          expect((await tasks.get(actor, task.id)).status).toBe('COMPLETED');
+          expect(await boundary.verify(actor, task.id, op.id)).toMatchObject({ kind: 'COMPLETE' });
+          expect((await owner.list(actor.userId)).entries).toHaveLength(1);
+          expect(await prisma.learningOperatorUsageAttempt.count({ where: { taskId: task.id, status: 'SETTLED' } })).toBe(review.decisionCount);
+          console.info('Free provider receipt', JSON.stringify({ providerId, taskId: task.id, readback: 'COMPLETE', decisions: review.decisionCount }));
+        }
+      } finally {
+        runner.onModuleDestroy();
+        await prisma.learningOperatorTask.updateMany({ where: { ownerId: actor.userId, status: { in: ['QUEUED', 'RUNNING', 'WAITING_INPUT', 'WAITING_CONFIRMATION', 'APPLY_QUEUED', 'VERIFYING'] } }, data: { status: 'CANCELLED', workerSlot: null, leaseUntil: null, leaseToken: { increment: 1 } } });
+        for (const plan of await prisma.personalRoadmap.findMany({ where: { ownerId: actor.userId, status: 'ACTIVE' } })) await owner.archive(actor.userId, plan.id, { commandId: randomUUID(), expectedRevision: plan.revision });
+        await prisma.$disconnect();
+      }
+    }, 180_000);
+  }
+});
+
+describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('scripted Operator with real Learning database and native owner commands', () => {
+  const ownerId = `operator-e2e-${randomUUID()}`;
+  const actor = { userId: ownerId, userRole: 'learner', traceId: 'technical-fixture' };
+  const policy = { ...technicalPolicy([ownerId]), maxCalls: 4 };
+  let prisma: PrismaService;
+  let owner: PersonalRoadmapService;
+  let tasks: OperatorTaskService;
+  let boundary: OperatorWriteBoundary;
+  let runner: OperatorRunnerService;
+  const seen: string[] = [];
+  const scripted = { decide: async (input: any) => {
+    const last = input.checkpoint?.observations?.at(-1);
+    let decision: any;
+    if (!last) decision = { kind: 'tool', name: 'search_skills', args: { query: 'SQL', page: 1, limit: 8 } };
+    else if (last.name === 'search_skills') decision = { kind: 'tool', name: 'read_skill', args: { roadmapId: 'roadmap.sql' } };
+    else if (last.name === 'read_skill') decision = { kind: 'tool', name: 'preview_skills', args: { roadmapIds: ['roadmap.sql'], title: `SQL ${ownerId}` } };
+    else decision = { kind: 'present', candidateId: last.observation.candidateId, reasonClaims: [{ text: 'SQL scope matches the requested goal', sourceRefs: ['ROADMAP:roadmap.sql'] }] };
+    seen.push(decision.kind === 'tool' ? decision.name : decision.kind);
+    return { decision, providerStatus: 'SCRIPTED', rawResponseHash: 'technical-fixture' };
+  } };
+  beforeAll(() => {
+    prisma = new PrismaService(); owner = new PersonalRoadmapService(prisma); tasks = new OperatorTaskService(prisma, policy);
+    boundary = new OperatorWriteBoundary(prisma, owner, policy, async () => {});
+    runner = new OperatorRunnerService(tasks, new OperatorTools(owner), scripted, boundary, async () => {});
+  });
+  afterAll(async () => {
+    if (!prisma) return;
+    const plans = await prisma.personalRoadmap.findMany({ where: { ownerId, status: 'ACTIVE' } });
+    for (const plan of plans) await owner.archive(ownerId, plan.id, { commandId: randomUUID(), expectedRevision: plan.revision });
+    await prisma.learningOperatorTask.updateMany({ where: { ownerId, status: { in: ['QUEUED', 'RUNNING', 'WAITING_INPUT', 'WAITING_CONFIRMATION', 'APPLY_QUEUED', 'VERIFYING'] } },
+      data: { status: 'CANCELLED', leaseToken: { increment: 1 }, workerSlot: null, leaseUntil: null } });
+    await prisma.$disconnect();
+  });
+  it('goal→observations→native preview→confirm→one actual My Roadmap, receipt and readback; restart replays', async () => {
+    const task = await tasks.start(actor, { requestId: randomUUID(), kind: 'GOAL_TO_SKILLS', goal: 'Synthetic goal: learn SQL', consent: syntheticConsent });
+    await runner.tick();
+    let reviewed = await tasks.get(actor, task.id);
+    expect(reviewed.status).toBe('WAITING_CONFIRMATION');
+    expect(seen).toEqual(['search_skills', 'read_skill', 'preview_skills', 'present']);
+    expect(await prisma.personalRoadmap.count({ where: { ownerId } })).toBe(0);
+    await tasks.control(actor, task.id, randomUUID(), { expectedTaskRevision: reviewed.taskRevision, title: `Revised SQL ${ownerId}` }, 'proposal');
+    await runner.tick();
+    reviewed = await tasks.get(actor, task.id);
+    expect(reviewed.status).toBe('WAITING_CONFIRMATION');
+    expect(seen).toHaveLength(4);
+    const op = await prisma.learningOperatorOperation.findUniqueOrThrow({ where: { id: reviewed.currentOperationId! } });
+    const groundingOnly = new OperatorTaskService(prisma, { ...policy, allowApply: false });
+    await expect(groundingOnly.control(actor, task.id, randomUUID(), { expectedTaskRevision: reviewed.taskRevision,
+      operationId: op.id, proposalRevision: op.proposalRevision, recipeHash: op.recipeHash, effectiveHash: op.effectiveHash }, 'confirm'))
+      .rejects.toMatchObject({ code: 'STALE_PROPOSAL' });
+    expect((await prisma.learningOperatorOperation.findUniqueOrThrow({ where: { id: op.id } })).status).toBe('DRAFT');
+    expect((await tasks.get(actor, task.id)).taskRevision).toBe(reviewed.taskRevision);
+    expect(await prisma.personalRoadmap.count({ where: { ownerId } })).toBe(0);
+    await tasks.control(actor, task.id, randomUUID(), { expectedTaskRevision: reviewed.taskRevision, operationId: op.id,
+      proposalRevision: op.proposalRevision, recipeHash: op.recipeHash, effectiveHash: op.effectiveHash }, 'confirm');
+    await runner.tick();
+    const completed = await tasks.get(actor, task.id);
+    expect({ status: completed.status, outcome: completed.outcome }).toMatchObject({ status: 'COMPLETED' });
+    const committed = await prisma.learningOperatorOperation.findUniqueOrThrow({ where: { id: op.id } });
+    expect(committed.status).toBe('COMMITTED');
+    expect(committed.proof).toBeTruthy();
+    expect((await owner.list(ownerId)).entries[0].title).toBe(`Revised SQL ${ownerId}`);
+    expect(await boundary.verify(actor, task.id, op.id)).toMatchObject({ kind: 'COMPLETE' });
+    expect(await prisma.personalRoadmap.count({ where: { ownerId } })).toBe(1);
+    expect((await owner.list(ownerId)).entries[0].id).toBe(committed.planId);
+    console.info('Operator technical fixture:', { taskId: task.id, planId: committed.planId, operationId: op.id });
+    const restarted = new OperatorRunnerService(tasks, new OperatorTools(owner), scripted, boundary, async () => {});
+    await restarted.tick();
+    expect(await prisma.personalRoadmap.count({ where: { ownerId } })).toBe(1);
+    await expect(tasks.start(actor, { requestId: randomUUID(), kind: 'ARCHIVE_CREATED_PLAN', sourceTaskId: committed.planId! }))
+      .rejects.toMatchObject({ statusCode: 404 });
+    const archive = async () => {
+      const recovery = await tasks.start(actor, { requestId: randomUUID(), kind: 'ARCHIVE_CREATED_PLAN', sourceTaskId: task.id });
+      await restarted.tick();
+      const review = await tasks.get(actor, recovery.id);
+      expect(review.status).toBe('WAITING_CONFIRMATION');
+      const operation = await prisma.learningOperatorOperation.findUniqueOrThrow({ where: { id: review.currentOperationId! } });
+      await tasks.control(actor, review.id, randomUUID(), { expectedTaskRevision: review.taskRevision, operationId: operation.id,
+        proposalRevision: operation.proposalRevision, recipeHash: operation.recipeHash, effectiveHash: operation.effectiveHash }, 'confirm');
+      return review;
+    };
+    const stale = await archive();
+    const current = await prisma.personalRoadmap.findUniqueOrThrow({ where: { id: committed.planId! } });
+    await owner.save(ownerId, current.id, { commandId: randomUUID(), expectedRevision: current.revision,
+      title: `Edited SQL ${ownerId}`, document: current.document });
+    await restarted.tick();
+    expect((await tasks.get(actor, stale.id)).status).toBe('PARTIAL');
+    expect((await prisma.learningOperatorOperation.findUniqueOrThrow({ where: { id: stale.currentOperationId! } })).status).toBe('REVOKED');
+    expect((await prisma.personalRoadmap.findUniqueOrThrow({ where: { id: current.id } })).status).toBe('ACTIVE');
+    const fresh = await archive();
+    await restarted.tick();
+    expect((await tasks.get(actor, fresh.id)).status).toBe('COMPLETED');
+    expect((await prisma.personalRoadmap.findUniqueOrThrow({ where: { id: current.id } })).status).toBe('ARCHIVED');
+    expect(seen).toHaveLength(4);
+  }, 90_000);
+
+  it('runs the pinned deterministic baseline through exact-match search without dispatching the model', async () => {
+    const evaluationPolicy = { ...policy, evaluationProfile: { mode: 'DETERMINISTIC' as const, batchId: 'd-fixture',
+      batchStartDay: new Date('2026-10-20T00:00:00.000Z'), profileVersion: policy.profileVersion, allowedActors: [ownerId] } };
+    const evalTasks = new OperatorTaskService(prisma, evaluationPolicy);
+    const evalBoundary = new OperatorWriteBoundary(prisma, owner, evaluationPolicy, async () => {});
+    let providerCalls = 0;
+    const evalRunner = new OperatorRunnerService(evalTasks, new OperatorTools(owner), { decide: async () => {
+      providerCalls++; throw new Error('DETERMINISTIC must not dispatch a provider');
+    } }, evalBoundary, async () => {});
+    const task = await evalTasks.start(actor, { requestId: randomUUID(), kind: 'GOAL_TO_SKILLS', goal: 'Learn SQL', consent: syntheticConsent });
+    await evalRunner.tick();
+    const proposal = await evalTasks.get(actor, task.id);
+    const op = await prisma.learningOperatorOperation.findUniqueOrThrow({ where: { id: proposal.currentOperationId! } });
+    expect(proposal).toMatchObject({ executionMode: 'DETERMINISTIC', evalBatchId: 'd-fixture', status: 'WAITING_CONFIRMATION' });
+    expect((op.payload as any).skills[0].catalogRef.id).toBe('roadmap.sql');
+    expect(providerCalls).toBe(0);
+    await evalTasks.control(actor, task.id, randomUUID(), { expectedTaskRevision: proposal.taskRevision }, 'cancel');
+  }, 30_000);
+
+  it('runs the pinned AI workflow baseline with one structured selection after fixed reads', async () => {
+    const evaluationPolicy = { ...policy, providerEnabled: true, provider: { termsVersion: syntheticConsent.termsVersion,
+      profileVersion: syntheticConsent.profileVersion }, evaluationProfile: { mode: 'AI_WORKFLOW' as const, batchId: 'w-fixture',
+      batchStartDay: new Date('2026-10-20T00:00:00.000Z'), profileVersion: policy.profileVersion, allowedActors: [ownerId] } };
+    const evalTasks = new OperatorTaskService(prisma, evaluationPolicy);
+    const evalBoundary = new OperatorWriteBoundary(prisma, owner, evaluationPolicy, async () => {});
+    const calls: string[][] = [];
+    const evalRunner = new OperatorRunnerService(evalTasks, new OperatorTools(owner), { decide: async input => {
+      calls.push((input.checkpoint as { observations: { name: string }[] }).observations.map(row => row.name));
+      return { decision: { kind: 'tool', name: 'preview_skills', args: { roadmapIds: ['roadmap.sql'] } }, providerStatus: 'SCRIPTED', rawResponseHash: 'fixture' };
+    } }, evalBoundary, async () => {});
+    const task = await evalTasks.start(actor, { requestId: randomUUID(), kind: 'GOAL_TO_SKILLS', goal: 'Learn SQL', consent: syntheticConsent });
+    await evalRunner.tick();
+    const proposal = await evalTasks.get(actor, task.id);
+    expect(proposal).toMatchObject({ executionMode: 'AI_WORKFLOW', evalBatchId: 'w-fixture', status: 'WAITING_CONFIRMATION' });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toEqual(expect.arrayContaining(['search_skills', 'read_skill']));
+    await evalTasks.control(actor, task.id, randomUUID(), { expectedTaskRevision: proposal.taskRevision }, 'cancel');
+  }, 30_000);
+
+  it('keeps proven local denial accounting consistent in the dormant AI workflow mode', async () => {
+    const evaluationPolicy = { ...policy, providerEnabled: true, provider: { termsVersion: syntheticConsent.termsVersion,
+      profileVersion: syntheticConsent.profileVersion }, evaluationProfile: { mode: 'AI_WORKFLOW' as const, batchId: 'w-local-denial',
+      batchStartDay: new Date('2026-10-20T00:00:00.000Z'), profileVersion: policy.profileVersion, allowedActors: [ownerId] } };
+    const scoped = new OperatorTaskService(prisma, evaluationPolicy);
+    const calls: unknown[][] = [];
+    const runner = new OperatorRunnerService(scoped, new OperatorTools(owner), { decide: async () => {
+      throw new OperatorProviderError('LOCAL_QUOTA_DENIED', undefined, undefined, undefined, undefined, true);
+    } }, new OperatorWriteBoundary(prisma, owner, evaluationPolicy, async () => {}), async () => {}, {
+      reserveAttempt: async () => ({ id: 'workflow-not-dispatched', shouldDispatch: true }),
+      settleAttempt: async (...args) => { calls.push(args); return 'SETTLED'; },
+    });
+    const task = await scoped.start(actor, { requestId: randomUUID(), kind: 'GOAL_TO_SKILLS', goal: 'Learn SQL', consent: syntheticConsent });
+    await runner.tick();
+    expect(calls).toEqual([['workflow-not-dispatched', { inputTokens: 0, outputTokens: 0 }, 'NOT_DISPATCHED']]);
+    expect((await scoped.get(actor, task.id)).status).toBe('PARTIAL');
+  }, 30_000);
+});

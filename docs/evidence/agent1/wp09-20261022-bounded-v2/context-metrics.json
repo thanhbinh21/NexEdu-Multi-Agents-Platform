@@ -1,0 +1,34 @@
+{
+  "kind": "INTERNAL_SCRIPTED_TRANSPORT_ONLY",
+  "observedAt": "2026-10-21T17:42:59.222Z",
+  "realProviderCalls": 0,
+  "paidUsd": 0,
+  "catalogSha256": "9c4037b0c7b4281b3a522a619bf087d367c89a30eccf39c6a1f49f0387f456ee",
+  "oldSqlObservationStaticBytes": 23013,
+  "oldThirdRequestBytesLowerBound": 23013,
+  "oldThirdGuardInputEstimateLowerBound": 7671,
+  "outputReservationTokens": 2000,
+  "sql": {
+    "scopeObservationBytes": 514,
+    "requestBytes": [
+      4129,
+      4562,
+      5165,
+      5027
+    ],
+    "thirdEstimatedInputTokens": 1722
+  },
+  "python": {
+    "scopeObservationBytes": 565,
+    "requestBytes": [
+      4132,
+      4568,
+      5222,
+      5090
+    ],
+    "thirdEstimatedInputTokens": 1741
+  },
+  "sqlScopeByteReductionPercent": 97.76647981575631,
+  "sqlThirdRequestByteReductionLowerBoundPercent": 77.5561639073567,
+  "actualModelTokensAfterPatch": "NOT_MEASURED_NO_PROVIDER_AUTHORIZATION"
+}

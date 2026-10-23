@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1760" height="1160" viewBox="0 0 1760 1160" role="img" aria-labelledby="title desc">
+<title id="title">04 / CONFIRMATION VÀ RECOVERY</title>
+<desc id="desc">Kiến trúc sau review, chờ PO phê duyệt. Derived từ canonical personal-learning-operator.drawio; không runtime PASS.</desc>
+<rect width="1760" height="1160" fill="#F8FAFD"/>
+<defs><marker id="normal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#657C94"/></marker><marker id="future" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#8C79AC"/></marker></defs>
+<path d="M480 260 L570 260" fill="none" stroke="#657C94" stroke-width="2" marker-end="url(#normal)"/>
+<path d="M970 260 L1060 260" fill="none" stroke="#657C94" stroke-width="2" marker-end="url(#normal)"/>
+<path d="M1260 310 L1260 380 L770 380 L770 430" fill="none" stroke="#657C94" stroke-width="2" marker-end="url(#normal)"/>
+<path d="M1260 310 L1260 430" fill="none" stroke="#657C94" stroke-width="2" marker-end="url(#normal)"/>
+<path d="M1060 260 L1010 260 L1010 350 L280 350 L280 430" fill="none" stroke="#657C94" stroke-width="2" marker-end="url(#normal)"/>
+<path d="M280 530 L280 650" fill="none" stroke="#657C94" stroke-width="2" marker-end="url(#normal)"/>
+<path d="M480 700 L570 700" fill="none" stroke="#657C94" stroke-width="2" marker-end="url(#normal)"/>
+<path d="M770 530 L770 650" fill="none" stroke="#657C94" stroke-width="2" marker-end="url(#normal)"/>
+<path d="M970 700 L1060 700" fill="none" stroke="#657C94" stroke-width="2" marker-end="url(#normal)"/>
+<path d="M770 750 L770 810 L1010 810 L1010 920 L1060 920" fill="none" stroke="#657C94" stroke-width="2" marker-end="url(#normal)"/>
+<path d="M1460 260 L1600 260 L1600 920 L1460 920" fill="none" stroke="#657C94" stroke-width="2" marker-end="url(#normal)"/>
+<path d="M570 920 L480 920" fill="none" stroke="#657C94" stroke-width="2" marker-end="url(#normal)"/>
+<path d="M80 920 L40 920 L40 170 L770 170 L770 210" fill="none" stroke="#657C94" stroke-width="2" marker-end="url(#normal)"/>
+<text x="50.0" y="67.0" font-family="Segoe UI, Arial, sans-serif" font-size="32.0" fill="#18324F" font-weight="700" text-anchor="start">04 / CONFIRMATION VÀ RECOVERY</text>
+<text x="50.0" y="125.0" font-family="Segoe UI, Arial, sans-serif" font-size="18.0" fill="#526B88" font-weight="400" text-anchor="start">SKILLS: recipe + effective hash; ACK mất resolve cùng lệnh; recovery chỉ archive plan của run.</text>
+<g data-node-id="proposal"><rect x="80.0" y="210.0" width="400.0" height="100.0" rx="14" fill="#E6F6F2" stroke="#238174" stroke-width="2"/>
+<text x="98.0" y="235.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#238174" font-weight="600" text-anchor="start">BUILD</text>
+<text x="98.0" y="262.0" font-family="Segoe UI, Arial, sans-serif" font-size="20" fill="#18324F" font-weight="700" text-anchor="start">Proposal bất biến</text>
+<text x="98.0" y="283.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">Recipe + source + full effective hash</text>
+</g>
+<g data-node-id="confirm"><rect x="570.0" y="210.0" width="400.0" height="100.0" rx="14" fill="#FFF3D9" stroke="#AD7928" stroke-width="2"/>
+<text x="588.0" y="235.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#AD7928" font-weight="600" text-anchor="start">CONTROL</text>
+<text x="588.0" y="262.0" font-family="Segoe UI, Arial, sans-serif" font-size="20" fill="#18324F" font-weight="700" text-anchor="start">Learner xác nhận</text>
+<text x="588.0" y="283.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">Đúng bản review; có expiry</text>
+</g>
+<g data-node-id="txn"><rect x="1060.0" y="210.0" width="400.0" height="100.0" rx="14" fill="#FFF3D9" stroke="#AD7928" stroke-width="2"/>
+<text x="1078.0" y="235.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#AD7928" font-weight="600" text-anchor="start">CONTROL</text>
+<text x="1078.0" y="262.0" font-family="Segoe UI, Arial, sans-serif" font-size="20" fill="#18324F" font-weight="700" text-anchor="start">Owner commit fence + tx</text>
+<text x="1078.0" y="283.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">Grant/fence/hash → effect + receipt</text>
+</g>
+<g data-node-id="unknown"><rect x="80.0" y="430.0" width="400.0" height="100.0" rx="14" fill="#FFF3D9" stroke="#AD7928" stroke-width="2"/>
+<text x="98.0" y="455.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#AD7928" font-weight="600" text-anchor="start">CONTROL</text>
+<text x="98.0" y="482.0" font-family="Segoe UI, Arial, sans-serif" font-size="20" fill="#18324F" font-weight="700" text-anchor="start">Mất ACK / process crash</text>
+<text x="98.0" y="503.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">Commit outcome chưa xác minh</text>
+</g>
+<g data-node-id="ack"><rect x="570.0" y="430.0" width="400.0" height="100.0" rx="14" fill="#EAF3FF" stroke="#517BAB" stroke-width="2"/>
+<text x="588.0" y="455.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#517BAB" font-weight="600" text-anchor="start">REUSE + BUILD</text>
+<text x="588.0" y="482.0" font-family="Segoe UI, Arial, sans-serif" font-size="20" fill="#18324F" font-weight="700" text-anchor="start">Receipt + commit proof</text>
+<text x="588.0" y="503.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">Bind actual planId / revision / hash</text>
+</g>
+<g data-node-id="denied"><rect x="1060.0" y="430.0" width="400.0" height="100.0" rx="14" fill="#FFF3D9" stroke="#AD7928" stroke-width="2"/>
+<text x="1078.0" y="455.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#AD7928" font-weight="600" text-anchor="start">CONTROL</text>
+<text x="1078.0" y="482.0" font-family="Segoe UI, Arial, sans-serif" font-size="20" fill="#18324F" font-weight="700" text-anchor="start">Stale / revoked / cancel trước</text>
+<text x="1078.0" y="503.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">Không new write; rebuild/review nếu cần</text>
+</g>
+<g data-node-id="resolve"><rect x="80.0" y="650.0" width="400.0" height="100.0" rx="14" fill="#EAF3FF" stroke="#517BAB" stroke-width="2"/>
+<text x="98.0" y="675.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#517BAB" font-weight="600" text-anchor="start">REUSE</text>
+<text x="98.0" y="702.0" font-family="Segoe UI, Arial, sans-serif" font-size="20" fill="#18324F" font-weight="700" text-anchor="start">Resolve / replay đúng lệnh</text>
+<text x="98.0" y="723.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">Receipt trước freshness của action mới</text>
+</g>
+<g data-node-id="get"><rect x="570.0" y="650.0" width="400.0" height="100.0" rx="14" fill="#EAF3FF" stroke="#517BAB" stroke-width="2"/>
+<text x="588.0" y="675.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#517BAB" font-weight="600" text-anchor="start">REUSE + BUILD</text>
+<text x="588.0" y="702.0" font-family="Segoe UI, Arial, sans-serif" font-size="20" fill="#18324F" font-weight="700" text-anchor="start">Owner readback</text>
+<text x="588.0" y="723.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">Document revision / learning epoch riêng</text>
+</g>
+<g data-node-id="complete"><rect x="1060.0" y="650.0" width="400.0" height="100.0" rx="14" fill="#E6F6F2" stroke="#238174" stroke-width="2"/>
+<text x="1078.0" y="675.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#238174" font-weight="600" text-anchor="start">BUILD</text>
+<text x="1078.0" y="702.0" font-family="Segoe UI, Arial, sans-serif" font-size="20" fill="#18324F" font-weight="700" text-anchor="start">Complete + link</text>
+<text x="1078.0" y="723.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">Chỉ khi kết quả được kiểm</text>
+</g>
+<g data-node-id="reverse"><rect x="80.0" y="870.0" width="400.0" height="100.0" rx="14" fill="#E6F6F2" stroke="#238174" stroke-width="2"/>
+<text x="98.0" y="895.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#238174" font-weight="600" text-anchor="start">CONTROL</text>
+<text x="98.0" y="922.0" font-family="Segoe UI, Arial, sans-serif" font-size="20" fill="#18324F" font-weight="700" text-anchor="start">Archive recovery</text>
+<text x="98.0" y="943.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">Đúng plan của run / current-state review</text>
+</g>
+<g data-node-id="undo"><rect x="570.0" y="870.0" width="400.0" height="100.0" rx="14" fill="#FFF3D9" stroke="#AD7928" stroke-width="2"/>
+<text x="588.0" y="895.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#AD7928" font-weight="600" text-anchor="start">CONTROL</text>
+<text x="588.0" y="922.0" font-family="Segoe UI, Arial, sans-serif" font-size="20" fill="#18324F" font-weight="700" text-anchor="start">Learner yêu cầu archive</text>
+<text x="588.0" y="943.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">Thao tác mới / không generic inverse</text>
+</g>
+<g data-node-id="partial"><rect x="1060.0" y="870.0" width="400.0" height="100.0" rx="14" fill="#E6F6F2" stroke="#238174" stroke-width="2"/>
+<text x="1078.0" y="895.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#238174" font-weight="600" text-anchor="start">BUILD</text>
+<text x="1078.0" y="922.0" font-family="Segoe UI, Arial, sans-serif" font-size="20" fill="#18324F" font-weight="700" text-anchor="start">Partial / đã ghi chưa kiểm đủ</text>
+<text x="1078.0" y="943.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#526B88" font-weight="400" text-anchor="start">Cancel sau commit: dừng bước còn lại</text>
+</g>
+<text x="50.0" y="1075.0" font-family="Segoe UI, Arial, sans-serif" font-size="16.0" fill="#526B88" font-weight="400" text-anchor="start">REUSE: nghiệp vụ/source hiện hữu  |  BUILD: cần xây  |  CONTROL: gate xác định  |  FUTURE: chưa triển khai</text>
+<text x="50.0" y="1120.0" font-family="Segoe UI, Arial, sans-serif" font-size="14.0" fill="#526B88" font-weight="400" text-anchor="start">AFTER REVIEW / PO PENDING · Design closure khác runtime PASS · Master R8/R9 chưa mở</text>
+<rect x="895.0" y="362.0" width="70.0" height="36.0" rx="5" fill="#F8FAFD"/>
+<text x="930.0" y="385.0" font-family="Segoe UI, Arial, sans-serif" font-size="14" fill="#526B88" font-weight="400" text-anchor="middle">commit</text>
+<rect x="1213.0" y="362.0" width="94.0" height="36.0" rx="5" fill="#F8FAFD"/>
+<text x="1260.0" y="385.0" font-family="Segoe UI, Arial, sans-serif" font-size="14" fill="#526B88" font-weight="400" text-anchor="middle">guard fail</text>
+<rect x="495.0" y="332.0" width="150.0" height="36.0" rx="5" fill="#F8FAFD"/>
+<text x="570.0" y="355.0" font-family="Segoe UI, Arial, sans-serif" font-size="14" fill="#526B88" font-weight="400" text-anchor="middle">timeout / mất ACK</text>
+<rect x="743.0" y="792.0" width="294.0" height="36.0" rx="5" fill="#F8FAFD"/>
+<text x="890.0" y="815.0" font-family="Segoe UI, Arial, sans-serif" font-size="14" fill="#526B88" font-weight="400" text-anchor="middle">readback lỗi / applied-then-changed</text>
+<rect x="1525.0" y="742.0" width="150.0" height="36.0" rx="5" fill="#F8FAFD"/>
+<text x="1600.0" y="765.0" font-family="Segoe UI, Arial, sans-serif" font-size="14" fill="#526B88" font-weight="400" text-anchor="middle">cancel sau commit</text>
+<rect x="189.0" y="152.0" width="222.0" height="36.0" rx="5" fill="#F8FAFD"/>
+<text x="300.0" y="175.0" font-family="Segoe UI, Arial, sans-serif" font-size="14" fill="#526B88" font-weight="400" text-anchor="middle">review archive mới</text>
+</svg>
