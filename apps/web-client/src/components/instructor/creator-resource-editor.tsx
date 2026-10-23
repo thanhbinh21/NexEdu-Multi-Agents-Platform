@@ -27,6 +27,7 @@ import { CreatorDirectPublishPanel } from '@/components/instructor/creator-direc
 import { CreatorItemMappingPanel } from '@/components/instructor/creator-item-mapping-panel';
 import { CreatorSkillCompositionPanel } from '@/components/instructor/creator-skill-composition-panel';
 import { CreatorMetadataAssistancePanel } from '@/components/instructor/creator-metadata-assistance-panel';
+import { groupCourseChapters, moveCourseChapterGroup } from '@/components/instructor/course-chapter-order';
 import { useAppSelector } from '@/lib/redux/hooks';
 import type { CourseOutcomeMapping, CourseSupportPromise } from '@lms/types';
 import { classifyLocalDraftRecovery } from '@/app/(creator)/creator/studio/courses/course-draft-recovery';
@@ -352,6 +353,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
   const [uploadProgressByLesson, setUploadProgressByLesson] = useState<Record<string, number>>({});
   const [uploadAttemptByLesson, setUploadAttemptByLesson] = useState<Record<string, number>>({});
   const [savingLessonId, setSavingLessonId] = useState('');
+  const [savingCurriculumOrder, setSavingCurriculumOrder] = useState(false);
 
   const [statusMessage, setStatusMessage] = useState('');
   const [statusType, setStatusType] = useState<'success' | 'error'>('success');
@@ -364,6 +366,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
   const saveInFlightRef = useRef(false);
 
   const [course, setCourse] = useState<CourseDto | null>(null);
+  const creatorComposition = course?.authoringDraft?.creatorComposition ?? course?.creatorComposition;
   const isSkill = course ? course.creatorResourceKind === 'SKILL' : resourceKind === 'SKILL';
   const resourceLabel = isSkill ? 'Skill' : 'khóa học';
   const resourceTitle = isSkill ? 'Skill' : 'Khóa học';
@@ -467,6 +470,11 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
       })),
     );
   }, [curriculum]);
+
+  const chapterOrder = useMemo(() => groupCourseChapters(
+    curriculum?.chapters ?? [],
+    creatorComposition,
+  ), [curriculum, creatorComposition]);
 
   const currentDraftFields = useMemo<CourseDraftFields>(() => ({
     title,
@@ -1295,15 +1303,32 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
   };
 
   const handleMoveChapter = async (chapterIndex: number, direction: -1 | 1) => {
-    if (!course || !curriculum) return;
-    const target = chapterIndex + direction;
-    if (target < 0 || target >= curriculum.chapters.length) return;
-    const orderedIds = curriculum.chapters.map((chapter) => chapter.id);
-    [orderedIds[chapterIndex], orderedIds[target]] = [orderedIds[target], orderedIds[chapterIndex]];
-    const result = await updateCurriculumOrderAction(course.id, orderedIds);
-    if (!result.success) { setStatus('error', result.message || 'Không thể đổi thứ tự chương.'); return; }
-    await loadWizardData();
-    setLastSavedAt(new Date());
+    if (!course || !curriculum || savingCurriculumOrder) return;
+    if (!chapterOrder.isConsistent) {
+      setStatus('error', 'Thông tin Skill trong giáo trình không khớp với các chương hiện có. Hãy tải lại bản nháp trước khi sắp xếp.');
+      return;
+    }
+    const chapter = curriculum.chapters[chapterIndex];
+    const group = chapter && chapterOrder.groupByChapterId.get(chapter.id);
+    if (!group) return;
+    const groupIndex = chapterOrder.groups.indexOf(group);
+    const orderedIds = moveCourseChapterGroup(chapterOrder.groups, groupIndex, direction);
+    if (!orderedIds) return;
+
+    setSavingCurriculumOrder(true);
+    try {
+      const result = await updateCurriculumOrderAction(course.id, orderedIds, course.draftRevision ?? 0);
+      if (!result.success) { setStatus('error', result.message || 'Không thể đổi thứ tự giáo trình.'); return; }
+      await loadWizardData();
+      setLastSavedAt(new Date());
+      setStatus('success', group.sourceSkillId
+        ? 'Đã di chuyển toàn bộ Skill "' + group.sourceSkillTitle + '" trong giáo trình.'
+        : 'Đã cập nhật thứ tự giáo trình.');
+    } catch {
+      setStatus('error', 'Chưa thể lưu thứ tự giáo trình do lỗi kết nối. Bản nháp vẫn được giữ; hãy tải lại rồi thử lại.');
+    } finally {
+      setSavingCurriculumOrder(false);
+    }
   };
 
   const handleMoveLesson = async (chapter: CourseCurriculumDto['chapters'][number], lessonIndex: number, direction: -1 | 1) => {
@@ -1814,12 +1839,17 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-6 pt-5">
+                {course?.creatorResourceKind === 'COURSE' && (creatorComposition?.imports.length ?? 0) > 0 && (
+                  <p className="rounded-xl border border-primary/15 bg-primary/5 px-4 py-3 text-sm text-muted-foreground">
+                    Dùng mũi tên ở chương đầu của Skill để di chuyển cả khối. Thứ tự chương và bài học bên trong Skill được giữ nguyên.
+                  </p>
+                )}
                 {course && course.creatorResourceKind !== 'SKILL' && (
                   <CreatorSkillCompositionPanel
                     courseId={course.id}
                     coursePrice={pricingMode === 'PAID' ? Number(price) : 0}
                     draftRevision={course.draftRevision ?? 0}
-                    composition={course.authoringDraft?.creatorComposition ?? course.creatorComposition}
+                    composition={creatorComposition}
                     onImported={() => loadWizardData()}
                   />
                 )}
@@ -1840,7 +1870,18 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
                   </div>
                 ) : (
                   <div className="space-y-4">
-                    {curriculum.chapters.map((chapter, chapterIndex) => (
+                    {!chapterOrder.isConsistent && course?.creatorResourceKind === 'COURSE' && (
+                      <p role="alert" className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+                        Skill trong giáo trình không khớp với các chương hiện có. Hãy tải lại bản nháp; thao tác sắp xếp đang tạm khóa để tránh tách Skill.
+                      </p>
+                    )}
+                    {curriculum.chapters.map((chapter, chapterIndex) => {
+                      const chapterGroup = chapterOrder.groupByChapterId.get(chapter.id);
+                      const chapterGroupIndex = chapterGroup ? chapterOrder.groups.indexOf(chapterGroup) : -1;
+                      const isSkillChapter = Boolean(chapterGroup?.sourceSkillId);
+                      const isSkillBlockStart = !isSkillChapter || chapterGroup?.chapterIds[0] === chapter.id;
+                      const skillChapterIndex = chapterGroup?.chapterIds.indexOf(chapter.id) ?? -1;
+                      return (
                       <div key={chapter.id} className="rounded-2xl border border-white/70 bg-white/70 shadow-xs overflow-hidden">
                         {/* Chapter header */}
                         <div className="flex items-center justify-between gap-3 bg-white/60 px-5 py-4 border-b border-white/50">
@@ -1857,16 +1898,31 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
                                 <span className="flex size-8 items-center justify-center rounded-full bg-primary/10 text-sm font-bold text-primary">{chapterIndex + 1}</span>
                                 <div>
                                   <p className="font-bold text-foreground">{stripChapterPrefix(chapter.title)}</p>
-                                  <p className="text-xs text-muted-foreground">{chapter.lessons.length} bài học</p>
+                                  <p className="text-xs text-muted-foreground">
+                                    {chapter.lessons.length} bài học
+                                    {isSkillChapter && chapterGroup?.sourceSkillTitle
+                                      ? ' · Skill ' + chapterGroup.sourceSkillTitle + ' · chương ' + (skillChapterIndex + 1) + '/' + chapterGroup.chapterIds.length
+                                      : ''}
+                                  </p>
                                 </div>
                               </div>
                               <div className="flex items-center gap-1.5">
-                                <Button size="icon" variant="ghost" aria-label="Đưa chương lên" disabled={chapterIndex === 0} onClick={() => void handleMoveChapter(chapterIndex, -1)} className="size-9 rounded-xl">
-                                  <ChevronUp className="size-4" />
-                                </Button>
-                                <Button size="icon" variant="ghost" aria-label="Đưa chương xuống" disabled={chapterIndex === curriculum.chapters.length - 1} onClick={() => void handleMoveChapter(chapterIndex, 1)} className="size-9 rounded-xl">
-                                  <ChevronDown className="size-4" />
-                                </Button>
+                                {isSkillBlockStart && (
+                                  <>
+                                    <Button size="icon" variant="ghost"
+                                      aria-label={isSkillChapter ? 'Đưa Skill ' + chapterGroup?.sourceSkillTitle + ' lên' : 'Đưa chương lên'}
+                                      disabled={savingCurriculumOrder || !chapterOrder.isConsistent || chapterGroupIndex === 0}
+                                      onClick={() => void handleMoveChapter(chapterIndex, -1)} className="size-9 rounded-xl">
+                                      <ChevronUp className="size-4" />
+                                    </Button>
+                                    <Button size="icon" variant="ghost"
+                                      aria-label={isSkillChapter ? 'Đưa Skill ' + chapterGroup?.sourceSkillTitle + ' xuống' : 'Đưa chương xuống'}
+                                      disabled={savingCurriculumOrder || !chapterOrder.isConsistent || chapterGroupIndex === chapterOrder.groups.length - 1}
+                                      onClick={() => void handleMoveChapter(chapterIndex, 1)} className="size-9 rounded-xl">
+                                      <ChevronDown className="size-4" />
+                                    </Button>
+                                  </>
+                                )}
                                 <Button size="sm" variant="ghost" onClick={() => { setEditingChapterId(chapter.id); setEditingChapterTitle(stripChapterPrefix(chapter.title)); setPendingDeleteChapterId(''); }} className="rounded-xl h-9 gap-1.5 text-muted-foreground hover:text-foreground">
                                   <Pencil className="size-3.5" /> Đổi tên
                                 </Button>
@@ -1974,7 +2030,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
                           </div>
                         </div>
                       </div>
-                    ))}
+                    ); })}
                   </div>
                 )}
               </CardContent>

@@ -11,6 +11,7 @@ import { AuthGuard, RoleGuard, Roles } from '@lms/nestjs-common';
 import { ActiveAccountGuard } from '../auth/active-account.guard.js';
 import { checkCreatorMutationEligibility } from '../lib/auth-client.js';
 import { withCourseDraftLock } from '../course/course-authoring-command.js';
+import { planCourseChapterReorder } from './course-chapter-order.js';
 
 const createChapterSchema = z.object({
   title: z.string().min(2, 'Chapter title must be at least 2 characters'),
@@ -22,7 +23,17 @@ const updateChapterSchema = z.object({
 });
 
 const reorderSchema = z.object({
-  chapters: z.array(z.object({ id: z.string().uuid(), order: z.number().int().min(0) })),
+  expectedRevision: z.number().int().nonnegative(),
+  // Chapter IDs are opaque database strings; legacy Course chapters are not
+  // necessarily UUIDs. Membership in this Course is checked under the draft lock.
+  chapters: z.array(z.object({ id: z.string().min(1).max(255), order: z.number().int().min(0) })),
+}).strict().superRefine((value, context) => {
+  if (new Set(value.chapters.map((chapter) => chapter.id)).size !== value.chapters.length) {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: 'Chapter order contains duplicate IDs.' });
+  }
+  if (value.chapters.some((chapter, index) => chapter.order !== index)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: 'Chapter order must be a complete sequence starting at zero.' });
+  }
 });
 
 async function creatorMutationBlock(req: Request, res: Response, traceId: string): Promise<Response | null> {
@@ -119,10 +130,7 @@ export class ChapterController {
       const blocked = await creatorMutationBlock(req, res, traceId);
       if (blocked) return blocked;
 
-      const { chapters } = reorderSchema.parse(req.body);
-      const expectedRevision = typeof (req.body as Record<string, unknown>)?.expectedRevision === 'number'
-        ? (req.body as Record<string, unknown>).expectedRevision as number
-        : undefined;
+      const { chapters, expectedRevision } = reorderSchema.parse(req.body);
 
       await this.prisma.$transaction(async (tx) => {
         const locked = await withCourseDraftLock(
@@ -132,18 +140,41 @@ export class ChapterController {
           { userId: instructorId, userRole },
         );
 
-        for (const item of chapters) {
-          await tx.chapter.updateMany({
+        const activeChapters = await tx.chapter.findMany({
+          where: { courseId: req.params.courseId, draftRemovedAt: null },
+          select: { id: true, order: true },
+          orderBy: { order: 'asc' },
+        });
+        const currentDraft = locked.course.authoringDraft ?? {};
+        const currentComposition = locked.course.creatorResourceKind === 'COURSE'
+          ? currentDraft.creatorComposition
+          : undefined;
+        const plan = planCourseChapterReorder({
+          chapters: activeChapters,
+          orderedChapterIds: chapters.map((chapter) => chapter.id),
+          composition: currentComposition,
+        });
+
+        for (const item of plan.chapterOrder) {
+          const updated = await tx.chapter.updateMany({
             where: { id: item.id, courseId: req.params.courseId, draftRemovedAt: null },
             data: { order: item.order },
           });
+          if (updated.count !== 1) {
+            throw new ConflictException('Course chapters changed while saving their order. Reload the latest draft and try again.');
+          }
         }
 
+        const nextDraft = locked.course.creatorResourceKind === 'COURSE'
+          && ('creatorComposition' in currentDraft || plan.composition.imports.length > 0)
+          ? { ...currentDraft, creatorComposition: plan.composition }
+          : undefined;
         await tx.course.update({
           where: { id: req.params.courseId },
           data: {
             draftRevision: locked.nextRevision,
             draftEditorIds: locked.editorIds,
+            ...(nextDraft ? { authoringDraft: nextDraft as unknown as Prisma.InputJsonValue } : {}),
           },
         });
       });
