@@ -116,8 +116,10 @@ test('Creator video upload, transcript gates, Skill composition and enrolled pla
         const base = kind === 'SKILL' ? '/creator/studio/skills' : '/creator/studio/courses';
         await page.goto(single ? `${base}/${record.id}/single-video` : `${base}/${record.id}?step=2`);
         await expect(page.getByLabel('Upload ảnh bìa', { exact: true })).toBeEnabled();
-        const [coverPicker] = await Promise.all([page.waitForEvent('filechooser'), page.getByText('Upload ảnh bìa', { exact: true }).click()]);
+        const [coverPicker] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Chọn ảnh bìa', exact: true }).click()]);
         await coverPicker.setFiles(coverFile);
+        await page.getByRole('button', { name: 'Dùng ảnh này', exact: true }).click();
+        await expect(page.getByRole('dialog')).toBeHidden();
         const cover = page.locator(single ? '#single-video-thumbnail' : '#course-thumbnail-url');
         await expect(cover).not.toHaveValue(/nexedu-logo\.svg|^$/);
         const coverId = decodeURIComponent(await cover.inputValue()).match(/([a-f0-9-]{36})\.png$/)?.[1];

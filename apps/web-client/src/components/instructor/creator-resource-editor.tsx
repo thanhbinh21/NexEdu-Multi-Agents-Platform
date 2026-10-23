@@ -27,6 +27,7 @@ import { CreatorDirectPublishPanel } from '@/components/instructor/creator-direc
 import { CreatorItemMappingPanel } from '@/components/instructor/creator-item-mapping-panel';
 import { CreatorSkillCompositionPanel } from '@/components/instructor/creator-skill-composition-panel';
 import { CreatorMetadataAssistancePanel } from '@/components/instructor/creator-metadata-assistance-panel';
+import { CreatorThumbnailPicker } from '@/components/instructor/creator-thumbnail-picker';
 import { groupCourseChapters, moveCourseChapterGroup } from '@/components/instructor/course-chapter-order';
 import { useAppSelector } from '@/lib/redux/hooks';
 import type { CourseOutcomeMapping, CourseSupportPromise } from '@lms/types';
@@ -361,6 +362,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
   const [draftConflict, setDraftConflict] = useState('');
   const [recoveryDraft, setRecoveryDraft] = useState<LocalCourseDraft | null>(null);
   const lastServerFingerprintRef = useRef('');
+  const [lastServerFingerprint, setLastServerFingerprint] = useState('');
   const lastServerDraftRef = useRef<CourseDraftFields | null>(null);
   const draftHydratedRef = useRef(false);
   const saveInFlightRef = useRef(false);
@@ -505,7 +507,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
     accessibilitySummary, qnaEnabled, expectedResponseWindowHours,
     supportTermsSummary, instructorRelevanceStatement, requiredAssessmentKeys, outcomeMappings]);
   const currentDraftFingerprint = useMemo(() => draftFingerprint(currentDraftFields), [currentDraftFields]);
-  const hasUnsavedCourseEdits = currentDraftFingerprint !== lastServerFingerprintRef.current;
+  const hasUnsavedCourseEdits = currentDraftFingerprint !== lastServerFingerprint;
   const hasUnsavedCurriculumText = Boolean(
     newChapterTitle.trim()
     || editingChapterId
@@ -696,6 +698,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
     };
     lastServerDraftRef.current = serverDraftFields;
     lastServerFingerprintRef.current = draftFingerprint(serverDraftFields);
+    setLastServerFingerprint(lastServerFingerprintRef.current);
     draftHydratedRef.current = true;
 
     try {
@@ -883,6 +886,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
     const nextServerDraft = { ...(lastServerDraftRef.current || currentDraftFields), title: title.trim(), categoryId, level, language };
     lastServerDraftRef.current = nextServerDraft;
     lastServerFingerprintRef.current = draftFingerprint(nextServerDraft);
+    setLastServerFingerprint(lastServerFingerprintRef.current);
     if (lastServerFingerprintRef.current === currentDraftFingerprint) window.localStorage.removeItem(localDraftKey);
     setDraftConflict('');
     setLastSavedAt(new Date());
@@ -947,6 +951,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
     };
     lastServerDraftRef.current = nextServerDraft;
     lastServerFingerprintRef.current = draftFingerprint(nextServerDraft);
+    setLastServerFingerprint(lastServerFingerprintRef.current);
     if (lastServerFingerprintRef.current === currentDraftFingerprint) window.localStorage.removeItem(localDraftKey);
     setDraftConflict('');
     setLastSavedAt(new Date());
@@ -977,6 +982,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
     setCourse(result.data);
     lastServerDraftRef.current = { ...currentDraftFields };
     lastServerFingerprintRef.current = draftFingerprint(currentDraftFields);
+    setLastServerFingerprint(lastServerFingerprintRef.current);
     setDraftConflict('');
     setLastSavedAt(new Date());
     setStatus('success', 'Đã lưu cam kết và mapping vào bản nháp.');
@@ -1138,20 +1144,35 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
   });
 
   const handleUploadThumbnail = async (file?: File | null) => {
-    if (!file || !course) return;
+    if (!file || !course) return false;
     setIsUploadingThumbnail(true);
     try {
       const presigned = await requestCourseThumbnailUploadAction({ filename: file.name, mimeType: file.type || 'image/jpeg', size: file.size, courseId: course.id });
-      if (!presigned.success || !presigned.data) { setStatus('error', presigned.message || 'Không tạo được phiên upload ảnh bìa.'); return; }
+      if (!presigned.success || !presigned.data) { setStatus('error', presigned.message || 'Không tạo được phiên upload ảnh bìa.'); return false; }
       const uploaded = await uploadWithPresigned(presigned.data.presignedUrl, file, presigned.data.uploadMethod === 'POST_FORM' ? presigned.data.uploadFields : undefined);
-      if (!uploaded) { setStatus('error', 'Upload ảnh bìa thất bại.'); return; }
+      if (!uploaded) { setStatus('error', 'Upload ảnh bìa thất bại.'); return false; }
       const confirmed = await confirmLessonUploadAction(presigned.data.mediaId);
-      if (!confirmed.success || !confirmed.data?.url) { setStatus('error', confirmed.message || 'Không xác nhận được ảnh bìa.'); return; }
+      if (!confirmed.success || !confirmed.data?.url) { setStatus('error', confirmed.message || 'Không xác nhận được ảnh bìa.'); return false; }
       const nextThumbnail = confirmed.data.url;
+      const saved = await updateCourseAction(course.id, { thumbnail: nextThumbnail, expectedRevision: course.draftRevision || 0 });
+      if (!saved.success || !saved.data) {
+        if (saved.code === 409) setDraftConflict(saved.message || 'Bản nháp đã thay đổi ở tab khác.');
+        setStatus('error', saved.message || 'Chưa xác nhận được kết quả lưu ảnh. Vùng cắt vẫn được giữ để bạn đồng bộ bản nháp rồi thử lại.');
+        return false;
+      }
+      setCourse(saved.data);
       setThumbnail(nextThumbnail);
-      setStatus('success', 'Đã tải ảnh bìa lên. Nhấn “Lưu chi tiết” để lưu vào bản nháp.');
+      if (lastServerDraftRef.current) {
+        lastServerDraftRef.current = { ...lastServerDraftRef.current, thumbnail: nextThumbnail };
+        lastServerFingerprintRef.current = draftFingerprint(lastServerDraftRef.current);
+        setLastServerFingerprint(lastServerFingerprintRef.current);
+      }
+      setLastSavedAt(new Date());
+      setStatus('success', 'Đã lưu ảnh bìa đã chọn vào bản nháp.');
+      return true;
     } catch {
       setStatus('error', 'Không thể hoàn tất upload ảnh bìa. Hãy kiểm tra kết nối rồi thử lại.');
+      return false;
     } finally {
       setIsUploadingThumbnail(false);
     }
@@ -1716,18 +1737,9 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
                       </div>
                     )}
                   </div>
-                  <label className={`mt-3 inline-flex h-11 items-center rounded-xl border border-dashed bg-white/70 px-4 font-semibold text-slate-600 transition-colors focus-within:outline-none focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2 ${isUploadingThumbnail ? 'cursor-not-allowed opacity-60' : 'cursor-pointer border-slate-300/80 hover:border-primary hover:text-primary'}`}>
-                    <UploadCloud className="mr-2 size-4" />
-                    {isUploadingThumbnail ? 'Đang upload...' : 'Upload ảnh bìa'}
-                    <input
-                      type="file"
-                      accept="image/jpeg,image/png,image/webp,image/gif"
-                      className="sr-only"
-                      aria-label="Upload ảnh bìa"
-                      disabled={isUploadingThumbnail}
-                      onChange={(event) => { const file = event.target.files?.[0]; void handleUploadThumbnail(file); event.currentTarget.value = ''; }}
-                    />
-                  </label>
+                  <div className="mt-3">
+                    <CreatorThumbnailPicker disabled={isUploadingThumbnail || savingStep || Boolean(draftConflict || draftLocked)} onConfirm={handleUploadThumbnail} />
+                  </div>
                   <div className="mt-3 max-w-xl space-y-1.5">
                     <label htmlFor="course-thumbnail-url" className="text-sm font-semibold text-foreground">URL ảnh bìa</label>
                     <Input
