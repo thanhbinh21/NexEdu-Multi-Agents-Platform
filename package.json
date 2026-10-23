@@ -51,6 +51,7 @@
     "dev:seed": "node scripts/dev-seed.mjs",
     "seed:plan2-acceptance-actors": "node scripts/seed/plan2-acceptance-actors.mjs",
     "dev:seed:accounts": "node scripts/seed/development-identities.mjs",
+    "seed:creator-paths": "pnpm exec tsx scripts/seed/creator-learning-paths.mts",
     "seed:canonical": "pnpm exec tsx --tsconfig services/course-service/tsconfig.json scripts/seed/canonical.ts",
     "seed:foundation": "pnpm exec tsx --tsconfig services/course-service/tsconfig.json scripts/seed/canonical.ts --foundation-only",
     "dev:reset": "node scripts/seed/reset-development.mjs && pnpm dev:seed -- --reset-runtime",
