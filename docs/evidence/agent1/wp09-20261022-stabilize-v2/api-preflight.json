@@ -1,0 +1,52 @@
+{
+  "at": "2026-10-22T07:51:22.255Z",
+  "capabilities": {
+    "enabled": true,
+    "allowApply": false,
+    "providerEnabled": true,
+    "provider": "groq",
+    "model": "openai/gpt-oss-120b",
+    "profileVersion": "wp09-groq-stabilize-20261022@dc49ce5b71c87da1334018c28a349143",
+    "policyVersion": "wp09-bounded-v2",
+    "manifestVersion": "wp09-public-sql-python-v2",
+    "manifestIds": [
+      "roadmap.sql",
+      "roadmap.python"
+    ],
+    "termsVersion": "wp09-free-public-fixtures-20261022-v2",
+    "disclosure": "PO-approved Free Tier development evaluation; synthetic goals and reviewed public SQL/Python context only; no private learner history or paid calls.",
+    "fallback": {
+      "automatic": false,
+      "candidate": "gemini",
+      "activation": "EXPLICIT_PROFILE_AND_CONSENT_REQUIRED"
+    },
+    "executionMode": "OPERATOR",
+    "bounds": {
+      "skills": 3,
+      "calls": 8,
+      "tools": 12,
+      "activeMs": 120000
+    }
+  },
+  "catalogCanonicalSha256": "27eeeb19a27b79fba742beae686ceb871a6ae69f9f5c0a837b9d1ffb71006f27",
+  "goal": "I need SQL foundations for safe multi-step updates and consistent data changes.",
+  "allowApply": false,
+  "quota": {
+    "limits": {
+      "rpm": 30,
+      "rpd": 1000,
+      "tpm": 8000,
+      "tpd": 200000
+    },
+    "requestCap": 8,
+    "paidUsd": 0,
+    "proof": "docs/evidence/agent1/wp09-20261021/groq-console-confirmation.json",
+    "currentProviderHeadroom": "No pre-inference live header available; PO-confirmed Free account/limits. Guard admits conservatively and checks returned headers before each subsequent dispatch. Daily shared external usage is not observable here."
+  },
+  "singleTask": true,
+  "consent": {
+    "termsVersion": "wp09-free-public-fixtures-20261022-v2",
+    "profileVersion": "wp09-groq-stabilize-20261022@dc49ce5b71c87da1334018c28a349143",
+    "accepted": true
+  }
+}

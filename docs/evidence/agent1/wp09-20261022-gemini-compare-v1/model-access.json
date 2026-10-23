@@ -1,0 +1,17 @@
+{
+  "at": "2026-10-22T15:25:00.959Z",
+  "status": 200,
+  "model": "models/gemini-3.1-flash-lite",
+  "supportedGenerationMethods": [
+    "generateContent",
+    "countTokens",
+    "createCachedContent",
+    "batchGenerateContent"
+  ],
+  "inputTokenLimit": 1048576,
+  "outputTokenLimit": 65536,
+  "keyFingerprintSha256": "de5310350457b829d171bb15de08f93a2413d1134b496db46375aaa33ca60571",
+  "keySource": "Existing service/root GEMINI_API_KEY or GOOGLE_API_KEY",
+  "projectAssociation": "PO_AUTHORIZED_CONFIGURED_KEY_NOT_INDEPENDENTLY_VERIFIED",
+  "inferenceCalls": 0
+}

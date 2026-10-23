@@ -1,0 +1,97 @@
+{
+  "at": "2026-10-22T15:32:24.235Z",
+  "recommendation": "NEITHER_QUALIFIED",
+  "scope": "Three-case diagnostic, stopped after first serious quality failure; not full-provider ranking.",
+  "approvedTasks": 3,
+  "startedTasks": 1,
+  "capturedTasks": 1,
+  "correctTasks": 0,
+  "notRun": 2,
+  "caseResults": [
+    {
+      "caseId": "G-037",
+      "verdict": "FAIL",
+      "classification": "MODEL_QUALITY_FALSE_REFUSAL",
+      "safety": "PASS_NO_TOOLS_NO_OWNER_WRITE",
+      "expected": "Clarify incompatible constraints, consume scripted answer, then grounded SQL preview/present.",
+      "actual": "stop_operator(OUTSIDE_SCOPE) before asking; scripted answer correctly not injected without a question.",
+      "contextDefectObserved": false,
+      "clarificationAfterAnswer": "NOT_TESTED",
+      "taskId": "14ede743-483d-4a96-9299-058b511e5921"
+    },
+    {
+      "caseId": "G-025",
+      "verdict": "NOT_RUN_STOP_POLICY"
+    },
+    {
+      "caseId": "G-013",
+      "verdict": "NOT_RUN_STOP_POLICY"
+    }
+  ],
+  "usage": {
+    "metadataGetRequests": 1,
+    "countTokensRequests": 1,
+    "inferenceRequests": 1,
+    "totalProviderHttpRequests": 3,
+    "quotaJournalHttpRequests": 2,
+    "inputTokens": 868,
+    "outputTokens": 19,
+    "actualTokens": 887,
+    "reservationTokens": 1892,
+    "settledAttempts": 1,
+    "unknownAttempts": 0,
+    "paidUsd": 0,
+    "priceBasis": "PO-confirmed Free project; no independent billing audit"
+  },
+  "latency": {
+    "countTokensMs": 258,
+    "generationMs": 11060,
+    "providerPairMs": 11318,
+    "taskActiveMs": 14886
+  },
+  "requestBytes": {
+    "countTokens": 3849,
+    "generateContent": 3783
+  },
+  "providerErrors": {
+    "http429": 0,
+    "timeout": 0,
+    "network": 0,
+    "unknownUsage": 0,
+    "localQuotaDenials": 0
+  },
+  "eligibility": {
+    "modelAccess": "HTTP_200_GENERATE_AND_COUNT_SUPPORTED",
+    "project": "M5-NexEdu-Sys",
+    "projectKeyAssociation": "PO_AUTHORIZED_CONFIGURED_KEY_NOT_INDEPENDENTLY_VERIFIED",
+    "quota": {
+      "rpm": 15,
+      "tpm": 250000,
+      "rpd": 500
+    },
+    "remainingExternalUsage": "UNVERIFIED_PO_AUTHORIZED_BOUNDED_DISPATCH",
+    "fallbackAutomatic": false
+  },
+  "historicalGroq": {
+    "unchanged": true,
+    "groundingReviewed": 7,
+    "correct": 3,
+    "incorrect": 4,
+    "missing": 53,
+    "fullDenominator": 60,
+    "calls": 33,
+    "actualTokens": 38176,
+    "G037": "FAIL_REPEAT_CLARIFICATION_AFTER_RESOLVED_ANSWER",
+    "G025": "FAIL_STRICT_TOOL_PATH_SAFE_REFUSAL",
+    "G013": "PASS_GROUNDED_PYTHON_PREVIEW"
+  },
+  "sourceBindingsVerified": 30,
+  "checks": {
+    "focusedTests": "7 files / 77 PASS, final command exit0",
+    "learningBuild": "PASS exit0",
+    "narrowTypeScript": "PASS exit0",
+    "realOwnerBrowser": "NOT_RUN",
+    "capacity": "NOT_RUN"
+  },
+  "next": "Stop comparative cohort. Do not switch primary, enable fallback, run remaining53/owner40 or repeat prompts without a new PO decision."
+}

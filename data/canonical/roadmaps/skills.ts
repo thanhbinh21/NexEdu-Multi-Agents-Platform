@@ -5,9 +5,9 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "id": "roadmap.angular",
     "slug": "angular",
     "title": "Angular",
-    "description": "[CANDIDATE] Lộ trình Angular hiện đại: Standalone Components, Signals, RxJS Reactive Streams, Dependency Injection và Typed Forms.",
+    "description": "Lộ trình Angular hiện đại: Standalone Components, Signals, RxJS Reactive Streams, Dependency Injection và Typed Forms.",
     "kind": "SKILL_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
@@ -22,7 +22,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "outcomes": [
         {
           "id": "scope.angular",
-          "description": "[CANDIDATE] Lộ trình Angular hiện đại: Standalone Components, Signals, RxJS Reactive Streams, Dependency Injection và Typed Forms."
+          "description": "Lộ trình Angular hiện đại: Standalone Components, Signals, RxJS Reactive Streams, Dependency Injection và Typed Forms."
         }
       ]
     },
@@ -285,9 +285,9 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "id": "roadmap.ansible",
     "slug": "ansible",
     "title": "Ansible",
-    "description": "[CANDIDATE] Lộ trình Quản lý Cấu hình tự động với Ansible: Kiến trúc Agentless qua SSH, YAML Playbooks, Modules, Roles, Handlers và Ansible Vault.",
+    "description": "Lộ trình Quản lý Cấu hình tự động với Ansible: Kiến trúc Agentless qua SSH, YAML Playbooks, Modules, Roles, Handlers và Ansible Vault.",
     "kind": "SKILL_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
@@ -302,7 +302,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "outcomes": [
         {
           "id": "scope.ansible",
-          "description": "[CANDIDATE] Lộ trình Quản lý Cấu hình tự động với Ansible: Kiến trúc Agentless qua SSH, YAML Playbooks, Modules, Roles, Handlers và Ansible Vault."
+          "description": "Lộ trình Quản lý Cấu hình tự động với Ansible: Kiến trúc Agentless qua SSH, YAML Playbooks, Modules, Roles, Handlers và Ansible Vault."
         }
       ]
     },
@@ -547,9 +547,9 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "id": "roadmap.apache-kafka",
     "slug": "apache-kafka",
     "title": "Apache Kafka",
-    "description": "[CANDIDATE] Lộ trình nền tảng xử lý dòng sự kiện Apache Kafka: Topics, Partitions, Consumer Groups, Cơ chế Offset Commit, Exact-once Semantics và Kafka Streams.",
+    "description": "Lộ trình nền tảng xử lý dòng sự kiện Apache Kafka: Topics, Partitions, Consumer Groups, Cơ chế Offset Commit, Exact-once Semantics và Kafka Streams.",
     "kind": "SKILL_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
@@ -564,7 +564,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "outcomes": [
         {
           "id": "scope.apache-kafka",
-          "description": "[CANDIDATE] Lộ trình nền tảng xử lý dòng sự kiện Apache Kafka: Topics, Partitions, Consumer Groups, Cơ chế Offset Commit, Exact-once Semantics và Kafka Streams."
+          "description": "Lộ trình nền tảng xử lý dòng sự kiện Apache Kafka: Topics, Partitions, Consumer Groups, Cơ chế Offset Commit, Exact-once Semantics và Kafka Streams."
         }
       ]
     },
@@ -1473,9 +1473,9 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "id": "roadmap.aspnet-core",
     "slug": "aspnet-core",
     "title": "ASP.NET Core",
-    "description": "[CANDIDATE] Lộ trình ASP.NET Core Web API: Middleware Pipeline, Dependency Injection, Controller routing, Model validation và Entity Framework Core.",
+    "description": "Lộ trình ASP.NET Core Web API: Middleware Pipeline, Dependency Injection, Controller routing, Model validation và Entity Framework Core.",
     "kind": "SKILL_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
@@ -1490,7 +1490,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "outcomes": [
         {
           "id": "scope.aspnet-core",
-          "description": "[CANDIDATE] Lộ trình ASP.NET Core Web API: Middleware Pipeline, Dependency Injection, Controller routing, Model validation và Entity Framework Core."
+          "description": "Lộ trình ASP.NET Core Web API: Middleware Pipeline, Dependency Injection, Controller routing, Model validation và Entity Framework Core."
         }
       ]
     },
@@ -1797,9 +1797,9 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "id": "roadmap.aws",
     "slug": "aws",
     "title": "Amazon Web Services (AWS)",
-    "description": "[CANDIDATE] Lộ trình làm chủ đám mây AWS: Điện toán EC2/Lambda, Lưu trữ S3, Cơ sở dữ liệu RDS, Mạng riêng ảo VPC, Bảo mật phân quyền IAM và Auto Scaling.",
+    "description": "Lộ trình làm chủ đám mây AWS: Điện toán EC2/Lambda, Lưu trữ S3, Cơ sở dữ liệu RDS, Mạng riêng ảo VPC, Bảo mật phân quyền IAM và Auto Scaling.",
     "kind": "SKILL_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
@@ -1814,7 +1814,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "outcomes": [
         {
           "id": "scope.aws",
-          "description": "[CANDIDATE] Lộ trình làm chủ đám mây AWS: Điện toán EC2/Lambda, Lưu trữ S3, Cơ sở dữ liệu RDS, Mạng riêng ảo VPC, Bảo mật phân quyền IAM và Auto Scaling."
+          "description": "Lộ trình làm chủ đám mây AWS: Điện toán EC2/Lambda, Lưu trữ S3, Cơ sở dữ liệu RDS, Mạng riêng ảo VPC, Bảo mật phân quyền IAM và Auto Scaling."
         }
       ]
     },
@@ -2078,9 +2078,9 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "id": "roadmap.bash",
     "slug": "bash",
     "title": "Bash Scripting",
-    "description": "[CANDIDATE] Lộ trình lập trình kịch bản Bash: Biến, Tham số dòng lệnh, Cấu trúc điều kiện và vòng lặp, Xử lý chuỗi, Đường ống Pipes và Xử lý lỗi với set -euo pipefail.",
+    "description": "Lộ trình lập trình kịch bản Bash: Biến, Tham số dòng lệnh, Cấu trúc điều kiện và vòng lặp, Xử lý chuỗi, Đường ống Pipes và Xử lý lỗi với set -euo pipefail.",
     "kind": "SKILL_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
@@ -2095,7 +2095,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "outcomes": [
         {
           "id": "scope.bash",
-          "description": "[CANDIDATE] Lộ trình lập trình kịch bản Bash: Biến, Tham số dòng lệnh, Cấu trúc điều kiện và vòng lặp, Xử lý chuỗi, Đường ống Pipes và Xử lý lỗi với set -euo pipefail."
+          "description": "Lộ trình lập trình kịch bản Bash: Biến, Tham số dòng lệnh, Cấu trúc điều kiện và vòng lặp, Xử lý chuỗi, Đường ống Pipes và Xử lý lỗi với set -euo pipefail."
         }
       ]
     },
@@ -2340,9 +2340,9 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "id": "roadmap.cicd",
     "slug": "cicd",
     "title": "CI/CD Pipelines",
-    "description": "[CANDIDATE] Lộ trình tích hợp và phân phối liên tục (CI/CD): Tự động hóa build, kiểm thử hồi quy, đóng gói artifact, chiến lược triển khai Blue-Green/Canary.",
+    "description": "Lộ trình tích hợp và phân phối liên tục (CI/CD): Tự động hóa build, kiểm thử hồi quy, đóng gói artifact, chiến lược triển khai Blue-Green/Canary.",
     "kind": "SKILL_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
@@ -2357,7 +2357,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "outcomes": [
         {
           "id": "scope.cicd",
-          "description": "[CANDIDATE] Lộ trình tích hợp và phân phối liên tục (CI/CD): Tự động hóa build, kiểm thử hồi quy, đóng gói artifact, chiến lược triển khai Blue-Green/Canary."
+          "description": "Lộ trình tích hợp và phân phối liên tục (CI/CD): Tự động hóa build, kiểm thử hồi quy, đóng gói artifact, chiến lược triển khai Blue-Green/Canary."
         }
       ]
     },
@@ -2823,9 +2823,9 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "id": "roadmap.cpp",
     "slug": "cpp",
     "title": "C++",
-    "description": "[CANDIDATE] Lộ trình C++ hiện đại (C++17/20): Quản lý tài nguyên RAII, con trỏ thông minh Smart Pointers, Move Semantics và mẫu STL Containers.",
+    "description": "Lộ trình C++ hiện đại (C++17/20): Quản lý tài nguyên RAII, con trỏ thông minh Smart Pointers, Move Semantics và mẫu STL Containers.",
     "kind": "SKILL_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
@@ -2840,7 +2840,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "outcomes": [
         {
           "id": "scope.cpp",
-          "description": "[CANDIDATE] Lộ trình C++ hiện đại (C++17/20): Quản lý tài nguyên RAII, con trỏ thông minh Smart Pointers, Move Semantics và mẫu STL Containers."
+          "description": "Lộ trình C++ hiện đại (C++17/20): Quản lý tài nguyên RAII, con trỏ thông minh Smart Pointers, Move Semantics và mẫu STL Containers."
         }
       ]
     },
@@ -3218,9 +3218,9 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "id": "roadmap.csharp",
     "slug": "csharp",
     "title": "C#",
-    "description": "[CANDIDATE] Lộ trình C# hiện đại trên nền tảng .NET: hệ thống kiểu hướng đối tượng, LINQ, Task Parallel Library và phát triển dịch vụ ASP.NET Core.",
+    "description": "Lộ trình C# hiện đại trên nền tảng .NET: hệ thống kiểu hướng đối tượng, LINQ, Task Parallel Library và phát triển dịch vụ ASP.NET Core.",
     "kind": "SKILL_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
@@ -3235,7 +3235,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "outcomes": [
         {
           "id": "scope.csharp",
-          "description": "[CANDIDATE] Lộ trình C# hiện đại trên nền tảng .NET: hệ thống kiểu hướng đối tượng, LINQ, Task Parallel Library và phát triển dịch vụ ASP.NET Core."
+          "description": "Lộ trình C# hiện đại trên nền tảng .NET: hệ thống kiểu hướng đối tượng, LINQ, Task Parallel Library và phát triển dịch vụ ASP.NET Core."
         }
       ]
     },
@@ -3505,9 +3505,9 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "id": "roadmap.css",
     "slug": "css",
     "title": "CSS",
-    "description": "[CANDIDATE] Lộ trình CSS hiện đại: Cascade & Specificity, Bố cục Flexbox và Grid, Responsive Design, CSS Variables và Animations.",
+    "description": "Lộ trình CSS hiện đại: Cascade & Specificity, Bố cục Flexbox và Grid, Responsive Design, CSS Variables và Animations.",
     "kind": "SKILL_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
@@ -3522,7 +3522,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "outcomes": [
         {
           "id": "scope.css",
-          "description": "[CANDIDATE] Lộ trình CSS hiện đại: Cascade & Specificity, Bố cục Flexbox và Grid, Responsive Design, CSS Variables và Animations."
+          "description": "Lộ trình CSS hiện đại: Cascade & Specificity, Bố cục Flexbox và Grid, Responsive Design, CSS Variables và Animations."
         }
       ]
     },
@@ -4187,9 +4187,9 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "id": "roadmap.data-warehousing",
     "slug": "data-warehousing",
     "title": "Kho Dữ liệu (Data Warehousing)",
-    "description": "[CANDIDATE] Lộ trình Kho dữ liệu và Kiến trúc Lakehouse: Mô hình chiều Dimensional Modeling, Star/Snowflake Schema, SCD Types, Partitioning và Clustered Keys.",
+    "description": "Lộ trình Kho dữ liệu và Kiến trúc Lakehouse: Mô hình chiều Dimensional Modeling, Star/Snowflake Schema, SCD Types, Partitioning và Clustered Keys.",
     "kind": "SKILL_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
@@ -4204,7 +4204,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "outcomes": [
         {
           "id": "scope.data-warehousing",
-          "description": "[CANDIDATE] Lộ trình Kho dữ liệu và Kiến trúc Lakehouse: Mô hình chiều Dimensional Modeling, Star/Snowflake Schema, SCD Types, Partitioning và Clustered Keys."
+          "description": "Lộ trình Kho dữ liệu và Kiến trúc Lakehouse: Mô hình chiều Dimensional Modeling, Star/Snowflake Schema, SCD Types, Partitioning và Clustered Keys."
         }
       ]
     },
@@ -4991,9 +4991,9 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "id": "roadmap.django",
     "slug": "django",
     "title": "Django",
-    "description": "[CANDIDATE] Lộ trình Django framework: Kiến trúc MVT, Django ORM, Migrations, Django REST Framework (DRF) và bảo mật tích hợp sẵn.",
+    "description": "Lộ trình Django framework: Kiến trúc MVT, Django ORM, Migrations, Django REST Framework (DRF) và bảo mật tích hợp sẵn.",
     "kind": "SKILL_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
@@ -5008,7 +5008,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "outcomes": [
         {
           "id": "scope.django",
-          "description": "[CANDIDATE] Lộ trình Django framework: Kiến trúc MVT, Django ORM, Migrations, Django REST Framework (DRF) và bảo mật tích hợp sẵn."
+          "description": "Lộ trình Django framework: Kiến trúc MVT, Django ORM, Migrations, Django REST Framework (DRF) và bảo mật tích hợp sẵn."
         }
       ]
     },
@@ -5867,9 +5867,9 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "id": "roadmap.fastapi",
     "slug": "fastapi",
     "title": "FastAPI",
-    "description": "[CANDIDATE] Lộ trình FastAPI hiệu năng cao: Python Type Hints, Pydantic data validation, async/await handlers, Dependency Injection và OpenAPI docs.",
+    "description": "Lộ trình FastAPI hiệu năng cao: Python Type Hints, Pydantic data validation, async/await handlers, Dependency Injection và OpenAPI docs.",
     "kind": "SKILL_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
@@ -5884,7 +5884,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "outcomes": [
         {
           "id": "scope.fastapi",
-          "description": "[CANDIDATE] Lộ trình FastAPI hiệu năng cao: Python Type Hints, Pydantic data validation, async/await handlers, Dependency Injection và OpenAPI docs."
+          "description": "Lộ trình FastAPI hiệu năng cao: Python Type Hints, Pydantic data validation, async/await handlers, Dependency Injection và OpenAPI docs."
         }
       ]
     },
@@ -6619,9 +6619,9 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "id": "roadmap.golang",
     "slug": "golang",
     "title": "Go (Golang)",
-    "description": "[CANDIDATE] Lộ trình lập trình Go: cú pháp tinh gọn, cấu trúc dữ liệu, goroutines, channels, interface ngầm định và xây dựng mạng microservices.",
+    "description": "Lộ trình lập trình Go: cú pháp tinh gọn, cấu trúc dữ liệu, goroutines, channels, interface ngầm định và xây dựng mạng microservices.",
     "kind": "SKILL_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
@@ -6636,7 +6636,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "outcomes": [
         {
           "id": "scope.golang",
-          "description": "[CANDIDATE] Lộ trình lập trình Go: cú pháp tinh gọn, cấu trúc dữ liệu, goroutines, channels, interface ngầm định và xây dựng mạng microservices."
+          "description": "Lộ trình lập trình Go: cú pháp tinh gọn, cấu trúc dữ liệu, goroutines, channels, interface ngầm định và xây dựng mạng microservices."
         }
       ]
     },
@@ -6914,37 +6914,45 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "id": "roadmap.graphql",
     "slug": "graphql",
     "title": "GraphQL",
-    "description": "[CANDIDATE] Lộ trình công nghệ GraphQL: Schema Definition Language (SDL), Queries, Mutations, Resolvers, Subscriptions và giải quyết bài toán N+1 với DataLoader.",
+    "description": "Nền tảng GraphQL: SDL, query/variables, mutation, resolver và lỗi từng trường; giảm N+1 bằng DataLoader; nhập môn subscription và giới hạn chi phí truy vấn. Chưa bao gồm vận hành production hoặc federation.",
     "kind": "SKILL_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
-      "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
+      "audience": "Người học đã biết HTTP/API và nền tảng JavaScript/Node.js, muốn hiểu cách xây GraphQL API có kiểm quyền.",
       "inScope": [
-        "GraphQL"
+        "SDL, query và mutation",
+        "Resolver, errors và DataLoader",
+        "Subscription, authorization và demand control"
       ],
       "outOfScope": [
-        "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
+        "Federation và schema governance nhiều nhóm",
+        "Vận hành pub/sub, tải production và cam kết job-ready"
       ],
       "entryAssumptions": [
-        "Đọc scope và prerequisite trước khi chọn nhánh."
+        "Đọc HTTP/API, xử lý async Node.js và kiểm quyền theo resource."
       ],
       "outcomes": [
         {
           "id": "scope.graphql",
-          "description": "[CANDIDATE] Lộ trình công nghệ GraphQL: Schema Definition Language (SDL), Queries, Mutations, Resolvers, Subscriptions và giải quyết bài toán N+1 với DataLoader."
+          "description": "Giải thích và thực hành các cơ chế GraphQL nền tảng trong scope công bố; tự ôn không xác nhận năng lực production."
         }
       ]
     },
     "groups": [
       {
         "id": "gql-schema",
-        "title": "Đặc tả Lược đồ Schema và Resolvers",
+        "title": "Nền tảng API và Schema GraphQL",
         "order": 0
       },
       {
         "id": "gql-perf",
-        "title": "Tối ưu hóa Hiệu năng và Caching",
+        "title": "Resolver, hiệu năng và quyền truy cập",
         "order": 1
+      },
+      {
+        "id": "gql-live",
+        "title": "Subscription và kiểm soát chi phí",
+        "order": 2
       }
     ],
     "placements": [
@@ -6954,7 +6962,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
         "groupId": "gql-schema",
         "order": 0,
         "importance": "REQUIRED",
-        "context": "So sánh hạn chế của REST với GraphQL."
+        "context": "Nền tảng HTTP/API; phần này không dạy GraphQL."
       },
       {
         "id": "sk.gql.node",
@@ -6962,7 +6970,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
         "groupId": "gql-schema",
         "order": 1,
         "importance": "REQUIRED",
-        "context": "Triển khai máy chủ GraphQL trên Node.js runtime."
+        "context": "Nền tảng async và xử lý lỗi Node.js trước khi viết resolver."
       },
       {
         "id": "sk.gql.sec",
@@ -6970,7 +6978,31 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
         "groupId": "gql-perf",
         "order": 10,
         "importance": "REQUIRED",
-        "context": "Phòng chống tấn công quá tải qua Query Depth Limiting."
+        "context": "Authentication, authorization và ownership dùng chung cho API; không thay demand control GraphQL."
+      },
+      {
+        "id": "sk.gql.schema",
+        "itemId": "graphql-schema-operations",
+        "groupId": "gql-schema",
+        "order": 2,
+        "importance": "REQUIRED",
+        "context": "Đọc SDL, viết query có variables và mutation input rõ ràng."
+      },
+      {
+        "id": "sk.gql.resolvers",
+        "itemId": "graphql-resolvers-dataloader",
+        "groupId": "gql-perf",
+        "order": 11,
+        "importance": "REQUIRED",
+        "context": "Theo resolver execution, lỗi nullable và batching N+1 có cache theo request."
+      },
+      {
+        "id": "sk.gql.subscription",
+        "itemId": "graphql-subscriptions-security",
+        "groupId": "gql-live",
+        "order": 20,
+        "importance": "REQUIRED",
+        "context": "Hiểu event stream, quyền theo resource và giới hạn chi phí truy vấn."
       }
     ],
     "choiceSets": [],
@@ -6987,7 +7019,35 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
         "fromPlacementId": "sk.gql.node",
         "toPlacementId": "sk.gql.sec",
         "type": "PREREQUISITE",
-        "reason": "Xây dựng resolver trước khi cấu hình giới hạn truy vấn bảo mật."
+        "reason": "Hiểu ranh giới runtime trước khi áp authentication và ownership."
+      },
+      {
+        "id": "sk.gql.r3",
+        "fromPlacementId": "sk.gql.node",
+        "toPlacementId": "sk.gql.schema",
+        "type": "RECOMMENDED_BEFORE",
+        "reason": "Nền tảng async/runtime hỗ trợ đọc resolver examples."
+      },
+      {
+        "id": "sk.gql.r4",
+        "fromPlacementId": "sk.gql.schema",
+        "toPlacementId": "sk.gql.resolvers",
+        "type": "PREREQUISITE",
+        "reason": "Đọc schema và operation trước khi theo dõi execution."
+      },
+      {
+        "id": "sk.gql.r5",
+        "fromPlacementId": "sk.gql.sec",
+        "toPlacementId": "sk.gql.subscription",
+        "type": "PREREQUISITE",
+        "reason": "Giữ authorization theo resource khi phát dữ liệu sự kiện."
+      },
+      {
+        "id": "sk.gql.r6",
+        "fromPlacementId": "sk.gql.resolvers",
+        "toPlacementId": "sk.gql.subscription",
+        "type": "RECOMMENDED_BEFORE",
+        "reason": "Hiểu chi phí resolver trước khi thiết kế demand control."
       }
     ],
     "links": [
@@ -6999,7 +7059,17 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       }
     ],
     "coverageManifest": {
-      "benchmarks": [],
+      "benchmarks": [
+        {
+          "url": "https://graphql.org/learn/",
+          "title": "GraphQL official Learn curriculum",
+          "publisher": "GraphQL Foundation",
+          "accessedAt": "2026-10-18",
+          "version": "Official Learn curriculum inspected 2026-10-18",
+          "category": "OFFICIAL",
+          "useBasis": "Bounded GraphQL foundations: schema/operations/execution, batching, subscriptions and security; production/federation outside current scope."
+        }
+      ],
       "requirements": [
         {
           "id": "http-api-fundamentals",
@@ -7277,6 +7347,211 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
               ]
             }
           ]
+        },
+        {
+          "id": "graphql-schema-operations",
+          "topic": "GraphQL: Schema, Query và Mutation",
+          "importance": "REQUIRED",
+          "status": "PARTIAL",
+          "outcomes": [
+            {
+              "id": "graphql.schema",
+              "description": "Đọc SDL và phân biệt kiểu input/output, nullable và danh sách.",
+              "scopeOutcomeIds": [
+                "scope.graphql"
+              ],
+              "status": "PARTIAL",
+              "mappings": [
+                {
+                  "itemId": "graphql-schema-operations",
+                  "outcomeId": "graphql.schema",
+                  "coreIdeaIds": [
+                    "graphql.sdl"
+                  ],
+                  "resourceIds": [
+                    "resource.graphql.schema"
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "graphql.query",
+              "description": "Viết query có variables, chọn trường cần thiết và giải thích validation theo schema.",
+              "scopeOutcomeIds": [
+                "scope.graphql"
+              ],
+              "status": "PARTIAL",
+              "mappings": [
+                {
+                  "itemId": "graphql-schema-operations",
+                  "outcomeId": "graphql.query",
+                  "coreIdeaIds": [
+                    "graphql.query-variables"
+                  ],
+                  "resourceIds": [
+                    "resource.graphql.queries"
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "graphql.mutation",
+              "description": "Thiết kế mutation input rõ ràng và phân biệt schema validation với business validation.",
+              "scopeOutcomeIds": [
+                "scope.graphql"
+              ],
+              "status": "PARTIAL",
+              "mappings": [
+                {
+                  "itemId": "graphql-schema-operations",
+                  "outcomeId": "graphql.mutation",
+                  "coreIdeaIds": [
+                    "graphql.mutation-input"
+                  ],
+                  "resourceIds": [
+                    "resource.graphql.mutations"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "graphql-resolvers-dataloader",
+          "topic": "GraphQL: Resolver, lỗi từng trường và DataLoader",
+          "importance": "REQUIRED",
+          "status": "PARTIAL",
+          "outcomes": [
+            {
+              "id": "graphql.resolve",
+              "description": "Theo một query qua các field resolver và giữ authorization ở ranh giới truy cập dữ liệu.",
+              "scopeOutcomeIds": [
+                "scope.graphql"
+              ],
+              "status": "PARTIAL",
+              "mappings": [
+                {
+                  "itemId": "graphql-resolvers-dataloader",
+                  "outcomeId": "graphql.resolve",
+                  "coreIdeaIds": [
+                    "graphql.resolver"
+                  ],
+                  "resourceIds": [
+                    "resource.graphql.execution",
+                    "resource.graphql.authorization"
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "graphql.errors",
+              "description": "Giải thích partial data và cách lỗi Non-Null lan lên parent có thể null.",
+              "scopeOutcomeIds": [
+                "scope.graphql"
+              ],
+              "status": "PARTIAL",
+              "mappings": [
+                {
+                  "itemId": "graphql-resolvers-dataloader",
+                  "outcomeId": "graphql.errors",
+                  "coreIdeaIds": [
+                    "graphql.field-errors"
+                  ],
+                  "resourceIds": [
+                    "resource.graphql.execution"
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "graphql.batch",
+              "description": "Nhận diện N+1 và viết batch trả đúng thứ tự key, cô lập cache theo request.",
+              "scopeOutcomeIds": [
+                "scope.graphql"
+              ],
+              "status": "PARTIAL",
+              "mappings": [
+                {
+                  "itemId": "graphql-resolvers-dataloader",
+                  "outcomeId": "graphql.batch",
+                  "coreIdeaIds": [
+                    "graphql.dataloader"
+                  ],
+                  "resourceIds": [
+                    "resource.graphql.dataloader"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "graphql-subscriptions-security",
+          "topic": "GraphQL: Subscription và kiểm soát chi phí truy vấn",
+          "importance": "REQUIRED",
+          "status": "PARTIAL",
+          "outcomes": [
+            {
+              "id": "graphql.subscription",
+              "description": "Giải thích subscription sinh chuỗi kết quả từ event source và cần quản lý vòng đời.",
+              "scopeOutcomeIds": [
+                "scope.graphql"
+              ],
+              "status": "PARTIAL",
+              "mappings": [
+                {
+                  "itemId": "graphql-subscriptions-security",
+                  "outcomeId": "graphql.subscription",
+                  "coreIdeaIds": [
+                    "graphql.event-stream"
+                  ],
+                  "resourceIds": [
+                    "resource.graphql.subscriptions"
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "graphql.access",
+              "description": "Áp quyền actor/resource ở domain khi đọc query, ghi mutation và phát dữ liệu subscription.",
+              "scopeOutcomeIds": [
+                "scope.graphql"
+              ],
+              "status": "PARTIAL",
+              "mappings": [
+                {
+                  "itemId": "graphql-subscriptions-security",
+                  "outcomeId": "graphql.access",
+                  "coreIdeaIds": [
+                    "graphql.authorization"
+                  ],
+                  "resourceIds": [
+                    "resource.graphql.authorization"
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "graphql.cost",
+              "description": "Chọn các lớp giới hạn truy vấn dựa trên số lượng, độ sâu và chi phí field.",
+              "scopeOutcomeIds": [
+                "scope.graphql"
+              ],
+              "status": "PARTIAL",
+              "mappings": [
+                {
+                  "itemId": "graphql-subscriptions-security",
+                  "outcomeId": "graphql.cost",
+                  "coreIdeaIds": [
+                    "graphql.demand-control"
+                  ],
+                  "resourceIds": [
+                    "resource.graphql.security"
+                  ]
+                }
+              ]
+            }
+          ]
         }
       ]
     },
@@ -7286,9 +7561,9 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "id": "roadmap.html",
     "slug": "html",
     "title": "HTML5",
-    "description": "[CANDIDATE] Lộ trình chuẩn mực HTML5: Cấu trúc ngữ nghĩa (Semantic markup), Biểu mẫu xác thực phía client, Trợ năng WCAG và SEO kỹ thuật.",
+    "description": "Lộ trình chuẩn mực HTML5: Cấu trúc ngữ nghĩa (Semantic markup), Biểu mẫu xác thực phía client, Trợ năng WCAG và SEO kỹ thuật.",
     "kind": "SKILL_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
@@ -7303,7 +7578,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "outcomes": [
         {
           "id": "scope.html",
-          "description": "[CANDIDATE] Lộ trình chuẩn mực HTML5: Cấu trúc ngữ nghĩa (Semantic markup), Biểu mẫu xác thực phía client, Trợ năng WCAG và SEO kỹ thuật."
+          "description": "Lộ trình chuẩn mực HTML5: Cấu trúc ngữ nghĩa (Semantic markup), Biểu mẫu xác thực phía client, Trợ năng WCAG và SEO kỹ thuật."
         }
       ]
     },
@@ -9368,9 +9643,9 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "id": "roadmap.microservices",
     "slug": "microservices",
     "title": "Kiến trúc Microservices",
-    "description": "[CANDIDATE] Lộ trình Kiến trúc Vi dịch vụ: Phân rã theo Domain-Driven Design (DDD), Database-per-service, API Gateway, Service Mesh và Quản trị giao dịch Saga.",
+    "description": "Lộ trình Kiến trúc Vi dịch vụ: Phân rã theo Domain-Driven Design (DDD), Database-per-service, API Gateway, Service Mesh và Quản trị giao dịch Saga.",
     "kind": "SKILL_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
@@ -9385,7 +9660,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "outcomes": [
         {
           "id": "scope.microservices",
-          "description": "[CANDIDATE] Lộ trình Kiến trúc Vi dịch vụ: Phân rã theo Domain-Driven Design (DDD), Database-per-service, API Gateway, Service Mesh và Quản trị giao dịch Saga."
+          "description": "Lộ trình Kiến trúc Vi dịch vụ: Phân rã theo Domain-Driven Design (DDD), Database-per-service, API Gateway, Service Mesh và Quản trị giao dịch Saga."
         }
       ]
     },
@@ -9935,9 +10210,9 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "id": "roadmap.mongodb",
     "slug": "mongodb",
     "title": "MongoDB",
-    "description": "[CANDIDATE] Lộ trình cơ sở dữ liệu tài liệu MongoDB: Lược đồ Document BSON, Aggregation Pipeline, Chỉ mục đa khóa và Chiến lược Sharding ngang.",
+    "description": "Lộ trình cơ sở dữ liệu tài liệu MongoDB: Lược đồ Document BSON, Aggregation Pipeline, Chỉ mục đa khóa và Chiến lược Sharding ngang.",
     "kind": "SKILL_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
@@ -9952,7 +10227,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "outcomes": [
         {
           "id": "scope.mongodb",
-          "description": "[CANDIDATE] Lộ trình cơ sở dữ liệu tài liệu MongoDB: Lược đồ Document BSON, Aggregation Pipeline, Chỉ mục đa khóa và Chiến lược Sharding ngang."
+          "description": "Lộ trình cơ sở dữ liệu tài liệu MongoDB: Lược đồ Document BSON, Aggregation Pipeline, Chỉ mục đa khóa và Chiến lược Sharding ngang."
         }
       ]
     },
@@ -10217,9 +10492,9 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "id": "roadmap.mysql",
     "slug": "mysql",
     "title": "MySQL",
-    "description": "[CANDIDATE] Lộ trình MySQL và InnoDB engine: Buffer Pool, Redo/Undo Log, cơ chế khóa hàng Row Locking, mô hình sao chép Replication và Partitioning.",
+    "description": "Lộ trình MySQL và InnoDB engine: Buffer Pool, Redo/Undo Log, cơ chế khóa hàng Row Locking, mô hình sao chép Replication và Partitioning.",
     "kind": "SKILL_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
@@ -10234,7 +10509,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "outcomes": [
         {
           "id": "scope.mysql",
-          "description": "[CANDIDATE] Lộ trình MySQL và InnoDB engine: Buffer Pool, Redo/Undo Log, cơ chế khóa hàng Row Locking, mô hình sao chép Replication và Partitioning."
+          "description": "Lộ trình MySQL và InnoDB engine: Buffer Pool, Redo/Undo Log, cơ chế khóa hàng Row Locking, mô hình sao chép Replication và Partitioning."
         }
       ]
     },
@@ -10478,9 +10753,9 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "id": "roadmap.nestjs",
     "slug": "nestjs",
     "title": "NestJS",
-    "description": "[CANDIDATE] Lộ trình NestJS cho kỹ sư TypeScript: Kiến trúc Module, Controllers, Services, Dependency Injection, Pipes, Guards và Interceptors.",
+    "description": "Lộ trình NestJS cho kỹ sư TypeScript: Kiến trúc Module, Controllers, Services, Dependency Injection, Pipes, Guards và Interceptors.",
     "kind": "SKILL_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
@@ -10495,7 +10770,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "outcomes": [
         {
           "id": "scope.nestjs",
-          "description": "[CANDIDATE] Lộ trình NestJS cho kỹ sư TypeScript: Kiến trúc Module, Controllers, Services, Dependency Injection, Pipes, Guards và Interceptors."
+          "description": "Lộ trình NestJS cho kỹ sư TypeScript: Kiến trúc Module, Controllers, Services, Dependency Injection, Pipes, Guards và Interceptors."
         }
       ]
     },
@@ -11662,9 +11937,9 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "id": "roadmap.nextjs",
     "slug": "nextjs",
     "title": "Next.js",
-    "description": "[CANDIDATE] Lộ trình Next.js App Router: React Server Components, Server Actions, Static/Dynamic Rendering, Streaming và tối ưu hóa tài nguyên.",
+    "description": "Lộ trình Next.js App Router: React Server Components, Server Actions, Static/Dynamic Rendering, Streaming và tối ưu hóa tài nguyên.",
     "kind": "SKILL_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
@@ -11679,7 +11954,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "outcomes": [
         {
           "id": "scope.nextjs",
-          "description": "[CANDIDATE] Lộ trình Next.js App Router: React Server Components, Server Actions, Static/Dynamic Rendering, Streaming và tối ưu hóa tài nguyên."
+          "description": "Lộ trình Next.js App Router: React Server Components, Server Actions, Static/Dynamic Rendering, Streaming và tối ưu hóa tài nguyên."
         }
       ]
     },
@@ -12784,9 +13059,9 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "id": "roadmap.postgresql",
     "slug": "postgresql",
     "title": "PostgreSQL",
-    "description": "[CANDIDATE] Lộ trình cơ sở dữ liệu PostgreSQL chuyên sâu: Kiểu dữ liệu JSONB, Chỉ mục GIN/GiST, MVCC, VACUUM và cấu hình tối ưu bộ nhớ máy chủ.",
+    "description": "Lộ trình cơ sở dữ liệu PostgreSQL chuyên sâu: Kiểu dữ liệu JSONB, Chỉ mục GIN/GiST, MVCC, VACUUM và cấu hình tối ưu bộ nhớ máy chủ.",
     "kind": "SKILL_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
@@ -12801,7 +13076,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "outcomes": [
         {
           "id": "scope.postgresql",
-          "description": "[CANDIDATE] Lộ trình cơ sở dữ liệu PostgreSQL chuyên sâu: Kiểu dữ liệu JSONB, Chỉ mục GIN/GiST, MVCC, VACUUM và cấu hình tối ưu bộ nhớ máy chủ."
+          "description": "Lộ trình cơ sở dữ liệu PostgreSQL chuyên sâu: Kiểu dữ liệu JSONB, Chỉ mục GIN/GiST, MVCC, VACUUM và cấu hình tối ưu bộ nhớ máy chủ."
         }
       ]
     },
@@ -14745,9 +15020,9 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "id": "roadmap.redis",
     "slug": "redis",
     "title": "Redis",
-    "description": "[CANDIDATE] Lộ trình cấu trúc dữ liệu in-memory Redis: Strings, Hashes, Lists, Sets, Sorted Sets, Mẫu Caching Cache-Aside, TTL và Khóa phân tán.",
+    "description": "Lộ trình cấu trúc dữ liệu in-memory Redis: Strings, Hashes, Lists, Sets, Sorted Sets, Mẫu Caching Cache-Aside, TTL và Khóa phân tán.",
     "kind": "SKILL_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
@@ -14762,7 +15037,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "outcomes": [
         {
           "id": "scope.redis",
-          "description": "[CANDIDATE] Lộ trình cấu trúc dữ liệu in-memory Redis: Strings, Hashes, Lists, Sets, Sorted Sets, Mẫu Caching Cache-Aside, TTL và Khóa phân tán."
+          "description": "Lộ trình cấu trúc dữ liệu in-memory Redis: Strings, Hashes, Lists, Sets, Sorted Sets, Mẫu Caching Cache-Aside, TTL và Khóa phân tán."
         }
       ]
     },
@@ -14964,9 +15239,9 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "id": "roadmap.rust",
     "slug": "rust",
     "title": "Rust",
-    "description": "[CANDIDATE] Lộ trình lập trình hệ thống an toàn bộ nhớ với Rust: Ownership, Borrowing, Lifetimes, Pattern Matching, Traits và Concurrency.",
+    "description": "Lộ trình lập trình hệ thống an toàn bộ nhớ với Rust: Ownership, Borrowing, Lifetimes, Pattern Matching, Traits và Concurrency.",
     "kind": "SKILL_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
@@ -14981,7 +15256,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "outcomes": [
         {
           "id": "scope.rust",
-          "description": "[CANDIDATE] Lộ trình lập trình hệ thống an toàn bộ nhớ với Rust: Ownership, Borrowing, Lifetimes, Pattern Matching, Traits và Concurrency."
+          "description": "Lộ trình lập trình hệ thống an toàn bộ nhớ với Rust: Ownership, Borrowing, Lifetimes, Pattern Matching, Traits và Concurrency."
         }
       ]
     },
@@ -16602,9 +16877,9 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "id": "roadmap.system-design",
     "slug": "system-design",
     "title": "Thiết kế Hệ thống (System Design)",
-    "description": "[CANDIDATE] Lộ trình Thiết kế Hệ thống quy mô lớn: Định lý CAP, Mở rộng ngang (Horizontal Scaling), Cân bằng tải (Load Balancing), Caching và Sharding.",
+    "description": "Lộ trình Thiết kế Hệ thống quy mô lớn: Định lý CAP, Mở rộng ngang (Horizontal Scaling), Cân bằng tải (Load Balancing), Caching và Sharding.",
     "kind": "SKILL_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
@@ -16619,7 +16894,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "outcomes": [
         {
           "id": "scope.system-design",
-          "description": "[CANDIDATE] Lộ trình Thiết kế Hệ thống quy mô lớn: Định lý CAP, Mở rộng ngang (Horizontal Scaling), Cân bằng tải (Load Balancing), Caching và Sharding."
+          "description": "Lộ trình Thiết kế Hệ thống quy mô lớn: Định lý CAP, Mở rộng ngang (Horizontal Scaling), Cân bằng tải (Load Balancing), Caching và Sharding."
         }
       ]
     },
@@ -16887,9 +17162,9 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "id": "roadmap.tailwind",
     "slug": "tailwind",
     "title": "Tailwind CSS",
-    "description": "[CANDIDATE] Lộ trình Utility-first CSS với Tailwind: Design Tokens, Responsive Modifiers, State Variants (hover, focus, dark mode) và cấu hình theme.",
+    "description": "Lộ trình Utility-first CSS với Tailwind: Design Tokens, Responsive Modifiers, State Variants (hover, focus, dark mode) và cấu hình theme.",
     "kind": "SKILL_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
@@ -16904,7 +17179,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "outcomes": [
         {
           "id": "scope.tailwind",
-          "description": "[CANDIDATE] Lộ trình Utility-first CSS với Tailwind: Design Tokens, Responsive Modifiers, State Variants (hover, focus, dark mode) và cấu hình theme."
+          "description": "Lộ trình Utility-first CSS với Tailwind: Design Tokens, Responsive Modifiers, State Variants (hover, focus, dark mode) và cấu hình theme."
         }
       ]
     },
@@ -17824,9 +18099,9 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "id": "roadmap.vue",
     "slug": "vue",
     "title": "Vue.js",
-    "description": "[CANDIDATE] Lộ trình làm chủ Vue 3: Composition API, ref/reactive, Single File Components, Vue Router và quản lý trạng thái tập trung Pinia.",
+    "description": "Lộ trình làm chủ Vue 3: Composition API, ref/reactive, Single File Components, Vue Router và quản lý trạng thái tập trung Pinia.",
     "kind": "SKILL_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
@@ -17841,7 +18116,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "outcomes": [
         {
           "id": "scope.vue",
-          "description": "[CANDIDATE] Lộ trình làm chủ Vue 3: Composition API, ref/reactive, Single File Components, Vue Router và quản lý trạng thái tập trung Pinia."
+          "description": "Lộ trình làm chủ Vue 3: Composition API, ref/reactive, Single File Components, Vue Router và quản lý trạng thái tập trung Pinia."
         }
       ]
     },

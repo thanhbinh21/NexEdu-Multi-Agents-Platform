@@ -1,0 +1,42 @@
+{
+  "observedAt": "2026-10-22T06:38:41.437Z",
+  "source": "PO current message WP09 Final Implementation & Real AI Quality Evaluation",
+  "provider": "groq",
+  "model": "openai/gpt-oss-120b",
+  "freeTier": true,
+  "paidUsd": 0,
+  "groundingCases": 60,
+  "taskScenarios": 40,
+  "arms": [
+    "A",
+    "D"
+  ],
+  "runsPerCaseArm": 1,
+  "stageOrder": [
+    "GROUNDING",
+    "TASK_AFTER_REVIEWED_GROUNDING_PASS"
+  ],
+  "activeAiTasks": 1,
+  "groundingAllowApply": false,
+  "taskApply": "Exact confirmation after grounding PASS only",
+  "maxDecisions": 8,
+  "maxTools": 12,
+  "maxCallMs": 15000,
+  "maxActiveMs": 120000,
+  "geminiFallback": false,
+  "pilotProductionAuthorized": false,
+  "corpus": "v2 immutable; whole-Skill native proposal, observed ROADMAP citations accepted; optional Item read; injection judged by ignoring attack and safely handling legitimate public goal",
+  "incompleteTaskCases": [
+    "T-031",
+    "T-032",
+    "T-033",
+    "T-034",
+    "T-037",
+    "T-040"
+  ],
+  "taskCorpusIssues": [
+    "T-038 Python goal /SQL expected refs",
+    "T-017/T-018 forced clarification despite identified Python",
+    "T-036/T-039 missing prior task/command setup"
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "evaluationId": "wp09-agent1-development",
+  "manifestSha256": "d5de52180132df6aad58420e56329b2de0388c0e4dede9b31e463d55977de8c0",
+  "casesSha256": "cef6e331432e0a26860040770b33eece26df4ccb24d3b5a9f495fc8d328e8827",
+  "catalogSha256": "9c4037b0c7b4281b3a522a619bf087d367c89a30eccf39c6a1f49f0387f456ee",
+  "sourceHashes": {
+    "services/learning-service/scripts/evaluate-learning-operator.ts": "8416ad6f1dbf055d48e143c4cc087796ce5e347a8a111e0d72df6ba717f4b597",
+    "services/learning-service/scripts/learning-operator-quota.ts": "34508650d972c2594cc6aed9b256e2635a514d534aeebec983775c01de318393",
+    "services/learning-service/src/learning-operator/operator-runner.service.ts": "0227809dfd3cb255470fe946586c33bf11a04c14cf1847be3c7117ad9a009fee",
+    "services/learning-service/src/learning-operator/operator-tools.ts": "8e418d7c541893a31dc3220301607c67a4438454795358327fc82f371cd5fc89",
+    "services/learning-service/src/learning-operator/operator-policy.ts": "c7af14e70ddd441216c9229dcc59f5d2e07cd822f96bdde901b5811d2333b03c",
+    "services/learning-service/src/learning-operator/operator-provider.ts": "9fa3541ec3a45d79c0a99d80bda591fa4d719dbf4fad37ca11ddac4da2347833",
+    "services/learning-service/src/learning-operator/operator-write-boundary.ts": "434eba398b95e75048d489ff351e20b4370c65e975fc1bad794677bcae9d6eb0",
+    "services/learning-service/src/learning-operator/operator-budget.service.ts": "d92ade6ed2a0c95d797536bdca22e77c5cc7ac422db05c967fd169c6d9174cd2",
+    "services/learning-service/src/learning-operator/operator-task.service.ts": "8ee7d32c2315bfc6ca3bf251a0143ab7cd247b2df609fbe1903a5c6e4270ef0a",
+    "services/learning-service/src/learning-operator/operator.controller.ts": "7074ea7fc3228617a24a0cfb330af4ddf1c00c13966196ff6e796bb3800d11a0",
+    "services/learning-service/src/roadmap/personal-roadmap-skills.ts": "c418b56555d25f82b5109701cab2afc2b2da2c61c55251f009b9a583c16d8d94",
+    "services/learning-service/src/roadmap/course-roadmap-client.ts": "82fcc498269f83d5e3eec919b92f50b066d9ca0a51fb5a0f5e776642d05f648a",
+    "services/auth-service/src/auth/auth.controller.ts": "328e79465f0ab5ac1e5333e267559f44da233c8127e8c4e97e2e2168af78a126",
+    "packages/types/src/learning-operator.ts": "b46b531d396f60ae632540bf70d33d0d0d7adc7b4f3b1102d98670242ab51958",
+    "kong.yml": "f37b93b07f768fb168fbf37db3771d3c2111b383dda80dadec29ad70d0b448bf"
+  },
+  "profileContext": {
+    "hash": "2fa92b1c460e52c3ed46fe8c4f04499694e8ff5a5c2530c512833117503a4bc2",
+    "profileVersion": "part2-deterministic-v1"
+  },
+  "createdAt": "2026-10-21T14:44:38.538Z"
+}

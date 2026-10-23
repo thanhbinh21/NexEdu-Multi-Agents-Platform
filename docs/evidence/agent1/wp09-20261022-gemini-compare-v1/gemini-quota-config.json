@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "provider": "gemini",
+  "model": "gemini-3.1-flash-lite",
+  "freeTierVerified": true,
+  "paidUsd": 0,
+  "proofPath": "docs/evidence/agent1/wp09-20261022-gemini-compare-v1/gemini-free-proof.json",
+  "proofSha256": "de91230c43bc8f749b981ef298ac6280a827821729d2d65f8819288fce6d2201",
+  "maxTasks": 3,
+  "maxDecisions": 24,
+  "maxRequests": 48,
+  "maxRequestBytes": 18000,
+  "maxInputTokens": 131072,
+  "maxOutputTokens": 1024,
+  "rpm": 15,
+  "rpd": 48,
+  "tpm": 250000,
+  "logPath": "docs/evidence/agent1/wp09-20261022-gemini-compare-v1/gemini-quota-journal.jsonl"
+}

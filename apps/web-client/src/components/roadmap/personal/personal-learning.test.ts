@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PersonalRoadmapView, RoadmapItem } from '@lms/types';
-import { personalLearningPresentation, personalReviewItems, personalSelectedPlacements } from './personal-learning';
+import { invalidatePersonalReviewCache, learningStatusLabels, personalLearningPresentation, personalReviewItems, personalSelectedPlacements } from './personal-learning';
 
 const plan = {
   id: 'plan', title: 'Saved plan', sourceRoadmapId: 'source',
@@ -23,6 +23,15 @@ const plan = {
 const items = ['a', 'b', 'c'].map(id => ({ id, title: id, content: { coreIdeas: [], reviewQuestions: [] } })) as unknown as RoadmapItem[];
 
 describe('personal learning presentation', () => {
+  it('uses consistent self-reported status labels without implying mastery', () => {
+    expect(learningStatusLabels).toMatchObject({
+      NOT_STARTED: 'Chưa bắt đầu',
+      LEARNING: 'Đang học',
+      REVIEWED: 'Đã ôn tập',
+      COMPLETED: 'Đã hoàn thành',
+    });
+  });
+
   it('reuses saved topology and identities, translating only Item references for shared rendering', () => {
     const { roadmap, progress, labels } = personalLearningPresentation(plan, null);
     expect(roadmap.placements.map(p => p.id)).toEqual(plan.document.placements.map(p => p.id));
@@ -46,6 +55,34 @@ describe('personal learning presentation', () => {
     const restricted = { ...plan, resolutions: [{ itemId: 'a', state: 'AVAILABLE' as const }, { itemId: 'b', state: 'UNAVAILABLE' as const }] };
     expect(personalReviewItems(restricted, items, { kind: 'ALL' }).map(row => row.item.id)).toEqual(['a']);
     expect(personalReviewItems(plan, items, { kind: 'NODE', placementId: 'private.old' })).toEqual([]);
+  });
+  it('prefers the current canonical item over a cached copy with the same ID', () => {
+    const current = { ...items[0], title: 'Current published title' };
+    const cached = { ...items[0], title: 'Cached older title' };
+    const [row] = personalReviewItems(plan, [current, cached], { kind: 'NODE', placementId: 'canonical.a' });
+    expect(row.item.title).toBe('Current published title');
+  });
+  it('invalidates same-ID and absent review extras after a catalog refresh', () => {
+    const cache = new Map([
+      ['a', { ...items[0], title: 'Cached old title' }],
+      ['retired', { ...items[0], id: 'retired' }],
+    ]);
+
+    expect(invalidatePersonalReviewCache(cache, [{ ...items[0], title: 'Current published title' }], true)).toBe(true);
+    expect(cache.size).toBe(0);
+  });
+  it('keeps unsupported placements visible without learning status, cursor or review content', () => {
+    const unsupported = structuredClone(plan);
+    unsupported.document.privateItems[0].purpose = 'UNSUPPORTED_SKILL';
+    unsupported.document.privateItems[0].description = '';
+    unsupported.progress.statuses = { ...unsupported.progress.statuses, 'private.old': 'COMPLETED' };
+    unsupported.progress.cursorPlacementId = 'private.old';
+    const presentation = personalLearningPresentation(unsupported, null);
+    expect(presentation.roadmap.placements.some(placement => placement.id === 'private.old')).toBe(true);
+    expect(presentation.informationalItemIds.has('private.old')).toBe(true);
+    expect(presentation.progress.statuses['private.old']).toBeUndefined();
+    expect(presentation.progress.cursorItemId).toBeNull();
+    expect(personalReviewItems(unsupported, items, { kind: 'NODE', placementId: 'private.old' })).toEqual([]);
   });
   it('keeps parent and child group blocks ordered when sibling order values overlap', () => {
     const nested = { ...plan, document: { ...plan.document,

@@ -7,7 +7,7 @@ import type { KnowledgeSource } from '../../packages/types/src/knowledge-foundat
 const concurrency = 3;
 const timeoutMs = 15_000;
 const maxBodyBytes = 512_000;
-const outputPath = resolve('tasks/audits/knowledge-first/learning-references/link-check.json');
+const outputPath = resolve('tmp/knowledge-reference-link-check.json');
 
 type LinkResult = {
   url: string;

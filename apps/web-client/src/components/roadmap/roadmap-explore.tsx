@@ -22,9 +22,9 @@ export function RoadmapExplore({
 }) {
   const result = searchRoadmaps(dataset, query, kind, domain);
 
-  const filterHref = (newKind?: RoadmapKind, newDomain?: string) => {
+  const filterHref = (newKind?: RoadmapKind, newDomain?: string, newQuery = query) => {
     const params = new URLSearchParams();
-    if (query) params.set('q', query);
+    if (newQuery) params.set('q', newQuery);
     if (newKind) params.set('kind', newKind);
     if (newDomain) params.set('domain', newDomain);
     const qs = params.toString();
@@ -65,7 +65,7 @@ export function RoadmapExplore({
               />
               {query && (
                 <Link
-                  href={filterHref(kind, domain)}
+                  href={filterHref(kind, domain, '')}
                   className="absolute right-3.5 top-1/2 -translate-y-1/2 rounded-full p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
                   title="Xóa từ khóa tìm kiếm"
                   aria-label="Xóa từ khóa tìm kiếm"

@@ -74,6 +74,7 @@ const navGroups: NavGroup[] = [
     label: 'Tri thức chuẩn',
     links: [
       { label: 'Roadmap & Item', description: 'Quản lý roadmap, item, content và resources', href: '/admin/roadmaps', icon: GitBranch },
+      { label: 'Yêu cầu kỹ năng', description: 'Xem xét kỹ năng Learner muốn bổ sung', href: '/admin/skill-support-requests', icon: ClipboardList },
     ],
   },
   {

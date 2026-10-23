@@ -1,11 +1,10 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { Check, Loader2, RefreshCw, Save, X } from 'lucide-react';
+import { Check, Loader2, Save, X } from 'lucide-react';
 import {
   createManualTranscriptAction,
   getLessonTranscriptAction,
-  retryTranscriptAction,
   reviewTranscriptAction,
 } from '@/app/actions/instructor';
 import type { TranscriptDto } from '@/app/actions/instructor/types';
@@ -48,14 +47,6 @@ export function TranscriptReviewPanel({ lessonId }: { lessonId: string }) {
     await load();
   };
 
-  const retry = async () => {
-    setBusy(true);
-    const result = await retryTranscriptAction(lessonId);
-    setBusy(false);
-    setMessage(result.message);
-    await load();
-  };
-
   return (
     <section className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3" aria-label="Transcript review">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -66,9 +57,6 @@ export function TranscriptReviewPanel({ lessonId }: { lessonId: string }) {
             {transcript ? `${transcript.sourceType} · ${transcript.status} · ${transcript.reviewStatus || 'PENDING'}` : 'Chưa có transcript'}
           </p>
         </div>
-        <Button type="button" variant="outline" size="sm" onClick={() => void retry()} disabled={busy}>
-          <RefreshCw className="mr-1 size-3.5" /> Tạo lại STT
-        </Button>
       </div>
       <textarea
         aria-label="Nội dung transcript"

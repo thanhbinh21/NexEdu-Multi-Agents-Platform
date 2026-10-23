@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { roadmapNextItem, roadmapProgressSummary } from '@lms/types';
 import type { RoadmapProgressHistory, RoadmapProgressStatus, RoadmapProgressUpdate, RoadmapProgressView } from '@lms/types';
-import { getRoadmapCatalogSnapshot } from './course-roadmap-client.js';
+import { getPublicRoadmapCatalog } from './course-roadmap-client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 
 type Row = Record<string, any>;
@@ -44,7 +44,7 @@ export class RoadmapProgressService {
   constructor(private readonly prisma: PrismaService) {}
 
   async getProgress(userId: string, roadmapId: string): Promise<RoadmapProgressView> {
-    const snapshot = await getRoadmapCatalogSnapshot();
+    const snapshot = await getPublicRoadmapCatalog();
     const roadmap = snapshot.dataset.roadmaps.find(row => row.id === roadmapId && (row.status==='PREVIEW'||row.status==='SUPPORTED'));
     if (!roadmap) throw new RoadmapProgressError('ROADMAP_NOT_FOUND', 404, 'Không tìm thấy lộ trình trong danh mục hiện tại');
     const state = await this.prisma.roadmapProgressState.findUnique({ where: { userId } });
@@ -57,7 +57,7 @@ export class RoadmapProgressService {
   }
 
   async getHistory(userId: string): Promise<RoadmapProgressHistory> {
-    const snapshot = await getRoadmapCatalogSnapshot();
+    const snapshot = await getPublicRoadmapCatalog();
     const visible = snapshot.dataset.roadmaps.filter(row => row.status === 'PREVIEW' || row.status === 'SUPPORTED');
     const itemIds = [...new Set(visible.flatMap(roadmap => roadmap.placements.map(placement => placement.itemId)))];
     const [state, rows, cursors] = await Promise.all([
@@ -83,7 +83,7 @@ export class RoadmapProgressService {
 
   async updateProgress(userId: string, roadmapId: string, rawInput: unknown): Promise<RoadmapProgressView> {
     const input = parseUpdate(rawInput);
-    const snapshot = await getRoadmapCatalogSnapshot();
+    const snapshot = await getPublicRoadmapCatalog();
     const roadmap = snapshot.dataset.roadmaps.find(row => row.id === roadmapId && (row.status==='PREVIEW'||row.status==='SUPPORTED'));
     if (!roadmap) throw new RoadmapProgressError('ROADMAP_NOT_FOUND', 404, 'Không tìm thấy lộ trình trong danh mục hiện tại');
     const placements = new Map(roadmap.placements.map(placement => [placement.itemId, placement]));

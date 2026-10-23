@@ -15,7 +15,9 @@ import {
   setPendingPersonalCreate,
   rememberPersonalPendingCreate,
   restorePersonalPendingCreate,
+  getPersonalPendingCreateRecovery,
   undoPersonalDraft,
+  hasUnresolvedPersonalDraft,
 } from './personal-draft-state';
 import { removePersonalGroup, removePersonalPlacement } from './personal-document-edit';
 
@@ -29,17 +31,47 @@ const view = (title = 'Plan', revision = 1): PersonalRoadmapView => ({
 });
 
 describe('personal roadmap draft state', () => {
+  it('blocks a new create when a title-only draft is still unsaved', () => {
+    const clean = loadPersonalBase(createPersonalDraftState('actor-a', view().id), 'actor-a', view());
+    const renamed = editPersonalDraft(clean, (draft) => ({ ...draft, title: 'Unsaved title' }));
+
+    expect(hasUnresolvedPersonalDraft(clean)).toBe(false);
+    expect(hasUnresolvedPersonalDraft(renamed)).toBe(true);
+  });
+
   it('restores an uncertain create only to its owning actor after account switches', () => {
     const command = { commandId: 'cmd-create', method: 'POST' as const, path: '/api/my-roadmaps', body: { mode: 'BLANK', title: 'Private' } };
     const pending = setPendingPersonalCreate(createPersonalDraftState('actor-a'), command);
     expect(pending.pendingCreate).toEqual(command);
-    const cache = new Map<string, typeof command>();
-    rememberPersonalPendingCreate(cache, 'actor-a', pending.pendingCreate);
+    const cache = new Map<string, { command: typeof command; metadata: { setup: { requirements: { scope?: string; sourceText: string }[] } } | null }>();
+    const setup = { setup: { requirements: [{ scope: 'Advanced SQL query planning', sourceText: '' }] } };
+    rememberPersonalPendingCreate(cache, 'actor-a', pending.pendingCreate, setup);
     const actorB = restorePersonalPendingCreate(cache, pending, 'actor-b');
     expect(actorB.actorId).toBe('actor-b');
     expect(actorB.pendingCreate).toBeNull();
     expect(restorePersonalPendingCreate(cache, actorB, 'actor-a').pendingCreate).toEqual(command);
+    expect(getPersonalPendingCreateRecovery(cache, 'actor-a')).toEqual({ command, metadata: setup });
+    expect(getPersonalPendingCreateRecovery(cache, 'actor-a')?.metadata?.setup.requirements[0].scope).toBe('Advanced SQL query planning');
+    expect(getPersonalPendingCreateRecovery(cache, 'actor-b')).toBeNull();
     expect(resetPersonalDraftActor(pending, 'actor-b').pendingCreate).toBeNull();
+  });
+
+  it('refreshes shared progress without turning a dirty draft into a structure conflict', () => {
+    const base = view();
+    const dirty = editPersonalDraft(loadPersonalBase(createPersonalDraftState('actor-a', base.id), 'actor-a', base), (draft) => ({ ...draft, title: 'Unsaved title' }));
+    const remoteProgress = {
+      ...base,
+      progress: { ...base.progress, progressRevision: 1, statuses: { 'canonical.topic-a': 'COMPLETED' as const } },
+      summary: { ...base.summary, requiredTotal: 1, requiredCompleted: 1, percent: 100 },
+    };
+
+    const refreshed = loadPersonalBase(dirty, 'actor-a', remoteProgress);
+
+    expect(refreshed.draft).toEqual(dirty.draft);
+    expect(refreshed.remote).toBeNull();
+    expect(refreshed.base?.document).toEqual(base.document);
+    expect(refreshed.base?.progress).toEqual(remoteProgress.progress);
+    expect(refreshed.base?.summary).toEqual(remoteProgress.summary);
   });
 
   it('keeps stable IDs through local undo and blocks edits while an exact command is pending', () => {
