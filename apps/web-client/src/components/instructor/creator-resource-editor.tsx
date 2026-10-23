@@ -1403,9 +1403,9 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
           await loadWizardData();
           return false;
         }
-        await loadWizardData();
-        setLastSavedAt(new Date());
         setStatus('success', `Đã xuất bản ${course.creatorResourceKind === 'SKILL' ? 'Skill' : 'khóa học'} thành công.`);
+        const publishedSlug = result.data?.slug || course.slug;
+        router.push(`/courses/${encodeURIComponent(publishedSlug)}`);
         return true;
       } catch (error) {
         await loadWizardData();
@@ -2156,6 +2156,9 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
                     onPublished={() => setAssessmentRevision((current) => current + 1)}
                   />
                 </fieldset>
+                <p className="text-xs text-muted-foreground">
+                  Chọn assessment và map câu hỏi ở phần liên kết kết quả, lưu mapping rồi xuất bản CourseVersion mới. Bài đánh giá tổng kết xuất hiện sau bài học cuối; người học đang học tiếp tục theo phiên bản đã ghim.
+                </p>
                 {requiredAssessmentKeys.length > 0 && (
                   <p role="status" className="text-xs font-semibold text-emerald-700">Đã bind {requiredAssessmentKeys.length} assessment version vào lần publish này.</p>
                 )}
@@ -2202,7 +2205,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
                   </div>
                   <div>
                     <label htmlFor="accessibility-summary" className="mb-1.5 block text-sm font-semibold text-foreground">Hỗ trợ tiếp cận</label>
-                    <textarea id="accessibility-summary" className="min-h-20 w-full rounded-xl border border-input bg-background/80 p-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" value={accessibilitySummary} onChange={(event) => setAccessibilitySummary(event.target.value)} placeholder="Video có transcript/caption đã được duyệt; nội dung hỗ trợ bàn phím." />
+                    <textarea id="accessibility-summary" className="min-h-20 w-full rounded-xl border border-input bg-background/80 p-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" value={accessibilitySummary} onChange={(event) => setAccessibilitySummary(event.target.value)} placeholder="Mô tả hỗ trợ thực tế: bàn phím, transcript/caption nếu có." />
                   </div>
                   <div className="rounded-xl border border-white/60 bg-white/60 p-4 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">

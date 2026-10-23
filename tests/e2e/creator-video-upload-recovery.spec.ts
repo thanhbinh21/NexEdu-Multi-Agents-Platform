@@ -16,7 +16,7 @@ test('Creator video upload, transcript gates, Skill composition and enrolled pla
   const videoFile = resolve('tests/fixtures/media/http-request-narrated.mp4');
   const coverFile = resolve('tests/fixtures/media/http-request-cover.png');
   const transcriptText = readFileSync(resolve('tests/fixtures/media/http-request-narrated.txt'), 'utf8').trim();
-  const courses: Array<{ id: string; title: string; slug: string; versionId: string; mediaId: string; lessonId: string; lessonVersionId: string }> = [];
+  const courses: Array<{ id: string; title: string; slug: string; versionId: string; mediaId: string; lessonId: string; lessonVersionId: string; hasApprovedTranscript: boolean }> = [];
   const userIds: string[] = [], sessions: string[] = [], pageErrors: string[] = [];
   const uploadIds = new Set<string>();
   const coverIds = new Set<string>();
@@ -88,7 +88,7 @@ test('Creator video upload, transcript gates, Skill composition and enrolled pla
         await budget();
         const single = kind === 'SINGLE_VIDEO', title = `${marker} · ${kind}`;
         const created = await ok(owner, '/course/api/courses', 'POST', { title, description: 'Development sample: five-second narrated HTTP video with matching transcript. Free, self-paced.', price: 0, categoryId: categories[0].id, level: 'BEGINNER', creatorResourceKind: kind === 'SKILL' ? 'SKILL' : 'COURSE', ...(single ? { format: 'SINGLE_VIDEO' } : {}), ...(single || kind === 'SKILL' ? { idempotencyKey: randomUUID() } : {}) }, 201);
-        const record = { id: created.id, title, slug: created.slug, versionId: '', mediaId: '', lessonId: '', lessonVersionId: '' };
+        const record = { id: created.id, title, slug: created.slug, versionId: '', mediaId: '', lessonId: '', lessonVersionId: '', hasApprovedTranscript: kind === 'SKILL' || kind === 'COMPOSED_COURSE' };
         courses.push(record);
         let content = await curriculum(record.id);
         if (kind === 'COMPOSED_COURSE') {
@@ -145,17 +145,21 @@ test('Creator video upload, transcript gates, Skill composition and enrolled pla
           const panel = page.getByRole('region', { name: 'Transcript review' });
           await expect(panel).toBeVisible();
           const missing = await ok(owner, `/course/api/instructor/courses/${record.id}/publish-preflight`, 'POST', inputFor(await read(record.id)));
-          expect(missing.ready).toBe(false);
-          expect(missing.blockers.map((item: { message: string }) => item.message).join(' ')).toMatch(/transcript/i);
-          await panel.getByLabel('Nội dung transcript').fill(transcriptText);
-          await panel.getByRole('button', { name: 'Lưu bản manual', exact: true }).click();
-          await expect(panel.getByText('MANUAL · READY · PENDING', { exact: true })).toBeVisible();
-          // The compact UI defaults to vi. Pin this real fixture's English language/timing via its owner API.
-          await ok(owner, `/course/api/lessons/${record.lessonId}/transcript/manual`, 'POST', { fullText: transcriptText, language: 'en', segments: [{ start: 0, end: 5.5, text: transcriptText }] }, 201);
-          expect((await ok(owner, `/course/api/instructor/courses/${record.id}/publish-preflight`, 'POST', inputFor(await read(record.id)))).ready).toBe(false);
-          await page.reload();
-          await panel.getByRole('button', { name: 'Duyệt cho học viên', exact: true }).click();
-          await expect(panel.getByText('MANUAL · READY · APPROVED', { exact: true })).toBeVisible();
+          expect(missing.ready, 'a transcript is optional for video publication').toBe(true);
+          expect(missing.blockers).toEqual([]);
+          if (!single) {
+            await panel.getByLabel('Nội dung transcript').fill(transcriptText);
+            await panel.getByRole('button', { name: 'Lưu bản manual', exact: true }).click();
+            await expect(panel.getByText('MANUAL · READY · PENDING', { exact: true })).toBeVisible();
+            // The compact UI defaults to vi. Pin this real fixture's English language/timing via its owner API.
+            await ok(owner, `/course/api/lessons/${record.lessonId}/transcript/manual`, 'POST', { fullText: transcriptText, language: 'en', segments: [{ start: 0, end: 5.5, text: transcriptText }] }, 201);
+            expect((await ok(owner, `/course/api/instructor/courses/${record.id}/publish-preflight`, 'POST', inputFor(await read(record.id)))).ready).toBe(true);
+            if (record.hasApprovedTranscript) {
+              await page.reload();
+              await panel.getByRole('button', { name: 'Duyệt cho học viên', exact: true }).click();
+              await expect(panel.getByText('MANUAL · READY · APPROVED', { exact: true })).toBeVisible();
+            }
+          }
         }
         await budget();
         await page.goto(single ? `${base}/${record.id}/single-video` : `${base}/${record.id}?step=5`);
@@ -176,9 +180,14 @@ test('Creator video upload, transcript gates, Skill composition and enrolled pla
         expect(pinnedLesson.mediaAssetId).toBe(record.mediaId);
         // Course receives the enrollment signal from Learning's existing 5s
         // outbox worker. Wait for that real projection, never seed entitlement.
-        await expect.poll(async () => (await call(student, `/course/api/lessons/${record.lessonId}/transcript?lessonVersionId=${record.lessonVersionId}`)).status(), { timeout: 20_000, intervals: [500, 1000, 2000] }).toBe(200);
-        const transcript = await ok(student, `/course/api/lessons/${record.lessonId}/transcript?lessonVersionId=${record.lessonVersionId}`);
-        expect(transcript.fullText).toBe(transcriptText); expect(transcript.language).toBe('en');
+        await expect.poll(async () => (await client.get(`${gateway}/media/api/media/${record.mediaId}/content`, { headers: { Authorization: `Bearer ${student}`, Range: 'bytes=0-1023' } })).status(), { timeout: 20_000, intervals: [500, 1000, 2000] }).toBe(206);
+        await expect.poll(async () => (await call(student, `/course/api/lessons/${record.lessonId}/transcript?lessonVersionId=${record.lessonVersionId}`)).status(), { timeout: 20_000, intervals: [500, 1000, 2000] }).toBe(record.hasApprovedTranscript ? 200 : 404);
+        if (record.hasApprovedTranscript) {
+          const transcript = await ok(student, `/course/api/lessons/${record.lessonId}/transcript?lessonVersionId=${record.lessonVersionId}`);
+          expect(transcript.fullText).toBe(transcriptText); expect(transcript.language).toBe('en');
+        } else {
+          expect((await call(student, `/course/api/lessons/${record.lessonId}/transcript?lessonVersionId=${record.lessonVersionId}`)).status()).toBe(404);
+        }
         const range = await client.get(`${gateway}/media/api/media/${record.mediaId}/content`, { headers: { Authorization: `Bearer ${student}`, Range: 'bytes=0-1023' } });
         expect(range.status()).toBe(206); expect(range.headers()['content-range']).toMatch(/^bytes 0-1023\//); expect((await range.body()).length).toBe(1024);
         console.log(`Published and enrolled video: ${kind}`);
@@ -196,8 +205,14 @@ test('Creator video upload, transcript gates, Skill composition and enrolled pla
         await expect.poll(() => video.evaluate(element => (element as HTMLVideoElement).currentTime)).toBeGreaterThan(0);
         await video.evaluate(element => { const video = element as HTMLVideoElement; video.pause(); video.currentTime = video.duration / 2; });
         await expect.poll(() => video.evaluate(element => (element as HTMLVideoElement).seeking)).toBe(false);
-        await player.locator('summary').filter({ hasText: 'Transcript đã duyệt' }).click();
-        await expect(player.getByRole('list', { name: 'Transcript theo thời gian' })).toContainText(transcriptText);
+        if (resource.hasApprovedTranscript) {
+          await player.locator('summary').filter({ hasText: 'Transcript đã duyệt' }).click();
+          await expect(player.getByRole('list', { name: 'Transcript theo thời gian' })).toContainText(transcriptText);
+        } else {
+          await expect(player.getByLabel('Đang tải transcript')).toHaveCount(0);
+          await expect(player.locator('summary').filter({ hasText: 'Transcript đã duyệt' })).toHaveCount(0);
+          await expect(video.locator('track[kind=captions]')).toHaveCount(0);
+        }
         await video.evaluate(async element => {
           const video = element as HTMLVideoElement;
           video.currentTime = 0;

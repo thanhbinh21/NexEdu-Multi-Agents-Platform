@@ -322,14 +322,17 @@ describe('CourseVersionService.publish', () => {
     expect(prisma.tx.lessonTranscript.upsert).not.toHaveBeenCalled();
   });
 
-  it('keeps the approved-transcript requirement for native snapshots', async () => {
+  it('preflights and publishes native video without inventing a transcript', async () => {
     const course = courseFixture();
     course.chapters[0].lessons[0].transcripts = [];
     prisma.course.set(course);
 
-    await expect(service.publish('course-1', publishInput)).rejects.toThrow(
-      'requires an approved verbatim transcript before publish',
-    );
+    await expect(service.preflight('course-1', publishInput)).resolves.toMatchObject({ ready: true });
+    const version = await service.publish('course-1', publishInput);
+    expect(version.status).toBe('PUBLISHED');
+    expect(version.definitionQuality).toBe('NATIVE_V2');
+    expect(version.sections[0].lessons[0].type).toBe('VIDEO');
+    expect(prisma.tx.lessonTranscript.upsert).not.toHaveBeenCalled();
   });
 
   it('retires the previous active version when source content changes', async () => {

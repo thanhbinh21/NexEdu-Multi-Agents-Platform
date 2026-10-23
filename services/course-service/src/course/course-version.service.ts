@@ -208,7 +208,6 @@ export function buildPublishedSnapshot(course: LegacyCourse, input: PublishCours
       throw new UnprocessableEntityException('Single-video Q&A policy must match the Course support promise');
     }
   }
-  const allowLegacyIncompleteTranscript = input.definitionQuality === 'LEGACY_PARTIAL';
   const sections = course.chapters.map((chapter) => ({
     stableSectionKey: `section:${chapter.id}`,
     title: chapter.title,
@@ -217,9 +216,6 @@ export function buildPublishedSnapshot(course: LegacyCourse, input: PublishCours
       const type = isVideoLesson(lesson) ? 'VIDEO' as const : 'ARTICLE' as const;
       if (type === 'ARTICLE' && !hasUsableLessonContent(lesson.content)) {
         throw new UnprocessableEntityException(`Lesson ${lesson.id} requires text content before publish`);
-      }
-      if (type === 'VIDEO' && !(lesson.transcripts?.length) && !allowLegacyIncompleteTranscript) {
-        throw new UnprocessableEntityException(`Lesson ${lesson.id} requires an approved verbatim transcript before publish`);
       }
       return {
         stableLessonKey: `lesson:${lesson.id}`,
