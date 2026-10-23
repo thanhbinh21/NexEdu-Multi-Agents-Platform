@@ -216,14 +216,14 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
   }
 
   if (loading) return <main className="glass-page min-h-screen px-4 py-10 text-foreground"><div className="mx-auto max-w-5xl" role="status" aria-live="polite">Đang tải bản nháp Creator…</div></main>;
-  if (error && !path) return <main className="glass-page min-h-screen px-4 py-10 text-foreground"><div className="mx-auto max-w-3xl space-y-4"><div role="alert" className="rounded-lg border border-destructive/30 bg-white/70 p-5 text-sm">{error}</div><Button variant="outline" onClick={() => { setLoading(true); setAttempt((value) => value + 1); }}>Thử tải lại</Button><Button asChild variant="ghost"><Link href="/instructor/learning-paths">Quay lại danh sách</Link></Button></div></main>;
+  if (error && !path) return <main className="glass-page min-h-screen px-4 py-10 text-foreground"><div className="mx-auto max-w-3xl space-y-4"><div role="alert" className="rounded-lg border border-destructive/30 bg-white/70 p-5 text-sm">{error}</div><Button variant="outline" onClick={() => { setLoading(true); setAttempt((value) => value + 1); }}>Thử tải lại</Button><Button asChild variant="ghost"><Link href="/creator/studio/learning-paths">Quay lại danh sách</Link></Button></div></main>;
   if (!path) return null;
 
   return (
     <main className="glass-page min-h-screen px-4 py-8 text-foreground sm:px-6 lg:px-8">
       <div className="mx-auto max-w-5xl space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <Button asChild variant="ghost" size="sm"><Link href="/instructor/learning-paths"><ArrowLeft className="mr-2 size-4" aria-hidden="true" />Lộ trình của tôi</Link></Button>
+          <Button asChild variant="ghost" size="sm"><Link href="/creator/studio/learning-paths"><ArrowLeft className="mr-2 size-4" aria-hidden="true" />Lộ trình của tôi</Link></Button>
           <span className="rounded-full bg-primary/10 px-3 py-1 text-sm font-semibold text-primary">{STATUS_LABELS[path.status] ?? path.status} · bản sửa {path.draftRevision}</span>
         </div>
         <header className="space-y-2">

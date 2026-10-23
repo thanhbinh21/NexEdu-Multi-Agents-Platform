@@ -21,7 +21,7 @@ model User {
   sourceType         String         @default("CREDENTIALS") @map("source_type")
   lastLoginAt        DateTime?      @map("last_login_at")
   status             UserStatus     @default(ACTIVE)
-  becameInstructorAt DateTime?      @map("became_instructor_at")
+  becameCreatorAt   DateTime?      @map("became_instructor_at")
   username           String?        @unique
   refreshTokens      RefreshToken[]
   passwordResetTokens PasswordResetToken[]
@@ -322,7 +322,6 @@ enum UserRole {
   LEARNER
   CREATOR
   STUDENT
-  INSTRUCTOR
   ADMIN
 }
 

@@ -15,7 +15,7 @@ describe('AdminService Creator role policy', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     prisma.user.findUnique.mockResolvedValue({ id: 'user-1', email: 'learner@example.test', role: 'STUDENT' });
-    prisma.user.update.mockResolvedValue({ id: 'user-1', email: 'learner@example.test', role: 'INSTRUCTOR' });
+    prisma.user.update.mockResolvedValue({ id: 'user-1', email: 'learner@example.test', role: 'CREATOR' });
   });
 
   afterEach(() => vi.unstubAllEnvs());
@@ -23,7 +23,7 @@ describe('AdminService Creator role policy', () => {
   it('rejects direct learner-to-Creator role changes and directs the Admin to a separate account', async () => {
     await expect(service.updateUserRole(
       'user-1',
-      { role: 'INSTRUCTOR', reason: 'Manual approval after identity verification' },
+      { role: 'CREATOR', reason: 'Manual approval after identity verification' },
       'admin-1',
       'trace-role',
     )).rejects.toMatchObject({

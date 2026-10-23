@@ -800,7 +800,7 @@ async function readCreatorEligibility(db: Client, identity: Identity) {
   const row = result.rows[0];
   if (!row) fail('The configured Course owner is absent from the verified Auth owner database.');
   const credentialStatus = row.credential_status ?? (row.approved_application ? 'ACTIVE' : 'REVOKED');
-  const eligible = ['CREATOR', 'INSTRUCTOR'].includes(row.role)
+  const eligible = row.role === 'CREATOR'
     && row.account_status === 'ACTIVE'
     && credentialStatus === 'ACTIVE'
     && (row.latest_application_status === 'approved' || row.approved_application);
@@ -819,12 +819,12 @@ async function runDryRun(): Promise<void> {
   const media = validateMediaFixtures(fixture);
   const stableIdentities = resolveDevelopmentIdentities();
   const adminConfig = stableIdentities.find((identity) => identity.role === 'ADMIN');
-  const instructorConfig = stableIdentities.find((identity) => identity.role === 'INSTRUCTOR' || identity.role === 'CREATOR');
+  const instructorConfig = stableIdentities.find((identity) => identity.role === 'CREATOR');
   if (!adminConfig || !instructorConfig) fail('Reusable development Admin and Instructor identities are required.');
 
   const [admin, instructor] = await Promise.all([login(adminConfig.email), login(instructorConfig.email)]);
   if (admin.role !== 'ADMIN') fail('Configured Admin email did not authenticate as ADMIN.');
-  if (!['INSTRUCTOR', 'CREATOR'].includes(instructor.role)) fail('Configured Instructor email did not authenticate as an eligible authoring role.');
+  if (instructor.role !== 'CREATOR') fail('Configured Creator email did not authenticate as an eligible authoring role.');
 
   const taskLearner = await checkTaskLearner(fixture.learner.idempotentEmail);
   const packList = apiData(await callApi<Array<{ key: string; isFoundation: boolean; versions: PublicationSummary[] }>>(
@@ -887,13 +887,13 @@ async function runApply(): Promise<void> {
   validateMediaFixtures(fixture);
   const identities = resolveDevelopmentIdentities();
   const adminConfig = identities.find((identity) => identity.role === 'ADMIN');
-  const authorConfig = identities.find((identity) => ['INSTRUCTOR', 'CREATOR'].includes(identity.role));
+  const authorConfig = identities.find((identity) => identity.role === 'CREATOR');
   if (!adminConfig || !authorConfig) fail('Existing development Admin and Creator identities are required.');
   const admin = await login(adminConfig.email);
   const author = await login(authorConfig.email);
   const reviewer = await login('content-reviewer@nexedu.test');
   if (admin.role !== 'ADMIN' || reviewer.role !== 'ADMIN' || reviewer.id === admin.id
-    || !['INSTRUCTOR', 'CREATOR'].includes(author.role)) fail('Independent development publication identities are required.');
+    || author.role !== 'CREATOR') fail('Independent development publication identities are required.');
   const authDb = await getOwnerDb('auth');
   try {
     if (!(await readCreatorEligibility(authDb, author)).eligible) fail('Existing Creator is not currently eligible.');

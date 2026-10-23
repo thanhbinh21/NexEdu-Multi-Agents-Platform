@@ -958,11 +958,11 @@ describe('LearningController Certificate & Invariant Evaluation (TDD / ARC-115)'
     const response = await controller.createAnswer({
       headers: { 'x-trace-id': 'trace-answer' }, params: { courseId: 'course-1', questionId: 'question-1' }, query: {},
       method: 'POST', url: '/api/courses/course-1/qa/question-1/answers',
-      user: { userId: 'instructor-1', userRole: 'INSTRUCTOR' }, body: { content: 'Câu trả lời' },
+      user: { userId: 'instructor-1', userRole: 'CREATOR' }, body: { content: 'Câu trả lời' },
     });
 
     expect(response).toMatchObject({ success: true, code: 201 });
-    expect(authClientMock.checkCreatorMutationEligibility).toHaveBeenCalledWith('instructor-1', 'INSTRUCTOR', 'trace-answer');
+    expect(authClientMock.checkCreatorMutationEligibility).toHaveBeenCalledWith('instructor-1', 'CREATOR', 'trace-answer');
     expect(outboxMock.enqueueQaAnswerCreatedOutbox).toHaveBeenCalledWith(mockPrisma, expect.objectContaining({
       answer_id: 'answer-1', question_id: 'question-1', recipient_user_id: 'learner-1', lesson_id: 'lesson-1',
     }), 'trace-answer');
@@ -983,7 +983,7 @@ describe('LearningController Certificate & Invariant Evaluation (TDD / ARC-115)'
     expect(response).toMatchObject({ success: true, code: 200 });
     expect(mockPrisma.question.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({
-        OR: [{ courseVersionId: 'version-2' }, { courseVersionId: null }],
+        AND: [{ OR: [{ courseVersionId: 'version-2' }, { courseVersionId: null }] }],
       }),
     }));
   });
@@ -993,7 +993,9 @@ describe('LearningController Certificate & Invariant Evaluation (TDD / ARC-115)'
       id: 'enrollment-v2', courseVersionId: 'version-2', revokedAt: null,
     });
     courseClientMock.getCourseVersionById.mockResolvedValue({
-      id: 'version-2', courseId: 'course-1', creatorContent: { schemaVersion: 1, format: 'SINGLE_VIDEO' },
+      id: 'version-2', courseId: 'course-1',
+      creatorContent: { schemaVersion: 1, format: 'SINGLE_VIDEO', primaryLessonKey: 'lesson:lesson-1', tips: [], resources: [], sources: [], support: { mode: 'INCLUDED', types: ['QA_QUESTION'], termsSummary: 'Ask questions about course lessons.' } },
+      completionPolicy: { supportPromise: { hasDirectSupport: true, supportedTypes: ['QA_QUESTION'] } },
     });
     mockPrisma.question.findMany.mockResolvedValue([]);
 
@@ -1123,7 +1125,7 @@ describe('LearningController Certificate & Invariant Evaluation (TDD / ARC-115)'
     expect(mockPrisma.answer.create).not.toHaveBeenCalled();
   });
 
-  it.each(['ADMIN', 'INSTRUCTOR'] as const)('preserves %s replies to threads from another learner version', async (role) => {
+  it.each(['ADMIN', 'CREATOR'] as const)('preserves %s replies to threads from another learner version', async (role) => {
     mockPrisma.question.findFirst.mockResolvedValue({
       id: 'question-v1', userId: 'learner-1', courseVersionId: 'version-1', isHidden: false,
     });
@@ -1168,9 +1170,7 @@ describe('LearningController Certificate & Invariant Evaluation (TDD / ARC-115)'
 
   it.each([
     ['CREATOR', 403],
-    ['INSTRUCTOR', 403],
     ['CREATOR', 503],
-    ['INSTRUCTOR', 503],
   ] as const)('blocks an official own-course %s answer when Creator eligibility returns %i', async (creatorRole, statusCode) => {
     authClientMock.checkCreatorMutationEligibility.mockResolvedValueOnce({
       allowed: false,
@@ -1302,7 +1302,7 @@ describe('LearningController Certificate & Invariant Evaluation (TDD / ARC-115)'
     mockPrisma.question.findFirst.mockResolvedValue({
       id: 'question-1', courseId: 'course-1', userId: 'creator-1', isHidden: false, answers: [],
     });
-    courseClientMock.getCourseById.mockResolvedValue(null);
+    courseClientMock.getCourseById.mockResolvedValue({ id: 'course-1', title: 'Course', instructorId: 'creator-1' });
 
     const response = await controller.getQuestion({
       headers: { 'x-trace-id': 'trace-thread-author' }, params: { questionId: 'question-1' }, query: {},

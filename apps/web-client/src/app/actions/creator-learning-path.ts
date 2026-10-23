@@ -28,7 +28,7 @@ export async function createCreatorLearningPathAction(input: { commandId: string
   const result = await callApi<CreatorLearningPathOwnerDto & { replayed?: boolean }>(OWNER, {
     method: 'POST', body: JSON.stringify(input), cache: 'no-store',
   }, true);
-  if (result.success) revalidatePath('/instructor/learning-paths');
+  if (result.success) revalidatePath('/creator/studio/learning-paths');
   return result;
 }
 
@@ -36,7 +36,7 @@ export async function saveCreatorLearningPathAction(pathId: string, input: { com
   const result = await callApi<CreatorLearningPathOwnerDto & { replayed?: boolean }>(`${OWNER}/${encodeURIComponent(pathId)}/draft-save`, {
     method: 'POST', body: JSON.stringify(input), cache: 'no-store',
   }, true);
-  if (result.success) revalidatePath(`/instructor/learning-paths/${encodeURIComponent(pathId)}`);
+  if (result.success) revalidatePath(`/creator/studio/learning-paths/${encodeURIComponent(pathId)}`);
   return result;
 }
 
@@ -44,7 +44,7 @@ export async function submitCreatorLearningPathAction(pathId: string, input: { c
   const result = await callApi<Record<string, unknown>>(`${OWNER}/${encodeURIComponent(pathId)}/submit`, {
     method: 'POST', body: JSON.stringify(input), cache: 'no-store',
   }, true);
-  if (result.success) revalidatePath(`/instructor/learning-paths/${encodeURIComponent(pathId)}`);
+  if (result.success) revalidatePath(`/creator/studio/learning-paths/${encodeURIComponent(pathId)}`);
   return result;
 }
 
@@ -53,7 +53,7 @@ export async function publishCreatorLearningPathAction(pathId: string, input: { 
     method: 'POST', body: JSON.stringify(input), cache: 'no-store',
   }, true);
   if (result.success) {
-    revalidatePath(`/instructor/learning-paths/${encodeURIComponent(pathId)}`);
+    revalidatePath(`/creator/studio/learning-paths/${encodeURIComponent(pathId)}`);
     revalidatePath('/creator-paths');
     revalidateTag('creator-learning-paths', 'max');
   }
@@ -65,7 +65,7 @@ export async function archiveCreatorLearningPathAction(pathId: string, input: { 
     method: 'POST', body: JSON.stringify(input), cache: 'no-store',
   }, true);
   if (result.success) {
-    revalidatePath(`/instructor/learning-paths/${encodeURIComponent(pathId)}`);
+    revalidatePath(`/creator/studio/learning-paths/${encodeURIComponent(pathId)}`);
     revalidatePath('/creator-paths');
     revalidateTag('creator-learning-paths', 'max');
   }

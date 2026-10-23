@@ -84,9 +84,9 @@ export default function AdminUsersPage() {
 
   const summary = useMemo(() => {
     const active = users.filter((user) => user.status === 'ACTIVE').length;
-    const instructors = users.filter((user) => user.role === 'INSTRUCTOR' || user.role === 'CREATOR').length;
+    const creators = users.filter((user) => user.role === 'CREATOR').length;
     const banned = users.filter((user) => user.status === 'BANNED').length;
-    return { active, instructors, banned };
+    return { active, creators, banned };
   }, [users]);
 
   function showCannotEditAdmin() {
@@ -213,7 +213,7 @@ export default function AdminUsersPage() {
         />
         <MetricCard
           label="Creator"
-          value={loading ? '...' : summary.instructors}
+          value={loading ? '...' : summary.creators}
           hint="Trong trang hiện tại"
           icon={<UserCheck className="size-5" />}
           tone="primary"
@@ -303,7 +303,7 @@ export default function AdminUsersPage() {
                               disabled={user.role === 'ADMIN' || actionLoading}
                               options={[
                                 { label: 'Học viên', value: user.role === 'STUDENT' ? 'STUDENT' : 'LEARNER' },
-                                ...((user.role === 'INSTRUCTOR' || user.role === 'CREATOR') ? [{ label: 'Creator', value: user.role === 'INSTRUCTOR' ? 'INSTRUCTOR' : 'CREATOR' }] : []),
+                                ...(user.role === 'CREATOR' ? [{ label: 'Creator', value: 'CREATOR' }] : []),
                                 { label: 'Admin', value: 'ADMIN' },
                               ]}
                             />

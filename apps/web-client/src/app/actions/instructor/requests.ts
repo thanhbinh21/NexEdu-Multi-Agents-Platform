@@ -77,7 +77,7 @@ export async function getMyPendingInstructorRequestAction(expectedUserId?: strin
     && ['ACTIVE', 'SUSPENDED', 'REVOKED'].includes(eligibility.credentialStatus)
     && typeof eligibility.applicationStatus === 'string'
     && validCredential
-    && (!eligibility.eligible || (['CREATOR', 'INSTRUCTOR'].includes(eligibility.role)
+    && (!eligibility.eligible || (eligibility.role === 'CREATOR'
       && eligibility.accountStatus === 'ACTIVE'
       && eligibility.credentialStatus === 'ACTIVE')));
 
@@ -151,8 +151,8 @@ export async function approveInstructorRequestAction(id: string): Promise<{ succ
   const result = await callApi<unknown>(`/auth/admin/creator/applications/${id}/approve`, { method: 'PUT' }, true);
   if (result.success) {
     revalidatePath('/profile');
-    revalidatePath('/admin/instructor-requests');
-    revalidatePath(`/admin/instructor-requests/${id}`);
+    revalidatePath('/admin/creator-applications');
+    revalidatePath(`/admin/creator-applications/${id}`);
   }
   return { success: result.success, message: result.message };
 }
@@ -168,8 +168,8 @@ export async function rejectInstructorRequestAction(id: string, reason: string):
   );
   if (result.success) {
     revalidatePath('/profile');
-    revalidatePath('/admin/instructor-requests');
-    revalidatePath(`/admin/instructor-requests/${id}`);
+    revalidatePath('/admin/creator-applications');
+    revalidatePath(`/admin/creator-applications/${id}`);
   }
   return { success: result.success, message: result.message };
 }

@@ -234,7 +234,7 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
                 <div className="flex items-center gap-2 font-semibold">
                   <UserCircle className="size-4 text-primary" />
                   {course.instructor?.slug ? (
-                    <Link href={withNestedReturnIntent(`/instructors/${course.instructor.slug}`, courseReturnPath)} className="text-primary hover:underline">
+                    <Link href={withNestedReturnIntent(`/creators/${course.instructor.slug}`, courseReturnPath)} className="text-primary hover:underline">
                       {instructorDisplayName}
                     </Link>
                   ) : (
@@ -505,7 +505,7 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
                   <p className="text-xs text-muted-foreground">Liên kết là nguồn tham khảo; quyền sở hữu và nội dung của liên kết chưa được NEXEDU xác minh.</p>
                 </>
               ) : (
-                <p>Creator chưa cung cấp thông tin chuyên môn hoặc liên kết minh chứng. Bạn có thể <Link href={withNestedReturnIntent(`/instructors/${encodeURIComponent(course.instructor.slug)}`, courseReturnPath)} className="font-semibold text-primary underline-offset-4 hover:underline">xem thông tin Creator tự công bố</Link>; NEXEDU chưa xác nhận mức độ liên quan với kết quả học tập khóa học.</p>
+                <p>Creator chưa cung cấp thông tin chuyên môn hoặc liên kết minh chứng. Bạn có thể <Link href={withNestedReturnIntent(`/creators/${encodeURIComponent(course.instructor.slug)}`, courseReturnPath)} className="font-semibold text-primary underline-offset-4 hover:underline">xem thông tin Creator tự công bố</Link>; NEXEDU chưa xác nhận mức độ liên quan với kết quả học tập khóa học.</p>
               )}
             </>
           )}

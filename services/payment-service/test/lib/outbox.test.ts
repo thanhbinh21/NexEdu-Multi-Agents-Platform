@@ -1,6 +1,14 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('../../src/lib/prisma.js', () => ({ default: {} }));
+const database = vi.hoisted(() => ({
+  outboxEvent: {
+    updateMany: vi.fn(),
+    findMany: vi.fn(),
+    update: vi.fn(),
+  },
+}));
+
+vi.mock('../../src/lib/prisma.js', () => ({ default: database }));
 vi.mock('@lms/logger', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
@@ -10,7 +18,13 @@ vi.mock('@lms/kafka-client', async (importOriginal) => ({
   publishEvent: vi.fn(),
 }));
 
-import { enqueuePaymentCompletedOutbox, enqueuePaymentRefundedOutbox } from '../../src/lib/outbox.js';
+import { createProducer, publishEvent } from '@lms/kafka-client';
+import {
+  enqueuePaymentCompletedOutbox,
+  enqueuePaymentRefundedOutbox,
+  startPaymentOutboxWorker,
+  stopPaymentOutboxWorker,
+} from '../../src/lib/outbox.js';
 
 const event = {
   order_id: '11111111-1111-4111-8111-111111111111',
@@ -35,12 +49,18 @@ describe('payment completed outbox dedupe', () => {
   };
 
   beforeEach(() => {
+    vi.clearAllMocks();
     tx = {
       outboxEvent: {
         findUnique: vi.fn(),
         upsert: vi.fn(),
       },
     };
+  });
+
+  afterEach(async () => {
+    await stopPaymentOutboxWorker();
+    vi.useRealTimers();
   });
 
   it('returns the existing event without creating a duplicate', async () => {
@@ -105,5 +125,62 @@ describe('payment completed outbox dedupe', () => {
         dedupeKey: `payment.order.refunded:${event.order_id}`,
       }),
     }));
+  });
+
+  it('retries a failed Kafka publish and marks the same outbox event published once delivery succeeds', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-10-22T00:00:00.000Z'));
+    const producer = { disconnect: vi.fn().mockResolvedValue(undefined) };
+    vi.mocked(createProducer).mockResolvedValue(producer as never);
+    vi.mocked(publishEvent)
+      .mockRejectedValueOnce(new Error('Kafka temporarily unavailable'))
+      .mockResolvedValueOnce(undefined as never);
+    const eventId = '44444444-4444-4444-8444-444444444444';
+    const pending = {
+      id: eventId,
+      topic: 'payment.order.completed',
+      eventKey: event.order_id,
+      dedupeKey: `payment.order.completed:${event.order_id}`,
+      payload: event,
+      traceId: 'trace-outbox-retry',
+      retryCount: 0,
+      status: 'PENDING',
+      updatedAt: new Date('2026-10-21T23:59:00.000Z'),
+    };
+    database.outboxEvent.updateMany.mockResolvedValue({ count: 1 });
+    database.outboxEvent.findMany
+      .mockResolvedValueOnce([pending])
+      .mockResolvedValueOnce([{
+        ...pending,
+        retryCount: 1,
+        nextAttemptAt: new Date('2026-10-22T00:00:10.001Z'),
+        updatedAt: new Date('2026-10-22T00:00:00.000Z'),
+      }]);
+    database.outboxEvent.update.mockResolvedValue({});
+
+    await startPaymentOutboxWorker();
+    await stopPaymentOutboxWorker();
+
+    expect(database.outboxEvent.update).toHaveBeenNthCalledWith(1, {
+      where: { id: eventId },
+      data: expect.objectContaining({
+        status: 'PENDING',
+        retryCount: 1,
+        nextAttemptAt: expect.any(Date),
+        lastError: 'Kafka temporarily unavailable',
+      }),
+    });
+    const scheduledRetry = database.outboxEvent.update.mock.calls[0]![0].data.nextAttemptAt as Date;
+    vi.setSystemTime(new Date(scheduledRetry.getTime() + 1));
+
+    await startPaymentOutboxWorker();
+    await stopPaymentOutboxWorker();
+
+    expect(publishEvent).toHaveBeenCalledTimes(2);
+    expect(database.outboxEvent.update).toHaveBeenNthCalledWith(2, {
+      where: { id: eventId },
+      data: expect.objectContaining({ status: 'PUBLISHED', lastError: null, publishedAt: expect.any(Date) }),
+    });
+    expect(database.outboxEvent.update).toHaveBeenCalledTimes(2);
   });
 });

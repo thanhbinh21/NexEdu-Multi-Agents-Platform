@@ -11,14 +11,14 @@ describe('resolveNotificationTarget', () => {
         lessonId: 'lesson-789',
         route: '/learn/course-123/lesson/lesson-789',
       },
-    }, 'CREATOR')).toBe('/instructor/qa?courseId=course-123&questionId=question-456');
+    }, 'CREATOR')).toBe('/creator/studio/qa?courseId=course-123&questionId=question-456');
   });
 
-  it('uses the same Q&A inbox for legacy Instructors and omits malformed identifiers', () => {
+  it('uses the Creator Q&A inbox and omits malformed identifiers', () => {
     expect(resolveNotificationTarget({
       type: 'QA_QUESTION_CREATED',
       metadata: { courseId: '../external', questionId: 'question-456', route: '/learn/forbidden' },
-    }, 'INSTRUCTOR')).toBe('/instructor/qa?questionId=question-456');
+    }, 'CREATOR')).toBe('/creator/studio/qa?questionId=question-456');
   });
 
   it('does not send a Q&A notification to a learner-only route for non-owner roles', () => {

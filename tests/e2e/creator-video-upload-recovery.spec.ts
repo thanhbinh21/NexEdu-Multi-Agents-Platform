@@ -59,7 +59,7 @@ test('Creator video upload, transcript gates, Skill composition and enrolled pla
     await target.waitForURL(url => url.pathname !== '/login');
     if (new URL(target.url()).pathname === '/creator/apply') {
       await target.getByRole('button', { name: 'Vào Creator Studio', exact: true }).click();
-      await target.waitForURL(url => url.pathname.startsWith('/instructor'));
+      await target.waitForURL(url => url.pathname.startsWith('/creator/studio'));
     }
     const token = (await target.context().cookies()).find(cookie => cookie.name === 'accessToken')?.value;
     if (token && !sessions.includes(token)) sessions.push(token);
@@ -82,7 +82,7 @@ test('Creator video upload, transcript gates, Skill composition and enrolled pla
     const learner = await ok(undefined, '/auth/register', 'POST', { accountType: 'LEARNER', email: learnerEmail, password: process.env.E2E_PASSWORD, name: 'Development Video Learner' }, 201);
     student = learner.accessToken; sessions.push(student!); userIds.push(learner.user.id);
     const categories = await ok(owner, '/course/api/categories');
-    await loginUi(page, creatorEmail, '/instructor/courses');
+    await loginUi(page, creatorEmail, '/creator/studio/courses');
     for (const kind of ['SINGLE_VIDEO', 'SKILL', 'COURSE', 'COMPOSED_COURSE'] as const) {
       await test.step(`Video ${kind}`, async () => {
         await budget();
@@ -94,7 +94,7 @@ test('Creator video upload, transcript gates, Skill composition and enrolled pla
         if (kind === 'COMPOSED_COURSE') {
           const source = courses[1];
           await ok(owner, `/course/api/courses/${record.id}`, 'PUT', { thumbnail: 'http://localhost:3000/nexedu-logo.svg', expectedRevision: (await read(record.id)).draftRevision });
-          await page.goto(`/instructor/courses/${record.id}?step=3`);
+          await page.goto(`/creator/studio/courses/${record.id}?step=3`);
           await page.getByRole('combobox', { name: 'Chọn Skill để ghép vào Course' }).selectOption(source.id);
           await page.getByRole('button', { name: 'Thêm snapshot', exact: true }).click();
           await expect(page.getByRole('list', { name: 'Skill đã ghép trong Course' })).toContainText(source.title);
@@ -113,8 +113,9 @@ test('Creator video upload, transcript gates, Skill composition and enrolled pla
           promise: { outcomes: single ? [] : [outcome], targetLearners: ['Beginning web learners'], prerequisites: [], workload: 'Watch the five-second development video.', guidedLearningMinutes: 1, optionalPracticeMinutes: 0, language: 'en', completionSummary: 'Watch the video. Technical sample, not an assessment.', accessibilitySummary: 'Matching English narration and reviewed transcript.', supportPromise: { hasDirectSupport: false, supportTermsSummary: 'Self-paced development demonstration.' } },
           completionPolicy: { requiredAssessmentKeys: [], outcomeMappings: single ? [] : [{ outcome, lessonKeys: [`lesson:${record.lessonId}`], assessmentVersionIds: [], assessmentEvidence: [] }] },
         } });
-        const base = kind === 'SKILL' ? '/instructor/skills' : '/instructor/courses';
+        const base = kind === 'SKILL' ? '/creator/studio/skills' : '/creator/studio/courses';
         await page.goto(single ? `${base}/${record.id}/single-video` : `${base}/${record.id}?step=2`);
+        await expect(page.getByLabel('Upload ảnh bìa', { exact: true })).toBeEnabled();
         const [coverPicker] = await Promise.all([page.waitForEvent('filechooser'), page.getByText('Upload ảnh bìa', { exact: true }).click()]);
         await coverPicker.setFiles(coverFile);
         const cover = page.locator(single ? '#single-video-thumbnail' : '#course-thumbnail-url');

@@ -82,7 +82,7 @@ async function findAccessCourse() {
 
 async function ensureCreatorEligibility(ownerId: string) {
   const user = await auth.user.findUnique({ where: { id: ownerId }, select: { id: true, role: true, status: true, email: true, name: true } });
-  if (!user || user.status !== 'ACTIVE' || !['CREATOR', 'INSTRUCTOR'].includes(String(user.role))) {
+  if (!user || user.status !== 'ACTIVE' || user.role !== 'CREATOR') {
     throw new Error(`Existing active Creator/Instructor ${ownerId} is required; refusing to invent an owner.`);
   }
   await auth.instructorRequest.upsert({

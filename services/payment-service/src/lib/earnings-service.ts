@@ -51,7 +51,7 @@ export async function createInstructorEarning(
         title: 'Ban co doanh thu moi',
         body: 'Mot khoa hoc cua ban vua duoc mua. Doanh thu da duoc ghi vao so du kha dung.',
         eventId: `earning:${orderId}`,
-        metadata: { orderId, courseId, route: '/instructor/settings' },
+        metadata: { orderId, courseId, route: '/creator/studio/settings' },
         sourceResourceType: 'INSTRUCTOR_EARNING',
         sourceResourceId: created.id,
       });

@@ -76,7 +76,7 @@ describe('CourseController draft revision', () => {
 
     await controller.updateCourse({
       headers: { 'x-trace-id': 'trace-conflict' }, params: { id: 'course-1' }, query: {}, method: 'PUT', url: '',
-      user: { userId: 'instructor-1', userRole: 'INSTRUCTOR' },
+      user: { userId: 'instructor-1', userRole: 'CREATOR' },
       body: { description: 'Bản mô tả hợp lệ', expectedRevision: 1 },
     }, response);
 
@@ -92,7 +92,7 @@ describe('CourseController draft revision', () => {
 
     await controller.updateCourse({
       headers: { 'x-trace-id': 'trace-save' }, params: { id: 'course-1' }, query: {}, method: 'PUT', url: '',
-      user: { userId: 'instructor-1', userRole: 'INSTRUCTOR' },
+      user: { userId: 'instructor-1', userRole: 'CREATOR' },
       body: { description: 'Bản mô tả mới', expectedRevision: 2 },
     }, response);
 
@@ -123,7 +123,7 @@ describe('CourseController draft revision', () => {
 
     await controller.updateCourse({
       headers: { 'x-trace-id': 'trace-authoring-draft' }, params: { id: 'course-1' }, query: {}, method: 'PUT', url: '',
-      user: { userId: 'instructor-1', userRole: 'INSTRUCTOR' },
+      user: { userId: 'instructor-1', userRole: 'CREATOR' },
       body: { authoringDraft, expectedRevision: 2 },
     }, response);
 
@@ -141,7 +141,7 @@ describe('CourseController draft revision', () => {
 
     await controller.updateCourse({
       headers: { 'x-trace-id': 'trace-authoring-draft-revision' }, params: { id: 'course-1' }, query: {}, method: 'PUT', url: '',
-      user: { userId: 'instructor-1', userRole: 'INSTRUCTOR' },
+      user: { userId: 'instructor-1', userRole: 'CREATOR' },
       body: {
         authoringDraft: {
           promise: {
@@ -211,7 +211,7 @@ describe('CourseController draft revision', () => {
     const { response, state } = responseRecorder();
     await controller.updateCourse({
       headers: { 'x-trace-id': 'trace-price' }, params: { id: 'course-1' }, query: {}, method: 'PUT', url: '',
-      user: { userId: 'instructor-1', userRole: 'INSTRUCTOR' }, body: { price: 200, expectedRevision: 2 },
+      user: { userId: 'instructor-1', userRole: 'CREATOR' }, body: { price: 200, expectedRevision: 2 },
     }, response);
     expect(state.status).toBe(200);
     expect(state.body).toMatchObject({ success: true, data: { price: 100, draftPrice: 200, draftRevision: 3 } });

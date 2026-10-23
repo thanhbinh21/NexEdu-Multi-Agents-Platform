@@ -68,7 +68,7 @@ type SeedAccount = {
   email: string;
   name: string;
   username: string;
-  role: 'ADMIN' | 'INSTRUCTOR' | 'STUDENT';
+  role: 'ADMIN' | 'CREATOR' | 'STUDENT';
 };
 
 
@@ -268,13 +268,13 @@ async function clearOldData() {
 // ─── Step 2: Seed Accounts ────────────────────────────────────────────────────
 
 async function seedAccounts() {
-  console.log('\n👥 BƯỚC 2: TẠO TÀI KHOẢN (ADMIN, 3 INSTRUCTORS, 20 STUDENTS)...');
+  console.log('\n👥 BƯỚC 2: TẠO TÀI KHOẢN (ADMIN, 3 CREATORS, 20 STUDENTS)...');
 
   const accounts: SeedAccount[] = [
     { id: 'admin-001', email: 'admin@nexedu.vn', name: 'Lê Quản Trị', username: 'admin', role: 'ADMIN' },
-    { id: 'inst-001', email: 'instructor@nexedu.vn', name: 'Trần Thị Giảng Viên', username: 'instructor', role: 'INSTRUCTOR' },
-    { id: 'inst-002', email: 'instructor2@nexedu.vn', name: 'Nguyễn Văn Hùng', username: 'instructor2', role: 'INSTRUCTOR' },
-    { id: 'inst-003', email: 'instructor3@nexedu.vn', name: 'Phạm Minh Đức', username: 'instructor3', role: 'INSTRUCTOR' },
+    { id: 'inst-001', email: 'instructor@nexedu.vn', name: 'Trần Thị Giảng Viên', username: 'instructor', role: 'CREATOR' },
+    { id: 'inst-002', email: 'instructor2@nexedu.vn', name: 'Nguyễn Văn Hùng', username: 'instructor2', role: 'CREATOR' },
+    { id: 'inst-003', email: 'instructor3@nexedu.vn', name: 'Phạm Minh Đức', username: 'instructor3', role: 'CREATOR' },
   ];
 
   for (let i = 1; i <= 20; i++) {
@@ -1852,8 +1852,8 @@ function printDemoSummary() {
   console.log('TAI KHOAN DEMO');
   console.table([
     { email: 'admin@nexedu.vn', password: DEMO_PASSWORD, role: 'ADMIN' },
-    { email: 'instructor@nexedu.vn', password: DEMO_PASSWORD, role: 'INSTRUCTOR' },
-    { email: 'instructor2@nexedu.vn', password: DEMO_PASSWORD, role: 'INSTRUCTOR' },
+    { email: 'instructor@nexedu.vn', password: DEMO_PASSWORD, role: 'CREATOR' },
+    { email: 'instructor2@nexedu.vn', password: DEMO_PASSWORD, role: 'CREATOR' },
     { email: 'student@nexedu.vn', password: DEMO_PASSWORD, role: 'STUDENT' },
     { email: 'student2@nexedu.vn', password: DEMO_PASSWORD, role: 'STUDENT' },
   ]);
@@ -1887,7 +1887,7 @@ async function main() {
 
     const accounts = await seedAccounts();
     const admin = accounts.find(a => a.role === 'ADMIN');
-    const instructors = accounts.filter(a => a.role === 'INSTRUCTOR');
+    const instructors = accounts.filter(a => a.role === 'CREATOR');
     const students = accounts.filter(a => a.role === 'STUDENT');
     if (!admin) throw new Error('Missing admin account');
 

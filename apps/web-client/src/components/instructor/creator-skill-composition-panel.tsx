@@ -152,7 +152,7 @@ export function CreatorSkillCompositionPanel({
             title="Chưa có Skill để ghép"
             description="Hãy xuất bản một Skill của chính tài khoản Creator này trước."
             actionLabel="Mở danh sách Skill"
-            onAction={() => { window.location.href = '/instructor/skills'; }}
+            onAction={() => { window.location.href = '/creator/studio/skills'; }}
           />
         ) : (
           <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">

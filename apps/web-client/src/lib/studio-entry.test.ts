@@ -3,7 +3,7 @@ import { getStudioEntryDestination } from './studio-entry';
 
 describe('getStudioEntryDestination', () => {
   it.each(['CREATOR', 'INSTRUCTOR'])('does not enter Studio for %s based on role alone', (role) => {
-    expect(getStudioEntryDestination({ authLoading: false, isAuthenticated: true, role } as any)).toBeNull();
+    expect(getStudioEntryDestination({ authLoading: false, isAuthenticated: true, role })).toBeNull();
   });
 
   it('waits for Redux session restoration before routing an authenticated Creator', () => {
@@ -15,8 +15,8 @@ describe('getStudioEntryDestination', () => {
       authLoading: false,
       isAuthenticated: true,
       role: 'LEARNER',
-      latestRequest: { status: 'APPROVED' },
-    } as any)).toBeNull();
+      eligibility: { eligible: false, role: 'LEARNER', accountStatus: 'ACTIVE', credentialStatus: 'REVOKED', credential: null, applicationStatus: 'approved' },
+    })).toBeNull();
   });
 
   it('enters Studio only with an active current credential', () => {
@@ -25,7 +25,25 @@ describe('getStudioEntryDestination', () => {
       isAuthenticated: true,
       role: 'CREATOR',
       eligibility: { eligible: true, role: 'CREATOR', accountStatus: 'ACTIVE', credentialStatus: 'ACTIVE', credential: { id: 'credential-1', status: 'ACTIVE' }, applicationStatus: 'approved' },
-    } as any)).toBe('/creator');
+    })).toBe('/creator/studio');
+  });
+
+  it('does not allow a legacy Instructor role to enter Creator Studio', () => {
+    expect(getStudioEntryDestination({
+      authLoading: false,
+      isAuthenticated: true,
+      role: 'INSTRUCTOR',
+      eligibility: { eligible: true, role: 'CREATOR', accountStatus: 'ACTIVE', credentialStatus: 'ACTIVE', credential: { id: 'credential-1', status: 'ACTIVE' }, applicationStatus: 'approved' },
+    })).toBeNull();
+  });
+
+  it('does not accept an active credential snapshot for a non-Creator Auth role', () => {
+    expect(getStudioEntryDestination({
+      authLoading: false,
+      isAuthenticated: true,
+      role: 'CREATOR',
+      eligibility: { eligible: true, role: 'LEARNER', accountStatus: 'ACTIVE', credentialStatus: 'ACTIVE', credential: { id: 'credential-1', status: 'ACTIVE' }, applicationStatus: 'approved' },
+    })).toBeNull();
   });
 
   it.each([
@@ -40,15 +58,15 @@ describe('getStudioEntryDestination', () => {
       isAuthenticated: true,
       role: 'CREATOR',
       eligibility: { eligible: false, role: 'CREATOR', applicationStatus, credentialStatus },
-    } as any)).toBe(destination);
+    })).toBe(destination);
   });
 
-  it('keeps an active credential during a pending evidence update', () => {
+  it('keeps an active credential when the latest application is pending', () => {
     expect(getStudioEntryDestination({
       authLoading: false,
       isAuthenticated: true,
       role: 'CREATOR',
-      eligibility: { eligible: true, role: 'CREATOR', accountStatus: 'ACTIVE', credentialStatus: 'ACTIVE', credential: { id: 'credential-1', status: 'ACTIVE' }, applicationStatus: 'pending', applicationType: 'EVIDENCE_UPDATE' },
-    } as any)).toBe('/creator');
+      eligibility: { eligible: true, role: 'CREATOR', accountStatus: 'ACTIVE', credentialStatus: 'ACTIVE', credential: { id: 'credential-1', status: 'ACTIVE' }, applicationStatus: 'pending' },
+    })).toBe('/creator/studio');
   });
 });

@@ -170,7 +170,7 @@ function SingleVideoCourseEditorPage({ courseId, actorId, actorRole }: { courseI
     const current = courseResult.data;
     const creatorContent = current.authoringDraft?.creatorContent;
     if (creatorContent?.format !== 'SINGLE_VIDEO') {
-      router.replace(`/instructor/courses/${courseId}?step=1`);
+      router.replace(`/creator/studio/courses/${courseId}?step=1`);
       return;
     }
     const primary = curriculumResult.data.chapters[0]?.lessons[0] ?? null;
@@ -726,14 +726,14 @@ function SingleVideoCourseEditorPage({ courseId, actorId, actorRole }: { courseI
     <div className="workspace-page max-w-5xl space-y-6 py-6 md:py-8">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <Button type="button" variant="ghost" onClick={() => router.push('/instructor/courses')} className="mb-3 -ml-3 h-8 px-3 text-sm">
+          <Button type="button" variant="ghost" onClick={() => router.push('/creator/studio/courses')} className="mb-3 -ml-3 h-8 px-3 text-sm">
             <ArrowLeft className="mr-2 size-4" /> Nội dung của tôi
           </Button>
           <h1 className="text-h1">Studio nội dung video</h1>
           <p className="mt-2 text-sm text-muted-foreground">Một video chính, kinh nghiệm thực tế và tài liệu có nguồn rõ ràng.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {course.activeVersionId && <Button type="button" variant="outline" size="sm" onClick={() => router.push(`/instructor/courses/${course.id}/faqs`)}>Biên tập FAQ</Button>}
+          {course.activeVersionId && <Button type="button" variant="outline" size="sm" onClick={() => router.push(`/creator/studio/courses/${course.id}/faqs`)}>Biên tập FAQ</Button>}
           <span className="rounded-full border border-primary/20 bg-primary/10 px-3 py-1.5 text-xs font-semibold text-primary">Nội dung video đơn</span>
         </div>
       </div>

@@ -838,7 +838,7 @@ export class GoalPackController {
     trace: string,
   ): Promise<ContributionAuthorSnapshot> {
     if (userRole === 'ADMIN' && kind === 'PLATFORM') return PLATFORM_CONTRIBUTION_AUTHOR;
-    if (userRole !== 'CREATOR' && userRole !== 'INSTRUCTOR') throw new Error('CONTRIBUTION_AUTHOR_KIND_FORBIDDEN');
+    if (userRole !== 'CREATOR') throw new Error('CONTRIBUTION_AUTHOR_KIND_FORBIDDEN');
     if (kind !== 'CREATOR') throw new Error('CONTRIBUTION_AUTHOR_KIND_FORBIDDEN');
 
     const profile = await this.prisma.instructorProfile.findUnique({

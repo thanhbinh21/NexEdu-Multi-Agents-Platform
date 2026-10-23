@@ -49,7 +49,7 @@ describe('LearningController - student Q&A continuity', () => {
     };
     vi.mocked(authClient.getUsersBatch).mockResolvedValue({
       'student-1': { name: 'Nguyễn Văn A', email: 'a@example.com', role: 'STUDENT' },
-      'instructor-1': { name: 'Giảng viên', email: 'instructor@example.com', role: 'INSTRUCTOR' },
+      'instructor-1': { name: 'Creator', email: 'creator@example.com', role: 'CREATOR' },
     });
     vi.mocked(courseClient.getCourseById).mockResolvedValue({
       id: 'course-1',
@@ -113,7 +113,7 @@ describe('LearningController - student Q&A continuity', () => {
       answers: [{
         id: 'answer-1',
         userId: 'instructor-1',
-        userRole: 'INSTRUCTOR',
+        userRole: 'CREATOR',
         content: 'Em mở tab thực hành nhé.',
         isInstructor: true,
         isHidden: false,
@@ -137,7 +137,7 @@ describe('LearningController - student Q&A continuity', () => {
       courseSlug: 'nestjs-masterclass',
       lessonTitle: 'Cài đặt môi trường',
       userName: 'Nguyễn Văn A',
-      answers: [expect.objectContaining({ userName: 'Giảng viên', isInstructor: true })],
+      answers: [expect.objectContaining({ userName: 'Creator', userRole: 'CREATOR', isCreator: true, isInstructor: true })],
     });
   });
 

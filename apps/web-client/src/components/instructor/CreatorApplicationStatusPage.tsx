@@ -40,7 +40,7 @@ export default function CreatorApplicationStatusPage() {
   const [attempt, setAttempt] = useState(0);
   const [isSwitchingAccount, setIsSwitchingAccount] = useState(false);
 
-  const isCreatorAccount = ['CREATOR', 'INSTRUCTOR'].includes(user?.role?.toUpperCase() || '');
+  const isCreatorAccount = user?.role?.toUpperCase() === 'CREATOR';
 
   useEffect(() => {
     if (!isHydrated || isAuthLoading || !user?.id || !isCreatorAccount) return;
@@ -165,7 +165,7 @@ export default function CreatorApplicationStatusPage() {
         <PublicPageHeader
           eyebrow="Tài khoản Creator"
           title="Trạng thái hồ sơ Creator"
-          description="Role Creator xác định loại tài khoản. Credential hiện hành của Auth quyết định quyền vào Studio."
+          description="Credential Creator hiện hành do Auth quản lý quyết định quyền vào Studio. Việc duyệt hồ sơ không tự thay đổi vai trò đăng nhập."
           actions={<Button type="button" variant="outline" disabled={statusLoading} onClick={() => setAttempt((value) => value + 1)}>Kiểm tra lại trạng thái</Button>}
         />
 
@@ -195,7 +195,7 @@ export default function CreatorApplicationStatusPage() {
                 </CardTitle>
                 <CardDescription>
                   {hasActiveCredential
-                    ? 'Bạn có thể chủ động vào Creator Studio. Role tài khoản vẫn là CREATOR.'
+                    ? `Credential Creator đang ACTIVE. Bạn có thể vào Studio bằng vai trò đăng nhập ${eligibility?.role ?? 'CREATOR'}.`
                     : eligibility?.accountStatus !== 'ACTIVE'
                       ? 'Trạng thái đăng nhập được quản lý riêng với hồ sơ và credential Creator.'
                       : eligibility?.credentialStatus === 'SUSPENDED'
@@ -227,7 +227,7 @@ export default function CreatorApplicationStatusPage() {
 
             <div className="flex flex-wrap gap-3">
               {hasActiveCredential ? (
-                <Button asChild><Link href="/studio">Vào Creator Studio <ArrowRight className="ml-2 size-4" /></Link></Button>
+                <Button asChild><Link href="/creator/studio">Vào Creator Studio <ArrowRight className="ml-2 size-4" /></Link></Button>
               ) : applicationStatus === 'NOT_SUBMITTED' || applicationStatus === 'REJECTED' ? (
                 <Button asChild><Link href="/creator/apply">{applicationStatus === 'REJECTED' ? 'Sửa và gửi lại hồ sơ' : 'Hoàn tất hồ sơ'}</Link></Button>
               ) : null}

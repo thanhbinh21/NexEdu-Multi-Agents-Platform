@@ -109,6 +109,7 @@ model Course {
   learningUnits LearningUnit[]
   reviewSubmissions CourseReviewSubmission[]
   workflowCommands CreatorWorkflowCommand[]
+  metadataProposals CourseMetadataProposal[]
 
   knowledgeResourceMappings KnowledgeResourceMapping[]
 
@@ -551,7 +552,7 @@ model FailedEvent {
   @@map("failed_events")
 }
 
-/// Hồ sơ công khai của giảng viên — tạo tự động khi user nâng cấp lên INSTRUCTOR.
+/// Hồ sơ công khai của Creator — tạo tự động khi tài khoản có role CREATOR.
 model InstructorProfile {
   id           String   @id @default(uuid())
   instructorId String   @unique @map("instructor_id")
@@ -1266,6 +1267,36 @@ model CreatorWorkflowCommand {
   @@index([courseId, createdAt, id])
   @@index([subjectType, subjectId, createdAt, id])
   @@map("creator_workflow_commands")
+}
+
+model CourseMetadataProposal {
+  id                   String    @id @default(uuid())
+  courseId             String    @map("course_id")
+  actorId              String    @map("actor_id")
+  baseDraftRevision    Int       @map("base_draft_revision")
+  sourceHash           String    @map("source_hash")
+  sourceContext        String    @map("source_context") @db.Text
+  targets              Json
+  baseValues           Json      @map("base_values")
+  patch                Json
+  mode                 String
+  model                String
+  promptVersion        String    @map("prompt_version")
+  schemaVersion        String    @map("schema_version")
+  usage                Json      @default("{}")
+  status               String    @default("PROPOSED")
+  selectedTargets      Json?     @map("selected_targets")
+  appliedDraftRevision Int?      @map("applied_draft_revision")
+  appliedAt            DateTime? @map("applied_at")
+  rejectedAt           DateTime? @map("rejected_at")
+  createdAt            DateTime  @default(now()) @map("created_at")
+  updatedAt            DateTime  @updatedAt @map("updated_at")
+
+  course Course @relation(fields: [courseId], references: [id], onDelete: Restrict)
+
+  @@index([courseId, createdAt])
+  @@index([actorId, status, createdAt])
+  @@map("course_metadata_proposals")
 }
 
 // Roadmap catalog owns curriculum composition independently from the older

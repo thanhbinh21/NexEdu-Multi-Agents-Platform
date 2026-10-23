@@ -120,7 +120,7 @@ test('Creator registers separately, resubmits after rejection, and Admin approva
   try {
     await creatorPage.goto(`${web}/register/creator`);
     await expect(creatorPage.getByRole('heading', { name: 'Chia sẻ chuyên môn cùng cộng đồng' })).toBeVisible();
-    await expect(creatorPage.getByText('Tạo tài khoản Creator mới, gửi hồ sơ chuyên môn và chờ Admin xét duyệt trước khi đóng góp nội dung.')).toBeVisible();
+    await expect(creatorPage.getByText(/Tạo tài khoản Creator riêng và gửi hồ sơ để Admin cấp quyền/)).toBeVisible();
     await creatorPage.getByLabel('Họ và Tên', { exact: true }).fill('Development rejected applicant');
     await creatorPage.getByLabel('Email', { exact: true }).fill(email);
     await creatorPage.getByLabel('Mật khẩu', { exact: true }).fill(process.env.E2E_PASSWORD!);
@@ -176,7 +176,7 @@ test('Creator registers separately, resubmits after rejection, and Admin approva
     await creatorPage.goto('/studio');
     await expect(creatorPage).toHaveURL(/\/creator\/status$/);
     await expect(creatorPage.getByText('Hồ sơ đang chờ duyệt', { exact: true })).toBeVisible();
-    await creatorPage.goto('/instructor/courses');
+    await creatorPage.goto('/creator/studio/courses');
     await expect(creatorPage).toHaveURL(/\/creator\/status$/);
     await expect(creatorPage.getByText('Hồ sơ đang chờ duyệt', { exact: true })).toBeVisible();
     const ownerApplication = await api(applicantToken, '/auth/creator/application/me');
@@ -188,13 +188,13 @@ test('Creator registers separately, resubmits after rejection, and Admin approva
     await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
     await page.waitForURL(url => url.pathname === '/admin/courses');
     adminToken = (await page.context().cookies()).find(cookie => cookie.name === 'accessToken')!.value;
-    await page.goto(`/admin/instructor-requests/${applicationId}`);
+    await page.goto(`/admin/creator-applications/${applicationId}`);
     await expect(page.getByText(email, { exact: true }).first()).toBeVisible();
     await expect(page.getByText('Nơi từng giảng dạy', { exact: true })).toBeVisible();
     await expect(page.getByText('Hồ sơ chuyên môn', { exact: true })).toBeVisible();
     await page.getByLabel('Lý do từ chối', { exact: true }).fill(reason);
     const staleWindow = await page.context().newPage();
-    await staleWindow.goto(`/admin/instructor-requests/${applicationId}`);
+    await staleWindow.goto(`/admin/creator-applications/${applicationId}`);
     await expect(staleWindow.getByRole('button', { name: 'Duyệt', exact: true })).toBeVisible();
     const trigger = page.getByRole('button', { name: 'Từ chối', exact: true });
     await trigger.focus();
@@ -249,7 +249,7 @@ test('Creator registers separately, resubmits after rejection, and Admin approva
     const denied = await api(applicantToken, '/course/api/courses', 'POST', courseInput);
     expect(denied.status()).toBe(403);
 
-    await page.goto(`/admin/instructor-requests/${resubmittedId}`);
+    await page.goto(`/admin/creator-applications/${resubmittedId}`);
     await expect(page.getByText(email, { exact: true }).first()).toBeVisible();
     await page.getByRole('button', { name: 'Duyệt', exact: true }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Duyệt hồ sơ', exact: true }).click();
@@ -274,7 +274,7 @@ test('Creator registers separately, resubmits after rejection, and Admin approva
     expect(evidenceUpdate.request).toMatchObject({ requestType: 'EVIDENCE_UPDATE', status: 'pending' });
     expect(evidenceUpdate.eligibility).toMatchObject({ eligible: true, role: 'CREATOR', credentialStatus: 'ACTIVE' });
     await creatorPage.goto('/studio');
-    await creatorPage.waitForURL(url => url.pathname === '/instructor');
+    await creatorPage.waitForURL(url => url.pathname === '/creator/studio');
     await expect(creatorPage.getByRole('heading', { name: 'Tổng quan Creator', exact: true })).toBeVisible();
     const createdCourse = await api(approvedToken, '/course/api/courses', 'POST', courseInput);
     expect(createdCourse.status()).toBe(201);

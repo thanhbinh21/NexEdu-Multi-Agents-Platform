@@ -73,6 +73,16 @@ describe('createInstructorEarning', () => {
     expect(notifications.enqueuePaymentNotificationIntent).not.toHaveBeenCalled();
   });
 
+  it.each(['PENDING', 'FAILED', 'EXPIRED', 'CANCELLED'])('does not accrue earnings for a %s order', async (status) => {
+    const tx = setup({ status });
+
+    await expect(createInstructorEarning('order-1', 'instructor-1', 'course-1', 100))
+      .rejects.toThrow(`Order order-1 is not completed`);
+
+    expect(tx.instructorEarning.create).not.toHaveBeenCalled();
+    expect(notifications.enqueuePaymentNotificationIntent).not.toHaveBeenCalled();
+  });
+
   it('does not duplicate earning side effects on repeated delivery', async () => {
     const tx = setup({}, { id: 'earning-existing' });
 

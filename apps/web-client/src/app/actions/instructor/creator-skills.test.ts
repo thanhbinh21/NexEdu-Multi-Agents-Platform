@@ -42,7 +42,8 @@ describe('Creator Skill actions', () => {
     expect(callApiMock).toHaveBeenCalledWith('/course/api/instructor/courses/course-1/skill-imports', expect.objectContaining({
       method: 'POST', body: JSON.stringify(input),
     }), true);
-    expect(revalidatePathMock).toHaveBeenCalledWith('/instructor/courses/course-1');
-    expect(revalidatePathMock).toHaveBeenCalledWith('/instructor/skills');
+    expect(revalidatePathMock).toHaveBeenCalledWith('/creator/studio/courses/course-1');
+    expect(revalidatePathMock).toHaveBeenCalledWith('/creator/studio/courses');
+    expect(revalidatePathMock).toHaveBeenCalledWith('/creator/studio/skills');
   });
 });

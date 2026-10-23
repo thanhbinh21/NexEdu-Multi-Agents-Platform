@@ -1,36 +1,31 @@
 import { expect, test, type Page } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
+import { creatorScenario } from './helpers/creator-scenario';
 
 test.use({ trace: 'off', video: 'off', screenshot: 'off' });
 const gateway = process.env.GATEWAY_URL || 'http://localhost:8000';
 let courseId: string;
 let auth: string;
+let scenario: Awaited<ReturnType<typeof creatorScenario>>;
 async function call(page: Page, path: string, method = 'GET', data?: unknown) {
   return page.request.fetch(`${gateway}${path}`, { method, headers: { Authorization: `Bearer ${auth}` }, ...(data === undefined ? {} : { data }) });
 }
 test.beforeEach(async ({ page }) => {
-  await page.goto('/login?returnTo=%2Finstructor%2Fcourses');
-  await page.getByLabel('Email', { exact: true }).fill(process.env.E2E_INSTRUCTOR_EMAIL!);
-  await page.getByLabel('Mật khẩu', { exact: true }).fill(process.env.E2E_PASSWORD!);
-  await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
-  await page.waitForURL(url => url.pathname === '/instructor/courses');
-  auth = (await page.context().cookies()).find(cookie => cookie.name === 'accessToken')!.value;
+  scenario = await creatorScenario();
+  auth = scenario.creator.token;
+  await scenario.signIn(page, scenario.creator.email, '/creator/studio/courses');
   const created = await call(page, '/course/api/courses', 'POST', { title: `UAT curriculum assessment ${randomUUID()}`, description: 'Task-owned technical authoring fixture.', price: 0 });
   expect(created.status()).toBe(201);
   courseId = (await created.json()).data.id;
+  scenario.courses.push(courseId);
 });
-test.afterEach(async ({ page }) => {
-  if (courseId) {
-    const read = await call(page, `/course/api/instructor/courses/${courseId}`);
-    const course = (await read.json()).data;
-    expect((await call(page, `/course/api/instructor/courses/${courseId}/draft-archive`, 'POST', { commandId: randomUUID(), expectedRevision: course.draftRevision, reason: 'Archive task-owned curriculum/assessment fixture.' })).status()).toBe(200);
-  }
-  await call(page, '/auth/logout', 'POST');
+test.afterEach(async () => {
+  await scenario?.cleanup();
   courseId = '';
 });
 
 test('Creator can reorder chapters and lessons and remove an unpublished lesson without changing another chapter', async ({ page }) => {
-  test.setTimeout(90_000);
+  test.setTimeout(180_000);
   const read = async () => (await (await call(page, `/course/api/instructor/courses/${courseId}`)).json()).data;
   async function create(path: string, title: string) {
     const response = await call(page, path, 'POST', { title, isFree: true, content: 'A development ARTICLE lesson.', expectedRevision: (await read()).draftRevision });
@@ -50,11 +45,25 @@ test('Creator can reorder chapters and lessons and remove an unpublished lesson 
   const curriculum = (await (await call(page, `/course/api/courses/${courseId}/curriculum`)).json()).data;
   if (chapters.ok()) expect(curriculum.chapters.map((chapter: { id: string }) => chapter.id)).toEqual([second.id, first.id]);
   expect(curriculum.chapters.find((chapter: { id: string }) => chapter.id === first.id).lessons.map((lesson: { id: string }) => lesson.id)).toEqual([lessonA.id]);
+  const revision = (await read()).draftRevision;
+  expect((await call(page, `${lessonPath}/reorder`, 'PUT', { lessons: [{ id: lessonA.id, order: 8 }], expectedRevision: revision - 1 })).status()).toBe(409);
+  expect((await read()).draftRevision).toBe(revision);
+  const otherCourse = await scenario.ok(auth, '/course/api/courses', 'POST', { title: `${scenario.marker} reorder isolation`, price: 0 }, 201);
+  scenario.courses.push(otherCourse.id);
+  const otherChapter = await scenario.ok(auth, `/course/api/courses/${otherCourse.id}/chapters`, 'POST', { title: 'Separate Course chapter', expectedRevision: otherCourse.draftRevision }, 201);
+  const otherLesson = await scenario.ok(auth, `/course/api/courses/${otherCourse.id}/chapters/${otherChapter.id}/lessons`, 'POST', { title: 'Separate Course lesson', content: 'Bounded development fixture.', expectedRevision: (await scenario.readCourse(otherCourse.id)).draftRevision }, 201);
+  const otherRevision = (await scenario.readCourse(otherCourse.id)).draftRevision;
+  const mismatch = await call(page, `${chapterPath}/${otherChapter.id}/lessons/reorder`, 'PUT', { lessons: [{ id: otherLesson.id, order: 7 }], expectedRevision: revision });
+  expect.soft(mismatch.status(), 'reorder must bind Chapter to the Course whose draft is locked').toBe(404);
+  expect((await scenario.readCourse(otherCourse.id)).draftRevision).toBe(otherRevision);
+  expect((await read()).draftRevision).toBe(revision);
+  const otherCurriculum = await scenario.ok(auth, `/course/api/courses/${otherCourse.id}/curriculum`);
+  expect(otherCurriculum.chapters[0].lessons[0].order).toBe(0);
 });
 
 test('Creator publishes a saved assessment with its real policy without publishing the Course', async ({ page }) => {
   test.setTimeout(120_000);
-  await page.goto(`/instructor/courses/${courseId}?step=5`);
+  await page.goto(`/creator/studio/courses/${courseId}?step=5`);
   const panel = page.getByRole('region', { name: 'Assessment authoring' });
   const reloadWorkflow = page.getByRole('button', { name: 'Thử tải lại', exact: true });
   await expect.poll(async () => {

@@ -72,7 +72,7 @@ type OAuthUser = {
   name: string;
   username: string | null;
   avatar: string | null;
-  role: 'LEARNER' | 'CREATOR' | 'ADMIN' | 'STUDENT' | 'INSTRUCTOR';
+  role: 'LEARNER' | 'CREATOR' | 'ADMIN' | 'STUDENT';
   status: string;
 };
 

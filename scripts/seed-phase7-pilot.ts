@@ -62,7 +62,7 @@ const payment = new PaymentPrisma({ datasources: { db: { url: paymentUrl } } }) 
 
 const day = (daysAgo: number, hours = 0) => new Date(Date.now() - (daysAgo * 24 + hours) * 60 * 60 * 1000);
 
-async function upsertUser(input: { id: string; email: string; name: string; username: string; role: 'ADMIN' | 'INSTRUCTOR' | 'STUDENT' }, password: string) {
+async function upsertUser(input: { id: string; email: string; name: string; username: string; role: 'ADMIN' | 'CREATOR' | 'STUDENT' }, password: string) {
   return auth.user.upsert({
     where: { id: input.id },
     update: { email: input.email, name: input.name, username: input.username, role: input.role, status: 'ACTIVE' },
@@ -252,7 +252,7 @@ async function upsertJourneyEvent(input: { userId: string; eventType: 'ENROLLMEN
 async function main(): Promise<void> {
   const password = await bcrypt.hash(DEMO_PASSWORD, 10);
   const admin = await upsertUser({ id: `${PREFIX}-admin`, email: 'phase7-admin@example.test', name: 'Phase 7 Pilot Admin', username: 'phase7_pilot_admin', role: 'ADMIN' }, password);
-  const instructor = await upsertUser({ id: `${PREFIX}-instructor`, email: 'phase7-instructor@example.test', name: 'Phase 7 Pilot Instructor', username: 'phase7_pilot_instructor', role: 'INSTRUCTOR' }, password);
+  const instructor = await upsertUser({ id: `${PREFIX}-instructor`, email: 'phase7-instructor@example.test', name: 'Phase 7 Pilot Creator', username: 'phase7_pilot_creator', role: 'CREATOR' }, password);
   const freeStudent = await upsertUser({ id: `${PREFIX}-student-free`, email: 'phase7-student-free@example.test', name: 'Phase 7 Free Student', username: 'phase7_student_free', role: 'STUDENT' }, password);
   const paidStudent = await upsertUser({ id: `${PREFIX}-student-paid`, email: 'phase7-student-paid@example.test', name: 'Phase 7 Paid Student', username: 'phase7_student_paid', role: 'STUDENT' }, password);
   const refundedStudent = await upsertUser({ id: `${PREFIX}-student-refunded`, email: 'phase7-student-refunded@example.test', name: 'Phase 7 Refunded Student', username: 'phase7_student_refunded', role: 'STUDENT' }, password);

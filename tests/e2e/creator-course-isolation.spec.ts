@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 test.use({ trace: 'off', video: 'off', screenshot: 'off' });
 
 test('eligible Creators keep drafts isolated and Skill editing stays in its own navigation', async ({ page, browser }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(360_000);
   page.setDefaultTimeout(20_000);
   const gateway = process.env.GATEWAY_URL || 'http://localhost:8000';
   const client = await playwrightRequest.newContext({ timeout: 20_000 });
@@ -44,6 +44,14 @@ test('eligible Creators keep drafts isolated and Skill editing stays in its own 
   };
   try {
     const owner = (await createApprovedCreator(ownerEmail)).accessToken;
+    const ownerBudget = async () => {
+      const response = await call(owner, '/course/api/categories');
+      const remaining = Number(response.headers()['x-ratelimit-remaining-minute'] || response.headers()['ratelimit-remaining'] || 0);
+      if (remaining < 40) {
+        const reset = Number(response.headers()['retry-after'] || response.headers()['ratelimit-reset'] || 60);
+        await page.waitForTimeout((Math.min(60, Math.max(1, reset)) + 1) * 1000);
+      }
+    };
     const otherCreator = await createApprovedCreator(otherEmail);
     otherUserId = otherCreator.user.id;
     const other = otherCreator.accessToken;
@@ -83,12 +91,12 @@ test('eligible Creators keep drafts isolated and Skill editing stays in its own 
     const editorErrors: string[] = [];
     editor.on('pageerror', error => editorErrors.push(error.message));
     try {
-      await editor.goto('/login?returnTo=%2Finstructor%2Fcourses');
+      await editor.goto('/login?returnTo=%2Fcreator%2Fstudio%2Fcourses');
       await editor.getByLabel('Email', { exact: true }).fill(ownerEmail);
       await editor.getByLabel('Mật khẩu', { exact: true }).fill(process.env.E2E_PASSWORD!);
       await editor.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
-      await editor.waitForURL(url => url.pathname === '/instructor/courses');
-      await editor.goto(`/instructor/courses/${first.id}?step=1`);
+      await editor.waitForURL(url => url.pathname === '/creator/studio/courses');
+      await editor.goto(`/creator/studio/courses/${first.id}?step=1`);
       await expect.poll(async () => {
         const retry = editor.getByRole('button', { name: 'Thử tải lại', exact: true });
         if (await retry.isVisible()) await retry.click();
@@ -101,7 +109,8 @@ test('eligible Creators keep drafts isolated and Skill editing stays in its own 
       await editor.locator('#course-category').selectOption(metadata.categoryId);
       await editor.getByRole('button', { name: 'Lưu thông tin cơ bản', exact: true }).click();
       await expect.poll(async () => (await read()).title).toBe(metadata.title);
-      await editor.goto(`/instructor/courses/${first.id}?step=2`);
+      await ownerBudget();
+      await editor.goto(`/creator/studio/courses/${first.id}?step=2`);
       metadata.description += ' Updated through the real editor.';
       await editor.getByPlaceholder('Nhập mô tả chi tiết về khóa học...').fill(metadata.description);
       await editor.locator('#course-thumbnail-url').fill(metadata.thumbnail);
@@ -120,7 +129,8 @@ test('eligible Creators keep drafts isolated and Skill editing stays in its own 
       await editor.reload();
       await expect(editor.getByPlaceholder('Nhập mô tả chi tiết về khóa học...')).toHaveValue(metadata.description);
       await expect(editor.locator('#course-thumbnail-url')).toHaveValue(metadata.thumbnail);
-      await editor.goto(`/instructor/courses/${first.id}?step=1`);
+      await ownerBudget();
+      await editor.goto(`/creator/studio/courses/${first.id}?step=1`);
       await expect(editor.locator('#course-title')).toHaveValue(metadata.title);
       await expect(editor.locator('#course-level')).toHaveValue(metadata.level);
       await expect(editor.locator('#course-category')).toHaveValue(metadata.categoryId);
@@ -135,11 +145,11 @@ test('eligible Creators keep drafts isolated and Skill editing stays in its own 
       const resetSeconds = Number(budget.headers()['ratelimit-reset'] || 60);
       await page.waitForTimeout((Math.min(60, Math.max(1, resetSeconds)) + 1) * 1000);
     }
-    await page.goto('/login?returnTo=%2Finstructor%2Fcourses');
+    await page.goto('/login?returnTo=%2Fcreator%2Fstudio%2Fcourses');
     await page.getByLabel('Email', { exact: true }).fill(otherEmail);
     await page.getByLabel('Mật khẩu', { exact: true }).fill(process.env.E2E_PASSWORD!);
     await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
-    await page.waitForURL(url => url.pathname === '/instructor/courses');
+    await page.waitForURL(url => url.pathname === '/creator/studio/courses');
     await page.getByPlaceholder('Tìm khóa học...').fill(second.title);
     await page.getByLabel('Lọc trạng thái khóa học').selectOption('DRAFT');
     await expect(page.getByText(second.title, { exact: true })).toBeVisible();
@@ -151,11 +161,11 @@ test('eligible Creators keep drafts isolated and Skill editing stays in its own 
     await page.getByLabel('Lọc trạng thái khóa học').selectOption('DRAFT');
     await expect(page.getByText(second.title, { exact: true })).toBeVisible();
 
-    await page.goto('/instructor/skills/create');
+    await page.goto('/creator/studio/skills/create');
     await page.getByLabel('Tên Skill', { exact: false }).fill(skill.title);
     await page.getByLabel('Tóm tắt', { exact: false }).fill(skill.description);
     await page.getByRole('button', { name: 'Tạo Skill và mở Studio', exact: true }).click();
-    await page.waitForURL(url => /^\/instructor\/skills\/[0-9a-f-]{36}$/.test(url.pathname));
+    await expect(page).toHaveURL(/\/creator\/studio\/skills\/[0-9a-f-]{36}(?:\?step=1)?$/);
     skill.id = new URL(page.url()).pathname.split('/').at(-1)!;
     courses.push(skill.id);
     await expect(page.getByLabel('Tên Skill', { exact: true })).toHaveValue(skill.title);
@@ -166,22 +176,22 @@ test('eligible Creators keep drafts isolated and Skill editing stays in its own 
     await page.getByRole('link', { name: 'Danh sách Skills', exact: true }).click();
     await expect(page.getByRole('heading', { name: skill.title, exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Mở Studio', exact: true }).click();
-    await expect(page).toHaveURL(new RegExp(`/instructor/skills/${skill.id}$`));
+    await expect(page).toHaveURL(new RegExp(`/creator/studio/skills/${skill.id}(?:\\?step=1)?$`));
     await expect(page.getByLabel('Tên Skill', { exact: true })).toHaveValue(skill.title);
     const navigation = page.getByRole('complementary', { name: 'Điều hướng Creator Studio' });
     await expect(navigation.getByRole('link', { name: /^Skills/ }).locator('[aria-current="page"]')).toHaveCount(1);
     await expect(navigation.getByRole('link', { name: /^Khóa học/ }).locator('[aria-current="page"]')).toHaveCount(0);
     await page.getByRole('button', { name: 'Tiếp tục', exact: true }).click();
-    await expect(page).toHaveURL(new RegExp(`/instructor/skills/${skill.id}\\?step=2$`));
+    await expect(page).toHaveURL(new RegExp(`/creator/studio/skills/${skill.id}\\?step=2$`));
     await expect(page.getByLabel('Mô tả Skill', { exact: true })).toHaveValue(skill.description);
 
-    await page.goto(`/instructor/courses/${skill.id}?step=2&from=legacy`);
-    await expect(page).toHaveURL(new RegExp(`/instructor/skills/${skill.id}\\?step=2&from=legacy$`));
+    await page.goto(`/creator/studio/courses/${skill.id}?step=2&from=legacy`);
+    await expect(page).toHaveURL(new RegExp(`/creator/studio/skills/${skill.id}\\?step=2&from=legacy$`));
     await expect(page.getByText('Chi tiết Skill', { exact: true })).toBeVisible();
-    await page.goto(`/instructor/skills/${skill.id}/detail`);
+    await page.goto(`/creator/studio/skills/${skill.id}/detail`);
     await expect(page.getByText('Thông tin Skill', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Cấu hình', exact: true }).click();
-    await expect(page).toHaveURL(new RegExp(`/instructor/skills/${skill.id}\\?step=2$`));
+    await expect(page).toHaveURL(new RegExp(`/creator/studio/skills/${skill.id}\\?step=2$`));
     await page.setViewportSize({ width: 390, height: 844 });
     await page.getByRole('button', { name: 'Mở menu Creator', exact: true }).click();
     await expect(navigation.getByRole('link', { name: /^Skills/ }).locator('[aria-current="page"]')).toBeVisible();
@@ -190,12 +200,12 @@ test('eligible Creators keep drafts isolated and Skill editing stays in its own 
     expect(dimensions.document).toBeLessThanOrEqual(dimensions.viewport + 1);
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.getByRole('link', { name: 'Danh sách Skills', exact: true }).click();
-    await expect(page).toHaveURL(/\/instructor\/skills$/);
-    await page.goto(`/instructor/courses/${second.id}`);
+    await expect(page).toHaveURL(/\/creator\/studio\/skills$/);
+    await page.goto(`/creator/studio/courses/${second.id}`);
     await expect(page.getByLabel('Tiêu đề khóa học', { exact: true })).toHaveValue(second.title);
     await expect(navigation.getByRole('link', { name: /^Khóa học/ }).locator('[aria-current="page"]')).toHaveCount(1);
 
-    await page.goto(`/instructor/courses/${first.id}`);
+    await page.goto(`/creator/studio/courses/${first.id}`);
     await expect(page.getByText(/Forbidden|Không có quyền|không.*quyền|không tìm thấy/i).first()).toBeVisible();
     expect((await read()).title).toBe(metadata.title);
     test.info().annotations.push({ type: 'fixture', description: `Owned drafts ${first.id}, ${second.id}; eligible second Creator ${otherUserId}; no publication/payment.` });

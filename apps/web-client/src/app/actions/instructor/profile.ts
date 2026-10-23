@@ -44,7 +44,7 @@ export async function updateMyInstructorProfileAction(payload: Partial<Instructo
     true,
   );
 
-  revalidatePath('/instructor/profile');
+  revalidatePath('/creator/studio/profile');
   return result;
 }
 

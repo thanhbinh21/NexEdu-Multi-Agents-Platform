@@ -237,7 +237,7 @@ export class CommunityService {
       const gate = await this.acquireUnlockedThread(tx, threadId);
       if (gate) return { error: gate };
       const created = await tx.answer.create({
-        data: { questionId: threadId, enrollmentId: null, userId: actor.userId, userRole: actor.role || 'LEARNER', content, isInstructor: actor.role === 'CREATOR' || actor.role === 'INSTRUCTOR' || actor.role === 'ADMIN' },
+        data: { questionId: threadId, enrollmentId: null, userId: actor.userId, userRole: actor.role || 'LEARNER', content, isInstructor: actor.role === 'CREATOR' || actor.role === 'ADMIN' },
       });
       await tx.question.update({ where: { id: threadId }, data: { isAnswered: true, updatedAt: new Date() } });
       return { item: created };

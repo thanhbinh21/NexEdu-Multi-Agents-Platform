@@ -6,7 +6,7 @@ vi.mock('../../src/lib/http.js', () => authHttpMock);
 vi.mock('@lms/nestjs-common', () => ({
   canonicalRole: (role: string | undefined) => {
     const normalized = String(role || '').trim().toLowerCase();
-    if (normalized === 'instructor') return 'creator';
+    if (normalized === 'creator') return 'creator';
     if (normalized === 'student') return 'learner';
     return normalized;
   },
@@ -45,7 +45,13 @@ describe('Learning Creator mutation eligibility client', () => {
   it('allows only a successful Auth response with boolean eligible true', async () => {
     authHttpMock.fetchWithTimeout.mockResolvedValueOnce(authResponse(200, eligibleResponse));
 
-    await expect(checkCreatorMutationEligibility('creator-1', 'INSTRUCTOR', 'trace-eligibility')).resolves.toEqual({ allowed: true });
+    await expect(checkCreatorMutationEligibility('creator-1', 'CREATOR', 'trace-eligibility')).resolves.toEqual({ allowed: true });
+  });
+
+  it('rejects the retired Instructor role without consulting Auth', async () => {
+    await expect(checkCreatorMutationEligibility('creator-1', 'INSTRUCTOR', 'trace-retired-role'))
+      .resolves.toMatchObject({ allowed: false, statusCode: 403 });
+    expect(authHttpMock.fetchWithTimeout).not.toHaveBeenCalled();
   });
 
   it('fails closed when Auth reports ACTIVE without a credential row', async () => {

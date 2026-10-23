@@ -78,14 +78,14 @@ test('Creator publishes a Skill, a Course and a Course with a Skill snapshot to 
     expect(categories.length).toBeGreaterThan(0);
     const categoryId = categories.find((item: { name: string }) => /typescript|backend|web/i.test(item.name))?.id || categories[0].id;
 
-    await page.goto('/login?returnTo=%2Finstructor%2Fskills');
+    await page.goto('/login?returnTo=%2Fcreator%2Fstudio%2Fskills');
     await page.getByLabel('Email', { exact: true }).fill(email);
     await page.getByLabel('Mật khẩu', { exact: true }).fill(process.env.E2E_PASSWORD!);
     await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
-    await page.waitForURL(url => url.pathname === '/creator/apply' || url.pathname.startsWith('/instructor'));
+    await page.waitForURL(url => url.pathname === '/creator/apply' || url.pathname.startsWith('/creator/studio'));
     if (new URL(page.url()).pathname === '/creator/apply') {
       await page.getByRole('button', { name: 'Vào Creator Studio', exact: true }).click();
-      await page.waitForURL(url => url.pathname.startsWith('/instructor'));
+      await page.waitForURL(url => url.pathname.startsWith('/creator/studio'));
     }
 
     const samples = [
@@ -111,7 +111,7 @@ test('Creator publishes a Skill, a Course and a Course with a Skill snapshot to 
         await respectGatewayBudget();
         const title = `${marker} · ${sample.topic}`;
         const description = `Nội dung mẫu development: ${sample.topic}. Miễn phí, tự học, phục vụ nghiệm thu tạo và xuất bản Creator.`;
-        const base = sample.kind === 'SKILL' ? '/instructor/skills' : '/instructor/courses';
+        const base = sample.kind === 'SKILL' ? '/creator/studio/skills' : '/creator/studio/courses';
         await page.goto(`${base}/create`);
         if (sample.kind === 'SKILL') {
           await page.locator('#creator-skill-title').fill(title);

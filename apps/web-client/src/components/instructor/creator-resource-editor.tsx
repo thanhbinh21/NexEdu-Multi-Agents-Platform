@@ -26,9 +26,10 @@ import { CreatorReviewPanel } from '@/components/instructor/creator-review-panel
 import { CreatorDirectPublishPanel } from '@/components/instructor/creator-direct-publish-panel';
 import { CreatorItemMappingPanel } from '@/components/instructor/creator-item-mapping-panel';
 import { CreatorSkillCompositionPanel } from '@/components/instructor/creator-skill-composition-panel';
+import { CreatorMetadataAssistancePanel } from '@/components/instructor/creator-metadata-assistance-panel';
 import { useAppSelector } from '@/lib/redux/hooks';
 import type { CourseOutcomeMapping, CourseSupportPromise } from '@lms/types';
-import { classifyLocalDraftRecovery } from '@/app/(instructor)/instructor/courses/course-draft-recovery';
+import { classifyLocalDraftRecovery } from '@/app/(creator)/creator/studio/courses/course-draft-recovery';
 import {
   confirmLessonUploadAction,
   createCourseCategoryAction,
@@ -366,7 +367,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
   const isSkill = course ? course.creatorResourceKind === 'SKILL' : resourceKind === 'SKILL';
   const resourceLabel = isSkill ? 'Skill' : 'khóa học';
   const resourceTitle = isSkill ? 'Skill' : 'Khóa học';
-  const resourceListPath = isSkill ? '/instructor/skills' : '/instructor/courses';
+  const resourceListPath = isSkill ? '/creator/studio/skills' : '/creator/studio/courses';
   const resourceEditorPath = `${resourceListPath}/${encodeURIComponent(courseId)}`;
   const [curriculum, setCurriculum] = useState<CourseCurriculumDto | null>(null);
   const [submissionWorkflow, setSubmissionWorkflow] = useState<{
@@ -496,6 +497,20 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
     accessibilitySummary, qnaEnabled, expectedResponseWindowHours,
     supportTermsSummary, instructorRelevanceStatement, requiredAssessmentKeys, outcomeMappings]);
   const currentDraftFingerprint = useMemo(() => draftFingerprint(currentDraftFields), [currentDraftFields]);
+  const hasUnsavedCourseEdits = currentDraftFingerprint !== lastServerFingerprintRef.current;
+  const hasUnsavedCurriculumText = Boolean(
+    newChapterTitle.trim()
+    || editingChapterId
+    || editingLessonId
+    || Object.values(newLessonByChapter).some((value) => value.trim())
+    || curriculum?.chapters.some((chapter) => chapter.lessons.some((lesson) =>
+      (contentByLesson[lesson.id] ?? lesson.content ?? '') !== (lesson.content ?? '')
+      || (youtubeUrlByLesson[lesson.id] ?? lesson.videoUrl ?? '') !== (lesson.videoUrl ?? ''),
+    )),
+  );
+  const metadataAssistanceBlocked = loading || savingStep || savingTemplates || publishing || checkingPublishReadiness
+    || Boolean(draftConflict || recoveryDraft || draftLocked || isUploadingThumbnail || uploadingLessonId || savingLessonId)
+    || hasUnsavedCourseEdits || hasUnsavedCurriculumText;
   const publishInput = useMemo<CoursePublishInput>(() => {
     const toLines = (value: string) => value.split('\n').map((item) => item.trim()).filter(Boolean);
     const outcomes = toLines(outcomesText);
@@ -1487,7 +1502,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
               </span>
             </div>
             <div className="flex items-center gap-3 text-xs text-muted-foreground">
-              {!isSkill && course.activeVersionId && <Link href={`/instructor/courses/${course.id}/faqs`} className="rounded-lg border border-primary/20 bg-primary/5 px-3 py-2 font-semibold text-primary transition-colors hover:bg-primary/10">Biên tập FAQ</Link>}
+              {!isSkill && course.activeVersionId && <Link href={`/creator/studio/courses/${course.id}/faqs`} className="rounded-lg border border-primary/20 bg-primary/5 px-3 py-2 font-semibold text-primary transition-colors hover:bg-primary/10">Biên tập FAQ</Link>}
               {savingStep ? (
                 <span className="flex items-center gap-1.5 text-amber-600"><Loader2 className="size-3.5 animate-spin" /> Đang lưu...</span>
               ) : lastSavedAt ? (
@@ -1964,6 +1979,18 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
                 )}
               </CardContent>
             </Card>
+
+            {course && actorRole === 'CREATOR' && curriculum && (
+              <CreatorMetadataAssistancePanel
+                courseId={course.id}
+                draftRevision={course.draftRevision ?? 0}
+                courseTitle={course.title}
+                courseDescription={course.description ?? ''}
+                chapters={curriculum.chapters.map(({ id, title }) => ({ id, title }))}
+                blocked={metadataAssistanceBlocked}
+                onApplied={async () => { await loadWizardData(); }}
+              />
+            )}
 
             <div className="flex justify-between">
               <Button variant="outline" onClick={() => void handlePrevious()} className="rounded-xl font-bold gap-2">

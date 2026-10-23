@@ -17,4 +17,16 @@ describe('calculateRevenueSplit', () => {
     expect(result.revenueSharePct).toBe(0.65);
     expect(result.platformFeePct).toBe(0.35);
   });
+
+  it.each([
+    [1, 0.7],
+    [101, 0.3333],
+    [10_001, 0.6667],
+    [49_000, 0.7],
+  ])('keeps rounded Creator net plus platform fee equal to gross for %i at %s', (gross, share) => {
+    const result = calculateRevenueSplit(gross, share);
+
+    expect(result.netAmount + result.platformFee).toBe(gross);
+    expect(result.platformFeePct + result.revenueSharePct).toBeCloseTo(1, 4);
+  });
 });

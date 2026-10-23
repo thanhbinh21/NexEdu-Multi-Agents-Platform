@@ -9,8 +9,7 @@ const APP_ORIGIN = 'https://nexedu.invalid';
 const ALLOWED_ROUTE_ROOTS = [
   '/dashboard',
   '/learn',
-  '/instructor',
-  '/studio',
+  '/creator/studio',
   '/admin',
   '/qa',
   '/support',
@@ -22,7 +21,7 @@ const ALLOWED_EXACT_ROUTES = ['/creator/apply', '/creator/status'];
 function fallbackRouteByRole(role?: string) {
   const normalizedRole = role?.toUpperCase();
   if (normalizedRole === 'ADMIN') return '/admin';
-  if (normalizedRole === 'INSTRUCTOR' || normalizedRole === 'CREATOR') return '/studio';
+  if (normalizedRole === 'CREATOR') return '/creator';
   return '/dashboard';
 }
 
@@ -68,7 +67,7 @@ export function resolveNotificationTarget(notification: NotificationTargetInput,
 
   if (notification.type === 'QA_QUESTION_CREATED') {
     const normalizedRole = role?.toUpperCase();
-    if (normalizedRole !== 'CREATOR' && normalizedRole !== 'INSTRUCTOR') return fallbackRouteByRole(role);
+    if (normalizedRole !== 'CREATOR') return fallbackRouteByRole(role);
 
     const safeId = (value: unknown) => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,160}$/.test(value) ? value : '';
     const courseId = safeId(metadata?.courseId);
@@ -77,7 +76,7 @@ export function resolveNotificationTarget(notification: NotificationTargetInput,
     if (courseId) params.set('courseId', courseId);
     if (questionId) params.set('questionId', questionId);
     const query = params.toString();
-    return `/instructor/qa${query ? `?${query}` : ''}`;
+    return `/creator/studio/qa${query ? `?${query}` : ''}`;
   }
 
   const routeValue = typeof metadata?.route === 'string'

@@ -19,8 +19,8 @@ export function HomeAuthActions({ context }: HomeAuthActionsProps) {
   const showRoleAware = mounted && !isLoading && isAuthenticated && user;
 
   const normalizedRole = (user?.role || '').toUpperCase();
-  const isCreator = normalizedRole === 'INSTRUCTOR' || normalizedRole === 'CREATOR';
-  const workspaceHref = normalizedRole === 'ADMIN' ? '/admin' : isCreator ? '/studio' : '/dashboard';
+  const isCreator = normalizedRole === 'CREATOR';
+  const workspaceHref = normalizedRole === 'ADMIN' ? '/admin' : isCreator ? '/creator/studio' : '/dashboard';
   const workspaceLabel = isCreator ? 'Vào Creator Studio' : normalizedRole === 'ADMIN' ? 'Vào Admin' : 'Vào Dashboard';
   const WorkspaceIcon = isCreator ? Clapperboard : LayoutDashboard;
 

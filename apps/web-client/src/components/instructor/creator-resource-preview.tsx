@@ -1,4 +1,4 @@
-﻿'use client';
+'use client';
 
 import Image from 'next/image';
 import { useEffect, useMemo, useState } from 'react';
@@ -66,7 +66,7 @@ export function CreatorResourcePreview({ resourceKind = 'COURSE' }: { resourceKi
   const isSkill = course ? course.creatorResourceKind === 'SKILL' : resourceKind === 'SKILL';
   const resourceLabel = isSkill ? 'Skill' : 'khóa học';
   const resourceTitle = isSkill ? 'Skill' : 'Khóa học';
-  const resourceListPath = isSkill ? '/instructor/skills' : '/instructor/courses';
+  const resourceListPath = isSkill ? '/creator/studio/skills' : '/creator/studio/courses';
   const resourceEditorPath = `${resourceListPath}/${encodeURIComponent(courseId)}`;
   const [curriculum, setCurriculum] = useState<CourseCurriculumDto | null>(null);
   const [loading, setLoading] = useState(true);

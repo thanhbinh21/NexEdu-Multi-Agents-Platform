@@ -143,7 +143,7 @@ function CreatorApplicationForm({ user, isAuthLoading }: {
   const router = useRouter();
   const dispatch = useAppDispatch();
   const isHydrated = useHydrated();
-  const canSubmitCreatorApplication = ['CREATOR', 'INSTRUCTOR'].includes(user?.role ?? '');
+  const canSubmitCreatorApplication = user?.role === 'CREATOR';
   const isMountedRef = useRef(true);
   const handoff = useMemo(() => user?.id ? peekCreatorApplicationSnapshot(user.id) : null, [user?.id]);
   const handoffHandledRef = useRef<number | null>(null);
@@ -349,7 +349,7 @@ function CreatorApplicationForm({ user, isAuthLoading }: {
     if (!isMountedRef.current) return;
     if (refreshed.success && refreshed.user && refreshed.accessToken) {
       dispatch(setUser({ user: refreshed.user, accessToken: refreshed.accessToken }));
-      router.push('/studio');
+      router.push('/creator/studio');
       return;
     }
     toast('error', 'Cần đăng nhập lại', refreshed.message || 'Phiên hiện tại chưa nhận quyền Creator.');

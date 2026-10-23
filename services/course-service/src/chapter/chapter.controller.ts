@@ -40,7 +40,7 @@ async function creatorMutationBlock(req: Request, res: Response, traceId: string
 }
 
 @Controller('api/courses/:courseId/chapters')
-@Roles('instructor', 'admin')
+@Roles('creator', 'admin')
 @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
 export class ChapterController {
   constructor(private readonly prisma: PrismaService) {}
@@ -105,6 +105,59 @@ export class ChapterController {
         return res.status(400).json(response);
       }
       return handlePrismaError(err, res, traceId, 'createChapter');
+    }
+  }
+
+  /** PUT /api/courses/:courseId/chapters/reorder - Sap xep lai chuong */
+  @Put('reorder')
+  async reorderChapters(@Req() req: Request, @Res() res: Response) {
+    const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
+    const instructorId = req.user?.userId || '';
+    const userRole = req.user?.userRole || '';
+
+    try {
+      const blocked = await creatorMutationBlock(req, res, traceId);
+      if (blocked) return blocked;
+
+      const { chapters } = reorderSchema.parse(req.body);
+      const expectedRevision = typeof (req.body as Record<string, unknown>)?.expectedRevision === 'number'
+        ? (req.body as Record<string, unknown>).expectedRevision as number
+        : undefined;
+
+      await this.prisma.$transaction(async (tx) => {
+        const locked = await withCourseDraftLock(
+          tx,
+          req.params.courseId,
+          expectedRevision,
+          { userId: instructorId, userRole },
+        );
+
+        for (const item of chapters) {
+          await tx.chapter.updateMany({
+            where: { id: item.id, courseId: req.params.courseId, draftRemovedAt: null },
+            data: { order: item.order },
+          });
+        }
+
+        await tx.course.update({
+          where: { id: req.params.courseId },
+          data: {
+            draftRevision: locked.nextRevision,
+            draftEditorIds: locked.editorIds,
+          },
+        });
+      });
+
+      const response: ApiResponse<null> = {
+        success: true, code: 200, message: 'Chapters reordered successfully', data: null, trace_id: traceId,
+      };
+      return res.status(200).json(response);
+    } catch (err) {
+      if (err instanceof z.ZodError) {
+        const response: ApiResponse<null> = { success: false, code: 400, message: err.errors[0].message, data: null, trace_id: traceId };
+        return res.status(400).json(response);
+      }
+      return handlePrismaError(err, res, traceId, 'reorderChapters');
     }
   }
 
@@ -252,59 +305,6 @@ export class ChapterController {
       return res.status(200).json(response);
     } catch (err) {
       return handlePrismaError(err, res, traceId, 'deleteChapter');
-    }
-  }
-
-  /** PUT /api/courses/:courseId/chapters/reorder - Sap xep lai chuong */
-  @Put('reorder')
-  async reorderChapters(@Req() req: Request, @Res() res: Response) {
-    const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
-    const instructorId = req.user?.userId || '';
-    const userRole = req.user?.userRole || '';
-
-    try {
-      const blocked = await creatorMutationBlock(req, res, traceId);
-      if (blocked) return blocked;
-
-      const { chapters } = reorderSchema.parse(req.body);
-      const expectedRevision = typeof (req.body as Record<string, unknown>)?.expectedRevision === 'number'
-        ? (req.body as Record<string, unknown>).expectedRevision as number
-        : undefined;
-
-      await this.prisma.$transaction(async (tx) => {
-        const locked = await withCourseDraftLock(
-          tx,
-          req.params.courseId,
-          expectedRevision,
-          { userId: instructorId, userRole },
-        );
-
-        for (const item of chapters) {
-          await tx.chapter.updateMany({
-            where: { id: item.id, courseId: req.params.courseId, draftRemovedAt: null },
-            data: { order: item.order },
-          });
-        }
-
-        await tx.course.update({
-          where: { id: req.params.courseId },
-          data: {
-            draftRevision: locked.nextRevision,
-            draftEditorIds: locked.editorIds,
-          },
-        });
-      });
-
-      const response: ApiResponse<null> = {
-        success: true, code: 200, message: 'Chapters reordered successfully', data: null, trace_id: traceId,
-      };
-      return res.status(200).json(response);
-    } catch (err) {
-      if (err instanceof z.ZodError) {
-        const response: ApiResponse<null> = { success: false, code: 400, message: err.errors[0].message, data: null, trace_id: traceId };
-        return res.status(400).json(response);
-      }
-      return handlePrismaError(err, res, traceId, 'reorderChapters');
     }
   }
 }

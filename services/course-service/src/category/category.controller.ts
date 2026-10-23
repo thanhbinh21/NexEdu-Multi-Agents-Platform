@@ -321,7 +321,7 @@ export class CategoryController {
 
   /** POST /api/instructor/categories — instructor & admin */
   @Post('api/instructor/categories')
-  @Roles('instructor', 'admin')
+  @Roles('creator', 'admin')
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async createInstructorCategory(@Req() req: Request, @Res() res: Response) {
     return this.createCategory(req, res);

@@ -31,7 +31,7 @@ function resolveDevelopmentIdentities(env = process.env) {
   }
   const identities = [
     { id: 'nexedu-canonical-student-free', email: normalizeDevelopmentEmail(env.E2E_STUDENT_FREE_EMAIL || 'learner@nexedu.test', 'E2E_STUDENT_FREE_EMAIL'), name: 'Nguyễn Minh Anh', username: 'nexedu_learner', role: 'STUDENT', avatar: '/demo/avatars/learner.svg' },
-    { id: 'nexedu-canonical-creator', email: normalizeDevelopmentEmail(env.E2E_INSTRUCTOR_EMAIL || 'creator@nexedu.test', 'E2E_INSTRUCTOR_EMAIL'), name: 'Trần Hoàng Nam', username: 'nexedu_creator', role: 'INSTRUCTOR', avatar: '/demo/avatars/creator.svg' },
+    { id: 'nexedu-canonical-creator', email: normalizeDevelopmentEmail(env.E2E_INSTRUCTOR_EMAIL || 'creator@nexedu.test', 'E2E_INSTRUCTOR_EMAIL'), name: 'Trần Hoàng Nam', username: 'nexedu_creator', role: 'CREATOR', avatar: '/demo/avatars/creator.svg' },
     { id: 'nexedu-canonical-admin', email: normalizeDevelopmentEmail(env.E2E_ADMIN_EMAIL || 'admin@nexedu.test', 'E2E_ADMIN_EMAIL'), name: 'Lê Thu Hà', username: 'nexedu_admin', role: 'ADMIN', avatar: '/demo/avatars/admin.svg' },
     { id: 'nexedu-knowledge-reviewer', email: 'knowledge-reviewer@nexedu.test', name: 'Phạm Quang Huy', username: 'nexedu_knowledge_reviewer', role: 'ADMIN', avatar: '/demo/avatars/independent-reviewer.svg' },
   ];

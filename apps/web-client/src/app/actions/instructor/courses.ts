@@ -90,9 +90,9 @@ export async function importCreatorSkillIntoCourseAction(courseId: string, input
     true,
   );
   if (result.success) {
-    revalidatePath(`/instructor/courses/${courseId}`);
-    revalidatePath('/instructor/courses');
-    revalidatePath('/instructor/skills');
+    revalidatePath(`/creator/studio/courses/${courseId}`);
+    revalidatePath('/creator/studio/courses');
+    revalidatePath('/creator/studio/skills');
   }
   return { success: result.success, code: result.code, message: result.message, data: result.data };
 }
@@ -107,10 +107,10 @@ export async function updateCourseAction(courseId: string, data: Partial<CourseD
     true,
   );
 
-  revalidatePath(`/instructor/courses/${courseId}`);
-  revalidatePath(`/instructor/courses/${courseId}/detail`);
-  revalidatePath(`/instructor/skills/${courseId}`);
-  revalidatePath(`/instructor/skills/${courseId}/detail`);
+  revalidatePath(`/creator/studio/courses/${courseId}`);
+  revalidatePath(`/creator/studio/courses/${courseId}/detail`);
+  revalidatePath(`/creator/studio/skills/${courseId}`);
+  revalidatePath(`/creator/studio/skills/${courseId}/detail`);
   revalidateTag('courses', 'max');
   revalidateTag('categories', 'max');
   return { success: result.success, code: result.code, message: result.message, data: result.data, traceId: result.trace_id };
@@ -127,10 +127,10 @@ export async function publishCourseAction(courseId: string, input: CoursePublish
     true,
   );
 
-  revalidatePath(`/instructor/courses/${courseId}`);
-  revalidatePath(`/instructor/courses/${courseId}/detail`);
-  revalidatePath(`/instructor/skills/${courseId}`);
-  revalidatePath(`/instructor/skills/${courseId}/detail`);
+  revalidatePath(`/creator/studio/courses/${courseId}`);
+  revalidatePath(`/creator/studio/courses/${courseId}/detail`);
+  revalidatePath(`/creator/studio/skills/${courseId}`);
+  revalidatePath(`/creator/studio/skills/${courseId}/detail`);
   revalidatePath('/courses');
   revalidateTag('courses', 'max');
   revalidateTag('categories', 'max');
