@@ -1,0 +1,128 @@
+{
+  "schemaVersion": 1,
+  "description": "Synthetic development fixtures for Creator path discovery and multi-Course authoring.",
+  "courses": [
+    { "key": "javascript", "slug": "nexedu-javascript-foundations" },
+    { "key": "typescript", "slug": "nexedu-typescript-modeling" },
+    { "key": "react", "slug": "nexedu-react-hooks" },
+    { "key": "node", "slug": "nexedu-node-express-api" },
+    { "key": "postgresql", "slug": "nexedu-postgresql-querying" },
+    { "key": "security", "slug": "nexedu-web-security" }
+  ],
+  "paths": [
+    {
+      "key": "frontend-react",
+      "document": {
+        "title": "Frontend React: từ JavaScript đến giao diện có cấu trúc",
+        "description": "Lộ trình mẫu ghép các khóa JavaScript, TypeScript và React theo thứ tự từ nền tảng ngôn ngữ đến giao diện có trạng thái.",
+        "goal": "Tự xây một giao diện React có kiểu dữ liệu rõ, xử lý trạng thái và gọi API.",
+        "targetAudience": "Người đã biết HTML/CSS cơ bản và muốn bắt đầu làm frontend với React.",
+        "prerequisites": ["HTML và CSS cơ bản", "Có thể đọc biến, hàm và điều kiện trong JavaScript"],
+        "estimatedHours": 18,
+        "stages": [
+          {
+            "id": "frontend_foundations",
+            "title": "Củng cố nền tảng JavaScript và kiểu dữ liệu",
+            "description": "Ôn ngôn ngữ và học cách mô hình hóa dữ liệu trước khi chia giao diện thành component.",
+            "entries": [
+              { "id": "frontend_javascript", "kind": "COURSE", "courseKey": "javascript", "context": "Dùng kiến thức JavaScript để xử lý dữ liệu, sự kiện và luồng bất đồng bộ trong trình duyệt." },
+              { "id": "frontend_typescript", "kind": "COURSE", "courseKey": "typescript", "context": "Thêm kiểu cho props, dữ liệu API và các trạng thái giao diện để phát hiện lỗi sớm." }
+            ]
+          },
+          {
+            "id": "frontend_react",
+            "title": "Tổ chức ứng dụng bằng React",
+            "description": "Kết hợp component, hooks và luồng dữ liệu để hoàn thiện một giao diện tương tác.",
+            "entries": [
+              { "id": "frontend_react_course", "kind": "COURSE", "courseKey": "react", "context": "Áp dụng component và hooks để xây giao diện, quản lý trạng thái và kết nối các bước đã học." }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "key": "backend-api",
+      "document": {
+        "title": "Backend API: từ Node.js đến dữ liệu và bảo mật",
+        "description": "Lộ trình mẫu kết hợp ba khóa học để đi từ REST API đến truy vấn dữ liệu và kiểm tra các ranh giới bảo mật web.",
+        "goal": "Xây API có dữ liệu bền vững và kiểm soát quyền truy cập ở phía máy chủ.",
+        "targetAudience": "Người đã biết lập trình cơ bản và muốn thực hành backend web.",
+        "prerequisites": ["Biết một ngôn ngữ lập trình", "Đã sử dụng HTTP ở mức cơ bản"],
+        "estimatedHours": 21,
+        "stages": [
+          {
+            "id": "backend_api_stage",
+            "title": "Tạo API và xử lý request",
+            "description": "Bắt đầu từ route, validation và phản hồi HTTP có cấu trúc.",
+            "entries": [
+              { "id": "backend_node", "kind": "COURSE", "courseKey": "node", "context": "Xây REST API và tổ chức xử lý request ở phía server." }
+            ]
+          },
+          {
+            "id": "backend_data_stage",
+            "title": "Lưu trữ và truy vấn dữ liệu",
+            "description": "Mô hình hóa dữ liệu quan hệ và kiểm tra truy vấn theo nhu cầu của API.",
+            "entries": [
+              { "id": "backend_postgresql", "kind": "COURSE", "courseKey": "postgresql", "context": "Thiết kế bảng, quan hệ và truy vấn để API đọc ghi dữ liệu nhất quán." }
+            ]
+          },
+          {
+            "id": "backend_security_stage",
+            "title": "Rà soát quyền và rủi ro web",
+            "description": "Kiểm tra xác thực, quyền trên tài nguyên, session và dữ liệu đầu vào.",
+            "entries": [
+              { "id": "backend_security", "kind": "COURSE", "courseKey": "security", "context": "Dùng các tình huống bảo mật để rà soát API trước khi đưa vào sử dụng." }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "key": "fullstack-web",
+      "document": {
+        "title": "Full Stack Web: ghép giao diện, API và PostgreSQL",
+        "description": "Lộ trình mẫu nhiều khóa học, nối phần giao diện React với REST API, PostgreSQL và các bước kiểm tra bảo mật.",
+        "goal": "Tạo một ứng dụng web end-to-end có giao diện, API, cơ sở dữ liệu và kiểm tra quyền.",
+        "targetAudience": "Sinh viên hoặc developer mới muốn hiểu cách các phần của ứng dụng web kết nối với nhau.",
+        "prerequisites": ["Có thể viết chương trình đơn giản", "Đã dùng trình duyệt và terminal"],
+        "estimatedHours": 36,
+        "stages": [
+          {
+            "id": "fullstack_language_stage",
+            "title": "Chuẩn bị ngôn ngữ và mô hình dữ liệu",
+            "description": "Xây nền tảng JavaScript và TypeScript dùng chung giữa client và server.",
+            "entries": [
+              { "id": "fullstack_javascript", "kind": "COURSE", "courseKey": "javascript", "context": "Nắm luồng xử lý và dữ liệu trước khi tách ứng dụng thành client và server." },
+              { "id": "fullstack_typescript", "kind": "COURSE", "courseKey": "typescript", "context": "Dùng kiểu dữ liệu để thống nhất cấu trúc request, response và props." }
+            ]
+          },
+          {
+            "id": "fullstack_frontend_stage",
+            "title": "Tạo giao diện web",
+            "description": "Xây màn hình và trạng thái giao diện bằng component.",
+            "entries": [
+              { "id": "fullstack_react", "kind": "COURSE", "courseKey": "react", "context": "Tổ chức giao diện thành component và nối giao diện với dữ liệu ứng dụng." }
+            ]
+          },
+          {
+            "id": "fullstack_backend_data_stage",
+            "title": "Kết nối API và cơ sở dữ liệu",
+            "description": "Hoàn thiện luồng từ request của người dùng đến dữ liệu quan hệ.",
+            "entries": [
+              { "id": "fullstack_node", "kind": "COURSE", "courseKey": "node", "context": "Tạo REST API để giao diện có thể đọc và cập nhật dữ liệu." },
+              { "id": "fullstack_postgresql", "kind": "COURSE", "courseKey": "postgresql", "context": "Lưu dữ liệu ứng dụng bằng bảng, khóa và truy vấn phù hợp." }
+            ]
+          },
+          {
+            "id": "fullstack_security_stage",
+            "title": "Kiểm tra bảo mật trước khi hoàn thiện",
+            "description": "Rà soát quyền truy cập và cách ứng dụng xử lý input.",
+            "entries": [
+              { "id": "fullstack_security", "kind": "COURSE", "courseKey": "security", "context": "Kiểm tra ranh giới quyền và rủi ro thường gặp trong ứng dụng web." }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,5 +1,13 @@
 # Test Fixtures & Synthetic Datasets (`data/fixtures/`)
 
+## Creator learning path demo data
+
+- `creator-learning-paths/manifest.json` contains three synthetic development paths that combine the existing JavaScript, TypeScript, React, Node.js, PostgreSQL and Web Security Courses.
+- Run `pnpm seed:creator-paths` to validate the manifest and resolve Course references without changing data.
+- Run `pnpm seed:creator-paths -- --apply` to create or update the paths through the local Kong API, submit them, record a development Admin review, and publish them for `/courses` discovery.
+- The command requires the normal development runtime, reusable Creator/Admin accounts, and existing Courses from `pnpm dev:seed`. It accepts only a local HTTP Gateway and verifies the Auth/Course development database targets first.
+- Re-running reuses paths by title, updates changed fixture content, and skips paths that already match. This is technical/development data; automated Admin review is not human validation.
+
 Thư mục này đại diện cho phân loại test fixtures, synthetic benchmark corpora và seed checkpoint state.
 
 ## Phân loại dữ liệu

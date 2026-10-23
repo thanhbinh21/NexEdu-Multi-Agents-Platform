@@ -18,7 +18,7 @@ const USER_SELECT = {
   sourceType: true, lastLoginAt: true, createdAt: true, updatedAt: true,
 } as const;
 
-const VALID_ROLES = ['LEARNER', 'CREATOR', 'ADMIN', 'STUDENT', 'INSTRUCTOR'] as const;
+const VALID_ROLES = ['LEARNER', 'CREATOR', 'ADMIN', 'STUDENT'] as const;
 const VALID_STATUSES = ['ACTIVE', 'BANNED', 'SUSPENDED'] as const;
 const BCRYPT_SALT_ROUNDS = 10;
 
@@ -193,13 +193,12 @@ export class AdminService {
     const existing = await this.prisma.user.findUnique({ where: { id } });
     if (!existing) throw new HttpException({ success: false, code: 404, message: 'User not found', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.NOT_FOUND);
     if (existing.role === 'ADMIN') throw new HttpException({ success: false, code: 403, message: 'Cannot modify admin account', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.FORBIDDEN);
-    const canonical = (value: string) => value === 'STUDENT' ? 'LEARNER' : value === 'INSTRUCTOR' ? 'CREATOR' : value;
     const isPromotingToAdmin = role === 'ADMIN';
     if (isPromotingToAdmin && !isAdminEmailAllowed(existing.email)) {
       throw new HttpException({ success: false, code: 403, message: 'Target email is not authorized for Admin access', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.FORBIDDEN);
     }
-    if (!isPromotingToAdmin && canonical(role) !== canonical(String(existing.role))) {
-      throw new HttpException({ success: false, code: 409, message: 'Use the Creator application on this same account; approval preserves identity and learning history.', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.CONFLICT);
+    if (!isPromotingToAdmin && role !== String(existing.role).toUpperCase()) {
+      throw new HttpException({ success: false, code: 409, message: 'Account roles cannot be changed through this action. To become a Creator, register a separate Creator account with an unused email.', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.CONFLICT);
     }
 
     const updated = await this.prisma.user.update({ where: { id }, data: { role: role as any }, select: USER_SELECT });
@@ -222,7 +221,7 @@ export class AdminService {
     if (existing.role === 'ADMIN') throw new HttpException({ success: false, code: 403, message: 'Cannot modify admin account', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.FORBIDDEN);
 
     const isRestricting = status === 'BANNED' || status === 'SUSPENDED';
-    const creatorAccount = existing.role === 'CREATOR' || existing.role === 'INSTRUCTOR';
+    const creatorAccount = existing.role === 'CREATOR';
     const command = createGovernanceCommand({
       commandId: typeof body?.commandId === 'string' && body.commandId.trim() ? body.commandId.trim() : idempotencyKey,
       idempotencyKey,
@@ -324,7 +323,7 @@ export class AdminService {
         }),
       ]);
       if (!user) throw new HttpException({ success: false, code: 404, message: 'User not found', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.NOT_FOUND);
-      if (!['CREATOR', 'INSTRUCTOR'].includes(String(user.role)) || user.status !== 'ACTIVE' || !approvedApplication) {
+      if (user.role !== 'CREATOR' || user.status !== 'ACTIVE' || !approvedApplication) {
         throw new HttpException({ success: false, code: 409, message: 'Creator credential changes require an active account with an approved Creator application', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.CONFLICT);
       }
 
@@ -433,7 +432,7 @@ export class AdminService {
         credentialId: result.credential.id,
         credentialStatus: result.credential.status,
         credentialVersion: result.credential.version,
-        eligible: result.user.status === 'ACTIVE' && ['CREATOR', 'INSTRUCTOR'].includes(String(result.user.role)) && result.credential.status === 'ACTIVE' && Boolean(result.applicationId),
+        eligible: result.user.status === 'ACTIVE' && result.user.role === 'CREATOR' && result.credential.status === 'ACTIVE' && Boolean(result.applicationId),
       },
       trace_id: traceId,
     } as ApiResponse<any>;

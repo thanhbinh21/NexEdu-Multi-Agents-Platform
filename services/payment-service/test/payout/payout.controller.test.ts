@@ -44,7 +44,7 @@ function normalizeText(value: string) {
   return value.normalize('NFD').replace(/\p{Diacritic}/gu, '').replace(/đ/g, 'd').replace(/Đ/g, 'D');
 }
 
-function mockResponse(userId = 'instructor-1', userRole = 'INSTRUCTOR') {
+function mockResponse(userId = 'creator-1', userRole = 'CREATOR') {
   const res: any = {
     locals: { userId, userRole },
     status: vi.fn(() => res),

@@ -497,7 +497,7 @@ export function GoalResourceDiscovery({
         return {
           ...resource,
           creatorName: course?.instructor?.displayName || undefined,
-          creatorHref: course?.instructor?.slug ? `/instructors/${encodeURIComponent(course.instructor.slug)}` : undefined,
+          creatorHref: course?.instructor?.slug ? `/creators/${encodeURIComponent(course.instructor.slug)}` : undefined,
           coursePrice: course?.price,
           courseVersionNumber: course?.activeVersionNumber,
         };

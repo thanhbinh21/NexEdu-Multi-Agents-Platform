@@ -38,6 +38,7 @@ describe('OrderController SePay checkout contract', () => {
   let transactionOrderCreateMock: ReturnType<typeof vi.fn>;
   let transactionOrderFindFirstMock: ReturnType<typeof vi.fn>;
   let transactionOrderFindUniqueMock: ReturnType<typeof vi.fn>;
+  let transactionPolicyFindFirstMock: ReturnType<typeof vi.fn>;
   const originalNodeEnv = process.env.NODE_ENV;
   const originalDevelopmentCheckout = process.env.PAYMENT_DEVELOPMENT_CHECKOUT_ENABLED;
 
@@ -65,8 +66,13 @@ describe('OrderController SePay checkout contract', () => {
     transactionOrderCreateMock = vi.fn().mockResolvedValue(pendingOrder);
     transactionOrderFindFirstMock = vi.fn().mockResolvedValue(null);
     transactionOrderFindUniqueMock = vi.fn().mockResolvedValue(pendingOrder);
+    transactionPolicyFindFirstMock = vi.fn().mockResolvedValue({
+      id: 'policy-v1', version: 'creator-share.v1', revenueSharePct: 0.7, platformFeePct: 0.3,
+      currency: 'VND', effectiveFrom: new Date('2026-01-01T00:00:00.000Z'),
+    });
     const tx = {
       $executeRaw: vi.fn(),
+      commercialPolicy: { findFirst: transactionPolicyFindFirstMock, create: vi.fn() },
       order: {
         findFirst: transactionOrderFindFirstMock,
         findMany: vi.fn().mockResolvedValue([]),
@@ -177,6 +183,87 @@ describe('OrderController SePay checkout contract', () => {
     expect(res.status).toHaveBeenCalledWith(201);
     expect(transactionOrderCreateMock).toHaveBeenCalledOnce();
     expect(sepayMock.buildSePayPaymentInfo).toHaveBeenCalled();
+    const paymentCode = transactionOrderCreateMock.mock.calls[0]![0].data.paymentCode as string;
+    // SePay extraction supports at most 30 alphanumeric characters after the prefix.
+    expect(paymentCode).toMatch(/^NEX[A-F0-9]{30}$/);
+    expect(sepayMock.buildSePayPaymentInfo).toHaveBeenCalledWith(
+      expect.anything(),
+      { orderCode: paymentCode, amount: 250_000 },
+    );
+    expect(orderEventsMock.appendOrderEvents).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.any(String),
+      expect.arrayContaining([
+        expect.objectContaining({ payload: expect.objectContaining({ paymentCode }) }),
+      ]),
+    );
+  });
+
+  it('keeps each new order policy snapshot immutable across a later policy change', async () => {
+    process.env.PAYMENT_DEVELOPMENT_CHECKOUT_ENABLED = 'true';
+    const policyV2 = {
+      id: 'policy-v2', version: 'creator-share.v2', revenueSharePct: 0.65, platformFeePct: 0.35,
+      currency: 'VND', effectiveFrom: new Date('2026-02-01T00:00:00.000Z'),
+    };
+    transactionPolicyFindFirstMock
+      .mockResolvedValueOnce({
+        id: 'policy-v1', version: 'creator-share.v1', revenueSharePct: 0.7, platformFeePct: 0.3,
+        currency: 'VND', effectiveFrom: new Date('2026-01-01T00:00:00.000Z'),
+      })
+      .mockResolvedValueOnce(policyV2);
+    const controller = new OrderController(prismaMock as never);
+
+    for (const traceId of ['trace-policy-v1', 'trace-policy-v2']) {
+      await controller.createOrder({ body: { courseId: 'course-1' }, headers: { 'x-trace-id': traceId } } as never, response() as never);
+    }
+
+    const firstOrder = transactionOrderCreateMock.mock.calls[0]![0].data;
+    const secondOrder = transactionOrderCreateMock.mock.calls[1]![0].data;
+    expect(firstOrder).toMatchObject({
+      revenueSharePct: 0.7,
+      platformFeePct: 0.3,
+      commercialPolicyId: 'policy-v1',
+      commercialPolicyVersion: 'creator-share.v1',
+      commercialPolicySnapshot: expect.objectContaining({ id: 'policy-v1', version: 'creator-share.v1' }),
+    });
+    expect(secondOrder).toMatchObject({
+      revenueSharePct: 0.65,
+      platformFeePct: 0.35,
+      commercialPolicyId: 'policy-v2',
+      commercialPolicyVersion: 'creator-share.v2',
+      commercialPolicySnapshot: expect.objectContaining({ id: 'policy-v2', version: 'creator-share.v2' }),
+    });
+    expect(firstOrder).toMatchObject({
+      revenueSharePct: 0.7,
+      commercialPolicyId: 'policy-v1',
+      commercialPolicyVersion: 'creator-share.v1',
+    });
+  });
+
+  it('reuses an unexpired legacy payment code without rewriting its order or QR', async () => {
+    process.env.PAYMENT_DEVELOPMENT_CHECKOUT_ENABLED = 'true';
+    const legacyOrder = await prismaMock.order.findUnique({ where: { id: 'order-1' } });
+    transactionOrderFindFirstMock.mockResolvedValueOnce(null).mockResolvedValueOnce(legacyOrder);
+    const res = response();
+
+    await new OrderController(prismaMock as never).createOrder(
+      { body: { courseId: 'course-1' }, headers: { 'x-trace-id': 'trace-legacy-code' } } as never,
+      res as never,
+    );
+
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        orderId: 'order-1',
+        paymentInfo: expect.objectContaining({ paymentCode: 'NEXEDU-ORDER-1' }),
+      }),
+    }));
+    expect(transactionOrderCreateMock).not.toHaveBeenCalled();
+    expect(orderEventsMock.appendOrderEvents).not.toHaveBeenCalled();
+    expect(sepayMock.buildSePayPaymentInfo).toHaveBeenCalledWith(
+      expect.anything(),
+      { orderCode: 'NEXEDU-ORDER-1', amount: 250_000 },
+    );
   });
 
   it('keeps completed access available while Course serving and new priced checkout are unavailable', async () => {

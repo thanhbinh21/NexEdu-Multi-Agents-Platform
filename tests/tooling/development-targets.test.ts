@@ -12,6 +12,29 @@ const authUrl = (host = 'ep-odd-dew-a1dd5hjf.c-2.us-east-1.aws.neon.tech', query
   `postgresql://user:password@${host}/${database}?${query}`;
 
 describe('development database target gate', () => {
+  it('pins an explicitly configured local Neon endpoint while preserving Course isolation', () => {
+    const projectRoot = fs.mkdtempSync(path.join(process.cwd(), '.tmp-local-target-'));
+    fs.writeFileSync(path.join(projectRoot, 'development-targets.local.json'), JSON.stringify({
+      auth: { endpointId: 'ep-local-approved', projectId: null, branchId: null },
+    }));
+    try {
+      expect(assertDevelopmentTargetUrl('auth', authUrl('ep-local-approved.ap-southeast-1.aws.neon.tech'), { projectRoot })).toMatchObject({ endpointId: 'ep-local-approved' });
+      const ownerDirectory = path.join(projectRoot, 'services', 'auth-service');
+      fs.mkdirSync(ownerDirectory, { recursive: true });
+      fs.writeFileSync(path.join(ownerDirectory, '.env'), `NODE_ENV=development\nDIRECT_URL=${authUrl('ep-local-approved.ap-southeast-1.aws.neon.tech')}\n`);
+      expect(resolveDevelopmentTarget('auth', { projectRoot, env: {} })).toMatchObject({ endpointId: 'ep-local-approved' });
+      expect(() => resolveDevelopmentTarget('auth', { projectRoot, env: { NODE_ENV: 'production' } })).toThrow(/NODE_ENV=development/);
+      expect(() => assertDevelopmentTargetUrl('auth', authUrl(), { projectRoot })).toThrow();
+      expect(() => assertDevelopmentTargetUrl('auth', authUrl('ep-local-approved.attacker.neon.tech'), { projectRoot })).toThrow();
+      fs.writeFileSync(path.join(projectRoot, 'development-targets.local.json'), JSON.stringify({ auth: { endpointId: 'ep-local-approved', projectId: null, branchId: null, database: 'postgres' } }));
+      expect(() => assertDevelopmentTargetUrl('auth', authUrl(), { projectRoot })).toThrow(/local target configuration/);
+      fs.writeFileSync(path.join(projectRoot, 'development-targets.local.json'), JSON.stringify({ course: { endpointId: 'ep-local-approved' } }));
+      expect(() => assertDevelopmentTargetUrl('course', 'postgresql://user:password@127.0.0.1:5433/course_db', { projectRoot })).toThrow(/local target configuration/);
+    } finally {
+      fs.rmSync(projectRoot, { recursive: true, force: true });
+    }
+  });
+
   it('accepts only the configured owner endpoint and its pooler', () => {
     expect(assertDevelopmentTargetUrl('auth', authUrl())).toMatchObject({
       projectId: 'square-violet-23854542',
@@ -72,10 +95,10 @@ describe('development database target gate', () => {
   it('validates service URL overrides before selecting them', () => {
     expect(() => resolveDevelopmentTarget('auth', {
       env: { NODE_ENV: 'development', DATABASE_URL_AUTH: authUrl('ep-wrong.c-2.us-east-1.aws.neon.tech') },
-    })).toThrow(/expected Neon project square-violet-23854542/);
+    })).toThrow(/expected Neon project/);
     expect(() => resolveDevelopmentTarget('auth', {
       env: { NODE_ENV: 'development', DATABASE_URL: authUrl('ep-wrong.c-2.us-east-1.aws.neon.tech') },
-    })).toThrow(/expected Neon project square-violet-23854542/);
+    })).toThrow(/expected Neon project/);
   });
 
   it('routes database-facing service commands through the target gate', () => {

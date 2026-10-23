@@ -11,11 +11,19 @@ export function SearchBar() {
   const searchParams = useSearchParams();
   const [value, setValue] = useState(searchParams.get('q') || '');
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const appliedQuery = useRef(searchParams.get('q') || '');
 
   useEffect(() => {
-    const timer = window.setTimeout(() => setValue(searchParams.get('q') || ''), 0);
+    const query = searchParams.get('q') || '';
+    if (query === appliedQuery.current) return;
+    appliedQuery.current = query;
+    const timer = window.setTimeout(() => setValue(query), 0);
     return () => window.clearTimeout(timer);
   }, [searchParams]);
+
+  useEffect(() => () => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+  }, []);
 
   const pushSearch = useCallback(
     (query: string) => {
@@ -37,19 +45,27 @@ export function SearchBar() {
   };
 
   return (
-    <div className="flex w-full max-w-2xl items-center rounded-2xl border border-white/80 bg-white/70 p-2 shadow-xl shadow-primary/5 backdrop-blur-md focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/30">
+    <form
+      action="/courses"
+      method="get"
+      role="search"
+      className="flex w-full max-w-2xl items-center rounded-2xl border border-white/80 bg-white/70 p-2 shadow-xl shadow-primary/5 backdrop-blur-md focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/30"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (timerRef.current) clearTimeout(timerRef.current);
+        pushSearch(String(new FormData(event.currentTarget).get('q') || ''));
+      }}
+    >
+      {Array.from(searchParams.entries()).filter(([key]) => key !== 'q' && key !== 'page').map(([key, entry], index) => (
+        <input key={`${key}-${index}`} type="hidden" name={key} value={entry} />
+      ))}
       <Search className="ml-2 size-5 shrink-0 text-muted-foreground" />
       <input
         type="search"
+        name="q"
         value={value}
         onChange={handleChange}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter') {
-            if (timerRef.current) clearTimeout(timerRef.current);
-            pushSearch(value);
-          }
-        }}
-        placeholder="Tìm nội dung Creator, kỹ năng hoặc công nghệ..."
+        placeholder="Tìm khóa học, Skill, lộ trình hoặc công nghệ..."
         className="min-w-0 flex-1 bg-transparent px-3 py-2 text-sm font-medium outline-none placeholder:text-muted-foreground"
         aria-label="Tìm kiếm nội dung Creator"
       />
@@ -61,6 +77,7 @@ export function SearchBar() {
           className="size-9 rounded-xl"
           aria-label="Xóa từ khóa"
           onClick={() => {
+            if (timerRef.current) clearTimeout(timerRef.current);
             setValue('');
             pushSearch('');
           }}
@@ -68,6 +85,7 @@ export function SearchBar() {
           <X className="size-4" />
         </Button>
       ) : null}
-    </div>
+      <Button type="submit" size="sm" className="shrink-0">Tìm kiếm</Button>
+    </form>
   );
 }

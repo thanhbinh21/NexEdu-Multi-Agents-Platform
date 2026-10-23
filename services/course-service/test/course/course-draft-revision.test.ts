@@ -62,7 +62,7 @@ describe('CourseController draft revision', () => {
         findMany: vi.fn().mockResolvedValue([]),
       },
       courseReviewSubmission: { findFirst: vi.fn().mockResolvedValue(null) },
-      courseVersion: { count: vi.fn().mockResolvedValue(0) },
+      courseVersion: { count: vi.fn().mockResolvedValue(0), findMany: vi.fn().mockResolvedValue([]) },
       $queryRaw: vi.fn().mockResolvedValue([lockedCourseRow(courseFixture())]),
       $transaction: vi.fn(async (cb: (tx: any) => Promise<any>) => cb(prisma)),
     };
@@ -76,7 +76,7 @@ describe('CourseController draft revision', () => {
 
     await controller.updateCourse({
       headers: { 'x-trace-id': 'trace-conflict' }, params: { id: 'course-1' }, query: {}, method: 'PUT', url: '',
-      user: { userId: 'instructor-1', userRole: 'INSTRUCTOR' },
+      user: { userId: 'instructor-1', userRole: 'CREATOR' },
       body: { description: 'Bản mô tả hợp lệ', expectedRevision: 1 },
     }, response);
 
@@ -92,7 +92,7 @@ describe('CourseController draft revision', () => {
 
     await controller.updateCourse({
       headers: { 'x-trace-id': 'trace-save' }, params: { id: 'course-1' }, query: {}, method: 'PUT', url: '',
-      user: { userId: 'instructor-1', userRole: 'INSTRUCTOR' },
+      user: { userId: 'instructor-1', userRole: 'CREATOR' },
       body: { description: 'Bản mô tả mới', expectedRevision: 2 },
     }, response);
 
@@ -123,7 +123,7 @@ describe('CourseController draft revision', () => {
 
     await controller.updateCourse({
       headers: { 'x-trace-id': 'trace-authoring-draft' }, params: { id: 'course-1' }, query: {}, method: 'PUT', url: '',
-      user: { userId: 'instructor-1', userRole: 'INSTRUCTOR' },
+      user: { userId: 'instructor-1', userRole: 'CREATOR' },
       body: { authoringDraft, expectedRevision: 2 },
     }, response);
 
@@ -141,7 +141,7 @@ describe('CourseController draft revision', () => {
 
     await controller.updateCourse({
       headers: { 'x-trace-id': 'trace-authoring-draft-revision' }, params: { id: 'course-1' }, query: {}, method: 'PUT', url: '',
-      user: { userId: 'instructor-1', userRole: 'INSTRUCTOR' },
+      user: { userId: 'instructor-1', userRole: 'CREATOR' },
       body: {
         authoringDraft: {
           promise: {
@@ -181,6 +181,27 @@ describe('CourseController draft revision', () => {
     }));
   });
 
+  it('returns only published CourseVersion metadata for version-scoped Creator FAQ editing', async () => {
+    const publishedVersions = [{ id: 'version-2', versionNumber: 2, title: 'Published history', status: 'RETIRED', publishedAt: new Date() }];
+    prisma.course.findUnique.mockResolvedValue({
+      ...courseFixture(3), authoringDraft: null, versions: [{ id: 'version-3', versionNumber: 3, title: 'Current', completionPolicy: null }], _count: { chapters: 0 },
+    });
+    prisma.courseVersion.findMany.mockResolvedValue(publishedVersions);
+    const { response, state } = responseRecorder();
+
+    await controller.getInstructorCourseById({
+      headers: { 'x-trace-id': 'trace-course-faq-version-list' }, params: { id: 'course-1' },
+      user: { userId: 'instructor-1' },
+    } as any, response);
+
+    expect(state.status).toBe(200);
+    expect(state.body.data.publishedVersions).toEqual(publishedVersions);
+    expect(prisma.courseVersion.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { courseId: 'course-1', publishedAt: { not: null } },
+      orderBy: { versionNumber: 'desc' }, take: 50,
+    }));
+  });
+
   it('keeps the live price while storing a pending offer change on a published course', async () => {
     const published = { ...courseFixture(2), status: 'PUBLISHED', price: 100, draftPrice: null };
     prisma.course.findUnique.mockResolvedValue(published);
@@ -190,7 +211,7 @@ describe('CourseController draft revision', () => {
     const { response, state } = responseRecorder();
     await controller.updateCourse({
       headers: { 'x-trace-id': 'trace-price' }, params: { id: 'course-1' }, query: {}, method: 'PUT', url: '',
-      user: { userId: 'instructor-1', userRole: 'INSTRUCTOR' }, body: { price: 200, expectedRevision: 2 },
+      user: { userId: 'instructor-1', userRole: 'CREATOR' }, body: { price: 200, expectedRevision: 2 },
     }, response);
     expect(state.status).toBe(200);
     expect(state.body).toMatchObject({ success: true, data: { price: 100, draftPrice: 200, draftRevision: 3 } });

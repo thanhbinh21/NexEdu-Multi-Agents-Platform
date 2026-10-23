@@ -1,6 +1,6 @@
 'use server';
 
-import type { CatalogSelectionSnapshot, ContentSourceReference, CreatorContentSnapshot, LearningPathCatalogDto, PersonalPathItem, PersonalPathSnapshot, SavePersonalPathInput, PublicContributionEditorialReview, CreatorContributionMetadata, StudyGuide } from '@lms/types';
+import type { CatalogSelectionSnapshot, ContentSourceReference, CreatorContentSnapshot, CourseSupportPromise, LearningPathCatalogDto, PersonalPathItem, PersonalPathSnapshot, SavePersonalPathInput, PublicContributionEditorialReview, CreatorContributionMetadata, StudyGuide } from '@lms/types';
 import { callApi, type ApiResponse } from '@/lib/api-client';
 
 const LEARNING_PREFIX = process.env.NEXT_PUBLIC_LEARNING_PREFIX || '/learning';
@@ -55,7 +55,7 @@ export interface LearnDataDto {
     instructorId: string;
     courseVersionId?: string;
     courseVersionNumber?: number;
-    completionPolicy?: { schemaVersion?: number; certificateEligible?: boolean; requiredLessonKeys: string[]; requiredAssessmentKeys: string[]; minPassScore?: number };
+    completionPolicy?: { schemaVersion?: number; certificateEligible?: boolean; requiredLessonKeys: string[]; requiredAssessmentKeys: string[]; minPassScore?: number; supportPromise?: CourseSupportPromise | null };
     creatorContent?: CreatorContentSnapshot | null;
   };
   enrolled: boolean;
@@ -652,7 +652,7 @@ export async function getCourseProgressAction(courseId: string) {
 
 export async function updateLessonProgressAction(
   lessonId: string,
-  data: { lastPosition: number; courseId: string } | boolean,
+  data: { lastPosition: number; courseId: string; mediaDurationSec?: number } | boolean,
   lastPosition = 0,
 ) {
   const payload = typeof data === 'boolean'
@@ -667,6 +667,9 @@ export async function updateLessonProgressAction(
           ),
         ),
         ...(data.courseId ? { courseId: data.courseId } : {}),
+        ...(typeof data.mediaDurationSec === 'number' && Number.isFinite(data.mediaDurationSec) && data.mediaDurationSec > 0
+          ? { mediaDurationSec: Math.floor(data.mediaDurationSec) }
+          : {}),
       };
 
   return callApi<LessonProgressDto>(

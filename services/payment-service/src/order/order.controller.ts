@@ -1,6 +1,6 @@
 import { Controller, Get, Post, Req, Res, UseGuards, Param } from '@nestjs/common';
 import { Request, Response } from 'express';
-import { randomUUID } from 'crypto';
+import { randomBytes, randomUUID } from 'crypto';
 import { z } from 'zod';
 import type { ApiResponse, ContinuePaymentResult, CreateOrderResult, OrderDto } from '@lms/types';
 import { Prisma } from '../generated/prisma/index.js';
@@ -323,7 +323,8 @@ function toLearnResult(order: Pick<PaymentOrderRecord, 'id' | 'courseId' | 'amou
 }
 
 function generatePaymentCode(): string {
-  return `NEXEDU-${randomUUID().replace(/-/g, '').toUpperCase()}`;
+  // SePay extracts at most 30 alphanumeric suffix characters after its configured prefix.
+  return `NEX${randomBytes(15).toString('hex').toUpperCase()}`;
 }
 
 @Controller()

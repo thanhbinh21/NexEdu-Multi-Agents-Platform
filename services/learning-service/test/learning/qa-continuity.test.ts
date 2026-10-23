@@ -21,6 +21,7 @@ describe('LearningController - student Q&A continuity', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockPrisma = {
+      enrollment: { findUnique: vi.fn().mockResolvedValue(null) },
       question: {
         count: vi.fn().mockResolvedValue(1),
         findMany: vi.fn().mockResolvedValue([
@@ -43,10 +44,12 @@ describe('LearningController - student Q&A continuity', () => {
         findFirst: vi.fn(),
         findUnique: vi.fn(),
       },
+      answer: { findUnique: vi.fn() },
+      $transaction: vi.fn(),
     };
     vi.mocked(authClient.getUsersBatch).mockResolvedValue({
       'student-1': { name: 'Nguyễn Văn A', email: 'a@example.com', role: 'STUDENT' },
-      'instructor-1': { name: 'Giảng viên', email: 'instructor@example.com', role: 'INSTRUCTOR' },
+      'instructor-1': { name: 'Creator', email: 'creator@example.com', role: 'CREATOR' },
     });
     vi.mocked(courseClient.getCourseById).mockResolvedValue({
       id: 'course-1',
@@ -93,6 +96,7 @@ describe('LearningController - student Q&A continuity', () => {
   });
 
   it('returns an owned question as a deep-linkable thread with course and lesson context', async () => {
+    mockPrisma.enrollment.findUnique.mockResolvedValue({ id: 'enrollment-1', courseVersionId: 'version-1', revokedAt: null });
     mockPrisma.question.findFirst.mockResolvedValue({
       id: 'question-1',
       courseId: 'course-1',
@@ -109,7 +113,7 @@ describe('LearningController - student Q&A continuity', () => {
       answers: [{
         id: 'answer-1',
         userId: 'instructor-1',
-        userRole: 'INSTRUCTOR',
+        userRole: 'CREATOR',
         content: 'Em mở tab thực hành nhé.',
         isInstructor: true,
         isHidden: false,
@@ -133,7 +137,7 @@ describe('LearningController - student Q&A continuity', () => {
       courseSlug: 'nestjs-masterclass',
       lessonTitle: 'Cài đặt môi trường',
       userName: 'Nguyễn Văn A',
-      answers: [expect.objectContaining({ userName: 'Giảng viên', isInstructor: true })],
+      answers: [expect.objectContaining({ userName: 'Creator', userRole: 'CREATOR', isCreator: true, isInstructor: true })],
     });
   });
 
@@ -185,6 +189,154 @@ describe('LearningController - student Q&A continuity', () => {
       method: 'POST', url: '/api/courses/course-1/qa', user: { userId: 'student-1', userRole: 'STUDENT' },
     });
     expect(response).toMatchObject({ success: false, code: 503 });
+    expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('denies new Q&A when the pinned CourseVersion support promise is explicitly NONE', async () => {
+    mockPrisma.enrollment = { findUnique: vi.fn().mockResolvedValue({ id: 'enrollment-1', courseVersionId: 'version-1', revokedAt: null }) };
+    mockPrisma.$transaction = vi.fn();
+    vi.mocked(courseClient.getCourseVersionById).mockResolvedValue({
+      id: 'version-1', courseId: 'course-1', versionNumber: 1, sections: [], creatorContent: null,
+      completionPolicy: { schemaVersion: 1, evaluatorVersion: 'v2', requiredLessonKeys: [], requiredAssessmentKeys: [],
+        supportPromise: { hasDirectSupport: false, supportedTypes: [] } },
+    });
+
+    const response: any = await controller.createQuestion({
+      headers: {}, params: { courseId: 'course-1' }, query: {}, body: { title: 'Question', content: 'Content' },
+      method: 'POST', url: '/api/courses/course-1/qa', user: { userId: 'student-1', userRole: 'STUDENT' },
+    });
+
+    expect(response).toMatchObject({ success: false, code: 403 });
+    expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('searches only the learner pinned CourseVersion, even when the client asks for another version', async () => {
+    mockPrisma.enrollment = { findUnique: vi.fn().mockResolvedValue({ id: 'enrollment-1', courseVersionId: 'version-1', revokedAt: null }) };
+    vi.mocked(courseClient.getCourseVersionById).mockResolvedValue({
+      id: 'version-1', courseId: 'course-1', versionNumber: 1, sections: [{ lessons: [{ id: 'lesson-1', stableLessonKey: 'lesson:lesson-1' }] }], creatorContent: null,
+      completionPolicy: { schemaVersion: 1, evaluatorVersion: 'v2', requiredLessonKeys: [], requiredAssessmentKeys: [],
+        supportPromise: { hasDirectSupport: true, supportedTypes: ['QA_QUESTION'] } },
+    });
+    mockPrisma.question.findMany.mockResolvedValue([]);
+
+    const response: any = await controller.listQuestions({
+      headers: {}, params: { courseId: 'course-1' }, query: { q: 'retry', courseVersionId: 'version-2', lessonId: 'lesson-1' },
+      method: 'GET', url: '/api/courses/course-1/qa', user: { userId: 'student-1', userRole: 'STUDENT' },
+    });
+
+    expect(response).toMatchObject({ success: true, code: 200 });
+    expect(mockPrisma.question.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        courseId: 'course-1', courseVersionId: 'version-1', lessonId: 'lesson-1',
+        OR: [
+          { title: { contains: 'retry', mode: 'insensitive' } },
+          { content: { contains: 'retry', mode: 'insensitive' } },
+        ],
+      }),
+    }));
+  });
+
+  it('replays the same question idempotency key without creating another thread or notification', async () => {
+    const question = {
+      id: 'question-1', courseId: 'course-1', courseVersionId: 'version-1', lessonId: null,
+      enrollmentId: 'enrollment-1', userId: 'student-1', title: 'Retry question', content: 'Same request content.',
+      isAnswered: false, isHidden: false, createdAt: new Date(),
+    };
+    mockPrisma.question.findUnique.mockResolvedValue(question);
+    mockPrisma.enrollment = { findUnique: vi.fn().mockResolvedValue({ id: 'enrollment-1', courseVersionId: 'version-1', revokedAt: null }) };
+    vi.mocked(courseClient.getCourseVersionById).mockResolvedValue({
+      id: 'version-1', courseId: 'course-1', versionNumber: 1, sections: [], creatorContent: null,
+      completionPolicy: { schemaVersion: 1, evaluatorVersion: 'v2', requiredLessonKeys: [], requiredAssessmentKeys: [],
+        supportPromise: { hasDirectSupport: true, supportedTypes: ['QA_QUESTION'] } },
+    });
+
+    const response: any = await controller.createQuestion({
+      headers: {}, params: { courseId: 'course-1' }, query: {},
+      body: { idempotencyKey: '11111111-1111-4111-8111-111111111111', title: 'Retry question', content: 'Same request content.' },
+      method: 'POST', url: '/api/courses/course-1/qa', user: { userId: 'student-1', userRole: 'STUDENT' },
+    });
+
+    expect(response).toMatchObject({ success: true, code: 200, data: { id: 'question-1' } });
+    expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('replays the same answer idempotency key without inserting a duplicate answer', async () => {
+    mockPrisma.question.findFirst.mockResolvedValue({
+      id: 'question-1', courseId: 'course-1', courseVersionId: 'version-1', userId: 'student-2',
+      lessonId: 'lesson-1', isHidden: false, deletedAt: null,
+    });
+    mockPrisma.enrollment = { findUnique: vi.fn().mockResolvedValue({ id: 'enrollment-1', courseVersionId: 'version-1', revokedAt: null }) };
+    mockPrisma.answer.findUnique.mockResolvedValue({ id: 'answer-1', userId: 'student-1', questionId: 'question-1', content: 'I found the setting.' });
+    vi.mocked(courseClient.getCourseVersionById).mockResolvedValue({
+      id: 'version-1', courseId: 'course-1', versionNumber: 1, sections: [], creatorContent: null,
+      completionPolicy: { schemaVersion: 1, evaluatorVersion: 'v2', requiredLessonKeys: [], requiredAssessmentKeys: [],
+        supportPromise: { hasDirectSupport: true, supportedTypes: ['QA_QUESTION'] } },
+    });
+
+    const response: any = await controller.createAnswer({
+      headers: {}, params: { courseId: 'course-1', questionId: 'question-1' }, query: {},
+      body: { content: 'I found the setting.', idempotencyKey: '22222222-2222-4222-8222-222222222222' },
+      method: 'POST', url: '/api/courses/course-1/qa/question-1/answers', user: { userId: 'student-1', userRole: 'STUDENT' },
+    });
+
+    expect(response).toMatchObject({ success: true, code: 200, data: { id: 'answer-1' } });
+    expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('rejects reusing a question idempotency key for different content', async () => {
+    mockPrisma.question.findUnique.mockResolvedValue({
+      id: 'question-1', courseId: 'course-1', courseVersionId: 'version-1', lessonId: null,
+      userId: 'student-1', title: 'Original title', content: 'Original request content.',
+    });
+    mockPrisma.enrollment = { findUnique: vi.fn().mockResolvedValue({ id: 'enrollment-1', courseVersionId: 'version-1', revokedAt: null }) };
+    vi.mocked(courseClient.getCourseVersionById).mockResolvedValue({
+      id: 'version-1', courseId: 'course-1', versionNumber: 1, sections: [], creatorContent: null,
+      completionPolicy: { schemaVersion: 1, evaluatorVersion: 'v2', requiredLessonKeys: [], requiredAssessmentKeys: [],
+        supportPromise: { hasDirectSupport: true, supportedTypes: ['QA_QUESTION'] } },
+    });
+
+    const response: any = await controller.createQuestion({
+      headers: {}, params: { courseId: 'course-1' }, query: {},
+      body: { idempotencyKey: '11111111-1111-4111-8111-111111111111', title: 'Changed title', content: 'Different request content.' },
+      method: 'POST', url: '/api/courses/course-1/qa', user: { userId: 'student-1', userRole: 'STUDENT' },
+    });
+
+    expect(response).toMatchObject({ success: false, code: 409 });
+    expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('rejects reusing an answer idempotency key for different content', async () => {
+    mockPrisma.question.findFirst.mockResolvedValue({
+      id: 'question-1', courseId: 'course-1', courseVersionId: 'version-1', userId: 'student-2', lessonId: null, isHidden: false, deletedAt: null,
+    });
+    mockPrisma.enrollment = { findUnique: vi.fn().mockResolvedValue({ id: 'enrollment-1', courseVersionId: 'version-1', revokedAt: null }) };
+    mockPrisma.answer.findUnique.mockResolvedValue({ id: 'answer-1', userId: 'student-1', questionId: 'question-1', content: 'Original answer content.' });
+    vi.mocked(courseClient.getCourseVersionById).mockResolvedValue({
+      id: 'version-1', courseId: 'course-1', versionNumber: 1, sections: [], creatorContent: null,
+      completionPolicy: { schemaVersion: 1, evaluatorVersion: 'v2', requiredLessonKeys: [], requiredAssessmentKeys: [],
+        supportPromise: { hasDirectSupport: true, supportedTypes: ['QA_QUESTION'] } },
+    });
+
+    const response: any = await controller.createAnswer({
+      headers: {}, params: { courseId: 'course-1', questionId: 'question-1' }, query: {},
+      body: { content: 'Different answer content.', idempotencyKey: '22222222-2222-4222-8222-222222222222' },
+      method: 'POST', url: '/api/courses/course-1/qa/question-1/answers', user: { userId: 'student-1', userRole: 'STUDENT' },
+    });
+
+    expect(response).toMatchObject({ success: false, code: 409 });
+    expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('blocks a revoked enrollment before question creation', async () => {
+    mockPrisma.enrollment = { findUnique: vi.fn().mockResolvedValue({ id: 'enrollment-1', courseVersionId: 'version-1', revokedAt: new Date() }) };
+
+    const response: any = await controller.createQuestion({
+      headers: {}, params: { courseId: 'course-1' }, query: {},
+      body: { title: 'Question', content: 'A valid question body.' },
+      method: 'POST', url: '/api/courses/course-1/qa', user: { userId: 'student-1', userRole: 'STUDENT' },
+    });
+
+    expect(response).toMatchObject({ success: false, code: 403 });
     expect(mockPrisma.$transaction).not.toHaveBeenCalled();
   });
 

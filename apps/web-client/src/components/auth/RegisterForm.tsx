@@ -4,9 +4,10 @@ import { useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { registerAction } from '@/app/actions/auth';
-import { useAppDispatch } from '@/lib/redux/hooks';
-import { setUser } from '@/lib/redux/authSlice';
+import { logoutAction, registerAction } from '@/app/actions/auth';
+import { useAppDispatch, useAppSelector } from '@/lib/redux/hooks';
+import { logout, setUser } from '@/lib/redux/authSlice';
+import { useHydrated } from '@/hooks/use-hydrated';
 import { Loader2, UserPlus } from 'lucide-react';
 import Link from 'next/link';
 import { registerSchema, type RegisterInput } from '@/lib/schemas/auth.schema';
@@ -26,8 +27,11 @@ export default function RegisterForm({ accountType = 'LEARNER' }: { accountType?
   const router = useRouter();
   const searchParams = useSearchParams();
   const dispatch = useAppDispatch();
+  const { isAuthenticated, isLoading: isAuthLoading, user: currentUser } = useAppSelector((state) => state.auth);
+  const isHydrated = useHydrated();
   const [error, setError] = useState<string>('');
   const [isLoading, setIsLoading] = useState(false);
+  const isCreatorRegistration = accountType === 'CREATOR';
   const oauthError = searchParams.get('oauthError');
   const oauthMessage = googleOAuthErrorMessage(oauthError);
 
@@ -67,9 +71,9 @@ export default function RegisterForm({ accountType = 'LEARNER' }: { accountType?
         try { clearGoogleRegisterDraft(window.sessionStorage); } catch { /* registration remains successful when storage is unavailable */ }
         const user = result.user;
         dispatch(setUser({ user, accessToken: result.accessToken }));
-        toast('success', 'Đăng ký thành công', 'Chào mừng bạn đến với NEXEDU!');
+        toast('success', 'Đăng ký thành công', isCreatorRegistration ? 'Tài khoản Creator đã được tạo. Hãy hoàn thiện hồ sơ để chờ duyệt.' : 'Chào mừng bạn đến với NEXEDU!');
         navigationStarted = true;
-        router.replace(loginDestination(user.role, searchParams.get('returnTo')));
+        router.replace(isCreatorRegistration ? '/creator/apply' : loginDestination(user.role, searchParams.get('returnTo')));
       } else {
         const msg = mapUiErrorMessage(result.message, 'Hệ thống đang bận. Đăng ký thất bại.');
         setError(msg);
@@ -84,14 +88,46 @@ export default function RegisterForm({ accountType = 'LEARNER' }: { accountType?
     }
   };
 
+  const signOutToCreateCreator = async () => {
+    setIsLoading(true);
+    await logoutAction();
+    dispatch(logout());
+    router.replace('/register/creator');
+  };
+
+  if (isCreatorRegistration && (!isHydrated || isAuthLoading)) {
+    return <Card className="glass-panel w-full border-white/60 shadow-2xl shadow-primary/10 rounded-3xl"><CardContent className="py-12 text-center text-sm text-muted-foreground" role="status">Đang kiểm tra phiên đăng nhập...</CardContent></Card>;
+  }
+
+  if (isCreatorRegistration && isAuthenticated) {
+    return <Card className="glass-panel w-full border-white/60 shadow-2xl shadow-primary/10 rounded-3xl">
+      <CardHeader className="space-y-2 px-8 pt-10 text-center">
+        <CardTitle className="text-2xl font-bold tracking-tight">Tạo tài khoản Creator riêng</CardTitle>
+        <CardDescription className="text-base font-medium text-muted-foreground">
+          Bạn đang đăng nhập bằng {currentUser?.email || 'một tài khoản NexEdu'}. Creator cần email chưa được đăng ký; NexEdu không chuyển đổi hoặc gộp tài khoản hiện tại.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-3 px-8 pb-8">
+        <Button type="button" className="h-12 w-full rounded-xl font-bold" disabled={isLoading} onClick={() => void signOutToCreateCreator()}>
+          {isLoading ? <><Loader2 className="mr-2 size-5 animate-spin" />Đang đăng xuất...</> : 'Đăng xuất để tạo tài khoản Creator'}
+        </Button>
+        <Button asChild variant="outline" className="h-11 w-full rounded-xl">
+          <Link href={loginDestination(currentUser?.role, null)}>Quay lại khu vực tài khoản hiện tại</Link>
+        </Button>
+      </CardContent>
+    </Card>;
+  }
+
   return (
     <Card className="glass-panel w-full border-white/60 shadow-2xl shadow-primary/10 rounded-3xl overflow-hidden relative">
       <div className="absolute top-0 right-0 w-32 h-32 bg-primary/5 rounded-full blur-2xl pointer-events-none" />
 
       <CardHeader className="space-y-2 pb-6 pt-10 px-8 text-center">
-        <CardTitle className="text-3xl font-bold tracking-tight">Tạo Tài Khoản</CardTitle>
+        <CardTitle className="text-3xl font-bold tracking-tight">{isCreatorRegistration ? 'Tạo tài khoản Creator' : 'Tạo Tài Khoản'}</CardTitle>
         <CardDescription className="text-base text-muted-foreground font-medium">
-          Tạo tài khoản để lưu lộ trình và theo dõi tiến độ học tập
+          {isCreatorRegistration
+            ? 'Đây là tài khoản Creator riêng. Sau khi đăng ký, bạn bổ sung hồ sơ để Admin cấp quyền tự xuất bản Course/Skill; lộ trình Creator và mapping Item chuẩn được xét duyệt riêng.'
+            : 'Tạo tài khoản để lưu lộ trình và theo dõi tiến độ học tập'}
         </CardDescription>
       </CardHeader>
 
@@ -195,7 +231,7 @@ export default function RegisterForm({ accountType = 'LEARNER' }: { accountType?
                 </>
               ) : (
                 <>
-                  Đăng ký miễn phí
+                  {isCreatorRegistration ? 'Tạo tài khoản Creator' : 'Đăng ký miễn phí'}
                   <UserPlus className="ml-2 h-5 w-5" />
                 </>
               )}
@@ -205,25 +241,18 @@ export default function RegisterForm({ accountType = 'LEARNER' }: { accountType?
       </CardContent>
       
       <CardFooter className="flex flex-col gap-4 pb-8 pt-0 px-8">
-        <div className="relative w-full mt-2">
-          <div className="absolute inset-0 flex items-center">
-            <span className="w-full border-t border-border/60" />
+        {accountType === 'LEARNER' && <>
+          <div className="relative w-full mt-2">
+            <div className="absolute inset-0 flex items-center"><span className="w-full border-t border-border/60" /></div>
+            <div className="relative flex justify-center text-xs uppercase"><span className="bg-white/80 backdrop-blur-sm px-2 text-muted-foreground font-semibold">Hoặc</span></div>
           </div>
-          <div className="relative flex justify-center text-xs uppercase">
-            <span className="bg-white/80 backdrop-blur-sm px-2 text-muted-foreground font-semibold">
-              Hoặc
-            </span>
-          </div>
-        </div>
-
-        {accountType === 'LEARNER' && (
           <GoogleOAuthButton
             mode="register"
             returnTo={normalizeReturnIntent(searchParams.get('returnTo'))}
             getRegisterDraft={() => ({ name: getValues('name'), email: getValues('email') })}
             className="w-full rounded-xl font-semibold"
           />
-        )}
+        </>}
         
         <div className="text-center mt-2">
           <p className="text-sm text-muted-foreground font-medium">
@@ -232,6 +261,7 @@ export default function RegisterForm({ accountType = 'LEARNER' }: { accountType?
               Đăng nhập
             </Link>
           </p>
+          {accountType === 'LEARNER' && <p className="mt-3 text-sm text-muted-foreground">Muốn đóng góp kiến thức? <Link href="/register/creator" className="font-bold text-primary hover:underline">Tạo tài khoản Creator riêng</Link></p>}
         </div>
       </CardFooter>
     </Card>

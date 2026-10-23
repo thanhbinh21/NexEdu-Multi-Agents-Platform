@@ -840,7 +840,7 @@ describe('FoundationController', () => {
       ]);
     const res = response();
 
-    await controller.reviewSubmission(request({ score: 85, reviewNotes: 'Pass', rubricResult: { html: { score: 85 }, css: { score: 85 } } }, 'INSTRUCTOR', 'instructor-1'), res);
+    await controller.reviewSubmission(request({ score: 85, reviewNotes: 'Pass', rubricResult: { html: { score: 85 }, css: { score: 85 } } }, 'CREATOR', 'instructor-1'), res);
 
     expect(res.statusCode).toBe(200);
     expect(res.body.success).toBe(true);
@@ -931,7 +931,7 @@ describe('FoundationController', () => {
       ]);
 
     const second = response();
-    await controller.reviewSubmission(request({ score: 80, reviewNotes: 'Task owner review', rubricResult: {} }, 'INSTRUCTOR', 'instructor-1'), second);
+    await controller.reviewSubmission(request({ score: 80, reviewNotes: 'Task owner review', rubricResult: {} }, 'CREATOR', 'instructor-1'), second);
 
     expect(prisma.practicalReview.create).toHaveBeenCalledTimes(1);
     expect(prisma.practicalReview.create).toHaveBeenLastCalledWith(expect.objectContaining({
@@ -941,10 +941,11 @@ describe('FoundationController', () => {
       data: expect.objectContaining({ status: 'APPROVED', score: 83 }),
     }));
     expect(second.body).toMatchObject({ success: true });
-    expect(authClientMock.checkCreatorMutationEligibility).toHaveBeenCalledWith('instructor-1', 'INSTRUCTOR', 'trace-foundation');
+    expect(authClientMock.checkCreatorMutationEligibility).toHaveBeenCalledWith('instructor-1', 'CREATOR', 'trace-foundation');
   });
 
-  it.each(['CREATOR', 'INSTRUCTOR'])('blocks %s practical task creation after credential revoke before writing', async (creatorRole) => {
+  it('blocks Creator practical task creation after credential revoke before writing', async () => {
+    const creatorRole = 'CREATOR';
     authClientMock.checkCreatorMutationEligibility.mockResolvedValueOnce({
       allowed: false,
       statusCode: 403,
@@ -964,7 +965,8 @@ describe('FoundationController', () => {
     expect(authClientMock.checkCreatorMutationEligibility).toHaveBeenCalledWith('creator-1', creatorRole, 'trace-foundation');
   });
 
-  it.each(['CREATOR', 'INSTRUCTOR'])('fails closed on eligibility outage for %s practical task creation', async (creatorRole) => {
+  it('fails closed on eligibility outage for Creator practical task creation', async () => {
+    const creatorRole = 'CREATOR';
     authClientMock.checkCreatorMutationEligibility.mockResolvedValueOnce({
       allowed: false,
       statusCode: 503,
@@ -1000,9 +1002,7 @@ describe('FoundationController', () => {
 
   it.each([
     ['CREATOR', 403],
-    ['INSTRUCTOR', 403],
     ['CREATOR', 503],
-    ['INSTRUCTOR', 503],
   ] as const)('blocks %s practical review before write when eligibility returns %i', async (creatorRole, statusCode) => {
     authClientMock.checkCreatorMutationEligibility.mockResolvedValueOnce({
       allowed: false,
@@ -1038,9 +1038,9 @@ describe('FoundationController', () => {
       .mockResolvedValueOnce([{ id: 'review-2', reviewerId: 'instructor-1', score: 80, reviewVersion: 2, status: 'ACTIVE', rubricResult: {} }]);
     prisma.practicalReview.create.mockImplementation(async ({ data }: any) => ({ id: `review-${data.reviewVersion}`, ...data, status: 'ACTIVE' }));
 
-    await controller.reviewSubmission(request({ score: 60, rubricResult: {} }, 'INSTRUCTOR', 'instructor-1'), response());
+    await controller.reviewSubmission(request({ score: 60, rubricResult: {} }, 'CREATOR', 'instructor-1'), response());
     const corrected = response();
-    await controller.reviewSubmission(request({ score: 80, rubricResult: {} }, 'INSTRUCTOR', 'instructor-1'), corrected);
+    await controller.reviewSubmission(request({ score: 80, rubricResult: {} }, 'CREATOR', 'instructor-1'), corrected);
 
     expect(prisma.practicalReview.create).toHaveBeenLastCalledWith(expect.objectContaining({ data: expect.objectContaining({ reviewVersion: 2, supersedesReviewId: 'review-1' }) }));
     expect(prisma.practicalReview.update).toHaveBeenCalledWith({ where: { id: 'review-1' }, data: { status: 'SUPERSEDED' } });
@@ -1060,7 +1060,7 @@ describe('FoundationController', () => {
       ]);
 
     const res = response();
-    await controller.reviewSubmission(request({ score: 95, rubricResult: { html: { score: 95 } } }, 'INSTRUCTOR', 'instructor-1'), res);
+    await controller.reviewSubmission(request({ score: 95, rubricResult: { html: { score: 95 } } }, 'CREATOR', 'instructor-1'), res);
 
     expect(res.body).toMatchObject({ success: true, data: { status: 'REVIEW_CONFLICT', agreementReady: false } });
     expect(prisma.masteryEvidence.create).not.toHaveBeenCalled();
@@ -1078,7 +1078,7 @@ describe('FoundationController', () => {
     }]);
 
     const res = response();
-    await controller.practicalReviewQueue(request({}, 'INSTRUCTOR', 'instructor-1'), res);
+    await controller.practicalReviewQueue(request({}, 'CREATOR', 'instructor-1'), res);
 
     expect(res.body).toMatchObject({ success: true, data: [{ reviewCount: 2, scoreSpread: 55, criterionSpread: 55 }] });
   });
@@ -1265,7 +1265,7 @@ describe('FoundationController', () => {
     await controller.reviewSubmission(request({ score: 85, rubricResult: {} }, 'STUDENT', 'student-1'), res);
 
     expect(res.statusCode).toBe(403);
-    expect(res.body.message).toContain('Yêu cầu quyền Creator, Instructor hoặc Admin');
+    expect(res.body.message).toContain('Yêu cầu quyền Creator hoặc Admin');
     expect(prisma.practicalReview.create).not.toHaveBeenCalled();
   });
 

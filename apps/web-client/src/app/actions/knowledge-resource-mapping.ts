@@ -24,19 +24,19 @@ export async function getCreatorKnowledgeMappings(courseVersionId?: string) {
 
 export async function createCreatorKnowledgeMapping(input: CreateKnowledgeResourceMappingInput) {
   const result = await callApi<KnowledgeResourceMappingDto>('/course/api/creator/knowledge/mappings', { method: 'POST', body: JSON.stringify(input) }, true);
-  if (result.success) revalidatePath('/instructor/knowledge-mappings');
+  if (result.success) revalidatePath('/creator/studio/knowledge-mappings');
   return result;
 }
 
 export async function replaceCreatorKnowledgeMapping(id: string, input: ReplaceKnowledgeResourceMappingInput) {
   const result = await callApi<KnowledgeResourceMappingDto>(`/course/api/creator/knowledge/mappings/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(input) }, true);
-  if (result.success) revalidatePath('/instructor/knowledge-mappings');
+  if (result.success) revalidatePath('/creator/studio/knowledge-mappings');
   return result;
 }
 
 export async function withdrawCreatorKnowledgeMapping(id: string, expectedRevision: number) {
   const result = await callApi<KnowledgeResourceMappingDto>(`/course/api/creator/knowledge/mappings/${encodeURIComponent(id)}/withdraw`, { method: 'POST', body: JSON.stringify({ expectedRevision }) }, true);
-  if (result.success) revalidatePath('/instructor/knowledge-mappings');
+  if (result.success) revalidatePath('/creator/studio/knowledge-mappings');
   return result;
 }
 

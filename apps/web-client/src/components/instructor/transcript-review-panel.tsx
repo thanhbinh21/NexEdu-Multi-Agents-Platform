@@ -51,7 +51,8 @@ export function TranscriptReviewPanel({ lessonId }: { lessonId: string }) {
     <section className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3" aria-label="Transcript review">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <p className="text-sm font-semibold">Transcript / caption</p>
+          <p className="text-sm font-semibold">Transcript / caption (tùy chọn)</p>
+          <p className="text-xs text-muted-foreground">Không bắt buộc khi xuất bản. Chỉ bản đã duyệt mới hiển thị cho học viên.</p>
           <p className="text-xs text-muted-foreground">
             {transcript ? `${transcript.sourceType} · ${transcript.status} · ${transcript.reviewStatus || 'PENDING'}` : 'Chưa có transcript'}
           </p>

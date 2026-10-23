@@ -33,7 +33,9 @@ describe('notification in-app targets', () => {
     }
   });
 
-  it('preserves the explicit creator application route without allowing a creator route root', () => {
+  it('preserves creator status and application routes without allowing a creator route root', () => {
+    expect(resolveNotificationTarget({ type: 'CREATOR_CREDENTIAL', metadata: { route: '/creator/status' } }, 'CREATOR'))
+      .toBe('/creator/status');
     expect(resolveNotificationTarget({ type: 'CREATOR_CREDENTIAL', metadata: { route: '/creator/apply?tab=status' } }, 'CREATOR'))
       .toBe('/creator/apply?tab=status');
     for (const route of ['/creator', '/creator/profile', '/creator/apply/history']) {

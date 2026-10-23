@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { loginDestination, normalizeReturnIntent, withNestedReturnIntent } from '../src/return-intent.js';
+import { loginDestination, normalizeReturnIntent, withNestedReturnIntent, withReturnIntent } from '../src/return-intent.js';
 
 describe('return intent policy', () => {
   it.each([
@@ -44,6 +44,14 @@ describe('return intent policy', () => {
     '/community/threads/thread-123?reply=1',
     '/instructors/mai-phuong?returnTo=%2Fsearch%3Fq%3DHTTP',
     '/creator/apply',
+    '/creator/status',
+    '/creator/studio',
+    '/creator/studio/qa',
+    '/creator/studio/courses/create',
+    '/creator/studio/courses/123e4567-e89b-12d3-a456-426614174000?step=3',
+    '/creators/mai-phuong?returnTo=%2Fsearch%3Fq%3DHTTP',
+    '/admin/creator-applications',
+    '/admin/creator-applications/request_123',
     '/admin/instructor-requests',
     '/admin/roadmaps',
     '/admin/instructor-requests/request_123',
@@ -55,6 +63,10 @@ describe('return intent policy', () => {
     '/instructor/courses/123e4567-e89b-12d3-a456-426614174000?step=5',
   ])('preserves an allowed internal destination exactly: %s', (value) => {
     expect(normalizeReturnIntent(value)).toBe(value);
+  });
+
+  it('preserves the Creator status page when returning from login', () => {
+    expect(withReturnIntent('/login', '/creator/status')).toBe('/login?returnTo=%2Fcreator%2Fstatus');
   });
 
   it.each([
@@ -157,20 +169,32 @@ describe('role-aware login destination', () => {
   });
 
   it.each(['LEARNER', 'CREATOR', undefined])('does not send a non-Admin account to an Admin destination (%s)', (role) => {
-    expect(loginDestination(role, '/admin/instructor-requests/request_123')).toBe(role === 'CREATOR' ? '/studio' : '/dashboard');
-    expect(loginDestination(role, '/admin/roadmaps')).toBe(role === 'CREATOR' ? '/studio' : '/dashboard');
-    expect(loginDestination(role, '/admin/courses')).toBe(role === 'CREATOR' ? '/studio' : '/dashboard');
+    expect(loginDestination(role, '/admin/instructor-requests/request_123')).toBe(role === 'CREATOR' ? '/creator/apply' : '/dashboard');
+    expect(loginDestination(role, '/admin/roadmaps')).toBe(role === 'CREATOR' ? '/creator/apply' : '/dashboard');
+    expect(loginDestination(role, '/admin/courses')).toBe(role === 'CREATOR' ? '/creator/apply' : '/dashboard');
   });
 
   it.each(['LEARNER', undefined])('does not send a Student account to an Instructor continuation (%s)', (role) => {
     expect(loginDestination(role, '/instructor/courses/create')).toBe('/dashboard');
     expect(loginDestination(role, '/instructor/courses/123e4567-e89b-12d3-a456-426614174000?step=3')).toBe('/dashboard');
+    expect(loginDestination(role, '/creator/studio/courses/create')).toBe('/dashboard');
   });
 
-  it.each(['INSTRUCTOR', 'CREATOR'])('preserves supported Instructor continuation for %s accounts', (role) => {
-    expect(loginDestination(role, '/instructor/courses/create')).toBe('/instructor/courses/create');
-    expect(loginDestination(role, '/instructor/courses/123e4567-e89b-12d3-a456-426614174000?step=3'))
-      .toBe('/instructor/courses/123e4567-e89b-12d3-a456-426614174000?step=3');
+  it('preserves canonical Creator continuations and old bookmarked URLs', () => {
+    expect(loginDestination('CREATOR', '/creator/studio/courses/create')).toBe('/creator/studio/courses/create');
+    expect(loginDestination('CREATOR', '/creator/studio/courses/123e4567-e89b-12d3-a456-426614174000?step=3'))
+      .toBe('/creator/studio/courses/123e4567-e89b-12d3-a456-426614174000?step=3');
+    expect(loginDestination('CREATOR', '/instructor/courses/create')).toBe('/instructor/courses/create');
+  });
+
+  it('does not treat Instructor as a canonical role', () => {
+    expect(loginDestination('INSTRUCTOR', '/creator/studio/courses/create')).toBe('/dashboard');
+  });
+
+  it('sends a Creator login straight to application status without opening the Studio entry guard first', () => {
+    expect(loginDestination('CREATOR', null)).toBe('/creator/apply');
+    expect(loginDestination('INSTRUCTOR', null)).toBe('/dashboard');
+    expect(loginDestination('LEARNER', null)).toBe('/dashboard');
   });
 });
 it('preserves stable roadmap and item continuation', () => {

@@ -31,13 +31,12 @@ import { DisplayPanel } from './panels/DisplayPanel';
 import { withReturnIntent } from '@/lib/return-intent';
 import { PublicPageHeader, PublicPageShell } from '@/components/shared/public-page';
 
-type TabId = 'personal' | 'security' | 'notifications' | 'payments' | 'display' | 'instructor-requests';
+type TabId = 'personal' | 'security' | 'notifications' | 'payments' | 'display' | 'creator-applications';
 
 function roleLabelVi(role: string): string {
   switch (role.toUpperCase()) {
     case 'ADMIN':
       return 'Quản trị viên';
-    case 'INSTRUCTOR':
     case 'CREATOR':
       return 'Creator';
     case 'STUDENT':
@@ -58,9 +57,10 @@ export function ProfileSettings() {
   const normalizedRole = (user?.role || '').toUpperCase();
   const isAdmin = normalizedRole === 'ADMIN';
   const isLearner = normalizedRole === 'LEARNER' || normalizedRole === 'STUDENT';
-  const canAccessInstructorStudio = normalizedRole === 'INSTRUCTOR' || normalizedRole === 'CREATOR';
+  const canAccessCreatorStudio = normalizedRole === 'CREATOR';
 
-  const tabParam = searchParams.get('tab') as TabId | null;
+  const requestedTab = searchParams.get('tab');
+  const tabParam = (requestedTab === 'instructor-requests' ? 'creator-applications' : requestedTab) as TabId | null;
   const requestId = searchParams.get('requestId');
   const profileReturnTo = `${pathname}${searchParams.size ? `?${searchParams.toString()}` : ''}`;
 
@@ -68,13 +68,13 @@ export function ProfileSettings() {
     const t = tabParam || 'personal';
     // Legacy /profile?tab=payments links redirect to order history; never render an empty tab during navigation.
     if (t === 'payments') return 'personal';
-    if (t === 'instructor-requests' && !isAdmin) return 'personal';
+    if (t === 'creator-applications' && !isAdmin) return 'personal';
     if (
       t === 'personal' ||
       t === 'security' ||
       t === 'notifications' ||
       t === 'display' ||
-      t === 'instructor-requests'
+      t === 'creator-applications'
     ) {
       return t;
     }
@@ -114,7 +114,14 @@ export function ProfileSettings() {
   }, [isAuthenticated, isLoading, profileReturnTo, router]);
 
   useEffect(() => {
-    if (!isLoading && tabParam === 'instructor-requests' && !isAdmin) {
+    if (requestedTab !== 'instructor-requests') return;
+    const params = new URLSearchParams(searchParams.toString());
+    params.set('tab', 'creator-applications');
+    router.replace(`${pathname}?${params.toString()}`);
+  }, [pathname, requestedTab, router, searchParams]);
+
+  useEffect(() => {
+    if (!isLoading && tabParam === 'creator-applications' && !isAdmin) {
       router.replace('/profile?tab=personal');
     }
   }, [tabParam, isAdmin, isLoading, router]);
@@ -264,11 +271,11 @@ export function ProfileSettings() {
   };
 
   const openRequestDetail = (id: string) => {
-    goToTab('instructor-requests', { requestId: id });
+    goToTab('creator-applications', { requestId: id });
   };
 
   const backToRequestList = () => {
-    goToTab('instructor-requests');
+    goToTab('creator-applications');
   };
 
   const sidebarItems = useMemo(() => {
@@ -280,7 +287,7 @@ export function ProfileSettings() {
       { id: 'display', label: 'Tùy chọn hiển thị', icon: Settings },
     ];
     if (!isAdmin) return base;
-    const adminEntry = { id: 'instructor-requests' as const, label: 'Quản lý đơn GV', icon: ClipboardList };
+    const adminEntry = { id: 'creator-applications' as const, label: 'Đơn đăng ký Creator', icon: ClipboardList };
     return [base[0], adminEntry, ...base.slice(1)];
   }, [isAdmin]);
 
@@ -343,7 +350,7 @@ export function ProfileSettings() {
           </ScrollReveal>
 
           <ScrollReveal delay={150} className="min-w-0 flex-1">
-            {activeTab === 'instructor-requests' && isAdmin ? (
+            {activeTab === 'creator-applications' && isAdmin ? (
               <AdminInstructorRequestsPanel
                 requestId={requestId}
                 onOpenDetail={openRequestDetail}
@@ -408,9 +415,9 @@ export function ProfileSettings() {
                         <span className="inline-flex rounded-full border border-primary/25 bg-primary/10 px-4 py-1.5 text-sm font-bold text-primary">
                           {roleLabelVi(user.role)}
                         </span>
-                        {canAccessInstructorStudio && (
+                        {canAccessCreatorStudio && (
                           <Button asChild variant="outline" className="gap-2 rounded-xl border-primary/30 font-bold">
-                            <Link href="/instructor">
+                          <Link href="/creator/studio">
                               <Clapperboard className="size-4 shrink-0" />
                               Vào Studio Creator
                             </Link>

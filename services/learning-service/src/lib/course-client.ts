@@ -1,7 +1,7 @@
 import { logger } from '@lms/logger';
 import { internalHeaders } from '@lms/nestjs-common';
 import { ServiceUnavailableException } from '@nestjs/common';
-import type { CatalogSelectionSnapshot, CourseVersionResourceManifest, CreatorContentSnapshot, CreatorResourceManifest, GoalPackLifecycleDto } from '@lms/types';
+import type { CatalogSelectionSnapshot, CourseSupportPromise, CourseVersionResourceManifest, CreatorContentSnapshot, CreatorResourceManifest, GoalPackLifecycleDto } from '@lms/types';
 
 const COURSE_SERVICE_URL = (process.env.COURSE_SERVICE_URL || 'http://localhost:3002').replace(/\/$/, '');
 const TIMEOUT_MS = 8000;
@@ -118,6 +118,7 @@ export interface CourseVersionInfo {
     requiredAssessmentKeys: string[];
     minPassScore?: number;
     certificateEligible?: boolean;
+    supportPromise?: CourseSupportPromise | null;
   };
   creatorContent?: CreatorContentSnapshot | null;
   sections: Array<{

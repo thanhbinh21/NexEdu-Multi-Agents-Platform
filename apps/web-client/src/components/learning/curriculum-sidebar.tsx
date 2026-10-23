@@ -22,6 +22,7 @@ export interface CurriculumSidebarProps {
   totalLessons: number;
   progressPercent: number;
   returnTo?: string | null;
+  onLessonNavigate?: () => void;
 }
 
 export function CurriculumSidebar({
@@ -32,25 +33,21 @@ export function CurriculumSidebar({
   totalLessons,
   progressPercent,
   returnTo,
+  onLessonNavigate,
 }: CurriculumSidebarProps) {
   const params = useParams();
   const currentLessonId = params.lessonId as string | undefined;
-  const [expandedChapters, setExpandedChapters] = useState<Set<string>>(() => {
-    const current = new Set<string>();
-    for (const chapter of chapters) {
-      if (chapter.lessons.some((lesson) => lesson.id === currentLessonId)) current.add(chapter.id);
-    }
-    if (current.size === 0 && chapters.length > 0) current.add(chapters[0].id);
-    return current;
-  });
+  const [chapterExpansionOverrides, setChapterExpansionOverrides] = useState<Record<string, boolean>>({});
+  const activeChapterId = chapters.find((chapter) => chapter.lessons.some((lesson) => lesson.id === currentLessonId))?.id;
+
+  const isChapterExpanded = (chapterId: string, overrides = chapterExpansionOverrides) => overrides[chapterId]
+    ?? (chapterId === activeChapterId || chapterId === chapters[0]?.id);
 
   const toggleChapter = (chapterId: string) => {
-    setExpandedChapters((prev) => {
-      const next = new Set(prev);
-      if (next.has(chapterId)) next.delete(chapterId);
-      else next.add(chapterId);
-      return next;
-    });
+    setChapterExpansionOverrides((previous) => ({
+      ...previous,
+      [chapterId]: !isChapterExpanded(chapterId, previous),
+    }));
   };
 
   return (
@@ -70,7 +67,7 @@ export function CurriculumSidebar({
 
       <div className="flex-1 overflow-y-auto">
         {chapters.map((chapter) => {
-          const isExpanded = expandedChapters.has(chapter.id);
+          const isExpanded = isChapterExpanded(chapter.id);
           const chapterCompleted =
             chapter.lessons.length > 0 &&
             chapter.lessons.every((lesson) => lesson.progress?.isCompleted);
@@ -117,6 +114,7 @@ export function CurriculumSidebar({
                         href={isAccessible
                           ? withNestedReturnIntent(`/learn/${courseId}/lesson/${lesson.id}`, returnTo)
                           : '#'}
+                        aria-current={isCurrent ? 'page' : undefined}
                         className={cn(
                           'group flex items-center gap-3 border-l-2 px-4 py-2.5 pl-10 transition-all',
                           isCurrent
@@ -126,6 +124,7 @@ export function CurriculumSidebar({
                         )}
                         onClick={(event) => {
                           if (!isAccessible) event.preventDefault();
+                          else onLessonNavigate?.();
                         }}
                       >
                         <div className="shrink-0">

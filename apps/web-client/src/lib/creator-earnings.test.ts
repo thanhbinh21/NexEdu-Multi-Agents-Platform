@@ -9,7 +9,9 @@ describe('Creator earnings presentation', () => {
   });
 
   it('does not promise withdrawals when payout is disabled or unknown', () => {
-    expect(getPayoutAvailabilityHint('DISABLED', 500_000)).toContain('chưa thể rút');
+    const disabledHint = getPayoutAvailabilityHint('DISABLED', 500_000);
+    expect(disabledHint).toContain('chưa thể rút');
+    expect(disabledHint.toLowerCase()).not.toMatch(/đã thanh toán|đã rút|paid|withdrawn/);
     expect(getPayoutAvailabilityHint('UNAVAILABLE', 500_000)).toContain('Không kiểm tra được');
   });
 

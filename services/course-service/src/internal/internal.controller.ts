@@ -438,25 +438,38 @@ export class InternalController {
       select: {
         isFree: true,
         sectionVersion: {
-          select: { courseVersion: { select: { id: true, courseId: true } } },
+          select: { courseVersion: { select: {
+            id: true,
+            courseId: true,
+            course: { select: { servingStatus: true } },
+          } } },
         },
       },
     });
     const byVersionId = new Map(versions.map(({ isFree, sectionVersion }) => {
       const version = sectionVersion.courseVersion;
-      return [version.id, { courseId: version.courseId, courseVersionId: version.id, ...(isFree ? { isFree: true } : {}) }] as const;
+      return [version.id, {
+        courseId: version.courseId,
+        courseVersionId: version.id,
+        servingStatus: version.course.servingStatus,
+        ...(isFree ? { isFree: true } : {}),
+      }] as const;
     }));
     const resourceVersions = await this.prisma.courseVersion.findMany({
       where: {
         status: { in: ['PUBLISHED', 'RETIRED'] },
         creatorContent: { path: ['resources'], array_contains: [{ mediaAssetId: req.params.id }] },
       },
-      select: { id: true, courseId: true, creatorContent: true },
+      select: { id: true, courseId: true, creatorContent: true, course: { select: { servingStatus: true } } },
     });
     for (const version of resourceVersions) {
       const manifest = CreatorContentSnapshotSchema.safeParse(version.creatorContent);
       if (manifest.success && manifest.data.resources.some((resource) => resource.mediaAssetId === req.params.id)) {
-        byVersionId.set(version.id, { courseId: version.courseId, courseVersionId: version.id });
+        byVersionId.set(version.id, {
+          courseId: version.courseId,
+          courseVersionId: version.id,
+          servingStatus: version.course.servingStatus,
+        });
       }
     }
     return res.status(200).json({

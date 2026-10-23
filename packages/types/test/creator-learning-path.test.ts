@@ -1,0 +1,65 @@
+import { describe, expect, it } from 'vitest';
+import {
+  CreatorLearningPathContractError,
+  parseCreatorLearningPathDocument,
+  validateCreatorLearningPathForSubmission,
+  type CreatorLearningPathDocument,
+} from '../src/creator-learning-path.js';
+
+const validDocument: CreatorLearningPathDocument = {
+  title: 'Frontend nền tảng',
+  description: 'Lộ trình tự học các kỹ năng nền tảng cho frontend.',
+  goal: 'Hiểu và áp dụng các nền tảng cần thiết để xây dựng giao diện web.',
+  targetAudience: 'Người mới bắt đầu học phát triển frontend.',
+  prerequisites: ['Biết sử dụng máy tính cơ bản'],
+  estimatedHours: 24,
+  stages: [
+    {
+      id: 'stage-html',
+      title: 'Nền tảng HTML',
+      description: 'Bắt đầu từ cấu trúc tài liệu web.',
+      entries: [
+        { id: 'entry-course', kind: 'COURSE', courseId: '11111111-1111-4111-8111-111111111111', context: 'Học thêm ví dụ có hướng dẫn.' },
+        { id: 'entry-item', kind: 'SYSTEM_ITEM', itemId: 'web.html-basics', context: 'Đọc phần kiến thức nền tảng miễn phí.' },
+        { id: 'entry-link', kind: 'EXTERNAL_FREE', url: 'https://developer.mozilla.org/en-US/docs/Web/HTML', title: 'Tài liệu HTML', context: 'Tra cứu cú pháp và ví dụ miễn phí.' },
+      ],
+    },
+  ],
+};
+
+describe('Creator Learning Path contract', () => {
+  it('accepts an ordered path with all supported reference kinds', () => {
+    expect(parseCreatorLearningPathDocument(validDocument)).toEqual(validDocument);
+    expect(() => validateCreatorLearningPathForSubmission(validDocument)).not.toThrow();
+  });
+
+  it('rejects external links that are not public HTTPS URLs', () => {
+    expect(() => parseCreatorLearningPathDocument({
+      ...validDocument,
+      stages: [{
+        ...validDocument.stages[0],
+        entries: [{ ...validDocument.stages[0].entries[2], url: 'http://example.com/course' }],
+      }],
+    })).toThrow(CreatorLearningPathContractError);
+  });
+
+  it('rejects duplicate stable IDs across stages and entries', () => {
+    expect(() => parseCreatorLearningPathDocument({
+      ...validDocument,
+      stages: [{
+        ...validDocument.stages[0],
+        entries: [{ ...validDocument.stages[0].entries[0], id: 'stage-html' }],
+      }],
+    })).toThrow(/DUPLICATE_ID/);
+  });
+
+  it('allows an empty draft but refuses to submit an empty path', () => {
+    const draft = parseCreatorLearningPathDocument({ ...validDocument, stages: [] });
+    expect(draft.stages).toEqual([]);
+    expect(() => validateCreatorLearningPathForSubmission(draft)).toThrow(/PATH_CONTENT_REQUIRED/);
+  });
+
+  it('rejects unknown fields to keep the persisted snapshot contract stable', () => {
+    expect(() => parseCreatorLearningPathDocument({ ...validDocument, creatorId: 'forged-owner' })).toThrow(/UNKNOWN_FIELDS/);
+  });
+});

@@ -159,7 +159,7 @@ services:
                   end
                   payload = payload or {}
                   kong.service.request.set_header("x-user-id", payload.userId or payload.user_id or "")
-                  kong.service.request.set_header("x-user-role", payload.role or payload.user_role or "")
+                  kong.service.request.set_header("x-user-role", ((payload.role or payload.user_role) == "INSTRUCTOR" and "CREATOR" or payload.role or payload.user_role or ""))
                   kong.service.request.set_header("x-user-email", payload.email or payload.user_email or "")
 
       - name: instructor-protected-route
@@ -221,7 +221,7 @@ services:
                   end
                   payload = payload or {}
                   kong.service.request.set_header("x-user-id", payload.userId or payload.user_id or "")
-                  kong.service.request.set_header("x-user-role", payload.role or payload.user_role or "")
+                  kong.service.request.set_header("x-user-role", ((payload.role or payload.user_role) == "INSTRUCTOR" and "CREATOR" or payload.role or payload.user_role or ""))
                   kong.service.request.set_header("x-user-email", payload.email or payload.user_email or "")
 
       - name: instructor-noauth-route
@@ -310,7 +310,7 @@ services:
                   end
                   payload = payload or {}
                   kong.service.request.set_header("x-user-id", payload.userId or payload.user_id or "")
-                  kong.service.request.set_header("x-user-role", payload.role or payload.user_role or "")
+                  kong.service.request.set_header("x-user-role", ((payload.role or payload.user_role) == "INSTRUCTOR" and "CREATOR" or payload.role or payload.user_role or ""))
                   kong.service.request.set_header("x-user-email", payload.email or payload.user_email or "")
 
       - name: course-public-route
@@ -369,6 +369,8 @@ services:
                       or path:match("^/course/api/public/learning%-units/[^/]+$")
                       or path:match("^/course/api/public/creator%-resources/[^/]+$")
                       or path:match("^/course/api/public/creator%-resources/[^/]+/preview$")
+                      or path == "/course/api/creator-learning-paths"
+                      or path:match("^/course/api/creator%-learning%-paths/[^/]+$")
                       or path:match("^/course/api/public/course%-versions/[^/]+/free%-preview$")
                       or path:match("^/course/api/public/course%-versions/[^/]+/lessons/[^/]+/free%-preview$")
                     then
@@ -446,7 +448,7 @@ services:
                   end
                   payload = payload or {}
                   kong.service.request.set_header("x-user-id", payload.userId or payload.user_id or "")
-                  kong.service.request.set_header("x-user-role", payload.role or payload.user_role or "")
+                  kong.service.request.set_header("x-user-role", ((payload.role or payload.user_role) == "INSTRUCTOR" and "CREATOR" or payload.role or payload.user_role or ""))
                   kong.service.request.set_header("x-user-email", payload.email or payload.user_email or "")
 
       - name: learning-public-route
@@ -554,7 +556,7 @@ services:
                   end
                   payload = payload or {}
                   kong.service.request.set_header("x-user-id", payload.userId or payload.user_id or "")
-                  kong.service.request.set_header("x-user-role", payload.role or payload.user_role or "")
+                  kong.service.request.set_header("x-user-role", ((payload.role or payload.user_role) == "INSTRUCTOR" and "CREATOR" or payload.role or payload.user_role or ""))
                   kong.service.request.set_header("x-user-email", payload.email or payload.user_email or "")
 
       - name: payment-public-route
@@ -656,7 +658,7 @@ services:
                   end
                   payload = payload or {}
                   kong.service.request.set_header("x-user-id", payload.userId or payload.user_id or "")
-                  kong.service.request.set_header("x-user-role", payload.role or payload.user_role or "")
+                  kong.service.request.set_header("x-user-role", ((payload.role or payload.user_role) == "INSTRUCTOR" and "CREATOR" or payload.role or payload.user_role or ""))
                   kong.service.request.set_header("x-user-email", payload.email or payload.user_email or "")
 
       - name: media-public-route
@@ -769,7 +771,7 @@ services:
                   end
                   payload = payload or {}
                   kong.service.request.set_header("x-user-id", payload.userId or payload.user_id or "")
-                  kong.service.request.set_header("x-user-role", payload.role or payload.user_role or "")
+                  kong.service.request.set_header("x-user-role", ((payload.role or payload.user_role) == "INSTRUCTOR" and "CREATOR" or payload.role or payload.user_role or ""))
                   kong.service.request.set_header("x-user-email", payload.email or payload.user_email or "")
 
       - name: notification-public-route

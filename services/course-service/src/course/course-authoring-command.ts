@@ -19,6 +19,7 @@ export interface LockedCourseDraft {
     status: string;
     slug: string;
     categoryId: string | null;
+    creatorResourceKind: string;
     instructorId: string;
     draftRevision: number;
     draftEditorIds: string[];
@@ -47,11 +48,12 @@ export async function withCourseDraftLock(
     status: string;
     slug: string;
     category_id: string | null;
+    creator_resource_kind: string;
     instructor_id: string;
     draft_revision: number;
     draft_editor_ids: unknown;
     authoring_draft: unknown;
-  }>>`SELECT id, title, description, price, draft_price, thumbnail, level, status, slug, category_id, instructor_id, draft_revision, draft_editor_ids, authoring_draft FROM courses WHERE id = ${courseId} FOR UPDATE`;
+  }>>`SELECT id, title, description, price, draft_price, thumbnail, level, status, slug, category_id, creator_resource_kind, instructor_id, draft_revision, draft_editor_ids, authoring_draft FROM courses WHERE id = ${courseId} FOR UPDATE`;
 
   if (!rows || rows.length === 0) {
     throw new NotFoundException('Khóa học không tồn tại');
@@ -109,6 +111,7 @@ export async function withCourseDraftLock(
       status: raw.status,
       slug: raw.slug,
       categoryId: raw.category_id,
+      creatorResourceKind: raw.creator_resource_kind,
       instructorId: raw.instructor_id,
       draftRevision: raw.draft_revision,
       draftEditorIds: editorIds,

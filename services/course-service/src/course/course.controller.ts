@@ -1,9 +1,16 @@
 import crypto from 'node:crypto';
-import { BadRequestException, Controller, Get, Post, Put, Delete, Req, Res, UseGuards, HttpException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Controller, Get, Post, Put, Delete, Req, Res, UseGuards, HttpException } from '@nestjs/common';
 import type { Request, Response } from '../common/http.js';
 import { z } from 'zod';
 import type { Prisma } from '../generated/prisma/index.js';
-import type { ApiResponse, CreatorContentSnapshot } from '@lms/types';
+import {
+  CreatorContractError,
+  CreatorSkillCompositionSchema,
+  CreatorSkillImportCommandSchema,
+  type ApiResponse,
+  type CreatorContentSnapshot,
+  type CreatorSkillImportResult,
+} from '@lms/types';
 import { logger } from '@lms/logger';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { handlePrismaError } from '../lib/prisma-errors.js';
@@ -16,8 +23,10 @@ import { CoursePromiseSchema, CourseOutcomeMappingSchema, CreatorContentSnapshot
 import { CourseVersionService } from './course-version.service.js';
 import { CreatorReviewService } from './creator-review.service.js';
 import { checkCreatorMutationEligibility, fetchPublicCreators } from '../lib/auth-client.js';
-import { runCreatorWorkflowCommand } from './creator-workflow-command.js';
+import { fetchInternalMediaReadiness } from '../lib/media-client.js';
+import { runCreatorWorkflowCommand, stableJsonStringify } from './creator-workflow-command.js';
 import { withCourseDraftLock, computeEffectiveCourseMetadata, getDraftPreview } from './course-authoring-command.js';
+import { CreatorSkillImportError, planCreatorSkillImport } from './creator-skill-composition.js';
 
 const draftSaveSchema = z.object({
   commandId: z.string().uuid('Invalid commandId'),
@@ -59,14 +68,21 @@ const createCourseSchema = z.object({
   price: z.number().min(0, 'Gia phai >= 0').default(0),
   level: z.enum(['BEGINNER', 'INTERMEDIATE', 'ADVANCED']).default('BEGINNER'),
   categoryId: z.string().min(1, 'Category khong hop le').optional(),
+  creatorResourceKind: z.enum(['COURSE', 'SKILL']).default('COURSE'),
   format: z.literal('SINGLE_VIDEO').optional(),
   idempotencyKey: z.string().uuid().optional(),
 }).strict().superRefine((value, context) => {
   if (value.format === 'SINGLE_VIDEO' && !value.idempotencyKey) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['idempotencyKey'], message: 'Single-video creation requires an idempotency key' });
   }
-  if (value.format !== 'SINGLE_VIDEO' && value.idempotencyKey) {
-    context.addIssue({ code: z.ZodIssueCode.custom, path: ['format'], message: 'Idempotency keys are only supported for explicit single-video creation' });
+  if (value.format === 'SINGLE_VIDEO' && value.creatorResourceKind !== 'COURSE') {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['creatorResourceKind'], message: 'Single-video content is a Course resource' });
+  }
+  if (value.creatorResourceKind === 'SKILL' && !value.idempotencyKey) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['idempotencyKey'], message: 'Skill creation requires an idempotency key' });
+  }
+  if (value.idempotencyKey && value.format !== 'SINGLE_VIDEO' && value.creatorResourceKind !== 'SKILL') {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['idempotencyKey'], message: 'Idempotency keys are supported only for single-video or Skill creation' });
   }
 });
 
@@ -571,7 +587,7 @@ export class CourseController {
               this.prisma.course.findMany({
                 where,
                 select: {
-                  id: true, title: true, slug: true, description: true,
+                   id: true, title: true, slug: true, creatorResourceKind: true, description: true,
                   thumbnail: true, price: true, level: true, instructorId: true,
                   totalLessons: true, totalDuration: true, createdAt: true,
                   averageRating: true, ratingCount: true, enrollmentCount: true,
@@ -1001,6 +1017,8 @@ export class CourseController {
               accessibilitySummary: true,
               completionPolicy: true,
               creatorContent: true,
+              creatorResourceKind: true,
+              creatorComposition: true,
               sections: {
                 orderBy: { order: 'asc' },
                 select: {
@@ -1045,6 +1063,12 @@ export class CourseController {
         return res.status(409).json({ success: false, code: 409, message: 'Published course version is unavailable', data: null, trace_id: traceId });
       }
       const creatorContent = activeVersion.creatorContent as CreatorContentSnapshot | null;
+      const composition = CreatorSkillCompositionSchema.safeParse(activeVersion.creatorComposition);
+      const includedSkills = composition.success ? composition.data.imports.map((entry) => ({
+        title: entry.sourceSkillTitle,
+        versionNumber: entry.sourceVersionNumber,
+        lessonCount: entry.targetLessonKeys.length,
+      })) : [];
       const publicCreatorContent = creatorContent ? {
         ...creatorContent,
         tips: Number(activeVersion.price) > 0 ? [] : creatorContent.tips,
@@ -1078,6 +1102,8 @@ export class CourseController {
         level: activeVersion.level,
         activeVersionId: activeVersion.id,
         activeVersionNumber: activeVersion.versionNumber,
+        creatorResourceKind: activeVersion.creatorResourceKind,
+        includedSkills,
         promise: {
           outcomes: activeVersion.outcomes,
           targetLearners: activeVersion.targetLearners,
@@ -1170,7 +1196,7 @@ export class CourseController {
       const courses = await withRetry(() => this.prisma.course.findMany({
         where: { instructorId },
         select: {
-          id: true, title: true, slug: true, status: true, price: true,
+          id: true, title: true, slug: true, creatorResourceKind: true, status: true, price: true,
           thumbnail: true, enrollmentCount: true, totalLessons: true,
           totalDuration: true, level: true, draftRevision: true,
           updatedAt: true, createdAt: true,
@@ -1247,13 +1273,21 @@ export class CourseController {
     const instructorId = req.user?.userId || '';
     const courseId = req.params.id;
     try {
-      const course = await this.prisma.course.findUnique({
-        where: { id: courseId, instructorId },
-        include: {
-          _count: { select: { chapters: true } },
-          versions: { where: { status: 'PUBLISHED' }, orderBy: { versionNumber: 'desc' }, take: 1 },
-        },
-      });
+      const [course, publishedVersions] = await Promise.all([
+        this.prisma.course.findUnique({
+          where: { id: courseId, instructorId },
+          include: {
+            _count: { select: { chapters: true } },
+            versions: { where: { status: 'PUBLISHED' }, orderBy: { versionNumber: 'desc' }, take: 1 },
+          },
+        }),
+        this.prisma.courseVersion.findMany({
+          where: { courseId, publishedAt: { not: null } },
+          orderBy: { versionNumber: 'desc' },
+          take: 50,
+          select: { id: true, versionNumber: true, title: true, status: true, publishedAt: true },
+        }),
+      ]);
 
       if (!course) {
         const notFound: ApiResponse<null> = {
@@ -1267,6 +1301,7 @@ export class CourseController {
         data: {
           ...serializeCourse(course),
           authoringDraft: course.authoringDraft ?? null,
+          publishedVersions,
           activeVersionId: course.versions[0]?.id ?? null,
           activeVersionNumber: course.versions[0]?.versionNumber ?? null,
           completionPolicy: course.versions[0]?.completionPolicy ?? null,
@@ -1292,7 +1327,7 @@ export class CourseController {
 
   /** GET /api/instructor/certificate-templates */
   @Get('api/instructor/certificate-templates')
-  @Roles('instructor', 'admin')
+  @Roles('creator', 'admin')
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async listInstructorCertificateTemplates(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
@@ -1319,7 +1354,7 @@ export class CourseController {
 
   /** POST /api/instructor/certificate-templates */
   @Post('api/instructor/certificate-templates')
-  @Roles('instructor', 'admin')
+  @Roles('creator', 'admin')
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async createInstructorCertificateTemplate(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
@@ -1363,7 +1398,7 @@ export class CourseController {
 
   /** PUT /api/instructor/certificate-templates/:id */
   @Put('api/instructor/certificate-templates/:id')
-  @Roles('instructor', 'admin')
+  @Roles('creator', 'admin')
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async updateInstructorCertificateTemplate(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
@@ -1432,7 +1467,7 @@ export class CourseController {
 
   /** DELETE /api/instructor/certificate-templates/:id */
   @Delete('api/instructor/certificate-templates/:id')
-  @Roles('instructor', 'admin')
+  @Roles('creator', 'admin')
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async deleteInstructorCertificateTemplate(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
@@ -1494,7 +1529,7 @@ export class CourseController {
 
   /** GET /api/instructor/courses/:id/certificate-templates */
   @Get('api/instructor/courses/:id/certificate-templates')
-  @Roles('instructor', 'admin')
+  @Roles('creator', 'admin')
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async getCourseCertificateTemplates(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
@@ -1546,7 +1581,7 @@ export class CourseController {
 
   /** PUT /api/instructor/courses/:id/certificate-templates */
   @Put('api/instructor/courses/:id/certificate-templates')
-  @Roles('instructor', 'admin')
+  @Roles('creator', 'admin')
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async updateCourseCertificateTemplates(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
@@ -1640,7 +1675,7 @@ export class CourseController {
 
   /** GET /api/instructor/courses/:id/publish-guard */
   @Get('api/instructor/courses/:id/publish-guard')
-  @Roles('instructor', 'admin')
+  @Roles('creator', 'admin')
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async getCoursePublishGuard(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
@@ -1689,7 +1724,7 @@ export class CourseController {
 
   /** POST /api/instructor/courses/:id/publish-preflight - same read-only validators as publish */
   @Post('api/instructor/courses/:id/publish-preflight')
-  @Roles('instructor', 'admin')
+  @Roles('creator', 'admin')
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async preflightCoursePublish(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
@@ -1740,6 +1775,7 @@ export class CourseController {
       }
 
       const result = await this.courseVersionService.preflight(course.id, {
+        requirePaidCreatorQa: userRole.toUpperCase() === 'CREATOR' && course.creatorResourceKind === 'COURSE',
         promise: payload.promise,
         completionMode: payload.completionMode,
         requiredAssessmentKeys: payload.requiredAssessmentKeys,
@@ -1765,7 +1801,7 @@ export class CourseController {
 
   /** GET /api/courses/:id/curriculum - Lay curriculum cho giang vien/admin theo courseId */
   @Get('api/courses/:id/curriculum')
-  @Roles('instructor', 'admin')
+  @Roles('creator', 'admin')
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async getCourseCurriculum(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
@@ -1837,7 +1873,7 @@ export class CourseController {
 
   /** POST /api/courses - Tao khoa hoc moi */
   @Post('api/courses')
-  @Roles('instructor', 'admin')
+  @Roles('creator', 'admin')
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async createCourse(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
@@ -1846,12 +1882,84 @@ export class CourseController {
     if (blocked) return blocked;
     try {
       const validated = createCourseSchema.parse(req.body);
+      const userRole = String(req.user?.userRole || req.headers['x-user-role'] || '').toUpperCase();
+      if (validated.creatorResourceKind === 'SKILL' && userRole !== 'CREATOR') {
+        return res.status(403).json({
+          success: false, code: 403, message: 'Chỉ tài khoản Creator được tạo Skill Creator.', data: null, trace_id: traceId,
+        } satisfies ApiResponse<null>);
+      }
+
+      if (validated.creatorResourceKind === 'SKILL') {
+        const idempotencyKey = validated.idempotencyKey!;
+        const matchesSkillRequest = (existing: any) => existing?.instructorId === instructorId
+          && existing.creatorResourceKind === 'SKILL'
+          && existing.title === validated.title
+          && existing.description === (validated.description ?? null)
+          && Number(existing.price) === validated.price;
+        const existing = await this.prisma.course.findUnique({ where: { id: idempotencyKey } });
+        if (existing) {
+          if (!matchesSkillRequest(existing)) {
+            return res.status(409).json({
+              success: false, code: 409, message: 'Skill creation key is already used by another resource.', data: null, trace_id: traceId,
+            } satisfies ApiResponse<null>);
+          }
+          return res.status(200).json({
+            success: true, code: 200, message: 'Skill draft already exists', data: serializeCourse(existing), trace_id: traceId,
+          } satisfies ApiResponse<unknown>);
+        }
+
+        const slug = await this.generateUniqueSlug(validated.title);
+        let course;
+        try {
+          course = await this.prisma.course.create({
+            data: {
+              id: idempotencyKey,
+              title: validated.title,
+              slug,
+              description: validated.description,
+              price: validated.price,
+              level: validated.level,
+              categoryId: validated.categoryId,
+              instructorId,
+              creatorResourceKind: 'SKILL',
+              authoringDraft: {
+                promise: {
+                  outcomes: [], targetLearners: [], prerequisites: [], workload: '',
+                  guidedLearningMinutes: null, optionalPracticeMinutes: null,
+                  language: 'vi', completionSummary: '',
+                },
+                completionPolicy: { requiredAssessmentKeys: [], outcomeMappings: [] },
+                creatorComposition: { schemaVersion: 1, imports: [] },
+              },
+            },
+          });
+        } catch (error) {
+          const replay = await this.prisma.course.findUnique({ where: { id: idempotencyKey } });
+          if (replay && matchesSkillRequest(replay)) {
+            return res.status(200).json({
+              success: true, code: 200, message: 'Skill draft already exists', data: serializeCourse(replay), trace_id: traceId,
+            } satisfies ApiResponse<unknown>);
+          }
+          if (replay) {
+            return res.status(409).json({
+              success: false, code: 409, message: 'Skill creation key is already used by another resource.', data: null, trace_id: traceId,
+            } satisfies ApiResponse<null>);
+          }
+          throw error;
+        }
+        await invalidateCourseDiscoveryCaches();
+        return res.status(201).json({
+          success: true, code: 201, message: 'Skill draft created successfully', data: serializeCourse(course), trace_id: traceId,
+        } satisfies ApiResponse<unknown>);
+      }
+
       if (validated.format === 'SINGLE_VIDEO') {
         const idempotencyKey = validated.idempotencyKey!;
         const existing = await this.prisma.course.findUnique({ where: { id: idempotencyKey } });
         if (existing) {
           const authoringDraft = existing.authoringDraft as Record<string, any> | null;
           const isSameRequest = existing.instructorId === instructorId
+            && existing.creatorResourceKind === 'COURSE'
             && existing.title === validated.title
             && existing.description === (validated.description ?? null)
             && Number(existing.draftPrice ?? existing.price) === validated.price
@@ -1885,6 +1993,7 @@ export class CourseController {
                 level: validated.level,
                 categoryId: validated.categoryId,
                 instructorId,
+                creatorResourceKind: 'COURSE',
               },
             });
             const chapter = await tx.chapter.create({
@@ -1927,7 +2036,7 @@ export class CourseController {
           // committed row so a retry of the same command receives the same draft.
           const replay = await this.prisma.course.findUnique({ where: { id: idempotencyKey } });
           const authoringDraft = replay?.authoringDraft as Record<string, any> | null;
-          if (replay?.instructorId === instructorId && replay.title === validated.title
+          if (replay?.instructorId === instructorId && replay.creatorResourceKind === 'COURSE' && replay.title === validated.title
             && replay.description === (validated.description ?? null)
             && Number(replay.draftPrice ?? replay.price) === validated.price
             && authoringDraft?.creatorContent?.format === 'SINGLE_VIDEO'
@@ -1965,6 +2074,7 @@ export class CourseController {
           level: validated.level,
           categoryId: validated.categoryId,
           instructorId,
+          creatorResourceKind: 'COURSE',
         },
       });
 
@@ -1989,7 +2099,7 @@ export class CourseController {
 
   /** PUT /api/courses/:id - Cap nhat khoa hoc */
   @Put('api/courses/:id')
-  @Roles('instructor', 'admin')
+  @Roles('creator', 'admin')
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async updateCourse(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
@@ -2070,7 +2180,7 @@ export class CourseController {
         const courseChanges: Prisma.CourseUncheckedUpdateInput = isPreviouslyPublished
           ? {
               ...(requestedPrice !== undefined ? { draftPrice: requestedPrice } : {}),
-              authoringDraft: nextAuthoringDraft as Prisma.InputJsonValue,
+              authoringDraft: nextAuthoringDraft as unknown as Prisma.InputJsonValue,
               draftEditorIds: locked.editorIds,
             }
           : {
@@ -2123,7 +2233,7 @@ export class CourseController {
 
   /** POST /api/instructor/courses/:id/draft-save - Luu ban nhap nguyen tu (CAS + Receipt) */
   @Post('api/instructor/courses/:id/draft-save')
-  @Roles('instructor', 'admin')
+  @Roles('creator', 'admin')
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async saveInstructorCourseDraft(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
@@ -2161,6 +2271,12 @@ export class CourseController {
           })) > 0;
 
           const prevAuthoringDraft = locked.course.authoringDraft ?? {};
+          const currentComposition = prevAuthoringDraft.creatorComposition;
+          const requestedComposition = validated.authoringDraft?.creatorComposition;
+          if (requestedComposition !== undefined
+            && stableJsonStringify(requestedComposition) !== stableJsonStringify(currentComposition)) {
+            throw new BadRequestException('Skill composition can only be changed through the verified Skill import command.');
+          }
           let nextAuthoringDraft = {
             ...prevAuthoringDraft,
             ...(validated.authoringDraft ?? {}),
@@ -2278,9 +2394,236 @@ export class CourseController {
     }
   }
 
+  /** POST /api/instructor/courses/:id/skill-imports - Import immutable Skill content into a Course draft. */
+  @Post('api/instructor/courses/:id/skill-imports')
+  @Roles('creator', 'admin')
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
+  async importCreatorSkillIntoCourse(@Req() req: Request, @Res() res: Response) {
+    const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
+    const actorId = String(req.user?.userId || req.headers['x-user-id'] || '');
+    const actorRole = String(req.user?.userRole || req.headers['x-user-role'] || '');
+    const courseId = req.params.id;
+
+    try {
+      const blocked = await this.creatorMutationBlock(req, res, traceId);
+      if (blocked) return blocked;
+      if (actorRole.toUpperCase() !== 'CREATOR') {
+        return res.status(403).json({
+          success: false, code: 403, message: 'Chỉ tài khoản Creator được ghép Skill vào Course.', data: null, trace_id: traceId,
+        } satisfies ApiResponse<null>);
+      }
+
+      const command = CreatorSkillImportCommandSchema.parse(req.body);
+      const payload = { ...command };
+      const result = await runCreatorWorkflowCommand<CreatorSkillImportResult>(
+        this.prisma,
+        {
+          actorId,
+          commandId: command.commandId,
+          operation: 'IMPORT_SKILL_SNAPSHOT',
+          subjectType: 'COURSE',
+          subjectId: courseId,
+          courseId,
+          payload,
+          traceId,
+        },
+        async (tx) => {
+          const locked = await withCourseDraftLock(tx, courseId, command.expectedRevision, { userId: actorId, userRole: actorRole });
+          const currentDraft = locked.course.authoringDraft ?? {};
+          const existingComposition = CreatorSkillCompositionSchema.safeParse(
+            currentDraft.creatorComposition ?? { schemaVersion: 1, imports: [] },
+          );
+          if (!existingComposition.success) {
+            throw new ConflictException('Course Skill composition metadata is invalid; reload the latest draft before importing.');
+          }
+
+          const sourceVersion = await tx.courseVersion.findUnique({
+            where: { id: command.sourceVersionId },
+            include: {
+              course: { select: { id: true, title: true, instructorId: true, creatorResourceKind: true, status: true } },
+              sections: { orderBy: { order: 'asc' }, include: { lessons: { orderBy: { order: 'asc' } } } },
+            },
+          });
+          if (!sourceVersion || sourceVersion.courseId !== command.sourceSkillId) {
+            throw new CreatorSkillImportError('SKILL_VERSION_NOT_FOUND', 'Không tìm thấy phiên bản Skill đã chọn.', 404);
+          }
+
+          const source = {
+            course: sourceVersion.course,
+            version: {
+              ...sourceVersion,
+              price: Number(sourceVersion.price),
+              sections: sourceVersion.sections.map((section) => ({
+                ...section,
+                lessons: section.lessons.map((lesson) => ({ ...lesson, duration: lesson.duration, isFree: lesson.isFree })),
+              })),
+            },
+          };
+          const chapters = await tx.chapter.findMany({
+            where: { courseId, draftRemovedAt: null }, select: { id: true, order: true }, orderBy: { order: 'asc' },
+          });
+          const draftPrice = locked.course.draftPrice;
+          const plan = planCreatorSkillImport({
+            source,
+            target: {
+              courseId,
+              instructorId: locked.course.instructorId,
+              creatorResourceKind: locked.course.creatorResourceKind,
+              price: locked.course.price,
+              draftPrice,
+              importedSkills: existingComposition.data.imports,
+            },
+            replaceExisting: command.replaceExisting,
+            startingSectionOrder: chapters.length,
+            createId: () => crypto.randomUUID(),
+          });
+
+          const sourceMediaLessons = sourceVersion.sections.flatMap((section) => section.lessons)
+            .filter((lesson) => lesson.mediaAssetId)
+            .map((lesson) => ({ mediaAssetId: lesson.mediaAssetId!, lessonId: lesson.stableLessonKey.replace(/^lesson:/, '') }));
+          const mediaIds = [...new Set(plan.sections.flatMap((section) => section.lessons.flatMap((lesson) => lesson.mediaAssetId ? [lesson.mediaAssetId] : [])))];
+          const mediaReadiness = await fetchInternalMediaReadiness(mediaIds, traceId);
+          for (const mediaAssetId of mediaIds) {
+            const media = mediaReadiness.get(mediaAssetId);
+            const sourceBinding = sourceMediaLessons.find((item) => item.mediaAssetId === mediaAssetId);
+            if (!media || !sourceBinding || media.type !== 'VIDEO' || !['UPLOADED', 'PROCESSED'].includes(media.status)
+              || media.accessClass !== 'COURSE_CONTENT' || media.courseId !== command.sourceSkillId
+              || media.lessonId !== sourceBinding.lessonId || media.uploaderId !== locked.course.instructorId) {
+              throw new CreatorSkillImportError('SKILL_MEDIA_BINDING_INVALID', 'Video của Skill chưa được Media xác minh cho Creator này.', 422);
+            }
+          }
+
+          let nextComposition = existingComposition.data.imports;
+          if (plan.replacedSectionKeys.length > 0) {
+            const oldIds = plan.replacedSectionKeys.map((key) => key.replace(/^section:/, ''));
+            // A Creator may have edited or removed part of an imported snapshot.
+            // Explicit replacement removes any remaining tagged sections and
+            // replaces the composition atomically.
+            await tx.chapter.deleteMany({ where: { id: { in: oldIds }, courseId } });
+            nextComposition = nextComposition.filter((entry) => entry.sourceSkillId !== command.sourceSkillId);
+          }
+
+          const remainingChapters = await tx.chapter.findMany({ where: { courseId, draftRemovedAt: null }, select: { order: true } });
+          const startingOrder = remainingChapters.reduce((max, item) => Math.max(max, item.order), -1) + 1;
+          const insertedSections: CreatorSkillImportResult['sections'] = [];
+          for (const [sectionIndex, section] of plan.sections.entries()) {
+            const order = startingOrder + sectionIndex;
+            await tx.chapter.create({ data: { id: section.id, courseId, title: section.title, order } });
+            const insertedLessons: CreatorSkillImportResult['sections'][number]['lessons'] = [];
+            for (const lesson of section.lessons) {
+              await tx.lesson.create({
+                data: {
+                  id: lesson.id,
+                  chapterId: section.id,
+                  title: lesson.title,
+                  order: lesson.order,
+                  duration: lesson.duration,
+                  sourceType: lesson.sourceType,
+                  videoUrl: lesson.videoUrl,
+                  mediaAssetId: lesson.mediaAssetId,
+                  content: lesson.content,
+                  isFree: lesson.isFree,
+                },
+              });
+              insertedLessons.push({ ...lesson });
+            }
+            insertedSections.push({ id: section.id, title: section.title, order, lessons: insertedLessons });
+          }
+
+          for (const [sectionIndex, sourceSection] of sourceVersion.sections.entries()) {
+            const targetSection = plan.sections[sectionIndex];
+            for (const [lessonIndex, sourceLesson] of sourceSection.lessons.entries()) {
+              const sourceTranscripts = await tx.lessonTranscript.findMany({
+                where: {
+                  lessonVersionId: sourceLesson.id,
+                  contentKind: 'VERBATIM_TRANSCRIPT',
+                  status: 'READY',
+                  reviewStatus: 'APPROVED',
+                },
+              });
+              const targetLesson = targetSection.lessons[lessonIndex];
+              for (const transcript of sourceTranscripts) {
+                await tx.lessonTranscript.create({
+                  data: {
+                    lessonId: targetLesson.id,
+                    sourceType: transcript.sourceType,
+                    contentKind: transcript.contentKind,
+                    provider: transcript.provider,
+                    language: transcript.language,
+                    status: transcript.status,
+                    reviewStatus: transcript.reviewStatus,
+                    reviewedBy: transcript.reviewedBy,
+                    reviewedAt: transcript.reviewedAt,
+                    fullText: transcript.fullText,
+                    segments: transcript.segments === null ? undefined : transcript.segments as Prisma.InputJsonValue,
+                    durationSec: transcript.durationSec,
+                    fileSizeMb: transcript.fileSizeMb,
+                    confidence: transcript.confidence,
+                    contentHash: transcript.contentHash,
+                    videoHash: transcript.videoHash,
+                    generatedAt: transcript.generatedAt,
+                  },
+                });
+              }
+            }
+          }
+
+          nextComposition = [...nextComposition, plan.compositionEntry];
+          const creatorComposition = CreatorSkillCompositionSchema.parse({ schemaVersion: 1, imports: nextComposition });
+          const nextAuthoringDraft = { ...currentDraft, creatorComposition };
+          const lessonTotals = await tx.lesson.aggregate({
+            where: { draftRemovedAt: null, chapter: { courseId, draftRemovedAt: null } },
+            _count: { _all: true },
+            _sum: { duration: true },
+          });
+          const updated = await tx.course.update({
+            where: { id: courseId },
+            data: {
+              draftRevision: locked.nextRevision,
+              draftEditorIds: locked.editorIds,
+              authoringDraft: nextAuthoringDraft as unknown as Prisma.InputJsonValue,
+              totalLessons: lessonTotals._count._all,
+              totalDuration: lessonTotals._sum.duration ?? 0,
+            },
+          });
+          return {
+            result: {
+              courseId,
+              draftRevision: updated.draftRevision,
+              sourceSkillId: command.sourceSkillId,
+              sourceVersionId: command.sourceVersionId,
+              importedLessonCount: insertedSections.reduce((sum, section) => sum + section.lessons.length, 0),
+              sections: insertedSections,
+            },
+            fromState: { revision: locked.currentRevision },
+            toState: { revision: locked.nextRevision, sourceSkillId: command.sourceSkillId, sourceVersionId: command.sourceVersionId },
+          };
+        },
+      );
+
+      return res.status(200).json({
+        success: true, code: 200, message: 'Skill snapshot added to Course draft', data: result, trace_id: traceId,
+      } satisfies ApiResponse<typeof result>);
+    } catch (err) {
+      if (err instanceof z.ZodError) {
+        return res.status(400).json({ success: false, code: 400, message: err.errors[0].message, data: null, trace_id: traceId } satisfies ApiResponse<null>);
+      }
+      if (err instanceof CreatorContractError) {
+        return res.status(400).json({ success: false, code: 400, message: err.message, data: null, trace_id: traceId } satisfies ApiResponse<null>);
+      }
+      if (err instanceof CreatorSkillImportError) {
+        return res.status(err.statusCode).json({ success: false, code: err.statusCode, message: err.message, data: null, trace_id: traceId } satisfies ApiResponse<null>);
+      }
+      if (err instanceof HttpException) {
+        return res.status(err.getStatus()).json({ success: false, code: err.getStatus(), message: err.message, data: null, trace_id: traceId } satisfies ApiResponse<null>);
+      }
+      return handlePrismaError(err, res, traceId, 'importCreatorSkillIntoCourse');
+    }
+  }
+
   /** POST /api/instructor/courses/:id/draft-archive - Luu tru ban nhap chua tung xuat ban */
   @Post('api/instructor/courses/:id/draft-archive')
-  @Roles('instructor', 'admin')
+  @Roles('creator', 'admin')
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async archiveInstructorCourseDraft(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
@@ -2362,7 +2705,7 @@ export class CourseController {
 
   /** POST /api/instructor/courses/:id/draft-restore - Khoi phuc ban nhap luu tru */
   @Post('api/instructor/courses/:id/draft-restore')
-  @Roles('instructor', 'admin')
+  @Roles('creator', 'admin')
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async restoreInstructorCourseDraft(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
@@ -2444,7 +2787,7 @@ export class CourseController {
 
   /** GET /api/instructor/courses/:id/preview - Private draft preview */
   @Get('api/instructor/courses/:id/preview')
-  @Roles('instructor', 'admin')
+  @Roles('creator', 'admin')
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async getInstructorCoursePreview(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
@@ -2476,7 +2819,7 @@ export class CourseController {
 
   /** GET /api/instructor/courses/:id/workflow - Chi tiet trang thai workflow & submissions */
   @Get('api/instructor/courses/:id/workflow')
-  @Roles('instructor', 'admin')
+  @Roles('creator', 'admin')
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async getInstructorCourseWorkflow(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
@@ -2564,7 +2907,7 @@ export class CourseController {
 
   /** POST /api/instructor/courses/:id/submissions - Gui ban nhap de xet duyet */
   @Post('api/instructor/courses/:id/submissions')
-  @Roles('instructor', 'admin')
+  @Roles('creator', 'admin')
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async submitCourseForReview(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
@@ -2603,7 +2946,7 @@ export class CourseController {
 
   /** POST /api/instructor/submissions/:id/withdraw - Rut ban gui xet duyet */
   @Post('api/instructor/submissions/:id/withdraw')
-  @Roles('instructor', 'admin')
+  @Roles('creator', 'admin')
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async withdrawCourseSubmission(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
@@ -2642,7 +2985,7 @@ export class CourseController {
 
   /** POST /api/courses/:id/publish - Xuat ban khoa hoc (chi owner/admin) */
   @Post('api/courses/:id/publish')
-  @Roles('instructor', 'admin')
+  @Roles('creator', 'admin')
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async publishCourse(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
@@ -2676,17 +3019,53 @@ export class CourseController {
       const blocked = await this.creatorMutationBlock(req, res, traceId);
       if (blocked) return blocked;
 
-      // Creator accounts may prepare drafts before their first application is
-      // approved, but every publish command must enforce the same eligibility
-      // boundary as the generic course update path. Admin remains the
-      // operational bypass for moderation/recovery workflows.
+      const creatorMaySelfPublish = userRole.toUpperCase() === 'CREATOR'
+        && ['COURSE', 'SKILL'].includes(course.creatorResourceKind);
+
+      if (creatorMaySelfPublish) {
+        if (!payload.promise || !payload.expectedSourceFingerprint) {
+          throw new BadRequestException('Run publish readiness and include its source fingerprint before publishing.');
+        }
+
+        const publishResult = await this.courseVersionService.publish(course.id, {
+          requirePaidCreatorQa: course.creatorResourceKind === 'COURSE',
+          promise: payload.promise,
+          completionMode: payload.completionMode,
+          requiredAssessmentKeys: payload.requiredAssessmentKeys,
+          minPassScore: payload.minPassScore,
+          outcomeMappings: payload.outcomeMappings,
+          thumbnail: payload.thumbnail?.trim() || course.thumbnail || '',
+          expectedSourceFingerprint: payload.expectedSourceFingerprint,
+          traceId,
+        });
+
+        const publishedCourse = await this.prisma.course.findUnique({ where: { id: course.id } });
+        if (!publishedCourse) throw new Error('Published course projection could not be reloaded');
+
+        await invalidateCourseDiscoveryCaches({ includePriceRange: true, includeCategories: true });
+
+        const response: ApiResponse<unknown> = {
+          success: true,
+          code: 200,
+          message: 'Creator resource published successfully',
+          data: {
+            ...serializeCourse(publishedCourse),
+            status: 'PUBLISHED',
+            activeVersionId: (publishResult as any).id,
+            activeVersionNumber: (publishResult as any).versionNumber,
+            commandResult: publishResult,
+          },
+          trace_id: traceId,
+        };
+        return res.status(200).json(response);
+      }
 
       if (!payload.submissionId) {
         return res.status(403).json({
           success: false,
           code: 403,
           message:
-            'Direct course publish is disallowed. Every course publication must pass through editorial review with an approved submission (submissionId is required).',
+            'Direct publication is available only to an eligible Creator publishing an owned Course or Skill; other resources require an approved review submission.',
           data: null,
           trace_id: traceId,
         });
@@ -2955,7 +3334,7 @@ export class CourseController {
 
   /** DELETE /api/courses/:id - Xoa khoa hoc (chi DRAFT, admin duoc phep) */
   @Delete('api/courses/:id')
-  @Roles('instructor', 'admin')
+  @Roles('creator', 'admin')
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async deleteCourse(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();

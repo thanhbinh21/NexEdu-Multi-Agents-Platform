@@ -26,6 +26,7 @@ Accepted
    - Dynamic short-lived delivery URLs are minted on-demand upon verifying user entitlement against the pinned `courseVersionId`.
    - Transcripts must carry explicit `contentKind`, `provenance`, and `reviewStatus`.
    - Only `VERBATIM_TRANSCRIPT` with `status = READY` and `reviewStatus = APPROVED` is deliverable as learner captions. `AUTO_CONTEXT` is strictly quarantined from learner caption delivery.
+   - Amendment 2026-10-23 (explicit user authorization recorded in Master Plan §0): transcripts are optional for video publication. Missing or unapproved transcripts do not block readiness/review/publish; other publication requirements still apply. Only approved verbatim transcripts are snapshotted/delivered. A video without captions remains playable under its existing entitlement, and no transcript or accessibility support is fabricated.
 
 ## Consequences
 - Guaranteed convergence of course completion regardless of client execution sequence.

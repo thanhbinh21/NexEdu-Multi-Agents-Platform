@@ -272,6 +272,7 @@ export class CreatorReviewService {
               courseId,
               versionNumber: nextVersionNumber,
               status: 'DRAFT',
+              creatorResourceKind: snapshot.creatorResourceKind,
               sourceFingerprint: snapshot.sourceFingerprint,
               definitionQuality: 'NATIVE_V2',
               title: snapshot.title,
@@ -289,6 +290,7 @@ export class CreatorReviewService {
               completionSummary: snapshot.promise.completionSummary,
               accessibilitySummary: snapshot.promise.accessibilitySummary,
               completionPolicy: snapshot.completionPolicy as unknown as Prisma.InputJsonValue,
+              creatorComposition: (snapshot.creatorComposition as unknown as Prisma.InputJsonValue | undefined) ?? undefined,
               creatorContent: (snapshot.creatorContent as unknown as Prisma.InputJsonValue | undefined) ?? undefined,
               publishedAt: null,
               sections: {

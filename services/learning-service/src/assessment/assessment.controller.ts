@@ -11,7 +11,7 @@ import {
   HttpException,
   HttpStatus,
 } from '@nestjs/common';
-import { AdminGuard, AuthGuard, InstructorGuard, InternalGuard, InternalScopes, TraceId, UserId, UserRole } from '@lms/nestjs-common';
+import { AdminGuard, AuthGuard, CreatorGuard, InternalGuard, InternalScopes, TraceId, UserId, UserRole } from '@lms/nestjs-common';
 import { createErrorResponse, createSuccessResponse } from '@lms/types';
 import { AssessmentService } from './assessment.service.js';
 import { AssessmentAttemptService } from './assessment-attempt.service.js';
@@ -95,7 +95,7 @@ export class AssessmentAttemptController {
 }
 
 @Controller('api/assessments')
-@UseGuards(AuthGuard, ActiveAccountGuard, InstructorGuard)
+@UseGuards(AuthGuard, ActiveAccountGuard, CreatorGuard)
 export class AssessmentAuthoringController {
   constructor(private readonly attemptService: AssessmentAttemptService) {}
 

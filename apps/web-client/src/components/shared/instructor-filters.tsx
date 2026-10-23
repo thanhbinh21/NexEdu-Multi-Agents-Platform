@@ -26,7 +26,7 @@ export function InstructorFilters({ initialQ, initialSortBy }: InstructorFilters
     // Reset về trang 1 khi lọc/tìm kiếm mới
     params.set('page', '1');
 
-    router.push(`/instructors?${params.toString()}`);
+    router.push(`/creators?${params.toString()}`);
   };
 
   const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {

@@ -99,7 +99,7 @@ describe('LearningController - getInstructorCourseLearners (Gradebook / Learner 
       params: { courseId: 'course-1' },
       query: {},
       headers: { 'x-trace-id': 'trace-1' },
-      user: { userId: 'intruder-user', userRole: 'INSTRUCTOR' },
+      user: { userId: 'intruder-user', userRole: 'CREATOR' },
     };
 
     const res = await controller.getInstructorCourseLearners(req);
@@ -156,7 +156,7 @@ describe('LearningController - getInstructorCourseLearners (Gradebook / Learner 
       params: { courseId: 'course-1' },
       query: { page: '1', pageSize: '10' },
       headers: { 'x-trace-id': 'trace-1' },
-      user: { userId: 'instructor-1', userRole: 'INSTRUCTOR' },
+      user: { userId: 'instructor-1', userRole: 'CREATOR' },
     };
 
     const res: any = await controller.getInstructorCourseLearners(req);
@@ -245,7 +245,7 @@ describe('LearningController - getInstructorCourseLearners (Gradebook / Learner 
       params: { courseId: 'course-1' },
       query: { page: '1', pageSize: '10' },
       headers: { 'x-trace-id': 'trace-100-percent' },
-      user: { userId: 'instructor-1', userRole: 'INSTRUCTOR' },
+      user: { userId: 'instructor-1', userRole: 'CREATOR' },
     } as any);
 
     expect(res.data.learners[0]).toEqual(expect.objectContaining({

@@ -1,0 +1,93 @@
+'use server';
+
+import { revalidatePath } from 'next/cache';
+import { callApi, type ApiResponse } from '@/lib/api-client';
+
+export type CourseFaqDto = {
+  id: string;
+  courseId: string;
+  courseVersionId: string;
+  lessonId: string | null;
+  question: string;
+  answer: string;
+  revision: number;
+  displayOrder: number;
+  isPublished: boolean;
+  isHidden: boolean;
+  sourceAvailable?: boolean;
+  sourceQuestionId?: string | null;
+  sourceAnswerId?: string | null;
+  updatedAt?: string;
+};
+
+export type CourseFaqReportDto = {
+  id: string;
+  faqId: string;
+  reason: string;
+  status: string;
+  createdAt: string;
+  faq: Pick<CourseFaqDto, 'id' | 'courseId' | 'courseVersionId' | 'lessonId' | 'question' | 'answer' | 'revision' | 'displayOrder' | 'isPublished' | 'isHidden'>;
+};
+
+export async function listCourseFaqsAction(courseId: string, courseVersionId?: string, lessonId?: string) {
+  const params = new URLSearchParams();
+  if (courseVersionId) params.set('courseVersionId', courseVersionId);
+  if (lessonId) params.set('lessonId', lessonId);
+  const query = params.size ? `?${params.toString()}` : '';
+  return callApi<CourseFaqDto[]>(`/learning/api/courses/${encodeURIComponent(courseId)}/faqs${query}`, { method: 'GET' }, true);
+}
+
+export async function createCourseFaqAction(courseId: string, input: {
+  commandId: string;
+  courseVersionId: string;
+  question: string;
+  answer: string;
+  lessonId?: string | null;
+  sourceQuestionId?: string | null;
+  sourceAnswerId?: string | null;
+}): Promise<ApiResponse<CourseFaqDto>> {
+  const result = await callApi<CourseFaqDto>(`/learning/api/courses/${encodeURIComponent(courseId)}/faqs`, {
+    method: 'POST', body: JSON.stringify(input),
+  }, true);
+  revalidatePath(`/creator/studio/courses/${courseId}/faqs`);
+  return result;
+}
+
+export async function updateCourseFaqAction(courseId: string, faqId: string, input: {
+  expectedRevision: number;
+  question: string;
+  answer: string;
+  lessonId?: string | null;
+  sourceQuestionId?: string | null;
+  sourceAnswerId?: string | null;
+  displayOrder: number;
+  isPublished: boolean;
+}): Promise<ApiResponse<CourseFaqDto>> {
+  const result = await callApi<CourseFaqDto>(`/learning/api/courses/${encodeURIComponent(courseId)}/faqs/${encodeURIComponent(faqId)}`, {
+    method: 'PUT', body: JSON.stringify(input),
+  }, true);
+  revalidatePath(`/creator/studio/courses/${courseId}/faqs`);
+  return result;
+}
+
+export async function reportCourseFaqAction(courseId: string, faqId: string, input: { reason: string; idempotencyKey: string }) {
+  return callApi<{ id: string; status: string }>(`/learning/api/courses/${encodeURIComponent(courseId)}/faqs/${encodeURIComponent(faqId)}/reports`, {
+    method: 'POST', body: JSON.stringify(input),
+  }, true);
+}
+
+export async function getAdminCourseFaqReportsAction() {
+  return callApi<CourseFaqReportDto[]>('/learning/api/admin/course-faq-reports', { method: 'GET' }, true);
+}
+
+export async function resolveAdminCourseFaqReportAction(reportId: string, input: {
+  action: 'HIDE' | 'DISMISS';
+  reason: string;
+  expectedRevision?: number;
+}) {
+  const result = await callApi<{ reportId: string; faqId: string; status: string }>(`/learning/api/admin/course-faq-reports/${encodeURIComponent(reportId)}`, {
+    method: 'PATCH', body: JSON.stringify(input),
+  }, true);
+  revalidatePath('/admin/course-faq-reports');
+  return result;
+}

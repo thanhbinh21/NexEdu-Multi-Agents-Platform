@@ -1,5 +1,5 @@
-import { redirect } from 'next/navigation';
+import RegisterPageLayout from '@/components/auth/RegisterPageLayout';
 
 export default function CreatorRegisterPage() {
-  redirect('/creator/apply');
+  return <RegisterPageLayout accountType="CREATOR" />;
 }

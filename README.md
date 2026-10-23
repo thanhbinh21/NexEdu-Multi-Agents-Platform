@@ -67,6 +67,24 @@ pnpm --filter web-client build
 
 Prisma generation có thể chạy với URL placeholder hợp lệ cho mục đích generate. Agent được phép kiểm tra và chạy migration trên Neon development database hiện tại, kể cả reset development data hoặc dựng lại migration baseline khi task cần. Không chạy thao tác này trên production/shared database nếu chưa được yêu cầu rõ.
 
+Payment can run locally while SePay setup is deferred: set `SEPAY_ENABLED=false` in `services/payment-service/.env`. This mode is development-only; priced checkout and SePay webhooks return 503 while the remaining Payment APIs and database readiness stay available. The API token may be stored now without enabling the provider. To enable SePay later, remove this flag or set it to `true` and provide the complete confirmed sandbox configuration. Production cannot use the disabled mode.
+
+### Machine-specific development database targets
+
+When an explicitly authorized development setup uses different Neon endpoints, create the ignored root `development-targets.local.json`. Each owner (`auth`, `learning`, `payment`, `media`, `notification`) may pin `endpointId` (without `-pooler`), `projectId` and `branchId`; use `null` for unknown project/branch metadata. Do not put credentials or URLs in this file. Unlisted owners retain the repository defaults. The guard still checks the exact endpoint, Neon hostname, database, schema and read-only connectivity before database commands. Course cannot be overridden and must use `127.0.0.1:5433/course_db` with `DATABASE_TARGET_MODE=local`.
+
+```json
+{
+  "auth": {
+    "endpointId": "ep-your-authorized-development-endpoint",
+    "projectId": null,
+    "branchId": null
+  }
+}
+```
+
+For a fresh local Course volume, initialize PostgreSQL using an ignored `docker-compose.override.yml` with `POSTGRES_USER=course_user`, `POSTGRES_DB=course_db` and a development-only `POSTGRES_PASSWORD` matching the Course owner ENV. The external volume name is declared in `docker-compose.yml`; create it before the first start. Preserve or import existing development data before applying migrations; startup does not copy data from Neon.
+
 ## Documentation
 
 Product direction, phase tiếp theo, technical invariants và historical evidence map: xem [Master Plan](docs/roadmap/MASTER-PRODUCT-PLAN.md). Source/config và fresh runtime quyết định behavior hiện tại.

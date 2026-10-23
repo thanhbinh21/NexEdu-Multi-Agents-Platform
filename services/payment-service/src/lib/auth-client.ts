@@ -116,7 +116,7 @@ export async function checkCreatorMutationEligibility(
   traceId = '',
 ): Promise<CreatorMutationDecision> {
   const role = String(userRole || '').trim().toUpperCase();
-  if (role !== 'CREATOR' && role !== 'INSTRUCTOR') {
+  if (role !== 'CREATOR') {
     return { allowed: false, statusCode: 403, message: 'Creator credential is not available for mutation' };
   }
 
@@ -158,7 +158,7 @@ export async function checkCreatorMutationEligibility(
     }
     if (!eligible) return { allowed: false, statusCode: 403, message: 'Creator account or credential is not eligible for mutation' };
 
-    const creatorRole = eligibility.role === 'CREATOR' || eligibility.role === 'INSTRUCTOR';
+    const creatorRole = eligibility.role === 'CREATOR';
     const accountStatuses = ['ACTIVE', 'BANNED', 'SUSPENDED'];
     const credentialStatuses = ['ACTIVE', 'REVOKED', 'SUSPENDED'];
     const credentialStatus = eligibility.credentialStatus;
@@ -172,13 +172,13 @@ export async function checkCreatorMutationEligibility(
     if (!Object.prototype.hasOwnProperty.call(eligibility, 'credential')) {
       return { allowed: false, statusCode: 503, message: 'Creator eligibility response is unavailable; mutation remains blocked' };
     }
-    if (eligibility.credential !== null) {
-      if (!eligibility.credential || typeof eligibility.credential !== 'object' || Array.isArray(eligibility.credential)) {
-        return { allowed: false, statusCode: 503, message: 'Creator eligibility response is unavailable; mutation remains blocked' };
-      }
-      if ((eligibility.credential as { status?: unknown }).status !== credentialStatus) {
-        return { allowed: false, statusCode: 503, message: 'Creator eligibility response is unavailable; mutation remains blocked' };
-      }
+    if (!eligibility.credential || typeof eligibility.credential !== 'object' || Array.isArray(eligibility.credential)) {
+      return { allowed: false, statusCode: 503, message: 'Creator eligibility response is unavailable; mutation remains blocked' };
+    }
+    if (typeof (eligibility.credential as { id?: unknown }).id !== 'string'
+      || !(eligibility.credential as { id: string }).id.trim()
+      || (eligibility.credential as { status?: unknown }).status !== credentialStatus) {
+      return { allowed: false, statusCode: 503, message: 'Creator eligibility response is unavailable; mutation remains blocked' };
     }
     return { allowed: true };
   } catch {

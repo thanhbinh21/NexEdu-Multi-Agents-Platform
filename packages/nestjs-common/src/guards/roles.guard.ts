@@ -14,12 +14,12 @@ import { readHeaderValue, readTraceId, readUserContextFromHeaders, type HeaderVa
 export const ROLES_METADATA_KEY = 'roles';
 export const Roles = (...roles: string[]) => SetMetadata(ROLES_METADATA_KEY, roles);
 
-/** Canonical account vocabulary with legacy aliases during the role migration. */
+/** Normalize account role casing and the retained Student-to-Learner alias. */
 export function canonicalRole(role?: string | null): string {
   if (!role || typeof role !== 'string') return '';
   const normalized = role.trim().toLowerCase();
   if (normalized === 'student' || normalized === 'learner') return 'learner';
-  if (normalized === 'instructor' || normalized === 'creator') return 'creator';
+  if (normalized === 'creator') return 'creator';
   if (normalized === 'admin') return 'admin';
   return normalized;
 }
@@ -111,9 +111,9 @@ export class AdminGuard implements CanActivate {
   }
 }
 
-/** Compatibility guard for Creator-only routes (legacy Instructor alias accepted). */
+/** Guard for Creator-only routes; retired Instructor claims are normalized at the Gateway. */
 @Injectable()
-export class InstructorGuard implements CanActivate {
+export class CreatorGuard implements CanActivate {
   canActivate(context: ExecutionContext): boolean {
     const request = context.switchToHttp().getRequest<Request & {
       userId?: string;

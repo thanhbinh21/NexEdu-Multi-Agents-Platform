@@ -28,6 +28,7 @@ interface CreatorItemMappingPanelProps {
   courseId: string;
   courseTitle: string;
   courseVersionId: string;
+  resourceLabel?: string;
 }
 
 interface RoadmapResourceItem {
@@ -42,6 +43,7 @@ interface RoadmapResourceItem {
 export function CreatorItemMappingPanel({
   courseId,
   courseVersionId,
+  resourceLabel = 'khóa học',
 }: CreatorItemMappingPanelProps) {
   const [loading, setLoading] = useState(true);
   const [catalogItems, setCatalogItems] = useState<RoadmapItem[]>([]);
@@ -113,7 +115,7 @@ export function CreatorItemMappingPanel({
 
     const selectedResource = resources.find((r) => r.key === selectedResourceKey);
     if (!selectedResource) {
-      setActionError('Vui lòng chọn tài nguyên/bài học trong khóa học.');
+      setActionError(`Vui lòng chọn tài nguyên/bài học trong ${resourceLabel}.`);
       return;
     }
     if (!targetItemId.trim()) {
@@ -240,9 +242,9 @@ export function CreatorItemMappingPanel({
               <h4 className="font-semibold text-primary">Tạo đề xuất liên kết vào Roadmap</h4>
 
               <div className="space-y-1.5">
-                <label className="font-medium text-foreground">Chọn nội dung trong khóa học:</label>
+                <label className="font-medium text-foreground">Chọn nội dung trong {resourceLabel}:</label>
                 <select
-                  aria-label="Chọn nội dung trong khóa học"
+                  aria-label={`Chọn nội dung trong ${resourceLabel}`}
                   disabled={Boolean(editingId)}
                   value={selectedResourceKey}
                   onChange={(e) => setSelectedResourceKey(e.target.value)}

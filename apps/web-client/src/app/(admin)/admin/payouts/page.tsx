@@ -173,7 +173,7 @@ export default function AdminPayoutsPage() {
             <div className="grid gap-3 sm:grid-cols-3">
               <div className="relative">
                 <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-                <Input placeholder="Lọc theo instructorId" className="h-10 rounded-xl pl-9" value={instructorFilter} onChange={(event) => setInstructorFilter(event.target.value)} />
+                <Input placeholder="Lọc theo Creator ID" className="h-10 rounded-xl pl-9" value={instructorFilter} onChange={(event) => setInstructorFilter(event.target.value)} />
               </div>
               <Select
                 aria-label="Lọc theo trạng thái"

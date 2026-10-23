@@ -6,7 +6,7 @@ vi.mock('../../src/lib/http.js', () => authHttpMock);
 vi.mock('@lms/nestjs-common', () => ({
   canonicalRole: (role: string | undefined) => {
     const normalized = String(role || '').trim().toLowerCase();
-    if (normalized === 'instructor') return 'creator';
+    if (normalized === 'creator') return 'creator';
     if (normalized === 'student') return 'learner';
     return normalized;
   },
@@ -32,7 +32,7 @@ const eligibleResponse = {
     role: 'CREATOR',
     accountStatus: 'ACTIVE',
     credentialStatus: 'ACTIVE',
-    credential: { status: 'ACTIVE' },
+    credential: { id: 'credential-1', status: 'ACTIVE' },
     applicationStatus: 'approved',
     applicationId: 'application-1',
   },
@@ -45,16 +45,25 @@ describe('Learning Creator mutation eligibility client', () => {
   it('allows only a successful Auth response with boolean eligible true', async () => {
     authHttpMock.fetchWithTimeout.mockResolvedValueOnce(authResponse(200, eligibleResponse));
 
-    await expect(checkCreatorMutationEligibility('creator-1', 'INSTRUCTOR', 'trace-eligibility')).resolves.toEqual({ allowed: true });
+    await expect(checkCreatorMutationEligibility('creator-1', 'CREATOR', 'trace-eligibility')).resolves.toEqual({ allowed: true });
   });
 
-  it('allows an approved legacy Creator without a credential row when Auth reports ACTIVE credential status', async () => {
+  it('rejects the retired Instructor role without consulting Auth', async () => {
+    await expect(checkCreatorMutationEligibility('creator-1', 'INSTRUCTOR', 'trace-retired-role'))
+      .resolves.toMatchObject({ allowed: false, statusCode: 403 });
+    expect(authHttpMock.fetchWithTimeout).not.toHaveBeenCalled();
+  });
+
+  it('fails closed when Auth reports ACTIVE without a credential row', async () => {
     authHttpMock.fetchWithTimeout.mockResolvedValueOnce(authResponse(200, {
       ...eligibleResponse,
       data: { ...eligibleResponse.data, credential: null },
     }));
 
-    await expect(checkCreatorMutationEligibility('creator-1', 'CREATOR', 'trace-legacy-credential')).resolves.toEqual({ allowed: true });
+    await expect(checkCreatorMutationEligibility('creator-1', 'CREATOR', 'trace-missing-current-credential')).resolves.toMatchObject({
+      allowed: false,
+      statusCode: 503,
+    });
   });
 
   it('returns 503 when a positive eligibility response omits the credential field', async () => {

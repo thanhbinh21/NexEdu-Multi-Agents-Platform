@@ -9,6 +9,14 @@ const nextConfig: NextConfig = {
       { source: '/dashboard/roadmaps', destination: '/roadmaps', permanent: false },
       { source: '/dashboard/my-roadmaps', destination: '/my-roadmaps', permanent: false },
       { source: '/help', destination: '/support', permanent: false },
+      { source: '/studio', destination: '/creator/studio', permanent: true },
+      { source: '/instructor', destination: '/creator/studio', permanent: true },
+      { source: '/instructor/:path*', destination: '/creator/studio/:path*', permanent: true },
+      { source: '/instructors', destination: '/creators', permanent: true },
+      { source: '/instructors/:path*', destination: '/creators/:path*', permanent: true },
+      { source: '/admin/instructor-requests', destination: '/admin/creator-applications', permanent: true },
+      { source: '/admin/instructor-requests/:path*', destination: '/admin/creator-applications/:path*', permanent: true },
+      { source: '/become-instructor', destination: '/creator/apply', permanent: true },
     ];
   },
   experimental: {

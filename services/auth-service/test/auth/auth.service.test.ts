@@ -84,13 +84,13 @@ describe('AuthService containment policy', () => {
 
   afterEach(() => vi.unstubAllEnvs());
 
-  it('always registers a learner even when a legacy accountType requests Creator', async () => {
+  it('registers a new Creator identity with the Creator role when accountType is Creator', async () => {
     prisma.user.findUnique.mockResolvedValue({
-      id: 'learner-1', email: 'creator@example.test', password: 'hashed-new-password', name: 'Creator', username: 'creator', avatar: null,
-      role: 'LEARNER', status: 'ACTIVE',
+      id: 'creator-1', email: 'creator@example.test', password: 'hashed-new-password', name: 'Creator', username: 'creator', avatar: null,
+      role: 'CREATOR', status: 'ACTIVE',
     });
     prisma.user.create.mockResolvedValue({
-      id: 'learner-1', email: 'creator@example.test', name: 'Creator', username: 'creator', role: 'LEARNER', createdAt: new Date(),
+      id: 'creator-1', email: 'creator@example.test', name: 'Creator', username: 'creator', role: 'CREATOR', createdAt: new Date(),
     });
     prisma.refreshToken.create.mockResolvedValue({ id: 'refresh-1' });
 
@@ -99,9 +99,11 @@ describe('AuthService containment policy', () => {
     }, 'trace-register');
 
     expect(result.success).toBe(true);
+    expect(result.data.user.role).toBe('CREATOR');
     expect(prisma.user.create).toHaveBeenCalledWith(expect.objectContaining({
-      data: expect.objectContaining({ role: 'LEARNER' }),
+      data: expect.objectContaining({ role: 'CREATOR' }),
     }));
+    expect(authMocks.generateTokenPair).toHaveBeenCalledWith(expect.objectContaining({ userId: 'creator-1', role: 'CREATOR' }), 'test-secret');
   });
 
   it('does not mint a registration refresh session if the new account is suspended before issuance', async () => {
@@ -116,6 +118,7 @@ describe('AuthService containment policy', () => {
     await expect(service.register({ email: 'learner@example.test', password: 'password123', name: 'Learner' }, 'trace-register-suspended-race'))
       .rejects.toMatchObject({ status: 403 });
 
+    expect(prisma.user.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ role: 'LEARNER' }) }));
     expect(prisma.$executeRawUnsafe).toHaveBeenCalledWith(
       'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', 'auth-session:user:learner-1',
     );

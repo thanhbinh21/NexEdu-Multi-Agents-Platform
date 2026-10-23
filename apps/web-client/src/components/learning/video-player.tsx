@@ -154,6 +154,7 @@ export function VideoPlayer({
         const result = await updateLessonProgressAction(lessonId, {
           lastPosition: position,
           courseId,
+          mediaDurationSec: mediaDurationRef.current || undefined,
         });
         if (result.success) persistedPositionRef.current = position;
         return { success: result.success, message: result.message };

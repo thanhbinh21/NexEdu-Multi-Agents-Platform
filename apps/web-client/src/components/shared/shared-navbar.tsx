@@ -44,7 +44,6 @@ function roleLabel(role?: string) {
   switch ((role || '').toUpperCase()) {
     case 'ADMIN':
       return 'Quản trị viên';
-    case 'INSTRUCTOR':
     case 'CREATOR':
       return 'Creator';
     case 'STUDENT':
@@ -72,9 +71,9 @@ export function SharedNavbar() {
   const registerHref = withReturnIntent('/register', returnTo);
 
   const normalizedRole = (user?.role || '').toUpperCase();
-  const isCreator = normalizedRole === 'INSTRUCTOR' || normalizedRole === 'CREATOR';
+  const isCreator = normalizedRole === 'CREATOR';
   const isLearner = normalizedRole === 'STUDENT' || normalizedRole === 'LEARNER';
-  const primaryHref = normalizedRole === 'ADMIN' ? '/admin' : isCreator ? '/studio' : '/dashboard';
+  const primaryHref = normalizedRole === 'ADMIN' ? '/admin' : isCreator ? '/creator/studio' : '/dashboard';
   const primaryLabel = normalizedRole === 'ADMIN' ? 'Admin' : isCreator ? 'Creator Studio' : 'Tổng quan học tập';
   const PrimaryIcon = isCreator ? Clapperboard : LayoutDashboard;
 

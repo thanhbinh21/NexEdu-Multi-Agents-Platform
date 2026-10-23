@@ -1,9 +1,9 @@
-import { Controller, Get, Post, Req, ServiceUnavailableException, UseGuards } from '@nestjs/common';
+import { Controller, Get, Patch, Post, Put, Req, ServiceUnavailableException, UseGuards } from '@nestjs/common';
 import type { ApiResponse } from '@lms/types';
 import { creatorAllowsDedicatedQa } from '@lms/types';
 import { logger } from '@lms/logger';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { getCourseById, getLessonById, getCourseVersionById } from '../lib/course-client.js';
+import { getCourseById, getLessonById, getCourseVersionById, type CourseVersionInfo } from '../lib/course-client.js';
 import { checkCreatorMutationEligibility, getUsersBatch } from '../lib/auth-client.js';
 import { AdminGuard, AuthGuard, InternalGuard, InternalScopes, hashEvidence } from '@lms/nestjs-common';
 import { type Request, createResponseAdapter } from '../common/http.js';
@@ -34,6 +34,7 @@ type RestoreEnrollmentEvidence =
   | ({ type: 'PAYMENT' } & PaymentEntitlementEvidence);
 
 class RestoreEnrollmentConflictError extends Error {}
+class CourseFaqConflictError extends Error {}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -88,6 +89,18 @@ function isPrismaUniqueConflict(error: unknown): boolean {
   return isRecord(error) && error.code === 'P2002';
 }
 
+function isLegacyQaPolicy(version: CourseVersionInfo | null | undefined): boolean {
+  return Boolean(version
+    && (version.creatorContent === null || version.creatorContent === undefined)
+    && (version.completionPolicy?.supportPromise === null || version.completionPolicy?.supportPromise === undefined));
+}
+
+function versionContainsLesson(version: CourseVersionInfo, lessonId: string): boolean {
+  return version.sections.some((section) => section.lessons.some((lesson) =>
+    lesson.id === lessonId || lesson.stableLessonKey === lessonId || lesson.stableLessonKey === `lesson:${lessonId}`,
+  ));
+}
+
 function maskPublicName(name: string | null): string | null {
   if (!name) return null;
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -101,6 +114,137 @@ export class LearningController {
     private readonly prisma: PrismaService,
     private readonly completionService: CompletionService,
   ) {}
+
+  private async authorizeCourseFaqMutation(courseId: string, userId: string, userRole: string, traceId: string): Promise<{
+    allowed: boolean;
+    statusCode: number;
+    message: string;
+    isAdmin: boolean;
+    course?: Awaited<ReturnType<typeof getCourseById>>;
+  }> {
+    if (userRole === 'ADMIN') return { allowed: true, statusCode: 200, message: 'Admin', isAdmin: true };
+    if (userRole !== 'CREATOR') {
+      return { allowed: false, statusCode: 403, message: 'Chỉ Creator sở hữu Course hoặc Admin được biên tập FAQ', isAdmin: false };
+    }
+
+    let course;
+    try {
+      course = await getCourseById(courseId, { throwOnUnavailable: true });
+    } catch {
+      return { allowed: false, statusCode: 503, message: 'Course owner is unavailable; retry FAQ editing', isAdmin: false };
+    }
+    if (!course) return { allowed: false, statusCode: 404, message: 'Course not found', isAdmin: false };
+    if (course.instructorId !== userId) {
+      return { allowed: false, statusCode: 403, message: 'Bạn không sở hữu Course này', isAdmin: false, course };
+    }
+
+    const eligibility = await checkCreatorMutationEligibility(userId, userRole, traceId);
+    if (!eligibility.allowed) {
+      return { allowed: false, statusCode: eligibility.statusCode, message: eligibility.message, isAdmin: false, course };
+    }
+    return { allowed: true, statusCode: 200, message: 'Owner', isAdmin: false, course };
+  }
+
+  private async resolveFaqCourseVersion(courseId: string, courseVersionId: string, traceId: string): Promise<{
+    version?: CourseVersionInfo;
+    error?: { statusCode: number; message: string };
+  }> {
+    let version: CourseVersionInfo | null;
+    try {
+      version = await getCourseVersionById(courseVersionId, { throwOnUnavailable: true });
+    } catch {
+      return { error: { statusCode: 503, message: 'CourseVersion owner is unavailable; retry FAQ editing' } };
+    }
+    if (!version || version.courseId !== courseId) {
+      return { error: { statusCode: 404, message: 'CourseVersion not found' } };
+    }
+    return { version };
+  }
+
+  private async validateCourseFaqSource(params: {
+    courseId: string;
+    courseVersionId: string;
+    sourceQuestionId?: string | null;
+    sourceAnswerId?: string | null;
+  }): Promise<boolean> {
+    const { courseId, courseVersionId, sourceQuestionId, sourceAnswerId } = params;
+    if (!sourceQuestionId && !sourceAnswerId) return true;
+    if (!sourceQuestionId || !sourceAnswerId) return false;
+
+    const question = await this.prisma.question.findFirst({
+      where: {
+        id: sourceQuestionId,
+        courseId,
+        courseVersionId,
+        visibility: 'COURSE',
+        isHidden: false,
+        deletedAt: null,
+      },
+      select: { id: true },
+    });
+    if (!question) return false;
+    const answer = await this.prisma.answer.findFirst({
+      where: {
+        id: sourceAnswerId,
+        questionId: sourceQuestionId,
+        isInstructor: true,
+        isHidden: false,
+        deletedAt: null,
+      },
+      select: { id: true },
+    });
+    return Boolean(answer);
+  }
+
+  private async annotateCourseFaqSources(faqs: Array<Record<string, any>>): Promise<Array<Record<string, any>>> {
+    const sourcedFaqs = faqs.filter((faq) => faq.sourceQuestionId || faq.sourceAnswerId);
+    if (sourcedFaqs.length === 0) return faqs.map((faq) => ({ ...faq, sourceAvailable: true }));
+    const questionIds = Array.from(new Set(sourcedFaqs.flatMap((faq) => faq.sourceQuestionId ? [faq.sourceQuestionId] : [])));
+    const answerIds = Array.from(new Set(sourcedFaqs.flatMap((faq) => faq.sourceAnswerId ? [faq.sourceAnswerId] : [])));
+    const [questions, answers] = await Promise.all([
+      this.prisma.question.findMany({
+        where: { id: { in: questionIds }, visibility: 'COURSE', isHidden: false, deletedAt: null },
+        select: { id: true, courseId: true, courseVersionId: true },
+      }),
+      this.prisma.answer.findMany({
+        where: { id: { in: answerIds }, isInstructor: true, isHidden: false, deletedAt: null },
+        select: { id: true, questionId: true },
+      }),
+    ]);
+    const questionById = new Map(questions.map((question: any) => [question.id, question]));
+    const answerById = new Map(answers.map((answer: any) => [answer.id, answer]));
+    return faqs.map((faq) => {
+      if (!faq.sourceQuestionId && !faq.sourceAnswerId) return { ...faq, sourceAvailable: true };
+      const question = questionById.get(faq.sourceQuestionId);
+      const answer = answerById.get(faq.sourceAnswerId);
+      const sourceAvailable = Boolean(question && answer
+        && question.courseId === faq.courseId
+        && question.courseVersionId === faq.courseVersionId
+        && answer.questionId === faq.sourceQuestionId);
+      return { ...faq, sourceAvailable };
+    });
+  }
+
+  private toCourseFaqDto(faq: Record<string, any>, editorView: boolean) {
+    return {
+      id: faq.id,
+      courseId: faq.courseId,
+      courseVersionId: faq.courseVersionId,
+      lessonId: faq.lessonId ?? null,
+      question: faq.question,
+      answer: faq.answer,
+      revision: faq.revision,
+      displayOrder: faq.displayOrder,
+      isPublished: faq.isPublished,
+      isHidden: Boolean(faq.hiddenAt),
+      updatedAt: faq.updatedAt instanceof Date ? faq.updatedAt.toISOString() : faq.updatedAt,
+      ...(editorView ? {
+        sourceAvailable: faq.sourceAvailable ?? true,
+        sourceQuestionId: faq.sourceQuestionId ?? null,
+        sourceAnswerId: faq.sourceAnswerId ?? null,
+      } : {}),
+    };
+  }
 
   // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -177,7 +321,7 @@ export class LearningController {
       if (!canPreviewAsOwnerOrAdmin
         && !hasActiveLearnerPin
         && course.instructorId === userId
-        && ['CREATOR', 'INSTRUCTOR'].includes(actorRole)) {
+        && actorRole === 'CREATOR') {
         const eligibility = await checkCreatorMutationEligibility(userId, actorRole, traceId);
         if (!eligibility.allowed && eligibility.statusCode === 503) {
           throw new ServiceUnavailableException(eligibility.message);
@@ -698,10 +842,11 @@ export class LearningController {
     const traceId = (req.headers['x-trace-id'] as string) || '';
     const userId = req.user?.userId || '';
     const { lessonId } = req.params;
-    const { lastWatched, courseId: requestedCourseId, revision } = (req.body ?? {}) as {
+    const { lastWatched, courseId: requestedCourseId, revision, mediaDurationSec } = (req.body ?? {}) as {
       lastWatched?: number;
       courseId?: string;
       revision?: number;
+      mediaDurationSec?: number;
     };
 
     try {
@@ -738,9 +883,22 @@ export class LearningController {
       if (!version || !versionLesson || version.courseId !== courseId) {
         return res.status(409).json({ success: false, code: 409, message: 'Bài học không thuộc phiên bản đã ghi danh', data: null, trace_id: traceId });
       }
+      if (mediaDurationSec !== undefined && (
+        typeof mediaDurationSec !== 'number'
+        || !Number.isFinite(mediaDurationSec)
+        || mediaDurationSec < 1
+        || mediaDurationSec > 86_400
+      )) {
+        return res.status(400).json({
+          success: false, code: 400, message: 'mediaDurationSec must be between 1 and 86400 seconds', data: null, trace_id: traceId,
+        });
+      }
+      const progressDuration = versionLesson.type === 'VIDEO' && mediaDurationSec !== undefined
+        ? Math.floor(mediaDurationSec)
+        : versionLesson.duration;
       const nextPosition = Math.min(
         Math.max(0, Number.isFinite(lastWatched) ? Math.floor(lastWatched ?? 0) : 0),
-        Math.max(0, versionLesson.duration),
+        Math.max(0, progressDuration),
       );
       const existingResume = await this.prisma.lessonResumeState.findUnique({
         where: { enrollmentId_lessonVersionId: { enrollmentId: enrollment.id, lessonVersionId: versionLesson.id } },
@@ -1882,14 +2040,24 @@ export class LearningController {
         courseTitle: course?.title || null,
         courseSlug: course?.slug || null,
         lessonTitle: lesson?.title || null,
-        answers: (question.answers || []).map((answer: any) => ({
-          ...answer,
-          userName: usersMap[answer.userId]?.name || 'Người dùng',
-          userRole: usersMap[answer.userId]?.role || 'STUDENT',
-          isInstructor: usersMap[answer.userId]?.role === 'INSTRUCTOR' || usersMap[answer.userId]?.role === 'CREATOR' || usersMap[answer.userId]?.role === 'ADMIN',
-        })),
+        answers: (question.answers || []).map((answer: any) => {
+          const userRole = usersMap[answer.userId]?.role || 'STUDENT';
+          const isCreator = userRole === 'CREATOR' || userRole === 'ADMIN';
+          return {
+            ...answer,
+            userName: usersMap[answer.userId]?.name || 'Người dùng',
+            userRole,
+            isCreator,
+            isInstructor: isCreator,
+          };
+        }),
       };
     });
+  }
+
+  private presentQaAnswer(answer: any) {
+    const isCreator = Boolean(answer.isInstructor) || answer.userRole === 'CREATOR' || answer.userRole === 'ADMIN';
+    return { ...answer, isCreator, isInstructor: isCreator };
   }
 
   @Get('api/qa/my')
@@ -1953,17 +2121,17 @@ export class LearningController {
     try {
       const question = await this.prisma.question.findFirst({
         where: { id: questionId, visibility: 'COURSE', deletedAt: null },
-        select: { id: true, courseId: true, userId: true, isHidden: true },
+        select: { id: true, courseId: true, courseVersionId: true, userId: true, isHidden: true },
       });
       if (!question || question.isHidden) {
         return res.status(404).json({ success: false, code: 404, message: 'Question not found', data: null, trace_id: traceId });
       }
 
-      const isAuthor = question.userId === userId;
       const isAdmin = userRole === 'ADMIN';
-      const hasCreatorRole = userRole === 'INSTRUCTOR' || userRole === 'CREATOR';
+      const hasCreatorRole = userRole === 'CREATOR';
+      const isThreadAuthor = question.userId === userId;
       let isCourseOwner = false;
-      if (!isAuthor && !isAdmin && hasCreatorRole && question.courseId) {
+      if (!isAdmin && hasCreatorRole && !isThreadAuthor && question.courseId) {
         let course;
         try {
           course = await getCourseById(question.courseId, { throwOnUnavailable: true });
@@ -1972,9 +2140,34 @@ export class LearningController {
         }
         isCourseOwner = course?.instructorId === userId;
       }
-      const canAccess = isAdmin || isAuthor || isCourseOwner;
-      if (!canAccess) {
-        return res.status(403).json({ success: false, code: 403, message: 'Bạn không có quyền xem thread Q&A này', data: null, trace_id: traceId });
+      if (!isAdmin && !isCourseOwner && !isThreadAuthor) {
+        if (!question.courseId) {
+          return res.status(403).json({ success: false, code: 403, message: 'Bạn không có quyền xem thread Q&A này', data: null, trace_id: traceId });
+        }
+        const enrollment = await this.prisma.enrollment.findUnique({
+          where: { userId_courseId: { userId, courseId: question.courseId } },
+        });
+        if (!enrollment || enrollment.revokedAt) {
+          return res.status(403).json({ success: false, code: 403, message: 'Cần enrollment đang hiệu lực để xem thread Q&A này', data: null, trace_id: traceId });
+        }
+        if (question.courseVersionId) {
+          if (enrollment.courseVersionId !== question.courseVersionId) {
+            return res.status(403).json({ success: false, code: 403, message: 'Thread Q&A này thuộc CourseVersion khác', data: null, trace_id: traceId });
+          }
+        } else if (enrollment.courseVersionId) {
+          let pinnedVersion: CourseVersionInfo | null;
+          try {
+            pinnedVersion = await getCourseVersionById(enrollment.courseVersionId, { throwOnUnavailable: true });
+          } catch {
+            return res.status(503).json({ success: false, code: 503, message: 'Support policy owner is unavailable; retry this thread', data: null, trace_id: traceId });
+          }
+          if (!pinnedVersion || pinnedVersion.courseId !== question.courseId) {
+            return res.status(409).json({ success: false, code: 409, message: 'Pinned course version is unavailable', data: null, trace_id: traceId });
+          }
+          if (!isLegacyQaPolicy(pinnedVersion)) {
+            return res.status(403).json({ success: false, code: 403, message: 'Thread Q&A không thuộc CourseVersion đã ghim', data: null, trace_id: traceId });
+          }
+        }
       }
 
       const questionWithAnswers = await this.prisma.question.findFirst({
@@ -2000,7 +2193,13 @@ export class LearningController {
     const traceId = (req.headers['x-trace-id'] as string) || '';
     const userId = req.user?.userId || '';
     const { courseId } = req.params;
-    const lessonId = req.query.lessonId as string | undefined;
+    const lessonId = typeof req.query.lessonId === 'string' ? req.query.lessonId : undefined;
+    const requestedVersionId = typeof req.query.courseVersionId === 'string' ? req.query.courseVersionId : undefined;
+    const rawSearch = typeof req.query.q === 'string' ? req.query.q : '';
+    const searchTerm = rawSearch.trim();
+    if (searchTerm.length > 120) {
+      return res.status(400).json({ success: false, code: 400, message: 'Từ khóa tìm kiếm tối đa 120 ký tự', data: null, trace_id: traceId });
+    }
 
     try {
       const enrollment = await this.prisma.enrollment.findUnique({
@@ -2010,7 +2209,7 @@ export class LearningController {
       const userRole = String(req.user?.userRole || req.headers['x-user-role'] || '').toUpperCase();
       const isEnrolled = Boolean(enrollment && !enrollment.revokedAt);
       const isAdmin = userRole === 'ADMIN';
-      const hasCreatorRole = userRole === 'INSTRUCTOR' || userRole === 'CREATOR';
+      const hasCreatorRole = userRole === 'CREATOR';
       let isCourseOwner = false;
       if (!isAdmin && hasCreatorRole) {
         let course;
@@ -2033,13 +2232,13 @@ export class LearningController {
         });
       }
 
-      if (isEnrolled && !isAdmin && !isCourseOwner && !enrollment?.courseVersionId) {
+      let pinnedVersion: CourseVersionInfo | null = null;
+      let includesLegacyThreads = false;
+      const isLearnerRead = isEnrolled && !isAdmin && !isCourseOwner;
+      if (isLearnerRead && !enrollment?.courseVersionId) {
         return res.status(409).json({ success: false, code: 409, message: 'Enrollment chưa được pin vào CourseVersion', data: null, trace_id: traceId });
       }
-
-      let includesLegacyThreads = false;
-      if (isEnrolled && !isAdmin && !isCourseOwner && enrollment?.courseVersionId) {
-        let pinnedVersion;
+      if (isLearnerRead && enrollment?.courseVersionId) {
         try {
           pinnedVersion = await getCourseVersionById(enrollment.courseVersionId, { throwOnUnavailable: true });
         } catch {
@@ -2048,23 +2247,60 @@ export class LearningController {
         if (!pinnedVersion || pinnedVersion.courseId !== courseId) {
           return res.status(409).json({ success: false, code: 409, message: 'Pinned course version is unavailable', data: null, trace_id: traceId });
         }
-        includesLegacyThreads = pinnedVersion.creatorContent === null || pinnedVersion.creatorContent === undefined;
+        if (!creatorAllowsDedicatedQa(pinnedVersion.creatorContent, pinnedVersion.completionPolicy?.supportPromise)
+          && !isLegacyQaPolicy(pinnedVersion)) {
+          return res.status(403).json({ success: false, code: 403, message: 'CourseVersion này không bao gồm Q&A', data: null, trace_id: traceId });
+        }
+        includesLegacyThreads = isLegacyQaPolicy(pinnedVersion);
+        if (lessonId && !versionContainsLesson(pinnedVersion, lessonId)) {
+          return res.status(400).json({ success: false, code: 400, message: 'Bài học không thuộc CourseVersion đã ghim', data: null, trace_id: traceId });
+        }
+      }
+      let selectedOwnerVersionId: string | undefined;
+      if (!isLearnerRead && requestedVersionId) {
+        let selectedVersion: CourseVersionInfo | null;
+        try {
+          selectedVersion = await getCourseVersionById(requestedVersionId, { throwOnUnavailable: true });
+        } catch {
+          return res.status(503).json({ success: false, code: 503, message: 'CourseVersion owner is unavailable; retry this Q&A search', data: null, trace_id: traceId });
+        }
+        if (!selectedVersion || selectedVersion.courseId !== courseId) {
+          return res.status(404).json({ success: false, code: 404, message: 'CourseVersion not found', data: null, trace_id: traceId });
+        }
+        selectedOwnerVersionId = selectedVersion.id;
+        if (lessonId && !versionContainsLesson(selectedVersion, lessonId)) {
+          return res.status(400).json({ success: false, code: 400, message: 'Bài học không thuộc CourseVersion đã chọn', data: null, trace_id: traceId });
+        }
       }
 
+      const where: Record<string, unknown> = {
+        courseId,
+        visibility: 'COURSE',
+        deletedAt: null,
+        isHidden: false,
+      };
+      if (isLearnerRead && enrollment?.courseVersionId) {
+        if (includesLegacyThreads) {
+          where.AND = [{ OR: [{ courseVersionId: enrollment.courseVersionId }, { courseVersionId: null }] }];
+        } else {
+          where.courseVersionId = enrollment.courseVersionId;
+        }
+      } else if (isLearnerRead) {
+        where.courseVersionId = null;
+      } else if (selectedOwnerVersionId) {
+        where.courseVersionId = selectedOwnerVersionId;
+      }
+      if (lessonId) where.lessonId = lessonId;
+      if (searchTerm) {
+        where.OR = [
+          { title: { contains: searchTerm, mode: 'insensitive' } },
+          { content: { contains: searchTerm, mode: 'insensitive' } },
+        ];
+      }
+      if (req.query.unanswered === 'true') where.answers = { none: { isHidden: false, deletedAt: null } };
+
       const questions = await this.prisma.question.findMany({
-        where: {
-          courseId,
-          visibility: 'COURSE',
-          deletedAt: null,
-          ...(isEnrolled && !isAdmin && !isCourseOwner && enrollment?.courseVersionId
-            ? includesLegacyThreads
-              ? { OR: [{ courseVersionId: enrollment.courseVersionId }, { courseVersionId: null }] }
-              : { courseVersionId: enrollment.courseVersionId }
-            : {}),
-          ...(lessonId ? { lessonId } : {}),
-          isHidden: false,
-          ...(req.query.unanswered === 'true' ? { answers: { none: { isHidden: false, deletedAt: null } } } : {}),
-        },
+        where,
         include: {
           answers: {
             where: { isHidden: false, deletedAt: null },
@@ -2087,12 +2323,17 @@ export class LearningController {
         ...q,
         userName: usersMap[q.userId]?.name || 'Học viên',
         userRole: usersMap[q.userId]?.role || 'STUDENT',
-        answers: q.answers.map((a) => ({
-          ...a,
-          userName: usersMap[a.userId]?.name || 'Người dùng',
-          userRole: usersMap[a.userId]?.role || 'STUDENT',
-          isInstructor: usersMap[a.userId]?.role === 'INSTRUCTOR' || usersMap[a.userId]?.role === 'CREATOR' || usersMap[a.userId]?.role === 'ADMIN',
-        })),
+        answers: q.answers.map((a) => {
+          const userRole = usersMap[a.userId]?.role || 'STUDENT';
+          const isCreator = userRole === 'CREATOR' || userRole === 'ADMIN';
+          return {
+            ...a,
+            userName: usersMap[a.userId]?.name || 'Người dùng',
+            userRole,
+            isCreator,
+            isInstructor: isCreator,
+          };
+        }),
       }));
 
       return res.status(200).json({
@@ -2114,9 +2355,10 @@ export class LearningController {
     const traceId = (req.headers['x-trace-id'] as string) || '';
     const userId = req.user?.userId || '';
     const { courseId } = req.params;
-    const { title, content, lessonId } = (req.body ?? {}) as { title?: string; content?: string; lessonId?: string };
+    const { title, content, lessonId, idempotencyKey } = (req.body ?? {}) as { title?: string; content?: string; lessonId?: string; idempotencyKey?: string };
 
-    if (!title?.trim() || !content?.trim() || title.trim().length > 200 || content.trim().length > 5000) {
+    if (!title?.trim() || !content?.trim() || title.trim().length > 200 || content.trim().length > 5000
+      || (idempotencyKey !== undefined && !isUuid(idempotencyKey))) {
       return res.status(400).json({ success: false, code: 400, message: 'Title and content are required', data: null, trace_id: traceId });
     }
 
@@ -2141,7 +2383,7 @@ export class LearningController {
       if (!version || version.courseId !== courseId) {
         return res.status(409).json({ success: false, code: 409, message: 'Pinned course version is unavailable', data: null, trace_id: traceId });
       }
-      if (!creatorAllowsDedicatedQa(version.creatorContent)) {
+      if (!creatorAllowsDedicatedQa(version.creatorContent, version.completionPolicy?.supportPromise)) {
         return res.status(403).json({ success: false, code: 403, message: 'Nội dung này không bao gồm Q&A riêng với Creator', data: null, trace_id: traceId });
       }
       if (lessonId) {
@@ -2153,7 +2395,28 @@ export class LearningController {
         }
       }
 
-      const course = await getCourseById(courseId);
+      const normalizedTitle = title.trim();
+      const normalizedContent = content.trim();
+      if (idempotencyKey) {
+        const existing = await this.prisma.question.findUnique({
+          where: { userId_courseId_clientRequestId: { userId, courseId, clientRequestId: idempotencyKey } },
+        });
+        if (existing) {
+          const matches = existing.courseVersionId === enrollment.courseVersionId
+            && existing.lessonId === (lessonId ?? null)
+            && existing.title === normalizedTitle
+            && existing.content === normalizedContent;
+          if (!matches) return res.status(409).json({ success: false, code: 409, message: 'Idempotency key was already used for a different question', data: null, trace_id: traceId });
+          return res.status(200).json({ success: true, code: 200, message: 'Question request already completed', data: existing, trace_id: traceId });
+        }
+      }
+
+      let course;
+      try {
+        course = await getCourseById(courseId, { throwOnUnavailable: true });
+      } catch {
+        return res.status(503).json({ success: false, code: 503, message: 'Course owner is unavailable; retry this question', data: null, trace_id: traceId });
+      }
       if (!course) {
         return res.status(404).json({ success: false, code: 404, message: 'Course not found', data: null, trace_id: traceId });
       }
@@ -2171,8 +2434,9 @@ export class LearningController {
             lessonId,
             enrollmentId: enrollment.id,
             userId,
-            title: title.trim(),
-            content: content.trim(),
+            title: normalizedTitle,
+            content: normalizedContent,
+            ...(idempotencyKey ? { clientRequestId: idempotencyKey } : {}),
             visibility: 'COURSE',
           },
         });
@@ -2200,6 +2464,21 @@ export class LearningController {
       if (err instanceof RestoreEnrollmentConflictError) {
         return res.status(409).json({ success: false, code: 409, message: err.message, data: null, trace_id: traceId });
       }
+      if (idempotencyKey && isPrismaUniqueConflict(err)) {
+        try {
+          const existing = await this.prisma.question.findUnique({
+            where: { userId_courseId_clientRequestId: { userId, courseId, clientRequestId: idempotencyKey } },
+          });
+          if (existing && existing.courseVersionId === (await this.prisma.enrollment.findUnique({ where: { userId_courseId: { userId, courseId } } }))?.courseVersionId
+            && existing.lessonId === (lessonId ?? null) && existing.title === title.trim() && existing.content === content.trim()) {
+            return res.status(200).json({ success: true, code: 200, message: 'Question request already completed', data: existing, trace_id: traceId });
+          }
+          return res.status(409).json({ success: false, code: 409, message: 'Idempotency key was already used for a different question', data: null, trace_id: traceId });
+        } catch (replayError) {
+          logger.error({ err: replayError, traceId, courseId, userId }, 'Question idempotency replay lookup failed');
+          return res.status(503).json({ success: false, code: 503, message: 'Could not verify question request retry', data: null, trace_id: traceId });
+        }
+      }
       return res.status(500).json({ success: false, code: 500, message: 'Internal Server Error', data: null, trace_id: traceId });
     }
   }
@@ -2212,9 +2491,9 @@ export class LearningController {
     const userId = req.user?.userId || '';
     const userRole = String(req.user?.userRole || req.headers['x-user-role'] || 'STUDENT').toUpperCase();
     const { courseId, questionId } = req.params;
-    const { content } = (req.body ?? {}) as { content?: string };
+    const { content, idempotencyKey } = (req.body ?? {}) as { content?: string; idempotencyKey?: string };
 
-    if (!content?.trim() || content.trim().length > 5000) {
+    if (!content?.trim() || content.trim().length > 5000 || (idempotencyKey !== undefined && !isUuid(idempotencyKey))) {
       return res.status(400).json({ success: false, code: 400, message: 'Answer content is required', data: null, trace_id: traceId });
     }
 
@@ -2231,7 +2510,7 @@ export class LearningController {
         where: { userId_courseId: { userId, courseId } },
       });
 
-      const hasCreatorRole = userRole === 'INSTRUCTOR' || userRole === 'CREATOR';
+      const hasCreatorRole = userRole === 'CREATOR';
       let course = null;
       if (hasCreatorRole) {
         try {
@@ -2246,13 +2525,13 @@ export class LearningController {
           return res.status(503).json({ success: false, code: 503, message: 'Course owner is unavailable; retry this answer', data: null, trace_id: traceId });
         }
       }
-      const isInstructor = userRole === 'ADMIN' || course?.instructorId === userId;
+      const canAnswerWithoutEnrollment = userRole === 'ADMIN' || course?.instructorId === userId;
 
-      if ((!enrollment || enrollment.revokedAt) && !isInstructor) {
-        return res.status(403).json({ success: false, code: 403, message: 'Chỉ học viên hoặc giảng viên mới được trả lời', data: null, trace_id: traceId });
+      if ((!enrollment || enrollment.revokedAt) && !canAnswerWithoutEnrollment) {
+        return res.status(403).json({ success: false, code: 403, message: 'Cần enrollment đang hiệu lực hoặc quyền Creator sở hữu Course để trả lời', data: null, trace_id: traceId });
       }
 
-      if (isInstructor && userRole !== 'ADMIN') {
+      if (canAnswerWithoutEnrollment && userRole !== 'ADMIN') {
         const eligibility = await checkCreatorMutationEligibility(userId, userRole, traceId);
         if (!eligibility.allowed) {
           return res.status(eligibility.statusCode).json({
@@ -2267,7 +2546,7 @@ export class LearningController {
 
       if (
         question.courseVersionId &&
-        !isInstructor &&
+        !canAnswerWithoutEnrollment &&
         enrollment?.courseVersionId !== question.courseVersionId
       ) {
         return res.status(403).json({ success: false, code: 403, message: 'Thread Q&A này thuộc phiên bản khóa học khác', data: null, trace_id: traceId });
@@ -2284,10 +2563,10 @@ export class LearningController {
         if (!threadVersion || threadVersion.courseId !== courseId) {
           return res.status(409).json({ success: false, code: 409, message: 'Thread course version is unavailable', data: null, trace_id: traceId });
         }
-        if (!creatorAllowsDedicatedQa(threadVersion.creatorContent)) {
+        if (!creatorAllowsDedicatedQa(threadVersion.creatorContent, threadVersion.completionPolicy?.supportPromise)) {
           return res.status(403).json({ success: false, code: 403, message: 'Nội dung này không bao gồm Q&A riêng với Creator', data: null, trace_id: traceId });
         }
-      } else if (!isInstructor && enrollment?.courseVersionId) {
+      } else if (!canAnswerWithoutEnrollment && enrollment?.courseVersionId) {
         let pinnedVersion;
         try {
           pinnedVersion = await getCourseVersionById(enrollment.courseVersionId, { throwOnUnavailable: true });
@@ -2297,12 +2576,22 @@ export class LearningController {
         if (!pinnedVersion || pinnedVersion.courseId !== courseId) {
           return res.status(409).json({ success: false, code: 409, message: 'Pinned course version is unavailable', data: null, trace_id: traceId });
         }
-        if (pinnedVersion.creatorContent !== null && pinnedVersion.creatorContent !== undefined) {
+        if (!isLegacyQaPolicy(pinnedVersion)) {
           return res.status(403).json({ success: false, code: 403, message: 'Thread Q&A is only available to legacy enrollments', data: null, trace_id: traceId });
         }
       }
+      const normalizedContent = content.trim();
+      if (idempotencyKey) {
+        const existing = await this.prisma.answer.findUnique({
+          where: { userId_questionId_clientRequestId: { userId, questionId, clientRequestId: idempotencyKey } },
+        });
+        if (existing) {
+          if (existing.content !== normalizedContent) return res.status(409).json({ success: false, code: 409, message: 'Idempotency key was already used for a different answer', data: null, trace_id: traceId });
+          return res.status(200).json({ success: true, code: 200, message: 'Answer request already completed', data: this.presentQaAnswer(existing), trace_id: traceId });
+        }
+      }
       const answer = await this.prisma.$transaction(async (tx) => {
-        if (!isInstructor && enrollment) {
+        if (!canAnswerWithoutEnrollment && enrollment) {
           await tx.$queryRaw`SELECT id FROM "enrollments" WHERE id = ${enrollment.id} FOR UPDATE`;
           const current = await tx.enrollment.findUnique({ where: { id: enrollment.id } });
           if (!current || current.revokedAt || current.courseVersionId !== enrollment.courseVersionId) {
@@ -2315,8 +2604,9 @@ export class LearningController {
             enrollmentId: enrollment?.id ?? null,
             userId,
             userRole,
-            content: content.trim(),
-            isInstructor,
+            content: normalizedContent,
+            isInstructor: canAnswerWithoutEnrollment,
+            ...(idempotencyKey ? { clientRequestId: idempotencyKey } : {}),
           },
         });
 
@@ -2325,7 +2615,7 @@ export class LearningController {
           data: { isAnswered: true },
         });
 
-        if (isInstructor && question.userId !== userId) {
+        if (canAnswerWithoutEnrollment && question.userId !== userId) {
           await enqueueQaAnswerCreatedOutbox(tx, {
             answer_id: created.id,
             question_id: question.id,
@@ -2345,12 +2635,26 @@ export class LearningController {
         success: true,
         code: 201,
         message: 'Answer created successfully',
-        data: answer,
+        data: this.presentQaAnswer(answer),
         trace_id: traceId,
       });
     } catch (err) {
       if (err instanceof RestoreEnrollmentConflictError) {
         return res.status(409).json({ success: false, code: 409, message: err.message, data: null, trace_id: traceId });
+      }
+      if (idempotencyKey && isPrismaUniqueConflict(err)) {
+        try {
+          const existing = await this.prisma.answer.findUnique({
+            where: { userId_questionId_clientRequestId: { userId, questionId, clientRequestId: idempotencyKey } },
+          });
+          if (existing?.content === content.trim()) {
+          return res.status(200).json({ success: true, code: 200, message: 'Answer request already completed', data: this.presentQaAnswer(existing), trace_id: traceId });
+          }
+          return res.status(409).json({ success: false, code: 409, message: 'Idempotency key was already used for a different answer', data: null, trace_id: traceId });
+        } catch (replayError) {
+          logger.error({ err: replayError, traceId, courseId, questionId, userId }, 'Answer idempotency replay lookup failed');
+          return res.status(503).json({ success: false, code: 503, message: 'Could not verify answer request retry', data: null, trace_id: traceId });
+        }
       }
       return res.status(500).json({ success: false, code: 500, message: 'Internal Server Error', data: null, trace_id: traceId });
     }
@@ -2371,5 +2675,383 @@ export class LearningController {
     });
     if (updated.count === 0) return res.status(404).json({ success: false, code: 404, message: 'Question not found', data: null, trace_id: traceId });
     return res.status(200).json({ success: true, code: 200, message: 'Question hidden', data: { questionId: req.params.questionId, reason }, trace_id: traceId });
+  }
+
+  @Get('api/courses/:courseId/faqs')
+  @UseGuards(AuthGuard, ActiveAccountGuard)
+  async listCourseFaqs(@Req() req: Request) {
+    const res = createResponseAdapter(req);
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const userId = req.user?.userId || '';
+    const userRole = String(req.user?.userRole || req.headers['x-user-role'] || '').toUpperCase();
+    const { courseId } = req.params;
+    const requestedVersionId = typeof req.query.courseVersionId === 'string' ? req.query.courseVersionId : undefined;
+    const lessonId = typeof req.query.lessonId === 'string' ? req.query.lessonId : undefined;
+
+    try {
+      const isAdmin = userRole === 'ADMIN';
+      let isEditorView = isAdmin;
+      let courseVersionId: string | undefined;
+      let course: Awaited<ReturnType<typeof getCourseById>> = null;
+
+      if (isAdmin) {
+        courseVersionId = requestedVersionId;
+      } else if (userRole === 'CREATOR') {
+        try {
+          course = await getCourseById(courseId, { throwOnUnavailable: true });
+        } catch {
+          return res.status(503).json({ success: false, code: 503, message: 'Course owner is unavailable; retry FAQ list', data: null, trace_id: traceId });
+        }
+        if (!course) return res.status(404).json({ success: false, code: 404, message: 'Course not found', data: null, trace_id: traceId });
+        if (course.instructorId === userId) {
+          isEditorView = true;
+          courseVersionId = requestedVersionId || course.activeVersionId || undefined;
+        }
+      }
+
+      if (!isEditorView) {
+        const enrollment = await this.prisma.enrollment.findUnique({ where: { userId_courseId: { userId, courseId } } });
+        if (!enrollment || enrollment.revokedAt) {
+          return res.status(403).json({ success: false, code: 403, message: 'Cần enrollment đang hiệu lực để xem FAQ', data: null, trace_id: traceId });
+        }
+        if (!enrollment.courseVersionId) {
+          return res.status(409).json({ success: false, code: 409, message: 'Enrollment chưa được pin vào CourseVersion', data: null, trace_id: traceId });
+        }
+        courseVersionId = enrollment.courseVersionId;
+      }
+
+      let faqVersion: CourseVersionInfo | null = null;
+      if (courseVersionId) {
+        const versionResult = await this.resolveFaqCourseVersion(courseId, courseVersionId, traceId);
+        if (versionResult.error) {
+          return res.status(versionResult.error.statusCode).json({ success: false, code: versionResult.error.statusCode, message: versionResult.error.message, data: null, trace_id: traceId });
+        }
+        faqVersion = versionResult.version ?? null;
+        if (lessonId && faqVersion && !versionContainsLesson(faqVersion, lessonId)) {
+          return res.status(400).json({ success: false, code: 400, message: 'Bài học không thuộc CourseVersion đã chọn', data: null, trace_id: traceId });
+        }
+      } else if (!isAdmin) {
+        return res.status(409).json({ success: false, code: 409, message: 'Course chưa có CourseVersion để đọc FAQ', data: null, trace_id: traceId });
+      }
+
+      const where: Record<string, unknown> = { courseId };
+      if (courseVersionId) where.courseVersionId = courseVersionId;
+      if (lessonId) where.lessonId = lessonId;
+      if (!isEditorView) {
+        where.isPublished = true;
+        where.hiddenAt = null;
+      }
+      const faqs = await this.prisma.courseFaq.findMany({
+        where,
+        orderBy: [{ displayOrder: 'asc' }, { createdAt: 'asc' }],
+      });
+      const withSourceStatus = await this.annotateCourseFaqSources(faqs);
+      const visibleFaqs = isEditorView
+        ? withSourceStatus
+        : withSourceStatus.filter((faq) => faq.sourceAvailable && !faq.hiddenAt);
+      return res.status(200).json({
+        success: true, code: 200, message: 'Course FAQs fetched',
+        data: visibleFaqs.map((faq) => this.toCourseFaqDto(faq, isEditorView)), trace_id: traceId,
+      });
+    } catch (err) {
+      logger.error({ err, courseId, userId, traceId }, 'listCourseFaqs failed');
+      return res.status(500).json({ success: false, code: 500, message: 'Internal Server Error', data: null, trace_id: traceId });
+    }
+  }
+
+  @Post('api/courses/:courseId/faqs')
+  @UseGuards(AuthGuard, ActiveAccountGuard)
+  async createCourseFaq(@Req() req: Request) {
+    const res = createResponseAdapter(req);
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const userId = req.user?.userId || '';
+    const userRole = String(req.user?.userRole || req.headers['x-user-role'] || '').toUpperCase();
+    const { courseId } = req.params;
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const commandId = typeof body.commandId === 'string' ? body.commandId : '';
+    const courseVersionId = typeof body.courseVersionId === 'string' ? body.courseVersionId : '';
+    const question = typeof body.question === 'string' ? body.question.trim() : '';
+    const answer = typeof body.answer === 'string' ? body.answer.trim() : '';
+    const lessonId = typeof body.lessonId === 'string' && body.lessonId.trim() ? body.lessonId.trim() : null;
+    const sourceQuestionId = typeof body.sourceQuestionId === 'string' && body.sourceQuestionId.trim() ? body.sourceQuestionId.trim() : null;
+    const sourceAnswerId = typeof body.sourceAnswerId === 'string' && body.sourceAnswerId.trim() ? body.sourceAnswerId.trim() : null;
+
+    if (!isUuid(commandId) || !courseVersionId || question.length < 5 || question.length > 2_000 || answer.length < 5 || answer.length > 10_000
+      || (body.lessonId !== undefined && body.lessonId !== null && typeof body.lessonId !== 'string')
+      || (body.sourceQuestionId !== undefined && body.sourceQuestionId !== null && typeof body.sourceQuestionId !== 'string')
+      || (body.sourceAnswerId !== undefined && body.sourceAnswerId !== null && typeof body.sourceAnswerId !== 'string')) {
+      return res.status(400).json({ success: false, code: 400, message: 'FAQ fields or commandId are invalid', data: null, trace_id: traceId });
+    }
+    if (Boolean(sourceQuestionId) !== Boolean(sourceAnswerId)) {
+      return res.status(400).json({ success: false, code: 400, message: 'FAQ source question and answer must be selected together', data: null, trace_id: traceId });
+    }
+
+    const authorization = await this.authorizeCourseFaqMutation(courseId, userId, userRole, traceId);
+    if (!authorization.allowed) {
+      return res.status(authorization.statusCode).json({ success: false, code: authorization.statusCode, message: authorization.message, data: null, trace_id: traceId });
+    }
+
+    try {
+      const versionResult = await this.resolveFaqCourseVersion(courseId, courseVersionId, traceId);
+      if (versionResult.error) {
+        return res.status(versionResult.error.statusCode).json({ success: false, code: versionResult.error.statusCode, message: versionResult.error.message, data: null, trace_id: traceId });
+      }
+      const version = versionResult.version!;
+      if (lessonId && !versionContainsLesson(version, lessonId)) {
+        return res.status(400).json({ success: false, code: 400, message: 'Bài học không thuộc CourseVersion đã chọn', data: null, trace_id: traceId });
+      }
+      if (sourceQuestionId && !(await this.validateCourseFaqSource({ courseId, courseVersionId, sourceQuestionId, sourceAnswerId }))) {
+        return res.status(409).json({ success: false, code: 409, message: 'Nguồn FAQ không còn hợp lệ trong CourseVersion này', data: null, trace_id: traceId });
+      }
+
+      const existing = await this.prisma.courseFaq.findUnique({ where: { clientRequestId: commandId } });
+      if (existing) {
+        const sameRequest = existing.courseId === courseId && existing.courseVersionId === courseVersionId
+          && existing.createdById === userId && existing.question === question && existing.answer === answer
+          && existing.lessonId === lessonId && existing.sourceQuestionId === sourceQuestionId && existing.sourceAnswerId === sourceAnswerId;
+        if (!sameRequest) return res.status(409).json({ success: false, code: 409, message: 'commandId đã được dùng cho FAQ khác', data: null, trace_id: traceId });
+        return res.status(200).json({ success: true, code: 200, message: 'FAQ draft already created', data: this.toCourseFaqDto(existing, true), trace_id: traceId });
+      }
+
+      const faq = await this.prisma.courseFaq.create({
+        data: {
+          courseId, courseVersionId, lessonId, question, answer,
+          sourceQuestionId, sourceAnswerId,
+          revision: 0, displayOrder: 0, isPublished: false, clientRequestId: commandId,
+          createdById: userId, updatedById: userId,
+        },
+      });
+      return res.status(201).json({ success: true, code: 201, message: 'FAQ draft created', data: this.toCourseFaqDto(faq, true), trace_id: traceId });
+    } catch (err) {
+      if (isPrismaUniqueConflict(err)) {
+        const replay = await this.prisma.courseFaq.findUnique({ where: { clientRequestId: commandId } });
+        if (replay && replay.courseId === courseId && replay.courseVersionId === courseVersionId && replay.createdById === userId
+          && replay.question === question && replay.answer === answer && replay.lessonId === lessonId
+          && replay.sourceQuestionId === sourceQuestionId && replay.sourceAnswerId === sourceAnswerId) {
+          return res.status(200).json({ success: true, code: 200, message: 'FAQ draft already created', data: this.toCourseFaqDto(replay, true), trace_id: traceId });
+        }
+        return res.status(409).json({ success: false, code: 409, message: 'FAQ draft retry conflicts with an existing command', data: null, trace_id: traceId });
+      }
+      logger.error({ err, courseId, userId, traceId }, 'createCourseFaq failed');
+      return res.status(500).json({ success: false, code: 500, message: 'Internal Server Error', data: null, trace_id: traceId });
+    }
+  }
+
+  @Put('api/courses/:courseId/faqs/:faqId')
+  @UseGuards(AuthGuard, ActiveAccountGuard)
+  async updateCourseFaq(@Req() req: Request) {
+    const res = createResponseAdapter(req);
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const userId = req.user?.userId || '';
+    const userRole = String(req.user?.userRole || req.headers['x-user-role'] || '').toUpperCase();
+    const { courseId, faqId } = req.params;
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const expectedRevision = body.expectedRevision;
+    const question = typeof body.question === 'string' ? body.question.trim() : '';
+    const answer = typeof body.answer === 'string' ? body.answer.trim() : '';
+    const isPublished = body.isPublished;
+    const displayOrder = body.displayOrder;
+
+    if (typeof expectedRevision !== 'number' || !Number.isSafeInteger(expectedRevision) || expectedRevision < 0
+      || question.length < 5 || question.length > 2_000 || answer.length < 5 || answer.length > 10_000
+      || typeof isPublished !== 'boolean' || typeof displayOrder !== 'number' || !Number.isSafeInteger(displayOrder) || displayOrder < 0 || displayOrder > 100_000
+      || (body.lessonId !== undefined && body.lessonId !== null && typeof body.lessonId !== 'string')) {
+      return res.status(400).json({ success: false, code: 400, message: 'FAQ update fields are invalid', data: null, trace_id: traceId });
+    }
+
+    try {
+      const faq = await this.prisma.courseFaq.findUnique({ where: { id: faqId } });
+      if (!faq || faq.courseId !== courseId) return res.status(404).json({ success: false, code: 404, message: 'FAQ not found', data: null, trace_id: traceId });
+      const authorization = await this.authorizeCourseFaqMutation(courseId, userId, userRole, traceId);
+      if (!authorization.allowed) {
+        return res.status(authorization.statusCode).json({ success: false, code: authorization.statusCode, message: authorization.message, data: null, trace_id: traceId });
+      }
+      if (faq.hiddenAt && !authorization.isAdmin) {
+        return res.status(403).json({ success: false, code: 403, message: 'FAQ đang bị ẩn để kiểm duyệt', data: null, trace_id: traceId });
+      }
+      const versionResult = await this.resolveFaqCourseVersion(courseId, faq.courseVersionId, traceId);
+      if (versionResult.error) {
+        return res.status(versionResult.error.statusCode).json({ success: false, code: versionResult.error.statusCode, message: versionResult.error.message, data: null, trace_id: traceId });
+      }
+      const lessonId = Object.prototype.hasOwnProperty.call(body, 'lessonId')
+        ? (typeof body.lessonId === 'string' && body.lessonId.trim() ? body.lessonId.trim() : null)
+        : faq.lessonId;
+      if (lessonId && !versionContainsLesson(versionResult.version!, lessonId)) {
+        return res.status(400).json({ success: false, code: 400, message: 'Bài học không thuộc CourseVersion FAQ này', data: null, trace_id: traceId });
+      }
+      const sourceQuestionId = Object.prototype.hasOwnProperty.call(body, 'sourceQuestionId')
+        ? (typeof body.sourceQuestionId === 'string' && body.sourceQuestionId.trim() ? body.sourceQuestionId.trim() : null)
+        : faq.sourceQuestionId;
+      const sourceAnswerId = Object.prototype.hasOwnProperty.call(body, 'sourceAnswerId')
+        ? (typeof body.sourceAnswerId === 'string' && body.sourceAnswerId.trim() ? body.sourceAnswerId.trim() : null)
+        : faq.sourceAnswerId;
+      if ((Object.prototype.hasOwnProperty.call(body, 'sourceQuestionId') && body.sourceQuestionId !== null && typeof body.sourceQuestionId !== 'string')
+        || (Object.prototype.hasOwnProperty.call(body, 'sourceAnswerId') && body.sourceAnswerId !== null && typeof body.sourceAnswerId !== 'string')
+        || Boolean(sourceQuestionId) !== Boolean(sourceAnswerId)) {
+        return res.status(400).json({ success: false, code: 400, message: 'FAQ source fields are invalid', data: null, trace_id: traceId });
+      }
+      const sourceChanged = Object.prototype.hasOwnProperty.call(body, 'sourceQuestionId') || Object.prototype.hasOwnProperty.call(body, 'sourceAnswerId');
+      if ((isPublished || sourceChanged) && sourceQuestionId
+        && !(await this.validateCourseFaqSource({ courseId, courseVersionId: faq.courseVersionId, sourceQuestionId, sourceAnswerId }))) {
+        return res.status(409).json({ success: false, code: 409, message: 'Nguồn FAQ đã bị ẩn, xóa hoặc không thuộc cùng CourseVersion', data: null, trace_id: traceId });
+      }
+
+      const now = new Date();
+      const changed = await this.prisma.courseFaq.updateMany({
+        where: { id: faqId, courseId, revision: expectedRevision },
+        data: {
+          question, answer, lessonId, sourceQuestionId, sourceAnswerId, displayOrder,
+          isPublished,
+          ...(isPublished ? { publishedById: userId, publishedAt: now } : {}),
+          ...(authorization.isAdmin && faq.hiddenAt ? { hiddenById: null, hiddenAt: null, hiddenReason: null } : {}),
+          updatedById: userId,
+          revision: { increment: 1 },
+        },
+      });
+      if (changed.count === 0) {
+        return res.status(409).json({ success: false, code: 409, message: 'FAQ revision đã thay đổi. Hãy tải bản máy chủ để đối chiếu; nội dung đang sửa vẫn được giữ ở trình duyệt.', data: null, trace_id: traceId });
+      }
+      const updated = await this.prisma.courseFaq.findUnique({ where: { id: faqId } });
+      if (!updated) return res.status(409).json({ success: false, code: 409, message: 'FAQ vừa thay đổi; hãy tải lại trước khi tiếp tục.', data: null, trace_id: traceId });
+      return res.status(200).json({ success: true, code: 200, message: 'FAQ updated', data: this.toCourseFaqDto(updated, true), trace_id: traceId });
+    } catch (err) {
+      logger.error({ err, courseId, faqId, userId, traceId }, 'updateCourseFaq failed');
+      return res.status(500).json({ success: false, code: 500, message: 'Internal Server Error', data: null, trace_id: traceId });
+    }
+  }
+
+  @Post('api/courses/:courseId/faqs/:faqId/reports')
+  @UseGuards(AuthGuard, ActiveAccountGuard)
+  async reportCourseFaq(@Req() req: Request) {
+    const res = createResponseAdapter(req);
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const userId = req.user?.userId || '';
+    const { courseId, faqId } = req.params;
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
+    const idempotencyKey = typeof body.idempotencyKey === 'string' ? body.idempotencyKey : '';
+    if (reason.length < 3 || reason.length > 2_000 || !isUuid(idempotencyKey)) {
+      return res.status(400).json({ success: false, code: 400, message: 'Lý do và idempotencyKey không hợp lệ', data: null, trace_id: traceId });
+    }
+
+    try {
+      const enrollment = await this.prisma.enrollment.findUnique({ where: { userId_courseId: { userId, courseId } } });
+      if (!enrollment || enrollment.revokedAt) {
+        return res.status(403).json({ success: false, code: 403, message: 'Cần enrollment đang hiệu lực để báo cáo FAQ', data: null, trace_id: traceId });
+      }
+      if (!enrollment.courseVersionId) {
+        return res.status(409).json({ success: false, code: 409, message: 'Enrollment chưa được pin vào CourseVersion', data: null, trace_id: traceId });
+      }
+      const versionResult = await this.resolveFaqCourseVersion(courseId, enrollment.courseVersionId, traceId);
+      if (versionResult.error) {
+        return res.status(versionResult.error.statusCode).json({ success: false, code: versionResult.error.statusCode, message: versionResult.error.message, data: null, trace_id: traceId });
+      }
+      const faq = await this.prisma.courseFaq.findUnique({ where: { id: faqId } });
+      if (!faq || faq.courseId !== courseId || faq.courseVersionId !== enrollment.courseVersionId || !faq.isPublished || faq.hiddenAt) {
+        return res.status(404).json({ success: false, code: 404, message: 'FAQ not found', data: null, trace_id: traceId });
+      }
+      const [withSourceStatus] = await this.annotateCourseFaqSources([faq]);
+      if (!withSourceStatus.sourceAvailable) {
+        return res.status(404).json({ success: false, code: 404, message: 'FAQ source is unavailable', data: null, trace_id: traceId });
+      }
+
+      const duplicate = await this.prisma.courseFaqReport.findUnique({ where: { faqId_reporterId: { faqId, reporterId: userId } } });
+      if (duplicate) {
+        return res.status(200).json({ success: true, code: 200, message: 'FAQ report already recorded', data: { id: duplicate.id, status: duplicate.status }, trace_id: traceId });
+      }
+      const report = await this.prisma.courseFaqReport.create({
+        data: { faqId, reporterId: userId, reason, idempotencyKey },
+      });
+      return res.status(201).json({ success: true, code: 201, message: 'FAQ report submitted', data: { id: report.id, status: report.status }, trace_id: traceId });
+    } catch (err) {
+      if (isPrismaUniqueConflict(err)) {
+        const duplicate = await this.prisma.courseFaqReport.findUnique({ where: { faqId_reporterId: { faqId, reporterId: userId } } });
+        if (duplicate) return res.status(200).json({ success: true, code: 200, message: 'FAQ report already recorded', data: { id: duplicate.id, status: duplicate.status }, trace_id: traceId });
+      }
+      logger.error({ err, courseId, faqId, userId, traceId }, 'reportCourseFaq failed');
+      return res.status(500).json({ success: false, code: 500, message: 'Internal Server Error', data: null, trace_id: traceId });
+    }
+  }
+
+  @Get('api/admin/course-faq-reports')
+  @UseGuards(AuthGuard, ActiveAccountGuard, AdminGuard)
+  async listCourseFaqReports(@Req() req: Request) {
+    const res = createResponseAdapter(req);
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    try {
+      const reports = await this.prisma.courseFaqReport.findMany({
+        where: { status: 'OPEN' },
+        include: { faq: { select: {
+          id: true, courseId: true, courseVersionId: true, lessonId: true, question: true, answer: true,
+          revision: true, displayOrder: true, isPublished: true, hiddenAt: true,
+        } } },
+        orderBy: { createdAt: 'asc' },
+      });
+      return res.status(200).json({
+        success: true, code: 200, message: 'FAQ moderation reports fetched',
+        data: reports.map((report: any) => ({
+          id: report.id, faqId: report.faqId, reason: report.reason,
+          status: report.status, createdAt: report.createdAt,
+          faq: {
+            id: report.faq.id, courseId: report.faq.courseId, courseVersionId: report.faq.courseVersionId,
+            lessonId: report.faq.lessonId, question: report.faq.question, answer: report.faq.answer,
+            revision: report.faq.revision, displayOrder: report.faq.displayOrder,
+            isPublished: report.faq.isPublished, isHidden: Boolean(report.faq.hiddenAt),
+          },
+        })), trace_id: traceId,
+      });
+    } catch (err) {
+      logger.error({ err, traceId }, 'listCourseFaqReports failed');
+      return res.status(500).json({ success: false, code: 500, message: 'Internal Server Error', data: null, trace_id: traceId });
+    }
+  }
+
+  @Patch('api/admin/course-faq-reports/:reportId')
+  @UseGuards(AuthGuard, ActiveAccountGuard, AdminGuard)
+  async resolveCourseFaqReport(@Req() req: Request) {
+    const res = createResponseAdapter(req);
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const userId = req.user?.userId || '';
+    const { reportId } = req.params;
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const action = body.action;
+    const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
+    const expectedRevision = typeof body.expectedRevision === 'number' ? body.expectedRevision : undefined;
+    if ((action !== 'HIDE' && action !== 'DISMISS') || reason.length < 3 || reason.length > 2_000
+      || (action === 'HIDE' && (typeof expectedRevision !== 'number' || !Number.isSafeInteger(expectedRevision) || expectedRevision < 0))) {
+      return res.status(400).json({ success: false, code: 400, message: 'Moderation action, reason or revision is invalid', data: null, trace_id: traceId });
+    }
+
+    try {
+      const report = await this.prisma.courseFaqReport.findUnique({ where: { id: reportId }, include: { faq: true } });
+      if (!report || report.status !== 'OPEN') {
+        return res.status(404).json({ success: false, code: 404, message: 'Open FAQ report not found', data: null, trace_id: traceId });
+      }
+      const result = await this.prisma.$transaction(async (tx) => {
+        if (action === 'HIDE') {
+          const hidden = await tx.courseFaq.updateMany({
+            where: { id: report.faqId, revision: expectedRevision, hiddenAt: null },
+            data: {
+              isPublished: false, hiddenById: userId, hiddenAt: new Date(), hiddenReason: reason,
+              updatedById: userId, revision: { increment: 1 },
+            },
+          });
+          if (hidden.count === 0) throw new CourseFaqConflictError('FAQ revision changed or it was already moderated');
+        }
+        const updated = await tx.courseFaqReport.updateMany({
+          where: { id: reportId, status: 'OPEN' },
+          data: { status: action === 'HIDE' ? 'RESOLVED' : 'DISMISSED', resolvedById: userId, resolvedAt: new Date(), resolutionReason: reason },
+        });
+        if (updated.count === 0) throw new CourseFaqConflictError('FAQ report was already resolved');
+        return { reportId, faqId: report.faqId, status: action === 'HIDE' ? 'RESOLVED' : 'DISMISSED' };
+      });
+      return res.status(200).json({ success: true, code: 200, message: 'FAQ report resolved', data: result, trace_id: traceId });
+    } catch (err) {
+      if (err instanceof CourseFaqConflictError) {
+        return res.status(409).json({ success: false, code: 409, message: err.message, data: null, trace_id: traceId });
+      }
+      logger.error({ err, reportId, traceId }, 'resolveCourseFaqReport failed');
+      return res.status(500).json({ success: false, code: 500, message: 'Internal Server Error', data: null, trace_id: traceId });
+    }
   }
 }

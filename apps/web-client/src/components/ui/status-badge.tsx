@@ -24,7 +24,6 @@ export type StatusType =
   | 'REVOKED'
   | 'STUDENT'
   | 'LEARNER'
-  | 'INSTRUCTOR'
   | 'CREATOR'
   | 'ADMIN'
   | (string & {});
@@ -48,7 +47,6 @@ const statusColorMap: Record<string, string> = {
   RETRIED: 'bg-blue-100/90 text-blue-800 border-blue-200/80',
   IN_PROGRESS: 'bg-blue-100/90 text-blue-800 border-blue-200/80',
   CLOSED: 'bg-zinc-100/90 text-zinc-700 border-zinc-200/80',
-  INSTRUCTOR: 'bg-blue-100/90 text-blue-800 border-blue-200/80',
   CREATOR: 'bg-blue-100/90 text-blue-800 border-blue-200/80',
   ADMIN: 'bg-violet-100/90 text-violet-800 border-violet-200/80',
   STUDENT: 'bg-zinc-100/90 text-zinc-700 border-zinc-200/80',
@@ -60,7 +58,6 @@ const statusLabelMap: Record<string, string> = {
   BANNED: 'Bị cấm',
   SUSPENDED: 'Tạm khóa',
   STUDENT: 'Học viên',
-  INSTRUCTOR: 'Creator',
   CREATOR: 'Creator',
   ADMIN: 'Admin',
   LEARNER: 'Học viên',

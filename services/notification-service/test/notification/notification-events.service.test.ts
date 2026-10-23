@@ -133,7 +133,11 @@ describe('NotificationEventsService registered event handlers', () => {
     expect(prisma.notification.upsert).toHaveBeenCalledWith(expect.objectContaining({
       create: expect.objectContaining({
         userId: 'creator-recipient',
-        metadata: expect.objectContaining({ questionId: 'question-1', courseId }),
+        metadata: expect.objectContaining({
+          questionId: 'question-1',
+          courseId,
+          route: `/instructor/qa?courseId=${courseId}&questionId=question-1`,
+        }),
       }),
       update: {},
     }));

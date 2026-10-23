@@ -14,7 +14,7 @@ export { AuthGuard } from './guards/auth.guard';
 export { InternalGuard } from './guards/internal.guard';
 export {
   AdminGuard,
-  InstructorGuard,
+  CreatorGuard,
   Roles,
   RolesGuard,
   ROLES_METADATA_KEY,

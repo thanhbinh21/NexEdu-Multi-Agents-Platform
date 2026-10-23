@@ -166,7 +166,7 @@ export class InstructorController {
    * Lay ho so cua giang vien hien tai
    */
   @Get('profile')
-  @Roles('instructor', 'admin')
+  @Roles('creator', 'admin')
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async getMyInstructorProfile(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
@@ -194,7 +194,7 @@ export class InstructorController {
    * Cap nhat ho so giang vien
    */
   @Put('profile')
-  @Roles('instructor', 'admin')
+  @Roles('creator', 'admin')
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async updateMyInstructorProfile(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();

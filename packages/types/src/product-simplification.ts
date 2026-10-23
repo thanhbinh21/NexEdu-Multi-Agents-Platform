@@ -103,11 +103,25 @@ export function isSingleVideoContent(value: unknown): value is CreatorContentSna
 }
 
 /** Explicit malformed metadata fails closed; only absent metadata is legacy. */
-export function creatorAllowsDedicatedQa(value: unknown): boolean {
-  if (value === null || value === undefined) return true;
-  return isSingleVideoContent(value) && value.support.mode === 'INCLUDED'
-    && Array.isArray(value.support.types) && value.support.types.includes('QA_QUESTION')
-    && typeof value.support.termsSummary === 'string' && value.support.termsSummary.trim().length > 0;
+export function creatorAllowsDedicatedQa(value: unknown, supportPromise?: unknown): boolean {
+  const contentPolicy = value === null || value === undefined
+    ? undefined
+    : isSingleVideoContent(value)
+      ? value.support.mode === 'INCLUDED'
+        && Array.isArray(value.support.types) && value.support.types.includes('QA_QUESTION')
+        && typeof value.support.termsSummary === 'string' && value.support.termsSummary.trim().length > 0
+      : false;
+  const promisePolicy = supportPromise === null || supportPromise === undefined
+    ? undefined
+    : Boolean(supportPromise && typeof supportPromise === 'object' && !Array.isArray(supportPromise)
+      && (supportPromise as { hasDirectSupport?: unknown }).hasDirectSupport === true
+      && Array.isArray((supportPromise as { supportedTypes?: unknown }).supportedTypes)
+      && (supportPromise as { supportedTypes: unknown[] }).supportedTypes.includes('QA_QUESTION'));
+
+  if (contentPolicy !== undefined && promisePolicy !== undefined) {
+    return contentPolicy && promisePolicy;
+  }
+  return contentPolicy ?? promisePolicy ?? true;
 }
 
 export function isCertificateEligible(policy: { schemaVersion?: number; certificateEligible?: boolean }): boolean {

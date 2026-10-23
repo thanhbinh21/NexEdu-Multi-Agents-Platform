@@ -152,7 +152,7 @@ export class PracticeCoachService {
     }
 
     const normalizedRole = String(actor.role || '').toUpperCase();
-    const isOwnerPreview = ['CREATOR', 'INSTRUCTOR'].includes(normalizedRole) && task.createdBy === actor.userId;
+    const isOwnerPreview = normalizedRole === 'CREATOR' && task.createdBy === actor.userId;
     const isAdmin = normalizedRole === 'ADMIN';
     if (!isAdmin && !isOwnerPreview) {
       if (task.status !== 'PUBLISHED') {
