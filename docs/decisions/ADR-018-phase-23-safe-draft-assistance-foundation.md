@@ -1,5 +1,16 @@
 # ADR-018: Phase 23 safe draft-assistance foundation
 
+## Current Creator authoring extension — 2026-10-23
+
+Theo authorization hiện hành tại Master Plan và [Creator Plan 6](../../tasks/plans/creator/06-ai-authoring-assistance.md), Creator metadata được mở Gemini Free Tier trong development/test với brief có cấu trúc và explicit provider consent. Đây là extension riêng; không promote unit assistance, R8/R9 hoặc image generation. Các checkpoint mock-only/no-provider phía dưới là lịch sử đối với extension này.
+
+- Reuse text transport với chế độ `singleAttempt` riêng: đúng một candidate, không retry/fallback, deadline tối đa 30s; default timeout/retry của các consumer cũ không đổi. Cấu hình/key metadata riêng, flag mặc định off, model có Free Tier và xác nhận project chưa billing bắt buộc. Quyền hiện hành và owner boundary giữ nguyên; không tự gửi nội dung riêng tư hoặc fetch URL/media.
+- `CourseMetadataProposal` có thêm GENERATING/FAILED qua additive CHECK migration. Course commit reservation + receipt + quota trước network rồi thả khóa; tối đa 10 lượt/actor/ngày UTC, kể cả lỗi. Replay không dispatch lại. Lỗi/gián đoạn không sinh text giả; manual authoring luôn dùng được.
+- Snapshot `sourceContext` giữ brief/source text theo định dạng có version và source hash; đọc được proposal v1 cũ. Strict output giới hạn đúng field/Chapter ID đã chọn. Creator có thể gửi edited `overrides` đúng tập Apply; receipt hash gồm các giá trị chỉnh, original AI patch bất biến, creatorEdits giữ lineage owner-only. CAS/atomic partial Apply/one revision/immutable published snapshots không đổi.
+- Thumbnail chỉ upload/crop ở Web trong scope này; xác nhận trước upload, kiểm độ phân giải crop nguồn và giữ crop khi lỗi. Media tiếp tục sở hữu file, Course sở hữu draft/version. Không thêm quyền cho AI quyết định publish, price, grading hoặc entitlement.
+
+Bounded Gemini/API/browser evidence đã chạy; usefulness/tiết kiệm thời gian vẫn **HUMAN VALIDATION PENDING**. Contract, test commands và giới hạn cụ thể ở Creator Plan 6.
+
 ## Status
 
 Accepted for implementation; provider evaluation remains `DEFER`.

@@ -284,7 +284,7 @@ test('Step 1 language preserves the saved promise and policy across reload, auto
   await page.goto(`/creator/studio/courses/${courseId}?step=2`);
   const [thumbnailPicker] = await Promise.all([
     page.waitForEvent('filechooser'),
-    page.getByText('Upload ảnh bìa', { exact: true }).click(),
+    page.getByRole('button', { name: 'Chọn ảnh bìa', exact: true }).click(),
   ]);
   await thumbnailPicker.setFiles([]);
   await page.getByPlaceholder('Nhập mô tả chi tiết về khóa học...').fill(description);

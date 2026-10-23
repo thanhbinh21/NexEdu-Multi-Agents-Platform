@@ -42,12 +42,23 @@ export function canonicalMetadataTargets(targets: CreatorMetadataTarget[]): Crea
 
 export const metadataTargetsSchema = z.array(creatorMetadataTargetSchema).min(1).max(52).superRefine(validateTargetSet);
 
+export const creatorMetadataBriefSchema = z.object({
+  topic: z.string().trim().min(3).max(200),
+  audience: z.string().trim().min(5).max(600),
+  outcomes: z.string().trim().min(10).max(2_000),
+  language: z.enum(['vi', 'en']),
+  instructions: z.string().trim().max(1_000).default(''),
+}).strict();
+export type CreatorMetadataBrief = z.infer<typeof creatorMetadataBriefSchema>;
+
 export const createMetadataProposalSchema = z.object({
   commandId: z.string().uuid(),
   expectedRevision: z.number().int().min(0),
-  context: z.string().trim().min(20).max(8_000),
+  context: z.string().trim().max(8_000),
   targets: metadataTargetsSchema,
-}).strict();
+  brief: creatorMetadataBriefSchema.optional(),
+  providerConsent: z.literal(true).optional(),
+}).strict().refine((input) => input.brief || input.context.length >= 20, { path: ['context'], message: 'Provide a structured brief or at least 20 characters of context.' });
 
 export const metadataTextPatchSchema = z.object({
   courseTitle: z.string().trim().min(3).max(120).optional(),
@@ -67,11 +78,12 @@ export const applySelectionSchema = z.object({
   commandId: z.string().uuid(),
   expectedRevision: z.number().int().min(0),
   targets: metadataTargetsSchema,
+  overrides: metadataTextPatchSchema.optional(),
 }).strict();
 
 export interface MetadataAssistanceConfig {
   enabled: boolean;
-  mode: 'disabled' | 'mock';
+  mode: 'disabled' | 'mock' | 'gemini';
   available: boolean;
   invalid: boolean;
 }
@@ -81,15 +93,15 @@ export function readMetadataAssistanceConfig(
 ): MetadataAssistanceConfig {
   const enabledValue = env.COURSE_METADATA_ASSISTANCE_ENABLED?.trim().toLowerCase() ?? 'false';
   const modeValue = env.COURSE_METADATA_ASSISTANCE_MODE?.trim().toLowerCase() ?? 'disabled';
-  const invalid = !['true', 'false'].includes(enabledValue) || !['disabled', 'mock'].includes(modeValue);
+  const invalid = !['true', 'false'].includes(enabledValue) || !['disabled', 'mock', 'gemini'].includes(modeValue);
   const enabled = enabledValue === 'true';
-  const mode = modeValue === 'mock' ? 'mock' : 'disabled';
+  const mode = modeValue === 'gemini' ? 'gemini' : modeValue === 'mock' ? 'mock' : 'disabled';
   const supportedEnvironment = env.NODE_ENV === 'development' || env.NODE_ENV === 'test';
   return {
     enabled,
     mode,
     invalid: invalid || (mode === 'mock' && !supportedEnvironment),
-    available: !invalid && enabled && mode === 'mock' && supportedEnvironment,
+    available: !invalid && enabled && mode !== 'disabled' && supportedEnvironment,
   };
 }
 
