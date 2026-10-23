@@ -31,8 +31,8 @@ describe('runtime environment ownership', () => {
   });
 
   it('keeps deferred provider config with its owner without activating providers', () => {
-    const env = { GEMINI_API_KEY: 'course-learning-fixture', GROQ_API_KEY: 'course-fixture', GOOGLE_CLIENT_SECRET: 'auth-fixture', SMTP_PASS: 'notification-fixture', TRANSCRIPT_WORKER_ENABLED: 'false' };
+    const env = { GEMINI_API_KEY: 'course-learning-fixture', GROQ_API_KEY: 'course-fixture', GOOGLE_CLIENT_SECRET: 'auth-fixture', SMTP_PASS: 'notification-fixture', TRANSCRIPT_WORKER_ENABLED: 'false', COURSE_METADATA_GEMINI_API_KEY: 'metadata-fixture' };
     expect(ownerCommandEnvironment('learning', env)).toEqual({ GEMINI_API_KEY: env.GEMINI_API_KEY, GROQ_API_KEY: env.GROQ_API_KEY });
-    expect(ownerCommandEnvironment('course', env)).toEqual({ GEMINI_API_KEY: env.GEMINI_API_KEY, GROQ_API_KEY: env.GROQ_API_KEY, TRANSCRIPT_WORKER_ENABLED: 'false' });
+    expect(ownerCommandEnvironment('course', env)).toEqual({ GEMINI_API_KEY: env.GEMINI_API_KEY, GROQ_API_KEY: env.GROQ_API_KEY, TRANSCRIPT_WORKER_ENABLED: 'false', COURSE_METADATA_GEMINI_API_KEY: env.COURSE_METADATA_GEMINI_API_KEY });
   });
 });

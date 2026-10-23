@@ -17,6 +17,7 @@ export default defineConfig({
     'creator-qa-faq-workflow.spec.ts',
     'creator-revenue-safety.spec.ts',
     'creator-metadata-assistance.spec.ts',
+    'creator-thumbnail-editing.spec.ts',
   ],
   preserveOutput: 'never',
   use: { ...base.use, trace: 'off', video: 'off', screenshot: 'off' },

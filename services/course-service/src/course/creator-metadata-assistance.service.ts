@@ -1,4 +1,6 @@
-import { ConflictException, ForbiddenException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { generateMetadata, METADATA_PROMPT_VERSION, readMetadataProviderConfig } from './creator-metadata-generation.js';
+import { ProviderAdapterError } from '../draft-assistance/text-provider.js';
 import type { Prisma } from '../generated/prisma/index.js';
 import { z } from 'zod';
 import { checkCreatorMutationEligibility } from '../lib/auth-client.js';
@@ -18,6 +20,7 @@ import {
   readMetadataAssistanceConfig,
   type CreatorMetadataTarget,
   type MetadataAssistanceConfig,
+  type CreatorMetadataBrief,
 } from './creator-metadata-assistance.contract.js';
 
 export interface MetadataAssistanceActor {
@@ -109,21 +112,30 @@ function proposedValue(patch: z.infer<typeof metadataTextPatchSchema>, target: C
 }
 
 function proposalDto(row: ProposalRow, currentRevision: number) {
+  let context = row.sourceContext;
+  let brief: CreatorMetadataBrief | undefined;
+  try {
+    const source = JSON.parse(context);
+    if (source.format === 'creator-brief-v2') { context = source.sourceText; brief = source.brief; }
+  } catch { /* Legacy free-text proposals remain readable. */ }
+  const interrupted = row.status === 'GENERATING' && Date.now() - new Date(row.createdAt).getTime() > 60_000;
   return {
     id: row.id,
     courseId: row.courseId,
     baseDraftRevision: row.baseDraftRevision,
     sourceHash: row.sourceHash,
-    context: row.sourceContext,
+    context,
+    brief,
     targets: row.targets,
     baseValues: row.baseValues,
     patch: row.patch,
+    appliedPatch: asRecord(row.usage).creatorEdits ?? null,
     mode: row.mode,
     model: row.model,
     promptVersion: row.promptVersion,
     schemaVersion: row.schemaVersion,
-    usage: row.usage,
-    status: row.status,
+    usage: interrupted ? { ...asRecord(row.usage), errorCode: 'GENERATION_INTERRUPTED' } : row.usage,
+    status: interrupted ? 'FAILED' : row.status,
     selectedTargets: row.selectedTargets,
     appliedDraftRevision: row.appliedDraftRevision,
     appliedAt: row.appliedAt,
@@ -176,12 +188,14 @@ export class CreatorMetadataAssistanceService {
     await this.authorize(actor);
     await this.assertOwnedCourse(courseId, actor.userId);
     const config = readMetadataAssistanceConfig();
+    const providerReady = config.mode !== 'gemini' || readMetadataProviderConfig().ready;
     return {
-      enabled: config.available,
-      mode: config.available ? 'mock' as const : 'disabled' as const,
-      mockOnly: true,
+      enabled: config.available && providerReady,
+      mode: config.available ? config.mode : 'disabled' as const,
+      mockOnly: config.mode !== 'gemini',
       message: config.invalid ? 'Metadata assistance configuration is unavailable.'
-        : config.available ? 'Deterministic mock. No AI provider is called.'
+        : !providerReady ? 'Chưa cấu hình Gemini Free Tier. Bạn vẫn có thể soạn nội dung thủ công.'
+          : config.available ? config.mode === 'gemini' ? 'Gemini Free Tier. Chỉ gửi brief và nguồn bạn xác nhận.' : 'Deterministic mock. No AI provider is called.'
           : 'Metadata assistance is off. Manual authoring remains available.',
     };
   }
@@ -221,14 +235,18 @@ export class CreatorMetadataAssistanceService {
     expectedRevision: number;
     context: string;
     targets: CreatorMetadataTarget[];
+    brief?: CreatorMetadataBrief;
+    providerConsent?: true;
   }, actor: MetadataAssistanceActor) {
     await this.authorize(actor);
     await this.assertOwnedCourse(courseId, actor.userId);
 
     const targets = canonicalMetadataTargets(input.targets);
-    const sourceContext = input.context.trim();
+    const sourceContext = input.brief
+      ? JSON.stringify({ format: 'creator-brief-v2', brief: input.brief, sourceText: input.context.trim() })
+      : input.context.trim();
     const proposalId = crypto.randomUUID();
-    return runCreatorWorkflowCommand(this.prisma, {
+    const reserved = await runCreatorWorkflowCommand(this.prisma, {
       actorId: actor.userId,
       commandId: input.commandId,
       operation: 'COURSE_METADATA_PROPOSAL_CREATE',
@@ -238,7 +256,11 @@ export class CreatorMetadataAssistanceService {
       payload: { courseId, expectedRevision: input.expectedRevision, sourceContext, targets },
       traceId: actor.traceId,
     }, async (tx) => {
-      this.assertEnabled(readMetadataAssistanceConfig());
+      const config = readMetadataAssistanceConfig();
+      this.assertEnabled(config);
+      if (config.mode === 'gemini' && (!input.brief || !input.providerConsent)) throw new BadRequestException('Hãy nhập chủ đề, đối tượng, đầu ra, ngôn ngữ và xác nhận nội dung được phép gửi tới AI.');
+      const provider = readMetadataProviderConfig();
+      if (config.mode === 'gemini' && !provider.ready) throw new ServiceUnavailableException('Chưa cấu hình Gemini Free Tier cho hỗ trợ nội dung.');
       const locked = await withCourseDraftLock(tx, courseId, input.expectedRevision, { userId: actor.userId, userRole: actor.userRole });
       if (locked.course.status === 'ARCHIVED') throw new ConflictException('Archived Course drafts cannot receive metadata proposals.');
       const previouslyPublished = locked.course.status === 'PUBLISHED' || (await tx.courseVersion.count({
@@ -269,7 +291,14 @@ export class CreatorMetadataAssistanceService {
       const sourceHash = metadataSourceHash({
         actorId: actor.userId, courseId, revision: locked.currentRevision, targets, baseValues, context: sourceContext,
       });
-      const patch = buildDeterministicMockPatch({ targets, context: sourceContext, baseValues });
+      if (config.mode === 'gemini') {
+        // Serialize the per-Creator daily quota across Courses and processes.
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${actor.userId}))`;
+        const today = new Date(); today.setUTCHours(0, 0, 0, 0);
+        const used = await tx.courseMetadataProposal.count({ where: { actorId: actor.userId, mode: 'gemini', createdAt: { gte: today } } });
+        if (used >= 10) throw new ServiceUnavailableException('Đã đạt giới hạn 10 lượt tạo mỗi ngày. Bạn vẫn có thể soạn và lưu thủ công.');
+      }
+      const patch = config.mode === 'gemini' ? {} : buildDeterministicMockPatch({ targets, context: input.context, baseValues });
       const row = await tx.courseMetadataProposal.create({
         data: {
           id: proposalId,
@@ -281,21 +310,39 @@ export class CreatorMetadataAssistanceService {
           targets: asInputJson(targets),
           baseValues: asInputJson(baseValues),
           patch: asInputJson(patch),
-          mode: 'mock',
-          model: CREATOR_METADATA_MOCK_MODEL,
-          promptVersion: CREATOR_METADATA_PROMPT_VERSION,
+          mode: config.mode,
+          model: config.mode === 'gemini' ? provider.model : CREATOR_METADATA_MOCK_MODEL,
+          promptVersion: config.mode === 'gemini' ? METADATA_PROMPT_VERSION : CREATOR_METADATA_PROMPT_VERSION,
           schemaVersion: CREATOR_METADATA_SCHEMA_VERSION,
-          usage: asInputJson({ providerCalls: 0, inputTokens: 0, outputTokens: 0, cost: 0, mocked: true }),
-          status: 'PROPOSED',
+          usage: asInputJson(config.mode === 'gemini' ? { providerCalls: 0, mocked: false, billingPolicy: 'FREE_TIER_ONLY', cost: null } : { providerCalls: 0, inputTokens: 0, outputTokens: 0, cost: 0, mocked: true }),
+          status: config.mode === 'gemini' ? 'GENERATING' : 'PROPOSED',
         },
       });
       const result = { proposalId: row.id, courseId, status: row.status, draftRevision: locked.currentRevision };
       return {
         result,
         fromState: { revision: locked.currentRevision },
-        toState: { revision: locked.currentRevision, proposalStatus: 'PROPOSED', proposalId: row.id },
+        toState: { revision: locked.currentRevision, proposalStatus: row.status, proposalId: row.id },
       };
     });
+    const row = await this.prisma.courseMetadataProposal.findFirst({ where: { id: reserved.proposalId, courseId, actorId: actor.userId } });
+    if (!row || row.mode !== 'gemini') return reserved;
+    if (!reserved.replayed && row.status === 'GENERATING') {
+      // The reservation and receipt committed before dispatch. No DB lock spans a network call.
+      // Replays never dispatch again, even after a crash or an unknown provider outcome.
+      try {
+        const result = await generateMetadata({ brief: input.brief!, sourceText: input.context, targets, baseValues: storedBaseValues(row.baseValues, targets) });
+        await this.authorize(actor);
+        this.assertEnabled(readMetadataAssistanceConfig());
+        if (readMetadataAssistanceConfig().mode !== 'gemini') throw new ServiceUnavailableException('Metadata provider mode changed.');
+        await this.prisma.courseMetadataProposal.updateMany({ where: { id: row.id, status: 'GENERATING' }, data: { patch: asInputJson(result.patch), usage: asInputJson(result.usage), model: result.model, status: 'PROPOSED' } });
+      } catch (error) {
+        const errorCode = error instanceof ProviderAdapterError ? error.code : 'GENERATION_FAILED';
+        await this.prisma.courseMetadataProposal.updateMany({ where: { id: row.id, status: 'GENERATING' }, data: { status: 'FAILED', usage: asInputJson({ providerCalls: error instanceof ProviderAdapterError ? error.attemptCount : null, cost: null, mocked: false, billingPolicy: 'FREE_TIER_ONLY', errorCode }) } });
+      }
+    }
+    const current = await this.read(courseId, row.id, actor);
+    return { ...reserved, status: current.status };
   }
 
   async reject(courseId: string, proposalId: string, commandId: string, actor: MetadataAssistanceActor) {
@@ -328,11 +375,16 @@ export class CreatorMetadataAssistanceService {
     commandId: string;
     expectedRevision: number;
     targets: CreatorMetadataTarget[];
+    overrides?: z.infer<typeof metadataTextPatchSchema>;
   }, actor: MetadataAssistanceActor) {
     await this.authorize(actor);
     await this.assertOwnedCourse(courseId, actor.userId);
     await this.assertOwnedProposal(courseId, proposalId, actor.userId);
     const targets = canonicalMetadataTargets(input.targets);
+    const overrides = input.overrides ? {
+      ...input.overrides,
+      ...(input.overrides.sectionTitles ? { sectionTitles: [...input.overrides.sectionTitles].sort((a, b) => a.sectionId.localeCompare(b.sectionId)) } : {}),
+    } : undefined;
     return runCreatorWorkflowCommand(this.prisma, {
       actorId: actor.userId,
       commandId: input.commandId,
@@ -340,7 +392,7 @@ export class CreatorMetadataAssistanceService {
       subjectType: 'COURSE_METADATA_PROPOSAL',
       subjectId: proposalId,
       courseId,
-      payload: { courseId, proposalId, expectedRevision: input.expectedRevision, targets },
+      payload: { courseId, proposalId, expectedRevision: input.expectedRevision, targets, ...(overrides ? { overrides } : {}) },
       sourceFingerprint: undefined,
       traceId: actor.traceId,
     }, async (tx) => {
@@ -356,7 +408,11 @@ export class CreatorMetadataAssistanceService {
       const targetKeys = new Set(proposalTargets.map(metadataTargetKey));
       if (targets.some((target) => !targetKeys.has(metadataTargetKey(target)))) throw new ConflictException('Apply selection must be a subset of this proposal.');
       const baseValues = storedBaseValues(proposal.baseValues, proposalTargets);
-      const patch = storedPatch(proposal.patch, proposalTargets);
+      let patch = storedPatch(proposal.patch, proposalTargets);
+      if (overrides) {
+        const edited = storedPatch(overrides, targets);
+        patch = { ...patch, ...edited, sectionTitles: [...(patch.sectionTitles ?? []).filter((section) => !(edited.sectionTitles ?? []).some((edit) => edit.sectionId === section.sectionId)), ...(edited.sectionTitles ?? [])] };
+      }
       const allSectionIds = proposalTargets.flatMap((target) => target.field === 'sectionTitle' ? [target.sectionId] : []);
       const chapters = allSectionIds.length
         ? await tx.chapter.findMany({ where: { id: { in: allSectionIds }, courseId, draftRemovedAt: null }, select: { id: true, title: true } })
@@ -433,6 +489,7 @@ export class CreatorMetadataAssistanceService {
           selectedTargets: asInputJson(targets),
           appliedDraftRevision: locked.nextRevision,
           appliedAt: new Date(),
+          ...(overrides ? { usage: asInputJson({ ...asRecord(proposal.usage), creatorEdits: overrides }) } : {}),
         },
       });
       const result = {

@@ -51,6 +51,24 @@ function request(overrides: Record<string, unknown> = {}) {
 }
 
 describe('DraftTextProviderAdapter', () => {
+  it('uses the bounded total deadline for an explicit single attempt without retrying 503', async () => {
+    const input = request({ singleAttempt: true, fetcher: vi.fn(async () => new Response('{}', { status: 503 })) });
+    await expect(new DraftTextProviderAdapter(input.fetcher as typeof fetch).generate(input as never)).rejects.toMatchObject({ attemptCount: 1, code: 'PROVIDER_UNAVAILABLE' });
+    expect(input.fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it('allows a single bounded generation to finish after ten seconds', async () => {
+    vi.useFakeTimers();
+    try {
+      const input = request({ singleAttempt: true, fetcher: vi.fn(async () => {
+        await new Promise(resolve => setTimeout(resolve, 12_000));
+        return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"summary":"complete","citations":[]}' }] } }] }), { status: 200 });
+      }) });
+      const pending = new DraftTextProviderAdapter(input.fetcher as typeof fetch).generate(input as never);
+      await vi.advanceTimersByTimeAsync(12_000);
+      expect(await pending).toMatchObject({ text: '{"summary":"complete","citations":[]}', attemptCount: 1 });
+    } finally { vi.useRealTimers(); }
+  });
   it.each(['UNKNOWN', 'PRIVATE_LEARNER'])('rejects %s data before any provider call', async (dataClassification) => {
     const input = request({ dataClassification, candidates: [primary, fallback] });
     const adapter = new DraftTextProviderAdapter(input.fetcher as unknown as typeof fetch);
