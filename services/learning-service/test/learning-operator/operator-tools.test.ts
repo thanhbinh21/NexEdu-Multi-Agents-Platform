@@ -102,6 +102,89 @@ describe('OperatorTools', () => {
     expect(JSON.stringify(result)).not.toContain('answer');
   });
 
+  it('finds a published Java Skill for a Vietnamese goal when the manifest allows it', async () => {
+    const javaRoadmap = { ...structuredClone(sql), id: 'roadmap.java', slug: 'java', title: 'Java', aliases: ['JVM'] };
+    const { tools, ctx, setSnapshot } = setup([javaRoadmap.id]);
+    const current = structuredClone(snapshot);
+    current.roadmaps = [...current.roadmaps.filter(row => row.id !== javaRoadmap.id), javaRoadmap];
+    setSnapshot(current);
+
+    const result = await tools.execute(ctx, { kind: 'tool', name: 'search_skills', args: { query: 'Tôi muốn học Java từ con số 0', page: 1, limit: 8 } });
+
+    expect(result.status).toBe('data');
+    expect((result.data as any).results).toEqual([expect.objectContaining({ roadmapId: javaRoadmap.id, title: 'Java' })]);
+    expect(ctx.observedRefs).toContain(`ROADMAP:${javaRoadmap.id}`);
+  });
+
+  it('finds an eligible public Skill title inside a longer query and preserves coverage exclusion', async () => {
+    const rustRoadmap = { ...structuredClone(sql), id: 'roadmap.rust', slug: 'rust', title: 'Rust', aliases: [] };
+    const csharpRoadmap = { ...structuredClone(sql), id: 'roadmap.csharp', slug: 'c-sharp', title: 'C#', aliases: [] };
+    const current = structuredClone(snapshot);
+    current.roadmaps = [rustRoadmap, csharpRoadmap];
+
+    const allowed = setup([rustRoadmap.id, csharpRoadmap.id]);
+    allowed.setSnapshot(current);
+    const result = await allowed.tools.execute(allowed.ctx, { kind: 'tool', name: 'search_skills', args: { query: 'Rust programming', page: 1, limit: 8 } });
+    expect(result.status).toBe('data');
+    expect((result.data as any).results).toEqual([expect.objectContaining({ roadmapId: rustRoadmap.id, title: rustRoadmap.title })]);
+    expect(allowed.ctx.observedRefs).toContain(`ROADMAP:${rustRoadmap.id}`);
+    const csharp = await allowed.tools.execute(allowed.ctx, { kind: 'tool', name: 'search_skills', args: { query: 'C# programming', page: 1, limit: 8 } });
+    expect((csharp.data as any).results).toEqual([expect.objectContaining({ roadmapId: csharpRoadmap.id, title: csharpRoadmap.title })]);
+
+    const excluded = setup([sql.id]);
+    excluded.setSnapshot(current);
+    const unavailable = await excluded.tools.execute(excluded.ctx, { kind: 'tool', name: 'search_skills', args: { query: 'Rust programming', page: 1, limit: 8 } });
+    expect(unavailable).toMatchObject({ status: 'empty', reason: 'UNSUPPORTED_COVERAGE', data: { results: [] }, sourceRefs: [] });
+    expect(JSON.stringify(unavailable)).not.toContain(rustRoadmap.id);
+    expect(excluded.ctx.observedSkills).toEqual({});
+    const excludedCsharp = await excluded.tools.execute(excluded.ctx, { kind: 'tool', name: 'search_skills', args: { query: 'C# programming', page: 1, limit: 8 } });
+    expect(excludedCsharp).toMatchObject({ status: 'empty', reason: 'UNSUPPORTED_COVERAGE', data: { results: [] }, sourceRefs: [] });
+    expect(JSON.stringify(excludedCsharp)).not.toContain(csharpRoadmap.id);
+  });
+
+  it('matches title phrases on word boundaries without merging language names', async () => {
+    const cases = [
+      { id: 'roadmap.rust', slug: 'rust', title: 'Rust', query: 'Trust' },
+      { id: 'roadmap.rust', slug: 'rust', title: 'Rust', query: 'Crust' },
+      { id: 'roadmap.java', slug: 'java', title: 'Java', query: 'JavaScript programming' },
+      { id: 'roadmap.cpp', slug: 'c-plus-plus', title: 'C++', query: 'C# programming' },
+    ];
+
+    for (const entry of cases) {
+      const roadmap = { ...structuredClone(sql), id: entry.id, slug: entry.slug, title: entry.title, aliases: [] };
+      const { tools, ctx, setSnapshot } = setup([roadmap.id]);
+      const current = structuredClone(snapshot);
+      current.roadmaps = [roadmap];
+      setSnapshot(current);
+
+      const result = await tools.execute(ctx, { kind: 'tool', name: 'search_skills', args: { query: entry.query, page: 1, limit: 8 } });
+      expect(result).toMatchObject({ status: 'empty', reason: 'NO_MATCHING_SKILL', data: { results: [] }, sourceRefs: [] });
+      expect(ctx.observedSkills).toEqual({});
+    }
+  });
+
+  it('reports coverage exclusion without exposing excluded Skill identifiers', async () => {
+    const javaRoadmap = { ...structuredClone(sql), id: 'roadmap.java', slug: 'java', title: 'Java', aliases: ['JVM'] };
+    const { tools, ctx, setSnapshot } = setup([sql.id]);
+    const current = structuredClone(snapshot);
+    current.roadmaps = [...current.roadmaps.filter(row => row.id !== javaRoadmap.id), javaRoadmap];
+    setSnapshot(current);
+
+    const result = await tools.execute(ctx, { kind: 'tool', name: 'search_skills', args: { query: 'Java', page: 1, limit: 8 } });
+
+    expect(result).toMatchObject({ status: 'empty', reason: 'UNSUPPORTED_COVERAGE', data: { results: [] }, sourceRefs: [] });
+    expect(JSON.stringify(result)).not.toContain(javaRoadmap.id);
+    expect(ctx.observedSkills).toEqual({});
+  });
+
+  it('distinguishes no public catalog match from manifest coverage exclusion', async () => {
+    const { tools, ctx } = setup([sql.id]);
+
+    const result = await tools.execute(ctx, { kind: 'tool', name: 'search_skills', args: { query: 'carpentry', page: 1, limit: 8 } });
+
+    expect(result).toMatchObject({ status: 'empty', reason: 'NO_MATCHING_SKILL', data: { results: [] }, sourceRefs: [] });
+  });
+
   it('denies an unobserved roadmap before reading source content', async () => {
     const { tools, sources, ctx } = setup();
     const result = await tools.execute(ctx, { kind: 'tool', name: 'read_skill', args: { roadmapId: sql.id } });

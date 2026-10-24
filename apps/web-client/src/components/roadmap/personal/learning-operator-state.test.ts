@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canConfirmOperatorTask, canSendOperatorFeedback, isOperatorAuthContextChanged, isOperatorTaskActive, isOperatorTaskId, operatorAutoPollDelay, operatorCommandHasTask, operatorCommandRejectionMessage, operatorTaskNeedsRecovery, operatorTraceSummary, readOperatorRecovery, readOperatorTaskId } from './learning-operator-state';
+import { canConfirmOperatorTask, canResumeOperatorTask, canSendOperatorFeedback, isOperatorAuthContextChanged, isOperatorTaskActive, isOperatorTaskId, operatorAutoPollDelay, operatorCommandHasTask, operatorCommandRejectionMessage, operatorTaskNeedsRecovery, operatorTraceSummary, readOperatorRecovery, readOperatorTaskId } from './learning-operator-state';
 import type { OperatorTaskView } from '@lms/types';
 
 const task = (overrides: Partial<OperatorTaskView> = {}): OperatorTaskView => ({
@@ -68,6 +68,7 @@ describe('learning operator UI state', () => {
     expect(operatorCommandRejectionMessage(429, { reason: 'QUOTA_EXCEEDED' })).toContain('giới hạn xử lý');
     expect(operatorCommandRejectionMessage(429, { reason: 'PROVIDER_RATE_LIMITED' })).toContain('giới hạn yêu cầu');
     expect(operatorCommandRejectionMessage(400, { reason: 'OUTSIDE_SCOPE' })).toContain('Skill');
+    expect(operatorCommandRejectionMessage(400, { reason: 'UNSUPPORTED_COVERAGE' })).toContain('cấu hình trợ lý');
     expect(operatorCommandRejectionMessage(503, null)).toBeNull();
     expect(operatorCommandRejectionMessage(0, null)).toBeNull();
   });
@@ -91,11 +92,19 @@ describe('learning operator UI state', () => {
     expect(operatorTraceSummary({ name: 'provider raw thought', status: 'private response', sourceRefs: [] })).toBe('Một bước xử lý: Đã xử lý.');
   });
 
-  it('allows natural-language feedback only for OPERATOR tasks awaiting confirmation with a prompt', () => {
+  it('allows chat turns while an OPERATOR task is waiting for input or proposal confirmation', () => {
     const prompted = task({ executionMode: 'OPERATOR', question: 'What would you like to change?' });
     expect(canSendOperatorFeedback(prompted)).toBe(true);
     expect(canSendOperatorFeedback(task({ ...prompted, executionMode: 'DETERMINISTIC' }))).toBe(false);
-    expect(canSendOperatorFeedback(task({ ...prompted, status: 'WAITING_INPUT' }))).toBe(false);
-    expect(canSendOperatorFeedback(task({ executionMode: 'OPERATOR' }))).toBe(false);
+    expect(canSendOperatorFeedback(task({ ...prompted, status: 'WAITING_INPUT' }))).toBe(true);
+    expect(canSendOperatorFeedback(task({ executionMode: 'OPERATOR' }))).toBe(true);
+    expect(canSendOperatorFeedback(task({ ...prompted, status: 'RUNNING' }))).toBe(false);
+  });
+
+  it('offers same-task resume only for bounded, owner-effect-free unavailable work', () => {
+    expect(canResumeOperatorTask(task({ status: 'PARTIAL', proposal: undefined, outcome: { reason: 'UNAVAILABLE' } }))).toBe(true);
+    expect(canResumeOperatorTask(task({ status: 'PARTIAL', proposal: undefined, outcome: { reason: 'UNKNOWN_OUTCOME' } }))).toBe(false);
+    expect(canResumeOperatorTask(task({ status: 'PARTIAL', proposal: undefined, outcome: { reason: 'NO_PROGRESS' } }))).toBe(false);
+    expect(canResumeOperatorTask(task({ status: 'PARTIAL', outcome: { reason: 'UNAVAILABLE' } }))).toBe(false);
   });
 });

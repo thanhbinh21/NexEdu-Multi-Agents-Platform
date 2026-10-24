@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { operatorDecisionSchema, type BoundedOperatorInput } from '@lms/types';
 import type { OperatorPolicy, GeminiProjectProfile, GeminiRouteModel } from './operator-policy.js';
+import type { GeminiQuotaStore } from './gemini-quota-store.js';
 import {
   cancelResponseBody, compactOperatorCheckpoint, normalizeOptionalFields, OPERATOR_SYSTEM_PROMPT, OperatorProviderError,
   readBounded, type ProviderDecisionResult,
@@ -61,8 +62,11 @@ const functionDeclarations = [
   { name: 'ask_user', description: 'Ask one missing-information question when the goal or choice is ambiguous.', parameters: { type: 'object', properties: {
     question: { type: 'string' },
   }, required: ['question'] } },
+  { name: 'reply_to_user', description: 'Reply briefly to greetings and basic capability questions, or explain observed public Skill scope, audience, prerequisites, or why the current proposal fits. Use only observed facts; call read_skill if scope is absent. Do not provide general tutoring, mastery predictions, or job/career claims. Reply text is 1–1000 characters.', parameters: { type: 'object', properties: {
+    text: { type: 'string' },
+  }, required: ['text'] } },
   { name: 'stop_operator', description: 'Safely stop, including refusal of requests outside technology learning with OUTSIDE_SCOPE.', parameters: { type: 'object', properties: {
-    reason: { type: 'string', enum: ['INVALID_INPUT', 'OUTSIDE_SCOPE', 'BUSY', 'STALE_TASK', 'STALE_PROPOSAL', 'CONSENT_STALE', 'QUOTA_EXCEEDED', 'EXPIRED', 'UNAVAILABLE', 'UNKNOWN_OUTCOME', 'INTEGRITY_FAILURE'] },
+    reason: { type: 'string', enum: ['INVALID_INPUT', 'OUTSIDE_SCOPE', 'BUSY', 'STALE_TASK', 'STALE_PROPOSAL', 'CONSENT_STALE', 'QUOTA_EXCEEDED', 'EXPIRED', 'UNAVAILABLE', 'UNKNOWN_OUTCOME', 'INTEGRITY_FAILURE', 'NO_MATCHING_SKILL', 'UNSUPPORTED_COVERAGE'] },
   }, required: ['reason'] } },
 ];
 const functionNames = functionDeclarations.map(({ name }) => name);
@@ -102,6 +106,57 @@ function boundedRetryAfterMs(response: Response): number | undefined {
   return Number.isFinite(delay) ? Math.min(60_000, Math.max(0, Math.ceil(delay))) : undefined;
 }
 
+function awaitBeforeAbort<T>(operation: Promise<T>, signal: AbortSignal, notDispatched: boolean): Promise<T> {
+  if (signal.aborted) {
+    void operation.catch(() => undefined);
+    return Promise.reject(new OperatorProviderError('PROVIDER_TIMEOUT', undefined, undefined, undefined, undefined, notDispatched,
+      { phase: 'generateContent', failoverEligible: false }));
+  }
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const cleanup = () => signal.removeEventListener('abort', onAbort);
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new OperatorProviderError('PROVIDER_TIMEOUT', undefined, undefined, undefined, undefined, notDispatched,
+        { phase: 'generateContent', failoverEligible: false }));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    if (signal.aborted) {
+      onAbort();
+      void operation.catch(() => undefined);
+      return;
+    }
+    operation.then((value) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(value);
+    }, (error: unknown) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(error);
+    });
+  });
+}
+
+function normalizeGeminiBodyReadError(
+  error: unknown,
+  phase: 'countTokens' | 'generateContent',
+  signal: AbortSignal,
+): OperatorProviderError {
+  const original = error instanceof OperatorProviderError ? error : undefined;
+  const isTimeout = signal.aborted || original?.code === 'PROVIDER_TIMEOUT'
+    || error instanceof DOMException && error.name === 'TimeoutError';
+  const code = isTimeout ? 'PROVIDER_TIMEOUT' : original?.code ?? 'PROVIDER_NETWORK_ERROR';
+  const failoverEligible = phase === 'countTokens' && !signal.aborted
+    && (code === 'PROVIDER_TIMEOUT' || code === 'PROVIDER_NETWORK_ERROR');
+  return new OperatorProviderError(code, original?.usage, original?.httpStatus, original?.retryHint, original?.retryAfterMs,
+    phase === 'countTokens', { phase, failoverEligible });
+}
+
 export class GeminiOperatorProvider {
   private readonly modelStates: Map<string, ModelRuntimeRecord>;
 
@@ -110,6 +165,7 @@ export class GeminiOperatorProvider {
     private readonly fetcher: typeof fetch = fetch,
     private readonly apiKeyResolver?: GeminiApiKeyResolver,
     modelStates?: Map<string, ModelRuntimeRecord>,
+    private readonly quotaStore?: GeminiQuotaStore,
   ) {
     this.modelStates = modelStates ?? SHARED_MODEL_STATES;
   }
@@ -210,10 +266,11 @@ export class GeminiOperatorProvider {
     model: GeminiRouteModel,
     error: OperatorProviderError,
     now = Date.now(),
-  ): void {
+  ): number {
     const state = this.getModelState(projectId, model, now);
     const delay = error.retryAfterMs ?? (error.httpStatus === 429 ? 60_000 : error.httpStatus === 503 ? 30_000 : 300_000);
     state.cooldownUntil = Math.max(state.cooldownUntil, now + delay);
+    return delay;
   }
 
   private recordModelUsage(
@@ -332,11 +389,13 @@ export class GeminiOperatorProvider {
       throw new OperatorProviderError('PROVIDER_HTTP_ERROR', undefined, countResponse.status, undefined, boundedRetryAfterMs(countResponse), true,
         { phase: 'countTokens', failoverEligible: [404, 429, 503].includes(countResponse.status) });
     }
+    let countBody: string;
+    try { countBody = await readBounded(countResponse, requestSignal); }
+    catch (error) { throw normalizeGeminiBodyReadError(error, 'countTokens', requestSignal); }
     let countEnvelope: unknown;
-    try { countEnvelope = JSON.parse(await readBounded(countResponse, requestSignal)); } catch (error) {
-      if (error instanceof OperatorProviderError) throw error;
-      throw new OperatorProviderError('PROVIDER_RESPONSE_INVALID', undefined, undefined, undefined, undefined, true);
-    }
+    try { countEnvelope = JSON.parse(countBody); }
+    catch { throw new OperatorProviderError('PROVIDER_RESPONSE_INVALID', undefined, undefined, undefined, undefined, true,
+      { phase: 'countTokens', failoverEligible: false }); }
     const countedTokens = isRecord(countEnvelope) ? countEnvelope.totalTokens : undefined;
     if (!Number.isSafeInteger(countedTokens) || (countedTokens as number) < 0) {
       throw new OperatorProviderError('PROVIDER_RESPONSE_INVALID', undefined, undefined, undefined, undefined, true);
@@ -351,6 +410,27 @@ export class GeminiOperatorProvider {
       if (!availability.available) {
         throw new OperatorProviderError('LOCAL_QUOTA_DENIED', undefined, undefined, undefined, undefined, true,
           { phase: 'countTokens', failoverEligible: true });
+      }
+      if (this.quotaStore) {
+        let reservation;
+        try {
+          reservation = await awaitBeforeAbort(this.quotaStore.reserve({
+            projectId: project.projectId,
+            model: routeModel,
+            limits: project.modelLimits[routeModel],
+            countedInputTokens: countedTokens as number,
+            maxOutputTokens,
+            nowMs: Date.now(),
+          }), requestSignal, true);
+        } catch (error) {
+          if (error instanceof OperatorProviderError && error.code === 'PROVIDER_TIMEOUT') throw error;
+          throw new OperatorProviderError('LOCAL_QUOTA_DENIED', undefined, undefined, undefined, undefined, true,
+            { phase: 'generateContent', failoverEligible: false });
+        }
+        if (!reservation.reserved) {
+          throw new OperatorProviderError('LOCAL_QUOTA_DENIED', undefined, undefined, undefined, undefined, true,
+            { phase: 'generateContent', failoverEligible: true });
+        }
       }
       this.reserveModelCapacity(project.projectId, routeModel, countedTokens as number);
     }
@@ -381,7 +461,7 @@ export class GeminiOperatorProvider {
       if (project) {
         this.settleAmbiguousUsage(project.projectId, routeModel, countedTokens as number, maxOutputTokens);
       }
-      throw error;
+      throw normalizeGeminiBodyReadError(error, 'generateContent', requestSignal);
     }
     const rawResponseHash = createHash('sha256').update(rawBody).digest('hex');
     let envelope: unknown;
@@ -413,8 +493,8 @@ export class GeminiOperatorProvider {
       ? { kind: 'tool', name, args }
       : name === 'present_candidate' ? { kind: 'present', ...args }
         : name === 'ask_user' ? { kind: 'ask', ...args }
-          : name === 'stop_operator' ? { kind: 'stop', ...args }
-            : undefined;
+          : name === 'reply_to_user' ? { kind: 'reply', ...args }
+            : name === 'stop_operator' ? { kind: 'stop', ...args } : undefined;
     if (!parsedDecision) {
       if (project) this.settleModelUsage(project.projectId, routeModel, actualUsage, countedTokens as number);
       throw new OperatorProviderError('PROVIDER_RESPONSE_INVALID', actualUsage);
@@ -502,9 +582,41 @@ export class GeminiOperatorProvider {
             failoverChain: failoverHops.length ? failoverHops : undefined,
           };
         } catch (error) {
+          if (error instanceof OperatorProviderError && error.code === 'LOCAL_QUOTA_DENIED'
+            && error.notDispatched && error.failoverEligible) {
+            lastError = error;
+            failoverHops.push(`${model}:LOCAL_QUOTA_DENIED`);
+            continue;
+          }
+          const isCallerCancellation = decisionSignal.aborted && decisionSignal.reason?.name !== 'TimeoutError';
+          const isAmbiguousGenerateFailure = error instanceof OperatorProviderError
+            && error.phase === 'generateContent' && !error.notDispatched
+            && ((error.code === 'PROVIDER_TIMEOUT' && !isCallerCancellation)
+              || (error.code === 'PROVIDER_NETWORK_ERROR' && !decisionSignal.aborted));
+          if (isAmbiguousGenerateFailure) {
+            if (!(error instanceof OperatorProviderError)) throw error;
+            const cooldownDelay = this.recordModelFailure(project.projectId, model, error);
+            if (this.quotaStore) {
+              try {
+                void this.quotaStore.recordCooldown(project.projectId, model, Date.now(), cooldownDelay).catch(() => undefined);
+              } catch {
+                // Preserve the ambiguous task result; cooldown persistence is best-effort after dispatch.
+              }
+            }
+            throw error;
+          }
           if (error instanceof OperatorProviderError && error.failoverEligible) {
             lastError = error;
-            this.recordModelFailure(project.projectId, model, error);
+            const cooldownDelay = this.recordModelFailure(project.projectId, model, error);
+            if (this.quotaStore) {
+              try {
+                await awaitBeforeAbort(this.quotaStore.recordCooldown(project.projectId, model, Date.now(), cooldownDelay), decisionSignal, error.notDispatched);
+              } catch (cooldownError) {
+                if (cooldownError instanceof OperatorProviderError && cooldownError.code === 'PROVIDER_TIMEOUT') throw cooldownError;
+                // The generation already happened. Preserve that provider result; the next reservation fails closed if Redis stays unavailable.
+                throw error;
+              }
+            }
             failoverHops.push(`${model}:${error.httpStatus ?? error.code}`);
             continue;
           }

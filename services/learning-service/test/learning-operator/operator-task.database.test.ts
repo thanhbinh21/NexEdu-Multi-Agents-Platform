@@ -3,11 +3,12 @@ import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
 import { loadDevelopmentIdentityEnv } from '../../../../scripts/lib/development-identities.cjs';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { PrismaService } from '../../src/prisma/prisma.service.js';
-import { OperatorTaskService, operatorRequestHash, type TaskPolicy } from '../../src/learning-operator/operator-task.service.js';
+import { appendOperatorTaskMessage, OperatorTaskService, operatorRequestHash, type TaskPolicy } from '../../src/learning-operator/operator-task.service.js';
 import { PersonalRoadmapService } from '../../src/roadmap/personal-roadmap.service.js';
 import { OperatorRunnerService } from '../../src/learning-operator/operator-runner.service.js';
 import { OperatorTools } from '../../src/learning-operator/operator-tools.js';
 import { OperatorWriteBoundary } from '../../src/learning-operator/operator-write-boundary.js';
+import { operatorTaskView } from '../../src/learning-operator/operator.controller.js';
 
 export function fixturePolicy(actors: string[]): TaskPolicy {
   return { enabled: true, allowApply: true, version: 'technical-fixture-v1', manifestVersion: 'fixture-v1', profileVersion: 'scripted-v1',
@@ -57,6 +58,158 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('operator real databa
     expect((await tasks.getByRequestId(actor(0), input.requestId)).id).toBe(created.id);
     await expect(tasks.getByRequestId(actor(1), input.requestId)).rejects.toMatchObject({ statusCode: 404 });
     expect((await tasks.get(actor(0), created.id)).updatedAt).toEqual(before.updatedAt);
+  });
+
+  it('accepts one owner message at the current waiting revision and replays it exactly once', async () => {
+    const startInput = { requestId: randomUUID(), kind: 'GOAL_TO_SKILLS', goal: 'Synthetic chat fixture',
+      consent: { termsVersion: 'terms-v1', profileVersion: 'scripted-v1', accepted: true } };
+    const task = await tasks.start(actor(0), startInput);
+    await prisma.learningOperatorTask.update({ where: { id: task.id }, data: { status: 'WAITING_INPUT', taskRevision: 2,
+      checkpoint: { question: 'Java or SQL?' } } });
+    const message = { requestId: randomUUID(), expectedTaskRevision: 2, text: 'Java; learner@example.com' };
+    const accepted = await tasks.control(actor(0), task.id, message.requestId, message, 'message');
+    const replay = await tasks.control(actor(0), task.id, message.requestId, message, 'message');
+    const acceptedMessages = (accepted.payload as { messages: Array<{ id: string; role: string; text: string; createdAt: string }> }).messages;
+    expect(replay.id).toBe(accepted.id);
+    expect((replay.payload as { messages: Array<{ id: string; role: string; text: string; createdAt: string }> }).messages).toEqual(acceptedMessages);
+    expect(accepted.status).toBe('QUEUED');
+    expect(accepted.taskRevision).toBe(3);
+    expect(acceptedMessages).toEqual([
+      { id: `${task.id}:question:current`, role: 'assistant', text: 'Java or SQL?', createdAt: task.acceptedAt.toISOString() },
+      expect.objectContaining({ id: message.requestId, role: 'user', text: 'Java; [email]' }),
+    ]);
+    expect(acceptedMessages.filter(row => row.id === message.requestId)).toHaveLength(1);
+    await expect(tasks.control(actor(0), task.id, message.requestId, { ...message, text: 'Python instead' }, 'message'))
+      .rejects.toMatchObject({ code: 'REQUEST_MISMATCH' });
+
+    await prisma.learningOperatorTask.update({ where: { id: task.id }, data: { status: 'RUNNING' } });
+    await expect(tasks.control(actor(0), task.id, randomUUID(), { expectedTaskRevision: 3, text: 'another turn' }, 'message'))
+      .rejects.toMatchObject({ code: 'STALE_TASK' });
+    const afterStale = (await tasks.get(actor(0), task.id)).payload as { messages: Array<{ id: string; role: string; text: string; createdAt: string }> };
+    expect(afterStale.messages).toEqual(acceptedMessages);
+    expect(afterStale.messages.filter(row => row.id === message.requestId)).toHaveLength(1);
+  });
+
+  it('seeds legacy clarification history into the transcript before accepting the first message', async () => {
+    const task = await tasks.start(actor(0), { requestId: randomUUID(), kind: 'GOAL_TO_SKILLS', goal: 'Synthetic legacy transcript fixture',
+      consent: { termsVersion: 'terms-v1', profileVersion: 'scripted-v1', accepted: true } });
+    await prisma.learningOperatorTask.update({ where: { id: task.id }, data: { status: 'WAITING_INPUT', taskRevision: 2,
+      payload: { goal: 'Synthetic legacy transcript fixture' },
+      checkpoint: { question: 'Which Skill, learner@example.com?', conversation: [
+        { question: 'Earlier question learner@example.com?', answer: 'Known answer +1 (415) 555-0100' },
+      ] } } });
+
+    const requestId = randomUUID();
+    const accepted = await tasks.control(actor(0), task.id, requestId,
+      { expectedTaskRevision: 2, text: 'Choose SQL' }, 'message');
+    const refreshed = operatorTaskView(accepted);
+
+    expect(refreshed.messages).toEqual([
+      { id: task.id, role: 'user', text: 'Synthetic legacy transcript fixture', createdAt: task.acceptedAt.toISOString() },
+      { id: `${task.id}:question:0`, role: 'assistant', text: 'Earlier question [email]?', createdAt: task.acceptedAt.toISOString() },
+      { id: `${task.id}:answer:0`, role: 'user', text: 'Known answer [phone]', createdAt: task.acceptedAt.toISOString() },
+      { id: `${task.id}:question:current`, role: 'assistant', text: 'Which Skill, [email]?', createdAt: task.acceptedAt.toISOString() },
+      { id: requestId, role: 'user', text: 'Choose SQL', createdAt: expect.any(String) },
+    ]);
+  });
+
+  it('keeps the owned proposal context when a legacy checkpoint has no currentProposal', async () => {
+    const testActor = actor(2);
+    const task = await tasks.start(testActor, { requestId: randomUUID(), kind: 'GOAL_TO_SKILLS', goal: 'Synthetic legacy proposal fixture',
+      consent: { termsVersion: 'terms-v1', profileVersion: 'scripted-v1', accepted: true } });
+    const operationId = randomUUID();
+    await prisma.learningOperatorOperation.create({ data: { id: operationId, taskId: task.id, ownerId: testActor.userId,
+      proposalRevision: 1, kind: 'GOAL_TO_SKILLS', recipeHash: 'a'.repeat(64), effectiveHash: 'b'.repeat(64),
+      sourceFingerprint: 'c'.repeat(64), documentHash: 'd'.repeat(64), initStateHash: 'e'.repeat(64), commandId: randomUUID(),
+      status: 'DRAFT', payload: { title: 'Existing SQL plan', skills: [{ catalogRef: { kind: 'ROADMAP', id: 'roadmap.sql' } }] },
+      projection: { title: 'Existing SQL plan' } } });
+    await prisma.learningOperatorTask.update({ where: { id: task.id }, data: { status: 'WAITING_CONFIRMATION', taskRevision: 2,
+      currentOperationId: operationId, payload: { goal: 'Synthetic legacy proposal fixture' }, checkpoint: { observations: [] } } });
+    const plansBefore = await prisma.personalRoadmap.count({ where: { ownerId: testActor.userId } });
+
+    const updated = await tasks.control(testActor, task.id, randomUUID(), { expectedTaskRevision: 2, text: 'Please revise it' }, 'message');
+
+    expect(updated.status).toBe('QUEUED');
+    expect(updated.checkpoint).toMatchObject({ currentProposal: { title: 'Existing SQL plan', skillRoadmapIds: ['roadmap.sql'] } });
+    expect((await prisma.learningOperatorOperation.findUnique({ where: { id: operationId } }))?.status).toBe('REJECTED');
+    expect(await prisma.personalRoadmap.count({ where: { ownerId: testActor.userId } })).toBe(plansBefore);
+  });
+
+  it('reserves enough UTF-8 transcript space for a maximum-length assistant reply', async () => {
+    const task = await tasks.start(actor(0), { requestId: randomUUID(), kind: 'GOAL_TO_SKILLS', goal: 'Synthetic transcript capacity fixture',
+      consent: { termsVersion: 'terms-v1', profileVersion: 'scripted-v1', accepted: true } });
+    const createdAt = new Date().toISOString();
+    const priorMessages = Array.from({ length: 3 }, (_, turn) => [
+      { id: randomUUID(), role: 'user', text: `User ${turn} ${'u'.repeat(700)}`, createdAt },
+      { id: randomUUID(), role: 'assistant', text: `Assistant ${turn} ${'a'.repeat(700)}`, createdAt },
+    ]).flat();
+    await prisma.learningOperatorTask.update({ where: { id: task.id }, data: { status: 'WAITING_INPUT', taskRevision: 2,
+      payload: { goal: 'Synthetic transcript capacity fixture', messages: priorMessages }, checkpoint: { question: 'Continue?' } } });
+
+    await expect(tasks.control(actor(0), task.id, randomUUID(), { expectedTaskRevision: 2, text: 'Continue '.repeat(50) }, 'message'))
+      .rejects.toMatchObject({ code: 'QUOTA_EXCEEDED' });
+    expect(await tasks.get(actor(0), task.id)).toMatchObject({ status: 'WAITING_INPUT', taskRevision: 2 });
+
+    const safeTask = await tasks.start(actor(1), { requestId: randomUUID(), kind: 'GOAL_TO_SKILLS', goal: 'Small transcript fixture',
+      consent: { termsVersion: 'terms-v1', profileVersion: 'scripted-v1', accepted: true } });
+    await prisma.learningOperatorTask.update({ where: { id: safeTask.id }, data: { status: 'WAITING_INPUT', taskRevision: 2 } });
+    const accepted = await tasks.control(actor(1), safeTask.id, randomUUID(), { expectedTaskRevision: 2, text: 'Continue' }, 'message');
+    const withMaximumReply = appendOperatorTaskMessage(accepted.payload as Record<string, unknown>, {
+      id: randomUUID(), role: 'assistant', text: '界'.repeat(1000), createdAt: new Date().toISOString(),
+    });
+    expect(Buffer.byteLength(JSON.stringify(withMaximumReply.messages))).toBeLessThanOrEqual(8_000);
+  });
+
+  it('rejects confirmation of a draft that is no longer the task current proposal', async () => {
+    const task = await tasks.start(actor(0), { requestId: randomUUID(), kind: 'GOAL_TO_SKILLS', goal: 'Synthetic stale proposal fixture',
+      consent: { termsVersion: 'terms-v1', profileVersion: 'scripted-v1', accepted: true } });
+    const oldOperationId = randomUUID(), currentOperationId = randomUUID();
+    const createDraft = (id: string, revision: number, recipeHash: string) => prisma.learningOperatorOperation.create({ data: { id, taskId: task.id,
+      ownerId: owners[0]!, proposalRevision: revision, kind: 'GOAL_TO_SKILLS', recipeHash, effectiveHash: 'b'.repeat(64), sourceFingerprint: 'c'.repeat(64),
+      documentHash: 'd'.repeat(64), initStateHash: 'e'.repeat(64), commandId: randomUUID(), status: 'DRAFT', payload: { title: 'Draft' }, projection: { title: 'Draft' } } });
+    await createDraft(oldOperationId, 1, 'a'.repeat(64));
+    await createDraft(currentOperationId, 2, 'f'.repeat(64));
+    await prisma.learningOperatorTask.update({ where: { id: task.id }, data: { status: 'WAITING_CONFIRMATION', taskRevision: 2, currentOperationId } });
+
+    await expect(tasks.control(actor(0), task.id, randomUUID(), { expectedTaskRevision: 2, operationId: oldOperationId, proposalRevision: 1,
+      recipeHash: 'a'.repeat(64), effectiveHash: 'b'.repeat(64) }, 'confirm')).rejects.toMatchObject({ code: 'STALE_PROPOSAL' });
+    expect((await tasks.get(actor(0), task.id)).status).toBe('WAITING_CONFIRMATION');
+    expect((await prisma.learningOperatorOperation.findUnique({ where: { id: oldOperationId } }))?.status).toBe('DRAFT');
+  });
+
+  it('resumes only a safe unavailable turn without refreshing task budgets or expiry', async () => {
+    const task = await tasks.start(actor(0), { requestId: randomUUID(), kind: 'GOAL_TO_SKILLS', goal: 'Synthetic recovery fixture',
+      consent: { termsVersion: 'terms-v1', profileVersion: 'scripted-v1', accepted: true } });
+    const expiry = new Date(Date.now() + 60_000);
+    await prisma.learningOperatorTask.update({ where: { id: task.id }, data: { status: 'PARTIAL', taskRevision: 2,
+      decisionCount: 3, toolCount: 2, activeUsedMs: 7_000, expiresAt: expiry, outcome: { reason: 'UNAVAILABLE' } } });
+    const input = { requestId: randomUUID(), expectedTaskRevision: 2 };
+
+    const recovered = await tasks.recover(actor(0), task.id, input, async () => { throw new Error('No owner effect to verify'); });
+    const replay = await tasks.recover(actor(0), task.id, input, async () => { throw new Error('Idempotent replay must not read back again'); });
+
+    expect(recovered.action).toBe('RESUMED');
+    expect(recovered.task.status).toBe('QUEUED');
+    expect(replay.task.taskRevision).toBe(recovered.task.taskRevision);
+    expect(recovered.task).toMatchObject({ decisionCount: 3, toolCount: 2, activeUsedMs: 7_000, expiresAt: expiry });
+  });
+
+  it('reconciles an owner-unknown operation read-only and blocks replacement creation until resolved', async () => {
+    const task = await tasks.start(actor(0), { requestId: randomUUID(), kind: 'GOAL_TO_SKILLS', goal: 'Synthetic owner recovery fixture',
+      consent: { termsVersion: 'terms-v1', profileVersion: 'scripted-v1', accepted: true } });
+    const operationId = randomUUID();
+    await prisma.learningOperatorOperation.create({ data: { id: operationId, taskId: task.id, ownerId: owners[0]!, proposalRevision: 1,
+      kind: 'GOAL_TO_SKILLS', recipeHash: 'a'.repeat(64), effectiveHash: 'b'.repeat(64), sourceFingerprint: 'c'.repeat(64),
+      documentHash: 'd'.repeat(64), initStateHash: 'e'.repeat(64), commandId: randomUUID(), status: 'UNKNOWN', receiptKey: 'fixture-unknown' } });
+    await prisma.learningOperatorTask.update({ where: { id: task.id }, data: { status: 'PARTIAL', taskRevision: 2,
+      currentOperationId: operationId, outcome: { kind: 'UNKNOWN', reason: 'NO_OWNER_RECEIPT' } } });
+
+    const recovered = await tasks.recover(actor(0), task.id, { requestId: randomUUID(), expectedTaskRevision: 2 }, async () => ({ kind: 'UNKNOWN', reason: 'NO_OWNER_RECEIPT' }));
+
+    expect(recovered.action).toBe('UNRESOLVED');
+    expect(recovered.task.status).toBe('PARTIAL');
+    await expect(tasks.start(actor(0), { requestId: randomUUID(), kind: 'GOAL_TO_SKILLS', goal: 'Do not duplicate an unknown write',
+      consent: { termsVersion: 'terms-v1', profileVersion: 'scripted-v1', accepted: true } })).rejects.toMatchObject({ code: 'UNKNOWN_OUTCOME' });
   });
 
   it('pins the server evaluation mode and batch and never accepts a client mode override', async () => {
