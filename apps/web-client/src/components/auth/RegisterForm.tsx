@@ -20,8 +20,8 @@ import { StatusMessage } from '@/components/ui/status-message';
 import { toast } from '@/components/ui/toast';
 import { loginDestination, normalizeReturnIntent, withReturnIntent } from '@/lib/return-intent';
 import { GoogleOAuthButton } from './google-oauth-button';
-import { googleOAuthErrorMessage } from '@/lib/google-auth-ui';
-import { clearGoogleRegisterDraft, readGoogleRegisterDraft } from '@/lib/google-register-draft';
+import { googleOAuthErrorMessage } from '@/lib/auth/google-auth-ui';
+import { clearGoogleRegisterDraft, readGoogleRegisterDraft } from '@/lib/auth/google-register-draft';
 
 export default function RegisterForm({ accountType = 'LEARNER' }: { accountType?: 'LEARNER' | 'CREATOR' }) {
   const router = useRouter();

@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useTransition } from 'react';
 import type { KnowledgeReviewAttemptDto, KnowledgeReviewQuestion as Question } from '@lms/types';
-import { getKnowledgeUnitReviewHistory, submitKnowledgeUnitReview } from '@/app/actions/knowledge-learning';
+import { getKnowledgeUnitReviewHistory, submitKnowledgeUnitReview } from '@/app/actions/knowledge/knowledge-learning';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useAppSelector } from '@/lib/redux/hooks';

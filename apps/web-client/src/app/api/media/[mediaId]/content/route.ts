@@ -1,4 +1,4 @@
-import { fetchAuthenticatedMedia } from '@/lib/api-client';
+import { fetchAuthenticatedMedia } from '@/lib/server/api-client';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';

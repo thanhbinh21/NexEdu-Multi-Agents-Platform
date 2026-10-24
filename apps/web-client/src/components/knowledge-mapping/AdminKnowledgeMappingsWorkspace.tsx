@@ -3,13 +3,13 @@
 import { useState, useTransition } from 'react';
 import { RefreshCw, ShieldCheck } from 'lucide-react';
 import type { ApiResponse, KnowledgeResourceCoverage, KnowledgeResourceMappingDto, KnowledgeResourceMappingStatus } from '@lms/types';
-import { getAdminKnowledgeMappings, replaceAdminKnowledgeMapping, reviewAdminKnowledgeMapping, withdrawAdminKnowledgeMapping } from '@/app/actions/knowledge-resource-mapping';
+import { getAdminKnowledgeMappings, replaceAdminKnowledgeMapping, reviewAdminKnowledgeMapping, withdrawAdminKnowledgeMapping } from '@/app/actions/knowledge/knowledge-resource-mapping';
 import type { AdminKnowledgeNodeRow } from '@/components/knowledge/knowledge-ui-types';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { PageHeader } from '@/components/ui/page-header';
 import { StatusMessage } from '@/components/ui/status-message';
-import { knowledgeResourceCoverageLabel } from '@/app/knowledge/knowledge-resource-presentation';
+import { knowledgeResourceCoverageLabel } from '@/components/knowledge/knowledge-resource-presentation';
 
 type MappingResult = ApiResponse<KnowledgeResourceMappingDto[]>;
 const statuses: KnowledgeResourceMappingStatus[] = ['PROPOSED', 'APPROVED', 'REJECTED', 'WITHDRAWN'];

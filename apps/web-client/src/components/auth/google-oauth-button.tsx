@@ -4,8 +4,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { startGoogleLinkAction, getGoogleOAuthCapabilitiesAction } from '@/app/actions/auth';
 import { normalizeReturnIntent } from '@/lib/return-intent';
-import { saveGoogleRegisterDraft } from '@/lib/google-register-draft';
-import { buildGoogleOAuthAuthorizationUrl } from '@/lib/google-oauth-url';
+import { saveGoogleRegisterDraft } from '@/lib/auth/google-register-draft';
+import { buildGoogleOAuthAuthorizationUrl } from '@/lib/auth/google-oauth-url';
 import type { GoogleSignupDraft } from '@lms/types';
 import { Button } from '@/components/ui/button';
 

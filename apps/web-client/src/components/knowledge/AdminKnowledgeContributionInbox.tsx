@@ -9,7 +9,7 @@ import {
   reviewAdminKnowledgeContribution,
   type AdminKnowledgeContributionDraft,
   type AdminKnowledgeContributionPackSummary,
-} from '@/app/actions/knowledge-foundation';
+} from '@/app/actions/knowledge/knowledge-foundation';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { StatusMessage } from '@/components/ui/status-message';

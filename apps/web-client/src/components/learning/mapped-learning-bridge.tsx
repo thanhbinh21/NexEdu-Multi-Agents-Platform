@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { ArrowRight, BookOpen, LockKeyhole } from 'lucide-react';
-import { getPublicPrerequisiteUnits, resolvePublicLearningBridge, type LearningBridgeUnit } from '@/lib/learning-resource-bridge';
+import { getPublicPrerequisiteUnits, resolvePublicLearningBridge, type LearningBridgeUnit } from '@/lib/learning/learning-resource-bridge';
 import { normalizeReturnIntent } from '@/lib/return-intent';
 
 function unitHref(unitId: string, returnTo: string) {

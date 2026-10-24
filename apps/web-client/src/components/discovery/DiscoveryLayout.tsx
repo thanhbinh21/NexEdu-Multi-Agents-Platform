@@ -8,7 +8,7 @@ import { PublicPageHeader, PublicState, RetryButton } from '@/components/shared/
 import { cn } from '@/lib/utils';
 import { CourseGrid } from './CourseGrid';
 import { HorizontalFilterBar } from './HorizontalFilterBar';
-import { Pagination } from './Pagination';
+import { Pagination } from '@/components/ui/pagination';
 import { SearchBar } from './SearchBar';
 
 interface DiscoveryLayoutProps {

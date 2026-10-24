@@ -1,5 +1,5 @@
 ﻿'use server';
-import { callApi } from '@/lib/api-client';
+import { callApi } from '@/lib/server/api-client';
 import { validateRoadmapDataset, type RoadmapDataset, type RoadmapAdminState, type RoadmapCatalogSnapshot, type RoadmapDetailView, type RoadmapItemView, type RoadmapProgressView, type RoadmapProgressStatus, type RoadmapProgressHistory } from '@lms/types';
 import { restoreSessionAction } from './auth';
 export async function getRoadmapCatalog(){return callApi<RoadmapCatalogSnapshot>('/course/api/public/roadmaps');}

@@ -2,7 +2,7 @@
 
 import { cookies } from 'next/headers';
 import { loginSchema, registerSchema, type LoginInput, type RegisterInput } from '@/lib/schemas/auth.schema';
-import { callApi } from '@/lib/api-client';
+import { callApi } from '@/lib/server/api-client';
 import { normalizeReturnIntent } from '@/lib/return-intent';
 import { googleOAuthPkceCookieName } from '@lms/types';
 

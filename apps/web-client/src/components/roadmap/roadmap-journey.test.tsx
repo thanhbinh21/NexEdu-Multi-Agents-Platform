@@ -6,12 +6,12 @@ import { RoadmapJourney } from './roadmap-journey';
 const { useRequiredLearner } = vi.hoisted(() => ({ useRequiredLearner: vi.fn() }));
 vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams() }));
 vi.mock('@/app/actions/roadmap', () => ({ getRoadmapItem: vi.fn() }));
-vi.mock('./roadmap-learner-provider', () => ({
+vi.mock('./learner/roadmap-learner-provider', () => ({
   progressLabels: { NOT_STARTED: 'Chưa bắt đầu', LEARNING: 'Đang học', REVIEWED: 'Đã ôn', COMPLETED: 'Đã hoàn thành' },
   RoadmapLearnerProvider: ({ children }: { children: unknown }) => children,
   useRequiredLearner,
 }));
-vi.mock('./learner-recovery', () => ({ LearnerRecovery: () => null }));
+vi.mock('./learner/learner-recovery', () => ({ LearnerRecovery: () => null }));
 
 describe('public roadmap choices', () => {
   it('explains an unpublished required branch and blocks following without a real choice', () => {

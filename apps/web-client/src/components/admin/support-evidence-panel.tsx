@@ -14,7 +14,7 @@ import {
   regradeAssessmentAttemptAction,
   revokeEnrollmentAction,
   type SupportEvidenceDto,
-} from '@/app/actions/support-ops';
+} from '@/app/actions/support/support-ops';
 
 type CommandKind = 'RECONCILE_ENROLLMENT' | 'RECONCILE_COMPLETION' | 'REGRADE_ATTEMPT' | 'REVOKE_ENROLLMENT';
 interface PendingCommand {

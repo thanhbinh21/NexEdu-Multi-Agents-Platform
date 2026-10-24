@@ -26,7 +26,7 @@ import {
   PythonIcon,
   ReactIcon,
   SpringBootIcon,
-} from '@/components/roadmap/tech-icons';
+} from '@/components/roadmap/reader/tech-icons';
 
 interface PipelineMilestone {
   step: string;

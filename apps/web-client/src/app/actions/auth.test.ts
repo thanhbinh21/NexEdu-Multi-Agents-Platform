@@ -15,7 +15,7 @@ const session = vi.hoisted(() => ({
 }));
 vi.mock('next/headers', () => ({ cookies: async () => session }));
 vi.mock('@/lib/schemas/auth.schema', () => ({ loginSchema: {}, registerSchema: {} }));
-vi.mock('@/lib/api-client', () => ({ callApi: vi.fn() }));
+vi.mock('@/lib/server/api-client', () => ({ callApi: vi.fn() }));
 vi.mock('@/lib/return-intent', () => ({ normalizeReturnIntent: vi.fn() }));
 
 import { logoutAction, restoreSessionAction } from './auth';

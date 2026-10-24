@@ -19,15 +19,15 @@ import {
   type GoalPlanDto,
   type GoalJourneyDto,
 } from '@/app/actions/learning';
-import type { ApiResponse } from '@/lib/api-client';
+import type { ApiResponse } from '@/lib/server/api-client';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import type { LearningGoalId } from './goal-onboarding';
-import { useObservationHeartbeat } from '@/hooks/use-observation-heartbeat';
-import { AssessmentPanel } from './assessment-panel';
+import { useObservationHeartbeat } from '@/hooks/learning/use-observation-heartbeat';
+import { AssessmentPanel } from './lesson/assessment-panel';
 import { GoalResourceDiscovery } from './goal-resource-discovery';
-import { buildLearningUnitHref, getGoalJourneyContextKey, getJourneyStatusCopy } from '@/lib/goal-journey';
-import { catalogPathHref } from '@/lib/learning-path-catalog-ui';
+import { buildLearningUnitHref, getGoalJourneyContextKey, getJourneyStatusCopy } from '@/lib/learning/goal-journey';
+import { catalogPathHref } from '@/lib/learning/learning-path-catalog-ui';
 import { withCreatorResourceReturnIntent } from '@/lib/return-intent';
 
 const LEARNING_FOUNDATION_ENABLED = process.env.NEXT_PUBLIC_LEARNING_FOUNDATION_ENABLED !== 'false';
