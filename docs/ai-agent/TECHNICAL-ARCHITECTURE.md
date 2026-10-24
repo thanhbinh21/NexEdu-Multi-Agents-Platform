@@ -1,100 +1,162 @@
-﻿# Agent 1 — kiến trúc implementation hiện tại
+# Agent 1 — kiến trúc hiện tại và Chat-First Completion
 
-**Đối chiếu source ngày 2026-10-23.** Tài liệu này thay vai trò mô tả hiện hành của bộ proposal 20/10; [bản proposal đầy đủ](archive/TECHNICAL-ARCHITECTURE-proposal-2026-10-20.md) giữ nguyên để truy vết. [Master](../roadmap/MASTER-PRODUCT-PLAN.md) giữ product authority; [final plan](IMPLEMENTATION-PLAN-AGENT-1.md) giữ mọi open finding, trạng thái acceptance và điều kiện closeout. Không suy triển khai/PASS chỉ từ mô tả kiến trúc.
+**Đối chiếu working tree ngày 2026-10-24, gồm source chưa commit sẵn có.** §§1–11 mô tả source contract hiện tại cùng acceptance còn mở; bounded Chat-First source đã được implement nhưng full live acceptance chưa complete. Tài liệu ghi rõ technical PASS, scripted evidence và live-runtime evidence theo từng lớp; không sửa lịch sử trong [Execution Ledger](WP00-EXECUTION-LEDGER.md). [Master](../roadmap/MASTER-PRODUCT-PLAN.md) giữ product authority; [Chat-First Completion Plan](IMPLEMENTATION-PLAN-AGENT-1.md) là plan active duy nhất. [Proposal20/10](archive/TECHNICAL-ARCHITECTURE-proposal-2026-10-20.md) và ledger giữ nguyên lịch sử. Không suy acceptance/PASS từ thiết kế.
 
-## 1. Chức năng thực sự có trong slice
+## 1. IMPLEMENTED — chức năng và giới hạn
 
-Learner đã đăng nhập nhập mục tiêu học công nghệ, review disclosure và consent, Agent khám phá **1–3 whole public Skill roadmaps trong manifest**, chuẩn bị native SKILLS composition rồi trình preview. Learner có thể trả lời clarification, sửa title/Skill selection, xác nhận đúng proposal, cancel hoặc resume. Sau confirm, deterministic lane tạo một My Roadmap PRIVATE qua owner hiện hữu và đọc lại receipt/proof/current state.
+Learner đăng nhập nhập goal học công nghệ, review disclosure/consent; Agent tìm **1–3 whole public SKILL_BASED roadmaps trong manifest**, đọc scope, chuẩn bị native SKILLS preview rồi chờ exact confirm. Sau confirm, deterministic lane tạo một My Roadmap PRIVATE qua native owner và đọc receipt/proof/current state.
 
-Agent không tự tạo canonical Item, không cắt/gộp nội dung Skill bằng text do model sinh. Giữ source refs, PREVIEW/SUPPORTED status từ catalog, gaps và provenance. Nội dung thiếu trả ask/stop/gap; không yêu cầu model đúng 100% cho mọi cách diễn đạt.
+Clarification qua WAITING_INPUT; structured revision nhận title/skillRoadmapIds. Working tree bổ sung durable task messages, typed reply, same-task text revision, transcript projection và guarded recovery. UI dùng transcript/shared composer nhưng vẫn giữ optional manual title/Skill editor. URL/task lookup phục hồi task; không có conversation-history listing hay unlimited session.
 
-Backend còn có `ARCHIVE_CREATED_PLAN`: chỉ archive plan được source task của cùng owner tạo, có current-state preview/grant mới. Đây là recovery hẹp, không generic undo hoặc quyền archive arbitrary plan. Restore/hard-delete, general save/notes/branch/progress mutation, CV/JD/private-history planning, external research/practice và Agent 2 không thuộc slice.
+Không tạo canonical Item/Skill bằng model text, không tự promote PREVIEW thành SUPPORTED. Whole Java Skill không đồng nghĩa chỉ phần fundamentals; native composition mới quyết định phần thực sự đưa vào plan. Ordering không là prerequisite/pedagogy guarantee.
 
-## 2. Topology và quyền sở hữu
+ARCHIVE_CREATED_PLAN chỉ archive plan được source task của cùng owner tạo, với current-state preview/grant mới. Không generic undo, arbitrary archive/restore/delete, progress/notes mutation, CV/JD/private-history planning, web research, general tutoring/practice hoặc Agent2/MCP.
 
-Luồng request: **Web → same-origin Next BFF → Kong /learning → Learning Operator → native PersonalRoadmap owner**. Learning đọc public Course catalog qua owner API; không đọc Course database. Gemini adapter nằm trong Learning, gọi Google API bên ngoài. Không thêm deployable, queue, agent framework, vector database hoặc MCP.
+## 2. IMPLEMENTED — topology và ownership
 
-| Thành phần | Source và trách nhiệm |
+**Web → same-origin Next BFF → Kong /learning → Learning Operator → native PersonalRoadmap owner.** Learning đọc public Course catalog qua owner API, không Course database. Gemini adapter trong Learning gọi Google API; không deployable/queue/framework/vector database mới.
+
+| Thành phần | Source / trách nhiệm |
 |---|---|
-| Shared contract | [learning-operator.ts](../../packages/types/src/learning-operator.ts), [career-catalog-search.ts](../../packages/types/src/career-catalog-search.ts), [career-skill-composition.ts](../../packages/types/src/career-skill-composition.ts): strict Zod decisions/commands, search và whole-Skill composition. |
-| Web UI/state | [panel](../../apps/web-client/src/components/roadmap/personal/learning-operator-panel.tsx), [state](../../apps/web-client/src/components/roadmap/personal/learning-operator-state.ts), [page](../../apps/web-client/src/app/my-roadmaps/operator/page.tsx): consent, task recovery, preview/correction/confirm, outcome và manual fallback. |
-| BFF/Gateway | [Operator BFF](../../apps/web-client/src/lib/learning-operator-bff.ts), [personal BFF](../../apps/web-client/src/lib/personal-roadmap-bff.ts), [API client](../../apps/web-client/src/lib/api-client.ts), [Kong](../../kong.yml): same-origin/body/JSON limits, forwarded identity, private no-store. |
-| Controller/module | [controller](../../services/learning-service/src/learning-operator/operator.controller.ts), [module](../../services/learning-service/src/learning-operator/operator.module.ts), [active account](../../services/learning-service/src/auth/active-account.guard.ts): learner-only API, server actor, active-account checks và sanitized TaskView. |
-| Task/runner | [task service](../../services/learning-service/src/learning-operator/operator-task.service.ts), [runner](../../services/learning-service/src/learning-operator/operator-runner.service.ts): durable state, admission, leases, checkpoint, typed decision loop, confirmation/recovery. |
-| Tools/provider | [tools](../../services/learning-service/src/learning-operator/operator-tools.ts), [Gemini adapter](../../services/learning-service/src/learning-operator/gemini-operator-provider.ts), [shared provider projection](../../services/learning-service/src/learning-operator/operator-provider.ts): discovery/prepare and bounded provider input/output. Groq adapter còn source lịch sử, không là closeout benchmark target. |
-| Policy/budget | [policy](../../services/learning-service/src/learning-operator/operator-policy.ts), [budget](../../services/learning-service/src/learning-operator/operator-budget.service.ts): configuration/consent fingerprint, allowlists, usage reservations/settlement. |
-| Native write/readback | [write boundary / verifyOperatorSnapshot](../../services/learning-service/src/learning-operator/operator-write-boundary.ts), [owner service](../../services/learning-service/src/roadmap/personal-roadmap.service.ts), [owner preparation](../../services/learning-service/src/roadmap/personal-roadmap-skills.ts), [command transaction](../../services/learning-service/src/roadmap/personal-roadmap-command.ts). |
-| Persistence | [Learning schema](../../services/learning-service/prisma/schema.prisma), [additive migration](../../services/learning-service/prisma/migrations/20261020160000_learning_operator_foundation/migration.sql): four Operator tables plus existing native owner plans/receipts. |
+| Shared | [learning-operator.ts](../../packages/types/src/learning-operator.ts), [career-catalog-search.ts](../../packages/types/src/career-catalog-search.ts), [career-skill-composition.ts](../../packages/types/src/career-skill-composition.ts): strict DTO/decision union, search, whole-Skill composition. |
+| Web | [panel](../../apps/web-client/src/components/roadmap/personal/learning-operator-panel.tsx), [state](../../apps/web-client/src/components/roadmap/personal/learning-operator-state.ts), [page](../../apps/web-client/src/app/my-roadmaps/operator/page.tsx): consent, lookup/poll/recovery, preview/correction/confirm/manual fallback. |
+| BFF/Gateway | [Operator BFF](../../apps/web-client/src/lib/learning-operator-bff.ts), [personal BFF](../../apps/web-client/src/lib/personal-roadmap-bff.ts), [API client](../../apps/web-client/src/lib/api-client.ts), [Kong](../../kong.yml): same-origin/JSON/body limits, server identity, no-store. |
+| Controller/module | [controller](../../services/learning-service/src/learning-operator/operator.controller.ts), [module](../../services/learning-service/src/learning-operator/operator.module.ts), [active-account guard](../../services/learning-service/src/auth/active-account.guard.ts): active learner, sanitized owner view. |
+| Task/runner | [task service](../../services/learning-service/src/learning-operator/operator-task.service.ts), [runner](../../services/learning-service/src/learning-operator/operator-runner.service.ts): admission/locks/leases/slots, checkpoint, decision loop, frozen-operation controls. |
+| Tools/provider | [tools](../../services/learning-service/src/learning-operator/operator-tools.ts), [Gemini](../../services/learning-service/src/learning-operator/gemini-operator-provider.ts), [shared provider projection](../../services/learning-service/src/learning-operator/operator-provider.ts): read/prepare, compact context and validated decisions. |
+| Policy/budget | [policy](../../services/learning-service/src/learning-operator/operator-policy.ts), [budget](../../services/learning-service/src/learning-operator/operator-budget.service.ts): allowlists/route/consent fingerprint and usage reservations/settlement. |
+| Native owner | [write boundary](../../services/learning-service/src/learning-operator/operator-write-boundary.ts), [owner service](../../services/learning-service/src/roadmap/personal-roadmap.service.ts), [preparation](../../services/learning-service/src/roadmap/personal-roadmap-skills.ts), [command transaction](../../services/learning-service/src/roadmap/personal-roadmap-command.ts). |
+| Persistence | [Learning schema](../../services/learning-service/prisma/schema.prisma), [foundation migration](../../services/learning-service/prisma/migrations/20261020160000_learning_operator_foundation/migration.sql): four Operator tables plus native plans/receipts; task payload/checkpoint/controls JSON. |
 
-ADR-001/002 giữ service/read ownership; ADR-003 không bắt Kafka cho CRUD này. ADR-006–011 tiếp tục bảo vệ Course versions, evidence, grading, certificates/media, payment và OAuth. ADR-014/015 giữ deterministic retrieval/knowledge; roadmap self-report không thành mastery. ADR-018 giữ AI proposal/explicit apply principle trong phạm vi owner tương ứng, không cho Operator mượn quyền Creator. [ADR index](../decisions/) và Master §11 là authority map; không cần đọc lại mọi ADR để execute một fix hẹp.
+ADR-001/002 giữ database/service ownership; ADR-003 không bắt Kafka cho CRUD này. ADR-006–011 bảo vệ published versions, pinning/evidence, grading, certificates/media, payment/OAuth. ADR-014/015 giữ deterministic knowledge/retrieval; roadmap self-report không là mastery. ADR-018 giữ AI proposal/explicit apply principle, không cấp quyền Creator cho Operator. Xem [Master authority map](../roadmap/MASTER-PRODUCT-PLAN.md) theo phạm vi; không cần nạp mọi ADR cho fix hẹp.
 
-## 3. Tools, context và clarification
+## 3. IMPLEMENTED — tools, catalog, context và clarification
 
-Model chọn một trong bốn read/prepare tools: `search_skills`, `read_skill`, `read_item`, `preview_skills`; hoặc control decision `ask_user`, `present_candidate`, `stop_operator`. Output phải đúng typed union; không raw URL/fetch/SQL/save tool, không arbitrary actor/resource/command ID do model cấp.
+Model chọn search_skills/read_skill/read_item/preview_skills hoặc Gemini functions ask_user/present_candidate/reply_to_user/stop_operator map về validated shared decisions. Reply text có schema bound; functionCallingConfig.mode=ANY vẫn yêu cầu một validated function output. Đây là app contract, không bằng chứng Gemini không hỗ trợ hội thoại.
 
-Tools chỉ dùng public manifest, observed Skill/Item/source refs và current source fingerprint. Preview reuse owner preparation; source drift yêu cầu re-read/reselect/review. Model chỉ được present một candidate đã tồn tại và reasonClaims trỏ observed refs/locators. Backend validation và current source revalidation tiếp tục có hiệu lực dù model trả tool arguments hợp lệ.
+For a fresh initial OPERATOR task only, after consent/freshness checks, a finite normalized greeting/capability allowlist returns bounded server copy with zero provider dispatch/reservation and moves the task to WAITING_INPUT. It is not a short-text rule: nonmatching inputs, including short/mixed Go/R/AWS goals, continue through the normal Gemini path. A scripted DB scenario verified zero dispatch for the greeting, then SQL continuation in the same task and one native create after explicit confirmation (1 PASS / 8 SKIP; not live Gemini evidence).
 
-Checkpoint lưu trusted tool context/candidates/observations, pending question, paired conversation, repetition/retry counters và Gemini project/model/failover metadata. Runner đưa **hai observations gần nhất** và **tối đa ba cặp question/answer gần nhất** vào compact provider input; backend vẫn giữ đầy đủ observed refs/candidates cần cho validation. Đây là bounded context, không long-term conversational memory hoặc quyền đọc CV/notes/private learning history.
+Tools chỉ read/prepare trong manifest, observed Skill/Item/source refs và source fingerprint hiện hành. Preview reuse owner.prepareSkillsCreate; model present chỉ candidate có thật và reasonClaims trỏ observed refs/locators. Sau `preview_skills` thành công với status `data` và candidate/context đã validate, runner persist observation, gọi existing `present()` với candidateId và `reasonClaims: []`, rồi vào WAITING_CONFIRMATION. Legacy `present_candidate` decision contract vẫn được hỗ trợ. Không raw URL/fetch/SQL/save tool, arbitrary actor/document/command ID hoặc quyền publish.
 
-Clarification: task dừng ở WAITING_INPUT, browser gửi answer cùng expected task revision/requestId, runner ghép question+answer vào checkpoint trước decision kế tiếp. Ghép/transport được kiểm bằng scripted DB và UI fixtures. Hiểu đúng câu trả lời bằng Gemini chưa được chứng minh bởi SQL happy-path; kết quả false refusal G037 ngày 22/10 vẫn được giữ.
+Catalog path: [Course client](../../services/learning-service/src/roadmap/course-roadmap-client.ts) lấy owner internal snapshot → publicRoadmapDataset → searchCareerCatalog(manifestIds,includeItems=false) → publicSkill validation. Search exact/prefix/includes/registry aliases/common-term extraction và scope/description; không thể kết luận mọi query tiếng Việt dài đều fail.
 
-## 4. State, confirm và consistency
+**Java finding disposition:** canonical source [skills.ts](../../data/canonical/roadmaps/skills.ts) có roadmap.java/roadmap.spring-boot. Normal development capabilities hiện xác nhận profile part2-public-skills-v2 cho Java/SQL/Python; checked-in operator-development.env.example vẫn là deterministic SQL/Python fixture, không runtime truth. Current public Course GET confirms Java, SQL and Python entries, all with `PREVIEW` status (not `SUPPORTED`); candidate suitability and the exact historical “hai searches” incident are not established by that listing. Empty/NO_PROGRESS không chứng minh non-tech; xem Plan§1.5/WP01 cho bounded acceptance.
 
-Task status hiện có: `QUEUED → RUNNING → WAITING_INPUT / WAITING_CONFIRMATION → APPLY_QUEUED → VERIFYING → COMPLETED`; các nhánh terminal gồm PARTIAL/FAILED/CANCELLED/EXPIRED. Operation có DRAFT/CONFIRMED/APPLYING/COMMITTED/UNKNOWN/REJECTED/REVOKED. Status không tự chứng minh owner effect; receipt/proof/readback mới quyết định outcome.
+Checkpoint chứa trusted candidates/source context, observations, pending question, retry/repetition, consumedMessageId, compact currentProposal và project/model metadata. Runner derives up to 8 discovered Skills from current observed candidates, each `{roadmapId,title,scopeRead}`, filtered against current and active manifest; the safe summary goes through the provider compactor. Provider also receives latest up to 16 messages, up to 3 paired Q/A turns, last 2 observations and proposal title/roadmap IDs; backend keeps full sources/candidates for validation. No long-term memory/private-history access.
 
-1. `prepareSkillsCreate()` dựng frozen recipe, sourceFingerprint và effective/document/init-state hashes bằng cùng native composition/validators mà manual path dùng.
-2. `present` lưu proposal; **chưa tạo PersonalRoadmap**. Correction tạo projection/hash mới, revoke grant cũ.
-3. Confirm chỉ nhận operation/revision/hash binding, không nhận arbitrary document để ghi. Ownership, consent/profile, task/proposal revision, TTL, source và fences phải còn hợp lệ.
-4. `OperatorWriteBoundary.execute()` đi qua `runPersonalCommand()`: receipt lookup/replay, grant/fence authorization, native mutation, owner receipt và Operator commit proof cùng một **Serializable transaction**. Proof callback fail phải rollback cả effect và receipt.
-5. Retry/restart resolve durable committed proof trước model/source action mới. Lost ACK không mint command mới; cùng owner+command/payload replay trả cùng plan.
-6. Readback phân biệt COMPLETE, APPLIED_THEN_CHANGED, APPLIED_THEN_LEARNING_CHANGED, APPLIED_UNVERIFIED, UNKNOWN và INTEGRITY_FAILURE. Document revision khác local learning/progress epoch; shared Item completion có trước không bị reset hoặc tính thành create effect.
-7. Cancel trước commit revoke/fence action; sau commit báo truth đã ghi, không âm thầm undo. Archive recovery cần request/preview/confirm mới, không xoá lịch sử học.
+Clarification WAITING_INPUT and WAITING_CONFIRMATION accept bounded text via messages route; legacy /input and structured /proposal remain compatible. Runner uses consumedMessageId and latest message; task service rejects stale DRAFT and queues same task while preserving compact currentProposal. Provider instructions reuse successful search facts, avoid repeating identical successful searches, and read each selected Skill whose `scopeRead` is false before preview; if preview reports unread scope, read scope before retry. No activeTurnId/sequence or intentNotes schema. Source implementation does not prove live clarification/revision quality; historical G037 false refusal stays in audit baseline.
 
-Không có distributed transaction với Course/Auth. Remote source/account checks và local commit fences là các lớp riêng; không tuyên bố khóa được mọi thay đổi ở owner khác trong cùng PostgreSQL transaction.
+## 4. IMPLEMENTED — state, confirm và consistency
 
-## 5. Gemini-first và multi-project
+Task: QUEUED → RUNNING → WAITING_INPUT/WAITING_CONFIRMATION → APPLY_QUEUED → VERIFYING → COMPLETED; terminal khác PARTIAL/FAILED/CANCELLED/EXPIRED. Operation: DRAFT/CONFIRMED/APPLYING/COMMITTED/UNKNOWN/REJECTED/REVOKED. Status không tự chứng minh owner effect.
 
-Route cấu hình hiện tại cố định:
-`gemini-3.5-flash-lite → gemini-3.1-flash-lite → gemini-3.8-flash`.
-Adapter đặt MINIMAL/temperature0 cho 3.5, MINIMAL/temperature1 cho 3.1, LOW/temperature0 cho 3.8. Đây là configured profile được ghi nhận, không cam kết availability/latency hoặc Free quota chung cho mọi tài khoản.
+1. prepareSkillsCreate dựng frozen recipe/projection và source/effective/document/init-state hashes bằng native composition/validators.
+2. present lưu proposal, chưa tạo PersonalRoadmap. Correction reject old draft, prepare mới; grant cũ không áp dụng được với new revision.
+3. confirm chỉ operation/revision/hash binding, không arbitrary document; actor/owner/account/consent/profile/source/TTL/CAS/fences vẫn được kiểm.
+4. WriteBoundary.execute qua runPersonalCommand: receipt lookup/replay, grant/fence authorization, native mutation + owner receipt + Operator proof trong cùng **Serializable transaction**. Proof callback fail rollback cả effect/receipt.
+5. Restart resolve durable committed proof trước new model/source action; lost ACK không mint command mới; same owner/command/payload replay cùng plan.
+6. Readback phân biệt COMPLETE, APPLIED_THEN_CHANGED, APPLIED_THEN_LEARNING_CHANGED, APPLIED_UNVERIFIED, UNKNOWN, INTEGRITY_FAILURE. Document revision khác progress epoch; shared learning state không bị reset hoặc tính thành create effect.
+7. Cancel trước commit revoke/fence; sau commit báo truth đã áp dụng, không undo. Archive cần current-state preview/confirm mới.
 
-`NEXEDU_OPERATOR_GEMINI_PROJECTS_JSON` là danh sách project ID, tên ENV chứa key, flags enabled/verified/authorized/freeTier và rpm/tpm/rpd cho từng model. Loader kiểm schema, duplicate project/key fingerprint và lấy các project đủ điều kiện. Không serialize raw key vào route/checkpoint. Route fingerprint tham gia profileVersion; đổi route/model/key/terms/limits phải invalid consent cũ.
+Không distributed transaction với Course/Auth; remote freshness/account checks và local commit fences là các lớp khác nhau. Không claim khóa được external owner changes trong local transaction.
 
-Source hiện làm:
-- Chọn project còn local capacity, ưu tiên checkpoint.projectId; thử các model của project đó trong cùng decision.
-- Failover trong adapter cho HTTP 429/503/404 hoặc skip khi local availability/cooldown chặn. 429 mặc định cooldown60s, 50330s; Retry-After có thể override.
-- Giữ cùng task/goal/clarification/tool context khi đổi model; kết quả thành công checkpoint projectId/activeModel/lastFailoverChain.
-- Các lỗi 400/401/403, invalid decision, timeout/network không làm adapter hop model. **Runner có outer bounded retry riêng** cho một số lỗi timeout/network/response/decision; không đồng nhất “không hop trong adapter” với “không dispatch lại”.
-- Chuyển project khi project ưu tiên đã hết local capacity ngay lúc chọn. Chưa thử ngay Project B trong cùng decision sau khi cả chain Project A trả 429; [plan A1–A4](IMPLEMENTATION-PLAN-AGENT-1.md#runtime-fixes) ghi các khoảng trống hiện hữu.
+## 5. IMPLEMENTED — Gemini-first, failover và delta chưa đóng
 
-Quota/cooldown route hiện nằm trong memory của một provider instance, chỉ count usage sau successful decision. TPM chưa được enforce, daily counter dùng UTC và concurrent calls chưa reserve trước dispatch. Không mô tả nó là durable/distributed quota limiter. Google quy định rate limits theo **project**, TPM input và reset RPD lúc nửa đêm Pacific; active limits/headroom phải kiểm theo account, không suy từ số API keys. [Official rate limits](https://ai.google.dev/gemini-api/docs/rate-limits)
+Configured route: gemini-3.5-flash-lite → gemini-3.1-flash-lite → gemini-3.8-flash. Source profile đặt MINIMAL/temperature0 cho3.5, MINIMAL/temperature1 cho3.1, LOW/temperature0 cho3.8. Đây là configured behavior, không guarantee account availability/latency/Free quota.
 
-Money reservation riêng trong Learning dùng integer micro-USD, task/actor/global/eval scopes theo UTC financial day, idempotent settlement và giữ UNKNOWN reserve. USD0 Free pricing không thay token/request limits. Hiện runner vẫn có thể retry sau UNKNOWN; đó là bug cần sửa, không là policy cho phép. Deadline Gemini/runner hiện25s trong source, lệch agreed15s cho mỗi provider decision, bao gồm countTokens/generation/mọi hop. Safe outer retry là decision/usage attempt mới và vẫn tính vào8decisions/120s active/task; active-time ceiling không thay per-decision bound.
+Projects JSON giữ project aliases/key ENV names/eligibility flags/per-model rpm/tpm/rpd. Loader validate schema/duplicate key fingerprint; đủ enabled/verified/authorized/freeTier mới eligible. Route fingerprint tham gia profile/consent invalidation; không serialize raw key vào checkpoint.
 
-## 6. API, UI và privacy
+Working-tree source:
 
-Protected Learning prefix: `/learning/api/learning-operator`; Web BFF prefix: `/api/learning-operator`.
+- candidateProjects ưu tiên checkpoint.projectId rồi các eligible projects; nested model/project loop cascade cùng decide khi error.failoverEligible.
+- Local quota/cooldown skip; eligible HTTP429/503/404 có phase metadata. countTokens pre-inference network/timeout khác generation network/timeout; deadline đã hết thì không có thời gian cho hop mới.
+- Response bodies dùng bounded abort-aware reads. CountTokens body timeout/network được typed `notDispatched=true` vì generateContent chưa dispatch; generateContent body timeout/network sau dispatch là ambiguous (`notDispatched=false`).
+- Ambiguous generateContent timeout/network failure does not hop models or redispatch the same task: runner settles usage UNKNOWN, keeps the reservation and blocks re-entry. Existing bounded cooldown applies to future independent tasks, except caller cancellation; persisting it after ambiguous dispatch is detached best-effort and does not extend the decision deadline. HTTP400/401/403 and invalid decisions keep existing fail-fast behavior; only proven pre-dispatch failures can use bounded fallback. Same bounded input qua safe hops; success checkpoint projectId/activeModel/lastFailoverChain. A→B đã có source/scripted tests; không gọi lại là chưa implemented. Live second-project/headroom không được mock chứng minh.
 
-| Method/path sau prefix | Contract chính |
+Gemini runtime now injects `RedisGeminiQuotaStore` through the existing `@lms/cache` capability. Before each `generateContent`, it atomically reserves counted input plus configured max output for that project/model against minute RPM/TPM and Pacific-day RPD windows. Reservations remain until their window TTL expires; Redis does not refund ambiguous or failed calls. A persisted cooldown is bounded to five minutes. Redis missing or unavailable fails closed before generation. The process-local Map is only local bookkeeping, not the cross-process capacity authority. Redis initializes only when the Gemini Operator route is enabled; unrelated Learning APIs continue if initialization fails. No new quota policy, external dependency, database, service, or budget increase was added; Learning reuses the existing @lms/cache workspace package.
+
+WP02 restart evidence is **TECHNICAL PASS**: the reported suite used real Redis and two separate Node provider processes; the second process was denied before generation. Its provider transport was mocked, so it does not establish live Gemini quota headroom, provider response behavior, or live multi-project failover. The conservative Redis reservation is the cross-process capacity guard; it is not a journal of actual provider usage or a refund/settlement mechanism.
+
+Google mô tả quota theo project, TPM input, RPD midnight Pacific; active limits tùy account. [Official rate limits](https://ai.google.dev/gemini-api/docs/rate-limits), đối chiếu2026-10-23. Không suy quota mới từ nhiều keys cùng project.
+
+Money budget Learning dùng integer micro-USD, UTC financial day và task/actor/global/eval scopes, giữ UNKNOWN reserve. Source có attemptSettled guard/dừng non-SETTLED và reserveAttempt chặn task có UNKNOWN: A1 đã implemented, cần regression theo delta.
+
+Runner currently applies min(15_000ms, remaining task time) across each decision; Gemini countTokens/generation body reads and quota reservation share that decision deadline. On ambiguous post-dispatch timeout/network failures, preserve UNKNOWN and the full reservation; detached best-effort cooldown persistence cannot extend the deadline. Keep the existing 8 decisions / 12 tools / 120s active-task limits; USD0 pricing does not increase provider request/token allowance. Process restart persistence has technical probe evidence; live Gemini behavior, account headroom, and browser/failover acceptance remain open under WP07.
+
+Groq adapter còn source lịch sử; không là tuning/benchmark target của plan này.
+
+## 6. IMPLEMENTED — API, UI, privacy và recovery
+
+Learning prefix /learning/api/learning-operator qua Kong; Web BFF /api/learning-operator.
+
+| Method/path sau prefix | Contract |
 |---|---|
-| GET `/capabilities` | Flags/profile/terms/disclosure/manifest/bounds; không key hoặc raw internal policy. |
-| POST `/tasks` | UUID requestId, kind, goal/sourceTaskId và consent; response202 taskId/revision/status. |
-| GET `/tasks?requestId=…`; GET `/tasks/:taskId` | Owner-filtered lookup/resume và actor-safe TaskView. |
-| POST `/tasks/:taskId/input`, `/proposal`, `/confirm`, `/cancel` | Strict schemas, UUID requestId, expected revisions/hash bindings phù hợp từng action; response202. |
+| GET /capabilities | Flags/profile/terms/disclosure/manifest/bounds; không raw key/policy secrets. |
+| POST /tasks | UUID requestId, kind, goal/sourceTaskId, consent;202 task locator. |
+| GET /tasks?requestId=…; GET /tasks/:taskId | Owner lookup/read/resume view; **không list conversations**. |
+| POST /tasks/:taskId/messages, /recover | Bounded strict input, requestId, expectedTaskRevision; messages admit same-task chat, recover computes safe action server-side;202. |
+| POST /tasks/:taskId/input, /proposal, /confirm, /cancel | Legacy strict inputs plus exact request/revision/hash confirmation;202. |
 
-ApiResponse giữ `success/code/message/data/trace_id`; numeric code theo HTTP, business reason trong data.reason. Kong xác minh JWT/inject identity; service kiểm active learner, owner và không dùng body/model actor. Internal owner/Auth calls giữ secret boundary. Cùng owner sai request hash bị reject; foreign task/resource không leak dữ liệu.
+ApiResponse success/code/message/data/trace_id giữ nguyên; numeric code theo HTTP, business reason trong data.reason. Kong inject identity; service learner/active account/owner checks không dùng body/model actor. BFF same-origin,16KiB body, private no-store; same request/hash mismatch reject, foreign task không leak.
 
-UI dùng NexEdu components/tokens và readonly preview, không tạo design system riêng. Manual creation luôn có link. Error/correction/lost-ACK/polling backoff được xử lý qua cùng requestId/pending body. Confirm disabled nếu allowApply=false hoặc proposal/catalog/hash/state không đủ. Thành công dựa trên owner outcome, không chỉ provider HTTP200.
+Before settling a dispatched provider attempt as unknown, the runner logs only taskId, provider error code, HTTP status, phase and notDispatched; it does not log prompt/messages, provider payload or raw error body. This diagnostic logging has a regression check.
 
-Session storage chỉ chứa actor-scoped task/request UUID hints; goal/title/answer/token không được persist ở browser storage. Session identity đổi sẽ abort requests và clear private UI. Goal được bounded/masked theo policy, nhưng regex không bảo đảm loại hết PII. Fixture-hash free-provider lane không phải generic private-input serving approval.
+UI dùng components/tokens, server transcript, shared composer state, readonly graph/preview, optional manual title/Skill editor and manual link; confirm disabled nếu capability/catalog/hash/state không đủ. Pending command/body memory dùng lại requestId khi retry trong page. Outcome dựa readback, không provider200.
 
-## 7. Config, retention và operational limits
+Storage browser chỉ actor-scoped task/request UUID hints; identity change abort/clear. Goal/message được bounded/masked nhưng regex không là privacy approval. Fixture hash lane không authorize arbitrary private-input dispatch. Consent remains explicit before first dispatch and covers follow-up messages.
 
-Normal development path vẫn Web/Kong/six owner services/Neon hiện có; provider dispatch và apply cần explicit flags, NODE_ENV=development, actor/Skill allowlists, đủ terms/profile/token/protocol/budget config. Thiếu config fail closed; không lấy credential tồn tại làm consent. [operator-development.env.example](../../services/learning-service/operator-development.env.example) là **D-mode/provider-OFF fixture profile**, không phải Gemini UAT configuration; không bật hoặc sửa ENV trong audit này.
+Refresh loads the bounded server transcript/proposal from the task. GET does not restart terminal preparation; POST recover separates safe UNAVAILABLE requeue from owner-effect readback. Unknown without sufficient receipt/proof remains unresolved and is not retried. Browser still stores locator/request IDs, not pending message body across a full reload.
 
-Bounded fixture defaults đã được ghi nhận: **1 Learning replica, 2 slots, 1 live task/actor, 20 live tasks; 8 decisions/12 tools/120s active; live24h/working payload7d/minimal metadata30d**. Owner receipts có lifecycle riêng; retention không tự xóa shared progress/receipt. Cleanup vẫn hoạt động khi feature off. Đây không là production capacity/privacy/retention approval.
+## 7. IMPLEMENTED — config, retention và evidence limits
 
-Feature off không rollback commit đã linearize. Dừng admissions/provider/pump, revoke pending grants/fence và resolve unknown/receipt truth; giữ status/recovery/owner data. Không drop tables/reset DB/đổi frozen evidence để “rollback”.
+Normal runtime Web/Kong/services/current development databases (Course local, owner services per config). Current effective development capabilities report profile part2-public-skills-v2 with Java/SQL/Python. Provider/apply require flags/consent/actor/manifest/target guards; missing values fail closed. [development example](../../services/learning-service/operator-development.env.example) remains a deterministic provider-OFF historical fixture, not current Gemini runtime configuration.
 
-Acceptance hiện tại, các thiếu sót và command/test phải đạt được ghi **một lần tại [final plan](IMPLEMENTATION-PLAN-AGENT-1.md)**. Đọc [ledger Part15](WP00-EXECUTION-LEDGER.md#part-15--gemini-live-integration--in-task-failover-acceptance--2026-10-23) cho live checkpoint, [historical audit](archive/AGENT-1-END-TO-END-AUDIT.md) cho thất bại/corrections trước đó, [ADR-016](../decisions/ADR-016-engineering-evaluation-phase-19.md) cho technical-versus-human boundary.
+Approved bounded fixture profile:1Learning replica/2slots/1live task mỗi actor/20live total;8decisions/12tools/120s active; live24h/payload7d/metadata30d. Cleanup hoạt động feature-off; unresolved attempts/ops và owner receipts có safeguards/lifecycle riêng, không xóa progress.
 
+Feature off không rollback committed effect; dừng admission/provider/pump, fence/revoke pending, giữ status/readback/manual. Không drop/reset để rollback.
+
+Historical ledger A1–A4/B1 results remain unchanged. Latest reported technical evidence is listed in the plan; it does not yet establish Gemini Live browser acceptance or actual provider-failover under a second project. Full qualification/capacity/migration provenance/Career holdout limits remain in the plan; human evidence is **HUMAN VALIDATION PENDING** under [ADR-016](../decisions/ADR-016-engineering-evaluation-phase-19.md).
+
+<a id="8-proposed-chat-first-contracts"></a>
+
+## 8. IMPLEMENTED — Chat-First message/API contract
+
+Source is implemented in the working tree; this section describes current bounds, not final live acceptance.
+
+| Contract | Current behavior |
+|---|---|
+| Task payload | Initial goal remains in the existing task payload. Follow-up messages use { id, role, text, createdAt }; the user request UUID is the message ID and the server supplies createdAt. No transcript table or migration. |
+| TaskView | Projects the initial goal first, then stored messages. Older tasks without messages use available legacy Q/A/question data; the first accepted follow-up seeds that available clarification history before appending the new message. No fabricated user answer. API returns bounded history and current proposal. |
+| POST tasks/:taskId/messages | requestId, expectedTaskRevision and text 1–4000. Strict BFF/schema, owner checks, masked persistence, request/hash idempotency and task revision lock. Accepted only while WAITING_INPUT or WAITING_CONFIRMATION. |
+| Transcript bounds | Only `payload.messages` is capped by `Buffer.byteLength(JSON.stringify(messages)) <= 8,000`; the initial goal remains separate in `payload.goal` (max 4,000 chars) and TaskView projects it first, so the bound is not on the entire visible transcript. Learner messages max 4,000 chars; assistant reply max 1,000 chars. Current admission reserves 3,200 serialized bytes for an assistant reply under the source comment's ≤1,000 UTF-16-unit assumption. Provider receives at most the latest 16 messages. The old 16-turn/32KiB contract was not implemented. |
+| POST tasks/:taskId/recover | requestId + expectedTaskRevision only. Service chooses safe resume or owner-effect readback; client cannot submit an action that grants provider or write authority. |
+| Confirm | Existing operationId, proposalRevision, recipeHash and effectiveHash binding. Only the exact proposal action applies the owner write. |
+
+A new message during WAITING_CONFIRMATION rejects the old DRAFT, clears its active pointer and queues the same task. The compact prior proposal remains in checkpoint currentProposal as title + skillRoadmapIds so the provider can revise it. RUNNING/APPLY_QUEUED/VERIFYING reject a new message. Existing /input and /proposal routes remain for compatibility/manual editing.
+
+## 9. IMPLEMENTED — Conversation context, revision and budget
+
+The runner records consumedMessageId and uses the newest stored user message. This status/revision gate admits one message while the task is waiting, so a separate activeTurnId or sequence framework is not present. Provider projection includes the reviewed goal, up to 16 latest messages, up to 3 paired Q/A turns, last 2 observations, compact currentProposal and up to 8 derived Skills `{roadmapId,title,scopeRead}` from observed manifest candidates. The compactor carries these summaries into the model request; it does not add a stored schema or alter task/token limits. Before dispatch, the reviewed goal, stored/legacy conversation and current proposal title are masked. Structured title/Skill corrections are consumed after the replacement proposal is persisted, preventing their replay on later chat. Backend still validates candidates and source freshness; model context does not gain write authority.
+
+The shared decision union supports typed reply text up to 1000 characters, ask up to 500 and present for an observed candidate. Gemini adapter remains function-call-only; arbitrary provider prose is not interpreted as a command. intentNotes, semantic preference memory and full effectiveIntent are not implemented and are not acceptance prerequisites for this bounded slice.
+
+Limits remain 8 decisions, 12 tools, 120 seconds active per task and 15 seconds per decision, shared across message revisions. Waiting for user input does not consume active time; wall TTL remains. Runner currently clamps each decision to min(15 seconds, remaining task time). Do not reset counters or raise budgets for chat. WP02 Redis restart reservation has technical PASS evidence; live provider acceptance remains in WP07. See [Plan WP02](IMPLEMENTATION-PLAN-AGENT-1.md).
+
+## 10. IMPLEMENTED — Recovery and consistency
+
+- Safe preparation resume is limited to PARTIAL / UNAVAILABLE with current policy, manifest, profile and consent; nonexpired task/working TTL; remaining decisions/tools/time; no PENDING/UNKNOWN usage attempt; and no other uncertain owner write. It requeues the same task and preserves counters/expiry.
+- An operation in UNKNOWN/APPLYING/COMMITTED is checked against the same owner effect, receipt and readback. Verified completion updates truthful task state. Missing/unavailable proof remains UNKNOWN/PARTIAL with an assistant message that says it did not retry or create a replacement.
+- Request controls remain idempotent by requestId/hash and expected revision. Exact confirmation is still required. GET reads current task/readback and does not dispatch, apply, requeue or extend TTL.
+- Owner-effect uncertainty continues to block a replacement Operator create for that actor. Provider usage UNKNOWN does not become an automatic refund or same-task retry.
+- Full transient/browser fault acceptance is still pending under WP07. No source or unit test alone proves actual live owner recovery.
+
+## 11. IMPLEMENTED — Learner UI and acceptance status
+
+The panel renders server messages as learner/assistant bubbles, shares composer state between initial goal and follow-up, retains explicit consent, and shows the native proposal card with exact-confirm control. The optional title/Skill editor and existing manual My Roadmap path remain. Recovery CTA follows server-provided status helpers; no model tool or chat text can confirm.
+
+Synthetic Playwright clarification and recovery each passed. A broad `.gitignore` rule hid the `tasks/` segment from Turbopack route discovery; the anchored route layout fix exposes all six nested POST controls. After normal cache clean, malformed-ID requests return JSON 400 before auth, and route discovery persisted across two page reloads.
+
+The earlier full browser attempt reported 3 PASS / 8 FAIL: the first SQL request dispatched Gemini then ended PARTIAL/UNKNOWN before any tool call (0 tools) and remains untouched; a second Gemini 3.5/project-a task reached WAITING_CONFIRMATION but the cancel route returned 404, and only that known task was canceled through the service; remaining cases hit the one-actor 429 cap. Subsequent traces found search/scope-read planning loops despite roadmapId projection. Bounded derived-Skill context and read-before-preview instructions enabled one SQL/Python preview-to-refresh-to-cancel pass (36.2s). Java greeting/search/initial preview passed before auto-present, but title-only revisions reached NO_PROGRESS at the 8-decision cap. The runner now persists validated preview_skills, calls present() with candidateId and reasonClaims: [], then waits for confirmation; legacy present_candidate remains.
+The original 11-case normal-runtime browser run finished 7 PASS / 4 FAIL in 8.2 minutes; preserve it as the initial full-run outcome. All 13 baseline journeys later passed across full and focused runs, and L06 SQL source explanation passed in 30s: 14 distinct browser journey passes across runs, not a full15 green batch. Stable-Web native-preservation/accessibility and poll-backoff each passed in 1.1 minutes. L07 public Rust is PREVIEW but excluded from support; two observations for the frozen Rust goal returned NO_MATCHING before model decision. The Operator-only data-driven whole-public-title fallback is implemented with 27 targeted unit tests and build PASS, without global registry expansion; final browser validation after the fix was not run and is deferred. L10 live failover was attempted with the verified existing profile: route enabled, one configured project, 3.5/3.1/3.8 model chain and key readiness. Test-mode preflight dispatched zero; development-mode run connected Redis, primary countTokens returned 503, then real backup generateContent timed out at 15s. Task remains UNKNOWN, reservation held, no same-call fallback/retry; follow-up is deferred. Latest seven-file Learning service suite: 136 PASS / 2 SKIP; Learning build and Web TypeScript/lint/14 unit tests PASS. WP07 remains PARTIAL; preserve the first UNKNOWN without inferring its provider cause.
+
+The normal development capabilities endpoint reports profile part2-public-skills-v2 with Java/SQL/Python. The checked-in deterministic example is historical fixture config and is not evidence of the current runtime. Public Course GET confirms all three entries as `PREVIEW`, not `SUPPORTED`; live candidate/usefulness verification remains required. Human usefulness/effectiveness and full Agent 1/R8/R9 qualification remain separate; **HUMAN VALIDATION PENDING**.

@@ -14,6 +14,7 @@ import {
   Settings,
   ShieldCheck,
   Route,
+  Sparkles,
   X,
   Wallet,
   Headphones,
@@ -29,10 +30,11 @@ import { NotificationBell } from './notification-bell';
 import { useHydrated } from '@/hooks/use-hydrated';
 import { withReturnIntent } from '@/lib/return-intent';
 
-const primaryNavItems = [
+const primaryNavItems: { label: string; href: string; icon?: typeof Sparkles }[] = [
   { label: 'Trang chủ', href: '/' },
   { label: 'Lộ trình', href: '/roadmaps' },
   { label: 'Nội dung Creator', href: '/courses' },
+  { label: 'Trợ lý AI', href: '/my-roadmaps/operator', icon: Sparkles },
 ];
 
 function isActive(pathname: string, href: string) {
@@ -128,19 +130,24 @@ export function SharedNavbar() {
         </Link>
 
         <nav className="hidden items-center gap-2 text-sm font-semibold text-muted-foreground lg:flex" aria-label="Điều hướng chính">
-          {primaryNavItems.map((item) => (
-            <Link
-              key={item.href}
-              href={item.href}
-              className={cn(
-                'rounded-lg px-3 py-1.5 transition-all hover:bg-white/60 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
-                isActive(pathname, item.href) && 'bg-primary/10 text-primary font-bold shadow-xs',
-              )}
-              aria-current={isActive(pathname, item.href) ? 'page' : undefined}
-            >
-              {item.label}
-            </Link>
-          ))}
+          {primaryNavItems.map((item) => {
+            const ItemIcon = item.icon;
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                className={cn(
+                  'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition-all hover:bg-white/60 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
+                  isActive(pathname, item.href) && 'bg-primary/10 text-primary font-bold shadow-xs',
+                  ItemIcon && !isActive(pathname, item.href) && 'text-primary/90 hover:text-primary',
+                )}
+                aria-current={isActive(pathname, item.href) ? 'page' : undefined}
+              >
+                {ItemIcon ? <ItemIcon className="size-4 shrink-0 text-primary" aria-hidden="true" /> : null}
+                {item.label}
+              </Link>
+            );
+          })}
         </nav>
 
         <div className="hidden items-center gap-3 lg:flex">
@@ -240,19 +247,24 @@ export function SharedNavbar() {
       {mobileOpen ? (
         <div className="max-h-[calc(100dvh-4rem)] overflow-y-auto overscroll-contain border-t border-white/80 bg-white/95 px-4 py-5 shadow-2xl backdrop-blur-2xl lg:hidden">
           <nav id="mobile-navigation" aria-label="Điều hướng chính trên thiết bị nhỏ" className="flex flex-col gap-1">
-            {primaryNavItems.map((item) => (
-              <Link
-                key={item.href}
-                href={item.href}
-                onClick={closeMobileMenu}
-                className={cn(
-                  'rounded-lg px-3 py-2 text-sm font-semibold text-muted-foreground',
-                  isActive(pathname, item.href) && 'bg-primary/10 text-primary',
-                )}
-              >
-                {item.label}
-              </Link>
-            ))}
+            {primaryNavItems.map((item) => {
+              const ItemIcon = item.icon;
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  onClick={closeMobileMenu}
+                  className={cn(
+                    'inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold text-muted-foreground',
+                    isActive(pathname, item.href) && 'bg-primary/10 text-primary',
+                    ItemIcon && !isActive(pathname, item.href) && 'text-primary/90',
+                  )}
+                >
+                  {ItemIcon ? <ItemIcon className="size-4 shrink-0 text-primary" aria-hidden="true" /> : null}
+                  {item.label}
+                </Link>
+              );
+            })}
           </nav>
           <div className="mt-4 grid gap-2">
             {showRoleAware ? (

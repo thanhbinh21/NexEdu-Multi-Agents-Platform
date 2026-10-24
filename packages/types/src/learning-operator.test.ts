@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { operatorDecisionSchema, startOperatorTaskInputSchema } from './learning-operator.js';
+import { operatorDecisionSchema, recoverOperatorTaskInputSchema, sendOperatorMessageInputSchema, startOperatorTaskInputSchema } from './learning-operator.js';
 
 describe('learning operator contracts', () => {
   it('accepts exactly one bounded decision and rejects unknown fields', () => {
@@ -8,10 +8,25 @@ describe('learning operator contracts', () => {
     expect(operatorDecisionSchema.safeParse({ kind: 'tool', name: 'read_skill', args: { roadmapId: '__proto__' } }).success).toBe(false);
     expect(operatorDecisionSchema.safeParse({ kind: 'present', candidateId: 'candidate-1', reasonClaims: [{ text: 'Source fit', sourceRefs: ['roadmap.backend'] }] }).success).toBe(true);
     expect(operatorDecisionSchema.safeParse({ kind: 'ask', question: 'What is your target?' }).success).toBe(true);
+    expect(operatorDecisionSchema.safeParse({ kind: 'reply', text: 'I can help you plan technology learning.' }).success).toBe(true);
     expect(operatorDecisionSchema.safeParse({ kind: 'stop', reason: 'OUTSIDE_SCOPE' }).success).toBe(true);
     expect(operatorDecisionSchema.safeParse({ kind: 'ask', question: 'Goal?', extra: 'raw prompt' }).success).toBe(false);
     expect(operatorDecisionSchema.safeParse({ kind: 'present', candidateId: 'candidate-1', reasonClaims: [{ text: 'x'.repeat(501), sourceRefs: [] }] }).success).toBe(false);
     expect(operatorDecisionSchema.safeParse({ kind: 'present', candidateId: 'candidate-1', reasonClaims: [{ text: 'No citations', sourceRefs: [] }] }).success).toBe(false);
+  });
+
+  it('accepts bounded, idempotent chat messages without client-owned identity fields', () => {
+    const valid = { requestId: 'f159aa8a-56e8-4493-844c-ce4736133e56', expectedTaskRevision: 2, text: 'Start with Java.' };
+    expect(sendOperatorMessageInputSchema.safeParse(valid).success).toBe(true);
+    expect(sendOperatorMessageInputSchema.safeParse({ ...valid, actorId: 'learner-1' }).success).toBe(false);
+    expect(sendOperatorMessageInputSchema.safeParse({ ...valid, text: '  ' }).success).toBe(false);
+    expect(sendOperatorMessageInputSchema.safeParse({ ...valid, text: 'x'.repeat(4001) }).success).toBe(false);
+  });
+
+  it('requires a current task revision for explicit recovery', () => {
+    const valid = { requestId: 'f159aa8a-56e8-4493-844c-ce4736133e56', expectedTaskRevision: 2 };
+    expect(recoverOperatorTaskInputSchema.safeParse(valid).success).toBe(true);
+    expect(recoverOperatorTaskInputSchema.safeParse({ ...valid, force: true }).success).toBe(false);
   });
 
   it('validates start requests strictly without accepting server-owned identity fields', () => {

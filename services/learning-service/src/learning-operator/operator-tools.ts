@@ -46,6 +46,13 @@ function publicSkill(snapshot: RoadmapCatalogSnapshot, id: string, manifestIds: 
     && roadmap.kind === 'SKILL_BASED' && ['PREVIEW', 'SUPPORTED'].includes(roadmap.status));
 }
 
+function mentionsWholeTitle(query: string, title: string): boolean {
+  const normalize = (value: string) => value.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase().trim().replace(/\s+/gu, ' ');
+  const phrase = normalize(title);
+  const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return !!phrase && new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, 'u').test(normalize(query));
+}
+
 function projectSkill(snapshot: RoadmapCatalogSnapshot, roadmap: NonNullable<ReturnType<typeof publicSkill>>, page: number, limit: number) {
   const itemIds = unique(roadmap.placements.map(({ itemId }) => itemId).filter(id => snapshot.dataset.items.some(item => item.id === id)));
   const start = (page - 1) * limit;
@@ -135,7 +142,16 @@ export class OperatorTools {
     let snapshot: RoadmapCatalogSnapshot;
     try { snapshot = await this.sources.getPublicRoadmapCatalog(); }
     catch { return observation('unavailable', undefined, [], { reason: 'UNAVAILABLE' }); }
-    const results = searchCareerCatalog(snapshot.dataset, call.args.query, 200, { roadmapIds: ctx.manifestIds, includeItems: false });
+    const publicIds = snapshot.dataset.roadmaps
+      .filter(roadmap => roadmap.kind === 'SKILL_BASED' && ['PREVIEW', 'SUPPORTED'].includes(roadmap.status))
+      .map(roadmap => roadmap.id);
+    let publicMatches = searchCareerCatalog(snapshot.dataset, call.args.query, 200, { roadmapIds: publicIds, includeItems: false });
+    if (!publicMatches.length) publicMatches = publicIds.flatMap(id => {
+      const roadmap = snapshot.dataset.roadmaps.find(row => row.id === id);
+      return roadmap && mentionsWholeTitle(call.args.query, roadmap.title)
+        ? searchCareerCatalog(snapshot.dataset, roadmap.title, 1, { roadmapIds: [id], includeItems: false }) : [];
+    }).slice(0, 200);
+    const results = publicMatches.filter(result => ctx.manifestIds.includes(result.id));
     const start = (call.args.page - 1) * call.args.limit;
     const page = results.slice(start, start + call.args.limit).flatMap(result => {
       const roadmap = publicSkill(snapshot, result.id, ctx.manifestIds);
@@ -152,7 +168,10 @@ export class OperatorTools {
       return [{ roadmapId: roadmap.id, title: text(roadmap.title, 120), kind: roadmap.kind, status: roadmap.status, summary: text(roadmap.description, 120) }];
     });
     const nextPage = start + page.length < results.length ? call.args.page + 1 : undefined;
-    return observation(page.length ? 'data' : 'empty', { results: page }, page.map(row => sourceRef('ROADMAP', row.roadmapId)), { nextPage, truncated: nextPage !== undefined });
+    return observation(page.length ? 'data' : 'empty', { results: page }, page.map(row => sourceRef('ROADMAP', row.roadmapId)), {
+      ...(page.length ? {} : { reason: publicMatches.length ? 'UNSUPPORTED_COVERAGE' : 'NO_MATCHING_SKILL' }),
+      nextPage, truncated: nextPage !== undefined,
+    });
   }
 
   private async readSkill(ctx: OperatorToolContext, call: Extract<ToolCall, { name: 'read_skill' }>): Promise<OperatorObservation> {

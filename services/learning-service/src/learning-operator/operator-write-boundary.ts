@@ -1,4 +1,5 @@
 import type { LearningOperatorOperation, Prisma } from '../generated/prisma/index.js';
+import type { OperatorReadbackOutcome } from '@lms/types';
 import type { PrismaService } from '../prisma/prisma.service.js';
 import { personalCommandHash, personalFingerprint, type CommandAck, type PersonalCommandBoundary } from '../roadmap/personal-roadmap-command.js';
 import type { PersonalRoadmapService, OwnerArchivePreparation } from '../roadmap/personal-roadmap.service.js';
@@ -13,17 +14,26 @@ export interface OperatorProof {
 type VerificationSnapshot = { ownerId: string; planId: string; title: string; status: string; planRevision: number;
   document: unknown; learningState: unknown; progressRevision: number; sourceRoadmapId: string | null };
 
-export function verifyOperatorSnapshot(proof: OperatorProof | null, current: VerificationSnapshot) {
-  const result = (kind: string, reason: string) => ({ kind, reason, planId: current.planId, committedRevision: proof?.planRevision, currentRevision: current.planRevision });
-  if (!proof) return result('APPLIED_UNVERIFIED', 'MISSING_COMMIT_PROOF');
-  if (proof.ownerId !== current.ownerId || proof.planId !== current.planId || current.planRevision < proof.planRevision) return result('INTEGRITY_FAILURE', 'IDENTITY_OR_REVISION_MISMATCH');
-  if (current.planRevision > proof.planRevision) return result('APPLIED_THEN_CHANGED', 'LATER_DOCUMENT_REVISION');
+export function verifyOperatorSnapshot(proof: OperatorProof | null, current: VerificationSnapshot): OperatorReadbackOutcome {
+  if (!proof) return { kind: 'APPLIED_UNVERIFIED', reason: 'MISSING_COMMIT_PROOF', planId: current.planId, currentRevision: current.planRevision };
+  if (proof.ownerId !== current.ownerId || proof.planId !== current.planId || current.planRevision < proof.planRevision) return {
+    kind: 'INTEGRITY_FAILURE', reason: 'IDENTITY_OR_REVISION_MISMATCH', planId: current.planId,
+    committedRevision: proof.planRevision, currentRevision: current.planRevision,
+  };
+  if (current.planRevision > proof.planRevision) return { kind: 'APPLIED_THEN_CHANGED', reason: 'LATER_DOCUMENT_REVISION', planId: current.planId,
+    committedRevision: proof.planRevision, currentRevision: current.planRevision };
   if (current.title !== proof.title || current.status !== proof.status
-    || current.sourceRoadmapId !== null || personalFingerprint(current.document) !== proof.documentHash) return result('INTEGRITY_FAILURE', 'DOCUMENT_MISMATCH');
+    || current.sourceRoadmapId !== null || personalFingerprint(current.document) !== proof.documentHash) return {
+    kind: 'INTEGRITY_FAILURE', reason: 'DOCUMENT_MISMATCH', planId: current.planId,
+    committedRevision: proof.planRevision, currentRevision: current.planRevision,
+  };
   if (personalFingerprint(current.learningState) !== proof.initStateHash) {
-    return current.progressRevision > proof.progressRevision ? result('APPLIED_THEN_LEARNING_CHANGED', 'LATER_LEARNING_EPOCH') : result('INTEGRITY_FAILURE', 'LOCAL_STATE_MISMATCH');
+    return current.progressRevision > proof.progressRevision
+      ? { kind: 'APPLIED_THEN_LEARNING_CHANGED', reason: 'LATER_LEARNING_EPOCH', planId: current.planId, committedRevision: proof.planRevision, currentRevision: current.planRevision }
+      : { kind: 'INTEGRITY_FAILURE', reason: 'LOCAL_STATE_MISMATCH', planId: current.planId, committedRevision: proof.planRevision, currentRevision: current.planRevision };
   }
-  return result('COMPLETE', 'OWNER_READBACK_VERIFIED');
+  return { kind: 'COMPLETE', reason: 'OWNER_READBACK_VERIFIED', planId: current.planId,
+    committedRevision: proof.planRevision, currentRevision: current.planRevision };
 }
 
 export class OperatorWriteBoundary {
@@ -107,7 +117,7 @@ export class OperatorWriteBoundary {
     });
   }
 
-  async verify(actor: TaskActor, taskId: string, operationId: string) {
+  async verify(actor: TaskActor, taskId: string, operationId: string): Promise<OperatorReadbackOutcome> {
     const op = await this.operation(actor, taskId, operationId);
     if (!op.receiptKey || !op.planId) return { kind: 'UNKNOWN', reason: 'NO_OWNER_RECEIPT' };
     const receipt = await this.owner.lookupPersonalReceipt(actor.userId, op.commandId, op.receiptKey);

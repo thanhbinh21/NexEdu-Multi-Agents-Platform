@@ -128,6 +128,4 @@ tests/
 !/tests/tooling/
 /tests/tooling/*
 !/tests/tooling/knowledge-history-baseline.test.ts
-tasks/
-!/apps/web-client/src/app/api/learning-operator/tasks/
-!/apps/web-client/src/app/api/learning-operator/tasks/**
+/tasks/

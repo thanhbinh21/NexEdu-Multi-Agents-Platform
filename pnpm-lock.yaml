@@ -474,6 +474,9 @@ importers:
 
   services/learning-service:
     dependencies:
+      '@lms/cache':
+        specifier: workspace:*
+        version: link:../../packages/cache
       '@lms/kafka-client':
         specifier: workspace:*
         version: link:../../packages/kafka-client

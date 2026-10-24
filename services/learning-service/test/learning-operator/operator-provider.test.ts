@@ -1,6 +1,7 @@
 import { operatorDecisionSchema } from '@lms/types';
 import { describe, expect, it, vi } from 'vitest';
 import { loadOperatorPolicy } from '../../src/learning-operator/operator-policy.js';
+import * as operatorProviderModule from '../../src/learning-operator/operator-provider.js';
 import { compactOperatorCheckpoint, OperatorProvider, OperatorProviderError } from '../../src/learning-operator/operator-provider.js';
 import { readFileSync } from 'node:fs';
 import { OperatorTools, type OperatorToolContext } from '../../src/learning-operator/operator-tools.js';
@@ -43,6 +44,24 @@ const input = {
   policyVersion: 'policy-v1',
 };
 
+describe('exact operator greeting allowlist', () => {
+  const classify = (value: string) => (operatorProviderModule as any).operatorGreetingLanguage?.(value);
+
+  it.each([
+    ['Chào bạn, bạn có thể giúp mình bắt đầu học công nghệ không?', 'vi'],
+    ['  CHÀO   BẠN!!! ', 'vi'],
+    ['Hello!', 'en'],
+    ['What can you do?', 'en'],
+  ])('classifies normalized capability-only phrase %s', (phrase, language) => {
+    expect(classify(phrase)).toBe(language);
+  });
+
+  it.each(['Go', 'R', 'AWS', 'Java', 'Chào tôi muốn học Java', 'Hi, I want to learn Go'])
+    ('does not classify mixed or technology goals as a greeting: %s', phrase => {
+      expect(classify(phrase)).toBeUndefined();
+    });
+});
+
 function response(content: unknown = decision) {
   const value = content as any;
   return new Response(JSON.stringify({
@@ -74,6 +93,20 @@ describe('OperatorProvider', () => {
       status: 'needs-input', reason: 'INVALID_INPUT', repairDetail: 'Select a discovered Skill before reading',
     });
     expect(JSON.stringify(checkpoint)).not.toContain('must-not-leak');
+  });
+
+  it('projects only bounded validated discovered Skill facts', () => {
+    const facts = [
+      { roadmapId: 'roadmap.java', title: 'J'.repeat(140), scopeRead: false },
+      ...Array.from({ length: 8 }, (_, index) => ({ roadmapId: `roadmap.skill${index}`, title: `Skill ${index}`, scopeRead: true })),
+      { roadmapId: '__proto__', title: 'Unsafe', scopeRead: true },
+      { roadmapId: 'roadmap.invalid', title: 'Invalid read flag', scopeRead: 'true' },
+    ];
+    const projected = compactOperatorCheckpoint({ skills: facts }) as any;
+
+    expect(projected.skills).toHaveLength(8);
+    expect(projected.skills[0]).toEqual({ roadmapId: 'roadmap.java', title: 'J'.repeat(120), scopeRead: false });
+    expect(projected.skills.some((skill: any) => skill.roadmapId === '__proto__' || skill.roadmapId === 'roadmap.invalid')).toBe(false);
   });
 
   it.each(['sql', 'python'])('fits the actual public %s catalog through scope, native preview and present without exposing teaching data', async skill => {
@@ -168,7 +201,14 @@ describe('OperatorProvider', () => {
       parallel_tool_calls: false,
       tool_choice: 'required',
     });
-    expect(body.tools.map((tool: any) => tool.function.name)).toEqual(['search_skills', 'read_skill', 'read_item', 'preview_skills', 'present', 'ask', 'stop']);
+    expect(body.tools.map((tool: any) => tool.function.name)).toEqual(['search_skills', 'read_skill', 'read_item', 'preview_skills', 'present', 'ask', 'reply', 'stop']);
+    expect(body.messages[0].content).toContain('Questions about an observed public Skill\'s scope, audience, prerequisites, or how the current proposal fits are within technology learning scope.');
+    expect(body.messages[0].content).toContain('If Skill scope is absent, call read_skill first;');
+    expect(body.messages[0].content).toContain('Do not provide general tutoring, mastery predictions, or job/career claims.');
+    const replyTool = body.tools.find((tool: any) => tool.function.name === 'reply').function;
+    expect(replyTool.description).toContain('observed public Skill scope');
+    expect(replyTool.description).toContain('1–1000 characters');
+    expect(replyTool.parameters.properties.text).toMatchObject({ type: 'string', minLength: 1, maxLength: 1000 });
     expect(JSON.stringify(result)).not.toContain('provider-test-key');
   });
 
