@@ -1,7 +1,7 @@
 'use server';
 
 import { revalidatePath, revalidateTag } from 'next/cache';
-import { callApi } from '@/lib/api-client';
+import { callApi } from '@/lib/server/api-client';
 import type { CreatorContentSnapshot, CreatorResourcePublicView, CreatorResourceAccessView } from '@lms/types';
 import { creatorSelectorKey } from '@lms/types';
 import { restoreSessionAction } from './auth';

@@ -16,8 +16,8 @@ import {
 import { getPublicCourseDetailAction, getPublicCoursesAction } from '@/app/actions/instructor/courses';
 import type { CourseDto } from '@/app/actions/instructor/types';
 import { Button } from '@/components/ui/button';
-import { buildLearningUnitHref } from '@/lib/goal-journey';
-import { getMissingModuleCandidates, groupContiguousPathItems, insertCreatorPathItem, movePathItem, movePathModule, normalizeAttachedCreatorOrder, removePathModule, type PathModuleIdentity } from '@/lib/personal-path-modules';
+import { buildLearningUnitHref } from '@/lib/learning/goal-journey';
+import { getMissingModuleCandidates, groupContiguousPathItems, insertCreatorPathItem, movePathItem, movePathModule, normalizeAttachedCreatorOrder, removePathModule, type PathModuleIdentity } from '@/lib/learning/personal-path-modules';
 import { withCreatorResourceReturnIntent } from '@/lib/return-intent';
 
 type Candidate = Extract<PersonalPathItem, { kind: 'KNOWLEDGE' }> & { title: string; sourceTitle: string; sourceModuleTitle: string };

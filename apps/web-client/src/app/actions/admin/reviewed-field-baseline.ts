@@ -2,7 +2,7 @@
 
 import type { DraftAssistanceFieldName } from '@/app/actions/instructor';
 import type { CreatorGoalPackDraftDto } from '@/app/actions/instructor';
-import { callApi } from '@/lib/api-client';
+import { callApi } from '@/lib/server/api-client';
 
 export interface AdminReviewedFieldBaselineInput {
   expectedUpdatedAt: string;

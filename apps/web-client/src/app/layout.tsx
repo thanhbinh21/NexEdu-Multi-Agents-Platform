@@ -1,5 +1,5 @@
 import StoreProvider from '@/lib/redux/StoreProvider';
-import { RoadmapDraftProvider } from '@/components/roadmap/roadmap-draft-provider';
+import { RoadmapDraftProvider } from '@/components/roadmap/learner/roadmap-draft-provider';
 import AuthSessionBootstrap from '@/components/auth/AuthSessionBootstrap';
 import { ToastContainer } from '@/components/ui/toast';
 import type { Metadata } from 'next';

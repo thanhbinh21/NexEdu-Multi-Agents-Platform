@@ -1,0 +1,259 @@
+'use client';
+
+import { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
+import { useParams, usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { ArrowLeft, Loader2, Menu, X } from 'lucide-react';
+import { getEnrollmentStatusAction, getLearnDataAction, type LearnDataDto } from '@/app/actions/learning';
+import { getPublicCourseDetailAction, type CourseCurriculumDto } from '@/app/actions/instructor';
+import { CurriculumSidebar } from '@/components/learning/lesson/curriculum-sidebar';
+import { Button } from '@/components/ui/button';
+import { useAppSelector } from '@/lib/redux/hooks';
+import { cn } from '@/lib/utils';
+import { normalizeReturnIntent, withNestedReturnIntent, withReturnIntent } from '@/lib/return-intent';
+
+type AccessFailure = 'NOT_ENROLLED' | 'REVOKED' | 'VERSION_CONFLICT' | 'OTHER';
+
+export default function LearnLayout({ children }: { children: React.ReactNode }) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const origin = normalizeReturnIntent(searchParams.get('returnTo'));
+  const params = useParams();
+  const courseId = params.courseId as string;
+  const currentLesson = pathname?.match(/^\/learn\/([0-9a-f-]{36})\/lesson\/([a-z0-9_-]{1,160})$/i);
+  const learnPath = currentLesson && currentLesson[1]?.toLowerCase() === courseId.toLowerCase()
+    ? `/learn/${courseId}/lesson/${currentLesson[2]}`
+    : `/learn/${courseId}`;
+  const learnHref = withNestedReturnIntent(learnPath, origin);
+  const courseListHref = withNestedReturnIntent('/courses', origin);
+  const { isAuthenticated, isLoading: authLoading } = useAppSelector((state) => state.auth);
+
+  const [data, setData] = useState<LearnDataDto | null>(null);
+  const [publicCourse, setPublicCourse] = useState<CourseCurriculumDto | null>(null);
+  const [accessFailure, setAccessFailure] = useState<AccessFailure | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const fetchData = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    setAccessFailure(null);
+    setPublicCourse(null);
+
+    const learnDataResult = await getLearnDataAction(courseId);
+    if (learnDataResult?.success && learnDataResult.data) {
+      setData(learnDataResult.data);
+    } else if (learnDataResult?.code === 401) {
+      router.push(withReturnIntent('/login', learnHref));
+      setData(null);
+    } else if (learnDataResult?.code === 403) {
+      setData(null);
+      const statusResult = await getEnrollmentStatusAction(courseId);
+      if (statusResult.success && statusResult.data?.status === 'REVOKED') {
+        setAccessFailure('REVOKED');
+      } else if (statusResult.success && statusResult.data?.status === 'NOT_ENROLLED') {
+        setAccessFailure('NOT_ENROLLED');
+        const courseResult = await getPublicCourseDetailAction(courseId);
+        if (courseResult.success && courseResult.data) setPublicCourse(courseResult.data);
+        else setError('Không thể tải thông tin công khai của khóa học. Hãy thử lại.');
+      } else {
+        setAccessFailure('OTHER');
+        setError(statusResult.message || 'Không thể xác nhận quyền truy cập khóa học.');
+      }
+    } else if (learnDataResult?.code === 409) {
+      setData(null);
+      setAccessFailure('VERSION_CONFLICT');
+      setError(learnDataResult.message || 'Không thể tải phiên bản khóa học đã ghi danh.');
+    } else {
+      setData(null);
+      setAccessFailure('OTHER');
+      setError(learnDataResult?.message || 'Không thể tải dữ liệu khóa học.');
+    }
+
+    setLoading(false);
+  }, [courseId, learnHref, router]);
+
+  useEffect(() => {
+    if (authLoading) return;
+    if (!isAuthenticated) {
+      router.push(withReturnIntent('/login', learnHref));
+      return;
+    }
+    const timer = window.setTimeout(() => void fetchData(), 0);
+    return () => window.clearTimeout(timer);
+  }, [authLoading, courseId, fetchData, isAuthenticated, learnHref, router]);
+
+  useEffect(() => {
+    const handleProgressUpdated = () => void fetchData();
+    window.addEventListener('lms:learn-progress-updated', handleProgressUpdated);
+    return () => window.removeEventListener('lms:learn-progress-updated', handleProgressUpdated);
+  }, [fetchData]);
+
+  const continuation = origin ? <Link className="block px-4 py-3 text-sm font-semibold underline" href={origin}>Quay lại nhu cầu học</Link> : null;
+
+  if (authLoading || loading) {
+    return (
+      <div className="glass-page flex min-h-screen items-center justify-center">
+        <div className="flex flex-col items-center gap-4">
+          <Loader2 className="size-10 animate-spin text-primary" />
+          <p className="text-sm font-semibold text-muted-foreground">Đang tải không gian học tập...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (accessFailure === 'REVOKED') {
+    return (
+      <div className="glass-page flex min-h-screen flex-col items-center justify-center gap-4 px-4 text-center">{continuation}
+        <p className="max-w-xl text-lg font-bold text-foreground">Quyền truy cập khóa học đã bị thu hồi. Thanh toán lại không tự khôi phục quyền học.</p>
+        <p className="text-sm text-muted-foreground">Liên hệ hỗ trợ nếu bạn cho rằng đây là nhầm lẫn.</p>
+        <div className="flex flex-wrap justify-center gap-2">
+          <Button asChild variant="outline"><Link href={withNestedReturnIntent('/support', origin)}>Liên hệ hỗ trợ</Link></Button>
+          <Button variant="ghost" onClick={() => void fetchData()}>Kiểm tra lại</Button>
+        </div>
+      </div>
+    );
+  }
+
+  if (accessFailure === 'NOT_ENROLLED') {
+    return (
+      <div className="glass-page flex min-h-screen flex-col items-center justify-center gap-6 px-4 text-center">
+        {continuation}
+        <div className="max-w-md space-y-2">
+          <h2 className="text-2xl font-extrabold text-foreground">{publicCourse?.title || 'Bạn chưa ghi danh khóa học này'}</h2>
+          {error && !publicCourse ? (
+            <p role="status" className="text-sm font-medium text-amber-800">
+              {error} Chưa thể mở lựa chọn ghi danh; hãy thử lại trước khi tiếp tục.
+            </p>
+          ) : (
+            <p className="text-sm font-medium text-muted-foreground">
+              {publicCourse?.price === 0
+                ? 'Khóa học miễn phí. Ghi danh tại trang khóa học để mở nội dung.'
+                : typeof publicCourse?.price === 'number'
+                  ? 'Xem giá và trạng thái đơn tại trang khóa học. Quyền học chỉ mở sau khi thanh toán được xác nhận.'
+                  : 'Mở trang khóa học để xem cách ghi danh và điều kiện truy cập.'}
+            </p>
+          )}
+        </div>
+        {publicCourse ? (
+          <Button asChild className="rounded-xl px-8 py-6 text-base font-bold shadow-lg shadow-primary/20">
+            <Link href={withNestedReturnIntent(
+              publicCourse.slug ? `/courses/${encodeURIComponent(publicCourse.slug)}` : '/courses',
+              origin,
+            )}>
+              {publicCourse.price === 0
+                ? 'Xem khóa học và ghi danh miễn phí'
+                : typeof publicCourse.price === 'number'
+                  ? 'Xem giá và tiếp tục thanh toán'
+                  : 'Xem khóa học và lựa chọn ghi danh'}
+            </Link>
+          </Button>
+        ) : null}
+        <Button variant="ghost" onClick={() => void fetchData()}>{error && !publicCourse ? 'Tải lại thông tin khóa học' : 'Kiểm tra lại quyền học'}</Button>
+        <Link href={courseListHref} className="text-sm font-semibold text-muted-foreground hover:text-primary">Khám phá khóa học</Link>
+      </div>
+    );
+  }
+
+  if (error || !data) {
+    return (
+      <div className="glass-page flex min-h-screen flex-col items-center justify-center gap-4 px-4 text-center">{continuation}
+        <p className="max-w-xl text-lg font-bold text-foreground">{accessFailure === 'VERSION_CONFLICT' ? 'Phiên bản khóa học đã ghi danh không còn khả dụng.' : error || 'Không tìm thấy khóa học.'}</p>
+        <div className="flex flex-wrap justify-center gap-2">
+          <Button variant="outline" onClick={() => void fetchData()}>Thử lại</Button>
+          <Button asChild variant="ghost">
+            <Link href={courseListHref}>Quay lại danh sách khóa học</Link>
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!data.enrolled) {
+    return (
+      <div className="glass-page flex min-h-screen flex-col items-center justify-center gap-6 px-4 text-center">
+        <div className="max-w-md space-y-2">
+          <h2 className="text-2xl font-extrabold text-foreground">{data.course.title}</h2>
+          <p className="text-sm font-medium text-muted-foreground">Bạn cần đăng ký khóa học trước khi bắt đầu học.</p>
+        </div>
+        <Button asChild className="rounded-xl px-8 py-6 text-base font-bold shadow-lg shadow-primary/20">
+          <Link href={withNestedReturnIntent(`/courses/${data.course.slug}`, origin)}>Xem khóa học và tiếp tục đăng ký</Link>
+        </Button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="glass-page flex h-screen overflow-hidden text-foreground">
+      <aside className="glass-panel glass-shell-panel hidden w-[320px] shrink-0 flex-col border-r border-white/60 bg-white/75 backdrop-blur-md lg:flex">
+        <div className="flex items-center gap-3 border-b border-white/60 px-4 py-3 bg-white/40">
+          <Link href={withNestedReturnIntent(`/courses/${data.course.slug}`, origin)} className="flex items-center gap-2 text-xs font-semibold text-muted-foreground transition-colors hover:text-foreground">
+            <ArrowLeft className="size-4" />
+            Quay lại khóa học
+          </Link>
+        </div>
+        <div className="border-b border-white/60 px-4 py-3 bg-white/30">
+          <h2 className="line-clamp-2 text-sm font-bold leading-tight text-foreground">{data.course.title}</h2>
+        </div>
+        <CurriculumSidebar
+          courseId={courseId}
+          chapters={data.chapters}
+          enrolled={data.enrolled}
+          completedLessons={data.completedLessons}
+          totalLessons={data.totalLessons}
+          progressPercent={data.progressPercent}
+          returnTo={origin}
+        />
+      </aside>
+
+      {sidebarOpen ? (
+        <div className="fixed inset-0 z-50 lg:hidden">
+          <button type="button" className="absolute inset-0 bg-slate-900/40 backdrop-blur-xs" aria-label="Đóng giáo trình" onClick={() => setSidebarOpen(false)} />
+          <aside className="glass-panel glass-shell-panel absolute inset-y-0 left-0 w-[min(320px,90vw)] bg-white/95 shadow-elevated">
+            <div className="flex items-center justify-between border-b border-white/60 px-4 py-3">
+              <h2 className="line-clamp-1 text-sm font-bold text-foreground">{data.course.title}</h2>
+              <Button variant="ghost" size="icon" onClick={() => setSidebarOpen(false)} aria-label="Đóng menu giáo trình" className="text-muted-foreground hover:bg-slate-100 hover:text-foreground">
+                <X className="size-5" />
+              </Button>
+            </div>
+            <CurriculumSidebar
+              courseId={courseId}
+              chapters={data.chapters}
+              enrolled={data.enrolled}
+              completedLessons={data.completedLessons}
+              totalLessons={data.totalLessons}
+              progressPercent={data.progressPercent}
+              returnTo={origin}
+              onLessonNavigate={() => setSidebarOpen(false)}
+            />
+          </aside>
+        </div>
+      ) : null}
+
+      <main id="learn-scroll-region" className="flex flex-1 flex-col overflow-y-auto">
+        <header className={cn('sticky top-0 z-30 flex items-center gap-3 border-b border-white/70 bg-white/70 px-4 py-2.5 backdrop-blur-xl shadow-xs')}>
+          <Button variant="ghost" size="icon" className="shrink-0 lg:hidden" onClick={() => setSidebarOpen(true)} aria-label="Mở giáo trình">
+            <Menu className="size-5" />
+          </Button>
+          <div className="hidden items-center gap-2 lg:flex">
+            <Link href="/dashboard" className="text-xs font-semibold text-muted-foreground hover:text-primary">Dashboard</Link>
+            <span className="text-xs text-muted-foreground">/</span>
+          </div>
+          <p className="line-clamp-1 flex-1 text-sm font-bold text-foreground">{data.course.title}</p>
+          <div className="hidden items-center gap-2 sm:flex">
+            <span className="text-xs font-bold text-emerald-700">{data.progressPercent}%</span>
+            <div className="h-1.5 w-24 overflow-hidden rounded-full bg-slate-200">
+              <div className="h-full rounded-full bg-emerald-500 transition-all duration-700" style={{ width: `${data.progressPercent}%` }} />
+            </div>
+          </div>
+        </header>
+
+        <div className="flex-1 px-4 py-6 md:px-8 lg:px-12">
+          {continuation}{children}
+        </div>
+      </main>
+    </div>
+  );
+}

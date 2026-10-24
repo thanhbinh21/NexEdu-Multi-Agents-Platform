@@ -11,9 +11,9 @@ import {
 } from '@/app/actions/learning';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { catalogPathHref } from '@/lib/learning-path-catalog-ui';
+import { catalogPathHref } from '@/lib/learning/learning-path-catalog-ui';
 import { PersonalPathEditor } from './personal-path-editor';
-import { learningGoalLabel, learningLifecycleLabel } from '@/lib/learning-labels';
+import { learningGoalLabel, learningLifecycleLabel } from '@/lib/learning/learning-labels';
 import { normalizeReturnIntent } from '@/lib/return-intent';
 
 type GoalHistory = GoalPlanDto[];

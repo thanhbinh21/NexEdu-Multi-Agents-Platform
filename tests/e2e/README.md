@@ -2,6 +2,8 @@
 
 The browser suites run through the real Web app and Kong-backed service boundaries. They do not mock owner APIs or write application rows directly.
 
+Domain suites live in `creator/`, `admin/`, and `roadmap/`. Cross-domain journeys and historical suites remain at this level; shared helpers, Playwright configuration, and global setup also stay here. Both Playwright configurations discover the nested suites; `pnpm test:creator:ui` retains its explicit selection.
+
 Start the normal runtime first:
 
 ```bash

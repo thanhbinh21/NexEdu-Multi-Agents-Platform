@@ -26,7 +26,7 @@ import { mapUiErrorMessage } from '@/lib/ui-notification';
 import { StatusMessage } from '@/components/ui/status-message';
 import { toast } from '@/components/ui/toast';
 import { loginDestination, normalizeReturnIntent, withReturnIntent } from '@/lib/return-intent';
-import { googleOAuthErrorMessage } from '@/lib/google-auth-ui';
+import { googleOAuthErrorMessage } from '@/lib/auth/google-auth-ui';
 import { GoogleOAuthButton } from './google-oauth-button';
 
 const AUTH_RETURN_INTENT_KEY = 'nexedu.auth.return-intent.v1';

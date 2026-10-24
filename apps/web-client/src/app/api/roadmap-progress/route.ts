@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { callApi } from '@/lib/api-client';
+import { callApi } from '@/lib/server/api-client';
 import type { RoadmapProgressHistory } from '@lms/types';
 
 export async function GET(request: Request) {

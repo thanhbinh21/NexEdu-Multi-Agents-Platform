@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
-import { buildLearningUnitHref } from '../../apps/web-client/src/lib/goal-journey';
+import { buildLearningUnitHref } from '../../apps/web-client/src/lib/learning/goal-journey';
 import pg from 'pg';
 
 const gateway = process.env.GATEWAY_URL || process.env.KONG_BASE_URL || 'http://localhost:8000';

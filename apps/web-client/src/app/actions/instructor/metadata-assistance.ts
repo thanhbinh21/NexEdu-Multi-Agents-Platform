@@ -1,7 +1,7 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
-import { callApi, type ApiResponse } from '@/lib/api-client';
+import { callApi, type ApiResponse } from '@/lib/server/api-client';
 
 export type CreatorMetadataTarget =
   | { field: 'courseTitle' }

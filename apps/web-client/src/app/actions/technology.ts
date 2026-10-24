@@ -1,6 +1,6 @@
 'use server';
 
-import { callApi } from '@/lib/api-client';
+import { callApi } from '@/lib/server/api-client';
 
 export interface TechnologyOpportunityDto {
   id: string;

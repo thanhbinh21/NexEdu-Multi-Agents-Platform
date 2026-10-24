@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { Plus, RefreshCw, Save, ShieldCheck, Trash2 } from 'lucide-react';
 import type { ApiResponse, KnowledgeNodeDocument, KnowledgeNodeKind, KnowledgeSource, KnowledgeUnitContent } from '@lms/types';
 import type { KnowledgeAdminState, AdminKnowledgeNodeRow } from './knowledge-ui-types';
-import { archiveAdminKnowledgeNode, deleteAdminKnowledgeRelationship, getAdminKnowledgeNodes, getAdminKnowledgeState, publishAdminKnowledgeGraph, putAdminKnowledgeRelationship, reviewAdminKnowledgeGraph, updateAdminKnowledgeNode } from '@/app/actions/knowledge-foundation';
+import { archiveAdminKnowledgeNode, deleteAdminKnowledgeRelationship, getAdminKnowledgeNodes, getAdminKnowledgeState, publishAdminKnowledgeGraph, putAdminKnowledgeRelationship, reviewAdminKnowledgeGraph, updateAdminKnowledgeNode } from '@/app/actions/knowledge/knowledge-foundation';
 import { KNOWLEDGE_KIND_LABELS } from './knowledge-labels';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -13,7 +13,7 @@ import { PageHeader } from '@/components/ui/page-header';
 import { StatusMessage } from '@/components/ui/status-message';
 import { UnitContentEditor } from './UnitContentEditor';
 import { KnowledgeSourceMetadataEditor } from './KnowledgeSourceMetadataEditor';
-import { ConfirmDialog } from '@/components/admin/ConfirmDialog';
+import { ConfirmDialog } from '@/components/ui/dialog';
 import { findKnowledgeUnitAncestorPaths, getCompatibleRelationshipNodes, validateKnowledgeRelationshipDraft } from './knowledge-relationship-editor';
 
 type StateResult = ApiResponse<KnowledgeAdminState>;

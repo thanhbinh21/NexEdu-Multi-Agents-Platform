@@ -133,7 +133,7 @@ describe('reusable development identities', () => {
       },
       {
         id: 'nexedu-canonical-creator', email: 'creator@nexedu.test', name: 'Trần Hoàng Nam',
-        username: 'nexedu_creator', role: 'INSTRUCTOR', avatar: '/demo/avatars/creator.svg',
+        username: 'nexedu_creator', role: 'CREATOR', avatar: '/demo/avatars/creator.svg',
       },
       {
         id: 'nexedu-canonical-admin', email: 'admin@nexedu.test', name: 'Lê Thu Hà',

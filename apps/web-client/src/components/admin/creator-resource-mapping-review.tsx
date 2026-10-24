@@ -12,7 +12,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { StatusMessage } from '@/components/ui/status-message';
-import { ConfirmDialog } from '@/components/admin/ConfirmDialog';
+import { ConfirmDialog } from '@/components/ui/dialog';
 import { Select } from '@/components/ui/select';
 import {
   listAdminRoadmapMappingsAction,
