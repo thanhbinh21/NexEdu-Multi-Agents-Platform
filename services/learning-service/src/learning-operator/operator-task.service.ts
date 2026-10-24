@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { Prisma } from '../generated/prisma/index.js';
 import type { LearningOperatorTask } from '../generated/prisma/index.js';
-import { cancelOperatorTaskInputSchema, confirmOperatorTaskInputSchema, respondOperatorTaskInputSchema,
-  reviseOperatorProposalInputSchema, startOperatorTaskInputSchema } from '@lms/types';
+import { cancelOperatorTaskInputSchema, confirmOperatorTaskInputSchema, recoverOperatorTaskInputSchema, respondOperatorTaskInputSchema,
+  reviseOperatorProposalInputSchema, sendOperatorMessageInputSchema, startOperatorTaskInputSchema } from '@lms/types';
+import type { OperatorReadbackOutcome, OperatorTaskMessage } from '@lms/types';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { PersonalRoadmapError, personalFingerprint } from '../roadmap/personal-roadmap-command.js';
 
@@ -11,15 +12,45 @@ export const operatorRequestHash = personalFingerprint;
 export const isLiveOperatorStatus = (status: string) => LIVE_OPERATOR_STATUSES.includes(status);
 export const operatorJson = (value: unknown) => value as Prisma.InputJsonValue;
 export const operatorError = (reason: string, status = 409) => new PersonalRoadmapError(reason, status, reason);
+const OPERATOR_TRANSCRIPT_MAX_BYTES = 8_000;
+// shortcut: assumes assistant text stays within 1,000 UTF-16 units; increase the reserve if that contract grows.
+const OPERATOR_ASSISTANT_REPLY_RESERVE_BYTES = 3_200;
+export function appendOperatorTaskMessage(payload: Record<string, unknown>, message: OperatorTaskMessage): Record<string, unknown> {
+  const messages = Array.isArray(payload.messages) ? payload.messages : [];
+  const next = [...messages, message];
+  if (Buffer.byteLength(JSON.stringify(next)) > OPERATOR_TRANSCRIPT_MAX_BYTES) throw operatorError('QUOTA_EXCEEDED', 429);
+  return { ...payload, messages: next };
+}
 const TERMINAL_STATUSES = ['COMPLETED', 'PARTIAL', 'FAILED', 'CANCELLED', 'EXPIRED'];
 const PENDING_OPERATION_STATUSES = ['DRAFT', 'CONFIRMED', 'APPLYING'];
 
 export function maskOperatorGoal(value: string): string {
   return value
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/gu, '')
     .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/giu, '[email]')
     .replace(/\b(?:bearer\s+)?(?:sk-[A-Z0-9_-]{12,}|gsk_[A-Z0-9_-]{20,}|AIza[A-Z0-9_-]{20,}|gh[pousr]_[A-Z0-9]{20,}|xox[baprs]-[A-Z0-9-]{12,})\b/giu, '[token]')
     .replace(/\b(?:password|passwd|api[_ -]?key|access[_ -]?token|secret)\s*[:=]\s*[^\s,;]+/giu, '[credential]')
     .replace(/\+?\d[\d ().-]{7,}\d/gu, '[phone]');
+}
+
+export function legacyOperatorTaskMessages(taskId: string, checkpoint: unknown, acceptedAt: Date | null): OperatorTaskMessage[] {
+  const value = typeof checkpoint === 'object' && checkpoint !== null && !Array.isArray(checkpoint)
+    ? checkpoint as Record<string, unknown> : {};
+  const createdAt = acceptedAt instanceof Date ? acceptedAt.toISOString() : new Date(0).toISOString();
+  const messages: OperatorTaskMessage[] = [];
+  const conversation = Array.isArray(value.conversation) ? value.conversation.flatMap((entry) => {
+    if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) return [];
+    const turn = entry as Record<string, unknown>;
+    return typeof turn.question === 'string' && typeof turn.answer === 'string'
+      ? [{ question: maskOperatorGoal(turn.question).slice(0, 500), answer: maskOperatorGoal(turn.answer).slice(0, 4000) }] : [];
+  }).slice(-3) : [];
+  conversation.forEach((turn, index) => {
+    messages.push({ id: `${taskId}:question:${index}`, role: 'assistant', text: turn.question, createdAt });
+    messages.push({ id: `${taskId}:answer:${index}`, role: 'user', text: turn.answer, createdAt });
+  });
+  if (typeof value.question === 'string') messages.push({ id: `${taskId}:question:current`, role: 'assistant',
+    text: maskOperatorGoal(value.question).slice(0, 500), createdAt });
+  return messages;
 }
 
 export interface TaskPolicy {
@@ -114,6 +145,12 @@ export class OperatorTaskService {
       const live = { status: { in: LIVE_OPERATOR_STATUSES } };
       if (await tx.learningOperatorTask.count({ where: live }) >= this.policy.maxLiveTasks
         || await tx.learningOperatorTask.count({ where: { ...live, ownerId: actor.userId } }) >= this.policy.maxActorTasks) throw operatorError('BUSY', 429);
+      const uncertainWrite = await tx.learningOperatorOperation.findFirst({ where: { ownerId: actor.userId, status: { in: ['UNKNOWN', 'APPLYING'] } }, select: { id: true } });
+      const unverifiedCommit = await tx.learningOperatorTask.findFirst({ where: { ownerId: actor.userId, status: 'PARTIAL', currentOperationId: { not: null } },
+        select: { currentOperationId: true } });
+      const committedUnverified = unverifiedCommit?.currentOperationId
+        ? await tx.learningOperatorOperation.findFirst({ where: { id: unverifiedCommit.currentOperationId, ownerId: actor.userId, status: 'COMMITTED' }, select: { id: true } }) : null;
+      if (uncertainWrite || committedUnverified) throw operatorError('UNKNOWN_OUTCOME');
       if (taskInput.kind === 'ARCHIVE_CREATED_PLAN') {
         const source = await tx.learningOperatorTask.findFirst({ where: { id: taskInput.sourceTaskId, ownerId: actor.userId } });
         const op = source?.currentOperationId ? await tx.learningOperatorOperation.findUnique({ where: { id: source.currentOperationId } }) : null;
@@ -212,14 +249,14 @@ export class OperatorTaskService {
     });
   }
 
-  async control(actor: TaskActor, id: string, requestId: string, input: Record<string, unknown>, action: 'input' | 'proposal' | 'confirm' | 'cancel') {
-    const schema = action === 'input' ? respondOperatorTaskInputSchema : action === 'proposal' ? reviseOperatorProposalInputSchema
+  async control(actor: TaskActor, id: string, requestId: string, input: Record<string, unknown>, action: 'input' | 'message' | 'proposal' | 'confirm' | 'cancel') {
+    const schema = action === 'input' ? respondOperatorTaskInputSchema : action === 'message' ? sendOperatorMessageInputSchema : action === 'proposal' ? reviseOperatorProposalInputSchema
       : action === 'confirm' ? confirmOperatorTaskInputSchema : cancelOperatorTaskInputSchema;
     if (Object.hasOwn(input, 'requestId') && input.requestId !== requestId) throw operatorError('INVALID_INPUT', 400);
     const parsed = schema.safeParse({ ...input, requestId });
     if (!parsed.success) throw operatorError('INVALID_INPUT', 400);
     const validInput = parsed.data as Record<string, unknown>;
-    if (this.policy.fixtureTextHashes && ['answer', 'title'].some(key => typeof validInput[key] === 'string'
+    if (this.policy.fixtureTextHashes && ['answer', 'text', 'title'].some(key => typeof validInput[key] === 'string'
       && !this.policy.fixtureTextHashes!.includes(personalFingerprint(validInput[key])))) throw operatorError('OUTSIDE_SCOPE', 403);
     const hash = operatorRequestHash({ action, input: validInput });
     const storedInput = action === 'input' ? { ...validInput, answer: maskOperatorGoal(String(validInput.answer)) } : validInput;
@@ -261,24 +298,127 @@ export class OperatorTaskService {
       const controlCount = Object.keys(controls).filter(key => key !== '__cancel').length;
       if (action !== 'confirm' && controlCount >= 32) throw operatorError('QUOTA_EXCEEDED', 429);
       const now = new Date();
+      const oldPayload = (task.payload ?? {}) as Record<string, unknown>;
+      let messagePayload = oldPayload;
+      let acceptedMessage: OperatorTaskMessage | undefined;
       if (action === 'confirm') {
         if (!this.policy.allowApply || task.status !== 'WAITING_CONFIRMATION') throw operatorError('STALE_PROPOSAL');
         const op = await tx.learningOperatorOperation.findFirst({ where: { id: String(validInput.operationId), taskId: id, ownerId: actor.userId } });
-        if (!op || op.status !== 'DRAFT' || op.proposalRevision !== validInput.proposalRevision || op.recipeHash !== validInput.recipeHash || op.effectiveHash !== validInput.effectiveHash) throw operatorError('STALE_PROPOSAL');
+        if (!op || task.currentOperationId !== op.id || op.status !== 'DRAFT' || op.proposalRevision !== validInput.proposalRevision
+          || op.recipeHash !== validInput.recipeHash || op.effectiveHash !== validInput.effectiveHash) throw operatorError('STALE_PROPOSAL');
         await tx.learningOperatorOperation.update({ where: { id: op.id }, data: { status: 'CONFIRMED', grantAt: now,
           grantExpiresAt: task.expiresAt, grantFence: task.taskRevision + 1, grantPolicy: this.policy.version } });
       } else {
         if (!['WAITING_INPUT', 'WAITING_CONFIRMATION'].includes(task.status)) throw operatorError('STALE_TASK');
-        const old = (task.payload ?? {}) as Record<string, unknown>;
-        const answers = Array.isArray(old.answers) ? old.answers : [];
-        if (JSON.stringify([...answers, storedInput]).length > 8000) throw operatorError('INVALID_INPUT', 400);
+        if (action === 'message') {
+          const masked = maskOperatorGoal(String(validInput.text));
+          acceptedMessage = { id: requestId, role: 'user', text: masked, createdAt: now.toISOString() };
+          if (!Array.isArray(oldPayload.messages)) messagePayload = { ...oldPayload,
+            messages: legacyOperatorTaskMessages(task.id, task.checkpoint, task.acceptedAt) };
+          if (Buffer.byteLength(JSON.stringify([...(Array.isArray(messagePayload.messages) ? messagePayload.messages : []), acceptedMessage]))
+            + OPERATOR_ASSISTANT_REPLY_RESERVE_BYTES > OPERATOR_TRANSCRIPT_MAX_BYTES) throw operatorError('QUOTA_EXCEEDED', 429);
+        } else {
+          const answers = Array.isArray(oldPayload.answers) ? oldPayload.answers : [];
+          if (JSON.stringify([...answers, storedInput]).length > 8000) throw operatorError('INVALID_INPUT', 400);
+        }
         if (task.currentOperationId) await tx.learningOperatorOperation.updateMany({ where: { id: task.currentOperationId, status: 'DRAFT' }, data: { status: 'REJECTED' } });
       }
+      let nextPayload: Record<string, unknown> = oldPayload;
+      if (action === 'message' && acceptedMessage) nextPayload = appendOperatorTaskMessage(messagePayload, acceptedMessage);
+      if (action === 'input' || action === 'proposal') nextPayload = { ...oldPayload,
+        answers: [...((Array.isArray(oldPayload.answers) ? oldPayload.answers : []) as unknown[]), storedInput] };
+      let nextCheckpoint: Record<string, unknown> | undefined;
+      if (action === 'message' && task.status === 'WAITING_CONFIRMATION' && task.currentOperationId) {
+        const checkpoint = (task.checkpoint ?? {}) as Record<string, unknown>;
+        const op = await tx.learningOperatorOperation.findFirst({ where: { id: task.currentOperationId, taskId: id, ownerId: actor.userId } });
+        const draft = op?.payload as { title?: string; skills?: { catalogRef?: { kind?: string; id?: string } }[] } | null;
+        if (op) nextCheckpoint = { ...checkpoint, currentProposal: { title: draft?.title,
+          skillRoadmapIds: draft?.skills?.flatMap(skill => skill.catalogRef?.kind === 'ROADMAP' && typeof skill.catalogRef.id === 'string' ? [skill.catalogRef.id] : []) ?? [] } };
+        else nextCheckpoint = checkpoint;
+      }
+      const confirmPayload = action === 'confirm' ? appendOperatorTaskMessage(oldPayload, { id: requestId, role: 'user',
+        text: 'Xác nhận thao tác đã xem trước.', createdAt: now.toISOString() }) : undefined;
       return tx.learningOperatorTask.update({ where: { id }, data: { status: action === 'confirm' ? 'APPLY_QUEUED' : 'QUEUED',
         taskRevision: { increment: 1 }, controls: operatorJson({ ...controls, [requestId]: { hash } }),
-        ...(action !== 'confirm' ? { currentOperationId: null, payload: operatorJson({ ...(task.payload as object),
-          answers: [...(((task.payload as Record<string, unknown>)?.answers as unknown[]) ?? []), storedInput] }),
+        ...(confirmPayload ? { payload: operatorJson(confirmPayload) } : {}),
+        ...(action !== 'confirm' ? { currentOperationId: null, payload: operatorJson(nextPayload),
+          ...(nextCheckpoint ? { checkpoint: operatorJson(nextCheckpoint) } : {}),
           workingExpiresAt: new Date(now.getTime() + this.policy.workingTtlMs) } : {}) } });
+    });
+  }
+
+  async recover(actor: TaskActor, id: string, input: Record<string, unknown>, verifyOwnerEffect: (operationId: string) => Promise<OperatorReadbackOutcome>) {
+    const parsed = recoverOperatorTaskInputSchema.safeParse(input);
+    if (!parsed.success) throw operatorError('INVALID_INPUT', 400);
+    this.assertLearner(actor);
+    const { requestId, expectedTaskRevision } = parsed.data;
+    const hash = operatorRequestHash({ action: 'recover', input: parsed.data });
+    const initial = await this.get(actor, id);
+    const initialControls = (initial.controls ?? {}) as Record<string, { hash: string; action?: string }>;
+    const prior = initialControls[requestId];
+    if (prior) {
+      if (prior.hash !== hash) throw operatorError('REQUEST_MISMATCH');
+      return { task: initial, action: prior.action ?? 'VERIFIED' };
+    }
+    if (initial.taskRevision !== expectedTaskRevision) throw operatorError('STALE_TASK');
+
+    const unresolved = initial.currentOperationId ? await this.prisma.learningOperatorOperation.findFirst({
+      where: { id: initial.currentOperationId, taskId: id, ownerId: actor.userId, status: { in: ['UNKNOWN', 'APPLYING', 'COMMITTED'] } },
+    }) : null;
+    if (unresolved) {
+      let outcome: OperatorReadbackOutcome;
+      try { outcome = await verifyOwnerEffect(unresolved.id); }
+      catch { outcome = { kind: 'UNKNOWN', reason: 'READBACK_UNAVAILABLE' }; }
+      return this.prisma.$transaction(async tx => {
+        await operatorAdmissionLock(tx);
+        const task = await lockOperatorTask(tx, id);
+        if (task.ownerId !== actor.userId) throw operatorError('NOT_FOUND', 404);
+        const controls = (task.controls ?? {}) as Record<string, { hash: string; action?: string }>;
+        const receipt = controls[requestId];
+        if (receipt) {
+          if (receipt.hash !== hash) throw operatorError('REQUEST_MISMATCH');
+          return { task, action: receipt.action ?? 'VERIFIED' };
+        }
+        if (task.taskRevision !== expectedTaskRevision || task.status !== 'PARTIAL' || task.currentOperationId !== unresolved.id) throw operatorError('STALE_TASK');
+        const resolved = ['COMPLETE', 'APPLIED_THEN_CHANGED', 'APPLIED_THEN_LEARNING_CHANGED'].includes(outcome.kind);
+        const action = resolved ? 'VERIFIED' : 'UNRESOLVED';
+        if (resolved && unresolved.status !== 'COMMITTED') await tx.learningOperatorOperation.update({ where: { id: unresolved.id }, data: {
+          status: 'COMMITTED', planId: 'planId' in outcome ? outcome.planId : undefined } });
+        const assistantText = resolved ? 'Đã xác minh lại trạng thái lộ trình trong My Roadmap.' : 'Kết quả thao tác vẫn chưa thể xác minh. Tôi chưa gửi lại hoặc tạo lộ trình thay thế.';
+        const nextPayload = task.payload && typeof task.payload === 'object' && !Array.isArray(task.payload)
+          ? appendOperatorTaskMessage(task.payload as Record<string, unknown>, { id: randomUUID(), role: 'assistant', text: assistantText, createdAt: new Date().toISOString() }) : task.payload;
+        const updated = await tx.learningOperatorTask.update({ where: { id }, data: { status: resolved ? 'COMPLETED' : 'PARTIAL',
+          outcome: operatorJson(outcome), taskRevision: { increment: 1 }, controls: operatorJson({ ...controls, [requestId]: { hash, action } }),
+          ...(nextPayload ? { payload: operatorJson(nextPayload) } : {}) } });
+        return { task: updated, action };
+      });
+    }
+
+    return this.prisma.$transaction(async tx => {
+      await operatorAdmissionLock(tx);
+      const task = await lockOperatorTask(tx, id);
+      if (task.ownerId !== actor.userId) throw operatorError('NOT_FOUND', 404);
+      const controls = (task.controls ?? {}) as Record<string, { hash: string; action?: string }>;
+      const receipt = controls[requestId];
+      if (receipt) {
+        if (receipt.hash !== hash) throw operatorError('REQUEST_MISMATCH');
+        return { task, action: receipt.action ?? 'RESUMED' };
+      }
+      if (task.taskRevision !== expectedTaskRevision || task.status !== 'PARTIAL' || task.currentOperationId) throw operatorError('STALE_TASK');
+      const outcome = task.outcome as { reason?: unknown } | null;
+      const now = new Date();
+      if (outcome?.reason !== 'UNAVAILABLE' || task.kind !== 'GOAL_TO_SKILLS' || !this.policy.enabled
+        || !this.policy.allowedActors.includes(actor.userId) || task.policyVersion !== this.policy.version
+        || task.manifestVersion !== this.policy.manifestVersion || task.profileVersion !== this.policy.profileVersion
+        || this.policy.providerEnabled && task.consentVersion !== this.policy.provider?.termsVersion
+        || task.expiresAt <= now || task.workingExpiresAt <= now || !task.payload
+        || task.decisionCount >= this.policy.maxCalls || task.toolCount >= this.policy.maxTools || task.activeUsedMs >= this.policy.maxActiveMs) throw operatorError('UNKNOWN_OUTCOME');
+      const uncertainAttempt = await tx.learningOperatorUsageAttempt.findFirst({ where: { taskId: id, status: { in: ['PENDING', 'UNKNOWN'] } }, select: { id: true } });
+      const otherUnknownWrite = await tx.learningOperatorOperation.findFirst({ where: { ownerId: actor.userId, status: { in: ['UNKNOWN', 'APPLYING'] } }, select: { id: true } });
+      if (uncertainAttempt || otherUnknownWrite) throw operatorError('UNKNOWN_OUTCOME');
+      const updated = await tx.learningOperatorTask.update({ where: { id }, data: { status: 'QUEUED', outcome: Prisma.DbNull,
+        taskRevision: { increment: 1 }, controls: operatorJson({ ...controls, [requestId]: { hash, action: 'RESUMED' } }) } });
+      return { task: updated, action: 'RESUMED' };
     });
   }
 

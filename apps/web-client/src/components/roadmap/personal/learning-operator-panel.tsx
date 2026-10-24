@@ -3,7 +3,16 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, CheckCircle2, Loader2, Sparkles } from 'lucide-react';
+import {
+  AlertCircle,
+  ArrowRight,
+  Bot,
+  CheckCircle2,
+  Layers,
+  Loader2,
+  RefreshCw,
+  Sparkles,
+} from 'lucide-react';
 import type { ApiResponse, OperatorTaskView, PersonalRoadmapResolutions, RoadmapDataset, StartOperatorTaskInput } from '@lms/types';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -11,10 +20,11 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { PublicPageHeader, PublicPageShell, PublicState } from '@/components/shared/public-page';
+import { cn } from '@/lib/utils';
 import { usePersonalActorId } from './personal-draft-provider';
 import { PersonalRoadmapGraph } from './personal-roadmap-graph';
 import { newPersonalCommandId, notifyPersonalRoadmapMutation, personalApi } from './personal-client';
-import { canConfirmOperatorTask, canSendOperatorFeedback, isOperatorAuthContextChanged, isOperatorTaskActive, operatorAutoPollDelay, operatorCommandHasTask, operatorCommandRejectionMessage, operatorStorageKey, operatorTaskNeedsRecovery, operatorTraceSummary, readOperatorRecovery, type OperatorCapabilities, type OperatorPendingCommand } from './learning-operator-state';
+import { canConfirmOperatorTask, canResumeOperatorTask, canSendOperatorFeedback, isOperatorAuthContextChanged, isOperatorTaskActive, operatorAutoPollDelay, operatorCommandHasTask, operatorCommandRejectionMessage, operatorStorageKey, operatorTaskNeedsRecovery, operatorTraceSummary, readOperatorRecovery, type OperatorCapabilities, type OperatorPendingCommand } from './learning-operator-state';
 import { searchCareerCatalog } from './personal-career-catalog-search';
 
 const statusLabels: Record<OperatorTaskView['status'], string> = {
@@ -22,14 +32,19 @@ const statusLabels: Record<OperatorTaskView['status'], string> = {
   WAITING_CONFIRMATION: 'Chờ bạn xác nhận', APPLY_QUEUED: 'Đã nhận xác nhận', VERIFYING: 'Đang kiểm tra kết quả',
   COMPLETED: 'Đã hoàn tất', PARTIAL: 'Cần kiểm tra kết quả', FAILED: 'Không thể hoàn tất', CANCELLED: 'Đã dừng', EXPIRED: 'Yêu cầu đã hết hạn',
 };
+
 const outcomeMessages: Record<string, string> = {
-  OUTSIDE_SCOPE: 'Mục tiêu này nằm ngoài phạm vi hiện hỗ trợ. Không có lộ trình nào được lưu.',
+  CANCELLED: 'Yêu cầu đã được dừng theo thao tác của bạn.',
+  NO_PROGRESS: 'Không tìm thấy thêm tiến triển phù hợp cho yêu cầu này.',
+  OUTSIDE_SCOPE: 'Trợ lý này chỉ hỗ trợ xây dựng lộ trình học công nghệ. Hãy thử một yêu cầu thuộc phạm vi đó.',
+  NO_MATCHING_SKILL: 'Chưa tìm thấy Skill công khai phù hợp. Bạn có thể diễn đạt cụ thể hơn hoặc thử một chủ đề công nghệ khác.',
+  UNSUPPORTED_COVERAGE: 'Catalog công khai có nội dung phù hợp nhưng cấu hình trợ lý hiện chưa hỗ trợ Skill này.',
   TIMEOUT: 'Yêu cầu hết thời gian xử lý. Chưa có lộ trình nào được xác minh là đã lưu.',
   BUDGET_EXHAUSTED: 'Yêu cầu chạm giới hạn xử lý. Không có lộ trình nào được lưu.',
   INVALID_INPUT: 'Yêu cầu không hợp lệ. Hãy chỉnh mục tiêu rồi thử lại.',
   BUSY: 'Hệ thống đang bận. Bạn có thể gửi yêu cầu mới sau.',
   UNAVAILABLE: 'Dữ liệu cần thiết hiện không khả dụng. Bạn có thể thử yêu cầu mới sau.',
-  QUOTA_EXCEEDED: 'Yêu cầu đã chạm giới hạn xử lý. Hãy kiểm tra trạng thái trước khi tiếp tục.',
+  QUOTA_EXCEEDED: 'Yêu cầu đã chạm giới hạn xử lý cho phép. Hãy kiểm tra trạng thái trước khi tiếp tục.',
   PROVIDER_RATE_LIMITED: 'Nhà cung cấp đang giới hạn yêu cầu. Hãy kiểm tra trạng thái trước khi tiếp tục.',
   PROVIDER_TIMEOUT: 'Nhà cung cấp xử lý đã hết thời gian chờ. Hãy kiểm tra trạng thái; chưa thể xác minh kết quả đã lưu.',
   PROVIDER_NETWORK_ERROR: 'Không kết nối được với nhà cung cấp xử lý. Hãy kiểm tra trạng thái trước khi tiếp tục.',
@@ -38,6 +53,14 @@ const outcomeMessages: Record<string, string> = {
   UNKNOWN_OUTCOME: 'Chưa xác định được kết quả thao tác. Hãy kiểm tra trạng thái trước khi thử lại.',
   INTEGRITY_FAILURE: 'Không thể xác minh tính toàn vẹn của kết quả. Hãy kiểm tra trạng thái trước khi tiếp tục.',
 };
+
+const SAMPLE_GOALS = [
+  { label: 'Học SQL cơ bản đến nâng cao', goal: 'Tôi muốn học SQL từ cơ bản đến nâng cao để quản lý và truy vấn cơ sở dữ liệu quan hệ.' },
+  { label: 'Lộ trình Python cho người mới', goal: 'Tôi muốn học lập trình Python từ con số 0 để phục vụ phân tích dữ liệu và phát triển phần mềm.' },
+  { label: 'Frontend React & TypeScript', goal: 'Tôi muốn xây dựng nền tảng vững chắc về Frontend với React và TypeScript để ứng tuyển vị trí Web Developer.' },
+  { label: 'Backend với Java Spring Boot', goal: 'Tôi muốn phát triển ứng dụng Backend chuyên nghiệp với Java, Spring Boot và RESTful API.' },
+  { label: 'DevOps & Docker căn bản', goal: 'Tôi muốn tìm hiểu về văn hóa DevOps, container hóa ứng dụng với Docker và triển khai thực tế.' },
+];
 
 export function LearningOperatorPanel({ initialTaskId, dataset }: { initialTaskId?: string; dataset: RoadmapDataset | null }) {
   const actorId = usePersonalActorId();
@@ -49,9 +72,7 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
   const [capabilities, setCapabilities] = useState<OperatorCapabilities | null>(null);
   const [taskId, setTaskId] = useState(initialTaskId ?? '');
   const [task, setTask] = useState<OperatorTaskView | null>(null);
-  const [goal, setGoal] = useState('');
-  const [answer, setAnswer] = useState('');
-  const [feedback, setFeedback] = useState('');
+  const [composer, setComposer] = useState('');
   const [skillQuery, setSkillQuery] = useState('');
   const [title, setTitle] = useState('');
   const [selectedSkills, setSelectedSkills] = useState<string[]>([]);
@@ -99,7 +120,7 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
     requests.current.clear();
     taskRef.current = null; taskIdRef.current = ''; pendingCommandRef.current = null;
     commandInFlight.current = null; proposalRevisionRef.current = '';
-    setCapabilities(null); setTask(null); setTaskId(''); setGoal(''); setAnswer(''); setFeedback(''); setSkillQuery('');
+    setCapabilities(null); setTask(null); setTaskId(''); setComposer(''); setSkillQuery('');
     setTitle(''); setSelectedSkills([]); setPending(null); setConsent(false); setBusy(false);
     setError(''); setCommandError(''); setRequestRecoveryId(''); setRecoveryNotFound(false);
     setTaskLookupTerminal(false); setRecoveryExhausted(false); setLoading(false); setSessionChanged(true);
@@ -124,7 +145,7 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
       proposalRevisionRef.current = '';
       pendingCommandRef.current = null;
       commandInFlight.current = null;
-      setTask(null); setPending(null); setCommandError(''); setError(''); setAnswer(''); setFeedback(''); setTitle(''); setSelectedSkills([]); setSkillQuery(''); setTaskLookupTerminal(false); setRequestRecoveryId(''); setRecoveryNotFound(false);
+      setTask(null); setPending(null); setCommandError(''); setError(''); setComposer(''); setTitle(''); setSelectedSkills([]); setSkillQuery(''); setTaskLookupTerminal(false); setRequestRecoveryId(''); setRecoveryNotFound(false);
       setRecoveryExhausted(false); recoveryPollRef.current = { taskId: nextTaskId, attempts: 0 };
       setTaskId(nextTaskId); setLoading(!!nextTaskId);
     }
@@ -322,7 +343,7 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
     pendingCommandRef.current = null;
     proposalRevisionRef.current = '';
     setTaskId(''); setTask(null); setPending(null); setError(''); setCommandError(''); setRequestRecoveryId(''); setRecoveryNotFound(false); setTaskLookupTerminal(false); setRecoveryExhausted(false);
-    setGoal(''); setAnswer(''); setFeedback(''); setTitle(''); setSelectedSkills([]); setSkillQuery(''); setConsent(false);
+    setComposer(''); setTitle(''); setSelectedSkills([]); setSkillQuery(''); setConsent(false);
     router.replace('/my-roadmaps/operator');
   }
 
@@ -358,10 +379,18 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
     pendingCommandRef.current = null; setPending(null);
     const data = result.data;
     if (!operatorCommandHasTask(data)) {
-      if (command.path.endsWith('/input')) { setAnswer(''); setFeedback(''); }
+      if (command.path.endsWith('/messages')) {
+        setComposer('');
+        void loadTask(actor, data.taskId, run);
+        return;
+      }
+      if (command.path.endsWith('/recover')) {
+        void loadTask(actor, data.taskId, run);
+        return;
+      }
+      if (command.path === '/api/learning-operator/tasks') setComposer('');
       rememberTask(data.taskId);
       taskRef.current = null; setTask(null);
-      void loadTask(actor, data.taskId, run);
       return;
     }
     applyTaskView(data);
@@ -374,14 +403,21 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
   }
 
   async function startGoal() {
-    if (sessionInvalidated.current || !actorId || !capabilities || !goal.trim()) return;
+    if (sessionInvalidated.current || !actorId || !capabilities || !composer.trim()) return;
     if (!capabilities.termsVersion) { setCommandError('Chưa có phiên bản đồng ý hợp lệ cho cấu hình hiện tại.'); return; }
     const body: StartOperatorTaskInput = {
-      requestId: newPersonalCommandId(), kind: 'GOAL_TO_SKILLS', goal: goal.trim(),
+      requestId: newPersonalCommandId(), kind: 'GOAL_TO_SKILLS', goal: composer.trim(),
       consent: { accepted: true, profileVersion: capabilities.profileVersion, termsVersion: capabilities.termsVersion },
     };
     try { window.sessionStorage.setItem(operatorStorageKey(actorId), JSON.stringify({ requestId: body.requestId })); } catch { /* The requestId remains in memory and can be retried while this tab stays open. */ }
     await send({ path: '/api/learning-operator/tasks', body: body as unknown as Record<string, unknown> }, actorId, generation.current);
+  }
+
+  function sendMessage() {
+    if (!actorId || !task || !composer.trim() || !canSendOperatorFeedback(task)) return;
+    command(`/api/learning-operator/tasks/${encodeURIComponent(task.taskId)}/messages`, {
+      requestId: newPersonalCommandId(), expectedTaskRevision: task.revision, text: composer.trim(),
+    });
   }
 
   function reviseProposal() {
@@ -445,54 +481,666 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
     notifyPersonalRoadmapMutation(actorId, { kind, planId: verifiedPlanId });
   }, [actorId, task, verifiedApplied, planId]);
 
-  if (sessionChanged) return <PublicPageShell mainClassName="flex flex-col gap-6 py-5 md:py-8"><PublicState variant="error" title="Phiên đăng nhập đã thay đổi" description="Đã ẩn dữ liệu của phiên cũ và dừng gửi thao tác từ trang này. Yêu cầu đã gửi có thể vẫn đang được máy chủ xử lý; tải lại trang để tiếp tục với tài khoản hiện tại." action={<Button onClick={() => window.location.reload()}>Tải lại trang</Button>} /></PublicPageShell>;
+  const isOutsideScope = outcomeLabel.toUpperCase() === 'OUTSIDE_SCOPE';
 
-  return <PublicPageShell mainClassName="flex flex-col gap-6 py-5 md:py-8">
-    <PublicPageHeader title="Tạo lộ trình theo mục tiêu" description="Chọn Skill công khai từ catalog, xem trước nội dung và xác nhận trước khi lưu vào lộ trình cá nhân." />
-    {loading && !capabilities && !taskId && !requestRecoveryId ? <PublicState variant="loading" title="Đang kiểm tra quyền sử dụng" /> : !actorId ? <PublicState variant="error" title="Cần đăng nhập" description="Đăng nhập để tạo và lưu lộ trình cá nhân." action={<Button asChild><Link href={`/login?returnTo=${encodeURIComponent(taskId ? `/my-roadmaps/operator?task=${taskId}` : '/my-roadmaps/operator')}`}>Đăng nhập</Link></Button>} /> : error && !capabilities && !taskId && !requestRecoveryId ? <PublicState variant="error" title="Chưa tải được trạng thái" description={error} action={<Button variant="outline" onClick={retryCapabilities}>Tải lại</Button>} /> : !capabilities?.enabled && !taskId && !requestRecoveryId ? <PublicState title="Tính năng hiện chưa khả dụng" description="Bạn vẫn có thể tạo lộ trình theo cách thủ công." action={<Button asChild variant="outline"><Link href="/my-roadmaps/new">Tạo lộ trình thủ công</Link></Button>} /> : <>
-      {requestRecoveryId && <Alert variant="warning"><AlertTitle>{recoveryNotFound ? 'Chưa tìm thấy yêu cầu đã gửi' : 'Đang khôi phục yêu cầu đã gửi'}</AlertTitle><AlertDescription>{recoveryNotFound ? 'Máy chủ chưa thấy tác vụ cho mã này. Yêu cầu gửi trước đó có thể vẫn đang được tiếp nhận; tra lại trước khi quyết định tạo yêu cầu khác.' : 'Chỉ dùng mã yêu cầu để kiểm tra xem máy chủ đã nhận tác vụ chưa. Nếu kiểm tra tạm thời thất bại, có thể thử lại; trang chưa gửi yêu cầu mới.'}</AlertDescription><div className="mt-2 flex flex-wrap gap-2"><Button variant="outline" onClick={() => { setError(''); setLoading(true); setRecoveryNotFound(false); setRecoveryRetry((count) => count + 1); }}>Tra lại yêu cầu</Button>{recoveryNotFound && capabilities?.enabled && <Button variant="outline" onClick={startAnotherTask}>Tạo yêu cầu mới dù trạng thái cũ chưa rõ</Button>}</div></Alert>}
-      {!taskId && !requestRecoveryId && capabilities?.enabled && <Card className="glass-panel"><CardHeader><CardTitle className="flex items-center gap-2 text-lg"><Sparkles aria-hidden="true" />Mục tiêu học tập</CardTitle></CardHeader><CardContent className="grid gap-4">
-        <label htmlFor="operator-goal" className="grid gap-2 text-sm font-medium">Bạn muốn học hoặc đạt được điều gì?<Textarea id="operator-goal" maxLength={4000} rows={5} value={goal} onChange={(event) => setGoal(event.target.value)} disabled={busy || !!pending} placeholder="Ví dụ: Tôi muốn xây dựng nền tảng để ứng tuyển vị trí frontend developer." /></label>
-        <details className="rounded-xl border border-border p-4 text-sm"><summary className="cursor-pointer font-medium">Cách xử lý thông tin và giới hạn</summary><div className="mt-3 grid gap-2 text-muted-foreground"><p>{capabilities.disclosure ?? 'Mục tiêu được dùng trong phiên này để chọn Skill phù hợp. Không lưu nội dung mục tiêu vào trình duyệt sau khi đóng trang.'}</p><p>Đề xuất tối đa {capabilities.bounds.skills} Skill; bạn xem lại nội dung và xác nhận trước khi lưu. Có thể dừng yêu cầu đang chạy.</p><p>Chế độ hiện tại: {capabilities.providerEnabled ? `${capabilities.provider} · ${capabilities.model ?? 'mô hình đã cấu hình'}` : 'xử lý kỹ thuật theo cấu hình hiện tại'}.</p></div></details>
-        <label className="flex items-start gap-3 text-sm"><input type="checkbox" className="mt-1 size-4 accent-primary" checked={consent} disabled={busy || !!pending} onChange={(event) => setConsent(event.target.checked)} /><span>Tôi đồng ý dùng mục tiêu trên cho yêu cầu này và sẽ xem lại đề xuất trước khi lưu.</span></label>
-        {(commandError || error) && <p role="alert" className="text-sm text-destructive">{commandError || error}{pending && <> <Button variant="link" onClick={retry}>Thử lại cùng yêu cầu</Button></>}</p>}
-        <Button disabled={busy || !!pending || !goal.trim() || !consent || !capabilities.termsVersion} onClick={() => void startGoal()} loading={busy}>{busy ? 'Đang gửi yêu cầu…' : 'Tìm Skill phù hợp'}</Button>
-      </CardContent></Card>}
-      {taskId && capabilities && !capabilities.enabled && <Alert variant="warning"><AlertTitle>Operator hiện đã tắt</AlertTitle><AlertDescription>Trang vẫn đọc trạng thái và cho phép dừng hoặc khôi phục yêu cầu hiện có. Có thể dùng lộ trình thủ công trong thời gian này.</AlertDescription></Alert>}
-      {taskId && error && !capabilities && <Alert variant="warning"><AlertTitle>Chưa tải được quyền và cấu hình</AlertTitle><AlertDescription>{error} <Button variant="link" onClick={retryCapabilities}>Thử tải lại</Button></AlertDescription></Alert>}
-      {taskId && <Card className="glass-panel"><CardHeader><CardTitle>Yêu cầu học tập</CardTitle></CardHeader><CardContent className="grid gap-4">
-        {task ? <><p role="status" className="flex items-center gap-2 text-sm"><span className="size-2 rounded-full bg-primary" aria-hidden="true" />{statusLabels[task.status]}</p>{(task.status === 'WAITING_INPUT' || task.status === 'WAITING_CONFIRMATION') && <Button className="w-fit" variant="outline" disabled={loading || busy} loading={loading} onClick={() => void refreshTask()}>Kiểm tra trạng thái</Button>}
-          {task.reviewedGoal && <section className="grid gap-1 rounded-lg border border-border bg-muted/30 p-3"><h2 className="text-sm font-medium">Mục tiêu đã gửi</h2><p className="whitespace-pre-wrap break-words text-sm text-muted-foreground">{task.reviewedGoal}</p></section>}
-          {task.executionMode === 'OPERATOR' && task.conversation?.length ? <section className="grid gap-3 rounded-lg border border-border bg-muted/20 p-4" aria-label="Trao đổi trước đây"><h2 className="text-sm font-semibold">Trao đổi trước đây</h2><ol className="grid gap-3">{task.conversation.map((turn, index) => <li key={`${index}-${turn.question}`} className="grid gap-2 text-sm"><div><h3 className="font-medium">Câu hỏi</h3><p className="whitespace-pre-wrap break-words text-muted-foreground">{turn.question}</p></div><div><h3 className="font-medium">Phản hồi của bạn</h3><p className="whitespace-pre-wrap break-words text-muted-foreground">{turn.answer}</p></div></li>)}</ol></section> : null}
-          {task.question && !(task.executionMode === 'OPERATOR' && task.status === 'WAITING_CONFIRMATION') && <><label htmlFor="operator-answer" className="grid gap-2 text-sm font-medium">{task.question}<Textarea id="operator-answer" maxLength={4000} rows={3} value={answer} onChange={(event) => setAnswer(event.target.value)} disabled={!capabilities?.enabled || !!pending || taskLookupTerminal} /></label><Button disabled={busy || !!pending || !capabilities?.enabled || taskLookupTerminal || !answer.trim()} loading={busy} onClick={() => command(`/api/learning-operator/tasks/${encodeURIComponent(task.taskId)}/input`, { requestId: newPersonalCommandId(), expectedTaskRevision: task.revision, answer: answer.trim() })}>Gửi thông tin</Button></>}
-          {canSendOperatorFeedback(task) && <section className="grid gap-3 rounded-lg border border-primary/20 bg-primary/5 p-4" aria-labelledby="operator-feedback-heading"><div><h2 id="operator-feedback-heading" className="font-medium">Điều chỉnh đề xuất</h2><p id="operator-feedback-prompt" className="mt-1 text-sm text-muted-foreground">{task.question}</p></div><label htmlFor="operator-feedback" className="grid gap-2 text-sm font-medium">Phản hồi bằng ngôn ngữ tự nhiên<Textarea id="operator-feedback" aria-describedby="operator-feedback-prompt" maxLength={4000} rows={3} value={feedback} onChange={(event) => setFeedback(event.target.value)} disabled={busy || !!pending || !capabilities?.enabled || taskLookupTerminal} placeholder="Mô tả điều bạn muốn thay đổi…" /></label><Button className="w-fit" disabled={busy || !!pending || !capabilities?.enabled || taskLookupTerminal || !feedback.trim()} loading={busy} onClick={() => command(`/api/learning-operator/tasks/${encodeURIComponent(task.taskId)}/input`, { requestId: newPersonalCommandId(), expectedTaskRevision: task.revision, answer: feedback.trim() })}>Gửi phản hồi</Button></section>}
-          {task.executionMode === 'OPERATOR' && task.toolTrace.length > 0 && <details className="rounded-lg border border-border p-4 text-sm"><summary className="cursor-pointer font-medium">Các bước đã thực hiện ({task.toolTrace.length})</summary><ol className="mt-3 grid gap-2">{task.toolTrace.map((trace, index) => <li key={`${index}-${trace.name}`}>{operatorTraceSummary(trace)}</li>)}</ol></details>}
-          {task.proposal && <section className="grid gap-4" aria-labelledby="operator-preview-heading"><div><h2 id="operator-preview-heading" className="font-semibold">{task.kind === 'ARCHIVE_CREATED_PLAN' ? 'Kiểm tra yêu cầu lưu trữ' : 'Xem trước đề xuất'}</h2><p className="mt-1 text-sm text-muted-foreground">{task.kind === 'ARCHIVE_CREATED_PLAN' ? 'Yêu cầu chỉ áp dụng cho lộ trình do yêu cầu này tạo ra.' : 'Đề xuất chỉ đọc cho đến khi bạn xác nhận. Mọi chỉnh sửa sẽ được máy chủ xem trước lại.'}</p></div>
-            {task.kind === 'GOAL_TO_SKILLS' && <>
-              <label htmlFor="operator-title" className="grid gap-2 text-sm font-medium">Tên lộ trình<Input id="operator-title" maxLength={200} value={title} onChange={(event) => setTitle(event.target.value)} disabled={task.status !== 'WAITING_CONFIRMATION' || !capabilities?.enabled || !!pending || taskLookupTerminal} /></label>
-              <fieldset disabled={taskLookupTerminal} className="grid gap-3 disabled:opacity-70" aria-labelledby="operator-skills-heading"><legend id="operator-skills-heading" className="text-sm font-medium">Skill được chọn (tối đa {capabilities?.bounds.skills ?? 3})</legend><ul className="grid gap-2">{selectedSkills.map((id) => <li key={id} className="flex min-w-0 items-center justify-between gap-3 rounded-lg border border-border bg-card p-3"><span className="min-w-0"><span className="block break-words text-sm font-medium">{selectedSkillLabels.get(id) ?? id}</span><span className="block break-all text-xs text-muted-foreground">{id}</span></span><Button type="button" size="sm" variant="outline" disabled={task.status !== 'WAITING_CONFIRMATION' || !capabilities?.enabled || !!pending} onClick={() => setSelectedSkills((current) => current.filter((item) => item !== id))}>Bỏ chọn<span className="sr-only"> {selectedSkillLabels.get(id) ?? id}</span></Button></li>)}</ul>{!dataset && <p role="alert" className="text-sm text-destructive">Chưa tải được catalog công khai; không thể thêm hoặc thay thế Skill.</p>}<label htmlFor="operator-skill-search" className="grid gap-2 text-sm font-medium">Tìm Skill để bổ sung hoặc thay thế<Input id="operator-skill-search" value={skillQuery} onChange={(event) => setSkillQuery(event.target.value)} autoComplete="off" maxLength={100} disabled={task.status !== 'WAITING_CONFIRMATION' || !capabilities?.enabled || !!pending || !dataset} placeholder="Ví dụ: SQL, Docker" /></label>{skillQuery.trim().length >= 2 && <ul aria-label="Kết quả Skill công khai" className="grid gap-2">{skillResults.map((result) => { const selected = selectedSkills.includes(result.id); const unavailableAtLimit = !selected && selectedSkills.length >= (capabilities?.bounds.skills ?? 3); return <li key={result.id}><label className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-3 rounded-lg border border-border bg-card p-3 text-left text-sm hover:border-primary/40 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-50"><span className="flex min-w-0 items-start gap-3"><input type="checkbox" aria-label={result.label} checked={selected} disabled={task.status !== 'WAITING_CONFIRMATION' || !capabilities?.enabled || !!pending || unavailableAtLimit} onChange={() => setSelectedSkills((current) => selected ? current.filter((id) => id !== result.id) : [...current, result.id])} className="mt-1 size-4 shrink-0 accent-primary" /><span className="min-w-0"><span className="block font-medium">{result.label}</span><span className="block text-xs text-muted-foreground">{result.detail}</span></span></span><span aria-hidden="true">{selected ? 'Đã chọn' : 'Chọn'}</span></label></li>; })}{!skillResults.length && <li className="text-sm text-muted-foreground">Không tìm thấy Skill công khai trong phạm vi hiện tại.</li>}</ul>}<p className="text-xs text-muted-foreground">Chỉ các roadmap kỹ năng công khai trong manifest hiện tại mới xuất hiện. Mọi thay đổi cần được máy chủ xem trước lại.</p></fieldset>
-              {!previewCatalogComplete && <Alert variant="warning"><AlertTitle>Chưa thể kiểm tra đầy đủ catalog công khai</AlertTitle><AlertDescription>Thiếu catalog hoặc một số Skill/nội dung không còn được phân giải. Hãy thử tải lại sau khi catalog khả dụng; không thể xác nhận khi tên và phạm vi của bản xem trước chưa được kiểm tra đầy đủ.</AlertDescription></Alert>}
-              {dataset && <section aria-label="Phạm vi Skill từ catalog công khai" className="grid gap-3 rounded-xl border border-border p-4"><h3 className="font-medium">Phạm vi Skill và nội dung cần lưu ý</h3>{selectedSkills.map((id) => { const roadmap = dataset.roadmaps.find((item) => item.id === id); if (!roadmap) return <p key={id} className="text-sm text-destructive">Không tìm thấy Skill {id} trong catalog công khai.</p>; const gaps = roadmap.coverageManifest.requirements.filter((requirement) => requirement.status === 'MISSING' || requirement.status === 'PARTIAL'); return <article key={id} className="grid gap-2 border-t border-border pt-3 text-sm"><div className="flex flex-wrap items-center justify-between gap-2"><h4 className="font-medium">{roadmap.title}</h4><span className="rounded-full bg-muted px-2 py-1 text-xs">Trạng thái catalog: {roadmap.status}</span></div><p><strong>Đối tượng:</strong> {roadmap.scope.audience}</p><p><strong>Trong phạm vi:</strong> {roadmap.scope.inScope.join(' · ') || 'Chưa mô tả'}</p><p><strong>Ngoài phạm vi:</strong> {roadmap.scope.outOfScope.join(' · ') || 'Chưa nêu'}</p>{roadmap.scope.entryAssumptions.length > 0 && <p><strong>Giả định đầu vào:</strong> {roadmap.scope.entryAssumptions.join(' · ')}</p>}<div><strong>Khoảng trống công khai:</strong> {gaps.length ? gaps.map((gap) => `${gap.topic} (${gap.status})`).join(' · ') : 'Catalog không đánh dấu chủ đề MISSING/PARTIAL.'}</div></article>; })}<p className="text-xs text-muted-foreground">Đây là phạm vi và mức bao phủ do catalog công khai công bố, không phải tiến độ học cá nhân.</p></section>}
-              {documentData && <PersonalRoadmapGraph document={documentData} labels={previewLabels} savedPlacementIds={new Set(documentData.placements.map((placement) => placement.id))} resolutions={previewResolutions} onOpen={openPreviewItem} layout="sections" />}
-            </>}
-            {task.proposal.reasonClaims?.length ? <details className="rounded-xl border border-border p-4 text-sm"><summary className="cursor-pointer font-medium">Căn cứ lựa chọn</summary><ul className="mt-3 grid gap-2">{task.proposal.reasonClaims.map((claim, index) => <li key={`${claim.text}-${index}`}><p>{claim.text}</p><p className="text-xs text-muted-foreground">Nguồn: {claim.sourceRefs.join(', ')}</p></li>)}</ul></details> : null}
-            {task.proposal.archive && <Alert variant="warning"><AlertTitle>Xác nhận lưu trữ lộ trình đã tạo</AlertTitle><AlertDescription><p>{task.proposal.archive.title} · phiên bản {task.proposal.archive.revision}</p><p className="mt-1">Lộ trình được lưu trữ qua thao tác của chủ sở hữu và có thể khôi phục từ danh sách đã lưu trữ.</p><ul className="mt-3 grid gap-1">{([
-              ['documentChanged', 'Nội dung lộ trình đã được chỉnh sửa'], ['localStateChanged', 'Ghi chú hoặc trạng thái cá nhân đã thay đổi'],
-              ['learningProgressChanged', 'Tiến độ học đã thay đổi'], ['titleChanged', 'Tên lộ trình đã thay đổi'],
-            ] as const).map(([key, label]) => <li key={key}>{label}: <strong>{task.proposal!.archive!.changesSinceCreate[key] ? 'Có' : 'Không'}</strong></li>)}</ul></AlertDescription></Alert>}
-            {task.status === 'WAITING_CONFIRMATION' && <div className="flex flex-wrap gap-2">{capabilities && !capabilities.allowApply && <p role="status" className="w-full text-sm text-muted-foreground">{task.kind === 'ARCHIVE_CREATED_PLAN' ? 'Chính sách hiện tại chưa cho phép lưu trữ lộ trình này.' : 'Chính sách hiện tại chưa cho phép lưu lộ trình từ đề xuất này.'}</p>}{task.kind === 'GOAL_TO_SKILLS' && <Button variant="outline" disabled={busy || !!pending || !capabilities?.enabled || taskLookupTerminal || !title.trim() || selectedSkills.length === 0 || !proposalEdited} loading={busy} onClick={reviseProposal}>Cập nhật bản xem trước</Button>}<Button disabled={busy || !!pending || !capabilities?.enabled || taskLookupTerminal || !canConfirmOperatorTask(task, capabilities?.allowApply === true) || task.kind === 'GOAL_TO_SKILLS' && (!previewCatalogComplete || proposalEdited)} loading={busy} onClick={() => command(`/api/learning-operator/tasks/${encodeURIComponent(task.taskId)}/confirm`, { requestId: newPersonalCommandId(), expectedTaskRevision: task.revision, operationId: task.proposal!.operationId, proposalRevision: task.proposal!.revision, recipeHash: task.proposal!.recipeHash, effectiveHash: task.proposal!.effectiveHash })}>{task.kind === 'ARCHIVE_CREATED_PLAN' ? 'Xác nhận lưu trữ' : 'Xác nhận và lưu lộ trình'}</Button></div>}
-          </section>}
-          {task.kind === 'GOAL_TO_SKILLS' && completeReadback && planId && <div role="status" className="grid gap-3 rounded-xl border border-primary/30 bg-primary/5 p-4"><p className="flex items-center gap-2 font-medium"><CheckCircle2 aria-hidden="true" />Đã lưu và kiểm tra lộ trình cá nhân.</p><Button asChild><Link href={`/my-roadmaps/${encodeURIComponent(planId)}`}>Mở lộ trình</Link></Button><Button variant="outline" disabled={busy || !capabilities?.enabled || taskLookupTerminal} onClick={() => command('/api/learning-operator/tasks', { requestId: newPersonalCommandId(), kind: 'ARCHIVE_CREATED_PLAN', sourceTaskId: task.taskId })}>Lưu trữ lộ trình đã tạo</Button></div>}
-          {task.kind === 'ARCHIVE_CREATED_PLAN' && completeReadback && <div role="status" className="rounded-xl border border-primary/30 bg-primary/5 p-4 text-sm"><p className="font-medium">Đã lưu trữ lộ trình này. Bạn có thể khôi phục từ danh sách lộ trình đã lưu trữ.</p><div className="mt-3 flex flex-wrap gap-2"><Button asChild variant="outline"><Link href="/my-roadmaps?status=ARCHIVED">Mở danh sách đã lưu trữ</Link></Button><Button variant="outline" onClick={startAnotherTask}>Tạo yêu cầu mới</Button></div></div>}
-          {task.kind === 'GOAL_TO_SKILLS' && completeReadback && <Button className="w-fit" variant="outline" onClick={startAnotherTask}>Tạo yêu cầu mới</Button>}
-          {(outcome && !completeReadback || operatorTaskNeedsRecovery(task)) && <Alert variant="warning"><AlertTitle>{verifiedApplied ? 'Đã áp dụng nhưng dữ liệu đã thay đổi sau đó' : operatorTaskNeedsRecovery(task) ? 'Chưa xác minh đầy đủ kết quả' : 'Yêu cầu chưa lưu lộ trình'}</AlertTitle><AlertDescription><p>{verifiedApplied ? 'Lộ trình đã được áp dụng nhưng dữ liệu thay đổi sau đó; hãy kiểm tra bản hiện tại.' : outcomeMessage}</p>{verifiedApplied && planId && <Button asChild variant="outline" className="mt-2"><Link href={`/my-roadmaps/${encodeURIComponent(planId)}`}>Mở lộ trình đã lưu</Link></Button>}</AlertDescription></Alert>}
-          {operatorTaskNeedsRecovery(task) && <><p role="status" className="text-sm text-muted-foreground">{recoveryExhausted ? 'Đã dừng việc tự động kiểm tra sau nhiều lần. Có thể kiểm tra lại thủ công khi cần.' : 'Đang kiểm tra kết quả để xác minh trạng thái cuối.'}</p><Button variant="outline" disabled={loading || busy} loading={loading} onClick={() => { recoveryPollRef.current = { taskId: task.taskId, attempts: 0 }; setRecoveryExhausted(false); void refreshTask(); }}>Kiểm tra trạng thái lại</Button></>}
-          {isOperatorTaskActive(task) && <Button variant="outline" disabled={busy || taskLookupTerminal} onClick={() => command(`/api/learning-operator/tasks/${encodeURIComponent(task.taskId)}/cancel`, { requestId: newPersonalCommandId(), expectedTaskRevision: task.revision })}>Dừng yêu cầu</Button>}
-          {!isOperatorTaskActive(task) && !operatorTaskNeedsRecovery(task) && ['PARTIAL', 'FAILED', 'CANCELLED', 'EXPIRED'].includes(task.status) && <Button variant="outline" disabled={!capabilities?.enabled} onClick={startAnotherTask}>Bắt đầu yêu cầu mới</Button>}
-          {(commandError || error) && <p role="alert" className="text-sm text-destructive">{commandError || error} {pending && <Button variant="link" onClick={retry}>Thử lại cùng yêu cầu</Button>} {taskLookupTerminal && <><Button variant="link" onClick={() => { setError(''); if (actorId) void loadTask(actorId, task.taskId, generation.current); }}>Thử đọc lại</Button><Button variant="link" onClick={startAnotherTask}>Tạo yêu cầu mới</Button></>}</p>}
-        </> : loading ? <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" aria-hidden="true" />Đang khôi phục tiến trình…</p> : <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-destructive"><AlertCircle aria-hidden="true" />{error || 'Không tìm thấy yêu cầu.'}{taskLookupTerminal && actorId && <Button variant="link" onClick={() => { setError(''); void loadTask(actorId, taskId, generation.current); }}>Thử đọc lại</Button>}<Button variant="link" onClick={startAnotherTask}>Tạo yêu cầu mới</Button></div>}
-      </CardContent></Card>}
-    </>}
-    <div className="flex flex-wrap gap-2"><Button asChild variant="outline"><Link href="/my-roadmaps/new">Tạo lộ trình thủ công</Link></Button><Button asChild variant="ghost"><Link href="/my-roadmaps">Danh sách lộ trình</Link></Button></div>
-  </PublicPageShell>;
+  if (sessionChanged) return <PublicPageShell mainClassName="flex flex-col gap-6 py-5 md:py-8 min-h-[calc(100vh-14rem)]"><PublicState variant="error" title="Phiên đăng nhập đã thay đổi" description="Đã ẩn dữ liệu của phiên cũ và dừng gửi thao tác từ trang này. Yêu cầu đã gửi có thể vẫn đang được máy chủ xử lý; tải lại trang để tiếp tục với tài khoản hiện tại." action={<Button onClick={() => window.location.reload()}>Tải lại trang</Button>} /></PublicPageShell>;
+
+  return (
+    <PublicPageShell mainClassName="flex flex-col gap-6 py-5 md:py-8 min-h-[calc(100vh-14rem)]">
+      <PublicPageHeader
+        eyebrow="Trợ lý học tập AI NexEdu"
+        title="Cùng xây dựng lộ trình học"
+        description="Trao đổi với trợ lý để khám phá Skill công khai, xem trước lộ trình và điều chỉnh bằng tin nhắn."
+        actions={
+          <div className="flex items-center gap-2">
+            <Button asChild variant="outline" size="sm" className="rounded-xl">
+              <Link href="/my-roadmaps">Lộ trình của tôi</Link>
+            </Button>
+            <Button asChild variant="ghost" size="sm" className="rounded-xl">
+              <Link href="/roadmaps">Khám phá catalog</Link>
+            </Button>
+          </div>
+        }
+      />
+      {loading && !capabilities && !taskId && !requestRecoveryId ? (
+        <PublicState variant="loading" title="Đang kiểm tra quyền sử dụng" />
+      ) : !actorId ? (
+        <PublicState
+          variant="error"
+          title="Cần đăng nhập"
+          description="Đăng nhập để tạo và lưu lộ trình cá nhân."
+          action={
+            <Button asChild className="rounded-xl font-bold shadow-md shadow-primary/20">
+              <Link href={`/login?returnTo=${encodeURIComponent(taskId ? `/my-roadmaps/operator?task=${taskId}` : '/my-roadmaps/operator')}`}>
+                Đăng nhập
+              </Link>
+            </Button>
+          }
+        />
+      ) : error && !capabilities && !taskId && !requestRecoveryId ? (
+        <PublicState
+          variant="error"
+          title="Chưa tải được trạng thái"
+          description={error}
+          action={<Button variant="outline" onClick={retryCapabilities}>Tải lại</Button>}
+        />
+      ) : !capabilities?.enabled && !taskId && !requestRecoveryId ? (
+        <PublicState
+          title="Tính năng hiện chưa khả dụng"
+          description="Bạn vẫn có thể tạo lộ trình theo cách thủ công."
+          action={
+            <Button asChild variant="outline">
+              <Link href="/my-roadmaps/new">Tạo lộ trình thủ công</Link>
+            </Button>
+          }
+        />
+      ) : (
+        <>
+          {requestRecoveryId && (
+            <Alert variant="warning" className="rounded-2xl border-amber-300 bg-amber-50/80">
+              <AlertTitle>{recoveryNotFound ? 'Chưa tìm thấy yêu cầu đã gửi' : 'Đang khôi phục yêu cầu đã gửi'}</AlertTitle>
+              <AlertDescription>
+                {recoveryNotFound
+                  ? 'Máy chủ chưa thấy tác vụ cho mã này. Yêu cầu gửi trước đó có thể vẫn đang được tiếp nhận; tra lại trước khi quyết định tạo yêu cầu khác.'
+                  : 'Chỉ dùng mã yêu cầu để kiểm tra xem máy chủ đã nhận tác vụ chưa. Nếu kiểm tra tạm thời thất bại, có thể thử lại; trang chưa gửi yêu cầu mới.'}
+              </AlertDescription>
+              <div className="mt-2 flex flex-wrap gap-2">
+                <Button variant="outline" size="sm" onClick={() => { setError(''); setLoading(true); setRecoveryNotFound(false); setRecoveryRetry((count) => count + 1); }}>
+                  Tra lại yêu cầu
+                </Button>
+                {recoveryNotFound && capabilities?.enabled && (
+                  <Button variant="outline" size="sm" onClick={startAnotherTask}>
+                    Tạo yêu cầu mới dù trạng thái cũ chưa rõ
+                  </Button>
+                )}
+              </div>
+            </Alert>
+          )}
+
+          {!taskId && !requestRecoveryId && capabilities?.enabled && (
+            <Card className="glass-panel overflow-hidden border-primary/20 shadow-md">
+              <CardHeader className="bg-gradient-to-r from-primary/5 via-primary/[0.02] to-transparent border-b border-border/40 pb-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <CardTitle className="flex items-center gap-2 text-lg text-foreground">
+                    <Sparkles className="size-5 text-primary" aria-hidden="true" />
+                    Trợ lý học tập AI NexEdu
+                  </CardTitle>
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-primary/10 px-2.5 py-1 text-xs font-semibold text-primary">
+                    <Bot className="size-3.5" />
+                    Trợ lý AI sẵn sàng
+                  </span>
+                </div>
+              </CardHeader>
+              <CardContent className="grid gap-5 pt-5">
+                <div className="max-w-[90%] rounded-2xl rounded-tl-sm border border-border/60 bg-muted/30 p-4 text-sm leading-relaxed text-foreground" role="status">
+                  Chào bạn! Mình có thể giúp tìm kỹ năng công nghệ trong catalog NexEdu, xây dựng bản xem trước và điều chỉnh lộ trình cùng bạn. Bạn có thể bắt đầu bằng một kỹ năng hoặc hỏi mình có thể hỗ trợ gì.
+                </div>
+                <div className="flex flex-wrap gap-2" aria-label="Gợi ý tin nhắn">
+                  {SAMPLE_GOALS.slice(0, 4).map((item) => (
+                    <button key={item.label} type="button" disabled={busy || !!pending} onClick={() => setComposer(item.goal)}
+                      className="rounded-full border border-primary/20 bg-primary/5 px-3 py-1.5 text-xs font-medium text-foreground hover:bg-primary/15 hover:border-primary/40 transition-colors text-left">
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+
+                <details className="rounded-xl border border-border/60 bg-muted/20 p-4 text-sm">
+                  <summary className="cursor-pointer font-medium text-foreground/90">Cách xử lý thông tin và giới hạn</summary>
+                  <div className="mt-3 grid gap-2 border-t border-border/40 pt-3 text-xs leading-relaxed text-muted-foreground">
+                    <p>Tin nhắn trong tác vụ được lưu để bạn có thể xem lại, tiếp tục hoặc khôi phục cuộc trò chuyện.</p>
+                    <p>{capabilities.disclosure ?? 'Tin nhắn được dùng trong phiên này để chọn Skill phù hợp.'}</p>
+                    <p>Đề xuất tối đa {capabilities.bounds.skills} Skill. Bạn xem lại và xác nhận trước khi tạo lộ trình trong My Roadmap.</p>
+                    <p>Chế độ hiện tại: {capabilities.providerEnabled ? `${capabilities.provider} · ${capabilities.model ?? 'mô hình đã cấu hình'}` : 'Xử lý kỹ thuật chuẩn hóa'}.</p>
+                  </div>
+                </details>
+
+                <label className="flex items-start gap-3 text-sm cursor-pointer">
+                  <input type="checkbox" className="mt-1 size-4 accent-primary rounded cursor-pointer" checked={consent}
+                    disabled={busy || !!pending} onChange={(event) => setConsent(event.target.checked)} />
+                  <span className="text-muted-foreground">Tôi đồng ý gửi nội dung cuộc trò chuyện, gồm các tin nhắn tiếp theo trong tác vụ, cho Trợ lý AI để tìm Skill công khai và chuẩn bị đề xuất. Tôi sẽ xem lại và xác nhận riêng trước khi tạo My Roadmap.</span>
+                </label>
+
+                <form className="sticky bottom-0 -mx-6 grid gap-3 border-t border-border/60 bg-background/95 px-6 py-4 backdrop-blur" onSubmit={(event) => { event.preventDefault(); void startGoal(); }}>
+                  <label htmlFor="operator-composer" className="sr-only">Tin nhắn cho Trợ lý học tập AI</label>
+                  <Textarea
+                    id="operator-composer"
+                    name="message"
+                    maxLength={4000}
+                    rows={3}
+                    value={composer}
+                    onChange={(event) => setComposer(event.target.value)}
+                    autoComplete="off"
+                    disabled={busy || !!pending}
+                    placeholder="Nhắn tin cho Trợ lý AI… Ví dụ: Tôi muốn học Java từ con số 0."
+                    className="min-h-20 resize-y rounded-xl"
+                  />
+                {(commandError || error) && (
+                  <p role="alert" className="text-sm text-destructive rounded-lg bg-destructive/10 p-3">
+                    {commandError || error}
+                    {pending && <> <Button variant="link" onClick={retry}>Thử lại cùng yêu cầu</Button></>}
+                  </p>
+                )}
+
+                <Button
+                  type="submit"
+                  disabled={busy || !!pending || !composer.trim() || !consent || !capabilities.termsVersion}
+                  loading={busy}
+                  className="h-11 justify-self-end rounded-xl font-bold shadow-md shadow-primary/20 gap-2"
+                >
+                  <Sparkles className="size-4" />
+                  {busy ? 'Đang gửi…' : 'Gửi tin nhắn'}
+                </Button>
+                </form>
+              </CardContent>
+            </Card>
+          )}
+
+          {taskId && capabilities && !capabilities.enabled && (
+            <Alert variant="warning">
+              <AlertTitle>Operator hiện đã tắt</AlertTitle>
+              <AlertDescription>
+                Trang vẫn đọc trạng thái và cho phép dừng hoặc khôi phục yêu cầu hiện có. Có thể dùng lộ trình thủ công trong thời gian này.
+              </AlertDescription>
+            </Alert>
+          )}
+
+          {taskId && error && !capabilities && (
+            <Alert variant="warning">
+              <AlertTitle>Chưa tải được quyền và cấu hình</AlertTitle>
+              <AlertDescription>
+                {error} <Button variant="link" onClick={retryCapabilities}>Thử tải lại</Button>
+              </AlertDescription>
+            </Alert>
+          )}
+
+          {taskId && (
+            <Card className="glass-panel border-primary/20 shadow-md overflow-hidden">
+              <CardHeader className="bg-gradient-to-r from-primary/5 via-primary/[0.02] to-transparent border-b border-border/40 pb-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <CardTitle className="flex items-center gap-2 text-lg">
+                    <Bot className="size-5 text-primary" />
+                    Cuộc trò chuyện
+                  </CardTitle>
+                  {task && (
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-primary/10 px-3 py-1 text-xs font-semibold text-primary">
+                      <span className={cn('size-2 rounded-full bg-primary', isOperatorTaskActive(task) && 'animate-ping')} aria-hidden="true" />
+                      {statusLabels[task.status]}
+                    </span>
+                  )}
+                </div>
+              </CardHeader>
+              <CardContent className="grid gap-5 pt-5">
+                {task ? (
+                  <>
+                    <p role="status" className="flex items-center gap-2 text-sm font-medium text-foreground">
+                      <span className="size-2 rounded-full bg-primary" aria-hidden="true" />
+                      {statusLabels[task.status]}
+                    </p>
+                    {(task.status === 'WAITING_INPUT' || task.status === 'WAITING_CONFIRMATION') && (
+                      <Button className="w-fit" variant="outline" size="sm" disabled={loading || busy} loading={loading} onClick={() => void refreshTask()}>
+                        <RefreshCw className="size-3.5 mr-1.5" />
+                        Kiểm tra trạng thái
+                      </Button>
+                    )}
+
+                    {task.kind === 'GOAL_TO_SKILLS' && (
+                      <section aria-label="Cuộc trò chuyện với Trợ lý AI">
+                        <div role="log" aria-live="polite" aria-relevant="additions text" aria-label="Tin nhắn">
+                        <ol className="grid gap-3 py-2">
+                          {(task.messages?.length ? task.messages : task.reviewedGoal ? [{ id: task.taskId, role: 'user' as const, text: task.reviewedGoal, createdAt: '' }] : []).map((message) => (
+                            <li key={message.id} className={cn('flex', message.role === 'user' ? 'justify-end' : 'justify-start')}>
+                              <div className={cn('max-w-[90%] whitespace-pre-wrap break-words rounded-2xl px-4 py-3 text-sm leading-relaxed sm:max-w-[82%]',
+                                message.role === 'user' ? 'rounded-tr-sm bg-primary/10 text-foreground' : 'rounded-tl-sm border border-border/60 bg-muted/30 text-foreground')}>
+                                {message.role === 'assistant' && <span className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-primary"><Bot className="size-3.5" aria-hidden="true" /> Trợ lý AI</span>}
+                                {message.text}
+                              </div>
+                            </li>
+                          ))}
+                        </ol>
+                        </div>
+                      </section>
+                    )}
+
+                    {task.executionMode === 'OPERATOR' && task.toolTrace.length > 0 && (
+                      <details className="rounded-xl border border-border/70 bg-muted/10 p-4 text-sm">
+                        <summary className="cursor-pointer font-medium flex items-center justify-between">
+                          <span className="flex items-center gap-2">
+                            <Layers className="size-4 text-primary" />
+                            Các bước đã thực hiện ({task.toolTrace.length})
+                          </span>
+                          <span className="text-xs text-muted-foreground">Chi tiết xử lý</span>
+                        </summary>
+                        <ol className="mt-3 grid gap-2 border-t border-border/40 pt-3 text-xs text-muted-foreground">
+                          {task.toolTrace.map((trace, index) => (
+                            <li key={`${index}-${trace.name}`} className="flex items-center gap-2">
+                              <span className="size-1.5 rounded-full bg-primary/60 shrink-0" />
+                              {operatorTraceSummary(trace)}
+                            </li>
+                          ))}
+                        </ol>
+                      </details>
+                    )}
+
+                    {task.proposal && (
+                      <section className="grid gap-5" aria-labelledby="operator-preview-heading">
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/40 pb-3">
+                          <div>
+                            <h2 id="operator-preview-heading" className="text-base sm:text-lg font-bold text-foreground">
+                              {task.kind === 'ARCHIVE_CREATED_PLAN' ? 'Kiểm tra yêu cầu lưu trữ' : 'Xem trước đề xuất'}
+                            </h2>
+                            <p className="mt-1 text-xs text-muted-foreground">
+                              {task.kind === 'ARCHIVE_CREATED_PLAN'
+                                ? 'Yêu cầu chỉ áp dụng cho lộ trình do yêu cầu này tạo ra.'
+                                : 'Đề xuất chỉ đọc cho đến khi bạn xác nhận. Mọi chỉnh sửa sẽ được máy chủ xem trước lại.'}
+                            </p>
+                          </div>
+                          {task.kind === 'GOAL_TO_SKILLS' && (
+                            <span className="rounded-full bg-primary/10 text-primary border border-primary/20 px-3 py-1 text-xs font-semibold">
+                              {selectedSkills.length} Skill được chọn
+                            </span>
+                          )}
+                        </div>
+
+                        {task.kind === 'GOAL_TO_SKILLS' && (
+                          <>
+                            <details className="rounded-xl border border-border/70 bg-muted/10 p-4 text-sm">
+                              <summary className="cursor-pointer font-medium">Chỉnh sửa thủ công (tùy chọn)</summary>
+                              <div className="mt-4 grid gap-4">
+                            <label htmlFor="operator-title" className="grid gap-2 text-sm font-medium">
+                              Tên lộ trình
+                              <Input
+                                id="operator-title"
+                                maxLength={200}
+                                value={title}
+                                onChange={(event) => setTitle(event.target.value)}
+                                disabled={task.status !== 'WAITING_CONFIRMATION' || !capabilities?.enabled || !!pending || taskLookupTerminal}
+                                className="rounded-xl h-10"
+                              />
+                            </label>
+
+                            <fieldset disabled={taskLookupTerminal} className="grid gap-3 disabled:opacity-70" aria-labelledby="operator-skills-heading">
+                              <legend id="operator-skills-heading" className="text-sm font-medium">
+                                Skill được chọn (tối đa {capabilities?.bounds.skills ?? 3})
+                              </legend>
+                              <ul className="grid gap-2">
+                                {selectedSkills.map((id) => (
+                                  <li key={id} className="flex min-w-0 items-center justify-between gap-3 rounded-xl border border-border bg-card p-3 shadow-2xs">
+                                    <span className="min-w-0">
+                                      <span className="block break-words text-sm font-medium">{selectedSkillLabels.get(id) ?? id}</span>
+                                      <span className="block break-all text-xs text-muted-foreground">{id}</span>
+                                    </span>
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="outline"
+                                      className="rounded-lg shrink-0"
+                                      disabled={task.status !== 'WAITING_CONFIRMATION' || !capabilities?.enabled || !!pending}
+                                      onClick={() => setSelectedSkills((current) => current.filter((item) => item !== id))}
+                                    >
+                                      Bỏ chọn<span className="sr-only"> {selectedSkillLabels.get(id) ?? id}</span>
+                                    </Button>
+                                  </li>
+                                ))}
+                              </ul>
+                              {!dataset && (
+                                <p role="alert" className="text-sm text-destructive">
+                                  Chưa tải được catalog công khai; không thể thêm hoặc thay thế Skill.
+                                </p>
+                              )}
+
+                              <label htmlFor="operator-skill-search" className="grid gap-2 text-sm font-medium pt-2">
+                                Tìm Skill để bổ sung hoặc thay thế
+                                <Input
+                                  id="operator-skill-search"
+                                  value={skillQuery}
+                                  onChange={(event) => setSkillQuery(event.target.value)}
+                                  autoComplete="off"
+                                  maxLength={100}
+                                  disabled={task.status !== 'WAITING_CONFIRMATION' || !capabilities?.enabled || !!pending || !dataset}
+                                  placeholder="Ví dụ: SQL, Docker"
+                                  className="rounded-xl h-10"
+                                />
+                              </label>
+                              {skillQuery.trim().length >= 2 && (
+                                <ul aria-label="Kết quả Skill công khai" className="grid gap-2">
+                                  {skillResults.map((result) => {
+                                    const selected = selectedSkills.includes(result.id);
+                                    const unavailableAtLimit = !selected && selectedSkills.length >= (capabilities?.bounds.skills ?? 3);
+                                    return (
+                                      <li key={result.id}>
+                                        <label className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-3 rounded-xl border border-border bg-card p-3 text-left text-sm hover:border-primary/40 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-50 transition-colors">
+                                          <span className="flex min-w-0 items-start gap-3">
+                                            <input
+                                              type="checkbox"
+                                              aria-label={result.label}
+                                              checked={selected}
+                                              disabled={task.status !== 'WAITING_CONFIRMATION' || !capabilities?.enabled || !!pending || unavailableAtLimit}
+                                              onChange={() => setSelectedSkills((current) => selected ? current.filter((id) => id !== result.id) : [...current, result.id])}
+                                              className="mt-1 size-4 shrink-0 accent-primary"
+                                            />
+                                            <span className="min-w-0">
+                                              <span className="block font-medium">{result.label}</span>
+                                              <span className="block text-xs text-muted-foreground">{result.detail}</span>
+                                            </span>
+                                          </span>
+                                          <span aria-hidden="true" className="text-xs font-semibold text-primary">{selected ? 'Đã chọn' : 'Chọn'}</span>
+                                        </label>
+                                      </li>
+                                    );
+                                  })}
+                                  {!skillResults.length && (
+                                    <li className="text-sm text-muted-foreground p-2">Không tìm thấy Skill công khai trong phạm vi hiện tại.</li>
+                                  )}
+                                </ul>
+                              )}
+                              <p className="text-xs text-muted-foreground">Chỉ các roadmap kỹ năng công khai trong manifest hiện tại mới xuất hiện. Mọi thay đổi cần được máy chủ xem trước lại.</p>
+                            </fieldset>
+                                <Button type="button" variant="outline" className="w-fit rounded-xl" disabled={busy || !!pending || !capabilities?.enabled || taskLookupTerminal || !title.trim() || selectedSkills.length === 0 || !proposalEdited}
+                                  loading={busy} onClick={reviseProposal}>Cập nhật bản xem trước</Button>
+                              </div>
+                            </details>
+
+                            {!previewCatalogComplete && (
+                              <Alert variant="warning">
+                                <AlertTitle>Chưa thể kiểm tra đầy đủ catalog công khai</AlertTitle>
+                                <AlertDescription>
+                                  Thiếu catalog hoặc một số Skill/nội dung không còn được phân giải. Hãy thử tải lại sau khi catalog khả dụng; không thể xác nhận khi tên và phạm vi của bản xem trước chưa được kiểm tra đầy đủ.
+                                </AlertDescription>
+                              </Alert>
+                            )}
+
+                            {dataset && (
+                              <section aria-label="Phạm vi Skill từ catalog công khai" className="grid gap-3 rounded-2xl border border-border/80 bg-muted/10 p-4">
+                                <h3 className="font-semibold text-sm">Phạm vi Skill và nội dung cần lưu ý</h3>
+                                {selectedSkills.map((id) => {
+                                  const roadmap = dataset.roadmaps.find((item) => item.id === id);
+                                  if (!roadmap) return <p key={id} className="text-sm text-destructive">Không tìm thấy Skill {id} trong catalog công khai.</p>;
+                                  const gaps = roadmap.coverageManifest.requirements.filter((requirement) => requirement.status === 'MISSING' || requirement.status === 'PARTIAL');
+                                  return (
+                                    <article key={id} className="grid gap-2 border-t border-border/60 pt-3 text-sm">
+                                      <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <h4 className="font-medium text-foreground">{roadmap.title}</h4>
+                                        <span className="rounded-full bg-muted px-2.5 py-0.5 text-xs font-semibold text-muted-foreground">Trạng thái: {roadmap.status}</span>
+                                      </div>
+                                      <p className="text-xs text-muted-foreground"><strong className="text-foreground">Đối tượng:</strong> {roadmap.scope.audience}</p>
+                                      <p className="text-xs text-muted-foreground"><strong className="text-foreground">Trong phạm vi:</strong> {roadmap.scope.inScope.join(' · ') || 'Chưa mô tả'}</p>
+                                      <p className="text-xs text-muted-foreground"><strong className="text-foreground">Ngoài phạm vi:</strong> {roadmap.scope.outOfScope.join(' · ') || 'Chưa nêu'}</p>
+                                      {roadmap.scope.entryAssumptions.length > 0 && (
+                                        <p className="text-xs text-muted-foreground"><strong className="text-foreground">Giả định đầu vào:</strong> {roadmap.scope.entryAssumptions.join(' · ')}</p>
+                                      )}
+                                      <div className="text-xs text-muted-foreground">
+                                        <strong className="text-foreground">Khoảng trống công khai:</strong> {gaps.length ? gaps.map((gap) => `${gap.topic} (${gap.status})`).join(' · ') : 'Catalog không đánh dấu chủ đề MISSING/PARTIAL.'}
+                                      </div>
+                                    </article>
+                                  );
+                                })}
+                                <p className="text-xs text-muted-foreground">Đây là phạm vi và mức bao phủ do catalog công khai công bố, không phải tiến độ học cá nhân.</p>
+                              </section>
+                            )}
+
+                            {documentData && (
+                              <PersonalRoadmapGraph
+                                document={documentData}
+                                labels={previewLabels}
+                                savedPlacementIds={new Set(documentData.placements.map((placement) => placement.id))}
+                                resolutions={previewResolutions}
+                                onOpen={openPreviewItem}
+                                layout="sections"
+                              />
+                            )}
+                          </>
+                        )}
+
+                        {task.proposal.reasonClaims?.length ? (
+                          <details className="rounded-xl border border-border/70 p-4 text-sm">
+                            <summary className="cursor-pointer font-medium">Căn cứ lựa chọn</summary>
+                            <ul className="mt-3 grid gap-2">
+                              {task.proposal.reasonClaims.map((claim, index) => (
+                                <li key={`${claim.text}-${index}`}>
+                                  <p>{claim.text}</p>
+                                  <p className="text-xs text-muted-foreground">Nguồn: {claim.sourceRefs.join(', ')}</p>
+                                </li>
+                              ))}
+                            </ul>
+                          </details>
+                        ) : null}
+
+                        {task.proposal.archive && (
+                          <Alert variant="warning">
+                            <AlertTitle>Xác nhận lưu trữ lộ trình đã tạo</AlertTitle>
+                            <AlertDescription>
+                              <p>{task.proposal.archive.title} · phiên bản {task.proposal.archive.revision}</p>
+                              <p className="mt-1">Lộ trình được lưu trữ qua thao tác của chủ sở hữu và có thể khôi phục từ danh sách đã lưu trữ.</p>
+                              <ul className="mt-3 grid gap-1">
+                                {([
+                                  ['documentChanged', 'Nội dung lộ trình đã được chỉnh sửa'],
+                                  ['localStateChanged', 'Ghi chú hoặc trạng thái cá nhân đã thay đổi'],
+                                  ['learningProgressChanged', 'Tiến độ học đã thay đổi'],
+                                  ['titleChanged', 'Tên lộ trình đã thay đổi'],
+                                ] as const).map(([key, label]) => (
+                                  <li key={key}>{label}: <strong>{task.proposal!.archive!.changesSinceCreate[key] ? 'Có' : 'Không'}</strong></li>
+                                ))}
+                              </ul>
+                            </AlertDescription>
+                          </Alert>
+                        )}
+
+                        {task.status === 'WAITING_CONFIRMATION' && (
+                          <div className="flex flex-wrap items-center gap-3 pt-2">
+                            {capabilities && !capabilities.allowApply && (
+                              <p role="status" className="w-full text-sm text-muted-foreground">
+                                {task.kind === 'ARCHIVE_CREATED_PLAN' ? 'Chính sách hiện tại chưa cho phép lưu trữ lộ trình này.' : 'Chính sách hiện tại chưa cho phép lưu lộ trình từ đề xuất này.'}
+                              </p>
+                            )}
+                            <Button
+                              className="rounded-xl font-bold shadow-md shadow-primary/20"
+                              disabled={busy || !!pending || !capabilities?.enabled || taskLookupTerminal || !canConfirmOperatorTask(task, capabilities?.allowApply === true) || task.kind === 'GOAL_TO_SKILLS' && (!previewCatalogComplete || proposalEdited)}
+                              loading={busy}
+                              onClick={() => command(`/api/learning-operator/tasks/${encodeURIComponent(task.taskId)}/confirm`, {
+                                requestId: newPersonalCommandId(),
+                                expectedTaskRevision: task.revision,
+                                operationId: task.proposal!.operationId,
+                                proposalRevision: task.proposal!.revision,
+                                recipeHash: task.proposal!.recipeHash,
+                                effectiveHash: task.proposal!.effectiveHash,
+                              })}
+                            >
+                              {task.kind === 'ARCHIVE_CREATED_PLAN' ? 'Xác nhận lưu trữ' : 'Xác nhận và lưu lộ trình'}
+                            </Button>
+                          </div>
+                        )}
+                      </section>
+                    )}
+
+                    {task.kind === 'GOAL_TO_SKILLS' && completeReadback && planId && (
+                      <div role="status" className="grid gap-3 rounded-2xl border border-primary/30 bg-primary/5 p-5 shadow-xs">
+                        <p className="flex items-center gap-2 font-bold text-base text-primary">
+                          <CheckCircle2 className="size-5" aria-hidden="true" />
+                          Đã lưu và kiểm tra lộ trình cá nhân.
+                        </p>
+                        <p className="text-sm text-muted-foreground">
+                          Lộ trình học đã được khởi tạo thành công vào không gian học tập của bạn. Bạn có thể bắt đầu học ngay bây giờ!
+                        </p>
+                        <div className="flex flex-wrap gap-2.5 pt-2">
+                          <Button asChild className="rounded-xl font-bold shadow-md shadow-primary/20">
+                            <Link href={`/my-roadmaps/${encodeURIComponent(planId)}`}>
+                              Mở lộ trình
+                              <ArrowRight className="ml-1.5 size-4" />
+                            </Link>
+                          </Button>
+                          <Button variant="outline" className="rounded-xl" disabled={busy || !capabilities?.enabled || taskLookupTerminal} onClick={() => command('/api/learning-operator/tasks', { requestId: newPersonalCommandId(), kind: 'ARCHIVE_CREATED_PLAN', sourceTaskId: task.taskId })}>
+                            Lưu trữ lộ trình đã tạo
+                          </Button>
+                          <Button variant="ghost" className="rounded-xl" onClick={startAnotherTask}>
+                            Tạo yêu cầu mới
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+
+                    {task.kind === 'ARCHIVE_CREATED_PLAN' && completeReadback && (
+                      <div role="status" className="rounded-2xl border border-primary/30 bg-primary/5 p-4 text-sm">
+                        <p className="font-medium">Đã lưu trữ lộ trình này. Bạn có thể khôi phục từ danh sách lộ trình đã lưu trữ.</p>
+                        <div className="mt-3 flex flex-wrap gap-2">
+                          <Button asChild variant="outline" className="rounded-xl">
+                            <Link href="/my-roadmaps?status=ARCHIVED">Mở danh sách đã lưu trữ</Link>
+                          </Button>
+                          <Button variant="outline" className="rounded-xl" onClick={startAnotherTask}>
+                            Tạo yêu cầu mới
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+
+                    {(outcome && !completeReadback || operatorTaskNeedsRecovery(task)) && (
+                      <Alert variant="warning" className="rounded-2xl border-amber-300 bg-amber-50/70 text-amber-950">
+                        <AlertTitle>
+                          {verifiedApplied
+                            ? 'Đã áp dụng nhưng dữ liệu đã thay đổi sau đó'
+                            : operatorTaskNeedsRecovery(task)
+                              ? 'Chưa xác minh đầy đủ kết quả'
+                              : isOutsideScope
+                                ? 'Mục tiêu ngoài phạm vi catalog công khai'
+                                : 'Yêu cầu chưa lưu lộ trình'}
+                        </AlertTitle>
+                        <AlertDescription className="space-y-3">
+                          <p>
+                            {verifiedApplied
+                              ? 'Lộ trình đã được áp dụng nhưng dữ liệu thay đổi sau đó; hãy kiểm tra bản hiện tại.'
+                              : outcomeMessage}
+                          </p>
+                          {isOutsideScope && (
+                            <div className="rounded-xl border border-amber-200/80 bg-white/80 p-3 text-xs space-y-2">
+                              <p className="font-semibold text-amber-900">Gợi ý bắt đầu lại:</p>
+                              <div className="flex flex-wrap gap-1.5">
+                                {SAMPLE_GOALS.slice(0, 3).map((item) => (
+                                  <button
+                                    key={item.label}
+                                    type="button"
+                                    onClick={() => {
+                                      startAnotherTask();
+                                      setComposer(item.goal);
+                                    }}
+                                    className="rounded-full border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-900 hover:bg-amber-100 transition-colors"
+                                  >
+                                    {item.label}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                          {verifiedApplied && planId && (
+                            <Button asChild variant="outline" className="mt-2 rounded-xl">
+                              <Link href={`/my-roadmaps/${encodeURIComponent(planId)}`}>Mở lộ trình đã lưu</Link>
+                            </Button>
+                          )}
+                        </AlertDescription>
+                      </Alert>
+                    )}
+
+                    {operatorTaskNeedsRecovery(task) && (
+                      <>
+                        <p role="status" className="text-sm text-muted-foreground">
+                          {recoveryExhausted ? 'Đã dừng việc tự động kiểm tra sau nhiều lần. Có thể kiểm tra lại thủ công khi cần.' : 'Đang kiểm tra kết quả để xác minh trạng thái cuối.'}
+                        </p>
+                        <Button
+                          variant="outline"
+                          className="rounded-xl"
+                          disabled={loading || busy}
+                          loading={loading}
+                          onClick={() => {
+                            recoveryPollRef.current = { taskId: task.taskId, attempts: 0 };
+                            setRecoveryExhausted(false);
+                            void refreshTask();
+                          }}
+                        >
+                          Kiểm tra trạng thái lại
+                        </Button>
+                      </>
+                    )}
+
+                    {(operatorTaskNeedsRecovery(task) || canResumeOperatorTask(task)) && (
+                      <Button variant="outline" className="w-fit rounded-xl" disabled={busy || !!pending || taskLookupTerminal}
+                        loading={busy} onClick={() => command(`/api/learning-operator/tasks/${encodeURIComponent(task.taskId)}/recover`, {
+                          requestId: newPersonalCommandId(), expectedTaskRevision: task.revision,
+                        })}>
+                        {canResumeOperatorTask(task) ? 'Tiếp tục yêu cầu an toàn' : 'Kiểm tra lại kết quả'}
+                      </Button>
+                    )}
+
+                    {task.kind === 'GOAL_TO_SKILLS' && task.executionMode === 'OPERATOR' && ['QUEUED', 'RUNNING', 'WAITING_INPUT', 'WAITING_CONFIRMATION'].includes(task.status) && (
+                      <form className="sticky bottom-0 -mx-6 grid gap-3 border-t border-border/60 bg-background/95 px-6 py-4 backdrop-blur"
+                        aria-label="Gửi tin nhắn cho Trợ lý AI" onSubmit={(event) => { event.preventDefault(); sendMessage(); }}>
+                        <label htmlFor="operator-message" className="sr-only">Tin nhắn cho Trợ lý AI</label>
+                        <Textarea id="operator-message" name="message" maxLength={4000} rows={2} value={composer} onChange={(event) => setComposer(event.target.value)} autoComplete="off"
+                          onKeyDown={(event) => {
+                            if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); sendMessage(); }
+                          }}
+                          disabled={busy || !!pending || !capabilities?.enabled || taskLookupTerminal}
+                          placeholder={!canSendOperatorFeedback(task) ? 'Bạn có thể soạn tin nhắn trong lúc chờ…' : task.status === 'WAITING_CONFIRMATION' ? 'Nhắn điều bạn muốn thay đổi, hoặc hỏi về đề xuất…' : 'Trả lời Trợ lý AI…'}
+                          className="min-h-16 resize-y rounded-xl" />
+                        <Button type="submit" className="justify-self-end rounded-xl" disabled={busy || !!pending || !capabilities?.enabled || taskLookupTerminal || !canSendOperatorFeedback(task) || !composer.trim()} loading={busy}>
+                          Gửi tin nhắn
+                        </Button>
+                      </form>
+                    )}
+
+                    {isOperatorTaskActive(task) && (
+                      <Button
+                        variant="outline"
+                        className="w-fit rounded-xl"
+                        disabled={busy || taskLookupTerminal}
+                        onClick={() => command(`/api/learning-operator/tasks/${encodeURIComponent(task.taskId)}/cancel`, { requestId: newPersonalCommandId(), expectedTaskRevision: task.revision })}
+                      >
+                        Dừng yêu cầu
+                      </Button>
+                    )}
+
+                    {!isOperatorTaskActive(task) && !operatorTaskNeedsRecovery(task) && ['PARTIAL', 'FAILED', 'CANCELLED', 'EXPIRED'].includes(task.status) && (
+                      <Button variant="outline" className="w-fit rounded-xl font-semibold" disabled={!capabilities?.enabled} onClick={startAnotherTask}>
+                        Bắt đầu yêu cầu mới
+                      </Button>
+                    )}
+
+                    {(commandError || error) && (
+                      <p role="alert" className="text-sm text-destructive rounded-lg bg-destructive/10 p-3">
+                        {commandError || error} {pending && <Button variant="link" onClick={retry}>Thử lại cùng yêu cầu</Button>} {taskLookupTerminal && (
+                          <>
+                            <Button variant="link" onClick={() => { setError(''); if (actorId) void loadTask(actorId, task.taskId, generation.current); }}>Thử đọc lại</Button>
+                            <Button variant="link" onClick={startAnotherTask}>Tạo yêu cầu mới</Button>
+                          </>
+                        )}
+                      </p>
+                    )}
+                  </>
+                ) : loading ? (
+                  <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+                    <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                    Đang khôi phục tiến trình…
+                  </p>
+                ) : (
+                  <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-destructive">
+                    <AlertCircle aria-hidden="true" />
+                    {error || 'Không tìm thấy yêu cầu.'}
+                    {taskLookupTerminal && actorId && (
+                      <Button variant="link" onClick={() => { setError(''); void loadTask(actorId, taskId, generation.current); }}>Thử đọc lại</Button>
+                    )}
+                    <Button variant="link" onClick={startAnotherTask}>Tạo yêu cầu mới</Button>
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          )}
+        </>
+      )}
+      <div className="flex flex-wrap gap-2.5 pt-2">
+        <Button asChild variant="outline" className="rounded-xl">
+          <Link href="/my-roadmaps/new">Tạo lộ trình thủ công</Link>
+        </Button>
+        <Button asChild variant="ghost" className="rounded-xl">
+          <Link href="/my-roadmaps">Danh sách lộ trình</Link>
+        </Button>
+      </div>
+    </PublicPageShell>
+  );
 }

@@ -74,6 +74,8 @@ export function operatorCommandRejectionMessage(code: number, data: unknown): st
     STALE_TASK: 'Yêu cầu đã thay đổi. Trạng thái mới đang được tải để bạn kiểm tra trước khi tiếp tục.',
     STALE_PROPOSAL: 'Đề xuất đã thay đổi. Trạng thái mới đang được tải để bạn kiểm tra hoặc cập nhật bản xem trước.',
     OUTSIDE_SCOPE: 'Yêu cầu nằm ngoài phạm vi Skill được hỗ trợ. Hãy chỉnh mục tiêu hoặc lựa chọn Skill rồi cập nhật bản xem trước.',
+    NO_MATCHING_SKILL: 'Chưa tìm thấy Skill công khai phù hợp. Hãy diễn đạt mục tiêu cụ thể hơn hoặc thử một chủ đề công nghệ khác.',
+    UNSUPPORTED_COVERAGE: 'Catalog có nội dung phù hợp nhưng cấu hình trợ lý hiện chưa hỗ trợ Skill này.',
     INVALID_INPUT: 'Thông tin gửi lên chưa hợp lệ. Hãy chỉnh mục tiêu hoặc đề xuất rồi thử lại.',
     QUOTA_EXCEEDED: 'Yêu cầu đã chạm giới hạn xử lý. Chưa có xác nhận thành công; hãy kiểm tra trạng thái trước khi tiếp tục.',
     PROVIDER_RATE_LIMITED: 'Nhà cung cấp đang giới hạn yêu cầu. Hãy kiểm tra trạng thái rồi thử lại sau.',
@@ -108,5 +110,10 @@ export function canConfirmOperatorTask(task: OperatorTaskView | null, allowApply
 }
 
 export function canSendOperatorFeedback(task: OperatorTaskView | null) {
-  return !!task && task.executionMode === 'OPERATOR' && task.status === 'WAITING_CONFIRMATION' && !!task.question;
+  return !!task && task.executionMode === 'OPERATOR' && ['WAITING_INPUT', 'WAITING_CONFIRMATION'].includes(task.status);
+}
+
+export function canResumeOperatorTask(task: OperatorTaskView | null) {
+  return !!task && task.status === 'PARTIAL' && !task.proposal
+    && task.outcome && 'reason' in task.outcome && task.outcome.reason === 'UNAVAILABLE';
 }

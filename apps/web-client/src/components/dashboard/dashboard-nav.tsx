@@ -16,6 +16,7 @@ import {
   Menu,
   MessageCircle,
   Route,
+  Sparkles,
   Wallet,
   X,
 } from 'lucide-react';
@@ -28,6 +29,7 @@ type TabId =
   | 'overview'
   | 'roadmaps'
   | 'my-roadmaps'
+  | 'ai-operator'
   | 'activity'
   | 'my-courses'
   | 'certificates'
@@ -60,6 +62,7 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { id: 'roadmaps', label: 'Khám phá lộ trình', description: 'Sơ đồ tri thức & kỹ năng', href: '/roadmaps', icon: Compass },
       { id: 'my-roadmaps', label: 'Lộ trình của tôi', description: 'Học và ôn tập lộ trình đã lưu', href: '/my-roadmaps', icon: Route },
+      { id: 'ai-operator', label: 'Trợ lý AI', description: 'Tạo lộ trình học theo mục tiêu', href: '/my-roadmaps/operator', icon: Sparkles },
     ],
   },
   {
@@ -82,7 +85,11 @@ function isActivePath(pathname: string, href: string) {
   if (href === '/roadmaps') {
     return pathname === '/dashboard/roadmaps' || pathname.startsWith('/dashboard/roadmaps/') || pathname === '/roadmaps' || pathname.startsWith('/roadmaps/');
   }
+  if (href === '/my-roadmaps/operator') {
+    return pathname === '/my-roadmaps/operator' || pathname.startsWith('/my-roadmaps/operator/');
+  }
   if (href === '/my-roadmaps') {
+    if (pathname.startsWith('/my-roadmaps/operator')) return false;
     return pathname === '/dashboard/my-roadmaps' || pathname.startsWith('/dashboard/my-roadmaps/') || pathname === '/my-roadmaps' || pathname.startsWith('/my-roadmaps/');
   }
   return pathname === href || pathname.startsWith(`${href}/`);
