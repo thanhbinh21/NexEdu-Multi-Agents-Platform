@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { z, type ZodType } from 'zod';
 import {
   cancelOperatorTaskInputSchema, confirmOperatorTaskInputSchema, respondOperatorTaskInputSchema,
-  reviseOperatorProposalInputSchema, startOperatorTaskInputSchema,
+  recoverOperatorTaskInputSchema, reviseOperatorProposalInputSchema, sendOperatorMessageInputSchema, startOperatorTaskInputSchema,
   type OperatorTaskView, type StartOperatorTaskInput,
 } from '@lms/types';
 import { callApi, type ApiResponse } from '@/lib/api-client';
@@ -28,7 +28,7 @@ export function invalidOperatorRequestId() {
   return invalid('Invalid learning operator request ID.');
 }
 
-export async function parseOperatorBody<T>(request: NextRequest, schema: ZodType<T>) {
+export async function parseOperatorBody<T>(request: NextRequest, schema: ZodType<T>): Promise<{ response: NextResponse } | { data: T }> {
   const guard = validatePersonalMutation(request);
   if (guard) return { response: guard } as const;
   const parsed = await readPersonalJson<unknown>(request, BODY_LIMIT);
@@ -47,6 +47,8 @@ export async function proxyOperator<T>(request: NextRequest, path: string, metho
 export const operatorSchemas = {
   start: startOperatorTaskInputSchema,
   input: respondOperatorTaskInputSchema,
+  message: sendOperatorMessageInputSchema,
+  recover: recoverOperatorTaskInputSchema,
   proposal: reviseOperatorProposalInputSchema,
   confirm: confirmOperatorTaskInputSchema,
   cancel: cancelOperatorTaskInputSchema,

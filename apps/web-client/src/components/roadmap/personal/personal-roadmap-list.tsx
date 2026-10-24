@@ -49,7 +49,7 @@ function LearningOperatorEntry({ actorId }: { actorId: string | null }) {
       .then((result) => { if (!controller.signal.aborted) setEnabled(result.success && result.data?.enabled === true); });
     return () => controller.abort();
   }, [actorId]);
-  return enabled ? <Button asChild variant="outline"><Link prefetch={false} href="/my-roadmaps/operator"><Sparkles aria-hidden="true" />Tạo theo mục tiêu</Link></Button> : null;
+  return enabled ? <Button asChild variant="outline"><Link prefetch={false} href="/my-roadmaps/operator"><Sparkles aria-hidden="true" className="size-4 text-primary" />Tạo bằng Trợ lý AI</Link></Button> : null;
 }
 
 export function filterPersonalRoadmapEntries(entries: PersonalRoadmapListEntry[], query: string): PersonalRoadmapListEntry[] {
@@ -630,12 +630,18 @@ function PersonalRoadmapListPage({ actorId, variant = 'public', initialStatus, i
               status === 'ACTIVE' ? (
                 <div className="flex flex-wrap justify-center gap-3">
                   <Button asChild className="rounded-xl font-bold shadow-xs">
-                    <Link prefetch={false} href="/my-roadmaps/new">
-                      <Plus aria-hidden="true" />
-                      Chọn roadmap để theo dõi
+                    <Link prefetch={false} href="/my-roadmaps/operator">
+                      <Sparkles aria-hidden="true" className="size-4" />
+                      Tạo bằng Trợ lý AI
                     </Link>
                   </Button>
-                  <Button asChild variant="outline" className="rounded-xl font-semibold">
+                  <Button asChild variant="outline" className="rounded-xl font-bold shadow-xs">
+                    <Link prefetch={false} href="/my-roadmaps/new">
+                      <Plus aria-hidden="true" />
+                      Chọn roadmap thủ công
+                    </Link>
+                  </Button>
+                  <Button asChild variant="ghost" className="rounded-xl font-semibold">
                     <Link href={isWorkspace ? '/dashboard/roadmaps' : '/roadmaps'}>
                       Khám phá roadmap chuẩn
                       <ArrowRight aria-hidden="true" className="ml-1.5 size-4" />

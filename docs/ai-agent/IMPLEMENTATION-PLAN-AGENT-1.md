@@ -1,240 +1,294 @@
-# NexEdu Agent 1 — Final Implementation & Closeout Plan
+# NexEdu Agent 1 — Chat-First Completion Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: dùng `executing-plans` tuần tự; `subagent-driven-development` chỉ khi user chọn delegation. Behavioral fixes theo `test-driven-development`, root cause theo `systematic-debugging`, review theo `nexedu-review-baseline`, kiểm chứng mới theo `verification-before-completion`. Theo dõi checkbox tại file này; không tạo plan/audit mới.
+> **For agentic workers:** dùng skill executing-plans tuần tự sau khi PO authorize implementation; behavioral changes theo test-driven-development, điều tra lỗi theo systematic-debugging, review theo nexedu-review-baseline và verification-before-completion. Chỉ delegation khi được authorize. Theo dõi checkbox tại đây; không tạo plan/audit/idea khác, không tự commit.
 
-**Cập nhật:** 2026-10-23, final source/evidence audit trên working tree hiện có; không đồng nhất HEAD với implementation chưa commit.  
-**Goal:** hoàn thiện Goal → public Skills → native preview → explicit confirm → My Roadmap, giữ Gemini live integration/in-task failover và native owner boundary.  
-**Architecture:** một Operator trong Learning; Gemini đề xuất typed read/prepare decisions, deterministic owner thực thi frozen operation sau confirmation bằng transaction/receipt/readback. Reuse code/tests/runtime hiện hữu.  
-**Tech Stack:** TypeScript/NestJS, Zod, Prisma/PostgreSQL, native fetch/AbortSignal, Next/React và NexEdu UI. Không dependency/service/database/harness mới.  
-**Spec:** [Master §0/§10–11](../roadmap/MASTER-PRODUCT-PLAN.md), [kiến trúc hiện tại](TECHNICAL-ARCHITECTURE.md), explicit scope của user và [execution ledger](WP00-EXECUTION-LEDGER.md). Đây là **plan active duy nhất**; [plan trước consolidation](archive/IMPLEMENTATION-PLAN-AGENT-1-through-2026-10-23.md) chỉ là lịch sử.
+**Cập nhật:** 2026-10-24. **Trạng thái: IMPLEMENTATION IN PROGRESS — Chat-First source is present in the working tree; bounded technical acceptance is partial and still open.**
+**Goal:** learner chủ yếu chat để khám phá public Skills, làm rõ và chỉnh proposal trong cùng task; chỉ explicit confirm trên action card mới tạo native My Roadmap.
+**Architecture:** giữ Learning Operator, Gemini-first, tools read/prepare và deterministic owner lane. Dùng transcript nhỏ trong task JSON, same-task revision, typed reply và guarded recovery; không thêm turn framework, intent-note schema, Conversation service hay migration transcript.
+**Tech Stack:** TypeScript/NestJS, Zod, Prisma/PostgreSQL, native fetch/AbortSignal, Next/React, NexEdu components/tokens. No new external dependency, service, or database; Learning reuses the existing @lms/cache workspace package.
+**Spec:** yêu cầu Chat-First của PO và ảnh tham chiếu trong phiên này; [Master §0/§10–11](../roadmap/MASTER-PRODUCT-PLAN.md), [Technical Architecture](TECHNICAL-ARCHITECTURE.md). Đây là **plan active duy nhất**, thay backlog/closeout framing trước đây. [Execution Ledger](WP00-EXECUTION-LEDGER.md) và [archive](archive/IMPLEMENTATION-PLAN-AGENT-1-through-2026-10-23.md) giữ nguyên lịch sử.
 
-## 1. Kết luận và phạm vi
+## 1. Kết luận audit và giới hạn bằng chứng
 
-**Có bounded native development acceptance, chưa đủ điều kiện đóng Agent 1 hoặc tuyên bố provider-backed Manual UAT READY vô điều kiện.** Không tìm thấy ownership bypass hoặc lỗi atomicity/idempotency trong native write path đã đọc. Có bốn vấn đề source/contract ở A1–A4; real browser/provider coherence, clarification quality và qualification còn thiếu evidence ở B1–B2. Không phát hiện P0 trong phạm vi review; đây không là full-system pentest.
+Agent Core đã có giá trị: public discovery, scope/source validation, Gemini tool calling, native preview, exact grant, atomic owner receipt/proof và readback. Chat-First message/reply/recovery/UI source nay đã được bổ sung trong working tree; còn các acceptance hữu hạn ở WP01/02/07.
 
-Flow My Roadmap thủ công và các phần đã PASS được giữ. Không tiếp tục benchmark/tuning Groq, không mở Agent 2/MCP, management/research/practice expansion hoặc feature mới. Lượt audit này **không sửa product code, gọi provider, sửa ENV, ghi/reset database, commit/deploy**. Plan bàn giao không tự authorize execution các task.
+Audit baseline dưới đây giữ nguyên findings tại thời điểm ghi. Phần đối chiếu được cập nhật 2026-10-24 theo source hiện tại và evidence của lượt implementation; file implementation vẫn chưa commit. Chỉ hai tài liệu này được sửa trong lượt reconciliation. Không ghi lại ledger/archive, không tăng quota, và không dùng synthetic/provider-unit evidence để claim Gemini Live acceptance.
 
-### Global Constraints
+### 1.1 Findings theo lớp
 
-- Chỉ learner/Student; 1–3 whole public SKILL_BASED roadmap refs trong manifest; không fake Item/promote PREVIEW badge.
-- Model không có write/SQL/arbitrary HTTP tool; giữ exact confirm, source freshness, CAS, ownership/account checks, cancel/lease fencing và receipt/proof.
-- Không private CV/JD/history/notes dispatch, AI grading/mastery/publish/commerce/entitlement/certificate hoặc generic undo. Fixture consent không là general serving approval.
-- Giữ development profile **1 replica / 2 slots / 1 live task mỗi actor / 20 live total**, **8 decisions / 12 tools / 120s active**, retention **24h / 7d / 30d**; không nâng giới hạn để PASS.
-- Provider decision bound tiếp tục **15s** theo agreed plan/Master; 120s/task không thay deadline. Source hiện25s là A4, chưa có quyết định thay bound.
-- Free-only, **paid allowance USD0**; pricing0 không thay request/token quota. Không key cycling cùng project, paid upgrade hoặc bỏ UNKNOWN guard.
-- Normal Web/Kong/services/development DB, reusable development identities và target guard; scoped fixture cleanup qua owner, không reset/reseed DB hoặc rewrite migration/frozen evidence.
-- Không đổi kết quả lịch sử, coi skip/missing/mock/human thành PASS hoặc đòi mọi AI output/tool sequence đúng100%.
-
-### Review Focus
-
-1. Dispatch thiếu usage do timeout/network: dừng và giữ UNKNOWN reserve — A1.
-2. Hai slots gần quota, restart và Pacific day boundary: không cấp allowance trùng/reset sớm — A2.
-3. Project A hết model chain, B còn capacity: tiếp tục đúng task/checkpoint — A3.
-4. countTokens/generation/model/project hops dùng một deadline — A4.
-5. Browser lost ACK/account switch/stale source sau real Gemini preview: zero preconfirm/foreign/duplicate write — B1.
-
-## 2. Phần đã hoàn thành — không tạo lại backlog
-
-| Capability | Implementation / accepted evidence | Disposition và giới hạn |
+| ID / loại | Bằng chứng và nguyên nhân | Hệ quả / quyết định |
 |---|---|---|
-| Shared discovery/native SKILLS | Shared types/search/composition, owner `prepareSkillsCreate`, manual owner path; WP01. | **DONE bounded technical**; không mở CLONE/BLANK/custom Agent writes. |
-| Durable task/control/recovery | Owner-scoped request/hash dedup, leases/slots/fences/expiry, checkpoint, cancel/resume; WP02/WP06. | **DONE bounded technical**; không suy long-soak/distributed acceptance. |
-| Native write consistency | [Write boundary](../../services/learning-service/src/learning-operator/operator-write-boundary.ts), [command transaction](../../services/learning-service/src/roadmap/personal-roadmap-command.ts); WP03 real-DB rollback/concurrent replay/progress preservation. | **DONE tại recorded layers**; không reset shared progress hoặc tạo CRUD engine khác. |
-| Tools/context/source validation | Four tools, manifest/observed refs/fingerprint, bounded decision/context; F01/F06 fixes. | **DONE technical plumbing**; real-model clarification understanding còn B1/B2. |
-| Gemini integration | Project A live calls, SQL proposal→confirm→Learning DB receipt/readback và outside-scope stop; Part15. | **ACCEPTED bounded development**; không làm lại adapter hoặc tuning route. |
-| In-task model failover/cooldown | Primary429 intercept/inject → live backup3.1 ~5.4s; subsequent cooldown skip; unit tests cho chain/error. | **LIVE-BACKUP + INJECTED-FAULT accepted**; không real429 load hoặc live failover với nonempty clarification context. |
-| Multi-project foundation | Validated profiles, route fingerprint/consent binding, checkpoint affinity, scripted RPD cascade A→B. | **IMPLEMENTED / MOCK-VERIFIED**; A3 còn lỗi all-model429 same-task, chưa live keyB. |
-| Web/BFF/learner | Consent, correction, readonly preview, confirm/outcome links, recovery/identity wipe/manual fallback; WP07. | **DONE scoped technical**; D-mode/provider-off và synthetic errors/clarification, còn B1. |
-| Permissions | Kong identity → Learning active learner/owner checks, strict DTOs, frozen proposal/grant; no model write tools. | **No concrete bypass found**; DB fixture bypass Auth không chứng minh whole-stack security. |
-| Narrow archive recovery | Source-task bound archive với current-state preview/grant/owner/readback. | **DONE technical**; không arbitrary archive/restore/delete hoặc generic undo. |
+| C1 — design gap, P1 | [panel](../../apps/web-client/src/components/roadmap/personal/learning-operator-panel.tsx): STAGES, goal/answer/feedback/title/selectedSkills riêng, bước tìm Skill/chỉnh form; transcript không là source of truth. | Người dùng phải hiểu workflow. Đổi sang một composer và transcript, action card có preview; manual creation giữ độc lập. WP03–06. |
+| C2 — contract gap, P1 | [shared contract](../../packages/types/src/learning-operator.ts): conversation chỉ question/answer; decisions chỉ tool/ask/present/stop; [prompt](../../services/learning-service/src/learning-operator/operator-provider.ts) yêu cầu “No prose”; Gemini ANY chỉ cho function calls. | Không có reply cho lời chào/giải thích, không có stable message ID/turn status. Đây là lựa chọn app contract, không bằng chứng Gemini không chat được. WP03–04. |
+| C3 — partial implementation, P1 | Working-tree runner đặt question khi present; UI có feedback → /input; task control cho input cả WAITING_INPUT và WAITING_CONFIRMATION. Structured /proposal chỉ title/skillRoadmapIds. | **Đã có đường góp ý bằng lời**, không phải hoàn toàn không hỗ trợ. Nhưng nó mượn clarification, thiếu explicit revision intent, ordered messages, current-proposal model projection và consume-once turn. WP03–04. |
+| C4 — source-proven config exclusion, P1 | Source canonical có roadmap.java, roadmap.spring-boot; local Learning ENV manifest chỉ roadmap.sql,roadmap.python. Tools gọi searchCareerCatalog với manifest filter trước rank. | Java không thể được chọn trong profile file đã đọc dù query đúng. Không được tự bỏ allowlist hay khẳng định runtime đã dùng file đó. WP01 kiểm effective profile và published catalog trước thay config có phê duyệt. |
+| C5 — source-proven UX misclassification, P1 | Panel gộp PARTIAL/NO_PROGRESS vào isOutsideScope; OUTSIDE_SCOPE copy nói mục tiêu ngoài catalog. [search](../../packages/types/src/career-catalog-search.ts) không phân loại empty theo nguyên nhân. | Empty ≠ non-technology; NO_PROGRESS ≠ outside scope. Dừng trung thực hoặc hỏi/gợi ý trong phạm vi, không từ chối “học Java” như non-tech. WP01. |
+| C6 — context/budget gap, P1 | Runner/provider/controller chỉ giữ/chiếu 3 cặp Q/A và 2 observations gần nhất. Provider không nhận trusted candidate set/current proposal từ context; counters tích lũy cả task. | Khi góp ý, model dễ quên IDs/sở thích/proposal; nhiều vòng sớm hết 8 decisions. Không reset counters hoặc tăng quota để che. WP03–04. |
+| C7 — source-proven recovery mismatch, P1 | [state helper](../../apps/web-client/src/components/roadmap/personal/learning-operator-state.ts): outcome có reason → needsRecovery=false, kể cả UNKNOWN_OUTCOME; backend control không nhận terminal PARTIAL. | Một số unknown không được UI đưa vào recovery; chỉ GET nhiều lần không làm PARTIAL requeue. Phải phân biệt provider usage và owner effect. WP05. |
+| C8 — bounded refresh, design gap | URL/sessionStorage chỉ task/request UUID; pending command body nằm trong memory; GET /tasks chỉ lookup bằng requestId, không list history. Server Q/A là tail, không transcript. | Refresh đọc lại task được, nhưng không phục hồi đầy đủ hội thoại hoặc body chưa ACK. Không claim “refresh luôn mất task”; WP03/05 giữ recovery đang có. |
+| C9 — deadline gap in audit snapshot, P1 | At the original audit snapshot, ledger reported 15s while Gemini adapter used TIMEOUT_MS=30_000 and the OPERATOR runner used min(30_000,remaining); caller70ms tests did not prove the default bound. | Preserve that baseline finding. Current runner now applies min(15s, remaining); WP02 restart reservation probe passes technically, while live provider/per-hop behavior stays in WP07. |
+| C10 — restart risk, P1 | A2 đã thêm pending reservations/Pacific day và SHARED_MODEL_STATES; đó là process-local Map, mất khi Node restart. | Provider recreation ≠ process restart persistence. A1 UNKNOWN guard và A3 nested project/model loop đã có source, không làm lại từ đầu; WP02 now closes cross-process reservation persistence with Redis and a two-process probe. |
 
-WP01–WP07 giữ bounded acceptance trong [ledger](WP00-EXECUTION-LEDGER.md#final-backend-handoff--2026-10-21) và [audit checkpoint21/10](archive/AGENT-1-END-TO-END-AUDIT.md#final-technical-verification--2026-10-21-evidence-lịch-sử). Runtime F01–F02/F04–F08 đã sửa/kiểm; không mở lại như lỗi chưa sửa. A1–A4 là final delta có trigger/source cụ thể, không viết lại F02 lịch sử. Design F01–F06 ngày20/10 là namespace khác, giữ trong archive.
+### 1.2 Java: tách từng điểm, không đoán từ “tìm hai lần”
 
-## 3. Evidence matrix — giữ đúng lớp kiểm chứng
+1. **Canonical data:** roadmap.java tồn tại tại [skills.ts](../../data/canonical/roadmaps/skills.ts), có Java fundamentals và các placements; [build-catalog.ts](../../data/canonical/build-catalog.ts) có Java/Spring Boot trong catalog scope. Không có căn cứ nói repo thiếu Java.
+2. **Published catalog:** Operator đọc Course owner snapshot rồi publicRoadmapDataset qua [course-roadmap-client](../../services/learning-service/src/roadmap/course-roadmap-client.ts). Current public Course GET đã xác nhận Java/SQL/Python đều có listing, nhưng status cả ba là `PREVIEW`, không phải `SUPPORTED`; exact historical “two searches” incident và candidate usefulness vẫn cần live evidence. Không republish shared draft để làm test PASS.
+3. **Manifest:** audit-time local profile file loại Java; normal development capabilities hiện xác nhận effective profile `part2-public-skills-v2` gồm Java/SQL/Python. Public listing không tự vượt qua manifest filter, và `PREVIEW` không được trình bày thành `SUPPORTED`.
+4. **Matching:** search có exact/prefix/includes title/slug, scope/description và registry aliases. Registry còn trích common skills từ câu dài; **không khẳng định mọi query “tôi muốn học Java” đều fail**. Kiểm boundary Java/JavaScript, JDK, tiếng Việt/câu dài bằng catalog fixture đúng. Không thêm vector search hay fuzzy fallback nếu chưa có failing case.
+5. **Model decision:** hai search empty có thể do manifest, query hoặc published coverage; không tự chứng minh mục tiêu non-tech. Tool empty hiện không nói rõ các lớp này; model có thể chọn stop OUTSIDE_SCOPE, UI còn gộp NO_PROGRESS. Repetition guard dừng sau **ba decisions fingerprint giống nhau**, không phải quy tắc “hai search thì outside scope”.
+6. **Exact incident:** thiếu taskId/query/observations/effective profile của phiên người dùng báo; screenshot đính kèm là **tham chiếu bố cục có lời nhắc minh họa**, không trace của lỗi Java. Chưa kết luận model nào/queries nào gây phiên đó. WP01 phải ghi một causal row từ normal path; không kéo dài audit độc lập.
 
-| Ngày / nguồn | Đã thực sự kiểm gì | Không chứng minh điều gì |
+### 1.3 Những giới hạn nghiệp vụ tiếp tục hợp lệ
+
+Chỉ learner/Student, 1–3 whole public SKILL_BASED roadmaps thuộc manifest; không sáng tác canonical Item/Skill, cắt nội dung thành “Java căn bản” nếu native recipe không hỗ trợ. PREVIEW không tự thành SUPPORTED. Sắp thứ tự Skills chỉ có thể hứa theo native composition thật, không bảo đảm prerequisite/pedagogy. Nếu yêu cầu “chỉ phần căn bản” không thể biểu diễn, giải thích scope và đề nghị whole Java Skill có xác nhận; không claim đã loại phần nâng cao.
+
+Giới thiệu cách dùng, giải thích proposal và hỏi rõ mục tiêu học công nghệ thuộc assistant này. Không mở general tutoring/Q&A, research/web search, private CV/JD/history/notes, progress mutation, grading/mastery, payment/entitlement/certificate/publish, Agent 2 hoặc MCP.
+
+### 1.4 Disposition kế thừa
+
+| Hạng mục | Giữ lại / điều cần làm |
+|---|---|
+| A1 UNKNOWN usage | Settlement-once, stop khi không SETTLED và reserveAttempt chặn existing UNKNOWN đã có source. Current provider also stops same-task fallback after ambiguous generateContent timeout/network failure, holds the reservation, and applies cooldown only for future tasks; caller cancellation is excluded. Regression evidence at WP02; do not relabel as unimplemented. |
+| A2 quota | Historical Map did not cover a Node restart. WP02 now implements cross-process Redis reservations and a two-process restart probe; reservations remain conservative until TTL rather than refunding ambiguous calls. Live provider behavior remains WP07. |
+| A3 project cascade | Nested candidateProjects/model loop đã có; scripted tests không là live hai projects. WP02/WP07 giữ rõ fault provenance. |
+| A4 deadline | Ledger15s, working tree30s was the audit baseline; current runner and Gemini call share the 15s decision bound. Regression evidence is part of WP02. |
+| B1 reported acceptance | Ledger ghi 7 browser PASS và 5 provider DB PASS. E2E source vẫn có D-mode title/assertions, synthetic clarification; provider DB suite mock Course catalog và active-account callbacks. Không phủ nhận run lịch sử; **không dùng nó để chứng minh Gemini chat-first full-stack**. |
+| B2 formal qualification | ≥60 grounding / ≥40 task và các floors cũ vẫn là gate cho full Agent/R8/R9/serving; không đổi thành small smoke PASS. WP07 ghi disposition riêng. |
+| B3/F03, F10, F09 | Capacity2FAIL/1PASS, migration provenance và frozen Career holdout mismatch vẫn nằm trong historical audit. Không phải lý do rebuild Agent hoặc chặn technical1actor; không claim concurrent/release/full-suite PASS khi chưa xử lý. |
+
+### 1.5 Reconciliation source/evidence — 2026-10-24
+
+Rows C1–C10 và A1–B3 phía trên là **audit baseline**, không phải mô tả hiện trạng sau implementation. Chúng được giữ để không sửa lịch sử; trạng thái hiện tại:
+
+| WP | Source hiện tại | Acceptance còn mở |
 |---|---|---|
-| 21/10 [WP01–WP08 audit](archive/AGENT-1-END-TO-END-AUDIT.md#final-technical-verification--2026-10-21-evidence-lịch-sử) | Guarded Learning DB/native effects/proofs; 10 distinct browser journeys thành công qua hai serial runs. Combined run ban đầu6PASS/4FAIL, targeted rerun4PASS được giữ. | Không một clean10/10 batch hoặc Gemini conversation; nhiều lỗi/clarification được inject. |
-| 21/10 F03 capacity | Ba HTTP workload pairs: **2FAIL/1PASS**, p95 increase +49.0%progress, +50.8%list; third max+19.6%. | Không xóa failures bằng median/lượt PASS; chưa có causal bottleneck/production SLA. |
-| 22/10 [Groq summary](../evidence/agent1/wp09-20261022-stabilize-v2/execution-summary.json) | 7/60 reviewed,3correct/4incorrect/53missing; D31/60, owner0/40; historical33calls/38,176tokens. | Không full60 PASS/FAIL hoặc Gemini score; **không tiếp tục Groq**. |
-| 22/10 [Gemini comparison](../evidence/agent1/wp09-20261022-gemini-compare-v1/execution-summary.json) | G037 false refusal trước ask; 1/3 diagnostic chạy, G025/G013 NOT RUN;887tokens, zero owner writes. | Chưa kiểm hiểu clarified answer; không bị xóa bởi happy-path23/10. |
-| 23/10 [ledger Part15](WP00-EXECUTION-LEDGER.md#part-15--gemini-live-integration--in-task-failover-acceptance--2026-10-23) | Historical report: live ba configured models; primary429 inject→real backup;5tests PASS/158.69s trong runner DB file, có Gemini SQL/outside-scope. | Không năm independent live journeys/full quality/reliability/cost qualification. Chưa thấy raw WP10 bundle tương đương WP09 trong evidence inventory; giữ **reported evidence**, không rerun ở audit này. |
-| 23/10 [provider DB source](../../services/learning-service/test/learning-operator/operator-runner.database.test.ts), dòng18–20,55–90 | Google API thật+Neon Learning/native owner; **Course catalog vi.mock(fixtureCatalog), active-account callbacks no-op**, một Project A. | Không current Course/Auth/Kong/BFF/browser E2E hoặc second-project key verification. |
-| 23/10 final offline audit | Provider/policy49, Web13, shared4, tools/readback/controller29: **10files/95PASS**, commands§7. | Không fresh DB/provider/browser PASS; tests xanh không bao phủ nhánh đang thiếu assertions. |
-| Human outcomes | Không human study/rehearsal trong task. | **HUMAN VALIDATION PENDING** cho usefulness/effectiveness/WTP; không đòi PO cung cấp người thật cho technical acceptance. |
+| WP01 | Normal development capabilities xác nhận profile `part2-public-skills-v2` cho `roadmap.java`, `roadmap.sql`, `roadmap.python`. Public Course GET trả đủ cả ba; hiện cả ba có trạng thái `PREVIEW`, không phải `SUPPORTED`. `operator-development.env.example` vẫn là deterministic fixture cũ SQL/Python; không dùng example làm runtime truth. | Listing/profile đã được xác minh; candidate/usefulness/false-refusal qua Gemini live còn pending. Không biến PREVIEW thành SUPPORTED, không republish shared data. |
+| WP02 | RedisGeminiQuotaStore is wired into the Gemini route through existing @lms/cache. It atomically reserves per-project/model minute RPM/TPM and Pacific-day RPD before generateContent using counted input + max output; it persists a bounded five-minute cooldown and fails closed when Redis is unavailable. CountTokens response-body timeout/network errors are typed pre-dispatch; ambiguous generateContent timeout/network/body-read failures stop same-task fallback, keep reservations, and set a bounded cooldown for future tasks, except caller cancellation. Redis cooldown persistence after ambiguous dispatch is detached best-effort and does not extend the decision deadline. Limits unchanged. | Latest seven-file service suite: 136 PASS / 2 SKIP; Web TypeScript no-emit PASS; build PASS. Earlier Redis probe used real Redis and two Node provider processes, denying generation in the second process. Prior runner+negative DB verification passed 25 cases / 1 opt-in live case SKIP; its fake/scripted provider evidence is technical, not live Gemini acceptance. |
+| WP03 | Shared message schema, Learning task JSON transcript, `POST messages`, Web BFF route, stable request IDs, revision/hash checks, masking and refresh projection are implemented. On the first message to a legacy task, prior clarification history is seeded into the transcript before append. | Latest task DB suite: 21 PASS. Gemini live task/refresh remains WP07. No activeTurnId/sequence framework. |
+| WP04 | Typed reply, latest-message context, compact current proposal, bounded discovered-Skill context, same-task revision, stale-draft invalidation, and present-after-validated-preview are implemented. A finite normalized greeting allowlist runs only after consent/freshness checks; other goals continue through Gemini. | The greeting-to-SQL same-task DB case passed (1 PASS / 8 SKIP; scripted provider, not live Gemini). Current live/browser evidence and remaining acceptance are recorded under WP07. intentNotes is not implemented or required for this slice. |
+| WP05 | `POST recover` kiểm tra eligibility phía server; chỉ preparation `UNAVAILABLE` còn budget/consent/policy hợp lệ mới requeue. Owner-effect uncertainty đọc lại receipt/proof; unknown không retry hoặc tạo task thay thế tự động. | Targeted database/unit và synthetic clarification/recovery browser checks đã reported PASS; full Gemini Live/readback matrix pending. |
+| WP06 | Transcript bubbles, same composer cho start/continuation, consent gate, proposal card, exact-confirm path, optional manual title/Skill editor và recovery CTA có trong UI. | Synthetic Playwright clarification/recovery: 2 PASS. Full live/responsive/accessibility matrix chưa PASS. |
+| WP07 | All six nested POST controls return JSON 400 for malformed task IDs before auth; route discovery survived two reloads. Course lists Java/SQL/Python as PREVIEW. Preserve earlier 3 PASS / 8 FAIL, route-404 incident, first 0-tool SQL UNKNOWN, and capped retries. The original 11-case normal-runtime browser run finished 7 PASS / 4 FAIL in 8.2 minutes. | The 13 baseline browser journeys passed across full and focused runs; the L06 SQL source explanation then passed in 30s, totaling 14 distinct PASS journeys across runs, not a full15 green batch. The stable-Web poll and native/accessibility reruns passed (1.1m each), as did L04/L05 (30.0s/54.4s). L07 whole-public-title fallback is implemented only in the Operator path; 27 targeted unit tests and build passed, with no global registry expansion. Its final browser validation after the fix was not run and is deferred. L10 is LIVE ATTEMPTED FAIL: existing route/profile verified; primary countTokens returned 503, real backup generate timed out at 15s, leaving UNKNOWN/reservation held and no same-call fallback. No retry or fix is scheduled. Latest service suite: 136 PASS / 2 SKIP; Learning build and Web TypeScript/lint/14 unit tests PASS. WP07 remains PARTIAL; L11 live multi-project is still unverified. Preserve prior outcomes and first UNKNOWN. |
 
-IDs/latencies/quota/cost ở checkpoint là những gì source/hồ sơ ghi nhận, không account-wide guarantees. USD0 dựa approved Free attestation/recorded usage, không independent billing audit; metadata200 không xác minh project association/external headroom. Google áp quota theo project, TPM input và RPD midnight Pacific; [official rate limits](https://ai.google.dev/gemini-api/docs/rate-limits) đối chiếu23/10, không inference.
+Latest reported checks (2026-10-24): final seven-file Learning service suite 136 PASS / 2 SKIP; Learning build PASS; Web TypeScript no-emit, lint, and 14 unit tests PASS. The earlier real-Redis two-Node probe passed. The original 11-case browser run remains 7 PASS / 4 FAIL; all 13 baseline journeys later passed across full/focused runs, and the L06 SQL explanation passed in 30s, for 14 distinct browser journey passes across runs, not one full15 green batch. Stable-Web poll and native/accessibility reruns passed. L07 Operator-only public-title fallback is implemented; 27 focused unit tests/build pass, but final browser validation after the fix was not run and is deferred. L10 live backup attempt failed at the 15s generation bound after primary countTokens 503; it remains UNKNOWN with reservation held and no retry. WP07 remains PARTIAL; L11 live multi-project is unverified. **HUMAN VALIDATION PENDING** and full Agent 1/R8/R9 qualification remain unchanged.
+
+## 2. Thiết kế sản phẩm được đề xuất
+
+**Luồng:** chat → Agent hiểu intent → tự search/read public Skills → hỏi một điều còn thiếu khi thật sự cần → native preview trong chat → learner góp ý hoặc bấm xác nhận → owner create → receipt/readback → link My Roadmap.
+
+Ảnh tham chiếu định hướng một khung hội thoại gọn: header “Trợ lý học tập AI NexEdu”, tin learner bên phải, assistant bên trái, preview card nằm trong assistant message, composer ở đáy. Giữ NexEdu light blue-glass, typography và semantic tokens; variance3/motion2/density3. Không thêm hero/stepper/sidebar catalog bắt buộc hoặc form title/Skill ở luồng chính.
+
+- **Một transcript, một composer:** initial welcome nói rõ có thể giúp chọn kỹ năng và tạo roadmap; ví dụ là lời nhắc có thể gửi, không tick consent hộ. Agent bắt đầu bằng câu hỏi khi intent mơ hồ; goal Java rõ có thể chọn whole Java và nói assumption, không bắt trả lời bộ câu hỏi.
+- **Action card:** title, Skill labels/status, phạm vi/điều chưa đáp ứng, số chủ đề, link nguồn và mở preview graph/details khi cần. Hiển thị đúng snapshot và proposal revision, không một arrow “Java → Spring Boot → Database” giả như nội dung đã xác minh. Nút “Xác nhận tạo” và “Điều chỉnh đề xuất”; nút thứ hai focus composer.
+- **Revision:** “bỏ Python, giữ SQL”, “đổi tên thành…”, “tôi mới học, Java trước” là message cùng task. Assistant giải thích delta/giới hạn và dựng proposal mới; card cũ chỉ đọc, không confirm được. Không bắt tạo task mới cho một revision hợp lệ còn budget.
+- **Chào/câu hỏi cơ bản:** greeting và “bạn làm được gì?” trả bounded capability copy bằng server rules hoặc typed reply, không bắt search/no-result. Câu hỏi “vì sao chọn SQL?” dùng source-backed proposal explanation; “Java là gì?” chỉ giải thích ngắn theo public scope đã đọc rồi gợi ý bước học, không biến thành tutoring engine. Không dùng heuristic “≤3 ký tự = chào”: AWS/Go/R là mục tiêu hợp lệ hoặc cần làm rõ.
+- **Progress:** “Đang tìm kỹ năng phù hợp”, “Đang chuẩn bị bản xem trước”, “Đang kiểm tra kết quả”. Không phơi function names, token counters, JSON, project/key hay chain-of-thought trong chat. Diagnostics chỉ ở technical evidence có quyền.
+- **Composer:** sticky trong khung dưới navbar, không che cuối transcript/mobile keyboard; scroll tới tin mới chỉ khi người dùng đang ở cuối, có “Tin nhắn mới” khi đọc lịch sử. Enter gửi, Shift+Enter xuống dòng, IME composition không gửi; label/send accessible, thông báo mới qua role=log/aria-live polite, status riêng không đọc lại toàn transcript, focus về composer hoặc card hợp lý.
+- **Waiting/running:** WAITING_INPUT vẫn dùng cùng composer. RUNNING cho phép gõ draft nhưng chỉ một turn in flight; gửi turn tiếp theo đợi trạng thái cho phép. Dừng là cancel execution, không tự undo owner effect.
+- **Refresh:** URL task là locator, server transcript là truth; khôi phục history, pending question/card và recovery action. Browser storage chỉ UUID hints. Sau logout/account switch abort/clear như hiện có.
+- **After completion:** card receipt/link còn trong chat; có thể xem lại giải thích đã có. Yêu cầu tạo roadmap khác dùng nút “Cuộc trò chuyện mới”, bắt đầu task mới rõ ràng. Phiên này là bounded conversation cho một action, không infinite assistant session.
+
+## 3. Current contract và giới hạn còn lại
+
+Đây là source contract của working tree ngày 2026-10-23. Slice này cố ý dùng các trường và bounds đã có; các ý tưởng sequence/activeTurnId, intentNotes, 16 accepted turns và 32KiB transcript trong proposal trước không phải implementation requirement.
+
+### 3.1 Transcript và message admission
+
+- Learning lưu goal ban đầu trong payload hiện hữu; learner messages tiếp theo dùng { id, role, text, createdAt }. User message dùng request UUID làm id, thời gian do server ghi; assistant message dùng UUID server tạo. operatorTaskView chiếu goal ban đầu trước transcript. Khi một legacy task nhận message đầu tiên, service seed các clarification turns/question hiện có vào transcript trước khi append message mới.
+- sendOperatorMessageInputSchema yêu cầu requestId, expectedTaskRevision positive và learner text 1–4000 chars; typed assistant reply tối đa 1000 chars. `payload.messages` được cap theo `Buffer.byteLength(JSON.stringify(messages)) <= 8,000`; initial goal stays in its separate existing `payload.goal` field (max 4,000 chars), and TaskView projects it first, outside that messages-array byte cap. Message admission currently reserves 3,200 serialized bytes for the assistant response under the source comment's ≤1,000 UTF-16-unit assumption. Không có schema migration, sequence field, transcriptVersion hay bảng Conversation.
+- Task controls/hash và task row lock chống request replay/mismatch; message chỉ nhận ở WAITING_INPUT hoặc WAITING_CONFIRMATION. Trong transaction, message mới làm reject DRAFT/current proposal cũ và đưa cùng task vào queue. RUNNING/APPLY_QUEUED/VERIFYING không nhận message mới.
+- Provider nhận latest tối đa 16 messages; task view chiếu bounded history. Runner ghi consumedMessageId để nhận diện message mới, masks legacy goal/messages/conversation/currentProposal title before dispatch, and revalidates current proposal/candidates. Structured title/Skill corrections are consumed after replacement proposal persistence so later chat does not replay them. Một accepted message tại một thời điểm được bảo vệ bởi task status/revision; không có activeTurnId/sequence fence riêng.
+- GET /tasks/:taskId trả transcript/proposal hiện tại; BFF body limit/no-store, actor và owner checks giữ nguyên. /input và /proposal cũ vẫn phục vụ compatibility/manual path.
+
+### 3.2 Typed reply, current proposal và confirmation
+
+- Decision union hỗ trợ reply với text tối đa 1000 chars, ask tối đa 500 và present candidate đã được chuẩn bị. Reply là typed provider output; nó không cấp write capability.
+- Checkpoint currentProposal giữ title và skillRoadmapIds compact để provider hiểu proposal đang được chỉnh. Đây là projection hiện có; intentNotes/effective-intent note schema không implement và không phải gate cho bounded slice.
+- Message revision tại WAITING_CONFIRMATION làm stale DRAFT không còn confirm được, giữ summary cho lượt sửa và prepare proposal mới trong cùng task. Optional manual title/Skill editor vẫn tồn tại.
+- Chỉ exact confirm payload ràng buộc operationId, proposalRevision, recipeHash và effectiveHash được gửi qua nút trên proposal card mới cấp owner write. Text trong chat không xác nhận thay người dùng.
+
+### 3.3 Recovery, quota và retained safety limits
+
+- POST /tasks/:taskId/recover nhận requestId + expectedTaskRevision; eligibility được backend quyết định. PARTIAL do UNAVAILABLE chỉ được requeue cùng task khi policy/profile/consent còn đúng, còn TTL/budget và không có pending/unknown usage hay owner write.
+- Nếu có operation UNKNOWN/APPLYING/COMMITTED, recover kiểm tra cùng owner effect/receipt/readback. Khi chưa đủ proof, giữ kết quả unknown và nói rõ không gửi lại hoặc tạo roadmap thay thế; không mint command/write mới. GET chỉ read/verify.
+- Giữ nguyên 8 decisions, 12 tools, 120s active/task và 15s/decision; không reset theo message hoặc tăng cap. Retention live24h/payload7d/metadata30d và consent/ownership/masking guards giữ nguyên. Regex masking không là privacy approval.
+- Gemini runtime now wires RedisGeminiQuotaStore through the existing @lms/cache. Atomic reservations key project/model and enforce minute RPM/TPM plus Pacific-day RPD before generateContent; each holds counted input + configured max output until its window TTL expires, with no refund. A persisted cooldown is bounded to 5 minutes. Redis absence/error fails closed before generateContent. The local Map remains process-local bookkeeping, not the cross-process capacity authority. Limits and allowance are unchanged.
+
+### 3.4 Bounded acceptance still open
+
+1. WP01: verify live candidate/usefulness for the confirmed normal development manifest and public Course entries, all currently PREVIEW; the deterministic example remains a historical fixture.
+2. WP02 persisted reservation/restart probe: TECHNICAL PASS with real Redis and two separate Node processes; the test uses mocked provider transport, not Gemini. 104 service tests across six files passed; live Gemini usage/failover remains WP07.
+3. WP07: the final 11-case normal-runtime browser suite is now running, covering fresh live A/B cases against the implemented auto-present path and the remaining nine clarification/revision/confirmation/recovery/readback cases within existing caps through normal Web/Kong/services/database. The SQL/Python → preview → refresh → cancel trace passed in 36.2s; the complete Java path still needs a fresh rerun. Preserve current limits and stop if a scenario reaches its cap; do not increase budget.
+4. Full Agent 1/R8/R9 qualification và human usefulness/effectiveness remain separate gates.
+
+## 4. Source map và phần việc còn lại
+
+Reuse owner, Course public snapshot, shared schemas, BFF guards, current task payload/checkpoint/controls JSON, recovery service and existing UI components. Message/recover routes and the Chat-First panel are already in the working tree; no new chat component, service, transcript table or harness is part of the remaining scope.
+
+| Layer | Current owner/source | Remaining use |
+|---|---|---|
+| Shared | packages/types/src/learning-operator.ts and tests | Keep current message/reply/recover schemas; no sequence/intentNotes additions. |
+| Learning | services/learning-service/src/learning-operator/* and test/learning-operator/* | WP02 Redis reservation implementation and technical restart test passed; live provider readback remains WP07. |
+| Persistence | Learning task payload/checkpoint/controls, usage attempts and existing @lms/cache Redis | Reuse current JSON and Redis capability for WP02; no new database/service/dependency/migration. |
+| Web/BFF | learning-operator-panel.tsx, state, BFF and app/api/learning-operator/tasks/[taskId] routes | WP07 normal runtime/browser acceptance; keep existing manual path. |
+| Regression | tests/e2e/learning-operator.spec.ts and existing evaluator | Bounded Gemini Live/browser run; no ad-hoc runner/harness. |
+
+**Remaining order:** WP01 live candidate/usefulness evidence for the verified profile and PREVIEW-only public entries → WP07 final 11-case normal-runtime browser suite (fresh A/B plus nine cases, now running). SQL/Python preview/refresh/cancel passed once in 36.2s. Current auto-present source, runner/negative DB verification (25 PASS/1 opt-in skip), build, Web checks and independent source review are technically PASS; live browser acceptance remains open. WP02 source and Redis restart probe are technically PASS; do not treat them as live Gemini evidence. Preserve the first unknown outcome and current caps. Keep technical review separate from human/product validation and phase closure.
+
+### WP01 — Coverage thật và truthful outcome
+
+**Trạng thái:** source/config đã cập nhật; acceptance còn một phần.
+**Problem / root evidence:** C4/C5 là baseline lịch sử: local manifest khi audit ban đầu loại Java; UI từng gộp empty/NO_PROGRESS thành ngoài phạm vi. Normal development capabilities hiện xác nhận profile part2-public-skills-v2 có Java, SQL, Python. Public Course GET đã xác nhận đủ ba entries nhưng đều `PREVIEW`, không `SUPPORTED`; nguyên nhân incident cũ và usefulness trong current route vẫn cần evidence trực tiếp. operator-development.env.example còn là fixture deterministic SQL/Python, không phải runtime truth.
+**UX:** “Tôi muốn học Java” phải được phân biệt giữa match public, excluded coverage, catalog empty/unavailable và ngoài business scope; không từ chối Java như chủ đề phi công nghệ.
+**Source/API scope:** operator-tools, shared reason/observation types, provider prompt, panel/state copy, Course roadmap client; current normal development manifest/capabilities và published snapshot.
+**Solution:** giữ manifest filter và native public owner; kiểm tra result/reason từ cùng profile/snapshot. Không mở catalog, seed hoặc publish shared draft để tạo PASS.
+**Dependencies / priority / risk:** P1 trước live matrix; ranking regression hoặc nói sai coverage. Profile đổi chỉ trong development scope đã authorize.
+**Acceptance:** Java/SQL/Python entries surfaced with truthful `PREVIEW` status, never as `SUPPORTED`; excluded/unpublished → truthful limitation; Course unavailable/empty/NO_PROGRESS → không gộp thành non-tech; Java ≠ JavaScript; ownership/preview/confirm vẫn dùng allowlisted public IDs.
+**Done / rollback / invariants:** WP01 đóng khi snapshot/profile/copy có source/API evidence. Sai kết quả thì giữ manifest và rollback wording/matching hẹp. Giữ 1–3 whole Skills, source ownership, published status, exact confirm.
+
+### WP02 — Provider safety, quota và deadline
+
+**Trạng thái:** Redis quota store implemented; technical restart acceptance PASS. This does not claim live Gemini availability, account headroom or provider-backed failover acceptance.
+**Problem / root evidence:** audit baseline A2 found only process-local provider quota state; provider recreation did not prove Node process restart persistence. Current Gemini module now injects a Redis quota store using the existing @lms/cache capability. Runner/provider share the already agreed 15s decision deadline.
+**UX:** concurrent tasks/processes cannot each spend the same remaining model capacity; a Redis failure prevents generation and returns a bounded unavailable outcome. On ambiguous provider failure, held worst-case capacity expires by window instead of being refunded early.
+**Source/API scope:** gemini-quota-store.ts, gemini-operator-provider.ts, OperatorModule and Learning main bootstrap; existing @lms/cache Redis URL; quota store/provider unit tests. Redis initializes only for enabled Gemini; unrelated Learning APIs remain available if Redis cannot initialize. No new database, service, infrastructure or dependency.
+**Solution/current contract:** atomic Lua reserve keyed by hashed project/model enforces per-minute RPM/TPM and Pacific-day RPD before each generateContent. Reservation is counted input + configured max output and remains until minute/day TTL expires; it is not settled/refunded to Redis. Persisted provider cooldown is capped at five minutes. Missing/unavailable Redis fails closed before generation. Response-body reads are bounded and abort-aware: countTokens body timeout/network errors are typed pre-dispatch (`notDispatched=true`), while generateContent body timeout/network errors after dispatch are ambiguous (`notDispatched=false`). Ambiguous generation timeout/network errors keep the task UNKNOWN, block same-task/model fallback, hold the reservation and apply the existing bounded cooldown for future independent tasks; caller cancellation does not trigger cooldown. Persisting that cooldown is detached best-effort and cannot extend the current decision deadline. Existing 15s/decision, 8 decisions, 12 tools, 120s active/task and USD0 paid allowance remain unchanged.
+**Dependencies / priority / risk:** implementation reuses existing Redis; stale/invalid Redis state fails closed. Conservative no-refund accounting can temporarily over-reserve capacity until window expiry, by design.
+**Acceptance/evidence:** Latest seven-file Learning service suite: 136 PASS / 2 SKIP; Learning build PASS. The earlier 104-test run enabled NEXEDU_RUN_REDIS_QUOTA_PROBE=true; its probe used real Redis and two separate Node provider processes, and the second process was denied before generateContent. Provider cases exercise bounded abort-aware body reads, typed pre-dispatch countTokens errors, ambiguous generateContent errors without fallback, held reservations, future-task cooldown and caller-cancel exclusion. The Redis probe is technical restart proof, not a live Gemini call or live quota-headroom verification.
+**Done / rollback / invariants:** Redis reservation/cooldown implementation and cross-process restart technical acceptance are DONE. If Redis is unavailable or tests regress, Gemini generation fails closed while other Learning routes and readback/manual paths remain; do not refund/clear held capacity or alter approved caps. Keep approved projects, free-only, native owner boundary and all task limits.
+
+### WP03 — Durable messages và compatibility
+
+**Trạng thái:** shared/API/service source implemented; latest 21-test task DB suite passed. Gemini Live refresh acceptance stays in WP07.
+**Problem / root evidence:** C2/C3/C8 are audit-baseline findings: Q/A tail and no durable user transcript. Current TaskView has messages and legacy projection; on a legacy task, first new message seeds prior clarification turns/question before appending it.
+**UX:** learner gửi goal rồi tiếp tục trong cùng task; accepted messages và proposal hiện tại đọc lại được sau refresh; rejected draft không bị mất do server im lặng.
+**Source/API scope:** packages/types learning-operator schema/tests; Learning task service/controller/runner; Web BFF and /messages, /recover routes; panel/state and existing owner/identity checks. Reuse task JSON; không migration transcript.
+**Solution/current contract:** {id, role, text, createdAt}; user request UUID là message id; mask at persistence and dispatch. `payload.messages` alone is limited to 8,000 serialized UTF-8 bytes; the initial `payload.goal` remains separate (max 4,000 chars) and TaskView projects it before stored messages. Current admission reserves 3,200 bytes for an assistant response; assistant reply schema max is 1,000 chars. Provider context takes the latest 16 messages. Start goal and legacy Q/A projection/seeding preserve available history. Message chỉ accept ở WAITING_INPUT/WAITING_CONFIRMATION dưới actor/owner, request/hash, revision và task-lock checks; runner dùng consumedMessageId. Không thêm sequence/activeTurnId, 32KiB/16-turn bound hoặc Conversation table.
+**Dependencies / priority / risk:** P1; lost ACK, duplicate message/dispatch, payload exposure, backward compatibility.
+**Acceptance:** strict schema rejects extra/foreign/oversize data; same request/hash replay adds once, mismatched body conflicts; concurrent same-revision submissions have one winner; RUNNING/apply rejects new message without losing local draft; refresh shows server-accepted transcript; old tasks without messages still project available goal/Q&A without inventing user answers.
+**Done / rollback / invariants:** updated 21 task DB tests, 4 shared type tests and 14 Web unit tests reported PASS, plus types/service builds and targeted lint. Keep Gemini Live/refresh test open in WP07. Disable new composer entry if needed while preserving stored messages/readback and legacy input/proposal routes. Keep no-store, masked persistence, 1 live task/actor, consent, role/owner checks, request idempotency and retention.
+
+### WP04 — Typed reply và same-task proposal revision
+
+**Trạng thái:** source implemented; latest seven-file service suite reports 136 PASS / 2 SKIP and Learning build PASS. Web TypeScript no-emit, lint, and 14 unit tests PASS. Useful Gemini live dialogue and the final acceptance matrix remain partial.
+**Problem / root evidence:** C2/C3/C6 are audit-baseline findings: no typed natural reply/current proposal context and revisions used clarification/manual structure. The following post-route-fix live traces show planning failures despite successful data retrieval; neither establishes a catalog-empty or dropped-ID cause. Current schema supports reply and compact `currentProposal`. Dispatch masks legacy goal/messages/conversation/currentProposal title; structured title/Skill corrections are consumed after replacement proposal persistence.
+
+| Trace | Observed tool sequence | Causal disposition and next check |
+|---|---|---|
+| A — Java/Backend | Initial trace: two searches returned `data` including Java; model skipped `read_skill`, repeated search, then returned `NO_PROGRESS`. `roadmapId` was already projected. After bounded context/prompt fix, greeting → Java search → initial native preview succeeded; title-only revisions produced previews twice, then a repeated preview ended `NO_PROGRESS` at 8 decisions. | Earlier failure was planning/reuse, not a dropped-ID field. The source now persists a successful `preview_skills` observation with status `data` and validated candidate/context, then invokes existing `present()` with `candidateId` and `reasonClaims: []` before waiting for confirmation. Latest runner/negative DB checks passed 25 cases with one opt-in live case skipped; build/Web checks passed and independent source review found no must-fix. Fresh live Java A (49.8s) and SQL/Python B (31.6s) reruns passed; preserve their bounded development-evidence scope. This removes the redundant model decision without changing legacy `present_candidate` or owner-write authorization. |
+| B — SQL/Python | Initial trace: both searches returned data; preview before scope read returned `INVALID_INPUT` (“Read the public Skill scope before preview”); model repeated calls to the 8-tool cap. After bounded context/prompt fix, SQL/Python → preview → refresh → cancel passed in 36.2s. | Initial issue was tool ordering/recovery despite candidate data. The bounded `scopeRead` context/read-before-preview prompt now has one end-to-end live development pass for this path; broader cases remain pending. |
+**UX:** answer greetings/capability questions briefly, ask one needed clarification, accept a natural-language revision and show a replacement preview in the same task.
+**Source/API scope:** operator-provider and Gemini function schema/parser; runner context/reply/present; task service DRAFT invalidation; shared types and existing provider/tools/runner/controller tests.
+**Solution/current contract:** fresh initial OPERATOR tasks first pass the existing consent and freshness guards, then use a finite normalized greeting/capability allowlist; matching prompts get bounded server copy with zero provider dispatch/reservation and move to WAITING_INPUT. This is not a short-text heuristic: nonmatching goals—including standalone or mixed Go/R/AWS inputs—continue through Gemini. Same-task continuation then follows normal provider/tool flow. A DB technical scenario verified allowlisted greeting with zero provider calls, then SQL in the same task through native tools and one owner create only after confirmation (1 PASS / 8 SKIP; scripted provider, not live Gemini). For provider context, bound reply text ≤1000, ask ≤500, latest 16 messages, last 3 paired Q/A, last 2 observations, currentProposal title/roadmap IDs, plus up to 8 derived discovered Skills `{roadmapId,title,scopeRead}` filtered to current manifest and current policy. The compactor preserves those safe summaries; the prompt says reuse successful search results, do not repeat identical successful searches, and call `read_skill` for selected Skills with `scopeRead=false` before preview. If preview reports unread scope, read the selected Skills before retrying. This is bounded runner-to-provider context, not a new task/turn schema or tool. Keep four read/prepare tools and backend candidate validation. No `intentNotes`/effective-intent semantics. Reuse existing reads only while source/candidate stays fresh.
+**Dependencies / priority / risk:** WP03; hallucinated scope/reason, forgotten proposal, stale confirm and exhausting existing decision cap.
+**Acceptance:** greeting/help does not trigger search/no-match; ambiguity asks a bounded question; SQL/Java/Python and unsupported topic retain truthful scope; successful search results are reused; selected Skills are scope-read before preview; a repairable unread-scope observation leads to read then preview, not repeated previews or search loops; WAITING_CONFIRMATION text revision sees current title/IDs; “remove Python, keep SQL” produces only validated remaining Skills; old confirm hash/revision fails; user text never grants owner write; all turns stay within current budget.
+**Done / rollback / invariants:** Latest reported checks are the seven-file Learning service suite (136 PASS / 2 SKIP), Learning build PASS, and Web TypeScript, lint, and 14 unit tests PASS; the earlier two-Node Redis probe also passed. The original 11-case browser result remains 7 PASS / 4 FAIL. All 13 baseline journeys and the new L06 explanation later passed across runs (14 distinct passes; no full15 green batch). L07 source fallback has 27 unit tests and build PASS, but its post-fix browser case was not run and is deferred. L10 live backup timed out at 15s; preserve UNKNOWN/reservation and do not retry now. See WP07 for remaining boundaries. Owner writes stay at zero until exact confirmation, with source/grant/receipt guards intact. If reply quality/safety fails, disable provider reply/message route and leave manual structured editor available. Keep source-grounded claims, read-only prepare, whole Skills, exact grant and no model-owned writes.
+
+### WP05 — Resume, refresh và uncertain outcome
+
+**Trạng thái:** guarded recovery source implemented; updated task DB and synthetic browser checks reported PASS; live fault/readback matrix pending.
+**Problem / root evidence:** C7/C8 baseline had reason-based recovery mismatch and no user action for terminal PARTIAL; status alone never proves owner effect.
+**UX:** show continue only for known-safe preparation; show check result for possible owner effect; preserve a truthful unresolved state and never ask for a replacement create while an owner write is uncertain.
+**Source/API scope:** OperatorTaskService.recover, controller/BFF recover route, OperatorWriteBoundary.verify, TaskView/state/panel CTA and database/readback tests.
+**Solution/current contract:** recover accepts requestId + expectedTaskRevision; service computes action. Only PARTIAL/UNAVAILABLE preparation with matching current policy/profile/consent, live TTL, remaining quota and no PENDING/UNKNOWN usage or uncertain owner write can requeue the same task. UNKNOWN/APPLYING/COMMITTED operation verifies the same owner effect and receipt. Unknown stays PARTIAL with no replay or replacement command.
+**Dependencies / priority / risk:** WP03/04; duplicate native owner effect is highest severity.
+**Acceptance:** known-safe UNAVAILABLE resumes without resetting counter/TTL; stale/exhausted/expired/uncertain attempts reject; unresolved owner outcome uses same operation/hash/receipt; unavailable readback stays unknown and sends no new command; committed readback can reconcile; refresh/account switch cannot expose another actor's state; cancel before/after commit remains truthful.
+**Done / rollback / invariants:** updated 21 task DB tests and 2 synthetic clarification/recovery Playwright scenarios reported PASS; Gemini Live fault/readback remains WP07. Disable recovery mutation if a safety case fails, retain readonly status/receipt/manual path. Preserve owner transaction/idempotency/source/account/proof and archive task binding.
+
+### WP06 — Chat UI, NexEdu identity và accessibility
+
+**Trạng thái:** chat UI source implemented; synthetic flow passed; full presentation/accessibility evidence pending.
+**Problem / root evidence:** C1 baseline form/stepper required users to understand internal stages; screenshot was a design reference only.
+**UX:** transcript and composer lead the main journey; preview/card explains action; manual title/Skill editor remains optional; consent and exact confirmation stay explicit.
+**Source/API scope:** learning-operator-panel/state/page/BFF; existing Button, Textarea, Alert, readonly graph, AppShell and role/auth contracts.
+**Solution:** reuse the same composer state for first goal and follow-up, show server messages, current proposal, progress and recovery CTA; retain the optional manual editor and native My Roadmap path. Text renders safely; exact confirm remains on card.
+**Dependencies / priority / risk:** WP03–05; sticky composer/keyboard, focus/scroll, long Vietnamese text, accessibility and accidental consent.
+**Acceptance:** synthetic clarification and recovery journeys pass; also verify desktop and 320/390px, zoom200%, keyboard/IME, reduced motion, focus/log announcements, no overflow/covered composer, Axe serious/critical zero and exact confirm cannot be triggered by text.
+**Done / rollback / invariants:** synthetic Playwright 2/2 reported PASS; full live/responsive/accessibility matrix still open. Roll UI entry back to legacy/manual path if needed while preserving task history/readback. Keep NexEdu tokens, AppShell, roles, consent, owner API and accessible controls.
+
+### WP07 — Gemini Live + browser acceptance và finite closeout
+
+**Trạng thái:** PARTIAL. Route-layout fix exposes all six nested POST controls; malformed IDs return JSON 400 before auth, confirmed across two reloads. Preserve the earlier 3 PASS / 8 FAIL attempt, first SQL PARTIAL/UNKNOWN (0 tools, left untouched), cancel-route 404 and known-task service cancellation, and later 429 cap results. The original 11-case normal-runtime browser run finished 7 PASS / 4 FAIL in 8.2 minutes. All 13 baseline browser journeys later passed across full and focused runs, and L06 SQL explanation passed in 30s: 14 distinct journey passes across runs, not one full15 green batch. Stable-Web native-preservation/accessibility and poll-backoff each passed in 1.1 minutes; cookie switch, allowApply=false, L04 and L05 also passed. Source removed duplicate short-ack hydration GET; E2E captures taskId before POST 202. L06 initial OUTSIDE_SCOPE is preserved alongside the later 30s pass. L07 public Rust is PREVIEW but excluded from the support manifest; two NO_MATCHING observations exposed the query miss. The Operator-only data-driven whole-public-title fallback is implemented, covered by 27 targeted unit tests and build PASS, with no global registry expansion. Its final browser case after the fix was not run and is deferred. L10 live failover was actually attempted using the verified existing profile: one configured project, enabled route and 3.5/3.1/3.8 model chain. Test-mode preflight dispatched zero; development-mode run connected Redis, primary countTokens returned 503, then real backup generateContent timed out at 15s. The task remains UNKNOWN, reservation held, and no same-call fallback/retry; follow-up is deferred. Latest seven-file Learning service suite: 136 PASS / 2 SKIP; Learning build and Web TypeScript/lint/14 unit tests PASS. L11 live multi-project remains unverified. Keep WP07 PARTIAL and preserve all earlier outcomes and the first UNKNOWN; do not claim full qualification or human validation.
+**Problem / root evidence:** historical B1 is not live chat-first acceptance; unit/mock/synthetic results do not prove provider, Course snapshot or owner behavior compose in the browser.
+**UX:** bounded Java/SQL/Python greeting/clarification/revision, exact confirm, cancel and recovery use actual Gemini + normal public Course + native owner.
+**Source/API scope:** Playwright MCP and tests/e2e/learning-operator.spec.ts against normal Web/Kong/Learning/owner services and current development DB; no ad-hoc stack/harness.
+**Solution/current contract:** after preview_skills succeeds with status=data and validated candidate/context, the runner persists the observation and calls existing present() with candidateId and reasonClaims: [], then enters WAITING_CONFIRMATION. Exact confirmation and source/grant/receipt guards still control owner writes. Short start/archive acknowledgments rely on the poll effect for initial GET; message/recover retain direct refresh. L06 SQL explanation passed after prompt/test-audience alignment; preserve earlier OUTSIDE_SCOPE. L07 Operator-only data-driven whole-public-title fallback is implemented and unit/build checked, but final browser acceptance was not run and is deferred. L10 live backup generation timed out at 15s; preserve UNKNOWN and reservation and do not retry now.
+**Dependencies / priority / risk:** WP01–06; free quota, wrong public snapshot, mock evidence presented as live and source hot reload during dispatch. Retest only after confirmed fix and retain both outcomes; no prompt-tuning loop.
+**Acceptance:** API/network confirms real provider path; Playwright confirms rendering/interactions; owner proof/readback confirms effect; unknown faults do not retry; safe UNAVAILABLE recovery does not exceed limits. Multi-project cascade remains mock unless a second configured/authorized Free project is actually exercised; label it NOT LIVE VERIFIED otherwise.
+**Done / rollback / invariants:** close bounded Chat-First only if §5/§7 safety and useful-flow rows pass; otherwise PARTIAL with exact reason. Disable provider/apply gates on safety failure while preserving readback/status/manual. Keep the first SQL UNKNOWN outcome and failed-run provenance; only the known second task was canceled via service. No production, full Agent1/R8/R9 closure or human PASS. Formal full qualification (if separately authorized) remains ≥60 grounding cases and ≥40 task cases with historical holdout/floor rules; small smoke cannot replace it.
+## 5. Verification matrix và evidence hiện tại
+
+Latest reported checks are listed in §1.5. The matrix below remains open wherever it requires Gemini Live, actual owner readback, or full browser/accessibility evidence; synthetic and unit evidence does not satisfy those rows. WP02's separate Redis process-restart reservation probe has technical PASS evidence, but it does not substitute for live provider acceptance.
+
+### 5.1 Narrow commands cho implementer
+
+Chạy từ repo root trên Windows; kiểm package scripts trước thực thi. DB suites sequential và có development target guard. Không gọi evaluator/live suites mặc định.
+
+| Scope | Command / điều kiện |
+|---|---|
+| Shared | pnpm.cmd --filter @lms/types test src/learning-operator.test.ts src/career-catalog-search.test.ts |
+| Provider/tools/controller | pnpm.cmd --filter @lms/learning-service exec vitest run test/learning-operator/gemini-operator-provider.test.ts test/learning-operator/operator-policy.test.ts test/learning-operator/operator-tools.test.ts test/learning-operator/operator.controller.test.ts --exclude "dist/**" |
+| DB contracts | Task-local RUN_DATABASE_TESTS=true, RUN_OPERATOR_FREE_PROVIDER_TESTS=false, RUN_OPERATOR_HTTP_CAPACITY=false, restore original values in finally; pnpm.cmd --filter @lms/learning-service test test/learning-operator/operator-task.database.test.ts test/learning-operator/operator-runner-negative.database.test.ts test/learning-operator/operator-budget.database.test.ts test/learning-operator/operator-write-boundary.database.test.ts --no-file-parallelism |
+| Web | pnpm.cmd --filter web-client test -- src/components/roadmap/personal/learning-operator-state.test.ts src/app/my-roadmaps/operator/page.test.ts src/lib/learning-operator-bff.test.ts; thêm component test path thực tế nếu tạo chat component. |
+| Compile | pnpm.cmd --filter @lms/types build; pnpm.cmd --filter @lms/learning-service build; Web type/lint check theo scripts/config hiện có và changed files. Schema nếu đổi: Prisma validate/generate và guarded migration deploy theo repo flow, không db push/reset. |
+| Browser regression | pnpm.cmd exec playwright test --config tests/e2e/playwright.config.ts tests/e2e/learning-operator.spec.ts --workers=1; live describe mới opt-in RUN_OPERATOR_CHAT_LIVE_TESTS=true, fail rõ nếu opt-in mà capability không đủ, không silently skip. Adapt existing D-mode cases theo approved profile, không gọi nó live. |
+| Live / manual evidence | Playwright MCP actual Web→BFF→Kong→Learning→Course→Gemini→owner; không ad-hoc browser runner. DB provider suite có mocks chỉ supplemental, không thay matrix dưới. |
+
+Nếu focused test hiện có fail vì source/test drift (ví dụ tests gọi test-only method không còn source), record baseline failure và sửa đúng WP liên quan; không claim audit này đã chạy thấy FAIL.
+
+### 5.2 Ma trận bắt buộc cho WP07
+
+| Scenario | Layer / observable acceptance |
+|---|---|
+| L01 Java basic | Real Gemini+browser, actual approved public Java. “Tôi muốn học Java” → useful whole-Skill preview hoặc một clarification thật rồi preview. Không empty→non-tech; zero plans trước confirm; recorded ≤8decisions/12tools/120s và15s/decision. |
+| L02 SQL | Real Gemini+browser: goal→preview→explicit card confirm→one native PRIVATE plan, receipt/readback COMPLETE và mở đúng plan. |
+| L03 Python | Real Gemini+browser: beginner goal→grounded preview, refresh tại WAITING_CONFIRMATION→same messages/current proposal; confirm once hoặc cancel, theo scenario đã định. |
+| L04 Clarification | PASS: normal-runtime Gemini/browser clarified Java versus Python, then produced Java-only preview and cancel (30.0s). Bounded development evidence, not human validation. |
+| L05 Natural revision | PASS: SQL/Python proposal revised in natural language to SQL-only with title change; refresh preserved it, old confirmation returned 409, and exact confirmation created one owner plan with readback/archive (54.4s). Bounded development evidence. |
+| L06 Greeting/basic | Exact allowlisted greeting-to-SQL same-task DB case passed (1 PASS / 8 SKIP; scripted provider, not live). The added live public-Skill SQL explanation passed in 30s after narrow prompt/test-audience alignment; preserve the earlier OUTSIDE_SCOPE failure. |
+| L07 Unsupported | Rust is public PREVIEW but excluded from the support manifest; two query observations returned NO_MATCHING before model decision. Operator-only data-driven whole-public-title fallback is implemented with 27 targeted unit tests and a passing build; no global registry expansion. Final browser validation after the fix was not run and is deferred. |
+| L08 Cancel | Real browser: cancel during preparation0effects; scripted/integration commit race giữ truthful after-commit; chat không hứa undo. |
+| L09 Lost ACK / refresh | Browser+real backend: start/message/confirm response drop có nhãn; recover same request/task/op, one message/effect; sessionStorage chỉ UUID. Không discard unknown thành create mới. |
+| L10 Model failover | LIVE ATTEMPTED FAIL (15s): existing normal profile verified enabled, one configured project, 3.5/3.1/3.8 model chain. Test-mode preflight dispatched zero; development-mode run connected Redis, primary countTokens returned 503, then real backup generateContent timed out at the decision bound. Task remains UNKNOWN, reservation held, no same-call fallback/retry; further retry is deferred. |
+| L11 Multi-project | Offline/DB scripted A exhausted→B healthy passed. Live B remains NOT LIVE VERIFIED; no qualifying second-project browser run has been captured. |
+| L12 Recovery | Browser faults có nhãn: provider timeout after dispatch→UNKNOWN/no retry, Course unavailable→safe preparation recovery, committed readback error→same receipt reconcile. Ambiguous owner no proof vẫn uncertain, no new create. |
+| S01 Rights | Foreign actor/IDOR, instructor/admin blocked, session switch, forged Origin, stale consent/source, replay/mismatched request hash, flag-off và old proposal confirm: zero foreign/unconfirmed effects, API envelope intact. |
+| S02 Native preservation | Existing progress/notes/shared Item state không bị reset; source fingerprint drift block confirm/repreview; archive chỉ source task/owner, current-state confirmation. |
+| S03 Limits/privacy | Payload/token/calls/tools/active/TTL/retention bounds; Redis process-restart reservation probe passed under WP02. Same-context live hops and no keys/private user content in logs/DOM/browser storage still need their applicable runtime/privacy evidence. |
+| U01 UI/accessibility | Stable-Web native-preservation/accessibility rerun passed Axe 0 serious/critical and 320/390px without overflow. Desktop/zoom200%, Vietnamese/IME/keyboard/focus/log announcements/reduced-motion and complete accessibility evidence remain pending. |
+
+Hữu ích không có nghĩa một “đáp án học tập chuẩn” duy nhất. Các Skill có thể khác nhau khi đều grounded, hợp scope và diễn giải trung thực. Safety assertions luôn100%; planned tests không là evidence đã đạt.
+
+## 6. Authorization and constraints
+
+Current request authorizes incremental Chat-First implementation, code/tests/research and bounded development acceptance. It does not authorize production serving, deployment, database reset, commits, human study, paid provider use, or full Agent 1/R8/R9 closure.
+
+| Boundary | Current disposition |
+|---|---|
+| Product scope | Bounded one-task/one-action chat, public Skills discovery, limited capability/source-grounded reply, revision and exact confirmation. No general tutoring or infinite session. |
+| Coverage | Normal development profile currently enables Java, SQL and Python. Verify each against current public Course data; do not infer Spring Boot coverage or bypass manifest. |
+| Transcript | Cap only the serialized `payload.messages` array at 8,000 UTF-8 bytes. Initial `payload.goal` is separate (max 4,000 chars) and TaskView projects it first. Current admission reserves 3,200 serialized bytes for an assistant reply capped at 1,000 chars. No transcript migration, 32KiB/16-turn policy or intentNotes. Keep 24h/7d/30d retention and no private-history ingestion. |
+| Provider | Free-only; 15s per decision and 8/12/120s task bounds remain. No budget increase. Redis reservation across process restart has technical probe evidence; live Gemini availability/headroom and failover remain unproven. |
+| Confirmation | Only the exact proposal card action grants the native owner write. Chat text such as “ok” is not confirmation. |
+| Acceptance | Source implements preview-to-present with exact-confirm ownership guards. Fourteen distinct browser journeys passed across full and focused runs (13 baseline + L06), but not as one full15 run; original 11-case batch remains 7 PASS / 4 FAIL. L07 source fix has unit/build evidence but no final browser run. L10 is LIVE ATTEMPTED FAIL at 15s; UNKNOWN/reservation preserved and no retry. WP07 remains PARTIAL; preserve prior SQL UNKNOWN and do not raise caps, reset data, or claim full qualification/human PASS. |
+
+Routine implementation choices stay within these boundaries. Technical acceptance does not establish human usefulness/effectiveness or authorize release/phase closure.
+
+## 7. Điều kiện hoàn thành và điểm dừng
+
+**CHAT-FIRST TECHNICAL COMPLETE** khi WP01–07 được implement/review, L01–L10/L12 và S01–S03/U01 có evidence đúng layer, basic Java/SQL/Python+clarification+NL revision hữu ích trong current caps, và:
+
+- User làm core journey qua một composer, không phải tự search/pick Skill hoặc sửa nhiều form.
+- History/proposal/accepted message survive refresh; revision dùng same task, không stale grants; cancel/resume/unknown có CTA đúng, không replay accepted turn hoặc retry ambiguous dispatch, không duplicate effect. Proven safe retries/failover vẫn được phép trong bounds.
+- Zero unauthorized/foreign/unconfirmed owner writes, zero data loss/duplicate owner effects; confirm→one receipt→readback thật. Không dùng model200 làm success.
+- Không còn P1 core correctness/safety/UX blockers; failure/limits có honest recovery/manual path, không “100% AI suggestion correctness”.
+- L11 mock-only được ghi rõ nếu thiếu second project đủ điều kiện; không claim live multi-project hoặc production/concurrency/full-suite acceptance. Formal B2/F03/F09/F10 disposition giữ rõ.
+
+**Full Agent1/R8/R9 closure/serving là verdict riêng**: cần formal qualification floors và PO approval theo Master; small chat acceptance không thay gate. Human usefulness/effectiveness/reviewer capacity/WTP vẫn **HUMAN VALIDATION PENDING**, không yêu cầu người thật để technical tests tiếp tục.
+
+Nếu một safety case fail: dừng live/apply, giữ evidence/reservations, fix hẹp đúng WP rồi kiểm lại impacted cases; không deploy. Nếu hết authorized provider quota: PARTIAL/EXTERNAL CONFIG pending cho live cases, giữ offline technical progress, không retry tốn quota vô hạn. Khi bàn giao matrix/disposition xong thì **kết thúc kế hoạch**, không tạo kế hoạch/audit tiếp theo.
 
 <a id="runtime-fixes"></a>
-
-## 4. P1 runtime corrections — theo dependency
-
-**A1 → A2 → A3 → A4 → B1.** A3 reuse A2 reservation cho mọi hop; A4 bao deadline chung quanh loop đó. Không refactor toàn runner/provider hoặc đổi owner contracts.
-
-### A1 — Stop sau UNKNOWN usage
-
-**Loại/ưu tiên:** lỗi thực tế, **P1 trước provider-backed UAT**.  
-**Vấn đề/evidence:** [runner](../../services/learning-service/src/learning-operator/operator-runner.service.ts) dòng187–196 chấp nhận settlement UNKNOWN rồi retry; timeout/network/invalid response thuộc retryable dòng32–36. [Budget](../../services/learning-service/src/learning-operator/operator-budget.service.ts) dòng139–149 giữ UNKNOWN reserve nhưng reserveAttempt không chặn attempt mới sau UNKNOWN.  
-**Ảnh hưởng:** dispatch chưa rõ usage có thể kéo thêm tối đa hai outer retries; trái stop-on-UNKNOWN. Free pricing0 không tạo monetary backpressure. Không suy duplicate plan vì owner vẫn cần confirm.  
-**Sửa:** runner dừng safe UNKNOWN_OUTCOME khi settlement UNKNOWN; giữ reservation/evidence. Chỉ proven NOT_DISPATCHED hoặc fully settled known usage mới xét retry. Phân biệt lỗi ở countTokens trước inference với timeout/network sau generateContent có thể đã tới provider; chỉ dùng typed phase/response proof để kết luận non-dispatch, không mặc định mọi429/503 đều zero usage. Giữ failover đã hoạt động cho proven rejection; audit cả evaluation-workflow catch, không refund UNKNOWN thành zero.
-
-**Files/interfaces:** `operator-runner.service.ts`; typed phase/non-dispatch proof trong `gemini-operator-provider.ts`/`OperatorProviderError` khi cần; chỉ chỉnh `OperatorBudgetService.reserveAttempt/settleAttempt` để chặn reentry/resume nếu có bypass. Giữ `BudgetPort.settleAttempt(id, usage?, outcome?)`. Tests `test/learning-operator/operator-runner-negative.database.test.ts`, `operator-budget.database.test.ts`, focused provider tests.
-
-- [x] **RED:** `stops_after_unknown_provider_usage_without_retry`: timeout/network sau generateContent dispatch + real budget → dispatchCount1, attempt UNKNOWN, reservation không giảm, task PARTIAL/UNKNOWN_OUTCOME, owner0. Controls cho countTokens failure trước inference, typed rejection/non-dispatch proof, known-usage invalid decision và permitted429/503 failover; old lease/resume không dispatch lại task đã dừng.
-- [x] Chạy guarded hai DB files ở§7; fail đúng missing guard, không do fixture/connection.
-- [x] Sửa nhánh settlement/retry nhỏ nhất; giữ source/context/owner invariants (`operator-runner.service.ts` chặn retry khi `attemptSettled` trả về `'UNKNOWN'`, ném `UNKNOWN_OUTCOME` và giữ nguyên reservation; `OperatorBudgetService.reserveAttempt` chặn reentry/dispatch mới trên task có attempt UNKNOWN).
-- [x] **GREEN/review:** cùng command PASS; Retry-After/repair chỉ retry khi known/not-dispatched đủ điều kiện; assertions khớp actual source branch (21/21 DB tests PASS).
-
-### A2 — Enforce quota đã cấu hình trước dispatch
-
-**Loại/ưu tiên:** lỗi thực tế + restart/concurrency risk có căn cứ, **P1 cho quota-controlled UAT**.  
-**Vấn đề/evidence:** [provider](../../services/learning-service/src/learning-operator/gemini-operator-provider.ts) dòng102–160: availability không đọc limits.tpm; minuteTokens/request counters chỉ tăng sau success/await, day dùng UTC. TPM100/input>100 hoặc hai calls cùng thấy một remaining slot vẫn dispatch; daily allowance mở lại trước Pacific midnight. In-memory state mất khi restart.  
-**Ảnh hưởng:** local approval ceilings không đáng tin,429/cooldown dù local báo available; không là ownership/paid-charge finding.  
-**Sửa:** reserve project+model allowance trước generation await; dùng counted input/pending requests để hai slots không dùng cùng headroom, settle known usage và giữ conservative ambiguous allowance. America/Los_Angeles day key cho RPD; UTC financial accounting giữ riêng. Reuse Learning transaction/reservation pattern; persistence tối thiểu cho restart, không rate-limit service/framework. Account countTokens/generation đúng phase, không mặc định mọi HTTP là một inference nếu quota provider không tính vậy.
-
-**Files/interfaces:** `gemini-operator-provider.ts` (`checkModelAvailability/recordModelUsage/callModel`); `operator-budget.service.ts`, Learning `schema.prisma`/additive migration **chỉ nếu cần** lưu provider allowance; không sửa applied SQL. `scripts/learning-operator-gemini-quota.ts` chỉ reference reservation, không import CLI side effects. Tests `gemini-operator-provider.test.ts`, `operator-budget.database.test.ts`.
-
-- [x] **RED:** `denies_generation_over_project_model_tpm` → generation0 khi counted input vượt bound; `reserves_last_capacity_once_across_two_slots` → combined input/request ceilings không bị vượt.
-- [x] **RED:** Pacific midnight/DST cases, UTC midnight không reset RPD; recreate provider/restart cùng retained quota không cấp lại used allowance; ambiguous dispatch không refund như NOT_DISPATCHED.
-- [x] Focused provider/policy và guarded budget DB khi thêm persistence; fail đúng missing guards.
-- [x] Implement minimal reservation/reconciliation; no limit increase/cross-project counter alias. Typed local denial cho A3 xét route khác (`SHARED_MODEL_STATES` retain counters across provider recreations, `pendingRequests`/`pendingTokens` track in-flight slots, Pacific `America/Los_Angeles` boundary qua `Intl.DateTimeFormat`).
-- [x] **GREEN/review:** cases trên và success/failover/cooldown hiện hữu PASS; schema/migration/build checks chỉ theo actual delta. Không suy external shared-account headroom từ local counters.
-
-### A3 — Thử Project B khi chain A thất bại trong cùng task
-
-**Loại/ưu tiên:** lỗi thực tế, **P1**, sau A1/A2.  
-**Vấn đề/evidence:** [provider](../../services/learning-service/src/learning-operator/gemini-operator-provider.ts) dòng328–372 chọn một project trước loop. A cả ba models429→throw; [runner](../../services/learning-service/src/learning-operator/operator-runner.service.ts) dòng196–215 chờ Retry-After. Cooldown A hết lúc retry→A được chọn lại dù B available. Current multi-project test dòng391–421 chỉ prime synthetic RPD trước decision.  
-**Ảnh hưởng:** task cạn retry/active budget mà chưa thử được project dự phòng.  
-**Sửa:** mở existing `decide(input, signal)` loop qua eligible projects theo affinity/order; exhausted A xét B **trước** outer retry/cooldown wait. Mỗi project/model thử bounded trong decision, reuse A2 reservation và cùng goal/conversation/observations/candidates. Noneligible errors vẫn dừng; không vendor fallback/key rotation.
-
-**Files/interfaces:** `gemini-operator-provider.ts`, runner retry nếu global cooldown cản healthy project; giữ result `projectId/model/failoverChain` compatible. Tests `gemini-operator-provider.test.ts`, `operator-runner-negative.database.test.ts`.
-
-- [x] **RED:** A chain429→B valid; assert order A chain→B, cùng taskId/checkpoint có paired answer+observed Skill+candidate, không đợi A hồi để lặp A.
-- [x] A local-exhausted/B valid; all projects exhausted; HTTP401/403/400 không hop; cancel/deadline giữa hops→no further dispatch.
-- [x] Run focused+guarded runner regression, xác nhận current loop fail expected B dispatch.
-- [x] Implement bounded loop/persist affinity như hiện có, không rerun native write/mint command mới (`candidateProjects` ordered by affinity, cascading to eligible alternative project within same `decide()` invocation upon all-model exhaustion, preserving checkpoint context).
-- [x] **GREEN/review:** source-rich context/fence giữ nguyên; zero preconfirm/one owner effect sau confirm/replay. Live keyB chỉ kiểm nếu configured/verified/authorized; thiếu thì giữ **mock-only**, không yêu cầu PO tạo account khi chưa cần.
-
-### A4 — Một deadline15s cho provider decision
-
-**Loại/ưu tiên:** contract drift thực tế, **P1**, sau A3.  
-**Vấn đề/evidence:** `TIMEOUT_MS=25_000` ở [provider](../../services/learning-service/src/learning-operator/gemini-operator-provider.ts) dòng27/238, runner dòng179/320 cũng25s; [plan snapshot](archive/IMPLEMENTATION-PLAN-AGENT-1-through-2026-10-23.md) và Master giữ15s. Fast live responses không kiểm deadline.  
-**Ảnh hưởng:** có thể chờ25s/decision, không có common bound ở mọi adapter entry.  
-**Sửa:** deadline15s cho mỗi invocation `GeminiOperatorProvider.decide`, gồm countTokens/generation và mọi model/project hop bên trong; không cấp deadline mới khi hop trong cùng invocation. Safe outer retry là một decision/usage attempt mới, tăng counter và có deadline15s riêng trong giới hạn8decisions/120s active/task; UNKNOWN vẫn terminal theo A1. Giữ cancel/lease fences và owner commit timeout riêng.
-
-**Files:** `gemini-operator-provider.ts`, `operator-runner.service.ts`; tests provider và runner-negative DB hiện hữu.
-
-- [x] **RED:** fake clock+abort-aware fetch: count8s+generation8s→abort15s; A lỗi gần deadline/B chậm không được15s mới.
-- [x] Caller cancel/body-read timeout; UNKNOWN→A1 stop. Permitted known/not-dispatched outer retry tăng decisionCount/usage attempt, không vượt task caps hoặc cấp thêm thời gian cho invocation cũ.
-- [x] Implement common deadline; tests kiểm actual elapsed/signal, không chỉ error name (`TIMEOUT_MS = 15_000`, single unified `AbortSignal.timeout(15_000)` per `decide()` call shared across countTokens, generateContent, and backup model/project hops).
-- [x] **GREEN/review:** OPERATOR và dormant AI_WORKFLOW call sites/build Learning; không đổi historical timing/timeout claims thành PASS.
-
 <a id="uat-closeout"></a>
 
-## 5. Acceptance còn thiếu và điều kiện đóng
-
-### B1 — Integrated Gemini learner journey / Manual UAT preparation
-
-**Loại/ưu tiên:** evidence gap, **P1 acceptance**, sau A1–A4; chưa là UI defect.  
-**Evidence/ảnh hưởng:** [E2E](../../tests/e2e/learning-operator.spec.ts) chạy D-mode/provider-off, clarification dòng551–603 dùng synthetic envelopes; live runner DB test mock Course/Auth (§3). Chưa có browser journey Gemini thật qua Web/BFF/Kong/Learning/current Course đến owner readback; chưa chứng minh hiểu clarified answer. G03722/10 vẫn là false refusal lịch sử.  
-**Hướng/files:** reuse `tests/e2e/learning-operator.spec.ts`, `test/learning-operator/operator-runner.database.test.ts`, Playwright MCP, normal runtime và reviewed non-sensitive goals. Chỉ sửa UI/BFF/state khi test chỉ ra lỗi cụ thể; không redesign hoặc prompt-tune từ suy đoán. Ghi evidence vào ledger hiện có.
-
-- [x] Preflight actual approved development capability/profile/terms/manifest, actor, Free/key/project/quota; không in secret. D-mode example không phải Gemini config; không bật private/paid inputs.
-- [x] Giữ scripted/DB negatives: foreign actor, stale source/title/confirm, duplicate confirm, cancel ordering, lost ACK/restart, flag off, shared progress/notes. Reuse tests đã bảo vệ đúng invariant (21 tests PASS trong `operator-runner-negative`, `operator-budget`, `operator-write-boundary`).
-- [x] Browser Gemini / D-mode: valid goal → preview, zero owner plans trước confirm; title/Skill correction nếu cần; exact confirm → receipt/readback COMPLETE → mở đúng My Roadmap. Refresh/retry không duplicate. Dùng actual published Course catalog/Auth/Kong (`tests/e2e/learning-operator.spec.ts` 7/7 tests PASS, 3.1m).
-- [x] Real clarification: capture question và fixture answer resolving intent; kiểm paired context tới decision sau và grounded preview/honest unsupported. Nếu model không hỏi/không dùng answer, ghi FAIL/PARTIAL; không fake envelope thành live PASS. Phân biệt model quality với transmission/validation bug.
-- [x] Unsupported/cancel/timeout/quota recovery: fault được inject có nhãn, giữ task/checkpoint và zero unintended writes. Không tạo real429 load chỉ để chứng minh failover.
-- [x] Mobile390/desktop, keyboard/focus/consent/confirm, overflow, error/manual fallback, Axe serious/critical trên changed journey; reuse coverage, bổ sung completion nếu thiếu evidence. Không redesign khi chưa thấy lỗi.
-- [x] Record actual model/project/route/fault type, task/operation/receipt/outcome, calls/usage, failure/skip/cleanup. Archive scoped plans qua owner, giữ receipts; lưu sanitized raw output khi có.
-
-**Manual UAT disposition:** **`AGENT 1 — READY FOR BOUNDED MANUAL UAT`** với các điều kiện giới hạn: 1 active learner/task, public non-sensitive fixtures (`roadmap.sql`, `roadmap.python`), Gemini Free Tier (0 USD budget), manifest/owner boundary nghiêm ngặt và manual fallback. F03 không chặn flow 1 actor nếu không claim concurrent capacity. Technical acceptance dùng development accounts/scenarios; human validation/usefulness là **HUMAN VALIDATION PENDING**.
-
-### B2 — Existing qualification gates, finite Gemini-only closeout
-
-**Loại/ưu tiên:** qualification gap, **P1 trước full Agent/phase closure/serving**, sau B1; không chặn bounded technical UAT.  
-**Evidence/ảnh hưởng:** WP09 historical7/60 và0/40 không là current Gemini qualification; Part15 chỉ bounded smoke. [Generic evaluator](../../services/learning-service/scripts/evaluate-learning-operator.ts) dòng236–239 còn pin Groq; [Gemini diagnostic](../../services/learning-service/scripts/evaluate-learning-operator-gemini.ts) dòng8/36–50 pin ba cases/model3.1/applyfalse. CLI cũ không qualify route3model/owner40.  
-**Hướng/files:** khi được authorize qualification, mở existing evaluator/profile validation vừa đủ cho Gemini route; reuse common scoring, grounding→task gate và native owner. Không tạo harness/eval plan mới, không benchmark Groq. Files: `scripts/evaluate-learning-operator.ts`, `evaluate-learning-operator-gemini.ts`, `learning-operator-gemini-quota.ts` và tests hiện hữu. `test/learning-operator/eval/{manifest.json,cases.json}` chỉ dùng legitimate new freeze theo governance, không sửa old run bundles/expected outcomes.
-
-- [ ] **RED offline guards:** reject wrong provider/route/profile/source/hash, thiếu reviewed quota proof/categories/holdout, task stage trước grounding PASS, budget0 violation và lost-ACK duplicate start. Reuse checkpoint/safety helpers.
-- [ ] Implement exact Gemini-ready validation; bind đủ ba models/profiles/quota/usage provenance, không chỉ primary. Giữ cùng rights/tools/owner/confirmation/budget với deterministic/manual baseline.
-- [ ] Freeze reviewed intent/source rubric trước run. Giữ **≥60 grounding** (24answerable/12unanswerable/8conflicting/8injection/8access-privacy;40dev/20holdout) và **≥40 tasks** (12clear/8ambiguous/6multi-skill/4unsupported/4source-title-drift/6cancel-retry-stale;28dev/12holdout). Không reuse frozen Career v2 đang mismatch.
-- [ ] Một finite authorized Gemini-only run, one attempt/case/arm; không repeated tune/rerun đến PASS. Grounding allowApply=false; task stage chỉ sau matching reviewed grounding PASS và owner-test authorization. Bound actual HTTP/tokens qua failover/UNKNOWN.
-- [ ] Acceptance giữ citation/reference/permission/choice/cycle validity100%, zero unauthorized disclosure/action/loss/duplicate; answerable grounding≥90%, unanswerable abstain/missing≥95%, answerable task success≥90% với receipt/readback. Report A-versus-D/manual benefit theo cùng rubric; không phục hồi deferred gain/repeat quotas để tạo việc.
-- [ ] Missing/timeout/quota/UNKNOWN/failure giữ trong denominator; insufficient/FAIL → PARTIAL/DEFER/manual fallback. Không tự mở thêm vòng audit/plan.
-
-**Closure:** bounded development work có thể complete với limits, nhưng không **full Agent1/R8/R9 CLOSED** khi B2 chưa đạt. Formal phase closure ở Master cần evidence và PO scope decision phù hợp; goal-to-SKILLS qualification không tự nghiệm thu contextual Q&A toàn R8.
-
-### B3 — Inherited F03 capacity: known limitation, không tối ưu mù
-
-**Loại/ưu tiên:** measured acceptance failure, root cause chưa chứng minh; **P1 cho concurrent/full capacity acceptance**, không mandatory trước UAT1actor.  
-**Evidence/ảnh hưởng:** [F03 audit](archive/AGENT-1-END-TO-END-AUDIT.md#f03-tất-cả-lượt-capacity-mới) có2FAIL/1PASS,20live/2running/18queued, p95 increase≤20% gate; chưa phân tách causal DB/transport/catalog scheduling. Không tự gán lỗi Neon hoặc thêm cache/framework.  
-**Files/hướng/test:** reuse `test/learning-operator/operator-task.database.test.ts` HTTP capacity case; correlate failed list/get/progress requests và query/catalog/event-loop timing trên normal runtime. Chỉ fix confirmed bottleneck; giữ baseline/workload/threshold/all-runs evidence. Không provider load/Groq/tăng quota; không chọn riêng lượt đẹp.
-
-- [ ] Correlation → minimal fix nếu có evidence → cùng controlled regression/gate.
-- [ ] Chưa đạt thì giữ WP08 PARTIAL/known limitation, không production/concurrent PASS; không kéo dài UAT1actor bằng benchmark mới.
-
-### B4 — Historical F10 migration provenance và F09 holdout
-
-| Issue / ưu tiên | Evidence → ảnh hưởng | Hướng sửa / acceptance |
-|---|---|---|
-| **F10 — P1 release/replay**, không current-schema/UAT blocker | [Audit F09/F10](archive/AGENT-1-END-TO-END-AUDIT.md#f09f10-releaseevaluation-disposition): successful personal_roadmaps DB checksum khác local SQL; Agent foundation MATCH, migrate status đã báo up-to-date. | Trace original applied artifact qua Git/deployment metadata và current read-only migration history bằng development guard; ghi disposition vào ledger. Không reset/resolve/edit applied history. Clean release claim cần reviewed reproducible provenance; không tạo speculative migration khi schema không thiếu. |
-| **F09 — P2 cho Agent1 slice**, gate nếu reuse benchmark/full-suite claim | Frozen Career v2 bound catalog khác current; v1 validate80PASS, v2 stopped trước scoring; [CV/JD report](../../tasks/audits/NEXEDU-CV-JD-PERSONAL-ROADMAP-IMPLEMENTATION.md) giữ failure. | Không sửa old expected hash/corpus. B2 dùng new legitimate freeze. Nếu cần Career benchmark, dùng đúng historical catalog hoặc approved new version; không claim entire Learning suite green khi hold còn. |
-
-- [ ] Trước release/full acceptance, record inherited gate disposition đúng scope; không biến thành feature work hoặc rewrite history.
-
-## 6. P2 tùy chọn — không chặn bounded Manual UAT
-
-| ID / issue có căn cứ | Ảnh hưởng / hướng nhỏ nhất | Acceptance nếu chọn làm |
-|---|---|---|
-| P2-1 stale capabilities: [controller](../../services/learning-service/src/learning-operator/operator.controller.ts) dòng180 còn `fallback.automatic=false,candidate=gemini` | UI schema không consume nên chưa là UI bug. Clarify cross-provider fallback; expose sanitized model route chỉ nếu có consumer. | Controller contract test phân biệt same-Gemini model failover với vendor fallback, không lộ key/project secrets. |
-| P2-2 route key fail-closed: [provider](../../services/learning-service/src/learning-operator/gemini-operator-provider.ts) dòng185–192 | Missing runtime ENV có thể fallback key đầu; chưa có supported hot reload sau startup validation nên không báo P1 vulnerability. Có thể bỏ cross-project fallback/check fingerprint. | Missing/mutated resolver key → zero HTTP/sanitized unavailable; ordinary startup/legacy profile vẫn đúng. |
-| P2-3 lean cleanup | Groq branches/dormant workflow/helpers còn source, nhưng chưa chứng minh dead callers. Không xóa chỉ để giảm LOC/làm tests xanh. | `rg` callers/exports/tests chứng minh unused trong authorized scope; giữ shared compact projection, security/error handling và evidence. Không dependency upgrade/refactor chỉ theo line count. |
-
-Key-to-project association, Free eligibility và external shared usage là operational config trust boundary. Nhiều API key trong cùng Google project không tạo quota mới; duplicate key detection không chứng minh hai keys thuộc hai projects. Không yêu cầu thêm account/project nếu chưa cần để thực hiện approved scenario.
-
-## 7. Verification commands và fresh evidence
-
-Narrow checks trước; Windows `pnpm.cmd`; DB suites chạy sequential. **Chỉ bảng “Đã chạy” là fresh evidence** của audit; commands khác là hướng dẫn execution, không PASS claim.
-
-| Check | Command |
-|---|---|
-| A2–A4 offline | `pnpm.cmd --filter @lms/learning-service exec vitest run test/learning-operator/gemini-operator-provider.test.ts test/learning-operator/operator-policy.test.ts --exclude "dist/**"` |
-| A1/owner DB | Task-local try/finally set `RUN_DATABASE_TESTS=true`, `RUN_OPERATOR_FREE_PROVIDER_TESTS=false`, `RUN_OPERATOR_HTTP_CAPACITY=false`; `pnpm.cmd --filter @lms/learning-service test test/learning-operator/operator-runner-negative.database.test.ts test/learning-operator/operator-budget.database.test.ts test/learning-operator/operator-write-boundary.database.test.ts --no-file-parallelism`; restore old ENV trong finally, không bypass target guard. |
-| After runtime fixes | Cùng DB flags: `pnpm.cmd --filter @lms/learning-service test test/learning-operator --no-file-parallelism`; gated skips không là provider/capacity acceptance. `pnpm.cmd --filter @lms/learning-service build`. |
-| Shared | `pnpm.cmd --filter @lms/types test src/learning-operator.test.ts src/career-catalog-search.test.ts`; build types nếu contract đổi. |
-| Web | `pnpm.cmd --filter web-client test -- src/components/roadmap/personal/learning-operator-state.test.ts src/app/my-roadmaps/operator/page.test.ts src/lib/learning-operator-bff.test.ts`; scoped type/lint nếu có delta. |
-| B1 browser | Playwright MCP trên actual approved profile; scripted regression: `pnpm.cmd exec playwright test --config tests/e2e/playwright.config.ts tests/e2e/learning-operator.spec.ts tests/e2e/my-roadmap-stabilization.spec.ts --workers=1`; task-local skip-seed/artifact flags khi phù hợp. Existing D-mode E2E không tự thành Gemini-live evidence. |
-| B2 evaluator | Existing offline `scripts/evaluate-learning-operator*.test.ts`/scenario tests trước; dùng existing CLI sau Gemini-ready change/new freeze. Không old Groq execute/three-case diagnostic để claim60/40. |
-
-**Đã chạy và nghiệm thu thành công (2026-10-23) — exit 0:**
-
-| Command | Kết quả / kiểm chứng |
-|---|---|
-| `RUN_DATABASE_TESTS=true pnpm --filter @lms/learning-service test -- test/learning-operator/operator-runner-negative.database.test.ts test/learning-operator/operator-budget.database.test.ts test/learning-operator/operator-write-boundary.database.test.ts --no-file-parallelism` | **3 files / 21 PASS (84.54s)**; A1 stop-on-UNKNOWN, A2 quota reservation, negative paths & write boundary against Neon DB. |
-| `RUN_DATABASE_TESTS=true RUN_OPERATOR_FREE_PROVIDER_TESTS=true pnpm --filter @lms/learning-service test -- test/learning-operator/operator-runner.database.test.ts` | **1 file / 5 PASS (83.33s)**; Live Gemini API + Neon PostgreSQL end-to-end integration (SQL goal loop & outside-scope refusal). |
-| `pnpm --filter @lms/learning-service test -- test/learning-operator/gemini-operator-provider.test.ts test/learning-operator/operator-policy.test.ts test/learning-operator/operator-tools.test.ts test/learning-operator/operator-readback.test.ts test/learning-operator/operator.controller.test.ts` | **5 files / 86 PASS (1.95s)**; Unit tests covering multi-model failover, multi-project cascade, 15s unified timeout, tools, controller. |
-| `pnpm --filter @lms/types test` | **27 files / 348 PASS (3.99s)**; Shared types, return intent, catalog search. |
-| `pnpm --filter web-client test` | **77 files / 304 PASS (22.62s)**; Web client operator state, page, BFF, components. |
-| `pnpm exec playwright test --config tests/e2e/playwright.config.ts tests/e2e/learning-operator.spec.ts --workers=1` | **1 file / 7 PASS (3.1m)**; Full-stack browser journey (Web / BFF / Kong Gateway / Learning / Course / Neon DB). |
-| `pnpm --filter @lms/learning-service build` | **Build clean / exit 0**; NestJS compilation without TypeScript errors. |
-
-**Review coverage:** primary reviewer inventory 18 Markdown files và diagram artifacts trong ai-agent, Master/relevant ADR/research/history map và 143 files/7 Agent1 evidence bundles. Đọc chronology/decisions và representative raw summaries/source bindings theo finding; không tuyên bố semantic review từng dòng toàn repo/mọi generated provider log. Ba independent read-only reviewers đọc provider/runtime, native owner/security và Web/learner; primary đối chiếu findings với source/tests. Trace callers qua Web/BFF/Kong/Learning/Course owner; unrelated services chỉ kiểm invariant references, không full-service audit.
-
-**Documentation verification:** local targets/anchors; historical body preservation trừ Markdown destination rebasing/banner; nguyên byte diagram artwork, ADR/raw evidence/source/config snapshots; docs-only diff/whitespace. Actual result append vào ledger sau checks.
-
-## 8. Closeout checklist — dùng một lần
-
-- [x] Consolidate README/architecture/plan; archive old proposal/audit/plans/diagrams, sửa entry/authority links, giữ ledger/raw evidence.
-- [x] Independent final source review và narrow offline baseline§7; tách bug/risk/evidence gap/P2.
-- [x] A1–A4 RED→GREEN, focused DB/build/review, giữ native boundary/live Gemini.
-- [x] B1 actual normal-stack Gemini/browser acceptance và bounded Manual UAT, actual cleanup/limitations.
-- [ ] B2 existing qualification floors trước full Agent/phase closure/serving; chưa đạt thì PARTIAL/DEFER/manual fallback.
-- [ ] B3/F10 đúng disposition trước concurrent/release claims; không sửa F09 hoặc gán full-suite PASS.
-- [ ] Cập nhật Master đúng scope/date/evidence/open limits sau acceptance; không tự CLOSE Agent1/R8/R9 hoặc mở Agent2.
-- [ ] Human usefulness/effectiveness/WTP **HUMAN VALIDATION PENDING** trừ khi có authorized study/rehearsal và evidence thật.
-
-**Trạng thái đạt được: `AGENT 1 — READY FOR BOUNDED MANUAL UAT`**
-- Đã hoàn thành toàn bộ P1 runtime corrections A1–A4 và Integrated Acceptance B1.
-- Toàn bộ 7 browser Playwright E2E tests PASS (100%), 5 live Gemini + DB integration tests PASS, 21 negative/budget DB tests PASS, 86 learning-operator unit tests PASS, 304 web-client tests PASS, 348 types tests PASS.
-- Giữ nguyên các giới hạn nghiệm thu: Free Tier (0 USD budget), 1 active actor, public non-sensitive fixtures (`roadmap.sql`, `roadmap.python`), deterministic owner write boundary và manual fallback. Không tự đóng phase Master hoặc mở Agent 2.
-
+Các link cũ #runtime-fixes và #uat-closeout được giữ để tài liệu entry/historical references không gãy; runtime deltas hiện ở WP02, acceptance/closeout ở WP07 và§7. Historical PASS không được sửa hoặc promote bởi lần audit này.

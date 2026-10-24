@@ -2,14 +2,14 @@ import { Body, Controller, Get, Header, Param, Post, Query, Req, Res, UseGuards 
 import { AuthGuard, canonicalRole } from '@lms/nestjs-common';
 import { z } from 'zod';
 import { startOperatorTaskInputSchema, respondOperatorTaskInputSchema, reviseOperatorProposalInputSchema,
-  confirmOperatorTaskInputSchema, cancelOperatorTaskInputSchema, operatorExecutionModeSchema, operatorOperationStatusSchema,
-  operatorReasonClaimSchema, operatorDecisionSchema, operatorTaskKindSchema, operatorTaskStatusSchema, validatePersonalRoadmapDocument } from '@lms/types';
-import type { OperatorTaskOutcome, OperatorTaskView, PersonalRoadmapDocument } from '@lms/types';
+  sendOperatorMessageInputSchema, confirmOperatorTaskInputSchema, cancelOperatorTaskInputSchema, operatorExecutionModeSchema, operatorOperationStatusSchema,
+  recoverOperatorTaskInputSchema, operatorReasonClaimSchema, operatorDecisionSchema, operatorTaskKindSchema, operatorTaskStatusSchema, validatePersonalRoadmapDocument } from '@lms/types';
+import type { OperatorTaskMessage, OperatorTaskOutcome, OperatorTaskView, PersonalRoadmapDocument } from '@lms/types';
 import type { LearningOperatorOperation, LearningOperatorTask } from '../generated/prisma/index.js';
 import { ActiveAccountGuard } from '../auth/active-account.guard.js';
 import { readHeaderValue, type Request, type Response } from '../common/http.js';
 import { PersonalRoadmapError } from '../roadmap/personal-roadmap-command.js';
-import { OperatorTaskService, operatorError, type TaskActor } from './operator-task.service.js';
+import { legacyOperatorTaskMessages, maskOperatorGoal, OperatorTaskService, operatorError, type TaskActor } from './operator-task.service.js';
 import { OperatorRunnerService } from './operator-runner.service.js';
 import { OperatorWriteBoundary } from './operator-write-boundary.js';
 import type { OperatorPolicy } from './operator-policy.js';
@@ -57,7 +57,20 @@ export function operatorTaskView(task: LearningOperatorTask, op?: LearningOperat
   const observations = Array.isArray(checkpoint?.observations) ? checkpoint.observations : [];
   const conversation = Array.isArray(checkpoint?.conversation) ? checkpoint.conversation.flatMap((entry) =>
     record(entry) && typeof entry.question === 'string' && typeof entry.answer === 'string'
-      ? [{ question: entry.question.slice(0, 500), answer: entry.answer.slice(0, 4000) }] : []).slice(-3) : [];
+      ? [{ question: maskOperatorGoal(entry.question).slice(0, 500), answer: maskOperatorGoal(entry.answer).slice(0, 4000) }] : []).slice(-3) : [];
+  const messages: OperatorTaskMessage[] = [];
+  const createdAt = task.acceptedAt instanceof Date ? task.acceptedAt.toISOString() : new Date(0).toISOString();
+  if (typeof payload?.goal === 'string') messages.push({ id: task.id, role: 'user', text: maskOperatorGoal(payload.goal).slice(0, 4000), createdAt });
+  if (Array.isArray(payload?.messages)) {
+    for (const row of payload.messages.slice(-32)) {
+      if (!record(row) || typeof row.id !== 'string' || !['user', 'assistant'].includes(String(row.role))
+        || typeof row.text !== 'string' || typeof row.createdAt !== 'string') continue;
+      messages.push({ id: row.id.slice(0, 120), role: row.role as 'user' | 'assistant',
+        text: maskOperatorGoal(row.text).slice(0, row.role === 'user' ? 4000 : 1000), createdAt: row.createdAt });
+    }
+  } else {
+    messages.push(...legacyOperatorTaskMessages(task.id, checkpoint, task.acceptedAt));
+  }
   const proposal: OperatorTaskView['proposal'] = op && projection ? {
     operationId: op.id,
     revision: op.proposalRevision,
@@ -99,12 +112,13 @@ export function operatorTaskView(task: LearningOperatorTask, op?: LearningOperat
   return {
     taskId: task.id, revision: task.taskRevision, kind, status, executionMode,
     ...(typeof task.evalBatchId === 'string' ? { evalBatchId: task.evalBatchId } : {}),
-    ...(typeof payload?.goal === 'string' ? { reviewedGoal: payload.goal } : {}),
+    ...(typeof payload?.goal === 'string' ? { reviewedGoal: maskOperatorGoal(payload.goal) } : {}),
     ...(typeof checkpoint?.question === 'string' && (status === 'WAITING_INPUT' || status === 'WAITING_CONFIRMATION' && executionMode === 'OPERATOR')
-      ? { question: checkpoint.question.slice(0, 500) } : {}),
+      ? { question: maskOperatorGoal(checkpoint.question).slice(0, 500) } : {}),
     ...(conversation.length ? { conversation } : {}),
+    ...(messages.length ? { messages } : {}),
     ...(evaluationEvidenceAllowed ? { evaluationEvidence: { conversation,
-      ...(typeof checkpoint?.question === 'string' ? { question: checkpoint.question.slice(0, 500) } : {}),
+      ...(typeof checkpoint?.question === 'string' ? { question: maskOperatorGoal(checkpoint.question).slice(0, 500) } : {}),
       toolCalls: observations.slice(-12).flatMap(row => {
         if (!record(row) || typeof row.name !== 'string') return [];
         const parsed = operatorDecisionSchema.safeParse({ kind: 'tool', name: row.name, args: row.args });
@@ -198,21 +212,33 @@ export class OperatorController {
   get(@Param('taskId') id: string, @Req() req: Request, @Res() res: Response) { return this.run(req, res, 200, actor => this.view(actor, id)); }
   @Post('tasks/:taskId/input') @Header('Cache-Control', 'private, no-store')
   input(@Param('taskId') id: string, @Req() req: Request, @Res() res: Response, @Body() body: unknown) { return this.control(req, res, id, body, 'input'); }
+  @Post('tasks/:taskId/messages') @Header('Cache-Control', 'private, no-store')
+  messages(@Param('taskId') id: string, @Req() req: Request, @Res() res: Response, @Body() body: unknown) { return this.control(req, res, id, body, 'message'); }
+  @Post('tasks/:taskId/recover') @Header('Cache-Control', 'private, no-store')
+  recover(@Param('taskId') id: string, @Req() req: Request, @Res() res: Response, @Body() body: unknown) {
+    return this.run(req, res, 202, async actor => {
+      z.string().uuid().parse(id);
+      const input = recoverOperatorTaskInputSchema.parse(this.boundedBody(body));
+      const result = await this.tasks.recover(actor, id, input, operationId => this.boundary.verify(actor, id, operationId));
+      return { taskId: result.task.id, revision: result.task.taskRevision, status: result.task.status, action: result.action };
+    });
+  }
   @Post('tasks/:taskId/proposal') @Header('Cache-Control', 'private, no-store')
   proposal(@Param('taskId') id: string, @Req() req: Request, @Res() res: Response, @Body() body: unknown) { return this.control(req, res, id, body, 'proposal'); }
   @Post('tasks/:taskId/confirm') @Header('Cache-Control', 'private, no-store')
   confirm(@Param('taskId') id: string, @Req() req: Request, @Res() res: Response, @Body() body: unknown) { return this.control(req, res, id, body, 'confirm'); }
   @Post('tasks/:taskId/cancel') @Header('Cache-Control', 'private, no-store')
   cancel(@Param('taskId') id: string, @Req() req: Request, @Res() res: Response, @Body() body: unknown) { return this.control(req, res, id, body, 'cancel'); }
-  private control(req: Request, res: Response, id: string, raw: unknown, action: 'input' | 'proposal' | 'confirm' | 'cancel') {
+  private control(req: Request, res: Response, id: string, raw: unknown, action: 'input' | 'message' | 'proposal' | 'confirm' | 'cancel') {
     return this.run(req, res, 202, async actor => {
       z.string().uuid().parse(id);
-      const schema = { input: respondOperatorTaskInputSchema, proposal: reviseOperatorProposalInputSchema,
+      const schema = { input: respondOperatorTaskInputSchema, message: sendOperatorMessageInputSchema, proposal: reviseOperatorProposalInputSchema,
         confirm: confirmOperatorTaskInputSchema, cancel: cancelOperatorTaskInputSchema }[action];
       const input = schema.parse(this.boundedBody(raw));
       const task = await this.tasks.control(actor, id, input.requestId, input, action);
       if (action === 'cancel') this.runner.abort(id);
-      return { taskId: task.id, revision: task.taskRevision, status: task.status };
+      return { taskId: task.id, revision: task.taskRevision, status: task.status,
+        ...(action === 'message' ? { acceptedMessageId: input.requestId } : {}) };
     });
   }
 }
