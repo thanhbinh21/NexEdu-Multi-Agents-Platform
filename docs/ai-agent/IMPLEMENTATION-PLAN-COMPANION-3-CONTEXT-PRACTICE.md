@@ -591,3 +591,94 @@ Toàn bộ các luồng được kiểm thử trên runtime thật (Web port 300
 | **D4b/c: Dữ liệu cá nhân & Nội dung Premium** | Tuyệt đối tuân thủ **LOCAL_ONLY**. Dữ liệu lộ trình cá nhân và bài học Premium không bao giờ gửi sang Gemini Free Tier. | **RECOMMENDED:** Giữ nguyên chính sách cấm gửi dữ liệu nhạy cảm/Premium sang Gemini Free. Nếu cần tính năng này trong tương lai, cần hợp đồng Enterprise/Private LLM riêng. |
 | **D5: Chế độ Luyện tập trực tiếp với LLM (Live Practice)** | Hiện đang giữ **SAFE-OFF / SCRIPTED**. Các câu hỏi bài tập mẫu được tạo bằng bộ sinh an toàn. | **RECOMMENDED:** PO phê duyệt bộ quy tắc consent, quota và prompt mẫu cho mục đích Luyện tập trước khi kích hoạt gọi Gemini thật cho tính năng này. |
 | **Multi-Project Routing Strategy** | Cả 2 dự án (`505456473201` và `415316540602`) đều đã sẵn sàng và được xác minh hợp lệ. | **RECOMMENDED:** PO lựa chọn chiến lược: **(Option A)** Giữ Project 1 làm Primary, Project 2 làm Standby khi cấu hình đổi; hoặc **(Option B)** Cân bằng tải theo phiên học ở tầng pre-dispatch để tối ưu hóa giới hạn RPM của Free Tier. |
+
+---
+
+### 10.10. Báo cáo Nghiệm thu & Hoàn thiện Sản phẩm NexEdu AI Learning Companion (Refinement & Functional Completion)
+
+*Thời gian thực hiện: 26/10/2026*  
+*Môi trường kiểm thử: NexEdu Development Runtime (Web port 3000, Kong port 8000, Learning Service port 3006, Upstash Redis, Google AI Studio Gemini Flash)*  
+*Phương pháp nghiệm thu: Tương tác người dùng thực tế qua Playwright MCP (tài khoản Học viên `learner@nexedu.test`), kiểm tra DOM/Accessibility Snapshot, xác minh API/Redis logs và đánh giá độc lập.*
+
+#### 1. Các vấn đề cốt lõi đã xử lý & Kết quả thực tế
+
+1. **P1 — Tinh chỉnh Semantic Retrieval & Kiến thức NexEdu:**
+   - *Vấn đề trước đây:* Câu hỏi công nghệ Web Developer thường trả về các tài liệu RFC giao thức mạng (`network-protocols-core`, RFC TCP/TLS) do trùng từ khóa; câu chào hỏi ("alo", "bạn là ai") vẫn hiển thị link tài nguyên học tập thừa.
+   - *Đã giải quyết:*
+     - Phân loại rõ ràng ý định người dùng (`detectQueryIntent`): phân biệt Q&A công nghệ thông thường, chào hỏi/định danh, tìm kiếm kỹ năng, tìm lộ trình nghề nghiệp và yêu cầu hành động.
+     - Với câu hỏi Web Developer/Frontend: Ưu tiên lọc và đối chiếu đúng các roadmap Frontend, Backend, Full-stack, JavaScript, React trong published catalog. Loại bỏ hoàn toàn RFC giao thức mạng khi không được hỏi đích danh.
+     - Khi `NO_MATCH` hoặc câu hỏi chào hỏi/định danh: Triệt tiêu hoàn toàn gợi ý học tập giả (fake recommendations), chỉ hiển thị câu trả lời tự nhiên của trợ lý AI.
+     - Phân định minh bạch giữa trích dẫn chứng minh câu trả lời (Citations) và các liên kết *"Học thêm trên NexEdu"* (Resource Recommendations).
+
+2. **P1 — Chuyển hóa Hội thoại sang Agent Actions (My Roadmap):**
+   - *Vấn đề trước đây:* Người dùng chat *"OK, tôi chọn roadmap này. Thêm vào My Roadmap của tôi đi"*, hệ thống chỉ coi như câu hỏi tiếp theo và không chuyển hóa thành hành động.
+   - *Đã giải quyết:*
+     - Tích hợp bộ nhận diện ý định hội thoại `detectRoadmapIntent` và hàm trích xuất mục tiêu `resolveGoalFromConversation`, tự động làm sạch các đại từ chỉ định ("này", "đó", "đi") và bắt đúng chủ đề công nghệ từ lượt chat trước.
+     - Bổ sung cơ chế Role-to-Skill fallback trong `operator-tools.ts` (`search_skills`): Khi người dùng chọn lộ trình nghề nghiệp (như Frontend/Backend/Web Dev), hệ thống tự động dò tìm các kỹ năng công khai tương ứng (React, TypeScript, CSS, HTML5, JavaScript) để lập kế hoạch.
+     - Hiển thị trực tiếp **Action Card** ngay trong dòng hội thoại với tiêu đề lộ trình, danh sách kỹ năng đề xuất, trạng thái *"Chờ bạn xác nhận"* và 3 nút tương tác: *"Hủy đề xuất"*, *"Chỉnh sửa đề xuất"*, *"Xác nhận tạo My Roadmap"*.
+     - Kết nối trực tiếp vào native Operator Task API (`POST /api/learning-operator/tasks/:id/confirm`). Khi học viên bấm xác nhận, hệ thống thực thi tạo My Roadmap và hiển thị liên kết trực tiếp tới `/my-roadmaps/:planId`.
+     - **Bảo toàn ranh giới an toàn:** Tin nhắn chat chỉ chuẩn bị đề xuất; việc ghi dữ liệu vào My Roadmap bắt buộc phải thông qua thao tác bấm xác nhận của học viên trên Action Card.
+
+3. **P1 — Tương tác trực tiếp với My Roadmap đang học (Contextual Serving):**
+   - *Vấn đề trước đây:* Chưa có luồng chọn nhanh My Roadmap để đặt câu hỏi tiến độ học tập; dữ liệu cá nhân có nguy cơ rò rỉ nếu gửi thẳng lên LLM bên ngoài.
+   - *Đã giải quyết:*
+     - Bổ sung lựa chọn *"Lộ trình của tôi"* (MY_ROADMAP) vào Context Picker, cho phép học viên gắn lộ trình cá nhân vào cuộc hội thoại dưới dạng chip context thu gọn.
+     - Xây dựng bộ giải trình nội bộ có căn cứ (`LOCAL_ONLY`): Các câu hỏi về lộ trình cá nhân ("học gì tiếp theo", "kỹ năng gồm những gì") được phân tích an toàn trong nội bộ NexEdu. Hệ thống đọc cấu trúc lộ trình, kiểm tra số mục hoàn thành (ví dụ: 0/4 mục, 0%), xác định bước tiếp theo (như *JavaScript cơ bản*) và phản hồi tức thì kèm ghi chú minh bạch: *"Thông tin lộ trình cá nhân được xác định an toàn trong nội bộ NexEdu (LOCAL_ONLY), không gửi sang AI bên ngoài."*
+
+4. **P2 — Tái thiết kế AI Chat Workspace (Layout Hiện Đại, Cố Định Viewport & Cuộn Độc Lập):**
+   - *Fixed-height Viewport & Triệt tiêu cuộn trang toàn cục:* Khắc phục triệt để lỗi giao diện bị kéo dài vô hạn theo số lượng tin nhắn (`min-h-` kéo giãn body). Áp dụng vỏ bọc cố định chiều cao màn hình `h-dvh max-h-dvh overflow-hidden` với flexbox `flex-1 min-h-0` cho `<main>` và khung chat. Trình duyệt không bao giờ xuất hiện thanh cuộn trang toàn cục (`document.body.scrollHeight === window.innerHeight`).
+   - *Independent Transcript & Sidebar Scroll:* Khu vực hội thoại trung tâm (`flex-1 overflow-y-auto min-h-0`) và danh sách lịch sử bên trái (`flex-1 overflow-y-auto min-h-0`) cuộn dọc hoàn toàn độc lập, không ảnh hưởng lẫn nhau.
+   - *Smart Auto-scroll & Floating Button "Xuống tin nhắn mới nhất":* Hệ thống tự động cuộn xuống tin nhắn mới nhất khi học viên đang ở đáy cuộc trò chuyện (`threshold <= 120px`). Khi học viên chủ động cuộn lên đọc lại các lượt chat cũ, tính năng auto-scroll được tạm dừng để không làm giật màn hình khi có phản hồi mới; đồng thời một nút nổi mềm mại *"Xuống tin nhắn mới nhất"* xuất hiện ở góc dưới bên phải transcript để cho phép quay lại đáy tức thì.
+   - *Sidebar bên trái:* Thiết kế dạng collapsible bar hỗ trợ thu gọn (`Thu gọn thanh bên`) và mở rộng (`Mở thanh bên`), tích hợp nút *"Trò chuyện mới"*, danh sách *"Lịch sử trò chuyện"* hỗ trợ xóa từng hội thoại, liên kết nhanh tới *"Lộ trình của tôi"* và *"Khám phá Roadmap"*. Trên giao diện mobile (< 768px), sidebar tự động chuyển thành drawer điều hướng mượt mà.
+   - *Workspace trung tâm:* Chiều rộng tối ưu (`max-w-4xl`), căn giữa màn hình, font chữ và khoảng cách dòng đạt chuẩn dễ đọc, loại bỏ cảm giác cột hẹp giữa màn hình.
+   - *Right Context Panel:* Bảng ngữ cảnh bên phải chỉ mở ra khi học viên chủ động bấm *"Ngữ cảnh"* hoặc *"Quản lý ngữ cảnh"*, có thể đóng lại linh hoạt mà không chiếm diện tích cố định, nội dung bên trong cuộn độc lập (`overflow-y-auto min-h-0`).
+   - *Anchored Bottom Composer:* Khung nhập tin nhắn luôn neo cố định tại đáy màn hình (`shrink-0`), tự động co giãn dòng, hỗ trợ `Enter` để gửi, `Shift + Enter` để xuống dòng và tương thích gõ tiếng Việt IME. Tích hợp thanh pill chuyển đổi giữa Hỏi đáp và Luyện tập cùng nút chuẩn bị roadmap nhanh.
+   - *True Markdown Rendering:* Render chuẩn xác heading, danh sách, bảng biểu HTML/Markdown (`<table>`, `<th>`, `<td>`), code blocks với syntax highlight, badge ngôn ngữ và nút *"Sao chép"* một chạm. Có `overflow-x-auto` chống tràn layout trên di động.
+
+5. **P2 — Đơn giản hóa Consent Popup (Minh bạch & Thân thiện):**
+   - Thiết kế lại popup với tiêu đề *"Bắt đầu trò chuyện với NexEdu AI"*.
+   - Nội dung cô đọng, giải thích rõ: Gemini xử lý câu hỏi, cảnh báo độ chính xác AI, cam kết bảo vệ thông tin học tập riêng tư.
+   - Hai nút hành động rõ ràng: *"Để sau"* và *"Đồng ý và tiếp tục"*.
+   - Tích hợp mục accordion *"Quyền riêng tư và cách sử dụng dữ liệu"* chi tiết hóa chính sách 7 ngày lưu trữ hội thoại, 30 ngày lưu metadata, quyền xóa dữ liệu và ranh giới chia sẻ với Google.
+   - Ẩn toàn bộ mã kỹ thuật (`termsVersion`, `profileVersion`, `SAFE-OFF`, `policy ID`) khỏi mắt người dùng trong khi vẫn duy trì purpose gates và versioning tại backend.
+
+---
+
+#### 2. Kết quả Nghiệm thu 8 Luồng Bắt buộc bằng Playwright MCP
+
+| Luồng kiểm thử | Hành vi người dùng (Learner) | Kết quả kiểm chứng trên Runtime thật | Đánh giá |
+|---|---|---|---|
+| **1. Hỏi về Web Developer** | Gửi: *"Tôi muốn học Frontend, NexEdu có lộ trình nào không?"* | Gemini giải thích lộ trình bài bản (HTML/CSS, JS ES6+, React, Node.js). Hệ thống gắn kèm tài nguyên React chính thống. Không còn xuất hiện RFC TCP/TLS rác. | **PASS** |
+| **2. Chào hỏi & Định danh** | Gửi: *"alo bạn là ai?"* | Gemini tự giới thiệu là trợ lý học tập NexEdu AI. Hệ thống triệt tiêu hoàn toàn gợi ý tài nguyên học tập giả (`relatedResources: []`). | **PASS** |
+| **3. Conversational Action Card** | Gửi: *"OK, tôi chọn roadmap React này. Thêm vào My Roadmap của tôi đi."* | AI nhận diện ý định, chuyển tiếp sang Operator Task `f3227297-...`, render Action Card *"Lộ trình React"* (Kỹ năng: `roadmap.react`, trạng thái *"Chờ bạn xác nhận"*). Bấm *"Xác nhận tạo My Roadmap"* -> Hoàn tất tạo lộ trình tại `/my-roadmaps/433fab89-30f8-472e-9ef0-9f15b1efd040`. | **PASS** |
+| **4. Chat với My Roadmap** | Gắn ngữ cảnh *"Lộ trình React"*, hỏi: *"Trong lộ trình React này tôi nên học những kỹ năng gì?"* | Trả lời nội bộ có căn cứ: Tiến độ 0/4 mục (0%), Kỹ năng: React, Bước tiếp theo: *JavaScript cơ bản*. Hiển thị cảnh báo bảo mật: *"Dữ liệu cá nhân (LOCAL_ONLY), không gửi sang AI bên ngoài."* | **PASS** |
+| **5. Sidebar, History & Composer** | Thử nghiệm nút Thu gọn/Mở thanh bên, chọn hội thoại lịch sử, xóa hội thoại, mở/đóng drawer mobile (390px), mở New Chat. | Mọi thao tác phản hồi tức thì, không giật lag, drawer mobile đóng mở mượt mà, composer neo đáy hỗ trợ auto-resize và IME tiếng Việt chuẩn xác. | **PASS** |
+| **6. Consent Popup mới** | Mở hội thoại mới khi chưa cấp quyền, đọc nội dung popup, mở rộng điều khoản bảo mật, bấm *"Đồng ý và tiếp tục"*. | Giao diện thân thiện, không lộ mã kỹ thuật, lưu consent version đúng chuẩn ở backend và mở khóa quyền gửi câu hỏi sang Gemini. | **PASS** |
+| **7. Markdown Table & Code Block** | Hỏi: *"Hãy so sánh State và Props trong React bằng bảng Markdown, và cho một đoạn code ví dụ JavaScript minh họa."* | Render bảng so sánh 3 cột sắc nét (`table/thead/tbody/tr/td`), đoạn code JSX hiển thị đẹp mắt, bấm nút *"Sao chép"* chuyển sang *"Đã chép"* và copy đúng clipboard. | **PASS** |
+| **8. Gemini Live Inference** | Gửi câu hỏi kỹ thuật trong phiên hội thoại. | Gemini Flash phản hồi trực tiếp qua Google AI Studio API, token usage được ghi nhận và hạch toán chính xác vào Redis hash. Không sử dụng dữ liệu scripted giả mạo. | **PASS** |
+| **9. Fixed-height Viewport & Smart Auto-scroll** | Mở hội thoại 4 lượt dài với bảng biểu và code block; kiểm tra chiều cao trang (`document.body.scrollHeight === window.innerHeight = 800px`, `hasWindowScroll: false`). Cuộn lên trên -> nút nổi *"Xuống tin nhắn mới nhất"* xuất hiện. Bấm nút -> cuộn mượt xuống đáy và nút tự biến mất. Thử nghiệm trên mobile 360px viewport -> giao diện nằm trọn màn hình không tràn. | Toàn bộ viewport cố định (`100dvh`), triệt tiêu hoàn toàn thanh cuộn toàn trang. Transcript và Sidebar cuộn độc lập. Smart auto-scroll giữ nguyên vị trí khi đọc lịch sử và nút cuộn nhanh hoạt động chuẩn xác. | **PASS** |
+
+---
+
+#### 3. Các Hạn chế Còn lại & Trạng thái Chính sách Bảo vệ Dữ liệu
+
+1. **Chính sách D4a (Xuất ngữ cảnh khóa học công khai sang Gemini):**
+   - Vẫn đang duy trì ở trạng thái **LOCAL_ONLY / SAFE-OFF**.
+   - Khi học viên chọn bài học công khai, nội dung chi tiết bài học chưa được đưa vào Gemini prompt cho đến khi PO phê duyệt danh mục các trường dữ liệu được phép xuất.
+2. **Chính sách D4b & D4c (Bảo vệ thông tin riêng tư cá nhân và nội dung Premium):**
+   - Tuyệt đối tuân thủ **LOCAL_ONLY**.
+   - Toàn bộ ghi chú riêng tư, tiến độ học tập và bài học Premium không bao giờ gửi sang Google Gemini Free Tier.
+   - Các câu hỏi tương tác với My Roadmap được xử lý hoàn toàn bằng công cụ phân tích nội bộ NexEdu.
+3. **Chính sách D5 (Chế độ Luyện tập Live):**
+   - Giữ an toàn ở chế độ SCRIPTED / bộ câu hỏi mẫu cục bộ nhằm ngăn chặn việc tự ý chấm điểm hoặc phát sinh chi phí token ngoài hạn mức.
+
+---
+
+#### 4. Khuyến nghị gửi Product Owner (PO Actions & Recommendations)
+
+| Quyết định cần PO xem xét | Hiện trạng kỹ thuật | Đề xuất khuyến nghị (RECOMMENDED) |
+|---|---|---|
+| **Phê duyệt nghiệm thu UAT Plan 3** | Toàn bộ 8 luồng kỹ thuật của AI Learning Companion đã PASS kiểm thử thực tế bằng Playwright MCP trên runtime thật. | **RECOMMENDED:** PO tiến hành Manual UAT trực tiếp trên giao diện `/my-roadmaps/operator` để trải nghiệm luồng chat, tạo roadmap và markdown. |
+| **Phê duyệt Policy D4a (Public Contextual Serving)** | Khung kỹ thuật đã sẵn sàng, hiện đang chặn bằng gate `LOCAL_ONLY`. | **RECOMMENDED:** Phê duyệt cho phép gửi `course.title` và `lesson.summary` sang Gemini để nâng cao trải nghiệm hỏi đáp theo ngữ cảnh bài học. |
+| **Chiến lược Routing Multi-Project** | Cả hai dự án Google AI Studio (`505456473201` và `415316540602`) đều hợp lệ và sẵn sàng. | **RECOMMENDED:** Giữ Project 1 làm chính, Project 2 làm dự phòng chuyển đổi khi cần bảo trì hoặc nâng cấp quota. |
+

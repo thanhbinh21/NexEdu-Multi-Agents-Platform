@@ -36,7 +36,95 @@ const TOKEN_ALIASES: Record<string, string> = {
   builds: 'build', building: 'build', built: 'build',
   tested: 'test', testing: 'test', tests: 'test',
   basic: 'foundation', basics: 'foundation', beginner: 'foundation', beginners: 'foundation', fundamental: 'foundation', fundamentals: 'foundation', introduction: 'foundation', intro: 'foundation',
+  fe: 'frontend', 'front-end': 'frontend',
+  be: 'backend', 'back-end': 'backend',
+  fullstack: 'full-stack',
+  dev: 'developer',
+  js: 'javascript', ts: 'typescript',
+  node: 'nodejs',
 };
+
+const GREETING_IDENTITY_PATTERNS = [
+  /^(?:xin\s+)?chao(?:\s+(?:ban|em|anh|chi|ad|admin|bot|nexedu))?$/,
+  /^(?:hello|hi|hey)(?:\s+(?:there|all|ban|bot|nexedu))?$/,
+  /^al+o+$/,
+  /^(?:good\s+)?(?:morning|afternoon|evening)$/,
+  /^(?:ban|cau|may|em)\s+la\s+ai$/,
+  /^ai\s+la\s+ai$/,
+  /^who\s+(?:are|r)\s+(?:you|u)$/,
+  /^what\s+are\s+you$/,
+  /^(?:ban|cau|em)\s+ten\s+(?:la\s+)?gi$/,
+  /^(?:nexedu|nexedu\s+ai|ai\s+nexedu)$/,
+];
+
+function isGreetingOrIdentityQuery(query: string): boolean {
+  const norm = normalize(query);
+  if (!norm) return false;
+  if (GREETING_IDENTITY_PATTERNS.some((pattern) => pattern.test(norm))) return true;
+  const stripped = norm
+    .replace(/^(?:xin\s+)?chao(?:\s+(?:ban|em|anh|chi|ad|admin|bot))?\s*/, '')
+    .replace(/^(?:hello|hi|hey)(?:\s+(?:there|all|ban|bot))?\s*/, '')
+    .replace(/^al+o+\s*/, '')
+    .trim();
+  return Boolean(stripped && GREETING_IDENTITY_PATTERNS.some((pattern) => pattern.test(stripped)));
+}
+
+const SEMANTIC_DOMAIN_ALIASES: Array<{ pattern: RegExp; aliases: string[] }> = [
+  {
+    pattern: /\b(?:web developer|web dev|lap trinh web|phat trien web)\b/,
+    aliases: ['frontend', 'backend', 'full-stack', 'javascript', 'html', 'css', 'react', 'nodejs'],
+  },
+  {
+    pattern: /\b(?:frontend|front end|fe|lap trinh frontend)\b/,
+    aliases: ['frontend', 'javascript', 'html', 'css', 'react'],
+  },
+  {
+    pattern: /\b(?:backend|back end|be|lap trinh backend)\b/,
+    aliases: ['backend', 'api', 'database', 'sql', 'nodejs', 'java'],
+  },
+  {
+    pattern: /\b(?:fullstack|full stack)\b/,
+    aliases: ['full-stack', 'frontend', 'backend', 'javascript', 'nodejs'],
+  },
+];
+
+function getSemanticAliases(query: string): string[] {
+  const norm = normalize(query);
+  const matched = new Set<string>();
+  for (const { pattern, aliases } of SEMANTIC_DOMAIN_ALIASES) {
+    if (pattern.test(norm)) {
+      for (const alias of aliases) matched.add(alias);
+    }
+  }
+  return [...matched];
+}
+
+const WEB_ROADMAP_SLUGS = new Set([
+  'frontend', 'backend', 'full-stack', 'javascript', 'react', 'nodejs', 'html', 'css',
+]);
+
+function isWebDeveloperQuery(query: string): boolean {
+  const norm = normalize(query);
+  return /\b(?:web developer|web dev|lap trinh web|phat trien web)\b/.test(norm);
+}
+
+const NETWORKING_SPECIFIC_TERMS = new Set([
+  'network', 'networking', 'protocol', 'protocols', 'tcp', 'tls', 'ssl', 'dns', 'handshake',
+  'mang', 'giao thuc', 'udp', 'rfc',
+]);
+
+function queryRequestsNetworking(query: string): boolean {
+  const norm = normalize(query);
+  const qTokens = tokens(query);
+  if (/\b(?:giao thuc|phan giai ten mien|bat tay|3 way handshake|tls 1 3)\b/.test(norm)) return true;
+  return qTokens.some((t) => NETWORKING_SPECIFIC_TERMS.has(t));
+}
+
+function isNetworkingProtocolItem(item: RoadmapItem): boolean {
+  if (item.id === 'network-protocols-core') return true;
+  const normTitle = normalize(item.title);
+  return /\b(?:dns|tcp|tls|giao thuc mang)\b/.test(normTitle) && !/\b(?:web|frontend|backend|full stack)\b/.test(normTitle);
+}
 
 interface PassageCandidate {
   locator: string;
@@ -71,8 +159,14 @@ function normalize(value: string): string {
 }
 
 function tokens(value: string): string[] {
-  const words = normalize(value).replace(/\bkiem thu\b/g, ' test ').replace(/\bung dung\b/g, ' application ')
+  const words = normalize(value)
+    .replace(/\bkiem thu\b/g, ' test ')
+    .replace(/\bung dung\b/g, ' application ')
     .replace(/\b(?:nen tang|nguoi moi hoc|new learner|new learners|getting started)\b/g, ' foundation ')
+    .replace(/\b(?:lap trinh web|phat trien web|web dev)\b/g, ' web developer ')
+    .replace(/\b(?:lap trinh frontend|front end)\b/g, ' frontend ')
+    .replace(/\b(?:lap trinh backend|back end)\b/g, ' backend ')
+    .replace(/\bfull stack\b/g, ' full-stack ')
     .match(/[\p{L}\p{N}]+/gu) ?? [];
   return words.map((word) => TOKEN_ALIASES[word] ?? word).filter((word) => !QUERY_STOPWORDS.has(word));
 }
@@ -116,14 +210,34 @@ function roadmapSearchText(roadmap: RoadmapDataset['roadmaps'][number]): string[
 }
 
 function candidateItems(dataset: RoadmapDataset, query: string): ItemCandidate[] {
+  if (isGreetingOrIdentityQuery(query)) return [];
   const visibleRoadmaps = dataset.roadmaps.filter((roadmap) => ROADMAP_PUBLIC_STATUSES.has(roadmap.status));
   const visibleItemIds = new Set<string>();
-  const roleScores = new Map<string, number>();
+  const roadmapScores = new Map<string, number>();
+  const semanticAliases = getSemanticAliases(query);
+  const isWebQuery = isWebDeveloperQuery(query);
+  const webRoadmapItemIds = new Set<string>();
+
   for (const roadmap of visibleRoadmaps) {
-    const roleScore = roadmap.kind === 'ROLE_BASED' ? scoreValues(query, roadmapSearchText(roadmap)) : 0;
+    const slugNorm = roadmap.slug.toLowerCase();
+    const isWebRoadmap = WEB_ROADMAP_SLUGS.has(slugNorm) || Array.from(WEB_ROADMAP_SLUGS).some((s) => slugNorm.includes(s));
+    let score = 0;
+    if (roadmap.kind === 'ROLE_BASED' || roadmap.kind === 'SKILL_BASED') {
+      score = scoreValues(query, roadmapSearchText(roadmap));
+      if (semanticAliases.length > 0) {
+        const slugText = normalize(roadmap.slug).replace(/[-_]/g, ' ');
+        const titleText = normalize(roadmap.title);
+        const matchesAlias = semanticAliases.some((alias) => {
+          const aliasNorm = normalize(alias).replace(/[-_]/g, ' ');
+          return slugText.includes(aliasNorm) || titleText.includes(aliasNorm);
+        });
+        if (matchesAlias) score = Math.max(score, 80);
+      }
+    }
     for (const placement of roadmap.placements) {
       visibleItemIds.add(placement.itemId);
-      if (roleScore > 0) roleScores.set(placement.itemId, Math.max(roleScores.get(placement.itemId) ?? 0, roleScore));
+      if (isWebRoadmap) webRoadmapItemIds.add(placement.itemId);
+      if (score > 0) roadmapScores.set(placement.itemId, Math.max(roadmapScores.get(placement.itemId) ?? 0, score));
     }
   }
 
@@ -138,20 +252,31 @@ function candidateItems(dataset: RoadmapDataset, query: string): ItemCandidate[]
 
   return dataset.items.flatMap((item) => {
     if (!visibleItemIds.has(item.id)) return [];
+    if (isNetworkingProtocolItem(item) && !queryRequestsNetworking(query)) return [];
+
     const titleTokens = titleTokensByItem.get(item.id) ?? new Set<string>();
     const matchedAnchors = queryAnchors.filter((token) => titleTokens.has(token));
     const titleAnchorCount = matchedAnchors.length;
-    const bodyScore = Math.max(scoreValues(query, itemSearchText(item)), Math.min(65, roleScores.get(item.id) ?? 0));
+    const bodyScore = Math.max(scoreValues(query, itemSearchText(item)), Math.min(65, roadmapScores.get(item.id) ?? 0));
     const exactTitleAnchor = titleTokens.size === 1 && titleAnchorCount === 1;
     const broadComparisonBonus = queryAnchors.length > 1 && titleTokens.has('foundation') ? 250 : 0;
+    const webPriorityBonus = isWebQuery && webRoadmapItemIds.has(item.id) ? 2_000 : 0;
+    const semanticTitleBonus = semanticAliases.some((a) => titleTokens.has(a)) ? 500 : 0;
+
+    const hasSolidAnchor = queryAnchors.length > 0 && titleAnchorCount > 0;
+    const hasRoadmapAffinity = (roadmapScores.get(item.id) ?? 0) > 0;
+    const hasSemanticAffinity = webPriorityBonus > 0 || semanticTitleBonus > 0;
+
+    if (!hasSolidAnchor && !hasRoadmapAffinity && !hasSemanticAffinity && bodyScore < 40) return [];
+
     const anchorScore = exactTitleAnchor ? 100_000 : titleAnchorCount * 1_000
       + matchedAnchors.reduce((total, token) => total + Math.floor(1_000 / (titleTokenFrequencies.get(token) ?? 1)), 0)
       + broadComparisonBonus;
     const score = queryAnchors.length
-      ? anchorScore + bodyScore
-      : bodyScore;
+      ? anchorScore + bodyScore + webPriorityBonus + semanticTitleBonus
+      : bodyScore + webPriorityBonus + semanticTitleBonus;
     if (!score) return [];
-    if (queryAnchors.length && !titleAnchorCount && !roleScores.get(item.id)) return [];
+    if (queryAnchors.length && !titleAnchorCount && !roadmapScores.get(item.id) && !hasSemanticAffinity) return [];
     const parts: Array<{ locator: string; text: string; sourceIds: string[]; priority: number }> = [
       { locator: 'item.summary', text: `${item.title}. ${item.summary}`, sourceIds: item.content.sourceIds, priority: 1 },
       { locator: 'item.scope', text: [item.content.scope, ...item.content.inScope, ...item.content.outOfScope, ...item.content.outcomes.map((outcome) => outcome.description)].join('\n'), sourceIds: item.content.sourceIds, priority: 2 },
@@ -263,6 +388,7 @@ function waitForAbort<T>(operation: () => Promise<T>, signal: AbortSignal): Prom
 
 export async function retrieveCompanionKnowledge(query: string, signal: AbortSignal): Promise<CompanionKnowledgeBundle> {
   if (Array.from(query).length > COMPANION_BOUNDS.textChars || !query.trim()) throw new Error('Invalid Companion retrieval query');
+  if (isGreetingOrIdentityQuery(query)) return emptyBundle(query, 'NO_MATCH');
   let dataset: RoadmapDataset;
   try {
     const snapshot = await waitForAbort(() => getPublicRoadmapCatalog(), signal);
@@ -273,7 +399,7 @@ export async function retrieveCompanionKnowledge(query: string, signal: AbortSig
   }
 
   const matches = candidateItems(dataset, query).slice(0, COMPANION_BOUNDS.supportingCards);
-  if (!matches.length) return emptyBundle(query, 'NO_MATCH');
+  if (!matches.length || matches[0].score < 40) return emptyBundle(query, 'NO_MATCH');
   const allowedUseBases = approvedUseBases();
   const passages: CompanionKnowledgePassage[] = [];
   const relatedResources: CompanionRelatedResourceCard[] = [];

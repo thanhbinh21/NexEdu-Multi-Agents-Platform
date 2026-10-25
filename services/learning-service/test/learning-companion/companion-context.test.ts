@@ -79,3 +79,344 @@ describe('Companion context resolver', () => {
     expect(JSON.stringify(result)).not.toContain('private lesson body');
   });
 });
+
+describe('Companion My Roadmap Chat Integration', () => {
+  const conversationId = 'c6d087ea-8bd2-4c44-aeb3-4e5d8d9a4210';
+  const turnId = 'a70f660c-4730-4cad-a89b-a1839a684af0';
+  const roadmapId = 'b4b1a1a2-1111-4000-8000-000000000002';
+  const companionConfig = {
+    enabled: true, mode: 'SCRIPTED' as const, reason: 'READY' as const, policyVersion: 'test-v1', profileVersion: 'profile-v1',
+    termsVersion: 'terms-v1', allowedActors: [actor.userId], maxSlots: 2, maxLiveJobs: 20, turnsPerActorDay: 20,
+    turnsPerProfileDay: 200, payloadRetentionMs: 7 * 86_400_000, metadataRetentionMs: 30 * 86_400_000,
+    leaseMs: 30_000, turnTimeoutMs: 15_000, retrievalTimeoutMs: 3_000,
+  };
+
+  const mockRoadmap = {
+    id: roadmapId,
+    title: 'Lộ trình Backend Golang',
+    status: 'ACTIVE' as const,
+    revision: 3,
+    sourceRoadmapId: null,
+    document: {
+      planNote: 'Ghi chú mật của học viên',
+      groups: [{ id: 'group-1', title: 'Nền tảng', kind: 'CORE' }],
+      placements: [
+        { id: 'place-1', groupId: 'group-1', order: 1, ref: { kind: 'CANONICAL' as const, itemId: 'item-go-basics' } },
+        { id: 'place-2', groupId: 'group-1', order: 2, ref: { kind: 'CANONICAL' as const, itemId: 'item-go-concurrency' } },
+      ],
+      relations: [],
+      branches: [],
+      choiceSets: [],
+      privateItems: [{ id: 'secret-priv', title: 'Khoá học ngoài bí mật', url: 'https://secret.example.test' }],
+      skillSources: [{ id: 'skill-1', label: 'Golang', support: 'FULL_ROADMAP' as const, itemIds: ['item-go-basics'] }],
+    },
+    progress: {
+      cursorPlacementId: 'place-2',
+      statuses: { 'place-1': 'COMPLETED' as const, 'place-2': 'LEARNING' as const },
+      selectedChoices: {},
+      skippedPlacementIds: [],
+      notes: { 'place-1': 'Ghi chú cá nhân về Go' },
+    },
+    summary: {
+      totalPlacements: 2,
+      requiredPlacements: 2,
+      completedRequired: 1,
+      skippedRequired: 0,
+      unavailableRequired: 0,
+      unresolvedRequiredChoices: 0,
+      percent: 50,
+    },
+    warnings: [],
+    resolutions: [],
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    archivedAt: null,
+  };
+
+  it('allows creating a turn with MY_ROADMAP context reference and stores it in turn input', async () => {
+    const { CompanionService } = await import('../../src/learning-companion/companion.service.js');
+    let createdTurnData: any = null;
+    const conversation = {
+      id: conversationId,
+      ownerId: actor.userId,
+      status: 'ACTIVE',
+      revision: 1,
+      nextSequence: 1,
+      payloadExpiresAt: new Date(Date.now() + 86_400_000),
+      metadataExpiresAt: new Date(Date.now() + 86_400_000),
+      termsVersion: 'terms-v1',
+      profileVersion: 'profile-v1',
+    };
+
+    const tx = {
+      $executeRaw: vi.fn(),
+      $queryRaw: vi.fn().mockResolvedValue([]),
+      learningCompanionTurn: {
+        findUnique: vi.fn().mockResolvedValue(null),
+        findFirst: vi.fn().mockResolvedValue(null),
+        count: vi.fn().mockResolvedValue(0),
+        create: vi.fn().mockImplementation(async ({ data }: any) => {
+          createdTurnData = data;
+          return { id: turnId, conversationId, conversationRevision: 2, ...data };
+        }),
+      },
+      learningOperatorTask: {
+        findFirst: vi.fn().mockResolvedValue(null),
+        count: vi.fn().mockResolvedValue(0),
+      },
+      learningCompanionConversation: {
+        findUnique: vi.fn().mockResolvedValue(conversation),
+        update: vi.fn().mockResolvedValue({ ...conversation, revision: 2 }),
+      },
+    };
+
+    const prisma = {
+      $transaction: vi.fn(async (cb: (t: typeof tx) => Promise<any>) => cb(tx)),
+    };
+
+    const service = new CompanionService(
+      prisma as never,
+      companionConfig,
+      { generateCompanionAnswer: vi.fn() },
+      { retrieveCompanionKnowledge: vi.fn(), projectCompanionAnswer: vi.fn() },
+    );
+
+    const ref = { kind: 'MY_ROADMAP' as const, id: roadmapId };
+    const accepted = await service.createTurn(actor, conversationId, {
+      requestId: 'f4b1a1a2-1111-4000-8000-000000000001',
+      expectedRevision: 1,
+      text: 'Tôi nên học gì tiếp theo trong lộ trình này?',
+      contextRefs: [ref],
+      contextSnapshot: [{ ref, contentHash: 'a'.repeat(64), roadmapRevision: 3 }],
+    });
+
+    expect(accepted).toMatchObject({ conversationId, revision: 2 });
+    expect(createdTurnData).not.toBeNull();
+    expect(createdTurnData.input).toMatchObject({
+      contextRefs: [{ kind: 'MY_ROADMAP', id: roadmapId }],
+    });
+  });
+
+  it('processes turn asking "học gì tiếp" locally and returns next steps without dispatching to provider', async () => {
+    const { CompanionService } = await import('../../src/learning-companion/companion.service.js');
+    const now = new Date();
+    const row = {
+      id: turnId,
+      ownerId: actor.userId,
+      conversationId,
+      sequence: 1,
+      status: 'RUNNING',
+      payloadExpiresAt: new Date(now.getTime() + 60_000),
+      input: {
+        text: 'Tôi nên học gì tiếp theo trong lộ trình?',
+        contextRefs: [{ kind: 'MY_ROADMAP', id: roadmapId }],
+      },
+      conversation: { status: 'ACTIVE', profileVersion: 'profile-v1', termsVersion: 'terms-v1', payloadExpiresAt: new Date(now.getTime() + 60_000) },
+    };
+
+    const prisma = {
+      learningCompanionTurn: {
+        findFirst: vi.fn().mockResolvedValue(row),
+        findMany: vi.fn().mockResolvedValue([]),
+      },
+    };
+
+    const getRoadmap = vi.fn().mockResolvedValue(mockRoadmap);
+    const contextResolver = new CompanionContextResolver({
+      roadmaps: { list: vi.fn(), get: getRoadmap },
+      catalog: vi.fn().mockResolvedValue({
+        dataset: {
+          items: [
+            { id: 'item-go-basics', title: 'Golang Basics', summary: 'Cơ bản về Go', content: { sourceIds: ['s1'] } },
+            { id: 'item-go-concurrency', title: 'Go Concurrency Goroutines', summary: 'Lập trình đồng thời với goroutines và channels', content: { sourceIds: ['s2'] } },
+          ],
+          roadmaps: [],
+        },
+      }),
+      publicItem: vi.fn(),
+    });
+
+    const roadmapsMock = {
+      get: getRoadmap,
+    };
+
+    const provider = { generateCompanionAnswer: vi.fn() };
+    const grounding = {
+      retrieveCompanionKnowledge: vi.fn(),
+      projectCompanionAnswer: vi.fn(),
+    };
+
+    const service = new CompanionService(
+      prisma as never,
+      companionConfig,
+      provider as never,
+      grounding as never,
+      undefined,
+      async () => {},
+      undefined,
+      contextResolver,
+      roadmapsMock as never,
+      async () => ({
+        dataset: {
+          items: [
+            { id: 'item-go-basics', title: 'Golang Basics', summary: 'Cơ bản về Go', content: { sourceIds: ['s1'] } },
+            { id: 'item-go-concurrency', title: 'Go Concurrency Goroutines', summary: 'Lập trình đồng thời với goroutines và channels', content: { sourceIds: ['s2'] } },
+          ],
+          roadmaps: [],
+        },
+      } as any),
+    );
+
+    const finishSpy = vi.spyOn(service as any, 'finish').mockResolvedValue(undefined);
+    const lease = { turnId, conversationId, ownerId: actor.userId, leaseToken: 1, workerSlot: 1 };
+
+    await (service as any).processTurn(lease, new AbortController().signal);
+
+    // Provider should NEVER be called for roadmap questions
+    expect(provider.generateCompanionAnswer).not.toHaveBeenCalled();
+
+    // Finish must be called with COMPLETED, NOT_SENT, and internal answer
+    expect(finishSpy).toHaveBeenCalledWith(
+      lease,
+      'COMPLETED',
+      undefined,
+      'NOT_SENT',
+      expect.objectContaining({
+        groundingStatus: 'GENERAL',
+        blocks: expect.arrayContaining([
+          expect.objectContaining({
+            text: expect.stringContaining('Lộ trình: Lộ trình Backend Golang'),
+          }),
+        ]),
+      }),
+      undefined,
+      expect.objectContaining({ retrievalReason: 'NO_MATCH', passages: [] }),
+      false,
+      undefined,
+      expect.arrayContaining([
+        expect.objectContaining({
+          ref: { kind: 'MY_ROADMAP', id: roadmapId },
+          providerDisposition: 'LOCAL_ONLY',
+        }),
+      ]),
+    );
+
+    const finishCall = finishSpy.mock.calls[0];
+    const answer = finishCall?.[4] as any;
+    const answerText = answer.blocks[0].text;
+    expect(answerText).toContain('LOCAL_ONLY');
+    expect(answerText).toContain('Go Concurrency Goroutines');
+    expect(answerText).toContain('Golang');
+    expect(answerText).not.toContain('Ghi chú mật');
+    expect(answerText).not.toContain('https://secret.example.test');
+  });
+
+  it('processes general technical question with MY_ROADMAP by stripping private passages and keeping roadmap LOCAL_ONLY', async () => {
+    const { CompanionService } = await import('../../src/learning-companion/companion.service.js');
+    const now = new Date();
+    const row = {
+      id: turnId,
+      ownerId: actor.userId,
+      conversationId,
+      sequence: 1,
+      status: 'RUNNING',
+      payloadExpiresAt: new Date(now.getTime() + 60_000),
+      input: {
+        text: 'Giải thích nguyên lý hoạt động của Garbage Collection?',
+        contextRefs: [{ kind: 'MY_ROADMAP', id: roadmapId }],
+      },
+      conversation: { status: 'ACTIVE', profileVersion: 'profile-v1', termsVersion: 'terms-v1', payloadExpiresAt: new Date(now.getTime() + 60_000) },
+    };
+
+    const prisma = {
+      learningCompanionTurn: {
+        findFirst: vi.fn().mockResolvedValue(row),
+        findMany: vi.fn().mockResolvedValue([]),
+      },
+    };
+
+    const getRoadmap = vi.fn().mockResolvedValue(mockRoadmap);
+    const contextResolver = new CompanionContextResolver({
+      roadmaps: { list: vi.fn(), get: getRoadmap },
+      catalog: vi.fn().mockResolvedValue({ dataset: { items: [], roadmaps: [] } }),
+      publicItem: vi.fn(),
+    });
+
+    const generated = {
+      answer: {
+        blocks: [{ text: 'Garbage Collection tự động thu hồi bộ nhớ không còn sử dụng.', evidence: 'GENERAL' as const, citationRefs: [] }],
+        groundingStatus: 'GENERAL' as const,
+      },
+      usage: { inputTokens: 50, outputTokens: 80 },
+      dispatch: { provider: 'scripted', model: 'development-script', state: 'NOT_SENT' as const },
+    };
+
+    const provider = { generateCompanionAnswer: vi.fn().mockResolvedValue(generated) };
+    const grounding = {
+      retrieveCompanionKnowledge: vi.fn().mockResolvedValue({
+        query: 'GC',
+        passages: [],
+        relatedResources: [],
+        retrievalReason: 'NO_MATCH',
+      }),
+      projectCompanionAnswer: vi.fn().mockResolvedValue({
+        blocks: generated.answer.blocks, supportingSources: [], relatedResources: [], groundingStatus: 'GENERAL',
+      }),
+    };
+
+    const service = new CompanionService(
+      prisma as never,
+      companionConfig,
+      provider as never,
+      grounding as never,
+      undefined,
+      async () => {},
+      undefined,
+      contextResolver,
+      { get: getRoadmap } as never,
+    );
+
+    const journal = { attemptId: 'att-1', phase: 'DISPATCHING', budgetProfileVersion: 'profile-v1', pricingVersion: 'p-1', dispatchDay: '2026-10-25', reservedUsdMicros: '0' };
+    vi.spyOn(service as any, 'prepareDispatch').mockResolvedValue(journal);
+    const finishSpy = vi.spyOn(service as any, 'finish').mockResolvedValue(undefined);
+
+    const lease = { turnId, conversationId, ownerId: actor.userId, leaseToken: 1, workerSlot: 1 };
+    await (service as any).processTurn(lease, new AbortController().signal);
+
+    // Provider is called because it's a general technical question
+    expect(provider.generateCompanionAnswer).toHaveBeenCalledOnce();
+
+    // Verify passages were stripped to [] to ensure private data is never dispatched
+    expect(provider.generateCompanionAnswer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        passages: [],
+        retrievalReason: 'NO_MATCH',
+      }),
+      expect.any(AbortSignal),
+    );
+
+    // Verification that private data from roadmap is never in the provider call arguments
+    const callArgs = JSON.stringify(provider.generateCompanionAnswer.mock.calls[0]);
+    expect(callArgs).not.toContain('Ghi chú mật');
+    expect(callArgs).not.toContain('https://secret.example.test');
+    expect(callArgs).not.toContain('private passage');
+
+    expect(finishSpy).toHaveBeenCalledWith(
+      lease,
+      'COMPLETED',
+      undefined,
+      'NOT_SENT',
+      generated.answer,
+      generated.usage,
+      expect.objectContaining({ passages: [] }),
+      false,
+      undefined,
+      expect.arrayContaining([
+        expect.objectContaining({
+          ref: { kind: 'MY_ROADMAP', id: roadmapId },
+          providerDisposition: 'LOCAL_ONLY',
+        }),
+      ]),
+    );
+  });
+});

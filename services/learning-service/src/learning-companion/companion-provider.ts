@@ -138,8 +138,43 @@ export class CompanionProvider {
     if (generated.functionCall.name !== 'answer_learning') {
       throw new OperatorProviderError('PROVIDER_RESPONSE_INVALID', generated.usage);
     }
-    const parsedAnswer = companionDraftAnswerSchema.safeParse(generated.functionCall.args);
-    if (!parsedAnswer.success) throw new OperatorProviderError('PROVIDER_RESPONSE_INVALID', generated.usage);
+    const rawArgs = generated.functionCall.args as any;
+    let normalizedArgs = rawArgs;
+    if (rawArgs && typeof rawArgs === 'object' && Array.isArray(rawArgs.blocks)) {
+      const hasGroundedBlock = rawArgs.blocks.some((b: any) => b?.evidence === 'GROUNDED');
+      let groundingStatus = rawArgs.groundingStatus;
+      if (groundingStatus === 'GROUNDED' && !hasGroundedBlock) {
+        groundingStatus = 'GENERAL';
+      }
+      const blocks = rawArgs.blocks.map((block: any) => {
+        if (!block || typeof block !== 'object') return block;
+        const isGeneral = groundingStatus !== 'GROUNDED' || block.evidence === 'GENERAL';
+        return {
+          ...block,
+          evidence: isGeneral ? 'GENERAL' : block.evidence,
+          citationRefs: Array.isArray(block.citationRefs) && !isGeneral
+            ? block.citationRefs
+            : [],
+        };
+      });
+
+      normalizedArgs = {
+        ...rawArgs,
+        blocks,
+        groundingStatus,
+      };
+    }
+
+    const parsedAnswer = companionDraftAnswerSchema.safeParse(normalizedArgs);
+    if (!parsedAnswer.success) {
+      if (process.env.NODE_ENV !== 'production') {
+        console.warn('[CompanionProvider] Failed to parse draft answer from Gemini:', {
+          issues: parsedAnswer.error.issues,
+          args: rawArgs,
+        });
+      }
+      throw new OperatorProviderError('PROVIDER_RESPONSE_INVALID', generated.usage);
+    }
     const answer: CompanionDraftAnswer = parsedInput.data.retrievalReason === 'SOURCE_UNAVAILABLE'
       && parsedAnswer.data.groundingStatus !== 'GROUNDED'
       ? { ...parsedAnswer.data, groundingStatus: 'SOURCE_UNAVAILABLE' }

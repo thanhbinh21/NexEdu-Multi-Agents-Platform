@@ -1,8 +1,11 @@
 import { z } from 'zod';
 import { parseStoredCompanionPractice, projectCompanionPractice, type CompanionPracticeGenerationResult, type CompanionPracticeResult, type PracticeReveals } from './companion-practice.js';
-import { revealCompanionPracticeRequestSchema, type RevealCompanionPracticeRequest } from '@lms/types';
-import type { CompanionContextRef } from '@lms/types';
+import { revealCompanionPracticeRequestSchema, type RevealCompanionPracticeRequest, personalRoadmapNextPlacement, companionProviderDispositionSchema } from '@lms/types';
+import type { CompanionContextRef, CompanionContextResolution, PersonalRoadmapView, RoadmapCatalogSnapshot } from '@lms/types';
+type CompanionProviderDisposition = z.infer<typeof companionProviderDispositionSchema>;
 import { CompanionContextResolver } from './companion-context.js';
+import { PersonalRoadmapService } from '../roadmap/personal-roadmap.service.js';
+import { getPublicRoadmapCatalog } from '../roadmap/course-roadmap-client.js';
 import { randomUUID } from 'node:crypto';
 import type { OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { logger } from '@lms/logger';
@@ -238,11 +241,19 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
   private stopping = false;
   private readonly aborts = new Map<string, AbortController>();
 
+  private readonly roadmaps: PersonalRoadmapService;
+  private readonly catalog: (signal?: AbortSignal) => Promise<RoadmapCatalogSnapshot>;
+
   constructor(readonly prisma: PrismaService, readonly config: CompanionRuntimeConfig,
     readonly provider: CompanionAnswerGenerator, readonly grounding: CompanionKnowledgeSource,
     readonly budget?: OperatorBudgetService,
     readonly assertActive: (actor: TaskActor) => Promise<void> = async () => {},
-    readonly operatorTasks?: OperatorTaskService, readonly contexts?: CompanionContextResolver) {}
+    readonly operatorTasks?: OperatorTaskService, readonly contexts?: CompanionContextResolver,
+    roadmaps?: PersonalRoadmapService,
+    catalog: (signal?: AbortSignal) => Promise<RoadmapCatalogSnapshot> = getPublicRoadmapCatalog) {
+    this.roadmaps = roadmaps ?? new PersonalRoadmapService(prisma);
+    this.catalog = catalog;
+  }
 
   onModuleInit() {
     void this.cleanupExpired().catch(() => {});
@@ -344,7 +355,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
 
   private async turnView(turn: LearningCompanionTurn, conversationStatus: string, signal: AbortSignal, now = new Date()): Promise<CompanionTurnView> {
     const status = parseTurnStatus(turn.status);
-    const restricted = record(turn.input) && Boolean(turn.input.contextRefs || turn.input.contextSnapshot || turn.input.lineage)
+    const restricted = record(turn.input) && Boolean(turn.input.contextSnapshot || turn.input.lineage)
       || record(turn.result) && Boolean(turn.result.lineage || turn.result.contextSnapshot);
     const payloadAvailable = !restricted && conversationStatus === 'ACTIVE' && turn.payloadExpiresAt > now;
     const inputObj = record(turn.input) ? turn.input : undefined;
@@ -366,7 +377,10 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     }
     const usageJournal = record(turn.usageJournal) ? turn.usageJournal : undefined;
     const answerOrigin = storedResult && usageJournal?.providerMode === 'GEMINI' ? 'GEMINI'
-      : storedResult && usageJournal?.providerMode === 'SCRIPTED' ? 'SCRIPTED' : undefined;
+      : storedResult ? 'SCRIPTED' : undefined;
+    const contextSummary = record(turn.result) && Array.isArray(turn.result.contextSummary)
+      ? (turn.result.contextSummary as CompanionTurnView['contextSummary'])
+      : undefined;
     return companionTurnViewSchema.parse({
       turnId: turn.id, sequence: turn.sequence, status, revision: turn.revision, createdAt: turn.acceptedAt.toISOString(),
       ...(inputText ? { inputText: maskOperatorGoal(inputText).slice(0, COMPANION_BOUNDS.textChars) } : {}),
@@ -375,6 +389,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       ...(practice ? {practice, answerOrigin: 'SCRIPTED'} : {}),
       ...(payloadAvailable && status === 'COMPLETED' && (storedAnswerEnvelope(turn.result)?.truncated || isPractice && record(turn.result) && turn.result.truncated === true) ? { truncated: true } : {}),
       ...(answerOrigin ? { answerOrigin } : {}),
+      ...(contextSummary ? { contextSummary } : {}),
       ...(typeof turn.reason === 'string' && /^[A-Z0-9_]{1,120}$/u.test(turn.reason) ? { reason: turn.reason } : {}),
       ...(actionRef ? { actionRef } : {}),
     });
@@ -448,7 +463,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
 
     const items: CompanionConversationSummary[] = page.map((conv) => {
       const firstInput = conv.turns.map((t) => {
-        if (!record(t.input) || t.input.contextRefs || t.input.contextSnapshot || t.input.lineage) return undefined;
+        if (!record(t.input) || t.input.contextSnapshot || t.input.lineage) return undefined;
         if (typeof t.input.text === 'string' && t.input.text.trim()) return t.input.text.trim();
         if (typeof t.input.goal === 'string' && t.input.goal.trim()) return t.input.goal.trim();
         return undefined;
@@ -487,7 +502,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     const parsed = createCompanionTurnRequestSchema.safeParse(input);
     if (!parsed.success || !UUID_PATTERN.test(conversationId)) throw operatorError('INVALID_INPUT', 400);
     const request = parsed.data;
-    if (request.contextRefs?.length || request.mode === 'PRACTICE' && this.config.mode !== 'SCRIPTED') {
+    if (request.mode === 'PRACTICE' && this.config.mode !== 'SCRIPTED') {
       throw operatorError('PROVIDER_POLICY_REQUIRED', 403);
     }
     const requestHash = personalFingerprint({ actorId: actor.userId, conversationId, request });
@@ -520,7 +535,11 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       const turn = await tx.learningCompanionTurn.create({ data: {
         id: randomUUID(), conversationId, ownerId: actor.userId, requestId: request.requestId, requestHash,
         sequence: conversation.nextSequence, conversationRevision: nextRevision, status: 'QUEUED', revision: 1,
-        input: operatorJson({ text: maskOperatorGoal(request.text), ...(request.mode === 'PRACTICE' ? {payloadVersion: 2, mode: 'PRACTICE', practice: request.practice} : {}) }), dispatchState: 'NOT_SENT',
+        input: operatorJson({
+          text: maskOperatorGoal(request.text),
+          ...(request.contextRefs ? { contextRefs: request.contextRefs } : {}),
+          ...(request.mode === 'PRACTICE' ? { payloadVersion: 2, mode: 'PRACTICE', practice: request.practice } : {}),
+        }), dispatchState: 'NOT_SENT',
         payloadExpiresAt: conversation.payloadExpiresAt, metadataExpiresAt: conversation.metadataExpiresAt,
       } });
       await tx.learningCompanionConversation.update({ where: { id: conversation.id }, data: {
@@ -977,6 +996,75 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  private async formulateRoadmapInternalAnswer(
+    roadmap: PersonalRoadmapView,
+    query: string,
+    signal: AbortSignal,
+  ): Promise<CompanionDraftAnswer> {
+    const lines: string[] = [];
+
+    lines.push(`### Lộ trình: ${roadmap.title}`);
+    const summary = roadmap.summary;
+    const percentStr = summary.percent !== null && summary.percent !== undefined ? `${summary.percent}%` : 'chưa xác định';
+    const completed = (summary as any).requiredCompleted ?? (summary as any).completedRequired ?? 0;
+    const total = (summary as any).requiredTotal ?? (summary as any).requiredPlacements ?? 0;
+    lines.push(`- **Tiến độ hiện tại**: Đã hoàn thành ${completed}/${total} mục bắt buộc (${percentStr}).`);
+
+    const skills = roadmap.document.skillSources ?? [];
+    if (skills.length > 0) {
+      const skillNames = skills.map((s) => s.label).join(', ');
+      lines.push(`- **Kỹ năng trong lộ trình**: ${skillNames}.`);
+    }
+
+    let catalog: RoadmapCatalogSnapshot | null = null;
+    try {
+      catalog = await this.catalog(signal);
+    } catch {}
+
+    const nextPlacementId = personalRoadmapNextPlacement(roadmap.document, roadmap.progress, roadmap.resolutions);
+    if (nextPlacementId) {
+      const nextPlacement = roadmap.document.placements.find((p) => p.id === nextPlacementId);
+      if (nextPlacement?.ref.kind === 'CANONICAL') {
+        const item = catalog?.dataset.items.find((i) => i.id === (nextPlacement.ref as { itemId: string }).itemId);
+        const itemTitle = item?.title ?? (nextPlacement.ref as { itemId: string }).itemId;
+        const itemSummary = item?.summary ? `: ${item.summary}` : '';
+        lines.push(`### Đề xuất học tiếp theo\n\nBước tiếp theo theo thứ tự lộ trình là: **${itemTitle}**${itemSummary}.`);
+      } else if (nextPlacement?.ref.kind === 'PRIVATE') {
+        const privateItem = roadmap.document.privateItems.find((i) => i.id === (nextPlacement.ref as { privateItemId: string }).privateItemId);
+        const itemTitle = privateItem?.title ?? 'Mục cá nhân';
+        lines.push(`### Đề xuất học tiếp theo\n\nBước tiếp theo theo thứ tự lộ trình là: **${itemTitle}** (mục học tập cá nhân).`);
+      }
+    } else {
+      lines.push(`### Đề xuất học tiếp theo\n\nBạn đã hoàn thành tất cả các mục đã chọn trong lộ trình hoặc chưa có mục nào tiếp theo cần hoàn thành.`);
+    }
+
+    const lowerQuery = query.toLowerCase();
+    const isAskingDetails = lowerQuery.includes('giải thích') || lowerQuery.includes('chi tiết') || lowerQuery.includes('item') || lowerQuery.includes('kỹ năng') || lowerQuery.includes('skill');
+    if (isAskingDetails && catalog) {
+      const mentionedItems = catalog.dataset.items.filter((item) =>
+        lowerQuery.includes(item.title.toLowerCase()) || lowerQuery.includes(item.id.toLowerCase())
+      );
+      if (mentionedItems.length > 0) {
+        lines.push(`### Chi tiết mục học tập liên quan`);
+        for (const item of mentionedItems.slice(0, 3)) {
+          lines.push(`- **${item.title}**: ${item.summary || 'Nội dung thuộc chương trình học chuẩn của NexEdu.'}`);
+        }
+      }
+    }
+
+    lines.push(`---\n*Thông tin lộ trình cá nhân được xác định an toàn trong nội bộ NexEdu (LOCAL_ONLY), không gửi sang AI bên ngoài.*`);
+
+    const answerText = lines.join('\n\n');
+    return companionDraftAnswerSchema.parse({
+      blocks: [{
+        text: answerText.slice(0, COMPANION_BOUNDS.answerChars),
+        evidence: 'GENERAL',
+        citationRefs: [],
+      }],
+      groundingStatus: 'GENERAL',
+    });
+  }
+
   private async processTurn(lease: CompanionLease, signal: AbortSignal) {
     const row = await this.prisma.learningCompanionTurn.findFirst({ where: { id: lease.turnId, ownerId: lease.ownerId, conversationId: lease.conversationId }, include: { conversation: true } });
     if (!row || row.status !== 'RUNNING' || row.conversation.status !== 'ACTIVE' || row.conversation.payloadExpiresAt <= new Date()) throw operatorError('STALE_TASK');
@@ -988,6 +1076,64 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     if (!text) { await this.finish(lease, 'FAILED', 'INVALID_INPUT', 'NOT_SENT'); return; }
     await this.assertActive({ userId: lease.ownerId, userRole: 'learner', traceId: '' });
 
+    const inputObj = record(row.input) ? row.input : undefined;
+    const contextRefs = Array.isArray(inputObj?.contextRefs) ? (inputObj.contextRefs as CompanionContextRef[]) : undefined;
+    const myRoadmapRef = contextRefs?.find((ref): ref is Extract<CompanionContextRef, { kind: 'MY_ROADMAP' }> => ref.kind === 'MY_ROADMAP');
+
+    let roadmapView: PersonalRoadmapView | undefined;
+    if (myRoadmapRef) {
+      const actor: TaskActor = { userId: lease.ownerId, userRole: 'learner', traceId: `turn-${lease.turnId}` };
+      if (!this.contexts) {
+        await this.finish(lease, 'FAILED', 'UNAVAILABLE', 'NOT_SENT');
+        return;
+      }
+      let resolution: CompanionContextResolution;
+      try {
+        resolution = await this.contexts.resolveCompanionContexts(actor, contextRefs!, signal);
+      } catch (error) {
+        if (signal.aborted) throw error;
+        await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', 'NOT_SENT');
+        return;
+      }
+      const resolvedRoadmap = resolution.contexts.find((c) => c.ref.kind === 'MY_ROADMAP' && c.ref.id === myRoadmapRef.id);
+      if (!resolvedRoadmap || resolution.rejected.length > 0) {
+        await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', 'NOT_SENT');
+        return;
+      }
+
+      try {
+        roadmapView = await this.roadmaps.get(lease.ownerId, myRoadmapRef.id);
+      } catch (error) {
+        if (signal.aborted) throw error;
+        await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', 'NOT_SENT');
+        return;
+      }
+
+      const ROADMAP_QUERY_KEYWORDS = [
+        'học gì tiếp', 'tiếp theo', 'kỹ năng', 'skill', 'tiến độ', 'ôn tập',
+        'lộ trình của tôi', 'giải thích item', 'trong roadmap này', 'lộ trình', 'roadmap',
+      ];
+      const lowerText = text.toLowerCase();
+      const isRoadmapQuestion = ROADMAP_QUERY_KEYWORDS.some((kw) => lowerText.includes(kw));
+
+      if (isRoadmapQuestion) {
+        const answer = await this.formulateRoadmapInternalAnswer(roadmapView, text, signal);
+        const emptyBundle: CompanionKnowledgeBundle = {
+          query: text,
+          passages: [],
+          relatedResources: [],
+          retrievalReason: 'NO_MATCH',
+        };
+        const contextSummary = [{
+          ref: myRoadmapRef,
+          title: roadmapView.title.slice(0, 200),
+          providerDisposition: resolvedRoadmap.providerDisposition,
+        }];
+        await this.finish(lease, 'COMPLETED', undefined, 'NOT_SENT', answer, undefined, emptyBundle, false, undefined, contextSummary);
+        return;
+      }
+    }
+
     const retrievalBudget = timeoutSignal(signal, Math.min(this.config.retrievalTimeoutMs, this.config.turnTimeoutMs));
     let bundle: CompanionKnowledgeBundle;
     try {
@@ -998,7 +1144,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     } finally {
       retrievalBudget.close();
     }
-    if (this.config.mode === 'GEMINI') {
+    if (this.config.mode === 'GEMINI' || myRoadmapRef) {
       bundle = companionKnowledgeBundleSchema.parse({
         ...bundle,
         passages: [],
@@ -1093,8 +1239,18 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     const projectionSignal = timeoutSignal(signal, projectionBudget);
     try {
       await this.projectStoredAnswer({ answer: generated.answer, knowledgeBundle: bundle }, projectionSignal.signal);
-      await this.finish(lease, 'COMPLETED', undefined, generated.dispatch.state, generated.answer, generated.usage, bundle,
-        historyTruncated || generated.truncated === true);
+      const contextSummary = myRoadmapRef && roadmapView ? [{
+        ref: myRoadmapRef,
+        title: roadmapView.title.slice(0, 200),
+        providerDisposition: 'LOCAL_ONLY' as const,
+      }] : undefined;
+      if (contextSummary) {
+        await this.finish(lease, 'COMPLETED', undefined, generated.dispatch.state, generated.answer, generated.usage, bundle,
+          historyTruncated || generated.truncated === true, undefined, contextSummary);
+      } else {
+        await this.finish(lease, 'COMPLETED', undefined, generated.dispatch.state, generated.answer, generated.usage, bundle,
+          historyTruncated || generated.truncated === true);
+      }
     } catch {
       await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', generated.dispatch.state, undefined, generated.usage);
     } finally {
@@ -1126,7 +1282,8 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
 
   private async finish(lease: CompanionLease, status: CompanionTurnView['status'], reason: string | undefined,
     dispatchState: 'NOT_SENT' | 'SENT' | 'UNKNOWN', answer?: CompanionDraftAnswer, usage?: OperatorUsage,
-    knowledgeBundle?: CompanionKnowledgeBundle, truncated = false, practice?: CompanionPracticeResult) {
+    knowledgeBundle?: CompanionKnowledgeBundle, truncated = false, practice?: CompanionPracticeResult,
+    contextSummary?: Array<{ ref: CompanionContextRef; title: string; providerDisposition: CompanionProviderDisposition }>) {
     await this.prisma.$transaction(async (tx) => {
       await operatorAdmissionLock(tx);
       const turn = await lockCompanionTurn(tx, lease.turnId);
@@ -1145,7 +1302,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
         status, revision: { increment: 1 }, dispatchState,
         ...(reason ? { reason } : { reason: null }),
         ...(practice ? {result: operatorJson({payloadVersion: 2, practice, reveals: {}, receipts: [], truncated})}
-          : answer && knowledgeBundle ? { result: operatorJson({ answer, knowledgeBundle, truncated }) } : { result: Prisma.DbNull }),
+          : answer && knowledgeBundle ? { result: operatorJson({ answer, knowledgeBundle, truncated, ...(contextSummary ? { contextSummary } : {}) }) } : { result: Prisma.DbNull }),
         ...(status === 'UNKNOWN' ? { input: Prisma.DbNull, cancelReceipt: Prisma.DbNull } : {}),
         ...(journal ? { usageJournal: operatorJson(journal) } : {}),
         workerSlot: null, leaseUntil: null, leaseToken: { increment: 1 },
