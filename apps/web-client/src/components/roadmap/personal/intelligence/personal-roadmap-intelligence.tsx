@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { AlertCircle, ArrowLeft, ArrowRight, CheckCircle2, ExternalLink, Info, Layers, ShieldCheck, Upload, X } from 'lucide-react';
 import type {
+  CareerCapabilities,
   CareerAnalysisResult,
   CareerRequirement,
   CareerSourceText,
@@ -29,6 +30,7 @@ import { usePersonalActorId, usePersonalDraft } from '../editor/personal-draft-p
 import { hasUnresolvedPersonalDraft, type PersonalPendingCommand } from '../editor/personal-draft-state';
 import {
   appendBoundedCareerSourceText,
+  buildCareerAnalysisCommand,
   buildSkillSupportCommand,
   hasCareerRequirementLabel,
   selectedCareerSkills,
@@ -194,6 +196,8 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
   const [requirements, setRequirements] = useState<CareerRequirement[]>([]);
   const [catalogRefs, setCatalogRefs] = useState<Record<string, { kind: 'ROADMAP' | 'ITEM'; id: string }>>({});
   const [consent, setConsent] = useState(false);
+  const [geminiConsent, setGeminiConsent] = useState(false);
+  const [careerProvider, setCareerProvider] = useState<CareerCapabilities['provider'] | null>(null);
   const [step, setStep] = useState<'inputs' | 'skills' | 'preview'>('inputs');
   const [preview, setPreview] = useState<PersonalRoadmapPreview | null>(null);
   const [title, setTitle] = useState('');
@@ -212,6 +216,7 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
   const activeRef = useRef(true);
   const actorRef = useRef(actorId);
   const requestVersion = useRef(0);
+  const analysisCommandRef = useRef<{ version: number; commandId: string } | null>(null);
   const supportVersion = useRef(0);
   const controllers = useRef(new Set<AbortController>());
   const inputControllers = useRef(new Set<AbortController>());
@@ -234,6 +239,17 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
     };
   }, [actorId]);
 
+  useEffect(() => {
+    const controller = new AbortController();
+    setCareerProvider(null);
+    if (actorId) {
+      void personalApi<CareerCapabilities>('/api/roadmap-intelligence/capabilities', { signal: controller.signal }, actorId)
+        .then((response) => { if (response.success && response.data) setCareerProvider(response.data.provider); })
+        .catch(() => undefined);
+    }
+    return () => controller.abort();
+  }, [actorId]);
+
   function cancelInputWork() {
     requestVersion.current += 1;
     inputControllers.current.forEach((controller) => {
@@ -252,6 +268,7 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
     const retained = [...byLabel.values()];
     reviewMemoryRef.current = { requirements: retained, refs };
     cancelInputWork();
+    analysisCommandRef.current = null;
     setSources(next);
     const manual = retained.filter((requirement) => requirement.origin === 'USER_ADDED');
     setRequirements(manual);
@@ -261,6 +278,7 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
     setTitleCustomized(false);
     setTitleSuggestion('');
     setConsent(false);
+    setGeminiConsent(false);
     setMessage('');
   }
 
@@ -359,10 +377,18 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
       setMessage('Vui lòng đồng ý gửi nội dung đã nhập đến NexEdu để phân tích.');
       return;
     }
+    const useAi = geminiConsent && careerProvider?.configured === true && careerProvider.consentTermsAvailable;
+    if (geminiConsent && !useAi) {
+      setMessage('Gemini chưa sẵn sàng. Bạn vẫn có thể dùng phân tích xác định.');
+      return;
+    }
     if (!actorId) return;
 
     const actor = actorId;
     const version = requestVersion.current;
+    const pendingCommand = analysisCommandRef.current;
+    const commandId = pendingCommand?.version === version ? pendingCommand.commandId : newPersonalCommandId();
+    analysisCommandRef.current = { version, commandId };
     const controller = new AbortController();
     controllers.current.add(controller);
     inputControllers.current.add(controller);
@@ -371,13 +397,14 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
     setPreview(null);
     try {
       const response = await personalApi<CareerAnalysis>('/api/roadmap-intelligence/analyze', {
-        method: 'POST', body: JSON.stringify({ sources: cleanSources, useAi: false }), signal: controller.signal,
+        method: 'POST', body: JSON.stringify(buildCareerAnalysisCommand(cleanSources, commandId, useAi, careerProvider ?? undefined)), signal: controller.signal,
       }, actor);
       if (!activeRef.current || actorRef.current !== actor || requestVersion.current !== version) return;
       if (!response.success || !response.data) {
         setMessage(`${response.message || 'Không thể phân tích lúc này.'} Nội dung và lựa chọn cũ vẫn còn trong trang để bạn thử lại.`);
         return;
       }
+      analysisCommandRef.current = null;
 
       const previousRequirements = [...reviewMemoryRef.current.requirements, ...requirements];
       const previousByLabel = new Map(previousRequirements.map((requirement) => [requirement.label.normalize('NFKC').trim().toLocaleLowerCase(), requirement]));
@@ -802,12 +829,22 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
                 <span>Tôi đồng ý gửi nội dung đã nhập đến NexEdu để phân tích kỹ năng. Tôi có thể sửa nội dung trước khi tiếp tục.</span>
               </label>
             )}
+            {careerProvider?.configured && careerProvider.consentTermsAvailable && sources.some((source) => source.text.trim()) && (
+              <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-border p-3 text-sm">
+                <Checkbox checked={geminiConsent} onChange={(event) => setGeminiConsent(event.currentTarget.checked)} aria-label="Đồng ý phân tích bằng Gemini Free" />
+                <span>
+                  <span className="block font-medium">Phân tích kỹ năng bằng {careerProvider.name} ({careerProvider.model})</span>
+                  <span className="mt-1 block text-muted-foreground">{careerProvider.consentDisclosure}</span>
+                  <span className="mt-1 block">Tôi xác nhận có quyền chia sẻ nguồn này, đã rà soát và loại bỏ thông tin cá nhân hoặc nhạy cảm không cần thiết, đồng ý gửi phần còn lại tới Google Gemini Free để phân tích. Văn bản gốc không được lưu.</span>
+                </span>
+              </label>
+            )}
 
             <div className="flex flex-col-reverse gap-2 border-t border-border pt-4 sm:flex-row sm:justify-between">
               <Button type="button" variant="ghost" onClick={() => { setStep('skills'); setTitle(title || careerRoadmapDefaultTitle(sources)); setMessage('Bạn có thể chọn kỹ năng trực tiếp từ catalog NexEdu.'); }} disabled={!!busy}>
                 {requirements.length ? 'Tiếp tục chọn kỹ năng' : 'Tự chọn kỹ năng trong catalog'}
               </Button>
-              <Button type="button" data-testid="career-analyze" onClick={() => analyze()} disabled={!!busy || (!!sources.some((source) => source.text.trim()) && !consent)}>
+              <Button type="button" data-testid="career-analyze" onClick={() => analyze()} disabled={!!busy || (!!sources.some((source) => source.text.trim()) && (!consent || geminiConsent && !careerProvider?.configured))}>
                 {busy === 'analyze' ? 'Đang phân tích…' : 'Phân tích và rà soát kỹ năng'} <ArrowRight aria-hidden="true" data-icon="inline-end" />
               </Button>
             </div>

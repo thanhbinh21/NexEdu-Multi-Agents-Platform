@@ -10,7 +10,6 @@ export type OperatorCapabilities = {
   policyVersion: string;
   termsVersion: string | null;
   disclosure: string | null;
-  manifestIds: string[];
   executionMode: string;
   bounds: { skills: number; calls: number; tools: number; activeMs: number };
 };
@@ -116,4 +115,11 @@ export function canSendOperatorFeedback(task: OperatorTaskView | null) {
 export function canResumeOperatorTask(task: OperatorTaskView | null) {
   return !!task && task.status === 'PARTIAL' && !task.proposal
     && task.outcome && 'reason' in task.outcome && task.outcome.reason === 'UNAVAILABLE';
+}
+
+export function operatorConfirmationBody(task: OperatorTaskView, requestId: string) {
+  if (!canConfirmOperatorTask(task, true)) throw new Error('No current draft proposal');
+  const proposal = task.proposal!;
+  return { requestId, expectedTaskRevision: task.revision, operationId: proposal.operationId,
+    proposalRevision: proposal.revision, recipeHash: proposal.recipeHash, effectiveHash: proposal.effectiveHash };
 }

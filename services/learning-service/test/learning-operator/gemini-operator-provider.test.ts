@@ -9,7 +9,7 @@ import { loadOperatorPolicy, type OperatorPolicy } from '../../src/learning-oper
 const policy = {
   providerEnabled: true,
   version: 'policy-v1',
-  provider: { id: 'gemini', model: 'gemini-2.5-flash-lite', apiKey: 'fixture-only', maxInputTokens: 100, maxProtocolBytes: 48_000, maxOutputTokens: 200 },
+  provider: { id: 'gemini', model: 'gemini-3.5-flash-lite', apiKey: 'fixture-only', maxInputTokens: 100, maxProtocolBytes: 48_000, maxOutputTokens: 200 },
 } as OperatorPolicy;
 const input = {
   reviewedGoal: 'Learn TypeScript.', checkpoint: { observations: [] }, toolSchemas: [], sourceRefs: [], policyVersion: 'policy-v1',
@@ -103,14 +103,71 @@ describe('GeminiOperatorProvider', () => {
     expect(fetcher).toHaveBeenCalledTimes(2);
     const [countUrl, countInit] = fetcher.mock.calls[0] as unknown as [string, RequestInit];
     const [generateUrl, generateInit] = fetcher.mock.calls[1] as unknown as [string, RequestInit];
-    expect(countUrl).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:countTokens');
-    expect(generateUrl).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent');
+    expect(countUrl).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:countTokens');
+    expect(generateUrl).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent');
     expect(new Headers(generateInit.headers).get('x-goog-api-key')).toBe('fixture-only');
     const countBody = JSON.parse(String(countInit.body));
-    expect(countBody.generateContentRequest.model).toBe('models/gemini-2.5-flash-lite');
+    expect(countBody.generateContentRequest.model).toBe('models/gemini-3.5-flash-lite');
     expect(countBody.generateContentRequest.tools[0].functionDeclarations.map((item: { name: string }) => item.name)).toContain('search_skills');
     expect(JSON.parse(String(generateInit.body)).toolConfig.functionCallingConfig.mode).toBe('ANY');
     expect(JSON.stringify(JSON.parse(String(generateInit.body)).tools)).not.toMatch(/minItems|maxItems/);
+  });
+
+  it('shares the Gemini route, count, and Redis reservation path for a Companion function call', async () => {
+    const route = {
+      enabled: true,
+      chain: ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.8-flash'],
+      projects: [{
+        projectId: 'companion-project', apiKeyEnv: 'COMPANION_GEMINI_KEY', keyFingerprint: 'fixture',
+        enabled: true, verified: true, authorized: true, freeTier: true,
+        modelLimits: {
+          'gemini-3.5-flash-lite': { rpm: 10, tpm: 20_000, rpd: 100 },
+          'gemini-3.1-flash-lite': { rpm: 10, tpm: 20_000, rpd: 100 },
+          'gemini-3.8-flash': { rpm: 10, tpm: 20_000, rpd: 100 },
+        },
+      }],
+      fingerprint: 'fixture', capabilities: { provider: 'gemini', enabled: true,
+        chain: ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.8-flash'], projectCount: 1 },
+    };
+    const config = { enabled: true, profileVersion: 'companion-v1', apiKey: 'fixture-key',
+      maxInputTokens: 12_000, maxProtocolBytes: 16_384, maxOutputTokens: 3_000, route };
+    const quotaStore = { reserve: vi.fn(async () => ({ reserved: true as const })), recordCooldown: vi.fn(async () => undefined) };
+    const requests: RequestInit[] = [];
+    const fetcher = vi.fn(async (_url: string, init: RequestInit) => {
+      requests.push(init);
+      return requests.length === 1
+        ? new Response(JSON.stringify({ totalTokens: 31 }), { status: 200 })
+        : new Response(JSON.stringify({
+          responseId: 'companion_request_1',
+          candidates: [{ finishReason: 'STOP', content: { parts: [{ functionCall: {
+            name: 'answer_learning', args: { blocks: [{ text: 'A join combines related rows.', evidence: 'GENERAL', citationRefs: [] }], groundingStatus: 'GENERAL' },
+          } }] } }],
+          usageMetadata: { promptTokenCount: 31, candidatesTokenCount: 12, thoughtsTokenCount: 0, totalTokenCount: 43 },
+        }), { status: 200 });
+    });
+    const provider = new GeminiOperatorProvider(config as any, fetcher as typeof fetch, () => 'fixture-key', new Map(), quotaStore as any) as any;
+
+    const result = await provider.generateFunctionCall({
+      systemPrompt: 'Answer through answer_learning only.',
+      prompt: { query: 'Explain joins.', passages: [] },
+      declarations: [{ name: 'answer_learning', description: 'Read-only answer.', parameters: { type: 'object' } }],
+      allowedFunctionNames: ['answer_learning'],
+      maxInputTokens: 12_000, maxProtocolBytes: 16_384, maxOutputTokens: 3_000,
+    }, new AbortController().signal);
+
+    expect(result.functionCall).toEqual({ name: 'answer_learning', args: {
+      blocks: [{ text: 'A join combines related rows.', evidence: 'GENERAL', citationRefs: [] }], groundingStatus: 'GENERAL',
+    } });
+    expect(result.usage).toEqual({ inputTokens: 31, outputTokens: 12 });
+    expect(result.model).toBe('gemini-3.5-flash-lite');
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(quotaStore.reserve).toHaveBeenCalledWith(expect.objectContaining({
+      projectId: 'companion-project', model: 'gemini-3.5-flash-lite', countedInputTokens: 31, maxOutputTokens: 3_000,
+    }));
+    const body = JSON.parse(String(requests[1]?.body));
+    expect(body.generationConfig.maxOutputTokens).toBe(3_000);
+    expect(body.tools[0].functionDeclarations.map((declaration: { name: string }) => declaration.name)).toEqual(['answer_learning']);
+    expect(body.toolConfig.functionCallingConfig).toEqual({ mode: 'ANY', allowedFunctionNames: ['answer_learning'] });
   });
 
   it('maps a bounded reply function to the chat decision contract', async () => {
@@ -208,7 +265,7 @@ describe('GeminiOperatorProvider', () => {
       .rejects.toMatchObject({ code: 'PROVIDER_TIMEOUT', phase: 'generateContent', failoverEligible: false, usage: undefined });
   });
 
-  describe('Multi-Model Failover & Multi-Project Routing', () => {
+  describe('Explicit Model and Project Selection', () => {
     const projectA = {
       projectId: 'project-a',
       displayName: 'Project A',
@@ -256,6 +313,33 @@ describe('GeminiOperatorProvider', () => {
       if (envVar === 'GEMINI_KEY_B') return 'secret-key-b';
       return undefined;
     };
+
+    it.each(['count-quota', 'generate-quota', 'local-quota', 'timeout'])(
+      'stops Companion on %s without switching keys, models or redispatching UNKNOWN', async (failure) => {
+        const quotaStore = { reserve: vi.fn().mockResolvedValue(failure === 'local-quota'
+          ? { reserved: false, reason: 'RPD' } : { reserved: true }), recordCooldown: vi.fn().mockResolvedValue(undefined) };
+        const fetcher = vi.fn(async (url: string) => {
+          if (url.includes(':countTokens')) return failure === 'count-quota' ? new Response('', { status: 429 })
+            : new Response(JSON.stringify({ totalTokens: 25 }));
+          if (failure === 'timeout') throw new DOMException('Deadline reached', 'TimeoutError');
+          return new Response('', { status: 429 });
+        });
+        const provider = new GeminiOperatorProvider({ enabled: true, profileVersion: 'companion-test', apiKey: '',
+          route: routePolicy.geminiRoute!, maxInputTokens: 12000, maxOutputTokens: 3000, maxProtocolBytes: 48000,
+        }, fetcher as typeof fetch, keyResolver, new Map(), quotaStore as never);
+        await expect(provider.generateFunctionCall({ systemPrompt: 'Read only.', prompt: { query: 'Explain Java' },
+          declarations: [{ name: 'answer_learning', description: 'Answer', parameters: { type: 'object' } }],
+          allowedFunctionNames: ['answer_learning'], maxInputTokens: 12000, maxOutputTokens: 3000, maxProtocolBytes: 48000,
+        }, new AbortController().signal)).rejects.toMatchObject(failure === 'timeout'
+          ? { code: 'PROVIDER_TIMEOUT', notDispatched: false }
+          : failure === 'local-quota' ? { code: 'LOCAL_QUOTA_DENIED', notDispatched: true }
+          : { code: 'PROVIDER_HTTP_ERROR', httpStatus: 429, notDispatched: true });
+        expect(fetcher).toHaveBeenCalledTimes(['count-quota', 'local-quota'].includes(failure) ? 1 : 2);
+        for (const [url, init] of fetcher.mock.calls as unknown as Array<[string, RequestInit]>) {
+          expect(url).toContain('gemini-3.5-flash-lite:');
+          expect(init?.headers).toMatchObject({ 'x-goog-api-key': 'secret-key-a' });
+        }
+      });
 
     it.skipIf(process.env.RUN_OPERATOR_GEMINI_LIVE_FAILOVER_TEST !== 'true')(
       'fails over from an injected pre-inference primary error to the approved live backup with revision context within 15 seconds',
@@ -463,7 +547,7 @@ describe('GeminiOperatorProvider', () => {
       const provider = new GeminiOperatorProvider(singleModelPolicy, fetcher as typeof fetch, keyResolver, undefined, quotaStore as never);
 
       await expect(provider.decide(input, new AbortController().signal)).rejects.toMatchObject({
-        code: 'LOCAL_QUOTA_DENIED', notDispatched: true,
+        code: 'UNAVAILABLE', notDispatched: true,
       });
       expect(fetcher).toHaveBeenCalledTimes(1);
       expect(fetcher.mock.calls[0]?.[0]).toContain(':countTokens');
@@ -551,7 +635,7 @@ describe('GeminiOperatorProvider', () => {
 
       try {
         await expect(provider.decide(input, controller.signal)).rejects.toMatchObject({
-          code: 'PROVIDER_TIMEOUT', notDispatched: false,
+          code: 'PROVIDER_HTTP_ERROR', notDispatched: false,
         });
         expect(fetcher).toHaveBeenCalledTimes(2);
         expect(quotaStore.recordCooldown).toHaveBeenCalledOnce();
@@ -576,7 +660,7 @@ describe('GeminiOperatorProvider', () => {
 
       try {
         await expect(provider.decide(input, controller.signal)).rejects.toMatchObject({
-          code: 'PROVIDER_TIMEOUT', notDispatched: true,
+          code: 'PROVIDER_HTTP_ERROR', notDispatched: true,
         });
         expect(fetcher).toHaveBeenCalledTimes(1);
         expect(quotaStore.reserve).not.toHaveBeenCalled();
@@ -597,73 +681,22 @@ describe('GeminiOperatorProvider', () => {
       }), { status: 200 }),
     ];
 
-    it('fails over from primary 3.5 (429) to backup 3.1 within the same task', async () => {
-      const calls: string[] = [];
-      const fetcher = vi.fn(async (url: string, init: RequestInit) => {
-        calls.push(url);
-        // gemini-3.5-flash-lite countTokens succeeds
-        if (url.includes('gemini-3.5-flash-lite:countTokens')) {
-          return new Response(JSON.stringify({ totalTokens: 25 }), { status: 200 });
-        }
-        // gemini-3.5-flash-lite generateContent fails with 429
-        if (url.includes('gemini-3.5-flash-lite:generateContent')) {
-          return new Response('Quota exceeded', { status: 429, headers: { 'retry-after': '60' } });
-        }
-        // gemini-3.1-flash-lite countTokens succeeds
-        if (url.includes('gemini-3.1-flash-lite:countTokens')) {
-          return new Response(JSON.stringify({ totalTokens: 25 }), { status: 200 });
-        }
-        // gemini-3.1-flash-lite generateContent succeeds
-        if (url.includes('gemini-3.1-flash-lite:generateContent')) {
-          expect(new Headers(init.headers).get('x-goog-api-key')).toBe('secret-key-a');
-          return new Response(JSON.stringify({
-            responseId: 'req_31',
-            candidates: [{ finishReason: 'STOP', content: { parts: [{ functionCall: {
-              name: 'ask_user', args: { question: 'Answered by 3.1' },
-            } }] } }],
-            usageMetadata: { promptTokenCount: 20, candidatesTokenCount: 8, totalTokenCount: 28 },
-          }), { status: 200 });
-        }
-        throw new Error(`Unexpected URL: ${url}`);
-      });
-
+    it.each([429, 503])('returns provider %s without changing model or project after dispatch', async status => {
+      const fetcher = vi.fn(async (url: string) => url.includes(':countTokens')
+        ? new Response(JSON.stringify({ totalTokens: 25 }), { status: 200 }) : new Response('unavailable', { status }));
       const provider = new GeminiOperatorProvider(routePolicy, fetcher as typeof fetch, keyResolver);
-      const result = await provider.decide(input, new AbortController().signal);
-
-      expect(result.decision).toEqual({ kind: 'ask', question: 'Answered by 3.1' });
-      expect(result.model).toBe('gemini-3.1-flash-lite');
-      expect(result.projectId).toBe('project-a');
-      expect(result.failoverChain).toEqual(['gemini-3.5-flash-lite:429']);
-      expect(calls.some(url => url.includes('gemini-3.5-flash-lite'))).toBe(true);
-      expect(calls.some(url => url.includes('gemini-3.1-flash-lite'))).toBe(true);
+      await expect(provider.decide(input, new AbortController().signal)).rejects.toMatchObject({ code: 'PROVIDER_HTTP_ERROR', httpStatus: status, notDispatched: false });
+      expect(fetcher).toHaveBeenCalledTimes(2);
+      expect(fetcher.mock.calls.every(([url]) => url.includes('gemini-3.5-flash-lite'))).toBe(true);
     });
 
-    it('fails over from 3.5 (503) through 3.1 (429) to backup 3.8 within the same task', async () => {
-      const fetcher = vi.fn(async (url: string) => {
-        if (url.includes('gemini-3.5-flash-lite:countTokens')) return new Response(JSON.stringify({ totalTokens: 25 }), { status: 200 });
-        if (url.includes('gemini-3.5-flash-lite:generateContent')) return new Response('Unavailable', { status: 503 });
-        if (url.includes('gemini-3.1-flash-lite:countTokens')) return new Response(JSON.stringify({ totalTokens: 25 }), { status: 200 });
-        if (url.includes('gemini-3.1-flash-lite:generateContent')) return new Response('Rate limited', { status: 429 });
-        if (url.includes('gemini-3.8-flash:countTokens')) return new Response(JSON.stringify({ totalTokens: 25 }), { status: 200 });
-        if (url.includes('gemini-3.8-flash:generateContent')) {
-          return new Response(JSON.stringify({
-            responseId: 'req_38',
-            candidates: [{ finishReason: 'STOP', content: { parts: [{ functionCall: {
-              name: 'ask_user', args: { question: 'Answered by 3.8' },
-            } }] } }],
-            usageMetadata: { promptTokenCount: 20, candidatesTokenCount: 8, totalTokenCount: 28 },
-          }), { status: 200 });
-        }
-        throw new Error(`Unexpected URL: ${url}`);
-      });
-
-      const provider = new GeminiOperatorProvider(routePolicy, fetcher as typeof fetch, keyResolver);
+    it('uses the configured advanced model rather than treating the registry as a fallback chain', async () => {
+      const responses = successResponses('Advanced planning');
+      const fetcher = vi.fn(async () => responses.shift()!);
+      const provider = new GeminiOperatorProvider({ ...routePolicy, provider: { ...routePolicy.provider, model: 'gemini-3.8-flash' } }, fetcher as typeof fetch, keyResolver);
       const result = await provider.decide(input, new AbortController().signal);
-
-      expect(result.decision).toEqual({ kind: 'ask', question: 'Answered by 3.8' });
       expect(result.model).toBe('gemini-3.8-flash');
-      expect(result.projectId).toBe('project-a');
-      expect(result.failoverChain).toEqual(['gemini-3.5-flash-lite:503', 'gemini-3.1-flash-lite:429']);
+      expect(result.failoverChain).toBeUndefined();
     });
 
     it('throws terminal 429 when all 3 models in the chain exhaust quota', async () => {
@@ -702,47 +735,13 @@ describe('GeminiOperatorProvider', () => {
       expect(fetcher).toHaveBeenCalledTimes(2); // Only 3.5 countTokens and generateContent
     });
 
-    it('remembers model cooldowns across decision turns and skips exhausted models', async () => {
-      let turn = 1;
-      const fetcher = vi.fn(async (url: string) => {
-        if (url.includes(':countTokens')) return new Response(JSON.stringify({ totalTokens: 25 }), { status: 200 });
-        if (turn === 1) {
-          if (url.includes('gemini-3.5-flash-lite')) return new Response('Rate limited', { status: 429, headers: { 'retry-after': '60' } });
-          if (url.includes('gemini-3.1-flash-lite')) {
-            return new Response(JSON.stringify({
-              candidates: [{ finishReason: 'STOP', content: { parts: [{ functionCall: {
-                name: 'ask_user', args: { question: 'Turn 1' },
-              } }] } }],
-              usageMetadata: { promptTokenCount: 20, candidatesTokenCount: 8, totalTokenCount: 28 },
-            }), { status: 200 });
-          }
-        }
-        if (turn === 2) {
-          // On turn 2, 3.5 should be skipped automatically because it is in cooldown!
-          if (url.includes('gemini-3.5-flash-lite')) throw new Error('gemini-3.5 should have been skipped due to cooldown!');
-          if (url.includes('gemini-3.1-flash-lite')) {
-            return new Response(JSON.stringify({
-              candidates: [{ finishReason: 'STOP', content: { parts: [{ functionCall: {
-                name: 'ask_user', args: { question: 'Turn 2' },
-              } }] } }],
-              usageMetadata: { promptTokenCount: 20, candidatesTokenCount: 8, totalTokenCount: 28 },
-            }), { status: 200 });
-          }
-        }
-        throw new Error(`Unexpected URL on turn ${turn}: ${url}`);
-      });
-
+    it('keeps model cooldowns without moving a later turn to another model', async () => {
+      const fetcher = vi.fn(async (url: string) => url.includes(':countTokens')
+        ? new Response(JSON.stringify({ totalTokens: 25 }), { status: 200 }) : new Response('unavailable', { status: 429 }));
       const provider = new GeminiOperatorProvider(routePolicy, fetcher as typeof fetch, keyResolver);
-      // Turn 1
-      const res1 = await provider.decide(input, new AbortController().signal);
-      expect(res1.model).toBe('gemini-3.1-flash-lite');
-      expect(res1.failoverChain).toEqual(['gemini-3.5-flash-lite:429']);
-
-      // Turn 2
-      turn = 2;
-      const res2 = await provider.decide(input, new AbortController().signal);
-      expect(res2.model).toBe('gemini-3.1-flash-lite');
-      expect(res2.failoverChain).toEqual(['gemini-3.5-flash-lite:COOLDOWN']);
+      await expect(provider.decide(input, new AbortController().signal)).rejects.toMatchObject({ httpStatus: 429 });
+      await expect(provider.decide(input, new AbortController().signal)).rejects.toMatchObject({ code: 'LOCAL_QUOTA_DENIED', notDispatched: true });
+      expect(fetcher).toHaveBeenCalledTimes(2);
     });
 
     it.each([
@@ -791,14 +790,8 @@ describe('GeminiOperatorProvider', () => {
       );
 
       firstTask = false;
-      const nextTask = await provider.decide(input, new AbortController().signal);
-
-      expect(nextTask.model).toBe('gemini-3.1-flash-lite');
-      expect(nextTask.failoverChain).toEqual(['gemini-3.5-flash-lite:COOLDOWN']);
-      expect(calls.slice(2)).toEqual([
-        expect.stringContaining('gemini-3.1-flash-lite:countTokens'),
-        expect.stringContaining('gemini-3.1-flash-lite:generateContent'),
-      ]);
+      await expect(provider.decide(input, new AbortController().signal)).rejects.toMatchObject({ code: 'LOCAL_QUOTA_DENIED', notDispatched: true });
+      expect(calls).toHaveLength(2);
     });
 
     it('does not cool a healthy route when the caller cancels generation', async () => {
@@ -874,37 +867,12 @@ describe('GeminiOperatorProvider', () => {
       expect(result.decision).toEqual({ kind: 'ask', question: 'Project B response' });
     });
 
-    it('routes task to Project B when Project A models have all exhausted their daily quota (RPD)', async () => {
-      const provider = new GeminiOperatorProvider(routePolicy, vi.fn() as typeof fetch, keyResolver);
-
-      // Simulate Project A reaching RPD on all 3 models
-      const chain = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.8-flash'] as const;
-      for (const model of chain) {
-        const state = provider.getModelStateForTest('project-a', model);
-        state.dayRequests = projectA.modelLimits[model].rpd;
-      }
-
-      const fetcher = vi.fn(async (url: string, init: RequestInit) => {
-        expect(new Headers(init.headers).get('x-goog-api-key')).toBe('secret-key-b');
-        if (url.includes(':countTokens')) return new Response(JSON.stringify({ totalTokens: 25 }), { status: 200 });
-        return new Response(JSON.stringify({
-          candidates: [{ finishReason: 'STOP', content: { parts: [{ functionCall: {
-            name: 'ask_user', args: { question: 'Routed to Project B' },
-          } }] } }],
-          usageMetadata: { promptTokenCount: 20, candidatesTokenCount: 8, totalTokenCount: 28 },
-        }), { status: 200 });
-      });
-
-      const activeProvider = new GeminiOperatorProvider(routePolicy, fetcher as typeof fetch, keyResolver);
-      for (const model of chain) {
-        const state = activeProvider.getModelStateForTest('project-a', model);
-        state.dayRequests = projectA.modelLimits[model].rpd;
-      }
-
-      const result = await activeProvider.decide(input, new AbortController().signal);
-      expect(result.projectId).toBe('project-b');
-      expect(result.model).toBe('gemini-3.5-flash-lite');
-      expect(result.decision).toEqual({ kind: 'ask', question: 'Routed to Project B' });
+    it('does not rotate projects when the selected project exhausts its daily quota', async () => {
+      const fetcher = vi.fn();
+      const provider = new GeminiOperatorProvider(routePolicy, fetcher, keyResolver);
+      provider.getModelStateForTest('project-a', 'gemini-3.5-flash-lite').dayRequests = projectA.modelLimits['gemini-3.5-flash-lite'].rpd;
+      await expect(provider.decide(input, new AbortController().signal)).rejects.toMatchObject({ code: 'LOCAL_QUOTA_DENIED', notDispatched: true });
+      expect(fetcher).not.toHaveBeenCalled();
     });
 
     it('denies_generation_over_project_model_tpm: denies generation when counted tokens exceed model tpm', async () => {
@@ -1071,40 +1039,12 @@ describe('GeminiOperatorProvider', () => {
       expect(state.minuteTokens).toBe(225);
     });
 
-    it('cascades from Project A (all models 429) to Project B within the same decide() call', async () => {
-      const calls: string[] = [];
-      const fetcher = vi.fn(async (url: string, init: RequestInit) => {
-        calls.push(url);
-        const key = new Headers(init.headers).get('x-goog-api-key');
-        if (url.includes(':countTokens')) return new Response(JSON.stringify({ totalTokens: 25 }), { status: 200 });
-        if (key === 'secret-key-a') {
-          // All models on Project A fail with 429
-          return new Response('Rate limited on Project A', { status: 429 });
-        }
-        if (key === 'secret-key-b') {
-          // Project B succeeds on primary model
-          return new Response(JSON.stringify({
-            candidates: [{ finishReason: 'STOP', content: { parts: [{ functionCall: {
-              name: 'ask_user', args: { question: 'Handled by Project B' },
-            } }] } }],
-            usageMetadata: { promptTokenCount: 20, candidatesTokenCount: 8, totalTokenCount: 28 },
-          }), { status: 200 });
-        }
-        throw new Error(`Unexpected key: ${key}`);
-      });
-
+    it('does not cascade from a rate-limited project to a different project', async () => {
+      const fetcher = vi.fn(async (url: string) => url.includes(':countTokens')
+        ? new Response(JSON.stringify({ totalTokens: 25 }), { status: 200 }) : new Response('unavailable', { status: 429 }));
       const provider = new GeminiOperatorProvider(routePolicy, fetcher as typeof fetch, keyResolver);
-      const result = await provider.decide(input, new AbortController().signal);
-
-      expect(result.projectId).toBe('project-b');
-      expect(result.model).toBe('gemini-3.5-flash-lite');
-      expect(result.decision).toEqual({ kind: 'ask', question: 'Handled by Project B' });
-      expect(result.failoverChain).toEqual([
-        'gemini-3.5-flash-lite:429',
-        'gemini-3.1-flash-lite:429',
-        'gemini-3.8-flash:429',
-      ]);
-      expect(calls.filter((c) => c.includes('generateContent'))).toHaveLength(4); // 3 on A + 1 on B
+      await expect(provider.decide(input, new AbortController().signal)).rejects.toMatchObject({ httpStatus: 429 });
+      expect(fetcher).toHaveBeenCalledTimes(2);
     });
 
     it('non-failover-eligible errors (HTTP 400) do NOT cascade to Project B', async () => {
@@ -1134,7 +1074,7 @@ describe('GeminiOperatorProvider', () => {
           return new Response(JSON.stringify({ totalTokens: 25 }), { status: 200 });
         }
         hopCount++;
-        await new Promise((resolve) => setTimeout(resolve, 40));
+        await new Promise((resolve) => setTimeout(resolve, 90));
         if (signal.aborted) {
           throw new DOMException('The operation was aborted.', 'TimeoutError');
         }

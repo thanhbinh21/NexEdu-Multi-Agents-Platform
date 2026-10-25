@@ -11,6 +11,7 @@ import { startLearningOutboxWorker, stopLearningOutboxWorker } from './lib/outbo
 import prisma from './lib/prisma.js';
 import { AppModule } from './app.module.js';
 import { loadOperatorPolicy } from './learning-operator/operator-policy.js';
+import { loadCompanionConfig } from './learning-companion/companion.module.js';
 import { LearningExceptionFilter } from './common/filters/learning-exception.filter.js';
 import { ResponseStatusInterceptor } from './common/http.js';
 
@@ -40,13 +41,18 @@ function boundedJson(limit: string, label: string) {
 async function bootstrap(): Promise<void> {
   const app = await NestFactory.create(AppModule, { logger: false });
 
-  // Initialize Redis only for the opted-in Gemini operator route. Redis failure must not block unrelated Learning APIs.
+  // Redis quota storage is initialized only for an explicitly enabled Gemini lane; failures keep that lane fail-closed.
   const operatorPolicy = loadOperatorPolicy();
-  if (operatorPolicy.enabled && operatorPolicy.providerEnabled && operatorPolicy.provider.id === 'gemini') {
+  const companionConfig = loadCompanionConfig();
+  const operatorGemini = operatorPolicy.enabled && operatorPolicy.providerEnabled && operatorPolicy.provider.id === 'gemini';
+  const companionGemini = companionConfig.runtime.mode === 'GEMINI';
+  if (operatorGemini || companionGemini) {
     if (process.env.CACHE_REDIS_URL) {
-      initCache(process.env.CACHE_REDIS_URL).catch((err) => {
+      try {
+        await initCache(process.env.CACHE_REDIS_URL);
+      } catch (err) {
         logger.warn({ err }, '[learning-service] Cache Redis init failed - Gemini dispatch will fail closed');
-      });
+      }
     } else {
       logger.warn('[learning-service] CACHE_REDIS_URL not set - Gemini dispatch will fail closed');
     }
@@ -55,6 +61,7 @@ async function bootstrap(): Promise<void> {
   app.use('/api/my-roadmaps', boundedJson('512kb', 'My Roadmap JSON body exceeds 512 KB'));
   app.use('/api/roadmap-intelligence', boundedJson('128kb', 'Intelligence JSON body exceeds 128 KB'));
   app.use('/api/learning-operator', boundedJson('16kb', 'Operator JSON body exceeds 16 KB'));
+  app.use('/api/learning-companion', boundedJson('16kb', 'Companion JSON body exceeds 16 KB'));
   app.use(helmet());
   app.enableCors({
     origin: process.env.CORS_ORIGIN || 'http://localhost:3000',

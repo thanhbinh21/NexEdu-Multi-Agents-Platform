@@ -26,6 +26,25 @@ export interface CourseBasicInfo {
 
 export interface CourseLookupOptions {
   throwOnUnavailable?: boolean;
+  signal?: AbortSignal;
+}
+
+export interface LessonCompanionContext {
+  courseId: string;
+  courseVersionId: string;
+  lessonVersionId: string;
+  stableLessonKey: string;
+  title: string;
+  kind: 'ARTICLE' | 'VIDEO';
+  contentHash: string;
+  fragments: Array<{
+    locator: string;
+    text: string;
+    sourceKind: 'ARTICLE' | 'APPROVED_TRANSCRIPT';
+    artifactId?: string;
+    contentHash: string;
+  }>;
+  providerUse: { eligible: false; basisIds: [] };
 }
 
 export interface CatalogSnapshotLookupOptions {
@@ -242,6 +261,9 @@ export async function getCourseById(courseId: string, options: CourseLookupOptio
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+    const abort = () => controller.abort(options.signal?.reason);
+    if (options.signal?.aborted) abort();
+    else options.signal?.addEventListener('abort', abort, { once: true });
 
     try {
       const res = await fetch(`${COURSE_SERVICE_URL}/internal/courses/${courseId}`, {
@@ -274,6 +296,7 @@ export async function getCourseById(courseId: string, options: CourseLookupOptio
       return json.data as CourseBasicInfo;
     } finally {
       clearTimeout(timer);
+      options.signal?.removeEventListener('abort', abort);
     }
   } catch (err) {
     logger.warn({ err, courseId }, '[learning-service] getCourseById failed');
@@ -305,6 +328,9 @@ export async function getCourseVersionById(versionId: string, options: CourseLoo
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+    const abort = () => controller.abort(options.signal?.reason);
+    if (options.signal?.aborted) abort();
+    else options.signal?.addEventListener('abort', abort, { once: true });
     try {
       const res = await fetch(`${COURSE_SERVICE_URL}/internal/course-versions/${encodeURIComponent(versionId)}`, {
         signal: controller.signal,
@@ -319,6 +345,7 @@ export async function getCourseVersionById(versionId: string, options: CourseLoo
       return json.data;
     } finally {
       clearTimeout(timer);
+      options.signal?.removeEventListener('abort', abort);
     }
   } catch (err) {
     logger.warn({ err, versionId }, '[learning-service] getCourseVersionById failed');
@@ -328,6 +355,68 @@ export async function getCourseVersionById(versionId: string, options: CourseLoo
         : new ServiceUnavailableException('Course dependency unavailable; retry the current version');
     }
     return null;
+  }
+}
+
+function isLessonCompanionContext(value: unknown, courseVersionId: string, lessonVersionId: string): value is LessonCompanionContext {
+  if (!isRecord(value)
+    || Object.keys(value).some((key) => !['courseId', 'courseVersionId', 'lessonVersionId', 'stableLessonKey', 'title', 'kind', 'contentHash', 'fragments', 'providerUse'].includes(key))
+    || value.courseVersionId !== courseVersionId
+    || value.lessonVersionId !== lessonVersionId
+    || typeof value.courseId !== 'string'
+    || !value.courseId
+    || typeof value.stableLessonKey !== 'string'
+    || !value.stableLessonKey
+    || typeof value.title !== 'string'
+    || !value.title.trim()
+    || value.title.length > 200
+    || !['ARTICLE', 'VIDEO'].includes(String(value.kind))
+    || typeof value.contentHash !== 'string'
+    || !/^[a-f0-9]{64}$/.test(value.contentHash)
+    || !Array.isArray(value.fragments)
+    || value.fragments.length > 6
+    || !isRecord(value.providerUse)
+    || Object.keys(value.providerUse).some((key) => !['eligible', 'basisIds'].includes(key))
+    || value.providerUse.eligible !== false
+    || !Array.isArray(value.providerUse.basisIds)
+    || value.providerUse.basisIds.length !== 0) return false;
+
+  return value.fragments.every((fragment) => isRecord(fragment)
+    && Object.keys(fragment).every((key) => ['locator', 'text', 'sourceKind', 'artifactId', 'contentHash'].includes(key))
+    && typeof fragment.locator === 'string'
+    && fragment.locator.length <= 200
+    && typeof fragment.text === 'string'
+    && fragment.text.trim().length > 0
+    && fragment.text.length <= 4000
+    && (fragment.sourceKind === 'ARTICLE' || fragment.sourceKind === 'APPROVED_TRANSCRIPT')
+    && (fragment.artifactId === undefined || typeof fragment.artifactId === 'string')
+    && typeof fragment.contentHash === 'string'
+    && /^[a-f0-9]{64}$/.test(fragment.contentHash));
+}
+
+export async function getLessonCompanionContext(
+  courseVersionId: string,
+  lessonVersionId: string,
+  signal: AbortSignal,
+): Promise<LessonCompanionContext | null> {
+  try {
+    const res = await fetch(`${COURSE_SERVICE_URL}/internal/course-versions/${encodeURIComponent(courseVersionId)}/lessons/${encodeURIComponent(lessonVersionId)}/companion-context`, {
+      signal: AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]),
+      headers: internalHeaders('learning-service'),
+    });
+    if (res.status === 404) return null;
+    if (!res.ok) throw new ServiceUnavailableException('Course lesson context unavailable');
+    const json = await res.json() as Record<string, unknown>;
+    if (!isRecord(json) || !json.success || json.code !== 200
+      || !isLessonCompanionContext(json.data, courseVersionId, lessonVersionId)) {
+      throw new ServiceUnavailableException('Course lesson context unavailable');
+    }
+    return json.data;
+  } catch (err) {
+    logger.warn({ err, courseVersionId, lessonVersionId }, '[learning-service] getLessonCompanionContext failed');
+    throw err instanceof ServiceUnavailableException
+      ? err
+      : new ServiceUnavailableException('Course lesson context unavailable; retry');
   }
 }
 

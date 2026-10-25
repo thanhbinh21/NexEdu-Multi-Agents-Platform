@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { CareerCapabilities, CareerConfirmedMapping, CareerMatchResult, CareerRequirement, CareerRequirementMapping, CareerRoadmapRecommendation, CareerSkillSelection, PersonalRoadmapCreateInput } from '@lms/types';
 import * as careerDraft from './personal-career-draft';
-import { appendBoundedCareerSourceText, buildCareerCompositionPreview, buildCareerCreateComposition, buildSkillSupportCommand, careerMatchState, careerProviderConsent, careerRecommendationSelection, careerUnmetSkills, hasCareerRequirementLabel, parseCareerCreateRecovery, selectedCareerSkills, serializeCareerCreateRecovery, updateCareerMappingOverride, unsupportedCareerSkillLabels } from './personal-career-draft';
+import { appendBoundedCareerSourceText, buildCareerAnalysisCommand, buildCareerCompositionPreview, buildCareerCreateComposition, buildSkillSupportCommand, careerMatchState, careerProviderConsent, careerRecommendationSelection, careerUnmetSkills, hasCareerRequirementLabel, parseCareerCreateRecovery, selectedCareerSkills, serializeCareerCreateRecovery, updateCareerMappingOverride, unsupportedCareerSkillLabels } from './personal-career-draft';
 import type { PersonalPendingCommand } from '../editor/personal-draft-state';
 
 const requirement = (id: string, label: string, changes: Partial<CareerRequirement> = {}): CareerRequirement => ({
@@ -195,12 +195,27 @@ describe('career workflow request contracts', () => {
     expect(careerDraft.acceptedCareerReviewSources({ ...edited, consent: true })).toEqual([{ kind: 'JD', text: 'Edited job text' }]);
   });
 
-  it('binds AI consent to provider, model, and terms version', () => {
+  it('binds Gemini consent to the model, terms, rights, and reviewed redacted source', () => {
     const provider: CareerCapabilities['provider'] = {
-      id: 'groq', name: 'Groq', model: 'model-v2', configured: true, consentTermsAvailable: true,
-      consentTermsVersion: 'terms-v3', consentDisclosure: 'Reviewed text is sent to Groq.',
+      id: 'gemini', name: 'Google Gemini Free', model: 'gemini-3.5-flash-lite', configured: true, consentTermsAvailable: true,
+      consentTermsVersion: 'terms-v3', consentDisclosure: 'Reviewed text is sent to Google Gemini Free.',
     };
-    expect(careerProviderConsent(provider)).toEqual({ accepted: true, provider: 'groq', model: 'model-v2', termsVersion: 'terms-v3' });
+    expect(careerProviderConsent(provider, true, true)).toEqual({ accepted: true, provider: 'gemini', model: 'gemini-3.5-flash-lite',
+      termsVersion: 'terms-v3', reviewedRedacted: true, dataRightsConfirmed: true });
+  });
+
+  it('includes an idempotent command ID with the Career analysis request payload', () => {
+    const provider: CareerCapabilities['provider'] = {
+      id: 'gemini', name: 'Google Gemini Free', model: 'gemini-3.5-flash-lite', configured: true,
+      consentTermsAvailable: true, consentTermsVersion: 'terms-v3', consentDisclosure: 'Reviewed text is sent to Google Gemini Free.',
+    };
+    const sources = [{ kind: 'JD' as const, text: 'Required SQL.' }];
+
+    expect(buildCareerAnalysisCommand(sources, 'analysis-command-1', true, provider)).toEqual({
+      commandId: 'analysis-command-1', sources, useAi: true,
+      consent: { accepted: true, provider: 'gemini', model: provider.model, termsVersion: provider.consentTermsVersion,
+        reviewedRedacted: true, dataRightsConfirmed: true },
+    });
   });
 
   it('keeps automatic matches out of explicit learner mapping overrides', () => {

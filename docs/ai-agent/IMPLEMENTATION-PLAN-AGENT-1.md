@@ -1,5 +1,7 @@
 # NexEdu Agent 1 — Chat-First Completion Implementation Plan
 
+> Updated 2026-10-25: Operator resolves all eligible Skill Roadmaps from the current published Course Catalog. NEXEDU_OPERATOR_MANIFEST_IDS and fixed ID allowlists are retired. Search/read/preview and owner apply reload current snapshots; source fingerprints, confirmation and owner-write checks remain mandatory. Role Roadmaps retain their separate owner flow. Java/SQL/Python limits in old evidence are historical fixture restrictions. manifestVersion remains a persisted-task compatibility label, not Catalog authorization.
+
 > **For agentic workers:** dùng skill executing-plans tuần tự sau khi PO authorize implementation; behavioral changes theo test-driven-development, điều tra lỗi theo systematic-debugging, review theo nexedu-review-baseline và verification-before-completion. Chỉ delegation khi được authorize. Theo dõi checkbox tại đây; không tạo plan/audit/idea khác, không tự commit.
 
 **Cập nhật:** 2026-10-24. **Trạng thái: IMPLEMENTATION IN PROGRESS — Chat-First source is present in the working tree; bounded technical acceptance is partial and still open.**
@@ -7,6 +9,8 @@
 **Architecture:** giữ Learning Operator, Gemini-first, tools read/prepare và deterministic owner lane. Dùng transcript nhỏ trong task JSON, same-task revision, typed reply và guarded recovery; không thêm turn framework, intent-note schema, Conversation service hay migration transcript.
 **Tech Stack:** TypeScript/NestJS, Zod, Prisma/PostgreSQL, native fetch/AbortSignal, Next/React, NexEdu components/tokens. No new external dependency, service, or database; Learning reuses the existing @lms/cache workspace package.
 **Spec:** yêu cầu Chat-First của PO và ảnh tham chiếu trong phiên này; [Master §0/§10–11](../roadmap/MASTER-PRODUCT-PLAN.md), [Technical Architecture](TECHNICAL-ARCHITECTURE.md). Đây là **plan active duy nhất**, thay backlog/closeout framing trước đây. [Execution Ledger](WP00-EXECUTION-LEDGER.md) và [archive](archive/IMPLEMENTATION-PLAN-AGENT-1-through-2026-10-23.md) giữ nguyên lịch sử.
+
+**Kế hoạch mở rộng riêng:** [AI Learning Companion Roadmap](AI-LEARNING-COMPANION-ROADMAP.md) quản lý chatbot công nghệ, grounding và trải nghiệm học tiếp theo (Plan 1 PARTIAL; Plan 2–4 NOT STARTED), kế thừa Agent 1 hiện có. Đây là phạm vi độc lập, không thay implementation/acceptance trong file này; **WP07 vẫn PARTIAL**, ledger lịch sử giữ nguyên. “Plan active duy nhất” trong file này chỉ phạm vi hoàn tất Agent 1.
 
 ## 1. Kết luận audit và giới hạn bằng chứng
 
@@ -266,7 +270,7 @@ Current request authorizes incremental Chat-First implementation, code/tests/res
 | Boundary | Current disposition |
 |---|---|
 | Product scope | Bounded one-task/one-action chat, public Skills discovery, limited capability/source-grounded reply, revision and exact confirmation. No general tutoring or infinite session. |
-| Coverage | Normal development profile currently enables Java, SQL and Python. Verify each against current public Course data; do not infer Spring Boot coverage or bypass manifest. |
+| Coverage | Current published Course Catalog determines eligible Skill Roadmaps dynamically. Verify source content and coverage through native owner preparation; Java/SQL/Python are development examples only. |
 | Transcript | Cap only the serialized `payload.messages` array at 8,000 UTF-8 bytes. Initial `payload.goal` is separate (max 4,000 chars) and TaskView projects it first. Current admission reserves 3,200 serialized bytes for an assistant reply capped at 1,000 chars. No transcript migration, 32KiB/16-turn policy or intentNotes. Keep 24h/7d/30d retention and no private-history ingestion. |
 | Provider | Free-only; 15s per decision and 8/12/120s task bounds remain. No budget increase. Redis reservation across process restart has technical probe evidence; live Gemini availability/headroom and failover remain unproven. |
 | Confirmation | Only the exact proposal card action grants the native owner write. Chat text such as “ok” is not confirmation. |

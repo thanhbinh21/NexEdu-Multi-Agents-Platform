@@ -8,32 +8,12 @@ import { OperatorTools, type OperatorToolContext } from '../../src/learning-oper
 import { prepareSkillsCreate } from '../../src/roadmap/personal-roadmap-skills.js';
 import type { RoadmapCatalogSnapshot } from '@lms/types';
 
-const env = {
-  NODE_ENV: 'development',
-  NEXEDU_OPERATOR_ENABLED: 'true', NEXEDU_OPERATOR_ALLOW_APPLY: 'true', NEXEDU_OPERATOR_PROVIDER: 'groq', NEXEDU_OPERATOR_PROVIDER_OPERATION_APPROVED: 'true',
-  NEXEDU_OPERATOR_MODEL: 'openai/gpt-oss-120b', NEXEDU_OPERATOR_API_KEY: 'provider-test-key',
-  NEXEDU_OPERATOR_PROFILE_VERSION: 'profile-v1', NEXEDU_OPERATOR_MANIFEST_VERSION: 'manifest-v1', NEXEDU_OPERATOR_TERMS_VERSION: 'terms-v1',
-  NEXEDU_OPERATOR_DISCLOSURE: 'Reviewed learning context is sent to Groq.',
-  NEXEDU_OPERATOR_INPUT_USD_PER_1M_TOKENS: '0.15', NEXEDU_OPERATOR_OUTPUT_USD_PER_1M_TOKENS: '0.60',
-  NEXEDU_OPERATOR_PRICING_VERSION: 'pricing-v1', NEXEDU_OPERATOR_TASK_BUDGET_USD_MICROS: '1000000',
-  NEXEDU_OPERATOR_ACTOR_DAILY_BUDGET_USD_MICROS: '1000000', NEXEDU_OPERATOR_GLOBAL_DAILY_BUDGET_USD_MICROS: '20000000',
-  NEXEDU_OPERATOR_EVAL_BATCH_BUDGET_USD_MICROS: '15000000', NEXEDU_OPERATOR_RESERVATION_TTL_MS: '30000',
-  NEXEDU_OPERATOR_INPUT_TOKEN_BOUND_VERSION: 'utf8-bound-v1', NEXEDU_OPERATOR_MAX_INPUT_TOKENS: '12000',
-  NEXEDU_OPERATOR_MAX_OUTPUT_TOKENS: '2000', NEXEDU_OPERATOR_MAX_CALLS: '8', NEXEDU_OPERATOR_MAX_TOOLS: '12',
-  NEXEDU_OPERATOR_MAX_ACTIVE_MS: '120000', NEXEDU_OPERATOR_VERSION: 'policy-v1',
-  NEXEDU_OPERATOR_MANIFEST_IDS: 'manifest-a', NEXEDU_OPERATOR_ALLOWED_ACTORS: 'actor-a',
-  NEXEDU_OPERATOR_CAPACITY_APPROVED: 'true', NEXEDU_OPERATOR_STORAGE_APPROVED: 'true',
-  NEXEDU_OPERATOR_CONFIRMATION_APPROVED: 'true', NEXEDU_OPERATOR_MAX_LIVE_TASKS: '20',
-  NEXEDU_OPERATOR_MAX_ACTOR_TASKS: '1', NEXEDU_OPERATOR_MAX_SLOTS: '2',
-  NEXEDU_OPERATOR_TASK_TTL_MS: '86400000', NEXEDU_OPERATOR_WORKING_TTL_MS: '604800000',
-  NEXEDU_OPERATOR_METADATA_TTL_MS: '2592000000', NEXEDU_OPERATOR_LEASE_MS: '30000',
-};
-const loadedPolicy = loadOperatorPolicy(env);
-// Fake transport fixture: this exercises request/response handling only. Production policy stays fail-closed.
+const loadedPolicy = loadOperatorPolicy({});
+// Fake transport fixture; it grants no runtime provider operation.
 const policy = {
-  ...loadedPolicy,
-  providerEnabled: true,
-  provider: { ...loadedPolicy.provider, id: 'groq' as const, maxProtocolBytes: 48_000 },
+  ...loadedPolicy, version: 'policy-v1', providerEnabled: true,
+  provider: { ...loadedPolicy.provider, id: 'groq' as const, model: 'openai/gpt-oss-120b',
+    apiKey: 'provider-test-key', profileVersion: 'profile-v1', maxInputTokens: 12000, maxProtocolBytes: 48000 },
 };
 const decision = { kind: 'tool', name: 'search_skills', args: { query: 'typescript', page: 1, limit: 8 } };
 const input = {
@@ -114,7 +94,7 @@ describe('OperatorProvider', () => {
     const id = `roadmap.${skill}`;
     const tools = new OperatorTools({ prepareSkillsCreate: async (_actor, input, snapshot) => prepareSkillsCreate(snapshot!, input) },
       { getPublicRoadmapCatalog: async () => catalog });
-    const ctx: OperatorToolContext = { actorId: 'public-fixture', manifestIds: [id], observedRefs: [], observedSkills: {}, observedItems: [], readSkills: [], candidates: {} };
+    const ctx: OperatorToolContext = { actorId: 'public-fixture', observedRefs: [], observedSkills: {}, observedItems: [], readSkills: [], candidates: {} };
     const observations: Array<{ name: string; observation: unknown }> = [];
     const requests: number[] = [];
     const scopeBytes: number[] = [];

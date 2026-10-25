@@ -16,11 +16,8 @@ export async function initCache(redisUrl: string): Promise<void> {
     socket: {
       tls: redisUrl.startsWith('rediss://'),
       reconnectStrategy: (retries) => {
-        if (retries > 3) {
-          logger.warn('[Cache Redis] Qua 3 lan retry ket noi that bai — ngung thu lai de tranh spam log');
-          return false; // Ngung retry vo tan khi Redis host khong ton tai
-        }
-        return Math.min(retries * 500, 2000);
+        // Bounded reconnect backoff to gracefully recover when Upstash serverless closes idle sockets
+        return Math.min(retries * 500, 3000);
       },
     },
   }) as RedisClientType;

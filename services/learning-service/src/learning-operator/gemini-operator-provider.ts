@@ -1,6 +1,7 @@
+import { AI_POLICY } from '../ai/ai-policy.js';
 import { createHash } from 'node:crypto';
 import { operatorDecisionSchema, type BoundedOperatorInput } from '@lms/types';
-import type { OperatorPolicy, GeminiProjectProfile, GeminiRouteModel } from './operator-policy.js';
+import type { OperatorPolicy, GeminiProjectProfile, GeminiRouteConfig, GeminiRouteModel } from './operator-policy.js';
 import type { GeminiQuotaStore } from './gemini-quota-store.js';
 import {
   cancelResponseBody, compactOperatorCheckpoint, normalizeOptionalFields, OPERATOR_SYSTEM_PROMPT, OperatorProviderError,
@@ -15,6 +16,69 @@ export type GeminiProviderDecisionResult = ProviderDecisionResult & {
   failoverChain?: string[];
 };
 
+export type GeminiFunctionProviderConfig = {
+  enabled: boolean;
+  profileVersion: string;
+  apiKey: string;
+  maxInputTokens: number;
+  maxProtocolBytes: number;
+  maxOutputTokens: number;
+  route: GeminiRouteConfig;
+};
+
+export type GeminiFunctionCallInput = {
+  systemPrompt: string;
+  prompt: unknown;
+  declarations: Array<{ name: string; description: string; parameters: Record<string, unknown> }>;
+  allowedFunctionNames: string[];
+  maxInputTokens: number;
+  maxProtocolBytes: number;
+  maxOutputTokens: number;
+};
+
+export type GeminiFunctionCallResult = {
+  functionCall: { name: string; args: Record<string, unknown> };
+  usage: { inputTokens: number; outputTokens: number };
+  providerRequestId?: string;
+  rawResponseHash: string;
+  model?: string;
+  projectId?: string;
+  failoverChain?: string[];
+};
+
+/** Build the exact Gemini payloads shared by countTokens and generateContent. */
+export function buildGeminiFunctionCallBodies(
+  input: GeminiFunctionCallInput,
+  model: string,
+  maxOutputTokens: number,
+): { requestBody: string; countRequestBody: string; protocolBytes: number } {
+  const basePayload = {
+    systemInstruction: { parts: [{ text: input.systemPrompt }] },
+    contents: [{ parts: [{ text: json(input.prompt) }] }],
+    tools: [{ functionDeclarations: input.declarations }],
+    toolConfig: { functionCallingConfig: { mode: 'ANY', allowedFunctionNames: input.allowedFunctionNames } },
+    generationConfig: {
+      candidateCount: 1,
+      maxOutputTokens,
+      temperature: model === AI_POLICY.geminiRoles.lightweight ? 1 : 0,
+      ...(model.startsWith('gemini-3.')
+        ? { thinkingConfig: { thinkingLevel: model === AI_POLICY.geminiRoles.advanced ? 'LOW' : 'MINIMAL' } }
+        : { thinkingConfig: { thinkingBudget: 0 } }),
+    },
+  };
+  const requestBody = json(basePayload);
+  const countRequestBody = json({ generateContentRequest: { model: `models/${model}`, ...basePayload } });
+  return {
+    requestBody,
+    countRequestBody,
+    protocolBytes: Math.max(Buffer.byteLength(requestBody, 'utf8'), Buffer.byteLength(countRequestBody, 'utf8')),
+  };
+}
+
+type GeminiProviderPolicy = Pick<OperatorPolicy, 'providerEnabled' | 'version' | 'geminiRoute'> & {
+  provider: Pick<OperatorPolicy['provider'], 'id' | 'apiKey' | 'model' | 'maxInputTokens' | 'maxProtocolBytes' | 'maxOutputTokens'>;
+};
+
 interface ModelRuntimeRecord {
   minuteWindow: number;
   minuteRequests: number;
@@ -27,8 +91,8 @@ interface ModelRuntimeRecord {
 }
 
 const GEMINI_API_ROOT = 'https://generativelanguage.googleapis.com/v1beta';
-const TIMEOUT_MS = 15_000;
-const SUPPORTED_GEMINI_MODELS = new Set(['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.5-flash-lite', 'gemini-3.8-flash']);
+const TIMEOUT_MS = AI_POLICY.geminiFunctionTimeoutMs;
+const SUPPORTED_GEMINI_MODELS = new Set<string>(AI_POLICY.geminiModels);
 const SHARED_MODEL_STATES = new Map<string, ModelRuntimeRecord>();
 
 export function getPacificDayString(now = Date.now()): string {
@@ -77,7 +141,7 @@ function json(value: unknown): string {
     if (encoded === undefined) throw new Error();
     return encoded;
   } catch {
-    throw new OperatorProviderError('INPUT_TOO_LARGE');
+    throw new OperatorProviderError('INPUT_TOO_LARGE', undefined, undefined, undefined, undefined, true);
   }
 }
 
@@ -159,14 +223,31 @@ function normalizeGeminiBodyReadError(
 
 export class GeminiOperatorProvider {
   private readonly modelStates: Map<string, ModelRuntimeRecord>;
+  private readonly policy: GeminiProviderPolicy;
+  private readonly companionConfig?: GeminiFunctionProviderConfig;
 
   constructor(
-    private readonly policy: OperatorPolicy,
+    policy: OperatorPolicy | GeminiFunctionProviderConfig,
     private readonly fetcher: typeof fetch = fetch,
     private readonly apiKeyResolver?: GeminiApiKeyResolver,
     modelStates?: Map<string, ModelRuntimeRecord>,
     private readonly quotaStore?: GeminiQuotaStore,
   ) {
+    if ('route' in policy) {
+      this.companionConfig = policy;
+      this.policy = {
+        providerEnabled: policy.enabled,
+        version: policy.profileVersion,
+        geminiRoute: policy.route,
+        provider: {
+          id: 'gemini', apiKey: policy.apiKey, model: policy.route.chain[0],
+          maxInputTokens: policy.maxInputTokens, maxProtocolBytes: policy.maxProtocolBytes,
+          maxOutputTokens: policy.maxOutputTokens,
+        },
+      };
+    } else {
+      this.policy = policy;
+    }
     this.modelStates = modelStates ?? SHARED_MODEL_STATES;
   }
 
@@ -287,27 +368,6 @@ export class GeminiOperatorProvider {
     }
   }
 
-  private hasProjectCapacity(project: GeminiProjectProfile, now = Date.now()): boolean {
-    const chain = this.policy.geminiRoute?.chain ?? ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.8-flash'];
-    return chain.some(model => this.checkModelAvailability(project, model, now).available);
-  }
-
-  private selectProject(preferredProjectId?: string, now = Date.now()): GeminiProjectProfile | undefined {
-    const route = this.policy.geminiRoute;
-    if (!route || !route.enabled || route.projects.length === 0) return undefined;
-    const eligible = route.projects.filter(p => p.enabled && p.verified && p.authorized && p.freeTier);
-    if (eligible.length === 0) return undefined;
-
-    if (preferredProjectId) {
-      const preferred = eligible.find(p => p.projectId === preferredProjectId);
-      if (preferred && this.hasProjectCapacity(preferred, now)) return preferred;
-    }
-
-    for (const project of eligible) {
-      if (this.hasProjectCapacity(project, now)) return project;
-    }
-    return undefined;
-  }
 
   private resolveApiKey(project: GeminiProjectProfile): string {
     if (this.apiKeyResolver) {
@@ -330,39 +390,21 @@ export class GeminiOperatorProvider {
   private async callModel(
     model: string,
     apiKey: string,
-    input: BoundedOperatorInput,
+    input: GeminiFunctionCallInput,
     maxInputTokens: number,
     maxProtocolBytes: number,
     maxOutputTokens: number,
     signal: AbortSignal,
     project?: GeminiProjectProfile,
-  ): Promise<ProviderDecisionResult> {
-    if (!SUPPORTED_GEMINI_MODELS.has(model)) throw new OperatorProviderError('MODEL_NOT_QUALIFIED');
+    failoverPolicy: 'operator' | 'pre-dispatch-only' = 'operator',
+  ): Promise<GeminiFunctionCallResult> {
+    if (!SUPPORTED_GEMINI_MODELS.has(model)) throw new OperatorProviderError('MODEL_NOT_QUALIFIED', undefined, undefined, undefined, undefined, true);
 
-    const contents = [{ parts: [{ text: json({
-      reviewedGoal: input.reviewedGoal,
-      checkpoint: compactOperatorCheckpoint(input.checkpoint),
-    }) }] }];
-    const basePayload = {
-      systemInstruction: { parts: [{ text: OPERATOR_SYSTEM_PROMPT }] },
-      contents,
-      tools: [{ functionDeclarations }],
-      toolConfig: { functionCallingConfig: { mode: 'ANY', allowedFunctionNames: functionNames } },
-      generationConfig: {
-        candidateCount: 1,
-        maxOutputTokens,
-        temperature: model === 'gemini-3.1-flash-lite' ? 1 : 0,
-        ...(model.startsWith('gemini-3.')
-          ? { thinkingConfig: { thinkingLevel: model === 'gemini-3.8-flash' ? 'LOW' : 'MINIMAL' } }
-          : { thinkingConfig: { thinkingBudget: 0 } }),
-      },
-    };
-    const requestBody = json(basePayload);
-    const countRequestBody = json({ generateContentRequest: { model: `models/${model}`, ...basePayload } });
-    if (Buffer.byteLength(requestBody, 'utf8') > maxProtocolBytes || Buffer.byteLength(countRequestBody, 'utf8') > maxProtocolBytes) {
-      throw new OperatorProviderError('INPUT_TOO_LARGE');
+    const { requestBody, countRequestBody, protocolBytes } = buildGeminiFunctionCallBodies(input, model, maxOutputTokens);
+    if (protocolBytes > maxProtocolBytes) {
+      throw new OperatorProviderError('INPUT_TOO_LARGE', undefined, undefined, undefined, undefined, true);
     }
-    if (signal.aborted) throw new OperatorProviderError('PROVIDER_TIMEOUT');
+    if (signal.aborted) throw new OperatorProviderError('PROVIDER_TIMEOUT', undefined, undefined, undefined, undefined, true);
     const requestSignal = signal;
 
     const call = async (action: 'countTokens' | 'generateContent', body: string): Promise<Response> => {
@@ -409,7 +451,7 @@ export class GeminiOperatorProvider {
       const availability = this.checkModelAvailability(project, routeModel, Date.now(), countedTokens as number);
       if (!availability.available) {
         throw new OperatorProviderError('LOCAL_QUOTA_DENIED', undefined, undefined, undefined, undefined, true,
-          { phase: 'countTokens', failoverEligible: true });
+          { phase: 'countTokens', failoverEligible: false });
       }
       if (this.quotaStore) {
         let reservation;
@@ -424,12 +466,12 @@ export class GeminiOperatorProvider {
           }), requestSignal, true);
         } catch (error) {
           if (error instanceof OperatorProviderError && error.code === 'PROVIDER_TIMEOUT') throw error;
-          throw new OperatorProviderError('LOCAL_QUOTA_DENIED', undefined, undefined, undefined, undefined, true,
+          throw new OperatorProviderError('UNAVAILABLE', undefined, undefined, undefined, undefined, true,
             { phase: 'generateContent', failoverEligible: false });
         }
         if (!reservation.reserved) {
           throw new OperatorProviderError('LOCAL_QUOTA_DENIED', undefined, undefined, undefined, undefined, true,
-            { phase: 'generateContent', failoverEligible: true });
+            { phase: 'generateContent', failoverEligible: false });
         }
       }
       this.reserveModelCapacity(project.projectId, routeModel, countedTokens as number);
@@ -439,18 +481,21 @@ export class GeminiOperatorProvider {
     try {
       response = await call('generateContent', requestBody);
     } catch (error) {
-      if (project) {
-        this.settleAmbiguousUsage(project.projectId, routeModel, countedTokens as number, maxOutputTokens);
-      }
+      if (project) this.settleAmbiguousUsage(project.projectId, routeModel, countedTokens as number, maxOutputTokens);
       throw error;
     }
 
     if (!response.ok) {
       await cancelResponseBody(response);
       if (project) {
-        this.releaseModelReservation(project.projectId, routeModel, countedTokens as number);
+        if (failoverPolicy === 'pre-dispatch-only' && response.status >= 500) {
+          this.settleAmbiguousUsage(project.projectId, routeModel, countedTokens as number, maxOutputTokens);
+        } else {
+          this.releaseModelReservation(project.projectId, routeModel, countedTokens as number);
+        }
       }
-      throw new OperatorProviderError('PROVIDER_HTTP_ERROR', undefined, response.status, undefined, boundedRetryAfterMs(response), false,
+      const rejectedBeforeInference = failoverPolicy === 'pre-dispatch-only' && response.status === 429;
+      throw new OperatorProviderError('PROVIDER_HTTP_ERROR', undefined, response.status, undefined, boundedRetryAfterMs(response), rejectedBeforeInference,
         { phase: 'generateContent', failoverEligible: [404, 429, 503].includes(response.status) });
     }
 
@@ -458,9 +503,7 @@ export class GeminiOperatorProvider {
     try {
       rawBody = await readBounded(response, requestSignal);
     } catch (error) {
-      if (project) {
-        this.settleAmbiguousUsage(project.projectId, routeModel, countedTokens as number, maxOutputTokens);
-      }
+      if (project) this.settleAmbiguousUsage(project.projectId, routeModel, countedTokens as number, maxOutputTokens);
       throw normalizeGeminiBodyReadError(error, 'generateContent', requestSignal);
     }
     const rawResponseHash = createHash('sha256').update(rawBody).digest('hex');
@@ -484,149 +527,144 @@ export class GeminiOperatorProvider {
       throw new OperatorProviderError('PROVIDER_RESPONSE_INVALID', actualUsage);
     }
     const part = candidate.content.parts[0];
-    if (!isRecord(part) || !isRecord(part.functionCall) || typeof part.functionCall.name !== 'string' || !isRecord(part.functionCall.args)) {
+    if (!isRecord(part) || !isRecord(part.functionCall) || typeof part.functionCall.name !== 'string'
+      || !isRecord(part.functionCall.args) || !input.allowedFunctionNames.includes(part.functionCall.name)) {
       if (project) this.settleModelUsage(project.projectId, routeModel, actualUsage, countedTokens as number);
       throw new OperatorProviderError('PROVIDER_RESPONSE_INVALID', actualUsage);
     }
-    const { name, args } = part.functionCall as { name: string; args: Record<string, unknown> };
+
+    if (project) this.settleModelUsage(project.projectId, routeModel, actualUsage, countedTokens as number);
+    return {
+      functionCall: { name: part.functionCall.name, args: part.functionCall.args },
+      usage: actualUsage,
+      providerRequestId: typeof envelope.responseId === 'string' && /^[a-zA-Z0-9_-]{1,200}$/u.test(envelope.responseId) ? envelope.responseId : undefined,
+      rawResponseHash,
+    };
+  }
+
+  private async dispatchFunctionCall(
+    input: GeminiFunctionCallInput,
+    signal: AbortSignal,
+    failoverPolicy: 'operator' | 'pre-dispatch-only',
+    preferredProjectId?: string,
+  ): Promise<GeminiFunctionCallResult> {
+    const provider = this.policy.provider;
+    const { maxInputTokens, maxProtocolBytes, maxOutputTokens } = provider;
+    if (!maxInputTokens || !maxProtocolBytes || !maxOutputTokens
+      || ![input.maxInputTokens, input.maxProtocolBytes, input.maxOutputTokens].every(Number.isSafeInteger)
+      || input.maxInputTokens <= 0 || input.maxProtocolBytes <= 0 || input.maxOutputTokens <= 0) {
+      throw new OperatorProviderError('PROVIDER_DISABLED', undefined, undefined, undefined, undefined, true);
+    }
+    const boundedInput = {
+      ...input,
+      maxInputTokens: Math.min(input.maxInputTokens, maxInputTokens),
+      maxProtocolBytes: Math.min(input.maxProtocolBytes, maxProtocolBytes),
+      maxOutputTokens: Math.min(input.maxOutputTokens, maxOutputTokens),
+    };
+    if (boundedInput.maxInputTokens <= 0 || boundedInput.maxProtocolBytes <= 0 || boundedInput.maxOutputTokens <= 0) {
+      throw new OperatorProviderError('PROVIDER_DISABLED', undefined, undefined, undefined, undefined, true);
+    }
+
+    const route = this.policy.geminiRoute;
+    const useRoute = Boolean(route && route.enabled && route.projects.length > 0);
+    if (!useRoute) {
+      if (!provider.apiKey) throw new OperatorProviderError('PROVIDER_DISABLED', undefined, undefined, undefined, undefined, true);
+      return this.callModel(provider.model, provider.apiKey, boundedInput, boundedInput.maxInputTokens,
+        boundedInput.maxProtocolBytes, boundedInput.maxOutputTokens, signal, undefined, failoverPolicy);
+    }
+
+    const eligible = route!.projects.filter(project => project.enabled && project.verified && project.authorized && project.freeTier);
+    if (eligible.length === 0) {
+      throw new OperatorProviderError('LOCAL_QUOTA_DENIED', undefined, undefined, undefined, undefined, true,
+        { failoverEligible: true });
+    }
+    const project = preferredProjectId ? eligible.find(candidate => candidate.projectId === preferredProjectId) : eligible[0];
+    if (!project) throw new OperatorProviderError('PROVIDER_DISABLED', undefined, undefined, undefined, undefined, true);
+    const selectedModel = failoverPolicy === 'operator' ? provider.model : route!.chain[0];
+    if (!route!.chain.includes(selectedModel as GeminiRouteModel)) {
+      throw new OperatorProviderError('MODEL_NOT_QUALIFIED', undefined, undefined, undefined, undefined, true);
+    }
+    const model = selectedModel as GeminiRouteModel;
+    const apiKey = this.resolveApiKey(project);
+    if (!apiKey) throw new OperatorProviderError('PROVIDER_DISABLED', undefined, undefined, undefined, undefined, true);
+    if (!this.checkModelAvailability(project, model).available) {
+      throw new OperatorProviderError('LOCAL_QUOTA_DENIED', undefined, undefined, undefined, undefined, true,
+        { phase: 'countTokens', failoverEligible: false });
+    }
+    try {
+      const result = await this.callModel(model, apiKey, boundedInput, boundedInput.maxInputTokens,
+        boundedInput.maxProtocolBytes, boundedInput.maxOutputTokens, signal, project, failoverPolicy);
+      return { ...result, model, projectId: project.projectId };
+    } catch (error) {
+      const callerCancelled = signal.aborted && signal.reason?.name !== 'TimeoutError';
+      if (error instanceof OperatorProviderError && !callerCancelled
+        && (error.httpStatus === 429 || error.failoverEligible || error.phase === 'generateContent'
+          && ['PROVIDER_TIMEOUT', 'PROVIDER_NETWORK_ERROR'].includes(error.code))) {
+        const delay = this.recordModelFailure(project.projectId, model, error);
+        // UNKNOWN dispatches keep their reservation; cooldown never authorizes a replacement call.
+        try { void this.quotaStore?.recordCooldown(project.projectId, model, Date.now(), delay).catch(() => undefined); }
+        catch { /* Preserve the original provider outcome if the quota store fails. */ }
+      }
+      throw error;
+    }
+  }
+
+  async generateFunctionCall(input: GeminiFunctionCallInput, signal: AbortSignal): Promise<GeminiFunctionCallResult> {
+    const route = this.companionConfig?.route;
+    if (!this.companionConfig?.enabled || !route?.enabled || !this.quotaStore
+      || this.policy.provider.id !== 'gemini' || input.declarations.length !== 1
+      || input.declarations[0]?.name !== 'answer_learning'
+      || input.allowedFunctionNames.length !== 1 || input.allowedFunctionNames[0] !== 'answer_learning') {
+      throw new OperatorProviderError('PROVIDER_DISABLED', undefined, undefined, undefined, undefined, true);
+    }
+    const decisionSignal = AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]);
+    return this.dispatchFunctionCall(input, decisionSignal, 'pre-dispatch-only');
+  }
+
+  async decide(input: BoundedOperatorInput, signal: AbortSignal): Promise<GeminiProviderDecisionResult> {
+    if (!this.policy.providerEnabled || this.policy.provider.id !== 'gemini') {
+      throw new OperatorProviderError('PROVIDER_DISABLED', undefined, undefined, undefined, undefined, true);
+    }
+    if (input.policyVersion !== this.policy.version) {
+      throw new OperatorProviderError('POLICY_MISMATCH', undefined, undefined, undefined, undefined, true);
+    }
+    const provider = this.policy.provider;
+    if (!provider.maxInputTokens || !provider.maxProtocolBytes || !provider.maxOutputTokens) {
+      throw new OperatorProviderError('PROVIDER_DISABLED', undefined, undefined, undefined, undefined, true);
+    }
+
+    const request: GeminiFunctionCallInput = {
+      systemPrompt: OPERATOR_SYSTEM_PROMPT,
+      prompt: { reviewedGoal: input.reviewedGoal, checkpoint: compactOperatorCheckpoint(input.checkpoint) },
+      declarations: functionDeclarations,
+      allowedFunctionNames: functionNames,
+      maxInputTokens: provider.maxInputTokens,
+      maxProtocolBytes: provider.maxProtocolBytes,
+      maxOutputTokens: provider.maxOutputTokens,
+    };
+    const decisionSignal = AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]);
+    const preferredProjectId = isRecord(input.checkpoint) && typeof (input.checkpoint as Record<string, unknown>).projectId === 'string'
+      ? (input.checkpoint as Record<string, string>).projectId : undefined;
+    const result = await this.dispatchFunctionCall(request, decisionSignal, 'operator', preferredProjectId);
+    const { name, args } = result.functionCall;
     const parsedDecision = name === 'search_skills' || name === 'read_skill' || name === 'read_item' || name === 'preview_skills'
       ? { kind: 'tool', name, args }
       : name === 'present_candidate' ? { kind: 'present', ...args }
         : name === 'ask_user' ? { kind: 'ask', ...args }
           : name === 'reply_to_user' ? { kind: 'reply', ...args }
             : name === 'stop_operator' ? { kind: 'stop', ...args } : undefined;
-    if (!parsedDecision) {
-      if (project) this.settleModelUsage(project.projectId, routeModel, actualUsage, countedTokens as number);
-      throw new OperatorProviderError('PROVIDER_RESPONSE_INVALID', actualUsage);
-    }
+    if (!parsedDecision) throw new OperatorProviderError('PROVIDER_RESPONSE_INVALID', result.usage);
     const decision = operatorDecisionSchema.safeParse(normalizeOptionalFields(parsedDecision));
-    if (!decision.success) {
-      if (project) this.settleModelUsage(project.projectId, routeModel, actualUsage, countedTokens as number);
-      throw new OperatorProviderError('INVALID_DECISION', actualUsage);
-    }
-
-    if (project) {
-      this.settleModelUsage(project.projectId, routeModel, actualUsage, countedTokens as number);
-    }
-
+    if (!decision.success) throw new OperatorProviderError('INVALID_DECISION', result.usage);
     return {
       decision: decision.data,
-      usage: actualUsage,
-      providerRequestId: typeof envelope.responseId === 'string' && /^[a-zA-Z0-9_-]{1,200}$/u.test(envelope.responseId) ? envelope.responseId : undefined,
+      usage: result.usage,
+      providerRequestId: result.providerRequestId,
       providerStatus: 'OK',
-      rawResponseHash,
+      rawResponseHash: result.rawResponseHash,
+      model: result.model,
+      projectId: result.projectId,
+      failoverChain: result.failoverChain,
     };
-  }
-
-  async decide(input: BoundedOperatorInput, signal: AbortSignal): Promise<GeminiProviderDecisionResult> {
-    if (!this.policy.providerEnabled || this.policy.provider.id !== 'gemini') throw new OperatorProviderError('PROVIDER_DISABLED');
-    if (input.policyVersion !== this.policy.version) throw new OperatorProviderError('POLICY_MISMATCH');
-
-    const decisionSignal = AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]);
-
-    const route = this.policy.geminiRoute;
-    const useRoute = Boolean(route && route.enabled && route.projects.length > 0);
-
-    if (!useRoute) {
-      const { model, apiKey, maxInputTokens, maxProtocolBytes, maxOutputTokens } = this.policy.provider;
-      if (!apiKey || !maxInputTokens || !maxProtocolBytes || !maxOutputTokens) throw new OperatorProviderError('PROVIDER_DISABLED');
-      return await this.callModel(model, apiKey, input, maxInputTokens, maxProtocolBytes, maxOutputTokens, decisionSignal);
-    }
-
-    const eligible = route!.projects.filter(p => p.enabled && p.verified && p.authorized && p.freeTier);
-    if (eligible.length === 0) {
-      throw new OperatorProviderError('LOCAL_QUOTA_DENIED', undefined, undefined, undefined, undefined, true,
-        { failoverEligible: true });
-    }
-
-    const preferredProjectId = isRecord(input.checkpoint) && typeof (input.checkpoint as Record<string, unknown>).projectId === 'string'
-      ? (input.checkpoint as Record<string, string>).projectId : undefined;
-
-    const candidateProjects: GeminiProjectProfile[] = [];
-    if (preferredProjectId) {
-      const preferred = eligible.find(p => p.projectId === preferredProjectId);
-      if (preferred) candidateProjects.push(preferred);
-    }
-    for (const p of eligible) {
-      if (!candidateProjects.some(cp => cp.projectId === p.projectId)) {
-        candidateProjects.push(p);
-      }
-    }
-
-    const { maxInputTokens, maxProtocolBytes, maxOutputTokens } = this.policy.provider;
-    if (!maxInputTokens || !maxProtocolBytes || !maxOutputTokens) throw new OperatorProviderError('PROVIDER_DISABLED');
-
-    const chain = route!.chain;
-    let lastError: OperatorProviderError | undefined;
-    const failoverHops: string[] = [];
-
-    for (const project of candidateProjects) {
-      if (decisionSignal.aborted) throw new OperatorProviderError('PROVIDER_TIMEOUT');
-      const apiKey = this.resolveApiKey(project);
-      if (!apiKey) continue;
-
-      for (const model of chain) {
-        if (decisionSignal.aborted) throw new OperatorProviderError('PROVIDER_TIMEOUT');
-        const availability = this.checkModelAvailability(project, model);
-        if (!availability.available) {
-          failoverHops.push(`${model}:${availability.reason}`);
-          continue;
-        }
-
-        try {
-          const result = await this.callModel(model, apiKey, input, maxInputTokens, maxProtocolBytes, maxOutputTokens, decisionSignal, project);
-          return {
-            ...result,
-            model,
-            projectId: project.projectId,
-            failoverChain: failoverHops.length ? failoverHops : undefined,
-          };
-        } catch (error) {
-          if (error instanceof OperatorProviderError && error.code === 'LOCAL_QUOTA_DENIED'
-            && error.notDispatched && error.failoverEligible) {
-            lastError = error;
-            failoverHops.push(`${model}:LOCAL_QUOTA_DENIED`);
-            continue;
-          }
-          const isCallerCancellation = decisionSignal.aborted && decisionSignal.reason?.name !== 'TimeoutError';
-          const isAmbiguousGenerateFailure = error instanceof OperatorProviderError
-            && error.phase === 'generateContent' && !error.notDispatched
-            && ((error.code === 'PROVIDER_TIMEOUT' && !isCallerCancellation)
-              || (error.code === 'PROVIDER_NETWORK_ERROR' && !decisionSignal.aborted));
-          if (isAmbiguousGenerateFailure) {
-            if (!(error instanceof OperatorProviderError)) throw error;
-            const cooldownDelay = this.recordModelFailure(project.projectId, model, error);
-            if (this.quotaStore) {
-              try {
-                void this.quotaStore.recordCooldown(project.projectId, model, Date.now(), cooldownDelay).catch(() => undefined);
-              } catch {
-                // Preserve the ambiguous task result; cooldown persistence is best-effort after dispatch.
-              }
-            }
-            throw error;
-          }
-          if (error instanceof OperatorProviderError && error.failoverEligible) {
-            lastError = error;
-            const cooldownDelay = this.recordModelFailure(project.projectId, model, error);
-            if (this.quotaStore) {
-              try {
-                await awaitBeforeAbort(this.quotaStore.recordCooldown(project.projectId, model, Date.now(), cooldownDelay), decisionSignal, error.notDispatched);
-              } catch (cooldownError) {
-                if (cooldownError instanceof OperatorProviderError && cooldownError.code === 'PROVIDER_TIMEOUT') throw cooldownError;
-                // The generation already happened. Preserve that provider result; the next reservation fails closed if Redis stays unavailable.
-                throw error;
-              }
-            }
-            failoverHops.push(`${model}:${error.httpStatus ?? error.code}`);
-            continue;
-          }
-          throw error;
-        }
-      }
-    }
-
-    if (lastError) throw lastError;
-    throw new OperatorProviderError('LOCAL_QUOTA_DENIED', undefined, undefined, undefined, undefined, true,
-      { failoverEligible: true });
   }
 }

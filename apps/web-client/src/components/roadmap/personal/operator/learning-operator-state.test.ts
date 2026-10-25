@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canConfirmOperatorTask, canResumeOperatorTask, canSendOperatorFeedback, isOperatorAuthContextChanged, isOperatorTaskActive, isOperatorTaskId, operatorAutoPollDelay, operatorCommandHasTask, operatorCommandRejectionMessage, operatorTaskNeedsRecovery, operatorTraceSummary, readOperatorRecovery, readOperatorTaskId } from './learning-operator-state';
+import { operatorConfirmationBody, canConfirmOperatorTask, canResumeOperatorTask, canSendOperatorFeedback, isOperatorAuthContextChanged, isOperatorTaskActive, isOperatorTaskId, operatorAutoPollDelay, operatorCommandHasTask, operatorCommandRejectionMessage, operatorTaskNeedsRecovery, operatorTraceSummary, readOperatorRecovery, readOperatorTaskId } from './learning-operator-state';
 import type { OperatorTaskView } from '@lms/types';
 
 const task = (overrides: Partial<OperatorTaskView> = {}): OperatorTaskView => ({
@@ -107,4 +107,13 @@ describe('learning operator UI state', () => {
     expect(canResumeOperatorTask(task({ status: 'PARTIAL', proposal: undefined, outcome: { reason: 'NO_PROGRESS' } }))).toBe(false);
     expect(canResumeOperatorTask(task({ status: 'PARTIAL', outcome: { reason: 'UNAVAILABLE' } }))).toBe(false);
   });
+});
+
+it('builds the exact owner confirmation DTO from the current proposal', () => {
+  const current = task();
+  expect(operatorConfirmationBody(current, current.taskId)).toEqual({
+    requestId: current.taskId, expectedTaskRevision: 1, operationId: current.proposal!.operationId,
+    proposalRevision: 1, recipeHash: 'a'.repeat(64), effectiveHash: 'b'.repeat(64),
+  });
+  expect(() => operatorConfirmationBody(task({status: 'RUNNING'}), current.taskId)).toThrow();
 });

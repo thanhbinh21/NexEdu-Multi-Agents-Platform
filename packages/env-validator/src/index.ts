@@ -51,11 +51,6 @@ const paymentEnvSchema = z.object({
   SEPAY_API_TOKEN: z.string().min(1, 'SEPAY_API_TOKEN is required'),
   SEPAY_VERIFY_TIMEOUT: z.string().min(1).optional(),
   PAYMENT_CURRENCY: z.string().default('VND'),
-  PAYMENT_TIMEOUT: z.string().default('15'),
-  PAYMENT_VERSION: z.string().default('2.1.0'),
-  PAYMENT_COMMAND: z.string().default('pay'),
-  PAYMENT_LOCALE: z.string().default('vn'),
-  PAYMENT_ORDER_TYPE: z.string().default('other'),
   PAYMENT_INSTRUCTOR_SHARE_RATIO: z
     .string()
     .refine((value) => {

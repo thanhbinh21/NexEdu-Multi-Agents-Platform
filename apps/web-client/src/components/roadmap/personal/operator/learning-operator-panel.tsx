@@ -442,7 +442,7 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
   const proposalEdited = !!task?.proposal && (title.trim() !== task.proposal.title
     || selectedSkills.join('|') !== task.proposal.skillRoadmapIds.join('|'));
   const skillResults = useMemo(() => dataset && capabilities
-    ? searchCareerCatalog(dataset, skillQuery, 8, { roadmapIds: capabilities.manifestIds, includeItems: false }) : [],
+    ? searchCareerCatalog(dataset, skillQuery, 8, { includeItems: false }) : [],
   [dataset, capabilities, skillQuery]);
   const selectedSkillLabels = new Map((dataset?.roadmaps ?? []).map((roadmap) => [roadmap.id, roadmap.title]));
   const previewLabels = Object.fromEntries((documentData?.placements ?? []).map((placement) => {
@@ -833,7 +833,7 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
                                   )}
                                 </ul>
                               )}
-                              <p className="text-xs text-muted-foreground">Chỉ các roadmap kỹ năng công khai trong manifest hiện tại mới xuất hiện. Mọi thay đổi cần được máy chủ xem trước lại.</p>
+                              <p className="text-xs text-muted-foreground">Các roadmap kỹ năng đã xuất bản trong Catalog hiện tại sẽ xuất hiện. Mọi thay đổi cần được máy chủ xem trước lại.</p>
                             </fieldset>
                                 <Button type="button" variant="outline" className="w-fit rounded-xl" disabled={busy || !!pending || !capabilities?.enabled || taskLookupTerminal || !title.trim() || selectedSkills.length === 0 || !proposalEdited}
                                   loading={busy} onClick={reviseProposal}>Cập nhật bản xem trước</Button>

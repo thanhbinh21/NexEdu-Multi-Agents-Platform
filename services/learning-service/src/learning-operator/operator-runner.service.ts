@@ -140,7 +140,7 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
       }
       if (task.kind === 'ARCHIVE_CREATED_PLAN') { await this.prepareArchive(actor, task, lease); return; }
       const checkpoint: Checkpoint = task.checkpoint as unknown as Checkpoint ?? {
-        context: { actorId: actor.userId, manifestIds: this.tasks.policy.manifestIds, observedRefs: [], observedSkills: {}, observedItems: [], readSkills: [], candidates: {} }, observations: [],
+        context: { actorId: actor.userId, observedRefs: [], observedSkills: {}, observedItems: [], readSkills: [], candidates: {} }, observations: [],
       };
       const payload = (task.payload ?? {}) as Record<string, unknown>;
       const storedMessages = Array.isArray(payload.messages) ? payload.messages.filter((row): row is OperatorTaskMessage =>
@@ -209,8 +209,7 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
           const skills: Array<{ roadmapId: string; title: string; scopeRead: boolean }> = [];
           for (const skill of Object.values(checkpoint.context.observedSkills)) {
             const ref = skill.catalogRef;
-            if (ref?.kind !== 'ROADMAP' || !checkpoint.context.manifestIds.includes(ref.id)
-              || !this.tasks.policy.manifestIds.includes(ref.id) || skills.some(row => row.roadmapId === ref.id)) continue;
+            if (ref?.kind !== 'ROADMAP' || skills.some(row => row.roadmapId === ref.id)) continue;
             const title = typeof skill.label === 'string' ? maskOperatorGoal(skill.label).trim().slice(0, 120) : '';
             if (!title) continue;
             skills.push({ roadmapId: ref.id, title, scopeRead: checkpoint.context.readSkills.includes(ref.id) });
@@ -334,7 +333,7 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
         .flatMap(skill => skill.catalogRef?.kind === 'ROADMAP' ? [skill.catalogRef.id] : []))].slice(0, 3);
     }
     if (!roadmapIds.length) {
-      checkpoint.question = 'I could not find a matching Skill in the evaluation manifest. Add a Skill title from the manifest to continue.';
+      checkpoint.question = 'I could not find a matching published Skill. Add a Skill title from the current catalog to continue.';
       await this.tasks.updateLease(lease, { checkpoint: operatorJson(checkpoint), status: 'WAITING_INPUT', taskRevision: { increment: 1 } }, true); return;
     }
     for (const roadmapId of roadmapIds) {
@@ -491,7 +490,7 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
     const catalog = await getPublicRoadmapCatalog();
     const skills = ids.map(id => {
       const roadmap = catalog.dataset.roadmaps.find(row => row.id === id && row.kind === 'SKILL_BASED' && ['PREVIEW', 'SUPPORTED'].includes(row.status));
-      if (!roadmap || !this.tasks.policy.manifestIds.includes(id)) throw operatorError('OUTSIDE_SCOPE');
+      if (!roadmap) throw operatorError('OUTSIDE_SCOPE');
       return { id: `skill.${personalFingerprint(id)}`, label: roadmap.title, priority: 'UNSPECIFIED' as const, catalogRef: { kind: 'ROADMAP' as const, id } };
     });
     const prepared = await this.boundary.owner.prepareSkillsCreate(actor.userId, { commandId: randomUUID(), skills,

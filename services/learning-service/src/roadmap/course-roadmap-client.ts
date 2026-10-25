@@ -7,52 +7,87 @@ const COURSE_SERVICE_URL = (process.env.COURSE_SERVICE_URL || 'http://localhost:
 
 function record(value: unknown): value is Record<string, unknown> { return typeof value === 'object' && value !== null && !Array.isArray(value); }
 
-let snapshotLoad: Promise<RoadmapCatalogSnapshot> | null = null;
+type SnapshotRequest = { controller: AbortController; promise: Promise<RoadmapCatalogSnapshot>; subscribers: number };
+let snapshotRequest: SnapshotRequest | null = null;
+
+function fetchSignal(signal: AbortSignal | undefined, timeoutMs: number): AbortSignal {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
+}
+
+function joinSnapshotRequest(request: SnapshotRequest, signal?: AbortSignal): Promise<RoadmapCatalogSnapshot> {
+  if (signal?.aborted) return Promise.reject(signal.reason ?? new Error('Aborted'));
+  request.subscribers += 1;
+  return new Promise((resolve, reject) => {
+    let joined = true;
+    const leave = () => {
+      if (!joined) return;
+      joined = false;
+      signal?.removeEventListener('abort', abort);
+      request.subscribers -= 1;
+      if (request.subscribers === 0 && snapshotRequest === request) request.controller.abort();
+    };
+    const abort = () => { leave(); reject(signal?.reason ?? new Error('Aborted')); };
+    signal?.addEventListener('abort', abort, { once: true });
+    request.promise.then((value) => {
+      if (!joined) return;
+      leave();
+      resolve(structuredClone(value));
+    }, (error) => {
+      if (!joined) return;
+      leave();
+      reject(error);
+    });
+  });
+}
 
 export function invalidateRoadmapCatalogSnapshotCache(): void {
-  snapshotLoad = null;
+  snapshotRequest?.controller.abort();
+  snapshotRequest = null;
 }
 
-export async function getRoadmapCatalogSnapshot(): Promise<RoadmapCatalogSnapshot> {
-  if (snapshotLoad) {
-    return structuredClone(await snapshotLoad);
+export async function getRoadmapCatalogSnapshot(signal?: AbortSignal): Promise<RoadmapCatalogSnapshot> {
+  let request = snapshotRequest;
+  if (!request) {
+    const controller = new AbortController();
+    request = { controller, subscribers: 0, promise: Promise.resolve({} as RoadmapCatalogSnapshot) };
+    const current = request;
+    current.promise = (async () => {
+      try {
+        const url = new URL(`${COURSE_SERVICE_URL}/internal/roadmaps/snapshot`);
+        const response = await fetch(url, { signal: fetchSignal(controller.signal, 8_000), headers: internalHeaders('learning-service') });
+        const envelope: unknown = await response.json();
+        if (!response.ok || !record(envelope) || envelope.success !== true || envelope.code !== response.status || !record(envelope.data)
+          || !record(envelope.data.dataset)
+          || validateRoadmapDataset(envelope.data.dataset).length > 0) throw new Error('Invalid Course roadmap response');
+        return envelope.data as unknown as RoadmapCatalogSnapshot;
+      } catch (error) {
+        if (controller.signal.aborted) throw controller.signal.reason ?? error;
+        throw new ServiceUnavailableException('Danh mục lộ trình hiện chưa khả dụng; hãy thử lại mà không thay đổi tiến độ');
+      } finally {
+        if (snapshotRequest === current) snapshotRequest = null;
+      }
+    })();
+    snapshotRequest = current;
   }
-
-  const url = new URL(`${COURSE_SERVICE_URL}/internal/roadmaps/snapshot`);
-  let load!: Promise<RoadmapCatalogSnapshot>;
-  load = (async () => {
-    try {
-      const response = await fetch(url, { signal: AbortSignal.timeout(8_000), headers: internalHeaders('learning-service') });
-      const envelope: unknown = await response.json();
-      if (!response.ok || !record(envelope) || envelope.success !== true || envelope.code !== response.status || !record(envelope.data)
-        || !record(envelope.data.dataset)
-        || validateRoadmapDataset(envelope.data.dataset).length > 0) throw new Error('Invalid Course roadmap response');
-      return envelope.data as unknown as RoadmapCatalogSnapshot;
-    } catch {
-      throw new ServiceUnavailableException('Danh mục lộ trình hiện chưa khả dụng; hãy thử lại mà không thay đổi tiến độ');
-    } finally {
-      if (snapshotLoad === load) snapshotLoad = null;
-    }
-  })();
-  snapshotLoad = load;
-
-  return structuredClone(await load);
+  return joinSnapshotRequest(request, signal);
 }
 
-export async function getPublicRoadmapCatalog(): Promise<RoadmapCatalogSnapshot> {
-  const snapshot = await getRoadmapCatalogSnapshot();
+export async function getPublicRoadmapCatalog(signal?: AbortSignal): Promise<RoadmapCatalogSnapshot> {
+  const snapshot = await getRoadmapCatalogSnapshot(signal);
   return { dataset: publicRoadmapDataset(snapshot.dataset) };
 }
 
-export async function getPublicRoadmapItem(itemId: string): Promise<RoadmapItemView | null> {
+export async function getPublicRoadmapItem(itemId: string, signal?: AbortSignal): Promise<RoadmapItemView | null> {
   const url = new URL(`${COURSE_SERVICE_URL}/api/public/roadmap-items/${encodeURIComponent(itemId)}`);
   try {
-    const response = await fetch(url, { signal: AbortSignal.timeout(8_000) });
+    const response = await fetch(url, { signal: fetchSignal(signal, 8_000) });
     if (response.status === 404) return null;
     const envelope: unknown = await response.json();
     if (!response.ok || !record(envelope) || envelope.success !== true || envelope.code !== response.status || !record(envelope.data)) throw new Error('Invalid Course Item response');
     return structuredClone(envelope.data as unknown as RoadmapItemView);
   } catch (error) {
+    if (signal?.aborted) throw signal.reason ?? error;
     if (error instanceof Error && error.message === 'not-found') return null;
     throw new ServiceUnavailableException('Roadmap content is unavailable; retry without changing progress');
   }

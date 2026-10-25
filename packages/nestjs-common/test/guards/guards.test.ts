@@ -160,7 +160,8 @@ describe('InternalGuard', () => {
   it.each([
     ['payment-service', 'learning:enrollment:check'],
     ['payment-service', 'learning:enrollment:reconcile'],
-  ])('keeps the existing Payment caller grant for %s operation %s', (caller, scope) => {
+    ['course-service', 'learning:ai:metadata'],
+  ])('permits the scoped caller grant for %s operation %s', (caller, scope) => {
     process.env.INTERNAL_SERVICE_SECRET = 'test-internal-secret';
     delete process.env.INTERNAL_SERVICE_SCOPES;
     const scopeReflector = { getAllAndOverride: () => [scope] } as any;

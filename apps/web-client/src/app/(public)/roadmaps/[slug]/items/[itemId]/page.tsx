@@ -125,6 +125,14 @@ export default async function RoadmapItemPage({
           Quay lại roadmap
         </Link>
 
+        <Link
+          prefetch={false}
+          href={`/my-roadmaps/operator?${new URLSearchParams({ contextKind: 'ITEM', id: itemId, returnTo: returnHref })}`}
+          className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-primary/25 bg-primary/5 px-3.5 py-2 text-xs font-semibold text-primary transition-colors hover:border-primary/50 hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          Hỏi AI về mục này
+        </Link>
+
         {group && (
           <span className="text-xs font-semibold text-muted-foreground">
             Giai đoạn {String(group.order + 1).padStart(2, '0')}: {group.title}

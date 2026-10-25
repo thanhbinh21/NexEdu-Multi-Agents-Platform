@@ -29,8 +29,27 @@ export function appendBoundedCareerSourceText(chunks: string[], text: string, to
   return { codepoints, bytes };
 }
 
-export function careerProviderConsent(provider: CareerCapabilities['provider']): CareerProviderConsent {
-  return { accepted: true, provider: provider.id, model: provider.model, termsVersion: provider.consentTermsVersion };
+export function careerProviderConsent(
+  provider: CareerCapabilities['provider'],
+  reviewedRedacted: true,
+  dataRightsConfirmed: true,
+): CareerProviderConsent {
+  return { accepted: true, provider: provider.id, model: provider.model, termsVersion: provider.consentTermsVersion,
+    reviewedRedacted, dataRightsConfirmed };
+}
+
+export function buildCareerAnalysisCommand(
+  sources: CareerSourceText[],
+  commandId: string,
+  useAi: boolean,
+  provider?: CareerCapabilities['provider'],
+) {
+  return {
+    commandId,
+    sources,
+    useAi,
+    ...(useAi && provider ? { consent: careerProviderConsent(provider, true, true) } : {}),
+  };
 }
 
 export function careerRecommendationSelection(recommendation: Pick<CareerRoadmapRecommendation, 'selectedChoices' | 'expectedMapping'>) {

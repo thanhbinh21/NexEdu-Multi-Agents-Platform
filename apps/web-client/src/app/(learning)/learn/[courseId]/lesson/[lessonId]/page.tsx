@@ -323,6 +323,13 @@ export default function LessonPage() {
     data.course.creatorContent,
     data.course.completionPolicy?.supportPromise,
   );
+  const lessonReturnQuery = new URLSearchParams();
+  if (requestedCreatorResourceKey) lessonReturnQuery.set('creatorResourceKey', requestedCreatorResourceKey);
+  if (requestedCreatorVersionId) lessonReturnQuery.set('creatorVersionId', requestedCreatorVersionId);
+  const lessonReturnPath = `/learn/${encodeURIComponent(courseId)}/lesson/${encodeURIComponent(lesson.id)}${lessonReturnQuery.size ? `?${lessonReturnQuery}` : ''}`;
+  const companionContextHref = `/my-roadmaps/operator?${new URLSearchParams({
+    contextKind: 'LESSON', courseId, lessonId: lesson.id, returnTo: withNestedReturnIntent(lessonReturnPath, origin),
+  })}`;
 
   return (
     <div className="min-h-screen bg-slate-50 pb-24">
@@ -364,6 +371,14 @@ export default function LessonPage() {
 
         {/* Title */}
         <h1 className="text-xl font-bold text-slate-800 leading-snug">{lesson.title}</h1>
+        {data.enrolled ? (
+          <Button asChild variant="outline" className="w-fit rounded-xl">
+            <Link prefetch={false} href={companionContextHref}>
+              <BookOpen aria-hidden="true" className="size-4" />
+              Hỏi AI về bài học
+            </Link>
+          </Button>
+        ) : null}
 
         {/* Video */}
         {hasVideo && visibleMediaDelivery.status === 'ready' ? (

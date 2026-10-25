@@ -201,6 +201,14 @@ function PersonalRoadmapReaderPage({ planId, placementId }: { planId: string; pl
               Kiến thức trọng tâm
             </Link>
           </Button>
+          {itemView.kind === 'CANONICAL' ? (
+            <Button asChild variant="outline" size="sm" className="rounded-xl font-medium shadow-2xs">
+              <Link prefetch={false} href={`/my-roadmaps/operator?${new URLSearchParams({ contextKind: 'ITEM', id: itemView.view.item.id, returnTo: `/my-roadmaps/${planId}/items/${placementId}` })}`}>
+                <BookOpen aria-hidden="true" className="mr-1.5 size-4" />
+                Hỏi AI về mục này
+              </Link>
+            </Button>
+          ) : null}
         </div>
         {next && (
           <Button asChild size="sm" className="rounded-xl font-bold shadow-xs">
