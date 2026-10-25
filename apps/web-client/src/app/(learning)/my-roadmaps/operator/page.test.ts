@@ -6,7 +6,7 @@ import LearningOperatorPage from './page';
 vi.mock('@/app/actions/roadmap', () => ({ getRoadmapCatalog: vi.fn() }));
 
 describe('Learning Operator route', () => {
-  beforeEach(() => vi.mocked(getRoadmapCatalog).mockResolvedValue({ success: false, code: 503, message: 'Unavailable', data: null, trace_id: '' }));
+  beforeEach(() => { vi.clearAllMocks(); vi.mocked(getRoadmapCatalog).mockResolvedValue({ success: false, code: 503, message: 'Unavailable', data: null, trace_id: '' }); });
 
   it('passes only the task recovery id from the URL to the client panel', async () => {
     const page = await (LearningOperatorPage as unknown as (props: unknown) => Promise<ReactElement>)({
@@ -21,6 +21,27 @@ describe('Learning Operator route', () => {
       searchParams: Promise.resolve({ task: 'not-a-uuid' }),
     });
 
-    expect(page.props).toEqual({ initialTaskId: undefined, dataset: null });
+    expect(page.props).toEqual({ initialConversationId: undefined });
+    expect(getRoadmapCatalog).not.toHaveBeenCalled();
   });
+
+  it('opens Companion recovery without loading the manual catalog and refuses ambiguous bindings', async () => {
+    const conversation = 'ce75d596-89df-4ad2-a3ee-8f6b7bab9b5f';
+    const page = await LearningOperatorPage({ searchParams: Promise.resolve({ conversation }) });
+    expect(page.props).toEqual({ initialConversationId: conversation });
+    expect(getRoadmapCatalog).not.toHaveBeenCalled();
+    const ambiguous = await LearningOperatorPage({ searchParams: Promise.resolve({ task: conversation, conversation }) });
+    expect(ambiguous.props.role).toBe('alert');
+  });
+});
+
+it('passes only validated opaque context preselection and ignores source text', async () => {
+  const page = await LearningOperatorPage({searchParams: Promise.resolve({contextKind: 'ITEM', id: 'item.runtime', text: 'private source'})});
+  expect(page.props.preselect).toEqual({kind: 'ITEM', id: 'item.runtime'});
+  expect(page.props).not.toHaveProperty('text');
+});
+
+it('opens the existing Agent task history without creating a task or a conversation', async () => {
+  const page = await LearningOperatorPage({searchParams: Promise.resolve({view: 'tasks', goal: 'ignored'})});
+  expect(page.props).toEqual({initialTaskId: undefined, dataset: null});
 });

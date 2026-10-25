@@ -93,6 +93,7 @@ function defaultCallerScopes(caller: string): Set<InternalScope> {
     'course-service': [
       'auth:user:read', 'auth:creator:read', 'auth:audit:write',
       'learning:read', 'learning:assessment:read', 'learning:producer:preflight',
+      'learning:ai:metadata',
       'learning:completion:read', 'learning:enrollment:check',
       'course:read', 'course:reconciliation:read',
     ],

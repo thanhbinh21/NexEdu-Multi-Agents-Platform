@@ -137,7 +137,6 @@ services:
     env_file: ${MEDIA_ENV_FILE:-./services/media-service/.env}
     environment:
       <<: *service-environment
-      CACHE_REDIS_URL: ${CACHE_REDIS_URL:?Set CACHE_REDIS_URL in .env.production}
       STORAGE_PROVIDER: ${MEDIA_STORAGE_PROVIDER:?Set MEDIA_STORAGE_PROVIDER in .env.production}
       MEDIA_PUBLIC_BASE_URL: ${PUBLIC_GATEWAY_URL:?Set PUBLIC_GATEWAY_URL in .env.production}/media
       COURSE_SERVICE_URL: http://course-service:3002
@@ -174,6 +173,7 @@ services:
     env_file: ${LEARNING_ENV_FILE:-./services/learning-service/.env}
     environment:
       <<: *service-environment
+      CACHE_REDIS_URL: ${CACHE_REDIS_URL:?Set CACHE_REDIS_URL in .env.production}
       COURSE_SERVICE_URL: http://course-service:3002
       PAYMENT_SERVICE_URL: http://payment-service:3003
       NOTIFICATION_SERVICE_URL: http://notification-service:3005

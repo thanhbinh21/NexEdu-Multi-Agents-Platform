@@ -126,7 +126,6 @@ export interface OperatorSourceRef { id: string; kind: 'ROADMAP' | 'ITEM'; finge
 export interface OperatorCandidate { id: string; title: string; roadmapIds: string[]; recipeHash: string; effectiveHash: string }
 export interface OperatorToolContext<TCandidate = unknown> {
   actorId: string;
-  manifestIds: readonly string[];
   observedRefs: string[];
   observedSkills: Record<string, unknown>;
   observedItems: string[];

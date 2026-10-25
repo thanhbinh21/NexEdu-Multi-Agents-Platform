@@ -1,13 +1,13 @@
 // Process boundaries supplement service-local loaders; shell overrides within an owner remain valid.
 const providerOwners = [
   [/^REDIS_URL$/, ['auth']],
-  [/^CACHE_REDIS_URL$/, ['course', 'media']],
+  [/^CACHE_REDIS_URL$/, ['course', 'learning']],
   [/^JWT_SECRET$/, ['auth']],
   [/^KONG_JWT_SECRET$/, []],
   [/^(GOOGLE_CLIENT_(ID|SECRET)|GOOGLE_REDIRECT_URL)$/, ['auth']],
-  [/^(GEMINI_API_KEY|GEMINI_MODEL)$/, ['course', 'learning']],
-  [/^GROQ_API_KEY$/, ['course', 'learning']],
-  [/^(OPENAI_API_KEY|DEEPGRAM_API_KEY|DRAFT_ASSISTANCE_.*|TRANSCRIPT_.*)$/, ['course']],
+  [/^(GEMINI_|NEXEDU_(GEMINI|OPERATOR|COMPANION)_|CAREER_AI_)/, ['learning']],
+  [/^(GROQ_API_KEY|OPENAI_API_KEY|DEEPGRAM_API_KEY|TRANSCRIPT_.*)$/, []],
+  [/^DRAFT_ASSISTANCE_/, ['course']],
   [/^COURSE_METADATA_/, ['course']],
   [/^SEPAY_/, ['payment']],
   [/^SMTP_/, ['notification']],

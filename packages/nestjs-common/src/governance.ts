@@ -24,6 +24,7 @@ export type InternalScope =
   | 'auth:audit:write'
   | 'course:read'
   | 'learning:read'
+  | 'learning:ai:metadata'
   | 'learning:assessment:read'
   | 'learning:producer:preflight'
   | 'learning:quiz:check'

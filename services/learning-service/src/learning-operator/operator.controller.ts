@@ -187,7 +187,7 @@ export class OperatorController {
       return { enabled: policy.enabled && policy.allowedActors.includes(actor.userId) && evaluationAllowed && modeReady, allowApply: policy.allowApply,
         providerEnabled: policy.providerEnabled ?? false, provider: policy.provider?.id ?? 'disabled',
         model: policy.providerEnabled ? policy.provider.model : null, profileVersion: policy.profileVersion,
-        policyVersion: policy.version, manifestVersion: policy.manifestVersion, manifestIds: policy.manifestIds,
+        policyVersion: policy.version, manifestVersion: policy.manifestVersion,
         termsVersion: policy.providerEnabled ? policy.provider.termsVersion : evaluation?.mode === 'DETERMINISTIC' ? policy.version : null,
         disclosure: policy.providerEnabled ? policy.provider.disclosure : evaluation?.mode === 'DETERMINISTIC'
           ? 'Chế độ kiểm thử kỹ thuật: chọn Skill theo quy tắc, không gửi mục tiêu đến AI provider.' : null,

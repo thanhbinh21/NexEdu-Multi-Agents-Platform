@@ -1,0 +1,22 @@
+import { describe, expect, it } from 'vitest';
+import { AI_POLICY, invalidAiEnvironmentKeys } from '../../src/ai/ai-policy.js';
+
+describe('Learning AI policy', () => {
+  it('keeps contextual and practice provider purposes explicitly off by default', () => {
+    expect(AI_POLICY.companion.contextPolicy.lanes).toEqual({ public: false, ownedRoadmap: false, enrolledLesson: false });
+    expect(AI_POLICY.companion.practicePolicy).toMatchObject({ generalEnabled: false, contextualEnabled: false });
+  });
+
+  it('rejects environment overrides that attempt to enable a new Companion lane', () => {
+    expect(invalidAiEnvironmentKeys({ NEXEDU_COMPANION_CONTEXT_PUBLIC_ENABLED: 'true' }))
+      .toContain('NEXEDU_COMPANION_CONTEXT_PUBLIC_ENABLED');
+  });
+
+  it('accepts only the separately approved public Goal/Catalog Operator profile ID', () => {
+    expect(invalidAiEnvironmentKeys({
+      NEXEDU_OPERATOR_APPROVED_POLICY: 'operator-public-goal-catalog-gemini-3.5-flash-lite-development-v1',
+    })).not.toContain('NEXEDU_OPERATOR_APPROVED_POLICY');
+    expect(invalidAiEnvironmentKeys({ NEXEDU_OPERATOR_APPROVED_POLICY: 'unapproved-profile' }))
+      .toContain('NEXEDU_OPERATOR_APPROVED_POLICY');
+  });
+});

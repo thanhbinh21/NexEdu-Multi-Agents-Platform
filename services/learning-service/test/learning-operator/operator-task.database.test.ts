@@ -12,7 +12,7 @@ import { operatorTaskView } from '../../src/learning-operator/operator.controlle
 
 export function fixturePolicy(actors: string[]): TaskPolicy {
   return { enabled: true, allowApply: true, version: 'technical-fixture-v1', manifestVersion: 'fixture-v1', profileVersion: 'scripted-v1',
-    manifestIds: ['fixture-skill'], allowedActors: actors, maxLiveTasks: 20, maxActorTasks: 1, maxSlots: 2,
+    allowedActors: actors, maxLiveTasks: 20, maxActorTasks: 1, maxSlots: 2,
     taskTtlMs: 86_400_000, workingTtlMs: 604_800_000, metadataTtlMs: 2_592_000_000,
     maxActiveMs: 120_000, maxCalls: 8, maxTools: 12, leaseMs: 30_000 };
 }
@@ -24,6 +24,15 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('operator real databa
   let owner: PersonalRoadmapService;
   let latencyPlanId: string | undefined;
   const actor = (index: number) => ({ userId: owners[index], userRole: 'learner', traceId: 'technical-fixture' });
+  const liveAdmissionCount = async () => {
+    const now = new Date();
+    const [operatorTasks, companionTurns] = await Promise.all([
+      prisma.learningOperatorTask.count({ where: { status: { in: ['QUEUED', 'RUNNING', 'WAITING_INPUT', 'WAITING_CONFIRMATION', 'APPLY_QUEUED', 'VERIFYING'] }, expiresAt: { gt: now } } }),
+      prisma.learningCompanionTurn.count({ where: { status: { in: ['QUEUED', 'RUNNING'] } } }),
+    ]);
+    return operatorTasks + companionTurns;
+  };
+  const remainingLiveCapacity = async () => Math.max(0, fixturePolicy(owners).maxLiveTasks - await liveAdmissionCount());
   beforeAll(async () => { prisma = new PrismaService(); owner = new PersonalRoadmapService(prisma); tasks = new OperatorTaskService(prisma, fixturePolicy(owners)); });
   afterEach(async () => {
     if (!prisma) return;
@@ -245,11 +254,17 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('operator real databa
     expect(await prisma.learningOperatorTask.count({ where: { ownerId: owners[0] } })).toBe(1);
   });
 
-  it('serializes 21 admissions and three worker claims; cancellation fences old leases', async () => {
+  it('enforces remaining global admission capacity; cancellation fences old leases', async () => {
+    const available = await remainingLiveCapacity();
+    expect(available, 'the shared database must have two global slots for worker-lease fencing').toBeGreaterThanOrEqual(2);
     const results = await Promise.allSettled(owners.map((_, i) => tasks.start(actor(i), { requestId: randomUUID(), kind: 'GOAL_TO_SKILLS', goal: 'Synthetic capacity fixture',
       consent: { termsVersion: 'terms-v1', profileVersion: 'scripted-v1', accepted: true } })));
-    expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(20);
-    expect(results.filter(r => r.status === 'rejected')).toHaveLength(1);
+    const fulfilled = results.filter((result): result is PromiseFulfilledResult<Awaited<ReturnType<typeof tasks.start>>> => result.status === 'fulfilled');
+    const rejected = results.filter((result): result is PromiseRejectedResult => result.status === 'rejected');
+    expect(fulfilled.length).toBe(Math.min(available, owners.length));
+    expect(rejected.length).toBe(owners.length - Math.min(available, owners.length));
+    expect(rejected.every(result => result.reason?.code === 'BUSY')).toBe(true);
+    expect(await liveAdmissionCount()).toBeLessThanOrEqual(fixturePolicy(owners).maxLiveTasks);
     const claims = await Promise.all([tasks.claim(), tasks.claim(), tasks.claim()]);
     expect(claims.filter(Boolean)).toHaveLength(2);
     const lease = claims.find(Boolean)!;
@@ -259,7 +274,10 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('operator real databa
     expect((await tasks.get(a, lease.taskId)).status).toBe('CANCELLED');
   }, 60_000);
 
-  it('keeps owner read paths error-free under two active tasks and an 18-task backlog', async () => {
+  it('keeps owner read paths error-free with two active tasks and the remaining capacity queued', async () => {
+    const available = await remainingLiveCapacity();
+    expect(available, 'the shared database must have at least three global slots for two workers and a queued backlog').toBeGreaterThanOrEqual(3);
+    let fixtureOwners = owners.slice(0, available);
     const ownerId = owners[0]!;
     const plan = await owner.create(ownerId, { commandId: randomUUID(), mode: 'BLANK', title: `Latency fixture ${ownerId}` });
     latencyPlanId = plan.planId;
@@ -361,13 +379,14 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('operator real databa
     const baseline = await measure('baseline');
     const baselineHttp = await measureHttp('baseline');
     const httpMode = process.env.RUN_OPERATOR_HTTP_CAPACITY === 'true';
-    const capacityTasks = httpMode ? new OperatorTaskService(prisma, { ...fixturePolicy(owners), manifestVersion: 'operator-http-capacity-v1', manifestIds: ['roadmap.sql'] }) : tasks;
+    const capacityTasks = httpMode ? new OperatorTaskService(prisma, { ...fixturePolicy(owners), manifestVersion: 'operator-http-capacity-v1' }) : tasks;
     if (httpMode) tasks = capacityTasks;
-    const admissions = await Promise.all(owners.slice(0, 20).map((_, index) => tasks.start(actor(index), {
+    const admissions = await Promise.all(fixtureOwners.map((_, index) => tasks.start(actor(index), {
       requestId: randomUUID(), kind: 'GOAL_TO_SKILLS', goal: httpMode ? `Synthetic SQL capacity track ${index}` : 'Synthetic capacity fixture',
       consent: { termsVersion: 'terms-v1', profileVersion: 'scripted-v1', accepted: true },
     })));
-    expect(admissions).toHaveLength(20);
+    expect(admissions).toHaveLength(fixtureOwners.length);
+    fixtureOwners = admissions.map(admission => admission.ownerId);
 
     let releaseProvider!: () => void;
     let activeWorkersReady!: () => void;
@@ -421,7 +440,7 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('operator real databa
       if (sampling) return;
       sampling = true;
       try {
-        const rows = await prisma.learningOperatorTask.findMany({ where: { ownerId: { in: owners.slice(0, 20) } },
+      const rows = await prisma.learningOperatorTask.findMany({ where: { ownerId: { in: fixtureOwners } },
           select: { status: true, acceptedAt: true, decisionCount: true, toolCount: true } });
         const queued = rows.filter(row => row.status === 'QUEUED');
         occupancySamples.push({ at: new Date().toISOString(), running: rows.filter(row => row.status === 'RUNNING').length, queued: queued.length,
@@ -445,7 +464,7 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('operator real databa
         readinessTimer = setTimeout(() => reject(new Error('Two capacity workers did not enter the provider barrier')), 10_000);
       })]);
       clearTimeout(readinessTimer);
-      const counts = await prisma.learningOperatorTask.groupBy({ by: ['status'], where: { ownerId: { in: owners.slice(0, 20) } }, _count: { _all: true } });
+      const counts = await prisma.learningOperatorTask.groupBy({ by: ['status'], where: { ownerId: { in: fixtureOwners } }, _count: { _all: true } });
       const initialCounts = Object.fromEntries(counts.map(row => [row.status, row._count._all]));
       const thirdClaim = await tasks.claim();
       thirdClaimRefused = thirdClaim === null;
@@ -470,7 +489,7 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('operator real databa
       runner.onModuleDestroy();
       await running;
     }
-    const finalRows = await prisma.learningOperatorTask.findMany({ where: { ownerId: { in: owners.slice(0, 20) } },
+    const finalRows = await prisma.learningOperatorTask.findMany({ where: { ownerId: { in: fixtureOwners } },
       select: { status: true, decisionCount: true, toolCount: true, workerSlot: true, acceptedAt: true } });
     const finalCounts = Object.fromEntries([...new Set(finalRows.map(row => row.status))].map(status => [status, finalRows.filter(row => row.status === status).length]));
     const baselineP95Ms = Object.fromEntries(Object.entries(baseline.metrics).map(([name, value]) => [name, value.summary.p95]));
@@ -482,7 +501,7 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('operator real databa
       Math.round(((loadedHttp.metrics[name]!.summary.p95 / baselineHttp.metrics[name]!.summary.p95) - 1) * 1000) / 10])) : undefined;
     process.stdout.write('Operator development capacity sample ' + JSON.stringify({
       workload: httpMode ? 'SCRIPTED_SQL_TOOL_SEQUENCE' : 'PARKED_SCRIPTED_PROVIDER_BARRIER',
-      liveTaskCap: 20, initialOccupancy, thirdClaimRefused, finalCounts,
+      liveTaskCap: 20, fixtureTaskCount: fixtureOwners.length, initialOccupancy, thirdClaimRefused, finalCounts,
       baselineOwner: baseline, loadedOwner: loaded, ownerIncreasePct: increasePct,
       ...(baselineHttp && loadedHttp ? { baselineHttp, loadedHttp, httpIncreasePct } : {}),
       ownerErrors: Object.values(loaded?.metrics ?? {}).flatMap(metric => metric.errors), httpErrors,
@@ -496,7 +515,7 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('operator real databa
     expect(thirdClaimRefused).toBe(true);
     expect(finalRows.filter(row => row.status === 'RUNNING')).toHaveLength(0);
     expect(finalRows.filter(row => row.workerSlot !== null)).toHaveLength(0);
-    expect(initialOccupancy).toMatchObject({ running: 2, queued: 18 });
+    expect(initialOccupancy).toMatchObject({ running: 2, queued: fixtureOwners.length - 2 });
     expect(Object.values(loaded?.metrics ?? {}).flatMap(metric => metric.errors), 'loaded owner reads must not error').toHaveLength(0);
     expect(Object.values(baseline.metrics).flatMap(metric => metric.errors), 'baseline owner reads must not error').toHaveLength(0);
     expect(httpErrors, 'HTTP capacity reads must not error').toHaveLength(0);

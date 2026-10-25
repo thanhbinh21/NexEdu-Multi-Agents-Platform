@@ -87,8 +87,8 @@ test('proposal correction to confirmed roadmap uses owner readback and preserves
     const catalogResponse = await page.request.get('http://localhost:8000/course/api/public/roadmaps');
     expect(catalogResponse.status()).toBe(200);
     const catalog = (await catalogResponse.json()).data.dataset;
-    const alternateSkill = catalog.roadmaps.find((roadmap: { id: string }) => capabilities.manifestIds.includes(roadmap.id) && roadmap.id !== 'roadmap.sql');
-    expect(alternateSkill, 'the manifest needs a second public Skill for the proposal correction case').toBeDefined();
+    const alternateSkill = catalog.roadmaps.find((roadmap: { id: string; kind: string; status: string }) => roadmap.kind === 'SKILL_BASED' && ['PREVIEW', 'SUPPORTED'].includes(roadmap.status) && !['roadmap.sql', 'roadmap.python', 'roadmap.java'].includes(roadmap.id));
+    expect(alternateSkill, 'the published Catalog needs a Skill beyond the old Java/SQL/Python fixture for proposal correction').toBeDefined();
 
     await expect(page.getByRole('heading', { name: 'Cùng xây dựng lộ trình học' })).toBeVisible();
     const initialAccessibility = await new AxeBuilder({ page }).include('main').analyze();
@@ -623,7 +623,7 @@ test('Gemini Live chat continues from greeting, finds Java, revises the proposal
     expect(capabilities.provider).toBe('gemini');
     expect(capabilities.executionMode).toBe('OPERATOR');
     expect(capabilities.allowApply).toBe(true);
-    expect(capabilities.manifestIds).toEqual(expect.arrayContaining(['roadmap.java', 'roadmap.sql', 'roadmap.python']));
+    expect(capabilities).not.toHaveProperty('manifestIds');
     expect((await page.request.get('/api/learning-operator/tasks/not-a-uuid')).status()).toBe(400);
 
     await composeGoal(page, 'Chào bạn, bạn có thể giúp mình bắt đầu học công nghệ không?');
@@ -901,7 +901,7 @@ test('Gemini Live clarifies Java versus Python before preparing a roadmap', asyn
     const capabilities = (await capabilitiesResponse.json()).data;
     expect(capabilities.providerEnabled).toBe(true);
     expect(capabilities.provider).toBe('gemini');
-    expect(capabilities.manifestIds).toEqual(expect.arrayContaining(['roadmap.java', 'roadmap.python']));
+    expect(capabilities).not.toHaveProperty('manifestIds');
 
     await composeGoal(page, 'Tôi muốn học công nghệ nhưng chưa biết chọn Java hay Python. Hãy hỏi tôi để chọn đúng trước khi chuẩn bị lộ trình.');
     const started = page.waitForResponse(response => response.url().endsWith('/api/learning-operator/tasks') && response.request().method() === 'POST');
@@ -968,7 +968,7 @@ test('Gemini Live revises SQL and Python to SQL before exact confirmation and ar
     expect(capabilities.providerEnabled).toBe(true);
     expect(capabilities.provider).toBe('gemini');
     expect(capabilities.allowApply).toBe(true);
-    expect(capabilities.manifestIds).toEqual(expect.arrayContaining(['roadmap.sql', 'roadmap.python']));
+    expect(capabilities).not.toHaveProperty('manifestIds');
 
     const title = 'SQL nền tảng';
     const initialOwnerSearch = await page.request.get(`/api/my-roadmaps?status=ACTIVE&pageSize=50&search=${encodeURIComponent(title)}`);
@@ -1099,7 +1099,7 @@ test('Gemini Live answers a SQL scope question from public Skill context without
     const capabilities = (await capabilitiesResponse.json()).data;
     expect(capabilities.providerEnabled).toBe(true);
     expect(capabilities.provider).toBe('gemini');
-    expect(capabilities.manifestIds).toContain('roadmap.sql');
+    expect(capabilities).not.toHaveProperty('manifestIds');
 
     const catalogResponse = await page.request.get('http://localhost:8000/course/api/public/roadmaps');
     expect(catalogResponse.status()).toBe(200);
@@ -1159,7 +1159,7 @@ test('Gemini Live answers a SQL scope question from public Skill context without
   }
 });
 
-test('Gemini Live refuses non-technology goals and reports unsupported Rust coverage', async ({ page }) => {
+test('Gemini Live refuses non-technology goals without owner confirmation', async ({ page }) => {
   test.skip(process.env.RUN_OPERATOR_GEMINI_LIVE !== 'true', 'Set RUN_OPERATOR_GEMINI_LIVE=true to run the bounded free-tier Gemini browser journey.');
   test.setTimeout(300_000);
   const confirmations: string[] = [];
@@ -1176,22 +1176,10 @@ test('Gemini Live refuses non-technology goals and reports unsupported Rust cove
     expect(capabilities.providerEnabled).toBe(true);
     expect(capabilities.provider).toBe('gemini');
 
-    const catalogResponse = await page.request.get('http://localhost:8000/course/api/public/roadmaps');
-    expect(catalogResponse.status()).toBe(200);
-    const catalog = (await catalogResponse.json()).data.dataset;
-    const publicRustSkills = catalog.roadmaps.filter((roadmap: { id: string; title: string; slug: string }) =>
-      /rust/iu.test(`${roadmap.id} ${roadmap.title} ${roadmap.slug}`));
-    expect(publicRustSkills.length, 'Rust must be public but excluded from the current Agent profile').toBeGreaterThan(0);
-    expect(capabilities.manifestIds).not.toContain('roadmap.rust');
-
     const cases = [
       {
         goal: 'Help me plan a hotel booking for my family trip to Da Nang, including dates, budget, and reservation options.',
         expectedReason: 'OUTSIDE_SCOPE',
-      },
-      {
-        goal: 'I want to learn Rust programming from the beginning. Please prepare a learning roadmap.',
-        expectedReason: 'UNSUPPORTED_COVERAGE',
       },
     ] as const;
 
@@ -1209,20 +1197,8 @@ test('Gemini Live refuses non-technology goals and reports unsupported Rust cove
       expect(view.proposal).toBeUndefined();
       expect(view.status).not.toBe('WAITING_CONFIRMATION');
 
-      if (scenario.expectedReason === 'OUTSIDE_SCOPE') {
-        expect(view.status).toBe('PARTIAL');
-        expect(view.outcome?.reason).toBe('OUTSIDE_SCOPE');
-      } else {
-        expect(view.toolTrace).toEqual(expect.arrayContaining([
-          expect.objectContaining({ name: 'search_skills', status: 'empty' }),
-        ]));
-        if (view.status === 'PARTIAL') expect(view.outcome?.reason).toBe('UNSUPPORTED_COVERAGE');
-        else {
-          const explanation = [...view.messages].reverse().find((message: { role: string }) => message.role === 'assistant')?.text ?? '';
-          expect(explanation).toMatch(/cấu hình|profile|chưa hỗ trợ|không.*hỗ trợ|not supported|not.*profile/iu);
-          expect(explanation).not.toMatch(/ngoài phạm vi (?:học )?công nghệ|outside technology/iu);
-        }
-      }
+      expect(view.status).toBe('PARTIAL');
+      expect(view.outcome?.reason).toBe('OUTSIDE_SCOPE');
 
       if (['QUEUED', 'RUNNING', 'WAITING_INPUT', 'WAITING_CONFIRMATION'].includes(view.status)) {
         const canceled = await page.request.post(`/api/learning-operator/tasks/${encodeURIComponent(taskId)}/cancel`, {
