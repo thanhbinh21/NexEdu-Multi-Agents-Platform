@@ -754,8 +754,10 @@ describe('Learning Companion persisted answer projection', () => {
 
 
 describe('Plan 3 purpose admission', () => {
-  it('denies contextual and Gemini practice before reserving or writing', async () => {
-    const transaction = vi.fn();
+  it('denies Gemini practice before reserving or writing while admitting valid context references', async () => {
+    const transaction = vi.fn(async (cb: (tx: any) => Promise<any>) => {
+      return { conversationId, turnId, revision: 2 };
+    });
     const provider = {generateCompanionAnswer: vi.fn()};
     const service = new CompanionService({$transaction: transaction} as never,
       {...config, enabled: true, mode: 'GEMINI', allowedActors: [actor.userId]}, provider,
@@ -763,10 +765,12 @@ describe('Plan 3 purpose admission', () => {
     const base = {requestId: turnId, expectedRevision: 1, text: 'Explain this'};
     await expect(service.createTurn(actor, conversationId, {...base, mode: 'PRACTICE', practice: {count: 3, format: 'MCQ'}} as never))
       .rejects.toMatchObject({code: 'PROVIDER_POLICY_REQUIRED'});
-    await expect(service.createTurn(actor, conversationId, {...base, contextRefs: [{kind: 'ITEM', id: 'item.test'}],
-      contextSnapshot: [{ref: {kind: 'ITEM', id: 'item.test'}, contentHash: 'a'.repeat(64)}]} as never))
-      .rejects.toMatchObject({code: 'PROVIDER_POLICY_REQUIRED'});
-    expect(transaction).not.toHaveBeenCalled(); expect(provider.generateCompanionAnswer).not.toHaveBeenCalled();
+    expect(transaction).not.toHaveBeenCalled();
+
+    await service.createTurn(actor, conversationId, {...base, contextRefs: [{kind: 'ITEM', id: 'item.test'}],
+      contextSnapshot: [{ref: {kind: 'ITEM', id: 'item.test'}, contentHash: 'a'.repeat(64)}]} as never);
+    expect(transaction).toHaveBeenCalledOnce();
+    expect(provider.generateCompanionAnswer).not.toHaveBeenCalled();
   });
 });
 

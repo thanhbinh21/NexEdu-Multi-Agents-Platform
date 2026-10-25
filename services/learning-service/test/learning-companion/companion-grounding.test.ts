@@ -379,6 +379,100 @@ describe('Companion published retrieval', () => {
       supportingSources: [{ itemId: 'sql-item', title: 'Fake', href: '/fake', citationRefs: [] }],
     } as never, bundle, new AbortController().signal)).rejects.toThrow('invalid citation references');
   });
+
+  it('suppresses greeting and identity queries immediately with empty bundle and NO_MATCH', async () => {
+    const sampleItem = item('sql-item', 'SQL querying');
+    setCatalog(dataset([sampleItem]));
+
+    const greetingQueries = ['alo', 'chào bạn', 'bạn là ai', 'hello', 'hi', 'hey', 'who are you', 'nexedu ai', 'ai là ai'];
+    for (const query of greetingQueries) {
+      const bundle = await retrieveCompanionKnowledge(query, new AbortController().signal);
+      expect(bundle).toEqual({
+        query,
+        passages: [],
+        relatedResources: [],
+        retrievalReason: 'NO_MATCH',
+      });
+      expect(rankCompanionItemIds(dataset([sampleItem]), query)).toEqual([]);
+    }
+    expect(courseRoadmapClient.getPublicRoadmapCatalog).not.toHaveBeenCalled();
+  });
+
+  it('prioritizes web items and excludes network-protocols-core for Web Developer query', async () => {
+    const reactItem = item('react-web-ui', 'React UI Components');
+    const backendItem = item('node-backend-api', 'Node.js Backend APIs');
+    const netProtocolItem = {
+      ...item('network-protocols-core', 'Các giao thức Mạng cốt lõi: DNS, TCP 3-Way Handshake và Bắt tay TLS 1.3'),
+      summary: 'Khám phá chi tiết những gì diễn ra đằng sau một yêu cầu web: phân giải tên miền DNS phân cấp, thiết lập kết nối tin cậy TCP và mã hóa an toàn với TLS 1.3.',
+    };
+    const catalog = {
+      id: 'public-catalog',
+      items: [netProtocolItem, reactItem, backendItem],
+      sources: [source('source-approved')],
+      resources: [],
+      itemResourceMappings: [],
+      roadmaps: [
+        {
+          id: 'role-frontend', slug: 'frontend', kind: 'ROLE_BASED', title: 'Frontend Engineer',
+          description: 'Frontend web applications', status: 'SUPPORTED',
+          scope: { audience: 'Learners', inScope: ['Frontend'], outOfScope: [], entryAssumptions: [], outcomes: [] },
+          placements: [{ id: 'p1', itemId: reactItem.id, groupId: 'g1', order: 0, importance: 'REQUIRED', context: '' }],
+        },
+        {
+          id: 'skill-react', slug: 'react', kind: 'SKILL_BASED', title: 'React',
+          description: 'React UI library', status: 'SUPPORTED',
+          scope: { audience: 'Learners', inScope: ['React'], outOfScope: [], entryAssumptions: [], outcomes: [] },
+          placements: [{ id: 'p2', itemId: reactItem.id, groupId: 'g2', order: 0, importance: 'REQUIRED', context: '' }],
+        },
+        {
+          id: 'role-backend', slug: 'backend', kind: 'ROLE_BASED', title: 'Backend Engineer',
+          description: 'Backend services and APIs', status: 'SUPPORTED',
+          scope: { audience: 'Learners', inScope: ['Backend'], outOfScope: [], entryAssumptions: [], outcomes: [] },
+          placements: [{ id: 'p3', itemId: backendItem.id, groupId: 'g3', order: 0, importance: 'REQUIRED', context: '' }],
+        },
+        {
+          id: 'skill-net', slug: 'network-protocols', kind: 'SKILL_BASED', title: 'Network Protocols',
+          description: 'Networking and TCP/IP', status: 'SUPPORTED',
+          scope: { audience: 'Learners', inScope: ['Networking'], outOfScope: [], entryAssumptions: [], outcomes: [] },
+          placements: [{ id: 'p4', itemId: netProtocolItem.id, groupId: 'g4', order: 0, importance: 'REQUIRED', context: '' }],
+        },
+      ],
+    } as unknown as RoadmapDataset;
+
+    setCatalog(catalog);
+
+    // Query "Web Developer" prioritizes web items and excludes network-protocols-core
+    const rankedWeb = rankCompanionItemIds(catalog, 'Web Developer');
+    expect(rankedWeb).toContain(reactItem.id);
+    expect(rankedWeb).toContain(backendItem.id);
+    expect(rankedWeb).not.toContain(netProtocolItem.id);
+
+    const bundleWeb = await retrieveCompanionKnowledge('Web Developer', new AbortController().signal);
+    expect(bundleWeb.retrievalReason).toBe('MATCH');
+    expect(bundleWeb.passages.some((p) => p.target.itemId === netProtocolItem.id)).toBe(false);
+    expect(bundleWeb.passages.some((p) => p.target.itemId === reactItem.id || p.target.itemId === backendItem.id)).toBe(true);
+
+    // Vietnamese query "lập trình web" also matches web aliases and suppresses protocol item
+    const rankedVn = rankCompanionItemIds(catalog, 'lập trình web');
+    expect(rankedVn).toContain(reactItem.id);
+    expect(rankedVn).not.toContain(netProtocolItem.id);
+
+    // Specific networking query DOES retrieve network-protocols-core
+    const rankedNet = rankCompanionItemIds(catalog, 'DNS và TCP 3-Way Handshake');
+    expect(rankedNet).toContain(netProtocolItem.id);
+  });
+
+  it('returns NO_MATCH when query only matches incidental words in body below threshold', async () => {
+    const itemWithIncidentalWord = {
+      ...item('database-item', 'Cơ sở dữ liệu quan hệ'),
+      summary: 'Khái niệm về bảng và khóa ngoại trong cơ sở dữ liệu. Đôi khi có ví dụ về hóa đơn thanh toán.',
+    };
+    setCatalog(dataset([itemWithIncidentalWord]));
+
+    const bundle = await retrieveCompanionKnowledge('thanh toán trực tuyến ngân hàng', new AbortController().signal);
+    expect(bundle.retrievalReason).toBe('NO_MATCH');
+    expect(bundle.passages).toHaveLength(0);
+  });
 });
 
 describe('Companion frozen evaluation fixture', () => {

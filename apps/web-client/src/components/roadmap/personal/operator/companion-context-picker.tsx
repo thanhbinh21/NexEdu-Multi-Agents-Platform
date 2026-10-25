@@ -63,28 +63,32 @@ export function CompanionContextPicker({
   actorId,
   disabled,
   preselect,
+  defaultOpen,
   onChange,
 }: {
   actorId: string | null;
   disabled: boolean;
   preselect?: CompanionContextRef;
+  defaultOpen?: boolean;
   onChange: (resolved: ResolvedCompanionContext[]) => void;
 }) {
-  return <CompanionContextPickerState key={`${actorId ?? 'guest'}:${JSON.stringify(preselect ?? null)}`} actorId={actorId} disabled={disabled} preselect={preselect} onChange={onChange} />;
+  return <CompanionContextPickerState key={`${actorId ?? 'guest'}:${JSON.stringify(preselect ?? null)}`} actorId={actorId} disabled={disabled} preselect={preselect} defaultOpen={defaultOpen} onChange={onChange} />;
 }
 
 function CompanionContextPickerState({
   actorId,
   disabled,
   preselect,
+  defaultOpen,
   onChange,
 }: {
   actorId: string | null;
   disabled: boolean;
   preselect?: CompanionContextRef;
+  defaultOpen?: boolean;
   onChange: (resolved: ResolvedCompanionContext[]) => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(defaultOpen ?? false);
   const [kind, setKind] = useState<ContextKind>(preselect?.kind ?? 'ITEM');
   const [selectedId, setSelectedId] = useState(() => preselectedId(preselect));
   const [catalog, setCatalog] = useState<RoadmapCatalogSnapshot | null>(null);

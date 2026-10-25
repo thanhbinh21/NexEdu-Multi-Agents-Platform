@@ -147,10 +147,12 @@ export function loadCompanionConfig(env: Env = process.env): LoadedCompanionConf
         const gemini = config.gemini
           ? new GeminiOperatorProvider(config.gemini, fetch, undefined, undefined, new RedisGeminiQuotaStore(() => getCacheClient()))
           : undefined;
+        const roadmapService = new PersonalRoadmapService(prisma);
         return new CompanionService(prisma, config.runtime, new CompanionProvider(config.provider, gemini),
           grounding, config.budget ? new OperatorBudgetService(prisma, config.budget) : undefined, assertActiveLearningActor, operatorTasks,
-          new CompanionContextResolver({roadmaps: new PersonalRoadmapService(prisma), catalog: getPublicRoadmapCatalog,
-            publicItem: getPublicRoadmapItem, resolveLesson: (actor, ref, signal) => resolveLearnerLessonContext(prisma, actor, ref, signal)}));
+          new CompanionContextResolver({roadmaps: roadmapService, catalog: getPublicRoadmapCatalog,
+            publicItem: getPublicRoadmapItem, resolveLesson: (actor, ref, signal) => resolveLearnerLessonContext(prisma, actor, ref, signal)}),
+          roadmapService);
       },
     },
   ],

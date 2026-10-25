@@ -149,6 +149,42 @@ export class OperatorTools {
       return roadmap && mentionsWholeTitle(call.args.query, roadmap.title)
         ? searchCareerCatalog(snapshot.dataset, roadmap.title, 1, { roadmapIds: [id], includeItems: false }) : [];
     }).slice(0, 200);
+    if (!publicMatches.length) {
+      const queryNorm = call.args.query.normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+      const matchedRoleRoadmaps = snapshot.dataset.roadmaps.filter(r => {
+        if (r.kind !== 'ROLE_BASED') return false;
+        const titleNorm = r.title.normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase();
+        const slugNorm = r.slug.toLowerCase();
+        return titleNorm.includes(queryNorm) || slugNorm.includes(queryNorm)
+          || (queryNorm.includes('web') && ['frontend', 'backend', 'full-stack'].includes(r.slug));
+      });
+      if (matchedRoleRoadmaps.length) {
+        const associatedSkillIds = new Set<string>();
+        for (const role of matchedRoleRoadmaps) {
+          for (const link of role.links ?? []) {
+            if (link.targetRoadmapId && publicIds.includes(link.targetRoadmapId)) associatedSkillIds.add(link.targetRoadmapId);
+          }
+          const itemIds = new Set((role.placements ?? []).map(p => p.itemId));
+          for (const skillId of publicIds) {
+            const skill = snapshot.dataset.roadmaps.find(r => r.id === skillId);
+            if (skill && skill.placements.some(p => itemIds.has(p.itemId))) associatedSkillIds.add(skillId);
+          }
+        }
+        if (associatedSkillIds.size > 0) {
+          publicMatches = Array.from(associatedSkillIds).map(id => {
+            const roadmap = snapshot.dataset.roadmaps.find(r => r.id === id)!;
+            const itemCount = new Set(roadmap.placements.map(p => p.itemId)).size;
+            return {
+              kind: 'ROADMAP' as const,
+              id: roadmap.id,
+              label: roadmap.title,
+              itemCount,
+              detail: `Lộ trình kỹ năng · ${itemCount} chủ đề NexEdu`,
+            };
+          });
+        }
+      }
+    }
     const results = publicMatches;
     const start = (call.args.page - 1) * call.args.limit;
     const page = results.slice(start, start + call.args.limit).flatMap(result => {
