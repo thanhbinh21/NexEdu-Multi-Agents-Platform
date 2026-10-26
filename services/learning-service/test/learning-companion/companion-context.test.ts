@@ -88,7 +88,7 @@ describe('Companion My Roadmap Chat Integration', () => {
     enabled: true, mode: 'SCRIPTED' as const, reason: 'READY' as const, policyVersion: 'test-v1', profileVersion: 'profile-v1',
     termsVersion: 'terms-v1', allowedActors: [actor.userId], maxSlots: 2, maxLiveJobs: 20, turnsPerActorDay: 20,
     turnsPerProfileDay: 200, payloadRetentionMs: 7 * 86_400_000, metadataRetentionMs: 30 * 86_400_000,
-    leaseMs: 30_000, turnTimeoutMs: 15_000, retrievalTimeoutMs: 3_000,
+    leaseMs: 30_000, turnTimeoutMs: 90_000, retrievalTimeoutMs: 3_000,
   };
 
   const mockRoadmap = {
@@ -171,6 +171,7 @@ describe('Companion My Roadmap Chat Integration', () => {
     };
 
     const prisma = {
+      learningCompanionTurn: tx.learningCompanionTurn,
       $transaction: vi.fn(async (cb: (t: typeof tx) => Promise<any>) => cb(tx)),
     };
 
@@ -311,7 +312,7 @@ describe('Companion My Roadmap Chat Integration', () => {
     expect(answerText).not.toContain('https://secret.example.test');
   });
 
-  it('processes general technical question with MY_ROADMAP by stripping private passages and keeping roadmap LOCAL_ONLY', async () => {
+  it('processes general technical question with MY_ROADMAP locally without dispatching to provider (R01 privacy isolation)', async () => {
     const { CompanionService } = await import('../../src/learning-companion/companion.service.js');
     const now = new Date();
     const row = {
@@ -383,31 +384,16 @@ describe('Companion My Roadmap Chat Integration', () => {
     const lease = { turnId, conversationId, ownerId: actor.userId, leaseToken: 1, workerSlot: 1 };
     await (service as any).processTurn(lease, new AbortController().signal);
 
-    // Provider is called because it's a general technical question
-    expect(provider.generateCompanionAnswer).toHaveBeenCalledOnce();
-
-    // Verify passages were stripped to [] to ensure private data is never dispatched
-    expect(provider.generateCompanionAnswer).toHaveBeenCalledWith(
-      expect.objectContaining({
-        passages: [],
-        retrievalReason: 'NO_MATCH',
-      }),
-      expect.any(AbortSignal),
-    );
-
-    // Verification that private data from roadmap is never in the provider call arguments
-    const callArgs = JSON.stringify(provider.generateCompanionAnswer.mock.calls[0]);
-    expect(callArgs).not.toContain('Ghi chú mật');
-    expect(callArgs).not.toContain('https://secret.example.test');
-    expect(callArgs).not.toContain('private passage');
+    // R01 invariant: Provider is NEVER called when LOCAL_ONLY context is attached
+    expect(provider.generateCompanionAnswer).not.toHaveBeenCalled();
 
     expect(finishSpy).toHaveBeenCalledWith(
       lease,
       'COMPLETED',
       undefined,
       'NOT_SENT',
-      generated.answer,
-      generated.usage,
+      expect.any(Object),
+      undefined,
       expect.objectContaining({ passages: [] }),
       false,
       undefined,
@@ -419,4 +405,256 @@ describe('Companion My Roadmap Chat Integration', () => {
       ]),
     );
   });
+
+  it('R01 regression: processes ITEM context locally and never calls Gemini provider', async () => {
+    const { CompanionService } = await import('../../src/learning-companion/companion.service.js');
+    const now = new Date();
+    const itemId = 'item-java-core';
+    const row = {
+      id: turnId,
+      ownerId: actor.userId,
+      conversationId,
+      sequence: 1,
+      status: 'RUNNING',
+      payloadExpiresAt: new Date(now.getTime() + 60_000),
+      input: {
+        text: 'Nội dung bài học này có gì quan trọng?',
+        contextRefs: [{ kind: 'ITEM', id: itemId }],
+      },
+      conversation: { status: 'ACTIVE', profileVersion: 'profile-v1', termsVersion: 'terms-v1', payloadExpiresAt: new Date(now.getTime() + 60_000) },
+    };
+
+    const prisma = {
+      learningCompanionTurn: {
+        findFirst: vi.fn().mockResolvedValue(row),
+        findMany: vi.fn().mockResolvedValue([]),
+      },
+    };
+
+    const catalog = vi.fn().mockResolvedValue({
+      dataset: {
+        items: [{ id: itemId, title: 'Java Core Basics', summary: 'Cơ bản về cú pháp Java', content: { sourceIds: ['s1'] } }],
+        roadmaps: [{ id: 'rm-1', slug: 'java', kind: 'ROLE_BASED', title: 'Java', status: 'SUPPORTED', placements: [{ itemId }] }],
+      },
+    });
+    const publicItem = vi.fn().mockResolvedValue({
+      item: { id: itemId, title: 'Java Core Basics', summary: 'Cơ bản về cú pháp Java', content: { sourceIds: ['s1'] } },
+      sources: [], resources: [], resourceMappings: [],
+    });
+    const contextResolver = new CompanionContextResolver({
+      roadmaps: { list: vi.fn(), get: vi.fn() },
+      catalog,
+      publicItem,
+    });
+
+    const provider = { generateCompanionAnswer: vi.fn() };
+    const service = new CompanionService(
+      prisma as never,
+      companionConfig,
+      provider as never,
+      { retrieveCompanionKnowledge: vi.fn(), projectCompanionAnswer: vi.fn() } as never,
+      undefined,
+      async () => {},
+      undefined,
+      contextResolver,
+    );
+
+    const finishSpy = vi.spyOn(service as any, 'finish').mockResolvedValue(undefined);
+    const lease = { turnId, conversationId, ownerId: actor.userId, leaseToken: 1, workerSlot: 1 };
+    await (service as any).processTurn(lease, new AbortController().signal);
+
+    expect(provider.generateCompanionAnswer).not.toHaveBeenCalled();
+    expect(finishSpy).toHaveBeenCalledWith(
+      lease,
+      'COMPLETED',
+      undefined,
+      'NOT_SENT',
+      expect.objectContaining({
+        blocks: expect.arrayContaining([
+          expect.objectContaining({ text: expect.stringContaining('Java Core Basics') }),
+        ]),
+      }),
+      undefined,
+      expect.any(Object),
+      false,
+      undefined,
+      expect.arrayContaining([
+        expect.objectContaining({ ref: { kind: 'ITEM', id: itemId }, providerDisposition: 'LOCAL_ONLY' }),
+      ]),
+    );
+  });
+
+  it('R05 regression: turnView projects actionRecovery view when phase is PREPARED', async () => {
+    const { CompanionService } = await import('../../src/learning-companion/companion.service.js');
+    const now = new Date();
+    const opReqId = 'b4b1a1a2-2222-4000-8000-000000000099';
+    const row = {
+      id: turnId,
+      ownerId: actor.userId,
+      conversationId,
+      sequence: 2,
+      status: 'COMPLETED',
+      revision: 1,
+      acceptedAt: now,
+      payloadExpiresAt: new Date(now.getTime() + 60_000),
+      input: {
+        kind: 'ACTION_HANDOFF',
+        goal: 'Lộ trình Golang Backend',
+        actionBinding: {
+          phase: 'PREPARED',
+          goal: 'Lộ trình Golang Backend',
+          operatorRequestId: opReqId,
+        },
+      },
+    };
+
+    const service = new CompanionService(
+      {} as never,
+      companionConfig,
+      { generateCompanionAnswer: vi.fn() } as never,
+      { retrieveCompanionKnowledge: vi.fn(), projectCompanionAnswer: vi.fn() } as never,
+    );
+
+    const view = await (service as any).turnView(row, 'ACTIVE', new AbortController().signal, now);
+    expect(view.actionRecovery).toEqual({
+      turnId,
+      requestId: opReqId,
+      phase: 'PREPARED',
+      reviewedGoal: 'Lộ trình Golang Backend',
+    });
+    expect(view.actionRef).toBeUndefined();
+  });
+
+  it.each(['GEMINI', 'SCRIPTED'] as const)('C4-01 / C4-02: %s fails closed when image policy is SAFE-OFF', async (mode) => {
+    const { CompanionService } = await import('../../src/learning-companion/companion.service.js');
+    const now = new Date();
+    const attachId = 'a4b1a1a2-5555-4000-8000-000000000001';
+    const row = {
+      id: turnId,
+      ownerId: actor.userId,
+      conversationId,
+      sequence: 3,
+      status: 'RUNNING',
+      revision: 1,
+      acceptedAt: now,
+      payloadExpiresAt: new Date(now.getTime() + 60_000),
+      input: {
+        text: 'Đoạn code trong ảnh có lỗi gì không?',
+        imageRefs: [{ attachmentId: attachId, filename: 'code.png', mimeType: 'image/png', size: 1024 }],
+      },
+      conversation: { status: 'ACTIVE', profileVersion: 'profile-v1', termsVersion: 'terms-v1', payloadExpiresAt: new Date(now.getTime() + 60_000) },
+    };
+
+    const prisma = {
+      learningCompanionTurn: {
+        findFirst: vi.fn().mockResolvedValue(row),
+        findMany: vi.fn().mockResolvedValue([]),
+      },
+    };
+
+    const service = new CompanionService(
+      prisma as never,
+      { ...companionConfig, mode },
+      { generateCompanionAnswer: vi.fn() } as never,
+      { retrieveCompanionKnowledge: vi.fn(), projectCompanionAnswer: vi.fn() } as never,
+      undefined, undefined, undefined, undefined, undefined, undefined,
+      { get: vi.fn().mockResolvedValue({ attachmentId: attachId, status: 'READY', mimeType: 'image/png', size: 1024,
+        expiresAt: new Date(now.getTime() + 60_000).toISOString() }) } as never,
+    );
+
+    const finishSpy = vi.spyOn(service as any, 'finish').mockResolvedValue(undefined);
+    const lease = { turnId, conversationId, ownerId: actor.userId, leaseToken: 1, workerSlot: 1 };
+    await (service as any).processTurn(lease, new AbortController().signal);
+
+    // SAFE-OFF applies to every provider mode, including SCRIPTED.
+    expect(finishSpy).toHaveBeenCalledWith(lease, 'FAILED', 'PROVIDER_POLICY_REQUIRED', 'NOT_SENT');
+
+    // turnView projects imageRefs
+    const view = await (service as any).turnView(row, 'ACTIVE', new AbortController().signal, now);
+    expect(view.imageRefs).toEqual([
+      { attachmentId: attachId, mimeType: 'image/png', size: 1024 },
+    ]);
+  });
+
+  it('does not dispatch when current Media metadata no longer matches the accepted image binding', async () => {
+    const { CompanionService } = await import('../../src/learning-companion/companion.service.js');
+    const now = new Date();
+    const attachmentId = 'a4b1a1a2-5555-4000-8000-000000000001';
+    const acceptedHash = 'a'.repeat(64);
+    const row = {
+      id: turnId, ownerId: actor.userId, conversationId, sequence: 1, status: 'RUNNING',
+      payloadExpiresAt: new Date(now.getTime() + 60_000),
+      input: { text: 'Explain this screenshot', imageRefs: [{ attachmentId }],
+        imageConsent: { accepted: true, termsVersion: 'image-terms-v1', profileVersion: 'image-profile-v1' },
+        imageBinding: { attachmentId, sha256: acceptedHash, mimeType: 'image/png', size: 32,
+          expiresAt: new Date(now.getTime() + 60_000).toISOString(), termsVersion: 'image-terms-v1', profileVersion: 'image-profile-v1' } },
+      conversation: { status: 'ACTIVE', profileVersion: 'profile-v1', termsVersion: 'terms-v1', payloadExpiresAt: new Date(now.getTime() + 60_000) },
+    };
+    const prisma = { learningCompanionTurn: { findFirst: vi.fn().mockResolvedValue(row), findMany: vi.fn().mockResolvedValue([]) } };
+    const provider = { generateCompanionAnswer: vi.fn() };
+    const attachments = { get: vi.fn().mockResolvedValue({ attachmentId, status: 'READY', sha256: 'b'.repeat(64), mimeType: 'image/png',
+      size: 32, expiresAt: row.input.imageBinding.expiresAt }), content: vi.fn() };
+    const service = new CompanionService(prisma as never,
+      { ...companionConfig, enabled: true, mode: 'GEMINI', imagePolicy: { enabled: true, termsVersion: 'image-terms-v1', profileVersion: 'image-profile-v1' } },
+      provider as never, { retrieveCompanionKnowledge: vi.fn().mockResolvedValue({ query: row.input.text, passages: [], relatedResources: [], retrievalReason: 'NO_MATCH' }),
+        projectCompanionAnswer: vi.fn() } as never, undefined, undefined, undefined, undefined, undefined, undefined, attachments as never);
+    const lease = { turnId, conversationId, ownerId: actor.userId, leaseToken: 1, workerSlot: 1 };
+    const finish = vi.spyOn(service as any, 'finish').mockResolvedValue(undefined);
+    const prepareDispatch = vi.spyOn(service as any, 'prepareDispatch').mockResolvedValue({ attemptId: 'unused' });
+
+    await (service as any).processTurn(lease, new AbortController().signal);
+
+    expect(attachments.content).not.toHaveBeenCalled();
+    expect(prepareDispatch).not.toHaveBeenCalled();
+    expect(provider.generateCompanionAnswer).not.toHaveBeenCalled();
+    expect(finish).toHaveBeenCalledWith(lease, 'FAILED', 'SOURCE_UNAVAILABLE', 'NOT_SENT');
+  });
+
+  it.each(['image-purpose policy changes after image load', 'Media revokes the attachment after image load'])(
+    'does not send image data when %s', async (change) => {
+      const { CompanionService } = await import('../../src/learning-companion/companion.service.js');
+      const now = new Date();
+      const attachmentId = 'a4b1a1a2-5555-4000-8000-000000000001';
+      const sha256 = 'a'.repeat(64);
+      const row = {
+        id: turnId, ownerId: actor.userId, conversationId, sequence: 1, status: 'RUNNING',
+        payloadExpiresAt: new Date(now.getTime() + 60_000),
+        input: { text: 'Explain this screenshot', imageRefs: [{ attachmentId }],
+          imageConsent: { accepted: true, termsVersion: 'image-terms-v1', profileVersion: 'image-profile-v1' },
+          imageBinding: { attachmentId, sha256, mimeType: 'image/png', size: 3,
+            expiresAt: new Date(now.getTime() + 60_000).toISOString(), termsVersion: 'image-terms-v1', profileVersion: 'image-profile-v1' } },
+        conversation: { status: 'ACTIVE', profileVersion: 'profile-v1', termsVersion: 'terms-v1', payloadExpiresAt: new Date(now.getTime() + 60_000) },
+      };
+      const prisma = { learningCompanionTurn: { findFirst: vi.fn().mockResolvedValue(row), findMany: vi.fn().mockResolvedValue([]) } };
+      const runtime = { ...companionConfig, mode: 'GEMINI' as const,
+        imagePolicy: { enabled: true, termsVersion: 'image-terms-v1', profileVersion: 'image-profile-v1' } };
+      const imageBytes = Buffer.from('png');
+      const provider = { generateCompanionAnswer: vi.fn() };
+      let contentCalls = 0;
+      const attachments = {
+        get: vi.fn().mockResolvedValue({ attachmentId, status: 'READY', sha256, mimeType: 'image/png', size: imageBytes.length,
+          expiresAt: row.input.imageBinding.expiresAt }),
+        content: vi.fn().mockImplementation(async () => {
+          contentCalls += 1;
+          if (contentCalls > 1 && change === 'Media revokes the attachment after image load') {
+            throw Object.assign(new Error('revoked'), { code: 'NOT_FOUND' });
+          }
+          if (contentCalls === 1 && change === 'image-purpose policy changes after image load') runtime.imagePolicy.enabled = false;
+          return { bytes: imageBytes, mimeType: 'image/png', sha256 };
+        }),
+      };
+      const service = new CompanionService(prisma as never, runtime, provider as never,
+        { retrieveCompanionKnowledge: vi.fn().mockResolvedValue({ query: row.input.text, passages: [], relatedResources: [], retrievalReason: 'NO_MATCH' }),
+          projectCompanionAnswer: vi.fn() } as never,
+        undefined, undefined, undefined, undefined, undefined, undefined, attachments as never);
+      const lease = { turnId, conversationId, ownerId: actor.userId, leaseToken: 1, workerSlot: 1 };
+      const finish = vi.spyOn(service as any, 'finish').mockResolvedValue(undefined);
+      vi.spyOn(service as any, 'prepareDispatch').mockResolvedValue({ attemptId: 'unused' });
+
+      await (service as any).processTurn(lease, new AbortController().signal);
+
+      expect(provider.generateCompanionAnswer).not.toHaveBeenCalled();
+      expect(finish).toHaveBeenCalledWith(lease, 'FAILED', change === 'image-purpose policy changes after image load'
+        ? 'PROVIDER_POLICY_REQUIRED' : 'SOURCE_UNAVAILABLE', 'NOT_SENT');
+    });
 });

@@ -32,7 +32,7 @@ const config: CompanionRuntimeConfig = {
   payloadRetentionMs: 7 * 24 * 60 * 60 * 1000,
   metadataRetentionMs: 30 * 24 * 60 * 60 * 1000,
   leaseMs: 30_000,
-  turnTimeoutMs: 15_000,
+  turnTimeoutMs: 90_000,
   retrievalTimeoutMs: 3_000,
 };
 

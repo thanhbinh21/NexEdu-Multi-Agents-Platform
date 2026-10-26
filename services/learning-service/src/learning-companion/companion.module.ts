@@ -4,7 +4,7 @@ import { getPublicRoadmapCatalog, getPublicRoadmapItem } from '../roadmap/course
 import { resolveLearnerLessonContext } from '../learning/lesson-context-access.js';
 import { Module } from '@nestjs/common';
 import { getCacheClient } from '@lms/cache';
-import { AuthGuard } from '@lms/nestjs-common';
+import { AuthGuard, InternalGuard } from '@lms/nestjs-common';
 import { COMPANION_BOUNDS } from '@lms/types';
 import { AI_POLICY, invalidAiEnvironmentKeys } from '../ai/ai-policy.js';
 import { ActiveAccountGuard, assertActiveLearningActor } from '../auth/active-account.guard.js';
@@ -14,7 +14,7 @@ import type { OperatorBudgetConfig, OperatorPolicy } from '../learning-operator/
 import { OperatorBudgetService } from '../learning-operator/operator-budget.service.js';
 import { GeminiOperatorProvider, type GeminiFunctionProviderConfig } from '../learning-operator/gemini-operator-provider.js';
 import { RedisGeminiQuotaStore } from '../learning-operator/gemini-quota-store.js';
-import { CompanionController } from './companion.controller.js';
+import { CompanionAttachmentAuthorizationController, CompanionController } from './companion.controller.js';
 import { CompanionService, type CompanionRuntimeConfig } from './companion.service.js';
 import { CompanionGrounding } from './companion-grounding.js';
 import { CompanionProvider, type CompanionProviderConfig } from './companion-provider.js';
@@ -37,6 +37,8 @@ function list(value: string | undefined): string[] {
 }
 
 function approved(env: Env, name: string) { return env[name]?.trim() === 'true'; }
+
+const IMAGE_REQUEST_BYTES = 8 * 1024 * 1024;
 
 function companionBudget(policy: OperatorPolicy, profileVersion: string, termsVersion: string, routeKey: string,
   maxProtocolBytes: number): OperatorBudgetConfig | undefined {
@@ -100,11 +102,11 @@ export function loadCompanionConfig(env: Env = process.env): LoadedCompanionConf
       const project = projectId ? route?.projects.find(p => p.projectId === projectId) : route?.projects[0];
       const model = AI_POLICY.geminiTasks.companion;
       const routeKey = project ? env[project.apiKeyEnv]?.trim() ?? '' : '';
-      const maxProtocolBytes = operator.provider.maxProtocolBytes;
-      budget = routeKey && maxProtocolBytes ? companionBudget(operator, profileVersion, termsVersion, routeKey, maxProtocolBytes) : undefined;
+      const textProtocolBytes = operator.provider.maxProtocolBytes;
+      budget = routeKey && textProtocolBytes ? companionBudget(operator, profileVersion, termsVersion, routeKey, IMAGE_REQUEST_BYTES) : undefined;
       if (!route || !route.projects.length || !route.projects.every((project) => project.freeTier && project.verified && project.authorized)
         || !project || !model || !route.chain.includes(model as typeof route.chain[number])
-        || !routeKey || !maxProtocolBytes || !env.CACHE_REDIS_URL?.trim() || !budget) {
+        || !routeKey || !textProtocolBytes || !env.CACHE_REDIS_URL?.trim() || !budget) {
         reason = 'DEPENDENCY_UNAVAILABLE';
         budget = undefined;
       } else {
@@ -113,8 +115,9 @@ export function loadCompanionConfig(env: Env = process.env): LoadedCompanionConf
         const companionRoute = { ...route, enabled: true, projects: [project], chain,
           capabilities: { provider: 'gemini' as const, enabled: true, chain, projectCount: 1 } };
         gemini = { enabled: true, profileVersion, apiKey: routeKey, maxInputTokens: COMPANION_BOUNDS.inputTokens,
-          maxProtocolBytes, maxOutputTokens: COMPANION_BOUNDS.answerTokens, route: companionRoute };
-        provider = { mode: 'gemini', nodeEnv, enabled: true, operationApproved: true, maxProtocolBytes };
+          maxProtocolBytes: IMAGE_REQUEST_BYTES, maxOutputTokens: COMPANION_BOUNDS.answerTokens, route: companionRoute };
+        provider = { mode: 'gemini', nodeEnv, enabled: true, operationApproved: true,
+          maxProtocolBytes: textProtocolBytes, maxImageProtocolBytes: IMAGE_REQUEST_BYTES };
         mode = 'GEMINI'; reason = 'READY';
       }
     }
@@ -128,6 +131,7 @@ export function loadCompanionConfig(env: Env = process.env): LoadedCompanionConf
       payloadRetentionMs: (payloadRetentionDays ?? 0) * 86_400_000,
       metadataRetentionMs: (metadataRetentionDays ?? 0) * 86_400_000,
       leaseMs: operator.leaseMs, turnTimeoutMs: COMPANION_BOUNDS.turnTimeoutMs, retrievalTimeoutMs: COMPANION_BOUNDS.retrievalTimeoutMs,
+      imagePolicy: AI_POLICY.companion.imagePolicy,
     },
     provider,
     ...(gemini ? { gemini } : {}),
@@ -137,8 +141,8 @@ export function loadCompanionConfig(env: Env = process.env): LoadedCompanionConf
 
 @Module({
   imports: [OperatorModule],
-  controllers: [CompanionController],
-  providers: [AuthGuard, ActiveAccountGuard, CompanionGrounding,
+  controllers: [CompanionController, CompanionAttachmentAuthorizationController],
+  providers: [AuthGuard, ActiveAccountGuard, InternalGuard, CompanionGrounding,
     {
       provide: CompanionService,
       inject: [PrismaService, CompanionGrounding, OperatorTaskService],

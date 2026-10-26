@@ -1,10 +1,11 @@
 import { CompanionContextError } from './companion-context.js';
-import { Body, Controller, Delete, Get, Header, Param, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
-import { AuthGuard, canonicalRole } from '@lms/nestjs-common';
+import { Body, Controller, Delete, Get, Header, Param, Post, Put, Query, Req, Res, UseGuards } from '@nestjs/common';
+import { AuthGuard, canonicalRole, InternalGuard, InternalScopes } from '@lms/nestjs-common';
 import { z } from 'zod';
-import { revealCompanionPracticeRequestSchema, companionContextRefSchema, cancelCompanionTurnRequestSchema, createCompanionConversationRequestSchema, createCompanionRoadmapActionRequestSchema, createCompanionTurnRequestSchema } from '@lms/types';
+import { revealCompanionPracticeRequestSchema, companionContextRefSchema, cancelCompanionTurnRequestSchema, completeCompanionAttachmentRequestSchema, createCompanionConversationRequestSchema, createCompanionRoadmapActionRequestSchema, createCompanionTurnRequestSchema, initCompanionAttachmentRequestSchema } from '@lms/types';
 import { ActiveAccountGuard } from '../auth/active-account.guard.js';
 import { readHeaderValue, type Request, type Response } from '../common/http.js';
+import type { Request as NodeRequest } from 'express';
 import { PersonalRoadmapError } from '../roadmap/personal-roadmap-command.js';
 import { operatorError, type TaskActor } from '../learning-operator/operator-task.service.js';
 import { CompanionService } from './companion.service.js';
@@ -93,6 +94,77 @@ export class CompanionController {
       createCompanionTurnRequestSchema.parse(this.boundedBody(body))));
   }
 
+  @Post('conversations/:conversationId/attachments') @Header('Cache-Control', 'private, no-store')
+  initializeAttachment(@Param('conversationId') conversationId: string, @Req() req: Request, @Res() res: Response, @Body() body: unknown) {
+    return this.run(req, res, 201, actor => this.companion.initializeAttachment(actor, conversationId,
+      initCompanionAttachmentRequestSchema.parse(this.boundedBody(body))));
+  }
+
+  @Put('conversations/:conversationId/attachments/:attachmentId/upload') @Header('Cache-Control', 'private, no-store')
+  async uploadAttachment(@Param('conversationId') conversationId: string, @Param('attachmentId') attachmentId: string,
+    @Req() req: Request, @Res() res: Response) {
+    return this.run(req, res, 200, async actor => {
+      const request = req as unknown as NodeRequest;
+      const declaredHeader = request.headers['content-length'];
+      const contentType = request.headers['content-type'];
+      try {
+        if (String(contentType ?? '').split(';', 1)[0] !== 'application/octet-stream') throw operatorError('INVALID_INPUT', 415);
+        if (declaredHeader !== undefined && (!/^\d+$/u.test(String(declaredHeader)) || Number(declaredHeader) > 5 * 1024 * 1024)) {
+          throw operatorError('INVALID_INPUT', 413);
+        }
+        const abortController = new AbortController();
+        const abort = () => abortController.abort(new Error('Client upload aborted'));
+        request.once('aborted', abort);
+        if (request.aborted) abort();
+        try { await this.companion.uploadAttachment(actor, conversationId, attachmentId, request, abortController.signal,
+          declaredHeader === undefined ? undefined : Number(declaredHeader)); }
+        finally { request.off('aborted', abort); }
+      } catch (error) {
+        if (!(error instanceof PersonalRoadmapError) || error.code !== 'UPLOAD_IN_PROGRESS') {
+          await this.companion.revokeAttachment(actor, conversationId, attachmentId).catch(() => undefined);
+        }
+        throw error;
+      }
+      return { attachmentId, status: 'UPLOADED' };
+    });
+  }
+
+  @Post('conversations/:conversationId/attachments/:attachmentId/complete') @Header('Cache-Control', 'private, no-store')
+  completeAttachment(@Param('conversationId') conversationId: string, @Param('attachmentId') attachmentId: string,
+    @Req() req: Request, @Res() res: Response, @Body() body: unknown) {
+    return this.run(req, res, 200, async actor => {
+      completeCompanionAttachmentRequestSchema.parse(this.boundedBody(body));
+      return this.companion.completeAttachment(actor, conversationId, attachmentId);
+    });
+  }
+
+  @Get('conversations/:conversationId/attachments/:attachmentId') @Header('Cache-Control', 'private, no-store')
+  getAttachment(@Param('conversationId') conversationId: string, @Param('attachmentId') attachmentId: string,
+    @Req() req: Request, @Res() res: Response) {
+    return this.run(req, res, 200, actor => this.companion.getAttachment(actor, conversationId, attachmentId));
+  }
+
+  @Get('conversations/:conversationId/attachments/:attachmentId/content')
+  async getAttachmentContent(@Param('conversationId') conversationId: string, @Param('attachmentId') attachmentId: string,
+    @Req() req: Request, @Res() res: Response) {
+    try {
+      const content = await this.companion.getAttachmentContent(this.actor(req), conversationId, attachmentId);
+      const response = res as any;
+      return response.set('Cache-Control', 'private, no-store').set('X-Content-Type-Options', 'nosniff')
+        .set('Content-Type', content.mimeType).status(200).send(content.bytes);
+    } catch (error) {
+      const status = error instanceof CompanionContextError ? error.status : error instanceof PersonalRoadmapError ? error.statusCode : error instanceof z.ZodError ? 400 : 503;
+      return res.status(status).json({ success: false, code: status, message: 'Companion attachment unavailable', data: null,
+        trace_id: readHeaderValue(req.headers['x-trace-id']) });
+    }
+  }
+
+  @Delete('conversations/:conversationId/attachments/:attachmentId') @Header('Cache-Control', 'private, no-store')
+  revokeAttachment(@Param('conversationId') conversationId: string, @Param('attachmentId') attachmentId: string,
+    @Req() req: Request, @Res() res: Response) {
+    return this.run(req, res, 200, actor => this.companion.revokeAttachment(actor, conversationId, attachmentId));
+  }
+
   @Get('conversations/:conversationId/turns/:turnId') @Header('Cache-Control', 'private, no-store')
   getTurn(@Param('conversationId') conversationId: string, @Param('turnId') turnId: string, @Req() req: Request, @Res() res: Response) {
     return this.run(req, res, 200, (actor) => this.companion.getTurn(actor, conversationId, turnId));
@@ -108,5 +180,32 @@ export class CompanionController {
   @Delete('conversations/:conversationId') @Header('Cache-Control', 'private, no-store')
   deleteConversation(@Param('conversationId') conversationId: string, @Req() req: Request, @Res() res: Response) {
     return this.run(req, res, 200, (actor) => this.companion.deleteConversation(actor, conversationId));
+  }
+
+}
+
+@Controller()
+@UseGuards(InternalGuard)
+export class CompanionAttachmentAuthorizationController {
+  constructor(private readonly companion: CompanionService) {}
+
+  @Post('internal/learning-companion/attachment-authorization')
+  @InternalScopes('learning:companion-attachment:authorize')
+  async authorizeAttachment(@Req() req: Request, @Res() res: Response, @Body() body: unknown) {
+    const trace = readHeaderValue(req.headers['x-trace-id']);
+    try {
+      const input = z.object({
+        ownerId: z.string().uuid(), conversationId: z.string().uuid(),
+        requestId: z.string().uuid().optional(), attachmentId: z.string().uuid().optional(),
+        operation: z.enum(['INIT', 'UPLOAD', 'READ', 'INFER']),
+      }).strict().parse(body);
+      if (req.internalCaller !== 'media-service') throw operatorError('OUTSIDE_SCOPE', 403);
+      const data = await this.companion.authorizeAttachment(input);
+      return res.status(200).json({ success: true, code: 200, message: 'Companion attachment authorization', data, trace_id: trace });
+    } catch (error) {
+      const status = error instanceof z.ZodError ? 400 : 403;
+      return res.status(status).json({ success: false, code: status, message: 'Companion attachment authorization denied',
+        data: { allowed: false }, trace_id: trace });
+    }
   }
 }

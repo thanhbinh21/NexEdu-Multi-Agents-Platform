@@ -232,7 +232,7 @@ describe('Learning Companion shared contracts', () => {
     const bounds = {
       textChars: 4000, requestBytes: 16384, answerChars: 12000, answerTokens: 3000,
       historyMessages: 16, inputTokens: 12000, passages: 6, supportingCards: 3, relatedCards: 3,
-      turnTimeoutMs: 15000, retrievalTimeoutMs: 3000, turnsPerActorDay: null, turnsPerProfileDay: null,
+      turnTimeoutMs: 90000, retrievalTimeoutMs: 3000, turnsPerActorDay: null, turnsPerProfileDay: null,
       payloadRetentionDays: 7, metadataRetentionDays: 30,
     };
     const capabilities = {
@@ -258,6 +258,9 @@ describe('Learning Companion shared contracts', () => {
     expect(companionTurnViewSchema.safeParse({ ...turn, providerResponse: 'secret' }).success).toBe(false);
     expect(companionConversationViewSchema.safeParse({
       conversationId, revision: 2, status: 'ACTIVE', turns: [turn], nextCursor: null,
+    }).success).toBe(true);
+    expect(companionConversationViewSchema.safeParse({
+      conversationId, revision: 3, status: 'DELETED', turns: [], nextCursor: null, attachmentPurgePending: true,
     }).success).toBe(true);
     expect(companionConversationViewSchema.safeParse({
       conversationId, revision: 2, status: 'ACTIVE', turns: [turn, { ...turn, turnId: conversationId }], nextCursor: null,

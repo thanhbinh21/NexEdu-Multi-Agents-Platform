@@ -146,10 +146,12 @@ export class OperatorBudgetService {
       assertOperatorLease(task, lease);
       if (!['OPERATOR', 'AI_WORKFLOW'].includes(task.executionMode) || task.profileVersion !== this.config.profileVersion) throw operatorError('CONSENT_STALE');
 
-      const taskUnknown = await tx.learningOperatorUsageAttempt.findFirst({
-        where: { taskId: task.id, status: 'UNKNOWN' }, select: { id: true },
+      const taskUnresolved = await tx.learningOperatorUsageAttempt.findFirst({
+        where: { taskId: task.id, status: { in: ['UNKNOWN', 'PENDING'] } }, select: { id: true, status: true },
       });
-      if (taskUnknown) throw operatorError('UNKNOWN_OUTCOME');
+      if (taskUnresolved) {
+        throw operatorError(taskUnresolved.status === 'PENDING' ? 'BUSY' : 'UNKNOWN_OUTCOME', taskUnresolved.status === 'PENDING' ? 409 : 503);
+      }
 
       if (task.decisionCount < 1 || task.decisionCount > this.config.maxCalls) throw operatorError('QUOTA_EXCEEDED', 429);
       if (await tx.learningOperatorUsageAttempt.count({ where: { taskId: task.id } }) >= this.config.maxCalls) throw operatorError('QUOTA_EXCEEDED', 429);

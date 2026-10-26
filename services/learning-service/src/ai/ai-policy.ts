@@ -25,7 +25,7 @@ export const AI_POLICY = {
     'gemini-3.1-flash-lite': { rpm: 15, tpm: 250_000, rpd: 500 },
     'gemini-3.8-flash': { rpm: 5, tpm: 250_000, rpd: 20 },
   },
-  geminiFunctionTimeoutMs: 15_000,
+  geminiFunctionTimeoutMs: 90_000,
   generation: {
     timeoutMs: 30_000,
     maxPromptBytes: 24_000,
@@ -100,6 +100,11 @@ export const AI_POLICY = {
       generalEnabled: false,
       contextualEnabled: false,
       policyVersion: 'companion-practice-off-v1',
+    },
+    imagePolicy: {
+      enabled: false,
+      termsVersion: 'companion-image-purpose-off-v1',
+      profileVersion: 'companion-image-profile-off-v1',
     },
     payloadRetentionDays: COMPANION_BOUNDS.payloadRetentionDays,
     metadataRetentionDays: COMPANION_BOUNDS.metadataRetentionDays,

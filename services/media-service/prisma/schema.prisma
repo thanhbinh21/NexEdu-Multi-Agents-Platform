@@ -29,6 +29,7 @@ enum MediaAccessClass {
   COURSE_CONTENT
   PRIVATE_DRAFT
   CREATOR_APPLICATION_EVIDENCE
+  COMPANION_PRIVATE
 }
 
 
@@ -55,6 +56,14 @@ model MediaAsset {
   presignedExp  DateTime?    @map("presigned_exp") // Presigned URL expiry
   privateDeliveryProvenance Json? @map("private_delivery_provenance") // Owner-only provider capability checkpoint; never return in API DTOs
 
+  companionConversationId String?  @map("companion_conversation_id")
+  companionRequestId      String?  @map("companion_request_id")
+  companionRequestHash    String?  @map("companion_request_hash")
+  companionValidation     Json?    @map("companion_validation")
+  payloadExpiresAt        DateTime? @map("payload_expires_at")
+  revokedAt               DateTime? @map("revoked_at")
+  purgedAt                DateTime? @map("purged_at")
+
   createdAt     DateTime     @default(now()) @map("created_at")
   updatedAt     DateTime     @updatedAt @map("updated_at")
 
@@ -63,5 +72,8 @@ model MediaAsset {
   @@index([lessonId])
   @@index([status])
   @@index([accessClass])
+  @@unique([uploaderId, companionRequestId])
+  @@index([accessClass, payloadExpiresAt])
+  @@index([accessClass, revokedAt, purgedAt])
   @@map("media_assets")
 }

@@ -34,6 +34,7 @@ export type GeminiFunctionCallInput = {
   maxInputTokens: number;
   maxProtocolBytes: number;
   maxOutputTokens: number;
+  imagePart?: { mimeType: string; dataBase64: string };
 };
 
 export type GeminiFunctionCallResult = {
@@ -52,15 +53,23 @@ export function buildGeminiFunctionCallBodies(
   model: string,
   maxOutputTokens: number,
 ): { requestBody: string; countRequestBody: string; protocolBytes: number } {
+  const parts: Array<Record<string, unknown>> = [{ text: json(input.prompt) }];
+  if (input.imagePart) {
+    parts.push({
+      inlineData: {
+        mimeType: input.imagePart.mimeType,
+        data: input.imagePart.dataBase64,
+      },
+    });
+  }
   const basePayload = {
     systemInstruction: { parts: [{ text: input.systemPrompt }] },
-    contents: [{ parts: [{ text: json(input.prompt) }] }],
+    contents: [{ parts }],
     tools: [{ functionDeclarations: input.declarations }],
     toolConfig: { functionCallingConfig: { mode: 'ANY', allowedFunctionNames: input.allowedFunctionNames } },
     generationConfig: {
-      candidateCount: 1,
       maxOutputTokens,
-      temperature: model === AI_POLICY.geminiRoles.lightweight ? 1 : 0,
+      ...(model === AI_POLICY.geminiRoles.lightweight ? { temperature: 1 } : {}),
       ...(model.startsWith('gemini-3.')
         ? { thinkingConfig: { thinkingLevel: model === AI_POLICY.geminiRoles.advanced ? 'LOW' : 'MINIMAL' } }
         : { thinkingConfig: { thinkingBudget: 0 } }),
@@ -401,7 +410,8 @@ export class GeminiOperatorProvider {
     if (!SUPPORTED_GEMINI_MODELS.has(model)) throw new OperatorProviderError('MODEL_NOT_QUALIFIED', undefined, undefined, undefined, undefined, true);
 
     const { requestBody, countRequestBody, protocolBytes } = buildGeminiFunctionCallBodies(input, model, maxOutputTokens);
-    if (protocolBytes > maxProtocolBytes) {
+    const effectiveMaxBytes = maxProtocolBytes;
+    if (protocolBytes > effectiveMaxBytes) {
       throw new OperatorProviderError('INPUT_TOO_LARGE', undefined, undefined, undefined, undefined, true);
     }
     if (signal.aborted) throw new OperatorProviderError('PROVIDER_TIMEOUT', undefined, undefined, undefined, undefined, true);

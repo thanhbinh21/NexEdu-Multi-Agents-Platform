@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
-vi.mock('@/lib/server/api-client', () => ({ callApi: vi.fn() }));
-import { callApi } from '@/lib/server/api-client';
-import { companionResolveContexts, companionRevealPractice, companionCommand, companionRead, companionDelete, companionList, companionRoadmapAction } from './learning-companion-bff';
+vi.mock('@/lib/server/api-client', () => ({ callApi: vi.fn(), fetchAuthenticatedCompanionAttachment: vi.fn(), uploadAuthenticatedCompanionAttachment: vi.fn() }));
+import { callApi, fetchAuthenticatedCompanionAttachment, uploadAuthenticatedCompanionAttachment } from '@/lib/server/api-client';
+import { companionResolveContexts, companionRevealPractice, companionCommand, companionRead, companionDelete, companionList, companionRoadmapAction, companionAttachment } from './learning-companion-bff';
 
 const id = '00000000-0000-4000-8000-000000000001';
 const origin = 'http://localhost:3000';
@@ -60,6 +60,78 @@ describe('Companion BFF trust boundary', () => {
     const actionRes = await companionRoadmapAction(actionReq, id);
     expect(actionRes.status).toBe(202);
     expect(callApi).toHaveBeenCalledWith(`/learning/api/learning-companion/conversations/${id}/actions/roadmap`, { method: 'POST', body: JSON.stringify(roadmapBody) }, true, undefined, 'student');
+  });
+
+  it('proxies companion attachment allocation and rejects cross-site revocation', async () => {
+    const attachBody = {
+      requestId: id,
+      filename: 'code.png',
+      mimeType: 'image/png',
+      size: 1024,
+      consent: { termsVersion: 'terms-v1', profileVersion: 'profile-v1', accepted: true },
+    };
+    vi.mocked(callApi).mockResolvedValue({ success: true, code: 201, message: 'Created', data: { attachmentId: id, status: 'ALLOCATED' }, trace_id: '' });
+    const attachReq = new NextRequest(`${origin}/api/learning-companion/conversations/${id}/attachments`, {
+      method: 'POST',
+      headers: { origin, 'content-type': 'application/json', 'x-expected-user-id': 'student' },
+      body: JSON.stringify(attachBody),
+    });
+    const attachRes = await companionAttachment(attachReq, id);
+    expect(attachRes.status).toBe(201);
+    expect(callApi).toHaveBeenCalledWith(`/learning/api/learning-companion/conversations/${id}/attachments`, { method: 'POST', body: JSON.stringify(attachBody) }, true, undefined, 'student');
+
+    const completeReq = new NextRequest(`${origin}/api/learning-companion/conversations/${id}/attachments/${id}/complete`, {
+      method: 'POST', headers: { origin, 'content-type': 'application/json', 'x-expected-user-id': 'student' }, body: JSON.stringify({ requestId: id }),
+    });
+    vi.mocked(callApi).mockResolvedValue({ success: true, code: 200, message: 'Ready', data: { attachmentId: id }, trace_id: '' });
+    expect((await companionAttachment(completeReq, id, id, 'complete')).status).toBe(200);
+    expect(callApi).toHaveBeenCalledWith(`/learning/api/learning-companion/conversations/${id}/attachments/${id}/complete`, { method: 'POST', body: JSON.stringify({ requestId: id }) }, true, undefined, 'student');
+
+    // Cross-site delete rejected
+    const delReq = new NextRequest(origin, { method: 'DELETE', headers: { origin: 'https://foreign.test' } });
+    expect((await companionAttachment(delReq, id, id)).status).toBe(403);
+  });
+
+  it('streams attachment uploads as bytes and returns owner preview bytes without JSON parsing', async () => {
+    const body = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
+    vi.mocked(uploadAuthenticatedCompanionAttachment).mockResolvedValue(new Response(null, { status: 204 }));
+    const upload = new NextRequest(`${origin}/api/learning-companion/conversations/${id}/attachments/${id}/upload`, {
+      method: 'PUT', headers: { origin, 'content-type': 'image/png', 'content-length': String(body.byteLength), 'x-expected-user-id': 'student' }, body,
+    });
+    const uploadResponse = await companionAttachment(upload, id, id, 'upload');
+    expect(uploadResponse.status).toBe(204);
+    expect(uploadResponse.headers.get('cache-control')).toContain('no-store');
+    expect(uploadAuthenticatedCompanionAttachment).toHaveBeenCalledWith(id, id, expect.any(Request));
+    const forwardedUpload = vi.mocked(uploadAuthenticatedCompanionAttachment).mock.calls[0]?.[2];
+    expect(forwardedUpload?.headers.get('content-type')).toBe('application/octet-stream');
+
+    vi.mocked(fetchAuthenticatedCompanionAttachment).mockResolvedValue(new Response(body, { status: 200, headers: { 'content-type': 'image/png' } }));
+    const preview = await companionAttachment(new NextRequest(origin, { headers: { 'x-expected-user-id': 'student' } }), id, id, 'content');
+    expect(preview.headers.get('content-type')).toBe('image/png');
+    expect(preview.headers.get('cache-control')).toContain('no-store');
+    expect(Array.from(new Uint8Array(await preview.arrayBuffer()))).toEqual(Array.from(body));
+  });
+
+  it('rejects cross-site, oversized, and unsupported binary uploads before proxying', async () => {
+    const requestUpload = (headers: Record<string, string>, originHeader = origin) => new NextRequest(origin, {
+      method: 'PUT', headers: { origin: originHeader, ...headers }, body: new Uint8Array([1]),
+    });
+    expect((await companionAttachment(requestUpload({ 'content-type': 'image/png' }, 'https://evil.test'), id, id, 'upload')).status).toBe(403);
+    expect((await companionAttachment(requestUpload({ 'content-type': 'image/png', 'content-length': '5242881' }), id, id, 'upload')).status).toBe(413);
+    expect((await companionAttachment(requestUpload({ 'content-type': 'application/json' }), id, id, 'upload')).status).toBe(415);
+    expect(uploadAuthenticatedCompanionAttachment).not.toHaveBeenCalled();
+  });
+
+  it('enforces the upload byte ceiling while streaming chunked bodies', async () => {
+    vi.mocked(uploadAuthenticatedCompanionAttachment).mockImplementation(async (_conversationId, _attachmentId, request) => {
+      try { await new Response(request.body).arrayBuffer(); } catch { /* the BFF cancels an oversized stream */ }
+      return new Response(null, { status: 503 });
+    });
+    const requestUpload = new NextRequest(origin, {
+      method: 'PUT', headers: { origin, 'content-type': 'image/png', 'x-expected-user-id': 'student' },
+      body: new Uint8Array(5 * 1024 * 1024 + 1),
+    });
+    expect((await companionAttachment(requestUpload, id, id, 'upload')).status).toBe(413);
   });
 });
 

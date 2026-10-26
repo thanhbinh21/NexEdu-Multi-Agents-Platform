@@ -237,15 +237,20 @@ export class OperatorTaskService {
         const elapsed = task.segmentStartedAt ? Math.max(0, now.getTime() - task.segmentStartedAt.getTime()) : 0;
         const activeUsedMs = Math.min(this.policy.maxActiveMs, task.activeUsedMs + elapsed);
         const exhausted = activeUsedMs >= this.policy.maxActiveMs || !task.currentOperationId && (task.decisionCount >= this.policy.maxCalls || task.toolCount >= this.policy.maxTools);
+        const unresolvedAttempt = await tx.learningOperatorUsageAttempt.findFirst({
+          where: { taskId: task.id, status: { in: ['PENDING', 'UNKNOWN'] } }, select: { id: true, status: true },
+        });
         const op = task.currentOperationId ? await tx.learningOperatorOperation.findUnique({ where: { id: task.currentOperationId } }) : null;
         const committed = op?.status === 'COMMITTED';
-        const terminal = task.expiresAt <= now || exhausted && !committed;
+        const uncertain = Boolean(unresolvedAttempt) && !committed;
+        const terminal = task.expiresAt <= now || (exhausted && !committed) || uncertain;
         if (terminal && task.currentOperationId) await tx.learningOperatorOperation.updateMany({ where: { id: task.currentOperationId, status: { in: PENDING_OPERATION_STATUSES } }, data: { status: 'REVOKED' } });
         await tx.learningOperatorTask.update({ where: { id: task.id }, data: { workerSlot: null, leaseUntil: null,
           leaseToken: { increment: 1 }, activeUsedMs, segmentStartedAt: null,
-          status: committed ? 'VERIFYING' : task.expiresAt <= now ? 'EXPIRED' : exhausted ? 'FAILED' : task.currentOperationId ? 'VERIFYING' : 'QUEUED',
+          status: committed ? 'VERIFYING' : task.expiresAt <= now ? 'EXPIRED' : exhausted ? 'FAILED' : uncertain ? 'UNKNOWN' : task.currentOperationId ? 'VERIFYING' : 'QUEUED',
           ...(terminal ? { metadataExpiresAt: this.metadataExpiry(task, now) } : {}),
           ...(committed ? { outcome: operatorJson({ status: 'APPLIED_UNVERIFIED', planId: op?.planId }) }
+            : uncertain ? { outcome: operatorJson({ reason: 'UNKNOWN_OUTCOME' }) }
             : exhausted && task.expiresAt > now ? { outcome: operatorJson({ reason: 'QUOTA_EXCEEDED' }) } : {}) } });
       }
       const staleTurns = await tx.learningCompanionTurn.findMany({ where: { workerSlot: { not: null }, leaseUntil: { lte: now } }, take: 2 });
