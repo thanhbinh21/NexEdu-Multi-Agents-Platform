@@ -35,6 +35,7 @@ export type InternalScope =
   | 'learning:enrollment:revoke'
   | 'learning:completion:reconcile'
   | 'learning:ops-metrics:read'
+  | 'learning:companion-attachment:authorize'
   | 'learning:enrollment:check'
   | 'learning:enrollment:reconcile'
   | 'learning:reconciliation:read'
@@ -42,6 +43,7 @@ export type InternalScope =
   | 'course:reconciliation:repair'
   | 'payment:order:read'
   | 'media:storage:remediate'
+  | 'media:companion-attachment:manage'
   | 'notification:write'
   | 'dlq:replay';
 

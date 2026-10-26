@@ -223,6 +223,65 @@ export async function uploadAuthenticatedMedia(mediaId: string, request: Request
   } as RequestInit & { duplex: 'half' });
 }
 
+export async function fetchAuthenticatedCompanionAttachment(conversationId: string, attachmentId: string, signal: AbortSignal, expectedUserId?: string): Promise<Response> {
+  try {
+    let token = await getAccessToken();
+    if (!token) token = await refreshAccessToken();
+    if (!token) return Response.json({ success: false, code: 401, message: 'Authentication required', data: null, trace_id: '' }, { status: 401 });
+    const identity = decodeAccessToken(token);
+    if (expectedUserId && identity?.userId !== expectedUserId) return Response.json(authContextChanged(), { status: 409 });
+    const path = `/learning/api/learning-companion/conversations/${encodeURIComponent(conversationId)}/attachments/${encodeURIComponent(attachmentId)}/content`;
+    const deliver = (accessToken: string) => fetch(`${GATEWAY_URL.replace(/\/$/, '')}${path}`, {
+      headers: { Authorization: `Bearer ${accessToken}` }, cache: 'no-store', redirect: 'error',
+      signal: AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]),
+    });
+    let response = await deliver(token);
+    if (response.status === 401) {
+      const refreshed = await refreshAccessToken();
+      const nextIdentity = refreshed ? decodeAccessToken(refreshed) : null;
+      if (refreshed && identity?.userId && nextIdentity?.userId === identity.userId && nextIdentity.role === identity.role && (!expectedUserId || nextIdentity.userId === expectedUserId)) {
+        await response.body?.cancel();
+        response = await deliver(refreshed);
+      }
+    }
+    return response;
+  } catch {
+    return Response.json({ success: false, code: 503, message: SERVICE_UNAVAILABLE_MESSAGE, data: null, trace_id: '' }, { status: 503 });
+  }
+}
+
+/** A streamed image body is single-use; never replay it after an auth refresh or network error. */
+export async function uploadAuthenticatedCompanionAttachment(conversationId: string, attachmentId: string, request: Request): Promise<Response> {
+  let token = await getAccessToken();
+  const identity = token ? decodeAccessToken(token) : null;
+  const expectedUserId = request.headers.get('x-expected-user-id');
+  if (!token || !identity?.exp || identity.exp <= Date.now() / 1000 + 60) {
+    try { token = await refreshAccessToken(); }
+    catch { return Response.json({ success: false, code: 503, message: SERVICE_UNAVAILABLE_MESSAGE, data: null, trace_id: '' }, { status: 503 }); }
+    const refreshed = token ? decodeAccessToken(token) : null;
+    if (identity?.userId && refreshed && (identity.userId !== refreshed.userId || identity.role !== refreshed.role)) {
+      return Response.json(authContextChanged(), { status: 409 });
+    }
+  }
+  const refreshedIdentity = token ? decodeAccessToken(token) : null;
+  if (!token || !refreshedIdentity?.userId) return Response.json({ success: false, code: 401, message: 'Authentication required', data: null, trace_id: '' }, { status: 401 });
+  if (expectedUserId && refreshedIdentity.userId !== expectedUserId) return Response.json(authContextChanged(), { status: 409 });
+  const headers = new Headers({ Authorization: `Bearer ${token}` });
+  for (const name of ['content-type', 'content-length']) {
+    const value = request.headers.get(name);
+    if (value) headers.set(name, value);
+  }
+  const path = `/learning/api/learning-companion/conversations/${encodeURIComponent(conversationId)}/attachments/${encodeURIComponent(attachmentId)}/upload`;
+  try {
+    return await fetch(`${GATEWAY_URL.replace(/\/$/, '')}${path}`, {
+      method: 'PUT', headers, body: request.body, duplex: 'half', cache: 'no-store', redirect: 'error',
+      signal: AbortSignal.any([request.signal, AbortSignal.timeout(60_000)]),
+    } as RequestInit & { duplex: 'half' });
+  } catch {
+    return Response.json({ success: false, code: 503, message: 'Upload did not complete. Keep the draft and check attachment status before retrying.', data: null, trace_id: '' }, { status: 503 });
+  }
+}
+
 export async function callApi<T>(
   path: string,
   init?: RequestInit,

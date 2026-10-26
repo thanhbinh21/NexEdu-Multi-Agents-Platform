@@ -25,8 +25,10 @@ describe('Learning Companion runtime gates', () => {
     expect(config.runtime).toMatchObject({ enabled: true, mode: 'GEMINI',
       payloadRetentionMs: 604800000, metadataRetentionMs: 2592000000,
       maxSlots: 2, maxLiveJobs: 20, turnsPerActorDay: null, turnsPerProfileDay: null,
-      turnTimeoutMs: 15000, retrievalTimeoutMs: 3000 });
-    expect(config.gemini?.maxProtocolBytes).toBe(48000);
+      turnTimeoutMs: 90000, retrievalTimeoutMs: 3000 });
+    expect(config.provider).toMatchObject({ mode: 'gemini', maxProtocolBytes: 48000, maxImageProtocolBytes: 8388608 });
+    expect(config.gemini?.maxProtocolBytes).toBe(8388608);
+    expect(config.runtime.imagePolicy?.enabled).toBe(false);
     expect(config.budget?.maxActorDailyUsdMicros).toBe(1000000n);
   });
 

@@ -391,7 +391,7 @@ export async function retrieveCompanionKnowledge(query: string, signal: AbortSig
   if (isGreetingOrIdentityQuery(query)) return emptyBundle(query, 'NO_MATCH');
   let dataset: RoadmapDataset;
   try {
-    const snapshot = await waitForAbort(() => getPublicRoadmapCatalog(), signal);
+    const snapshot = await waitForAbort(() => getPublicRoadmapCatalog(signal), signal);
     dataset = snapshot.dataset;
   } catch (error) {
     if (signal.aborted) throw error;
@@ -406,7 +406,7 @@ export async function retrieveCompanionKnowledge(query: string, signal: AbortSig
   let unavailable = false;
   const currentViews = await Promise.all(matches.map(async (candidate) => {
     try {
-      const view = await waitForAbort(() => getPublicRoadmapItem(candidate.item.id), signal);
+      const view = await waitForAbort(() => getPublicRoadmapItem(candidate.item.id, signal), signal);
       if (!isPublicItemView(view, candidate.item.id)) {
         unavailable = true;
         return { candidate, view: null };
@@ -471,7 +471,7 @@ export async function projectCompanionAnswer(
   let catalogUnavailable = false;
   if (itemIds.length) {
     try {
-      catalog = (await waitForAbort(() => getPublicRoadmapCatalog(), signal)).dataset;
+      catalog = (await waitForAbort(() => getPublicRoadmapCatalog(signal), signal)).dataset;
     } catch (error) {
       if (signal.aborted) throw error;
       catalogUnavailable = true;
@@ -481,7 +481,7 @@ export async function projectCompanionAnswer(
   const currentViews = new Map<string, RoadmapItemView>();
   if (catalog) await Promise.all(itemIds.map(async (itemId) => {
     try {
-      const view = await waitForAbort(() => getPublicRoadmapItem(itemId), signal);
+      const view = await waitForAbort(() => getPublicRoadmapItem(itemId, signal), signal);
       if (isPublicItemView(view, itemId)) currentViews.set(itemId, view);
     } catch (error) {
       if (signal.aborted) throw error;

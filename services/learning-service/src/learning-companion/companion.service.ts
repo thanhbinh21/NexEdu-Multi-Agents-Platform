@@ -1,13 +1,17 @@
 import { z } from 'zod';
 import { parseStoredCompanionPractice, projectCompanionPractice, type CompanionPracticeGenerationResult, type CompanionPracticeResult, type PracticeReveals } from './companion-practice.js';
 import { revealCompanionPracticeRequestSchema, type RevealCompanionPracticeRequest, personalRoadmapNextPlacement, companionProviderDispositionSchema } from '@lms/types';
-import type { CompanionContextRef, CompanionContextResolution, PersonalRoadmapView, RoadmapCatalogSnapshot } from '@lms/types';
+import type { CompanionContextRef, CompanionContextResolution, CompanionContextSnapshot, PersonalRoadmapView, ResolvedCompanionContext, RoadmapCatalogSnapshot } from '@lms/types';
 type CompanionProviderDisposition = z.infer<typeof companionProviderDispositionSchema>;
 import { CompanionContextResolver } from './companion-context.js';
 import { PersonalRoadmapService } from '../roadmap/personal-roadmap.service.js';
 import { getPublicRoadmapCatalog } from '../roadmap/course-roadmap-client.js';
 import { randomUUID } from 'node:crypto';
+import type { Readable } from 'node:stream';
+import { CompanionAttachmentClient } from './companion-attachment.client.js';
+import { companionAttachmentViewSchema, initCompanionAttachmentRequestSchema, type CompanionAttachmentView, type InitCompanionAttachmentRequest } from '@lms/types';
 import type { OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import type { InternalCompanionAttachmentView } from './companion-attachment.client.js';
 import { logger } from '@lms/logger';
 import {
   COMPANION_BOUNDS,
@@ -86,11 +90,12 @@ export type CompanionRuntimeConfig = {
   leaseMs: number;
   turnTimeoutMs: number;
   retrievalTimeoutMs: number;
+  imagePolicy?: { enabled: boolean; termsVersion: string; profileVersion: string };
 };
 
 export interface CompanionAnswerGenerator {
   generateCompanionPractice?(input: CompanionGenerationInput & {practice: {count: number; format: 'MCQ' | 'SHORT_ANSWER'}}, signal: AbortSignal): Promise<CompanionPracticeGenerationResult>;
-  generateCompanionAnswer(input: CompanionGenerationInput, signal: AbortSignal): Promise<CompanionGenerationResult>;
+  generateCompanionAnswer(input: CompanionGenerationInput, signal: AbortSignal, imagePart?: { mimeType: string; dataBase64: string }): Promise<CompanionGenerationResult>;
 }
 
 export interface CompanionKnowledgeSource {
@@ -250,17 +255,28 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     readonly assertActive: (actor: TaskActor) => Promise<void> = async () => {},
     readonly operatorTasks?: OperatorTaskService, readonly contexts?: CompanionContextResolver,
     roadmaps?: PersonalRoadmapService,
-    catalog: (signal?: AbortSignal) => Promise<RoadmapCatalogSnapshot> = getPublicRoadmapCatalog) {
+    catalog: (signal?: AbortSignal) => Promise<RoadmapCatalogSnapshot> = getPublicRoadmapCatalog,
+    readonly attachments = new CompanionAttachmentClient()) {
     this.roadmaps = roadmaps ?? new PersonalRoadmapService(prisma);
     this.catalog = catalog;
   }
 
   onModuleInit() {
-    void this.cleanupExpired().catch(() => {});
-    this.cleanupTimer = setInterval(() => { void this.cleanupExpired().catch(() => {}); }, 900_000);
+    void this.cleanupExpired().catch((err) => {
+      console.warn('[CompanionService] Startup cleanup error:', err);
+    });
+    this.cleanupTimer = setInterval(() => {
+      void this.cleanupExpired().catch((err) => {
+        console.warn('[CompanionService] Periodic cleanup error:', err);
+      });
+    }, 900_000);
     this.cleanupTimer.unref();
     if (this.config.enabled) {
-      this.timer = setInterval(() => { void this.tick().catch(() => {}); }, 1000);
+      this.timer = setInterval(() => {
+        void this.tick().catch((err) => {
+          console.warn('[CompanionService] Tick error:', err);
+        });
+      }, 1000);
       this.timer.unref();
     }
   }
@@ -284,12 +300,25 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     const allowed = this.config.enabled && this.config.allowedActors.includes(actor.userId);
     const enabled = Boolean(allowed && this.config.mode !== 'OFF');
     const actionsEnabled = Boolean(enabled && this.operatorTasks && (this.operatorTasks.policy as OperatorPolicy)?.enabled);
+    const imagesEnabled = Boolean(enabled && this.config.imagePolicy?.enabled);
     return companionCapabilitiesSchema.parse({
       enabled, mode: enabled ? 'READ_ONLY' : 'OFF', developmentPreview: enabled && this.config.mode === 'SCRIPTED',
       reason: enabled ? 'READY' : allowed ? this.config.reason : this.config.enabled ? 'POLICY_NOT_APPROVED' : this.config.reason,
       termsVersion: enabled ? this.config.termsVersion : null,
       profileVersion: enabled ? this.config.profileVersion : null,
-      features: { history: enabled, actions: actionsEnabled, context: enabled && !!this.contexts, practice: enabled && this.config.mode === 'SCRIPTED', images: false, memory: false },
+      features: { history: enabled, actions: actionsEnabled, context: enabled && !!this.contexts, practice: enabled && this.config.mode === 'SCRIPTED', images: imagesEnabled, memory: false },
+      ...(enabled ? {
+        imagePolicy: {
+          enabled: imagesEnabled,
+          termsVersion: this.config.imagePolicy?.termsVersion ?? this.config.termsVersion!,
+          profileVersion: this.config.imagePolicy?.profileVersion ?? this.config.profileVersion!,
+          maxImages: 1,
+          maxBytes: 5242880,
+          maxPixels: 20000000,
+          maxDimension: 8192,
+          payloadTtlSeconds: 86400,
+        },
+      } : {}),
       bounds: COMPANION_BOUNDS,
     });
   }
@@ -355,16 +384,48 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
 
   private async turnView(turn: LearningCompanionTurn, conversationStatus: string, signal: AbortSignal, now = new Date()): Promise<CompanionTurnView> {
     const status = parseTurnStatus(turn.status);
-    const restricted = record(turn.input) && Boolean(turn.input.contextSnapshot || turn.input.lineage)
-      || record(turn.result) && Boolean(turn.result.lineage || turn.result.contextSnapshot);
-    const payloadAvailable = !restricted && conversationStatus === 'ACTIVE' && turn.payloadExpiresAt > now;
     const inputObj = record(turn.input) ? turn.input : undefined;
     const isPractice = inputObj?.mode === 'PRACTICE';
+    const imageInputRefs = record(turn.input) && Array.isArray(turn.input.imageRefs) ? turn.input.imageRefs : undefined;
+    let imageView: CompanionAttachmentView | undefined;
+    let imageExpiredOrRevoked = false;
+    if (imageInputRefs?.length === 1 && conversationStatus === 'ACTIVE' && turn.payloadExpiresAt > now) {
+      const ref = imageInputRefs[0];
+      if (record(ref) && typeof ref.attachmentId === 'string' && UUID_PATTERN.test(ref.attachmentId)) {
+        try {
+          imageView = await this.attachments.get(turn.ownerId, turn.conversationId, ref.attachmentId, turn.id);
+          if (imageView.status !== 'READY' || imageView.expiresAt <= now.toISOString()) {
+            imageExpiredOrRevoked = true;
+            imageView = undefined;
+          }
+        } catch { imageView = undefined; }
+      }
+    }
+    const imageUnavailable = turn.reason === 'ATTACHMENT_UNAVAILABLE' || Boolean(imageInputRefs?.length && !imageView);
+    const restricted = imageUnavailable || (isPractice && Boolean(inputObj?.contextSnapshot || inputObj?.contextRefs))
+      || (record(turn.input) && Array.isArray(turn.input.contextSnapshot) && turn.input.contextSnapshot.some((s: any) => s && s.private === 'restricted'));
+    if (imageExpiredOrRevoked && !['QUEUED', 'RUNNING'].includes(turn.status)) {
+      await this.prisma.learningCompanionTurn.updateMany({
+        where: { id: turn.id, ownerId: turn.ownerId, status: turn.status },
+        data: { input: Prisma.DbNull, result: Prisma.DbNull, reason: 'ATTACHMENT_UNAVAILABLE' },
+      });
+    }
+    const payloadAvailable = !restricted && conversationStatus === 'ACTIVE' && turn.payloadExpiresAt > now;
     const isHandoff = inputObj?.kind === 'ACTION_HANDOFF';
     const actionBinding = isHandoff && record(inputObj?.actionBinding) ? inputObj.actionBinding : undefined;
+    const actionPhase = actionBinding && typeof actionBinding.phase === 'string' ? actionBinding.phase : undefined;
     const actionTaskId = actionBinding && typeof actionBinding.taskId === 'string' && UUID_PATTERN.test(actionBinding.taskId)
       ? actionBinding.taskId : undefined;
     const actionRef = actionTaskId ? { kind: 'ROADMAP' as const, taskId: actionTaskId } : undefined;
+    const actionRecovery = actionPhase === 'PREPARED' && typeof actionBinding?.operatorRequestId === 'string' && UUID_PATTERN.test(actionBinding.operatorRequestId)
+      ? {
+          turnId: turn.id,
+          requestId: actionBinding.operatorRequestId,
+          phase: 'PREPARED' as const,
+          reviewedGoal: typeof actionBinding.goal === 'string' ? actionBinding.goal : '',
+          ...(actionTaskId ? { taskId: actionTaskId } : {}),
+        }
+      : undefined;
     const inputText = payloadAvailable && isHandoff && typeof inputObj?.goal === 'string'
       ? maskOperatorGoal(inputObj.goal).slice(0, COMPANION_BOUNDS.textChars)
       : payloadAvailable ? jsonText(turn.input) : undefined;
@@ -381,6 +442,9 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     const contextSummary = record(turn.result) && Array.isArray(turn.result.contextSummary)
       ? (turn.result.contextSummary as CompanionTurnView['contextSummary'])
       : undefined;
+    const imageRefs = imageView && imageInputRefs?.length === 1 && record(imageInputRefs[0])
+      ? [{ attachmentId: String(imageInputRefs[0].attachmentId), mimeType: imageView.mimeType, size: imageView.size }]
+      : undefined;
     return companionTurnViewSchema.parse({
       turnId: turn.id, sequence: turn.sequence, status, revision: turn.revision, createdAt: turn.acceptedAt.toISOString(),
       ...(inputText ? { inputText: maskOperatorGoal(inputText).slice(0, COMPANION_BOUNDS.textChars) } : {}),
@@ -390,8 +454,11 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       ...(payloadAvailable && status === 'COMPLETED' && (storedAnswerEnvelope(turn.result)?.truncated || isPractice && record(turn.result) && turn.result.truncated === true) ? { truncated: true } : {}),
       ...(answerOrigin ? { answerOrigin } : {}),
       ...(contextSummary ? { contextSummary } : {}),
-      ...(typeof turn.reason === 'string' && /^[A-Z0-9_]{1,120}$/u.test(turn.reason) ? { reason: turn.reason } : {}),
+      ...(imageUnavailable ? { reason: 'ATTACHMENT_UNAVAILABLE' }
+        : typeof turn.reason === 'string' && /^[A-Z0-9_]{1,120}$/u.test(turn.reason) ? { reason: turn.reason } : {}),
       ...(actionRef ? { actionRef } : {}),
+      ...(actionRecovery ? { actionRecovery } : {}),
+      ...(imageRefs ? { imageRefs } : {})
     });
   }
 
@@ -447,9 +514,13 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       ],
       take: limit + 1,
       include: {
+        _count: {
+          select: { turns: { where: { status: 'COMPLETED' } } },
+        },
         turns: {
           where: { status: 'COMPLETED' },
           orderBy: { sequence: 'asc' },
+          take: 3,
           select: { sequence: true, input: true, acceptedAt: true },
         },
       },
@@ -482,7 +553,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
         createdAt: conv.acceptedAt.toISOString(),
         lastActivity,
         status: conv.status,
-        turnCount: conv.turns.length,
+        turnCount: (conv as any)._count?.turns ?? conv.turns.length,
       });
     });
 
@@ -497,6 +568,103 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     return this.conversationView(conversation, actor, cursor, pageSize);
   }
 
+  async authorizeAttachment(input: {
+    ownerId: string; conversationId: string; requestId?: string; attachmentId?: string;
+    operation: 'INIT' | 'UPLOAD' | 'READ' | 'INFER';
+  }): Promise<{ allowed: boolean; expiresAt?: string; policyVersion?: string }> {
+    const now = new Date();
+    const conversation = await this.prisma.learningCompanionConversation.findFirst({
+      where: { id: input.conversationId, ownerId: input.ownerId, status: 'ACTIVE', payloadExpiresAt: { gt: now } },
+      select: { payloadExpiresAt: true, termsVersion: true, profileVersion: true },
+    });
+    if (!conversation) return { allowed: false };
+    const policy = this.config.imagePolicy;
+    if (!policy?.enabled || conversation.termsVersion !== this.config.termsVersion
+      || conversation.profileVersion !== this.config.profileVersion) return { allowed: false };
+    if (input.operation === 'READ' || input.operation === 'INFER') {
+      if (!input.attachmentId) return { allowed: false };
+      const boundTurn = await this.prisma.learningCompanionTurn.findFirst({
+        where: { ownerId: input.ownerId, conversationId: input.conversationId, payloadExpiresAt: { gt: now },
+          input: { path: ['imageBinding', 'attachmentId'], equals: input.attachmentId } },
+        select: { input: true },
+      });
+      if (input.operation === 'INFER' && !boundTurn) return { allowed: false };
+      if (boundTurn) {
+        const turnInput = record(boundTurn.input) ? boundTurn.input : undefined;
+        const binding = record(turnInput?.imageBinding) ? turnInput.imageBinding : undefined;
+        const consent = record(turnInput?.imageConsent) ? turnInput.imageConsent : undefined;
+        if (binding?.attachmentId !== input.attachmentId || binding.termsVersion !== policy.termsVersion
+          || binding.profileVersion !== policy.profileVersion || consent?.accepted !== true
+          || consent.termsVersion !== policy.termsVersion || consent.profileVersion !== policy.profileVersion) return { allowed: false };
+      }
+    }
+    return { allowed: true, expiresAt: conversation.payloadExpiresAt.toISOString(), policyVersion: this.config.policyVersion };
+  }
+
+  private async attachmentConversation(actor: TaskActor, conversationId: string) {
+    validRole(actor);
+    await this.assertActive(actor);
+    if (!UUID_PATTERN.test(conversationId)) throw operatorError('INVALID_INPUT', 400);
+    const conversation = await this.getOwnedConversation(actor, conversationId);
+    if (conversation.status !== 'ACTIVE' || conversation.payloadExpiresAt <= new Date()) throw operatorError('EXPIRED');
+    return conversation;
+  }
+
+  async initializeAttachment(actor: TaskActor, conversationId: string, input: InitCompanionAttachmentRequest) {
+    const parsed = initCompanionAttachmentRequestSchema.safeParse(input);
+    if (!parsed.success) throw operatorError('INVALID_INPUT', 400);
+    const policy = this.config.imagePolicy;
+    if (!policy?.enabled || parsed.data.consent.termsVersion !== policy.termsVersion
+      || parsed.data.consent.profileVersion !== policy.profileVersion) throw operatorError('PROVIDER_POLICY_REQUIRED', 403);
+    const conversation = await this.attachmentConversation(actor, conversationId);
+    if (conversation.termsVersion !== this.config.termsVersion || conversation.profileVersion !== this.config.profileVersion) throw operatorError('CONSENT_STALE', 409);
+    const requestHash = personalFingerprint({ ownerId: actor.userId, conversationId, descriptor: {
+      filename: parsed.data.filename, mimeType: parsed.data.mimeType, size: parsed.data.size,
+    } });
+    return this.attachments.initialize(actor.userId, conversationId, parsed.data.requestId, requestHash, parsed.data, actor.traceId);
+  }
+
+  async uploadAttachment(actor: TaskActor, conversationId: string, attachmentId: string, source: Readable, signal: AbortSignal,
+    expectedLength?: number) {
+    await this.attachmentConversation(actor, conversationId);
+    if (!UUID_PATTERN.test(attachmentId)) throw operatorError('INVALID_INPUT', 400);
+    try { return await this.attachments.upload(actor.userId, conversationId, attachmentId, source, actor.traceId, signal, expectedLength); }
+    catch (error) {
+      if (!(error instanceof PersonalRoadmapError) || error.code !== 'UPLOAD_IN_PROGRESS') {
+        await this.attachments.revoke(actor.userId, conversationId, attachmentId, actor.traceId).catch(() => undefined);
+      }
+      throw error;
+    }
+  }
+
+  async completeAttachment(actor: TaskActor, conversationId: string, attachmentId: string) {
+    await this.attachmentConversation(actor, conversationId);
+    if (!UUID_PATTERN.test(attachmentId)) throw operatorError('INVALID_INPUT', 400);
+    const { sha256: _sha256, ...view } = await this.attachments.complete(actor.userId, conversationId, attachmentId, actor.traceId);
+    return companionAttachmentViewSchema.parse(view);
+  }
+
+  async getAttachment(actor: TaskActor, conversationId: string, attachmentId: string): Promise<CompanionAttachmentView> {
+    validRole(actor); await this.assertActive(actor); await this.getOwnedConversation(actor, conversationId);
+    if (!UUID_PATTERN.test(attachmentId)) throw operatorError('INVALID_INPUT', 400);
+    const { sha256: _sha256, ...view } = await this.attachments.get(actor.userId, conversationId, attachmentId, actor.traceId);
+    return companionAttachmentViewSchema.parse(view);
+  }
+
+  async getAttachmentContent(actor: TaskActor, conversationId: string, attachmentId: string) {
+    await this.attachmentConversation(actor, conversationId);
+    if (!UUID_PATTERN.test(attachmentId)) throw operatorError('INVALID_INPUT', 400);
+    const content = await this.attachments.content(actor.userId, conversationId, attachmentId, 'READ', actor.traceId);
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(content.mimeType)) throw operatorError('UNAVAILABLE', 503);
+    return { bytes: content.bytes, mimeType: content.mimeType };
+  }
+
+  async revokeAttachment(actor: TaskActor, conversationId: string, attachmentId: string) {
+    validRole(actor); await this.assertActive(actor); await this.getOwnedConversation(actor, conversationId);
+    if (!UUID_PATTERN.test(attachmentId)) throw operatorError('INVALID_INPUT', 400);
+    return this.attachments.revoke(actor.userId, conversationId, attachmentId, actor.traceId);
+  }
+
   async createTurn(actor: TaskActor, conversationId: string, input: CreateCompanionTurnRequest): Promise<CompanionTurnAccepted> {
     validRole(actor);
     const parsed = createCompanionTurnRequestSchema.safeParse(input);
@@ -506,6 +674,28 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       throw operatorError('PROVIDER_POLICY_REQUIRED', 403);
     }
     const requestHash = personalFingerprint({ actorId: actor.userId, conversationId, request });
+    const existing = await this.prisma.learningCompanionTurn.findUnique({
+      where: { ownerId_requestId: { ownerId: actor.userId, requestId: request.requestId } },
+    });
+    if (existing) {
+      if (existing.requestHash !== requestHash) throw operatorError('REQUEST_MISMATCH');
+      return companionTurnAcceptedSchema.parse({ conversationId: existing.conversationId, turnId: existing.id, revision: existing.conversationRevision });
+    }
+    if (request.imageRefs && (!this.config.imagePolicy?.enabled
+      || request.imageConsent?.termsVersion !== this.config.imagePolicy.termsVersion
+      || request.imageConsent?.profileVersion !== this.config.imagePolicy.profileVersion)) {
+      throw operatorError('PROVIDER_POLICY_REQUIRED', 403);
+    }
+    let imageExpiresAt: Date | undefined;
+    let imageMetadata: InternalCompanionAttachmentView | undefined;
+    if (request.imageRefs) {
+      const attachmentId = request.imageRefs[0]!.attachmentId;
+      imageMetadata = await this.attachments.get(actor.userId, conversationId, attachmentId, actor.traceId);
+      imageExpiresAt = new Date(imageMetadata.expiresAt);
+      if (imageMetadata.status !== 'READY' || !imageMetadata.sha256 || !Number.isFinite(imageExpiresAt.getTime()) || imageExpiresAt <= new Date()) {
+        throw operatorError('EXPIRED');
+      }
+    }
     return this.prisma.$transaction(async (tx) => {
       await operatorAdmissionLock(tx);
       const prior = await tx.learningCompanionTurn.findUnique({ where: { ownerId_requestId: { ownerId: actor.userId, requestId: request.requestId } } });
@@ -538,9 +728,15 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
         input: operatorJson({
           text: maskOperatorGoal(request.text),
           ...(request.contextRefs ? { contextRefs: request.contextRefs } : {}),
+          ...(request.contextSnapshot ? { contextSnapshot: request.contextSnapshot } : {}),
+          ...(request.imageRefs && imageMetadata ? { imageRefs: request.imageRefs, imageConsent: request.imageConsent,
+            imageBinding: { attachmentId: imageMetadata.attachmentId, sha256: imageMetadata.sha256, mimeType: imageMetadata.mimeType,
+              size: imageMetadata.size, expiresAt: imageMetadata.expiresAt,
+              termsVersion: request.imageConsent!.termsVersion, profileVersion: request.imageConsent!.profileVersion } } : {}),
           ...(request.mode === 'PRACTICE' ? { payloadVersion: 2, mode: 'PRACTICE', practice: request.practice } : {}),
         }), dispatchState: 'NOT_SENT',
-        payloadExpiresAt: conversation.payloadExpiresAt, metadataExpiresAt: conversation.metadataExpiresAt,
+        payloadExpiresAt: imageExpiresAt && imageExpiresAt < conversation.payloadExpiresAt ? imageExpiresAt : conversation.payloadExpiresAt,
+        metadataExpiresAt: conversation.metadataExpiresAt,
       } });
       await tx.learningCompanionConversation.update({ where: { id: conversation.id }, data: {
         revision: { increment: 1 }, nextSequence: { increment: 1 },
@@ -792,7 +988,10 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       return { conversation: updated, runningTurns };
     }, { timeout: 15_000 });
     for (const turnId of runningTurns) this.abort(turnId);
-    return this.conversationView(conversation, actor);
+    const revocation = await this.attachments.revokeConversation(actor.userId, id, actor.traceId).catch(() => undefined);
+    const view = await this.conversationView(conversation, actor);
+    return companionConversationViewSchema.parse({ ...view,
+      attachmentPurgePending: !revocation || revocation.purgePendingCount > 0 });
   }
 
   private async expireConversation(tx: PrismaTypes.TransactionClient, conversation: LearningCompanionConversation, now: Date) {
@@ -1065,6 +1264,27 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
+  private formulateLocalContextAnswer(contexts: ResolvedCompanionContext[], _query: string): CompanionDraftAnswer {
+    const lines: string[] = [];
+    for (const ctx of contexts) {
+      lines.push(`### Ngữ cảnh: ${ctx.title}`);
+      lines.push(`- **Phạm vi**: ${ctx.scope}`);
+      if (ctx.omittedFields && ctx.omittedFields.length > 0) {
+        lines.push(`- **Bảo mật**: Các trường riêng tư (${ctx.omittedFields.join(', ')}) được giữ an toàn trong hệ thống.`);
+      }
+    }
+    lines.push(`---\n*Ngữ cảnh học tập được xử lý an toàn trong nội bộ NexEdu (LOCAL_ONLY), không chia sẻ nội dung riêng tư sang mô hình AI bên ngoài.*`);
+    const answerText = lines.join('\n\n');
+    return companionDraftAnswerSchema.parse({
+      blocks: [{
+        text: answerText.slice(0, COMPANION_BOUNDS.answerChars),
+        evidence: 'GENERAL',
+        citationRefs: [],
+      }],
+      groundingStatus: 'GENERAL',
+    });
+  }
+
   private async processTurn(lease: CompanionLease, signal: AbortSignal) {
     const row = await this.prisma.learningCompanionTurn.findFirst({ where: { id: lease.turnId, ownerId: lease.ownerId, conversationId: lease.conversationId }, include: { conversation: true } });
     if (!row || row.status !== 'RUNNING' || row.conversation.status !== 'ACTIVE' || row.conversation.payloadExpiresAt <= new Date()) throw operatorError('STALE_TASK');
@@ -1078,10 +1298,10 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
 
     const inputObj = record(row.input) ? row.input : undefined;
     const contextRefs = Array.isArray(inputObj?.contextRefs) ? (inputObj.contextRefs as CompanionContextRef[]) : undefined;
-    const myRoadmapRef = contextRefs?.find((ref): ref is Extract<CompanionContextRef, { kind: 'MY_ROADMAP' }> => ref.kind === 'MY_ROADMAP');
+    const contextSnapshot = Array.isArray(inputObj?.contextSnapshot) ? (inputObj.contextSnapshot as CompanionContextSnapshot[]) : undefined;
 
     let roadmapView: PersonalRoadmapView | undefined;
-    if (myRoadmapRef) {
+    if (contextRefs && contextRefs.length > 0) {
       const actor: TaskActor = { userId: lease.ownerId, userRole: 'learner', traceId: `turn-${lease.turnId}` };
       if (!this.contexts) {
         await this.finish(lease, 'FAILED', 'UNAVAILABLE', 'NOT_SENT');
@@ -1089,46 +1309,57 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       }
       let resolution: CompanionContextResolution;
       try {
-        resolution = await this.contexts.resolveCompanionContexts(actor, contextRefs!, signal);
+        resolution = await this.contexts.resolveCompanionContexts(actor, contextRefs, signal);
       } catch (error) {
         if (signal.aborted) throw error;
         await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', 'NOT_SENT');
         return;
       }
-      const resolvedRoadmap = resolution.contexts.find((c) => c.ref.kind === 'MY_ROADMAP' && c.ref.id === myRoadmapRef.id);
-      if (!resolvedRoadmap || resolution.rejected.length > 0) {
+      if (resolution.rejected.length > 0 || resolution.contexts.length !== contextRefs.length) {
         await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', 'NOT_SENT');
         return;
       }
 
-      try {
-        roadmapView = await this.roadmaps.get(lease.ownerId, myRoadmapRef.id);
-      } catch (error) {
-        if (signal.aborted) throw error;
-        await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', 'NOT_SENT');
-        return;
+      if (contextSnapshot) {
+        const isStale = contextSnapshot.length !== resolution.contexts.length || resolution.contexts.some((ctx, idx) => {
+          const snap = contextSnapshot[idx];
+          return !snap || snap.ref.kind !== ctx.ref.kind || snap.contentHash !== ctx.freshness.contentHash
+            || snap.roadmapRevision !== ctx.freshness.roadmapRevision;
+        });
+        if (isStale) {
+          await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', 'NOT_SENT');
+          return;
+        }
       }
 
-      const ROADMAP_QUERY_KEYWORDS = [
-        'học gì tiếp', 'tiếp theo', 'kỹ năng', 'skill', 'tiến độ', 'ôn tập',
-        'lộ trình của tôi', 'giải thích item', 'trong roadmap này', 'lộ trình', 'roadmap',
-      ];
-      const lowerText = text.toLowerCase();
-      const isRoadmapQuestion = ROADMAP_QUERY_KEYWORDS.some((kw) => lowerText.includes(kw));
+      const hasLocalOnly = resolution.contexts.some((c) => c.providerDisposition === 'LOCAL_ONLY');
+      if (hasLocalOnly) {
+        const myRoadmapRef = contextRefs.find((ref): ref is Extract<CompanionContextRef, { kind: 'MY_ROADMAP' }> => ref.kind === 'MY_ROADMAP');
+        let answer: CompanionDraftAnswer;
+        if (myRoadmapRef) {
+          try {
+            roadmapView = await this.roadmaps.get(lease.ownerId, myRoadmapRef.id);
+          } catch (error) {
+            if (signal.aborted) throw error;
+            await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', 'NOT_SENT');
+            return;
+          }
+          answer = await this.formulateRoadmapInternalAnswer(roadmapView, text, signal);
+        } else {
+          answer = this.formulateLocalContextAnswer(resolution.contexts, text);
+        }
 
-      if (isRoadmapQuestion) {
-        const answer = await this.formulateRoadmapInternalAnswer(roadmapView, text, signal);
         const emptyBundle: CompanionKnowledgeBundle = {
           query: text,
           passages: [],
           relatedResources: [],
           retrievalReason: 'NO_MATCH',
         };
-        const contextSummary = [{
-          ref: myRoadmapRef,
-          title: roadmapView.title.slice(0, 200),
-          providerDisposition: resolvedRoadmap.providerDisposition,
-        }];
+        const contextSummary = resolution.contexts.map((c) => ({
+          ref: c.ref,
+          title: c.title.slice(0, 200),
+          providerDisposition: c.providerDisposition,
+        }));
         await this.finish(lease, 'COMPLETED', undefined, 'NOT_SENT', answer, undefined, emptyBundle, false, undefined, contextSummary);
         return;
       }
@@ -1144,7 +1375,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     } finally {
       retrievalBudget.close();
     }
-    if (this.config.mode === 'GEMINI' || myRoadmapRef) {
+    if (this.config.mode === 'GEMINI') {
       bundle = companionKnowledgeBundleSchema.parse({
         ...bundle,
         passages: [],
@@ -1164,7 +1395,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     try {
       for (const turn of historyTurns) {
         if (record(turn.result) && (turn.result.lineage || turn.result.contextSnapshot)) continue;
-        if (record(turn.input) && (turn.input.kind === 'ACTION_HANDOFF' || turn.input.mode === 'PRACTICE' || turn.input.contextRefs || turn.input.contextSnapshot || turn.input.lineage)) continue;
+        if (record(turn.input) && (turn.input.kind === 'ACTION_HANDOFF' || turn.input.mode === 'PRACTICE' || turn.input.contextRefs || turn.input.contextSnapshot || turn.input.lineage || turn.input.imageRefs)) continue;
         const userText = jsonText(turn.input);
         const historicalGeneralText = generalHistoryText(turn.result);
         const assistantText = historicalGeneralText ?? (this.config.mode === 'GEMINI' ? undefined
@@ -1190,14 +1421,87 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       await this.finish(lease, 'COMPLETED', undefined, 'NOT_SENT', undefined, generated.usage, undefined, generated.truncated, practice);
       return;
     }
+
+    const imageRefs = Array.isArray(inputObj?.imageRefs) ? inputObj.imageRefs : undefined;
+    let imagePart: { mimeType: string; dataBase64: string } | undefined;
+    if (imageRefs && imageRefs.length > 0) {
+      const imagesEnabled = Boolean(this.config.enabled && this.config.imagePolicy?.enabled
+        && record(inputObj?.imageConsent)
+        && inputObj.imageConsent.accepted === true
+        && inputObj.imageConsent.termsVersion === this.config.imagePolicy.termsVersion
+        && inputObj.imageConsent.profileVersion === this.config.imagePolicy.profileVersion);
+      if (!imagesEnabled) {
+        await this.finish(lease, 'FAILED', 'PROVIDER_POLICY_REQUIRED', 'NOT_SENT');
+        return;
+      }
+      try {
+        const ref = record(imageRefs[0]) ? imageRefs[0] : undefined;
+        if (!ref || typeof ref.attachmentId !== 'string' || !UUID_PATTERN.test(ref.attachmentId)) throw operatorError('INVALID_INPUT', 400);
+        const binding = record(inputObj?.imageBinding) ? inputObj.imageBinding : undefined;
+        if (!binding || binding.attachmentId !== ref.attachmentId || typeof binding.sha256 !== 'string'
+          || !/^[a-f0-9]{64}$/u.test(binding.sha256) || binding.termsVersion !== this.config.imagePolicy!.termsVersion
+          || binding.profileVersion !== this.config.imagePolicy!.profileVersion) throw operatorError('SOURCE_UNAVAILABLE', 503);
+        const view = await this.attachments.get(lease.ownerId, lease.conversationId, ref.attachmentId, lease.turnId);
+        if (view.status !== 'READY' || !view.sha256 || view.sha256 !== binding.sha256 || view.mimeType !== binding.mimeType
+          || view.size !== binding.size || view.expiresAt !== binding.expiresAt || view.expiresAt <= new Date().toISOString()) {
+          throw operatorError('SOURCE_UNAVAILABLE', 503);
+        }
+        const content = await this.attachments.content(lease.ownerId, lease.conversationId, ref.attachmentId, 'INFER', lease.turnId);
+        if (content.sha256 !== binding.sha256 || content.mimeType !== binding.mimeType
+          || content.bytes.length !== binding.size || content.bytes.length > 5 * 1024 * 1024) {
+          throw operatorError('SOURCE_UNAVAILABLE', 503);
+        }
+        imagePart = { mimeType: view.mimeType, dataBase64: content.bytes.toString('base64') };
+      } catch (error) {
+        if (signal.aborted) throw error;
+        const code = record(error) && typeof error.code === 'string' ? error.code : 'SOURCE_UNAVAILABLE';
+        await this.finish(lease, 'FAILED', code === 'EXPIRED' ? 'ATTACHMENT_UNAVAILABLE' : 'SOURCE_UNAVAILABLE', 'NOT_SENT');
+        return;
+      }
+    }
+
     const dispatchJournal = await this.prepareDispatch(lease);
     if (!dispatchJournal) return;
+    if (imagePart && imageRefs?.length) {
+      const binding = record(inputObj?.imageBinding) ? inputObj.imageBinding : undefined;
+      const consent = record(inputObj?.imageConsent) ? inputObj.imageConsent : undefined;
+      const policy = this.config.imagePolicy;
+      if (!this.config.enabled || !policy?.enabled || !binding || !consent || consent.accepted !== true
+        || consent.termsVersion !== policy.termsVersion || consent.profileVersion !== policy.profileVersion
+        || binding.termsVersion !== policy.termsVersion || binding.profileVersion !== policy.profileVersion) {
+        await this.finish(lease, 'FAILED', 'PROVIDER_POLICY_REQUIRED', 'NOT_SENT');
+        return;
+      }
+      try {
+        const ref = record(imageRefs[0]) ? imageRefs[0] : undefined;
+        if (!ref || typeof ref.attachmentId !== 'string') throw operatorError('SOURCE_UNAVAILABLE', 503);
+        const view = await this.attachments.get(lease.ownerId, lease.conversationId, ref.attachmentId, lease.turnId);
+        if (view.status !== 'READY' || view.sha256 !== binding.sha256 || view.mimeType !== binding.mimeType
+          || view.size !== binding.size || view.expiresAt !== binding.expiresAt || view.expiresAt <= new Date().toISOString()) {
+          throw operatorError('SOURCE_UNAVAILABLE', 503);
+        }
+        const content = await this.attachments.content(lease.ownerId, lease.conversationId, ref.attachmentId, 'INFER', lease.turnId);
+        if (content.sha256 !== binding.sha256 || content.mimeType !== binding.mimeType
+          || content.bytes.length !== binding.size || content.bytes.length > 5 * 1024 * 1024) {
+          throw operatorError('SOURCE_UNAVAILABLE', 503);
+        }
+        imagePart = { mimeType: view.mimeType, dataBase64: content.bytes.toString('base64') };
+      } catch (error) {
+        if (signal.aborted) throw error;
+        await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', 'NOT_SENT');
+        return;
+      }
+    }
     let generated: CompanionGenerationResult;
     let rawGenerated: unknown;
     try {
       const remaining = Math.max(1, this.config.turnTimeoutMs - 1);
       const providerSignal = timeoutSignal(signal, remaining);
-      try { rawGenerated = await this.provider.generateCompanionAnswer(input, providerSignal.signal); }
+      try {
+        rawGenerated = imagePart
+          ? await this.provider.generateCompanionAnswer(input, providerSignal.signal, imagePart)
+          : await this.provider.generateCompanionAnswer(input, providerSignal.signal);
+      }
       finally { providerSignal.close(); }
     } catch (error) {
       const failure = providerFailure(error);
@@ -1239,18 +1543,8 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     const projectionSignal = timeoutSignal(signal, projectionBudget);
     try {
       await this.projectStoredAnswer({ answer: generated.answer, knowledgeBundle: bundle }, projectionSignal.signal);
-      const contextSummary = myRoadmapRef && roadmapView ? [{
-        ref: myRoadmapRef,
-        title: roadmapView.title.slice(0, 200),
-        providerDisposition: 'LOCAL_ONLY' as const,
-      }] : undefined;
-      if (contextSummary) {
-        await this.finish(lease, 'COMPLETED', undefined, generated.dispatch.state, generated.answer, generated.usage, bundle,
-          historyTruncated || generated.truncated === true, undefined, contextSummary);
-      } else {
-        await this.finish(lease, 'COMPLETED', undefined, generated.dispatch.state, generated.answer, generated.usage, bundle,
-          historyTruncated || generated.truncated === true);
-      }
+      await this.finish(lease, 'COMPLETED', undefined, generated.dispatch.state, generated.answer, generated.usage, bundle,
+        historyTruncated || generated.truncated === true);
     } catch {
       await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', generated.dispatch.state, undefined, generated.usage);
     } finally {

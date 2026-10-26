@@ -41,6 +41,16 @@ describe('CourseAttachmentAuthorizationService private media account status', ()
     expect(fetchMock.mock.calls[0][1].headers).toMatchObject({ 'x-internal-call': 'media-service', 'x-trace-id': 'trace-media-1' });
   });
 
+  it('keeps Companion attachments out of generic public and Creator media reads', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(service.authorizeRead({
+      actorId: 'owner-1', actorRole: 'ADMIN', uploaderId: 'owner-1', mediaAssetId: 'companion-asset',
+      mediaType: 'IMAGE', accessClass: 'COMPANION_PRIVATE', traceId: 'trace-generic-companion-read',
+    })).resolves.toEqual({ allowed: false, status: 404, message: 'Media asset not found' });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('denies private-media access when Auth has demoted a claimed Admin', async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
       success: true, code: 200, data: { id: 'admin-1', role: 'LEARNER', status: 'ACTIVE' },

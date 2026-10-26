@@ -10,7 +10,7 @@ export const COMPANION_BOUNDS = {
   passages: 6,
   supportingCards: 3,
   relatedCards: 3,
-  turnTimeoutMs: 15_000,
+  turnTimeoutMs: 90_000,
   retrievalTimeoutMs: 3_000,
   turnsPerActorDay: null,
   turnsPerProfileDay: null,
@@ -61,6 +61,8 @@ export const createCompanionTurnRequestSchema = requestBody(z.object({
   contextRefs: z.array(companionContextRefSchemaBase).min(1).max(3).optional(),
   contextSnapshot: z.array(z.object({ ref: companionContextRefSchemaBase, contentHash, roadmapRevision: positiveRevision.optional() }).strict()).min(1).max(3).optional(),
   practice: z.object({ count: z.number().int().min(1).max(5), format: z.enum(['MCQ', 'SHORT_ANSWER']) }).strict().optional(),
+  imageRefs: z.array(z.object({ attachmentId: uuid }).strict()).length(1).optional(),
+  imageConsent: consentSchema.optional(),
 }).strict().superRefine((value, context) => {
   if (!!value.contextRefs !== !!value.contextSnapshot) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['contextSnapshot'], message: 'Context refs and snapshots must be supplied together' });
@@ -83,6 +85,12 @@ export const createCompanionTurnRequestSchema = requestBody(z.object({
   }
   if ((value.mode ?? 'CHAT') === 'CHAT' && value.practice) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['practice'], message: 'Practice settings require PRACTICE mode' });
+  }
+  if (!!value.imageRefs !== !!value.imageConsent) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['imageConsent'], message: 'Image references and consent must be supplied together' });
+  }
+  if (value.imageRefs && (value.contextRefs || value.practice || (value.mode ?? 'CHAT') === 'PRACTICE')) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['imageRefs'], message: 'Image attachments are mutually exclusive with practice and context references' });
   }
 }));
 export type CreateCompanionTurnRequest = z.infer<typeof createCompanionTurnRequestSchema>;
@@ -340,6 +348,7 @@ export const companionConversationViewSchema = z.object({
   status: companionConversationStatusSchema,
   turns: z.array(z.lazy(() => companionTurnViewSchema)).max(50),
   nextCursor: z.string().min(1).max(512).nullable(),
+  attachmentPurgePending: z.boolean().optional(),
 }).strict().superRefine((view, context) => {
   const sequences = view.turns.map((turn) => turn.sequence);
   if (new Set(sequences).size !== sequences.length || sequences.some((sequence, index) => index > 0 && sequence <= sequences[index - 1]!)) {
@@ -366,8 +375,57 @@ export const companionTurnViewSchema = z.object({
     kind: z.literal('ROADMAP'),
     taskId: uuid,
   }).strict().optional(),
+  actionRecovery: z.object({
+    turnId: uuid,
+    requestId: uuid,
+    phase: z.enum(['PREPARED', 'BOUND']),
+    reviewedGoal: boundedNonblank(COMPANION_BOUNDS.textChars),
+    taskId: uuid.optional(),
+  }).strict().optional(),
+  imageRefs: z.array(z.object({
+    attachmentId: uuid,
+    filename: boundedNonblank(120).optional(),
+    mimeType: z.enum(['image/jpeg', 'image/png', 'image/webp']).optional(),
+    size: z.number().int().min(1).max(5242880).optional(),
+  }).strict()).max(1).optional(),
 }).strict();
 export type CompanionTurnView = z.infer<typeof companionTurnViewSchema>;
+
+export const companionAttachmentMimeTypes = ['image/jpeg', 'image/png', 'image/webp'] as const;
+export type CompanionAttachmentMimeType = typeof companionAttachmentMimeTypes[number];
+
+export const initCompanionAttachmentRequestSchema = z.object({
+  requestId: uuid,
+  filename: boundedNonblank(120),
+  mimeType: z.enum(companionAttachmentMimeTypes),
+  size: z.number().int().min(1).max(5242880),
+  consent: consentSchema,
+}).strict();
+export type InitCompanionAttachmentRequest = z.infer<typeof initCompanionAttachmentRequestSchema>;
+
+export const initCompanionAttachmentResponseSchema = z.object({
+  attachmentId: uuid,
+  status: z.literal('ALLOCATED'),
+  uploadPath: boundedNonblank(256),
+  expiresAt: isoDateTime,
+}).strict();
+export type InitCompanionAttachmentResponse = z.infer<typeof initCompanionAttachmentResponseSchema>;
+
+export const completeCompanionAttachmentRequestSchema = z.object({
+  requestId: uuid,
+}).strict();
+export type CompleteCompanionAttachmentRequest = z.infer<typeof completeCompanionAttachmentRequestSchema>;
+
+export const companionAttachmentViewSchema = z.object({
+  attachmentId: uuid,
+  status: z.enum(['ALLOCATED', 'READY', 'FAILED', 'EXPIRED', 'REVOKED', 'PURGED']),
+  mimeType: z.enum(companionAttachmentMimeTypes),
+  size: z.number().int().min(1).max(5242880),
+  width: z.number().int().min(1).max(8192).optional(),
+  height: z.number().int().min(1).max(8192).optional(),
+  expiresAt: isoDateTime,
+}).strict();
+export type CompanionAttachmentView = z.infer<typeof companionAttachmentViewSchema>;
 
 const companionPracticeQuestionViewSchema = z.object({
   id: uuid,
@@ -453,6 +511,16 @@ export const companionCapabilitiesSchema = z.object({
     generalEnabled: z.boolean(),
     contextualEnabled: z.boolean(),
     policyVersion: boundedNonblank(100),
+  }).strict().optional(),
+  imagePolicy: z.object({
+    enabled: z.boolean(),
+    termsVersion: boundedNonblank(100),
+    profileVersion: boundedNonblank(100),
+    maxImages: z.literal(1),
+    maxBytes: z.literal(5242880),
+    maxPixels: z.literal(20000000),
+    maxDimension: z.literal(8192),
+    payloadTtlSeconds: z.literal(86400),
   }).strict().optional(),
   bounds: companionBoundsSchema,
 }).strict().superRefine((capabilities, context) => {

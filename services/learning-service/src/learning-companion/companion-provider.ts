@@ -16,7 +16,7 @@ import { parseCompanionPractice, type CompanionPracticeGenerationResult } from '
 export type CompanionProviderConfig =
   | { mode: 'disabled' }
   | { mode: 'scripted'; nodeEnv: string; scriptModeApproved: boolean }
-  | { mode: 'gemini'; nodeEnv: string; enabled: boolean; operationApproved: boolean; practiceOperationApproved?: boolean; maxProtocolBytes?: number };
+  | { mode: 'gemini'; nodeEnv: string; enabled: boolean; operationApproved: boolean; practiceOperationApproved?: boolean; maxProtocolBytes?: number; maxImageProtocolBytes?: number };
 
 export interface CompanionGeminiGenerator {
   generateFunctionCall(input: GeminiFunctionCallInput, signal: AbortSignal): Promise<GeminiFunctionCallResult>;
@@ -73,7 +73,11 @@ export class CompanionProvider {
     private readonly gemini?: CompanionGeminiGenerator,
   ) {}
 
-  async generateCompanionAnswer(input: CompanionGenerationInput, signal: AbortSignal): Promise<CompanionGenerationResult> {
+  async generateCompanionAnswer(
+    input: CompanionGenerationInput,
+    signal: AbortSignal,
+    imagePart?: { mimeType: string; dataBase64: string },
+  ): Promise<CompanionGenerationResult> {
     const parsedInput = companionGenerationInputSchema.safeParse(input);
     if (!parsedInput.success) throw new OperatorProviderError('INPUT_TOO_LARGE', undefined, undefined, undefined, undefined, true);
     if (signal.aborted) throw new OperatorProviderError('PROVIDER_TIMEOUT', undefined, undefined, undefined, undefined, true);
@@ -84,7 +88,9 @@ export class CompanionProvider {
       }
       return companionGenerationResultSchema.parse({
         answer: {
-          blocks: [{ text: /^java\s+là\s+gì\??$/iu.test(parsedInput.data.query.trim())
+          blocks: [{ text: imagePart
+            ? 'Đây là câu trả lời minh họa cho câu hỏi kèm hình ảnh trong môi trường phát triển (SCRIPTED). Khi được cấp quyền Live, AI sẽ phân tích trực tiếp hình ảnh mã nguồn hoặc sơ đồ bạn gửi.'
+            : /^java\s+là\s+gì\??$/iu.test(parsedInput.data.query.trim())
             ? 'Đây là bản minh họa được soạn sẵn để kiểm tra giao diện và nguồn học, không phải câu trả lời từ Gemini.\n\nJava là ngôn ngữ lập trình có kiểu tĩnh, thường dùng để xây dựng ứng dụng backend và hệ thống doanh nghiệp. Mã Java được biên dịch thành bytecode rồi chạy trên Java Virtual Machine (JVM), giúp cùng một chương trình có thể chạy trên nhiều hệ điều hành có JVM tương thích.\n\nVí dụ chương trình đơn giản:\n```java\nclass Main {\n  public static void main(String[] args) {\n    System.out.println("Xin chào NexEdu!");\n  }\n}\n```\nĐoạn code in một lời chào; đây là giải thích, hệ thống không chạy code. Java và JavaScript là hai ngôn ngữ khác nhau. Khi bắt đầu, bạn nên học biến và kiểu dữ liệu, điều kiện, vòng lặp, hàm rồi đến class và object. Các tài nguyên học thêm bên dưới được lấy từ catalog NexEdu hiện tại.'
             : 'Đây là bản minh họa development, Gemini chưa được mở. Bạn có thể thử “Java là gì?” để kiểm tra một lời giải thích được soạn sẵn và các tài nguyên NexEdu liên quan. Các câu hỏi khác, giải thích code và hội thoại AI nhiều lượt cần được kiểm chứng sau khi live inference được phê duyệt.', evidence: 'GENERAL', citationRefs: [] }],
           groundingStatus: parsedInput.data.retrievalReason === 'SOURCE_UNAVAILABLE' ? 'SOURCE_UNAVAILABLE' : 'GENERAL',
@@ -99,7 +105,9 @@ export class CompanionProvider {
       throw new OperatorProviderError('PROVIDER_DISABLED', undefined, undefined, undefined, undefined, true);
     }
 
-    const maxProtocolBytes = this.config.maxProtocolBytes ?? COMPANION_BOUNDS.requestBytes;
+    const maxProtocolBytes = imagePart
+      ? this.config.maxImageProtocolBytes ?? 8 * 1024 * 1024
+      : this.config.maxProtocolBytes ?? COMPANION_BOUNDS.requestBytes;
     if (!Number.isSafeInteger(maxProtocolBytes) || maxProtocolBytes <= 0) {
       throw new OperatorProviderError('PROVIDER_DISABLED', undefined, undefined, undefined, undefined, true);
     }
@@ -117,6 +125,7 @@ export class CompanionProvider {
       maxInputTokens: COMPANION_BOUNDS.inputTokens,
       maxProtocolBytes,
       maxOutputTokens: COMPANION_BOUNDS.answerTokens,
+      ...(imagePart ? { imagePart } : {}),
     });
     const retainedMessages = [...parsedInput.data.messages];
     let request = makeRequest(retainedMessages);
@@ -124,7 +133,7 @@ export class CompanionProvider {
     // UTF-8 size is a conservative local estimate; Gemini countTokens remains authoritative.
     // Keep headroom for tokenization variance and fixed request fields, and drop only oldest history.
     const estimatedInputByteLimit = Math.min(maxProtocolBytes, COMPANION_BOUNDS.inputTokens * 3);
-    while (retainedMessages.length > 0
+    while (!imagePart && retainedMessages.length > 0
       && buildGeminiFunctionCallBodies(request, AI_POLICY.geminiTasks.companion, COMPANION_BOUNDS.answerTokens).protocolBytes > estimatedInputByteLimit) {
       retainedMessages.shift();
       truncated = true;
@@ -167,12 +176,10 @@ export class CompanionProvider {
 
     const parsedAnswer = companionDraftAnswerSchema.safeParse(normalizedArgs);
     if (!parsedAnswer.success) {
-      if (process.env.NODE_ENV !== 'production') {
-        console.warn('[CompanionProvider] Failed to parse draft answer from Gemini:', {
-          issues: parsedAnswer.error.issues,
-          args: rawArgs,
-        });
-      }
+      console.warn('[CompanionProvider] Failed to parse draft answer from Gemini:', {
+        issueCount: parsedAnswer.error.issues.length,
+        issues: parsedAnswer.error.issues.map((i) => ({ path: i.path.join('.'), code: i.code })),
+      });
       throw new OperatorProviderError('PROVIDER_RESPONSE_INVALID', generated.usage);
     }
     const answer: CompanionDraftAnswer = parsedInput.data.retrievalReason === 'SOURCE_UNAVAILABLE'

@@ -64,10 +64,14 @@ export function formatInlineText(text: string): React.ReactNode {
 function CodeBlock({ code, language }: { code: string; language?: string }) {
   const [copied, setCopied] = useState(false);
 
-  const handleCopy = () => {
-    void navigator.clipboard.writeText(code);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // Clipboard write failed or unpermitted; do not falsely report success
+    }
   };
 
   return (
@@ -76,9 +80,10 @@ function CodeBlock({ code, language }: { code: string; language?: string }) {
         <span className="font-mono font-medium uppercase tracking-wider">{language || 'code'}</span>
         <button
           type="button"
-          onClick={handleCopy}
+          onClick={() => void handleCopy()}
           className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-muted-foreground hover:bg-background/60 hover:text-foreground transition-colors"
           title="Sao chép mã"
+          aria-label="Sao chép đoạn mã"
         >
           {copied ? <Check className="size-3 text-green-500" /> : <Copy className="size-3" />}
           <span>{copied ? 'Đã sao chép' : 'Sao chép'}</span>
@@ -142,11 +147,8 @@ function MarkdownTable({ rows }: { rows: string[] }) {
 }
 
 export function CompanionMarkdown({ text }: { text: string }) {
-  // Normalize newlines and escape sequences
-  const normalized = text
-    .replace(/\\r\\n/g, '\n')
-    .replace(/\\n/g, '\n')
-    .replace(/\r\n/g, '\n');
+  // Normalize CRLF newlines without corrupting literal string escape sequences like \n in code
+  const normalized = text.replace(/\r\n/g, '\n');
 
   // Split into code block chunks vs regular text chunks
   const chunks = normalized.split(/(```[\s\S]*?```)/g);
@@ -156,7 +158,7 @@ export function CompanionMarkdown({ text }: { text: string }) {
       {chunks.map((chunk, chunkIdx) => {
         if (!chunk) return null;
 
-        if (chunk.startsWith('```') && chunk.endsWith('```')) {
+        if (chunk.startsWith('```') && chunk.endsWith('```') && chunk.length >= 6) {
           const inner = chunk.slice(3, -3);
           const firstLineBreak = inner.indexOf('\n');
           const language = firstLineBreak >= 0 ? inner.slice(0, firstLineBreak).trim() : '';
@@ -169,6 +171,12 @@ export function CompanionMarkdown({ text }: { text: string }) {
         const elements: React.ReactNode[] = [];
         let i = 0;
 
+        const isHeading = (l: string) => /^(#{1,6})\s+(.+)$/.test(l);
+        const isTableLine = (l: string) => l.trim().startsWith('|') && l.includes('|');
+        const isUnorderedList = (l: string) => /^(\s*)[-*+]\s+/.test(l);
+        const isOrderedList = (l: string) => /^(\s*)\d+\.\s+/.test(l);
+        const isBlockBoundary = (l: string) => !l.trim() || isHeading(l) || isTableLine(l) || isUnorderedList(l) || isOrderedList(l);
+
         while (i < lines.length) {
           const line = lines[i]!;
 
@@ -179,9 +187,9 @@ export function CompanionMarkdown({ text }: { text: string }) {
           }
 
           // Markdown Table detection (starts and ends with | or contains |)
-          if (line.trim().startsWith('|') && line.includes('|')) {
+          if (isTableLine(line)) {
             const tableLines: string[] = [];
-            while (i < lines.length && lines[i]!.trim().startsWith('|') && lines[i]!.includes('|')) {
+            while (i < lines.length && isTableLine(lines[i]!)) {
               tableLines.push(lines[i]!);
               i++;
             }
@@ -189,48 +197,32 @@ export function CompanionMarkdown({ text }: { text: string }) {
             continue;
           }
 
-          // Headings
-          if (line.startsWith('#### ')) {
-            elements.push(
-              <h4 key={`h4-${chunkIdx}-${i}`} className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mt-3 mb-1">
-                {formatInlineText(line.slice(5))}
-              </h4>
-            );
-            i++;
-            continue;
-          }
-          if (line.startsWith('### ')) {
-            elements.push(
-              <h3 key={`h3-${chunkIdx}-${i}`} className="text-sm font-semibold text-foreground mt-3.5 mb-1.5">
-                {formatInlineText(line.slice(4))}
-              </h3>
-            );
-            i++;
-            continue;
-          }
-          if (line.startsWith('## ')) {
-            elements.push(
-              <h2 key={`h2-${chunkIdx}-${i}`} className="text-base font-bold text-foreground mt-4 mb-2">
-                {formatInlineText(line.slice(3))}
-              </h2>
-            );
-            i++;
-            continue;
-          }
-          if (line.startsWith('# ')) {
-            elements.push(
-              <h1 key={`h1-${chunkIdx}-${i}`} className="text-lg font-bold text-foreground mt-4 mb-2">
-                {formatInlineText(line.slice(2))}
-              </h1>
-            );
+          // Headings 1–6
+          const headingMatch = line.match(/^(#{1,6})\s+(.+)$/);
+          if (headingMatch) {
+            const level = headingMatch[1]!.length;
+            const content = headingMatch[2]!;
+            if (level === 1) {
+              elements.push(<h1 key={`h1-${chunkIdx}-${i}`} className="text-lg font-bold text-foreground mt-4 mb-2">{formatInlineText(content)}</h1>);
+            } else if (level === 2) {
+              elements.push(<h2 key={`h2-${chunkIdx}-${i}`} className="text-base font-bold text-foreground mt-4 mb-2">{formatInlineText(content)}</h2>);
+            } else if (level === 3) {
+              elements.push(<h3 key={`h3-${chunkIdx}-${i}`} className="text-sm font-semibold text-foreground mt-3.5 mb-1.5">{formatInlineText(content)}</h3>);
+            } else if (level === 4) {
+              elements.push(<h4 key={`h4-${chunkIdx}-${i}`} className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mt-3 mb-1">{formatInlineText(content)}</h4>);
+            } else if (level === 5) {
+              elements.push(<h5 key={`h5-${chunkIdx}-${i}`} className="text-xs font-semibold text-muted-foreground mt-2.5 mb-1">{formatInlineText(content)}</h5>);
+            } else {
+              elements.push(<h6 key={`h6-${chunkIdx}-${i}`} className="text-xs font-medium text-muted-foreground mt-2 mb-1">{formatInlineText(content)}</h6>);
+            }
             i++;
             continue;
           }
 
           // Unordered list (- or * )
-          if (/^(\s*)[-*+]\s+/.test(line)) {
+          if (isUnorderedList(line)) {
             const listItems: string[] = [];
-            while (i < lines.length && /^(\s*)[-*+]\s+/.test(lines[i]!)) {
+            while (i < lines.length && isUnorderedList(lines[i]!)) {
               listItems.push(lines[i]!.replace(/^(\s*)[-*+]\s+/, ''));
               i++;
             }
@@ -247,9 +239,9 @@ export function CompanionMarkdown({ text }: { text: string }) {
           }
 
           // Ordered list (1. 2. etc)
-          if (/^(\s*)\d+\.\s+/.test(line)) {
+          if (isOrderedList(line)) {
             const listItems: string[] = [];
-            while (i < lines.length && /^(\s*)\d+\.\s+/.test(lines[i]!)) {
+            while (i < lines.length && isOrderedList(lines[i]!)) {
               listItems.push(lines[i]!.replace(/^(\s*)\d+\.\s+/, ''));
               i++;
             }
@@ -265,16 +257,9 @@ export function CompanionMarkdown({ text }: { text: string }) {
             continue;
           }
 
-          // Normal paragraph: gather consecutive non-empty lines that aren't headers/tables/lists
+          // Normal paragraph: gather consecutive non-empty lines that aren't other block elements
           const paragraphLines: string[] = [];
-          while (
-            i < lines.length &&
-            lines[i]!.trim() &&
-            !lines[i]!.startsWith('#') &&
-            !lines[i]!.trim().startsWith('|') &&
-            !/^(\s*)[-*+]\s+/.test(lines[i]!) &&
-            !/^(\s*)\d+\.\s+/.test(lines[i]!)
-          ) {
+          while (i < lines.length && !isBlockBoundary(lines[i]!)) {
             paragraphLines.push(lines[i]!);
             i++;
           }
@@ -285,6 +270,17 @@ export function CompanionMarkdown({ text }: { text: string }) {
                 {formatInlineText(paragraphLines.join(' '))}
               </p>
             );
+            continue;
+          }
+
+          // Loop progression guarantee: consume at least one line if no other block matched
+          if (i < lines.length) {
+            elements.push(
+              <p key={`fb-${chunkIdx}-${i}`} className="text-sm leading-relaxed text-foreground/90 my-1.5">
+                {formatInlineText(lines[i]!)}
+              </p>
+            );
+            i++;
           }
         }
 

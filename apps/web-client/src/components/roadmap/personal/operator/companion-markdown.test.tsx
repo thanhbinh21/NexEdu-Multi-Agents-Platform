@@ -1,0 +1,71 @@
+import { describe, expect, it } from 'vitest';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { CompanionMarkdown, formatInlineText } from './companion-markdown';
+
+describe('CompanionMarkdown (R03 & R08 regressions)', () => {
+  it('renders headings 1 through 6 correctly without hanging', () => {
+    const text = [
+      '# Heading 1',
+      '## Heading 2',
+      '### Heading 3',
+      '#### Heading 4',
+      '##### Heading 5',
+      '###### Heading 6',
+    ].join('\n\n');
+
+    const html = renderToStaticMarkup(<CompanionMarkdown text={text} />);
+    expect(html).toContain('<h1');
+    expect(html).toContain('Heading 1</h1>');
+    expect(html).toContain('<h2');
+    expect(html).toContain('Heading 2</h2>');
+    expect(html).toContain('<h3');
+    expect(html).toContain('Heading 3</h3>');
+    expect(html).toContain('<h4');
+    expect(html).toContain('Heading 4</h4>');
+    expect(html).toContain('<h5');
+    expect(html).toContain('Heading 5</h5>');
+    expect(html).toContain('<h6');
+    expect(html).toContain('Heading 6</h6>');
+  });
+
+  it('safely renders non-heading lines starting with # such as #include without hanging or looping infinitely', () => {
+    const text = [
+      '#include <stdio.h>',
+      '#include <stdlib.h>',
+      'int main() { return 0; }',
+    ].join('\n');
+
+    const html = renderToStaticMarkup(<CompanionMarkdown text={text} />);
+    expect(html).toContain('#include &lt;stdio.h&gt;');
+    expect(html).toContain('int main()');
+  });
+
+  it('preserves literal \\n escape sequences inside code blocks without corrupting into literal newlines', () => {
+    const rawCode = String.raw`const separator = "\n";`;
+    const text = ['```typescript', rawCode, '```'].join('\n');
+
+    const html = renderToStaticMarkup(<CompanionMarkdown text={text} />);
+    expect(html).toContain('const separator = &quot;\\n&quot;;');
+    expect(html).not.toContain('const separator = &quot;\n&quot;;');
+  });
+
+  it('renders inline formatting, lists and markdown tables cleanly', () => {
+    const text = [
+      '### Tổng quan',
+      '- Mục danh sách **đậm** và *nghiêng*',
+      '- Đoạn mã inline `const x = 10;`',
+      '',
+      '| Tiêu đề 1 | Tiêu đề 2 |',
+      '| --- | --- |',
+      '| Giá trị A | Giá trị B |',
+    ].join('\n');
+
+    const html = renderToStaticMarkup(<CompanionMarkdown text={text} />);
+    expect(html).toContain('Tổng quan');
+    expect(html).toContain('<ul');
+    expect(html).toContain('<strong');
+    expect(html).toContain('<code');
+    expect(html).toContain('<table');
+    expect(html).toContain('Giá trị A');
+  });
+});

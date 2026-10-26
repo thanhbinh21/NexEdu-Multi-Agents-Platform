@@ -290,7 +290,7 @@ export class MediaController {
     }
 
     const assets = await this.prisma.mediaAsset.findMany({
-      where: { id: { in: [...new Set(parsed.data.mediaAssetIds)] } },
+      where: { id: { in: [...new Set(parsed.data.mediaAssetIds)] }, accessClass: { not: 'COMPANION_PRIVATE' } },
       select: { id: true, type: true, status: true, courseId: true, lessonId: true, uploaderId: true, accessClass: true },
     });
     const response: ApiResponse<typeof assets> = {
@@ -1124,6 +1124,9 @@ export class MediaController {
           data: null, trace_id: traceId,
         };
         return res.status(404).json(notFound);
+      }
+      if (media.accessClass === 'COMPANION_PRIVATE') {
+        return res.status(404).json({ success: false, code: 404, message: 'Media asset not found', data: null, trace_id: traceId } satisfies ApiResponse<null>);
       }
 
       if (media.uploaderId !== userId && userRole.toUpperCase() !== 'ADMIN') {

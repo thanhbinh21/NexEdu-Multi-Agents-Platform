@@ -11,10 +11,65 @@ const config: CompanionRuntimeConfig = {
   enabled: false, mode: 'OFF', reason: 'OFF', policyVersion: 'read-test-v1', profileVersion: 'profile-v1',
   termsVersion: 'terms-v1', allowedActors: [], maxSlots: 2, maxLiveJobs: 20, turnsPerActorDay: 20,
   turnsPerProfileDay: 200, payloadRetentionMs: 7 * 86_400_000, metadataRetentionMs: 30 * 86_400_000,
-  leaseMs: 30_000, turnTimeoutMs: 15_000, retrievalTimeoutMs: 3_000,
+  leaseMs: 30_000, turnTimeoutMs: 90_000, retrievalTimeoutMs: 3_000,
 };
 
 describe('Learning Companion persisted answer projection', () => {
+  it('denies Media READ authorization when current image-purpose policy or consent is stale', async () => {
+    const now = new Date();
+    const prisma = { learningCompanionConversation: { findFirst: vi.fn().mockResolvedValue({
+      payloadExpiresAt: new Date(now.getTime() + 60_000), termsVersion: 'terms-v1', profileVersion: 'profile-v1',
+    }) } };
+    const service = new CompanionService(prisma as never, {
+      ...config, enabled: true, mode: 'GEMINI', imagePolicy: { enabled: false, termsVersion: 'image-terms-v1', profileVersion: 'image-profile-v1' },
+    }, { generateCompanionAnswer: vi.fn() }, { retrieveCompanionKnowledge: vi.fn(), projectCompanionAnswer: vi.fn() });
+
+    const decision = await service.authorizeAttachment({ ownerId: actor.userId, conversationId, attachmentId: refId, operation: 'READ' });
+
+    expect(decision.allowed).toBe(false);
+  });
+
+  it('denies Media content access when the bound turn consent no longer matches current image-purpose versions', async () => {
+    const now = new Date();
+    const attachmentId = refId;
+    const prisma = {
+      learningCompanionConversation: { findFirst: vi.fn().mockResolvedValue({
+        payloadExpiresAt: new Date(now.getTime() + 60_000), termsVersion: 'terms-v1', profileVersion: 'profile-v1',
+      }) },
+      learningCompanionTurn: { findFirst: vi.fn().mockResolvedValue({ input: {
+        imageConsent: { accepted: true, termsVersion: 'old-image-terms', profileVersion: 'old-image-profile' },
+        imageBinding: { attachmentId, termsVersion: 'old-image-terms', profileVersion: 'old-image-profile' },
+      } }) },
+    };
+    const service = new CompanionService(prisma as never, {
+      ...config, enabled: true, mode: 'GEMINI', imagePolicy: { enabled: true, termsVersion: 'new-image-terms', profileVersion: 'new-image-profile' },
+    }, { generateCompanionAnswer: vi.fn() }, { retrieveCompanionKnowledge: vi.fn(), projectCompanionAnswer: vi.fn() });
+
+    const decision = await service.authorizeAttachment({ ownerId: actor.userId, conversationId, attachmentId, operation: 'INFER' });
+
+    expect(decision.allowed).toBe(false);
+  });
+
+  it('keeps an expired-image placeholder after its prompt and derived result were scrubbed', async () => {
+    const now = new Date();
+    const prisma = { learningCompanionTurn: { findFirst: vi.fn().mockResolvedValue({
+      id: turnId, conversationId, ownerId: actor.userId, sequence: 1, status: 'COMPLETED', revision: 3,
+      acceptedAt: now, payloadExpiresAt: new Date(now.getTime() + 86_400_000), input: null, result: null,
+      reason: 'ATTACHMENT_UNAVAILABLE', usageJournal: null, conversation: { status: 'ACTIVE' },
+    }) } };
+    const provider = { generateCompanionAnswer: vi.fn() };
+    const service = new CompanionService(prisma as never, config, provider,
+      { retrieveCompanionKnowledge: vi.fn(), projectCompanionAnswer: vi.fn() });
+    for (let read = 0; read < 2; read++) {
+      const view = await service.getTurn(actor, conversationId, turnId);
+      expect(view.reason).toBe('ATTACHMENT_UNAVAILABLE');
+      expect(view).not.toHaveProperty('result');
+      expect(view).not.toHaveProperty('inputText');
+      expect(view).not.toHaveProperty('imageRefs');
+    }
+    expect(provider.generateCompanionAnswer).not.toHaveBeenCalled();
+  });
+
   it('reports no fixed daily question allowance in enabled capabilities', () => {
     const service = new CompanionService({} as never, {
       ...config, enabled: true, mode: 'GEMINI', allowedActors: [actor.userId],
@@ -759,18 +814,119 @@ describe('Plan 3 purpose admission', () => {
       return { conversationId, turnId, revision: 2 };
     });
     const provider = {generateCompanionAnswer: vi.fn()};
-    const service = new CompanionService({$transaction: transaction} as never,
+    const service = new CompanionService({$transaction: transaction,
+      learningCompanionTurn: {findUnique: vi.fn().mockResolvedValue(null)},
+    } as never,
       {...config, enabled: true, mode: 'GEMINI', allowedActors: [actor.userId]}, provider,
       {retrieveCompanionKnowledge: vi.fn(), projectCompanionAnswer: vi.fn()});
     const base = {requestId: turnId, expectedRevision: 1, text: 'Explain this'};
     await expect(service.createTurn(actor, conversationId, {...base, mode: 'PRACTICE', practice: {count: 3, format: 'MCQ'}} as never))
       .rejects.toMatchObject({code: 'PROVIDER_POLICY_REQUIRED'});
     expect(transaction).not.toHaveBeenCalled();
+    await expect(service.createTurn(actor, conversationId, {...base,
+      imageRefs: [{attachmentId: '00000000-0000-4000-8000-000000000004'}],
+      imageConsent: {termsVersion: 'terms-v1', profileVersion: 'profile-v1', accepted: true},
+    } as never)).rejects.toMatchObject({code: 'PROVIDER_POLICY_REQUIRED'});
+    expect(transaction).not.toHaveBeenCalled();
 
     await service.createTurn(actor, conversationId, {...base, contextRefs: [{kind: 'ITEM', id: 'item.test'}],
       contextSnapshot: [{ref: {kind: 'ITEM', id: 'item.test'}, contentHash: 'a'.repeat(64)}]} as never);
     expect(transaction).toHaveBeenCalledOnce();
     expect(provider.generateCompanionAnswer).not.toHaveBeenCalled();
+  });
+
+  it('requires a ready image and bounds its payload expiry to the attachment', async () => {
+    const attachmentId = '00000000-0000-4000-8000-000000000004';
+    const now = new Date();
+    const conversation = { id: conversationId, ownerId: actor.userId, status: 'ACTIVE', revision: 1, nextSequence: 1,
+      payloadExpiresAt: new Date(now.getTime() + 7 * 86_400_000), metadataExpiresAt: new Date(now.getTime() + 30 * 86_400_000),
+      termsVersion: 'terms-v1', profileVersion: 'profile-v1' };
+    const create = vi.fn(async ({data}: any) => ({ id: turnId, ...data }));
+    const turn = { findUnique: vi.fn().mockResolvedValue(null), findFirst: vi.fn().mockResolvedValue(null),
+      count: vi.fn().mockResolvedValue(0), create };
+    const conversationDelegate = { findUnique: vi.fn().mockResolvedValue(conversation), update: vi.fn().mockResolvedValue(conversation) };
+    const tx = { $executeRaw: vi.fn(), $queryRaw: vi.fn().mockResolvedValue([conversation]), learningCompanionTurn: turn,
+      learningCompanionConversation: conversationDelegate,
+      learningOperatorTask: { findFirst: vi.fn().mockResolvedValue(null), count: vi.fn().mockResolvedValue(0) } };
+    const transaction = vi.fn(async (run: (tx: any) => Promise<any>) => run(tx));
+    const attachments = { get: vi.fn().mockResolvedValue({ attachmentId, status: 'EXPIRED', mimeType: 'image/png', size: 123, sha256: 'a'.repeat(64),
+      expiresAt: new Date(now.getTime() - 1).toISOString() }) };
+    const service = new CompanionService({ ...tx, $transaction: transaction } as never,
+      { ...config, enabled: true, mode: 'GEMINI', allowedActors: [actor.userId],
+        imagePolicy: { enabled: true, termsVersion: 'image-terms-v1', profileVersion: 'image-profile-v1' } },
+      { generateCompanionAnswer: vi.fn() }, { retrieveCompanionKnowledge: vi.fn(), projectCompanionAnswer: vi.fn() },
+      undefined, undefined, undefined, undefined, undefined, undefined, attachments as never);
+    const request = { requestId: turnId, expectedRevision: 1, text: 'Explain this screenshot',
+      imageRefs: [{ attachmentId }], imageConsent: { termsVersion: 'image-terms-v1', profileVersion: 'image-profile-v1', accepted: true as const } };
+
+    await expect(service.createTurn(actor, conversationId, request)).rejects.toMatchObject({ code: 'EXPIRED' });
+    expect(transaction).not.toHaveBeenCalled();
+
+    const attachmentExpiry = new Date(now.getTime() + 3_600_000);
+    attachments.get.mockResolvedValue({ attachmentId, status: 'READY', mimeType: 'image/png', size: 123, sha256: 'a'.repeat(64), expiresAt: attachmentExpiry.toISOString() });
+    await service.createTurn(actor, conversationId, request);
+    expect(create.mock.calls[0]![0].data.payloadExpiresAt).toEqual(attachmentExpiry);
+    expect(create.mock.calls[0]![0].data.input.imageBinding).toEqual({
+      attachmentId, sha256: 'a'.repeat(64), mimeType: 'image/png', size: 123, expiresAt: attachmentExpiry.toISOString(),
+      termsVersion: 'image-terms-v1', profileVersion: 'image-profile-v1',
+    });
+  });
+
+  it('recovers an exact accepted image request after policy changes but still rejects mismatches and new requests', async () => {
+    const attachmentId = '00000000-0000-4000-8000-000000000004';
+    const requestId = '00000000-0000-4000-8000-000000000005';
+    const now = new Date();
+    const conversation = { id: conversationId, ownerId: actor.userId, status: 'ACTIVE', revision: 1, nextSequence: 1,
+      payloadExpiresAt: new Date(now.getTime() + 7 * 86_400_000), metadataExpiresAt: new Date(now.getTime() + 30 * 86_400_000),
+      termsVersion: 'terms-v1', profileVersion: 'profile-v1' };
+    let storedTurn: any;
+    const findUnique = vi.fn(async ({ where }: any) => where.ownerId_requestId.requestId === storedTurn?.requestId ? storedTurn : null);
+    const create = vi.fn(async ({ data }: any) => {
+      storedTurn = { id: turnId, conversationId, requestId: data.requestId, conversationRevision: 2, requestHash: data.requestHash };
+      return storedTurn;
+    });
+    const turn = { findUnique, findFirst: vi.fn().mockResolvedValue(null), count: vi.fn().mockResolvedValue(0), create };
+    const tx = { $executeRaw: vi.fn(), $queryRaw: vi.fn().mockResolvedValue([conversation]), learningCompanionTurn: turn,
+      learningCompanionConversation: { findUnique: vi.fn().mockResolvedValue(conversation), update: vi.fn().mockResolvedValue(conversation) },
+      learningOperatorTask: { findFirst: vi.fn().mockResolvedValue(null), count: vi.fn().mockResolvedValue(0) } };
+    const serviceConfig = { ...config, enabled: true, mode: 'GEMINI' as const, allowedActors: [actor.userId],
+      imagePolicy: { enabled: true, termsVersion: 'image-terms-v1', profileVersion: 'image-profile-v1' } };
+    const transaction = vi.fn(async (run: (value: any) => Promise<any>) => run(tx));
+    const attachments = { get: vi.fn().mockResolvedValue({ attachmentId, status: 'READY', mimeType: 'image/png', size: 123,
+      sha256: 'a'.repeat(64), expiresAt: new Date(now.getTime() + 60_000).toISOString() }) };
+    const service = new CompanionService({ ...tx, learningCompanionTurn: { findUnique }, $transaction: transaction } as never,
+      serviceConfig, { generateCompanionAnswer: vi.fn() }, { retrieveCompanionKnowledge: vi.fn(), projectCompanionAnswer: vi.fn() },
+      undefined, undefined, undefined, undefined, undefined, undefined, attachments as never);
+    const request = { requestId, expectedRevision: 1, text: 'Explain this image', imageRefs: [{ attachmentId }],
+      imageConsent: { termsVersion: 'image-terms-v1', profileVersion: 'image-profile-v1', accepted: true as const } };
+
+    const accepted = await service.createTurn(actor, conversationId, request);
+    serviceConfig.imagePolicy = { enabled: false, termsVersion: 'new-image-terms', profileVersion: 'new-image-profile' };
+    const recovered = await service.createTurn(actor, conversationId, request);
+
+    expect(recovered).toEqual(accepted);
+    expect(create).toHaveBeenCalledOnce();
+    expect(attachments.get).toHaveBeenCalledOnce();
+    await expect(service.createTurn(actor, conversationId, { ...request, text: 'Changed request' }))
+      .rejects.toMatchObject({ code: 'REQUEST_MISMATCH' });
+    await expect(service.createTurn(actor, conversationId, { ...request, requestId: '00000000-0000-4000-8000-000000000006' }))
+      .rejects.toMatchObject({ code: 'PROVIDER_POLICY_REQUIRED' });
+  });
+
+  it('strips Media digests from public attachment metadata and completion views', async () => {
+    const attachmentId = '00000000-0000-4000-8000-000000000004';
+    const conversation = { id: conversationId, ownerId: actor.userId, status: 'ACTIVE', payloadExpiresAt: new Date(Date.now() + 60_000) };
+    const view = { attachmentId, status: 'READY' as const, mimeType: 'image/png' as const, size: 100, width: 1, height: 1,
+      expiresAt: new Date(Date.now() + 60_000).toISOString(), sha256: 'c'.repeat(64) };
+    const attachments = { get: vi.fn().mockResolvedValue(view), complete: vi.fn().mockResolvedValue(view) };
+    const service = new CompanionService({ learningCompanionConversation: { findFirst: vi.fn().mockResolvedValue(conversation) } } as never,
+      config, { generateCompanionAnswer: vi.fn() }, { retrieveCompanionKnowledge: vi.fn(), projectCompanionAnswer: vi.fn() },
+      undefined, undefined, undefined, undefined, undefined, undefined, attachments as never);
+
+    const metadata = await service.getAttachment(actor, conversationId, attachmentId);
+    const completed = await service.completeAttachment(actor, conversationId, attachmentId);
+    expect(metadata).not.toHaveProperty('sha256');
+    expect(completed).not.toHaveProperty('sha256');
   });
 });
 

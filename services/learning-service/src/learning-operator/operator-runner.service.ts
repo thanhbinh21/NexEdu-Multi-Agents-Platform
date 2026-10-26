@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { OnModuleInit, OnModuleDestroy } from '@nestjs/common';
 import { logger } from '@lms/logger';
 import { operatorDecisionSchema, type OperatorDecision, type OperatorTaskMessage, type ProviderDecisionResult } from '@lms/types';
+import { AI_POLICY } from '../ai/ai-policy.js';
 import type { LearningOperatorTask } from '../generated/prisma/index.js';
 import { personalFingerprint } from '../roadmap/personal-roadmap-command.js';
 import { getPublicRoadmapCatalog } from '../roadmap/course-roadmap-client.js';
@@ -61,11 +62,21 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
     readonly boundary: OperatorWriteBoundary, readonly assertActive: (actor: TaskActor) => Promise<void>, readonly budget?: BudgetPort) {}
 
   onModuleInit() {
-    void this.tasks.cleanupExpired().catch(() => {});
-    this.cleanupTimer = setInterval(() => { void this.tasks.cleanupExpired().catch(() => {}); }, 900_000);
+    void this.tasks.cleanupExpired().catch((err) => {
+      console.warn('[OperatorRunner] Startup cleanup error:', err);
+    });
+    this.cleanupTimer = setInterval(() => {
+      void this.tasks.cleanupExpired().catch((err) => {
+        console.warn('[OperatorRunner] Periodic cleanup error:', err);
+      });
+    }, 900_000);
     this.cleanupTimer.unref();
     if (this.tasks.policy.enabled) {
-      this.timer = setInterval(() => { void this.tick().catch(() => {}); }, 1000);
+      this.timer = setInterval(() => {
+        void this.tick().catch((err) => {
+          console.warn('[OperatorRunner] Tick error:', err);
+        });
+      }, 1000);
       this.timer.unref();
     }
   }
@@ -223,7 +234,7 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
               currentProposal, projectId: checkpoint.projectId },
             toolSchemas: [{ name: 'search_skills' }, { name: 'read_skill' }, { name: 'read_item' }, { name: 'preview_skills' }],
             sourceRefs: checkpoint.context.observedRefs, policyVersion: task.policyVersion },
-            AbortSignal.any([controller.signal, AbortSignal.timeout(Math.max(1, Math.min(15_000, remainingMs)))]));
+            AbortSignal.any([controller.signal, AbortSignal.timeout(Math.max(1, Math.min(AI_POLICY.geminiFunctionTimeoutMs, remainingMs)))]));
           const parsed = operatorDecisionSchema.safeParse(result.decision);
           if (!parsed.success) throw new OperatorProviderError('INVALID_DECISION', result.usage);
           decision = parsed.data;
@@ -386,7 +397,7 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
         const result = await this.provider.decide({ reviewedGoal: goal, checkpoint: { observations: checkpoint.observations,
           conversation: checkpoint.conversation ?? [] }, toolSchemas: [{ name: 'preview_skills', args: { roadmapIds: 'observed Skill IDs only' } }],
           sourceRefs: checkpoint.context.observedRefs, policyVersion: task.policyVersion },
-        AbortSignal.any([signal, AbortSignal.timeout(15_000)]));
+        AbortSignal.any([signal, AbortSignal.timeout(AI_POLICY.geminiFunctionTimeoutMs)]));
         if (attempt) {
           const settlement = await this.budget!.settleAttempt(attempt.id, result.usage);
           attemptSettled = true;

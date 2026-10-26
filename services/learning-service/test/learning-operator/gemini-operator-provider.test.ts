@@ -193,10 +193,10 @@ describe('GeminiOperatorProvider', () => {
   });
 
   it.each([
-    ['gemini-3.5-flash-lite', 'MINIMAL'],
-    ['gemini-3.1-flash-lite', 'MINIMAL'],
-    ['gemini-3.8-flash', 'LOW'],
-  ] as const)('uses %s with its supported low-latency thinking level', async (model, thinkingLevel) => {
+    ['gemini-3.5-flash-lite', 'MINIMAL', {}],
+    ['gemini-3.1-flash-lite', 'MINIMAL', { temperature: 1 }],
+    ['gemini-3.8-flash', 'LOW', {}],
+  ] as const)('uses supported generation settings for %s in count and generate', async (model, thinkingLevel, sampling) => {
     const fetcher = vi.fn()
       .mockResolvedValueOnce(new Response(JSON.stringify({ totalTokens: 22 }), { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({
@@ -213,8 +213,9 @@ describe('GeminiOperatorProvider', () => {
     const [generateUrl, generateInit] = fetcher.mock.calls[1] as unknown as [string, RequestInit];
     expect(countUrl).toContain(`/models/${model}:countTokens`);
     expect(generateUrl).toContain(`/models/${model}:generateContent`);
-    expect(JSON.parse(String(generateInit.body)).generationConfig.thinkingConfig)
-      .toEqual({ thinkingLevel });
+    const expectedGenerationConfig = { maxOutputTokens: 200, thinkingConfig: { thinkingLevel }, ...sampling };
+    expect(JSON.parse(String(generateInit.body)).generationConfig).toEqual(expectedGenerationConfig);
+    expect(JSON.parse(String(countInit.body)).generateContentRequest.generationConfig).toEqual(expectedGenerationConfig);
     expect(JSON.parse(String(countInit.body)).generateContentRequest.model).toBe(`models/${model}`);
   });
 
@@ -1089,7 +1090,7 @@ describe('GeminiOperatorProvider', () => {
       expect(hopCount).toBeLessThanOrEqual(2);
     });
 
-  it('uses the agreed 15 second default deadline when the caller does not set one', async () => {
+  it('uses the agreed 90 second default deadline when the caller does not set one', async () => {
     const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(new AbortController().signal);
     const fetcher = vi.fn()
       .mockResolvedValueOnce(new Response(JSON.stringify({ totalTokens: 22 }), { status: 200 }))
@@ -1099,7 +1100,7 @@ describe('GeminiOperatorProvider', () => {
       }), { status: 200 }));
     try {
       await new GeminiOperatorProvider(policy, fetcher as typeof fetch).decide(input, new AbortController().signal);
-      expect(timeout).toHaveBeenCalledWith(15_000);
+      expect(timeout).toHaveBeenCalledWith(90_000);
     } finally {
       timeout.mockRestore();
     }

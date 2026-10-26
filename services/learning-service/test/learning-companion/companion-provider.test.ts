@@ -134,6 +134,33 @@ describe('CompanionProvider', () => {
     expect(calls).toHaveLength(2);
   });
 
+  it('sends the same image bytes to count and generate under the explicit image protocol cap', async () => {
+    const requests: any[] = [];
+    const imageBytes = Buffer.alloc(50_000, 0x61);
+    const imagePart = { mimeType: 'image/png', dataBase64: imageBytes.toString('base64') };
+    const fetcher = vi.fn(async (_resource: string, init?: RequestInit) => {
+      const body = String(init?.body ?? '');
+      requests.push(JSON.parse(body));
+      return requests.length === 1
+        ? new Response(JSON.stringify({ totalTokens: 100 }), { status: 200 })
+        : geminiSuccess({ blocks: [{ text: 'I can see a code screenshot.', evidence: 'GENERAL', citationRefs: [] }], groundingStatus: 'GENERAL' });
+    });
+    const quota = quotaStore();
+    const imageProtocolBytes = 128_000;
+    const transport = new GeminiOperatorProvider({ ...geminiConfig(), maxProtocolBytes: imageProtocolBytes } as any,
+      fetcher as typeof fetch, () => 'fixture-key', new Map(), quota as any);
+    const provider = new CompanionProvider({ ...approvedGemini, maxProtocolBytes: 48_000,
+      maxImageProtocolBytes: imageProtocolBytes } as any, transport);
+
+    await provider.generateCompanionAnswer(input, new AbortController().signal, imagePart);
+
+    expect(requests).toHaveLength(2);
+    expect(JSON.stringify(requests[0])).toContain(imagePart.dataBase64);
+    expect(JSON.stringify(requests[1])).toContain(imagePart.dataBase64);
+    expect(Buffer.byteLength(JSON.stringify(requests[0]), 'utf8')).toBeGreaterThan(48_000);
+    expect(Buffer.byteLength(JSON.stringify(requests[0]), 'utf8')).toBeLessThan(imageProtocolBytes);
+  });
+
   it('prunes oldest history first while preserving the current query and all eligible evidence', async () => {
     const calls: any[] = [];
     const generalAnswer: CompanionDraftAnswer = {

@@ -604,6 +604,9 @@ importers:
       multer:
         specifier: ^1.4.5-lts.1
         version: 1.4.5-lts.2
+      sharp:
+        specifier: 0.34.5
+        version: 0.34.5
       reflect-metadata:
         specifier: ^0.2.2
         version: 0.2.2
