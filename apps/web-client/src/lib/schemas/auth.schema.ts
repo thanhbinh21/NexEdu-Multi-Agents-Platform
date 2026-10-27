@@ -2,14 +2,18 @@ import { z } from 'zod';
 
 export const loginSchema = z.object({
   email: z.string().trim().toLowerCase().email('Invalid email address'),
-  password: z.string().min(8, 'Password must be at least 8 characters'),
-  rememberMe: z.boolean().default(true),
+  password: z.string().min(1, 'Nhập mật khẩu.'),
+  rememberMe: z.boolean().default(false),
 });
+
+export const newPasswordSchema = z.string()
+  .min(15, 'Mật khẩu mới cần ít nhất 15 ký tự.')
+  .refine((password) => new TextEncoder().encode(password).byteLength <= 72, 'Mật khẩu không vượt quá 72 byte UTF-8.');
 
 export const registerSchema = z.object({
   name: z.string().min(2, 'Name must be at least 2 characters'),
   email: z.string().trim().toLowerCase().email('Invalid email address'),
-  password: z.string().min(8, 'Password must be at least 8 characters'),
+  password: newPasswordSchema,
   confirmPassword: z.string(),
   accountType: z.enum(['LEARNER', 'CREATOR']).optional(),
 }).refine((data) => data.password === data.confirmPassword, {

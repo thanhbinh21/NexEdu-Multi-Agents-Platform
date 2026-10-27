@@ -8,7 +8,7 @@ vi.mock('@/lib/redux/hooks', () => ({
 
 it('keeps the server CTA stable until hydration even when the client store already has a learner', () => {
   const html = renderToStaticMarkup(<HomeLearningCta />);
-  expect(html).toContain('Khám phá kiến thức nền');
+  expect(html).toContain('Khám phá lộ trình');
   expect(html).not.toContain('Tiếp tục học');
   expect(html).toContain('href="/roadmaps"');
 });

@@ -402,6 +402,9 @@ export class UploadController {
     if (!media || media.presignedUrl !== `/api/media/${encodeURIComponent(mediaId)}/upload`) {
       return respondAndCloseUnreadRequest(req, res, 404, 'Private upload target not found');
     }
+    if (media.accessClass === 'COMPANION_PRIVATE') {
+      return respondAndCloseUnreadRequest(req, res, 404, 'Private upload target not found');
+    }
     if (media.uploaderId !== actorId) {
       return respondAndCloseUnreadRequest(req, res, 403, 'Forbidden - not your upload');
     }
@@ -663,6 +666,10 @@ export class UploadController {
           data: null, trace_id: traceId,
         };
         return res.status(404).json(notFound);
+      }
+
+      if (media.accessClass === 'COMPANION_PRIVATE') {
+        return res.status(404).json({ success: false, code: 404, message: 'Media asset not found', data: null, trace_id: traceId } satisfies ApiResponse<null>);
       }
 
       if (media.uploaderId !== uploaderId) {

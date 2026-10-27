@@ -30,5 +30,7 @@ import { OperatorController } from './operator.controller.js';
       return new OperatorRunnerService(tasks, new OperatorTools(owner), provider, boundary,
         assertActiveLearningActor, config ? new OperatorBudgetService(tasks.prisma, config) : undefined);
     } },
-] })
+  ],
+  exports: [OperatorTaskService],
+})
 export class OperatorModule {}

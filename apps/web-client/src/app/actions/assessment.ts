@@ -1,6 +1,6 @@
 'use server';
 
-import { callApi, type ApiResponse } from '@/lib/api-client';
+import { callApi, type ApiResponse } from '@/lib/server/api-client';
 
 export type AssessmentChoice = { key: string; text: string };
 export type AssessmentItemInput = {

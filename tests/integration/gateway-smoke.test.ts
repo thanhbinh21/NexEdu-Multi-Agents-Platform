@@ -63,6 +63,23 @@ describe('Gateway and service smoke tests', () => {
     expectApiFailure(response.body);
   });
 
+  it('public OTP commands reach Auth validation while security commands reject forged identity', async () => {
+    for (const path of ['/auth/email/verify', '/auth/email/resend']) {
+      const response = await request(gatewayUrl).post(path).send({});
+      expect(response.status).toBe(400);
+      expectApiFailure(response.body);
+    }
+    for (const path of ['/auth/session', '/auth/security', '/auth/internal/users/fake']) {
+      const response = await request(gatewayUrl).get(path)
+        .set('x-user-id', 'forged').set('x-user-role', 'ADMIN');
+      expect(response.status).toBe(401);
+      expectApiFailure(response.body);
+    }
+    const link = await request(gatewayUrl).get('/auth/google/link')
+      .set('x-user-id', 'forged').set('x-user-role', 'ADMIN');
+    expect(link.status).toBe(401);
+  });
+
   it('gateway should block payment order create without token', async () => {
     const response = await request(gatewayUrl)
       .post('/payment/api/orders')

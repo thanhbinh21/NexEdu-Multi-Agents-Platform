@@ -16,7 +16,7 @@ import type {
   CreatorContributionMetadata,
 } from '@lms/types';
 import type { CourseDto } from '@/app/actions/instructor/types';
-import { getPublicKnowledgeGraph } from '@/app/actions/knowledge-foundation';
+import { getPublicKnowledgeGraph } from '@/app/actions/knowledge/knowledge-foundation';
 import type { KnowledgeNodeView } from '@lms/types';
 import type {
   CreatorAssessmentReferenceDto,
@@ -25,7 +25,7 @@ import type {
   CreatorPracticalReferenceDto,
   CreatorRetrievalDefinitionDto,
 } from '@/app/actions/instructor';
-import { studyGuideFromDraft, studyGuideToInput, type StudyGuideEditorValue } from '@/lib/goal-pack-study-guide';
+import { studyGuideFromDraft, studyGuideToInput, type StudyGuideEditorValue } from '@/lib/creator/goal-pack-study-guide';
 
 export type SourceReferenceForm = {
   title: string;

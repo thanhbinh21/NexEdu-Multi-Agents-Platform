@@ -39,6 +39,42 @@ describe('course-roadmap-client', () => {
     expect(next.dataset.id).toBe('second-publication');
   });
 
+  it('aborts one catalog waiter without cancelling a shared request still used by another caller', async () => {
+    const data = emptyRoadmapDataset();
+    let resolveFetch!: (response: unknown) => void;
+    let fetchSignal!: AbortSignal;
+    const fetchMock = vi.fn((_url: unknown, options: { signal: AbortSignal }) => {
+      fetchSignal = options.signal;
+      return new Promise((resolve) => { resolveFetch = resolve; });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const firstController = new AbortController();
+    const first = getPublicRoadmapCatalog(firstController.signal);
+    const second = getPublicRoadmapCatalog();
+    firstController.abort();
+
+    await expect(first).rejects.toBeDefined();
+    expect(fetchSignal.aborted).toBe(false);
+    resolveFetch({ ok: true, status: 200, json: async () => ({ success: true, code: 200, data: { dataset: data } }) });
+    await expect(second).resolves.toMatchObject({ dataset: { id: data.id } });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('aborts the Course request when the only catalog waiter cancels', async () => {
+    let fetchSignal!: AbortSignal;
+    vi.stubGlobal('fetch', vi.fn((_url: unknown, options: { signal: AbortSignal }) => {
+      fetchSignal = options.signal;
+      return new Promise((_resolve, reject) => options.signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true }));
+    }));
+    const controller = new AbortController();
+    const pending = getPublicRoadmapCatalog(controller.signal);
+    await Promise.resolve();
+    controller.abort();
+
+    await expect(pending).rejects.toBeDefined();
+    expect(fetchSignal.aborted).toBe(true);
+  });
+
   it('rebuilds the public catalog projection from the latest snapshot on each call', async () => {
     const firstDataset = emptyRoadmapDataset();
     firstDataset.id = 'first-publication';

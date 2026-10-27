@@ -1,6 +1,6 @@
 'use server';
 
-import { callApi } from '@/lib/api-client';
+import { callApi } from '@/lib/server/api-client';
 import type {
   InstructorEarningDto,
   InstructorEarningsSummary,

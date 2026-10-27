@@ -58,7 +58,7 @@ for (const [role, actor] of Object.entries(actors)) {
     await expect(email).toHaveAttribute('aria-invalid', 'true');
     await expect(password).toHaveAttribute('aria-invalid', 'true');
     await expect(page.getByText('Invalid email address', { exact: true })).toBeVisible();
-    await expect(page.getByText('Password must be at least 8 characters', { exact: true })).toBeVisible();
+    await expect(page.getByText('Nhập mật khẩu.', { exact: true })).toBeVisible();
     await email.fill('invalid-address');
     await password.fill(randomUUID());
     await submit.click();

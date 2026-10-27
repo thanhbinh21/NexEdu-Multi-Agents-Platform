@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const callApiMock = vi.hoisted(() => vi.fn());
-vi.mock('@/lib/api-client', () => ({ callApi: callApiMock }));
+vi.mock('@/lib/server/api-client', () => ({ callApi: callApiMock }));
 
 import { updateLessonProgressAction } from './learning';
 

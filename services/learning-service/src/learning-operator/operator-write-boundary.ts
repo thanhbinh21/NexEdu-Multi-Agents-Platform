@@ -88,7 +88,7 @@ export class OperatorWriteBoundary {
     if (op.kind === 'GOAL_TO_SKILLS') {
       const recipe = op.payload as unknown as SkillsCreateRecipe;
       if (!Array.isArray(recipe.skills) || recipe.skills.length < 1 || recipe.skills.length > 3
-        || recipe.skills.some(skill => skill.catalogRef?.kind !== 'ROADMAP' || !this.policy.manifestIds.includes(skill.catalogRef.id))) throw operatorError('OUTSIDE_SCOPE');
+        || recipe.skills.some(skill => skill.catalogRef?.kind !== 'ROADMAP')) throw operatorError('OUTSIDE_SCOPE');
       const boundary: PersonalCommandBoundary<PreparedSkillsCreate> = {
         beforeTransaction: () => this.assertActive(actor),
         authorize: (tx, prepared) => authorize(tx, prepared.effectiveHash, prepared.recipeHash), afterReceipt,

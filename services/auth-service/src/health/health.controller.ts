@@ -3,6 +3,7 @@ import type { Request } from 'express';
 import type { Response } from 'express';
 import type { ApiResponse } from '@lms/types';
 import { PrismaService } from '../prisma/prisma.service';
+import { isAuthRateLimiterReady } from '../auth/auth-rate-limit';
 
 @Controller()
 export class HealthController {
@@ -27,7 +28,8 @@ export class HealthController {
   async ready(@Req() req: Request, @Res({ passthrough: true }) res: Response): Promise<ApiResponse<{ service: string; ready: boolean }>> {
     const traceId = (req.headers['x-trace-id'] as string) || 'health-check';
     try {
-      await this.prisma.$queryRaw`SELECT 1`;
+      const [, limiterReady] = await Promise.all([this.prisma.$queryRaw`SELECT 1`, isAuthRateLimiterReady()]);
+      if (!limiterReady) throw new Error('Auth rate limiter is not ready');
       res.status(HttpStatus.OK);
       return {
         success: true,
@@ -41,7 +43,7 @@ export class HealthController {
       return {
         success: false,
         code: HttpStatus.SERVICE_UNAVAILABLE,
-        message: 'Auth database is not ready',
+        message: 'Auth database or rate limiter is not ready',
         data: { service: 'auth-service', ready: false },
         trace_id: traceId,
       };

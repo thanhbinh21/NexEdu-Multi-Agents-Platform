@@ -59,6 +59,7 @@ playwright-report
 *.env.bak
 # Local development CVs contain personal data.
 /tests/CV_*.pdf
+/tests/artifacts/
 
 # Database
 *.db
@@ -113,19 +114,4 @@ Thumbs.db
 /docs/evidence/agent1/**/profile.pending.env
 /docs/evidence/agent1/**/checkpoint-*.jsonl
 /docs/evidence/agent1/**/stopped-services.json
-tests/
-!/tests/
-/tests/*
-!/tests/e2e/
-/tests/e2e/*
-!/tests/e2e/career-intelligence.spec.ts
-!/tests/e2e/my-roadmap-stabilization.spec.ts
-!/tests/e2e/learning-operator.spec.ts
-!/tests/e2e/creator-thumbnail-editing.spec.ts
-!/tests/seed/
-/tests/seed/*
-!/tests/seed/roadmap-export.test.ts
-!/tests/tooling/
-/tests/tooling/*
-!/tests/tooling/knowledge-history-baseline.test.ts
 /tasks/

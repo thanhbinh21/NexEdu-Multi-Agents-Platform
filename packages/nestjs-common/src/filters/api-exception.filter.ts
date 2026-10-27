@@ -26,6 +26,10 @@ export class ApiExceptionFilter implements ExceptionFilter {
         && 'success' in exceptionResponse
         && 'code' in exceptionResponse
       ) {
+        const retryAfter = (exceptionResponse as { data?: { retryAfterSeconds?: unknown } }).data?.retryAfterSeconds;
+        if (status === 429 && typeof retryAfter === 'number' && Number.isFinite(retryAfter) && retryAfter > 0) {
+          response.setHeader('Retry-After', String(Math.ceil(retryAfter)));
+        }
         response.status(status).json(exceptionResponse);
         return;
       }
@@ -45,7 +49,7 @@ export class ApiExceptionFilter implements ExceptionFilter {
       return;
     }
 
-    logger.error({ err: exception, url: request.url, method: request.method }, 'Unhandled error');
+    logger.error({ err: exception, url: request.url.split('?')[0], method: request.method }, 'Unhandled error');
     response.status(HttpStatus.INTERNAL_SERVER_ERROR).json({
       success: false,
       code: 500,

@@ -60,6 +60,7 @@ async function synchronizeDevelopmentUser(db, input, plaintextPassword) {
   const data = {
     email: input.email, name: input.name, username: input.username, role: input.role,
     status: input.status ?? 'ACTIVE', password, sourceType: 'CREDENTIALS', avatar: input.avatar ?? null,
+    passwordSetAt: existing?.passwordSetAt ?? existing?.createdAt ?? new Date(), legacyAuthAllowed: true,
   };
   const changedAuth = existing && (!samePassword || existing.role !== data.role || existing.status !== data.status || existing.email !== data.email);
   if (changedAuth) await db.refreshToken.deleteMany({ where: { userId: input.id } });
@@ -69,3 +70,45 @@ async function synchronizeDevelopmentUser(db, input, plaintextPassword) {
 exports.loadDevelopmentIdentityEnv = loadDevelopmentIdentityEnv;
 exports.resolveDevelopmentIdentities = resolveDevelopmentIdentities;
 exports.synchronizeDevelopmentUser = synchronizeDevelopmentUser;
+
+// Scenario fixtures use the verified Auth owner; public registration always requires real email proof.
+async function createDevelopmentSession(input, gateway = process.env.GATEWAY_URL || 'http://localhost:8000') {
+  if (process.env.NODE_ENV !== 'development') throw new Error('Scenario accounts require development mode.');
+  const email = normalizeDevelopmentEmail(input.email, 'Scenario email');
+  if (!email.endsWith('@nexedu.test')) throw new Error('Scenario accounts require the reserved nexedu.test domain.');
+  const role = input.accountType || 'LEARNER';
+  if (!['LEARNER', 'CREATOR'].includes(role)) throw new Error('Scenario role must be LEARNER or CREATOR.');
+  const endpoint = new URL(gateway);
+  if (!['localhost', '127.0.0.1', '[::1]'].includes(endpoint.hostname) || !['http:', 'https:'].includes(endpoint.protocol) || endpoint.username || endpoint.password) {
+    throw new Error('Scenario login requires a loopback Gateway.');
+  }
+  if (typeof input.name !== 'string' || !input.name.trim() || typeof input.password !== 'string'
+    || input.password.length < 12 || Buffer.byteLength(input.password, 'utf8') > 72) {
+    throw new Error('Scenario name and development password are required.');
+  }
+  const { resolveAndVerifyDevelopmentTargets } = await import('./development-targets.mjs');
+  const [{ connectionString }] = await resolveAndVerifyDevelopmentTargets(['auth'], { includeGenericOverrides: false });
+  const { PrismaClient } = require('../../services/auth-service/src/generated/prisma/index.js');
+  const db = new PrismaClient({ datasources: { db: { url: connectionString } } });
+  try {
+    const { createHash } = require('node:crypto');
+    const id = `nexedu-scenario-${createHash('sha256').update(email).digest('hex').slice(0, 32)}`;
+    await db.$transaction(async tx => {
+      const existing = await tx.user.findFirst({ where: { email: { equals: email, mode: 'insensitive' } } });
+      if (existing) {
+        if (existing.id !== id || existing.name !== input.name || existing.role !== role || existing.status !== 'ACTIVE'
+          || !await bcrypt.compare(input.password, existing.password)) throw new Error('Scenario identity collision; refusing to replace an account.');
+        return;
+      }
+      await tx.user.create({ data: { id, email, name: input.name, role, status: 'ACTIVE',
+        password: await bcrypt.hash(input.password, 10), passwordSetAt: new Date(), legacyAuthAllowed: true } });
+    }, { timeout: 30_000 });
+  } finally { await db.$disconnect(); }
+  const response = await fetch(new URL('/auth/login', endpoint), { method: 'POST',
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password: input.password }), signal: AbortSignal.timeout(30_000) });
+  const body = await response.json();
+  if (!response.ok || !body.success || !body.data?.accessToken) throw new Error(`Scenario login failed (${response.status}); response omitted.`);
+  return body.data;
+}
+
+exports.createDevelopmentSession = createDevelopmentSession;

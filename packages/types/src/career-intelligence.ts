@@ -42,9 +42,11 @@ export interface CareerMatchInput {
 
 export interface CareerProviderConsent {
   accepted: true;
-  provider: string;
+  provider: 'gemini';
   model: string;
   termsVersion: string;
+  reviewedRedacted: true;
+  dataRightsConfirmed: true;
 }
 
 export interface CareerAnalysisInput {
@@ -106,7 +108,7 @@ export interface CareerAnalysisResult {
 
 export interface CareerCapabilities {
   provider: {
-    id: string;
+    id: 'gemini';
     name: string;
     model: string;
     configured: boolean;

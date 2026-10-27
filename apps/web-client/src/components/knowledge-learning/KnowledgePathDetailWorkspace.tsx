@@ -6,7 +6,7 @@ import { useRouter } from 'next/navigation';
 import { ArrowDown, ArrowLeft, ArrowUp, BookOpenCheck, RotateCw, Save, Trash2 } from 'lucide-react';
 import type { KnowledgeLearningPathDto, KnowledgeLearningPathExpansion, KnowledgeLearningPathItem, KnowledgeReviewAttemptDto } from '@lms/types';
 import { mergeKnowledgeUnitIds } from '@lms/types';
-import { expandKnowledgeLearningPath, getKnowledgeLearningPath, getKnowledgePathReviewHistory, updateKnowledgeLearningPath } from '@/app/actions/knowledge-learning';
+import { expandKnowledgeLearningPath, getKnowledgeLearningPath, getKnowledgePathReviewHistory, updateKnowledgeLearningPath } from '@/app/actions/knowledge/knowledge-learning';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { PageHeader } from '@/components/ui/page-header';

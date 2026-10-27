@@ -1,0 +1,119 @@
+import { describe, expect, it } from 'vitest';
+import { operatorConfirmationBody, canConfirmOperatorTask, canResumeOperatorTask, canSendOperatorFeedback, isOperatorAuthContextChanged, isOperatorTaskActive, isOperatorTaskId, operatorAutoPollDelay, operatorCommandHasTask, operatorCommandRejectionMessage, operatorTaskNeedsRecovery, operatorTraceSummary, readOperatorRecovery, readOperatorTaskId } from './learning-operator-state';
+import type { OperatorTaskView } from '@lms/types';
+
+const task = (overrides: Partial<OperatorTaskView> = {}): OperatorTaskView => ({
+  taskId: 'ce75d596-89df-4ad2-a3ee-8f6b7bab9b5f', revision: 1, kind: 'GOAL_TO_SKILLS', status: 'WAITING_CONFIRMATION',
+  executionMode: 'DETERMINISTIC', budget: { reservedUsdMicros: '0', actualUsdMicros: '0' }, counters: { decisions: 1, tools: 2 }, toolTrace: [],
+  proposal: { operationId: 'a8e2569d-1d13-430a-974e-c9aa35b9ae17', revision: 1, recipeHash: 'a'.repeat(64), effectiveHash: 'b'.repeat(64), operationStatus: 'DRAFT', skillRoadmapIds: [] },
+  ...overrides,
+});
+
+describe('learning operator UI state', () => {
+  it('distinguishes authentication-context changes from domain conflicts', () => {
+    expect(isOperatorAuthContextChanged({ code: 401, data: null })).toBe(true);
+    expect(isOperatorAuthContextChanged({ code: 409, data: null })).toBe(true);
+    expect(isOperatorAuthContextChanged({ code: 409, data: { reason: 'STALE_TASK' } })).toBe(false);
+  });
+
+  it('recovers only a UUID task id from actor-scoped metadata', () => {
+    expect(isOperatorTaskId(task().taskId)).toBe(true);
+    expect(isOperatorTaskId('task-1')).toBe(false);
+    expect(readOperatorTaskId(JSON.stringify({ taskId: task().taskId }))).toBe(task().taskId);
+    expect(readOperatorTaskId(JSON.stringify({ taskId: task().taskId, goal: 'secret' }))).toBe(task().taskId);
+    expect(readOperatorTaskId('{bad')).toBeNull();
+    expect(readOperatorTaskId(JSON.stringify({ taskId: 'task-1' }))).toBeNull();
+    expect(readOperatorRecovery(JSON.stringify({ requestId: task().taskId }))).toEqual({ requestId: task().taskId });
+    expect(readOperatorRecovery(JSON.stringify({ requestId: 'secret-goal' }))).toBeNull();
+  });
+
+  it('requires the exact draft confirmation state and keeps nonterminal tasks active', () => {
+    expect(canConfirmOperatorTask(task(), true)).toBe(true);
+    expect(canConfirmOperatorTask(task(), false)).toBe(false);
+    expect(canConfirmOperatorTask(task({ status: 'RUNNING' }), true)).toBe(false);
+    expect(isOperatorTaskActive(task({ status: 'RUNNING' }))).toBe(true);
+    expect(isOperatorTaskActive(task({ status: 'COMPLETED' }))).toBe(false);
+    expect(operatorTaskNeedsRecovery(task({ status: 'PARTIAL' }))).toBe(true);
+    expect(operatorTaskNeedsRecovery(task({ status: 'PARTIAL', outcome: { reason: 'OUTSIDE_SCOPE' } }))).toBe(false);
+    expect(operatorTaskNeedsRecovery(task({ status: 'FAILED', outcome: { kind: 'UNKNOWN', reason: 'unverified' } }))).toBe(true);
+    expect(operatorTaskNeedsRecovery(task({ status: 'COMPLETED', outcome: { kind: 'COMPLETE', reason: 'readback', planId: 'plan', committedRevision: 1, currentRevision: 1 } }))).toBe(false);
+  });
+
+  it('keeps waiting tabs quiet and holds a 20-tab poll budget below the gateway limit', () => {
+    expect(operatorAutoPollDelay(task({ status: 'WAITING_INPUT' }), 0)).toBeNull();
+    expect(operatorAutoPollDelay(task({ status: 'WAITING_CONFIRMATION' }), 0)).toBeNull();
+    expect(operatorAutoPollDelay(task({ status: 'RUNNING' }), 0)).toBe(4_000);
+    expect(operatorAutoPollDelay(task({ status: 'VERIFYING' }), 0)).toBe(4_000);
+    expect(operatorAutoPollDelay(task({ status: 'QUEUED' }), 0)).toBe(2_000);
+    expect(operatorAutoPollDelay(task({ status: 'QUEUED' }), 4)).toBe(30_000);
+
+    const callsPerMinute = (status: OperatorTaskView['status'], initialAttempt: number) => {
+      let elapsed = 0;
+      let calls = 0;
+      let attempt = initialAttempt;
+      while (elapsed < 60_000) {
+        calls += 1;
+        elapsed += operatorAutoPollDelay(task({ status }), attempt++) ?? 60_000;
+      }
+      return calls;
+    };
+    const steadyCalls = 2 * callsPerMinute('RUNNING', 0) + 18 * callsPerMinute('QUEUED', 4);
+    expect(steadyCalls).toBeLessThan(100);
+    expect(operatorCommandHasTask({ taskId: task().taskId, revision: 2, status: 'QUEUED' })).toBe(false);
+    expect(operatorCommandHasTask(task())).toBe(true);
+  });
+
+  it('releases rejected commands with reason-specific recovery guidance but keeps uncertain failures retryable', () => {
+    expect(operatorCommandRejectionMessage(409, { reason: 'STALE_PROPOSAL' })).toMatch(/đề xuất đã thay đổi/i);
+    expect(operatorCommandRejectionMessage(429, { reason: 'QUOTA_EXCEEDED' })).toContain('giới hạn xử lý');
+    expect(operatorCommandRejectionMessage(429, { reason: 'PROVIDER_RATE_LIMITED' })).toContain('giới hạn yêu cầu');
+    expect(operatorCommandRejectionMessage(400, { reason: 'OUTSIDE_SCOPE' })).toContain('Skill');
+    expect(operatorCommandRejectionMessage(400, { reason: 'UNSUPPORTED_COVERAGE' })).toContain('cấu hình trợ lý');
+    expect(operatorCommandRejectionMessage(503, null)).toBeNull();
+    expect(operatorCommandRejectionMessage(0, null)).toBeNull();
+  });
+
+  it('backs off failed RUNNING and VERIFYING reads and resets the delay after a successful read', () => {
+    expect(operatorAutoPollDelay(null, 0, 0)).toBe(2_000);
+    expect(operatorAutoPollDelay(null, 0, 1)).toBe(4_000);
+    expect(operatorAutoPollDelay(null, 0, 4)).toBe(30_000);
+    for (const status of ['RUNNING', 'VERIFYING'] as const) {
+      expect(operatorAutoPollDelay(task({ status }), 0, 0)).toBe(4_000);
+      expect(operatorAutoPollDelay(task({ status }), 0, 1)).toBe(8_000);
+      expect(operatorAutoPollDelay(task({ status }), 0, 2)).toBe(16_000);
+      expect(operatorAutoPollDelay(task({ status }), 0, 3)).toBe(30_000);
+      expect(operatorAutoPollDelay(task({ status }), 0, 0)).toBe(4_000);
+    }
+    expect(operatorAutoPollDelay(task({ status: 'WAITING_INPUT' }), 0, 3)).toBeNull();
+  });
+
+  it('renders only sanitized known tool steps and never echoes unknown trace fields', () => {
+    expect(operatorTraceSummary({ name: 'search_skills', status: 'data', sourceRefs: ['ROADMAP:a'] })).toBe('Tìm Skill công khai: Đã tìm thấy nội dung (1 nguồn công khai).');
+    expect(operatorTraceSummary({ name: 'provider raw thought', status: 'private response', sourceRefs: [] })).toBe('Một bước xử lý: Đã xử lý.');
+  });
+
+  it('allows chat turns while an OPERATOR task is waiting for input or proposal confirmation', () => {
+    const prompted = task({ executionMode: 'OPERATOR', question: 'What would you like to change?' });
+    expect(canSendOperatorFeedback(prompted)).toBe(true);
+    expect(canSendOperatorFeedback(task({ ...prompted, executionMode: 'DETERMINISTIC' }))).toBe(false);
+    expect(canSendOperatorFeedback(task({ ...prompted, status: 'WAITING_INPUT' }))).toBe(true);
+    expect(canSendOperatorFeedback(task({ executionMode: 'OPERATOR' }))).toBe(true);
+    expect(canSendOperatorFeedback(task({ ...prompted, status: 'RUNNING' }))).toBe(false);
+  });
+
+  it('offers same-task resume only for bounded, owner-effect-free unavailable work', () => {
+    expect(canResumeOperatorTask(task({ status: 'PARTIAL', proposal: undefined, outcome: { reason: 'UNAVAILABLE' } }))).toBe(true);
+    expect(canResumeOperatorTask(task({ status: 'PARTIAL', proposal: undefined, outcome: { reason: 'UNKNOWN_OUTCOME' } }))).toBe(false);
+    expect(canResumeOperatorTask(task({ status: 'PARTIAL', proposal: undefined, outcome: { reason: 'NO_PROGRESS' } }))).toBe(false);
+    expect(canResumeOperatorTask(task({ status: 'PARTIAL', outcome: { reason: 'UNAVAILABLE' } }))).toBe(false);
+  });
+});
+
+it('builds the exact owner confirmation DTO from the current proposal', () => {
+  const current = task();
+  expect(operatorConfirmationBody(current, current.taskId)).toEqual({
+    requestId: current.taskId, expectedTaskRevision: 1, operationId: current.proposal!.operationId,
+    proposalRevision: 1, recipeHash: 'a'.repeat(64), effectiveHash: 'b'.repeat(64),
+  });
+  expect(() => operatorConfirmationBody(task({status: 'RUNNING'}), current.taskId)).toThrow();
+});

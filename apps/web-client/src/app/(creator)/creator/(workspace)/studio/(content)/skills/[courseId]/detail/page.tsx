@@ -1,0 +1,5 @@
+import { CreatorResourcePreview } from '@/components/instructor/course-authoring/creator-resource-preview';
+
+export default function SkillPreviewPage() {
+  return <CreatorResourcePreview resourceKind="SKILL" />;
+}
