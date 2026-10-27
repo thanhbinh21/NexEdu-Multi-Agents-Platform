@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { selectDraftTranscripts } from '../transcription/transcription-contract.js';
 import { ConflictException, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
 import { CreatorSkillCompositionSchema, type CoursePromise, type CompletionPolicySnapshot, type CreatorContentSnapshot, type CreatorSkillComposition, type LessonCompletionRule, type CourseOutcomeMapping } from '@lms/types';
 import type { Prisma } from '../generated/prisma/index.js';
@@ -15,6 +16,7 @@ type LegacyLesson = {
   sourceType: 'UPLOAD' | 'YOUTUBE';
   videoUrl: string | null;
   mediaAssetId?: string | null;
+  transcriptSelections?: unknown;
   content: string | null;
   duration: number;
   isFree: boolean;
@@ -23,6 +25,9 @@ type LegacyLesson = {
     sourceType: string;
     contentKind: string;
     provider: string | null;
+    mediaAssetId?: string | null;
+    model?: string | null;
+    parentTranscriptId?: string | null;
     language: string;
     status: string;
     reviewStatus: string;
@@ -31,6 +36,7 @@ type LegacyLesson = {
     fullText: string | null;
     segments: Prisma.JsonValue | null;
     durationSec: number | null;
+    durationExactSec?: number | null;
     fileSizeMb: number | null;
     confidence: number | null;
     contentHash: string | null;
@@ -328,9 +334,7 @@ export function buildPublishedSnapshot(course: LegacyCourse, input: PublishCours
 
   const legacySourceFingerprint = crypto.createHash('sha256').update(JSON.stringify(definition)).digest('hex');
   const servingTranscripts = sortServingTranscripts(course.chapters.flatMap((chapter) => chapter.lessons.flatMap((lesson) =>
-    (lesson.transcripts ?? [])
-      .filter((transcript) => transcript.contentKind === 'VERBATIM_TRANSCRIPT'
-        && transcript.status === 'READY' && transcript.reviewStatus === 'APPROVED')
+    selectDraftTranscripts(lesson, lesson.transcripts ?? [])
       .map((transcript) => servingTranscript(lesson.id, transcript)))));
   const sourceFingerprint = servingTranscripts.length === 0
     ? legacySourceFingerprint
@@ -442,6 +446,8 @@ export class CourseVersionService {
         || (!directBinding && !importedAssetMatches)) {
         throw new UnprocessableEntityException(`Uploaded video for lesson ${lesson.id} is not ready for this course`);
       }
+      lesson.transcripts = selectDraftTranscripts(lesson, lesson.transcripts).filter(transcript => !transcript.mediaAssetId
+        || Boolean(media.contentSha256 && transcript.videoHash === media.contentSha256));
     }
     for (const resource of creatorContent?.resources ?? []) {
       if (!resource.mediaAssetId) continue;
@@ -615,7 +621,7 @@ export class CourseVersionService {
           for (const lessonVersion of section.lessons) {
             const legacyLessonId = lessonVersion.stableLessonKey.replace(/^lesson:/, '');
             const sourceLesson = course.chapters.flatMap((chapter) => chapter.lessons).find((lesson) => lesson.id === legacyLessonId);
-            for (const transcript of sourceLesson?.transcripts ?? []) {
+            for (const transcript of sourceLesson ? selectDraftTranscripts(sourceLesson, sourceLesson.transcripts ?? []) : []) {
               await tx.lessonTranscript.upsert({
                 where: { id: `version-${lessonVersion.id}-${transcript.id}` },
                 create: {
@@ -625,6 +631,9 @@ export class CourseVersionService {
                   sourceType: transcript.sourceType,
                   contentKind: transcript.contentKind,
                   provider: transcript.provider,
+                  mediaAssetId: transcript.mediaAssetId,
+                  model: transcript.model,
+                  parentTranscriptId: transcript.parentTranscriptId,
                   language: transcript.language,
                   status: transcript.status,
                   reviewStatus: transcript.reviewStatus,
@@ -635,6 +644,7 @@ export class CourseVersionService {
                     ? undefined
                     : transcript.segments as Prisma.InputJsonValue,
                   durationSec: transcript.durationSec,
+                  durationExactSec: transcript.durationExactSec,
                   fileSizeMb: transcript.fileSizeMb,
                   confidence: transcript.confidence,
                   contentHash: transcript.contentHash,

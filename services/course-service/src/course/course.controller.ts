@@ -2542,13 +2542,18 @@ export class CourseController {
                 },
               });
               const targetLesson = targetSection.lessons[lessonIndex];
+              const importedTranscriptSelections: Record<string, string> = {};
               for (const transcript of sourceTranscripts) {
-                await tx.lessonTranscript.create({
+                const importedTranscript = await tx.lessonTranscript.create({
                   data: {
                     lessonId: targetLesson.id,
                     sourceType: transcript.sourceType,
                     contentKind: transcript.contentKind,
                     provider: transcript.provider,
+                    model: transcript.model,
+                    mediaAssetId: targetLesson.mediaAssetId,
+                    parentTranscriptId: transcript.id,
+                    jobId: transcript.jobId,
                     language: transcript.language,
                     status: transcript.status,
                     reviewStatus: transcript.reviewStatus,
@@ -2557,6 +2562,7 @@ export class CourseController {
                     fullText: transcript.fullText,
                     segments: transcript.segments === null ? undefined : transcript.segments as Prisma.InputJsonValue,
                     durationSec: transcript.durationSec,
+                    durationExactSec: transcript.durationExactSec,
                     fileSizeMb: transcript.fileSizeMb,
                     confidence: transcript.confidence,
                     contentHash: transcript.contentHash,
@@ -2564,7 +2570,9 @@ export class CourseController {
                     generatedAt: transcript.generatedAt,
                   },
                 });
+                importedTranscriptSelections[transcript.language] = importedTranscript.id;
               }
+              if (Object.keys(importedTranscriptSelections).length) await tx.lesson.update({ where: { id: targetLesson.id }, data: { transcriptSelections: importedTranscriptSelections } });
             }
           }
 

@@ -1,10 +1,10 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams, usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { ArrowLeft, Loader2, Menu, X } from 'lucide-react';
-import { getEnrollmentStatusAction, getLearnDataAction, type LearnDataDto } from '@/app/actions/learning';
+import { getEnrollmentStatusAction, getLearnDataAction, getMyCertificatesAction, type LearnDataDto } from '@/app/actions/learning';
 import { getPublicCourseDetailAction, type CourseCurriculumDto } from '@/app/actions/instructor';
 import { CurriculumSidebar } from '@/components/learning/curriculum-sidebar';
 import { Button } from '@/components/ui/button';
@@ -30,6 +30,8 @@ export default function LearnLayout({ children }: { children: React.ReactNode })
   const { isAuthenticated, isLoading: authLoading } = useAppSelector((state) => state.auth);
 
   const [data, setData] = useState<LearnDataDto | null>(null);
+  const [certificateNumber, setCertificateNumber] = useState<string | null>(null);
+  const certificateRequestId = useRef(0);
   const [publicCourse, setPublicCourse] = useState<CourseCurriculumDto | null>(null);
   const [accessFailure, setAccessFailure] = useState<AccessFailure | null>(null);
   const [loading, setLoading] = useState(true);
@@ -37,6 +39,8 @@ export default function LearnLayout({ children }: { children: React.ReactNode })
   const [error, setError] = useState<string | null>(null);
 
   const fetchData = useCallback(async () => {
+    const requestId = ++certificateRequestId.current;
+    setCertificateNumber(null);
     setLoading(true);
     setError(null);
     setAccessFailure(null);
@@ -44,7 +48,26 @@ export default function LearnLayout({ children }: { children: React.ReactNode })
 
     const learnDataResult = await getLearnDataAction(courseId);
     if (learnDataResult?.success && learnDataResult.data) {
-      setData(learnDataResult.data);
+      const learnData = learnDataResult.data;
+      setData(learnData);
+      const pinnedCourseVersionId = learnData.course.courseVersionId;
+      if (
+        pinnedCourseVersionId
+        && learnData.completionDecision?.outcome === 'COMPLETED'
+        && learnData.course.completionPolicy?.certificateEligible !== false
+      ) {
+        void getMyCertificatesAction().then((certificateResult) => {
+          if (requestId !== certificateRequestId.current || !certificateResult.success || !certificateResult.data) return;
+          const certificate = certificateResult.data.find((item) =>
+            item.status === 'ISSUED'
+            && item.courseId === learnData.course.id
+            && item.courseVersionId === pinnedCourseVersionId,
+          );
+          setCertificateNumber(certificate?.certificateNumber ?? null);
+        }).catch(() => {
+          if (requestId === certificateRequestId.current) setCertificateNumber(null);
+        });
+      }
     } else if (learnDataResult?.code === 401) {
       router.push(withReturnIntent('/login', learnHref));
       setData(null);
@@ -197,37 +220,43 @@ export default function LearnLayout({ children }: { children: React.ReactNode })
         <div className="border-b border-white/60 px-4 py-3 bg-white/30">
           <h2 className="line-clamp-2 text-sm font-bold leading-tight text-foreground">{data.course.title}</h2>
         </div>
-        <CurriculumSidebar
-          courseId={courseId}
-          chapters={data.chapters}
-          enrolled={data.enrolled}
-          completedLessons={data.completedLessons}
-          totalLessons={data.totalLessons}
-          progressPercent={data.progressPercent}
-          returnTo={origin}
-        />
+        <div className="min-h-0 flex-1">
+          <CurriculumSidebar
+            courseId={courseId}
+            chapters={data.chapters}
+            enrolled={data.enrolled}
+            completedLessons={data.completedLessons}
+            totalLessons={data.totalLessons}
+            progressPercent={data.progressPercent}
+            certificateNumber={certificateNumber}
+            returnTo={origin}
+          />
+        </div>
       </aside>
 
       {sidebarOpen ? (
         <div className="fixed inset-0 z-50 lg:hidden">
           <button type="button" className="absolute inset-0 bg-slate-900/40 backdrop-blur-xs" aria-label="Đóng giáo trình" onClick={() => setSidebarOpen(false)} />
-          <aside className="glass-panel glass-shell-panel absolute inset-y-0 left-0 w-[min(320px,90vw)] bg-white/95 shadow-elevated">
+          <aside className="glass-panel glass-shell-panel absolute inset-y-0 left-0 flex w-[min(320px,90vw)] flex-col bg-white/95 shadow-elevated">
             <div className="flex items-center justify-between border-b border-white/60 px-4 py-3">
               <h2 className="line-clamp-1 text-sm font-bold text-foreground">{data.course.title}</h2>
               <Button variant="ghost" size="icon" onClick={() => setSidebarOpen(false)} aria-label="Đóng menu giáo trình" className="text-muted-foreground hover:bg-slate-100 hover:text-foreground">
                 <X className="size-5" />
               </Button>
             </div>
-            <CurriculumSidebar
-              courseId={courseId}
-              chapters={data.chapters}
-              enrolled={data.enrolled}
-              completedLessons={data.completedLessons}
-              totalLessons={data.totalLessons}
-              progressPercent={data.progressPercent}
-              returnTo={origin}
-              onLessonNavigate={() => setSidebarOpen(false)}
-            />
+            <div className="min-h-0 flex-1">
+              <CurriculumSidebar
+                courseId={courseId}
+                chapters={data.chapters}
+                enrolled={data.enrolled}
+                completedLessons={data.completedLessons}
+                totalLessons={data.totalLessons}
+                progressPercent={data.progressPercent}
+                certificateNumber={certificateNumber}
+                returnTo={origin}
+                onNavigate={() => setSidebarOpen(false)}
+              />
+            </div>
           </aside>
         </div>
       ) : null}

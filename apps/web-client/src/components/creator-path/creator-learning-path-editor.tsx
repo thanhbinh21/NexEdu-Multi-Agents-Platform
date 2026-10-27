@@ -27,6 +27,8 @@ const EMPTY_DOCUMENT: CreatorLearningPathDocument = {
   title: '', description: '', goal: '', targetAudience: '', prerequisites: [], estimatedHours: null, stages: [],
 };
 
+const COURSE_UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
 const STATUS_LABELS: Record<string, string> = {
   DRAFT: 'Bản nháp', SUBMITTED: 'Đang chờ Admin duyệt', CHANGES_REQUESTED: 'Cần chỉnh sửa theo phản hồi',
   REJECTED: 'Đã từ chối', APPROVED: 'Đã duyệt, có thể xuất bản', PUBLISHED: 'Đang công khai', ARCHIVED: 'Đã ẩn khỏi danh mục',
@@ -51,6 +53,19 @@ function entrySelection(entry: CreatorLearningPathEntry): string {
   if (entry.kind === 'COURSE') return entry.courseId ? `COURSE:${entry.courseId}` : '';
   if (entry.kind === 'SYSTEM_ITEM') return entry.itemId ? `SYSTEM_ITEM:${entry.itemId}` : '';
   return 'EXTERNAL_FREE';
+}
+
+function findInvalidCourseReference(document: CreatorLearningPathDocument) {
+  for (let stageIndex = 0; stageIndex < document.stages.length; stageIndex += 1) {
+    const stage = document.stages[stageIndex];
+    for (let entryIndex = 0; entryIndex < stage.entries.length; entryIndex += 1) {
+      const entry = stage.entries[entryIndex];
+      if (entry.kind === 'COURSE' && !COURSE_UUID_PATTERN.test(entry.courseId)) {
+        return { stageNumber: stageIndex + 1, entryNumber: entryIndex + 1 };
+      }
+    }
+  }
+  return null;
 }
 
 export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
@@ -108,6 +123,12 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
 
   async function saveDraft(): Promise<boolean> {
     if (!path || saving) return false;
+    const invalidCourseReference = findInvalidCourseReference(document);
+    if (invalidCourseReference) {
+      setError(`Chặng ${invalidCourseReference.stageNumber}, mục ${invalidCourseReference.entryNumber}: hãy chọn một khóa học trong danh sách hoặc xóa mục này trước khi lưu.`);
+      setNotice(null);
+      return false;
+    }
     const pending = pendingSave.current?.documentJson === documentJson
       ? pendingSave.current
       : { commandId: crypto.randomUUID(), documentJson };

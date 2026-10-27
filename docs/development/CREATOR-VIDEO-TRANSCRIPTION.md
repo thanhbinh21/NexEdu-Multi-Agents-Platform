@@ -1,0 +1,81 @@
+# Creator video transcription — contract và disposition
+
+Người dùng authorize implementation của plan AI transcript ngày **2026-10-24**, gồm bounded Free Tier evaluation, Course/Media/Web, additive development migrations và normal runtime acceptance. Không authorize production, paid fallback, deploy, commit/push hoặc human study.
+
+Cập nhật kiểm chứng: **2026-10-25**.
+
+## Trạng thái
+
+- **Publication theo lựa chọn người dùng — 2026-10-25:** learner cũ ở V2 thiếu transcript vì bản APPROVED chưa được chọn lúc publish. Agent đã chọn bản 9 đoạn vào draft; người dùng authorize xuất bản version mới cho đăng ký mới, giữ pin cũ. Canonical Creator publish qua Kong tạo V3 có snapshot transcript APPROVED. Lượt đăng ký development mới pin V3 và nhận 200/9 đoạn từ transcript API; snapshot nội dung V2, enrollment và tiến độ cũ trước/sau không đổi. Tài khoản kiểm tra mới đã suspend, không thêm provider calls. Đây là technical/development acceptance, không human validation.
+
+- **UI tinh gọn theo yêu cầu tiếp ngày 2026-10-25:** panel không hiển thị banner qualification/development, mô tả kỹ thuật Gemini/timestamp, checkbox consent hoặc dòng tên model/trạng thái chọn draft. Người dùng bấm nút tạo AI để chủ động xác nhận gửi audio cho mỗi command; API vẫn nhận `providerConsent=true` và không auto-dispatch khi tải trang. Qualification/guard/quota và workflow sửa/chọn/duyệt giữ theo contract backend. Yêu cầu warning/checkbox trong các checkpoint cũ bên dưới được thay bằng amendment UI này.
+
+- **Hiện tại — timestamp Flash-Lite, theo yêu cầu tiếp ngày 2026-10-25:** trả structured JSON `segments[{start,end,text}]` theo audio; lưu mốc sau kiểm tra số hữu hạn/tăng dần/không overlap/trong video, suy ra fullText từ segments. Không phân bổ đều văn bản hoặc sửa timestamp sai để ép PASS. Lượt worker thật đã COMPLETED với 9 đoạn/379 ký tự, start 0,05–end 29,046 giây, video 29,046757 giây; READY/PENDING, chưa selected, cleanup provider hoàn tất. Thêm 30 giây quota. Focused tests 16/16 và Course/Web typecheck PASS. Timing là AI estimate cần Creator nghe/sửa/duyệt; chưa qualification. Các checkpoint text-only dưới đây là lịch sử trước yêu cầu này.
+
+- Luồng development **mock** tạo → sửa theo timestamp → chọn → duyệt → publish → learner transcript đã có fresh browser/API acceptance. Mock và bản Creator sửa là technical fixtures, không chứng minh ASR accuracy hoặc human review.
+- **Provider qualification NOT PASSED.** Gemini/Groq đã được gọi thật bằng audio kỹ thuật; giữ `COURSE_TRANSCRIPTION_QUALIFIED=false` và không tự đổi sang Groq.
+- Theo yêu cầu ngày 2026-10-25, cho phép người dùng thử Gemini thật trong Course development qua `COURSE_TRANSCRIPTION_UNQUALIFIED_TEST_ENABLED=true`; cờ riêng này không đánh dấu provider qualified. UI hiển thị cảnh báo và yêu cầu Creator consent trước từng lần gửi audio. Production vẫn fail closed.
+- Bổ sung theo duyệt ngày 2026-10-25: Gemini UI probe dùng verbatim **không có word timestamps**, đọc text trong REST `steps[].content[]` (`model_output`) và lưu thành transcript thuần (`fullText`, `segments=[]`). `output_text` là tiện ích SDK, không giả định có trong JSON REST. Không tạo caption đồng bộ hoặc timestamp giả. Script qualification evaluation tiếp tục yêu cầu timestamp.
+- Cấu hình local development được bật Gemini Free Tier cho lần thử người dùng; `QUALIFIED=false`. Key không được log hoặc ghi tài liệu.
+- Theo quyền chẩn đoán tích hợp người dùng cấp ngày 2026-10-25, Agent chạy worker thật trên cùng video thử nghiệm: model dedicated transcribe nhận 727 audio tokens nhưng trả metadata-only, 0 output tokens. Runtime transcript thuần đổi rõ sang `gemini-3.5-flash-lite` qua generateContent với JSON `{transcript:string}`. Lượt mới COMPLETED và lưu 364 ký tự, segments rỗng, READY/PENDING, provider file đã xóa. Không kế thừa qualification của model cũ, không automatic fallback/retry. Hai lượt này tính tổng 60 giây quota, không tự review/select/publish.
+- Re-evaluation ngày 2026-10-25: English, VN sample 022878, mixed và noise PASS; VN sample 000000 thiếu anchor thời gian; Gemini trả 429 ở silence nên fixture long chưa chạy. Overall qualification vẫn NOT PASSED. Browser/API capability check cho unqualified test mode PASS; không tạo job và không gửi audio từ E2E đến Gemini.
+- Giữ transcript tùy chọn khi publish theo Master Plan. **HUMAN VALIDATION PENDING** cho usefulness và workload.
+
+## Contract hiện thực
+
+- Course sở hữu `TranscriptJob`, transcript revisions/selections và ledger `TranscriptQuotaUsage`; Media sở hữu bytes. Job bind asset ID + SHA-256 ngay khi tạo, kiểm lại trước dispatch và nhận kết quả. Transcript giữ duration có phần thập phân để timestamp editing không dùng số giây quota đã làm tròn. Ledger không có FK cascade để xóa job/lesson không hoàn quota đã dispatch.
+- Giới hạn STT: video upload ≤1.800 giây, private media ≤100 MiB theo delivery hiện hành, FLAC ≤25 MiB. Chỉ lấy audio track đầu, mono 16 kHz. ffmpeg/ffprobe chặn network protocols và playlist demuxers. Không chia file, YouTube transcription, dịch hoặc diarization.
+- Config riêng `COURSE_TRANSCRIPTION_*`, mặc định disabled; Gemini UI probe cố định `gemini-3.5-flash-lite`, prompt nguyên văn theo ngôn ngữ gốc và structured JSON caption segments kèm timestamp theo audio, không fallback/retry. Chỉ nhận candidate STOP, không nhận transcript bị cắt ngắn, phản hồi bị block, JSON sai hoặc timestamp không hợp lệ. Mốc do generative model đề xuất phải được Creator nghe/sửa/duyệt, không coi structural validation là alignment accuracy. Qualification evaluation riêng vẫn dùng `gemini-3.5-transcribe` với word timestamps; không chứng minh qualification cho model UI mới. Mode mock chỉ development/test, có nhãn rõ. Mode Gemini còn cần dedicated key, Free Tier confirmation và qualification (hoặc cờ unqualified test development). Production fail closed.
+- Worker reuse Course DB queue; advisory lock claim bảo đảm một job PROCESSING toàn cục. Lease heartbeat 15 giây, timeout lease 60 giây, deadline job 10 phút. Job chưa dispatch bị gián đoạn được requeue; đã dispatch bị gián đoạn thành FAILED/unknown, chỉ Creator chủ động tạo command mới.
+- Reserve 3.600 giây/Creator/ngày và 7.200 giây/provider project/ngày UTC, configurable. Dispatch marker + quota ledger commit trước provider side effect; lượt đã gửi không được hoàn quota khi lỗi. Không giữ transaction trong upload/provider call.
+- Artifact AI gốc giữ nguyên; chỉnh sửa tạo child PENDING. Review/select/save dùng Course lock, CAS và receipt. Selection theo lesson/ngôn ngữ; selected pending/rejected/stale không fallback sang manual. Legacy không có selection giữ selector cũ. Auto language lưu `und` khi chưa có language attribution, không gán giả là tiếng Việt.
+- Publish/self-publish/review snapshot chỉ copy selected READY + APPROVED có đúng media digest; immutable CourseVersion/enrollment cũ giữ nguyên. Skill import giữ source artifact lineage và lựa chọn bản sao. Legacy manual/subtitle API vẫn dùng được, nay serialize với publish, reset review khi sửa và đồng bộ selection; manual text thay timed text sẽ xóa timing cũ.
+- Không log audio/text/secret/private URL. Audio tạm xóa trong finally; tên Gemini Files được checkpoint vào job để xóa sau xử lý và retry cleanup nếu lỗi. Unknown outcome không tự dispatch lại.
+
+API mới dưới `/course/api/creator/courses/:courseId/lessons/:lessonId/transcription`:
+
+| Method/path | Input hoặc kết quả |
+|---|---|
+| GET `capability` | enabled/mode/provider/model/limits và reason |
+| POST `jobs` | commandId UUID, expectedRevision, language vi/en/auto, providerConsent=true |
+| GET `jobs/:jobId` | status, phase, safe error code, transcriptId |
+| GET `transcripts` | draft revision, artifact history/selection/stale state, latest job |
+| POST `transcripts/:id/save` | commandId, expectedRevision, segments `{start,end,text}`; tạo child |
+| POST `transcripts/:id/select` | commandId, expectedRevision |
+| POST `transcripts/:id/review` | commandId, expectedRevision, decision APPROVED/REJECTED |
+
+Tất cả dùng ApiResponse, Gateway identity, exact current CREATOR/ACTIVE account/ACTIVE credential và owner checks. Media thêm POST `/internal/media-assets/:id/transcription-source`, yêu cầu internal secret và actor/course/lesson binding; trả byte stream private/no-store, không trả provider capabilities. Readiness internal chỉ bổ sung content digest, không lộ provenance object.
+
+## Bounded provider evaluation
+
+Chuẩn bị bằng `powershell -File scripts/prepare-transcription-fixtures.ps1`; chạy riêng từng provider bằng `pnpm --filter @lms/course-service exec tsx src/scripts/evaluate-transcription.ts <manifest.json> gemini` hoặc `groq`. Cần dedicated evaluation key và explicit Free Tier confirmation; script không tự bật qualification hoặc runtime. Normal tests không gọi provider.
+
+Contract provider: [Gemini transcription](https://ai.google.dev/gemini-api/docs/models/gemini-3.5-transcribe), [Groq speech-to-text](https://console.groq.com/docs/speech-to-text).
+
+VN samples: [NTT123/Vietnamese-Text-To-Speech-Dataset](https://github.com/NTT123/Vietnamese-Text-To-Speech-Dataset), synthetic audio, noncommercial evaluation only, tải vào temp và không ship với app. English/tail speech sinh locally bằng Windows System.Speech. Mixed là nối lời Việt–Anh có khoảng nghỉ; noise dùng deterministic pink noise; long dài 1.744,63 giây, có speech đầu/cuối và khoảng lặng lớn. Đây là stress fixture, **không phải** benchmark giảng bài liên tục 30 phút hoặc accent/creator usefulness.
+
+Giữ ngưỡng đã chốt: WER ≤20%, thuật ngữ ≥85%, p95 anchor ≤1 giây, không hallucinate silence hoặc mất tail. Anchor thiếu là FAIL, không loại khỏi phép đo. Kết quả của một lượt đầy đủ sau khi người dùng cập nhật Groq key:
+
+| Fixture | Gemini | Groq Whisper Large V3 |
+|---|---|---|
+| English synthetic | PASS; WER 0%, thuật ngữ 100%, anchor 0,10s | PASS; WER 0%, anchor 0,08s |
+| VN sample 000000 | FAIL; WER 3,13%, thiếu anchor | PASS; WER 9,38% |
+| VN sample 022878 | PASS; WER 0%, anchor 0,10s | PASS; WER 5,41% |
+| Mixed concatenated | PASS; WER 1,92%, thuật ngữ 100% | FAIL; WER 44,23%, thiếu thuật ngữ/tail |
+| Noise | PASS; WER 0% | PASS; WER 0% |
+| Silence | PASS; không tạo lời | FAIL; tạo lời trên silence |
+| Long with late speech | FAIL; invalid provider timestamps | FAIL; WER 193,33% dù có tail |
+
+Gemini cũng có một lượt 503 trước lượt đầy đủ; không có automatic retry/fallback. Qualification evaluation với word spans group theo timing thật rồi validate caption spans; không tự tạo timestamp khi output thiếu/sai. UI probe text-only không phụ thuộc word annotations.
+
+## Verification và giới hạn
+
+- Ba additive Course migrations đã apply lên development DB hiện có; không reset/reseed catalog.
+- Focused Course tests **72/72 PASS**, gồm real PostgreSQL concurrent replay/CAS/immutable child, credential/owner/frozen-artifact denial, dispatch recovery/global worker, kill switch, changed-digest stale, unknown legacy duration và durable quota. Có test ffmpeg thật cho upload/no-audio/>30 phút/playlist denial.
+- Media tests **45/45 PASS**, kiểm binding, active Creator authorization, private streaming và no-cache. Environment-boundary/database-isolation checks hẹp **6/6 PASS**; Web media-delivery **4/4 PASS**.
+- Course/Media/Web builds đã có lượt PASS. Web cần chạy tuần tự với dev server; generated Next dev types/cache từng hỏng và đã được tái tạo, không sửa source để bỏ typecheck.
+- `creator-ai-transcription.spec.ts` mock và disabled/manual journeys PASS trên normal owners/Kong/Web/Learning, gồm sửa text/timestamp, giữ input khi save lỗi, keyboard/focus, reload, seek, 390px và transcript V1 giữ nguyên khi draft mới PENDING. Disabled mode trả 503 khi Generate và không tạo job. Playwright MCP kiểm cùng flow độc lập bằng task-owned development Creator/Learner.
+- `creator-video-upload-recovery.spec.ts` PASS cho SINGLE_VIDEO, SKILL, COURSE và COMPOSED_COURSE: upload failure/retry, manual review, transcript-optional publish, immutable Skill import, enrolled playback/completion và guest captions. Các lượt trước có 502 khi service chưa ổn định; acceptance chạy tuần tự khi owners/Kong healthy.
+- Root architecture script đã vô tình chạy cả group thay vì chỉ file filter: còn lỗi ngoài phạm vi ở historical M5/tooling syntax, legacy role/return-target assertions, catalog count và missing family-crosswalk fixture. Focused environment/isolation checks chạy lại PASS; không claim toàn repo xanh.
+- Audio benchmark và audio job tạm đã được xóa; kiểm tra Gemini Files không còn task upload. Development fixture courses được archive và task accounts bị disable qua owner APIs. Media đã bind Course được giữ theo immutable-version retention policy hiện hữu, không bypass để xóa. Không lưu credential trong evidence.
+- Không suy technical PASS thành production readiness, ASR qualification hoặc human validation. Gemini UI probe là ngoại lệ development do người dùng chủ động yêu cầu; không đổi trạng thái provider chưa đạt và không waive threshold qualification.

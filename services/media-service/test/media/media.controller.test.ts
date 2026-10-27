@@ -69,6 +69,50 @@ describe('MediaController', () => {
     mediaController = new MediaController(prismaMock, storageServiceMock, courseAuthorizationMock);
   });
 
+  describe('transcription source boundary', () => {
+    const actorId = '11111111-1111-4111-8111-111111111111', courseId = '22222222-2222-4222-8222-222222222222', lessonId = '33333333-3333-4333-8333-333333333333';
+    const binding = { actorId, courseId, lessonId };
+    const source = () => ({ id: '44444444-4444-4444-8444-444444444444', uploaderId: actorId, courseId, lessonId,
+      storageKey: 'private/local-fixture.mp4', type: 'VIDEO', status: 'UPLOADED', accessClass: 'COURSE_CONTENT', size: 19, mimeType: 'video/mp4',
+      privateDeliveryProvenance: { sourceStorageKey: 'private/local-fixture.mp4', urls: [], contentSha256: 'a'.repeat(64) } });
+    it.each(['uploaderId', 'courseId', 'lessonId'])('rejects a foreign %s before reading storage', async field => {
+      prismaMock.mediaAsset.findUnique.mockResolvedValue({ ...source(), [field]: 'other' });
+      const res: any = { status: vi.fn().mockReturnThis(), json: vi.fn() };
+      await mediaController.transcriptionSource({ params: { id: source().id }, body: binding, headers: {} } as any, res);
+      expect(res.status).toHaveBeenCalledWith(404); expect(storageProviderMock.getPrivateFile).not.toHaveBeenCalled();
+    });
+    it('rechecks active Creator access before streaming private source bytes', async () => {
+      prismaMock.mediaAsset.findUnique.mockResolvedValue(source());
+      courseAuthorizationMock.authorizeRead.mockResolvedValue({ allowed: false, status: 403 });
+      const res: any = { status: vi.fn().mockReturnThis(), json: vi.fn() };
+      await mediaController.transcriptionSource({ params: { id: source().id }, body: binding, headers: {} } as any, res);
+      expect(res.status).toHaveBeenCalledWith(403); expect(storageProviderMock.getPrivateFile).not.toHaveBeenCalled();
+    });
+    it('accepts stable Creator identity strings that are not UUIDs', async () => {
+      const stableActorId = 'creator-account-legacy-01';
+      const stableBinding = { ...binding, actorId: stableActorId };
+      prismaMock.mediaAsset.findUnique.mockResolvedValue({ ...source(), uploaderId: stableActorId });
+      const response: any = new PassThrough(); const bytes: Buffer[] = [];
+      response.status = vi.fn((code: number) => { response.statusCode = code; return response; });
+      response.setHeader = vi.fn(); response.on('data', (chunk: Buffer) => bytes.push(chunk));
+
+      await mediaController.transcriptionSource({ params: { id: source().id }, body: stableBinding, headers: {}, get: () => undefined } as any, response);
+
+      expect(Buffer.concat(bytes).toString()).toBe('private-media-bytes');
+      expect(courseAuthorizationMock.authorizeRead).toHaveBeenCalledWith(expect.objectContaining({ actorId: stableActorId, actorRole: 'CREATOR' }));
+    });
+    it('streams authorized bytes with no cache and returns no provider capability', async () => {
+      prismaMock.mediaAsset.findUnique.mockResolvedValue(source());
+      const response: any = new PassThrough(); const bytes: Buffer[] = [];
+      response.status = vi.fn((code: number) => { response.statusCode = code; return response; });
+      response.setHeader = vi.fn(); response.on('data', (chunk: Buffer) => bytes.push(chunk));
+      await mediaController.transcriptionSource({ params: { id: source().id }, body: binding, headers: {}, get: () => undefined } as any, response);
+      expect(Buffer.concat(bytes).toString()).toBe('private-media-bytes');
+      expect(response.setHeader).toHaveBeenCalledWith('Cache-Control', 'private, no-store, max-age=0');
+      expect(courseAuthorizationMock.authorizeRead).toHaveBeenCalledWith(expect.objectContaining({ actorId, actorRole: 'CREATOR' }));
+    });
+  });
+
   describe('health', () => {
     it('should return 200 with service info', () => {
       const req: any = { headers: {} };

@@ -189,7 +189,7 @@ export function EnrollButton({ courseId, courseSlug, courseTitle, isEnrolled, is
           orderStatus={pendingOrder.status}
           expiresAt={pendingOrder.expiresAt}
           learnHref={learnHref}
-          triggerLabel={pendingOrder.status === 'COMPLETED' ? 'Kiểm tra quyền học đã thanh toán' : 'Tiếp tục đơn hàng đang chờ'}
+          triggerLabel={pendingOrder.status === 'COMPLETED' ? 'Kiểm tra quyền học đã thanh toán' : 'Mua'}
         />
       ) : (
         <Button onClick={handleClick} disabled={isLoading} className="w-full whitespace-normal px-3 text-center font-bold shadow-md">
