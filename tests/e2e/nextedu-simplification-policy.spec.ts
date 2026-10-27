@@ -96,10 +96,7 @@ async function registerLearner(request: APIRequestContext, label: string): Promi
   const password = process.env.E2E_PASSWORD;
   expect(password, 'E2E_PASSWORD must be configured for bounded development identities').toBeTruthy();
   const email = `nextedu-policy-${label}-${randomUUID()}@nexedu.test`;
-  const response = await request.post(`${gateway}/auth/register`, {
-    data: { email, password, name: `NEXEDU policy ${label}`, accountType: 'LEARNER' },
-  });
-  expect(response.status()).toBe(201);
+  await createDevelopmentSession({ email, password, name: `NEXEDU policy ${label}`, accountType: 'LEARNER' }, gateway);
   return login(request, email);
 }
 
@@ -107,11 +104,8 @@ async function registerCreator(request: APIRequestContext, label: string): Promi
   const password = process.env.E2E_PASSWORD;
   expect(password, 'E2E_PASSWORD must be configured for bounded development identities').toBeTruthy();
   const email = `nextedu-policy-${label}-${randomUUID()}@nexedu.test`;
-  const response = await request.post(`${gateway}/auth/register`, {
-    data: { email, password, name: `NEXEDU policy ${label}`, accountType: 'CREATOR' },
-  });
-  expect(response.status()).toBe(201);
-  expect((await response.json()).data.user.role).toBe('CREATOR');
+  const session = await createDevelopmentSession({ email, password, name: `NEXEDU policy ${label}`, accountType: 'CREATOR' }, gateway);
+  expect(session.user.role).toBe('CREATOR');
   return login(request, email);
 }
 
@@ -648,9 +642,13 @@ test('A17 a separate Creator credential exit leaves the Learner identity and his
     expect(historyBefore.body.data).toEqual([]);
 
     const duplicateCreatorRegistration = await request.post(`${gateway}/auth/register`, { data: {
-      accountType: 'CREATOR', email: learner.email, name: 'Must not replace the existing Learner', password: process.env.E2E_PASSWORD,
+      accountType: 'CREATOR', email: learner.email, name: 'Must not replace the existing Learner', password: `Development ${randomUUID()}`,
     } });
-    expect(duplicateCreatorRegistration.status()).toBe(409);
+    expect(duplicateCreatorRegistration.status()).toBe(202);
+    const duplicate = (await duplicateCreatorRegistration.json()).data;
+    expect(duplicate.verificationRequired).toBe(true);
+    expect(duplicate.user).toBeUndefined();
+    expect(duplicate.accessToken).toBeUndefined();
 
     const learnerApplication = await api<any>(request, learner, 'post', '/auth/creator/application', {
       fullName: `NEXEDU technical ${learner.id}`, phone: '0000000000', expertise: 'Technical development scenario',
@@ -937,3 +935,4 @@ test('G5 ConfirmDialog closes with restored focus and preserves a rejected stale
     await cleanupIdentity(learner, { auditResourceId: learner.id });
   }
 });
+import { createDevelopmentSession } from '../../scripts/lib/development-identities.cjs';

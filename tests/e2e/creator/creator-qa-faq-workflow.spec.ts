@@ -77,9 +77,9 @@ test('included CourseVersion Q&A leads to a reviewed FAQ and moderation hides it
     admin = (await ok(undefined, '/auth/login', 'POST', {
       email: process.env.E2E_ADMIN_EMAIL, password: process.env.E2E_PASSWORD,
     })).accessToken;
-    const registeredCreator = await ok(undefined, '/auth/register', 'POST', {
+    const registeredCreator = await createDevelopmentSession({
       accountType: 'CREATOR', email: creatorEmail, password: process.env.E2E_PASSWORD, name: marker,
-    }, 201);
+    }, gateway);
     creator = registeredCreator.accessToken;
     creatorId = registeredCreator.user.id;
     expect(registeredCreator.user.role).toBe('CREATOR');
@@ -160,9 +160,9 @@ test('included CourseVersion Q&A leads to a reviewed FAQ and moderation hides it
     await creatorPage.goto(`/courses/${course.slug}`);
     await expect(creatorPage.getByText('CourseVersion này có Q&A cùng Creator.', { exact: true })).toBeVisible();
 
-    const registeredLearner = await ok(undefined, '/auth/register', 'POST', {
+    const registeredLearner = await createDevelopmentSession({
       accountType: 'LEARNER', email: learnerEmail, password: process.env.E2E_PASSWORD, name: `${marker} Learner`,
-    }, 201);
+    }, gateway);
     learner = registeredLearner.accessToken;
     learnerId = registeredLearner.user.id;
     await ok(learner, `/learning/api/courses/${courseId}/enroll`, 'POST', {}, 201);
@@ -281,3 +281,4 @@ test('included CourseVersion Q&A leads to a reviewed FAQ and moderation hides it
     if (!succeeded) console.log('Plan 4 development scenario cleanup completed after an unsuccessful assertion.');
   }
 });
+import { createDevelopmentSession } from '../../../scripts/lib/development-identities.cjs';

@@ -1,13 +1,11 @@
-import { cookies } from 'next/headers';
 import type { ApiResponse } from '@lms/types';
+import { readAuthCookie, refreshAuthSession } from '@/lib/auth/server-session';
 
 export type { ApiResponse };
 
 const GATEWAY_URL = process.env.GATEWAY_URL || 'http://localhost:8000';
-const AUTH_PREFIX = process.env.NEXT_PUBLIC_AUTH_PREFIX || '/auth';
 const REQUEST_TIMEOUT_MS = 12_000;
 const SERVICE_UNAVAILABLE_MESSAGE = 'Dịch vụ đang tạm thời không khả dụng. Vui lòng thử lại.';
-class AuthDependencyUnavailable extends Error {}
 
 interface AccessTokenPayload {
   userId: string;
@@ -16,38 +14,7 @@ interface AccessTokenPayload {
   exp?: number;
 }
 
-type CookieStore = Awaited<ReturnType<typeof cookies>>;
-
-function getAuthCookieOptions() {
-  const isProduction = process.env.NODE_ENV === 'production';
-  return {
-    domain: process.env.AUTH_COOKIE_DOMAIN || undefined,
-    secure: isProduction,
-    sameSite: isProduction ? ('none' as const) : ('lax' as const),
-    path: '/',
-  };
-}
-
-function setAuthCookie(cookieStore: CookieStore, name: string, value: string, maxAge: number) {
-  const options = getAuthCookieOptions();
-  if (options.domain) {
-    cookieStore.set(name, '', { ...options, domain: undefined, maxAge: 0 });
-  }
-  cookieStore.set(name, value, { ...options, httpOnly: true, maxAge });
-}
-
-function clearAuthCookie(cookieStore: CookieStore, name: string) {
-  const options = getAuthCookieOptions();
-  cookieStore.set(name, '', { ...options, maxAge: 0 });
-  if (options.domain) {
-    cookieStore.set(name, '', { ...options, domain: undefined, maxAge: 0 });
-  }
-}
-
-async function getAccessToken() {
-  const cookieStore = await cookies();
-  return cookieStore.get('accessToken')?.value;
-}
+const getAccessToken = () => readAuthCookie('accessToken');
 
 function decodeAccessToken(token: string): AccessTokenPayload | null {
   try {
@@ -104,69 +71,7 @@ function serviceUnavailableResponse<T>(code: number): ApiResponse<T> {
   };
 }
 
-async function writeAuthCookies(params: { accessToken?: string; refreshToken?: string }) {
-  const cookieStore = await cookies();
-  if (params.accessToken) {
-    setAuthCookie(cookieStore, 'accessToken', params.accessToken, 15 * 60);
-  }
-  if (params.refreshToken) {
-    setAuthCookie(cookieStore, 'refreshToken', params.refreshToken, 7 * 24 * 60 * 60);
-  }
-}
-
-async function clearAuthCookies() {
-  const cookieStore = await cookies();
-  clearAuthCookie(cookieStore, 'accessToken');
-  clearAuthCookie(cookieStore, 'refreshToken');
-}
-
-async function refreshAccessToken(): Promise<string | undefined> {
-  const cookieStore = await cookies();
-  const refreshToken = cookieStore.get('refreshToken')?.value;
-  if (!refreshToken) return undefined;
-
-  try {
-    const response = await fetch(`${GATEWAY_URL}${AUTH_PREFIX}/refresh`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ refreshToken }),
-      cache: 'no-store',
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
-
-    const result = await response.json();
-
-    // Concurrent refresh: tab khac da rotate token roi — doc token moi tu cookie va retry 1 lan.
-    if (response.status === 409) {
-      const newRefreshToken = cookieStore.get('refreshToken')?.value;
-      if (newRefreshToken && newRefreshToken !== refreshToken) {
-        return refreshAccessToken();
-      }
-      throw new AuthDependencyUnavailable('Concurrent session refresh; retry after the other request completes');
-    }
-
-    if (!response.ok || !result.success) {
-      if (response.status >= 500) throw new AuthDependencyUnavailable('Authentication temporarily unavailable');
-      if (response.status === 401 || response.status === 403) {
-        await clearAuthCookies();
-      }
-      return undefined;
-    }
-
-    const nextAccessToken = result?.data?.accessToken as string | undefined;
-    const nextRefreshToken = result?.data?.refreshToken as string | undefined;
-    if (!nextAccessToken || !nextRefreshToken) {
-      await clearAuthCookies();
-      return undefined;
-    }
-
-    await writeAuthCookies({ accessToken: nextAccessToken, refreshToken: nextRefreshToken });
-    return nextAccessToken;
-  } catch (error) {
-    if (error instanceof AuthDependencyUnavailable) throw error;
-    throw new AuthDependencyUnavailable('Authentication temporarily unavailable');
-  }
-}
+const refreshAccessToken = () => refreshAuthSession();
 
 /** Binary delivery uses the same Gateway/session boundary as owner API reads. */
 export async function fetchAuthenticatedMedia(mediaId: string, range: string | null, signal: AbortSignal): Promise<Response> {

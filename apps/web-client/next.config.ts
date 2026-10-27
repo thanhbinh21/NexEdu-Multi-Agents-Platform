@@ -3,6 +3,21 @@ import path from "path";
 
 const nextConfig: NextConfig = {
   devIndicators: false,
+  logging: {
+    incomingRequests: {
+      ignore: [/\/(?:reset-password|verify-email|auth\/google\/callback)(?:[/?]|$)/],
+    },
+  },
+  async headers() {
+    const proofHeaders = [
+      { key: 'Cache-Control', value: 'private, no-store, max-age=0, must-revalidate' },
+      { key: 'Referrer-Policy', value: 'no-referrer' },
+    ];
+    return ['/reset-password', '/verify-email', '/auth/google/callback'].map((source) => ({
+      source,
+      headers: proofHeaders,
+    }));
+  },
   async redirects() {
     return [
       { source: '/dashboard/paths', destination: '/learning-packs', permanent: false },

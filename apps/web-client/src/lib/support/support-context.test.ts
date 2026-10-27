@@ -41,8 +41,18 @@ describe('owner-resolvable support context', () => {
     if (parsed.status !== 'request') throw new Error('Contribution report should be owner-verifiable');
     const route = supportLearningContextSourceRoute({
       kind: 'contribution-unit', unitId: 'unit-17', packVersionId: 'version-6', packKey: 'CREATOR_WEB_HTTP',
-      packTitle: 'Web HTTP', packVersion: 6, unitKey: 'HTTP_RETRIES', unitTitle: 'Retry rules', status: 'PUBLISHED',
-      classification: 'CONTENT_CORRECTION',
+      packTitle: 'Web HTTP', packVersion: 6, unitKey: 'HTTP_RETRIES', unitTitle: 'Retry rules',
+      classification: 'CONTENT_CORRECTION', contentAvailable: false,
+      metadata: {
+        schemaVersion: 1,
+        author: { kind: 'CREATOR', id: 'creator-1', displayName: 'Example Creator' },
+        scopeSummary: 'HTTP retry guidance',
+        rights: {
+          basis: 'UNKNOWN', evidenceReference: '', hostingGranted: false,
+          retainPublishedVersions: false, maintenanceAllowed: false, terms: '',
+        },
+        relations: [],
+      },
     });
     expect(route).toBe('/support?lc=contribution&u=unit-17&v=version-6&c=CONTENT_CORRECTION');
     expect(parseSupportLearningContext(new URL(route, 'https://nexedu.invalid').searchParams)).toEqual({

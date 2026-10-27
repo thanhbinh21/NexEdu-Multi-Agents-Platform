@@ -11,14 +11,16 @@ interface User {
 
 interface AuthState {
   user: User | null;
-  accessToken: string | null;
+  sessionRevision: string | null;
+  authGeneration: number;
   isAuthenticated: boolean;
   isLoading: boolean;
 }
 
 const initialState: AuthState = {
   user: null,
-  accessToken: null,
+  sessionRevision: null,
+  authGeneration: 0,
   isAuthenticated: false,
   isLoading: true,
 };
@@ -27,15 +29,19 @@ export const authSlice = createSlice({
   name: 'auth',
   initialState,
   reducers: {
-    setUser: (state, action: PayloadAction<{ user: User; accessToken: string }>) => {
+    setUser: (state, action: PayloadAction<{ user: User; sessionRevision: string }>) => {
+      if (!state.isAuthenticated || state.user?.id !== action.payload.user.id) {
+        state.authGeneration += 1;
+      }
       state.user = action.payload.user;
-      state.accessToken = action.payload.accessToken;
+      state.sessionRevision = action.payload.sessionRevision;
       state.isAuthenticated = true;
       state.isLoading = false;
     },
     logout: (state) => {
+      state.authGeneration += 1;
       state.user = null;
-      state.accessToken = null;
+      state.sessionRevision = null;
       state.isAuthenticated = false;
       state.isLoading = false;
     },

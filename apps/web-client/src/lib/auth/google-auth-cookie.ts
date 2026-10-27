@@ -3,8 +3,8 @@ export type GoogleSessionCookieOptions = {
   domain?: string;
   httpOnly: true;
   secure: boolean;
-  sameSite: 'lax' | 'none';
-  maxAge: number;
+  sameSite: 'lax';
+  maxAge?: number;
 };
 
 export type GoogleSessionCookieInstruction = {
@@ -14,11 +14,12 @@ export type GoogleSessionCookieInstruction = {
 };
 
 export function buildGoogleSessionCookieInstructions(params: {
+  /** Legacy Domain scope to expire; newly issued auth cookies remain host-only. */
   domain?: string;
   secure: boolean;
-  cookies: Array<{ name: string; value: string; maxAge: number; path?: string }>;
+  cookies: Array<{ name: string; value: string; maxAge?: number; path?: string }>;
 }): GoogleSessionCookieInstruction[] {
-  const sameSite: 'lax' | 'none' = params.secure ? 'none' : 'lax';
+  const sameSite = 'lax' as const;
   const expire = (name: string, path: string, domain?: string): GoogleSessionCookieInstruction => ({
     name,
     value: '',
@@ -36,17 +37,16 @@ export function buildGoogleSessionCookieInstructions(params: {
     ...(params.domain ? [expire(name, path, params.domain)] : []),
   ]);
   const writeInstructions = params.cookies
-    .filter(({ value, maxAge }) => value.length > 0 && maxAge > 0)
+    .filter(({ value, maxAge }) => value.length > 0 && (maxAge === undefined || maxAge > 0))
     .map(({ name, value, maxAge, path = '/' }) => ({
       name,
       value,
       options: {
         path,
-        ...(params.domain ? { domain: params.domain } : {}),
         httpOnly: true as const,
         secure: params.secure,
         sameSite,
-        maxAge,
+        ...(maxAge === undefined ? {} : { maxAge }),
       },
     }));
 
@@ -56,18 +56,18 @@ export function buildGoogleSessionCookieInstructions(params: {
 export function buildGoogleSessionCookieHeaders(params: {
   domain?: string;
   secure: boolean;
-  cookies: Array<{ name: string; value: string; maxAge: number; path?: string }>;
+  cookies: Array<{ name: string; value: string; maxAge?: number; path?: string }>;
 }): string[] {
   return buildGoogleSessionCookieInstructions(params).map(({ name, value, options }) => {
     if (!/^[A-Za-z0-9_-]+$/.test(name)) throw new Error('Invalid session cookie name');
     const attributes = [
       `Path=${options.path}`,
       ...(options.domain ? [`Domain=${options.domain}`] : []),
-      `Max-Age=${options.maxAge}`,
+      ...(options.maxAge === undefined ? [] : [`Max-Age=${options.maxAge}`]),
       ...(options.maxAge === 0 ? ['Expires=Thu, 01 Jan 1970 00:00:00 GMT'] : []),
       'HttpOnly',
       ...(options.secure ? ['Secure'] : []),
-      `SameSite=${options.sameSite === 'none' ? 'None' : 'Lax'}`,
+      'SameSite=Lax',
     ];
     return `${name}=${encodeURIComponent(value)}; ${attributes.join('; ')}`;
   });

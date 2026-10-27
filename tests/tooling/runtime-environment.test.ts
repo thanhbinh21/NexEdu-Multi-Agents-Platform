@@ -3,6 +3,14 @@ import { spawnSync } from 'node:child_process';
 import { ownerCommandEnvironment, webRuntimeEnvironment, serviceOrchestrationEnvironment } from '../../scripts/lib/runtime-environment.mjs';
 
 describe('runtime environment ownership', () => {
+  it('keeps OTP signing and SMTP delivery config with the owning services', () => {
+    const env = { AUTH_OTP_SECRET: 'otp-fixture', AUTH_EMAIL_MODE: 'smtp', SMTP_PASS: 'mail-fixture' };
+    expect(ownerCommandEnvironment('auth', env)).toEqual({ AUTH_OTP_SECRET: env.AUTH_OTP_SECRET });
+    expect(ownerCommandEnvironment('notification', env)).toEqual({ AUTH_EMAIL_MODE: 'smtp', SMTP_PASS: env.SMTP_PASS });
+    for (const owner of ['course', 'learning', 'payment', 'media']) expect(ownerCommandEnvironment(owner, env)).toEqual({});
+    expect(webRuntimeEnvironment(env)).toEqual({});
+  });
+
   it('keeps only Web and platform config in the actual child process', () => {
     const env = webRuntimeEnvironment({ ...process.env,
       GATEWAY_URL: 'http://localhost:8000', NEXT_PUBLIC_GATEWAY_URL: 'http://localhost:8000',

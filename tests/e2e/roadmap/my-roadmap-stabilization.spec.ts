@@ -31,9 +31,8 @@ async function accessibility(page: Page) {
 test.beforeEach(async ({ page }) => {
   const email = `stabilization-${randomUUID()}@nexedu.test`;
   const password = `Development!${randomUUID()}`;
-  const registered = await page.request.post('http://localhost:8000/auth/register', { data: { email, password, name: 'Roadmap technical acceptance' } });
-  expect(registered.status()).toBe(201);
-  actorId = (await registered.json()).data.user.id;
+  const session = await createDevelopmentSession({ email, password, name: 'Roadmap technical acceptance' });
+  actorId = session.user.id;
   await page.goto('/login?returnTo=%2Fmy-roadmaps');
   await page.getByLabel('Email', { exact: true }).fill(email);
   await page.getByLabel('Mật khẩu', { exact: true }).fill(password);
@@ -266,3 +265,4 @@ test('B aggregate JD skills preserve shared progress, private notes, resume and 
   }
   expect((await (await page.request.get('http://localhost:8000/course/api/public/roadmaps')).json()).data.dataset).toEqual(dataset);
 });
+import { createDevelopmentSession } from '../../../scripts/lib/development-identities.cjs';

@@ -38,7 +38,233 @@ export const sendEmail = async (to: string, subject: string, html: string) => {
   }
 };
 
-// --- Email Templates ---
+export type AuthEmailContent = { subject: string; text: string; html: string };
+export type EmailVerificationPurpose = 'REGISTER' | 'EMAIL_VERIFY';
+export type PasswordEmailPurpose = 'PASSWORD_RESET' | 'PASSWORD_SETUP';
+export type AuthEmailFailureReason =
+  | 'AUTH_EMAIL_REJECTED'
+  | 'AUTH_EMAIL_DELIVERY_UNCERTAIN'
+  | 'AUTH_EMAIL_UNAVAILABLE';
+
+const AUTH_SMTP_TIMEOUTS = {
+  connectionTimeout: 5_000,
+  greetingTimeout: 5_000,
+  socketTimeout: 10_000,
+} as const;
+
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (character) => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;',
+  })[character]!);
+}
+
+function renderAuthEmail(title: string, message: string, text: string): AuthEmailContent {
+  const safeTitle = escapeHtml(title);
+  return {
+    subject: title,
+    text: `NexEdu\n\n${title}\n\n${text}\n\nTrân trọng,\nĐội ngũ NexEdu`,
+    html: `<!doctype html>
+<html lang="vi">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>
+@media only screen and (max-width: 600px) {
+  .email-card { width: 100% !important; }
+  .email-content { padding: 28px 20px !important; }
+}
+</style></head>
+<body style="margin:0;padding:0;background:#f3f6fb;font-family:Arial,Helvetica,sans-serif;color:#172033;-webkit-text-size-adjust:100%;">
+  <div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent;">${safeTitle}</div>
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="width:100%;background:#f3f6fb;">
+    <tr><td align="center" style="padding:32px 12px;">
+      <table class="email-card" role="presentation" width="600" cellspacing="0" cellpadding="0" border="0" style="width:100%;max-width:600px;background:#ffffff;border:1px solid #e3eaf4;border-radius:16px;overflow:hidden;">
+        <tr><td style="padding:24px 32px;background:#eff6ff;border-bottom:1px solid #dbeafe;">
+          <span style="font-size:19px;font-weight:700;letter-spacing:.2px;color:#174ea6;">NexEdu</span>
+          <span style="display:block;margin-top:5px;font-size:12px;letter-spacing:1.4px;text-transform:uppercase;color:#58708f;">Học tập công nghệ theo lộ trình</span>
+        </td></tr>
+        <tr><td class="email-content" style="padding:36px 40px;">
+          <h1 style="margin:0 0 18px;font-size:24px;line-height:1.3;color:#14233b;">${safeTitle}</h1>
+          ${message}
+        </td></tr>
+        <tr><td style="padding:20px 32px;border-top:1px solid #e8edf5;font-size:13px;line-height:1.6;color:#68768a;">
+          Trân trọng,<br><strong style="color:#35445b;">Đội ngũ NexEdu</strong>
+        </td></tr>
+      </table>
+      <div style="padding:18px 8px 0;font-size:12px;line-height:1.5;color:#7a8798;">Email tự động từ NexEdu. Vui lòng không trả lời email này.</div>
+    </td></tr>
+  </table>
+</body>
+</html>`,
+  };
+}
+
+export function getEmailVerificationTemplate(
+  code: string,
+  expiresInMinutes: number,
+  _purpose: EmailVerificationPurpose,
+): AuthEmailContent {
+  const message = `<p style="margin:0 0 20px;font-size:16px;line-height:1.65;color:#334155;">Dùng mã xác minh bên dưới để xác nhận địa chỉ email của bạn trên NexEdu.</p>
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 20px;"><tr><td align="center" style="padding:18px 12px;background:#f1f7ff;border:1px solid #d6e8ff;border-radius:12px;">
+  <span style="font-family:Arial,Helvetica,sans-serif;font-size:34px;line-height:1.25;font-weight:700;letter-spacing:8px;color:#174ea6;">${escapeHtml(code)}</span>
+</td></tr></table>
+<p style="margin:0;font-size:14px;line-height:1.6;color:#58677c;">Mã có hiệu lực trong <strong>${expiresInMinutes} phút</strong> và chỉ sử dụng được một lần. Nếu bạn không yêu cầu mã này, hãy bỏ qua email.</p>`;
+  return renderAuthEmail(
+    'Xác minh email NexEdu',
+    message,
+    `Mã xác minh của bạn: ${code}\nMã có hiệu lực trong ${expiresInMinutes} phút và chỉ sử dụng được một lần. Nếu bạn không yêu cầu mã này, hãy bỏ qua email.`,
+  );
+}
+
+export function getPasswordResetTemplate(
+  resetUrl: string,
+  expiresInMinutes: number,
+  purpose: PasswordEmailPurpose = 'PASSWORD_RESET',
+): AuthEmailContent {
+  const isSetup = purpose === 'PASSWORD_SETUP';
+  const title = isSetup ? 'Thiết lập mật khẩu NexEdu' : 'Đặt lại mật khẩu NexEdu';
+  const action = isSetup ? 'Thiết lập mật khẩu' : 'Đặt lại mật khẩu';
+  const safeUrl = escapeHtml(resetUrl);
+  const message = `<p style="margin:0 0 24px;font-size:16px;line-height:1.65;color:#334155;">${isSetup
+    ? 'Bạn đã yêu cầu thiết lập mật khẩu cho tài khoản NexEdu của mình.'
+    : 'Chúng tôi đã nhận được yêu cầu đặt lại mật khẩu cho tài khoản NexEdu của bạn.'}</p>
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 22px;"><tr><td align="center" bgcolor="#2563eb" style="border-radius:8px;">
+  <a href="${safeUrl}" style="display:inline-block;padding:13px 22px;border:1px solid #2563eb;border-radius:8px;font-size:15px;font-weight:700;line-height:1.2;color:#ffffff;text-decoration:none;">${action}</a>
+</td></tr></table>
+<p style="margin:0;font-size:14px;line-height:1.6;color:#58677c;">Liên kết có hiệu lực trong <strong>${expiresInMinutes} phút</strong> và chỉ sử dụng được một lần. Nếu bạn không yêu cầu thao tác này, hãy bỏ qua email.</p>`;
+  return renderAuthEmail(
+    title,
+    message,
+    `${isSetup ? 'Thiết lập' : 'Đặt lại'} mật khẩu bằng liên kết sau:\n${resetUrl}\nLiên kết có hiệu lực trong ${expiresInMinutes} phút và chỉ sử dụng được một lần. Nếu bạn không yêu cầu thao tác này, hãy bỏ qua email.`,
+  );
+}
+
+export function isAllowedTestIdentity(email: string): boolean {
+  const normalized = email.trim().toLowerCase();
+  return (
+    normalized.endsWith('@nexedu.test')
+    || normalized.endsWith('.test')
+    || normalized.endsWith('@example.com')
+    || normalized.endsWith('@example.net')
+    || normalized.endsWith('@example.org')
+    || /^[a-z0-9._%+-]+@(?:[a-z0-9-]+\.)*test$/.test(normalized)
+  );
+}
+
+export async function sendAuthEmail(input: AuthEmailContent & {
+  to: string;
+  idempotencyKey: string;
+}): Promise<{ simulated: boolean; messageId?: string }> {
+  const mode = process.env.AUTH_EMAIL_MODE;
+  if (mode === 'mock') {
+    if (process.env.NODE_ENV !== 'development' && process.env.NODE_ENV !== 'test') {
+      throw new Error('AUTH_EMAIL_UNAVAILABLE');
+    }
+    return { simulated: true };
+  }
+  if (mode !== 'smtp') throw new Error('AUTH_EMAIL_UNAVAILABLE');
+
+  const host = process.env.SMTP_HOST?.trim();
+  const port = Number(process.env.SMTP_PORT);
+  const user = process.env.SMTP_USER?.trim();
+  const pass = process.env.SMTP_PASS;
+  const from = process.env.SMTP_FROM?.trim();
+  const fromAddress = from?.match(/<([^<>]+)>/)?.[1] ?? from;
+  if (
+    !host
+    || !/^[A-Za-z0-9.-]+$/.test(host)
+    || !Number.isInteger(port)
+    || port < 1
+    || port > 65_535
+    || !user
+    || !pass?.trim()
+    || !from
+    || /[\r\n\0]/.test(from)
+    || !fromAddress
+    || !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(fromAddress)
+  ) {
+    throw new Error('AUTH_EMAIL_UNAVAILABLE');
+  }
+
+  const isDevOrTest = process.env.NODE_ENV === 'development' || process.env.NODE_ENV === 'test';
+  const devRedirect = isDevOrTest
+    ? (process.env.AUTH_DEV_EMAIL_REDIRECT || process.env.E2E_AUTH_EMAIL)?.trim()
+    : undefined;
+
+  let destinationTo = input.to;
+  let destinationSubject = input.subject;
+  let destinationText = input.text;
+  let destinationHtml = input.html;
+
+  // Development email redirection: allow testing multiple accounts with different emails
+  // redirected to a single development mailbox (e.g. Resend sandbox).
+  // Strictly forbidden in production and strictly limited to allowed test identities.
+  if (devRedirect && isAllowedTestIdentity(input.to)) {
+    destinationTo = devRedirect;
+    if (input.to.trim().toLowerCase() !== devRedirect.toLowerCase()) {
+      destinationSubject = `[Dev Redirect: ${input.to}] ${input.subject}`;
+      destinationText = `[Development Email Redirect: intended for ${input.to}]\n\n${input.text}`;
+      const banner = `<div style="margin:0 0 16px;padding:10px 14px;background:#fef3c7;border:1px solid #fcd34d;border-radius:8px;font-size:13px;line-height:1.5;color:#92400e;">[Development Email Redirect] Email gốc dành cho: <strong>${escapeHtml(input.to)}</strong></div>`;
+      destinationHtml = input.html.replace('<table class="email-card"', `${banner}<table class="email-card"`);
+    }
+  }
+
+  const secure = port === 465 || port === 2465;
+  let authTransport: ReturnType<typeof nodemailer.createTransport>;
+  try {
+    authTransport = nodemailer.createTransport({
+      host,
+      port,
+      secure,
+      requireTLS: !secure,
+      auth: { user, pass },
+      ...AUTH_SMTP_TIMEOUTS,
+    });
+  } catch {
+    throw new Error('AUTH_EMAIL_UNAVAILABLE');
+  }
+
+  try {
+    const info = await authTransport.sendMail({
+      from,
+      to: destinationTo,
+      subject: destinationSubject,
+      text: destinationText,
+      html: destinationHtml,
+      headers: { 'Resend-Idempotency-Key': input.idempotencyKey },
+    });
+    const accepted = Array.isArray(info.accepted) && info.accepted.some((recipient: unknown) => {
+      const address = typeof recipient === 'string'
+        ? recipient
+        : typeof recipient === 'object' && recipient !== null && 'address' in recipient
+          ? String((recipient as { address: unknown }).address)
+          : '';
+      return address.trim().toLowerCase() === destinationTo.trim().toLowerCase();
+    });
+    const messageId = typeof info.messageId === 'string' ? info.messageId : '';
+    if (!accepted || !/^[A-Za-z0-9._@<>+-]{1,255}$/.test(messageId)) {
+      throw new Error('AUTH_EMAIL_DELIVERY_UNCERTAIN');
+    }
+    return { simulated: false, messageId };
+  } catch (error) {
+    if (error instanceof Error && error.message === 'AUTH_EMAIL_DELIVERY_UNCERTAIN') throw error;
+
+    const details = typeof error === 'object' && error !== null ? error as {
+      permanent?: unknown;
+      responseCode?: unknown;
+    } : undefined;
+    const responseCode = typeof details?.responseCode === 'number'
+      ? details.responseCode
+      : typeof details?.responseCode === 'string' && /^\d{3}$/.test(details.responseCode)
+        ? Number(details.responseCode)
+        : undefined;
+    if (details?.permanent === true || (responseCode !== undefined && responseCode >= 500)) {
+      throw new Error('AUTH_EMAIL_REJECTED');
+    }
+    throw new Error('AUTH_EMAIL_DELIVERY_UNCERTAIN');
+  }
+}
 
 export const getPaymentSuccessTemplate = (name: string, amount: number, currency: string, orderId: string) => `
 <div style="font-family: sans-serif; max-width: 600px; margin: 0 auto; color: #333;">
@@ -54,7 +280,6 @@ export const getPaymentSuccessTemplate = (name: string, amount: number, currency
   <p>Trân trọng,<br/>Đội ngũ LMS</p>
 </div>
 `;
-
 export const getEnrollmentCreatedTemplate = (name: string, courseName: string = 'khóa học mới') => `
 <div style="font-family: sans-serif; max-width: 600px; margin: 0 auto; color: #333;">
   <h2 style="color: #3b82f6;">Ghi danh thành công!</h2>
@@ -63,19 +288,5 @@ export const getEnrollmentCreatedTemplate = (name: string, courseName: string = 
   <p>Đăng nhập vào hệ thống và truy cập phần <strong>"Học của tôi"</strong> để bắt đầu hành trình cải thiện kỹ năng của bạn.</p>
   <br/>
   <p>Chúc bạn học tốt,<br/>Đội ngũ LMS</p>
-</div>
-`;
-
-export const getPasswordResetTemplate = (resetUrl: string, expiresInMinutes: number) => `
-<div style="font-family: sans-serif; max-width: 600px; margin: 0 auto; color: #333;">
-  <h2>Đặt lại mật khẩu</h2>
-  <p>Chúng tôi nhận được yêu cầu đặt lại mật khẩu cho tài khoản của bạn.</p>
-  <p>
-    <a href="${resetUrl}" style="display: inline-block; padding: 12px 18px; background: #2563eb; color: #fff; text-decoration: none; border-radius: 6px;">
-      Đặt lại mật khẩu
-    </a>
-  </p>
-  <p>Liên kết này hết hạn sau ${expiresInMinutes} phút và chỉ dùng được một lần.</p>
-  <p>Nếu bạn không gửi yêu cầu này, hãy bỏ qua email.</p>
 </div>
 `;

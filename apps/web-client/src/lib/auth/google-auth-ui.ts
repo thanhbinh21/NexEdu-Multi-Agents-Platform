@@ -5,6 +5,7 @@ const googleOAuthErrors: Record<string, string> = {
   google_link_cancelled: 'Bạn đã hủy liên kết Google. Tài khoản hiện tại vẫn được giữ nguyên.',
   google_link_failed: 'Không thể hoàn tất liên kết Google. Tài khoản hiện tại vẫn được giữ nguyên; hãy thử lại sau.',
   google_link_conflict: 'Tài khoản Google này đã liên kết với tài khoản NEXEDU khác. Hãy đăng nhập bằng tài khoản đó để tiếp tục; NEXEDU không tự chuyển liên kết.',
+  google_reauth_failed: 'Không thể xác nhận lại bằng Google. Tài khoản hiện tại vẫn được giữ nguyên; hãy thử lại.',
 };
 
 export function googleOAuthErrorMessage(error: string | null): string | null {

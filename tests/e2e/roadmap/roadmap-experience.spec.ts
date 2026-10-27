@@ -212,12 +212,12 @@ test('Home landing page and authentication recovery flows render correctly', asy
 
   // Forgot password flow
   await page.goto('/forgot-password');
-  await expect(page.getByRole('heading', { name: 'Quên Mật Khẩu' })).toBeVisible();
-  await expect(page.getByLabel('Địa chỉ Email')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Quên mật khẩu', exact: true })).toBeVisible();
+  await expect(page.getByLabel('Email', { exact: true })).toBeVisible();
 
   // Reset password flow
   await page.goto('/reset-password');
-  await expect(page.getByRole('heading', { name: 'Đặt Lại Mật Khẩu' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Đặt lại mật khẩu', exact: true })).toBeVisible();
 });
 
 
@@ -319,9 +319,8 @@ test.describe('owner-scoped learner workspace journey', () => {
   test.beforeEach(async ({ page }) => {
     const email = `ecosystem-${randomUUID()}@nexedu.test`;
     const password = `Development!${randomUUID()}`;
-    const registered = await page.request.post(`${gateway}/auth/register`, { data: { email, password, name: 'Roadmap ecosystem technical acceptance' } });
-    expect(registered.status()).toBe(201);
-    actorId = (await registered.json()).data.user.id as string;
+    const session = await createDevelopmentSession({ email, password, name: 'Roadmap ecosystem technical acceptance' }, gateway);
+    actorId = session.user.id as string;
     ownedActors.add(actorId);
     await page.goto(`/login?returnTo=${encodeURIComponent('/my-roadmaps')}`);
     await page.getByLabel('Email', { exact: true }).fill(email);
@@ -562,3 +561,4 @@ test('career review keeps select-all controls and adds manual skills only from t
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
+import { createDevelopmentSession } from '../../../scripts/lib/development-identities.cjs';

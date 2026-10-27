@@ -3,17 +3,15 @@ import Link from 'next/link';
 import {
   ArrowRight,
   BookOpen,
+  Bot,
   Check,
   CheckCircle2,
   Compass,
-  ExternalLink,
   FileCode2,
-  FileText,
   GraduationCap,
   Layers,
   Network,
   Route,
-  Search,
   ShieldCheck,
   Sparkles,
   UserRound,
@@ -24,17 +22,15 @@ import { getPublicCourseDetailAction, getPublicCoursesAction } from '@/app/actio
 import { InstructorRequestFlash } from '@/components/home/InstructorRequestFlash';
 import { HomeLearningCta } from '@/components/home/home-learning-cta';
 import { HomeRetryButton } from '@/components/home/home-retry-button';
-import { HeroInteractivePipeline } from '@/components/home/hero-interactive-pipeline';
+import { HeroLivingRoadmap } from '@/components/home/hero-living-roadmap';
+import { RoadmapDiscoveryTabs } from '@/components/home/roadmap-discovery-tabs';
 import { PublicPageShell } from '@/components/shared/public-page';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/empty-state';
 import type { CourseCurriculumDto, CourseDto } from '@/app/actions/instructor/types';
-import type { Roadmap } from '@lms/types';
 import { withNestedReturnIntent } from '@/lib/return-intent';
-import { RoadmapContinue } from '@/components/roadmap/learner/roadmap-continue';
-import { getRoadmapKindTheme } from '@/components/roadmap/reader/roadmap-tech-theme';
 
 function HomeCreatorCard({ course, detail }: { course: CourseDto; detail?: CourseCurriculumDto }) {
   const availableTypes = new Set(
@@ -54,8 +50,8 @@ function HomeCreatorCard({ course, detail }: { course: CourseDto; detail?: Cours
   const targetLearner = detail?.promise?.targetLearners?.[0];
 
   return (
-    <Card className="glass-panel glass-card-hover flex h-full flex-col rounded-3xl border-white/80 shadow-md shadow-blue-950/5 transition-all duration-300 hover:-translate-y-1 hover:shadow-xl hover:shadow-blue-900/10">
-      <CardHeader className="gap-3.5 pb-3">
+    <Card className="glass-panel flex h-full flex-col rounded-3xl border-white/80 shadow-md shadow-blue-950/5 transition-all duration-300 hover:-translate-y-1.5 hover:shadow-xl hover:shadow-blue-900/10">
+      <CardHeader className="gap-3 pb-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Badge
             variant={isFree ? 'secondary' : 'default'}
@@ -70,19 +66,19 @@ function HomeCreatorCard({ course, detail }: { course: CourseDto; detail?: Cours
 
           <div className="flex items-center gap-1.5">
             {availableTypes.has('VIDEO') && (
-              <Badge variant="outline" className="border-border/60 bg-white/60 text-xs">
+              <Badge variant="outline" className="border-border/60 bg-white/70 text-xs">
                 Video bài giảng
               </Badge>
             )}
             {availableTypes.has('ARTICLE') && (
-              <Badge variant="outline" className="border-border/60 bg-white/60 text-xs">
+              <Badge variant="outline" className="border-border/60 bg-white/70 text-xs">
                 Bài đọc
               </Badge>
             )}
           </div>
         </div>
 
-        <CardTitle className="text-xl font-bold leading-snug text-foreground transition-colors group-hover:text-primary">
+        <CardTitle className="text-lg font-bold leading-snug text-foreground transition-colors group-hover:text-primary">
           {course.title}
         </CardTitle>
 
@@ -92,7 +88,7 @@ function HomeCreatorCard({ course, detail }: { course: CourseDto; detail?: Cours
       </CardHeader>
 
       <CardContent className="flex-1 space-y-3 pt-0 text-xs md:text-sm leading-relaxed text-muted-foreground">
-        <div className="flex items-center gap-2.5 rounded-xl border border-border/50 bg-white/50 p-2.5">
+        <div className="flex items-center gap-2.5 rounded-xl border border-border/50 bg-white/60 p-2.5">
           <span className="flex size-7 items-center justify-center rounded-lg bg-primary/10 text-primary">
             <UserRound aria-hidden="true" className="size-4 shrink-0" />
           </span>
@@ -147,94 +143,6 @@ function HomeCreatorCard({ course, detail }: { course: CourseDto; detail?: Cours
   );
 }
 
-function FeaturedRoadmapCard({ roadmap }: { roadmap: Roadmap }) {
-  const isSupported = roadmap.status === 'SUPPORTED';
-  const isRole = roadmap.kind === 'ROLE_BASED';
-  const theme = getRoadmapKindTheme(roadmap.slug, roadmap.kind);
-  const ThemeIcon = theme.icon;
-
-  return (
-    <article className="flex h-full">
-      <Link
-        href={`/roadmaps/${roadmap.slug}`}
-        className={`group relative flex w-full flex-col justify-between rounded-3xl border ${theme.borderClass} bg-white/75 p-5 shadow-sm shadow-blue-900/5 backdrop-blur-md transition-all duration-300 hover:-translate-y-1 hover:bg-white/95 hover:shadow-xl hover:shadow-blue-900/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring`}
-      >
-        <div className="flex flex-col gap-3.5">
-          {/* Header with authentic tech logo, kind badge & status badge */}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <span className="flex size-9 items-center justify-center rounded-2xl border border-white/80 bg-white shadow-xs ring-1 ring-black/5">
-                <ThemeIcon className="size-5 shrink-0" aria-hidden="true" />
-              </span>
-              <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-bold ${theme.badgeClass}`}>
-                {isRole ? 'Nghề nghiệp' : 'Kỹ năng'}
-              </span>
-            </div>
-
-            <Badge
-              variant="outline"
-              className={
-                isSupported
-                  ? 'border-emerald-600/30 bg-emerald-50 text-emerald-900 text-[11px] font-bold'
-                  : 'border-amber-600/30 bg-amber-50 text-amber-900 text-[11px] font-bold'
-              }
-            >
-              <span
-                className={`mr-1.5 size-1.5 rounded-full ${isSupported ? 'bg-emerald-600' : 'bg-amber-600'}`}
-                aria-hidden="true"
-              />
-              {isSupported ? 'Đã hỗ trợ' : 'Bản xem trước'}
-            </Badge>
-          </div>
-
-          <h3 className="text-lg font-bold text-foreground transition-colors group-hover:text-primary">
-            {roadmap.title}
-          </h3>
-
-          <p className="line-clamp-2 text-xs leading-relaxed text-muted-foreground">
-            {roadmap.description}
-          </p>
-
-          {/* Scope topic tags */}
-          <div className="flex flex-wrap gap-1.5 pt-0.5">
-            {roadmap.scope.inScope.slice(0, 3).map((topic) => (
-              <span
-                key={topic}
-                className="inline-flex items-center gap-1 rounded-lg border border-border/50 bg-muted/40 px-2 py-0.5 text-[11px] font-medium text-foreground/85"
-              >
-                <span className="size-1 rounded-full bg-primary/60" aria-hidden="true" />
-                {topic}
-              </span>
-            ))}
-            {roadmap.scope.inScope.length > 3 && (
-              <span className="rounded-lg bg-muted/30 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
-                +{roadmap.scope.inScope.length - 3}
-              </span>
-            )}
-          </div>
-        </div>
-
-        {/* Card footer metrics & CTA */}
-        <div className="mt-4 flex items-center justify-between border-t border-border/50 pt-3 text-xs text-muted-foreground">
-          <span className="flex items-center gap-1.5 font-medium">
-            <span className="font-bold text-foreground">{roadmap.placements.length}</span> chủ đề
-            {roadmap.branches.length > 0 && (
-              <>
-                <span>·</span>
-                <span className="font-bold text-foreground">{roadmap.branches.length}</span> nhánh
-              </>
-            )}
-          </span>
-          <span className="inline-flex items-center gap-1 font-bold text-primary transition-transform group-hover:translate-x-1">
-            Xem chi tiết
-            <ArrowRight className="size-3.5" aria-hidden="true" />
-          </span>
-        </div>
-      </Link>
-    </article>
-  );
-}
-
 async function FeaturedRoadmapsSection() {
   const result = await getRoadmapCatalog();
   if (!result.success || !result.data) {
@@ -242,79 +150,54 @@ async function FeaturedRoadmapsSection() {
   }
 
   const { roadmaps } = result.data.dataset;
-  const roleRoadmaps = roadmaps.filter((r) => r.kind === 'ROLE_BASED').slice(0, 3);
-  const skillRoadmaps = roadmaps.filter((r) => r.kind === 'SKILL_BASED').slice(0, 3);
+  const roleRoadmaps = roadmaps.filter((r) => r.kind === 'ROLE_BASED');
+  const skillRoadmaps = roadmaps.filter((r) => r.kind === 'SKILL_BASED');
 
   return (
     <section className="space-y-8" aria-labelledby="featured-roadmaps-title">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="space-y-2">
-          <div className="inline-flex items-center gap-2 rounded-full border border-primary/20 bg-primary/10 px-3 py-1 text-xs font-bold text-primary">
+          <div className="inline-flex items-center gap-2 rounded-full border border-primary/20 bg-primary/10 px-3.5 py-1 text-xs font-bold text-primary">
             <Route className="size-3.5" aria-hidden="true" />
-            Lộ trình tiêu biểu
+            Khám phá danh mục lộ trình
           </div>
           <h2 id="featured-roadmaps-title" className="text-2xl sm:text-3xl font-black tracking-tight text-foreground">
             Bắt đầu từ vai trò nghề nghiệp hoặc kỹ năng chuyên sâu
           </h2>
           <p className="max-w-3xl text-sm leading-relaxed text-muted-foreground">
-            Mỗi lộ trình được phân cấp rõ ràng thành các tầng tri thức: Cốt lõi (Required), Khuyến nghị (Recommended) và Mở rộng (Optional) giúp bạn học có trọng tâm.
+            Mỗi lộ trình được phân cấp minh bạch thành các tầng tri thức: Cốt lõi (Required), Khuyến nghị (Recommended) và Mở rộng (Optional) giúp bạn học có định hướng vững vàng.
           </p>
         </div>
-        <Button asChild variant="outline" className="shrink-0 font-bold rounded-xl bg-white/80 hover:bg-white shadow-xs">
-          <Link href="/roadmaps">
-            Xem tất cả {roadmaps.length} lộ trình
-            <ArrowRight className="size-4 ml-1.5" aria-hidden="true" />
-          </Link>
-        </Button>
       </div>
 
-      <div className="space-y-8">
-        <div>
-          <h3 className="mb-4 text-base font-bold text-foreground flex items-center gap-2">
-            <span className="flex size-6 items-center justify-center rounded-lg bg-blue-100 text-blue-700">
-              <Route className="size-3.5" aria-hidden="true" />
-            </span>
-            Lộ trình nghề nghiệp (Role-based Roadmaps)
-          </h3>
-          <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
-            {roleRoadmaps.map((roadmap) => (
-              <FeaturedRoadmapCard key={roadmap.id} roadmap={roadmap} />
-            ))}
-          </div>
-        </div>
-
-        <div className="pt-2">
-          <h3 className="mb-4 text-base font-bold text-foreground flex items-center gap-2">
-            <span className="flex size-6 items-center justify-center rounded-lg bg-teal-100 text-teal-700">
-              <Layers className="size-3.5" aria-hidden="true" />
-            </span>
-            Lộ trình kỹ năng chuyên sâu (Skill-based Roadmaps)
-          </h3>
-          <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
-            {skillRoadmaps.map((roadmap) => (
-              <FeaturedRoadmapCard key={roadmap.id} roadmap={roadmap} />
-            ))}
-          </div>
-        </div>
-      </div>
+      <RoadmapDiscoveryTabs
+        roleRoadmaps={roleRoadmaps}
+        skillRoadmaps={skillRoadmaps}
+        totalRoadmapsCount={roadmaps.length}
+      />
     </section>
   );
 }
 
 async function CreatorSection() {
-  const result = await getPublicCoursesAction(1, 3).catch(() => null);
-  const courses = result?.success ? result.data?.courses ?? [] : null;
+  const result = await getPublicCoursesAction(1, 10).catch(() => null);
+  const allCourses = result?.success ? result.data?.courses ?? [] : null;
+  // Content Curation: filter out internal test/UAT fixtures
+  const courses = allCourses
+    ? allCourses.filter((c) => !c.slug.includes('uat') && !c.title.toLowerCase().includes('uat'))
+    : null;
+
   const details = courses?.length
     ? await Promise.all(courses.map((course) => getPublicCourseDetailAction(course.slug).catch(() => null)))
     : [];
 
   return (
-    <section className="space-y-6" aria-labelledby="creator-content-title">
+    <section className="space-y-8" aria-labelledby="creator-content-title">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="space-y-2">
-          <div className="inline-flex items-center gap-2 rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 text-xs font-bold text-indigo-800">
+          <div className="inline-flex items-center gap-2 rounded-full border border-indigo-200 bg-indigo-50 px-3.5 py-1 text-xs font-bold text-indigo-800">
             <BookOpen className="size-3.5" aria-hidden="true" />
-            Nội dung Creator
+            Nội dung chuyên sâu từ Creator
           </div>
           <h2 id="creator-content-title" className="text-2xl sm:text-3xl font-black tracking-tight text-foreground">
             Học kinh nghiệm thực chiến cùng các chuyên gia
@@ -347,12 +230,44 @@ async function CreatorSection() {
           description="Khi Creator xuất bản nội dung, thông tin chủ đề và điều kiện sẽ xuất hiện tại đây."
         />
       ) : (
-        <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-3">
-          {courses.map((course, index) => {
+        <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
+          {courses.slice(0, 2).map((course, index) => {
             const detailResult = details[index];
             const detail = detailResult?.success ? detailResult.data ?? undefined : undefined;
             return <HomeCreatorCard key={course.id} course={course} detail={detail} />;
           })}
+
+          {/* Become Creator Invitation Card */}
+          <div className="relative flex flex-col justify-between overflow-hidden rounded-3xl border border-primary/30 bg-gradient-to-br from-white/90 via-blue-50/40 to-white/85 p-6 shadow-md shadow-blue-900/5 backdrop-blur-md">
+            <div className="space-y-4">
+              <div className="flex items-center justify-between">
+                <span className="flex size-10 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-600">
+                  <GraduationCap className="size-5" aria-hidden="true" />
+                </span>
+                <Badge variant="outline" className="border-indigo-300 bg-indigo-50 text-xs font-bold text-indigo-900">
+                  Cộng tác chuyên gia
+                </Badge>
+              </div>
+
+              <div className="space-y-2">
+                <h3 className="text-xl font-bold text-foreground">
+                  Trở thành Creator trên NexEdu
+                </h3>
+                <p className="text-sm leading-relaxed text-muted-foreground">
+                  Chia sẻ kinh nghiệm thực chiến, xuất bản tài liệu chuẩn mực và đồng hành cùng thế hệ kỹ sư mới. Cam kết hỗ trợ minh bạch, tôn trọng người học.
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-6 border-t border-border/50 pt-4">
+              <Button asChild className="w-full rounded-xl font-bold bg-primary text-white shadow-md shadow-primary/20 hover:shadow-primary/30">
+                <Link href="/creator/apply">
+                  Đăng ký trở thành Creator
+                  <ArrowRight className="size-4 ml-2" aria-hidden="true" />
+                </Link>
+              </Button>
+            </div>
+          </div>
         </div>
       )}
     </section>
@@ -366,12 +281,11 @@ export default function Home() {
         <InstructorRequestFlash />
       </Suspense>
 
-      {/* Keep the landing hero first; group the learner widget with compact spacing. */}
-      <div className="flex flex-col gap-5">
-      <section className="relative overflow-hidden rounded-3xl border border-white/90 bg-white/60 p-6 shadow-xl shadow-blue-900/5 backdrop-blur-xl md:p-8 lg:p-10 xl:p-12">
-        {/* Ambient Glass Glow Layers */}
+      {/* SECTION 1: HERO - THE LIVING ANIMATED ROADMAP */}
+      <section className="relative overflow-hidden rounded-3xl border border-white/90 bg-white/60 p-6 shadow-2xl shadow-blue-900/10 backdrop-blur-2xl md:p-8 lg:p-10 xl:p-12">
+        {/* Ambient Radial Glow Layers */}
         <div
-          className="pointer-events-none absolute -right-20 -top-20 size-80 rounded-full bg-primary/10 blur-3xl"
+          className="pointer-events-none absolute -right-20 -top-20 size-80 rounded-full bg-primary/15 blur-3xl"
           aria-hidden="true"
         />
         <div
@@ -383,73 +297,76 @@ export default function Home() {
           aria-hidden="true"
         />
 
-        <div className="relative z-10 grid gap-8 lg:grid-cols-[1.05fr_0.95fr] lg:items-center xl:gap-12">
-          <div className="space-y-5">
+        <div className="relative z-10 grid gap-8 lg:grid-cols-[1fr_1.1fr] lg:items-center xl:gap-12">
+          {/* Left Column: Headline, Copy, Dual CTA, Trust Indicators */}
+          <div className="space-y-6">
             <div className="inline-flex items-center gap-2 rounded-full border border-primary/25 bg-primary/10 px-3.5 py-1 text-xs font-bold text-primary shadow-2xs backdrop-blur-md">
               <Compass className="size-3.5 animate-spin-slow" aria-hidden="true" />
               Nền tảng học công nghệ theo lộ trình chuẩn hóa
             </div>
 
             <h1 className="text-3xl sm:text-4xl lg:text-[2.65rem] xl:text-[2.85rem] font-black tracking-tight text-foreground leading-[1.15] text-balance">
-              Định hướng sự nghiệp với{' '}
+              Làm chủ sự nghiệp công nghệ qua{' '}
               <span className="bg-gradient-to-r from-primary via-blue-600 to-indigo-600 bg-clip-text text-transparent">
                 lộ trình chuẩn hóa
               </span>
             </h1>
 
-            <p className="max-w-2xl text-sm md:text-base font-medium leading-relaxed text-muted-foreground text-pretty">
-              Khám phá bản đồ tri thức nghề nghiệp và kỹ năng thực tế. Hiểu bản chất từng chủ đề bằng tiếng Việt, học tài nguyên miễn phí được tuyển chọn và mở rộng chuyên sâu cùng Creator.
+            <p className="max-w-xl text-base md:text-lg font-medium leading-relaxed text-muted-foreground text-pretty">
+              Bản đồ kỹ năng phân cấp rõ ràng, tri thức bản chất mở và chuyên môn thực chiến từ các chuyên gia.
             </p>
 
-            <div className="flex flex-wrap items-center gap-3 pt-1">
+            {/* Dual CTA: Primary & Secondary */}
+            <div className="flex flex-wrap items-center gap-3.5 pt-1">
               <HomeLearningCta />
-              <Button asChild variant="outline" size="lg" className="rounded-xl border-border/80 bg-background/80 font-bold shadow-xs hover:bg-background">
+              <Button
+                asChild
+                variant="outline"
+                size="lg"
+                className="rounded-xl border-border/80 bg-white/80 font-bold shadow-xs hover:bg-white"
+              >
                 <Link href="/courses">
                   <BookOpen className="size-4 mr-2" aria-hidden="true" />
                   Nội dung từ Creator
                 </Link>
               </Button>
-              <Button asChild variant="ghost" size="lg" className="rounded-xl font-semibold text-muted-foreground hover:bg-white/60 hover:text-foreground">
-                <Link href="/roadmaps#roadmap-search">
-                  <Search className="size-4 mr-2" aria-hidden="true" />
-                  Tìm kiếm chủ đề
-                </Link>
-              </Button>
             </div>
 
-            {/* Micro-Trust Signals Strip */}
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-border/50 pt-3 text-xs text-muted-foreground">
+            {/* Trust Indicators Strip */}
+            <div className="grid grid-cols-2 gap-2.5 border-t border-border/50 pt-4 text-xs text-muted-foreground sm:flex sm:flex-wrap sm:items-center sm:gap-x-4">
               <div className="flex items-center gap-1.5 font-medium">
-                <span className="flex size-4 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-700">
-                  <Check className="size-2.5" aria-hidden="true" />
+                <span className="flex size-4.5 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-700">
+                  <Check className="size-3" aria-hidden="true" />
                 </span>
                 <span>100% Tri thức cốt lõi mở</span>
               </div>
-              <span className="hidden sm:inline">·</span>
               <div className="flex items-center gap-1.5 font-medium">
-                <span className="flex size-4 items-center justify-center rounded-full bg-primary/15 text-primary">
-                  <Route className="size-2.5" aria-hidden="true" />
+                <span className="flex size-4.5 items-center justify-center rounded-full bg-primary/15 text-primary">
+                  <Route className="size-3" aria-hidden="true" />
                 </span>
-                <span>Cây sơ đồ phân cấp</span>
+                <span>Nguồn tài liệu gốc</span>
               </div>
-              <span className="hidden sm:inline">·</span>
               <div className="flex items-center gap-1.5 font-medium">
-                <span className="flex size-4 items-center justify-center rounded-full bg-indigo-500/15 text-indigo-700">
-                  <ShieldCheck className="size-2.5" aria-hidden="true" />
+                <span className="flex size-4.5 items-center justify-center rounded-full bg-indigo-500/15 text-indigo-700">
+                  <ShieldCheck className="size-3" aria-hidden="true" />
                 </span>
-                <span>Tài liệu gốc & Creator</span>
+                <span>Minh bạch cam kết</span>
+              </div>
+              <div className="flex items-center gap-1.5 font-medium">
+                <span className="flex size-4.5 items-center justify-center rounded-full bg-sky-500/15 text-sky-700">
+                  <CheckCircle2 className="size-3" aria-hidden="true" />
+                </span>
+                <span>Đánh giá thực chất</span>
               </div>
             </div>
           </div>
 
-          {/* Interactive Animated Pipeline Centerpiece */}
-          <HeroInteractivePipeline />
+          {/* Right Column: Living Animated Roadmap Centerpiece */}
+          <HeroLivingRoadmap />
         </div>
       </section>
-      <RoadmapContinue />
-      </div>
 
-      {/* Redesigned Core Values: Asymmetric Bento Grid */}
+      {/* SECTION 2: WHY NEXEDU - PRODUCT BENTO GRID WITH RICH VISUAL DIVERSITY */}
       <section className="space-y-10" aria-labelledby="core-values-title">
         <div className="text-center max-w-3xl mx-auto space-y-3">
           <div className="inline-flex items-center gap-2 rounded-full border border-primary/20 bg-primary/10 px-3.5 py-1 text-xs font-bold text-primary">
@@ -457,263 +374,319 @@ export default function Home() {
             Triết lý đào tạo vững chắc
           </div>
           <h2 id="core-values-title" className="text-2xl sm:text-3xl font-black tracking-tight text-foreground">
-            Học tập có định hướng thay vì ngụp lặn giữa biển video ngẫu nhiên
+            Cấu trúc tri thức rõ ràng, không học lan man
           </h2>
           <p className="text-sm md:text-base leading-relaxed text-muted-foreground">
-            NexEdu mang đến bản đồ tri thức rõ ràng: bạn biết chính xác mình đang ở đâu, cần học gì tiếp theo và đạt được kết quả cụ thể nào.
+            NexEdu định vị từng khái niệm trên sơ đồ phát triển năng lực dài hạn, giúp bạn biết chính xác mình đang ở đâu và cần học gì tiếp theo.
           </p>
         </div>
 
-        {/* Bento Grid Layout */}
+        {/* Asymmetric Bento Grid (Rich visual contrast to eliminate Card Fatigue) */}
         <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-          {/* Bento Card 1: Featured 2-column wide card on lg */}
-          <div className="lg:col-span-2 relative flex flex-col justify-between overflow-hidden rounded-3xl border border-white/80 bg-white/75 p-6 md:p-8 shadow-md shadow-blue-900/5 backdrop-blur-md">
-            <div className="space-y-4">
+          {/* Bento Card 1: 3-Tier Visual Tree on Luminous Blueprint Dark Surface (Col-span 2 on lg) */}
+          <div className="lg:col-span-2 relative flex flex-col justify-between overflow-hidden rounded-3xl border border-slate-800 bg-gradient-to-br from-slate-950 via-slate-900 to-blue-950 p-6 md:p-8 shadow-2xl text-white">
+            {/* Subtle background blueprint grid */}
+            <div
+              className="pointer-events-none absolute inset-0 bg-[radial-gradient(rgba(59,130,246,0.15)_1px,transparent_1px)] bg-[size:24px_24px] opacity-40"
+              aria-hidden="true"
+            />
+
+            <div className="relative z-10 space-y-4">
               <div className="flex items-center justify-between">
-                <span className="flex size-10 items-center justify-center rounded-2xl bg-primary/10 text-primary">
+                <span className="flex size-10 items-center justify-center rounded-2xl bg-blue-500/20 text-blue-400 border border-blue-400/30">
                   <Network className="size-5" aria-hidden="true" />
                 </span>
-                <Badge variant="outline" className="border-primary/30 bg-primary/5 text-xs font-bold text-primary">
+                <span className="inline-flex items-center rounded-full border border-blue-400/40 bg-blue-500/15 px-3 py-1 text-xs font-bold text-blue-300">
                   Phân cấp 3 tầng chuẩn hóa
-                </Badge>
+                </span>
               </div>
 
               <div className="space-y-2">
-                <h3 className="text-xl font-bold text-foreground">
-                  Bản đồ tri thức cấu trúc hình cây phân cấp rõ ràng
+                <h3 className="text-xl md:text-2xl font-bold tracking-tight text-white">
+                  Bản đồ tri thức hình cây phân cấp 3 tầng rõ ràng
                 </h3>
-                <p className="text-sm leading-relaxed text-muted-foreground max-w-xl">
-                  Không còn cảm giác quá tải hay học lan man. Mọi chủ đề trong lộ trình được phân loại theo mức độ ưu tiên: Bắt buộc (Required) cho nền tảng cốt lõi, Khuyến nghị (Recommended) cho chuyên môn và Mở rộng (Optional) cho công nghệ mở rộng.
+                <p className="text-sm leading-relaxed text-slate-300 max-w-xl">
+                  Không còn cảm giác ngụp lặn giữa hàng trăm video ngẫu nhiên. Mọi chủ đề được phân định mức độ ưu tiên khoa học:
                 </p>
               </div>
             </div>
 
-            {/* Visual Node Diagram representation */}
-            <div className="mt-6 pt-5 border-t border-border/50 grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div className="rounded-2xl border border-blue-200/90 bg-blue-50/70 p-3.5">
-                <span className="inline-block rounded-md bg-blue-600 px-2 py-0.5 text-[10px] font-black text-white uppercase tracking-wider mb-2">
+            {/* Visual 3-Tier Architecture Display */}
+            <div className="relative z-10 mt-6 pt-5 border-t border-slate-800 grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="rounded-2xl border border-blue-500/40 bg-blue-950/60 p-4 shadow-inner">
+                <span className="inline-block rounded-md bg-blue-500 px-2 py-0.5 text-[10px] font-black text-white uppercase tracking-wider mb-2">
                   01. Required
                 </span>
-                <h4 className="text-xs font-bold text-blue-950">Kiến thức Cốt lõi</h4>
-                <p className="text-[11px] text-blue-900/80 mt-1">HTTP, REST, Cấu trúc dữ liệu, Git & Linux CLI</p>
+                <h4 className="text-xs font-bold text-blue-200">Kiến thức Cốt lõi</h4>
+                <p className="text-[11px] text-blue-300/80 mt-1">HTTP, REST, Git CLI, Cấu trúc dữ liệu & Linux</p>
               </div>
 
-              <div className="rounded-2xl border border-indigo-200/90 bg-indigo-50/70 p-3.5">
-                <span className="inline-block rounded-md bg-indigo-600 px-2 py-0.5 text-[10px] font-black text-white uppercase tracking-wider mb-2">
+              <div className="rounded-2xl border border-indigo-500/40 bg-indigo-950/60 p-4 shadow-inner">
+                <span className="inline-block rounded-md bg-indigo-500 px-2 py-0.5 text-[10px] font-black text-white uppercase tracking-wider mb-2">
                   02. Recommended
                 </span>
-                <h4 className="text-xs font-bold text-indigo-950">Chuyên môn Khuyến nghị</h4>
-                <p className="text-[11px] text-indigo-900/80 mt-1">Java / Spring Boot, React, SQL & CSDL Quan hệ</p>
+                <h4 className="text-xs font-bold text-indigo-200">Chuyên môn Khuyến nghị</h4>
+                <p className="text-[11px] text-indigo-300/80 mt-1">Java / Spring Boot, React 19, SQL & CSDL Quan hệ</p>
               </div>
 
-              <div className="rounded-2xl border border-emerald-200/90 bg-emerald-50/70 p-3.5">
-                <span className="inline-block rounded-md bg-emerald-600 px-2 py-0.5 text-[10px] font-black text-white uppercase tracking-wider mb-2">
+              <div className="rounded-2xl border border-emerald-500/40 bg-emerald-950/60 p-4 shadow-inner">
+                <span className="inline-block rounded-md bg-emerald-500 px-2 py-0.5 text-[10px] font-black text-white uppercase tracking-wider mb-2">
                   03. Optional
                 </span>
-                <h4 className="text-xs font-bold text-emerald-950">Thực chiến & Mở rộng</h4>
-                <p className="text-[11px] text-emerald-900/80 mt-1">Docker Container, CI/CD Pipeline, Cloud AWS</p>
+                <h4 className="text-xs font-bold text-emerald-200">Thực chiến & Mở rộng</h4>
+                <p className="text-[11px] text-emerald-300/80 mt-1">Docker Container, CI/CD Pipeline, Cloud AWS</p>
               </div>
             </div>
           </div>
 
-          {/* Bento Card 2: Tri thức cốt lõi tiếng Việt */}
-          <div className="flex flex-col justify-between rounded-3xl border border-white/80 bg-white/75 p-6 md:p-8 shadow-md shadow-blue-900/5 backdrop-blur-md">
-            <div className="space-y-4">
-              <span className="flex size-10 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-600">
-                <FileCode2 className="size-5" aria-hidden="true" />
-              </span>
-
-              <div className="space-y-2">
-                <h3 className="text-xl font-bold text-foreground">
-                  Tri thức bản chất bằng tiếng Việt
-                </h3>
-                <p className="text-sm leading-relaxed text-muted-foreground">
-                  Mỗi node kiến thức được tóm lược ngắn gọn, trực diện, giải thích bản chất cơ chế thay vì lý thuyết suông.
-                </p>
-              </div>
-            </div>
-
-            {/* Concept check illustration */}
-            <div className="mt-6 rounded-2xl border border-border/60 bg-muted/30 p-3.5 text-xs space-y-2">
-              <div className="flex items-center gap-1.5 font-bold text-foreground">
-                <CheckCircle2 className="size-3.5 text-emerald-600" aria-hidden="true" />
-                <span>Câu hỏi ôn tập củng cố</span>
-              </div>
-              <p className="text-[11px] text-muted-foreground">
-                Trắc nghiệm kiểm tra độ hiểu sâu ngay sau mỗi khái niệm để tự tin trước khi bước tiếp.
-              </p>
-            </div>
-          </div>
-
-          {/* Bento Card 3: Tài nguyên mở tuyển chọn */}
-          <div className="flex flex-col justify-between rounded-3xl border border-white/80 bg-white/75 p-6 md:p-8 shadow-md shadow-blue-900/5 backdrop-blur-md">
-            <div className="space-y-4">
-              <span className="flex size-10 items-center justify-center rounded-2xl bg-sky-50 text-sky-600">
-                <Compass className="size-5" aria-hidden="true" />
-              </span>
-
-              <div className="space-y-2">
-                <h3 className="text-xl font-bold text-foreground">
-                  Tài nguyên tuyển chọn từ nguồn gốc
-                </h3>
-                <p className="text-sm leading-relaxed text-muted-foreground">
-                  Tuyển chọn liên kết trực tiếp tới tài liệu chính thức uy tín toàn cầu, tránh thông tin sai lệch hay kiến thức lỗi thời.
-                </p>
-              </div>
-            </div>
-
-            {/* Tech origin tags */}
-            <div className="mt-6 flex flex-wrap gap-1.5">
-              {['MDN Web Docs', 'RFC Protocols', 'Oracle Java', 'Docker Docs', 'Linux Foundation'].map((org) => (
-                <span
-                  key={org}
-                  className="rounded-lg border border-border/60 bg-white/80 px-2 py-1 text-[11px] font-semibold text-foreground/80 shadow-2xs"
-                >
-                  {org}
-                </span>
-              ))}
-            </div>
-          </div>
-
-          {/* Bento Card 4: Mở rộng chuyên sâu cùng Creator (2-col on lg) */}
-          <div className="lg:col-span-2 flex flex-col justify-between rounded-3xl border border-white/80 bg-white/75 p-6 md:p-8 shadow-md shadow-blue-900/5 backdrop-blur-md">
+          {/* Bento Card 2: Tri thức bản chất tiếng Việt & Nguồn uy tín (Crisp White Card) */}
+          <div className="flex flex-col justify-between rounded-3xl border border-white/90 bg-white/85 p-6 md:p-8 shadow-md shadow-blue-900/5 backdrop-blur-md">
             <div className="space-y-4">
               <div className="flex items-center justify-between">
-                <span className="flex size-10 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600">
-                  <GraduationCap className="size-5" aria-hidden="true" />
+                <span className="flex size-10 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-600">
+                  <FileCode2 className="size-5" aria-hidden="true" />
                 </span>
-                <Badge variant="outline" className="border-emerald-300 bg-emerald-50 text-xs font-bold text-emerald-800">
-                  Chuyên môn thực chiến
+                <Badge variant="outline" className="border-indigo-300 bg-indigo-50 text-xs font-bold text-indigo-900">
+                  Bản chất cơ chế
                 </Badge>
               </div>
 
               <div className="space-y-2">
                 <h3 className="text-xl font-bold text-foreground">
-                  Đồng hành chuyên sâu cùng các chuyên gia trong ngành
+                  Tri thức bản chất tiếng Việt
                 </h3>
-                <p className="text-sm leading-relaxed text-muted-foreground max-w-2xl">
-                  Khi bạn đã vững kiến thức nền và muốn giải quyết các bài toán sản phẩm thực tế, các Creator mang đến case study thực chiến, hướng dẫn video và giải đáp trực tiếp theo cam kết minh bạch.
+                <p className="text-sm leading-relaxed text-muted-foreground">
+                  Mỗi node kiến thức được tóm lược ngắn gọn, trực diện, giải thích bản chất cơ chế vận hành thay vì lý thuyết suông.
                 </p>
               </div>
             </div>
 
-            <div className="mt-6 flex flex-wrap items-center justify-between gap-4 border-t border-border/50 pt-4">
-              <div className="flex items-center gap-4 text-xs text-muted-foreground">
-                <span className="flex items-center gap-1.5">
-                  <Check className="size-3.5 text-emerald-600" aria-hidden="true" />
-                  Rõ ràng điều kiện hỗ trợ
-                </span>
-                <span>·</span>
-                <span className="flex items-center gap-1.5">
-                  <Check className="size-3.5 text-emerald-600" aria-hidden="true" />
-                  Không hứa hẹn phi thực tế
-                </span>
+            {/* Reputable Global Documentation Tags */}
+            <div className="mt-6 border-t border-border/50 pt-4 space-y-2">
+              <span className="text-[11px] font-medium text-muted-foreground block">
+                Đối chiếu trực tiếp nguồn chuẩn mực:
+              </span>
+              <div className="flex flex-wrap gap-1.5">
+                {['MDN Web Docs', 'RFC Protocols', 'Oracle Java', 'Docker Docs', 'Linux Foundation'].map((org) => (
+                  <span
+                    key={org}
+                    className="rounded-lg border border-border/60 bg-white/95 px-2 py-1 text-[11px] font-semibold text-foreground/85 shadow-2xs"
+                  >
+                    {org}
+                  </span>
+                ))}
               </div>
-              <Button asChild variant="outline" className="rounded-xl font-bold bg-white/80 hover:bg-white shadow-xs">
-                <Link href="/courses">
-                  Khám phá nội dung Creator
-                  <ArrowRight className="size-3.5 ml-1.5" aria-hidden="true" />
+            </div>
+          </div>
+
+          {/* Bento Card 3: Checkpoint củng cố năng lực thực chất (Integrated Bottom Tile) */}
+          <div className="lg:col-span-3 flex flex-col md:flex-row md:items-center justify-between gap-6 rounded-3xl border border-white/85 bg-white/80 p-6 md:p-8 shadow-md shadow-blue-900/5 backdrop-blur-md">
+            <div className="space-y-2 max-w-2xl">
+              <div className="flex items-center gap-2">
+                <span className="flex size-8 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600">
+                  <CheckCircle2 className="size-4.5" aria-hidden="true" />
+                </span>
+                <Badge variant="outline" className="border-emerald-300 bg-emerald-50 text-xs font-bold text-emerald-900">
+                  Kiểm chứng thực chất
+                </Badge>
+              </div>
+              <h3 className="text-xl font-bold text-foreground">
+                Đo lường năng lực qua Checkpoint củng cố
+              </h3>
+              <p className="text-sm leading-relaxed text-muted-foreground">
+                Đánh giá mức độ hiểu sâu ngay sau mỗi khái niệm bằng các câu hỏi trắc nghiệm khách quan, giúp bạn củng cố kiến thức trước khi bước sang nhánh tiếp theo.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="rounded-2xl border border-emerald-300/80 bg-emerald-50/80 px-4 py-2.5 text-xs font-bold text-emerald-900 flex items-center gap-2 shadow-2xs">
+                <Check className="size-4 text-emerald-600" aria-hidden="true" />
+                <span>Không học vẹt lý thuyết</span>
+              </div>
+              <div className="rounded-2xl border border-blue-300/80 bg-blue-50/80 px-4 py-2.5 text-xs font-bold text-blue-900 flex items-center gap-2 shadow-2xs">
+                <Zap className="size-4 text-blue-600" aria-hidden="true" />
+                <span>Phản hồi kết quả tức thì</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* SECTION 3: ROADMAP DISCOVERY - ROLE & SKILL ROADMAPS */}
+      <Suspense fallback={<LoadingState compact title="Đang tải danh mục lộ trình..." />}>
+        <FeaturedRoadmapsSection />
+      </Suspense>
+
+      {/* SECTION 4: HOW NEXEDU WORKS - CONNECTED 4-STEP VISUAL PIPELINE */}
+      <section className="space-y-10" aria-labelledby="how-it-works-title">
+        <div className="text-center max-w-3xl mx-auto space-y-3">
+          <div className="inline-flex items-center gap-2 rounded-full border border-primary/20 bg-primary/10 px-3.5 py-1 text-xs font-bold text-primary">
+            <Layers className="size-3.5" aria-hidden="true" />
+            Quy trình học tập 4 bước
+          </div>
+          <h2 id="how-it-works-title" className="text-2xl sm:text-3xl font-black tracking-tight text-foreground">
+            Hành trình chuẩn hóa giúp bạn tự chủ năng lực công nghệ
+          </h2>
+          <p className="text-sm md:text-base leading-relaxed text-muted-foreground">
+            Mỗi chặng đều có mục tiêu đo lường rõ ràng, dẫn dắt bạn từ người mới bắt đầu đến khi làm chủ kỹ năng chuyên môn.
+          </p>
+        </div>
+
+        {/* Connected Journey Rail with Visual Pipeline Track */}
+        <div className="relative">
+          {/* Background Connecting Rail Line (Desktop) */}
+          <div
+            className="hidden lg:block absolute top-12 left-12 right-12 h-0.5 bg-gradient-to-r from-blue-500 via-indigo-500 to-emerald-500 opacity-30 z-0"
+            aria-hidden="true"
+          />
+
+          <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-4 relative z-10">
+            {[
+              {
+                step: '01',
+                actionTag: 'Định hình vai trò',
+                title: 'Chọn mục tiêu nghề nghiệp',
+                desc: 'Chọn lộ trình theo nghề nghiệp (Backend, Frontend, DevOps, AI) hoặc kỹ năng công nghệ cụ thể.',
+                highlight: 'Xác định vị trí bắt đầu',
+                badgeColor: 'bg-blue-600 text-white',
+              },
+              {
+                step: '02',
+                actionTag: 'Sơ đồ phân cấp',
+                title: 'Khám phá cây tri thức',
+                desc: 'Theo dõi toàn cảnh sơ đồ, nắm rõ các điều kiện tiên quyết và các nhánh công nghệ cần trang bị.',
+                highlight: 'Bức tranh toàn cảnh',
+                badgeColor: 'bg-indigo-600 text-white',
+              },
+              {
+                step: '03',
+                actionTag: 'Tri thức bản chất',
+                title: 'Học sâu & Checkpoint',
+                desc: 'Nghiên cứu tài liệu gốc chuẩn mực, đọc tóm lược tiếng Việt súc tích và củng cố bằng trắc nghiệm khách quan.',
+                highlight: 'Hiểu sâu, nhớ lâu',
+                badgeColor: 'bg-teal-600 text-white',
+              },
+              {
+                step: '04',
+                actionTag: 'Tự chủ tiến độ',
+                title: 'Kiểm chứng & Bứt phá',
+                desc: 'Đánh dấu tiến độ cá nhân, tham gia các chuyên đề thực chiến cùng Creator và nhận chứng nhận năng lực.',
+                highlight: 'Đạt chuẩn năng lực',
+                badgeColor: 'bg-emerald-600 text-white',
+              },
+            ].map((item) => (
+              <div
+                key={item.step}
+                className="group relative flex flex-col justify-between rounded-3xl border border-white/85 bg-white/80 p-6 shadow-md shadow-blue-900/5 backdrop-blur-md transition-all duration-300 hover:-translate-y-1.5 hover:bg-white/95 hover:shadow-xl hover:shadow-blue-900/10"
+              >
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between">
+                    <span className={`flex size-10 items-center justify-center rounded-2xl ${item.badgeColor} font-mono text-base font-black shadow-sm`}>
+                      {item.step}
+                    </span>
+                    <span className="rounded-full bg-muted/70 px-2.5 py-0.5 text-[11px] font-bold text-muted-foreground">
+                      {item.actionTag}
+                    </span>
+                  </div>
+
+                  <div className="space-y-2">
+                    <h3 className="text-lg font-bold text-foreground transition-colors group-hover:text-primary">
+                      {item.title}
+                    </h3>
+                    <p className="text-xs md:text-sm leading-relaxed text-muted-foreground">
+                      {item.desc}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="mt-5 border-t border-border/50 pt-3">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-bold text-primary">
+                    <Check className="size-3.5" aria-hidden="true" />
+                    {item.highlight}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* SECTION 5A: FEATURE SPOTLIGHT - AI LEARNING OPERATOR */}
+      <section className="relative overflow-hidden rounded-3xl border border-primary/25 bg-gradient-to-r from-white/90 via-blue-50/40 to-indigo-50/30 p-8 shadow-xl shadow-blue-900/10 backdrop-blur-xl md:p-10 lg:p-12">
+        <div className="grid gap-8 lg:grid-cols-[1.2fr_0.8fr] lg:items-center">
+          <div className="space-y-5">
+            <div className="inline-flex items-center gap-2 rounded-full border border-primary/25 bg-primary/10 px-3.5 py-1 text-xs font-bold text-primary">
+              <Bot className="size-3.5" aria-hidden="true" />
+              Tính năng nổi bật
+            </div>
+
+            <h2 className="text-2xl sm:text-3xl lg:text-4xl font-black tracking-tight text-foreground leading-tight">
+              Trợ lý AI Learning Operator đồng hành theo ngữ cảnh lộ trình
+            </h2>
+
+            <p className="text-sm md:text-base leading-relaxed text-muted-foreground max-w-xl">
+              Không chỉ trả lời kiến thức chung chung, Trợ lý AI hiểu chính xác vị trí node bạn đang xem, giải thích bản chất kỹ thuật và gợi ý các bước học tiếp theo phù hợp.
+            </p>
+
+            <div className="flex flex-wrap items-center gap-4 text-xs font-medium text-muted-foreground pt-1">
+              <span className="flex items-center gap-1.5">
+                <Check className="size-4 text-emerald-600" aria-hidden="true" />
+                Giải đáp theo đúng ngữ cảnh node
+              </span>
+              <span>·</span>
+              <span className="flex items-center gap-1.5">
+                <Check className="size-4 text-emerald-600" aria-hidden="true" />
+                Phân tích bản chất, không học vẹt
+              </span>
+            </div>
+
+            <div className="pt-2">
+              <Button asChild size="lg" className="rounded-xl font-bold bg-primary text-white shadow-lg shadow-primary/25 hover:shadow-primary/35">
+                <Link href="/my-roadmaps/operator">
+                  Trải nghiệm Trợ lý AI
+                  <ArrowRight className="size-4 ml-2" aria-hidden="true" />
                 </Link>
               </Button>
             </div>
           </div>
-        </div>
-      </section>
 
-      {/* Redesigned 4-Step Journey: Connected Visual Pipeline */}
-      <section className="space-y-10" aria-labelledby="how-it-works-title">
-        <div className="text-center max-w-3xl mx-auto space-y-3">
-          <div className="inline-flex items-center gap-2 rounded-full border border-primary/20 bg-primary/10 px-3.5 py-1 text-xs font-bold text-primary">
-            <Route className="size-3.5" aria-hidden="true" />
-            Hành trình học tập 4 bước
-          </div>
-          <h2 id="how-it-works-title" className="text-2xl sm:text-3xl font-black tracking-tight text-foreground">
-            Quy trình chuẩn hóa giúp bạn tự chủ năng lực công nghệ
-          </h2>
-          <p className="text-sm md:text-base leading-relaxed text-muted-foreground">
-            Mỗi bước đều có mục tiêu đo lường rõ ràng, giúp bạn tiến bộ bền vững qua từng chặng.
-          </p>
-        </div>
-
-        {/* Connected Journey Rail */}
-        <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-4 relative">
-          {[
-            {
-              step: '01',
-              actionTag: 'Định hình vai trò',
-              title: 'Chọn mục tiêu',
-              desc: 'Chọn lộ trình theo nghề nghiệp (Backend, Frontend, DevOps, AI) hoặc kỹ năng công nghệ cụ thể (Docker, Java, Git, React).',
-              highlight: 'Định hướng nghề nghiệp',
-            },
-            {
-              step: '02',
-              actionTag: 'Sơ đồ phân cấp',
-              title: 'Khám phá cây tri thức',
-              desc: 'Theo dõi toàn cảnh sơ đồ, nắm bắt các mối quan hệ tiên quyết và các nhánh rẽ công nghệ cần trang bị.',
-              highlight: 'Hiểu bức tranh toàn cảnh',
-            },
-            {
-              step: '03',
-              actionTag: 'Tri thức bản chất',
-              title: 'Đọc & Thực hành',
-              desc: 'Đọc tóm lược tiếng Việt súc tích, tham khảo tài liệu chính thức tuyển chọn và trả lời câu hỏi củng cố năng lực.',
-              highlight: 'Học sâu, nhớ lâu',
-            },
-            {
-              step: '04',
-              actionTag: 'Tự chủ tiến độ',
-              title: 'Kiểm chứng & Mở rộng',
-              desc: 'Đánh dấu tiến độ cá nhân, đo lường năng lực qua bài trắc nghiệm và tham gia các khóa học chuyên sâu cùng Creator.',
-              highlight: 'Đạt chuẩn năng lực',
-            },
-          ].map((item, idx) => (
-            <div
-              key={item.step}
-              className="group relative flex flex-col justify-between rounded-3xl border border-white/80 bg-white/75 p-6 shadow-md shadow-blue-900/5 backdrop-blur-md transition-all duration-300 hover:-translate-y-1 hover:bg-white/95 hover:shadow-xl hover:shadow-blue-900/10"
-            >
-              <div className="space-y-4">
-                <div className="flex items-center justify-between">
-                  <span className="flex size-10 items-center justify-center rounded-2xl bg-primary/10 font-mono text-base font-black text-primary shadow-xs">
-                    {item.step}
-                  </span>
-                  <span className="rounded-full bg-muted/60 px-2.5 py-0.5 text-[11px] font-bold text-muted-foreground">
-                    {item.actionTag}
-                  </span>
-                </div>
-
-                <div className="space-y-2">
-                  <h3 className="text-lg font-bold text-foreground transition-colors group-hover:text-primary">
-                    {item.title}
-                  </h3>
-                  <p className="text-xs md:text-sm leading-relaxed text-muted-foreground">
-                    {item.desc}
-                  </p>
-                </div>
-              </div>
-
-              <div className="mt-5 border-t border-border/50 pt-3">
-                <span className="inline-flex items-center gap-1.5 text-xs font-bold text-primary">
-                  <Check className="size-3.5" aria-hidden="true" />
-                  {item.highlight}
-                </span>
+          {/* Interactive Chat Prompt Preview Mock */}
+          <div className="rounded-2xl border border-white/90 bg-white/90 p-5 shadow-lg shadow-blue-950/5 backdrop-blur-md space-y-3.5">
+            <div className="flex items-center gap-2 border-b border-border/50 pb-2.5">
+              <span className="flex size-7 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                <Bot className="size-4" aria-hidden="true" />
+              </span>
+              <div>
+                <p className="text-xs font-bold text-foreground">NexEdu AI Assistant</p>
+                <p className="text-[10px] text-muted-foreground">Sẵn sàng hỗ trợ theo ngữ cảnh lộ trình</p>
               </div>
             </div>
-          ))}
+
+            <div className="space-y-2.5 text-xs">
+              <div className="rounded-xl bg-muted/50 p-3 text-foreground/90 font-medium ml-4">
+                "Cần nắm vững kiến thức gì trước khi bắt đầu học Docker Container?"
+              </div>
+
+              <div className="rounded-xl border border-primary/20 bg-blue-50/70 p-3 text-foreground leading-relaxed mr-4 space-y-1.5">
+                <p className="font-semibold text-primary text-[11px]">3 nền tảng cốt lõi:</p>
+                <ol className="list-decimal pl-4 space-y-1 text-muted-foreground text-[11.5px]">
+                  <li>Linux Process & Isolation cơ bản.</li>
+                  <li>Khái niệm Namespaces & Cgroups.</li>
+                  <li>Mạng cơ bản (Bridge Network & Port Mapping).</li>
+                </ol>
+              </div>
+            </div>
+          </div>
         </div>
       </section>
 
-      {/* Featured Roadmaps Section */}
-      <Suspense fallback={<LoadingState compact title="Đang tải lộ trình tiêu biểu..." />}>
-        <FeaturedRoadmapsSection />
-      </Suspense>
-
-      {/* Creator Content Section */}
+      {/* SECTION 5B: CREATOR VALUE */}
       <Suspense fallback={<LoadingState compact title="Đang tải nội dung Creator..." />}>
         <CreatorSection />
       </Suspense>
 
-      {/* Redesigned Transparency & Commitments Section */}
-      <section className="rounded-3xl border border-white/90 bg-white/75 p-8 shadow-lg shadow-blue-900/5 backdrop-blur-xl md:p-12">
+      {/* SECTION 5C: 4 PILLARS OF TRANSPARENCY */}
+      <section className="rounded-3xl border border-white/90 bg-white/80 p-8 shadow-lg shadow-blue-900/5 backdrop-blur-xl md:p-12">
         <div className="grid gap-8 lg:grid-cols-[1fr_1.5fr] lg:items-center">
           <div className="space-y-3.5">
             <div className="inline-flex items-center gap-2 rounded-full border border-emerald-600/30 bg-emerald-50 px-3.5 py-1 text-xs font-bold text-emerald-900">
@@ -749,7 +722,7 @@ export default function Home() {
             ].map((item) => (
               <div
                 key={item.title}
-                className="flex flex-col gap-2 rounded-2xl border border-border/60 bg-white/60 p-4 shadow-2xs backdrop-blur-sm"
+                className="flex flex-col gap-2 rounded-2xl border border-border/60 bg-white/70 p-4 shadow-2xs backdrop-blur-sm"
               >
                 <div className="flex items-center gap-2">
                   <CheckCircle2 className="size-4 text-emerald-600 shrink-0" aria-hidden="true" />
@@ -762,8 +735,8 @@ export default function Home() {
         </div>
       </section>
 
-      {/* Redesigned Final CTA Banner */}
-      <section className="relative overflow-hidden rounded-3xl border border-primary/30 bg-gradient-to-br from-primary/15 via-blue-500/10 to-white/80 p-8 text-center shadow-xl shadow-blue-900/10 backdrop-blur-xl md:p-14">
+      {/* SECTION 6: HIGH-IMPACT FINAL CONVERSION BANNER */}
+      <section className="relative overflow-hidden rounded-3xl border border-primary/30 bg-gradient-to-br from-primary/15 via-blue-500/10 to-white/85 p-8 text-center shadow-xl shadow-blue-900/10 backdrop-blur-xl md:p-14">
         {/* Ambient Radial Lights */}
         <div
           className="pointer-events-none absolute -top-24 left-1/2 -translate-x-1/2 size-96 rounded-full bg-primary/20 blur-3xl"
@@ -797,7 +770,7 @@ export default function Home() {
           </div>
 
           <p className="text-xs text-muted-foreground font-medium pt-2">
-            Không cần thẻ tín dụng · Truy cập ngay toàn bộ cây kiến thức mở
+            Không cần thẻ tín dụng · Truy cập tức thì toàn bộ sơ đồ tri thức mở
           </p>
         </div>
       </section>

@@ -25,7 +25,7 @@ import { ErrorState } from '@/components/ui/empty-state';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { StatusMessage } from '@/components/ui/status-message';
-import { toast } from '@/components/ui/toast';
+import { authToast, toast } from '@/components/ui/toast';
 import { SectionHeader } from '@/components/ui/page-header';
 import { withReturnIntent } from '@lms/types';
 
@@ -347,8 +347,8 @@ function CreatorApplicationForm({ user, isAuthLoading }: {
   const enterStudio = async () => {
     const refreshed = await forceRefreshSessionAction();
     if (!isMountedRef.current) return;
-    if (refreshed.success && refreshed.user && refreshed.accessToken) {
-      dispatch(setUser({ user: refreshed.user, accessToken: refreshed.accessToken }));
+    if (refreshed.success && refreshed.user && refreshed.sessionRevision) {
+      dispatch(setUser({ user: refreshed.user, sessionRevision: refreshed.sessionRevision }));
       router.push('/creator/studio');
       return;
     }
@@ -357,8 +357,11 @@ function CreatorApplicationForm({ user, isAuthLoading }: {
   };
 
   const leaveLearnerAccount = async () => {
-    await logoutAction();
+    const result = await logoutAction();
     dispatch(logout());
+    authToast(result.serverRevoked ? 'success' : 'warning', 'Đã đăng xuất', result.serverRevoked
+      ? 'Phiên đăng nhập đã được kết thúc.'
+      : 'Phiên đã được xóa trên thiết bị này. Máy chủ chưa xác nhận thu hồi phiên.');
     router.push('/register/creator');
   };
 

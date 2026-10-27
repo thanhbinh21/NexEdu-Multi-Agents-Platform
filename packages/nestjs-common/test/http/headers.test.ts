@@ -1,9 +1,47 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { HttpException } from '@nestjs/common';
+import { logger } from '@lms/logger';
+import { ApiExceptionFilter } from '../../src/filters/api-exception.filter';
+import { LoggingMiddleware } from '../../src/middleware/logging.middleware';
 import {
   isDirectJwtFallbackAllowed,
   readHeaderValue,
   readUserContextFromHeaders,
 } from '../../src/http/headers';
+
+describe('HTTP exception headers and proof privacy', () => {
+  it('omits query proofs from normal incoming-request logs', () => {
+    const log = vi.spyOn(logger, 'info').mockImplementation(() => undefined);
+    const next = vi.fn();
+    try {
+      new LoggingMiddleware().use({ headers: {}, method: 'GET', url: '/google/callback?code=private-proof' } as any, {} as any, next);
+      expect(log.mock.calls[0][0]).toMatchObject({ url: '/google/callback' });
+      expect(JSON.stringify(log.mock.calls)).not.toContain('private-proof');
+      expect(next).toHaveBeenCalledOnce();
+    } finally { log.mockRestore(); }
+  });
+
+  it('sets Retry-After for owner throttling without changing its response envelope', () => {
+    const body = { success: false, code: 429, message: 'Try later', data: { reason: 'RATE_LIMITED', retryAfterSeconds: 42 }, trace_id: 'trace' };
+    const response: any = { status: vi.fn(() => response), json: vi.fn(), setHeader: vi.fn() };
+    const host: any = { switchToHttp: () => ({ getResponse: () => response, getRequest: () => ({ headers: {} }) }) };
+    new ApiExceptionFilter().catch(new HttpException(body, 429), host);
+    expect(response.setHeader).toHaveBeenCalledWith('Retry-After', '42');
+    expect(response.json).toHaveBeenCalledWith(body);
+  });
+
+  it('omits query proofs from unhandled-error request logs', () => {
+    const log = vi.spyOn(logger, 'error').mockImplementation(() => undefined);
+    const response: any = { status: vi.fn(() => response), json: vi.fn() };
+    const host: any = { switchToHttp: () => ({ getResponse: () => response,
+      getRequest: () => ({ headers: {}, url: '/google/callback?code=private-proof&state=private-state', method: 'GET' }) }) };
+    try {
+      new ApiExceptionFilter().catch(new Error('Unavailable'), host);
+      expect(log.mock.calls[0][0]).toMatchObject({ url: '/google/callback', method: 'GET' });
+      expect(JSON.stringify(log.mock.calls)).not.toContain('private-proof');
+    } finally { log.mockRestore(); }
+  });
+});
 
 function makeJwt(payload: Record<string, unknown>): string {
   const header = Buffer.from(JSON.stringify({ alg: 'none', typ: 'JWT' })).toString('base64url');

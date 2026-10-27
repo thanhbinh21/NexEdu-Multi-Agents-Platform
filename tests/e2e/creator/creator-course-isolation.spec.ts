@@ -30,7 +30,7 @@ test('eligible Creators keep drafts isolated and Skill editing stays in its own 
   const ownerEmail = `uat-isolation-owner-${randomUUID()}@nexedu.test`;
   const otherEmail = `uat-isolation-${randomUUID()}@nexedu.test`;
   const createApprovedCreator = async (email: string) => {
-    const registered = await ok(undefined, '/auth/register', 'POST', { accountType: 'CREATOR', email, password: process.env.E2E_PASSWORD, name: 'Development ownership Creator' }, 201);
+    const registered = await createDevelopmentSession({ accountType: 'CREATOR', email, password: process.env.E2E_PASSWORD, name: 'Development ownership Creator' }, gateway);
     scenarioUserIds.push(registered.user.id);
     sessions.push(registered.accessToken);
     const applicant = await login(email);
@@ -218,3 +218,4 @@ test('eligible Creators keep drafts isolated and Skill editing stays in its own 
     await client.dispose();
   }
 });
+import { createDevelopmentSession } from '../../../scripts/lib/development-identities.cjs';

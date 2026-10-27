@@ -85,14 +85,13 @@ test('Creator path requires an active credential, receives independent Admin rev
     expect(password, 'development password must be configured').toBeTruthy();
     expect(adminEmail, 'development Admin identity must be configured').toBeTruthy();
 
-    const registration = await call('/auth/register', 'POST', undefined, {
+    const registration = await createDevelopmentSession({
       accountType: 'CREATOR', email: creatorEmail, password, name: 'Creator Path Technical Fixture',
-    });
-    expect(registration.response.status()).toBe(201);
-    const creatorToken = registration.body.data.accessToken as string;
-    creatorId = registration.body.data.user.id as string;
+    }, gateway);
+    const creatorToken = registration.accessToken as string;
+    creatorId = registration.user.id as string;
     sessions.push(creatorToken);
-    expect(registration.body.data.user.role).toBe('CREATOR');
+    expect(registration.user.role).toBe('CREATOR');
 
     const application = await call('/auth/creator/application', 'POST', creatorToken, {
       fullName: 'Creator Path Technical Fixture', phone: '0901234567', expertise: 'Frontend engineering',
@@ -212,3 +211,4 @@ test('Creator path requires an active credential, receives independent Admin rev
     }
   }
 });
+import { createDevelopmentSession } from '../../../scripts/lib/development-identities.cjs';

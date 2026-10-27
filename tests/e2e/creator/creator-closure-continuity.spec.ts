@@ -30,10 +30,9 @@ async function ownerDb(service: string) {
 test('Learner discovery history stays on its account and cannot be converted by Creator approval', async ({ page, request }) => {
   test.setTimeout(180_000);
   const email = `m4-closure-${Date.now()}@nexedu.test`;
-  const registration = await request.post(`${gateway}/auth/register`, { data: {
+  await createDevelopmentSession({
     email, password: process.env.E2E_PASSWORD, name: 'M4 development continuity fixture', accountType: 'LEARNER',
-  } });
-  expect(registration.status()).toBe(201);
+  }, gateway);
   const learner = await login(request, email);
   const headers = { Authorization: `Bearer ${learner.accessToken}` };
   const learning = await ownerDb('learning');
@@ -567,3 +566,4 @@ test('Closure fixtures are removed and the approved contribution retains its ori
   } finally { await Promise.all([auth.end(), course.end(), learning.end(), payment.end()]); }
 });
 
+import { createDevelopmentSession } from '../../../scripts/lib/development-identities.cjs';

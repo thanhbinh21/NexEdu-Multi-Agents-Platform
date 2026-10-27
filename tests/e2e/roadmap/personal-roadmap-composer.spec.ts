@@ -15,9 +15,8 @@ test.setTimeout(150_000);
 test('removed canonical Item restores its historical Resource selection after save, reload and re-add', async ({ page }) => {
   const email = `resource-retention-${randomUUID()}@nexedu.test`;
   const password = `Development!${randomUUID()}`;
-  const registered = await page.request.post('http://localhost:8000/auth/register', { data: { email, password, name: 'Resource retention technical fixture' } });
-  expect(registered.status()).toBe(201);
-  const actorId = (await registered.json()).data.user.id as string;
+  const session = await createDevelopmentSession({ email, password, name: 'Resource retention technical fixture' });
+  const actorId = session.user.id as string;
   const { resolveAndVerifyDevelopmentTargets } = await new Function('specifier', 'return import(specifier)')(pathToFileURL(path.resolve('scripts/lib/development-targets.mjs')).href);
   const targets = await resolveAndVerifyDevelopmentTargets(['learning', 'auth']);
   const learningDb = new pg.Client({ connectionString: targets.find((target: { service: string }) => target.service === 'learning').connectionString });
@@ -224,3 +223,4 @@ test('composer reuses canonical Items and edits groups, relations and choices fr
   expect(axe.violations.filter(issue => issue.impact === 'critical' || issue.impact === 'serious').map(issue => issue.id)).toEqual([]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
+import { createDevelopmentSession } from '../../../scripts/lib/development-identities.cjs';
