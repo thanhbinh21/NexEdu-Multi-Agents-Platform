@@ -8,9 +8,9 @@ import type { GoalPlanDto, GoalLearningPackDto, GoalJourneyDto, LearningPathDto,
 import type { CourseCurriculumDto } from '@/app/actions/instructor/types';
 import { getPublicGoalLearningPacksAction } from '@/app/actions/learning';
 import { Button } from '@/components/ui/button';
-import { buildLearningUnitHref, getGoalJourneyContextKey } from '@/lib/goal-journey';
+import { buildLearningUnitHref, getGoalJourneyContextKey } from '@/lib/learning/goal-journey';
 import { withNestedReturnIntent } from '@/lib/return-intent';
-import { learningLifecycleLabel } from '@/lib/learning-labels';
+import { learningLifecycleLabel } from '@/lib/learning/learning-labels';
 import { getReviewedContributionGoalNeeds, groupRankedGoalResources, rankGoalResourceCandidates, type ContributionGoalContext, type ContributionGoalSnapshot, type GoalResourceCandidate, type GoalResourceKind, type RankedGoalResource } from '@lms/types';
 
 type RequirementSnapshotItem = { claimKey: string; skillKeys: string[] };

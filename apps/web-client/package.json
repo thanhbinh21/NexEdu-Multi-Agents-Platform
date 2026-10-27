@@ -25,6 +25,7 @@
     "date-fns": "^4.1.0",
     "focus-trap-react": "^12.0.1",
     "lucide-react": "^0.563.0",
+    "motion": "^14.6.0",
     "next": "16.1.4",
     "pdfjs-dist": "5.4.296",
     "react": "19.2.3",

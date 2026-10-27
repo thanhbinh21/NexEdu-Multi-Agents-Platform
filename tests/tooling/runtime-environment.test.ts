@@ -3,6 +3,14 @@ import { spawnSync } from 'node:child_process';
 import { ownerCommandEnvironment, webRuntimeEnvironment, serviceOrchestrationEnvironment } from '../../scripts/lib/runtime-environment.mjs';
 
 describe('runtime environment ownership', () => {
+  it('keeps OTP signing and SMTP delivery config with the owning services', () => {
+    const env = { AUTH_OTP_SECRET: 'otp-fixture', AUTH_EMAIL_MODE: 'smtp', SMTP_PASS: 'mail-fixture' };
+    expect(ownerCommandEnvironment('auth', env)).toEqual({ AUTH_OTP_SECRET: env.AUTH_OTP_SECRET });
+    expect(ownerCommandEnvironment('notification', env)).toEqual({ AUTH_EMAIL_MODE: 'smtp', SMTP_PASS: env.SMTP_PASS });
+    for (const owner of ['course', 'learning', 'payment', 'media']) expect(ownerCommandEnvironment(owner, env)).toEqual({});
+    expect(webRuntimeEnvironment(env)).toEqual({});
+  });
+
   it('keeps only Web and platform config in the actual child process', () => {
     const env = webRuntimeEnvironment({ ...process.env,
       GATEWAY_URL: 'http://localhost:8000', NEXT_PUBLIC_GATEWAY_URL: 'http://localhost:8000',
@@ -26,13 +34,25 @@ describe('runtime environment ownership', () => {
     const env = { REDIS_URL: 'auth-session-fixture', CACHE_REDIS_URL: 'course-media-cache-fixture', JWT_SECRET: 'auth-signing-fixture', KONG_JWT_SECRET: 'gateway-fixture' };
     expect(ownerCommandEnvironment('auth', env)).toEqual({ REDIS_URL: env.REDIS_URL, JWT_SECRET: env.JWT_SECRET });
     expect(ownerCommandEnvironment('course', env)).toEqual({ CACHE_REDIS_URL: env.CACHE_REDIS_URL });
-    expect(ownerCommandEnvironment('media', env)).toEqual({ CACHE_REDIS_URL: env.CACHE_REDIS_URL });
+    expect(ownerCommandEnvironment('media', env)).toEqual({});
+    expect(ownerCommandEnvironment('learning', env)).toEqual({ CACHE_REDIS_URL: env.CACHE_REDIS_URL });
     expect(ownerCommandEnvironment('payment', env)).toEqual({});
   });
 
-  it('keeps deferred provider config with its owner without activating providers', () => {
-    const env = { GEMINI_API_KEY: 'course-learning-fixture', GROQ_API_KEY: 'course-fixture', GOOGLE_CLIENT_SECRET: 'auth-fixture', SMTP_PASS: 'notification-fixture', TRANSCRIPT_WORKER_ENABLED: 'false', COURSE_METADATA_GEMINI_API_KEY: 'metadata-fixture' };
-    expect(ownerCommandEnvironment('learning', env)).toEqual({ GEMINI_API_KEY: env.GEMINI_API_KEY, GROQ_API_KEY: env.GROQ_API_KEY });
-    expect(ownerCommandEnvironment('course', env)).toEqual({ GEMINI_API_KEY: env.GEMINI_API_KEY, GROQ_API_KEY: env.GROQ_API_KEY, TRANSCRIPT_WORKER_ENABLED: 'false', COURSE_METADATA_GEMINI_API_KEY: env.COURSE_METADATA_GEMINI_API_KEY });
+  it('keeps the shared Gemini registry and every project credential with Learning', () => {
+    const env = { GEMINI_API_KEY: 'fixture-one', GEMINI_API_KEY_2: 'fixture-two',
+      GEMINI_API_KEY_3: 'fixture-three', NEXEDU_GEMINI_PROJECTS_JSON: '[]',
+      NEXEDU_OPERATOR_PROVIDER_OPERATION_APPROVED: 'false', NEXEDU_COMPANION_ENABLED: 'false' };
+    expect(ownerCommandEnvironment('learning', env)).toEqual(env);
+    for (const owner of ['auth', 'course', 'payment', 'media', 'notification']) {
+      expect(ownerCommandEnvironment(owner, env)).toEqual({});
+    }
+  });
+
+  it('rejects retired provider credentials while preserving the owner feature gates', () => {
+    const env = { GEMINI_API_KEY: 'learning-fixture', GROQ_API_KEY: 'retired-fixture', OPENAI_API_KEY: 'retired-fixture', DEEPGRAM_API_KEY: 'retired-fixture',
+      GOOGLE_CLIENT_SECRET: 'auth-fixture', SMTP_PASS: 'notification-fixture', TRANSCRIPT_WORKER_ENABLED: 'false', COURSE_METADATA_FREE_TIER_CONFIRMED: 'false' };
+    expect(ownerCommandEnvironment('learning', env)).toEqual({ GEMINI_API_KEY: env.GEMINI_API_KEY });
+    expect(ownerCommandEnvironment('course', env)).toEqual({ COURSE_METADATA_FREE_TIER_CONFIRMED: 'false' });
   });
 });

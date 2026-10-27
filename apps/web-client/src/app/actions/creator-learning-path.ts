@@ -6,7 +6,7 @@ import type {
   CreatorLearningPathPublicDto,
   CreatorLearningPathReferencesDto,
 } from '@lms/types';
-import { callApi } from '@/lib/api-client';
+import { callApi } from '@/lib/server/api-client';
 
 const OWNER = '/course/api/creator/learning-paths';
 const PUBLIC = '/course/api/creator-learning-paths';

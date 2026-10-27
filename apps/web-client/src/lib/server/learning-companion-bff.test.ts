@@ -1,0 +1,143 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { NextRequest } from 'next/server';
+vi.mock('@/lib/server/api-client', () => ({ callApi: vi.fn(), fetchAuthenticatedCompanionAttachment: vi.fn(), uploadAuthenticatedCompanionAttachment: vi.fn() }));
+import { callApi, fetchAuthenticatedCompanionAttachment, uploadAuthenticatedCompanionAttachment } from '@/lib/server/api-client';
+import { companionResolveContexts, companionRevealPractice, companionCommand, companionRead, companionDelete, companionList, companionRoadmapAction, companionAttachment } from './learning-companion-bff';
+
+const id = '00000000-0000-4000-8000-000000000001';
+const origin = 'http://localhost:3000';
+const request = (body: unknown, site = origin) => new NextRequest(`${origin}/api/learning-companion/conversations`, {
+  method: 'POST', headers: { origin: site, 'content-type': 'application/json', 'x-expected-user-id': 'student' }, body: JSON.stringify(body),
+});
+describe('Companion BFF trust boundary', () => {
+  beforeEach(() => vi.clearAllMocks());
+  it('rejects cross-origin, future private context, and UTF-8 oversized bodies before proxying', async () => {
+    for (const req of [request({}, 'https://foreign.test'), request({ requestId: id, expectedRevision: 1, text: 'Java', context: {} }), request({ text: 'ế'.repeat(6000) })]) {
+      const res = await companionCommand(req, 'turn', id);
+      expect(res.status).toBeGreaterThanOrEqual(400);
+    }
+    expect(callApi).not.toHaveBeenCalled();
+  });
+  it('proxies a strict turn with actor binding and no-store', async () => {
+    const body = { requestId: id, expectedRevision: 1, text: 'Java là gì?' };
+    vi.mocked(callApi).mockResolvedValue({ success: true, code: 202, message: 'OK', data: { turnId: id }, trace_id: '' });
+    const res = await companionCommand(request(body), 'turn', id);
+    expect(res.status).toBe(202);
+    expect(res.headers.get('cache-control')).toBe('no-store, private');
+    expect(callApi).toHaveBeenCalledWith(`/learning/api/learning-companion/conversations/${id}/turns`, { method: 'POST', body: JSON.stringify(body) }, true, undefined, 'student');
+  });
+  it('validates path IDs and bounded pagination instead of forwarding arbitrary query strings', async () => {
+    expect((await companionRead(new NextRequest(`${origin}/?limit=51`), id)).status).toBe(400);
+    expect((await companionRead(new NextRequest(`${origin}/?private=1`), id)).status).toBe(400);
+    expect((await companionRead(new NextRequest(origin), '../foreign')).status).toBe(400);
+    expect(callApi).not.toHaveBeenCalled();
+  });
+  it('keeps delete owner-authenticated and rejects cross-site deletion', async () => {
+    expect((await companionDelete(new NextRequest(origin, { method: 'DELETE', headers: { origin: 'https://foreign.test' } }), id)).status).toBe(403);
+    vi.mocked(callApi).mockResolvedValue({ success: true, code: 200, message: 'Deleted', data: null, trace_id: '' });
+    const res = await companionDelete(new NextRequest(origin, { method: 'DELETE', headers: { origin, 'x-expected-user-id': 'student' } }), id);
+    expect(res.status).toBe(200);
+    expect(callApi).toHaveBeenCalledWith(`/learning/api/learning-companion/conversations/${id}`, { method: 'DELETE' }, true, undefined, 'student');
+  });
+  it('proxies conversation list and roadmap action with strict schema validation', async () => {
+    vi.mocked(callApi).mockResolvedValue({ success: true, code: 200, message: 'OK', data: { items: [], nextCursor: null }, trace_id: '' });
+    const listRes = await companionList(new NextRequest(`${origin}/api/learning-companion/conversations?limit=10`, { headers: { 'x-expected-user-id': 'student' } }));
+    expect(listRes.status).toBe(200);
+    expect(callApi).toHaveBeenCalledWith('/learning/api/learning-companion/conversations?limit=10', { method: 'GET' }, true, undefined, 'student');
+
+    const roadmapBody = {
+      requestId: id,
+      expectedRevision: 1,
+      goal: 'Lộ trình Frontend',
+      operatorConsent: { termsVersion: 'terms-v1', profileVersion: 'profile-v1', accepted: true },
+    };
+    vi.mocked(callApi).mockResolvedValue({ success: true, code: 202, message: 'Accepted', data: { turnId: id, taskId: id }, trace_id: '' });
+    const actionReq = new NextRequest(`${origin}/api/learning-companion/conversations/${id}/actions/roadmap`, {
+      method: 'POST',
+      headers: { origin, 'content-type': 'application/json', 'x-expected-user-id': 'student' },
+      body: JSON.stringify(roadmapBody),
+    });
+    const actionRes = await companionRoadmapAction(actionReq, id);
+    expect(actionRes.status).toBe(202);
+    expect(callApi).toHaveBeenCalledWith(`/learning/api/learning-companion/conversations/${id}/actions/roadmap`, { method: 'POST', body: JSON.stringify(roadmapBody) }, true, undefined, 'student');
+  });
+
+  it('proxies companion attachment allocation and rejects cross-site revocation', async () => {
+    const attachBody = {
+      requestId: id,
+      filename: 'code.png',
+      mimeType: 'image/png',
+      size: 1024,
+      consent: { termsVersion: 'terms-v1', profileVersion: 'profile-v1', accepted: true },
+    };
+    vi.mocked(callApi).mockResolvedValue({ success: true, code: 201, message: 'Created', data: { attachmentId: id, status: 'ALLOCATED' }, trace_id: '' });
+    const attachReq = new NextRequest(`${origin}/api/learning-companion/conversations/${id}/attachments`, {
+      method: 'POST',
+      headers: { origin, 'content-type': 'application/json', 'x-expected-user-id': 'student' },
+      body: JSON.stringify(attachBody),
+    });
+    const attachRes = await companionAttachment(attachReq, id);
+    expect(attachRes.status).toBe(201);
+    expect(callApi).toHaveBeenCalledWith(`/learning/api/learning-companion/conversations/${id}/attachments`, { method: 'POST', body: JSON.stringify(attachBody) }, true, undefined, 'student');
+
+    const completeReq = new NextRequest(`${origin}/api/learning-companion/conversations/${id}/attachments/${id}/complete`, {
+      method: 'POST', headers: { origin, 'content-type': 'application/json', 'x-expected-user-id': 'student' }, body: JSON.stringify({ requestId: id }),
+    });
+    vi.mocked(callApi).mockResolvedValue({ success: true, code: 200, message: 'Ready', data: { attachmentId: id }, trace_id: '' });
+    expect((await companionAttachment(completeReq, id, id, 'complete')).status).toBe(200);
+    expect(callApi).toHaveBeenCalledWith(`/learning/api/learning-companion/conversations/${id}/attachments/${id}/complete`, { method: 'POST', body: JSON.stringify({ requestId: id }) }, true, undefined, 'student');
+
+    // Cross-site delete rejected
+    const delReq = new NextRequest(origin, { method: 'DELETE', headers: { origin: 'https://foreign.test' } });
+    expect((await companionAttachment(delReq, id, id)).status).toBe(403);
+  });
+
+  it('streams attachment uploads as bytes and returns owner preview bytes without JSON parsing', async () => {
+    const body = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
+    vi.mocked(uploadAuthenticatedCompanionAttachment).mockResolvedValue(new Response(null, { status: 204 }));
+    const upload = new NextRequest(`${origin}/api/learning-companion/conversations/${id}/attachments/${id}/upload`, {
+      method: 'PUT', headers: { origin, 'content-type': 'image/png', 'content-length': String(body.byteLength), 'x-expected-user-id': 'student' }, body,
+    });
+    const uploadResponse = await companionAttachment(upload, id, id, 'upload');
+    expect(uploadResponse.status).toBe(204);
+    expect(uploadResponse.headers.get('cache-control')).toContain('no-store');
+    expect(uploadAuthenticatedCompanionAttachment).toHaveBeenCalledWith(id, id, expect.any(Request));
+    const forwardedUpload = vi.mocked(uploadAuthenticatedCompanionAttachment).mock.calls[0]?.[2];
+    expect(forwardedUpload?.headers.get('content-type')).toBe('application/octet-stream');
+
+    vi.mocked(fetchAuthenticatedCompanionAttachment).mockResolvedValue(new Response(body, { status: 200, headers: { 'content-type': 'image/png' } }));
+    const preview = await companionAttachment(new NextRequest(origin, { headers: { 'x-expected-user-id': 'student' } }), id, id, 'content');
+    expect(preview.headers.get('content-type')).toBe('image/png');
+    expect(preview.headers.get('cache-control')).toContain('no-store');
+    expect(Array.from(new Uint8Array(await preview.arrayBuffer()))).toEqual(Array.from(body));
+  });
+
+  it('rejects cross-site, oversized, and unsupported binary uploads before proxying', async () => {
+    const requestUpload = (headers: Record<string, string>, originHeader = origin) => new NextRequest(origin, {
+      method: 'PUT', headers: { origin: originHeader, ...headers }, body: new Uint8Array([1]),
+    });
+    expect((await companionAttachment(requestUpload({ 'content-type': 'image/png' }, 'https://evil.test'), id, id, 'upload')).status).toBe(403);
+    expect((await companionAttachment(requestUpload({ 'content-type': 'image/png', 'content-length': '5242881' }), id, id, 'upload')).status).toBe(413);
+    expect((await companionAttachment(requestUpload({ 'content-type': 'application/json' }), id, id, 'upload')).status).toBe(415);
+    expect(uploadAuthenticatedCompanionAttachment).not.toHaveBeenCalled();
+  });
+
+  it('enforces the upload byte ceiling while streaming chunked bodies', async () => {
+    vi.mocked(uploadAuthenticatedCompanionAttachment).mockImplementation(async (_conversationId, _attachmentId, request) => {
+      try { await new Response(request.body).arrayBuffer(); } catch { /* the BFF cancels an oversized stream */ }
+      return new Response(null, { status: 503 });
+    });
+    const requestUpload = new NextRequest(origin, {
+      method: 'PUT', headers: { origin, 'content-type': 'image/png', 'x-expected-user-id': 'student' },
+      body: new Uint8Array(5 * 1024 * 1024 + 1),
+    });
+    expect((await companionAttachment(requestUpload, id, id, 'upload')).status).toBe(413);
+  });
+});
+
+it('bounds context and reveal commands at the same origin boundary', async () => {
+  vi.mocked(callApi).mockClear();
+  expect((await companionResolveContexts(request({refs: [{kind: 'ITEM', id: 'item.test'}], text: 'private'}))).status).toBe(400);
+  expect((await companionRevealPractice(request({requestId: id, expectedRevision: 1, questionId: id, stage: 'EXPLANATION'}, 'https://foreign.test'), id, id)).status).toBe(403);
+  expect(callApi).not.toHaveBeenCalled();
+});

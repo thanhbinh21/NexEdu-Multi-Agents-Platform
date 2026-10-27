@@ -4,9 +4,9 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { ArrowRight, Compass, Network, PlayCircle } from 'lucide-react';
 import type { RoadmapProgressView, RoadmapResumeEntry } from '@lms/types';
-import { loadRoadmapHistory, loadRoadmapProgress } from '@/components/roadmap/progress-client';
+import { loadRoadmapHistory, loadRoadmapProgress } from '@/components/roadmap/learner/progress-client';
 import { useAppSelector } from '@/lib/redux/hooks';
-import { getRoadmapKindTheme } from '@/components/roadmap/roadmap-tech-theme';
+import { getRoadmapKindTheme } from '@/components/roadmap/reader/roadmap-tech-theme';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/empty-state';
 

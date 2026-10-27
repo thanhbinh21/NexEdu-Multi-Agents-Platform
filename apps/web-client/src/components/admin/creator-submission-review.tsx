@@ -16,9 +16,9 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { StatusMessage } from '@/components/ui/status-message';
-import { ConfirmDialog } from '@/components/admin/ConfirmDialog';
-import { compareSubmissionSnapshots } from '@/lib/creator-submission-snapshot';
-import { LessonReading } from '@/components/learning/lesson-reading';
+import { ConfirmDialog } from '@/components/ui/dialog';
+import { compareSubmissionSnapshots } from '@/lib/creator/creator-submission-snapshot';
+import { LessonReading } from '@/components/learning/lesson/lesson-reading';
 import { FrozenLessonMediaPreview } from './frozen-lesson-media-preview';
 import type { CourseReviewSubmissionDto } from '@/app/actions/creator-course';
 import {

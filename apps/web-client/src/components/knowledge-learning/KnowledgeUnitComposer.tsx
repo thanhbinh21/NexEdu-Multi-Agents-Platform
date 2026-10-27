@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from 'react';
 import type { KnowledgeLearningPathExpansion } from '@lms/types';
-import { expandKnowledgeLearningPath } from '@/app/actions/knowledge-learning';
+import { expandKnowledgeLearningPath } from '@/app/actions/knowledge/knowledge-learning';
 import { Button } from '@/components/ui/button';
 
 export interface KnowledgeCompositionEntry {

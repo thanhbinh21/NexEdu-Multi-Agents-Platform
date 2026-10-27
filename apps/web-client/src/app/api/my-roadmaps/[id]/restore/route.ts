@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server';
 import type { PersonalRoadmapCommandAck, PersonalRoadmapLifecycleInput } from '@lms/types';
-import { encodePathId, proxyPersonalApi, readPersonalJson, validatePersonalMutation } from '@/lib/personal-roadmap-bff';
+import { encodePathId, proxyPersonalApi, readPersonalJson, validatePersonalMutation } from '@/lib/server/personal-roadmap-bff';
 
 export async function POST(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const invalid = validatePersonalMutation(request);

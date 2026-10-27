@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server';
 import type { AdminSkillSupportRequestPage, SkillSupportRequestStatus } from '@lms/types';
-import { proxyPersonalApi } from '@/lib/personal-roadmap-bff';
+import { proxyPersonalApi } from '@/lib/server/personal-roadmap-bff';
 
 const statuses = new Set<SkillSupportRequestStatus>(['OPEN', 'RESOLVED', 'CLOSED']);
 

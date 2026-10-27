@@ -55,7 +55,7 @@ export function legacyOperatorTaskMessages(taskId: string, checkpoint: unknown, 
 
 export interface TaskPolicy {
   enabled: boolean; allowApply: boolean; version: string; manifestVersion: string; profileVersion: string;
-  allowedActors: readonly string[]; manifestIds: readonly string[];
+  allowedActors: readonly string[];
   maxLiveTasks: number; maxActorTasks: number; maxSlots: number;
   taskTtlMs: number; workingTtlMs: number; metadataTtlMs: number;
   maxActiveMs: number; maxCalls: number; maxTools: number; leaseMs: number;
@@ -66,8 +66,9 @@ export interface TaskPolicy {
 }
 export interface TaskActor { userId: string; userRole: string; traceId: string }
 export interface OperatorLease { taskId: string; ownerId: string; leaseToken: number; workerSlot: number; executionMode?: string }
+export interface CompanionTaskBinding { conversationId: string; turnId: string; requestHash: string }
 
-/** All admission/slot changes share one lock; owner commits only take task/operation locks. */
+/** Operator and Companion admission/slot changes share this lock; owner commits only take task/operation locks. */
 export async function operatorAdmissionLock(tx: Prisma.TransactionClient) {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('learning-operator:admission:v1'))`;
 }
@@ -76,6 +77,12 @@ export async function lockOperatorTask(tx: Prisma.TransactionClient, taskId: str
   const task = await tx.learningOperatorTask.findUnique({ where: { id: taskId } });
   if (!task) throw operatorError('NOT_FOUND', 404);
   return task;
+}
+export async function lockCompanionTurn(tx: Prisma.TransactionClient, turnId: string) {
+  await tx.$queryRaw`SELECT id FROM learning_companion_turns WHERE id = ${turnId} FOR UPDATE`;
+  const turn = await tx.learningCompanionTurn.findUnique({ where: { id: turnId } });
+  if (!turn) throw operatorError('NOT_FOUND', 404);
+  return turn;
 }
 export function assertOperatorLease(task: LearningOperatorTask, lease: OperatorLease, now = new Date()) {
   if (![1, 2].includes(task.workerSlot ?? 0) || task.ownerId !== lease.ownerId || task.leaseToken !== lease.leaseToken || task.workerSlot !== lease.workerSlot
@@ -105,19 +112,22 @@ export class OperatorTaskService {
       || evaluation.mode === 'AI_WORKFLOW' && !this.policy.providerEnabled)) throw operatorError('UNAVAILABLE', 503);
   }
 
-  async start(actor: TaskActor, input: { requestId: string; kind: string; goal?: string; consent?: unknown; sourceTaskId?: string }) {
+  async start(actor: TaskActor, input: { requestId: string; kind: string; goal?: string; consent?: unknown; sourceTaskId?: string }, binding?: CompanionTaskBinding) {
     const parsed = startOperatorTaskInputSchema.safeParse(input);
     if (!parsed.success) throw operatorError('INVALID_INPUT', 400);
     this.assertLearner(actor);
     const taskInput = parsed.data;
     const hash = operatorRequestHash(taskInput);
+    const goal = taskInput.kind === 'GOAL_TO_SKILLS' ? taskInput.goal : undefined;
     const storedInput = taskInput.kind === 'GOAL_TO_SKILLS' ? { ...taskInput, goal: maskOperatorGoal(taskInput.goal) } : taskInput;
     const evaluation = this.policy.evaluationProfile;
     return this.prisma.$transaction(async tx => {
       await operatorAdmissionLock(tx);
       const prior = await tx.learningOperatorTask.findUnique({ where: { ownerId_requestId: { ownerId: actor.userId, requestId: input.requestId } } });
       if (prior) {
-        if (prior.requestHash !== hash) throw operatorError('REQUEST_MISMATCH');
+        const priorPayload = prior.payload && typeof prior.payload === 'object' && !Array.isArray(prior.payload) ? prior.payload as Record<string, unknown> : null;
+        if (prior.ownerId !== actor.userId || prior.requestHash !== hash || binding && (prior.kind !== 'GOAL_TO_SKILLS' || !goal
+          || priorPayload?.goal !== goal && priorPayload?.goal !== maskOperatorGoal(goal))) throw operatorError('REQUEST_MISMATCH');
         return prior;
       }
       this.assertAdmission(actor);
@@ -127,6 +137,21 @@ export class OperatorTaskService {
       if (taskInput.kind === 'GOAL_TO_SKILLS' && this.policy.providerEnabled === false && evaluation?.mode === 'DETERMINISTIC'
         && taskInput.consent.termsVersion !== this.policy.version) throw operatorError('CONSENT_STALE');
       const now = new Date();
+      if (binding) {
+        if (taskInput.kind !== 'GOAL_TO_SKILLS') throw operatorError('INVALID_INPUT', 400);
+        await tx.$queryRaw`SELECT id FROM learning_companion_conversations WHERE id = ${binding.conversationId} FOR UPDATE`;
+        const conversation = await tx.learningCompanionConversation.findUnique({ where: { id: binding.conversationId } });
+        if (!conversation || conversation.ownerId !== actor.userId || conversation.status !== 'ACTIVE' || conversation.payloadExpiresAt <= now) {
+          throw operatorError('NOT_FOUND', 404);
+        }
+        const turn = await tx.learningCompanionTurn.findFirst({ where: { id: binding.turnId, conversationId: binding.conversationId, ownerId: actor.userId } });
+        const payload = turn?.input && typeof turn.input === 'object' && !Array.isArray(turn.input) ? turn.input as Record<string, unknown> : null;
+        const action = payload?.actionBinding && typeof payload.actionBinding === 'object' && !Array.isArray(payload.actionBinding)
+          ? payload.actionBinding as Record<string, unknown> : null;
+        if (!turn || turn.status !== 'COMPLETED' || turn.payloadExpiresAt <= now || payload?.kind !== 'ACTION_HANDOFF'
+          || action?.phase !== 'PREPARED' || action.requestHash !== binding.requestHash || action.operatorRequestId !== taskInput.requestId
+          || action.goal !== maskOperatorGoal(taskInput.goal) || payload.goal !== maskOperatorGoal(taskInput.goal)) throw operatorError('NOT_FOUND', 404);
+      }
       // Expiry is fenced before admission, never by GET. Payload expiry is independent.
       const expired = await tx.learningOperatorTask.findMany({ where: { status: { in: LIVE_OPERATOR_STATUSES }, expiresAt: { lte: now } }, take: this.policy.maxLiveTasks });
       for (const candidate of expired) {
@@ -142,9 +167,15 @@ export class OperatorTaskService {
         await tx.learningOperatorTask.update({ where: { id: task.id }, data: { status: 'EXPIRED', leaseToken: { increment: 1 }, workerSlot: null,
           leaseUntil: null, segmentStartedAt: null, metadataExpiresAt: this.metadataExpiry(task, now) } });
       }
-      const live = { status: { in: LIVE_OPERATOR_STATUSES } };
-      if (await tx.learningOperatorTask.count({ where: live }) >= this.policy.maxLiveTasks
-        || await tx.learningOperatorTask.count({ where: { ...live, ownerId: actor.userId } }) >= this.policy.maxActorTasks) throw operatorError('BUSY', 429);
+      const [admissionCounts] = await tx.$queryRaw<Array<{ globalTasks: number; globalTurns: number; actorTasks: number; actorTurns: number }>>`
+        SELECT
+          (SELECT count(*)::int FROM learning_operator_tasks WHERE status IN (${Prisma.join(LIVE_OPERATOR_STATUSES)}) ) AS "globalTasks",
+          (SELECT count(*)::int FROM learning_companion_turns WHERE status IN (${Prisma.join(['QUEUED', 'RUNNING'])}) ) AS "globalTurns",
+          (SELECT count(*)::int FROM learning_operator_tasks WHERE "ownerId" = ${actor.userId} AND status IN (${Prisma.join(LIVE_OPERATOR_STATUSES)}) ) AS "actorTasks",
+          (SELECT count(*)::int FROM learning_companion_turns WHERE "ownerId" = ${actor.userId} AND status IN (${Prisma.join(['QUEUED', 'RUNNING'])}) ) AS "actorTurns"
+      `;
+      if (!admissionCounts || admissionCounts.globalTasks + admissionCounts.globalTurns >= this.policy.maxLiveTasks
+        || admissionCounts.actorTasks + admissionCounts.actorTurns >= this.policy.maxActorTasks) throw operatorError('BUSY', 429);
       const uncertainWrite = await tx.learningOperatorOperation.findFirst({ where: { ownerId: actor.userId, status: { in: ['UNKNOWN', 'APPLYING'] } }, select: { id: true } });
       const unverifiedCommit = await tx.learningOperatorTask.findFirst({ where: { ownerId: actor.userId, status: 'PARTIAL', currentOperationId: { not: null } },
         select: { currentOperationId: true } });
@@ -206,24 +237,51 @@ export class OperatorTaskService {
         const elapsed = task.segmentStartedAt ? Math.max(0, now.getTime() - task.segmentStartedAt.getTime()) : 0;
         const activeUsedMs = Math.min(this.policy.maxActiveMs, task.activeUsedMs + elapsed);
         const exhausted = activeUsedMs >= this.policy.maxActiveMs || !task.currentOperationId && (task.decisionCount >= this.policy.maxCalls || task.toolCount >= this.policy.maxTools);
+        const unresolvedAttempt = await tx.learningOperatorUsageAttempt.findFirst({
+          where: { taskId: task.id, status: { in: ['PENDING', 'UNKNOWN'] } }, select: { id: true, status: true },
+        });
         const op = task.currentOperationId ? await tx.learningOperatorOperation.findUnique({ where: { id: task.currentOperationId } }) : null;
         const committed = op?.status === 'COMMITTED';
-        const terminal = task.expiresAt <= now || exhausted && !committed;
+        const uncertain = Boolean(unresolvedAttempt) && !committed;
+        const terminal = task.expiresAt <= now || (exhausted && !committed) || uncertain;
         if (terminal && task.currentOperationId) await tx.learningOperatorOperation.updateMany({ where: { id: task.currentOperationId, status: { in: PENDING_OPERATION_STATUSES } }, data: { status: 'REVOKED' } });
         await tx.learningOperatorTask.update({ where: { id: task.id }, data: { workerSlot: null, leaseUntil: null,
           leaseToken: { increment: 1 }, activeUsedMs, segmentStartedAt: null,
-          status: committed ? 'VERIFYING' : task.expiresAt <= now ? 'EXPIRED' : exhausted ? 'FAILED' : task.currentOperationId ? 'VERIFYING' : 'QUEUED',
+          status: committed ? 'VERIFYING' : task.expiresAt <= now ? 'EXPIRED' : exhausted ? 'FAILED' : uncertain ? 'UNKNOWN' : task.currentOperationId ? 'VERIFYING' : 'QUEUED',
           ...(terminal ? { metadataExpiresAt: this.metadataExpiry(task, now) } : {}),
           ...(committed ? { outcome: operatorJson({ status: 'APPLIED_UNVERIFIED', planId: op?.planId }) }
+            : uncertain ? { outcome: operatorJson({ reason: 'UNKNOWN_OUTCOME' }) }
             : exhausted && task.expiresAt > now ? { outcome: operatorJson({ reason: 'QUOTA_EXCEEDED' }) } : {}) } });
       }
+      const staleTurns = await tx.learningCompanionTurn.findMany({ where: { workerSlot: { not: null }, leaseUntil: { lte: now } }, take: 2 });
+      for (const candidate of staleTurns) {
+        const turn = await lockCompanionTurn(tx, candidate.id);
+        if (!turn.workerSlot || !turn.leaseUntil || turn.leaseUntil > now) continue;
+        const expired = turn.payloadExpiresAt <= now;
+        const uncertain = turn.dispatchState !== 'NOT_SENT';
+        const journal = turn.usageJournal && typeof turn.usageJournal === 'object' && !Array.isArray(turn.usageJournal)
+          ? turn.usageJournal as Record<string, unknown> : undefined;
+        await tx.learningCompanionTurn.update({ where: { id: turn.id }, data: {
+          status: expired ? uncertain ? 'UNKNOWN' : 'CANCELLED' : uncertain ? 'UNKNOWN' : 'QUEUED',
+          ...(expired || uncertain ? { input: Prisma.DbNull, result: Prisma.DbNull, cancelReceipt: Prisma.DbNull } : {}),
+          ...(expired && !uncertain ? { reason: 'EXPIRED' } : {}),
+          ...(uncertain ? { reason: 'UNKNOWN_OUTCOME' } : {}),
+          ...(uncertain && journal ? { usageJournal: operatorJson({ ...journal, phase: 'UNKNOWN' }) } : {}),
+          workerSlot: null, leaseUntil: null, leaseToken: { increment: 1 },
+        } });
+      }
       const busy = await tx.learningOperatorTask.findMany({ where: { workerSlot: { not: null } }, select: { workerSlot: true } });
-      const slot = Array.from({ length: this.policy.maxSlots }, (_, i) => i + 1).find(i => !busy.some(t => t.workerSlot === i));
+      const busyTurns = await tx.learningCompanionTurn.findMany({ where: { workerSlot: { not: null } }, select: { workerSlot: true } });
+      const slot = Array.from({ length: this.policy.maxSlots }, (_, i) => i + 1)
+        .find(i => !busy.some(t => t.workerSlot === i) && !busyTurns.some(t => t.workerSlot === i));
       if (!slot) return null;
       const task = await tx.learningOperatorTask.findFirst({ where: { workerSlot: null, expiresAt: { gt: now },
         status: { in: ['QUEUED', 'APPLY_QUEUED', 'VERIFYING'] } },
         orderBy: [{ acceptedAt: 'asc' }, { id: 'asc' }] });
       if (!task) return null;
+      const turn = await tx.learningCompanionTurn.findFirst({ where: { workerSlot: null, status: 'QUEUED', payloadExpiresAt: { gt: now } },
+        orderBy: [{ acceptedAt: 'asc' }, { id: 'asc' }], select: { id: true, ownerId: true, acceptedAt: true } });
+      if (turn && (turn.acceptedAt < task.acceptedAt || turn.acceptedAt.getTime() === task.acceptedAt.getTime() && turn.id.localeCompare(task.id) < 0)) return null;
       const row = await tx.learningOperatorTask.update({ where: { id: task.id }, data: {
         status: task.status === 'QUEUED' ? 'RUNNING' : task.status, workerSlot: slot, leaseToken: { increment: 1 },
         segmentStartedAt: now, heartbeatAt: now, leaseUntil: new Date(now.getTime() + this.policy.leaseMs),
@@ -295,6 +353,9 @@ export class OperatorTaskService {
       }
       if (!this.policy.enabled || task.expiresAt <= new Date()) throw operatorError('EXPIRED');
       if (task.taskRevision !== validInput.expectedTaskRevision) throw operatorError('STALE_TASK');
+      if (await tx.learningCompanionTurn.findFirst({ where: { ownerId: actor.userId, status: { in: ['QUEUED', 'RUNNING'] } }, select: { id: true } })) {
+        throw operatorError('BUSY', 429);
+      }
       const controlCount = Object.keys(controls).filter(key => key !== '__cancel').length;
       if (action !== 'confirm' && controlCount >= 32) throw operatorError('QUOTA_EXCEEDED', 429);
       const now = new Date();
@@ -332,9 +393,14 @@ export class OperatorTaskService {
         const checkpoint = (task.checkpoint ?? {}) as Record<string, unknown>;
         const op = await tx.learningOperatorOperation.findFirst({ where: { id: task.currentOperationId, taskId: id, ownerId: actor.userId } });
         const draft = op?.payload as { title?: string; skills?: { catalogRef?: { kind?: string; id?: string } }[] } | null;
-        if (op) nextCheckpoint = { ...checkpoint, currentProposal: { title: draft?.title,
-          skillRoadmapIds: draft?.skills?.flatMap(skill => skill.catalogRef?.kind === 'ROADMAP' && typeof skill.catalogRef.id === 'string' ? [skill.catalogRef.id] : []) ?? [] } };
-        else nextCheckpoint = checkpoint;
+        const context = checkpoint.context as Record<string, unknown> | undefined;
+        nextCheckpoint = { ...checkpoint,
+          ...(context ? { context: { ...context, candidates: {} } } : {}),
+          ...(Array.isArray(checkpoint.observations) ? { observations: checkpoint.observations.filter(row =>
+            typeof row !== 'object' || row === null || !('name' in row) || row.name !== 'preview_skills') } : {}),
+          ...(op ? { currentProposal: { title: draft?.title,
+            skillRoadmapIds: draft?.skills?.flatMap(skill => skill.catalogRef?.kind === 'ROADMAP' && typeof skill.catalogRef.id === 'string' ? [skill.catalogRef.id] : []) ?? [] } } : {}),
+        };
       }
       const confirmPayload = action === 'confirm' ? appendOperatorTaskMessage(oldPayload, { id: requestId, role: 'user',
         text: 'Xác nhận thao tác đã xem trước.', createdAt: now.toISOString() }) : undefined;
@@ -413,6 +479,9 @@ export class OperatorTaskService {
         || this.policy.providerEnabled && task.consentVersion !== this.policy.provider?.termsVersion
         || task.expiresAt <= now || task.workingExpiresAt <= now || !task.payload
         || task.decisionCount >= this.policy.maxCalls || task.toolCount >= this.policy.maxTools || task.activeUsedMs >= this.policy.maxActiveMs) throw operatorError('UNKNOWN_OUTCOME');
+      if (await tx.learningCompanionTurn.findFirst({ where: { ownerId: actor.userId, status: { in: ['QUEUED', 'RUNNING'] } }, select: { id: true } })) {
+        throw operatorError('BUSY', 429);
+      }
       const uncertainAttempt = await tx.learningOperatorUsageAttempt.findFirst({ where: { taskId: id, status: { in: ['PENDING', 'UNKNOWN'] } }, select: { id: true } });
       const otherUnknownWrite = await tx.learningOperatorOperation.findFirst({ where: { ownerId: actor.userId, status: { in: ['UNKNOWN', 'APPLYING'] } }, select: { id: true } });
       if (uncertainAttempt || otherUnknownWrite) throw operatorError('UNKNOWN_OUTCOME');

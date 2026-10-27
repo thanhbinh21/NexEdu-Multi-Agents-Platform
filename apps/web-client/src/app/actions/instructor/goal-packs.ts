@@ -1,8 +1,8 @@
 'use server';
 
 import type { CreatorContributionDraftMetadata, CreatorContributionMetadata } from '@lms/types';
-import { callApi } from '@/lib/api-client';
-import type { DraftAssistanceAbstentionDto } from '@/lib/draft-assistance-presentation';
+import { callApi } from '@/lib/server/api-client';
+import type { DraftAssistanceAbstentionDto } from '@/lib/creator/draft-assistance-presentation';
 
 export type CreatorGoalId = 'FOUNDATION' | 'INTERVIEW' | 'TECHNOLOGY_UPDATE';
 

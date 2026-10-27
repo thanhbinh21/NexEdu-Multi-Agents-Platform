@@ -1,5 +1,5 @@
 import { NextRequest } from 'next/server';
-import { invalidOperatorRequestId, operatorSchemas, parseOperatorBody, proxyOperator, validateOperatorTaskId, type StartOperatorTaskInput } from '@/lib/learning-operator-bff';
+import { invalidOperatorRequestId, operatorSchemas, parseOperatorBody, proxyOperator, validateOperatorTaskId, type StartOperatorTaskInput } from '@/lib/server/learning-operator-bff';
 
 export async function GET(request: NextRequest) {
   const params = request.nextUrl.searchParams;

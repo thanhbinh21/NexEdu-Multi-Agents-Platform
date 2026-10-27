@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('@/lib/api-client', () => ({ callApi: vi.fn() }));
+vi.mock('@/lib/server/api-client', () => ({ callApi: vi.fn() }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn(), revalidateTag: vi.fn() }));
 
-import { callApi } from '@/lib/api-client';
+import { callApi } from '@/lib/server/api-client';
 import {
   createCreatorLearningPathAction,
   reviewAdminCreatorLearningPathAction,

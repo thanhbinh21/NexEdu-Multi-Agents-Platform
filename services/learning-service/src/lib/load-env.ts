@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { validateAiEnvironment } from '../ai/ai-policy.js';
 
 export function loadLocalEnv(): void {
   const envPath = path.resolve(process.cwd(), '.env');
@@ -26,3 +27,4 @@ export function loadLocalEnv(): void {
 }
 
 loadLocalEnv();
+validateAiEnvironment();

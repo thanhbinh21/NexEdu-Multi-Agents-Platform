@@ -1,5 +1,24 @@
 // HTTP helpers
 export {
+  buildGeminiCountTokensBody,
+  DraftTextProviderAdapter,
+  isValidProviderJsonSchema,
+  ProviderAdapterError,
+  type DraftTextProviderRequest,
+  type DraftTextProviderResult,
+  type ProviderAdapterErrorCode,
+  type ProviderAttemptHttpStatus,
+  type ProviderAttemptMetadata,
+  type ProviderCandidate,
+  type ProviderDataClassification,
+  type ProviderJsonSchema,
+  type ProviderName,
+  type ProviderRateLimits,
+  type SafeProviderCode,
+  type ProviderUsage,
+} from './ai/text-provider';
+
+export {
   decodeJwtPayload,
   isDirectJwtFallbackAllowed,
   readHeaderValue,

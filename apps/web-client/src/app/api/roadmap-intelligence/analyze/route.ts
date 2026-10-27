@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server';
 import type { CareerAnalysisInput, CareerAnalysisResult } from '@lms/types';
-import { proxyPersonalApi, readPersonalJson, validatePersonalMutation } from '@/lib/personal-roadmap-bff';
+import { proxyPersonalApi, readPersonalJson, validatePersonalMutation } from '@/lib/server/personal-roadmap-bff';
 
 const MAX_CAREER_BODY_BYTES = 128 * 1024;
 

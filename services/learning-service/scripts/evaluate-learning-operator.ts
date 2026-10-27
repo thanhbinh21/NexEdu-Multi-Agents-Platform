@@ -3,6 +3,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { driveEvaluationScenario } from './learning-operator-evaluation-scenarios.js';
+import { AI_POLICY } from '../src/ai/ai-policy.js';
 
 type Case = {
   id: string; stage: 'GROUNDING' | 'TASK'; split: 'DEV' | 'HOLDOUT'; category: string;
@@ -296,6 +297,7 @@ export function evaluateStage(manifest: Manifest, cases: Case[], rows: Row[], st
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const root = resolve(scriptDir, '../../..');
 const frozenSourcePaths = ['services/learning-service/scripts/evaluate-learning-operator.ts',
+  'services/learning-service/src/ai/ai-policy.ts',
   'services/learning-service/scripts/learning-operator-evaluation-scenarios.ts',
   'services/learning-service/scripts/learning-operator-quota.ts',
   'services/learning-service/src/learning-operator/operator-runner.service.ts',
@@ -318,7 +320,8 @@ async function profileContext() {
   } catch { /* normal development configuration can be injected by the shell */ }
   const configured = { ...env };
   for (const [key, value] of Object.entries(process.env)) if (key.startsWith('NEXEDU_OPERATOR_') && !/(?:API_KEY|SECRET|PASSWORD)$/u.test(key)) configured[key] = value!;
-  return { hash: sha256(JSON.stringify(configured)), profileVersion: configured.NEXEDU_OPERATOR_PROFILE_VERSION ?? null };
+  return { hash: sha256(JSON.stringify(configured)), profileVersion:
+    configured.NEXEDU_OPERATOR_APPROVED_POLICY === AI_POLICY.operator.approvalVersion ? AI_POLICY.operator.profileVersion : null };
 }
 function arg(name: string) { const index = process.argv.indexOf(name); return index >= 0 ? process.argv[index + 1] : undefined; }
 function flag(name: string) { return process.argv.includes(name); }

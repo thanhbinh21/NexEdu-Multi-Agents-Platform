@@ -51,51 +51,78 @@ export async function setSession(
   sessionData: Record<string, any>,
   ttlSeconds: number = SESSION_TTL_SECONDS,
 ) {
-  if (!redisClient) {
-    logger.warn({ userId }, 'Redis chua ket noi — skip setSession');
+  if (!redisClient?.isReady) {
+    logger.warn({ userId }, 'Auth session cache unavailable; skipping session cache write');
     return;
   }
 
-  const key = `session:${userId}`;
-  await redisClient.setEx(key, ttlSeconds, JSON.stringify(sessionData));
-  logger.debug({ userId }, 'Session da luu vao Redis');
+  try {
+    await redisClient.setEx('session:' + userId, Math.max(1, ttlSeconds), JSON.stringify(sessionData));
+    logger.debug({ userId }, 'Session da luu vao Redis');
+  } catch {
+    logger.warn({ userId }, 'Auth session cache write failed');
+  }
 }
 
 /** Lay session tu Redis */
 export async function getSession(userId: string): Promise<Record<string, any> | null> {
-  if (!redisClient) {
-    logger.warn({ userId }, 'Redis chua ket noi — skip session check');
+  if (!redisClient?.isReady) {
+    logger.warn({ userId }, 'Auth session cache unavailable; skipping session cache read');
     return null;
   }
 
-  const key = `session:${userId}`;
-  const data = await redisClient.get(key);
-
-  if (!data) {
-    logger.debug({ userId }, 'Session khong tim thay');
+  try {
+    const data = await redisClient.get('session:' + userId);
+    if (!data) return null;
+    return JSON.parse(data);
+  } catch {
+    logger.warn({ userId }, 'Auth session cache read failed');
     return null;
   }
-
-  return JSON.parse(data);
 }
 
 /** Xoa session (logout) */
 export async function deleteSession(userId: string) {
-  if (!redisClient) {
-    logger.warn({ userId }, 'Redis chua ket noi — skip deleteSession');
+  if (!redisClient?.isReady) {
+    logger.warn({ userId }, 'Auth session cache unavailable; skipping session cache delete');
     return;
   }
 
-  const key = `session:${userId}`;
-  await redisClient.del(key);
-  logger.debug({ userId }, 'Session da xoa');
+  try {
+    await redisClient.del('session:' + userId);
+    logger.debug({ userId }, 'Session da xoa');
+  } catch {
+    logger.warn({ userId }, 'Auth session cache delete failed');
+  }
 }
-
 /** Dong ket noi Redis */
 export async function closeRedis() {
   if (redisClient) {
     await redisClient.quit();
     redisClient = null;
     logger.info('Redis da dong ket noi');
+  }
+}
+
+export function getRedisClient(): RedisClientType | null {
+  return redisClient;
+}
+
+export async function markRefreshTokenRotated(tokenHash: string, ttlSeconds: number): Promise<boolean> {
+  if (!redisClient?.isReady) return false;
+  try {
+    return (await redisClient.set(`auth:refresh-rotated:${tokenHash}`, '1', { EX: Math.max(1, ttlSeconds) })) === 'OK';
+  } catch {
+    return false;
+  }
+}
+
+/** null means Redis is unavailable, false means the token was never rotated here. */
+export async function wasRefreshTokenRotated(tokenHash: string): Promise<boolean | null> {
+  if (!redisClient?.isReady) return null;
+  try {
+    return (await redisClient.get(`auth:refresh-rotated:${tokenHash}`)) === '1';
+  } catch {
+    return null;
   }
 }

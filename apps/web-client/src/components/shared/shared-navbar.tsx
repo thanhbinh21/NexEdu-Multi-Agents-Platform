@@ -26,6 +26,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { logout } from '@/lib/redux/authSlice';
 import { useAppDispatch, useAppSelector } from '@/lib/redux/hooks';
 import { cn } from '@/lib/utils';
+import { authToast } from '@/components/ui/toast';
 import { NotificationBell } from './notification-bell';
 import { useHydrated } from '@/hooks/use-hydrated';
 import { withReturnIntent } from '@/lib/return-intent';
@@ -116,8 +117,11 @@ export function SharedNavbar() {
   }, [closeMobileMenu, mobileOpen]);
 
   const handleLogout = async () => {
-    await logoutAction();
+    const result = await logoutAction();
     dispatch(logout());
+    authToast(result.serverRevoked ? 'success' : 'warning', 'Đã đăng xuất', result.serverRevoked
+      ? 'Phiên đăng nhập đã được kết thúc.'
+      : 'Phiên đã được xóa trên thiết bị này. Máy chủ chưa xác nhận thu hồi phiên.');
     router.push('/login');
   };
 

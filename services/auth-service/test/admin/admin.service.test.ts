@@ -64,6 +64,10 @@ describe('AdminService password reset session revocation', () => {
     $executeRawUnsafe: vi.fn(),
     user: { findUnique: vi.fn(), update: vi.fn() },
     refreshToken: { deleteMany: vi.fn() },
+    passwordResetToken: { updateMany: vi.fn() },
+    authChallenge: { updateMany: vi.fn() },
+    googleOAuthState: { updateMany: vi.fn() },
+    googleOAuthHandoff: { updateMany: vi.fn() },
   };
   const prisma = {
     $transaction: vi.fn(async (callback: (transaction: typeof tx) => unknown) => callback(tx)),
@@ -87,9 +91,21 @@ describe('AdminService password reset session revocation', () => {
       'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', 'auth-session:user:creator-1',
     );
     expect(tx.user.update).toHaveBeenCalledWith({
-      where: { id: 'creator-1' }, data: { password: expect.any(String) },
+      where: { id: 'creator-1' }, data: { password: expect.any(String), passwordSetAt: expect.any(Date), authVersion: { increment: 1 } },
     });
     expect(tx.refreshToken.deleteMany).toHaveBeenCalledWith({ where: { userId: 'creator-1' } });
+    expect(tx.passwordResetToken.updateMany).toHaveBeenCalledWith({
+      where: { userId: 'creator-1', usedAt: null }, data: { usedAt: expect.any(Date) },
+    });
+    expect(tx.authChallenge.updateMany).toHaveBeenCalledWith({
+      where: { userId: 'creator-1', consumedAt: null }, data: { consumedAt: expect.any(Date) },
+    });
+    expect(tx.googleOAuthState.updateMany).toHaveBeenCalledWith({
+      where: { userId: 'creator-1', consumedAt: null }, data: { consumedAt: expect.any(Date) },
+    });
+    expect(tx.googleOAuthHandoff.updateMany).toHaveBeenCalledWith({
+      where: { userId: 'creator-1', consumedAt: null }, data: { consumedAt: expect.any(Date) },
+    });
     expect(auditMock.writeAuditLog).toHaveBeenCalledWith(expect.objectContaining({
       actorId: 'admin-1', actorRole: 'ADMIN', action: 'USER_PASSWORD_RESET', resourceId: 'creator-1',
       payload: { passwordReset: true, method: 'ADMIN_RESET' }, traceId: 'trace-password-reset',

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ServiceUnavailableException } from '@nestjs/common';
-import { getCatalogSelectionSnapshot, getCreatorResourceManifest, getCourseById, getCourseCurriculum, getCourseVersionById, getGoalPackVersionLifecycle } from '../../src/lib/course-client.js';
+import { getCatalogSelectionSnapshot, getCreatorResourceManifest, getCourseById, getCourseCurriculum, getCourseVersionById, getGoalPackVersionLifecycle, getLessonCompanionContext } from '../../src/lib/course-client.js';
 
 function response(status: number, data?: unknown) {
   return new Response(JSON.stringify({ success: status < 400, code: status, message: 'test response', data, trace_id: 'trace-course-test' }), {
@@ -70,6 +70,46 @@ describe('Course client availability semantics', () => {
     await expect(getCatalogSelectionSnapshot('catalog-v1', { throwOnUnavailable: true })).rejects.toBeInstanceOf(ServiceUnavailableException);
   });
 
+  it('loads bounded context for one exact CourseVersion and LessonVersion', async () => {
+    const data = {
+      courseId: 'course-1', courseVersionId: 'version-1', lessonVersionId: 'lesson-version-1',
+      stableLessonKey: 'lesson:lesson-1', title: 'Pinned lesson', kind: 'ARTICLE', contentHash: 'a'.repeat(64),
+      fragments: [{ locator: 'article:body', text: 'Exact pinned text', sourceKind: 'ARTICLE', artifactId: 'lesson-version-1', contentHash: 'a'.repeat(64) }],
+      providerUse: { eligible: false, basisIds: [] },
+    };
+    const signal = new AbortController().signal;
+    const fetchMock = vi.fn().mockResolvedValue(response(200, data));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(getLessonCompanionContext('version-1', 'lesson-version-1', signal)).resolves.toEqual(data);
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain('/internal/course-versions/version-1/lessons/lesson-version-1/companion-context');
+    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ signal, headers: { 'x-internal-call': 'learning-service' } });
+  });
+
+  it('rejects a Course context payload with mismatched exact identifiers', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response(200, {
+      courseId: 'course-1', courseVersionId: 'other-version', lessonVersionId: 'lesson-version-1',
+      stableLessonKey: 'lesson:lesson-1', title: 'Pinned lesson', kind: 'ARTICLE', contentHash: 'a'.repeat(64),
+      fragments: [], providerUse: { eligible: false, basisIds: [] },
+    })));
+
+    await expect(getLessonCompanionContext('version-1', 'lesson-version-1', new AbortController().signal))
+      .rejects.toBeInstanceOf(ServiceUnavailableException);
+  });
+
+  it('rejects unexpected resource URLs and provider-eligibility fields in context data', async () => {
+    const safe = {
+      courseId: 'course-1', courseVersionId: 'version-1', lessonVersionId: 'lesson-version-1',
+      stableLessonKey: 'lesson:lesson-1', title: 'Pinned lesson', kind: 'ARTICLE', contentHash: 'a'.repeat(64),
+      fragments: [], providerUse: { eligible: false, basisIds: [] },
+      videoUrl: 'https://signed.example/token',
+    };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response(200, safe)));
+
+    await expect(getLessonCompanionContext('version-1', 'lesson-version-1', new AbortController().signal))
+      .rejects.toBeInstanceOf(ServiceUnavailableException);
+  });
+
   it('keeps lifecycle missing distinct from an owner outage or a foreign version', async () => {
     vi.stubGlobal('fetch', vi.fn()
       .mockResolvedValueOnce(response(404, null))
@@ -108,6 +148,22 @@ describe('Course client availability semantics', () => {
     const error = await getCourseById('course-1', { throwOnUnavailable: true }).catch((reason) => reason);
     expect(error).toBeInstanceOf(ServiceUnavailableException);
     expect(error.getStatus()).toBe(503);
+  });
+
+  it('aborts an in-flight Course lookup when its caller deadline expires', async () => {
+    let requestSignal: AbortSignal | undefined;
+    vi.stubGlobal('fetch', vi.fn((_url: string, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+      requestSignal = init?.signal as AbortSignal;
+      requestSignal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
+    })));
+    const controller = new AbortController();
+    const lookup = getCourseById('course-1', { throwOnUnavailable: true, signal: controller.signal });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(requestSignal?.aborted).toBe(false);
+    controller.abort();
+    expect(requestSignal?.aborted).toBe(true);
+    await expect(lookup).rejects.toBeInstanceOf(ServiceUnavailableException);
   });
 
   it('requires the current Course error envelope to confirm a strict-mode 404', async () => {

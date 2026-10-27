@@ -21,7 +21,7 @@ import { vi } from 'date-fns/locale';
 import { useRouter } from 'next/navigation';
 import { useAppSelector } from '@/lib/redux/hooks';
 import { toast } from '@/components/ui/toast';
-import { resolveNotificationTarget } from '@/lib/notification-target';
+import { resolveNotificationTarget } from '@/lib/notifications/notification-target';
 
 export function NotificationBell() {
   const { user } = useAppSelector((state) => state.auth);

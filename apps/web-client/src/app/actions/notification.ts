@@ -1,6 +1,6 @@
 'use server';
 
-import { callApi } from '@/lib/api-client';
+import { callApi } from '@/lib/server/api-client';
 
 const NOTIFICATION_PREFIX =
   process.env.NEXT_PUBLIC_NOTIFICATION_PREFIX || '/notification';

@@ -5,46 +5,71 @@ import { logger } from '@lms/logger';
 // Key prefix 'cache:' ngan tranh xung dot voi session keys ('session:').
 let cacheClient: RedisClientType | null = null;
 let isConnected = false;
+let initPromise: Promise<void> | null = null;
 
-/** Khoi tao ket noi Redis cho cache layer */
+const STARTUP_CONNECT_TIMEOUT_MS = 5000;
+
+/** Khoi tao ket noi Redis cho cache layer voi bounded timeout de tranh treo bootstrap */
 export async function initCache(redisUrl: string): Promise<void> {
-  if (cacheClient) return;
+  if (cacheClient && isConnected) return;
+  if (initPromise) return initPromise;
 
-  // Upstash dung rediss:// (TLS) — bat TLS tu dong theo URL scheme
-  cacheClient = createClient({
-    url: redisUrl,
-    socket: {
-      tls: redisUrl.startsWith('rediss://'),
-      reconnectStrategy: (retries) => {
-        if (retries > 3) {
-          logger.warn('[Cache Redis] Qua 3 lan retry ket noi that bai — ngung thu lai de tranh spam log');
-          return false; // Ngung retry vo tan khi Redis host khong ton tai
-        }
-        return Math.min(retries * 500, 2000);
-      },
-    },
-  }) as RedisClientType;
+  initPromise = (async () => {
+    try {
+      if (!cacheClient) {
+        // Upstash dung rediss:// (TLS) — bat TLS tu dong theo URL scheme
+        cacheClient = createClient({
+          url: redisUrl,
+          socket: {
+            tls: redisUrl.startsWith('rediss://'),
+            reconnectStrategy: (retries) => {
+              // Bounded reconnect backoff to gracefully recover when Upstash serverless closes idle sockets
+              return Math.min(retries * 500, 3000);
+            },
+          },
+        }) as RedisClientType;
 
-  cacheClient.on('error', (err: Error) => {
-    // Log loi nhung khong throw — cache loi khong duoc crash service
-    logger.error({ err: err.message }, '[Cache] Redis error');
-    isConnected = false;
-  });
+        cacheClient.on('error', (err: Error) => {
+          // Log loi nhung khong throw — cache loi khong duoc crash service
+          logger.error({ err: err.message }, '[Cache] Redis error');
+          isConnected = false;
+        });
 
-  cacheClient.on('connect', () => {
-    logger.info('[Cache] Redis connected');
-    isConnected = true;
-  });
+        cacheClient.on('connect', () => {
+          logger.info('[Cache] Redis socket connected');
+        });
 
-  cacheClient.on('reconnecting', () => {
-    logger.warn('[Cache] Redis reconnecting...');
-  });
+        cacheClient.on('reconnecting', () => {
+          logger.warn('[Cache] Redis reconnecting...');
+          isConnected = false;
+        });
 
-  cacheClient.on('ready', () => {
-    isConnected = true;
-  });
+        cacheClient.on('ready', () => {
+          logger.info('[Cache] Redis ready');
+          isConnected = true;
+        });
 
-  await cacheClient.connect();
+        cacheClient.on('end', () => {
+          isConnected = false;
+        });
+      }
+
+      // Bounded initial connect wait: if Redis is unreachable at startup, don't hang service bootstrap
+      const timeoutPromise = new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error('Redis connection timed out at startup')), STARTUP_CONNECT_TIMEOUT_MS)
+      );
+
+      await Promise.race([cacheClient.connect(), timeoutPromise]);
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err);
+      logger.warn({ err: message }, '[Cache] Redis initial connect failed or timed out; will retry in background');
+      isConnected = false;
+    } finally {
+      initPromise = null;
+    }
+  })();
+
+  return initPromise;
 }
 
 /**
@@ -133,13 +158,13 @@ export async function cachePing(): Promise<boolean> {
 
 /** Tra ve Redis client cho cac read model can thao tac set/sorted-set rieng. */
 export function getCacheClient(): RedisClientType | null {
-  if (!cacheClient || !isConnected) return null;
+  if (!cacheClient || !isConnected || !cacheClient.isReady) return null;
   return cacheClient;
 }
 
 /** Kiem tra cache da san sang de tranh read model lam crash service khi Redis loi. */
 export function isCacheReady(): boolean {
-  return Boolean(cacheClient && isConnected);
+  return Boolean(cacheClient && isConnected && cacheClient.isReady);
 }
 
 /** Dong ket noi Redis khi shutdown service */

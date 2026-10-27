@@ -1,6 +1,10 @@
 ﻿# NexEdu Agent 1 — điểm đọc chính
 
+> Updated 2026-10-25: Operator resolves all eligible Skill Roadmaps from the current published Course Catalog. NEXEDU_OPERATOR_MANIFEST_IDS and fixed ID allowlists are retired. Search/read/preview and owner apply reload current snapshots; source fingerprints, confirmation and owner-write checks remain mandatory. Role Roadmaps retain their separate owner flow. Java/SQL/Python limits in old evidence are historical fixture restrictions. manifestVersion remains a persisted-task compatibility label, not Catalog authorization.
+
 **Cập nhật 2026-10-23 — final audit và documentation closeout.** Agent 1 là Personal Learning Operator trong Learning Service: mục tiêu học công nghệ → tìm 1–3 public Skill → native SKILLS preview → learner xác nhận → My Roadmap. Gemini-first là hướng hiện hành; dừng benchmark/tuning Groq. Agent 2, MCP và các chức năng mới không thuộc closeout này.
+
+**Bổ sung 2026-10-24 — AI Learning Companion (Plan 1 PARTIAL):** Agent 1 hiện tại và AI Learning Companion có phạm vi tài liệu riêng. Companion có Master Roadmap và 4 Implementation Plan theo capability/dependency. PO đã authorize development cho Plan 1 (Chatbot Foundation & NexEdu Knowledge; Gemini Live core verified GENERAL + NexEdu links, 7/9 completed, 2 UNKNOWN; Plan 2–4 NOT STARTED). **WP07 Agent 1 vẫn PARTIAL**.
 
 ## Đọc theo thứ tự
 
@@ -8,7 +12,12 @@
 |---|---|
 | [Master Product Plan](../roadmap/MASTER-PRODUCT-PLAN.md) §0, §10–11 | Authority cho product model, phạm vi được authorize và phase/qualification gates. |
 | [Technical Architecture](TECHNICAL-ARCHITECTURE.md) | Mô tả implementation hiện tại, owner boundary, API/state/config và quyết định còn hiệu lực; thay bộ proposal 20/10 trong vai trò giải thích kiến trúc hiện hành. |
-| [Implementation Plan Agent 1](IMPLEMENTATION-PLAN-AGENT-1.md) | **Plan active duy nhất:** final findings, bằng chứng, ưu tiên, dependency, acceptance, Manual UAT và điều kiện đóng Agent 1. Cập nhật tiến độ tại đây, không tạo plan/audit tiếp theo. |
+| [Implementation Plan Agent 1](IMPLEMENTATION-PLAN-AGENT-1.md) | **Plan active cho Agent 1 hiện tại:** final findings, bằng chứng, ưu tiên, dependency, acceptance, Manual UAT và điều kiện đóng Agent 1. Cập nhật tiến độ Agent 1 tại đây. |
+| [AI Learning Companion Master Roadmap](AI-LEARNING-COMPANION-ROADMAP.md) | Vision, phạm vi/kiến trúc chung, dependencies/milestones/status, safety floors và PO decisions; điều hướng 4 plan dưới đây. Không thay product authority hoặc nghiệm thu Agent 1. |
+| [Companion Plan 1 — Chatbot Foundation & NexEdu Knowledge](IMPLEMENTATION-PLAN-COMPANION-1-CHATBOT-KNOWLEDGE.md) | **MVP/P0 (PARTIAL — GEMINI LIVE CORE VERIFIED):** Q&A hữu ích, passages/citations/related resources, consent/simple UI, durable turn/admission/privacy foundation; 7/9 turns completed, 2 UNKNOWN; Plan 2–4 NOT STARTED. |
+| [Companion Plan 2 — Conversation & Agent Integration](IMPLEMENTATION-PLAN-COMPANION-2-CONVERSATION-AGENT.md) | **MVP/P0:** history/navigation/context continuity và handoff native Agent 1; cùng Plan 1 hoàn tất MVP scope, không đóng hộ WP07. |
+| [Companion Plan 3 — Contextual Learning & Practice](IMPLEMENTATION-PLAN-COMPANION-3-CONTEXT-PRACTICE.md) | **Sau MVP/P1:** explicit My Roadmap/Skill/Item/lesson context và informal practice, acceptance riêng từng capability; không official mastery/assessment write. |
+| [Companion Plan 4 — Multimodal & Personalization](IMPLEMENTATION-PLAN-COMPANION-4-MULTIMODAL-PERSONALIZATION.md) | **Ảnh P1; memory/retrieval P2 có evidence gate:** private image Q&A, explicit preferences và measured search experiments; không buộc triển khai cả ba. |
 | [Execution Ledger](WP00-EXECUTION-LEDGER.md) | Hồ sơ thực thi theo ngày; đọc Part 15 cho checkpoint Gemini ngày 23/10. Các Part cũ giữ đúng trạng thái tại thời điểm ghi nhận. Không là backlog hoặc authorization mới. |
 | [Historical audit](archive/AGENT-1-END-TO-END-AUDIT.md) và [raw evidence](../evidence/agent1/) | Truy vết kết quả, thất bại, provenance và giới hạn; không thay verdict của final plan hoặc viết lại kết quả cũ. |
 
@@ -47,5 +56,5 @@ These bundles do not establish qualification PASS or authorize replay. ADRs, res
 
 ## Duy trì sau bàn giao
 
-Chỉ sửa kiến trúc khi implementation đổi và cập nhật disposition của task trong plan active sau kiểm chứng thực tế. Append kết quả thực thi vào ledger hiện có; giữ lịch sử và liên kết thay vì tạo “final audit/plan” mới. Audit tài liệu này không authorize code changes, provider calls, migration/reset, commit, deploy, serving hoặc phase closure.
+Chỉ sửa kiến trúc khi implementation đổi và cập nhật disposition Agent 1 trong plan của Agent 1 sau kiểm chứng thực tế. Companion cập nhật milestone/link tại Master Roadmap, work package/technical disposition tại plan con sở hữu; không đổ backlog mới vào plan Agent 1 hoặc ledger, không tạo plan/audit/recap trùng lặp. Đọc Master + một plan được giao, mặc định theo thứ tự 1 → 2 → 3 → 4; Plan 1 + 2 là MVP, nhánh P1/P2 có acceptance/gates riêng. Ledger và historical evidence giữ nguyên trong lượt tái cấu trúc này. Các tài liệu không tự authorize code changes, provider calls, migration/reset, commit, deploy, serving hoặc phase closure.
 

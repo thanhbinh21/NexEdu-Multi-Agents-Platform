@@ -1,0 +1,420 @@
+import { test, expect, type Page } from '@playwright/test';
+import { companionTurnViewSchema } from '../../../packages/types/src/learning-companion';
+
+const scripted = process.env.E2E_COMPANION_SCRIPTED === 'true';
+const live = process.env.E2E_COMPANION_LIVE === 'true';
+const origin = process.env.E2E_BASE_URL || 'http://localhost:3000';
+test.use({ trace: 'off', screenshot: 'off', video: 'off' });
+
+test('Companion UI recovery matrix uses synthetic responses without provider calls', async ({ page }) => {
+  test.skip(process.env.E2E_COMPANION_UI_MATRIX !== 'true', 'Explicit UI-only transport simulation; no Gemini evidence.');
+  test.setTimeout(90_000);
+  await login(page);
+  const capabilities = (await (await page.request.get('/api/learning-companion/capabilities')).json()).data;
+  expect(capabilities.enabled).toBe(true);
+  const conversationId = '39e2733a-2641-48e7-a5d3-4c1309354fe3';
+  const turnId = '1dd93098-b7f3-43a0-8aca-55bdb94551ae';
+  let turns: unknown[] = [];
+  let turnPosts = 0;
+  let quota = true;
+  await page.route('**/api/learning-companion/**', async route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    let status = 200;
+    let data: unknown = path.endsWith('/capabilities') ? capabilities
+      : { conversationId, revision: 2, status: 'ACTIVE', turns, nextCursor: null };
+    if (request.method() === 'POST' && path.endsWith('/conversations')) data = { conversationId, revision: 1 };
+    if (request.method() === 'POST' && path.endsWith('/turns')) {
+      turnPosts++;
+      if (quota) { status = 429; data = { reason: 'PROVIDER_QUOTA_EXCEEDED' }; }
+      else {
+        status = 202; data = { conversationId, turnId, revision: 2 };
+        turns = [{ turnId, sequence: 1, status: 'UNKNOWN', revision: 2,
+          createdAt: new Date().toISOString(), reason: 'PROVIDER_TIMEOUT_UNKNOWN' }];
+      }
+    }
+    if (request.method() === 'DELETE') data = { conversationId, revision: 3, status: 'DELETED', turns: [], nextCursor: null };
+    await route.fulfill({ status, json: { success: status < 400, code: status, message: 'Synthetic UI verification', data, trace_id: '' } });
+  });
+  await page.reload();
+  const composer = page.getByRole('textbox', { name: 'Câu hỏi về công nghệ' });
+  await composer.fill('Giải thích Java');
+  await composer.dispatchEvent('keydown', { key: 'Enter', code: 'Enter', isComposing: true });
+  expect(turnPosts).toBe(0);
+  await page.getByRole('button', { name: 'Gửi câu hỏi', exact: true }).click();
+  await page.getByRole('button', { name: 'Để sau', exact: true }).click();
+  await expect(composer).toHaveValue('Giải thích Java');
+  expect(turnPosts).toBe(0);
+  await page.getByRole('button', { name: 'Gửi câu hỏi', exact: true }).click();
+  await page.getByRole('button', { name: 'Đồng ý và tiếp tục', exact: true }).click();
+  await expect(page.getByRole('alert').filter({ hasText: 'hết quota' })).toBeVisible();
+  await expect(composer).toHaveValue('Giải thích Java');
+  expect(turnPosts).toBe(1);
+  quota = false;
+  await page.getByRole('button', { name: 'Gửi câu hỏi', exact: true }).click();
+  await expect(page.getByText('Gemini đã quá thời gian trả lời', { exact: false })).toBeVisible();
+  await page.reload();
+  await expect(page.getByText('hệ thống không tự gửi lại lượt này.', { exact: false })).toBeVisible();
+  expect(turnPosts).toBe(2);
+  turns = [{ turnId, sequence: 1, status: 'COMPLETED', revision: 3, createdAt: new Date().toISOString(),
+    inputText: 'Hiển thị code', answerOrigin: 'GEMINI', result: {
+      blocks: [{ text: '<img src=x onerror=alert(1)>\n```java\nSystem.out.println(6);\n```', evidence: 'GENERAL', citationRefs: [] }],
+      supportingSources: [], relatedResources: [], groundingStatus: 'GENERAL',
+    } }];
+  await page.reload();
+  await expect(page.locator('article pre code')).toContainText('System.out.println(6);');
+  await expect(page.locator('article img, article script')).toHaveCount(0);
+  await expect(page.locator('article')).toContainText('<img src=x onerror=alert(1)>');
+  await page.setViewportSize({ width: 360, height: 780 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.getByRole('button', { name: 'Xóa hội thoại hiện tại', exact: true }).click();
+  await page.getByRole('button', { name: 'Xóa hội thoại', exact: true }).click();
+  await expect(page.locator('article')).toHaveCount(0);
+  expect(turnPosts).toBe(2);
+  console.log(JSON.stringify({ evidence: 'SYNTHETIC_UI_NO_PROVIDER', consent: true, ime: true, quotaDraft: true,
+    timeoutUnknown: true, refreshNoRedispatch: true, escapedCode: true, mobile: true, deletion: true }));
+});
+
+async function login(page: Page) {
+  await page.goto(new URL('/login?returnTo=%2Fmy-roadmaps%2Foperator', origin).toString());
+  await page.getByLabel('Email', { exact: true }).fill(process.env.E2E_STUDENT_FREE_EMAIL!);
+  await page.locator('input[type="password"]').fill(process.env.E2E_PASSWORD!);
+  await page.locator('button[type="submit"]').click();
+  await page.waitForURL(url => url.pathname === '/my-roadmaps/operator');
+}
+
+test('Companion safe-off keeps manual learning available and sends no turn', async ({ page }) => {
+  test.skip(scripted || live, 'This check requires the default disabled development process.');
+  let mutations = 0;
+  page.on('request', request => { if (request.url().includes('/api/learning-companion/conversations') && request.method() !== 'GET') mutations++; });
+  await login(page);
+  await expect(page.getByText('AI hiện chưa được mở cho tài khoản này.')).toBeVisible();
+  await page.getByRole('button', { name: 'Java là gì?', exact: true }).click();
+  await expect(page.getByRole('textbox', { name: 'Câu hỏi về công nghệ' })).toHaveValue('Java là gì?');
+  await expect(page.getByRole('button', { name: 'Gửi câu hỏi', exact: true })).toBeDisabled();
+  await expect(page.getByRole('link', { name: 'Khám phá Roadmap', exact: true })).toHaveAttribute('href', '/roadmaps');
+  expect(mutations).toBe(0);
+});
+
+test('scripted development Java journey preserves consent, real resources, refresh and owner deletion', async ({ page, context }) => {
+  test.skip(!scripted, 'Scripted preview requires explicit development configuration; no live inference.');
+  test.setTimeout(90_000);
+  let conversationId: string | undefined;
+  let turnPosts = 0;
+  page.on('request', request => { if (/\/turns$/.test(new URL(request.url()).pathname) && request.method() === 'POST') turnPosts++; });
+  try {
+    await login(page);
+    await expect(page.getByText('Bản minh họa development:', { exact: false })).toBeVisible();
+    const composer = page.getByRole('textbox', { name: 'Câu hỏi về công nghệ' });
+    await composer.fill('Java là gì?');
+    await composer.dispatchEvent('keydown', { key: 'Enter', code: 'Enter', isComposing: true });
+    expect(turnPosts).toBe(0);
+    await page.getByRole('button', { name: 'Gửi câu hỏi', exact: true }).click();
+    const consent = page.getByRole('dialog', { name: 'Trước khi trò chuyện với AI' });
+    await expect(consent).toBeVisible();
+    await expect(consent).toContainText('Không gửi dữ liệu đến Gemini');
+    await page.getByRole('button', { name: 'Để sau', exact: true }).click();
+    await expect(composer).toHaveValue('Java là gì?');
+    expect(turnPosts).toBe(0);
+    await page.getByRole('button', { name: 'Gửi câu hỏi', exact: true }).click();
+    await page.getByRole('button', { name: 'Đồng ý và tiếp tục', exact: true }).click();
+    await expect(page.getByText('Java Virtual Machine (JVM)', { exact: false })).toBeVisible({ timeout: 25_000 });
+    conversationId = new URL(page.url()).searchParams.get('conversation') ?? undefined;
+    expect(conversationId).toBeTruthy();
+    await expect(page.getByRole('heading', { name: 'Học thêm trên NexEdu', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Nguồn hỗ trợ câu trả lời', exact: true })).toHaveCount(0);
+    const resource = page.locator('article a[href^="https://"]').first();
+    await expect(resource).toBeVisible();
+    const href = await resource.getAttribute('href');
+    expect(href).toMatch(/^https:\/\//);
+    const learningPage = await context.newPage();
+    await learningPage.goto(href!, { waitUntil: 'domcontentloaded' });
+    expect(new URL(learningPage.url()).protocol).toBe('https:');
+    await learningPage.close();
+    expect(turnPosts).toBe(1);
+    let resume!: () => void;
+    const resumeGate = new Promise<void>(resolve => { resume = resolve; });
+    await page.route(`**/api/learning-companion/conversations/${conversationId}?*`, async route => { await resumeGate; await route.continue(); });
+    await page.reload();
+    await composer.fill('Java là gì?');
+    await expect(page.getByRole('button', { name: 'Gửi câu hỏi', exact: true })).toBeDisabled();
+    resume();
+    await expect(page.getByText('Java Virtual Machine (JVM)', { exact: false })).toBeVisible();
+    await page.unroute(`**/api/learning-companion/conversations/${conversationId}?*`);
+    await composer.fill('');
+    await page.setViewportSize({ width: 360, height: 780 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    const hints = await page.evaluate(() => Object.entries(sessionStorage).filter(([key]) => key.startsWith('nexedu-companion:')));
+    expect(hints.length).toBe(1);
+    expect(JSON.parse(hints[0]![1])).toEqual({ conversationId });
+    await page.getByRole('button', { name: 'Rút đồng ý và xóa hội thoại', exact: true }).click();
+    await page.getByRole('button', { name: 'Xóa hội thoại', exact: true }).click();
+    await expect(page.getByText('Java Virtual Machine (JVM)', { exact: false })).toHaveCount(0);
+    const deleted = await page.request.get(`/api/learning-companion/conversations/${conversationId}`);
+    expect((await deleted.json()).data).toMatchObject({ status: 'DELETED', turns: [] });
+    const forbiddenTurn = await page.request.post(`/api/learning-companion/conversations/${conversationId}/turns`, {
+      headers: { Origin: origin }, data: { requestId: crypto.randomUUID(), expectedRevision: 1, text: 'Java là gì?' },
+    });
+    expect(forbiddenTurn.status()).toBeGreaterThanOrEqual(400);
+    await context.clearCookies();
+    await page.reload();
+    await expect(page.getByRole('link', { name: 'Đăng nhập bằng tài khoản học viên', exact: true })).toBeVisible();
+    await expect(page.locator('article')).toHaveCount(0);
+  } finally {
+    conversationId ??= new URL(page.url()).searchParams.get('conversation') ?? undefined;
+    if (conversationId) await page.request.delete(`/api/learning-companion/conversations/${conversationId}`, { headers: { Origin: origin } }).catch(() => undefined);
+  }
+});
+
+test('scripted informal practice hides keys until reveal and stays hidden after deletion', async ({ page }) => {
+  test.skip(!scripted, 'Scripted practice requires explicit development mode; no live inference.');
+  test.setTimeout(90_000);
+  let conversationId: string | undefined;
+  let turnPosts = 0;
+  let revealPosts = 0;
+  page.on('request', request => {
+    if (/\/turns$/.test(new URL(request.url()).pathname) && request.method() === 'POST') turnPosts++;
+    if (/\/practice\/[^/]+\/reveal$/.test(new URL(request.url()).pathname) && request.method() === 'POST') revealPosts++;
+  });
+  try {
+    await login(page);
+    await expect(page.getByText('Bản minh họa development:', { exact: false })).toBeVisible();
+    await page.getByLabel('Chế độ trò chuyện').selectOption('PRACTICE');
+    await page.getByLabel('Số câu luyện tập').selectOption('3');
+    const composer = page.getByRole('textbox', { name: 'Câu hỏi về công nghệ' });
+    await composer.fill('Check a new technology concept');
+    const admission = page.waitForResponse(response => /\/api\/learning-companion\/conversations\/[^/]+\/turns$/.test(new URL(response.url()).pathname)
+      && response.request().method() === 'POST');
+    await page.getByRole('button', { name: 'Gửi câu hỏi', exact: true }).click();
+    await page.getByRole('button', { name: 'Đồng ý và tiếp tục', exact: true }).click();
+
+    const card = page.getByRole('region', { name: 'Luyện tập AI — không phải đánh giá chính thức' });
+    const acceptedResponse = await admission;
+    const acceptedBody = await acceptedResponse.json();
+    console.log(JSON.stringify({ practiceAdmissionStatus: acceptedResponse.status(), accepted: acceptedBody.success === true,
+      reason: acceptedBody.data?.reason ?? null }));
+    expect(acceptedResponse.status()).toBe(202);
+    const accepted = acceptedBody.data as { conversationId: string; turnId: string };
+    conversationId = accepted.conversationId;
+    let latestTurn: { status?: string; reason?: string; answerOrigin?: string } = {};
+    const startedAt = Date.now();
+    try {
+      await expect.poll(async () => {
+        const response = await page.request.get(`/api/learning-companion/conversations/${conversationId}/turns/${accepted.turnId}`);
+        latestTurn = response.ok() ? (await response.json()).data : { status: `HTTP_${response.status()}` };
+        return latestTurn.status === 'COMPLETED' ? 'COMPLETED'
+          : ['FAILED', 'UNKNOWN', 'CANCELLED'].includes(latestTurn.status ?? '') ? latestTurn.status : 'PENDING';
+      }, { timeout: 25_000, intervals: [300, 600, 1000] }).toBe('COMPLETED');
+    } catch (error) {
+      console.log(JSON.stringify({ practiceTerminalWaitMs: Date.now() - startedAt,
+        turnId: accepted.turnId, terminalStatus: latestTurn.status ?? null, reason: latestTurn.reason ?? null,
+        answerOrigin: latestTurn.answerOrigin ?? null }));
+      throw error;
+    }
+    console.log(JSON.stringify({ practiceTerminalWaitMs: Date.now() - startedAt,
+      turnId: accepted.turnId, terminalStatus: latestTurn.status, answerOrigin: latestTurn.answerOrigin }));
+    expect(turnPosts).toBe(1);
+    await expect(card).toBeVisible();
+    await expect(card.getByText('Which step best checks your understanding of a new technical concept?')).toBeVisible();
+    await expect(card.getByText('Gợi ý:', { exact: false })).toHaveCount(0);
+    await expect(card.getByText('Đáp án:', { exact: false })).toHaveCount(0);
+    await expect(card.getByText('Explaining the idea and applying it to an example.')).toHaveCount(0);
+    conversationId = new URL(page.url()).searchParams.get('conversation') ?? undefined;
+    expect(conversationId).toBeTruthy();
+    const initial = await page.request.get(`/api/learning-companion/conversations/${conversationId}`);
+    const initialJson = await initial.json();
+    expect(JSON.stringify(initialJson)).not.toContain('Try to connect the concept to an example.');
+    expect(JSON.stringify(initialJson)).not.toContain('Explaining the idea and applying it to an example helps reveal what you understand.');
+    expect(turnPosts).toBe(1);
+
+    await card.getByRole('button', { name: 'Xem đáp án và giải thích' }).click();
+    await expect(card.getByText('Try to connect the concept to an example.')).toBeVisible();
+    await expect(card.getByText('Explaining the idea and applying it to an example helps reveal what you understand.')).toBeVisible();
+    await expect(card.getByText('Explain it in your own words', { exact: true })).toBeVisible();
+    expect(revealPosts).toBe(1);
+    await page.reload();
+    const reloadedCard = page.getByRole('region', { name: 'Luyện tập AI — không phải đánh giá chính thức' });
+    await expect(reloadedCard.getByText('Explaining the idea and applying it to an example helps reveal what you understand.')).toBeVisible();
+    expect(turnPosts).toBe(1);
+    expect(revealPosts).toBe(1);
+
+    await page.getByRole('button', { name: 'Rút đồng ý và xóa hội thoại' }).click();
+    await page.getByRole('button', { name: 'Xóa hội thoại', exact: true }).click();
+    await expect(reloadedCard).toHaveCount(0);
+    const deleted = await page.request.get(`/api/learning-companion/conversations/${conversationId}`);
+    expect((await deleted.json()).data).toMatchObject({ status: 'DELETED', turns: [] });
+    expect(turnPosts).toBe(1);
+    expect(revealPosts).toBe(1);
+  } finally {
+    conversationId ??= new URL(page.url()).searchParams.get('conversation') ?? undefined;
+    if (conversationId) await page.request.delete(`/api/learning-companion/conversations/${conversationId}`, { headers: { Origin: origin } }).catch(() => undefined);
+  }
+});
+
+test('scripted context preview requires explicit attach and blocks local-only send until removed', async ({ page }) => {
+  test.skip(!scripted, 'Local context is checked in scripted development only; no live inference.');
+  test.setTimeout(90_000);
+  await login(page);
+  const catalogResponse = await page.request.get('http://localhost:8000/course/api/public/roadmaps');
+  expect(catalogResponse.ok()).toBe(true);
+  const dataset = (await catalogResponse.json()).data.dataset;
+  const roadmap = dataset.roadmaps.find((entry: { status: string; placements: unknown[] }) => ['PREVIEW', 'SUPPORTED'].includes(entry.status) && entry.placements.length);
+  expect(roadmap).toBeTruthy();
+  const itemId = roadmap.placements[0].itemId as string;
+  let contextResolvePosts = 0;
+  let turnPosts = 0;
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname;
+    if (path.endsWith('/contexts/resolve') && request.method() === 'POST') contextResolvePosts++;
+    if (/\/turns$/.test(path) && request.method() === 'POST') turnPosts++;
+  });
+
+  await page.goto(`/roadmaps/${roadmap.slug}/items/${encodeURIComponent(itemId)}`);
+  const entryLink = page.getByRole('link', { name: 'Hỏi AI về mục này', exact: true });
+  await expect(entryLink).toBeVisible();
+  await entryLink.click();
+  await expect(page).toHaveURL(url => url.pathname === '/my-roadmaps/operator'
+    && url.searchParams.get('contextKind') === 'ITEM' && url.searchParams.get('id') === itemId);
+
+  await page.setViewportSize({ width: 360, height: 780 });
+  const picker = page.getByRole('region', { name: 'Ngữ cảnh NexEdu' });
+  const openPicker = picker.getByRole('button', { name: 'Chọn ngữ cảnh', exact: true });
+  await openPicker.focus();
+  await page.keyboard.press('Enter');
+  const previewButton = picker.getByRole('button', { name: 'Xem trước ngữ cảnh', exact: true });
+  await expect(previewButton).toBeEnabled();
+  expect(contextResolvePosts).toBe(0);
+  await previewButton.focus();
+  const previewResponse = page.waitForResponse(response => response.url().endsWith('/api/learning-companion/contexts/resolve') && response.request().method() === 'POST');
+  await page.keyboard.press('Enter');
+  expect((await previewResponse).status()).toBe(200);
+  await expect(picker.getByText('Chưa gửi tới AI.', { exact: false })).toBeVisible();
+  await expect(picker.getByRole('list', { name: 'Ngữ cảnh đã chọn' })).toHaveCount(0);
+  expect(contextResolvePosts).toBe(1);
+
+  const useContext = picker.getByRole('button', { name: 'Dùng ngữ cảnh', exact: true });
+  await useContext.focus();
+  await page.keyboard.press('Enter');
+  const selected = picker.getByRole('list', { name: 'Ngữ cảnh đã chọn' });
+  await expect(selected).toBeVisible();
+  await expect(selected).toContainText('chưa gửi tới AI');
+  const composer = page.getByRole('textbox', { name: 'Câu hỏi về công nghệ' });
+  await composer.fill('Java là gì?');
+  const sendButton = page.getByRole('button', { name: 'Gửi câu hỏi', exact: true });
+  await expect(sendButton).toBeDisabled();
+  await expect(page.getByRole('alert').filter({ hasText: /gỡ.*ngữ cảnh|xóa.*ngữ cảnh/i })).toBeVisible();
+  expect(turnPosts).toBe(0);
+
+  const remove = selected.getByRole('button', { name: /Bỏ / });
+  await remove.focus();
+  await page.keyboard.press('Enter');
+  await expect(selected).toHaveCount(0);
+  await expect(page.locator('html')).toHaveJSProperty('scrollWidth', await page.evaluate(() => window.innerWidth));
+  await page.getByRole('link', { name: 'Khám phá Roadmap', exact: true }).click();
+  await expect(page).toHaveURL(url => url.pathname === '/roadmaps');
+  expect(turnPosts).toBe(0);
+  console.log(JSON.stringify({ evidence: 'SCRIPTED_LOCAL_CONTEXT_NO_PROVIDER', preselect: true, preview: true,
+    explicitAttach: true, localOnlyBlockedSend: true, remove: true, keyboard: true, mobile: true, manualNavigation: true }));
+});
+
+test('approved Gemini development answers technology questions with real sources and durable multi-turn state', async ({ page, context }) => {
+  test.skip(!live, 'Requires explicit PO-approved Free Tier development inference; never substitutes scripted responses.');
+  test.setTimeout(180_000);
+  let conversationId: string | undefined;
+  const allCases = [
+    { id: 'JAVA', text: 'Java là gì? Giải thích ngắn cho người mới học.', matches: /JVM|Java Virtual Machine|máy ảo Java/i },
+    { id: 'COMPARE', text: 'So sánh Java và TypeScript: hệ kiểu, cách chạy và trường hợp sử dụng. Trả lời ngắn gọn.', matches: /TypeScript[\s\S]*JavaScript|JavaScript[\s\S]*TypeScript/i },
+    { id: 'SQL', text: 'JOIN và UNION khác nhau như thế nào? Giải thích ngắn và cho ví dụ SQL.', matches: /JOIN[\s\S]*UNION|UNION[\s\S]*JOIN/i },
+    { id: 'FOLLOW_UP', text: 'Cho ví dụ SQL minh họa cách thứ hai vừa nêu, dùng hai bảng có cùng cột id.', matches: /UNION/i },
+    { id: 'NO_SOURCE', text: 'Giải thích CRDT LSEQ cho collaborative text editing. Nếu NexEdu chưa có nguồn hỗ trợ thì nói rõ và giải thích bằng kiến thức chung.', matches: /CRDT|LSEQ/i },
+    { id: 'CODE', text: 'Giải thích code Java này và kết quả dự kiến, không chạy code: int x = 2; System.out.println(x++ + ++x);', matches: /\b6\b/ },
+  ];
+  const cases = process.env.E2E_COMPANION_LIVE_REMAINING === 'true'
+    ? allCases.filter(scenario => ['SQL', 'FOLLOW_UP', 'NO_SOURCE', 'CODE'].includes(scenario.id)) : allCases;
+  let needsConsent = true;
+  try {
+    await login(page);
+    const capabilityResponse = await page.request.get('/api/learning-companion/capabilities');
+    const capability = (await capabilityResponse.json()).data;
+    expect(capability).toMatchObject({ enabled: true, mode: 'READ_ONLY', developmentPreview: false });
+    await expect(page.getByText('Bản minh họa development:', { exact: false })).toHaveCount(0);
+    const composer = page.getByRole('textbox', { name: 'Câu hỏi về công nghệ' });
+    for (const [index, scenario] of cases.entries()) {
+      await composer.fill(scenario.text);
+      const admitted = page.waitForResponse(response => /\/api\/learning-companion\/conversations\/[^/]+\/turns$/.test(new URL(response.url()).pathname) && response.request().method() === 'POST');
+      await page.getByRole('button', { name: 'Gửi câu hỏi', exact: true }).click();
+      if (needsConsent) {
+        const consent = page.getByRole('dialog', { name: 'Trước khi trò chuyện với AI' });
+        await expect(consent).toContainText('Google');
+        await page.getByRole('button', { name: 'Đồng ý và tiếp tục', exact: true }).click();
+        needsConsent = false;
+      }
+      const ack = await admitted;
+      expect(ack.status(), `${scenario.id}: admission must succeed without changing quota`).toBe(202);
+      const accepted = (await ack.json()).data;
+      conversationId = accepted.conversationId;
+      let turn: ReturnType<typeof companionTurnViewSchema.parse> | undefined;
+      const started = Date.now();
+      await expect.poll(async () => {
+        const response = await page.request.get(`/api/learning-companion/conversations/${conversationId}/turns/${accepted.turnId}`);
+        expect(response.status()).toBe(200);
+        turn = companionTurnViewSchema.parse((await response.json()).data);
+        return ['QUEUED', 'RUNNING'].includes(turn.status) ? 'PENDING' : turn.status;
+      }, { timeout: 22_000, intervals: [300, 600, 1000] }).not.toBe('PENDING');
+      console.log(JSON.stringify({ scenario: scenario.id, turnId: accepted.turnId, status: turn?.status, reason: turn?.reason,
+        origin: turn?.answerOrigin, grounding: turn?.result?.groundingStatus, supporting: turn?.result?.supportingSources.length,
+        related: turn?.result?.relatedResources.length, observedMs: Date.now() - started }));
+      expect.soft(turn?.status, `${scenario.id}: terminal failures are recorded, never automatically resent`).toBe('COMPLETED');
+      if (turn?.status !== 'COMPLETED') continue;
+      expect(turn?.answerOrigin).toBe('GEMINI');
+      const answer = turn!.result!;
+      const answerText = answer.blocks.map(block => block.text).join('\n');
+      expect(scenario.matches.test(answerText), `${scenario.id}: answer must cover the requested concept`).toBe(true);
+      expect(/bản minh họa|soạn sẵn|Development scripted/.test(answerText), 'Live evidence must never be a scripted answer').toBe(false);
+      expect(/tôi đã (chạy|thực thi)/i.test(answerText), 'Read-only Companion must not claim code execution').toBe(false);
+      const refs = answer.blocks.flatMap(block => block.citationRefs);
+      expect(new Set(refs)).toEqual(new Set(answer.supportingSources.flatMap(source => source.citationRefs)));
+      // PO-approved live profile sends no NexEdu passages; cards are related resources only.
+      // Source timeouts may preserve the genuine general answer with an explicit unavailable status.
+      expect(['GENERAL', 'SOURCE_UNAVAILABLE']).toContain(answer.groundingStatus);
+      expect(answer.supportingSources).toEqual([]);
+      expect(refs).toEqual([]);
+      if (scenario.id === 'JAVA' && answer.groundingStatus === 'GENERAL') {
+        expect(answer.relatedResources.length).toBeGreaterThan(0);
+      }
+      if (scenario.id === 'NO_SOURCE') expect(answer.supportingSources).toEqual([]);
+      await expect(page.locator('article').nth(index).getByText('NexEdu · Gemini', { exact: true })).toBeVisible();
+      if (index === 0 && answer.relatedResources.length) {
+        const source = answer.relatedResources[0]!;
+        const learningPage = await context.newPage();
+        const response = await learningPage.goto(source.href, { waitUntil: 'domcontentloaded' });
+        expect(response?.ok()).toBe(true);
+        await learningPage.close();
+      }
+      if (scenario.id === 'SQL') {
+        await page.reload();
+        await expect(page.locator('article')).toHaveCount(index + 1);
+        // Reload must re-consent before the next real provider dispatch.
+        await composer.fill(allCases.find(scenario => scenario.id === 'FOLLOW_UP')!.text);
+        await page.getByRole('button', { name: 'Gửi câu hỏi', exact: true }).click();
+        await expect(page.getByRole('dialog', { name: 'Trước khi trò chuyện với AI' })).toBeVisible();
+        await page.getByRole('button', { name: 'Để sau', exact: true }).click();
+        needsConsent = true;
+      }
+      if (scenario.id === 'FOLLOW_UP') {
+        await page.setViewportSize({ width: 360, height: 780 });
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+      }
+    }
+  } finally {
+    conversationId ??= new URL(page.url()).searchParams.get('conversation') ?? undefined;
+    if (conversationId) {
+      const response = await page.request.delete(`/api/learning-companion/conversations/${conversationId}`, { headers: { Origin: origin } }).catch(() => undefined);
+      console.log(JSON.stringify({ cleanupConversation: conversationId, deleted: response?.ok() ?? false }));
+    }
+  }
+});
+
+
+
+

@@ -1,5 +1,6 @@
 import { expect, request, type Page } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
+import { createDevelopmentSession } from '../../../scripts/lib/development-identities.cjs';
 
 /** Normal development owners; only scenario-owned resources are archived/disabled. */
 export async function creatorScenario() {
@@ -38,9 +39,9 @@ export async function creatorScenario() {
 
   async function actor(role: 'CREATOR' | 'LEARNER', approved = true) {
     const email = `creator-regression-${randomUUID()}@nexedu.test`;
-    const registered = await ok(undefined, '/auth/register', 'POST', {
+    const registered = await createDevelopmentSession({
       accountType: role, email, password: process.env.E2E_PASSWORD, name: marker,
-    }, 201);
+    }, gateway);
     const token = registered.accessToken as string;
     sessions.push(token); users.push(registered.user.id);
     if (role === 'CREATOR' && approved) {

@@ -1,5 +1,5 @@
 import { NextRequest } from 'next/server';
-import { invalidOperatorTaskId, operatorSchemas, parseOperatorBody, proxyOperator, validateOperatorTaskId } from '@/lib/learning-operator-bff';
+import { invalidOperatorTaskId, operatorSchemas, parseOperatorBody, proxyOperator, validateOperatorTaskId } from '@/lib/server/learning-operator-bff';
 
 export async function POST(request: NextRequest, context: { params: Promise<{ taskId: string }> }) {
   const { taskId } = await context.params;
