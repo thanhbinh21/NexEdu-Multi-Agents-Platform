@@ -1300,6 +1300,65 @@ model LearningOperatorDailyUsage {
   @@map("learning_operator_daily_usage")
 }
 
+model LearningCompanionConversation {
+  id                String   @id @default(uuid())
+  ownerId           String
+  requestId         String
+  requestHash       String
+  revision          Int      @default(1)
+  nextSequence      Int      @default(1)
+  status            String   @default("ACTIVE")
+  termsVersion      String
+  profileVersion    String
+  acceptedAt        DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  payloadExpiresAt  DateTime
+  metadataExpiresAt DateTime
+  turns             LearningCompanionTurn[]
+
+  @@unique([ownerId, requestId])
+  @@index([ownerId, acceptedAt(sort: Desc)])
+  @@index([status, payloadExpiresAt])
+  @@index([metadataExpiresAt])
+  @@map("learning_companion_conversations")
+}
+
+model LearningCompanionTurn {
+  id                String   @id @default(uuid())
+  conversationId    String
+  ownerId           String
+  requestId         String
+  requestHash       String
+  sequence          Int
+  conversationRevision Int
+  status            String   @default("QUEUED")
+  revision          Int      @default(1)
+  input             Json?
+  result            Json?
+  reason            String?
+  usageJournal      Json?
+  dispatchState     String   @default("NOT_SENT")
+  cancelReceipt     Json?
+  leaseToken        Int      @default(0)
+  leaseUntil        DateTime?
+  heartbeatAt       DateTime?
+  workerSlot        Int?     @unique
+  acceptedAt        DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  payloadExpiresAt  DateTime
+  metadataExpiresAt DateTime
+  conversation      LearningCompanionConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@unique([ownerId, requestId])
+  @@unique([conversationId, sequence])
+  @@index([status, acceptedAt])
+  @@index([ownerId, status, acceptedAt])
+  @@index([leaseUntil])
+  @@index([payloadExpiresAt])
+  @@index([metadataExpiresAt])
+  @@map("learning_companion_turns")
+}
+
 model RoadmapItemProgress {
   userId          String   @map("user_id")
   itemId          String   @map("item_id")

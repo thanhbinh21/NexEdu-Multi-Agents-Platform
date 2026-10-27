@@ -1,7 +1,7 @@
 'use server';
 
 import { revalidatePath, revalidateTag } from 'next/cache';
-import { callApi, type ApiResponse } from '@/lib/api-client';
+import { callApi, type ApiResponse } from '@/lib/server/api-client';
 import type {
   AdminCategoryDto,
   AdminPayoutDto,

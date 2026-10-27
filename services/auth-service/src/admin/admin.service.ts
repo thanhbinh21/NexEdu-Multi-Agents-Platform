@@ -12,6 +12,7 @@ import { enqueueAuthNotificationIntent } from '../notification-outbox/notificati
 import { storedContributionContext, verifyContributionSupportContext } from '../support/contribution-context';
 import { lockUserSessions, updatePasswordAndRevokeSessions } from '../auth/session-security';
 import { isAdminEmailAllowed } from '../auth/admin-email-allowlist';
+import { authException } from '../auth/auth-errors';
 
 const USER_SELECT = {
   id: true, email: true, name: true, role: true, status: true,
@@ -23,7 +24,10 @@ const VALID_STATUSES = ['ACTIVE', 'BANNED', 'SUSPENDED'] as const;
 const BCRYPT_SALT_ROUNDS = 10;
 
 const updatePasswordSchema = z.object({
-  password: z.string().min(8, 'Mat khau toi thieu 8 ky tu'),
+  password: z.string().min(15, 'Password must be at least 15 characters').refine(
+    (value) => Buffer.byteLength(value, 'utf8') <= 72,
+    'Password must be no more than 72 UTF-8 bytes',
+  ),
 });
 
 const creatorCredentialCommandSchema = z.object({
@@ -441,7 +445,7 @@ export class AdminService {
   async updateUserPassword(id: string, body: any, adminId: string, traceId: string) {
     const validated = updatePasswordSchema.safeParse(body);
     if (!validated.success) {
-      throw new HttpException({ success: false, code: 400, message: validated.error.errors[0]?.message || 'Invalid request', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.BAD_REQUEST);
+      throw authException(400, 'PASSWORD_POLICY_VIOLATION', validated.error.errors[0]?.message || 'Invalid password', traceId);
     }
     const hashedPassword = await bcrypt.hash(validated.data.password, BCRYPT_SALT_ROUNDS);
     const updated = await this.prisma.$transaction(async (tx) => updatePasswordAndRevokeSessions(tx, {

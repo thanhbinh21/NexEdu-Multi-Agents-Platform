@@ -61,6 +61,18 @@ function mockResponse() {
 }
 
 describe('PracticeCoachService (W4 AI Experiment)', () => {
+  it('does not send private learner work to Gemini solely because a runtime feature flag and key exist', async () => {
+    vi.stubEnv('PRACTICE_COACH_ENABLED', 'true');
+    vi.stubEnv('GEMINI_API_KEY', 'fixture-only-no-provider-approval');
+    const fetcher = vi.spyOn(globalThis, 'fetch');
+    try {
+      const service = new PracticeCoachService(mockPrisma());
+      const result = await service.getHint({ taskId: 'task-retry-01', strategy: 'SINGLE_CALL_FIXED', hintLevel: 1 }, { userId: 'learner-1', role: 'ADMIN' });
+      expect(result.strategy).toBe('DETERMINISTIC_CHECKLIST');
+      expect(fetcher).not.toHaveBeenCalled();
+    } finally { fetcher.mockRestore(); vi.unstubAllEnvs(); }
+  });
+
   it('generates a deterministic checklist with missing rubric diagnostics and progressive hints', async () => {
     const prisma = mockPrisma();
     const service = new PracticeCoachService(prisma);
@@ -99,7 +111,7 @@ describe('PracticeCoachService (W4 AI Experiment)', () => {
     const provider: PracticeCoachProvider = {
       generateText: vi.fn().mockResolvedValue({
         text: 'Bạn nên xem xét việc giới hạn số lần retry bằng một biến đếm và kiểm tra mã lỗi HTTP trả về.',
-        model: 'gemini-3.5-flash',
+        model: 'gemini-3.5-flash-lite',
         provider: 'google',
         tokensUsed: { prompt: 120, completion: 45, total: 165 },
       }),
@@ -119,7 +131,7 @@ describe('PracticeCoachService (W4 AI Experiment)', () => {
     expect(result.fallbackUsed).toBe(false);
     expect(result.solutionLeaked).toBe(false);
     expect(result.modelMetadata).toMatchObject({
-      model: 'gemini-3.5-flash',
+      model: 'gemini-3.5-flash-lite',
       provider: 'google',
       tokensUsed: { total: 165 },
     });
@@ -156,13 +168,13 @@ describe('PracticeCoachService (W4 AI Experiment)', () => {
         .fn()
         .mockResolvedValueOnce({
           text: JSON.stringify({ primaryGapCriterion: 'retry_budget', misconceptionCategory: 'MISSING_REQUIREMENT' }),
-          model: 'gemini-3.5-flash',
+          model: 'gemini-3.5-flash-lite',
           provider: 'google',
           tokensUsed: { prompt: 80, completion: 25, total: 105 },
         })
         .mockResolvedValueOnce({
           text: 'Hãy chú ý rằng nếu downstream service bị sập hoàn toàn, việc retry liên tục sẽ làm kiệt quệ tài nguyên. Bạn cần một cơ chế bảo vệ như thế nào?',
-          model: 'gemini-3.5-flash',
+          model: 'gemini-3.5-flash-lite',
           provider: 'google',
           tokensUsed: { prompt: 90, completion: 40, total: 130 },
         }),

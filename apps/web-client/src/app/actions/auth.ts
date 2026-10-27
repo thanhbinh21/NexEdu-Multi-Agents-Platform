@@ -1,537 +1,467 @@
 'use server';
 
-import { cookies } from 'next/headers';
-import { loginSchema, registerSchema, type LoginInput, type RegisterInput } from '@/lib/schemas/auth.schema';
-import { callApi } from '@/lib/api-client';
+import { loginSchema, registerSchema, newPasswordSchema, type LoginInput, type RegisterInput } from '@/lib/schemas/auth.schema';
+import { callApi } from '@/lib/server/api-client';
 import { normalizeReturnIntent } from '@/lib/return-intent';
 import { googleOAuthPkceCookieName } from '@lms/types';
+import {
+  assertSameOriginRequest,
+  clearAuthSessionCookies,
+  clearTransientAuthCookie,
+  getSessionRevision,
+  readAuthCookie,
+  refreshAuthSession,
+  writeAuthSessionCookies,
+  writeTransientAuthCookie,
+} from '@/lib/auth/server-session';
+import type { AuthSessionMetadata } from '@/lib/auth/server-session';
 
 const GATEWAY_URL = process.env.GATEWAY_URL || 'http://localhost:8000';
 const AUTH_PREFIX = process.env.NEXT_PUBLIC_AUTH_PREFIX || '/auth';
 const AUTH_REQUEST_TIMEOUT_MS = 12_000;
 
-interface AuthResponse {
-  success: boolean;
-  code?: number;
-  message?: string;
-  user?: {
-    id: string;
-    email: string;
-    name: string;
-    username: string | null;
-    avatar?: string | null;
-    role: 'LEARNER' | 'CREATOR' | 'ADMIN' | 'STUDENT';
-  };
-  accessToken?: string;
-}
-
 type UserRole = 'LEARNER' | 'CREATOR' | 'ADMIN' | 'STUDENT';
 
-interface TokenPayload {
-  userId: string;
-  email: string;
-  role: string;
-  exp?: number;
-}
-
-type CookieStore = Awaited<ReturnType<typeof cookies>>;
-
-function getAuthCookieOptions() {
-  const isProduction = process.env.NODE_ENV === 'production';
-  return {
-    domain: process.env.AUTH_COOKIE_DOMAIN || undefined,
-    secure: isProduction,
-    sameSite: isProduction ? ('none' as const) : ('lax' as const),
-    path: '/',
-  };
-}
-
-function setAuthCookie(cookieStore: CookieStore, name: string, value: string, maxAge?: number) {
-  const options = getAuthCookieOptions();
-  if (options.domain) {
-    cookieStore.set(name, '', { ...options, domain: undefined, maxAge: 0 });
-  }
-  cookieStore.set(name, value, { ...options, httpOnly: true, ...(maxAge === undefined ? {} : { maxAge }) });
-}
-
-function clearAuthCookie(cookieStore: CookieStore, name: string) {
-  const options = getAuthCookieOptions();
-  cookieStore.set(name, '', { ...options, maxAge: 0 });
-  if (options.domain) {
-    cookieStore.set(name, '', { ...options, domain: undefined, maxAge: 0 });
-  }
-}
-
-function normalizeRole(role?: string | null): UserRole {
-  if (!role) return 'LEARNER';
-  const normalized = role.toUpperCase();
-  // Access tokens issued before the role migration may remain valid briefly.
-  if (normalized === 'CREATOR' || normalized === 'INSTRUCTOR') return 'CREATOR';
-  if (normalized === 'LEARNER' || normalized === 'STUDENT') return 'LEARNER';
-  if (normalized === 'ADMIN') return 'ADMIN';
-  return 'LEARNER';
-}
-
-function normalizeUserFromApi(user: {
+type AuthUser = {
   id: string;
   email: string;
   name: string;
-  username?: string | null;
-  avatar?: string | null;
-  role?: string;
-}): NonNullable<AuthResponse['user']> {
+  username: string | null;
+  avatar: string | null;
+  role: UserRole;
+};
+
+type AuthResponse = {
+  success: boolean;
+  code?: number;
+  message?: string;
+  user?: AuthUser;
+  sessionRevision?: string;
+  verificationRequired?: boolean;
+  maskedEmail?: string;
+  expiresAt?: string;
+  resendAvailableAt?: string;
+};
+
+type ActionResponse<T = undefined> = {
+  success: boolean;
+  code?: number;
+  message?: string;
+  data?: T;
+};
+
+type AuthEnvelope = {
+  success?: boolean;
+  code?: number;
+  message?: string;
+  data?: Record<string, unknown>;
+};
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
+}
+
+function normalizeSessionMetadata(value: unknown): AuthSessionMetadata | null {
+  const session = asRecord(value);
+  if (!session || (session.persistence !== 'session' && session.persistence !== 'persistent')
+    || typeof session.expiresAt !== 'string') return null;
+  return { persistence: session.persistence, expiresAt: session.expiresAt };
+}
+
+function normalizeRole(role?: string | null): UserRole {
+  const normalized = role?.toUpperCase();
+  if (normalized === 'CREATOR' || normalized === 'INSTRUCTOR') return 'CREATOR';
+  if (normalized === 'ADMIN') return 'ADMIN';
+  if (normalized === 'STUDENT' || normalized === 'LEARNER') return 'LEARNER';
+  return 'LEARNER';
+}
+
+function normalizeUserFromApi(value: unknown): AuthUser | null {
+  const user = asRecord(value);
+  if (!user || typeof user.id !== 'string' || typeof user.email !== 'string' || typeof user.name !== 'string') return null;
   return {
     id: user.id,
     email: user.email,
     name: user.name,
-    username: user.username ?? null,
-    avatar: user.avatar ?? null,
-    role: normalizeRole(user.role ?? 'STUDENT'),
+    username: typeof user.username === 'string' ? user.username : null,
+    avatar: typeof user.avatar === 'string' ? user.avatar : null,
+    role: normalizeRole(typeof user.role === 'string' ? user.role : undefined),
   };
 }
 
-function decodeTokenPayload(token: string): TokenPayload | null {
+function decodeTokenPayload(token: string): { exp?: number } | null {
   try {
     const parts = token.split('.');
     if (parts.length !== 3) return null;
-    const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf-8')) as TokenPayload;
-    return payload;
+    return JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf-8')) as { exp?: number };
   } catch {
     return null;
   }
 }
 
-async function clearAuthCookies() {
-  const cookieStore = await cookies();
-  clearAuthCookie(cookieStore, 'accessToken');
-  clearAuthCookie(cookieStore, 'refreshToken');
-  clearAuthCookie(cookieStore, 'userName');
-  clearAuthCookie(cookieStore, 'userUsername');
-  clearAuthCookie(cookieStore, 'userAvatar');
-  clearAuthCookie(cookieStore, 'userAvatarOwnerId');
-  clearAuthCookie(cookieStore, 'authPersistence');
+async function getUsableAccessToken(): Promise<string | undefined> {
+  const accessToken = await readAuthCookie('accessToken');
+  const payload = accessToken ? decodeTokenPayload(accessToken) : null;
+  if (accessToken && payload?.exp && payload.exp * 1000 > Date.now() + 30_000) return accessToken;
+  return refreshAuthSession();
 }
 
-async function writeAuthCookies(params: { accessToken?: string; refreshToken?: string; userName?: string; userUsername?: string | null; userAvatar?: string | null; userAvatarOwnerId?: string; rememberMe?: boolean }) {
-  const cookieStore = await cookies();
-  const rememberMe = params.rememberMe ?? cookieStore.get('authPersistence')?.value !== 'session';
-  const maxAge = rememberMe ? 7 * 24 * 60 * 60 : undefined;
-
-  setAuthCookie(cookieStore, 'authPersistence', rememberMe ? 'persistent' : 'session', maxAge);
-
-  if (params.accessToken) {
-    setAuthCookie(cookieStore, 'accessToken', params.accessToken, rememberMe ? 15 * 60 : undefined);
-  }
-
-  if (params.refreshToken) {
-    setAuthCookie(cookieStore, 'refreshToken', params.refreshToken, maxAge);
-  }
-
-  if (params.userName) {
-    // Luu ten de hydrate UI sau refresh token ma khong can goi them API profile.
-    setAuthCookie(cookieStore, 'userName', params.userName, maxAge);
-  }
-  
-  if (params.userUsername !== undefined) {
-    if (params.userUsername) {
-      setAuthCookie(cookieStore, 'userUsername', params.userUsername, maxAge);
-    } else {
-      clearAuthCookie(cookieStore, 'userUsername');
-    }
-  }
-
-  if (params.userAvatar !== undefined) {
-    if (params.userAvatar && params.userAvatarOwnerId) {
-      setAuthCookie(cookieStore, 'userAvatar', params.userAvatar, maxAge);
-      setAuthCookie(cookieStore, 'userAvatarOwnerId', params.userAvatarOwnerId, maxAge);
-    } else {
-      clearAuthCookie(cookieStore, 'userAvatar');
-      clearAuthCookie(cookieStore, 'userAvatarOwnerId');
-    }
-  }
+async function readResponse(response: Response): Promise<AuthEnvelope> {
+  const parsed = asRecord(await response.json().catch(() => ({})));
+  if (!parsed) return {};
+  return {
+    ...(typeof parsed.success === 'boolean' ? { success: parsed.success } : {}),
+    ...(typeof parsed.code === 'number' ? { code: parsed.code } : {}),
+    ...(typeof parsed.message === 'string' ? { message: parsed.message } : {}),
+    ...(asRecord(parsed.data) ? { data: asRecord(parsed.data)! } : {}),
+  };
 }
 
-function readOwnedAvatar(cookieStore: CookieStore, userId: string): string | null {
-  const avatar = cookieStore.get('userAvatar')?.value;
-  const ownerId = cookieStore.get('userAvatarOwnerId')?.value;
-  if (avatar && ownerId === userId) return avatar;
-  if (avatar || ownerId) {
-    clearAuthCookie(cookieStore, 'userAvatar');
-    clearAuthCookie(cookieStore, 'userAvatarOwnerId');
-  }
-  return null;
+function failure<T>(response: Response | undefined, result: AuthEnvelope | null, fallback: string): ActionResponse<T> {
+  return {
+    success: false,
+    code: typeof result?.code === 'number' ? result.code : response?.status ?? 503,
+    message: typeof result?.message === 'string' ? result.message : fallback,
+  };
 }
 
-async function refreshWithToken(refreshToken: string): Promise<{ accessToken: string; refreshToken: string } | null> {
-  const response = await fetch(`${GATEWAY_URL}${AUTH_PREFIX}/refresh`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({ refreshToken }),
+async function publicAuthRequest(path: string, method: string, body: unknown): Promise<{ response: Response; result: AuthEnvelope }> {
+  const response = await fetch(`${GATEWAY_URL}${AUTH_PREFIX}${path}`, {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    cache: 'no-store',
+    redirect: 'error',
     signal: AbortSignal.timeout(AUTH_REQUEST_TIMEOUT_MS),
   });
+  return { response, result: await readResponse(response) };
+}
 
-  const result = await response.json();
+async function protectedAuthRequest(path: string, method: string, body: unknown, checkOrigin = true) {
+  if (checkOrigin) await assertSameOriginRequest();
+  const accessToken = await getUsableAccessToken();
+  if (!accessToken) return { response: undefined, result: null, accessToken: undefined };
 
-  // Concurrent refresh: tab khac da rotate token roi — doc token moi tu cookie va retry 1 lan.
-  if (response.status === 409) {
-    const cookieStore = await cookies();
-    const newRefreshToken = cookieStore.get('refreshToken')?.value;
-    if (newRefreshToken && newRefreshToken !== refreshToken) {
-      return refreshWithToken(newRefreshToken);
-    }
-    await clearAuthCookies();
-    return null;
+  const response = await fetch(`${GATEWAY_URL}${AUTH_PREFIX}${path}`, {
+    method,
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    cache: 'no-store',
+    redirect: 'error',
+    signal: AbortSignal.timeout(AUTH_REQUEST_TIMEOUT_MS),
+  });
+  return { response, result: await readResponse(response), accessToken };
+}
+
+function maskEmail(email: string): string {
+  const [local, domain] = email.split('@');
+  return `${local.slice(0, 1)}***@${domain}`;
+}
+
+function authSessionResponse(result: AuthEnvelope, accessToken: string): AuthResponse {
+  const user = normalizeUserFromApi(result.data?.user);
+  if (!user || typeof result.data?.refreshToken !== 'string' || !normalizeSessionMetadata(result.data.session)) {
+    return { success: false, code: 502, message: 'Không thể khởi tạo phiên đăng nhập. Vui lòng thử lại.' };
   }
-
-  if (!response.ok || !result.success) {
-    if (response.status === 401 || response.status === 403) {
-      await clearAuthCookies();
-    }
-    return null;
-  }
-
-  const nextAccessToken = result?.data?.accessToken as string | undefined;
-  const nextRefreshToken = result?.data?.refreshToken as string | undefined;
-  if (!nextAccessToken || !nextRefreshToken) {
-    await clearAuthCookies();
-    return null;
-  }
-
-  return { accessToken: nextAccessToken, refreshToken: nextRefreshToken };
+  return {
+    success: true,
+    code: 200,
+    user,
+    sessionRevision: getSessionRevision(accessToken),
+  };
 }
 
 export async function loginAction(data: LoginInput): Promise<AuthResponse> {
   try {
-    // Validate input
+    await assertSameOriginRequest();
     const validated = loginSchema.parse(data);
-
-    // Goi qua Gateway de dong nhat data flow toan he thong
-    const response = await fetch(`${GATEWAY_URL}${AUTH_PREFIX}/login`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(validated),
-      signal: AbortSignal.timeout(AUTH_REQUEST_TIMEOUT_MS),
-    });
-
-    const result = await response.json();
-
-    if (!response.ok || !result.success) {
-      return {
-        success: false,
-        message: result.message || 'Đăng nhập thất bại',
-      };
+    const { response, result } = await publicAuthRequest('/login', 'POST', validated);
+    const accessToken = result.data?.accessToken;
+    const refreshToken = result.data?.refreshToken;
+    const session = normalizeSessionMetadata(result.data?.session);
+    if (!response.ok || !result.success || typeof accessToken !== 'string'
+      || typeof refreshToken !== 'string' || !session) {
+      return { success: false, code: response.status, message: result.message || 'Tài khoản hoặc mật khẩu không chính xác.' };
     }
-
-    // Extract data from backend response structure
-    const { user, accessToken, refreshToken } = result.data;
-
-    await writeAuthCookies({
+    await writeAuthSessionCookies({
       accessToken,
       refreshToken,
-      userName: user?.name,
-      userUsername: user?.username,
-      userAvatar: user?.avatar ?? null,
-      userAvatarOwnerId: user?.id,
-      rememberMe: validated.rememberMe,
+      session,
     });
-
-    return {
-      success: true,
-      code: 200,
-      user: normalizeUserFromApi(user),
-      accessToken,
-    };
-  } catch (error) {
-    console.error('Login action error:', error);
-    return {
-      success: false,
-      message: error instanceof Error ? error.message : 'Đã có lỗi xảy ra',
-    };
+    return authSessionResponse(result, accessToken);
+  } catch {
+    return { success: false, code: 503, message: 'Không thể đăng nhập lúc này. Vui lòng thử lại.' };
   }
 }
 
 export async function registerAction(data: RegisterInput): Promise<AuthResponse> {
   try {
-    // Validate input
+    await assertSameOriginRequest();
     const validated = registerSchema.parse(data);
-
-    // Remove confirmPassword before sending to API
-    const { confirmPassword, ...registerData } = validated;
-
-    // Goi qua Gateway de dong nhat data flow toan he thong
-    const response = await fetch(`${GATEWAY_URL}${AUTH_PREFIX}/register`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(registerData),
-      signal: AbortSignal.timeout(AUTH_REQUEST_TIMEOUT_MS),
-    });
-
-    const result = await response.json();
-
-    if (!response.ok || !result.success) {
-      return {
-        success: false,
-        message: result.message || 'Đăng ký thất bại',
-      };
+    const registerData = {
+      name: validated.name,
+      email: validated.email,
+      password: validated.password,
+      accountType: validated.accountType,
+    };
+    const { response, result } = await publicAuthRequest('/register', 'POST', registerData);
+    const pending = result.data;
+    if (response.status !== 202 || !result.success || pending?.verificationRequired !== true
+      || typeof pending.challengeTicket !== 'string' || typeof pending.expiresAt !== 'string'
+      || typeof pending.resendAvailableAt !== 'string') {
+      return { success: false, code: response.status, message: result.message || 'Không thể bắt đầu đăng ký. Vui lòng thử lại.' };
     }
 
-    // Extract data from backend response structure
-    const { user, accessToken, refreshToken } = result.data;
-
-    await writeAuthCookies({ 
-      accessToken, 
-      refreshToken, 
-      userName: user?.name,
-      userUsername: user?.username,
-      userAvatar: user?.avatar ?? null,
-      userAvatarOwnerId: user?.id,
-    });
-
+    await writeTransientAuthCookie('authRegistration', pending.challengeTicket, pending.expiresAt);
     return {
       success: true,
-      code: 201,
-      user: normalizeUserFromApi(user),
-      accessToken,
+      code: 202,
+      verificationRequired: true,
+      maskedEmail: maskEmail(validated.email),
+      expiresAt: pending.expiresAt,
+      resendAvailableAt: pending.resendAvailableAt,
     };
-  } catch (error) {
-    console.error('Register action error:', error);
-    return {
-      success: false,
-      message: error instanceof Error ? error.message : 'Đã có lỗi xảy ra',
-    };
+  } catch {
+    return { success: false, code: 503, message: 'Không thể bắt đầu đăng ký lúc này. Vui lòng thử lại.' };
   }
 }
 
-export async function restoreSessionAction(): Promise<AuthResponse> {
+export async function verifyRegistrationEmailAction(code: string): Promise<AuthResponse> {
   try {
-    const cookieStore = await cookies();
-    const currentAccessToken = cookieStore.get('accessToken')?.value;
-    const currentRefreshToken = cookieStore.get('refreshToken')?.value;
-    const savedUserName = cookieStore.get('userName')?.value;
-    const savedUserUsername = cookieStore.get('userUsername')?.value;
+    await assertSameOriginRequest();
+    if (!/^\d{6}$/.test(code)) return { success: false, code: 400, message: 'Nhập mã xác minh gồm 6 chữ số.' };
+    const challengeTicket = await readAuthCookie('authRegistration');
+    if (!challengeTicket) return { success: false, code: 401, message: 'Yêu cầu xác minh đã hết hạn. Hãy đăng ký lại.' };
 
-    if (!currentAccessToken && !currentRefreshToken) {
-      return { success: false, code: 401, message: 'Khong tim thay phien dang nhap' };
+    const { response, result } = await publicAuthRequest('/email/verify', 'POST', { challengeTicket, code });
+    const accessToken = result.data?.accessToken;
+    const refreshToken = result.data?.refreshToken;
+    const session = normalizeSessionMetadata(result.data?.session);
+    if (!response.ok || !result.success || typeof accessToken !== 'string'
+      || typeof refreshToken !== 'string' || !session) {
+      return { success: false, code: response.status, message: result.message || 'Mã xác minh không hợp lệ hoặc đã hết hạn.' };
     }
-
-    let accessToken = currentAccessToken;
-
-    // Kiem tra access token con hop le khong truoc khi quyet dinh refresh.
-    // Chi goi refresh khi access token thuc su het han hoac khong co,
-    // tranh race condition khi nhieu tab/request dong thoi lam mat refresh token.
-    let needsRefresh = false;
-
-    if (accessToken) {
-      const payload = decodeTokenPayload(accessToken);
-      if (!payload || (payload.exp && payload.exp * 1000 <= Date.now())) {
-        needsRefresh = true;
-      }
-    } else {
-      needsRefresh = true;
-    }
-
-    if (needsRefresh && currentRefreshToken) {
-      const refreshed = await refreshWithToken(currentRefreshToken);
-      if (refreshed) {
-        accessToken = refreshed.accessToken;
-        await writeAuthCookies({ accessToken: refreshed.accessToken, refreshToken: refreshed.refreshToken });
-      } else {
-        // Refresh that bai — token cu da bi thu hoi hoac het han
-        await clearAuthCookies();
-        return { success: false, code: 401, message: 'Phien dang nhap da het han. Vui long dang nhap lai.' };
-      }
-    }
-
-    if (!accessToken) {
-      await clearAuthCookies();
-      return { success: false, code: 401, message: 'Phien dang nhap da het han' };
-    }
-
-    const payload = decodeTokenPayload(accessToken);
-    if (!payload) {
-      await clearAuthCookies();
-      return { success: false, code: 401, message: 'Token khong hop le' };
-    }
-
-    const isExpired = payload.exp ? payload.exp * 1000 <= Date.now() : true;
-    if (isExpired) {
-      await clearAuthCookies();
-      return { success: false, code: 401, message: 'Phien dang nhap da het han' };
-    }
-
-    const savedUserAvatar = readOwnedAvatar(cookieStore, payload.userId);
-    const userName = savedUserName?.trim() || payload.email.split('@')[0] || 'User';
-
-    return {
-      success: true,
-      code: 200,
-      accessToken,
-      user: {
-        id: payload.userId,
-        email: payload.email,
-        name: userName,
-        username: savedUserUsername || null,
-        avatar: savedUserAvatar || null,
-        role: normalizeRole(payload.role),
-      },
-    };
-  } catch (error) {
-    console.error('Restore session error:', error);
-    await clearAuthCookies();
-    return {
-      success: false,
-      code: 500,
-      message: 'Khong the khoi phuc phien dang nhap',
-    };
+    await writeAuthSessionCookies({ accessToken, refreshToken, session });
+    await clearTransientAuthCookie('authRegistration');
+    return authSessionResponse(result, accessToken);
+  } catch {
+    return { success: false, code: 503, message: 'Không thể xác minh email lúc này. Vui lòng thử lại.' };
   }
+}
+
+export async function resendRegistrationEmailAction(): Promise<ActionResponse<{ expiresAt: string; resendAvailableAt: string }>> {
+  try {
+    await assertSameOriginRequest();
+    const challengeTicket = await readAuthCookie('authRegistration');
+    if (!challengeTicket) return { success: false, code: 401, message: 'Yêu cầu xác minh đã hết hạn. Hãy đăng ký lại.' };
+    const { response, result } = await publicAuthRequest('/email/resend', 'POST', { challengeTicket });
+    if (!response.ok || !result.success || typeof result.data?.expiresAt !== 'string' || typeof result.data?.resendAvailableAt !== 'string') {
+      return failure(response, result, 'Chưa thể gửi lại mã xác minh. Vui lòng thử lại sau.');
+    }
+    await writeTransientAuthCookie('authRegistration', challengeTicket, result.data.expiresAt);
+    return { success: true, code: response.status, data: {
+      expiresAt: result.data.expiresAt,
+      resendAvailableAt: result.data.resendAvailableAt,
+    } };
+  } catch {
+    return { success: false, code: 503, message: 'Chưa thể gửi lại mã xác minh. Vui lòng thử lại sau.' };
+  }
+}
+
+export async function cancelRegistrationAction(): Promise<void> {
+  await assertSameOriginRequest();
+  await clearTransientAuthCookie('authRegistration');
+}
+
+export async function restoreSessionAction(): Promise<AuthResponse> {
+  const result = await callApi<{ user: unknown; sessionRevision: string }>('/auth/session', { method: 'GET' }, true);
+  if (!result.success || !result.data || typeof result.data.sessionRevision !== 'string') {
+    return { success: false, code: result.code, message: result.message };
+  }
+  const user = normalizeUserFromApi(result.data.user);
+  if (!user) return { success: false, code: 502, message: 'Không thể khôi phục phiên đăng nhập.' };
+  return { success: true, code: 200, user, sessionRevision: result.data.sessionRevision };
 }
 
 export async function forceRefreshSessionAction(): Promise<AuthResponse> {
   try {
-    const cookieStore = await cookies();
-    const currentRefreshToken = cookieStore.get('refreshToken')?.value;
-    const savedUserName = cookieStore.get('userName')?.value;
-    const savedUserUsername = cookieStore.get('userUsername')?.value;
-
-    if (!currentRefreshToken) {
-      return { success: false, code: 401, message: 'Không tìm thấy refresh token' };
-    }
-
-    const refreshed = await refreshWithToken(currentRefreshToken);
-    if (!refreshed) {
-      await clearAuthCookies();
-      return { success: false, code: 401, message: 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.' };
-    }
-
-    await writeAuthCookies({ accessToken: refreshed.accessToken, refreshToken: refreshed.refreshToken });
-    const payload = decodeTokenPayload(refreshed.accessToken);
-    if (!payload) {
-      await clearAuthCookies();
-      return { success: false, code: 401, message: 'Token không hợp lệ' };
-    }
-
-    const savedUserAvatar = readOwnedAvatar(cookieStore, payload.userId);
-    return {
-      success: true,
-      code: 200,
-      accessToken: refreshed.accessToken,
-      user: {
-        id: payload.userId,
-        email: payload.email,
-        name: savedUserName?.trim() || payload.email.split('@')[0] || 'User',
-        username: savedUserUsername || null,
-        avatar: savedUserAvatar || null,
-        role: normalizeRole(payload.role),
-      },
-    };
-  } catch (error) {
-    console.error('Force refresh session error:', error);
-    return {
-      success: false,
-      code: 500,
-      message: 'Không thể làm mới phiên đăng nhập',
-    };
+    await assertSameOriginRequest();
+    const accessToken = await refreshAuthSession();
+    if (!accessToken) return { success: false, code: 401, message: 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.' };
+    return await restoreSessionAction();
+  } catch {
+    return { success: false, code: 503, message: 'Chưa thể làm mới phiên đăng nhập. Vui lòng thử lại.' };
   }
 }
 
 export async function updateProfileAvatarAction(avatarUrl: string | null, expectedUserId?: string) {
   try {
+    await assertSameOriginRequest();
     const result = await callApi<{ user: { avatar: string | null } }>('/auth/profile/avatar', {
       method: 'PATCH',
       body: JSON.stringify({ avatarUrl }),
     }, true, undefined, expectedUserId);
     if (!result.success || !result.data) {
-      return { success: false, code: result.code, message: result.message || 'Không thể cập nhật ảnh đại diện' };
+      return { success: false, code: result.code, message: result.message || 'Không thể cập nhật ảnh đại diện.' };
     }
     if (result.data.user.avatar !== avatarUrl || !expectedUserId) {
-      return { success: false, code: 502, message: 'Avatar owner confirmation did not match the requested update.' };
+      return { success: false, code: 502, message: 'Không thể xác nhận chủ sở hữu ảnh đại diện.' };
     }
-    await writeAuthCookies({ userAvatar: result.data.user.avatar, userAvatarOwnerId: expectedUserId });
-    return {
-      success: true,
-      code: 200,
-      message: avatarUrl ? 'Cập nhật ảnh đại diện thành công' : 'Đã xóa ảnh đại diện',
-    };
-  } catch (error) {
-    console.error('Update profile avatar error:', error);
-    return {
-      success: false,
-      code: 500,
-      message: error instanceof Error ? error.message : 'Không thể cập nhật ảnh đại diện',
-    };
+    return { success: true, code: 200, message: avatarUrl ? 'Cập nhật ảnh đại diện thành công.' : 'Đã xóa ảnh đại diện.' };
+  } catch {
+    return { success: false, code: 503, message: 'Không thể cập nhật ảnh đại diện. Vui lòng thử lại.' };
   }
 }
 
-export async function logoutAction(): Promise<{ success: boolean }> {
+export async function logoutAction(): Promise<{ success: true; serverRevoked: boolean }> {
+  await assertSameOriginRequest();
+  let serverRevoked = false;
   try {
-    const cookieStore = await cookies();
-    const accessToken = cookieStore.get('accessToken')?.value;
-
+    const accessToken = await getUsableAccessToken();
     if (accessToken) {
-      // Goi qua Gateway de dong nhat data flow toan he thong
-      await fetch(`${GATEWAY_URL}${AUTH_PREFIX}/logout`, {
+      const response = await fetch(`${GATEWAY_URL}${AUTH_PREFIX}/logout`, {
         method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${accessToken}`,
-        },
+        headers: { Authorization: `Bearer ${accessToken}` },
+        cache: 'no-store',
         signal: AbortSignal.timeout(AUTH_REQUEST_TIMEOUT_MS),
       });
+      serverRevoked = response.ok;
     }
-
   } catch {
-    // Local logout must finish even when the session owner is unavailable.
+    // Local logout still completes when the Auth owner cannot revoke sessions.
   }
-  await clearAuthCookies();
-  return { success: true };
+  await clearAuthSessionCookies();
+  return { success: true, serverRevoked };
 }
 
-export async function requestPasswordResetAction(email: string) {
+export async function requestPasswordResetAction(email: string): Promise<ActionResponse> {
   try {
-    const res = await fetch(`${GATEWAY_URL}${AUTH_PREFIX}/forgot-password`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email }),
-      signal: AbortSignal.timeout(AUTH_REQUEST_TIMEOUT_MS),
-    });
-
-    const data = await res.json().catch(() => ({}));
+    await assertSameOriginRequest();
+    const { response, result } = await publicAuthRequest('/forgot-password', 'POST', { email });
     return {
-      success: res.ok,
-      message: data.message || 'Nếu email tồn tại trong hệ thống, hướng dẫn đặt lại mật khẩu đã được gửi.',
+      success: response.ok && Boolean(result.success),
+      code: response.status,
+      message: response.ok
+        ? 'Nếu thông tin phù hợp, bạn sẽ nhận được hướng dẫn đặt lại mật khẩu.'
+        : 'Không thể gửi yêu cầu lúc này. Vui lòng thử lại sau.',
     };
-  } catch (error) {
-    return {
-      success: false,
-      message: 'Không thể kết nối đến máy chủ, vui lòng thử lại sau.',
-    };
+  } catch {
+    return { success: false, code: 503, message: 'Không thể kết nối đến máy chủ. Vui lòng thử lại sau.' };
   }
 }
 
-export async function confirmPasswordResetAction(token: string, newPassword: string) {
+export async function confirmPasswordResetAction(token: string, newPassword: string): Promise<ActionResponse> {
+  const password = newPasswordSchema.safeParse(newPassword);
+  if (!password.success) return { success: false, code: 400, message: password.error.issues[0]?.message };
   try {
-    const res = await fetch(`${GATEWAY_URL}${AUTH_PREFIX}/reset-password`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token, newPassword }),
-      signal: AbortSignal.timeout(AUTH_REQUEST_TIMEOUT_MS),
-    });
+    await assertSameOriginRequest();
+    const { response, result } = await publicAuthRequest('/reset-password', 'POST', { token, newPassword });
+    return {
+      success: response.ok && Boolean(result.success),
+      code: response.status,
+      message: response.ok ? 'Mật khẩu đã được cập nhật. Hãy đăng nhập bằng mật khẩu mới.'
+        : result.message || 'Liên kết không hợp lệ hoặc đã hết hạn. Hãy yêu cầu liên kết mới.',
+    };
+  } catch {
+    return { success: false, code: 503, message: 'Không thể kết nối đến máy chủ. Vui lòng thử lại sau.' };
+  }
+}
 
-    const data = await res.json().catch(() => ({}));
-    return {
-      success: res.ok,
-      message: data.message || (res.ok ? 'Đặt lại mật khẩu thành công.' : 'Token không hợp lệ hoặc đã hết hạn.'),
-    };
-  } catch (error) {
-    return {
-      success: false,
-      message: 'Không thể kết nối đến máy chủ, vui lòng thử lại sau.',
-    };
+export async function getSecurityStateAction(): Promise<ActionResponse<{
+  emailVerifiedAt: string | null;
+  legacyAuthAllowed: boolean;
+  hasPassword: boolean;
+  googleLinked: boolean;
+}>> {
+  const result = await callApi<{
+    emailVerifiedAt: string | null;
+    legacyAuthAllowed: boolean;
+    hasPassword: boolean;
+    googleLinked: boolean;
+  }>('/auth/security', { method: 'GET' }, true);
+  return { success: result.success, code: result.code, message: result.message, data: result.data ?? undefined };
+}
+
+export async function requestPasswordSetupAction(): Promise<ActionResponse<{ accepted: true }>> {
+  try {
+    const { response, result } = await protectedAuthRequest('/password/setup', 'POST', {});
+    if (!response?.ok || !result?.success) return failure(response, result, 'Chưa thể gửi hướng dẫn thiết lập mật khẩu.');
+    return { success: true, code: response.status, message: 'Nếu địa chỉ phù hợp, bạn sẽ nhận được hướng dẫn thiết lập mật khẩu.', data: { accepted: true } };
+  } catch {
+    return { success: false, code: 503, message: 'Chưa thể gửi hướng dẫn thiết lập mật khẩu. Vui lòng thử lại.' };
+  }
+}
+
+export async function changePasswordAction(currentPassword: string, newPassword: string): Promise<ActionResponse<{ accepted: true }>> {
+  const password = newPasswordSchema.safeParse(newPassword);
+  if (!password.success) return { success: false, code: 400, message: password.error.issues[0]?.message };
+  try {
+    const { response, result } = await protectedAuthRequest('/password/change', 'POST', { currentPassword, newPassword });
+    if (!response?.ok || !result?.success) return failure(response, result, 'Chưa thể đổi mật khẩu.');
+    return { success: true, code: response.status, message: 'Mật khẩu đã được đổi. Hãy đăng nhập lại.', data: { accepted: true } };
+  } catch {
+    return { success: false, code: 503, message: 'Chưa thể đổi mật khẩu. Vui lòng thử lại.' };
+  }
+}
+
+export async function requestEmailVerificationAction(): Promise<ActionResponse<{
+  maskedEmail: string;
+  expiresAt: string;
+  resendAvailableAt: string;
+}>> {
+  try {
+    const { response, result } = await protectedAuthRequest('/email/verification', 'POST', {});
+    const pending = result?.data;
+    if (!response?.ok || !result?.success || typeof pending?.challengeTicket !== 'string'
+      || typeof pending.maskedEmail !== 'string' || typeof pending.expiresAt !== 'string'
+      || typeof pending.resendAvailableAt !== 'string') {
+      return failure(response, result, 'Chưa thể gửi mã xác minh email.');
+    }
+    await writeTransientAuthCookie('authEmailVerification', pending.challengeTicket, pending.expiresAt);
+    return { success: true, code: response.status, data: {
+      maskedEmail: pending.maskedEmail,
+      expiresAt: pending.expiresAt,
+      resendAvailableAt: pending.resendAvailableAt,
+    } };
+  } catch {
+    return { success: false, code: 503, message: 'Chưa thể gửi mã xác minh email. Vui lòng thử lại.' };
+  }
+}
+
+export async function verifyAccountEmailAction(code: string): Promise<ActionResponse<{ verified: true; emailVerifiedAt?: string }>> {
+  try {
+    await assertSameOriginRequest();
+    if (!/^\d{6}$/.test(code)) return { success: false, code: 400, message: 'Nhập mã xác minh gồm 6 chữ số.' };
+    const challengeTicket = await readAuthCookie('authEmailVerification');
+    if (!challengeTicket) return { success: false, code: 401, message: 'Yêu cầu xác minh đã hết hạn. Hãy thử lại.' };
+    const { response, result } = await publicAuthRequest('/email/verify', 'POST', { challengeTicket, code });
+    if (!response?.ok || !result?.success) return failure(response, result, 'Mã xác minh không hợp lệ hoặc đã hết hạn.');
+    await clearTransientAuthCookie('authEmailVerification');
+    return { success: true, code: response.status, data: {
+      verified: true,
+      ...(typeof result.data?.emailVerifiedAt === 'string' ? { emailVerifiedAt: result.data.emailVerifiedAt } : {}),
+    } };
+  } catch {
+    return { success: false, code: 503, message: 'Không thể xác minh email lúc này. Vui lòng thử lại.' };
+  }
+}
+
+export async function resendAccountEmailVerificationAction(): Promise<ActionResponse<{ expiresAt: string; resendAvailableAt: string }>> {
+  try {
+    await assertSameOriginRequest();
+    const challengeTicket = await readAuthCookie('authEmailVerification');
+    if (!challengeTicket) return { success: false, code: 401, message: 'Yêu cầu xác minh đã hết hạn. Hãy thử lại.' };
+    const { response, result } = await publicAuthRequest('/email/resend', 'POST', { challengeTicket });
+    if (!response?.ok || !result?.success || typeof result.data?.expiresAt !== 'string' || typeof result.data?.resendAvailableAt !== 'string') {
+      return failure(response, result, 'Chưa thể gửi lại mã xác minh. Vui lòng thử lại sau.');
+    }
+    await writeTransientAuthCookie('authEmailVerification', challengeTicket, result.data.expiresAt);
+    return { success: true, code: response.status, data: {
+      expiresAt: result.data.expiresAt,
+      resendAvailableAt: result.data.resendAvailableAt,
+    } };
+  } catch {
+    return { success: false, code: 503, message: 'Chưa thể gửi lại mã xác minh. Vui lòng thử lại sau.' };
   }
 }
 
@@ -543,65 +473,61 @@ export async function getGoogleOAuthCapabilitiesAction(): Promise<{ available: b
       redirect: 'error',
       signal: AbortSignal.timeout(AUTH_REQUEST_TIMEOUT_MS),
     });
-    const result = await response.json();
-    return { available: Boolean(response.ok && result?.success && result?.data?.googleLoginEnabled) };
+    const result = await readResponse(response);
+    return { available: Boolean(response.ok && result.success && result.data?.googleLoginEnabled) };
   } catch {
     return { available: false };
   }
 }
 
-export async function startGoogleLinkAction(returnTo: string): Promise<{ success: boolean; authorizationUrl?: string; message?: string }> {
-  const safeReturnTo = normalizeReturnIntent(returnTo);
-  if (!safeReturnTo) return { success: false, message: 'Đường dẫn quay lại không hợp lệ. Hãy tải lại phần cài đặt bảo mật.' };
+async function startProtectedGoogleIntent(path: string, body: unknown): Promise<{ success: boolean; authorizationUrl?: string; message?: string }> {
+  const { response, result } = await protectedAuthRequest(path, 'POST', body);
+  if (!response?.ok || !result?.success) return { success: false, message: result?.message || 'Chưa thể bắt đầu xác thực Google. Vui lòng thử lại.' };
 
+  const authorizationUrl = result.data?.authorizationUrl;
+  const codeVerifier = result.data?.codeVerifier;
+  const pkceCookieName = result.data?.pkceCookieName;
+  let providerUrl: URL | null = null;
+  try { providerUrl = typeof authorizationUrl === 'string' ? new URL(authorizationUrl) : null; } catch { providerUrl = null; }
+  const expectedCookieName = googleOAuthPkceCookieName(providerUrl?.searchParams.get('state'));
+  if (providerUrl?.origin !== 'https://accounts.google.com' || providerUrl.pathname !== '/o/oauth2/v2/auth'
+    || !expectedCookieName || pkceCookieName !== expectedCookieName
+    || typeof codeVerifier !== 'string' || !/^[A-Za-z0-9._~-]{43,128}$/.test(codeVerifier)) {
+    return { success: false, message: 'Phản hồi xác thực Google không hợp lệ. Vui lòng thử lại.' };
+  }
+
+  await writeTransientAuthCookie(pkceCookieName, codeVerifier, new Date(Date.now() + 10 * 60_000).toISOString(), '/auth/google');
+  return { success: true, authorizationUrl: providerUrl.toString() };
+}
+
+export async function reauthenticateAction(currentPassword: string): Promise<ActionResponse> {
   try {
-    const cookieStore = await cookies();
-    let accessToken = cookieStore.get('accessToken')?.value;
-    const refreshToken = cookieStore.get('refreshToken')?.value;
-    const payload = accessToken ? decodeTokenPayload(accessToken) : null;
-    if (!accessToken || !payload?.userId || !payload.exp || payload.exp * 1000 <= Date.now() + 30_000) {
-      if (!refreshToken) return { success: false, message: 'Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại rồi thử liên kết Google.' };
-      const refreshed = await refreshWithToken(refreshToken);
-      if (!refreshed) return { success: false, message: 'Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại rồi thử liên kết Google.' };
-      accessToken = refreshed.accessToken;
-      await writeAuthCookies({ accessToken: refreshed.accessToken, refreshToken: refreshed.refreshToken });
+    const { response, result } = await protectedAuthRequest('/reauthenticate', 'POST', { currentPassword });
+    if (!response?.ok || !result?.success || typeof result.data?.reauthTicket !== 'string' || typeof result.data?.expiresAt !== 'string') {
+      return failure(response, result, 'Không thể xác nhận lại mật khẩu.');
     }
-
-    const authorizationUrl = new URL(`${AUTH_PREFIX}/google/link`, GATEWAY_URL);
-    authorizationUrl.searchParams.set('returnTo', safeReturnTo);
-    const response = await fetch(authorizationUrl, {
-      method: 'GET',
-      headers: { Authorization: `Bearer ${accessToken}` },
-      cache: 'no-store',
-      redirect: 'manual',
-      signal: AbortSignal.timeout(AUTH_REQUEST_TIMEOUT_MS),
-    });
-    const location = response.headers.get('location');
-    let providerUrl: URL | null = null;
-    try { providerUrl = location ? new URL(location) : null; } catch { providerUrl = null; }
-    const pkceCookieName = googleOAuthPkceCookieName(providerUrl?.searchParams.get('state'));
-    const escapedCookieName = pkceCookieName?.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const pkceCookie = escapedCookieName
-      ? response.headers.get('set-cookie')?.match(new RegExp(`(?:^|,\\s*)${escapedCookieName}=([^;]+)`))?.[1]
-      : undefined;
-    if (response.status !== 302 || !providerUrl || providerUrl.origin !== 'https://accounts.google.com' || providerUrl.pathname !== '/o/oauth2/v2/auth' || !pkceCookieName || !pkceCookie) {
-      return { success: false, message: response.status === 401 ? 'Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại rồi thử liên kết Google.' : 'Chưa thể bắt đầu liên kết Google. Thử lại sau ít phút.' };
-    }
-
-    const cookieDomain = process.env.AUTH_COOKIE_DOMAIN || undefined;
-    const cookieOptions = {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax' as const,
-      path: '/auth/google',
-      maxAge: 10 * 60,
-    };
-    cookieStore.set(pkceCookieName, decodeURIComponent(pkceCookie), {
-      ...cookieOptions,
-      ...(cookieDomain ? { domain: cookieDomain } : {}),
-    });
-    return { success: true, authorizationUrl: providerUrl.toString() };
+    await writeTransientAuthCookie('authReauth', result.data.reauthTicket, result.data.expiresAt);
+    return { success: true, code: response.status, message: 'Đã xác nhận mật khẩu. Tiếp tục liên kết Google.' };
   } catch {
-    return { success: false, message: 'Chưa thể bắt đầu liên kết Google. Giữ nguyên trang này và thử lại sau.' };
+    return { success: false, code: 503, message: 'Không thể xác nhận lại mật khẩu. Vui lòng thử lại.' };
+  }
+}
+
+export async function startGoogleReauthenticationAction(): Promise<{ success: boolean; authorizationUrl?: string; message?: string }> {
+  try {
+    return await startProtectedGoogleIntent('/google/reauth', {});
+  } catch {
+    return { success: false, message: 'Chưa thể bắt đầu xác thực Google. Vui lòng thử lại.' };
+  }
+}
+
+export async function startGoogleLinkAction(returnTo: string): Promise<{ success: boolean; authorizationUrl?: string; message?: string }> {
+  const safeReturnTo = normalizeReturnIntent(returnTo) || '/profile?tab=security';
+  try {
+    const reauthTicket = await readAuthCookie('authReauth');
+    if (!reauthTicket) return { success: false, message: 'Hãy xác thực lại rồi thử liên kết Google.' };
+    return await startProtectedGoogleIntent('/google/link', { reauthTicket, returnTo: safeReturnTo });
+  } catch {
+    return { success: false, message: 'Chưa thể bắt đầu liên kết Google. Tài khoản hiện tại vẫn được giữ nguyên.' };
   }
 }

@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server';
 import type { AdminSkillSupportRequestView, SkillSupportRequestTriageInput } from '@lms/types';
-import { encodePathId, proxyPersonalApi, readPersonalJson, validatePersonalMutation } from '@/lib/personal-roadmap-bff';
+import { encodePathId, proxyPersonalApi, readPersonalJson, validatePersonalMutation } from '@/lib/server/personal-roadmap-bff';
 
 const MAX_TRIAGE_BODY_BYTES = 8 * 1024;
 

@@ -19,7 +19,7 @@ import {
   type DraftAssistanceProposalDto,
 } from '@/app/actions/instructor';
 import { getAiSourceReviewsAction, grantAiSourceAction, type ReviewedAiSource } from '@/app/actions/instructor/goal-packs';
-import { resolveCreatorCitationSource, shouldRotateDraftAssistanceRequestId } from '@/lib/draft-assistance-presentation';
+import { resolveCreatorCitationSource, shouldRotateDraftAssistanceRequestId } from '@/lib/creator/draft-assistance-presentation';
 import type { GoalPackEditorState, UnitForm } from './goal-pack-structured-editor';
 
 type Props = {

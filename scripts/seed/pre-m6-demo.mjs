@@ -3,7 +3,7 @@
 /**
  * Populate a bounded Pre-M6 development/demo surface through the owning APIs.
  * Dry-run is the default. This script never enrolls learners, records purchases,
- * creates ratings, grants mastery, or writes directly to owner databases.
+ * creates ratings or grants mastery. Development personas are provisioned only on the verified Auth target.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -12,7 +12,7 @@ import { createRequire } from 'node:module';
 import { createHash, randomUUID } from 'node:crypto';
 
 const require = createRequire(import.meta.url);
-const { loadDevelopmentIdentityEnv, resolveDevelopmentIdentities } = require('../lib/development-identities.cjs');
+const { loadDevelopmentIdentityEnv, resolveDevelopmentIdentities, createDevelopmentSession } = require('../lib/development-identities.cjs');
 const { resolveDevelopmentTarget, verifyDevelopmentTargets } = await import('../lib/development-targets.mjs');
 loadDevelopmentIdentityEnv();
 
@@ -431,18 +431,12 @@ async function login(email, password) {
 }
 
 async function registerOrLogin(persona) {
-  const registered = await callApi('POST', '/auth/register', null, {
-    accountType: 'LEARNER', email: persona.email, password: demoPassword, name: persona.name,
-  }, [409]);
-  if (registered.status !== 409) {
-    const user = responseData(registered)?.user;
-    const token = responseData(registered)?.accessToken;
-    if (!user?.id || !token) throw new Error(`Registration response for ${persona.email} is incomplete.`);
-    return { email: persona.email, id: user.id, name: user.name, role: String(user.role).toUpperCase(), token };
-  }
-  const existing = await login(persona.email, demoPassword);
-  if (existing.name !== persona.name) throw new Error(`Development persona email collision for ${persona.email}; refusing to repurpose the existing account.`);
-  return existing;
+  const existing = await callApi('POST', '/auth/login', null, { email: persona.email, password: demoPassword }, [401]);
+  const data = existing.status === 401
+    ? await createDevelopmentSession({ accountType: 'LEARNER', email: persona.email, password: demoPassword, name: persona.name }, gateway)
+    : responseData(existing);
+  if (!data?.user?.id || !data.accessToken || data.user.name !== persona.name) throw new Error('Development persona collision or invalid login; refusing to replace the account.');
+  return { email: persona.email, id: data.user.id, name: data.user.name, role: String(data.user.role).toUpperCase(), token: data.accessToken };
 }
 
 function applicationBody(creator) {

@@ -9,7 +9,7 @@ import type {
   KnowledgeResourceMappingDto,
   KnowledgeResourceSource,
 } from '@lms/types';
-import { knowledgeResourceCoverageLabel } from '@/app/knowledge/knowledge-resource-presentation';
+import { knowledgeResourceCoverageLabel } from '@/components/knowledge/knowledge-resource-presentation';
 import type { CourseDto } from '@/app/actions/instructor/types';
 import {
   createCreatorKnowledgeMapping,
@@ -17,7 +17,7 @@ import {
   getCreatorKnowledgeResources,
   replaceCreatorKnowledgeMapping,
   withdrawCreatorKnowledgeMapping,
-} from '@/app/actions/knowledge-resource-mapping';
+} from '@/app/actions/knowledge/knowledge-resource-mapping';
 import type { KnowledgeGraphSnapshot } from '@/components/knowledge/knowledge-ui-types';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';

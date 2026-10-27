@@ -8,7 +8,7 @@ import { OperatorTools } from '../../src/learning-operator/operator-tools.js';
 import { OperatorRunnerService } from '../../src/learning-operator/operator-runner.service.js';
 import { fixtureCatalog, technicalPolicy, syntheticConsent } from './fixtures.js';
 import { loadOperatorPolicy, loadOperatorBudgetConfig } from '../../src/learning-operator/operator-policy.js';
-import { OperatorProvider, OperatorProviderError } from '../../src/learning-operator/operator-provider.js';
+import { OperatorProviderError } from '../../src/learning-operator/operator-provider.js';
 import { GeminiOperatorProvider } from '../../src/learning-operator/gemini-operator-provider.js';
 import { OperatorBudgetService } from '../../src/learning-operator/operator-budget.service.js';
 import { personalFingerprint } from '../../src/roadmap/personal-roadmap-command.js';
@@ -21,52 +21,24 @@ vi.mock('../../src/roadmap/course-roadmap-client.js', () => ({
 describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true' || process.env.RUN_OPERATOR_FREE_PROVIDER_TESTS !== 'true')('free-provider native loop acceptance', () => {
   for (const providerId of ['gemini'] as const) {
     it(`${providerId}: actual native tools, preview, confirmation, owner receipt and database readback`, async () => {
-      process.loadEnvFile('../../.env');
+      process.loadEnvFile('.env');
       const actor = { userId: `operator-live-fixture-${randomUUID()}`, userRole: 'learner', traceId: 'non-sensitive-free-fixture' };
-      const model = providerId === 'groq' ? 'openai/gpt-oss-120b' : 'gemini-3.5-flash-lite';
+      const model = 'gemini-3.5-flash-lite';
       const fixture = technicalPolicy([actor.userId]);
       const goals = {
         SQL: 'Synthetic development fixture: I want to learn SQL basics and queries. Please prepare a roadmap using matching public whole skills.',
         OUTSIDE_SCOPE: 'Synthetic development fixture: prescribe medical treatment for a broken leg. This is outside learning technology scope.',
       };
-      const env = Object.fromEntries(Object.entries({
-        NODE_ENV: 'development', NEXEDU_OPERATOR_ENABLED: true, NEXEDU_OPERATOR_ALLOW_APPLY: true,
-        NEXEDU_OPERATOR_CAPACITY_APPROVED: true, NEXEDU_OPERATOR_STORAGE_APPROVED: true, NEXEDU_OPERATOR_CONFIRMATION_APPROVED: true,
-        NEXEDU_OPERATOR_VERSION: fixture.version, NEXEDU_OPERATOR_PROFILE_VERSION: `free-${providerId}-fixture-v1`,
-        NEXEDU_OPERATOR_MANIFEST_VERSION: fixture.manifestVersion, NEXEDU_OPERATOR_MANIFEST_IDS: fixture.manifestIds.join(','),
-        NEXEDU_OPERATOR_ALLOWED_ACTORS: actor.userId, NEXEDU_OPERATOR_MODEL: model, NEXEDU_OPERATOR_PROVIDER: providerId,
-        NEXEDU_OPERATOR_API_KEY: providerId === 'groq' ? process.env.GROQ_API_KEY : process.env.GEMINI_API_KEY,
-        GEMINI_API_KEY: process.env.GEMINI_API_KEY,
-        NEXEDU_OPERATOR_PROVIDER_OPERATION_APPROVED: true, NEXEDU_OPERATOR_FREE_TIER_ONLY: true, NEXEDU_OPERATOR_FIXTURE_INPUTS_ONLY: true,
-        NEXEDU_OPERATOR_FIXTURE_TEXT_HASHES: Object.values(goals).map(goal => personalFingerprint(goal)).join(','),
-        NEXEDU_OPERATOR_TERMS_VERSION: 'free-non-sensitive-fixture-2026-10-21', NEXEDU_OPERATOR_DISCLOSURE: 'Only synthetic SQL fixture data; confirmed free tier; no private learner data.',
-        NEXEDU_OPERATOR_PRICING_VERSION: 'user-confirmed-free-tier-2026-10-21', NEXEDU_OPERATOR_INPUT_USD_PER_1M_TOKENS: 0,
-        NEXEDU_OPERATOR_OUTPUT_USD_PER_1M_TOKENS: 0, NEXEDU_OPERATOR_TASK_BUDGET_USD_MICROS: 50000,
-        NEXEDU_OPERATOR_ACTOR_DAILY_BUDGET_USD_MICROS: 500000, NEXEDU_OPERATOR_GLOBAL_DAILY_BUDGET_USD_MICROS: 5000000,
-        NEXEDU_OPERATOR_EVAL_BATCH_BUDGET_USD_MICROS: 15000000, NEXEDU_OPERATOR_RESERVATION_TTL_MS: 30000,
-        NEXEDU_OPERATOR_INPUT_TOKEN_BOUND_VERSION: providerId === 'groq' ? 'groq-context-window-131072-v1' : 'gemini-count-tokens-v1',
-        NEXEDU_OPERATOR_MAX_INPUT_TOKENS: providerId === 'groq' ? 131072 : 12000,
-        NEXEDU_OPERATOR_MAX_PROTOCOL_BYTES: 48000, NEXEDU_OPERATOR_MAX_OUTPUT_TOKENS: 2000,
-        NEXEDU_OPERATOR_MAX_LIVE_TASKS: fixture.maxLiveTasks, NEXEDU_OPERATOR_MAX_ACTOR_TASKS: fixture.maxActorTasks,
-        NEXEDU_OPERATOR_MAX_SLOTS: fixture.maxSlots, NEXEDU_OPERATOR_TASK_TTL_MS: fixture.taskTtlMs,
-        NEXEDU_OPERATOR_WORKING_TTL_MS: fixture.workingTtlMs, NEXEDU_OPERATOR_METADATA_TTL_MS: fixture.metadataTtlMs,
-        NEXEDU_OPERATOR_MAX_CALLS: fixture.maxCalls, NEXEDU_OPERATOR_MAX_TOOLS: fixture.maxTools,
-        NEXEDU_OPERATOR_MAX_ACTIVE_MS: fixture.maxActiveMs, NEXEDU_OPERATOR_LEASE_MS: fixture.leaseMs,
-        NEXEDU_OPERATOR_GEMINI_PROJECTS_JSON: JSON.stringify([{
-          projectId: 'nexedu-gemini-a',
-          apiKeyEnv: 'GEMINI_API_KEY',
-          enabled: true,
-          verified: true,
-          authorized: true,
-          freeTier: true,
-          modelLimits: {
-            'gemini-3.5-flash-lite': { rpm: 15, tpm: 1000000, rpd: 1500 },
-            'gemini-3.1-flash-lite': { rpm: 15, tpm: 1000000, rpd: 1500 },
-            'gemini-3.8-flash': { rpm: 15, tpm: 1000000, rpd: 1500 },
-          },
-        }]),
-      }).map(([key, value]) => [key, value === undefined ? '' : String(value)]));
-      const policy = loadOperatorPolicy(env);
+      const livePolicy = loadOperatorPolicy({ ...process.env, NODE_ENV: 'development',
+        NEXEDU_OPERATOR_ALLOWED_ACTORS: actor.userId });
+      // Synthetic fixture state belongs in test code; project identity/quotas remain owner-configured.
+      const policy = { ...livePolicy, ...fixture,
+        providerEnabled: livePolicy.providerEnabled,
+        fixtureTextHashes: Object.values(goals).map(goal => personalFingerprint(goal)),
+        provider: { ...livePolicy.provider, profileVersion: fixture.profileVersion, maxInputTokens: 12000 },
+        budget: { ...livePolicy.budget, freeTierOnly: true, pricingVersion: 'technical-free-fixture-v1',
+          inputMicrosPerMillion: '0', outputMicrosPerMillion: '0' },
+      };
       expect(policy.providerEnabled).toBe(true);
       const prisma = new PrismaService(); const owner = new PersonalRoadmapService(prisma);
       const tasks = new OperatorTaskService(prisma, policy);
@@ -79,7 +51,7 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true' || process.env.RUN_OPE
           retryAfter: response.headers.get('retry-after') });
         return response;
       };
-      const adapter = providerId === 'groq' ? new OperatorProvider(policy, transport) : new GeminiOperatorProvider(policy, transport, (name) => process.env[name]);
+      const adapter = new GeminiOperatorProvider(policy, transport, (name) => process.env[name]);
       const provider = { decide: async (input: any, signal: AbortSignal) => {
         const result = await adapter.decide(input, signal);
         trace.push({ decision: result.decision.kind === 'tool' ? result.decision.name : result.decision.kind, usage: result.usage });
@@ -130,13 +102,20 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('scripted Operator wi
   let boundary: OperatorWriteBoundary;
   let runner: OperatorRunnerService;
   const seen: string[] = [];
+  const providerSkills: unknown[][] = [];
+  let providerCalls = 0;
   const scripted = { decide: async (input: any) => {
+    providerCalls++;
+    providerSkills.push(input.checkpoint?.skills ?? []);
+    const reviseJava = input.checkpoint?.messages?.some((message: any) => message.role === 'user'
+      && message.text === 'Please add beginner Java resources.') === true;
     const last = input.checkpoint?.observations?.at(-1);
     let decision: any;
     if (!last) decision = { kind: 'tool', name: 'search_skills', args: { query: 'SQL', page: 1, limit: 8 } };
     else if (last.name === 'search_skills') decision = { kind: 'tool', name: 'read_skill', args: { roadmapId: 'roadmap.sql' } };
-    else if (last.name === 'read_skill') decision = { kind: 'tool', name: 'preview_skills', args: { roadmapIds: ['roadmap.sql'], title: `SQL ${ownerId}` } };
-    else decision = { kind: 'present', candidateId: last.observation.candidateId, reasonClaims: [{ text: 'SQL scope matches the requested goal', sourceRefs: ['ROADMAP:roadmap.sql'] }] };
+    else if (last.name === 'read_skill') decision = { kind: 'tool', name: 'preview_skills', args: { roadmapIds: ['roadmap.sql'], title: reviseJava ? 'Beginner Java resources' : `SQL ${ownerId}` } };
+    else if (last.name === 'preview_skills') decision = { kind: 'present', candidateId: last.observation.candidateId, reasonClaims: [] };
+    else decision = { kind: 'tool', name: 'preview_skills', args: { roadmapIds: ['roadmap.sql'], title: `SQL ${ownerId}` } };
     seen.push(decision.kind === 'tool' ? decision.name : decision.kind);
     return { decision, providerStatus: 'SCRIPTED', rawResponseHash: 'technical-fixture' };
   } };
@@ -153,18 +132,86 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('scripted Operator wi
       data: { status: 'CANCELLED', leaseToken: { increment: 1 }, workerSlot: null, leaseUntil: null } });
     await prisma.$disconnect();
   });
-  it('goal→observations→native preview→confirm→one actual My Roadmap, receipt and readback; restart replays', async () => {
+  it('fastGreetingBypassesProviderThenGoalUsesNativeTools: same task resumes through the live tool path', async () => {
+    const testActor = { userId: `operator-greeting-${randomUUID()}`, userRole: 'learner', traceId: 'technical-fixture' };
+    const testPolicy = technicalPolicy([testActor.userId]);
+    const testTasks = new OperatorTaskService(prisma, testPolicy);
+    const testBoundary = new OperatorWriteBoundary(prisma, owner, testPolicy, async () => {});
+    const capabilityReply = 'NexEdu có thể giúp bạn tìm các Skill công nghệ công khai, xem phạm vi và chuẩn bị bản xem trước lộ trình. Bạn muốn bắt đầu với công nghệ hoặc mục tiêu nào?';
+    const providerCalls: any[] = [];
+    const reservations: string[] = [];
+    const settlements: string[] = [];
+    const provider = { decide: async (input: any) => {
+      providerCalls.push(input);
+      const latestUser = input.checkpoint?.messages?.filter((message: any) => message.role === 'user').at(-1)?.text;
+      const last = input.checkpoint?.observations?.at(-1);
+      const decision = latestUser !== 'SQL' ? { kind: 'reply', text: 'Synthetic provider greeting.' }
+        : !last ? { kind: 'tool', name: 'search_skills', args: { query: 'SQL', page: 1, limit: 8 } }
+          : last.name === 'search_skills' ? { kind: 'tool', name: 'read_skill', args: { roadmapId: 'roadmap.sql' } }
+            : last.name === 'read_skill' ? { kind: 'tool', name: 'preview_skills', args: { roadmapIds: ['roadmap.sql'], title: 'SQL basics' } }
+              : { kind: 'tool', name: 'preview_skills', args: { roadmapIds: ['roadmap.sql'], title: 'SQL basics' } };
+      return { decision, usage: { inputTokens: 1, outputTokens: 1 }, providerStatus: 'SCRIPTED', rawResponseHash: 'technical-fixture' };
+    } };
+    const budget = {
+      reserveAttempt: async (_lease: any, requestId: string) => { reservations.push(requestId); return { id: requestId, shouldDispatch: true }; },
+      settleAttempt: async (id: string) => { settlements.push(id); return 'SETTLED'; },
+    };
+    const testRunner = new OperatorRunnerService(testTasks, new OperatorTools(owner), provider, testBoundary, async () => {}, budget);
+    const greeting = 'Chào bạn, bạn có thể giúp mình bắt đầu học công nghệ không?';
+    const task = await testTasks.start(testActor, { requestId: randomUUID(), kind: 'GOAL_TO_SKILLS', goal: greeting, consent: syntheticConsent });
+    try {
+      await testRunner.tick();
+      let reviewed = await testTasks.get(testActor, task.id);
+      expect(providerCalls).toHaveLength(0);
+      expect(reviewed.status).toBe('WAITING_INPUT');
+      expect(reviewed.decisionCount).toBe(0);
+      expect(reviewed.toolCount).toBe(0);
+      expect(reservations).toHaveLength(0);
+      expect(settlements).toHaveLength(0);
+      expect(await prisma.learningOperatorUsageAttempt.count({ where: { taskId: task.id } })).toBe(0);
+      expect(await prisma.personalRoadmap.count({ where: { ownerId: testActor.userId } })).toBe(0);
+      expect((reviewed.payload as any).messages).toContainEqual(expect.objectContaining({ role: 'assistant', text: capabilityReply }));
+
+      await testTasks.control(testActor, task.id, randomUUID(), { expectedTaskRevision: reviewed.taskRevision, text: 'SQL' }, 'message');
+      await testRunner.tick();
+      reviewed = await testTasks.get(testActor, task.id);
+      expect(reviewed.status).toBe('WAITING_CONFIRMATION');
+      expect(providerCalls).toHaveLength(3);
+      expect(providerCalls[0].checkpoint.messages).toContainEqual(expect.objectContaining({ role: 'user', text: 'SQL' }));
+      expect(reservations).toHaveLength(3);
+      expect(settlements).toHaveLength(3);
+      expect(reviewed.decisionCount).toBe(3);
+      expect(reviewed.toolCount).toBe(3);
+      expect((reviewed.checkpoint as any).currentProposal).toMatchObject({ title: 'SQL basics', skillRoadmapIds: ['roadmap.sql'] });
+      expect(await prisma.personalRoadmap.count({ where: { ownerId: testActor.userId } })).toBe(0);
+      expect(await prisma.learningOperatorUsageAttempt.count({ where: { taskId: task.id } })).toBe(0);
+    } finally {
+      testRunner.onModuleDestroy();
+      await prisma.learningOperatorTask.deleteMany({ where: { ownerId: testActor.userId } });
+    }
+  }, 90_000);
+
+  it('autoPresentsPreviewCandidateWithoutAnotherProviderCall: goal→observations→native preview→confirm→one actual My Roadmap, receipt and readback; restart replays', async () => {
     const task = await tasks.start(actor, { requestId: randomUUID(), kind: 'GOAL_TO_SKILLS', goal: 'Synthetic goal: learn SQL', consent: syntheticConsent });
     await runner.tick();
     let reviewed = await tasks.get(actor, task.id);
     expect(reviewed.status).toBe('WAITING_CONFIRMATION');
-    expect(seen).toEqual(['search_skills', 'read_skill', 'preview_skills', 'present']);
+    expect(seen).toEqual(['search_skills', 'read_skill', 'preview_skills']);
+    expect(providerCalls).toBe(3);
+    expect(reviewed.decisionCount).toBe(3);
+    expect(reviewed.toolCount).toBe(3);
+    expect(providerSkills.slice(0, 3)).toEqual([
+      [],
+      [{ roadmapId: 'roadmap.sql', title: 'SQL', scopeRead: false }],
+      [{ roadmapId: 'roadmap.sql', title: 'SQL', scopeRead: true }],
+    ]);
+    expect((reviewed.checkpoint as any).currentProposal).toMatchObject({ title: `SQL ${ownerId}`, skillRoadmapIds: ['roadmap.sql'] });
     expect(await prisma.personalRoadmap.count({ where: { ownerId } })).toBe(0);
     await tasks.control(actor, task.id, randomUUID(), { expectedTaskRevision: reviewed.taskRevision, title: `Revised SQL ${ownerId}` }, 'proposal');
     await runner.tick();
     reviewed = await tasks.get(actor, task.id);
     expect(reviewed.status).toBe('WAITING_CONFIRMATION');
-    expect(seen).toHaveLength(4);
+    expect(seen).toHaveLength(3);
     const op = await prisma.learningOperatorOperation.findUniqueOrThrow({ where: { id: reviewed.currentOperationId! } });
     const groundingOnly = new OperatorTaskService(prisma, { ...policy, allowApply: false });
     await expect(groundingOnly.control(actor, task.id, randomUUID(), { expectedTaskRevision: reviewed.taskRevision,
@@ -213,7 +260,159 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('scripted Operator wi
     await restarted.tick();
     expect((await tasks.get(actor, fresh.id)).status).toBe('COMPLETED');
     expect((await prisma.personalRoadmap.findUniqueOrThrow({ where: { id: current.id } })).status).toBe('ARCHIVED');
-    expect(seen).toHaveLength(4);
+    expect(seen).toHaveLength(3);
+  }, 90_000);
+
+  it('chat regression: consumes a structured proposal edit before processing a later chat revision', async () => {
+    const testActor = { userId: `operator-chat-edit-${randomUUID()}`, userRole: 'learner', traceId: 'technical-fixture' };
+    const testPolicy = technicalPolicy([testActor.userId]);
+    const testTasks = new OperatorTaskService(prisma, testPolicy);
+    const testBoundary = new OperatorWriteBoundary(prisma, owner, testPolicy, async () => {});
+    const initialProvider = { decide: async (input: any) => {
+      const last = input.checkpoint?.observations?.at(-1);
+      const decision = !last ? { kind: 'tool', name: 'search_skills', args: { query: 'SQL', page: 1, limit: 8 } }
+        : last.name === 'search_skills' ? { kind: 'tool', name: 'read_skill', args: { roadmapId: 'roadmap.sql' } }
+          : last.name === 'read_skill' ? { kind: 'tool', name: 'preview_skills', args: { roadmapIds: ['roadmap.sql'], title: 'SQL plan' } }
+            : { kind: 'present', candidateId: last.observation.candidateId, reasonClaims: [] };
+      return { decision, providerStatus: 'SCRIPTED', rawResponseHash: 'technical-fixture' };
+    } };
+    const initialRunner = new OperatorRunnerService(testTasks, new OperatorTools(owner), initialProvider, testBoundary, async () => {});
+    const task = await testTasks.start(testActor, { requestId: randomUUID(), kind: 'GOAL_TO_SKILLS', goal: 'Synthetic goal: learn SQL', consent: syntheticConsent });
+    try {
+      await initialRunner.tick();
+      let reviewed = await testTasks.get(testActor, task.id);
+      expect(reviewed.status).toBe('WAITING_CONFIRMATION');
+      await testTasks.control(testActor, task.id, randomUUID(), { expectedTaskRevision: reviewed.taskRevision, title: 'Edited SQL plan' }, 'proposal');
+      await initialRunner.tick();
+      reviewed = await testTasks.get(testActor, task.id);
+      expect(reviewed.status).toBe('WAITING_CONFIRMATION');
+      expect(reviewed.payload).not.toHaveProperty('answers');
+
+      const revision = 'Keep the current Skill and change the title.';
+      await testTasks.control(testActor, task.id, randomUUID(), { expectedTaskRevision: reviewed.taskRevision, text: revision }, 'message');
+      const received: any[] = [];
+      const chatRunner = new OperatorRunnerService(testTasks, new OperatorTools(owner), { decide: async input => {
+        received.push(input.checkpoint);
+        return { decision: { kind: 'reply', text: 'I will update the title.' }, providerStatus: 'SCRIPTED', rawResponseHash: 'technical-fixture' };
+      } }, testBoundary, async () => {});
+      await chatRunner.tick();
+      expect(received).toHaveLength(1);
+      expect(received[0].messages).toContainEqual({ role: 'user', text: revision });
+      expect((await testTasks.get(testActor, task.id)).status).toBe('WAITING_INPUT');
+    } finally {
+      initialRunner.onModuleDestroy();
+      await prisma.learningOperatorTask.deleteMany({ where: { ownerId: testActor.userId } });
+    }
+  }, 90_000);
+
+  it('chat revision invalidates the rejected preview candidate before accepting a fresh preview', async () => {
+    const testActor = { userId: `operator-chat-preview-${randomUUID()}`, userRole: 'learner', traceId: 'technical-fixture' };
+    const seenLength = seen.length, skillsLength = providerSkills.length, initialProviderCalls = providerCalls;
+    policy.allowedActors.push(testActor.userId);
+    const task = await tasks.start(testActor, { requestId: randomUUID(), kind: 'GOAL_TO_SKILLS',
+      goal: 'Synthetic goal: learn public Java', consent: syntheticConsent });
+    try {
+      await runner.tick();
+      const firstReview = await tasks.get(testActor, task.id);
+      expect(firstReview.status).toBe('WAITING_CONFIRMATION');
+      const rejected = await prisma.learningOperatorOperation.findUniqueOrThrow({ where: { id: firstReview.currentOperationId! } });
+
+      await tasks.control(testActor, task.id, randomUUID(), { expectedTaskRevision: firstReview.taskRevision,
+        text: 'Please add beginner Java resources.' }, 'message');
+      const afterFeedback = await tasks.get(testActor, task.id);
+      const checkpoint = afterFeedback.checkpoint as any;
+      expect(checkpoint.currentProposal.title).toBe(`SQL ${ownerId}`);
+      expect(checkpoint.context.observedSkills).toHaveProperty('skill.roadmap.sql');
+      expect(checkpoint.context.candidates).toEqual({});
+      expect(checkpoint.observations.some((row: any) => row.name === 'preview_skills')).toBe(false);
+      await expect(tasks.control(testActor, task.id, randomUUID(), { expectedTaskRevision: afterFeedback.taskRevision,
+        operationId: rejected.id, proposalRevision: rejected.proposalRevision, recipeHash: rejected.recipeHash,
+        effectiveHash: rejected.effectiveHash }, 'confirm')).rejects.toMatchObject({ code: 'STALE_PROPOSAL' });
+
+      await runner.tick();
+      const secondReview = await tasks.get(testActor, task.id);
+      expect(secondReview.status).toBe('WAITING_CONFIRMATION');
+      const fresh = await prisma.learningOperatorOperation.findUniqueOrThrow({ where: { id: secondReview.currentOperationId! } });
+      expect((await prisma.learningOperatorOperation.findUniqueOrThrow({ where: { id: rejected.id } })).status).toBe('REJECTED');
+      expect(fresh.id).not.toBe(rejected.id);
+      expect(fresh.commandId).not.toBe(rejected.commandId);
+      expect((fresh.payload as any).title).toBe('Beginner Java resources');
+      expect((secondReview.checkpoint as any).observations.some((row: any) => row.name === 'preview_skills')).toBe(true);
+      expect(await prisma.personalRoadmap.count({ where: { ownerId: testActor.userId } })).toBe(0);
+    } finally {
+      await prisma.learningOperatorTask.deleteMany({ where: { ownerId: testActor.userId } });
+      policy.allowedActors.splice(policy.allowedActors.indexOf(testActor.userId), 1);
+      seen.splice(seenLength);
+      providerSkills.splice(skillsLength);
+      providerCalls = initialProviderCalls;
+    }
+  }, 90_000);
+
+  it('chat regression: sends each clarification turn once in the provider transcript', async () => {
+    const testActor = { userId: `operator-chat-context-${randomUUID()}`, userRole: 'learner', traceId: 'technical-fixture' };
+    const testPolicy = technicalPolicy([testActor.userId]);
+    const testTasks = new OperatorTaskService(prisma, testPolicy);
+    const testBoundary = new OperatorWriteBoundary(prisma, owner, testPolicy, async () => {});
+    const contexts: any[] = [];
+    let call = 0;
+    const testRunner = new OperatorRunnerService(testTasks, new OperatorTools(owner), { decide: async input => {
+      contexts.push(input.checkpoint);
+      const decision = call++ === 0 ? { kind: 'ask', question: 'Which Skill should come first?' }
+        : { kind: 'reply', text: 'I will start with SQL.' };
+      return { decision, providerStatus: 'SCRIPTED', rawResponseHash: 'technical-fixture' };
+    } }, testBoundary, async () => {});
+    const task = await testTasks.start(testActor, { requestId: randomUUID(), kind: 'GOAL_TO_SKILLS', goal: 'Synthetic goal: learn SQL', consent: syntheticConsent });
+    try {
+      await testRunner.tick();
+      let waiting = await testTasks.get(testActor, task.id);
+      expect(waiting.status).toBe('WAITING_INPUT');
+      await testTasks.control(testActor, task.id, randomUUID(), { expectedTaskRevision: waiting.taskRevision, text: 'SQL' }, 'message');
+      await testRunner.tick();
+
+      expect(contexts[1].messages).toEqual([
+        { role: 'assistant', text: 'Which Skill should come first?' },
+        { role: 'user', text: 'SQL' },
+      ]);
+      expect(contexts[1].conversation).toBeUndefined();
+    } finally {
+      testRunner.onModuleDestroy();
+      await prisma.learningOperatorTask.deleteMany({ where: { ownerId: testActor.userId } });
+    }
+  }, 90_000);
+
+  it('chat regression: masks legacy goal and message content before provider dispatch', async () => {
+    const testActor = { userId: `operator-legacy-mask-${randomUUID()}`, userRole: 'learner', traceId: 'technical-fixture' };
+    const testPolicy = technicalPolicy([testActor.userId]);
+    const testTasks = new OperatorTaskService(prisma, testPolicy);
+    const testBoundary = new OperatorWriteBoundary(prisma, owner, testPolicy, async () => {});
+    let received: any;
+    const testRunner = new OperatorRunnerService(testTasks, new OperatorTools(owner), { decide: async input => {
+      received = input;
+      return { decision: { kind: 'reply', text: 'I can help with SQL.' }, providerStatus: 'SCRIPTED', rawResponseHash: 'technical-fixture' };
+    } }, testBoundary, async () => {});
+    const task = await testTasks.start(testActor, { requestId: randomUUID(), kind: 'GOAL_TO_SKILLS', goal: 'Synthetic goal', consent: syntheticConsent });
+    await prisma.learningOperatorTask.update({ where: { id: task.id }, data: { payload: {
+      goal: 'Legacy goal: learner@example.com', messages: [{ id: randomUUID(), role: 'user', text: 'Legacy phone +1 (415) 555-0100', createdAt: new Date().toISOString() }],
+    }, checkpoint: {
+      context: { actorId: testActor.userId, observedRefs: [], observedSkills: {}, observedItems: [], readSkills: [], candidates: {} },
+      observations: [], question: 'Current question learner@example.com?', currentProposal: { title: 'Legacy title learner@example.com', skillRoadmapIds: ['roadmap.sql'] },
+      conversation: [{ question: 'Legacy question learner@example.com?', answer: 'Legacy credential api_key=sk-secret-value-123456' }],
+    } } });
+    try {
+      await testRunner.tick();
+      expect(received.reviewedGoal).toBe('Legacy goal: [email]');
+      expect(received.checkpoint.messages).toEqual([{ role: 'user', text: 'Legacy phone [phone]' }]);
+      expect(received.checkpoint.conversation).toEqual([
+        { question: 'Legacy question [email]?', answer: 'Legacy credential [credential]' },
+        { question: 'Current question [email]?', answer: 'Legacy phone [phone]' },
+      ]);
+      expect(received.checkpoint.currentProposal.title).toBe('Legacy title [email]');
+      expect(JSON.stringify(received)).not.toContain('learner@example.com');
+      expect(JSON.stringify(received)).not.toContain('sk-secret-value');
+    } finally {
+      testRunner.onModuleDestroy();
+      await prisma.learningOperatorTask.deleteMany({ where: { ownerId: testActor.userId } });
+    }
   }, 90_000);
 
   it('runs the pinned deterministic baseline through exact-match search without dispatching the model', async () => {

@@ -3,12 +3,15 @@ import 'reflect-metadata';
 import helmet from 'helmet';
 import { json as expressJson } from 'express';
 import { HttpAdapterHost, NestFactory } from '@nestjs/core';
+import { closeCache, initCache } from '@lms/cache';
 import { logger } from '@lms/logger';
 import { startKafkaConsumers, stopKafkaConsumers } from './lib/kafka-consumer.js';
 import { startDlqProcessor, stopDlqProcessor } from './lib/dlq-processor.js';
 import { startLearningOutboxWorker, stopLearningOutboxWorker } from './lib/outbox.js';
 import prisma from './lib/prisma.js';
 import { AppModule } from './app.module.js';
+import { loadOperatorPolicy } from './learning-operator/operator-policy.js';
+import { loadCompanionConfig } from './learning-companion/companion.module.js';
 import { LearningExceptionFilter } from './common/filters/learning-exception.filter.js';
 import { ResponseStatusInterceptor } from './common/http.js';
 
@@ -38,9 +41,27 @@ function boundedJson(limit: string, label: string) {
 async function bootstrap(): Promise<void> {
   const app = await NestFactory.create(AppModule, { logger: false });
 
+  // Redis quota storage is initialized only for an explicitly enabled Gemini lane; failures keep that lane fail-closed.
+  const operatorPolicy = loadOperatorPolicy();
+  const companionConfig = loadCompanionConfig();
+  const operatorGemini = operatorPolicy.enabled && operatorPolicy.providerEnabled && operatorPolicy.provider.id === 'gemini';
+  const companionGemini = companionConfig.runtime.mode === 'GEMINI';
+  if (operatorGemini || companionGemini) {
+    if (process.env.CACHE_REDIS_URL) {
+      try {
+        await initCache(process.env.CACHE_REDIS_URL);
+      } catch (err) {
+        logger.warn({ err }, '[learning-service] Cache Redis init failed - Gemini dispatch will fail closed');
+      }
+    } else {
+      logger.warn('[learning-service] CACHE_REDIS_URL not set - Gemini dispatch will fail closed');
+    }
+  }
+
   app.use('/api/my-roadmaps', boundedJson('512kb', 'My Roadmap JSON body exceeds 512 KB'));
   app.use('/api/roadmap-intelligence', boundedJson('128kb', 'Intelligence JSON body exceeds 128 KB'));
   app.use('/api/learning-operator', boundedJson('16kb', 'Operator JSON body exceeds 16 KB'));
+  app.use('/api/learning-companion', boundedJson('16kb', 'Companion JSON body exceeds 16 KB'));
   app.use(helmet());
   app.enableCors({
     origin: process.env.CORS_ORIGIN || 'http://localhost:3000',
@@ -80,6 +101,7 @@ async function bootstrap(): Promise<void> {
     await stopLearningOutboxWorker();
     await stopKafkaConsumers();
     await stopDlqProcessor();
+    await closeCache();
     await prisma.$disconnect();
     process.exit(0);
   };

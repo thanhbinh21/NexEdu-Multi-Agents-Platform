@@ -18,6 +18,37 @@ describe('Operator API private projection', () => {
     expect(maskOperatorGoal('Contact learner@example.com at +1 (415) 555-0100; api_key=sk-secret-value-123456'))
       .toBe('Contact [email] at [phone]; [credential]');
     expect(maskOperatorGoal('gsk_fixtureTOKENabcdefghijk123456 AIzaFixtureTOKENabcdefghijk123456')).toBe('[token] [token]');
+    expect(maskOperatorGoal('line one\nline two\u0000')).toBe('line one\nline two');
+  });
+  it('projects durable transcript messages in order and masks their content', () => {
+    const task: any = { id: 'transcript-task', taskRevision: 4, kind: 'GOAL_TO_SKILLS', status: 'WAITING_INPUT', executionMode: 'OPERATOR',
+      acceptedAt: new Date('2026-10-23T00:00:00.000Z'), payload: { goal: 'I want to learn Java', messages: [
+        { id: 'm1', role: 'assistant', text: 'Java or Python?', createdAt: '2026-10-23T00:01:00.000Z' },
+        { id: 'm2', role: 'user', text: 'Java; learner@example.com', createdAt: '2026-10-23T00:02:00.000Z' },
+      ] }, checkpoint: { question: 'Java or Python?', secret: 'not projected' },
+      reservedUsdMicros: 0n, actualUsdMicros: 0n, decisionCount: 2, toolCount: 1 };
+
+    const messages = operatorTaskView(task).messages;
+    expect(messages?.map(({ role, text }) => ({ role, text }))).toEqual([
+      { role: 'user', text: 'I want to learn Java' },
+      { role: 'assistant', text: 'Java or Python?' },
+      { role: 'user', text: 'Java; [email]' },
+    ]);
+    expect(messages?.[1]?.id).toBe('m1');
+    expect(JSON.stringify(messages)).not.toContain('not projected');
+  });
+  it('masks legacy task text in every client-visible transcript field', () => {
+    const task: any = { id: 'legacy-task', taskRevision: 2, kind: 'GOAL_TO_SKILLS', status: 'WAITING_INPUT', executionMode: 'OPERATOR',
+      acceptedAt: new Date('2026-10-23T00:00:00.000Z'), payload: { goal: 'Learn SQL; learner@example.com' },
+      checkpoint: { question: 'Use learner@example.com?', conversation: [{ question: 'Email learner@example.com?', answer: 'Call +1 (415) 555-0100' }] },
+      reservedUsdMicros: 0n, actualUsdMicros: 0n, decisionCount: 1, toolCount: 0 };
+
+    const view = operatorTaskView(task);
+
+    expect(view.reviewedGoal).toBe('Learn SQL; [email]');
+    expect(view.question).toBe('Use [email]?');
+    expect(view.conversation).toEqual([{ question: 'Email [email]?', answer: 'Call [phone]' }]);
+    expect(view.messages?.map(({ text }) => text)).toEqual(['Learn SQL; [email]', 'Email [email]?', 'Call [phone]', 'Use [email]?']);
   });
   it('serializes money, returns only review data, and excludes private execution state', () => {
     const task: any = { id: 'task', taskRevision: 2, kind: 'GOAL_TO_SKILLS', status: 'WAITING_CONFIRMATION', executionMode: 'OPERATOR',

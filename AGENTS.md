@@ -8,6 +8,61 @@ NexEdu là nền tảng học công nghệ lấy roadmap làm trung tâm, kế t
 
 Luồng mặc định: Audit -> Plan -> Sprint/Implement -> Test -> Review. Bỏ qua bước không tạo giá trị cho task. Plan ngắn, giữ trong phiên; chỉ viết spec chi tiết khi work item cần contract rõ. Không mặc định tạo recap, evidence, architecture hoặc disposable-environment document. Chỉ dùng skill/tool phù hợp; không bắt buộc chuỗi skill.
 
+## Repository Organization & Test Hygiene — Mandatory Agent Rules
+
+Áp dụng bắt buộc cho tất cả Coding Agent, Main Agent và mọi Subagent, xuyên suốt NexEdu và không phụ thuộc loại task, khi tạo mới, chỉnh sửa, refactor hoặc kiểm thử source code.
+
+### 1. Cấu trúc repository gọn gàng, có tổ chức
+
+- Luôn tuân thủ cấu trúc và naming convention hiện có của NexEdu.
+- Tổ chức source code theo domain, feature hoặc trách nhiệm rõ ràng; áp dụng nhất quán từ thư mục gốc đến các thư mục con.
+- Không để hàng chục file hoặc folder không liên quan nằm ngang hàng nếu có thể gom nhóm hợp lý.
+- Không tạo folder, abstraction, layer hoặc package mới khi chưa có nhu cầu thực tế.
+- Ưu tiên sử dụng lại module, component, hook, utility và cấu trúc hiện có.
+- Mỗi module cần có ownership rõ ràng; không trộn business logic, UI, infrastructure và test một cách tùy tiện.
+- Với Next.js, giữ đúng App Router convention, Route Groups, URL, layout và authorization.
+- Không refactor hàng loạt chỉ để thay đổi hình thức hoặc giảm số lượng folder.
+
+**Mục tiêu:** Source code dễ tìm kiếm, dễ đọc, dễ bảo trì, ít phân tán và không over-engineering.
+
+### 2. Test tối thiểu nhưng có giá trị
+
+- Không tự động tạo test file cho mọi component, hook, helper hoặc thay đổi nhỏ.
+- UI ưu tiên kiểm tra trực tiếp bằng browser và các test suite hiện có. Chỉ bổ sung automated tests cho hành vi quan trọng, regression có thật hoặc logic phức tạp.
+- Service ưu tiên kiểm thử business rules, API contracts, authorization, data integrity và các luồng có rủi ro.
+- Dataset ưu tiên kiểm chứng schema, consistency, invariants và những quy tắc dữ liệu quan trọng.
+- Trước khi viết test mới, kiểm tra khả năng tái sử dụng hoặc mở rộng test hiện có.
+- Không tạo nhiều test trùng lặp chỉ để tăng số lượng test hoặc coverage.
+- Không viết test chỉ để chứng minh một implementation hiển nhiên.
+
+**Nguyên tắc:** Test đủ để bảo vệ hành vi quan trọng, không biến test thành phần lớn hơn cả chức năng cần triển khai.
+
+### 3. Quản lý test và cleanup
+
+- Test phải nằm đúng phạm vi sở hữu: Web, Service, Package hoặc cross-system.
+- Tuân thủ convention colocated test hoặc thư mục test hiện có; không phân tán tùy tiện.
+- Phân biệt rõ persistent regression tests và temporary verification scripts.
+- Sau khi hoàn tất công việc, dọn test tạm, script thử nghiệm, mock không sử dụng, screenshot, trace, report và artifact sinh ra trong quá trình kiểm thử.
+- Rà soát test cũ; chỉ xóa khi đã lỗi thời, trùng lặp hoặc không còn giá trị, sau khi xác minh không làm mất regression coverage.
+- Không xóa test còn giá trị chỉ vì đã PASS hoặc đã tồn tại lâu.
+- Không tích lũy file test, fixture và artifact không còn owner hoặc mục đích rõ ràng.
+- Không xóa evidence lịch sử, canonical data hoặc fixture còn được sử dụng.
+
+### 4. Trách nhiệm của Agent
+
+Trước khi tạo file mới, Agent phải xác định:
+
+- Có module hoặc test hiện tại có thể tái sử dụng không?
+- File nên thuộc domain hoặc thư mục nào?
+- Có thực sự cần tạo folder hoặc test mới không?
+- Sau khi hoàn thành, có file tạm, artifact hoặc code dư thừa cần cleanup không?
+
+Ưu tiên thay đổi nhỏ, đúng ownership, có kiểm chứng và không ảnh hưởng các chức năng khác.
+
+**Definition of Done:** Code được tổ chức đúng chỗ, không tạo cấu trúc thừa, test cần thiết PASS, không để lại file tạm hoặc artifact không cần thiết, không xóa nhầm test và evidence quan trọng.
+
+Quy tắc này áp dụng cho Main Agent và mọi Subagent, không phụ thuộc vào loại task.
+
 ## Global Working Rule — Technical acceptance và human/product validation
 
 Áp dụng cho mọi Agent/subagent, M4 và các M-stage sau. Phân biệt development/technical acceptance với human/product validation:
@@ -34,7 +89,7 @@ Luồng mặc định: Audit -> Plan -> Sprint/Implement -> Test -> Review. Bỏ
 - Retrieval, knowledge/mastery, AI draft: ADR-014, ADR-015, ADR-018; `packages/types/src/knowledge-state.ts`, Learning foundation và Course draft-assistance source. AI/Agent không sở hữu grading, mastery, payment, entitlement, certificate hoặc publish decision.
 - Review/acceptance: `nexedu-review-baseline`; baseline đã thống nhất, source, test và runtime mới. Claim evaluation/thesis cần ADR-016 và `docs/research/{CHARTER,PROTOCOL,MEASUREMENT}.md`; technical PASS không chứng minh human learning effectiveness hoặc real provider settlement.
 
-Repo-local skills nằm tại `.agents/skills`; global skills/MCP không duplicate ở repo. Skill upstream `react-best-practices` có tên discovery `vercel-react-best-practices`. Không sửa Claude/Claude Code trong task Codex.
+Repo-local skills nằm tại `.agents/skills`; global skills/MCP không duplicate ở repo. Skill upstream `react-best-practices` có tên discovery `vercel-react-best-practices`. Không sửa cấu hình, hook hoặc workflow riêng của Claude/Claude Code trong task Codex. Khi người dùng yêu cầu đồng bộ quy tắc chung, được cập nhật `CLAUDE.md` cùng `AGENTS.md`.
 
 ## Development Runtime
 
@@ -47,7 +102,7 @@ ENV / Credential rule: Khi integration bị chặn bởi ENV, API key, OAuth cre
 Reusable development test identities: Maintain stable Student/Instructor/Admin development accounts for common verification flows. The Agent may create or update local development/test ENV values, generate or reset development-only passwords, and seed/upsert these accounts idempotently without asking for approval. Reuse these identities across Playwright/manual regression runs; create scenario-specific users separately and clean them up afterward. Never modify production/shared credentials without approval, and never hard-code, commit, log or document secrets. Root local `.env` uses existing `E2E_STUDENT_FREE_EMAIL`, `E2E_INSTRUCTOR_EMAIL`, `E2E_ADMIN_EMAIL`, `E2E_PASSWORD`; synchronize with `pnpm dev:seed:accounts`.
 ## Test và Browser
 
-Giữ ít test nhưng bảo vệ behavior, invariant và API contract quan trọng. Bỏ test obsolete, duplicate, trivial hoặc không thuộc normal test path. Ưu tiên chạy qua service, database, API và UI thật khi development runtime hỗ trợ.
+Giữ ít test nhưng bảo vệ behavior, invariant và API contract quan trọng. Chỉ xóa test khi đã xác minh lỗi thời, trùng lặp hoặc không còn giá trị và không làm mất regression coverage; test nằm ngoài normal test path không tự nó là lý do để xóa. Ưu tiên chạy qua service, database, API và UI thật khi development runtime hỗ trợ.
 
 Dùng Playwright MCP có sẵn trong phiên để kiểm tra UI/runtime trực tiếp. Giữ @playwright/test cho regression journey lâu dài. Không tạo ad-hoc browser runner hoặc temporary infrastructure khi MCP và development runtime đã đủ. Dọn test data và artifact do task tạo.
 

@@ -2,7 +2,7 @@ import type { TaskPolicy } from '../../src/learning-operator/operator-task.servi
 
 export const technicalPolicy = (actors: string[]): TaskPolicy => ({ enabled: true, allowApply: true,
   version: 'technical-fixture-v1', manifestVersion: 'fixture-v1', profileVersion: 'scripted-v1',
-  manifestIds: ['roadmap.sql'], allowedActors: actors, maxLiveTasks: 20, maxActorTasks: 1, maxSlots: 2,
+  allowedActors: actors, maxLiveTasks: 20, maxActorTasks: 1, maxSlots: 2,
   taskTtlMs: 86_400_000, workingTtlMs: 604_800_000, metadataTtlMs: 2_592_000_000,
   maxActiveMs: 120_000, maxCalls: 8, maxTools: 12, leaseMs: 30_000 });
 export const fixtureCatalog: any = { dataset: { id: 'operator-technical-fixture', sources: [], resources: [], itemResourceMappings: [],

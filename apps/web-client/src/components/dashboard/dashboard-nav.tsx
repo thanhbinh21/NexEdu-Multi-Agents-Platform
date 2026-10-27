@@ -16,6 +16,7 @@ import {
   Menu,
   MessageCircle,
   Route,
+  Sparkles,
   Wallet,
   X,
 } from 'lucide-react';
@@ -23,11 +24,13 @@ import { Button } from '@/components/ui/button';
 import { logoutAction } from '@/app/actions/auth';
 import { useAppDispatch, useAppSelector } from '@/lib/redux/hooks';
 import { logout } from '@/lib/redux/authSlice';
+import { authToast } from '@/components/ui/toast';
 
 type TabId =
   | 'overview'
   | 'roadmaps'
   | 'my-roadmaps'
+  | 'ai-operator'
   | 'activity'
   | 'my-courses'
   | 'certificates'
@@ -60,6 +63,7 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { id: 'roadmaps', label: 'Khám phá lộ trình', description: 'Sơ đồ tri thức & kỹ năng', href: '/roadmaps', icon: Compass },
       { id: 'my-roadmaps', label: 'Lộ trình của tôi', description: 'Học và ôn tập lộ trình đã lưu', href: '/my-roadmaps', icon: Route },
+      { id: 'ai-operator', label: 'Trợ lý AI', description: 'Tạo lộ trình học theo mục tiêu', href: '/my-roadmaps/operator', icon: Sparkles },
     ],
   },
   {
@@ -82,7 +86,11 @@ function isActivePath(pathname: string, href: string) {
   if (href === '/roadmaps') {
     return pathname === '/dashboard/roadmaps' || pathname.startsWith('/dashboard/roadmaps/') || pathname === '/roadmaps' || pathname.startsWith('/roadmaps/');
   }
+  if (href === '/my-roadmaps/operator') {
+    return pathname === '/my-roadmaps/operator' || pathname.startsWith('/my-roadmaps/operator/');
+  }
   if (href === '/my-roadmaps') {
+    if (pathname.startsWith('/my-roadmaps/operator')) return false;
     return pathname === '/dashboard/my-roadmaps' || pathname.startsWith('/dashboard/my-roadmaps/') || pathname === '/my-roadmaps' || pathname.startsWith('/my-roadmaps/');
   }
   return pathname === href || pathname.startsWith(`${href}/`);
@@ -104,8 +112,11 @@ export function DashboardNav({ activeTab }: DashboardNavProps) {
 
   const handleLogout = async () => {
     setLoggingOut(true);
-    await logoutAction();
+    const result = await logoutAction();
     dispatch(logout());
+    authToast(result.serverRevoked ? 'success' : 'warning', 'Đã đăng xuất', result.serverRevoked
+      ? 'Phiên đăng nhập đã được kết thúc.'
+      : 'Phiên đã được xóa trên thiết bị này. Máy chủ chưa xác nhận thu hồi phiên.');
     setMobileOpen(false);
     router.push('/login');
   };

@@ -10,6 +10,7 @@ export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
   @Post('register')
+  @HttpCode(202)
   async register(@Body() body: any, @TraceId() traceId: string) {
     return this.authService.register(body, traceId);
   }
@@ -30,6 +31,60 @@ export class AuthController {
   @HttpCode(200)
   async logout(@Req() req: Request, @TraceId() traceId: string) {
     return this.authService.logout(req, traceId);
+  }
+
+  @Get('session')
+  @UseGuards(AuthGuard, CurrentAccountGuard)
+  async getSession(@Req() req: Request, @TraceId() traceId: string) {
+    return this.authService.getSession(req, traceId);
+  }
+
+  @Get('security')
+  @UseGuards(AuthGuard, CurrentAccountGuard)
+  async getSecurityState(@Req() req: Request, @TraceId() traceId: string) {
+    const userId = (req as Request & { userId?: string }).userId || String(req.headers['x-user-id'] || '');
+    return this.authService.getSecurityState(userId, traceId);
+  }
+
+  @Post('email/verification')
+  @UseGuards(AuthGuard, CurrentAccountGuard)
+  async startEmailVerification(@Req() req: Request, @Res({ passthrough: true }) res: Response, @TraceId() traceId: string) {
+    const response = await this.authService.startEmailVerification(req, traceId);
+    res.status(response.code);
+    return response;
+  }
+
+  @Post('email/verify')
+  @HttpCode(200)
+  async verifyEmail(@Body() body: any, @Req() req: Request, @TraceId() traceId: string) {
+    return this.authService.verifyEmail(body, req, traceId);
+  }
+
+  @Post('email/resend')
+  @HttpCode(200)
+  async resendEmail(@Body() body: any, @Req() req: Request, @TraceId() traceId: string) {
+    return this.authService.resendEmail(body, req, traceId);
+  }
+
+  @Post('password/setup')
+  @HttpCode(200)
+  @UseGuards(AuthGuard, CurrentAccountGuard)
+  async setupPassword(@Req() req: Request, @TraceId() traceId: string) {
+    return this.authService.setupPassword(req, traceId);
+  }
+
+  @Post('password/change')
+  @HttpCode(200)
+  @UseGuards(AuthGuard, CurrentAccountGuard)
+  async changePassword(@Req() req: Request, @Body() body: any, @TraceId() traceId: string) {
+    return this.authService.changePassword(req, body, traceId);
+  }
+
+  @Post('reauthenticate')
+  @HttpCode(200)
+  @UseGuards(AuthGuard, CurrentAccountGuard)
+  async reauthenticate(@Req() req: Request, @Body() body: any, @TraceId() traceId: string) {
+    return this.authService.reauthenticate(req, body, traceId);
   }
 
   @Post('become-educator')
@@ -59,10 +114,11 @@ export class AuthController {
   async startGoogleLogin(
     @Query('returnTo') returnTo: string | undefined,
     @Query('origin') origin: unknown,
+    @Query('rememberMe') rememberMe: string | undefined,
     @Res() res: Response,
     @TraceId() traceId: string,
   ): Promise<void> {
-    const start = await this.authService.startGoogleAuthorization({ intent: 'LOGIN', origin: normalizeGoogleOAuthOrigin(origin), returnTo, traceId });
+    const start = await this.authService.startGoogleAuthorization({ intent: 'LOGIN', origin: normalizeGoogleOAuthOrigin(origin), returnTo, rememberMe: rememberMe === 'true', traceId });
     this.setGooglePkceCookie(res, start.pkceCookieName, start.codeVerifier);
     res.redirect(302, start.authorizationUrl);
   }
@@ -73,17 +129,22 @@ export class AuthController {
   }
 
   @Get('google/link')
+  async rejectLegacyGoogleLink(@TraceId() traceId: string) {
+    return this.authService.rejectLegacyGoogleLink(traceId);
+  }
+
+  @Post('google/link')
+  @HttpCode(200)
   @UseGuards(AuthGuard, CurrentAccountGuard)
-  async startGoogleLink(
-    @Req() req: Request,
-    @Query('returnTo') returnTo: string | undefined,
-    @Res() res: Response,
-    @TraceId() traceId: string,
-  ): Promise<void> {
-    const userId = (req as Request & { userId?: string }).userId;
-    const start = await this.authService.startGoogleAuthorization({ intent: 'LINK', userId, returnTo, traceId });
-    this.setGooglePkceCookie(res, start.pkceCookieName, start.codeVerifier);
-    res.redirect(302, start.authorizationUrl);
+  async startGoogleLink(@Req() req: Request, @Body() body: any, @TraceId() traceId: string) {
+    return this.authService.startGoogleLink(req, body, traceId);
+  }
+
+  @Post('google/reauth')
+  @HttpCode(200)
+  @UseGuards(AuthGuard, CurrentAccountGuard)
+  async startGoogleReauthentication(@Req() req: Request, @Body() body: any, @TraceId() traceId: string) {
+    return this.authService.startGoogleReauthentication(req, body, traceId);
   }
 
   @Get('google/callback')
@@ -114,8 +175,8 @@ export class AuthController {
 
   @Post('google/exchange')
   @HttpCode(200)
-  async exchangeGoogleHandoff(@Body() body: { handoff?: string }, @TraceId() traceId: string) {
-    return this.authService.exchangeGoogleHandoff({ handoff: body?.handoff || '', traceId });
+  async exchangeGoogleHandoff(@Body() body: { handoff?: string }, @Req() req: Request, @TraceId() traceId: string) {
+    return this.authService.exchangeGoogleHandoff({ handoff: body?.handoff || '', req, traceId });
   }
 
   private setGooglePkceCookie(res: Response, name: string, codeVerifier: string): void {

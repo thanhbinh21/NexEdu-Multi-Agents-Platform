@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { getCacheClient } from '@lms/cache';
 import { AuthGuard } from '@lms/nestjs-common';
 import { ActiveAccountGuard, assertActiveLearningActor } from '../auth/active-account.guard.js';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -7,6 +8,7 @@ import { PersonalRoadmapService } from '../roadmap/personal-roadmap.service.js';
 import { loadOperatorPolicy, loadOperatorBudgetConfig } from './operator-policy.js';
 import { OperatorProvider } from './operator-provider.js';
 import { GeminiOperatorProvider } from './gemini-operator-provider.js';
+import { RedisGeminiQuotaStore } from './gemini-quota-store.js';
 import { OperatorBudgetService } from './operator-budget.service.js';
 import { OperatorTaskService } from './operator-task.service.js';
 import { OperatorTools } from './operator-tools.js';
@@ -22,8 +24,13 @@ import { OperatorController } from './operator.controller.js';
     useFactory: (tasks: OperatorTaskService, owner: PersonalRoadmapService, boundary: OperatorWriteBoundary) => {
       const policy = loadOperatorPolicy();
       const config = loadOperatorBudgetConfig(policy);
-      return new OperatorRunnerService(tasks, new OperatorTools(owner), policy.provider.id === 'gemini' ? new GeminiOperatorProvider(policy) : new OperatorProvider(policy), boundary,
+      const provider = policy.provider.id === 'gemini'
+        ? new GeminiOperatorProvider(policy, fetch, undefined, undefined, new RedisGeminiQuotaStore(() => getCacheClient()))
+        : new OperatorProvider(policy);
+      return new OperatorRunnerService(tasks, new OperatorTools(owner), provider, boundary,
         assertActiveLearningActor, config ? new OperatorBudgetService(tasks.prisma, config) : undefined);
     } },
-] })
+  ],
+  exports: [OperatorTaskService],
+})
 export class OperatorModule {}

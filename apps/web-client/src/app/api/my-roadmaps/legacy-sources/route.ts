@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server';
 import type { PersonalRoadmapLegacySource } from '@lms/types';
-import { proxyPersonalApi } from '@/lib/personal-roadmap-bff';
+import { proxyPersonalApi } from '@/lib/server/personal-roadmap-bff';
 
 export async function GET(request: NextRequest) {
   const query = new URLSearchParams();

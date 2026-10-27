@@ -1,0 +1,592 @@
+import { z } from 'zod';
+
+export const COMPANION_BOUNDS = {
+  textChars: 4_000,
+  requestBytes: 16 * 1024,
+  answerChars: 12_000,
+  answerTokens: 3_000,
+  historyMessages: 16,
+  inputTokens: 12_000,
+  passages: 6,
+  supportingCards: 3,
+  relatedCards: 3,
+  turnTimeoutMs: 90_000,
+  retrievalTimeoutMs: 3_000,
+  turnsPerActorDay: null,
+  turnsPerProfileDay: null,
+  payloadRetentionDays: 7,
+  metadataRetentionDays: 30,
+} as const;
+
+const uuid = z.string().uuid();
+const positiveRevision = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
+const catalogId = z.string().regex(/^[a-z0-9][a-z0-9._-]{1,119}$/);
+const nonblank = z.string().refine((value) => value.trim().length > 0, 'Must not be blank');
+const boundedNonblank = (max: number) => z.string().min(1).max(max).refine((value) => value.trim().length > 0, 'Must not be blank');
+const boundedText = nonblank.refine((value) => Array.from(value).length <= COMPANION_BOUNDS.textChars, 'Text exceeds character limit');
+const isoDateTime = z.string().datetime({ offset: true });
+const contentHash = z.string().regex(/^[a-f0-9]{64}$/);
+const companionContextRefSchemaBase = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('MY_ROADMAP'), id: uuid }).strict(),
+  z.object({ kind: z.literal('SKILL_ROADMAP'), id: catalogId }).strict(),
+  z.object({ kind: z.literal('ITEM'), id: catalogId }).strict(),
+  z.object({ kind: z.literal('LESSON'), courseId: uuid, lessonId: boundedNonblank(140) }).strict(),
+]);
+
+function requestBody<T extends z.ZodTypeAny>(schema: T) {
+  return schema.superRefine((value, context) => {
+    if (new TextEncoder().encode(JSON.stringify(value)).byteLength > COMPANION_BOUNDS.requestBytes) {
+      context.addIssue({ code: z.ZodIssueCode.custom, message: 'Request exceeds byte limit' });
+    }
+  });
+}
+
+const consentSchema = z.object({
+  termsVersion: z.string().trim().min(1).max(100),
+  profileVersion: z.string().trim().min(1).max(100),
+  accepted: z.literal(true),
+}).strict();
+
+export const createCompanionConversationRequestSchema = requestBody(z.object({
+  requestId: uuid,
+  consent: consentSchema,
+}).strict());
+export type CreateCompanionConversationRequest = z.infer<typeof createCompanionConversationRequestSchema>;
+
+export const createCompanionTurnRequestSchema = requestBody(z.object({
+  requestId: uuid,
+  expectedRevision: positiveRevision,
+  text: boundedText,
+  mode: z.enum(['CHAT', 'PRACTICE']).optional(),
+  contextRefs: z.array(companionContextRefSchemaBase).min(1).max(3).optional(),
+  contextSnapshot: z.array(z.object({ ref: companionContextRefSchemaBase, contentHash, roadmapRevision: positiveRevision.optional() }).strict()).min(1).max(3).optional(),
+  practice: z.object({ count: z.number().int().min(1).max(5), format: z.enum(['MCQ', 'SHORT_ANSWER']) }).strict().optional(),
+  imageRefs: z.array(z.object({ attachmentId: uuid }).strict()).length(1).optional(),
+  imageConsent: consentSchema.optional(),
+}).strict().superRefine((value, context) => {
+  if (!!value.contextRefs !== !!value.contextSnapshot) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['contextSnapshot'], message: 'Context refs and snapshots must be supplied together' });
+  }
+  if (value.contextRefs && value.contextSnapshot
+    && (value.contextRefs.length !== value.contextSnapshot.length
+      || value.contextRefs.some((ref, index) => JSON.stringify(ref) !== JSON.stringify(value.contextSnapshot![index]!.ref)))) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['contextSnapshot'], message: 'Context snapshot refs must match request refs in order' });
+  }
+  if (value.contextRefs && new Set(value.contextRefs.map((ref) => JSON.stringify(ref))).size !== value.contextRefs.length) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['contextRefs'], message: 'Context refs must be unique' });
+  }
+  value.contextSnapshot?.forEach((snapshot, index) => {
+    if ((snapshot.ref.kind === 'MY_ROADMAP') !== (snapshot.roadmapRevision !== undefined)) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['contextSnapshot', index, 'roadmapRevision'], message: 'Owned roadmaps require a revision' });
+    }
+  });
+  if ((value.mode ?? 'CHAT') === 'PRACTICE' && !value.practice) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['practice'], message: 'Practice settings are required' });
+  }
+  if ((value.mode ?? 'CHAT') === 'CHAT' && value.practice) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['practice'], message: 'Practice settings require PRACTICE mode' });
+  }
+  if (!!value.imageRefs !== !!value.imageConsent) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['imageConsent'], message: 'Image references and consent must be supplied together' });
+  }
+  if (value.imageRefs && (value.contextRefs || value.practice || (value.mode ?? 'CHAT') === 'PRACTICE')) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['imageRefs'], message: 'Image attachments are mutually exclusive with practice and context references' });
+  }
+}));
+export type CreateCompanionTurnRequest = z.infer<typeof createCompanionTurnRequestSchema>;
+export const companionContextRefSchema = companionContextRefSchemaBase;
+export type CompanionContextRef = z.infer<typeof companionContextRefSchema>;
+
+export const companionContextSnapshotSchema = z.object({
+  ref: companionContextRefSchema,
+  contentHash,
+  roadmapRevision: positiveRevision.optional(),
+}).strict().superRefine((snapshot, context) => {
+  if ((snapshot.ref.kind === 'MY_ROADMAP') !== (snapshot.roadmapRevision !== undefined)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['roadmapRevision'], message: 'Only owned roadmap snapshots require a roadmap revision' });
+  }
+});
+export type CompanionContextSnapshot = z.infer<typeof companionContextSnapshotSchema>;
+export const companionProviderDispositionSchema = z.enum(['LOCAL_ONLY', 'ELIGIBLE']);
+export const companionContextRejectionReasonSchema = z.enum(['NOT_FOUND_OR_UNAVAILABLE', 'PROVIDER_POLICY_REQUIRED', 'SOURCE_UNAVAILABLE']);
+export const resolvedCompanionContextSchema = z.object({
+  ref: companionContextRefSchema,
+  title: boundedNonblank(200),
+  scope: boundedNonblank(500),
+  freshness: z.object({ contentHash, roadmapRevision: positiveRevision.optional() }).strict(),
+  readable: z.literal(true),
+  providerDisposition: companionProviderDispositionSchema,
+  omittedFields: z.array(boundedNonblank(80)).max(32),
+  sourceSummary: z.array(z.object({ id: boundedNonblank(140), kind: z.enum(['ROADMAP', 'SKILL', 'ITEM', 'LESSON']), locator: boundedNonblank(160) }).strict()).max(6),
+}).strict();
+export type ResolvedCompanionContext = z.infer<typeof resolvedCompanionContextSchema>;
+export const companionContextResolutionSchema = z.object({
+  contexts: z.array(resolvedCompanionContextSchema).max(3),
+  rejected: z.array(z.object({ index: z.number().int().min(0).max(2), reason: companionContextRejectionReasonSchema }).strict()).max(3),
+}).strict();
+export type CompanionContextResolution = z.infer<typeof companionContextResolutionSchema>;
+
+export const cancelCompanionTurnRequestSchema = requestBody(z.object({
+  requestId: uuid,
+  expectedRevision: positiveRevision,
+}).strict());
+export type CancelCompanionTurnRequest = z.infer<typeof cancelCompanionTurnRequestSchema>;
+
+export const companionConversationQuerySchema = z.object({
+  cursor: z.string().min(1).max(512).optional(),
+}).strict();
+export type CompanionConversationQuery = z.infer<typeof companionConversationQuerySchema>;
+
+export const companionConversationListQuerySchema = z.object({
+  cursor: z.string().min(1).max(512).optional(),
+  limit: z.coerce.number().int().min(1).max(50).optional(),
+}).strict();
+export type CompanionConversationListQuery = z.infer<typeof companionConversationListQuerySchema>;
+
+export const createCompanionRoadmapActionRequestSchema = requestBody(z.object({
+  requestId: uuid,
+  expectedRevision: positiveRevision,
+  goal: boundedText,
+  operatorConsent: z.object({
+    termsVersion: z.string().trim().min(1).max(100),
+    profileVersion: z.string().trim().min(1).max(100),
+    accepted: z.literal(true),
+  }).strict(),
+}).strict());
+export type CreateCompanionRoadmapActionRequest = z.infer<typeof createCompanionRoadmapActionRequestSchema>;
+
+export const companionRoadmapActionAcceptedSchema = z.object({
+  conversationId: uuid,
+  turnId: uuid,
+  taskId: uuid,
+  revision: positiveRevision,
+}).strict();
+export type CompanionRoadmapActionAccepted = z.infer<typeof companionRoadmapActionAcceptedSchema>;
+
+export const companionConversationCreatedSchema = z.object({
+  conversationId: uuid,
+  revision: positiveRevision,
+}).strict();
+export type CompanionConversationCreated = z.infer<typeof companionConversationCreatedSchema>;
+
+export const companionTurnAcceptedSchema = z.object({
+  conversationId: uuid,
+  turnId: uuid,
+  revision: positiveRevision,
+}).strict();
+export type CompanionTurnAccepted = z.infer<typeof companionTurnAcceptedSchema>;
+
+export const companionTurnStatusSchema = z.enum(['QUEUED', 'RUNNING', 'COMPLETED', 'FAILED', 'CANCELLED', 'UNKNOWN']);
+export type CompanionTurnStatus = z.infer<typeof companionTurnStatusSchema>;
+export const companionConversationStatusSchema = z.enum(['ACTIVE', 'DELETED', 'EXPIRED']);
+export type CompanionConversationStatus = z.infer<typeof companionConversationStatusSchema>;
+export const companionGroundingStatusSchema = z.enum(['GROUNDED', 'GENERAL', 'INSUFFICIENT_EVIDENCE', 'SOURCE_UNAVAILABLE']);
+export const companionEvidenceSchema = z.enum(['GROUNDED', 'GENERAL']);
+
+export const companionConversationSummarySchema = z.object({
+  id: uuid,
+  title: boundedNonblank(80),
+  createdAt: isoDateTime,
+  lastActivity: isoDateTime,
+  status: companionConversationStatusSchema,
+  turnCount: z.number().int().min(0),
+}).strict();
+export type CompanionConversationSummary = z.infer<typeof companionConversationSummarySchema>;
+
+export const companionConversationListSchema = z.object({
+  items: z.array(companionConversationSummarySchema).max(50),
+  nextCursor: z.string().min(1).max(512).nullable(),
+}).strict();
+export type CompanionConversationList = z.infer<typeof companionConversationListSchema>;
+
+const companionAnswerBlockSchema = z.object({
+  text: boundedNonblank(COMPANION_BOUNDS.answerChars),
+  evidence: companionEvidenceSchema,
+  citationRefs: z.array(z.string().uuid()).max(COMPANION_BOUNDS.passages).refine((refs) => new Set(refs).size === refs.length, 'Citation refs must be unique'),
+}).strict().superRefine((block, context) => {
+  if (block.evidence === 'GROUNDED' && block.citationRefs.length === 0) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['citationRefs'], message: 'Grounded blocks need citations' });
+  }
+  if (block.evidence === 'GENERAL' && block.citationRefs.length > 0) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['citationRefs'], message: 'General blocks cannot have citations' });
+  }
+});
+
+const companionAnswerBlocksSchema = z.array(companionAnswerBlockSchema).min(1).max(32).superRefine((blocks, context) => {
+  if (blocks.reduce((total, block) => total + Array.from(block.text).length, 0) > COMPANION_BOUNDS.answerChars) {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: 'Answer exceeds character limit' });
+  }
+});
+
+const companionAnswerCoreSchema = z.object({
+  blocks: companionAnswerBlocksSchema,
+  groundingStatus: companionGroundingStatusSchema,
+}).strict().superRefine((answer, context) => {
+  const hasGroundedBlock = answer.blocks.some((block) => block.evidence === 'GROUNDED');
+  if (answer.groundingStatus === 'GROUNDED' && !hasGroundedBlock) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['blocks'], message: 'Grounded answer needs grounded evidence' });
+  }
+  if (answer.groundingStatus !== 'GROUNDED' && hasGroundedBlock) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['groundingStatus'], message: 'Only grounded answers may contain grounded blocks' });
+  }
+});
+
+export const companionDraftAnswerSchema = companionAnswerCoreSchema;
+export type CompanionDraftAnswer = z.infer<typeof companionDraftAnswerSchema>;
+
+export const companionSourceCardSchema = z.object({
+  itemId: catalogId,
+  title: boundedNonblank(200),
+  href: z.string().min(1).max(2_048).refine(isSafeCompanionHref, 'Unsafe source link'),
+  citationRefs: z.array(z.string().uuid()).min(1).max(COMPANION_BOUNDS.passages).refine((refs) => new Set(refs).size === refs.length),
+}).strict();
+export type CompanionSourceCard = z.infer<typeof companionSourceCardSchema>;
+
+export const companionRelatedResourceCardSchema = z.object({
+  itemId: catalogId,
+  resourceId: catalogId,
+  title: boundedNonblank(200),
+  href: z.string().min(1).max(2_048).refine(isSafeCompanionHref, 'Unsafe resource link'),
+  kind: z.enum(['ARTICLE', 'VIDEO', 'TUTORIAL', 'DOCUMENTATION', 'COURSE']),
+  language: boundedNonblank(80),
+  level: boundedNonblank(80),
+  access: z.enum(['FREE', 'PREMIUM']),
+  reason: boundedNonblank(500),
+}).strict();
+export type CompanionRelatedResourceCard = z.infer<typeof companionRelatedResourceCardSchema>;
+
+function relatedResourceCardsAreUnique(cards: Array<{ resourceId: string; href: string }>): boolean {
+  return new Set(cards.map((card) => card.resourceId)).size === cards.length
+    && new Set(cards.map((card) => card.href)).size === cards.length;
+}
+
+export const companionAnswerSchema = z.object({
+  blocks: companionAnswerBlocksSchema,
+  supportingSources: z.array(companionSourceCardSchema).max(COMPANION_BOUNDS.supportingCards),
+  relatedResources: z.array(companionRelatedResourceCardSchema).max(COMPANION_BOUNDS.relatedCards),
+  groundingStatus: companionGroundingStatusSchema,
+}).strict().superRefine((answer, context) => {
+  const hasGroundedBlock = answer.blocks.some((block) => block.evidence === 'GROUNDED');
+  if (answer.groundingStatus === 'GROUNDED' && (!hasGroundedBlock || answer.supportingSources.length === 0)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['supportingSources'], message: 'Grounded answers need grounded evidence cards' });
+  }
+  if (answer.groundingStatus !== 'GROUNDED' && (hasGroundedBlock || answer.supportingSources.length > 0)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['supportingSources'], message: 'Non-grounded answers cannot have supporting sources' });
+  }
+  if (new Set(answer.supportingSources.map((source) => source.itemId)).size !== answer.supportingSources.length) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['supportingSources'], message: 'Supporting source cards must be deduplicated by Item' });
+  }
+  if (!relatedResourceCardsAreUnique(answer.relatedResources)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['relatedResources'], message: 'Related resources must have unique IDs and URLs' });
+  }
+  const answerRefs = new Set(answer.blocks.flatMap((block) => block.citationRefs));
+  const cardRefs = new Set(answer.supportingSources.flatMap((source) => source.citationRefs));
+  if (answerRefs.size !== cardRefs.size || [...answerRefs].some((ref) => !cardRefs.has(ref))) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['supportingSources'], message: 'Source cards must match answer citations' });
+  }
+});
+export type CompanionAnswer = z.infer<typeof companionAnswerSchema>;
+
+export const companionKnowledgePassageSchema = z.object({
+  refId: uuid,
+  target: z.object({ kind: z.literal('ITEM'), itemId: catalogId }).strict(),
+  locator: boundedNonblank(160),
+  text: boundedText,
+  contentHash: z.string().regex(/^[a-f0-9]{64}$/),
+  retrievedAt: isoDateTime,
+  sourceIds: z.array(catalogId).min(1).max(20).refine((ids) => new Set(ids).size === ids.length),
+  access: z.literal('PUBLIC'),
+  providerUseEligible: z.literal(true),
+}).strict();
+export type CompanionKnowledgePassage = z.infer<typeof companionKnowledgePassageSchema>;
+
+export const companionRetrievalReasonSchema = z.enum(['MATCH', 'NO_MATCH', 'SOURCE_UNAVAILABLE']);
+export const companionKnowledgeBundleSchema = z.object({
+  query: boundedText,
+  passages: z.array(companionKnowledgePassageSchema).max(COMPANION_BOUNDS.passages),
+  relatedResources: z.array(companionRelatedResourceCardSchema).max(COMPANION_BOUNDS.relatedCards),
+  retrievalReason: companionRetrievalReasonSchema,
+}).strict().superRefine((bundle, context) => {
+  if (new Set(bundle.passages.map((passage) => passage.refId)).size !== bundle.passages.length) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['passages'], message: 'Passage refs must be unique' });
+  }
+  if (bundle.retrievalReason === 'MATCH' && bundle.passages.length === 0) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['retrievalReason'], message: 'MATCH requires eligible passages' });
+  }
+  if (bundle.retrievalReason !== 'MATCH' && bundle.passages.length > 0) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['retrievalReason'], message: 'Eligible passages require MATCH' });
+  }
+  if (!relatedResourceCardsAreUnique(bundle.relatedResources)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['relatedResources'], message: 'Related resources must have unique IDs and URLs' });
+  }
+});
+export type CompanionKnowledgeBundle = z.infer<typeof companionKnowledgeBundleSchema>;
+
+export function hasValidCompanionAnswerReferences(
+  answer: unknown,
+  bundle: CompanionKnowledgeBundle | unknown,
+): answer is CompanionDraftAnswer {
+  const parsedAnswer = companionDraftAnswerSchema.safeParse(answer);
+  const parsedBundle = companionKnowledgeBundleSchema.safeParse(bundle);
+  if (!parsedAnswer.success || !parsedBundle.success) return false;
+  const passagesByRef = new Map(parsedBundle.data.passages.map((passage) => [passage.refId, passage]));
+  const refs = parsedAnswer.data.blocks.flatMap((block) => block.citationRefs);
+  if (refs.some((ref) => {
+    const passage = passagesByRef.get(ref);
+    return !passage || passage.access !== 'PUBLIC' || !passage.providerUseEligible;
+  })) return false;
+  if (parsedAnswer.data.groundingStatus === 'GROUNDED') {
+    const itemIds = new Set(refs.map((ref) => passagesByRef.get(ref)!.target.itemId));
+    return itemIds.size > 0 && itemIds.size <= COMPANION_BOUNDS.supportingCards;
+  }
+  return refs.length === 0;
+}
+
+export const companionConversationViewSchema = z.object({
+  conversationId: uuid,
+  revision: positiveRevision,
+  status: companionConversationStatusSchema,
+  turns: z.array(z.lazy(() => companionTurnViewSchema)).max(50),
+  nextCursor: z.string().min(1).max(512).nullable(),
+  attachmentPurgePending: z.boolean().optional(),
+}).strict().superRefine((view, context) => {
+  const sequences = view.turns.map((turn) => turn.sequence);
+  if (new Set(sequences).size !== sequences.length || sequences.some((sequence, index) => index > 0 && sequence <= sequences[index - 1]!)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['turns'], message: 'Turns must have unique, increasing sequence numbers' });
+  }
+});
+export type CompanionConversationView = z.infer<typeof companionConversationViewSchema>;
+
+export const companionTurnViewSchema = z.object({
+  turnId: uuid,
+  sequence: positiveRevision,
+  status: companionTurnStatusSchema,
+  revision: positiveRevision,
+  createdAt: isoDateTime,
+  inputText: boundedText.optional(),
+  result: companionAnswerSchema.optional(),
+  answerOrigin: z.enum(['GEMINI', 'SCRIPTED']).optional(),
+  reason: boundedNonblank(120).optional(),
+  truncated: z.boolean().optional(),
+  mode: z.enum(['CHAT', 'PRACTICE']).optional(),
+  contextSummary: z.array(z.object({ ref: companionContextRefSchema, title: boundedNonblank(200), providerDisposition: companionProviderDispositionSchema }).strict()).max(3).optional(),
+  practice: z.lazy(() => companionPracticeViewSchema).optional(),
+  actionRef: z.object({
+    kind: z.literal('ROADMAP'),
+    taskId: uuid,
+  }).strict().optional(),
+  actionRecovery: z.object({
+    turnId: uuid,
+    requestId: uuid,
+    phase: z.enum(['PREPARED', 'BOUND']),
+    reviewedGoal: boundedNonblank(COMPANION_BOUNDS.textChars),
+    taskId: uuid.optional(),
+  }).strict().optional(),
+  imageRefs: z.array(z.object({
+    attachmentId: uuid,
+    filename: boundedNonblank(120).optional(),
+    mimeType: z.enum(['image/jpeg', 'image/png', 'image/webp']).optional(),
+    size: z.number().int().min(1).max(5242880).optional(),
+  }).strict()).max(1).optional(),
+}).strict();
+export type CompanionTurnView = z.infer<typeof companionTurnViewSchema>;
+
+export const companionAttachmentMimeTypes = ['image/jpeg', 'image/png', 'image/webp'] as const;
+export type CompanionAttachmentMimeType = typeof companionAttachmentMimeTypes[number];
+
+export const initCompanionAttachmentRequestSchema = z.object({
+  requestId: uuid,
+  filename: boundedNonblank(120),
+  mimeType: z.enum(companionAttachmentMimeTypes),
+  size: z.number().int().min(1).max(5242880),
+  consent: consentSchema,
+}).strict();
+export type InitCompanionAttachmentRequest = z.infer<typeof initCompanionAttachmentRequestSchema>;
+
+export const initCompanionAttachmentResponseSchema = z.object({
+  attachmentId: uuid,
+  status: z.literal('ALLOCATED'),
+  uploadPath: boundedNonblank(256),
+  expiresAt: isoDateTime,
+}).strict();
+export type InitCompanionAttachmentResponse = z.infer<typeof initCompanionAttachmentResponseSchema>;
+
+export const completeCompanionAttachmentRequestSchema = z.object({
+  requestId: uuid,
+}).strict();
+export type CompleteCompanionAttachmentRequest = z.infer<typeof completeCompanionAttachmentRequestSchema>;
+
+export const companionAttachmentViewSchema = z.object({
+  attachmentId: uuid,
+  status: z.enum(['ALLOCATED', 'READY', 'FAILED', 'EXPIRED', 'REVOKED', 'PURGED']),
+  mimeType: z.enum(companionAttachmentMimeTypes),
+  size: z.number().int().min(1).max(5242880),
+  width: z.number().int().min(1).max(8192).optional(),
+  height: z.number().int().min(1).max(8192).optional(),
+  expiresAt: isoDateTime,
+}).strict();
+export type CompanionAttachmentView = z.infer<typeof companionAttachmentViewSchema>;
+
+const companionPracticeQuestionViewSchema = z.object({
+  id: uuid,
+  kind: z.enum(['MCQ', 'SHORT_ANSWER']),
+  prompt: boundedNonblank(800),
+  options: z.array(z.object({ id: uuid, text: boundedNonblank(300) }).strict()).length(4).optional(),
+  revealedStage: z.enum(['QUESTION', 'HINT', 'EXPLANATION']),
+  hint: boundedNonblank(500).optional(),
+  answer: boundedNonblank(1_000).optional(),
+  explanation: boundedNonblank(1_500).optional(),
+  citationRefs: z.array(uuid).max(COMPANION_BOUNDS.passages),
+}).strict().superRefine((question, context) => {
+  if ((question.kind === 'MCQ') !== !!question.options) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['options'], message: 'Options are required only for MCQ questions' });
+  }
+  if (question.revealedStage === 'QUESTION' && (question.hint !== undefined || question.answer !== undefined || question.explanation !== undefined)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['revealedStage'], message: 'Unrevealed practice fields must not be projected' });
+  }
+  if (question.revealedStage === 'HINT' && (question.hint === undefined || question.answer !== undefined || question.explanation !== undefined)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['revealedStage'], message: 'Hint stage may reveal only the hint' });
+  }
+  if (question.revealedStage === 'EXPLANATION' && (question.hint === undefined || question.answer === undefined || question.explanation === undefined)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['revealedStage'], message: 'Explanation stage requires its revealed fields' });
+  }
+});
+export const companionPracticeViewSchema = z.object({
+  questions: z.array(companionPracticeQuestionViewSchema).min(1).max(5),
+  requestedCount: z.number().int().min(1).max(5),
+  actualCount: z.number().int().min(1).max(5),
+  label: z.literal('Luyện tập AI — không phải đánh giá chính thức'),
+}).strict().superRefine((view, context) => {
+  if (view.questions.length !== view.actualCount || view.actualCount > view.requestedCount) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['actualCount'], message: 'Practice counts must match projected questions' });
+  }
+  const totalChars = view.questions.reduce((total, question) => total + question.prompt.length
+    + (question.options?.reduce((sum, option) => sum + option.text.length, 0) ?? 0)
+    + (question.hint?.length ?? 0) + (question.answer?.length ?? 0) + (question.explanation?.length ?? 0), 0);
+  if (totalChars > COMPANION_BOUNDS.answerChars) context.addIssue({ code: z.ZodIssueCode.custom, path: ['questions'], message: 'Practice output exceeds character limit' });
+});
+export type CompanionPracticeView = z.infer<typeof companionPracticeViewSchema>;
+
+const companionBoundsSchema = z.object({
+  textChars: z.literal(COMPANION_BOUNDS.textChars),
+  requestBytes: z.literal(COMPANION_BOUNDS.requestBytes),
+  answerChars: z.literal(COMPANION_BOUNDS.answerChars),
+  answerTokens: z.literal(COMPANION_BOUNDS.answerTokens),
+  historyMessages: z.literal(COMPANION_BOUNDS.historyMessages),
+  inputTokens: z.literal(COMPANION_BOUNDS.inputTokens),
+  passages: z.literal(COMPANION_BOUNDS.passages),
+  supportingCards: z.literal(COMPANION_BOUNDS.supportingCards),
+  relatedCards: z.literal(COMPANION_BOUNDS.relatedCards),
+  turnTimeoutMs: z.literal(COMPANION_BOUNDS.turnTimeoutMs),
+  retrievalTimeoutMs: z.literal(COMPANION_BOUNDS.retrievalTimeoutMs),
+  turnsPerActorDay: z.null(),
+  turnsPerProfileDay: z.null(),
+  payloadRetentionDays: z.literal(COMPANION_BOUNDS.payloadRetentionDays),
+  metadataRetentionDays: z.literal(COMPANION_BOUNDS.metadataRetentionDays),
+}).strict();
+
+export const companionCapabilitiesSchema = z.object({
+  enabled: z.boolean(),
+  mode: z.enum(['OFF', 'READ_ONLY']),
+  reason: z.enum(['OFF', 'POLICY_NOT_APPROVED', 'CONFIG_MISSING', 'DEPENDENCY_UNAVAILABLE', 'READY']),
+  developmentPreview: z.boolean().optional(),
+  termsVersion: z.string().trim().min(1).max(100).nullable(),
+  profileVersion: z.string().trim().min(1).max(100).nullable(),
+  features: z.object({
+    history: z.boolean(),
+    actions: z.boolean(),
+    context: z.boolean(),
+    practice: z.boolean(),
+    images: z.boolean(),
+    memory: z.boolean(),
+  }).strict(),
+  contextPolicy: z.object({
+    maxRefs: z.literal(3),
+    lanes: z.object({ public: z.boolean(), ownedRoadmap: z.boolean(), enrolledLesson: z.boolean() }).strict(),
+    policyVersion: boundedNonblank(100),
+  }).strict().optional(),
+  practicePolicy: z.object({
+    maxQuestions: z.literal(5),
+    modes: z.array(z.enum(['MCQ', 'SHORT_ANSWER'])).min(1).max(2),
+    generalEnabled: z.boolean(),
+    contextualEnabled: z.boolean(),
+    policyVersion: boundedNonblank(100),
+  }).strict().optional(),
+  imagePolicy: z.object({
+    enabled: z.boolean(),
+    termsVersion: boundedNonblank(100),
+    profileVersion: boundedNonblank(100),
+    maxImages: z.literal(1),
+    maxBytes: z.literal(5242880),
+    maxPixels: z.literal(20000000),
+    maxDimension: z.literal(8192),
+    payloadTtlSeconds: z.literal(86400),
+  }).strict().optional(),
+  bounds: companionBoundsSchema,
+}).strict().superRefine((capabilities, context) => {
+  if (capabilities.enabled !== (capabilities.mode === 'READ_ONLY')) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['mode'], message: 'Mode must match enabled state' });
+  }
+  if (capabilities.enabled && capabilities.reason !== 'READY') {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['reason'], message: 'Enabled capabilities require READY' });
+  }
+  if (!capabilities.enabled && capabilities.reason === 'READY') {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['reason'], message: 'READY capabilities must be enabled' });
+  }
+  if (!capabilities.enabled && Object.values(capabilities.features).some(Boolean)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['features'], message: 'Disabled capabilities cannot expose enabled features' });
+  }
+});
+export type CompanionCapabilities = z.infer<typeof companionCapabilitiesSchema>;
+
+export const companionGenerationInputSchema = z.object({
+  approvedProfile: z.object({ id: catalogId, version: z.string().trim().min(1).max(100) }).strict(),
+  query: boundedText,
+  messages: z.array(z.object({ role: z.enum(['user', 'assistant']), text: boundedText }).strict()).max(COMPANION_BOUNDS.historyMessages),
+  passages: z.array(companionKnowledgePassageSchema).max(COMPANION_BOUNDS.passages),
+  retrievalReason: companionRetrievalReasonSchema,
+}).strict().superRefine((input, context) => {
+  if (input.retrievalReason === 'MATCH' && input.passages.length === 0) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['retrievalReason'], message: 'MATCH requires eligible passages' });
+  }
+  if (input.retrievalReason !== 'MATCH' && input.passages.length > 0) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['retrievalReason'], message: 'Eligible passages require MATCH' });
+  }
+});
+export type CompanionGenerationInput = z.infer<typeof companionGenerationInputSchema>;
+
+export const companionGenerationResultSchema = z.object({
+  answer: companionDraftAnswerSchema,
+  truncated: z.boolean().optional(),
+  usage: z.object({
+    inputTokens: z.number().int().min(0).max(COMPANION_BOUNDS.inputTokens),
+    outputTokens: z.number().int().min(0).max(COMPANION_BOUNDS.answerTokens),
+  }).strict(),
+  dispatch: z.object({
+    provider: boundedNonblank(40),
+    model: boundedNonblank(120),
+    state: z.enum(['NOT_SENT', 'SENT', 'UNKNOWN']),
+  }).strict(),
+}).strict();
+export type CompanionGenerationResult = z.infer<typeof companionGenerationResultSchema>;
+
+function isSafeCompanionHref(value: string): boolean {
+  if (value.startsWith('/') && !value.startsWith('//') && !value.includes('\\')) {
+    try {
+      return new URL(value, 'https://nexedu.invalid').origin === 'https://nexedu.invalid';
+    } catch {
+      return false;
+    }
+  }
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && !url.username && !url.password;
+  } catch {
+    return false;
+  }
+}
+
+export const revealCompanionPracticeRequestSchema = requestBody(z.object({
+  requestId: uuid, expectedRevision: positiveRevision, questionId: uuid, stage: z.enum(['HINT', 'EXPLANATION']),
+}).strict());
+export type RevealCompanionPracticeRequest = z.infer<typeof revealCompanionPracticeRequestSchema>;

@@ -19,10 +19,11 @@ describe('Creator metadata generation', () => {
     expect(JSON.stringify(schema)).toContain('chapter-a');
     expect(schema.additionalProperties).toBe(false);
   });
-  it('requires dedicated credentials and explicit free-tier configuration without paid fallback', () => {
+  it('uses the Learning-owned Gemini route with an explicit free-tier confirmation', () => {
     expect(readMetadataProviderConfig({}).ready).toBe(false);
-    expect(readMetadataProviderConfig({ COURSE_METADATA_GEMINI_API_KEY: 'fixture', COURSE_METADATA_FREE_TIER_CONFIRMED: 'true', COURSE_METADATA_GEMINI_MODEL: 'gemini-4-argon' }).ready).toBe(false);
-    expect(readMetadataProviderConfig({ COURSE_METADATA_GEMINI_API_KEY: 'fixture', COURSE_METADATA_FREE_TIER_CONFIRMED: 'true' }).ready).toBe(true);
-    expect(readMetadataProviderConfig({ DRAFT_ASSISTANCE_GEMINI_API_KEY: 'fixture' }).ready).toBe(false);
+    expect(readMetadataProviderConfig({ COURSE_METADATA_FREE_TIER_CONFIRMED: 'true' })).toMatchObject({ ready: true, model: 'learning-policy-default' });
+    expect(readMetadataProviderConfig({ COURSE_METADATA_GEMINI_API_KEY: 'obsolete', COURSE_METADATA_FREE_TIER_CONFIRMED: 'true', COURSE_METADATA_GEMINI_MODEL: 'gemini-4-argon' })).toMatchObject({ ready: true, model: 'learning-policy-default' });
+    expect(readMetadataProviderConfig({ COURSE_METADATA_FREE_TIER_CONFIRMED: 'true' })).not.toHaveProperty('apiKey');
+    expect(readMetadataProviderConfig({ COURSE_METADATA_GEMINI_API_KEY: 'obsolete' }).ready).toBe(false);
   });
 });

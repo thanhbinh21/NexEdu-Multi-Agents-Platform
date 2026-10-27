@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server';
 import type { PersonalRoadmapItemView } from '@lms/types';
-import { encodePathId, proxyPersonalApi } from '@/lib/personal-roadmap-bff';
+import { encodePathId, proxyPersonalApi } from '@/lib/server/personal-roadmap-bff';
 
 export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string; placementId: string }> }) {
   const { id, placementId } = await params;

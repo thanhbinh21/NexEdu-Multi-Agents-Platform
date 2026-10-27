@@ -1,38 +1,19 @@
 import { operatorDecisionSchema } from '@lms/types';
 import { describe, expect, it, vi } from 'vitest';
 import { loadOperatorPolicy } from '../../src/learning-operator/operator-policy.js';
+import * as operatorProviderModule from '../../src/learning-operator/operator-provider.js';
 import { compactOperatorCheckpoint, OperatorProvider, OperatorProviderError } from '../../src/learning-operator/operator-provider.js';
 import { readFileSync } from 'node:fs';
 import { OperatorTools, type OperatorToolContext } from '../../src/learning-operator/operator-tools.js';
 import { prepareSkillsCreate } from '../../src/roadmap/personal-roadmap-skills.js';
 import type { RoadmapCatalogSnapshot } from '@lms/types';
 
-const env = {
-  NODE_ENV: 'development',
-  NEXEDU_OPERATOR_ENABLED: 'true', NEXEDU_OPERATOR_ALLOW_APPLY: 'true', NEXEDU_OPERATOR_PROVIDER: 'groq', NEXEDU_OPERATOR_PROVIDER_OPERATION_APPROVED: 'true',
-  NEXEDU_OPERATOR_MODEL: 'openai/gpt-oss-120b', NEXEDU_OPERATOR_API_KEY: 'provider-test-key',
-  NEXEDU_OPERATOR_PROFILE_VERSION: 'profile-v1', NEXEDU_OPERATOR_MANIFEST_VERSION: 'manifest-v1', NEXEDU_OPERATOR_TERMS_VERSION: 'terms-v1',
-  NEXEDU_OPERATOR_DISCLOSURE: 'Reviewed learning context is sent to Groq.',
-  NEXEDU_OPERATOR_INPUT_USD_PER_1M_TOKENS: '0.15', NEXEDU_OPERATOR_OUTPUT_USD_PER_1M_TOKENS: '0.60',
-  NEXEDU_OPERATOR_PRICING_VERSION: 'pricing-v1', NEXEDU_OPERATOR_TASK_BUDGET_USD_MICROS: '1000000',
-  NEXEDU_OPERATOR_ACTOR_DAILY_BUDGET_USD_MICROS: '1000000', NEXEDU_OPERATOR_GLOBAL_DAILY_BUDGET_USD_MICROS: '20000000',
-  NEXEDU_OPERATOR_EVAL_BATCH_BUDGET_USD_MICROS: '15000000', NEXEDU_OPERATOR_RESERVATION_TTL_MS: '30000',
-  NEXEDU_OPERATOR_INPUT_TOKEN_BOUND_VERSION: 'utf8-bound-v1', NEXEDU_OPERATOR_MAX_INPUT_TOKENS: '12000',
-  NEXEDU_OPERATOR_MAX_OUTPUT_TOKENS: '2000', NEXEDU_OPERATOR_MAX_CALLS: '8', NEXEDU_OPERATOR_MAX_TOOLS: '12',
-  NEXEDU_OPERATOR_MAX_ACTIVE_MS: '120000', NEXEDU_OPERATOR_VERSION: 'policy-v1',
-  NEXEDU_OPERATOR_MANIFEST_IDS: 'manifest-a', NEXEDU_OPERATOR_ALLOWED_ACTORS: 'actor-a',
-  NEXEDU_OPERATOR_CAPACITY_APPROVED: 'true', NEXEDU_OPERATOR_STORAGE_APPROVED: 'true',
-  NEXEDU_OPERATOR_CONFIRMATION_APPROVED: 'true', NEXEDU_OPERATOR_MAX_LIVE_TASKS: '20',
-  NEXEDU_OPERATOR_MAX_ACTOR_TASKS: '1', NEXEDU_OPERATOR_MAX_SLOTS: '2',
-  NEXEDU_OPERATOR_TASK_TTL_MS: '86400000', NEXEDU_OPERATOR_WORKING_TTL_MS: '604800000',
-  NEXEDU_OPERATOR_METADATA_TTL_MS: '2592000000', NEXEDU_OPERATOR_LEASE_MS: '30000',
-};
-const loadedPolicy = loadOperatorPolicy(env);
-// Fake transport fixture: this exercises request/response handling only. Production policy stays fail-closed.
+const loadedPolicy = loadOperatorPolicy({});
+// Fake transport fixture; it grants no runtime provider operation.
 const policy = {
-  ...loadedPolicy,
-  providerEnabled: true,
-  provider: { ...loadedPolicy.provider, id: 'groq' as const, maxProtocolBytes: 48_000 },
+  ...loadedPolicy, version: 'policy-v1', providerEnabled: true,
+  provider: { ...loadedPolicy.provider, id: 'groq' as const, model: 'openai/gpt-oss-120b',
+    apiKey: 'provider-test-key', profileVersion: 'profile-v1', maxInputTokens: 12000, maxProtocolBytes: 48000 },
 };
 const decision = { kind: 'tool', name: 'search_skills', args: { query: 'typescript', page: 1, limit: 8 } };
 const input = {
@@ -42,6 +23,24 @@ const input = {
   sourceRefs: [],
   policyVersion: 'policy-v1',
 };
+
+describe('exact operator greeting allowlist', () => {
+  const classify = (value: string) => (operatorProviderModule as any).operatorGreetingLanguage?.(value);
+
+  it.each([
+    ['Chào bạn, bạn có thể giúp mình bắt đầu học công nghệ không?', 'vi'],
+    ['  CHÀO   BẠN!!! ', 'vi'],
+    ['Hello!', 'en'],
+    ['What can you do?', 'en'],
+  ])('classifies normalized capability-only phrase %s', (phrase, language) => {
+    expect(classify(phrase)).toBe(language);
+  });
+
+  it.each(['Go', 'R', 'AWS', 'Java', 'Chào tôi muốn học Java', 'Hi, I want to learn Go'])
+    ('does not classify mixed or technology goals as a greeting: %s', phrase => {
+      expect(classify(phrase)).toBeUndefined();
+    });
+});
 
 function response(content: unknown = decision) {
   const value = content as any;
@@ -76,12 +75,26 @@ describe('OperatorProvider', () => {
     expect(JSON.stringify(checkpoint)).not.toContain('must-not-leak');
   });
 
+  it('projects only bounded validated discovered Skill facts', () => {
+    const facts = [
+      { roadmapId: 'roadmap.java', title: 'J'.repeat(140), scopeRead: false },
+      ...Array.from({ length: 8 }, (_, index) => ({ roadmapId: `roadmap.skill${index}`, title: `Skill ${index}`, scopeRead: true })),
+      { roadmapId: '__proto__', title: 'Unsafe', scopeRead: true },
+      { roadmapId: 'roadmap.invalid', title: 'Invalid read flag', scopeRead: 'true' },
+    ];
+    const projected = compactOperatorCheckpoint({ skills: facts }) as any;
+
+    expect(projected.skills).toHaveLength(8);
+    expect(projected.skills[0]).toEqual({ roadmapId: 'roadmap.java', title: 'J'.repeat(120), scopeRead: false });
+    expect(projected.skills.some((skill: any) => skill.roadmapId === '__proto__' || skill.roadmapId === 'roadmap.invalid')).toBe(false);
+  });
+
   it.each(['sql', 'python'])('fits the actual public %s catalog through scope, native preview and present without exposing teaching data', async skill => {
     const catalog = JSON.parse(readFileSync(new URL('../../../../docs/evidence/agent1/wp09-20261021/public-catalog.json', import.meta.url), 'utf8')) as RoadmapCatalogSnapshot;
     const id = `roadmap.${skill}`;
     const tools = new OperatorTools({ prepareSkillsCreate: async (_actor, input, snapshot) => prepareSkillsCreate(snapshot!, input) },
       { getPublicRoadmapCatalog: async () => catalog });
-    const ctx: OperatorToolContext = { actorId: 'public-fixture', manifestIds: [id], observedRefs: [], observedSkills: {}, observedItems: [], readSkills: [], candidates: {} };
+    const ctx: OperatorToolContext = { actorId: 'public-fixture', observedRefs: [], observedSkills: {}, observedItems: [], readSkills: [], candidates: {} };
     const observations: Array<{ name: string; observation: unknown }> = [];
     const requests: number[] = [];
     const scopeBytes: number[] = [];
@@ -168,7 +181,14 @@ describe('OperatorProvider', () => {
       parallel_tool_calls: false,
       tool_choice: 'required',
     });
-    expect(body.tools.map((tool: any) => tool.function.name)).toEqual(['search_skills', 'read_skill', 'read_item', 'preview_skills', 'present', 'ask', 'stop']);
+    expect(body.tools.map((tool: any) => tool.function.name)).toEqual(['search_skills', 'read_skill', 'read_item', 'preview_skills', 'present', 'ask', 'reply', 'stop']);
+    expect(body.messages[0].content).toContain('Questions about an observed public Skill\'s scope, audience, prerequisites, or how the current proposal fits are within technology learning scope.');
+    expect(body.messages[0].content).toContain('If Skill scope is absent, call read_skill first;');
+    expect(body.messages[0].content).toContain('Do not provide general tutoring, mastery predictions, or job/career claims.');
+    const replyTool = body.tools.find((tool: any) => tool.function.name === 'reply').function;
+    expect(replyTool.description).toContain('observed public Skill scope');
+    expect(replyTool.description).toContain('1–1000 characters');
+    expect(replyTool.parameters.properties.text).toMatchObject({ type: 'string', minLength: 1, maxLength: 1000 });
     expect(JSON.stringify(result)).not.toContain('provider-test-key');
   });
 

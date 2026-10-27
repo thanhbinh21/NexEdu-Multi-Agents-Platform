@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server';
 import type { SkillSupportRequestInput, SkillSupportRequestView } from '@lms/types';
-import { proxyPersonalApi, readPersonalJson, validatePersonalMutation } from '@/lib/personal-roadmap-bff';
+import { proxyPersonalApi, readPersonalJson, validatePersonalMutation } from '@/lib/server/personal-roadmap-bff';
 
 const MAX_SUPPORT_BODY_BYTES = 8 * 1024;
 

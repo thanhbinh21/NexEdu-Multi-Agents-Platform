@@ -13,7 +13,7 @@ import {
   getAdminPilotMetricsAction,
   getAdminSupportMetricsAction,
 } from '@/app/actions/admin';
-import { getAdminSupportTicketsAction } from '@/app/actions/support';
+import { getAdminSupportTicketsAction } from '@/app/actions/support/support';
 import type { AdminCourseStatsDto, AdminUserStatsDto } from '@/app/actions/admin/types';
 import type { PilotMetricsDto, SupportMetricsDto } from '@/app/actions/admin/metrics';
 

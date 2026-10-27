@@ -3,7 +3,8 @@
 import { useEffect, useRef } from 'react';
 import { restoreSessionAction } from '@/app/actions/auth';
 import { useAppDispatch, useAppSelector, useAppStore } from '@/lib/redux/hooks';
-import { logout, setLoading, setUser } from '@/lib/redux/authSlice';
+import { setLoading } from '@/lib/redux/authSlice';
+import { restoreSessionIfCurrent } from './auth-session-restore';
 
 export default function AuthSessionBootstrap() {
   const dispatch = useAppDispatch();
@@ -12,37 +13,18 @@ export default function AuthSessionBootstrap() {
   const initializedRef = useRef(false);
 
   useEffect(() => {
-    if (initializedRef.current || isAuthenticated) {
+    if (initializedRef.current) {
+      return;
+    }
+
+    if (isAuthenticated) {
       dispatch(setLoading(false));
       return;
     }
 
     initializedRef.current = true;
 
-    const restoreSession = async () => {
-      dispatch(setLoading(true));
-      const result = await restoreSessionAction();
-
-      if (result.success && result.user && result.accessToken) {
-        dispatch(
-          setUser({
-            user: result.user,
-            accessToken: result.accessToken,
-          }),
-        );
-        return;
-      }
-
-      // Neu nguoi dung da dang nhap trong luc restore (race login vs restore), khong xoa session.
-      if (store.getState().auth.isAuthenticated) {
-        dispatch(setLoading(false));
-        return;
-      }
-
-      dispatch(logout());
-    };
-
-    restoreSession();
+    void restoreSessionIfCurrent(store, restoreSessionAction);
   }, [dispatch, isAuthenticated, store]);
 
   return null;

@@ -352,6 +352,80 @@ export class InternalController {
     });
   }
 
+  /** Exact immutable lesson content for local Companion resolution; private provider use stays disabled. */
+  @Get('internal/course-versions/:courseVersionId/lessons/:lessonVersionId/companion-context')
+  @UseGuards(InternalGuard)
+  @InternalScopes('course:read')
+  async getLessonCompanionContext(@Req() req: Request, @Res() res: Response): Promise<Response> {
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const { courseVersionId, lessonVersionId } = req.params;
+    try {
+      const lesson = await this.prisma.lessonVersion.findFirst({
+        where: {
+          id: lessonVersionId,
+          sectionVersion: {
+            courseVersionId,
+            courseVersion: { status: { in: ['PUBLISHED', 'RETIRED'] }, course: { servingStatus: 'AVAILABLE' } },
+          },
+        },
+        select: {
+          id: true, stableLessonKey: true, title: true, type: true, content: true,
+          sectionVersion: { select: { courseVersionId: true, courseVersion: { select: { courseId: true } } } },
+        },
+      });
+      if (!lesson) return res.status(404).json({ success: false, code: 404, message: 'Lesson version not found', data: null, trace_id: traceId });
+
+      let fragments: Array<{ locator: string; text: string; sourceKind: 'ARTICLE' | 'APPROVED_TRANSCRIPT'; artifactId: string; contentHash: string }> = [];
+      if (lesson.type === 'ARTICLE' && lesson.content?.trim()) {
+        fragments = [{ locator: 'article:body', text: lesson.content.slice(0, 4000), sourceKind: 'ARTICLE', artifactId: lesson.id, contentHash: computeContentHash(lesson.content) }];
+      } else if (lesson.type === 'VIDEO') {
+        const transcript = await this.prisma.lessonTranscript.findFirst({
+          where: {
+            lessonVersionId: lesson.id,
+            contentKind: 'VERBATIM_TRANSCRIPT',
+            status: 'READY',
+            reviewStatus: 'APPROVED',
+            sourceType: { not: 'AUTO_CONTEXT' },
+            fullText: { not: null },
+          },
+          orderBy: [{ reviewedAt: 'desc' }, { createdAt: 'desc' }],
+          select: { id: true, fullText: true, contentHash: true },
+        });
+        if (transcript?.fullText?.trim()) {
+          fragments = [{
+            locator: `transcript:${transcript.id}`,
+            text: transcript.fullText.slice(0, 4000),
+            sourceKind: 'APPROVED_TRANSCRIPT',
+            artifactId: transcript.id,
+            contentHash: transcript.contentHash || computeContentHash(transcript.fullText),
+          }];
+        }
+      }
+
+      const response: ApiResponse<unknown> = {
+        success: true,
+        code: 200,
+        message: 'Exact lesson context fetched',
+        data: {
+          courseId: lesson.sectionVersion.courseVersion.courseId,
+          courseVersionId: lesson.sectionVersion.courseVersionId,
+          lessonVersionId: lesson.id,
+          stableLessonKey: lesson.stableLessonKey,
+          title: lesson.title,
+          kind: lesson.type,
+          contentHash: computeContentHash(fragments.map((fragment) => fragment.contentHash).join('\n')),
+          fragments,
+          providerUse: { eligible: false, basisIds: [] },
+        },
+        trace_id: traceId,
+      };
+      return res.status(200).json(response);
+    } catch (err) {
+      logger.error({ err, courseVersionId, lessonVersionId, traceId }, 'getLessonCompanionContext error');
+      return res.status(503).json({ success: false, code: 503, message: 'Exact lesson context unavailable', data: null, trace_id: traceId });
+    }
+  }
+
   @Get('internal/course-versions/:id')
   @UseGuards(InternalGuard)
   async getCourseVersionInternal(@Req() req: Request, @Res() res: Response): Promise<Response | void> {

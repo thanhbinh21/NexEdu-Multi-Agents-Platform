@@ -5,7 +5,12 @@ import { withRetry } from '@lms/db-prisma';
 import { logger } from '@lms/logger';
 import { AdminGuard, AuthGuard, canonicalRole, InternalGuard, InternalScopes } from '@lms/nestjs-common';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { getPasswordResetTemplate, sendEmail } from '../lib/mailer.js';
+import {
+  getEmailVerificationTemplate,
+  getPasswordResetTemplate,
+  sendAuthEmail,
+  type AuthEmailFailureReason,
+} from '../lib/mailer.js';
 import { NotificationEventsService } from './notification-events.service.js';
 import { getUserData, getUserStatus } from '../lib/user.js';
 
@@ -32,6 +37,72 @@ const DURABLE_TYPES = new Set([
   'MODERATION_DECISION',
 ]);
 const DURABLE_SOURCE_SERVICES = new Set(['auth-service', 'payment-service', 'course-service', 'learning-service']);
+const EMAIL_VERIFICATION_PURPOSES = new Set(['REGISTER', 'EMAIL_VERIFY']);
+const PASSWORD_EMAIL_PURPOSES = new Set(['PASSWORD_RESET', 'PASSWORD_SETUP']);
+
+type AuthEmailDelivery = { simulated: boolean; messageId?: string };
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function hasOnlyKeys(body: Record<string, unknown>, allowed: string[]): boolean {
+  return Object.keys(body).every((key) => allowed.includes(key));
+}
+
+function normalizeEmail(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const email = value.trim().toLowerCase();
+  return email.length <= 254 && /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(email) ? email : null;
+}
+
+function readAuthIdempotencyKey(req: Request): string | null {
+  const value = req.headers['idempotency-key'];
+  return typeof value === 'string' && /^[A-Za-z0-9._:/-]{1,256}$/.test(value) ? value : null;
+}
+
+function buildPasswordResetUrl(token: string): string {
+  const configuredUrl = process.env.WEB_APP_URL;
+  if (!configuredUrl) throw new Error('WEB_APP_URL_INVALID');
+  let webUrl: URL;
+  try {
+    webUrl = new URL(configuredUrl);
+  } catch {
+    throw new Error('WEB_APP_URL_INVALID');
+  }
+  if (!['http:', 'https:'].includes(webUrl.protocol) || webUrl.username || webUrl.password) {
+    throw new Error('WEB_APP_URL_INVALID');
+  }
+  const resetUrl = new URL('/reset-password', webUrl.origin);
+  resetUrl.searchParams.set('token', token);
+  return resetUrl.toString();
+}
+
+function respondAuthEmailAccepted(res: Response, traceId: string, delivery: AuthEmailDelivery): void {
+  const response: ApiResponse<AuthEmailDelivery> = {
+    success: true,
+    code: 202,
+    message: delivery.simulated ? 'Email simulated; no delivery occurred' : 'Email accepted for delivery',
+    data: delivery,
+    trace_id: traceId,
+  };
+  logger.info({ messageId: delivery.messageId, simulated: delivery.simulated, traceId }, 'Authentication email delivery result');
+  res.status(202).json(response);
+}
+
+function authEmailFailureReason(error: unknown): AuthEmailFailureReason {
+  if (!(error instanceof Error)) return 'AUTH_EMAIL_DELIVERY_UNCERTAIN';
+  if (error.message === 'AUTH_EMAIL_REJECTED') return 'AUTH_EMAIL_REJECTED';
+  if (error.message === 'AUTH_EMAIL_DELIVERY_UNCERTAIN') return 'AUTH_EMAIL_DELIVERY_UNCERTAIN';
+  if (
+    error.message === 'AUTH_EMAIL_UNAVAILABLE'
+    || error.message === 'AUTH_EMAIL_SMTP_CONFIG_INVALID'
+    || error.message === 'AUTH_EMAIL_MODE_INVALID'
+    || error.message === 'AUTH_EMAIL_MOCK_FORBIDDEN'
+    || error.message === 'WEB_APP_URL_INVALID'
+  ) return 'AUTH_EMAIL_UNAVAILABLE';
+  return 'AUTH_EMAIL_DELIVERY_UNCERTAIN';
+}
 
 function readUserId(req: Request, res: Response): string {
   return (
@@ -462,60 +533,115 @@ export class NotificationController {
     }
   }
 
+  @Post('internal/email-verification')
+  @UseGuards(InternalGuard)
+  @InternalScopes('notification:write')
+  async sendEmailVerification(@Req() req: Request, @Res() res: Response): Promise<void> {
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const internalCaller = (req as Request & { internalCaller?: string }).internalCaller;
+    const body = req.body;
+    const idempotencyKey = readAuthIdempotencyKey(req);
+    if (internalCaller !== 'auth-service') {
+      res.status(403).json({ success: false, code: 403, message: 'Forbidden', data: null, trace_id: traceId } satisfies ApiResponse<null>);
+      return;
+    }
+    if (
+      !isRecord(body)
+      || !hasOnlyKeys(body, ['email', 'code', 'expiresInMinutes', 'purpose'])
+      || !normalizeEmail(body.email)
+      || typeof body.code !== 'string'
+      || !/^\d{6}$/.test(body.code)
+      || typeof body.expiresInMinutes !== 'number'
+      || !Number.isInteger(body.expiresInMinutes)
+      || body.expiresInMinutes < 1
+      || body.expiresInMinutes > 10
+      || typeof body.purpose !== 'string'
+      || !EMAIL_VERIFICATION_PURPOSES.has(body.purpose)
+      || !idempotencyKey
+    ) {
+      res.status(400).json({ success: false, code: 400, message: 'Invalid email verification payload', data: null, trace_id: traceId } satisfies ApiResponse<null>);
+      return;
+    }
+
+    try {
+      const content = getEmailVerificationTemplate(
+        body.code,
+        body.expiresInMinutes,
+        body.purpose as 'REGISTER' | 'EMAIL_VERIFY',
+      );
+      const delivery = await sendAuthEmail({
+        to: normalizeEmail(body.email)!,
+        ...content,
+        idempotencyKey,
+      });
+      respondAuthEmailAccepted(res, traceId, delivery);
+    } catch (error) {
+      const reason = authEmailFailureReason(error);
+      logger.error({ reason, traceId }, 'Email verification delivery failed');
+      res.status(503).json({
+        success: false,
+        code: 503,
+        message: 'Authentication email delivery unavailable',
+        data: { reason },
+        trace_id: traceId,
+      } satisfies ApiResponse<{ reason: AuthEmailFailureReason }>);
+    }
+  }
+
   @Post('internal/password-reset-email')
   @UseGuards(InternalGuard)
   @InternalScopes('notification:write')
   async sendPasswordResetEmail(@Req() req: Request, @Res() res: Response): Promise<void> {
     const traceId = (req.headers['x-trace-id'] as string) || '';
-    const body = req.body as { email?: string; token?: string; expiresInMinutes?: number };
-    const email = body.email?.trim().toLowerCase() || '';
-    const expiresInMinutes = body.expiresInMinutes;
-
+    const internalCaller = (req as Request & { internalCaller?: string }).internalCaller;
+    const body = req.body;
+    const idempotencyKey = readAuthIdempotencyKey(req);
+    if (internalCaller !== 'auth-service') {
+      res.status(403).json({ success: false, code: 403, message: 'Forbidden', data: null, trace_id: traceId } satisfies ApiResponse<null>);
+      return;
+    }
+    const purpose = isRecord(body) && body.purpose === undefined ? 'PASSWORD_RESET' : isRecord(body) ? body.purpose : undefined;
     if (
-      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
-      || !/^[a-f0-9]{64}$/.test(body.token || '')
-      || !Number.isInteger(expiresInMinutes)
-      || (expiresInMinutes || 0) < 1
-      || (expiresInMinutes || 0) > 60
+      !isRecord(body)
+      || !hasOnlyKeys(body, ['email', 'token', 'expiresInMinutes', 'purpose'])
+      || !normalizeEmail(body.email)
+      || typeof body.token !== 'string'
+      || !/^[a-f0-9]{64}$/.test(body.token)
+      || typeof body.expiresInMinutes !== 'number'
+      || !Number.isInteger(body.expiresInMinutes)
+      || body.expiresInMinutes < 1
+      || body.expiresInMinutes > 60
+      || typeof purpose !== 'string'
+      || !PASSWORD_EMAIL_PURPOSES.has(purpose)
+      || !idempotencyKey
     ) {
-      const response: ApiResponse<null> = {
-        success: false,
-        code: 400,
-        message: 'Invalid password reset email payload',
-        data: null,
-        trace_id: traceId,
-      };
-      res.status(400).json(response);
+      res.status(400).json({ success: false, code: 400, message: 'Invalid password email payload', data: null, trace_id: traceId } satisfies ApiResponse<null>);
       return;
     }
 
     try {
-      const webAppUrl = (process.env.WEB_APP_URL || 'http://localhost:3000').replace(/\/$/, '');
-      const resetUrl = `${webAppUrl}/reset-password?token=${encodeURIComponent(body.token!)}`;
-      await sendEmail(
-        email,
-        'Đặt lại mật khẩu LMS',
-        getPasswordResetTemplate(resetUrl, expiresInMinutes!),
+      const resetUrl = buildPasswordResetUrl(body.token);
+      const content = getPasswordResetTemplate(
+        resetUrl,
+        body.expiresInMinutes,
+        purpose as 'PASSWORD_RESET' | 'PASSWORD_SETUP',
       );
-
-      const response: ApiResponse<null> = {
-        success: true,
-        code: 202,
-        message: 'Password reset email accepted',
-        data: null,
-        trace_id: traceId,
-      };
-      res.status(202).json(response);
-    } catch (err) {
-      logger.error({ err, traceId }, 'sendPasswordResetEmail failed');
-      const response: ApiResponse<null> = {
+      const delivery = await sendAuthEmail({
+        to: normalizeEmail(body.email)!,
+        ...content,
+        idempotencyKey,
+      });
+      respondAuthEmailAccepted(res, traceId, delivery);
+    } catch (error) {
+      const reason = authEmailFailureReason(error);
+      logger.error({ reason, traceId }, 'Password email delivery failed');
+      res.status(503).json({
         success: false,
         code: 503,
-        message: 'Password reset email delivery unavailable',
-        data: null,
+        message: 'Authentication email delivery unavailable',
+        data: { reason },
         trace_id: traceId,
-      };
-      res.status(503).json(response);
+      } satisfies ApiResponse<{ reason: AuthEmailFailureReason }>);
     }
   }
 }

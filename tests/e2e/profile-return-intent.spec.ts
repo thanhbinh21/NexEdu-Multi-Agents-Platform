@@ -6,5 +6,5 @@ test('unauthenticated profile links preserve the selected tab through login', as
   await page.goto('/profile?tab=security');
 
   await expect(page).toHaveURL(/\/login\?returnTo=%2Fprofile%3Ftab%3Dsecurity$/);
-  await expect(page.getByRole('heading', { name: /trở lại với hành trình/i })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Đăng nhập', exact: true })).toBeVisible();
 });

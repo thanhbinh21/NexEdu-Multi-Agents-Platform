@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { loadLocalEnv } from '../../src/lib/load-env.js';
+import { validateAiEnvironment } from '../../src/ai/ai-policy.js';
 
 const testKey = `NEXEDU_LOAD_LOCAL_ENV_${process.pid}`;
 let originalCwd: string;
@@ -26,6 +27,23 @@ afterEach(() => {
 });
 
 describe('loadLocalEnv', () => {
+  it('rejects retired configuration without including credential values in errors', () => {
+    let message = '';
+    try { validateAiEnvironment({ NEXEDU_OPERATOR_API_KEY: 'never-print-this-fixture-key' }); }
+    catch (error) { message = (error as Error).message; }
+    expect(message).toContain('NEXEDU_OPERATOR_API_KEY');
+    expect(message).not.toContain('never-print-this-fixture-key');
+  });
+
+  it('validates safe-off examples and rejects invalid boolean overrides', () => {
+    expect(() => validateAiEnvironment({ NEXEDU_OPERATOR_ENABLED: 'false',
+      NEXEDU_COMPANION_ENABLED: 'false' })).not.toThrow();
+    expect(() => validateAiEnvironment({ NEXEDU_OPERATOR_ALLOW_APPLY: 'yes' })).toThrow('NEXEDU_OPERATOR_ALLOW_APPLY');
+    expect(() => validateAiEnvironment({ NEXEDU_COMPANION_APPROVED_POLICY: 'unapproved' })).toThrow('NEXEDU_COMPANION_APPROVED_POLICY');
+    expect(() => validateAiEnvironment({ NEXEDU_COMPANION_PROVIDER: 'groq' })).toThrow('NEXEDU_COMPANION_PROVIDER');
+    expect(() => validateAiEnvironment({ NEXEDU_COMPANION_GEMINI_MODEL: 'unqualified' })).toThrow('NEXEDU_COMPANION_GEMINI_MODEL');
+  });
+
   it('loads service-local .env values without overriding shell values', () => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nexedu-env-'));
     temporaryDirectories.push(tempDir);

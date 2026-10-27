@@ -55,6 +55,9 @@ export class CourseAttachmentAuthorizationService {
     accessClass?: string | null;
     traceId: string;
   }): Promise<AttachmentDecision> {
+    if (input.accessClass === 'COMPANION_PRIVATE') {
+      return { allowed: false, status: 404, message: 'Media asset not found' };
+    }
     if (input.accessClass === 'PUBLIC_CATALOG') return { allowed: true };
     const account = await this.authorizeActiveAccount(input.actorId, input.actorRole, input.traceId);
     if (!account.allowed) return account;
