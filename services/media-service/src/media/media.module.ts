@@ -4,9 +4,12 @@ import { LocalUploadRoutesGuard } from '../common/guards/local-upload.guard.js';
 import { UploadController } from '../upload/upload.controller.js';
 import { MediaController } from './media.controller.js';
 import { CourseAttachmentAuthorizationService } from './course-attachment-authorization.service.js';
+import { CompanionAttachmentService } from './companion-attachment.service.js';
+import { CompanionAttachmentAuthorizationService } from './companion-attachment-authorization.service.js';
+import { CompanionAttachmentController } from './companion-attachment.controller.js';
 
 @Module({
-  controllers: [MediaController, UploadController],
-  providers: [AuthGuard, InternalGuard, RolesGuard, LocalUploadRoutesGuard, CourseAttachmentAuthorizationService],
+  controllers: [MediaController, UploadController, CompanionAttachmentController],
+  providers: [AuthGuard, InternalGuard, RolesGuard, LocalUploadRoutesGuard, CourseAttachmentAuthorizationService, CompanionAttachmentService, CompanionAttachmentAuthorizationService],
 })
 export class MediaModule {}

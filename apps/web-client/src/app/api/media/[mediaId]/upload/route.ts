@@ -1,5 +1,5 @@
-import { uploadAuthenticatedMedia } from '@/lib/api-client';
-import { projectPrivateUploadReceipt } from '@/lib/lesson-media-delivery';
+import { uploadAuthenticatedMedia } from '@/lib/server/api-client';
+import { projectPrivateUploadReceipt } from '@/lib/learning/lesson-media-delivery';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';

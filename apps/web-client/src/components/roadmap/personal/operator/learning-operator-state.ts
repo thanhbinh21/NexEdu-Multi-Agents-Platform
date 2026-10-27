@@ -1,0 +1,125 @@
+import type { OperatorTaskView } from '@lms/types';
+
+export type OperatorCapabilities = {
+  enabled: boolean;
+  allowApply: boolean;
+  providerEnabled: boolean;
+  provider: string;
+  model: string | null;
+  profileVersion: string;
+  policyVersion: string;
+  termsVersion: string | null;
+  disclosure: string | null;
+  executionMode: string;
+  bounds: { skills: number; calls: number; tools: number; activeMs: number };
+};
+
+export type OperatorPendingCommand = { path: string; body: Record<string, unknown> };
+
+export function isOperatorAuthContextChanged(response: { code: number; data: unknown | null }) {
+  return response.code === 401 || response.code === 409 && response.data === null;
+}
+
+export function operatorStorageKey(actorId: string) {
+  return `nexedu-learning-operator:${actorId}`;
+}
+
+export function isOperatorTaskId(value: unknown): value is string {
+  return typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+}
+
+export function readOperatorTaskId(raw: string | null): string | null {
+  return readOperatorRecovery(raw)?.taskId ?? null;
+}
+
+export function readOperatorRecovery(raw: string | null): { taskId?: string; requestId?: string } | null {
+  if (!raw) return null;
+  try {
+    const value: unknown = JSON.parse(raw);
+    if (typeof value !== 'object' || value === null) return null;
+    if ('taskId' in value && isOperatorTaskId(value.taskId)) return { taskId: value.taskId };
+    if ('requestId' in value && isOperatorTaskId(value.requestId)) return { requestId: value.requestId };
+  } catch { /* Invalid recovery metadata is discarded by its caller. */ }
+  return null;
+}
+
+export function isOperatorTaskActive(task: OperatorTaskView) {
+  return !['COMPLETED', 'PARTIAL', 'FAILED', 'CANCELLED', 'EXPIRED'].includes(task.status);
+}
+
+export function operatorTaskNeedsRecovery(task: OperatorTaskView) {
+  if (task.outcome && 'kind' in task.outcome && typeof task.outcome.kind === 'string') {
+    return ['UNKNOWN', 'APPLIED_UNVERIFIED', 'INTEGRITY_FAILURE'].includes(task.outcome.kind);
+  }
+  if (task.outcome && 'status' in task.outcome && task.outcome.status === 'APPLIED_UNVERIFIED') return true;
+  if (task.outcome && 'reason' in task.outcome && typeof task.outcome.reason === 'string') return false;
+  return ['COMPLETED', 'PARTIAL'].includes(task.status);
+}
+
+export function operatorAutoPollDelay(task: OperatorTaskView | null, attempt: number, failedReads = 0) {
+  if (!task) return Math.min(30_000, 2_000 * 2 ** Math.max(0, failedReads));
+  if (operatorTaskNeedsRecovery(task)) return 15_000;
+  if (task.status === 'WAITING_INPUT' || task.status === 'WAITING_CONFIRMATION') return null;
+  if (task.status === 'RUNNING' || task.status === 'VERIFYING') return Math.min(30_000, 4_000 * 2 ** Math.max(0, failedReads));
+  if (task.status === 'QUEUED' || task.status === 'APPLY_QUEUED') return Math.min(30_000, 2_000 * 2 ** Math.max(0, attempt));
+  return null;
+}
+
+export function operatorCommandRejectionMessage(code: number, data: unknown): string | null {
+  if (code < 400 || code >= 500) return null;
+  const reason = typeof data === 'object' && data !== null && 'reason' in data && typeof data.reason === 'string'
+    ? data.reason.toUpperCase() : '';
+  const messages: Record<string, string> = {
+    STALE_TASK: 'Yêu cầu đã thay đổi. Trạng thái mới đang được tải để bạn kiểm tra trước khi tiếp tục.',
+    STALE_PROPOSAL: 'Đề xuất đã thay đổi. Trạng thái mới đang được tải để bạn kiểm tra hoặc cập nhật bản xem trước.',
+    OUTSIDE_SCOPE: 'Yêu cầu nằm ngoài phạm vi Skill được hỗ trợ. Hãy chỉnh mục tiêu hoặc lựa chọn Skill rồi cập nhật bản xem trước.',
+    NO_MATCHING_SKILL: 'Chưa tìm thấy Skill công khai phù hợp. Hãy diễn đạt mục tiêu cụ thể hơn hoặc thử một chủ đề công nghệ khác.',
+    UNSUPPORTED_COVERAGE: 'Catalog có nội dung phù hợp nhưng cấu hình trợ lý hiện chưa hỗ trợ Skill này.',
+    INVALID_INPUT: 'Thông tin gửi lên chưa hợp lệ. Hãy chỉnh mục tiêu hoặc đề xuất rồi thử lại.',
+    QUOTA_EXCEEDED: 'Yêu cầu đã chạm giới hạn xử lý. Chưa có xác nhận thành công; hãy kiểm tra trạng thái trước khi tiếp tục.',
+    PROVIDER_RATE_LIMITED: 'Nhà cung cấp đang giới hạn yêu cầu. Hãy kiểm tra trạng thái rồi thử lại sau.',
+    BUSY: 'Hệ thống đang bận và chưa nhận thao tác này. Hãy kiểm tra trạng thái rồi thử lại sau.',
+    UNAVAILABLE: 'Dịch vụ chưa khả dụng và chưa xác nhận thao tác. Hãy kiểm tra trạng thái rồi thử lại sau.',
+    CONSENT_STALE: 'Điều khoản hoặc cấu hình đã thay đổi. Hãy bắt đầu yêu cầu mới và xem lại thông tin đồng ý.',
+    EXPIRED: 'Yêu cầu đã hết hạn. Hãy kiểm tra trạng thái rồi bắt đầu yêu cầu mới nếu cần.',
+  };
+  return messages[reason] ?? 'Máy chủ đã từ chối thao tác. Chưa có xác nhận thành công; hãy kiểm tra trạng thái trước khi tiếp tục.';
+}
+
+export function operatorTraceSummary(trace: OperatorTaskView['toolTrace'][number]) {
+  const tools: Record<string, string> = {
+    search_skills: 'Tìm Skill công khai', read_skill: 'Đọc phạm vi Skill',
+    read_item: 'Kiểm tra nội dung', preview_skills: 'Chuẩn bị bản xem trước',
+  };
+  const statuses: Record<string, string> = {
+    data: 'Đã tìm thấy nội dung', empty: 'Không có kết quả', 'needs-input': 'Cần thêm thông tin',
+    unsupported: 'Ngoài phạm vi hỗ trợ', unavailable: 'Tạm thời không khả dụng', retryable: 'Có thể thử lại',
+    conflict: 'Dữ liệu đã thay đổi', denied: 'Không được phép',
+  };
+  return `${tools[trace.name] ?? 'Một bước xử lý'}: ${statuses[trace.status] ?? 'Đã xử lý'}${trace.sourceRefs.length ? ` (${trace.sourceRefs.length} nguồn công khai)` : ''}.`;
+}
+
+export function operatorCommandHasTask(data: OperatorTaskView | { taskId: string; revision: number; status: string }): data is OperatorTaskView {
+  return 'kind' in data;
+}
+
+export function canConfirmOperatorTask(task: OperatorTaskView | null, allowApply: boolean) {
+  return allowApply && !!task && task.status === 'WAITING_CONFIRMATION' && task.proposal?.operationStatus === 'DRAFT'
+    && !!task.proposal.recipeHash && !!task.proposal.effectiveHash;
+}
+
+export function canSendOperatorFeedback(task: OperatorTaskView | null) {
+  return !!task && task.executionMode === 'OPERATOR' && ['WAITING_INPUT', 'WAITING_CONFIRMATION'].includes(task.status);
+}
+
+export function canResumeOperatorTask(task: OperatorTaskView | null) {
+  return !!task && task.status === 'PARTIAL' && !task.proposal
+    && task.outcome && 'reason' in task.outcome && task.outcome.reason === 'UNAVAILABLE';
+}
+
+export function operatorConfirmationBody(task: OperatorTaskView, requestId: string) {
+  if (!canConfirmOperatorTask(task, true)) throw new Error('No current draft proposal');
+  const proposal = task.proposal!;
+  return { requestId, expectedTaskRevision: task.revision, operationId: proposal.operationId,
+    proposalRevision: proposal.revision, recipeHash: proposal.recipeHash, effectiveHash: proposal.effectiveHash };
+}

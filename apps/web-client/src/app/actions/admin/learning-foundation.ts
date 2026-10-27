@@ -1,6 +1,6 @@
 'use server';
 
-import { callApi } from '@/lib/api-client';
+import { callApi } from '@/lib/server/api-client';
 import type { CreatorGoalPackDraftDto, CreatorGoalPackDraftInput } from '@/app/actions/instructor';
 import type { LearningPathCatalogInput } from '@lms/types';
 

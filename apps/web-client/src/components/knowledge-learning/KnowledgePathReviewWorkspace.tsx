@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import type { KnowledgeLearningPathDto, KnowledgeReviewAttemptDto, KnowledgeReviewQuestionSnapshot } from '@lms/types';
-import { getKnowledgeLearningPath, getKnowledgePathReviewHistory, getKnowledgePathReviewQuestions, submitKnowledgePathReview, updateKnowledgeLearningPath } from '@/app/actions/knowledge-learning';
+import { getKnowledgeLearningPath, getKnowledgePathReviewHistory, getKnowledgePathReviewQuestions, submitKnowledgePathReview, updateKnowledgeLearningPath } from '@/app/actions/knowledge/knowledge-learning';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { PageHeader } from '@/components/ui/page-header';

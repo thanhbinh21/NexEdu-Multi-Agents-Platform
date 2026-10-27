@@ -11,7 +11,6 @@ import type {
   PracticeCoachStrategy,
 } from '@lms/types';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { fetchWithTimeout } from '../lib/http.js';
 
 export class PracticeCoachError extends Error {
   constructor(readonly status: number, readonly code: string, message: string) {
@@ -202,7 +201,7 @@ export class PracticeCoachService {
     const requestedStrategy = request.strategy;
     const allowOverride = normalizedRole === 'ADMIN' || normalizedRole === 'INTERNAL';
     const assignedStrategy = allowOverride && requestedStrategy ? requestedStrategy : this.assignStrategy(actor.userId, task.id);
-    const strategy: PracticeCoachStrategy = !this.isAiRuntimeEnabled() && !this.provider
+    const strategy: PracticeCoachStrategy = !this.provider
       ? 'DETERMINISTIC_CHECKLIST'
       : assignedStrategy;
     const hintLevel: PracticeCoachHintLevel = request.hintLevel ?? 1;
@@ -237,10 +236,6 @@ export class PracticeCoachService {
       assignedStrategy,
     };
     return result;
-  }
-
-  private isAiRuntimeEnabled(): boolean {
-    return process.env.PRACTICE_COACH_ENABLED === 'true';
   }
 
   private assignStrategy(userId: string, taskId: string): PracticeCoachStrategy {
@@ -357,14 +352,8 @@ export class PracticeCoachService {
         tokensUsed = result.tokensUsed;
         model = result.model;
         provider = result.provider;
-      } else if (this.isAiRuntimeEnabled() && process.env.GEMINI_API_KEY) {
-        const geminiResult = await this.callGeminiApi(prompt);
-        text = geminiResult.text;
-        tokensUsed = geminiResult.tokensUsed;
-        model = 'gemini-3.5-flash';
-        provider = 'google';
       } else {
-        // Deterministic simulation when no external provider key is present
+        // Private learner work has no approved provider-consent contract; keep the native fallback.
         const deterministic = this.generateDeterministicChecklist(task.id, submissionId, rubricItems, submissionText, hintLevel);
         text = deterministic.guidance;
       }
@@ -515,38 +504,6 @@ export class PracticeCoachService {
       return true;
     }
     return false;
-  }
-
-  private async callGeminiApi(prompt: string): Promise<{ text: string; tokensUsed?: { prompt: number; completion: number; total: number } }> {
-    const apiKey = process.env.GEMINI_API_KEY;
-    const model = process.env.GEMINI_MODEL || 'gemini-3.5-flash';
-    if (!apiKey) throw new Error('Gemini provider is not configured');
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
-
-    const res = await fetchWithTimeout(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { maxOutputTokens: 500, temperature: 0.2 },
-      }),
-    }, 8000);
-
-    if (!res.ok) {
-      throw new Error(`Gemini API error ${res.status}: ${await res.text()}`);
-    }
-
-    const data = await res.json() as any;
-    const text = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
-    const metadata = data.usageMetadata;
-    return {
-      text,
-      tokensUsed: metadata ? {
-        prompt: metadata.promptTokenCount ?? 0,
-        completion: metadata.candidatesTokenCount ?? 0,
-        total: metadata.totalTokenCount ?? 0,
-      } : undefined,
-    };
   }
 
   async evaluateBenchmark(cases: PracticeCoachEvaluationCase[] = CANONICAL_COACH_EVALUATION_CASES): Promise<PracticeCoachBenchmarkReport> {

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import type { CareerSkillSelection, RoadmapCatalogSnapshot } from '@lms/types';
+import { prepareSkillsCreate } from '../../src/roadmap/personal-roadmap-skills.js';
 import { OperatorTools, type OperatorToolContext } from '../../src/learning-operator/operator-tools.js';
 
 const snapshot = JSON.parse(readFileSync(new URL('../../../../data/generated/CANONICAL-CORPUS.json', import.meta.url), 'utf8')) as RoadmapCatalogSnapshot['dataset'];
@@ -14,11 +15,11 @@ const prepared = {
   publicSources: { roadmapIds: [sql.id], itemIds: sql.placements.map(row => row.itemId) }, impacts: [], gaps: [],
 };
 
-function context(manifestIds = [sql.id]): OperatorToolContext {
-  return { actorId: 'dev-student', manifestIds, observedRefs: [], observedSkills: {}, observedItems: [], readSkills: [], candidates: {} };
+function context(): OperatorToolContext {
+  return { actorId: 'dev-student', observedRefs: [], observedSkills: {}, observedItems: [], readSkills: [], candidates: {} };
 }
 
-function setup(manifestIds = [sql.id]) {
+function setup() {
   let currentSnapshot = snapshot;
   const owner = { prepareSkillsCreate: vi.fn(async () => structuredClone(prepared)) };
   const sources = {
@@ -29,12 +30,32 @@ function setup(manifestIds = [sql.id]) {
       return { item, sources: snapshot.sources.filter(row => item.provenance.sourceIds.includes(row.id)), resources: [], resourceMappings: [] };
     }),
   };
-  return { tools: new OperatorTools(owner as any, sources), owner, sources, ctx: context(manifestIds), setSnapshot: (value: typeof snapshot) => { currentSnapshot = value; } };
+  return { tools: new OperatorTools(owner as any, sources), owner, sources, ctx: context(), setSnapshot: (value: typeof snapshot) => { currentSnapshot = value; } };
 }
 
 describe('OperatorTools', () => {
+  it('discovers a newly published Rust roadmap without changing task configuration', async () => {
+    const { tools, ctx, owner, setSnapshot } = setup();
+    owner.prepareSkillsCreate.mockImplementation(async (_actor: string, input: any, catalog: any) => prepareSkillsCreate(catalog, input) as any);
+    const empty = structuredClone(snapshot);
+    empty.roadmaps = [];
+    setSnapshot(empty);
+    const call = { kind: 'tool' as const, name: 'search_skills' as const, args: { query: 'Rust', page: 1, limit: 8 } };
+    expect(await tools.execute(ctx, call)).toMatchObject({ status: 'empty' });
+    const published = structuredClone(snapshot);
+    published.roadmaps = [{ ...structuredClone(sql), id: 'roadmap.rust', slug: 'rust', title: 'Rust', aliases: [] }];
+    setSnapshot(published);
+    expect(await tools.execute(ctx, call)).toMatchObject({ status: 'data', data: { results: [{ roadmapId: 'roadmap.rust' }] } });
+    expect(await tools.execute(ctx, { kind: 'tool', name: 'read_skill', args: { roadmapId: 'roadmap.rust' } })).toMatchObject({ status: 'data' });
+    const preview = await tools.execute(ctx, { kind: 'tool', name: 'preview_skills', args: { roadmapIds: ['roadmap.rust'] } });
+    expect(preview).toMatchObject({ status: 'data', data: { skillRoadmapIds: ['roadmap.rust'] } });
+    expect(ctx.candidates[preview.candidateId!].recipe.skills[0].catalogRef?.id).toBe('roadmap.rust');
+    setSnapshot(empty);
+    expect(await tools.execute(ctx, { kind: 'tool', name: 'preview_skills', args: { roadmapIds: ['roadmap.rust'] } })).toMatchObject({ status: 'unavailable' });
+  });
+
   it('preserves distinct node identities and decision boundaries for similarly named Skills', async () => {
-    const { tools, ctx, setSnapshot } = setup(['roadmap.java', 'roadmap.javascript']);
+    const { tools, ctx, setSnapshot } = setup();
     const similar = structuredClone(snapshot);
     similar.roadmaps = [
       { ...structuredClone(sql), id: 'roadmap.java', slug: 'java', title: 'Java', aliases: ['JVM'], description: 'Java on the JVM',
@@ -92,14 +113,88 @@ describe('OperatorTools', () => {
     expect(sources.getPublicRoadmapCatalog).not.toHaveBeenCalled();
   });
 
-  it('searches only manifest Skill roadmaps and records trusted selections and refs', async () => {
-    const { tools, ctx } = setup([sql.id]);
+  it('searches published Skill roadmaps and records trusted selections and refs', async () => {
+    const { tools, ctx } = setup();
     const result = await tools.execute(ctx, { kind: 'tool', name: 'search_skills', args: { query: 'sql', page: 1, limit: 8 } });
     expect(result.status).toBe('data');
-    expect((result.data as any).results).toEqual([expect.objectContaining({ roadmapId: sql.id, kind: 'SKILL_BASED', title: sql.title })]);
+    expect((result.data as any).results).toEqual(expect.arrayContaining([expect.objectContaining({ roadmapId: sql.id, kind: 'SKILL_BASED', title: sql.title })]));
     expect(ctx.observedSkills[selection.id]).toEqual(selection);
     expect(ctx.observedRefs).toContain(`ROADMAP:${sql.id}`);
     expect(JSON.stringify(result)).not.toContain('answer');
+  });
+
+  it('finds a published Java Skill for a Vietnamese goal without a configured ID list', async () => {
+    const javaRoadmap = { ...structuredClone(sql), id: 'roadmap.java', slug: 'java', title: 'Java', aliases: ['JVM'] };
+    const { tools, ctx, setSnapshot } = setup();
+    const current = structuredClone(snapshot);
+    current.roadmaps = [javaRoadmap];
+    setSnapshot(current);
+
+    const result = await tools.execute(ctx, { kind: 'tool', name: 'search_skills', args: { query: 'Tôi muốn học Java từ con số 0', page: 1, limit: 8 } });
+
+    expect(result.status).toBe('data');
+    expect((result.data as any).results).toEqual([expect.objectContaining({ roadmapId: javaRoadmap.id, title: 'Java' })]);
+    expect(ctx.observedRefs).toContain(`ROADMAP:${javaRoadmap.id}`);
+  });
+
+  it('finds an eligible public Skill title inside a longer query without a configured ID list', async () => {
+    const rustRoadmap = { ...structuredClone(sql), id: 'roadmap.rust', slug: 'rust', title: 'Rust', aliases: [] };
+    const csharpRoadmap = { ...structuredClone(sql), id: 'roadmap.csharp', slug: 'c-sharp', title: 'C#', aliases: [] };
+    const current = structuredClone(snapshot);
+    current.roadmaps = [rustRoadmap, csharpRoadmap];
+
+    const allowed = setup();
+    allowed.setSnapshot(current);
+    const result = await allowed.tools.execute(allowed.ctx, { kind: 'tool', name: 'search_skills', args: { query: 'Rust programming', page: 1, limit: 8 } });
+    expect(result.status).toBe('data');
+    expect((result.data as any).results).toEqual([expect.objectContaining({ roadmapId: rustRoadmap.id, title: rustRoadmap.title })]);
+    expect(allowed.ctx.observedRefs).toContain(`ROADMAP:${rustRoadmap.id}`);
+    const csharp = await allowed.tools.execute(allowed.ctx, { kind: 'tool', name: 'search_skills', args: { query: 'C# programming', page: 1, limit: 8 } });
+    expect((csharp.data as any).results).toEqual([expect.objectContaining({ roadmapId: csharpRoadmap.id, title: csharpRoadmap.title })]);
+
+  });
+
+  it('matches title phrases on word boundaries without merging language names', async () => {
+    const cases = [
+      { id: 'roadmap.rust', slug: 'rust', title: 'Rust', query: 'Trust' },
+      { id: 'roadmap.rust', slug: 'rust', title: 'Rust', query: 'Crust' },
+      { id: 'roadmap.java', slug: 'java', title: 'Java', query: 'JavaScript programming' },
+      { id: 'roadmap.cpp', slug: 'c-plus-plus', title: 'C++', query: 'C# programming' },
+    ];
+
+    for (const entry of cases) {
+      const roadmap = { ...structuredClone(sql), id: entry.id, slug: entry.slug, title: entry.title, aliases: [] };
+      const { tools, ctx, setSnapshot } = setup();
+      const current = structuredClone(snapshot);
+      current.roadmaps = [roadmap];
+      setSnapshot(current);
+
+      const result = await tools.execute(ctx, { kind: 'tool', name: 'search_skills', args: { query: entry.query, page: 1, limit: 8 } });
+      expect(result).toMatchObject({ status: 'empty', reason: 'NO_MATCHING_SKILL', data: { results: [] }, sourceRefs: [] });
+      expect(ctx.observedSkills).toEqual({});
+    }
+  });
+
+  it('does not expose a Skill absent from the published snapshot', async () => {
+    const javaRoadmap = { ...structuredClone(sql), id: 'roadmap.java', slug: 'java', title: 'Java', aliases: ['JVM'] };
+    const { tools, ctx, setSnapshot } = setup();
+    const current = structuredClone(snapshot);
+    current.roadmaps = [structuredClone(sql)];
+    setSnapshot(current);
+
+    const result = await tools.execute(ctx, { kind: 'tool', name: 'search_skills', args: { query: 'Java', page: 1, limit: 8 } });
+
+    expect(result).toMatchObject({ status: 'empty', reason: 'NO_MATCHING_SKILL', data: { results: [] }, sourceRefs: [] });
+    expect(JSON.stringify(result)).not.toContain(javaRoadmap.id);
+    expect(ctx.observedSkills).toEqual({});
+  });
+
+  it('reports no match for an unknown public Skill', async () => {
+    const { tools, ctx } = setup();
+
+    const result = await tools.execute(ctx, { kind: 'tool', name: 'search_skills', args: { query: 'carpentry', page: 1, limit: 8 } });
+
+    expect(result).toMatchObject({ status: 'empty', reason: 'NO_MATCHING_SKILL', data: { results: [] }, sourceRefs: [] });
   });
 
   it('denies an unobserved roadmap before reading source content', async () => {
@@ -153,7 +248,7 @@ describe('OperatorTools', () => {
   });
 
   it('does not reuse a stale global Item ref through another unobserved Skill', async () => {
-    const { tools, ctx, setSnapshot } = setup([sql.id, python.id]);
+    const { tools, ctx, setSnapshot } = setup();
     await tools.execute(ctx, { kind: 'tool', name: 'search_skills', args: { query: 'sql', page: 1, limit: 8 } });
     await tools.execute(ctx, { kind: 'tool', name: 'read_skill', args: { roadmapId: sql.id, page: 1, limit: 8 } });
     const changed = structuredClone(snapshot);
@@ -237,7 +332,7 @@ describe('OperatorTools', () => {
   });
 
   it('discards candidates when another invalidation discovers their Skill is stale', async () => {
-    const { tools, ctx, owner, setSnapshot } = setup([sql.id, python.id]);
+    const { tools, ctx, owner, setSnapshot } = setup();
     owner.prepareSkillsCreate.mockImplementation(async (_actorId, input) => ({
       ...structuredClone(prepared),
       recipe: { ...prepared.recipe, skills: input.skills },
@@ -317,7 +412,7 @@ describe('OperatorTools', () => {
     expect(owner.prepareSkillsCreate).not.toHaveBeenCalled();
   });
 
-  it('does not read an Item after it leaves current public manifest scope', async () => {
+  it('does not read an Item from a retired observed Skill even if another published Skill shares it', async () => {
     const { tools, ctx, sources, setSnapshot } = setup();
     await tools.execute(ctx, { kind: 'tool', name: 'search_skills', args: { query: 'sql', page: 1, limit: 8 } });
     await tools.execute(ctx, { kind: 'tool', name: 'read_skill', args: { roadmapId: sql.id, page: 1, limit: 8 } });
@@ -325,7 +420,7 @@ describe('OperatorTools', () => {
     retired.roadmaps.find(row => row.id === sql.id)!.status = 'ARCHIVED' as any;
     setSnapshot(retired);
     const result = await tools.execute(ctx, { kind: 'tool', name: 'read_item', args: { itemId: 'sql' } });
-    expect(result).toMatchObject({ status: 'unavailable', reason: 'UNAVAILABLE' });
+    expect(result).toMatchObject({ status: 'needs-input', reason: 'STALE_PROPOSAL' });
     expect(sources.getPublicRoadmapItem).not.toHaveBeenCalled();
   });
 

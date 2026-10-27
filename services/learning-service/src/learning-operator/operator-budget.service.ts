@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { PrismaService } from '../prisma/prisma.service.js';
+import type { Prisma } from '../generated/prisma/index.js';
 import { assertOperatorLease, lockOperatorTask, operatorError, type OperatorLease } from './operator-task.service.js';
 import type { OperatorBudgetConfig } from './operator-policy.js';
 
@@ -16,6 +17,15 @@ export type OperatorUsageAttempt = {
   deadline: Date;
   status: string;
   shouldDispatch: boolean;
+};
+export type CompanionBudgetJournal = {
+  attemptId: string;
+  phase: 'DISPATCHING' | 'SENT' | 'NOT_SENT' | 'UNKNOWN';
+  budgetProfileVersion: string;
+  pricingVersion: string;
+  dispatchDay: string;
+  reservedUsdMicros: string;
+  actualUsdMicros?: string;
 };
 
 function usageAttempt(row: {
@@ -58,6 +68,63 @@ function safeRequestId(value: string): boolean {
 export class OperatorBudgetService {
   constructor(readonly prisma: PrismaService, readonly config: OperatorBudgetConfig) {}
 
+  async reserveCompanionAttempt(tx: Prisma.TransactionClient, ownerId: string, companionProfileVersion: string): Promise<CompanionBudgetJournal> {
+    if (!this.config.enabled || !ownerId || !companionProfileVersion.trim() || !this.config.pricingVersion.trim()) throw operatorError('UNAVAILABLE', 503);
+    const reserve = operatorUsageCost(this.config.maxInputTokens, this.config.maxOutputTokens,
+      this.config.inputMicrosPerMillion, this.config.outputMicrosPerMillion);
+    if (reserve < 0n || reserve === 0n && !this.config.freeTierOnly || reserve > this.config.maxTaskUsdMicros) throw operatorError('QUOTA_EXCEEDED', 429);
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`learning-operator:profile:${this.config.profileVersion}`}))`;
+    if (await tx.learningOperatorUsageAttempt.findFirst({ where: { profileVersion: this.config.profileVersion, outcome: 'OVER_RESERVATION' }, select: { id: true } })) {
+      throw operatorError('UNAVAILABLE', 503);
+    }
+    const now = new Date();
+    const dispatchDay = utcDay(now);
+    const scopes = scopesFor(ownerId, null, null, dispatchDay);
+    for (const scope of scopes) await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`learning-operator:usage:${scope.key}:${scope.day.toISOString().slice(0, 10)}`}))`;
+    for (const scope of scopes) {
+      const row = await tx.learningOperatorDailyUsage.upsert({
+        where: { scopeKey_day: { scopeKey: scope.key, day: scope.day } },
+        create: { id: randomUUID(), scopeKey: scope.key, day: scope.day },
+        update: {},
+      });
+      const limit = scope.limit === 'actor' ? this.config.maxActorDailyUsdMicros : this.config.maxGlobalDailyUsdMicros;
+      if (row.actualUsdMicros + row.reservedUsdMicros + reserve > limit) throw operatorError('QUOTA_EXCEEDED', 429);
+    }
+    for (const scope of scopes) await tx.learningOperatorDailyUsage.update({
+      where: { scopeKey_day: { scopeKey: scope.key, day: scope.day } },
+      data: { reservedUsdMicros: { increment: reserve } },
+    });
+    return { attemptId: randomUUID(), phase: 'DISPATCHING', budgetProfileVersion: this.config.profileVersion,
+      pricingVersion: this.config.pricingVersion, dispatchDay: dispatchDay.toISOString().slice(0, 10), reservedUsdMicros: reserve.toString() };
+  }
+
+  async settleCompanionAttempt(tx: Prisma.TransactionClient, ownerId: string, journal: CompanionBudgetJournal,
+    usage: OperatorUsage | undefined, outcome: 'SENT' | 'NOT_SENT' | 'UNKNOWN'): Promise<CompanionBudgetJournal> {
+    if (journal.phase !== 'DISPATCHING') return journal;
+    if (outcome === 'UNKNOWN' || journal.budgetProfileVersion !== this.config.profileVersion || journal.pricingVersion !== this.config.pricingVersion) {
+      return { ...journal, phase: 'UNKNOWN' };
+    }
+    const dispatchDay = new Date(`${journal.dispatchDay}T00:00:00.000Z`);
+    if (!Number.isFinite(dispatchDay.getTime())) return { ...journal, phase: 'UNKNOWN' };
+    let actual = 0n;
+    if (outcome === 'SENT') {
+      try {
+        if (!usage || usage.inputTokens > this.config.maxInputTokens || usage.outputTokens > this.config.maxOutputTokens) throw new TypeError('Usage exceeds configured bounds');
+        actual = operatorUsageCost(usage.inputTokens, usage.outputTokens, this.config.inputMicrosPerMillion, this.config.outputMicrosPerMillion);
+        if (actual > BigInt(journal.reservedUsdMicros)) throw new TypeError('Usage exceeds reservation');
+      } catch {
+        return { ...journal, phase: 'UNKNOWN' };
+      }
+    }
+    const scopes = scopesFor(ownerId, null, null, dispatchDay);
+    for (const scope of scopes) await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`learning-operator:usage:${scope.key}:${scope.day.toISOString().slice(0, 10)}`}))`;
+    for (const scope of scopes) await tx.learningOperatorDailyUsage.update({
+      where: { scopeKey_day: { scopeKey: scope.key, day: scope.day } },
+      data: { reservedUsdMicros: { decrement: BigInt(journal.reservedUsdMicros) }, actualUsdMicros: { increment: actual } },
+    });
+    return { ...journal, phase: outcome, actualUsdMicros: actual.toString() };
+  }
+
   async reserveAttempt(lease: OperatorLease, requestId: string): Promise<OperatorUsageAttempt> {
     if (!this.config.enabled || !safeRequestId(requestId) || !this.config.pricingVersion.trim()) throw operatorError('UNAVAILABLE', 503);
     if (this.config.inputMicrosPerMillion < 0n || this.config.outputMicrosPerMillion < 0n
@@ -79,10 +146,12 @@ export class OperatorBudgetService {
       assertOperatorLease(task, lease);
       if (!['OPERATOR', 'AI_WORKFLOW'].includes(task.executionMode) || task.profileVersion !== this.config.profileVersion) throw operatorError('CONSENT_STALE');
 
-      const taskUnknown = await tx.learningOperatorUsageAttempt.findFirst({
-        where: { taskId: task.id, status: 'UNKNOWN' }, select: { id: true },
+      const taskUnresolved = await tx.learningOperatorUsageAttempt.findFirst({
+        where: { taskId: task.id, status: { in: ['UNKNOWN', 'PENDING'] } }, select: { id: true, status: true },
       });
-      if (taskUnknown) throw operatorError('UNKNOWN_OUTCOME');
+      if (taskUnresolved) {
+        throw operatorError(taskUnresolved.status === 'PENDING' ? 'BUSY' : 'UNKNOWN_OUTCOME', taskUnresolved.status === 'PENDING' ? 409 : 503);
+      }
 
       if (task.decisionCount < 1 || task.decisionCount > this.config.maxCalls) throw operatorError('QUOTA_EXCEEDED', 429);
       if (await tx.learningOperatorUsageAttempt.count({ where: { taskId: task.id } }) >= this.config.maxCalls) throw operatorError('QUOTA_EXCEEDED', 429);

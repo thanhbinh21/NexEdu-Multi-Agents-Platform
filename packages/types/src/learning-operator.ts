@@ -4,6 +4,7 @@ import type { PersonalRoadmapDocument } from './personal-roadmap.js';
 export const operatorReasonSchema = z.enum([
   'INVALID_INPUT', 'OUTSIDE_SCOPE', 'BUSY', 'STALE_TASK', 'STALE_PROPOSAL', 'CONSENT_STALE',
   'QUOTA_EXCEEDED', 'EXPIRED', 'UNAVAILABLE', 'UNKNOWN_OUTCOME', 'INTEGRITY_FAILURE',
+  'NO_MATCHING_SKILL', 'UNSUPPORTED_COVERAGE',
 ]);
 export type OperatorReason = z.infer<typeof operatorReasonSchema>;
 
@@ -37,6 +38,7 @@ export const operatorDecisionSchema = z.union([
   z.object({ kind: z.literal('tool'), name: z.literal('preview_skills'), args: previewSkillsArgsSchema }).strict(),
   z.object({ kind: z.literal('present'), candidateId: z.string().min(1).max(200), reasonClaims: z.array(operatorReasonClaimSchema).max(20) }).strict(),
   z.object({ kind: z.literal('ask'), question: z.string().trim().min(1).max(500) }).strict(),
+  z.object({ kind: z.literal('reply'), text: z.string().trim().min(1).max(1000) }).strict(),
   z.object({ kind: z.literal('stop'), reason: operatorReasonSchema }).strict(),
 ]);
 export type OperatorDecision = z.infer<typeof operatorDecisionSchema>;
@@ -57,12 +59,17 @@ export type StartOperatorTaskInput = z.infer<typeof startOperatorTaskInputSchema
 
 export const respondOperatorTaskInputSchema = z.object({ requestId: uuid, expectedTaskRevision: z.number().int().positive(), answer: z.string().trim().min(1).max(4000) }).strict();
 export type RespondOperatorTaskInput = z.infer<typeof respondOperatorTaskInputSchema>;
+export const sendOperatorMessageInputSchema = z.object({ requestId: uuid, expectedTaskRevision: z.number().int().positive(), text: z.string().trim().min(1).max(4000) }).strict();
+export type SendOperatorMessageInput = z.infer<typeof sendOperatorMessageInputSchema>;
+export interface OperatorTaskMessage { id: string; role: 'user' | 'assistant'; text: string; createdAt: string }
 export const reviseOperatorProposalInputSchema = z.object({ requestId: uuid, expectedTaskRevision: z.number().int().positive(), title: z.string().trim().min(1).max(200).optional(), skillRoadmapIds: z.array(safeCatalogId).min(1).max(3).refine(ids => new Set(ids).size === ids.length).optional() }).strict();
 export type ReviseOperatorProposalInput = z.infer<typeof reviseOperatorProposalInputSchema>;
 export const confirmOperatorTaskInputSchema = z.object({ requestId: uuid, expectedTaskRevision: z.number().int().positive(), operationId: uuid, proposalRevision: z.number().int().positive(), recipeHash: hash, effectiveHash: hash }).strict();
 export type ConfirmOperatorTaskInput = z.infer<typeof confirmOperatorTaskInputSchema>;
 export const cancelOperatorTaskInputSchema = z.object({ requestId: uuid, expectedTaskRevision: z.number().int().positive() }).strict();
 export type CancelOperatorTaskInput = z.infer<typeof cancelOperatorTaskInputSchema>;
+export const recoverOperatorTaskInputSchema = z.object({ requestId: uuid, expectedTaskRevision: z.number().int().positive() }).strict();
+export type RecoverOperatorTaskInput = z.infer<typeof recoverOperatorTaskInputSchema>;
 
 export interface OperatorActor { userId: string; userRole: string; traceId: string }
 export interface OperatorPolicy { enabled: boolean; reason?: OperatorReason; [key: string]: unknown }
@@ -77,6 +84,7 @@ export interface OperatorTaskView {
   evalBatchId?: string;
   question?: string;
   conversation?: Array<{ question: string; answer: string }>;
+  messages?: OperatorTaskMessage[];
   proposal?: {
     operationId: string; revision: number; planRevision?: number; recipeHash: string; effectiveHash: string;
     operationStatus: OperatorOperationStatus; title?: string; status?: string; sourceRoadmapId?: string | null;
@@ -118,7 +126,6 @@ export interface OperatorSourceRef { id: string; kind: 'ROADMAP' | 'ITEM'; finge
 export interface OperatorCandidate { id: string; title: string; roadmapIds: string[]; recipeHash: string; effectiveHash: string }
 export interface OperatorToolContext<TCandidate = unknown> {
   actorId: string;
-  manifestIds: readonly string[];
   observedRefs: string[];
   observedSkills: Record<string, unknown>;
   observedItems: string[];

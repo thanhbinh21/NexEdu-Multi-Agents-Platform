@@ -2,14 +2,14 @@
 
 import { useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { useForm } from 'react-hook-form';
+import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { loginAction } from '@/app/actions/auth';
 import { loginSchema, type LoginFormInput, type LoginInput } from '@/lib/schemas/auth.schema';
 import { useAppDispatch } from '@/lib/redux/hooks';
 import { useHydrated } from '@/hooks/use-hydrated';
 import { setUser } from '@/lib/redux/authSlice';
-import { Loader2, LogIn } from 'lucide-react';
+import { ArrowRight, KeyRound, Loader2 } from 'lucide-react';
 import Link from 'next/link';
 import {
   Form,
@@ -19,14 +19,15 @@ import {
   FormLabel,
   FormMessage,
 } from '@/components/ui/form';
+import { PasswordInput } from '@/components/auth/PasswordInput';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
-import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter } from '@/components/ui/card';
+import { Card, CardHeader, CardDescription, CardContent, CardFooter } from '@/components/ui/card';
 import { mapUiErrorMessage } from '@/lib/ui-notification';
 import { StatusMessage } from '@/components/ui/status-message';
-import { toast } from '@/components/ui/toast';
+import { authToast } from '@/components/ui/toast';
 import { loginDestination, normalizeReturnIntent, withReturnIntent } from '@/lib/return-intent';
-import { googleOAuthErrorMessage } from '@/lib/google-auth-ui';
+import { googleOAuthErrorMessage } from '@/lib/auth/google-auth-ui';
 import { GoogleOAuthButton } from './google-oauth-button';
 
 const AUTH_RETURN_INTENT_KEY = 'nexedu.auth.return-intent.v1';
@@ -60,10 +61,20 @@ export default function LoginForm() {
     }
   }, [queryReturnTo]);
 
+  useEffect(() => {
+    if (!oauthError) return;
+    const message = googleOAuthErrorMessage(oauthError);
+    if (message) authToast('error', 'Đăng nhập Google chưa hoàn tất', message);
+    const params = new URLSearchParams(searchParams.toString());
+    params.delete('oauthError');
+    router.replace(`${window.location.pathname}${params.size ? `?${params.toString()}` : ''}`, { scroll: false });
+  }, [oauthError, router, searchParams]);
+
   const form = useForm<LoginFormInput, unknown, LoginInput>({
     resolver: zodResolver(loginSchema),
-    defaultValues: { email: '', password: '', rememberMe: true },
+    defaultValues: { email: '', password: '', rememberMe: false },
   });
+  const rememberMe = useWatch({ control: form.control, name: 'rememberMe' });
 
   const onSubmit = async (data: LoginInput) => {
     setIsLoading(true);
@@ -73,10 +84,10 @@ export default function LoginForm() {
     try {
       const result = await loginAction(data);
 
-      if (result.success && result.user && result.accessToken) {
+      if (result.success && result.user && result.sessionRevision) {
         const user = result.user;
-        dispatch(setUser({ user, accessToken: result.accessToken }));
-        toast('success', 'Đăng nhập thành công', `Chào mừng ${user.name}!`);
+        dispatch(setUser({ user, sessionRevision: result.sessionRevision }));
+        authToast('success', 'Đăng nhập thành công', `Chào mừng ${user.name}!`);
 
         const redirectPath = loginDestination(user.role, returnTo);
         try {
@@ -90,12 +101,12 @@ export default function LoginForm() {
       } else {
         const msg = mapUiErrorMessage(result.message, 'Tài khoản hoặc mật khẩu không chính xác.');
         setError(msg);
-        toast('error', 'Đăng nhập thất bại', msg);
+        authToast('error', 'Đăng nhập thất bại', msg);
       }
     } catch (err) {
       const msg = mapUiErrorMessage(err, 'Lỗi kết nối máy chủ. Vui lòng thử lại.');
       setError(msg);
-      toast('error', 'Lỗi đăng nhập', msg);
+      authToast('error', 'Lỗi đăng nhập', msg);
     } finally {
       if (!navigationStarted) setIsLoading(false);
     }
@@ -104,36 +115,43 @@ export default function LoginForm() {
   const oauthMessage = googleOAuthErrorMessage(oauthError);
 
   return (
-    <Card className="glass-panel w-full border-white/60 shadow-2xl shadow-primary/10 rounded-3xl overflow-hidden relative">
-      <div className="absolute top-0 right-0 w-32 h-32 bg-primary/5 rounded-full blur-2xl pointer-events-none" />
-
-      <CardHeader className="space-y-2 pb-6 pt-10 px-8 text-center">
-        <CardTitle className="text-3xl font-bold tracking-tight">Đăng Nhập</CardTitle>
-        <CardDescription className="text-base text-muted-foreground font-medium">
-          Truy cập nền tảng học tập thế hệ mới
+    <Card className="glass-panel w-full rounded-2xl border border-white/80 bg-white/85 p-2 shadow-[0_16px_48px_rgba(29,78,216,0.12),0_4px_16px_rgba(0,0,0,0.04)] backdrop-blur-2xl sm:rounded-3xl">
+      <CardHeader className="gap-1 px-4 pb-2 pt-4 text-left sm:px-6 sm:pt-4.5">
+        <div className="flex items-center gap-1.5">
+          <div className="flex size-7 items-center justify-center rounded-lg bg-gradient-to-br from-blue-600 to-indigo-600 text-white shadow-xs">
+            <KeyRound className="size-3.5" aria-hidden="true" />
+          </div>
+          <span className="text-[11px] font-semibold text-blue-700">Tài khoản học tập</span>
+        </div>
+        <h1 className="text-xl font-black tracking-tight text-slate-900 sm:text-2xl">Đăng nhập</h1>
+        <CardDescription className="text-xs leading-normal text-slate-600">
+          Tiếp tục lộ trình học tập và làm chủ kỹ năng công nghệ.
         </CardDescription>
       </CardHeader>
 
-      <CardContent className="px-8 flex flex-col gap-6">
+      <CardContent className="flex flex-col gap-3 px-4 sm:px-6">
         {oauthMessage ? <StatusMessage type="error" message={oauthMessage} /> : null}
+
         <Form {...form}>
-          <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-5" aria-busy={!isHydrated || isLoading}>
+          <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-3" aria-busy={!isHydrated || isLoading}>
             <FormField
               control={form.control}
               name="email"
               render={({ field }) => (
-                <FormItem>
-                  <FormLabel className="font-semibold text-foreground">Email</FormLabel>
+                <FormItem className="space-y-1">
+                  <FormLabel className="text-[11.5px] font-semibold text-slate-800">Email</FormLabel>
                   <FormControl>
                     <Input
                       type="email"
+                      autoComplete="email"
+                      spellCheck={false}
                       placeholder="nhapemail@domain.com"
-                      className="h-12 rounded-xl bg-white/60 backdrop-blur-sm border-white/80 focus-visible:ring-primary/40 focus-visible:border-primary shadow-sm transition-all text-sm px-4"
+                      className="h-10 rounded-lg border border-slate-200/90 bg-white/90 px-3 text-xs shadow-xs transition-all placeholder:text-slate-400 focus-visible:border-blue-600 focus-visible:ring-2 focus-visible:ring-blue-600/20"
                       {...field}
                       disabled={isLoading || !isHydrated}
                     />
                   </FormControl>
-                  <FormMessage className="text-xs text-destructive font-medium" />
+                  <FormMessage className="text-[10.5px] font-medium text-destructive" />
                 </FormItem>
               )}
             />
@@ -142,63 +160,68 @@ export default function LoginForm() {
               control={form.control}
               name="password"
               render={({ field }) => (
-                <FormItem>
+                <FormItem className="space-y-1">
                   <div className="flex items-center justify-between">
-                    <FormLabel className="font-semibold text-foreground">Mật khẩu</FormLabel>
-                    <Link href="/forgot-password" className="text-xs font-semibold text-primary hover:underline hover:text-primary/80">
+                    <FormLabel className="text-[11.5px] font-semibold text-slate-800">Mật khẩu</FormLabel>
+                    <Link
+                      href="/forgot-password"
+                      className="text-[11px] font-semibold text-blue-700 hover:text-blue-800 hover:underline underline-offset-2"
+                    >
                       Quên mật khẩu?
                     </Link>
                   </div>
                   <FormControl>
-                    <Input
-                      type="password"
+                    <PasswordInput
+                      autoComplete="current-password"
                       placeholder="Nhập mật khẩu của bạn"
-                      className="h-12 rounded-xl bg-white/60 backdrop-blur-sm border-white/80 focus-visible:ring-primary/40 focus-visible:border-primary shadow-sm transition-all text-sm px-4"
+                      className="h-10 rounded-lg border border-slate-200/90 bg-white/90 px-3 text-xs shadow-xs transition-all placeholder:text-slate-400 focus-visible:border-blue-600 focus-visible:ring-2 focus-visible:ring-blue-600/20"
                       {...field}
                       disabled={isLoading || !isHydrated}
                     />
                   </FormControl>
-                  <FormMessage className="text-xs text-destructive font-medium" />
+                  <FormMessage className="text-[10.5px] font-medium text-destructive" />
                 </FormItem>
               )}
             />
 
-            <div className="flex items-center pt-1">
+            <div className="flex items-center justify-between pt-0.5">
               <FormField
                 control={form.control}
                 name="rememberMe"
                 render={({ field }) => (
-                  <label className="flex cursor-pointer items-center gap-2 group">
+                  <label htmlFor="rememberMe" className="group flex cursor-pointer items-center gap-2">
                     <input
+                      id="rememberMe"
                       type="checkbox"
                       disabled={isLoading || !isHydrated}
                       checked={field.value}
                       onChange={(event) => field.onChange(event.target.checked)}
-                      className="h-4 w-4 rounded border-2 border-primary/30 transition-all checked:border-primary checked:bg-primary disabled:opacity-50"
+                      className="size-3.5 rounded-sm border-slate-300 text-blue-600 transition-all focus:ring-blue-500 disabled:opacity-50"
                     />
-                    <span className="text-sm font-medium text-muted-foreground transition-colors group-hover:text-foreground">
+                    <span className="text-[11px] font-medium text-slate-600 transition-colors group-hover:text-slate-900">
                       Ghi nhớ đăng nhập trên thiết bị này
                     </span>
                   </label>
                 )}
               />
             </div>
+
             {error && <StatusMessage type="error" message={error} />}
 
             <Button
               type="submit"
-              className="w-full h-12 rounded-xl text-base font-bold shadow-lg shadow-primary/20 hover:shadow-primary/30 transition-all hover:-translate-y-0.5 mt-2"
+              className="h-10 w-full rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 text-xs font-bold text-white shadow-md shadow-blue-500/20 transition-all hover:from-blue-700 hover:to-indigo-700 active:scale-[0.99] flex items-center justify-center gap-1.5 mt-1"
               disabled={isLoading || !isHydrated}
             >
               {isLoading ? (
                 <>
-                  <Loader2 className="mr-2 h-5 w-5 animate-spin" />
-                  Đang xử lý...
+                  <Loader2 className="mr-1.5 size-3.5 animate-spin" />
+                  Đang xử lý…
                 </>
               ) : (
                 <>
                   Đăng nhập
-                  <LogIn className="ml-2 h-5 w-5" />
+                  <ArrowRight className="size-3.5" />
                 </>
               )}
             </Button>
@@ -206,24 +229,33 @@ export default function LoginForm() {
         </Form>
       </CardContent>
 
-      <CardFooter className="flex flex-col gap-4 pb-8 pt-2 px-8">
+      <CardFooter className="flex flex-col gap-2.5 px-4 pb-3.5 pt-1 sm:px-6 sm:pb-4.5">
         <div className="relative w-full">
           <div className="absolute inset-0 flex items-center">
-            <span className="w-full border-t border-border/60" />
+            <span className="w-full border-t border-slate-200/80" />
           </div>
-          <div className="relative flex justify-center text-xs uppercase">
-            <span className="bg-white/80 backdrop-blur-sm px-2 text-muted-foreground font-semibold">
+          <div className="relative flex justify-center text-[10.5px] uppercase tracking-wider text-slate-500">
+            <span className="bg-white/95 px-2.5 font-semibold backdrop-blur-sm">
               Hoặc tiếp tục với
             </span>
           </div>
         </div>
 
-        <GoogleOAuthButton mode="login" returnTo={returnTo} disabled={isLoading} className="w-full rounded-xl font-semibold" />
+        <GoogleOAuthButton
+          mode="login"
+          returnTo={returnTo}
+          rememberMe={rememberMe}
+          disabled={isLoading}
+          className="h-9.5 w-full rounded-xl text-xs font-semibold"
+        />
 
-        <div className="text-center mt-2">
-          <p className="text-sm text-muted-foreground font-medium">
+        <div className="text-center pt-0.5">
+          <p className="text-[11.5px] text-slate-600">
             Chưa có tài khoản?{' '}
-            <Link href={withReturnIntent('/register', returnTo || '')} className="text-primary hover:text-primary/80 font-bold hover:underline underline-offset-4">
+            <Link
+              href={withReturnIntent('/register', returnTo || '')}
+              className="font-bold text-blue-700 hover:text-blue-800 hover:underline underline-offset-4"
+            >
               Đăng ký ngay
             </Link>
           </p>

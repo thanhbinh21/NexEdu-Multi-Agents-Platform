@@ -138,6 +138,41 @@ describe('InternalGuard', () => {
   });
 
   it.each([
+    ['media-service', 'learning:companion-attachment:authorize'],
+    ['learning-service', 'media:companion-attachment:manage'],
+  ] as const)('grants %s only its Companion attachment scope %s', (caller, scope) => {
+    process.env.INTERNAL_SERVICE_SECRET = 'test-internal-secret';
+    delete process.env.INTERNAL_SERVICE_SCOPES;
+    const scopeReflector = { getAllAndOverride: () => [scope] } as any;
+    const scopedGuard = new InternalGuard(scopeReflector);
+    const { context, req } = createHttpContext({
+      'x-internal-secret': 'test-internal-secret',
+      'x-internal-call': caller,
+      'x-internal-token': createInternalToken(caller, 'test-internal-secret'),
+    });
+
+    expect(scopedGuard.canActivate(context)).toBe(true);
+    expect(req.internalScopes).toContain(scope);
+  });
+
+  it.each([
+    ['course-service', 'learning:companion-attachment:authorize'],
+    ['course-service', 'media:companion-attachment:manage'],
+  ] as const)('does not grant %s attachment scope %s', (caller, scope) => {
+    process.env.INTERNAL_SERVICE_SECRET = 'test-internal-secret';
+    delete process.env.INTERNAL_SERVICE_SCOPES;
+    const scopeReflector = { getAllAndOverride: () => [scope] } as any;
+    const scopedGuard = new InternalGuard(scopeReflector);
+    const { context } = createHttpContext({
+      'x-internal-secret': 'test-internal-secret',
+      'x-internal-call': caller,
+      'x-internal-token': createInternalToken(caller, 'test-internal-secret'),
+    });
+
+    expect(() => scopedGuard.canActivate(context)).toThrow('internal scope is not allowed');
+  });
+
+  it.each([
     'learning:assessment:read',
     'learning:producer:preflight',
     'learning:completion:read',
@@ -160,7 +195,8 @@ describe('InternalGuard', () => {
   it.each([
     ['payment-service', 'learning:enrollment:check'],
     ['payment-service', 'learning:enrollment:reconcile'],
-  ])('keeps the existing Payment caller grant for %s operation %s', (caller, scope) => {
+    ['course-service', 'learning:ai:metadata'],
+  ])('permits the scoped caller grant for %s operation %s', (caller, scope) => {
     process.env.INTERNAL_SERVICE_SECRET = 'test-internal-secret';
     delete process.env.INTERNAL_SERVICE_SCOPES;
     const scopeReflector = { getAllAndOverride: () => [scope] } as any;

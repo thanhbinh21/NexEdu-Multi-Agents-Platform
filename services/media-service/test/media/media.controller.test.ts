@@ -137,22 +137,27 @@ describe('MediaController', () => {
   });
 
   describe('getMediaReadiness', () => {
-    it('returns MediaAsset type so Course can validate playback attachments by type', async () => {
+    it('returns attachment type and transcription digest while excluding Companion private assets', async () => {
       const req: any = { headers: { 'x-trace-id': 'trace-media-readiness' } };
       const jsonMock = vi.fn();
       const res: any = { status: vi.fn().mockReturnValue({ json: jsonMock }) };
       prismaMock.mediaAsset.findMany.mockResolvedValue([
-        { id: 'image-id', type: 'IMAGE', status: 'UPLOADED', courseId: 'course-1', lessonId: null, uploaderId: 'creator-1' },
+        {
+          id: 'image-id', type: 'IMAGE', status: 'UPLOADED', courseId: 'course-1', lessonId: null, uploaderId: 'creator-1',
+          privateDeliveryProvenance: { sourceStorageKey: 'private/image.png', urls: [], contentSha256: 'a'.repeat(64) },
+        },
       ]);
 
       await mediaController.getMediaReadiness(req, res, { mediaAssetIds: ['12345678-1234-1234-1234-123456789012'] });
 
       expect(prismaMock.mediaAsset.findMany).toHaveBeenCalledWith(expect.objectContaining({
-        select: expect.objectContaining({ type: true }),
+        where: { id: { in: ['12345678-1234-1234-1234-123456789012'] }, accessClass: { not: 'COMPANION_PRIVATE' } },
+        select: expect.objectContaining({ type: true, privateDeliveryProvenance: true }),
       }));
       expect(jsonMock).toHaveBeenCalledWith(expect.objectContaining({
-        data: [expect.objectContaining({ id: 'image-id', type: 'IMAGE' })],
+        data: [expect.objectContaining({ id: 'image-id', type: 'IMAGE', contentSha256: 'a'.repeat(64) })],
       }));
+      expect(jsonMock.mock.calls[0][0].data[0]).not.toHaveProperty('privateDeliveryProvenance');
     });
   });
 

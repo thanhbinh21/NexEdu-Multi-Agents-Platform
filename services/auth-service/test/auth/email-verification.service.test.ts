@@ -1,0 +1,265 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createHash, createHmac } from 'node:crypto';
+
+const mocks = vi.hoisted(() => ({
+  hash: vi.fn(),
+  axiosPost: vi.fn(),
+  generateTokenPair: vi.fn(),
+  setSession: vi.fn(),
+  writeAuditLog: vi.fn(),
+  redisEval: vi.fn(),
+  redisSet: vi.fn(),
+  redisTtl: vi.fn(),
+  redisGet: vi.fn(),
+  redisPing: vi.fn(),
+}));
+const OTP_SECRET = 'development-test-secret-at-least-32-bytes';
+
+vi.mock('bcryptjs', () => ({ default: { hash: mocks.hash } }));
+vi.mock('axios', () => ({ default: { post: mocks.axiosPost } }));
+vi.mock('@lms/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
+vi.mock('@lms/db-prisma', () => ({ withRetry: (operation: () => unknown) => operation() }));
+vi.mock('../../src/lib/env', () => ({ getEnv: () => ({
+  AUTH_OTP_SECRET: OTP_SECRET,
+  JWT_SECRET: 'test-secret',
+  NOTIFICATION_SERVICE_URL: 'http://localhost:3005',
+  INTERNAL_SERVICE_SECRET: 'internal-test-secret',
+}) }));
+vi.mock('../../src/lib/jwt', () => ({ generateTokenPair: mocks.generateTokenPair }));
+vi.mock('../../src/lib/redis', () => ({
+  getRedisClient: () => ({
+    isReady: true, eval: mocks.redisEval, set: mocks.redisSet, ttl: mocks.redisTtl, get: mocks.redisGet, ping: mocks.redisPing,
+  }),
+  setSession: mocks.setSession,
+}));
+vi.mock('../../src/lib/audit', () => ({ writeAuditLog: mocks.writeAuditLog }));
+
+import { EmailVerificationService } from '../../src/auth/email-verification.service';
+
+function createPrismaMock() {
+  const prisma = {
+    user: { findMany: vi.fn(), findUnique: vi.fn(), create: vi.fn(), update: vi.fn() },
+    authChallenge: { create: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn() },
+    refreshToken: { create: vi.fn() },
+    $executeRawUnsafe: vi.fn(),
+    $queryRaw: vi.fn(),
+    $transaction: vi.fn(),
+  };
+  prisma.$transaction.mockImplementation((operation: (tx: typeof prisma) => unknown) => operation(prisma));
+  return prisma;
+}
+
+function challengeFor(code: string, ticket: string) {
+  const id = 'challenge-1';
+  const purpose = 'REGISTER';
+  const codeVersion = 1;
+  return {
+    id,
+    ticketHash: createHash('sha256').update(ticket).digest('hex'),
+    purpose,
+    email: 'learner@example.test',
+    userId: null,
+    otpHash: createHmac('sha256', OTP_SECRET).update(`${purpose}:${id}:${codeVersion}:${code}`).digest('hex'),
+    codeVersion,
+    attemptCount: 0,
+    resendCount: 0,
+    authVersion: null,
+    sessionRevision: null,
+    payload: { passwordHash: 'stored-hash', name: 'Learner', accountType: 'LEARNER' },
+    expiresAt: new Date(Date.now() + 60_000),
+    consumedAt: null,
+    createdAt: new Date(),
+  };
+}
+
+describe('Email registration verification', () => {
+  let prisma: ReturnType<typeof createPrismaMock>;
+  let service: EmailVerificationService;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    prisma = createPrismaMock();
+    service = new EmailVerificationService(prisma as any);
+    prisma.user.findMany.mockResolvedValue([]);
+    prisma.user.findUnique.mockResolvedValue(null);
+    prisma.authChallenge.create.mockResolvedValue({ id: 'challenge-1' });
+    prisma.authChallenge.updateMany.mockResolvedValue({ count: 1 });
+    prisma.user.create.mockResolvedValue({
+      id: 'user-1', email: 'learner@example.test', name: 'Learner', username: 'learner', avatar: null, role: 'LEARNER',
+    });
+    prisma.refreshToken.create.mockResolvedValue({ id: 'refresh-1' });
+    mocks.hash.mockResolvedValue('stored-hash');
+    mocks.axiosPost.mockResolvedValue({ status: 202, data: { data: { messageId: 'mail-1', simulated: false } } });
+    mocks.generateTokenPair.mockReturnValue({ accessToken: 'access-token', refreshToken: 'refresh-token' });
+    mocks.redisEval.mockResolvedValue([1, 1, 900, 86400]);
+    mocks.redisSet.mockResolvedValue('OK');
+    mocks.redisTtl.mockResolvedValue(60);
+    mocks.redisGet.mockResolvedValue(null);
+    mocks.redisPing.mockResolvedValue('PONG');
+  });
+
+  it('stores a private pending challenge and returns no account or session before verification', async () => {
+    const result = await service.register({
+      email: 'learner@example.test', password: 'a-long-registration-password', name: 'Learner', accountType: 'LEARNER',
+    }, 'trace-register');
+
+    expect(result.code).toBe(202);
+    expect(result.data).toMatchObject({ verificationRequired: true, challengeTicket: expect.any(String) });
+    expect(prisma.authChallenge.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ purpose: 'REGISTER', email: 'learner@example.test', createdAt: expect.any(Date), payload: expect.objectContaining({ passwordHash: 'stored-hash' }) }),
+    }));
+    const challengeCreatedAt = prisma.authChallenge.create.mock.calls[0]?.[0]?.data.createdAt as Date;
+    expect(new Date(result.data.resendAvailableAt).getTime()).toBe(challengeCreatedAt.getTime() + 60_000);
+    expect(JSON.stringify(prisma.authChallenge.create.mock.calls[0]?.[0]?.data)).not.toContain('a-long-registration-password');
+    expect(prisma.user.create).not.toHaveBeenCalled();
+    expect(prisma.refreshToken.create).not.toHaveBeenCalled();
+    expect(mocks.generateTokenPair).not.toHaveBeenCalled();
+  });
+
+  it('accepts a six-digit code with leading zero and atomically creates one verified account', async () => {
+    const ticket = 'verification-ticket-with-enough-entropy-123456';
+    prisma.authChallenge.findUnique.mockResolvedValue(challengeFor('012345', ticket));
+
+    const result = await service.verifyEmail({ challengeTicket: ticket, code: '012345', traceId: 'trace-verify' });
+
+    expect(result.code).toBe(200);
+    expect(result.data).toMatchObject({ session: { persistence: 'session' }, user: { id: 'user-1', role: 'LEARNER' } });
+    expect(prisma.authChallenge.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ consumedAt: null, codeVersion: 1 }),
+      data: { consumedAt: expect.any(Date) },
+    }));
+    expect(prisma.user.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ emailVerifiedAt: expect.any(Date), passwordSetAt: expect.any(Date), legacyAuthAllowed: false, role: 'LEARNER' }),
+    }));
+    expect(prisma.refreshToken.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ userId: 'user-1', persistence: 'SESSION', expiresAt: expect.any(Date) }),
+    });
+    expect(mocks.setSession).toHaveBeenCalledWith('user-1', expect.any(Object), 24 * 60 * 60);
+  });
+
+  it('takes the user session lock before the challenge row lock for account email verification', async () => {
+    const ticket = 'email-verification-ticket-with-enough-entropy-123';
+    const challenge = challengeFor('042000', ticket);
+    challenge.purpose = 'EMAIL_VERIFY';
+    challenge.userId = 'user-1';
+    challenge.authVersion = 4;
+    challenge.sessionRevision = 'session-revision';
+    challenge.otpHash = createHmac('sha256', OTP_SECRET)
+      .update(`EMAIL_VERIFY:${challenge.id}:${challenge.codeVersion}:042000`).digest('hex');
+    prisma.authChallenge.findUnique.mockResolvedValue(challenge);
+    prisma.user.findUnique.mockResolvedValue({ id: 'user-1', role: 'LEARNER', status: 'ACTIVE', authVersion: 4 });
+    prisma.user.update.mockResolvedValue({ id: 'user-1' });
+
+    const result = await service.verifyEmail({
+      challengeTicket: ticket, code: '042000', binding: { userId: 'user-1', sessionRevision: 'session-revision' },
+      traceId: 'trace-email-verify-lock-order',
+    });
+
+    expect(result.data).toMatchObject({ verified: true });
+    expect(prisma.$executeRawUnsafe.mock.invocationCallOrder[0]).toBeLessThan(prisma.$queryRaw.mock.invocationCallOrder[0]);
+    expect(prisma.$executeRawUnsafe).toHaveBeenCalledWith(
+      'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', 'auth-session:user:user-1',
+    );
+  });
+
+  it('records an incorrect code attempt without creating an account', async () => {
+    const ticket = 'verification-ticket-with-enough-entropy-123456';
+    prisma.authChallenge.findUnique.mockResolvedValue(challengeFor('012345', ticket));
+
+    await expect(service.verifyEmail({ challengeTicket: ticket, code: '999999', traceId: 'trace-wrong-code' }))
+      .rejects.toMatchObject({ status: 400, response: { data: { reason: 'VERIFICATION_INVALID_OR_EXPIRED' } } });
+
+    expect(prisma.authChallenge.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: { attemptCount: { increment: 1 } },
+    }));
+    expect(prisma.user.create).not.toHaveBeenCalled();
+    expect(prisma.refreshToken.create).not.toHaveBeenCalled();
+  });
+
+  it('returns a non-authorizing ticket for an existing email without changing that account', async () => {
+    prisma.user.findMany.mockResolvedValue([{ id: 'existing-user' }]);
+
+    const result = await service.register({
+      email: 'learner@example.test', password: 'a-long-registration-password', name: 'Replacement', accountType: 'CREATOR',
+    }, 'trace-existing-email');
+
+    expect(result.code).toBe(202);
+    expect(result.data).toMatchObject({ verificationRequired: true, maskedEmail: expect.any(String) });
+    expect(prisma.authChallenge.create).not.toHaveBeenCalled();
+    expect(prisma.user.create).not.toHaveBeenCalled();
+    expect(prisma.user.update).not.toHaveBeenCalled();
+    expect(prisma.refreshToken.create).not.toHaveBeenCalled();
+  });
+
+  it('resends with a new code version after the cooldown and retains the original 30 minute cap', async () => {
+    const ticket = 'verification-ticket-with-enough-entropy-123456';
+    const challenge = challengeFor('012345', ticket);
+    challenge.createdAt = new Date(Date.now() - 61_000);
+    challenge.expiresAt = new Date(Date.now() + 60_000);
+    prisma.authChallenge.findUnique.mockResolvedValue(challenge);
+
+    const result = await service.resendEmail({ challengeTicket: ticket, traceId: 'trace-resend' });
+
+    expect(result.code).toBe(200);
+    expect(result.data).toMatchObject({ expiresAt: expect.any(String), resendAvailableAt: expect.any(String) });
+    expect(prisma.authChallenge.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ id: 'challenge-1', codeVersion: 1, attemptCount: 0, consumedAt: null }),
+      data: expect.objectContaining({
+        otpHash: expect.stringMatching(/^[a-f0-9]{64}$/), codeVersion: { increment: 1 }, resendCount: { increment: 1 }, expiresAt: expect.any(Date),
+      }),
+    }));
+    expect(JSON.stringify(result.data)).not.toContain('012345');
+  });
+
+  it('binds protected email verification tickets to the signed-in user and session revision', async () => {
+    const result = await service.startEmailVerification({
+      userId: 'user-1', email: 'learner@example.test', role: 'LEARNER', status: 'ACTIVE',
+      emailVerifiedAt: null, authVersion: 4, sessionRevision: 'a'.repeat(64),
+    }, 'trace-account-verify');
+
+    expect(result.code).toBe(202);
+    expect(result.data).toMatchObject({ maskedEmail: expect.any(String), challengeTicket: expect.any(String) });
+    expect(prisma.authChallenge.create).toHaveBeenCalledWith({ data: expect.objectContaining({
+      purpose: 'EMAIL_VERIFY', userId: 'user-1', authVersion: 4, sessionRevision: 'a'.repeat(64),
+      email: 'learner@example.test', createdAt: expect.any(Date), otpHash: expect.stringMatching(/^[a-f0-9]{64}$/),
+    }) });
+    const challengeCreatedAt = prisma.authChallenge.create.mock.calls[0]?.[0]?.data.createdAt as Date;
+    expect(new Date(result.data.resendAvailableAt).getTime()).toBe(challengeCreatedAt.getTime() + 60_000);
+  });
+
+  it('skips an OTP email when a resend has already replaced its code version', async () => {
+    prisma.authChallenge.findUnique.mockResolvedValue({
+      codeVersion: 2,
+      consumedAt: null,
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+
+    await (service as any).sendVerificationEmail({
+      challengeId: 'challenge-1', codeVersion: 1, email: 'learner@example.test', code: '012345',
+      purpose: 'REGISTER', traceId: 'trace-stale-email',
+    });
+
+    expect(mocks.axiosPost).not.toHaveBeenCalled();
+  });
+
+  it('invalidates only the rejected OTP version after a permanent mail rejection', async () => {
+    prisma.authChallenge.findUnique.mockResolvedValue({
+      codeVersion: 3,
+      consumedAt: null,
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+    mocks.axiosPost.mockRejectedValueOnce({
+      response: { status: 503, data: { data: { reason: 'AUTH_EMAIL_REJECTED' } } },
+    });
+
+    await (service as any).sendVerificationEmail({
+      challengeId: 'challenge-1', codeVersion: 3, email: 'learner@example.test', code: '012345',
+      purpose: 'REGISTER', traceId: 'trace-rejected-email',
+    });
+
+    expect(prisma.authChallenge.updateMany).toHaveBeenCalledWith({
+      where: { id: 'challenge-1', codeVersion: 3, consumedAt: null },
+      data: { consumedAt: expect.any(Date) },
+    });
+  });
+});

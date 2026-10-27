@@ -11,8 +11,8 @@ import { Button } from '@/components/ui/button';
 import { PublicPageShell } from '@/components/shared/public-page';
 import { normalizeReturnIntent } from '@/lib/return-intent';
 import { useAppSelector } from '@/lib/redux/hooks';
-import { buildLearningUnitHref } from '@/lib/goal-journey';
-import { catalogCourseHref, catalogPathHref, catalogUnitHref, formatCatalogCoursePrice, learningPathCoverageLabel, matchesCatalogPlanContext } from '@/lib/learning-path-catalog-ui';
+import { buildLearningUnitHref } from '@/lib/learning/goal-journey';
+import { catalogCourseHref, catalogPathHref, catalogUnitHref, formatCatalogCoursePrice, learningPathCoverageLabel, matchesCatalogPlanContext } from '@/lib/learning/learning-path-catalog-ui';
 
 export function LearningPathCatalogDetail({ pathKey, requestedVersion, returnTo }: { pathKey: string; requestedVersion: number | null; returnTo: string | null }) {
   const origin = normalizeReturnIntent(returnTo);

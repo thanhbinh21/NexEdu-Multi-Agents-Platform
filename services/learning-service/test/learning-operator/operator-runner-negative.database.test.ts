@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { logger } from '@lms/logger';
 import { PrismaService } from '../../src/prisma/prisma.service.js';
 import { PersonalRoadmapService } from '../../src/roadmap/personal-roadmap.service.js';
 import { OperatorTaskService, type TaskPolicy } from '../../src/learning-operator/operator-task.service.js';
@@ -49,6 +50,31 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Operator runner nega
     expect(settleAttempt).toHaveBeenCalledWith('local-denial-attempt', { inputTokens: 0, outputTokens: 0 }, 'NOT_DISPATCHED');
     const result = await tasks.get(actor(0), task.id);
     expect(result).toMatchObject({ status: 'PARTIAL', workerSlot: null, decisionCount: 1, outcome: { reason: 'LOCAL_QUOTA_DENIED' } });
+  }, 30_000);
+
+  it('logs sanitized provider failure metadata before an unknown usage settlement', async () => {
+    const eventOrder: string[] = [];
+    const warning = vi.spyOn(logger, 'warn').mockImplementation(() => { eventOrder.push('warn'); });
+    const providerError = new OperatorProviderError('PROVIDER_HTTP_ERROR', undefined, 503, undefined, 1000, false,
+      { phase: 'generateContent', failoverEligible: true });
+    const runner = new OperatorRunnerService(tasks, new OperatorTools(owner), { decide: async () => { throw providerError; } }, boundary,
+      async () => {}, {
+        reserveAttempt: async () => ({ id: 'unknown-provider-attempt', shouldDispatch: true }),
+        settleAttempt: async () => { eventOrder.push('settle'); return 'UNKNOWN'; },
+      });
+    const task = await start(0);
+
+    try {
+      await runner.tick();
+      expect(eventOrder).toEqual(['warn', 'settle']);
+      expect(warning).toHaveBeenCalledOnce();
+      expect(warning).toHaveBeenCalledWith({ taskId: task.id, providerErrorCode: 'PROVIDER_HTTP_ERROR',
+        httpStatus: 503, phase: 'generateContent', notDispatched: false }, 'Learning Operator provider attempt failed');
+      expect((await tasks.get(actor(0), task.id)).outcome).toMatchObject({ reason: 'UNKNOWN_OUTCOME' });
+    } finally {
+      warning.mockRestore();
+      runner.onModuleDestroy();
+    }
   }, 30_000);
 
   it('stops_after_unknown_provider_usage_without_retry: terminates when settlement is UNKNOWN, holds reservation, and blocks reentry on task', async () => {

@@ -7,7 +7,7 @@ import type { DiscoveryCourse } from '@/app/actions/discovery';
 import { getMyCoursesAction } from '@/app/actions/learning';
 import { createOrderAction } from '@/app/actions/payment';
 import { Button } from '@/components/ui/button';
-import { PublicCourseCard } from '@/components/shared/public-course-card';
+import { PublicCourseCard } from '@/components/discovery/public-course-card';
 import { PublicState } from '@/components/shared/public-page';
 import { useAppSelector } from '@/lib/redux/hooks';
 

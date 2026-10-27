@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { AI_POLICY, invalidAiEnvironmentKeys } from '../ai/ai-policy.js';
 
 export type OperatorPolicy = {
   enabled: boolean;
@@ -7,7 +8,6 @@ export type OperatorPolicy = {
   version: string;
   manifestVersion: string;
   profileVersion: string;
-  manifestIds: string[];
   allowedActors: string[];
   maxLiveTasks: number;
   maxActorTasks: number;
@@ -47,7 +47,7 @@ export type OperatorPolicy = {
   };
 };
 
-export type GeminiRouteModel = 'gemini-3.5-flash-lite' | 'gemini-3.1-flash-lite' | 'gemini-3.8-flash';
+export type GeminiRouteModel = typeof AI_POLICY.geminiModels[number];
 export type GeminiModelQuota = { rpm: number; tpm: number; rpd: number };
 export type GeminiProjectProfile = {
   projectId: string;
@@ -62,10 +62,10 @@ export type GeminiProjectProfile = {
 };
 export type GeminiRouteConfig = {
   enabled: boolean;
-  chain: [GeminiRouteModel, GeminiRouteModel, GeminiRouteModel];
+  chain: GeminiRouteModel[];
   projects: GeminiProjectProfile[];
   fingerprint: string | null;
-  capabilities: { provider: 'gemini' | 'disabled'; enabled: boolean; chain: [GeminiRouteModel, GeminiRouteModel, GeminiRouteModel]; projectCount: number };
+  capabilities: { provider: 'gemini' | 'disabled'; enabled: boolean; chain: GeminiRouteModel[]; projectCount: number };
 };
 
 export type OperatorBudgetConfig = {
@@ -86,7 +86,7 @@ export type OperatorBudgetConfig = {
 };
 
 type Env = Record<string, string | undefined>;
-const GEMINI_ROUTE_CHAIN: GeminiRouteConfig['chain'] = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.8-flash'];
+const GEMINI_ROUTE_CHAIN: GeminiRouteConfig['chain'] = [...AI_POLICY.geminiModels];
 
 export function fingerprintGeminiApiKey(value: string): string {
   return createHash('sha256').update(value.trim()).digest('hex');
@@ -99,7 +99,7 @@ function isGeminiModelQuota(value: unknown): value is GeminiModelQuota {
 }
 
 function loadGeminiRoute(env: Env): GeminiRouteConfig | undefined {
-  const raw = required(env, 'NEXEDU_OPERATOR_GEMINI_PROJECTS_JSON');
+  const raw = required(env, 'NEXEDU_GEMINI_PROJECTS_JSON');
   if (!raw) return undefined;
   const disabled = (): GeminiRouteConfig => ({ enabled: false, chain: [...GEMINI_ROUTE_CHAIN], projects: [], fingerprint: null,
     capabilities: { provider: 'disabled', enabled: false, chain: [...GEMINI_ROUTE_CHAIN], projectCount: 0 } });
@@ -108,6 +108,7 @@ function loadGeminiRoute(env: Env): GeminiRouteConfig | undefined {
   if (!Array.isArray(parsed) || parsed.length === 0) return disabled();
 
   const projectIds = new Set<string>();
+  const keyReferences = new Set<string>();
   const keyFingerprints = new Set<string>();
   const configuredProjects: GeminiProjectProfile[] = [];
   for (const value of parsed) {
@@ -115,19 +116,24 @@ function loadGeminiRoute(env: Env): GeminiRouteConfig | undefined {
     const project = value as Record<string, unknown>;
     const projectId = typeof project.projectId === 'string' ? project.projectId.trim().toLowerCase() : '';
     const apiKeyEnv = typeof project.apiKeyEnv === 'string' ? project.apiKeyEnv.trim() : '';
-    const apiKey = apiKeyEnv && /^[A-Z_][A-Z0-9_]*$/u.test(apiKeyEnv) ? required(env, apiKeyEnv) : '';
-    const modelLimits = project.modelLimits;
-    if (!/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/u.test(projectId) || !apiKey
+    const apiKey = /^GEMINI_API_KEY(?:_[1-9][0-9]*)?$/u.test(apiKeyEnv) ? required(env, apiKeyEnv) : '';
+    const modelLimits = project.modelLimits === undefined ? AI_POLICY.geminiModelLimits : project.modelLimits;
+    if (!/^(?:[a-z][a-z0-9-]{4,28}[a-z0-9]|[1-9][0-9]{5,19})$/u.test(projectId)
+      || !/^GEMINI_API_KEY(?:_[1-9][0-9]*)?$/u.test(apiKeyEnv) || keyReferences.has(apiKeyEnv)
+      || project.enabled === true && !apiKey
       || projectIds.has(projectId) || typeof modelLimits !== 'object' || modelLimits === null || Array.isArray(modelLimits)
       || !GEMINI_ROUTE_CHAIN.every((model) => isGeminiModelQuota((modelLimits as Record<string, unknown>)[model]))
       || Object.keys(modelLimits).length !== GEMINI_ROUTE_CHAIN.length
       || !['enabled', 'verified', 'authorized', 'freeTier'].every((flag) => typeof project[flag] === 'boolean')
       || Object.keys(project).some((key) => !['projectId', 'displayName', 'apiKeyEnv', 'enabled', 'verified', 'authorized', 'freeTier', 'modelLimits'].includes(key))
       || project.displayName !== undefined && (typeof project.displayName !== 'string' || !project.displayName.trim())) return disabled();
-    const keyFingerprint = fingerprintGeminiApiKey(apiKey);
-    if (keyFingerprints.has(keyFingerprint)) return disabled();
     projectIds.add(projectId);
-    keyFingerprints.add(keyFingerprint);
+    keyReferences.add(apiKeyEnv);
+    const keyFingerprint = apiKey ? fingerprintGeminiApiKey(apiKey) : '';
+    if (keyFingerprint && keyFingerprints.has(keyFingerprint)) return disabled();
+    if (keyFingerprint) keyFingerprints.add(keyFingerprint);
+    // Pending projects neither dispatch nor change the active consent/route fingerprint.
+    if (!project.enabled || !project.verified || !project.authorized || !project.freeTier) continue;
     configuredProjects.push({
       projectId,
       ...(typeof project.displayName === 'string' ? { displayName: project.displayName.trim() } : {}),
@@ -137,47 +143,28 @@ function loadGeminiRoute(env: Env): GeminiRouteConfig | undefined {
       verified: project.verified as boolean,
       authorized: project.authorized as boolean,
       freeTier: project.freeTier as boolean,
-      modelLimits: Object.fromEntries(GEMINI_ROUTE_CHAIN.map((model) => [model,
-        { ...(modelLimits as Record<string, GeminiModelQuota>)[model] }])) as Record<GeminiRouteModel, GeminiModelQuota>,
+      modelLimits: Object.fromEntries(GEMINI_ROUTE_CHAIN.map(model => {
+        const limits = (modelLimits as Record<string, GeminiModelQuota>)[model];
+        const shared = AI_POLICY.geminiModelLimits[model];
+        return [model, { rpm: Math.min(shared.rpm, limits.rpm), tpm: Math.min(shared.tpm, limits.tpm), rpd: Math.min(shared.rpd, limits.rpd) }];
+      })) as Record<GeminiRouteModel, GeminiModelQuota>,
     });
   }
 
   const canonicalProjects = [...configuredProjects].sort((a, b) => a.projectId.localeCompare(b.projectId));
   const fingerprint = createHash('sha256').update(JSON.stringify({ chain: GEMINI_ROUTE_CHAIN, projects: canonicalProjects })).digest('hex');
   const eligibleProjects = configuredProjects.filter((project) => project.enabled && project.verified && project.authorized && project.freeTier);
+  const approval = required(env, 'NEXEDU_OPERATOR_APPROVED_POLICY');
   const enabled = eligibleProjects.length > 0 && required(env, 'NODE_ENV') === 'development'
     && required(env, 'NEXEDU_OPERATOR_ENABLED') === 'true' && required(env, 'NEXEDU_OPERATOR_PROVIDER_OPERATION_APPROVED') === 'true'
-    && required(env, 'NEXEDU_OPERATOR_PROVIDER') === 'gemini' && required(env, 'NEXEDU_OPERATOR_MODEL') === GEMINI_ROUTE_CHAIN[0];
+    && [AI_POLICY.operator.approvalVersion, AI_POLICY.operator.publicGoalCatalog.approvalVersion].some(value => value === approval)
+    && !invalidAiEnvironmentKeys(env).some(key => key.startsWith('NEXEDU_OPERATOR_'));
   return { enabled, chain: [...GEMINI_ROUTE_CHAIN], projects: eligibleProjects, fingerprint,
     capabilities: { provider: enabled ? 'gemini' : 'disabled', enabled, chain: [...GEMINI_ROUTE_CHAIN], projectCount: eligibleProjects.length } };
 }
 
 function required(env: Env, name: string): string {
   return env[name]?.trim() ?? '';
-}
-
-function positiveInteger(env: Env, name: string): number | null {
-  const value = required(env, name);
-  if (!/^\d+$/.test(value)) return null;
-  const parsed = Number(value);
-  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
-}
-
-function positiveMicrosPerMillion(env: Env, name: string, allowZero = false): string | null {
-  const value = required(env, name);
-  const match = /^(\d+)(?:\.(\d{1,6}))?$/u.exec(value);
-  if (!match) return null;
-  const micros = BigInt(match[1]!) * 1_000_000n + BigInt((match[2] ?? '').padEnd(6, '0') || '0');
-  return micros > 0n || allowZero && micros === 0n ? micros.toString() : null;
-}
-
-function positiveMicros(env: Env, name: string): string | null {
-  const value = required(env, name);
-  return /^\d+$/u.test(value) && BigInt(value) > 0n ? BigInt(value).toString() : null;
-}
-
-function atMost(value: number | null, maximum: number): boolean {
-  return value !== null && value <= maximum;
 }
 
 function list(env: Env, name: string): string[] {
@@ -188,123 +175,43 @@ function list(env: Env, name: string): string[] {
 }
 
 export function loadOperatorPolicy(env: Env = process.env): OperatorPolicy {
+  const { approvalVersion, publicGoalCatalog, ...fixed } = AI_POLICY.operator;
+  const selectedPublicProfile = required(env, 'NEXEDU_OPERATOR_APPROVED_POLICY') === publicGoalCatalog.approvalVersion
+    ? publicGoalCatalog : undefined;
   const geminiRoute = loadGeminiRoute(env);
-  const manifestIds = list(env, 'NEXEDU_OPERATOR_MANIFEST_IDS');
   const allowedActors = list(env, 'NEXEDU_OPERATOR_ALLOWED_ACTORS');
-  const maxLiveTasks = positiveInteger(env, 'NEXEDU_OPERATOR_MAX_LIVE_TASKS');
-  const maxActorTasks = positiveInteger(env, 'NEXEDU_OPERATOR_MAX_ACTOR_TASKS');
-  const maxSlots = positiveInteger(env, 'NEXEDU_OPERATOR_MAX_SLOTS');
-  const taskTtlMs = positiveInteger(env, 'NEXEDU_OPERATOR_TASK_TTL_MS');
-  const workingTtlMs = positiveInteger(env, 'NEXEDU_OPERATOR_WORKING_TTL_MS');
-  const metadataTtlMs = positiveInteger(env, 'NEXEDU_OPERATOR_METADATA_TTL_MS');
-  const maxCalls = positiveInteger(env, 'NEXEDU_OPERATOR_MAX_CALLS');
-  const maxTools = positiveInteger(env, 'NEXEDU_OPERATOR_MAX_TOOLS');
-  const maxActiveMs = positiveInteger(env, 'NEXEDU_OPERATOR_MAX_ACTIVE_MS');
-  const leaseMs = positiveInteger(env, 'NEXEDU_OPERATOR_LEASE_MS');
-  const maxInputTokens = positiveInteger(env, 'NEXEDU_OPERATOR_MAX_INPUT_TOKENS');
-  const maxProtocolBytes = positiveInteger(env, 'NEXEDU_OPERATOR_MAX_PROTOCOL_BYTES');
-  const maxOutputTokens = positiveInteger(env, 'NEXEDU_OPERATOR_MAX_OUTPUT_TOKENS');
-  const freeTierOnly = required(env, 'NEXEDU_OPERATOR_FREE_TIER_ONLY') === 'true'
-    && required(env, 'NEXEDU_OPERATOR_FIXTURE_INPUTS_ONLY') === 'true';
-  const fixtureTextHashes = list(env, 'NEXEDU_OPERATOR_FIXTURE_TEXT_HASHES').filter(hash => /^[a-f0-9]{64}$/u.test(hash));
-  const budget = {
-    freeTierOnly,
-    pricingVersion: required(env, 'NEXEDU_OPERATOR_PRICING_VERSION'),
-    inputMicrosPerMillion: positiveMicrosPerMillion(env, 'NEXEDU_OPERATOR_INPUT_USD_PER_1M_TOKENS', freeTierOnly),
-    outputMicrosPerMillion: positiveMicrosPerMillion(env, 'NEXEDU_OPERATOR_OUTPUT_USD_PER_1M_TOKENS', freeTierOnly),
-    maxTaskUsdMicros: positiveMicros(env, 'NEXEDU_OPERATOR_TASK_BUDGET_USD_MICROS'),
-    maxActorDailyUsdMicros: positiveMicros(env, 'NEXEDU_OPERATOR_ACTOR_DAILY_BUDGET_USD_MICROS'),
-    maxGlobalDailyUsdMicros: positiveMicros(env, 'NEXEDU_OPERATOR_GLOBAL_DAILY_BUDGET_USD_MICROS'),
-    maxBatchUsdMicros: positiveMicros(env, 'NEXEDU_OPERATOR_EVAL_BATCH_BUDGET_USD_MICROS'),
-    reservationTtlMs: positiveInteger(env, 'NEXEDU_OPERATOR_RESERVATION_TTL_MS'),
-  };
-  const version = required(env, 'NEXEDU_OPERATOR_VERSION');
-  const manifestVersion = required(env, 'NEXEDU_OPERATOR_MANIFEST_VERSION');
-  const profileVersion = required(env, 'NEXEDU_OPERATOR_PROFILE_VERSION');
-  const evalMode = required(env, 'NEXEDU_OPERATOR_EVAL_MODE');
-  const evalDay = required(env, 'NEXEDU_OPERATOR_EVAL_BATCH_START_DAY');
-  const evalActors = list(env, 'NEXEDU_OPERATOR_EVAL_ACTORS');
-  const evaluationProfile = ['DETERMINISTIC', 'AI_WORKFLOW'].includes(evalMode)
-    && required(env, 'NEXEDU_OPERATOR_EVAL_APPROVED') === 'true'
-    && required(env, 'NEXEDU_OPERATOR_EVAL_BATCH_ID') && /^\d{4}-\d{2}-\d{2}$/u.test(evalDay)
-    && !Number.isNaN(Date.parse(evalDay)) && evalActors.length && evalActors.every(actor => allowedActors.includes(actor))
-    ? { mode: evalMode as 'DETERMINISTIC' | 'AI_WORKFLOW', batchId: required(env, 'NEXEDU_OPERATOR_EVAL_BATCH_ID'),
-      batchStartDay: new Date(`${evalDay}T00:00:00.000Z`), profileVersion, allowedActors: evalActors } : undefined;
-  const enabled = (!evalMode || Boolean(evaluationProfile)) && required(env, 'NODE_ENV') === 'development'
+  const enabled = required(env, 'NODE_ENV') === 'development'
     && required(env, 'NEXEDU_OPERATOR_ENABLED') === 'true'
-    && Boolean(version && manifestVersion && profileVersion && manifestIds.length && allowedActors.length)
-    && required(env, 'NEXEDU_OPERATOR_CAPACITY_APPROVED') === 'true'
-    && required(env, 'NEXEDU_OPERATOR_STORAGE_APPROVED') === 'true'
-    && required(env, 'NEXEDU_OPERATOR_CONFIRMATION_APPROVED') === 'true'
-    && Boolean(maxLiveTasks && maxActorTasks && maxSlots && taskTtlMs && workingTtlMs && metadataTtlMs
-      && maxCalls && maxTools && maxActiveMs && leaseMs)
-    && atMost(maxLiveTasks, 20) && atMost(maxActorTasks, 1) && atMost(maxSlots, 2)
-    && atMost(maxCalls, 8) && atMost(maxTools, 12) && atMost(maxActiveMs, 120_000) && atMost(leaseMs, 30_000)
-    && atMost(taskTtlMs, 86_400_000) && atMost(workingTtlMs, 604_800_000) && atMost(metadataTtlMs, 2_592_000_000);
-
+    && [approvalVersion, publicGoalCatalog.approvalVersion].some(value => value === required(env, 'NEXEDU_OPERATOR_APPROVED_POLICY'))
+    && !invalidAiEnvironmentKeys(env).some(key => key.startsWith('NEXEDU_OPERATOR_'))
+    && allowedActors.length > 0;
+  const providerEnabled = enabled && geminiRoute?.enabled === true;
   const provider: OperatorPolicy['provider'] = {
-    id: 'disabled',
-    apiKey: geminiRoute?.enabled ? required(env, geminiRoute.projects[0]?.apiKeyEnv ?? '') : required(env, 'NEXEDU_OPERATOR_API_KEY'),
-    model: required(env, 'NEXEDU_OPERATOR_MODEL'),
-    profileVersion: required(env, 'NEXEDU_OPERATOR_PROFILE_VERSION'),
-    termsVersion: required(env, 'NEXEDU_OPERATOR_TERMS_VERSION'),
-    disclosure: required(env, 'NEXEDU_OPERATOR_DISCLOSURE'),
-    inputTokenBoundVersion: required(env, 'NEXEDU_OPERATOR_INPUT_TOKEN_BOUND_VERSION'),
-    maxInputTokens,
-    maxProtocolBytes,
-    maxOutputTokens,
+    ...fixed.provider,
+    ...(selectedPublicProfile?.provider ?? {}),
+    id: providerEnabled ? 'gemini' : 'disabled',
+    apiKey: providerEnabled ? required(env, geminiRoute.projects[0]?.apiKeyEnv ?? '') : '',
   };
-  const providerId = required(env, 'NEXEDU_OPERATOR_PROVIDER');
-  // Reserving the entire documented context window covers hidden chat-template tokens too.
-  const qualifiedBound = providerId === 'groq'
-    && ['openai/gpt-oss-120b', 'openai/gpt-oss-20b'].includes(provider.model)
-    && provider.inputTokenBoundVersion === 'groq-context-window-131072-v1' && maxInputTokens === 131_072
-    || providerId === 'gemini' && ['gemini-2.5-flash', 'gemini-2.5-flash-lite', ...GEMINI_ROUTE_CHAIN].includes(provider.model)
-      && provider.inputTokenBoundVersion === 'gemini-count-tokens-v1';
-  const providerEnabled = enabled && (!geminiRoute || geminiRoute.enabled) && required(env, 'NEXEDU_OPERATOR_PROVIDER_OPERATION_APPROVED') === 'true'
-    && (!freeTierOnly || fixtureTextHashes.length > 0)
-    && Boolean(provider.apiKey && provider.termsVersion && provider.disclosure && qualifiedBound
-      && maxInputTokens && maxProtocolBytes && atMost(maxOutputTokens, 2000));
-  if (providerEnabled) provider.id = providerId as 'groq' | 'gemini';
-
+  const selectedProfileVersion = selectedPublicProfile?.profileVersion ?? fixed.profileVersion;
+  const budget = { ...fixed.budget };
   const policy: OperatorPolicy = {
-    enabled,
-    providerEnabled,
+    ...fixed, enabled, providerEnabled,
     allowApply: enabled && required(env, 'NEXEDU_OPERATOR_ALLOW_APPLY') === 'true',
-    version,
-    manifestVersion,
-    profileVersion,
-    manifestIds,
-    allowedActors,
-    maxLiveTasks: maxLiveTasks ?? 0,
-    maxActorTasks: maxActorTasks ?? 0,
-    maxSlots: maxSlots ?? 0,
-    taskTtlMs: taskTtlMs ?? 0,
-    workingTtlMs: workingTtlMs ?? 0,
-    metadataTtlMs: metadataTtlMs ?? 0,
-    maxCalls: maxCalls ?? 0,
-    maxTools: maxTools ?? 0,
-    maxActiveMs: maxActiveMs ?? 0,
-    leaseMs: leaseMs ?? 0,
-    ...(freeTierOnly ? { fixtureTextHashes } : {}),
+    allowedActors, provider, budget,
     ...(geminiRoute ? { geminiRoute } : {}),
-    evaluationProfile,
-    provider,
-    budget,
   };
-  if (!loadOperatorBudgetConfig(policy)) { policy.providerEnabled = false; policy.provider.id = 'disabled'; }
+  if (!loadOperatorBudgetConfig(policy)) { policy.providerEnabled = false; provider.id = 'disabled'; }
   if (policy.providerEnabled) {
-    // A model/terms/price change invalidates consent even if an operator forgets to bump the label.
-    const binding = createHash('sha256').update(JSON.stringify({ id: provider.id, model: provider.model,
+    // Preserve the advanced binding while attaching the new profile's approval and scope.
+    const bindingPayload = { id: provider.id, model: provider.model,
       terms: provider.termsVersion, disclosure: provider.disclosure, bound: provider.inputTokenBoundVersion,
-      input: maxInputTokens, output: maxOutputTokens, protocolBytes: maxProtocolBytes, budget,
-      ...(geminiRoute ? { geminiRouteFingerprint: geminiRoute.fingerprint } : {}) })).digest('hex').slice(0, 32);
-    if (profileVersion.length > 60) { policy.providerEnabled = false; policy.provider.id = 'disabled'; }
-    else {
-      policy.profileVersion = `${profileVersion}@${binding}`;
-      policy.provider.profileVersion = policy.profileVersion;
-      if (policy.evaluationProfile) policy.evaluationProfile.profileVersion = policy.profileVersion;
-    }
+      input: provider.maxInputTokens, output: provider.maxOutputTokens, protocolBytes: provider.maxProtocolBytes, budget,
+      ...(geminiRoute ? { geminiRouteFingerprint: geminiRoute.fingerprint } : {}),
+      ...(selectedPublicProfile ? { approval: selectedPublicProfile.approvalVersion, policy: selectedPublicProfile.policyVersion,
+        purpose: selectedPublicProfile.purpose, operatorVersion: fixed.version, manifestVersion: fixed.manifestVersion } : {}) };
+    const binding = createHash('sha256').update(JSON.stringify(bindingPayload)).digest('hex').slice(0, 32);
+    policy.profileVersion = selectedProfileVersion + '@' + binding;
+    provider.profileVersion = policy.profileVersion;
   }
   return policy;
 }

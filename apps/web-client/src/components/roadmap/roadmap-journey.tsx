@@ -10,17 +10,17 @@ import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { PublicState } from '@/components/shared/public-page';
 import { cn } from '@/lib/utils';
-import { RoadmapLearnerProvider, useRequiredLearner } from './roadmap-learner-provider';
-import { ItemProgress } from './item-progress';
-import { RoadmapProgressSummary } from './roadmap-progress-summary';
-import { RoadmapGraph, importanceLabels } from './roadmap-graph';
-import { RoadmapItemContent } from './roadmap-item-content';
-import { RoadmapSections } from './roadmap-sections';
-import { orderedRoadmapPlacements } from './roadmap-placement-order';
-import styles from './roadmap-reader.module.css';
+import { RoadmapLearnerProvider, useRequiredLearner } from './learner/roadmap-learner-provider';
+import { ItemProgress } from './learner/item-progress';
+import { RoadmapProgressSummary } from './learner/roadmap-progress-summary';
+import { RoadmapGraph, importanceLabels } from './reader/roadmap-graph';
+import { RoadmapItemContent } from './reader/roadmap-item-content';
+import { RoadmapSections } from './reader/roadmap-sections';
+import { orderedRoadmapPlacements } from './reader/roadmap-placement-order';
+import styles from './reader/roadmap-reader.module.css';
 import { buildPersonalFollowHref } from './personal/personal-follow';
 
-export { progressLabels } from './roadmap-learner-provider';
+export { progressLabels } from './learner/roadmap-learner-provider';
 
 export function RoadmapJourney({ view }: { view: RoadmapDetailView }) {
   return <RoadmapLearnerProvider roadmapId={view.roadmap.id}><RoadmapJourneyContent view={view} /></RoadmapLearnerProvider>;

@@ -1,5 +1,5 @@
 import { NextRequest } from 'next/server';
-import { encodePathId, invalidOperatorTaskId, proxyOperator, validateOperatorTaskId } from '@/lib/learning-operator-bff';
+import { encodePathId, invalidOperatorTaskId, proxyOperator, validateOperatorTaskId } from '@/lib/server/learning-operator-bff';
 
 export async function GET(request: NextRequest, { params }: { params: Promise<{ taskId: string }> }) {
   const { taskId } = await params;
