@@ -259,6 +259,7 @@ model Lesson {
   order       Int      @default(0)
   videoUrl    String?  @map("video_url")   // VideoCipher/S3 (Phase 6)
   mediaAssetId String? @map("media_asset_id")
+  transcriptSelections Json? @map("transcript_selections")
   sourceType  LessonSourceType @default(UPLOAD) @map("source_type")
   content     String?  // Noi dung/mo ta bai hoc (text)
   duration    Int      @default(0)          // seconds
@@ -387,6 +388,9 @@ model LessonTranscript {
   contentKind  String    @default("VERBATIM_TRANSCRIPT") @map("content_kind")
   // VERBATIM_TRANSCRIPT | AI_CONTEXT
   provider     String?   // whisper | youtube_api | manual
+  model        String?
+  mediaAssetId String? @map("media_asset_id")
+  parentTranscriptId String? @map("parent_transcript_id")
   language     String    @default("vi")
   status       String    @default("PENDING") @map("status")
   // PENDING | PROCESSING | READY | FAILED | STALE | NEEDS_MANUAL_TRANSCRIPT | TOO_LARGE | UNSUPPORTED_SOURCE
@@ -399,6 +403,7 @@ model LessonTranscript {
   lessonVersionId String? @map("lesson_version_id")
   segments     Json?     // [{ start: number, end: number, text: string }]
   durationSec  Int?      @map("duration_sec")
+  durationExactSec Float? @map("duration_exact_sec")
   fileSizeMb   Int?      @map("file_size_mb")
   confidence   Float?
   contentHash  String?   @map("content_hash")
@@ -421,6 +426,18 @@ model LessonTranscript {
   @@map("lesson_transcripts")
 }
 
+model TranscriptQuotaUsage {
+  jobId String @id @map("job_id")
+  actorId String @map("actor_id")
+  provider String
+  quotaDate String @map("quota_date")
+  seconds Int
+  createdAt DateTime @default(now()) @map("created_at")
+  @@index([provider, quotaDate])
+  @@index([actorId, quotaDate])
+  @@map("transcript_quota_usage")
+}
+
 model TranscriptJob {
   id          String    @id @default(uuid())
   lessonId    String    @map("lesson_id")
@@ -428,6 +445,17 @@ model TranscriptJob {
   sourceUrl   String?   @db.Text @map("source_url")
   videoHash   String?   @map("video_hash")
   provider    String?
+  model       String?
+  actorId     String? @map("actor_id")
+  mediaAssetId String? @map("media_asset_id")
+  language    String @default("auto")
+  phase       String @default("QUEUED")
+  leaseToken  String? @map("lease_token")
+  dispatchedAt DateTime? @map("dispatched_at")
+  quotaDate   String? @map("quota_date")
+  reservedSeconds Int @default(0) @map("reserved_seconds")
+  transcriptId String? @map("transcript_id")
+  cleanupFile String? @map("cleanup_file")
   status      String    @default("QUEUED")
   // QUEUED | PROCESSING | COMPLETED | FAILED | STALE
   attempts    Int       @default(0)
@@ -442,6 +470,7 @@ model TranscriptJob {
   @@index([status, createdAt])
   @@index([lessonId])
   @@index([videoHash])
+  @@index([actorId, quotaDate])
   @@map("transcript_jobs")
 }
 

@@ -315,6 +315,12 @@ export class LessonController {
           data: validated,
         });
 
+        if (updated.mediaAssetId !== currentLesson.mediaAssetId || updated.sourceType !== currentLesson.sourceType || updated.videoUrl !== currentLesson.videoUrl) {
+          await tx.lessonTranscript.updateMany({ where: { lessonId: currentLesson.id, lessonVersionId: null }, data: { status: 'STALE' } });
+          await tx.transcriptJob.updateMany({ where: { lessonId: currentLesson.id, status: { in: ['QUEUED', 'PROCESSING'] } },
+            data: { status: 'STALE', phase: 'STALE', lastError: 'STALE_MEDIA', completedAt: new Date() } });
+        }
+
         await tx.course.update({
           where: { id: req.params.courseId },
           data: {

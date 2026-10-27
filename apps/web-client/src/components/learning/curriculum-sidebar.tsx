@@ -3,8 +3,9 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { CheckCircle2, ChevronDown, Clock3, Lock, PlayCircle } from 'lucide-react';
+import { Award, CheckCircle2, ChevronDown, Clock3, Lock, PlayCircle } from 'lucide-react';
 import type { LearnChapterDto } from '@/app/actions/learning';
+import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { withNestedReturnIntent } from '@/lib/return-intent';
 
@@ -21,8 +22,9 @@ export interface CurriculumSidebarProps {
   completedLessons: number;
   totalLessons: number;
   progressPercent: number;
+  certificateNumber?: string | null;
   returnTo?: string | null;
-  onLessonNavigate?: () => void;
+  onNavigate?: () => void;
 }
 
 export function CurriculumSidebar({
@@ -32,8 +34,9 @@ export function CurriculumSidebar({
   completedLessons,
   totalLessons,
   progressPercent,
+  certificateNumber,
   returnTo,
-  onLessonNavigate,
+  onNavigate,
 }: CurriculumSidebarProps) {
   const params = useParams();
   const currentLessonId = params.lessonId as string | undefined;
@@ -51,7 +54,7 @@ export function CurriculumSidebar({
   };
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="flex h-full min-h-0 flex-col">
       <div className="border-b border-white/60 p-4 bg-white/40">
         <div className="mb-2 flex items-center justify-between text-xs font-bold text-foreground">
           <span>{completedLessons}/{totalLessons} bài hoàn thành</span>
@@ -65,7 +68,7 @@ export function CurriculumSidebar({
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto">
+      <div className="min-h-0 flex-1 overflow-y-auto">
         {chapters.map((chapter) => {
           const isExpanded = isChapterExpanded(chapter.id);
           const chapterCompleted =
@@ -124,7 +127,7 @@ export function CurriculumSidebar({
                         )}
                         onClick={(event) => {
                           if (!isAccessible) event.preventDefault();
-                          else onLessonNavigate?.();
+                          else onNavigate?.();
                         }}
                       >
                         <div className="shrink-0">
@@ -162,6 +165,20 @@ export function CurriculumSidebar({
           );
         })}
       </div>
+
+      {certificateNumber ? (
+        <div className="shrink-0 border-t border-white/70 bg-white/45 p-3">
+          <Button asChild className="h-11 w-full justify-start px-3 text-sm">
+            <Link
+              href={`/certificates/${encodeURIComponent(certificateNumber)}`}
+              onClick={onNavigate}
+            >
+              <Award aria-hidden="true" />
+              <span className="truncate">Xem chứng chỉ khóa học</span>
+            </Link>
+          </Button>
+        </div>
+      ) : null}
     </div>
   );
 }

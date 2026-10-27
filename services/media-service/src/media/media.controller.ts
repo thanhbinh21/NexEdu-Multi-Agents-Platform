@@ -291,12 +291,32 @@ export class MediaController {
 
     const assets = await this.prisma.mediaAsset.findMany({
       where: { id: { in: [...new Set(parsed.data.mediaAssetIds)] } },
-      select: { id: true, type: true, status: true, courseId: true, lessonId: true, uploaderId: true, accessClass: true },
+      select: { id: true, type: true, status: true, courseId: true, lessonId: true, uploaderId: true, accessClass: true, privateDeliveryProvenance: true },
     });
-    const response: ApiResponse<typeof assets> = {
-      success: true, code: 200, message: 'Media readiness fetched', data: assets, trace_id: traceId,
+    const data = assets.map(({ privateDeliveryProvenance, ...asset }) => ({ ...asset, contentSha256: parsePrivateDeliveryProvenance(privateDeliveryProvenance)?.contentSha256 || null }));
+    const response: ApiResponse<typeof data> = {
+      success: true, code: 200, message: 'Media readiness fetched', data, trace_id: traceId,
     };
     return res.status(200).json(response);
+  }
+
+  @Post('internal/media-assets/:id/transcription-source')
+  @UseGuards(InternalGuard)
+  async transcriptionSource(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
+    const traceId = String(req.headers['x-trace-id'] || crypto.randomUUID());
+    const input = z.object({ actorId: z.string().trim().min(1).max(255), courseId: z.string().uuid(), lessonId: z.string().uuid() }).strict().safeParse(req.body);
+    if (!input.success) return res.status(400).json({ success: false, code: 400, message: 'Invalid transcription binding', data: null, trace_id: traceId });
+    const asset = await this.prisma.mediaAsset.findUnique({ where: { id: req.params.id } });
+    if (!asset || asset.uploaderId !== input.data.actorId || asset.courseId !== input.data.courseId || asset.lessonId !== input.data.lessonId
+      || asset.type !== 'VIDEO' || !['UPLOADED', 'PROCESSED'].includes(asset.status)
+      || !['PRIVATE_DRAFT', 'COURSE_CONTENT'].includes(asset.accessClass) || !this.hasTrustedCloudinaryPrivateDelivery(asset)
+      || !parsePrivateDeliveryProvenance(asset.privateDeliveryProvenance)?.contentSha256) {
+      return res.status(404).json({ success: false, code: 404, message: 'Transcription source unavailable', data: null, trace_id: traceId });
+    }
+    const decision = await this.courseAuthorization.authorizeRead({ actorId: input.data.actorId, actorRole: 'CREATOR', uploaderId: asset.uploaderId,
+      mediaAssetId: asset.id, mediaType: asset.type, courseId: asset.courseId, accessClass: asset.accessClass, traceId });
+    if (!decision.allowed) return res.status(decision.status || 403).json({ success: false, code: decision.status || 403, message: 'Transcription source authorization unavailable', data: null, trace_id: traceId });
+    return this.streamPrivateObject({ storageKey: asset.storageKey, size: asset.size, mimeType: asset.mimeType, request: req, response: res, traceId });
   }
 
   @Get('readyz')

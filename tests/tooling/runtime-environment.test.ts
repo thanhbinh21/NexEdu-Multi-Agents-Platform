@@ -35,4 +35,10 @@ describe('runtime environment ownership', () => {
     expect(ownerCommandEnvironment('learning', env)).toEqual({ GEMINI_API_KEY: env.GEMINI_API_KEY, GROQ_API_KEY: env.GROQ_API_KEY });
     expect(ownerCommandEnvironment('course', env)).toEqual({ GEMINI_API_KEY: env.GEMINI_API_KEY, GROQ_API_KEY: env.GROQ_API_KEY, TRANSCRIPT_WORKER_ENABLED: 'false', COURSE_METADATA_GEMINI_API_KEY: env.COURSE_METADATA_GEMINI_API_KEY });
   });
+  it('keeps dedicated Creator STT credentials in Course only', () => {
+    const env = { COURSE_TRANSCRIPTION_GEMINI_API_KEY: 'synthetic-fixture', COURSE_TRANSCRIPTION_ENABLED: 'false' };
+    expect(ownerCommandEnvironment('course', env)).toEqual(env);
+    for (const owner of ['learning', 'auth', 'media', 'payment', 'notification']) expect(ownerCommandEnvironment(owner, env)).toEqual({});
+    expect(webRuntimeEnvironment(env)).toEqual({});
+  });
 });

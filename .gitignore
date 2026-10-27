@@ -122,6 +122,7 @@ tests/
 !/tests/e2e/my-roadmap-stabilization.spec.ts
 !/tests/e2e/learning-operator.spec.ts
 !/tests/e2e/creator-thumbnail-editing.spec.ts
+!/tests/e2e/creator-ai-transcription.spec.ts
 !/tests/seed/
 /tests/seed/*
 !/tests/seed/roadmap-export.test.ts

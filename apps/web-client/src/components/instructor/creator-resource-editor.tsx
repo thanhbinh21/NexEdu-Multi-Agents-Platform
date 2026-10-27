@@ -2173,7 +2173,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
                                       </Button>
                                     </div>
                                   </div>
-                                  {(lesson.videoUrl || lesson.mediaAssetId) && <TranscriptReviewPanel lessonId={lesson.id} />}
+                                  {(lesson.videoUrl || lesson.mediaAssetId) && <TranscriptReviewPanel key={`${lesson.id}:${lesson.mediaAssetId || lesson.videoUrl || ""}`} courseId={course.id} lessonId={lesson.id} mediaAssetId={lesson.mediaAssetId} draftRevision={course.draftRevision ?? 0} onRevisionChange={revision => setCourse(current => current ? { ...current, draftRevision: revision } : current)} />}
                                 </div>
                               );
                             })

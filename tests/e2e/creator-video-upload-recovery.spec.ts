@@ -115,14 +115,14 @@ test('Creator video upload, transcript gates, Skill composition and enrolled pla
         } });
         const base = kind === 'SKILL' ? '/creator/studio/skills' : '/creator/studio/courses';
         await page.goto(single ? `${base}/${record.id}/single-video` : `${base}/${record.id}?step=2`);
-        await expect(page.getByLabel('Upload ảnh bìa', { exact: true })).toBeEnabled();
+        await expect(page.getByRole('button', { name: 'Chọn ảnh bìa', exact: true })).toBeEnabled({ timeout: 20_000 });
         const [coverPicker] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Chọn ảnh bìa', exact: true }).click()]);
         await coverPicker.setFiles(coverFile);
         await page.getByRole('button', { name: 'Dùng ảnh này', exact: true }).click();
         await expect(page.getByRole('dialog')).toBeHidden();
         const cover = page.locator(single ? '#single-video-thumbnail' : '#course-thumbnail-url');
         await expect(cover).not.toHaveValue(/nexedu-logo\.svg|^$/);
-        const coverId = decodeURIComponent(await cover.inputValue()).match(/([a-f0-9-]{36})\.png$/)?.[1];
+        const coverId = decodeURIComponent(await cover.inputValue()).match(/([a-f0-9-]{36})(?:\.[a-z0-9]+)?(?:\?|$)/i)?.[1];
         expect(coverId).toBeTruthy(); coverIds.add(coverId!);
         await page.getByRole('button', { name: single ? 'Lưu bản nháp' : 'Lưu chi tiết', exact: true }).click();
         await expect.poll(async () => (await read(record.id)).thumbnail).not.toMatch(/nexedu-logo\.svg|^$/);
@@ -147,19 +147,20 @@ test('Creator video upload, transcript gates, Skill composition and enrolled pla
           const panel = page.getByRole('region', { name: 'Transcript review' });
           await expect(panel).toBeVisible();
           const missing = await ok(owner, `/course/api/instructor/courses/${record.id}/publish-preflight`, 'POST', inputFor(await read(record.id)));
-          expect(missing.ready, 'a transcript is optional for video publication').toBe(true);
+          expect(missing.ready, `a transcript is optional for video publication: ${JSON.stringify(missing.blockers)}`).toBe(true);
           expect(missing.blockers).toEqual([]);
           if (!single) {
-            await panel.getByLabel('Nội dung transcript').fill(transcriptText);
+            await panel.locator('summary').filter({ hasText: 'Nhập transcript thủ công' }).click();
+            await panel.getByRole('textbox', { name: 'Nội dung transcript nguyên văn', exact: true }).fill(transcriptText);
             await panel.getByRole('button', { name: 'Lưu bản manual', exact: true }).click();
-            await expect(panel.getByText('MANUAL · READY · PENDING', { exact: true })).toBeVisible();
+            await expect(panel.getByRole('combobox', { name: 'Bản transcript', exact: true })).toContainText('PENDING');
             // The compact UI defaults to vi. Pin this real fixture's English language/timing via its owner API.
             await ok(owner, `/course/api/lessons/${record.lessonId}/transcript/manual`, 'POST', { fullText: transcriptText, language: 'en', segments: [{ start: 0, end: 5.5, text: transcriptText }] }, 201);
             expect((await ok(owner, `/course/api/instructor/courses/${record.id}/publish-preflight`, 'POST', inputFor(await read(record.id)))).ready).toBe(true);
             if (record.hasApprovedTranscript) {
               await page.reload();
               await panel.getByRole('button', { name: 'Duyệt cho học viên', exact: true }).click();
-              await expect(panel.getByText('MANUAL · READY · APPROVED', { exact: true })).toBeVisible();
+              await expect(panel.getByRole('combobox', { name: 'Bản transcript', exact: true })).toContainText('APPROVED');
             }
           }
         }
@@ -170,7 +171,8 @@ test('Creator video upload, transcript gates, Skill composition and enrolled pla
         const publish = page.getByRole('button', { name: kind === 'SKILL' ? 'Xuất bản Skill' : 'Xuất bản khóa học', exact: true });
         await expect(publish).toBeEnabled({ timeout: 15_000 }); await publish.click();
         await page.getByRole('button', { name: 'Xuất bản ngay', exact: true }).click();
-        await expect(page.getByText('Đang công khai', { exact: true })).toBeVisible({ timeout: 15_000 });
+        // Current Creator publish returns to the public resource page.
+        await page.waitForURL(url => url.pathname === `/courses/${record.slug}`, { timeout: 20_000 });
         const published = await read(record.id); record.versionId = published.activeVersionId;
         expect(published.status).toBe('PUBLISHED'); expect(record.versionId).toBeTruthy();
         expect((await call(undefined, `/media/api/media/${record.mediaId}/content`)).status()).toBe(401);

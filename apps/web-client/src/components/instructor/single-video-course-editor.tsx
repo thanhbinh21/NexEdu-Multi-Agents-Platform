@@ -942,7 +942,7 @@ function SingleVideoCourseEditorPage({ courseId, actorId, actorRole }: { courseI
               <Button type="button" variant="outline" disabled={!videoUrl.trim() || saving} onClick={() => void attachPublicVideo()}>Gắn video công khai</Button>
             </div>
           )}
-          {lesson.mediaAssetId || videoUrl ? <TranscriptReviewPanel lessonId={lesson.id} /> : <p className="text-xs text-muted-foreground">Sau khi thêm video, bạn có thể bổ sung transcript nếu cần.</p>}
+          {lesson.mediaAssetId || videoUrl ? <TranscriptReviewPanel key={`${lesson.id}:${lesson.mediaAssetId || lesson.videoUrl || ""}`} courseId={course.id} lessonId={lesson.id} mediaAssetId={lesson.mediaAssetId} draftRevision={course.draftRevision ?? 0} onRevisionChange={revision => setCourse(current => current ? { ...current, draftRevision: revision } : current)} /> : <p className="text-xs text-muted-foreground">Sau khi thêm video, bạn có thể bổ sung transcript nếu cần.</p>}
         </CardContent>
       </Card>
 

@@ -39,12 +39,13 @@ export async function getLessonTranscriptAction(
 export async function createManualTranscriptAction(
   lessonId: string,
   fullText: string,
+  command?: { commandId: string; expectedRevision: number },
 ): Promise<ApiResponse<TranscriptDto>> {
   return callApi<TranscriptDto>(
     `/course/api/lessons/${lessonId}/transcript/manual`,
     {
       method: 'POST',
-      body: JSON.stringify({ fullText }),
+      body: JSON.stringify({ fullText, ...command }),
     },
     true,
   );

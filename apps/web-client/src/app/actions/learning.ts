@@ -110,6 +110,7 @@ export interface MyCertificateSummary {
   issuedAt: string;
   completedAt: string;
   courseId?: string;
+  courseVersionId?: string;
   courseTitle?: string | null;
   recipientName?: string | null;
   template: {
