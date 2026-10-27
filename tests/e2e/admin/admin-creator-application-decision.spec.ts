@@ -35,10 +35,9 @@ test('Creator reaches application from the Home Studio link without a redirect l
   }
 
   try {
-    const setupLogin = await api(undefined, '/auth/register', 'POST', {
+    await createDevelopmentSession({
       accountType: 'CREATOR', email, name, password: process.env.E2E_PASSWORD,
-    });
-    expect(setupLogin.status()).toBe(201);
+    }, gateway);
     const login = await api(undefined, '/auth/login', 'POST', { email, password: process.env.E2E_PASSWORD });
     expect(login.status()).toBe(200);
     const identity = (await login.json()).data;
@@ -96,7 +95,7 @@ test('Creator reaches application from the Home Studio link without a redirect l
   }
 });
 
-test('Creator registers separately, resubmits after rejection, and Admin approval grants capability without changing role', async ({ page, browser }) => {
+test('Separate Creator resubmits after rejection and Admin approval grants capability without changing role', async ({ page, browser }) => {
   test.setTimeout(120_000);
   const gateway = process.env.GATEWAY_URL || 'http://localhost:8000';
   const web = process.env.E2E_BASE_URL || 'http://localhost:3000';
@@ -118,14 +117,11 @@ test('Creator registers separately, resubmits after rejection, and Admin approva
     return client.fetch(`${gateway}${path}`, { method, headers: auth ? { Authorization: `Bearer ${auth}` } : {}, ...(data === undefined ? {} : { data }) });
   }
   try {
-    await creatorPage.goto(`${web}/register/creator`);
-    await expect(creatorPage.getByRole('heading', { name: 'Chia sẻ chuyên môn cùng cộng đồng' })).toBeVisible();
-    await expect(creatorPage.getByText(/Tạo tài khoản Creator riêng và gửi hồ sơ để Admin cấp quyền/)).toBeVisible();
-    await creatorPage.getByLabel('Họ và Tên', { exact: true }).fill('Development rejected applicant');
+    await createDevelopmentSession({ accountType: 'CREATOR', email, name: 'Development rejected applicant', password: process.env.E2E_PASSWORD }, gateway);
+    await creatorPage.goto(`${web}/login`);
     await creatorPage.getByLabel('Email', { exact: true }).fill(email);
     await creatorPage.getByLabel('Mật khẩu', { exact: true }).fill(process.env.E2E_PASSWORD!);
-    await creatorPage.getByLabel('Xác nhận MK', { exact: true }).fill(process.env.E2E_PASSWORD!);
-    await creatorPage.getByRole('button', { name: 'Tạo tài khoản Creator', exact: true }).click();
+    await creatorPage.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
     await creatorPage.waitForURL(url => url.pathname === '/creator/apply');
     const applicantLogin = await api(undefined, '/auth/login', 'POST', { email, password: process.env.E2E_PASSWORD });
     expect(applicantLogin.status()).toBe(200);
@@ -361,3 +357,4 @@ test('Creator registers separately, resubmits after rejection, and Admin approva
     await client.dispose();
   }
 });
+import { createDevelopmentSession } from '../../../scripts/lib/development-identities.cjs';

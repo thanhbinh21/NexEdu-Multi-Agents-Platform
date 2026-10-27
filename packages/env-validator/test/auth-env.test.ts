@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { validateAuthServiceEnv } from '../src/index.js';
+import { validateAuthServiceEnv, validateNotificationServiceEnv } from '../src/index.js';
 
 const base = {
   DATABASE_URL: 'postgresql://user:password@example.test/db',
   REDIS_URL: 'redis://example.test:6379',
   JWT_SECRET: 'a-development-only-jwt-secret-that-is-longer-than-32-characters',
   INTERNAL_SERVICE_SECRET: 'development-only-internal-secret',
+  AUTH_OTP_SECRET: 'development-only-otp-secret-at-least-32-characters',
 };
 
 function stubAuthEnv(overrides: Record<string, string | undefined> = {}) {
@@ -53,5 +54,71 @@ describe('Auth service environment validation', () => {
     stubAuthEnv({ WEB_APP_URL: undefined });
 
     expect(validateAuthServiceEnv().GOOGLE_CLIENT_ID).toBeUndefined();
+  });
+
+  it('requires an independent OTP HMAC secret of at least 32 characters', () => {
+    stubAuthEnv({ AUTH_OTP_SECRET: 'too-short' });
+    expect(() => validateAuthServiceEnv()).toThrow();
+    stubAuthEnv({ AUTH_OTP_SECRET: undefined });
+    expect(() => validateAuthServiceEnv()).toThrow();
+  });
+
+  it('refuses reusing the JWT or internal service secret for OTP HMAC', () => {
+    stubAuthEnv({ AUTH_OTP_SECRET: base.JWT_SECRET });
+    expect(() => validateAuthServiceEnv()).toThrow('distinct');
+    stubAuthEnv({ INTERNAL_SERVICE_SECRET: base.AUTH_OTP_SECRET });
+    expect(() => validateAuthServiceEnv()).toThrow('distinct');
+  });
+
+  it('bounds configured access JWT lifetimes to 1 second through 15 minutes', () => {
+    for (const value of ['1h', '901s', '16m', '0s', '900']) {
+      stubAuthEnv({ JWT_ACCESS_EXPIRY: value });
+      expect(() => validateAuthServiceEnv(), value).toThrow();
+    }
+    for (const value of ['1s', '900s', '15m']) {
+      stubAuthEnv({ JWT_ACCESS_EXPIRY: value });
+      expect(validateAuthServiceEnv().JWT_ACCESS_EXPIRY).toBe(value);
+    }
+  });
+});
+
+describe('Auth email environment validation', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  function stubMailEnv(overrides: Record<string, string | undefined> = {}) {
+    for (const [key, value] of Object.entries({
+      ...base, NODE_ENV: 'development', KAFKA_BROKER: 'localhost:9092',
+      AUTH_EMAIL_MODE: 'smtp', SMTP_HOST: 'smtp.resend.com', SMTP_PORT: '465',
+      SMTP_USER: 'resend', SMTP_PASS: 'fixture-smtp-password',
+      SMTP_FROM: 'NexEdu <onboarding@resend.dev>', WEB_APP_URL: 'http://localhost:3000',
+      ...overrides,
+    })) vi.stubEnv(key, value);
+  }
+
+  it('requires complete delivery configuration in SMTP mode', () => {
+    stubMailEnv();
+    expect(validateNotificationServiceEnv().AUTH_EMAIL_MODE).toBe('smtp');
+    for (const key of ['SMTP_HOST', 'SMTP_USER', 'SMTP_PASS', 'SMTP_FROM', 'WEB_APP_URL']) {
+      stubMailEnv({ [key]: undefined });
+      expect(() => validateNotificationServiceEnv(), key).toThrow();
+    }
+    stubMailEnv({ SMTP_PORT: '0' });
+    expect(() => validateNotificationServiceEnv()).toThrow();
+    stubMailEnv({ AUTH_EMAIL_MODE: undefined });
+    expect(() => validateNotificationServiceEnv()).toThrow();
+  });
+
+  it('permits explicit mock delivery only outside production', () => {
+    stubMailEnv({ AUTH_EMAIL_MODE: 'mock', SMTP_PASS: undefined });
+    expect(validateNotificationServiceEnv().AUTH_EMAIL_MODE).toBe('mock');
+    stubMailEnv({ AUTH_EMAIL_MODE: 'mock', NODE_ENV: 'production' });
+    expect(() => validateNotificationServiceEnv()).toThrow();
+  });
+
+  it('permits development email redirect only outside production', () => {
+    stubMailEnv({ AUTH_DEV_EMAIL_REDIRECT: 'dev-mailbox@example.test' });
+    expect(validateNotificationServiceEnv().AUTH_DEV_EMAIL_REDIRECT).toBe('dev-mailbox@example.test');
+    stubMailEnv({ AUTH_DEV_EMAIL_REDIRECT: 'dev-mailbox@example.test', NODE_ENV: 'production' });
+    expect(() => validateNotificationServiceEnv()).toThrow('forbidden in production');
   });
 });

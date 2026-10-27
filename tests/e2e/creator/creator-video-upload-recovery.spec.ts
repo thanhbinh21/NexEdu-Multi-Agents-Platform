@@ -74,12 +74,12 @@ test('Creator video upload, transcript gates, Skill composition and enrolled pla
   try {
     admin = (await ok(undefined, '/auth/login', 'POST', { email: process.env.E2E_ADMIN_EMAIL, password: process.env.E2E_PASSWORD })).accessToken;
     sessions.push(admin!);
-    const creator = await ok(undefined, '/auth/register', 'POST', { accountType: 'CREATOR', email: creatorEmail, password: process.env.E2E_PASSWORD, name: 'Development Video Creator' }, 201);
+    const creator = await createDevelopmentSession({ accountType: 'CREATOR', email: creatorEmail, password: process.env.E2E_PASSWORD, name: 'Development Video Creator' }, gateway);
     owner = creator.accessToken; sessions.push(owner!); userIds.push(creator.user.id);
     expect(creator.user.role).toBe('CREATOR');
     const application = await ok(owner, '/auth/creator/application', 'POST', { fullName: 'Development Video Creator', phone: '0900000000', expertise: 'HTTP video lessons', experienceYears: 1, bio: 'Technical acceptance of local narrated video, captions and pinned learning; not human validation.', professionalEvidence: [{ kind: 'PROJECT', url: 'https://example.test/video-development', description: 'Task-owned development media scenario.' }] }, 201);
     await ok(admin, `/auth/admin/creator/applications/${application.request?.id || application.id}/approve`, 'PUT', {});
-    const learner = await ok(undefined, '/auth/register', 'POST', { accountType: 'LEARNER', email: learnerEmail, password: process.env.E2E_PASSWORD, name: 'Development Video Learner' }, 201);
+    const learner = await createDevelopmentSession({ accountType: 'LEARNER', email: learnerEmail, password: process.env.E2E_PASSWORD, name: 'Development Video Learner' }, gateway);
     student = learner.accessToken; sessions.push(student!); userIds.push(learner.user.id);
     const categories = await ok(owner, '/course/api/categories');
     await loginUi(page, creatorEmail, '/creator/studio/courses');
@@ -256,3 +256,4 @@ test('Creator video upload, transcript gates, Skill composition and enrolled pla
     await client.dispose();
   }
 });
+import { createDevelopmentSession } from '../../../scripts/lib/development-identities.cjs';

@@ -35,8 +35,13 @@ const databaseEnvSchema = z.object({
 // JWT (chi auth-service)
 const jwtEnvSchema = z.object({
   JWT_SECRET: z.string().min(32, 'JWT_SECRET must be at least 32 characters'),
-  JWT_ACCESS_EXPIRY: z.string().default('15m'),
+  JWT_ACCESS_EXPIRY: z.string().regex(/^[1-9]\d*(s|m)$/, 'JWT_ACCESS_EXPIRY must use seconds or minutes')
+    .refine(value => parseInt(value, 10) * (value.endsWith('m') ? 60 : 1) <= 900, 'JWT_ACCESS_EXPIRY must not exceed 15 minutes').default('15m'),
   JWT_REFRESH_EXPIRY: z.string().default('7d'),
+});
+
+const authProofEnvSchema = z.object({
+  AUTH_OTP_SECRET: z.string().min(32, 'AUTH_OTP_SECRET must be at least 32 characters'),
 });
 
 // SePay bank transfer (payment-service)
@@ -88,11 +93,13 @@ const storageEnvSchema = z.object({
 
 // SMTP (Phase 11.1 - notification-service)
 const smtpEnvSchema = z.object({
+  AUTH_EMAIL_MODE: z.enum(['smtp', 'mock']),
   SMTP_HOST: z.string().optional(),
-  SMTP_PORT: z.coerce.number().optional(),
+  SMTP_PORT: z.coerce.number().int().min(1).max(65535).optional(),
   SMTP_USER: z.string().optional(),
   SMTP_PASS: z.string().optional(),
   SMTP_FROM: z.string().optional(),
+  AUTH_DEV_EMAIL_REDIRECT: z.string().email().optional(),
 });
 
 /**
@@ -131,7 +138,10 @@ export const envSchemas = {
 
 // Helper functions for common service patterns
 export const validateAuthServiceEnv = () => {
-  const env = validateEnv(baseEnvSchema, databaseEnvSchema, redisEnvSchema, jwtEnvSchema, googleOAuthEnvSchema, internalServiceEnvSchema);
+  const env = validateEnv(baseEnvSchema, databaseEnvSchema, redisEnvSchema, jwtEnvSchema, authProofEnvSchema, googleOAuthEnvSchema, internalServiceEnvSchema);
+  if (env.AUTH_OTP_SECRET === env.JWT_SECRET || env.AUTH_OTP_SECRET === env.INTERNAL_SERVICE_SECRET) {
+    throw new Error('AUTH_OTP_SECRET must be distinct from JWT_SECRET and INTERNAL_SERVICE_SECRET');
+  }
   const configured = [env.GOOGLE_CLIENT_ID, env.GOOGLE_CLIENT_SECRET, env.GOOGLE_REDIRECT_URL].filter(Boolean).length;
   if (configured > 0 && configured < 3) {
     throw new Error('GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET and GOOGLE_REDIRECT_URL must be configured together');
@@ -165,12 +175,34 @@ export const validatePaymentServiceEnv = () =>
 export const validateMediaServiceEnv = () =>
   validateEnv(baseEnvSchema, databaseEnvSchema, storageEnvSchema);
 
-export const validateNotificationServiceEnv = () =>
-  validateEnv(
+export const validateNotificationServiceEnv = () => {
+  const env = validateEnv(
     baseEnvSchema,
     databaseEnvSchema,
     kafkaEnvSchema,
     internalServiceEnvSchema,
     smtpEnvSchema,
   );
+  if (env.AUTH_EMAIL_MODE === 'mock' && env.NODE_ENV === 'production') {
+    throw new Error('AUTH_EMAIL_MODE=mock is forbidden in production');
+  }
+  if (env.AUTH_DEV_EMAIL_REDIRECT && env.NODE_ENV === 'production') {
+    throw new Error('AUTH_DEV_EMAIL_REDIRECT is forbidden in production');
+  }
+  if (env.AUTH_EMAIL_MODE === 'smtp') {
+    for (const key of ['SMTP_HOST', 'SMTP_PORT', 'SMTP_USER', 'SMTP_PASS', 'SMTP_FROM', 'WEB_APP_URL'] as const) {
+      if (!env[key] || (typeof env[key] === 'string' && !env[key].trim())) {
+        throw new Error(`${key} is required when AUTH_EMAIL_MODE=smtp`);
+      }
+    }
+    if (/[\r\n]/.test(env.SMTP_FROM!) || !/^(?:[^<>]+<)?[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+>?$/.test(env.SMTP_FROM!)) {
+      throw new Error('SMTP_FROM must be a single mailbox');
+    }
+    const webUrl = new URL(env.WEB_APP_URL!);
+    if (!['http:', 'https:'].includes(webUrl.protocol) || webUrl.username || webUrl.password) {
+      throw new Error('WEB_APP_URL must be an HTTP(S) URL without credentials');
+    }
+  }
+  return env;
+};
 

@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import pg from 'pg';
-import { loadDevelopmentIdentityEnv, resolveDevelopmentIdentities } from '../../scripts/lib/development-identities.cjs';
+import { loadDevelopmentIdentityEnv, resolveDevelopmentIdentities, createDevelopmentSession } from '../../scripts/lib/development-identities.cjs';
 import { resolveAndVerifyDevelopmentTargets } from '../../scripts/lib/development-targets.mjs';
 import type { PersonalRoadmapCommandAck, PersonalRoadmapView, PersonalRoadmapDocument } from '../../packages/types/src/personal-roadmap.js';
 import type { RoadmapCatalogSnapshot } from '../../packages/types/src/roadmap.js';
@@ -42,9 +42,8 @@ describe.runIf(process.env.R4_RUNTIME_TEST === 'true')('R4 real Kong/PostgreSQL 
     }
     // Isolate first-write shared progress races from reusable account history.
     const email = `r4-runtime-${randomUUID()}@nexedu.test`;
-    const registered = await fetch('http://localhost:8000/auth/register', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, name: 'R4 Runtime Scenario', password: randomUUID() }), signal: AbortSignal.timeout(30_000) });
-    expect(registered.status).toBe(201);
-    const registration = await registered.json(); scenarioActorId = registration.data.user.id; tokens.scenario = registration.data.accessToken;
+    const session = await createDevelopmentSession({ email, name: 'R4 Runtime Scenario', password: randomUUID() });
+    scenarioActorId = session.user.id; tokens.scenario = session.accessToken;
     const result = await request<RoadmapCatalogSnapshot>('/course/api/public/roadmaps'); expect(result.status).toBe(200); catalog = result.data;
   }, 90_000);
   afterAll(async () => {

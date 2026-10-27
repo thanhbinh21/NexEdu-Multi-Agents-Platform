@@ -136,6 +136,15 @@ body {
   pointer-events: none;
 }
 
+.auth-glass-panel {
+  background: rgba(250, 252, 255, 0.98);
+}
+
+.auth-glass-panel > * {
+  position: relative;
+  z-index: 1;
+}
+
 /* Shell sidebars use the same glass treatment but must keep their responsive positioning. */
 .glass-shell-panel {
   position: fixed;
@@ -417,3 +426,51 @@ body {
     justify-content: space-between;
   }
 }
+
+@keyframes skillOrbitFlow {
+  0% {
+    offset-distance: 0%;
+    opacity: 0;
+    transform: scale(0.85);
+  }
+  10% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  88% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    offset-distance: 100%;
+    opacity: 0;
+    transform: scale(0.85);
+  }
+}
+
+@keyframes orbitRailGlow {
+  0% {
+    stroke-dashoffset: 600;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+.animate-skill-orbit {
+  animation: skillOrbitFlow 24s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+  offset-rotate: 0deg;
+  will-change: offset-distance, opacity, transform;
+}
+
+.animate-orbit-glow {
+  animation: orbitRailGlow 14s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-skill-orbit,
+  .animate-orbit-glow {
+    animation: none !important;
+  }
+}
+

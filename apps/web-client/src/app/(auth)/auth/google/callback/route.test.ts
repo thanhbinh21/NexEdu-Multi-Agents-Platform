@@ -4,6 +4,7 @@ import { GET } from './route';
 
 describe('Google handoff callback recovery', () => {
   const fetchMock = vi.fn();
+  const currentAccessToken = () => `header.${Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 600 })).toString('base64url')}.signature`;
 
   beforeEach(() => {
     fetchMock.mockReset();
@@ -30,6 +31,8 @@ describe('Google handoff callback recovery', () => {
     expect(destination.searchParams.get('oauthError')).toBe('callback_failed');
     expect(destination.searchParams.get('returnTo')).toBe('/learning-packs/java?catalogVersion=2');
     expect(response.headers.get('set-cookie')).toContain('oauth_google_pkce_state-1=');
+    expect(response.headers.get('cache-control')).toContain('no-store');
+    expect(response.headers.get('referrer-policy')).toBe('no-referrer');
   });
 
   it('returns failed Google linking to the existing security panel', async () => {
@@ -66,6 +69,7 @@ describe('Google handoff callback recovery', () => {
         data: {
           accessToken: 'access-token',
           refreshToken: 'refresh-token',
+          session: { persistence: 'session', expiresAt: '2026-10-28T00:00:00.000Z' },
           returnTo: '/admin/instructor-requests/request_123',
           user: { role: 'LEARNER', name: 'Learner' },
         },
@@ -75,7 +79,59 @@ describe('Google handoff callback recovery', () => {
 
     const response = await GET(new NextRequest(`http://localhost:3000/auth/google/callback?${query}`));
     const destination = new URL(response.headers.get('location')!);
+    const cookies = response.headers.get('set-cookie') || '';
 
     expect(destination.pathname).toBe('/dashboard');
+    expect(cookies).toContain('refreshToken=refresh-token');
+    expect(cookies).toContain('SameSite=Lax');
+    expect(cookies).not.toContain('authPersistence=persistent');
+    expect(cookies).not.toMatch(/refreshToken=refresh-token; Path=\/; Max-Age=/);
+  });
+
+  it('exchanges Google reauthentication with the existing access cookie and stores its proof HttpOnly', async () => {
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => ({ success: true, data: { reauthTicket: 'server-only-reauth', expiresAt: '2026-10-28T12:15:00.000Z' } }),
+    });
+    const query = new URLSearchParams({ handoff: 'reauth-handoff', oauthReauth: '1' });
+    const accessToken = currentAccessToken();
+    const request = new NextRequest(`http://localhost:3000/auth/google/callback?${query}`, {
+      headers: { cookie: `accessToken=${accessToken}; refreshToken=current-refresh` },
+    });
+
+    const response = await GET(request);
+    const destination = new URL(response.headers.get('location')!);
+
+    expect(fetchMock).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
+      headers: expect.objectContaining({ Authorization: `Bearer ${accessToken}` }),
+    }));
+    expect(destination.pathname).toBe('/profile');
+    expect(destination.searchParams.get('oauthStatus')).toBe('google_reauthenticated');
+    expect(response.headers.get('set-cookie')).toContain('authReauth=server-only-reauth');
+    expect(response.headers.get('set-cookie')).toContain('HttpOnly');
+    expect(destination.href).not.toContain('server-only-reauth');
+  });
+
+  it('does not replace the current session when a protected Google LINK handoff completes', async () => {
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => ({ success: true, data: { linked: true, returnTo: '/profile?tab=security' } }),
+    });
+    const query = new URLSearchParams({ handoff: 'link-handoff', oauthLink: '1' });
+    const accessToken = currentAccessToken();
+    const request = new NextRequest(`http://localhost:3000/auth/google/callback?${query}`, {
+      headers: { cookie: `accessToken=${accessToken}; refreshToken=current-refresh` },
+    });
+
+    const response = await GET(request);
+    const destination = new URL(response.headers.get('location')!);
+    const cookies = response.headers.get('set-cookie') || '';
+
+    expect(fetchMock).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
+      headers: expect.objectContaining({ Authorization: `Bearer ${accessToken}` }),
+    }));
+    expect(destination.searchParams.get('oauthStatus')).toBe('google_linked');
+    expect(cookies).not.toContain(`accessToken=${accessToken}`);
+    expect(cookies).not.toContain('refreshToken=');
   });
 });

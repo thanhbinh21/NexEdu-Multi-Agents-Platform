@@ -10,13 +10,24 @@ const {
   loadDevelopmentIdentityEnv,
   resolveDevelopmentIdentities,
   synchronizeDevelopmentUser,
+  createDevelopmentSession,
 } = require('../../scripts/lib/development-identities.cjs') as {
   loadDevelopmentIdentityEnv: (options: { envPath: string; env: Record<string, string | undefined> }) => void;
   resolveDevelopmentIdentities: (env: Record<string, string | undefined>) => Array<Record<string, any>>;
   synchronizeDevelopmentUser: (db: any, identity: Record<string, any>, password: string) => Promise<unknown>;
+  createDevelopmentSession: (input: Record<string, any>, gateway?: string) => Promise<any>;
 };
 
 describe('reusable development identities', () => {
+  it('refuses scenario provisioning outside development, non-test mailboxes and privilege escalation', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    await expect(createDevelopmentSession({ email: 'fixture@nexedu.test', password: 'development-fixture-password', name: 'Fixture' })).rejects.toThrow('development');
+    vi.stubEnv('NODE_ENV', 'development');
+    await expect(createDevelopmentSession({ email: 'outside@example.com', password: 'development-fixture-password', name: 'Fixture' })).rejects.toThrow('nexedu.test');
+    await expect(createDevelopmentSession({ email: 'fixture@nexedu.test', password: 'development-fixture-password', name: 'Fixture', accountType: 'ADMIN' })).rejects.toThrow('role');
+    await expect(createDevelopmentSession({ email: 'fixture@nexedu.test', password: 'development-fixture-password', name: 'Fixture' }, 'https://public.example.com')).rejects.toThrow('loopback');
+  });
+
   let temporaryDirectory: string | undefined;
 
   afterEach(() => {
@@ -179,6 +190,9 @@ describe('reusable development identities', () => {
     expect(await bcrypt.compare(password, users.get(identity.id)!.password)).toBe(true);
     expect(db.refreshToken.deleteMany).not.toHaveBeenCalled();
     expect(users.get(identity.id)).toMatchObject({ avatar: '/demo/avatars/learner.svg', role: 'STUDENT' });
+    expect(users.get(identity.id)?.passwordSetAt).toBeInstanceOf(Date);
+    expect(users.get(identity.id)?.legacyAuthAllowed).toBe(true);
+    expect(users.get(identity.id)?.emailVerifiedAt).toBeUndefined();
   });
 
   it('repairs password, role, and status while preserving the account and revoking old refresh tokens once', async () => {

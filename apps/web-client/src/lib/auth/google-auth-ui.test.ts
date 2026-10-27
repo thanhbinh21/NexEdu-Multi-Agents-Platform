@@ -11,6 +11,10 @@ describe('googleOAuthErrorMessage', () => {
     expect(googleOAuthErrorMessage('google_link_conflict')).toContain('đã liên kết với tài khoản NEXEDU khác');
   });
 
+  it('explains that failed Google reauthentication leaves the current account intact', () => {
+    expect(googleOAuthErrorMessage('google_reauth_failed')).toContain('Tài khoản hiện tại vẫn được giữ nguyên');
+  });
+
   it('does not render unknown provider error values', () => {
     expect(googleOAuthErrorMessage('provider-secret')).toBeNull();
     expect(googleOAuthErrorMessage(null)).toBeNull();

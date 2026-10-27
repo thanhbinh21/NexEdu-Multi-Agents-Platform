@@ -1,5 +1,7 @@
 // Process boundaries supplement service-local loaders; shell overrides within an owner remain valid.
 const providerOwners = [
+  [/^AUTH_OTP_SECRET$/, ['auth']],
+  [/^AUTH_EMAIL_MODE$/, ['notification']],
   [/^REDIS_URL$/, ['auth']],
   [/^CACHE_REDIS_URL$/, ['course', 'learning']],
   [/^JWT_SECRET$/, ['auth']],

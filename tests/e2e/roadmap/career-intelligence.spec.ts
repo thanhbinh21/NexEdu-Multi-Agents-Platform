@@ -47,9 +47,8 @@ async function loginAs(page: Page, email: string, password: string, returnTo = '
 async function registerActor(page: Page, name: string) {
   const email = `career-skill-${randomUUID()}@nexedu.test`;
   const password = `Development!${randomUUID()}`;
-  const response = await page.request.post('http://localhost:8000/auth/register', { data: { email, password, name } });
-  expect(response.status()).toBe(201);
-  const userId = (await response.json()).data?.user?.id;
+  const session = await createDevelopmentSession({ email, password, name });
+  const userId = session.user.id;
   expect(typeof userId).toBe('string');
   actors.add(userId);
   return { id: userId as string, email, password };
@@ -644,3 +643,4 @@ test('lost career create ACK survives reload and retries the same aggregate comm
   await expect(page.locator('[data-personal-graph-placement]').first()).toBeVisible({ timeout: 30_000 });
 });
 
+import { createDevelopmentSession } from '../../../scripts/lib/development-identities.cjs';

@@ -1,9 +1,9 @@
 import { CanActivate, ExecutionContext, HttpException, HttpStatus, Injectable } from '@nestjs/common';
 import type { Request, Response } from 'express';
-import type { ApiResponse } from '@lms/types';
 import { canonicalRole, readTraceId, readUserContextFromHeaders, type HeaderValue } from '@lms/nestjs-common';
 import { PrismaService } from '../prisma/prisma.service';
 import { isAdminEmailAllowed } from './admin-email-allowlist';
+import { authException } from './auth-errors';
 
 type AuthRequest = Request & {
   userId?: string;
@@ -25,7 +25,7 @@ export class CurrentAccountGuard implements CanActivate {
     const userId = request.userId || request.user?.userId || gatewayUser.userId;
     const claimedRole = request.userRole || request.user?.userRole || gatewayUser.userRole;
 
-    if (!userId) throw this.error(HttpStatus.UNAUTHORIZED, 'Unauthorized', traceId);
+    if (!userId) throw this.error(HttpStatus.UNAUTHORIZED, 'AUTHENTICATION_REQUIRED', 'Unauthorized', traceId);
 
     let account: { id: string; email: string; role: string; status: string } | null;
     try {
@@ -34,17 +34,17 @@ export class CurrentAccountGuard implements CanActivate {
         select: { id: true, email: true, role: true, status: true },
       });
     } catch {
-      throw this.error(HttpStatus.SERVICE_UNAVAILABLE, 'Account authorization is temporarily unavailable', traceId);
+      throw this.error(HttpStatus.SERVICE_UNAVAILABLE, 'ACCOUNT_AUTHORIZATION_UNAVAILABLE', 'Account authorization is temporarily unavailable', traceId);
     }
-    if (!account) throw this.error(HttpStatus.UNAUTHORIZED, 'Account is unavailable', traceId);
+    if (!account) throw this.error(HttpStatus.UNAUTHORIZED, 'SESSION_INVALID', 'Account is unavailable', traceId);
     if (account.status !== 'ACTIVE') {
-      throw this.error(HttpStatus.FORBIDDEN, 'Account restricted; refresh your session after account recovery', traceId);
+      throw this.error(HttpStatus.FORBIDDEN, 'ACCOUNT_INACTIVE', 'Account restricted; refresh your session after account recovery', traceId);
     }
     if (!claimedRole || canonicalRole(claimedRole) !== canonicalRole(account.role)) {
-      throw this.error(HttpStatus.FORBIDDEN, 'Account role changed; refresh your session before continuing', traceId);
+      throw this.error(HttpStatus.FORBIDDEN, 'ACCOUNT_CHANGED', 'Account role changed; refresh your session before continuing', traceId);
     }
     if (canonicalRole(account.role) === 'admin' && !isAdminEmailAllowed(account.email)) {
-      throw this.error(HttpStatus.FORBIDDEN, 'Admin account is not authorized', traceId);
+      throw this.error(HttpStatus.FORBIDDEN, 'ADMIN_NOT_ALLOWED', 'Admin account is not authorized', traceId);
     }
 
     request.userId = account.id;
@@ -58,8 +58,7 @@ export class CurrentAccountGuard implements CanActivate {
     return true;
   }
 
-  private error(status: HttpStatus, message: string, traceId: string): HttpException {
-    const body: ApiResponse<null> = { success: false, code: status, message, data: null, trace_id: traceId };
-    return new HttpException(body, status);
+  private error(status: HttpStatus, reason: 'AUTHENTICATION_REQUIRED' | 'ACCOUNT_AUTHORIZATION_UNAVAILABLE' | 'SESSION_INVALID' | 'ACCOUNT_INACTIVE' | 'ACCOUNT_CHANGED' | 'ADMIN_NOT_ALLOWED', message: string, traceId: string): HttpException {
+    return authException(status, reason, message, traceId);
   }
 }

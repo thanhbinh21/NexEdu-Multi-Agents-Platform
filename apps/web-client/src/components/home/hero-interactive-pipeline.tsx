@@ -6,27 +6,17 @@ import {
   ArrowRight,
   Award,
   CheckCircle2,
+  Code2,
   Compass,
+  Container,
   Cpu,
+  Database,
   Layers,
   Route,
   Server,
   Sparkles,
 } from 'lucide-react';
-import {
-  AiBrainIcon,
-  BackendRoleIcon,
-  DevopsRoleIcon,
-  DockerIcon,
-  FrontendRoleIcon,
-  GitIcon,
-  JavaIcon,
-  LinuxIcon,
-  PostgresIcon,
-  PythonIcon,
-  ReactIcon,
-  SpringBootIcon,
-} from '@/components/roadmap/reader/tech-icons';
+import { TechIcon } from '@/components/ui/tech-icon';
 
 interface PipelineMilestone {
   step: string;
@@ -52,7 +42,7 @@ const PIPELINE_TRACKS: PipelineTrack[] = [
     slug: 'backend',
     title: 'Lập trình viên Backend',
     shortName: 'Backend',
-    roleIcon: BackendRoleIcon as unknown as typeof Server,
+    roleIcon: Server,
     milestones: [
       {
         step: '01',
@@ -84,8 +74,8 @@ const PIPELINE_TRACKS: PipelineTrack[] = [
         focus: 'Xây dựng REST API chuẩn doanh nghiệp, tối ưu SQL và Transaction',
         topics: [
           { name: 'Java', tech: 'java' },
-          { name: 'Spring Boot', tech: 'spring' },
-          { name: 'PostgreSQL', tech: 'sql' },
+          { name: 'Spring Boot', tech: 'spring-boot' },
+          { name: 'PostgreSQL', tech: 'postgresql' },
         ],
         icon: Cpu,
       },
@@ -108,7 +98,7 @@ const PIPELINE_TRACKS: PipelineTrack[] = [
     slug: 'frontend',
     title: 'Lập trình viên Frontend',
     shortName: 'Frontend',
-    roleIcon: FrontendRoleIcon as unknown as typeof Server,
+    roleIcon: Code2,
     milestones: [
       {
         step: '01',
@@ -164,7 +154,7 @@ const PIPELINE_TRACKS: PipelineTrack[] = [
     slug: 'devops',
     title: 'Kỹ sư DevOps & Cloud',
     shortName: 'DevOps',
-    roleIcon: DevopsRoleIcon as unknown as typeof Server,
+    roleIcon: Container,
     milestones: [
       {
         step: '01',
@@ -220,7 +210,7 @@ const PIPELINE_TRACKS: PipelineTrack[] = [
     slug: 'ai-ml-engineer',
     title: 'Kỹ sư AI & Machine Learning',
     shortName: 'AI / ML',
-    roleIcon: AiBrainIcon as unknown as typeof Server,
+    roleIcon: Sparkles,
     milestones: [
       {
         step: '01',
@@ -274,26 +264,10 @@ const PIPELINE_TRACKS: PipelineTrack[] = [
 
 function renderTechMiniBadge(tech?: string) {
   if (!tech) return null;
-  switch (tech) {
-    case 'docker':
-      return <DockerIcon size={14} className="shrink-0" />;
-    case 'java':
-      return <JavaIcon size={14} className="shrink-0" />;
-    case 'git':
-      return <GitIcon size={14} className="shrink-0" />;
-    case 'react':
-      return <ReactIcon size={14} className="shrink-0" />;
-    case 'python':
-      return <PythonIcon size={14} className="shrink-0" />;
-    case 'sql':
-      return <PostgresIcon size={14} className="shrink-0" />;
-    case 'spring':
-      return <SpringBootIcon size={14} className="shrink-0" />;
-    case 'linux':
-      return <LinuxIcon size={14} className="shrink-0" />;
-    default:
-      return null;
+  if (tech === 'sql') {
+    return <Database className="size-3.5 shrink-0 text-indigo-600" aria-hidden="true" />;
   }
+  return <TechIcon technology={tech} size={14} className="shrink-0" />;
 }
 
 export function HeroInteractivePipeline() {

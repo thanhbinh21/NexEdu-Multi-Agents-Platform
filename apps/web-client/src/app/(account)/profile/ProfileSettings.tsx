@@ -30,6 +30,7 @@ import { NotificationsPanel } from './panels/NotificationsPanel';
 import { DisplayPanel } from './panels/DisplayPanel';
 import { withReturnIntent } from '@/lib/return-intent';
 import { PublicPageHeader, PublicPageShell } from '@/components/shared/public-page';
+import { authToast } from '@/components/ui/toast';
 
 type TabId = 'personal' | 'security' | 'notifications' | 'payments' | 'display' | 'creator-applications';
 
@@ -51,8 +52,8 @@ export function ProfileSettings() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const dispatch = useAppDispatch();
-  const { user, isAuthenticated, isLoading, accessToken } = useAppSelector((state) => state.auth);
-  const identityRef = useRef({ userId: user?.id, accessToken });
+  const { user, isAuthenticated, isLoading, sessionRevision } = useAppSelector((state) => state.auth);
+  const identityRef = useRef({ userId: user?.id, sessionRevision });
   const previousAvatarOwnerId = useRef(user?.id);
   const normalizedRole = (user?.role || '').toUpperCase();
   const isAdmin = normalizedRole === 'ADMIN';
@@ -92,7 +93,7 @@ export function ProfileSettings() {
   const [isMounted, setIsMounted] = useState(false);
 
   useLayoutEffect(() => {
-    identityRef.current = { userId: user?.id, accessToken };
+    identityRef.current = { userId: user?.id, sessionRevision };
     if (previousAvatarOwnerId.current !== user?.id) {
       previousAvatarOwnerId.current = user?.id;
       setAvatarProjection(null);
@@ -100,7 +101,7 @@ export function ProfileSettings() {
       setIsUploadingAvatar(false);
       setIsDeletingAvatar(false);
     }
-  }, [user?.id, accessToken]);
+  }, [user?.id, sessionRevision]);
 
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => setIsMounted(true));
@@ -133,8 +134,11 @@ export function ProfileSettings() {
   }, [tabParam, router]);
 
   const handleLogout = async () => {
-    await logoutAction();
+    const result = await logoutAction();
     dispatch(logout());
+    authToast(result.serverRevoked ? 'success' : 'warning', 'Đã đăng xuất', result.serverRevoked
+      ? 'Phiên đăng nhập đã được kết thúc.'
+      : 'Phiên đã được xóa trên thiết bị này. Máy chủ chưa xác nhận thu hồi phiên.');
     router.push('/login');
   };
 
@@ -162,10 +166,10 @@ export function ProfileSettings() {
   };
 
   const handleAvatarUpload = async (file?: File | null) => {
-    if (!file || !user || !accessToken) return;
-    const requestIdentity = { userId: user.id, accessToken };
+    if (!file || !user || !sessionRevision) return;
+    const requestIdentity = { userId: user.id, sessionRevision };
     const isCurrentIdentity = () => requestIdentity.userId === identityRef.current.userId
-      && requestIdentity.accessToken === identityRef.current.accessToken;
+      && requestIdentity.sessionRevision === identityRef.current.sessionRevision;
 
     setIsUploadingAvatar(true);
     setProfileMessage(null);
@@ -224,7 +228,7 @@ export function ProfileSettings() {
             avatar: nextAvatar,
             role: user.role,
           },
-          accessToken,
+          sessionRevision,
         }),
       );
       setProfileMessage({ kind: 'success', text: 'Ảnh đại diện đã được cập nhật.' });
@@ -236,10 +240,10 @@ export function ProfileSettings() {
   };
 
   const handleAvatarDelete = async () => {
-    if (!user || !accessToken || !displayAvatarUrl || isUploadingAvatar || isDeletingAvatar) return;
-    const requestIdentity = { userId: user.id, accessToken };
+    if (!user || !sessionRevision || !displayAvatarUrl || isUploadingAvatar || isDeletingAvatar) return;
+    const requestIdentity = { userId: user.id, sessionRevision };
     const isCurrentIdentity = () => requestIdentity.userId === identityRef.current.userId
-      && requestIdentity.accessToken === identityRef.current.accessToken;
+      && requestIdentity.sessionRevision === identityRef.current.sessionRevision;
     setIsDeletingAvatar(true);
     setProfileMessage(null);
     try {
@@ -252,7 +256,7 @@ export function ProfileSettings() {
         return;
       }
       setAvatarProjection({ ownerId: user.id, avatarUrl: null });
-      dispatch(setUser({ user: { ...user, avatar: null }, accessToken }));
+      dispatch(setUser({ user: { ...user, avatar: null }, sessionRevision }));
       setProfileMessage({ kind: 'success', text: 'Ảnh đại diện đã được xóa.' });
     } catch {
       if (isCurrentIdentity()) setProfileMessage({ kind: 'error', text: 'Chưa xác nhận được xóa ảnh. Tải lại hồ sơ để đối chiếu trước khi thử lại.' });

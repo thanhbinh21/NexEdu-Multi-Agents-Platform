@@ -63,9 +63,13 @@ services:
     environment:
       KONG_DATABASE: 'off'
       KONG_DECLARATIVE_CONFIG: /kong/declarative/kong.yml
-      KONG_PROXY_ACCESS_LOG: /dev/stdout
-      KONG_ADMIN_ACCESS_LOG: /dev/stdout
-      KONG_PROXY_ERROR_LOG: /dev/stderr
+      # Query strings and Referer may contain OAuth/reset proofs.
+      KONG_NGINX_HTTP_LOG_FORMAT: >-
+        nexedu_safe '$$remote_addr [$$time_local] "$$request_method $$uri $$server_protocol" $$status $$body_bytes_sent upstream=$$upstream_status duration=$$request_time'
+      KONG_PROXY_ACCESS_LOG: /dev/stdout nexedu_safe
+      KONG_ADMIN_ACCESS_LOG: /dev/stdout nexedu_safe
+      # Native request errors append unredactable query proofs; retain status/timing above and owner error logs.
+      KONG_PROXY_ERROR_LOG: /dev/null
       KONG_ADMIN_ERROR_LOG: /dev/stderr
       KONG_ADMIN_LISTEN: '0.0.0.0:8001'
       KONG_PROXY_LISTEN: '0.0.0.0:8000'

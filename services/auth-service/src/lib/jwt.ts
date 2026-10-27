@@ -17,6 +17,26 @@ interface TokenPair {
 // Thoi gian het han mac dinh
 const DEFAULT_ACCESS_EXPIRY = '15m';
 const DEFAULT_REFRESH_EXPIRY = '7d';
+const MAX_ACCESS_EXPIRY_SECONDS = 15 * 60;
+
+function durationSeconds(value: string): number | null {
+  const match = /^\s*(\d+(?:\.\d+)?)\s*(ms|s|m|h|d)?\s*$/i.exec(value);
+  if (!match) return null;
+  const amount = Number(match[1]);
+  const unit = match[2]?.toLowerCase();
+  const seconds = unit === 'ms' || !unit ? amount / 1_000
+    : unit === 's' ? amount
+      : unit === 'm' ? amount * 60
+        : unit === 'h' ? amount * 60 * 60
+          : amount * 24 * 60 * 60;
+  return Number.isFinite(seconds) && seconds > 0 ? seconds : null;
+}
+
+function accessExpirySeconds(requested?: string): number {
+  const configured = durationSeconds(process.env.JWT_ACCESS_EXPIRY || DEFAULT_ACCESS_EXPIRY) ?? MAX_ACCESS_EXPIRY_SECONDS;
+  const requestedSeconds = requested ? durationSeconds(requested) ?? configured : configured;
+  return Math.max(1, Math.floor(Math.min(MAX_ACCESS_EXPIRY_SECONDS, configured, requestedSeconds)));
+}
 
 /** Tao access token - het han ngan, dung cho API request */
 export function generateAccessToken(
@@ -25,7 +45,7 @@ export function generateAccessToken(
   expiresIn?: string,
 ): string {
   const options: SignOptions = {
-    expiresIn: (expiresIn || process.env.JWT_ACCESS_EXPIRY || DEFAULT_ACCESS_EXPIRY) as SignOptions['expiresIn'],
+    expiresIn: `${accessExpirySeconds(expiresIn)}s`,
     notBefore: 0,
     algorithm: 'HS256',
   };
@@ -53,10 +73,10 @@ export function generateRefreshToken(
 }
 
 /** Tao cap access + refresh token */
-export function generateTokenPair(payload: JwtPayload, secret: string): TokenPair {
+export function generateTokenPair(payload: JwtPayload, secret: string, refreshExpiresIn?: string, accessExpiresIn?: string): TokenPair {
   return {
-    accessToken: generateAccessToken(payload, secret),
-    refreshToken: generateRefreshToken(payload, secret),
+    accessToken: generateAccessToken(payload, secret, accessExpiresIn),
+    refreshToken: generateRefreshToken(payload, secret, refreshExpiresIn),
   };
 }
 

@@ -291,9 +291,7 @@ test('Admin learner filter includes current LEARNER identities as well as legacy
   const client = await playwrightRequest.newContext();
   let learner: { id: string; email: string; role: string } | undefined;
   try {
-    const response = await client.post(`${gateway}/auth/register`, { data: { accountType: 'LEARNER', name: 'Development learner filter', email: `uat-filter-${randomUUID()}@nexedu.test`, password: process.env.E2E_PASSWORD } });
-    expect(response.status()).toBe(201);
-    learner = (await response.json()).data.user;
+    learner = (await createDevelopmentSession({ accountType: 'LEARNER', name: 'Development learner filter', email: `uat-filter-${randomUUID()}@nexedu.test`, password: process.env.E2E_PASSWORD }, gateway)).user;
     expect(learner!.role).toBe('LEARNER');
     await page.goto('/admin/users');
     await page.getByPlaceholder('Tìm theo tên hoặc email...').fill(learner!.email);
@@ -337,3 +335,4 @@ test('Creator work queue distinguishes an unavailable review API from a verified
   await expect(queue.getByText('Đang kiểm tra...', { exact: true })).toHaveCount(0);
   await expect(queue).toContainText(/Không.*(?:xác minh|tải|kiểm tra)|Thử lại/);
 });
+import { createDevelopmentSession } from '../../../scripts/lib/development-identities.cjs';

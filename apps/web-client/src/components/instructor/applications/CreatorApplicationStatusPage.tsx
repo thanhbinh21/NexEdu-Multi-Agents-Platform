@@ -17,6 +17,7 @@ import { scheduleTask } from '@/lib/schedule-task';
 import { consumeCreatorApplicationSnapshot, peekCreatorApplicationSnapshot } from '@/lib/creator/creator-application-snapshot';
 import { logout } from '@/lib/redux/authSlice';
 import { useAppDispatch, useAppSelector } from '@/lib/redux/hooks';
+import { authToast } from '@/components/ui/toast';
 
 type Snapshot = { request: InstructorRequestDto | null; eligibility: CreatorEligibilityDto };
 
@@ -100,8 +101,11 @@ export default function CreatorApplicationStatusPage() {
 
   const switchToCreatorAccount = async () => {
     setIsSwitchingAccount(true);
-    await logoutAction();
+    const result = await logoutAction();
     dispatch(logout());
+    authToast(result.serverRevoked ? 'success' : 'warning', 'Đã đăng xuất', result.serverRevoked
+      ? 'Phiên đăng nhập đã được kết thúc.'
+      : 'Phiên đã được xóa trên thiết bị này. Máy chủ chưa xác nhận thu hồi phiên.');
     router.replace(withReturnIntent('/login', '/creator/status'));
   };
 

@@ -58,9 +58,9 @@ test('Creator publishes a Skill, a Course and a Course with a Skill snapshot to 
       email: process.env.E2E_ADMIN_EMAIL, password: process.env.E2E_PASSWORD,
     })).accessToken;
     sessions.push(admin!);
-    const registered = await ok(undefined, '/auth/register', 'POST', {
+    const registered = await createDevelopmentSession({
       accountType: 'CREATOR', email, password: process.env.E2E_PASSWORD, name: 'Creator Demo Catalog',
-    }, 201);
+    }, gateway);
     userId = registered.user.id;
     owner = registered.accessToken;
     sessions.push(owner!);
@@ -231,3 +231,4 @@ test('Creator publishes a Skill, a Course and a Course with a Skill snapshot to 
     await client.dispose();
   }
 });
+import { createDevelopmentSession } from '../../../scripts/lib/development-identities.cjs';

@@ -9,9 +9,10 @@ import { populateKnowledge } from './nextedu-simplification-knowledge.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const require = createRequire(import.meta.url);
-const { loadDevelopmentIdentityEnv, resolveDevelopmentIdentities } = require('../lib/development-identities.cjs') as {
+const { loadDevelopmentIdentityEnv, resolveDevelopmentIdentities, createDevelopmentSession } = require('../lib/development-identities.cjs') as {
   loadDevelopmentIdentityEnv: () => void;
   resolveDevelopmentIdentities: () => Array<{ id: string; email: string; role: string }>;
+  createDevelopmentSession: (input: Record<string, unknown>, gateway: string) => Promise<any>;
 };
 
 loadDevelopmentIdentityEnv();
@@ -222,17 +223,9 @@ async function ensureTaskLearner(fixture: SimplificationFixture): Promise<Identi
     return identity;
   }
 
-  const registered = await callApi<{ accessToken?: string; user?: { id?: string; email?: string; role?: string } }>(
-    'POST', '/auth/register', undefined,
-    { accountType: 'LEARNER', email: fixture.learner.idempotentEmail, password: process.env.E2E_PASSWORD, name: fixture.learner.name },
-    [409],
+  const value = await createDevelopmentSession(
+    { accountType: 'LEARNER', email: fixture.learner.idempotentEmail, password: process.env.E2E_PASSWORD, name: fixture.learner.name }, gateway,
   );
-  if (registered.status === 409) {
-    const replay = await login(fixture.learner.idempotentEmail);
-    if (replay.role !== 'LEARNER') fail('The task-owned development learner email belongs to a non-learner identity.');
-    return replay;
-  }
-  const value = apiData(registered);
   if (!value.user?.id || !value.user.email || value.user.role?.toUpperCase() !== 'LEARNER' || !value.accessToken) {
     fail('Task learner registration returned an incomplete development identity.');
   }

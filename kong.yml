@@ -16,6 +16,32 @@ jwt_secrets:
     secret: __KONG_JWT_SECRET__
 
 services:
+  # Keep refresh/health traffic outside the public credential/email request budget.
+  - name: auth-session-service
+    url: http://host.docker.internal:3001
+    connect_timeout: 2000
+    read_timeout: 5000
+    write_timeout: 5000
+    retries: 0
+    plugins:
+      - name: request-transformer
+        config:
+          remove:
+            headers: [x-user-id, x-user-role, x-user-email]
+    routes:
+      - name: auth-session-public-route
+        paths:
+          - '~/auth(?=/(?:refresh|logout|google/exchange)$)'
+        regex_priority: 100
+        strip_path: true
+        methods: [POST, OPTIONS]
+      - name: auth-health-public-route
+        paths:
+          - '~/auth(?=/(?:health|livez|readyz)$)'
+        regex_priority: 100
+        strip_path: true
+        methods: [GET, OPTIONS]
+
   - name: auth-service
     url: http://host.docker.internal:3001
     connect_timeout: 2000
@@ -68,6 +94,8 @@ services:
                   if method == "POST" then
                     if path == "/auth/login"
                       or path == "/auth/register"
+                      or path == "/auth/email/verify"
+                      or path == "/auth/email/resend"
                       or path == "/auth/refresh"
                       or path == "/auth/logout"
                       or path == "/auth/forgot-password"

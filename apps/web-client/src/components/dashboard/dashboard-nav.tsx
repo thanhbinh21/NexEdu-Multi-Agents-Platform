@@ -24,6 +24,7 @@ import { Button } from '@/components/ui/button';
 import { logoutAction } from '@/app/actions/auth';
 import { useAppDispatch, useAppSelector } from '@/lib/redux/hooks';
 import { logout } from '@/lib/redux/authSlice';
+import { authToast } from '@/components/ui/toast';
 
 type TabId =
   | 'overview'
@@ -111,8 +112,11 @@ export function DashboardNav({ activeTab }: DashboardNavProps) {
 
   const handleLogout = async () => {
     setLoggingOut(true);
-    await logoutAction();
+    const result = await logoutAction();
     dispatch(logout());
+    authToast(result.serverRevoked ? 'success' : 'warning', 'Đã đăng xuất', result.serverRevoked
+      ? 'Phiên đăng nhập đã được kết thúc.'
+      : 'Phiên đã được xóa trên thiết bị này. Máy chủ chưa xác nhận thu hồi phiên.');
     setMobileOpen(false);
     router.push('/login');
   };

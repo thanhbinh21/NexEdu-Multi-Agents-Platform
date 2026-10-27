@@ -14,7 +14,49 @@ const CLOCK_SKEW_SECONDS = 60;
 type Fetcher = (input: string, init?: RequestInit) => Promise<{
   ok: boolean;
   json: () => Promise<unknown>;
+  headers?: Pick<Headers, 'get'>;
 }>;
+
+type SigningKeyCache = { keys: GoogleJwk[]; expiresAt: number; lastMissRefresh: number; pending?: Promise<void> };
+const signingKeyCaches = new WeakMap<Fetcher, SigningKeyCache>();
+
+async function googleSigningKey(kid: string, fetcher: Fetcher): Promise<GoogleJwk> {
+  let cache = signingKeyCaches.get(fetcher);
+  if (!cache) {
+    cache = { keys: [], expiresAt: 0, lastMissRefresh: 0 };
+    signingKeyCaches.set(fetcher, cache);
+  }
+  const entry = cache;
+  const load = async () => {
+    if (!entry.pending) {
+      entry.pending = (async () => {
+        const response = await fetcher(GOOGLE_JWKS_URL, { signal: AbortSignal.timeout(5_000), redirect: 'error' });
+        if (!response.ok) throw new Error('Google signing keys are unavailable');
+        const body = await response.json() as { keys?: GoogleJwk[] };
+        if (!body || !Array.isArray(body.keys) || body.keys.length > 20) throw new Error('Google signing keys are invalid');
+        entry.keys = body.keys.filter(key => key && typeof key === 'object' && key.kty === 'RSA'
+          && (key.alg === undefined || key.alg === 'RS256') && (key.use === undefined || key.use === 'sig'));
+        const control = response.headers?.get('cache-control') || '';
+        const maxAge = /\bmax-age\s*=\s*(\d+)/i.exec(control);
+        const age = Number(response.headers?.get('age') || 0);
+        const seconds = /\bno-(?:store|cache)\b/i.test(control) ? 0
+          : Math.max(0, Math.min(Number(maxAge?.[1] || 0), 86400) - (Number.isFinite(age) ? Math.max(0, age) : 0));
+        entry.expiresAt = Date.now() + seconds * 1000;
+      })().finally(() => { entry.pending = undefined; });
+    }
+    await entry.pending;
+  };
+  const hadFreshKeys = entry.expiresAt > Date.now();
+  if (!hadFreshKeys) await load();
+  let key = entry.keys.find(key => key.kid === kid);
+  if (!key && hadFreshKeys && Date.now() - entry.lastMissRefresh >= 30_000) {
+    entry.lastMissRefresh = Date.now();
+    await load();
+    key = entry.keys.find(key => key.kid === kid);
+  }
+  if (!key) throw new Error('Google signing key was not found');
+  return key;
+}
 
 export interface GoogleAuthorizationRequest {
   authorizationUrl: string;
@@ -43,6 +85,7 @@ interface GoogleJwk {
 interface IdTokenPayload {
   iss?: unknown;
   aud?: unknown;
+  azp?: unknown;
   exp?: unknown;
   iat?: unknown;
   sub?: unknown;
@@ -126,16 +169,7 @@ export async function verifyGoogleIdToken(
     throw new Error('Google ID token uses an unsupported signing key');
   }
 
-  const fetcher = input.fetcher ?? fetch;
-  const jwksResponse = await fetcher(GOOGLE_JWKS_URL);
-  if (!jwksResponse.ok) {
-    throw new Error('Google signing keys are unavailable');
-  }
-  const jwks = await jwksResponse.json() as { keys?: GoogleJwk[] };
-  const jwk = jwks.keys?.find((key) => key.kid === kid && key.kty === 'RSA' && (key.alg === undefined || key.alg === 'RS256'));
-  if (!jwk) {
-    throw new Error('Google signing key was not found');
-  }
+  const jwk = await googleSigningKey(kid, input.fetcher ?? fetch);
 
   let signatureValid = false;
   try {
@@ -162,13 +196,14 @@ export async function verifyGoogleIdToken(
   if (issuer !== 'https://accounts.google.com' && issuer !== 'accounts.google.com') {
     throw new Error('Google ID token issuer is invalid');
   }
-  if (!validAudience) {
+  if (!validAudience || (Array.isArray(audience) && audience.length > 1 && payload.azp !== input.clientId)
+    || (payload.azp !== undefined && payload.azp !== input.clientId)) {
     throw new Error('Google ID token audience is invalid');
   }
-  if (typeof payload.exp !== 'number' || payload.exp <= nowSeconds - CLOCK_SKEW_SECONDS) {
+  if (typeof payload.exp !== 'number' || !Number.isFinite(payload.exp) || payload.exp <= nowSeconds - CLOCK_SKEW_SECONDS) {
     throw new Error('Google ID token is expired');
   }
-  if (typeof payload.iat !== 'number' || payload.iat > nowSeconds + CLOCK_SKEW_SECONDS) {
+  if (typeof payload.iat !== 'number' || !Number.isFinite(payload.iat) || payload.iat > nowSeconds + CLOCK_SKEW_SECONDS) {
     throw new Error('Google ID token issued-at time is invalid');
   }
 

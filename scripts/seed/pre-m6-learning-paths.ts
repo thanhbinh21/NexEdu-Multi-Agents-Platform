@@ -11,7 +11,7 @@ import { learningPathManifests, resolveManifestReferences } from '../../services
 import { DRY_RUN_FOUNDATION_VERSION_ID, findJavaFoundationDraft, mergePublishedVersionCheckpoints } from '../../services/course-service/src/scripts/data/pre-m6-learning-path-population.js';
 
 const require = createRequire(import.meta.url);
-const { loadDevelopmentIdentityEnv, resolveDevelopmentIdentities } = require('../lib/development-identities.cjs');
+const { loadDevelopmentIdentityEnv, resolveDevelopmentIdentities, createDevelopmentSession } = require('../lib/development-identities.cjs');
 let resolveDevelopmentTarget: typeof import('../lib/development-targets.mjs').resolveDevelopmentTarget;
 let verifyDevelopmentTarget: typeof import('../lib/development-targets.mjs').verifyDevelopmentTarget;
 loadDevelopmentIdentityEnv();
@@ -82,14 +82,8 @@ async function ensureReviewer(primary: Awaited<ReturnType<typeof login>>) {
   let result = await callApi('POST', '/auth/login', undefined, { email: reviewerEmail, password: process.env.E2E_PASSWORD }, [401]);
   let reviewer: { id: string; email: string; name: string; role: string; token: string };
   if (result.status === 401) {
-    result = await callApi('POST', '/auth/register', undefined, { accountType: 'LEARNER', email: reviewerEmail, password: process.env.E2E_PASSWORD, name: reviewerName }, [409]);
-    if (result.status !== 409) {
-      const registered = data(result);
-      if (!registered?.user?.id || !registered?.accessToken) fail('Development reviewer registration returned an incomplete response.');
-      reviewer = { id: registered.user.id, email: registered.user.email, name: registered.user.name, role: String(registered.user.role).toUpperCase(), token: registered.accessToken };
-    } else {
-      reviewer = await login(reviewerEmail);
-    }
+    const registered = await createDevelopmentSession({ accountType: 'LEARNER', email: reviewerEmail, password: process.env.E2E_PASSWORD, name: reviewerName }, gateway);
+    reviewer = { id: registered.user.id, email: registered.user.email, name: registered.user.name, role: String(registered.user.role).toUpperCase(), token: registered.accessToken };
   } else {
     const value = data(result);
     reviewer = { id: value.user.id, email: value.user.email, name: value.user.name, role: String(value.user.role).toUpperCase(), token: value.accessToken };

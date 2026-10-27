@@ -49,10 +49,7 @@ function fixture(): SimplificationFixture {
 async function registerScenarioLearner(request: APIRequestContext, label: string): Promise<ScenarioLearner> {
   expect(scenarioPassword, 'E2E_PASSWORD must be configured for bounded development identities').toBeTruthy();
   const email = `nextedu-consumer-${label}-${randomUUID()}@nexedu.test`;
-  const registered = await request.post(`${gateway}/auth/register`, {
-    data: { email, password: scenarioPassword, name: `NEXEDU consumer ${label}`, accountType: 'LEARNER' },
-  });
-  expect(registered.status()).toBe(201);
+  await createDevelopmentSession({ email, password: scenarioPassword, name: `NEXEDU consumer ${label}`, accountType: 'LEARNER' }, gateway);
 
   const login = await request.post(`${gateway}/auth/login`, { data: { email, password: scenarioPassword } });
   expect(login.status()).toBe(200);
@@ -292,3 +289,4 @@ test('Goal/Pack creation is retired while the legacy paths alias preserves catal
   await expect(page.getByRole('heading', { name: 'Tra cứu lộ trình cũ', exact: true })).toBeVisible();
   expect(pageErrors, 'legacy route navigation must not crash the authenticated client').toEqual([]);
 });
+import { createDevelopmentSession } from '../../scripts/lib/development-identities.cjs';

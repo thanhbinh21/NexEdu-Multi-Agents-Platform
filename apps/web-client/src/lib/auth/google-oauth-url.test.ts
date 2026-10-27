@@ -17,4 +17,12 @@ describe('buildGoogleOAuthAuthorizationUrl', () => {
     expect(url.searchParams.has('origin')).toBe(false);
     expect(url.searchParams.has('returnTo')).toBe(false);
   });
+
+  it('carries the login Remember Me choice into the OAuth start request', () => {
+    const remembered = new URL(buildGoogleOAuthAuthorizationUrl('https://gateway.example', 'login', null, true));
+    const temporary = new URL(buildGoogleOAuthAuthorizationUrl('https://gateway.example', 'login', null, false));
+
+    expect(remembered.searchParams.get('rememberMe')).toBe('true');
+    expect(temporary.searchParams.get('rememberMe')).toBe('false');
+  });
 });
