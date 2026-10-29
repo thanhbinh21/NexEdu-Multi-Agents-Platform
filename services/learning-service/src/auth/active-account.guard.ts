@@ -23,7 +23,7 @@ function authorizationError(status: number, message: string, traceId: string): H
   return new HttpException(body, status);
 }
 
-export async function assertActiveLearningActor(actor: { userId: string; userRole: string; traceId: string }): Promise<void> {
+export async function assertActiveLearningActor(actor: { userId: string; userRole: string; traceId: string }, requireVerifiedLearner = false): Promise<void> {
     const { userId, userRole: gatewayRole, traceId } = actor;
     if (!userId) {
       throw authorizationError(HttpStatus.UNAUTHORIZED, 'Unauthorized', traceId);
@@ -68,6 +68,10 @@ export async function assertActiveLearningActor(actor: { userId: string; userRol
       if (!gatewayRole || canonicalRole(gatewayRole) !== currentRole) {
         throw authorizationError(HttpStatus.FORBIDDEN, 'Account role changed; Learning access is restricted', traceId);
       }
+      if (requireVerifiedLearner && (currentRole !== 'learner' || typeof data.emailVerifiedAt !== 'string'
+        || !Number.isFinite(Date.parse(data.emailVerifiedAt)))) {
+        throw authorizationError(HttpStatus.FORBIDDEN, 'Agent access requires an ACTIVE Learner with verified email', traceId);
+      }
 
       return;
     } catch (error) {
@@ -79,13 +83,22 @@ export async function assertActiveLearningActor(actor: { userId: string; userRol
 
 @Injectable()
 export class ActiveAccountGuard implements CanActivate {
+  protected readonly requireVerifiedLearner: boolean = false;
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<Request>();
     await assertActiveLearningActor({
       userId: request.user?.userId?.trim() || readHeaderValue(request.headers['x-user-id']).trim(),
       userRole: request.user?.userRole?.trim() || readHeaderValue(request.headers['x-user-role']).trim(),
       traceId: readHeaderValue(request.headers['x-trace-id']),
-    });
+    }, this.requireVerifiedLearner);
     return true;
   }
+}
+
+export const assertAgentLearningActor = (actor: { userId: string; userRole: string; traceId: string }) =>
+  assertActiveLearningActor(actor, true);
+
+@Injectable()
+export class AgentAccountGuard extends ActiveAccountGuard {
+  protected override readonly requireVerifiedLearner = true;
 }

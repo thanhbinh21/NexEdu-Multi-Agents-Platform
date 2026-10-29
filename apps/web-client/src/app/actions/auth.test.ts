@@ -28,8 +28,12 @@ vi.mock('@/lib/server/api-client', () => ({ callApi: callApiMock }));
 vi.mock('@/lib/return-intent', () => ({ normalizeReturnIntent: vi.fn() }));
 
 import {
+  getAuthSecurityHistoryAction,
+  getAuthSessionsAction,
   logoutAction,
   registerAction,
+  revokeAuthSessionAction,
+  revokeAllAuthSessionsAction,
   requestEmailVerificationAction,
   resendAccountEmailVerificationAction,
   restoreSessionAction,
@@ -77,6 +81,27 @@ describe('logout recovery', () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(fetchMock.mock.calls[1][1]?.headers).toMatchObject({ Authorization: `Bearer ${refreshedToken}` });
+  });
+
+  it('does not rotate credentials from a protected Auth read after access expiry', async () => {
+    const expiredPayload = Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) - 1 })).toString('base64url');
+    session.values.set('accessToken', `header.${expiredPayload}.signature`);
+    session.values.set('refreshToken', 'protected-read-refresh');
+    const refreshedPayload = Buffer.from(JSON.stringify({ userId: 'session-user', role: 'LEARNER', exp: Math.floor(Date.now() / 1000) + 600 })).toString('base64url');
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => String(input).endsWith('/auth/refresh')
+      ? new Response(JSON.stringify({ success: true, data: {
+        accessToken: `header.${refreshedPayload}.signature`,
+        refreshToken: 'rotated-refresh',
+        session: { persistence: 'session', expiresAt: new Date(Date.now() + 86_400_000).toISOString() },
+      } }))
+      : new Response(JSON.stringify({ success: true, code: 200, message: 'OK', data: { items: [], nextCursor: null }, trace_id: '' })));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(getAuthSessionsAction()).resolves.toMatchObject({ success: false, code: 401 });
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(session.values.get('refreshToken')).toBe('protected-read-refresh');
+    expect(session.set).not.toHaveBeenCalled();
   });
 });
 
@@ -226,5 +251,101 @@ describe('authenticated email verification ticket boundary', () => {
     await expect(resendAccountEmailVerificationAction()).resolves.toMatchObject({ success: true });
     const body = JSON.parse(vi.mocked(fetch).mock.calls[0][1]?.body as string);
     expect(body).toEqual({ challengeTicket: 'server-only-email-ticket' });
+  });
+});
+
+describe('security session actions', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.clearAllMocks();
+    session.values.clear();
+  });
+
+  function authenticate() {
+    const payload = Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 600 })).toString('base64url');
+    session.values.set('accessToken', `header.${payload}.signature`);
+  }
+
+  it('loads private session and history pages without caching them', async () => {
+    authenticate();
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ success: true, data: { items: [], nextCursor: 'next sessions' } })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ success: true, data: { items: [], nextCursor: null } })));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(getAuthSessionsAction('cursor /+', 25)).resolves.toMatchObject({
+      success: true,
+      data: { items: [], nextCursor: 'next sessions' },
+    });
+    await expect(getAuthSecurityHistoryAction('history cursor', 10)).resolves.toMatchObject({
+      success: true,
+      data: { items: [], nextCursor: null },
+    });
+
+    const sessionsUrl = new URL(String(fetchMock.mock.calls[0][0]));
+    const historyUrl = new URL(String(fetchMock.mock.calls[1][0]));
+    expect(sessionsUrl.pathname).toBe('/auth/sessions');
+    expect(sessionsUrl.searchParams.get('cursor')).toBe('cursor /+');
+    expect(sessionsUrl.searchParams.get('limit')).toBe('25');
+    expect(historyUrl.pathname).toBe('/auth/security/history');
+    expect(historyUrl.searchParams.get('cursor')).toBe('history cursor');
+    expect(historyUrl.searchParams.get('limit')).toBe('10');
+    expect(fetchMock.mock.calls.every(([, init]) => init?.cache === 'no-store')).toBe(true);
+    expect(fetchMock.mock.calls.every(([, init]) => (init?.headers as Record<string, string>).Authorization === `Bearer ${session.values.get('accessToken')}`)).toBe(true);
+  });
+
+  it('keeps reauth proof server-only and clears the browser session after revoke-all', async () => {
+    authenticate();
+    session.values.set('refreshToken', 'server-only-refresh');
+    session.values.set('authReauth', 'server-only-reauth');
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ success: true, data: {
+      revoked: true,
+      currentSessionRevoked: true,
+      accessResidualSeconds: 900,
+    } })));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await revokeAllAuthSessionsAction();
+
+    expect(result).toMatchObject({ success: true, data: {
+      revoked: true,
+      currentSessionRevoked: true,
+      accessResidualSeconds: 900,
+    } });
+    expect(result).not.toHaveProperty('reauthTicket');
+    expect(String(fetchMock.mock.calls[0][0])).toBe('http://localhost:8000/auth/sessions/revoke-all');
+    expect(JSON.parse(fetchMock.mock.calls[0][1]?.body as string)).toEqual({ reauthTicket: 'server-only-reauth' });
+    expect(session.values.has('authReauth')).toBe(false);
+    expect(session.values.has('accessToken')).toBe(false);
+    expect(session.values.has('refreshToken')).toBe(false);
+  });
+
+  it('does not clear the current login when another session is revoked', async () => {
+    authenticate();
+    session.values.set('refreshToken', 'current-refresh');
+    session.values.set('authReauth', 'server-only-reauth');
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ success: true, data: {
+      revoked: true,
+      currentSessionRevoked: false,
+      accessResidualSeconds: 900,
+    } }))));
+
+    await expect(revokeAuthSessionAction('session-123')).resolves.toMatchObject({
+      success: true,
+      data: { currentSessionRevoked: false },
+    });
+
+    expect(session.values.get('accessToken')).toBeTruthy();
+    expect(session.values.get('refreshToken')).toBe('current-refresh');
+    expect(session.values.has('authReauth')).toBe(false);
+  });
+
+  it('rejects invalid session ids and page sizes before contacting Auth', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(revokeAuthSessionAction('../logout')).resolves.toMatchObject({ success: false, code: 400 });
+    await expect(getAuthSessionsAction(null, 51)).resolves.toMatchObject({ success: false, code: 400 });
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

@@ -41,6 +41,7 @@ function createPrismaMock() {
     user: { findMany: vi.fn(), findUnique: vi.fn(), create: vi.fn(), update: vi.fn() },
     authChallenge: { create: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn() },
     refreshToken: { create: vi.fn() },
+    authSession: { create: vi.fn() },
     $executeRawUnsafe: vi.fn(),
     $queryRaw: vi.fn(),
     $transaction: vi.fn(),
@@ -88,6 +89,7 @@ describe('Email registration verification', () => {
       id: 'user-1', email: 'learner@example.test', name: 'Learner', username: 'learner', avatar: null, role: 'LEARNER',
     });
     prisma.refreshToken.create.mockResolvedValue({ id: 'refresh-1' });
+    prisma.authSession.create.mockResolvedValue({ id: 'session-1' });
     mocks.hash.mockResolvedValue('stored-hash');
     mocks.axiosPost.mockResolvedValue({ status: 202, data: { data: { messageId: 'mail-1', simulated: false } } });
     mocks.generateTokenPair.mockReturnValue({ accessToken: 'access-token', refreshToken: 'refresh-token' });
@@ -116,6 +118,38 @@ describe('Email registration verification', () => {
     expect(mocks.generateTokenPair).not.toHaveBeenCalled();
   });
 
+  it('rejects registration passwords below 15 Unicode code points before hashing or storing a challenge', async () => {
+    await expect(service.register({
+      email: 'learner@example.test', password: '😀'.repeat(8), name: 'Learner', accountType: 'LEARNER',
+    }, 'trace-register-short-codepoints')).rejects.toMatchObject({ status: 400 });
+
+    expect(mocks.hash).not.toHaveBeenCalled();
+    expect(prisma.authChallenge.create).not.toHaveBeenCalled();
+    expect(prisma.user.create).not.toHaveBeenCalled();
+  });
+
+  it('rejects a common compromised password only when the whole password matches', async () => {
+    await expect(service.register({
+      email: 'learner@example.test', password: 'passwordpassword', name: 'Learner', accountType: 'LEARNER',
+    }, 'trace-register-compromised')).rejects.toMatchObject({ status: 400 });
+
+    expect(mocks.hash).not.toHaveBeenCalled();
+    expect(prisma.authChallenge.create).not.toHaveBeenCalled();
+    expect(prisma.user.create).not.toHaveBeenCalled();
+  });
+
+  it('rejects the full NexEdu context phrase but allows a password that contains it', async () => {
+    await expect(service.register({
+      email: 'learner@example.test', password: 'nexedu learning platform', name: 'Learner', accountType: 'LEARNER',
+    }, 'trace-register-context-phrase')).rejects.toMatchObject({ status: 400 });
+
+    const result = await service.register({
+      email: 'learner@example.test', password: 'NexEdu Learning Platform is useful', name: 'Learner', accountType: 'LEARNER',
+    }, 'trace-register-context-substring');
+
+    expect(result.code).toBe(202);
+  });
+
   it('accepts a six-digit code with leading zero and atomically creates one verified account', async () => {
     const ticket = 'verification-ticket-with-enough-entropy-123456';
     prisma.authChallenge.findUnique.mockResolvedValue(challengeFor('012345', ticket));
@@ -132,8 +166,13 @@ describe('Email registration verification', () => {
       data: expect.objectContaining({ emailVerifiedAt: expect.any(Date), passwordSetAt: expect.any(Date), legacyAuthAllowed: false, role: 'LEARNER' }),
     }));
     expect(prisma.refreshToken.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({ userId: 'user-1', persistence: 'SESSION', expiresAt: expect.any(Date) }),
+      data: expect.objectContaining({ userId: 'user-1', sessionId: expect.any(String), persistence: 'SESSION', expiresAt: expect.any(Date) }),
     });
+    expect(prisma.authSession.create).toHaveBeenCalledWith({ data: expect.objectContaining({ id: expect.any(String), method: 'REGISTRATION_OTP' }) });
+    expect(mocks.writeAuditLog).toHaveBeenCalledWith(expect.objectContaining({
+      actorRole: 'LEARNER', action: 'USER_EMAIL_VERIFIED', resourceType: 'USER', resourceId: 'user-1',
+      payload: { method: 'REGISTRATION_OTP', authSecurityEventVersion: 1 },
+    }), prisma);
     expect(mocks.setSession).toHaveBeenCalledWith('user-1', expect.any(Object), 24 * 60 * 60);
   });
 
@@ -147,7 +186,7 @@ describe('Email registration verification', () => {
     challenge.otpHash = createHmac('sha256', OTP_SECRET)
       .update(`EMAIL_VERIFY:${challenge.id}:${challenge.codeVersion}:042000`).digest('hex');
     prisma.authChallenge.findUnique.mockResolvedValue(challenge);
-    prisma.user.findUnique.mockResolvedValue({ id: 'user-1', role: 'LEARNER', status: 'ACTIVE', authVersion: 4 });
+    prisma.user.findUnique.mockResolvedValue({ id: 'user-1', email: 'learner@example.test', role: 'LEARNER', status: 'ACTIVE', authVersion: 4 });
     prisma.user.update.mockResolvedValue({ id: 'user-1' });
 
     const result = await service.verifyEmail({
@@ -212,6 +251,7 @@ describe('Email registration verification', () => {
   });
 
   it('binds protected email verification tickets to the signed-in user and session revision', async () => {
+    prisma.user.findUnique.mockResolvedValue({ email: 'learner@example.test', status: 'ACTIVE', authVersion: 4 });
     const result = await service.startEmailVerification({
       userId: 'user-1', email: 'learner@example.test', role: 'LEARNER', status: 'ACTIVE',
       emailVerifiedAt: null, authVersion: 4, sessionRevision: 'a'.repeat(64),
@@ -221,7 +261,7 @@ describe('Email registration verification', () => {
     expect(result.data).toMatchObject({ maskedEmail: expect.any(String), challengeTicket: expect.any(String) });
     expect(prisma.authChallenge.create).toHaveBeenCalledWith({ data: expect.objectContaining({
       purpose: 'EMAIL_VERIFY', userId: 'user-1', authVersion: 4, sessionRevision: 'a'.repeat(64),
-      email: 'learner@example.test', createdAt: expect.any(Date), otpHash: expect.stringMatching(/^[a-f0-9]{64}$/),
+      sessionId: null, email: 'learner@example.test', createdAt: expect.any(Date), otpHash: expect.stringMatching(/^[a-f0-9]{64}$/),
     }) });
     const challengeCreatedAt = prisma.authChallenge.create.mock.calls[0]?.[0]?.data.createdAt as Date;
     expect(new Date(result.data.resendAvailableAt).getTime()).toBe(challengeCreatedAt.getTime() + 60_000);

@@ -240,6 +240,14 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('operator real databa
     await expect(evaluated.start(actor(1), { ...input, requestId: randomUUID() })).rejects.toMatchObject({ code: 'UNAVAILABLE' });
     await expect(evaluated.start(actor(0), { ...input, requestId: randomUUID(), executionMode: 'AI_WORKFLOW' } as any))
       .rejects.toMatchObject({ code: 'INVALID_INPUT' });
+    const waiting = await prisma.learningOperatorTask.update({ where: { id: task.id }, data: {
+      status: 'WAITING_INPUT', taskRevision: { increment: 1 }, leaseToken: { increment: 1 }, workerSlot: null, leaseUntil: null,
+    } });
+    evaluationPolicy.evaluationProfile.allowedActors = [];
+    await expect(evaluated.control(actor(0), task.id, randomUUID(), { expectedTaskRevision: waiting.taskRevision, text: 'Continue' }, 'message'))
+      .rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    await expect(evaluated.control(actor(0), task.id, randomUUID(), { expectedTaskRevision: waiting.taskRevision }, 'cancel'))
+      .resolves.toMatchObject({ status: 'CANCELLED' });
   });
 
   it('rejects arbitrary goals and answers before storage in the free-fixture lane', async () => {

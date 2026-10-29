@@ -1,3 +1,4 @@
+import { operatorActorAllowed } from './operator-task.service.js';
 import { randomUUID } from 'node:crypto';
 import type { OnModuleInit, OnModuleDestroy } from '@nestjs/common';
 import { logger } from '@lms/logger';
@@ -135,7 +136,7 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
         }
       }
       await this.assertActive(actor);
-      if (!this.tasks.policy.enabled || !this.tasks.policy.allowedActors.includes(actor.userId)
+      if (!this.tasks.policy.enabled || !operatorActorAllowed(this.tasks.policy, actor.userId)
         || task.policyVersion !== this.tasks.policy.version || task.manifestVersion !== this.tasks.policy.manifestVersion
         || task.profileVersion !== this.tasks.policy.profileVersion) throw operatorError('CONSENT_STALE');
       const evaluation = this.tasks.policy.evaluationProfile;
@@ -262,7 +263,7 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
           const current = await this.tasks.get(actor, task.id); assertOperatorLease(current, lease);
           await this.assertActive(actor);
           this.assertProviderConsent(current);
-          if (!this.tasks.policy.enabled || !this.tasks.policy.allowedActors.includes(actor.userId)
+          if (!this.tasks.policy.enabled || !operatorActorAllowed(this.tasks.policy, actor.userId)
             || current.policyVersion !== this.tasks.policy.version || current.profileVersion !== this.tasks.policy.profileVersion) throw operatorError('CONSENT_STALE');
           const currentElapsed = current.segmentStartedAt ? Date.now() - current.segmentStartedAt.getTime() : 0;
           const remainingMs = this.tasks.policy.maxActiveMs - current.activeUsedMs - currentElapsed;
@@ -282,7 +283,7 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
         const current = await this.tasks.get(actor, task.id); assertOperatorLease(current, lease);
         await this.assertActive(actor);
         this.assertProviderConsent(current);
-        if (!this.tasks.policy.enabled || !this.tasks.policy.allowedActors.includes(actor.userId)
+        if (!this.tasks.policy.enabled || !operatorActorAllowed(this.tasks.policy, actor.userId)
           || current.manifestVersion !== this.tasks.policy.manifestVersion || current.policyVersion !== this.tasks.policy.version
           || current.profileVersion !== this.tasks.policy.profileVersion) throw operatorError('CONSENT_STALE');
         const fingerprint = personalFingerprint(decision);

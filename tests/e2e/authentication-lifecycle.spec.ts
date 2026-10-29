@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
 import bcrypt from 'bcryptjs';
 import pg from 'pg';
+import { createClient } from 'redis';
 
 // Technical proof fixtures exercise the real owners; they are not inbox or Google-provider evidence.
 test.use({ trace: 'off', video: 'off', screenshot: 'off' });
@@ -18,8 +19,10 @@ const marker = `auth-lifecycle-${randomUUID()}`;
 const password = `Development ${randomUUID()}`;
 const emails: string[] = [];
 let db: pg.Client;
+let notificationDb: pg.Client;
 let otpSecret: string;
 let jwtSecret: string;
+let redisUrl: string;
 
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 
@@ -59,12 +62,15 @@ test.beforeAll(async () => {
   const { resolveAndVerifyDevelopmentTargets } = await new Function('specifier', 'return import(specifier)')(
     pathToFileURL(resolve('scripts/lib/development-targets.mjs')).href,
   );
-  const [target] = await resolveAndVerifyDevelopmentTargets(['auth'], { includeGenericOverrides: false });
+  const [target, notificationTarget] = await resolveAndVerifyDevelopmentTargets(['auth', 'notification'], { includeGenericOverrides: false });
   db = new pg.Client({ connectionString: target.connectionString, connectionTimeoutMillis: 15_000 });
   await db.connect();
+  notificationDb = new pg.Client({ connectionString: notificationTarget.connectionString, connectionTimeoutMillis: 15_000 });
+  await notificationDb.connect();
   const ownerEnv = parseEnv(readFileSync('services/auth-service/.env', 'utf8'));
   otpSecret = ownerEnv.AUTH_OTP_SECRET;
   jwtSecret = ownerEnv.JWT_SECRET;
+  redisUrl = ownerEnv.REDIS_URL;
   expect(Boolean(otpSecret)).toBe(true);
 });
 
@@ -75,11 +81,19 @@ test.afterAll(async () => {
     const ids = owned.rows.map(row => row.id);
     await db.query('BEGIN');
     await db.query('DELETE FROM auth_challenges WHERE email = ANY($1::text[])', [emails]);
+    await db.query('DELETE FROM notification_outbox WHERE recipient_user_id = ANY($1::text[])', [ids]);
     await db.query('DELETE FROM audit_logs WHERE actor_id = ANY($1::text[]) OR resource_id = ANY($1::text[])', [ids]);
     await db.query('DELETE FROM users WHERE id = ANY($1::text[])', [ids]);
     await db.query('COMMIT');
+    await notificationDb.query('DELETE FROM notifications WHERE user_id = ANY($1::text[])', [ids]);
+    const cache = createClient({ url: redisUrl, socket: { connectTimeout: 10_000, reconnectStrategy: false } });
+    cache.on('error', () => undefined);
+    try {
+      await cache.connect();
+      if (ids.length) await cache.del(ids.map(id => `session:${id}`));
+    } finally { if (cache.isOpen) await cache.quit(); }
   } catch (error) { await db.query('ROLLBACK'); throw error; }
-  finally { await db.end(); }
+  finally { await db.end(); if (notificationDb) await notificationDb.end(); }
 });
 
 for (const role of ['LEARNER', 'CREATOR'] as const) {
@@ -151,6 +165,132 @@ test('reset claims once, invalidates all recovery/OAuth/refresh proofs, and pres
   expect((await api(request, '/refresh', { refreshToken: login.data.refreshToken })).status).toBe(401);
 });
 
+test('Google LINK exchanges for an already verified fixture preserve the user and verification timestamp', async ({ request }) => {
+  const fixture = await activate(request);
+  const subject = `${marker}-google-subject`;
+  const before = await db.query('SELECT email_verified_at::text verified FROM users WHERE id=$1', [fixture.user.id]);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const proof = await api(request, '/reauthenticate', { currentPassword: password }, fixture.accessToken);
+    expect(proof.status).toBe(200);
+    expect((await api(request, '/google/link', { reauthTicket: proof.data.reauthTicket }, fixture.accessToken)).status).toBe(200);
+    const challenge = await db.query('SELECT id,session_id FROM auth_challenges WHERE ticket_hash=$1 AND user_id=$2', [hash(proof.data.reauthTicket), fixture.user.id]);
+    const handoff = randomBytes(32).toString('base64url');
+    // Synthetic provider proof fixture: exercises actual Auth/Prisma LINK, not Google consent/token validation.
+    await db.query(`INSERT INTO oauth_handoffs (id,code_hash,intent,user_id,auth_version,session_revision,reauth_challenge_id,provider_subject,provider_email,session_id,expires_at)
+      VALUES ($1,$2,'LINK',$3,0,$4,$5,$6,$7,$8,now()+interval '2 minutes')`,
+    [randomUUID(), hash(handoff), fixture.user.id, hash(fixture.accessToken), challenge.rows[0].id, subject, fixture.email, challenge.rows[0].session_id]);
+    const exchanged = await api(request, '/google/exchange', { handoff }, fixture.accessToken);
+    expect(exchanged.status).toBe(200);
+    expect(exchanged.data.linked).toBe(true);
+    expect((await api(request, '/google/exchange', { handoff }, fixture.accessToken)).status).toBe(400);
+  }
+  const identity = await db.query('SELECT user_id FROM oauth_identities WHERE provider_subject=$1', [subject]);
+  expect(identity.rows.map(row => row.user_id)).toEqual([fixture.user.id]);
+  const after = await db.query('SELECT email_verified_at::text verified FROM users WHERE id=$1', [fixture.user.id]);
+  expect(after.rows[0].verified).toBe(before.rows[0].verified);
+});
+
+test('session families isolate revocation and contain confirmed refresh reuse after the grace window', async ({ request }) => {
+  const fixture = await activate(request);
+  const login = () => api(request, '/login', { email: fixture.email, password });
+  const second = (await login()).data;
+  const third = (await login()).data;
+  const sessionId = (token: string) => JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString()).sid;
+  const firstId = sessionId(fixture.accessToken);
+  const secondId = sessionId(second.accessToken);
+  expect(typeof firstId).toBe('string');
+  expect(secondId).not.toBe(firstId);
+  const listed = await api(request, '/sessions', undefined, fixture.accessToken, 'GET');
+  expect(listed.status).toBe(200);
+  expect(listed.data.items.find((item: any) => item.id === firstId)?.isCurrent).toBe(true);
+  expect(listed.data.items.some((item: any) => item.id === secondId)).toBe(true);
+
+  const proof = await api(request, '/reauthenticate', { currentPassword: password }, fixture.accessToken);
+  expect(proof.status).toBe(200);
+  const revoked = await api(request, `/sessions/${secondId}/revoke`, { reauthTicket: proof.data.reauthTicket }, fixture.accessToken);
+  expect(revoked.status).toBe(200);
+  expect(revoked.data.currentSessionRevoked).toBe(false);
+  expect((await api(request, '/refresh', { refreshToken: second.refreshToken })).status).toBe(401);
+  const rotated = await api(request, '/refresh', { refreshToken: fixture.refreshToken });
+  expect(rotated.status).toBe(200);
+  expect(sessionId(rotated.data.accessToken)).toBe(firstId);
+  expect((await api(request, '/refresh', { refreshToken: fixture.refreshToken })).status).toBe(409);
+  // Move only this fixture's predecessor beyond grace without a wall-clock sleep.
+  const aged = await db.query("UPDATE refresh_tokens SET consumed_at=consumed_at-interval '11 seconds' WHERE token=$1 AND user_id=$2 AND consumed_at IS NOT NULL", [hash(fixture.refreshToken), fixture.user.id]);
+  expect(aged.rowCount).toBe(1);
+  expect((await api(request, '/refresh', { refreshToken: fixture.refreshToken })).status).toBe(401);
+  expect((await api(request, '/refresh', { refreshToken: rotated.data.refreshToken })).status).toBe(401);
+  expect((await api(request, '/refresh', { refreshToken: third.refreshToken })).status).toBe(200);
+  const history = await api(request, '/security/history', undefined, third.accessToken, 'GET');
+  expect(history.status).toBe(200);
+  expect(history.data.items.length).toBeGreaterThan(0);
+  expect(history.data.items.every((item: any) => !('payload' in item) && !('token' in item))).toBe(true);
+});
+
+test('legacy refresh adopts one stable family and session ownership protects revoke', async ({ request }) => {
+  const fixture = await activate(request);
+  const outsider = await activate(request);
+  const jwt = createRequire(resolve('services/auth-service/package.json'))('jsonwebtoken');
+  const legacy = jwt.sign({ userId: fixture.user.id, email: fixture.email, role: fixture.user.role, type: 'refresh' }, jwtSecret,
+    { algorithm: 'HS256', expiresIn: '1h', jwtid: randomUUID() });
+  await db.query(`INSERT INTO refresh_tokens (id,token,user_id,persistence,expires_at)
+    VALUES ($1,$2,$3,'SESSION',now()+interval '1 hour')`, [randomUUID(), hash(legacy), fixture.user.id]);
+  const adopted = await api(request, '/refresh', { refreshToken: legacy });
+  expect(adopted.status).toBe(200);
+  expect((await api(request, '/refresh', { refreshToken: legacy })).status).toBe(409);
+  const adoptedId = JSON.parse(Buffer.from(adopted.data.accessToken.split('.')[1], 'base64url').toString()).sid;
+  expect(typeof adoptedId).toBe('string');
+  const proof = await api(request, '/reauthenticate', { currentPassword: password }, outsider.accessToken);
+  expect(proof.status).toBe(200);
+  expect((await api(request, `/sessions/${adoptedId}/revoke`, { reauthTicket: proof.data.reauthTicket }, outsider.accessToken)).status).toBe(404);
+  const next = await api(request, '/refresh', { refreshToken: adopted.data.refreshToken });
+  expect(next.status).toBe(200);
+  expect(JSON.parse(Buffer.from(next.data.accessToken.split('.')[1], 'base64url').toString()).sid).toBe(adoptedId);
+  const ownProof = await api(request, '/reauthenticate', { currentPassword: password }, next.data.accessToken);
+  expect(ownProof.status).toBe(200);
+  const revoked = await api(request, `/sessions/${adoptedId}/revoke`, { reauthTicket: ownProof.data.reauthTicket }, next.data.accessToken);
+  expect(revoked.status).toBe(200);
+  expect(revoked.data.currentSessionRevoked).toBe(true);
+  expect((await api(request, '/refresh', { refreshToken: next.data.refreshToken })).status).toBe(401);
+  expect((await api(request, '/refresh', { refreshToken: outsider.refreshToken })).status).toBe(200);
+});
+
+test('Security UI shows own history, revokes another session and restores confirmation focus on mobile', async ({ page }) => {
+  const fixture = await activate(page.request);
+  await page.goto('/login');
+  await page.getByLabel('Email', { exact: true }).fill(fixture.email);
+  await page.getByLabel('Mật khẩu', { exact: true }).fill(password);
+  await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
+  await page.waitForURL('**/dashboard');
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/profile?tab=security');
+  const sessions = page.getByRole('region', { name: 'Phiên đang hoạt động', exact: true });
+  await expect(sessions.getByText('Phiên hiện tại', { exact: true })).toBeVisible();
+  await expect(sessions.getByRole('listitem')).toHaveCount(2);
+  await expect(page.getByRole('region', { name: 'Hoạt động bảo mật', exact: true }).getByText('Đăng nhập', { exact: true }).first()).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  const otherSession = () => sessions.getByRole('listitem').filter({ hasNotText: 'Phiên hiện tại' }).first();
+  const confirm = async (needsReauthentication = true) => {
+    await otherSession().getByRole('button').click();
+    if (needsReauthentication) {
+      await sessions.getByLabel('Mật khẩu hiện tại', { exact: true }).fill(password);
+      await sessions.getByRole('button', { name: 'Xác nhận danh tính', exact: true }).click();
+    }
+    await expect(page.getByRole('dialog', { name: 'Xác nhận thu hồi phiên' })).toBeVisible();
+  };
+  await confirm();
+  await page.getByRole('dialog').getByRole('button', { name: 'Hủy', exact: true }).click();
+  await expect(sessions.getByRole('heading', { name: 'Phiên đang hoạt động', exact: true })).toBeFocused();
+  await confirm(false);
+  await page.getByRole('dialog').getByRole('button', { name: 'Thu hồi phiên', exact: true }).click();
+  await expect(sessions.getByRole('listitem')).toHaveCount(1);
+  await expect(sessions.getByText('Phiên hiện tại', { exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/\/profile/);
+  const rows = await db.query('SELECT count(*)::int AS count FROM auth_sessions WHERE user_id=$1 AND revoked_at IS NOT NULL', [fixture.user.id]);
+  expect(rows.rows[0].count).toBe(1);
+});
+
 for (const rememberMe of [false, true]) {
   test(`Remember Me ${rememberMe}: cookies and the server deadline survive refresh and concurrent tabs`, async ({ page, request, context }) => {
     const fixture = await activate(request);
@@ -185,6 +325,10 @@ for (const rememberMe of [false, true]) {
     try {
       await expect(page.getByText('Đổi mật khẩu', { exact: true }).first()).toBeVisible({ timeout: 20_000 });
     } catch (error) {
+      console.info('Session restore owner evidence', {
+        sessions: (await db.query('SELECT method,persistence,revoked_at::text,expires_at::text FROM auth_sessions WHERE user_id=$1', [fixture.user.id])).rows,
+        events: (await db.query('SELECT action,created_at::text FROM audit_logs WHERE resource_id=$1 ORDER BY created_at', [fixture.user.id])).rows,
+      });
       console.info('Session restore observation', await page.evaluate(() => ({
         path: location.pathname,
         headings: [...document.querySelectorAll('h1,h2,h3')].map(node => node.textContent),

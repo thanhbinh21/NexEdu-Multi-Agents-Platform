@@ -26,3 +26,5 @@ Preserve immutable published versions and sole publish command, pinned enrollmen
 ## Implementation-ready result
 
 Keep the baseline in the session unless the task needs a durable contract. State user/problem value, current behavior with source/runtime references, authority and constraints, gap, smallest solution/reuse direction, dependencies, risks, acceptance criteria and the command/API/browser evidence needed. Include scope/non-goals and any unresolved decision/config that prevents implementation. Separate technical acceptance from human validation and real provider settlement. Do not create recap/evidence/architecture documents by default. When implementation is authorized, continue to implement and verify; a baseline is not task completion.
+
+Mandatory: apply the canonical **Global User-Facing Error & Information Disclosure Policy** in root `AGENTS.md` for implementation and review, including UI states, raw API/provider errors and logs. Do not duplicate the policy.

@@ -25,6 +25,22 @@ export class CourseExceptionFilter implements ExceptionFilter {
     const req = ctx.getRequest<Request>();
     const res = ctx.getResponse<unknown>();
     const traceId = readHeaderValue(req.headers['x-trace-id']);
+    const statusCode = exception instanceof HttpException
+      ? exception.getStatus()
+      : isPayloadTooLargeError(exception) ? HttpStatus.PAYLOAD_TOO_LARGE : 500;
+
+    if (statusCode >= 500) {
+      logger.error({ traceId, statusCode, method: req.method }, 'REQUEST_FAILED');
+      const response: ApiResponse<null> = {
+        success: false,
+        code: statusCode,
+        message: 'Không thể hoàn tất yêu cầu lúc này. Vui lòng thử lại sau.',
+        data: null,
+        trace_id: traceId,
+      };
+      this.adapterHost.httpAdapter.reply(res, response, statusCode);
+      return;
+    }
 
     if (exception instanceof HttpException) {
       const status = exception.getStatus();
@@ -39,7 +55,7 @@ export class CourseExceptionFilter implements ExceptionFilter {
         const response: ApiResponse<null> = {
           success: false,
           code: 404,
-          message: `Route not found: ${req.method} ${req.url}`,
+          message: 'Không tìm thấy nội dung bạn yêu cầu. Hãy kiểm tra lại rồi thử lại.',
           data: null,
           trace_id: traceId,
         };
@@ -52,7 +68,7 @@ export class CourseExceptionFilter implements ExceptionFilter {
       const response: ApiResponse<null> = {
         success: false,
         code: HttpStatus.PAYLOAD_TOO_LARGE,
-        message: 'Request body exceeds the Course service limit',
+        message: 'Yêu cầu có dung lượng quá lớn. Hãy giảm kích thước rồi thử lại.',
         data: null,
         trace_id: traceId,
       };
@@ -60,19 +76,18 @@ export class CourseExceptionFilter implements ExceptionFilter {
       return;
     }
 
-    logger.error({ err: exception, url: req.url, method: req.method }, 'Unhandled error');
-    const response: ApiResponse<null> = {
-      success: false,
-      code: 500,
-      message: process.env.NODE_ENV === 'production'
-        ? 'Internal Server Error'
-        : exception instanceof Error
-          ? exception.message
-          : 'Internal server error',
-      data: null,
-      trace_id: traceId,
-    };
-    this.adapterHost.httpAdapter.reply(res, response, 500);
+    if (exception instanceof HttpException && statusCode < 500) {
+      const response: ApiResponse<null> = {
+        success: false,
+        code: statusCode,
+        message: 'Yêu cầu không thể xử lý. Hãy kiểm tra lại thông tin rồi thử lại.',
+        data: null,
+        trace_id: traceId,
+      };
+      this.adapterHost.httpAdapter.reply(res, response, statusCode);
+      return;
+    }
+
   }
 }
 

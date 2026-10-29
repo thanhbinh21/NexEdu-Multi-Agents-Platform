@@ -7,6 +7,8 @@ interface JwtPayload {
   email: string;
   role: string;
   type?: 'access' | 'refresh';
+  sid?: string;
+  exp?: number;
 }
 
 interface TokenPair {

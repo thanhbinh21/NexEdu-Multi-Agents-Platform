@@ -1,12 +1,8 @@
 'use client';
 
-import { useEffect } from 'react';
 import { Button } from '@/components/ui/button';
 
-export default function GlobalError({ error, reset }: { error: Error; reset: () => void }) {
-  useEffect(() => {
-    console.error('Global route error:', error);
-  }, [error]);
+export default function GlobalError({ reset }: { error: Error; reset: () => void }) {
 
   return (
     <div className="min-h-screen flex flex-col items-center justify-center gap-4 px-4 text-center">

@@ -2,8 +2,8 @@ import { CompanionContextError } from './companion-context.js';
 import { Body, Controller, Delete, Get, Header, Param, Post, Put, Query, Req, Res, UseGuards } from '@nestjs/common';
 import { AuthGuard, canonicalRole, InternalGuard, InternalScopes } from '@lms/nestjs-common';
 import { z } from 'zod';
-import { revealCompanionPracticeRequestSchema, companionContextRefSchema, cancelCompanionTurnRequestSchema, completeCompanionAttachmentRequestSchema, createCompanionConversationRequestSchema, createCompanionRoadmapActionRequestSchema, createCompanionTurnRequestSchema, initCompanionAttachmentRequestSchema } from '@lms/types';
-import { ActiveAccountGuard } from '../auth/active-account.guard.js';
+import { revealCompanionPracticeRequestSchema, companionContextRefSchema, cancelCompanionTurnRequestSchema, completeCompanionAttachmentRequestSchema, createCompanionConversationRequestSchema, companionRoadmapActionRequestSchema, createCompanionTurnRequestSchema, initCompanionAttachmentRequestSchema } from '@lms/types';
+import { AgentAccountGuard } from '../auth/active-account.guard.js';
 import { readHeaderValue, type Request, type Response } from '../common/http.js';
 import type { Request as NodeRequest } from 'express';
 import { PersonalRoadmapError } from '../roadmap/personal-roadmap-command.js';
@@ -11,7 +11,7 @@ import { operatorError, type TaskActor } from '../learning-operator/operator-tas
 import { CompanionService } from './companion.service.js';
 
 @Controller('api/learning-companion')
-@UseGuards(AuthGuard, ActiveAccountGuard)
+@UseGuards(AuthGuard, AgentAccountGuard)
 export class CompanionController {
   constructor(readonly companion: CompanionService) {}
 
@@ -78,8 +78,12 @@ export class CompanionController {
 
   @Post('conversations/:conversationId/actions/roadmap') @Header('Cache-Control', 'private, no-store')
   prepareRoadmapAction(@Param('conversationId') conversationId: string, @Req() req: Request, @Res() res: Response, @Body() body: unknown) {
-    return this.run(req, res, 202, (actor) => this.companion.prepareRoadmapAction(actor, conversationId,
-      createCompanionRoadmapActionRequestSchema.parse(this.boundedBody(body))));
+    return this.run(req, res, 202, (actor) => {
+      const input = companionRoadmapActionRequestSchema.parse(this.boundedBody(body));
+      return 'recovery' in input
+        ? this.companion.recoverRoadmapAction(actor, conversationId, input)
+        : this.companion.prepareRoadmapAction(actor, conversationId, input);
+    });
   }
 
   @Get('conversations/:conversationId') @Header('Cache-Control', 'private, no-store')

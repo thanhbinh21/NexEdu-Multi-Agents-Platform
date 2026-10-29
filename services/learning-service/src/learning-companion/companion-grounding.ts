@@ -6,14 +6,17 @@ import {
   companionDraftAnswerSchema,
   companionKnowledgeBundleSchema,
   companionRelatedResourceCardSchema,
+  companionRelatedLearningCardSchema,
   companionSourceCardSchema,
   hasValidCompanionAnswerReferences,
+  searchCareerCatalog,
 } from '@lms/types';
 import type {
   CompanionAnswer,
   CompanionDraftAnswer,
   CompanionKnowledgeBundle,
   CompanionKnowledgePassage,
+  CompanionRelatedLearningCard,
   CompanionRelatedResourceCard,
   CompanionSourceCard,
   RoadmapDataset,
@@ -30,6 +33,11 @@ const QUERY_STOPWORDS = new Set([
   'and', 'or', 'of', 'for', 'to', 'about', 'with', 'me', 'my', 'tell', 'show', 'give', 'example', 'examples', 'use', 'using', 'used', 'case', 'cases',
   'la', 'gi', 'giai', 'thich', 'ngan', 'cho', 'so', 'sanh', 'va', 'he', 'kieu', 'cach', 'chay', 'truong', 'hop', 'su', 'dung',
   'tra', 'loi', 'gon', 'khac', 'nhau', 'nhu', 'the', 'nao', 'vi', 'du',
+]);
+const CATALOG_INTENT_WORDS = new Set([
+  'can', 'could', 'find', 'search', 'show', 'list', 'look', 'browse', 'recommend', 'please', 'nexedu', 'catalog', 'catalogue',
+  'roadmap', 'roadmaps', 'lo', 'trinh', 'skill', 'skills', 'ky', 'nang', 'tim', 'xem', 'co', 'khong', 'cho', 'toi', 'ban',
+  'have', 'has', 'exist', 'available', 'study', 'learn', 'learning', 'related', 'more',
 ]);
 const TOKEN_ALIASES: Record<string, string> = {
   app: 'application', apps: 'application', applications: 'application',
@@ -370,6 +378,42 @@ function emptyBundle(query: string, retrievalReason: CompanionKnowledgeBundle['r
   return { query, passages: [], relatedResources: [], retrievalReason };
 }
 
+function catalogTopicQueries(query: string): string[] {
+  const topicTokens = tokens(query).filter((token) => !CATALOG_INTENT_WORDS.has(token));
+  return [...new Set([topicTokens.join(' '), ...topicTokens])].filter(Boolean);
+}
+
+function relatedLearningFromCatalog(dataset: RoadmapDataset, query: string): CompanionRelatedLearningCard[] {
+  const roadmaps = new Map(dataset.roadmaps
+    .filter((roadmap) => roadmap.status === 'SUPPORTED' && (roadmap.kind === 'ROLE_BASED' || roadmap.kind === 'SKILL_BASED'))
+    .map((roadmap) => [roadmap.id, roadmap]));
+  const topicQueries = catalogTopicQueries(query);
+  if (!roadmaps.size || !topicQueries.length) return [];
+
+  const matches = new Map<string, CompanionRelatedLearningCard>();
+  for (const topic of topicQueries) {
+    const results = searchCareerCatalog(dataset, topic, Math.max(1, dataset.roadmaps.length), {
+      roadmapIds: [...roadmaps.keys()], roadmapKinds: ['ROLE_BASED', 'SKILL_BASED'], includeItems: false,
+    });
+    for (const result of results) {
+      const roadmap = roadmaps.get(result.id);
+      if (!roadmap || matches.has(roadmap.id)) continue;
+      const metadata = [roadmap.title, roadmap.slug.replace(/[-_]/g, ' '), roadmap.scope.audience,
+        ...roadmap.scope.inScope, ...roadmap.scope.entryAssumptions,
+        ...roadmap.scope.outcomes.map((outcome) => outcome.description)];
+      if (scoreValues(topic, metadata) < 40) continue;
+      const card = companionRelatedLearningCardSchema.safeParse({
+        kind: roadmap.kind === 'ROLE_BASED' ? 'ROADMAP' : 'SKILL', roadmapId: roadmap.id, slug: roadmap.slug,
+        title: safeLabel(roadmap.title, 200), href: `/roadmaps/${encodeURIComponent(roadmap.slug)}`,
+        reason: 'Phù hợp với chủ đề bạn đang hỏi.',
+      });
+      if (card.success) matches.set(roadmap.id, card.data);
+    }
+    if (matches.size >= COMPANION_BOUNDS.relatedCards) break;
+  }
+  return [...matches.values()].slice(0, COMPANION_BOUNDS.relatedCards);
+}
+
 function waitForAbort<T>(operation: () => Promise<T>, signal: AbortSignal): Promise<T> {
   if (signal.aborted) return Promise.reject(signal.reason ?? new Error('Aborted'));
   return new Promise((resolve, reject) => {
@@ -386,8 +430,14 @@ function waitForAbort<T>(operation: () => Promise<T>, signal: AbortSignal): Prom
   });
 }
 
-export async function retrieveCompanionKnowledge(query: string, signal: AbortSignal): Promise<CompanionKnowledgeBundle> {
-  if (Array.from(query).length > COMPANION_BOUNDS.textChars || !query.trim()) throw new Error('Invalid Companion retrieval query');
+export async function retrieveCompanionKnowledge(
+  query: string,
+  signal: AbortSignal,
+  options: { relatedQuery?: string } = {},
+): Promise<CompanionKnowledgeBundle> {
+  const relatedQuery = options.relatedQuery?.trim();
+  if (Array.from(query).length > COMPANION_BOUNDS.textChars || !query.trim()
+    || (relatedQuery && Array.from(relatedQuery).length > COMPANION_BOUNDS.textChars)) throw new Error('Invalid Companion retrieval query');
   if (isGreetingOrIdentityQuery(query)) return emptyBundle(query, 'NO_MATCH');
   let dataset: RoadmapDataset;
   try {
@@ -398,33 +448,47 @@ export async function retrieveCompanionKnowledge(query: string, signal: AbortSig
     return emptyBundle(query, 'SOURCE_UNAVAILABLE');
   }
 
-  const matches = candidateItems(dataset, query).slice(0, COMPANION_BOUNDS.supportingCards);
-  if (!matches.length || matches[0].score < 40) return emptyBundle(query, 'NO_MATCH');
+  const relatedLearning = relatedLearningFromCatalog(dataset, relatedQuery || query);
+  const matches = candidateItems(dataset, query).filter(candidate => candidate.score >= 40).slice(0, COMPANION_BOUNDS.supportingCards);
+  const relatedTopic = relatedQuery || query;
+  const sqlTopic = /\bsql\b/.test(normalize(relatedTopic));
+  const relatedMatches = candidateItems(dataset, relatedTopic).filter(candidate => candidate.score >= 40
+    && (!sqlTopic || /\b(?:sql|postgresql|mysql)\b/.test(normalize([candidate.item.title, ...(candidate.item.aliases ?? []), ...(candidate.item.tags ?? [])].join(' ')))))
+    .slice(0, COMPANION_BOUNDS.supportingCards);
+  if (!matches.length && !relatedMatches.length) {
+    return { ...emptyBundle(query, 'NO_MATCH'), ...(relatedLearning.length ? { relatedLearning } : {}) };
+  }
   const allowedUseBases = approvedUseBases();
   const passages: CompanionKnowledgePassage[] = [];
   const relatedResources: CompanionRelatedResourceCard[] = [];
   let unavailable = false;
-  const currentViews = await Promise.all(matches.map(async (candidate) => {
+  const allMatches = [...new Map([...matches, ...relatedMatches].map((candidate) => [candidate.item.id, candidate])).values()];
+  const currentViews = new Map<string, RoadmapItemView>();
+  await Promise.all(allMatches.map(async (candidate) => {
     try {
       const view = await waitForAbort(() => getPublicRoadmapItem(candidate.item.id, signal), signal);
       if (!isPublicItemView(view, candidate.item.id)) {
         unavailable = true;
-        return { candidate, view: null };
+        return;
       }
-      return { candidate, view };
+      currentViews.set(candidate.item.id, view);
     } catch (error) {
       if (signal.aborted) throw error;
       unavailable = true;
-      return { candidate, view: null };
     }
   }));
 
-  for (const { candidate, view } of currentViews) {
+  for (const candidate of relatedMatches) {
+    const view = currentViews.get(candidate.item.id);
+    if (view) relatedResources.push(...projectRelatedResources(candidate.item.id, view));
+  }
+
+  for (const candidate of matches) {
+    const view = currentViews.get(candidate.item.id);
     if (!view) {
       unavailable = true;
       continue;
     }
-    relatedResources.push(...projectRelatedResources(candidate.item.id, view));
     if (hashItem(view.item) !== hashItem(candidate.item)) {
       unavailable = true;
       continue;
@@ -444,7 +508,15 @@ export async function retrieveCompanionKnowledge(query: string, signal: AbortSig
   const uniqueRelated = dedupeRelatedResources(relatedResources);
   const uniquePassages = passages.slice(0, COMPANION_BOUNDS.passages);
   const retrievalReason = uniquePassages.length ? 'MATCH' : unavailable ? 'SOURCE_UNAVAILABLE' : 'NO_MATCH';
-  return companionKnowledgeBundleSchema.parse({ query, passages: uniquePassages, relatedResources: uniqueRelated, retrievalReason });
+  return companionKnowledgeBundleSchema.parse({ query, passages: uniquePassages, relatedResources: uniqueRelated,
+    ...(relatedLearning.length ? { relatedLearning } : {}), retrievalReason });
+}
+
+export async function lookupCompanionRoadmaps(query: string, signal: AbortSignal): Promise<CompanionRelatedLearningCard[]> {
+  if (Array.from(query).length > COMPANION_BOUNDS.textChars || !query.trim()) throw new Error('Invalid Companion catalog query');
+  if (isGreetingOrIdentityQuery(query)) return [];
+  const snapshot = await waitForAbort(() => getPublicRoadmapCatalog(signal), signal);
+  return relatedLearningFromCatalog(snapshot.dataset, query);
 }
 
 const STALE_CITATION_TEXT = 'Không thể xác minh nguồn NexEdu vì nội dung đã thay đổi trong khi tạo câu trả lời.';
@@ -469,7 +541,7 @@ export async function projectCompanionAnswer(
   const itemIds = [...new Set([...usedPassages.map((passage) => passage.target.itemId), ...bundle.relatedResources.map((resource) => resource.itemId)])];
   let catalog: RoadmapDataset | null = null;
   let catalogUnavailable = false;
-  if (itemIds.length) {
+  if (itemIds.length || bundle.relatedLearning?.length) {
     try {
       catalog = (await waitForAbort(() => getPublicRoadmapCatalog(signal), signal)).dataset;
     } catch (error) {
@@ -529,17 +601,30 @@ export async function projectCompanionAnswer(
     const view = currentViews.get(card.itemId);
     return view ? projectRelatedResources(card.itemId, view).filter((current) => current.resourceId === card.resourceId) : [];
   }));
+  const relatedLearning = bundle.relatedLearning?.flatMap((card) => {
+    const current = catalog?.roadmaps.find((roadmap) => roadmap.id === card.roadmapId);
+    if (!current || current.status !== 'SUPPORTED' || current.slug !== card.slug
+      || (card.kind === 'ROADMAP' ? current.kind !== 'ROLE_BASED' : current.kind !== 'SKILL_BASED')) return [];
+    const parsed = companionRelatedLearningCardSchema.safeParse({ ...card, title: safeLabel(current.title, 200),
+      href: `/roadmaps/${encodeURIComponent(current.slug)}` });
+    return parsed.success ? [parsed.data] : [];
+  });
 
   const groundingStatus = groundedRefs.length
     ? 'GROUNDED'
     : staleCitation ? 'SOURCE_UNAVAILABLE' : parsedDraft.data.groundingStatus;
-  return companionAnswerSchema.parse({ blocks, supportingSources, relatedResources, groundingStatus });
+  return companionAnswerSchema.parse({ blocks, supportingSources, relatedResources,
+    ...(bundle.relatedLearning ? { relatedLearning } : {}), groundingStatus });
 }
 
 @Injectable()
 export class CompanionGrounding {
-  retrieveCompanionKnowledge(query: string, signal: AbortSignal) {
-    return retrieveCompanionKnowledge(query, signal);
+  lookupCompanionRoadmaps(query: string, signal: AbortSignal) {
+    return lookupCompanionRoadmaps(query, signal);
+  }
+
+  retrieveCompanionKnowledge(query: string, signal: AbortSignal, options?: { relatedQuery?: string }) {
+    return retrieveCompanionKnowledge(query, signal, options);
   }
 
   projectCompanionAnswer(draft: CompanionDraftAnswer, bundle: CompanionKnowledgeBundle, signal: AbortSignal) {

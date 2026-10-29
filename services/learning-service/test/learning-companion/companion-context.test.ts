@@ -44,6 +44,29 @@ describe('Companion context resolver', () => {
     expect(publicItem).toHaveBeenCalledWith('new-course-owned-id', signal);
   });
 
+  it('resolves only current public Role roadmaps as bounded local-only context', async () => {
+    const catalog = vi.fn().mockResolvedValue({ dataset: { items: [], roadmaps: [
+      { id: 'backend-role', slug: 'backend-engineer', kind: 'ROLE_BASED', title: 'Backend Engineer', description: 'Build backend services', status: 'SUPPORTED', placements: [] },
+      { id: 'sql-skill', slug: 'sql-basics', kind: 'SKILL_BASED', title: 'SQL Basics', description: 'Relational queries', status: 'SUPPORTED', placements: [] },
+      { id: 'old-role', slug: 'old-role', kind: 'ROLE_BASED', title: 'Old Role', description: 'Retired', status: 'RETIRED', placements: [] },
+    ] } });
+    const publicItem = vi.fn();
+    const resolver = new CompanionContextResolver({ roadmaps: { list: vi.fn(), get: vi.fn() }, catalog, publicItem });
+
+    const result = await resolver.resolveCompanionContexts(actor, [
+      { kind: 'PUBLIC_ROADMAP', id: 'backend-role' },
+      { kind: 'PUBLIC_ROADMAP', id: 'sql-skill' },
+      { kind: 'PUBLIC_ROADMAP', id: 'old-role' },
+    ], signal);
+
+    expect(result.contexts).toEqual([expect.objectContaining({
+      ref: { kind: 'PUBLIC_ROADMAP', id: 'backend-role' }, title: 'Backend Engineer',
+      providerDisposition: 'LOCAL_ONLY', sourceSummary: [{ id: 'backend-role', kind: 'ROADMAP', locator: 'published Role roadmap metadata' }],
+    })]);
+    expect(result.rejected).toEqual([{ index: 1, reason: 'NOT_FOUND_OR_UNAVAILABLE' }, { index: 2, reason: 'NOT_FOUND_OR_UNAVAILABLE' }]);
+    expect(publicItem).not.toHaveBeenCalled();
+  });
+
   it('rejects changed snapshots and keeps the source policy off after a fresh resolve', async () => {
     const item = { id: 'new-course-owned-id', title: 'Current Java Basics', summary: 'Current published summary', content: { sourceIds: ['source-1'] } };
     const resolver = new CompanionContextResolver({
@@ -504,6 +527,8 @@ describe('Companion My Roadmap Chat Integration', () => {
           phase: 'PREPARED',
           goal: 'Lộ trình Golang Backend',
           operatorRequestId: opReqId,
+          expectedRevision: 7,
+          operatorConsent: { termsVersion: 'operator-terms-v2', profileVersion: 'operator-profile-v3', accepted: true },
         },
       },
     };
@@ -521,6 +546,9 @@ describe('Companion My Roadmap Chat Integration', () => {
       requestId: opReqId,
       phase: 'PREPARED',
       reviewedGoal: 'Lộ trình Golang Backend',
+      recoveryAvailable: true,
+      expectedRevision: 7,
+      operatorConsent: { termsVersion: 'operator-terms-v2', profileVersion: 'operator-profile-v3', accepted: true },
     });
     expect(view.actionRef).toBeUndefined();
   });

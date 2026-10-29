@@ -16,7 +16,13 @@ const cookieJar = vi.hoisted(() => {
 });
 vi.mock('next/headers', () => ({ cookies: async () => cookieJar }));
 
-import { callApi } from './api-client';
+import {
+  callApi,
+  fetchAuthenticatedCompanionAttachment,
+  fetchAuthenticatedMedia,
+  uploadAuthenticatedCompanionAttachment,
+  uploadAuthenticatedMedia,
+} from './api-client';
 import { refreshAuthSession } from '@/lib/auth/server-session';
 
 it('normalizes a timeout while reading the response body into a recoverable API error', async () => {
@@ -39,7 +45,91 @@ function accessToken(expiresInSeconds = 600) {
   return `header.${payload}.signature`;
 }
 
+function sessionExpiresAt() {
+  return new Date(Date.now() + 60 * 60 * 1000).toISOString();
+}
+
 describe('callApi response contract', () => {
+  it('does not rotate session cookies or retry a protected read after an owner 401', async () => {
+    cookieJar.values.set('accessToken', accessToken());
+    cookieJar.values.set('refreshToken', 'current-refresh');
+    const unauthorized = { success: false, code: 401, message: 'Session expired', data: null, trace_id: 'trace-401' };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(unauthorized), { status: 401 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ success: true, data: {
+        accessToken: accessToken(), refreshToken: 'rotated-refresh', session: { persistence: 'session', expiresAt: sessionExpiresAt() },
+      } })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ success: true, code: 200, message: 'OK', data: {}, trace_id: '' })));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(callApi('/profile', { method: 'GET' }, true)).resolves.toEqual(unauthorized);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(cookieJar.values.get('refreshToken')).toBe('current-refresh');
+    expect(cookieJar.set).not.toHaveBeenCalled();
+  });
+
+  it('does not refresh a protected BFF read when its access cookie is absent', async () => {
+    cookieJar.values.set('refreshToken', 'missing-access-refresh');
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ success: true, data: {
+        accessToken: accessToken(), refreshToken: 'rotated-refresh', session: { persistence: 'session', expiresAt: sessionExpiresAt() },
+      } })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ success: true, code: 200, message: 'OK', data: {}, trace_id: '' })));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(callApi('/profile', { method: 'GET' }, true)).resolves.toMatchObject({ success: false, code: 401 });
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(cookieJar.values.get('refreshToken')).toBe('missing-access-refresh');
+    expect(cookieJar.set).not.toHaveBeenCalled();
+  });
+
+  it('does not refresh or replay a protected media read after 401', async () => {
+    cookieJar.values.set('accessToken', accessToken());
+    cookieJar.values.set('refreshToken', 'media-read-refresh');
+    const fetchMock = vi.fn().mockResolvedValue(new Response('{}', { status: 401 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const response = await fetchAuthenticatedMedia('media-1', null, new AbortController().signal);
+
+    expect(response.status).toBe(401);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(cookieJar.values.get('refreshToken')).toBe('media-read-refresh');
+    expect(cookieJar.set).not.toHaveBeenCalled();
+  });
+
+  it('does not refresh or replay a protected companion read after 401', async () => {
+    cookieJar.values.set('accessToken', accessToken());
+    cookieJar.values.set('refreshToken', 'companion-read-refresh');
+    const fetchMock = vi.fn().mockResolvedValue(new Response('{}', { status: 401 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const response = await fetchAuthenticatedCompanionAttachment('conversation-1', 'attachment-1', new AbortController().signal);
+
+    expect(response.status).toBe(401);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(cookieJar.values.get('refreshToken')).toBe('companion-read-refresh');
+    expect(cookieJar.set).not.toHaveBeenCalled();
+  });
+
+  it.each(['media', 'companion'] as const)('does not refresh before a near-expiry %s upload', async (kind) => {
+    cookieJar.values.set('accessToken', accessToken(30));
+    cookieJar.values.set('refreshToken', `${kind}-upload-refresh`);
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const request = new Request('http://localhost/upload', { method: 'PUT', body: 'payload' });
+
+    const response = kind === 'media'
+      ? await uploadAuthenticatedMedia('media-1', request)
+      : await uploadAuthenticatedCompanionAttachment('conversation-1', 'attachment-1', request);
+
+    expect(response.status).toBe(401);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(cookieJar.values.get('refreshToken')).toBe(`${kind}-upload-refresh`);
+    expect(cookieJar.set).not.toHaveBeenCalled();
+  });
+
   it('normalizes a gateway JSON error that is not an ApiResponse envelope', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(
       JSON.stringify({ message: 'An invalid response was received from the upstream server', request_id: 'gateway-request' }),
@@ -91,20 +181,16 @@ describe('refresh cookie persistence', () => {
   it('keeps a session refresh cookie non-persistent when the owner rotates it', async () => {
     cookieJar.values.set('accessToken', accessToken());
     cookieJar.values.set('refreshToken', 'old-refresh-session');
-    const responses = [
-      new Response('{}', { status: 401 }),
-      new Response(JSON.stringify({
+    const responses = [new Response(JSON.stringify({
         success: true,
         code: 200,
         message: 'OK',
-        data: { accessToken: accessToken(), refreshToken: 'new-refresh', session: { persistence: 'session', expiresAt: '2026-10-28T00:00:00.000Z' } },
+        data: { accessToken: accessToken(), refreshToken: 'new-refresh', session: { persistence: 'session', expiresAt: sessionExpiresAt() } },
         trace_id: '',
-      })),
-      new Response(JSON.stringify({ success: true, code: 200, message: 'OK', data: {}, trace_id: '' })),
-    ];
+      }))];
     vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => responses.shift()));
 
-    await callApi('/profile', { method: 'GET' }, true);
+    await refreshAuthSession();
 
     const refreshWrite = cookieJar.set.mock.calls.find(([name, value]) => name === 'refreshToken' && value === 'new-refresh');
     expect(refreshWrite?.[2]).not.toHaveProperty('maxAge');
@@ -114,16 +200,12 @@ describe('refresh cookie persistence', () => {
     cookieJar.values.set('accessToken', accessToken());
     cookieJar.values.set('refreshToken', 'old-refresh-persistent');
     const expiresAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
-    const responses = [
-      new Response('{}', { status: 401 }),
-      new Response(JSON.stringify({ success: true, code: 200, message: 'OK', data: {
+    const responses = [new Response(JSON.stringify({ success: true, code: 200, message: 'OK', data: {
         accessToken: accessToken(), refreshToken: 'new-refresh', session: { persistence: 'persistent', expiresAt },
-      }, trace_id: '' })),
-      new Response(JSON.stringify({ success: true, code: 200, message: 'OK', data: {}, trace_id: '' })),
-    ];
+      }, trace_id: '' }))];
     vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => responses.shift()));
 
-    await callApi('/profile', { method: 'GET' }, true);
+    await refreshAuthSession();
 
     const refreshWrite = cookieJar.set.mock.calls.find(([name, value]) => name === 'refreshToken' && value === 'new-refresh');
     expect(refreshWrite?.[2].maxAge).toBeGreaterThan(0);
@@ -133,12 +215,11 @@ describe('refresh cookie persistence', () => {
   it.each([409, 503])('preserves the old cookie when refresh returns transient HTTP %s', async (status) => {
     cookieJar.values.set('accessToken', accessToken());
     cookieJar.values.set('refreshToken', 'old-refresh');
-    const responses = [new Response('{}', { status: 401 }), new Response('{}', { status })];
+    const responses = [new Response('{}', { status })];
     vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => responses.shift()));
 
-    const result = await callApi('/profile', { method: 'GET' }, true);
+    await expect(refreshAuthSession()).rejects.toThrow('Authentication temporarily unavailable');
 
-    expect(result.code).toBe(503);
     expect(cookieJar.values.get('refreshToken')).toBe('old-refresh');
     expect(cookieJar.set).not.toHaveBeenCalledWith('refreshToken', '', expect.objectContaining({ maxAge: 0 }));
   });
@@ -146,13 +227,10 @@ describe('refresh cookie persistence', () => {
   it('clears cookies only when the Auth owner confirms the session is invalid', async () => {
     cookieJar.values.set('accessToken', accessToken());
     cookieJar.values.set('refreshToken', 'revoked-refresh');
-    const responses = [
-      new Response('{}', { status: 401 }),
-      new Response(JSON.stringify({ success: false, code: 401, data: { reason: 'SESSION_INVALID' } }), { status: 401 }),
-    ];
+    const responses = [new Response(JSON.stringify({ success: false, code: 401, data: { reason: 'SESSION_INVALID' } }), { status: 401 })];
     vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => responses.shift()));
 
-    await callApi('/profile', { method: 'GET' }, true);
+    await refreshAuthSession();
 
     expect(cookieJar.values.has('refreshToken')).toBe(false);
   });
@@ -160,50 +238,43 @@ describe('refresh cookie persistence', () => {
   it('preserves cookies when an auth rejection lacks a definitive invalid-session reason', async () => {
     cookieJar.values.set('accessToken', accessToken());
     cookieJar.values.set('refreshToken', 'possibly-current-refresh');
-    const responses = [new Response('{}', { status: 401 }), new Response('{}', { status: 401 })];
+    const responses = [new Response('{}', { status: 401 })];
     vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => responses.shift()));
 
-    const result = await callApi('/profile', { method: 'GET' }, true);
+    await expect(refreshAuthSession()).rejects.toThrow('Authentication temporarily unavailable');
 
-    expect(result.code).toBe(503);
     expect(cookieJar.values.get('refreshToken')).toBe('possibly-current-refresh');
   });
 
-  it('coalesces concurrent refreshes for the same refresh token', async () => {
-    cookieJar.values.set('accessToken', accessToken());
+  it('coalesces concurrent explicit session refreshes', async () => {
     cookieJar.values.set('refreshToken', 'shared-refresh');
     let refreshCalls = 0;
     let finishRefresh!: (response: Response) => void;
     const refreshResponse = new Promise<Response>((resolve) => { finishRefresh = resolve; });
-    let resourceCalls = 0;
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       if (String(input).endsWith('/auth/refresh')) {
         refreshCalls += 1;
         return refreshResponse;
       }
-      resourceCalls += 1;
-      return resourceCalls <= 2
-        ? new Response('{}', { status: 401 })
-        : new Response(JSON.stringify({ success: true, code: 200, message: 'OK', data: {}, trace_id: '' }));
+      throw new Error('unexpected non-refresh request');
     }));
 
-    const requests = Promise.all([
-      callApi('/profile/one', { method: 'GET' }, true),
-      callApi('/profile/two', { method: 'GET' }, true),
-    ]);
+    const requests = Promise.all([refreshAuthSession(), refreshAuthSession()]);
     await new Promise((resolve) => setTimeout(resolve, 20));
     const observedRefreshCalls = refreshCalls;
     finishRefresh(new Response(JSON.stringify({
       success: true,
       code: 200,
       message: 'OK',
-      data: { accessToken: accessToken(601), refreshToken: 'rotated-refresh', session: { persistence: 'session', expiresAt: '2026-10-28T00:00:00.000Z' } },
+      data: { accessToken: accessToken(601), refreshToken: 'rotated-refresh', session: { persistence: 'session', expiresAt: sessionExpiresAt() } },
       trace_id: '',
     })));
-    await requests;
+    const [firstToken, secondToken] = await requests;
 
     expect(observedRefreshCalls).toBe(1);
     expect(cookieJar.set.mock.calls.filter(([name, value]) => name === 'refreshToken' && value === 'rotated-refresh')).toHaveLength(2);
+    expect(firstToken).toBeTruthy();
+    expect(secondToken).toBe(firstToken);
   });
 
   it('reuses the recent winner for a stale cookie snapshot in the same Web process', async () => {
@@ -212,7 +283,7 @@ describe('refresh cookie persistence', () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ success: true, code: 200, message: 'OK', data: {
       accessToken: accessToken(601),
       refreshToken: 'winner-refresh-token',
-      session: { persistence: 'session', expiresAt: '2026-10-28T00:00:00.000Z' },
+      session: { persistence: 'session', expiresAt: sessionExpiresAt() },
     }, trace_id: '' })));
     vi.stubGlobal('fetch', fetchMock);
 
@@ -223,4 +294,13 @@ describe('refresh cookie persistence', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(cookieJar.values.get('refreshToken')).toBe('winner-refresh-token');
   });
+});
+
+
+it('redacts upstream server failure messages and data without reporting success', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+    success: false, code: 503, message: 'SQL provider password=private', data: { secret: 'private' }, trace_id: 'trace-safe',
+  }), { status: 503 })));
+  await expect(callApi('/payment')).resolves.toEqual({ success: false, code: 503,
+    message: unavailableMessage, data: null, trace_id: 'trace-safe' });
 });

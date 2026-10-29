@@ -60,6 +60,43 @@ export interface AuthSessionProjection {
   user: AuthUser;
   /** One-way hash of the verified access JWT; UI marker only, never a credential. */
   sessionRevision: string;
+  currentSessionId?: string | null;
+}
+
+export type AuthSessionMethod = 'PASSWORD' | 'GOOGLE' | 'REGISTRATION_OTP' | 'LEGACY';
+
+export interface AuthSessionSummary {
+  id: string;
+  method: AuthSessionMethod;
+  deviceLabel: string;
+  createdAt: string;
+  lastSeenAt: string;
+  expiresAt: string;
+  isCurrent: boolean;
+}
+
+export interface AuthSessionList {
+  items: AuthSessionSummary[];
+  nextCursor: string | null;
+}
+
+export interface AuthSessionRevocation {
+  revoked: true;
+  currentSessionRevoked: boolean;
+  accessResidualSeconds: number;
+}
+
+export interface AuthSecurityHistoryItem {
+  id: string;
+  action: string;
+  method: string | null;
+  outcome: 'SUCCESS';
+  occurredAt: string;
+}
+
+export interface AuthSecurityHistory {
+  items: AuthSecurityHistoryItem[];
+  nextCursor: string | null;
 }
 
 export interface AuthSecurityState {

@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   verifyToken: vi.fn(),
   setSession: vi.fn(),
   deleteSession: vi.fn(),
+  writeAuditLog: vi.fn(),
 }));
 
 vi.mock('../../src/auth/google-oauth.js', async (importOriginal) => ({
@@ -24,6 +25,7 @@ vi.mock('../../src/lib/env.js', () => ({
     GOOGLE_CLIENT_SECRET: 'client-secret',
     GOOGLE_REDIRECT_URL: 'http://localhost:8000/auth/google/callback',
     WEB_APP_URL: 'http://localhost:3000',
+    AUTH_OTP_SECRET: 'development-test-secret-at-least-32-bytes',
   }),
 }));
 vi.mock('../../src/lib/jwt.js', () => ({ generateTokenPair: mocks.generateTokenPair, verifyToken: mocks.verifyToken }));
@@ -36,11 +38,14 @@ vi.mock('../../src/lib/redis.js', () => ({
 }));
 vi.mock('@lms/db-prisma', () => ({ withRetry: (operation: () => unknown) => operation() }));
 vi.mock('@lms/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
+vi.mock('../../src/lib/audit', () => ({ writeAuditLog: mocks.writeAuditLog }));
 
 function createPrismaMock() {
   return {
-    user: { findUnique: vi.fn(), findMany: vi.fn(), create: vi.fn(), update: vi.fn() },
+    user: { findUnique: vi.fn(), findMany: vi.fn(), create: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
     refreshToken: { create: vi.fn() },
+    authSession: { create: vi.fn(), findFirst: vi.fn(), updateMany: vi.fn() },
+    notificationOutbox: { upsert: vi.fn() },
     googleOAuthState: { create: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn() },
     googleOAuthIdentity: { findUnique: vi.fn(), create: vi.fn() },
     googleOAuthHandoff: { create: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn() },
@@ -48,6 +53,21 @@ function createPrismaMock() {
     $executeRawUnsafe: vi.fn(),
     $transaction: vi.fn(),
   };
+}
+
+function mockEmailVerificationUpdate(prisma: ReturnType<typeof createPrismaMock>, user: { id: string; emailVerifiedAt: Date | null }) {
+  prisma.user.update.mockImplementation(async ({ where, data }) => {
+    if (where.id !== user.id || (where.emailVerifiedAt === null && user.emailVerifiedAt !== null)) {
+      throw Object.assign(new Error('No record was found for an update'), { code: 'P2025' });
+    }
+    Object.assign(user, data);
+    return user;
+  });
+  prisma.user.updateMany.mockImplementation(async ({ where, data }) => {
+    if (where.id !== user.id || where.emailVerifiedAt !== null || user.emailVerifiedAt !== null) return { count: 0 };
+    Object.assign(user, data);
+    return { count: 1 };
+  });
 }
 
 describe('AuthService Google OAuth boundary', () => {
@@ -67,12 +87,17 @@ describe('AuthService Google OAuth boundary', () => {
     });
     mocks.generateTokenPair.mockReturnValue({ accessToken: 'access-token', refreshToken: 'refresh-token' });
     mocks.verifyToken.mockReturnValue({ userId: 'user-1', type: 'access' });
+    mocks.writeAuditLog.mockImplementation(async (input: { action: string }) => ({ id: `audit-${input.action}` }));
+    prisma.authSession.create.mockResolvedValue({ id: 'session-google' });
+    prisma.authSession.updateMany.mockResolvedValue({ count: 1 });
+    prisma.notificationOutbox.upsert.mockResolvedValue({ id: 'outbox-google' });
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ id_token: 'signed-google-token' }) }));
   });
 
   afterEach(() => {
     vi.unstubAllGlobals();
-  vi.unstubAllEnvs();
+    vi.unstubAllEnvs();
+    vi.useRealTimers();
     expect(globalThis.fetch === originalFetch).toBe(true);
   });
 
@@ -191,36 +216,75 @@ describe('AuthService Google OAuth boundary', () => {
     expect(prisma.googleOAuthState.create).not.toHaveBeenCalled();
   });
 
-  it('links a Google subject only during a session-bound handoff exchange', async () => {
+  it.each([
+    { emailVerifiedAt: null, providerEmail: 'learner@example.test', shouldVerifyEmail: true },
+    { emailVerifiedAt: new Date('2026-01-01T00:00:00Z'), providerEmail: 'learner@example.test', shouldVerifyEmail: true },
+    { emailVerifiedAt: null, providerEmail: 'other@example.test', shouldVerifyEmail: false },
+  ])('links and safely repeats a session-bound handoff with verification state %s', async ({ emailVerifiedAt, providerEmail, shouldVerifyEmail }) => {
     const sessionRevision = hashOAuthSecret('access-token');
-    prisma.googleOAuthHandoff.findUnique.mockResolvedValue({
-      id: 'link-handoff', intent: 'LINK', userId: 'user-1', authVersion: 1, sessionRevision,
-      reauthChallengeId: 'reauth-1', providerSubject: 'google-subject', providerEmail: 'learner@example.test',
-      returnTo: '/profile?tab=security', expiresAt: new Date(Date.now() + 60_000), consumedAt: null,
-    });
-    prisma.googleOAuthHandoff.updateMany.mockResolvedValue({ count: 1 });
-    prisma.user.findUnique.mockResolvedValue({
+    const user = {
       id: 'user-1', email: 'learner@example.test', name: 'Learner', username: 'learner', avatar: null,
-      password: 'password-hash', passwordSetAt: new Date(), emailVerifiedAt: null, authVersion: 1,
+      password: 'password-hash', passwordSetAt: new Date(), emailVerifiedAt, authVersion: 1,
       role: 'LEARNER', status: 'ACTIVE',
-    });
+    };
+    let identity: { id: string; provider: string; providerSubject: string; userId: string; email: string } | null = null;
+    let verificationAfterFirstLink: Date | null = emailVerifiedAt;
+    mockEmailVerificationUpdate(prisma, user);
+    prisma.googleOAuthHandoff.findUnique.mockImplementation(async ({ where }) => ({
+      id: where.codeHash, codeHash: where.codeHash, intent: 'LINK', userId: 'user-1', authVersion: 1, sessionRevision,
+      reauthChallengeId: 'reauth-1', providerSubject: 'google-subject', providerEmail,
+      returnTo: '/profile?tab=security', expiresAt: new Date(Date.now() + 60_000), consumedAt: null,
+    }));
+    prisma.googleOAuthHandoff.updateMany.mockResolvedValue({ count: 1 });
+    prisma.user.findUnique.mockImplementation(async () => user);
     prisma.authChallenge.findUnique.mockResolvedValue({
       id: 'reauth-1', purpose: 'REAUTH', consumedAt: new Date(), userId: 'user-1',
       authVersion: 1, sessionRevision,
     });
-    prisma.googleOAuthIdentity.findUnique.mockResolvedValue(null);
-    prisma.user.findMany.mockResolvedValue([{ id: 'user-1', email: 'learner@example.test' }]);
-
-    const response = await service.exchangeGoogleHandoff({
-      handoff: 'raw-handoff',
-      req: { headers: { authorization: 'Bearer access-token', 'x-user-id': 'user-1' } } as any,
-      traceId: 'trace-link-exchange',
+    prisma.googleOAuthIdentity.findUnique.mockImplementation(async () => identity);
+    prisma.googleOAuthIdentity.create.mockImplementation(async ({ data }) => {
+      identity = { id: 'identity-1', ...data };
+      return identity;
     });
+    prisma.user.findMany.mockResolvedValue(shouldVerifyEmail ? [{ id: 'user-1', email: user.email }] : []);
 
-    expect(response.data).toEqual({ linked: true, returnTo: '/profile?tab=security' });
-    expect(prisma.googleOAuthIdentity.create).toHaveBeenCalledWith({ data: {
-      provider: 'GOOGLE', providerSubject: 'google-subject', userId: 'user-1', email: 'learner@example.test',
-    } });
+    for (const attempt of [1, 2]) {
+      const response = await service.exchangeGoogleHandoff({
+        handoff: `raw-handoff-${attempt}`,
+        req: { headers: { authorization: 'Bearer access-token', 'x-user-id': 'user-1' } } as any,
+        traceId: `trace-link-exchange-${attempt}`,
+      });
+
+      expect(response.data).toEqual({ linked: true, returnTo: '/profile?tab=security' });
+      if (attempt === 1) verificationAfterFirstLink = user.emailVerifiedAt;
+      else expect(user.emailVerifiedAt).toBe(verificationAfterFirstLink);
+    }
+
+    expect(identity).toMatchObject({ id: 'identity-1', provider: 'GOOGLE', providerSubject: 'google-subject', userId: 'user-1' });
+    expect(prisma.googleOAuthIdentity.create).toHaveBeenCalledTimes(1);
+    expect(mocks.writeAuditLog).toHaveBeenCalledTimes(1);
+    expect(mocks.writeAuditLog).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'USER_GOOGLE_LINKED', resourceType: 'USER', resourceId: 'user-1',
+    }), prisma);
+    expect(prisma.notificationOutbox.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { eventId: 'audit-USER_GOOGLE_LINKED' },
+      create: expect.objectContaining({
+        recipientUserId: 'user-1', sourceResourceType: 'USER', sourceResourceId: 'user-1',
+        metadata: { securityEventType: 'GOOGLE_LINKED', recipientEmailSnapshot: 'learner@example.test' },
+      }),
+    }));
+    expect(prisma.user.updateMany).toHaveBeenCalledTimes(shouldVerifyEmail ? 2 : 0);
+    if (shouldVerifyEmail) {
+      expect(prisma.user.updateMany).toHaveBeenNthCalledWith(1, {
+        where: { id: 'user-1', emailVerifiedAt: null }, data: { emailVerifiedAt: expect.any(Date) },
+      });
+      expect(prisma.user.updateMany).toHaveBeenNthCalledWith(2, {
+        where: { id: 'user-1', emailVerifiedAt: null }, data: { emailVerifiedAt: expect.any(Date) },
+      });
+    }
+    if (emailVerifiedAt) expect(user.emailVerifiedAt).toBe(emailVerifiedAt);
+    else if (shouldVerifyEmail) expect(user.emailVerifiedAt).toBeInstanceOf(Date);
+    else expect(user.emailVerifiedAt).toBeNull();
     expect(prisma.refreshToken.create).not.toHaveBeenCalled();
     expect(mocks.generateTokenPair).not.toHaveBeenCalled();
   });
@@ -270,35 +334,78 @@ describe('AuthService Google OAuth boundary', () => {
     expect(new URL(destination).searchParams.get('returnTo')).toBe('/learning-packs/java?catalogVersion=2');
   });
 
-  it('creates a one-time handoff for an active existing account without exposing tokens', async () => {
+  it('aggregates callback diagnostics for unknown attacker-controlled state values', async () => {
+    const diagnostic = vi.spyOn(service as any, 'writeAuthFailureDiagnostic').mockResolvedValue(undefined);
+    prisma.googleOAuthState.findUnique.mockResolvedValue(null);
+
+    await service.googleCallbackFailureRedirect('callback_failed', 'untrusted-state-one', 'trace-google-invalid-one');
+    await service.googleCallbackFailureRedirect('callback_failed', 'untrusted-state-two', 'trace-google-invalid-two');
+
+    expect(diagnostic).toHaveBeenNthCalledWith(1, 'anonymous-google-callback', 'GOOGLE_CALLBACK', 'OAUTH_CALLBACK_FAILED', 'trace-google-invalid-one');
+    expect(diagnostic).toHaveBeenNthCalledWith(2, 'anonymous-google-callback', 'GOOGLE_CALLBACK', 'OAUTH_CALLBACK_FAILED', 'trace-google-invalid-two');
+  });
+
+  it('keys LINK callback diagnostics by the stored account after looking up state', async () => {
+    const diagnostic = vi.spyOn(service as any, 'writeAuthFailureDiagnostic').mockResolvedValue(undefined);
     prisma.googleOAuthState.findUnique.mockResolvedValue({
-      id: 'state-1', stateHash: 'state-hash', nonceHash: 'nonce-hash', codeVerifierHash: hashOAuthSecret('raw-code-verifier'),
-      intent: 'LOGIN', userId: null, returnTo: '/dashboard', expiresAt: new Date(Date.now() + 60_000), consumedAt: null,
+      id: 'link-state', intent: 'LINK', userId: 'user-1', origin: 'LOGIN', returnTo: '/profile?tab=security',
+      expiresAt: new Date(Date.now() + 60_000), consumedAt: null,
     });
+    prisma.googleOAuthState.updateMany.mockResolvedValue({ count: 1 });
+
+    await service.googleCallbackFailureRedirect('cancelled', 'valid-link-state', 'trace-google-link-cancelled');
+
+    expect(diagnostic).toHaveBeenCalledWith('user-1', 'GOOGLE_CALLBACK', 'OAUTH_CANCELLED', 'trace-google-link-cancelled');
+  });
+
+  it.each([null, new Date('2026-01-01T00:00:00Z')])('creates repeat handoffs for an existing account with verification %s', async (emailVerifiedAt) => {
+    const user = {
+      id: 'user-1', email: 'learner@example.test', name: 'Learner', username: 'learner',
+      role: 'STUDENT', status: 'ACTIVE', authVersion: 0, emailVerifiedAt,
+    };
+    const states = ['raw-state-1', 'raw-state-2', 'raw-state-3'].map((state, index) => ({
+      id: `state-${index + 1}`, stateHash: hashOAuthSecret(state), nonceHash: 'nonce-hash',
+      codeVerifierHash: hashOAuthSecret('raw-code-verifier'), intent: 'LOGIN', userId: null,
+      returnTo: '/dashboard', expiresAt: new Date(Date.now() + 60_000), consumedAt: null,
+    }));
+    let verificationAfterFirstLogin: Date | null = emailVerifiedAt;
+    mockEmailVerificationUpdate(prisma, user);
+    prisma.googleOAuthState.findUnique.mockImplementation(async ({ where }) => states.find(({ stateHash }) => stateHash === where.stateHash) ?? null);
     prisma.googleOAuthState.updateMany.mockResolvedValue({ count: 1 });
     mocks.verifyGoogleIdToken.mockResolvedValue({
       sub: 'google-subject-1', email: 'learner@example.test', emailVerified: true, name: 'Learner', picture: null,
     });
     prisma.googleOAuthIdentity.findUnique.mockResolvedValue({ userId: 'user-1' });
-    prisma.user.findUnique.mockResolvedValue({
-      id: 'user-1', email: 'learner@example.test', name: 'Learner', username: 'learner', role: 'STUDENT', status: 'ACTIVE', authVersion: 0,
-    });
-    prisma.googleOAuthIdentity.create.mockResolvedValue({ id: 'identity-1' });
+    prisma.user.findUnique.mockImplementation(async () => user);
     prisma.googleOAuthHandoff.create.mockResolvedValue({ id: 'handoff-1' });
 
-    const result = await service.completeGoogleCallback({
-      code: 'google-code', state: 'raw-state', codeVerifier: 'raw-code-verifier', traceId: 'trace-google-2',
-    });
+    for (const [index, state] of ['raw-state-1', 'raw-state-2', 'raw-state-3'].entries()) {
+      const result = await service.completeGoogleCallback({
+        code: `google-code-${index + 1}`, state, codeVerifier: 'raw-code-verifier', traceId: `trace-google-${index + 1}`,
+      });
 
-    expect(result.redirectUrl).toMatch(/^http:\/\/localhost:3000\/auth\/google\/callback\?handoff=/);
-    const callbackUrl = new URL(result.redirectUrl);
-    expect(callbackUrl.searchParams.get('oauthCookieName')).toBe('oauth_google_pkce_raw-state');
-    expect(callbackUrl.searchParams.get('oauthOrigin')).toBe('LOGIN');
-    expect(callbackUrl.searchParams.get('returnTo')).toBe('/dashboard');
-    expect(result.redirectUrl).not.toContain('access-token');
-    expect(result.redirectUrl).not.toContain('refresh-token');
+      expect(result.redirectUrl).toMatch(/^http:\/\/localhost:3000\/auth\/google\/callback\?handoff=/);
+      const callbackUrl = new URL(result.redirectUrl);
+      expect(callbackUrl.searchParams.get('oauthCookieName')).toBe(`oauth_google_pkce_${state}`);
+      expect(callbackUrl.searchParams.get('oauthOrigin')).toBe('LOGIN');
+      expect(callbackUrl.searchParams.get('returnTo')).toBe('/dashboard');
+      expect(result.redirectUrl).not.toContain('access-token');
+      expect(result.redirectUrl).not.toContain('refresh-token');
+      if (index === 0) verificationAfterFirstLogin = user.emailVerifiedAt;
+      else expect(user.emailVerifiedAt).toBe(verificationAfterFirstLogin);
+    }
+
     expect(prisma.googleOAuthIdentity.create).not.toHaveBeenCalled();
-    expect(prisma.googleOAuthHandoff.create).toHaveBeenCalledWith({ data: expect.objectContaining({ authVersion: 0 }) });
+    expect(prisma.user.updateMany).toHaveBeenCalledTimes(3);
+    for (const index of [1, 2, 3]) {
+      expect(prisma.user.updateMany).toHaveBeenNthCalledWith(index, {
+        where: { id: 'user-1', emailVerifiedAt: null }, data: { emailVerifiedAt: expect.any(Date) },
+      });
+      expect(prisma.googleOAuthHandoff.create).toHaveBeenNthCalledWith(index, { data: expect.objectContaining({ userId: 'user-1', authVersion: 0 }) });
+    }
+    expect(prisma.user.create).not.toHaveBeenCalled();
+    if (emailVerifiedAt) expect(user.emailVerifiedAt).toBe(emailVerifiedAt);
+    else expect(user.emailVerifiedAt).toBeInstanceOf(Date);
   });
 
   it('does not create a Google LOGIN handoff if logout or reset changes authVersion after identity resolution', async () => {
@@ -567,7 +674,8 @@ describe('AuthService Google OAuth boundary', () => {
       'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', 'auth-session:user:user-1',
     );
     expect(mocks.generateTokenPair).toHaveBeenCalledWith(
-      { userId: 'user-1', email: 'learner@example.test', role: 'LEARNER' }, 'test-secret', expect.stringMatching(/^\d+s$/), expect.stringMatching(/^\d+s$/),
+      expect.objectContaining({ userId: 'user-1', email: 'learner@example.test', role: 'LEARNER', sid: expect.any(String) }),
+      'test-secret', expect.stringMatching(/^\d+s$/), expect.stringMatching(/^\d+s$/),
     );
   });
 
@@ -582,4 +690,49 @@ describe('AuthService Google OAuth boundary', () => {
       .rejects.toMatchObject({ status: 400, response: { data: { reason: 'OAUTH_INVALID_OR_EXPIRED' } } });
     expect(mocks.generateTokenPair).not.toHaveBeenCalled();
   });
+
+  it.each(['LOGIN', 'LINK'] as const)('rejects a %s Google handoff that expires while waiting for the user lock', async (intent) => {
+    vi.useFakeTimers();
+    const startedAt = new Date('2026-10-29T00:00:00.000Z');
+    vi.setSystemTime(startedAt);
+    const handoffExpiresAt = new Date(startedAt.getTime() + 60_000);
+    const sessionId = 'session-1';
+    const sessionRevision = hashOAuthSecret('access-token');
+    prisma.googleOAuthHandoff.findUnique.mockResolvedValue({
+      id: 'handoff-delayed', codeHash: 'hash', intent, rememberMe: false, authVersion: 1,
+      sessionExpiresAt: new Date(startedAt.getTime() + 24 * 60 * 60_000), userId: 'user-1',
+      ...(intent === 'LINK' ? { sessionId, sessionRevision, reauthChallengeId: 'reauth-1', providerSubject: 'google-subject' } : {}),
+      expiresAt: handoffExpiresAt, consumedAt: null,
+    });
+    prisma.googleOAuthHandoff.updateMany.mockResolvedValue({ count: 1 });
+    prisma.user.findUnique.mockResolvedValue({
+      id: 'user-1', email: 'learner@example.test', name: 'Learner', username: 'learner', avatar: null,
+      role: 'LEARNER', status: 'ACTIVE', authVersion: 1,
+    });
+    if (intent === 'LINK') {
+      mocks.verifyToken.mockReturnValue({ userId: 'user-1', type: 'access', sid: sessionId });
+      prisma.authSession.findFirst.mockResolvedValue({ id: sessionId });
+    }
+    prisma.$executeRawUnsafe.mockImplementation(async () => {
+      vi.setSystemTime(handoffExpiresAt.getTime() + 1);
+      return 1;
+    });
+
+    await expect(service.exchangeGoogleHandoff({
+      handoff: 'raw-handoff', req: { headers: { authorization: 'Bearer access-token', 'x-user-id': 'user-1' } } as any,
+      traceId: 'trace-handoff-delayed-lock',
+    }))
+      .rejects.toMatchObject({ status: 400 });
+
+    expect(prisma.googleOAuthHandoff.updateMany).not.toHaveBeenCalled();
+    expect(prisma.authSession.create).not.toHaveBeenCalled();
+    expect(mocks.generateTokenPair).not.toHaveBeenCalled();
+  });
+});
+
+
+it('public Google capabilities exposes availability without configuration names', () => {
+  const service = new AuthService(createPrismaMock() as never, {} as never);
+  expect(service.googleOAuthCapabilities('trace')).toMatchObject({ data: { googleLoginEnabled: true } });
+  expect(service.googleOAuthCapabilities('trace').data).not.toHaveProperty('missingConfiguration');
 });

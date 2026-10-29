@@ -150,6 +150,14 @@ export class CompanionContextResolver {
     if (ref.kind === 'MY_ROADMAP') return this.resolveRoadmap(actor, ref, signal);
     if (ref.kind === 'LESSON') return this.resolveLesson(actor, ref, signal);
     const snapshot = await waitForAbort(() => this.dependencies.catalog(signal), signal);
+    if (ref.kind === 'PUBLIC_ROADMAP') {
+      const roadmap = snapshot.dataset.roadmaps.find((candidate) => candidate.kind === 'ROLE_BASED'
+        && candidate.id === ref.id && PUBLIC_STATUSES.has(candidate.status));
+      if (!roadmap) return null;
+      const visible = { id: roadmap.id, slug: roadmap.slug, title: roadmap.title, description: roadmap.description, scope: roadmap.scope };
+      return localOnly(ref, roadmap.title, safeScope(roadmap.description), hash(visible),
+        source(roadmap.id, 'ROADMAP', 'published Role roadmap metadata'));
+    }
     if (ref.kind === 'SKILL_ROADMAP') {
       const roadmap = snapshot.dataset.roadmaps.find((candidate) => candidate.kind === 'SKILL_BASED'
         && candidate.id === ref.id && PUBLIC_STATUSES.has(candidate.status));

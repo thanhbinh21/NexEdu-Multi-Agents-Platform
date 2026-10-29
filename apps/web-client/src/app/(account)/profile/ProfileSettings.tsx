@@ -31,6 +31,7 @@ import { DisplayPanel } from './panels/DisplayPanel';
 import { withReturnIntent } from '@/lib/return-intent';
 import { PublicPageHeader, PublicPageShell } from '@/components/shared/public-page';
 import { authToast } from '@/components/ui/toast';
+import { AuthSessionLockUnavailable, withAuthSessionLock } from '@/components/auth/auth-session-restore';
 
 type TabId = 'personal' | 'security' | 'notifications' | 'payments' | 'display' | 'creator-applications';
 
@@ -134,12 +135,28 @@ export function ProfileSettings() {
   }, [tabParam, router]);
 
   const handleLogout = async () => {
-    const result = await logoutAction();
-    dispatch(logout());
-    authToast(result.serverRevoked ? 'success' : 'warning', 'Đã đăng xuất', result.serverRevoked
-      ? 'Phiên đăng nhập đã được kết thúc.'
-      : 'Phiên đã được xóa trên thiết bị này. Máy chủ chưa xác nhận thu hồi phiên.');
-    router.push('/login');
+    try {
+      const result = await withAuthSessionLock(async () => {
+        const result = await logoutAction();
+        dispatch(logout());
+        return result;
+      });
+      authToast(result.serverRevoked ? 'success' : 'warning', 'Đã đăng xuất', result.serverRevoked
+        ? 'Phiên đăng nhập đã được kết thúc.'
+        : 'Phiên đã được xóa trên thiết bị này. Máy chủ chưa xác nhận thu hồi phiên.');
+      router.push('/login');
+    } catch (error) {
+      if (error instanceof AuthSessionLockUnavailable) {
+        const result = await logoutAction();
+        dispatch(logout());
+        authToast(result.serverRevoked ? 'success' : 'warning', 'Đã đăng xuất', result.serverRevoked
+          ? 'Phiên đăng nhập đã được kết thúc.'
+          : 'Phiên đã được xóa trên thiết bị này. Máy chủ chưa xác nhận thu hồi phiên.');
+        router.push('/login');
+        return;
+      }
+      authToast('error', 'Chưa thể đăng xuất an toàn', 'Đã xảy ra lỗi khi đăng xuất. Vui lòng thử lại.');
+    }
   };
 
   const uploadWithPresigned = async (presignedUrl: string, file: File, uploadFields?: Record<string, string>) => {
@@ -466,7 +483,7 @@ export function ProfileSettings() {
                 </CardFooter>
               </Card>
             ) : activeTab === 'security' ? (
-              <SecurityPanel />
+              <SecurityPanel key={user?.id ?? 'signed-out'} />
             ) : activeTab === 'notifications' ? (
               <NotificationsPanel />
             ) : activeTab === 'display' ? (

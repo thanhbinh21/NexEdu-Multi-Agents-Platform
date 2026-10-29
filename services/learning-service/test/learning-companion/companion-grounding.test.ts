@@ -10,7 +10,7 @@ const courseRoadmapClient = vi.hoisted(() => ({
 
 vi.mock('../../src/roadmap/course-roadmap-client.js', () => courseRoadmapClient);
 
-import { isCompanionSourcePolicyConfigured, projectCompanionAnswer, rankCompanionItemIds, retrieveCompanionKnowledge } from '../../src/learning-companion/companion-grounding.js';
+import { isCompanionSourcePolicyConfigured, lookupCompanionRoadmaps, projectCompanionAnswer, rankCompanionItemIds, retrieveCompanionKnowledge } from '../../src/learning-companion/companion-grounding.js';
 
 const source = (id: string, useBasis = 'approved-use'): RoadmapSource => ({
   id, title: `Source ${id}`, publisher: 'Publisher', url: `https://docs.example.test/${id}`,
@@ -344,6 +344,126 @@ describe('Companion published retrieval', () => {
 
     expect(bundle.relatedResources).toHaveLength(1);
     expect(bundle.relatedResources[0]?.href).toBe(external.url);
+  });
+
+  it('returns only supported roadmap cards whose own metadata matches the learner topic', async () => {
+    const sql = item('sql-item', 'SQL querying');
+    setCatalog(dataset([sql], { skillTitle: 'SQL' }));
+
+    const bundle = await retrieveCompanionKnowledge('Tìm Skill SQL', new AbortController().signal);
+
+    expect(bundle.relatedLearning).toEqual([{
+      kind: 'SKILL', roadmapId: 'skill-sql', slug: 'sql', title: 'SQL', href: '/roadmaps/sql',
+      reason: 'Phù hợp với chủ đề bạn đang hỏi.',
+    }]);
+  });
+
+  it('performs catalog discovery from the public snapshot without fetching Item content or suggesting PREVIEW roadmaps', async () => {
+    const sql = item('sql-item', 'SQL querying');
+    const data = dataset([sql], { skillTitle: 'SQL', roleStatus: 'PREVIEW' });
+    setCatalog(data);
+
+    const cards = await lookupCompanionRoadmaps('Tìm Skill SQL', new AbortController().signal);
+
+    expect(cards).toEqual([{
+      kind: 'SKILL', roadmapId: 'skill-sql', slug: 'sql', title: 'SQL', href: '/roadmaps/sql',
+      reason: 'Phù hợp với chủ đề bạn đang hỏi.',
+    }]);
+    expect(courseRoadmapClient.getPublicRoadmapItem).not.toHaveBeenCalled();
+  });
+
+  it('does not treat an out-of-scope-only topic as a related roadmap match', async () => {
+    const graphql = item('graphql-item', 'GraphQL API');
+    const data = dataset([graphql]);
+    const role = data.roadmaps.find((roadmap) => roadmap.id === 'role-backend')!;
+    role.description = 'GraphQL topics are excluded';
+    role.scope.inScope = ['APIs'];
+    role.scope.outOfScope = ['GraphQL'];
+    setCatalog(data);
+
+    const bundle = await retrieveCompanionKnowledge('GraphQL', new AbortController().signal);
+
+    expect(bundle.relatedLearning ?? []).not.toContainEqual(expect.objectContaining({ roadmapId: 'role-backend' }));
+  });
+
+  it('revalidates related roadmap cards against the current published owner before returning them', async () => {
+    const sql = item('sql-item', 'SQL querying');
+    const data = dataset([sql], { skillTitle: 'SQL' });
+    setCatalog(data);
+    const bundle = { query: 'SQL', passages: [], relatedResources: [], retrievalReason: 'NO_MATCH' as const,
+      relatedLearning: [{ kind: 'SKILL' as const, roadmapId: 'skill-sql', slug: 'sql', title: 'SQL',
+        href: '/roadmaps/sql', reason: 'Phù hợp với chủ đề bạn đang hỏi.' }] };
+
+    const answer = await projectCompanionAnswer({ groundingStatus: 'GENERAL',
+      blocks: [{ text: 'A general explanation.', evidence: 'GENERAL', citationRefs: [] }] }, bundle, new AbortController().signal);
+
+    expect(answer.relatedLearning).toEqual([{ kind: 'SKILL', roadmapId: 'skill-sql', slug: 'sql', title: 'SQL',
+      href: '/roadmaps/sql', reason: 'Phù hợp với chủ đề bạn đang hỏi.' }]);
+  });
+
+  it.each([
+    ['non-supported status', (roadmap: RoadmapDataset['roadmaps'][number]) => { roadmap.status = 'PREVIEW'; }],
+    ['changed slug', (roadmap: RoadmapDataset['roadmaps'][number]) => { roadmap.slug = 'sql-current'; }],
+    ['changed kind', (roadmap: RoadmapDataset['roadmaps'][number]) => { roadmap.kind = 'ROLE_BASED'; }],
+  ])('drops a related card with a %s in the current public snapshot', async (_change, change) => {
+    const sql = item('sql-item', 'SQL querying');
+    const data = dataset([sql], { skillTitle: 'SQL' });
+    change(data.roadmaps.find((roadmap) => roadmap.id === 'skill-sql')!);
+    setCatalog(data);
+    const bundle = { query: 'SQL', passages: [], relatedResources: [], retrievalReason: 'NO_MATCH' as const,
+      relatedLearning: [{ kind: 'SKILL' as const, roadmapId: 'skill-sql', slug: 'sql', title: 'SQL',
+        href: '/roadmaps/sql', reason: 'Phù hợp với chủ đề bạn đang hỏi.' }] };
+
+    const answer = await projectCompanionAnswer({ groundingStatus: 'GENERAL',
+      blocks: [{ text: 'A general explanation.', evidence: 'GENERAL', citationRefs: [] }] }, bundle, new AbortController().signal);
+
+    expect(answer.relatedLearning ?? []).toEqual([]);
+  });
+
+  it('marks related-learning projection unavailable when the public catalog owner cannot be read', async () => {
+    courseRoadmapClient.getPublicRoadmapCatalog.mockRejectedValue(new Error('Course unavailable'));
+    const bundle = { query: 'SQL', passages: [], relatedResources: [], retrievalReason: 'NO_MATCH' as const,
+      relatedLearning: [{ kind: 'SKILL' as const, roadmapId: 'skill-sql', slug: 'sql', title: 'SQL',
+        href: '/roadmaps/sql', reason: 'Phù hợp với chủ đề bạn đang hỏi.' }] };
+
+    const answer = await projectCompanionAnswer({ groundingStatus: 'GENERAL',
+      blocks: [{ text: 'Found a roadmap.', evidence: 'GENERAL', citationRefs: [] }] }, bundle, new AbortController().signal);
+
+    expect(answer).toMatchObject({ groundingStatus: 'SOURCE_UNAVAILABLE', relatedLearning: [] });
+  });
+
+  it('uses an eligible follow-up topic for related cards while keeping current-query passages unchanged', async () => {
+    const sql = item('sql-unions', 'SQL joins and unions');
+    const redis = item('redis-cache', 'Markdown code blocks');
+    const data = dataset([sql, redis], { skillTitle: 'SQL' });
+    const external = source('source-approved');
+    const resourceFor = (id: string) => ({
+      id, sourceId: external.id, title: `${id} guide`, origin: 'EXTERNAL', kind: 'DOCUMENTATION',
+      language: 'en', level: 'BEGINNER', reviewStatus: 'REVIEWED', access: 'FREE',
+    } as const);
+    const sqlResource = resourceFor('sql-guide');
+    const redisResource = resourceFor('redis-guide');
+    setCatalog(data);
+    courseRoadmapClient.getPublicRoadmapItem.mockImplementation(async (itemId: string) => {
+      const row = data.items.find((candidate) => candidate.id === itemId)!;
+      const resource = row.id === sql.id ? sqlResource : redisResource;
+      const mapping = { itemId, resourceId: resource.id, supports: `${row.title} guide`, outcomeIds: [`${row.id}-outcome`], status: 'REVIEWED' } as const;
+      return itemView(row, [external], [resource as RoadmapItemView['resources'][number]], [mapping as RoadmapItemView['resourceMappings'][number]]);
+    });
+
+    const bundle = await retrieveCompanionKnowledge('UNION ALL', new AbortController().signal,
+      { relatedQuery: 'Giải thích SQL JOIN và UNION bằng bảng Markdown, thêm ví dụ SQL trong code block. Vậy UNION ALL thì sao?' });
+
+    expect(bundle.passages).toEqual([]);
+    expect(bundle.relatedResources.map((card) => card.resourceId)).toEqual(['sql-guide']);
+  });
+
+  it('reports source unavailability when only the follow-up topic matches and its owner read fails', async () => {
+    setCatalog(dataset([item('sql-unions', 'SQL joins and unions')]));
+    courseRoadmapClient.getPublicRoadmapItem.mockRejectedValue(new Error('Owner unavailable'));
+    const bundle = await retrieveCompanionKnowledge('UNION ALL', new AbortController().signal,
+      { relatedQuery: 'SQL joins and unions' });
+    expect(bundle).toMatchObject({ retrievalReason: 'SOURCE_UNAVAILABLE', passages: [], relatedResources: [] });
   });
 
   it('removes citations and source cards when published content changes after generation', async () => {

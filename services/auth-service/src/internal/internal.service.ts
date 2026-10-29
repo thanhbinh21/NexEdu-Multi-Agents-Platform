@@ -22,7 +22,7 @@ export class InternalService {
   async getUser(id: string, traceId: string) {
     const user = await this.prisma.user.findUnique({
       where: { id },
-      select: { id: true, email: true, name: true, username: true, avatar: true, role: true, status: true },
+      select: { id: true, email: true, name: true, username: true, avatar: true, role: true, status: true, emailVerifiedAt: true },
     });
     if (!user) {
       throw new HttpException(

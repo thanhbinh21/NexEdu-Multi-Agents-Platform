@@ -4,17 +4,18 @@ import bcrypt from 'bcryptjs';
 import axios from 'axios';
 import { z } from 'zod';
 import { logger } from '@lms/logger';
-import { googleOAuthPkceCookieName, normalizeGoogleOAuthOrigin, normalizeReturnIntent, type ApiResponse, type GoogleOAuthOrigin } from '@lms/types';
+import { googleOAuthPkceCookieName, normalizeGoogleOAuthOrigin, normalizeReturnIntent, type ApiResponse, type AuthSecurityHistory, type AuthSecurityHistoryItem, type AuthSessionList, type AuthSessionMethod, type AuthSessionRevocation, type AuthSessionSummary, type GoogleOAuthOrigin } from '@lms/types';
 import { internalHeaders } from '@lms/nestjs-common';
 import { PrismaService } from '../prisma/prisma.service';
 import { generateTokenPair, verifyToken } from '../lib/jwt';
 import { setSession, deleteSession, markRefreshTokenRotated, wasRefreshTokenRotated } from '../lib/redis';
 import { getEnv } from '../lib/env';
 import { writeAuditLog } from '../lib/audit';
-import { lockUserSessions, updatePasswordAndRevokeSessions } from './session-security';
+import { hasActiveAuthSession, lockUserSessions, revokeAuthSessions, updatePasswordAndRevokeSessions } from './session-security';
+import { enqueueAuthSecurityNotificationIntent } from '../notification-outbox/notification-outbox';
 import { isAdminEmailAllowed } from './admin-email-allowlist';
 import { withRetry } from '@lms/db-prisma';
-import { randomBytes, createHash } from 'node:crypto';
+import { randomBytes, randomUUID, createHash } from 'node:crypto';
 import {
   createGoogleAuthorizationRequest,
   hashOAuthSecret,
@@ -22,7 +23,9 @@ import {
 } from './google-oauth.js';
 import { EmailVerificationService } from './email-verification.service';
 import { authException } from './auth-errors';
-import { reserveLoginAttempt, clearLoginFailures, consumeEmailActionBudget, recordLoginFailure } from './auth-rate-limit';
+import type { Prisma } from '../generated/prisma';
+import { reserveLoginAttempt, clearLoginFailures, claimAuthFailureDiagnostic, consumeEmailActionBudget, recordLoginFailure } from './auth-rate-limit';
+import { newPasswordSchema } from './password-policy';
 
 // ─── Schemas ────────────────────────────────────────────────────────────────────
 
@@ -40,10 +43,6 @@ const forgotPasswordSchema = z.object({
   email: z.string().trim().toLowerCase().email('Email không hợp lệ'),
 });
 
-const newPasswordSchema = z.string().min(15, 'Password must be at least 15 characters').refine(
-  (value) => Buffer.byteLength(value, 'utf8') <= 72,
-  'Password must be no more than 72 UTF-8 bytes',
-);
 const changePasswordSchema = z.object({ currentPassword: z.string().min(1), newPassword: newPasswordSchema });
 const reauthenticateSchema = z.object({ currentPassword: z.string().min(1) });
 
@@ -67,6 +66,19 @@ const REFRESH_TOKEN_DAYS = 7;
 const RESET_TOKEN_MINUTES = 15;
 const OAUTH_STATE_MINUTES = 10;
 const OAUTH_HANDOFF_MINUTES = 2;
+const REFRESH_REUSE_GRACE_MS = 10_000;
+const AUTH_SECURITY_ACTIONS = [
+  'USER_LOGIN', 'USER_LOGOUT', 'USER_GOOGLE_LINKED', 'USER_SESSION_REVOKED', 'USER_SESSIONS_REVOKED',
+  'USER_REFRESH_REUSE', 'USER_PASSWORD_CHANGED', 'USER_PASSWORD_RESET', 'USER_EMAIL_VERIFIED',
+] as const;
+const AUTH_SECURITY_METHODS = new Set([
+  'PASSWORD', 'GOOGLE', 'REGISTRATION_OTP', 'LEGACY', 'PUBLIC_RESET', 'PASSWORD_SETUP', 'SELF_CHANGE', 'ADMIN_RESET', 'EMAIL_VERIFICATION_OTP',
+]);
+const authListQuerySchema = z.object({
+  cursor: z.string().min(1).max(128).optional(),
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+});
+const reauthTicketSchema = z.object({ reauthTicket: z.string().min(32).max(128) });
 
 type GoogleOAuthIntent = 'LOGIN' | 'LINK' | 'REAUTH';
 
@@ -80,6 +92,8 @@ type CurrentAuthSession = {
   emailVerifiedAt: Date | null;
   authVersion: number;
   sessionRevision: string;
+  sessionId: string | null;
+  accessExpiresAt: number | null;
 };
 
 type OAuthUser = {
@@ -93,6 +107,27 @@ type OAuthUser = {
   authVersion: number;
 };
 
+type IssuedPasswordLogin = {
+  user: { id: string; email: string; name: string; username: string | null; avatar: string | null; role: string };
+  tokens: ReturnType<typeof generateTokenPair>;
+  sessionId: string;
+  loginAt: Date;
+  persistence: string;
+  expiresAt: Date;
+  sessionSeconds: number;
+};
+
+function deviceLabelFromRequest(req?: Request): string | null {
+  if (!req) return null;
+  const userAgent = req.headers['user-agent'];
+  if (typeof userAgent !== 'string') return null;
+  if (userAgent.includes('Edg/')) return 'Edge browser';
+  if (userAgent.includes('Firefox/')) return 'Firefox browser';
+  if (userAgent.includes('Chrome/')) return 'Chrome browser';
+  if (userAgent.includes('Safari/')) return 'Safari browser';
+  return null;
+}
+
 @Injectable()
 export class AuthService {
   constructor(private readonly prisma: PrismaService, private readonly emailVerification: EmailVerificationService) {}
@@ -105,7 +140,7 @@ export class AuthService {
 
   // ─── Login ────────────────────────────────────────────────────────────────────
 
-  async login(body: any, traceId: string) {
+  async login(body: any, traceId: string, req?: Request) {
     const parsed = loginSchema.safeParse(body);
     if (!parsed.success) {
       throw authException(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', parsed.error.errors[0].message, traceId);
@@ -118,21 +153,27 @@ export class AuthService {
     const isPasswordValid = await bcrypt.compare(parsed.data.password, user?.password || DUMMY_PASSWORD_HASH);
     if (!user || matchingUsers.length > 1 || !isPasswordValid || user.status !== 'ACTIVE') {
       await recordLoginFailure(parsed.data.email, traceId);
+      await this.writeAuthFailureDiagnostic(parsed.data.email, 'PASSWORD_LOGIN', 'INVALID_CREDENTIALS', traceId);
       throw authException(HttpStatus.UNAUTHORIZED, 'INVALID_CREDENTIALS', 'Invalid email or password', traceId);
     }
     if (user.role === 'ADMIN' && !isAdminEmailAllowed(user.email)) throw this.adminEmailDenied(traceId);
 
     const env = getEnv();
-    const issued = await withRetry(() => this.prisma.$transaction(async (tx) => {
+    let lockedLoginFailure = false;
+    let issued: IssuedPasswordLogin;
+    try {
+      issued = await withRetry(() => this.prisma.$transaction(async (tx) => {
       await lockUserSessions(tx, user.id);
       const currentUser = await tx.user.findUnique({
         where: { id: user.id },
         select: { id: true, email: true, password: true, name: true, username: true, avatar: true, role: true, status: true },
       });
       if (!currentUser) {
+        lockedLoginFailure = true;
         throw authException(HttpStatus.UNAUTHORIZED, 'INVALID_CREDENTIALS', 'Invalid email or password', traceId);
       }
       if (currentUser.status !== 'ACTIVE' || currentUser.password !== user.password) {
+        lockedLoginFailure = true;
         await recordLoginFailure(parsed.data.email, traceId);
         throw authException(HttpStatus.UNAUTHORIZED, 'INVALID_CREDENTIALS', 'Invalid email or password', traceId);
       }
@@ -143,15 +184,32 @@ export class AuthService {
       const persistence = parsed.data.rememberMe ? 'PERSISTENT' : 'SESSION';
       const refreshTokenExpiry = new Date(now.getTime() + (parsed.data.rememberMe ? REFRESH_TOKEN_DAYS * 24 * 60 * 60 : 24 * 60 * 60) * 1000);
       const refreshSeconds = Math.max(1, Math.floor((refreshTokenExpiry.getTime() - now.getTime()) / 1000));
+      const sessionId = randomUUID();
       const tokens = generateTokenPair(
-        { userId: currentUser.id, email: currentUser.email, role: currentUser.role }, env.JWT_SECRET, `${refreshSeconds}s`, `${refreshSeconds}s`,
+        { userId: currentUser.id, email: currentUser.email, role: currentUser.role, sid: sessionId }, env.JWT_SECRET, `${refreshSeconds}s`, `${refreshSeconds}s`,
       );
+      await tx.authSession.create({
+        data: {
+          id: sessionId, userId: currentUser.id, method: 'PASSWORD', persistence,
+          deviceLabel: req ? deviceLabelFromRequest(req) : null,
+          createdAt: now, lastSeenAt: now, expiresAt: refreshTokenExpiry, revokedAt: null,
+        },
+      });
       await tx.user.update({ where: { id: currentUser.id }, data: { lastLoginAt: now } });
       await tx.refreshToken.create({
-        data: { token: hashRefreshToken(tokens.refreshToken), userId: currentUser.id, expiresAt: refreshTokenExpiry, persistence },
+        data: { token: hashRefreshToken(tokens.refreshToken), userId: currentUser.id, sessionId, expiresAt: refreshTokenExpiry, persistence },
       });
-      return { user: currentUser, tokens, loginAt: now, persistence, expiresAt: refreshTokenExpiry, sessionSeconds: refreshSeconds };
-    }));
+      await writeAuditLog({
+        actorId: currentUser.id, actorRole: currentUser.role, action: 'USER_LOGIN',
+        resourceType: 'USER', resourceId: currentUser.id,
+        payload: { method: 'PASSWORD', authSecurityEventVersion: 1 }, traceId,
+      }, tx);
+      return { user: currentUser, tokens, sessionId, loginAt: now, persistence, expiresAt: refreshTokenExpiry, sessionSeconds: refreshSeconds };
+      }));
+    } catch (error) {
+      if (lockedLoginFailure) await this.writeAuthFailureDiagnostic(parsed.data.email, 'PASSWORD_LOGIN', 'INVALID_CREDENTIALS', traceId);
+      throw error;
+    }
 
     await setSession(issued.user.id, { email: issued.user.email, role: issued.user.role, loginAt: issued.loginAt.toISOString() }, issued.sessionSeconds);
 
@@ -182,10 +240,10 @@ export class AuthService {
     // all newly persisted tokens remain hashed.
     const storedToken = await this.prisma.refreshToken.findUnique({
       where: { token: tokenHash },
-      include: { user: true },
+      include: { user: true, session: true },
     }) ?? await this.prisma.refreshToken.findUnique({
       where: { token: parsed.data.refreshToken },
-      include: { user: true },
+      include: { user: true, session: true },
     });
 
     if (!storedToken) {
@@ -199,11 +257,8 @@ export class AuthService {
     const payload = verifyToken(parsed.data.refreshToken, env.JWT_SECRET);
 
     if (!payload || payload.type !== 'refresh' || payload.userId !== storedToken.user.id) {
-      await this.prisma.refreshToken.deleteMany({ where: { id: storedToken.id } });
       throw authException(HttpStatus.UNAUTHORIZED, 'SESSION_INVALID', 'Refresh token is invalid or expired', traceId);
     }
-
-    const now = new Date();
 
     const rotated = await this.prisma.$transaction(async (tx) => {
       await lockUserSessions(tx, storedToken.user.id);
@@ -212,31 +267,105 @@ export class AuthService {
         select: { id: true, email: true, role: true, status: true },
       });
       if (!currentUser || currentUser.status !== 'ACTIVE') {
-        await tx.refreshToken.deleteMany({ where: { userId: storedToken.user.id } });
+        await revokeAuthSessions(tx, storedToken.user.id, new Date());
         return { kind: 'RESTRICTED' as const, status: currentUser?.status ?? 'DELETED', adminEmailDenied: false };
       }
+      let currentToken = await tx.refreshToken.findUnique({
+        where: { id: storedToken.id }, include: { session: true },
+      });
+      if (!currentToken) return { kind: 'INVALID' as const };
       const now = new Date();
-      if (storedToken.expiresAt <= now) {
-        await tx.refreshToken.deleteMany({ where: { id: storedToken.id, token: storedToken.token } });
+      if (currentToken.expiresAt <= now) {
+        await tx.refreshToken.deleteMany({ where: { id: currentToken.id, token: currentToken.token } });
         return { kind: 'EXPIRED' as const };
       }
 
       if (currentUser.role === 'ADMIN' && !isAdminEmailAllowed(currentUser.email)) {
-        await tx.refreshToken.deleteMany({ where: { userId: storedToken.user.id } });
+        await revokeAuthSessions(tx, storedToken.user.id, now);
         return { kind: 'RESTRICTED' as const, status: currentUser.status, adminEmailDenied: true };
       }
 
-      const deleted = await tx.refreshToken.deleteMany({ where: { id: storedToken.id, token: storedToken.token } });
-      if (deleted.count === 0) return { kind: 'ALREADY_ROTATED' as const };
+      let session = currentToken.session;
+      if (currentToken.sessionId) {
+        const adoptedLegacyReplay = payload.sid == null && currentToken.consumedAt !== null && session?.method === 'LEGACY';
+        if (!session || session.userId !== currentUser.id || session.revokedAt || session.expiresAt <= now
+          || (payload.sid !== currentToken.sessionId && !adoptedLegacyReplay)) return { kind: 'INVALID' as const };
+      } else if (payload.sid) {
+        return { kind: 'INVALID' as const };
+      }
 
-      const refreshTokenExpiry = storedToken.expiresAt;
+      let claimed = false;
+      if (!currentToken.consumedAt) {
+        const consume = await tx.refreshToken.updateMany({
+          where: { id: currentToken.id, token: currentToken.token, sessionId: currentToken.sessionId, consumedAt: null, expiresAt: { gt: now } },
+          data: { consumedAt: now },
+        });
+        claimed = consume.count === 1;
+        if (!claimed) {
+          const latest = await tx.refreshToken.findUnique({ where: { id: currentToken.id }, include: { session: true } });
+          if (!latest?.consumedAt || !latest.sessionId) return { kind: 'CONFLICT' as const };
+          currentToken = latest;
+          session = latest.session;
+          if (!session || session.userId !== currentUser.id || session.revokedAt || session.expiresAt <= now
+            || (payload.sid !== latest.sessionId && !(payload.sid == null && session.method === 'LEGACY'))) return { kind: 'INVALID' as const };
+        }
+      }
+
+      if (!claimed) {
+        if (!session || !currentToken.sessionId || currentToken.consumedAt === null) return { kind: 'INVALID' as const };
+        if (now.getTime() - currentToken.consumedAt.getTime() <= REFRESH_REUSE_GRACE_MS) return { kind: 'GRACE' as const };
+        const revoked = await tx.authSession.updateMany({
+          where: { id: session.id, userId: currentUser.id, revokedAt: null, expiresAt: { gt: now } },
+          data: { revokedAt: now },
+        });
+        if (revoked.count !== 1) return { kind: 'INVALID' as const };
+        const audit = await writeAuditLog({
+          actorId: currentUser.id, actorRole: currentUser.role, action: 'USER_REFRESH_REUSE',
+          resourceType: 'USER', resourceId: currentUser.id,
+          payload: { method: session.method, sessionId: session.id, authSecurityEventVersion: 1 }, traceId,
+        }, tx);
+        await enqueueAuthSecurityNotificationIntent(tx, {
+          eventId: audit.id, recipientUserId: currentUser.id, recipientEmailSnapshot: currentUser.email,
+          eventType: 'REFRESH_REUSE', sourceResourceId: currentUser.id, traceId,
+        });
+        return { kind: 'REUSE' as const };
+      }
+
+      const refreshTokenExpiry = currentToken.expiresAt;
       const remainingSeconds = Math.max(1, Math.floor((refreshTokenExpiry.getTime() - now.getTime()) / 1000));
       if (!await markRefreshTokenRotated(tokenHash, remainingSeconds)) {
         throw authException(HttpStatus.SERVICE_UNAVAILABLE, 'RATE_LIMITER_UNAVAILABLE', 'Authentication is temporarily unavailable', traceId);
       }
       const persistence = storedToken.persistence ?? 'SESSION';
+      const sessionId = currentToken.sessionId ?? randomUUID();
+      if (!currentToken.sessionId) {
+        await tx.authSession.create({
+          data: {
+            id: sessionId, userId: currentUser.id, method: 'LEGACY', persistence, deviceLabel: null,
+            createdAt: currentToken.createdAt, lastSeenAt: now, expiresAt: refreshTokenExpiry, revokedAt: null,
+          },
+        });
+        let attached;
+        try {
+          attached = await tx.refreshToken.updateMany({
+            where: { id: currentToken.id, token: currentToken.token, sessionId: null, consumedAt: now },
+            data: { sessionId, token: tokenHash },
+          });
+        } catch (error) {
+          if (error && typeof error === 'object' && 'code' in error && error.code === 'P2002') {
+            throw authException(HttpStatus.CONFLICT, 'SESSION_CONFLICT', 'Refresh token was rotated by another request', traceId);
+          }
+          throw error;
+        }
+        if (attached.count !== 1) throw authException(HttpStatus.CONFLICT, 'SESSION_CONFLICT', 'Refresh token was rotated by another request', traceId);
+      } else {
+        await tx.authSession.updateMany({
+          where: { id: sessionId, revokedAt: null, lastSeenAt: { lt: new Date(now.getTime() - 5 * 60_000) } },
+          data: { lastSeenAt: now },
+        });
+      }
       const nextTokens = generateTokenPair(
-        { userId: currentUser.id, email: currentUser.email, role: currentUser.role },
+        { userId: currentUser.id, email: currentUser.email, role: currentUser.role, sid: sessionId },
         env.JWT_SECRET,
         `${remainingSeconds}s`,
         `${remainingSeconds}s`,
@@ -245,10 +374,10 @@ export class AuthService {
       // Rotation must not silently turn a session-only login into a persistent
       // session. Retain the expiry chosen at login.
       await tx.refreshToken.create({
-        data: { token: hashRefreshToken(nextTokens.refreshToken), userId: currentUser.id, expiresAt: refreshTokenExpiry, persistence },
+        data: { token: hashRefreshToken(nextTokens.refreshToken), userId: currentUser.id, sessionId, expiresAt: refreshTokenExpiry, persistence },
       });
 
-      return { kind: 'ROTATED' as const, tokens: nextTokens, user: currentUser, persistence, expiresAt: refreshTokenExpiry };
+      return { kind: 'ROTATED' as const, tokens: nextTokens, user: currentUser, sessionId, persistence, expiresAt: refreshTokenExpiry, checkedAt: now };
     });
 
     if (rotated.kind === 'RESTRICTED') {
@@ -260,13 +389,16 @@ export class AuthService {
     if (rotated.kind === 'EXPIRED') {
       throw authException(HttpStatus.UNAUTHORIZED, 'SESSION_INVALID', 'Refresh token has expired', traceId);
     }
-    if (rotated.kind === 'ALREADY_ROTATED') {
+    if (rotated.kind === 'GRACE' || rotated.kind === 'CONFLICT') {
       throw authException(HttpStatus.CONFLICT, 'SESSION_CONFLICT', 'Refresh token was rotated by another request', traceId);
     }
+    if (rotated.kind === 'REUSE' || rotated.kind === 'INVALID') {
+      throw authException(HttpStatus.UNAUTHORIZED, 'SESSION_INVALID', 'Refresh token is invalid or revoked', traceId);
+    }
 
-    const remainingSessionSeconds = Math.max(1, Math.floor((storedToken.expiresAt.getTime() - now.getTime()) / 1000));
+    const remainingSessionSeconds = Math.max(1, Math.floor((rotated.expiresAt.getTime() - rotated.checkedAt.getTime()) / 1000));
     await setSession(rotated.user.id, {
-      email: rotated.user.email, role: rotated.user.role, refreshedAt: new Date().toISOString(),
+      email: rotated.user.email, role: rotated.user.role, refreshedAt: rotated.checkedAt.toISOString(),
     }, remainingSessionSeconds);
 
     logger.info({ userId: rotated.user.id }, 'Token refreshed successfully');
@@ -294,16 +426,23 @@ export class AuthService {
       throw authException(401, 'SESSION_INVALID', 'Session is invalid or expired', traceId);
     }
 
-    await this.prisma.$transaction(async (tx) => {
+    const loggedOut = await this.prisma.$transaction(async (tx) => {
       await lockUserSessions(tx, payload.userId);
-      const user = await tx.user.findUnique({ where: { id: payload.userId }, select: { id: true } });
+      if (!await hasActiveAuthSession(tx, payload.userId, payload.sid)) return false;
+      const user = await tx.user.findUnique({ where: { id: payload.userId }, select: { id: true, role: true } });
       if (user) await tx.user.update({ where: { id: user.id }, data: { authVersion: { increment: 1 } } });
-      await tx.refreshToken.deleteMany({ where: { userId: payload.userId } });
+      await revokeAuthSessions(tx, payload.userId);
       await tx.passwordResetToken.updateMany({ where: { userId: payload.userId, usedAt: null }, data: { usedAt: new Date() } });
       await tx.authChallenge.updateMany({ where: { userId: payload.userId, consumedAt: null }, data: { consumedAt: new Date() } });
       await tx.googleOAuthState.updateMany({ where: { userId: payload.userId, consumedAt: null }, data: { consumedAt: new Date() } });
       await tx.googleOAuthHandoff.updateMany({ where: { userId: payload.userId, consumedAt: null }, data: { consumedAt: new Date() } });
+      if (user) await writeAuditLog({
+        actorId: user.id, actorRole: user.role, action: 'USER_LOGOUT', resourceType: 'USER', resourceId: user.id,
+        payload: { sessionId: payload.sid ?? null, authSecurityEventVersion: 1 }, traceId,
+      }, tx);
+      return true;
     });
+    if (!loggedOut) throw authException(401, 'SESSION_INVALID', 'Session is invalid or expired', traceId);
     await deleteSession(payload.userId);
 
     logger.info({ userId: payload.userId }, 'User logged out successfully');
@@ -317,6 +456,9 @@ export class AuthService {
     const payload = token ? verifyToken(token, getEnv().JWT_SECRET) : null;
     const actorId = (req as Request & { userId?: string }).userId || String(req.headers['x-user-id'] || '');
     if (!payload || payload.type !== 'access' || payload.userId !== actorId) {
+      throw authException(HttpStatus.UNAUTHORIZED, 'SESSION_INVALID', 'Session is invalid or expired', traceId);
+    }
+    if (payload.sid && !await hasActiveAuthSession(this.prisma, payload.userId, payload.sid)) {
       throw authException(HttpStatus.UNAUTHORIZED, 'SESSION_INVALID', 'Session is invalid or expired', traceId);
     }
 
@@ -335,12 +477,153 @@ export class AuthService {
       data: {
         user: { id: user.id, email: user.email, name: user.name, username: user.username, avatar: user.avatar, role: user.role },
         sessionRevision: createHash('sha256').update(token).digest('hex'),
+        currentSessionId: payload.sid ?? null,
       },
       trace_id: traceId,
     } as ApiResponse<any>;
   }
 
-  async getSecurityState(userId: string, traceId: string) {
+  async listSessions(req: Request, query: unknown, traceId: string): Promise<ApiResponse<AuthSessionList>> {
+    const session = await this.requireCurrentSession(req, traceId);
+    const parsed = authListQuerySchema.safeParse(query);
+    if (!parsed.success) throw authException(400, 'VALIDATION_ERROR', 'Session list query is invalid', traceId);
+    const cursor = parsed.data.cursor
+      ? await this.prisma.authSession.findFirst({ where: { id: parsed.data.cursor, userId: session.userId }, select: { id: true, createdAt: true } })
+      : null;
+    if (parsed.data.cursor && !cursor) throw authException(400, 'VALIDATION_ERROR', 'Session list cursor is invalid', traceId);
+
+    const now = new Date();
+    const rows = await this.prisma.authSession.findMany({
+      where: {
+        userId: session.userId, revokedAt: null, expiresAt: { gt: now },
+        ...(cursor ? { OR: [{ createdAt: { lt: cursor.createdAt } }, { createdAt: cursor.createdAt, id: { lt: cursor.id } }] } : {}),
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: parsed.data.limit + 1,
+      select: { id: true, method: true, deviceLabel: true, createdAt: true, lastSeenAt: true, expiresAt: true },
+    });
+    const hasMore = rows.length > parsed.data.limit;
+    const items: AuthSessionSummary[] = rows.slice(0, parsed.data.limit).map((row) => ({
+      id: row.id,
+      method: (['PASSWORD', 'GOOGLE', 'REGISTRATION_OTP', 'LEGACY'].includes(row.method) ? row.method : 'LEGACY') as AuthSessionMethod,
+      deviceLabel: row.deviceLabel ?? 'Unknown device',
+      createdAt: row.createdAt.toISOString(),
+      lastSeenAt: row.lastSeenAt.toISOString(),
+      expiresAt: row.expiresAt.toISOString(),
+      isCurrent: row.id === session.sessionId,
+    }));
+    return {
+      success: true, code: 200, message: 'Authentication sessions fetched',
+      data: { items, nextCursor: hasMore ? items.at(-1)?.id ?? null : null }, trace_id: traceId,
+    };
+  }
+
+  async getSecurityHistory(req: Request, query: unknown, traceId: string): Promise<ApiResponse<AuthSecurityHistory>> {
+    const session = await this.requireCurrentSession(req, traceId);
+    const parsed = authListQuerySchema.safeParse(query);
+    if (!parsed.success) throw authException(400, 'VALIDATION_ERROR', 'Security history query is invalid', traceId);
+    const scope = { resourceType: 'USER', resourceId: session.userId, action: { in: [...AUTH_SECURITY_ACTIONS] } };
+    const cursor = parsed.data.cursor
+      ? await this.prisma.auditLog.findFirst({ where: { ...scope, id: parsed.data.cursor }, select: { id: true, createdAt: true } })
+      : null;
+    if (parsed.data.cursor && !cursor) throw authException(400, 'VALIDATION_ERROR', 'Security history cursor is invalid', traceId);
+    const rows = await this.prisma.auditLog.findMany({
+      where: {
+        ...scope,
+        ...(cursor ? { OR: [{ createdAt: { lt: cursor.createdAt } }, { createdAt: cursor.createdAt, id: { lt: cursor.id } }] } : {}),
+        createdAt: { gte: new Date(Date.now() - 90 * 24 * 60 * 60_000) },
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: parsed.data.limit + 1,
+      select: { id: true, action: true, payload: true, createdAt: true },
+    });
+    const hasMore = rows.length > parsed.data.limit;
+    const items: AuthSecurityHistoryItem[] = rows.slice(0, parsed.data.limit).map((row) => {
+      const payload = row.payload && typeof row.payload === 'object' && !Array.isArray(row.payload)
+        ? row.payload as Record<string, unknown> : {};
+      const method = typeof payload.method === 'string' && AUTH_SECURITY_METHODS.has(payload.method) ? payload.method : null;
+      return { id: row.id, action: row.action, method, outcome: 'SUCCESS', occurredAt: row.createdAt.toISOString() };
+    });
+    return {
+      success: true, code: 200, message: 'Authentication security history fetched',
+      data: { items, nextCursor: hasMore ? items.at(-1)?.id ?? null : null }, trace_id: traceId,
+    };
+  }
+
+  async revokeSession(req: Request, id: string, body: unknown, traceId: string): Promise<ApiResponse<AuthSessionRevocation>> {
+    this.assertTrustedBrowserOrigin(req, traceId);
+    const parsed = reauthTicketSchema.safeParse(body);
+    if (!parsed.success) throw authException(401, 'REAUTHENTICATION_INVALID_OR_EXPIRED', 'Recent authentication is required', traceId);
+    const current = await this.requireCurrentSession(req, traceId);
+    const ticketHash = createHash('sha256').update(parsed.data.reauthTicket).digest('hex');
+    const result = await this.prisma.$transaction(async (tx) => {
+      await lockUserSessions(tx, current.userId);
+      const now = new Date();
+      if (!await hasActiveAuthSession(tx, current.userId, current.sessionId, now)) return { kind: 'SESSION_INVALID' as const };
+      const target = await tx.authSession.findFirst({ where: { id, userId: current.userId } });
+      if (!target || target.revokedAt || target.expiresAt <= now) return { kind: 'NOT_FOUND' as const };
+      const proof = await this.consumeReauthenticationProof(tx, current, ticketHash, now, traceId);
+      if (!proof) return { kind: 'PROOF_INVALID' as const };
+      const revoked = await tx.authSession.updateMany({
+        where: { id: target.id, userId: current.userId, revokedAt: null, expiresAt: { gt: now } }, data: { revokedAt: now },
+      });
+      if (revoked.count !== 1) return { kind: 'NOT_FOUND' as const };
+      await tx.authChallenge.updateMany({ where: { userId: current.userId, sessionId: target.id, consumedAt: null }, data: { consumedAt: now } });
+      await tx.googleOAuthState.updateMany({ where: { userId: current.userId, sessionId: target.id, consumedAt: null }, data: { consumedAt: now } });
+      await tx.googleOAuthHandoff.updateMany({ where: { userId: current.userId, sessionId: target.id, consumedAt: null }, data: { consumedAt: now } });
+      await writeAuditLog({
+        actorId: current.userId, actorRole: proof.role, action: 'USER_SESSION_REVOKED',
+        resourceType: 'USER', resourceId: current.userId,
+        payload: { method: target.method, sessionId: target.id, authSecurityEventVersion: 1 }, traceId,
+      }, tx);
+      return { kind: 'REVOKED' as const, currentSessionRevoked: target.id === current.sessionId };
+    });
+    if (result.kind === 'SESSION_INVALID') throw authException(401, 'SESSION_INVALID', 'Session is invalid or expired', traceId);
+    if (result.kind === 'NOT_FOUND') throw authException(404, 'SESSION_INVALID', 'Session was not found', traceId);
+    if (result.kind !== 'REVOKED') throw authException(401, 'REAUTHENTICATION_INVALID_OR_EXPIRED', 'Recent authentication is invalid or expired', traceId);
+    return {
+      success: true, code: 200, message: 'Authentication session revoked',
+      data: { revoked: true, currentSessionRevoked: result.currentSessionRevoked, accessResidualSeconds: result.currentSessionRevoked ? this.accessResidualSeconds(current) : 0 }, trace_id: traceId,
+    };
+  }
+
+  async revokeAllSessions(req: Request, body: unknown, traceId: string): Promise<ApiResponse<AuthSessionRevocation>> {
+    this.assertTrustedBrowserOrigin(req, traceId);
+    const parsed = reauthTicketSchema.safeParse(body);
+    if (!parsed.success) throw authException(401, 'REAUTHENTICATION_INVALID_OR_EXPIRED', 'Recent authentication is required', traceId);
+    const current = await this.requireCurrentSession(req, traceId);
+    const ticketHash = createHash('sha256').update(parsed.data.reauthTicket).digest('hex');
+    const result = await this.prisma.$transaction(async (tx) => {
+      await lockUserSessions(tx, current.userId);
+      const now = new Date();
+      if (!await hasActiveAuthSession(tx, current.userId, current.sessionId, now)) return { kind: 'SESSION_INVALID' as const };
+      const proof = await this.consumeReauthenticationProof(tx, current, ticketHash, now, traceId);
+      if (!proof) return { kind: 'PROOF_INVALID' as const };
+      await tx.user.update({ where: { id: current.userId }, data: { authVersion: { increment: 1 } } });
+      await revokeAuthSessions(tx, current.userId, now);
+      await tx.passwordResetToken.updateMany({ where: { userId: current.userId, usedAt: null }, data: { usedAt: now } });
+      await tx.authChallenge.updateMany({ where: { userId: current.userId, consumedAt: null }, data: { consumedAt: now } });
+      await tx.googleOAuthState.updateMany({ where: { userId: current.userId, consumedAt: null }, data: { consumedAt: now } });
+      await tx.googleOAuthHandoff.updateMany({ where: { userId: current.userId, consumedAt: null }, data: { consumedAt: now } });
+      await writeAuditLog({
+        actorId: current.userId, actorRole: proof.role, action: 'USER_SESSIONS_REVOKED',
+        resourceType: 'USER', resourceId: current.userId,
+        payload: { authSecurityEventVersion: 1 }, traceId,
+      }, tx);
+      return { kind: 'REVOKED' as const };
+    });
+    if (result.kind === 'SESSION_INVALID') throw authException(401, 'SESSION_INVALID', 'Session is invalid or expired', traceId);
+    if (result.kind !== 'REVOKED') throw authException(401, 'REAUTHENTICATION_INVALID_OR_EXPIRED', 'Recent authentication is invalid or expired', traceId);
+    await deleteSession(current.userId);
+    return {
+      success: true, code: 200, message: 'All authentication sessions revoked',
+      data: { revoked: true, currentSessionRevoked: true, accessResidualSeconds: this.accessResidualSeconds(current) }, trace_id: traceId,
+    };
+  }
+
+  async getSecurityState(req: Request, traceId: string) {
+    const session = await this.requireCurrentSession(req, traceId);
+    const userId = session.userId;
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
       select: { id: true, status: true, emailVerifiedAt: true, legacyAuthAllowed: true, passwordSetAt: true },
@@ -376,6 +659,7 @@ export class AuthService {
       emailVerifiedAt: session.emailVerifiedAt,
       authVersion: session.authVersion,
       sessionRevision: session.sessionRevision,
+      sessionId: session.sessionId,
     }, traceId);
   }
 
@@ -384,7 +668,7 @@ export class AuthService {
     return this.emailVerification.verifyEmail({
       challengeTicket: typeof body?.challengeTicket === 'string' ? body.challengeTicket : '',
       code: typeof body?.code === 'string' ? body.code : '',
-      binding: session ? { userId: session.userId, sessionRevision: session.sessionRevision } : undefined,
+      binding: session ? { userId: session.userId, sessionRevision: session.sessionRevision, sessionId: session.sessionId } : undefined,
       traceId,
     });
   }
@@ -393,7 +677,7 @@ export class AuthService {
     const session = await this.optionalCurrentSession(req, traceId);
     return this.emailVerification.resendEmail({
       challengeTicket: typeof body?.challengeTicket === 'string' ? body.challengeTicket : '',
-      binding: session ? { userId: session.userId, sessionRevision: session.sessionRevision } : undefined,
+      binding: session ? { userId: session.userId, sessionRevision: session.sessionRevision, sessionId: session.sessionId } : undefined,
       traceId,
     });
   }
@@ -456,7 +740,8 @@ export class AuthService {
     const session = await this.requireCurrentSession(req, traceId);
     if (session.passwordSetAt) throw authException(409, 'PASSWORD_ALREADY_SET', 'A password is already set for this account', traceId);
     await consumeEmailActionBudget(session.email, traceId);
-    await this.issuePasswordReset(session.userId, 'PASSWORD_SETUP', traceId);
+    const setup = await this.issuePasswordReset(session.userId, 'PASSWORD_SETUP', traceId, session);
+    if (setup === 'SESSION_INVALID') throw authException(401, 'SESSION_INVALID', 'Session is invalid or expired', traceId);
 
     return {
       success: true,
@@ -484,6 +769,7 @@ export class AuthService {
         select: { id: true, email: true, password: true, passwordSetAt: true, role: true, status: true },
       });
       if (!current || current.status !== 'ACTIVE' || current.email !== session.email) return 'ACCOUNT_CHANGED' as const;
+      if (!await hasActiveAuthSession(tx, session.userId, session.sessionId)) return 'ACCOUNT_CHANGED' as const;
       if (!current.passwordSetAt || current.password !== session.password) return 'SESSION_CHANGED' as const;
       if (!await bcrypt.compare(parsed.data.currentPassword, current.password)) return 'CURRENT_PASSWORD_INVALID' as const;
       await clearLoginFailures(session.email, traceId);
@@ -545,6 +831,7 @@ export class AuthService {
         || user.authVersion !== session.authVersion || !user.passwordSetAt || user.password !== session.password) {
         return 'ACCOUNT_CHANGED' as const;
       }
+      if (!await hasActiveAuthSession(tx, session.userId, session.sessionId)) return 'ACCOUNT_CHANGED' as const;
       if (!await bcrypt.compare(parsed.data.currentPassword, user.password)) return 'CURRENT_PASSWORD_INVALID' as const;
       await clearLoginFailures(session.email, traceId);
       await tx.authChallenge.create({
@@ -555,6 +842,7 @@ export class AuthService {
           userId: user.id,
           authVersion: user.authVersion,
           sessionRevision: session.sessionRevision,
+          sessionId: session.sessionId,
           expiresAt,
         },
       });
@@ -638,7 +926,7 @@ export class AuthService {
     } as ApiResponse<null>;
   }
 
-  private async issuePasswordReset(userId: string, purpose: 'PASSWORD_RESET' | 'PASSWORD_SETUP', traceId: string): Promise<void> {
+  private async issuePasswordReset(userId: string, purpose: 'PASSWORD_RESET' | 'PASSWORD_SETUP', traceId: string, currentSession?: CurrentAuthSession): Promise<'ISSUED' | 'INELIGIBLE' | 'SESSION_INVALID'> {
     const rawToken = randomBytes(32).toString('hex');
     const tokenHash = createHash('sha256').update(rawToken).digest('hex');
     const expiresAt = new Date(Date.now() + RESET_TOKEN_MINUTES * 60_000);
@@ -646,9 +934,11 @@ export class AuthService {
       await lockUserSessions(tx, userId);
       const user = await tx.user.findUnique({
         where: { id: userId },
-        select: { id: true, email: true, role: true, status: true, passwordSetAt: true },
+        select: { id: true, email: true, role: true, status: true, passwordSetAt: true, authVersion: true },
       });
-      if (!user || user.status !== 'ACTIVE' || (purpose === 'PASSWORD_SETUP' && user.passwordSetAt !== null)) return null;
+      if (currentSession && (!await hasActiveAuthSession(tx, userId, currentSession.sessionId)
+        || !user || user.authVersion !== currentSession.authVersion || user.email !== currentSession.email)) return { kind: 'SESSION_INVALID' as const };
+      if (!user || user.status !== 'ACTIVE' || (purpose === 'PASSWORD_SETUP' && user.passwordSetAt !== null)) return { kind: 'INELIGIBLE' as const };
       await tx.passwordResetToken.updateMany({
         where: { userId, usedAt: null },
         data: { usedAt: new Date() },
@@ -657,12 +947,13 @@ export class AuthService {
         data: { tokenHash, userId, purpose, expiresAt },
         select: { id: true },
       });
-      return { id: record.id, email: user.email };
+      return { kind: 'ISSUED' as const, id: record.id, email: user.email };
     }));
-    if (!result) return;
+    if (result.kind !== 'ISSUED') return result.kind;
 
     // shortcut: reset email dispatch is process-local; pending token is durable and can be reissued after restart.
     setImmediate(() => { void this.sendPasswordResetEmail({ recordId: result.id, email: result.email, token: rawToken, purpose, traceId }); });
+    return 'ISSUED';
   }
 
   private async sendPasswordResetEmail(params: {
@@ -725,6 +1016,7 @@ export class AuthService {
     rememberMe?: boolean;
     authVersion?: number;
     sessionRevision?: string;
+    sessionId?: string | null;
     reauthChallengeId?: string;
     traceId: string;
   }): Promise<{ authorizationUrl: string; codeVerifier: string; pkceCookieName: string }> {
@@ -733,10 +1025,6 @@ export class AuthService {
       if (!params.userId || !Number.isInteger(params.authVersion) || !params.sessionRevision) {
         throw authException(401, 'AUTHENTICATION_REQUIRED', 'Authentication is required', params.traceId);
       }
-      const user = await this.prisma.user.findUnique({ where: { id: params.userId } }) as OAuthUser | null;
-      if (!user) throw authException(401, 'SESSION_INVALID', 'Account is unavailable', params.traceId);
-      this.assertActiveAccount(user.status, params.traceId);
-      this.assertAdminEmailAllowed(user.role, user.email, params.traceId);
       if (params.intent === 'LINK' && !params.reauthChallengeId) {
         throw authException(401, 'REAUTHENTICATION_INVALID_OR_EXPIRED', 'Recent authentication is required', params.traceId);
       }
@@ -753,14 +1041,14 @@ export class AuthService {
     const sessionExpiresAt = params.intent === 'LOGIN'
       ? new Date(Date.now() + (persistence === 'PERSISTENT' ? REFRESH_TOKEN_DAYS : 1) * 24 * 60 * 60 * 1000)
       : null;
-    await this.prisma.googleOAuthState.create({
-      data: {
+    const stateData = {
         stateHash: hashOAuthSecret(request.state),
         nonceHash: hashOAuthSecret(request.nonce),
         codeVerifierHash: hashOAuthSecret(request.codeVerifier),
         intent: params.intent,
         origin: params.intent === 'LOGIN' ? normalizeGoogleOAuthOrigin(params.origin) : 'LOGIN',
         userId: params.intent === 'LOGIN' ? null : params.userId,
+        sessionId: params.intent === 'LOGIN' ? null : params.sessionId ?? null,
         returnTo: this.safeOAuthReturnTo(params.returnTo),
         rememberMe: params.intent === 'LOGIN' && persistence === 'PERSISTENT',
         sessionExpiresAt,
@@ -768,8 +1056,32 @@ export class AuthService {
         sessionRevision: params.intent === 'LOGIN' ? null : params.sessionRevision,
         reauthChallengeId: params.intent === 'LINK' ? params.reauthChallengeId : null,
         expiresAt,
-      },
-    });
+      };
+    if (params.intent === 'LOGIN') {
+      await this.prisma.googleOAuthState.create({ data: stateData });
+    } else {
+      await this.prisma.$transaction(async (tx) => {
+        await lockUserSessions(tx, params.userId!);
+        const user = await tx.user.findUnique({
+          where: { id: params.userId! },
+          select: { id: true, email: true, role: true, status: true, authVersion: true },
+        });
+        if (!user || user.status !== 'ACTIVE' || user.authVersion !== params.authVersion
+          || !await hasActiveAuthSession(tx, user.id, params.sessionId)) {
+          throw authException(401, 'SESSION_INVALID', 'Session is invalid or expired', params.traceId);
+        }
+        this.assertAdminEmailAllowed(user.role, user.email, params.traceId);
+        if (params.intent === 'LINK') {
+          const challenge = await tx.authChallenge.findUnique({ where: { id: params.reauthChallengeId! } });
+          if (!challenge || challenge.purpose !== 'REAUTH' || !challenge.consumedAt || challenge.expiresAt <= new Date()
+            || challenge.userId !== user.id || challenge.authVersion !== user.authVersion
+            || challenge.sessionRevision !== params.sessionRevision || (challenge.sessionId ?? null) !== (params.sessionId ?? null)) {
+            throw authException(401, 'REAUTHENTICATION_INVALID_OR_EXPIRED', 'Recent authentication is invalid or expired', params.traceId);
+          }
+        }
+        await tx.googleOAuthState.create({ data: stateData });
+      });
+    }
 
     logger.info({ event: 'auth.google.authorization_started', intent: params.intent, userId: params.userId, traceId: params.traceId }, 'auth.google.authorization_started');
     return { authorizationUrl: request.authorizationUrl, codeVerifier: request.codeVerifier, pkceCookieName };
@@ -785,7 +1097,6 @@ export class AuthService {
     if (!parsed.success) throw authException(401, 'REAUTHENTICATION_INVALID_OR_EXPIRED', 'Recent authentication is required', traceId);
     const session = await this.requireCurrentSession(req, traceId);
     const ticketHash = createHash('sha256').update(parsed.data.reauthTicket).digest('hex');
-    const now = new Date();
     const proof = await this.prisma.$transaction(async (tx) => {
       await lockUserSessions(tx, session.userId);
       const user = await tx.user.findUnique({
@@ -793,14 +1104,17 @@ export class AuthService {
         select: { id: true, status: true, authVersion: true, email: true, role: true },
       });
       const challenge = await tx.authChallenge.findUnique({ where: { ticketHash } });
+      const now = new Date();
       if (!user || user.status !== 'ACTIVE' || user.authVersion !== session.authVersion || !challenge
+        || !await hasActiveAuthSession(tx, session.userId, session.sessionId, now)
         || challenge.purpose !== 'REAUTH' || challenge.userId !== session.userId
         || challenge.authVersion !== session.authVersion || challenge.sessionRevision !== session.sessionRevision
+        || (challenge.sessionId ?? null) !== session.sessionId
         || challenge.consumedAt || challenge.expiresAt <= now) return null;
       const claimed = await tx.authChallenge.updateMany({
         where: {
           id: challenge.id, purpose: 'REAUTH', userId: session.userId,
-          authVersion: session.authVersion, sessionRevision: session.sessionRevision,
+          authVersion: session.authVersion, sessionRevision: session.sessionRevision, sessionId: session.sessionId,
           consumedAt: null, expiresAt: { gt: now },
         },
         data: { consumedAt: now },
@@ -812,7 +1126,7 @@ export class AuthService {
     const start = await this.startGoogleAuthorization({
       intent: 'LINK', userId: session.userId, returnTo: parsed.data.returnTo,
       authVersion: session.authVersion, sessionRevision: session.sessionRevision,
-      reauthChallengeId: proof.challengeId, traceId,
+      sessionId: session.sessionId, reauthChallengeId: proof.challengeId, traceId,
     });
     return {
       success: true, code: 200, message: 'Google linking started',
@@ -832,7 +1146,7 @@ export class AuthService {
     if (!identity) throw authException(409, 'GOOGLE_LINK_CONFLICT', 'A linked Google account is required', traceId);
     const start = await this.startGoogleAuthorization({
       intent: 'REAUTH', userId: session.userId, returnTo: parsed.data.returnTo,
-      authVersion: session.authVersion, sessionRevision: session.sessionRevision, traceId,
+      authVersion: session.authVersion, sessionRevision: session.sessionRevision, sessionId: session.sessionId, traceId,
     });
     return {
       success: true, code: 200, message: 'Google reauthentication started',
@@ -895,7 +1209,7 @@ export class AuthService {
         this.assertActiveAccount(identityUser.status, params.traceId);
         this.assertAdminEmailAllowed(identityUser.role, identityUser.email, params.traceId);
         if (claims.emailVerified && identityUser.email.toLowerCase() === claims.email.toLowerCase()) {
-          await tx.user.update({ where: { id: identityUser.id, emailVerifiedAt: null }, data: { emailVerifiedAt: new Date() } });
+          await tx.user.updateMany({ where: { id: identityUser.id, emailVerifiedAt: null }, data: { emailVerifiedAt: new Date() } });
         }
         return { kind: 'USER' as const, user: identityUser };
       }
@@ -989,8 +1303,7 @@ export class AuthService {
     const handoff = await this.prisma.googleOAuthHandoff.findUnique({
       where: { codeHash: hashOAuthSecret(params.handoff) },
     });
-    const now = new Date();
-    if (!handoff || handoff.consumedAt || handoff.expiresAt <= now) {
+    if (!handoff || handoff.consumedAt || handoff.expiresAt <= new Date()) {
       throw authException(400, 'OAUTH_INVALID_OR_EXPIRED', 'Google sign-in handoff is invalid or expired', params.traceId);
     }
     if (handoff.authVersion === null || !Number.isInteger(handoff.authVersion) || handoff.authVersion < 0) {
@@ -1004,12 +1317,20 @@ export class AuthService {
     const currentSession = boundIntent ? await this.requireCurrentSession(params.req, params.traceId) : undefined;
     if (currentSession && (currentSession.userId !== handoff.userId
       || currentSession.authVersion !== handoff.authVersion
-      || currentSession.sessionRevision !== handoff.sessionRevision)) {
+      || currentSession.sessionRevision !== handoff.sessionRevision
+      || currentSession.sessionId !== (handoff.sessionId ?? null))) {
       throw authException(401, 'ACCOUNT_CHANGED', 'Session changed during Google authentication', params.traceId);
     }
 
     const result = await this.prisma.$transaction(async (tx) => {
       await lockUserSessions(tx, handoff.userId);
+      const now = new Date();
+      if (handoff.expiresAt <= now) {
+        throw authException(400, 'OAUTH_INVALID_OR_EXPIRED', 'Google sign-in handoff is invalid or expired', params.traceId);
+      }
+      if (currentSession && !await hasActiveAuthSession(tx, currentSession.userId, handoff.sessionId, now)) {
+        throw authException(401, 'SESSION_INVALID', 'Session is invalid or expired', params.traceId);
+      }
       const claimed = await tx.googleOAuthHandoff.updateMany({
         where: { id: handoff.id, consumedAt: null, expiresAt: { gt: now } },
         data: { consumedAt: now },
@@ -1034,15 +1355,17 @@ export class AuthService {
           throw authException(401, 'REAUTHENTICATION_INVALID_OR_EXPIRED', 'Recent authentication is required', params.traceId);
         }
         const challenge = await tx.authChallenge.findUnique({ where: { id: handoff.reauthChallengeId } });
-        if (!challenge || challenge.purpose !== 'REAUTH' || challenge.consumedAt === null
+        if (!challenge || challenge.purpose !== 'REAUTH' || challenge.consumedAt === null || challenge.expiresAt <= new Date()
           || challenge.userId !== user.id || challenge.authVersion !== user.authVersion
-          || challenge.sessionRevision !== currentSession.sessionRevision) {
+          || challenge.sessionRevision !== currentSession.sessionRevision
+          || (challenge.sessionId ?? null) !== currentSession.sessionId) {
           throw authException(401, 'REAUTHENTICATION_INVALID_OR_EXPIRED', 'Recent authentication is invalid or expired', params.traceId);
         }
         const identity = await tx.googleOAuthIdentity.findUnique({
           where: { provider_providerSubject: { provider: 'GOOGLE', providerSubject: handoff.providerSubject } },
         });
         if (identity && identity.userId !== user.id) return { kind: 'LINK_CONFLICT' as const };
+        const linkedNew = !identity;
         if (!identity) {
           const emailOwners = await this.findUsersByNormalizedEmail(handoff.providerEmail || '', tx);
           if (emailOwners.length > 1 || (emailOwners.length === 1 && emailOwners[0]?.id !== user.id)) {
@@ -1053,9 +1376,20 @@ export class AuthService {
           });
         }
         if (handoff.providerEmail?.toLowerCase() === user.email.toLowerCase()) {
-          await tx.user.update({ where: { id: user.id, emailVerifiedAt: null }, data: { emailVerifiedAt: now } });
+          await tx.user.updateMany({ where: { id: user.id, emailVerifiedAt: null }, data: { emailVerifiedAt: now } });
         }
-        return { kind: 'LINKED' as const, user };
+        if (linkedNew) {
+          const audit = await writeAuditLog({
+            actorId: user.id, actorRole: user.role, action: 'USER_GOOGLE_LINKED',
+            resourceType: 'USER', resourceId: user.id,
+            payload: { method: 'GOOGLE', sessionId: currentSession.sessionId, authSecurityEventVersion: 1 }, traceId: params.traceId,
+          }, tx);
+          await enqueueAuthSecurityNotificationIntent(tx, {
+            eventId: audit.id, recipientUserId: user.id, recipientEmailSnapshot: user.email,
+            eventType: 'GOOGLE_LINKED', sourceResourceId: user.id, traceId: params.traceId,
+          });
+        }
+        return { kind: 'LINKED' as const, user, linkedNew };
       }
 
       if (handoff.intent === 'REAUTH') {
@@ -1074,7 +1408,7 @@ export class AuthService {
           data: {
             ticketHash: createHash('sha256').update(reauthTicket).digest('hex'),
             purpose: 'REAUTH', email: user.email, userId: user.id,
-            authVersion: user.authVersion, sessionRevision: currentSession.sessionRevision,
+            authVersion: user.authVersion, sessionRevision: currentSession.sessionRevision, sessionId: currentSession.sessionId,
             expiresAt,
           },
         });
@@ -1085,14 +1419,25 @@ export class AuthService {
       const sessionExpiresAt = handoff.sessionExpiresAt || new Date(now.getTime() + (persistence === 'PERSISTENT' ? REFRESH_TOKEN_DAYS : 1) * 24 * 60 * 60 * 1000);
       if (sessionExpiresAt <= now) throw authException(401, 'OAUTH_INVALID_OR_EXPIRED', 'Google session handoff has expired', params.traceId);
       const refreshSeconds = Math.max(1, Math.floor((sessionExpiresAt.getTime() - now.getTime()) / 1000));
+      const sessionId = randomUUID();
       const tokens = generateTokenPair(
-        { userId: user.id, email: user.email, role: user.role }, getEnv().JWT_SECRET, `${refreshSeconds}s`, `${refreshSeconds}s`,
+        { userId: user.id, email: user.email, role: user.role, sid: sessionId }, getEnv().JWT_SECRET, `${refreshSeconds}s`, `${refreshSeconds}s`,
       );
+      await tx.authSession.create({
+        data: {
+          id: sessionId, userId: user.id, method: 'GOOGLE', persistence, deviceLabel: deviceLabelFromRequest(params.req),
+          createdAt: now, lastSeenAt: now, expiresAt: sessionExpiresAt, revokedAt: null,
+        },
+      });
       await tx.refreshToken.create({
-        data: { token: hashRefreshToken(tokens.refreshToken), userId: user.id, expiresAt: sessionExpiresAt, persistence },
+        data: { token: hashRefreshToken(tokens.refreshToken), userId: user.id, sessionId, expiresAt: sessionExpiresAt, persistence },
       });
       await tx.user.update({ where: { id: user.id }, data: { lastLoginAt: now } });
-      return { kind: 'LOGIN' as const, user, tokens, persistence, sessionExpiresAt };
+      await writeAuditLog({
+        actorId: user.id, actorRole: user.role, action: 'USER_LOGIN', resourceType: 'USER', resourceId: user.id,
+        payload: { method: 'GOOGLE', authSecurityEventVersion: 1 }, traceId: params.traceId,
+      }, tx);
+      return { kind: 'LOGIN' as const, user, tokens, sessionId, persistence, sessionExpiresAt, loginAt: now, sessionSeconds: refreshSeconds };
     }).catch((error: unknown) => {
       if (handoff.intent === 'LINK' && this.isUniqueConstraintError(error)) {
         throw authException(409, 'GOOGLE_LINK_CONFLICT', 'Google account is already connected to another account', params.traceId);
@@ -1116,7 +1461,7 @@ export class AuthService {
       };
     }
 
-    await setSession(result.user.id, { email: result.user.email, role: result.user.role, loginAt: now.toISOString() }, Math.max(1, Math.floor((result.sessionExpiresAt.getTime() - now.getTime()) / 1000)));
+    await setSession(result.user.id, { email: result.user.email, role: result.user.role, loginAt: result.loginAt.toISOString() }, result.sessionSeconds);
     return {
       success: true,
       code: 200,
@@ -1152,14 +1497,15 @@ export class AuthService {
     }
 
     const handoff = randomBytes(32).toString('base64url');
-    const now = new Date();
     const outcome = await this.prisma.$transaction(async (tx) => {
       await lockUserSessions(tx, savedState.userId);
+      const now = new Date();
       const user = await tx.user.findUnique({
         where: { id: savedState.userId },
         select: { id: true, email: true, role: true, status: true, authVersion: true },
       });
       if (!user || user.status !== 'ACTIVE' || user.authVersion !== savedState.authVersion) return 'ACCOUNT_CHANGED' as const;
+      if (!await hasActiveAuthSession(tx, user.id, savedState.sessionId, now)) return 'ACCOUNT_CHANGED' as const;
       this.assertAdminEmailAllowed(user.role, user.email, traceId);
 
       const identity = await tx.googleOAuthIdentity.findUnique({
@@ -1171,7 +1517,8 @@ export class AuthService {
         const challenge = await tx.authChallenge.findUnique({ where: { id: savedState.reauthChallengeId } });
         if (!challenge || challenge.purpose !== 'REAUTH' || challenge.consumedAt === null || challenge.expiresAt <= now
           || challenge.userId !== user.id || challenge.authVersion !== user.authVersion
-          || challenge.sessionRevision !== savedState.sessionRevision) return 'ACCOUNT_CHANGED' as const;
+          || challenge.sessionRevision !== savedState.sessionRevision
+          || (challenge.sessionId ?? null) !== (savedState.sessionId ?? null)) return 'ACCOUNT_CHANGED' as const;
         if (identity && identity.userId !== user.id) return 'LINK_CONFLICT' as const;
         if (!identity) {
           const owners = await this.findUsersByNormalizedEmail(claims.email, tx);
@@ -1184,6 +1531,7 @@ export class AuthService {
           codeHash: hashOAuthSecret(handoff),
           intent: savedState.intent,
           userId: user.id,
+          sessionId: savedState.sessionId ?? null,
           returnTo: normalizeReturnIntent(savedState.returnTo),
           rememberMe: false,
           sessionExpiresAt: null,
@@ -1218,7 +1566,7 @@ export class AuthService {
     };
   }
 
-  googleOAuthCapabilities(traceId: string): ApiResponse<{ googleLoginEnabled: boolean; missingConfiguration: string[] }> {
+  googleOAuthCapabilities(traceId: string): ApiResponse<{ googleLoginEnabled: boolean }> {
     const env = getEnv();
     const required = ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'GOOGLE_REDIRECT_URL', 'WEB_APP_URL'] as const;
     const missingConfiguration = required.filter((key) => !env[key]);
@@ -1228,7 +1576,6 @@ export class AuthService {
       message: 'Google sign-in availability fetched',
       data: {
         googleLoginEnabled: missingConfiguration.length === 0,
-        missingConfiguration: [...missingConfiguration],
       },
       trace_id: traceId,
     };
@@ -1237,25 +1584,32 @@ export class AuthService {
   async googleCallbackFailureRedirect(
     reason: 'cancelled' | 'callback_failed',
     state?: string,
+    traceId = '',
   ): Promise<string> {
+    const stored = state && state.length <= 256
+      ? await this.prisma.googleOAuthState.findUnique({ where: { stateHash: hashOAuthSecret(state) } })
+      : null;
+    const diagnosticIdentifier = stored?.userId && (stored.intent === 'LINK' || stored.intent === 'REAUTH')
+      ? stored.userId
+      : 'anonymous-google-callback';
+    await this.writeAuthFailureDiagnostic(
+      diagnosticIdentifier, 'GOOGLE_CALLBACK', reason === 'cancelled' ? 'OAUTH_CANCELLED' : 'OAUTH_CALLBACK_FAILED', traceId,
+    );
     let returnTo: string | null = null;
     let intent: GoogleOAuthIntent | null = null;
     let origin: GoogleOAuthOrigin = 'LOGIN';
-    if (state && state.length <= 256) {
-      const stored = await this.prisma.googleOAuthState.findUnique({ where: { stateHash: hashOAuthSecret(state) } });
-      if (stored && stored.expiresAt > new Date()) {
-        intent = stored.intent;
-        origin = normalizeGoogleOAuthOrigin(stored.origin);
-        returnTo = normalizeReturnIntent(stored.returnTo);
-      }
-      const now = new Date();
-      if (stored && !stored.consumedAt && stored.expiresAt > now) {
-        const consumed = await this.prisma.googleOAuthState.updateMany({
-          where: { id: stored.id, consumedAt: null, expiresAt: { gt: now } },
-          data: { consumedAt: now },
-        });
-        if (consumed.count !== 1) returnTo = null;
-      }
+    if (stored && stored.expiresAt > new Date()) {
+      intent = stored.intent;
+      origin = normalizeGoogleOAuthOrigin(stored.origin);
+      returnTo = normalizeReturnIntent(stored.returnTo);
+    }
+    const now = new Date();
+    if (stored && !stored.consumedAt && stored.expiresAt > now) {
+      const consumed = await this.prisma.googleOAuthState.updateMany({
+        where: { id: stored.id, consumedAt: null, expiresAt: { gt: now } },
+        data: { consumedAt: now },
+      });
+      if (consumed.count !== 1) returnTo = null;
     }
     if (intent === 'LINK') {
       const destination = new URL(returnTo || '/profile?tab=security', getEnv().WEB_APP_URL);
@@ -1305,6 +1659,53 @@ export class AuthService {
     };
   }
 
+  private accessResidualSeconds(session: CurrentAuthSession): number {
+    const now = Math.floor(Date.now() / 1000);
+    return Math.max(0, Math.min(15 * 60, (session.accessExpiresAt ?? now + 15 * 60) - now));
+  }
+
+  private async consumeReauthenticationProof(
+    tx: Prisma.TransactionClient,
+    session: CurrentAuthSession,
+    ticketHash: string,
+    now: Date,
+    traceId: string,
+  ): Promise<{ role: string; email: string } | null> {
+    if (!await hasActiveAuthSession(tx, session.userId, session.sessionId, now)) return null;
+    const user = await tx.user.findUnique({
+      where: { id: session.userId },
+      select: { id: true, email: true, role: true, status: true, authVersion: true },
+    });
+    const challenge = await tx.authChallenge.findUnique({ where: { ticketHash } });
+    if (!user || user.status !== 'ACTIVE' || user.role !== session.role || user.authVersion !== session.authVersion
+      || !challenge || challenge.purpose !== 'REAUTH' || challenge.userId !== session.userId
+      || challenge.authVersion !== session.authVersion || challenge.sessionRevision !== session.sessionRevision
+      || (challenge.sessionId ?? null) !== session.sessionId || challenge.consumedAt || challenge.expiresAt <= now) return null;
+    this.assertAdminEmailAllowed(user.role, user.email, traceId);
+    const claimed = await tx.authChallenge.updateMany({
+      where: {
+        id: challenge.id, purpose: 'REAUTH', userId: session.userId,
+        authVersion: session.authVersion, sessionRevision: session.sessionRevision, sessionId: session.sessionId,
+        consumedAt: null, expiresAt: { gt: now },
+      },
+      data: { consumedAt: now },
+    });
+    return claimed.count === 1 ? { role: user.role, email: user.email } : null;
+  }
+
+  private async writeAuthFailureDiagnostic(identifier: string, stage: 'PASSWORD_LOGIN' | 'GOOGLE_CALLBACK', reason: string, traceId: string): Promise<void> {
+    const accountKey = await claimAuthFailureDiagnostic(identifier, stage);
+    if (!accountKey) return;
+    try {
+      await writeAuditLog({
+        actorId: accountKey, actorRole: 'SYSTEM', action: stage === 'PASSWORD_LOGIN' ? 'AUTH_LOGIN_FAILURE' : 'AUTH_GOOGLE_CALLBACK_FAILURE',
+        resourceType: 'AUTH_DIAGNOSTIC', resourceId: accountKey, payload: { stage, reason }, traceId,
+      }, this.prisma);
+    } catch {
+      logger.warn({ event: 'auth.diagnostic.write_failed', stage, reason, traceId }, 'Auth diagnostic could not be persisted');
+    }
+  }
+
   private async requireCurrentSession(req: Request, traceId: string): Promise<CurrentAuthSession> {
     const authorization = req.headers.authorization;
     const token = authorization?.startsWith('Bearer ') ? authorization.slice(7) : '';
@@ -1325,6 +1726,9 @@ export class AuthService {
     if (!user) throw authException(401, 'SESSION_INVALID', 'Session is invalid or expired', traceId);
     this.assertActiveAccount(user.status, traceId);
     this.assertAdminEmailAllowed(user.role, user.email, traceId);
+    if (payload.sid && !await hasActiveAuthSession(this.prisma, user.id, payload.sid)) {
+      throw authException(401, 'SESSION_INVALID', 'Session is invalid or expired', traceId);
+    }
 
     return {
       userId: user.id,
@@ -1336,6 +1740,8 @@ export class AuthService {
       emailVerifiedAt: user.emailVerifiedAt,
       authVersion: user.authVersion,
       sessionRevision: createHash('sha256').update(token).digest('hex'),
+      sessionId: payload.sid ?? null,
+      accessExpiresAt: Number.isInteger(payload.exp) ? payload.exp! : null,
     };
   }
 

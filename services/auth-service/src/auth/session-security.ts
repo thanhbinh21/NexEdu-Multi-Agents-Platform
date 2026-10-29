@@ -1,12 +1,26 @@
 import type { Prisma } from '../generated/prisma';
 import type { AuditLogInput } from '../lib/audit';
 import { writeAuditLog } from '../lib/audit';
+import { enqueueAuthSecurityNotificationIntent } from '../notification-outbox/notification-outbox';
 
 export async function lockUserSessions(tx: Prisma.TransactionClient, userId: string): Promise<void> {
   await tx.$executeRawUnsafe(
     'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
     `auth-session:user:${userId}`,
   );
+}
+
+export async function hasActiveAuthSession(tx: Prisma.TransactionClient, userId: string, sessionId: string | null | undefined, now = new Date()): Promise<boolean> {
+  if (!sessionId) return true;
+  return Boolean(await tx.authSession.findFirst({
+    where: { id: sessionId, userId, revokedAt: null, expiresAt: { gt: now } },
+    select: { id: true },
+  }));
+}
+
+export async function revokeAuthSessions(tx: Prisma.TransactionClient, userId: string, revokedAt = new Date()): Promise<void> {
+  await tx.authSession.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt } });
+  await tx.refreshToken.deleteMany({ where: { userId, sessionId: null } });
 }
 
 export async function updatePasswordAndRevokeSessions(
@@ -23,7 +37,7 @@ export async function updatePasswordAndRevokeSessions(
   if (!input.lockAlreadyHeld) await lockUserSessions(tx, input.userId);
   const user = await tx.user.findUnique({
     where: { id: input.userId },
-    select: { id: true, role: true, status: true },
+    select: { id: true, email: true, role: true, status: true },
   });
   if (!user) return null;
   input.validateUser?.(user);
@@ -38,7 +52,7 @@ export async function updatePasswordAndRevokeSessions(
       ...(input.markEmailVerified ? { emailVerifiedAt: now } : {}),
     },
   });
-  await tx.refreshToken.deleteMany({ where: { userId: input.userId } });
+  await revokeAuthSessions(tx, input.userId, now);
   await tx.passwordResetToken.updateMany({
     where: { userId: input.userId, usedAt: null }, data: { usedAt: now },
   });
@@ -52,11 +66,23 @@ export async function updatePasswordAndRevokeSessions(
     where: { userId: input.userId, consumedAt: null }, data: { consumedAt: now },
   });
   const audit = typeof input.audit === 'function' ? input.audit(user) : input.audit;
-  await writeAuditLog({
+  const auditLog = await writeAuditLog({
     ...audit,
     resourceType: 'USER',
     resourceId: input.userId,
+    payload: { ...(audit.payload as Record<string, unknown>), authSecurityEventVersion: 1 },
   }, tx);
+  const method = (audit.payload as { method?: unknown } | undefined)?.method;
+  await enqueueAuthSecurityNotificationIntent(tx, {
+    eventId: auditLog.id,
+    recipientUserId: user.id,
+    recipientEmailSnapshot: user.email,
+    eventType: audit.action === 'USER_PASSWORD_CHANGED'
+      ? 'PASSWORD_CHANGED'
+      : method === 'PASSWORD_SETUP' ? 'PASSWORD_SET' : 'PASSWORD_RESET',
+    sourceResourceId: user.id,
+    traceId: audit.traceId,
+  });
 
   return user;
 }

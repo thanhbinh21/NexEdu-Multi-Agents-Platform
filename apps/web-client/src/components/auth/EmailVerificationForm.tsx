@@ -14,6 +14,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { StatusMessage } from '@/components/ui/status-message';
+import { withAuthSessionLock } from './auth-session-restore';
 
 function secondsUntil(value: string | undefined, now: number): number {
   if (!value || !now) return 0;
@@ -57,7 +58,17 @@ export function EmailVerificationForm() {
     }
     setBusy(true);
     try {
-      const result = await verifyRegistrationEmailAction(code);
+      const result = await withAuthSessionLock(async () => {
+        const result = await verifyRegistrationEmailAction(code);
+        if (result.success && result.user && result.sessionRevision) {
+          dispatch(setUser({
+            user: result.user,
+            sessionRevision: result.sessionRevision,
+            accessTokenExpiresAt: result.accessTokenExpiresAt,
+          }));
+        }
+        return result;
+      });
       if (!result.success || !result.user || !result.sessionRevision) {
         if (result.code === 401) setExpired(true);
         setError(result.message || 'Mã xác minh không hợp lệ hoặc đã hết hạn.');
@@ -66,7 +77,6 @@ export function EmailVerificationForm() {
       }
 
       clearRegistrationPending(window.sessionStorage);
-      dispatch(setUser({ user: result.user, sessionRevision: result.sessionRevision }));
       authToast('success', 'Email đã được xác minh', 'Tài khoản NexEdu của bạn đã sẵn sàng.');
       router.replace(pending?.accountType === 'CREATOR' ? '/creator/apply' : loginDestination(result.user.role, pending?.returnTo));
     } catch {
