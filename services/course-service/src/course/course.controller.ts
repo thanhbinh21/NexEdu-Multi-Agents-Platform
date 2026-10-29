@@ -7,6 +7,7 @@ import {
   CreatorContractError,
   CreatorSkillCompositionSchema,
   CreatorSkillImportCommandSchema,
+  CreatorContentDocumentSchema,
   type ApiResponse,
   type CreatorContentSnapshot,
   type CreatorSkillImportResult,
@@ -68,8 +69,9 @@ const createCourseSchema = z.object({
   price: z.number().min(0, 'Gia phai >= 0').default(0),
   level: z.enum(['BEGINNER', 'INTERMEDIATE', 'ADVANCED']).default('BEGINNER'),
   categoryId: z.string().min(1, 'Category khong hop le').optional(),
-  creatorResourceKind: z.enum(['COURSE', 'SKILL']).default('COURSE'),
+  creatorResourceKind: z.enum(['COURSE', 'SKILL', 'CONTENT']).default('COURSE'),
   format: z.literal('SINGLE_VIDEO').optional(),
+  contentFormat: z.enum(['VIDEO', 'ARTICLE']).optional(),
   idempotencyKey: z.string().uuid().optional(),
 }).strict().superRefine((value, context) => {
   if (value.format === 'SINGLE_VIDEO' && !value.idempotencyKey) {
@@ -81,13 +83,24 @@ const createCourseSchema = z.object({
   if (value.creatorResourceKind === 'SKILL' && !value.idempotencyKey) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['idempotencyKey'], message: 'Skill creation requires an idempotency key' });
   }
-  if (value.idempotencyKey && value.format !== 'SINGLE_VIDEO' && value.creatorResourceKind !== 'SKILL') {
-    context.addIssue({ code: z.ZodIssueCode.custom, path: ['idempotencyKey'], message: 'Idempotency keys are supported only for single-video or Skill creation' });
+  if (value.creatorResourceKind === 'CONTENT' && !value.idempotencyKey) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['idempotencyKey'], message: 'Content creation requires an idempotency key' });
+  }
+  if (value.creatorResourceKind === 'CONTENT' && !value.contentFormat) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['contentFormat'], message: 'Choose VIDEO or ARTICLE for new Content' });
+  }
+  if (value.creatorResourceKind !== 'CONTENT' && value.contentFormat) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['contentFormat'], message: 'contentFormat is only supported for Creator Content' });
+  }
+  if (value.idempotencyKey && value.format !== 'SINGLE_VIDEO' && !['SKILL', 'CONTENT'].includes(value.creatorResourceKind)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['idempotencyKey'], message: 'Idempotency keys are supported only for single-video, Skill, or Content creation' });
   }
 });
 
 // Schema cap nhat khoa hoc
 const courseAuthoringDraftSchema = z.object({
+  creatorContentFormat: z.enum(['VIDEO', 'ARTICLE']).optional(),
+  creatorContentDocument: CreatorContentDocumentSchema.optional(),
   promise: z.object({
     outcomes: z.array(z.string().max(1_000)).max(100),
     targetLearners: z.array(z.string().max(1_000)).max(100),
@@ -388,7 +401,12 @@ export class CourseController {
     return `${base}-${counter}`;
   }
 
-  private async computePublishGuard(courseId: string, thumbnail: string, price: number): Promise<PublishGuardState> {
+  private async computePublishGuard(
+    courseId: string,
+    thumbnail: string,
+    price: number,
+    courseContext?: { creatorResourceKind?: string; authoringDraft?: unknown },
+  ): Promise<PublishGuardState> {
     const [lessonCount, paidLessonCount, articleLessons] = await this.prisma.$transaction([
       this.prisma.lesson.count({ where: { chapter: { courseId } } }),
       this.prisma.lesson.count({ where: { chapter: { courseId }, isFree: false } }),
@@ -397,9 +415,24 @@ export class CourseController {
           chapter: { courseId },
           OR: [{ videoUrl: null }, { videoUrl: '' }],
         },
-        select: { title: true, content: true, sourceType: true, mediaAssetId: true },
+        select: { id: true, title: true, content: true, sourceType: true, mediaAssetId: true },
       }),
     ]);
+
+    const authoringDraft = courseContext?.authoringDraft;
+    const creatorContentDocument = courseContext?.creatorResourceKind === 'CONTENT'
+      && typeof authoringDraft === 'object' && authoringDraft !== null
+      ? CreatorContentDocumentSchema.safeParse((authoringDraft as Record<string, unknown>).creatorContentDocument)
+      : null;
+    const contentArticleHasUsablePrimarySource = creatorContentDocument?.success
+      && creatorContentDocument.data.lesson.format === 'ARTICLE'
+      ? (lessonId: string) => {
+        const lesson = creatorContentDocument.data.lesson;
+        if (lesson.stableLessonKey !== `lesson:${lessonId}`) return false;
+        return lesson.source.kind === 'PDF'
+          || (lesson.source.kind === 'TEXT' && hasUsableLessonContent(lesson.source.body));
+      }
+      : () => false;
 
     const hasThumbnail = Boolean(thumbnail.trim());
     const hasAtLeastOneLesson = lessonCount > 0;
@@ -411,14 +444,22 @@ export class CourseController {
       priceValidForPaidCourse,
       lessonCount,
       paidLessonCount,
-      emptyArticleLessonTitles: articleLessons.filter((lesson) =>
-        !(lesson.sourceType === 'UPLOAD' && lesson.mediaAssetId) && !hasUsableLessonContent(lesson.content),
-      ).map((lesson) => lesson.title),
+      emptyArticleLessonTitles: articleLessons.filter((lesson) => {
+        if (lesson.sourceType === 'UPLOAD' && lesson.mediaAssetId) return false;
+        if (contentArticleHasUsablePrimarySource(lesson.id)) return false;
+        return !hasUsableLessonContent(lesson.content);
+      }).map((lesson) => lesson.title),
     };
   }
 
-  private async validateCourseBeforePublish(courseId: string, thumbnail: string, price: number, traceId: string): Promise<ApiResponse<null> | null> {
-    const guard = await this.computePublishGuard(courseId, thumbnail, price);
+  private async validateCourseBeforePublish(
+    courseId: string,
+    thumbnail: string,
+    price: number,
+    traceId: string,
+    courseContext?: { creatorResourceKind?: string; authoringDraft?: unknown },
+  ): Promise<ApiResponse<null> | null> {
+    const guard = await this.computePublishGuard(courseId, thumbnail, price, courseContext);
 
     if (!guard.hasThumbnail) {
       return {
@@ -1707,7 +1748,7 @@ export class CourseController {
         return res.status(403).json(forbidden);
       }
 
-      const guard = await this.computePublishGuard(course.id, course.thumbnail ?? '', Number(course.draftPrice ?? course.price));
+      const guard = await this.computePublishGuard(course.id, course.thumbnail ?? '', Number(course.draftPrice ?? course.price), course);
 
       const response: ApiResponse<PublishGuardState> = {
         success: true,
@@ -1767,6 +1808,7 @@ export class CourseController {
         payload.thumbnail?.trim() || course.thumbnail || '',
         Number(course.draftPrice ?? course.price),
         traceId,
+        course,
       );
       if (basicValidationError) return respondWithBlocker('COURSE_CONTENT_NOT_READY', basicValidationError.message);
 
@@ -1883,9 +1925,16 @@ export class CourseController {
     try {
       const validated = createCourseSchema.parse(req.body);
       const userRole = String(req.user?.userRole || req.headers['x-user-role'] || '').toUpperCase();
-      if (validated.creatorResourceKind === 'SKILL' && userRole !== 'CREATOR') {
+      if (userRole === 'CREATOR' && validated.creatorResourceKind !== 'CONTENT') {
         return res.status(403).json({
-          success: false, code: 403, message: 'Chỉ tài khoản Creator được tạo Skill Creator.', data: null, trace_id: traceId,
+          success: false, code: 403,
+          message: 'Creator chỉ tạo Content mới. Course và Skill đã có vẫn có thể mở để chỉnh sửa.',
+          data: null, trace_id: traceId,
+        } satisfies ApiResponse<null>);
+      }
+      if (['SKILL', 'CONTENT'].includes(validated.creatorResourceKind) && userRole !== 'CREATOR') {
+        return res.status(403).json({
+          success: false, code: 403, message: 'Chỉ tài khoản Creator được tạo Skill hoặc Content Creator.', data: null, trace_id: traceId,
         } satisfies ApiResponse<null>);
       }
 
@@ -1950,6 +1999,94 @@ export class CourseController {
         await invalidateCourseDiscoveryCaches();
         return res.status(201).json({
           success: true, code: 201, message: 'Skill draft created successfully', data: serializeCourse(course), trace_id: traceId,
+        } satisfies ApiResponse<unknown>);
+      }
+
+      if (validated.creatorResourceKind === 'CONTENT') {
+        const idempotencyKey = validated.idempotencyKey!;
+        const contentFormat = validated.contentFormat!;
+        const matchesContentRequest = (existing: any) => {
+          const authoringDraft = existing?.authoringDraft as Record<string, any> | null;
+          return existing?.instructorId === instructorId
+            && existing.creatorResourceKind === 'CONTENT'
+            && existing.title === validated.title
+            && existing.description === (validated.description ?? null)
+            && Number(existing.price) === validated.price
+            && authoringDraft?.creatorContentFormat === contentFormat;
+        };
+        const existing = await this.prisma.course.findUnique({ where: { id: idempotencyKey } });
+        if (existing) {
+          if (!matchesContentRequest(existing)) {
+            return res.status(409).json({
+              success: false, code: 409, message: 'Content creation key is already used by another resource.', data: null, trace_id: traceId,
+            } satisfies ApiResponse<null>);
+          }
+          return res.status(200).json({
+            success: true, code: 200, message: 'Content draft already exists', data: serializeCourse(existing), trace_id: traceId,
+          } satisfies ApiResponse<unknown>);
+        }
+
+        const slug = await this.generateUniqueSlug(validated.title);
+        let course;
+        try {
+          course = await this.prisma.$transaction(async (tx) => {
+            const created = await tx.course.create({
+              data: {
+                id: idempotencyKey,
+                title: validated.title,
+                slug,
+                description: validated.description,
+                price: validated.price,
+                level: validated.level,
+                categoryId: validated.categoryId,
+                instructorId,
+                creatorResourceKind: 'CONTENT',
+              },
+            });
+            const chapter = await tx.chapter.create({
+              data: { courseId: created.id, title: 'Nội dung chính', order: 0 },
+            });
+            await tx.lesson.create({
+              data: {
+                chapterId: chapter.id,
+                title: validated.title,
+                order: 0,
+                sourceType: 'UPLOAD',
+                content: null,
+                isFree: validated.price === 0,
+              },
+            });
+            const authoringDraft = {
+              creatorContentFormat: contentFormat,
+              promise: {
+                outcomes: [], targetLearners: ['Người học quan tâm đến chủ đề này'], prerequisites: [], workload: 'Một bài học',
+                guidedLearningMinutes: null, optionalPracticeMinutes: null,
+                language: 'vi', completionSummary: 'Xem hoặc đọc bài học chính.',
+              },
+              completionPolicy: { completionMode: 'CONTENT_ONLY', requiredAssessmentKeys: [], outcomeMappings: [] },
+            };
+            return tx.course.update({
+              where: { id: created.id },
+              data: { totalLessons: 1, authoringDraft: authoringDraft as Prisma.InputJsonValue },
+            });
+          });
+        } catch (error) {
+          const replay = await this.prisma.course.findUnique({ where: { id: idempotencyKey } });
+          if (replay && matchesContentRequest(replay)) {
+            return res.status(200).json({
+              success: true, code: 200, message: 'Content draft already exists', data: serializeCourse(replay), trace_id: traceId,
+            } satisfies ApiResponse<unknown>);
+          }
+          if (replay) {
+            return res.status(409).json({
+              success: false, code: 409, message: 'Content creation key is already used by another resource.', data: null, trace_id: traceId,
+            } satisfies ApiResponse<null>);
+          }
+          throw error;
+        }
+        await invalidateCourseDiscoveryCaches();
+        return res.status(201).json({
+          success: true, code: 201, message: 'Content draft created successfully', data: serializeCourse(course), trace_id: traceId,
         } satisfies ApiResponse<unknown>);
       }
 
@@ -3028,7 +3165,7 @@ export class CourseController {
       if (blocked) return blocked;
 
       const creatorMaySelfPublish = userRole.toUpperCase() === 'CREATOR'
-        && ['COURSE', 'SKILL'].includes(course.creatorResourceKind);
+        && ['COURSE', 'SKILL', 'CONTENT'].includes(course.creatorResourceKind);
 
       if (creatorMaySelfPublish) {
         if (!payload.promise || !payload.expectedSourceFingerprint) {

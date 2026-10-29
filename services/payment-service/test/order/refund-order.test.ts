@@ -29,7 +29,7 @@ function createResponse() {
 
 function createOrder(overrides: Record<string, unknown> = {}) {
   return {
-    id: 'order-1', userId: 'learner-1', courseId: 'course-1', courseVersionId: 'version-1',
+    id: 'order-1', userId: 'learner-1', productType: 'COURSE', creatorPathId: null, courseId: 'course-1', courseVersionId: 'version-1',
     instructorId: 'instructor-1', courseTitle: 'Course', amount: { toNumber: () => 100_000 }, currency: 'VND',
     status: 'COMPLETED', paymentMethod: 'SEPAY', paymentCode: 'NEXEDU-1', paymentQrUrl: null,
     paidAt: new Date('2026-08-20T00:00:00.000Z'), expiresAt: null,

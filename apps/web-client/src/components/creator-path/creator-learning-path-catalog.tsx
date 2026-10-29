@@ -32,7 +32,7 @@ export function CreatorLearningPathCatalog() {
   return (
     <main className="glass-page min-h-screen px-4 py-10 text-foreground sm:px-6 lg:px-8">
       <div className="mx-auto max-w-6xl space-y-7">
-        <header className="space-y-3"><p className="text-xs font-semibold uppercase tracking-[0.16em] text-primary">Khám phá · Creator</p><h1 className="text-3xl font-bold tracking-tight sm:text-5xl">Lộ trình từ người làm nghề</h1><p className="max-w-3xl text-muted-foreground">Các chặng gợi ý kết hợp khóa học, nội dung Roadmap chuẩn và tài liệu miễn phí. Bạn có thể mở bất kỳ nội dung nào; đây không phải gói mua bắt buộc.</p></header>
+        <header className="space-y-3"><p className="text-xs font-semibold uppercase tracking-[0.16em] text-primary">Khám phá · Creator</p><h1 className="text-3xl font-bold tracking-tight sm:text-5xl">Lộ trình từ người làm nghề</h1><p className="max-w-3xl text-muted-foreground">Lộ trình mới kết hợp Content của cùng Creator. Bạn có thể học theo thứ tự gợi ý hoặc mở bài bất kỳ; giá mua một lần chỉ tính Content trả phí chưa sở hữu. Lộ trình lịch sử vẫn giữ quyền truy cập cũ.</p></header>
         <form className="flex flex-col gap-2 sm:flex-row" role="search" onSubmit={(event) => { event.preventDefault(); setLoading(true); setSearch(query.trim()); setAttempt((value) => value + 1); }}>
           <label className="sr-only" htmlFor="creator-path-search">Tìm lộ trình Creator</label><Input id="creator-path-search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Tìm theo chủ đề hoặc mục tiêu" />
           <Button type="submit" variant="outline"><Search className="mr-2 size-4" aria-hidden="true" />Tìm kiếm</Button>

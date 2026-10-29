@@ -11,6 +11,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { LoadingState } from '@/components/ui/empty-state';
 
 const EMPTY_DOCUMENT: CreatorLearningPathDocument = {
+  schemaVersion: 2,
   title: 'Lộ trình mới', description: '', goal: '', targetAudience: '', prerequisites: [], estimatedHours: null, stages: [],
 };
 
@@ -76,7 +77,7 @@ export function CreatorLearningPathsHome() {
           <div className="space-y-2">
             <p className="text-xs font-semibold uppercase tracking-[0.16em] text-primary">Creator Studio</p>
             <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">Lộ trình của tôi</h1>
-            <p className="max-w-2xl text-sm text-muted-foreground">Sắp xếp Course của bạn, nội dung Roadmap đã công khai và tài liệu miễn phí thành các chặng tự chọn.</p>
+            <p className="max-w-2xl text-sm text-muted-foreground">Ghép Content đã xuất bản của bạn thành các chặng gợi ý. Người học có thể mở bài bất kỳ; lộ trình có thể bán gộp phần Content trả phí.</p>
           </div>
           <Button onClick={createPath} disabled={creating} className="shrink-0">
             <Plus className="mr-2 size-4" aria-hidden="true" />{creating ? 'Đang tạo…' : hasCreateRetry ? 'Thử tạo lại' : 'Tạo lộ trình'}
@@ -102,7 +103,10 @@ export function CreatorLearningPathsHome() {
                       <h2 className="truncate text-lg font-semibold">{path.document.title}</h2>
                       <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">{path.document.description || path.document.goal || 'Chưa có mô tả.'}</p>
                     </div>
-                    <span className="shrink-0 rounded-full bg-primary/10 px-3 py-1 text-xs font-semibold text-primary">{STATUS_LABELS[path.status] ?? path.status}</span>
+                    <div className="flex shrink-0 flex-col items-end gap-1">
+                      {path.document.schemaVersion !== 2 && <span className="rounded-full bg-muted px-2.5 py-1 text-xs font-medium text-muted-foreground">Lộ trình lịch sử</span>}
+                      <span className="rounded-full bg-primary/10 px-3 py-1 text-xs font-semibold text-primary">{STATUS_LABELS[path.status] ?? path.status}</span>
+                    </div>
                   </div>
                   {path.latestSubmission?.reason && <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900">Phản hồi: {path.latestSubmission.reason}</p>}
                   <div className="mt-auto flex items-center justify-between gap-4 text-xs text-muted-foreground">

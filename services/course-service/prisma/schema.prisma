@@ -309,6 +309,7 @@ model CourseVersion {
   accessibilitySummary String?      @map("accessibility_summary")
   completionPolicy    Json          @default("{}") @map("completion_policy")
   creatorContent      Json?         @map("creator_content")
+  creatorContentDocument Json?     @map("creator_content_document") @db.JsonB
   creatorComposition  Json?         @map("creator_composition")
 
   publishedAt   DateTime?           @map("published_at")
@@ -326,6 +327,7 @@ model CourseVersion {
   @@unique([courseId, versionNumber])
   @@unique([courseId, sourceFingerprint])
   @@index([courseId, status])
+  @@index([creatorContentDocument(ops: JsonbOps)], type: Gin)
   @@map("course_versions")
 }
 

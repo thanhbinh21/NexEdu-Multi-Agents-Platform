@@ -6,8 +6,10 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
   ArrowLeft,
+  Archive,
   BarChart3,
   BookOpen,
+  ChevronDown,
   ClipboardCheck,
   LayoutDashboard,
   Menu,
@@ -51,10 +53,8 @@ const navGroups: NavGroup[] = [
   {
     title: 'Nội dung Creator',
     links: [
-      { label: 'Khóa học', description: 'Soạn, sửa và xuất bản nội dung', href: '/creator/studio/courses', icon: BookOpen },
-      { label: 'Skills', description: 'Tạo kỹ năng chuyên sâu miễn phí hoặc trả phí', href: '/creator/studio/skills', icon: Sparkles },
-      { label: 'Lộ trình Creator', description: 'Kết nối Course, Roadmap và tài liệu miễn phí', href: '/creator/studio/learning-paths', icon: Compass },
-      { label: 'Bài thực hành', description: 'Xem bài cần phản hồi', href: '/creator/studio/reviews', icon: ClipboardCheck },
+      { label: 'Content', description: 'Tạo bài học video hoặc bài đọc/PDF', href: '/creator/studio/contents', icon: BookOpen },
+      { label: 'Lộ trình Creator', description: 'Sắp xếp Content thành roadmap học tập', href: '/creator/studio/learning-paths', icon: Compass },
       { label: 'Hỏi & Đáp (Q&A)', description: 'Giải đáp thắc mắc học viên', href: '/creator/studio/qa', icon: MessageSquare },
       { label: 'Cập nhật công nghệ', description: 'Nối thay đổi với cơ hội học', href: '/creator/studio/technology', icon: Compass },
     ],
@@ -63,6 +63,7 @@ const navGroups: NavGroup[] = [
     title: 'Doanh thu & thanh toán',
     links: [
       { label: 'Phân tích', description: 'Doanh thu và đơn hàng', href: '/creator/studio/analytics', icon: BarChart3 },
+      { label: 'Học viên', description: 'Content được học và câu hỏi thường gặp', href: '/creator/studio/learning-analytics', icon: BarChart3 },
       { label: 'Kênh thanh toán', description: 'Số dư, ngân hàng, rút tiền', href: '/creator/studio/settings', icon: Settings },
     ],
   },
@@ -72,6 +73,12 @@ const navGroups: NavGroup[] = [
       { label: 'Hồ sơ công khai', description: 'Tên, bio, avatar, liên kết', href: '/creator/studio/profile', icon: UserCircle },
     ],
   },
+];
+
+const historicalNavLinks: NavLink[] = [
+  { label: 'Khóa học cũ', description: 'Mở nội dung và phiên bản lịch sử', href: '/creator/studio/courses', icon: BookOpen },
+  { label: 'Skills cũ', description: 'Quản lý nội dung Skill đã tạo trước đây', href: '/creator/studio/skills', icon: Sparkles },
+  { label: 'Bài nộp lịch sử', description: 'Rà soát bài đã nộp từ khóa học cũ', href: '/creator/studio/reviews', icon: ClipboardCheck },
 ];
 
 function normalizePath(path: string) {
@@ -89,13 +96,17 @@ function isLinkActive(pathname: string, href: string) {
 export default function CreatorLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
+  const [historicalOpen, setHistoricalOpen] = useState<boolean | null>(null);
+  const historicalActive = historicalNavLinks.some((link) => isLinkActive(pathname, link.href));
+  const historicalExpanded = historicalOpen ?? historicalActive;
   const { user, isAuthenticated, isLoading } = useAppSelector((state) => state.auth);
   const mounted = useHydrated();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const identity = user ? `${user.id}:${user.role}` : '';
   const startedLookupKeyRef = useRef<string | null>(null);
-  const [verification, setVerification] = useState<{ identity: string; status: 'loading' | 'allowed' | 'denied' | 'error'; message?: string }>({ identity: '', status: 'loading' });
+  const verificationKey = `${identity}:${attempt}`;
+  const [verification, setVerification] = useState<{ key: string; status: 'loading' | 'allowed' | 'denied' | 'error'; message?: string }>({ key: '', status: 'loading' });
 
   useEffect(() => {
     if (!mounted || isLoading) return;
@@ -119,26 +130,25 @@ export default function CreatorLayout({ children }: { children: React.ReactNode 
     const expectedIdentity = `${expectedUserId}:${expectedRole}`;
     const lookupKey = `${expectedIdentity}:${attempt}`;
     let active = true;
-    setVerification({ identity: expectedIdentity, status: 'loading' });
     const cancel = scheduleTask(() => {
       if (!active || startedLookupKeyRef.current === lookupKey) return;
       startedLookupKeyRef.current = lookupKey;
       void getMyPendingInstructorRequestAction(expectedUserId).then((result) => {
         if (!active) return;
         if (!result.success || !result.eligibility) {
-          setVerification({ identity: expectedIdentity, status: 'error', message: result.message || 'Không thể xác nhận credential Creator hiện hành.' });
+          setVerification({ key: lookupKey, status: 'error', message: result.message || 'Không thể xác nhận credential Creator hiện hành.' });
           return;
         }
         const destination = getStudioEntryDestination({ authLoading: false, isAuthenticated: true, role: expectedRole, eligibility: result.eligibility });
         if (destination === '/creator/studio') {
-          setVerification({ identity: expectedIdentity, status: 'allowed' });
+          setVerification({ key: lookupKey, status: 'allowed' });
           return;
         }
         if (destination) cacheCreatorApplicationSnapshot(expectedUserId, { request: result.request, eligibility: result.eligibility });
-        setVerification({ identity: expectedIdentity, status: 'denied' });
+        setVerification({ key: lookupKey, status: 'denied' });
         router.replace(destination || '/creator/status');
       }).catch(() => {
-        if (active) setVerification({ identity: expectedIdentity, status: 'error', message: 'Không thể kết nối để xác nhận quyền Creator. Hãy thử lại.' });
+        if (active) setVerification({ key: lookupKey, status: 'error', message: 'Không thể kết nối để xác nhận quyền Creator. Hãy thử lại.' });
       });
     });
     return () => { active = false; cancel(); };
@@ -154,7 +164,7 @@ export default function CreatorLayout({ children }: { children: React.ReactNode 
     return null;
   }
 
-  if (verification.identity !== identity || verification.status === 'loading' || verification.status === 'denied') {
+  if (verification.key !== verificationKey || verification.status === 'loading' || verification.status === 'denied') {
     return <div className="mx-auto flex min-h-screen max-w-3xl items-center px-4"><div className="w-full" role="status" aria-live="polite"><LoadingState title="Đang xác nhận credential Creator..." description="Role tài khoản chưa đủ để mở workspace." /></div></div>;
   }
 
@@ -249,6 +259,49 @@ export default function CreatorLayout({ children }: { children: React.ReactNode 
                     </div>
                   </div>
                 ))}
+                <div>
+                  <button
+                    type="button"
+                    aria-expanded={historicalExpanded}
+                    aria-controls="creator-history-navigation"
+                    onClick={() => setHistoricalOpen((open) => !(open ?? historicalActive))}
+                    className="flex w-full items-center gap-3 rounded-xl border border-transparent px-3 py-2.5 text-left text-sm font-semibold text-muted-foreground transition-all hover:border-white/30 hover:bg-white/30 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
+                  >
+                    <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-black/5">
+                      <Archive className="size-4" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[13px] font-semibold">Nội dung cũ</span>
+                      <span className="mt-0.5 block text-[11px] font-normal leading-tight text-muted-foreground">Course, Skill và bài nộp lịch sử</span>
+                    </span>
+                    <ChevronDown className={`size-4 shrink-0 transition-transform ${historicalExpanded ? 'rotate-180' : ''}`} aria-hidden="true" />
+                  </button>
+                  <div id="creator-history-navigation" hidden={!historicalExpanded} className="mt-1 space-y-1 pl-3">
+                    {historicalNavLinks.map((link) => {
+                      const active = isLinkActive(pathname, link.href);
+                      return (
+                        <Link key={link.href} href={link.href} onClick={() => setMobileOpen(false)}>
+                          <div
+                            aria-current={active ? 'page' : undefined}
+                            className={`flex items-center gap-3 rounded-xl border px-3 py-2.5 text-sm font-semibold transition-all focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 ${
+                              active
+                                ? 'border-primary/20 bg-primary/10 text-primary shadow-sm'
+                                : 'border-transparent bg-transparent text-muted-foreground hover:border-white/30 hover:bg-white/30 hover:text-foreground'
+                            }`}
+                          >
+                            <span className={`flex size-8 shrink-0 items-center justify-center rounded-lg ${active ? 'bg-primary/15' : 'bg-black/5'}`}>
+                              <link.icon className="size-4" />
+                            </span>
+                            <span className="min-w-0">
+                              <span className="block text-[13px] font-semibold">{link.label}</span>
+                              <span className="mt-0.5 block text-[11px] font-normal leading-tight text-muted-foreground">{link.description}</span>
+                            </span>
+                          </div>
+                        </Link>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
 
               <div className="mt-auto space-y-4 border-t border-white/20 pt-4">

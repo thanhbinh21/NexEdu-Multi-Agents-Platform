@@ -13,7 +13,7 @@ export function CreatorLearningPathCards({ paths, headingLevel = 2 }: {
     <Card key={path.id} className="border-white/70 bg-white/65 shadow-sm">
       <CardContent className="flex h-full flex-col gap-4 p-5">
         <div>
-          <span className="inline-flex rounded-full bg-primary/10 px-2.5 py-1 text-xs font-semibold text-primary">Lộ trình của Creator</span>
+          <span className="inline-flex rounded-full bg-primary/10 px-2.5 py-1 text-xs font-semibold text-primary">{path.schemaVersion === 2 ? 'Lộ trình Content' : 'Lộ trình lịch sử'}</span>
           <Heading className="mt-3 text-xl font-semibold">{path.title}</Heading>
           <p className="mt-2 line-clamp-3 text-sm text-muted-foreground">{path.description || path.goal}</p>
         </div>

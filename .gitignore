@@ -115,3 +115,12 @@ Thumbs.db
 /docs/evidence/agent1/**/checkpoint-*.jsonl
 /docs/evidence/agent1/**/stopped-services.json
 /tasks/
+!/tasks/
+/tasks/*
+!/tasks/plans/
+/tasks/plans/*
+!/tasks/plans/creator/
+/tasks/plans/creator/*
+!/tasks/plans/creator/content-path/
+/tasks/plans/creator/content-path/*
+!/tasks/plans/creator/content-path/*.md

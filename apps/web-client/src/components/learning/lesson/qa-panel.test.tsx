@@ -33,4 +33,12 @@ describe('QaPanel', () => {
     expect(markup).toContain('Đặt câu hỏi');
     expect(markup).not.toContain('Phiên bản khóa học này chưa bao gồm Q&amp;A cùng Creator.');
   });
+
+  it('keeps empty FAQ and disabled Q&A out of the focused Content reader', () => {
+    const markup = renderToStaticMarkup(
+      React.createElement(QaPanel, { courseId: 'content-1', lessonId: 'lesson-1', supportEnabled: false, contentMode: true }),
+    );
+
+    expect(markup).toBe('');
+  });
 });

@@ -10,9 +10,11 @@ import {
 import type {
   CreatorLearningPathDocument,
   CreatorLearningPathOwnerDto,
+  CreatorLearningPathPurchaseCatalog,
   CreatorLearningPathPublicDto,
   CreatorLearningPathReferencesDto,
 } from '@lms/types';
+import { parseCreatorContentDocument } from '@lms/types';
 import { Prisma } from '../generated/prisma/index.js';
 import { fetchInternalUsersBatch, checkCreatorMutationEligibility } from '../lib/auth-client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -137,12 +139,31 @@ export class CreatorLearningPathService {
     const courseIds = [...new Set(entries.filter((entry) => entry.kind === 'COURSE').map((entry) => entry.courseId))];
     if (courseIds.length) {
       const courses = await this.prisma.course.findMany({
-        where: { id: { in: courseIds }, instructorId: actorId, status: 'PUBLISHED', discoveryStatus: 'VISIBLE' },
+        where: { id: { in: courseIds }, instructorId: actorId, creatorResourceKind: 'COURSE', status: 'PUBLISHED', discoveryStatus: 'VISIBLE' },
         select: { id: true },
       });
       const available = new Set(courses.map((course) => course.id));
       if (courseIds.some((id) => !available.has(id))) {
         throw new BadRequestException('COURSE_REFERENCE_INVALID: Only your currently published Courses can be added');
+      }
+    }
+    const contentEntries = entries.filter((entry) => entry.kind === 'CONTENT');
+    if (contentEntries.length) {
+      const contentIds = [...new Set(contentEntries.map((entry) => entry.contentId))];
+      const contents = await this.prisma.course.findMany({
+        where: {
+          id: { in: contentIds },
+          instructorId: actorId,
+          status: 'PUBLISHED',
+          discoveryStatus: 'VISIBLE',
+          creatorResourceKind: 'CONTENT',
+          versions: { some: { status: 'PUBLISHED', creatorResourceKind: 'CONTENT' } },
+        },
+        select: { id: true },
+      });
+      const available = new Set(contents.map((content) => content.id));
+      if (contentEntries.some((entry) => !available.has(entry.contentId))) {
+        throw new BadRequestException('CONTENT_REFERENCE_INVALID: Choose your currently published Content');
       }
     }
     const itemIds = [...new Set(entries.filter((entry) => entry.kind === 'SYSTEM_ITEM').map((entry) => entry.itemId))];
@@ -179,16 +200,27 @@ export class CreatorLearningPathService {
 
   async listReferences(actor: Actor): Promise<CreatorLearningPathReferencesDto> {
     await this.assertEligible(actor);
-    const [courses, items] = await Promise.all([
+    const [courses, contents, items] = await Promise.all([
       this.prisma.course.findMany({
-        where: { instructorId: actor.id, status: 'PUBLISHED', discoveryStatus: 'VISIBLE' },
+        where: { instructorId: actor.id, creatorResourceKind: 'COURSE', status: 'PUBLISHED', discoveryStatus: 'VISIBLE' },
         orderBy: { updatedAt: 'desc' }, take: 100,
         select: { id: true, title: true, slug: true, price: true },
+      }),
+      this.prisma.course.findMany({
+        where: { instructorId: actor.id, creatorResourceKind: 'CONTENT', status: 'PUBLISHED', discoveryStatus: 'VISIBLE' },
+        orderBy: { updatedAt: 'desc' }, take: 200,
+        select: {
+          id: true, title: true, slug: true, price: true,
+          versions: { where: { status: 'PUBLISHED', creatorResourceKind: 'CONTENT' }, orderBy: { versionNumber: 'desc' }, take: 1, select: { id: true } },
+        },
       }),
       this.roadmaps.listPublicItemReferences(),
     ]);
     return {
       courses: courses.map((course) => ({ id: course.id, title: course.title, slug: course.slug, price: Number(course.price) })),
+      contents: contents.flatMap((content) => content.versions[0]
+        ? [{ id: content.id, title: content.title, slug: content.slug, price: Number(content.price), courseVersionId: content.versions[0].id }]
+        : []),
       items: items.slice(0, 200),
     };
   }
@@ -471,6 +503,62 @@ export class CreatorLearningPathService {
     return views;
   }
 
+  async getPurchaseManifest(pathId: string): Promise<CreatorLearningPathPurchaseCatalog> {
+    const path = await this.prisma.creatorLearningPath.findFirst({
+      where: { id: pathId, publishedAt: { not: null }, archivedAt: null },
+    });
+    if (!path) throw new NotFoundException('Creator path not found');
+    const document = parseCreatorLearningPathDocument(path.publicSnapshot);
+    const entries = document.stages.flatMap((stage) => stage.entries);
+    if (document.schemaVersion !== 2 || entries.length === 0 || entries.some((entry) => entry.kind !== 'CONTENT')) {
+      throw new BadRequestException('Only published Content-only Creator paths can be purchased as a bundle');
+    }
+    const contentIds = [...new Set(entries.flatMap((entry) => entry.kind === 'CONTENT' ? [entry.contentId] : []))];
+    const contents = await this.prisma.course.findMany({
+      where: { id: { in: contentIds } },
+      select: {
+        id: true, title: true, slug: true, price: true, status: true, discoveryStatus: true, servingStatus: true, saleStatus: true,
+        creatorResourceKind: true, instructorId: true,
+        versions: {
+          where: { status: 'PUBLISHED', creatorResourceKind: 'CONTENT' }, orderBy: { versionNumber: 'desc' }, take: 1,
+          select: { id: true, title: true, creatorContentDocument: true },
+        },
+      },
+    });
+    const contentById = new Map(contents.map((content) => [content.id, content]));
+    return {
+      pathId: path.id,
+      pathSlug: path.slug,
+      pathRevision: path.publicRevision ?? path.draftRevision,
+      pathFingerprint: path.publicFingerprint ?? '',
+      creatorId: path.creatorId,
+      title: document.title,
+      contents: contentIds.map((contentId) => {
+        const content = contentById.get(contentId);
+        const version = content?.versions?.[0];
+        let snapshotValid = false;
+        try {
+          if (version) {
+            const snapshot = parseCreatorContentDocument(version.creatorContentDocument);
+            snapshotValid = snapshot.lesson.stableLessonKey.length > 0;
+          }
+        } catch { /* Keep an invalid or deleted Content visible as unavailable in the manifest. */ }
+        const priceVnd = content ? Number(content.price) : null;
+        const available = Boolean(content && content.instructorId === path.creatorId && content.creatorResourceKind === 'CONTENT'
+          && content.status === 'PUBLISHED' && content.discoveryStatus === 'VISIBLE' && content.servingStatus === 'AVAILABLE'
+          && (priceVnd === 0 || content.saleStatus === 'OPEN') && Number.isSafeInteger(priceVnd) && version && snapshotValid);
+        return {
+          contentId,
+          courseVersionId: available && version ? version.id : null,
+          title: available && version ? version.title : content?.title ?? 'Content không còn khả dụng',
+          slug: content?.slug ?? null,
+          priceVnd: available ? priceVnd : null,
+          available,
+        };
+      }),
+    };
+  }
+
   async getPublic(slug: string, traceId: string): Promise<CreatorLearningPathPublicDto | null> {
     const path = await this.prisma.creatorLearningPath.findFirst({ where: { slug, publishedAt: { not: null }, archivedAt: null } });
     if (!path) return null;
@@ -481,9 +569,12 @@ export class CreatorLearningPathService {
 
   private async toPublicView(path: PathRecord, document: CreatorLearningPathDocument, creatorName: string | null): Promise<CreatorLearningPathPublicDto> {
     const entries = document.stages.flatMap((stage) => stage.entries);
-    const courseIds = [...new Set(entries.filter((entry) => entry.kind === 'COURSE').map((entry) => entry.courseId))];
+    const courseIds = [...new Set(entries.flatMap((entry) => entry.kind === 'COURSE' ? [entry.courseId] : entry.kind === 'CONTENT' ? [entry.contentId] : []))];
     const courses = await this.prisma.course.findMany({
-      where: { id: { in: courseIds } }, select: { id: true, title: true, slug: true, price: true, status: true, discoveryStatus: true, servingStatus: true, saleStatus: true },
+      where: { id: { in: courseIds } }, select: {
+        id: true, title: true, slug: true, price: true, status: true, discoveryStatus: true, servingStatus: true, saleStatus: true,
+        versions: { where: { status: 'PUBLISHED', creatorResourceKind: 'CONTENT' }, orderBy: { versionNumber: 'desc' }, take: 1, select: { id: true, title: true, creatorContentDocument: true } },
+      },
     });
     const courseById = new Map(courses.map((course) => [course.id, course]));
     const itemIds = [...new Set(entries.filter((entry) => entry.kind === 'SYSTEM_ITEM').map((entry) => entry.itemId))];
@@ -507,6 +598,31 @@ export class CreatorLearningPathService {
             access: 'FREE' as const, price: 0, reason: item ? null : 'Nội dung đã rời khỏi danh mục công khai.',
           };
         }
+        if (entry.kind === 'CONTENT') {
+          const course = courseById.get(entry.contentId);
+          const version = course?.versions?.[0];
+          let stableLessonKey: string | null = null;
+          try {
+            if (version) stableLessonKey = parseCreatorContentDocument(version.creatorContentDocument).lesson.stableLessonKey;
+          } catch { /* A malformed legacy snapshot remains unavailable in this public view. */ }
+          const available = Boolean(course && course.status === 'PUBLISHED' && course.discoveryStatus === 'VISIBLE'
+            && course.servingStatus === 'AVAILABLE' && version && stableLessonKey);
+          const price = available && course ? Number(course.price) : null;
+          const returnTo = `/creator-paths/${path.slug}`;
+          const href = available && course && stableLessonKey && version
+            ? price === 0
+              ? `/learn/${encodeURIComponent(entry.contentId)}/lesson/${encodeURIComponent(stableLessonKey)}?creatorVersionId=${encodeURIComponent(version.id)}&returnTo=${encodeURIComponent(returnTo)}`
+              : `/courses/${encodeURIComponent(course.slug)}?returnTo=${encodeURIComponent(returnTo)}&creatorContentVersionId=${encodeURIComponent(version.id)}`
+            : null;
+          return {
+            id: entry.id, kind: entry.kind, contentId: entry.contentId, ...(version ? { courseVersionId: version.id } : {}),
+            ...(stableLessonKey ? { lessonKey: stableLessonKey } : {}),
+            title: available && version ? version.title : 'Content hiện không khả dụng', context: entry.context, href,
+            availability: available ? 'AVAILABLE' as const : 'UNAVAILABLE' as const,
+            access: available ? (price === 0 ? 'FREE' as const : 'PAID' as const) : 'UNKNOWN' as const,
+            price, reason: available ? null : 'Content hoặc phiên bản đã chọn không còn khả dụng.',
+          };
+        }
         const course = courseById.get(entry.courseId);
         const available = Boolean(course && course.status === 'PUBLISHED' && course.discoveryStatus === 'VISIBLE' && course.servingStatus === 'AVAILABLE');
         const price = available && course ? Number(course.price) : null;
@@ -521,6 +637,7 @@ export class CreatorLearningPathService {
     }));
     return {
       id: path.id, slug: path.slug, creatorId: path.creatorId, creatorName,
+      ...(document.schemaVersion === 2 ? { schemaVersion: 2 as const } : {}),
       title: document.title, description: document.description, goal: document.goal,
       targetAudience: document.targetAudience, prerequisites: document.prerequisites,
       estimatedHours: document.estimatedHours, stages,

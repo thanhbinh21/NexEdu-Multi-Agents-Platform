@@ -3,8 +3,8 @@
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
-import { Loader2, Clock3, PlayCircle, BookOpen, CheckCircle2, ChevronLeft, ChevronRight, Keyboard, ListChecks, X } from 'lucide-react';
-import { completeLessonAction, getLearnDataAction, getMediaDeliveryAction, type LearnDataDto, type LearnLessonDto } from '@/app/actions/learning';
+import { Loader2, Clock3, PlayCircle, BookOpen, CheckCircle2, ChevronLeft, ChevronRight, Keyboard, ListChecks, X, Maximize2, Minimize2 } from 'lucide-react';
+import { completeLessonAction, getEnrollmentStatusAction, getLearnDataAction, getMediaDeliveryAction, type LearnDataDto, type LearnLessonDto } from '@/app/actions/learning';
 import { creatorAllowsDedicatedQa } from '@lms/types';
 import { VideoPlayer } from '@/components/learning/lesson/video-player';
 import { AssessmentPanel } from '@/components/learning/lesson/assessment-panel';
@@ -12,12 +12,21 @@ import { QaPanel } from '@/components/learning/lesson/qa-panel';
 import { LearnerTranscriptPanel } from '@/components/learning/lesson/learner-transcript-panel';
 import { CreatorContentPanel } from '@/components/learning/lesson/creator-content-panel';
 import { LessonReading } from '@/components/learning/lesson/lesson-reading';
+import { PdfLessonViewer } from '@/components/learning/lesson/pdf-lesson-viewer';
+import { CreatorPracticePanel } from '@/components/learning/lesson/creator-practice-panel';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
 import { scheduleTask } from '@/lib/schedule-task';
 import { normalizeReturnIntent, withNestedReturnIntent } from '@/lib/return-intent';
 import { resolveCreatorCourseEntry } from '@/lib/creator/creator-course-entry';
+import {
+  parseCreatorPathReturnContext,
+  getCreatorPathReaderEntitlementCandidates,
+  resolveCreatorPathReaderNavigation,
+  type CreatorPathReaderNavigationEntry,
+} from '@/lib/creator/creator-path-reader-navigation';
+import { getPublicCreatorLearningPathAction } from '@/app/actions/creator-learning-path';
 import { resolveLessonVideoSource, type LessonVideoSource } from '@/lib/learning/lesson-media-delivery';
 import { useAppSelector } from '@/lib/redux/hooks';
 
@@ -63,6 +72,12 @@ export default function LessonPage() {
   const [currentTimeSec, setCurrentTimeSec] = useState<number | undefined>(undefined);
   const [mediaDelivery, setMediaDelivery] = useState<MediaDeliveryState>({ key: '', status: 'loading' });
   const [showShortcuts, setShowShortcuts] = useState(false);
+  const [contentReaderExpanded, setContentReaderExpanded] = useState(false);
+  const [creatorPathContext, setCreatorPathContext] = useState<{
+    slug: string;
+    data: Awaited<ReturnType<typeof getPublicCreatorLearningPathAction>>['data'];
+    ownedContentVersions: Record<string, string | null>;
+  } | null>(null);
   const deliveryRequestId = useRef(0);
   const loadRequestId = useRef(0);
   const courseVersionId = data?.course.courseVersionId;
@@ -74,6 +89,33 @@ export default function LessonPage() {
       return lessonId;
     }
   }, [lessonId]);
+
+  useEffect(() => {
+    const context = parseCreatorPathReturnContext(origin);
+    setCreatorPathContext(null);
+    if (!context) return;
+
+    let active = true;
+    void (async () => {
+      const result = await getPublicCreatorLearningPathAction(context.slug);
+      if (!active) return;
+      if (!result.success || !result.data || result.data.schemaVersion !== 2) {
+        setCreatorPathContext(null);
+        return;
+      }
+      const candidates = getCreatorPathReaderEntitlementCandidates(result.data, courseId);
+      const access = await Promise.all(candidates.map(async (candidate) => {
+        const status = await getEnrollmentStatusAction(candidate.contentId);
+        return [candidate.contentId, status.success && status.data?.enrolled
+          ? status.data.courseVersionId
+          : null] as const;
+      }));
+      if (active) setCreatorPathContext({ slug: context.slug, data: result.data, ownedContentVersions: Object.fromEntries(access) });
+    })().catch(() => {
+      if (active) setCreatorPathContext(null);
+    });
+    return () => { active = false; };
+  }, [courseId, origin]);
 
   const fetchData = useCallback(async () => {
     const requestId = ++loadRequestId.current;
@@ -93,6 +135,7 @@ export default function LessonPage() {
         requestedCreatorVersionId,
         requestedCreatorResourceKey,
         creatorContent: res.data.course.creatorContent,
+        creatorContentDocument: res.data.course.creatorContentDocument,
       });
       if (creatorEntry.status === 'invalid') {
         setData(null);
@@ -102,7 +145,8 @@ export default function LessonPage() {
         return;
       }
       if (creatorEntry.status === 'redirect' && creatorEntry.lessonId !== normalizedLessonId) {
-        const query = new URLSearchParams({ creatorResourceKey: requestedCreatorResourceKey!, creatorVersionId: requestedCreatorVersionId! });
+        const query = new URLSearchParams({ creatorVersionId: requestedCreatorVersionId! });
+        if (requestedCreatorResourceKey) query.set('creatorResourceKey', requestedCreatorResourceKey);
         router.replace(withNestedReturnIntent(`/learn/${courseId}/lesson/${encodeURIComponent(creatorEntry.lessonId)}?${query.toString()}`, origin));
         return;
       }
@@ -131,7 +175,7 @@ export default function LessonPage() {
       setEntryError('Chưa thể kiểm tra quyền truy cập theo phiên bản đã chọn. Hãy thử lại hoặc quay lại lộ trình.');
       setLoading(false);
     }
-  }, [courseId, lessonId, normalizedLessonId, origin, requestedCreatorResourceKey, requestedCreatorVersionId, router, userId]);
+  }, [courseId, lessonId, normalizedLessonId, origin, requestedCreatorResourceKey, requestedCreatorVersionId, router]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -145,7 +189,7 @@ export default function LessonPage() {
       window.clearTimeout(timer);
       loadRequestId.current += 1;
     };
-  }, [fetchData]);
+  }, [fetchData, userId]);
 
   useEffect(() => {
     const scrollRegion = document.getElementById('learn-scroll-region');
@@ -253,6 +297,33 @@ export default function LessonPage() {
     };
   }, [data, lesson]);
 
+  const creatorPathReturnContext = parseCreatorPathReturnContext(origin);
+  const creatorPathNavigation = creatorPathContext?.data && creatorPathReturnContext?.slug === creatorPathContext.slug
+    ? resolveCreatorPathReaderNavigation(creatorPathContext.data, courseId, creatorPathReturnContext, creatorPathContext.ownedContentVersions)
+    : null;
+  const hasCreatorPathNavigation = creatorPathNavigation !== null;
+  const previousNavigation: CreatorPathReaderNavigationEntry | null = hasCreatorPathNavigation
+    ? creatorPathNavigation.previous
+    : lessonMeta.prev ? {
+      contentId: courseId,
+      title: lessonMeta.prev.title,
+      href: withNestedReturnIntent(`/learn/${courseId}/lesson/${lessonMeta.prev.id}`, origin),
+    } : null;
+  const nextNavigation: CreatorPathReaderNavigationEntry | null = hasCreatorPathNavigation
+    ? creatorPathNavigation.next
+    : lessonMeta.next ? {
+      contentId: courseId,
+      title: lessonMeta.next.title,
+      href: withNestedReturnIntent(`/learn/${courseId}/lesson/${lessonMeta.next.id}`, origin),
+    } : null;
+
+  const closeContentReader = () => {
+    const fallback = data?.course.slug
+      ? `/courses/${encodeURIComponent(data.course.slug)}?readerReturnFocus=1`
+      : '/courses';
+    router.push(origin || fallback);
+  };
+
   if (loading && data && lesson) {
     const nextLesson = data.chapters.flatMap((chapter) => chapter.lessons).find((item) => item.id === normalizedLessonId);
 
@@ -315,7 +386,21 @@ export default function LessonPage() {
     ? mediaDelivery
     : { key: mediaDeliveryKey, status: 'loading' };
   const hasVideo = visibleMediaDelivery.status === 'ready';
-  const hasTextContent = lesson.contentType === 'TEXT' && lesson.content;
+  const contentDocument = data.course.creatorContentDocument;
+  const isNewCreatorContent = data.course.creatorResourceKind === 'CONTENT' || Boolean(contentDocument);
+  const isCreatorContent = isNewCreatorContent || Boolean(data.course.creatorContent?.format === 'SINGLE_VIDEO');
+  const contentPractices = contentDocument?.practice ?? [];
+  const primaryDocumentLesson = contentDocument && Boolean(lesson.stableLessonKey)
+    && contentDocument.lesson.stableLessonKey === lesson.stableLessonKey
+    ? contentDocument.lesson
+    : null;
+  const articleBody = primaryDocumentLesson?.format === 'ARTICLE' && primaryDocumentLesson.source.kind === 'TEXT'
+    ? primaryDocumentLesson.source.body
+    : lesson.content;
+  const pdfMediaAssetId = primaryDocumentLesson?.format === 'ARTICLE' && primaryDocumentLesson.source.kind === 'PDF'
+    ? primaryDocumentLesson.source.mediaAssetId
+    : null;
+  const hasTextContent = Boolean((lesson.contentType === 'TEXT' || primaryDocumentLesson?.format === 'ARTICLE') && articleBody);
   const isVideoLesson = lesson.contentType === 'VIDEO' || lesson.contentType === 'YOUTUBE' || !!lesson.videoUrl || !!lesson.mediaAssetId;
   const isCompleted = lesson.progress?.isCompleted || false;
   const creatorContent = data.course.creatorContent?.format === 'SINGLE_VIDEO' ? data.course.creatorContent : null;
@@ -331,15 +416,16 @@ export default function LessonPage() {
     contextKind: 'LESSON', courseId, lessonId: lesson.id, returnTo: withNestedReturnIntent(lessonReturnPath, origin),
   })}`;
 
-  return (
-    <div className="min-h-screen bg-slate-50 pb-24">
+  const lessonExperience = (
+    <div className={isNewCreatorContent ? 'min-h-0 bg-white pb-0' : 'min-h-screen bg-slate-50 pb-24'}>
       {/* Video / Content Area */}
       <div key={lesson.id} className="mx-auto max-w-5xl space-y-4 px-4 pt-4 animate-in fade-in duration-200 motion-reduce:animate-none">
         {/* Meta Bar */}
         <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-slate-500">
-          {creatorContent ? (
+          {isCreatorContent ? (
             <span className="inline-flex items-center gap-1.5 rounded-full bg-white/80 px-2.5 py-1 shadow-sm">
-              <PlayCircle className="size-3.5 text-primary" /> Video chính
+              {isVideoLesson ? <PlayCircle className="size-3.5 text-primary" /> : <BookOpen className="size-3.5 text-primary" />}
+              {isVideoLesson ? 'Video chính' : 'Bài học chính'}
             </span>
           ) : (
             <>
@@ -418,7 +504,7 @@ export default function LessonPage() {
               </div>
             )}
           </div>
-        ) : !hasTextContent ? (
+        ) : pdfMediaAssetId ? null : !hasTextContent ? (
           <div className="flex aspect-video items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-white">
             <div className="flex flex-col items-center gap-3 text-slate-400">
               <PlayCircle className="size-16 stroke-1" />
@@ -427,11 +513,15 @@ export default function LessonPage() {
           </div>
         ) : null}
 
+        {pdfMediaAssetId && data.course.courseVersionId ? (
+          <PdfLessonViewer mediaAssetId={pdfMediaAssetId} courseVersionId={data.course.courseVersionId} title={lesson.title} />
+        ) : null}
+
         {/* Text Content */}
         {hasTextContent && (
           <div className="rounded-2xl border border-slate-200/80 bg-white px-6 py-5 shadow-sm">
             <h2 className="mb-4 text-base font-bold text-slate-800">Nội dung bài học</h2>
-            <LessonReading content={lesson.content!} />
+            <LessonReading content={articleBody!} />
           </div>
         )}
 
@@ -441,7 +531,7 @@ export default function LessonPage() {
           </p>
         )}
 
-        {lesson.contentType !== 'TEXT' && (
+        {(!isNewCreatorContent || isVideoLesson) && lesson.contentType !== 'TEXT' && (
           <LearnerTranscriptPanel
             lessonId={lesson.id}
             lessonVersionId={lesson.lessonVersionId}
@@ -457,11 +547,28 @@ export default function LessonPage() {
           />
         ) : null}
 
-        <section className="rounded-2xl border border-slate-200 bg-white px-6 py-5 shadow-sm" aria-labelledby="completion-checklist-title">
-          <h2 id="completion-checklist-title" className="text-base font-bold text-slate-800">{creatorContent ? 'Trạng thái xem nội dung' : 'Điều kiện hoàn thành'}</h2>
+        {contentPractices.length > 0 && lesson.lessonVersionId && data.course.courseVersionId ? (
+          <details className="mx-auto w-full max-w-5xl px-4">
+            <summary className="cursor-pointer rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-semibold text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+              Thực hành tự kiểm tra · {contentPractices.length}
+            </summary>
+            <div className="space-y-3 pt-3">
+              <CreatorPracticePanel
+                courseId={courseId}
+                courseVersionId={data.course.courseVersionId}
+                lessonVersionId={lesson.lessonVersionId}
+                practices={contentPractices}
+                canSelfCheck={data.enrolled}
+              />
+            </div>
+          </details>
+        ) : null}
+
+        {!isCreatorContent ? <section className="rounded-2xl border border-slate-200 bg-white px-6 py-5 shadow-sm" aria-labelledby="completion-checklist-title">
+          <h2 id="completion-checklist-title" className="text-base font-bold text-slate-800">{isCreatorContent ? 'Tiến độ Content' : 'Điều kiện hoàn thành'}</h2>
           <p className="mt-1 text-sm text-slate-600">
-            {creatorContent
-              ? `Đã xem xong ${data.completedLessons}/${data.totalLessons} video chính.`
+            {isCreatorContent
+              ? `Đã hoàn thành ${data.completedLessons}/${data.totalLessons} bài học chính.`
               : `Đã hoàn thành ${data.completedLessons}/${data.totalLessons} bài bắt buộc.`}
           </p>
           {!creatorContent && (data.course.completionPolicy?.requiredAssessmentKeys.length || 0) > 0 && (
@@ -473,8 +580,8 @@ export default function LessonPage() {
             <p className="mt-1 text-sm text-slate-600">Bài đánh giá tổng kết sẽ xuất hiện sau bài học cuối.</p>
           )}
           {data.completionDecision?.outcome === 'COMPLETED' ? (
-            <p className="mt-3 font-semibold text-emerald-700">{creatorContent
-              ? 'Bạn đã xem xong nội dung trong phiên bản này; trạng thái này ghi nhận việc tiêu thụ nội dung.'
+            <p className="mt-3 font-semibold text-emerald-700">{isCreatorContent
+              ? 'Bạn đã hoàn thành bài học trong phiên bản Content này.'
               : 'Bạn đã đáp ứng toàn bộ điều kiện của phiên bản khóa học này.'}</p>
           ) : data.completionDecision?.missingRequirements.length ? (
             <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-amber-800">
@@ -487,14 +594,14 @@ export default function LessonPage() {
               ))}
             </ul>
           ) : (
-            <p className="mt-3 text-sm text-slate-500">{creatorContent
-              ? 'Trạng thái xem sẽ cập nhật khi bạn đáp ứng quy tắc theo dõi video của phiên bản này.'
+            <p className="mt-3 text-sm text-slate-500">{isCreatorContent
+              ? 'Tiến độ được lưu theo phiên bản Content bạn đang học.'
               : 'Trạng thái sẽ được đánh giá sau khi bạn hoàn thành một yêu cầu.'}</p>
           )}
           {creatorContent && data.course.completionPolicy?.certificateEligible === false ? (
             <p className="mt-2 text-sm text-slate-600">Phiên bản này không cấp chứng chỉ.</p>
           ) : null}
-        </section>
+        </section> : null}
 
         {!creatorContent && !lessonMeta.next && (data.course.completionPolicy?.requiredAssessmentKeys.length || 0) > 0 && (
           <div className="space-y-4 rounded-2xl border border-slate-200 bg-white px-6 py-5 shadow-sm">
@@ -505,20 +612,22 @@ export default function LessonPage() {
           </div>
         )}
 
-        {data.enrolled ? <QaPanel courseId={courseId} lessonId={lesson.id} supportEnabled={hasDedicatedCreatorQa} /> : null}
+        {data.enrolled ? <QaPanel courseId={courseId} lessonId={lesson.id} supportEnabled={hasDedicatedCreatorQa} contentMode={isNewCreatorContent} /> : null}
       </div>
 
       {/* Floating Bottom Bar */}
-      <div className="fixed bottom-0 inset-x-0 z-30 border-t border-slate-200/80 bg-white/95 backdrop-blur-xl shadow-[0_-4px_24px_rgba(0,0,0,0.08)] lg:left-80">
+      <div className={isNewCreatorContent
+        ? 'sticky bottom-0 inset-x-0 z-30 border-t border-slate-200/80 bg-white/95 backdrop-blur-xl shadow-[0_-4px_24px_rgba(0,0,0,0.08)]'
+        : 'fixed bottom-0 inset-x-0 z-30 border-t border-slate-200/80 bg-white/95 backdrop-blur-xl shadow-[0_-4px_24px_rgba(0,0,0,0.08)] lg:left-80'}>
         <div className="mx-auto grid max-w-5xl grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 px-4 py-3">
           {/* Prev */}
-          {lessonMeta.prev ? (
+          {previousNavigation ? (
             <Button asChild variant="ghost" className="h-auto min-w-0 w-full max-w-[22rem] justify-self-start justify-start gap-2 rounded-xl px-3 py-2.5 text-left text-xs font-semibold">
-              <Link href={withNestedReturnIntent(`/learn/${courseId}/lesson/${lessonMeta.prev.id}`, origin)} data-nav="prev">
+              <Link href={previousNavigation.href} data-nav="prev">
                 <ChevronLeft className="size-4 shrink-0" />
                 <span className="min-w-0">
-                  <span className="block text-[10px] font-medium text-muted-foreground">BÀI TRƯỚC</span>
-                  <span className="block max-w-[32vw] truncate">{lessonMeta.prev.title}</span>
+                  <span className="block text-[10px] font-medium text-muted-foreground">{hasCreatorPathNavigation ? 'CONTENT TRƯỚC' : 'BÀI TRƯỚC'}</span>
+                  <span className="block max-w-[32vw] truncate">{previousNavigation.title}</span>
                 </span>
               </Link>
             </Button>
@@ -550,22 +659,22 @@ export default function LessonPage() {
           </div>
 
           {/* Next */}
-          {lessonMeta.next ? (
+          {nextNavigation ? (
             <Button asChild className="h-auto min-w-0 w-full max-w-[22rem] justify-self-end justify-between gap-2 rounded-xl px-4 py-2.5 text-left text-xs font-semibold shadow-md shadow-primary/20">
-              <Link href={withNestedReturnIntent(`/learn/${courseId}/lesson/${lessonMeta.next.id}`, origin)} data-nav="next">
+              <Link href={nextNavigation.href} data-nav="next">
                 <span className="min-w-0">
-                  <span className="block text-[10px] font-medium text-primary-foreground/75">TIẾP THEO</span>
-                  <span className="block max-w-[32vw] truncate">{lessonMeta.next.title}</span>
+                  <span className="block text-[10px] font-medium text-primary-foreground/75">{hasCreatorPathNavigation ? 'CONTENT TIẾP THEO' : 'TIẾP THEO'}</span>
+                  <span className="block max-w-[32vw] truncate">{nextNavigation.title}</span>
                 </span>
                 <ChevronRight className="size-4 shrink-0" />
               </Link>
             </Button>
           ) : (
             <div className="flex justify-self-end">
-              {isCompleted && !lessonMeta.next && (
+              {isCompleted && !nextNavigation && (
                 <Button asChild className="h-auto rounded-xl px-4 py-3 text-xs font-semibold shadow-md shadow-primary/20">
-                  <Link href={origin ? withNestedReturnIntent(`/courses/${encodeURIComponent(data.course.slug)}`, origin) : '/courses'}>
-                    Về danh sách
+                  <Link href={origin || withNestedReturnIntent(`/courses/${encodeURIComponent(data.course.slug)}`, null)}>
+                    {hasCreatorPathNavigation ? 'Về lộ trình' : 'Về danh sách'}
                   </Link>
                 </Button>
               )}
@@ -614,5 +723,34 @@ export default function LessonPage() {
 
 
     </div>
+  );
+
+  if (!isNewCreatorContent) return lessonExperience;
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => { if (!open) closeContentReader(); }}
+      aria-labelledby="creator-content-dialog-title"
+      contentClassName={contentReaderExpanded ? 'max-w-[98vw]' : 'max-w-6xl'}
+    >
+      <DialogContent
+        onClose={closeContentReader}
+        className={cn(
+          'w-full overflow-hidden !bg-white !p-0 md:!p-0 transition-[max-width] duration-200',
+          contentReaderExpanded ? 'max-w-[98vw]' : 'max-w-6xl',
+        )}
+      >
+        <DialogTitle id="creator-content-dialog-title" className="sr-only">{lesson.title}</DialogTitle>
+        <div className="flex items-center justify-between border-b border-slate-200 bg-white px-4 py-2 pr-14">
+          <span className="text-xs font-semibold text-slate-600">Đang học Content</span>
+          <Button type="button" variant="ghost" size="sm" className="rounded-lg" onClick={() => setContentReaderExpanded((expanded) => !expanded)} aria-pressed={contentReaderExpanded}>
+            {contentReaderExpanded ? <Minimize2 className="mr-2 size-4" /> : <Maximize2 className="mr-2 size-4" />}
+            {contentReaderExpanded ? 'Thu gọn' : 'Mở rộng'}
+          </Button>
+        </div>
+        <div className="max-h-[calc(94vh-3rem)] overflow-y-auto">{lessonExperience}</div>
+      </DialogContent>
+    </Dialog>
   );
 }

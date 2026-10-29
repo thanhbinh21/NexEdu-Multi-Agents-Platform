@@ -20,10 +20,18 @@ export interface CreatorLearningPathExternalEntry {
   context: string;
 }
 
+export interface CreatorLearningPathContentEntry {
+  id: string;
+  kind: 'CONTENT';
+  contentId: string;
+  context: string;
+}
+
 export type CreatorLearningPathEntry =
   | CreatorLearningPathCourseEntry
   | CreatorLearningPathSystemItemEntry
-  | CreatorLearningPathExternalEntry;
+  | CreatorLearningPathExternalEntry
+  | CreatorLearningPathContentEntry;
 
 export interface CreatorLearningPathStage {
   id: string;
@@ -34,6 +42,8 @@ export interface CreatorLearningPathStage {
 
 /** A versioned, reference-only Creator path document owned by Course service. */
 export interface CreatorLearningPathDocument {
+  /** Omitted documents are legacy; schemaVersion 2 paths contain Creator Content only. */
+  schemaVersion?: 2;
   title: string;
   description: string;
   goal: string;
@@ -71,14 +81,19 @@ export interface CreatorLearningPathOwnerDto {
 
 export interface CreatorLearningPathReferencesDto {
   courses: Array<{ id: string; title: string; slug: string; price: number }>;
+  contents: Array<{ id: string; title: string; slug: string; price: number; courseVersionId: string }>;
   items: Array<{ id: string; title: string; href: string }>;
 }
 
 export interface CreatorLearningPathPublicEntryView {
   id: string;
-  kind: 'COURSE' | 'SYSTEM_ITEM' | 'EXTERNAL_FREE';
+  kind: 'COURSE' | 'SYSTEM_ITEM' | 'EXTERNAL_FREE' | 'CONTENT';
   title: string;
   context: string;
+  contentId?: string;
+  courseVersionId?: string;
+  /** Stable lesson key inside the exact published Content version. */
+  lessonKey?: string;
   href: string | null;
   availability: 'AVAILABLE' | 'UNAVAILABLE';
   access: 'FREE' | 'PAID' | 'EXTERNAL' | 'UNKNOWN';
@@ -98,6 +113,7 @@ export interface CreatorLearningPathPublicDto {
   slug: string;
   creatorId: string;
   creatorName: string | null;
+  schemaVersion?: 2;
   title: string;
   description: string;
   goal: string;
@@ -107,6 +123,23 @@ export interface CreatorLearningPathPublicDto {
   stages: CreatorLearningPathPublicStageView[];
   publishedAt: string;
   fingerprint: string;
+}
+
+export interface CreatorLearningPathPurchaseCatalog {
+  pathId: string;
+  pathSlug: string;
+  pathRevision: number;
+  pathFingerprint: string;
+  creatorId: string;
+  title: string;
+  contents: Array<{
+    contentId: string;
+    courseVersionId: string | null;
+    title: string;
+    slug: string | null;
+    priceVnd: number | null;
+    available: boolean;
+  }>;
 }
 
 export class CreatorLearningPathContractError extends Error {
@@ -169,6 +202,13 @@ function parseEntry(value: unknown, path: string): CreatorLearningPathEntry {
   if (!isRecord(value)) throw new CreatorLearningPathContractError('INVALID_ENTRY', `${path} must be an object`);
   const id = boundedId(value.id, `${path}.id`);
   const context = boundedText(value.context, `${path}.context`, 1, 1_000);
+  if (value.kind === 'CONTENT') {
+    assertKeys(value, ['id', 'kind', 'contentId', 'context'], path);
+    if (typeof value.contentId !== 'string' || !UUID_PATTERN.test(value.contentId)) {
+      throw new CreatorLearningPathContractError('INVALID_CONTENT_REFERENCE', `${path}.contentId must be a Content UUID`);
+    }
+    return { id, kind: 'CONTENT', contentId: value.contentId, context };
+  }
   if (value.kind === 'COURSE') {
     assertKeys(value, ['id', 'kind', 'courseId', 'context'], path);
     if (typeof value.courseId !== 'string' || !UUID_PATTERN.test(value.courseId)) {
@@ -195,7 +235,10 @@ function parseEntry(value: unknown, path: string): CreatorLearningPathEntry {
 
 export function parseCreatorLearningPathDocument(value: unknown): CreatorLearningPathDocument {
   if (!isRecord(value)) throw new CreatorLearningPathContractError('INVALID_DOCUMENT', 'document must be an object');
-  assertKeys(value, ['title', 'description', 'goal', 'targetAudience', 'prerequisites', 'estimatedHours', 'stages'], 'document');
+  assertKeys(value, ['schemaVersion', 'title', 'description', 'goal', 'targetAudience', 'prerequisites', 'estimatedHours', 'stages'], 'document');
+  if (value.schemaVersion !== undefined && value.schemaVersion !== 2) {
+    throw new CreatorLearningPathContractError('INVALID_SCHEMA_VERSION', 'Only Creator path schema version 2 is supported for new documents');
+  }
   if (!Array.isArray(value.prerequisites) || value.prerequisites.length > 20) {
     throw new CreatorLearningPathContractError('INVALID_PREREQUISITES', 'prerequisites must contain at most 20 entries');
   }
@@ -224,12 +267,16 @@ export function parseCreatorLearningPathDocument(value: unknown): CreatorLearnin
     }
     return { id, title, ...(description === undefined ? {} : { description }), entries };
   });
+  if (value.schemaVersion === 2 && stages.some((stage) => stage.entries.some((entry) => entry.kind !== 'CONTENT'))) {
+    throw new CreatorLearningPathContractError('CONTENT_PATH_ENTRY_REQUIRED', 'New Creator paths may contain only Creator Content');
+  }
   let estimatedHours: number | null;
   if (value.estimatedHours === null) estimatedHours = null;
   else if (typeof value.estimatedHours === 'number' && Number.isFinite(value.estimatedHours) && value.estimatedHours >= 0 && value.estimatedHours <= 10_000) estimatedHours = value.estimatedHours;
   else throw new CreatorLearningPathContractError('INVALID_ESTIMATE', 'estimatedHours must be null or from 0 to 10000');
 
   return {
+    ...(value.schemaVersion === 2 ? { schemaVersion: 2 as const } : {}),
     title: boundedText(value.title, 'title', 3, 150),
     description: boundedText(value.description, 'description', 0, 2_000, true),
     goal: boundedText(value.goal, 'goal', 0, 1_000, true),
@@ -245,6 +292,9 @@ export function validateCreatorLearningPathForSubmission(value: unknown): Creato
   const entryCount = document.stages.reduce((total, stage) => total + stage.entries.length, 0);
   if (entryCount === 0 || document.stages.some((stage) => stage.entries.length === 0)) {
     throw new CreatorLearningPathContractError('PATH_CONTENT_REQUIRED', 'Add at least one entry to every stage before submitting');
+  }
+  if (document.schemaVersion === 2 && document.stages.some((stage) => stage.entries.some((entry) => entry.kind !== 'CONTENT'))) {
+    throw new CreatorLearningPathContractError('CONTENT_PATH_ENTRY_REQUIRED', 'New Creator paths may contain only Creator Content');
   }
   return document;
 }

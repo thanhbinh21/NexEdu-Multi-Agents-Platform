@@ -10,7 +10,7 @@ export default function CreatorApplicationPage() {
         <PublicPageHeader
           eyebrow="Đóng góp kiến thức"
           title="Chia sẻ chuyên môn với người học"
-          description="Gửi hồ sơ từ tài khoản Creator mới của bạn. Khi được duyệt, credential ACTIVE cho phép tự xuất bản Course/Skill đạt readiness; Creator Learning Path và mapping vào Item chuẩn tiếp tục được review riêng. Tài khoản Learner và lịch sử học không được chuyển đổi hoặc gộp."
+          description="Gửi hồ sơ từ tài khoản Creator mới của bạn. Khi được duyệt, credential ACTIVE cho phép tự xuất bản Content đã đạt readiness; Lộ trình Creator và mapping vào Item chuẩn tiếp tục được review riêng. Tài khoản Learner và lịch sử học không được chuyển đổi hoặc gộp."
         />
         <BecomeInstructorForm />
       </div>

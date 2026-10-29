@@ -88,10 +88,18 @@ export const TOPICS = {
   PAYMENT_ORDER_COMPLETED_RETRY_5S: 'payment.order.completed.retry-5s',
   PAYMENT_ORDER_COMPLETED_RETRY_30S: 'payment.order.completed.retry-30s',
   PAYMENT_ORDER_COMPLETED_RETRY_1M: 'payment.order.completed.retry-1m',
+  CREATOR_PATH_ORDER_COMPLETED: 'payment.creator-path.order.completed.v1',
+  CREATOR_PATH_ORDER_COMPLETED_RETRY_5S: 'payment.creator-path.order.completed.retry-5s',
+  CREATOR_PATH_ORDER_COMPLETED_RETRY_30S: 'payment.creator-path.order.completed.retry-30s',
+  CREATOR_PATH_ORDER_COMPLETED_RETRY_1M: 'payment.creator-path.order.completed.retry-1m',
   PAYMENT_ORDER_REFUNDED: 'payment.order.refunded.v1',
   PAYMENT_ORDER_REFUNDED_RETRY_5S: 'payment.order.refunded.retry-5s',
   PAYMENT_ORDER_REFUNDED_RETRY_30S: 'payment.order.refunded.retry-30s',
   PAYMENT_ORDER_REFUNDED_RETRY_1M: 'payment.order.refunded.retry-1m',
+  CREATOR_PATH_ORDER_REFUNDED: 'payment.creator-path.order.refunded.v1',
+  CREATOR_PATH_ORDER_REFUNDED_RETRY_5S: 'payment.creator-path.order.refunded.retry-5s',
+  CREATOR_PATH_ORDER_REFUNDED_RETRY_30S: 'payment.creator-path.order.refunded.retry-30s',
+  CREATOR_PATH_ORDER_REFUNDED_RETRY_1M: 'payment.creator-path.order.refunded.retry-1m',
 
   // Enrollment flow (Phase 16)
   ENROLLMENT_CREATED: 'learning.enrollment.created',
@@ -166,6 +174,70 @@ export const PaymentOrderRefundedSchema = z.object({
   refunded_at: z.string().datetime(),
 });
 
+const CreatorPathOrderLineSchema = z.object({
+  line_id: z.string().min(1).max(160),
+  content_id: z.string().uuid(),
+  course_version_id: z.string().uuid(),
+  content_title: z.string().min(1).max(200),
+  content_slug: z.string().max(200).nullable(),
+  unit_price_vnd: z.number().int().nonnegative(),
+  charged_amount_vnd: z.number().int().nonnegative(),
+  access_at_quote: z.enum(['NEW', 'ALREADY_OWNED']),
+});
+
+export const CreatorPathOrderCompletedSchema = z.object({
+  order_id: z.string().uuid(),
+  user_id: z.string().min(1),
+  creator_id: z.string().min(1),
+  creator_path_id: z.string().uuid(),
+  path_revision: z.number().int().nonnegative(),
+  path_fingerprint: z.string().min(1).max(128),
+  path_title: z.string().min(1).max(200),
+  entries: z.array(CreatorPathOrderLineSchema).min(1).max(200),
+  amount: z.number().positive(),
+  currency: z.string().min(3).max(3),
+  payment_method: z.enum(['sepay', 'vnpay']),
+  payment_reference: z.string().min(1),
+  provider_transaction_id: z.string().min(1),
+  paid_at: z.string().datetime(),
+  instructor_share_ratio: z.number().gt(0).lt(1).optional(),
+  platform_fee_ratio: z.number().gt(0).lt(1).optional(),
+}).superRefine((event, context) => {
+  const lineIds = new Set<string>();
+  const contentIds = new Set<string>();
+  let total = 0;
+  for (const [index, entry] of event.entries.entries()) {
+    if (lineIds.has(entry.line_id) || contentIds.has(entry.content_id)) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['entries', index], message: 'DUPLICATE_PATH_ORDER_LINE' });
+    }
+    lineIds.add(entry.line_id);
+    contentIds.add(entry.content_id);
+    if ((entry.access_at_quote === 'ALREADY_OWNED' && entry.charged_amount_vnd !== 0)
+      || (entry.access_at_quote === 'NEW' && entry.charged_amount_vnd !== entry.unit_price_vnd)) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['entries', index], message: 'INVALID_PATH_ORDER_LINE_AMOUNT' });
+    }
+    total += entry.charged_amount_vnd;
+  }
+  if (total !== event.amount) context.addIssue({ code: z.ZodIssueCode.custom, path: ['amount'], message: 'PATH_ORDER_TOTAL_MISMATCH' });
+});
+
+export const CreatorPathOrderRefundedSchema = z.object({
+  order_id: z.string().uuid(),
+  user_id: z.string().min(1),
+  creator_path_id: z.string().uuid(),
+  path_revision: z.number().int().nonnegative(),
+  path_fingerprint: z.string().min(1).max(128),
+  entries: z.array(z.object({
+    line_id: z.string().min(1).max(160),
+    content_id: z.string().uuid(),
+    course_version_id: z.string().uuid(),
+    access_at_quote: z.enum(['NEW', 'ALREADY_OWNED']),
+  }).strict()).min(1).max(200),
+  refund_reason: z.string().min(1),
+  external_refund_reference: z.string().min(1).nullable().optional(),
+  refunded_at: z.string().datetime(),
+});
+
 export const EnrollmentCreatedSchema = z.object({
   user_id: z.string().min(1),
   course_id: z.string().uuid(),
@@ -218,6 +290,8 @@ export const QaAnswerCreatedSchema = z.object({
 
 export type ValidatedPaymentOrderCompleted = z.infer<typeof PaymentOrderCompletedSchema>;
 export type ValidatedPaymentOrderRefunded = z.infer<typeof PaymentOrderRefundedSchema>;
+export type ValidatedCreatorPathOrderCompleted = z.infer<typeof CreatorPathOrderCompletedSchema>;
+export type ValidatedCreatorPathOrderRefunded = z.infer<typeof CreatorPathOrderRefundedSchema>;
 export type ValidatedEnrollmentCreated = z.infer<typeof EnrollmentCreatedSchema>;
 export type ValidatedCompletionDecided = z.infer<typeof CompletionDecidedSchema>;
 export type ValidatedCertificateIssued = z.infer<typeof CertificateIssuedSchema>;
@@ -289,6 +363,39 @@ export interface PaymentOrderRefundedEvent {
   refunded_at: string;
 }
 
+export type CreatorPathOrderLineEvent = z.infer<typeof CreatorPathOrderLineSchema>;
+
+export interface CreatorPathOrderCompletedEvent {
+  order_id: string;
+  user_id: string;
+  creator_id: string;
+  creator_path_id: string;
+  path_revision: number;
+  path_fingerprint: string;
+  path_title: string;
+  entries: CreatorPathOrderLineEvent[];
+  amount: number;
+  currency: string;
+  payment_method: 'sepay' | 'vnpay';
+  payment_reference: string;
+  provider_transaction_id: string;
+  paid_at: string;
+  instructor_share_ratio?: number;
+  platform_fee_ratio?: number;
+}
+
+export interface CreatorPathOrderRefundedEvent {
+  order_id: string;
+  user_id: string;
+  creator_path_id: string;
+  path_revision: number;
+  path_fingerprint: string;
+  entries: Array<Pick<CreatorPathOrderLineEvent, 'line_id' | 'content_id' | 'course_version_id' | 'access_at_quote'>>;
+  refund_reason: string;
+  external_refund_reference?: string | null;
+  refunded_at: string;
+}
+
 export interface EnrollmentCreatedEvent {
   user_id: string;
   course_id: string;
@@ -345,10 +452,18 @@ export interface TopicEventMap {
   [TOPICS.PAYMENT_ORDER_COMPLETED_RETRY_5S]: PaymentOrderCompletedEvent;
   [TOPICS.PAYMENT_ORDER_COMPLETED_RETRY_30S]: PaymentOrderCompletedEvent;
   [TOPICS.PAYMENT_ORDER_COMPLETED_RETRY_1M]: PaymentOrderCompletedEvent;
+  [TOPICS.CREATOR_PATH_ORDER_COMPLETED]: CreatorPathOrderCompletedEvent;
+  [TOPICS.CREATOR_PATH_ORDER_COMPLETED_RETRY_5S]: CreatorPathOrderCompletedEvent;
+  [TOPICS.CREATOR_PATH_ORDER_COMPLETED_RETRY_30S]: CreatorPathOrderCompletedEvent;
+  [TOPICS.CREATOR_PATH_ORDER_COMPLETED_RETRY_1M]: CreatorPathOrderCompletedEvent;
   [TOPICS.PAYMENT_ORDER_REFUNDED]: PaymentOrderRefundedEvent;
   [TOPICS.PAYMENT_ORDER_REFUNDED_RETRY_5S]: PaymentOrderRefundedEvent;
   [TOPICS.PAYMENT_ORDER_REFUNDED_RETRY_30S]: PaymentOrderRefundedEvent;
   [TOPICS.PAYMENT_ORDER_REFUNDED_RETRY_1M]: PaymentOrderRefundedEvent;
+  [TOPICS.CREATOR_PATH_ORDER_REFUNDED]: CreatorPathOrderRefundedEvent;
+  [TOPICS.CREATOR_PATH_ORDER_REFUNDED_RETRY_5S]: CreatorPathOrderRefundedEvent;
+  [TOPICS.CREATOR_PATH_ORDER_REFUNDED_RETRY_30S]: CreatorPathOrderRefundedEvent;
+  [TOPICS.CREATOR_PATH_ORDER_REFUNDED_RETRY_1M]: CreatorPathOrderRefundedEvent;
   [TOPICS.ENROLLMENT_CREATED]: EnrollmentCreatedEvent;
   [TOPICS.ENROLLMENT_CREATED_RETRY_5S]: EnrollmentCreatedEvent;
   [TOPICS.ENROLLMENT_CREATED_RETRY_1M]: EnrollmentCreatedEvent;
@@ -695,6 +810,26 @@ export const PAYMENT_ORDER_REFUNDED_RETRY: RetryPolicy = {
     { topic: TOPICS.PAYMENT_ORDER_REFUNDED_RETRY_5S, delayMs: 5_000 },
     { topic: TOPICS.PAYMENT_ORDER_REFUNDED_RETRY_30S, delayMs: 30_000 },
     { topic: TOPICS.PAYMENT_ORDER_REFUNDED_RETRY_1M, delayMs: 60_000 },
+  ],
+  deadLetterTopic: TOPICS.DEAD_LETTER,
+};
+
+export const CREATOR_PATH_ORDER_COMPLETED_RETRY: RetryPolicy = {
+  mainTopic: TOPICS.CREATOR_PATH_ORDER_COMPLETED,
+  retryChain: [
+    { topic: TOPICS.CREATOR_PATH_ORDER_COMPLETED_RETRY_5S, delayMs: 5_000 },
+    { topic: TOPICS.CREATOR_PATH_ORDER_COMPLETED_RETRY_30S, delayMs: 30_000 },
+    { topic: TOPICS.CREATOR_PATH_ORDER_COMPLETED_RETRY_1M, delayMs: 60_000 },
+  ],
+  deadLetterTopic: TOPICS.DEAD_LETTER,
+};
+
+export const CREATOR_PATH_ORDER_REFUNDED_RETRY: RetryPolicy = {
+  mainTopic: TOPICS.CREATOR_PATH_ORDER_REFUNDED,
+  retryChain: [
+    { topic: TOPICS.CREATOR_PATH_ORDER_REFUNDED_RETRY_5S, delayMs: 5_000 },
+    { topic: TOPICS.CREATOR_PATH_ORDER_REFUNDED_RETRY_30S, delayMs: 30_000 },
+    { topic: TOPICS.CREATOR_PATH_ORDER_REFUNDED_RETRY_1M, delayMs: 60_000 },
   ],
   deadLetterTopic: TOPICS.DEAD_LETTER,
 };

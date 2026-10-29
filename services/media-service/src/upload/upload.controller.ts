@@ -17,7 +17,7 @@ import { LocalUploadRoutesGuard } from '../common/guards/local-upload.guard.js';
 import { CourseAttachmentAuthorizationService } from '../media/course-attachment-authorization.service.js';
 import { isAllowlistedYoutubeUrl } from '../media/external-reference.js';
 import { parsePrivateDeliveryProvenance, resolveLegacyCloudinaryUploadExpiry, PrivateUploadConflictError, type PrivateDeliveryProvenance } from '../storage/storage.interface.js';
-import { isSupportedCreatorEvidenceDescriptor, matchesCreatorEvidenceFileSignature, MAX_CREATOR_APPLICATION_EVIDENCE_BYTES } from './creator-evidence-file.js';
+import { hasPdfSignature, isSupportedCreatorEvidenceDescriptor, matchesCreatorEvidenceFileSignature, MAX_CREATOR_APPLICATION_EVIDENCE_BYTES } from './creator-evidence-file.js';
 
 type PrivateUploadSpoolFailure = 'too-large' | 'size-mismatch' | 'staging-unavailable';
 
@@ -496,6 +496,19 @@ export class UploadController {
       } catch {
         await fs.unlink(tempPath).catch(() => undefined);
         return respondAndCloseUnreadRequest(req, res, 503, 'Creator evidence could not be validated');
+      }
+    }
+
+    if (media.type === 'DOCUMENT' && media.mimeType.toLowerCase() === 'application/pdf') {
+      try {
+        const bytes = await fs.readFile(tempPath);
+        if (!hasPdfSignature(bytes)) {
+          await fs.unlink(tempPath).catch(() => undefined);
+          return respondAndCloseUnreadRequest(req, res, 415, 'Uploaded file does not contain a valid PDF signature');
+        }
+      } catch {
+        await fs.unlink(tempPath).catch(() => undefined);
+        return respondAndCloseUnreadRequest(req, res, 503, 'PDF file could not be validated');
       }
     }
 

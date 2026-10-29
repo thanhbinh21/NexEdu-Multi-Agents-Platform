@@ -11,7 +11,8 @@ import { summarizeCreatorEarnings } from './earnings-summary.js';
 interface CreatorEarningStatement {
   id: string;
   orderId: string;
-  courseId: string;
+  courseId: string | null;
+  creatorPathId: string | null;
   courseTitle: string | null;
   orderAmount: number | null;
   grossAmount: number;
@@ -55,6 +56,7 @@ export class EarningsController {
         id: true,
         orderId: true,
         courseId: true,
+        creatorPathId: true,
         grossAmount: true,
         platformFee: true,
         netAmount: true,
@@ -72,7 +74,7 @@ export class EarningsController {
     });
     const orders = await this.prisma.order.findMany({
       where: { instructorId, id: { in: earnings.map((earning) => earning.orderId) } },
-      select: { id: true, status: true, amount: true, courseTitle: true },
+      select: { id: true, status: true, amount: true, courseTitle: true, productTitle: true },
     });
     const orderById = new Map(orders.map((order) => [order.id, order]));
 
@@ -82,7 +84,8 @@ export class EarningsController {
         id: earning.id,
         orderId: earning.orderId,
         courseId: earning.courseId,
-        courseTitle: order?.courseTitle ?? null,
+        creatorPathId: earning.creatorPathId,
+        courseTitle: order?.courseTitle ?? order?.productTitle ?? null,
         orderAmount: order?.amount.toNumber() ?? null,
         grossAmount: earning.grossAmount.toNumber(),
         platformFee: earning.platformFee.toNumber(),
