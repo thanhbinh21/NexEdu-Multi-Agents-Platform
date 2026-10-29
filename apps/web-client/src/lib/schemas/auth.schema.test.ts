@@ -10,10 +10,14 @@ describe('authentication password policy', () => {
     });
   });
 
-  it('requires new passwords to be at least 15 characters and no more than 72 UTF-8 bytes', () => {
+  it('counts new-password length by Unicode code point and preserves the 72-byte UTF-8 cap', () => {
     const valid = { name: 'Example', email: 'user@example.test', confirmPassword: 'abcdefghijklmno', accountType: 'LEARNER' };
     expect(registerSchema.safeParse({ ...valid, password: 'abcdefghijklmno' }).success).toBe(true);
     expect(registerSchema.safeParse({ ...valid, password: 'abcdefghijklmn' }).success).toBe(false);
+    expect(registerSchema.safeParse({ ...valid, password: '😀'.repeat(8), confirmPassword: '😀'.repeat(8) }).success).toBe(false);
+    expect(registerSchema.safeParse({ ...valid, password: '😀'.repeat(15), confirmPassword: '😀'.repeat(15) }).success).toBe(true);
+    expect(registerSchema.safeParse({ ...valid, password: '😀'.repeat(18), confirmPassword: '😀'.repeat(18) }).success).toBe(true);
+    expect(registerSchema.safeParse({ ...valid, password: '😀'.repeat(19), confirmPassword: '😀'.repeat(19) }).success).toBe(false);
     expect(registerSchema.safeParse({ ...valid, password: 'é'.repeat(37), confirmPassword: 'é'.repeat(37) }).success).toBe(false);
   });
 });

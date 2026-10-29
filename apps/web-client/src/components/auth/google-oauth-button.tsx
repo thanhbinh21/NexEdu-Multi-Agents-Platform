@@ -19,7 +19,7 @@ type GoogleOAuthButtonProps = {
   className?: string;
 };
 
-const capabilityUnavailableMessage = 'Google hiện chưa sẵn sàng trong môi trường này. Bạn có thể tiếp tục bằng email hoặc thử kiểm tra lại.';
+const capabilityUnavailableMessage = 'Hiện chưa thể tiếp tục với Google. Bạn có thể dùng email hoặc thử lại sau.';
 
 function GoogleLogoSvg({ className }: { className?: string }) {
   return (
@@ -52,17 +52,37 @@ export function GoogleOAuthButton({ mode, returnTo, rememberMe = false, getRegis
   const checkAvailability = useCallback(async () => {
     setAvailability('checking');
     setError('');
-    const result = await getGoogleOAuthCapabilitiesAction();
-    setAvailability(result.available ? 'available' : 'unavailable');
+    try {
+      const result = await getGoogleOAuthCapabilitiesAction();
+      setAvailability(result.available ? 'available' : 'unavailable');
+    } catch { setAvailability('unavailable'); }
   }, []);
 
   useEffect(() => {
     let active = true;
     void getGoogleOAuthCapabilitiesAction().then((result) => {
       if (active) setAvailability(result.available ? 'available' : 'unavailable');
-    });
+    }).catch(() => { if (active) setAvailability('unavailable'); });
     return () => { active = false; };
   }, []);
+
+  useEffect(() => {
+    if (availability !== 'unavailable') return;
+    let active = true;
+    let attempts = 0;
+    const retry = async () => {
+      try {
+        const result = await getGoogleOAuthCapabilitiesAction();
+        if (active && result.available) setAvailability('available');
+      } catch { /* Keep email and manual retry available. */ }
+    };
+    const timer = window.setInterval(() => {
+      if (++attempts >= 4) window.clearInterval(timer);
+      void retry();
+    }, 15_000);
+    window.addEventListener('focus', retry);
+    return () => { active = false; window.clearInterval(timer); window.removeEventListener('focus', retry); };
+  }, [availability]);
 
   const handleStart = async () => {
     if (availability !== 'available' || starting) return;

@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Patch, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, Patch, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { AuthGuard, TraceId } from '@lms/nestjs-common';
 import { googleOAuthPkceCookieName, normalizeGoogleOAuthOrigin } from '@lms/types';
@@ -17,8 +17,8 @@ export class AuthController {
 
   @Post('login')
   @HttpCode(200)
-  async login(@Body() body: any, @TraceId() traceId: string) {
-    return this.authService.login(body, traceId);
+  async login(@Body() body: any, @Req() req: Request, @TraceId() traceId: string) {
+    return this.authService.login(body, traceId, req);
   }
 
   @Post('refresh')
@@ -42,8 +42,33 @@ export class AuthController {
   @Get('security')
   @UseGuards(AuthGuard, CurrentAccountGuard)
   async getSecurityState(@Req() req: Request, @TraceId() traceId: string) {
-    const userId = (req as Request & { userId?: string }).userId || String(req.headers['x-user-id'] || '');
-    return this.authService.getSecurityState(userId, traceId);
+    return this.authService.getSecurityState(req, traceId);
+  }
+
+  @Get('sessions')
+  @UseGuards(AuthGuard, CurrentAccountGuard)
+  async listSessions(@Req() req: Request, @Query('cursor') cursor: string | undefined, @Query('limit') limit: string | undefined, @TraceId() traceId: string) {
+    return this.authService.listSessions(req, { cursor, limit }, traceId);
+  }
+
+  @Post('sessions/:id/revoke')
+  @HttpCode(200)
+  @UseGuards(AuthGuard, CurrentAccountGuard)
+  async revokeSession(@Param('id') id: string, @Req() req: Request, @Body() body: { reauthTicket?: string }, @TraceId() traceId: string) {
+    return this.authService.revokeSession(req, id, body, traceId);
+  }
+
+  @Post('sessions/revoke-all')
+  @HttpCode(200)
+  @UseGuards(AuthGuard, CurrentAccountGuard)
+  async revokeAllSessions(@Req() req: Request, @Body() body: { reauthTicket?: string }, @TraceId() traceId: string) {
+    return this.authService.revokeAllSessions(req, body, traceId);
+  }
+
+  @Get('security/history')
+  @UseGuards(AuthGuard, CurrentAccountGuard)
+  async getSecurityHistory(@Req() req: Request, @Query('cursor') cursor: string | undefined, @Query('limit') limit: string | undefined, @TraceId() traceId: string) {
+    return this.authService.getSecurityHistory(req, { cursor, limit }, traceId);
   }
 
   @Post('email/verification')
@@ -160,7 +185,7 @@ export class AuthController {
     const codeVerifier = pkceCookieName ? this.readCookie(req, pkceCookieName) : null;
     this.clearGooglePkceCookie(res, pkceCookieName);
     if (error || !code || !state || !codeVerifier) {
-      res.redirect(302, await this.authService.googleCallbackFailureRedirect(error ? 'cancelled' : 'callback_failed', state));
+      res.redirect(302, await this.authService.googleCallbackFailureRedirect(error ? 'cancelled' : 'callback_failed', state, traceId));
       return;
     }
 
@@ -169,7 +194,7 @@ export class AuthController {
       res.redirect(302, result.redirectUrl);
     } catch {
       // Do not forward provider details or tokens through the browser redirect.
-      res.redirect(302, await this.authService.googleCallbackFailureRedirect('callback_failed', state));
+      res.redirect(302, await this.authService.googleCallbackFailureRedirect('callback_failed', state, traceId));
     }
   }
 

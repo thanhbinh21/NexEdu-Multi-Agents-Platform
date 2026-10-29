@@ -64,6 +64,11 @@ export interface TaskPolicy {
   fixtureTextHashes?: readonly string[];
   provider?: { termsVersion: string; profileVersion: string };
 }
+export function operatorActorAllowed(policy: Pick<TaskPolicy, 'providerEnabled' | 'evaluationProfile' | 'allowedActors'>, userId: string): boolean {
+  return policy.evaluationProfile ? policy.evaluationProfile.allowedActors.includes(userId)
+    : policy.providerEnabled === true || policy.allowedActors.includes(userId);
+}
+
 export interface TaskActor { userId: string; userRole: string; traceId: string }
 export interface OperatorLease { taskId: string; ownerId: string; leaseToken: number; workerSlot: number; executionMode?: string }
 export interface CompanionTaskBinding { conversationId: string; turnId: string; requestHash: string }
@@ -104,7 +109,7 @@ export class OperatorTaskService {
   }
 
   private assertAdmission(actor: TaskActor) {
-    if (!this.policy.enabled || !this.policy.allowedActors.includes(actor.userId)) throw operatorError('UNAVAILABLE', 503);
+    if (!this.policy.enabled || !operatorActorAllowed(this.policy, actor.userId)) throw operatorError('UNAVAILABLE', 503);
     const evaluation = this.policy.evaluationProfile;
     if (this.policy.providerEnabled === false && evaluation?.mode !== 'DETERMINISTIC') throw operatorError('UNAVAILABLE', 503);
     if (evaluation && (evaluation.profileVersion !== this.policy.profileVersion || !evaluation.batchId.trim()
@@ -352,6 +357,7 @@ export class OperatorTaskService {
           metadataExpiresAt: this.metadataExpiry(task, now) } });
       }
       if (!this.policy.enabled || task.expiresAt <= new Date()) throw operatorError('EXPIRED');
+      if (!operatorActorAllowed(this.policy, actor.userId)) throw operatorError('UNAVAILABLE', 503);
       if (task.taskRevision !== validInput.expectedTaskRevision) throw operatorError('STALE_TASK');
       if (await tx.learningCompanionTurn.findFirst({ where: { ownerId: actor.userId, status: { in: ['QUEUED', 'RUNNING'] } }, select: { id: true } })) {
         throw operatorError('BUSY', 429);
@@ -474,7 +480,7 @@ export class OperatorTaskService {
       const outcome = task.outcome as { reason?: unknown } | null;
       const now = new Date();
       if (outcome?.reason !== 'UNAVAILABLE' || task.kind !== 'GOAL_TO_SKILLS' || !this.policy.enabled
-        || !this.policy.allowedActors.includes(actor.userId) || task.policyVersion !== this.policy.version
+        || !operatorActorAllowed(this.policy, actor.userId) || task.policyVersion !== this.policy.version
         || task.manifestVersion !== this.policy.manifestVersion || task.profileVersion !== this.policy.profileVersion
         || this.policy.providerEnabled && task.consentVersion !== this.policy.provider?.termsVersion
         || task.expiresAt <= now || task.workingExpiresAt <= now || !task.payload

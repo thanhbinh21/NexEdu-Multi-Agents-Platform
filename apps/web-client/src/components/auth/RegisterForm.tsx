@@ -24,6 +24,7 @@ import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '
 import { Input } from '@/components/ui/input';
 import { StatusMessage } from '@/components/ui/status-message';
 import { authToast } from '@/components/ui/toast';
+import { withAuthSessionLock } from './auth-session-restore';
 
 export default function RegisterForm({ accountType = 'LEARNER' }: { accountType?: 'LEARNER' | 'CREATOR' }) {
   const router = useRouter();
@@ -100,8 +101,11 @@ export default function RegisterForm({ accountType = 'LEARNER' }: { accountType?
   const signOutToCreateCreator = async () => {
     setIsLoading(true);
     try {
-      const result = await logoutAction();
-      dispatch(logout());
+      const result = await withAuthSessionLock(async () => {
+        const result = await logoutAction();
+        dispatch(logout());
+        return result;
+      });
       authToast(result.serverRevoked ? 'success' : 'warning', 'Đã đăng xuất', result.serverRevoked
         ? 'Phiên đăng nhập đã được kết thúc.'
         : 'Phiên đã được xóa trên thiết bị này. Máy chủ chưa xác nhận thu hồi phiên.');

@@ -7,7 +7,7 @@ import { getCacheClient } from '@lms/cache';
 import { AuthGuard, InternalGuard } from '@lms/nestjs-common';
 import { COMPANION_BOUNDS } from '@lms/types';
 import { AI_POLICY, invalidAiEnvironmentKeys } from '../ai/ai-policy.js';
-import { ActiveAccountGuard, assertActiveLearningActor } from '../auth/active-account.guard.js';
+import { AgentAccountGuard, assertAgentLearningActor } from '../auth/active-account.guard.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { loadOperatorBudgetConfig, loadOperatorPolicy } from '../learning-operator/operator-policy.js';
 import type { OperatorBudgetConfig, OperatorPolicy } from '../learning-operator/operator-policy.js';
@@ -71,7 +71,7 @@ export function loadCompanionConfig(env: Env = process.env): LoadedCompanionConf
   const maxSlots = operator.maxSlots;
   const maxLiveJobs = operator.maxLiveTasks;
   const commonConfigReady = Boolean(policyVersion && profileVersion && profileVersion.length <= 60 && termsVersion
-    && termsVersion.length <= 100 && allowedActors.length && payloadRetentionDays === COMPANION_BOUNDS.payloadRetentionDays
+    && termsVersion.length <= 100 && payloadRetentionDays === COMPANION_BOUNDS.payloadRetentionDays
     && metadataRetentionDays === COMPANION_BOUNDS.metadataRetentionDays && operator.maxActorTasks === 1 && maxSlots >= 1 && maxSlots <= 2
     && maxLiveJobs >= 1 && maxLiveJobs <= 20 && operator.leaseMs > 0 && operator.leaseMs <= 30_000);
 
@@ -84,7 +84,7 @@ export function loadCompanionConfig(env: Env = process.env): LoadedCompanionConf
   if (approved(env, 'NEXEDU_COMPANION_ENABLED')) {
     if (!profileApproved) {
       reason = 'POLICY_NOT_APPROVED';
-    } else if (!commonConfigReady || !['scripted', 'gemini'].includes(requestedMode)) {
+    } else if (!commonConfigReady || !['scripted', 'gemini'].includes(requestedMode) || requestedMode === 'scripted' && !allowedActors.length) {
       reason = 'CONFIG_MISSING';
     } else if (nodeEnv !== 'development') {
       reason = 'POLICY_NOT_APPROVED';
@@ -142,7 +142,7 @@ export function loadCompanionConfig(env: Env = process.env): LoadedCompanionConf
 @Module({
   imports: [OperatorModule],
   controllers: [CompanionController, CompanionAttachmentAuthorizationController],
-  providers: [AuthGuard, ActiveAccountGuard, InternalGuard, CompanionGrounding,
+  providers: [AuthGuard, AgentAccountGuard, InternalGuard, CompanionGrounding,
     {
       provide: CompanionService,
       inject: [PrismaService, CompanionGrounding, OperatorTaskService],
@@ -153,7 +153,7 @@ export function loadCompanionConfig(env: Env = process.env): LoadedCompanionConf
           : undefined;
         const roadmapService = new PersonalRoadmapService(prisma);
         return new CompanionService(prisma, config.runtime, new CompanionProvider(config.provider, gemini),
-          grounding, config.budget ? new OperatorBudgetService(prisma, config.budget) : undefined, assertActiveLearningActor, operatorTasks,
+          grounding, config.budget ? new OperatorBudgetService(prisma, config.budget) : undefined, assertAgentLearningActor, operatorTasks,
           new CompanionContextResolver({roadmaps: roadmapService, catalog: getPublicRoadmapCatalog,
             publicItem: getPublicRoadmapItem, resolveLesson: (actor, ref, signal) => resolveLearnerLessonContext(prisma, actor, ref, signal)}),
           roadmapService);

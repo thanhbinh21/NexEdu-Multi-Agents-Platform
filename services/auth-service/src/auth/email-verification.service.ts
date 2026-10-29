@@ -12,10 +12,11 @@ import { generateTokenPair } from '../lib/jwt';
 import { setSession } from '../lib/redis';
 import { getEnv } from '../lib/env';
 import { writeAuditLog } from '../lib/audit';
-import { lockUserSessions } from './session-security';
+import { hasActiveAuthSession, lockUserSessions } from './session-security';
 import { authException } from './auth-errors';
 import { consumeEmailActionBudget, takeChallengeResendCooldown } from './auth-rate-limit';
 import { generateUniqueUsername } from './username';
+import { newPasswordSchema } from './password-policy';
 
 const OTP_TTL_MINUTES = 10;
 const RESEND_COOLDOWN_SECONDS = 60;
@@ -26,7 +27,7 @@ const SESSION_SECONDS = 24 * 60 * 60;
 const registrationSchema = z.object({
   accountType: z.enum(['LEARNER', 'CREATOR']).default('LEARNER'),
   email: z.string().trim().toLowerCase().email().max(320),
-  password: z.string().min(15).refine((value) => Buffer.byteLength(value, 'utf8') <= 72),
+  password: newPasswordSchema,
   name: z.string().trim().min(2).max(200),
 });
 
@@ -46,6 +47,7 @@ export interface EmailVerificationSessionBinding {
   emailVerifiedAt: Date | null;
   authVersion: number;
   sessionRevision: string;
+  sessionId?: string | null;
 }
 
 function hashTicket(ticket: string): string {
@@ -148,8 +150,8 @@ export class EmailVerificationService {
     await consumeEmailActionBudget(binding.email, traceId);
     const challenge = await this.createEmailChallenge({
       purpose: 'EMAIL_VERIFY', email: binding.email, userId: binding.userId,
-      authVersion: binding.authVersion, sessionRevision: binding.sessionRevision,
-    });
+      authVersion: binding.authVersion, sessionRevision: binding.sessionRevision, sessionId: binding.sessionId,
+    }, traceId);
     this.dispatchVerificationEmail({ ...challenge.dispatch, purpose: 'EMAIL_VERIFY', traceId });
     return {
       success: true,
@@ -163,7 +165,7 @@ export class EmailVerificationService {
   async verifyEmail(params: {
     challengeTicket: string;
     code: string;
-    binding?: Pick<EmailVerificationSessionBinding, 'userId' | 'sessionRevision'>;
+    binding?: Pick<EmailVerificationSessionBinding, 'userId' | 'sessionRevision' | 'sessionId'>;
     traceId: string;
   }): Promise<ApiResponse<AuthSessionIssued | EmailVerificationResult>> {
     const parsed = verificationSchema.safeParse(params);
@@ -184,7 +186,9 @@ export class EmailVerificationService {
         if (!current || current.consumedAt || current.expiresAt <= now || current.attemptCount >= MAX_CHALLENGE_ATTEMPTS) return { kind: 'INVALID' as const };
         if (current.purpose !== challenge.purpose || current.userId !== challenge.userId) return { kind: 'INVALID' as const };
         if (current.purpose === 'EMAIL_VERIFY') {
-          if (!params.binding || current.userId !== params.binding.userId || current.sessionRevision !== params.binding.sessionRevision) return { kind: 'INVALID' as const };
+          if (!params.binding || current.userId !== params.binding.userId || current.sessionRevision !== params.binding.sessionRevision
+            || (current.sessionId ?? null) !== (params.binding.sessionId ?? null)
+            || !await hasActiveAuthSession(tx, current.userId!, params.binding.sessionId, now)) return { kind: 'INVALID' as const };
           const user = await tx.user.findUnique({ where: { id: current.userId! }, select: { id: true, role: true, status: true, authVersion: true } });
           if (!user || user.authVersion !== current.authVersion || user.status !== 'ACTIVE') return { kind: 'INVALID' as const };
         } else if (current.purpose !== 'REGISTER') {
@@ -232,22 +236,34 @@ export class EmailVerificationService {
           });
           await lockUserSessions(tx, user.id);
           const expiresAt = new Date(now.getTime() + SESSION_SECONDS * 1000);
+          const sessionId = randomUUID();
           const tokens = generateTokenPair(
-            { userId: user.id, email: user.email, role: user.role },
+            { userId: user.id, email: user.email, role: user.role, sid: sessionId },
             getEnv().JWT_SECRET,
             `${SESSION_SECONDS}s`,
             `${SESSION_SECONDS}s`,
           );
+          await tx.authSession.create({
+            data: {
+              id: sessionId, userId: user.id, method: 'REGISTRATION_OTP', persistence: 'SESSION', deviceLabel: null,
+              createdAt: now, lastSeenAt: now, expiresAt, revokedAt: null,
+            },
+          });
           await tx.refreshToken.create({
-            data: { token: hashToken(tokens.refreshToken), userId: user.id, expiresAt, persistence: 'SESSION' },
+            data: { token: hashToken(tokens.refreshToken), userId: user.id, sessionId, expiresAt, persistence: 'SESSION' },
           });
           await writeAuditLog({
             actorId: user.id,
             actorRole: user.role,
             action: 'USER_EMAIL_VERIFIED',
+            resourceType: 'USER', resourceId: user.id,
             targetLabel: user.id,
-            payload: { method: 'REGISTRATION_OTP' },
+            payload: { method: 'REGISTRATION_OTP', authSecurityEventVersion: 1 },
             traceId: params.traceId,
+          }, tx);
+          await writeAuditLog({
+            actorId: user.id, actorRole: user.role, action: 'USER_LOGIN', resourceType: 'USER', resourceId: user.id,
+            payload: { method: 'REGISTRATION_OTP', authSecurityEventVersion: 1 }, traceId: params.traceId,
           }, tx);
           return { kind: 'REGISTERED' as const, user, tokens, expiresAt };
         }
@@ -257,13 +273,16 @@ export class EmailVerificationService {
           data: { consumedAt: now },
         });
         if (claimed.count !== 1) return { kind: 'INVALID' as const };
+        const verifiedUser = await tx.user.findUnique({ where: { id: current.userId! }, select: { id: true, role: true } });
+        if (!verifiedUser) return { kind: 'INVALID' as const };
         await tx.user.update({ where: { id: current.userId! }, data: { emailVerifiedAt: now } });
         await writeAuditLog({
           actorId: current.userId!,
-          actorRole: 'LEARNER',
+          actorRole: verifiedUser.role,
           action: 'USER_EMAIL_VERIFIED',
+          resourceType: 'USER', resourceId: verifiedUser.id,
           targetLabel: current.userId!,
-          payload: { method: 'EMAIL_VERIFICATION_OTP' },
+          payload: { method: 'EMAIL_VERIFICATION_OTP', authSecurityEventVersion: 1 },
           traceId: params.traceId,
         }, tx);
         return { kind: 'VERIFIED' as const, emailVerifiedAt: now };
@@ -295,7 +314,7 @@ export class EmailVerificationService {
 
   async resendEmail(params: {
     challengeTicket: string;
-    binding?: Pick<EmailVerificationSessionBinding, 'userId' | 'sessionRevision'>;
+    binding?: Pick<EmailVerificationSessionBinding, 'userId' | 'sessionRevision' | 'sessionId'>;
     traceId: string;
   }): Promise<ApiResponse<EmailVerificationResendResult>> {
     const ticket = z.string().min(32).max(128).safeParse(params.challengeTicket);
@@ -305,13 +324,8 @@ export class EmailVerificationService {
     if (!challenge || challenge.consumedAt || challenge.expiresAt <= now || challenge.attemptCount >= MAX_CHALLENGE_ATTEMPTS
       || !['REGISTER', 'EMAIL_VERIFY'].includes(challenge.purpose)) throw invalidTicketError(params.traceId);
     if (challenge.purpose === 'EMAIL_VERIFY'
-      && (!params.binding || challenge.userId !== params.binding.userId || challenge.sessionRevision !== params.binding.sessionRevision)) {
-      throw invalidTicketError(params.traceId);
-    }
-    const user = challenge.purpose === 'EMAIL_VERIFY'
-      ? await this.prisma.user.findUnique({ where: { id: challenge.userId! }, select: { authVersion: true, status: true } })
-      : null;
-    if (challenge.purpose === 'EMAIL_VERIFY' && (!user || user.status !== 'ACTIVE' || user.authVersion !== challenge.authVersion)) {
+      && (!params.binding || challenge.userId !== params.binding.userId || challenge.sessionRevision !== params.binding.sessionRevision
+        || (challenge.sessionId ?? null) !== (params.binding.sessionId ?? null))) {
       throw invalidTicketError(params.traceId);
     }
     const firstResendAvailableAt = challenge.createdAt.getTime() + RESEND_COOLDOWN_SECONDS * 1000;
@@ -327,14 +341,23 @@ export class EmailVerificationService {
     const code = randomInt(0, 1_000_000).toString().padStart(6, '0');
     const absoluteExpiry = challenge.createdAt.getTime() + MAX_CHALLENGE_AGE_MS;
     const expiresAt = new Date(Math.min(now.getTime() + OTP_TTL_MINUTES * 60_000, absoluteExpiry));
-    const changed = await this.prisma.authChallenge.updateMany({
-      where: { id: challenge.id, codeVersion: challenge.codeVersion, attemptCount: challenge.attemptCount, consumedAt: null, expiresAt: { gt: now } },
-      data: {
-        otpHash: createCodeHash(getEnv().AUTH_OTP_SECRET, challenge.id, challenge.purpose as EmailChallengePurpose, version, code),
-        codeVersion: { increment: 1 },
-        resendCount: { increment: 1 },
-        expiresAt,
-      },
+    const changed = await this.prisma.$transaction(async (tx) => {
+      if (challenge.purpose === 'EMAIL_VERIFY') {
+        await lockUserSessions(tx, challenge.userId!);
+        const user = await tx.user.findUnique({ where: { id: challenge.userId! }, select: { authVersion: true, status: true } });
+        if (!params.binding || (challenge.sessionId ?? null) !== (params.binding.sessionId ?? null)
+          || !user || user.status !== 'ACTIVE' || user.authVersion !== challenge.authVersion
+          || !await hasActiveAuthSession(tx, challenge.userId!, params.binding.sessionId, now)) return { count: 0 };
+      }
+      return tx.authChallenge.updateMany({
+        where: { id: challenge.id, codeVersion: challenge.codeVersion, attemptCount: challenge.attemptCount, consumedAt: null, expiresAt: { gt: now } },
+        data: {
+          otpHash: createCodeHash(getEnv().AUTH_OTP_SECRET, challenge.id, challenge.purpose as EmailChallengePurpose, version, code),
+          codeVersion: { increment: 1 },
+          resendCount: { increment: 1 },
+          expiresAt,
+        },
+      });
     });
     if (changed.count !== 1) throw invalidTicketError(params.traceId);
 
@@ -348,26 +371,35 @@ export class EmailVerificationService {
     };
   }
 
-  private async createEmailChallenge(binding: Pick<EmailVerificationSessionBinding, 'userId' | 'email' | 'authVersion' | 'sessionRevision'> & { purpose: 'EMAIL_VERIFY' }) {
+  private async createEmailChallenge(binding: Pick<EmailVerificationSessionBinding, 'userId' | 'email' | 'authVersion' | 'sessionRevision' | 'sessionId'> & { purpose: 'EMAIL_VERIFY' }, traceId: string) {
     const id = randomUUID();
     const ticket = randomBytes(32).toString('base64url');
     const code = randomInt(0, 1_000_000).toString().padStart(6, '0');
     const now = new Date();
     const expiresAt = new Date(now.getTime() + OTP_TTL_MINUTES * 60_000);
-    await this.prisma.authChallenge.create({
-      data: {
-        id,
-        ticketHash: hashTicket(ticket),
-        purpose: binding.purpose,
-        email: binding.email,
-        userId: binding.userId,
-        otpHash: createCodeHash(getEnv().AUTH_OTP_SECRET, id, binding.purpose, 1, code),
-        codeVersion: 1,
-        authVersion: binding.authVersion,
-        sessionRevision: binding.sessionRevision,
-        createdAt: now,
-        expiresAt,
-      },
+    await this.prisma.$transaction(async (tx) => {
+      await lockUserSessions(tx, binding.userId);
+      const user = await tx.user.findUnique({ where: { id: binding.userId }, select: { email: true, status: true, authVersion: true } });
+      if (!user || user.status !== 'ACTIVE' || user.email !== binding.email || user.authVersion !== binding.authVersion
+        || !await hasActiveAuthSession(tx, binding.userId, binding.sessionId, now)) {
+        throw authException(HttpStatus.UNAUTHORIZED, 'SESSION_INVALID', 'Session is invalid or expired', traceId);
+      }
+      await tx.authChallenge.create({
+        data: {
+          id,
+          ticketHash: hashTicket(ticket),
+          purpose: binding.purpose,
+          email: binding.email,
+          userId: binding.userId,
+          sessionId: binding.sessionId ?? null,
+          otpHash: createCodeHash(getEnv().AUTH_OTP_SECRET, id, binding.purpose, 1, code),
+          codeVersion: 1,
+          authVersion: binding.authVersion,
+          sessionRevision: binding.sessionRevision,
+          createdAt: now,
+          expiresAt,
+        },
+      });
     });
     return {
       ticket,

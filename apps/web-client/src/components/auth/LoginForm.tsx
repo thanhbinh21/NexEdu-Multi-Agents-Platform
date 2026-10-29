@@ -29,6 +29,7 @@ import { authToast } from '@/components/ui/toast';
 import { loginDestination, normalizeReturnIntent, withReturnIntent } from '@/lib/return-intent';
 import { googleOAuthErrorMessage } from '@/lib/auth/google-auth-ui';
 import { GoogleOAuthButton } from './google-oauth-button';
+import { withAuthSessionLock } from './auth-session-restore';
 
 const AUTH_RETURN_INTENT_KEY = 'nexedu.auth.return-intent.v1';
 
@@ -82,11 +83,20 @@ export default function LoginForm() {
     let navigationStarted = false;
 
     try {
-      const result = await loginAction(data);
+      const result = await withAuthSessionLock(async () => {
+        const result = await loginAction(data);
+        if (result.success && result.user && result.sessionRevision) {
+          dispatch(setUser({
+            user: result.user,
+            sessionRevision: result.sessionRevision,
+            accessTokenExpiresAt: result.accessTokenExpiresAt,
+          }));
+        }
+        return result;
+      });
 
       if (result.success && result.user && result.sessionRevision) {
         const user = result.user;
-        dispatch(setUser({ user, sessionRevision: result.sessionRevision }));
         authToast('success', 'Đăng nhập thành công', `Chào mừng ${user.name}!`);
 
         const redirectPath = loginDestination(user.role, returnTo);

@@ -28,6 +28,7 @@ const isoDateTime = z.string().datetime({ offset: true });
 const contentHash = z.string().regex(/^[a-f0-9]{64}$/);
 const companionContextRefSchemaBase = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('MY_ROADMAP'), id: uuid }).strict(),
+  z.object({ kind: z.literal('PUBLIC_ROADMAP'), id: catalogId }).strict(),
   z.object({ kind: z.literal('SKILL_ROADMAP'), id: catalogId }).strict(),
   z.object({ kind: z.literal('ITEM'), id: catalogId }).strict(),
   z.object({ kind: z.literal('LESSON'), courseId: uuid, lessonId: boundedNonblank(140) }).strict(),
@@ -155,6 +156,23 @@ export const createCompanionRoadmapActionRequestSchema = requestBody(z.object({
 }).strict());
 export type CreateCompanionRoadmapActionRequest = z.infer<typeof createCompanionRoadmapActionRequestSchema>;
 
+export const recoverCompanionRoadmapActionRequestSchema = requestBody(z.object({
+  recovery: z.literal(true),
+  requestId: uuid,
+  expectedRevision: positiveRevision.optional(),
+  operatorConsent: z.object({
+    termsVersion: z.string().trim().min(1).max(100),
+    profileVersion: z.string().trim().min(1).max(100),
+    accepted: z.literal(true),
+  }).strict().optional(),
+}).strict());
+export type RecoverCompanionRoadmapActionRequest = z.infer<typeof recoverCompanionRoadmapActionRequestSchema>;
+export const companionRoadmapActionRequestSchema = z.union([
+  createCompanionRoadmapActionRequestSchema,
+  recoverCompanionRoadmapActionRequestSchema,
+]);
+export type CompanionRoadmapActionRequest = z.infer<typeof companionRoadmapActionRequestSchema>;
+
 export const companionRoadmapActionAcceptedSchema = z.object({
   conversationId: uuid,
   turnId: uuid,
@@ -255,8 +273,28 @@ export const companionRelatedResourceCardSchema = z.object({
 }).strict();
 export type CompanionRelatedResourceCard = z.infer<typeof companionRelatedResourceCardSchema>;
 
+const roadmapSlug = z.string().regex(/^[a-z0-9][a-z0-9._-]{1,119}$/);
+export const companionRelatedLearningCardSchema = z.object({
+  kind: z.enum(['ROADMAP', 'SKILL']),
+  roadmapId: catalogId,
+  slug: roadmapSlug,
+  title: boundedNonblank(200),
+  href: z.string().max(130).regex(/^\/roadmaps\/[a-z0-9][a-z0-9._-]{1,119}$/),
+  reason: boundedNonblank(500),
+}).strict().superRefine((card, context) => {
+  if (card.href !== `/roadmaps/${card.slug}`) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['href'], message: 'Roadmap link must match its canonical slug' });
+  }
+});
+export type CompanionRelatedLearningCard = z.infer<typeof companionRelatedLearningCardSchema>;
+
 function relatedResourceCardsAreUnique(cards: Array<{ resourceId: string; href: string }>): boolean {
   return new Set(cards.map((card) => card.resourceId)).size === cards.length
+    && new Set(cards.map((card) => card.href)).size === cards.length;
+}
+
+function relatedLearningCardsAreUnique(cards: Array<{ roadmapId: string; href: string }>): boolean {
+  return new Set(cards.map((card) => card.roadmapId)).size === cards.length
     && new Set(cards.map((card) => card.href)).size === cards.length;
 }
 
@@ -264,6 +302,7 @@ export const companionAnswerSchema = z.object({
   blocks: companionAnswerBlocksSchema,
   supportingSources: z.array(companionSourceCardSchema).max(COMPANION_BOUNDS.supportingCards),
   relatedResources: z.array(companionRelatedResourceCardSchema).max(COMPANION_BOUNDS.relatedCards),
+  relatedLearning: z.array(companionRelatedLearningCardSchema).max(COMPANION_BOUNDS.relatedCards).optional(),
   groundingStatus: companionGroundingStatusSchema,
 }).strict().superRefine((answer, context) => {
   const hasGroundedBlock = answer.blocks.some((block) => block.evidence === 'GROUNDED');
@@ -278,6 +317,9 @@ export const companionAnswerSchema = z.object({
   }
   if (!relatedResourceCardsAreUnique(answer.relatedResources)) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['relatedResources'], message: 'Related resources must have unique IDs and URLs' });
+  }
+  if (answer.relatedLearning && !relatedLearningCardsAreUnique(answer.relatedLearning)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['relatedLearning'], message: 'Related learning cards must have unique roadmap IDs and URLs' });
   }
   const answerRefs = new Set(answer.blocks.flatMap((block) => block.citationRefs));
   const cardRefs = new Set(answer.supportingSources.flatMap((source) => source.citationRefs));
@@ -305,6 +347,7 @@ export const companionKnowledgeBundleSchema = z.object({
   query: boundedText,
   passages: z.array(companionKnowledgePassageSchema).max(COMPANION_BOUNDS.passages),
   relatedResources: z.array(companionRelatedResourceCardSchema).max(COMPANION_BOUNDS.relatedCards),
+  relatedLearning: z.array(companionRelatedLearningCardSchema).max(COMPANION_BOUNDS.relatedCards).optional(),
   retrievalReason: companionRetrievalReasonSchema,
 }).strict().superRefine((bundle, context) => {
   if (new Set(bundle.passages.map((passage) => passage.refId)).size !== bundle.passages.length) {
@@ -318,6 +361,9 @@ export const companionKnowledgeBundleSchema = z.object({
   }
   if (!relatedResourceCardsAreUnique(bundle.relatedResources)) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['relatedResources'], message: 'Related resources must have unique IDs and URLs' });
+  }
+  if (bundle.relatedLearning && !relatedLearningCardsAreUnique(bundle.relatedLearning)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['relatedLearning'], message: 'Related learning cards must have unique roadmap IDs and URLs' });
   }
 });
 export type CompanionKnowledgeBundle = z.infer<typeof companionKnowledgeBundleSchema>;
@@ -366,6 +412,7 @@ export const companionTurnViewSchema = z.object({
   inputText: boundedText.optional(),
   result: companionAnswerSchema.optional(),
   answerOrigin: z.enum(['GEMINI', 'SCRIPTED']).optional(),
+  answerPurpose: z.literal('CATALOG_LOOKUP').optional(),
   reason: boundedNonblank(120).optional(),
   truncated: z.boolean().optional(),
   mode: z.enum(['CHAT', 'PRACTICE']).optional(),
@@ -381,6 +428,13 @@ export const companionTurnViewSchema = z.object({
     phase: z.enum(['PREPARED', 'BOUND']),
     reviewedGoal: boundedNonblank(COMPANION_BOUNDS.textChars),
     taskId: uuid.optional(),
+    recoveryAvailable: z.boolean(),
+    expectedRevision: positiveRevision.optional(),
+    operatorConsent: z.object({
+      termsVersion: z.string().trim().min(1).max(100),
+      profileVersion: z.string().trim().min(1).max(100),
+      accepted: z.literal(true),
+    }).strict().optional(),
   }).strict().optional(),
   imageRefs: z.array(z.object({
     attachmentId: uuid,

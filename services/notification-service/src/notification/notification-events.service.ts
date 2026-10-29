@@ -112,6 +112,9 @@ export class NotificationEventsService implements OnModuleInit, OnApplicationShu
     if (!notification) throw new Error('NOTIFICATION_NOT_FOUND');
     if (notification.status !== 'FAILED') throw new Error('NOTIFICATION_NOT_RETRYABLE');
     if (notification.channel !== 'EMAIL') throw new Error('NOTIFICATION_CHANNEL_NOT_RETRYABLE');
+    if (notification.type !== 'PAYMENT_SUCCESS' && notification.type !== 'ENROLLMENT_CREATED') {
+      throw new Error('NOTIFICATION_RETRY_UNSUPPORTED');
+    }
 
     const userData = await getUserData(notification.userId);
     if (!userData) throw new Error('NOTIFICATION_RECIPIENT_UNAVAILABLE');
@@ -123,11 +126,9 @@ export class NotificationEventsService implements OnModuleInit, OnApplicationShu
     if (notification.type === 'PAYMENT_SUCCESS') {
       html = getPaymentSuccessTemplate(userData.name, Number(metadata.amount || 0), String(metadata.currency || 'VND'), String(metadata.orderId || ''));
       subject = 'Thanh toan thanh cong don hang tren LMS';
-    } else if (notification.type === 'ENROLLMENT_CREATED') {
+    } else {
       html = getEnrollmentCreatedTemplate(userData.name);
       subject = 'Ghi danh thanh cong khoa hoc tren LMS';
-    } else {
-      throw new Error('NOTIFICATION_RETRY_UNSUPPORTED');
     }
 
     await withRetry(() => this.prisma.notification.update({ where: { id: notification.id }, data: { status: 'PENDING', lastError: null } }));

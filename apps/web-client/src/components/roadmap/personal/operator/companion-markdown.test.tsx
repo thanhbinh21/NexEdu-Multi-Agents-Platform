@@ -54,6 +54,9 @@ describe('CompanionMarkdown (R03 & R08 regressions)', () => {
       '### Tổng quan',
       '- Mục danh sách **đậm** và *nghiêng*',
       '- Đoạn mã inline `const x = 10;`',
+      '- Liên kết an toàn [NexEdu Roadmaps](/roadmaps)',
+      '',
+      '> Lưu ý: Đây là trích dẫn ghi chú quan trọng.',
       '',
       '| Tiêu đề 1 | Tiêu đề 2 |',
       '| --- | --- |',
@@ -65,7 +68,31 @@ describe('CompanionMarkdown (R03 & R08 regressions)', () => {
     expect(html).toContain('<ul');
     expect(html).toContain('<strong');
     expect(html).toContain('<code');
+    expect(html).toContain('<a');
+    expect(html).toContain('href="/roadmaps"');
+    expect(html).toContain('NexEdu Roadmaps</a>');
+    expect(html).toContain('<blockquote');
+    expect(html).toContain('Lưu ý: Đây là trích dẫn ghi chú quan trọng.');
     expect(html).toContain('<table');
     expect(html).toContain('Giá trị A');
+  });
+
+  it('correctly resolves F-FORMAT literal \\n in prose outside code blocks while preserving code blocks and inline code', () => {
+    const text = [
+      'Chào bạn!\\nTôi là trợ lý AI.\\n\\n- Mục 1\\n- Mục 2',
+      '```sql',
+      'SELECT "\\n" FROM dual;',
+      '```',
+      'Dùng `\\n` để kiểm tra.',
+    ].join('\n');
+
+    const html = renderToStaticMarkup(<CompanionMarkdown text={text} />);
+    expect(html).toContain('Chào bạn!');
+    expect(html).toContain('Tôi là trợ lý AI.');
+    expect(html).toContain('<ul');
+    expect(html).toContain('Mục 1');
+    expect(html).toContain('Mục 2');
+    expect(html).toContain('SELECT &quot;\\n&quot; FROM dual;');
+    expect(html).toContain('>\\n</code>');
   });
 });

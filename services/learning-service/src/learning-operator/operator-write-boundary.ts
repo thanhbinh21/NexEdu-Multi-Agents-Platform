@@ -1,3 +1,4 @@
+import { operatorActorAllowed } from './operator-task.service.js';
 import type { LearningOperatorOperation, Prisma } from '../generated/prisma/index.js';
 import type { OperatorReadbackOutcome } from '@lms/types';
 import type { PrismaService } from '../prisma/prisma.service.js';
@@ -60,7 +61,7 @@ export class OperatorWriteBoundary {
       if (task.activeUsedMs + (task.segmentStartedAt ? Date.now() - task.segmentStartedAt.getTime() : 0) >= this.policy.maxActiveMs) throw operatorError('QUOTA_EXCEEDED', 429);
       await tx.$queryRaw`SELECT id FROM learning_operator_operations WHERE id = ${operationId} FOR UPDATE`;
       const current = await tx.learningOperatorOperation.findUnique({ where: { id: operationId } });
-      if (!this.policy.enabled || !this.policy.allowApply || !this.policy.allowedActors.includes(actor.userId)
+      if (!this.policy.enabled || !this.policy.allowApply || !operatorActorAllowed(this.policy, actor.userId)
         || task.policyVersion !== this.policy.version || task.manifestVersion !== this.policy.manifestVersion
         || task.profileVersion !== this.policy.profileVersion) throw operatorError('CONSENT_STALE');
       if (!current || current.ownerId !== actor.userId || task.ownerId !== actor.userId || current.taskId !== taskId

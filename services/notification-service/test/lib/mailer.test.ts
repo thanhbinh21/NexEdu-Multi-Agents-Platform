@@ -15,6 +15,10 @@ import {
   isAllowedTestIdentity,
   sendAuthEmail,
 } from '../../src/lib/mailer.js';
+import * as mailer from '../../src/lib/mailer.js';
+
+const getSecurityAlertTemplate = (mailer as Record<string, unknown>)
+  .getAuthSecurityAlertTemplate as (eventType: string) => { subject: string; text: string; html: string };
 
 describe('authentication email delivery', () => {
   beforeEach(() => {
@@ -31,6 +35,18 @@ describe('authentication email delivery', () => {
   });
 
   afterEach(() => vi.unstubAllEnvs());
+
+  it('uses a fixed post-change security alert template and rejects unknown event types', () => {
+    expect(getSecurityAlertTemplate).toBeTypeOf('function');
+    const content = getSecurityAlertTemplate('PASSWORD_CHANGED');
+
+    expect(content.subject).toBe('Cảnh báo bảo mật NexEdu: mật khẩu đã thay đổi');
+    expect(content.text).toContain('Mật khẩu NexEdu của bạn vừa được thay đổi.');
+    expect(content.text).toContain('Nếu không phải bạn, hãy đặt lại mật khẩu.');
+    expect(content.html).toContain('<table');
+    expect(content.html).not.toContain('recipientEmailSnapshot');
+    expect(() => getSecurityAlertTemplate('PASSWORD_RESET_TOKEN')).toThrow();
+  });
 
   it('sends a Vietnamese OTP as text and responsive table HTML with bounded SMTP and idempotency', async () => {
     const content = getEmailVerificationTemplate('004207', 10, 'REGISTER');

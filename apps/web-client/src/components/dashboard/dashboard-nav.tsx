@@ -25,6 +25,7 @@ import { logoutAction } from '@/app/actions/auth';
 import { useAppDispatch, useAppSelector } from '@/lib/redux/hooks';
 import { logout } from '@/lib/redux/authSlice';
 import { authToast } from '@/components/ui/toast';
+import { AuthSessionLockUnavailable, withAuthSessionLock } from '@/components/auth/auth-session-restore';
 
 type TabId =
   | 'overview'
@@ -112,13 +113,31 @@ export function DashboardNav({ activeTab }: DashboardNavProps) {
 
   const handleLogout = async () => {
     setLoggingOut(true);
-    const result = await logoutAction();
-    dispatch(logout());
-    authToast(result.serverRevoked ? 'success' : 'warning', 'Đã đăng xuất', result.serverRevoked
-      ? 'Phiên đăng nhập đã được kết thúc.'
-      : 'Phiên đã được xóa trên thiết bị này. Máy chủ chưa xác nhận thu hồi phiên.');
-    setMobileOpen(false);
-    router.push('/login');
+    try {
+      const result = await withAuthSessionLock(async () => {
+        const result = await logoutAction();
+        dispatch(logout());
+        return result;
+      });
+      authToast(result.serverRevoked ? 'success' : 'warning', 'Đã đăng xuất', result.serverRevoked
+        ? 'Phiên đăng nhập đã được kết thúc.'
+        : 'Phiên đã được xóa trên thiết bị này. Máy chủ chưa xác nhận thu hồi phiên.');
+      setMobileOpen(false);
+      router.push('/login');
+    } catch (error) {
+      if (error instanceof AuthSessionLockUnavailable) {
+        const result = await logoutAction();
+        dispatch(logout());
+        authToast(result.serverRevoked ? 'success' : 'warning', 'Đã đăng xuất', result.serverRevoked
+          ? 'Phiên đăng nhập đã được kết thúc.'
+          : 'Phiên đã được xóa trên thiết bị này. Máy chủ chưa xác nhận thu hồi phiên.');
+        setMobileOpen(false);
+        router.push('/login');
+        return;
+      }
+      authToast('error', 'Chưa thể đăng xuất an toàn', 'Đã xảy ra lỗi khi đăng xuất. Vui lòng thử lại.');
+      setLoggingOut(false);
+    }
   };
 
   useEffect(() => {

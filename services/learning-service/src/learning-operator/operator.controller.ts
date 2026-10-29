@@ -1,3 +1,4 @@
+import { operatorActorAllowed } from './operator-task.service.js';
 import { Body, Controller, Get, Header, Param, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
 import { AuthGuard, canonicalRole } from '@lms/nestjs-common';
 import { z } from 'zod';
@@ -6,7 +7,7 @@ import { startOperatorTaskInputSchema, respondOperatorTaskInputSchema, reviseOpe
   recoverOperatorTaskInputSchema, operatorReasonClaimSchema, operatorDecisionSchema, operatorTaskKindSchema, operatorTaskStatusSchema, validatePersonalRoadmapDocument } from '@lms/types';
 import type { OperatorTaskMessage, OperatorTaskOutcome, OperatorTaskView, PersonalRoadmapDocument } from '@lms/types';
 import type { LearningOperatorOperation, LearningOperatorTask } from '../generated/prisma/index.js';
-import { ActiveAccountGuard } from '../auth/active-account.guard.js';
+import { AgentAccountGuard } from '../auth/active-account.guard.js';
 import { readHeaderValue, type Request, type Response } from '../common/http.js';
 import { PersonalRoadmapError } from '../roadmap/personal-roadmap-command.js';
 import { legacyOperatorTaskMessages, maskOperatorGoal, OperatorTaskService, operatorError, type TaskActor } from './operator-task.service.js';
@@ -138,7 +139,7 @@ export function operatorTaskView(task: LearningOperatorTask, op?: LearningOperat
 }
 
 @Controller('api/learning-operator')
-@UseGuards(AuthGuard, ActiveAccountGuard)
+@UseGuards(AuthGuard, AgentAccountGuard)
 export class OperatorController {
   constructor(readonly tasks: OperatorTaskService, readonly runner: OperatorRunnerService, readonly boundary: OperatorWriteBoundary) {}
   private actor(req: Request): TaskActor {
@@ -160,7 +161,7 @@ export class OperatorController {
     const fixture = policy.budget?.freeTierOnly && typeof payload.goal === 'string'
       && policy.fixtureTextHashes?.includes(personalFingerprint(payload.goal));
     const evaluation = policy.evaluationProfile && task.evalBatchId === policy.evaluationProfile.batchId;
-    return operatorTaskView(task, op, readback, Boolean(policy.enabled && policy.allowedActors.includes(actor.userId) && (fixture || evaluation)));
+    return operatorTaskView(task, op, readback, Boolean(policy.enabled && operatorActorAllowed(policy, actor.userId) && (fixture || evaluation)));
   }
   private async run(req: Request, res: Response, status: number, operation: (actor: TaskActor) => Promise<unknown>) {
     const trace = readHeaderValue(req.headers['x-trace-id']);
@@ -184,7 +185,7 @@ export class OperatorController {
       const evaluation = policy.evaluationProfile;
       const evaluationAllowed = !evaluation || evaluation.allowedActors.includes(actor.userId);
       const modeReady = evaluation?.mode === 'DETERMINISTIC' || policy.providerEnabled !== false;
-      return { enabled: policy.enabled && policy.allowedActors.includes(actor.userId) && evaluationAllowed && modeReady, allowApply: policy.allowApply,
+      return { enabled: policy.enabled && operatorActorAllowed(policy, actor.userId) && evaluationAllowed && modeReady, allowApply: policy.allowApply,
         providerEnabled: policy.providerEnabled ?? false, provider: policy.provider?.id ?? 'disabled',
         model: policy.providerEnabled ? policy.provider.model : null, profileVersion: policy.profileVersion,
         policyVersion: policy.version, manifestVersion: policy.manifestVersion,
