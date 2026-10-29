@@ -26,7 +26,7 @@ export default function LearnLayout({ children }: { children: React.ReactNode })
     ? `/learn/${courseId}/lesson/${currentLesson[2]}`
     : `/learn/${courseId}`;
   const learnHref = withNestedReturnIntent(learnPath, origin);
-  const courseListHref = withNestedReturnIntent('/courses', origin);
+  const courseListHref = withNestedReturnIntent('/creator-paths', origin);
   const { isAuthenticated, isLoading: authLoading } = useAppSelector((state) => state.auth);
 
   const [data, setData] = useState<LearnDataDto | null>(null);
@@ -163,7 +163,7 @@ export default function LearnLayout({ children }: { children: React.ReactNode })
         {publicCourse ? (
           <Button asChild className="rounded-xl px-8 py-6 text-base font-bold shadow-lg shadow-primary/20">
             <Link href={withNestedReturnIntent(
-              publicCourse.slug ? `/courses/${encodeURIComponent(publicCourse.slug)}` : '/courses',
+              publicCourse.slug ? `/courses/${encodeURIComponent(publicCourse.slug)}` : '/creator-paths',
               origin,
             )}>
               {publicCourse.price === 0
@@ -175,7 +175,7 @@ export default function LearnLayout({ children }: { children: React.ReactNode })
           </Button>
         ) : null}
         <Button variant="ghost" onClick={() => void fetchData()}>{error && !publicCourse ? 'Tải lại thông tin khóa học' : 'Kiểm tra lại quyền học'}</Button>
-        <Link href={courseListHref} className="text-sm font-semibold text-muted-foreground hover:text-primary">Khám phá khóa học</Link>
+        <Link href={courseListHref} className="text-sm font-semibold text-muted-foreground hover:text-primary">Khám phá Lộ trình Creator</Link>
       </div>
     );
   }
@@ -187,7 +187,7 @@ export default function LearnLayout({ children }: { children: React.ReactNode })
         <div className="flex flex-wrap justify-center gap-2">
           <Button variant="outline" onClick={() => void fetchData()}>Thử lại</Button>
           <Button asChild variant="ghost">
-            <Link href={courseListHref}>Quay lại danh sách khóa học</Link>
+            <Link href={courseListHref}>Quay lại Lộ trình Creator</Link>
           </Button>
         </div>
       </div>

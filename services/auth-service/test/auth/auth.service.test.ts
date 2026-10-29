@@ -89,6 +89,7 @@ function createPrismaMock() {
     googleOAuthIdentity: { findUnique: vi.fn() },
     $transaction: vi.fn(),
     $executeRawUnsafe: vi.fn(),
+    $executeRaw: vi.fn(),
     $queryRaw: vi.fn(),
   };
 }
@@ -125,17 +126,12 @@ describe('AuthService containment policy', () => {
     vi.unstubAllEnvs();
   });
 
-  it('stores the chosen Creator role in a pending challenge without creating a user', async () => {
-    const result = await service.register({
+  it('denies public Creator registration without an invitation ticket', async () => {
+    await expect(service.register({
       email: 'creator@example.test', password: 'a-long-password-for-registration', name: 'Creator', accountType: 'CREATOR',
-    }, 'trace-register');
+    }, 'trace-register')).rejects.toMatchObject({ status: 403 });
 
-    expect(result.success).toBe(true);
-    expect(result.code).toBe(202);
-    expect(result.data.verificationRequired).toBe(true);
-    expect(prisma.authChallenge.create).toHaveBeenCalledWith(expect.objectContaining({
-      data: expect.objectContaining({ purpose: 'REGISTER', payload: expect.objectContaining({ accountType: 'CREATOR' }) }),
-    }));
+    expect(prisma.authChallenge.create).not.toHaveBeenCalled();
     expect(prisma.user.create).not.toHaveBeenCalled();
     expect(prisma.refreshToken.create).not.toHaveBeenCalled();
     expect(authMocks.generateTokenPair).not.toHaveBeenCalled();

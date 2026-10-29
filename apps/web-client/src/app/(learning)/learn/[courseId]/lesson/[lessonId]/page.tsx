@@ -320,7 +320,7 @@ export default function LessonPage() {
   const closeContentReader = () => {
     const fallback = data?.course.slug
       ? `/courses/${encodeURIComponent(data.course.slug)}?readerReturnFocus=1`
-      : '/courses';
+      : '/creator-paths';
     router.push(origin || fallback);
   };
 
@@ -374,7 +374,7 @@ export default function LessonPage() {
           <Link href={withNestedReturnIntent('/dashboard?resume=goal', origin)}>
             <Button variant="outline" className="rounded-xl">Quay lại lộ trình</Button>
           </Link>
-          <Link href={withNestedReturnIntent('/courses', origin)}>
+          <Link href="/dashboard/courses">
             <Button variant="ghost" className="rounded-xl">Về khóa học của tôi</Button>
           </Link>
         </div>
