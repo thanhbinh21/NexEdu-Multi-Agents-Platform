@@ -2,7 +2,7 @@
 
 import { CompanionContextPicker } from './companion-context-picker';
 import { CompanionMarkdown } from './companion-markdown';
-import type { CompanionContextRef, ResolvedCompanionContext } from '@lms/types';
+import type { CompanionContextRef, ResolvedCompanionContext, RoadmapCatalogSnapshot } from '@lms/types';
 import { CompanionPracticeCard } from './companion-practice-card';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -37,6 +37,7 @@ import {
   type CompanionConversationList,
   type CompanionConversationSummary,
   type CompanionConversationView,
+  type CompanionTurnView,
   type CreateCompanionTurnRequest,
   type CompanionRoadmapActionAccepted,
   type CompanionTurnAccepted,
@@ -92,87 +93,23 @@ function AnswerText({ text }: { text: string }) {
 }
 
 // Detect user intent to select/create a roadmap from conversation
-function detectRoadmapIntent(text: string): { isIntent: boolean; extractedGoal?: string } {
-  const lower = text.toLowerCase().trim();
+export function detectRoadmapIntent(text: string): { isIntent: boolean; extractedGoal?: string } {
+  const trimmed = text.trim();
+  const notCreate = /(?:không|đừng|chưa|hủy|ngưng|thôi|chớ)\s+(?:(?:phải|định|muốn|cần|nên|có)\s+)*(?:tạo|lập|chuẩn bị)/i;
+  const asksWhetherToCreate = /(?:^|\s)(?:có nên|tôi nên|mình nên|liệu(?: có)? nên)\s+(?:tạo|lập|chuẩn bị)\b|\b(?:không|chưa)\s*\?$/i;
+  const asksDefinition = /(?:là gì|nghĩa là gì|như thế nào|ra sao)\s*\??$/i;
+  const createRoadmap = /(?:tạo|lập|chuẩn bị)(?:\s+(?:giúp|cho))?(?:\s+tôi)?\s+(?:một\s+)?(?:my\s+)?(?:roadmap|lộ\s+trình)/i;
+  if (!trimmed || notCreate.test(trimmed) || asksWhetherToCreate.test(trimmed) || asksDefinition.test(trimmed)) return { isIntent: false };
 
-  // Guard against negations: e.g. "đừng tạo roadmap", "không thêm vào roadmap", "chưa muốn tạo lộ trình"
-  const negationPattern = /(?:không|đừng|chưa|hủy|ngưng|thôi|chớ)\s+(?:muốn\s+)?(?:thêm|tạo|chuẩn bị|chọn|lưu|làm)/i;
-  if (negationPattern.test(lower) || /^(?:không|đừng|chưa|hủy|thôi)/i.test(lower)) {
-    return { isIntent: false };
-  }
+  const request = createRoadmap.exec(trimmed);
+  if (!request) return { isIntent: false };
 
-  const intentPatterns = [
-    /(?:thêm|tạo|lưu|chọn|chuẩn bị)\s+(?:vào\s+)?(?:my\s+roadmap|lộ trình(?: của tôi)?)/i,
-    /(?:thêm|tạo|chuẩn bị|chọn)\s+roadmap/i,
-    /(?:tôi\s+)?chọn\s+roadmap/i,
-    /(?:thêm|đưa)\s+vào\s+lộ trình/i,
-    /tạo\s+(?:lộ trình|roadmap)\s+(?:cho tôi|giúp tôi)/i,
-    /thêm\s+vào\s+my\s+roadmap/i,
-  ];
-
-  const hasIntent = intentPatterns.some(p => p.test(lower));
-  if (!hasIntent) return { isIntent: false };
-
-  const extractPatterns = [
-    /(?:chọn|thêm|tạo|chuẩn bị)\s+roadmap\s+([^.,!?\n]+)/i,
-    /(?:thêm|lưu)\s+([^.,!?\n]+?)\s+vào\s+(?:my\s+roadmap|lộ trình)/i,
-    /(?:tạo|chuẩn bị)\s+lộ trình\s+([^.,!?\n]+)/i,
-  ];
-
-  for (const pattern of extractPatterns) {
-    const match = text.match(pattern);
-    if (match && match[1]) {
-      let candidate = match[1]
-        .replace(/^(này|đó|cho tôi|giúp tôi|của tôi)\s*/i, '')
-        .replace(/\s+(?:này|đó|kia|trên|đi|nhé|nha|ạ|luôn|vào\s+my\s+roadmap|vào\s+lộ trình).*$/i, '')
-        .trim();
-      if (candidate.length > 1 && !/^(này|đó|nhé|nha|đi|luôn|ạ)$/i.test(candidate)) {
-        return { isIntent: true, extractedGoal: candidate };
-      }
-    }
-  }
-
-  return { isIntent: true };
-}
-
-function resolveGoalFromConversation(
-  conv: CompanionConversationView | null,
-  _contexts: ResolvedCompanionContext[]
-): string | null {
-  // R02: Never export or derive roadmap goal from LOCAL_ONLY / private context titles
-  if (!conv || !conv.turns.length) return null;
-
-  for (let i = conv.turns.length - 1; i >= 0; i--) {
-    const turn = conv.turns[i];
-    if (!turn || isTaintedCompanionTurn(turn)) continue;
-
-    // Prioritize technology keyword extracted from the user's inquiry
-    if (turn.inputText) {
-      const techMatch = turn.inputText.match(/(?:học|lộ trình|trở thành|làm|về|nghiên cứu|chọn)\s+([A-Za-z0-9+#.\s]+?)(?:\s+(?:cơ bản|nâng cao|này|đó|như thế nào|là gì|không|\?|$))/i);
-      if (techMatch && techMatch[1] && techMatch[1].trim().length > 1) {
-        const candidate = techMatch[1].trim();
-        if (!/^(gì|sao|thế nào|được|chưa)$/i.test(candidate)) {
-          return candidate;
-        }
-      }
-      const match = turn.inputText.match(/(?:lộ trình|học|roadmap)\s+([^.,?!]+)/i);
-      if (match && match[1]) {
-        const candidate = match[1].replace(/(?:này|đó|không|nhỉ|ạ)\??$/i, '').trim();
-        if (candidate.length > 2) return candidate;
-      }
-    }
-
-    if (turn.result?.relatedResources?.length) {
-      const roadmapResource = turn.result.relatedResources.find(r => (r.kind as string) === 'ROADMAP' || (r.kind as string) === 'SKILL');
-      if (roadmapResource?.title) return roadmapResource.title;
-    }
-
-    if (turn.inputText) {
-      const cleaned = turn.inputText.replace(/là gì\??|như thế nào\??|sao\??/gi, '').trim();
-      if (cleaned.length > 2 && cleaned.length < 50) return cleaned;
-    }
-  }
-  return null;
+  const goal = trimmed.slice(request.index + request[0].length)
+    .replace(/^\s*(?:(?:để|về|cho|từ|theo|dựa\s+trên)\s+)?(?:(?:tôi|mình)\s+)?(?:học\s+)?/i, '')
+    .replace(/[.?!,;:\s]+(?:nhé|nha|ạ|giúp tôi|giúp mình|cho tôi|cho mình)?[.?!,;:\s]*$/i, '')
+    .trim();
+  const unclearGoal = /^(?:(?:câu trả lời|câu hỏi|tin nhắn|nguồn|ngữ cảnh|nội dung|đề xuất)(?:\s+(?:trên|trước|đã chọn|vừa rồi|này|đó))?|(?:cái|điều)\s+(?:này|đó|trên|vừa rồi))$/i;
+  return goal && !unclearGoal.test(goal) ? { isIntent: true, extractedGoal: goal } : { isIntent: true };
 }
 
 function RoadmapActionCard({
@@ -393,7 +330,7 @@ function RoadmapActionCard({
           </div>
           <Link
             href={`/my-roadmaps/${planId}`}
-            className="inline-flex items-center gap-1 font-semibold underline hover:text-green-800 focus-visible:outline-2 focus-visible:outline-ring"
+            className="inline-flex items-center gap-1 font-semibold underline hover:text-green-800 dark:hover:text-green-200 focus-visible:outline-2 focus-visible:outline-ring"
           >
             Xem My Roadmap <ArrowRight className="size-3.5" />
           </Link>
@@ -453,22 +390,19 @@ function RoadmapActionCard({
   );
 }
 
-export function LearningCompanionPanel({ initialConversationId, preselect, returnTo }: { initialConversationId?: string; preselect?: CompanionContextRef; returnTo?: string }) {
+export function LearningCompanionPanel({ initialConversationId, preselect, returnTo, catalog }: { initialConversationId?: string; preselect?: CompanionContextRef; returnTo?: string; catalog?: RoadmapCatalogSnapshot | null }) {
   const actorId = usePersonalActorId();
-  return <CompanionForActor key={actorId ?? 'guest'} actorId={actorId} initialConversationId={initialConversationId} preselect={preselect} returnTo={returnTo} />;
+  return <CompanionForActor key={actorId ?? 'guest'} actorId={actorId} initialConversationId={initialConversationId} preselect={preselect} returnTo={returnTo} catalog={catalog} />;
 }
 
-function CompanionForActor({ actorId, initialConversationId, preselect, returnTo }: { actorId: string | null; initialConversationId?: string; preselect?: CompanionContextRef; returnTo?: string }) {
+function CompanionForActor({ actorId, initialConversationId, preselect, returnTo, catalog }: { actorId: string | null; initialConversationId?: string; preselect?: CompanionContextRef; returnTo?: string; catalog?: RoadmapCatalogSnapshot | null }) {
   const router = useRouter();
   const [capabilities, setCapabilities] = useState<CompanionCapabilities | null>(null);
   const [conversation, setConversation] = useState<CompanionConversationView | null>(null);
   const [conversationId, setConversationId] = useState(initialConversationId ?? '');
   const [draft, setDraft] = useState('');
-  const [selectedContexts, setSelectedContexts] = useState<ResolvedCompanionContext[]>([]);
+  const [selectedContext, setSelectedContext] = useState<ResolvedCompanionContext | null>(null);
   const [contextEpoch, setContextEpoch] = useState(0);
-  const [mode, setMode] = useState<'CHAT' | 'PRACTICE'>('CHAT');
-  const [practiceCount, setPracticeCount] = useState(3);
-  const [practiceFormat, setPracticeFormat] = useState<'MCQ' | 'SHORT_ANSWER'>('MCQ');
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(!!actorId);
   const [hasPending, setHasPending] = useState(false);
@@ -481,7 +415,7 @@ function CompanionForActor({ actorId, initialConversationId, preselect, returnTo
 
   // Layout states: Left Sidebar and Right Context Panel
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [contextPanelOpen, setContextPanelOpen] = useState(false);
+  const [contextPanelOpen, setContextPanelOpen] = useState(Boolean(preselect));
 
   useEffect(() => {
     if (typeof window !== 'undefined' && window.innerWidth >= 1024) {
@@ -511,13 +445,14 @@ function CompanionForActor({ actorId, initialConversationId, preselect, returnTo
   // Roadmap goal preparation dialog & pending action for consent
   const [roadmapDialogOpen, setRoadmapDialogOpen] = useState(false);
   const [roadmapGoal, setRoadmapGoal] = useState('');
-  const [pendingGoalForConsent, setPendingGoalForConsent] = useState<string | null>(null);
+  const [recoveryAction, setRecoveryAction] = useState<{conversationId: string; recovery: NonNullable<CompanionTurnView['actionRecovery']>} | null>(null);
   const [operatorCapabilities, setOperatorCapabilities] = useState<OperatorCapabilities | null>(null);
   const [operatorConsent, setOperatorConsent] = useState(false);
   const [actionPending, setActionPending] = useState(false);
+  const [pendingActionRecovery, setPendingActionRecovery] = useState(false);
   const [actionRead, setActionRead] = useState(0);
   const [hasPendingFeedback, setHasPendingFeedback] = useState(false);
-  const pendingAction = useRef<{conversationId: string; body: {requestId: string; expectedRevision: number; goal: string; operatorConsent: {termsVersion: string; profileVersion: string; accepted: true}}} | null>(null);
+  const pendingAction = useRef<{conversationId: string; body: {recovery?: true; requestId: string; expectedRevision?: number; goal?: string; operatorConsent?: {termsVersion: string; profileVersion: string; accepted: true}}} | null>(null);
   const pendingFeedback = useRef<{taskId: string; body: {requestId: string; expectedTaskRevision: number; text: string}} | null>(null);
 
   const alive = useRef(true);
@@ -642,6 +577,7 @@ function CompanionForActor({ actorId, initialConversationId, preselect, returnTo
   };
 
   const openRoadmapDialog = (goal: string) => {
+    setRecoveryAction(null);
     const freshPublicGoalRequired = !!conversation?.turns.some(isTaintedCompanionTurn);
     setRequiresFreshPublicGoal(freshPublicGoalRequired);
     setRoadmapGoal(freshPublicGoalRequired ? '' : goal);
@@ -904,7 +840,7 @@ function CompanionForActor({ actorId, initialConversationId, preselect, returnTo
     const turnId = currentConversationId.current === id ? acceptedTurnId : null;
     if (resetTarget && currentConversationId.current !== id) {
       clearSelectedImage();
-      setFeedbackTask(null); setDraft(''); setMode('CHAT'); setSelectedContexts([]); setContextEpoch(value => value + 1); setConversation(null);
+      setFeedbackTask(null); setDraft(''); setSelectedContext(null); setContextEpoch(value => value + 1); setConversation(null);
       setAcceptedTurnId(null);
     }
     isAtBottomRef.current = true;
@@ -918,27 +854,55 @@ function CompanionForActor({ actorId, initialConversationId, preselect, returnTo
       sessionStorage.setItem(storageKey, serializeCompanionSessionHint({ conversationId: id, ...(turnId ? { acceptedTurnId: turnId } : {}), ...(pendingImageTurn ? { pendingImageTurn } : {}) }));
     } catch { /* URL recovery remains the path. */ }
   };
-  const handlePrepareRoadmap = async (goalText: string, explicitRequestId?: string) => {
-    if (!actorId || !goalText.trim() || !capabilities?.enabled || !operatorCapabilities?.enabled || !operatorCapabilities.termsVersion || busy || activeTurnPending || hasPending) return;
+  const handlePrepareRoadmap = async (goalText: string, recovery?: {conversationId: string; recovery: NonNullable<CompanionTurnView['actionRecovery']>}) => {
+    const currentCapabilities = capabilities;
+    const currentOperatorCapabilities = operatorCapabilities;
+    const companionConsent = currentCapabilities?.termsVersion && currentCapabilities.profileVersion
+      ? { termsVersion: currentCapabilities.termsVersion, profileVersion: currentCapabilities.profileVersion, accepted: true as const }
+      : null;
+    const operatorTermsVersion = currentOperatorCapabilities?.termsVersion;
+    const operatorProfileVersion = currentOperatorCapabilities?.profileVersion;
+    const operatorConsentBody = operatorTermsVersion && operatorProfileVersion
+      ? { termsVersion: operatorTermsVersion, profileVersion: operatorProfileVersion, accepted: true as const }
+      : null;
+    if (!actorId || (!recovery && !goalText.trim()) || !currentCapabilities?.enabled || !currentOperatorCapabilities?.enabled
+      || (!recovery && (!companionConsent || !operatorConsentBody)) || busy || activeTurnPending || hasPending) return;
     if (commandLock.current) return;
-    if (!operatorConsent) {
+    const binding = recovery?.recovery;
+    const bindExistingTask = binding?.recoveryAvailable === true && !!binding.taskId
+      && binding.expectedRevision === undefined && !binding.operatorConsent;
+    if (!operatorConsent && !bindExistingTask) {
       setError('Vui lòng đồng ý với điều khoản Trợ lý trước khi bắt đầu.');
+      return;
+    }
+    const exactReplay = binding?.recoveryAvailable === true && binding.expectedRevision !== undefined && !!binding.operatorConsent && operatorConsent;
+    const recoveredBody = bindExistingTask
+      ? {recovery: true as const, requestId: binding.requestId}
+      : exactReplay
+        ? {recovery: true as const, requestId: binding!.requestId, expectedRevision: binding!.expectedRevision!, operatorConsent: binding!.operatorConsent!}
+        : null;
+    if (recovery && (!recoveredBody || conversation?.conversationId !== recovery.conversationId)) {
+      setError('Không thể khôi phục yêu cầu lộ trình này. Hãy giữ nguyên yêu cầu và liên hệ hỗ trợ nếu trạng thái chưa rõ.');
+      return;
+    }
+    if (recovery && pendingAction.current && pendingAction.current.body.requestId !== recovery.recovery.requestId) {
+      setError('Đang có một yêu cầu lộ trình khác cần được khôi phục trước.');
       return;
     }
     commandLock.current = true; setBusy(true); setError(''); setRoadmapDialogOpen(false);
     try {
       let current = conversation;
+      if (recovery && (!current || current.conversationId !== recovery.conversationId)) {
+        setError('Đang khôi phục hội thoại. Hãy tải lại trạng thái trước khi tiếp tục.');
+        return;
+      }
       if (!current) {
         creationId.current ||= newPersonalCommandId();
         const created = await api<{ conversationId: string; revision: number }>('/conversations', {
           method: 'POST',
           body: JSON.stringify({
             requestId: creationId.current,
-            consent: {
-              termsVersion: capabilities.termsVersion,
-              profileVersion: capabilities.profileVersion,
-              accepted: true,
-            },
+            consent: companionConsent!,
           }),
         });
         if (!alive.current) return;
@@ -950,23 +914,28 @@ function CompanionForActor({ actorId, initialConversationId, preselect, returnTo
         current = await refresh(created.data.conversationId);
         if (!current) return;
       }
-      pendingAction.current ??= {conversationId: current.conversationId, body: {
-        requestId: explicitRequestId ?? newPersonalCommandId(), expectedRevision: current.revision, goal: goalText.trim(),
-        operatorConsent: {termsVersion: operatorCapabilities.termsVersion, profileVersion: operatorCapabilities.profileVersion, accepted: true},
-      }};
+      const actionCommand = pendingAction.current ?? (recovery
+        ? {conversationId: recovery.conversationId, body: recoveredBody!}
+        : {conversationId: current.conversationId, body: {
+            requestId: newPersonalCommandId(), expectedRevision: current.revision, goal: goalText.trim(),
+            operatorConsent: operatorConsentBody!,
+          }});
+      pendingAction.current = actionCommand;
+      setPendingActionRecovery(actionCommand.body.recovery === true);
       const actionResult = await api<CompanionRoadmapActionAccepted>(
-        `/conversations/${pendingAction.current.conversationId}/actions/roadmap`,
-        {method: 'POST', body: JSON.stringify(pendingAction.current.body)});
+        `/conversations/${actionCommand.conversationId}/actions/roadmap`,
+        {method: 'POST', body: JSON.stringify(actionCommand.body)});
       if (!alive.current) return;
       if (actionResult.success) {
         if (actionResult.data?.turnId) rememberAcceptedTurn(actionResult.data.turnId);
-        pendingAction.current = null; setActionPending(false);
+        pendingAction.current = null; setActionPending(false); setPendingActionRecovery(false);
+        setRecoveryAction(null);
         setDraft('');
         setRoadmapGoal('');
         await refresh(current.conversationId);
         void loadHistory();
       } else {
-        if (actionResult.code >= 400 && actionResult.code < 500) pendingAction.current = null;
+        if (actionResult.code >= 400 && actionResult.code < 500) { pendingAction.current = null; setPendingActionRecovery(false); }
         setActionPending(!!pendingAction.current);
         setError(actionResult.message || 'Không thể khởi tạo đề xuất lộ trình.');
       }
@@ -981,7 +950,7 @@ function CompanionForActor({ actorId, initialConversationId, preselect, returnTo
     if (actionPending) return;
     if (!actorId || !draft.trim() || !capabilities?.enabled || commandLock.current || activeTurnPending) return;
 
-    if (selectedImage && (!imagePolicy || !capabilities.features.images || !imageConsentAccepted || feedbackTask || mode !== 'CHAT')) {
+    if (selectedImage && (!imagePolicy || !capabilities.features.images || !imageConsentAccepted || feedbackTask)) {
       setError(feedbackTask ? 'Góp ý lộ trình không hỗ trợ gửi ảnh.' : 'Vui lòng đọc và đồng ý riêng với thông tin xử lý ảnh trước khi gửi.');
       return;
     }
@@ -1031,42 +1000,13 @@ function CompanionForActor({ actorId, initialConversationId, preselect, returnTo
       return;
     }
 
-    // Check if user is expressing intent to create/select a roadmap
+    // Only a clear create request may hand off to the existing native roadmap review.
     const roadmapIntent = selectedImage || pending.current?.imageRefs?.length
       ? { isIntent: false, extractedGoal: '' }
       : detectRoadmapIntent(draft.trim());
     if (roadmapIntent.isIntent) {
-      const taintedConversation = !!conversation?.turns.some(isTaintedCompanionTurn);
-      let goal = taintedConversation ? undefined : roadmapIntent.extractedGoal;
-      if (!goal && !taintedConversation) {
-        goal = resolveGoalFromConversation(conversation, selectedContexts) ?? undefined;
-      }
-
-      if (!goal && !taintedConversation) {
-        setError('Vui lòng cho biết bạn muốn chuẩn bị My Roadmap cho công nghệ hoặc kỹ năng nào (ví dụ: Frontend, Backend, Java)?');
-        return;
-      }
-
-      if (taintedConversation && !goal) {
-        setError('Vui lòng nhập một mục tiêu công khai mới để chuẩn bị My Roadmap.');
-        openRoadmapDialog('');
-        return;
-      }
-
-      setDraft('');
       setOperatorConsent(false);
-      openRoadmapDialog(goal ? (goal.toLowerCase().startsWith('lộ trình') ? goal : `Lộ trình ${goal}`) : '');
-      return;
-    }
-
-    if (accepted && pendingGoalForConsent) {
-      const goalToRun = pendingGoalForConsent;
-      setPendingGoalForConsent(null);
-      setConsentVersion(versions);
-      setDraft('');
-      setRoadmapGoal(goalToRun);
-      setOperatorConsent(false);
-      setRoadmapDialogOpen(true);
+      openRoadmapDialog(roadmapIntent.extractedGoal ? `Lộ trình ${roadmapIntent.extractedGoal}` : '');
       return;
     }
 
@@ -1171,29 +1111,28 @@ function CompanionForActor({ actorId, initialConversationId, preselect, returnTo
           requestId: newPersonalCommandId(),
           expectedRevision: current.revision,
           text: draft.trim(),
-          ...(mode === 'PRACTICE'
-            ? { mode, practice: { count: practiceCount, format: practiceFormat } }
-            : readyAttachmentId
+          mode: 'CHAT',
+          ...(readyAttachmentId
+            ? {
+                imageRefs: [{ attachmentId: readyAttachmentId }],
+                imageConsent: {
+                  termsVersion: imagePolicy!.termsVersion,
+                  profileVersion: imagePolicy!.profileVersion,
+                  accepted: true,
+                },
+              }
+            : selectedContext
               ? {
-                  imageRefs: [{ attachmentId: readyAttachmentId }],
-                  imageConsent: {
-                    termsVersion: imagePolicy!.termsVersion,
-                    profileVersion: imagePolicy!.profileVersion,
-                    accepted: true,
-                  },
+                  contextRefs: [selectedContext.ref],
+                  contextSnapshot: [{
+                    ref: selectedContext.ref,
+                    contentHash: selectedContext.freshness.contentHash,
+                    ...(selectedContext.freshness.roadmapRevision !== undefined
+                      ? { roadmapRevision: selectedContext.freshness.roadmapRevision }
+                      : {}),
+                  }],
                 }
-              : selectedContexts.length > 0
-                ? {
-                    contextRefs: selectedContexts.map((c) => c.ref),
-                    contextSnapshot: selectedContexts.map((c) => ({
-                      ref: c.ref,
-                      contentHash: c.freshness.contentHash,
-                      ...(c.freshness.roadmapRevision !== undefined
-                        ? { roadmapRevision: c.freshness.roadmapRevision }
-                        : {}),
-                    })),
-                  }
-                : {}),
+              : {}),
         };
       }
       if (readyAttachmentId && pending.current.imageRefs?.length && pending.current.imageConsent) {
@@ -1248,7 +1187,7 @@ function CompanionForActor({ actorId, initialConversationId, preselect, returnTo
     if (busy || activeTurnPending || hasPending || actionPending || hasPendingFeedback) return;
     clearSelectedImage();
     setConversation(null); setConversationId(''); setConsentVersion(''); setError(''); setDraft(''); setHasPending(false);
-    setFeedbackTask(null); setMode('CHAT'); setSelectedContexts([]); setContextEpoch(value => value + 1);
+    setFeedbackTask(null); setSelectedContext(null); setContextEpoch(value => value + 1);
     creationId.current = ''; pending.current = null;
     setPendingImageReplay(false);
     setAcceptedTurnId(null);
@@ -1379,7 +1318,7 @@ function CompanionForActor({ actorId, initialConversationId, preselect, returnTo
                             if (alive.current) setError('Chưa xác nhận được việc xóa hội thoại.');
                           }
                         }}
-                        className="opacity-0 group-hover:opacity-100 p-1 text-muted-foreground hover:text-destructive rounded transition-opacity"
+                        className="opacity-70 md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100 p-1 text-muted-foreground hover:text-destructive rounded transition-opacity"
                       >
                         <Trash2 className="size-3.5" />
                       </button>
@@ -1414,13 +1353,6 @@ function CompanionForActor({ actorId, initialConversationId, preselect, returnTo
             >
               <Compass className="size-3.5 text-primary" />
               <span>Lộ trình của tôi</span>
-            </Link>
-            <Link
-              href="/my-roadmaps/operator?view=tasks"
-              className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-foreground/80 hover:bg-muted/50 hover:text-foreground transition-colors"
-            >
-              <Sparkles className="size-3.5 text-primary" />
-              <span>Trợ lý tạo lộ trình</span>
             </Link>
           </div>
 
@@ -1467,13 +1399,11 @@ function CompanionForActor({ actorId, initialConversationId, preselect, returnTo
                   <Sparkles className="size-3.5" />
                 </div>
                 <div className="flex flex-col min-w-0">
-                  <h1 className="text-sm font-semibold truncate text-foreground">
-                    {conversation?.turns.length ? 'NexEdu AI Assistant' : 'Hỏi đáp & Chuẩn bị lộ trình'}
-                  </h1>
+                  <h1 className="text-sm font-semibold truncate text-foreground">NexEdu AI</h1>
                   <span className="text-[11px] text-muted-foreground truncate">
                     {conversation?.turns.length
-                      ? `${conversation.turns.length} lượt hỏi đáp · Đối chiếu catalog NexEdu`
-                      : 'Hỗ trợ giải đáp kiến thức và chuẩn bị My Roadmap'}
+                      ? `${conversation.turns.length} lượt hỏi đáp`
+                      : 'Hỏi đáp công nghệ và tìm nguồn học NexEdu'}
                   </span>
                 </div>
               </div>
@@ -1485,35 +1415,25 @@ function CompanionForActor({ actorId, initialConversationId, preselect, returnTo
                   Quay lại bài học
                 </Link>
               )}
-              <Button
-                variant={contextPanelOpen ? 'secondary' : 'outline'}
-                size="sm"
-                className="h-8 gap-1.5 text-xs"
-                onClick={() => setContextPanelOpen(prev => !prev)}
-                title="Bật/tắt bảng ngữ cảnh"
-              >
-                <BookOpen className="size-3.5 text-primary" />
-                <span className="hidden sm:inline">Ngữ cảnh</span>
-                {selectedContexts.length > 0 && (
-                  <span className="flex size-4 items-center justify-center rounded-full bg-primary text-[10px] text-primary-foreground font-bold">
-                    {selectedContexts.length}
-                  </span>
-                )}
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-8 gap-1.5 text-xs font-medium"
-                onClick={newChat}
-                disabled={busy || activeTurnPending || hasPending || actionPending || hasPendingFeedback}
-              >
-                <Plus className="size-3.5" /> <span className="hidden sm:inline">Trò chuyện mới</span>
-              </Button>
+              {!sidebarOpen && (
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Trò chuyện mới"
+                  title="Bắt đầu cuộc trò chuyện mới"
+                  className="size-8 text-muted-foreground hover:text-foreground"
+                  onClick={newChat}
+                  disabled={busy || activeTurnPending || hasPending || actionPending || hasPendingFeedback}
+                >
+                  <Plus className="size-4" />
+                </Button>
+              )}
               {conversationId && (
                 <Button
                   variant="ghost"
                   size="icon-sm"
                   aria-label="Xóa hội thoại hiện tại"
+                  title="Xóa hội thoại này"
                   className="size-8 text-muted-foreground hover:text-destructive"
                   onClick={() => setDeleteOpen(true)}
                   disabled={busy || actionPending || hasPendingFeedback}
@@ -1564,15 +1484,15 @@ function CompanionForActor({ actorId, initialConversationId, preselect, returnTo
 
               {/* Empty state greeting */}
               {!conversation?.turns.length && (
-                <div className="my-auto flex flex-col items-center justify-center text-center py-12 sm:py-20 px-4">
-                  <div className="mb-5 flex size-16 items-center justify-center rounded-2xl bg-gradient-to-br from-primary/25 to-primary/5 border border-primary/25 text-primary shadow-sm">
-                    <Sparkles className="size-8" />
+                <div className="my-auto flex flex-col items-center justify-center text-center py-4 sm:py-16 px-2 sm:px-4">
+                  <div className="mb-3.5 sm:mb-5 flex size-12 sm:size-16 items-center justify-center rounded-2xl bg-gradient-to-br from-primary/25 to-primary/5 border border-primary/25 text-primary shadow-sm">
+                    <Sparkles className="size-6 sm:size-8" />
                   </div>
-                  <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-foreground">
+                  <h2 className="text-xl sm:text-3xl font-bold tracking-tight text-foreground">
                     Bạn muốn tìm hiểu điều gì hôm nay?
                   </h2>
                   <p className="mt-2.5 text-sm text-muted-foreground max-w-lg leading-relaxed">
-                    Hỏi đáp khái niệm công nghệ, luyện tập trắc nghiệm hoặc chuẩn bị lộ trình My Roadmap từ catalog NexEdu.
+                    Hỏi về một khái niệm công nghệ, hoặc tìm Roadmap và Skill trong catalog NexEdu.
                   </p>
                   <div className="mt-8 flex flex-wrap justify-center gap-2 max-w-xl">
                     {['Java là gì?', 'Java khác JavaScript thế nào?', 'Giải thích JOIN trong SQL'].map(text => (
@@ -1585,19 +1505,6 @@ function CompanionForActor({ actorId, initialConversationId, preselect, returnTo
                         <span>{text}</span>
                       </button>
                     ))}
-                    {capabilities?.features.actions && (
-                      <button
-                        type="button"
-                        disabled={!!selectedImage}
-                        className="inline-flex items-center gap-1.5 rounded-full border border-primary/30 bg-primary/10 px-4 py-2 text-xs font-medium text-primary hover:bg-primary/15 hover:border-primary/50 transition-all shadow-2xs"
-                        onClick={() => {
-          openRoadmapDialog('Lộ trình học Backend Developer');
-                        }}
-                      >
-                        <Sparkles className="size-3.5" />
-                        <span>Chuẩn bị My Roadmap...</span>
-                      </button>
-                    )}
                   </div>
                 </div>
               )}
@@ -1614,7 +1521,7 @@ function CompanionForActor({ actorId, initialConversationId, preselect, returnTo
                 <article key={turn.turnId} className="flex min-w-0 flex-col gap-4">
                   {turn.reason === 'ATTACHMENT_UNAVAILABLE' && (
                     <p role="status" className="rounded-xl border border-border/60 bg-card/60 px-4 py-3 text-xs text-muted-foreground">
-                      Ảnh đã hết hạn hoặc bị thu hồi. Câu hỏi và câu trả lời liên quan không còn khả dụng; hãy chọn ảnh và gửi một câu hỏi mới.
+                      Ảnh đã hết hạn hoặc bị thu hồi. Câu hỏi và câu trả lời liên quan không còn khả dụng; hãy gửi một câu hỏi mới.
                     </p>
                   )}
               {(turn.inputText || turn.imageRefs?.length) && (
@@ -1662,7 +1569,7 @@ function CompanionForActor({ actorId, initialConversationId, preselect, returnTo
                       actorId={actorId}
                       allowApply={operatorCapabilities?.allowApply === true}
                       onFeedback={!feedbackTask && !hasPendingFeedback ? (task) => {
-                        setSelectedContexts([]); setContextEpoch(value => value + 1); setDraft('');
+                        setSelectedContext(null); setContextEpoch(value => value + 1); setDraft('');
                         setFeedbackTask(task);
                         composer.current?.focus();
                       } : undefined}
@@ -1676,20 +1583,29 @@ function CompanionForActor({ actorId, initialConversationId, preselect, returnTo
                         <span>Đang chờ hoàn tất chuẩn bị lộ trình</span>
                       </div>
                       <p className="mt-1.5 text-muted-foreground leading-relaxed">
-                        Mục tiêu: <span className="font-medium text-foreground">{turn.actionRecovery.reviewedGoal}</span>. Bạn có thể tiếp tục với cùng mã yêu cầu để kết nối lộ trình.
+                        Mục tiêu: <span className="font-medium text-foreground">{turn.actionRecovery.reviewedGoal}</span>. Bạn có thể tiếp tục với cùng yêu cầu đã gửi.
                       </p>
                       <div className="mt-3 flex items-center gap-2">
-                        <Button
-                          size="sm"
-                          disabled={busy}
-                          loading={busy}
-                          onClick={() => {
-                            setOperatorConsent(true);
-                            void handlePrepareRoadmap(turn.actionRecovery!.reviewedGoal, turn.actionRecovery!.requestId);
-                          }}
-                        >
-                          Tiếp tục chuẩn bị
-                        </Button>
+                        {turn.actionRecovery.recoveryAvailable === true && turn.actionRecovery.expectedRevision !== undefined && turn.actionRecovery.operatorConsent ? (
+                          <Button
+                            size="sm"
+                            disabled={busy}
+                            onClick={() => {
+                              setRecoveryAction({conversationId: conversation?.conversationId ?? '', recovery: turn.actionRecovery!});
+                              setRoadmapGoal(turn.actionRecovery!.reviewedGoal);
+                              setRequiresFreshPublicGoal(false);
+                              setOperatorConsent(false);
+                              setRoadmapDialogOpen(true);
+                            }}
+                          >Tiếp tục chuẩn bị</Button>
+                        ) : turn.actionRecovery.recoveryAvailable === true && turn.actionRecovery.taskId
+                          && turn.actionRecovery.expectedRevision === undefined && !turn.actionRecovery.operatorConsent ? (
+                          <Button size="sm" disabled={busy} loading={busy} onClick={() => void handlePrepareRoadmap('', {
+                            conversationId: conversation?.conversationId ?? '', recovery: turn.actionRecovery!,
+                          })}>Kết nối yêu cầu đã có</Button>
+                        ) : (
+                          <p className="text-muted-foreground">Yêu cầu cũ thiếu dữ liệu khôi phục an toàn. Không tạo yêu cầu thay thế.</p>
+                        )}
                       </div>
                     </div>
                   )}
@@ -1726,25 +1642,20 @@ function CompanionForActor({ actorId, initialConversationId, preselect, returnTo
                             <Sparkles className="size-3.5" />
                           </div>
                           <span className="text-xs font-semibold text-foreground">
-                            {turn.answerOrigin === 'GEMINI' ? 'NexEdu AI · Gemini' : turn.answerOrigin === 'SCRIPTED' ? 'NexEdu · Minh họa soạn sẵn' : 'NexEdu · Lịch sử'}
+                            {turn.answerPurpose === 'CATALOG_LOOKUP'
+                              ? 'Kết quả tra cứu NexEdu'
+                              : turn.contextSummary?.some(context => context.providerDisposition === 'LOCAL_ONLY')
+                                ? 'NexEdu · Ngữ cảnh cục bộ'
+                                : turn.answerOrigin === 'GEMINI' ? 'NexEdu AI · Gemini' : turn.answerOrigin === 'SCRIPTED' ? 'NexEdu · Minh họa soạn sẵn' : 'NexEdu · Lịch sử'}
                           </span>
                         </div>
-                        {capabilities?.features.actions && !isTaintedCompanionTurn(turn) ? (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            className="h-6 text-xs text-muted-foreground hover:text-primary gap-1 px-2"
-                            onClick={() => {
-                              openRoadmapDialog(turn.inputText ?? '');
-                            }}
-                          >
-                            <Map className="size-3 text-primary" />
-                            <span className="hidden sm:inline">Chuẩn bị lộ trình từ chủ đề này</span>
-                          </Button>
-                        ) : isTaintedCompanionTurn(turn) ? (
-                          <span className="text-[11px] text-muted-foreground">Để chuẩn bị lộ trình, hãy nhập một mục tiêu công khai mới; ảnh và câu trả lời về ảnh không được dùng để điền mục tiêu.</span>
-                        ) : null}
                       </div>
+
+                      {turn.contextSummary?.length ? (
+                        <p className="mb-3 text-xs text-muted-foreground">
+                          {turn.contextSummary.map(context => context.title).join(' · ')} · Chỉ dùng trong NexEdu; chưa gửi nội dung nguồn cho AI.
+                        </p>
+                      ) : null}
 
                       {turn.truncated && (
                         <p className="mb-3 text-xs text-muted-foreground italic">
@@ -1788,32 +1699,53 @@ function CompanionForActor({ actorId, initialConversationId, preselect, returnTo
                         </div>
                       )}
 
-                      {turn.result.relatedResources.length > 0 && (
+                      {turn.result.relatedLearning?.length ? (
                         <div className="mt-4 pt-3.5 border-t border-border/40 flex flex-col gap-2">
                           <h2 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
                             Học thêm trên NexEdu
                           </h2>
                           <div className="grid gap-2 sm:grid-cols-2">
-                            {turn.result.relatedResources.map(resource => (
+                            {turn.result.relatedLearning.map(resource => (
                               <Link
-                                key={resource.resourceId}
+                                key={resource.roadmapId}
                                 href={resource.href}
-                                className="flex flex-col gap-0.5 rounded-xl border border-border/60 bg-background/50 p-2.5 text-xs hover:bg-secondary focus-visible:outline-2 focus-visible:outline-ring transition-colors"
+                                className="group flex items-start justify-between gap-2 rounded-xl border border-border/60 bg-background/50 p-3 text-xs hover:bg-secondary/70 hover:border-primary/30 focus-visible:outline-2 focus-visible:outline-ring transition-all"
                               >
-                                <span className="font-semibold truncate text-foreground">{resource.title}</span>
-                                <span className="text-muted-foreground line-clamp-1">{resource.reason}</span>
-                                <span className="text-[11px] text-muted-foreground/80 mt-0.5">
-                                  {[resource.language, resource.level, resource.access].filter(Boolean).join(' · ')}
-                                </span>
+                                <div className="flex min-w-0 flex-1 flex-col gap-1">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className={cn(
+                                      'rounded-md px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider',
+                                      resource.kind === 'ROADMAP'
+                                        ? 'bg-primary/10 text-primary border border-primary/20'
+                                        : 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20'
+                                    )}>
+                                      {resource.kind === 'ROADMAP' ? 'Roadmap' : 'Skill'}
+                                    </span>
+                                    <span className="font-semibold truncate text-foreground group-hover:text-primary transition-colors">
+                                      {resource.title}
+                                    </span>
+                                  </div>
+                                  <span className="text-muted-foreground line-clamp-1">{resource.reason}</span>
+                                </div>
+                                <ArrowRight className="size-3.5 shrink-0 text-muted-foreground group-hover:text-primary group-hover:translate-x-0.5 transition-all mt-1" />
                               </Link>
                             ))}
                           </div>
                         </div>
-                      )}
+                      ) : turn.answerPurpose === 'CATALOG_LOOKUP' ? (
+                        <div role="status" className="mt-3 flex items-center gap-2 rounded-xl border border-border/60 bg-muted/30 px-3.5 py-2.5 text-xs text-muted-foreground">
+                          <Compass className="size-4 shrink-0 text-muted-foreground/80" />
+                          <span>Chưa tìm thấy Roadmap hoặc Skill được hỗ trợ phù hợp trong catalog NexEdu.</span>
+                        </div>
+                      ) : null}
 
                       {turn.result.groundingStatus !== 'GROUNDED' && (
                         <p className="mt-3 text-[11px] text-muted-foreground/80">
-                          {turn.answerOrigin === 'SCRIPTED' ? 'Nội dung minh họa được soạn sẵn; tài nguyên học thêm không phải citation.' : turn.answerOrigin !== 'GEMINI' ? 'Chưa xác minh nguồn tạo của nội dung lịch sử này.' : turn.result.groundingStatus === 'GENERAL' ? 'Giải thích từ kiến thức chung của AI; chưa có nguồn NexEdu hỗ trợ trực tiếp.' : 'Chưa đủ nguồn NexEdu để xác minh nội dung này.'}
+                          {turn.answerPurpose === 'CATALOG_LOOKUP'
+                            ? 'Tra cứu catalog NexEdu; kết quả chỉ gồm Roadmap và Skill được hỗ trợ.'
+                            : turn.contextSummary?.some(context => context.providerDisposition === 'LOCAL_ONLY')
+                              ? 'Câu hỏi được xử lý trong NexEdu; nội dung nguồn đã chọn chưa được gửi cho AI.'
+                              : turn.answerOrigin === 'SCRIPTED' ? 'Nội dung minh họa được soạn sẵn; thẻ học thêm không phải nguồn trích dẫn.' : turn.answerOrigin !== 'GEMINI' ? 'Chưa xác minh nguồn tạo của nội dung lịch sử này.' : turn.result.groundingStatus === 'GENERAL' ? 'Giải thích từ kiến thức chung của AI; chưa có nguồn NexEdu hỗ trợ trực tiếp.' : 'Chưa đủ nguồn NexEdu để xác minh nội dung này.'}
                         </p>
                       )}
                     </div>
@@ -1880,54 +1812,38 @@ function CompanionForActor({ actorId, initialConversationId, preselect, returnTo
                 </div>
               )}
 
-              {/* Context Chips above composer */}
-              {selectedContexts.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1.5 pb-1">
-                  {selectedContexts.map((context) => (
-                    <div
-                      key={JSON.stringify(context.ref)}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-primary/30 bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary shadow-2xs backdrop-blur-sm"
-                    >
-                      <BookOpen className="size-3 shrink-0" />
-                      <span className="truncate max-w-[200px] sm:max-w-[280px]">{context.title}</span>
-                      <button
-                        type="button"
-                        aria-label={`Bỏ ngữ cảnh ${context.title}`}
-                        onClick={() => {
-                          const next = selectedContexts.filter(c => JSON.stringify(c.ref) !== JSON.stringify(context.ref));
-                          setSelectedContexts(next);
-                          setContextEpoch(v => v + 1);
-                        }}
-                        className="rounded-full p-0.5 hover:bg-primary/20 text-primary transition-colors"
-                      >
-                        <X className="size-3" />
-                      </button>
-                    </div>
-                  ))}
-                  <button
-                    type="button"
-                    onClick={() => setContextPanelOpen(true)}
-                    className="text-xs text-muted-foreground hover:text-foreground underline ml-1"
-                  >
-                    Quản lý ngữ cảnh
-                  </button>
+              {selectedContext ? (
+                <div role="status" className="flex min-w-0 items-center gap-3 rounded-lg border border-primary/20 bg-primary/5 px-3 py-2.5">
+                  <BookOpen aria-hidden="true" className="size-4 shrink-0 text-primary" />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium text-foreground">{selectedContext.title}</p>
+                    <p className="truncate text-xs text-muted-foreground">
+                      {selectedContext.ref.kind === 'MY_ROADMAP'
+                        ? 'My Roadmap · Riêng tư'
+                        : selectedContext.ref.kind === 'PUBLIC_ROADMAP'
+                          ? 'Roadmap · Công khai'
+                          : selectedContext.ref.kind === 'SKILL_ROADMAP'
+                            ? 'Skill · Công khai'
+                            : selectedContext.ref.kind === 'LESSON' ? 'Bài học · Theo quyền ghi danh' : 'Mục học · Công khai'} · {selectedContext.scope}
+                    </p>
+                    <p className="text-xs text-amber-800 dark:text-amber-300">Chỉ dùng trong NexEdu; chưa gửi nội dung nguồn cho AI.</p>
+                  </div>
+                  <Button type="button" size="sm" variant="outline" disabled={busy || actionPending} onClick={() => setContextPanelOpen(true)}>Đổi</Button>
+                  <Button type="button" size="icon" variant="ghost" aria-label={`Bỏ ${selectedContext.title}`}
+                    disabled={busy || actionPending} onClick={() => { setSelectedContext(null); setContextEpoch(value => value + 1); }}>
+                    <X aria-hidden="true" className="size-4" />
+                  </Button>
                 </div>
-              )}
-
-              {selectedContexts.length === 0 && actorId && !feedbackTask && (
-                <div className="flex items-center gap-2 pb-1">
-                  <button
-                    type="button"
-                    onClick={() => setContextPanelOpen(true)}
-                    className="inline-flex items-center gap-1 rounded-full border border-dashed border-border/80 bg-background/50 px-2.5 py-0.5 text-xs text-muted-foreground hover:border-primary/40 hover:text-foreground transition-colors shadow-2xs"
-                  >
-                    <Plus className="size-3" />
-                    <span>Gắn ngữ cảnh NexEdu (tùy chọn)</span>
-                  </button>
+              ) : actorId && !feedbackTask ? (
+                <div className="pb-1">
+                  <Button type="button" size="sm" variant="outline" className="h-8 gap-1.5 text-xs"
+                    disabled={busy || actionPending || !!selectedImage} onClick={() => setContextPanelOpen(true)}>
+                    <BookOpen aria-hidden="true" className="size-3.5 text-primary" /> Chọn Roadmap hoặc Skill để hỏi
+                  </Button>
                 </div>
-              )}
+              ) : null}
 
-              {actionPending && (
+              {actionPending && !pendingActionRecovery && (
                 <Button variant="outline" size="sm" className="mb-2 w-full text-xs" disabled={busy} onClick={() => void handlePrepareRoadmap(pendingAction.current?.body.goal ?? '')}>
                   Khôi phục cùng yêu cầu lộ trình
                 </Button>
@@ -1978,35 +1894,7 @@ function CompanionForActor({ actorId, initialConversationId, preselect, returnTo
 
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/40 pt-2.5">
                   <div className="flex items-center gap-1.5">
-                    {!feedbackTask && (
-                      <div className="flex items-center gap-1 rounded-lg border border-border/60 bg-background/50 p-0.5 text-xs">
-                        <button
-                          type="button"
-                          className={cn(
-                            'rounded-md px-2 py-1 font-medium transition-colors',
-                            mode === 'CHAT' ? 'bg-primary text-primary-foreground shadow-2xs' : 'text-muted-foreground hover:text-foreground'
-                          )}
-                          disabled={busy || activeTurnPending || hasPending}
-                          onClick={() => { setMode('CHAT'); setDraft(''); }}
-                        >
-                          Hỏi đáp
-                        </button>
-                        <button
-                          type="button"
-                          className={cn(
-                            'rounded-md px-2 py-1 font-medium transition-colors',
-                            mode === 'PRACTICE' ? 'bg-primary text-primary-foreground shadow-2xs' : 'text-muted-foreground hover:text-foreground',
-                            !capabilities?.features.practice && 'opacity-50 cursor-not-allowed'
-                          )}
-                          disabled={busy || activeTurnPending || hasPending || !capabilities?.features.practice}
-                          onClick={() => { clearSelectedImage(); setMode('PRACTICE'); setDraft(''); }}
-                        >
-                          Luyện tập
-                        </button>
-                      </div>
-                    )}
-
-                    {imagePolicy && capabilities?.features.images && mode === 'CHAT' && !feedbackTask && (
+                    {imagePolicy && capabilities?.features.images && !feedbackTask && (
                       <>
                         <input
                           ref={fileInputRef}
@@ -2027,7 +1915,7 @@ function CompanionForActor({ actorId, initialConversationId, preselect, returnTo
                             }
                             setError('');
                             clearSelectedImage();
-                            setSelectedContexts([]);
+                            setSelectedContext(null);
                             setContextEpoch(v => v + 1);
                             setDraft('');
                             setError('Đã xóa câu hỏi và ngữ cảnh trước đó. Hãy nhập một câu hỏi công khai mới cho ảnh này.');
@@ -2060,45 +1948,6 @@ function CompanionForActor({ actorId, initialConversationId, preselect, returnTo
                       </>
                     )}
 
-                    {mode === 'PRACTICE' && (
-                      <div className="flex items-center gap-1 text-xs">
-                        <select
-                          aria-label="Số câu"
-                          value={practiceCount}
-                          disabled={busy || hasPending}
-                          onChange={event => setPracticeCount(Number(event.target.value))}
-                          className="rounded-md border border-input bg-background px-1.5 py-1 text-xs"
-                        >
-                          {[1, 2, 3, 5].map(count => <option key={count} value={count}>{count} câu</option>)}
-                        </select>
-                        <select
-                          aria-label="Dạng câu"
-                          value={practiceFormat}
-                          disabled={busy || hasPending}
-                          onChange={event => setPracticeFormat(event.target.value as 'MCQ' | 'SHORT_ANSWER')}
-                          className="rounded-md border border-input bg-background px-1.5 py-1 text-xs"
-                        >
-                          <option value="MCQ">Trắc nghiệm</option>
-                          <option value="SHORT_ANSWER">Tự luận ngắn</option>
-                        </select>
-                      </div>
-                    )}
-
-                    {capabilities?.features.actions && !feedbackTask && !activeTurnPending && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        className="h-7 text-xs text-muted-foreground hover:text-foreground gap-1 px-2"
-                        onClick={() => {
-                          openRoadmapDialog(draft.trim() || 'Lộ trình phát triển phần mềm');
-                        }}
-                        disabled={busy || hasPending || !!selectedImage}
-                      >
-                        <Sparkles className="size-3 text-primary" />
-                        <span className="hidden sm:inline">Chuẩn bị Roadmap</span>
-                      </Button>
-                    )}
                   </div>
 
                   <div className="flex items-center gap-2">
@@ -2180,7 +2029,7 @@ function CompanionForActor({ actorId, initialConversationId, preselect, returnTo
               <div className="flex items-center justify-between pb-3 border-b border-border/40 shrink-0">
                 <div className="flex items-center gap-2">
                   <BookOpen className="size-4 text-primary" />
-                  <h2 className="text-sm font-semibold text-foreground">Ngữ cảnh & Chi tiết</h2>
+                  <h2 className="text-sm font-semibold text-foreground">Nguồn cho câu hỏi</h2>
                 </div>
                 <Button
                   variant="ghost"
@@ -2201,7 +2050,12 @@ function CompanionForActor({ actorId, initialConversationId, preselect, returnTo
                     preselect={selectedImage ? undefined : preselect}
                     defaultOpen={true}
                     disabled={busy || activeTurnPending || hasPending || actionPending || !!selectedImage}
-                    onChange={contexts => { if (!selectedImage) setSelectedContexts(contexts); }}
+                    selectedContext={selectedContext}
+                    initialCatalog={catalog}
+                    onChange={(context) => {
+                      setSelectedContext(context);
+                      if (context) setContextPanelOpen(false);
+                    }}
                   />
                 )}
               </div>
@@ -2211,15 +2065,22 @@ function CompanionForActor({ actorId, initialConversationId, preselect, returnTo
       </div>
 
       {/* Prepare Roadmap Dialog */}
-      <Dialog open={roadmapDialogOpen} onOpenChange={setRoadmapDialogOpen}>
+      <Dialog open={roadmapDialogOpen} onOpenChange={open => { setRoadmapDialogOpen(open); if (!open) setRecoveryAction(null); }} aria-labelledby="companion-roadmap-title" aria-describedby="companion-roadmap-description">
         <DialogContent className="max-w-md">
-          <DialogTitle>Chuẩn bị My Roadmap</DialogTitle>
-          <DialogDescription className="my-2 leading-6 text-sm text-muted-foreground">
-            AI sẽ phân tích mục tiêu của bạn và đối chiếu các Skill công khai trong catalog NexEdu để đề xuất lộ trình. Bạn sẽ được xem trước các kỹ năng và toàn quyền chỉnh sửa hoặc xác nhận trước khi lưu thành My Roadmap.
+          <DialogTitle id="companion-roadmap-title">{recoveryAction ? 'Khôi phục chuẩn bị My Roadmap' : 'Chuẩn bị My Roadmap'}</DialogTitle>
+          <DialogDescription id="companion-roadmap-description" className="my-2 leading-6 text-sm text-muted-foreground">
+            {recoveryAction
+              ? 'Yêu cầu đã gửi trước đó đang chờ được tiếp tục. NexEdu sẽ dùng cùng mã yêu cầu, phiên bản và mục tiêu đã lưu; bạn cần đồng ý gửi lại mục tiêu này để khôi phục trạng thái.'
+              : 'AI sẽ phân tích mục tiêu của bạn và đối chiếu các Skill công khai trong catalog NexEdu để đề xuất lộ trình. Bạn sẽ được xem trước các kỹ năng và toàn quyền chỉnh sửa hoặc xác nhận trước khi lưu thành My Roadmap.'}
           </DialogDescription>
+          {!recoveryAction && !roadmapGoal.trim() && (
+            <Alert>
+              <AlertDescription>Bạn muốn học chủ đề nào? Hãy nhập một nghề nghiệp hoặc Skill công khai để chuẩn bị My Roadmap.</AlertDescription>
+            </Alert>
+          )}
           {requiresFreshPublicGoal && (
             <Alert>
-              <AlertDescription>Ảnh và câu trả lời về ảnh không được dùng để điền mục tiêu. Hãy nhập một mục tiêu nghề nghiệp hoặc kỹ năng công khai mới để xem xét trước khi tiếp tục.</AlertDescription>
+              <AlertDescription>Ảnh hoặc nguồn hội thoại đã chọn không được dùng để điền mục tiêu. Hãy nhập một mục tiêu nghề nghiệp hoặc Skill công khai mới để xem xét trước khi tiếp tục.</AlertDescription>
             </Alert>
           )}
           <div className="flex flex-col gap-2 my-3">
@@ -2232,6 +2093,7 @@ function CompanionForActor({ actorId, initialConversationId, preselect, returnTo
               onChange={(e) => setRoadmapGoal(e.target.value)}
               placeholder="Ví dụ: Tôi muốn học lập trình Java Backend từ cơ bản đến nâng cao..."
               maxLength={4000}
+              disabled={!!recoveryAction}
               className="min-h-20"
             />
           </div>
@@ -2243,7 +2105,9 @@ function CompanionForActor({ actorId, initialConversationId, preselect, returnTo
                 onChange={event => setOperatorConsent(event.target.checked)}
                 className="mt-0.5 rounded border-border"
               />
-              <span>Tôi đồng ý gửi mục tiêu để Trợ lý chuẩn bị đề xuất lộ trình. Tôi sẽ xác nhận trước khi tạo My Roadmap.</span>
+              <span>{recoveryAction
+                ? 'Tôi đồng ý tiếp tục gửi mục tiêu đã hiển thị để khôi phục cùng yêu cầu lộ trình.'
+                : 'Tôi đồng ý gửi mục tiêu để Trợ lý chuẩn bị đề xuất lộ trình. Tôi sẽ xác nhận trước khi tạo My Roadmap.'}</span>
             </label>
             <label className="flex items-start gap-2 cursor-pointer">
               <input
@@ -2256,14 +2120,14 @@ function CompanionForActor({ actorId, initialConversationId, preselect, returnTo
             </label>
           </div>
           <DialogFooter className="mt-3">
-            <Button variant="outline" size="sm" onClick={() => setRoadmapDialogOpen(false)}>Hủy</Button>
+            <Button variant="outline" size="sm" onClick={() => { setRoadmapDialogOpen(false); setRecoveryAction(null); }}>Hủy</Button>
             <Button
               size="sm"
               disabled={!roadmapGoal.trim() || busy || !operatorConsent || !operatorCapabilities?.enabled || consentVersion !== versions}
               loading={busy}
-              onClick={() => void handlePrepareRoadmap(roadmapGoal)}
+              onClick={() => void handlePrepareRoadmap(roadmapGoal, recoveryAction ?? undefined)}
             >
-              <Sparkles className="size-4" /> Bắt đầu chuẩn bị
+              <Sparkles className="size-4" /> {recoveryAction ? 'Khôi phục yêu cầu đã gửi' : 'Bắt đầu chuẩn bị'}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -2347,8 +2211,8 @@ function CompanionForActor({ actorId, initialConversationId, preselect, returnTo
           setConversationId('');
           setDraft('');
           setConsentVersion('');
-          setHasPending(false); setActionPending(false); setHasPendingFeedback(false);
-          setFeedbackTask(null); setSelectedContexts([]); setContextEpoch(value => value + 1); setMode('CHAT');
+          setHasPending(false); setActionPending(false); setPendingActionRecovery(false); setHasPendingFeedback(false);
+          setFeedbackTask(null); setSelectedContext(null); setContextEpoch(value => value + 1);
           pendingAction.current = null; pendingFeedback.current = null;
           pending.current = null;
           setPendingImageReplay(false);

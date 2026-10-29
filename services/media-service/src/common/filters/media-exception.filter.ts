@@ -22,6 +22,20 @@ export class MediaExceptionFilter implements ExceptionFilter {
     const req = ctx.getRequest<Request>();
     const res = ctx.getResponse<Response>();
     const traceId = (req.headers['x-trace-id'] as string) || 'unknown';
+    const statusCode = exception instanceof HttpException ? exception.getStatus() : 500;
+
+    if (statusCode >= 500) {
+      logger.error({ traceId, statusCode, method: req.method }, 'REQUEST_FAILED');
+      const response: ApiResponse<null> = {
+        success: false,
+        code: statusCode,
+        message: 'Không thể hoàn tất yêu cầu lúc này. Vui lòng thử lại sau.',
+        data: null,
+        trace_id: traceId,
+      };
+      res.status(statusCode).json(response);
+      return;
+    }
 
     if (exception instanceof HttpException) {
       const status = exception.getStatus();
@@ -36,7 +50,7 @@ export class MediaExceptionFilter implements ExceptionFilter {
         const response: ApiResponse<null> = {
           success: false,
           code: 404,
-          message: `Route ${req.method} ${req.path} not found`,
+          message: 'Không tìm thấy nội dung bạn yêu cầu. Hãy kiểm tra lại rồi thử lại.',
           data: null,
           trace_id: traceId,
         };
@@ -45,14 +59,17 @@ export class MediaExceptionFilter implements ExceptionFilter {
       }
     }
 
-    logger.error({ err: exception, traceId }, 'Unhandled error');
-    const response: ApiResponse<null> = {
-      success: false,
-      code: 500,
-      message: 'Internal server error',
-      data: null,
-      trace_id: traceId,
-    };
-    res.status(500).json(response);
+    if (exception instanceof HttpException && statusCode < 500) {
+      const response: ApiResponse<null> = {
+        success: false,
+        code: statusCode,
+        message: 'Yêu cầu không thể xử lý. Hãy kiểm tra lại thông tin rồi thử lại.',
+        data: null,
+        trace_id: traceId,
+      };
+      res.status(statusCode).json(response);
+      return;
+    }
+
   }
 }

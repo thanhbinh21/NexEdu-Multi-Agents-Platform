@@ -1,15 +1,15 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
-import { restoreSessionAction } from '@/app/actions/auth';
+import { refreshSessionIfNeededAction } from '@/app/actions/auth';
 import { useAppDispatch, useAppSelector, useAppStore } from '@/lib/redux/hooks';
 import { setLoading } from '@/lib/redux/authSlice';
-import { restoreSessionIfCurrent } from './auth-session-restore';
+import { refreshAuthSessionIfCurrent, restoreSessionIfCurrent } from './auth-session-restore';
 
 export default function AuthSessionBootstrap() {
   const dispatch = useAppDispatch();
   const store = useAppStore();
-  const { isAuthenticated } = useAppSelector((state) => state.auth);
+  const { isAuthenticated, accessTokenExpiresAt } = useAppSelector((state) => state.auth);
   const initializedRef = useRef(false);
 
   useEffect(() => {
@@ -24,8 +24,37 @@ export default function AuthSessionBootstrap() {
 
     initializedRef.current = true;
 
-    void restoreSessionIfCurrent(store, restoreSessionAction);
+    void restoreSessionIfCurrent(store, refreshSessionIfNeededAction);
   }, [dispatch, isAuthenticated, store]);
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const delay = accessTokenExpiresAt
+      ? Math.max(0, accessTokenExpiresAt - Date.now() - 60_000)
+      : 0;
+    const timer = setTimeout(() => {
+      void refreshAuthSessionIfCurrent(store, refreshSessionIfNeededAction);
+    }, delay);
+    return () => clearTimeout(timer);
+  }, [accessTokenExpiresAt, isAuthenticated, store]);
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const refreshIfNearExpiry = () => {
+      if (!accessTokenExpiresAt || accessTokenExpiresAt <= Date.now() + 60_000) {
+        void refreshAuthSessionIfCurrent(store, refreshSessionIfNeededAction);
+      }
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') refreshIfNearExpiry();
+    };
+    window.addEventListener('focus', refreshIfNearExpiry);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.removeEventListener('focus', refreshIfNearExpiry);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [accessTokenExpiresAt, isAuthenticated, store]);
 
   return null;
 }

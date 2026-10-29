@@ -10,20 +10,45 @@ test('Companion UI recovery matrix uses synthetic responses without provider cal
   test.skip(process.env.E2E_COMPANION_UI_MATRIX !== 'true', 'Explicit UI-only transport simulation; no Gemini evidence.');
   test.setTimeout(90_000);
   await login(page);
-  const capabilities = (await (await page.request.get('/api/learning-companion/capabilities')).json()).data;
-  expect(capabilities.enabled).toBe(true);
+  const currentCapabilities = (await (await page.request.get('/api/learning-companion/capabilities')).json()).data;
+  expect(currentCapabilities.enabled).toBe(true);
+  const capabilities = { ...currentCapabilities, features: { ...currentCapabilities.features, actions: true } };
   const conversationId = '39e2733a-2641-48e7-a5d3-4c1309354fe3';
   const turnId = '1dd93098-b7f3-43a0-8aca-55bdb94551ae';
+  const actionTurnId = '1dd93098-b7f3-43a0-8aca-55bdb94552ae';
+  const taskId = '1dd93098-b7f3-43a0-8aca-55bdb94553ae';
   let turns: unknown[] = [];
   let turnPosts = 0;
+  const actionRequests: Record<string, unknown>[] = [];
+  let confirmPosts = 0;
   let quota = true;
+  const operatorCapabilities = {
+    enabled: true, allowApply: true, providerEnabled: true, provider: 'GEMINI', model: 'gemini-test',
+    profileVersion: 'public-goal-v2', policyVersion: 'operator-v4', termsVersion: 'operator-v4',
+    disclosure: 'Synthetic development recovery test.', executionMode: 'development',
+    bounds: { skills: 3, calls: 4, tools: 4, activeMs: 60000 },
+  };
+  await page.route('**/api/learning-operator/**', async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith('/capabilities')) {
+      await route.fulfill({ json: { success: true, code: 200, message: 'Synthetic operator capabilities', data: operatorCapabilities, trace_id: '' } });
+      return;
+    }
+    if (route.request().method() === 'POST' && /\/confirm$/.test(path)) confirmPosts++;
+    await route.continue();
+  });
   await page.route('**/api/learning-companion/**', async route => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
     let status = 200;
+    let message = 'Synthetic UI verification';
     let data: unknown = path.endsWith('/capabilities') ? capabilities
       : { conversationId, revision: 2, status: 'ACTIVE', turns, nextCursor: null };
     if (request.method() === 'POST' && path.endsWith('/conversations')) data = { conversationId, revision: 1 };
+    if (request.method() === 'GET' && path.endsWith('/conversations')) data = { items: [], nextCursor: null };
+    if (request.method() === 'GET' && /\/conversations\/[^/]+\/turns\/[^/]+$/.test(path)) {
+      data = turns.find((turn: any) => turn.turnId === path.split('/').at(-1)) ?? { turnId: path.split('/').at(-1), status: 'NOT_FOUND' };
+    }
     if (request.method() === 'POST' && path.endsWith('/turns')) {
       turnPosts++;
       if (quota) { status = 429; data = { reason: 'PROVIDER_QUOTA_EXCEEDED' }; }
@@ -33,25 +58,43 @@ test('Companion UI recovery matrix uses synthetic responses without provider cal
           createdAt: new Date().toISOString(), reason: 'PROVIDER_TIMEOUT_UNKNOWN' }];
       }
     }
+    if (request.method() === 'POST' && path.endsWith('/actions/roadmap')) {
+      const body = request.postDataJSON() as Record<string, unknown>;
+      actionRequests.push(body);
+      if (body.recovery === true) {
+        status = 202;
+        data = { conversationId, turnId: actionTurnId, taskId, revision: 3 };
+      } else {
+        const consent = body.operatorConsent as { termsVersion: string; profileVersion: string; accepted: true };
+        turns = [{ turnId: actionTurnId, sequence: 2, status: 'COMPLETED', revision: 1, createdAt: new Date().toISOString(),
+          inputText: 'Lộ trình Backend Developer', actionRecovery: {
+            turnId: actionTurnId, requestId: body.requestId, phase: 'PREPARED', reviewedGoal: 'Lộ trình Backend Developer',
+            recoveryAvailable: true, expectedRevision: body.expectedRevision, operatorConsent: consent,
+          } }];
+        status = 503; message = 'UNKNOWN_OUTCOME'; data = { reason: 'UNKNOWN_OUTCOME' };
+      }
+    }
     if (request.method() === 'DELETE') data = { conversationId, revision: 3, status: 'DELETED', turns: [], nextCursor: null };
-    await route.fulfill({ status, json: { success: status < 400, code: status, message: 'Synthetic UI verification', data, trace_id: '' } });
+    await route.fulfill({ status, json: { success: status < 400, code: status, message, data, trace_id: '' } });
   });
   await page.reload();
-  const composer = page.getByRole('textbox', { name: 'Câu hỏi về công nghệ' });
+  const composer = page.locator('#companion-question');
+  await expect(composer).toBeVisible({ timeout: 15_000 });
+  await expect(composer).toBeEnabled({ timeout: 15_000 });
   await composer.fill('Giải thích Java');
   await composer.dispatchEvent('keydown', { key: 'Enter', code: 'Enter', isComposing: true });
   expect(turnPosts).toBe(0);
-  await page.getByRole('button', { name: 'Gửi câu hỏi', exact: true }).click();
+  await page.getByRole('button', { name: 'Gửi', exact: true }).click();
   await page.getByRole('button', { name: 'Để sau', exact: true }).click();
   await expect(composer).toHaveValue('Giải thích Java');
   expect(turnPosts).toBe(0);
-  await page.getByRole('button', { name: 'Gửi câu hỏi', exact: true }).click();
+  await page.getByRole('button', { name: 'Gửi', exact: true }).click();
   await page.getByRole('button', { name: 'Đồng ý và tiếp tục', exact: true }).click();
   await expect(page.getByRole('alert').filter({ hasText: 'hết quota' })).toBeVisible();
   await expect(composer).toHaveValue('Giải thích Java');
   expect(turnPosts).toBe(1);
   quota = false;
-  await page.getByRole('button', { name: 'Gửi câu hỏi', exact: true }).click();
+  await page.getByRole('button', { name: 'Gửi', exact: true }).click();
   await expect(page.getByText('Gemini đã quá thời gian trả lời', { exact: false })).toBeVisible();
   await page.reload();
   await expect(page.getByText('hệ thống không tự gửi lại lượt này.', { exact: false })).toBeVisible();
@@ -65,14 +108,55 @@ test('Companion UI recovery matrix uses synthetic responses without provider cal
   await expect(page.locator('article pre code')).toContainText('System.out.println(6);');
   await expect(page.locator('article img, article script')).toHaveCount(0);
   await expect(page.locator('article')).toContainText('<img src=x onerror=alert(1)>');
+  await page.locator('#companion-question').fill('Tạo My Roadmap cho tôi học Backend Developer');
+  await page.getByRole('button', { name: 'Gửi', exact: true }).click();
+  const roadmapDialog = page.getByRole('dialog');
+  await roadmapDialog.getByLabel('Mục tiêu học tập của bạn:').fill('Lộ trình Backend Developer');
+  await roadmapDialog.locator('input[type="checkbox"]').nth(0).check();
+  await roadmapDialog.locator('input[type="checkbox"]').nth(1).check();
+  await roadmapDialog.getByRole('button', { name: 'Bắt đầu chuẩn bị', exact: true }).click();
+  await expect.poll(() => actionRequests.length).toBe(1);
+  const originalAction = actionRequests[0]!;
+  expect(originalAction).toMatchObject({ goal: 'Lộ trình Backend Developer', operatorConsent: {
+    termsVersion: operatorCapabilities.termsVersion, profileVersion: operatorCapabilities.profileVersion, accepted: true,
+  } });
+  await expect(page.getByText('UNKNOWN_OUTCOME')).toBeVisible();
+  await page.reload();
+  await expect(page.getByText('Đang chờ hoàn tất chuẩn bị lộ trình', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Tiếp tục chuẩn bị', exact: true }).click();
+  const recoveryDialog = page.getByRole('dialog');
+  await expect(recoveryDialog.getByLabel('Mục tiêu học tập của bạn:')).toHaveValue('Lộ trình Backend Developer');
+  await expect(recoveryDialog.getByRole('button', { name: 'Khôi phục yêu cầu đã gửi', exact: true })).toBeDisabled();
+  await recoveryDialog.locator('input[type="checkbox"]').nth(0).check();
+  await recoveryDialog.locator('input[type="checkbox"]').nth(1).check();
+  await recoveryDialog.getByRole('button', { name: 'Khôi phục yêu cầu đã gửi', exact: true }).click();
+  await expect.poll(() => actionRequests.length).toBe(2);
+  expect(actionRequests[1]).toEqual({ recovery: true, requestId: originalAction.requestId,
+    expectedRevision: originalAction.expectedRevision, operatorConsent: originalAction.operatorConsent });
+  expect(actionRequests[1]).not.toHaveProperty('goal');
+  expect(confirmPosts).toBe(0);
+  turns = [{ turnId: actionTurnId, sequence: 2, status: 'COMPLETED', revision: 1, createdAt: new Date().toISOString(),
+    inputText: 'Lộ trình Backend Developer', actionRecovery: {
+      turnId: actionTurnId, requestId: originalAction.requestId, phase: 'PREPARED', reviewedGoal: 'Lộ trình Backend Developer',
+      recoveryAvailable: true, taskId,
+    } }];
+  await page.reload();
+  await page.getByRole('button', { name: 'Kết nối yêu cầu đã có', exact: true }).click();
+  await expect.poll(() => actionRequests.length).toBe(3);
+  expect(actionRequests[2]).toEqual({ recovery: true, requestId: originalAction.requestId });
+  expect(actionRequests[2]).not.toHaveProperty('goal');
+  expect(actionRequests[2]).not.toHaveProperty('expectedRevision');
+  expect(actionRequests[2]).not.toHaveProperty('operatorConsent');
   await page.setViewportSize({ width: 360, height: 780 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.getByTitle('Thu gọn thanh bên').click();
   await page.getByRole('button', { name: 'Xóa hội thoại hiện tại', exact: true }).click();
   await page.getByRole('button', { name: 'Xóa hội thoại', exact: true }).click();
   await expect(page.locator('article')).toHaveCount(0);
   expect(turnPosts).toBe(2);
   console.log(JSON.stringify({ evidence: 'SYNTHETIC_UI_NO_PROVIDER', consent: true, ime: true, quotaDraft: true,
-    timeoutUnknown: true, refreshNoRedispatch: true, escapedCode: true, mobile: true, deletion: true }));
+    timeoutUnknown: true, refreshNoRedispatch: true, escapedCode: true, roadmapRecoveryAfterReload: true,
+    exactRequestBinding: true, legacyTaskBinding: true, noConfirmBeforePreview: confirmPosts === 0, mobile: true, deletion: true }));
 });
 
 async function login(page: Page) {

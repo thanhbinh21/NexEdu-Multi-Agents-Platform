@@ -37,7 +37,7 @@ describe('HTTP exception headers and proof privacy', () => {
       getRequest: () => ({ headers: {}, url: '/google/callback?code=private-proof&state=private-state', method: 'GET' }) }) };
     try {
       new ApiExceptionFilter().catch(new Error('Unavailable'), host);
-      expect(log.mock.calls[0][0]).toMatchObject({ url: '/google/callback', method: 'GET' });
+      expect(log.mock.calls[0][0]).toMatchObject({ statusCode: 500, method: 'GET' });
       expect(JSON.stringify(log.mock.calls)).not.toContain('private-proof');
     } finally { log.mockRestore(); }
   });
@@ -112,4 +112,20 @@ describe('readUserContextFromHeaders', () => {
     });
     expect(allowed.userId).toBe('jwt-user');
   });
+});
+
+
+it('never discloses exception details in any environment', () => {
+  const log = vi.spyOn(logger, 'error').mockImplementation(() => undefined);
+  const response: any = { status: vi.fn(() => response), json: vi.fn() };
+  const host: any = { switchToHttp: () => ({ getResponse: () => response,
+    getRequest: () => ({ headers: {}, url: '/payment', method: 'POST' }) }) };
+  try {
+    for (const exception of [new Error('SQL password=private'), new HttpException('database private', 400), new HttpException('database private', 503),
+      new HttpException({ success: false, code: 500, message: 'provider secret', data: { secret: 'private' } }, 500)]) {
+      new ApiExceptionFilter().catch(exception, host);
+      expect(response.json.mock.lastCall[0]).toMatchObject({ success: false, data: null });
+      expect(JSON.stringify(response.json.mock.lastCall)).not.toMatch(/SQL|password|private|provider|secret/);
+    }
+  } finally { log.mockRestore(); }
 });

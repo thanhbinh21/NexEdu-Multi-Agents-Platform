@@ -62,6 +62,20 @@ describe('Companion BFF trust boundary', () => {
     expect(callApi).toHaveBeenCalledWith(`/learning/api/learning-companion/conversations/${id}/actions/roadmap`, { method: 'POST', body: JSON.stringify(roadmapBody) }, true, undefined, 'student');
   });
 
+  it('forwards recovery without a replacement goal and rejects injected recovery fields', async () => {
+    const body = { recovery: true, requestId: id, expectedRevision: 7,
+      operatorConsent: { termsVersion: 'terms-v1', profileVersion: 'profile-v1', accepted: true } };
+    vi.mocked(callApi).mockResolvedValue({ success: true, code: 202, message: 'Accepted', data: { taskId: id }, trace_id: '' });
+    const accepted = await companionRoadmapAction(request(body), id);
+    expect(accepted.status).toBe(202);
+    expect(callApi).toHaveBeenLastCalledWith(`/learning/api/learning-companion/conversations/${id}/actions/roadmap`,
+      { method: 'POST', body: JSON.stringify(body) }, true, undefined, 'student');
+    vi.mocked(callApi).mockClear();
+    expect((await companionRoadmapAction(request({ ...body, goal: 'Replacement goal' }), id)).status).toBe(400);
+    expect((await companionRoadmapAction(request({ ...body, operatorConsent: { ...body.operatorConsent, accepted: false } }), id)).status).toBe(400);
+    expect(callApi).not.toHaveBeenCalled();
+  });
+
   it('proxies companion attachment allocation and rejects cross-site revocation', async () => {
     const attachBody = {
       requestId: id,

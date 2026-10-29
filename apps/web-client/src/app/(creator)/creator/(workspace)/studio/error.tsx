@@ -1,12 +1,8 @@
 'use client';
 
-import { useEffect } from 'react';
 import { Button } from '@/components/ui/button';
 
-export default function CreatorError({ error, reset }: { error: Error; reset: () => void }) {
-  useEffect(() => {
-    console.error('Creator Studio route error:', error);
-  }, [error]);
+export default function CreatorError({ reset }: { error: Error; reset: () => void }) {
 
   return (
     <div className="p-8 min-h-[50vh] flex flex-col items-center justify-center gap-3 text-center">

@@ -4,7 +4,7 @@ const mocks = vi.hoisted(() => ({ redis: { isReady: true, eval: vi.fn(), get: vi
 vi.mock('../../src/lib/env', () => ({ getEnv: () => ({ AUTH_OTP_SECRET: 'development-test-secret-at-least-32-bytes' }) }));
 vi.mock('../../src/lib/redis', () => ({ getRedisClient: () => mocks.redis }));
 
-import { reserveLoginAttempt, clearLoginFailures, consumeEmailActionBudget, isAuthRateLimiterReady, recordLoginFailure, takeChallengeResendCooldown } from '../../src/auth/auth-rate-limit';
+import { reserveLoginAttempt, clearLoginFailures, claimAuthFailureDiagnostic, consumeEmailActionBudget, isAuthRateLimiterReady, recordLoginFailure, takeChallengeResendCooldown } from '../../src/auth/auth-rate-limit';
 
 describe('Auth email and login rate limits', () => {
   beforeEach(() => {
@@ -78,5 +78,13 @@ describe('Auth email and login rate limits', () => {
     await takeChallengeResendCooldown('challenge-1', 'trace-resend');
 
     expect(mocks.redis.set).toHaveBeenCalledWith('auth:challenge-resend:60s:challenge-1', '1', { EX: 60, NX: true });
+  });
+
+  it('limits auth failure diagnostics to one pseudonymous key per stage window', async () => {
+    const accountKey = await claimAuthFailureDiagnostic(' Learner@Example.test ', 'PASSWORD_LOGIN');
+
+    expect(accountKey).toMatch(/^[a-f0-9]{64}$/);
+    expect(accountKey).not.toContain('learner');
+    expect(mocks.redis.set).toHaveBeenCalledWith(`auth:diagnostic:15m:PASSWORD_LOGIN:${accountKey}`, '1', { EX: 900, NX: true });
   });
 });

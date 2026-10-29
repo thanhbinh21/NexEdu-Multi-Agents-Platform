@@ -1,5 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
+
+const authSessionMocks = vi.hoisted(() => ({ refresh: vi.fn() }));
+vi.mock('@/lib/auth/server-session', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/auth/server-session')>();
+  return { ...actual, refreshAuthSession: authSessionMocks.refresh };
+});
+
 import { GET } from './route';
 
 describe('Google handoff callback recovery', () => {
@@ -9,6 +16,7 @@ describe('Google handoff callback recovery', () => {
   beforeEach(() => {
     fetchMock.mockReset();
     vi.stubGlobal('fetch', fetchMock);
+    authSessionMocks.refresh.mockReset().mockResolvedValue(undefined);
   });
 
   afterEach(() => {
@@ -33,6 +41,7 @@ describe('Google handoff callback recovery', () => {
     expect(response.headers.get('set-cookie')).toContain('oauth_google_pkce_state-1=');
     expect(response.headers.get('cache-control')).toContain('no-store');
     expect(response.headers.get('referrer-policy')).toBe('no-referrer');
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ redirect: 'error', signal: expect.any(AbortSignal) });
   });
 
   it('returns failed Google linking to the existing security panel', async () => {
@@ -69,7 +78,7 @@ describe('Google handoff callback recovery', () => {
         data: {
           accessToken: 'access-token',
           refreshToken: 'refresh-token',
-          session: { persistence: 'session', expiresAt: '2026-10-28T00:00:00.000Z' },
+          session: { persistence: 'session', expiresAt: new Date(Date.now() + 60 * 60_000).toISOString() },
           returnTo: '/admin/instructor-requests/request_123',
           user: { role: 'LEARNER', name: 'Learner' },
         },
@@ -91,7 +100,7 @@ describe('Google handoff callback recovery', () => {
   it('exchanges Google reauthentication with the existing access cookie and stores its proof HttpOnly', async () => {
     fetchMock.mockResolvedValue({
       ok: true,
-      json: async () => ({ success: true, data: { reauthTicket: 'server-only-reauth', expiresAt: '2026-10-28T12:15:00.000Z' } }),
+      json: async () => ({ success: true, data: { reauthTicket: 'server-only-reauth', expiresAt: new Date(Date.now() + 5 * 60_000).toISOString() } }),
     });
     const query = new URLSearchParams({ handoff: 'reauth-handoff', oauthReauth: '1' });
     const accessToken = currentAccessToken();
@@ -133,5 +142,26 @@ describe('Google handoff callback recovery', () => {
     expect(destination.searchParams.get('oauthStatus')).toBe('google_linked');
     expect(cookies).not.toContain(`accessToken=${accessToken}`);
     expect(cookies).not.toContain('refreshToken=');
+  });
+
+  it('does not refresh an expired access cookie from the Google LINK callback', async () => {
+    authSessionMocks.refresh.mockResolvedValue('rotated-access-token');
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => ({ success: true, data: { linked: true, returnTo: '/profile?tab=security' } }),
+    });
+    const expiredToken = `header.${Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) - 1 })).toString('base64url')}.signature`;
+    const query = new URLSearchParams({ handoff: 'link-handoff', oauthLink: '1' });
+    const request = new NextRequest(`http://localhost:3000/auth/google/callback?${query}`, {
+      headers: { cookie: `accessToken=${expiredToken}; refreshToken=current-refresh` },
+    });
+
+    const response = await GET(request);
+
+    expect(authSessionMocks.refresh).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(new URL(response.headers.get('location')!).searchParams.get('oauthError')).toBe('google_link_failed');
+    expect(response.headers.get('set-cookie')).not.toContain('accessToken=');
+    expect(response.headers.get('set-cookie')).not.toContain('refreshToken=');
   });
 });

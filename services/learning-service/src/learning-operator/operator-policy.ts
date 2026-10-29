@@ -183,8 +183,7 @@ export function loadOperatorPolicy(env: Env = process.env): OperatorPolicy {
   const enabled = required(env, 'NODE_ENV') === 'development'
     && required(env, 'NEXEDU_OPERATOR_ENABLED') === 'true'
     && [approvalVersion, publicGoalCatalog.approvalVersion].some(value => value === required(env, 'NEXEDU_OPERATOR_APPROVED_POLICY'))
-    && !invalidAiEnvironmentKeys(env).some(key => key.startsWith('NEXEDU_OPERATOR_'))
-    && allowedActors.length > 0;
+    && !invalidAiEnvironmentKeys(env).some(key => key.startsWith('NEXEDU_OPERATOR_'));
   const providerEnabled = enabled && geminiRoute?.enabled === true;
   const provider: OperatorPolicy['provider'] = {
     ...fixed.provider,

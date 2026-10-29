@@ -3,9 +3,9 @@
 import React, { useState } from 'react';
 import { Check, Copy } from 'lucide-react';
 
-// Parse inline markdown: code, bold, italic
+// Parse inline markdown: code, bold, italic, links
 export function formatInlineText(text: string): React.ReactNode {
-  // Pattern to match inline code, bold-italic, bold, italic
+  // Pattern to match inline code, bold-italic, bold, italic, links
   const tokens: React.ReactNode[] = [];
   let remaining = text;
   let keyIndex = 0;
@@ -19,13 +19,16 @@ export function formatInlineText(text: string): React.ReactNode {
     const boldMatch = remaining.match(/^(.*?)\*\*([^*]+)\*\*([\s\S]*)$/);
     // 4. Italic: *text* (excluding cases like * list items if any)
     const italicMatch = remaining.match(/^(.*?)\*([^*]+)\*([\s\S]*)$/);
+    // 5. Safe Link: [label](url) — http/https or root-relative only
+    const linkMatch = remaining.match(/^(.*?)\[([^\]]+)\]\(((?:https?:\/\/|\/)[^\s)]+)\)([\s\S]*)$/);
 
     // Find the earliest match
-    const candidates: Array<{ type: 'code' | 'boldItalic' | 'bold' | 'italic'; match: RegExpMatchArray; index: number }> = [];
+    const candidates: Array<{ type: 'code' | 'boldItalic' | 'bold' | 'italic' | 'link'; match: RegExpMatchArray; index: number }> = [];
     if (codeMatch && codeMatch[1] !== undefined) candidates.push({ type: 'code', match: codeMatch, index: codeMatch[1].length });
     if (boldItalicMatch && boldItalicMatch[1] !== undefined) candidates.push({ type: 'boldItalic', match: boldItalicMatch, index: boldItalicMatch[1].length });
     if (boldMatch && boldMatch[1] !== undefined) candidates.push({ type: 'bold', match: boldMatch, index: boldMatch[1].length });
     if (italicMatch && italicMatch[1] !== undefined) candidates.push({ type: 'italic', match: italicMatch, index: italicMatch[1].length });
+    if (linkMatch && linkMatch[1] !== undefined) candidates.push({ type: 'link', match: linkMatch, index: linkMatch[1].length });
 
     if (candidates.length === 0) {
       tokens.push(remaining);
@@ -36,7 +39,7 @@ export function formatInlineText(text: string): React.ReactNode {
     const earliest = candidates[0]!;
     const prefix = earliest.match[1]!;
     const content = earliest.match[2]!;
-    const suffix = earliest.match[3]!;
+    const suffix = earliest.match[earliest.type === 'link' ? 4 : 3]!;
 
     if (prefix) tokens.push(prefix);
 
@@ -53,6 +56,20 @@ export function formatInlineText(text: string): React.ReactNode {
       tokens.push(<strong key={key} className="font-semibold text-foreground">{content}</strong>);
     } else if (earliest.type === 'italic') {
       tokens.push(<em key={key} className="italic text-foreground/90">{content}</em>);
+    } else if (earliest.type === 'link') {
+      const href = earliest.match[3]!;
+      const isExternal = href.startsWith('http');
+      tokens.push(
+        <a
+          key={key}
+          href={href}
+          target={isExternal ? '_blank' : undefined}
+          rel={isExternal ? 'noopener noreferrer' : undefined}
+          className="font-medium text-primary underline underline-offset-2 hover:text-primary/80 transition-colors"
+        >
+          {content}
+        </a>
+      );
     }
 
     remaining = suffix;
@@ -146,6 +163,16 @@ function MarkdownTable({ rows }: { rows: string[] }) {
   );
 }
 
+function normalizeProseChunk(chunk: string): string {
+  // Split by inline code so we never touch literal \n inside `code`
+  const parts = chunk.split(/(`[^`]+`)/g);
+  return parts.map((part) => {
+    if (part.startsWith('`') && part.endsWith('`')) return part;
+    // In prose outside code, unescape literal \n and \r\n to actual newlines
+    return part.replace(/\\r\\n/g, '\n').replace(/\\n/g, '\n');
+  }).join('');
+}
+
 export function CompanionMarkdown({ text }: { text: string }) {
   // Normalize CRLF newlines without corrupting literal string escape sequences like \n in code
   const normalized = text.replace(/\r\n/g, '\n');
@@ -155,18 +182,20 @@ export function CompanionMarkdown({ text }: { text: string }) {
 
   return (
     <div className="space-y-2.5 text-sm leading-relaxed text-foreground/90">
-      {chunks.map((chunk, chunkIdx) => {
-        if (!chunk) return null;
+      {chunks.map((rawChunk, chunkIdx) => {
+        if (!rawChunk) return null;
 
-        if (chunk.startsWith('```') && chunk.endsWith('```') && chunk.length >= 6) {
-          const inner = chunk.slice(3, -3);
+        if (rawChunk.startsWith('```') && rawChunk.endsWith('```') && rawChunk.length >= 6) {
+          const inner = rawChunk.slice(3, -3);
           const firstLineBreak = inner.indexOf('\n');
           const language = firstLineBreak >= 0 ? inner.slice(0, firstLineBreak).trim() : '';
           const code = firstLineBreak >= 0 ? inner.slice(firstLineBreak + 1) : inner;
           return <CodeBlock key={chunkIdx} code={code} language={language} />;
         }
 
-        // Parse regular markdown: headings, tables, lists, paragraphs
+        const chunk = normalizeProseChunk(rawChunk);
+
+        // Parse regular markdown: headings, tables, lists, blockquotes, paragraphs
         const lines = chunk.split('\n');
         const elements: React.ReactNode[] = [];
         let i = 0;
@@ -175,7 +204,8 @@ export function CompanionMarkdown({ text }: { text: string }) {
         const isTableLine = (l: string) => l.trim().startsWith('|') && l.includes('|');
         const isUnorderedList = (l: string) => /^(\s*)[-*+]\s+/.test(l);
         const isOrderedList = (l: string) => /^(\s*)\d+\.\s+/.test(l);
-        const isBlockBoundary = (l: string) => !l.trim() || isHeading(l) || isTableLine(l) || isUnorderedList(l) || isOrderedList(l);
+        const isBlockquote = (l: string) => /^\s*>\s?/.test(l);
+        const isBlockBoundary = (l: string) => !l.trim() || isHeading(l) || isTableLine(l) || isUnorderedList(l) || isOrderedList(l) || isBlockquote(l);
 
         while (i < lines.length) {
           const line = lines[i]!;
@@ -194,6 +224,23 @@ export function CompanionMarkdown({ text }: { text: string }) {
               i++;
             }
             elements.push(<MarkdownTable key={`tbl-${chunkIdx}-${i}`} rows={tableLines} />);
+            continue;
+          }
+
+          // Blockquote (> text)
+          if (isBlockquote(line)) {
+            const quoteLines: string[] = [];
+            while (i < lines.length && isBlockquote(lines[i]!)) {
+              quoteLines.push(lines[i]!.replace(/^\s*>\s?/, ''));
+              i++;
+            }
+            elements.push(
+              <blockquote key={`bq-${chunkIdx}-${i}`} className="my-2.5 border-l-3 border-primary/40 bg-primary/5 pl-3.5 py-2 text-xs text-foreground/90 rounded-r-xl">
+                {quoteLines.map((ql, qIdx) => (
+                  <p key={qIdx} className="leading-relaxed">{formatInlineText(ql)}</p>
+                ))}
+              </blockquote>
+            );
             continue;
           }
 

@@ -1,5 +1,7 @@
 # Quy tắc Coding Agent NexEdu
 
+Áp dụng policy chính thức tại `AGENTS.md`, mục **Global User-Facing Error & Information Disclosure Policy**, cho mọi implementation và review; không duy trì policy trùng lặp.
+
 Bắt buộc đọc và tuân thủ `AGENTS.md` tại root repository trước khi thực hiện task. Các quy tắc về product authority, kiến trúc, development runtime, credentials, technical acceptance và human validation trong đó áp dụng đầy đủ cho Claude/Claude Code cùng mọi Subagent. Giữ các hướng dẫn và skill hiện có trong phạm vi task.
 
 Bộ quy tắc chung dưới đây phải được giữ đồng bộ với phần cùng tên trong `AGENTS.md`.

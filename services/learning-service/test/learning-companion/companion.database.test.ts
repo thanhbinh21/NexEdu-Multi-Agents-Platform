@@ -66,7 +66,7 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Learning Companion d
       }
       await prisma.learningOperatorDailyUsage.deleteMany({ where: { scopeKey: `actor:${ownerId}`, day, actualUsdMicros: 0n, reservedUsdMicros: 0n } });
     }
-    if (createdTaskIds.length) await prisma.learningOperatorTask.deleteMany({ where: { id: { in: createdTaskIds } } });
+    await prisma.learningOperatorTask.deleteMany({ where: { ownerId } });
     if (createdConversationIds.length) await prisma.learningCompanionConversation.deleteMany({ where: { id: { in: createdConversationIds } } });
     reservedByDay.clear();
     createdTaskIds.length = 0;
@@ -80,6 +80,22 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Learning Companion d
     if (!prisma) return;
     await prisma.$disconnect();
   });
+
+  it('admits and claims approved Gemini turns without actor IDs while preserving consent and owner binding', async () => {
+    const product = new CompanionService(prisma, { ...config, mode: 'GEMINI', allowedActors: [] },
+      companion.provider, companion.grounding, budget);
+    const conversation = await product.createConversation(actor, { requestId: randomUUID(), consent: {
+      termsVersion: config.termsVersion!, profileVersion, accepted: true,
+    } });
+    createdConversationIds.push(conversation.conversationId);
+    const accepted = await product.createTurn(actor, conversation.conversationId, {
+      requestId: randomUUID(), expectedRevision: conversation.revision, text: 'Public Java question',
+    });
+    await product.cleanupExpired();
+    expect(await product.claim()).toMatchObject({ turnId: accepted.turnId, ownerId, conversationId: conversation.conversationId });
+    expect(await prisma.learningCompanionTurn.findUniqueOrThrow({ where: { id: accepted.turnId } }))
+      .toMatchObject({ status: 'RUNNING', dispatchState: 'NOT_SENT' });
+  }, 60_000);
 
   it('admits beyond the retired daily allowance while enforcing replay, ownership, revisions and cancel/delete', async () => {
     const taskPolicy = technicalPolicy([ownerId]);
@@ -197,6 +213,74 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Learning Companion d
     release();
     await expect(pending).rejects.toMatchObject({ code: 'NOT_FOUND', statusCode: 404 });
     await expect(prisma.learningOperatorTask.findUnique({ where: { ownerId_requestId: { ownerId, requestId } } })).resolves.toBeNull();
+  }, 60_000);
+
+  it.each(['before start', 'after start before bind'] as const)('recovers a PREPARED handoff after reload and restart when ACK is lost %s', async (failureWindow) => {
+    const taskPolicy = technicalPolicy([ownerId]);
+    const tasks = new OperatorTaskService(prisma, taskPolicy);
+    const conversation = await companion.createConversation(actor, { requestId: randomUUID(), consent: {
+      termsVersion: config.termsVersion!, profileVersion, accepted: true,
+    } });
+    createdConversationIds.push(conversation.conversationId);
+    const request = { requestId: randomUUID(), expectedRevision: conversation.revision, goal: 'Learn SQL with learner@example.com',
+      operatorConsent: { termsVersion: taskPolicy.version, profileVersion: taskPolicy.profileVersion, accepted: true as const } };
+    const failingTasks = { policy: taskPolicy, start: async (...args: Parameters<OperatorTaskService['start']>) => {
+      if (failureWindow === 'after start before bind') await tasks.start(...args);
+      throw new Error('simulated process loss');
+    } };
+    const beforeRestart = new CompanionService(prisma, config, companion.provider, companion.grounding, budget, undefined, failingTasks as never);
+    await expect(beforeRestart.prepareRoadmapAction(actor, conversation.conversationId, request)).rejects.toThrow('simulated process loss');
+
+    const persisted = await prisma.learningCompanionTurn.findUniqueOrThrow({ where: { ownerId_requestId: { ownerId, requestId: request.requestId } } });
+    expect(persisted.input).toMatchObject({
+      goal: 'Learn SQL with [email]',
+      actionBinding: { phase: 'PREPARED', goal: 'Learn SQL with [email]', expectedRevision: request.expectedRevision,
+        operatorConsent: request.operatorConsent },
+    });
+    expect(JSON.stringify(persisted.input)).not.toContain('learner@example.com');
+    const existingTask = await prisma.learningOperatorTask.findUnique({ where: { ownerId_requestId: { ownerId, requestId: request.requestId } } });
+    if (existingTask) createdTaskIds.push(existingTask.id);
+
+    const afterRestart = new CompanionService(prisma, config, companion.provider, companion.grounding, budget, undefined, tasks);
+    const reloaded = await afterRestart.getConversation(actor, conversation.conversationId);
+    const actionRecovery = reloaded.turns[0]?.actionRecovery;
+    expect(actionRecovery).toMatchObject({ recoveryAvailable: true, requestId: request.requestId,
+      expectedRevision: request.expectedRevision, operatorConsent: request.operatorConsent,
+      reviewedGoal: 'Learn SQL with [email]' });
+
+    await expect(afterRestart.recoverRoadmapAction(actor, conversation.conversationId, {
+      recovery: true, requestId: request.requestId, expectedRevision: request.expectedRevision + 1,
+      operatorConsent: request.operatorConsent,
+    })).rejects.toMatchObject({ code: 'REQUEST_MISMATCH' });
+    const recoveryBody = { recovery: true as const, requestId: actionRecovery!.requestId,
+      expectedRevision: actionRecovery!.expectedRevision, operatorConsent: actionRecovery!.operatorConsent };
+    for (const overrides of [
+      { enabled: false }, { mode: 'OFF' as const }, { allowedActors: [] },
+      { termsVersion: 'changed-terms' }, { profileVersion: 'changed-profile' },
+    ]) {
+      const revoked = new CompanionService(prisma, { ...config, ...overrides }, companion.provider,
+        companion.grounding, budget, undefined, tasks);
+      await expect(revoked.recoverRoadmapAction(actor, conversation.conversationId, recoveryBody))
+        .rejects.toMatchObject({ code: 'termsVersion' in overrides || 'profileVersion' in overrides ? 'CONSENT_STALE' : 'UNAVAILABLE' });
+    }
+    const recovered = await afterRestart.recoverRoadmapAction(actor, conversation.conversationId, {
+      recovery: true, requestId: actionRecovery!.requestId, expectedRevision: actionRecovery!.expectedRevision,
+      operatorConsent: actionRecovery!.operatorConsent,
+    });
+    createdTaskIds.push(recovered.taskId);
+    const replay = await afterRestart.recoverRoadmapAction(actor, conversation.conversationId, {
+      recovery: true, requestId: actionRecovery!.requestId, expectedRevision: actionRecovery!.expectedRevision,
+      operatorConsent: actionRecovery!.operatorConsent,
+    });
+
+    expect(replay.taskId).toBe(recovered.taskId);
+    await expect(afterRestart.prepareRoadmapAction(actor, conversation.conversationId, {
+      ...request, goal: 'Learn SQL with another@example.com',
+    })).rejects.toMatchObject({ code: 'REQUEST_MISMATCH' });
+    await expect(afterRestart.prepareRoadmapAction(actor, conversation.conversationId, request)).resolves.toMatchObject({ taskId: recovered.taskId });
+    expect(await prisma.learningOperatorTask.count({ where: { ownerId, requestId: request.requestId } })).toBe(1);
+    await expect(prisma.learningCompanionTurn.findUniqueOrThrow({ where: { id: persisted.id } }))
+      .resolves.toMatchObject({ input: { actionBinding: { phase: 'BOUND', taskId: recovered.taskId } } });
   }, 60_000);
 
   it('keeps the handoff PREPARED when an existing task has a different request hash', async () => {

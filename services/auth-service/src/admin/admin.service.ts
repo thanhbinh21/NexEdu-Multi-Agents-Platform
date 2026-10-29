@@ -10,9 +10,10 @@ import { writeAuditLog } from '../lib/audit';
 import { createGovernanceCommand, hashEvidence, GOVERNANCE_POLICY_VERSION } from '@lms/nestjs-common';
 import { enqueueAuthNotificationIntent } from '../notification-outbox/notification-outbox';
 import { storedContributionContext, verifyContributionSupportContext } from '../support/contribution-context';
-import { lockUserSessions, updatePasswordAndRevokeSessions } from '../auth/session-security';
+import { lockUserSessions, revokeAuthSessions, updatePasswordAndRevokeSessions } from '../auth/session-security';
 import { isAdminEmailAllowed } from '../auth/admin-email-allowlist';
 import { authException } from '../auth/auth-errors';
+import { newPasswordSchema } from '../auth/password-policy';
 
 const USER_SELECT = {
   id: true, email: true, name: true, role: true, status: true,
@@ -24,10 +25,7 @@ const VALID_STATUSES = ['ACTIVE', 'BANNED', 'SUSPENDED'] as const;
 const BCRYPT_SALT_ROUNDS = 10;
 
 const updatePasswordSchema = z.object({
-  password: z.string().min(15, 'Password must be at least 15 characters').refine(
-    (value) => Buffer.byteLength(value, 'utf8') <= 72,
-    'Password must be no more than 72 UTF-8 bytes',
-  ),
+  password: newPasswordSchema,
 });
 
 const creatorCredentialCommandSchema = z.object({
@@ -242,10 +240,21 @@ export class AdminService {
       if (creatorAccount) {
         await tx.$executeRawUnsafe('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', `creator-credential:user:${id}`);
       }
-      const updated = await tx.user.update({ where: { id }, data: { status: status as any }, select: USER_SELECT });
+      const updated = await tx.user.update({
+        where: { id },
+        data: { status: status as any, ...(isRestricting ? { authVersion: { increment: 1 } } : {}) },
+        select: USER_SELECT,
+      });
       // Account suspension and Creator contribution eligibility are separate
       // axes. Preserve the Creator credential for an explicit credential command.
-      if (isRestricting) await tx.refreshToken.deleteMany({ where: { userId: id } });
+      if (isRestricting) {
+        const revokedAt = new Date();
+        await revokeAuthSessions(tx, id, revokedAt);
+        await tx.passwordResetToken.updateMany({ where: { userId: id, usedAt: null }, data: { usedAt: revokedAt } });
+        await tx.authChallenge.updateMany({ where: { userId: id, consumedAt: null }, data: { consumedAt: revokedAt } });
+        await tx.googleOAuthState.updateMany({ where: { userId: id, consumedAt: null }, data: { consumedAt: revokedAt } });
+        await tx.googleOAuthHandoff.updateMany({ where: { userId: id, consumedAt: null }, data: { consumedAt: revokedAt } });
+      }
       return updated;
     });
     if (isRestricting) await deleteSession(id);

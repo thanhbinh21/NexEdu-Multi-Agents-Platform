@@ -28,6 +28,7 @@ describe('NotificationEventsService registered event handlers', () => {
     notification: {
       upsert: ReturnType<typeof vi.fn>;
       update: ReturnType<typeof vi.fn>;
+      findUnique: ReturnType<typeof vi.fn>;
     };
   };
 
@@ -37,6 +38,7 @@ describe('NotificationEventsService registered event handlers', () => {
       notification: {
         upsert: vi.fn().mockResolvedValue({ id: 'notification-1', status: 'PENDING' }),
         update: vi.fn().mockResolvedValue({}),
+        findUnique: vi.fn(),
       },
     };
     service = new NotificationEventsService(prisma as never);
@@ -112,6 +114,23 @@ describe('NotificationEventsService registered event handlers', () => {
       where: { eventId: event.event_id },
       update: {},
     }));
+    expect(userLib.getUserData).not.toHaveBeenCalled();
+    expect(mailerLib.sendEmail).not.toHaveBeenCalled();
+  });
+
+  it('does not resolve the current Auth email when retrying an unsupported security receipt', async () => {
+    prisma.notification.findUnique.mockResolvedValue({
+      id: 'security-email-1',
+      userId: 'learner-1',
+      type: 'SYSTEM',
+      channel: 'EMAIL',
+      status: 'FAILED',
+      eventId: 'audit-1:email',
+      metadata: { securityEventType: 'PASSWORD_CHANGED', recipientEmailSnapshot: 'user@example.test' },
+    });
+
+    await expect(service.retryNotification('security-email-1')).rejects.toThrow('NOTIFICATION_RETRY_UNSUPPORTED');
+
     expect(userLib.getUserData).not.toHaveBeenCalled();
     expect(mailerLib.sendEmail).not.toHaveBeenCalled();
   });

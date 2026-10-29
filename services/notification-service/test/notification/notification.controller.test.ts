@@ -8,18 +8,86 @@ const mailerMocks = vi.hoisted(() => ({
   sendAuthEmail: vi.fn(),
   getEmailVerificationTemplate: vi.fn(),
   getPasswordResetTemplate: vi.fn(),
+  getAuthSecurityAlertTemplate: vi.fn(),
 }));
 vi.mock('../../src/lib/mailer.js', () => ({
   sendEmail: mailerMocks.sendEmail,
   sendAuthEmail: mailerMocks.sendAuthEmail,
   getEmailVerificationTemplate: mailerMocks.getEmailVerificationTemplate,
   getPasswordResetTemplate: mailerMocks.getPasswordResetTemplate,
+  getAuthSecurityAlertTemplate: mailerMocks.getAuthSecurityAlertTemplate,
 }));
 vi.mock('@lms/logger', () => ({
   logger: { error: vi.fn(), info: vi.fn(), warn: vi.fn(), debug: vi.fn(), fatal: vi.fn() },
 }));
 
 import { logger } from '@lms/logger';
+
+const authSecurityRequest = {
+  userId: 'user-123',
+  type: 'SYSTEM',
+  metadata: { securityEventType: 'PASSWORD_CHANGED' },
+  eventId: 'audit-event-123',
+  occurredAt: new Date().toISOString(),
+  sourceService: 'auth-service',
+  sourceResourceType: 'USER',
+  sourceResourceId: 'user-123',
+  securityEventType: 'PASSWORD_CHANGED',
+  recipientEmailSnapshot: 'user@example.test',
+};
+const longOwnerEmail = `${'a'.repeat(64)}@${['a'.repeat(63), 'b'.repeat(63), 'c'.repeat(63), 'd'.repeat(60), 'ee'].join('.')}`;
+
+function installNotificationStore(prisma: any): Map<string, Record<string, any>> {
+  const rows = new Map<string, Record<string, any>>();
+  let nextId = 0;
+
+  prisma.notification.upsert.mockImplementation(async ({ where, create, update }: any) => {
+    const existing = rows.get(where.eventId);
+    if (existing) {
+      Object.assign(existing, update);
+      return { ...existing };
+    }
+    const row = {
+      id: `notification-${++nextId}`,
+      attemptCount: 0,
+      lastError: null,
+      createdAt: new Date(1_000),
+      ...create,
+      updatedAt: new Date(1_000),
+    };
+    rows.set(where.eventId, row);
+    return { ...row };
+  });
+  prisma.notification.findUnique.mockImplementation(async ({ where }: any) => {
+    const row = where.eventId
+      ? rows.get(where.eventId)
+      : [...rows.values()].find((candidate) => candidate.id === where.id);
+    return row ? { ...row } : null;
+  });
+  prisma.notification.updateMany.mockImplementation(async ({ where, data }: any) => {
+    const row = [...rows.values()].find((candidate) => candidate.id === where.id);
+    if (
+      !row
+      || row.status !== where.status
+      || row.attemptCount !== where.attemptCount
+      || row.updatedAt.getTime() !== where.updatedAt.getTime()
+    ) return { count: 0 };
+    row.status = data.status;
+    row.lastError = data.lastError;
+    row.attemptCount += data.attemptCount.increment;
+    row.updatedAt = new Date(row.updatedAt.getTime() + 1);
+    return { count: 1 };
+  });
+  prisma.notification.update.mockImplementation(async ({ where, data }: any) => {
+    const row = [...rows.values()].find((candidate) => candidate.id === where.id);
+    if (!row) throw new Error('NOTIFICATION_NOT_FOUND');
+    Object.assign(row, data);
+    row.updatedAt = new Date(row.updatedAt.getTime() + 1);
+    return { ...row };
+  });
+
+  return rows;
+}
 
 describe('NotificationController', () => {
   let notificationController: NotificationController;
@@ -33,10 +101,13 @@ describe('NotificationController', () => {
     prismaMock = {
       notification: {
         findMany: vi.fn(),
+        findUnique: vi.fn(),
         count: vi.fn(),
         updateMany: vi.fn(),
         upsert: vi.fn(),
+        update: vi.fn(),
         create: vi.fn(),
+        deleteMany: vi.fn(),
       },
     };
 
@@ -54,6 +125,11 @@ describe('NotificationController', () => {
       subject: 'Thiết lập mật khẩu NexEdu',
       text: 'reset text',
       html: 'reset html',
+    });
+    mailerMocks.getAuthSecurityAlertTemplate.mockReturnValue({
+      subject: 'NexEdu security alert',
+      text: 'security text',
+      html: 'security html',
     });
   });
 
@@ -135,6 +211,27 @@ describe('NotificationController', () => {
           }),
         }),
       );
+    });
+
+    it('does not expose an email recipient snapshot in the public notification feed', async () => {
+      const req: any = { query: {}, headers: {} };
+      const jsonMock = vi.fn();
+      const res: any = { status: vi.fn().mockReturnValue({ json: jsonMock }), locals: { userId: 'user-123' } };
+      prismaMock.notification.findMany.mockResolvedValue([{
+        id: 'security-email-1',
+        userId: 'user-123',
+        type: 'SYSTEM',
+        channel: 'EMAIL',
+        sourceService: 'auth-service',
+        metadata: { securityEventType: 'PASSWORD_CHANGED', recipientEmailSnapshot: 'user@example.test' },
+      }]);
+      prismaMock.notification.count.mockResolvedValue(1);
+
+      await notificationController.listMyNotifications(req, res);
+
+      const response = jsonMock.mock.calls[0][0];
+      expect(response.data.items[0].metadata).toEqual({ securityEventType: 'PASSWORD_CHANGED' });
+      expect(JSON.stringify(response)).not.toContain('user@example.test');
     });
 
     it('denies a suspended account before reading private notifications', async () => {
@@ -580,6 +677,304 @@ describe('NotificationController', () => {
       }));
       expect(JSON.stringify(jsonMock.mock.calls)).not.toContain(smtpError.message);
       expect(JSON.stringify(vi.mocked(logger.error).mock.calls)).not.toContain(smtpError.message);
+    });
+  });
+
+  describe('createInternalNotification security alerts', () => {
+    it('stores an in-app alert without the recipient snapshot and sends a separate idempotent email receipt', async () => {
+      const rows = installNotificationStore(prismaMock);
+      const req: any = {
+        headers: { 'x-trace-id': 'trace-security' },
+        body: authSecurityRequest,
+        internalCaller: 'auth-service',
+      };
+      const jsonMock = vi.fn();
+      const res: any = { status: vi.fn().mockReturnValue({ json: jsonMock }) };
+
+      await notificationController.createInternalNotification(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(201);
+      expect(rows.get('audit-event-123')).toMatchObject({
+        userId: 'user-123',
+        type: 'SYSTEM',
+        channel: 'IN_APP',
+        title: 'Mật khẩu đã được thay đổi',
+        metadata: { securityEventType: 'PASSWORD_CHANGED' },
+        eventId: 'audit-event-123',
+      });
+      expect(rows.get('audit-event-123')?.createdAt).toEqual(new Date(authSecurityRequest.occurredAt));
+      expect(JSON.stringify(rows.get('audit-event-123')?.metadata)).not.toContain('user@example.test');
+      expect(rows.get('audit-event-123:email')).toMatchObject({
+        userId: 'user-123',
+        type: 'SYSTEM',
+        channel: 'EMAIL',
+        status: 'SENT',
+        metadata: {
+          securityEventType: 'PASSWORD_CHANGED',
+          recipientEmailSnapshot: 'user@example.test',
+        },
+        eventId: 'audit-event-123:email',
+      });
+      expect(rows.get('audit-event-123:email')?.createdAt).toEqual(new Date(authSecurityRequest.occurredAt));
+      expect(mailerMocks.getAuthSecurityAlertTemplate).toHaveBeenCalledWith('PASSWORD_CHANGED');
+      expect(mailerMocks.sendAuthEmail).toHaveBeenCalledWith({
+        to: 'user@example.test',
+        subject: 'NexEdu security alert',
+        text: 'security text',
+        html: 'security html',
+        idempotencyKey: 'audit-event-123:email',
+      });
+      expect(JSON.stringify(jsonMock.mock.calls)).not.toContain('user@example.test');
+
+      await notificationController.createInternalNotification(req, res);
+      expect(mailerMocks.sendAuthEmail).toHaveBeenCalledOnce();
+    });
+
+    it('persists and delivers a security alert for an Auth-approved 320-character email', async () => {
+      expect(longOwnerEmail).toHaveLength(320);
+      const rows = installNotificationStore(prismaMock);
+      const req: any = {
+        headers: {},
+        body: { ...authSecurityRequest, recipientEmailSnapshot: longOwnerEmail },
+        internalCaller: 'auth-service',
+      };
+      const jsonMock = vi.fn();
+      const res: any = { status: vi.fn().mockReturnValue({ json: jsonMock }) };
+
+      await notificationController.createInternalNotification(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(201);
+      expect(rows.get('audit-event-123:email')?.metadata).toMatchObject({
+        recipientEmailSnapshot: longOwnerEmail,
+      });
+      expect(mailerMocks.sendAuthEmail).toHaveBeenCalledWith(expect.objectContaining({ to: longOwnerEmail }));
+    });
+
+    it('rejects an expired source event before creating either receipt', async () => {
+      const req: any = {
+        headers: {},
+        body: { ...authSecurityRequest, occurredAt: new Date(Date.now() - 91 * 24 * 60 * 60 * 1000).toISOString() },
+        internalCaller: 'auth-service',
+      };
+      const jsonMock = vi.fn();
+      const res: any = { status: vi.fn().mockReturnValue({ json: jsonMock }) };
+
+      await notificationController.createInternalNotification(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(410);
+      expect(prismaMock.notification.findUnique).not.toHaveBeenCalled();
+      expect(prismaMock.notification.upsert).not.toHaveBeenCalled();
+      expect(mailerMocks.sendAuthEmail).not.toHaveBeenCalled();
+    });
+
+    it('rejects source times beyond the allowed future skew before creating receipts', async () => {
+      const req: any = {
+        headers: {},
+        body: { ...authSecurityRequest, occurredAt: new Date(Date.now() + 6 * 60 * 1000).toISOString() },
+        internalCaller: 'auth-service',
+      };
+      const jsonMock = vi.fn();
+      const res: any = { status: vi.fn().mockReturnValue({ json: jsonMock }) };
+
+      await notificationController.createInternalNotification(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(400);
+      expect(prismaMock.notification.findUnique).not.toHaveBeenCalled();
+      expect(prismaMock.notification.upsert).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['different account', { userId: 'user-456', sourceResourceId: 'user-456', recipientEmailSnapshot: 'other@example.test' }],
+      ['different event type', { securityEventType: 'GOOGLE_LINKED', metadata: { securityEventType: 'GOOGLE_LINKED' } }],
+      ['different recipient snapshot', { recipientEmailSnapshot: 'other@example.test' }],
+    ])('rejects a duplicate eventId bound to a %s without mutating either receipt', async (_binding, changes) => {
+      const rows = installNotificationStore(prismaMock);
+      const jsonMock = vi.fn();
+      const firstRes: any = { status: vi.fn().mockReturnValue({ json: jsonMock }) };
+      const firstReq: any = { headers: {}, body: authSecurityRequest, internalCaller: 'auth-service' };
+      await notificationController.createInternalNotification(firstReq, firstRes);
+      const originalInApp = { ...rows.get('audit-event-123')! };
+      const originalEmail = { ...rows.get('audit-event-123:email')! };
+
+      const replayJson = vi.fn();
+      const replayRes: any = { status: vi.fn().mockReturnValue({ json: replayJson }) };
+      const replayReq: any = {
+        headers: {},
+        body: { ...authSecurityRequest, ...changes },
+        internalCaller: 'auth-service',
+      };
+      await notificationController.createInternalNotification(replayReq, replayRes);
+
+      expect(replayRes.status).toHaveBeenLastCalledWith(409);
+      expect(rows.get('audit-event-123')).toMatchObject(originalInApp);
+      expect(rows.get('audit-event-123:email')).toMatchObject(originalEmail);
+      expect(mailerMocks.sendAuthEmail).toHaveBeenCalledOnce();
+    });
+
+    it('rejects non-auth callers and caller-supplied templates before writing', async () => {
+      const req: any = {
+        headers: {},
+        body: { ...authSecurityRequest, html: '<script>caller content</script>' },
+        internalCaller: 'course-service',
+      };
+      const jsonMock = vi.fn();
+      const res: any = { status: vi.fn().mockReturnValue({ json: jsonMock }) };
+
+      await notificationController.createInternalNotification(req, res);
+      expect(res.status).toHaveBeenLastCalledWith(403);
+
+      req.internalCaller = 'auth-service';
+      await notificationController.createInternalNotification(req, res);
+      expect(res.status).toHaveBeenLastCalledWith(400);
+
+      req.body = { ...authSecurityRequest, html: undefined };
+      req.body.recipientEmailSnapshot = 'javascript:alert(1)';
+      delete req.body.html;
+      await notificationController.createInternalNotification(req, res);
+      expect(res.status).toHaveBeenLastCalledWith(400);
+      expect(prismaMock.notification.upsert).not.toHaveBeenCalled();
+      expect(mailerMocks.sendAuthEmail).not.toHaveBeenCalled();
+    });
+
+    it('keeps an uncertain SMTP result terminal across replay and controller recreation', async () => {
+      const rows = installNotificationStore(prismaMock);
+      const smtpError = new Error('private SMTP response for user@example.test');
+      mailerMocks.sendAuthEmail.mockRejectedValueOnce(smtpError);
+      const req: any = { headers: {}, body: authSecurityRequest, internalCaller: 'auth-service' };
+      const firstJson = vi.fn();
+      const firstRes: any = { status: vi.fn().mockReturnValue({ json: firstJson }) };
+
+      await notificationController.createInternalNotification(req, firstRes);
+      expect(firstRes.status).toHaveBeenCalledWith(201);
+      expect(rows.get('audit-event-123:email')).toMatchObject({
+        status: 'FAILED',
+        lastError: 'AUTH_EMAIL_DELIVERY_UNCERTAIN',
+        attemptCount: 1,
+      });
+
+      notificationController = new NotificationController(prismaMock, eventsMock);
+      const replayJson = vi.fn();
+      const replayRes: any = { status: vi.fn().mockReturnValue({ json: replayJson }) };
+      await notificationController.createInternalNotification(req, replayRes);
+
+      expect(replayRes.status).toHaveBeenCalledWith(201);
+      expect(mailerMocks.sendAuthEmail).toHaveBeenCalledOnce();
+      expect(prismaMock.notification.updateMany).toHaveBeenCalledOnce();
+      expect(JSON.stringify(logger.error.mock.calls)).not.toContain(smtpError.message);
+    });
+
+    it('claims concurrent duplicate email delivery once with the persisted receipt', async () => {
+      installNotificationStore(prismaMock);
+      const requests = [0, 1].map(() => ({
+        headers: {},
+        body: authSecurityRequest,
+        internalCaller: 'auth-service',
+      }) as any);
+      const responses = requests.map(() => {
+        const jsonMock = vi.fn();
+        return { status: vi.fn().mockReturnValue({ json: jsonMock }) } as any;
+      });
+
+      await Promise.all(requests.map((req, index) => notificationController.createInternalNotification(req, responses[index])));
+
+      expect(mailerMocks.sendAuthEmail).toHaveBeenCalledOnce();
+      expect(prismaMock.notification.updateMany).toHaveBeenCalledTimes(2);
+      expect(responses.every((res) => res.status.mock.calls[0][0] === 201)).toBe(true);
+    });
+
+    it('does not retry a permanent SMTP rejection', async () => {
+      const rows = installNotificationStore(prismaMock);
+      mailerMocks.sendAuthEmail.mockRejectedValueOnce(new Error('AUTH_EMAIL_REJECTED'));
+      const req: any = { headers: {}, body: authSecurityRequest, internalCaller: 'auth-service' };
+      const jsonMock = vi.fn();
+      const res: any = { status: vi.fn().mockReturnValue({ json: jsonMock }) };
+
+      await notificationController.createInternalNotification(req, res);
+      await notificationController.createInternalNotification(req, res);
+
+      expect(res.status).toHaveBeenLastCalledWith(201);
+      expect(mailerMocks.sendAuthEmail).toHaveBeenCalledOnce();
+      expect(rows.get('audit-event-123:email')).toMatchObject({
+        status: 'FAILED',
+        lastError: 'AUTH_EMAIL_REJECTED',
+        attemptCount: 1,
+      });
+    });
+
+    it('retries definite unavailable delivery at most three times', async () => {
+      const rows = installNotificationStore(prismaMock);
+      mailerMocks.sendAuthEmail.mockRejectedValue(new Error('AUTH_EMAIL_UNAVAILABLE'));
+      const req: any = { headers: {}, body: authSecurityRequest, internalCaller: 'auth-service' };
+      const statuses: number[] = [];
+
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        const jsonMock = vi.fn();
+        const res: any = { status: vi.fn().mockImplementation((status: number) => {
+          statuses.push(status);
+          return { json: jsonMock };
+        }) };
+        await notificationController.createInternalNotification(req, res);
+      }
+
+      expect(statuses).toEqual([503, 503, 201, 201]);
+      expect(mailerMocks.sendAuthEmail).toHaveBeenCalledTimes(3);
+      expect(rows.get('audit-event-123:email')).toMatchObject({
+        status: 'FAILED',
+        lastError: 'AUTH_EMAIL_UNAVAILABLE',
+        attemptCount: 3,
+      });
+    });
+  });
+
+  describe('cleanupAuthSecurityNotifications', () => {
+    it('deletes only old Auth security receipts with a fixed retention cutoff', async () => {
+      prismaMock.notification.deleteMany.mockResolvedValue({ count: 7 });
+      const req: any = {
+        headers: { 'x-trace-id': 'trace-retention' },
+        body: {},
+        internalCaller: 'auth-service',
+      };
+      const jsonMock = vi.fn();
+      const res: any = { status: vi.fn().mockReturnValue({ json: jsonMock }) };
+
+      await notificationController.cleanupAuthSecurityNotifications(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(jsonMock).toHaveBeenCalledWith(expect.objectContaining({ data: { deletedCount: 7 } }));
+      const [{ where }] = prismaMock.notification.deleteMany.mock.calls[0];
+      expect(where).toMatchObject({
+        type: 'SYSTEM',
+        channel: { in: ['IN_APP', 'EMAIL'] },
+        sourceService: 'auth-service',
+        sourceResourceType: 'USER',
+      });
+      const retentionMs = 90 * 24 * 60 * 60 * 1000;
+      const cutoffAge = Date.now() - where.createdAt.lt.getTime();
+      expect(cutoffAge).toBeGreaterThanOrEqual(retentionMs);
+      expect(cutoffAge).toBeLessThan(retentionMs + 5_000);
+      expect(where.OR).toEqual([
+        { metadata: { path: ['securityEventType'], equals: 'PASSWORD_CHANGED' } },
+        { metadata: { path: ['securityEventType'], equals: 'PASSWORD_SET' } },
+        { metadata: { path: ['securityEventType'], equals: 'PASSWORD_RESET' } },
+        { metadata: { path: ['securityEventType'], equals: 'GOOGLE_LINKED' } },
+        { metadata: { path: ['securityEventType'], equals: 'REFRESH_REUSE' } },
+      ]);
+    });
+
+    it('rejects non-auth callers and caller-selected retention filters', async () => {
+      const jsonMock = vi.fn();
+      const res: any = { status: vi.fn().mockReturnValue({ json: jsonMock }) };
+      const req: any = { headers: {}, body: {}, internalCaller: 'course-service' };
+
+      await notificationController.cleanupAuthSecurityNotifications(req, res);
+      expect(res.status).toHaveBeenLastCalledWith(403);
+      expect(prismaMock.notification.deleteMany).not.toHaveBeenCalled();
+
+      req.internalCaller = 'auth-service';
+      req.body = { olderThanDays: 1 };
+      await notificationController.cleanupAuthSecurityNotifications(req, res);
+      expect(res.status).toHaveBeenLastCalledWith(400);
+      expect(prismaMock.notification.deleteMany).not.toHaveBeenCalled();
     });
   });
 });

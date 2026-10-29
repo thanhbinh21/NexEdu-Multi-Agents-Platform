@@ -6,6 +6,15 @@ NexEdu là nền tảng học công nghệ lấy roadmap làm trung tâm, kế t
 
 ## Quy trình
 
+### Global User-Facing Error & Information Disclosure Policy
+
+Đây là nguồn policy chính thức bắt buộc cho mọi Agent/subagent, mọi role và module: Auth, Payment, Creator, Learning, AI/Agent, Media, Admin và integration; áp dụng cả bugfix, UI mới, exception và API integration.
+
+- User-Facing Message mô tả vấn đề và bước tiếp theo bằng tiếng Việt tự nhiên, nhất quán theo nghiệp vụ. Không đưa raw backend/provider error, exception, stack trace, SQL, đường dẫn server, tên môi trường, database/service/API nội bộ, readiness, provider configuration hoặc kiến trúc lên UI, toast, alert, notification và fallback.
+- Technical Diagnostics dùng mã lỗi ổn định và correlation ID trong kênh có kiểm soát quyền truy cập và retention. Chỉ log metadata được allowlist/redact; không log raw exception/request/provider payload chứa secret, token, OTP, credentials, dữ liệu cá nhân hoặc nhạy cảm. Browser console cũng là bề mặt người dùng.
+- Ánh xạ mã lỗi nghiệp vụ sang thông báo được duyệt; lỗi không biết dùng fallback an toàn có hướng phục hồi. Không dùng blacklist/regex làm bảo đảm duy nhất. Không truyền raw message/error data ra client. Giữ failure status, retry và idempotency; không trả success giả, ẩn control để che lỗi, bypass security/authorization/validation hoặc chỉ đổi câu chữ khi chức năng còn hỏng.
+- Khi implementation/review bắt buộc kiểm tra toast, alert, validation, loading/empty/error states, notification, fallback và logs. Thêm regression tập trung khi có rủi ro disclosure. Provider thật chỉ PASS từ bằng chứng provider thật.
+
 Luồng mặc định: Audit -> Plan -> Sprint/Implement -> Test -> Review. Bỏ qua bước không tạo giá trị cho task. Plan ngắn, giữ trong phiên; chỉ viết spec chi tiết khi work item cần contract rõ. Không mặc định tạo recap, evidence, architecture hoặc disposable-environment document. Chỉ dùng skill/tool phù hợp; không bắt buộc chuỗi skill.
 
 ## Repository Organization & Test Hygiene — Mandatory Agent Rules

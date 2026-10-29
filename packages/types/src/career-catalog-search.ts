@@ -11,6 +11,7 @@ export interface CareerCatalogSearchResult {
 
 export interface CareerCatalogSearchOptions {
   roadmapIds?: readonly string[];
+  roadmapKinds?: Array<'ROLE_BASED' | 'SKILL_BASED'>;
   includeItems?: boolean;
 }
 
@@ -34,10 +35,11 @@ export function searchCareerCatalog(dataset: RoadmapDataset, input: string, limi
   if (query.length < 2 || !Number.isInteger(limit) || limit < 1) return [];
 
   const allowedRoadmaps = options.roadmapIds === undefined ? undefined : new Set(options.roadmapIds);
+  const allowedKinds = new Set(options.roadmapKinds ?? ['SKILL_BASED']);
   const registryNames = careerSkillRegistryNamesForLabel(input.trim());
   const results: Array<CareerCatalogSearchResult & { score: number }> = [];
   for (const roadmap of dataset.roadmaps) {
-    if (roadmap.kind !== 'SKILL_BASED' || (roadmap.status !== 'SUPPORTED' && roadmap.status !== 'PREVIEW')
+    if (!allowedKinds.has(roadmap.kind) || (roadmap.status !== 'SUPPORTED' && roadmap.status !== 'PREVIEW')
       || allowedRoadmaps && !allowedRoadmaps.has(roadmap.id)) continue;
     const exactName = rankRoadmap(roadmap.title, roadmap.slug, query, registryNames);
     const scopeMatch = [...roadmap.scope.inScope, roadmap.scope.audience].some((value) => normalize(value).includes(query));
@@ -46,7 +48,7 @@ export function searchCareerCatalog(dataset: RoadmapDataset, input: string, limi
     if (!score) continue;
     const itemCount = new Set(roadmap.placements.map((placement) => placement.itemId)).size;
     results.push({ kind: 'ROADMAP', id: roadmap.id, label: roadmap.title, itemCount,
-      detail: `Lộ trình kỹ năng · ${itemCount} chủ đề NexEdu`, score });
+      detail: `Lộ trình ${roadmap.kind === 'ROLE_BASED' ? 'nghề nghiệp' : 'kỹ năng'} · ${itemCount} chủ đề NexEdu`, score });
   }
 
   if (options.includeItems !== false) for (const item of dataset.items) {

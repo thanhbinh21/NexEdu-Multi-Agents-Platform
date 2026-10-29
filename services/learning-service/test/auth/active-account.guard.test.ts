@@ -2,7 +2,7 @@ import { HttpException, type ExecutionContext } from '@nestjs/common';
 import { GUARDS_METADATA, MODULE_METADATA } from '@nestjs/common/constants';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdminGuard, AuthGuard, RoleGuard } from '@lms/nestjs-common';
-import { ActiveAccountGuard } from '../../src/auth/active-account.guard.js';
+import { ActiveAccountGuard, assertActiveLearningActor } from '../../src/auth/active-account.guard.js';
 import { AssessmentAttemptController, AssessmentAuthoringController, AssessmentQuizController, AdminAssessmentSupportController } from '../../src/assessment/assessment.controller.js';
 import { PracticeCoachController } from '../../src/coach/practice-coach.controller.js';
 import { FoundationController } from '../../src/foundation/foundation.controller.js';
@@ -37,6 +37,21 @@ describe('ActiveAccountGuard', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
+  });
+
+  it.each([null, undefined, 'not-a-date'])('denies Agent access without verified email (%s)', async emailVerifiedAt => {
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ success: true, code: 200,
+      data: { id: 'learner-1', role: 'LEARNER', status: 'ACTIVE', emailVerifiedAt } }), { status: 200 }));
+    await expect(assertActiveLearningActor({ userId: 'learner-1', userRole: 'LEARNER', traceId: 'agent-verification' }, true))
+      .rejects.toMatchObject({ status: 403 });
+  });
+
+  it.each(['LEARNER', 'CREATOR', 'ADMIN'])('checks current verified Learner eligibility for Agent role %s', async role => {
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ success: true, code: 200,
+      data: { id: 'learner-1', role, status: 'ACTIVE', emailVerifiedAt: '2026-10-27T00:00:00.000Z' } }), { status: 200 }));
+    const check = assertActiveLearningActor({ userId: 'learner-1', userRole: role, traceId: 'agent-role' }, true);
+    if (role === 'LEARNER') await expect(check).resolves.toBeUndefined();
+    else await expect(check).rejects.toMatchObject({ status: 403 });
   });
 
   it('checks the gateway identity with Auth on every request and allows only the current ACTIVE account', async () => {
