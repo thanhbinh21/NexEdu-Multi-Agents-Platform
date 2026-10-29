@@ -362,7 +362,7 @@ function CreatorApplicationForm({ user, isAuthLoading }: {
     authToast(result.serverRevoked ? 'success' : 'warning', 'Đã đăng xuất', result.serverRevoked
       ? 'Phiên đăng nhập đã được kết thúc.'
       : 'Phiên đã được xóa trên thiết bị này. Máy chủ chưa xác nhận thu hồi phiên.');
-    router.push('/register/creator');
+    router.push('/creator/request-access');
   };
 
   if (!isHydrated || isAuthLoading || (isCheckingStatus && canSubmitCreatorApplication)) {
@@ -372,7 +372,7 @@ function CreatorApplicationForm({ user, isAuthLoading }: {
   if (!user) {
     return <Card className="glass-panel border-white/60">
       <CardHeader><CardTitle>Tạo tài khoản Creator để gửi hồ sơ</CardTitle><CardDescription>Creator là tài khoản mới riêng biệt. Sau khi đăng ký, bạn sẽ quay lại đây để bổ sung hồ sơ và chờ Admin cấp credential cho quyền đóng góp.</CardDescription></CardHeader>
-      <CardContent className="flex flex-wrap gap-3"><Button asChild><Link href="/register/creator">Tạo tài khoản Creator</Link></Button><Button asChild variant="outline"><Link href={withReturnIntent('/login', '/creator/apply')}>Đăng nhập tài khoản Creator</Link></Button></CardContent>
+      <CardContent className="flex flex-wrap gap-3"><Button asChild><Link href="/creator/request-access">Gửi yêu cầu Creator</Link></Button><Button asChild variant="outline"><Link href={withReturnIntent('/login', '/creator/apply')}>Đăng nhập tài khoản Creator</Link></Button></CardContent>
     </Card>;
   }
   if (!canSubmitCreatorApplication) return <Card className="glass-panel border-white/60"><CardHeader><CardTitle>Tài khoản Learner không thể chuyển thành Creator</CardTitle><CardDescription>Đăng xuất rồi tạo một tài khoản Creator mới bằng email chưa được NexEdu đăng ký. Tài khoản và lịch sử học hiện tại sẽ được giữ riêng.</CardDescription></CardHeader><CardContent><Button type="button" onClick={() => void leaveLearnerAccount()}>Đăng xuất và tạo tài khoản Creator</Button></CardContent></Card>;

@@ -1,5 +1,24 @@
-import { CreatorLearningPathCatalog } from '@/components/creator-path/creator-learning-path-catalog';
+import type { Metadata } from 'next';
+import { listPublicCreatorLearningPathsAction } from '@/app/actions/creator-learning-path';
+import { DiscoveryLayout } from '@/components/discovery/DiscoveryLayout';
+import { PublicPageShell } from '@/components/shared/public-page';
 
-export default function CreatorLearningPathCatalogPage() {
-  return <CreatorLearningPathCatalog />;
+export const metadata: Metadata = {
+  title: 'Lộ trình Creator | NEXEDU',
+  description: 'Khám phá các lộ trình học tập kết hợp Content do Creator biên soạn.',
+};
+
+export default async function CreatorLearningPathCatalogPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string>>;
+}) {
+  const params = await searchParams;
+  const pathsResult = await listPublicCreatorLearningPathsAction({ q: params.q || undefined, limit: 50 });
+
+  return (
+    <PublicPageShell mainClassName="space-y-8 py-8 md:py-10">
+      <DiscoveryLayout paths={pathsResult.success ? pathsResult.data ?? [] : null} />
+    </PublicPageShell>
+  );
 }

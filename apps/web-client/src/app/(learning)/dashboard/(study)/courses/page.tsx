@@ -92,7 +92,7 @@ export default function MyCoursesPage() {
         variant="workspace"
         actions={
           <Button asChild className="rounded-xl font-bold shadow-xs">
-            <Link href="/courses">Khám phá khóa học</Link>
+            <Link href="/creator-paths">Khám phá Lộ trình Creator</Link>
           </Button>
         }
       />
@@ -168,8 +168,8 @@ export default function MyCoursesPage() {
               icon={BookOpen}
               title="Bạn chưa có khóa học nào"
               description="Khám phá thư viện khóa học để bắt đầu lộ trình học tập của bạn."
-              actionLabel="Khám phá khóa học"
-              actionHref="/courses"
+              actionLabel="Khám phá Lộ trình Creator"
+              actionHref="/creator-paths"
             />
           ) : filtered.length === 0 ? (
             <EmptyState

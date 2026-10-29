@@ -117,6 +117,20 @@ export function getEmailVerificationTemplate(
   );
 }
 
+export function getCreatorInvitationTemplate(invitationUrl: string, code: string, expiresInDays: number): AuthEmailContent {
+  const safeUrl = escapeHtml(invitationUrl);
+  const safeCode = escapeHtml(code);
+  const message = `<p style="margin:0 0 20px;font-size:16px;line-height:1.65;color:#334155;">Admin NexEdu đã duyệt yêu cầu đăng ký tài khoản Creator cho email này.</p>
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 22px;"><tr><td align="center" bgcolor="#2563eb" style="border-radius:8px;">
+  <a href="${safeUrl}" style="display:inline-block;padding:13px 22px;border:1px solid #2563eb;border-radius:8px;font-size:15px;font-weight:700;line-height:1.2;color:#ffffff;text-decoration:none;">Mở biểu mẫu đăng ký Creator</a>
+</td></tr></table>
+<p style="margin:0 0 8px;font-size:14px;line-height:1.6;color:#58677c;">Nhập mã mời sau khi mở biểu mẫu:</p>
+<p style="margin:0 0 18px;padding:15px;background:#f1f7ff;border:1px solid #d6e8ff;border-radius:12px;text-align:center;font-family:monospace;font-size:20px;letter-spacing:2px;color:#174ea6;">${safeCode}</p>
+<p style="margin:0;font-size:14px;line-height:1.6;color:#58677c;">Mã có hiệu lực trong <strong>${expiresInDays} ngày</strong>, chỉ dùng một lần và chỉ áp dụng cho email nhận thư này. Nếu bạn không gửi yêu cầu, hãy bỏ qua email.</p>`;
+  return renderAuthEmail('Lời mời đăng ký Creator NexEdu', message,
+    `Admin đã duyệt yêu cầu đăng ký Creator. Mở biểu mẫu: ${invitationUrl}\nMã mời: ${code}\nMã có hiệu lực trong ${expiresInDays} ngày, chỉ dùng một lần và chỉ áp dụng cho email nhận thư này.`);
+}
+
 export function getPasswordResetTemplate(
   resetUrl: string,
   expiresInMinutes: number,
@@ -211,13 +225,15 @@ export async function sendAuthEmail(input: AuthEmailContent & {
   }
 
   const secure = port === 465 || port === 2465;
+  const isLocalDevSmtp = (process.env.NODE_ENV === 'development' || process.env.NODE_ENV === 'test')
+    && ['localhost', '127.0.0.1', '::1'].includes(host.toLowerCase());
   let authTransport: ReturnType<typeof nodemailer.createTransport>;
   try {
     authTransport = nodemailer.createTransport({
       host,
       port,
       secure,
-      requireTLS: !secure,
+      requireTLS: !secure && !isLocalDevSmtp,
       auth: { user, pass },
       ...AUTH_SMTP_TIMEOUTS,
     });

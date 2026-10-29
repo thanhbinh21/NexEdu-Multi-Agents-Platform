@@ -112,9 +112,9 @@ export async function OrderHistory() {
         <EmptyState
           icon={Wallet}
           title="Bạn chưa có đơn hàng nào"
-          description="Khi mua khóa học, trạng thái thanh toán và mã hóa đơn sẽ xuất hiện tại đây."
-          actionLabel="Khám phá khóa học"
-          actionHref="/courses"
+          description="Khi mua nội dung Creator, trạng thái thanh toán và mã hóa đơn sẽ xuất hiện tại đây."
+          actionLabel="Khám phá Lộ trình Creator"
+          actionHref="/creator-paths"
         />
       )}
 

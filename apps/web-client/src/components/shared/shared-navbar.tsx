@@ -34,7 +34,7 @@ import { withReturnIntent } from '@/lib/return-intent';
 const primaryNavItems: { label: string; href: string; icon?: typeof Sparkles }[] = [
   { label: 'Trang chủ', href: '/' },
   { label: 'Lộ trình', href: '/roadmaps' },
-  { label: 'Nội dung Creator', href: '/courses' },
+  { label: 'Lộ trình Creator', href: '/creator-paths' },
   { label: 'Trợ lý AI', href: '/my-roadmaps/operator', icon: Sparkles },
 ];
 

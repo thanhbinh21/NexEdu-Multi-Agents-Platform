@@ -168,9 +168,9 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
             Quay lại nội dung trước
           </Link>
         ) : (
-          <Link href="/courses" className="inline-flex items-center gap-2 text-sm font-semibold text-muted-foreground hover:text-primary">
+          <Link href="/creator-paths" className="inline-flex items-center gap-2 text-sm font-semibold text-muted-foreground hover:text-primary">
             <ArrowLeft className="size-4" />
-            {course.creatorResourceKind === 'CONTENT' ? 'Quay lại Content' : 'Quay lại danh sách khóa học'}
+            {course.creatorResourceKind === 'CONTENT' ? 'Quay lại Content' : 'Quay lại Lộ trình Creator'}
           </Link>
         )}
         <div className="flex flex-wrap items-center justify-end gap-3">

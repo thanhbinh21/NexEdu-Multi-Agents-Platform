@@ -62,8 +62,8 @@ const navGroups: NavGroup[] = [
     links: [
       { label: 'Người dùng', description: 'Vai trò, trạng thái, tài khoản', href: '/admin/users', icon: Users },
       {
-        label: 'Đơn Creator',
-        description: 'Duyệt hồ sơ trở thành Creator',
+        label: 'Quản lý Creator',
+        description: 'Lời mời đăng ký và duyệt hồ sơ chuyên môn',
         href: '/admin/creator-applications',
         icon: GraduationCap,
       },

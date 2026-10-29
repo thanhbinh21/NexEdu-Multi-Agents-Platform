@@ -40,8 +40,10 @@ function createPrismaMock() {
   const prisma = {
     user: { findMany: vi.fn(), findUnique: vi.fn(), create: vi.fn(), update: vi.fn() },
     authChallenge: { create: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn() },
+    creatorAccessRequest: { findUnique: vi.fn(), updateMany: vi.fn() },
     refreshToken: { create: vi.fn() },
     $executeRawUnsafe: vi.fn(),
+    $executeRaw: vi.fn(),
     $queryRaw: vi.fn(),
     $transaction: vi.fn(),
   };
@@ -69,6 +71,7 @@ function challengeFor(code: string, ticket: string) {
     expiresAt: new Date(Date.now() + 60_000),
     consumedAt: null,
     createdAt: new Date(),
+    updatedAt: new Date(),
   };
 }
 
@@ -84,6 +87,7 @@ describe('Email registration verification', () => {
     prisma.user.findUnique.mockResolvedValue(null);
     prisma.authChallenge.create.mockResolvedValue({ id: 'challenge-1' });
     prisma.authChallenge.updateMany.mockResolvedValue({ count: 1 });
+    prisma.creatorAccessRequest.updateMany.mockResolvedValue({ count: 1 });
     prisma.user.create.mockResolvedValue({
       id: 'user-1', email: 'learner@example.test', name: 'Learner', username: 'learner', avatar: null, role: 'LEARNER',
     });
@@ -180,7 +184,7 @@ describe('Email registration verification', () => {
     prisma.user.findMany.mockResolvedValue([{ id: 'existing-user' }]);
 
     const result = await service.register({
-      email: 'learner@example.test', password: 'a-long-registration-password', name: 'Replacement', accountType: 'CREATOR',
+    email: 'learner@example.test', password: 'a-long-registration-password', name: 'Replacement', accountType: 'LEARNER',
     }, 'trace-existing-email');
 
     expect(result.code).toBe(202);
@@ -189,6 +193,98 @@ describe('Email registration verification', () => {
     expect(prisma.user.create).not.toHaveBeenCalled();
     expect(prisma.user.update).not.toHaveBeenCalled();
     expect(prisma.refreshToken.create).not.toHaveBeenCalled();
+  });
+
+  it('denies Creator registration without a validated invitation ticket', async () => {
+    await expect(service.register({
+      email: 'creator@example.test', password: 'a-long-registration-password', name: 'Creator', accountType: 'CREATOR',
+    }, 'trace-creator-no-invite')).rejects.toMatchObject({
+      status: 403, response: { data: { reason: 'PERMISSION_DENIED' } },
+    });
+    expect(prisma.authChallenge.create).not.toHaveBeenCalled();
+    expect(prisma.user.create).not.toHaveBeenCalled();
+  });
+
+  it('rejects a Creator invitation ticket bound to a different email', async () => {
+    const invitationTicket = 'creator-invitation-ticket-with-enough-entropy-123456';
+    const challenge = challengeFor('000000', invitationTicket);
+    challenge.email = 'other@example.test';
+    challenge.otpHash = null;
+    challenge.payload = {
+      accountType: 'CREATOR', stage: 'INVITATION_VALIDATED', accessRequestId: 'access-1', invitationVersion: 3,
+    };
+    prisma.authChallenge.findUnique.mockResolvedValue(challenge);
+
+    await expect(service.register({
+      email: 'creator@example.test', password: 'a-long-registration-password', name: 'Creator', accountType: 'CREATOR', creatorInvitationTicket: invitationTicket,
+    }, 'trace-creator-wrong-email')).rejects.toMatchObject({ status: 403 });
+    expect(prisma.authChallenge.updateMany).not.toHaveBeenCalled();
+    expect(prisma.authChallenge.create).not.toHaveBeenCalled();
+  });
+
+  it('binds verified Creator account creation to the approved single-use invitation', async () => {
+    const invitationTicket = 'creator-invitation-ticket-with-enough-entropy-123456';
+    const invitationChallenge = challengeFor('000000', invitationTicket);
+    invitationChallenge.otpHash = null;
+    invitationChallenge.expiresAt = new Date(Date.now() + 14 * 60_000);
+    invitationChallenge.payload = {
+      accountType: 'CREATOR', stage: 'INVITATION_VALIDATED', accessRequestId: 'access-1', invitationVersion: 3,
+    };
+    const request = {
+      id: 'access-1', email: 'learner@example.test', status: 'APPROVED', invitationVersion: 3,
+      invitationUsedAt: null, invitationExpiresAt: new Date(Date.now() + 60_000),
+    };
+    const verificationChallenge = {
+      ...invitationChallenge,
+      codeVersion: 2,
+      otpHash: createHmac('sha256', OTP_SECRET).update('REGISTER:challenge-1:2:012345').digest('hex'),
+      payload: { passwordHash: 'stored-hash', name: 'Creator', accountType: 'CREATOR', accessRequestId: 'access-1', invitationVersion: 3 },
+    };
+    prisma.authChallenge.findUnique.mockResolvedValueOnce(invitationChallenge).mockResolvedValue(verificationChallenge);
+    prisma.creatorAccessRequest.findUnique.mockResolvedValue(request);
+    prisma.user.create.mockResolvedValue({
+      id: 'creator-user-1', email: 'learner@example.test', name: 'Creator', username: 'creator', avatar: null, role: 'CREATOR',
+    });
+
+    const pending = await service.register({
+      email: request.email, password: 'a-long-registration-password', name: 'Creator', accountType: 'CREATOR', creatorInvitationTicket: invitationTicket,
+    }, 'trace-creator-register');
+    expect(pending.code).toBe(202);
+    expect(prisma.authChallenge.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ id: invitationChallenge.id, codeVersion: 1 }),
+      data: expect.objectContaining({ codeVersion: 2, payload: expect.objectContaining({ accessRequestId: 'access-1' }) }),
+    }));
+    expect(prisma.authChallenge.create).not.toHaveBeenCalled();
+
+    const verified = await service.verifyEmail({ challengeTicket: invitationTicket, code: '012345', traceId: 'trace-creator-verify' });
+    expect(verified.data).toMatchObject({ user: { id: 'creator-user-1', role: 'CREATOR' } });
+    expect(prisma.creatorAccessRequest.updateMany).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      where: expect.objectContaining({ id: 'access-1', status: 'APPROVED', invitationVersion: 3, invitationUsedAt: null, userId: null }),
+      data: { invitationUsedAt: expect.any(Date) },
+    }));
+    expect(prisma.creatorAccessRequest.updateMany).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      where: expect.objectContaining({ id: 'access-1', status: 'APPROVED', invitationVersion: 3, invitationUsedAt: expect.any(Date), userId: null }),
+      data: { userId: 'creator-user-1' },
+    }));
+    expect(prisma.creatorAccessRequest.updateMany.mock.invocationCallOrder[0]).toBeLessThan(prisma.user.create.mock.invocationCallOrder[0]);
+    expect(prisma.user.create.mock.invocationCallOrder[0]).toBeLessThan(prisma.creatorAccessRequest.updateMany.mock.invocationCallOrder[1]);
+    expect(prisma.$executeRaw.mock.invocationCallOrder[0]).toBeLessThan(prisma.user.findMany.mock.invocationCallOrder.at(-1)!);
+  });
+
+  it('does not create an account when the invitation was claimed by another verification', async () => {
+    const invitationTicket = 'creator-invitation-ticket-with-enough-entropy-123456';
+    const current = {
+      ...challengeFor('012345', invitationTicket),
+      codeVersion: 2,
+      otpHash: createHmac('sha256', OTP_SECRET).update('REGISTER:challenge-1:2:012345').digest('hex'),
+      payload: { passwordHash: 'stored-hash', name: 'Creator', accountType: 'CREATOR', accessRequestId: 'access-1', invitationVersion: 3 },
+    };
+    prisma.authChallenge.findUnique.mockResolvedValue(current);
+    prisma.creatorAccessRequest.updateMany.mockResolvedValue({ count: 0 });
+
+    await expect(service.verifyEmail({ challengeTicket: invitationTicket, code: '012345', traceId: 'trace-creator-already-claimed' }))
+      .rejects.toMatchObject({ status: 400 });
+    expect(prisma.user.create).not.toHaveBeenCalled();
   });
 
   it('resends with a new code version after the cooldown and retains the original 30 minute cap', async () => {
