@@ -22,6 +22,7 @@ import {
 } from './google-oauth.js';
 import { EmailVerificationService } from './email-verification.service';
 import { authException } from './auth-errors';
+import { newPasswordSchema } from './password-policy.js';
 import { reserveLoginAttempt, clearLoginFailures, consumeEmailActionBudget, recordLoginFailure } from './auth-rate-limit';
 
 // ─── Schemas ────────────────────────────────────────────────────────────────────
@@ -40,10 +41,6 @@ const forgotPasswordSchema = z.object({
   email: z.string().trim().toLowerCase().email('Email không hợp lệ'),
 });
 
-const newPasswordSchema = z.string().min(15, 'Password must be at least 15 characters').refine(
-  (value) => Buffer.byteLength(value, 'utf8') <= 72,
-  'Password must be no more than 72 UTF-8 bytes',
-);
 const changePasswordSchema = z.object({ currentPassword: z.string().min(1), newPassword: newPasswordSchema });
 const reauthenticateSchema = z.object({ currentPassword: z.string().min(1) });
 

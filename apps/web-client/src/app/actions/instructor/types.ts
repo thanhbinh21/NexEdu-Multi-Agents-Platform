@@ -23,6 +23,7 @@ export interface BecomeInstructorInput {
   certificateFile?: string;
   cvMediaId?: string;
   certificateMediaId?: string;
+  supportingDocumentMediaIds?: string[];
   identityCard?: string;
   avatar?: string;
   professionalEvidence?: ProfessionalEvidenceDto[];
@@ -59,6 +60,7 @@ export interface InstructorRequestDto {
   certificateFile?: string | null;
   cvMediaId?: string | null;
   certificateMediaId?: string | null;
+  supportingDocumentMediaIds?: string[] | null;
   identityCard?: string | null;
   avatar?: string | null;
   professionalEvidence?: ProfessionalEvidenceDto[] | null;

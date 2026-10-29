@@ -13,6 +13,7 @@ import { storedContributionContext, verifyContributionSupportContext } from '../
 import { lockUserSessions, updatePasswordAndRevokeSessions } from '../auth/session-security';
 import { isAdminEmailAllowed } from '../auth/admin-email-allowlist';
 import { authException } from '../auth/auth-errors';
+import { newPasswordSchema } from '../auth/password-policy.js';
 
 const USER_SELECT = {
   id: true, email: true, name: true, role: true, status: true,
@@ -24,10 +25,7 @@ const VALID_STATUSES = ['ACTIVE', 'BANNED', 'SUSPENDED'] as const;
 const BCRYPT_SALT_ROUNDS = 10;
 
 const updatePasswordSchema = z.object({
-  password: z.string().min(15, 'Password must be at least 15 characters').refine(
-    (value) => Buffer.byteLength(value, 'utf8') <= 72,
-    'Password must be no more than 72 UTF-8 bytes',
-  ),
+  password: newPasswordSchema,
 });
 
 const creatorCredentialCommandSchema = z.object({

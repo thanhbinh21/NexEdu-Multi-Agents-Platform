@@ -10,7 +10,7 @@ import { logoutAction, registerAction } from '@/app/actions/auth';
 import { useAppDispatch, useAppSelector } from '@/lib/redux/hooks';
 import { logout } from '@/lib/redux/authSlice';
 import { useHydrated } from '@/hooks/use-hydrated';
-import { registerSchema, type RegisterInput } from '@/lib/schemas/auth.schema';
+import { PASSWORD_POLICY_HELP_TEXT, registerSchema, type RegisterInput } from '@/lib/schemas/auth.schema';
 import { normalizeReturnIntent, withReturnIntent } from '@/lib/return-intent';
 import { clearGoogleRegisterDraft, readGoogleRegisterDraft } from '@/lib/auth/google-register-draft';
 import { saveRegistrationPending } from '@/lib/auth/registration-pending';
@@ -21,7 +21,7 @@ import { PasswordInput } from './PasswordInput';
 import { CreatorInvitationForm } from './CreatorInvitationForm';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader } from '@/components/ui/card';
-import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
+import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
 import { Input } from '@/components/ui/input';
 import { StatusMessage } from '@/components/ui/status-message';
 import { authToast } from '@/components/ui/toast';
@@ -205,7 +205,7 @@ export default function RegisterForm({ accountType = 'LEARNER' }: { accountType?
                       placeholder="Nguyễn Văn A"
                       className="h-9.5 rounded-lg border border-slate-200/90 bg-white/90 px-3 text-xs shadow-xs transition-all placeholder:text-slate-400 focus-visible:border-blue-600 focus-visible:ring-2 focus-visible:ring-blue-600/20"
                       {...field}
-                      disabled={isLoading || (isCreator && invitationVerified)}
+                      disabled={isLoading}
                     />
                   </FormControl>
                   <FormMessage className="text-[10.5px] font-medium text-destructive" />
@@ -246,12 +246,13 @@ export default function RegisterForm({ accountType = 'LEARNER' }: { accountType?
                     <FormControl>
                       <PasswordInput
                         autoComplete="new-password"
-                        placeholder="Tối thiểu 15 ký tự"
+                        placeholder="Nhập mật khẩu mới"
                         className="h-9.5 rounded-lg border border-slate-200/90 bg-white/90 px-3 text-xs shadow-xs transition-all placeholder:text-slate-400 focus-visible:border-blue-600 focus-visible:ring-2 focus-visible:ring-blue-600/20"
                         {...field}
                         disabled={isLoading}
                       />
                     </FormControl>
+                    <FormDescription className="text-[10px] leading-snug">{PASSWORD_POLICY_HELP_TEXT}</FormDescription>
                     <FormMessage className="text-[10.5px] font-medium text-destructive" />
                   </FormItem>
                 )}

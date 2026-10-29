@@ -128,7 +128,7 @@ describe('AuthService containment policy', () => {
 
   it('denies public Creator registration without an invitation ticket', async () => {
     await expect(service.register({
-      email: 'creator@example.test', password: 'a-long-password-for-registration', name: 'Creator', accountType: 'CREATOR',
+      email: 'creator@example.test', password: 'A-long-password-for-registration1!', name: 'Creator', accountType: 'CREATOR',
     }, 'trace-register')).rejects.toMatchObject({ status: 403 });
 
     expect(prisma.authChallenge.create).not.toHaveBeenCalled();
@@ -140,7 +140,7 @@ describe('AuthService containment policy', () => {
 
   it('returns a pending registration challenge without creating an account or session', async () => {
     const result = await service.register({
-      email: 'learner@example.test', password: 'a-long-password-for-registration', name: 'Learner', accountType: 'LEARNER',
+      email: 'learner@example.test', password: 'A-long-password-for-registration1!', name: 'Learner', accountType: 'LEARNER',
     }, 'trace-register-pending');
 
     expect(result.code).toBe(202);
@@ -378,7 +378,7 @@ describe('AuthService containment policy', () => {
     authMocks.compare.mockResolvedValueOnce(false);
 
     await expect(service.changePassword({ headers: { authorization: 'Bearer access-token', 'x-user-id': 'user-1' } } as any, {
-      currentPassword: 'wrong', newPassword: 'new-password-is-at-least-15',
+      currentPassword: 'wrong', newPassword: 'New-password-123!',
     }, 'trace-change-wrong'))
       .rejects.toMatchObject({ status: 401, response: { data: { reason: 'CURRENT_PASSWORD_INVALID' } } });
     expect(prisma.user.update).not.toHaveBeenCalled();
@@ -392,7 +392,7 @@ describe('AuthService containment policy', () => {
       password: 'old-hash', passwordSetAt: new Date(), emailVerifiedAt: new Date(),
     }).mockResolvedValueOnce({ id: 'user-1', role: 'LEARNER', status: 'ACTIVE' });
     const result = await service.changePassword({ headers: { authorization: 'Bearer access-token', 'x-user-id': 'user-1' } } as any, {
-      currentPassword: 'correct-current', newPassword: 'new-password-is-at-least-15',
+      currentPassword: 'correct-current', newPassword: 'New-password-123!',
     }, 'trace-change-good');
 
     expect(result.success).toBe(true);
@@ -494,7 +494,7 @@ describe('AuthService containment policy', () => {
     prisma.passwordResetToken.updateMany.mockResolvedValue({ count: 1 });
     prisma.user.findUnique.mockResolvedValue({ id: 'user-1', role: 'LEARNER', status: 'ACTIVE' });
 
-    const result = await service.confirmPasswordReset({ token: 'raw-token', newPassword: 'new-password-is-at-least-15' }, 'trace-public-reset');
+    const result = await service.confirmPasswordReset({ token: 'raw-token', newPassword: 'New-password-123!' }, 'trace-public-reset');
 
     expect(result.success).toBe(true);
     expect(prisma.$executeRawUnsafe).toHaveBeenCalledWith(

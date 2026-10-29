@@ -44,7 +44,7 @@ function invalidInvitation(traceId: string): HttpException {
 export class CreatorAccessService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async submitRequest(body: unknown, traceId: string): Promise<ApiResponse<{ accepted: true }>> {
+  async submitRequest(body: unknown, traceId: string): Promise<ApiResponse<{ accepted: true; alreadyRegistered: boolean }>> {
     const parsed = submitSchema.safeParse(body);
     if (!parsed.success) throw authException(400, 'VALIDATION_ERROR', 'Email không hợp lệ.', traceId);
     const email = parsed.data.email;
@@ -54,6 +54,12 @@ export class CreatorAccessService {
       this.prisma.creatorAccessRequest.findUnique({ where: { email }, select: { id: true } }),
       this.prisma.user.findFirst({ where: { email: { equals: email, mode: 'insensitive' } }, select: { id: true } }),
     ]);
+    if (existingUser) {
+      return {
+        success: true, code: 202, message: 'Email này đã được sử dụng. Vui lòng dùng email khác.',
+        data: { accepted: true, alreadyRegistered: true }, trace_id: traceId,
+      };
+    }
     if (!existingRequest && !existingUser) {
       try {
         await withRetry(() => this.prisma.creatorAccessRequest.create({ data: { email } }));
@@ -64,7 +70,7 @@ export class CreatorAccessService {
 
     return {
       success: true, code: 202, message: 'Nếu yêu cầu đủ điều kiện, NexEdu sẽ gửi email sau khi Admin xem xét.',
-      data: { accepted: true }, trace_id: traceId,
+      data: { accepted: true, alreadyRegistered: false }, trace_id: traceId,
     };
   }
 

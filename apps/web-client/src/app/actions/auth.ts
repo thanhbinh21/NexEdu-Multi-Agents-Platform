@@ -231,7 +231,7 @@ export async function registerAction(data: RegisterInput): Promise<AuthResponse>
   }
 }
 
-export async function submitCreatorAccessRequestAction(email: string): Promise<ActionResponse<{ accepted: true }>> {
+export async function submitCreatorAccessRequestAction(email: string): Promise<ActionResponse<{ accepted: true; alreadyRegistered: boolean }>> {
   try {
     await assertSameOriginRequest();
     const normalizedEmail = email.trim().toLowerCase();
@@ -240,7 +240,11 @@ export async function submitCreatorAccessRequestAction(email: string): Promise<A
     }
     const { response, result } = await publicAuthRequest('/creator/access-requests', 'POST', { email: normalizedEmail });
     if (!response.ok || !result.success) return failure(response, result, 'Chưa thể gửi yêu cầu. Vui lòng thử lại.');
-    return { success: true, code: 202, data: { accepted: true }, message: result.message };
+    return {
+      success: true, code: 202,
+      data: { accepted: true, alreadyRegistered: result.data?.alreadyRegistered === true },
+      message: result.message,
+    };
   } catch {
     return { success: false, code: 503, message: 'Không thể kết nối lúc này. Vui lòng thử lại sau.' };
   }
@@ -343,11 +347,6 @@ export async function resendRegistrationEmailAction(): Promise<ActionResponse<{ 
   } catch {
     return { success: false, code: 503, message: 'Chưa thể gửi lại mã xác minh. Vui lòng thử lại sau.' };
   }
-}
-
-export async function cancelRegistrationAction(): Promise<void> {
-  await assertSameOriginRequest();
-  await clearTransientAuthCookie('authRegistration');
 }
 
 export async function restoreSessionAction(): Promise<AuthResponse> {
