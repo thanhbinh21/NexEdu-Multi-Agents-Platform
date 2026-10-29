@@ -16,6 +16,7 @@ describe('AdminService Creator role policy', () => {
     vi.clearAllMocks();
     prisma.user.findUnique.mockResolvedValue({ id: 'user-1', email: 'learner@example.test', role: 'STUDENT' });
     prisma.user.update.mockResolvedValue({ id: 'user-1', email: 'learner@example.test', role: 'CREATOR' });
+    auditMock.writeAuditLog.mockResolvedValue({ id: 'audit-admin-reset' });
   });
 
   afterEach(() => vi.unstubAllEnvs());
@@ -64,6 +65,8 @@ describe('AdminService password reset session revocation', () => {
     $executeRawUnsafe: vi.fn(),
     user: { findUnique: vi.fn(), update: vi.fn() },
     refreshToken: { deleteMany: vi.fn() },
+    authSession: { updateMany: vi.fn() },
+    notificationOutbox: { upsert: vi.fn() },
     passwordResetToken: { updateMany: vi.fn() },
     authChallenge: { updateMany: vi.fn() },
     googleOAuthState: { updateMany: vi.fn() },
@@ -76,9 +79,12 @@ describe('AdminService password reset session revocation', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    tx.user.findUnique.mockResolvedValue({ id: 'creator-1', role: 'CREATOR', status: 'ACTIVE' });
+    tx.user.findUnique.mockResolvedValue({ id: 'creator-1', email: 'creator@example.test', role: 'CREATOR', status: 'ACTIVE' });
     tx.user.update.mockResolvedValue({ id: 'creator-1' });
     tx.refreshToken.deleteMany.mockResolvedValue({ count: 2 });
+    tx.authSession.updateMany.mockResolvedValue({ count: 1 });
+    tx.notificationOutbox.upsert.mockResolvedValue({ id: 'outbox-admin-reset' });
+    auditMock.writeAuditLog.mockResolvedValue({ id: 'audit-admin-reset' });
   });
 
   it('updates the password, revokes refresh tokens, and audits under the shared user lock', async () => {
@@ -93,7 +99,8 @@ describe('AdminService password reset session revocation', () => {
     expect(tx.user.update).toHaveBeenCalledWith({
       where: { id: 'creator-1' }, data: { password: expect.any(String), passwordSetAt: expect.any(Date), authVersion: { increment: 1 } },
     });
-    expect(tx.refreshToken.deleteMany).toHaveBeenCalledWith({ where: { userId: 'creator-1' } });
+    expect(tx.refreshToken.deleteMany).toHaveBeenCalledWith({ where: { userId: 'creator-1', sessionId: null } });
+    expect(tx.authSession.updateMany).toHaveBeenCalledWith({ where: { userId: 'creator-1', revokedAt: null }, data: { revokedAt: expect.any(Date) } });
     expect(tx.passwordResetToken.updateMany).toHaveBeenCalledWith({
       where: { userId: 'creator-1', usedAt: null }, data: { usedAt: expect.any(Date) },
     });
@@ -108,9 +115,25 @@ describe('AdminService password reset session revocation', () => {
     });
     expect(auditMock.writeAuditLog).toHaveBeenCalledWith(expect.objectContaining({
       actorId: 'admin-1', actorRole: 'ADMIN', action: 'USER_PASSWORD_RESET', resourceId: 'creator-1',
-      payload: { passwordReset: true, method: 'ADMIN_RESET' }, traceId: 'trace-password-reset',
+      payload: { passwordReset: true, method: 'ADMIN_RESET', authSecurityEventVersion: 1 }, traceId: 'trace-password-reset',
     }), tx);
+    expect(tx.notificationOutbox.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { eventId: 'audit-admin-reset' },
+      create: expect.objectContaining({
+        recipientUserId: 'creator-1', sourceResourceType: 'USER', sourceResourceId: 'creator-1',
+        metadata: { securityEventType: 'PASSWORD_RESET', recipientEmailSnapshot: 'creator@example.test' },
+      }),
+    }));
     expect(auditMock.deleteSession).toHaveBeenCalledWith('creator-1');
+  });
+
+  it('rejects a common compromised password before starting the reset transaction', async () => {
+    await expect(service.updateUserPassword(
+      'creator-1', { password: 'passwordpassword' }, 'admin-1', 'trace-password-reset-compromised',
+    )).rejects.toMatchObject({ status: 400, response: { data: { reason: 'PASSWORD_POLICY_VIOLATION' } } });
+
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(tx.user.update).not.toHaveBeenCalled();
   });
 
   it('rechecks target role under the lock and preserves Admin credentials', async () => {
@@ -270,6 +293,11 @@ describe('AdminService account status lifecycle', () => {
     $executeRawUnsafe: vi.fn(),
     user: { update: vi.fn() },
     refreshToken: { deleteMany: vi.fn() },
+    authSession: { updateMany: vi.fn() },
+    passwordResetToken: { updateMany: vi.fn() },
+    authChallenge: { updateMany: vi.fn() },
+    googleOAuthState: { updateMany: vi.fn() },
+    googleOAuthHandoff: { updateMany: vi.fn() },
     creatorCredential: credential,
     creatorCredentialDecision: { create: vi.fn() },
   };
@@ -284,6 +312,11 @@ describe('AdminService account status lifecycle', () => {
     prisma.user.findUnique.mockResolvedValue({ id: 'creator-1', email: 'creator@example.test', role: 'CREATOR', status: 'ACTIVE' });
     tx.user.update.mockResolvedValue({ id: 'creator-1', email: 'creator@example.test', role: 'CREATOR', status: 'SUSPENDED' });
     tx.refreshToken.deleteMany.mockResolvedValue({ count: 1 });
+    tx.authSession.updateMany.mockResolvedValue({ count: 1 });
+    tx.passwordResetToken.updateMany.mockResolvedValue({ count: 1 });
+    tx.authChallenge.updateMany.mockResolvedValue({ count: 1 });
+    tx.googleOAuthState.updateMany.mockResolvedValue({ count: 1 });
+    tx.googleOAuthHandoff.updateMany.mockResolvedValue({ count: 1 });
   });
 
   it('suspends account sessions without overwriting the independent Creator credential', async () => {
@@ -295,7 +328,15 @@ describe('AdminService account status lifecycle', () => {
     );
 
     expect(result.data.status).toBe('SUSPENDED');
-    expect(tx.refreshToken.deleteMany).toHaveBeenCalledWith({ where: { userId: 'creator-1' } });
+    expect(tx.user.update).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 'creator-1' }, data: { status: 'SUSPENDED', authVersion: { increment: 1 } },
+    }));
+    expect(tx.refreshToken.deleteMany).toHaveBeenCalledWith({ where: { userId: 'creator-1', sessionId: null } });
+    expect(tx.authSession.updateMany).toHaveBeenCalledWith({ where: { userId: 'creator-1', revokedAt: null }, data: { revokedAt: expect.any(Date) } });
+    expect(tx.passwordResetToken.updateMany).toHaveBeenCalledWith({ where: { userId: 'creator-1', usedAt: null }, data: { usedAt: expect.any(Date) } });
+    expect(tx.authChallenge.updateMany).toHaveBeenCalledWith({ where: { userId: 'creator-1', consumedAt: null }, data: { consumedAt: expect.any(Date) } });
+    expect(tx.googleOAuthState.updateMany).toHaveBeenCalledWith({ where: { userId: 'creator-1', consumedAt: null }, data: { consumedAt: expect.any(Date) } });
+    expect(tx.googleOAuthHandoff.updateMany).toHaveBeenCalledWith({ where: { userId: 'creator-1', consumedAt: null }, data: { consumedAt: expect.any(Date) } });
     expect(auditMock.deleteSession).toHaveBeenCalledWith('creator-1');
     expect(tx.$executeRawUnsafe).toHaveBeenCalledWith(expect.stringContaining('pg_advisory_xact_lock'), 'creator-credential:user:creator-1');
     expect(credential.upsert).not.toHaveBeenCalled();
@@ -315,6 +356,6 @@ describe('AdminService account status lifecycle', () => {
     expect(tx.$executeRawUnsafe).toHaveBeenCalledWith(
       'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', 'auth-session:user:creator-1',
     );
-    expect(tx.refreshToken.deleteMany).toHaveBeenCalledWith({ where: { userId: 'creator-1' } });
+    expect(tx.refreshToken.deleteMany).toHaveBeenCalledWith({ where: { userId: 'creator-1', sessionId: null } });
   });
 });

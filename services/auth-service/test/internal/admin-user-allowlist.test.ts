@@ -5,6 +5,16 @@ import { InternalService } from '../../src/internal/internal.service';
 describe('InternalService Admin identity projection', () => {
   afterEach(() => vi.unstubAllEnvs());
 
+  it('projects email verification from the Auth owner without account secrets', async () => {
+    const account = { id: 'learner-new', email: 'new@nexedu.test', role: 'LEARNER', status: 'ACTIVE',
+      emailVerifiedAt: new Date('2026-10-27T00:00:00.000Z'), password: 'not-for-projection' };
+    const prisma = { user: { findUnique: vi.fn(async ({ select }) =>
+      Object.fromEntries(Object.keys(select).map(key => [key, account[key]]))) } };
+    const response = await new InternalService(prisma as never).getUser(account.id, 'agent-eligibility');
+    expect(response.data.emailVerifiedAt).toEqual(account.emailVerifiedAt);
+    expect(response.data).not.toHaveProperty('password');
+  });
+
   it('returns only allowlisted active Admin recipients', async () => {
     vi.stubEnv('NEXEDU_ADMIN_EMAIL_ALLOWLIST', 'allowed@example.test, reviewer@example.test');
     const admins = [

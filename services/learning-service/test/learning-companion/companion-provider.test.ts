@@ -219,6 +219,13 @@ describe('CompanionProvider', () => {
     expect(prompt).toMatch(/so sánh/i);
     expect(prompt).toMatch(/câu hỏi tiếp theo/i);
     expect(prompt).toMatch(/không.*(?:chạy|thực thi).*code/i);
+    expect(prompt).toMatch(/xuống dòng.*thật/i);
+    expect(prompt).toMatch(/không.*dấu gạch chéo.*n/i);
+    expect(prompt).toMatch(/trong code.*escape/i);
+    expect(prompt).toMatch(/ôn tập.*hỏi từng câu.*đợi người học/i);
+    expect(prompt).toMatch(/không chấm điểm.*bằng chứng học tập chính thức/i);
+    expect(prompt).toMatch(/câu hỏi mơ hồ.*hỏi lại/i);
+    expect(prompt).toMatch(/đổi chủ đề.*dừng nhịp/i);
   });
 
   it('maps one read-only Gemini function and validates answer refs against the supplied passages', async () => {

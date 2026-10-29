@@ -3,7 +3,6 @@ import {
   Catch,
   ExceptionFilter,
   HttpException,
-  HttpStatus,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { logger } from '@lms/logger';
@@ -15,6 +14,14 @@ export class ApiExceptionFilter implements ExceptionFilter {
     const response = ctx.getResponse<Response>();
     const request = ctx.getRequest<Request>();
     const traceId = (request.headers['x-trace-id'] as string) || '';
+
+    const statusCode = exception instanceof HttpException ? exception.getStatus() : 500;
+    if (statusCode >= 500) {
+      logger.error({ traceId, statusCode, method: request.method }, 'REQUEST_FAILED');
+      response.status(statusCode).json({ success: false, code: statusCode,
+        message: 'Không thể hoàn tất yêu cầu lúc này. Vui lòng thử lại sau.', data: null, trace_id: traceId });
+      return;
+    }
 
     if (exception instanceof HttpException) {
       const status = exception.getStatus();
@@ -34,32 +41,18 @@ export class ApiExceptionFilter implements ExceptionFilter {
         return;
       }
 
-      const message =
-        typeof exceptionResponse === 'string'
-          ? exceptionResponse
-          : (exceptionResponse as { message?: string | string[] })?.message || 'Error';
-
       response.status(status).json({
         success: false,
         code: status,
-        message: Array.isArray(message) ? message[0] : message,
+        message: status === 401 ? 'Vui lòng đăng nhập lại để tiếp tục.'
+          : status === 403 ? 'Bạn không có quyền thực hiện thao tác này.'
+          : status === 404 ? 'Không tìm thấy nội dung bạn yêu cầu.'
+          : 'Yêu cầu không thể xử lý. Hãy kiểm tra lại thông tin rồi thử lại.',
         data: null,
         trace_id: traceId,
       });
       return;
     }
-
-    logger.error({ err: exception, url: request.url.split('?')[0], method: request.method }, 'Unhandled error');
-    response.status(HttpStatus.INTERNAL_SERVER_ERROR).json({
-      success: false,
-      code: 500,
-      message:
-        process.env.NODE_ENV === 'production'
-          ? 'Internal Server Error'
-          : (exception as Error)?.message || 'Internal Server Error',
-      data: null,
-      trace_id: traceId,
-    });
   }
 }
 

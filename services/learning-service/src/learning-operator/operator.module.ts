@@ -1,7 +1,7 @@
 import { Module } from '@nestjs/common';
 import { getCacheClient } from '@lms/cache';
 import { AuthGuard } from '@lms/nestjs-common';
-import { ActiveAccountGuard, assertActiveLearningActor } from '../auth/active-account.guard.js';
+import { AgentAccountGuard, assertAgentLearningActor } from '../auth/active-account.guard.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { RoadmapProgressModule } from '../roadmap/roadmap-progress.module.js';
 import { PersonalRoadmapService } from '../roadmap/personal-roadmap.service.js';
@@ -16,10 +16,10 @@ import { OperatorWriteBoundary } from './operator-write-boundary.js';
 import { OperatorRunnerService } from './operator-runner.service.js';
 import { OperatorController } from './operator.controller.js';
 
-@Module({ imports: [RoadmapProgressModule], controllers: [OperatorController], providers: [AuthGuard, ActiveAccountGuard,
+@Module({ imports: [RoadmapProgressModule], controllers: [OperatorController], providers: [AuthGuard, AgentAccountGuard,
   { provide: OperatorTaskService, inject: [PrismaService], useFactory: (prisma: PrismaService) => new OperatorTaskService(prisma, loadOperatorPolicy()) },
   { provide: OperatorWriteBoundary, inject: [PrismaService, PersonalRoadmapService, OperatorTaskService],
-    useFactory: (prisma: PrismaService, owner: PersonalRoadmapService, tasks: OperatorTaskService) => new OperatorWriteBoundary(prisma, owner, tasks.policy, assertActiveLearningActor) },
+    useFactory: (prisma: PrismaService, owner: PersonalRoadmapService, tasks: OperatorTaskService) => new OperatorWriteBoundary(prisma, owner, tasks.policy, assertAgentLearningActor) },
   { provide: OperatorRunnerService, inject: [OperatorTaskService, PersonalRoadmapService, OperatorWriteBoundary],
     useFactory: (tasks: OperatorTaskService, owner: PersonalRoadmapService, boundary: OperatorWriteBoundary) => {
       const policy = loadOperatorPolicy();
@@ -28,7 +28,7 @@ import { OperatorController } from './operator.controller.js';
         ? new GeminiOperatorProvider(policy, fetch, undefined, undefined, new RedisGeminiQuotaStore(() => getCacheClient()))
         : new OperatorProvider(policy);
       return new OperatorRunnerService(tasks, new OperatorTools(owner), provider, boundary,
-        assertActiveLearningActor, config ? new OperatorBudgetService(tasks.prisma, config) : undefined);
+        assertAgentLearningActor, config ? new OperatorBudgetService(tasks.prisma, config) : undefined);
     } },
   ],
   exports: [OperatorTaskService],

@@ -7,7 +7,7 @@ export const loginSchema = z.object({
 });
 
 export const newPasswordSchema = z.string()
-  .min(15, 'Mật khẩu mới cần ít nhất 15 ký tự.')
+  .refine((password) => Array.from(password).length >= 15, 'Mật khẩu mới cần ít nhất 15 ký tự Unicode (đếm theo code point).')
   .refine((password) => new TextEncoder().encode(password).byteLength <= 72, 'Mật khẩu không vượt quá 72 byte UTF-8.');
 
 export const registerSchema = z.object({

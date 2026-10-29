@@ -5,7 +5,7 @@ import {
   createCompanionConversationRequestSchema,
   createCompanionTurnRequestSchema,
   cancelCompanionTurnRequestSchema,
-  createCompanionRoadmapActionRequestSchema,
+  companionRoadmapActionRequestSchema,
   initCompanionAttachmentRequestSchema,
   completeCompanionAttachmentRequestSchema,
 } from '@lms/types';
@@ -47,7 +47,7 @@ export async function companionCommand(request: NextRequest, kind: 'create' | 't
 }
 export async function companionRoadmapAction(request: NextRequest, conversationId: string) {
   if (!uuid.safeParse(conversationId).success) return invalid();
-  const parsed = await parseOperatorBody(request, createCompanionRoadmapActionRequestSchema);
+  const parsed = await parseOperatorBody(request, companionRoadmapActionRequestSchema);
   if ('response' in parsed) return parsed.response;
   return proxy(request, `${prefix}/conversations/${conversationId}/actions/roadmap`, 'POST', parsed.data);
 }

@@ -69,6 +69,13 @@ describe('Learning Companion shared contracts', () => {
       mode: 'PRACTICE', practice: { count: 3, format: 'MCQ' } }).success).toBe(true);
   });
 
+  it('accepts strict public Role roadmap refs while preserving the Skill roadmap ref', () => {
+    expect(companionContextRefSchema.safeParse({ kind: 'PUBLIC_ROADMAP', id: 'backend-engineer' }).success).toBe(true);
+    expect(companionContextRefSchema.safeParse({ kind: 'SKILL_ROADMAP', id: 'sql-basics' }).success).toBe(true);
+    expect(companionContextRefSchema.safeParse({ kind: 'PUBLIC_ROADMAP', id: 'backend-engineer', title: 'client title' }).success).toBe(false);
+    expect(companionContextRefSchema.safeParse({ kind: 'PUBLIC_ROADMAP', id: 'x' }).success).toBe(false);
+  });
+
   it('keeps preview metadata bounded and practice keys out of unrevealed projections', () => {
     const ref = { kind: 'ITEM', id: 'java-basics' } as const;
     expect(companionContextResolutionSchema.safeParse({ contexts: [{ ref, title: 'Java basics', scope: 'Classes and objects',
@@ -212,6 +219,29 @@ describe('Learning Companion shared contracts', () => {
     expect(companionAnswerSchema.safeParse({ ...answer, blocks: [{ ...answer.blocks[0], text: 'x'.repeat(12_001) }] }).success).toBe(false);
     expect(companionAnswerSchema.safeParse({ ...answer, relatedResources: [...answer.relatedResources, { ...answer.relatedResources[0], resourceId: 'sql-docs-copy' }] }).success).toBe(false);
     expect(companionAnswerSchema.safeParse({ ...answer, modelSource: {} }).success).toBe(false);
+  });
+
+  it('validates bounded related learning cards and preserves answers without the optional field', () => {
+    const card = { kind: 'ROADMAP', roadmapId: 'backend-role', slug: 'backend-engineer', title: 'Backend Engineer',
+      href: '/roadmaps/backend-engineer', reason: 'Matches your Role roadmap question' } as const;
+    const answer = { groundingStatus: 'GENERAL', blocks: [{ text: 'Try this path.', evidence: 'GENERAL', citationRefs: [] }],
+      supportingSources: [], relatedResources: [] };
+    const bundle = { query: 'backend', passages: [], relatedResources: [], retrievalReason: 'NO_MATCH' } as const;
+    expect(companionAnswerSchema.safeParse({ ...answer, relatedLearning: [card] }).success).toBe(true);
+    expect(companionKnowledgeBundleSchema.safeParse({ ...bundle, relatedLearning: [card] }).success).toBe(true);
+    expect(companionAnswerSchema.safeParse(answer).success).toBe(true);
+    expect(companionKnowledgeBundleSchema.safeParse(bundle).success).toBe(true);
+    expect(companionAnswerSchema.safeParse({ ...answer, relatedLearning: [{ ...card, href: 'https://example.test/roadmaps/backend-engineer' }] }).success).toBe(false);
+    expect(companionKnowledgeBundleSchema.safeParse({ ...bundle, relatedLearning: [{ ...card, href: '/roadmaps/other' }] }).success).toBe(false);
+    expect(companionAnswerSchema.safeParse({ ...answer, relatedLearning: [card, { ...card, kind: 'SKILL' }] }).success).toBe(false);
+    expect(companionAnswerSchema.safeParse({ ...answer, relatedLearning: [card, { ...card, roadmapId: 'backend-role-copy' }] }).success).toBe(false);
+    expect(companionAnswerSchema.safeParse({ ...answer, relatedLearning: [card, card, card, card] }).success).toBe(false);
+  });
+
+  it('projects only the server-owned catalog lookup purpose marker', () => {
+    const turn = { turnId, sequence: 1, status: 'COMPLETED', revision: 1, createdAt: '2026-10-25T00:00:00.000Z' };
+    expect(companionTurnViewSchema.safeParse({ ...turn, answerPurpose: 'CATALOG_LOOKUP' }).success).toBe(true);
+    expect(companionTurnViewSchema.safeParse({ ...turn, answerPurpose: 'GENERAL_CHAT' }).success).toBe(false);
   });
 
   it('rejects unsafe card URLs and unknown bundle fields', () => {

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { googleOAuthFailureHref, loginDestination, normalizeReturnIntent } from '@lms/types';
-import { buildAuthSessionCookieEntries, refreshAuthSession } from '@/lib/auth/server-session';
+import { buildAuthSessionCookieEntries } from '@/lib/auth/server-session';
 import { buildGoogleSessionCookieHeaders } from '@/lib/auth/google-auth-cookie';
 
 const gatewayUrl = process.env.GATEWAY_URL || 'http://localhost:8000';
@@ -46,13 +46,12 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 
   const isLink = request.nextUrl.searchParams.get('oauthLink') === '1';
   const isReauth = request.nextUrl.searchParams.get('oauthReauth') === '1';
-  let accessToken = request.cookies.get('accessToken')?.value;
+  const accessToken = request.cookies.get('accessToken')?.value;
   if (isLink || isReauth) {
     const payload = accessToken ? decodeTokenPayload(accessToken) : null;
     if (!accessToken || !payload?.exp || payload.exp * 1000 <= Date.now() + 30_000) {
-      try { accessToken = await refreshAuthSession(); } catch { accessToken = undefined; }
+      return callbackFailure(request, oauthCookieName);
     }
-    if (!accessToken) return callbackFailure(request, oauthCookieName);
   }
 
   try {
@@ -64,6 +63,8 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       },
       body: JSON.stringify({ handoff }),
       cache: 'no-store',
+      redirect: 'error',
+      signal: AbortSignal.timeout(12_000),
     });
     const result = await exchange.json();
     const data = result?.data;

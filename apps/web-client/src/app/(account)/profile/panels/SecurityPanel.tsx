@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { CheckCircle2, KeyRound, Loader2, MailCheck, ShieldCheck } from 'lucide-react';
 import {
@@ -10,11 +10,12 @@ import {
   requestEmailVerificationAction,
   requestPasswordSetupAction,
   resendAccountEmailVerificationAction,
+  refreshSessionIfNeededAction,
   startGoogleLinkAction,
   startGoogleReauthenticationAction,
   verifyAccountEmailAction,
 } from '@/app/actions/auth';
-import { useAppDispatch, useAppSelector } from '@/lib/redux/hooks';
+import { useAppDispatch, useAppSelector, useAppStore } from '@/lib/redux/hooks';
 import { logout } from '@/lib/redux/authSlice';
 import { logoutAction } from '@/app/actions/auth';
 import { googleOAuthErrorMessage, googleOAuthSuccessMessage } from '@/lib/auth/google-auth-ui';
@@ -24,6 +25,8 @@ import { authToast } from '@/components/ui/toast';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { SessionHistoryPanel } from './SessionHistoryPanel';
+import { AuthSessionLockUnavailable, withAuthSessionLock, withVerifiedAuthSession } from '@/components/auth/auth-session-restore';
 
 type SecurityState = {
   emailVerifiedAt: string | null;
@@ -43,6 +46,7 @@ function remainingSeconds(value: string | undefined, now: number): number {
 export function SecurityPanel() {
   const { user } = useAppSelector((state) => state.auth);
   const dispatch = useAppDispatch();
+  const store = useAppStore();
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -63,24 +67,40 @@ export function SecurityPanel() {
   const [oauthReauthReady] = useState(() => oauthStatus === 'google_reauthenticated');
   const reauthReady = passwordReauthReady || oauthReauthReady;
   const [reauthPassword, setReauthPassword] = useState('');
+  const mountedRef = useRef(false);
 
-  useEffect(() => {
-    let active = true;
-    getSecurityStateAction().then((result) => {
-      if (!active) return;
+  const loadSecurity = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const result = await getSecurityStateAction();
+      if (!mountedRef.current) return;
       if (result.success && result.data) {
         setSecurity(result.data);
-        setError('');
       } else {
         setError(result.message || 'Không thể tải cài đặt bảo mật. Hãy thử lại.');
       }
-      setLoading(false);
-    }).catch(() => {
-      if (!active) return;
+    } catch {
+      if (!mountedRef.current) return;
       setError('Không thể tải cài đặt bảo mật. Hãy thử lại.');
-      setLoading(false);
+    } finally {
+      if (mountedRef.current) setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    mountedRef.current = true;
+    getSecurityStateAction().then((result) => {
+      if (!active) return;
+      if (result.success && result.data) setSecurity(result.data);
+      else setError(result.message || 'Không thể tải cài đặt bảo mật. Hãy thử lại.');
+    }).catch(() => {
+      if (active) setError('Không thể tải cài đặt bảo mật. Hãy thử lại.');
+    }).finally(() => {
+      if (active) setLoading(false);
     });
-    return () => { active = false; };
+    return () => { active = false; mountedRef.current = false; };
   }, []);
   useEffect(() => {
     const initialTick = window.setTimeout(() => setNow(Date.now()), 0);
@@ -120,8 +140,19 @@ export function SecurityPanel() {
         return;
       }
       authToast('success', 'Đã đổi mật khẩu', 'Đăng nhập lại bằng mật khẩu mới để tiếp tục.');
-      await logoutAction();
-      dispatch(logout());
+      try {
+        await withAuthSessionLock(async () => {
+          await logoutAction();
+          dispatch(logout());
+        });
+      } catch (error) {
+        if (error instanceof AuthSessionLockUnavailable) {
+          await logoutAction();
+          dispatch(logout());
+        } else {
+          throw error;
+        }
+      }
       router.replace('/login');
     } catch {
       const message = 'Không thể đổi mật khẩu. Vui lòng thử lại.';
@@ -230,7 +261,11 @@ export function SecurityPanel() {
     setBusy(true);
     setError('');
     try {
-      const result = await startGoogleLinkAction('/profile?tab=security');
+      const result = await withVerifiedAuthSession(
+        store,
+        refreshSessionIfNeededAction,
+        () => startGoogleLinkAction('/profile?tab=security'),
+      );
       if (!result.success || !result.authorizationUrl) {
         setError(result.message || 'Chưa thể bắt đầu liên kết Google.');
         authToast('error', 'Chưa thể liên kết Google', result.message);
@@ -273,7 +308,11 @@ export function SecurityPanel() {
     setBusy(true);
     setError('');
     try {
-      const result = await startGoogleReauthenticationAction();
+      const result = await withVerifiedAuthSession(
+        store,
+        refreshSessionIfNeededAction,
+        startGoogleReauthenticationAction,
+      );
       if (!result.success || !result.authorizationUrl) {
         setError(result.message || 'Chưa thể xác nhận tài khoản Google.');
         authToast('error', 'Chưa thể xác nhận lại', result.message);
@@ -294,7 +333,14 @@ export function SecurityPanel() {
 
   return (
     <div className="space-y-5">
-      {error && <StatusMessage type="error" message={error} />}
+      {error && !security ? (
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0 flex-1"><StatusMessage type="error" message={error} /></div>
+          <Button type="button" variant="outline" className="rounded-xl" disabled={loading} onClick={() => void loadSecurity()}>
+            {loading ? 'Đang tải…' : 'Thử lại'}
+          </Button>
+        </div>
+      ) : error ? <StatusMessage type="error" message={error} /> : null}
       {loading ? <p role="status" className="text-sm text-muted-foreground">Đang tải cài đặt bảo mật…</p> : null}
 
       <Card className="auth-glass-panel glass-panel rounded-2xl border-white/60">
@@ -327,12 +373,16 @@ export function SecurityPanel() {
                     className="h-12 rounded-xl bg-white/70 font-mono tracking-[0.3em]"
                     disabled={busy || expirySeconds === 0}
                   />
-                  <p className="text-xs text-muted-foreground">{expirySeconds > 0 ? `Mã hết hạn sau ${Math.floor(expirySeconds / 60)}:${String(expirySeconds % 60).padStart(2, '0')}.` : 'Mã đã hết hạn. Hãy gửi mã mới.'}</p>
+                  <p className="text-xs text-muted-foreground">{expirySeconds > 0 ? `Mã hết hạn sau ${Math.floor(expirySeconds / 60)}:${String(expirySeconds % 60).padStart(2, '0')}.` : 'Mã đã hết hạn. Hãy yêu cầu mã mới.'}</p>
                   <div className="flex flex-wrap gap-2">
                     <Button type="submit" className="rounded-xl" disabled={busy || emailCode.length !== 6 || expirySeconds === 0}>Xác minh email</Button>
-                    <Button type="button" variant="outline" className="rounded-xl" onClick={() => void resendEmailVerification()} disabled={busy || resendSeconds > 0}>
-                      {resendSeconds > 0 ? `Gửi lại sau ${resendSeconds}s` : 'Gửi lại mã'}
-                    </Button>
+                    {expirySeconds > 0 ? (
+                      <Button type="button" variant="outline" className="rounded-xl" onClick={() => void resendEmailVerification()} disabled={busy || resendSeconds > 0}>
+                        {resendSeconds > 0 ? `Gửi lại sau ${resendSeconds}s` : 'Gửi lại mã'}
+                      </Button>
+                    ) : (
+                      <Button type="button" variant="outline" className="rounded-xl" onClick={() => void startEmailVerification()} disabled={busy}>Yêu cầu mã mới</Button>
+                    )}
                   </div>
                 </form>
               ) : (
@@ -378,7 +428,9 @@ export function SecurityPanel() {
           </div>
         </CardHeader>
         <CardContent className="space-y-4 p-5 pt-2 sm:p-6 sm:pt-2">
-          {security?.googleLinked ? (
+          {loading || !security ? (
+            <p role={loading ? 'status' : 'alert'} className="text-sm text-muted-foreground">{loading ? 'Đang tải trạng thái Google…' : 'Chưa thể xác định trạng thái Google. Hãy thử tải lại cài đặt bảo mật.'}</p>
+          ) : security.googleLinked ? (
             <p className="flex items-center gap-2 text-sm font-medium text-emerald-700"><CheckCircle2 className="size-4" aria-hidden="true" />Google đã liên kết với tài khoản này.</p>
           ) : reauthReady ? (
             <>
@@ -400,15 +452,14 @@ export function SecurityPanel() {
         </CardContent>
       </Card>
 
-      <Card className="auth-glass-panel glass-panel rounded-2xl border-white/60">
-        <CardHeader className="p-5 sm:p-6">
-          <div className="flex items-start gap-3">
-            <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-700"><ShieldCheck className="size-5" aria-hidden="true" /></div>
-            <div className="space-y-1"><CardTitle className="text-lg font-bold">Phiên đăng nhập</CardTitle><CardDescription>Email tài khoản: {user?.email}</CardDescription></div>
-          </div>
-        </CardHeader>
-        <CardContent className="px-5 pb-5 pt-0 text-sm text-muted-foreground sm:px-6 sm:pb-6">Phiên được gia hạn khi cần. Đăng xuất sẽ thu hồi tất cả phiên đăng nhập của bạn.</CardContent>
-      </Card>
+      <SessionHistoryPanel
+        key={user?.id ?? 'signed-out'}
+        accountId={user?.id ?? null}
+        securityLoaded={Boolean(security)}
+        hasPassword={security?.hasPassword ?? false}
+        googleLinked={security?.googleLinked ?? false}
+        googleReauthenticated={oauthStatus === 'google_reauthenticated'}
+      />
     </div>
   );
 }

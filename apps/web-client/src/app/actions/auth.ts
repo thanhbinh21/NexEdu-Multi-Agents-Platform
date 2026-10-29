@@ -3,7 +3,7 @@
 import { loginSchema, registerSchema, newPasswordSchema, type LoginInput, type RegisterInput } from '@/lib/schemas/auth.schema';
 import { callApi } from '@/lib/server/api-client';
 import { normalizeReturnIntent } from '@/lib/return-intent';
-import { googleOAuthPkceCookieName } from '@lms/types';
+import { googleOAuthPkceCookieName, type AuthSecurityHistory, type AuthSessionList, type AuthSessionRevocation } from '@lms/types';
 import {
   assertSameOriginRequest,
   clearAuthSessionCookies,
@@ -37,6 +37,7 @@ type AuthResponse = {
   message?: string;
   user?: AuthUser;
   sessionRevision?: string;
+  accessTokenExpiresAt?: number;
   verificationRequired?: boolean;
   maskedEmail?: string;
   expiresAt?: string;
@@ -103,7 +104,11 @@ async function getUsableAccessToken(): Promise<string | undefined> {
   const accessToken = await readAuthCookie('accessToken');
   const payload = accessToken ? decodeTokenPayload(accessToken) : null;
   if (accessToken && payload?.exp && payload.exp * 1000 > Date.now() + 30_000) return accessToken;
-  return refreshAuthSession();
+  return undefined;
+}
+
+async function getLogoutAccessToken(): Promise<string | undefined> {
+  return await getUsableAccessToken() ?? await refreshAuthSession();
 }
 
 async function readResponse(response: Response): Promise<AuthEnvelope> {
@@ -112,7 +117,8 @@ async function readResponse(response: Response): Promise<AuthEnvelope> {
   return {
     ...(typeof parsed.success === 'boolean' ? { success: parsed.success } : {}),
     ...(typeof parsed.code === 'number' ? { code: parsed.code } : {}),
-    ...(typeof parsed.message === 'string' ? { message: parsed.message } : {}),
+    ...(typeof parsed.message === 'string' ? { message: response.status >= 500
+      ? 'Không thể hoàn tất yêu cầu lúc này. Vui lòng thử lại sau.' : parsed.message } : {}),
     ...(asRecord(parsed.data) ? { data: asRecord(parsed.data)! } : {}),
   };
 }
@@ -137,10 +143,15 @@ async function publicAuthRequest(path: string, method: string, body: unknown): P
   return { response, result: await readResponse(response) };
 }
 
-async function protectedAuthRequest(path: string, method: string, body: unknown, checkOrigin = true) {
+async function protectedAuthRequest(
+  path: string,
+  method: string,
+  body: unknown,
+  checkOrigin = true,
+): Promise<{ response: Response | undefined; result: AuthEnvelope | null; accessToken: string | undefined }> {
   if (checkOrigin) await assertSameOriginRequest();
   const accessToken = await getUsableAccessToken();
-  if (!accessToken) return { response: undefined, result: null, accessToken: undefined };
+  if (!accessToken) return { response: undefined, result: { success: false, code: 401, message: 'Session expired.' }, accessToken: undefined };
 
   const response = await fetch(`${GATEWAY_URL}${AUTH_PREFIX}${path}`, {
     method,
@@ -160,6 +171,7 @@ function maskEmail(email: string): string {
 
 function authSessionResponse(result: AuthEnvelope, accessToken: string): AuthResponse {
   const user = normalizeUserFromApi(result.data?.user);
+  const expiresAt = decodeTokenPayload(accessToken)?.exp;
   if (!user || typeof result.data?.refreshToken !== 'string' || !normalizeSessionMetadata(result.data.session)) {
     return { success: false, code: 502, message: 'Không thể khởi tạo phiên đăng nhập. Vui lòng thử lại.' };
   }
@@ -168,6 +180,7 @@ function authSessionResponse(result: AuthEnvelope, accessToken: string): AuthRes
     code: 200,
     user,
     sessionRevision: getSessionRevision(accessToken),
+    ...(expiresAt ? { accessTokenExpiresAt: expiresAt * 1000 } : {}),
   };
 }
 
@@ -280,7 +293,26 @@ export async function restoreSessionAction(): Promise<AuthResponse> {
   }
   const user = normalizeUserFromApi(result.data.user);
   if (!user) return { success: false, code: 502, message: 'Không thể khôi phục phiên đăng nhập.' };
-  return { success: true, code: 200, user, sessionRevision: result.data.sessionRevision };
+  const expiresAt = decodeTokenPayload(await readAuthCookie('accessToken') || '')?.exp;
+  return {
+    success: true, code: 200, user, sessionRevision: result.data.sessionRevision,
+    ...(expiresAt ? { accessTokenExpiresAt: expiresAt * 1000 } : {}),
+  };
+}
+
+export async function refreshSessionIfNeededAction(): Promise<AuthResponse> {
+  try {
+    await assertSameOriginRequest();
+    const accessToken = await readAuthCookie('accessToken');
+    const expiresAt = accessToken ? decodeTokenPayload(accessToken)?.exp : undefined;
+    if (!expiresAt || expiresAt * 1000 <= Date.now() + 60_000) {
+      const refreshedToken = await refreshAuthSession();
+      if (!refreshedToken) return { success: false, code: 401, message: 'Session expired. Please login again.' };
+    }
+    return await restoreSessionAction();
+  } catch {
+    return { success: false, code: 503, message: 'Authentication temporarily unavailable. Please retry.' };
+  }
 }
 
 export async function forceRefreshSessionAction(): Promise<AuthResponse> {
@@ -317,7 +349,7 @@ export async function logoutAction(): Promise<{ success: true; serverRevoked: bo
   await assertSameOriginRequest();
   let serverRevoked = false;
   try {
-    const accessToken = await getUsableAccessToken();
+    const accessToken = await getLogoutAccessToken();
     if (accessToken) {
       const response = await fetch(`${GATEWAY_URL}${AUTH_PREFIX}/logout`, {
         method: 'POST',
@@ -380,6 +412,79 @@ export async function getSecurityStateAction(): Promise<ActionResponse<{
     googleLinked: boolean;
   }>('/auth/security', { method: 'GET' }, true);
   return { success: result.success, code: result.code, message: result.message, data: result.data ?? undefined };
+}
+
+function securityPageQuery(cursor: string | null | undefined, limit: number): URLSearchParams | null {
+  if (!Number.isInteger(limit) || limit < 1 || limit > 50
+    || (cursor != null && (typeof cursor !== 'string' || cursor.length > 2048))) return null;
+  const query = new URLSearchParams({ limit: String(limit) });
+  if (cursor) query.set('cursor', cursor);
+  return query;
+}
+
+async function getSecurityPageAction<T>(path: string, cursor: string | null | undefined, limit: number): Promise<ActionResponse<T>> {
+  const query = securityPageQuery(cursor, limit);
+  if (!query) return { success: false, code: 400, message: 'Yêu cầu phân trang không hợp lệ.' };
+  try {
+    const { response, result } = await protectedAuthRequest(`${path}?${query}`, 'GET', undefined);
+    if (!response?.ok || !result?.success || !result.data) return failure(response, result, 'Không thể tải dữ liệu bảo mật. Vui lòng thử lại.');
+    return { success: true, code: response.status, data: result.data as T };
+  } catch {
+    return { success: false, code: 503, message: 'Không thể tải dữ liệu bảo mật. Vui lòng thử lại.' };
+  }
+}
+
+export async function getAuthSessionsAction(cursor?: string | null, limit = 20): Promise<ActionResponse<AuthSessionList>> {
+  return getSecurityPageAction<AuthSessionList>('/sessions', cursor, limit);
+}
+
+export async function getAuthSecurityHistoryAction(cursor?: string | null, limit = 20): Promise<ActionResponse<AuthSecurityHistory>> {
+  return getSecurityPageAction<AuthSecurityHistory>('/security/history', cursor, limit);
+}
+
+function normalizeSessionRevocation(value: Record<string, unknown> | undefined): AuthSessionRevocation | null {
+  if (value?.revoked !== true || typeof value.currentSessionRevoked !== 'boolean'
+    || !Number.isInteger(value.accessResidualSeconds) || (value.accessResidualSeconds as number) < 0
+    || (value.accessResidualSeconds as number) > 900) return null;
+  return {
+    revoked: true,
+    currentSessionRevoked: value.currentSessionRevoked,
+    accessResidualSeconds: value.accessResidualSeconds as number,
+  };
+}
+
+async function revokeAuthSessions(path: string): Promise<ActionResponse<AuthSessionRevocation>> {
+  try {
+    await assertSameOriginRequest();
+    const reauthTicket = await readAuthCookie('authReauth');
+    if (!reauthTicket) return { success: false, code: 401, message: 'Hãy xác nhận lại danh tính trước khi thu hồi phiên.' };
+
+    let response: Response | undefined;
+    let result: AuthEnvelope | null = null;
+    try {
+      ({ response, result } = await protectedAuthRequest(path, 'POST', { reauthTicket }, false));
+    } finally {
+      await clearTransientAuthCookie('authReauth');
+    }
+
+    const revocation = normalizeSessionRevocation(result?.data);
+    if (!response?.ok || !result?.success || !revocation) {
+      return failure(response, result, 'Không thể xác nhận việc thu hồi phiên. Hãy kiểm tra trạng thái rồi thử lại.');
+    }
+    if (revocation.currentSessionRevoked) await clearAuthSessionCookies();
+    return { success: true, code: response.status, data: revocation };
+  } catch {
+    return { success: false, code: 503, message: 'Không thể thu hồi phiên lúc này. Vui lòng thử lại.' };
+  }
+}
+
+export async function revokeAuthSessionAction(sessionId: string): Promise<ActionResponse<AuthSessionRevocation>> {
+  if (typeof sessionId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(sessionId)) return { success: false, code: 400, message: 'Mã phiên không hợp lệ.' };
+  return revokeAuthSessions(`/sessions/${encodeURIComponent(sessionId)}/revoke`);
+}
+
+export async function revokeAllAuthSessionsAction(): Promise<ActionResponse<AuthSessionRevocation>> {
+  return revokeAuthSessions('/sessions/revoke-all');
 }
 
 export async function requestPasswordSetupAction(): Promise<ActionResponse<{ accepted: true }>> {

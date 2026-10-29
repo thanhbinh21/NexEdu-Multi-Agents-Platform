@@ -13,7 +13,8 @@ export default async function LearningOperatorPage({ searchParams }: { searchPar
     ? {kind: params.contextKind, courseId: params.courseId, lessonId: params.lessonId}
     : {kind: params.contextKind, id: params.id});
   const returnTo = normalizeReturnIntent(typeof params.returnTo === 'string' ? params.returnTo : undefined);
-  if (!taskId && params.view !== 'tasks') return <LearningCompanionPanel initialConversationId={conversationId} {...(context.success ? {preselect: context.data} : {})} {...(returnTo ? {returnTo} : {})} />;
   const result = await getRoadmapCatalog();
-  return <LearningOperatorPanel initialTaskId={taskId} dataset={result.success ? result.data?.dataset ?? null : null} />;
+  const catalog = result.success ? result.data ?? null : null;
+  if (!taskId && params.view !== 'tasks') return <LearningCompanionPanel initialConversationId={conversationId} catalog={catalog} {...(context.success ? {preselect: context.data} : {})} {...(returnTo ? {returnTo} : {})} />;
+  return <LearningOperatorPanel initialTaskId={taskId} dataset={catalog?.dataset ?? null} />;
 }

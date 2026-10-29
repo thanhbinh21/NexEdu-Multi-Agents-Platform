@@ -41,6 +41,7 @@ export const sendEmail = async (to: string, subject: string, html: string) => {
 export type AuthEmailContent = { subject: string; text: string; html: string };
 export type EmailVerificationPurpose = 'REGISTER' | 'EMAIL_VERIFY';
 export type PasswordEmailPurpose = 'PASSWORD_RESET' | 'PASSWORD_SETUP';
+export type AuthSecurityAlertEventType = 'PASSWORD_CHANGED' | 'PASSWORD_SET' | 'PASSWORD_RESET' | 'GOOGLE_LINKED' | 'REFRESH_REUSE';
 export type AuthEmailFailureReason =
   | 'AUTH_EMAIL_REJECTED'
   | 'AUTH_EMAIL_DELIVERY_UNCERTAIN'
@@ -138,6 +139,42 @@ export function getPasswordResetTemplate(
     message,
     `${isSetup ? 'Thiết lập' : 'Đặt lại'} mật khẩu bằng liên kết sau:\n${resetUrl}\nLiên kết có hiệu lực trong ${expiresInMinutes} phút và chỉ sử dụng được một lần. Nếu bạn không yêu cầu thao tác này, hãy bỏ qua email.`,
   );
+}
+
+const AUTH_SECURITY_ALERTS: Record<AuthSecurityAlertEventType, { subject: string; summary: string; action: string }> = {
+  PASSWORD_CHANGED: {
+    subject: 'Cảnh báo bảo mật NexEdu: mật khẩu đã thay đổi',
+    summary: 'Mật khẩu NexEdu của bạn vừa được thay đổi.',
+    action: 'Nếu không phải bạn, hãy đặt lại mật khẩu.',
+  },
+  PASSWORD_SET: {
+    subject: 'Cảnh báo bảo mật NexEdu: mật khẩu đã thiết lập',
+    summary: 'Mật khẩu cho tài khoản NexEdu của bạn vừa được thiết lập.',
+    action: 'Nếu không phải bạn, hãy bảo vệ tài khoản.',
+  },
+  PASSWORD_RESET: {
+    subject: 'Cảnh báo bảo mật NexEdu: mật khẩu đã đặt lại',
+    summary: 'Mật khẩu NexEdu của bạn vừa được đặt lại.',
+    action: 'Nếu không phải bạn, hãy đặt lại mật khẩu lần nữa.',
+  },
+  GOOGLE_LINKED: {
+    subject: 'Cảnh báo bảo mật NexEdu: đã liên kết tài khoản Google',
+    summary: 'Một tài khoản Google vừa được liên kết với tài khoản NexEdu của bạn.',
+    action: 'Nếu không phải bạn, hãy bảo vệ tài khoản.',
+  },
+  REFRESH_REUSE: {
+    subject: 'Cảnh báo bảo mật NexEdu: phiên đã bị thu hồi',
+    summary: 'NexEdu phát hiện mã phiên đăng nhập được sử dụng lại và đã thu hồi phiên liên quan.',
+    action: 'Nếu không phải bạn, hãy bảo vệ tài khoản.',
+  },
+};
+
+export function getAuthSecurityAlertTemplate(eventType: AuthSecurityAlertEventType): AuthEmailContent {
+  const alert = AUTH_SECURITY_ALERTS[eventType];
+  if (!alert) throw new Error('AUTH_SECURITY_ALERT_TYPE_INVALID');
+  const message = `<p style="margin:0 0 16px;font-size:16px;line-height:1.65;color:#334155;">${alert.summary}</p>
+<p style="margin:0;font-size:14px;line-height:1.6;color:#58677c;">${alert.action}</p>`;
+  return renderAuthEmail(alert.subject, message, `${alert.summary}\n${alert.action}`);
 }
 
 export function isAllowedTestIdentity(email: string): boolean {

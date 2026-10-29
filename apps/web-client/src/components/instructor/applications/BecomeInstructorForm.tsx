@@ -28,6 +28,7 @@ import { StatusMessage } from '@/components/ui/status-message';
 import { authToast, toast } from '@/components/ui/toast';
 import { SectionHeader } from '@/components/ui/page-header';
 import { withReturnIntent } from '@lms/types';
+import { AuthSessionLockUnavailable, withAuthSessionLock } from '@/components/auth/auth-session-restore';
 
 type InstructorRequestForm = {
   fullName: string; phone: string; expertise: string; specialization: string; experienceYears: string;
@@ -345,10 +346,19 @@ function CreatorApplicationForm({ user, isAuthLoading }: {
   };
 
   const enterStudio = async () => {
-    const refreshed = await forceRefreshSessionAction();
+    const refreshed = await withAuthSessionLock(async () => {
+      const refreshed = await forceRefreshSessionAction();
+      if (isMountedRef.current && refreshed.success && refreshed.user && refreshed.sessionRevision) {
+        dispatch(setUser({
+          user: refreshed.user,
+          sessionRevision: refreshed.sessionRevision,
+          accessTokenExpiresAt: refreshed.accessTokenExpiresAt,
+        }));
+      }
+      return refreshed;
+    });
     if (!isMountedRef.current) return;
     if (refreshed.success && refreshed.user && refreshed.sessionRevision) {
-      dispatch(setUser({ user: refreshed.user, sessionRevision: refreshed.sessionRevision }));
       router.push('/creator/studio');
       return;
     }
@@ -357,12 +367,28 @@ function CreatorApplicationForm({ user, isAuthLoading }: {
   };
 
   const leaveLearnerAccount = async () => {
-    const result = await logoutAction();
-    dispatch(logout());
-    authToast(result.serverRevoked ? 'success' : 'warning', 'Đã đăng xuất', result.serverRevoked
-      ? 'Phiên đăng nhập đã được kết thúc.'
-      : 'Phiên đã được xóa trên thiết bị này. Máy chủ chưa xác nhận thu hồi phiên.');
-    router.push('/register/creator');
+    try {
+      const result = await withAuthSessionLock(async () => {
+        const result = await logoutAction();
+        dispatch(logout());
+        return result;
+      });
+      authToast(result.serverRevoked ? 'success' : 'warning', 'Đã đăng xuất', result.serverRevoked
+        ? 'Phiên đăng nhập đã được kết thúc.'
+        : 'Phiên đã được xóa trên thiết bị này. Máy chủ chưa xác nhận thu hồi phiên.');
+      router.push('/register/creator');
+    } catch (error) {
+      if (error instanceof AuthSessionLockUnavailable) {
+        const result = await logoutAction();
+        dispatch(logout());
+        authToast(result.serverRevoked ? 'success' : 'warning', 'Đã đăng xuất', result.serverRevoked
+          ? 'Phiên đăng nhập đã được kết thúc.'
+          : 'Phiên đã được xóa trên thiết bị này. Máy chủ chưa xác nhận thu hồi phiên.');
+        router.push('/register/creator');
+        return;
+      }
+      authToast('error', 'Chưa thể đăng xuất an toàn', 'Đã xảy ra lỗi khi đăng xuất. Vui lòng thử lại.');
+    }
   };
 
   if (!isHydrated || isAuthLoading || (isCheckingStatus && canSubmitCreatorApplication)) {

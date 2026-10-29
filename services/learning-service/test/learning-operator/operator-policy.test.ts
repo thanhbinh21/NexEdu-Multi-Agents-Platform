@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { loadOperatorBudgetConfig, loadOperatorPolicy } from '../../src/learning-operator/operator-policy.js';
+import { operatorActorAllowed } from '../../src/learning-operator/operator-task.service.js';
 
 const compactEnv = () => ({
   NODE_ENV: 'development',
@@ -41,10 +42,20 @@ describe('approved AI policy configuration', () => {
   });
 
   it.each(['NEXEDU_OPERATOR_ENABLED', 'NEXEDU_OPERATOR_APPROVED_POLICY',
-    'NEXEDU_OPERATOR_PROVIDER_OPERATION_APPROVED', 'NEXEDU_OPERATOR_ALLOWED_ACTORS'])
+    'NEXEDU_OPERATOR_PROVIDER_OPERATION_APPROVED'])
     ('does not grant provider operation without %s', key => {
       expect(loadOperatorPolicy({ ...compactEnv(), [key]: undefined }).providerEnabled).toBe(false);
     });
+
+  it('enables approved Gemini without a fixed actor list', () => {
+    const policy = loadOperatorPolicy({ ...publicCatalogEnv(), NEXEDU_OPERATOR_ALLOWED_ACTORS: undefined });
+    expect(policy)
+      .toMatchObject({ enabled: true, providerEnabled: true, allowedActors: [] });
+    expect(operatorActorAllowed(policy, 'new-verified-learner')).toBe(true);
+    expect(operatorActorAllowed({ ...policy, providerEnabled: false }, 'new-verified-learner')).toBe(false);
+    expect(operatorActorAllowed({ ...policy, allowedActors: ['new-verified-learner'], evaluationProfile: { mode: 'AI_WORKFLOW', batchId: 'bounded',
+      batchStartDay: new Date(), profileVersion: policy.profileVersion, allowedActors: ['fixture-only'] } }, 'new-verified-learner')).toBe(false);
+  });
 
   it('does not ignore retired revoked approvals or silently switch to a fixture batch', () => {
     for (const override of [{ NEXEDU_OPERATOR_STORAGE_APPROVED: 'false' },
@@ -83,9 +94,8 @@ describe('loadOperatorPolicy', () => {
       expect(policy).toMatchObject({ enabled: false, providerEnabled: false, allowApply: false });
     });
 
-  it('requires the exact approved profile, actor allowlist', () => {
-    for (const override of [{ NEXEDU_OPERATOR_APPROVED_POLICY: 'unreviewed-policy' },
-      { NEXEDU_OPERATOR_ALLOWED_ACTORS: '' }]) {
+  it('requires the exact approved profile', () => {
+    for (const override of [{ NEXEDU_OPERATOR_APPROVED_POLICY: 'unreviewed-policy' }]) {
       expect(loadOperatorPolicy({ ...compactEnv(), ...override }).enabled).toBe(false);
     }
   });

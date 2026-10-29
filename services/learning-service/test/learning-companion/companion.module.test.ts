@@ -42,13 +42,18 @@ describe('Learning Companion runtime gates', () => {
       NEXEDU_COMPANION_PROFILE_VERSION: 'companion-general-live-dev-v1' })).runtime.enabled).toBe(false);
   });
 
+  it('does not require a manual actor list for approved Gemini Text/Core', () => {
+    expect(loadCompanionConfig(geminiEnv({ NEXEDU_COMPANION_ALLOWED_ACTORS: undefined })).runtime)
+      .toMatchObject({ enabled: true, mode: 'GEMINI', allowedActors: [] });
+  });
+
   it.each(['POLICY_APPROVED', 'BUDGET_APPROVED', 'RETENTION_APPROVED', 'PAYLOAD_RETENTION_DAYS',
     'METADATA_RETENTION_DAYS', 'POLICY_VERSION', 'TERMS_VERSION', 'TURNS_PER_ACTOR_DAY', 'TURNS_PER_PROFILE_DAY'])
     ('does not silently ignore retired %s configuration', suffix => {
       expect(loadCompanionConfig(geminiEnv({ ['NEXEDU_COMPANION_' + suffix]: 'false' })).runtime.enabled).toBe(false);
     });
 
-  it.each([{ NODE_ENV: 'production' }, { NEXEDU_COMPANION_ALLOWED_ACTORS: '' },
+  it.each([{ NODE_ENV: 'production' },
     { NEXEDU_COMPANION_ENABLED: 'false' }, { NEXEDU_COMPANION_PROVIDER_OPERATION_APPROVED: 'false' },
     { NEXEDU_COMPANION_PROVIDER: 'disabled' }, { CACHE_REDIS_URL: '' }])
     ('keeps provider operation off for %j', override => {

@@ -1,3 +1,4 @@
+import { operatorActorAllowed } from '../learning-operator/operator-task.service.js';
 import { z } from 'zod';
 import { parseStoredCompanionPractice, projectCompanionPractice, type CompanionPracticeGenerationResult, type CompanionPracticeResult, type PracticeReveals } from './companion-practice.js';
 import { revealCompanionPracticeRequestSchema, type RevealCompanionPracticeRequest, personalRoadmapNextPlacement, companionProviderDispositionSchema } from '@lms/types';
@@ -33,6 +34,7 @@ import {
   companionTurnViewSchema,
   createCompanionConversationRequestSchema,
   createCompanionRoadmapActionRequestSchema,
+  recoverCompanionRoadmapActionRequestSchema,
   createCompanionTurnRequestSchema,
 } from '@lms/types';
 import type {
@@ -48,17 +50,19 @@ import type {
   CompanionGenerationInput,
   CompanionGenerationResult,
   CompanionKnowledgeBundle,
+  CompanionRelatedLearningCard,
   CompanionRoadmapActionAccepted,
   CompanionTurnAccepted,
   CompanionTurnView,
   CreateCompanionConversationRequest,
   CreateCompanionRoadmapActionRequest,
+  RecoverCompanionRoadmapActionRequest,
   CreateCompanionTurnRequest,
 } from '@lms/types';
 import { Prisma } from '../generated/prisma/index.js';
 import type { LearningCompanionConversation, LearningCompanionTurn, Prisma as PrismaTypes } from '../generated/prisma/index.js';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { operatorAdmissionLock, lockCompanionTurn, operatorError, operatorJson, maskOperatorGoal, OperatorTaskService, type TaskActor } from '../learning-operator/operator-task.service.js';
+import { operatorAdmissionLock, lockCompanionTurn, operatorError, operatorJson, maskOperatorGoal, operatorRequestHash, OperatorTaskService, type TaskActor } from '../learning-operator/operator-task.service.js';
 import type { OperatorPolicy } from '../learning-operator/operator-policy.js';
 import { OperatorBudgetService, type CompanionBudgetJournal, type OperatorUsage } from '../learning-operator/operator-budget.service.js';
 import { PersonalRoadmapError, personalFingerprint } from '../roadmap/personal-roadmap-command.js';
@@ -99,7 +103,8 @@ export interface CompanionAnswerGenerator {
 }
 
 export interface CompanionKnowledgeSource {
-  retrieveCompanionKnowledge(query: string, signal: AbortSignal): Promise<CompanionKnowledgeBundle>;
+  lookupCompanionRoadmaps?(query: string, signal: AbortSignal): Promise<CompanionRelatedLearningCard[]>;
+  retrieveCompanionKnowledge(query: string, signal: AbortSignal, options?: { relatedQuery?: string }): Promise<CompanionKnowledgeBundle>;
   projectCompanionAnswer(draft: CompanionGenerationResult['answer'], bundle: CompanionKnowledgeBundle, signal: AbortSignal): Promise<CompanionAnswer>;
 }
 
@@ -163,6 +168,20 @@ function jsonText(value: unknown): string | undefined {
   return record(value) && typeof value.text === 'string' ? value.text : undefined;
 }
 
+function normalizeCompanionQuery(value: string): string {
+  return value.normalize('NFKD').replace(/\p{M}/gu, '').replace(/[đĐ]/g, 'd').replace(/[’']/g, '').toLocaleLowerCase('vi-VN');
+}
+
+export function isCatalogDiscoveryQuery(value: string): boolean {
+  const query = normalizeCompanionQuery(value);
+  const target = /\b(?:roadmaps?|lo\s+trinh|skills?|ky\s+nang)\b/u.test(query);
+  if (!target || /^(?:(?:can|could|would)\s+you\s+)?(?:show\s+me\s+how|explain|describe|define|tell\s+me\s+how|how\s+(?:to|do|can|does)|giai\s+thich|mo\s+ta|dinh\s+nghia|chi\s+(?:toi|em|ban)\s+cach|cho\s+(?:toi|em|ban)\s+biet\s+cach|huong\s+dan(?:\s+cach)?)\b/u.test(query)
+    || /\b(?:dont|don\s+t|do\s+not|never|stop|avoid|dung|khong)\s+(?:please\s+)?(?:find|search|show|list|look|browse|tim|xem)\b/u.test(query)) return false;
+  return /\b(?:find|search|show|list|look\s+for|browse|tim|xem)\b/u.test(query)
+    || /\b(?:is\s+there|are\s+there|do\s+you\s+have|does\s+.+?\s+have)\b/u.test(query)
+    || /\bco\b[\s\S]*\b(?:roadmaps?|lo\s+trinh|skills?|ky\s+nang)\b[\s\S]*\bkhong\b/u.test(query);
+}
+
 function answerText(value: unknown): string | undefined {
   const answer = record(value) && record(value.answer) ? value.answer : value;
   if (!record(answer) || !Array.isArray(answer.blocks)) return undefined;
@@ -175,6 +194,20 @@ function generalHistoryText(value: unknown): string | undefined {
   if (!envelope || envelope.knowledgeBundle.passages.length !== 0 || envelope.answer.groundingStatus !== 'GENERAL'
     || envelope.answer.blocks.some((block) => block.evidence !== 'GENERAL' || block.citationRefs.length > 0)) return undefined;
   return answerText(envelope.answer);
+}
+
+function isAmbiguousFollowUp(value: string): boolean {
+  const query = normalizeCompanionQuery(value).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  return /^(?:(?:and\s+)?(?:what|how)\s+about\s+(?:that|it|this|those|them)|(?:why|how)\s+(?:is|does|do)\s+(?:that|it|this)|(?:con\s+)?(?:no|cai\s+do|dieu\s+do|phan\s+nay|vay|the)|(?:vi\s+sao|tai\s+sao)\s+(?:no|cai\s+do|dieu\s+do))$/u.test(query)
+    || /^vay\s+[\p{L}\p{N} ]{1,100}\s+(?:thi\s+)?sao$/iu.test(query)
+    || /^(?:(?:cho\s+)?(?:them\s+)?(?:mot\s+)?(?:vi\s+du|examples?)|(?:give|show|provide)\s+(?:me\s+)?(?:more|another|one\s+more)\s+(?:vi\s+du|examples?)|(?:more|another|additional)\s+(?:examples?|detail|details))$/iu.test(query);
+}
+
+function isEligibleTopicHistoryTurn(turn: LearningCompanionTurn): boolean {
+  if (!record(turn.input) || record(turn.result) && (turn.result.lineage || turn.result.contextSnapshot || turn.result.contextSummary)
+    || turn.input.kind === 'ACTION_HANDOFF' || turn.input.mode === 'PRACTICE' || turn.input.contextRefs
+    || turn.input.contextSnapshot || turn.input.lineage || turn.input.imageRefs || !jsonText(turn.input)) return false;
+  return record(turn.result) && turn.result.answerPurpose === 'CATALOG_LOOKUP' || Boolean(generalHistoryText(turn.result));
 }
 
 function storedAnswerEnvelope(value: unknown): { answer: CompanionDraftAnswer; knowledgeBundle: CompanionKnowledgeBundle; truncated: boolean } | undefined {
@@ -292,12 +325,12 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
 
   private assertAdmission(actor: TaskActor) {
     validRole(actor);
-    if (!this.config.enabled || this.config.mode === 'OFF' || !this.config.allowedActors.includes(actor.userId)) throw operatorError('UNAVAILABLE', 503);
+    if (!this.config.enabled || this.config.mode === 'OFF' || !(this.config.mode === 'GEMINI' || this.config.allowedActors.includes(actor.userId))) throw operatorError('UNAVAILABLE', 503);
   }
 
   capabilities(actor: TaskActor): CompanionCapabilities {
     validRole(actor);
-    const allowed = this.config.enabled && this.config.allowedActors.includes(actor.userId);
+    const allowed = this.config.enabled && (this.config.mode === 'GEMINI' || this.config.allowedActors.includes(actor.userId));
     const enabled = Boolean(allowed && this.config.mode !== 'OFF');
     const actionsEnabled = Boolean(enabled && this.operatorTasks && (this.operatorTasks.policy as OperatorPolicy)?.enabled);
     const imagesEnabled = Boolean(enabled && this.config.imagePolicy?.enabled);
@@ -378,7 +411,8 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     catch {
       if (hasGroundedContent(envelope.answer)) return SOURCE_UNAVAILABLE_ANSWER;
       return companionAnswerSchema.parse({ ...envelope.answer, groundingStatus: 'SOURCE_UNAVAILABLE',
-        supportingSources: [], relatedResources: [] });
+        supportingSources: [], relatedResources: [],
+        ...(envelope.knowledgeBundle.relatedLearning ? { relatedLearning: [] } : {}) });
     }
   }
 
@@ -417,13 +451,43 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     const actionTaskId = actionBinding && typeof actionBinding.taskId === 'string' && UUID_PATTERN.test(actionBinding.taskId)
       ? actionBinding.taskId : undefined;
     const actionRef = actionTaskId ? { kind: 'ROADMAP' as const, taskId: actionTaskId } : undefined;
+    const expectedRevision = actionBinding && Number.isSafeInteger(actionBinding.expectedRevision) && Number(actionBinding.expectedRevision) > 0
+      ? Number(actionBinding.expectedRevision) : undefined;
+    const consentValue = actionBinding?.operatorConsent;
+    const operatorConsent = record(consentValue) && consentValue.accepted === true
+      && typeof consentValue.termsVersion === 'string' && typeof consentValue.profileVersion === 'string'
+      ? { termsVersion: consentValue.termsVersion, profileVersion: consentValue.profileVersion, accepted: true as const } : undefined;
+    const exactRecoveryAvailable = expectedRevision !== undefined && operatorConsent !== undefined;
+    let legacyTaskId: string | undefined;
+    if (actionPhase === 'PREPARED' && !exactRecoveryAvailable && this.operatorTasks && actionBinding
+      && typeof actionBinding.goal === 'string') {
+      const policy = this.operatorTasks.policy as OperatorPolicy;
+      if (policy.enabled && operatorActorAllowed(policy, turn.ownerId)) {
+        const task = await this.prisma.learningOperatorTask.findUnique({ where: {
+          ownerId_requestId: { ownerId: turn.ownerId, requestId: String(actionBinding.operatorRequestId) },
+        } });
+        const payload = record(task?.payload) ? task.payload : undefined;
+        const expectedTermsVersion = policy.providerEnabled ? policy.provider.termsVersion : policy.version;
+        const taskRequestHash = actionBinding.goal === maskOperatorGoal(actionBinding.goal)
+          ? operatorRequestHash({ requestId: actionBinding.operatorRequestId, kind: 'GOAL_TO_SKILLS', goal: actionBinding.goal,
+            consent: { termsVersion: expectedTermsVersion, profileVersion: policy.profileVersion, accepted: true } }) : undefined;
+        if (task?.kind === 'GOAL_TO_SKILLS' && task.ownerId === turn.ownerId
+          && task.requestId === actionBinding.operatorRequestId && payload?.goal === actionBinding.goal
+          && task.requestHash === taskRequestHash
+          && task.policyVersion === policy.version && task.manifestVersion === policy.manifestVersion
+          && task.profileVersion === policy.profileVersion && task.consentVersion === expectedTermsVersion) legacyTaskId = task.id;
+      }
+    }
     const actionRecovery = actionPhase === 'PREPARED' && typeof actionBinding?.operatorRequestId === 'string' && UUID_PATTERN.test(actionBinding.operatorRequestId)
       ? {
           turnId: turn.id,
           requestId: actionBinding.operatorRequestId,
           phase: 'PREPARED' as const,
           reviewedGoal: typeof actionBinding.goal === 'string' ? actionBinding.goal : '',
-          ...(actionTaskId ? { taskId: actionTaskId } : {}),
+          recoveryAvailable: exactRecoveryAvailable || legacyTaskId !== undefined,
+          ...(expectedRevision !== undefined ? { expectedRevision } : {}),
+          ...(operatorConsent ? { operatorConsent } : {}),
+          ...(actionTaskId ?? legacyTaskId ? { taskId: actionTaskId ?? legacyTaskId } : {}),
         }
       : undefined;
     const inputText = payloadAvailable && isHandoff && typeof inputObj?.goal === 'string'
@@ -439,6 +503,8 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     const usageJournal = record(turn.usageJournal) ? turn.usageJournal : undefined;
     const answerOrigin = storedResult && usageJournal?.providerMode === 'GEMINI' ? 'GEMINI'
       : storedResult ? 'SCRIPTED' : undefined;
+    const answerPurpose = storedResult && record(turn.result) && turn.result.answerPurpose === 'CATALOG_LOOKUP'
+      ? 'CATALOG_LOOKUP' as const : undefined;
     const contextSummary = record(turn.result) && Array.isArray(turn.result.contextSummary)
       ? (turn.result.contextSummary as CompanionTurnView['contextSummary'])
       : undefined;
@@ -453,6 +519,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       ...(practice ? {practice, answerOrigin: 'SCRIPTED'} : {}),
       ...(payloadAvailable && status === 'COMPLETED' && (storedAnswerEnvelope(turn.result)?.truncated || isPractice && record(turn.result) && turn.result.truncated === true) ? { truncated: true } : {}),
       ...(answerOrigin ? { answerOrigin } : {}),
+      ...(answerPurpose ? { answerPurpose } : {}),
       ...(contextSummary ? { contextSummary } : {}),
       ...(imageUnavailable ? { reason: 'ATTACHMENT_UNAVAILABLE' }
         : typeof turn.reason === 'string' && /^[A-Z0-9_]{1,120}$/u.test(turn.reason) ? { reason: turn.reason } : {}),
@@ -745,6 +812,38 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     }, { timeout: 15_000 });
   }
 
+  private async bindPreparedRoadmapAction(actor: TaskActor, conversationId: string, turnId: string, requestId: string,
+    requestHash: string, goal: string, taskId: string, expectedRevision?: number,
+    operatorConsent?: CreateCompanionRoadmapActionRequest['operatorConsent'], replayHash?: string) {
+    await this.prisma.$transaction(async (tx) => {
+      await operatorAdmissionLock(tx);
+      const conversation = await this.lockConversation(tx, conversationId);
+      if (conversation.ownerId !== actor.userId) throw operatorError('NOT_FOUND', 404);
+      if (conversation.status !== 'ACTIVE' || conversation.payloadExpiresAt <= new Date()) return;
+      const current = await lockCompanionTurn(tx, turnId);
+      const binding = record(current.input) && record(current.input.actionBinding) ? current.input.actionBinding : undefined;
+      if (current.ownerId !== actor.userId || current.conversationId !== conversationId || current.status !== 'COMPLETED'
+        || current.payloadExpiresAt <= new Date() || !record(current.input) || current.input.kind !== 'ACTION_HANDOFF'
+        || !binding || binding.operatorRequestId !== requestId || binding.requestHash !== requestHash
+        || binding.goal !== maskOperatorGoal(goal)) throw operatorError('REQUEST_MISMATCH');
+      if (binding.phase === 'BOUND') {
+        if (binding.taskId !== taskId) throw operatorError('REQUEST_MISMATCH');
+        return;
+      }
+      if (binding.phase !== 'PREPARED') throw operatorError('RECOVERY_UNAVAILABLE');
+      const task = await tx.learningOperatorTask.findFirst({ where: { id: taskId, ownerId: actor.userId, requestId } });
+      const payload = record(task?.payload) ? task.payload : undefined;
+      if (!task || task.kind !== 'GOAL_TO_SKILLS' || payload?.goal !== maskOperatorGoal(goal)) throw operatorError('RECOVERY_UNAVAILABLE');
+      await tx.learningCompanionTurn.update({ where: { id: current.id }, data: {
+        input: operatorJson({ kind: 'ACTION_HANDOFF', goal: maskOperatorGoal(goal), actionBinding: {
+          phase: 'BOUND', goal: maskOperatorGoal(goal), requestHash, operatorRequestId: requestId, taskId,
+          ...(expectedRevision !== undefined ? { expectedRevision } : {}), ...(operatorConsent ? { operatorConsent } : {}),
+          ...(replayHash ? { replayHash } : {}),
+        } }),
+      } });
+    }, { timeout: 15_000 });
+  }
+
   async prepareRoadmapAction(actor: TaskActor, conversationId: string, input: CreateCompanionRoadmapActionRequest): Promise<CompanionRoadmapActionAccepted> {
     validRole(actor);
     this.assertAdmission(actor);
@@ -755,7 +854,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
 
     if (!this.operatorTasks) throw operatorError('UNAVAILABLE', 503);
     const policy = this.operatorTasks.policy as OperatorPolicy;
-    if (!policy.enabled || !policy.allowedActors.includes(actor.userId)) throw operatorError('UNAVAILABLE', 503);
+    if (!policy.enabled || !operatorActorAllowed(policy, actor.userId)) throw operatorError('UNAVAILABLE', 503);
 
     const expectedTermsVersion = policy.providerEnabled ? policy.provider.termsVersion : policy.version;
     const expectedProfileVersion = policy.profileVersion;
@@ -764,15 +863,19 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     }
 
     const requestHash = personalFingerprint({ actorId: actor.userId, conversationId, request });
+    const preparedRequest = { ...request, goal: maskOperatorGoal(request.goal) };
+    const replayHash = personalFingerprint({ actorId: actor.userId, conversationId, request: preparedRequest });
 
-    const { turn } = await this.prisma.$transaction(async (tx) => {
+    const { turn, legacyRawReplay } = await this.prisma.$transaction(async (tx) => {
       await operatorAdmissionLock(tx);
       const prior = await tx.learningCompanionTurn.findUnique({
         where: { ownerId_requestId: { ownerId: actor.userId, requestId: request.requestId } },
       });
       if (prior) {
+        const priorInput = record(prior.input) ? prior.input : undefined;
+        const priorBinding = priorInput && record(priorInput.actionBinding) ? priorInput.actionBinding : undefined;
         if (prior.requestHash !== requestHash) throw operatorError('REQUEST_MISMATCH');
-        return { turn: prior };
+        return { turn: prior, legacyRawReplay: typeof priorBinding?.replayHash !== 'string' };
       }
 
       const conversation = await this.lockConversation(tx, conversationId);
@@ -810,12 +913,15 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
           revision: 1,
           input: operatorJson({
             kind: 'ACTION_HANDOFF',
-            goal: maskOperatorGoal(request.goal),
+            goal: preparedRequest.goal,
             actionBinding: {
               phase: 'PREPARED',
-              goal: maskOperatorGoal(request.goal),
+              goal: preparedRequest.goal,
               requestHash,
+              replayHash,
               operatorRequestId: request.requestId,
+              expectedRevision: request.expectedRevision,
+              operatorConsent: request.operatorConsent,
             },
           }),
           payloadExpiresAt: conversation.payloadExpiresAt,
@@ -831,42 +937,95 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
         },
       });
 
-      return { turn: createdTurn };
+      return { turn: createdTurn, legacyRawReplay: false };
     }, { timeout: 15_000 });
 
+    return this.startAndBindPreparedRoadmapAction(actor, conversationId, turn, request,
+      legacyRawReplay ? request.goal : preparedRequest.goal, requestHash, legacyRawReplay ? undefined : replayHash);
+  }
+
+  private async startAndBindPreparedRoadmapAction(actor: TaskActor, conversationId: string, turn: LearningCompanionTurn,
+    request: CreateCompanionRoadmapActionRequest, taskGoal: string, requestHash: string, replayHash?: string) {
+    if (!this.operatorTasks) throw operatorError('UNAVAILABLE', 503);
     const task = await this.operatorTasks.start(actor, {
-      requestId: request.requestId,
-      kind: 'GOAL_TO_SKILLS',
-      goal: request.goal,
-      consent: request.operatorConsent,
+      requestId: request.requestId, kind: 'GOAL_TO_SKILLS', goal: taskGoal, consent: request.operatorConsent,
     }, { conversationId, turnId: turn.id, requestHash });
     if (record(turn.input) && record(turn.input.actionBinding) && turn.input.actionBinding.phase === 'BOUND'
       && turn.input.actionBinding.taskId !== task.id) throw operatorError('REQUEST_MISMATCH');
+    await this.bindPreparedRoadmapAction(actor, conversationId, turn.id, request.requestId, requestHash, taskGoal,
+      task.id, request.expectedRevision, request.operatorConsent, replayHash);
+    return companionRoadmapActionAcceptedSchema.parse({ conversationId, turnId: turn.id, taskId: task.id, revision: turn.conversationRevision });
+  }
 
-    await this.prisma.$transaction(async (tx) => {
-      await operatorAdmissionLock(tx);
-      const conversation = await this.lockConversation(tx, conversationId);
-      if (conversation.ownerId !== actor.userId) throw operatorError('NOT_FOUND', 404);
-      if (conversation.status !== 'ACTIVE' || conversation.payloadExpiresAt <= new Date()) return;
-      const current = await lockCompanionTurn(tx, turn.id);
-      if (current.ownerId !== actor.userId || current.conversationId !== conversationId || current.status !== 'COMPLETED'
-        || current.payloadExpiresAt <= new Date() || !record(current.input) || current.input.kind !== 'ACTION_HANDOFF'
-        || !record(current.input.actionBinding) || current.input.actionBinding.phase !== 'PREPARED'
-        || current.input.actionBinding.requestHash !== requestHash || current.input.actionBinding.operatorRequestId !== request.requestId
-        || current.input.actionBinding.goal !== maskOperatorGoal(request.goal)) return;
-      await tx.learningCompanionTurn.update({ where: { id: current.id }, data: {
-        input: operatorJson({ kind: 'ACTION_HANDOFF', goal: maskOperatorGoal(request.goal), actionBinding: {
-          phase: 'BOUND', goal: maskOperatorGoal(request.goal), requestHash, operatorRequestId: request.requestId, taskId: task.id,
-        } }),
-      } });
-    }, { timeout: 15_000 });
+  async recoverRoadmapAction(actor: TaskActor, conversationId: string, input: RecoverCompanionRoadmapActionRequest): Promise<CompanionRoadmapActionAccepted> {
+    validRole(actor);
+    if (!UUID_PATTERN.test(conversationId)) throw operatorError('INVALID_INPUT', 400);
+    const parsed = recoverCompanionRoadmapActionRequestSchema.safeParse(input);
+    if (!parsed.success) throw operatorError('INVALID_INPUT', 400);
+    const request = parsed.data;
+    if (!this.operatorTasks) throw operatorError('UNAVAILABLE', 503);
+    const policy = this.operatorTasks.policy as OperatorPolicy;
+    if (!policy.enabled || !operatorActorAllowed(policy, actor.userId)) throw operatorError('UNAVAILABLE', 503);
+    const expectedTermsVersion = policy.providerEnabled ? policy.provider.termsVersion : policy.version;
+    if (request.operatorConsent && (request.operatorConsent.termsVersion !== expectedTermsVersion
+      || request.operatorConsent.profileVersion !== policy.profileVersion)) throw operatorError('CONSENT_STALE');
 
-    return companionRoadmapActionAcceptedSchema.parse({
-      conversationId,
-      turnId: turn.id,
-      taskId: task.id,
-      revision: turn.conversationRevision,
-    });
+    const turn = await this.prisma.learningCompanionTurn.findFirst({ where: {
+      ownerId: actor.userId, conversationId, requestId: request.requestId,
+    }, include: { conversation: true } });
+    if (!turn || turn.status !== 'COMPLETED' || turn.payloadExpiresAt <= new Date() || !record(turn.input)
+      || turn.input.kind !== 'ACTION_HANDOFF' || !record(turn.input.actionBinding)) throw operatorError('RECOVERY_UNAVAILABLE');
+    const binding = turn.input.actionBinding;
+    if (binding.operatorRequestId !== request.requestId || typeof binding.goal !== 'string'
+      || typeof binding.requestHash !== 'string' || turn.requestHash !== binding.requestHash) throw operatorError('RECOVERY_UNAVAILABLE');
+
+    const expectedRevision = Number.isSafeInteger(binding.expectedRevision) && Number(binding.expectedRevision) > 0
+      ? Number(binding.expectedRevision) : undefined;
+    const consentValue = binding.operatorConsent;
+    const operatorConsent = record(consentValue) && consentValue.accepted === true
+      && typeof consentValue.termsVersion === 'string' && typeof consentValue.profileVersion === 'string'
+      ? { termsVersion: consentValue.termsVersion, profileVersion: consentValue.profileVersion, accepted: true as const } : undefined;
+    const exactRecovery = expectedRevision !== undefined && operatorConsent !== undefined;
+    if (expectedRevision !== undefined && operatorConsent) {
+      if (request.expectedRevision !== expectedRevision || !request.operatorConsent
+        || request.operatorConsent.termsVersion !== operatorConsent.termsVersion
+        || request.operatorConsent.profileVersion !== operatorConsent.profileVersion) throw operatorError('REQUEST_MISMATCH');
+      const replayRequest = { requestId: request.requestId, expectedRevision, goal: binding.goal, operatorConsent };
+      const replayHash = personalFingerprint({ actorId: actor.userId, conversationId, request: replayRequest });
+      if (replayHash !== binding.replayHash) throw operatorError('RECOVERY_UNAVAILABLE');
+      if (binding.phase === 'PREPARED') {
+        this.assertAdmission(actor);
+        if (turn.conversation.ownerId !== actor.userId || turn.conversation.status !== 'ACTIVE'
+          || turn.conversation.payloadExpiresAt <= new Date()) throw operatorError('RECOVERY_UNAVAILABLE');
+        if (turn.conversation.termsVersion !== this.config.termsVersion
+          || turn.conversation.profileVersion !== this.config.profileVersion) throw operatorError('CONSENT_STALE');
+        return this.startAndBindPreparedRoadmapAction(actor, conversationId, turn,
+          replayRequest, binding.goal, binding.requestHash, binding.replayHash);
+      }
+      if (binding.phase !== 'BOUND' || typeof binding.taskId !== 'string') throw operatorError('RECOVERY_UNAVAILABLE');
+    } else if (binding.phase !== 'PREPARED' && binding.phase !== 'BOUND') {
+      throw operatorError('RECOVERY_UNAVAILABLE');
+    }
+
+    if (!exactRecovery && (expectedRevision !== undefined || operatorConsent || request.expectedRevision || request.operatorConsent)) {
+      throw operatorError('RECOVERY_UNAVAILABLE');
+    }
+    let task;
+    try { task = await this.operatorTasks.getByRequestId(actor, request.requestId); }
+    catch { throw operatorError('RECOVERY_UNAVAILABLE'); }
+    const payload = record(task.payload) ? task.payload : undefined;
+    const taskRequestHash = binding.goal === maskOperatorGoal(binding.goal)
+      ? operatorRequestHash({ requestId: request.requestId, kind: 'GOAL_TO_SKILLS', goal: binding.goal,
+        consent: { termsVersion: expectedTermsVersion, profileVersion: policy.profileVersion, accepted: true } }) : undefined;
+    if (task.ownerId !== actor.userId || task.requestId !== request.requestId || task.kind !== 'GOAL_TO_SKILLS'
+      || payload?.goal !== binding.goal || task.profileVersion !== policy.profileVersion
+      || task.consentVersion !== expectedTermsVersion || task.policyVersion !== policy.version
+      || task.manifestVersion !== policy.manifestVersion || task.requestHash !== taskRequestHash
+      || binding.phase === 'BOUND' && binding.taskId !== task.id) throw operatorError('RECOVERY_UNAVAILABLE');
+    if (binding.phase === 'PREPARED') {
+      await this.bindPreparedRoadmapAction(actor, conversationId, turn.id, request.requestId, binding.requestHash, binding.goal, task.id);
+    }
+    return companionRoadmapActionAcceptedSchema.parse({ conversationId, turnId: turn.id, taskId: task.id, revision: turn.conversationRevision });
   }
 
   async getTurn(actor: TaskActor, conversationId: string, turnId: string): Promise<CompanionTurnView> {
@@ -1073,7 +1232,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
         if (uncertain) this.abort(turn.id);
       }
       const enabled = this.config.enabled && this.config.mode !== 'OFF' && this.config.profileVersion && this.config.termsVersion;
-      await tx.learningCompanionTurn.updateMany({ where: { status: 'QUEUED', dispatchState: 'NOT_SENT',
+      if (!enabled || this.config.mode === 'SCRIPTED') await tx.learningCompanionTurn.updateMany({ where: { status: 'QUEUED', dispatchState: 'NOT_SENT',
         ...(enabled ? { ownerId: { notIn: [...this.config.allowedActors] } } : {}) }, data: {
         status: 'FAILED', reason: 'PROVIDER_DISABLED', revision: { increment: 1 },
         workerSlot: null, leaseUntil: null, leaseToken: { increment: 1 },
@@ -1092,7 +1251,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     const profileVersion = this.config.profileVersion;
     const termsVersion = this.config.termsVersion;
     const allowedActors = this.config.allowedActors;
-    if (!this.config.enabled || this.config.mode === 'OFF' || this.stopping || !profileVersion || !termsVersion || !allowedActors.length) return null;
+    if (!this.config.enabled || this.config.mode === 'OFF' || this.stopping || !profileVersion || !termsVersion || this.config.mode === 'SCRIPTED' && !allowedActors.length) return null;
     return this.prisma.$transaction(async (tx) => {
       await operatorAdmissionLock(tx);
       const now = new Date();
@@ -1122,7 +1281,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       if (!workerSlot) return null;
 
       const turn = await tx.learningCompanionTurn.findFirst({ where: { status: 'QUEUED', workerSlot: null, payloadExpiresAt: { gt: now },
-        ownerId: { in: [...allowedActors] },
+        ...(this.config.mode === 'SCRIPTED' ? { ownerId: { in: [...allowedActors] } } : {}),
         conversation: { status: 'ACTIVE', profileVersion, termsVersion } },
         orderBy: [{ acceptedAt: 'asc' }, { id: 'asc' }] });
       if (!turn) return null;
@@ -1265,6 +1424,13 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
   }
 
   private formulateLocalContextAnswer(contexts: ResolvedCompanionContext[], _query: string): CompanionDraftAnswer {
+    if (contexts.some((ctx) => ctx.ref.kind === 'PUBLIC_ROADMAP' || ctx.ref.kind === 'SKILL_ROADMAP')) {
+      return companionDraftAnswerSchema.parse({
+        blocks: [{ text: 'NexEdu mới kiểm tra thông tin nguồn này; AI chưa được đọc nội dung. Bạn có thể mở nguồn, hoặc bỏ chọn nguồn rồi nhập một câu hỏi kiến thức chung mới.',
+          evidence: 'GENERAL', citationRefs: [] }],
+        groundingStatus: 'GENERAL',
+      });
+    }
     const lines: string[] = [];
     for (const ctx of contexts) {
       lines.push(`### Ngữ cảnh: ${ctx.title}`);
@@ -1344,6 +1510,12 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
             await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', 'NOT_SENT');
             return;
           }
+          const resolvedRevision = resolution.contexts.find((context) => context.ref.kind === 'MY_ROADMAP'
+            && context.ref.id === myRoadmapRef.id)?.freshness.roadmapRevision;
+          if (resolvedRevision === undefined || roadmapView.revision !== resolvedRevision) {
+            await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', 'NOT_SENT');
+            return;
+          }
           answer = await this.formulateRoadmapInternalAnswer(roadmapView, text, signal);
         } else {
           answer = this.formulateLocalContextAnswer(resolution.contexts, text);
@@ -1365,10 +1537,82 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       }
     }
 
+    const hasImages = Array.isArray(inputObj?.imageRefs) && inputObj.imageRefs.length > 0;
+    if (!contextRefs?.length && !hasImages && inputObj?.mode !== 'PRACTICE' && isCatalogDiscoveryQuery(text)) {
+      const retrievalBudget = timeoutSignal(signal, Math.min(this.config.retrievalTimeoutMs, this.config.turnTimeoutMs));
+      let relatedLearning: CompanionRelatedLearningCard[];
+      try {
+        if (!this.grounding.lookupCompanionRoadmaps) throw new Error('Companion catalog lookup is unavailable');
+        relatedLearning = await this.grounding.lookupCompanionRoadmaps(text, retrievalBudget.signal);
+      } catch (error) {
+        if (signal.aborted) throw error;
+        await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', 'NOT_SENT');
+        return;
+      } finally {
+        retrievalBudget.close();
+      }
+      const bundle = companionKnowledgeBundleSchema.parse({ query: text, passages: [], relatedResources: [], relatedLearning,
+        retrievalReason: 'NO_MATCH' });
+      const draft = companionDraftAnswerSchema.parse({
+        groundingStatus: 'GENERAL',
+        blocks: [{ text: relatedLearning.length ? 'Đã tìm thấy kết quả trong catalog công khai NexEdu.'
+          : 'Hiện NexEdu chưa có Roadmap hoặc Skill phù hợp ở trạng thái được hỗ trợ.', evidence: 'GENERAL', citationRefs: [] }],
+      });
+      let projected: CompanionAnswer;
+      try {
+        projected = companionAnswerSchema.parse(await this.grounding.projectCompanionAnswer(draft, bundle, signal));
+      } catch {
+        await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', 'NOT_SENT');
+        return;
+      }
+      if (relatedLearning.length && projected.groundingStatus === 'SOURCE_UNAVAILABLE') {
+        await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', 'NOT_SENT');
+        return;
+      }
+      const currentCards = projected.relatedLearning ?? [];
+      const currentBundle = companionKnowledgeBundleSchema.parse({ ...bundle, relatedLearning: currentCards });
+      const answer = currentCards.length || !relatedLearning.length ? draft : companionDraftAnswerSchema.parse({
+        ...draft, blocks: [{ text: 'Kết quả tra cứu vừa thay đổi. Hãy tìm lại để xem thông tin hiện tại.', evidence: 'GENERAL', citationRefs: [] }],
+      });
+      await this.finish(lease, 'COMPLETED', undefined, 'NOT_SENT', answer, undefined, currentBundle,
+        false, undefined, undefined, 'CATALOG_LOOKUP');
+      return;
+    }
+
+    const previous = await this.prisma.learningCompanionTurn.findMany({ where: { conversationId: lease.conversationId, sequence: { lt: row.sequence },
+      status: 'COMPLETED', result: { not: Prisma.DbNull }, input: { not: Prisma.DbNull }, payloadExpiresAt: { gt: new Date() } },
+      orderBy: { sequence: 'desc' }, take: Math.ceil(COMPANION_BOUNDS.historyMessages / 2) + 1 });
+    const historyTurnLimit = Math.ceil(COMPANION_BOUNDS.historyMessages / 2);
+    const historyTruncated = previous.length > historyTurnLimit;
+    const historyTurns = previous.slice(0, historyTurnLimit).reverse();
+    const historyProjection = timeoutSignal(signal, Math.min(COMPANION_BOUNDS.retrievalTimeoutMs, this.config.retrievalTimeoutMs, this.config.turnTimeoutMs));
+    const messages: Array<{ role: 'user' | 'assistant'; text: string }> = [];
+    try {
+      for (const turn of historyTurns) {
+        if (record(turn.result) && (turn.result.lineage || turn.result.contextSnapshot || turn.result.contextSummary)) continue;
+        if (record(turn.input) && (turn.input.kind === 'ACTION_HANDOFF' || turn.input.mode === 'PRACTICE' || turn.input.contextRefs || turn.input.contextSnapshot || turn.input.lineage || turn.input.imageRefs)) continue;
+        const userText = jsonText(turn.input);
+        const isCatalogLookup = record(turn.result) && turn.result.answerPurpose === 'CATALOG_LOOKUP';
+        const historicalGeneralText = isCatalogLookup ? undefined : generalHistoryText(turn.result);
+        const assistantText = historicalGeneralText ?? (isCatalogLookup || this.config.mode === 'GEMINI' ? undefined
+          : answerText(await this.projectStoredAnswer(turn.result, historyProjection.signal)));
+        if (userText) messages.push({ role: 'user', text: maskOperatorGoal(userText).slice(0, COMPANION_BOUNDS.textChars) });
+        if (assistantText) messages.push({ role: 'assistant', text: maskOperatorGoal(assistantText).slice(0, COMPANION_BOUNDS.textChars) });
+      }
+    } finally { historyProjection.close(); }
+    const eligibleTopicChain: string[] = [];
+    for (const turn of [...historyTurns].reverse()) {
+      if (!isEligibleTopicHistoryTurn(turn)) break;
+      const priorQuery = jsonText(turn.input);
+      if (priorQuery) eligibleTopicChain.unshift(maskOperatorGoal(priorQuery));
+    }
+    const relatedQuery = isAmbiguousFollowUp(text) && eligibleTopicChain.length
+      ? Array.from(`${eligibleTopicChain.join(' ')} ${maskOperatorGoal(text)}`).slice(-COMPANION_BOUNDS.textChars).join('') : undefined;
     const retrievalBudget = timeoutSignal(signal, Math.min(this.config.retrievalTimeoutMs, this.config.turnTimeoutMs));
     let bundle: CompanionKnowledgeBundle;
     try {
-      bundle = companionKnowledgeBundleSchema.parse(await this.grounding.retrieveCompanionKnowledge(text, retrievalBudget.signal));
+      bundle = companionKnowledgeBundleSchema.parse(await this.grounding.retrieveCompanionKnowledge(text, retrievalBudget.signal,
+        relatedQuery ? { relatedQuery: maskOperatorGoal(relatedQuery).slice(0, COMPANION_BOUNDS.textChars) } : undefined));
     } catch (error) {
       if (signal.aborted) throw error;
       bundle = companionKnowledgeBundleSchema.parse({ query: text, passages: [], relatedResources: [], retrievalReason: 'SOURCE_UNAVAILABLE' });
@@ -1383,27 +1627,6 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       });
     }
     if (signal.aborted) throw signal.reason ?? operatorError('STALE_TASK');
-
-    const previous = await this.prisma.learningCompanionTurn.findMany({ where: { conversationId: lease.conversationId, sequence: { lt: row.sequence },
-      status: 'COMPLETED', result: { not: Prisma.DbNull }, input: { not: Prisma.DbNull }, payloadExpiresAt: { gt: new Date() } },
-      orderBy: { sequence: 'desc' }, take: Math.ceil(COMPANION_BOUNDS.historyMessages / 2) + 1 });
-    const historyTurnLimit = Math.ceil(COMPANION_BOUNDS.historyMessages / 2);
-    const historyTruncated = previous.length > historyTurnLimit;
-    const historyTurns = previous.slice(0, historyTurnLimit).reverse();
-    const historyProjection = timeoutSignal(signal, Math.min(COMPANION_BOUNDS.retrievalTimeoutMs, this.config.retrievalTimeoutMs, this.config.turnTimeoutMs));
-    const messages: Array<{ role: 'user' | 'assistant'; text: string }> = [];
-    try {
-      for (const turn of historyTurns) {
-        if (record(turn.result) && (turn.result.lineage || turn.result.contextSnapshot)) continue;
-        if (record(turn.input) && (turn.input.kind === 'ACTION_HANDOFF' || turn.input.mode === 'PRACTICE' || turn.input.contextRefs || turn.input.contextSnapshot || turn.input.lineage || turn.input.imageRefs)) continue;
-        const userText = jsonText(turn.input);
-        const historicalGeneralText = generalHistoryText(turn.result);
-        const assistantText = historicalGeneralText ?? (this.config.mode === 'GEMINI' ? undefined
-          : answerText(await this.projectStoredAnswer(turn.result, historyProjection.signal)));
-        if (userText) messages.push({ role: 'user', text: maskOperatorGoal(userText).slice(0, COMPANION_BOUNDS.textChars) });
-        if (assistantText) messages.push({ role: 'assistant', text: maskOperatorGoal(assistantText).slice(0, COMPANION_BOUNDS.textChars) });
-      }
-    } finally { historyProjection.close(); }
     const boundedMessages = messages.slice(-COMPANION_BOUNDS.historyMessages);
     const input = companionGenerationInputSchema.parse({
       approvedProfile: { id: 'companion.default', version: row.conversation.profileVersion }, query: text,
@@ -1577,7 +1800,8 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
   private async finish(lease: CompanionLease, status: CompanionTurnView['status'], reason: string | undefined,
     dispatchState: 'NOT_SENT' | 'SENT' | 'UNKNOWN', answer?: CompanionDraftAnswer, usage?: OperatorUsage,
     knowledgeBundle?: CompanionKnowledgeBundle, truncated = false, practice?: CompanionPracticeResult,
-    contextSummary?: Array<{ ref: CompanionContextRef; title: string; providerDisposition: CompanionProviderDisposition }>) {
+    contextSummary?: Array<{ ref: CompanionContextRef; title: string; providerDisposition: CompanionProviderDisposition }>,
+    answerPurpose?: CompanionTurnView['answerPurpose']) {
     await this.prisma.$transaction(async (tx) => {
       await operatorAdmissionLock(tx);
       const turn = await lockCompanionTurn(tx, lease.turnId);
@@ -1596,7 +1820,8 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
         status, revision: { increment: 1 }, dispatchState,
         ...(reason ? { reason } : { reason: null }),
         ...(practice ? {result: operatorJson({payloadVersion: 2, practice, reveals: {}, receipts: [], truncated})}
-          : answer && knowledgeBundle ? { result: operatorJson({ answer, knowledgeBundle, truncated, ...(contextSummary ? { contextSummary } : {}) }) } : { result: Prisma.DbNull }),
+          : answer && knowledgeBundle ? { result: operatorJson({ answer, knowledgeBundle, truncated,
+            ...(contextSummary ? { contextSummary } : {}), ...(answerPurpose ? { answerPurpose } : {}) }) } : { result: Prisma.DbNull }),
         ...(status === 'UNKNOWN' ? { input: Prisma.DbNull, cancelReceipt: Prisma.DbNull } : {}),
         ...(journal ? { usageJournal: operatorJson(journal) } : {}),
         workerSlot: null, leaseUntil: null, leaseToken: { increment: 1 },

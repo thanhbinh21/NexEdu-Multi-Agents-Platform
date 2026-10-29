@@ -3,6 +3,8 @@ import { authException } from './auth-errors';
 import { getEnv } from '../lib/env';
 import { getRedisClient } from '../lib/redis';
 
+type AuthDiagnosticStage = 'PASSWORD_LOGIN' | 'GOOGLE_CALLBACK';
+
 const EMAIL_ACTION_SCRIPT = `
 local short = redis.call('INCR', KEYS[1])
 if short == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end
@@ -84,6 +86,19 @@ export async function recordLoginFailure(email: string, traceId: string): Promis
   } catch (error) {
     if (error instanceof Error && 'getStatus' in error) throw error;
     throw unavailable(traceId);
+  }
+}
+
+/** At most one pseudonymous diagnostic per account and stage every 15 minutes. */
+export async function claimAuthFailureDiagnostic(identifier: string, stage: AuthDiagnosticStage): Promise<string | null> {
+  const accountKey = createHmac('sha256', getEnv().AUTH_OTP_SECRET).update(identifier).digest('hex');
+  const redis = getRedisClient();
+  if (!redis?.isReady) return null;
+  try {
+    const claimed = await redis.set(`auth:diagnostic:15m:${stage}:${accountKey}`, '1', { EX: 900, NX: true });
+    return claimed ? accountKey : null;
+  } catch {
+    return null;
   }
 }
 
