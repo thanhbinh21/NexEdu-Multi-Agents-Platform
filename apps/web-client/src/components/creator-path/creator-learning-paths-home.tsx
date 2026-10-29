@@ -3,11 +3,12 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
-import { ArrowRight, Plus, RefreshCw } from 'lucide-react';
+import { ArrowRight, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import type { CreatorLearningPathDocument, CreatorLearningPathOwnerDto } from '@lms/types';
-import { createCreatorLearningPathAction, listCreatorLearningPathsAction } from '@/app/actions/creator-learning-path';
+import { createCreatorLearningPathAction, deleteCreatorLearningPathAction, listCreatorLearningPathsAction } from '@/app/actions/creator-learning-path';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
+import { ConfirmDialog } from '@/components/ui/dialog';
 import { LoadingState } from '@/components/ui/empty-state';
 
 const EMPTY_DOCUMENT: CreatorLearningPathDocument = {
@@ -27,8 +28,12 @@ export function CreatorLearningPathsHome() {
   const [creating, setCreating] = useState(false);
   const [hasCreateRetry, setHasCreateRetry] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<CreatorLearningPathOwnerDto | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const createRetry = useRef<{ commandId: string; document: CreatorLearningPathDocument } | null>(null);
+  const pendingDelete = useRef<{ pathId: string; revision: number; commandId: string } | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -39,6 +44,7 @@ export function CreatorLearningPathsHome() {
         setLoading(false);
         return;
       }
+      setError(null);
       setPaths(result.data);
       setLoading(false);
     }).catch(() => {
@@ -70,6 +76,41 @@ export function CreatorLearningPathsHome() {
     }
   }
 
+  async function deletePath(): Promise<boolean> {
+    if (!deleteTarget) return true;
+    const pending = pendingDelete.current?.pathId === deleteTarget.id && pendingDelete.current.revision === deleteTarget.draftRevision
+      ? pendingDelete.current
+      : { pathId: deleteTarget.id, revision: deleteTarget.draftRevision, commandId: crypto.randomUUID() };
+    pendingDelete.current = pending;
+    setDeleteError(null);
+    try {
+      const result = await deleteCreatorLearningPathAction(deleteTarget.id, {
+        commandId: pending.commandId,
+        expectedRevision: pending.revision,
+      });
+      if (!result.success || !result.data) {
+        const message = result.message || 'Chưa xóa được lộ trình. Hãy kiểm tra trạng thái rồi thử lại.';
+        setDeleteError(message);
+        if (result.code === 404 || result.code === 409) {
+          pendingDelete.current = null;
+          setDeleteTarget(null);
+          setError(message);
+          setLoading(true);
+          setAttempt((value) => value + 1);
+          return true;
+        }
+        return false;
+      }
+      pendingDelete.current = null;
+      setPaths((current) => current.filter((path) => path.id !== deleteTarget.id));
+      setNotice(`Đã xóa lộ trình “${deleteTarget.document.title}”.`);
+      return true;
+    } catch {
+      setDeleteError('Không thể kết nối để xóa lộ trình. Hãy kiểm tra trạng thái rồi thử lại.');
+      return false;
+    }
+  }
+
   return (
     <main className="glass-page min-h-screen px-4 py-8 text-foreground sm:px-6 lg:px-8">
       <div className="mx-auto max-w-5xl space-y-6">
@@ -83,6 +124,8 @@ export function CreatorLearningPathsHome() {
             <Plus className="mr-2 size-4" aria-hidden="true" />{creating ? 'Đang tạo…' : hasCreateRetry ? 'Thử tạo lại' : 'Tạo lộ trình'}
           </Button>
         </header>
+
+        {notice && <p role="status" aria-live="polite" className="rounded-lg border border-emerald-700/20 bg-emerald-50 p-4 text-sm text-emerald-900">{notice}</p>}
 
         {error && <div role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">{error}</div>}
 
@@ -109,7 +152,8 @@ export function CreatorLearningPathsHome() {
                     </div>
                   </div>
                   {path.latestSubmission?.reason && <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900">Phản hồi: {path.latestSubmission.reason}</p>}
-                  <div className="mt-auto flex items-center justify-between gap-4 text-xs text-muted-foreground">
+                  <div className="mt-auto flex flex-wrap items-center justify-between gap-3 text-xs text-muted-foreground">
+                    {path.canDelete === true && <Button type="button" size="sm" variant="ghost" className="text-destructive hover:text-destructive" aria-label={`Xóa lộ trình ${path.document.title}`} onClick={() => { setDeleteTarget(path); setDeleteError(null); }}><Trash2 aria-hidden="true" />Xóa</Button>}
                     <span>Bản sửa {path.draftRevision} · {path.document.stages.length} chặng</span>
                     <Button asChild size="sm" variant="outline"><Link href={`/creator/studio/learning-paths/${encodeURIComponent(path.id)}`}>Mở <ArrowRight className="ml-2 size-4" aria-hidden="true" /></Link></Button>
                   </div>
@@ -121,6 +165,16 @@ export function CreatorLearningPathsHome() {
 
         {!loading && error && <Button variant="outline" onClick={() => { setLoading(true); setAttempt((value) => value + 1); }}><RefreshCw className="mr-2 size-4" aria-hidden="true" />Tải lại danh sách</Button>}
       </div>
+      <ConfirmDialog
+        isOpen={Boolean(deleteTarget)}
+        onClose={() => { setDeleteTarget(null); setDeleteError(null); }}
+        onConfirm={deletePath}
+        title="Xóa lộ trình Creator?"
+        message={deleteError || `Xóa “${deleteTarget?.document.title ?? ''}”? Các lần gửi duyệt của lộ trình chưa xuất bản sẽ được rút lại. Lộ trình đã xuất bản không thể xóa để bảo toàn giao dịch và quyền học; hãy ẩn khỏi danh mục.`}
+        confirmLabel="Xóa lộ trình"
+        loadingLabel="Đang xóa…"
+        variant="danger"
+      />
     </main>
   );
 }

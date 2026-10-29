@@ -1,14 +1,12 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import Link from 'next/link';
 import { scheduleTask } from '@/lib/schedule-task';
 import {
   BookOpen,
   ChevronLeft,
   ChevronRight,
-  Clock,
-  GitCompare,
+  GitBranch,
   Layers,
   RefreshCw,
   Search,
@@ -32,23 +30,12 @@ import { ConfirmDialog } from '@/components/ui/dialog';
 import { Pagination } from '@/components/ui/pagination';
 import { toast } from '@/components/ui/toast';
 import { getAdminCourseModerationHistory, getAdminCourses, updateAdminCourseStatus } from '@/app/actions/admin';
-import {
-  listAdminCourseSubmissionsAction,
-  type CourseReviewSubmissionDto,
-} from '@/app/actions/creator-course';
 import { CreatorResourceMappingReview } from '@/components/admin/creator-resource-mapping-review';
+import { CreatorLearningPathReviewQueue } from '@/components/creator-path/creator-learning-path-review-queue';
 import type { AdminCourseDto, PaginationDto } from '@/app/actions/admin/types';
 
 export default function AdminCoursesPage() {
-  const [activeTab, setActiveTab] = useState<'submissions' | 'mappings' | 'catalog'>('submissions');
-
-  // Submissions Queue State
-  const [submissions, setSubmissions] = useState<CourseReviewSubmissionDto[]>([]);
-  const [submissionPage, setSubmissionPage] = useState(1);
-  const [submissionPagination, setSubmissionPagination] = useState<{ page: number; limit: number; total: number; totalPages: number } | null>(null);
-  const [submissionsLoading, setSubmissionsLoading] = useState(false);
-  const [submissionStatusFilter, setSubmissionStatusFilter] = useState('SUBMITTED');
-  const [submissionsError, setSubmissionsError] = useState('');
+  const [activeTab, setActiveTab] = useState<'creatorPaths' | 'mappings' | 'catalog'>('creatorPaths');
 
   // Catalog / Existing Published Courses State
   const [courses, setCourses] = useState<AdminCourseDto[]>([]);
@@ -82,40 +69,6 @@ export default function AdminCoursesPage() {
     moderationReasonRef.current = reason;
     setModerationReason(reason);
   };
-
-  // Fetch Submissions Queue
-  const fetchSubmissions = useCallback(async () => {
-    setSubmissionsLoading(true);
-    setSubmissionsError('');
-    try {
-      const result = await listAdminCourseSubmissionsAction({
-        page: submissionPage,
-        status: submissionStatusFilter || undefined,
-        limit: 50,
-      });
-      if (result.success && result.data) {
-        const lastPage = result.data.pagination.totalPages;
-        if (submissionPage > Math.max(1, lastPage)) {
-          setSubmissionPage(Math.max(1, lastPage));
-          return;
-        }
-        setSubmissions(result.data.submissions || []);
-        setSubmissionPagination(result.data.pagination);
-      } else {
-        setSubmissionsError(result.message || 'Không thể tải danh sách bản gửi kiểm duyệt.');
-      }
-    } catch {
-      setSubmissionsError('Lỗi kết nối khi tải danh sách bản gửi.');
-    } finally {
-      setSubmissionsLoading(false);
-    }
-  }, [submissionPage, submissionStatusFilter]);
-
-  useEffect(() => {
-    if (activeTab === 'submissions') {
-      return scheduleTask(() => void fetchSubmissions());
-    }
-  }, [activeTab, fetchSubmissions]);
 
   // Fetch Catalog Courses
   const fetchCourses = useCallback(async () => {
@@ -269,7 +222,7 @@ export default function AdminCoursesPage() {
       <PageHeader
         eyebrow="Kiểm duyệt & Quản trị"
         title="Vận hành nội dung Creator"
-        description="Kiểm duyệt bản gửi khóa học mới, xét duyệt đề xuất liên kết Roadmap Item và quản lý nội dung công khai."
+        description="Duyệt lộ trình Creator, xét duyệt liên kết Roadmap Item và quản lý danh mục nội dung công khai."
         variant="workspace"
       />
 
@@ -277,14 +230,14 @@ export default function AdminCoursesPage() {
       <div role="group" aria-label="Chế độ quản trị nội dung" className="flex flex-wrap gap-2 border-b border-border/80 pb-2">
         <Button
           type="button"
-          variant={activeTab === 'submissions' ? 'default' : 'ghost'}
+          variant={activeTab === 'creatorPaths' ? 'default' : 'ghost'}
           size="sm"
           className="rounded-xl text-xs font-bold"
-          onClick={() => setActiveTab('submissions')}
-          aria-pressed={activeTab === 'submissions'}
+          onClick={() => setActiveTab('creatorPaths')}
+          aria-pressed={activeTab === 'creatorPaths'}
         >
-          <Clock className="mr-1.5 size-3.5" />
-          Hàng đợi kiểm duyệt (Submissions)
+          <GitBranch className="mr-1.5 size-3.5" />
+          Duyệt lộ trình Creator
         </Button>
         <Button
           type="button"
@@ -310,130 +263,7 @@ export default function AdminCoursesPage() {
         </Button>
       </div>
 
-      {/* TAB 1: Submissions Queue */}
-      {activeTab === 'submissions' && (
-        <Card className="glass-panel rounded-2xl border-white/70">
-          <CardHeader className="border-b border-white/50 pb-4">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <CardTitle className="text-base font-bold text-foreground">
-                  Hàng đợi bản gửi kiểm duyệt
-                </CardTitle>
-                <p className="mt-0.5 text-xs text-muted-foreground">
-                  Các bản nháp do Creator gửi duyệt để công khai lên nền tảng.
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="w-full sm:w-56">
-                  <Select
-                    aria-label="Lọc trạng thái bản gửi"
-                    value={submissionStatusFilter}
-                    onChange={(e) => { setSubmissionPage(1); setSubmissionStatusFilter(e.target.value); }}
-                    options={[
-                      { label: 'Chờ duyệt (SUBMITTED)', value: 'SUBMITTED' },
-                      { label: 'Đã duyệt (APPROVED)', value: 'APPROVED' },
-                      { label: 'Yêu cầu sửa (CHANGES_REQUESTED)', value: 'CHANGES_REQUESTED' },
-                      { label: 'Đã từ chối (REJECTED)', value: 'REJECTED' },
-                      { label: 'Tất cả trạng thái', value: '' },
-                    ]}
-                  />
-                </div>
-                <Button type="button" variant="outline" size="sm" className="text-xs font-semibold" onClick={() => void fetchSubmissions()}>
-                  <RefreshCw className="mr-1.5 size-3.5" /> Làm mới
-                </Button>
-              </div>
-            </div>
-          </CardHeader>
-
-          <CardContent className="pt-5">
-            {submissionsError && (
-              <div className="mb-4 rounded-xl border border-destructive/50 bg-destructive/10 p-3 text-xs font-semibold text-destructive">
-                {submissionsError}
-              </div>
-            )}
-
-            {submissionsLoading ? (
-              <LoadingState title="Đang tải danh sách bản gửi…" />
-            ) : submissions.length === 0 ? (
-              <EmptyState
-                icon={Clock}
-                title="Không có bản gửi nào"
-                description="Hiện không có bản gửi nào trong trạng thái đã chọn."
-              />
-            ) : (
-              <div className="overflow-x-auto rounded-xl border border-white/70">
-                <Table>
-                  <TableHeader>
-                    <TableRow className="border-b border-white/50 hover:bg-transparent">
-                      <TableHead className="font-bold text-muted-foreground">Khóa học</TableHead>
-                      <TableHead className="font-bold text-muted-foreground">Revision</TableHead>
-                      <TableHead className="font-bold text-muted-foreground">Người gửi</TableHead>
-                      <TableHead className="font-bold text-muted-foreground">Trạng thái</TableHead>
-                      <TableHead className="font-bold text-muted-foreground">Ngày gửi</TableHead>
-                      <TableHead className="font-bold text-muted-foreground text-right">
-                        Hành động
-                      </TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {submissions.map((sub) => (
-                      <TableRow key={sub.id} className="border-b border-white/40 hover:bg-white/50">
-                        <TableCell className="max-w-60 truncate font-bold text-foreground">
-                          {sub.course?.title || sub.courseId}
-                        </TableCell>
-                        <TableCell className="text-xs font-mono text-muted-foreground">
-                          r{sub.revision}
-                        </TableCell>
-                        <TableCell className="text-xs text-muted-foreground">
-                          {sub.submittedBy}
-                        </TableCell>
-                        <TableCell>
-                          <StatusBadge
-                            status={sub.status}
-                            customLabel={
-                              sub.status === 'SUBMITTED'
-                                ? 'Chờ duyệt'
-                                : sub.status === 'APPROVED'
-                                ? 'Đã duyệt'
-                                : sub.status === 'CHANGES_REQUESTED'
-                                ? 'Yêu cầu sửa'
-                                : sub.status === 'REJECTED'
-                                ? 'Từ chối'
-                                : sub.status
-                            }
-                          />
-                        </TableCell>
-                        <TableCell className="text-xs text-muted-foreground">
-                          {new Date(sub.createdAt).toLocaleDateString('vi-VN')}
-                        </TableCell>
-                        <TableCell className="text-right">
-                          <Button
-                            asChild
-                            size="sm"
-                            variant="outline"
-                            className="rounded-xl bg-white/70 text-xs font-bold shadow-xs"
-                          >
-                            <Link href={`/admin/courses/submissions/${sub.id}`}>
-                              <GitCompare className="mr-1.5 size-3.5" />
-                              Kiểm duyệt
-                            </Link>
-                          </Button>
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </div>
-            )}
-            {!submissionsLoading && !submissionsError && submissionPagination && submissionPagination.totalPages > 1 && (
-              <div className="mt-4 flex flex-col gap-2 border-t border-border/60 pt-3 sm:flex-row sm:items-center sm:justify-between">
-                <p className="text-xs text-muted-foreground">Trang {submissionPagination.page} / {submissionPagination.totalPages} ({submissionPagination.total} bản gửi)</p>
-                <Pagination page={submissionPagination.page} totalPages={submissionPagination.totalPages} onPageChange={setSubmissionPage} />
-              </div>
-            )}
-          </CardContent>
-        </Card>
-      )}
+      {activeTab === 'creatorPaths' && <CreatorLearningPathReviewQueue embedded />}
 
       {/* TAB 2: Roadmap Resource Mapping Review */}
       {activeTab === 'mappings' && (

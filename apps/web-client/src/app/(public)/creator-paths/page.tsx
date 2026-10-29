@@ -14,11 +14,14 @@ export default async function CreatorLearningPathCatalogPage({
   searchParams: Promise<Record<string, string>>;
 }) {
   const params = await searchParams;
-  const pathsResult = await listPublicCreatorLearningPathsAction({ q: params.q || undefined, limit: 50 });
+  const pathsResult = await listPublicCreatorLearningPathsAction({ q: params.q || undefined, limit: 100 });
+  const currentPaths = pathsResult.success
+    ? (pathsResult.data ?? []).filter((path) => path.schemaVersion === 2)
+    : null;
 
   return (
     <PublicPageShell mainClassName="space-y-8 py-8 md:py-10">
-      <DiscoveryLayout paths={pathsResult.success ? pathsResult.data ?? [] : null} />
+      <DiscoveryLayout paths={currentPaths} />
     </PublicPageShell>
   );
 }

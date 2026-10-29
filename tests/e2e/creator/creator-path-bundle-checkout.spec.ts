@@ -230,7 +230,10 @@ test('one development Creator Path order unlocks and navigates its unique pinned
       await expect(orderPage.getByText(pathTitle, { exact: true })).toBeVisible();
       await orderPage.getByRole('link', { name: 'Tiếp tục lộ trình', exact: true }).click();
       await expect(orderPage).toHaveURL(new RegExp(`/creator-paths/${pathSlug}`));
-      await orderPage.getByRole('button', { name: 'Xem giá và tiếp tục', exact: true }).click();
+      await expect(orderPage.getByRole('heading', { name: 'Mua trọn lộ trình một lần', exact: true })).toBeVisible();
+      await expect(orderPage.getByText('Tổng giá niêm yết', { exact: true })).toBeVisible();
+      await expect(orderPage.getByText('3.000đ', { exact: true })).toBeVisible();
+      await orderPage.getByRole('button', { name: 'Mua trọn lộ trình một lần', exact: true }).click();
       await expect(orderPage.getByRole('dialog').getByText('3.000đ', { exact: true })).toBeVisible();
       await orderPage.getByRole('button', { name: 'Tạo đơn và thanh toán một lần', exact: true }).click();
       await expect(orderPage.getByRole('dialog').getByText(createdOrder.paymentInfo.paymentCode, { exact: true })).toBeVisible();

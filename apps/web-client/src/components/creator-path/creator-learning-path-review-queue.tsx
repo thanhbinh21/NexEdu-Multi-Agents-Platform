@@ -28,7 +28,7 @@ function readSubmission(value: Record<string, unknown>): ReviewSubmission | null
   return value as unknown as ReviewSubmission;
 }
 
-export function CreatorLearningPathReviewQueue() {
+export function CreatorLearningPathReviewQueue({ embedded = false }: { embedded?: boolean } = {}) {
   const [items, setItems] = useState<ReviewSubmission[]>([]);
   const [reasons, setReasons] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
@@ -77,34 +77,59 @@ export function CreatorLearningPathReviewQueue() {
     }
   }
 
+  const queueContent = (
+    <>
+      {error && <div role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">{error}</div>}
+      {notice && <p role="status" aria-live="polite" className="rounded-lg border border-emerald-700/20 bg-emerald-50 p-4 text-sm text-emerald-900">{notice}</p>}
+      {loading ? <p role="status" aria-live="polite">Đang tải hồ sơ cần duyệt…</p> : items.length === 0 ? (
+        <Card className="border-white/70 bg-white/65"><CardContent className="space-y-3 p-6"><h3 className="text-lg font-semibold">Không có hồ sơ đang chờ</h3><p className="text-sm text-muted-foreground">Hàng đợi lộ trình Creator đã được kiểm tra từ Course service.</p><Button variant="outline" onClick={() => { setError(null); setLoading(true); setAttempt((value) => value + 1); }}><RefreshCw className="mr-2 size-4" aria-hidden="true" />Kiểm tra lại</Button></CardContent></Card>
+      ) : <section aria-label="Lộ trình chờ xét duyệt" className="space-y-4">
+        {items.map((item) => (
+          <Card key={item.id} className="border-white/70 bg-white/70 shadow-sm"><CardHeader><div className="flex flex-wrap items-start justify-between gap-3"><div><CardTitle>{item.snapshot.title}</CardTitle><p className="mt-2 text-sm text-muted-foreground">Creator {item.submittedBy} · Revision nội dung {item.draftRevision} · Submission {item.revision}</p></div><code className="max-w-full break-all rounded bg-muted px-2 py-1 text-xs">SHA-256 {item.fingerprint}</code></div></CardHeader>
+            <CardContent className="space-y-4">
+              <p className="text-sm">{item.snapshot.description || item.snapshot.goal}</p>
+              <div className="grid gap-3 md:grid-cols-2">
+                {item.snapshot.stages.map((stage, stageIndex) => <section key={stage.id} aria-label={`Chặng ${stageIndex + 1}`} className="rounded-lg border bg-white/70 p-4"><h4 className="font-semibold">{stageIndex + 1}. {stage.title}</h4>{stage.description && <p className="mt-1 text-sm text-muted-foreground">{stage.description}</p>}<ul className="mt-3 space-y-2">{stage.entries.map((entry) => <li key={entry.id} className="border-l-2 border-primary/25 pl-3 text-sm"><span className="font-medium">{entry.kind === 'COURSE' ? 'Course tham chiếu' : entry.kind === 'SYSTEM_ITEM' ? 'Item Roadmap' : entry.kind === 'CONTENT' ? 'Creator Content' : entry.title}</span><p className="mt-0.5 text-muted-foreground">{entry.context}</p>{entry.kind === 'EXTERNAL_FREE' && <a className="break-all text-primary underline" href={entry.url} target="_blank" rel="noreferrer">{entry.url}</a>}</li>)}</ul></section>)}
+              </div>
+              <label className="block space-y-1.5 text-sm font-medium">Nhận xét có ý nghĩa cho Creator
+                <Textarea value={reasons[item.id] ?? ''} maxLength={2000} rows={3} onChange={(event) => setReasons((current) => ({ ...current, [item.id]: event.target.value }))} placeholder="Ghi lý do duyệt, yêu cầu chỉnh sửa hoặc từ chối…" />
+              </label>
+              <div className="flex flex-wrap gap-2">
+                <Button disabled={busy === item.id} onClick={() => review(item, 'APPROVE')}><Check className="mr-2 size-4" aria-hidden="true" />Duyệt</Button>
+                <Button disabled={busy === item.id} variant="outline" onClick={() => review(item, 'REQUEST_CHANGES')}><RotateCcw className="mr-2 size-4" aria-hidden="true" />Yêu cầu chỉnh sửa</Button>
+                <Button disabled={busy === item.id} variant="destructive" onClick={() => review(item, 'REJECT')}><X className="mr-2 size-4" aria-hidden="true" />Từ chối</Button>
+              </div>
+            </CardContent>
+          </Card>
+        ))}
+      </section>}
+    </>
+  );
+
+  const heading = (
+    <header className="flex flex-wrap items-start justify-between gap-3">
+      <div className="space-y-2">
+        <p className="text-xs font-semibold uppercase tracking-[0.16em] text-primary">Admin · Creator</p>
+        {embedded
+          ? <h2 className="text-xl font-bold tracking-tight">Duyệt lộ trình Creator</h2>
+          : <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">Duyệt lộ trình Creator</h1>}
+        <p className="max-w-3xl text-sm text-muted-foreground">Xem snapshot và fingerprint đã gửi. Người gửi không thể tự duyệt; quyết định chỉ áp dụng cho đúng revision này.</p>
+      </div>
+      <Button variant="outline" onClick={() => { setError(null); setLoading(true); setAttempt((value) => value + 1); }}>
+        <RefreshCw className="mr-2 size-4" aria-hidden="true" />Làm mới
+      </Button>
+    </header>
+  );
+
+  if (embedded) {
+    return <section aria-label="Hàng đợi duyệt lộ trình Creator" className="space-y-5">{heading}{queueContent}</section>;
+  }
+
   return (
     <main className="glass-page min-h-screen px-4 py-8 text-foreground sm:px-6 lg:px-8">
       <div className="mx-auto max-w-6xl space-y-6">
-        <header className="space-y-2"><p className="text-xs font-semibold uppercase tracking-[0.16em] text-primary">Admin · Creator</p><h1 className="text-3xl font-bold tracking-tight sm:text-4xl">Duyệt lộ trình Creator</h1><p className="max-w-3xl text-sm text-muted-foreground">Xem snapshot và fingerprint đã gửi. Người gửi không thể tự duyệt; quyết định chỉ áp dụng cho đúng revision này.</p></header>
-        {error && <div role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">{error}</div>}
-        {notice && <p role="status" aria-live="polite" className="rounded-lg border border-emerald-700/20 bg-emerald-50 p-4 text-sm text-emerald-900">{notice}</p>}
-        {loading ? <p role="status" aria-live="polite">Đang tải hồ sơ cần duyệt…</p> : items.length === 0 ? (
-          <Card className="border-white/70 bg-white/65"><CardContent className="space-y-3 p-6"><h2 className="text-lg font-semibold">Không có hồ sơ đang chờ</h2><p className="text-sm text-muted-foreground">Hàng đợi đã được kiểm tra từ Course service.</p><Button variant="outline" onClick={() => { setLoading(true); setAttempt((value) => value + 1); }}><RefreshCw className="mr-2 size-4" aria-hidden="true" />Kiểm tra lại</Button></CardContent></Card>
-        ) : <section aria-label="Lộ trình chờ xét duyệt" className="space-y-4">
-          {items.map((item) => (
-            <Card key={item.id} className="border-white/70 bg-white/70 shadow-sm"><CardHeader><div className="flex flex-wrap items-start justify-between gap-3"><div><CardTitle>{item.snapshot.title}</CardTitle><p className="mt-2 text-sm text-muted-foreground">Creator {item.submittedBy} · Revision nội dung {item.draftRevision} · Submission {item.revision}</p></div><code className="max-w-full break-all rounded bg-muted px-2 py-1 text-xs">SHA-256 {item.fingerprint}</code></div></CardHeader>
-              <CardContent className="space-y-4">
-                <p className="text-sm">{item.snapshot.description || item.snapshot.goal}</p>
-                <div className="grid gap-3 md:grid-cols-2">
-                  {item.snapshot.stages.map((stage, stageIndex) => <section key={stage.id} aria-label={`Chặng ${stageIndex + 1}`} className="rounded-lg border bg-white/70 p-4"><h3 className="font-semibold">{stageIndex + 1}. {stage.title}</h3>{stage.description && <p className="mt-1 text-sm text-muted-foreground">{stage.description}</p>}<ul className="mt-3 space-y-2">{stage.entries.map((entry) => <li key={entry.id} className="border-l-2 border-primary/25 pl-3 text-sm"><span className="font-medium">{entry.kind === 'COURSE' ? 'Course tham chiếu' : entry.kind === 'SYSTEM_ITEM' ? 'Item Roadmap' : entry.kind === 'CONTENT' ? 'Creator Content' : entry.title}</span><p className="mt-0.5 text-muted-foreground">{entry.context}</p>{entry.kind === 'EXTERNAL_FREE' && <a className="break-all text-primary underline" href={entry.url} target="_blank" rel="noreferrer">{entry.url}</a>}</li>)}</ul></section>)}
-                </div>
-                <label className="block space-y-1.5 text-sm font-medium">Nhận xét có ý nghĩa cho Creator
-                  <Textarea value={reasons[item.id] ?? ''} maxLength={2000} rows={3} onChange={(event) => setReasons((current) => ({ ...current, [item.id]: event.target.value }))} placeholder="Ghi lý do duyệt, yêu cầu chỉnh sửa hoặc từ chối…" />
-                </label>
-                <div className="flex flex-wrap gap-2">
-                  <Button disabled={busy === item.id} onClick={() => review(item, 'APPROVE')}><Check className="mr-2 size-4" aria-hidden="true" />Duyệt</Button>
-                  <Button disabled={busy === item.id} variant="outline" onClick={() => review(item, 'REQUEST_CHANGES')}><RotateCcw className="mr-2 size-4" aria-hidden="true" />Yêu cầu chỉnh sửa</Button>
-                  <Button disabled={busy === item.id} variant="destructive" onClick={() => review(item, 'REJECT')}><X className="mr-2 size-4" aria-hidden="true" />Từ chối</Button>
-                </div>
-              </CardContent>
-            </Card>
-          ))}
-        </section>}
+        {heading}
+        {queueContent}
       </div>
     </main>
   );

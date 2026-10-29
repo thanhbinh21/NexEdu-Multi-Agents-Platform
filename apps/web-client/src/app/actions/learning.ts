@@ -90,12 +90,14 @@ export interface MyCourseSummary {
   totalDuration: number | null;
   level: string | null;
   instructorId: string | null;
+  creatorResourceKind?: 'COURSE' | 'SKILL' | 'CONTENT';
   enrolledAt: string;
   enrollmentType: 'FREE' | 'PAID';
   progressPercent: number | null;
   completedLessons: number | null;
   totalWatchedSeconds: number;
   lastLessonId: string | null;
+  primaryLessonId?: string | null;
   lastAccessedAt: string;
   courseVersionId?: string | null;
   completionOutcome?: 'COMPLETED' | 'IN_PROGRESS' | 'INELIGIBLE' | 'REVOKED';
@@ -1148,6 +1150,15 @@ export async function getLearnerTranscriptAction(lessonId: string, lessonVersion
   const query = new URLSearchParams({ lessonVersionId });
   return callApi<LearnerTranscriptDto>(
     `/course/api/lessons/${encodeURIComponent(lessonId)}/transcript?${query.toString()}`,
+    { method: 'GET' },
+    true,
+  );
+}
+
+export async function getLearnerTranscriptsAction(lessonId: string, lessonVersionId: string) {
+  const query = new URLSearchParams({ lessonVersionId });
+  return callApi<LearnerTranscriptDto[]>(
+    `/course/api/lessons/${encodeURIComponent(lessonId)}/transcripts?${query.toString()}`,
     { method: 'GET' },
     true,
   );

@@ -186,7 +186,15 @@ export default function MyCoursesPage() {
                 const isRevoked = item.accessStatus === 'REVOKED' || item.completionOutcome === 'REVOKED';
                 const isUnavailable = item.accessStatus === 'UNAVAILABLE';
                 const hasStarted = courseHasStarted(item);
-                const href = `/learn/${item.id}?returnTo=${encodeURIComponent('/dashboard/courses')}`;
+                const isCreatorContent = item.creatorResourceKind === 'CONTENT' && Boolean(item.courseVersionId);
+                const contentLessonId = item.lastLessonId || item.primaryLessonId;
+                const contentReturnQuery = new URLSearchParams({
+                  creatorVersionId: item.courseVersionId || '',
+                  returnTo: '/dashboard/courses',
+                });
+                const href = isCreatorContent && contentLessonId
+                  ? `/learn/${item.id}/lesson/${encodeURIComponent(contentLessonId)}?${contentReturnQuery.toString()}`
+                  : `/learn/${item.id}?returnTo=${encodeURIComponent('/dashboard/courses')}${isCreatorContent ? `&creatorVersionId=${encodeURIComponent(item.courseVersionId!)}` : ''}`;
                 return (
                   <Card
                     key={item.id}

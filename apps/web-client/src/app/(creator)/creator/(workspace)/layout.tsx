@@ -6,11 +6,8 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
   ArrowLeft,
-  Archive,
   BarChart3,
   BookOpen,
-  ChevronDown,
-  ClipboardCheck,
   LayoutDashboard,
   Menu,
   MessageSquare,
@@ -18,7 +15,6 @@ import {
   Settings,
   UserCircle,
   X,
-  Sparkles,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useAppSelector } from '@/lib/redux/hooks';
@@ -75,12 +71,6 @@ const navGroups: NavGroup[] = [
   },
 ];
 
-const historicalNavLinks: NavLink[] = [
-  { label: 'Khóa học cũ', description: 'Mở nội dung và phiên bản lịch sử', href: '/creator/studio/courses', icon: BookOpen },
-  { label: 'Skills cũ', description: 'Quản lý nội dung Skill đã tạo trước đây', href: '/creator/studio/skills', icon: Sparkles },
-  { label: 'Bài nộp lịch sử', description: 'Rà soát bài đã nộp từ khóa học cũ', href: '/creator/studio/reviews', icon: ClipboardCheck },
-];
-
 function normalizePath(path: string) {
   if (path.length > 1 && path.endsWith('/')) return path.slice(0, -1);
   return path;
@@ -96,9 +86,6 @@ function isLinkActive(pathname: string, href: string) {
 export default function CreatorLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
-  const [historicalOpen, setHistoricalOpen] = useState<boolean | null>(null);
-  const historicalActive = historicalNavLinks.some((link) => isLinkActive(pathname, link.href));
-  const historicalExpanded = historicalOpen ?? historicalActive;
   const { user, isAuthenticated, isLoading } = useAppSelector((state) => state.auth);
   const mounted = useHydrated();
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -259,49 +246,6 @@ export default function CreatorLayout({ children }: { children: React.ReactNode 
                     </div>
                   </div>
                 ))}
-                <div>
-                  <button
-                    type="button"
-                    aria-expanded={historicalExpanded}
-                    aria-controls="creator-history-navigation"
-                    onClick={() => setHistoricalOpen((open) => !(open ?? historicalActive))}
-                    className="flex w-full items-center gap-3 rounded-xl border border-transparent px-3 py-2.5 text-left text-sm font-semibold text-muted-foreground transition-all hover:border-white/30 hover:bg-white/30 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
-                  >
-                    <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-black/5">
-                      <Archive className="size-4" />
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block text-[13px] font-semibold">Nội dung cũ</span>
-                      <span className="mt-0.5 block text-[11px] font-normal leading-tight text-muted-foreground">Course, Skill và bài nộp lịch sử</span>
-                    </span>
-                    <ChevronDown className={`size-4 shrink-0 transition-transform ${historicalExpanded ? 'rotate-180' : ''}`} aria-hidden="true" />
-                  </button>
-                  <div id="creator-history-navigation" hidden={!historicalExpanded} className="mt-1 space-y-1 pl-3">
-                    {historicalNavLinks.map((link) => {
-                      const active = isLinkActive(pathname, link.href);
-                      return (
-                        <Link key={link.href} href={link.href} onClick={() => setMobileOpen(false)}>
-                          <div
-                            aria-current={active ? 'page' : undefined}
-                            className={`flex items-center gap-3 rounded-xl border px-3 py-2.5 text-sm font-semibold transition-all focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 ${
-                              active
-                                ? 'border-primary/20 bg-primary/10 text-primary shadow-sm'
-                                : 'border-transparent bg-transparent text-muted-foreground hover:border-white/30 hover:bg-white/30 hover:text-foreground'
-                            }`}
-                          >
-                            <span className={`flex size-8 shrink-0 items-center justify-center rounded-lg ${active ? 'bg-primary/15' : 'bg-black/5'}`}>
-                              <link.icon className="size-4" />
-                            </span>
-                            <span className="min-w-0">
-                              <span className="block text-[13px] font-semibold">{link.label}</span>
-                              <span className="mt-0.5 block text-[11px] font-normal leading-tight text-muted-foreground">{link.description}</span>
-                            </span>
-                          </div>
-                        </Link>
-                      );
-                    })}
-                  </div>
-                </div>
               </div>
 
               <div className="mt-auto space-y-4 border-t border-white/20 pt-4">

@@ -62,7 +62,9 @@ export function SearchBar() {
       ))}
       <Search className="ml-2 size-5 shrink-0 text-muted-foreground" />
       <input
-        type="search"
+        type="text"
+        inputMode="search"
+        enterKeyHint="search"
         name="q"
         value={value}
         onChange={handleChange}

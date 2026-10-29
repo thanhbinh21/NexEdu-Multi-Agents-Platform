@@ -75,6 +75,19 @@ function isNavigableContentEntry(
     && typeof entry.href === 'string';
 }
 
+export function getCreatorPathContentLessonHref(
+  entry: CreatorLearningPathPublicEntryView,
+  learnedCourseVersionId?: string | null,
+): string | null {
+  const courseVersionId = learnedCourseVersionId ?? entry.courseVersionId ?? null;
+  if (entry.kind !== 'CONTENT' || !entry.contentId || !courseVersionId) return null;
+  const lessonId = entry.lessonKey?.startsWith('lesson:')
+    ? entry.lessonKey.slice('lesson:'.length)
+    : entry.lessonKey;
+  if (!lessonId) return null;
+  return `/learn/${encodeURIComponent(entry.contentId)}/lesson/${encodeURIComponent(lessonId)}?creatorVersionId=${encodeURIComponent(courseVersionId)}`;
+}
+
 export function resolveCreatorPathReaderNavigation(
   path: CreatorLearningPathPublicDto,
   currentContentId: string,
@@ -92,11 +105,14 @@ export function resolveCreatorPathReaderNavigation(
       return true;
     })
     .map((entry) => {
+      const lessonId = entry.lessonKey?.startsWith('lesson:')
+        ? entry.lessonKey.slice('lesson:'.length)
+        : entry.lessonKey;
       const ownsExactVersion = entry.access === 'PAID'
-        && Boolean(entry.courseVersionId && entry.lessonKey)
+        && Boolean(entry.courseVersionId && lessonId)
         && ownedContentVersions[entry.contentId] === entry.courseVersionId;
       const href = ownsExactVersion
-        ? `/learn/${encodeURIComponent(entry.contentId)}/lesson/${encodeURIComponent(entry.lessonKey!)}?creatorVersionId=${encodeURIComponent(entry.courseVersionId!)}`
+        ? getCreatorPathContentLessonHref(entry, entry.courseVersionId) ?? entry.href
         : entry.href;
       return {
         contentId: entry.contentId,

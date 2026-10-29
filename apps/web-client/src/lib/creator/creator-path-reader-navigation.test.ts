@@ -82,7 +82,7 @@ describe('Creator Path reader navigation', () => {
     });
     const previous = new URL(navigation!.previous!.href, 'https://nexedu.invalid');
     const next = new URL(navigation!.next!.href, 'https://nexedu.invalid');
-    expect(previous.pathname).toBe('/learn/content-1/lesson/lesson%3Afirst');
+    expect(previous.pathname).toBe('/learn/content-1/lesson/first');
     expect(previous.searchParams.get('creatorVersionId')).toBe('version-1');
     expect(next.pathname).toBe('/courses/content-3');
     expect(next.searchParams.get('creatorContentVersionId')).toBe('version-3');
