@@ -15,7 +15,7 @@
 | [07](./07-bundle-entitlement.md) | Manifest và entitlement nhiều Content | 06 | IMPLEMENTED · TECHNICAL ACCEPTANCE PASS |
 | [08](./08-bundle-payment.md) | Báo giá và thanh toán một lần | 07 | IMPLEMENTED · TECHNICAL ACCEPTANCE PASS |
 | [09](./09-learning-analytics.md) | Analytics và FAQ Creator | 04, 07; doanh thu sau 08 | IMPLEMENTED · ACCEPTANCE PASS |
-| [10](./10-navigation-integration.md) | Navigation và nghiệm thu tích hợp | 02–09 | IMPLEMENTED · TECHNICAL ACCEPTANCE PASS · CLEANUP PENDING |
+| [10](./10-navigation-integration.md) | Navigation và nghiệm thu tích hợp | 02–09 | IMPLEMENTED · TECHNICAL ACCEPTANCE PASS · CLEANUP PASS |
 
 ## Quy tắc thực hiện
 
@@ -71,6 +71,7 @@
 - Plans 01–10 have technical acceptance. HUMAN VALIDATION PENDING remains separate.
 - Plan 10 completed after adding the default-off Payment kill switch `PAYMENT_CREATOR_PATH_PURCHASE_ENABLED`; turning it off blocks new paid Path quotes/orders while preserving free registration and existing pending/payment fulfillment flows.
 - Final maintained Creator Path bundle E2E passed (1/1, 1.8m), including pinned reader transitions after opening from a Content detail page. The analytics/FAQ E2E passed (1/1, 58.5s) after the normal dev runtime refreshed its route manifest. Payment Creator Path tests passed 9/9; Payment build and Web TypeScript passed.
-- Repository cleanup is still pending: automatic tool review rejected deletion of two task-generated PDF test artifacts and the named temporary helper directory. See Plan 03 for paths; no source or persistent test depends on them. Do not mark the thread goal complete until cleanup can be performed.
+- Targeted repository cleanup completed 2026-10-29: task-generated PDF/PNG fixtures and the temporary PDF helper were removed after exact-path checks; historical Playwright artifacts were preserved. The transient MCP snapshot/log and Playwright last-run marker from the final UI check were also removed.
 - Public catalog amendment 2026-10-29: `/creator-paths` is now canonical and lists Creator Paths only; `/courses` redirects while preserving search and return intent. Course/Skill discovery and category requests are removed from the catalog; `/courses/{slug}` and the purchased library remain supported. Focused component test 2/2, Web TypeScript, and maintained Playwright UI E2E 1/1 passed; see Plan 10 for details.
+- Creator Studio history navigation amendment 2026-10-29: removed the legacy sidebar group and dashboard submission count/card while retaining historical routes/data and learner access. Web TypeScript and maintained Playwright E2E 1/1 passed; see Plan 10 for details.
 - Synthetic sandbox verification only; no provider API call, real transfer, production rollout, commit or push.

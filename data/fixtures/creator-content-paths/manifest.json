@@ -1,0 +1,240 @@
+{
+  "schemaVersion": 1,
+  "description": "Vietnamese development catalog fixtures for Creator Content and purchasable Creator Paths.",
+  "contents": [
+    {
+      "key": "javascript-core",
+      "idempotencyKey": "c0de0000-0000-4000-8000-000000000001",
+      "title": "JavaScript nền tảng: Tư duy dữ liệu và bất đồng bộ",
+      "description": "Nắm chắc cách dữ liệu, hàm và luồng bất đồng bộ vận hành trước khi bắt đầu xây ứng dụng React.",
+      "priceVnd": 0,
+      "lessonTitle": "Từ dữ liệu đến luồng bất đồng bộ",
+      "body": "# 1. Mô hình hóa dữ liệu trước khi viết giao diện\n\nMột danh sách việc cần làm có thể được biểu diễn bằng các object `{ id, title, completed }`. Khi dữ liệu có cấu trúc ổn định, giao diện chỉ cần đọc trạng thái và hiển thị; logic không phải đoán xem một chuỗi bất kỳ có nghĩa là gì.\n\nHãy ưu tiên tạo giá trị mới bằng `map`, `filter` và spread thay vì sửa trực tiếp object cũ. Cách viết bất biến giúp bạn lần ra thay đổi và là nền tảng cho state trong React.\n\n# 2. Hàm và phạm vi\n\nHàm nhận đầu vào, trả kết quả và nên tập trung vào một việc. Tách `completeTask(tasks, taskId)` khỏi phần render giúp bạn kiểm tra quy tắc nghiệp vụ độc lập với giao diện.\n\nCallback thường được gọi sau một thao tác khác. Hãy đọc chữ ký hàm để biết callback nhận gì và thời điểm nào nó chạy; đừng giả định mọi callback đều đồng bộ.\n\n# 3. Bất đồng bộ có thứ tự\n\n`fetch` trả về Promise. Dùng `async/await` để mô tả rõ thứ tự: chờ response, kiểm tra `response.ok`, rồi mới đọc JSON. Trạng thái đang tải, thành công và lỗi cần được xem là các trạng thái riêng của một request.\n\nKhi nhiều request độc lập, `Promise.all` có thể chờ chúng cùng lúc. Khi request sau cần kết quả request trước, giữ chúng tuần tự để tránh dùng dữ liệu chưa sẵn sàng.\n\n## Ghi nhớ\n\n- Chọn cấu trúc dữ liệu rõ ràng trước khi render.\n- Không sửa trực tiếp object hoặc array đang được chia sẻ.\n- Với mỗi Promise, xác định cả nhánh thành công lẫn lỗi.",
+      "practice": {
+        "key": "javascript-task-state",
+        "title": "Thực hành: Cập nhật danh sách công việc bất biến",
+        "prompt": "Viết hàm `toggleTask(tasks, taskId)` trả về danh sách mới, chỉ đảo `completed` của công việc có id tương ứng. Nếu không tìm thấy id, giữ nguyên dữ liệu và không làm thay đổi mảng đầu vào.",
+        "successCriteria": [
+          "Hàm trả về một mảng mới và không sửa mảng đầu vào.",
+          "Chỉ công việc khớp id được đảo trạng thái.",
+          "Danh sách không có id khớp vẫn giữ nguyên nội dung."
+        ],
+        "hint": "Dùng `map` và spread để tạo object mới cho đúng phần tử.",
+        "solution": "function toggleTask(tasks, taskId) {\n  return tasks.map((task) =>\n    task.id === taskId ? { ...task, completed: !task.completed } : task\n  );\n}\n\n// Không có id khớp: map vẫn tạo mảng mới với các phần tử giữ nguyên."
+      },
+      "outcomes": ["Mô hình hóa dữ liệu JavaScript bằng object và array.", "Cập nhật danh sách bất biến bằng map và filter.", "Giải thích thứ tự xử lý cơ bản của Promise và async/await."],
+      "targetLearners": ["Người mới học JavaScript và muốn tiếp tục lên React."],
+      "prerequisites": ["Biết biến, điều kiện và vòng lặp cơ bản."],
+      "workload": "Khoảng 20 phút đọc và tự kiểm tra.",
+      "guidedLearningMinutes": 15,
+      "optionalPracticeMinutes": 5,
+      "completionSummary": "Đọc bài học và tự kiểm tra bằng cách viết một phép cập nhật bất biến.",
+      "accessibilitySummary": "Bài đọc văn bản có tiêu đề, ví dụ ngắn và bài thực hành tự kiểm tra."
+    },
+    {
+      "key": "typescript-api-shapes",
+      "idempotencyKey": "c0de0000-0000-4000-8000-000000000002",
+      "title": "TypeScript thực dụng: Kiểu hóa dữ liệu API",
+      "description": "Dùng type và union để mô tả dữ liệu API, trạng thái tải và lỗi mà không lạm dụng ép kiểu.",
+      "priceVnd": 19000,
+      "lessonTitle": "Mô tả dữ liệu và trạng thái bằng type an toàn",
+      "body": "# 1. Type mô tả hợp đồng dữ liệu\n\nKhi ứng dụng nhận danh sách công việc, hãy định nghĩa `type Task = { id: string; title: string; completed: boolean }`. Hàm nhận `Task[]` và trả `Task[]` giúp người gọi biết chính xác dữ liệu cần cung cấp.\n\nTypeScript kiểm tra chương trình lúc phát triển; dữ liệu JSON từ mạng vẫn cần được xem là đầu vào chưa đáng tin cho tới khi được kiểm tra ở runtime. Một type không tự xác thực response.\n\n# 2. Trạng thái là một tập hợp hữu hạn\n\nThay vì ba boolean `loading`, `hasError`, `hasData` có thể mâu thuẫn với nhau, dùng union: `type LoadState = { status: 'loading' } | { status: 'success'; data: Task[] } | { status: 'error'; message: string }`.\n\nTrong `switch (state.status)`, TypeScript thu hẹp kiểu cho từng nhánh. Nếu thêm trạng thái mới, hàm xử lý có thể buộc bạn cập nhật giao diện tương ứng.\n\n# 3. Thu hẹp kiểu an toàn\n\nDùng `typeof`, kiểm tra thuộc tính hoặc hàm type guard để xác định dữ liệu. `as Task[]` chỉ yêu cầu compiler tin bạn; nó không biến dữ liệu sai thành đúng.\n\n## Ghi nhớ\n\n- Kiểu hóa input và output ở ranh giới hàm.\n- Union phù hợp với các trạng thái loại trừ nhau.\n- Type compile-time không thay thế kiểm tra dữ liệu runtime.",
+      "practice": {
+        "key": "typescript-load-state",
+        "title": "Thực hành: Mô hình hóa trạng thái tải danh sách",
+        "prompt": "Khai báo `LoadState<T>` cho ba trạng thái `loading`, `success` có `data: T` và `error` có `message`. Viết hàm trả về nhãn hiển thị cho từng trạng thái bằng switch và bảo đảm nhánh xử lý đầy đủ.",
+        "successCriteria": [
+          "Ba trạng thái được biểu diễn bằng discriminated union.",
+          "Chỉ trạng thái success chứa dữ liệu và chỉ error chứa thông báo lỗi.",
+          "Hàm xử lý dùng switch theo status và trả nhãn cho cả ba nhánh."
+        ],
+        "hint": "Dùng trường `status` làm discriminant và một nhánh `default` kiểm tra exhaustive.",
+        "solution": "type LoadState<T> =\n  | { status: 'loading' }\n  | { status: 'success'; data: T }\n  | { status: 'error'; message: string };\n\nfunction label<T>(state: LoadState<T>): string {\n  switch (state.status) {\n    case 'loading': return 'Đang tải';\n    case 'success': return 'Đã tải dữ liệu';\n    case 'error': return `Lỗi: ${state.message}`;\n  }\n}"
+      },
+      "outcomes": ["Mô tả cấu trúc dữ liệu bằng type và generic.", "Dùng discriminated union cho trạng thái UI.", "Phân biệt kiểm tra kiểu compile-time với xác thực dữ liệu runtime."],
+      "targetLearners": ["Người đã viết JavaScript và muốn dùng TypeScript trong ứng dụng web."],
+      "prerequisites": ["Biết object, array, hàm và Promise trong JavaScript."],
+      "workload": "Khoảng 25 phút đọc và tự kiểm tra.",
+      "guidedLearningMinutes": 20,
+      "optionalPracticeMinutes": 5,
+      "completionSummary": "Đọc bài học và tự mô hình hóa trạng thái tải bằng union.",
+      "accessibilitySummary": "Bài đọc văn bản có tiêu đề, ví dụ TypeScript và bài thực hành tự kiểm tra."
+    },
+    {
+      "key": "react-components-state",
+      "idempotencyKey": "c0de0000-0000-4000-8000-000000000003",
+      "title": "React thực chiến: Component, props và state",
+      "description": "Chia giao diện thành component có trách nhiệm rõ ràng, truyền dữ liệu qua props và quản lý tương tác bằng state.",
+      "priceVnd": 29000,
+      "lessonTitle": "Từ giao diện tĩnh đến danh sách tương tác",
+      "body": "# 1. Component là đơn vị giao diện\n\nMột component nên có tên mô tả vai trò, ví dụ `TaskList` hoặc `TaskRow`. Tách hàng danh sách thành component giúp mỗi phần nhận đúng dữ liệu cần hiển thị và dễ đọc hơn một khối JSX dài.\n\n`props` là dữ liệu cha truyền xuống. Component con không nên tự sửa props; khi người dùng thao tác, component phát sự kiện qua callback như `onToggle(task.id)`.\n\n# 2. State mô tả giao diện đang đổi\n\nDùng `useState` cho giá trị cần làm giao diện cập nhật, chẳng hạn danh sách việc làm hoặc bộ lọc đang chọn. Khi cập nhật dựa trên giá trị trước đó, dùng dạng hàm `setTasks(current => ...)` để không phụ thuộc vào closure cũ.\n\nĐừng lưu một giá trị có thể tính từ state khác nếu không cần. Ví dụ số việc còn lại có thể tính bằng `tasks.filter(task => !task.completed).length`; lưu cả hai nơi dễ tạo dữ liệu lệch nhau.\n\n# 3. Key giúp React nhận diện phần tử\n\nTrong danh sách, dùng id ổn định làm `key`. Index có thể khiến React ghép nhầm state nội bộ khi phần tử bị chèn, xóa hoặc sắp xếp lại.\n\n## Ghi nhớ\n\n- Props đi xuống, callback báo sự kiện đi lên.\n- State nên có một nguồn sự thật.\n- Danh sách động cần key ổn định theo dữ liệu.",
+      "practice": {
+        "key": "react-task-list",
+        "title": "Thực hành: Thiết kế danh sách việc làm có lọc",
+        "prompt": "Phác thảo `TaskList` và `TaskRow` cho danh sách công việc. Cho biết state nằm ở đâu, props nào được truyền xuống, callback nào được truyền lên và key nào được dùng khi render danh sách.",
+        "successCriteria": [
+          "State danh sách và bộ lọc được đặt tại component điều phối phù hợp.",
+          "TaskRow nhận dữ liệu qua props và báo thao tác qua callback.",
+          "Danh sách dùng task.id làm key và số lượng còn lại được tính từ state."
+        ],
+        "hint": "Bắt đầu từ một component cha sở hữu state, sau đó truyền từng task và `onToggle` xuống.",
+        "solution": "function TaskList() {\n  const [tasks, setTasks] = useState<Task[]>([]);\n  const [filter, setFilter] = useState<'all' | 'open' | 'done'>('all');\n  const visible = tasks.filter((task) => filter === 'all' || (filter === 'done') === task.completed);\n  const toggle = (id: string) => setTasks((current) => current.map((task) =>\n    task.id === id ? { ...task, completed: !task.completed } : task\n  ));\n\n  return visible.map((task) => <TaskRow key={task.id} task={task} onToggle={toggle} />);\n}\n\nfunction TaskRow({ task, onToggle }: { task: Task; onToggle: (id: string) => void }) {\n  return <button onClick={() => onToggle(task.id)}>{task.title}</button>;\n}"
+      },
+      "outcomes": ["Chia giao diện React thành component theo trách nhiệm.", "Phân biệt props, callback và state.", "Cập nhật danh sách bất biến và chọn key ổn định."],
+      "targetLearners": ["Người đã biết JavaScript hoặc TypeScript và muốn xây giao diện React."],
+      "prerequisites": ["Biết function, array methods và cú pháp JSX cơ bản."],
+      "workload": "Khoảng 30 phút đọc và tự thiết kế component.",
+      "guidedLearningMinutes": 22,
+      "optionalPracticeMinutes": 8,
+      "completionSummary": "Đọc bài học và phác thảo một danh sách React có tương tác.",
+      "accessibilitySummary": "Bài đọc văn bản có tiêu đề, ví dụ JSX và bài thực hành tự kiểm tra."
+    },
+    {
+      "key": "node-rest-api",
+      "idempotencyKey": "c0de0000-0000-4000-8000-000000000004",
+      "title": "Node.js API: Route, validation và lỗi HTTP",
+      "description": "Tổ chức một REST API dễ kiểm thử với route rõ ràng, kiểm tra input và phản hồi HTTP nhất quán.",
+      "priceVnd": 29000,
+      "lessonTitle": "Xây một endpoint có hợp đồng rõ ràng",
+      "body": "# 1. Route phản ánh tài nguyên\n\nMột API danh sách công việc có thể dùng `GET /tasks` để đọc và `POST /tasks` để tạo. Dùng `PATCH /tasks/:id` cho cập nhật một phần và `DELETE /tasks/:id` khi xóa. Method và URL nên diễn đạt hành động theo hợp đồng dễ dự đoán.\n\nTách route, validation và logic nghiệp vụ giúp bạn kiểm tra lỗi ở đúng lớp. Handler nên điều phối request, gọi logic, rồi định dạng response; đừng để toàn bộ quy tắc nghiệp vụ lẫn trong route.\n\n# 2. Xác thực input ở ranh giới\n\nBody JSON vẫn là dữ liệu không đáng tin. Kiểm tra kiểu, độ dài và trường bắt buộc trước khi ghi dữ liệu. Trả `400 Bad Request` cho payload không hợp lệ, `404 Not Found` khi id không tồn tại và `201 Created` sau khi tạo thành công.\n\nKhông trả stack trace hoặc thông tin nội bộ trong response. Ghi log phía server theo trace id để điều tra, còn client nhận thông báo ổn định và vừa đủ.\n\n# 3. Tính nhất quán của response\n\nGiữ cùng cấu trúc cho lỗi và thành công giúp client không cần đoán nhiều định dạng. Nếu API trả danh sách phân trang, thống nhất cách biểu diễn `items`, `limit` và `nextCursor`.\n\n## Ghi nhớ\n\n- URL biểu diễn tài nguyên, HTTP method biểu diễn thao tác.\n- Validate input trước khi gọi nghiệp vụ hoặc ghi DB.\n- Dùng status code phù hợp và không làm lộ chi tiết nội bộ.",
+      "practice": {
+        "key": "node-create-task-route",
+        "title": "Thực hành: Thiết kế route tạo công việc",
+        "prompt": "Mô tả hợp đồng cho `POST /tasks`: body hợp lệ cần những trường nào, lỗi validation trả gì, tạo thành công trả status nào và cách xử lý lỗi bất ngờ ra sao.",
+        "successCriteria": [
+          "Body được kiểm tra kiểu và trường bắt buộc trước khi lưu.",
+          "Request sai nhận 400, tạo thành công nhận 201 cùng tài nguyên mới.",
+          "Lỗi bất ngờ không trả stack trace hoặc thông tin nhạy cảm cho client."
+        ],
+        "hint": "Phân biệt lỗi đầu vào có thể giải thích với lỗi hệ thống cần trace ở server.",
+        "solution": "Một hợp đồng phù hợp: kiểm tra `title` là chuỗi đã trim và có độ dài hợp lệ; nếu sai trả 400 với mã lỗi ổn định. Nếu hợp lệ, tạo task, trả 201 cùng task mới (và Location nếu API hỗ trợ). Với lỗi không dự kiến, ghi log kèm trace id phía server, trả 500 với thông báo chung và không gửi stack trace."
+      },
+      "outcomes": ["Thiết kế route REST theo tài nguyên và HTTP method.", "Xác thực payload ở ranh giới API.", "Chọn status code và thông báo lỗi an toàn."],
+      "targetLearners": ["Người đã biết JavaScript và muốn bắt đầu xây backend Node.js."],
+      "prerequisites": ["Biết function, object, Promise và HTTP cơ bản."],
+      "workload": "Khoảng 30 phút đọc và thiết kế một endpoint.",
+      "guidedLearningMinutes": 22,
+      "optionalPracticeMinutes": 8,
+      "completionSummary": "Đọc bài học và tự thiết kế hợp đồng cho endpoint tạo tài nguyên.",
+      "accessibilitySummary": "Bài đọc văn bản có tiêu đề, ví dụ REST và bài thực hành tự kiểm tra."
+    },
+    {
+      "key": "postgresql-data-model",
+      "idempotencyKey": "c0de0000-0000-4000-8000-000000000005",
+      "title": "PostgreSQL thực hành: Bảng, khóa và truy vấn",
+      "description": "Mô hình hóa dữ liệu quan hệ, bảo vệ tính nhất quán bằng constraint và truy vấn theo nhu cầu của API.",
+      "priceVnd": 29000,
+      "lessonTitle": "Từ mô hình quan hệ đến truy vấn an toàn",
+      "body": "# 1. Tách thực thể và quan hệ\n\nVới ứng dụng công việc, bảng `users` lưu người dùng và bảng `tasks` lưu công việc. `tasks.user_id` tham chiếu `users.id` bằng foreign key; mỗi dòng task có primary key ổn định.\n\nTách dữ liệu lặp thành bảng riêng giúp sửa thông tin tại một nơi. Tuy nhiên, chuẩn hóa không có nghĩa là chia bảng tùy tiện: hãy bắt đầu từ quy tắc nghiệp vụ và quan hệ thật.\n\n# 2. Constraint bảo vệ dữ liệu\n\n`NOT NULL`, `UNIQUE`, `CHECK` và foreign key giúp database từ chối trạng thái không hợp lệ, kể cả khi lỗi đến từ một đường ghi khác trong ứng dụng. Dùng transaction khi nhiều thay đổi cần thành công hoặc thất bại cùng nhau.\n\n# 3. Truy vấn có phạm vi\n\nLấy task của một người dùng bằng điều kiện `WHERE user_id = $1`, sắp xếp bằng `ORDER BY created_at DESC` và giới hạn kết quả bằng `LIMIT`. Tham số hóa truy vấn tránh ghép input người dùng trực tiếp vào chuỗi SQL.\n\nIndex hữu ích khi truy vấn thường lọc hoặc sắp xếp theo cột đó, nhưng cũng làm tăng chi phí ghi và dung lượng. Hãy dựa trên query thường dùng và kế hoạch thực thi thay vì tạo index cho mọi cột.\n\n## Ghi nhớ\n\n- Primary key định danh; foreign key thể hiện quan hệ.\n- Constraint bảo vệ invariant gần nơi dữ liệu được lưu.\n- Dùng parameterized query và giới hạn kết quả.",
+      "practice": {
+        "key": "postgresql-user-tasks-query",
+        "title": "Thực hành: Truy vấn task theo người dùng",
+        "prompt": "Viết truy vấn lấy 20 task mới nhất của một user. Mô tả khóa ngoại nào bảo vệ quan hệ và index nào có thể cân nhắc khi danh sách tăng lớn.",
+        "successCriteria": [
+          "Truy vấn lọc theo user_id bằng tham số, không nối chuỗi input.",
+          "Kết quả sắp xếp mới nhất trước và có giới hạn 20 dòng.",
+          "Giải thích được index ghép phù hợp với điều kiện lọc và thứ tự sắp xếp."
+        ],
+        "hint": "Đọc query pattern theo thứ tự WHERE, ORDER BY, LIMIT trước khi chọn index.",
+        "solution": "SELECT id, title, completed, created_at\nFROM tasks\nWHERE user_id = $1\nORDER BY created_at DESC\nLIMIT 20;\n\n`tasks.user_id` nên là foreign key tới `users.id`. Với truy vấn thường xuyên này, cân nhắc index `(user_id, created_at DESC)` sau khi kiểm tra workload và query plan."
+      },
+      "outcomes": ["Mô hình hóa quan hệ bằng primary key và foreign key.", "Dùng constraint và transaction để bảo vệ dữ liệu.", "Viết truy vấn có tham số, thứ tự và giới hạn kết quả."],
+      "targetLearners": ["Người đã xây API và muốn lưu dữ liệu quan hệ bằng PostgreSQL."],
+      "prerequisites": ["Biết bảng, cột và câu lệnh SQL SELECT cơ bản."],
+      "workload": "Khoảng 30 phút đọc và viết một truy vấn thực tế.",
+      "guidedLearningMinutes": 22,
+      "optionalPracticeMinutes": 8,
+      "completionSummary": "Đọc bài học và viết truy vấn lấy dữ liệu có phạm vi rõ ràng.",
+      "accessibilitySummary": "Bài đọc văn bản có tiêu đề, câu lệnh SQL và bài thực hành tự kiểm tra."
+    },
+    {
+      "key": "web-auth-security",
+      "idempotencyKey": "c0de0000-0000-4000-8000-000000000006",
+      "title": "Bảo mật API: Xác thực và quyền trên tài nguyên",
+      "description": "Phân biệt xác thực với phân quyền, kiểm tra quyền sở hữu tài nguyên và giảm rủi ro từ input không tin cậy.",
+      "priceVnd": 39000,
+      "lessonTitle": "Bảo vệ ranh giới giữa người dùng và tài nguyên",
+      "body": "# 1. Xác thực trả lời “ai đang gọi?”\n\nMột session hoặc access token đã được xác minh giúp hệ thống gắn request với một actor. Không lấy user id từ body làm bằng chứng danh tính: client có thể thay giá trị đó.\n\n# 2. Phân quyền trả lời “được làm gì với tài nguyên này?”\n\nSau khi xác định actor, backend vẫn cần kiểm tra quyền với từng tài nguyên. Với `GET /tasks/:id`, tìm task theo id cùng owner id hoặc tải task rồi xác minh `task.userId === actor.id`. Chỉ ẩn nút trên giao diện không bảo vệ API.\n\nQuyền theo vai trò có thể quyết định tập hành động, còn quyền sở hữu quyết định actor được tác động lên bản ghi cụ thể nào. Với thao tác nhạy cảm, kiểm tra lại trong owner service gần dữ liệu.\n\n# 3. Giảm rủi ro từ input\n\nValidate kiểu và phạm vi input; dùng parameterized query; tránh trả lỗi chứa token, SQL hoặc stack trace. Với thao tác lặp có thể tạo tác động kép, dùng idempotency key và xử lý retry có kiểm soát.\n\nĐừng ghi token, mật khẩu hoặc bí mật vào log. Log actor id, resource id và trace id ở mức cần thiết để có thể điều tra mà không làm lộ dữ liệu xác thực.\n\n## Ghi nhớ\n\n- Token hợp lệ không đồng nghĩa có quyền trên mọi tài nguyên.\n- Backend phải kiểm tra actor, resource và action.\n- Validate input, giới hạn thông tin lỗi và bảo vệ bí mật trong log.",
+      "practice": {
+        "key": "web-resource-authorization",
+        "title": "Thực hành: Rà soát quyền xem tài nguyên",
+        "prompt": "Một API nhận `GET /projects/:id` và token hợp lệ. Liệt kê các kiểm tra cần làm trước khi trả dữ liệu, gồm trường hợp tài nguyên không tồn tại và tài nguyên thuộc người khác.",
+        "successCriteria": [
+          "Actor được xác định từ token đã xác minh, không từ user id tùy ý trong request.",
+          "API kiểm tra quyền với project cụ thể trước khi trả dữ liệu.",
+          "Response không làm lộ dữ liệu hoặc chi tiết nội bộ khi bị từ chối."
+        ],
+        "hint": "Tách ba bước: xác minh actor, tìm resource, áp dụng policy cho action read.",
+        "solution": "Xác minh token để lấy actor id; tải project theo id; nếu không có thì trả 404 theo policy của hệ thống. Nếu có, kiểm tra actor có quyền đọc project đó (owner, thành viên hoặc vai trò được phép). Nếu không đủ quyền, trả 403 hoặc 404 theo chính sách chống dò tài nguyên. Chỉ sau khi policy cho phép mới trả dữ liệu, và không đưa token hay stack trace vào response/log."
+      },
+      "outcomes": ["Phân biệt xác thực và phân quyền.", "Kiểm tra quyền actor với từng tài nguyên ở backend.", "Giảm rủi ro từ input, retry và log chứa dữ liệu nhạy cảm."],
+      "targetLearners": ["Developer đã biết HTTP và muốn rà soát an toàn cho API."],
+      "prerequisites": ["Biết request HTTP, route và cách API nhận dạng người dùng."],
+      "workload": "Khoảng 30 phút đọc và rà soát một tình huống phân quyền.",
+      "guidedLearningMinutes": 22,
+      "optionalPracticeMinutes": 8,
+      "completionSummary": "Đọc bài học và tự kiểm tra quyền truy cập trên một tài nguyên.",
+      "accessibilitySummary": "Bài đọc văn bản có tiêu đề và tình huống thực hành tự kiểm tra."
+    }
+  ],
+  "paths": [
+    {
+      "key": "react-task-app",
+      "document": {
+        "schemaVersion": 2,
+        "title": "React thực chiến: Xây ứng dụng quản lý công việc",
+        "description": "Đi từ nền tảng JavaScript đến một giao diện React có danh sách, bộ lọc và trạng thái rõ ràng.",
+        "goal": "Tự thiết kế dữ liệu và xây giao diện React nhỏ có tương tác, dễ mở rộng.",
+        "targetAudience": "Người đã học JavaScript cơ bản và muốn hoàn thành một sản phẩm frontend đầu tiên.",
+        "prerequisites": ["Biết biến, hàm, điều kiện và array methods trong JavaScript."],
+        "estimatedHours": 2,
+        "stages": [
+          { "id": "react-foundation", "title": "Củng cố nền tảng JavaScript", "description": "Chuẩn bị mô hình dữ liệu và cách cập nhật state an toàn.", "entries": [{ "id": "react-js-entry", "contentKey": "javascript-core", "context": "Bắt đầu từ dữ liệu, hàm và cách cập nhật danh sách bất biến." }] },
+          { "id": "react-types", "title": "Mô tả dữ liệu ứng dụng", "description": "Tạo hợp đồng cho task và các trạng thái giao diện.", "entries": [{ "id": "react-ts-entry", "contentKey": "typescript-api-shapes", "context": "Dùng union để giữ các trạng thái tải nhất quán." }] },
+          { "id": "react-build", "title": "Lắp ghép giao diện tương tác", "description": "Áp dụng component, props và state vào danh sách việc làm.", "entries": [{ "id": "react-components-entry", "contentKey": "react-components-state", "context": "Hoàn thiện thiết kế component và luồng cập nhật của ứng dụng." }] }
+        ]
+      }
+    },
+    {
+      "key": "backend-task-api",
+      "document": {
+        "schemaVersion": 2,
+        "title": "Backend Node.js: Xây API quản lý công việc an toàn",
+        "description": "Thiết kế endpoint, lưu dữ liệu quan hệ và kiểm tra quyền truy cập trên từng tài nguyên.",
+        "goal": "Xây nền tảng backend cho ứng dụng task với API có hợp đồng rõ, dữ liệu bền vững và kiểm soát quyền.",
+        "targetAudience": "Người đã biết lập trình cơ bản và muốn làm backend web có thể mở rộng.",
+        "prerequisites": ["Biết JavaScript và HTTP ở mức cơ bản."],
+        "estimatedHours": 2,
+        "stages": [
+          { "id": "backend-api-stage", "title": "Thiết kế REST API", "description": "Tạo endpoint và hợp đồng lỗi nhất quán.", "entries": [{ "id": "backend-node-entry", "contentKey": "node-rest-api", "context": "Xây endpoint tạo tài nguyên và xác thực input trước khi xử lý." }] },
+          { "id": "backend-data-stage", "title": "Lưu dữ liệu có cấu trúc", "description": "Mô hình hóa quan hệ và truy vấn theo nhu cầu của API.", "entries": [{ "id": "backend-postgres-entry", "contentKey": "postgresql-data-model", "context": "Lưu task theo user, bảo vệ quan hệ và truy vấn có giới hạn." }] },
+          { "id": "backend-security-stage", "title": "Bảo vệ quyền truy cập", "description": "Kiểm tra actor và quyền trên tài nguyên cụ thể.", "entries": [{ "id": "backend-security-entry", "contentKey": "web-auth-security", "context": "Rà soát quyền owner ở backend thay vì chỉ ẩn chức năng trên giao diện." }] }
+        ]
+      }
+    },
+    {
+      "key": "fullstack-task-product",
+      "document": {
+        "schemaVersion": 2,
+        "title": "Full Stack Web: Hoàn thiện sản phẩm từ giao diện đến dữ liệu",
+        "description": "Kết nối JavaScript, React, Node.js và PostgreSQL thành một ứng dụng quản lý công việc có kiểm soát quyền.",
+        "goal": "Hiểu cách dữ liệu đi từ giao diện qua API tới database và quay lại một cách an toàn.",
+        "targetAudience": "Sinh viên hoặc developer mới muốn kết nối các phần frontend và backend thành một sản phẩm hoàn chỉnh.",
+        "prerequisites": ["Biết lập trình cơ bản và có thể dùng trình duyệt, terminal."],
+        "estimatedHours": 4,
+        "stages": [
+          { "id": "fullstack-foundation", "title": "Mô hình dữ liệu và trạng thái", "description": "Xác định shape dữ liệu và các trạng thái cần biểu diễn.", "entries": [
+            { "id": "fullstack-js-entry", "contentKey": "javascript-core", "context": "Xây tư duy dữ liệu và cập nhật bất biến dùng ở cả client và server." },
+            { "id": "fullstack-ts-entry", "contentKey": "typescript-api-shapes", "context": "Mô tả shape và trạng thái API để client xử lý nhất quán." }
+          ] },
+          { "id": "fullstack-frontend", "title": "Xây giao diện React", "description": "Tách component và quản lý tương tác của danh sách.", "entries": [{ "id": "fullstack-react-entry", "contentKey": "react-components-state", "context": "Biến mô hình dữ liệu thành giao diện có thể tương tác." }] },
+          { "id": "fullstack-backend", "title": "Kết nối API và database", "description": "Tạo endpoint và lưu dữ liệu quan hệ.", "entries": [
+            { "id": "fullstack-node-entry", "contentKey": "node-rest-api", "context": "Xây luồng request có validation và response rõ ràng." },
+            { "id": "fullstack-postgres-entry", "contentKey": "postgresql-data-model", "context": "Lưu và truy vấn dữ liệu theo user bằng PostgreSQL." }
+          ] },
+          { "id": "fullstack-security", "title": "Rà soát quyền trước khi hoàn thiện", "description": "Kiểm tra API bảo vệ tài nguyên của đúng người dùng.", "entries": [{ "id": "fullstack-security-entry", "contentKey": "web-auth-security", "context": "Rà soát ranh giới xác thực, phân quyền và xử lý lỗi." }] }
+        ]
+      }
+    }
+  ]
+}

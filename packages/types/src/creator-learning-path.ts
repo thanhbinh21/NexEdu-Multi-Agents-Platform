@@ -62,9 +62,10 @@ export interface CreatorLearningPathOwnerDto {
   id: string;
   slug: string;
   creatorId: string;
-  status: 'DRAFT' | 'SUBMITTED' | 'CHANGES_REQUESTED' | 'REJECTED' | 'APPROVED' | 'PUBLISHED' | 'ARCHIVED';
+  status: 'DRAFT' | 'SUBMITTED' | 'CHANGES_REQUESTED' | 'REJECTED' | 'APPROVED' | 'PUBLISHED' | 'ARCHIVED' | 'DELETED';
   draftRevision: number;
   document: CreatorLearningPathDocument;
+  canDelete?: boolean;
   publicRevision: number | null;
   publicFingerprint: string | null;
   archivedAt: string | null;

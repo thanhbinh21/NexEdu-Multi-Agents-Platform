@@ -1,4 +1,4 @@
-import { BadRequestException, Controller, Get, HttpException, NotFoundException, Param, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
+import { BadRequestException, Controller, Delete, Get, HttpException, NotFoundException, Param, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
 import { AuthGuard, InternalGuard, InternalScopes, RoleGuard, Roles } from '@lms/nestjs-common';
 import type { ApiResponse } from '@lms/types';
 import { CreatorLearningPathContractError } from '@lms/types';
@@ -100,6 +100,14 @@ export class CreatorLearningPathController {
       expectedFingerprint: requiredText(body.expectedFingerprint, 'expectedFingerprint'),
     };
     return this.run(req, res, () => this.paths.publish(actor(req), pathId, input), 'Đã xuất bản lộ trình Creator');
+  }
+
+  @Delete('api/creator/learning-paths/:pathId')
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
+  @Roles('CREATOR')
+  async delete(@Param('pathId') pathId: string, @Req() req: Request, @Res() res: Response): Promise<Response> {
+    const { commandId, expectedRevision } = commandInput(req.body);
+    return this.run(req, res, () => this.paths.delete(actor(req), pathId, { commandId, expectedRevision }), 'Creator path draft deleted');
   }
 
   @Post('api/creator/learning-paths/:pathId/archive')

@@ -4,7 +4,7 @@ import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { Loader2, Clock3, PlayCircle, BookOpen, CheckCircle2, ChevronLeft, ChevronRight, Keyboard, ListChecks, X, Maximize2, Minimize2 } from 'lucide-react';
-import { completeLessonAction, getEnrollmentStatusAction, getLearnDataAction, getMediaDeliveryAction, type LearnDataDto, type LearnLessonDto } from '@/app/actions/learning';
+import { completeLessonAction, getEnrollmentStatusAction, getLearnDataAction, getMediaDeliveryAction, type LearnerTranscriptDto, type LearnDataDto, type LearnLessonDto } from '@/app/actions/learning';
 import { creatorAllowsDedicatedQa } from '@lms/types';
 import { VideoPlayer } from '@/components/learning/lesson/video-player';
 import { AssessmentPanel } from '@/components/learning/lesson/assessment-panel';
@@ -65,6 +65,7 @@ export default function LessonPage() {
 
   const [data, setData] = useState<LearnDataDto | null>(null);
   const [lesson, setLesson] = useState<LearnLessonDto | null>(null);
+  const [learnerTranscript, setLearnerTranscript] = useState<LearnerTranscriptDto | null>(null);
   const [entryError, setEntryError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [togglingComplete, setTogglingComplete] = useState(false);
@@ -167,6 +168,7 @@ export default function LessonPage() {
         return;
       }
       setLesson(found || null);
+      setLearnerTranscript(null);
       setLoading(false);
     } catch {
       if (requestId !== loadRequestId.current) return;
@@ -479,6 +481,8 @@ export default function LessonPage() {
             lastPosition={lesson.progress?.lastWatched || 0}
             isCompleted={isCompleted}
             completionRule={lesson.completionRule}
+            captions={learnerTranscript?.segments}
+            captionLanguage={learnerTranscript?.language}
             onComplete={handleComplete}
             onPositionChange={setCurrentTimeSec}
           />
@@ -533,9 +537,11 @@ export default function LessonPage() {
 
         {(!isNewCreatorContent || isVideoLesson) && lesson.contentType !== 'TEXT' && (
           <LearnerTranscriptPanel
+            key={`${lesson.id}:${lesson.lessonVersionId || ''}`}
             lessonId={lesson.id}
             lessonVersionId={lesson.lessonVersionId}
             currentTimeSec={currentTimeSec}
+            onTranscriptChange={setLearnerTranscript}
           />
         )}
 

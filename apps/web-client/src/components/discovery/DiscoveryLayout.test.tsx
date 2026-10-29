@@ -28,8 +28,31 @@ describe('Creator Path discovery', () => {
     expect(html).toContain('Lộ trình nền tảng');
     expect(html).toContain('href="/creator-paths/foundation-path"');
     expect(html).toContain('Tìm kiếm lộ trình Creator');
+    expect(html).not.toContain('Tổng giá niêm yết');
     expect(html).not.toContain('Khóa học và Skill');
     expect(html).not.toContain('Khóa học API độc lập');
+  });
+
+  it('shows the unique listed Content total and one-time purchase entry point', () => {
+    const paidPath: CreatorLearningPathPublicDto = {
+      ...path,
+      schemaVersion: 2,
+      stages: [{
+        id: 'stage',
+        title: 'Nền tảng',
+        entries: [
+          { id: 'entry-one', kind: 'CONTENT', contentId: 'content-one', title: 'Content 1', context: '', href: '/courses/content-one', availability: 'AVAILABLE', access: 'PAID', price: 1_000, reason: null },
+          { id: 'entry-two', kind: 'CONTENT', contentId: 'content-two', title: 'Content 2', context: '', href: '/courses/content-two', availability: 'AVAILABLE', access: 'PAID', price: 2_000, reason: null },
+          { id: 'entry-two-again', kind: 'CONTENT', contentId: 'content-two', title: 'Content 2 lặp', context: '', href: '/courses/content-two', availability: 'AVAILABLE', access: 'PAID', price: 2_000, reason: null },
+        ],
+      }],
+    };
+    const html = renderToStaticMarkup(<DiscoveryLayout paths={[paidPath]} />);
+
+    expect(html).toContain('Tổng giá niêm yết');
+    expect(html).toContain('3.000đ');
+    expect(html).toContain('Content đã sở hữu sẽ được trừ khỏi báo giá cuối cùng.');
+    expect(html).toContain('Xem giá và mua trọn lộ trình');
   });
 
   it('shows a path retry when Creator Path discovery fails', () => {

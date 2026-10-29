@@ -22,6 +22,7 @@ import { parseCreatorContributionMetadata } from '../goal-pack/contribution-meta
 import { creatorContributionContentHash, validatedPublicContributionEditorialReview } from '../goal-pack/contribution-review.js';
 import { CreatorContentSnapshotSchema } from '../course/course-version.validator.js';
 import { fetchInternalMediaReadiness } from '../lib/media-client.js';
+import { checkLearnerEnrollmentVersion } from '../lib/learning-client.js';
 import { checkCreatorMutationEligibility } from '../lib/auth-client.js';
 import { CreatorResourceResolver, CreatorResourceResolverError } from '../roadmap/creator-resource-resolver.js';
 
@@ -1547,16 +1548,141 @@ export class InternalController {
     if (!privileged && !requestedVersionId) {
       return res.status(400).json({ success: false, code: 400, message: 'lessonVersionId is required', data: null, trace_id: traceId });
     }
-    const entitled = privileged || await canDeliverLearnerTranscript(this.prisma, {
-      userId,
-      courseId: course.id,
-      lessonId: req.params.id,
-      lessonVersionId: requestedVersionId!,
-    });
+    const pinnedLesson = requestedVersionId
+      ? await this.prisma.lessonVersion.findUnique({
+          where: { id: requestedVersionId },
+          select: { stableLessonKey: true, sectionVersion: { select: { courseVersionId: true, courseVersion: { select: { courseId: true } } } } },
+        })
+      : null;
+    if (requestedVersionId && (!pinnedLesson
+      || pinnedLesson.stableLessonKey !== `lesson:${req.params.id}`
+      || pinnedLesson.sectionVersion.courseVersion.courseId !== course.id)) {
+      return res.status(404).json({ success: false, code: 404, message: 'Lesson version not found', data: null, trace_id: traceId });
+    }
+    const localEntitlement = !privileged && requestedVersionId
+      ? await canDeliverLearnerTranscript(this.prisma, {
+          userId,
+          courseId: course.id,
+          lessonId: req.params.id,
+          lessonVersionId: requestedVersionId,
+        })
+      : false;
+    const learningEntitlement = !privileged && requestedVersionId && pinnedLesson && !localEntitlement
+      ? await checkLearnerEnrollmentVersion({
+          userId,
+          courseId: course.id,
+          courseVersionId: pinnedLesson.sectionVersion.courseVersionId,
+        }, traceId)
+      : false;
+    const entitled = privileged || localEntitlement || learningEntitlement === true;
     if (!entitled) {
       return res.status(403).json({ success: false, code: 403, message: 'Enrollment is required', data: null, trace_id: traceId });
     }
     return this.handleGetLessonTranscript(req, res, traceId, !privileged, privileged);
+  }
+
+  @Get('api/lessons/:id/transcripts')
+  @UseGuards(AuthGuard)
+  async getLessonTranscripts(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
+    const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
+    const userId = req.user?.userId || '';
+    const userRole = req.user?.userRole?.toLowerCase() || '';
+    const lessonId = req.params.id;
+    const lesson = await this.prisma.lesson.findUnique({
+      where: { id: lessonId },
+      select: { chapter: { select: { course: { select: { id: true, instructorId: true } } } } },
+    });
+    if (!lesson) {
+      return res.status(404).json({ success: false, code: 404, message: 'Lesson not found', data: null, trace_id: traceId });
+    }
+
+    const course = lesson.chapter.course;
+    const privileged = userRole === 'admin' || course.instructorId === userId;
+    const requestedVersionId = typeof req.query.lessonVersionId === 'string' ? req.query.lessonVersionId : null;
+    if (!privileged && !requestedVersionId) {
+      return res.status(400).json({ success: false, code: 400, message: 'lessonVersionId is required', data: null, trace_id: traceId });
+    }
+    try {
+      const pinnedLesson = requestedVersionId
+        ? await this.prisma.lessonVersion.findUnique({
+            where: { id: requestedVersionId },
+            select: { stableLessonKey: true, mediaAssetId: true, sectionVersion: { select: { courseVersionId: true, courseVersion: { select: { courseId: true } } } } },
+          })
+        : null;
+      if (requestedVersionId && (!pinnedLesson
+        || pinnedLesson.stableLessonKey !== `lesson:${lessonId}`
+        || pinnedLesson.sectionVersion.courseVersion.courseId !== course.id)) {
+        return res.status(404).json({ success: false, code: 404, message: 'Lesson version not found', data: null, trace_id: traceId });
+      }
+
+      const localEntitlement = !privileged && requestedVersionId
+        ? await canDeliverLearnerTranscript(this.prisma, {
+            userId,
+            courseId: course.id,
+            lessonId,
+            lessonVersionId: requestedVersionId,
+          })
+        : false;
+      const learningEntitlement = !privileged && requestedVersionId && pinnedLesson && !localEntitlement
+        ? await checkLearnerEnrollmentVersion({
+            userId,
+            courseId: course.id,
+            courseVersionId: pinnedLesson.sectionVersion.courseVersionId,
+          }, traceId)
+        : false;
+      if (!privileged && !localEntitlement && learningEntitlement !== true) {
+        return res.status(403).json({ success: false, code: 403, message: 'Enrollment is required', data: null, trace_id: traceId });
+      }
+
+      const rows = await this.prisma.lessonTranscript.findMany({
+        where: {
+          lessonId,
+          ...(requestedVersionId
+            ? {
+                OR: [
+                  { lessonVersionId: requestedVersionId },
+                  ...(pinnedLesson?.mediaAssetId ? [{ mediaAssetId: pinnedLesson.mediaAssetId }] : []),
+                ],
+              }
+            : { lessonVersionId: null }),
+          contentKind: 'VERBATIM_TRANSCRIPT',
+          status: 'READY',
+          reviewStatus: 'APPROVED',
+          fullText: { not: null },
+        },
+        orderBy: [{ language: 'asc' }, { updatedAt: 'desc' }],
+        select: {
+          id: true,
+          sourceType: true,
+          contentKind: true,
+          status: true,
+          reviewStatus: true,
+          fullText: true,
+          segments: true,
+          language: true,
+          lessonVersionId: true,
+          mediaAssetId: true,
+          updatedAt: true,
+        },
+      });
+      const exactRows = rows.filter((row) => row.lessonVersionId === requestedVersionId);
+      const sameMediaRows = pinnedLesson?.mediaAssetId
+        ? rows.filter((row) => row.lessonVersionId !== requestedVersionId && row.mediaAssetId === pinnedLesson.mediaAssetId)
+        : [];
+      const languages = [...new Set([...exactRows, ...sameMediaRows].map((row) => row.language))];
+      const transcripts = languages.flatMap((language) => {
+        const exactTranscript = pickBestVerbatimTranscript(exactRows.filter((row) => row.language === language));
+        const transcript = exactTranscript
+          ?? pickBestVerbatimTranscript(sameMediaRows.filter((row) => row.language === language));
+        return transcript && transcript.fullText
+          ? [{ id: transcript.id, lessonVersionId: transcript.lessonVersionId, language, fullText: transcript.fullText, segments: transcript.segments }]
+          : [];
+      });
+      return res.status(200).json({ success: true, code: 200, message: 'Approved transcripts fetched', data: transcripts, trace_id: traceId });
+    } catch (error) {
+      logger.error({ error, lessonId, requestedVersionId, traceId }, 'getLessonTranscripts error');
+      return res.status(500).json({ success: false, code: 500, message: 'Internal Server Error', data: null, trace_id: traceId });
+    }
   }
 
   /**

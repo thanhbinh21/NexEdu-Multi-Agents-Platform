@@ -22,6 +22,7 @@ export default function LearnLayout({ children }: { children: React.ReactNode })
   const params = useParams();
   const courseId = params.courseId as string;
   const currentLesson = pathname?.match(/^\/learn\/([0-9a-f-]{36})\/lesson\/([a-z0-9_-]{1,160})$/i);
+  const isCreatorContentEntry = Boolean(searchParams.get('creatorVersionId'));
   const learnPath = currentLesson && currentLesson[1]?.toLowerCase() === courseId.toLowerCase()
     ? `/learn/${courseId}/lesson/${currentLesson[2]}`
     : `/learn/${courseId}`;
@@ -104,17 +105,34 @@ export default function LearnLayout({ children }: { children: React.ReactNode })
       router.push(withReturnIntent('/login', learnHref));
       return;
     }
+    if (isCreatorContentEntry) return;
     const timer = window.setTimeout(() => void fetchData(), 0);
     return () => window.clearTimeout(timer);
-  }, [authLoading, courseId, fetchData, isAuthenticated, learnHref, router]);
+  }, [authLoading, courseId, fetchData, isAuthenticated, isCreatorContentEntry, learnHref, router]);
 
   useEffect(() => {
+    if (isCreatorContentEntry) return;
     const handleProgressUpdated = () => void fetchData();
     window.addEventListener('lms:learn-progress-updated', handleProgressUpdated);
     return () => window.removeEventListener('lms:learn-progress-updated', handleProgressUpdated);
-  }, [fetchData]);
+  }, [fetchData, isCreatorContentEntry]);
 
   const continuation = origin ? <Link className="block px-4 py-3 text-sm font-semibold underline" href={origin}>Quay lại nhu cầu học</Link> : null;
+
+  if (isCreatorContentEntry) {
+    if (authLoading || !isAuthenticated) {
+      return (
+        <div className="glass-page flex min-h-screen items-center justify-center" role="status" aria-live="polite">
+          <div className="flex flex-col items-center gap-3">
+            <Loader2 className="size-8 animate-spin text-primary" />
+            <p className="text-sm font-medium text-muted-foreground">Đang mở Content...</p>
+          </div>
+        </div>
+      );
+    }
+
+    return <>{children}</>;
+  }
 
   if (authLoading || loading) {
     return (

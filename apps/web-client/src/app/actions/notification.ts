@@ -15,6 +15,7 @@ export type NotificationType =
   | 'QA_QUESTION_CREATED'
   | 'QA_ANSWER_CREATED'
   | 'LESSON_COMPLETED'
+  | 'CREATOR_PATH_SUBMITTED'
   | 'SYSTEM';
 
 export type NotificationChannel = 'IN_APP' | 'EMAIL';

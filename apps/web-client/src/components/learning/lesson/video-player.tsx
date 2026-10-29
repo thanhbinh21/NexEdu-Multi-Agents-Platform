@@ -91,6 +91,8 @@ interface VideoPlayerProps {
   lastPosition: number;
   isCompleted: boolean;
   completionRule: { type: 'WATCH_THRESHOLD' | 'ACKNOWLEDGE'; thresholdPercent?: number };
+  captions?: Array<{ start: number; end: number; text: string }> | null;
+  captionLanguage?: string;
   onComplete?: (payload?: {
     courseCompleted?: boolean;
     certificateNumber?: string | null;
@@ -109,10 +111,13 @@ export function VideoPlayer({
   lastPosition,
   isCompleted: initialCompleted,
   completionRule,
+  captions,
+  captionLanguage,
   onComplete,
   onPositionChange,
 }: VideoPlayerProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
+  const captionTrackRef = useRef<HTMLTrackElement>(null);
   const youtubeContainerRef = useRef<HTMLDivElement>(null);
   const youtubePlayerRef = useRef<YouTubePlayer | null>(null);
   const youtubePollRef = useRef<number | null>(null);
@@ -131,8 +136,47 @@ export function VideoPlayer({
   const [playbackSpeed, setPlaybackSpeed] = useState(1);
   const [watchedSeconds, setWatchedSeconds] = useState(0);
   const [mediaDurationSec, setMediaDurationSec] = useState(initialMediaDuration);
+  const [playheadSeconds, setPlayheadSeconds] = useState(lastPosition);
+  const [captionsEnabled, setCaptionsEnabled] = useState(true);
 
   const thresholdPercent = completionRule.thresholdPercent ?? 80;
+
+  useEffect(() => {
+    const track = captionTrackRef.current;
+    const validCues = captions?.filter((cue) => Number.isFinite(cue.start)
+      && Number.isFinite(cue.end) && cue.start >= 0 && cue.end > cue.start && cue.text.trim()) ?? [];
+    if (!track || sourceType === 'YOUTUBE' || validCues.length === 0) return;
+
+    const formatTime = (seconds: number) => {
+      const milliseconds = Math.max(0, Math.round(seconds * 1000));
+      const hours = Math.floor(milliseconds / 3_600_000);
+      const minutes = Math.floor(milliseconds / 60_000) % 60;
+      const wholeSeconds = Math.floor(milliseconds / 1000) % 60;
+      const remainder = milliseconds % 1000;
+      return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(wholeSeconds).padStart(2, '0')}.${String(remainder).padStart(3, '0')}`;
+    };
+    const escapeCueText = (text: string) => text
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+    const vtt = `WEBVTT\n\n${validCues.map((cue) => `${formatTime(cue.start)} --> ${formatTime(cue.end)}\n${escapeCueText(cue.text)}`).join('\n\n')}\n`;
+    const url = URL.createObjectURL(new Blob([vtt], { type: 'text/vtt' }));
+    const markTrackReady = () => { track.track.mode = captionsEnabled ? 'showing' : 'disabled'; };
+    track.addEventListener('load', markTrackReady);
+    track.src = url;
+    return () => {
+      track.removeEventListener('load', markTrackReady);
+      track.removeAttribute('src');
+      URL.revokeObjectURL(url);
+    };
+  }, [captions, captionsEnabled, sourceType]);
+
+  useEffect(() => {
+    const track = captionTrackRef.current;
+    if (track && sourceType !== 'YOUTUBE' && captions?.length) {
+      track.track.mode = captionsEnabled ? 'showing' : 'disabled';
+    }
+  }, [captions, captionsEnabled, sourceType]);
 
   const updateMediaDuration = useCallback((seconds: number) => {
     const normalized = Number.isFinite(seconds) && seconds >= 1 && seconds <= 86_400
@@ -170,6 +214,7 @@ export function VideoPlayer({
     if (typeof actualDuration === 'number') updateMediaDuration(actualDuration);
     const position = Math.max(0, Math.floor(Number.isFinite(seconds) ? seconds : 0));
     positionRef.current = position;
+    setPlayheadSeconds(Math.max(0, Number.isFinite(seconds) ? seconds : 0));
     watchedRef.current = Math.max(watchedRef.current, position);
     setWatchedSeconds(watchedRef.current);
     onPositionChange?.(position);
@@ -199,6 +244,8 @@ export function VideoPlayer({
       positionRef.current = lastPosition;
       persistedPositionRef.current = lastPosition;
       setWatchedSeconds(Math.max(0, lastPosition));
+      setPlayheadSeconds(lastPosition);
+      setCaptionsEnabled(true);
       setCompletionMessage('');
       setCompletionError('');
       setPlayerError('');
@@ -337,6 +384,9 @@ export function VideoPlayer({
     ? Math.min(100, Math.round((watchedSeconds / mediaDurationSec) * 100))
     : 0;
   const youtubeId = sourceType === 'YOUTUBE' ? getAllowlistedYoutubeVideoId(videoUrl) : null;
+  const activeCaption = captionsEnabled
+    ? captions?.find((cue) => playheadSeconds >= cue.start && playheadSeconds < cue.end)?.text
+    : undefined;
   const canShowCompletion = completionRule.type === 'ACKNOWLEDGE' || canComplete;
 
   return (
@@ -360,13 +410,45 @@ export function VideoPlayer({
               onTimeUpdate={handleTimeUpdate}
               onLoadedMetadata={handleVideoLoaded}
               onError={() => setPlayerError('Không thể phát video. Quyền xem hoặc kết nối có thể đã thay đổi.')}
-            />
+            >
+              {Boolean(captions?.length) && (
+                <track
+                  ref={captionTrackRef}
+                  kind="captions"
+                  srcLang={captionLanguage || 'und'}
+                  label={(captionLanguage || 'Transcript').toUpperCase()}
+                  default
+                />
+              )}
+            </video>
           ) : (
             <div className="absolute inset-0 flex items-center justify-center bg-slate-950 px-6 text-center text-sm text-white" role="alert">
               Không thể nhận diện video YouTube này.
             </div>
           )}
         </div>
+
+        {sourceType === 'YOUTUBE' && activeCaption && (
+          <div
+            className="pointer-events-none absolute inset-x-6 bottom-14 z-10 mx-auto max-w-3xl text-center text-base font-semibold leading-relaxed text-white [text-shadow:0_1px_3px_rgba(0,0,0,0.95)] sm:text-xl"
+            role="status"
+            aria-live="polite"
+          >
+            <span className="rounded-md bg-black/75 px-3 py-1.5 box-decoration-clone">{activeCaption}</span>
+          </div>
+        )}
+
+        {Boolean(captions?.length) && (
+          <button
+            type="button"
+            aria-label={captionsEnabled ? 'Tắt phụ đề' : 'Bật phụ đề'}
+            aria-pressed={captionsEnabled}
+            onClick={() => setCaptionsEnabled((enabled) => !enabled)}
+            className="absolute right-3 top-3 z-20 rounded-md border border-white/50 bg-black/65 px-2 py-1 text-xs font-bold text-white hover:bg-black/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+          >
+            CC · {captionLanguage?.toLowerCase().startsWith('vi') ? 'VI' : captionLanguage?.toLowerCase().startsWith('en') ? 'EN' : 'SUB'}
+          </button>
+        )}
 
         {sourceType !== 'YOUTUBE' && (
           <div className="absolute bottom-3 right-3 z-10">

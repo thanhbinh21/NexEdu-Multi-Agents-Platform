@@ -39,9 +39,10 @@ interface EnrollButtonProps {
   currentResourceVersionId?: string;
   enrolledResourceVersionId?: string;
   currentVersionNumber?: number;
+  primaryLessonId?: string;
 }
 
-export function EnrollButton({ courseId, courseSlug, courseTitle, isEnrolled, isAccessRevoked = false, pendingOrder = null, isOrderHistoryAvailable = true, isAccessStatusAvailable = true, isFree = true, price = 0, resourceLabel = 'khóa học', returnToAfterLogin, resourceVersionReviewRequired = false, resourceVersionUnverified = false, currentResourceVersionId, enrolledResourceVersionId, currentVersionNumber }: EnrollButtonProps) {
+export function EnrollButton({ courseId, courseSlug, courseTitle, isEnrolled, isAccessRevoked = false, pendingOrder = null, isOrderHistoryAvailable = true, isAccessStatusAvailable = true, isFree = true, price = 0, resourceLabel = 'khóa học', returnToAfterLogin, resourceVersionReviewRequired = false, resourceVersionUnverified = false, currentResourceVersionId, enrolledResourceVersionId, currentVersionNumber, primaryLessonId }: EnrollButtonProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { isAuthenticated } = useAppSelector((state) => state.auth);
@@ -60,7 +61,13 @@ export function EnrollButton({ courseId, courseSlug, courseTitle, isEnrolled, is
   const creatorVersionQuery = resourceLabel === 'Content' && readerVersionId
     ? `?creatorVersionId=${encodeURIComponent(readerVersionId)}`
     : '';
-  const learnHref = withNestedReturnIntent(`/learn/${courseId}${creatorVersionQuery}`, origin);
+  const learnPath = resourceLabel === 'Content'
+    && primaryLessonId
+    && readerVersionId
+    && readerVersionId === currentResourceVersionId
+    ? `/learn/${courseId}/lesson/${encodeURIComponent(primaryLessonId)}${creatorVersionQuery}`
+    : `/learn/${courseId}${creatorVersionQuery}`;
+  const learnHref = withNestedReturnIntent(learnPath, origin);
   const loginReturnTo = normalizeReturnIntent(returnToAfterLogin) || `/courses/${courseSlug}`;
   useEffect(() => {
     if (!isEnrolled || resourceLabel !== 'Content' || searchParams.get('readerReturnFocus') !== '1') return;

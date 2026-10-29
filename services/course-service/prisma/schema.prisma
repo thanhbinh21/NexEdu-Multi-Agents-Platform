@@ -583,6 +583,32 @@ model FailedEvent {
   @@map("failed_events")
 }
 
+/// Durable in-app notification intents emitted by Course-owned workflows.
+model NotificationOutbox {
+  id                 String    @id @default(uuid())
+  eventId            String    @unique @map("event_id")
+  recipientRole      String    @default("ADMIN") @map("recipient_role")
+  type               String
+  title              String
+  body               String    @db.Text
+  metadata           Json      @default("{}") @db.JsonB
+  sourceService      String    @map("source_service")
+  sourceResourceType String    @map("source_resource_type")
+  sourceResourceId   String    @map("source_resource_id")
+  traceId            String?   @map("trace_id")
+  status             String    @default("PENDING")
+  attemptCount       Int       @default(0) @map("attempt_count")
+  nextAttemptAt      DateTime  @default(now()) @map("next_attempt_at")
+  lastError          String?   @map("last_error") @db.Text
+  deliveredAt        DateTime? @map("delivered_at")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
+
+  @@index([status, nextAttemptAt])
+  @@index([sourceService, sourceResourceType, sourceResourceId])
+  @@map("notification_outbox")
+}
+
 /// Hồ sơ công khai của Creator — tạo tự động khi tài khoản có role CREATOR.
 model InstructorProfile {
   id           String   @id @default(uuid())

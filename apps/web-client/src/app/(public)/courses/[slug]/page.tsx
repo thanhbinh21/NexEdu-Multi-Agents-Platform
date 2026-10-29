@@ -144,6 +144,7 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
       currentResourceVersionId={course.activeVersionId}
       enrolledResourceVersionId={enrollmentStatusRes.data?.courseVersionId ?? undefined}
       currentVersionNumber={course.activeVersionNumber}
+      primaryLessonId={isCreatorContent ? primaryContentLesson?.id : undefined}
     />
   );
   const progressDataAvailable = isEnrolled
@@ -357,8 +358,8 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
                       ? creatorContent.primaryLessonKey.slice('lesson:'.length)
                       : null;
                     const needsEntitlement = !resource.uri;
-                    const learnerHref = needsEntitlement && canOpenCurrentVersionResources && primaryLessonId
-                      ? `/learn/${encodeURIComponent(course.id)}/lesson/${encodeURIComponent(primaryLessonId)}`
+                    const learnerHref = needsEntitlement && canOpenCurrentVersionResources && primaryLessonId && course.activeVersionId
+                      ? `/learn/${encodeURIComponent(course.id)}/lesson/${encodeURIComponent(primaryLessonId)}?creatorVersionId=${encodeURIComponent(course.activeVersionId)}`
                       : null;
                     return (
                       <li id={`creator-resource-${resource.key}`} key={resource.key} tabIndex={-1} className={`scroll-mt-24 rounded-xl border px-4 py-3 ${resourceKey === resource.key ? 'border-primary bg-primary/5 ring-2 ring-primary/30' : 'border-white/70 bg-white/70'}`}>

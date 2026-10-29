@@ -91,7 +91,7 @@ function defaultCallerScopes(caller: string): Set<InternalScope> {
   const map: Record<string, InternalScope[]> = {
     'auth-service': ['notification:write', 'auth:audit:write', 'payment:order:read', 'learning:enrollment:check', 'course:read'],
     'course-service': [
-      'auth:user:read', 'auth:creator:read', 'auth:audit:write',
+      'auth:user:read', 'auth:creator:read', 'auth:audit:write', 'notification:write',
       'learning:read', 'learning:assessment:read', 'learning:producer:preflight',
       'learning:ai:metadata',
       'learning:completion:read', 'learning:enrollment:check',
