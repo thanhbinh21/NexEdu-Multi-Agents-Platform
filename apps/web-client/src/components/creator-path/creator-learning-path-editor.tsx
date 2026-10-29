@@ -24,6 +24,7 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 
 const EMPTY_DOCUMENT: CreatorLearningPathDocument = {
+  schemaVersion: 2,
   title: '', description: '', goal: '', targetAudience: '', prerequisites: [], estimatedHours: null, stages: [],
 };
 
@@ -44,12 +45,14 @@ function moveItem<T>(items: T[], index: number, offset: number): T[] {
 
 function newEntry(kind: CreatorLearningPathEntry['kind']): CreatorLearningPathEntry {
   const id = crypto.randomUUID();
+  if (kind === 'CONTENT') return { id, kind, contentId: '', context: 'Content này giúp tiến thêm một bước.' };
   if (kind === 'COURSE') return { id, kind, courseId: '', context: 'Bổ trợ cho mục tiêu của chặng này.' };
   if (kind === 'SYSTEM_ITEM') return { id, kind, itemId: '', context: 'Đọc nội dung nền tảng trước khi tiếp tục.' };
   return { id, kind, url: 'https://developer.mozilla.org/', title: 'Tài liệu tham khảo', context: 'Tài liệu học miễn phí.' };
 }
 
 function entrySelection(entry: CreatorLearningPathEntry): string {
+  if (entry.kind === 'CONTENT') return entry.contentId ? `CONTENT:${entry.contentId}` : '';
   if (entry.kind === 'COURSE') return entry.courseId ? `COURSE:${entry.courseId}` : '';
   if (entry.kind === 'SYSTEM_ITEM') return entry.itemId ? `SYSTEM_ITEM:${entry.itemId}` : '';
   return 'EXTERNAL_FREE';
@@ -63,6 +66,9 @@ function findInvalidCourseReference(document: CreatorLearningPathDocument) {
       if (entry.kind === 'COURSE' && !COURSE_UUID_PATTERN.test(entry.courseId)) {
         return { stageNumber: stageIndex + 1, entryNumber: entryIndex + 1 };
       }
+      if (entry.kind === 'CONTENT' && !COURSE_UUID_PATTERN.test(entry.contentId)) {
+        return { stageNumber: stageIndex + 1, entryNumber: entryIndex + 1 };
+      }
     }
   }
   return null;
@@ -71,7 +77,7 @@ function findInvalidCourseReference(document: CreatorLearningPathDocument) {
 export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
   const [path, setPath] = useState<CreatorLearningPathOwnerDto | null>(null);
   const [document, setDocument] = useState<CreatorLearningPathDocument>(EMPTY_DOCUMENT);
-  const [references, setReferences] = useState<CreatorLearningPathReferencesDto>({ courses: [], items: [] });
+  const [references, setReferences] = useState<CreatorLearningPathReferencesDto>({ courses: [], contents: [], items: [] });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [canRetrySave, setCanRetrySave] = useState(false);
@@ -105,7 +111,7 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
         setReferences(referenceResult.data);
         setReferenceError(null);
       } else {
-        setReferenceError(referenceResult.message || 'Không tải được danh sách Course và Item.');
+        setReferenceError(referenceResult.message || 'Không tải được danh sách nội dung tham chiếu.');
       }
       setLoading(false);
     }).catch(() => {
@@ -125,7 +131,7 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
     if (!path || saving) return false;
     const invalidCourseReference = findInvalidCourseReference(document);
     if (invalidCourseReference) {
-      setError(`Chặng ${invalidCourseReference.stageNumber}, mục ${invalidCourseReference.entryNumber}: hãy chọn một khóa học trong danh sách hoặc xóa mục này trước khi lưu.`);
+      setError(`Chặng ${invalidCourseReference.stageNumber}, mục ${invalidCourseReference.entryNumber}: hãy chọn nội dung hợp lệ hoặc xóa mục này trước khi lưu.`);
       setNotice(null);
       return false;
     }
@@ -260,7 +266,9 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
         <header className="space-y-2">
           <p className="text-xs font-semibold uppercase tracking-[0.16em] text-primary">Creator Studio · Lộ trình</p>
           <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">Biên tập lộ trình</h1>
-          <p className="max-w-3xl text-sm text-muted-foreground">Lộ trình chỉ lưu liên kết tham chiếu. Course vẫn dùng quyền truy cập hiện có; Item canonical không bị sao chép hay chỉnh sửa từ đây.</p>
+          <p className="max-w-3xl text-sm text-muted-foreground">{document.schemaVersion === 2
+            ? 'Chọn Content đã xuất bản của bạn rồi sắp xếp theo chặng và thứ tự gợi ý. Người học vẫn có thể mở bất kỳ bài nào.'
+            : 'Đây là lộ trình lịch sử. Các liên kết Course và Item tiếp tục dùng quyền truy cập, phiên bản và nội dung gốc.'}</p>
         </header>
 
         {error && <div role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">{error}</div>}
@@ -319,18 +327,25 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
                           const value = event.target.value;
                           if (value === 'EXTERNAL_FREE') { setEntry(stageIndex, entryIndex, (current) => ({ ...newEntry('EXTERNAL_FREE'), id: current.id })); return; }
                           const [kind, referenceId] = value.split(':', 2);
+                          if (kind === 'CONTENT') {
+                            const content = references.contents.find((item) => item.id === referenceId);
+                            if (content) setEntry(stageIndex, entryIndex, (current) => ({ id: current.id, kind: 'CONTENT', contentId: content.id, context: current.context }));
+                          }
                           if (kind === 'COURSE') setEntry(stageIndex, entryIndex, (current) => ({ id: current.id, kind: 'COURSE', courseId: referenceId ?? '', context: current.context }));
                           if (kind === 'SYSTEM_ITEM') setEntry(stageIndex, entryIndex, (current) => ({ id: current.id, kind: 'SYSTEM_ITEM', itemId: referenceId ?? '', context: current.context }));
                         }}>
-                          <option value="">Chọn Course hoặc Item đã công khai</option>
-                          <optgroup label="Course đã xuất bản của bạn">{references.courses.map((course) => <option key={course.id} value={`COURSE:${course.id}`}>{course.title} · {course.price > 0 ? 'Có phí' : 'Miễn phí'}</option>)}</optgroup>
-                          <optgroup label="Item trong Roadmap chuẩn">{references.items.map((item) => <option key={item.id} value={`SYSTEM_ITEM:${item.id}`}>{item.title}</option>)}</optgroup>
-                          <option value="EXTERNAL_FREE">Liên kết học miễn phí</option>
+                          <option value="">Chọn Content đã công bố</option>
+                          {(document.schemaVersion === 2 || entry.kind === 'CONTENT') && <optgroup label="Content của bạn">{references.contents.map((content) => <option key={content.id} value={`CONTENT:${content.id}`}>{content.title} · {content.price > 0 ? 'Có phí' : 'Miễn phí'} · v{content.courseVersionId.slice(0, 8)}</option>)}</optgroup>}
+                          {document.schemaVersion !== 2 && <>
+                            <optgroup label="Course đã xuất bản của bạn">{references.courses.map((course) => <option key={course.id} value={`COURSE:${course.id}`}>{course.title} · {course.price > 0 ? 'Có phí' : 'Miễn phí'}</option>)}</optgroup>
+                            <optgroup label="Item trong Roadmap chuẩn">{references.items.map((item) => <option key={item.id} value={`SYSTEM_ITEM:${item.id}`}>{item.title}</option>)}</optgroup>
+                            <option value="EXTERNAL_FREE">Liên kết học miễn phí</option>
+                          </>}
                         </select>
                       </label>
                       {entry.kind === 'EXTERNAL_FREE' ? <label className="space-y-1 text-sm font-medium">Tên tài liệu
                         <Input value={entry.title} maxLength={200} onChange={(event) => setEntry(stageIndex, entryIndex, (current) => current.kind === 'EXTERNAL_FREE' ? { ...current, title: event.target.value } : current)} />
-                      </label> : <div className="flex items-end text-xs text-muted-foreground">Chỉ tham chiếu ID; nội dung và quyền truy cập thuộc hệ thống gốc.</div>}
+                      </label> : <div className="flex items-end text-xs text-muted-foreground">{entry.kind === 'CONTENT' ? `Content ${references.contents.find((content) => content.id === entry.contentId)?.price ? 'có phí' : 'miễn phí'} · phiên bản được chốt khi mua lộ trình` : 'Chỉ tham chiếu ID; nội dung và quyền truy cập thuộc hệ thống gốc.'}</div>}
                       {entry.kind === 'EXTERNAL_FREE' && <label className="space-y-1 text-sm font-medium sm:col-span-2">Địa chỉ HTTPS
                         <Input type="url" inputMode="url" value={entry.url} maxLength={2048} onChange={(event) => setEntry(stageIndex, entryIndex, (current) => current.kind === 'EXTERNAL_FREE' ? { ...current, url: event.target.value } : current)} placeholder="https://example.org/resource" />
                       </label>}
@@ -346,7 +361,7 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
                   </div>
                 ))}
                 <div className="flex flex-wrap gap-2">
-                  <Button type="button" size="sm" variant="outline" onClick={() => setStage(stageIndex, (current) => ({ ...current, entries: [...current.entries, newEntry('COURSE')] }))}><Plus className="mr-2 size-4" aria-hidden="true" />Thêm nội dung</Button>
+                  <Button type="button" size="sm" variant="outline" onClick={() => setStage(stageIndex, (current) => ({ ...current, entries: [...current.entries, newEntry(document.schemaVersion === 2 ? 'CONTENT' : 'COURSE')] }))}><Plus className="mr-2 size-4" aria-hidden="true" />Thêm nội dung</Button>
                 </div>
               </CardContent>
             </Card>

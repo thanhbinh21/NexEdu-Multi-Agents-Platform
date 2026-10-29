@@ -102,6 +102,7 @@ export interface CourseDto {
   creatorResourceKind?: import('@lms/types').CreatorResourceKind;
   creatorComposition?: import('@lms/types').CreatorSkillComposition | null;
   creatorContent?: import('@lms/types').CreatorContentSnapshot | null;
+  creatorContentDocument?: import('@lms/types').CreatorContentDocument | null;
   id: string;
   title: string;
   slug: string;
@@ -126,6 +127,8 @@ export interface CourseDto {
   promise?: CourseCurriculumDto['promise'] | null;
   completionPolicy?: { completionMode?: 'CONTENT_ONLY' | 'ASSESSED'; requiredAssessmentKeys?: string[]; outcomeMappings?: import('@lms/types').CourseOutcomeMapping[] } | null;
   authoringDraft?: {
+    creatorContentFormat?: 'VIDEO' | 'ARTICLE';
+    creatorContentDocument?: import('@lms/types').CreatorContentDocument;
     creatorContent?: import('@lms/types').CreatorContentSnapshot | null;
     creatorComposition?: import('@lms/types').CreatorSkillComposition | null;
     promise: import('@lms/types').CoursePromise;

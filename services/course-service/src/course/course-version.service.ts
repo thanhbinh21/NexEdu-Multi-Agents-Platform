@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { selectDraftTranscripts } from '../transcription/transcription-contract.js';
 import { ConflictException, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
-import { CreatorSkillCompositionSchema, type CoursePromise, type CompletionPolicySnapshot, type CreatorContentSnapshot, type CreatorSkillComposition, type LessonCompletionRule, type CourseOutcomeMapping } from '@lms/types';
+import { CreatorSkillCompositionSchema, parseCreatorContentDocument, type CoursePromise, type CompletionPolicySnapshot, type CreatorContentDocument, type CreatorContentSnapshot, type CreatorSkillComposition, type LessonCompletionRule, type CourseOutcomeMapping } from '@lms/types';
 import type { Prisma } from '../generated/prisma/index.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { hasUsableLessonContent, validateCompletionPolicy, validateCoursePromise, validateCreatorContent } from './course-version.validator.js';
@@ -155,6 +155,18 @@ function courseCreatorComposition(course: LegacyCourse): CreatorSkillComposition
   return parsed.data;
 }
 
+function courseCreatorContentDocument(course: LegacyCourse): CreatorContentDocument | null {
+  const draft = course.authoringDraft;
+  if (!draft || typeof draft !== 'object' || Array.isArray(draft)) return null;
+  const value = (draft as Record<string, unknown>).creatorContentDocument;
+  if (value === null || value === undefined) return null;
+  try {
+    return parseCreatorContentDocument(value);
+  } catch {
+    throw new UnprocessableEntityException('Creator Content document is invalid');
+  }
+}
+
 function isUuid(value: string | null | undefined): value is string {
   return typeof value === 'string'
     && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
@@ -178,8 +190,10 @@ function lessonRule(lesson: LegacyLesson): LessonCompletionRule {
 export function buildPublishedSnapshot(course: LegacyCourse, input: PublishCourseVersionInput) {
   const creatorContent = courseCreatorContent(course);
   const creatorComposition = courseCreatorComposition(course);
+  const isCreatorContent = (course.creatorResourceKind ?? 'COURSE') === 'CONTENT';
+  let creatorContentDocument = courseCreatorContentDocument(course);
   const contentOnly = input.completionMode === 'CONTENT_ONLY';
-  if (contentOnly && Number(course.draftPrice ?? course.price) !== 0 && !creatorContent) throw new UnprocessableEntityException('Content-first completion is only available for free courses');
+  if (contentOnly && Number(course.draftPrice ?? course.price) !== 0 && !creatorContent && !isCreatorContent) throw new UnprocessableEntityException('Content-first completion is only available for free courses');
   if (contentOnly && (input.requiredAssessmentKeys?.length || input.outcomeMappings?.some(mapping => mapping.assessmentVersionIds.length || mapping.assessmentEvidence?.length))) throw new UnprocessableEntityException('Content-first policy cannot declare required assessment evidence');
   if (creatorContent) {
     if (input.completionMode !== 'CONTENT_ONLY') throw new UnprocessableEntityException('Single-video content must use content-only completion');
@@ -198,7 +212,73 @@ export function buildPublishedSnapshot(course: LegacyCourse, input: PublishCours
       throw new UnprocessableEntityException('Paid single-video content requires a private uploaded video');
     }
   }
-  const promise = validateCoursePromise(input.promise, { allowEmptyOutcomes: Boolean(creatorContent) });
+  if (isCreatorContent) {
+    const authoringDraft = course.authoringDraft && typeof course.authoringDraft === 'object' && !Array.isArray(course.authoringDraft)
+      ? course.authoringDraft as Record<string, unknown>
+      : null;
+    const contentFormat = authoringDraft?.creatorContentFormat;
+    const lessons = course.chapters.flatMap((chapter) => chapter.lessons);
+    if (input.completionMode !== 'CONTENT_ONLY') {
+      throw new UnprocessableEntityException('Creator Content must use content-only completion');
+    }
+    if (course.chapters.length !== 1 || lessons.length !== 1) {
+      throw new UnprocessableEntityException('Creator Content must contain exactly one primary lesson');
+    }
+    if (contentFormat !== 'VIDEO' && contentFormat !== 'ARTICLE') {
+      throw new UnprocessableEntityException('Creator Content format is missing or invalid');
+    }
+    const sourceLesson = lessons[0];
+    if (!creatorContentDocument) {
+      if (contentFormat === 'VIDEO') {
+        const source = sourceLesson.sourceType === 'YOUTUBE' && sourceLesson.videoUrl
+          ? { kind: 'YOUTUBE' as const, url: sourceLesson.videoUrl }
+          : { kind: 'MEDIA' as const, mediaAssetId: sourceLesson.mediaAssetId ?? sourceLesson.videoUrl };
+        if (source.kind === 'MEDIA' && !isUuid(source.mediaAssetId)) throw new UnprocessableEntityException('Video Content requires an uploaded or supported YouTube video');
+        creatorContentDocument = parseCreatorContentDocument({
+          title: course.title,
+          description: course.description?.trim() || `Bài học ${course.title}`,
+          priceVnd: Number(course.draftPrice ?? course.price),
+          lesson: { stableLessonKey: `lesson:${sourceLesson.id}`, title: sourceLesson.title, format: 'VIDEO', source },
+          practice: [],
+        });
+      } else if (hasUsableLessonContent(sourceLesson.content)) {
+        creatorContentDocument = parseCreatorContentDocument({
+          title: course.title,
+          description: course.description?.trim() || `Bài đọc ${course.title}`,
+          priceVnd: Number(course.draftPrice ?? course.price),
+          lesson: { stableLessonKey: `lesson:${sourceLesson.id}`, title: sourceLesson.title, format: 'ARTICLE', source: { kind: 'TEXT', body: sourceLesson.content } },
+          practice: [],
+        });
+      } else {
+        throw new UnprocessableEntityException('Article Content requires readable text or a primary PDF');
+      }
+    }
+    const refreshedDocument = parseCreatorContentDocument({
+      ...creatorContentDocument,
+      title: course.title,
+      description: course.description?.trim() || creatorContentDocument.description,
+      priceVnd: Number(course.draftPrice ?? course.price),
+      lesson: { ...creatorContentDocument.lesson, stableLessonKey: `lesson:${sourceLesson.id}`, title: sourceLesson.title },
+    });
+    creatorContentDocument = refreshedDocument;
+    const documentLesson = creatorContentDocument.lesson;
+    const videoSourceMatches = documentLesson.format === 'VIDEO'
+      && (documentLesson.source.kind === 'MEDIA'
+        ? documentLesson.source.mediaAssetId === (sourceLesson.mediaAssetId ?? sourceLesson.videoUrl)
+        : documentLesson.source.kind === 'YOUTUBE'
+          && documentLesson.source.url === sourceLesson.videoUrl
+          && sourceLesson.sourceType === 'YOUTUBE');
+    const lessonMatchesContentFormat = contentFormat === 'VIDEO'
+      ? documentLesson.format === 'VIDEO' && isVideoLesson(sourceLesson) && videoSourceMatches
+      : documentLesson.format === 'ARTICLE' && !isVideoLesson(sourceLesson);
+    if (!lessonMatchesContentFormat) {
+      throw new UnprocessableEntityException('Creator Content primary lesson does not match its selected format and source');
+    }
+    if (contentFormat === 'VIDEO' && Number(course.draftPrice ?? course.price) > 0 && lessons[0].sourceType !== 'UPLOAD') {
+      throw new UnprocessableEntityException('Paid video Content requires a private uploaded video');
+    }
+  }
+  const promise = validateCoursePromise(input.promise, { allowEmptyOutcomes: Boolean(creatorContent) || isCreatorContent });
   const paidCreatorCourseRequiresQa = input.requirePaidCreatorQa === true
     && (course.creatorResourceKind ?? 'COURSE') === 'COURSE'
     && Number(course.draftPrice ?? course.price) > 0;
@@ -220,7 +300,9 @@ export function buildPublishedSnapshot(course: LegacyCourse, input: PublishCours
     order: chapter.order,
     lessons: chapter.lessons.map((lesson) => {
       const type = isVideoLesson(lesson) ? 'VIDEO' as const : 'ARTICLE' as const;
-      if (type === 'ARTICLE' && !hasUsableLessonContent(lesson.content)) {
+      const contentDocumentProvidesArticle = isCreatorContent && creatorContentDocument?.lesson.format === 'ARTICLE'
+        && (creatorContentDocument.lesson.source.kind === 'PDF' || creatorContentDocument.lesson.source.kind === 'TEXT');
+      if (type === 'ARTICLE' && !hasUsableLessonContent(lesson.content) && !contentDocumentProvidesArticle) {
         throw new UnprocessableEntityException(`Lesson ${lesson.id} requires text content before publish`);
       }
       return {
@@ -234,7 +316,7 @@ export function buildPublishedSnapshot(course: LegacyCourse, input: PublishCours
         content: lesson.content,
         duration: lesson.duration,
         isRequired: true,
-        isFree: creatorContent ? Number(course.draftPrice ?? course.price) === 0 : lesson.isFree,
+        isFree: creatorContent || isCreatorContent ? Number(course.draftPrice ?? course.price) === 0 : lesson.isFree,
         completionRule: lessonRule(lesson),
       };
     }),
@@ -272,8 +354,8 @@ export function buildPublishedSnapshot(course: LegacyCourse, input: PublishCours
 
   const completionPolicy: CompletionPolicySnapshot = validateCompletionPolicy({
     ...(input.completionMode ? { completionMode: input.completionMode } : {}),
-    schemaVersion: creatorContent ? 2 : 1,
-    ...(creatorContent ? { certificateEligible: false } : {}),
+    schemaVersion: creatorContent || isCreatorContent ? 2 : 1,
+    ...(creatorContent || isCreatorContent ? { certificateEligible: false } : {}),
     evaluatorVersion: 'v2.0.0',
     requiredLessonKeys,
     requiredAssessmentKeys: input.requiredAssessmentKeys ?? [],
@@ -330,6 +412,7 @@ export function buildPublishedSnapshot(course: LegacyCourse, input: PublishCours
     sections,
     ...(creatorComposition ? { creatorComposition } : {}),
     ...(creatorContent ? { creatorContent } : {}),
+    ...(creatorContentDocument ? { creatorContentDocument } : {}),
   };
 
   const legacySourceFingerprint = crypto.createHash('sha256').update(JSON.stringify(definition)).digest('hex');
@@ -394,7 +477,18 @@ export class CourseVersionService {
 
     const uploadLessons = course.chapters.flatMap((chapter) => chapter.lessons)
       .filter((lesson) => lesson.sourceType === 'UPLOAD' && isVideoLesson(lesson));
-    const resourceMediaIds = creatorContent?.resources.flatMap((resource) => resource.mediaAssetId ? [resource.mediaAssetId] : []) ?? [];
+    const creatorContentDocument = courseCreatorContentDocument(course as LegacyCourse) ?? undefined;
+    const contentDocumentMediaIds = creatorContentDocument
+      ? [
+          ...(creatorContentDocument.lesson.format === 'ARTICLE' && creatorContentDocument.lesson.source.kind === 'PDF'
+            ? [creatorContentDocument.lesson.source.mediaAssetId] : []),
+          ...creatorContentDocument.practice.flatMap((practice) => practice.starterMaterials.map((material) => material.mediaAssetId)),
+        ]
+      : [];
+    const resourceMediaIds = [
+      ...(creatorContent?.resources.flatMap((resource) => resource.mediaAssetId ? [resource.mediaAssetId] : []) ?? []),
+      ...contentDocumentMediaIds,
+    ];
     if (new Set(resourceMediaIds).size !== resourceMediaIds.length) {
       throw new UnprocessableEntityException('Single-video resource media assets must be unique');
     }
@@ -449,13 +543,12 @@ export class CourseVersionService {
       lesson.transcripts = selectDraftTranscripts(lesson, lesson.transcripts).filter(transcript => !transcript.mediaAssetId
         || Boolean(media.contentSha256 && transcript.videoHash === media.contentSha256));
     }
-    for (const resource of creatorContent?.resources ?? []) {
-      if (!resource.mediaAssetId) continue;
-      const media = mediaReadiness.get(resource.mediaAssetId);
+    for (const mediaAssetId of contentDocumentMediaIds) {
+      const media = mediaReadiness.get(mediaAssetId);
       if (!media || media.type !== 'DOCUMENT' || !['UPLOADED', 'PROCESSED'].includes(media.status)
         || media.accessClass !== 'COURSE_CONTENT' || media.courseId !== course.id || media.lessonId !== null
         || media.uploaderId !== course.instructorId) {
-        throw new UnprocessableEntityException(`Creator resource ${resource.key} is not ready for this course`);
+        throw new UnprocessableEntityException(`Creator Content document ${mediaAssetId} is not ready for this course`);
       }
     }
 
@@ -599,6 +692,7 @@ export class CourseVersionService {
           completionPolicy: snapshot.completionPolicy as unknown as Prisma.InputJsonValue,
           creatorComposition: (snapshot.creatorComposition as unknown as Prisma.InputJsonValue | undefined) ?? undefined,
           creatorContent: (snapshot.creatorContent as unknown as Prisma.InputJsonValue | undefined) ?? undefined,
+          creatorContentDocument: (snapshot.creatorContentDocument as unknown as Prisma.InputJsonValue | undefined) ?? undefined,
           publishedAt: new Date(),
           sections: {
             create: snapshot.sections.map((section) => ({

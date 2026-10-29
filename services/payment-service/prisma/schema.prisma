@@ -22,6 +22,11 @@ enum OrderStatus {
   REFUNDED
 }
 
+enum OrderProductType {
+  COURSE
+  CREATOR_PATH
+}
+
 enum PaymentMethod {
   VNPAY
   SEPAY
@@ -53,21 +58,25 @@ enum OutboxStatus {
 /// Don hang tao boi user khi mua khoa hoc.
 /// `paymentCode` la ma thanh toan duy nhat hien cho nguoi hoc va dung de doi soat.
 model Order {
-  id            String        @id @default(uuid())
-  userId        String        @map("user_id")
-  courseId      String        @map("course_id")
-  courseVersionId String?     @map("course_version_id")
-  instructorId  String        @map("instructor_id")
-  courseTitle   String?       @map("course_title")
-  amount        Decimal       @db.Decimal(12, 2)
-  revenueSharePct Decimal     @db.Decimal(5, 4) @default(0.7000) @map("revenue_share_pct")
-  platformFeePct  Decimal     @db.Decimal(5, 4) @default(0.3000) @map("platform_fee_pct")
-  commercialPolicyId String? @map("commercial_policy_id")
-  commercialPolicyVersion String? @map("commercial_policy_version")
-  commercialPolicySnapshot Json? @map("commercial_policy_snapshot") @db.JsonB
-  currency      String        @default("VND")
-  status        OrderStatus   @default(PENDING)
-  paymentMethod PaymentMethod @default(SEPAY) @map("payment_method")
+  id                       String           @id @default(uuid())
+  userId                   String           @map("user_id")
+  productType              OrderProductType @default(COURSE) @map("product_type")
+  courseId                 String?          @map("course_id")
+  courseVersionId          String?          @map("course_version_id")
+  creatorPathId            String?          @map("creator_path_id")
+  productTitle             String?          @map("product_title")
+  purchaseManifest         Json?            @map("purchase_manifest") @db.JsonB
+  instructorId             String           @map("instructor_id")
+  courseTitle              String?          @map("course_title")
+  amount                   Decimal          @db.Decimal(12, 2)
+  revenueSharePct          Decimal          @default(0.7000) @map("revenue_share_pct") @db.Decimal(5, 4)
+  platformFeePct           Decimal          @default(0.3000) @map("platform_fee_pct") @db.Decimal(5, 4)
+  commercialPolicyId       String?          @map("commercial_policy_id")
+  commercialPolicyVersion  String?          @map("commercial_policy_version")
+  commercialPolicySnapshot Json?            @map("commercial_policy_snapshot") @db.JsonB
+  currency                 String           @default("VND")
+  status                   OrderStatus      @default(PENDING)
+  paymentMethod            PaymentMethod    @default(SEPAY) @map("payment_method")
 
   // Map legacy physical columns during the live-provider transition. New runtime
   // code must use these provider-neutral names; historical migrations stay intact.
@@ -76,7 +85,7 @@ model Order {
   providerTransactionId String? @map("vnp_transaction_no")
   providerBankCode      String? @map("vnp_bank_code")
   providerResponseCode  String? @map("vnp_response_code")
-  failureReason     String? @map("failure_reason")
+  failureReason         String? @map("failure_reason")
 
   paidAt    DateTime? @map("paid_at")
   expiresAt DateTime? @map("expires_at")
@@ -85,19 +94,61 @@ model Order {
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
-  webhookAudits       PaymentWebhookAudit[]
+  webhookAudits        PaymentWebhookAudit[]
   providerTransactions PaymentProviderTransaction[]
-  reconciliationItems PaymentReconciliationItem[]
-  commercialPolicy    CommercialPolicy? @relation(fields: [commercialPolicyId], references: [id], onDelete: SetNull)
-  refund              Refund?
+  reconciliationItems  PaymentReconciliationItem[]
+  lines                OrderLine[]
+  purchaseQuotes       CreatorPathPurchaseQuote[]
+  commercialPolicy     CommercialPolicy?            @relation(fields: [commercialPolicyId], references: [id], onDelete: SetNull)
+  refund               Refund?
 
   @@index([userId])
   @@index([courseId])
+  @@index([creatorPathId])
+  @@index([productType, userId, status])
   @@index([courseVersionId])
   @@index([commercialPolicyId])
   @@index([status])
   @@index([createdAt(sort: Desc)])
   @@map("orders")
+}
+
+model OrderLine {
+  id              String   @id @default(uuid())
+  orderId         String   @map("order_id")
+  lineId          String   @map("line_id")
+  contentId       String   @map("content_id")
+  courseVersionId String   @map("course_version_id")
+  contentTitle    String   @map("content_title")
+  contentSlug     String?  @map("content_slug")
+  unitPrice       Decimal  @map("unit_price") @db.Decimal(12, 2)
+  chargedAmount   Decimal  @map("charged_amount") @db.Decimal(12, 2)
+  accessAtQuote   String   @map("access_at_quote")
+  createdAt       DateTime @default(now()) @map("created_at")
+  order           Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@unique([orderId, lineId])
+  @@index([contentId, orderId])
+  @@map("order_lines")
+}
+
+model CreatorPathPurchaseQuote {
+  id              String   @id @default(uuid())
+  userId          String   @map("user_id")
+  pathId          String   @map("path_id")
+  pathRevision    Int      @map("path_revision")
+  pathFingerprint String   @map("path_fingerprint")
+  manifest        Json     @db.JsonB
+  amount          Decimal  @db.Decimal(12, 2)
+  currency        String   @default("VND")
+  expiresAt       DateTime @map("expires_at")
+  orderId         String?  @map("order_id")
+  createdAt       DateTime @default(now()) @map("created_at")
+  order           Order?   @relation(fields: [orderId], references: [id], onDelete: SetNull)
+
+  @@index([userId, pathId, expiresAt])
+  @@index([orderId])
+  @@map("creator_path_purchase_quotes")
 }
 
 /// Event store bat bien cho lifecycle cua order.
@@ -143,18 +194,18 @@ model PaymentWebhookAudit {
 /// Payment-owned commercial terms. Orders retain an immutable snapshot so later
 /// policy changes cannot rewrite historical allocations.
 model CommercialPolicy {
-  id               String   @id @default(uuid())
-  version          String   @unique
-  status           String   @default("ACTIVE")
-  revenueSharePct  Decimal  @db.Decimal(5, 4) @map("revenue_share_pct")
-  platformFeePct   Decimal  @db.Decimal(5, 4) @map("platform_fee_pct")
-  currency         String   @default("VND")
-  effectiveFrom    DateTime @map("effective_from")
-  effectiveTo      DateTime? @map("effective_to")
-  reason           String
-  actorId          String   @map("actor_id")
-  createdAt        DateTime @default(now()) @map("created_at")
-  updatedAt        DateTime @updatedAt @map("updated_at")
+  id              String    @id @default(uuid())
+  version         String    @unique
+  status          String    @default("ACTIVE")
+  revenueSharePct Decimal   @map("revenue_share_pct") @db.Decimal(5, 4)
+  platformFeePct  Decimal   @map("platform_fee_pct") @db.Decimal(5, 4)
+  currency        String    @default("VND")
+  effectiveFrom   DateTime  @map("effective_from")
+  effectiveTo     DateTime? @map("effective_to")
+  reason          String
+  actorId         String    @map("actor_id")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
 
   orders Order[]
 
@@ -183,23 +234,23 @@ model PaymentProviderTransaction {
 /// Provider callbacks/imports that cannot safely mutate an order are retained
 /// here for bounded operations review instead of being silently discarded.
 model PaymentReconciliationItem {
-  id                    String   @id @default(uuid())
+  id                    String    @id @default(uuid())
   provider              String
-  providerTransactionId String   @map("provider_transaction_id")
-  orderId               String?  @map("order_id")
-  paymentCode           String?  @map("payment_code")
-  amount                Decimal  @db.Decimal(12, 2)
+  providerTransactionId String    @map("provider_transaction_id")
+  orderId               String?   @map("order_id")
+  paymentCode           String?   @map("payment_code")
+  amount                Decimal   @db.Decimal(12, 2)
   currency              String
-  status                String   @default("PENDING")
+  status                String    @default("PENDING")
   reason                String
-  payload               Json     @db.JsonB
-  idempotencyKey        String   @unique @map("idempotency_key")
+  payload               Json      @db.JsonB
+  idempotencyKey        String    @unique @map("idempotency_key")
   resolution            String?
-  resolvedBy            String?  @map("resolved_by")
+  resolvedBy            String?   @map("resolved_by")
   resolvedAt            DateTime? @map("resolved_at")
-  evidenceHash          String?  @map("evidence_hash")
-  createdAt             DateTime @default(now()) @map("created_at")
-  updatedAt             DateTime @updatedAt @map("updated_at")
+  evidenceHash          String?   @map("evidence_hash")
+  createdAt             DateTime  @default(now()) @map("created_at")
+  updatedAt             DateTime  @updatedAt @map("updated_at")
 
   order Order? @relation(fields: [orderId], references: [id], onDelete: SetNull)
 
@@ -212,22 +263,22 @@ model PaymentReconciliationItem {
 /// Coordinator-owned finding only; domain services remain authoritative for
 /// orders, entitlements and course projections.
 model ReconciliationFinding {
-  id             String   @id @default(uuid())
-  invariantKey   String   @unique @map("invariant_key")
-  invariantType  String   @map("invariant_type")
-  ownerService   String   @map("owner_service")
+  id             String    @id @default(uuid())
+  invariantKey   String    @unique @map("invariant_key")
+  invariantType  String    @map("invariant_type")
+  ownerService   String    @map("owner_service")
   severity       String
   classification String
-  status         String   @default("OPEN")
-  evidenceHash   String   @map("evidence_hash")
-  snapshot       Json     @db.JsonB
-  firstSeenAt    DateTime @default(now()) @map("first_seen_at")
-  lastSeenAt     DateTime @default(now()) @map("last_seen_at")
+  status         String    @default("OPEN")
+  evidenceHash   String    @map("evidence_hash")
+  snapshot       Json      @db.JsonB
+  firstSeenAt    DateTime  @default(now()) @map("first_seen_at")
+  lastSeenAt     DateTime  @default(now()) @map("last_seen_at")
   resolvedAt     DateTime? @map("resolved_at")
-  resolvedBy     String?  @map("resolved_by")
+  resolvedBy     String?   @map("resolved_by")
   resolution     String?
-  createdAt      DateTime @default(now()) @map("created_at")
-  updatedAt      DateTime @updatedAt @map("updated_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
 
   @@index([status, severity, lastSeenAt])
   @@index([invariantType, classification])
@@ -237,17 +288,18 @@ model ReconciliationFinding {
 /// Thu nhap cua giang vien tu moi order thanh cong.
 /// Payment consumer tao record khi nhan payment.order.completed.
 model InstructorEarning {
-  id           String        @id @default(uuid())
-  orderId     String        @unique @map("order_id")
-  instructorId String        @map("instructor_id")
-  courseId    String        @map("course_id")
-  grossAmount Decimal        @db.Decimal(12, 2) @map("gross_amount")
-  platformFee Decimal        @db.Decimal(12, 2) @default(0.30) @map("platform_fee")
-  revenueSharePct Decimal    @db.Decimal(5, 4) @default(0.7000) @map("revenue_share_pct")
-  platformFeePct  Decimal    @db.Decimal(5, 4) @default(0.3000) @map("platform_fee_pct")
-  netAmount   Decimal       @db.Decimal(12, 2) @map("net_amount")
-  status      EarningStatus @default(PENDING)
-  createdAt   DateTime      @default(now()) @map("created_at")
+  id              String        @id @default(uuid())
+  orderId         String        @unique @map("order_id")
+  instructorId    String        @map("instructor_id")
+  courseId        String?       @map("course_id")
+  creatorPathId   String?       @map("creator_path_id")
+  grossAmount     Decimal       @map("gross_amount") @db.Decimal(12, 2)
+  platformFee     Decimal       @default(0.30) @map("platform_fee") @db.Decimal(12, 2)
+  revenueSharePct Decimal       @default(0.7000) @map("revenue_share_pct") @db.Decimal(5, 4)
+  platformFeePct  Decimal       @default(0.3000) @map("platform_fee_pct") @db.Decimal(5, 4)
+  netAmount       Decimal       @map("net_amount") @db.Decimal(12, 2)
+  status          EarningStatus @default(PENDING)
+  createdAt       DateTime      @default(now()) @map("created_at")
 
   payoutAllocation PayoutAllocation?
 
@@ -258,14 +310,14 @@ model InstructorEarning {
 
 /// Ho so thanh toan cua giang vien de phuc vu payout.
 model InstructorPayoutProfile {
-  id               String   @id @default(uuid())
-  instructorId     String   @unique @map("instructor_id")
-  bankName         String   @map("bank_name")
-  bankAccount      String   @map("bank_account")
-  bankAccountMasked String  @map("bank_account_masked")
-  accountHolder    String   @map("account_holder")
-  createdAt        DateTime @default(now()) @map("created_at")
-  updatedAt        DateTime @updatedAt @map("updated_at")
+  id                String   @id @default(uuid())
+  instructorId      String   @unique @map("instructor_id")
+  bankName          String   @map("bank_name")
+  bankAccount       String   @map("bank_account")
+  bankAccountMasked String   @map("bank_account_masked")
+  accountHolder     String   @map("account_holder")
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
 
   @@index([updatedAt(sort: Desc)])
   @@map("instructor_payout_profiles")
@@ -273,23 +325,23 @@ model InstructorPayoutProfile {
 
 /// Yeu cau rut tien cua giang vien cho admin duyet.
 model Payout {
-  id                 String       @id @default(uuid())
-  instructorId       String       @map("instructor_id")
-  amount             Decimal      @db.Decimal(12, 2)
-  bankAccountMasked  String       @map("bank_account_masked")
-  status             PayoutStatus @default(PENDING)
-  adminNote          String?      @map("admin_note")
-  policyVersion      String?      @map("policy_version")
-  destinationSnapshot Json?       @map("destination_snapshot") @db.JsonB
-  settlementReference String?     @unique @map("settlement_reference")
-  settledAt          DateTime?    @map("settled_at")
-  attemptCount       Int          @default(0) @map("attempt_count")
-  processedAt        DateTime?    @map("processed_at")
-  createdAt          DateTime     @default(now()) @map("created_at")
-  updatedAt          DateTime     @updatedAt @map("updated_at")
+  id                  String       @id @default(uuid())
+  instructorId        String       @map("instructor_id")
+  amount              Decimal      @db.Decimal(12, 2)
+  bankAccountMasked   String       @map("bank_account_masked")
+  status              PayoutStatus @default(PENDING)
+  adminNote           String?      @map("admin_note")
+  policyVersion       String?      @map("policy_version")
+  destinationSnapshot Json?        @map("destination_snapshot") @db.JsonB
+  settlementReference String?      @unique @map("settlement_reference")
+  settledAt           DateTime?    @map("settled_at")
+  attemptCount        Int          @default(0) @map("attempt_count")
+  processedAt         DateTime?    @map("processed_at")
+  createdAt           DateTime     @default(now()) @map("created_at")
+  updatedAt           DateTime     @updatedAt @map("updated_at")
 
-  allocations        PayoutAllocation[]
-  attempts           PayoutAttempt[]
+  allocations PayoutAllocation[]
+  attempts    PayoutAttempt[]
 
   @@index([instructorId])
   @@index([status])
@@ -298,16 +350,16 @@ model Payout {
 }
 
 model PayoutAttempt {
-  id                  String   @id @default(uuid())
-  payoutId            String   @map("payout_id")
-  attemptNumber       Int      @map("attempt_number")
+  id                  String    @id @default(uuid())
+  payoutId            String    @map("payout_id")
+  attemptNumber       Int       @map("attempt_number")
   status              String
-  amount              Decimal  @db.Decimal(12, 2)
-  destinationSnapshot Json     @map("destination_snapshot") @db.JsonB
-  providerReference   String?  @map("provider_reference")
-  failureReason       String?  @map("failure_reason")
-  actorId             String?  @map("actor_id")
-  createdAt           DateTime @default(now()) @map("created_at")
+  amount              Decimal   @db.Decimal(12, 2)
+  destinationSnapshot Json      @map("destination_snapshot") @db.JsonB
+  providerReference   String?   @map("provider_reference")
+  failureReason       String?   @map("failure_reason")
+  actorId             String?   @map("actor_id")
+  createdAt           DateTime  @default(now()) @map("created_at")
   settledAt           DateTime? @map("settled_at")
 
   payout Payout @relation(fields: [payoutId], references: [id], onDelete: Restrict)
@@ -318,24 +370,24 @@ model PayoutAttempt {
 }
 
 model Refund {
-  id                     String   @id @default(uuid())
-  orderId                String   @unique @map("order_id")
-  status                 String   @default("REQUESTED")
-  amount                 Decimal  @db.Decimal(12, 2)
-  currency               String
-  reason                 String
-  requestedBy            String   @map("requested_by")
-  providerReference      String?  @unique @map("provider_reference")
-  failureReason          String?  @map("failure_reason")
-  attemptCount           Int      @default(0) @map("attempt_count")
-  requestedAt            DateTime @default(now()) @map("requested_at")
-  executionPendingAt     DateTime? @map("execution_pending_at")
-  confirmedAt            DateTime? @map("confirmed_at")
-  failedAt               DateTime? @map("failed_at")
-  createdAt              DateTime @default(now()) @map("created_at")
-  updatedAt              DateTime @updatedAt @map("updated_at")
+  id                 String    @id @default(uuid())
+  orderId            String    @unique @map("order_id")
+  status             String    @default("REQUESTED")
+  amount             Decimal   @db.Decimal(12, 2)
+  currency           String
+  reason             String
+  requestedBy        String    @map("requested_by")
+  providerReference  String?   @unique @map("provider_reference")
+  failureReason      String?   @map("failure_reason")
+  attemptCount       Int       @default(0) @map("attempt_count")
+  requestedAt        DateTime  @default(now()) @map("requested_at")
+  executionPendingAt DateTime? @map("execution_pending_at")
+  confirmedAt        DateTime? @map("confirmed_at")
+  failedAt           DateTime? @map("failed_at")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
 
-  order  Order        @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  order  Order         @relation(fields: [orderId], references: [id], onDelete: Restrict)
   events RefundEvent[]
 
   @@index([status, createdAt])
@@ -399,25 +451,25 @@ model OutboxEvent {
 
 /// Durable business notifications owned by Payment until Notification accepts them.
 model NotificationOutbox {
-  id              String   @id @default(uuid())
-  eventId         String   @unique @map("event_id")
-  recipientUserId String   @map("recipient_user_id")
-  recipientRole   String?  @map("recipient_role")
-  type            String
-  title           String
-  body            String   @db.Text
-  metadata        Json     @default("{}") @db.JsonB
-  sourceService   String   @map("source_service")
-  sourceResourceType String @map("source_resource_type")
-  sourceResourceId String  @map("source_resource_id")
-  traceId         String?  @map("trace_id")
-  status          String   @default("PENDING")
-  attemptCount    Int      @default(0) @map("attempt_count")
-  nextAttemptAt   DateTime @default(now()) @map("next_attempt_at")
-  lastError       String?  @map("last_error") @db.Text
-  deliveredAt     DateTime? @map("delivered_at")
-  createdAt       DateTime @default(now()) @map("created_at")
-  updatedAt       DateTime @updatedAt @map("updated_at")
+  id                 String    @id @default(uuid())
+  eventId            String    @unique @map("event_id")
+  recipientUserId    String    @map("recipient_user_id")
+  recipientRole      String?   @map("recipient_role")
+  type               String
+  title              String
+  body               String    @db.Text
+  metadata           Json      @default("{}") @db.JsonB
+  sourceService      String    @map("source_service")
+  sourceResourceType String    @map("source_resource_type")
+  sourceResourceId   String    @map("source_resource_id")
+  traceId            String?   @map("trace_id")
+  status             String    @default("PENDING")
+  attemptCount       Int       @default(0) @map("attempt_count")
+  nextAttemptAt      DateTime  @default(now()) @map("next_attempt_at")
+  lastError          String?   @map("last_error") @db.Text
+  deliveredAt        DateTime? @map("delivered_at")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
 
   @@index([status, nextAttemptAt])
   @@index([sourceService, sourceResourceType, sourceResourceId])

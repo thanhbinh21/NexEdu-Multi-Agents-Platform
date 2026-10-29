@@ -46,9 +46,14 @@ export type OrderStatus = 'PENDING' | 'COMPLETED' | 'FAILED' | 'EXPIRED' | 'REFU
 export interface OrderDto {
   id: string;
   userId: string;
-  courseId: string;
+  courseId: string | null;
   courseVersionId?: string | null;
   courseTitle?: string | null;
+  productType?: 'COURSE' | 'CREATOR_PATH';
+  creatorPathId?: string | null;
+  creatorPathSlug?: string | null;
+  productTitle?: string | null;
+  lines?: OrderLineDto[];
   amount: number;
   currency: string;
   status: OrderStatus;
@@ -60,6 +65,40 @@ export interface OrderDto {
   createdAt: string;
   updatedAt: string;
   paidAt?: string | null;
+}
+
+export interface OrderLineDto {
+  lineId: string;
+  contentId: string;
+  courseVersionId: string;
+  contentTitle: string;
+  contentSlug: string | null;
+  unitPrice: number;
+  chargedAmount: number;
+  accessAtQuote: 'NEW' | 'ALREADY_OWNED';
+}
+
+export interface CreatorPathPurchaseQuoteDto {
+  quoteId: string | null;
+  pathId: string;
+  slug: string;
+  pathRevision: number;
+  pathFingerprint: string;
+  creatorId: string;
+  title: string;
+  amount: number;
+  currency: string;
+  expiresAt: string | null;
+  requiresRegistration: boolean;
+  contents: Array<{
+    contentId: string;
+    courseVersionId: string;
+    title: string;
+    slug: string | null;
+    unitPriceVnd: number;
+    chargedAmountVnd: number;
+    accessAtQuote: 'NEW' | 'ALREADY_OWNED';
+  }>;
 }
 
 export interface CreateOrderInput {
@@ -79,12 +118,16 @@ export interface CreateOrderResult {
   amount: number;
   currency: string;
   courseVersionId?: string | null;
+  productType?: 'COURSE' | 'CREATOR_PATH';
+  creatorPathId?: string | null;
 }
 
 export interface ContinuePaymentResult {
   action: 'PAY' | 'LEARN';
   orderId: string;
-  courseId: string;
+  courseId: string | null;
+  productType: 'COURSE' | 'CREATOR_PATH';
+  creatorPathId: string | null;
   paymentInfo: PaymentInfo | null;
   amount: number;
   currency: string;
@@ -170,6 +213,7 @@ export * from './career-catalog-search.js';
 export * from './learning-operator.js';
 export * from './creator-resource.js';
 export * from './creator-learning-path.js';
+export * from './creator-content.js';
 export * from './creator-transcription.js';
 export * from './learning-companion.js';
 export * from './authentication.js';

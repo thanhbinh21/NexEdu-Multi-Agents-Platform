@@ -429,11 +429,11 @@ export function validatePersonalResourceSelections(
 
   return errors;
 }
-export type CreatorResourceKind = 'COURSE' | 'SKILL';
+export type CreatorResourceKind = 'COURSE' | 'SKILL' | 'CONTENT';
 
 export const CreatorResourceKindSchema = {
   parse(value: unknown): CreatorResourceKind {
-    if (value === 'COURSE' || value === 'SKILL') return value;
+    if (value === 'COURSE' || value === 'SKILL' || value === 'CONTENT') return value;
     throw new CreatorContractError('CREATOR_RESOURCE_KIND_INVALID');
   },
 };

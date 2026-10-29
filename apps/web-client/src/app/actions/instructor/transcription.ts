@@ -1,6 +1,6 @@
 'use server';
 import type { CreatorTranscriptList, CreatorTranscriptSegment, CreatorTranscriptionCapability, CreatorTranscriptionJob } from '@lms/types';
-import { callApi } from '@/lib/api-client';
+import { callApi } from '@/lib/server/api-client';
 const base = (courseId: string, lessonId: string) => `/course/api/creator/courses/${encodeURIComponent(courseId)}/lessons/${encodeURIComponent(lessonId)}/transcription`;
 export async function getTranscriptionCapability(courseId: string, lessonId: string) {
   return callApi<CreatorTranscriptionCapability>(`${base(courseId, lessonId)}/capability`, { method: 'GET' }, true);

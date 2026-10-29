@@ -14,6 +14,26 @@ type EnrollmentSnapshot = {
   revokedAt: string | null;
 };
 
+type CreatorPathOrderSnapshot = {
+  orderId: string;
+  userId: string;
+  pathId: string;
+  pathRevision: number;
+  pathFingerprint: string;
+  manifest: unknown;
+  entitlementSources: Array<{
+    sourceLineId: string;
+    courseVersionId: string | null;
+    revokedAt: string | null;
+    enrollment: {
+      userId: string;
+      courseId: string;
+      courseVersionId: string | null;
+      revokedAt: string | null;
+    };
+  }>;
+};
+
 @Controller('internal/reconciliation')
 @UseGuards(InternalGuard)
 export class ReconciliationController {
@@ -49,9 +69,70 @@ export class ReconciliationController {
       data: {
         items: rows.map((row) => ({
           ...row,
+          orderId: row.orderId ?? '',
           enrolledAt: row.enrolledAt.toISOString(),
           revokedAt: row.revokedAt?.toISOString() ?? null,
         })),
+      },
+      trace_id: traceId,
+    };
+  }
+
+  @Get('creator-path-orders')
+  @InternalScopes('learning:reconciliation:read')
+  async getCreatorPathOrderSnapshot(@Req() request: Request): Promise<ApiResponse<{ items: CreatorPathOrderSnapshot[] } | null>> {
+    const traceId = readHeaderValue(request.headers['x-trace-id']);
+    const orderIds = parseOrderIds(request.query.orderIds);
+    if (orderIds.length === 0) {
+      return { success: false, code: 400, message: 'orderIds is required', data: null, trace_id: traceId };
+    }
+
+    const [manifests, sources] = await Promise.all([
+      this.prisma.creatorPathEnrollmentManifest.findMany({
+        where: { sourceOrderId: { in: orderIds } },
+        select: { sourceOrderId: true, userId: true, pathId: true, pathRevision: true, pathFingerprint: true, manifest: true },
+        orderBy: { createdAt: 'asc' },
+      }),
+      this.prisma.enrollmentEntitlementSource.findMany({
+        where: { sourceType: 'PATH_ORDER', sourceId: { in: orderIds } },
+        select: {
+          sourceId: true,
+          sourceLineId: true,
+          courseVersionId: true,
+          revokedAt: true,
+          enrollment: { select: { userId: true, courseId: true, courseVersionId: true, revokedAt: true } },
+        },
+      }),
+    ]);
+    const sourcesByOrder = new Map<string, typeof sources>();
+    for (const source of sources) {
+      const bucket = sourcesByOrder.get(source.sourceId) ?? [];
+      bucket.push(source);
+      sourcesByOrder.set(source.sourceId, bucket);
+    }
+
+    return {
+      success: true,
+      code: 200,
+      message: 'Creator Path order reconciliation snapshot',
+      data: {
+        items: manifests.flatMap((row) => row.sourceOrderId ? [{
+          orderId: row.sourceOrderId,
+          userId: row.userId,
+          pathId: row.pathId,
+          pathRevision: row.pathRevision,
+          pathFingerprint: row.pathFingerprint,
+          manifest: row.manifest,
+          entitlementSources: (sourcesByOrder.get(row.sourceOrderId) ?? []).map((source) => ({
+            sourceLineId: source.sourceLineId,
+            courseVersionId: source.courseVersionId,
+            revokedAt: source.revokedAt?.toISOString() ?? null,
+            enrollment: {
+              ...source.enrollment,
+              revokedAt: source.enrollment.revokedAt?.toISOString() ?? null,
+            },
+          })),
+        }] : []),
       },
       trace_id: traceId,
     };

@@ -356,7 +356,7 @@ export class EnrollmentController {
           level: course?.level ?? null,
           instructorId: course?.instructorId ?? null,
           enrolledAt: e.enrolledAt,
-          enrollmentType: e.orderId.startsWith('FREE-') ? 'FREE' : 'PAID',
+          enrollmentType: e.orderId?.startsWith('FREE-') ? 'FREE' : 'PAID',
           progressPercent: progressPercent === null ? null : Math.min(progressPercent, 100),
           completedLessons,
           totalWatchedSeconds,

@@ -1,6 +1,7 @@
 'use server';
 
-import type { CatalogSelectionSnapshot, ContentSourceReference, CreatorContentSnapshot, CourseSupportPromise, LearningPathCatalogDto, PersonalPathItem, PersonalPathSnapshot, SavePersonalPathInput, PublicContributionEditorialReview, CreatorContributionMetadata, StudyGuide } from '@lms/types';
+import { revalidatePath } from 'next/cache';
+import type { CatalogSelectionSnapshot, ContentSourceReference, CreatorContentSnapshot, CreatorContentLearningAnalyticsDto, CourseSupportPromise, LearningPathCatalogDto, PersonalPathItem, PersonalPathSnapshot, SavePersonalPathInput, PublicContributionEditorialReview, CreatorContributionMetadata, StudyGuide } from '@lms/types';
 import { callApi, type ApiResponse } from '@/lib/server/api-client';
 
 const LEARNING_PREFIX = process.env.NEXT_PUBLIC_LEARNING_PREFIX || '/learning';
@@ -53,10 +54,12 @@ export interface LearnDataDto {
     totalDuration: number;
     level: 'BEGINNER' | 'INTERMEDIATE' | 'ADVANCED';
     instructorId: string;
+    creatorResourceKind?: 'COURSE' | 'SKILL' | 'CONTENT';
     courseVersionId?: string;
     courseVersionNumber?: number;
     completionPolicy?: { schemaVersion?: number; certificateEligible?: boolean; requiredLessonKeys: string[]; requiredAssessmentKeys: string[]; minPassScore?: number; supportPromise?: CourseSupportPromise | null };
     creatorContent?: CreatorContentSnapshot | null;
+    creatorContentDocument?: import('@lms/types').CreatorContentLearningDocument | null;
   };
   enrolled: boolean;
   chapters: LearnChapterDto[];
@@ -630,6 +633,76 @@ export async function getLearnDataAction(courseId: string) {
     { method: 'GET' },
     true,
   );
+}
+
+export async function updateCreatorPracticeSelfCheckAction(input: {
+  courseId: string;
+  courseVersionId: string;
+  lessonVersionId: string;
+  practiceKey: string;
+  selfChecked: boolean;
+}) {
+  return callApi<{ selfChecked: boolean; solutionViewed: boolean; updatedAt: string }>(
+    `${LEARNING_API_PREFIX}/learn/${encodeURIComponent(input.courseId)}/practices/${encodeURIComponent(input.practiceKey)}/self-check`,
+    { method: 'PUT', body: JSON.stringify({ courseVersionId: input.courseVersionId, lessonVersionId: input.lessonVersionId, selfChecked: input.selfChecked }) },
+    true,
+  );
+}
+
+export async function getCreatorPracticeSolutionAction(input: {
+  courseId: string;
+  courseVersionId: string;
+  lessonVersionId: string;
+  practiceKey: string;
+}) {
+  const query = new URLSearchParams({ courseVersionId: input.courseVersionId, lessonVersionId: input.lessonVersionId });
+  return callApi<{ solution: string }>(
+    `${LEARNING_API_PREFIX}/learn/${encodeURIComponent(input.courseId)}/practices/${encodeURIComponent(input.practiceKey)}/solution?${query.toString()}`,
+    { method: 'GET' },
+    true,
+  );
+}
+
+export async function registerFreeCreatorPathAction(pathId: string, requestKey: string) {
+  return callApi<Record<string, unknown>>(
+    `${LEARNING_API_PREFIX}/creator-paths/${encodeURIComponent(pathId)}/register`,
+    { method: 'POST', body: JSON.stringify({ requestKey }) },
+    true,
+  );
+}
+
+export async function getLearnerCreatorPathManifestAction(pathId: string) {
+  return callApi<{
+    id: string;
+    pathId: string;
+    pathRevision: number;
+    pathFingerprint: string;
+    sourceOrderId: string | null;
+    manifest: Record<string, unknown>;
+    createdAt: string;
+  }>(
+    `${LEARNING_API_PREFIX}/creator-paths/${encodeURIComponent(pathId)}/manifest`,
+    { method: 'GET' },
+    true,
+  );
+}
+
+export async function getCreatorContentAnalyticsAction(days: 7 | 30 | 90 = 30) {
+  return callApi<CreatorContentLearningAnalyticsDto>(
+    `${LEARNING_API_PREFIX}/creator/content-analytics?days=${days}`,
+    { method: 'GET' },
+    true,
+  );
+}
+
+export async function saveCreatorQuestionNoteAction(questionId: string, note: string) {
+  const result = await callApi<{ questionId: string; note: string | null }>(
+    `${LEARNING_API_PREFIX}/creator/questions/${encodeURIComponent(questionId)}/note`,
+    { method: 'PUT', body: JSON.stringify({ note }) },
+    true,
+  );
+  revalidatePath('/creator/studio/learning-analytics');
+  return result;
 }
 
 export interface CompletionDecisionSummary {

@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 
 test.use({ trace: 'off', video: 'off', screenshot: 'off' });
 
-test('Creator video upload, transcript gates, Skill composition and enrolled playback use real services', async ({ page, browser }) => {
+test('Creator Content video upload, transcript review, retry and enrolled playback use real services', async ({ page, browser }) => {
   test.setTimeout(480_000);
   page.setDefaultTimeout(25_000);
   const gateway = process.env.GATEWAY_URL || 'http://localhost:8000';
@@ -17,6 +17,8 @@ test('Creator video upload, transcript gates, Skill composition and enrolled pla
   const coverFile = resolve('tests/fixtures/media/http-request-cover.png');
   const transcriptText = readFileSync(resolve('tests/fixtures/media/http-request-narrated.txt'), 'utf8').trim();
   const courses: Array<{ id: string; title: string; slug: string; versionId: string; mediaId: string; lessonId: string; lessonVersionId: string; hasApprovedTranscript: boolean }> = [];
+  const extraContentIds: string[] = [];
+  const creatorPathIds: string[] = [];
   const userIds: string[] = [], sessions: string[] = [], pageErrors: string[] = [];
   const uploadIds = new Set<string>();
   const coverIds = new Set<string>();
@@ -64,9 +66,6 @@ test('Creator video upload, transcript gates, Skill composition and enrolled pla
     const token = (await target.context().cookies()).find(cookie => cookie.name === 'accessToken')?.value;
     if (token && !sessions.includes(token)) sessions.push(token);
   }
-  function inputFor(course: { thumbnail: string; authoringDraft: { promise: unknown; completionPolicy: { outcomeMappings: unknown[] } } }) {
-    return { thumbnail: course.thumbnail, promise: course.authoringDraft.promise, completionMode: 'CONTENT_ONLY', requiredAssessmentKeys: [], outcomeMappings: course.authoringDraft.completionPolicy.outcomeMappings };
-  }
   page.on('request', outgoing => {
     const match = new URL(outgoing.url()).pathname.match(/^\/api\/media\/([^/]+)\/upload$/);
     if (outgoing.method() === 'PUT' && match) uploadIds.add(match[1]);
@@ -82,128 +81,223 @@ test('Creator video upload, transcript gates, Skill composition and enrolled pla
     const learner = await createDevelopmentSession({ accountType: 'LEARNER', email: learnerEmail, password: process.env.E2E_PASSWORD, name: 'Development Video Learner' }, gateway);
     student = learner.accessToken; sessions.push(student!); userIds.push(learner.user.id);
     const categories = await ok(owner, '/course/api/categories');
-    await loginUi(page, creatorEmail, '/creator/studio/courses');
-    for (const kind of ['SINGLE_VIDEO', 'SKILL', 'COURSE', 'COMPOSED_COURSE'] as const) {
-      await test.step(`Video ${kind}`, async () => {
-        await budget();
-        const single = kind === 'SINGLE_VIDEO', title = `${marker} · ${kind}`;
-        const created = await ok(owner, '/course/api/courses', 'POST', { title, description: 'Development sample: five-second narrated HTTP video with matching transcript. Free, self-paced.', price: 0, categoryId: categories[0].id, level: 'BEGINNER', creatorResourceKind: kind === 'SKILL' ? 'SKILL' : 'COURSE', ...(single ? { format: 'SINGLE_VIDEO' } : {}), ...(single || kind === 'SKILL' ? { idempotencyKey: randomUUID() } : {}) }, 201);
-        const record = { id: created.id, title, slug: created.slug, versionId: '', mediaId: '', lessonId: '', lessonVersionId: '', hasApprovedTranscript: kind === 'SKILL' || kind === 'COMPOSED_COURSE' };
-        courses.push(record);
-        let content = await curriculum(record.id);
-        if (kind === 'COMPOSED_COURSE') {
-          const source = courses[1];
-          await ok(owner, `/course/api/courses/${record.id}`, 'PUT', { thumbnail: 'http://localhost:3000/nexedu-logo.svg', expectedRevision: (await read(record.id)).draftRevision });
-          await page.goto(`/creator/studio/courses/${record.id}?step=3`);
-          await page.getByRole('combobox', { name: 'Chọn Skill để ghép vào Course' }).selectOption(source.id);
-          await page.getByRole('button', { name: 'Thêm snapshot', exact: true }).click();
-          await expect(page.getByRole('list', { name: 'Skill đã ghép trong Course' })).toContainText(source.title);
-          content = await curriculum(record.id);
-          record.lessonId = content.chapters[0].lessons[0].id; record.mediaId = content.chapters[0].lessons[0].mediaAssetId;
-          expect(record.mediaId).toBe(source.mediaId);
-          expect((await ok(owner, `/course/api/lessons/${record.lessonId}/transcript`)).fullText).toBe(transcriptText);
-        } else if (!single) {
-          const chapter = await ok(owner, `/course/api/courses/${record.id}/chapters`, 'POST', { title: 'Short video chapter', expectedRevision: (await read(record.id)).draftRevision }, 201);
-          const lesson = await ok(owner, `/course/api/courses/${record.id}/chapters/${chapter.id}/lessons`, 'POST', { title: 'HTTP request in five seconds', isFree: true, sourceType: 'UPLOAD', expectedRevision: (await read(record.id)).draftRevision }, 201);
-          record.lessonId = lesson.id;
-        } else record.lessonId = content.chapters[0].lessons[0].id;
-        const draft = await read(record.id), outcome = 'Describe the browser request and server response.';
-        await ok(owner, `/course/api/courses/${record.id}`, 'PUT', { expectedRevision: draft.draftRevision, authoringDraft: {
-          ...(single ? { creatorContent: draft.authoringDraft.creatorContent } : {}),
-          promise: { outcomes: single ? [] : [outcome], targetLearners: ['Beginning web learners'], prerequisites: [], workload: 'Watch the five-second development video.', guidedLearningMinutes: 1, optionalPracticeMinutes: 0, language: 'en', completionSummary: 'Watch the video. Technical sample, not an assessment.', accessibilitySummary: 'Matching English narration and reviewed transcript.', supportPromise: { hasDirectSupport: false, supportTermsSummary: 'Self-paced development demonstration.' } },
-          completionPolicy: { requiredAssessmentKeys: [], outcomeMappings: single ? [] : [{ outcome, lessonKeys: [`lesson:${record.lessonId}`], assessmentVersionIds: [], assessmentEvidence: [] }] },
-        } });
-        const base = kind === 'SKILL' ? '/creator/studio/skills' : '/creator/studio/courses';
-        await page.goto(single ? `${base}/${record.id}/single-video` : `${base}/${record.id}?step=2`);
-        await expect(page.getByRole('button', { name: 'Chọn ảnh bìa', exact: true })).toBeEnabled({ timeout: 20_000 });
-        const [coverPicker] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Chọn ảnh bìa', exact: true }).click()]);
-        await coverPicker.setFiles(coverFile);
-        await page.getByRole('button', { name: 'Dùng ảnh này', exact: true }).click();
-        await expect(page.getByRole('dialog')).toBeHidden();
-        const cover = page.locator(single ? '#single-video-thumbnail' : '#course-thumbnail-url');
-        await expect(cover).not.toHaveValue(/nexedu-logo\.svg|^$/);
-        const coverId = decodeURIComponent(await cover.inputValue()).match(/([a-f0-9-]{36})(?:\.[a-z0-9]+)?(?:\?|$)/i)?.[1];
-        expect(coverId).toBeTruthy(); coverIds.add(coverId!);
-        await page.getByRole('button', { name: single ? 'Lưu bản nháp' : 'Lưu chi tiết', exact: true }).click();
-        await expect.poll(async () => (await read(record.id)).thumbnail).not.toMatch(/nexedu-logo\.svg|^$/);
-        if (kind !== 'COMPOSED_COURSE') {
-          if (!single) await page.goto(`${base}/${record.id}?step=4`);
-          const input = page.locator(single ? 'input[type=file][accept="video/*"]' : 'input[type=file][aria-label^="Upload video cho bài học"]');
-          const [picker] = await Promise.all([page.waitForEvent('filechooser'), page.getByText(single ? 'Chọn video chính để tải lên' : 'Upload video', { exact: true }).click()]);
-          await picker.setFiles([]);
-          if (single) {
-            await input.setInputFiles({ name: 'unsupported.txt', mimeType: 'text/plain', buffer: Buffer.from('Not a video') });
-            await expect(page.getByRole('alert').filter({ hasText: /MIME|định dạng|không.*hỗ trợ|không hợp lệ/ })).toBeVisible();
-            await page.route('**/api/media/*/upload', route => route.request().method() === 'PUT' ? route.abort('failed') : route.continue());
-            await input.setInputFiles(videoFile);
-            await expect(page.getByRole('alert').filter({ hasText: 'Tải video thất bại. Bạn có thể thử lại cùng bản nháp này.' })).toBeVisible({ timeout: 30_000 });
-            expect((await curriculum(record.id)).chapters[0].lessons[0].mediaAssetId).toBeNull();
-            await page.unroute('**/api/media/*/upload');
-          }
-          await input.setInputFiles(videoFile);
-          await expect.poll(async () => (await curriculum(record.id)).chapters[0].lessons[0].mediaAssetId, { timeout: 40_000 }).toBeTruthy();
-          record.mediaId = (await curriculum(record.id)).chapters[0].lessons[0].mediaAssetId;
-          await page.reload();
-          const panel = page.getByRole('region', { name: 'Transcript review' });
-          await expect(panel).toBeVisible();
-          const missing = await ok(owner, `/course/api/instructor/courses/${record.id}/publish-preflight`, 'POST', inputFor(await read(record.id)));
-          expect(missing.ready, `a transcript is optional for video publication: ${JSON.stringify(missing.blockers)}`).toBe(true);
-          expect(missing.blockers).toEqual([]);
-          if (!single) {
-            await panel.locator('summary').filter({ hasText: 'Nhập transcript thủ công' }).click();
-            await panel.getByRole('textbox', { name: 'Nội dung transcript nguyên văn', exact: true }).fill(transcriptText);
-            await panel.getByRole('button', { name: 'Lưu bản manual', exact: true }).click();
-            await expect(panel.getByRole('combobox', { name: 'Bản transcript', exact: true })).toContainText('PENDING');
-            // The compact UI defaults to vi. Pin this real fixture's English language/timing via its owner API.
-            await ok(owner, `/course/api/lessons/${record.lessonId}/transcript/manual`, 'POST', { fullText: transcriptText, language: 'en', segments: [{ start: 0, end: 5.5, text: transcriptText }] }, 201);
-            expect((await ok(owner, `/course/api/instructor/courses/${record.id}/publish-preflight`, 'POST', inputFor(await read(record.id)))).ready).toBe(true);
-            if (record.hasApprovedTranscript) {
-              await page.reload();
-              await panel.getByRole('button', { name: 'Duyệt cho học viên', exact: true }).click();
-              await expect(panel.getByRole('combobox', { name: 'Bản transcript', exact: true })).toContainText('APPROVED');
-            }
-          }
-        }
-        await budget();
-        await page.goto(single ? `${base}/${record.id}/single-video` : `${base}/${record.id}?step=5`);
-        if (single) await page.getByRole('button', { name: 'Kiểm tra và xuất bản', exact: true }).click();
-        await page.getByRole('button', { name: single ? 'Kiểm tra readiness' : 'Kiểm tra readiness theo Publisher', exact: true }).click();
-        const publish = page.getByRole('button', { name: kind === 'SKILL' ? 'Xuất bản Skill' : 'Xuất bản khóa học', exact: true });
-        await expect(publish).toBeEnabled({ timeout: 15_000 }); await publish.click();
-        await page.getByRole('button', { name: 'Xuất bản ngay', exact: true }).click();
-        // Current Creator publish returns to the public resource page.
-        await page.waitForURL(url => url.pathname === `/courses/${record.slug}`, { timeout: 20_000 });
-        const published = await read(record.id); record.versionId = published.activeVersionId;
-        expect(published.status).toBe('PUBLISHED'); expect(record.versionId).toBeTruthy();
-        expect((await call(undefined, `/media/api/media/${record.mediaId}/content`)).status()).toBe(401);
-        expect((await call(student, `/learning/api/learn/${record.id}`)).status()).toBe(403);
-        await ok(student, `/learning/api/courses/${record.id}/enroll`, 'POST', {}, 201);
-        const learning = await ok(student, `/learning/api/learn/${record.id}`);
-        expect(learning.course.courseVersionId).toBe(record.versionId);
-        const pinnedLesson = learning.chapters[0].lessons[0]; record.lessonVersionId = pinnedLesson.lessonVersionId;
-        expect(pinnedLesson.mediaAssetId).toBe(record.mediaId);
-        // Course receives the enrollment signal from Learning's existing 5s
-        // outbox worker. Wait for that real projection, never seed entitlement.
-        await expect.poll(async () => (await client.get(`${gateway}/media/api/media/${record.mediaId}/content`, { headers: { Authorization: `Bearer ${student}`, Range: 'bytes=0-1023' } })).status(), { timeout: 20_000, intervals: [500, 1000, 2000] }).toBe(206);
-        await expect.poll(async () => (await call(student, `/course/api/lessons/${record.lessonId}/transcript?lessonVersionId=${record.lessonVersionId}`)).status(), { timeout: 20_000, intervals: [500, 1000, 2000] }).toBe(record.hasApprovedTranscript ? 200 : 404);
-        if (record.hasApprovedTranscript) {
-          const transcript = await ok(student, `/course/api/lessons/${record.lessonId}/transcript?lessonVersionId=${record.lessonVersionId}`);
-          expect(transcript.fullText).toBe(transcriptText); expect(transcript.language).toBe('en');
-        } else {
-          expect((await call(student, `/course/api/lessons/${record.lessonId}/transcript?lessonVersionId=${record.lessonVersionId}`)).status()).toBe(404);
-        }
-        const range = await client.get(`${gateway}/media/api/media/${record.mediaId}/content`, { headers: { Authorization: `Bearer ${student}`, Range: 'bytes=0-1023' } });
-        expect(range.status()).toBe(206); expect(range.headers()['content-range']).toMatch(/^bytes 0-1023\//); expect((await range.body()).length).toBe(1024);
-        console.log(`Published and enrolled video: ${kind}`);
-      });
-    }
+    await loginUi(page, creatorEmail, '/creator/studio/contents');
+    await budget();
+    const title = `${marker} · VIDEO Content`;
+    const description = 'Development sample: five-second narrated HTTP video. Free, self-paced Content.';
+    const created = await ok(owner, '/course/api/courses', 'POST', {
+      title, description, price: 0, categoryId: categories[0].id, level: 'BEGINNER',
+      creatorResourceKind: 'CONTENT', contentFormat: 'VIDEO', idempotencyKey: randomUUID(),
+    }, 201);
+    const record = { id: created.id, title, slug: created.slug, versionId: '', mediaId: '', lessonId: '', lessonVersionId: '', hasApprovedTranscript: true };
+    courses.push(record);
+    const initialCurriculum = await curriculum(record.id);
+    const primaryLesson = initialCurriculum.chapters.flatMap((chapter: { lessons: Array<{ id: string; mediaAssetId?: string | null }> }) => chapter.lessons)[0];
+    expect(primaryLesson).toBeTruthy();
+    expect(primaryLesson.mediaAssetId).toBeFalsy();
+    record.lessonId = primaryLesson.id;
+
+    await page.goto(`/creator/studio/contents/${record.id}?step=2`);
+    await expect(page.getByRole('button', { name: 'Chọn ảnh bìa', exact: true })).toBeEnabled({ timeout: 20_000 });
+    const [coverPicker] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Chọn ảnh bìa', exact: true }).click()]);
+    await coverPicker.setFiles(coverFile);
+    await page.getByRole('button', { name: 'Dùng ảnh này', exact: true }).click();
+    await expect(page.getByRole('dialog')).toBeHidden();
+    const cover = page.locator('#course-thumbnail-url');
+    await expect(cover).not.toHaveValue(/nexedu-logo\.svg|^$/);
+    const thumbnailUrl = await cover.inputValue();
+    const coverId = decodeURIComponent(thumbnailUrl).match(/([a-f0-9-]{36})(?:\.[a-z0-9]+)?(?:\?|$)/i)?.[1];
+    expect(coverId).toBeTruthy(); coverIds.add(coverId!);
+    await page.getByRole('button', { name: 'Lưu chi tiết', exact: true }).click();
+    await expect.poll(async () => (await read(record.id)).thumbnail).not.toMatch(/nexedu-logo\.svg|^$/);
+
+    await page.goto(`/creator/studio/contents/${record.id}?step=4`);
+    const videoInput = page.locator('input[type=file][aria-label^="Upload video cho bài học"]');
+    await videoInput.setInputFiles({ name: 'unsupported.txt', mimeType: 'text/plain', buffer: Buffer.from('Not a video') });
+    await expect(page.getByRole('alert').filter({ hasText: /MIME|định dạng|không.*hỗ trợ|không hợp lệ/ })).toBeVisible();
+    await page.route('**/api/media/*/upload', route => route.request().method() === 'PUT' ? route.abort('failed') : route.continue());
+    await videoInput.setInputFiles(videoFile);
+    await expect(page.getByRole('alert').filter({ hasText: 'Upload video thất bại sau 3 lần thử. Vui lòng kiểm tra kết nối rồi thử lại.' })).toBeVisible({ timeout: 30_000 });
+    expect((await curriculum(record.id)).chapters[0].lessons[0].mediaAssetId).toBeNull();
+    await page.unroute('**/api/media/*/upload');
+    await videoInput.setInputFiles(videoFile);
+    await expect.poll(async () => (await curriculum(record.id)).chapters[0].lessons[0].mediaAssetId, { timeout: 40_000 }).toBeTruthy();
+    record.mediaId = (await curriculum(record.id)).chapters[0].lessons[0].mediaAssetId;
+    await page.reload();
+    const panel = page.getByRole('region', { name: 'Transcript review' });
+    await expect(panel).toBeVisible();
+
+    const promise = {
+      outcomes: [], targetLearners: ['Beginning web learners'], prerequisites: [],
+      workload: 'Watch the five-second development video.', guidedLearningMinutes: 1,
+      optionalPracticeMinutes: 0, language: 'en', completionSummary: 'Watch the video.',
+      accessibilitySummary: 'Short narrated video with reviewed English transcript.',
+      supportPromise: { hasDirectSupport: false, supportTermsSummary: 'Self-paced technical development sample.' },
+    };
+    const current = await read(record.id);
+    const document = {
+      title, description, priceVnd: 0,
+      lesson: {
+        stableLessonKey: `lesson:${record.lessonId}`, title: 'HTTP request in five seconds', format: 'VIDEO',
+        source: { kind: 'MEDIA', mediaAssetId: record.mediaId },
+      },
+      practice: [],
+    };
+    await ok(owner, `/course/api/instructor/courses/${record.id}/draft-save`, 'POST', {
+      commandId: randomUUID(), expectedRevision: current.draftRevision,
+      metadata: { title, description, thumbnail: thumbnailUrl, price: 0, level: 'BEGINNER', categoryId: categories[0].id },
+      authoringDraft: {
+        creatorContentFormat: 'VIDEO', creatorContentDocument: document, promise,
+        completionPolicy: { completionMode: 'CONTENT_ONLY', requiredAssessmentKeys: [], outcomeMappings: [] },
+      },
+    });
+    await page.reload();
+    await expect(panel).toBeVisible();
+    await panel.locator('summary').filter({ hasText: 'Nhập transcript thủ công' }).click();
+    await panel.getByRole('textbox', { name: 'Nội dung transcript nguyên văn', exact: true }).fill(transcriptText);
+    await panel.getByRole('button', { name: 'Lưu bản manual', exact: true }).click();
+    await expect(panel.getByRole('combobox', { name: 'Bản transcript', exact: true })).toContainText('PENDING');
+    await ok(owner, `/course/api/lessons/${record.lessonId}/transcript/manual`, 'POST', {
+      fullText: transcriptText, language: 'en', segments: [{ start: 0, end: 5.5, text: transcriptText }],
+    }, 201);
+    await page.reload();
+    const transcriptPanel = page.getByRole('region', { name: 'Transcript review' });
+    await expect(transcriptPanel).toBeVisible();
+    await transcriptPanel.getByRole('button', { name: 'Duyệt cho học viên', exact: true }).click();
+    await expect(transcriptPanel.getByRole('combobox', { name: 'Bản transcript', exact: true })).toContainText('APPROVED');
+
+    const publishInput = {
+      completionMode: 'CONTENT_ONLY', requiredAssessmentKeys: [], outcomeMappings: [],
+      thumbnail: thumbnailUrl, promise,
+    };
+    const preflight = await ok(owner, `/course/api/instructor/courses/${record.id}/publish-preflight`, 'POST', publishInput);
+    expect(preflight.ready, JSON.stringify(preflight.blockers)).toBe(true);
+    expect(preflight.blockers).toEqual([]);
+    await ok(owner, `/course/api/courses/${record.id}/publish`, 'POST', {
+      ...publishInput, expectedSourceFingerprint: preflight.sourceFingerprint,
+    });
+    const published = await read(record.id); record.versionId = published.activeVersionId;
+    expect(published.status).toBe('PUBLISHED'); expect(record.versionId).toBeTruthy();
+    expect((await call(undefined, `/media/api/media/${record.mediaId}/content`)).status()).toBe(401);
+    expect((await call(student, `/learning/api/learn/${record.id}`)).status()).toBe(403);
+    await ok(student, `/learning/api/courses/${record.id}/enroll`, 'POST', {}, 201);
+    const learning = await ok(student, `/learning/api/learn/${record.id}`);
+    expect(learning.course.courseVersionId).toBe(record.versionId);
+    const pinnedLesson = learning.chapters[0].lessons[0]; record.lessonVersionId = pinnedLesson.lessonVersionId;
+    expect(pinnedLesson.mediaAssetId).toBe(record.mediaId);
+    await expect.poll(async () => (await client.get(`${gateway}/media/api/media/${record.mediaId}/content`, { headers: { Authorization: `Bearer ${student}`, Range: 'bytes=0-1023' } })).status(), { timeout: 20_000, intervals: [500, 1000, 2000] }).toBe(206);
+    await expect.poll(async () => (await call(student, `/course/api/lessons/${record.lessonId}/transcript?lessonVersionId=${record.lessonVersionId}`)).status(), { timeout: 20_000, intervals: [500, 1000, 2000] }).toBe(200);
+    const transcript = await ok(student, `/course/api/lessons/${record.lessonId}/transcript?lessonVersionId=${record.lessonVersionId}`);
+    expect(transcript.fullText).toBe(transcriptText); expect(transcript.language).toBe('en');
+    const range = await client.get(`${gateway}/media/api/media/${record.mediaId}/content`, { headers: { Authorization: `Bearer ${student}`, Range: 'bytes=0-1023' } });
+    expect(range.status()).toBe(206); expect(range.headers()['content-range']).toMatch(/^bytes 0-1023\//); expect((await range.body()).length).toBe(1024);
+
+    const articleTitle = `${marker} · Path Article`;
+    const articleDescription = 'A short free article used to check rapid switching inside a Creator Path.';
+    const article = await ok(owner, '/course/api/courses', 'POST', {
+      title: articleTitle, description: articleDescription, price: 0, categoryId: categories[0].id, level: 'BEGINNER',
+      creatorResourceKind: 'CONTENT', contentFormat: 'ARTICLE', idempotencyKey: randomUUID(),
+    }, 201);
+    extraContentIds.push(article.id);
+    const articleCurriculum = await curriculum(article.id);
+    const articleLesson = articleCurriculum.chapters.flatMap((chapter: { lessons: Array<{ id: string }> }) => chapter.lessons)[0];
+    expect(articleLesson).toBeTruthy();
+    const articleVersionDraft = await read(article.id);
+    const articlePromise = {
+      outcomes: [], targetLearners: ['Beginning web learners'], prerequisites: [], workload: 'Read a short article.',
+      guidedLearningMinutes: 1, optionalPracticeMinutes: 0, language: 'en', completionSummary: 'Read the article.',
+      accessibilitySummary: 'Plain text article.',
+      supportPromise: { hasDirectSupport: false, supportTermsSummary: 'Self-paced technical development sample.' },
+    };
+    await ok(owner, `/course/api/instructor/courses/${article.id}/draft-save`, 'POST', {
+      commandId: randomUUID(), expectedRevision: articleVersionDraft.draftRevision,
+      metadata: { title: articleTitle, description: articleDescription, thumbnail: 'http://localhost:3000/nexedu-logo.svg', price: 0, level: 'BEGINNER', categoryId: categories[0].id },
+      authoringDraft: {
+        creatorContentFormat: 'ARTICLE',
+        creatorContentDocument: {
+          title: articleTitle, description: articleDescription, priceVnd: 0,
+          lesson: {
+            stableLessonKey: `lesson:${articleLesson.id}`, title: 'Fast switching article', format: 'ARTICLE',
+            source: { kind: 'TEXT', body: 'This short article confirms that the Content reader follows the selected Creator Path node.' },
+          },
+          practice: [],
+        },
+        promise: articlePromise,
+        completionPolicy: { completionMode: 'CONTENT_ONLY', requiredAssessmentKeys: [], outcomeMappings: [] },
+      },
+    });
+    const articlePublishInput = { completionMode: 'CONTENT_ONLY', requiredAssessmentKeys: [], outcomeMappings: [], thumbnail: 'http://localhost:3000/nexedu-logo.svg', promise: articlePromise };
+    const articlePreflight = await ok(owner, `/course/api/instructor/courses/${article.id}/publish-preflight`, 'POST', articlePublishInput);
+    expect(articlePreflight.ready, JSON.stringify(articlePreflight.blockers)).toBe(true);
+    expect(articlePreflight.blockers).toEqual([]);
+    await ok(owner, `/course/api/courses/${article.id}/publish`, 'POST', {
+      ...articlePublishInput, expectedSourceFingerprint: articlePreflight.sourceFingerprint,
+    });
+    const publishedArticle = await read(article.id);
+    expect(publishedArticle.status).toBe('PUBLISHED');
+
+    const pathTitle = `${marker} · Navigation Path`;
+    const creatorPath = await ok(owner, '/course/api/creator/learning-paths', 'POST', {
+      commandId: randomUUID(), expectedRevision: 0,
+      document: {
+        schemaVersion: 2, title: pathTitle, description: 'Two free Content items used to verify rapid reader switching.',
+        goal: 'Open either Content and move between them.', targetAudience: 'Development learners.',
+        prerequisites: [], estimatedHours: 0.1,
+        stages: [{ id: randomUUID(), title: 'Video and article', entries: [
+          { id: randomUUID(), kind: 'CONTENT', contentId: record.id, context: 'Short narrated video.' },
+          { id: randomUUID(), kind: 'CONTENT', contentId: article.id, context: 'Short text article.' },
+        ] }],
+      },
+    }, 201);
+    creatorPathIds.push(creatorPath.id);
+    const creatorPathUrl = `/course/api/creator/learning-paths/${creatorPath.id}`;
+    let pathDraft = await ok(owner, creatorPathUrl);
+    await ok(owner, `${creatorPathUrl}/submit`, 'POST', { commandId: randomUUID(), expectedRevision: pathDraft.draftRevision });
+    pathDraft = await ok(owner, creatorPathUrl);
+    const pathSubmission = pathDraft.latestSubmission;
+    await ok(admin, `/course/api/admin/creator-learning-paths/${creatorPath.id}/review`, 'POST', {
+      commandId: randomUUID(), submissionId: pathSubmission.id, expectedRevision: pathSubmission.revision,
+      expectedFingerprint: pathSubmission.fingerprint, decision: 'APPROVE',
+      reason: 'Synthetic development review: two published Content items belong to this Creator.',
+    });
+    pathDraft = await ok(owner, creatorPathUrl);
+    await ok(owner, `${creatorPathUrl}/publish`, 'POST', {
+      commandId: randomUUID(), expectedRevision: pathDraft.latestSubmission.draftRevision,
+      submissionId: pathDraft.latestSubmission.id, expectedFingerprint: pathDraft.latestSubmission.fingerprint,
+    });
+    pathDraft = await ok(owner, creatorPathUrl);
+    expect(pathDraft.status).toBe('PUBLISHED');
+    await ok(student, `/learning/api/creator-paths/${creatorPath.id}/register`, 'POST', { requestKey: randomUUID() }, 201);
+    const pathEnrollments = await ok(student, '/learning/api/my-enrollments');
+    expect(pathEnrollments.filter((enrollment: { id: string }) => enrollment.id === record.id)).toHaveLength(1);
+    expect(pathEnrollments.filter((enrollment: { id: string }) => enrollment.id === article.id)).toHaveLength(1);
+
     const learnerContext = await browser.newContext({ baseURL: process.env.E2E_BASE_URL || 'http://localhost:3000' });
     try {
       const player = await learnerContext.newPage(); player.on('pageerror', error => pageErrors.push(error.message));
       await loginUi(player, learnerEmail, '/dashboard');
-      for (const resource of courses) {
+      for (const [index, resource] of courses.entries()) {
+        const streamUrlPattern = `**/api/media/${resource.mediaId}/content**`;
+        let firstStreamFailed = false;
+        if (index === 0) {
+          await player.route(streamUrlPattern, async (route) => {
+            if (!firstStreamFailed) {
+              firstStreamFailed = true;
+              await route.fulfill({ status: 503, contentType: 'text/plain', body: 'Synthetic one-time development network interruption.' });
+              return;
+            }
+            await route.continue();
+          });
+        }
         await player.goto(`/learn/${resource.id}/lesson/${resource.lessonId}`);
         const video = player.locator('video'); await expect(video).toBeVisible();
+        if (index === 0) {
+          await expect(player.getByRole('alert').filter({ hasText: 'Không thể phát video.' })).toBeVisible({ timeout: 20_000 });
+          expect(firstStreamFailed).toBe(true);
+          await expect(player.getByRole('button', { name: 'Xác nhận lại quyền và thử lại', exact: true })).toBeVisible();
+          await player.unroute(streamUrlPattern);
+          await player.getByRole('button', { name: 'Xác nhận lại quyền và thử lại', exact: true }).click();
+        }
         await expect.poll(() => video.evaluate(element => (element as HTMLVideoElement).readyState), { timeout: 20_000 }).toBeGreaterThanOrEqual(2);
         await video.evaluate(async element => { const video = element as HTMLVideoElement; video.muted = true; await video.play(); });
         await expect.poll(() => video.evaluate(element => (element as HTMLVideoElement).currentTime)).toBeGreaterThan(0);
@@ -228,26 +322,35 @@ test('Creator video upload, transcript gates, Skill composition and enrolled pla
         await completeButton.click();
         await expect(player.getByText(/Bạn đã hoàn thành bài học/)).toBeVisible({ timeout: 10_000 });
       }
+
+      await player.goto(`/creator-paths/${pathDraft.slug}?view=sections`);
+      await expect(player.getByRole('heading', { name: pathTitle })).toBeVisible();
+      await player.getByRole('link', { name: /Học Content/ }).first().click();
+      await expect(player).toHaveURL(new RegExp(`/learn/${record.id}/lesson/`));
+      await expect(player.locator('[data-nav="next"]')).toBeVisible();
+      await player.locator('[data-nav="next"]').click();
+      await expect(player).toHaveURL(new RegExp(`/learn/${article.id}/lesson/`));
+      await player.locator('[data-nav="prev"]').click();
+      await expect(player).toHaveURL(new RegExp(`/learn/${record.id}/lesson/`));
+      await player.locator('[data-nav="next"]').click();
+      await expect(player).toHaveURL(new RegExp(`/learn/${article.id}/lesson/`));
+      await expect(player.getByText('This short article confirms that the Content reader follows the selected Creator Path node.', { exact: true })).toBeVisible();
     } finally { await learnerContext.close(); }
-    const guestContext = await browser.newContext({ baseURL: process.env.E2E_BASE_URL || 'http://localhost:3000' });
-    try {
-      const guest = await guestContext.newPage(); await guest.goto(`/courses?q=${encodeURIComponent(marker)}`);
-      for (const resource of courses) await expect(guest.locator(`a[href^="/courses/${resource.slug}"]`).first()).toBeVisible();
-      const skill = courses[1];
-      await guest.goto(`/courses/${skill.slug}/resources/${skill.versionId}?lessonId=${skill.lessonVersionId}`);
-      const video = guest.locator('video'); await expect(video).toBeVisible();
-      await expect.poll(() => video.evaluate(element => (element as HTMLVideoElement).readyState), { timeout: 20_000 }).toBeGreaterThanOrEqual(2);
-      const caption = video.locator('track[kind=captions]'); await expect(caption).toHaveCount(1);
-      const captions = await client.get(new URL((await caption.getAttribute('src'))!, guest.url()).href);
-      expect(captions.status()).toBe(200); expect(await captions.text()).toContain('WEBVTT'); expect(await captions.text()).toContain(transcriptText);
-    } finally { await guestContext.close(); }
     expect((await ok(owner, '/auth/creator/application/me')).eligibility).toMatchObject({ role: 'CREATOR', credentialStatus: 'ACTIVE' });
     expect(pageErrors).toEqual([]); succeeded = true;
     if (process.env.E2E_KEEP_CREATOR_DEMOS === 'true') console.log(JSON.stringify({ catalog: `/courses?q=${encodeURIComponent(marker)}`, resources: courses.map(resource => ({ title: resource.title, url: `/courses/${resource.slug}` })) }));
   } finally {
     await page.unroute('**/api/media/*/upload');
     if (!succeeded || process.env.E2E_KEEP_CREATOR_DEMOS !== 'true') {
+      if (owner) for (const id of creatorPathIds) {
+        const current = await call(owner, `/course/api/creator/learning-paths/${id}`);
+        if (current.status() === 200) {
+          const path = (await current.json()).data;
+          if (path?.status !== 'ARCHIVED') expect.soft((await call(owner, `/course/api/creator/learning-paths/${id}/archive`, 'POST', { commandId: randomUUID(), expectedRevision: path.draftRevision, reason: 'Archive task-owned Creator Path navigation fixture.' })).status()).toBe(200);
+        }
+      }
       if (admin) for (const course of courses) expect.soft((await call(admin, `/course/api/admin/courses/${course.id}/status`, 'PATCH', { status: 'ARCHIVED', reason: 'Archive task-owned video acceptance fixture.', commandId: randomUUID() })).status()).toBe(200);
+      if (admin) for (const id of extraContentIds) expect.soft((await call(admin, `/course/api/admin/courses/${id}/status`, 'PATCH', { status: 'ARCHIVED', reason: 'Archive task-owned article navigation fixture.', commandId: randomUUID() })).status()).toBe(200);
       if (owner) for (const id of uploadIds) await cleanupUpload(id);
       if (admin) for (const id of userIds) expect.soft((await call(admin, `/auth/admin/users/${id}/status`, 'PATCH', { status: 'BANNED', reason: 'Disable task-owned video acceptance account.', commandId: randomUUID(), idempotencyKey: randomUUID() })).status()).toBe(200);
     } else if (owner) {

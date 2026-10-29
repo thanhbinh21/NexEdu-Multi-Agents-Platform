@@ -3,7 +3,7 @@ import { z } from 'zod';
 import crypto from 'node:crypto';
 import { Controller, Get, HttpException, Post, Req, Res, UseGuards } from '@nestjs/common';
 import type { Request, Response } from '../common/http.js';
-import type { ApiResponse, ContributionSupportEvidence, GoalPackLifecycleDto } from '@lms/types';
+import { parseCreatorContentDocument, type ApiResponse, type ContributionSupportEvidence, type GoalPackLifecycleDto } from '@lms/types';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { logger } from '@lms/logger';
 import { Prisma } from '../generated/prisma/index.js';
@@ -154,6 +154,7 @@ export class InternalController {
           id: true,
           title: true,
           slug: true,
+          creatorResourceKind: true,
           price: true,
           status: true,
           saleStatus: true,
@@ -547,6 +548,36 @@ export class InternalController {
           servingStatus: version.course.servingStatus,
         });
       }
+    }
+    const contentVersions = await this.prisma.courseVersion.findMany({
+      where: {
+        creatorResourceKind: 'CONTENT',
+        status: { in: ['PUBLISHED', 'RETIRED'] },
+        OR: [
+          { creatorContentDocument: { path: ['lesson', 'source', 'mediaAssetId'], equals: req.params.id } },
+          { creatorContentDocument: { path: ['practice'], array_contains: [{ starterMaterials: [{ mediaAssetId: req.params.id }] }] } },
+        ],
+      },
+      select: { id: true, courseId: true, price: true, creatorContentDocument: true, course: { select: { servingStatus: true } } },
+    });
+    for (const version of contentVersions) {
+      let document;
+      try {
+        document = parseCreatorContentDocument(version.creatorContentDocument);
+      } catch {
+        continue;
+      }
+      const lessonSourceId = document.lesson.format === 'ARTICLE' && document.lesson.source.kind === 'PDF'
+        ? document.lesson.source.mediaAssetId
+        : null;
+      const practiceSourceIds = document.practice.flatMap((practice) => practice.starterMaterials.map((material) => material.mediaAssetId));
+      if (lessonSourceId !== req.params.id && !practiceSourceIds.includes(req.params.id)) continue;
+      byVersionId.set(version.id, {
+        courseId: version.courseId,
+        courseVersionId: version.id,
+        servingStatus: version.course.servingStatus,
+        ...(Number(version.price) === 0 ? { isFree: true } : {}),
+      });
     }
     return res.status(200).json({
       success: true, code: 200, message: 'Media course versions fetched',
@@ -1799,12 +1830,15 @@ export class InternalController {
     try {
       const courses = await this.prisma.course.findMany({
         where: { instructorId },
-        select: { id: true, title: true, slug: true },
+        select: {
+          id: true, title: true, slug: true, creatorResourceKind: true, status: true, servingStatus: true,
+          versions: { where: { status: 'PUBLISHED' }, orderBy: { versionNumber: 'desc' }, take: 1, select: { id: true } },
+        },
       });
 
       const data = {
         courseIds: courses.map((c) => c.id),
-        courses: courses,
+        courses: courses.map(({ versions, ...course }) => ({ ...course, activeVersionId: versions[0]?.id ?? null })),
       };
 
       const response: ApiResponse<typeof data> = {

@@ -30,9 +30,11 @@ import { CreatorMetadataAssistancePanel } from '@/components/instructor/course-a
 import { CreatorThumbnailPicker } from '@/components/instructor/course-authoring/creator-thumbnail-picker';
 import { groupCourseChapters, moveCourseChapterGroup } from '@/components/instructor/course-authoring/course-chapter-order';
 import { useAppSelector } from '@/lib/redux/hooks';
-import type { CourseOutcomeMapping, CourseSupportPromise } from '@lms/types';
+import type { CreatorContentDocument, CreatorContentPractice, CourseOutcomeMapping, CourseSupportPromise } from '@lms/types';
+import { getCreatorResourcePaths } from './creator-resource-paths';
 import { classifyLocalDraftRecovery } from '@/lib/creator/creator-draft-recovery';
 import {
+  confirmMediaUploadAction,
   confirmLessonUploadAction,
   createCourseCategoryAction,
   createChapterAction,
@@ -48,6 +50,7 @@ import {
   registerYoutubeMediaAction,
   requestCourseThumbnailUploadAction,
   requestLessonUploadAction,
+  requestMediaUploadAction,
   updateChapterAction,
   updateCourseCertificateTemplatesAction,
   getCourseCertificateTemplatesAction,
@@ -325,7 +328,7 @@ function CreateCertificateModal({ open, onClose, onSuccess }: CreateCertificateM
 }
 
 // ── Main Component ────────────────────────────────────────────────────────────
-export function CreatorResourceEditor({ resourceKind = 'COURSE' }: { resourceKind?: 'COURSE' | 'SKILL' }) {
+export function CreatorResourceEditor({ resourceKind = 'COURSE' }: { resourceKind?: 'COURSE' | 'SKILL' | 'CONTENT' }) {
   const actorId = useAppSelector((state) => state.auth.user?.id);
   const actorRole = useAppSelector((state) => state.auth.user?.role);
   const params = useParams();
@@ -333,7 +336,7 @@ export function CreatorResourceEditor({ resourceKind = 'COURSE' }: { resourceKin
   return <CourseWizardPageForActor key={`${actorId || 'unresolved'}:${courseId}`} actorId={actorId} actorRole={actorRole} resourceKind={resourceKind} />;
 }
 
-function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorId?: string; actorRole?: string; resourceKind: 'COURSE' | 'SKILL' }) {
+function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorId?: string; actorRole?: string; resourceKind: 'COURSE' | 'SKILL' | 'CONTENT' }) {
   const router = useRouter();
   const pathname = usePathname();
   const params = useParams();
@@ -370,10 +373,23 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
   const [course, setCourse] = useState<CourseDto | null>(null);
   const creatorComposition = course?.authoringDraft?.creatorComposition ?? course?.creatorComposition;
   const isSkill = course ? course.creatorResourceKind === 'SKILL' : resourceKind === 'SKILL';
-  const resourceLabel = isSkill ? 'Skill' : 'khóa học';
-  const resourceTitle = isSkill ? 'Skill' : 'Khóa học';
-  const resourceListPath = isSkill ? '/creator/studio/skills' : '/creator/studio/courses';
-  const resourceEditorPath = `${resourceListPath}/${encodeURIComponent(courseId)}`;
+  const isContent = course ? course.creatorResourceKind === 'CONTENT' : resourceKind === 'CONTENT';
+  const resourceLabel = isContent ? 'Content' : isSkill ? 'Skill' : 'khóa học';
+  const resourceTitle = isContent ? 'Content' : isSkill ? 'Skill' : 'Khóa học';
+  const resourcePaths = getCreatorResourcePaths(isContent ? 'CONTENT' : isSkill ? 'SKILL' : 'COURSE', courseId);
+  const resourceListPath = resourcePaths.listPath;
+  const stepDefinitions = isContent
+    ? STEP_DEFINITIONS.map((step) => step.id === 1
+      ? { ...step, subtitle: 'Tên Content, danh mục, trình độ và ngôn ngữ' }
+      : step.id === 2
+        ? { ...step, subtitle: 'Mô tả, ảnh bìa và giá' }
+        : step.id === 3
+          ? { ...step, title: 'Bài học', subtitle: 'Một bài học chính' }
+          : step.id === 4
+            ? { ...step, title: 'Nội dung', subtitle: 'Video, bài đọc hoặc PDF' }
+            : step)
+    : STEP_DEFINITIONS;
+  const resourceEditorPath = resourcePaths.editorPath;
   const [curriculum, setCurriculum] = useState<CourseCurriculumDto | null>(null);
   const [submissionWorkflow, setSubmissionWorkflow] = useState<{
     activeSubmission: CourseReviewSubmissionDto | null;
@@ -388,7 +404,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
     publishInput: CoursePublishInput;
   } | null>(null);
   const directCreatorPublication = actorRole === 'CREATOR'
-    && ['COURSE', 'SKILL'].includes(course?.creatorResourceKind || '');
+    && ['COURSE', 'SKILL', 'CONTENT'].includes(course?.creatorResourceKind || '');
   const draftLocked = !directCreatorPublication && (workflowUnavailable
     || Boolean(pendingSubmissionAttempt)
     || ['SUBMITTED', 'APPROVED'].includes(submissionWorkflow?.activeSubmission?.status || ''));
@@ -423,7 +439,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
   const [completionSummary, setCompletionSummary] = useState('');
   const [accessibilitySummary, setAccessibilitySummary] = useState('');
   const [hasDirectSupport, setHasDirectSupport] = useState(false);
-  const creatorCourseQnaRequired = actorRole === 'CREATOR' && !isSkill && pricingMode === 'PAID';
+  const creatorCourseQnaRequired = actorRole === 'CREATOR' && !isSkill && !isContent && pricingMode === 'PAID';
   const qnaEnabled = hasDirectSupport || creatorCourseQnaRequired;
   const [expectedResponseWindowHours, setExpectedResponseWindowHours] = useState('');
   const [supportTermsSummary, setSupportTermsSummary] = useState('');
@@ -450,6 +466,8 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
   // Step 4 state
   const [youtubeUrlByLesson, setYoutubeUrlByLesson] = useState<Record<string, string>>({});
   const [contentByLesson, setContentByLesson] = useState<Record<string, string>>({});
+  const [articleSource, setArticleSource] = useState<'TEXT' | 'PDF'>('TEXT');
+  const [practiceDrafts, setPracticeDrafts] = useState<CreatorContentPractice[]>([]);
 
   const setStatus = (type: 'success' | 'error', message: string) => {
     setStatusType(type);
@@ -524,11 +542,22 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
   const publishInput = useMemo<CoursePublishInput>(() => {
     const toLines = (value: string) => value.split('\n').map((item) => item.trim()).filter(Boolean);
     const outcomes = toLines(outcomesText);
+    const primaryContentLessonId = isContent ? flatLessons[0]?.lesson.id : undefined;
+    const versionOutcomeMappings = isContent
+      ? primaryContentLessonId
+        ? outcomes.map((outcome) => ({
+          outcome,
+          lessonKeys: [`lesson:${primaryContentLessonId}`],
+          assessmentVersionIds: [],
+          assessmentEvidence: [],
+        }))
+        : []
+      : normalizeCourseOutcomeMappings(outcomeMappings.filter((mapping) => outcomes.includes(mapping.outcome)));
     return {
-      completionMode: Number(price) === 0 && !requiredAssessmentKeys.length && (!course?.activeVersionId || course?.completionPolicy?.completionMode === 'CONTENT_ONLY') ? 'CONTENT_ONLY' : undefined,
+      completionMode: isContent || (Number(price) === 0 && !requiredAssessmentKeys.length && (!course?.activeVersionId || course?.completionPolicy?.completionMode === 'CONTENT_ONLY')) ? 'CONTENT_ONLY' : undefined,
       thumbnail: thumbnail.trim() || undefined,
-      requiredAssessmentKeys,
-      outcomeMappings: normalizeCourseOutcomeMappings(outcomeMappings.filter((mapping) => outcomes.includes(mapping.outcome))),
+      requiredAssessmentKeys: isContent ? [] : requiredAssessmentKeys,
+      outcomeMappings: versionOutcomeMappings,
       promise: {
         outcomes,
         targetLearners: toLines(targetLearnersText),
@@ -546,15 +575,19 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
           supportTermsSummary: supportTermsSummary.trim() || undefined,
         } : {
           hasDirectSupport: false,
-          supportTermsSummary: supportTermsSummary.trim() || 'Khóa học tự học theo tiến độ (self-paced). Không bao gồm hỗ trợ trực tiếp hoặc mentoring 1-1 từ Creator.',
+          supportTermsSummary: supportTermsSummary.trim() || `${resourceLabel} tự học theo tiến độ (self-paced). Không bao gồm hỗ trợ trực tiếp hoặc mentoring 1-1 từ Creator.`,
         },
         instructorRelevanceStatement: instructorRelevanceStatement.trim() || undefined,
       },
     };
   }, [thumbnail, requiredAssessmentKeys, outcomeMappings, outcomesText, targetLearnersText, prerequisitesText,
     workload, guidedLearningMinutes, optionalPracticeMinutes, language, completionSummary, accessibilitySummary,
-    qnaEnabled, expectedResponseWindowHours, supportTermsSummary, instructorRelevanceStatement, price, course?.activeVersionId, course?.completionPolicy?.completionMode]);
+    qnaEnabled, expectedResponseWindowHours, supportTermsSummary, instructorRelevanceStatement, price, isContent, resourceLabel, flatLessons, course?.activeVersionId, course?.completionPolicy?.completionMode]);
+  const creatorContentFormat = course?.authoringDraft?.creatorContentFormat;
+  const creatorContentDocument = course?.authoringDraft?.creatorContentDocument;
   const authoringDraft = useMemo<NonNullable<CourseDto['authoringDraft']>>(() => ({
+    ...(isContent && creatorContentFormat ? { creatorContentFormat } : {}),
+    ...(isContent && creatorContentDocument ? { creatorContentDocument } : {}),
     promise: publishInput.promise,
     completionPolicy: {
       requiredAssessmentKeys: publishInput.requiredAssessmentKeys ?? [],
@@ -563,7 +596,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
         assessmentEvidence: mapping.assessmentEvidence ?? [],
       })),
     },
-  }), [publishInput]);
+  }), [publishInput, isContent, creatorContentFormat, creatorContentDocument]);
   const publishInputFingerprint = JSON.stringify(publishInput);
   const currentPublishPreflight = publishPreflight?.fingerprint === publishInputFingerprint ? publishPreflight.data : null;
   const activeSubmission = submissionWorkflow?.activeSubmission ?? null;
@@ -598,7 +631,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
       }
       return next;
     });
-  }, []);
+  }, [setYoutubeUrlByLesson, setContentByLesson]);
 
   const loadWizardData = useCallback(async (withExtras = false) => {
     const [courseResult, curriculumResult, workflowResult] = await Promise.all([
@@ -750,6 +783,18 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
     setOutcomeMappings(savedCompletionPolicy?.outcomeMappings || []);
 
     syncLessonDraftInputs(curriculumResult.data);
+    const savedPrimaryLesson = c.authoringDraft?.creatorContentDocument?.lesson;
+    setPracticeDrafts(c.authoringDraft?.creatorContentDocument?.practice ?? []);
+    if (savedPrimaryLesson?.format === 'ARTICLE') {
+      setArticleSource(savedPrimaryLesson.source.kind === 'PDF' ? 'PDF' : 'TEXT');
+      if (savedPrimaryLesson.source.kind === 'TEXT') {
+        const lessonId = savedPrimaryLesson.stableLessonKey.replace(/^lesson:/, '');
+        const savedBody = savedPrimaryLesson.source.body;
+        setContentByLesson((previous) => ({ ...previous, [lessonId]: savedBody }));
+      }
+    } else {
+      setArticleSource('TEXT');
+    }
 
     if (withExtras) {
       const [catResult, templateResult, courseTemplatesResult] = await Promise.all([
@@ -837,6 +882,9 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
           supportTermsSummary: savedFields.supportTermsSummary.trim() || undefined,
         };
     const step1AuthoringDraft: NonNullable<CourseDto['authoringDraft']> = {
+      ...(isContent && course.authoringDraft?.creatorContentFormat
+        ? { creatorContentFormat: course.authoringDraft.creatorContentFormat }
+        : {}),
       ...(creatorContent ? { creatorContent } : {}),
       promise: course.authoringDraft?.promise
         ? {
@@ -892,7 +940,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
     setLastSavedAt(new Date());
     if (!silent) setStatus('success', 'Đã lưu thông tin cơ bản.');
     return true;
-  }, [course, title, categoryId, level, language, currentDraftFields, currentDraftFingerprint, localDraftKey, qnaEnabled]);
+  }, [course, title, categoryId, level, language, currentDraftFields, currentDraftFingerprint, localDraftKey, qnaEnabled, isContent]);
 
 
   const saveTemplateSelection = useCallback(async (): Promise<boolean> => {
@@ -1393,6 +1441,37 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
     if (!course) return;
     const rawContent = contentByLesson[payload.lesson.id] ?? payload.lesson.content ?? '';
     const nextContent = rawContent.trim();
+    if (isContent && course.authoringDraft?.creatorContentFormat === 'ARTICLE') {
+      if (!nextContent) { setStatus('error', 'Bài đọc cần có nội dung trước khi lưu.'); return; }
+      const document: CreatorContentDocument = {
+        title: course.title,
+        description: course.description?.trim() || `Bài học ${course.title}`,
+        priceVnd: Number(course.draftPrice ?? course.price),
+        lesson: {
+          stableLessonKey: `lesson:${payload.lesson.id}`,
+          title: payload.lesson.title,
+          format: 'ARTICLE',
+          source: { kind: 'TEXT', body: nextContent },
+        },
+        practice: course.authoringDraft?.creatorContentDocument?.practice ?? [],
+      };
+      setSavingLessonId(payload.lesson.id);
+      const saved = await updateCourseAction(course.id, {
+        authoringDraft: { ...authoringDraft, creatorContentDocument: document },
+        expectedRevision: course.draftRevision ?? 0,
+      });
+      setSavingLessonId('');
+      if (!saved.success || !saved.data) {
+        if (saved.code === 409) setDraftConflict(saved.message || 'Bản nháp đã thay đổi ở tab khác.');
+        setStatus('error', saved.message || 'Chưa lưu được nội dung. Bản nháp vẫn được giữ để thử lại.');
+        return;
+      }
+      setCourse(saved.data);
+      setArticleSource('TEXT');
+      setLastSavedAt(new Date());
+      setStatus('success', `Đã lưu bài đọc cho "${payload.lesson.title}".`);
+      return;
+    }
     setSavingLessonId(payload.lesson.id);
     const updated = await updateLessonAction(course.id, payload.chapterId, payload.lesson.id, { content: nextContent.length > 0 ? nextContent : null });
     setSavingLessonId('');
@@ -1400,6 +1479,146 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
     await loadWizardData();
     setLastSavedAt(new Date());
     setStatus('success', `Đã lưu mô tả cho "${payload.lesson.title}".`);
+  };
+
+  const handleUploadContentPdf = async (payload: FlatLesson, file?: File | null) => {
+    if (!file || !course) return;
+    if (!file.name.toLowerCase().endsWith('.pdf') || (file.type && file.type !== 'application/pdf') || file.size > 100 * 1024 * 1024) {
+      setStatus('error', 'Chọn tệp PDF hợp lệ, dung lượng tối đa 100 MiB.');
+      return;
+    }
+    setUploadingLessonId(payload.lesson.id);
+    try {
+      const presigned = await requestMediaUploadAction({
+        filename: file.name, mimeType: 'application/pdf', size: file.size,
+        type: 'DOCUMENT', courseId: course.id,
+      });
+      if (!presigned.success || !presigned.data) { setStatus('error', presigned.message || 'Không tạo được phiên tải PDF.'); return; }
+      const uploaded = await uploadWithPresigned(presigned.data.presignedUrl, file,
+        presigned.data.uploadMethod === 'POST_FORM' ? presigned.data.uploadFields : undefined);
+      if (!uploaded) { setStatus('error', 'Tải PDF thất bại. Bản nháp hiện tại vẫn được giữ.'); return; }
+      const confirmed = await confirmMediaUploadAction(presigned.data.mediaId);
+      if (!confirmed.success || !confirmed.data?.id) { setStatus('error', confirmed.message || 'Không xác nhận được tệp PDF.'); return; }
+      const document: CreatorContentDocument = {
+        title: course.title,
+        description: course.description?.trim() || `Bài học ${course.title}`,
+        priceVnd: Number(course.draftPrice ?? course.price),
+        lesson: {
+          stableLessonKey: `lesson:${payload.lesson.id}`,
+          title: payload.lesson.title,
+          format: 'ARTICLE',
+          source: { kind: 'PDF', mediaAssetId: confirmed.data.id, filename: file.name },
+        },
+        practice: course.authoringDraft?.creatorContentDocument?.practice ?? [],
+      };
+      const saved = await updateCourseAction(course.id, {
+        authoringDraft: { ...authoringDraft, creatorContentDocument: document },
+        expectedRevision: course.draftRevision ?? 0,
+      });
+      if (!saved.success || !saved.data) {
+        if (saved.code === 409) setDraftConflict(saved.message || 'Bản nháp đã thay đổi ở tab khác.');
+        setStatus('error', saved.message || 'PDF đã tải lên nhưng chưa gắn vào bản nháp. Nội dung đang nhập được giữ để thử lại.');
+        return;
+      }
+      setCourse(saved.data);
+      setArticleSource('PDF');
+      setLastSavedAt(new Date());
+      setStatus('success', `Đã gắn PDF "${file.name}" làm bài đọc chính.`);
+    } catch {
+      setStatus('error', 'Không thể hoàn tất tải PDF. Bản nháp hiện tại vẫn được giữ.');
+    } finally {
+      setUploadingLessonId('');
+    }
+  };
+
+  const buildContentDocumentWithPractice = (practice: CreatorContentPractice[]): CreatorContentDocument | null => {
+    if (!course || !flatLessons[0] || course.authoringDraft?.creatorContentFormat === undefined) return null;
+    const primary = flatLessons[0].lesson;
+    const savedLesson = course.authoringDraft?.creatorContentDocument?.lesson;
+    let lesson: CreatorContentDocument['lesson'];
+    if (course.authoringDraft.creatorContentFormat === 'VIDEO') {
+      if (primary.mediaAssetId) {
+        lesson = { stableLessonKey: `lesson:${primary.id}`, title: primary.title, format: 'VIDEO', source: { kind: 'MEDIA', mediaAssetId: primary.mediaAssetId } };
+      } else if (primary.sourceType === 'YOUTUBE' && primary.videoUrl) {
+        lesson = { stableLessonKey: `lesson:${primary.id}`, title: primary.title, format: 'VIDEO', source: { kind: 'YOUTUBE', url: primary.videoUrl } };
+      } else {
+        setStatus('error', 'Hãy tải video hoặc gắn YouTube trước khi lưu thực hành.');
+        return null;
+      }
+    } else if (articleSource === 'PDF' && savedLesson?.format === 'ARTICLE' && savedLesson.source.kind === 'PDF') {
+      lesson = { ...savedLesson, stableLessonKey: `lesson:${primary.id}`, title: primary.title };
+    } else {
+      const body = (contentByLesson[primary.id] ?? primary.content ?? '').trim();
+      if (!body) {
+        setStatus('error', 'Hãy lưu bài đọc hoặc tải PDF trước khi lưu thực hành.');
+        return null;
+      }
+      lesson = { stableLessonKey: `lesson:${primary.id}`, title: primary.title, format: 'ARTICLE', source: { kind: 'TEXT', body } };
+    }
+    return {
+      title: course.title,
+      description: course.description?.trim() || `Bài học ${course.title}`,
+      priceVnd: Number(course.draftPrice ?? course.price),
+      lesson,
+      practice: practice.map((item, index) => ({ ...item, order: index })),
+    };
+  };
+
+  const savePracticeDrafts = async () => {
+    if (!course) return;
+    if (practiceDrafts.some((item) => item.title.trim().length < 3 || item.prompt.trim().length < 5 || item.successCriteria.some((criterion) => criterion.trim().length < 3))
+      || practiceDrafts.some((item) => item.successCriteria.length === 0)) {
+      setStatus('error', 'Mỗi thực hành cần tiêu đề, đề bài và ít nhất một tiêu chí tự kiểm tra.');
+      return;
+    }
+    const document = buildContentDocumentWithPractice(practiceDrafts);
+    if (!document) return;
+    setSavingStep(true);
+    const saved = await updateCourseAction(course.id, {
+      authoringDraft: { ...authoringDraft, creatorContentDocument: document },
+      expectedRevision: course.draftRevision ?? 0,
+    });
+    setSavingStep(false);
+    if (!saved.success || !saved.data) {
+      if (saved.code === 409) setDraftConflict(saved.message || 'Bản nháp đã thay đổi ở tab khác.');
+      setStatus('error', saved.message || 'Chưa lưu được thực hành. Nội dung đang nhập vẫn được giữ.');
+      return;
+    }
+    setCourse(saved.data);
+    setPracticeDrafts(document.practice);
+    setLastSavedAt(new Date());
+    setStatus('success', 'Đã lưu thực hành cùng bản nháp Content.');
+  };
+
+  const uploadPracticeMaterial = async (practiceIndex: number, file?: File | null) => {
+    if (!file || !course) return;
+    const extension = file.name.split('.').pop()?.toLowerCase();
+    const supportedMimeByExtension: Record<string, string> = {
+      pdf: 'application/pdf', doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    };
+    const mimeType = file.type || (extension ? supportedMimeByExtension[extension] : undefined);
+    if (!extension || !supportedMimeByExtension[extension] || mimeType !== supportedMimeByExtension[extension] || file.size > 100 * 1024 * 1024) {
+      setStatus('error', 'Tài liệu thực hành cần là PDF, DOC hoặc DOCX và không quá 100 MiB.');
+      return;
+    }
+    const busyKey = `practice-${practiceIndex}`;
+    setUploadingLessonId(busyKey);
+    try {
+      const presigned = await requestMediaUploadAction({ filename: file.name, mimeType, size: file.size, type: 'DOCUMENT', courseId: course.id });
+      if (!presigned.success || !presigned.data) { setStatus('error', presigned.message || 'Không tạo được phiên tải tài liệu.'); return; }
+      const uploaded = await uploadWithPresigned(presigned.data.presignedUrl, file, presigned.data.uploadMethod === 'POST_FORM' ? presigned.data.uploadFields : undefined);
+      if (!uploaded) { setStatus('error', 'Tải tài liệu thực hành thất bại.'); return; }
+      const confirmed = await confirmMediaUploadAction(presigned.data.mediaId);
+      if (!confirmed.success || !confirmed.data?.id) { setStatus('error', confirmed.message || 'Không xác nhận được tài liệu thực hành.'); return; }
+      setPracticeDrafts((items) => items.map((item, index) => index === practiceIndex
+        ? { ...item, starterMaterials: [...item.starterMaterials, { title: file.name, mediaAssetId: confirmed.data!.id }] }
+        : item));
+      setStatus('success', `Đã tải "${file.name}". Lưu thực hành để gắn tài liệu vào Content.`);
+    } catch {
+      setStatus('error', 'Không thể tải tài liệu thực hành.');
+    } finally {
+      setUploadingLessonId('');
+    }
   };
 
   const handleCheckPublisherReadiness = async (): Promise<CoursePublishPreflightDto | null> => {
@@ -1449,7 +1668,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
           await loadWizardData();
           return false;
         }
-        setStatus('success', `Đã xuất bản ${course.creatorResourceKind === 'SKILL' ? 'Skill' : 'khóa học'} thành công.`);
+        setStatus('success', `Đã xuất bản ${course.creatorResourceKind === 'CONTENT' ? 'Content' : course.creatorResourceKind === 'SKILL' ? 'Skill' : 'khóa học'} thành công.`);
         const publishedSlug = result.data?.slug || course.slug;
         router.push(`/courses/${encodeURIComponent(publishedSlug)}`);
         return true;
@@ -1548,7 +1767,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
               </span>
             </div>
             <div className="flex items-center gap-3 text-xs text-muted-foreground">
-              {!isSkill && course.activeVersionId && <Link href={`/creator/studio/courses/${course.id}/faqs`} className="rounded-lg border border-primary/20 bg-primary/5 px-3 py-2 font-semibold text-primary transition-colors hover:bg-primary/10">Biên tập FAQ</Link>}
+              {!isSkill && !isContent && course.activeVersionId && <Link href={`/creator/studio/courses/${course.id}/faqs`} className="rounded-lg border border-primary/20 bg-primary/5 px-3 py-2 font-semibold text-primary transition-colors hover:bg-primary/10">Biên tập FAQ</Link>}
               {savingStep ? (
                 <span className="flex items-center gap-1.5 text-amber-600"><Loader2 className="size-3.5 animate-spin" /> Đang lưu...</span>
               ) : lastSavedAt ? (
@@ -1561,7 +1780,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
 
           {/* Step tabs */}
           <div className="flex items-center gap-2 overflow-x-auto pb-1">
-            {STEP_DEFINITIONS.map((stepDef) => {
+            {stepDefinitions.map((stepDef) => {
               const stepDone =
                 (stepDef.id === 1 && stepCompletion.step1) ||
                 (stepDef.id === 2 && stepCompletion.step2) ||
@@ -1658,8 +1877,8 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
               </CardHeader>
               <CardContent className="space-y-4 pt-5">
                 <div>
-                  <label htmlFor="course-title" className="mb-1.5 block text-sm font-semibold text-foreground">{isSkill ? 'Tên Skill' : 'Tiêu đề khóa học'}</label>
-                  <Input id="course-title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="VD: React.js Thực chiến Doanh nghiệp" className="h-12 rounded-xl text-base bg-background/80" />
+                  <label htmlFor="course-title" className="mb-1.5 block text-sm font-semibold text-foreground">{isContent ? 'Tên Content' : isSkill ? 'Tên Skill' : 'Tiêu đề khóa học'}</label>
+                  <Input id="course-title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder={isContent ? 'Ví dụ: Thiết kế retry an toàn cho API' : 'VD: React.js Thực chiến Doanh nghiệp'} className="h-12 rounded-xl text-base bg-background/80" />
                 </div>
                 <div className="grid gap-4 md:grid-cols-3">
                   <div>
@@ -1746,11 +1965,11 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
                       id="course-thumbnail-url"
                       value={thumbnail}
                       onChange={(event) => setThumbnail(event.target.value)}
-                      placeholder="/nexedu-logo.svg hoặc URL ảnh đã được duyệt"
+                      placeholder="https://example.com/anh-bia.jpg"
                       inputMode="url"
                       className="h-11 rounded-xl bg-background/80"
                     />
-                    <p className="text-xs text-muted-foreground">Dùng URL này khi storage upload chưa sẵn sàng ở môi trường development.</p>
+                    <p className="text-xs text-muted-foreground">Nhập URL ảnh đầy đủ hoặc tải ảnh lên từ khu vực phía trên.</p>
                   </div>
                 </div>
 
@@ -1842,10 +2061,12 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
               <CardHeader className="border-b border-white/50 pb-4">
                 <CardTitle className="flex items-center gap-2 text-base font-bold text-foreground">
                   <BookOpen className="size-5 text-primary" />
-                  {course?.creatorResourceKind === 'SKILL' ? 'Soạn nội dung Skill' : 'Xây dựng giáo trình'}
+                  {isContent ? 'Bài học chính' : course?.creatorResourceKind === 'SKILL' ? 'Soạn nội dung Skill' : 'Xây dựng giáo trình'}
                 </CardTitle>
                 <CardDescription className="text-xs text-muted-foreground">
-                  {course?.creatorResourceKind === 'SKILL'
+                  {isContent
+                    ? 'Content có một bài học chính. Bạn có thể bổ sung bài thực hành tùy chọn ở bước nội dung.'
+                    : course?.creatorResourceKind === 'SKILL'
                     ? 'Tạo các chương và bài học chuyên sâu cho Skill độc lập.'
                     : 'Tạo chương, bài học riêng hoặc ghép snapshot Skill đã xuất bản. Hệ thống tự đánh số chương.'}
                 </CardDescription>
@@ -1856,7 +2077,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
                     Dùng mũi tên ở chương đầu của Skill để di chuyển cả khối. Thứ tự chương và bài học bên trong Skill được giữ nguyên.
                   </p>
                 )}
-                {course && course.creatorResourceKind !== 'SKILL' && (
+                {course && course.creatorResourceKind !== 'SKILL' && !isContent && (
                   <CreatorSkillCompositionPanel
                     courseId={course.id}
                     coursePrice={pricingMode === 'PAID' ? Number(price) : 0}
@@ -1865,20 +2086,20 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
                     onImported={() => loadWizardData()}
                   />
                 )}
-                <div className="flex gap-3">
+                {!isContent && <div className="flex gap-3">
                   <Input value={newChapterTitle} onChange={(e) => setNewChapterTitle(e.target.value)}
                     placeholder="Tên chương (hệ thống tự đánh số Chương 1, 2...)"
                     className="h-12 rounded-xl text-base bg-background/80" onKeyDown={(e) => { if (e.key === 'Enter') void handleCreateChapter(); }} />
                   <Button onClick={() => void handleCreateChapter()} className="h-12 rounded-xl font-bold gap-1.5 shadow-xs" disabled={!newChapterTitle.trim()}>
                     <Plus className="size-4" /> Thêm chương
                   </Button>
-                </div>
+                </div>}
 
                 {curriculum.chapters.length === 0 ? (
                   <div className="rounded-2xl border border-dashed border-slate-300/80 bg-white/40 p-12 text-center text-slate-500">
                     <BookOpen className="mx-auto mb-3 size-10 text-slate-300" />
-                    <p className="font-semibold text-foreground">Chưa có chương nào</p>
-                    <p className="text-sm mt-1 text-muted-foreground">Bắt đầu bằng cách thêm chương đầu tiên ở trên.</p>
+                    <p className="font-semibold text-foreground">{isContent ? 'Chưa có bài học chính' : 'Chưa có chương nào'}</p>
+                    <p className="text-sm mt-1 text-muted-foreground">{isContent ? 'Tải lại bản nháp để khôi phục bài học chính.' : 'Bắt đầu bằng cách thêm chương đầu tiên ở trên.'}</p>
                   </div>
                 ) : (
                   <div className="space-y-4">
@@ -1909,7 +2130,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
                               <div className="flex items-center gap-3">
                                 <span className="flex size-8 items-center justify-center rounded-full bg-primary/10 text-sm font-bold text-primary">{chapterIndex + 1}</span>
                                 <div>
-                                  <p className="font-bold text-foreground">{stripChapterPrefix(chapter.title)}</p>
+                                  <p className="font-bold text-foreground">{isContent ? 'Nội dung chính' : stripChapterPrefix(chapter.title)}</p>
                                   <p className="text-xs text-muted-foreground">
                                     {chapter.lessons.length} bài học
                                     {isSkillChapter && chapterGroup?.sourceSkillTitle
@@ -1918,7 +2139,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
                                   </p>
                                 </div>
                               </div>
-                              <div className="flex items-center gap-1.5">
+                              {!isContent && <div className="flex items-center gap-1.5">
                                 {isSkillBlockStart && (
                                   <>
                                     <Button size="icon" variant="ghost"
@@ -1942,7 +2163,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
                                   className={`rounded-xl h-9 gap-1.5 ${pendingDeleteChapterId === chapter.id ? 'text-destructive bg-destructive/10' : 'text-muted-foreground hover:text-destructive'}`}>
                                   <Trash2 className="size-3.5" /> Xóa
                                 </Button>
-                              </div>
+                              </div>}
                             </>
                           )}
                         </div>
@@ -2024,7 +2245,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
                           ))}
 
                           {/* Add lesson */}
-                          <div className="flex items-end gap-2 pt-1">
+                          {!isContent && <div className="flex items-end gap-2 pt-1">
                             <div className="flex-1 space-y-1">
                               <Input value={newLessonByChapter[chapter.id] || ''}
                                 onChange={(e) => setNewLessonByChapter((prev) => ({ ...prev, [chapter.id]: e.target.value }))}
@@ -2039,7 +2260,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
                             <Button onClick={() => void handleCreateLesson(chapter.id)} className="h-10 rounded-xl font-bold gap-1.5 shadow-xs">
                               <Plus className="size-4" /> Thêm bài
                             </Button>
-                          </div>
+                          </div>}
                         </div>
                       </div>
                     ); })}
@@ -2048,7 +2269,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
               </CardContent>
             </Card>
 
-            {course && actorRole === 'CREATOR' && curriculum && (
+            {course && actorRole === 'CREATOR' && curriculum && !isContent && (
               <CreatorMetadataAssistancePanel
                 courseId={course.id}
                 draftRevision={course.draftRevision ?? 0}
@@ -2080,14 +2301,14 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
                   <UploadCloud className="size-5 text-primary" />
                   Nội dung bài học
                 </CardTitle>
-                <CardDescription className="text-xs text-muted-foreground">Upload video, gắn YouTube hoặc nhập mô tả cho từng bài học.</CardDescription>
+                <CardDescription className="text-xs text-muted-foreground">{isContent ? (course.authoringDraft?.creatorContentFormat === 'ARTICLE' ? 'Soạn nội dung bài đọc chính.' : 'Tải video chính lên và kiểm tra transcript nếu cần.') : 'Upload video, gắn YouTube hoặc nhập mô tả cho từng bài học.'}</CardDescription>
               </CardHeader>
               <CardContent className="space-y-5 pt-5">
                 {curriculum.chapters.length === 0 ? (
                   <div className="rounded-2xl border border-dashed border-slate-300/80 bg-white/40 p-12 text-center text-slate-500">
                     <BookOpen className="mx-auto mb-3 size-10 text-slate-300" />
-                    <p className="font-semibold text-foreground">Chưa có chương nào</p>
-                    <p className="text-sm mt-1 text-muted-foreground">Hãy thêm chương và bài học ở bước Giáo trình trước.</p>
+                    <p className="font-semibold text-foreground">{isContent ? 'Chưa có bài học chính' : 'Chưa có chương nào'}</p>
+                    <p className="text-sm mt-1 text-muted-foreground">{isContent ? 'Tải lại bản nháp để khôi phục bài học chính.' : 'Hãy thêm chương và bài học ở bước Giáo trình trước.'}</p>
                   </div>
                 ) : (
                   <div className="space-y-5">
@@ -2096,7 +2317,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
                         <div className="bg-white/60 px-5 py-3 border-b border-white/50">
                           <p className="font-bold text-foreground flex items-center gap-2">
                             <span className="flex size-7 items-center justify-center rounded-full bg-primary/10 text-xs font-bold text-primary">{chapterIndex + 1}</span>
-                            {stripChapterPrefix(chapter.title)}
+                            {isContent ? 'Nội dung chính' : stripChapterPrefix(chapter.title)}
                           </p>
                         </div>
                         <div className="divide-y divide-white/50">
@@ -2109,6 +2330,11 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
                               const youtubeInput = youtubeUrlByLesson[lesson.id] ?? '';
                               const contentInput = contentByLesson[lesson.id] ?? lesson.content ?? '';
                               const isBusy = uploadingLessonId === lesson.id || savingLessonId === lesson.id;
+                              const savedContentLesson = course.authoringDraft?.creatorContentDocument?.lesson;
+                              const savedPdf = savedContentLesson?.stableLessonKey === `lesson:${lesson.id}`
+                                && savedContentLesson.format === 'ARTICLE' && savedContentLesson.source.kind === 'PDF'
+                                ? savedContentLesson.source
+                                : null;
 
                               return (
                                 <div key={lesson.id} className="p-5 space-y-4">
@@ -2116,7 +2342,9 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
                                     <div>
                                       <p className="font-semibold text-foreground">{lesson.title}</p>
                                       <p className="text-xs text-muted-foreground">
-                                        {(lesson.videoUrl || lesson.mediaAssetId) ? (lesson.sourceType === 'YOUTUBE' ? 'YouTube' : 'Video') : 'Chỉ nội dung văn bản'}
+                                        {(lesson.videoUrl || lesson.mediaAssetId)
+                                          ? (lesson.sourceType === 'YOUTUBE' ? 'YouTube' : 'Video')
+                                          : savedPdf ? `PDF chính · ${savedPdf.filename}` : 'Chỉ nội dung văn bản'}
                                       </p>
                                     </div>
                                     <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${lesson.isFree ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}`}>
@@ -2124,8 +2352,8 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
                                     </span>
                                   </div>
 
-                                  {/* Upload / YouTube */}
-                                  <div className="grid gap-3 md:grid-cols-[auto_1fr_auto]">
+                                  {/* Video sources are hidden for article Content. */}
+                                  {(!isContent || course.authoringDraft?.creatorContentFormat === 'VIDEO') && <div className="grid gap-3 md:grid-cols-[auto_1fr_auto]">
                                     <label className={`inline-flex h-10 items-center rounded-xl border border-dashed bg-white/70 px-3 text-sm font-semibold text-slate-600 transition-colors focus-within:outline-none focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2 ${isBusy ? 'cursor-not-allowed opacity-60' : 'cursor-pointer border-slate-300/80 hover:border-primary hover:text-primary'}`}>
                                       <UploadCloud className="mr-2 size-4" />
                                       {uploadingLessonId === lesson.id
@@ -2147,9 +2375,9 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
                                       className="h-10 rounded-xl font-semibold gap-1.5 bg-white/70 shadow-xs">
                                       Lưu YouTube
                                     </Button>
-                                  </div>
+                                  </div>}
 
-                                  {(lesson.videoUrl || lesson.mediaAssetId || youtubeInput) && (
+                                  {(!isContent || course.authoringDraft?.creatorContentFormat === 'VIDEO') && (lesson.videoUrl || lesson.mediaAssetId || youtubeInput) && (
                                     <div className="flex justify-start">
                                       <Button variant="ghost" size="sm" onClick={() => void handleClearLessonMedia(flatPayload)} disabled={isBusy}
                                         className="rounded-xl h-9 gap-1.5 text-muted-foreground hover:text-destructive">
@@ -2158,21 +2386,95 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
                                     </div>
                                   )}
 
-                                  {/* Description */}
-                                  <div className="space-y-1.5">
-                                    <label className="text-sm font-semibold text-foreground">Mô tả bài học</label>
+                                  {isContent && course.authoringDraft?.creatorContentFormat === 'ARTICLE' && (
+                                    <div className="space-y-3">
+                                      <div className="inline-flex rounded-xl border border-slate-200 bg-white/80 p-1">
+                                        <Button type="button" size="sm" variant={articleSource === 'TEXT' ? 'default' : 'ghost'} onClick={() => setArticleSource('TEXT')} disabled={isBusy} className="rounded-lg">Soạn văn bản</Button>
+                                        <Button type="button" size="sm" variant={articleSource === 'PDF' ? 'default' : 'ghost'} onClick={() => setArticleSource('PDF')} disabled={isBusy} className="rounded-lg">Dùng PDF</Button>
+                                      </div>
+                                      {articleSource === 'PDF' && (
+                                        <div className="rounded-xl border border-dashed border-slate-300 bg-white/70 p-4">
+                                          <p className="text-sm font-semibold text-foreground">PDF là nội dung bài đọc chính</p>
+                                          <p className="mt-1 text-xs text-muted-foreground">Tệp được giữ riêng tư, dung lượng tối đa 100 MiB.</p>
+                                          {savedPdf ? <p className="mt-3 truncate text-sm text-slate-700">Đang dùng: {savedPdf.filename}</p> : null}
+                                          <label className={`mt-3 inline-flex h-10 cursor-pointer items-center rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700 hover:border-primary hover:text-primary ${isBusy ? 'pointer-events-none opacity-60' : ''}`}>
+                                            <UploadCloud className="mr-2 size-4" />{uploadingLessonId === lesson.id ? 'Đang tải PDF…' : savedPdf ? 'Thay PDF' : 'Tải PDF'}
+                                            <input type="file" accept="application/pdf,.pdf" className="sr-only" aria-label="Tải PDF làm bài đọc chính" disabled={isBusy} onChange={(event) => { void handleUploadContentPdf(flatPayload, event.target.files?.[0]); event.currentTarget.value = ''; }} />
+                                          </label>
+                                        </div>
+                                      )}
+                                    </div>
+                                  )}
+
+                                  {/* Article Content uses the existing rich text body. */}
+                                  {(!isContent || (course.authoringDraft?.creatorContentFormat === 'ARTICLE' && articleSource === 'TEXT')) && <div className="space-y-1.5">
+                                    <label className="text-sm font-semibold text-foreground">{isContent ? 'Nội dung bài học' : 'Mô tả bài học'}</label>
                                     <textarea className="min-h-20 w-full rounded-xl border border-input bg-background/80 p-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                                       value={contentInput}
                                       onChange={(e) => setContentByLesson((prev) => ({ ...prev, [lesson.id]: e.target.value }))}
-                                      placeholder="Nhập nội dung/mô tả (không bắt buộc)" disabled={isBusy} />
+                                      placeholder={isContent ? 'Soạn bài đọc chính tại đây.' : 'Nhập nội dung/mô tả (không bắt buộc)'} disabled={isBusy} />
                                     <div className="flex justify-end">
                                       <Button variant="outline" size="sm" onClick={() => void handleSaveLessonContent(flatPayload)} disabled={isBusy}
                                         className="rounded-xl font-semibold gap-1.5 bg-white/70 shadow-xs">
                                         {savingLessonId === lesson.id ? <Loader2 className="size-3.5 animate-spin" /> : <Save className="size-3.5" />}
-                                        Lưu mô tả
+                                        {isContent ? 'Lưu bài đọc' : 'Lưu mô tả'}
                                       </Button>
                                     </div>
-                                  </div>
+                                  </div>}
+                                  {isContent && (
+                                    <section className="space-y-4 rounded-2xl border border-primary/15 bg-primary/[0.025] p-4" aria-labelledby="creator-practice-title">
+                                      <div className="flex flex-wrap items-start justify-between gap-3">
+                                        <div>
+                                          <h3 id="creator-practice-title" className="text-sm font-bold text-foreground">Thực hành tự kiểm tra <span className="font-normal text-muted-foreground">(không chấm điểm)</span></h3>
+                                          <p className="mt-1 text-xs text-muted-foreground">Thêm đề bài, tiêu chí, tài liệu, gợi ý và lời giải nếu cần.</p>
+                                        </div>
+                                        <Button type="button" variant="outline" size="sm" className="rounded-xl" onClick={() => setPracticeDrafts((items) => [...items, {
+                                          key: `practice-${crypto.randomUUID()}`, title: '', prompt: '', successCriteria: [''], starterMaterials: [], hint: '', solution: '', order: items.length,
+                                        }])} disabled={isBusy}>
+                                          <Plus className="mr-1.5 size-4" /> Thêm thực hành
+                                        </Button>
+                                      </div>
+                                      {practiceDrafts.length === 0 ? (
+                                        <p className="rounded-xl border border-dashed border-slate-300 bg-white/70 px-4 py-3 text-sm text-muted-foreground">Content chưa có bài thực hành.</p>
+                                      ) : (
+                                        <div className="space-y-4">
+                                          {practiceDrafts.map((practice, practiceIndex) => (
+                                            <article key={practice.key} className="space-y-3 rounded-xl border border-slate-200 bg-white/90 p-4">
+                                              <div className="flex items-center gap-2">
+                                                <Input aria-label={`Tên thực hành ${practiceIndex + 1}`} value={practice.title} onChange={(event) => setPracticeDrafts((items) => items.map((item, index) => index === practiceIndex ? { ...item, title: event.target.value } : item))} placeholder="Tên bài thực hành" />
+                                                <Button type="button" variant="ghost" size="icon" aria-label={`Xóa thực hành ${practiceIndex + 1}`} onClick={() => setPracticeDrafts((items) => items.filter((_, index) => index !== practiceIndex).map((item, index) => ({ ...item, order: index })))}>
+                                                  <Trash2 className="size-4 text-destructive" />
+                                                </Button>
+                                              </div>
+                                              <textarea className="min-h-20 w-full rounded-xl border border-input bg-background/80 p-3 text-sm" aria-label={`Đề bài thực hành ${practiceIndex + 1}`} value={practice.prompt} onChange={(event) => setPracticeDrafts((items) => items.map((item, index) => index === practiceIndex ? { ...item, prompt: event.target.value } : item))} placeholder="Mô tả việc learner cần thực hiện" />
+                                              <textarea className="min-h-16 w-full rounded-xl border border-input bg-background/80 p-3 text-sm" aria-label={`Tiêu chí tự kiểm tra ${practiceIndex + 1}`} value={practice.successCriteria.join('\n')} onChange={(event) => setPracticeDrafts((items) => items.map((item, index) => index === practiceIndex ? { ...item, successCriteria: event.target.value.split('\n') } : item))} placeholder="Mỗi dòng là một tiêu chí tự kiểm tra" />
+                                              <div className="grid gap-3 md:grid-cols-2">
+                                                <textarea className="min-h-16 w-full rounded-xl border border-input bg-background/80 p-3 text-sm" aria-label={`Gợi ý thực hành ${practiceIndex + 1}`} value={practice.hint ?? ''} onChange={(event) => setPracticeDrafts((items) => items.map((item, index) => index === practiceIndex ? { ...item, hint: event.target.value } : item))} placeholder="Gợi ý (không bắt buộc)" />
+                                                <textarea className="min-h-16 w-full rounded-xl border border-input bg-background/80 p-3 text-sm" aria-label={`Lời giải thực hành ${practiceIndex + 1}`} value={practice.solution ?? ''} onChange={(event) => setPracticeDrafts((items) => items.map((item, index) => index === practiceIndex ? { ...item, solution: event.target.value } : item))} placeholder="Lời giải (learner chủ động yêu cầu mới xem)" />
+                                              </div>
+                                              <div className="flex flex-wrap items-center gap-2">
+                                                <label className="inline-flex h-9 cursor-pointer items-center rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:border-primary hover:text-primary">
+                                                  <UploadCloud className="mr-1.5 size-3.5" /> Tài liệu khởi đầu
+                                                  <input type="file" accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document" className="sr-only" aria-label={`Tải tài liệu cho thực hành ${practiceIndex + 1}`} disabled={uploadingLessonId === `practice-${practiceIndex}`} onChange={(event) => { void uploadPracticeMaterial(practiceIndex, event.target.files?.[0]); event.currentTarget.value = ''; }} />
+                                                </label>
+                                                {practice.starterMaterials.map((material) => (
+                                                  <span key={material.mediaAssetId} className="inline-flex max-w-full items-center gap-1 rounded-lg bg-slate-100 px-2.5 py-1.5 text-xs text-slate-700">
+                                                    <span className="max-w-48 truncate">{material.title}</span>
+                                                    <button type="button" className="rounded p-0.5 hover:bg-slate-200" aria-label={`Gỡ tài liệu ${material.title}`} onClick={() => setPracticeDrafts((items) => items.map((item, index) => index === practiceIndex ? { ...item, starterMaterials: item.starterMaterials.filter((entry) => entry.mediaAssetId !== material.mediaAssetId) } : item))}><X className="size-3.5" /></button>
+                                                  </span>
+                                                ))}
+                                              </div>
+                                            </article>
+                                          ))}
+                                          <div className="flex justify-end">
+                                            <Button type="button" variant="outline" className="rounded-xl" onClick={() => void savePracticeDrafts()} disabled={savingStep || isBusy}>
+                                              {savingStep ? <Loader2 className="mr-2 size-4 animate-spin" /> : <Save className="mr-2 size-4" />} Lưu thực hành
+                                            </Button>
+                                          </div>
+                                        </div>
+                                      )}
+                                    </section>
+                                  )}
                                   {(lesson.videoUrl || lesson.mediaAssetId) && <TranscriptReviewPanel key={`${lesson.id}:${lesson.mediaAssetId || lesson.videoUrl || ""}`} courseId={course.id} lessonId={lesson.id} mediaAssetId={lesson.mediaAssetId} draftRevision={course.draftRevision ?? 0} onRevisionChange={revision => setCourse(current => current ? { ...current, draftRevision: revision } : current)} />}
                                 </div>
                               );
@@ -2187,7 +2489,14 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
                 <div className="rounded-xl border border-white/70 bg-white/60 p-4 shadow-xs">
                   <p className="text-sm font-semibold text-foreground">Tổng quan</p>
                   <p className="text-xs text-muted-foreground mt-1">
-                    Đã gắn media: {flatLessons.filter((item) => Boolean(item.lesson.videoUrl || item.lesson.mediaAssetId)).length}/{flatLessons.length} bài học
+                    Đã gắn media: {flatLessons.filter(({ lesson }) => {
+                      const contentLesson = course?.authoringDraft?.creatorContentDocument?.lesson;
+                      const hasPrimaryPdf = isContent
+                        && contentLesson?.stableLessonKey === `lesson:${lesson.id}`
+                        && contentLesson.format === 'ARTICLE'
+                        && contentLesson.source.kind === 'PDF';
+                      return Boolean(lesson.videoUrl || lesson.mediaAssetId || hasPrimaryPdf);
+                    }).length}/{flatLessons.length} bài học
                   </p>
                 </div>
               </CardContent>
@@ -2218,27 +2527,37 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
                 <CardDescription className="text-xs text-muted-foreground">Kiểm tra điều kiện trước khi công khai {resourceLabel} cho học viên.</CardDescription>
               </CardHeader>
               <CardContent className="space-y-5 pt-5">
-                <fieldset disabled={draftLocked} className="contents">
-                  <AssessmentAuthorPanel
-                    courseId={course.id}
-                    onPublished={() => setAssessmentRevision((current) => current + 1)}
-                  />
-                </fieldset>
-                <p className="text-xs text-muted-foreground">
-                  Chọn assessment và map câu hỏi ở phần liên kết kết quả, lưu mapping rồi xuất bản CourseVersion mới. Bài đánh giá tổng kết xuất hiện sau bài học cuối; người học đang học tiếp tục theo phiên bản đã ghim.
-                </p>
-                {requiredAssessmentKeys.length > 0 && (
-                  <p role="status" className="text-xs font-semibold text-emerald-700">Đã bind {requiredAssessmentKeys.length} assessment version vào lần publish này.</p>
+                {isContent ? (
+                  <div className="rounded-xl border border-primary/15 bg-primary/5 p-4 text-sm text-muted-foreground">
+                    Content chỉ có một bài học chính. Bài thực hành tự kiểm tra được thêm ở bước Nội dung; không có bài nộp hoặc chấm điểm tự động.
+                  </div>
+                ) : (
+                  <>
+                    <fieldset disabled={draftLocked} className="contents">
+                      <AssessmentAuthorPanel
+                        courseId={course.id}
+                        onPublished={() => setAssessmentRevision((current) => current + 1)}
+                      />
+                    </fieldset>
+                    <p className="text-xs text-muted-foreground">
+                      Chọn assessment và map câu hỏi ở phần liên kết kết quả, lưu mapping rồi xuất bản CourseVersion mới. Bài đánh giá tổng kết xuất hiện sau bài học cuối; người học đang học tiếp tục theo phiên bản đã ghim.
+                    </p>
+                    {requiredAssessmentKeys.length > 0 && (
+                      <p role="status" className="text-xs font-semibold text-emerald-700">Đã bind {requiredAssessmentKeys.length} assessment version vào lần publish này.</p>
+                    )}
+                  </>
                 )}
                 <fieldset disabled={draftLocked} className="contents">
                 <div className="rounded-xl border border-white/70 bg-white/70 p-4 space-y-4 shadow-xs">
                   <div>
-                    <p className="font-semibold text-foreground">Cam kết học tập của phiên bản</p>
-                    <p className="text-xs text-muted-foreground">Mỗi dòng là một mục. Nội dung này được đóng băng cùng CourseVersion khi xuất bản.</p>
+                    <p className="font-semibold text-foreground">{isContent ? 'Mục tiêu và hoàn thành Content' : 'Cam kết học tập của phiên bản'}</p>
+                    <p className="text-xs text-muted-foreground">{isContent
+                      ? 'Mỗi mục tiêu được lưu cùng phiên bản Content đã xuất bản.'
+                      : 'Mỗi dòng là một mục. Nội dung này được đóng băng cùng CourseVersion khi xuất bản.'}</p>
                   </div>
                   <div className="grid gap-4 md:grid-cols-2">
                     <div>
-                      <label htmlFor="course-outcomes" className="mb-1.5 block text-sm font-semibold text-foreground">Kết quả học tập *</label>
+                      <label htmlFor="course-outcomes" className="mb-1.5 block text-sm font-semibold text-foreground">{isContent ? 'Mục tiêu Content *' : 'Kết quả học tập *'}</label>
                       <textarea id="course-outcomes" className="min-h-24 w-full rounded-xl border border-input bg-background/80 p-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" value={outcomesText} onChange={(event) => setOutcomesText(event.target.value)} placeholder="Xây dựng được một ứng dụng hoàn chỉnh" />
                     </div>
                     <div>
@@ -2252,7 +2571,9 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
                     <div>
                       <label htmlFor="course-workload" className="mb-1.5 block text-sm font-semibold text-foreground">Mô tả thời lượng {resourceLabel} *</label>
                       <input id="course-workload" className="h-11 w-full rounded-xl border border-input bg-background/80 px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" value={workload} onChange={(event) => setWorkload(event.target.value)} placeholder="4 tuần, 3 giờ mỗi tuần" />
-                      <p className="mt-1.5 text-xs text-muted-foreground">Media duration lấy từ CourseVersion video lessons. Guided learning và practice estimates được lưu riêng bên dưới.</p>
+                      <p className="mt-1.5 text-xs text-muted-foreground">{isContent
+                        ? 'Thời lượng video lấy từ nội dung khi có; thời lượng học và thực hành ước tính được lưu riêng bên dưới.'
+                        : 'Media duration lấy từ CourseVersion video lessons. Guided learning và practice estimates được lưu riêng bên dưới.'}</p>
                     </div>
                     <div className="grid gap-4 md:grid-cols-2">
                       <div>
@@ -2269,7 +2590,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
                   </div>
                   <div>
                     <label htmlFor="completion-summary" className="mb-1.5 block text-sm font-semibold text-foreground">Điều kiện hoàn thành *</label>
-                    <textarea id="completion-summary" className="min-h-20 w-full rounded-xl border border-input bg-background/80 p-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" value={completionSummary} onChange={(event) => setCompletionSummary(event.target.value)} placeholder="Hoàn thành toàn bộ bài bắt buộc và bài đánh giá được chỉ định." />
+                      <textarea id="completion-summary" className="min-h-20 w-full rounded-xl border border-input bg-background/80 p-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" value={completionSummary} onChange={(event) => setCompletionSummary(event.target.value)} placeholder={isContent ? 'Xem hoặc đọc bài học chính.' : 'Hoàn thành toàn bộ bài bắt buộc và bài đánh giá được chỉ định.'} />
                   </div>
                   <div>
                     <label htmlFor="accessibility-summary" className="mb-1.5 block text-sm font-semibold text-foreground">Hỗ trợ tiếp cận</label>
@@ -2335,34 +2656,38 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
                   </div>
                   <div>
                     <label htmlFor="instructor-relevance-statement" className="mb-1.5 block text-sm font-semibold text-foreground">Giải trình chuyên môn của Creator đối với {resourceLabel} này</label>
-                    <textarea
+                      <textarea
                       id="instructor-relevance-statement"
                       className="min-h-20 w-full rounded-xl border border-input bg-background/80 p-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       value={instructorRelevanceStatement}
                       onChange={(event) => setInstructorRelevanceStatement(event.target.value)}
                       placeholder={`Mô tả kinh nghiệm thực tế, dự án đã làm hoặc chuyên môn trực tiếp chứng minh năng lực giảng dạy nội dung ${resourceLabel} này...`}
                     />
-                    <p className="mt-1 text-xs text-muted-foreground">Thông tin này được công khai trên trang chi tiết {resourceLabel} để học viên đối chiếu với outcomes.</p>
+                    <p className="mt-1 text-xs text-muted-foreground">Thông tin này được công khai trên trang chi tiết {resourceLabel} để học viên đối chiếu với {isContent ? 'mục tiêu' : 'outcomes'}.</p>
                   </div>
-                  <CourseOutcomeMappingEditor
-                    contentOnly={publishInput.completionMode === 'CONTENT_ONLY'}
-                    courseId={course.id}
-                    outcomes={outcomesText.split('\n').map((item) => item.trim()).filter(Boolean)}
-                    lessons={flatLessons.map(({ lesson }) => ({ id: lesson.id, title: lesson.title }))}
-                    value={outcomeMappings}
-                    revision={assessmentRevision}
-                    onChange={(mappings) => {
-                      setOutcomeMappings(mappings);
-                      setRequiredAssessmentKeys([...new Set(mappings.flatMap((mapping) => mapping.assessmentVersionIds))]);
-                    }}
-                  />
+                  {!isContent && (
+                    <CourseOutcomeMappingEditor
+                      contentOnly={publishInput.completionMode === 'CONTENT_ONLY'}
+                      courseId={course.id}
+                      outcomes={outcomesText.split('\n').map((item) => item.trim()).filter(Boolean)}
+                      lessons={flatLessons.map(({ lesson }) => ({ id: lesson.id, title: lesson.title }))}
+                      value={outcomeMappings}
+                      revision={assessmentRevision}
+                      onChange={(mappings) => {
+                        setOutcomeMappings(mappings);
+                        setRequiredAssessmentKeys([...new Set(mappings.flatMap((mapping) => mapping.assessmentVersionIds))]);
+                      }}
+                    />
+                  )}
                 </div>
                 </fieldset>
                 {currentPublishPreflight && (
                   <div role="status" aria-live="polite" className={`rounded-xl border p-4 text-sm shadow-xs ${currentPublishPreflight.ready ? 'border-emerald-300/80 bg-emerald-50/70 text-emerald-900' : 'border-amber-300/80 bg-amber-50/70 text-amber-950'}`}>
                     <p className="font-semibold">{currentPublishPreflight.ready ? 'Publisher xác nhận đã sẵn sàng' : 'Publisher yêu cầu chỉnh sửa trước khi xuất bản'}</p>
                     {currentPublishPreflight.ready
-                      ? <p className="mt-1 text-xs">Đã kiểm tra {currentPublishPreflight.lessonCount ?? 0} bài học và {currentPublishPreflight.assessmentCount ?? 0} assessment. Kiểm tra readiness chưa tạo Course version.</p>
+                      ? <p className="mt-1 text-xs">{isContent
+                        ? 'Đã kiểm tra bài học chính. Kiểm tra readiness chưa tạo phiên bản Content.'
+                        : `Đã kiểm tra ${currentPublishPreflight.lessonCount ?? 0} bài học và ${currentPublishPreflight.assessmentCount ?? 0} assessment. Kiểm tra readiness chưa tạo Course version.`}</p>
                       : <ul className="mt-2 list-disc space-y-1 pl-5 text-xs">{currentPublishPreflight.blockers.map((blocker, index) => <li key={`${blocker.code}-${index}`}>{blocker.message}</li>)}</ul>}
                   </div>
                 )}
@@ -2373,7 +2698,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
                   </Button>
                   <Button type="button" variant="outline" className="rounded-xl font-semibold bg-white/70 shadow-xs" onClick={() => void saveAuthoringDraft()} disabled={draftLocked || savingStep || publishing || checkingPublishReadiness}>
                     {savingStep ? <Loader2 className="mr-2 size-4 animate-spin" /> : <Save className="mr-2 size-4" />}
-                    Lưu bản nháp cam kết và mapping
+                    {isContent ? 'Lưu thông tin xuất bản' : 'Lưu bản nháp cam kết và mapping'}
                   </Button>
                 </div>
                 <div className="rounded-xl border border-white/70 bg-white/70 p-4 text-sm shadow-xs">
@@ -2408,7 +2733,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
 
             {directCreatorPublication ? (
               <CreatorDirectPublishPanel
-                resourceKind={course.creatorResourceKind === 'SKILL' ? 'SKILL' : 'COURSE'}
+                resourceKind={course.creatorResourceKind === 'SKILL' ? 'SKILL' : course.creatorResourceKind === 'CONTENT' ? 'CONTENT' : 'COURSE'}
                 resourceTitle={course.title}
                 draftRevision={course.draftRevision || 0}
                 isPublished={course.status === 'PUBLISHED'}

@@ -49,6 +49,7 @@ function setup() {
       findMany: vi.fn().mockResolvedValue([]),
     },
     course: { findMany: vi.fn().mockResolvedValue([]) },
+    courseVersion: { findMany: vi.fn().mockResolvedValue([]) },
     $transaction: vi.fn(async (callback: (value: any) => Promise<unknown>) => callback(tx)),
   };
   const roadmaps = { getPublicItemReference: vi.fn().mockResolvedValue({ title: 'HTML', href: '/roadmaps/web/items/web.html' }) };
@@ -110,6 +111,119 @@ describe('Creator learning path owner API service', () => {
     expect(prisma.course.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({ instructorId: actor.id, status: 'PUBLISHED' }),
     }));
+  });
+
+  it('pins only the authenticated Creator Content version in a new path', async () => {
+    const { service, prisma } = setup();
+    const contentId = '11111111-1111-4111-8111-111111111111';
+    prisma.course.findMany.mockResolvedValue([{ id: contentId }]);
+    const document = {
+      schemaVersion: 2,
+      title: 'Lộ trình Content', description: '', goal: '', targetAudience: '', prerequisites: [], estimatedHours: null,
+      stages: [{ id: 'stage-content', title: 'Cơ bản', entries: [{ id: 'entry-content', kind: 'CONTENT', contentId, context: 'Học bài nền tảng.' }] }],
+    };
+
+    const result = await service.create(actor, { ...createInput, document });
+
+    expect(result.document).toMatchObject({ schemaVersion: 2 });
+    expect(prisma.course.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ id: { in: [contentId] }, creatorResourceKind: 'CONTENT', instructorId: actor.id }),
+    }));
+  });
+
+  it.each([
+    { label: 'another Creator', instructorId: 'creator-other', status: 'PUBLISHED', discoveryStatus: 'VISIBLE', hasPublishedContentVersion: true },
+    { label: 'draft', instructorId: actor.id, status: 'DRAFT', discoveryStatus: 'VISIBLE', hasPublishedContentVersion: true },
+    { label: 'hidden', instructorId: actor.id, status: 'PUBLISHED', discoveryStatus: 'HIDDEN', hasPublishedContentVersion: true },
+    { label: 'without a published version', instructorId: actor.id, status: 'PUBLISHED', discoveryStatus: 'VISIBLE', hasPublishedContentVersion: false },
+  ])('rejects $label Content when adding it to a new Path', async (candidate) => {
+    const { service, prisma } = setup();
+    const contentId = '11111111-1111-4111-8111-111111111111';
+    const document = {
+      schemaVersion: 2,
+      title: 'Lá»™ trÃ¬nh Content', description: '', goal: '', targetAudience: '', prerequisites: [], estimatedHours: null,
+      stages: [{ id: 'stage-content', title: 'CÆ¡ báº£n', entries: [{ id: 'entry-content', kind: 'CONTENT', contentId, context: 'Há»c bÃ i ná»n táº£ng.' }] }],
+    };
+    prisma.course.findMany.mockImplementation(async ({ where }: any) => {
+      const matches = where.id.in.includes(contentId)
+        && candidate.instructorId === where.instructorId
+        && candidate.status === where.status
+        && candidate.discoveryStatus === where.discoveryStatus
+        && where.creatorResourceKind === 'CONTENT'
+        && candidate.hasPublishedContentVersion === Boolean(where.versions?.some);
+      return matches ? [{ id: contentId }] : [];
+    });
+
+    await expect(service.create(actor, { ...createInput, document })).rejects.toMatchObject({
+      status: 400,
+      message: expect.stringContaining('CONTENT_REFERENCE_INVALID'),
+    });
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(prisma.course.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ instructorId: actor.id, status: 'PUBLISHED', discoveryStatus: 'VISIBLE', creatorResourceKind: 'CONTENT' }),
+    }));
+  });
+
+  it('returns the currently published Content versions and prices for a bundle manifest', async () => {
+    const { service, prisma, path } = setup();
+    const contentId = '11111111-1111-4111-8111-111111111111';
+    const courseVersionId = '22222222-2222-4222-8222-222222222222';
+    prisma.creatorLearningPath.findFirst.mockResolvedValue({
+      ...path, status: 'PUBLISHED', publicRevision: 3, publicFingerprint: 'public-fingerprint',
+      publishedAt: new Date('2026-10-20T00:00:00.000Z'),
+      publicSnapshot: {
+        schemaVersion: 2, title: 'Lộ trình Content', description: '', goal: '', targetAudience: '',
+        prerequisites: [], estimatedHours: null,
+        stages: [{ id: 'stage-content', title: 'Cơ bản', entries: [{ id: 'entry-content', kind: 'CONTENT', contentId, context: 'Học bài nền tảng.' }] }],
+      },
+    });
+    prisma.course.findMany.mockResolvedValue([{
+      id: contentId, title: 'HTTP nền tảng', slug: 'http-nen-tang', price: 49_000,
+      status: 'PUBLISHED', discoveryStatus: 'VISIBLE', servingStatus: 'AVAILABLE', saleStatus: 'OPEN',
+      creatorResourceKind: 'CONTENT', instructorId: path.creatorId,
+      versions: [{ id: courseVersionId, title: 'HTTP nền tảng v1', creatorContentDocument: {
+        title: 'HTTP nền tảng', description: 'Một bài học.', priceVnd: 49_000,
+        lesson: { stableLessonKey: 'lesson:http-basics', title: 'HTTP', format: 'ARTICLE', source: { kind: 'TEXT', body: 'Requests and responses.' } },
+        practice: [],
+      } }],
+    }]);
+
+    const manifest = await service.getPurchaseManifest(path.id);
+
+    expect(manifest).toMatchObject({
+      pathId: path.id, pathRevision: 3, pathFingerprint: 'public-fingerprint',
+      contents: [{ contentId, courseVersionId, priceVnd: 49_000, available: true }],
+    });
+  });
+
+  it('publishes the stable lesson key needed to resume owned Content from a Path', async () => {
+    const { service, prisma, path } = setup();
+    const contentId = '11111111-1111-4111-8111-111111111111';
+    const courseVersionId = '22222222-2222-4222-8222-222222222222';
+    prisma.creatorLearningPath.findFirst.mockResolvedValue({
+      ...path, slug: 'creator-path', status: 'PUBLISHED', publicRevision: 3,
+      publishedAt: new Date('2026-10-20T00:00:00.000Z'),
+      publicSnapshot: {
+        schemaVersion: 2, title: 'Lá»™ trÃ¬nh Content', description: '', goal: '', targetAudience: '',
+        prerequisites: [], estimatedHours: null,
+        stages: [{ id: 'stage-content', title: 'CÆ¡ báº£n', entries: [{ id: 'entry-content', kind: 'CONTENT', contentId, context: 'Học nền tảng.' }] }],
+      },
+    });
+    prisma.course.findMany.mockResolvedValue([{
+      id: contentId, title: 'HTTP ná»n táº£ng', slug: 'http-nen-tang', price: 49_000,
+      status: 'PUBLISHED', discoveryStatus: 'VISIBLE', servingStatus: 'AVAILABLE', saleStatus: 'OPEN',
+      versions: [{ id: courseVersionId, title: 'HTTP ná»n táº£ng v1', creatorContentDocument: {
+        title: 'HTTP ná»n táº£ng', description: 'Một bài học về HTTP.', priceVnd: 49_000,
+        lesson: { stableLessonKey: 'lesson:http-basics', title: 'HTTP', format: 'ARTICLE', source: { kind: 'TEXT', body: 'Requests.' } },
+        practice: [],
+      } }],
+    }]);
+
+    const result = await service.getPublic('creator-path', 'trace-1');
+
+    expect(result?.stages[0].entries[0]).toMatchObject({
+      kind: 'CONTENT', contentId, courseVersionId, lessonKey: 'lesson:http-basics',
+    });
   });
 
   it('invalidates approval when the Creator changes the draft after review', async () => {
