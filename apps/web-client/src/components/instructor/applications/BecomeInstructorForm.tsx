@@ -31,19 +31,19 @@ import { withReturnIntent } from '@lms/types';
 
 type InstructorRequestForm = {
   fullName: string; phone: string; expertise: string; specialization: string; experienceYears: string;
-  currentJob: string; bio: string; website: string; linkedin: string; youtube: string; teachingOrganizationUrl: string; facebookUrl: string; cvFile: File | null;
-  cvMediaId?: string; certificateFile: File | null; certificateMediaId?: string; identityCard: string; professionalEvidenceKind: ProfessionalEvidenceKind;
+  currentJob: string; bio: string; website: string; linkedin: string; youtube: string; documentFiles: File[];
+  supportingDocumentMediaIds: string[]; identityCard: string; professionalEvidenceKind: ProfessionalEvidenceKind;
   professionalEvidenceUrl: string; professionalEvidenceDescription: string;
 };
 
 type FormField = keyof InstructorRequestForm;
-type TextFormField = Exclude<FormField, 'cvFile' | 'certificateFile' | 'cvMediaId' | 'certificateMediaId'>;
+type TextFormField = Exclude<FormField, 'documentFiles' | 'supportingDocumentMediaIds'>;
 type FieldErrors = Partial<Record<FormField, string>>;
 
 const defaultForm: InstructorRequestForm = {
   fullName: '', phone: '', expertise: '', specialization: '', experienceYears: '0', currentJob: '', bio: '',
   website: '', linkedin: '',
-  youtube: '', teachingOrganizationUrl: '', facebookUrl: '', cvFile: null, certificateFile: null, identityCard: '',
+  youtube: '', documentFiles: [], supportingDocumentMediaIds: [], identityCard: '',
   professionalEvidenceKind: 'TEACHING_SAMPLE', professionalEvidenceUrl: '', professionalEvidenceDescription: '',
 };
 
@@ -54,6 +54,7 @@ const EVIDENCE_MIME_TYPES: Record<string, string> = {
 };
 const EVIDENCE_FILE_ACCEPT = '.pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 const MAX_EVIDENCE_FILE_SIZE = 10 * 1024 * 1024;
+const MAX_EVIDENCE_FILES = 10;
 
 function optionalUrl(value: string) { return value.trim() || undefined; }
 function normalizeStatus(status?: string | null) { return (status || '').toUpperCase(); }
@@ -80,23 +81,24 @@ function evidenceMimeType(file: File): string | null {
   const expectedMimeType = EVIDENCE_MIME_TYPES[extension];
   return expectedMimeType && (!file.type || file.type.toLowerCase() === expectedMimeType) ? expectedMimeType : null;
 }
-function evidenceFileError(file: File | null): string | undefined {
-  if (!file) return undefined;
-  if (!evidenceMimeType(file)) return 'Chọn tệp PDF, DOC hoặc DOCX hợp lệ.';
-  if (file.size <= 0 || file.size > MAX_EVIDENCE_FILE_SIZE) return 'Tệp phải lớn hơn 0 và không vượt quá 10 MiB.';
+function evidenceFileError(files: File[], existingFileCount = 0): string | undefined {
+  if (files.length + existingFileCount > MAX_EVIDENCE_FILES) return `Hồ sơ chỉ nhận tối đa ${MAX_EVIDENCE_FILES} tệp.`;
+  for (const file of files) {
+    if (!evidenceMimeType(file)) return `${file.name}: chọn tệp PDF, DOC hoặc DOCX hợp lệ.`;
+    if (file.size <= 0 || file.size > MAX_EVIDENCE_FILE_SIZE) return `${file.name}: tệp phải lớn hơn 0 và không vượt quá 10 MiB.`;
+  }
   return undefined;
 }
 function formFromRequest(request: InstructorRequestDto): InstructorRequestForm {
   const evidence = request.professionalEvidence?.find((item) => ['TEACHING_SAMPLE', 'PROJECT', 'ARTICLE'].includes(item.kind));
-  const teachingOrganization = request.professionalEvidence?.find((item) => item.kind === 'TEACHING_ORGANIZATION');
-  const professionalProfile = request.professionalEvidence?.find((item) => item.kind === 'PROFESSIONAL_PROFILE');
+  const supportingDocumentMediaIds = [...new Set([
+    ...(request.supportingDocumentMediaIds ?? []), request.cvMediaId, request.certificateMediaId,
+  ].filter((mediaId): mediaId is string => Boolean(mediaId)))];
   return {
     fullName: request.fullName || '', phone: request.phone || '', expertise: request.expertise || '',
     specialization: request.specialization || '', experienceYears: String(request.experienceYears ?? 0),
     currentJob: request.currentJob || '', bio: request.bio || '', website: request.website || '', linkedin: request.linkedin || '',
-    youtube: request.youtube || '', teachingOrganizationUrl: teachingOrganization?.url || '', facebookUrl: professionalProfile?.url || '',
-    cvFile: null, cvMediaId: request.cvMediaId || undefined,
-    certificateFile: null, certificateMediaId: request.certificateMediaId || undefined, identityCard: '',
+    youtube: request.youtube || '', documentFiles: [], supportingDocumentMediaIds, identityCard: '',
     professionalEvidenceKind: evidence?.kind || 'TEACHING_SAMPLE', professionalEvidenceUrl: evidence?.url || '',
     professionalEvidenceDescription: evidence?.description || '',
   };
@@ -111,14 +113,9 @@ function validate(form: InstructorRequestForm, requireProfessionalEvidence: bool
   for (const field of ['website', 'linkedin', 'youtube'] as const) {
     if (!isValidUrl(form[field])) errors[field] = 'Liên kết cần bắt đầu bằng http:// hoặc https://.';
   }
-  const cvFileError = evidenceFileError(form.cvFile);
-  const certificateFileError = evidenceFileError(form.certificateFile);
-  if (cvFileError) errors.cvFile = cvFileError;
-  if (certificateFileError) errors.certificateFile = certificateFileError;
+  const documentFileError = evidenceFileError(form.documentFiles, form.supportingDocumentMediaIds.length);
+  if (documentFileError) errors.documentFiles = documentFileError;
   if (!isValidUrl(form.identityCard, true)) errors.identityCard = 'Dùng liên kết HTTPS công khai, không kèm thông tin đăng nhập hoặc mã truy cập.';
-  for (const field of ['teachingOrganizationUrl', 'facebookUrl'] as const) {
-    if (!isValidUrl(form[field], true)) errors[field] = 'Dùng liên kết HTTPS công khai, không kèm thông tin đăng nhập hoặc mã truy cập.';
-  }
   if (requireProfessionalEvidence && !form.professionalEvidenceUrl.trim()) {
     errors.professionalEvidenceUrl = 'Thêm ít nhất một liên kết bài dạy mẫu, dự án hoặc bài viết chuyên môn.';
   }
@@ -147,7 +144,7 @@ function CreatorApplicationForm({ user, isAuthLoading }: {
   const isMountedRef = useRef(true);
   const handoff = useMemo(() => user?.id ? peekCreatorApplicationSnapshot(user.id) : null, [user?.id]);
   const handoffHandledRef = useRef<number | null>(null);
-  const uploadedEvidenceRef = useRef<Partial<Record<'cvFile' | 'certificateFile', { file: File; mediaId: string }>>>({});
+  const uploadedEvidenceRef = useRef(new Map<File, string>());
   const [form, setForm] = useState<InstructorRequestForm>(defaultForm);
   const [errors, setErrors] = useState<FieldErrors>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -229,20 +226,21 @@ function CreatorApplicationForm({ user, isAuthLoading }: {
     setError('');
   };
 
-  const updateEvidenceFile = (field: 'cvFile' | 'certificateFile', file: File | null) => {
-    const mediaIdField = field === 'cvFile' ? 'cvMediaId' : 'certificateMediaId';
-    uploadedEvidenceRef.current[field] = undefined;
-    setForm((current) => ({ ...current, [field]: file, [mediaIdField]: undefined }));
-    setErrors((current) => ({ ...current, [field]: evidenceFileError(file) }));
+  const updateEvidenceFiles = (files: File[]) => {
+    setForm((current) => ({ ...current, documentFiles: files }));
+    setErrors((current) => ({
+      ...current,
+      documentFiles: evidenceFileError(files, form.supportingDocumentMediaIds.length),
+    }));
     setError('');
   };
 
-  const uploadEvidenceFile = async (field: 'cvFile' | 'certificateFile', file: File): Promise<string> => {
-    const cachedUpload = uploadedEvidenceRef.current[field];
-    if (cachedUpload?.file === file) return cachedUpload.mediaId;
+  const uploadEvidenceFile = async (file: File): Promise<string> => {
+    const cachedUpload = uploadedEvidenceRef.current.get(file);
+    if (cachedUpload) return cachedUpload;
     const mimeType = evidenceMimeType(file);
     if (!mimeType || file.size <= 0 || file.size > MAX_EVIDENCE_FILE_SIZE) {
-      throw new Error(evidenceFileError(file) || 'Tệp minh chứng không hợp lệ.');
+      throw new Error(evidenceFileError([file]) || 'Tệp minh chứng không hợp lệ.');
     }
 
     const presigned = await requestMediaUploadAction({
@@ -273,7 +271,7 @@ function CreatorApplicationForm({ user, isAuthLoading }: {
     if (!confirmed.success || confirmed.data?.status !== 'UPLOADED') {
       throw new Error(confirmed.message || 'Media chưa xác nhận được tệp. Hãy thử lại trước khi gửi hồ sơ.');
     }
-    uploadedEvidenceRef.current[field] = { file, mediaId: presigned.data.mediaId };
+    uploadedEvidenceRef.current.set(file, presigned.data.mediaId);
     return presigned.data.mediaId;
   };
 
@@ -283,7 +281,8 @@ function CreatorApplicationForm({ user, isAuthLoading }: {
     const nextErrors = validate(form, !isEvidenceUpdate);
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length) {
-      const firstInvalid = document.getElementById(`creator-${Object.keys(nextErrors)[0]}`);
+      const firstErrorField = Object.keys(nextErrors)[0] as FormField;
+      const firstInvalid = document.getElementById(`creator-${firstErrorField}`);
       firstInvalid?.focus();
       const message = 'Kiểm tra các trường được đánh dấu rồi gửi lại hồ sơ.';
       setError(message);
@@ -293,13 +292,13 @@ function CreatorApplicationForm({ user, isAuthLoading }: {
     setIsSubmitting(true);
     setError('');
     try {
-      const cvMediaId = form.cvFile ? await uploadEvidenceFile('cvFile', form.cvFile) : form.cvMediaId;
-      if (cvMediaId && cvMediaId !== form.cvMediaId) setForm((current) => ({ ...current, cvMediaId }));
-      const certificateMediaId = form.certificateFile
-        ? await uploadEvidenceFile('certificateFile', form.certificateFile)
-        : form.certificateMediaId;
-      if (certificateMediaId && certificateMediaId !== form.certificateMediaId) {
-        setForm((current) => ({ ...current, certificateMediaId }));
+      const uploadedMediaIds: string[] = [];
+      for (const file of form.documentFiles) {
+        uploadedMediaIds.push(await uploadEvidenceFile(file));
+      }
+      const supportingDocumentMediaIds = [...new Set([...form.supportingDocumentMediaIds, ...uploadedMediaIds])];
+      if (supportingDocumentMediaIds.length !== form.supportingDocumentMediaIds.length) {
+        setForm((current) => ({ ...current, supportingDocumentMediaIds }));
       }
       const result = await createInstructorRequestAction({
         submissionType: isEvidenceUpdate ? 'EVIDENCE_UPDATE' : 'APPLICATION',
@@ -307,22 +306,12 @@ function CreatorApplicationForm({ user, isAuthLoading }: {
         specialization: form.specialization.trim() || form.expertise.trim(), experienceYears: Number(form.experienceYears),
         currentJob: form.currentJob.trim() || undefined, bio: form.bio.trim(),
         website: optionalUrl(form.website), linkedin: optionalUrl(form.linkedin), youtube: optionalUrl(form.youtube),
-        cvMediaId, certificateMediaId, identityCard: optionalUrl(form.identityCard),
+        supportingDocumentMediaIds, identityCard: optionalUrl(form.identityCard),
         professionalEvidence: [
           ...(form.professionalEvidenceUrl.trim() ? [{
             kind: form.professionalEvidenceKind,
             url: form.professionalEvidenceUrl.trim(),
             description: form.professionalEvidenceDescription.trim(),
-          }] : []),
-          ...(form.teachingOrganizationUrl.trim() ? [{
-            kind: 'TEACHING_ORGANIZATION' as const,
-            url: form.teachingOrganizationUrl.trim(),
-            description: 'Liên kết tham chiếu đơn vị từng giảng dạy do ứng viên cung cấp.',
-          }] : []),
-          ...(form.facebookUrl.trim() ? [{
-            kind: 'PROFESSIONAL_PROFILE' as const,
-            url: form.facebookUrl.trim(),
-            description: 'Trang Facebook hoặc hồ sơ chuyên môn do ứng viên cung cấp.',
           }] : []),
         ],
       }, user.id);
@@ -437,18 +426,22 @@ function CreatorApplicationForm({ user, isAuthLoading }: {
           </section>
 
           <section aria-labelledby="creator-evidence-heading" className="space-y-4">
-            <SectionHeader id="creator-evidence-heading" title="Minh chứng chuyên môn" description={isEvidenceUpdate ? 'Có thể cập nhật bài dạy, dự án, bài viết và các liên kết tham khảo. Chỉ gửi liên kết HTTPS công khai.' : 'Bắt buộc ít nhất một bài dạy mẫu, dự án hoặc bài viết do bạn thực hiện. Liên kết nơi từng giảng dạy và Facebook chuyên môn là tùy chọn. CV và chứng chỉ là tệp tùy chọn được lưu riêng tư.'} />
+            <SectionHeader id="creator-evidence-heading" title="Minh chứng chuyên môn" description={isEvidenceUpdate ? 'Có thể cập nhật bài dạy, dự án, bài viết và tài liệu chuyên môn. Chỉ gửi liên kết HTTPS công khai.' : 'Bắt buộc ít nhất một bài dạy mẫu, dự án hoặc bài viết do bạn thực hiện. Tệp CV và chứng chỉ là tùy chọn, được lưu riêng tư.'} />
             <div className="grid gap-4 md:grid-cols-2">
               <SelectField id="professionalEvidenceKind" label="Loại minh chứng" value={form.professionalEvidenceKind} onChange={(value) => updateField('professionalEvidenceKind', value as ProfessionalEvidenceKind)} />
               <Field id="professionalEvidenceUrl" label="Liên kết minh chứng" required={!isEvidenceUpdate} value={form.professionalEvidenceUrl} error={errors.professionalEvidenceUrl} onChange={(value) => updateField('professionalEvidenceUrl', value)} placeholder="https://..." type="url" />
               <TextareaField id="professionalEvidenceDescription" label="Mô tả minh chứng" required={!isEvidenceUpdate} value={form.professionalEvidenceDescription} error={errors.professionalEvidenceDescription} onChange={(value) => updateField('professionalEvidenceDescription', value)} placeholder="Vai trò của bạn và nội dung Admin cần xem xét." />
             </div>
-            <div className="grid gap-4">
-              <p className="text-sm font-semibold text-foreground">Liên kết và tài liệu bổ sung (tùy chọn)</p>
-              <Field id="teachingOrganizationUrl" label="Trang tham chiếu trung tâm/đơn vị từng giảng dạy" value={form.teachingOrganizationUrl} error={errors.teachingOrganizationUrl} onChange={(value) => updateField('teachingOrganizationUrl', value)} placeholder="https://..." type="url" />
-              <Field id="facebookUrl" label="Trang Facebook / hồ sơ chuyên môn" value={form.facebookUrl} error={errors.facebookUrl} onChange={(value) => updateField('facebookUrl', value)} placeholder="https://www.facebook.com/..." type="url" />
-              <FileField id="cvFile" label="Tệp CV" file={form.cvFile} mediaId={form.cvMediaId} error={errors.cvFile} disabled={isSubmitting} onChange={(file) => updateEvidenceFile('cvFile', file)} />
-              <FileField id="certificateFile" label="Tệp chứng chỉ chuyên môn" file={form.certificateFile} mediaId={form.certificateMediaId} error={errors.certificateFile} disabled={isSubmitting} onChange={(file) => updateEvidenceFile('certificateFile', file)} />
+            <div className="space-y-3">
+              <p className="text-sm font-semibold text-foreground">Tài liệu bổ sung (tùy chọn)</p>
+              <SupportingDocumentsField
+                label="Tệp CV và chứng chỉ chuyên môn"
+                files={form.documentFiles}
+                existingMediaIds={form.supportingDocumentMediaIds}
+                error={errors.documentFiles}
+                disabled={isSubmitting}
+                onChange={updateEvidenceFiles}
+              />
             </div>
           </section>
 
@@ -493,12 +486,13 @@ function Field({ id, label, value, onChange, placeholder, type = 'text', classNa
   </div>;
 }
 
-function FileField({ id, label, file, mediaId, error, disabled, onChange }: {
-  id: 'cvFile' | 'certificateFile'; label: string; file: File | null; mediaId?: string; error?: string; disabled?: boolean;
-  onChange: (file: File | null) => void;
+function SupportingDocumentsField({ label, files, existingMediaIds, error, disabled, onChange }: {
+  label: string; files: File[]; existingMediaIds: string[]; error?: string; disabled?: boolean;
+  onChange: (files: File[]) => void;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
-  const inputId = `creator-${id}`;
+  const inputId = 'creator-documentFiles-input';
+  const triggerId = 'creator-documentFiles';
   const errorId = `${inputId}-error`;
   const descriptionId = `${inputId}-description`;
   return <div className="space-y-1.5">
@@ -507,19 +501,21 @@ function FileField({ id, label, file, mediaId, error, disabled, onChange }: {
       <Input
         ref={inputRef}
         id={inputId}
-        name={id}
+        name="supportingDocuments"
         type="file"
+        multiple
         accept={EVIDENCE_FILE_ACCEPT}
         disabled={disabled}
         tabIndex={-1}
         aria-hidden="true"
         onChange={(event) => {
-          onChange(event.currentTarget.files?.[0] ?? null);
+          onChange(Array.from(event.currentTarget.files ?? []));
           event.currentTarget.value = '';
         }}
         className="sr-only"
       />
       <Button
+        id={triggerId}
         type="button"
         variant="outline"
         disabled={disabled}
@@ -533,10 +529,14 @@ function FileField({ id, label, file, mediaId, error, disabled, onChange }: {
         Chọn tệp
       </Button>
       <p className="min-w-0 break-all text-sm text-muted-foreground" role="status">
-        {file?.name || (mediaId ? 'Hồ sơ hiện có một tệp đính kèm riêng tư.' : 'Chưa chọn tệp')}
+        {files.length > 0
+          ? `${files.length} tệp mới: ${files.map((file) => file.name).join(', ')}`
+          : existingMediaIds.length > 0
+            ? `${existingMediaIds.length} tệp đã lưu sẽ được giữ lại.`
+            : 'Chưa chọn tệp'}
       </p>
     </div>
-    <p id={descriptionId} className="text-xs text-muted-foreground">PDF, DOC hoặc DOCX; tối đa 10 MiB. Tệp được lưu riêng tư để Creator và Admin xem xét.</p>
+    <p id={descriptionId} className="text-xs text-muted-foreground">PDF, DOC hoặc DOCX; tối đa {MAX_EVIDENCE_FILES} tệp, 10 MiB mỗi tệp. Tệp được lưu riêng tư để Creator và Admin xem xét.</p>
     {error && <p id={errorId} className="text-sm text-destructive" role="alert">{error}</p>}
   </div>;
 }

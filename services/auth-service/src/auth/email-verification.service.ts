@@ -15,6 +15,7 @@ import { writeAuditLog } from '../lib/audit';
 import { lockUserSessions } from './session-security';
 import { authException } from './auth-errors';
 import { consumeEmailActionBudget, takeChallengeResendCooldown } from './auth-rate-limit';
+import { newPasswordSchema } from './password-policy.js';
 import { generateUniqueUsername } from './username';
 
 const OTP_TTL_MINUTES = 10;
@@ -26,7 +27,7 @@ const SESSION_SECONDS = 24 * 60 * 60;
 const registrationSchema = z.object({
   accountType: z.enum(['LEARNER', 'CREATOR']).default('LEARNER'),
   email: z.string().trim().toLowerCase().email().max(320),
-  password: z.string().min(15).refine((value) => Buffer.byteLength(value, 'utf8') <= 72),
+  password: newPasswordSchema,
   name: z.string().trim().min(2).max(200),
   creatorInvitationTicket: z.string().min(32).max(128).optional(),
 });
@@ -104,7 +105,7 @@ export class EmailVerificationService {
     const expiresAt = new Date(now.getTime() + OTP_TTL_MINUTES * 60_000);
     const resendAvailableAt = new Date(now.getTime() + RESEND_COOLDOWN_SECONDS * 1000);
 
-    if (parsed.data.accountType === 'CREATOR' && existing.length === 0) {
+    if (parsed.data.accountType === 'CREATOR') {
       const invitationTicket = parsed.data.creatorInvitationTicket!;
       const challenge = await this.prisma.authChallenge.findUnique({ where: { ticketHash: hashTicket(invitationTicket) } });
       const invitation = challenge?.payload as { accountType?: string; stage?: string; accessRequestId?: string; invitationVersion?: number } | null;
@@ -118,6 +119,9 @@ export class EmailVerificationService {
         || accessRequest.invitationVersion !== invitation.invitationVersion
         || !accessRequest.invitationExpiresAt || accessRequest.invitationExpiresAt <= now) {
         throw authException(403, 'PERMISSION_DENIED', 'Lời mời Creator không hợp lệ hoặc đã hết hạn.', traceId);
+      }
+      if (existing.length > 0) {
+        throw authException(HttpStatus.CONFLICT, 'EMAIL_ALREADY_REGISTERED', 'Email này đã có tài khoản NexEdu. Hãy đăng nhập hoặc khôi phục mật khẩu.', traceId);
       }
 
       const codeVersion = challenge.codeVersion + 1;

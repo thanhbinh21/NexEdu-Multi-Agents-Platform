@@ -10,10 +10,14 @@ describe('authentication password policy', () => {
     });
   });
 
-  it('requires new passwords to be at least 15 characters and no more than 72 UTF-8 bytes', () => {
-    const valid = { name: 'Example', email: 'user@example.test', confirmPassword: 'abcdefghijklmno', accountType: 'LEARNER' };
-    expect(registerSchema.safeParse({ ...valid, password: 'abcdefghijklmno' }).success).toBe(true);
-    expect(registerSchema.safeParse({ ...valid, password: 'abcdefghijklmn' }).success).toBe(false);
-    expect(registerSchema.safeParse({ ...valid, password: 'é'.repeat(37), confirmPassword: 'é'.repeat(37) }).success).toBe(false);
+  it('requires uppercase, lowercase, a number, a special character, and no more than 72 UTF-8 bytes', () => {
+    const valid = { name: 'Example', email: 'user@example.test', confirmPassword: 'Aa1!', accountType: 'LEARNER' };
+    expect(registerSchema.safeParse({ ...valid, password: 'Aa1!' }).success).toBe(true);
+    expect(registerSchema.safeParse({ ...valid, password: 'aa1!' }).success).toBe(false);
+    expect(registerSchema.safeParse({ ...valid, password: 'AA1!' }).success).toBe(false);
+    expect(registerSchema.safeParse({ ...valid, password: 'Aa!' }).success).toBe(false);
+    expect(registerSchema.safeParse({ ...valid, password: 'Aa1' }).success).toBe(false);
+    const tooLong = `A${'é'.repeat(35)}1!`;
+    expect(registerSchema.safeParse({ ...valid, password: tooLong, confirmPassword: tooLong }).success).toBe(false);
   });
 });

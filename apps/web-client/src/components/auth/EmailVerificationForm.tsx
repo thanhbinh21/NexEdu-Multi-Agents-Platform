@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Loader2, MailCheck } from 'lucide-react';
-import { cancelRegistrationAction, resendRegistrationEmailAction, verifyRegistrationEmailAction } from '@/app/actions/auth';
+import { resendRegistrationEmailAction, verifyRegistrationEmailAction } from '@/app/actions/auth';
 import { clearRegistrationPending, readRegistrationPending, saveRegistrationPending, type RegistrationPending } from '@/lib/auth/registration-pending';
 import { loginDestination } from '@/lib/return-intent';
 import { useAppDispatch } from '@/lib/redux/hooks';
@@ -107,18 +107,6 @@ export function EmailVerificationForm() {
     }
   };
 
-  const changeEmail = async () => {
-    setBusy(true);
-    try {
-      await cancelRegistrationAction();
-      clearRegistrationPending(window.sessionStorage);
-      const destination = pending?.accountType === 'CREATOR' ? '/register/creator' : '/register';
-      router.replace(pending?.returnTo ? `${destination}?returnTo=${encodeURIComponent(pending.returnTo)}` : destination);
-    } finally {
-      setBusy(false);
-    }
-  };
-
   return (
     <Card className="glass-panel w-full rounded-2xl border border-white/80 bg-white/85 p-2 shadow-[0_16px_48px_rgba(29,78,216,0.12),0_4px_16px_rgba(0,0,0,0.04)] backdrop-blur-2xl sm:rounded-3xl">
       <CardHeader className="gap-2 px-5 pb-4 pt-5 text-left sm:px-7 sm:pt-6">
@@ -169,24 +157,15 @@ export function EmailVerificationForm() {
             {busy ? <><Loader2 className="mr-2 size-4 animate-spin" />Đang xác minh…</> : 'Xác minh email'}
           </Button>
         </form>
-        <div className="flex flex-col gap-2 sm:flex-row">
+        <div>
           <Button
             type="button"
             variant="outline"
-            className="h-10.5 flex-1 rounded-xl border-slate-200 text-xs font-semibold hover:bg-slate-50"
+            className="h-10.5 w-full rounded-xl border-slate-200 text-xs font-semibold hover:bg-slate-50"
             onClick={() => void resend()}
             disabled={busy || resendSeconds > 0 || expired}
           >
             {resendSeconds > 0 ? `Gửi lại mã sau ${resendSeconds}s` : 'Gửi lại mã'}
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            className="h-10.5 flex-1 rounded-xl text-xs font-semibold text-slate-600 hover:text-slate-900"
-            onClick={() => void changeEmail()}
-            disabled={busy}
-          >
-            Thay đổi email
           </Button>
         </div>
         {expired && <p className="text-xs text-destructive">Yêu cầu xác minh đã hết hạn. Hãy đăng ký lại để tiếp tục.</p>}

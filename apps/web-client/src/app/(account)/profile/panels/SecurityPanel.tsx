@@ -19,6 +19,7 @@ import { logout } from '@/lib/redux/authSlice';
 import { logoutAction } from '@/app/actions/auth';
 import { googleOAuthErrorMessage, googleOAuthSuccessMessage } from '@/lib/auth/google-auth-ui';
 import { PasswordInput } from '@/components/auth/PasswordInput';
+import { PASSWORD_POLICY_HELP_TEXT } from '@/lib/schemas/auth.schema';
 import { StatusMessage } from '@/components/ui/status-message';
 import { authToast } from '@/components/ui/toast';
 import { Button } from '@/components/ui/button';
@@ -362,7 +363,7 @@ export function SecurityPanel() {
           ) : (
             <form onSubmit={handlePasswordChange} className="space-y-3" aria-busy={busy}>
               <div className="space-y-2"><label htmlFor="current-password" className="text-sm font-medium">Mật khẩu hiện tại</label><PasswordInput id="current-password" name="currentPassword" autoComplete="current-password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} className="h-11 rounded-xl bg-white/70" required disabled={busy} /></div>
-              <div className="space-y-2"><label htmlFor="new-password" className="text-sm font-medium">Mật khẩu mới</label><PasswordInput id="new-password" name="newPassword" autoComplete="new-password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} className="h-11 rounded-xl bg-white/70" required disabled={busy} /><p className="text-xs text-muted-foreground">Tối thiểu 15 ký tự; tối đa 72 byte UTF-8.</p></div>
+              <div className="space-y-2"><label htmlFor="new-password" className="text-sm font-medium">Mật khẩu mới</label><PasswordInput id="new-password" name="newPassword" autoComplete="new-password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} className="h-11 rounded-xl bg-white/70" required disabled={busy} /><p className="text-xs text-muted-foreground">{PASSWORD_POLICY_HELP_TEXT}</p></div>
               <div className="space-y-2"><label htmlFor="confirm-new-password" className="text-sm font-medium">Xác nhận mật khẩu mới</label><PasswordInput id="confirm-new-password" name="confirmNewPassword" autoComplete="new-password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} className="h-11 rounded-xl bg-white/70" required disabled={busy} /></div>
               <Button type="submit" className="rounded-xl" disabled={busy || !currentPassword || !newPassword || !confirmPassword}>{busy ? <><Loader2 className="mr-2 size-4 animate-spin" />Đang cập nhật…</> : 'Đổi mật khẩu'}</Button>
             </form>

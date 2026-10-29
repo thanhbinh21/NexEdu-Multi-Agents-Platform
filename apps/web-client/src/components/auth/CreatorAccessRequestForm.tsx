@@ -19,16 +19,22 @@ type RequestInput = z.infer<typeof requestSchema>;
 export function CreatorAccessRequestForm() {
   const [error, setError] = useState('');
   const [submitted, setSubmitted] = useState(false);
+  const [alreadyRegistered, setAlreadyRegistered] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const form = useForm<RequestInput>({ resolver: zodResolver(requestSchema), defaultValues: { email: '' } });
 
   const onSubmit = async ({ email }: RequestInput) => {
     setIsLoading(true);
     setError('');
+    setAlreadyRegistered(false);
     try {
       const result = await submitCreatorAccessRequestAction(email);
       if (!result.success) {
         setError(result.message || 'Chưa thể gửi yêu cầu. Vui lòng thử lại.');
+        return;
+      }
+      if (result.data?.alreadyRegistered) {
+        setAlreadyRegistered(true);
         return;
       }
       setSubmitted(true);
@@ -55,11 +61,14 @@ export function CreatorAccessRequestForm() {
               <FormField control={form.control} name="email" render={({ field }) => (
                 <FormItem>
                   <FormLabel>Email liên hệ</FormLabel>
-                  <FormControl><Input type="email" autoComplete="email" spellCheck={false} placeholder="ban@example.com" {...field} disabled={isLoading} /></FormControl>
+                  <FormControl><Input type="email" autoComplete="email" spellCheck={false} placeholder="ban@example.com" {...field} onChange={(event) => { field.onChange(event); setAlreadyRegistered(false); }} disabled={isLoading} /></FormControl>
                   <FormMessage />
                 </FormItem>
               )} />
               {error && <StatusMessage type="error" message={error} />}
+              {alreadyRegistered && (
+                <StatusMessage type="error" message="Email này đã được sử dụng. Vui lòng dùng email khác." />
+              )}
               <Button type="submit" className="w-full" disabled={isLoading}>
                 {isLoading ? <><Loader2 className="mr-2 size-4 animate-spin" />Đang gửi…</> : 'Gửi yêu cầu'}
               </Button>

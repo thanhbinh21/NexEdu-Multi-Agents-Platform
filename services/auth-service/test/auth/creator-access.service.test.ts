@@ -53,7 +53,7 @@ describe('Creator access invitations', () => {
     prisma.auditLog.create.mockResolvedValue({ id: 'audit-1' });
   });
 
-  it('normalizes and deduplicates public requests without disclosing account state', async () => {
+  it('normalizes and deduplicates pending public requests', async () => {
     const first = await service.submitRequest({ email: '  Creator@Example.Test ' }, 'trace-1');
     prisma.creatorAccessRequest.findUnique.mockResolvedValue({ id: 'request-1', email: 'creator@example.test' });
     const repeated = await service.submitRequest({ email: 'creator@example.test' }, 'trace-2');
@@ -67,12 +67,13 @@ describe('Creator access invitations', () => {
     expect(mocks.emailBudget).toHaveBeenCalledTimes(2);
   });
 
-  it('does not create a request for an email already owned by a NexEdu account', async () => {
+  it('does not create a request and asks for another email when the account email is already used', async () => {
     prisma.user.findFirst.mockResolvedValue({ id: 'existing-user' });
 
     const result = await service.submitRequest({ email: 'creator@example.test' }, 'trace-existing-request');
 
-    expect(result.data).toEqual({ accepted: true });
+    expect(result.data).toEqual({ accepted: true, alreadyRegistered: true });
+    expect(result.message).toContain('Vui lòng dùng email khác.');
     expect(prisma.creatorAccessRequest.create).not.toHaveBeenCalled();
   });
 
