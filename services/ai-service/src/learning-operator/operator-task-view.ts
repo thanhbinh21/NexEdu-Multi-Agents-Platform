@@ -65,7 +65,10 @@ export function operatorTaskView(
   const executionMode = databaseEnum(operatorExecutionModeSchema, task.executionMode);
   const checkpoint = record(task.checkpoint) ? task.checkpoint : undefined;
   const payload = record(task.payload) ? task.payload : undefined;
-  const projection = op && record(op.projection) ? op.projection : undefined;
+  const rawProjection = op && record(op.projection) ? op.projection : undefined;
+  // Older archive rows persisted the owner's current ACTIVE snapshot instead of the desired post-confirm state.
+  const projection = rawProjection && kind === 'ARCHIVE_CREATED_PLAN' && rawProjection.status === 'ACTIVE'
+    ? { ...rawProjection, status: 'ARCHIVED' } : rawProjection;
   const recipe = op && record(op.payload) ? op.payload : undefined;
   const observations = Array.isArray(checkpoint?.observations) ? checkpoint.observations : [];
   const conversation = Array.isArray(checkpoint?.conversation) ? checkpoint.conversation.flatMap((entry) =>

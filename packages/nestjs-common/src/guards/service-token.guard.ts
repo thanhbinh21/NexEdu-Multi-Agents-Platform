@@ -45,7 +45,9 @@ export class ServiceTokenGuard implements CanActivate {
     const keys = allKeys.filter((key) => key.audience === audience && Array.isArray(key.scopes) && Array.isArray(key.purposes));
     const token = readHeaderValue(headers['x-service-auth']);
     const requestId = requestIdFrom(request, headers);
-    const body = request.body;
+    const parsedBody = request.body;
+    const body = request.method.toUpperCase() === 'GET' && typeof parsedBody === 'object' && parsedBody !== null
+      && !Array.isArray(parsedBody) && Object.keys(parsedBody).length === 0 ? undefined : parsedBody;
     const path = request.originalUrl || request.url || request.path || '/';
 
     let bodyBytes = Number.POSITIVE_INFINITY;

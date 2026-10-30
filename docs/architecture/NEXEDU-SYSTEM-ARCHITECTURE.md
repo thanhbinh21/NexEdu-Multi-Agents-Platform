@@ -16,7 +16,7 @@
 
 Đợt cập nhật G1–G6 đối chiếu thêm [Agent 1 Final Blueprint](../ai-agent/AGENT-1-FINAL-BLUEPRINT.md), đặc biệt §B.6/§C.10, với source. Historical bounded PASS không được biến thành fresh acceptance; PREPARED có implementation/evidence cũ, cần regression các gaps còn lại khi G1 thực thi.
 
-Review đối chiếu topology CURRENT sáu backend services (TARGET thêm AI Agent Service), BFF/Kong, owner schemas, shared contracts, event handlers, AI boundaries, cache/storage và ADR hiện có. Đây là **source/config/document review**, không semantic audit từng dòng toàn repository. Không chạy service/provider, query database, benchmark hay E2E mới; không xác nhận ENV hiệu lực, account/Free Tier, migrations đã apply, HA hoặc production readiness. Acceptance lịch sử giữ nguyên phạm vi riêng.
+**G1 review update — 30/10/2026:** CURRENT có bảy backend owners, gồm AI Service độc lập. G1 đã có fresh development source/test/database/Redis/browser evidence và regression fixes; phạm vi chính xác, failures và phần chưa kiểm chứng tại [Final Review & Closure](../testing/G1-FINAL-REVIEW-CLOSURE-2026-10-30.md). **G1 PARTIAL**, chưa production qualification/PO UAT. Các mô tả review doc-only sau đây ghi lại lượt thiết kế trước implementation, không override source/runtime mới.
 
 Lượt G1–G6 chỉ chỉnh V2 và lập một G1 Master Implementation Plan theo yêu cầu PO; không sửa source/ENV/database/migration, commit/deploy hoặc mở implementation. Không tạo V3/report hoặc thêm plan ngoài G1. Những lượt đọc tham khảo sau không tự authorize tạo artifact hay triển khai.
 
@@ -47,18 +47,19 @@ Web → same-origin Next.js BFF → Kong → owner service. Kong xác minh ident
 |---|---|---|
 | Auth | Account/session, OAuth, role/Creator credential, security notification intents | Security/session decision không thuộc AI |
 | Course | Canonical Role/Skill/Item catalog, resources/editorial; Course draft/published CourseVersion; Creator assistance proposals | Canonical roadmap draft/published dataset/fingerprint khác hệ immutable CourseVersion; CAS revision không tự là content version |
-| Learning | Progress/cursor, PersonalRoadmap/receipts; pinned enrollment, assessment definitions/attempts/grading, completion/certificate, retrieval/knowledge evidence; Operator/Companion | Roadmap tick không là mastery/certificate; AI không sở hữu learning decisions |
+| Learning | Progress/cursor, PersonalRoadmap/receipts; pinned enrollment, assessment/grading/completion/certificate, retrieval/knowledge; public Agent façade và native owner APIs | Exact confirmation/fences, business mutation + native receipt/proof cùng Learning transaction; roadmap tick không là mastery/certificate |
+| AI | Companion/Operator runtime/history/tasks; centralized provider registry/credentials, quota/usage journal; AI-owned Neon schema | Không đọc Learning/Course DB; HTTP owner prepare/confirm/execute/receipt/readback; DB-backed runner G1, chưa Kafka AI jobs |
 | Payment | Order, provider receipts/audit, ledger/earning/refund/payout, reconciliation/outbox | Payment xác nhận financial facts; Learning sở hữu enrollment/access projection. Order + audit log không phải full Event Sourcing |
-| Media | Asset metadata/binding, bytes/storage adapter, private upload/delivery/lifecycle | Course giữ content reference; Learning giữ conversation/attachment association; Media không tự quyết entitlement thương mại |
+| Media | Asset metadata/binding, bytes/storage adapter, private upload/delivery/lifecycle | Course giữ content reference; AI giữ conversation authority qua Learning compatibility façade; Image Live vẫn SAFE-OFF |
 | Notification | Inbox/read state, delivery status/attempts, templates/email, consumers/internal APIs | Không chỉ gửi email, không tính lại payment/enrollment/completion |
 
 Mỗi owner có Prisma schema/migrations riêng; **chưa chứng minh credentials thực tế chặn cross-service SQL**. Có thể dùng chung managed PostgreSQL infrastructure với database/schema/role/grants riêng, không cần mỗi service một máy vật lý. Không shared tables, cross-owner SQL joins/writes hoặc shared migrations.
 
 ### 2.2. AI, Redis, Media và development topology
 
-- **AI chưa là service riêng.** Operator/Companion cùng task/conversation/turn/attempt ở Learning. Operator đã có DB claim/lease, timer pump, bounded tools/time, proposal/confirm/readback; chưa là Kafka AI worker. Companion đã có source history/context/grounding/attachments/handoff. Capability memory=false không có nghĩa không lưu history.
-- **Apply có local atomicity:** OperatorWriteBoundary phối hợp grant/fence, native PersonalRoadmap mutation, receipt và Operator proof trong owner transaction. Tách database sẽ mất khả năng dùng transaction callback này qua network.
-- **Provider access đang tập trung một phần tại Learning:** Course metadata gọi /internal/ai/metadata/generate qua learning-client, scope learning:ai:metadata; Learning chọn task model/gọi provider và Redis quota. Course giữ brief/output validation/proposal/CAS/Apply. Đây chưa là AI Agent Service độc lập. Draft-assistance cũ ở Course còn providerCandidates đọc key Gemini/Groq và gọi adapter trực tiếp; vì vậy chưa thể claim toàn hệ thống không còn key ở callers. Chỉ đọc source và ENV examples, không đọc/in giá trị secrets.
+- **AI Service độc lập — CURRENT G1:** `services/ai-service/` sở hữu task/conversation/turn/attempt, DB claim/lease/runner và provider management. AI Neon runtime role riêng đã được kiểm tra read-only; không superuser/createdb/createrole hoặc schema CREATE. Capability memory=false không có nghĩa không lưu history.
+- **Native apply giữ local atomicity trong Learning:** AgentOwnerService kiểm current actor/consent/source/exact grant/fence; native PersonalRoadmap effect + receipt + owner proof cùng transaction. AI gọi HTTP và đồng bộ qua ACK/receipt/readback, không có cross-database transaction. Feedback/revision và cancel giữ owner control epoch.
+- **Provider management — CURRENT G1:** dispatch/credentials/registry/shared Redis quota/durable request-attempt accounting thuộc AI. Learning là keyless compatibility façade/client; Course giữ domain validation/proposal/CAS/Apply và dùng central capability API. Old Learning provider modules còn trong source nhưng không được AppModule đăng ký; đây là P2 residue, không second active dispatcher. Explicit provider-off fail closed; UNKNOWN không tự refund/redispatch.
 - **Redis đã có vai trò thật:** Auth session, Course cache-aside/invalidation và Gemini atomic admission. Cache package dùng Redis protocol client, không tự suy Upstash REST. RedisGeminiQuotaStore dùng Lua/project-model keys cùng hash tag, minute RPM/TPM và Pacific-day RPD. Quota-store unavailable chặn generation; cache đọc có fallback DB.
 - **Storage abstraction đã có:** local/Cloudinary/S3, routing theo storage-key prefix. Factory ưu tiên CLOUDINARY_URL nếu có rồi mới xét STORAGE_PROVIDER. S3 constructor chưa có custom endpoint, chưa thể khẳng định R2 dùng ngay chỉ bằng ENV. Private S3 không trả getFileUrl; bytes đi qua Media, không mặc định phát signed URL cho mọi asset.
 - **Docker đã có trong config/scripts:** Compose development chứa Course PostgreSQL/Kafka KRaft/Kong; Dockerfile.service và production overlay có application service/worker containers. Target mở rộng cùng pattern cho AI API/workers, giữ Neon. Chưa chạy build/deploy hoặc kiểm DB endpoint hiệu lực. Kafka single-node/replication factor 1 trong config không phải HA.
@@ -94,15 +95,15 @@ Các nhận xét “chưa thấy/chưa chứng minh” chỉ giới hạn source
 
 ## 3. Microservices
 
-### 3.1. AI Agent Service độc lập — PO STRATEGIC TARGET
+### 3.1. AI Agent Service độc lập — CURRENT G1; full TARGET còn theo G3–G6
 
-**Vấn đề:** provider credentials/policy/usage hiện rải trên nhiều paths; AI orchestration gắn Learning runtime/database, cản isolation và independent workers.
+**Vấn đề trước cutover:** provider credentials/policy/usage từng rải trên nhiều paths và orchestration gắn Learning runtime/database. G1 đã tách các active paths; legacy source residue và phần runtime chưa đủ evidence được ghi trong final review.
 
-**RECOMMENDED:** AI Agent Service sở hữu orchestration và Centralized AI Provider Management (§6.4/§6.5); API/worker có thể là nhiều containers cùng codebase/AI owner database trên Neon. Learning/Course/Media/Payment/Auth/Notification vẫn giữ business ownership. Đây là đích đã chốt, không quay về “giữ trong Learning vì nhỏ”. Worker-only cùng Learning DB có thể là trạng thái chuyển tiếp, không được gọi là target hoàn tất.
+**CURRENT G1:** AI Service sở hữu orchestration và Centralized AI Provider Management (§6.4/§6.5) với codebase/schema/Neon riêng. Learning/Course/Media/Payment/Auth/Notification giữ business ownership. G1 chạy DB-backed pumps; independent worker/Kafka topology đầy đủ vẫn thuộc future target, không được suy PASS từ separation.
 
 AI giữ conversation/turn/task/checkpoint, provider request/attempt/usage ledger, orchestration proposals/read projections. Learning giữ PersonalRoadmap, authoritative owner grant/command/receipt và learning facts. Course giữ draft proposal/source lineage, review/CAS/partial Apply/publish. Media giữ asset bytes/binding/lifecycle. “AI không là data owner” được hiểu là không sở hữu domain facts của service khác; AI vẫn sở hữu AI runtime state.
 
-**Điều kiện hiện thực hóa:** chuẩn hóa remote prepare/confirm/execute/receipt/readback và ownership mapping trước cutover; không chuyển assessment/grading/certificate khỏi Learning. ADR-001 nghỉ ai-service quiz cũ, không cấm service orchestration/provider mới. ADR-018 đặt assistance foundation trong Course: giữ domain proposal/apply ở Course, chuyển transport/credential/routing ra AI. Phần topology/provider-boundary cần formalize amendment/ADR riêng khi implementation được authorize; không sửa ADR trong lượt này.
+**Owner boundary hiện có:** typed remote prepare/confirm/execute/receipt/readback đã implement; không chuyển assessment/grading/certificate khỏi Learning. ADR-001 G1 amendment và ADR-018 provider amendment ghi topology mới; Course giữ domain proposal/apply. Acceptance và các giới hạn thực tế theo G1 §12/final review, không theo diagram target.
 
 **Lợi ích/kiểm chứng:** không key ở callers, một admission authority, API/worker isolation, independent scale/deploy, Learning manual flow còn hoạt động khi AI down; đo p95/p99/pool pressure và per-capability cost.
 

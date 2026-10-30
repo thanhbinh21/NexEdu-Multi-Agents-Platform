@@ -46,15 +46,17 @@ describe('RemoteOwnerClient', () => {
   });
 
   it('signs read-only context resolution with the authenticated actor and exact references', async () => {
-    const actorId = '33333333-3333-4333-8333-333333333333';
+    const actorId = 'nexedu-canonical-student-free';
     const refs = [{ kind: 'MY_ROADMAP' as const, id: commandId }];
     const body = { actorId, refs };
     vi.stubEnv('LEARNING_SERVICE_URL', 'http://learning.test');
     vi.stubEnv('SERVICE_CLIENT_AUTH_KEYS', JSON.stringify([{ ...key, scopes: ['agent-owner:context'], purposes: ['agent-owner:context'] }]));
     const fetcher = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
       const headers = new Headers(init?.headers);
+      const requestId = headers.get('x-request-id') ?? '';
+      expect(requestId).toMatch(/^[0-9a-f-]{36}$/u);
       expect(verifyServiceAuthToken(headers.get('x-service-auth') ?? '', [{ ...key, scopes: ['agent-owner:context'], purposes: ['agent-owner:context'] }], {
-        method: 'POST', path: '/internal/agent-owner/contexts/resolve', body, requestId: actorId, purpose: 'agent-owner:context',
+        method: 'POST', path: '/internal/agent-owner/contexts/resolve', body, requestId, purpose: 'agent-owner:context',
       })).not.toBeNull();
       return new Response(JSON.stringify({ success: true, code: 200, message: 'ok', data: { contexts: [] }, trace_id: 'trace-1' }), { status: 200 });
     });

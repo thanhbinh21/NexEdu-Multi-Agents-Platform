@@ -4,6 +4,7 @@ import { companionContextRefSchema, resolvedCompanionContextSchema } from './lea
 import { validateRoadmapDataset, type RoadmapDataset } from './roadmap.js';
 
 const uuid = z.string().uuid();
+export const authUserIdSchema = z.string().min(1).max(120);
 const hash = z.string().regex(/^[a-f0-9]{64}$/u);
 const revision = z.number().int().min(1).max(2_147_483_647);
 const epoch = revision;
@@ -149,7 +150,7 @@ export const ownerControlAckSchema = z.object({
 export type OwnerControlAck = z.infer<typeof ownerControlAckSchema>;
 
 export const ownerResolveContextRequestSchema = z.object({
-  actorId: uuid, refs: z.array(companionContextRefSchema).min(1).max(3)
+  actorId: authUserIdSchema, refs: z.array(companionContextRefSchema).min(1).max(3)
     .refine((refs) => new Set(refs.map((ref) => JSON.stringify(ref))).size === refs.length, 'Context references must be unique'),
 }).strict();
 export type OwnerResolveContextRequest = z.infer<typeof ownerResolveContextRequestSchema>;
@@ -157,7 +158,7 @@ export const ownerResolveContextResultSchema = z.object({ contexts: z.array(reso
 export type OwnerResolveContextResult = z.infer<typeof ownerResolveContextResultSchema>;
 
 export const agentAccountEligibilitySchema = z.object({
-  id: uuid, status: z.enum(['ACTIVE', 'BANNED', 'SUSPENDED']), role: z.enum(['LEARNER', 'CREATOR', 'ADMIN']), emailVerifiedAt: isoDateTime.nullable(),
+  id: authUserIdSchema, status: z.enum(['ACTIVE', 'BANNED', 'SUSPENDED']), role: z.enum(['LEARNER', 'CREATOR', 'ADMIN']), emailVerifiedAt: isoDateTime.nullable(),
 }).strict();
 export type AgentAccountEligibility = z.infer<typeof agentAccountEligibilitySchema>;
 

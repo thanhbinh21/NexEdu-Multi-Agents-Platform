@@ -1,10 +1,25 @@
 import { describe, expect, it, vi } from 'vitest';
+import { companionCapabilitiesSchema } from '@lms/types';
 import { CompanionController } from '../../src/learning-companion/companion.controller.js';
 import { AgentRuntimeError } from '../../src/agent/agent-runtime.error.js';
 
 describe('CompanionController (AI Service)', () => {
+  const capabilities = {
+    enabled: true,
+    mode: 'READ_ONLY',
+    reason: 'READY',
+    termsVersion: 'terms-v1',
+    profileVersion: 'profile-v1',
+    features: { history: true, actions: true, context: true, practice: false, images: false, memory: false },
+    bounds: {
+      textChars: 4000, requestBytes: 16384, answerChars: 12000, answerTokens: 3000, historyMessages: 16,
+      inputTokens: 12000, passages: 6, supportingCards: 3, relatedCards: 3, turnTimeoutMs: 90000,
+      retrievalTimeoutMs: 3000, turnsPerActorDay: null, turnsPerProfileDay: null, payloadRetentionDays: 7, metadataRetentionDays: 30,
+    },
+  };
   const dummyCompanion = {
-    config: { enabled: true, mode: 'GEMINI' },
+    capabilities: vi.fn(() => capabilities),
+    resolveContexts: vi.fn(async () => ({ contexts: [], rejected: [] })),
     listConversations: vi.fn(async () => ({ items: [], nextCursor: null })),
     createConversation: vi.fn(async () => ({ id: 'conv-1', revision: 1 })),
     getConversation: vi.fn(async () => ({ id: 'conv-1', turns: [] })),
@@ -21,14 +36,24 @@ describe('CompanionController (AI Service)', () => {
 
   const controller = new CompanionController(dummyCompanion);
 
+  it('resolves local context using the authenticated actor and validated references', async () => {
+    const req = { headers: { 'x-user-id': 'learner-1', 'x-user-role': 'learner', 'x-trace-id': 'trace-1' } };
+    const body = { refs: [{ kind: 'SKILL_ROADMAP', id: 'roadmap.sql' }] };
+    const res = await controller.resolveContexts(req, body);
+    expect(res).toMatchObject({ success: true, data: { contexts: [], rejected: [] } });
+    expect(dummyCompanion.resolveContexts).toHaveBeenCalledWith({ userId: 'learner-1', userRole: 'learner', traceId: 'trace-1' }, body.refs);
+  });
+
   it('returns companion capabilities', () => {
-    const res = controller.capabilities({ headers: { 'x-trace-id': 'trace-1' } } as any);
+    const res = controller.capabilities({ headers: { 'x-user-id': 'learner-1', 'x-user-role': 'learner', 'x-trace-id': 'trace-1' } } as any);
     expect(res).toMatchObject({
       success: true,
       code: 200,
-      data: { enabled: true, mode: 'GEMINI' },
+      data: capabilities,
       trace_id: 'trace-1',
     });
+    expect(companionCapabilitiesSchema.parse(res.data)).toEqual(capabilities);
+    expect(dummyCompanion.capabilities).toHaveBeenCalledWith({ userId: 'learner-1', userRole: 'learner', traceId: 'trace-1' });
   });
 
   it('creates conversation and returns accepted response', async () => {

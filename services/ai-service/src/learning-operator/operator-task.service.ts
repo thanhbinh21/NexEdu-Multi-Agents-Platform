@@ -3,7 +3,7 @@ import { Prisma } from '../generated/prisma/index.js';
 import type { LearningOperatorTask } from '../generated/prisma/index.js';
 import { cancelOperatorTaskInputSchema, confirmOperatorTaskInputSchema, recoverOperatorTaskInputSchema, respondOperatorTaskInputSchema,
   reviseOperatorProposalInputSchema, sendOperatorMessageInputSchema, startOperatorTaskInputSchema } from '@lms/types';
-import { ownerAdmissionSchema, ownerGrantAckSchema } from '@lms/types';
+import { ownerAdmissionSchema, ownerControlAckSchema, ownerGrantAckSchema, ownerInvalidateRequestSchema } from '@lms/types';
 import type { OperatorReadbackOutcome, OperatorTaskMessage, OwnerAdmission } from '@lms/types';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { deriveAgentTaskId, serviceBodyHash } from '@lms/nestjs-common';
@@ -391,7 +391,7 @@ export class OperatorTaskService {
     }, { timeout: 15_000 });
   }
 
-  async control(actor: TaskActor, id: string, requestId: string, input: Record<string, unknown>, action: 'input' | 'message' | 'proposal' | 'confirm' | 'cancel', ownerAck?: unknown) {
+  async control(actor: TaskActor, id: string, requestId: string, input: Record<string, unknown>, action: 'input' | 'message' | 'proposal' | 'confirm' | 'cancel', ownerAck?: unknown, invalidationRaw?: unknown) {
     const schema = action === 'input' ? respondOperatorTaskInputSchema : action === 'message' ? sendOperatorMessageInputSchema : action === 'proposal' ? reviseOperatorProposalInputSchema
       : action === 'confirm' ? confirmOperatorTaskInputSchema : cancelOperatorTaskInputSchema;
     if (Object.hasOwn(input, 'requestId') && input.requestId !== requestId) throw operatorError('INVALID_INPUT', 400);
@@ -425,8 +425,25 @@ export class OperatorTaskService {
         return task;
       }
       if (action === 'cancel') {
+        const ownerControls = controls as Record<string, unknown>;
+        const currentEpoch = ownerControls.ownerControlEpoch;
+        const invalidation = ownerInvalidateRequestSchema.safeParse(invalidationRaw);
+        const ack = ownerControlAckSchema.safeParse(ownerAck);
         const committed = task.currentOperationId ? await tx.learningOperatorOperation.findUnique({ where: { id: task.currentOperationId } }) : null;
-        const storedControls = operatorJson({ ...controls, __cancel: { hash, requestId } });
+        const validOwnerControl = invalidation.success && ack.success && invalidation.data.taskId === id && invalidation.data.requestId === requestId
+          && invalidation.data.expectedTaskRevision === validInput.expectedTaskRevision && invalidation.data.action === 'CANCEL'
+          && invalidation.data.controlEpoch === currentEpoch && ack.data.taskId === id && ack.data.requestId === requestId
+          && ack.data.action === 'CANCEL' && ack.data.expectedTaskRevision === validInput.expectedTaskRevision
+          && ack.data.controlEpoch === (ack.data.status === 'COMMITTED' ? currentEpoch : Number(currentEpoch) + 1);
+        if (!validOwnerControl) {
+          throw operatorError('STALE_TASK');
+        }
+        const revisionMatches = task.taskRevision === validInput.expectedTaskRevision;
+        const ownerWonConfirmRace = !revisionMatches && task.taskRevision === Number(validInput.expectedTaskRevision) + 1
+          && ['APPLY_QUEUED', 'RUNNING'].includes(task.status) && ['CONFIRMED', 'APPLYING'].includes(committed?.status ?? '')
+          && ack.data.status === 'CANCELLED';
+        if (!TERMINAL_STATUSES.includes(task.status) && !revisionMatches && !ownerWonConfirmRace) throw operatorError('STALE_TASK');
+        const storedControls = operatorJson({ ...controls, ownerControlEpoch: ack.data.controlEpoch, __cancel: { hash, requestId } });
         if (committed?.status === 'COMMITTED' || TERMINAL_STATUSES.includes(task.status)) {
           if (committed && committed.status !== 'COMMITTED') await tx.learningOperatorOperation.updateMany({ where: { id: committed.id, status: { in: PENDING_OPERATION_STATUSES } }, data: { status: 'REVOKED' } });
           if (committed?.status === 'COMMITTED' && task.status !== 'COMPLETED') return tx.learningOperatorTask.update({ where: { id }, data: {
@@ -454,6 +471,7 @@ export class OperatorTaskService {
       const oldPayload = (task.payload ?? {}) as Record<string, unknown>;
       let messagePayload = oldPayload;
       let acceptedMessage: OperatorTaskMessage | undefined;
+      let ownerControlEpoch: number | undefined;
       if (action === 'confirm') {
         if (!this.policy.allowApply || task.status !== 'WAITING_CONFIRMATION') throw operatorError('STALE_PROPOSAL');
         const controlsValue = task.controls && typeof task.controls === 'object' && !Array.isArray(task.controls)
@@ -466,6 +484,30 @@ export class OperatorTaskService {
           grantExpiresAt: task.expiresAt, grantFence: task.taskRevision + 1, grantPolicy: this.policy.version } });
       } else {
         if (!['WAITING_INPUT', 'WAITING_CONFIRMATION'].includes(task.status)) throw operatorError('STALE_TASK');
+        if (action === 'message' || action === 'proposal') {
+          const op = task.currentOperationId ? await tx.learningOperatorOperation.findFirst({
+            where: { id: task.currentOperationId, taskId: id, ownerId: actor.userId },
+          }) : null;
+          if (task.currentOperationId && !op) throw operatorError('INTEGRITY_FAILURE', 500);
+          if (op && op.status !== 'DRAFT') throw operatorError(op.status === 'UNKNOWN' || op.status === 'APPLYING' ? 'UNKNOWN_OUTCOME' : 'STALE_PROPOSAL');
+          if (op) {
+            const invalidation = ownerInvalidateRequestSchema.safeParse(invalidationRaw);
+            const ack = ownerControlAckSchema.safeParse(ownerAck);
+            const currentEpoch = (controls as Record<string, unknown>).ownerControlEpoch;
+            const expectedAction = action === 'message' ? 'FEEDBACK' : 'NEW_PROPOSAL';
+            if (!invalidation.success || !ack.success || invalidation.data.taskId !== id || invalidation.data.requestId !== requestId
+              || invalidation.data.expectedTaskRevision !== task.taskRevision || invalidation.data.operationId !== op.id
+              || invalidation.data.proposalRevision !== op.proposalRevision || invalidation.data.action !== expectedAction
+              || invalidation.data.controlEpoch !== currentEpoch || ack.data.taskId !== id || ack.data.requestId !== requestId
+              || ack.data.expectedTaskRevision !== task.taskRevision || ack.data.action !== expectedAction
+              || ack.data.status !== 'INVALIDATED' || ack.data.controlEpoch !== Number(currentEpoch) + 1) {
+              throw operatorError('STALE_PROPOSAL');
+            }
+            ownerControlEpoch = ack.data.controlEpoch;
+          } else if (ownerAck !== undefined || invalidationRaw !== undefined) {
+            throw operatorError('STALE_PROPOSAL');
+          }
+        }
         if (action === 'message') {
           const masked = maskOperatorGoal(String(validInput.text));
           acceptedMessage = { id: requestId, role: 'user', text: masked, createdAt: now.toISOString() };
@@ -477,7 +519,11 @@ export class OperatorTaskService {
           const answers = Array.isArray(oldPayload.answers) ? oldPayload.answers : [];
           if (JSON.stringify([...answers, storedInput]).length > 8000) throw operatorError('INVALID_INPUT', 400);
         }
-        if (task.currentOperationId) await tx.learningOperatorOperation.updateMany({ where: { id: task.currentOperationId, status: 'DRAFT' }, data: { status: 'REJECTED' } });
+        if ((action === 'message' || action === 'proposal') && task.currentOperationId) {
+          await tx.learningOperatorOperation.update({ where: { id: task.currentOperationId }, data: { status: 'REJECTED' } });
+        } else if (task.currentOperationId) {
+          await tx.learningOperatorOperation.updateMany({ where: { id: task.currentOperationId, status: 'DRAFT' }, data: { status: 'REJECTED' } });
+        }
       }
       let nextPayload: Record<string, unknown> = oldPayload;
       if (action === 'message' && acceptedMessage) nextPayload = appendOperatorTaskMessage(messagePayload, acceptedMessage);
@@ -500,7 +546,8 @@ export class OperatorTaskService {
       const confirmPayload = action === 'confirm' ? appendOperatorTaskMessage(oldPayload, { id: requestId, role: 'user',
         text: 'Xác nhận thao tác đã xem trước.', createdAt: now.toISOString() }) : undefined;
       return tx.learningOperatorTask.update({ where: { id }, data: { status: action === 'confirm' ? 'APPLY_QUEUED' : 'QUEUED',
-        taskRevision: { increment: 1 }, leaseToken: { increment: 1 }, controls: operatorJson({ ...controls, [requestId]: { hash } }),
+        taskRevision: { increment: 1 }, leaseToken: { increment: 1 }, controls: operatorJson({ ...controls,
+          ...(ownerControlEpoch === undefined ? {} : { ownerControlEpoch }), [requestId]: { hash } }),
         ...(confirmPayload ? { payload: operatorJson(confirmPayload) } : {}),
         ...(action !== 'confirm' ? { currentOperationId: null, payload: operatorJson(nextPayload),
           ...(nextCheckpoint ? { checkpoint: operatorJson(nextCheckpoint) } : {}),

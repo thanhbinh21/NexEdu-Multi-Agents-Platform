@@ -12,6 +12,7 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
+import { z } from 'zod';
 import {
   readTraceId,
   ServicePurpose,
@@ -21,6 +22,7 @@ import {
 import type { InternalScope } from '@lms/nestjs-common';
 import {
   cancelCompanionTurnRequestSchema,
+  companionContextRefSchema,
   createCompanionConversationRequestSchema,
   createCompanionRoadmapActionRequestSchema,
   createCompanionTurnRequestSchema,
@@ -84,18 +86,33 @@ function mapError(error: unknown, traceId: string): never {
 export class CompanionController {
   constructor(private readonly companion: CompanionService) {}
 
+  @Post('contexts/resolve')
+  @Header('Cache-Control', 'private, no-store')
+  @ServiceScopes('ai:companion:use' as InternalScope)
+  @ServicePurpose('ai:companion:use')
+  async resolveContexts(@Req() req: CompanionRequest, @Body() body: unknown) {
+    const actor = actorFrom(req);
+    try {
+      const input = z.object({ refs: z.array(companionContextRefSchema).min(1).max(3) }).strict().parse(body);
+      const data = await this.companion.resolveContexts(actor, input.refs);
+      return { success: true, code: HttpStatus.OK, message: 'Đã kiểm tra nguồn học tập.', data, trace_id: actor.traceId };
+    } catch (error) {
+      return mapError(error, actor.traceId);
+    }
+  }
+
   @Get('capabilities')
   @Header('Cache-Control', 'private, no-store')
   @ServiceScopes('ai:companion:use' as InternalScope)
   @ServicePurpose('ai:companion:use')
   capabilities(@Req() req: CompanionRequest) {
-    const trace = readTraceId(req.headers);
+    const actor = actorFrom(req);
     return {
       success: true,
       code: HttpStatus.OK,
       message: 'Companion capabilities loaded',
-      data: this.companion.config,
-      trace_id: trace,
+      data: this.companion.capabilities(actor),
+      trace_id: actor.traceId,
     };
   }
 

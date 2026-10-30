@@ -2,6 +2,8 @@
 
 # Agent 1 WP00–WP08 execution evidence
 
+> **G1 separation review — 30/10/2026:** chronological evidence below is retained. Current G1 execution/disposition is [G1 Master Plan §12](../superpowers/plans/2026-10-30-nexedu-g1-agent-1-ai-service-master-plan.md#12-execution-ledger-and-next-boundary), with [Final Review & Closure](../testing/G1-FINAL-REVIEW-CLOSURE-2026-10-30.md). G1 remains **PARTIAL** pending the remaining post-cutover technical evidence; historical Agent 1 PASS does not establish G1 closure, PO UAT or production readiness.
+
 **Updated:** 2026-10-22
 **Authority:** [Master Product Plan §0 and §10](../roadmap/MASTER-PRODUCT-PLAN.md)  
 **Implementation detail:** [Agent 1 implementation plan](archive/IMPLEMENTATION-PLAN-AGENT-1-through-2026-10-23.md)

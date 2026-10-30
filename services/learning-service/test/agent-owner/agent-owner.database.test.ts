@@ -87,6 +87,46 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Learning agent owner
     expect(await prisma.agentOwnerTaskFence.count({ where: { ownerId, taskId: input.taskId } })).toBe(1);
   });
 
+  it('invalidates a prepared proposal before accepting the next exact confirmation at the new fence epoch', async () => {
+    const prepared = await prepareSkills(4);
+    const invalidation = { taskId: prepared.input.taskId, requestId: randomUUID(), expectedTaskRevision: 2,
+      operationId: prepared.proposal.operationId, proposalRevision: 1, action: 'NEW_PROPOSAL' as const, controlEpoch: 1 };
+    const ack = await service.invalidate(intent(prepared.ownerId, invalidation, 'agent-owner:invalidate',
+      `/internal/agent-owner/tasks/${prepared.input.taskId}/invalidate`), invalidation);
+    expect(ack).toMatchObject({ status: 'INVALIDATED', controlEpoch: 2, action: 'NEW_PROPOSAL' });
+
+    const staleConfirmation = { taskId: prepared.input.taskId, requestId: randomUUID(), expectedTaskRevision: 2,
+      operationId: prepared.proposal.operationId, proposalRevision: 1, recipeHash: prepared.proposal.recipeHash,
+      effectiveHash: prepared.proposal.effectiveHash, controlEpoch: 1 };
+    await expect(service.confirm(intent(prepared.ownerId, staleConfirmation, 'agent-owner:confirm',
+      `/internal/agent-owner/tasks/${prepared.input.taskId}/confirm`), staleConfirmation)).rejects.toMatchObject({ code: 'STALE_TASK' });
+
+    const revisedDraft = await owner.prepareSkillsCreate(prepared.ownerId, { commandId: randomUUID(), title: 'Revised SQL roadmap',
+      skills: [{ id: 'skill.sql', label: 'SQL', priority: 'MUST', catalogRef: { kind: 'ROADMAP', id: 'roadmap.sql' } }] });
+    const revised = await service.prepare({ traceId: 'technical-fixture' }, { taskId: prepared.input.taskId, operationId: randomUUID(),
+      proposalRevision: 2, expectedControlEpoch: ack.controlEpoch, recipe: revisedDraft.recipe });
+    const confirmation = { taskId: prepared.input.taskId, requestId: randomUUID(), expectedTaskRevision: 3,
+      operationId: revised.operationId, proposalRevision: 2, recipeHash: revised.recipeHash, effectiveHash: revised.effectiveHash,
+      controlEpoch: ack.controlEpoch };
+    await service.confirm(intent(prepared.ownerId, confirmation, 'agent-owner:confirm',
+      `/internal/agent-owner/tasks/${prepared.input.taskId}/confirm`), confirmation);
+    expect(await prisma.agentOwnerCommand.findUnique({ where: { ownerId_commandId: { ownerId: prepared.ownerId, commandId: revised.commandId } } }))
+      .toMatchObject({ state: 'CONFIRMED', grantControlEpoch: 2 });
+  });
+
+  it('does not let feedback revoke a confirmation that already won the owner fence', async () => {
+    const prepared = await prepareSkills(5);
+    await confirmSkills(prepared);
+    const invalidation = { taskId: prepared.input.taskId, requestId: randomUUID(), expectedTaskRevision: 1,
+      operationId: prepared.proposal.operationId, proposalRevision: 1, action: 'FEEDBACK' as const, controlEpoch: 1 };
+
+    await expect(service.invalidate(intent(prepared.ownerId, invalidation, 'agent-owner:invalidate',
+      `/internal/agent-owner/tasks/${prepared.input.taskId}/invalidate`), invalidation)).rejects.toMatchObject({ code: 'STALE_PROPOSAL' });
+    expect(await prisma.agentOwnerCommand.findFirst({ where: {
+      taskId: prepared.input.taskId, operationId: prepared.proposal.operationId,
+    } })).toMatchObject({ state: 'CONFIRMED', grantControlEpoch: 1 });
+  });
+
   it('serializes concurrent executes into one native effect and replays its proof after expiry only after account auth', async () => {
     const ownerId = owners[1]!;
     const input = admission();

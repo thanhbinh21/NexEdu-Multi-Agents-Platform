@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   createServiceAuthHeaders,
   fetchBounded,
@@ -130,7 +131,7 @@ export class RemoteOwnerClient {
 
   resolveContext(input: OwnerResolveContextRequest, trace: Trace, signal?: AbortSignal) {
     const path = '/internal/agent-owner/contexts/resolve';
-    return this.request({ method: 'POST', path, requestId: input.actorId, purpose: 'agent-owner:context', scope: 'agent-owner:context',
+    return this.request({ method: 'POST', path, requestId: randomUUID(), purpose: 'agent-owner:context', scope: 'agent-owner:context',
       body: input, traceId: trace.traceId, signal, timeoutMs: CONTEXT_TIMEOUT_MS }, value => ownerResolveContextResultSchema.parse(value));
   }
 }

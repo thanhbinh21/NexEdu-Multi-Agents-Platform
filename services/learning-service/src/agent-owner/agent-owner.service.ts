@@ -394,6 +394,7 @@ export class AgentOwnerService {
       }
       if (request.operationId && (current.currentOperationId !== request.operationId
         || current.currentProposalRevision !== request.proposalRevision)) throw operatorError('STALE_PROPOSAL');
+      if (currentCommand?.state === 'CONFIRMED' && request.action !== 'CANCEL') throw operatorError('STALE_PROPOSAL');
       const nextEpoch = current.controlEpoch + 1;
       const uncertain = currentCommand?.state === 'UNKNOWN' || currentCommand?.state === 'APPLYING';
       if (currentCommand && !uncertain && ['PREPARED', 'CONFIRMED'].includes(currentCommand.state)) {
