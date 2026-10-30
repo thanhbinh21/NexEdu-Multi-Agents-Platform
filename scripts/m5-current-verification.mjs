@@ -10,6 +10,10 @@ const sha = value => crypto.createHash('sha256').update(value).digest('hex');
 const historyPath = 'scripts/fixtures/m5-v5-history-preservation.json';
 const registerPath = 'tasks/audits/next-stage/M5-ai-capability-platform.md';
 const mode = process.argv[2];
+if (['diagnose-s5', 'measure', 'observe', 'enable'].includes(mode)) {
+  console.error('M5_LEGACY_AI_OPERATION_RETIRED');
+  process.exit(1);
+}
 const base = 'scripts/fixtures/';
 const fixturePath = base + 'm5-current-runtime-fixture.json';
 const ledgerPath = base + 'm5-v5-runtime.jsonl';
@@ -59,14 +63,9 @@ if (mode === 'snapshot') {
   console.log(JSON.stringify({ checked: Object.keys(manifest.files).length, failed }));
   if (failed.length) process.exitCode = 1;
 } else if (mode === 'config') {
-  for (const path of ['.env', 'services/course-service/.env']) {
-    const env = parseEnv(fs.readFileSync(path, 'utf8'));
-    console.log(JSON.stringify({ path, gemini: env.GEMINI_API_KEY ? 'PRESENT' : 'MISSING', groq: env.GROQ_API_KEY ? 'PRESENT' : 'MISSING',
-      config: Object.fromEntries(Object.entries(env).filter(([key]) => /^(DRAFT_ASSISTANCE|UNIT_EXPLANATION)/.test(key) && !/(KEY|SECRET)/.test(key))) }));
-  }
+  console.log(JSON.stringify({ providerConfiguration: 'Legacy provider settings are retired; profile management belongs to AI Service.' }));
 } else if (mode === 'scan') {
-  const serviceEnv = parseEnv(fs.readFileSync('services/course-service/.env', 'utf8'));
-  const secrets = [...new Set([env.GEMINI_API_KEY, env.GROQ_API_KEY, env.E2E_PASSWORD, serviceEnv.GEMINI_API_KEY, serviceEnv.GROQ_API_KEY].filter(v => typeof v === 'string' && v.length > 5))];
+  const secrets = [env.E2E_PASSWORD].filter(v => typeof v === 'string' && v.length > 5);
   const tracked = execFileSync('git', ['-c', 'safe.directory=F:/khoaluan_final/nexedu', 'ls-files', '-co', '--exclude-standard', '-z'], { encoding: 'utf8' }).split('\0').filter(Boolean);
   const extras = ['.playwright-mcp', 'test-results'].flatMap(dir => fs.existsSync(dir) ? fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter(p => p.isFile()).map(p => p.parentPath + '/' + p.name) : []);
   const paths = [...new Set([...tracked, ...extras])].filter(p => fs.existsSync(p) && fs.statSync(p).isFile() && !/(^|[/\\])\.env(?:\.|$)/.test(p) && fs.statSync(p).size < 5_000_000);
@@ -80,7 +79,7 @@ if (mode === 'snapshot') {
 } else if (mode === 'freeze-s5') {
   const path = base + (process.argv[3] === 'v3' ? 'm5-v5-s5-v3-protocol.json' : 'm5-v5-s5-protocol.json');
   if (fs.existsSync(path)) throw Error('PROTOCOL_EXISTS');
-  const files = ['unit-explanation.domain.ts', 'unit-explanation.service.ts', 'grounded-entailment-v4.ts', 'text-provider-v4.ts', 'source-policy.ts'].map(p => 'services/course-service/src/draft-assistance/' + p);
+  const files = ['unit-explanation.domain.ts', 'unit-explanation.service.ts', 'grounded-entailment-v4.ts', 'source-policy.ts'].map(p => 'services/course-service/src/draft-assistance/' + p);
   write(path, { observedAt: new Date().toISOString(), classification: 'TECHNICAL_DEVELOPMENT_EVIDENCE', tasks: ['EXPLAIN', 'SUMMARY', 'QA_MEANING'], additionalUiGenerations: 1,
     maxApiGenerations: 3, maxApiProviderPosts: 15, retry: 'Only adapter bounded transient retry; no quality rerun in this lineage',
     oracle: 'Retain v4 task/fact oracle, use current publicly readable manually authored development Unit; main factual/task review required',
@@ -88,7 +87,7 @@ if (mode === 'snapshot') {
   console.log(JSON.stringify({ frozen: path, files: files.length }));
 } else if (mode === 'freeze') {
   if (fs.existsSync(protocolPath)) throw Error('INTEGRATED_PROTOCOL_EXISTS');
-  const names = ['s2-operations.ts', 'draft-assistance.schema.ts', 'draft-assistance.controller.ts', 'draft-assistance.service.ts', 'source-policy.ts', 'unit-explanation.controller.ts', 'unit-explanation.domain.ts', 'unit-explanation.service.ts', 'grounded-entailment-v4.ts', 'text-provider-v4.ts'];
+  const names = ['s2-operations.ts', 'draft-assistance.schema.ts', 'draft-assistance.controller.ts', 'draft-assistance.service.ts', 'source-policy.ts', 'unit-explanation.controller.ts', 'unit-explanation.domain.ts', 'unit-explanation.service.ts', 'grounded-entailment-v4.ts'];
   const paths = names.map(p => 'services/course-service/src/draft-assistance/' + p).concat(['apps/web-client/src/app/actions/instructor/goal-packs.ts', 'apps/web-client/src/app/actions/learning.ts', 'apps/web-client/src/components/instructor/draft-assistance-panel.tsx', 'apps/web-client/src/components/learning/unit-assistance-panel.tsx', 'scripts/m5-current-verification.mjs']);
   write(protocolPath, { observedAt: new Date().toISOString(), classification: 'TECHNICAL_DEVELOPMENT_EVIDENCE', maxS2ApiGenerations: 4, maxS5ApiGenerations: 3, maxUiGenerations: 2,
     maxProviderPosts: 45, stop: 'One API attempt per task and one UI attempt per lane; no quality reruns after integrated protocol',
@@ -111,27 +110,7 @@ if (mode === 'snapshot') {
     console.log(JSON.stringify(units.map(u => ({ id: u.id, title: u.title, summary: u.summary, packKey: u.packVersion.pack.key, sources: u.sourceReferences })), null, 2));
   } finally { await db.$disconnect(); }
 } else if (mode === 'diagnose-s5') {
-  const f = JSON.parse(fs.readFileSync(fixturePath, 'utf8')); const db = await database();
-  try {
-    const { resolveApprovedSources } = await import('../services/course-service/src/draft-assistance/source-policy.ts');
-    const { buildUnitAssistancePrompt, buildUnitQuoteSpans, resolveUnitAnswerQuoteSpans, UNIT_ASSISTANCE_QUESTIONS, UNIT_ASSISTANCE_PROVIDER_SCHEMA, UNIT_ASSISTANCE_GROUNDING_VERSION, validateUnitAnswer } = await import('../services/course-service/src/draft-assistance/unit-explanation.domain.ts');
-    const { DraftTextProviderAdapterV4 } = await import('../services/course-service/src/draft-assistance/text-provider-v4.ts');
-    const unit = await db.learningUnit.findUniqueOrThrow({ where: { id: f.learnerUnitId } });
-    const bundle = unit.sourceReferences.map(s => ({ title: s.title, uri: s.uri, version: s.version, locator: s.locator, excerpt: s.aiProcessing.excerpt }));
-    const approved = resolveApprovedSources(unit.sourceReferences, bundle, { ownerId: f.ownerUserId, developmentOnly: false });
-    if (approved.dataClass !== 'PUBLIC_REVIEWED_RIGHTS_VERIFIED' || !approved.providers.includes('groq')) throw Error('PUBLIC_DIAGNOSTIC_NOT_ALLOWED');
-    const intent = process.argv[3] || 'EXPLAIN';
-    const quoteSpans = buildUnitQuoteSpans(approved);
-    const path = base + 'm5-v5-s5-diagnostic-' + UNIT_ASSISTANCE_GROUNDING_VERSION + '-' + intent + '.json';
-    const claim = fs.openSync(path, 'wx'); fs.closeSync(claim);
-    const result = await new DraftTextProviderAdapterV4().generate({ dataClassification: approved.dataClass, prompt: buildUnitAssistancePrompt({ intent, question: UNIT_ASSISTANCE_QUESTIONS[intent], approved, quoteSpans }), schema: UNIT_ASSISTANCE_PROVIDER_SCHEMA, responseMode: 'JSON_OBJECT', retry503: false,
-      candidates: [{ provider: 'groq', model: 'openai/gpt-oss-120b', apiKey: env.GROQ_API_KEY }], maxOutputTokens: 900, timeoutMs: 9000 });
-    let validation;
-    try { validation = { claims: validateUnitAnswer(resolveUnitAnswerQuoteSpans(result.text, approved, quoteSpans), approved), status: 'LOCAL_VALID' }; }
-    catch (error) { validation = { status: 'REJECTED', diagnostic: error.diagnostic, code: error.code }; }
-    write(path, { observedAt: new Date().toISOString(), classification: 'DEVELOPMENT_DIAGNOSTIC_ONLY_NOT_ACCEPTANCE', intent, rawPublicDevelopmentOutput: JSON.parse(result.text), validation, attempts: result.attempts, contextSha256: sha(JSON.stringify(approved.sources)) });
-    console.log(JSON.stringify({ evidence: path, validation }));
-  } finally { await db.$disconnect(); }
+  throw Error('M5_DIRECT_PROVIDER_DIAGNOSTIC_RETIRED');
 } else if (mode === 'prepare') {
   if (fs.existsSync(fixturePath)) throw Error('CURRENT_FIXTURE_EXISTS');
   const db = await database();

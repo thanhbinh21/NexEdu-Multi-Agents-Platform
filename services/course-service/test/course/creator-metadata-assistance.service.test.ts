@@ -3,8 +3,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const auth = vi.hoisted(() => ({ checkCreatorMutationEligibility: vi.fn() }));
 const authoring = vi.hoisted(() => ({ withCourseDraftLock: vi.fn(), computeEffectiveCourseMetadata: vi.fn() }));
 const generator = vi.hoisted(() => ({ generateMetadata: vi.fn() }));
+const aiClient = vi.hoisted(() => ({ getCapabilityProfile: vi.fn(), getCapabilityRequest: vi.fn() }));
 
 vi.mock('../../src/lib/auth-client.js', () => auth);
+vi.mock('../../src/lib/ai-client.js', () => ({ aiProviderClient: aiClient }));
 vi.mock('../../src/course/course-authoring-command.js', () => authoring);
 vi.mock('../../src/course/creator-metadata-generation.js', async (original) => ({ ...await original<typeof import('../../src/course/creator-metadata-generation.js')>(), ...generator }));
 
@@ -142,6 +144,12 @@ describe('Creator Course metadata assistance service', () => {
     authoring.withCourseDraftLock.mockReset();
     authoring.computeEffectiveCourseMetadata.mockReset();
     generator.generateMetadata.mockReset();
+    aiClient.getCapabilityProfile.mockReset().mockImplementation(async (capability: string) => ({
+      capability, configured: true, enabled: true, provider: 'gemini', model: 'gemini-3.5-flash-lite',
+      routeVersion: 'approved-route-v1', profileVersion: 'metadata-profile-v1', termsVersion: 'metadata-terms-v1',
+      disclosure: 'Reviewed metadata is sent to the approved provider.', maxOutputTokens: 2_000,
+    }));
+    aiClient.getCapabilityRequest.mockReset().mockResolvedValue({ requestId: commandId, status: 'RUNNING', expiresAt: '2026-10-30T18:00:00.000Z' });
   });
 
   it('requires the exact Creator role, active account and active Creator credential', async () => {
@@ -167,10 +175,12 @@ describe('Creator Course metadata assistance service', () => {
     const input = { commandId, expectedRevision: 4, context, targets, providerConsent: true as const, brief: { topic: 'API fundamentals', audience: 'New developers', outcomes: 'Build safe HTTP retries', language: 'en' as const, instructions: '' } };
     const first = service.create(courseId, input, actor);
     await vi.waitFor(() => expect(generator.generateMetadata).toHaveBeenCalledTimes(1));
+    const proposal = [...proposals.values()][0];
+    expect(generator.generateMetadata).toHaveBeenCalledWith(expect.objectContaining({ requestId: proposal.id }));
     expect(tx.creatorWorkflowCommand.create).toHaveBeenCalledTimes(1);
-    expect([...proposals.values()][0].status).toBe('GENERATING');
+    expect(proposal.status).toBe('GENERATING');
     expect(await service.create(courseId, input, actor)).toMatchObject({ replayed: true, status: 'GENERATING' });
-    complete({ patch: { courseTitle: 'Safe HTTP retries', courseDescription: 'Build resilient HTTP clients through bounded retry examples.' }, model: 'gemini-3.8-flash', usage: { providerCalls: 1, mocked: false, cost: null } });
+    complete({ patch: { courseTitle: 'Safe HTTP retries', courseDescription: 'Build resilient HTTP clients through bounded retry examples.' }, model: 'gemini-3.5-flash-lite', usage: { providerCalls: 1, mocked: false, cost: null } });
     expect(await first).toMatchObject({ status: 'PROPOSED' });
     expect(await service.create(courseId, input, actor)).toMatchObject({ replayed: true, status: 'PROPOSED' });
     expect(generator.generateMetadata).toHaveBeenCalledTimes(1);

@@ -16,7 +16,7 @@ afterEach(() => {
   spawnSyncMock.mockReset();
 });
 
-const servicePorts = [3001, 3002, 3003, 3004, 3005, 3006];
+const servicePorts = [3001, 3002, 3003, 3004, 3005, 3006, 3007];
 const m64FixtureEnvNames = [
   'M6_4_CREATOR_COURSE_ID',
   'M6_4_EXISTING_LEARNER_ID',
@@ -60,6 +60,15 @@ async function stopOwnedListener(child: ChildProcess): Promise<void> {
 }
 
 describe('development startup process ownership', () => {
+  it('includes the provider-off AI service in the owned service runtime on port 3007', () => {
+    const source = fs.readFileSync(path.resolve(import.meta.dirname, '../../scripts/dev-services.mjs'), 'utf8');
+    const prepare = fs.readFileSync(path.resolve(import.meta.dirname, '../../scripts/prepare-dev.mjs'), 'utf8');
+    expect(servicePorts).toContain(3007);
+    expect(source).toContain("'@lms/ai-service'");
+    expect(source).toContain('ownerCommandEnvironment(owner, serviceEnv)');
+    expect(prepare).toContain('3007');
+  });
+
   it('prepares an existing development installation without automatically seeding or resetting data', () => {
     for (const name of ['setup', 'setup:db', 'dev:services', 'dev:services:bootstrap']) {
       expect(packageManifest.scripts[name]).toBeDefined();

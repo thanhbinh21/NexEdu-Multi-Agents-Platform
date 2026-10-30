@@ -1,0 +1,680 @@
+import { randomUUID } from 'node:crypto';
+import type {
+  OwnerAdmission,
+  OwnerAdmissionRequest,
+  OwnerCommandAck,
+  OwnerConfirmRequest,
+  OwnerControlAck,
+  OwnerExecuteRequest,
+  OwnerGrantAck,
+  OwnerInvalidateRequest,
+  OwnerPreparedProposal,
+  OwnerPrepareRequest,
+  OwnerReadbackResult,
+  OwnerReceiptResult,
+  OwnerResolveContextRequest,
+  OwnerResolveContextResult,
+  OwnerTaskLocator,
+  OwnerRecipe,
+  OperatorReadbackOutcome,
+} from '@lms/types';
+import { COMPANION_BOUNDS } from '@lms/types';
+import {
+  ownerAdmissionRequestSchema,
+  ownerAdmissionSchema,
+  ownerCommandAckSchema,
+  ownerConfirmRequestSchema,
+  ownerControlAckSchema,
+  ownerExecuteRequestSchema,
+  ownerGrantAckSchema,
+  ownerInvalidateRequestSchema,
+  ownerPreparedProposalSchema,
+  ownerPrepareRequestSchema,
+  ownerReadbackResultSchema,
+  ownerReceiptResultSchema,
+  ownerResolveContextRequestSchema,
+  ownerResolveContextResultSchema,
+  ownerTaskLocatorSchema,
+} from '@lms/types';
+import { serviceBodyHash as hashSignedBody, type VerifiedUserIntent } from '@lms/nestjs-common';
+import type { AiCapabilityProfile } from '@lms/nestjs-common';
+import type { Prisma, AgentOwnerCommand, AgentOwnerTaskFence } from '../generated/prisma/index.js';
+import { PrismaService } from '../prisma/prisma.service.js';
+import { CompanionContextResolver } from '../learning-companion/companion-context.js';
+import { operatorError, operatorJson, type TaskActor } from '../learning-operator/operator-task.service.js';
+import { verifyOperatorSnapshot, type OperatorProof } from '../learning-operator/operator-write-boundary.js';
+import {
+  personalCommandHash,
+  personalFingerprint,
+  type CommandAck,
+  type PersonalCommandBoundary,
+} from '../roadmap/personal-roadmap-command.js';
+import type { OwnerArchivePreparation, PersonalRoadmapService } from '../roadmap/personal-roadmap.service.js';
+import type { PreparedSkillsCreate, SkillsCreateRecipe } from '../roadmap/personal-roadmap-skills.js';
+
+type ServiceActor = { traceId: string };
+export type AgentOwnerPolicy = Pick<import('../learning-operator/operator-task.service.js').TaskPolicy,
+  'enabled' | 'allowApply' | 'version' | 'manifestVersion' | 'profileVersion' | 'taskTtlMs'>;
+type OwnerJournalProof = OperatorProof & { payloadHash: string; ownerEpoch: number };
+type PreparedOwnerCommand = {
+  recipe: OwnerRecipe;
+  preview: OwnerPreparedProposal['preview'];
+  projection: unknown;
+  sourceFingerprint: string;
+  recipeHash: string;
+  effectiveHash: string;
+  documentHash: string;
+  initStateHash: string;
+};
+type ControlReceipt = { hash: string; result: OwnerControlAck };
+
+function record(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function transactionConflict(error: unknown): boolean {
+  if (!record(error)) return false;
+  const meta = record(error.meta) ? error.meta : {};
+  return [error.code, meta.code].some((code) => ['P2002', 'P2034', '40001', '40P01'].includes(String(code ?? '').toUpperCase()));
+}
+
+function controlReceipts(value: unknown): Record<string, ControlReceipt> {
+  if (!record(value)) return {};
+  return Object.fromEntries(Object.entries(value).filter((entry): entry is [string, ControlReceipt] => {
+    const receipt = entry[1];
+    return record(receipt) && typeof receipt.hash === 'string' && record(receipt.result);
+  }));
+}
+
+function parseProof(value: unknown): OwnerJournalProof | null {
+  if (!record(value) || typeof value.ownerId !== 'string' || typeof value.taskId !== 'string'
+    || typeof value.operationId !== 'string' || typeof value.planId !== 'string'
+    || !Number.isSafeInteger(value.planRevision) || !Number.isSafeInteger(value.progressRevision)
+    || typeof value.title !== 'string' || typeof value.status !== 'string'
+    || typeof value.documentHash !== 'string' || typeof value.initStateHash !== 'string'
+    || typeof value.recipeHash !== 'string' || typeof value.effectiveHash !== 'string'
+    || typeof value.commandId !== 'string' || typeof value.payloadHash !== 'string'
+    || !Number.isSafeInteger(value.ownerEpoch)) return null;
+  return value as unknown as OwnerJournalProof;
+}
+
+export class AgentOwnerService {
+  constructor(
+    readonly prisma: PrismaService,
+    readonly owner: PersonalRoadmapService,
+    readonly policy: AgentOwnerPolicy,
+    readonly assertActive: (actor: TaskActor) => Promise<void>,
+    readonly companionContexts?: Pick<CompanionContextResolver, 'resolveCompanionContexts'>,
+    readonly getOperatorProfile?: () => Promise<AiCapabilityProfile>,
+  ) {}
+
+  async admit(intent: VerifiedUserIntent, raw: OwnerAdmissionRequest): Promise<OwnerAdmission> {
+    const request = ownerAdmissionRequestSchema.parse(raw);
+    const actor = this.intentActor(intent, request, 'agent-owner:admit', '/internal/agent-owner/tasks/admit');
+    await this.assertActive(actor);
+    const existing = await this.prisma.agentOwnerTaskFence.findUnique({ where: { ownerId_requestId: { ownerId: actor.userId, requestId: request.requestId } } });
+    if (existing) return this.admissionReplay(existing, request);
+    this.assertPolicyReady();
+    if (request.kind === 'GOAL_TO_SKILLS') {
+      const profile = await this.currentOperatorProfile();
+      this.assertCurrentProfile(profile);
+      if (request.profileVersion !== profile.profileVersion || request.consent.profileVersion !== profile.profileVersion
+        || request.consent.termsVersion !== profile.termsVersion) throw operatorError('CONSENT_STALE');
+    }
+
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + this.policy.taskTtlMs);
+    try {
+      const fence = await this.prisma.agentOwnerTaskFence.create({ data: {
+        taskId: request.taskId, ownerId: actor.userId, requestId: request.requestId, requestHash: request.requestHash,
+        kind: request.kind, sourceTaskId: request.kind === 'ARCHIVE_CREATED_PLAN' ? request.sourceTaskId : null,
+        status: 'ADMITTED', controls: {}, currentProposalRevision: 0, controlEpoch: 1,
+        consentTermsVersion: request.kind === 'GOAL_TO_SKILLS' ? request.consent.termsVersion : null,
+        consentProfileVersion: request.kind === 'GOAL_TO_SKILLS' ? request.consent.profileVersion : null,
+        consentExpiresAt: request.kind === 'GOAL_TO_SKILLS' ? expiresAt : null,
+        profileVersion: request.kind === 'GOAL_TO_SKILLS' ? request.profileVersion : this.policy.profileVersion,
+        manifestVersion: this.policy.manifestVersion, policyVersion: this.policy.version, expiresAt,
+      } });
+      return this.admissionResult(fence, false);
+    } catch (error) {
+      if (!transactionConflict(error)) throw error;
+      const winner = await this.prisma.agentOwnerTaskFence.findUnique({ where: { ownerId_requestId: { ownerId: actor.userId, requestId: request.requestId } } });
+      if (winner) return this.admissionReplay(winner, request);
+      throw operatorError('NOT_FOUND', 404);
+    }
+  }
+
+  async prepare(serviceActor: ServiceActor, raw: OwnerPrepareRequest): Promise<OwnerPreparedProposal> {
+    const request = ownerPrepareRequestSchema.parse(raw);
+    const fence = await this.fence(request.taskId);
+    const actor = this.ownerActor(fence, serviceActor);
+    await this.assertActive(actor);
+    const profile = fence.kind === 'GOAL_TO_SKILLS' ? await this.currentOperatorProfile() : undefined;
+    this.assertWritableFence(fence, request.expectedControlEpoch);
+    this.assertCurrentPolicy(fence, profile);
+    this.assertConsent(fence, profile);
+    if (fence.kind !== (request.recipe.mode === 'SKILLS' ? 'GOAL_TO_SKILLS' : 'ARCHIVE_CREATED_PLAN')) throw operatorError('OUTSIDE_SCOPE', 403);
+    const prepared = await this.prepareRecipe(actor.userId, request.recipe, fence.sourceTaskId);
+    await this.assertActive(actor);
+    const expiresAt = this.commandExpiry(fence);
+    try {
+      const proposal = await this.prisma.$transaction(async (tx) => {
+        const current = await this.lockFence(tx, request.taskId);
+        this.assertWritableFence(current, request.expectedControlEpoch);
+        this.assertCurrentPolicy(current, profile);
+        this.assertConsent(current, profile);
+        if (current.ownerId !== actor.userId || current.status === 'UNCERTAIN') throw operatorError('UNKNOWN_OUTCOME');
+        const prior = await tx.agentOwnerCommand.findFirst({ where: { taskId: request.taskId, proposalRevision: request.proposalRevision } });
+        if (prior) {
+          if (prior.operationId !== request.operationId || prior.commandId !== prepared.recipe.commandId
+            || prior.recipeHash !== prepared.recipeHash || prior.effectiveHash !== prepared.effectiveHash) throw operatorError('REQUEST_MISMATCH');
+          return this.proposalView(current, prior);
+        }
+        if (current.currentOperationId) throw operatorError('STALE_PROPOSAL');
+        if (request.proposalRevision !== current.currentProposalRevision + 1) throw operatorError('STALE_PROPOSAL');
+        const command = await tx.agentOwnerCommand.create({ data: {
+          id: randomUUID(), taskId: request.taskId, ownerId: actor.userId, operationId: request.operationId,
+          proposalRevision: request.proposalRevision, commandId: prepared.recipe.commandId, kind: prepared.recipe.mode,
+          recipe: operatorJson(prepared.recipe), projection: operatorJson(prepared.projection),
+          sourceFingerprint: prepared.sourceFingerprint, recipeHash: prepared.recipeHash, effectiveHash: prepared.effectiveHash,
+          documentHash: prepared.documentHash, initStateHash: prepared.initStateHash,
+        } });
+        const nextFence = await tx.agentOwnerTaskFence.update({ where: { taskId: request.taskId }, data: {
+          status: 'ACTIVE', currentProposalRevision: request.proposalRevision, currentOperationId: request.operationId,
+        } });
+        return this.proposalView(nextFence, command);
+      }, { isolationLevel: 'Serializable', maxWait: 10_000, timeout: 30_000 });
+      return ownerPreparedProposalSchema.parse(proposal);
+    } catch (error) {
+      if (!transactionConflict(error)) throw error;
+      const winner = await this.prisma.agentOwnerCommand.findFirst({ where: { taskId: request.taskId, proposalRevision: request.proposalRevision } });
+      const current = await this.prisma.agentOwnerTaskFence.findUnique({ where: { taskId: request.taskId } });
+      if (winner && current && winner.operationId === request.operationId && winner.commandId === prepared.recipe.commandId
+        && winner.recipeHash === prepared.recipeHash && winner.effectiveHash === prepared.effectiveHash) {
+        return ownerPreparedProposalSchema.parse(this.proposalView(current, winner));
+      }
+      throw operatorError('REVISION_CONFLICT');
+    }
+  }
+
+  async confirm(intent: VerifiedUserIntent, raw: OwnerConfirmRequest): Promise<OwnerGrantAck> {
+    const request = ownerConfirmRequestSchema.parse(raw);
+    const actor = this.intentActor(intent, request, 'agent-owner:confirm', `/internal/agent-owner/tasks/${request.taskId}/confirm`);
+    const fence = await this.fence(request.taskId);
+    this.assertOwner(fence, actor.userId);
+    await this.assertActive(actor);
+    const command = await this.command(fence, request.operationId);
+    const confirmationHash = personalFingerprint(request);
+    if (command.state === 'CONFIRMED' || command.state === 'COMMITTED') {
+      if (command.confirmationRequestId !== request.requestId || command.confirmationRequestHash !== confirmationHash) throw operatorError('REQUEST_MISMATCH');
+      return this.grantResult(fence, command, true);
+    }
+    const profile = fence.kind === 'GOAL_TO_SKILLS' ? await this.currentOperatorProfile() : undefined;
+    this.assertWritableFence(fence, request.controlEpoch);
+    this.assertCurrentPolicy(fence, profile);
+    this.assertConsent(fence, profile);
+    await this.revalidate(command);
+    await this.assertActive(actor);
+
+    return this.prisma.$transaction(async (tx) => {
+      const currentFence = await this.lockFence(tx, request.taskId);
+      const currentCommand = await this.lockCommand(tx, currentFence.ownerId, command.commandId);
+      this.assertOwner(currentFence, actor.userId);
+      this.assertWritableFence(currentFence, request.controlEpoch);
+      this.assertCurrentPolicy(currentFence, profile);
+      this.assertConsent(currentFence, profile);
+      if (currentFence.currentOperationId !== request.operationId) throw operatorError('STALE_PROPOSAL');
+      this.assertCommandMatches(currentCommand, request);
+      if (currentCommand.state === 'CONFIRMED' || currentCommand.state === 'COMMITTED') {
+        if (currentCommand.confirmationRequestId !== request.requestId || currentCommand.confirmationRequestHash !== confirmationHash) throw operatorError('REQUEST_MISMATCH');
+        return this.grantResult(currentFence, currentCommand, true);
+      }
+      if (currentCommand.state !== 'PREPARED') throw operatorError('STALE_PROPOSAL');
+      const now = new Date();
+      const expiresAt = new Date(Math.min(currentFence.expiresAt.getTime(), currentFence.consentExpiresAt?.getTime() ?? Number.MAX_SAFE_INTEGER));
+      if (expiresAt <= now) throw operatorError('EXPIRED');
+      const updated = await tx.agentOwnerCommand.update({ where: { id: currentCommand.id }, data: {
+        state: 'CONFIRMED', confirmationRequestId: request.requestId, confirmationRequestHash: confirmationHash,
+        grantAt: now, grantExpiresAt: expiresAt, grantControlEpoch: currentFence.controlEpoch,
+      } });
+      return this.grantResult(currentFence, updated, false);
+    }, { isolationLevel: 'Serializable', maxWait: 10_000, timeout: 30_000 }).then((result) => ownerGrantAckSchema.parse(result));
+  }
+
+  async execute(serviceActor: ServiceActor, raw: OwnerExecuteRequest): Promise<OwnerCommandAck> {
+    const request = ownerExecuteRequestSchema.parse(raw);
+    const fence = await this.fence(request.taskId);
+    const actor = this.ownerActor(fence, serviceActor);
+    await this.assertActive(actor);
+    const command = await this.command(fence, request.operationId);
+    this.assertCommandMatches(command, request);
+    if (command.state === 'COMMITTED') {
+      if (command.grantControlEpoch !== request.controlEpoch) throw operatorError('STALE_PROPOSAL');
+      return this.committedAck(fence, command, true);
+    }
+    const profile = fence.kind === 'GOAL_TO_SKILLS' ? await this.currentOperatorProfile() : undefined;
+    this.assertWritableFence(fence, request.controlEpoch);
+    this.assertCurrentPolicy(fence, profile);
+    this.assertConsent(fence, profile);
+    if (command.state === 'UNKNOWN' || fence.status === 'UNCERTAIN') throw operatorError('UNKNOWN_OUTCOME');
+    if (command.state !== 'CONFIRMED') throw operatorError('STALE_PROPOSAL');
+
+    let resultProof: OwnerJournalProof | undefined;
+    let resultReadback: OperatorReadbackOutcome | undefined;
+    const afterReceipt = async (tx: Prisma.TransactionClient, ack: CommandAck, prepared: PreparedSkillsCreate | OwnerArchivePreparation) => {
+      const proof = await this.persistOwnerProof(tx, fence, command, ack, prepared);
+      resultProof = proof;
+      resultReadback = this.readbackFromProof(proof, await this.snapshotInTransaction(tx, actor.userId, ack.planId));
+    };
+    const boundary = (operation: 'CREATE' | 'ARCHIVE'): PersonalCommandBoundary<PreparedSkillsCreate | OwnerArchivePreparation> => ({
+      beforeTransaction: () => this.assertActive(actor),
+      authorize: async (tx, prepared) => {
+        const currentFence = await this.lockFence(tx, request.taskId);
+        const currentCommand = await this.lockCommand(tx, actor.userId, request.commandId);
+        this.assertOwner(currentFence, actor.userId);
+        this.assertWritableFence(currentFence, request.controlEpoch);
+        this.assertCurrentPolicy(currentFence, profile);
+        this.assertConsent(currentFence, profile);
+        if (currentFence.currentOperationId !== request.operationId) throw operatorError('STALE_PROPOSAL');
+        this.assertCommandMatches(currentCommand, request);
+        if (currentCommand.state !== 'CONFIRMED' || currentCommand.grantControlEpoch !== currentFence.controlEpoch
+          || !currentCommand.grantAt || !currentCommand.grantExpiresAt || currentCommand.grantExpiresAt <= new Date()) throw operatorError('STALE_PROPOSAL');
+        if (operation === 'CREATE') {
+          const skills = prepared as PreparedSkillsCreate;
+          if (skills.recipeHash !== currentCommand.recipeHash || skills.effectiveHash !== currentCommand.effectiveHash
+            || skills.sourceFingerprint !== currentCommand.sourceFingerprint) throw operatorError('STALE_PROPOSAL');
+        } else {
+          const archive = prepared as OwnerArchivePreparation;
+          const recipe = currentCommand.recipe as unknown as Extract<OwnerRecipe, { mode: 'ARCHIVE' }>;
+          if (archive.planId !== recipe.planId || archive.revision !== recipe.expectedRevision || archive.status !== 'ACTIVE') throw operatorError('STALE_PROPOSAL');
+          await tx.roadmapProgressState.upsert({ where: { userId: actor.userId }, create: { userId: actor.userId, revision: 0 }, update: {} });
+          await tx.$queryRaw`SELECT user_id FROM roadmap_progress_states WHERE user_id = ${actor.userId} FOR UPDATE`;
+          await tx.$queryRaw`SELECT id FROM personal_roadmaps WHERE id = ${recipe.planId} AND owner_id = ${actor.userId} FOR UPDATE`;
+          const plan = await tx.personalRoadmap.findFirst({ where: { id: recipe.planId, ownerId: actor.userId } });
+          const progress = await tx.roadmapProgressState.findUnique({ where: { userId: actor.userId } });
+          const reviewedStateHash = personalFingerprint({ document: plan?.document, learningState: plan?.learningState, progressRevision: progress?.revision ?? 0 });
+          const projection = currentCommand.projection as { reviewedStateHash?: unknown };
+          if (!plan || plan.status !== 'ACTIVE' || plan.revision !== recipe.expectedRevision || projection.reviewedStateHash !== reviewedStateHash) throw operatorError('STALE_PROPOSAL');
+        }
+        await tx.agentOwnerCommand.update({ where: { id: currentCommand.id }, data: { state: 'APPLYING' } });
+      },
+      afterReceipt,
+    });
+
+    const ack = command.kind === 'SKILLS'
+      ? await this.owner.createSkillsWithBoundary(actor.userId, command.recipe as unknown as SkillsCreateRecipe,
+        boundary('CREATE') as PersonalCommandBoundary<PreparedSkillsCreate>)
+      : await this.owner.archiveWithBoundary(actor.userId, (command.recipe as unknown as Extract<OwnerRecipe, { mode: 'ARCHIVE' }>).planId,
+        this.archiveInput(command.recipe as unknown as Extract<OwnerRecipe, { mode: 'ARCHIVE' }>), boundary('ARCHIVE') as PersonalCommandBoundary<OwnerArchivePreparation>);
+    const currentFence = await this.fence(request.taskId);
+    const currentCommand = await this.command(currentFence, request.operationId);
+    if (currentCommand.state !== 'COMMITTED') {
+      if (ack.replayed) throw operatorError('INTEGRITY_FAILURE', 500);
+      throw operatorError('UNKNOWN_OUTCOME');
+    }
+    const proof = resultProof ?? parseProof(currentCommand.commitProof);
+    const readback = resultReadback ?? (record(currentCommand.readback) ? currentCommand.readback as unknown as OperatorReadbackOutcome : undefined);
+    if (!proof) throw operatorError('INTEGRITY_FAILURE', 500);
+    return this.commandAck(currentFence, currentCommand, { ...ack, replayed: ack.replayed }, proof, readback);
+  }
+
+  async receipt(serviceActor: ServiceActor, raw: OwnerTaskLocator): Promise<OwnerReceiptResult> {
+    const locator = ownerTaskLocatorSchema.parse(raw);
+    const fence = await this.fence(locator.taskId);
+    const actor = this.ownerActor(fence, serviceActor);
+    await this.assertActive(actor);
+    const command = await this.prisma.agentOwnerCommand.findFirst({ where: { taskId: locator.taskId, ownerId: fence.ownerId, commandId: locator.commandId } });
+    if (!command) return ownerReceiptResultSchema.parse({ status: 'NOT_FOUND', commandId: locator.commandId });
+    if (command.state !== 'COMMITTED') return ownerReceiptResultSchema.parse({
+      status: command.state === 'REVOKED' || command.state === 'EXPIRED' ? 'REVOKED' : command.state === 'UNKNOWN' ? 'UNKNOWN' : 'PENDING', commandId: locator.commandId,
+    });
+    const ack = await this.committedAck(fence, command, true);
+    const proof = parseProof(command.commitProof);
+    if (!proof) throw operatorError('INTEGRITY_FAILURE', 500);
+    return ownerReceiptResultSchema.parse({ status: 'COMMITTED', commandId: command.commandId,
+      ownerEpoch: proof.ownerEpoch, proofLocator: this.proofLocator(proof), ack });
+  }
+
+  async readback(serviceActor: ServiceActor, raw: OwnerTaskLocator): Promise<OwnerReadbackResult> {
+    const locator = ownerTaskLocatorSchema.parse(raw);
+    const fence = await this.fence(locator.taskId);
+    const actor = this.ownerActor(fence, serviceActor);
+    await this.assertActive(actor);
+    const command = await this.prisma.agentOwnerCommand.findFirst({ where: { taskId: locator.taskId, ownerId: fence.ownerId, commandId: locator.commandId } });
+    if (!command || command.state !== 'COMMITTED') return ownerReadbackResultSchema.parse({ kind: 'UNKNOWN', reason: 'NO_OWNER_RECEIPT' });
+    const proof = parseProof(command.commitProof);
+    if (!proof) return ownerReadbackResultSchema.parse({ kind: 'INTEGRITY_FAILURE', reason: 'PROOF_INVALID' });
+    const receipt = await this.owner.lookupPersonalReceipt(actor.userId, command.commandId, proof.payloadHash);
+    if (!receipt) return ownerReadbackResultSchema.parse({ kind: 'INTEGRITY_FAILURE', reason: 'PROOF_WITHOUT_RECEIPT' });
+    const current = await this.owner.readVerificationSnapshot(actor.userId, proof.planId);
+    const outcome = verifyOperatorSnapshot(proof, current);
+    await this.prisma.agentOwnerCommand.update({ where: { id: command.id }, data: { readback: operatorJson(outcome) } });
+    return ownerReadbackResultSchema.parse(outcome);
+  }
+
+  async invalidate(intent: VerifiedUserIntent, raw: OwnerInvalidateRequest): Promise<OwnerControlAck> {
+    const request = ownerInvalidateRequestSchema.parse(raw);
+    const actor = this.intentActor(intent, request, 'agent-owner:invalidate', `/internal/agent-owner/tasks/${request.taskId}/invalidate`);
+    const fence = await this.fence(request.taskId);
+    this.assertOwner(fence, actor.userId);
+    await this.assertActive(actor);
+    const hash = personalFingerprint(request);
+    const prior = controlReceipts(fence.controls)[request.requestId];
+    if (prior) {
+      if (prior.hash !== hash) throw operatorError('REQUEST_MISMATCH');
+      return ownerControlAckSchema.parse({ ...prior.result, replayed: true });
+    }
+    const profile = fence.kind === 'GOAL_TO_SKILLS' ? await this.currentOperatorProfile() : undefined;
+    this.assertCurrentPolicy(fence, profile);
+    this.assertConsent(fence, profile);
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const result = await this.prisma.$transaction(async (tx) => {
+      const current = await this.lockFence(tx, request.taskId);
+      this.assertOwner(current, actor.userId);
+      const controls = controlReceipts(current.controls);
+      const prior = controls[request.requestId];
+      if (prior) {
+        if (prior.hash !== hash) throw operatorError('REQUEST_MISMATCH');
+        return ownerControlAckSchema.parse({ ...prior.result, replayed: true });
+      }
+      if (request.controlEpoch !== current.controlEpoch) throw operatorError('STALE_TASK');
+      this.assertCurrentPolicy(current, profile);
+      this.assertConsent(current, profile);
+      if (Object.keys(controls).length >= 32) throw operatorError('QUOTA_EXCEEDED', 429);
+      const currentCommand = current.currentOperationId
+        ? await this.lockOperation(tx, current.taskId, current.ownerId, current.currentOperationId)
+        : null;
+      if (currentCommand?.state === 'COMMITTED') {
+        const result = ownerControlAckSchema.parse({ taskId: request.taskId, requestId: request.requestId, action: request.action,
+          status: 'COMMITTED', expectedTaskRevision: request.expectedTaskRevision, controlEpoch: current.controlEpoch, replayed: false });
+        controls[request.requestId] = { hash, result };
+        await tx.agentOwnerTaskFence.update({ where: { taskId: request.taskId }, data: { controls: operatorJson(controls) } });
+        return result;
+      }
+      if (request.operationId && (current.currentOperationId !== request.operationId
+        || current.currentProposalRevision !== request.proposalRevision)) throw operatorError('STALE_PROPOSAL');
+      const nextEpoch = current.controlEpoch + 1;
+      const uncertain = currentCommand?.state === 'UNKNOWN' || currentCommand?.state === 'APPLYING';
+      if (currentCommand && !uncertain && ['PREPARED', 'CONFIRMED'].includes(currentCommand.state)) {
+        await tx.agentOwnerCommand.update({ where: { id: currentCommand.id }, data: { state: 'REVOKED' } });
+      }
+      const status = uncertain ? 'UNCERTAIN' : request.action === 'CANCEL' ? 'CANCELLED' : 'ACTIVE';
+      const responseStatus = uncertain || request.action !== 'CANCEL' ? 'INVALIDATED' : 'CANCELLED';
+      const result = ownerControlAckSchema.parse({ taskId: request.taskId, requestId: request.requestId, action: request.action,
+        status: responseStatus, expectedTaskRevision: request.expectedTaskRevision, controlEpoch: nextEpoch, replayed: false });
+      controls[request.requestId] = { hash, result };
+      await tx.agentOwnerTaskFence.update({ where: { taskId: request.taskId }, data: { status, controlEpoch: nextEpoch,
+        currentOperationId: currentCommand ? null : current.currentOperationId, controls: operatorJson(controls) } });
+      return result;
+        }, { isolationLevel: 'Serializable', maxWait: 10_000, timeout: 30_000 });
+        return ownerControlAckSchema.parse(result);
+      } catch (error) {
+        if (!transactionConflict(error) || attempt === 2) throw error;
+      }
+    }
+    throw operatorError('REVISION_CONFLICT');
+  }
+
+  async resolveContext(serviceActor: ServiceActor, raw: OwnerResolveContextRequest): Promise<OwnerResolveContextResult> {
+    const request = ownerResolveContextRequestSchema.parse(raw);
+    const actor: TaskActor = { userId: request.actorId, userRole: 'learner', traceId: serviceActor.traceId };
+    await this.assertActive(actor);
+    if (!this.companionContexts) throw operatorError('UNAVAILABLE', 503);
+    const resolution = await this.companionContexts.resolveCompanionContexts(actor, request.refs, AbortSignal.timeout(COMPANION_BOUNDS.retrievalTimeoutMs));
+    if (resolution.rejected.length || resolution.contexts.length !== request.refs.length
+      || resolution.contexts.some((context) => context.providerDisposition !== 'LOCAL_ONLY')) throw operatorError('CONTEXT_UNAVAILABLE');
+    return ownerResolveContextResultSchema.parse({ contexts: resolution.contexts });
+  }
+
+  private async prepareRecipe(ownerId: string, recipe: OwnerRecipe, sourceTaskId: string | null): Promise<PreparedOwnerCommand> {
+    if (recipe.mode === 'SKILLS') {
+      if (recipe.skills.length > 3 || recipe.skills.some((skill) => skill.catalogRef?.kind !== 'ROADMAP')) throw operatorError('OUTSIDE_SCOPE', 403);
+      const draft = await this.owner.prepareSkillsCreate(ownerId, { commandId: recipe.commandId, title: recipe.title, skills: recipe.skills });
+      if (draft.gaps.length) throw operatorError('OUTSIDE_SCOPE', 403);
+      if (draft.recipe.sourceFingerprint !== recipe.sourceFingerprint) throw operatorError('STALE_PROPOSAL');
+      return { recipe: draft.recipe, preview: { kind: 'SKILLS', title: draft.projection.title, document: draft.projection.document,
+        publicSources: draft.publicSources, impacts: draft.impacts, gaps: draft.gaps }, projection: {
+        nativeProjection: draft.projection, publicSources: draft.publicSources, impacts: draft.impacts, gaps: draft.gaps,
+      },
+        sourceFingerprint: draft.sourceFingerprint, recipeHash: draft.recipeHash, effectiveHash: draft.effectiveHash,
+        documentHash: draft.documentHash, initStateHash: draft.initStateHash };
+    }
+    const sourceTask = sourceTaskId ? await this.prisma.agentOwnerCommand.findFirst({ where: { ownerId, taskId: sourceTaskId,
+      kind: 'SKILLS', state: 'COMMITTED', commitProof: { path: ['planId'], equals: recipe.planId } } }) : null;
+    const sourceProof = parseProof(sourceTask?.commitProof);
+    if (!sourceProof || sourceProof.planId !== recipe.planId) throw operatorError('OUTSIDE_SCOPE', 403);
+    const snapshot = await this.owner.readVerificationSnapshot(ownerId, recipe.planId);
+    if (snapshot.status !== 'ACTIVE' || snapshot.planRevision !== recipe.expectedRevision) throw operatorError('STALE_PROPOSAL');
+    const reviewedStateHash = personalFingerprint({ document: snapshot.document, learningState: snapshot.learningState, progressRevision: snapshot.progressRevision });
+    const sourceFingerprint = personalFingerprint({ planId: snapshot.planId, title: snapshot.title, status: snapshot.status,
+      revision: snapshot.planRevision, reviewedStateHash });
+    const projection = { planId: snapshot.planId, title: snapshot.title, revision: snapshot.planRevision, status: snapshot.status,
+      reviewedStateHash, sourceTaskId: sourceProof.taskId };
+    const original = sourceProof;
+    const changesSinceCreate = {
+      documentChanged: personalFingerprint(snapshot.document) !== original.documentHash,
+      localStateChanged: personalFingerprint(snapshot.learningState) !== original.initStateHash,
+      learningProgressChanged: snapshot.progressRevision > original.progressRevision,
+      titleChanged: snapshot.title !== original.title,
+    };
+    const recipeHash = personalFingerprint(recipe);
+    const effectiveHash = personalFingerprint({ sourceFingerprint, projection });
+    return { recipe, preview: { kind: 'ARCHIVE', planId: recipe.planId, title: snapshot.title, status: snapshot.status,
+      revision: snapshot.planRevision, changesSinceCreate }, projection: { ...projection, changesSinceCreate }, sourceFingerprint, recipeHash, effectiveHash,
+      documentHash: personalFingerprint(snapshot.document), initStateHash: personalFingerprint(snapshot.learningState) };
+  }
+
+  private proposalView(fence: AgentOwnerTaskFence, command: AgentOwnerCommand): OwnerPreparedProposal {
+    const preview = command.kind === 'SKILLS' ? this.skillsPreview(command) : this.archivePreview(command);
+    return { taskId: command.taskId, operationId: command.operationId, proposalRevision: command.proposalRevision,
+      controlEpoch: fence.controlEpoch, commandId: command.commandId, sourceFingerprint: command.sourceFingerprint,
+      recipeHash: command.recipeHash, effectiveHash: command.effectiveHash, documentHash: command.documentHash,
+      initStateHash: command.initStateHash, expiresAt: this.commandExpiry(fence).toISOString(), preview };
+  }
+
+  private skillsPreview(command: AgentOwnerCommand): OwnerPreparedProposal['preview'] {
+    const stored = command.projection as unknown as { nativeProjection: PreparedSkillsCreate['projection'];
+      publicSources: PreparedSkillsCreate['publicSources']; impacts: PreparedSkillsCreate['impacts']; gaps: PreparedSkillsCreate['gaps'] };
+    return { kind: 'SKILLS', title: stored.nativeProjection.title, document: stored.nativeProjection.document,
+      publicSources: stored.publicSources, impacts: stored.impacts, gaps: stored.gaps };
+  }
+
+  private archivePreview(command: AgentOwnerCommand): OwnerPreparedProposal['preview'] {
+    const stored = command.projection as { planId: string; title: string; status: 'ACTIVE' | 'ARCHIVED'; revision: number;
+      changesSinceCreate: { documentChanged: boolean; localStateChanged: boolean; learningProgressChanged: boolean; titleChanged: boolean } };
+    return { kind: 'ARCHIVE', planId: stored.planId, title: stored.title, status: stored.status, revision: stored.revision,
+      changesSinceCreate: stored.changesSinceCreate };
+  }
+
+  private async revalidate(command: AgentOwnerCommand): Promise<void> {
+    const fence = await this.fence(command.taskId);
+    const prepared = await this.prepareRecipe(command.ownerId, command.recipe as unknown as OwnerRecipe, fence.sourceTaskId);
+    if (prepared.recipeHash !== command.recipeHash || prepared.effectiveHash !== command.effectiveHash
+      || prepared.sourceFingerprint !== command.sourceFingerprint) throw operatorError('STALE_PROPOSAL');
+  }
+
+  private async persistOwnerProof(tx: Prisma.TransactionClient, fence: AgentOwnerTaskFence, command: AgentOwnerCommand,
+    ack: CommandAck, prepared: PreparedSkillsCreate | OwnerArchivePreparation): Promise<OwnerJournalProof> {
+    const plan = await tx.personalRoadmap.findFirst({ where: { id: ack.planId, ownerId: fence.ownerId } });
+    if (!plan) throw operatorError('INTEGRITY_FAILURE', 500);
+    const progress = await tx.roadmapProgressState.findUnique({ where: { userId: fence.ownerId } });
+    const payloadHash = this.nativePayloadHash(fence.ownerId, command);
+    const proof: OwnerJournalProof = { ownerId: fence.ownerId, taskId: fence.taskId, operationId: command.operationId, planId: plan.id,
+      planRevision: ack.revision, progressRevision: progress?.revision ?? 0, title: plan.title, status: plan.status,
+      documentHash: personalFingerprint(plan.document), initStateHash: personalFingerprint(plan.learningState),
+      recipeHash: command.recipeHash, effectiveHash: command.effectiveHash, commandId: command.commandId, payloadHash,
+      ownerEpoch: command.grantControlEpoch ?? fence.controlEpoch };
+    if (prepared && 'projection' in prepared) {
+      if (personalFingerprint({ sourceFingerprint: prepared.sourceFingerprint, projection: {
+        title: plan.title, status: plan.status, revision: plan.revision, sourceRoadmapId: plan.sourceRoadmapId,
+        document: plan.document, learningState: plan.learningState,
+      } }) !== prepared.effectiveHash) throw operatorError('INTEGRITY_FAILURE', 500);
+    }
+    const snapshot = { ownerId: fence.ownerId, planId: plan.id, title: plan.title, status: plan.status, planRevision: plan.revision,
+      sourceRoadmapId: plan.sourceRoadmapId, document: plan.document, learningState: plan.learningState, progressRevision: progress?.revision ?? 0 };
+    const readback = verifyOperatorSnapshot(proof, snapshot);
+    await tx.agentOwnerCommand.update({ where: { id: command.id }, data: {
+      state: 'COMMITTED', nativeReceiptRef: command.commandId, commitProof: operatorJson(proof), readback: operatorJson(readback),
+    } });
+    await tx.agentOwnerTaskFence.update({ where: { taskId: fence.taskId }, data: { status: 'CLOSED' } });
+    return proof;
+  }
+
+  private readbackFromProof(proof: OwnerJournalProof, snapshot: Awaited<ReturnType<AgentOwnerService['snapshotInTransaction']>>) {
+    return verifyOperatorSnapshot(proof, snapshot);
+  }
+
+  private async snapshotInTransaction(tx: Prisma.TransactionClient, ownerId: string, planId: string) {
+    const plan = await tx.personalRoadmap.findFirst({ where: { id: planId, ownerId } });
+    if (!plan) throw operatorError('INTEGRITY_FAILURE', 500);
+    const progress = await tx.roadmapProgressState.findUnique({ where: { userId: ownerId } });
+    return { ownerId, planId: plan.id, title: plan.title, status: plan.status, planRevision: plan.revision,
+      sourceRoadmapId: plan.sourceRoadmapId, document: plan.document, learningState: plan.learningState, progressRevision: progress?.revision ?? 0 };
+  }
+
+  private async committedAck(fence: AgentOwnerTaskFence, command: AgentOwnerCommand, replayed: boolean): Promise<OwnerCommandAck> {
+    const proof = parseProof(command.commitProof);
+    if (!proof || proof.ownerId !== fence.ownerId || proof.taskId !== fence.taskId || proof.commandId !== command.commandId) throw operatorError('INTEGRITY_FAILURE', 500);
+    const receipt = await this.owner.lookupPersonalReceipt(fence.ownerId, command.commandId, proof.payloadHash);
+    if (!receipt) throw operatorError('INTEGRITY_FAILURE', 500);
+    return this.commandAck(fence, command, { ...receipt, replayed }, proof,
+      record(command.readback) ? command.readback as unknown as OperatorReadbackOutcome : undefined);
+  }
+
+  private commandAck(fence: AgentOwnerTaskFence, command: AgentOwnerCommand, ack: CommandAck, proof: OwnerJournalProof,
+    readback?: OperatorReadbackOutcome): OwnerCommandAck {
+    return ownerCommandAckSchema.parse({ ...ack, ownerEpoch: proof.ownerEpoch, proofLocator: this.proofLocator(proof), ...(readback ? { readback } : {}) });
+  }
+
+  private async command(fence: AgentOwnerTaskFence, operationId: string): Promise<AgentOwnerCommand> {
+    const command = await this.prisma.agentOwnerCommand.findFirst({ where: { taskId: fence.taskId, ownerId: fence.ownerId, operationId } });
+    if (!command) throw operatorError('NOT_FOUND', 404);
+    return command;
+  }
+
+  private async fence(taskId: string): Promise<AgentOwnerTaskFence> {
+    const fence = await this.prisma.agentOwnerTaskFence.findUnique({ where: { taskId } });
+    if (!fence) throw operatorError('NOT_FOUND', 404);
+    return fence;
+  }
+
+  private ownerActor(fence: AgentOwnerTaskFence, serviceActor: ServiceActor): TaskActor {
+    return { userId: fence.ownerId, userRole: 'learner', traceId: serviceActor.traceId };
+  }
+
+  private intentActor(intent: VerifiedUserIntent, request: { taskId: string; requestId: string }, purpose: string, path: string): TaskActor {
+    if (intent.actorId === '' || intent.taskId !== request.taskId || intent.requestId !== request.requestId
+      || intent.purpose !== purpose || intent.method !== 'POST' || intent.path !== path
+      || hashSignedBody(intent.body) !== intent.bodyHash || hashSignedBody(request) !== intent.bodyHash) throw operatorError('UNAUTHENTICATED', 401);
+    return { userId: intent.actorId, userRole: 'learner', traceId: intent.requestId };
+  }
+
+  private assertOwner(fence: AgentOwnerTaskFence, ownerId: string): void {
+    if (fence.ownerId !== ownerId) throw operatorError('NOT_FOUND', 404);
+  }
+
+  private assertPolicyReady(): void {
+    if (!this.policy.enabled || !this.policy.allowApply || this.policy.taskTtlMs <= 0) throw operatorError('UNAVAILABLE', 503);
+  }
+
+  private async currentOperatorProfile(): Promise<AiCapabilityProfile> {
+    if (!this.getOperatorProfile) throw operatorError('UNAVAILABLE', 503);
+    try { return await this.getOperatorProfile(); }
+    catch { throw operatorError('UNAVAILABLE', 503); }
+  }
+
+  private assertCurrentProfile(profile: AiCapabilityProfile): void {
+    if (profile.capability !== 'operator-decision' || !profile.enabled || !profile.configured || !profile.termsVersion) {
+      throw operatorError('UNAVAILABLE', 503);
+    }
+  }
+
+  private assertCurrentPolicy(fence: AgentOwnerTaskFence, profile?: AiCapabilityProfile): void {
+    this.assertPolicyReady();
+    if (fence.manifestVersion !== this.policy.manifestVersion || fence.policyVersion !== this.policy.version) throw operatorError('CONSENT_STALE');
+    if (fence.kind === 'GOAL_TO_SKILLS') {
+      if (!profile) throw operatorError('UNAVAILABLE', 503);
+      this.assertCurrentProfile(profile);
+      if (fence.profileVersion !== profile.profileVersion) throw operatorError('CONSENT_STALE');
+    } else if (fence.profileVersion !== this.policy.profileVersion) throw operatorError('CONSENT_STALE');
+  }
+
+  private assertConsent(fence: AgentOwnerTaskFence, profile?: AiCapabilityProfile, now = new Date()): void {
+    if (fence.consentExpiresAt && fence.consentExpiresAt <= now) throw operatorError('CONSENT_STALE');
+    if (fence.kind === 'GOAL_TO_SKILLS' && (!profile || fence.consentTermsVersion !== profile.termsVersion
+      || fence.consentProfileVersion !== profile.profileVersion)) throw operatorError('CONSENT_STALE');
+  }
+
+  private assertWritableFence(fence: AgentOwnerTaskFence, epoch: number, now = new Date()): void {
+    if (fence.controlEpoch !== epoch || !['ADMITTED', 'ACTIVE'].includes(fence.status)) throw operatorError('STALE_TASK');
+    if (fence.expiresAt <= now) throw operatorError('EXPIRED');
+  }
+
+  private commandExpiry(fence: AgentOwnerTaskFence): Date {
+    return new Date(Math.min(fence.expiresAt.getTime(), fence.consentExpiresAt?.getTime() ?? Number.MAX_SAFE_INTEGER));
+  }
+
+  private admissionResult(fence: AgentOwnerTaskFence, replayed: boolean): OwnerAdmission {
+    return ownerAdmissionSchema.parse({ taskId: fence.taskId, requestId: fence.requestId, status: 'QUEUED',
+      controlEpoch: fence.controlEpoch, expiresAt: fence.expiresAt.toISOString(), replayed });
+  }
+
+  private admissionReplay(fence: AgentOwnerTaskFence, request: OwnerAdmissionRequest): OwnerAdmission {
+    if (fence.taskId !== request.taskId || fence.requestHash !== request.requestHash || fence.kind !== request.kind
+      || fence.profileVersion !== (request.kind === 'GOAL_TO_SKILLS' ? request.profileVersion : this.policy.profileVersion)
+      || fence.sourceTaskId !== (request.kind === 'ARCHIVE_CREATED_PLAN' ? request.sourceTaskId : null)
+      || fence.consentTermsVersion !== (request.kind === 'GOAL_TO_SKILLS' ? request.consent.termsVersion : null)) throw operatorError('REQUEST_MISMATCH');
+    return this.admissionResult(fence, true);
+  }
+
+  private grantResult(fence: AgentOwnerTaskFence, command: AgentOwnerCommand, replayed: boolean): OwnerGrantAck {
+    if (!command.grantExpiresAt || !command.grantControlEpoch) throw operatorError('INTEGRITY_FAILURE', 500);
+    return { taskId: fence.taskId, requestId: command.confirmationRequestId!, operationId: command.operationId,
+      proposalRevision: command.proposalRevision, controlEpoch: command.grantControlEpoch,
+      expiresAt: command.grantExpiresAt.toISOString(), replayed };
+  }
+
+  private assertCommandMatches(command: AgentOwnerCommand, request: OwnerConfirmRequest | OwnerExecuteRequest): void {
+    if (('commandId' in request && command.commandId !== request.commandId)
+      || command.operationId !== request.operationId || command.proposalRevision !== request.proposalRevision
+      || command.recipeHash !== request.recipeHash || command.effectiveHash !== request.effectiveHash
+      || command.taskId !== request.taskId) throw operatorError('STALE_PROPOSAL');
+  }
+
+  private async lockFence(tx: Prisma.TransactionClient, taskId: string): Promise<AgentOwnerTaskFence> {
+    await tx.$queryRaw`SELECT task_id FROM agent_owner_task_fences WHERE task_id = ${taskId} FOR UPDATE`;
+    const fence = await tx.agentOwnerTaskFence.findUnique({ where: { taskId } });
+    if (!fence) throw operatorError('NOT_FOUND', 404);
+    return fence;
+  }
+
+  private async lockCommand(tx: Prisma.TransactionClient, ownerId: string, commandId: string): Promise<AgentOwnerCommand> {
+    await tx.$queryRaw`SELECT id FROM agent_owner_commands WHERE owner_id = ${ownerId} AND command_id = ${commandId} FOR UPDATE`;
+    const command = await tx.agentOwnerCommand.findUnique({ where: { ownerId_commandId: { ownerId, commandId } } });
+    if (!command) throw operatorError('NOT_FOUND', 404);
+    return command;
+  }
+
+  private async lockOperation(tx: Prisma.TransactionClient, taskId: string, ownerId: string, operationId: string): Promise<AgentOwnerCommand> {
+    await tx.$queryRaw`SELECT id FROM agent_owner_commands WHERE task_id = ${taskId} AND operation_id = ${operationId} FOR UPDATE`;
+    const command = await tx.agentOwnerCommand.findFirst({ where: { taskId, ownerId, operationId } });
+    if (!command) throw operatorError('NOT_FOUND', 404);
+    return command;
+  }
+
+  private proofLocator(proof: OwnerJournalProof): string {
+    return personalFingerprint({ ownerId: proof.ownerId, taskId: proof.taskId, commandId: proof.commandId, payloadHash: proof.payloadHash });
+  }
+
+  private nativePayloadHash(ownerId: string, command: AgentOwnerCommand): string {
+    if (command.kind === 'SKILLS') return personalCommandHash(ownerId, 'CREATE', null, command.recipe);
+    const recipe = command.recipe as unknown as Extract<OwnerRecipe, { mode: 'ARCHIVE' }>;
+    return personalCommandHash(ownerId, 'ARCHIVE', recipe.planId, this.archiveInput(recipe));
+  }
+
+  private archiveInput(recipe: Extract<OwnerRecipe, { mode: 'ARCHIVE' }>) {
+    return { commandId: recipe.commandId, expectedRevision: recipe.expectedRevision };
+  }
+
+}

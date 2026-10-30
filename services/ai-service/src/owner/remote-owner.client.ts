@@ -1,0 +1,142 @@
+import {
+  createServiceAuthHeaders,
+  fetchBounded,
+  selectServiceAuthKey,
+} from '@lms/nestjs-common';
+import {
+  ownerAdmissionSchema,
+  ownerCommandAckSchema,
+  ownerControlAckSchema,
+  ownerGrantAckSchema,
+  ownerPreparedProposalSchema,
+  ownerReadbackResultSchema,
+  ownerReceiptResultSchema,
+  ownerResolveContextResultSchema,
+  type OwnerAdmission,
+  type OwnerAdmissionRequest,
+  type OwnerCommandAck,
+  type OwnerConfirmRequest,
+  type OwnerExecuteRequest,
+  type OwnerGrantAck,
+  type OwnerInvalidateRequest,
+  type OwnerPreparedProposal,
+  type OwnerPrepareRequest,
+  type OwnerReadbackResult,
+  type OwnerReceiptResult,
+  type OwnerResolveContextRequest,
+  type OwnerResolveContextResult,
+} from '@lms/types';
+
+const OWNER_TIMEOUT_MS = 8_000;
+const CONTEXT_TIMEOUT_MS = 3_000;
+const OWNER_RESPONSE_BYTES = 512 * 1024;
+
+export class RemoteOwnerError extends Error {
+  constructor(readonly code: string, readonly status: number) {
+    super(code);
+    this.name = 'RemoteOwnerError';
+  }
+}
+
+type Trace = { traceId: string };
+
+function serviceKey(scope: string, purpose: string) {
+  const key = selectServiceAuthKey(process.env.SERVICE_CLIENT_AUTH_KEYS, 'ai-service', 'learning-service', scope, purpose);
+  if (!key) throw new RemoteOwnerError('UNAVAILABLE', 503);
+  return key;
+}
+
+function errorCode(status: number, value: unknown): string {
+  if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
+    const data = (value as Record<string, unknown>).data;
+    if (typeof data === 'object' && data !== null && !Array.isArray(data)) {
+      const reason = (data as Record<string, unknown>).reason;
+      if (typeof reason === 'string' && /^[A-Z_]{2,40}$/u.test(reason)) return reason;
+    }
+  }
+  return status === 404 ? 'NOT_FOUND' : status === 409 ? 'STALE_TASK' : 'UNAVAILABLE';
+}
+
+export class RemoteOwnerClient {
+  private readonly baseUrl = (process.env.LEARNING_SERVICE_URL || 'http://localhost:3006').replace(/\/$/u, '');
+
+  private async request<T>(input: {
+    method: 'GET' | 'POST'; path: string; requestId: string; purpose: string; scope: string;
+    body?: unknown; traceId: string; signal?: AbortSignal; timeoutMs?: number; intentProof?: string;
+  }, parse: (value: unknown) => T): Promise<T> {
+    const key = serviceKey(input.scope, input.purpose);
+    const deadlineAt = Date.now() + (input.timeoutMs ?? OWNER_TIMEOUT_MS);
+    const headers = {
+      ...createServiceAuthHeaders(key, { method: input.method, path: input.path, body: input.body,
+        requestId: input.requestId, purpose: input.purpose }),
+      'content-type': 'application/json', 'x-trace-id': input.traceId,
+      ...(input.intentProof ? { 'x-service-intent': input.intentProof } : {}),
+    };
+    let response: Response;
+    try {
+      response = await fetchBounded(`${this.baseUrl}${input.path}`, {
+        method: input.method, headers, ...(input.body === undefined ? {} : { body: JSON.stringify(input.body) }), signal: input.signal,
+      }, { deadlineAt, maxRequestBytes: 65_536, maxResponseBytes: OWNER_RESPONSE_BYTES });
+    } catch {
+      throw new RemoteOwnerError('UNAVAILABLE', 503);
+    }
+    let envelope: unknown;
+    try { envelope = await response.json(); } catch { throw new RemoteOwnerError('UNAVAILABLE', response.status || 503); }
+    if (!response.ok || !isOwnerEnvelope(envelope, response.status)) throw new RemoteOwnerError(errorCode(response.status, envelope), response.status || 503);
+    try { return parse(envelope.data); } catch { throw new RemoteOwnerError('INTEGRITY_FAILURE', 503); }
+  }
+
+  admit(input: OwnerAdmissionRequest, trace: Trace, userIntentProof: string) {
+    const path = '/internal/agent-owner/tasks/admit';
+    return this.request({ method: 'POST', path, requestId: input.requestId, purpose: 'agent-owner:admit', scope: 'agent-owner:admit',
+      body: input, traceId: trace.traceId, intentProof: userIntentProof }, value => ownerAdmissionSchema.parse(value));
+  }
+
+  prepare(input: OwnerPrepareRequest, trace: Trace) {
+    const path = `/internal/agent-owner/tasks/${encodeURIComponent(input.taskId)}/prepare`;
+    return this.request({ method: 'POST', path, requestId: input.taskId, purpose: 'agent-owner:prepare', scope: 'agent-owner:prepare',
+      body: input, traceId: trace.traceId }, value => ownerPreparedProposalSchema.parse(value));
+  }
+
+  confirm(input: OwnerConfirmRequest, trace: Trace, userIntentProof: string) {
+    const path = `/internal/agent-owner/tasks/${encodeURIComponent(input.taskId)}/confirm`;
+    return this.request({ method: 'POST', path, requestId: input.requestId, purpose: 'agent-owner:confirm', scope: 'agent-owner:confirm',
+      body: input, traceId: trace.traceId, intentProof: userIntentProof }, value => ownerGrantAckSchema.parse(value));
+  }
+
+  execute(input: OwnerExecuteRequest, trace: Trace) {
+    const path = `/internal/agent-owner/tasks/${encodeURIComponent(input.taskId)}/execute`;
+    return this.request({ method: 'POST', path, requestId: input.commandId, purpose: 'agent-owner:execute', scope: 'agent-owner:execute',
+      body: input, traceId: trace.traceId }, value => ownerCommandAckSchema.parse(value));
+  }
+
+  receipt(taskId: string, commandId: string, trace: Trace) {
+    const path = `/internal/agent-owner/tasks/${encodeURIComponent(taskId)}/commands/${encodeURIComponent(commandId)}`;
+    return this.request({ method: 'GET', path, requestId: taskId, purpose: 'agent-owner:receipt', scope: 'agent-owner:receipt',
+      traceId: trace.traceId }, value => ownerReceiptResultSchema.parse(value));
+  }
+
+  readback(task: Trace, taskId: string, commandId: string) {
+    const path = `/internal/agent-owner/tasks/${encodeURIComponent(taskId)}/commands/${encodeURIComponent(commandId)}/readback`;
+    return this.request({ method: 'GET', path, requestId: taskId, purpose: 'agent-owner:readback', scope: 'agent-owner:readback',
+      traceId: task.traceId }, value => ownerReadbackResultSchema.parse(value));
+  }
+
+  invalidate(input: OwnerInvalidateRequest, trace: Trace, userIntentProof: string) {
+    const path = `/internal/agent-owner/tasks/${encodeURIComponent(input.taskId)}/invalidate`;
+    return this.request({ method: 'POST', path, requestId: input.requestId, purpose: 'agent-owner:invalidate', scope: 'agent-owner:invalidate',
+      body: input, traceId: trace.traceId, intentProof: userIntentProof }, value => ownerControlAckSchema.parse(value));
+  }
+
+  resolveContext(input: OwnerResolveContextRequest, trace: Trace, signal?: AbortSignal) {
+    const path = '/internal/agent-owner/contexts/resolve';
+    return this.request({ method: 'POST', path, requestId: input.actorId, purpose: 'agent-owner:context', scope: 'agent-owner:context',
+      body: input, traceId: trace.traceId, signal, timeoutMs: CONTEXT_TIMEOUT_MS }, value => ownerResolveContextResultSchema.parse(value));
+  }
+}
+
+function isOwnerEnvelope(value: unknown, status: number): value is { success: true; code: number; data: unknown } {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    && (value as Record<string, unknown>).success === true && (value as Record<string, unknown>).code === status
+    && Object.prototype.hasOwnProperty.call(value, 'data');
+}

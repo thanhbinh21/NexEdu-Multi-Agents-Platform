@@ -27,6 +27,8 @@ describe('runtime environment ownership', () => {
       PATH: 'system-path', INTERNAL_SERVICE_SECRET: 'shared-fixture', NODE_ENV: 'development',
       DATABASE_URL: 'generic', DIRECT_URL: 'generic-direct', DIRECT_URL_COURSE: 'foreign',
       DATABASE_URL_COMMUNITY: 'obsolete', DATABASE_URL_COURSE_v2: 'staging',
+      SERVICE_AUTH_KEYS: 'auth-signing-fixture', SERVICE_AUTH_AUDIENCE: 'auth-service',
+      SERVICE_INTENT_KEYS: 'learning-intent-fixture', SERVICE_INTENT_AUDIENCE: 'learning-service',
     })).toEqual({ PATH: 'system-path', INTERNAL_SERVICE_SECRET: 'shared-fixture', NODE_ENV: 'development' });
   });
 
@@ -54,5 +56,58 @@ describe('runtime environment ownership', () => {
       GOOGLE_CLIENT_SECRET: 'auth-fixture', SMTP_PASS: 'notification-fixture', TRANSCRIPT_WORKER_ENABLED: 'false', COURSE_METADATA_FREE_TIER_CONFIRMED: 'false' };
     expect(ownerCommandEnvironment('learning', env)).toEqual({ GEMINI_API_KEY: env.GEMINI_API_KEY });
     expect(ownerCommandEnvironment('course', env)).toEqual({ COURSE_METADATA_FREE_TIER_CONFIRMED: 'false' });
+  });
+
+  it('keeps AI provider credentials available to both owners during the controlled cutover window', () => {
+    const env = {
+      GEMINI_API_KEY: 'fixture-key',
+      NEXEDU_GEMINI_PROJECTS_JSON: '[]',
+      DATABASE_URL_AI: 'ai-db-fixture',
+      DIRECT_URL_AI: 'ai-direct-fixture',
+      DATABASE_URL: 'unscoped-db-fixture',
+      DIRECT_URL: 'unscoped-direct-fixture',
+      DATABASE_URL_LEARNING: 'learning-db-fixture',
+    };
+    expect(ownerCommandEnvironment('learning', env)).toMatchObject({
+      GEMINI_API_KEY: env.GEMINI_API_KEY,
+      NEXEDU_GEMINI_PROJECTS_JSON: env.NEXEDU_GEMINI_PROJECTS_JSON,
+    });
+    expect(ownerCommandEnvironment('ai', env)).toMatchObject({
+      GEMINI_API_KEY: env.GEMINI_API_KEY,
+      NEXEDU_GEMINI_PROJECTS_JSON: env.NEXEDU_GEMINI_PROJECTS_JSON,
+      DATABASE_URL_AI: env.DATABASE_URL_AI,
+    });
+    expect(ownerCommandEnvironment('ai', env).DIRECT_URL_AI).toBeUndefined();
+    expect(ownerCommandEnvironment('ai', env).DATABASE_URL_LEARNING).toBeUndefined();
+    expect(ownerCommandEnvironment('ai', env).DATABASE_URL).toBeUndefined();
+    expect(ownerCommandEnvironment('ai', env).DIRECT_URL).toBeUndefined();
+  });
+
+  it('does not forward an owner direct URL from the parent environment to the AI runtime', () => {
+    const env = ownerCommandEnvironment('ai', {
+      DATABASE_URL_AI: 'runtime-pooler-fixture',
+      DIRECT_URL_AI: 'owner-direct-fixture',
+      DATABASE_URL: 'generic-fixture',
+      DIRECT_URL: 'generic-direct-fixture',
+      DATABASE_URL_LEARNING: 'learning-fixture',
+    });
+    expect(env).toEqual({ DATABASE_URL_AI: 'runtime-pooler-fixture' });
+  });
+
+  it('keeps generic service signing keys out of owner and orchestration environments', () => {
+    const env = {
+      SERVICE_AUTH_KEYS: 'auth-fixture', SERVICE_AUTH_AUDIENCE: 'auth-service',
+      SERVICE_INTENT_KEYS: 'learning-fixture', SERVICE_INTENT_AUDIENCE: 'learning-service',
+    };
+    for (const owner of ['ai', 'learning', 'course', 'auth']) {
+      expect(ownerCommandEnvironment(owner, env)).toEqual({});
+    }
+    expect(serviceOrchestrationEnvironment(env)).toEqual({});
+  });
+
+  it('allows the AI owner to receive the shared quota Redis URL', () => {
+    const env = { CACHE_REDIS_URL: 'redis-fixture' };
+    expect(ownerCommandEnvironment('ai', env)).toEqual(env);
+    expect(ownerCommandEnvironment('auth', env)).toEqual({});
   });
 });

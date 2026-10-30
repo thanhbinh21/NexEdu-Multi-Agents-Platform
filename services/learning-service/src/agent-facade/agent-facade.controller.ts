@@ -1,0 +1,726 @@
+import { randomUUID } from 'node:crypto';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Header,
+  HttpException,
+  HttpStatus,
+  Param,
+  Post,
+  Query,
+  Req,
+  Res,
+  UseGuards,
+} from '@nestjs/common';
+import { z } from 'zod';
+import {
+  AuthGuard,
+  canonicalRole,
+  deriveAgentTaskId,
+  InternalGuard,
+  InternalScopes,
+  readTraceId,
+  serviceBodyHash,
+  type InternalScope,
+  type VerifiedUserIntent,
+} from '@lms/nestjs-common';
+import {
+  cancelCompanionTurnRequestSchema,
+  cancelOperatorTaskInputSchema,
+  companionRoadmapActionRequestSchema,
+  confirmOperatorTaskInputSchema,
+  createCompanionConversationRequestSchema,
+  createCompanionTurnRequestSchema,
+  recoverOperatorTaskInputSchema,
+  respondOperatorTaskInputSchema,
+  revealCompanionPracticeRequestSchema,
+  reviseOperatorProposalInputSchema,
+  sendOperatorMessageInputSchema,
+  startOperatorTaskInputSchema,
+  type ApiResponse,
+  type OwnerAdmission,
+} from '@lms/types';
+import { AgentAccountGuard } from '../auth/active-account.guard.js';
+import { readHeaderValue, type Request, type Response } from '../common/http.js';
+import { PersonalRoadmapError } from '../roadmap/personal-roadmap-command.js';
+import { AgentOwnerService } from '../agent-owner/agent-owner.service.js';
+import { AgentAiClient, AgentAiClientError, type FacadeActor } from './ai-client.js';
+
+function actorFrom(req: Request): FacadeActor {
+  const userId = req.user?.userId ?? readHeaderValue(req.headers['x-user-id']);
+  const userRole = canonicalRole(req.user?.userRole ?? readHeaderValue(req.headers['x-user-role']));
+  const traceId = readTraceId(req.headers);
+  if (!userId) throw new HttpException({ success: false, code: 401, message: 'Unauthenticated', data: { reason: 'UNAUTHENTICATED' }, trace_id: traceId }, 401);
+  return { userId, userRole, traceId };
+}
+
+function userIntentFor(actorId: string, taskId: string, requestId: string, purpose: string, path: string, body: unknown): VerifiedUserIntent {
+  const now = Math.floor(Date.now() / 1000);
+  return {
+    keyId: 'learning-facade',
+    issuer: 'learning-service',
+    audience: 'learning-service',
+    method: 'POST',
+    path,
+    body,
+    requestId,
+    purpose,
+    bodyHash: serviceBodyHash(body),
+    issuedAt: now,
+    expiresAt: now + 60,
+    actorId,
+    taskId,
+  };
+}
+
+function handleFacadeError(error: unknown, traceId: string): never {
+  if (error instanceof HttpException) throw error;
+  if (error instanceof AgentAiClientError) {
+    throw new HttpException(
+      {
+        success: false,
+        code: error.statusCode,
+        message: 'Dịch vụ Agent không thể hoàn tất yêu cầu.',
+        data: { reason: error.code },
+        trace_id: traceId,
+      },
+      error.statusCode,
+    );
+  }
+  if (error instanceof PersonalRoadmapError) {
+    throw new HttpException(
+      {
+        success: false,
+        code: error.statusCode,
+        message: error.message,
+        data: { reason: error.code },
+        trace_id: traceId,
+      },
+      error.statusCode,
+    );
+  }
+  if (error instanceof z.ZodError) {
+    throw new HttpException(
+      {
+        success: false,
+        code: HttpStatus.BAD_REQUEST,
+        message: 'Yêu cầu không đúng định dạng.',
+        data: { reason: 'INVALID_INPUT' },
+        trace_id: traceId,
+      },
+      HttpStatus.BAD_REQUEST,
+    );
+  }
+  throw new HttpException(
+    {
+      success: false,
+      code: HttpStatus.SERVICE_UNAVAILABLE,
+      message: 'Dịch vụ Agent hiện chưa sẵn sàng.',
+      data: { reason: 'UNAVAILABLE' },
+      trace_id: traceId,
+    },
+    HttpStatus.SERVICE_UNAVAILABLE,
+  );
+}
+
+@Controller('api/learning-operator')
+@UseGuards(AuthGuard, AgentAccountGuard)
+export class LearningOperatorFacadeController {
+  constructor(
+    private readonly ai: AgentAiClient,
+    private readonly owners: AgentOwnerService,
+  ) {}
+
+  @Get('capabilities')
+  @Header('Cache-Control', 'private, no-store')
+  async capabilities(@Req() req: Request, @Res() res: Response) {
+    const actor = actorFrom(req);
+    try {
+      const data = await this.ai.request({
+        method: 'GET',
+        path: '/internal/learning-operator/capabilities',
+        requestId: randomUUID(),
+        purpose: 'ai:operator:use',
+        scope: 'ai:operator:use',
+        actor,
+      });
+      return res.status(200).json({ success: true, code: 200, message: 'Operator capabilities loaded', data, trace_id: actor.traceId });
+    } catch (error) {
+      return handleFacadeError(error, actor.traceId);
+    }
+  }
+
+  @Post('tasks')
+  @Header('Cache-Control', 'private, no-store')
+  async start(@Req() req: Request, @Res() res: Response, @Body() body: unknown) {
+    const actor = actorFrom(req);
+    try {
+      const input = startOperatorTaskInputSchema.parse(body);
+      const taskId = deriveAgentTaskId(actor.userId, input.requestId);
+      const admissionPayload = input.kind === 'GOAL_TO_SKILLS'
+        ? {
+            taskId,
+            requestId: input.requestId,
+            requestHash: serviceBodyHash(input),
+            kind: 'GOAL_TO_SKILLS' as const,
+            profileVersion: input.consent.profileVersion,
+            consent: input.consent,
+          }
+        : {
+            taskId,
+            requestId: input.requestId,
+            requestHash: serviceBodyHash(input),
+            kind: 'ARCHIVE_CREATED_PLAN' as const,
+            sourceTaskId: input.sourceTaskId,
+          };
+      const intent = userIntentFor(actor.userId, taskId, input.requestId, 'agent-owner:admit', '/internal/agent-owner/tasks/admit', admissionPayload);
+      const admission = await this.owners.admit(intent, admissionPayload);
+      const data = await this.ai.request({
+        method: 'POST',
+        path: '/internal/learning-operator/tasks',
+        requestId: input.requestId,
+        purpose: 'ai:operator:use',
+        scope: 'ai:operator:use',
+        body: { input, rawAdmission: admission },
+        actor,
+      });
+      return res.status(201).json({ success: true, code: 201, message: 'Operator task started', data, trace_id: actor.traceId });
+    } catch (error) {
+      return handleFacadeError(error, actor.traceId);
+    }
+  }
+
+  @Get('tasks')
+  @Header('Cache-Control', 'private, no-store')
+  async getTasks(@Req() req: Request, @Res() res: Response, @Query('requestId') requestId?: string) {
+    const actor = actorFrom(req);
+    try {
+      if (!requestId) throw new z.ZodError([]);
+      const data = await this.ai.request({
+        method: 'GET',
+        path: `/internal/learning-operator/tasks?requestId=${encodeURIComponent(requestId)}`,
+        requestId,
+        purpose: 'ai:operator:use',
+        scope: 'ai:operator:use',
+        actor,
+      });
+      return res.status(200).json({ success: true, code: 200, message: 'Operator task loaded', data, trace_id: actor.traceId });
+    } catch (error) {
+      return handleFacadeError(error, actor.traceId);
+    }
+  }
+
+  @Get('tasks/:taskId')
+  @Header('Cache-Control', 'private, no-store')
+  async getTask(@Param('taskId') taskId: string, @Req() req: Request, @Res() res: Response) {
+    const actor = actorFrom(req);
+    try {
+      const parsedId = z.string().uuid().parse(taskId);
+      const data = await this.ai.request({
+        method: 'GET',
+        path: `/internal/learning-operator/tasks/${encodeURIComponent(parsedId)}`,
+        requestId: parsedId,
+        purpose: 'ai:operator:use',
+        scope: 'ai:operator:use',
+        actor,
+      });
+      return res.status(200).json({ success: true, code: 200, message: 'Operator task loaded', data, trace_id: actor.traceId });
+    } catch (error) {
+      return handleFacadeError(error, actor.traceId);
+    }
+  }
+
+  @Post('tasks/:taskId/input')
+  @Header('Cache-Control', 'private, no-store')
+  async input(@Param('taskId') taskId: string, @Req() req: Request, @Res() res: Response, @Body() body: unknown) {
+    const actor = actorFrom(req);
+    try {
+      const parsedId = z.string().uuid().parse(taskId);
+      const parsedBody = respondOperatorTaskInputSchema.parse(body);
+      const data = await this.ai.request({
+        method: 'POST',
+        path: `/internal/learning-operator/tasks/${encodeURIComponent(parsedId)}/input`,
+        requestId: parsedBody.requestId,
+        purpose: 'ai:operator:use',
+        scope: 'ai:operator:use',
+        body: parsedBody,
+        actor,
+      });
+      return res.status(200).json({ success: true, code: 200, message: 'Operator input received', data, trace_id: actor.traceId });
+    } catch (error) {
+      return handleFacadeError(error, actor.traceId);
+    }
+  }
+
+  @Post('tasks/:taskId/messages')
+  @Header('Cache-Control', 'private, no-store')
+  async messages(@Param('taskId') taskId: string, @Req() req: Request, @Res() res: Response, @Body() body: unknown) {
+    const actor = actorFrom(req);
+    try {
+      const parsedId = z.string().uuid().parse(taskId);
+      const parsedBody = sendOperatorMessageInputSchema.parse(body);
+      const data = await this.ai.request({
+        method: 'POST',
+        path: `/internal/learning-operator/tasks/${encodeURIComponent(parsedId)}/messages`,
+        requestId: parsedBody.requestId,
+        purpose: 'ai:operator:use',
+        scope: 'ai:operator:use',
+        body: parsedBody,
+        actor,
+      });
+      return res.status(200).json({ success: true, code: 200, message: 'Operator message sent', data, trace_id: actor.traceId });
+    } catch (error) {
+      return handleFacadeError(error, actor.traceId);
+    }
+  }
+
+  @Post('tasks/:taskId/recover')
+  @Header('Cache-Control', 'private, no-store')
+  async recover(@Param('taskId') taskId: string, @Req() req: Request, @Res() res: Response, @Body() body: unknown) {
+    const actor = actorFrom(req);
+    try {
+      const parsedId = z.string().uuid().parse(taskId);
+      const parsedBody = recoverOperatorTaskInputSchema.parse(body);
+      const data = await this.ai.request({
+        method: 'POST',
+        path: `/internal/learning-operator/tasks/${encodeURIComponent(parsedId)}/recover`,
+        requestId: parsedBody.requestId,
+        purpose: 'ai:operator:use',
+        scope: 'ai:operator:use',
+        body: parsedBody,
+        actor,
+      });
+      return res.status(200).json({ success: true, code: 200, message: 'Operator task recovered', data, trace_id: actor.traceId });
+    } catch (error) {
+      return handleFacadeError(error, actor.traceId);
+    }
+  }
+
+  @Post('tasks/:taskId/proposal')
+  @Header('Cache-Control', 'private, no-store')
+  async proposal(@Param('taskId') taskId: string, @Req() req: Request, @Res() res: Response, @Body() body: unknown) {
+    const actor = actorFrom(req);
+    try {
+      const parsedId = z.string().uuid().parse(taskId);
+      const parsedBody = reviseOperatorProposalInputSchema.parse(body);
+      const data = await this.ai.request({
+        method: 'POST',
+        path: `/internal/learning-operator/tasks/${encodeURIComponent(parsedId)}/proposal`,
+        requestId: parsedBody.requestId,
+        purpose: 'ai:operator:use',
+        scope: 'ai:operator:use',
+        body: parsedBody,
+        actor,
+      });
+      return res.status(200).json({ success: true, code: 200, message: 'Operator proposal revised', data, trace_id: actor.traceId });
+    } catch (error) {
+      return handleFacadeError(error, actor.traceId);
+    }
+  }
+
+  @Post('tasks/:taskId/confirm')
+  @Header('Cache-Control', 'private, no-store')
+  async confirm(@Param('taskId') taskId: string, @Req() req: Request, @Res() res: Response, @Body() body: unknown) {
+    const actor = actorFrom(req);
+    try {
+      const parsedId = z.string().uuid().parse(taskId);
+      const parsedBody = confirmOperatorTaskInputSchema.parse(body);
+      const controlEpoch = (parsedBody as { controlEpoch?: number }).controlEpoch ?? 1;
+      const confirmInput = { ...parsedBody, taskId: parsedId, controlEpoch };
+      const intent = userIntentFor(actor.userId, parsedId, parsedBody.requestId, 'agent-owner:confirm', `/internal/agent-owner/tasks/${parsedId}/confirm`, confirmInput);
+      const ownerAck = await this.owners.confirm(intent, confirmInput);
+      const data = await this.ai.request({
+        method: 'POST',
+        path: `/internal/learning-operator/tasks/${encodeURIComponent(parsedId)}/confirm`,
+        requestId: parsedBody.requestId,
+        purpose: 'ai:operator:use',
+        scope: 'ai:operator:use',
+        body: { input: parsedBody, ownerAck },
+        actor,
+      });
+      return res.status(200).json({ success: true, code: 200, message: 'Operator task confirmed', data, trace_id: actor.traceId });
+    } catch (error) {
+      return handleFacadeError(error, actor.traceId);
+    }
+  }
+
+  @Post('tasks/:taskId/cancel')
+  @Header('Cache-Control', 'private, no-store')
+  async cancel(@Param('taskId') taskId: string, @Req() req: Request, @Res() res: Response, @Body() body: unknown) {
+    const actor = actorFrom(req);
+    try {
+      const parsedId = z.string().uuid().parse(taskId);
+      const parsedBody = cancelOperatorTaskInputSchema.parse(body);
+      const controlEpoch = (parsedBody as { controlEpoch?: number }).controlEpoch ?? 1;
+      const cancelInput = { ...parsedBody, taskId: parsedId, controlEpoch, action: 'CANCEL' as const };
+      const intent = userIntentFor(actor.userId, parsedId, parsedBody.requestId, 'agent-owner:invalidate', `/internal/agent-owner/tasks/${parsedId}/invalidate`, cancelInput);
+      const ownerAck = await this.owners.invalidate(intent, cancelInput);
+      const data = await this.ai.request({
+        method: 'POST',
+        path: `/internal/learning-operator/tasks/${encodeURIComponent(parsedId)}/cancel`,
+        requestId: parsedBody.requestId,
+        purpose: 'ai:operator:use',
+        scope: 'ai:operator:use',
+        body: { input: parsedBody, ownerAck },
+        actor,
+      });
+      return res.status(200).json({ success: true, code: 200, message: 'Operator task cancelled', data, trace_id: actor.traceId });
+    } catch (error) {
+      return handleFacadeError(error, actor.traceId);
+    }
+  }
+}
+
+@Controller('api/learning-companion')
+@UseGuards(AuthGuard, AgentAccountGuard)
+export class LearningCompanionFacadeController {
+  constructor(
+    private readonly ai: AgentAiClient,
+    private readonly owners: AgentOwnerService,
+  ) {}
+
+  @Get('capabilities')
+  @Header('Cache-Control', 'private, no-store')
+  async capabilities(@Req() req: Request, @Res() res: Response) {
+    const actor = actorFrom(req);
+    try {
+      const data = await this.ai.request({
+        method: 'GET',
+        path: '/internal/learning-companion/capabilities',
+        requestId: randomUUID(),
+        purpose: 'ai:companion:use',
+        scope: 'ai:companion:use',
+        actor,
+      });
+      return res.status(200).json({ success: true, code: 200, message: 'Companion capabilities loaded', data, trace_id: actor.traceId });
+    } catch (error) {
+      return handleFacadeError(error, actor.traceId);
+    }
+  }
+
+  @Get('conversations')
+  @Header('Cache-Control', 'private, no-store')
+  async listConversations(
+    @Req() req: Request,
+    @Res() res: Response,
+    @Query('cursor') cursor?: string,
+    @Query('limit') limit?: string,
+  ) {
+    const actor = actorFrom(req);
+    try {
+      const query = new URLSearchParams();
+      if (cursor) query.set('cursor', cursor);
+      if (limit) query.set('limit', limit);
+      const queryStr = query.toString() ? `?${query.toString()}` : '';
+      const data = await this.ai.request({
+        method: 'GET',
+        path: `/internal/learning-companion/conversations${queryStr}`,
+        requestId: randomUUID(),
+        purpose: 'ai:companion:use',
+        scope: 'ai:companion:use',
+        actor,
+      });
+      return res.status(200).json({ success: true, code: 200, message: 'Companion conversations listed', data, trace_id: actor.traceId });
+    } catch (error) {
+      return handleFacadeError(error, actor.traceId);
+    }
+  }
+
+  @Post('conversations')
+  @Header('Cache-Control', 'private, no-store')
+  async createConversation(@Req() req: Request, @Res() res: Response, @Body() body: unknown) {
+    const actor = actorFrom(req);
+    try {
+      const input = createCompanionConversationRequestSchema.parse(body);
+      const data = await this.ai.request({
+        method: 'POST',
+        path: '/internal/learning-companion/conversations',
+        requestId: input.requestId,
+        purpose: 'ai:companion:use',
+        scope: 'ai:companion:use',
+        body: input,
+        actor,
+      });
+      return res.status(201).json({ success: true, code: 201, message: 'Companion conversation created', data, trace_id: actor.traceId });
+    } catch (error) {
+      return handleFacadeError(error, actor.traceId);
+    }
+  }
+
+  @Get('conversations/:conversationId')
+  @Header('Cache-Control', 'private, no-store')
+  async getConversation(
+    @Param('conversationId') conversationId: string,
+    @Req() req: Request,
+    @Res() res: Response,
+    @Query('cursor') cursor?: string,
+    @Query('limit') limit?: string,
+  ) {
+    const actor = actorFrom(req);
+    try {
+      const parsedId = z.string().uuid().parse(conversationId);
+      const query = new URLSearchParams();
+      if (cursor) query.set('cursor', cursor);
+      if (limit) query.set('limit', limit);
+      const queryStr = query.toString() ? `?${query.toString()}` : '';
+      const data = await this.ai.request({
+        method: 'GET',
+        path: `/internal/learning-companion/conversations/${encodeURIComponent(parsedId)}${queryStr}`,
+        requestId: parsedId,
+        purpose: 'ai:companion:use',
+        scope: 'ai:companion:use',
+        actor,
+      });
+      return res.status(200).json({ success: true, code: 200, message: 'Companion conversation loaded', data, trace_id: actor.traceId });
+    } catch (error) {
+      return handleFacadeError(error, actor.traceId);
+    }
+  }
+
+  @Delete('conversations/:conversationId')
+  @Header('Cache-Control', 'private, no-store')
+  async deleteConversation(
+    @Param('conversationId') conversationId: string,
+    @Req() req: Request,
+    @Res() res: Response,
+  ) {
+    const actor = actorFrom(req);
+    try {
+      const parsedId = z.string().uuid().parse(conversationId);
+      const data = await this.ai.request({
+        method: 'DELETE',
+        path: `/internal/learning-companion/conversations/${encodeURIComponent(parsedId)}`,
+        requestId: parsedId,
+        purpose: 'ai:companion:use',
+        scope: 'ai:companion:use',
+        actor,
+      });
+      return res.status(200).json({ success: true, code: 200, message: 'Companion conversation deleted', data, trace_id: actor.traceId });
+    } catch (error) {
+      return handleFacadeError(error, actor.traceId);
+    }
+  }
+
+  @Post('conversations/:conversationId/turns')
+  @Header('Cache-Control', 'private, no-store')
+  async createTurn(
+    @Param('conversationId') conversationId: string,
+    @Req() req: Request,
+    @Res() res: Response,
+    @Body() body: unknown,
+  ) {
+    const actor = actorFrom(req);
+    try {
+      const parsedId = z.string().uuid().parse(conversationId);
+      const input = createCompanionTurnRequestSchema.parse(body);
+      const data = await this.ai.request({
+        method: 'POST',
+        path: `/internal/learning-companion/conversations/${encodeURIComponent(parsedId)}/turns`,
+        requestId: input.requestId,
+        purpose: 'ai:companion:use',
+        scope: 'ai:companion:use',
+        body: input,
+        actor,
+      });
+      return res.status(201).json({ success: true, code: 201, message: 'Companion turn created', data, trace_id: actor.traceId });
+    } catch (error) {
+      return handleFacadeError(error, actor.traceId);
+    }
+  }
+
+  @Get('conversations/:conversationId/turns/:turnId')
+  @Header('Cache-Control', 'private, no-store')
+  async getTurn(
+    @Param('conversationId') conversationId: string,
+    @Param('turnId') turnId: string,
+    @Req() req: Request,
+    @Res() res: Response,
+  ) {
+    const actor = actorFrom(req);
+    try {
+      const parsedConvId = z.string().uuid().parse(conversationId);
+      const parsedTurnId = z.string().uuid().parse(turnId);
+      const data = await this.ai.request({
+        method: 'GET',
+        path: `/internal/learning-companion/conversations/${encodeURIComponent(parsedConvId)}/turns/${encodeURIComponent(parsedTurnId)}`,
+        requestId: parsedTurnId,
+        purpose: 'ai:companion:use',
+        scope: 'ai:companion:use',
+        actor,
+      });
+      return res.status(200).json({ success: true, code: 200, message: 'Companion turn loaded', data, trace_id: actor.traceId });
+    } catch (error) {
+      return handleFacadeError(error, actor.traceId);
+    }
+  }
+
+  @Post('conversations/:conversationId/turns/:turnId/cancel')
+  @Header('Cache-Control', 'private, no-store')
+  async cancelTurn(
+    @Param('conversationId') conversationId: string,
+    @Param('turnId') turnId: string,
+    @Req() req: Request,
+    @Res() res: Response,
+    @Body() body: unknown,
+  ) {
+    const actor = actorFrom(req);
+    try {
+      const parsedConvId = z.string().uuid().parse(conversationId);
+      const parsedTurnId = z.string().uuid().parse(turnId);
+      const input = cancelCompanionTurnRequestSchema.parse(body);
+      const data = await this.ai.request({
+        method: 'POST',
+        path: `/internal/learning-companion/conversations/${encodeURIComponent(parsedConvId)}/turns/${encodeURIComponent(parsedTurnId)}/cancel`,
+        requestId: input.requestId,
+        purpose: 'ai:companion:use',
+        scope: 'ai:companion:use',
+        body: input,
+        actor,
+      });
+      return res.status(200).json({ success: true, code: 200, message: 'Companion turn cancelled', data, trace_id: actor.traceId });
+    } catch (error) {
+      return handleFacadeError(error, actor.traceId);
+    }
+  }
+
+  @Post('conversations/:conversationId/actions/roadmap')
+  @Header('Cache-Control', 'private, no-store')
+  async roadmapAction(
+    @Param('conversationId') conversationId: string,
+    @Req() req: Request,
+    @Res() res: Response,
+    @Body() body: unknown,
+  ) {
+    const actor = actorFrom(req);
+    try {
+      const parsedConvId = z.string().uuid().parse(conversationId);
+      const input = companionRoadmapActionRequestSchema.parse(body);
+      if ('recovery' in input) {
+        const data = await this.ai.request({
+          method: 'POST',
+          path: `/internal/learning-companion/conversations/${encodeURIComponent(parsedConvId)}/actions/roadmap/recover`,
+          requestId: input.requestId,
+          purpose: 'ai:companion:use',
+          scope: 'ai:companion:use',
+          body: input,
+          actor,
+        });
+        return res.status(200).json({ success: true, code: 200, message: 'Companion roadmap action recovered', data, trace_id: actor.traceId });
+      }
+
+      // Step 1: Prepare action turn on AI Service
+      const prep = await this.ai.request<{
+        actorId: string;
+        conversationId: string;
+        turnId: string;
+        requestId: string;
+        taskId: string;
+        taskRequestHash: string;
+        consent: { termsVersion: string; profileVersion: string; accepted: boolean };
+      }>({
+        method: 'POST',
+        path: `/internal/learning-companion/conversations/${encodeURIComponent(parsedConvId)}/actions/roadmap/prepare`,
+        requestId: input.requestId,
+        purpose: 'ai:companion:use',
+        scope: 'ai:companion:use',
+        body: input,
+        actor,
+      });
+
+      // Step 2: Admit task fence on Learning Owner
+      const admissionPayload = {
+        taskId: prep.taskId,
+        requestId: prep.requestId,
+        requestHash: prep.taskRequestHash,
+        kind: 'GOAL_TO_SKILLS' as const,
+        profileVersion: prep.consent.profileVersion,
+        consent: {
+          termsVersion: prep.consent.termsVersion,
+          profileVersion: prep.consent.profileVersion,
+          accepted: true as const,
+        },
+      };
+      const intent = userIntentFor(actor.userId, prep.taskId, prep.requestId, 'agent-owner:admit', '/internal/agent-owner/tasks/admit', admissionPayload);
+      const admission = await this.owners.admit(intent, admissionPayload);
+
+      // Step 3: Bind admitted action on AI Service
+      const data = await this.ai.request({
+        method: 'POST',
+        path: `/internal/learning-companion/conversations/${encodeURIComponent(parsedConvId)}/actions/roadmap/bind`,
+        requestId: prep.requestId,
+        purpose: 'ai:companion:use',
+        scope: 'ai:companion:use',
+        body: { requestId: prep.requestId, rawAdmission: admission },
+        actor,
+      });
+      return res.status(201).json({ success: true, code: 201, message: 'Companion roadmap action bound', data, trace_id: actor.traceId });
+    } catch (error) {
+      return handleFacadeError(error, actor.traceId);
+    }
+  }
+
+  @Post('conversations/:conversationId/practice/:turnId/reveal')
+  @Header('Cache-Control', 'private, no-store')
+  async revealPractice(
+    @Param('conversationId') conversationId: string,
+    @Param('turnId') turnId: string,
+    @Req() req: Request,
+    @Res() res: Response,
+    @Body() body: unknown,
+  ) {
+    const actor = actorFrom(req);
+    try {
+      const parsedConvId = z.string().uuid().parse(conversationId);
+      const parsedTurnId = z.string().uuid().parse(turnId);
+      const input = revealCompanionPracticeRequestSchema.parse(body);
+      const data = await this.ai.request({
+        method: 'POST',
+        path: `/internal/learning-companion/conversations/${encodeURIComponent(parsedConvId)}/practice/${encodeURIComponent(parsedTurnId)}/reveal`,
+        requestId: randomUUID(),
+        purpose: 'ai:companion:use',
+        scope: 'ai:companion:use',
+        body: input,
+        actor,
+      });
+      return res.status(200).json({ success: true, code: 200, message: 'Companion practice revealed', data, trace_id: actor.traceId });
+    } catch (error) {
+      return handleFacadeError(error, actor.traceId);
+    }
+  }
+}
+
+@Controller('internal/learning-companion')
+@UseGuards(InternalGuard)
+export class CompanionAttachmentAuthorizationController {
+  constructor(private readonly ai: AgentAiClient) {}
+
+  @Post('attachment-authorization')
+  @InternalScopes('learning:companion-attachment:authorize' as InternalScope)
+  async authorizeAttachment(@Req() req: Request, @Res() res: Response, @Body() body: unknown) {
+    const trace = readTraceId(req.headers);
+    try {
+      const input = z.object({
+        ownerId: z.string().uuid(),
+        conversationId: z.string().uuid(),
+        requestId: z.string().uuid().optional(),
+        attachmentId: z.string().uuid().optional(),
+        operation: z.enum(['INIT', 'UPLOAD', 'READ', 'INFER']),
+      }).strict().parse(body);
+      const actor: FacadeActor = { userId: input.ownerId, userRole: 'learner', traceId: trace };
+      const data = await this.ai.request({
+        method: 'POST',
+        path: '/internal/learning-companion/attachment-authorization',
+        requestId: input.requestId ?? randomUUID(),
+        purpose: 'ai:companion:use',
+        scope: 'ai:companion:use',
+        body: input,
+        actor,
+      });
+      return res.status(200).json({ success: true, code: 200, message: 'Companion attachment authorization', data, trace_id: trace });
+    } catch (error) {
+      return res.status(403).json({ success: false, code: 403, message: 'Companion attachment authorization denied', data: { allowed: false }, trace_id: trace });
+    }
+  }
+}

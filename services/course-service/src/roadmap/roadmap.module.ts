@@ -1,5 +1,5 @@
 import { Module } from '@nestjs/common';
-import { AuthGuard, InternalGuard, RoleGuard } from '@lms/nestjs-common';
+import { AuthGuard, InternalGuard, RoleGuard, ServiceTokenGuard } from '@lms/nestjs-common';
 import { ActiveAccountGuard } from '../auth/active-account.guard.js';
 import { KnowledgeModule } from '../knowledge/knowledge.module.js';
 import { RoadmapController } from './roadmap.controller.js';
@@ -18,6 +18,7 @@ import { CreatorResourceResolver } from './creator-resource-resolver.js';
     CreatorResourceResolver,
     AuthGuard,
     InternalGuard,
+    ServiceTokenGuard,
     RoleGuard,
     ActiveAccountGuard,
   ],

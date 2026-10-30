@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { PATH_METADATA } from '@nestjs/common/constants';
+import { GUARDS_METADATA } from '@nestjs/common/constants';
+import { SERVICE_PURPOSE_METADATA_KEY, SERVICE_SCOPES_METADATA_KEY, ServiceTokenGuard } from '@lms/nestjs-common';
 import { RoadmapController } from '../../src/roadmap/roadmap.controller.js';
 import { RoadmapError } from '../../src/roadmap/roadmap.service.js';
 const request = (body?: unknown): any => ({headers:{'x-trace-id':'trace-roadmap','x-user-id':'editor'},body});
@@ -10,6 +12,15 @@ describe('canonical Roadmap API',()=>{
   const controller=new RoadmapController(service as any);const res=response();await controller.internalSnapshot(request(),res);
   expect(service.getInternalSnapshot).toHaveBeenCalledWith();expect(res.body).toMatchObject({success:true,code:200,trace_id:'trace-roadmap',data:snapshot});
   expect(Reflect.getMetadata(PATH_METADATA,RoadmapController.prototype.internalSnapshot)).toBe('internal/roadmaps/snapshot');
+ });
+ it('serves the public Agent projection through its dedicated service scope',async()=>{
+  const snapshot={dataset:{id:'catalog',roadmaps:[]},fingerprint:'a'.repeat(64)};const service={getAgentPublicSnapshot:vi.fn().mockResolvedValue(snapshot)};
+  const controller=new RoadmapController(service as any);const res=response();await controller.internalAgentSnapshot(request(),res);
+  expect(service.getAgentPublicSnapshot).toHaveBeenCalledWith();expect(res.body.data).toEqual(snapshot);
+  expect(Reflect.getMetadata(PATH_METADATA,RoadmapController.prototype.internalAgentSnapshot)).toBe('internal/roadmaps/agent-snapshot');
+  expect(Reflect.getMetadata(SERVICE_SCOPES_METADATA_KEY,RoadmapController.prototype.internalAgentSnapshot)).toEqual(['course:agent-public:read']);
+  expect(Reflect.getMetadata(SERVICE_PURPOSE_METADATA_KEY,RoadmapController.prototype.internalAgentSnapshot)).toBe('course-agent-snapshot');
+  expect(Reflect.getMetadata(GUARDS_METADATA,RoadmapController.prototype.internalAgentSnapshot)).toContain(ServiceTokenGuard);
  });
  it('validates writes and forwards identity and CAS',async()=>{
   const service={replaceDraft:vi.fn().mockResolvedValue({revision:3})};const controller=new RoadmapController(service as any);

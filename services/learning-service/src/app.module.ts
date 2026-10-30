@@ -14,12 +14,12 @@ import { ReconciliationModule } from './reconciliation/reconciliation.module.js'
 import { KnowledgeLearningModule } from './knowledge/knowledge-learning.module.js';
 import { RoadmapProgressModule } from './roadmap/roadmap-progress.module.js';
 import { CareerIntelligenceModule } from './career-intelligence/career-intelligence.module.js';
-import { OperatorModule } from './learning-operator/operator.module.js';
-import { CompanionModule } from './learning-companion/companion.module.js';
+import { AgentFacadeModule } from './agent-facade/agent-facade.module.js';
 import { GeminiGenerationModule } from './ai/gemini-generation.module.js';
+import { AgentOwnerModule } from './agent-owner/agent-owner.module.js';
 
 @Module({
-  imports: [PrismaModule, EnrollmentModule, LearningModule, AssessmentModule, DlqModule, OperationsMetricsModule, FoundationModule, KnowledgeLearningModule, RoadmapProgressModule, CareerIntelligenceModule, OperatorModule, CompanionModule, GeminiGenerationModule, MetricsModule, PracticeCoachModule, CommunityModule, ReconciliationModule],
+  imports: [PrismaModule, EnrollmentModule, LearningModule, AssessmentModule, DlqModule, OperationsMetricsModule, FoundationModule, KnowledgeLearningModule, RoadmapProgressModule, CareerIntelligenceModule, AgentFacadeModule, AgentOwnerModule, GeminiGenerationModule, MetricsModule, PracticeCoachModule, CommunityModule, ReconciliationModule],
   controllers: [HealthController],
 })
 export class AppModule {}

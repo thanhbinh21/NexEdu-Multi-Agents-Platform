@@ -1,0 +1,42 @@
+{
+  "name": "@lms/ai-service",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "postinstall": "node ../../scripts/prisma-postinstall.cjs",
+    "dev": "node ../../scripts/prisma-postinstall.cjs --copy-to-dist && nest start --watch",
+    "build": "nest build && node ../../scripts/prisma-postinstall.cjs --copy-to-dist",
+    "start": "node dist/main.js",
+    "test": "vitest run --exclude \"dist/**\"",
+    "prisma:generate": "prisma generate",
+    "prisma:validate": "prisma validate",
+    "prisma:migrate": "node ../../scripts/with-development-database.mjs --service ai --migration-target -- prisma migrate dev",
+    "prisma:migrate:deploy": "node ../../scripts/prisma-migrate-retry.js",
+    "prisma:migrate:status": "node ../../scripts/with-development-database.mjs --service ai --migration-target -- prisma migrate status"
+  },
+  "dependencies": {
+    "@lms/cache": "workspace:*",
+    "@lms/env-validator": "workspace:*",
+    "@lms/nestjs-common": "workspace:*",
+    "@lms/types": "workspace:*",
+    "@nestjs/common": "^11.0.0",
+    "@nestjs/core": "^11.0.0",
+    "@nestjs/platform-express": "^11.0.0",
+    "@prisma/adapter-pg": "6.19.3",
+    "@prisma/client": "^6.6.0",
+    "helmet": "^8.1.0",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.1",
+    "zod": "^3.22.4"
+  },
+  "devDependencies": {
+    "@nestjs/cli": "^11.0.0",
+    "@nestjs/schematics": "^11.0.0",
+    "@types/node": "^20.10.6",
+    "prisma": "^6.6.0",
+    "ts-loader": "^9.5.1",
+    "typescript": "^5.7.2",
+    "vitest": "^4.1.0"
+  }
+}

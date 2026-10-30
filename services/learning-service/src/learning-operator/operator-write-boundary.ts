@@ -49,13 +49,13 @@ export class OperatorWriteBoundary {
 
   async execute(actor: TaskActor, taskId: string, operationId: string, lease: OperatorLease): Promise<CommandAck> {
     const op = await this.operation(actor, taskId, operationId);
+    await this.assertActive(actor);
     // Receipt resolution precedes source/config access and survives payload expiry.
     if (op.receiptKey) {
       const receipt = await this.owner.lookupPersonalReceipt(actor.userId, op.commandId, op.receiptKey);
       if (receipt) return receipt;
     }
     if (!op.payload) throw operatorError('EXPIRED');
-    await this.assertActive(actor);
     const authorize = async (tx: Prisma.TransactionClient, effectiveHash: string, recipeHash: string) => {
       const task = await lockOperatorTask(tx, taskId); assertOperatorLease(task, lease);
       if (task.activeUsedMs + (task.segmentStartedAt ? Date.now() - task.segmentStartedAt.getTime() : 0) >= this.policy.maxActiveMs) throw operatorError('QUOTA_EXCEEDED', 429);

@@ -39,6 +39,26 @@ export class InternalService {
     return { success: true, code: 200, message: 'OK', data: user, trace_id: traceId } as ApiResponse<any>;
   }
 
+  async getAgentAccountEligibility(id: string, traceId: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id },
+      select: { id: true, role: true, status: true, emailVerifiedAt: true },
+    });
+    if (!user) {
+      throw new HttpException(
+        { success: false, code: 404, message: 'Không tìm thấy tài khoản', data: null, trace_id: traceId } as ApiResponse<null>,
+        HttpStatus.NOT_FOUND,
+      );
+    }
+    const data = {
+      id: user.id,
+      status: user.status,
+      role: user.role === 'STUDENT' ? 'LEARNER' : user.role,
+      emailVerifiedAt: user.emailVerifiedAt?.toISOString() ?? null,
+    };
+    return { success: true, code: 200, message: 'OK', data, trace_id: traceId } as ApiResponse<typeof data>;
+  }
+
   async getCreatorEligibility(id: string, traceId: string) {
     const user = await this.prisma.user.findUnique({ where: { id }, select: { id: true, role: true, status: true } });
     if (!user) {

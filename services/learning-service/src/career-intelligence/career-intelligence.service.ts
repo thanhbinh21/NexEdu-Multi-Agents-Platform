@@ -1,6 +1,7 @@
-import { createHash, randomUUID } from 'node:crypto';
-import { Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
-import type { Prisma } from '../generated/prisma/index.js';
+import { createHash } from 'node:crypto';
+import { Injectable } from '@nestjs/common';
+import { AiProviderClientError, serviceBodyHash, type AiCapabilityProfile, type AiProviderClient } from '@lms/nestjs-common';
+import type { AiCapabilityRequest, AiRequestReason } from '@lms/types';
 import {
   careerEvidenceForSpan,
   careerScopeForSpan,
@@ -18,27 +19,29 @@ import type {
   CareerRequirement,
   CareerSourceText,
 } from '@lms/types';
-import { PrismaService } from '../prisma/prisma.service.js';
 import { getPublicRoadmapCatalog } from '../roadmap/course-roadmap-client.js';
 import { importPublicJdUrl } from './public-jd-import.js';
-import type { GeminiGenerationService } from '../ai/gemini-generation.module.js';
 
-const POLICY_VERSION = 'career-ai-gemini-free-v1';
-const CONSENT_TERMS_VERSION = 'career-gemini-free-reviewed-v1';
 const OWNER_DEADLINE_MS = 10_000;
 const MAX_PROMPT_BYTES = 8_000;
 const MAX_INPUT_TOKENS = 8_000;
 const MAX_OUTPUT_TOKENS = 2_000;
 const MAX_RESPONSE_BYTES = 64 * 1024;
-const RESERVED_USD_MICROS = 80_000n;
-const ACTOR_DAILY_LIMIT_USD_MICROS = 1_000_000n;
-const GLOBAL_DAILY_LIMIT_USD_MICROS = 20_000_000n;
-const USAGE_RETENTION_DAYS = 30;
-const USAGE_CLEANUP_BATCH_SIZE = 100;
-const USAGE_CLEANUP_INTERVAL_MS = 60 * 60 * 1000;
-const USAGE_CLEANUP_TRANSACTION_TIMEOUT_MS = 5_000;
-const DAY_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_DISCLOSURE = 'Nội dung đã được bạn rà soát sẽ được gửi tới Google Gemini Free để phân tích. Hãy xóa thông tin cá nhân hoặc nhạy cảm không cần thiết trước khi đồng ý; dữ liệu đã gửi không thể thu hồi.';
+const providerFailureReasons: Record<AiRequestReason, string> = {
+  INVALID_INPUT: 'AI_PROVIDER_INVALID_OUTPUT',
+  FORBIDDEN: 'AI_NOT_CONFIGURED',
+  CONSENT_STALE: 'AI_CONSENT_REQUIRED',
+  POLICY_DENIED: 'AI_NOT_CONFIGURED',
+  QUOTA_EXCEEDED: 'AI_DAILY_QUOTA_EXCEEDED',
+  EXPIRED: 'AI_DEADLINE_EXCEEDED',
+  UNAVAILABLE: 'AI_PROVIDER_FAILED',
+  SOURCE_UNAVAILABLE: 'AI_PROVIDER_FAILED',
+  NO_MATCHING_SKILL: 'AI_PROVIDER_FAILED',
+  UNSUPPORTED_COVERAGE: 'AI_PROVIDER_FAILED',
+  UNKNOWN_OUTCOME: 'AI_PROVIDER_FAILED',
+  INTEGRITY_FAILURE: 'AI_REQUEST_ID_CONFLICT',
+};
 
 export class CareerIntelligenceError extends Error {
   constructor(readonly code: string, readonly statusCode: number, message = code) {
@@ -50,9 +53,10 @@ export class CareerIntelligenceError extends Error {
 interface ProviderConfig {
   enabled: boolean;
   model: string;
-  models: string[];
   routeVersion: string;
   termsVersion: string;
+  profileVersion: string;
+  maxOutputTokens: number;
   disclosure: string;
 }
 
@@ -71,14 +75,6 @@ interface MentionCandidate {
 interface Usage {
   prompt_tokens?: number;
   completion_tokens?: number;
-}
-
-interface UsageReservation {
-  requestId: string;
-  requestHash: string;
-  ownerId: string;
-  day: Date;
-  deadlineAt: Date;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -218,47 +214,41 @@ function responseUsage(value: unknown): Usage | null {
   return { prompt_tokens: Number(value.inputTokens), completion_tokens: Number(value.outputTokens) };
 }
 
-function actualCost(_usage: Usage): bigint { return 0n; }
-
-function utcDay(value = new Date()): Date {
-  return new Date(Date.UTC(value.getUTCFullYear(), value.getUTCMonth(), value.getUTCDate()));
+function stableRequestId(actorId: string, requestId: string): string {
+  const bytes = createHash('sha1')
+    .update(Buffer.from('1d49d7d8c54e5f3a9aef806fe62385b0', 'hex'))
+    .update(JSON.stringify([actorId, requestId]))
+    .digest();
+  bytes[6] = (bytes[6]! & 0x0f) | 0x50;
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+  const hex = bytes.subarray(0, 16).toString('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
 }
 
 @Injectable()
-export class CareerIntelligenceService implements OnModuleInit, OnModuleDestroy {
-  private readonly logger = new Logger(CareerIntelligenceService.name);
+export class CareerIntelligenceService {
   private readonly actorWindows = new Map<string, { startedAt: number; count: number }>();
-  private usageCleanupTimer?: ReturnType<typeof setInterval>;
-  private usageCleanupRunning = false;
 
-  constructor(private readonly prisma: PrismaService, private readonly gemini?: GeminiGenerationService) {}
+  constructor(private readonly ai: AiProviderClient) {}
 
-  private providerConfig(): ProviderConfig {
-    const route = this.gemini?.capabilities('career-intelligence');
-    const models = route?.models ?? [];
-    const routeVersion = route?.routeVersion ?? '';
-    const termsVersion = routeVersion ? `${CONSENT_TERMS_VERSION}:${routeVersion}` : '';
+  private async providerConfig(traceId?: string): Promise<ProviderConfig> {
+    let profile: AiCapabilityProfile | undefined;
+    try { profile = await this.ai.getCapabilityProfile('career-intelligence', traceId); }
+    catch { /* Capability lookup failures keep the existing native fallback available. */ }
+    const model = profile?.model ?? '';
     return {
-      enabled: process.env.CAREER_AI_ENABLED === 'true' && route?.configured === true && Boolean(models.length && routeVersion),
-      model: models.join(', '),
-      models,
-      routeVersion,
-      termsVersion,
-      disclosure: DEFAULT_DISCLOSURE,
+      enabled: process.env.CAREER_AI_ENABLED === 'true' && profile?.configured === true && profile.enabled && Boolean(model && profile.termsVersion),
+      model,
+      routeVersion: profile?.routeVersion ?? '',
+      termsVersion: profile?.termsVersion ?? '',
+      profileVersion: profile?.profileVersion ?? '',
+      maxOutputTokens: profile?.maxOutputTokens ?? MAX_OUTPUT_TOKENS,
+      disclosure: profile?.disclosure || DEFAULT_DISCLOSURE,
     };
   }
 
-  onModuleInit(): void {
-    this.usageCleanupTimer = setInterval(() => { void this.runUsageCleanup(); }, USAGE_CLEANUP_INTERVAL_MS);
-    void this.runUsageCleanup();
-  }
-
-  onModuleDestroy(): void {
-    if (this.usageCleanupTimer) clearInterval(this.usageCleanupTimer);
-  }
-
-  capabilities(): CareerCapabilities {
-    const config = this.providerConfig();
+  async capabilities(traceId?: string): Promise<CareerCapabilities> {
+    const config = await this.providerConfig(traceId);
     return { provider: {
       id: 'gemini',
       name: 'Google Gemini Free',
@@ -277,7 +267,7 @@ export class CareerIntelligenceService implements OnModuleInit, OnModuleDestroy 
     return { source: { kind: 'JD', text: await importPublicJdUrl(value) } };
   }
 
-  async analyzeCareerSources(actorId: string, input: CareerAnalysisInput): Promise<CareerAnalysisResult> {
+  async analyzeCareerSources(actorId: string, input: CareerAnalysisInput, traceId?: string): Promise<CareerAnalysisResult> {
     const startedAt = Date.now();
     const useAi = input?.useAi === true;
     this.rateLimit(actorId, 'analyze', 30, 60_000);
@@ -293,7 +283,7 @@ export class CareerIntelligenceService implements OnModuleInit, OnModuleDestroy 
     }
     if (!useAi) return { requirements: deterministic, provider: { requested: false, used: false, status: 'OFF' } };
 
-    const config = this.providerConfig();
+    const config = await this.providerConfig(traceId);
     if (!config.enabled) return this.fallback(deterministic, 'AI_NOT_CONFIGURED');
     if (!consentMatches(input.consent, config)) return this.fallback(deterministic, 'AI_CONSENT_REQUIRED');
     const requestId = input.requestId ?? input.commandId;
@@ -308,66 +298,56 @@ export class CareerIntelligenceService implements OnModuleInit, OnModuleDestroy 
     const inputBytes = Buffer.byteLength(prompt, 'utf8');
     if (inputBytes > MAX_PROMPT_BYTES) return this.fallback(deterministic, 'AI_INPUT_LIMIT');
     const deadlineAt = new Date(startedAt + OWNER_DEADLINE_MS);
-    const requestHash = createHash('sha256').update(JSON.stringify({
-      sources,
-      provider: 'gemini',
-      model: config.model,
-      routeVersion: config.routeVersion,
-      policyVersion: POLICY_VERSION,
-      consent: { accepted: true, provider: 'gemini', model: config.model, termsVersion: config.termsVersion,
-        reviewedRedacted: true, dataRightsConfirmed: true },
-    })).digest('hex');
-    const usageReservation: UsageReservation = { requestId, requestHash, ownerId: actorId, day: utcDay(), deadlineAt };
+    const capabilityInput = { prompt, schema: jsonSchema() };
+    const centralRequestId = stableRequestId(actorId, requestId);
     try {
-      const reservation = await this.reserveUsage(usageReservation, config, OWNER_DEADLINE_MS - (Date.now() - startedAt));
-      if (!reservation) return this.fallback(deterministic, 'AI_REQUEST_ALREADY_PROCESSED');
-    } catch (error) {
-      if (error instanceof CareerIntelligenceError) return this.fallback(deterministic, error.code);
-      return this.fallback(deterministic, 'AI_USAGE_UNAVAILABLE');
-    }
-
-    const remainingMs = OWNER_DEADLINE_MS - (Date.now() - startedAt);
-    if (remainingMs <= 0) {
-      await this.safelyMarkUnknown(usageReservation, 'DEADLINE_EXCEEDED');
-      return this.fallback(deterministic, 'AI_DEADLINE_EXCEEDED');
-    }
-    try {
-      if (!this.gemini) throw new Error('Gemini generation unavailable');
-      const generated = await this.gemini.generate({
-        purpose: 'career-intelligence', prompt, schema: jsonSchema(), model: config.models[0],
-        maxOutputTokens: MAX_OUTPUT_TOKENS, timeoutMs: remainingMs,
-      });
-      if (generated.providerCalls !== 1 || !config.models.includes(generated.model)
+      if (Date.now() >= deadlineAt.getTime()) return this.fallback(deterministic, 'AI_DEADLINE_EXCEEDED');
+      const request: AiCapabilityRequest = {
+        requestId: centralRequestId,
+        purpose: 'career-intelligence',
+        resource: { kind: 'CAREER_PROFILE', id: actorId },
+        provenance: { source: 'LEARNING_FACADE', requestId: centralRequestId },
+        inputHash: serviceBodyHash(capabilityInput),
+        inputSchema: 'gemini.text.v1',
+        dataPolicy: 'GENERAL',
+        consent: { termsVersion: config.termsVersion, profileVersion: config.profileVersion, accepted: true },
+        input: capabilityInput,
+        options: { maxOutputTokens: Math.min(MAX_OUTPUT_TOKENS, config.maxOutputTokens) },
+        deadlineAt: deadlineAt.toISOString(),
+      };
+      const view = await this.ai.generateCapability(request, traceId);
+      if (view.status !== 'SETTLED') {
+        const reason = view.reason === 'QUOTA_EXCEEDED' ? 'AI_DAILY_QUOTA_EXCEEDED'
+          : view.reason === 'EXPIRED' ? 'AI_DEADLINE_EXCEEDED'
+          : view.reason === 'CONSENT_STALE' ? 'AI_CONSENT_REQUIRED'
+          : view.reason === 'POLICY_DENIED' ? 'AI_NOT_CONFIGURED' : 'AI_PROVIDER_FAILED';
+        return this.fallback(deterministic, reason);
+      }
+      const generated = view.result;
+      if (!generated || generated.providerCalls !== 1 || generated.model !== config.model
         || typeof generated.text !== 'string' || Buffer.byteLength(generated.text, 'utf8') > MAX_RESPONSE_BYTES) {
-        await this.safelyMarkUnknown(usageReservation, 'PROVIDER_RESPONSE_INVALID');
         return this.fallback(deterministic, 'AI_PROVIDER_INVALID_OUTPUT');
       }
-      const usage = responseUsage(generated.usage);
-      if (!usage) {
-        await this.safelyMarkUnknown(usageReservation, 'USAGE_UNAVAILABLE');
-        return this.fallback(deterministic, 'AI_PROVIDER_INVALID_USAGE');
-      }
-      const cost = actualCost(usage);
-      if (cost > RESERVED_USD_MICROS) {
-        await this.safelyMarkUnknown(usageReservation, 'COST_LIMIT_EXCEEDED');
-        return this.fallback(deterministic, 'AI_COST_LIMIT_EXCEEDED');
-      }
+      if (!responseUsage(view.usage)) return this.fallback(deterministic, 'AI_PROVIDER_INVALID_USAGE');
       let requirements: CareerRequirement[];
       try { requirements = parseMentions(generated.text, sources, redacted); }
       catch {
-        await this.settleUsage(usageReservation, cost, 'FAILED', 'INVALID_OUTPUT', generated.model);
         if (Date.now() >= deadlineAt.getTime()) return this.fallback(deterministic, 'AI_DEADLINE_EXCEEDED');
         return this.fallback(deterministic, 'AI_PROVIDER_INVALID_OUTPUT');
       }
       const hasMentions = requirements.length > 0;
-      await this.settleUsage(usageReservation, cost, 'SUCCEEDED', hasMentions ? 'USED' : 'EMPTY_OUTPUT', generated.model);
       if (Date.now() >= deadlineAt.getTime()) return this.fallback(deterministic, 'AI_DEADLINE_EXCEEDED');
       if (!hasMentions) {
         return this.fallback(deterministic, 'AI_EMPTY_OUTPUT_FALLBACK');
       }
       return { requirements, provider: { requested: true, used: true, status: 'USED' } };
-    } catch {
-      if (Date.now() < deadlineAt.getTime()) await this.safelyMarkUnknown(usageReservation, 'PROVIDER_OUTCOME_UNKNOWN');
+    } catch (error) {
+      if (error instanceof AiProviderClientError && error.reason) {
+        return this.fallback(deterministic, providerFailureReasons[error.reason]);
+      }
+      if (error instanceof AiProviderClientError && error.httpStatus === 409) {
+        return this.fallback(deterministic, 'AI_REQUEST_ID_CONFLICT');
+      }
       return this.fallback(deterministic, Date.now() >= deadlineAt.getTime() ? 'AI_DEADLINE_EXCEEDED' : 'AI_PROVIDER_FAILED');
     }
   }
@@ -402,102 +382,4 @@ export class CareerIntelligenceService implements OnModuleInit, OnModuleDestroy 
     this.actorWindows.set(key, { startedAt: now, count: 1 });
   }
 
-  private async reserveUsage(input: UsageReservation, config: ProviderConfig, remainingMs: number): Promise<boolean> {
-    if (remainingMs <= 0) throw new CareerIntelligenceError('AI_DEADLINE_EXCEEDED', 504);
-    const reserved = await this.prisma.$transaction(async (tx) => {
-      await this.deleteExpiredUsage(tx);
-      const existing = await tx.careerAiUsageReceipt.findUnique({ where: { ownerId_requestId: { ownerId: input.ownerId, requestId: input.requestId } } });
-      if (existing) {
-        if (existing.requestHash !== input.requestHash) throw new CareerIntelligenceError('AI_REQUEST_ID_CONFLICT', 409);
-        return false;
-      }
-      for (const scopeKey of [input.ownerId, 'career-ai-global']) {
-        await tx.$executeRaw`INSERT INTO career_ai_daily_usage (id, scope_key, day, reserved_usd_micros, actual_usd_micros, updated_at)
-          VALUES (${randomUUID()}, ${scopeKey}, ${input.day}, ${0n}, ${0n}, CURRENT_TIMESTAMP)
-          ON CONFLICT (scope_key, day) DO NOTHING`;
-      }
-      const actor = await tx.$queryRaw<Array<{ id: string }>>`UPDATE career_ai_daily_usage
-        SET reserved_usd_micros = reserved_usd_micros + ${RESERVED_USD_MICROS}, updated_at = CURRENT_TIMESTAMP
-        WHERE scope_key = ${input.ownerId} AND day = ${input.day}
-          AND reserved_usd_micros + actual_usd_micros + ${RESERVED_USD_MICROS} <= ${ACTOR_DAILY_LIMIT_USD_MICROS}
-        RETURNING id`;
-      if (!actor.length) throw new CareerIntelligenceError('AI_DAILY_QUOTA_EXCEEDED', 429);
-      const global = await tx.$queryRaw<Array<{ id: string }>>`UPDATE career_ai_daily_usage
-        SET reserved_usd_micros = reserved_usd_micros + ${RESERVED_USD_MICROS}, updated_at = CURRENT_TIMESTAMP
-        WHERE scope_key = ${'career-ai-global'} AND day = ${input.day}
-          AND reserved_usd_micros + actual_usd_micros + ${RESERVED_USD_MICROS} <= ${GLOBAL_DAILY_LIMIT_USD_MICROS}
-        RETURNING id`;
-      if (!global.length) throw new CareerIntelligenceError('AI_GLOBAL_QUOTA_EXCEEDED', 429);
-      await tx.careerAiUsageReceipt.create({ data: {
-        ownerId: input.ownerId,
-        requestId: input.requestId,
-        requestHash: input.requestHash,
-        provider: 'gemini',
-        model: config.model,
-        policyVersion: POLICY_VERSION,
-        status: 'RESERVED',
-        reservedUsdMicros: RESERVED_USD_MICROS,
-        deadlineAt: input.deadlineAt,
-      } });
-      return true;
-    }, { maxWait: remainingMs, timeout: remainingMs });
-    return reserved;
-  }
-
-  private async deleteExpiredUsage(tx: Prisma.TransactionClient): Promise<void> {
-    const expiredBefore = new Date(Date.now() - USAGE_RETENTION_DAYS * DAY_MS);
-    const expiredDay = utcDay(expiredBefore);
-    await tx.$executeRaw`WITH expired AS (
-      SELECT id FROM career_ai_usage_receipts WHERE created_at < ${expiredBefore}
-      ORDER BY created_at LIMIT ${USAGE_CLEANUP_BATCH_SIZE} FOR UPDATE SKIP LOCKED
-    ) DELETE FROM career_ai_usage_receipts AS receipt USING expired WHERE receipt.id = expired.id`;
-    await tx.$executeRaw`WITH expired AS (
-      SELECT id FROM career_ai_daily_usage WHERE day < ${expiredDay}
-      ORDER BY day LIMIT ${USAGE_CLEANUP_BATCH_SIZE} FOR UPDATE SKIP LOCKED
-    ) DELETE FROM career_ai_daily_usage AS daily_usage USING expired WHERE daily_usage.id = expired.id`;
-  }
-
-  private async runUsageCleanup(): Promise<void> {
-    if (this.usageCleanupRunning) return;
-    this.usageCleanupRunning = true;
-    try {
-      await this.prisma.$transaction((tx) => this.deleteExpiredUsage(tx), { timeout: USAGE_CLEANUP_TRANSACTION_TIMEOUT_MS });
-    } catch {
-      this.logger.error('Career AI usage cleanup failed.');
-    } finally {
-      this.usageCleanupRunning = false;
-    }
-  }
-
-  private async settleUsage(input: UsageReservation, actualUsdMicros: bigint, status: 'SUCCEEDED' | 'FAILED', outcome: string, model?: string): Promise<void> {
-    const remainingMs = input.deadlineAt.getTime() - Date.now();
-    if (remainingMs <= 0) throw new CareerIntelligenceError('AI_DEADLINE_EXCEEDED', 504);
-    await this.prisma.$transaction(async (tx) => {
-      const receipt = await tx.careerAiUsageReceipt.findUnique({ where: { ownerId_requestId: { ownerId: input.ownerId, requestId: input.requestId } } });
-      if (!receipt || receipt.status !== 'RESERVED') return;
-      for (const scopeKey of [input.ownerId, 'career-ai-global']) {
-        await tx.$executeRaw`UPDATE career_ai_daily_usage
-          SET reserved_usd_micros = GREATEST(reserved_usd_micros - ${receipt.reservedUsdMicros}, 0),
-              actual_usd_micros = actual_usd_micros + ${actualUsdMicros}, updated_at = CURRENT_TIMESTAMP
-          WHERE scope_key = ${scopeKey} AND day = ${input.day}`;
-      }
-      await tx.careerAiUsageReceipt.update({ where: { id: receipt.id }, data: {
-        status, model: model ?? receipt.model, actualUsdMicros, outcome, settledAt: new Date(),
-      } });
-    }, { maxWait: remainingMs, timeout: remainingMs });
-  }
-
-  private async markUnknown(input: UsageReservation, outcome: string): Promise<void> {
-    const remainingMs = input.deadlineAt.getTime() - Date.now();
-    if (remainingMs <= 0) return;
-    await this.prisma.$transaction((tx) => tx.careerAiUsageReceipt.updateMany({
-        where: { ownerId: input.ownerId, requestId: input.requestId, status: 'RESERVED' },
-        data: { status: 'UNKNOWN', outcome },
-      }), { maxWait: remainingMs, timeout: remainingMs });
-  }
-
-  private async safelyMarkUnknown(input: UsageReservation, outcome: string): Promise<void> {
-    try { await this.markUnknown(input, outcome); }
-    catch { /* Retaining an open reservation is safer than releasing usage after an uncertain provider call. */ }
-  }
 }

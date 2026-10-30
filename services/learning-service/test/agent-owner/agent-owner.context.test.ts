@@ -1,0 +1,36 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { TaskActor } from '../../src/learning-operator/operator-task.service.js';
+import type { ResolvedCompanionContext } from '@lms/types';
+import { AgentOwnerService } from '../../src/agent-owner/agent-owner.service.js';
+
+const actorId = 'f876bf29-50fb-4ff3-b1dc-a1fb2a087a23';
+const traceId = 'trace-owner-context';
+const refs = [{ kind: 'MY_ROADMAP' as const, id: '528253b1-4717-4ff3-b460-bf21c3f58a22' }];
+const context: ResolvedCompanionContext = {
+  ref: refs[0]!, title: 'My roadmap', scope: 'Roadmap structure only', freshness: { contentHash: 'a'.repeat(64), roadmapRevision: 2 },
+  readable: true, providerDisposition: 'LOCAL_ONLY', omittedFields: ['notes'],
+  sourceSummary: [{ id: refs[0]!.id, kind: 'ROADMAP', locator: 'owner roadmap structure' }],
+};
+
+describe('AgentOwnerService.resolveContext', () => {
+  it('rechecks the signed actor and resolves context without creating a task fence', async () => {
+    const assertActive = vi.fn(async (actor: TaskActor) => {
+      expect(actor).toEqual({ userId: actorId, userRole: 'learner', traceId });
+    });
+    const resolveCompanionContexts = vi.fn(async () => ({ contexts: [context], rejected: [] }));
+    const service = new AgentOwnerService({} as never, {} as never, {} as never, assertActive,
+      { resolveCompanionContexts } as never);
+
+    await expect(service.resolveContext({ traceId }, { actorId, refs })).resolves.toEqual({ contexts: [context] });
+    expect(assertActive).toHaveBeenCalledOnce();
+    expect(resolveCompanionContexts).toHaveBeenCalledWith({ userId: actorId, userRole: 'learner', traceId }, refs, expect.any(AbortSignal));
+  });
+
+  it('fails closed when any requested context is rejected or not LOCAL_ONLY', async () => {
+    const resolveCompanionContexts = vi.fn(async () => ({ contexts: [], rejected: [{ index: 0, reason: 'NOT_FOUND_OR_UNAVAILABLE' as const }] }));
+    const service = new AgentOwnerService({} as never, {} as never, {} as never, vi.fn(async () => undefined),
+      { resolveCompanionContexts } as never);
+
+    await expect(service.resolveContext({ traceId }, { actorId, refs })).rejects.toMatchObject({ code: 'CONTEXT_UNAVAILABLE' });
+  });
+});
