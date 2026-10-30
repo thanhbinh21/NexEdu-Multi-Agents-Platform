@@ -1,0 +1,99 @@
+import { Module } from '@nestjs/common';
+import { COMPANION_BOUNDS } from '@lms/types';
+import { PrismaModule } from '../prisma/prisma.module.js';
+import { PrismaService } from '../prisma/prisma.service.js';
+import { AiModule } from '../ai/ai.module.js';
+import { AiCapabilityService } from '../ai/ai-capability.service.js';
+import { loadAiPolicy } from '../ai/ai-policy.js';
+import { RemoteOwnerClient } from '../owner/remote-owner.client.js';
+import { AgentAccountClient } from '../auth/agent-account.client.js';
+import { OperatorModule } from '../learning-operator/operator.module.js';
+import { OperatorTaskService } from '../learning-operator/operator-task.service.js';
+import { AiCompanionProvider } from './ai-companion.provider.js';
+import { CompanionAttachmentClient } from './companion-attachment.client.js';
+import { CompanionGrounding } from './companion-grounding.js';
+import { RemoteCompanionContextResolver } from './remote-companion-context.js';
+import { getPublicRoadmapCatalog } from './course-roadmap.source.js';
+import { CompanionService, type CompanionRuntimeConfig } from './companion.service.js';
+import { CompanionController } from './companion.controller.js';
+
+function loadCompanionRuntimeConfig(): CompanionRuntimeConfig {
+  const policy = loadAiPolicy(process.env, true);
+  const operator = policy.operator;
+  const companion = policy.companion;
+  const enabled = Boolean(companion.enabled);
+  return {
+    enabled,
+    mode: enabled ? 'GEMINI' : 'OFF',
+    reason: enabled ? 'READY' : 'OFF',
+    policyVersion: companion.policyVersion || 'companion-off',
+    profileVersion: companion.profileVersion,
+    termsVersion: companion.termsVersion,
+    allowedActors: companion.allowedActors,
+    maxSlots: operator.maxSlots,
+    maxLiveJobs: operator.maxLiveTasks,
+    turnsPerActorDay: null,
+    turnsPerProfileDay: null,
+    payloadRetentionMs: (companion.payloadRetentionDays ?? 7) * 86_400_000,
+    metadataRetentionMs: (companion.metadataRetentionDays ?? 30) * 86_400_000,
+    leaseMs: operator.leaseMs,
+    turnTimeoutMs: COMPANION_BOUNDS.turnTimeoutMs,
+    retrievalTimeoutMs: COMPANION_BOUNDS.retrievalTimeoutMs,
+    imagePolicy: companion.imagePolicy,
+  };
+}
+
+@Module({
+  imports: [PrismaModule, AiModule, OperatorModule],
+  controllers: [CompanionController],
+  providers: [
+    CompanionAttachmentClient,
+    CompanionGrounding,
+    {
+      provide: AiCompanionProvider,
+      inject: [AiCapabilityService],
+      useFactory: (capabilities: AiCapabilityService) => new AiCompanionProvider(capabilities),
+    },
+    {
+      provide: RemoteCompanionContextResolver,
+      inject: [RemoteOwnerClient],
+      useFactory: (owner: RemoteOwnerClient) => new RemoteCompanionContextResolver(owner),
+    },
+    {
+      provide: CompanionService,
+      inject: [
+        PrismaService,
+        AiCompanionProvider,
+        CompanionGrounding,
+        AgentAccountClient,
+        OperatorTaskService,
+        RemoteCompanionContextResolver,
+        CompanionAttachmentClient,
+      ],
+      useFactory: (
+        prisma: PrismaService,
+        provider: AiCompanionProvider,
+        grounding: CompanionGrounding,
+        auth: AgentAccountClient,
+        operatorTasks: OperatorTaskService,
+        contexts: RemoteCompanionContextResolver,
+        attachments: CompanionAttachmentClient,
+      ) => {
+        const config = loadCompanionRuntimeConfig();
+        return new CompanionService(
+          prisma,
+          config,
+          provider,
+          grounding,
+          (actor) => auth.assertActive(actor),
+          operatorTasks,
+          contexts,
+          getPublicRoadmapCatalog,
+          attachments,
+        );
+      },
+    },
+  ],
+  exports: [CompanionService],
+})
+export class CompanionModule {}

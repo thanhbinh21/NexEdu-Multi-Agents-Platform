@@ -17,17 +17,5 @@ export function deterministicEnrich(candidate: CanonicalItemCandidate): Enrichme
 }
 
 export async function enrichCandidate(candidate: CanonicalItemCandidate): Promise<EnrichmentResult> {
-  const isAiEnabled = process.env.TECH_RADAR_AI_ENRICHMENT_ENABLED === 'true';
-  const apiKey = process.env.TECH_RADAR_AI_API_KEY;
-
-  if (!isAiEnabled || !apiKey) return deterministicEnrich(candidate);
-
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 4_000);
-    clearTimeout(timer);
-    return deterministicEnrich(candidate);
-  } catch {
-    return deterministicEnrich(candidate);
-  }
+  return deterministicEnrich(candidate);
 }

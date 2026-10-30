@@ -459,7 +459,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       ? { termsVersion: consentValue.termsVersion, profileVersion: consentValue.profileVersion, accepted: true as const } : undefined;
     const exactRecoveryAvailable = expectedRevision !== undefined && operatorConsent !== undefined;
     let legacyTaskId: string | undefined;
-    if (actionPhase === 'PREPARED' && !exactRecoveryAvailable && this.operatorTasks && actionBinding
+    if (payloadAvailable && actionPhase === 'PREPARED' && !exactRecoveryAvailable && this.operatorTasks && actionBinding
       && typeof actionBinding.goal === 'string') {
       const policy = this.operatorTasks.policy as OperatorPolicy;
       if (policy.enabled && operatorActorAllowed(policy, turn.ownerId)) {
@@ -478,7 +478,8 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
           && task.profileVersion === policy.profileVersion && task.consentVersion === expectedTermsVersion) legacyTaskId = task.id;
       }
     }
-    const actionRecovery = actionPhase === 'PREPARED' && typeof actionBinding?.operatorRequestId === 'string' && UUID_PATTERN.test(actionBinding.operatorRequestId)
+    const actionRecovery = payloadAvailable && actionPhase === 'PREPARED'
+      && typeof actionBinding?.operatorRequestId === 'string' && UUID_PATTERN.test(actionBinding.operatorRequestId)
       ? {
           turnId: turn.id,
           requestId: actionBinding.operatorRequestId,

@@ -3,22 +3,26 @@ const providerOwners = [
   [/^AUTH_OTP_SECRET$/, ['auth']],
   [/^AUTH_EMAIL_MODE$/, ['notification']],
   [/^REDIS_URL$/, ['auth']],
-  [/^CACHE_REDIS_URL$/, ['course', 'learning']],
+  [/^CACHE_REDIS_URL$/, ['course', 'learning', 'ai']],
   [/^JWT_SECRET$/, ['auth']],
   [/^KONG_JWT_SECRET$/, []],
   [/^(GOOGLE_CLIENT_(ID|SECRET)|GOOGLE_REDIRECT_URL)$/, ['auth']],
-  [/^(GEMINI_|NEXEDU_(GEMINI|OPERATOR|COMPANION)_|CAREER_AI_)/, ['learning']],
-  [/^(GROQ_API_KEY|OPENAI_API_KEY|DEEPGRAM_API_KEY|TRANSCRIPT_.*)$/, []],
+  [/^(GEMINI_|NEXEDU_(GEMINI|OPERATOR|COMPANION)_|CAREER_AI_)/, ['learning', 'ai']],
+  [/^(GROQ_API_KEY|OPENAI_API_KEY|DEEPGRAM_API_KEY|TRANSCRIPT_.*)$/, ['ai']],
   [/^DRAFT_ASSISTANCE_/, ['course']],
   [/^COURSE_METADATA_/, ['course']],
   [/^SEPAY_/, ['payment']],
   [/^SMTP_/, ['notification']],
   [/^(CLOUDINARY_URL|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|AWS_SESSION_TOKEN|S3_.*|MEDIA_DELIVERY_SECRET)$/, ['media']],
 ];
+const genericServiceCredentials = /^SERVICE_(AUTH|INTENT)_(KEYS|AUDIENCE)$/;
 
 export function ownerCommandEnvironment(owner, env = process.env) {
   return Object.fromEntries(Object.entries(env).filter(([key, value]) => {
     if (value === undefined) return false;
+    if (owner === 'ai' && /^(DATABASE_URL|DIRECT_URL)$/i.test(key)) return false;
+    if (owner === 'ai' && key === 'DIRECT_URL_AI') return false;
+    if (genericServiceCredentials.test(key)) return false;
     if (/^(DATABASE_URL|DIRECT_URL)_/i.test(key)) return key === 'DATABASE_URL_' + owner.toUpperCase() || key === 'DIRECT_URL_' + owner.toUpperCase();
     return !providerOwners.some(([pattern, owners]) => pattern.test(key) && !owners.includes(owner));
   }));
@@ -44,5 +48,7 @@ export function webRuntimeEnvironment(env = process.env) {
 
 export function serviceOrchestrationEnvironment(env = process.env) {
   return Object.fromEntries(Object.entries(env).filter(([key, value]) =>
-    value !== undefined && !/^(DATABASE_URL|DIRECT_URL)(_|$)/i.test(key)));
+    value !== undefined
+    && !/^(DATABASE_URL|DIRECT_URL)(_|$)/i.test(key)
+    && !genericServiceCredentials.test(key)));
 }

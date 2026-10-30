@@ -1,0 +1,122 @@
+import {
+  createServiceAuthHeaders,
+  fetchBounded,
+  selectServiceAuthKey,
+} from '@lms/nestjs-common';
+
+const AI_CLIENT_TIMEOUT_MS = 15_000;
+const AI_RESPONSE_MAX_BYTES = 512 * 1024;
+
+export class AgentAiClientError extends Error {
+  constructor(readonly code: string, readonly statusCode = 503) {
+    super(code);
+    this.name = 'AgentAiClientError';
+  }
+}
+
+export type FacadeActor = {
+  userId: string;
+  userRole: string;
+  traceId: string;
+};
+
+export class AgentAiClient {
+  private readonly baseUrl: string;
+
+  constructor(baseUrl = process.env.AI_SERVICE_URL || 'http://localhost:3007') {
+    this.baseUrl = baseUrl.replace(/\/$/u, '');
+  }
+
+  private serviceKey(scope: string, purpose: string) {
+    const key = selectServiceAuthKey(
+      process.env.SERVICE_CLIENT_AUTH_KEYS,
+      'learning-service',
+      'ai-service',
+      scope,
+      purpose,
+    );
+    if (!key) throw new AgentAiClientError('UNAVAILABLE', 503);
+    return key;
+  }
+
+  async request<T>(input: {
+    method: 'GET' | 'POST' | 'DELETE';
+    path: string;
+    requestId: string;
+    purpose: string;
+    scope: string;
+    body?: unknown;
+    actor: FacadeActor;
+    signal?: AbortSignal;
+    timeoutMs?: number;
+  }): Promise<T> {
+    const key = this.serviceKey(input.scope, input.purpose);
+    const deadlineAt = Date.now() + (input.timeoutMs ?? AI_CLIENT_TIMEOUT_MS);
+    const headers: Record<string, string> = {
+      ...createServiceAuthHeaders(key, {
+        method: input.method,
+        path: input.path,
+        body: input.body,
+        requestId: input.requestId,
+        purpose: input.purpose,
+      }),
+      'content-type': 'application/json',
+      'x-user-id': input.actor.userId,
+      'x-user-role': input.actor.userRole,
+      'x-trace-id': input.actor.traceId,
+    };
+
+    let response: Response;
+    try {
+      response = await fetchBounded(
+        `${this.baseUrl}${input.path}`,
+        {
+          method: input.method,
+          headers,
+          ...(input.body === undefined ? {} : { body: JSON.stringify(input.body) }),
+          signal: input.signal,
+        },
+        {
+          deadlineAt,
+          maxRequestBytes: 65_536,
+          maxResponseBytes: AI_RESPONSE_MAX_BYTES,
+        },
+      );
+    } catch {
+      throw new AgentAiClientError('UNAVAILABLE', 503);
+    }
+
+    let envelope: unknown;
+    try {
+      envelope = await response.json();
+    } catch {
+      throw new AgentAiClientError('UNAVAILABLE', response.status || 503);
+    }
+
+    if (
+      typeof envelope === 'object' &&
+      envelope !== null &&
+      !Array.isArray(envelope) &&
+      (envelope as Record<string, unknown>).success === false
+    ) {
+      const data = (envelope as Record<string, unknown>).data;
+      const reason =
+        typeof data === 'object' && data !== null && !Array.isArray(data)
+          ? String((data as Record<string, unknown>).reason || 'UNAVAILABLE')
+          : 'UNAVAILABLE';
+      throw new AgentAiClientError(reason, response.status || 503);
+    }
+
+    if (
+      !response.ok ||
+      typeof envelope !== 'object' ||
+      envelope === null ||
+      Array.isArray(envelope) ||
+      (envelope as Record<string, unknown>).success !== true
+    ) {
+      throw new AgentAiClientError('UNAVAILABLE', response.status || 503);
+    }
+
+    return (envelope as Record<string, unknown>).data as T;
+  }
+}

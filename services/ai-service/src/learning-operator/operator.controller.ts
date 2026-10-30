@@ -1,0 +1,357 @@
+import {
+  Body,
+  Controller,
+  Get,
+  Header,
+  HttpException,
+  HttpStatus,
+  Param,
+  Post,
+  Query,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
+import { z } from 'zod';
+import {
+  readTraceId,
+  ServicePurpose,
+  ServiceScopes,
+  ServiceTokenGuard,
+  serviceBodyHash,
+} from '@lms/nestjs-common';
+import type { InternalScope } from '@lms/nestjs-common';
+import type { OwnerAdmission } from '@lms/types';
+import type { LearningOperatorTask } from '../generated/prisma/index.js';
+import { AgentRuntimeError } from '../agent/agent-runtime.error.js';
+import { PrismaService } from '../prisma/prisma.service.js';
+import {
+  operatorActorAllowed,
+  operatorError,
+  OperatorTaskService,
+  type CompanionTaskBinding,
+  type TaskActor,
+} from './operator-task.service.js';
+import { operatorTaskView } from './operator-task-view.js';
+import { RemoteOperatorWriteBoundary } from './remote-operator-write.boundary.js';
+
+type OperatorRequest = {
+  headers: Record<string, string | string[] | undefined>;
+  body?: unknown;
+};
+
+function record(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function actorFrom(req: OperatorRequest): TaskActor {
+  const userId =
+    (req.headers['x-user-id'] as string) ||
+    ((req.body as Record<string, unknown>)?.actorId as string) ||
+    '';
+  const userRole = (req.headers['x-user-role'] as string) || 'learner';
+  const traceId = readTraceId(req.headers);
+  if (!userId) throw operatorError('UNAUTHENTICATED', 401);
+  return { userId, userRole, traceId };
+}
+
+function mapError(error: unknown, traceId: string): never {
+  if (error instanceof AgentRuntimeError) {
+    throw new HttpException(
+      {
+        success: false,
+        code: error.statusCode,
+        message: error.message,
+        data: { reason: error.code },
+        trace_id: traceId,
+      },
+      error.statusCode,
+    );
+  }
+  const status = typeof (error as { status?: unknown })?.status === 'number'
+    ? ((error as { status: number }).status)
+    : HttpStatus.SERVICE_UNAVAILABLE;
+  const reason = typeof (error as { code?: unknown })?.code === 'string'
+    ? ((error as { code: string }).code)
+    : 'UNAVAILABLE';
+  throw new HttpException(
+    {
+      success: false,
+      code: status,
+      message: 'Dịch vụ AI Operator hiện chưa sẵn sàng.',
+      data: { reason },
+      trace_id: traceId,
+    },
+    status,
+  );
+}
+
+@Controller('internal/learning-operator')
+@UseGuards(ServiceTokenGuard)
+export class OperatorController {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly tasks: OperatorTaskService,
+    private readonly boundary: RemoteOperatorWriteBoundary,
+  ) {}
+
+  private async project(actor: TaskActor, task: LearningOperatorTask) {
+    const id = task.id;
+    const op = task.currentOperationId
+      ? await this.prisma.learningOperatorOperation.findFirst({
+          where: { id: task.currentOperationId, taskId: id, ownerId: actor.userId },
+        })
+      : null;
+    const readback = op?.receiptKey
+      ? await this.boundary.verify(actor, id, op.id).catch(() => undefined)
+      : undefined;
+    const policy = this.tasks.policy;
+    const payload = record(task.payload) ? task.payload : {};
+    const fixture =
+      typeof payload.goal === 'string' &&
+      policy.fixtureTextHashes?.includes(serviceBodyHash(payload.goal));
+    const evaluation =
+      policy.evaluationProfile && task.evalBatchId === policy.evaluationProfile.batchId;
+    return operatorTaskView(
+      task,
+      op,
+      readback,
+      Boolean(policy.enabled && operatorActorAllowed(policy, actor.userId) && (fixture || evaluation)),
+    );
+  }
+
+  @Get('capabilities')
+  @Header('Cache-Control', 'private, no-store')
+  @ServiceScopes('ai:operator:use' as InternalScope)
+  @ServicePurpose('ai:operator:use')
+  capabilities(@Req() req: OperatorRequest) {
+    const trace = readTraceId(req.headers);
+    return {
+      success: true,
+      code: HttpStatus.OK,
+      message: 'Operator capabilities loaded',
+      data: this.tasks.policy,
+      trace_id: trace,
+    };
+  }
+
+  @Post('tasks')
+  @Header('Cache-Control', 'private, no-store')
+  @ServiceScopes('ai:operator:use' as InternalScope)
+  @ServicePurpose('ai:operator:use')
+  async start(@Req() req: OperatorRequest, @Body() body: {
+    input: { requestId: string; kind: string; goal?: string; consent?: unknown; sourceTaskId?: string };
+    binding?: CompanionTaskBinding;
+    rawAdmission: OwnerAdmission;
+    preparedRequestHash?: string;
+  }) {
+    const actor = actorFrom(req);
+    try {
+      const task = await this.tasks.start(
+        actor,
+        body.input,
+        body.binding,
+        body.rawAdmission,
+        body.preparedRequestHash,
+      );
+      const data = await this.project(actor, task);
+      return {
+        success: true,
+        code: HttpStatus.CREATED,
+        message: 'Operator task started',
+        data,
+        trace_id: actor.traceId,
+      };
+    } catch (error) {
+      return mapError(error, actor.traceId);
+    }
+  }
+
+  @Get('tasks')
+  @Header('Cache-Control', 'private, no-store')
+  @ServiceScopes('ai:operator:use' as InternalScope)
+  @ServicePurpose('ai:operator:use')
+  async getTasks(@Req() req: OperatorRequest, @Query('requestId') requestId?: string) {
+    const actor = actorFrom(req);
+    try {
+      if (!requestId) {
+        throw operatorError('INVALID_INPUT', 400);
+      }
+      const task = await this.tasks.getByRequestId(actor, requestId);
+      const data = await this.project(actor, task);
+      return {
+        success: true,
+        code: HttpStatus.OK,
+        message: 'Operator task loaded',
+        data,
+        trace_id: actor.traceId,
+      };
+    } catch (error) {
+      return mapError(error, actor.traceId);
+    }
+  }
+
+  @Get('tasks/:taskId')
+  @Header('Cache-Control', 'private, no-store')
+  @ServiceScopes('ai:operator:use' as InternalScope)
+  @ServicePurpose('ai:operator:use')
+  async getTask(@Param('taskId') taskId: string, @Req() req: OperatorRequest) {
+    const actor = actorFrom(req);
+    try {
+      const parsedId = z.string().uuid().parse(taskId);
+      const task = await this.tasks.get(actor, parsedId);
+      const data = await this.project(actor, task);
+      return {
+        success: true,
+        code: HttpStatus.OK,
+        message: 'Operator task loaded',
+        data,
+        trace_id: actor.traceId,
+      };
+    } catch (error) {
+      return mapError(error, actor.traceId);
+    }
+  }
+
+  @Post('tasks/:taskId/input')
+  @Header('Cache-Control', 'private, no-store')
+  @ServiceScopes('ai:operator:use' as InternalScope)
+  @ServicePurpose('ai:operator:use')
+  async input(@Param('taskId') taskId: string, @Req() req: OperatorRequest, @Body() body: Record<string, unknown>) {
+    const actor = actorFrom(req);
+    try {
+      const requestId = typeof body.requestId === 'string' ? body.requestId : '';
+      const task = await this.tasks.control(actor, taskId, requestId, body, 'input');
+      const data = await this.project(actor, task);
+      return {
+        success: true,
+        code: HttpStatus.OK,
+        message: 'Operator input received',
+        data,
+        trace_id: actor.traceId,
+      };
+    } catch (error) {
+      return mapError(error, actor.traceId);
+    }
+  }
+
+  @Post('tasks/:taskId/messages')
+  @Header('Cache-Control', 'private, no-store')
+  @ServiceScopes('ai:operator:use' as InternalScope)
+  @ServicePurpose('ai:operator:use')
+  async messages(@Param('taskId') taskId: string, @Req() req: OperatorRequest, @Body() body: Record<string, unknown>) {
+    const actor = actorFrom(req);
+    try {
+      const requestId = typeof body.requestId === 'string' ? body.requestId : '';
+      const task = await this.tasks.control(actor, taskId, requestId, body, 'message');
+      const data = await this.project(actor, task);
+      return {
+        success: true,
+        code: HttpStatus.OK,
+        message: 'Operator message sent',
+        data,
+        trace_id: actor.traceId,
+      };
+    } catch (error) {
+      return mapError(error, actor.traceId);
+    }
+  }
+
+  @Post('tasks/:taskId/recover')
+  @Header('Cache-Control', 'private, no-store')
+  @ServiceScopes('ai:operator:use' as InternalScope)
+  @ServicePurpose('ai:operator:use')
+  async recover(@Param('taskId') taskId: string, @Req() req: OperatorRequest, @Body() body: Record<string, unknown>) {
+    const actor = actorFrom(req);
+    try {
+      const result = await this.tasks.recover(actor, taskId, body, (opId) =>
+        this.boundary.verify(actor, taskId, opId),
+      );
+      const data = await this.project(actor, result.task);
+      return {
+        success: true,
+        code: HttpStatus.OK,
+        message: 'Operator task recovered',
+        data,
+        trace_id: actor.traceId,
+      };
+    } catch (error) {
+      return mapError(error, actor.traceId);
+    }
+  }
+
+  @Post('tasks/:taskId/proposal')
+  @Header('Cache-Control', 'private, no-store')
+  @ServiceScopes('ai:operator:use' as InternalScope)
+  @ServicePurpose('ai:operator:use')
+  async proposal(@Param('taskId') taskId: string, @Req() req: OperatorRequest, @Body() body: Record<string, unknown>) {
+    const actor = actorFrom(req);
+    try {
+      const requestId = typeof body.requestId === 'string' ? body.requestId : '';
+      const task = await this.tasks.control(actor, taskId, requestId, body, 'proposal');
+      const data = await this.project(actor, task);
+      return {
+        success: true,
+        code: HttpStatus.OK,
+        message: 'Operator proposal revised',
+        data,
+        trace_id: actor.traceId,
+      };
+    } catch (error) {
+      return mapError(error, actor.traceId);
+    }
+  }
+
+  @Post('tasks/:taskId/confirm')
+  @Header('Cache-Control', 'private, no-store')
+  @ServiceScopes('ai:operator:use' as InternalScope)
+  @ServicePurpose('ai:operator:use')
+  async confirm(
+    @Param('taskId') taskId: string,
+    @Req() req: OperatorRequest,
+    @Body() body: { input: Record<string, unknown>; ownerAck?: unknown },
+  ) {
+    const actor = actorFrom(req);
+    try {
+      const input = body.input || body;
+      const requestId = typeof input.requestId === 'string' ? input.requestId : '';
+      const task = await this.tasks.control(actor, taskId, requestId, input, 'confirm', body.ownerAck);
+      const data = await this.project(actor, task);
+      return {
+        success: true,
+        code: HttpStatus.OK,
+        message: 'Operator task confirmed',
+        data,
+        trace_id: actor.traceId,
+      };
+    } catch (error) {
+      return mapError(error, actor.traceId);
+    }
+  }
+
+  @Post('tasks/:taskId/cancel')
+  @Header('Cache-Control', 'private, no-store')
+  @ServiceScopes('ai:operator:use' as InternalScope)
+  @ServicePurpose('ai:operator:use')
+  async cancel(
+    @Param('taskId') taskId: string,
+    @Req() req: OperatorRequest,
+    @Body() body: { input: Record<string, unknown>; ownerAck?: unknown },
+  ) {
+    const actor = actorFrom(req);
+    try {
+      const input = body.input || body;
+      const requestId = typeof input.requestId === 'string' ? input.requestId : '';
+      const task = await this.tasks.control(actor, taskId, requestId, input, 'cancel', body.ownerAck);
+      const data = await this.project(actor, task);
+      return {
+        success: true,
+        code: HttpStatus.OK,
+        message: 'Operator task cancelled',
+        data,
+        trace_id: actor.traceId,
+      };
+    } catch (error) {
+      return mapError(error, actor.traceId);
+    }
+  }
+}

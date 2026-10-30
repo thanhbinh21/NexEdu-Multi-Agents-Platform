@@ -1,0 +1,39 @@
+import { describe, expect, it } from 'vitest';
+import { aiCapabilityRequestSchema, aiRequestViewSchema } from '../src/ai-service.js';
+
+const request = {
+  requestId: 'f876bf29-50fb-4ff3-b1dc-a1fb2a087a21',
+  purpose: 'companion-text',
+  resource: { kind: 'COMPANION_TURN', id: '528253b1-4717-4ff3-b460-bf21c3f58a22', revision: 3 },
+  provenance: { source: 'LEARNING_FACADE', requestId: 'f876bf29-50fb-4ff3-b1dc-a1fb2a087a21' },
+  inputHash: 'a'.repeat(64),
+  inputSchema: 'companion-turn.v1',
+  dataPolicy: 'GENERAL',
+  consent: { termsVersion: 'terms-1', profileVersion: 'profile-1', accepted: true },
+  input: { text: 'Explain closures briefly' },
+  options: { maxOutputTokens: 1200 },
+  deadlineAt: '2026-10-30T12:01:30.000Z',
+};
+
+describe('AI service contracts', () => {
+  it('accepts a bounded request and rejects caller-injected identity, grant, provider, model, key, and unknown fields', () => {
+    expect(aiCapabilityRequestSchema.safeParse(request).success).toBe(true);
+    for (const field of ['actorId', 'actor', 'scope', 'grant', 'model', 'apiKey', 'provider', 'unknown']) {
+      expect(aiCapabilityRequestSchema.safeParse({ ...request, [field]: 'forged' }).success).toBe(false);
+    }
+  });
+
+  it('rejects invalid UUIDs, request hashes, purpose names, and oversized inputs', () => {
+    expect(aiCapabilityRequestSchema.safeParse({ ...request, requestId: 'not-a-uuid' }).success).toBe(false);
+    expect(aiCapabilityRequestSchema.safeParse({ ...request, inputHash: 'wrong' }).success).toBe(false);
+    expect(aiCapabilityRequestSchema.safeParse({ ...request, purpose: 'arbitrary' }).success).toBe(false);
+    expect(aiCapabilityRequestSchema.safeParse({ ...request, input: { text: 'x'.repeat(600_000) } }).success).toBe(false);
+  });
+
+  it('returns only safe request status fields and rejects model or key leakage', () => {
+    const view = { requestId: request.requestId, status: 'SETTLED', usage: { inputTokens: 12, outputTokens: 24 }, result: { text: 'Done' }, expiresAt: '2026-10-30T12:02:00.000Z' };
+    expect(aiRequestViewSchema.safeParse(view).success).toBe(true);
+    expect(aiRequestViewSchema.safeParse({ ...view, model: 'private-model-name' }).success).toBe(false);
+    expect(aiRequestViewSchema.safeParse({ ...view, apiKey: 'secret' }).success).toBe(false);
+  });
+});

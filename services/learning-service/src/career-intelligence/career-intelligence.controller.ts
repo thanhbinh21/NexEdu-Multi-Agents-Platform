@@ -38,7 +38,7 @@ export class CareerIntelligenceController {
   @Get('api/roadmap-intelligence/capabilities')
   @Header('Cache-Control', 'no-store')
   async capabilities(@Req() req: Request, @Res() res: Response): Promise<Response> {
-    return this.run(req, res, () => this.career.capabilities(), 'Career capabilities loaded');
+    return this.run(req, res, () => this.career.capabilities(traceId(req)), 'Career capabilities loaded');
   }
 
   @Post('api/roadmap-intelligence/import-jd-url')
@@ -51,7 +51,7 @@ export class CareerIntelligenceController {
   @Post('api/roadmap-intelligence/analyze')
   @Header('Cache-Control', 'no-store')
   async analyze(@Req() req: Request, @Res() res: Response): Promise<Response> {
-    return this.run(req, res, () => this.career.analyzeCareerSources(actorId(req), req.body as CareerAnalysisInput), 'Career sources analyzed');
+    return this.run(req, res, () => this.career.analyzeCareerSources(actorId(req), req.body as CareerAnalysisInput, traceId(req)), 'Career sources analyzed');
   }
 
   @Post('api/roadmap-intelligence/match')

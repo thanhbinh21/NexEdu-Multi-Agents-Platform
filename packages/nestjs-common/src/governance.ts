@@ -45,7 +45,24 @@ export type InternalScope =
   | 'media:storage:remediate'
   | 'media:companion-attachment:manage'
   | 'notification:write'
-  | 'dlq:replay';
+  | 'dlq:replay'
+  | 'ai:companion:use'
+  | 'ai:operator:use'
+  | 'ai:metadata:generate'
+  | 'ai:career:generate'
+  | 'ai:draft-assistance:generate'
+  | 'ai:capability:read'
+  | 'ai:capability:submit'
+  | 'agent-owner:admit'
+  | 'agent-owner:prepare'
+  | 'agent-owner:confirm'
+  | 'agent-owner:execute'
+  | 'agent-owner:receipt'
+  | 'agent-owner:readback'
+  | 'agent-owner:invalidate'
+  | 'agent-owner:context'
+  | 'course:agent-public:read'
+  | 'auth:agent-eligibility:read';
 
 export const InternalScopes = (...scopes: InternalScope[]) =>
   SetMetadata(INTERNAL_SCOPES_METADATA_KEY, scopes);

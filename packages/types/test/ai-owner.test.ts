@@ -1,0 +1,58 @@
+import { describe, expect, it } from 'vitest';
+import {
+  ownerAdmissionRequestSchema,
+  ownerConfirmRequestSchema,
+  ownerPrepareRequestSchema,
+  ownerExecuteRequestSchema,
+  ownerResolveContextRequestSchema,
+} from '../src/ai-owner.js';
+
+const taskId = '528253b1-4717-4ff3-b460-bf21c3f58a22';
+const requestId = 'f876bf29-50fb-4ff3-b1dc-a1fb2a087a21';
+const operationId = 'da53672f-74eb-49c4-bf65-d7b4bbb2986e';
+const commandId = 'd00b8713-bcf2-4db2-96d9-c4310c62a9a9';
+const hash = 'a'.repeat(64);
+
+describe('AI owner contracts', () => {
+  it('validates an admission with the original request hash and accepted consent', () => {
+    expect(ownerAdmissionRequestSchema.safeParse({
+      taskId, requestId, requestHash: hash, kind: 'GOAL_TO_SKILLS',
+      consent: { termsVersion: 'terms-1', profileVersion: 'profile-1', accepted: true }, profileVersion: 'profile-1',
+    }).success).toBe(true);
+    expect(ownerAdmissionRequestSchema.safeParse({ taskId, requestId, requestHash: 'bad', kind: 'GOAL_TO_SKILLS',
+      consent: { termsVersion: 'terms-1', profileVersion: 'profile-1', accepted: true }, profileVersion: 'profile-1' }).success).toBe(false);
+  });
+
+  it('preserves all current confirmation fields and rejects forged actor or grant data', () => {
+    const confirmation = { taskId, requestId, expectedTaskRevision: 4, operationId, proposalRevision: 2, recipeHash: hash, effectiveHash: hash, controlEpoch: 3 };
+    expect(ownerConfirmRequestSchema.safeParse(confirmation).success).toBe(true);
+    for (const field of ['actorId', 'actor', 'grant', 'model', 'apiKey', 'scope', 'unknown']) {
+      expect(ownerConfirmRequestSchema.safeParse({ ...confirmation, [field]: 'forged' }).success).toBe(false);
+    }
+    expect(ownerConfirmRequestSchema.safeParse({ ...confirmation, controlEpoch: 0 }).success).toBe(false);
+    expect(ownerConfirmRequestSchema.safeParse({ ...confirmation, operationId: 'not-a-uuid' }).success).toBe(false);
+  });
+
+  it('accepts only the bounded Skills or Archive recipe at prepare and exact command locator at execute', () => {
+    const skills = { commandId, mode: 'SKILLS', title: 'TypeScript', sourceFingerprint: hash,
+      skills: [{ id: 'typescript', label: 'TypeScript', priority: 'MUST', catalogRef: { kind: 'ROADMAP', id: 'typescript-roadmap' } }] };
+    expect(ownerPrepareRequestSchema.safeParse({ taskId, operationId, proposalRevision: 1, expectedControlEpoch: 3, recipe: skills }).success).toBe(true);
+    expect(ownerPrepareRequestSchema.safeParse({ taskId, operationId, proposalRevision: 1, expectedControlEpoch: 3,
+      recipe: { ...skills, skills: Array.from({ length: 4 }, (_, index) => ({ id: `skill-${index}`, label: `Skill ${index}`, priority: 'MUST' })) } }).success).toBe(false);
+    expect(ownerPrepareRequestSchema.safeParse({ taskId, operationId, proposalRevision: 1, expectedControlEpoch: 3,
+      recipe: { commandId, mode: 'ARCHIVE', planId: taskId, expectedRevision: 6, ownerProof: 'forged' } }).success).toBe(false);
+    expect(ownerPrepareRequestSchema.safeParse({ taskId, operationId, proposalRevision: 1, expectedControlEpoch: 3,
+      recipe: { ...skills, apiKey: 'forged' } }).success).toBe(false);
+    expect(ownerExecuteRequestSchema.safeParse({ taskId, commandId, operationId, proposalRevision: 1,
+      recipeHash: hash, effectiveHash: hash, controlEpoch: 3 }).success).toBe(true);
+    expect(ownerExecuteRequestSchema.safeParse({ taskId, commandId, operationId, proposalRevision: 1,
+      recipeHash: hash, effectiveHash: hash, controlEpoch: 3, actorId: taskId }).success).toBe(false);
+  });
+
+  it('binds read-only context resolution to the signed actor without requiring a task fence', () => {
+    const request = { actorId: taskId, refs: [{ kind: 'MY_ROADMAP' as const, id: operationId }] };
+    expect(ownerResolveContextRequestSchema.safeParse(request).success).toBe(true);
+    expect(ownerResolveContextRequestSchema.safeParse({ taskId, refs: request.refs }).success).toBe(false);
+    expect(ownerResolveContextRequestSchema.safeParse({ ...request, refs: [...request.refs, ...request.refs] }).success).toBe(false);
+  });
+});

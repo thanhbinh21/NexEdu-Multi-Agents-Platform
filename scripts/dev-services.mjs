@@ -3,7 +3,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { serviceOrchestrationEnvironment } from './lib/runtime-environment.mjs';
+import { ownerCommandEnvironment, serviceOrchestrationEnvironment, webRuntimeEnvironment } from './lib/runtime-environment.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const pnpm = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
@@ -42,34 +42,55 @@ if (bootstrap) {
   console.log('[dev:services] bootstrap: warmup, migrations, Prisma clients and shared packages');
   run(pnpm, ['warmup:db']);
   run(pnpm, ['prisma:migrate:deploy:core']);
+  run(pnpm, ['prisma:migrate:deploy:ai']);
   run(pnpm, ['prisma:generate:core']);
+  run(pnpm, ['prisma:generate:ai']);
   run(pnpm, ['build:shared']);
 } else {
   console.log('[dev:services] daily mode: skipped warmup, migrations, Prisma generate and shared build; use --bootstrap after schema or dependency changes');
 }
-const filters = [
+const services = [
   '@lms/auth-service',
+  '@lms/ai-service',
   '@lms/course-service',
   '@lms/learning-service',
   '@lms/media-service',
   '@lms/notification-service',
   '@lms/payment-service',
-].flatMap((filter) => ['--filter', filter]);
-if (withWeb) filters.push('--filter', 'web-client');
+];
+if (withWeb) services.push('web-client');
 
 const serviceEnv = serviceOrchestrationEnvironment();
-const child = spawn(pnpm, ['exec', 'turbo', 'run', 'dev', `--concurrency=${concurrency()}`, ...filters], {
-  cwd: root,
-  stdio: 'inherit',
-  env: serviceEnv,
-  shell: process.platform === 'win32',
-});
+const children = [];
+let stopping = false;
+let exitCode = 0;
+for (const filter of services.slice(0, concurrency())) {
+  const owner = filter.replace(/^@lms\//, '').replace(/-service$/, '');
+  const child = spawn(pnpm, ['--filter', filter, 'dev'], {
+    cwd: root,
+    stdio: 'inherit',
+    env: owner === 'web-client' ? webRuntimeEnvironment(serviceEnv) : ownerCommandEnvironment(owner, serviceEnv),
+    shell: process.platform === 'win32',
+  });
+  children.push(child);
+  child.on('error', (error) => {
+    console.error(`[dev:services] unable to start ${filter}`);
+    exitCode = 1;
+    stop('SIGTERM');
+  });
+  child.on('exit', (code, signal) => {
+    if (!stopping && (code !== 0 || signal)) {
+      exitCode = code ?? 1;
+      stop('SIGTERM');
+    }
+  });
+}
 
 const stop = (signal) => {
-  if (!child.killed) child.kill(signal);
+  if (stopping) return;
+  stopping = true;
+  for (const child of children) if (!child.killed) child.kill(signal);
 };
-process.on('SIGINT', () => stop('SIGINT'));
-process.on('SIGTERM', () => stop('SIGTERM'));
-child.on('exit', (code, signal) => {
-  process.exit(code ?? (signal ? 1 : 0));
-});
+process.once('SIGINT', () => stop('SIGINT'));
+process.once('SIGTERM', () => stop('SIGTERM'));
+process.on('exit', () => { process.exitCode = exitCode; });

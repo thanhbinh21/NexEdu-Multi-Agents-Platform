@@ -7,7 +7,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 export class HealthController {
   constructor(private readonly prisma: PrismaService) {}
 
-  @Get(['health', 'livez', 'ai/health', 'ai/livez'])
+  @Get(['health', 'healthz', 'livez', 'ai/health', 'ai/livez'])
   health(@Req() req: Request): ApiResponse<{ service: string }> {
     return {
       success: true,
