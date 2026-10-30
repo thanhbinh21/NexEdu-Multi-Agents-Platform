@@ -1413,20 +1413,20 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
   private formulateLocalContextAnswer(contexts: ResolvedCompanionContext[], _query: string): CompanionDraftAnswer {
     if (contexts.some((ctx) => ctx.ref.kind === 'PUBLIC_ROADMAP' || ctx.ref.kind === 'SKILL_ROADMAP')) {
       return companionDraftAnswerSchema.parse({
-        blocks: [{ text: 'NexEdu má»›i kiá»ƒm tra thÃ´ng tin nguá»“n nÃ y; AI chÆ°a Ä‘Æ°á»£c Ä‘á»c ná»™i dung. Báº¡n cÃ³ thá»ƒ má»Ÿ nguá»“n, hoáº·c bá» chá»n nguá»“n rá»“i nháº­p má»™t cÃ¢u há»i kiáº¿n thá»©c chung má»›i.',
+        blocks: [{ text: 'NexEdu mới kiểm tra thông tin nguồn này; AI chưa được đọc nội dung. Bạn có thể mở nguồn, hoặc bỏ chọn nguồn rồi nhập một câu hỏi kiến thức chung mới.',
           evidence: 'GENERAL', citationRefs: [] }],
         groundingStatus: 'GENERAL',
       });
     }
     const lines: string[] = [];
     for (const ctx of contexts) {
-      lines.push(`### Ngá»¯ cáº£nh: ${ctx.title}`);
-      lines.push(`- **Pháº¡m vi**: ${ctx.scope}`);
+      lines.push(`### Ngữ cảnh: ${ctx.title}`);
+      lines.push(`- **Phạm vi**: ${ctx.scope}`);
       if (ctx.omittedFields && ctx.omittedFields.length > 0) {
-        lines.push(`- **Báº£o máº­t**: CÃ¡c trÆ°á»ng riÃªng tÆ° (${ctx.omittedFields.join(', ')}) Ä‘Æ°á»£c giá»¯ an toÃ n trong há»‡ thá»‘ng.`);
+        lines.push(`- **Bảo mật**: Các trường riêng tư (${ctx.omittedFields.join(', ')}) được giữ an toàn trong hệ thống.`);
       }
     }
-    lines.push(`---\n*Ngá»¯ cáº£nh há»c táº­p Ä‘Æ°á»£c xá»­ lÃ½ an toÃ n trong ná»™i bá»™ NexEdu (LOCAL_ONLY), khÃ´ng chia sáº» ná»™i dung riÃªng tÆ° sang mÃ´ hÃ¬nh AI bÃªn ngoÃ i.*`);
+    lines.push(`---\n*Ngữ cảnh học tập được xử lý an toàn trong nội bộ NexEdu (LOCAL_ONLY), không chia sẻ nội dung riêng tư sang mô hình AI bên ngoài.*`);
     const answerText = lines.join('\n\n');
     return companionDraftAnswerSchema.parse({
       blocks: [{
@@ -1520,7 +1520,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
         retrievalReason: 'NO_MATCH' });
       const draft = companionDraftAnswerSchema.parse({
         groundingStatus: 'GENERAL',
-        blocks: [{ text: relatedLearning.length ? 'ÄÃ£ tÃ¬m tháº¥y káº¿t quáº£ trong catalog cÃ´ng khai NexEdu.'
+        blocks: [{ text: relatedLearning.length ? 'Đã tìm thấy kết quả trong catalog công khai NexEdu.'
           : 'Hiá»‡n NexEdu chÆ°a cÃ³ Roadmap hoáº·c Skill phÃ¹ há»£p á»Ÿ tráº¡ng thÃ¡i Ä‘Æ°á»£c há»— trá»£.', evidence: 'GENERAL', citationRefs: [] }],
       });
       let projected: CompanionAnswer;
@@ -1537,7 +1537,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       const currentCards = projected.relatedLearning ?? [];
       const currentBundle = companionKnowledgeBundleSchema.parse({ ...bundle, relatedLearning: currentCards });
       const answer = currentCards.length || !relatedLearning.length ? draft : companionDraftAnswerSchema.parse({
-        ...draft, blocks: [{ text: 'Káº¿t quáº£ tra cá»©u vá»«a thay Ä‘á»•i. HÃ£y tÃ¬m láº¡i Ä‘á»ƒ xem thÃ´ng tin hiá»‡n táº¡i.', evidence: 'GENERAL', citationRefs: [] }],
+        ...draft, blocks: [{ text: 'Kết quả tra cứu vừa thay đổi. Hãy tìm lại để xem thông tin hiện tại.', evidence: 'GENERAL', citationRefs: [] }],
       });
       await this.finish(lease, 'COMPLETED', undefined, 'NOT_SENT', answer, undefined, currentBundle,
         false, undefined, undefined, 'CATALOG_LOOKUP');

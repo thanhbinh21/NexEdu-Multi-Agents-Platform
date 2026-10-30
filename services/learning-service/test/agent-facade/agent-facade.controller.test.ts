@@ -10,7 +10,7 @@ describe('AgentFacade Controllers (Learning Service)', () => {
   });
   const dummyAi = {
     request: vi.fn(async (opts) => {
-      if (opts.path.includes('/actions/roadmap/prepare')) {
+      if (opts.path.includes('/actions/roadmap/prepare') || opts.path.includes('/actions/roadmap/recover')) {
         return {
           actorId: '00000000-0000-4000-8000-000000000001',
           conversationId: '11111111-1111-4111-8111-111111111111',
@@ -26,6 +26,10 @@ describe('AgentFacade Controllers (Learning Service)', () => {
       }
       if (opts.path.includes('/capabilities')) {
         return { enabled: true };
+      }
+      if (opts.path.endsWith('/control-context')) {
+        return { taskId: '33333333-3333-4333-8333-333333333333', revision: 1, status: 'WAITING_CONFIRMATION',
+          ownerControlEpoch: 4, operationId: '44444444-4444-4444-8444-444444444444', proposalRevision: 1, operationStatus: 'DRAFT' };
       }
       if (opts.path.includes('/tasks')) {
         return { taskId: opts.body?.input?.requestId ? '33333333-3333-4333-8333-333333333333' : 'task-loaded', status: 'QUEUED' };
@@ -44,22 +48,20 @@ describe('AgentFacade Controllers (Learning Service)', () => {
       status: 'QUEUED',
       expiresAt: new Date(Date.now() + 60000).toISOString(),
     })),
-    confirm: vi.fn(async () => ({
-      taskId: '33333333-3333-4333-8333-333333333333',
+    confirm: vi.fn(async (_intent, input) => ({
+      taskId: input.taskId,
+      requestId: input.requestId,
       commandId: 'cmd-1',
       planId: 'plan-1',
-      operationId: '44444444-4444-4444-8444-444444444444',
-      proposalRevision: 1,
-      recipeHash: 'a'.repeat(64),
-      effectiveHash: 'b'.repeat(64),
-      ownerEpoch: 1,
-      status: 'CONFIRMED',
+      operationId: input.operationId,
+      proposalRevision: input.proposalRevision,
+      controlEpoch: input.controlEpoch,
+      expiresAt: new Date(Date.now() + 60000).toISOString(),
+      replayed: false,
     })),
-    invalidate: vi.fn(async () => ({
-      taskId: '33333333-3333-4333-8333-333333333333',
-      action: 'CANCEL',
-      ownerEpoch: 1,
-    })),
+    invalidate: vi.fn(async (_intent, input) => ({ taskId: input.taskId, requestId: input.requestId, action: input.action,
+      status: input.action === 'CANCEL' ? 'CANCELLED' : 'INVALIDATED', expectedTaskRevision: input.expectedTaskRevision,
+      controlEpoch: input.controlEpoch + 1, replayed: false })),
   } as any;
 
   const operatorController = new LearningOperatorFacadeController(dummyAi, dummyOwners);
@@ -112,7 +114,7 @@ describe('AgentFacade Controllers (Learning Service)', () => {
         rawAdmission: expect.objectContaining({ status: 'QUEUED' }),
       }),
     }));
-    expect(res.status).toHaveBeenCalledWith(201);
+    expect(res.status).toHaveBeenCalledWith(202);
   });
 
   it('operator confirm validates owner grant then forwards to AI service', async () => {
@@ -128,13 +130,50 @@ describe('AgentFacade Controllers (Learning Service)', () => {
     };
     await operatorController.confirm('33333333-3333-4333-8333-333333333333', req, res, body);
     expect(dummyOwners.confirm).toHaveBeenCalledOnce();
+    expect(dummyOwners.confirm).toHaveBeenCalledWith(expect.objectContaining({ purpose: 'agent-owner:confirm' }),
+      expect.objectContaining({ taskId: '33333333-3333-4333-8333-333333333333', controlEpoch: 4 }));
     expect(dummyAi.request).toHaveBeenCalledWith(expect.objectContaining({
       path: '/internal/learning-operator/tasks/33333333-3333-4333-8333-333333333333/confirm',
       body: expect.objectContaining({
-        ownerAck: expect.objectContaining({ status: 'CONFIRMED' }),
+        ownerAck: expect.objectContaining({ controlEpoch: 4 }),
       }),
     }));
-    expect(res.status).toHaveBeenCalledWith(200);
+    expect(res.status).toHaveBeenCalledWith(202);
+  });
+
+  it('operator cancel invalidates the owner task at the current fence epoch', async () => {
+    const req = { headers: actorHeaders } as any;
+    const res = mockRes();
+    const body = { requestId: '22222222-2222-4222-8222-222222222224', expectedTaskRevision: 1 };
+    await operatorController.cancel('33333333-3333-4333-8333-333333333333', req, res, body);
+    expect(dummyOwners.invalidate).toHaveBeenCalledWith(expect.objectContaining({ purpose: 'agent-owner:invalidate' }),
+      expect.objectContaining({ taskId: '33333333-3333-4333-8333-333333333333', requestId: body.requestId,
+        expectedTaskRevision: 1, action: 'CANCEL', controlEpoch: 4 }));
+    expect(dummyAi.request).toHaveBeenCalledWith(expect.objectContaining({
+      path: '/internal/learning-operator/tasks/33333333-3333-4333-8333-333333333333/cancel',
+      body: expect.objectContaining({ input: body, ownerAck: expect.objectContaining({ status: 'CANCELLED', controlEpoch: 5 }) }),
+    }));
+    expect(res.status).toHaveBeenCalledWith(202);
+  });
+
+  it('operator feedback invalidates the current owner proposal with its fence epoch before requeueing AI', async () => {
+    const req = { headers: actorHeaders } as any;
+    const res = mockRes();
+    const body = { requestId: '22222222-2222-4222-8222-222222222223', expectedTaskRevision: 1, text: 'Use a shorter title' };
+    await operatorController.messages('33333333-3333-4333-8333-333333333333', req, res, body);
+    expect(dummyAi.request).toHaveBeenCalledWith(expect.objectContaining({
+      method: 'GET', path: '/internal/learning-operator/tasks/33333333-3333-4333-8333-333333333333/control-context',
+    }));
+    expect(dummyOwners.invalidate).toHaveBeenCalledWith(expect.objectContaining({
+      actorId: actorHeaders['x-user-id'], purpose: 'agent-owner:invalidate',
+    }), expect.objectContaining({ taskId: '33333333-3333-4333-8333-333333333333', requestId: body.requestId,
+      expectedTaskRevision: 1, operationId: '44444444-4444-4444-8444-444444444444', proposalRevision: 1,
+      action: 'FEEDBACK', controlEpoch: 4 }));
+    expect(dummyAi.request).toHaveBeenCalledWith(expect.objectContaining({
+      path: '/internal/learning-operator/tasks/33333333-3333-4333-8333-333333333333/messages',
+      body: expect.objectContaining({ input: body, ownerAck: expect.objectContaining({ status: 'INVALIDATED', controlEpoch: 5 }) }),
+    }));
+    expect(res.status).toHaveBeenCalledWith(202);
   });
 
   it('companion roadmap action prepares on AI, admits on owner, then binds on AI', async () => {
@@ -161,6 +200,32 @@ describe('AgentFacade Controllers (Learning Service)', () => {
         rawAdmission: expect.objectContaining({ status: 'QUEUED' }),
       }),
     }));
-    expect(res.status).toHaveBeenCalledWith(201);
+    expect(res.status).toHaveBeenCalledWith(202);
+  });
+
+  it('resumes PREPARED recovery through owner admission and AI binding without replacement', async () => {
+    const req = { headers: actorHeaders } as any;
+    const res = mockRes();
+    const requestId = '33333333-3333-4333-8333-333333333333';
+    await companionController.roadmapAction('11111111-1111-4111-8111-111111111111', req, res, {
+      requestId, recovery: true,
+    });
+    expect(dummyOwners.admit).toHaveBeenCalledOnce();
+    expect(dummyAi.request).toHaveBeenLastCalledWith(expect.objectContaining({
+      path: '/internal/learning-companion/conversations/11111111-1111-4111-8111-111111111111/actions/roadmap/bind',
+      body: expect.objectContaining({ requestId }),
+    }));
+    expect(res.status).toHaveBeenCalledWith(202);
+  });
+
+  it('forwards context resolution with trusted actor identity', async () => {
+    const res = mockRes();
+    const body = { refs: [{ kind: 'SKILL_ROADMAP', id: 'roadmap.sql' }] };
+    await companionController.resolveContexts({ headers: actorHeaders } as any, res, body);
+    expect(dummyAi.request).toHaveBeenCalledWith(expect.objectContaining({
+      path: '/internal/learning-companion/contexts/resolve', body,
+      actor: { userId: actorHeaders['x-user-id'], userRole: 'learner', traceId: 'trace-1' },
+    }));
+    expect(res.status).toHaveBeenCalledWith(200);
   });
 });

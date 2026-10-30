@@ -522,7 +522,7 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
       proposalRevision, expectedControlEpoch: controlEpoch, recipe }, { traceId: actor.traceId });
     if (prepared.preview.kind !== 'ARCHIVE') throw operatorError('INTEGRITY_FAILURE', 500);
     const projection = { planId: prepared.preview.planId, title: prepared.preview.title, revision: prepared.preview.revision,
-      status: prepared.preview.status, changesSinceCreate: prepared.preview.changesSinceCreate };
+      status: 'ARCHIVED', changesSinceCreate: prepared.preview.changesSinceCreate };
     await this.tasks.prisma.$transaction(async tx => {
       const row = await lockOperatorTask(tx, task.id); assertOperatorLease(row, lease);
       const op = await tx.learningOperatorOperation.create({ data: { id: prepared.operationId, taskId: task.id, ownerId: actor.userId,

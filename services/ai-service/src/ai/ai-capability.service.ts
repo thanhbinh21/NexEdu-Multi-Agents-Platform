@@ -1,10 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { Inject, Injectable, Optional, type OnModuleInit } from '@nestjs/common';
+import { Inject, Injectable, Optional, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import {
   AI_REQUEST_MAX_BYTES, aiCapabilityRequestSchema, aiCapabilitySchema, aiRequestViewSchema,
   type AiCapability, type AiCapabilityRequest, type AiRequestReason, type AiRequestView,
 } from '@lms/types';
 import { serviceBodyHash } from '@lms/nestjs-common';
+import { Prisma as PrismaRuntime } from '../generated/prisma/index.js';
 import type { Prisma } from '../generated/prisma/index.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { capabilityScope, type ProviderProfile } from './ai-policy.js';
@@ -55,10 +56,10 @@ function requestPayloadHash(request: AiCapabilityRequest): string {
     inputHash: request.inputHash, inputSchema: request.inputSchema, dataPolicy: request.dataPolicy,
     consent: request.consent, input: request.input, options: request.options });
 }
-function safeResourceRef(resource: AiCapabilityRequest['resource']): string | null {
+function safeResourceRef(resource: AiCapabilityRequest['resource'], actorHash?: string): string | null {
   if (!resource) return null;
   const idHash = createHash('sha256').update(resource.id).digest('hex');
-  return `${resource.kind}:${idHash}${resource.revision ? `:${resource.revision}` : ''}`;
+  return `${resource.kind}:${idHash}${resource.revision ? `:${resource.revision}` : ''}${actorHash ? `:actor-${actorHash}` : ''}`;
 }
 function resourceScope(resourceRef: string | null, capability: AiCapability, version: string, actorDailyLimit: bigint): { key: string; limit: bigint } | undefined {
   if (!resourceRef) return undefined;
@@ -115,7 +116,9 @@ function errorReason(error: unknown): AiRequestReason {
 }
 
 @Injectable()
-export class AiCapabilityService implements OnModuleInit {
+export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
+  private resultCleanupTimer?: ReturnType<typeof setInterval>;
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly registry: AiProviderRegistry = new AiProviderRegistry(),
@@ -128,6 +131,26 @@ export class AiCapabilityService implements OnModuleInit {
     if (process.env.CACHE_REDIS_URL?.trim()) {
       try { await this.quota.initialize(); } catch { /* Provider admission fails closed; status reads remain available. */ }
     }
+    void this.purgeExpiredResults().catch(() => console.warn('[AiCapabilityService] result cleanup failed', { code: 'RESULT_RETENTION_CLEANUP_FAILED' }));
+    this.resultCleanupTimer = setInterval(() => {
+      void this.purgeExpiredResults().catch(() => console.warn('[AiCapabilityService] result cleanup failed', { code: 'RESULT_RETENTION_CLEANUP_FAILED' }));
+    }, 900_000);
+    this.resultCleanupTimer.unref();
+  }
+
+  onModuleDestroy(): void {
+    clearInterval(this.resultCleanupTimer);
+  }
+
+  async purgeExpiredResults(now = new Date()): Promise<number> {
+    const expired = await this.prisma.aiProviderRequest.findMany({ where: {
+      resultExpiresAt: { lte: now }, result: { not: PrismaRuntime.DbNull },
+    }, orderBy: { resultExpiresAt: 'asc' }, take: 100, select: { id: true } });
+    if (!expired.length) return 0;
+    const updated = await this.prisma.aiProviderRequest.updateMany({ where: {
+      id: { in: expired.map((row) => row.id) }, resultExpiresAt: { lte: now }, result: { not: PrismaRuntime.DbNull },
+    }, data: { result: PrismaRuntime.DbNull, resultRef: null } });
+    return updated.count;
   }
 
   async getCapabilityProfile(capabilityValue: string, scopes?: readonly string[]) {
@@ -169,6 +192,7 @@ export class AiCapabilityService implements OnModuleInit {
       throw new AiCapabilityError('CONSENT_STALE');
     }
     if (request.dataPolicy !== 'GENERAL') throw new AiCapabilityError('FORBIDDEN');
+    const actorHash = await this.budgetActorHash(request);
     let prepared: PreparedProviderRequest | undefined;
     if (profile.enabled) {
       try { prepared = this.registry.prepare(request, profile); }
@@ -178,7 +202,7 @@ export class AiCapabilityService implements OnModuleInit {
       }
     }
     const now = new Date(this.now());
-    const row = await this.createRequest(callerService, request, payloadHash, profile, authority, now);
+    const row = await this.createRequest(callerService, request, payloadHash, profile, authority, now, actorHash);
     if (!row.created) return this.replay(row.request, payloadHash);
     if (Date.parse(request.deadlineAt) <= now.getTime()) {
       return this.finishWithoutDispatch(row.request, 'FAILED', 'EXPIRED');
@@ -249,11 +273,11 @@ export class AiCapabilityService implements OnModuleInit {
   }
 
   private async createRequest(callerService: string, request: AiCapabilityRequest, payloadHash: string, profile: ProviderProfile,
-    authority: Authority, now: Date): Promise<{ created: true; request: any } | { created: false; request: any }> {
+    authority: Authority, now: Date, actorHash?: string): Promise<{ created: true; request: any } | { created: false; request: any }> {
     try {
       const created = await this.prisma.aiProviderRequest.create({ data: {
         callerService, requestId: request.requestId, inputHash: payloadHash, capability: request.purpose, purpose: request.purpose,
-        profileVersion: request.consent.profileVersion, ownerResourceRef: safeResourceRef(request.resource), policyVersion: profile.policyVersion,
+        profileVersion: request.consent.profileVersion, ownerResourceRef: safeResourceRef(request.resource, actorHash), policyVersion: profile.policyVersion,
         provider: profile.enabled ? profile.provider : null, projectId: profile.enabled ? profile.projectId : null,
         model: profile.enabled ? profile.model : null, deadlineAt: new Date(request.deadlineAt), status: 'ADMITTED',
         dispatchGeneration: authority.generation, createdAt: now,
@@ -414,7 +438,8 @@ export class AiCapabilityService implements OnModuleInit {
       } else if (entry.source === 'HOLD') return null;
 
       const attempts = await tx.aiProviderAttempt.findMany({ where: { quotaPool: pool, quotaPacificDay: window.pacificDay,
-        dispatchState: { in: ['RESERVED', 'DISPATCHING', 'SETTLED', 'UNKNOWN'] } }, select: {
+        OR: [{ dispatchState: { in: ['RESERVED', 'DISPATCHING', 'SETTLED', 'UNKNOWN'] } },
+          { dispatchState: 'NOT_SENT', outcome: 'QUOTA_PENDING' }] }, select: {
         attemptId: true, phase: true, dispatchState: true, quotaMinuteWindow: true, reservedInputTokens: true,
         reservedOutputTokens: true, outcome: true, settledAt: true,
         request: { select: { dispatchGeneration: true } },
@@ -493,7 +518,35 @@ export class AiCapabilityService implements OnModuleInit {
     ];
     const ownerScope = resourceScope(row.ownerResourceRef, row.capability as AiCapability, profile.pricing.version, profile.pricing.actorDailyUsdMicros);
     if (ownerScope) scopes.push({ scopeKey: ownerScope.key, limit: ownerScope.limit });
+    if (row.capability === 'operator-decision' || row.capability === 'companion-text') {
+      const actorHash = typeof row.ownerResourceRef === 'string' ? /(?:^|:)actor-([a-f0-9]{64})$/u.exec(row.ownerResourceRef)?.[1] : undefined;
+      if (!actorHash) throw new AiCapabilityError('UNAVAILABLE');
+      scopes.push({ scopeKey: `actor:${actorHash}:${profile.pricing.version}`, limit: profile.pricing.actorDailyUsdMicros });
+    }
     return scopes;
+  }
+
+  private async budgetActorHash(request: AiCapabilityRequest): Promise<string | undefined> {
+    if (request.purpose === 'operator-decision') {
+      const taskId = request.resource?.kind === 'OPERATOR_TASK' ? request.resource.id : undefined;
+      if (!taskId || request.provenance.taskId !== taskId) throw new AiCapabilityError('FORBIDDEN');
+      const task = await this.prisma.learningOperatorTask.findUnique({ where: { id: taskId }, select: { ownerId: true } });
+      if (!task || typeof task.ownerId !== 'string' || !task.ownerId) throw new AiCapabilityError('FORBIDDEN');
+      return createHash('sha256').update(task.ownerId).digest('hex');
+    }
+    if (request.purpose === 'companion-text') {
+      const turnId = request.resource?.kind === 'COMPANION_TURN' ? request.resource.id : undefined;
+      const conversationId = request.provenance.conversationId;
+      if (!turnId || request.provenance.turnId !== turnId || !conversationId) throw new AiCapabilityError('FORBIDDEN');
+      const turn = await this.prisma.learningCompanionTurn.findUnique({ where: { id: turnId }, select: {
+        ownerId: true, conversationId: true, conversation: { select: { ownerId: true } },
+      } });
+      if (!turn || turn.conversationId !== conversationId || !turn.ownerId || turn.ownerId !== turn.conversation.ownerId) {
+        throw new AiCapabilityError('FORBIDDEN');
+      }
+      return createHash('sha256').update(turn.ownerId).digest('hex');
+    }
+    return undefined;
   }
 
   private async reserveBudget(row: any, attempt: any, profile: ProviderProfile, request: AiCapabilityRequest, generation: number,

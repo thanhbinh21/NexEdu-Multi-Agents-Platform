@@ -1,5 +1,6 @@
-import { BadRequestException, Controller, Get, Param, ParseUUIDPipe, UseGuards } from '@nestjs/common';
+import { BadRequestException, Controller, Get, Param, UseGuards } from '@nestjs/common';
 import { ServicePurpose, ServiceScopes, ServiceTokenGuard, TraceId } from '@lms/nestjs-common';
+import { authUserIdSchema } from '@lms/types';
 import { InternalService } from './internal.service';
 
 @Controller('internal/agent-accounts')
@@ -11,9 +12,11 @@ export class AgentAccountController {
 
   @Get(':id')
   async getEligibility(
-    @Param('id', new ParseUUIDPipe({ exceptionFactory: () => new BadRequestException('ID tài khoản không hợp lệ') })) id: string,
+    @Param('id') rawId: string,
     @TraceId() traceId: string,
   ) {
-    return this.internalService.getAgentAccountEligibility(id, traceId);
+    const parsedId = authUserIdSchema.safeParse(rawId);
+    if (!parsedId.success) throw new BadRequestException('ID tài khoản không hợp lệ');
+    return this.internalService.getAgentAccountEligibility(parsedId.data, traceId);
   }
 }
