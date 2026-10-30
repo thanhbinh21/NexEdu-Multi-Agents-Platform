@@ -76,7 +76,7 @@ export async function assertActiveLearningActor(actor: { userId: string; userRol
       return;
     } catch (error) {
       if (error instanceof HttpException) throw error;
-      logger.warn({ error, userId, traceId }, 'Learning active-account check failed');
+      logger.warn({ event: 'learning.active_account_check_failed', traceId }, 'Learning active-account check failed');
       throw authorizationError(HttpStatus.SERVICE_UNAVAILABLE, 'Account authorization is unavailable', traceId);
     }
 }

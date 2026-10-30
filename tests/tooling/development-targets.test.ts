@@ -3,12 +3,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   assertDevelopmentTargetUrl,
+  DEVELOPMENT_SERVICE_TARGETS,
   resolveDevelopmentTarget,
   targetEnvironment,
   verifyDevelopmentTarget,
 } from '../../scripts/lib/development-targets.mjs';
 
 const authUrl = (host = 'ep-odd-dew-a1dd5hjf.c-2.us-east-1.aws.neon.tech', query = 'sslmode=require&schema=public', database = 'neondb') =>
+  `postgresql://user:password@${host}/${database}?${query}`;
+const aiUrl = (host = 'ep-red-resonance-a1s78pyx-pooler.ap-southeast-1.aws.neon.tech', query = 'sslmode=require&schema=public', database = 'neondb') =>
   `postgresql://user:password@${host}/${database}?${query}`;
 
 describe('development database target gate', () => {
@@ -46,6 +49,82 @@ describe('development database target gate', () => {
     expect(assertDevelopmentTargetUrl('auth', authUrl('ep-odd-dew-a1dd5hjf-pooler.c-2.us-east-1.aws.neon.tech'))).toMatchObject({
       endpointType: 'pooler',
     });
+  });
+
+  it('pins AI to its own Neon endpoint and never falls back to generic DATABASE_URL', () => {
+    expect(DEVELOPMENT_SERVICE_TARGETS.ai).toMatchObject({
+      endpointId: 'ep-red-resonance-a1s78pyx',
+      database: 'neondb',
+      schema: 'public',
+    });
+    expect(assertDevelopmentTargetUrl('ai', aiUrl())).toMatchObject({ endpointType: 'pooler' });
+    expect(assertDevelopmentTargetUrl('ai', aiUrl('ep-red-resonance-a1s78pyx.ap-southeast-1.aws.neon.tech')))
+      .toMatchObject({ endpointType: 'direct' });
+    expect(() => assertDevelopmentTargetUrl('ai', authUrl())).toThrow(/expected Neon/);
+
+    const projectRoot = fs.mkdtempSync(path.join(process.cwd(), '.tmp-ai-target-'));
+    const serviceDirectory = path.join(projectRoot, 'services', 'ai-service');
+    fs.mkdirSync(serviceDirectory, { recursive: true });
+    fs.writeFileSync(path.join(serviceDirectory, '.env'), 'NODE_ENV=development\n');
+    try {
+      expect(() => resolveDevelopmentTarget('ai', {
+        projectRoot,
+        env: { NODE_ENV: 'development', DATABASE_URL: authUrl() },
+      })).toThrow(/ai-service (?:runtime|database) target|expected Neon/);
+    } finally {
+      fs.rmSync(projectRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps AI runtime URLs in the restricted service env and reads owner credentials only for migration targets', () => {
+    const projectRoot = fs.mkdtempSync(path.join(process.cwd(), '.tmp-ai-credential-boundary-'));
+    const serviceDirectory = path.join(projectRoot, 'services', 'ai-service');
+    fs.mkdirSync(serviceDirectory, { recursive: true });
+    const pooler = aiUrl(undefined, 'sslmode=require&schema=public');
+    const runtimePooler = pooler.replace('user:password@', 'nexedu_ai_runtime:runtime-password@');
+    const runtimeDirect = runtimePooler.replace('-pooler.ap-southeast-1', '.ap-southeast-1');
+    const ownerDirect = runtimeDirect.replace('nexedu_ai_runtime:runtime-password@', 'owner:owner-password@');
+    fs.writeFileSync(path.join(serviceDirectory, '.env'), [
+      'NODE_ENV=development',
+      `DATABASE_URL_AI=${runtimePooler}`,
+      `DIRECT_URL_AI=${runtimeDirect}`,
+    ].join('\n'));
+    fs.writeFileSync(path.join(serviceDirectory, '.env.migration.local'), `DIRECT_URL_AI=${ownerDirect}\n`);
+    try {
+      const runtime = resolveDevelopmentTarget('ai', {
+        projectRoot,
+        env: {
+          NODE_ENV: 'development',
+          DATABASE_URL_AI: ownerDirect,
+          DIRECT_URL_AI: ownerDirect,
+          DATABASE_URL: authUrl(),
+        },
+      });
+      expect(new URL(runtime.connectionString).username).toBe('nexedu_ai_runtime');
+
+      const migration = resolveDevelopmentTarget('ai', {
+        projectRoot,
+        env: { NODE_ENV: 'development', DATABASE_URL_AI: runtimePooler, DIRECT_URL_AI: authUrl() },
+        useMigrationTarget: true,
+      });
+      expect(new URL(migration.connectionString).username).toBe('owner');
+      expect(migration.endpointId).toBe('ep-red-resonance-a1s78pyx');
+      expect(targetEnvironment(migration, { DATABASE_URL_AI: runtimePooler, DIRECT_URL_AI: ownerDirect }))
+        .toMatchObject({ DATABASE_URL_AI: ownerDirect, DIRECT_URL_AI: ownerDirect });
+
+      fs.writeFileSync(path.join(serviceDirectory, '.env.migration.local'), `DIRECT_URL_AI=${authUrl()}\n`);
+      expect(() => resolveDevelopmentTarget('ai', {
+        projectRoot,
+        env: { NODE_ENV: 'development' },
+        useMigrationTarget: true,
+      })).toThrow(/expected Neon project/);
+      expect(new URL(resolveDevelopmentTarget('ai', {
+        projectRoot,
+        env: { NODE_ENV: 'development' },
+      }).connectionString).username).toBe('nexedu_ai_runtime');
+    } finally {
+      fs.rmSync(projectRoot, { recursive: true, force: true });
+    }
   });
 
   it.each([
@@ -120,6 +199,14 @@ describe('development database target gate', () => {
     }
   });
 
+  it('requires AI migration scripts to opt into the migration-only credential file', () => {
+    const { scripts } = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'services', 'ai-service', 'package.json'), 'utf8')) as { scripts: Record<string, string> };
+    expect(scripts['prisma:migrate']).toContain('--migration-target');
+    expect(scripts['prisma:migrate:status']).toContain('--migration-target');
+    expect(fs.readFileSync(path.join(process.cwd(), 'scripts', 'prisma-migrate-retry.js'), 'utf8'))
+      .toContain('useMigrationTarget: service === "ai"');
+  });
+
   it('passes the verified URL to child commands so guard and writer share one target', () => {
     const target = assertDevelopmentTargetUrl('auth', authUrl());
     const env = targetEnvironment(target, { TOKEN: 'keep' });
@@ -130,6 +217,22 @@ describe('development database target gate', () => {
       DATABASE_URL_AUTH: target.connectionString,
       TOKEN: 'keep',
     });
+  });
+
+  it('passes AI database URLs only through owner-specific variables', () => {
+    const target = assertDevelopmentTargetUrl('ai', aiUrl());
+    const env = targetEnvironment(target, {
+      DATABASE_URL: authUrl(),
+      DIRECT_URL: authUrl(),
+      DATABASE_URL_LEARNING: authUrl(),
+    });
+    expect(env).toMatchObject({
+      DATABASE_URL_AI: target.connectionString,
+      DIRECT_URL_AI: target.connectionString,
+    });
+    expect(env.DATABASE_URL).toBeUndefined();
+    expect(env.DIRECT_URL).toBeUndefined();
+    expect(env.DATABASE_URL_LEARNING).toBeUndefined();
   });
 
   it('does not forward foreign database or provider credentials to an owner command', () => {

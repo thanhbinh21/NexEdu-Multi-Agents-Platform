@@ -32,6 +32,44 @@ export {
 export { AuthGuard } from './guards/auth.guard';
 export { InternalGuard } from './guards/internal.guard';
 export {
+  ServiceTokenGuard,
+  ServiceScopes,
+  ServicePurpose,
+  RequireUserIntent,
+  SERVICE_SCOPES_METADATA_KEY,
+  SERVICE_PURPOSE_METADATA_KEY,
+  REQUIRE_USER_INTENT_METADATA_KEY,
+} from './guards/service-token.guard';
+export {
+  BoundedHttpError,
+  SERVICE_AUTH_MAX_LIFETIME_SECONDS,
+  SERVICE_AUTH_CLOCK_SKEW_SECONDS,
+  SERVICE_AUTH_BODY_MAX_BYTES,
+  createServiceAuthHeaders,
+  createUserIntentProof,
+  fetchBounded,
+  parseServiceAuthKeys,
+  selectServiceAuthKey,
+  parseUserIntentKeys,
+  serviceBodyHash,
+  verifyServiceAuthToken,
+  verifyUserIntentProof,
+  type BoundedFetchOptions,
+  type ServiceAuthKey,
+  type ServiceAuthRequest,
+  type UserIntentKey,
+  type UserIntentRequest,
+  type VerifiedServiceAuth,
+  type VerifiedUserIntent,
+} from './http/service-auth';
+export {
+  AiProviderClient,
+  AiProviderClientError,
+  type AiProviderClientErrorCode,
+  type AiCapabilityProfile,
+} from './http/ai-provider-client';
+export { deriveAgentTaskId } from './ai/agent-task-id';
+export {
   AdminGuard,
   CreatorGuard,
   Roles,

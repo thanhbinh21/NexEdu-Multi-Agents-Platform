@@ -1300,6 +1300,71 @@ model LearningOperatorDailyUsage {
   @@map("learning_operator_daily_usage")
 }
 
+model AgentOwnerTaskFence {
+  taskId                   String   @id @map("task_id")
+  ownerId                  String   @map("owner_id")
+  requestId                String   @map("request_id")
+  requestHash              String   @map("request_hash")
+  kind                     String
+  sourceTaskId             String?  @map("source_task_id")
+  status                   String   @default("ADMITTED")
+  controls                 Json     @default("{}")
+  currentProposalRevision  Int      @default(0) @map("current_proposal_revision")
+  controlEpoch             Int      @default(1) @map("control_epoch")
+  consentTermsVersion      String?  @map("consent_terms_version")
+  consentProfileVersion    String?  @map("consent_profile_version")
+  consentExpiresAt         DateTime? @map("consent_expires_at")
+  profileVersion           String   @map("profile_version")
+  manifestVersion          String   @map("manifest_version")
+  policyVersion            String   @map("policy_version")
+  currentOperationId       String?  @map("current_operation_id")
+  acceptedAt               DateTime @default(now()) @map("accepted_at")
+  updatedAt                DateTime @updatedAt @map("updated_at")
+  expiresAt                DateTime @map("expires_at")
+  commands                 AgentOwnerCommand[]
+
+  @@unique([ownerId, requestId])
+  @@index([ownerId, status])
+  @@index([status, expiresAt])
+  @@map("agent_owner_task_fences")
+}
+
+model AgentOwnerCommand {
+  id                       String   @id @default(uuid())
+  taskId                   String   @map("task_id")
+  ownerId                  String   @map("owner_id")
+  operationId              String   @map("operation_id")
+  proposalRevision         Int      @map("proposal_revision")
+  commandId                String   @map("command_id")
+  kind                     String
+  recipe                   Json
+  projection               Json
+  sourceFingerprint        String   @map("source_fingerprint")
+  recipeHash               String   @map("recipe_hash")
+  effectiveHash            String   @map("effective_hash")
+  documentHash             String   @map("document_hash")
+  initStateHash            String   @map("init_state_hash")
+  confirmationRequestId    String?  @map("confirmation_request_id")
+  confirmationRequestHash  String?  @map("confirmation_request_hash")
+  state                    String   @default("PREPARED")
+  grantAt                  DateTime? @map("grant_at")
+  grantExpiresAt           DateTime? @map("grant_expires_at")
+  grantControlEpoch        Int?     @map("grant_control_epoch")
+  nativeReceiptRef         String?  @map("native_receipt_ref")
+  commitProof              Json?    @map("commit_proof")
+  readback                 Json?
+  createdAt                DateTime @default(now()) @map("created_at")
+  updatedAt                DateTime @updatedAt @map("updated_at")
+  task                     AgentOwnerTaskFence @relation(fields: [taskId], references: [taskId], onDelete: Restrict)
+
+  @@unique([ownerId, commandId])
+  @@unique([taskId, proposalRevision])
+  @@index([taskId, state])
+  @@index([taskId, operationId])
+  @@index([ownerId, state])
+  @@map("agent_owner_commands")
+}
+
 model LearningCompanionConversation {
   id                String   @id @default(uuid())
   ownerId           String

@@ -74,6 +74,8 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('atomic Operator gran
   it('committed receipt survives cancel, lost ACK, source outage and payload purge without duplication', async () => {
     const r = await review(2); const lease = await confirm(2, r);
     const ack = await boundary.execute(actor(2), r.task.id, r.op.id, lease);
+    const inactive = new OperatorWriteBoundary(prisma, owner, tasks.policy, async () => { throw new Error('account became inactive'); });
+    await expect(inactive.execute(actor(2), r.task.id, r.op.id, lease)).rejects.toThrow('account became inactive');
     await tasks.control(actor(2), r.task.id, randomUUID(), { expectedTaskRevision: 1 }, 'cancel');
     const cancelled = await tasks.get(actor(2), r.task.id);
     expect(cancelled.status).not.toBe('CANCELLED');

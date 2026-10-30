@@ -1,10 +1,11 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
-import { generateMetadata, METADATA_PROMPT_VERSION, readMetadataProviderConfig } from './creator-metadata-generation.js';
+import { generateMetadata, metadataCapability, METADATA_PROMPT_VERSION, readMetadataCapabilityProfile, readMetadataProviderConfig } from './creator-metadata-generation.js';
+import { aiProviderClient } from '../lib/ai-client.js';
 import type { Prisma } from '../generated/prisma/index.js';
 import { z } from 'zod';
 import { checkCreatorMutationEligibility } from '../lib/auth-client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { runCreatorWorkflowCommand, stableJsonStringify } from './creator-workflow-command.js';
+import { findExistingCreatorCommandReceipt, runCreatorWorkflowCommand, stableJsonStringify } from './creator-workflow-command.js';
 import { computeEffectiveCourseMetadata, withCourseDraftLock } from './course-authoring-command.js';
 import {
   buildDeterministicMockPatch,
@@ -187,7 +188,9 @@ export class CreatorMetadataAssistanceService {
     await this.authorize(actor);
     await this.assertOwnedCourse(courseId, actor.userId);
     const config = readMetadataAssistanceConfig();
-    const providerReady = config.mode !== 'gemini' || readMetadataProviderConfig().ready;
+    const providerProfile = config.available && config.mode === 'gemini' && readMetadataProviderConfig().ready
+      ? await readMetadataCapabilityProfile([{ field: 'courseTitle' }], actor.traceId) : null;
+    const providerReady = config.mode !== 'gemini' || Boolean(providerProfile?.configured && providerProfile.enabled && providerProfile.model && providerProfile.termsVersion);
     return {
       enabled: config.available && providerReady,
       mode: config.available ? config.mode : 'disabled' as const,
@@ -245,20 +248,44 @@ export class CreatorMetadataAssistanceService {
       ? JSON.stringify({ format: 'creator-brief-v2', brief: input.brief, sourceText: input.context.trim() })
       : input.context.trim();
     const proposalId = crypto.randomUUID();
-    const reserved = await runCreatorWorkflowCommand(this.prisma, {
+    const commandPayload = { courseId, expectedRevision: input.expectedRevision, sourceContext, targets };
+    const commandContext = {
       actorId: actor.userId,
       commandId: input.commandId,
       operation: 'COURSE_METADATA_PROPOSAL_CREATE',
       subjectType: 'COURSE_METADATA_PROPOSAL',
       subjectId: courseId,
       courseId,
-      payload: { courseId, expectedRevision: input.expectedRevision, sourceContext, targets },
+      payload: commandPayload,
       traceId: actor.traceId,
-    }, async (tx) => {
+    };
+    const existingCommand = await findExistingCreatorCommandReceipt<Record<string, unknown>>(this.prisma, actor.userId, input.commandId, {
+      operation: commandContext.operation, subjectType: commandContext.subjectType, subjectId: courseId, payload: commandPayload,
+    });
+    if (existingCommand) {
+      const existingProposalId = typeof existingCommand.result.proposalId === 'string' ? existingCommand.result.proposalId : '';
+      const existingRow = existingProposalId ? await this.prisma.courseMetadataProposal.findFirst({ where: { id: existingProposalId, courseId, actorId: actor.userId } }) : null;
+      if (existingRow?.mode === 'gemini' && existingRow.status === 'GENERATING') {
+        await aiProviderClient.getCapabilityRequest(metadataCapability(targets), existingRow.id, actor.traceId).catch(() => undefined);
+      }
+      return { ...existingCommand.result, ...(existingRow ? { status: existingRow.status } : {}), replayed: true };
+    }
+    const initialConfig = readMetadataAssistanceConfig();
+    this.assertEnabled(initialConfig);
+    if (initialConfig.mode === 'gemini' && (!input.brief || !input.providerConsent)) throw new BadRequestException('Hãy nhập chủ đề, đối tượng, đầu ra, ngôn ngữ và xác nhận nội dung được phép gửi tới AI.');
+    const providerProfile = initialConfig.mode === 'gemini' ? await readMetadataCapabilityProfile(targets, actor.traceId) : null;
+    if (initialConfig.mode === 'gemini' && (!readMetadataProviderConfig().ready || !providerProfile?.configured
+      || !providerProfile.enabled || !providerProfile.model || !providerProfile.termsVersion)) {
+      throw new ServiceUnavailableException('Chưa thể tạo gợi ý lúc này. Bạn vẫn có thể soạn nội dung thủ công.');
+    }
+    const reserved = await runCreatorWorkflowCommand(this.prisma, commandContext, async (tx) => {
       const config = readMetadataAssistanceConfig();
       this.assertEnabled(config);
       if (config.mode === 'gemini' && (!input.brief || !input.providerConsent)) throw new BadRequestException('Hãy nhập chủ đề, đối tượng, đầu ra, ngôn ngữ và xác nhận nội dung được phép gửi tới AI.');
       const provider = readMetadataProviderConfig();
+      if (config.mode === 'gemini' && (!providerProfile?.enabled || !providerProfile.model || !providerProfile.termsVersion)) {
+        throw new ServiceUnavailableException('AI generation is unavailable.');
+      }
       if (config.mode === 'gemini' && !provider.ready) throw new ServiceUnavailableException('Chưa cấu hình Gemini Free Tier cho hỗ trợ nội dung.');
       const locked = await withCourseDraftLock(tx, courseId, input.expectedRevision, { userId: actor.userId, userRole: actor.userRole });
       if (locked.course.status === 'ARCHIVED') throw new ConflictException('Archived Course drafts cannot receive metadata proposals.');
@@ -310,7 +337,7 @@ export class CreatorMetadataAssistanceService {
           baseValues: asInputJson(baseValues),
           patch: asInputJson(patch),
           mode: config.mode,
-          model: config.mode === 'gemini' ? provider.model : CREATOR_METADATA_MOCK_MODEL,
+          model: config.mode === 'gemini' ? providerProfile!.model! : CREATOR_METADATA_MOCK_MODEL,
           promptVersion: config.mode === 'gemini' ? METADATA_PROMPT_VERSION : CREATOR_METADATA_PROMPT_VERSION,
           schemaVersion: CREATOR_METADATA_SCHEMA_VERSION,
           usage: asInputJson(config.mode === 'gemini' ? { providerCalls: 0, mocked: false, billingPolicy: 'FREE_TIER_ONLY', cost: null } : { providerCalls: 0, inputTokens: 0, outputTokens: 0, cost: 0, mocked: true }),
@@ -330,7 +357,10 @@ export class CreatorMetadataAssistanceService {
       // The reservation and receipt committed before dispatch. No DB lock spans a network call.
       // Replays never dispatch again, even after a crash or an unknown provider outcome.
       try {
-        const result = await generateMetadata({ brief: input.brief!, sourceText: input.context, targets, baseValues: storedBaseValues(row.baseValues, targets), traceId: actor.traceId });
+        const result = await generateMetadata({
+          requestId: row.id, courseId, revision: row.baseDraftRevision, profile: providerProfile!,
+          brief: input.brief!, sourceText: input.context, targets, baseValues: storedBaseValues(row.baseValues, targets), traceId: actor.traceId,
+        });
         await this.authorize(actor);
         this.assertEnabled(readMetadataAssistanceConfig());
         if (readMetadataAssistanceConfig().mode !== 'gemini') throw new ServiceUnavailableException('Metadata provider mode changed.');

@@ -1,83 +1,84 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest';
-const mock = vi.hoisted(() => ({ generate: vi.fn() }));
-vi.mock('../../src/draft-assistance/text-provider-v4.js', () => ({ DraftTextProviderAdapterV4: class { generate = mock.generate; } }));
+import { describe, expect, it, vi } from 'vitest';
+import { serviceBodyHash } from '@lms/nestjs-common';
 import { verifyGroundedClaims } from '../../src/draft-assistance/grounded-entailment-v4.js';
-import { ProviderAdapterError } from '../../src/draft-assistance/text-provider.js';
-const source = { sourceId: 'a'.repeat(64), title: 'Synthetic', uri: 'https://example.com/http', version: 'v1', locator: 'p1', excerpt: 'A timeout does not establish that the server rejected the write.', excerptHash: 'b'.repeat(64) };
-const claim = { claimId: 'c1', text: 'A timeout proves rejection.', supports: [{ sourceId: source.sourceId, version: 'v1', locator: 'p1', quote: source.excerpt }] };
-const args = { claims: [claim], sources: [source], dataClassification: 'SYNTHETIC' as const, candidate: { provider: 'gemini' as const, model: 'test-model', apiKey: 'fake-test-key' }, timeoutMs: 5000 };
-const result = (status: string, ids = ['c1']) => ({ text: JSON.stringify({ verdicts: ids.map(claimId => ({ claimId, status })) }), provider: 'gemini', model: 'test-model', usage: {}, rateLimits: {}, attemptCount: 1, attempts: [{ provider: 'gemini', model: 'test-model', code: 'OK', status: 200, latencyMs: 1 }] });
-beforeEach(() => mock.generate.mockReset());
-describe('bounded owner entailment gate v4', () => {
+
+const source = {
+  sourceId: 'a'.repeat(64), title: 'Synthetic', uri: 'https://example.com/http', version: 'v1', locator: 'p1',
+  excerpt: 'A timeout does not establish that the server rejected the write.', excerptHash: 'b'.repeat(64),
+};
+const claim = { claimId: 'c1', text: 'A timeout proves rejection.', supports: [{
+  sourceId: source.sourceId, version: 'v1', locator: 'p1', quote: source.excerpt,
+}] };
+const requestId = '96d73db1-1c8d-4e91-8d77-b8f77a11c9d0';
+const profile = {
+  capability: 'draft-assistance' as const, configured: true, enabled: true, provider: 'gemini', model: 'gemini-3.5-flash-lite',
+  routeVersion: 'draft-route-v1', profileVersion: 'draft-profile-v1', termsVersion: 'draft-terms-v1',
+  disclosure: 'Draft text is sent for verification.', maxOutputTokens: 2_000,
+};
+const args = { claims: [claim], sources: [source], requestId, profile, deadlineAt: new Date(Date.now() + 15_000) };
+
+function fakeAi(text: string) {
+  const generateCapability = vi.fn(async (request: { requestId: string }) => ({
+    requestId: request.requestId,
+    status: 'SETTLED' as const,
+    usage: { inputTokens: 12, outputTokens: 4 },
+    result: { text, model: profile.model, providerCalls: 1 },
+    expiresAt: new Date(Date.now() + 60_000).toISOString(),
+  }));
+  return { generateCapability };
+}
+
+const verdicts = (status: string, ids = ['c1']) => JSON.stringify({ verdicts: ids.map(claimId => ({ claimId, status })) });
+
+describe('owner entailment gate through the keyless capability client', () => {
   it('rejects unsupported and uncertain semantics despite exact quote membership', async () => {
     for (const status of ['UNSUPPORTED', 'UNCERTAIN']) {
-      mock.generate.mockResolvedValue(result(status));
-      await expect(verifyGroundedClaims(args)).rejects.toMatchObject({
+      const ai = fakeAi(verdicts(status));
+      await expect(verifyGroundedClaims({ ...args, ai: ai as never })).rejects.toMatchObject({
         code: 'GROUNDING_FAIL', attemptCount: 1,
         diagnostic: { stage: 'SEMANTIC_SUPPORT', reason: status === 'UNSUPPORTED' ? 'VERIFIER_UNSUPPORTED' : 'VERIFIER_UNCERTAIN' },
       });
     }
   });
-  it('rejects changed source/version/locator before any provider request', async () => {
-    await expect(verifyGroundedClaims({ ...args, claims: [{ ...claim, supports: [{ ...claim.supports[0], version: 'v2' }] }] })).rejects.toMatchObject({
-      code: 'GROUNDING_FAIL', attemptCount: 0,
-      diagnostic: { stage: 'CITATION_VALIDATION', reason: 'SOURCE_VERSION_MISMATCH' },
-    });
-    expect(mock.generate).not.toHaveBeenCalled();
+
+  it('rejects a changed source version before making a capability request', async () => {
+    const ai = fakeAi(verdicts('SUPPORTED'));
+    await expect(verifyGroundedClaims({
+      ...args, ai: ai as never, claims: [{ ...claim, supports: [{ ...claim.supports[0]!, version: 'v2' }] }],
+    })).rejects.toMatchObject({ code: 'GROUNDING_FAIL', attemptCount: 0, diagnostic: { stage: 'CITATION_VALIDATION', reason: 'SOURCE_VERSION_MISMATCH' } });
+    expect(ai.generateCapability).not.toHaveBeenCalled();
   });
+
   it('rejects missing, duplicate and foreign verdict IDs without accepting partial support', async () => {
     for (const ids of [[], ['c1', 'c1'], ['other']]) {
-      mock.generate.mockResolvedValue(result('SUPPORTED', ids));
-      await expect(verifyGroundedClaims(args)).rejects.toMatchObject({ code: 'GROUNDING_FAIL' });
+      const ai = fakeAi(verdicts('SUPPORTED', ids));
+      await expect(verifyGroundedClaims({ ...args, ai: ai as never })).rejects.toMatchObject({ code: 'GROUNDING_FAIL' });
     }
   });
-  it('pins verification to the generating provider without retry or cross-provider rescue', async () => {
-    mock.generate.mockResolvedValue(result('SUPPORTED'));
-    await expect(verifyGroundedClaims(args)).resolves.toMatchObject({ attemptCount: 1 });
-    expect(mock.generate).toHaveBeenCalledWith(expect.objectContaining({ candidates: [args.candidate], retry503: false, responseMode: 'JSON_OBJECT' }));
-  });
-  it('retries one rate-limited verification on the same candidate and retains both attempts', async () => {
-    mock.generate
-      .mockRejectedValueOnce(new ProviderAdapterError('PROVIDER_RATE_LIMIT', 429, 1, undefined, { retryAfterSeconds: 0 }, [{ provider: 'gemini', model: 'test-model', code: 'PROVIDER_RATE_LIMIT', status: 429, latencyMs: 1, rateLimits: { retryAfterSeconds: 0 } }]))
-      .mockResolvedValueOnce(result('SUPPORTED'));
 
-    await expect(verifyGroundedClaims({ ...args, allowRateLimitRetry: true })).resolves.toMatchObject({
-      attemptCount: 2,
-      attempts: [
-        { code: 'PROVIDER_RATE_LIMIT', status: 429 },
-        { code: 'OK', status: 200 },
-      ],
+  it('uses a stable central request identity and the fixed draft schema without provider details', async () => {
+    const ai = fakeAi(verdicts('SUPPORTED'));
+    await expect(verifyGroundedClaims({ ...args, ai: ai as never })).resolves.toMatchObject({
+      model: profile.model, providerCalls: 1, usage: { inputTokens: 12, outputTokens: 4 },
     });
-    expect(mock.generate).toHaveBeenCalledTimes(2);
-    expect(mock.generate.mock.calls.every(([request]) => request.candidates[0] === args.candidate)).toBe(true);
-  });
-  it('does not retry when the provider retry delay exceeds the remaining verifier deadline', async () => {
-    mock.generate.mockRejectedValueOnce(new ProviderAdapterError('PROVIDER_RATE_LIMIT', 429, 1, undefined, { retryAfterSeconds: 1 }, [{ provider: 'gemini', model: 'test-model', code: 'PROVIDER_RATE_LIMIT', status: 429, latencyMs: 1, rateLimits: { retryAfterSeconds: 1 } }]));
-
-    await expect(verifyGroundedClaims({ ...args, timeoutMs: 100, allowRateLimitRetry: true })).rejects.toMatchObject({
-      status: 429,
-      attemptCount: 1,
-      attempts: [{ code: 'PROVIDER_RATE_LIMIT', status: 429 }],
+    const request = ai.generateCapability.mock.calls[0]![0];
+    expect(request).toMatchObject({
+      purpose: 'draft-assistance', resource: { kind: 'DRAFT_PROPOSAL', id: requestId },
+      provenance: { source: 'COURSE_FACADE' }, inputSchema: 'draft.assistance.v1', dataPolicy: 'GENERAL',
+      options: { maxOutputTokens: 1_000 },
     });
-    expect(mock.generate).toHaveBeenCalledTimes(1);
+    expect(request.requestId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u);
+    expect(request.requestId).toBe((await verifyGroundedClaims({ ...args, ai: fakeAi(verdicts('SUPPORTED')) as never })).requestId);
+    expect(request.inputHash).toBe(serviceBodyHash(request.input));
+    expect(request.input.prompt).toContain('Check factual entailment');
   });
-  it('keeps rate-limit retry disabled unless the caller opts in', async () => {
-    mock.generate.mockRejectedValueOnce(new ProviderAdapterError('PROVIDER_RATE_LIMIT', 429, 1, undefined, { retryAfterSeconds: 0 }, [{ provider: 'gemini', model: 'test-model', code: 'PROVIDER_RATE_LIMIT', status: 429, latencyMs: 1, rateLimits: { retryAfterSeconds: 0 } }]));
 
-    await expect(verifyGroundedClaims(args)).rejects.toMatchObject({ code: 'PROVIDER_RATE_LIMIT', attemptCount: 1 });
-    expect(mock.generate).toHaveBeenCalledTimes(1);
-  });
-  it.each([Number.NaN, -1])('does not retry with an invalid retry delay (%s)', async retryAfterSeconds => {
-    mock.generate.mockRejectedValueOnce(new ProviderAdapterError('PROVIDER_RATE_LIMIT', 429, 1, undefined, { retryAfterSeconds }, [{ provider: 'gemini', model: 'test-model', code: 'PROVIDER_RATE_LIMIT', status: 429, latencyMs: 1, rateLimits: { retryAfterSeconds } }]));
-
-    await expect(verifyGroundedClaims({ ...args, allowRateLimitRetry: true })).rejects.toMatchObject({ code: 'PROVIDER_RATE_LIMIT', attemptCount: 1 });
-    expect(mock.generate).toHaveBeenCalledTimes(1);
-  });
-  it('classifies malformed verifier JSON without exposing provider output', async () => {
-    mock.generate.mockResolvedValue({ ...result('SUPPORTED'), text: '{"verdicts":[]}' });
-    await expect(verifyGroundedClaims(args)).rejects.toMatchObject({
-      code: 'GROUNDING_FAIL', attemptCount: 1,
-      diagnostic: { stage: 'SEMANTIC_SUPPORT', reason: 'VERIFIER_OUTPUT_INVALID' },
-    });
+  it('fails closed for the disabled draft profile and sanitizes malformed verifier output', async () => {
+    const ai = fakeAi('not json');
+    await expect(verifyGroundedClaims({ ...args, ai: ai as never, profile: { ...profile, enabled: false, maxOutputTokens: 0 } }))
+      .rejects.toMatchObject({ code: 'GROUNDING_FAIL', attemptCount: 0, diagnostic: { reason: 'VERIFIER_UNCERTAIN' } });
+    expect(ai.generateCapability).not.toHaveBeenCalled();
+    await expect(verifyGroundedClaims({ ...args, ai: ai as never }))
+      .rejects.toMatchObject({ code: 'GROUNDING_FAIL', attemptCount: 1, diagnostic: { reason: 'VERIFIER_OUTPUT_INVALID' } });
   });
 });

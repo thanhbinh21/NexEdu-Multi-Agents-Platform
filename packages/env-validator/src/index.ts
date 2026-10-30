@@ -32,6 +32,12 @@ const databaseEnvSchema = z.object({
   DATABASE_URL: z.string().url('DATABASE_URL must be valid PostgreSQL URL'),
 });
 
+const aiServiceEnvSchema = baseEnvSchema.extend({
+  DATABASE_URL_AI: z.string().url('DATABASE_URL_AI must be a valid PostgreSQL URL'),
+  DIRECT_URL_AI: z.string().url('DIRECT_URL_AI must be a valid PostgreSQL URL'),
+  PORT: z.coerce.number().int().min(1).max(65535).default(3007),
+});
+
 // JWT (chi auth-service)
 const jwtEnvSchema = z.object({
   JWT_SECRET: z.string().min(32, 'JWT_SECRET must be at least 32 characters'),
@@ -129,12 +135,40 @@ export const envSchemas = {
   redis: redisEnvSchema,
   cacheRedis: cacheRedisEnvSchema,
   database: databaseEnvSchema,
+  aiService: aiServiceEnvSchema,
   jwt: jwtEnvSchema,
   googleOAuth: googleOAuthEnvSchema,
   payment: paymentEnvSchema,
   storage: storageEnvSchema,
   internalService: internalServiceEnvSchema,
 };
+
+export function resolveAiServiceEnv(env: NodeJS.ProcessEnv = process.env) {
+  const parsed = aiServiceEnvSchema.safeParse(env);
+  if (!parsed.success) {
+    throw new Error('AI service requires valid DATABASE_URL_AI and DIRECT_URL_AI values and a valid PORT.');
+  }
+
+  const identity = (value: string) => {
+    let url: URL;
+    try {
+      url = new URL(value);
+    } catch {
+      throw new Error('AI database URLs must identify the same AI database target.');
+    }
+    if (!['postgres:', 'postgresql:'].includes(url.protocol)) {
+      throw new Error('AI database URLs must identify the same AI database target.');
+    }
+    return [url.hostname.split('.')[0]!.replace(/-pooler$/, ''), url.port, decodeURIComponent(url.pathname.slice(1)), url.searchParams.get('schema') || 'public'].join('/');
+  };
+
+  if (identity(parsed.data.DATABASE_URL_AI) !== identity(parsed.data.DIRECT_URL_AI)) {
+    throw new Error('DATABASE_URL_AI and DIRECT_URL_AI must identify the same AI database target.');
+  }
+  return parsed.data;
+}
+
+export const validateAiServiceEnv = () => resolveAiServiceEnv(process.env);
 
 // Helper functions for common service patterns
 export const validateAuthServiceEnv = () => {

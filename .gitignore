@@ -21,11 +21,12 @@ out
 .env.test.local
 .env.production.local
 
-# Sensitive files 
+# Sensitive files
 /.npmrc
 .codex/
 .codegraph/
 .vscode/
+codex-session-*.md
 
 
 # Logs

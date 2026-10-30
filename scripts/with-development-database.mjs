@@ -8,13 +8,14 @@ const options = separator < 0 ? process.argv.slice(2) : process.argv.slice(2, se
 const command = separator < 0 ? [] : process.argv.slice(separator + 1);
 const serviceIndex = options.indexOf('--service');
 const service = serviceIndex < 0 ? undefined : options[serviceIndex + 1];
-if (!service || command.length === 0) {
-  process.stderr.write('Usage: node ../../scripts/with-development-database.mjs --service <owner> -- <command> [args...]\n');
+const migrationTarget = options.includes('--migration-target');
+if (!service || command.length === 0 || (migrationTarget && service !== 'ai')) {
+  process.stderr.write('Usage: node ../../scripts/with-development-database.mjs --service <owner> [--migration-target (AI only)] -- <command> [args...]\n');
   process.exit(2);
 }
 
 try {
-  const target = resolveDevelopmentTarget(service);
+  const target = resolveDevelopmentTarget(service, { useMigrationTarget: migrationTarget });
   await verifyDevelopmentTarget(target);
   const child = spawn(command[0], command.slice(1), {
     cwd: process.cwd(),

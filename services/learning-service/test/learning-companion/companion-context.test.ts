@@ -553,6 +553,43 @@ describe('Companion My Roadmap Chat Integration', () => {
     expect(view.actionRef).toBeUndefined();
   });
 
+  it('does not expose an expired PREPARED goal as recoverable', async () => {
+    const { CompanionService } = await import('../../src/learning-companion/companion.service.js');
+    const now = new Date();
+    const row = {
+      id: turnId,
+      ownerId: actor.userId,
+      conversationId,
+      sequence: 2,
+      status: 'COMPLETED',
+      revision: 1,
+      acceptedAt: new Date(now.getTime() - 86_400_000),
+      payloadExpiresAt: new Date(now.getTime() - 1),
+      input: {
+        kind: 'ACTION_HANDOFF',
+        goal: 'Lộ trình Golang Backend',
+        actionBinding: {
+          phase: 'PREPARED',
+          goal: 'Lộ trình Golang Backend',
+          operatorRequestId: 'b4b1a1a2-2222-4000-8000-000000000099',
+          expectedRevision: 7,
+          operatorConsent: { termsVersion: 'operator-terms-v2', profileVersion: 'operator-profile-v3', accepted: true },
+        },
+      },
+    };
+    const service = new CompanionService(
+      {} as never,
+      companionConfig,
+      { generateCompanionAnswer: vi.fn() } as never,
+      { retrieveCompanionKnowledge: vi.fn(), projectCompanionAnswer: vi.fn() } as never,
+    );
+
+    const view = await (service as any).turnView(row, 'ACTIVE', new AbortController().signal, now);
+
+    expect(view.inputText).toBeUndefined();
+    expect(view.actionRecovery).toBeUndefined();
+  });
+
   it.each(['GEMINI', 'SCRIPTED'] as const)('C4-01 / C4-02: %s fails closed when image policy is SAFE-OFF', async (mode) => {
     const { CompanionService } = await import('../../src/learning-companion/companion.service.js');
     const now = new Date();

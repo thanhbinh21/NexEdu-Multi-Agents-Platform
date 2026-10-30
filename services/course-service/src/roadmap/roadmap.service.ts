@@ -2,6 +2,7 @@
 import { Injectable } from '@nestjs/common';
 import { cacheGet, cacheInvalidate } from '@lms/cache';
 import {
+  type AgentPublicRoadmapSnapshot,
   emptyRoadmapDataset,
   validateRoadmapDataset,
   publicRoadmapDataset,
@@ -236,6 +237,14 @@ export class RoadmapService {
     return this.view(await tx.roadmapCatalogState.update({where:{id:'canonical'},data:{status:'PUBLISHED',publishedDataset:dataset as any,publishedBy:actorId,publishedAt:new Date(),editedBy:[]},select:{revision:true,status:true,draftDataset:true,reviewedBy:true,reviewNote:true,reviewedHash:true,editedBy:true}}));
   });this.publishedFingerprint=null;this.publishedDatasetCache=null;this.publishedPublicCache=null;if(priorFingerprint)await cacheInvalidate(this.publicationCacheKey(priorFingerprint));return result;}
   async getInternalSnapshot():Promise<RoadmapCatalogSnapshot>{const snapshot=await this.loadPublishedSnapshot();return {dataset:snapshot.dataset};}
+  async getAgentPublicSnapshot():Promise<AgentPublicRoadmapSnapshot>{
+    const dataset=await this.getPublicDataset();
+    const serialized=JSON.stringify(dataset);
+    if(typeof serialized!=='string'||new TextEncoder().encode(serialized).byteLength>7_500_000){
+      throw new RoadmapError('AGENT_SNAPSHOT_TOO_LARGE',503,'Danh mục lộ trình chưa khả dụng');
+    }
+    return {dataset,fingerprint:roadmapDraftHash(dataset)};
+  }
   private async loadPublishedSnapshot():Promise<RoadmapCatalogSnapshot & {fingerprint:string}>{
     const metadata=await this.prisma.roadmapCatalogState.findUnique({where:{id:'canonical'},select:{revision:true,status:true,publishedAt:true}});
     if(!metadata){this.publishedFingerprint='missing';this.publishedDatasetCache={fingerprint:'missing',dataset:emptyRoadmapDataset()};this.publishedPublicCache=null;return {dataset:emptyRoadmapDataset(),fingerprint:'missing'};}

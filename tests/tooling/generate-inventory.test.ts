@@ -72,7 +72,8 @@ describe('Inventory Scanner', () => {
     const second = generateInventory();
     expect(JSON.stringify(first)).toBe(JSON.stringify(second));
     expect(first.schemaVersion).toBe('1.1.0');
-    expect(first.workspaces.length).toBe(14);
+    expect(first.workspaces.length).toBe(15);
+    expect(first.workspaces.map(({ name }) => name)).toContain('@lms/ai-service');
     expect(first.kafkaTopics.length).toBeGreaterThan(0);
   });
 });

@@ -186,6 +186,28 @@ services:
       timeout: 5s
       retries: 3
 
+  ai-service:
+    profiles: [ai]
+    restart: unless-stopped
+    build:
+      context: .
+      dockerfile: Dockerfile.service
+      args: { SERVICE_FILTER: "@lms/ai-service" }
+    env_file:
+      - path: ${AI_ENV_FILE:-./services/ai-service/.env.production}
+        required: false
+    environment:
+      NODE_ENV: production
+      PORT: "3007"
+      AI_PROVIDER_DISPATCH_ENABLED: "false"
+    expose: ["3007"]
+    networks: [ai-internal]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3007/readyz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
   web-client:
     <<: *service-defaults
     build:
@@ -200,3 +222,7 @@ services:
       NEXT_PUBLIC_GATEWAY_URL: ${PUBLIC_GATEWAY_URL:?Set PUBLIC_GATEWAY_URL in .env.production}
       AUTH_COOKIE_DOMAIN: ${AUTH_COOKIE_DOMAIN:-}
     ports: ["127.0.0.1:3000:3000"]
+
+networks:
+  ai-internal:
+    driver: bridge
