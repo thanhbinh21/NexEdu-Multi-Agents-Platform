@@ -281,6 +281,70 @@ importers:
         specifier: ^4.1.5
         version: 4.1.5(@types/node@20.19.39)(vite@8.0.10)
 
+  services/ai-service:
+    dependencies:
+      '@lms/cache':
+        specifier: workspace:*
+        version: link:../../packages/cache
+      '@lms/env-validator':
+        specifier: workspace:*
+        version: link:../../packages/env-validator
+      '@lms/nestjs-common':
+        specifier: workspace:*
+        version: link:../../packages/nestjs-common
+      '@lms/types':
+        specifier: workspace:*
+        version: link:../../packages/types
+      '@nestjs/common':
+        specifier: ^11.0.0
+        version: 11.1.26(class-transformer@0.5.1)(class-validator@0.14.4)(reflect-metadata@0.2.2)(rxjs@7.8.2)
+      '@nestjs/core':
+        specifier: ^11.0.0
+        version: 11.1.26(@nestjs/common@11.1.26)(@nestjs/platform-express@11.1.26)(reflect-metadata@0.2.2)(rxjs@7.8.2)
+      '@nestjs/platform-express':
+        specifier: ^11.0.0
+        version: 11.1.26(@nestjs/common@11.1.26)(@nestjs/core@11.1.26)
+      '@prisma/adapter-pg':
+        specifier: 6.19.3
+        version: 6.19.3
+      '@prisma/client':
+        specifier: ^6.6.0
+        version: 6.19.3(prisma@6.19.3)(typescript@5.9.3)
+      helmet:
+        specifier: ^8.1.0
+        version: 8.1.0
+      reflect-metadata:
+        specifier: ^0.2.2
+        version: 0.2.2
+      rxjs:
+        specifier: ^7.8.1
+        version: 7.8.2
+      zod:
+        specifier: ^3.22.4
+        version: 3.25.76
+    devDependencies:
+      '@nestjs/cli':
+        specifier: ^11.0.0
+        version: 11.0.23(@types/node@20.19.39)
+      '@nestjs/schematics':
+        specifier: ^11.0.0
+        version: 11.1.0(chokidar@4.0.3)(typescript@5.9.3)
+      '@types/node':
+        specifier: ^20.10.6
+        version: 20.19.39
+      prisma:
+        specifier: ^6.6.0
+        version: 6.19.3(typescript@5.9.3)
+      ts-loader:
+        specifier: ^9.5.1
+        version: 9.6.0(typescript@5.9.3)(webpack@5.107.2)
+      typescript:
+        specifier: ^5.7.2
+        version: 5.9.3
+      vitest:
+        specifier: ^4.1.0
+        version: 4.1.5(@types/node@20.19.39)(vite@8.0.10)
+
   services/auth-service:
     dependencies:
       '@lms/db-prisma':

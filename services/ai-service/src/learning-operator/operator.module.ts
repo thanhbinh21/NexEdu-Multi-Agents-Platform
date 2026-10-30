@@ -1,0 +1,83 @@
+import { Module } from '@nestjs/common';
+import { PrismaModule } from '../prisma/prisma.module.js';
+import { PrismaService } from '../prisma/prisma.service.js';
+import { AiModule } from '../ai/ai.module.js';
+import { AiCapabilityService } from '../ai/ai-capability.service.js';
+import { loadAiPolicy } from '../ai/ai-policy.js';
+import { CoursePublicClient } from '../owner/course-public.client.js';
+import { RemoteOwnerClient } from '../owner/remote-owner.client.js';
+import { AgentAccountClient } from '../auth/agent-account.client.js';
+import { OperatorTaskService } from './operator-task.service.js';
+import { OperatorTools } from './operator-tools.js';
+import { AiDecisionProvider } from './ai-decision.provider.js';
+import { RemoteOperatorWriteBoundary } from './remote-operator-write.boundary.js';
+import { OperatorRunnerService } from './operator-runner.service.js';
+import { OperatorController } from './operator.controller.js';
+
+@Module({
+  imports: [PrismaModule, AiModule],
+  controllers: [OperatorController],
+  providers: [
+    CoursePublicClient,
+    RemoteOwnerClient,
+    AgentAccountClient,
+    {
+      provide: RemoteOperatorWriteBoundary,
+      inject: [PrismaService, RemoteOwnerClient],
+      useFactory: (prisma: PrismaService, owner: RemoteOwnerClient) =>
+        new RemoteOperatorWriteBoundary(prisma, owner),
+    },
+    {
+      provide: AiDecisionProvider,
+      inject: [AiCapabilityService],
+      useFactory: (capabilities: AiCapabilityService) =>
+        new AiDecisionProvider(capabilities),
+    },
+    {
+      provide: OperatorTools,
+      inject: [RemoteOwnerClient, CoursePublicClient],
+      useFactory: (owner: RemoteOwnerClient, course: CoursePublicClient) =>
+        new OperatorTools(owner, {
+          getPublicRoadmapSnapshot: (requestId: string, traceId: string) =>
+            course.getAgentSnapshot(requestId, traceId),
+        }),
+    },
+    {
+      provide: OperatorTaskService,
+      inject: [PrismaService],
+      useFactory: (prisma: PrismaService) => {
+        const policy = loadAiPolicy(process.env).operator;
+        return new OperatorTaskService(prisma, policy);
+      },
+    },
+    {
+      provide: OperatorRunnerService,
+      inject: [
+        OperatorTaskService,
+        OperatorTools,
+        AiDecisionProvider,
+        RemoteOperatorWriteBoundary,
+        RemoteOwnerClient,
+        AgentAccountClient,
+      ],
+      useFactory: (
+        tasks: OperatorTaskService,
+        tools: OperatorTools,
+        provider: AiDecisionProvider,
+        boundary: RemoteOperatorWriteBoundary,
+        owner: RemoteOwnerClient,
+        auth: AgentAccountClient,
+      ) =>
+        new OperatorRunnerService(
+          tasks,
+          tools,
+          provider,
+          boundary,
+          owner,
+          (actor) => auth.assertActive(actor),
+        ),
+    },
+  ],
+  exports: [OperatorTaskService, OperatorRunnerService, RemoteOperatorWriteBoundary, RemoteOwnerClient, AgentAccountClient],
+})
+export class OperatorModule {}

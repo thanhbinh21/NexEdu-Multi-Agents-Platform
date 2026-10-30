@@ -16,6 +16,8 @@ out
 # Environment variables
 .env
 .env.*
+.env*
+**/.env*
 !.env.example
 
 # Git

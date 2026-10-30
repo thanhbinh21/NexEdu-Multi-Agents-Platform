@@ -14,6 +14,7 @@ export const COURSE_LOCAL_TARGET = Object.freeze({ kind: 'local', host: '127.0.0
 
 export const DEVELOPMENT_SERVICE_TARGETS = Object.freeze({
   auth: Object.freeze({ projectId: 'square-violet-23854542', branchId: 'br-flat-night-a1du0npf', endpointId: 'ep-odd-dew-a1dd5hjf', database: 'neondb', schema: 'public' }),
+  ai: Object.freeze({ projectId: null, branchId: null, endpointId: 'ep-red-resonance-a1s78pyx', database: 'neondb', schema: 'public' }),
   course: COURSE_LOCAL_TARGET,
   learning: Object.freeze({ projectId: 'purple-silence-92746698', branchId: 'br-cool-wave-aomwg864', endpointId: 'ep-delicate-recipe-aofisngl', database: 'neondb', schema: 'public' }),
   payment: Object.freeze({ projectId: 'twilight-silence-40516889', branchId: 'br-steep-night-a1z3qqaq', endpointId: 'ep-wandering-voice-a1z3qqaq', database: 'neondb', schema: 'public' }),
@@ -104,7 +105,7 @@ export function assertDevelopmentTargetUrl(service, connectionString, { projectR
   return Object.freeze({ service, ...expected, endpointType: endpointLabel.endsWith('-pooler') ? 'pooler' : 'direct', connectionString });
 }
 
-export function resolveDevelopmentTarget(service, { env = process.env, projectRoot = root, includeGenericOverrides = true, includeServiceOverride = true } = {}) {
+export function resolveDevelopmentTarget(service, { env = process.env, projectRoot = root, includeGenericOverrides = true, includeServiceOverride = true, useMigrationTarget = false } = {}) {
   const serviceEnv = parseEnvFile(path.join(projectRoot, 'services', `${service}-service`, '.env'));
   const processMode = env.NODE_ENV;
   if ((processMode && processMode !== 'development') || serviceEnv.NODE_ENV !== 'development') {
@@ -119,6 +120,39 @@ export function resolveDevelopmentTarget(service, { env = process.env, projectRo
   }
 
   const expected = expectedFor(service, projectRoot);
+  if (service === 'ai') {
+    if (useMigrationTarget) {
+      const migrationEnv = parseEnvFile(path.join(projectRoot, 'services', 'ai-service', '.env.migration.local'));
+      const connectionString = migrationEnv.DIRECT_URL_AI;
+      if (!connectionString?.trim()) {
+        throw new Error('Refusing ai-service migration target: DIRECT_URL_AI is required in .env.migration.local.');
+      }
+      const target = assertDevelopmentTargetUrl('ai', connectionString.trim(), { projectRoot });
+      if (target.endpointType !== 'direct') {
+        throw new Error('Refusing ai-service migration target: DIRECT_URL_AI must use the approved direct Neon endpoint.');
+      }
+      if (decodeURIComponent(new URL(target.connectionString).username) === 'nexedu_ai_runtime') {
+        throw new Error('Refusing ai-service migration target: a migration owner credential is required.');
+      }
+      return target;
+    }
+
+    const urls = [serviceEnv.DATABASE_URL_AI, serviceEnv.DIRECT_URL_AI]
+      .filter((value) => typeof value === 'string' && value.trim());
+    if (urls.length !== 2) {
+      throw new Error('Refusing ai-service runtime target: DATABASE_URL_AI and DIRECT_URL_AI are required in services/ai-service/.env; generic overrides are not accepted.');
+    }
+    const targets = urls.map((value) => assertDevelopmentTargetUrl('ai', value.trim(), { projectRoot }));
+    const identity = ({ endpointId, database, schema }) => `${endpointId}/${database}/${schema}`;
+    if (targets[0].endpointType !== 'pooler'
+      || targets[1].endpointType !== 'direct'
+      || targets.some((target) => identity(target) !== identity(targets[0]))
+      || targets.some((target) => decodeURIComponent(new URL(target.connectionString).username) !== 'nexedu_ai_runtime')) {
+      throw new Error('Refusing ai-service runtime target: DATABASE_URL_AI and DIRECT_URL_AI must use the restricted runtime role and identify the same approved endpoint, database, and schema.');
+    }
+    return targets[0];
+  }
+
   const serviceOverride = includeServiceOverride ? env[`DATABASE_URL_${service.toUpperCase()}`] : undefined;
   const genericOverrides = includeGenericOverrides ? [env.DIRECT_URL, env.DATABASE_URL] : [];
   const connectionString = [serviceOverride, ...genericOverrides, serviceEnv.DIRECT_URL, serviceEnv.DATABASE_URL]
@@ -157,14 +191,17 @@ export async function resolveAndVerifyDevelopmentTargets(services, options = {})
 }
 
 export function targetEnvironment(target, env = process.env) {
-  return {
+  const environment = {
     ...ownerCommandEnvironment(target.service, env),
     NODE_ENV: 'development',
-    DATABASE_URL: target.connectionString,
-    DIRECT_URL: target.connectionString,
     [`DATABASE_URL_${target.service.toUpperCase()}`]: target.connectionString,
     [`DIRECT_URL_${target.service.toUpperCase()}`]: target.connectionString,
   };
+  if (target.service !== 'ai') {
+    environment.DATABASE_URL = target.connectionString;
+    environment.DIRECT_URL = target.connectionString;
+  }
+  return environment;
 }
 
 export async function verifyDevelopmentTarget(target, { ClientClass = Client } = {}) {

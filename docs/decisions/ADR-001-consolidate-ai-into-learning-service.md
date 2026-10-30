@@ -24,3 +24,11 @@ We merge the assessment state (`AiQuizSession` -> `AssessmentSession`) and busin
 - Eliminates synchronous cross-service failure points during certificate issuance.
 - Preserves full contract compatibility for existing `/api/quiz` and internal endpoints.
 - Simplifies operational overhead and database connections.
+
+## G1 topology amendment — 2026-10-30
+
+PO authorizes a new independent AI Service for Agent 1 Companion/Operator runtime, AI provider credentials/routing/capability policy/admission/quota/usage and its own Neon database. This does not restore the retired AI Quiz service: assessment, grading, completion and certificates remain native Learning responsibilities, and `/ai/*` assessment compatibility routing stays unchanged.
+
+Learning retains PersonalRoadmap business mutations, exact-confirmation authorization, command fences, native receipts and commit/readback proofs. AI calls scoped internal owner APIs; it never receives Learning/Course database credentials or performs cross-owner SQL. Owner effect, native receipt and owner proof commit atomically in Learning. AI executor credentials cannot authorize user confirmation. Public Companion/Operator URLs remain behind the Learning compatibility façade and Kong.
+
+G1 uses a DB-backed Agent runner, not Kafka AI jobs. Fresh AI-only development data is permitted under the PO migration amendment in the approved [G1 Master Plan](../superpowers/plans/2026-10-30-nexedu-g1-agent-1-ai-service-master-plan.md); existing business effects/receipts and unresolved owner-write uncertainty remain protected. This amendment records the authorized target; runtime separation and acceptance remain pending until verified in that plan's execution ledger.

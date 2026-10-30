@@ -136,4 +136,20 @@ describe('canonical Roadmap workflow',()=>{
    expect(first.dataset.id).toBe('nexedu-roadmaps');
    expect(second).toBeNull();
  });
+ it('returns only the current public Roadmap projection with a content fingerprint',async()=>{
+   state.status='PUBLISHED';state.revision=3;state.publishedAt=new Date('2026-10-29T00:00:00.000Z');state.publishedDataset=structuredClone(ROADMAP_DATASET);
+   service=new RoadmapService(prisma,{resolvePublishedResource:vi.fn()} as any);
+   const first=await service.getAgentPublicSnapshot();
+   expect(first.dataset.roadmaps.every(roadmap=>roadmap.status==='PREVIEW'||roadmap.status==='SUPPORTED')).toBe(true);
+   const visibleItems=new Set(first.dataset.roadmaps.flatMap(roadmap=>roadmap.placements.map(placement=>placement.itemId)));
+   expect(first.dataset.items.every(item=>visibleItems.has(item.id))).toBe(true);
+   expect(first.fingerprint).toMatch(/^[a-f0-9]{64}$/u);
+   state.publishedDataset={...structuredClone(state.publishedDataset),id:'agent.catalog.changed'};
+   service=new RoadmapService(prisma,{resolvePublishedResource:vi.fn()} as any);
+   expect((await service.getAgentPublicSnapshot()).fingerprint).not.toBe(first.fingerprint);
+ });
+ it('refuses a public snapshot that exceeds the existing Roadmap dataset byte bound',async()=>{
+   (service as any).getPublicDataset=vi.fn(async()=>({...emptyRoadmapDataset(),filler:'x'.repeat(7_500_001)}));
+   await expect(service.getAgentPublicSnapshot()).rejects.toMatchObject({code:'AGENT_SNAPSHOT_TOO_LARGE',statusCode:503});
+ });
 });

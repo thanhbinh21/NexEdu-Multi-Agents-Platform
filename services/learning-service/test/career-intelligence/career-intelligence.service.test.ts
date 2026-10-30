@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Logger } from '@nestjs/common';
-import { isValidProviderJsonSchema } from '@lms/nestjs-common';
+import { AiProviderClientError, serviceBodyHash } from '@lms/nestjs-common';
 
 const { getPublicRoadmapCatalog, importPublicJdUrl } = vi.hoisted(() => ({ getPublicRoadmapCatalog: vi.fn(), importPublicJdUrl: vi.fn() }));
 vi.mock('../../src/roadmap/course-roadmap-client.js', () => ({ getPublicRoadmapCatalog }));
@@ -10,8 +9,19 @@ import { CareerIntelligenceService } from '../../src/career-intelligence/career-
 
 const routeModel = 'gemini-3.5-flash-lite';
 const routeTerms = 'career-gemini-free-reviewed-v1:test-route-v1';
-let gemini: { capabilities: ReturnType<typeof vi.fn>; generate: ReturnType<typeof vi.fn> } | null = null;
-
+const requestId = '96d73db1-1c8d-4e91-8d77-b8f77a11c9d0';
+const profile = {
+  capability: 'career-intelligence' as const,
+  configured: true,
+  enabled: true,
+  provider: 'gemini',
+  model: routeModel,
+  routeVersion: 'test-route-v1',
+  profileVersion: 'career-profile-v1',
+  termsVersion: routeTerms,
+  disclosure: 'Reviewed redacted career text is sent to Google Gemini Free.',
+  maxOutputTokens: 2_000,
+};
 const dataset = {
   id: 'catalog',
   items: [{ id: 'sql', title: 'SQL', aliases: [], tags: [], content: {
@@ -23,32 +33,23 @@ const dataset = {
   sources: [], resources: [], itemResourceMappings: [],
 };
 
-function prisma() {
-  const tx = {
-    $queryRaw: vi.fn(async () => [{ id: 'reserved' }]),
-    $executeRaw: vi.fn(async () => 1),
-    careerAiUsageReceipt: {
-      findUnique: vi.fn(async () => null),
-      create: vi.fn(async () => ({ id: 'receipt' })),
-      update: vi.fn(async () => ({ id: 'receipt' })),
-      updateMany: vi.fn(async () => ({ count: 1 })),
-    },
+function providerResponse(content: unknown, id = requestId) {
+  return {
+    requestId: id,
+    status: 'SETTLED' as const,
+    usage: { inputTokens: 100, outputTokens: 50 },
+    result: { model: routeModel, text: JSON.stringify(content), providerCalls: 1 },
+    expiresAt: '2026-10-30T18:00:00.000Z',
   };
-  const $transaction = vi.fn(async (run: (client: typeof tx) => unknown, _options?: { maxWait?: number; timeout?: number }) => run(tx));
-  return { ...tx, $transaction, tx };
 }
 
-function configureGemini() {
+function configureAi() {
   vi.stubEnv('CAREER_AI_ENABLED', 'true');
-  gemini = {
-    capabilities: vi.fn(() => ({ configured: true, models: ['gemini-3.5-flash-lite'], routeVersion: 'test-route-v1', purpose: 'career-intelligence' })),
-    generate: vi.fn(async () => providerResponse({ mentions: [] })),
+  const ai = {
+    getCapabilityProfile: vi.fn(async () => profile),
+    generateCapability: vi.fn(async (request: { requestId: string; input: Record<string, unknown> }) => providerResponse({ mentions: [] }, request.requestId)),
   };
-}
-
-function providerResponse(content: unknown) {
-  return { model: 'gemini-3.5-flash-lite', text: JSON.stringify(content),
-    usage: { inputTokens: 100, outputTokens: 50 }, providerCalls: 1 };
+  return ai;
 }
 
 function careerConsent(overrides: Record<string, unknown> = {}) {
@@ -59,386 +60,148 @@ function careerConsent(overrides: Record<string, unknown> = {}) {
 describe('CareerIntelligenceService', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    gemini = null;
     getPublicRoadmapCatalog.mockResolvedValue({ dataset });
   });
   afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.useRealTimers(); });
 
   it('keeps public JD URL import disabled unless explicitly enabled', async () => {
-    vi.stubEnv('CAREER_JD_URL_ENABLED', 'false');
-    const service = new CareerIntelligenceService(prisma() as never, gemini as never);
-
+    const service = new CareerIntelligenceService({} as never);
     await expect(service.importJd('learner-1', 'https://jobs.example.test/role'))
       .rejects.toMatchObject({ code: 'JD_URL_IMPORT_DISABLED_PASTE_TEXT', statusCode: 503 });
     expect(importPublicJdUrl).not.toHaveBeenCalled();
   });
 
-  it('keeps deterministic analysis available and never dispatches without a versioned consent grant', async () => {
-    configureGemini();
-    const service = new CareerIntelligenceService(prisma() as never, gemini as never);
-
+  it('keeps deterministic extraction available without a versioned consent grant', async () => {
+    const ai = configureAi();
+    const service = new CareerIntelligenceService(ai as never);
     const result = await service.analyzeCareerSources('learner-1', {
       sources: [{ kind: 'JD', text: 'Required SQL.' }], useAi: true, consent: true, commandId: 'request-1',
     });
-
     expect(result.provider).toMatchObject({ requested: true, used: false, status: 'FALLBACK', reason: 'AI_CONSENT_REQUIRED' });
     expect(result.requirements.map((requirement) => requirement.label)).toEqual(['SQL']);
-    expect(gemini?.generate).not.toHaveBeenCalled();
+    expect(ai.generateCapability).not.toHaveBeenCalled();
   });
 
-  it('rejects legacy Groq consent and Gemini consent without source-rights confirmations', async () => {
-    configureGemini();
-    const service = new CareerIntelligenceService(prisma() as never, gemini as never);
+  it('rejects legacy Groq consent and missing reviewed-source rights confirmations', async () => {
+    const ai = configureAi();
+    const service = new CareerIntelligenceService(ai as never);
     const base = { sources: [{ kind: 'CV' as const, text: 'Reviewed redacted SQL experience.' }], useAi: true, commandId: 'consent-check' };
-
     const staleGroq = await service.analyzeCareerSources('learner-1', {
-      ...base,
-      consent: { accepted: true, provider: 'groq', model: 'old-model', termsVersion: 'old-terms' } as never,
+      ...base, consent: { accepted: true, provider: 'groq', model: 'old-model', termsVersion: 'old-terms' } as never,
     });
-    const missingRights = await service.analyzeCareerSources('learner-2', {
-      ...base,
-      consent: careerConsent({ dataRightsConfirmed: false }),
-    });
-    const missingReview = await service.analyzeCareerSources('learner-3', {
-      ...base,
-      consent: careerConsent({ reviewedRedacted: false }),
-    });
-
+    const missingRights = await service.analyzeCareerSources('learner-2', { ...base, consent: careerConsent({ dataRightsConfirmed: false }) });
+    const missingReview = await service.analyzeCareerSources('learner-3', { ...base, consent: careerConsent({ reviewedRedacted: false }) });
     expect([staleGroq, missingRights, missingReview].map(({ provider }) => provider.reason))
       .toEqual(['AI_CONSENT_REQUIRED', 'AI_CONSENT_REQUIRED', 'AI_CONSENT_REQUIRED']);
-    expect(gemini?.generate).not.toHaveBeenCalled();
+    expect(ai.generateCapability).not.toHaveBeenCalled();
   });
 
-  it('rejects duplicate CV, JD, or goal source kinds before catalog retrieval', async () => {
-    const service = new CareerIntelligenceService(prisma() as never, gemini as never);
-
+  it('rejects duplicate source kinds before catalog retrieval', async () => {
+    const service = new CareerIntelligenceService({} as never);
     await expect(service.analyzeCareerSources('learner-1', {
       sources: [{ kind: 'CV', text: 'SQL' }, { kind: 'CV', text: 'Java' }],
     })).rejects.toMatchObject({ code: 'DUPLICATE_CAREER_SOURCE_KIND', statusCode: 400 });
     expect(getPublicRoadmapCatalog).not.toHaveBeenCalled();
   });
 
-  it('rejects a reused request ID when the provider consent or policy changes', async () => {
-    configureGemini();
-    gemini!.generate.mockResolvedValueOnce(providerResponse({ mentions: [
-      { sourceIndex: 0, start: 9, end: 12, label: 'SQL', priority: 'MUST', negated: false, alternativeGroup: null, scope: null, ambiguityReason: null },
-    ] }));
-    const database = prisma();
-    const receipt = { id: 'receipt', status: 'RESERVED', reservedUsdMicros: 80_000n, requestHash: '' };
-    database.tx.careerAiUsageReceipt.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce(receipt as never);
-    const service = new CareerIntelligenceService(database as never, gemini as never);
-    const input = {
-      sources: [{ kind: 'JD' as const, text: 'Required SQL.' }], useAi: true, commandId: 'request-policy-change',
-      consent: careerConsent(),
-    };
-
-    const first = await service.analyzeCareerSources('learner-1', input);
-    expect(first.provider.status).toBe('USED');
-    receipt.requestHash = database.tx.careerAiUsageReceipt.create.mock.calls[0]![0].data.requestHash;
-    database.tx.careerAiUsageReceipt.findUnique.mockResolvedValueOnce(receipt as never);
-    gemini!.capabilities.mockReturnValueOnce({ configured: true, models: ['gemini-next'], routeVersion: 'next-route-v2', purpose: 'career-intelligence' });
-
-    const second = await service.analyzeCareerSources('learner-1', {
-      ...input,
-      consent: careerConsent({ model: 'gemini-next', termsVersion: 'career-gemini-free-reviewed-v1:next-route-v2' }),
-    });
-
-    expect(second.provider.reason).toBe('AI_REQUEST_ID_CONFLICT');
-    expect(gemini!.generate).toHaveBeenCalledOnce();
-  });
-
-  it('uses local deterministic extraction when the public catalog is unavailable', async () => {
-    configureGemini();
-    getPublicRoadmapCatalog.mockRejectedValueOnce(new Error('catalog unavailable'));
-    const service = new CareerIntelligenceService(prisma() as never, gemini as never);
-
-    const result = await service.analyzeCareerSources('learner-1', {
-      sources: [{ kind: 'JD', text: 'Required SQL.' }], useAi: true, commandId: 'request-catalog-down',
-      consent: careerConsent(),
-    });
-
-    expect(result.provider).toMatchObject({ requested: true, used: false, status: 'FALLBACK', reason: 'AI_CATALOG_UNAVAILABLE' });
-    expect(result.requirements.map((requirement) => requirement.label)).toEqual(['SQL']);
-    expect(gemini?.generate).not.toHaveBeenCalled();
-  });
-
-  it('redacts reviewed PII, validates exact evidence spans, and reserves then settles one bounded Gemini call', async () => {
-    configureGemini();
-    gemini!.generate.mockResolvedValueOnce(providerResponse({ mentions: [
-      { sourceIndex: 0, start: 'Contact me at user@example.com. Required '.length, end: 'Contact me at user@example.com. Required SQL'.length,
-        label: 'SQL', priority: 'MUST', negated: false, alternativeGroup: null, scope: null, ambiguityReason: null },
-    ] }));
-    const database = prisma();
-    database.tx.careerAiUsageReceipt.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 'receipt', status: 'RESERVED', reservedUsdMicros: 80_000n } as never);
-    const service = new CareerIntelligenceService(database as never, gemini as never);
+  it('sends redacted sources with stable capability identity and validates exact UTF-16 evidence spans', async () => {
+    const ai = configureAi();
     const text = 'Contact me at user@example.com. Required SQL.';
-    const result = await service.analyzeCareerSources('learner-1', {
-      sources: [{ kind: 'JD', text }], useAi: true, commandId: 'request-2',
-      consent: careerConsent(),
+    const start = text.indexOf('SQL');
+    ai.generateCapability.mockImplementationOnce(async (request: { requestId: string; input: Record<string, unknown> }) => {
+      return providerResponse({ mentions: [
+        { sourceIndex: 0, start, end: start + 3, label: 'SQL', priority: 'MUST', negated: false, alternativeGroup: '', scope: '', ambiguityReason: '' },
+      ] }, request.requestId);
     });
+    const service = new CareerIntelligenceService(ai as never);
+    const result = await service.analyzeCareerSources('learner-1', {
+      sources: [{ kind: 'JD', text }], useAi: true, commandId: 'stable-career-command', consent: careerConsent(),
+    }, 'trace-fixture');
 
     expect(result.provider).toMatchObject({ requested: true, used: true, status: 'USED' });
-    expect(result.requirements[0]).toMatchObject({ label: 'SQL', sourceText: 'SQL', confirmed: false, start: text.indexOf('SQL') });
-    const request = gemini!.generate.mock.calls[0]![0];
-    expect(request.prompt).not.toContain('user@example.com');
-    expect(JSON.parse(request.prompt).knownSpans).toContainEqual({ sourceIndex: 0, start: text.indexOf('SQL'), end: text.indexOf('SQL') + 3, label: 'SQL' });
-    expect(request.maxOutputTokens).toBe(2000);
-    expect(request.model).toBe('gemini-3.5-flash-lite');
-    expect(request.purpose).toBe('career-intelligence');
-    expect(request.schema.properties.mentions.maxItems).toBeUndefined();
-    expect(isValidProviderJsonSchema(request.schema)).toBe(true);
-    expect(database.tx.careerAiUsageReceipt.create).toHaveBeenCalledOnce();
-    expect(database.tx.careerAiUsageReceipt.update).toHaveBeenCalledOnce();
-    const cleanupQueries = database.tx.$executeRaw.mock.calls.slice(0, 2);
-    expect(cleanupQueries.map(([parts]) => Array.from(parts).join(''))).toEqual([
-      expect.stringContaining('created_at <'),
-      expect.stringContaining('day <'),
-    ]);
-    expect(cleanupQueries.map((call) => call.at(-1))).toEqual([100, 100]);
+    expect(result.requirements[0]).toMatchObject({ label: 'SQL', sourceText: 'SQL', confirmed: false, start });
+    const request = ai.generateCapability.mock.calls[0]![0];
+    expect(request.requestId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u);
+    await service.analyzeCareerSources('learner-1', {
+      sources: [{ kind: 'JD', text }], useAi: true, commandId: 'stable-career-command', consent: careerConsent(),
+    });
+    expect(ai.generateCapability.mock.calls[1]![0].requestId).toBe(request.requestId);
+    expect(request).toMatchObject({
+      purpose: 'career-intelligence', resource: { kind: 'CAREER_PROFILE', id: 'learner-1' },
+      inputSchema: 'gemini.text.v1', dataPolicy: 'GENERAL', options: { maxOutputTokens: 2_000 },
+    });
+    expect(request.inputHash).toBe(serviceBodyHash(request.input));
+    expect(JSON.stringify(request.input)).not.toContain('user@example.com');
+    expect(JSON.parse(String(request.input.prompt)).knownSpans).toContainEqual({ sourceIndex: 0, start, end: start + 3, label: 'SQL' });
   });
 
-  it('normalizes empty Gemini metadata strings and keeps the mention limit in server validation', async () => {
-    configureGemini();
-    gemini!.generate.mockResolvedValueOnce(providerResponse({ mentions: [
-      { sourceIndex: 0, start: 0, end: 3, label: 'SQL', priority: 'MUST', negated: false,
-        alternativeGroup: '', scope: '', ambiguityReason: '' },
-    ] }));
-    const service = new CareerIntelligenceService(prisma() as never, gemini as never);
-    const result = await service.analyzeCareerSources('learner-1', {
-      sources: [{ kind: 'JD', text: 'SQL' }], useAi: true, commandId: 'empty-metadata', consent: careerConsent(),
-    });
+  it('lets the central request identity reject a changed payload for the same owner command', async () => {
+    const ai = configureAi();
+    ai.generateCapability.mockResolvedValueOnce(providerResponse({ mentions: [{
+      sourceIndex: 0, start: 9, end: 12, label: 'SQL', priority: 'MUST', negated: false,
+      alternativeGroup: null, scope: null, ambiguityReason: null,
+    }] }));
+    ai.generateCapability.mockRejectedValueOnce(new AiProviderClientError('AI_REQUEST_REJECTED', 409, 'INTEGRITY_FAILURE'));
+    const service = new CareerIntelligenceService(ai as never);
+    const input = { sources: [{ kind: 'JD' as const, text: 'Required SQL.' }], useAi: true, commandId: 'request-policy-change', consent: careerConsent() };
 
-    expect(result.provider).toMatchObject({ used: true, status: 'USED' });
-    expect(result.requirements[0]).toMatchObject({ label: 'SQL', priority: 'MUST' });
-    expect(result.requirements[0]).not.toHaveProperty('alternativeGroup');
-    expect(result.requirements[0]).not.toHaveProperty('scope');
-    expect(result.requirements[0]).not.toHaveProperty('ambiguityReason');
-    const request = gemini!.generate.mock.calls[0]![0];
-    expect(isValidProviderJsonSchema(request.schema)).toBe(true);
-    expect(request.schema.properties.mentions.maxItems).toBeUndefined();
+    expect((await service.analyzeCareerSources('learner-1', input)).provider.used).toBe(true);
+    const changed = await service.analyzeCareerSources('learner-1', {
+      ...input, sources: [{ kind: 'JD', text: 'Required SQL and Java.' }],
+    });
+    expect(changed.provider.reason).toBe('AI_REQUEST_ID_CONFLICT');
+    expect(ai.generateCapability.mock.calls[0]![0].requestId).toBe(ai.generateCapability.mock.calls[1]![0].requestId);
+    expect(ai.generateCapability.mock.calls[0]![0].inputHash).not.toBe(ai.generateCapability.mock.calls[1]![0].inputHash);
   });
 
-  it('rejects Gemini output above the server-side mention limit', async () => {
-    configureGemini();
-    gemini!.generate.mockResolvedValueOnce(providerResponse({ mentions: Array.from({ length: 101 }, () => ({})) }));
-    const service = new CareerIntelligenceService(prisma() as never, gemini as never);
-
-    const result = await service.analyzeCareerSources('learner-1', {
-      sources: [{ kind: 'JD', text: 'SQL' }], useAi: true, commandId: 'too-many-mentions', consent: careerConsent(),
+  it('maps allowlisted central policy failures to stable Career fallback reasons', async () => {
+    const ai = configureAi();
+    ai.generateCapability.mockRejectedValueOnce(new AiProviderClientError('AI_REQUEST_REJECTED', 403, 'POLICY_DENIED'));
+    const result = await new CareerIntelligenceService(ai as never).analyzeCareerSources('learner-1', {
+      sources: [{ kind: 'JD', text: 'Required SQL.' }], useAi: true, commandId: 'policy-denied', consent: careerConsent(),
     });
 
-    expect(result.provider).toMatchObject({ used: false, status: 'FALLBACK', reason: 'AI_PROVIDER_INVALID_OUTPUT' });
+    expect(result.provider).toMatchObject({ requested: true, used: false, reason: 'AI_NOT_CONFIGURED' });
   });
 
-  it('returns only bounded redacted context for a negative CV claim without changing its meaning', async () => {
-    configureGemini();
-    const text = 'No experience with SQL; contact user@example.com for details.';
-    const start = text.indexOf('SQL');
-    gemini!.generate.mockResolvedValueOnce(providerResponse({ mentions: [
-      { sourceIndex: 0, start, end: start + 3, label: 'SQL', priority: 'UNSPECIFIED', negated: false, alternativeGroup: null, scope: null, ambiguityReason: null },
-    ] }));
-    const database = prisma();
-    database.tx.careerAiUsageReceipt.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 'receipt', status: 'RESERVED', reservedUsdMicros: 80_000n } as never);
-    const service = new CareerIntelligenceService(database as never, gemini as never);
-
-    const result = await service.analyzeCareerSources('learner-1', {
-      sources: [{ kind: 'CV', text }], useAi: true, commandId: 'negative-cv-context',
-      consent: careerConsent(),
+  it('falls back when the public catalog is unavailable and does not dispatch AI', async () => {
+    const ai = configureAi();
+    getPublicRoadmapCatalog.mockRejectedValueOnce(new Error('catalog unavailable'));
+    const result = await new CareerIntelligenceService(ai as never).analyzeCareerSources('learner-1', {
+      sources: [{ kind: 'JD', text: 'Required SQL.' }], useAi: true, commandId: 'request-catalog-down', consent: careerConsent(),
     });
-
-    expect(result.requirements[0]).toMatchObject({
-      label: 'SQL', negated: false, evidenceState: 'UNKNOWN', evidenceContext: 'No experience with SQL',
-    });
-    expect(result.requirements[0]?.evidenceContext).not.toContain('user@example.com');
-  });
-
-  it('cleans expired usage at startup while idle using UTC expiry cutoffs and one batch per table', async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date('2026-10-16T09:30:00.000Z'));
-    const database = prisma();
-    const service = new CareerIntelligenceService(database as never, gemini as never);
-
-    service.onModuleInit();
-    await vi.advanceTimersByTimeAsync(0);
-
-    expect(database.$transaction).toHaveBeenCalledOnce();
-    expect(database.$transaction.mock.calls[0]?.[1]?.timeout).toBeGreaterThan(0);
-    expect(database.tx.$executeRaw).toHaveBeenCalledTimes(2);
-    const [receipts, dailyUsage] = database.tx.$executeRaw.mock.calls;
-    expect(Array.from(receipts![0]).join('')).toContain('created_at <');
-    expect(receipts![1]).toEqual(new Date('2026-09-16T09:30:00.000Z'));
-    expect(receipts!.at(-1)).toBe(100);
-    expect(Array.from(dailyUsage![0]).join('')).toContain('day <');
-    expect(dailyUsage![1]).toEqual(new Date('2026-09-16T00:00:00.000Z'));
-    expect(dailyUsage!.at(-1)).toBe(100);
-
-    service.onModuleDestroy();
-  });
-
-  it('does not overlap a cleanup run and drains at most one batch per periodic tick', async () => {
-    vi.useFakeTimers();
-    let releaseFirstRun!: () => void;
-    let finishFirstRun!: () => void;
-    const firstRunBlocked = new Promise<void>((resolve) => { releaseFirstRun = resolve; });
-    const firstRunFinished = new Promise<void>((resolve) => { finishFirstRun = resolve; });
-    const database = prisma();
-    database.$transaction.mockImplementation(async (run) => {
-      if (database.$transaction.mock.calls.length === 1) await firstRunBlocked;
-      const result = await run(database.tx);
-      if (database.$transaction.mock.calls.length === 1) finishFirstRun();
-      return result;
-    });
-    const service = new CareerIntelligenceService(database as never, gemini as never);
-
-    service.onModuleInit();
-    expect(database.$transaction).toHaveBeenCalledOnce();
-    await vi.advanceTimersToNextTimerAsync();
-    expect(database.$transaction).toHaveBeenCalledOnce();
-
-    releaseFirstRun();
-    await firstRunFinished;
-    await vi.advanceTimersToNextTimerAsync();
-    await vi.advanceTimersByTimeAsync(0);
-
-    expect(database.$transaction).toHaveBeenCalledTimes(2);
-    expect(database.tx.$executeRaw).toHaveBeenCalledTimes(4);
-    service.onModuleDestroy();
-  });
-
-  it('logs cleanup failures without error details and retries on the next tick', async () => {
-    vi.useFakeTimers();
-    const database = prisma();
-    database.$transaction.mockRejectedValueOnce(new Error('user@example.com database details'));
-    const loggerError = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
-    const service = new CareerIntelligenceService(database as never, gemini as never);
-
-    service.onModuleInit();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(loggerError).toHaveBeenCalledWith('Career AI usage cleanup failed.');
-    expect(JSON.stringify(loggerError.mock.calls)).not.toContain('user@example.com');
-
-    await vi.advanceTimersToNextTimerAsync();
-    await vi.advanceTimersByTimeAsync(0);
-
-    expect(database.$transaction).toHaveBeenCalledTimes(2);
-    expect(database.tx.$executeRaw).toHaveBeenCalledTimes(2);
-    service.onModuleDestroy();
-  });
-
-  it('clears the periodic cleanup timer when the module shuts down', async () => {
-    vi.useFakeTimers();
-    const database = prisma();
-    const service = new CareerIntelligenceService(database as never, gemini as never);
-
-    service.onModuleInit();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(vi.getTimerCount()).toBe(1);
-
-    service.onModuleDestroy();
-    expect(vi.getTimerCount()).toBe(0);
-  });
-
-  it('keeps the reservation and returns deterministic fallback when analysis reaches its deadline before settlement', async () => {
-    configureGemini();
-    vi.useFakeTimers();
-    gemini!.generate.mockImplementationOnce(async () => {
-      vi.setSystemTime(Date.now() + 10_000);
-      return providerResponse({ mentions: [] });
-    });
-    const database = prisma();
-    database.tx.careerAiUsageReceipt.findUnique.mockResolvedValueOnce(null);
-    const service = new CareerIntelligenceService(database as never, gemini as never);
-
-    const result = await service.analyzeCareerSources('learner-1', {
-      sources: [{ kind: 'JD', text: 'Required SQL.' }], useAi: true, commandId: 'request-late-settlement',
-      consent: careerConsent(),
-    });
-
-    expect(result.provider).toMatchObject({ used: false, status: 'FALLBACK', reason: 'AI_DEADLINE_EXCEEDED' });
-    expect(database.$transaction).toHaveBeenCalledOnce();
-    expect(database.tx.careerAiUsageReceipt.update).not.toHaveBeenCalled();
-  });
-
-  it('bounds settlement transactions by the remaining deadline and retains an uncertain reservation on timeout', async () => {
-    configureGemini();
-    vi.useFakeTimers();
-    gemini!.generate.mockImplementationOnce(async () => {
-      vi.setSystemTime(Date.now() + 8_000);
-      return providerResponse({ mentions: [] });
-    });
-    const database = prisma();
-    database.tx.careerAiUsageReceipt.findUnique.mockResolvedValueOnce(null);
-    database.$transaction.mockImplementationOnce(async (run: (client: typeof database.tx) => unknown) => run(database.tx));
-    database.$transaction.mockImplementationOnce(async (_run: (client: typeof database.tx) => unknown, options?: { maxWait?: number; timeout?: number }) => {
-      expect(options?.maxWait).toBeGreaterThan(0);
-      expect(options?.maxWait).toBeLessThanOrEqual(2_000);
-      expect(options?.timeout).toBeGreaterThan(0);
-      expect(options?.timeout).toBeLessThanOrEqual(2_000);
-      vi.setSystemTime(Date.now() + 2_000);
-      throw new Error('transaction timeout');
-    });
-    const service = new CareerIntelligenceService(database as never, gemini as never);
-
-    const result = await service.analyzeCareerSources('learner-1', {
-      sources: [{ kind: 'JD', text: 'Required SQL.' }], useAi: true, commandId: 'request-settlement-timeout',
-      consent: careerConsent(),
-    });
-
-    expect(result.provider).toMatchObject({ used: false, status: 'FALLBACK', reason: 'AI_DEADLINE_EXCEEDED' });
-    expect(database.tx.careerAiUsageReceipt.update).not.toHaveBeenCalled();
-    expect(database.tx.careerAiUsageReceipt.updateMany).not.toHaveBeenCalled();
-  });
-
-  it('falls back when the provider invents a span that does not match the reviewed source', async () => {
-    configureGemini();
-    gemini!.generate.mockResolvedValueOnce(providerResponse({ mentions: [
-      { sourceIndex: 0, start: 0, end: 3, label: 'SQL', priority: 'MUST', negated: false, alternativeGroup: null, scope: null, ambiguityReason: null },
-    ] }));
-    const service = new CareerIntelligenceService(prisma() as never, gemini as never);
-    const result = await service.analyzeCareerSources('learner-1', {
-      sources: [{ kind: 'JD', text: 'Required SQL.' }], useAi: true, commandId: 'request-3',
-      consent: careerConsent(),
-    });
-
-    expect(result.provider).toMatchObject({ used: false, status: 'FALLBACK', reason: 'AI_PROVIDER_INVALID_OUTPUT' });
+    expect(result.provider.reason).toBe('AI_CATALOG_UNAVAILABLE');
     expect(result.requirements.map((requirement) => requirement.label)).toEqual(['SQL']);
+    expect(ai.generateCapability).not.toHaveBeenCalled();
   });
 
-  it('falls back to deterministic extraction with AI_EMPTY_OUTPUT_FALLBACK when AI returns valid empty mentions', async () => {
-    configureGemini();
-    gemini!.generate.mockResolvedValueOnce(providerResponse({ mentions: [] }));
-    const database = prisma();
-    const receipt = { id: 'receipt-empty', status: 'RESERVED', reservedUsdMicros: 80_000n, requestHash: '' };
-    database.tx.careerAiUsageReceipt.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce(receipt as never);
-    const service = new CareerIntelligenceService(database as never, gemini as never);
-    const result = await service.analyzeCareerSources('learner-1', {
-      sources: [{ kind: 'JD', text: 'Required SQL and Docker.' }], useAi: true, commandId: 'request-empty-ai',
-      consent: careerConsent(),
+  it('keeps the capability off unless both the central profile and local gate are enabled', async () => {
+    vi.stubEnv('CAREER_AI_ENABLED', 'true');
+    const ai = {
+      getCapabilityProfile: vi.fn(async () => ({ ...profile, enabled: false })),
+      generateCapability: vi.fn(),
+    };
+    const result = await new CareerIntelligenceService(ai as never).analyzeCareerSources('learner-1', {
+      sources: [{ kind: 'JD', text: 'Required SQL.' }], useAi: true, commandId: 'disabled-profile', consent: careerConsent(),
     });
-
-    expect(result.provider).toMatchObject({ used: false, status: 'FALLBACK', reason: 'AI_EMPTY_OUTPUT_FALLBACK' });
-    expect(result.requirements.map((r) => r.label)).toEqual(['SQL', 'Docker']);
-    expect(database.tx.careerAiUsageReceipt.create).toHaveBeenCalledOnce();
-    expect(database.tx.careerAiUsageReceipt.update).toHaveBeenCalledOnce();
+    expect(result.provider.reason).toBe('AI_NOT_CONFIGURED');
+    expect(ai.generateCapability).not.toHaveBeenCalled();
   });
 
-  it('reports empty AI extraction as fallback and records zero provider cost for Gemini Free', async () => {
-    configureGemini();
-    gemini!.generate.mockResolvedValueOnce(providerResponse({ mentions: [] }));
-    const database = prisma();
-    const receipt = { id: 'receipt-both-empty', status: 'RESERVED', reservedUsdMicros: 80_000n };
-    database.tx.careerAiUsageReceipt.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce(receipt as never);
-    const service = new CareerIntelligenceService(database as never, gemini as never);
-    const result = await service.analyzeCareerSources('learner-1', {
-      sources: [{ kind: 'JD', text: 'General communication and teamwork.' }], useAi: true, commandId: 'request-both-empty',
-      consent: careerConsent(),
+  it('falls back on invalid model output and empty output without changing native extraction', async () => {
+    const ai = configureAi();
+    ai.generateCapability.mockResolvedValueOnce(providerResponse({ mentions: Array.from({ length: 101 }, () => ({})) }));
+    ai.generateCapability.mockResolvedValueOnce(providerResponse({ mentions: [] }));
+    const service = new CareerIntelligenceService(ai as never);
+    const invalid = await service.analyzeCareerSources('learner-1', {
+      sources: [{ kind: 'JD', text: 'Required SQL.' }], useAi: true, commandId: 'bad-output', consent: careerConsent(),
     });
-
-    expect(result.provider).toMatchObject({ used: false, status: 'FALLBACK', reason: 'AI_EMPTY_OUTPUT_FALLBACK' });
-    expect(result.requirements).toEqual([]);
-    expect(database.tx.careerAiUsageReceipt.update).toHaveBeenCalledWith(expect.objectContaining({
-      where: { id: receipt.id },
-      data: expect.objectContaining({ status: 'SUCCEEDED', actualUsdMicros: 0n, outcome: 'EMPTY_OUTPUT' }),
-    }));
+    expect(invalid.provider.reason).toBe('AI_PROVIDER_INVALID_OUTPUT');
+    expect(invalid.requirements.map((requirement) => requirement.label)).toEqual(['SQL']);
+    const empty = await service.analyzeCareerSources('learner-2', {
+      sources: [{ kind: 'JD', text: 'Required SQL and Docker.' }], useAi: true, commandId: 'empty-output', consent: careerConsent(),
+    });
+    expect(empty.provider.reason).toBe('AI_EMPTY_OUTPUT_FALLBACK');
+    expect(empty.requirements.map((requirement) => requirement.label)).toEqual(['SQL', 'Docker']);
   });
 });

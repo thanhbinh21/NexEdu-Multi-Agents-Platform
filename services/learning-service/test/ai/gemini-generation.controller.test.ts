@@ -6,7 +6,7 @@ describe('GeminiGenerationController', () => {
     const generate = vi.fn(async () => ({ model: 'gemini-3.1-flash-lite', text: '{}', usage: {}, providerCalls: 1 }));
     const controller = new GeminiGenerationController({ generate } as never);
     await controller.generate({ prompt: 'Reviewed source', schema: { type: 'object', properties: { courseTitle: { type: 'string' } }, required: ['courseTitle'], additionalProperties: false } }, 'fixture');
-    expect(generate).toHaveBeenCalledWith(expect.objectContaining({ purpose: 'creator-metadata-titles' }));
+    expect(generate).toHaveBeenCalledWith(expect.objectContaining({ purpose: 'creator-metadata-titles' }), 'fixture');
   });
 
   it('validates the bounded request and wraps generation in ApiResponse', async () => {
@@ -21,7 +21,7 @@ describe('GeminiGenerationController', () => {
       schema: { type: 'object', properties: {}, required: [], additionalProperties: false },
     }, 'trace-fixture');
 
-    expect(generation.generate).toHaveBeenCalledWith(expect.objectContaining({ purpose: 'creator-metadata' }));
+    expect(generation.generate).toHaveBeenCalledWith(expect.objectContaining({ purpose: 'creator-metadata' }), 'trace-fixture');
     expect(result).toMatchObject({ success: true, code: 200, trace_id: 'trace-fixture', data: { providerCalls: 1 } });
     expect(JSON.stringify(result)).not.toContain('apiKey');
   });

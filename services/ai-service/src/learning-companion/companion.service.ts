@@ -1,0 +1,1800 @@
+﻿import { operatorActorAllowed } from '../learning-operator/operator-task.service.js';
+import { z } from 'zod';
+import { parseStoredCompanionPractice, projectCompanionPractice, type CompanionPracticeGenerationResult, type CompanionPracticeResult, type PracticeReveals } from './companion-practice.js';
+import { revealCompanionPracticeRequestSchema, type RevealCompanionPracticeRequest, companionProviderDispositionSchema } from '@lms/types';
+import type { CompanionContextRef, CompanionContextResolution, CompanionContextSnapshot, ResolvedCompanionContext, RoadmapCatalogSnapshot, OwnerAdmission } from '@lms/types';
+type CompanionProviderDisposition = z.infer<typeof companionProviderDispositionSchema>;
+import type { RemoteCompanionContextResolver } from './remote-companion-context.js';
+import { getPublicRoadmapCatalog } from './course-roadmap.source.js';
+import { randomUUID } from 'node:crypto';
+import type { Readable } from 'node:stream';
+import { CompanionAttachmentClient } from './companion-attachment.client.js';
+import { companionAttachmentViewSchema, initCompanionAttachmentRequestSchema, type CompanionAttachmentView, type InitCompanionAttachmentRequest } from '@lms/types';
+import type { OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import type { InternalCompanionAttachmentView } from './companion-attachment.client.js';
+import {
+  COMPANION_BOUNDS,
+  cancelCompanionTurnRequestSchema,
+  companionAnswerSchema,
+  companionCapabilitiesSchema,
+  companionConversationCreatedSchema,
+  companionConversationListSchema,
+  companionConversationStatusSchema,
+  companionConversationSummarySchema,
+  companionConversationViewSchema,
+  companionGenerationInputSchema,
+  companionGenerationResultSchema,
+  companionKnowledgeBundleSchema,
+  companionDraftAnswerSchema,
+  companionRoadmapActionAcceptedSchema,
+  companionTurnAcceptedSchema,
+  companionTurnStatusSchema,
+  companionTurnViewSchema,
+  createCompanionConversationRequestSchema,
+  createCompanionRoadmapActionRequestSchema,
+  recoverCompanionRoadmapActionRequestSchema,
+  createCompanionTurnRequestSchema,
+} from '@lms/types';
+import type {
+  CancelCompanionTurnRequest,
+  CompanionAnswer,
+  CompanionCapabilities,
+  CompanionConversationCreated,
+  CompanionConversationList,
+  CompanionConversationStatus,
+  CompanionConversationSummary,
+  CompanionConversationView,
+  CompanionDraftAnswer,
+  CompanionGenerationInput,
+  CompanionGenerationResult,
+  CompanionKnowledgeBundle,
+  CompanionRelatedLearningCard,
+  CompanionRoadmapActionAccepted,
+  CompanionTurnAccepted,
+  CompanionTurnView,
+  CreateCompanionConversationRequest,
+  CreateCompanionRoadmapActionRequest,
+  RecoverCompanionRoadmapActionRequest,
+  CreateCompanionTurnRequest,
+} from '@lms/types';
+import { Prisma } from '../generated/prisma/index.js';
+import type { LearningCompanionConversation, LearningCompanionTurn, Prisma as PrismaTypes } from '../generated/prisma/index.js';
+import { PrismaService } from '../prisma/prisma.service.js';
+import { operatorAdmissionLock, lockCompanionTurn, operatorError, operatorJson, maskOperatorGoal, operatorRequestHash, OperatorTaskService, type TaskActor } from '../learning-operator/operator-task.service.js';
+import { deriveAgentTaskId, serviceBodyHash } from '@lms/nestjs-common';
+import { ownerAdmissionSchema } from '@lms/types';
+import { deriveCompanionCapabilityRequestId } from './ai-companion.provider.js';
+
+const personalFingerprint = serviceBodyHash;
+
+type CompanionBudgetJournal = { requestId: string; phase: 'SENT' | 'NOT_SENT' | 'UNKNOWN';
+  attemptIds?: string[]; reservedUsdMicros?: string; actualUsdMicros?: string; providerMode?: string };
+type OperatorUsage = { inputTokens: number; outputTokens: number };
+
+const TURN_PAYLOAD_STATUSES = ['QUEUED', 'RUNNING'] as const;
+const OPERATOR_EXECUTING_STATUSES = ['QUEUED', 'RUNNING', 'APPLY_QUEUED', 'VERIFYING'] as const;
+const DEFAULT_PAGE_SIZE = 20;
+const MAX_PAGE_SIZE = 50;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
+const SOURCE_UNAVAILABLE_ANSWER: CompanionAnswer = companionAnswerSchema.parse({
+  blocks: [{ text: 'The earlier evidence can no longer be verified. Please ask again.', evidence: 'GENERAL', citationRefs: [] }],
+  supportingSources: [], relatedResources: [], groundingStatus: 'SOURCE_UNAVAILABLE',
+});
+
+export type CompanionRuntimeConfig = {
+  enabled: boolean;
+  mode: 'OFF' | 'SCRIPTED' | 'GEMINI';
+  reason: CompanionCapabilities['reason'];
+  policyVersion: string;
+  profileVersion: string | null;
+  termsVersion: string | null;
+  allowedActors: readonly string[];
+  maxSlots: number;
+  maxLiveJobs: number;
+  turnsPerActorDay: number | null;
+  turnsPerProfileDay: number | null;
+  payloadRetentionMs: number;
+  metadataRetentionMs: number;
+  leaseMs: number;
+  turnTimeoutMs: number;
+  retrievalTimeoutMs: number;
+  imagePolicy?: { enabled: boolean; termsVersion: string; profileVersion: string };
+};
+
+export interface CompanionAnswerGenerator {
+  generateCompanionPractice?(input: CompanionGenerationInput & {practice: {count: number; format: 'MCQ' | 'SHORT_ANSWER'}}, signal: AbortSignal): Promise<CompanionPracticeGenerationResult>;
+  generateCompanionAnswer(input: CompanionGenerationInput, signal: AbortSignal, imagePart?: { mimeType: string; dataBase64: string },
+    context?: { actorId: string; conversationId: string; turnId: string; requestId: string; turnRevision: number }): Promise<CompanionGenerationResult>;
+  getUsageProjection?(requestId: string): Promise<{ attemptIds: string[]; reservedUsdMicros: string; actualUsdMicros: string }>;
+}
+
+export interface CompanionKnowledgeSource {
+  lookupCompanionRoadmaps?(query: string, signal: AbortSignal): Promise<CompanionRelatedLearningCard[]>;
+  retrieveCompanionKnowledge(query: string, signal: AbortSignal, options?: { relatedQuery?: string }): Promise<CompanionKnowledgeBundle>;
+  projectCompanionAnswer(draft: CompanionGenerationResult['answer'], bundle: CompanionKnowledgeBundle, signal: AbortSignal): Promise<CompanionAnswer>;
+}
+
+export type CompanionLease = { turnId: string; conversationId: string; ownerId: string; leaseToken: number; workerSlot: number; writerGeneration: number };
+export type PreparedCompanionActionAdmission = {
+  actorId: string;
+  conversationId: string;
+  turnId: string;
+  requestId: string;
+  taskId: string;
+  taskRequestHash: string;
+  consent: { termsVersion: string; profileVersion: string; accepted: true };
+};
+
+function record(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function validRole(actor: TaskActor) {
+  if (!['learner', 'student'].includes(actor.userRole.toLowerCase())) throw operatorError('OUTSIDE_SCOPE', 403);
+  if (!actor.userId) throw operatorError('UNAUTHENTICATED', 401);
+}
+
+function cursorFor(ownerId: string, conversationId: string, sequence: number) {
+  return Buffer.from(JSON.stringify({ ownerId, conversationId, sequence }), 'utf8').toString('base64url');
+}
+
+function cursorSequence(cursor: string | undefined, ownerId: string, conversationId: string): number | undefined {
+  if (!cursor) return undefined;
+  try {
+    const decoded = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')) as unknown;
+    if (!record(decoded) || decoded.ownerId !== ownerId || decoded.conversationId !== conversationId
+      || !Number.isSafeInteger(decoded.sequence) || Number(decoded.sequence) < 1) throw new Error('Invalid cursor');
+    return Number(decoded.sequence);
+  } catch {
+    throw operatorError('INVALID_INPUT', 400);
+  }
+}
+
+function cursorForConversationList(ownerId: string, createdAt: string, id: string) {
+  return Buffer.from(JSON.stringify({ ownerId, createdAt, id }), 'utf8').toString('base64url');
+}
+
+function cursorConversationListPosition(cursor: string | undefined, ownerId: string): { createdAt: string; id: string } | undefined {
+  if (!cursor) return undefined;
+  try {
+    const decoded = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')) as unknown;
+    if (!record(decoded) || decoded.ownerId !== ownerId || typeof decoded.createdAt !== 'string' || typeof decoded.id !== 'string'
+      || !UUID_PATTERN.test(decoded.id) || !Number.isFinite(new Date(decoded.createdAt).getTime())) {
+      throw new Error('Invalid cursor');
+    }
+    return { createdAt: decoded.createdAt, id: decoded.id };
+  } catch {
+    throw operatorError('INVALID_INPUT', 400);
+  }
+}
+
+function boundedPageSize(value: unknown): number {
+  if (value === undefined || value === null || value === '') return DEFAULT_PAGE_SIZE;
+  const parsed = typeof value === 'number' ? value : Number(value);
+  if (!Number.isSafeInteger(parsed) || parsed < 1) throw operatorError('INVALID_INPUT', 400);
+  return Math.min(parsed, MAX_PAGE_SIZE);
+}
+
+function jsonText(value: unknown): string | undefined {
+  return record(value) && typeof value.text === 'string' ? value.text : undefined;
+}
+
+function normalizeCompanionQuery(value: string): string {
+  return value.normalize('NFKD').replace(/\p{M}/gu, '').replace(/[Ä‘Ä]/g, 'd').replace(/[â€™']/g, '').toLocaleLowerCase('vi-VN');
+}
+
+export function isCatalogDiscoveryQuery(value: string): boolean {
+  const query = normalizeCompanionQuery(value);
+  const target = /\b(?:roadmaps?|lo\s+trinh|skills?|ky\s+nang)\b/u.test(query);
+  if (!target || /^(?:(?:can|could|would)\s+you\s+)?(?:show\s+me\s+how|explain|describe|define|tell\s+me\s+how|how\s+(?:to|do|can|does)|giai\s+thich|mo\s+ta|dinh\s+nghia|chi\s+(?:toi|em|ban)\s+cach|cho\s+(?:toi|em|ban)\s+biet\s+cach|huong\s+dan(?:\s+cach)?)\b/u.test(query)
+    || /\b(?:dont|don\s+t|do\s+not|never|stop|avoid|dung|khong)\s+(?:please\s+)?(?:find|search|show|list|look|browse|tim|xem)\b/u.test(query)) return false;
+  return /\b(?:find|search|show|list|look\s+for|browse|tim|xem)\b/u.test(query)
+    || /\b(?:is\s+there|are\s+there|do\s+you\s+have|does\s+.+?\s+have)\b/u.test(query)
+    || /\bco\b[\s\S]*\b(?:roadmaps?|lo\s+trinh|skills?|ky\s+nang)\b[\s\S]*\bkhong\b/u.test(query);
+}
+
+function answerText(value: unknown): string | undefined {
+  const answer = record(value) && record(value.answer) ? value.answer : value;
+  if (!record(answer) || !Array.isArray(answer.blocks)) return undefined;
+  const text = answer.blocks.flatMap((block) => record(block) && typeof block.text === 'string' ? [block.text] : []).join('\n\n');
+  return text || undefined;
+}
+
+function generalHistoryText(value: unknown): string | undefined {
+  const envelope = storedAnswerEnvelope(value);
+  if (!envelope || envelope.knowledgeBundle.passages.length !== 0 || envelope.answer.groundingStatus !== 'GENERAL'
+    || envelope.answer.blocks.some((block) => block.evidence !== 'GENERAL' || block.citationRefs.length > 0)) return undefined;
+  return answerText(envelope.answer);
+}
+
+function isAmbiguousFollowUp(value: string): boolean {
+  const query = normalizeCompanionQuery(value).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  return /^(?:(?:and\s+)?(?:what|how)\s+about\s+(?:that|it|this|those|them)|(?:why|how)\s+(?:is|does|do)\s+(?:that|it|this)|(?:con\s+)?(?:no|cai\s+do|dieu\s+do|phan\s+nay|vay|the)|(?:vi\s+sao|tai\s+sao)\s+(?:no|cai\s+do|dieu\s+do))$/u.test(query)
+    || /^vay\s+[\p{L}\p{N} ]{1,100}\s+(?:thi\s+)?sao$/iu.test(query)
+    || /^(?:(?:cho\s+)?(?:them\s+)?(?:mot\s+)?(?:vi\s+du|examples?)|(?:give|show|provide)\s+(?:me\s+)?(?:more|another|one\s+more)\s+(?:vi\s+du|examples?)|(?:more|another|additional)\s+(?:examples?|detail|details))$/iu.test(query);
+}
+
+function isEligibleTopicHistoryTurn(turn: LearningCompanionTurn): boolean {
+  if (!record(turn.input) || record(turn.result) && (turn.result.lineage || turn.result.contextSnapshot || turn.result.contextSummary)
+    || turn.input.kind === 'ACTION_HANDOFF' || turn.input.mode === 'PRACTICE' || turn.input.contextRefs
+    || turn.input.contextSnapshot || turn.input.lineage || turn.input.imageRefs || !jsonText(turn.input)) return false;
+  return record(turn.result) && turn.result.answerPurpose === 'CATALOG_LOOKUP' || Boolean(generalHistoryText(turn.result));
+}
+
+function storedAnswerEnvelope(value: unknown): { answer: CompanionDraftAnswer; knowledgeBundle: CompanionKnowledgeBundle; truncated: boolean } | undefined {
+  if (!record(value)) return undefined;
+  const answer = companionDraftAnswerSchema.safeParse(value.answer);
+  const knowledgeBundle = companionKnowledgeBundleSchema.safeParse(value.knowledgeBundle);
+  return answer.success && knowledgeBundle.success
+    ? { answer: answer.data, knowledgeBundle: knowledgeBundle.data, truncated: value.truncated === true } : undefined;
+}
+
+function parseBudgetJournal(value: unknown): CompanionBudgetJournal | undefined {
+  if (!record(value) || typeof value.requestId !== 'string' || !UUID_PATTERN.test(value.requestId)
+    || typeof value.phase !== 'string' || !['SENT', 'NOT_SENT', 'UNKNOWN'].includes(value.phase)) return undefined;
+  return value as CompanionBudgetJournal;
+}
+
+function providerUsage(value: unknown): OperatorUsage | undefined {
+  if (!record(value) || !Number.isSafeInteger(value.inputTokens) || Number(value.inputTokens) < 0
+    || Number(value.inputTokens) > COMPANION_BOUNDS.inputTokens
+    || !Number.isSafeInteger(value.outputTokens) || Number(value.outputTokens) < 0
+    || Number(value.outputTokens) > COMPANION_BOUNDS.answerTokens) return undefined;
+  return { inputTokens: Number(value.inputTokens), outputTokens: Number(value.outputTokens) };
+}
+
+function providerFailure(error: unknown): { definitelyNotSent: boolean; usage?: OperatorUsage } {
+  if (!record(error)) return { definitelyNotSent: false };
+  return { definitelyNotSent: error.notDispatched === true, usage: providerUsage(error.usage) };
+}
+
+function safeProviderFailureReason(error: unknown): string {
+  if (!record(error)) return 'UNAVAILABLE';
+  if (error.httpStatus === 429) return 'PROVIDER_QUOTA_EXCEEDED';
+  return ['LOCAL_QUOTA_DENIED', 'INPUT_TOO_LARGE', 'PROVIDER_TIMEOUT'].includes(String(error.code))
+    ? String(error.code) : 'UNAVAILABLE';
+}
+
+function hasGroundedContent(answer: CompanionDraftAnswer): boolean {
+  return answer.groundingStatus === 'GROUNDED'
+    || answer.blocks.some((block) => block.evidence === 'GROUNDED' || block.citationRefs.length > 0);
+}
+
+function parseTurnStatus(value: unknown): CompanionTurnView['status'] {
+  const parsed = companionTurnStatusSchema.safeParse(value);
+  if (!parsed.success) throw operatorError('INTEGRITY_FAILURE', 500);
+  return parsed.data;
+}
+
+function assertCompanionLease(turn: LearningCompanionTurn, lease: CompanionLease, now = new Date()) {
+  if (turn.status !== 'RUNNING' || turn.ownerId !== lease.ownerId || turn.id !== lease.turnId
+    || turn.conversationId !== lease.conversationId || turn.writerGeneration !== lease.writerGeneration
+    || turn.leaseToken !== lease.leaseToken || turn.workerSlot !== lease.workerSlot
+    || !turn.leaseUntil || turn.leaseUntil <= now || turn.payloadExpiresAt <= now) throw operatorError('STALE_TASK');
+}
+
+function timeoutSignal(parent: AbortSignal, timeoutMs: number): { signal: AbortSignal; close(): void } {
+  const controller = new AbortController();
+  const onAbort = () => controller.abort(parent.reason ?? new Error('Aborted'));
+  if (parent.aborted) onAbort();
+  else parent.addEventListener('abort', onAbort, { once: true });
+  const timer = setTimeout(() => controller.abort(new Error('TIMEOUT')), timeoutMs);
+  return { signal: controller.signal, close: () => { clearTimeout(timer); parent.removeEventListener('abort', onAbort); } };
+}
+
+export class CompanionService implements OnModuleInit, OnModuleDestroy {
+  private timer?: ReturnType<typeof setInterval>;
+  private cleanupTimer?: ReturnType<typeof setInterval>;
+  private ticking = false;
+  private stopping = false;
+  private readonly aborts = new Map<string, AbortController>();
+
+  private readonly catalog: (signal?: AbortSignal) => Promise<RoadmapCatalogSnapshot>;
+
+  constructor(readonly prisma: PrismaService, readonly config: CompanionRuntimeConfig,
+    readonly provider: CompanionAnswerGenerator, readonly grounding: CompanionKnowledgeSource,
+    readonly assertActive: (actor: TaskActor) => Promise<void> = async () => {},
+    readonly operatorTasks?: OperatorTaskService, readonly contexts?: RemoteCompanionContextResolver,
+    catalog: (signal?: AbortSignal) => Promise<RoadmapCatalogSnapshot> = getPublicRoadmapCatalog,
+    readonly attachments = new CompanionAttachmentClient()) {
+    this.catalog = catalog;
+  }
+
+  private async activeGeneration(tx: PrismaTypes.TransactionClient): Promise<number> {
+    const [authority] = await tx.$queryRaw<Array<{ generation: number; state: string }>>`
+      SELECT generation, state FROM ai_runtime_authorities WHERE id = 'ai' FOR SHARE
+    `;
+    if (!authority || authority.state !== 'ACTIVE' || !Number.isSafeInteger(authority.generation)) throw operatorError('UNAVAILABLE', 503);
+    return authority.generation;
+  }
+
+  async authorityActive(): Promise<boolean> {
+    const authority = await this.prisma.aiRuntimeAuthority.findUnique({ where: { id: 'ai' }, select: { state: true } });
+    return authority?.state === 'ACTIVE';
+  }
+
+  onModuleInit() {
+    void this.cleanupExpired().catch(() => {
+      console.warn('[CompanionService] Startup cleanup failed', { code: 'CLEANUP_FAILED' });
+    });
+    this.cleanupTimer = setInterval(() => {
+      void this.cleanupExpired().catch(() => {
+        console.warn('[CompanionService] Periodic cleanup failed', { code: 'CLEANUP_FAILED' });
+      });
+    }, 900_000);
+    this.cleanupTimer.unref();
+    if (this.config.enabled) {
+      this.timer = setInterval(() => {
+        void this.tick().catch(() => {
+          console.warn('[CompanionService] Worker tick failed', { code: 'WORKER_TICK_FAILED' });
+        });
+      }, 1000);
+      this.timer.unref();
+    }
+  }
+
+  onModuleDestroy() {
+    this.stopping = true;
+    clearInterval(this.timer);
+    clearInterval(this.cleanupTimer);
+    for (const abort of this.aborts.values()) abort.abort();
+  }
+
+  abort(turnId: string) { this.aborts.get(turnId)?.abort(); }
+
+  private assertAdmission(actor: TaskActor) {
+    validRole(actor);
+    if (!this.config.enabled || this.config.mode === 'OFF' || !(this.config.mode === 'GEMINI' || this.config.allowedActors.includes(actor.userId))) throw operatorError('UNAVAILABLE', 503);
+  }
+
+  capabilities(actor: TaskActor): CompanionCapabilities {
+    validRole(actor);
+    const allowed = this.config.enabled && (this.config.mode === 'GEMINI' || this.config.allowedActors.includes(actor.userId));
+    const enabled = Boolean(allowed && this.config.mode !== 'OFF');
+    const actionsEnabled = Boolean(enabled && this.operatorTasks?.policy.enabled);
+    const imagesEnabled = Boolean(enabled && this.config.imagePolicy?.enabled);
+    return companionCapabilitiesSchema.parse({
+      enabled, mode: enabled ? 'READ_ONLY' : 'OFF', developmentPreview: enabled && this.config.mode === 'SCRIPTED',
+      reason: enabled ? 'READY' : allowed ? this.config.reason : this.config.enabled ? 'POLICY_NOT_APPROVED' : this.config.reason,
+      termsVersion: enabled ? this.config.termsVersion : null,
+      profileVersion: enabled ? this.config.profileVersion : null,
+      features: { history: enabled, actions: actionsEnabled, context: enabled && !!this.contexts, practice: enabled && this.config.mode === 'SCRIPTED', images: imagesEnabled, memory: false },
+      ...(enabled ? {
+        imagePolicy: {
+          enabled: imagesEnabled,
+          termsVersion: this.config.imagePolicy?.termsVersion ?? this.config.termsVersion!,
+          profileVersion: this.config.imagePolicy?.profileVersion ?? this.config.profileVersion!,
+          maxImages: 1,
+          maxBytes: 5242880,
+          maxPixels: 20000000,
+          maxDimension: 8192,
+          payloadTtlSeconds: 86400,
+        },
+      } : {}),
+      bounds: COMPANION_BOUNDS,
+    });
+  }
+
+  async resolveContexts(actor: TaskActor, refs: CompanionContextRef[]) {
+    validRole(actor);
+    await this.assertActive(actor);
+    if (!this.contexts) throw operatorError('UNAVAILABLE', 503);
+    const deadline = timeoutSignal(new AbortController().signal, COMPANION_BOUNDS.retrievalTimeoutMs);
+    try { return await this.contexts.resolveCompanionContexts(actor, refs, deadline.signal); }
+    finally { deadline.close(); }
+  }
+
+  async createConversation(actor: TaskActor, input: CreateCompanionConversationRequest): Promise<CompanionConversationCreated> {
+    validRole(actor);
+    const parsed = createCompanionConversationRequestSchema.safeParse(input);
+    if (!parsed.success) throw operatorError('INVALID_INPUT', 400);
+    const request = parsed.data;
+    const requestHash = personalFingerprint({ actorId: actor.userId, request });
+    return this.prisma.$transaction(async (tx) => {
+      await operatorAdmissionLock(tx);
+      const prior = await tx.learningCompanionConversation.findUnique({ where: { ownerId_requestId: { ownerId: actor.userId, requestId: request.requestId } } });
+      if (prior) {
+        if (prior.requestHash !== requestHash) throw operatorError('REQUEST_MISMATCH');
+        return companionConversationCreatedSchema.parse({ conversationId: prior.id, revision: prior.revision });
+      }
+      this.assertAdmission(actor);
+      await this.activeGeneration(tx);
+      if (request.consent.termsVersion !== this.config.termsVersion || request.consent.profileVersion !== this.config.profileVersion) throw operatorError('CONSENT_STALE');
+      const now = new Date();
+      const conversation = await tx.learningCompanionConversation.create({ data: {
+        id: randomUUID(), ownerId: actor.userId, requestId: request.requestId, requestHash,
+        revision: 1, nextSequence: 1, status: 'ACTIVE', termsVersion: request.consent.termsVersion,
+        profileVersion: request.consent.profileVersion, payloadExpiresAt: new Date(now.getTime() + this.config.payloadRetentionMs),
+        metadataExpiresAt: new Date(now.getTime() + Math.min(this.config.metadataRetentionMs, COMPANION_BOUNDS.metadataRetentionDays * 86_400_000)),
+      } });
+      return companionConversationCreatedSchema.parse({ conversationId: conversation.id, revision: conversation.revision });
+    }, { timeout: 15_000 });
+  }
+
+  private async lockConversation(tx: PrismaTypes.TransactionClient, id: string) {
+    await tx.$queryRaw`SELECT id FROM learning_companion_conversations WHERE id = ${id} FOR UPDATE`;
+    const conversation = await tx.learningCompanionConversation.findUnique({ where: { id } });
+    if (!conversation) throw operatorError('NOT_FOUND', 404);
+    return conversation;
+  }
+
+  private async getOwnedConversation(actor: TaskActor, id: string) {
+    const conversation = await this.prisma.learningCompanionConversation.findFirst({ where: { id, ownerId: actor.userId } });
+    if (!conversation) throw operatorError('NOT_FOUND', 404);
+    return conversation;
+  }
+
+  private async projectStoredAnswer(value: unknown, signal: AbortSignal): Promise<CompanionAnswer> {
+    const envelope = storedAnswerEnvelope(value);
+    if (!envelope) return SOURCE_UNAVAILABLE_ANSWER;
+    try { return companionAnswerSchema.parse(await this.grounding.projectCompanionAnswer(envelope.answer, envelope.knowledgeBundle, signal)); }
+    catch {
+      if (hasGroundedContent(envelope.answer)) return SOURCE_UNAVAILABLE_ANSWER;
+      return companionAnswerSchema.parse({ ...envelope.answer, groundingStatus: 'SOURCE_UNAVAILABLE',
+        supportingSources: [], relatedResources: [],
+        ...(envelope.knowledgeBundle.relatedLearning ? { relatedLearning: [] } : {}) });
+    }
+  }
+
+  private async turnView(turn: LearningCompanionTurn, conversationStatus: string, signal: AbortSignal, now = new Date()): Promise<CompanionTurnView> {
+    const status = parseTurnStatus(turn.status);
+    const inputObj = record(turn.input) ? turn.input : undefined;
+    const isPractice = inputObj?.mode === 'PRACTICE';
+    const imageInputRefs = record(turn.input) && Array.isArray(turn.input.imageRefs) ? turn.input.imageRefs : undefined;
+    let imageView: CompanionAttachmentView | undefined;
+    let imageExpiredOrRevoked = false;
+    if (imageInputRefs?.length === 1 && conversationStatus === 'ACTIVE' && turn.payloadExpiresAt > now) {
+      const ref = imageInputRefs[0];
+      if (record(ref) && typeof ref.attachmentId === 'string' && UUID_PATTERN.test(ref.attachmentId)) {
+        try {
+          imageView = await this.attachments.get(turn.ownerId, turn.conversationId, ref.attachmentId, turn.id);
+          if (imageView.status !== 'READY' || imageView.expiresAt <= now.toISOString()) {
+            imageExpiredOrRevoked = true;
+            imageView = undefined;
+          }
+        } catch { imageView = undefined; }
+      }
+    }
+    const imageUnavailable = turn.reason === 'ATTACHMENT_UNAVAILABLE' || Boolean(imageInputRefs?.length && !imageView);
+    const restricted = imageUnavailable || (isPractice && Boolean(inputObj?.contextSnapshot || inputObj?.contextRefs))
+      || (record(turn.input) && Array.isArray(turn.input.contextSnapshot) && turn.input.contextSnapshot.some((s: any) => s && s.private === 'restricted'));
+    if (imageExpiredOrRevoked && !['QUEUED', 'RUNNING'].includes(turn.status)) {
+      await this.prisma.learningCompanionTurn.updateMany({
+        where: { id: turn.id, ownerId: turn.ownerId, status: turn.status },
+        data: { input: Prisma.DbNull, result: Prisma.DbNull, reason: 'ATTACHMENT_UNAVAILABLE' },
+      });
+    }
+    const payloadAvailable = !restricted && conversationStatus === 'ACTIVE' && turn.payloadExpiresAt > now;
+    const isHandoff = inputObj?.kind === 'ACTION_HANDOFF';
+    const actionBinding = isHandoff && record(inputObj?.actionBinding) ? inputObj.actionBinding : undefined;
+    const actionPhase = actionBinding && typeof actionBinding.phase === 'string' ? actionBinding.phase : undefined;
+    const actionTaskId = actionBinding && typeof actionBinding.taskId === 'string' && UUID_PATTERN.test(actionBinding.taskId)
+      ? actionBinding.taskId : undefined;
+    const actionRef = actionTaskId ? { kind: 'ROADMAP' as const, taskId: actionTaskId } : undefined;
+    const expectedRevision = actionBinding && Number.isSafeInteger(actionBinding.expectedRevision) && Number(actionBinding.expectedRevision) > 0
+      ? Number(actionBinding.expectedRevision) : undefined;
+    const consentValue = actionBinding?.operatorConsent;
+    const operatorConsent = record(consentValue) && consentValue.accepted === true
+      && typeof consentValue.termsVersion === 'string' && typeof consentValue.profileVersion === 'string'
+      ? { termsVersion: consentValue.termsVersion, profileVersion: consentValue.profileVersion, accepted: true as const } : undefined;
+    const exactRecoveryAvailable = expectedRevision !== undefined && operatorConsent !== undefined;
+    let legacyTaskId: string | undefined;
+    if (payloadAvailable && actionPhase === 'PREPARED' && !exactRecoveryAvailable && this.operatorTasks && actionBinding
+      && typeof actionBinding.goal === 'string') {
+      const policy = this.operatorTasks.policy;
+      if (policy.enabled && operatorActorAllowed(policy, turn.ownerId)) {
+        const task = await this.prisma.learningOperatorTask.findUnique({ where: {
+          ownerId_requestId: { ownerId: turn.ownerId, requestId: String(actionBinding.operatorRequestId) },
+        } });
+        const payload = record(task?.payload) ? task.payload : undefined;
+        const expectedTermsVersion = policy.providerEnabled ? policy.provider?.termsVersion : policy.version;
+        const taskRequestHash = actionBinding.goal === maskOperatorGoal(actionBinding.goal)
+          ? operatorRequestHash({ requestId: actionBinding.operatorRequestId, kind: 'GOAL_TO_SKILLS', goal: actionBinding.goal,
+            consent: { termsVersion: expectedTermsVersion, profileVersion: policy.profileVersion, accepted: true } }) : undefined;
+        if (task?.kind === 'GOAL_TO_SKILLS' && task.ownerId === turn.ownerId
+          && task.requestId === actionBinding.operatorRequestId && payload?.goal === actionBinding.goal
+          && task.requestHash === taskRequestHash
+          && task.policyVersion === policy.version && task.manifestVersion === policy.manifestVersion
+          && task.profileVersion === policy.profileVersion && task.consentVersion === expectedTermsVersion) legacyTaskId = task.id;
+      }
+    }
+    const actionRecovery = payloadAvailable && actionPhase === 'PREPARED'
+      && typeof actionBinding?.operatorRequestId === 'string' && UUID_PATTERN.test(actionBinding.operatorRequestId)
+      ? {
+          turnId: turn.id,
+          requestId: actionBinding.operatorRequestId,
+          phase: 'PREPARED' as const,
+          reviewedGoal: typeof actionBinding.goal === 'string' ? actionBinding.goal : '',
+          recoveryAvailable: exactRecoveryAvailable || legacyTaskId !== undefined,
+          ...(expectedRevision !== undefined ? { expectedRevision } : {}),
+          ...(operatorConsent ? { operatorConsent } : {}),
+          ...(actionTaskId ?? legacyTaskId ? { taskId: actionTaskId ?? legacyTaskId } : {}),
+        }
+      : undefined;
+    const inputText = payloadAvailable && isHandoff && typeof inputObj?.goal === 'string'
+      ? maskOperatorGoal(inputObj.goal).slice(0, COMPANION_BOUNDS.textChars)
+      : payloadAvailable ? jsonText(turn.input) : undefined;
+    const storedResult = !isHandoff && payloadAvailable && status === 'COMPLETED' ? storedAnswerEnvelope(turn.result) : undefined;
+    const answer = !isHandoff && !isPractice && payloadAvailable && status === 'COMPLETED' ? await this.projectStoredAnswer(turn.result, signal) : undefined;
+    let practice;
+    if (isPractice && payloadAvailable && status === 'COMPLETED' && record(turn.result)) {
+      try { practice = projectCompanionPractice(parseStoredCompanionPractice(turn.result.practice),
+        z.record(z.enum(['HINT', 'EXPLANATION'])).parse(turn.result.reveals ?? {})); } catch { /* Invalid stored payload is withheld. */ }
+    }
+    const usageJournal = record(turn.usageJournal) ? turn.usageJournal : undefined;
+    const answerOrigin = storedResult && usageJournal?.providerMode === 'GEMINI' ? 'GEMINI'
+      : storedResult ? 'SCRIPTED' : undefined;
+    const answerPurpose = storedResult && record(turn.result) && turn.result.answerPurpose === 'CATALOG_LOOKUP'
+      ? 'CATALOG_LOOKUP' as const : undefined;
+    const contextSummary = record(turn.result) && Array.isArray(turn.result.contextSummary)
+      ? (turn.result.contextSummary as CompanionTurnView['contextSummary'])
+      : undefined;
+    const imageRefs = imageView && imageInputRefs?.length === 1 && record(imageInputRefs[0])
+      ? [{ attachmentId: String(imageInputRefs[0].attachmentId), mimeType: imageView.mimeType, size: imageView.size }]
+      : undefined;
+    return companionTurnViewSchema.parse({
+      turnId: turn.id, sequence: turn.sequence, status, revision: turn.revision, createdAt: turn.acceptedAt.toISOString(),
+      ...(inputText ? { inputText: maskOperatorGoal(inputText).slice(0, COMPANION_BOUNDS.textChars) } : {}),
+      ...(answer ? { result: answer } : {}),
+      ...(isPractice ? {mode: 'PRACTICE'} : {}),
+      ...(practice ? {practice, answerOrigin: 'SCRIPTED'} : {}),
+      ...(payloadAvailable && status === 'COMPLETED' && (storedAnswerEnvelope(turn.result)?.truncated || isPractice && record(turn.result) && turn.result.truncated === true) ? { truncated: true } : {}),
+      ...(answerOrigin ? { answerOrigin } : {}),
+      ...(answerPurpose ? { answerPurpose } : {}),
+      ...(contextSummary ? { contextSummary } : {}),
+      ...(imageUnavailable ? { reason: 'ATTACHMENT_UNAVAILABLE' }
+        : typeof turn.reason === 'string' && /^[A-Z0-9_]{1,120}$/u.test(turn.reason) ? { reason: turn.reason } : {}),
+      ...(actionRef ? { actionRef } : {}),
+      ...(actionRecovery ? { actionRecovery } : {}),
+      ...(imageRefs ? { imageRefs } : {})
+    });
+  }
+
+  private async readTurnView(turn: LearningCompanionTurn, conversationStatus: string): Promise<CompanionTurnView> {
+    const budget = timeoutSignal(new AbortController().signal, Math.min(COMPANION_BOUNDS.retrievalTimeoutMs, this.config.retrievalTimeoutMs || COMPANION_BOUNDS.retrievalTimeoutMs));
+    try { return await this.turnView(turn, conversationStatus, budget.signal); }
+    finally { budget.close(); }
+  }
+
+  private async conversationView(conversation: LearningCompanionConversation, actor: TaskActor, cursor?: string, pageSize?: unknown): Promise<CompanionConversationView> {
+    const statusResult = companionConversationStatusSchema.safeParse(conversation.status);
+    if (!statusResult.success) throw operatorError('INTEGRITY_FAILURE', 500);
+    const status = statusResult.data;
+    if (status === 'DELETED') return companionConversationViewSchema.parse({ conversationId: conversation.id,
+      revision: conversation.revision, status, turns: [], nextCursor: null });
+    const limit = boundedPageSize(pageSize);
+    const after = cursorSequence(cursor, actor.userId, conversation.id);
+    const rows = await this.prisma.learningCompanionTurn.findMany({ where: { ownerId: actor.userId, conversationId: conversation.id,
+      ...(after ? { sequence: { gt: after } } : {}) }, orderBy: { sequence: 'asc' }, take: limit + 1 });
+    const hasMore = rows.length > limit;
+    const page = rows.slice(0, limit);
+    const nextCursor = hasMore && page.length ? cursorFor(actor.userId, conversation.id, page.at(-1)!.sequence) : null;
+    const projectionBudget = timeoutSignal(new AbortController().signal, Math.min(COMPANION_BOUNDS.retrievalTimeoutMs, this.config.retrievalTimeoutMs || COMPANION_BOUNDS.retrievalTimeoutMs));
+    let turns: CompanionTurnView[];
+    try {
+      turns = [];
+      for (const turn of page) turns.push(await this.turnView(turn, status, projectionBudget.signal));
+    } finally { projectionBudget.close(); }
+    return companionConversationViewSchema.parse({ conversationId: conversation.id, revision: conversation.revision, status,
+      turns, nextCursor });
+  }
+
+  async listConversations(actor: TaskActor, cursor?: string, pageSize?: unknown): Promise<CompanionConversationList> {
+    validRole(actor);
+    const limit = boundedPageSize(pageSize);
+    const position = cursorConversationListPosition(cursor, actor.userId);
+    const now = new Date();
+    const rows = await this.prisma.learningCompanionConversation.findMany({
+      where: {
+        ownerId: actor.userId,
+        status: 'ACTIVE',
+        payloadExpiresAt: { gt: now },
+        ...(position ? {
+          OR: [
+            { acceptedAt: { lt: new Date(position.createdAt) } },
+            { acceptedAt: new Date(position.createdAt), id: { lt: position.id } },
+          ],
+        } : {}),
+      },
+      orderBy: [
+        { acceptedAt: 'desc' },
+        { id: 'desc' },
+      ],
+      take: limit + 1,
+      include: {
+        _count: {
+          select: { turns: { where: { status: 'COMPLETED' } } },
+        },
+        turns: {
+          where: { status: 'COMPLETED' },
+          orderBy: { sequence: 'asc' },
+          take: 3,
+          select: { sequence: true, input: true, acceptedAt: true },
+        },
+      },
+    });
+
+    const hasMore = rows.length > limit;
+    const page = rows.slice(0, limit);
+    const nextCursor = hasMore && page.length
+      ? cursorForConversationList(actor.userId, page.at(-1)!.acceptedAt.toISOString(), page.at(-1)!.id)
+      : null;
+
+    const items: CompanionConversationSummary[] = page.map((conv) => {
+      const firstInput = conv.turns.map((t) => {
+        if (!record(t.input) || t.input.contextSnapshot || t.input.lineage) return undefined;
+        if (typeof t.input.text === 'string' && t.input.text.trim()) return t.input.text.trim();
+        if (typeof t.input.goal === 'string' && t.input.goal.trim()) return t.input.goal.trim();
+        return undefined;
+      }).find(Boolean);
+
+      const title = firstInput
+        ? maskOperatorGoal(firstInput).replace(/[\r\n\t]+/g, ' ').trim().slice(0, 80) || 'Há»™i thoáº¡i má»›i'
+        : 'Há»™i thoáº¡i má»›i';
+
+      const lastTurnDate = conv.turns.length ? conv.turns.at(-1)!.acceptedAt : conv.acceptedAt;
+      const lastActivity = new Date(Math.max(conv.acceptedAt.getTime(), conv.updatedAt.getTime(), lastTurnDate.getTime())).toISOString();
+
+      return companionConversationSummarySchema.parse({
+        id: conv.id,
+        title,
+        createdAt: conv.acceptedAt.toISOString(),
+        lastActivity,
+        status: conv.status,
+        turnCount: (conv as any)._count?.turns ?? conv.turns.length,
+      });
+    });
+
+    return companionConversationListSchema.parse({ items, nextCursor });
+  }
+
+  async getConversation(actor: TaskActor, id: string, cursor?: string, pageSize?: unknown): Promise<CompanionConversationView> {
+    validRole(actor);
+    if (!UUID_PATTERN.test(id)) throw operatorError('INVALID_INPUT', 400);
+    await this.expireConversationIfDue(actor, id, new Date());
+    const conversation = await this.getOwnedConversation(actor, id);
+    return this.conversationView(conversation, actor, cursor, pageSize);
+  }
+
+  async authorizeAttachment(input: {
+    ownerId: string; conversationId: string; requestId?: string; attachmentId?: string;
+    operation: 'INIT' | 'UPLOAD' | 'READ' | 'INFER';
+  }): Promise<{ allowed: boolean; expiresAt?: string; policyVersion?: string }> {
+    const now = new Date();
+    const conversation = await this.prisma.learningCompanionConversation.findFirst({
+      where: { id: input.conversationId, ownerId: input.ownerId, status: 'ACTIVE', payloadExpiresAt: { gt: now } },
+      select: { payloadExpiresAt: true, termsVersion: true, profileVersion: true },
+    });
+    if (!conversation) return { allowed: false };
+    const policy = this.config.imagePolicy;
+    if (!policy?.enabled || conversation.termsVersion !== this.config.termsVersion
+      || conversation.profileVersion !== this.config.profileVersion) return { allowed: false };
+    if (input.operation === 'READ' || input.operation === 'INFER') {
+      if (!input.attachmentId) return { allowed: false };
+      const boundTurn = await this.prisma.learningCompanionTurn.findFirst({
+        where: { ownerId: input.ownerId, conversationId: input.conversationId, payloadExpiresAt: { gt: now },
+          input: { path: ['imageBinding', 'attachmentId'], equals: input.attachmentId } },
+        select: { input: true },
+      });
+      if (input.operation === 'INFER' && !boundTurn) return { allowed: false };
+      if (boundTurn) {
+        const turnInput = record(boundTurn.input) ? boundTurn.input : undefined;
+        const binding = record(turnInput?.imageBinding) ? turnInput.imageBinding : undefined;
+        const consent = record(turnInput?.imageConsent) ? turnInput.imageConsent : undefined;
+        if (binding?.attachmentId !== input.attachmentId || binding.termsVersion !== policy.termsVersion
+          || binding.profileVersion !== policy.profileVersion || consent?.accepted !== true
+          || consent.termsVersion !== policy.termsVersion || consent.profileVersion !== policy.profileVersion) return { allowed: false };
+      }
+    }
+    return { allowed: true, expiresAt: conversation.payloadExpiresAt.toISOString(), policyVersion: this.config.policyVersion };
+  }
+
+  private async attachmentConversation(actor: TaskActor, conversationId: string) {
+    validRole(actor);
+    await this.assertActive(actor);
+    if (!UUID_PATTERN.test(conversationId)) throw operatorError('INVALID_INPUT', 400);
+    const conversation = await this.getOwnedConversation(actor, conversationId);
+    if (conversation.status !== 'ACTIVE' || conversation.payloadExpiresAt <= new Date()) throw operatorError('EXPIRED');
+    return conversation;
+  }
+
+  async initializeAttachment(actor: TaskActor, conversationId: string, input: InitCompanionAttachmentRequest) {
+    const parsed = initCompanionAttachmentRequestSchema.safeParse(input);
+    if (!parsed.success) throw operatorError('INVALID_INPUT', 400);
+    const policy = this.config.imagePolicy;
+    if (!policy?.enabled || parsed.data.consent.termsVersion !== policy.termsVersion
+      || parsed.data.consent.profileVersion !== policy.profileVersion) throw operatorError('PROVIDER_POLICY_REQUIRED', 403);
+    const conversation = await this.attachmentConversation(actor, conversationId);
+    if (conversation.termsVersion !== this.config.termsVersion || conversation.profileVersion !== this.config.profileVersion) throw operatorError('CONSENT_STALE', 409);
+    const requestHash = personalFingerprint({ ownerId: actor.userId, conversationId, descriptor: {
+      filename: parsed.data.filename, mimeType: parsed.data.mimeType, size: parsed.data.size,
+    } });
+    return this.attachments.initialize(actor.userId, conversationId, parsed.data.requestId, requestHash, parsed.data, actor.traceId);
+  }
+
+  async uploadAttachment(actor: TaskActor, conversationId: string, attachmentId: string, source: Readable, signal: AbortSignal,
+    expectedLength?: number) {
+    await this.attachmentConversation(actor, conversationId);
+    if (!UUID_PATTERN.test(attachmentId)) throw operatorError('INVALID_INPUT', 400);
+    try { return await this.attachments.upload(actor.userId, conversationId, attachmentId, source, actor.traceId, signal, expectedLength); }
+    catch (error) {
+      if (!(record(error) && error.code === 'UPLOAD_IN_PROGRESS')) {
+        await this.attachments.revoke(actor.userId, conversationId, attachmentId, actor.traceId).catch(() => undefined);
+      }
+      throw error;
+    }
+  }
+
+  async completeAttachment(actor: TaskActor, conversationId: string, attachmentId: string) {
+    await this.attachmentConversation(actor, conversationId);
+    if (!UUID_PATTERN.test(attachmentId)) throw operatorError('INVALID_INPUT', 400);
+    const { sha256: _sha256, ...view } = await this.attachments.complete(actor.userId, conversationId, attachmentId, actor.traceId);
+    return companionAttachmentViewSchema.parse(view);
+  }
+
+  async getAttachment(actor: TaskActor, conversationId: string, attachmentId: string): Promise<CompanionAttachmentView> {
+    validRole(actor); await this.assertActive(actor); await this.getOwnedConversation(actor, conversationId);
+    if (!UUID_PATTERN.test(attachmentId)) throw operatorError('INVALID_INPUT', 400);
+    const { sha256: _sha256, ...view } = await this.attachments.get(actor.userId, conversationId, attachmentId, actor.traceId);
+    return companionAttachmentViewSchema.parse(view);
+  }
+
+  async getAttachmentContent(actor: TaskActor, conversationId: string, attachmentId: string) {
+    await this.attachmentConversation(actor, conversationId);
+    if (!UUID_PATTERN.test(attachmentId)) throw operatorError('INVALID_INPUT', 400);
+    const content = await this.attachments.content(actor.userId, conversationId, attachmentId, 'READ', actor.traceId);
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(content.mimeType)) throw operatorError('UNAVAILABLE', 503);
+    return { bytes: content.bytes, mimeType: content.mimeType };
+  }
+
+  async revokeAttachment(actor: TaskActor, conversationId: string, attachmentId: string) {
+    validRole(actor); await this.assertActive(actor); await this.getOwnedConversation(actor, conversationId);
+    if (!UUID_PATTERN.test(attachmentId)) throw operatorError('INVALID_INPUT', 400);
+    return this.attachments.revoke(actor.userId, conversationId, attachmentId, actor.traceId);
+  }
+
+  async createTurn(actor: TaskActor, conversationId: string, input: CreateCompanionTurnRequest): Promise<CompanionTurnAccepted> {
+    validRole(actor);
+    const parsed = createCompanionTurnRequestSchema.safeParse(input);
+    if (!parsed.success || !UUID_PATTERN.test(conversationId)) throw operatorError('INVALID_INPUT', 400);
+    const request = parsed.data;
+    if (request.mode === 'PRACTICE' && this.config.mode !== 'SCRIPTED') {
+      throw operatorError('PROVIDER_POLICY_REQUIRED', 403);
+    }
+    const requestHash = personalFingerprint({ actorId: actor.userId, conversationId, request });
+    const existing = await this.prisma.learningCompanionTurn.findUnique({
+      where: { ownerId_requestId: { ownerId: actor.userId, requestId: request.requestId } },
+    });
+    if (existing) {
+      if (existing.requestHash !== requestHash) throw operatorError('REQUEST_MISMATCH');
+      return companionTurnAcceptedSchema.parse({ conversationId: existing.conversationId, turnId: existing.id, revision: existing.conversationRevision });
+    }
+    if (request.imageRefs && (!this.config.imagePolicy?.enabled
+      || request.imageConsent?.termsVersion !== this.config.imagePolicy.termsVersion
+      || request.imageConsent?.profileVersion !== this.config.imagePolicy.profileVersion)) {
+      throw operatorError('PROVIDER_POLICY_REQUIRED', 403);
+    }
+    let imageExpiresAt: Date | undefined;
+    let imageMetadata: InternalCompanionAttachmentView | undefined;
+    if (request.imageRefs) {
+      const attachmentId = request.imageRefs[0]!.attachmentId;
+      imageMetadata = await this.attachments.get(actor.userId, conversationId, attachmentId, actor.traceId);
+      imageExpiresAt = new Date(imageMetadata.expiresAt);
+      if (imageMetadata.status !== 'READY' || !imageMetadata.sha256 || !Number.isFinite(imageExpiresAt.getTime()) || imageExpiresAt <= new Date()) {
+        throw operatorError('EXPIRED');
+      }
+    }
+    return this.prisma.$transaction(async (tx) => {
+      await operatorAdmissionLock(tx);
+      const prior = await tx.learningCompanionTurn.findUnique({ where: { ownerId_requestId: { ownerId: actor.userId, requestId: request.requestId } } });
+      if (prior) {
+        if (prior.requestHash !== requestHash) throw operatorError('REQUEST_MISMATCH');
+        return companionTurnAcceptedSchema.parse({ conversationId: prior.conversationId, turnId: prior.id, revision: prior.conversationRevision });
+      }
+      this.assertAdmission(actor);
+      const writerGeneration = await this.activeGeneration(tx);
+      const conversation = await this.lockConversation(tx, conversationId);
+      if (conversation.ownerId !== actor.userId) throw operatorError('NOT_FOUND', 404);
+      if (conversation.status !== 'ACTIVE' || conversation.payloadExpiresAt <= new Date()) throw operatorError('EXPIRED');
+      if (conversation.termsVersion !== this.config.termsVersion || conversation.profileVersion !== this.config.profileVersion) throw operatorError('CONSENT_STALE');
+      if (conversation.revision !== request.expectedRevision) throw operatorError('STALE_TASK');
+
+      const now = new Date();
+      const liveTurns = { status: { in: [...TURN_PAYLOAD_STATUSES] } };
+      const activeOperator = await tx.learningOperatorTask.findFirst({ where: { ownerId: actor.userId,
+        status: { in: [...OPERATOR_EXECUTING_STATUSES] }, expiresAt: { gt: now } }, select: { id: true } });
+      const anyActorTurn = await tx.learningCompanionTurn.findFirst({ where: { ...liveTurns, ownerId: actor.userId }, select: { id: true } });
+      if (activeOperator || anyActorTurn) throw operatorError('BUSY', 429);
+
+      const globalTurns = await tx.learningCompanionTurn.count({ where: liveTurns });
+      const globalOperatorJobs = await tx.learningOperatorTask.count({ where: { status: { in: [...OPERATOR_EXECUTING_STATUSES] }, expiresAt: { gt: now } } });
+      if (globalTurns + globalOperatorJobs >= this.config.maxLiveJobs) throw operatorError('BUSY', 429);
+
+      const nextRevision = conversation.revision + 1;
+      const turn = await tx.learningCompanionTurn.create({ data: {
+        id: randomUUID(), conversationId, ownerId: actor.userId, requestId: request.requestId, requestHash,
+        sequence: conversation.nextSequence, conversationRevision: nextRevision, status: 'QUEUED', revision: 1, writerGeneration,
+        input: operatorJson({
+          text: maskOperatorGoal(request.text),
+          ...(request.contextRefs ? { contextRefs: request.contextRefs } : {}),
+          ...(request.contextSnapshot ? { contextSnapshot: request.contextSnapshot } : {}),
+          ...(request.imageRefs && imageMetadata ? { imageRefs: request.imageRefs, imageConsent: request.imageConsent,
+            imageBinding: { attachmentId: imageMetadata.attachmentId, sha256: imageMetadata.sha256, mimeType: imageMetadata.mimeType,
+              size: imageMetadata.size, expiresAt: imageMetadata.expiresAt,
+              termsVersion: request.imageConsent!.termsVersion, profileVersion: request.imageConsent!.profileVersion } } : {}),
+          ...(request.mode === 'PRACTICE' ? { payloadVersion: 2, mode: 'PRACTICE', practice: request.practice } : {}),
+        }), dispatchState: 'NOT_SENT',
+        payloadExpiresAt: imageExpiresAt && imageExpiresAt < conversation.payloadExpiresAt ? imageExpiresAt : conversation.payloadExpiresAt,
+        metadataExpiresAt: conversation.metadataExpiresAt,
+      } });
+      await tx.learningCompanionConversation.update({ where: { id: conversation.id }, data: {
+        revision: { increment: 1 }, nextSequence: { increment: 1 },
+      } });
+      return companionTurnAcceptedSchema.parse({ conversationId, turnId: turn.id, revision: nextRevision });
+    }, { timeout: 15_000 });
+  }
+
+  private async bindPreparedRoadmapAction(actor: TaskActor, conversationId: string, turnId: string, requestId: string,
+    requestHash: string, goal: string, taskId: string, expectedRevision?: number,
+    operatorConsent?: CreateCompanionRoadmapActionRequest['operatorConsent'], replayHash?: string) {
+    await this.prisma.$transaction(async (tx) => {
+      await operatorAdmissionLock(tx);
+      const conversation = await this.lockConversation(tx, conversationId);
+      if (conversation.ownerId !== actor.userId) throw operatorError('NOT_FOUND', 404);
+      if (conversation.status !== 'ACTIVE' || conversation.payloadExpiresAt <= new Date()) return;
+      const current = await lockCompanionTurn(tx, turnId);
+      const binding = record(current.input) && record(current.input.actionBinding) ? current.input.actionBinding : undefined;
+      if (current.ownerId !== actor.userId || current.conversationId !== conversationId || current.status !== 'COMPLETED'
+        || current.payloadExpiresAt <= new Date() || !record(current.input) || current.input.kind !== 'ACTION_HANDOFF'
+        || !binding || binding.operatorRequestId !== requestId || binding.requestHash !== requestHash
+        || binding.goal !== maskOperatorGoal(goal)) throw operatorError('REQUEST_MISMATCH');
+      if (binding.phase === 'BOUND') {
+        if (binding.taskId !== taskId) throw operatorError('REQUEST_MISMATCH');
+        return;
+      }
+      if (binding.phase !== 'PREPARED') throw operatorError('RECOVERY_UNAVAILABLE');
+      const task = await tx.learningOperatorTask.findFirst({ where: { id: taskId, ownerId: actor.userId, requestId } });
+      const payload = record(task?.payload) ? task.payload : undefined;
+      if (!task || task.kind !== 'GOAL_TO_SKILLS' || payload?.goal !== maskOperatorGoal(goal)) throw operatorError('RECOVERY_UNAVAILABLE');
+      await tx.learningCompanionTurn.update({ where: { id: current.id }, data: {
+        input: operatorJson({ kind: 'ACTION_HANDOFF', goal: maskOperatorGoal(goal), actionBinding: {
+          phase: 'BOUND', goal: maskOperatorGoal(goal), requestHash, operatorRequestId: requestId, taskId,
+          ...(typeof binding.taskRequestHash === 'string' ? { taskRequestHash: binding.taskRequestHash } : {}),
+          ...(expectedRevision !== undefined ? { expectedRevision } : {}), ...(operatorConsent ? { operatorConsent } : {}),
+          ...(replayHash ? { replayHash } : {}),
+        } }),
+      } });
+    }, { timeout: 15_000 });
+  }
+
+  async prepareRoadmapAction(actor: TaskActor, conversationId: string, input: CreateCompanionRoadmapActionRequest): Promise<PreparedCompanionActionAdmission> {
+    validRole(actor);
+    this.assertAdmission(actor);
+    if (!UUID_PATTERN.test(conversationId)) throw operatorError('INVALID_INPUT', 400);
+    const parsed = createCompanionRoadmapActionRequestSchema.safeParse(input);
+    if (!parsed.success) throw operatorError('INVALID_INPUT', 400);
+    const request = parsed.data;
+
+    if (!this.operatorTasks) throw operatorError('UNAVAILABLE', 503);
+    const policy = this.operatorTasks.policy;
+    if (!policy.enabled || !operatorActorAllowed(policy, actor.userId)) throw operatorError('UNAVAILABLE', 503);
+
+    const expectedTermsVersion = policy.providerEnabled ? policy.provider?.termsVersion : policy.version;
+    const expectedProfileVersion = policy.profileVersion;
+    if (request.operatorConsent.termsVersion !== expectedTermsVersion || request.operatorConsent.profileVersion !== expectedProfileVersion) {
+      throw operatorError('CONSENT_STALE', 409);
+    }
+
+    const requestHash = personalFingerprint({ actorId: actor.userId, conversationId, request });
+    const taskRequestHash = operatorRequestHash({ requestId: request.requestId, kind: 'GOAL_TO_SKILLS', goal: request.goal,
+      consent: request.operatorConsent });
+    const preparedRequest = { ...request, goal: maskOperatorGoal(request.goal) };
+    const replayHash = personalFingerprint({ actorId: actor.userId, conversationId, request: preparedRequest });
+
+    const { turn } = await this.prisma.$transaction(async (tx) => {
+      await operatorAdmissionLock(tx);
+      const writerGeneration = await this.activeGeneration(tx);
+      const prior = await tx.learningCompanionTurn.findUnique({
+        where: { ownerId_requestId: { ownerId: actor.userId, requestId: request.requestId } },
+      });
+      if (prior) {
+        if (prior.requestHash !== requestHash) throw operatorError('REQUEST_MISMATCH');
+        return { turn: prior };
+      }
+
+      const conversation = await this.lockConversation(tx, conversationId);
+      if (conversation.ownerId !== actor.userId) throw operatorError('NOT_FOUND', 404);
+      if (conversation.status !== 'ACTIVE' || conversation.payloadExpiresAt <= new Date()) throw operatorError('NOT_FOUND', 404);
+      if (conversation.termsVersion !== this.config.termsVersion || conversation.profileVersion !== this.config.profileVersion) throw operatorError('CONSENT_STALE');
+      if (conversation.revision !== request.expectedRevision) throw operatorError('STALE_TASK');
+
+      const pendingHandoff = await tx.learningCompanionTurn.findFirst({ where: { writerGeneration,
+        ownerId: actor.userId, status: 'COMPLETED', payloadExpiresAt: { gt: new Date() },
+        input: { path: ['actionBinding', 'phase'], equals: 'PREPARED' },
+      }, select: { id: true } });
+      if (pendingHandoff) throw operatorError('BUSY', 409);
+
+      const liveTask = await tx.learningOperatorTask.findFirst({
+        where: {
+          writerGeneration,
+          ownerId: actor.userId,
+          status: { in: [...OPERATOR_EXECUTING_STATUSES] },
+          expiresAt: { gt: new Date() },
+        },
+      });
+      if (liveTask) throw operatorError('BUSY', 409);
+
+      const nextRevision = conversation.revision + 1;
+      const createdTurn = await tx.learningCompanionTurn.create({
+        data: {
+          id: randomUUID(),
+          conversationId,
+          ownerId: actor.userId,
+          requestId: request.requestId,
+          requestHash,
+          sequence: conversation.nextSequence,
+          conversationRevision: nextRevision,
+          status: 'COMPLETED',
+          revision: 1,
+          writerGeneration,
+          input: operatorJson({
+            kind: 'ACTION_HANDOFF',
+            goal: preparedRequest.goal,
+            actionBinding: {
+              phase: 'PREPARED',
+              goal: preparedRequest.goal,
+              requestHash,
+              taskRequestHash,
+              replayHash,
+              operatorRequestId: request.requestId,
+              expectedRevision: request.expectedRevision,
+              operatorConsent: request.operatorConsent,
+            },
+          }),
+          payloadExpiresAt: conversation.payloadExpiresAt,
+          metadataExpiresAt: conversation.metadataExpiresAt,
+        },
+      });
+
+      await tx.learningCompanionConversation.update({
+        where: { id: conversationId },
+        data: {
+          revision: nextRevision,
+          nextSequence: { increment: 1 },
+        },
+      });
+
+      return { turn: createdTurn };
+    }, { timeout: 15_000 });
+
+    return this.actionAdmissionDescriptor(actor.userId, conversationId, turn);
+  }
+
+  private actionAdmissionDescriptor(actorId: string, conversationId: string, turn: LearningCompanionTurn): PreparedCompanionActionAdmission {
+    if (!record(turn.input) || turn.input.kind !== 'ACTION_HANDOFF' || !record(turn.input.actionBinding)) throw operatorError('RECOVERY_UNAVAILABLE');
+    const binding = turn.input.actionBinding;
+    const consent = record(binding.operatorConsent) && binding.operatorConsent.accepted === true
+      && typeof binding.operatorConsent.termsVersion === 'string' && typeof binding.operatorConsent.profileVersion === 'string'
+      ? { termsVersion: binding.operatorConsent.termsVersion, profileVersion: binding.operatorConsent.profileVersion, accepted: true as const } : undefined;
+    if (typeof binding.operatorRequestId !== 'string' || !UUID_PATTERN.test(binding.operatorRequestId)
+      || typeof binding.taskRequestHash !== 'string' || !/^[a-f0-9]{64}$/u.test(binding.taskRequestHash) || !consent) {
+      throw operatorError('RECOVERY_UNAVAILABLE');
+    }
+    return { actorId, conversationId, turnId: turn.id, requestId: binding.operatorRequestId,
+      taskId: deriveAgentTaskId(actorId, binding.operatorRequestId), taskRequestHash: binding.taskRequestHash, consent };
+  }
+
+  async bindAdmittedRoadmapAction(actor: TaskActor, conversationId: string, requestId: string, rawAdmission: OwnerAdmission): Promise<CompanionRoadmapActionAccepted> {
+    validRole(actor);
+    const admission = ownerAdmissionSchema.parse(rawAdmission);
+    if (!this.operatorTasks || !UUID_PATTERN.test(conversationId) || !UUID_PATTERN.test(requestId)) throw operatorError('UNAVAILABLE', 503);
+    const turn = await this.prisma.learningCompanionTurn.findFirst({ where: { ownerId: actor.userId, conversationId, requestId } });
+    if (!turn || turn.status !== 'COMPLETED' || turn.payloadExpiresAt <= new Date()) throw operatorError('RECOVERY_UNAVAILABLE');
+    const descriptor = this.actionAdmissionDescriptor(actor.userId, conversationId, turn);
+    if (descriptor.requestId !== requestId || admission.taskId !== descriptor.taskId || admission.requestId !== requestId) throw operatorError('REQUEST_MISMATCH');
+    const input = turn.input as Record<string, unknown>;
+    const actionBinding = input.actionBinding as Record<string, unknown>;
+    const goal = typeof actionBinding.goal === 'string' ? actionBinding.goal : '';
+    if (!goal) throw operatorError('RECOVERY_UNAVAILABLE');
+    const task = await this.operatorTasks.start(actor, { requestId, kind: 'GOAL_TO_SKILLS', goal, consent: descriptor.consent },
+      { conversationId, turnId: turn.id, requestHash: String(actionBinding.requestHash) }, admission, descriptor.taskRequestHash);
+    if (actionBinding.phase === 'PREPARED') {
+      await this.bindPreparedRoadmapAction(actor, conversationId, turn.id, requestId, String(actionBinding.requestHash), goal,
+        task.id, Number.isSafeInteger(actionBinding.expectedRevision) ? Number(actionBinding.expectedRevision) : undefined,
+        descriptor.consent, typeof actionBinding.replayHash === 'string' ? actionBinding.replayHash : undefined);
+    } else if (actionBinding.phase !== 'BOUND' || actionBinding.taskId !== task.id) throw operatorError('REQUEST_MISMATCH');
+    return companionRoadmapActionAcceptedSchema.parse({ conversationId, turnId: turn.id, taskId: task.id, revision: turn.conversationRevision });
+  }
+
+  async recoverRoadmapAction(actor: TaskActor, conversationId: string, input: RecoverCompanionRoadmapActionRequest): Promise<PreparedCompanionActionAdmission | CompanionRoadmapActionAccepted> {
+    validRole(actor);
+    if (!UUID_PATTERN.test(conversationId)) throw operatorError('INVALID_INPUT', 400);
+    const parsed = recoverCompanionRoadmapActionRequestSchema.safeParse(input);
+    if (!parsed.success) throw operatorError('INVALID_INPUT', 400);
+    const request = parsed.data;
+    if (!this.operatorTasks) throw operatorError('UNAVAILABLE', 503);
+    const policy = this.operatorTasks.policy;
+    if (!policy.enabled || !operatorActorAllowed(policy, actor.userId)) throw operatorError('UNAVAILABLE', 503);
+    const expectedTermsVersion = policy.providerEnabled ? policy.provider?.termsVersion : policy.version;
+    if (request.operatorConsent && (request.operatorConsent.termsVersion !== expectedTermsVersion
+      || request.operatorConsent.profileVersion !== policy.profileVersion)) throw operatorError('CONSENT_STALE');
+
+    const turn = await this.prisma.learningCompanionTurn.findFirst({ where: {
+      ownerId: actor.userId, conversationId, requestId: request.requestId,
+    }, include: { conversation: true } });
+    if (!turn || turn.status !== 'COMPLETED' || turn.payloadExpiresAt <= new Date() || !record(turn.input)
+      || turn.input.kind !== 'ACTION_HANDOFF' || !record(turn.input.actionBinding)) throw operatorError('RECOVERY_UNAVAILABLE');
+    const binding = turn.input.actionBinding;
+    if (binding.operatorRequestId !== request.requestId || typeof binding.goal !== 'string'
+      || typeof binding.requestHash !== 'string' || turn.requestHash !== binding.requestHash) throw operatorError('RECOVERY_UNAVAILABLE');
+
+    const expectedRevision = Number.isSafeInteger(binding.expectedRevision) && Number(binding.expectedRevision) > 0
+      ? Number(binding.expectedRevision) : undefined;
+    const consentValue = binding.operatorConsent;
+    const operatorConsent = record(consentValue) && consentValue.accepted === true
+      && typeof consentValue.termsVersion === 'string' && typeof consentValue.profileVersion === 'string'
+      ? { termsVersion: consentValue.termsVersion, profileVersion: consentValue.profileVersion, accepted: true as const } : undefined;
+    const exactRecovery = expectedRevision !== undefined && operatorConsent !== undefined;
+    if (expectedRevision !== undefined && operatorConsent) {
+      if (request.expectedRevision !== expectedRevision || !request.operatorConsent
+        || request.operatorConsent.termsVersion !== operatorConsent.termsVersion
+        || request.operatorConsent.profileVersion !== operatorConsent.profileVersion) throw operatorError('REQUEST_MISMATCH');
+      const replayRequest = { requestId: request.requestId, expectedRevision, goal: binding.goal, operatorConsent };
+      const replayHash = personalFingerprint({ actorId: actor.userId, conversationId, request: replayRequest });
+      if (replayHash !== binding.replayHash) throw operatorError('RECOVERY_UNAVAILABLE');
+      if (binding.phase === 'PREPARED') {
+        this.assertAdmission(actor);
+        if (turn.conversation.ownerId !== actor.userId || turn.conversation.status !== 'ACTIVE'
+          || turn.conversation.payloadExpiresAt <= new Date()) throw operatorError('RECOVERY_UNAVAILABLE');
+        if (turn.conversation.termsVersion !== this.config.termsVersion
+          || turn.conversation.profileVersion !== this.config.profileVersion) throw operatorError('CONSENT_STALE');
+        return this.actionAdmissionDescriptor(actor.userId, conversationId, turn);
+      }
+      if (binding.phase !== 'BOUND' || typeof binding.taskId !== 'string') throw operatorError('RECOVERY_UNAVAILABLE');
+    } else if (binding.phase !== 'PREPARED' && binding.phase !== 'BOUND') {
+      throw operatorError('RECOVERY_UNAVAILABLE');
+    }
+
+    if (!exactRecovery && (expectedRevision !== undefined || operatorConsent || request.expectedRevision || request.operatorConsent)) {
+      throw operatorError('RECOVERY_UNAVAILABLE');
+    }
+    let task;
+    try { task = await this.operatorTasks.getByRequestId(actor, request.requestId); }
+    catch { throw operatorError('RECOVERY_UNAVAILABLE'); }
+    const payload = record(task.payload) ? task.payload : undefined;
+    const taskRequestHash = typeof binding.taskRequestHash === 'string' ? binding.taskRequestHash : binding.goal === maskOperatorGoal(binding.goal)
+      ? operatorRequestHash({ requestId: request.requestId, kind: 'GOAL_TO_SKILLS', goal: binding.goal,
+        consent: { termsVersion: expectedTermsVersion, profileVersion: policy.profileVersion, accepted: true } }) : undefined;
+    if (task.ownerId !== actor.userId || task.requestId !== request.requestId || task.kind !== 'GOAL_TO_SKILLS'
+      || payload?.goal !== binding.goal || task.profileVersion !== policy.profileVersion
+      || task.consentVersion !== expectedTermsVersion || task.policyVersion !== policy.version
+      || task.manifestVersion !== policy.manifestVersion || task.requestHash !== taskRequestHash
+      || binding.phase === 'BOUND' && binding.taskId !== task.id) throw operatorError('RECOVERY_UNAVAILABLE');
+    if (binding.phase === 'PREPARED') {
+      await this.bindPreparedRoadmapAction(actor, conversationId, turn.id, request.requestId, binding.requestHash, binding.goal, task.id);
+    }
+    return companionRoadmapActionAcceptedSchema.parse({ conversationId, turnId: turn.id, taskId: task.id, revision: turn.conversationRevision });
+  }
+
+  async getTurn(actor: TaskActor, conversationId: string, turnId: string): Promise<CompanionTurnView> {
+    validRole(actor);
+    const row = await this.prisma.learningCompanionTurn.findFirst({ where: { id: turnId, conversationId, ownerId: actor.userId },
+      include: { conversation: true } });
+    if (!row) throw operatorError('NOT_FOUND', 404);
+    return this.readTurnView(row, row.conversation.status);
+  }
+
+  async revealCompanionPractice(actor: TaskActor, conversationId: string, turnId: string, input: RevealCompanionPracticeRequest) {
+    validRole(actor);
+    const request = revealCompanionPracticeRequestSchema.parse(input);
+    const hash = personalFingerprint({conversationId, turnId, request});
+    const result = await this.prisma.$transaction(async tx => {
+      await operatorAdmissionLock(tx);
+      const conversation = await this.lockConversation(tx, conversationId);
+      if (conversation.ownerId !== actor.userId) throw operatorError('NOT_FOUND', 404);
+      if (conversation.status !== 'ACTIVE' || conversation.payloadExpiresAt <= new Date()) throw operatorError('EXPIRED');
+      const turn = await lockCompanionTurn(tx, turnId);
+      if (turn.ownerId !== actor.userId || turn.conversationId !== conversationId) throw operatorError('NOT_FOUND', 404);
+      if (turn.payloadExpiresAt <= new Date()) throw operatorError('EXPIRED');
+      if (turn.status !== 'COMPLETED' || !record(turn.input) || turn.input.mode !== 'PRACTICE' || !record(turn.result)
+        || turn.input.contextRefs || turn.input.lineage) throw operatorError('NOT_FOUND', 404);
+      const practice = parseStoredCompanionPractice(turn.result.practice);
+      const reveals = z.record(z.enum(['HINT', 'EXPLANATION'])).parse(turn.result.reveals ?? {}) as PracticeReveals;
+      const receipts = z.array(z.object({requestId: z.string().uuid(), hash: z.string().regex(/^[a-f0-9]{64}$/)}).strict()).max(10).parse(turn.result.receipts ?? []);
+      const receipt = receipts.find(value => value.requestId === request.requestId);
+      if (receipt) {
+        if (receipt.hash !== hash) throw operatorError('REQUEST_MISMATCH');
+        return {row: turn, revision: conversation.revision};
+      }
+      if (conversation.revision !== request.expectedRevision) throw operatorError('STALE_TASK');
+      if (!practice.questions.some(question => question.id === request.questionId)) throw operatorError('NOT_FOUND', 404);
+      const prior = reveals[request.questionId];
+      if (prior === 'EXPLANATION' || prior === request.stage) return {row: turn, revision: conversation.revision};
+      const updated = await tx.learningCompanionTurn.update({where: {id: turn.id}, data: {
+        result: operatorJson({...turn.result, reveals: {...reveals, [request.questionId]: request.stage},
+          receipts: [...receipts, {requestId: request.requestId, hash}]}), revision: {increment: 1},
+      }});
+      const nextRevision = conversation.revision + 1;
+      await tx.learningCompanionConversation.update({where: {id: conversation.id}, data: {revision: {increment: 1}}});
+      return {row: updated, revision: nextRevision};
+    });
+    return {conversationId, revision: result.revision, turn: await this.readTurnView(result.row, 'ACTIVE')};
+  }
+
+  async cancelTurn(actor: TaskActor, conversationId: string, turnId: string, input: CancelCompanionTurnRequest): Promise<CompanionTurnView> {
+    validRole(actor);
+    const parsed = cancelCompanionTurnRequestSchema.safeParse(input);
+    if (!parsed.success) throw operatorError('INVALID_INPUT', 400);
+    const request = parsed.data;
+    const hash = personalFingerprint({ action: 'cancel', conversationId, turnId, request });
+    const { row, abort } = await this.prisma.$transaction(async (tx) => {
+      await operatorAdmissionLock(tx);
+      const conversation = await this.lockConversation(tx, conversationId);
+      if (conversation.ownerId !== actor.userId) throw operatorError('NOT_FOUND', 404);
+      const turn = await lockCompanionTurn(tx, turnId);
+      if (turn.conversationId !== conversationId || turn.ownerId !== actor.userId) throw operatorError('NOT_FOUND', 404);
+      const receipt = record(turn.cancelReceipt) ? turn.cancelReceipt : undefined;
+      if (receipt && receipt.requestId === request.requestId) {
+        if (receipt.hash !== hash) throw operatorError('REQUEST_MISMATCH');
+        return { row: turn, abort: false };
+      }
+      if (turn.status === 'UNKNOWN') return { row: turn, abort: false };
+      if (turn.status !== 'COMPLETED' && turn.status !== 'FAILED' && turn.status !== 'CANCELLED' && turn.status !== 'UNKNOWN') {
+        if (conversation.revision !== request.expectedRevision) throw operatorError('STALE_TASK');
+        const uncertain = turn.status === 'RUNNING' && turn.dispatchState !== 'NOT_SENT';
+        const status = uncertain ? 'UNKNOWN' : 'CANCELLED';
+        const journal = parseBudgetJournal(turn.usageJournal);
+        const updated = await tx.learningCompanionTurn.update({ where: { id: turn.id }, data: {
+          status, revision: { increment: 1 }, reason: uncertain ? 'UNKNOWN_OUTCOME' : 'CANCELLED',
+          dispatchState: uncertain ? 'UNKNOWN' : turn.dispatchState,
+          ...(uncertain && journal ? { usageJournal: operatorJson({ ...journal, phase: 'UNKNOWN' }) } : {}),
+          ...(uncertain ? { input: Prisma.DbNull, result: Prisma.DbNull, cancelReceipt: Prisma.DbNull }
+            : { cancelReceipt: operatorJson({ requestId: request.requestId, hash }) }),
+          ...(turn.status === 'RUNNING' ? { workerSlot: null, leaseUntil: null, leaseToken: { increment: 1 } } : {}),
+        } });
+        await tx.learningCompanionConversation.update({ where: { id: conversation.id }, data: { revision: { increment: 1 } } });
+        return { row: updated, abort: turn.status === 'RUNNING' };
+      }
+      if (conversation.revision !== request.expectedRevision) throw operatorError('STALE_TASK');
+      const updated = await tx.learningCompanionTurn.update({ where: { id: turn.id }, data: {
+        cancelReceipt: operatorJson({ requestId: request.requestId, hash }),
+      } });
+      return { row: updated, abort: false };
+    }, { timeout: 15_000 });
+    if (abort) this.abort(turnId);
+    const conversation = await this.getOwnedConversation(actor, conversationId);
+    return this.readTurnView(row, conversation.status);
+  }
+
+  async deleteConversation(actor: TaskActor, id: string): Promise<CompanionConversationView> {
+    validRole(actor);
+    if (!UUID_PATTERN.test(id)) throw operatorError('INVALID_INPUT', 400);
+    const { conversation, runningTurns } = await this.prisma.$transaction(async (tx) => {
+      await operatorAdmissionLock(tx);
+      const current = await this.lockConversation(tx, id);
+      if (current.ownerId !== actor.userId) throw operatorError('NOT_FOUND', 404);
+      if (current.status === 'DELETED') return { conversation: current, runningTurns: [] as string[] };
+      const now = new Date();
+      const turns = await tx.learningCompanionTurn.findMany({ where: { conversationId: id, status: { in: [...TURN_PAYLOAD_STATUSES] } } });
+      const runningTurns: string[] = [];
+      for (const turn of turns) {
+        const uncertain = turn.status === 'RUNNING' && turn.dispatchState !== 'NOT_SENT';
+        if (turn.status === 'RUNNING') runningTurns.push(turn.id);
+        const journal = parseBudgetJournal(turn.usageJournal);
+        await tx.learningCompanionTurn.update({ where: { id: turn.id }, data: {
+          status: uncertain ? 'UNKNOWN' : 'CANCELLED', revision: { increment: 1 }, reason: uncertain ? 'UNKNOWN_OUTCOME' : 'DELETED',
+          dispatchState: uncertain ? 'UNKNOWN' : turn.dispatchState,
+          ...(uncertain && journal ? { usageJournal: operatorJson({ ...journal, phase: 'UNKNOWN' }) } : {}),
+          input: Prisma.DbNull, result: Prisma.DbNull, workerSlot: null, leaseUntil: null, leaseToken: { increment: 1 },
+        } });
+      }
+      await tx.learningCompanionTurn.updateMany({ where: { conversationId: id }, data: { input: Prisma.DbNull, result: Prisma.DbNull } });
+      const updated = await tx.learningCompanionConversation.update({ where: { id }, data: {
+        status: 'DELETED', revision: { increment: 1 }, payloadExpiresAt: now,
+      } });
+      return { conversation: updated, runningTurns };
+    }, { timeout: 15_000 });
+    for (const turnId of runningTurns) this.abort(turnId);
+    const revocation = await this.attachments.revokeConversation(actor.userId, id, actor.traceId).catch(() => undefined);
+    const view = await this.conversationView(conversation, actor);
+    return companionConversationViewSchema.parse({ ...view,
+      attachmentPurgePending: !revocation || revocation.purgePendingCount > 0 });
+  }
+
+  private async expireConversation(tx: PrismaTypes.TransactionClient, conversation: LearningCompanionConversation, now: Date, writerGeneration: number) {
+    if (conversation.status !== 'ACTIVE' || conversation.payloadExpiresAt > now) return false;
+    const turns = await tx.learningCompanionTurn.findMany({ where: { conversationId: conversation.id, writerGeneration, status: { in: [...TURN_PAYLOAD_STATUSES] } } });
+    for (const turn of turns) {
+      const uncertain = turn.status === 'RUNNING' && turn.dispatchState !== 'NOT_SENT';
+      const journal = parseBudgetJournal(turn.usageJournal);
+      await tx.learningCompanionTurn.updateMany({ where: { id: turn.id, writerGeneration, leaseToken: turn.leaseToken }, data: {
+        status: uncertain ? 'UNKNOWN' : 'CANCELLED', revision: { increment: 1 }, reason: uncertain ? 'UNKNOWN_OUTCOME' : 'EXPIRED',
+        dispatchState: uncertain ? 'UNKNOWN' : turn.dispatchState,
+        ...(uncertain && journal ? { usageJournal: operatorJson({ ...journal, phase: 'UNKNOWN' }) } : {}),
+        input: Prisma.DbNull, result: Prisma.DbNull, workerSlot: null, leaseUntil: null, leaseToken: { increment: 1 },
+      } });
+      if (turn.status === 'RUNNING') this.abort(turn.id);
+    }
+    await tx.learningCompanionTurn.updateMany({ where: { conversationId: conversation.id, writerGeneration }, data: { input: Prisma.DbNull, result: Prisma.DbNull } });
+    await tx.learningCompanionConversation.update({ where: { id: conversation.id }, data: {
+      status: 'EXPIRED', revision: { increment: 1 },
+    } });
+    return true;
+  }
+
+  private async expireConversationIfDue(actor: TaskActor, id: string, now: Date) {
+    const current = await this.prisma.learningCompanionConversation.findFirst({ where: { id, ownerId: actor.userId } });
+    if (!current || current.status !== 'ACTIVE' || current.payloadExpiresAt > now) return;
+    await this.prisma.$transaction(async (tx) => {
+      await operatorAdmissionLock(tx);
+      let generation: number;
+      try { generation = await this.activeGeneration(tx); } catch { return; }
+      const conversation = await this.lockConversation(tx, id);
+      if (conversation.ownerId !== actor.userId) throw operatorError('NOT_FOUND', 404);
+      await this.expireConversation(tx, conversation, now, generation);
+    });
+  }
+
+  async cleanupExpired(now = new Date(), limit = 100): Promise<{ expiredConversations: number; purgedPayloads: number; purgedMetadata: number; releasedSlots: number }> {
+    if (!Number.isFinite(now.getTime()) || !Number.isSafeInteger(limit) || limit < 1 || limit > 1000) throw operatorError('INVALID_INPUT', 400);
+    return this.prisma.$transaction(async (tx) => {
+      await operatorAdmissionLock(tx);
+      const authority = await tx.aiRuntimeAuthority.findUnique({ where: { id: 'ai' } });
+      if (!authority || authority.state !== 'ACTIVE' || !Number.isSafeInteger(authority.generation)) {
+        return { expiredConversations: 0, purgedPayloads: 0, purgedMetadata: 0, releasedSlots: 0 };
+      }
+      const writerGeneration = authority.generation;
+      let expiredConversations = 0;
+      let purgedPayloads = 0;
+      let purgedMetadata = 0;
+      let releasedSlots = 0;
+      const expired = await tx.learningCompanionConversation.findMany({ where: { status: 'ACTIVE', payloadExpiresAt: { lte: now } }, take: limit });
+      for (const candidate of expired) {
+        const conversation = await this.lockConversation(tx, candidate.id);
+        if (await this.expireConversation(tx, conversation, now, writerGeneration)) expiredConversations++;
+      }
+      const payloadRows = await tx.learningCompanionTurn.findMany({ where: { writerGeneration, payloadExpiresAt: { lte: now },
+        OR: [{ input: { not: Prisma.DbNull } }, { result: { not: Prisma.DbNull } }] }, take: limit, select: { id: true } });
+      if (payloadRows.length) {
+        await tx.learningCompanionTurn.updateMany({ where: { id: { in: payloadRows.map((row) => row.id) }, writerGeneration }, data: { input: Prisma.DbNull, result: Prisma.DbNull } });
+        purgedPayloads = payloadRows.length;
+      }
+      const metadata = await tx.learningCompanionConversation.findMany({ where: { status: { in: ['DELETED', 'EXPIRED'] }, metadataExpiresAt: { lte: now },
+        turns: { none: { status: 'UNKNOWN' } } }, take: limit, select: { id: true } });
+      if (metadata.length) {
+        const rows = await tx.learningCompanionConversation.deleteMany({ where: { id: { in: metadata.map((row) => row.id) },
+          status: { in: ['DELETED', 'EXPIRED'] }, metadataExpiresAt: { lte: now }, turns: { none: { status: 'UNKNOWN' } } } });
+        purgedMetadata = rows.count;
+      }
+      const staleTurns = await tx.learningCompanionTurn.findMany({ where: { writerGeneration, status: 'RUNNING', workerSlot: { not: null }, leaseUntil: { lte: now } }, take: 2 });
+      for (const candidate of staleTurns) {
+        const turn = await lockCompanionTurn(tx, candidate.id);
+        if (turn.writerGeneration !== writerGeneration || !turn.workerSlot || !turn.leaseUntil || turn.leaseUntil > now) continue;
+        const expiredPayload = turn.payloadExpiresAt <= now;
+        const uncertain = turn.dispatchState !== 'NOT_SENT';
+        const parent = await tx.learningCompanionConversation.findUnique({ where: { id: turn.conversationId }, select: { status: true } });
+        const canRequeue = !expiredPayload && parent?.status === 'ACTIVE' && !uncertain;
+        const journal = parseBudgetJournal(turn.usageJournal);
+        await tx.learningCompanionTurn.updateMany({ where: { id: turn.id, writerGeneration, leaseToken: turn.leaseToken, workerSlot: turn.workerSlot }, data: {
+          status: canRequeue ? 'QUEUED' : uncertain ? 'UNKNOWN' : 'CANCELLED',
+          ...(!canRequeue ? { reason: uncertain ? 'UNKNOWN_OUTCOME' : expiredPayload ? 'EXPIRED' : 'DELETED' } : {}),
+          ...(uncertain && journal ? { usageJournal: operatorJson({ ...journal, phase: 'UNKNOWN' }) } : {}),
+          ...(expiredPayload || parent?.status !== 'ACTIVE' || uncertain
+            ? { input: Prisma.DbNull, result: Prisma.DbNull, cancelReceipt: Prisma.DbNull } : {}),
+          workerSlot: null, leaseUntil: null, leaseToken: { increment: 1 }, revision: { increment: 1 },
+        } });
+        releasedSlots++;
+        if (uncertain) this.abort(turn.id);
+      }
+      const enabled = this.config.enabled && this.config.mode !== 'OFF' && this.config.profileVersion && this.config.termsVersion;
+      if (!enabled || this.config.mode === 'SCRIPTED') await tx.learningCompanionTurn.updateMany({ where: { writerGeneration, status: 'QUEUED', dispatchState: 'NOT_SENT',
+        ...(enabled ? { ownerId: { notIn: [...this.config.allowedActors] } } : {}) }, data: {
+        status: 'FAILED', reason: 'PROVIDER_DISABLED', revision: { increment: 1 },
+        workerSlot: null, leaseUntil: null, leaseToken: { increment: 1 },
+      } });
+      if (enabled) await tx.learningCompanionTurn.updateMany({ where: { writerGeneration, status: 'QUEUED', dispatchState: 'NOT_SENT', OR: [
+        { conversation: { profileVersion: { not: this.config.profileVersion! } } },
+        { conversation: { termsVersion: { not: this.config.termsVersion! } } },
+      ] }, data: { status: 'FAILED', reason: 'CONSENT_STALE', revision: { increment: 1 },
+        workerSlot: null, leaseUntil: null, leaseToken: { increment: 1 },
+      } });
+      return { expiredConversations, purgedPayloads, purgedMetadata, releasedSlots };
+    }, { timeout: 20_000 });
+  }
+
+  async claim(): Promise<CompanionLease | null> {
+    const profileVersion = this.config.profileVersion;
+    const termsVersion = this.config.termsVersion;
+    const allowedActors = this.config.allowedActors;
+    if (!this.config.enabled || this.config.mode === 'OFF' || this.stopping || !profileVersion || !termsVersion || this.config.mode === 'SCRIPTED' && !allowedActors.length) return null;
+    return this.prisma.$transaction(async (tx) => {
+      await operatorAdmissionLock(tx);
+      const writerGeneration = await this.activeGeneration(tx);
+      const now = new Date();
+      const expired = await tx.learningCompanionConversation.findMany({ where: { status: 'ACTIVE', payloadExpiresAt: { lte: now } }, take: 100 });
+      for (const candidate of expired) await this.expireConversation(tx, await this.lockConversation(tx, candidate.id), now, writerGeneration);
+
+      const stale = await tx.learningCompanionTurn.findMany({ where: { writerGeneration, status: 'RUNNING', workerSlot: { not: null }, leaseUntil: { lte: now } }, take: 2 });
+      for (const candidate of stale) {
+        const turn = await lockCompanionTurn(tx, candidate.id);
+        if (turn.writerGeneration !== writerGeneration || !turn.workerSlot || !turn.leaseUntil || turn.leaseUntil > now) continue;
+        const parent = await tx.learningCompanionConversation.findUnique({ where: { id: turn.conversationId }, select: { status: true } });
+        const canRequeue = turn.dispatchState === 'NOT_SENT' && turn.payloadExpiresAt > now && parent?.status === 'ACTIVE';
+        const journal = parseBudgetJournal(turn.usageJournal);
+        await tx.learningCompanionTurn.updateMany({ where: { id: turn.id, writerGeneration, leaseToken: turn.leaseToken, workerSlot: turn.workerSlot }, data: {
+          status: canRequeue ? 'QUEUED' : turn.dispatchState !== 'NOT_SENT' ? 'UNKNOWN' : 'CANCELLED',
+          ...(!canRequeue ? { reason: turn.dispatchState !== 'NOT_SENT' ? 'UNKNOWN_OUTCOME' : 'EXPIRED' } : {}),
+          ...(turn.dispatchState !== 'NOT_SENT' && journal ? { usageJournal: operatorJson({ ...journal, phase: 'UNKNOWN' }) } : {}),
+          ...(!canRequeue ? { input: Prisma.DbNull, result: Prisma.DbNull, cancelReceipt: Prisma.DbNull } : {}),
+          workerSlot: null, leaseUntil: null, leaseToken: { increment: 1 }, revision: { increment: 1 },
+        } });
+      }
+
+      const busyTasks = await tx.learningOperatorTask.findMany({ where: { writerGeneration, workerSlot: { not: null } }, select: { workerSlot: true } });
+      const busyTurns = await tx.learningCompanionTurn.findMany({ where: { writerGeneration, workerSlot: { not: null } }, select: { workerSlot: true } });
+      const workerSlot = Array.from({ length: Math.min(this.config.maxSlots, 2) }, (_, index) => index + 1)
+        .find((slot) => !busyTasks.some((row) => row.workerSlot === slot) && !busyTurns.some((row) => row.workerSlot === slot));
+      if (!workerSlot) return null;
+
+      const turn = await tx.learningCompanionTurn.findFirst({ where: { writerGeneration, status: 'QUEUED', workerSlot: null, payloadExpiresAt: { gt: now },
+        ...(this.config.mode === 'SCRIPTED' ? { ownerId: { in: [...allowedActors] } } : {}),
+        conversation: { status: 'ACTIVE', profileVersion, termsVersion } },
+        orderBy: [{ acceptedAt: 'asc' }, { id: 'asc' }] });
+      if (!turn) return null;
+      const task = await tx.learningOperatorTask.findFirst({ where: { writerGeneration, workerSlot: null, expiresAt: { gt: now },
+        status: { in: [...OPERATOR_EXECUTING_STATUSES] } }, orderBy: [{ acceptedAt: 'asc' }, { id: 'asc' }] });
+      if (task && (task.acceptedAt < turn.acceptedAt || task.acceptedAt.getTime() === turn.acceptedAt.getTime() && task.id.localeCompare(turn.id) < 0)) return null;
+      if (await tx.learningOperatorTask.findFirst({ where: { writerGeneration, ownerId: turn.ownerId, status: { in: [...OPERATOR_EXECUTING_STATUSES] }, expiresAt: { gt: now } }, select: { id: true } })) return null;
+
+      const claimedCount = await tx.learningCompanionTurn.updateMany({ where: { id: turn.id, writerGeneration,
+        leaseToken: turn.leaseToken, workerSlot: null, status: 'QUEUED' }, data: {
+        status: 'RUNNING', revision: { increment: 1 }, workerSlot, leaseToken: { increment: 1 },
+        heartbeatAt: now, leaseUntil: new Date(now.getTime() + this.config.leaseMs),
+      } });
+      if (!claimedCount.count) return null;
+      const claimed = await tx.learningCompanionTurn.findUniqueOrThrow({ where: { id: turn.id } });
+      return { turnId: claimed.id, conversationId: claimed.conversationId, ownerId: claimed.ownerId,
+        leaseToken: claimed.leaseToken, workerSlot, writerGeneration };
+    }, { timeout: 15_000 });
+  }
+
+  async tick() {
+    if (this.ticking || this.stopping || !this.config.enabled || this.config.mode === 'OFF') return;
+    this.ticking = true;
+    try {
+      const active = new Set<Promise<void>>();
+      while (!this.stopping) {
+        while (!this.stopping && active.size < Math.min(this.config.maxSlots, 2)) {
+          const lease = await this.claim();
+          if (!lease) break;
+          const running = this.run(lease).finally(() => active.delete(running));
+          active.add(running);
+        }
+        if (!active.size) break;
+        await Promise.race(active);
+      }
+      await Promise.all(active);
+    } finally {
+      this.ticking = false;
+    }
+  }
+
+  private async run(lease: CompanionLease) {
+    const controller = new AbortController();
+    this.aborts.set(lease.turnId, controller);
+    const heartbeat = setInterval(() => {
+      void this.prisma.$transaction(async (tx) => {
+        const turn = await lockCompanionTurn(tx, lease.turnId);
+        assertCompanionLease(turn, lease);
+        const now = new Date();
+        await tx.learningCompanionTurn.update({ where: { id: turn.id }, data: {
+          heartbeatAt: now, leaseUntil: new Date(now.getTime() + this.config.leaseMs),
+        } });
+      }).catch(() => controller.abort());
+    }, 5000);
+    heartbeat.unref();
+    const deadline = setTimeout(() => controller.abort(new Error('TIMEOUT')), this.config.turnTimeoutMs);
+    try {
+      await this.processTurn(lease, controller.signal);
+    } catch {
+      console.warn('[CompanionService] Turn execution failed', { turnId: lease.turnId, code: 'TURN_EXECUTION_FAILED', timedOut: controller.signal.aborted });
+      const turn = await this.prisma.learningCompanionTurn.findUnique({ where: { id: lease.turnId } }).catch(() => null);
+      if (turn?.dispatchState === 'NOT_SENT') {
+        await this.finish(lease, 'FAILED', 'UNAVAILABLE', 'NOT_SENT');
+      }
+      else await this.finish(lease, 'UNKNOWN', 'UNKNOWN_OUTCOME', 'UNKNOWN');
+    } finally {
+      clearTimeout(deadline);
+      clearInterval(heartbeat);
+      this.aborts.delete(lease.turnId);
+    }
+  }
+
+  private formulateLocalContextAnswer(contexts: ResolvedCompanionContext[], _query: string): CompanionDraftAnswer {
+    if (contexts.some((ctx) => ctx.ref.kind === 'PUBLIC_ROADMAP' || ctx.ref.kind === 'SKILL_ROADMAP')) {
+      return companionDraftAnswerSchema.parse({
+        blocks: [{ text: 'NexEdu má»›i kiá»ƒm tra thÃ´ng tin nguá»“n nÃ y; AI chÆ°a Ä‘Æ°á»£c Ä‘á»c ná»™i dung. Báº¡n cÃ³ thá»ƒ má»Ÿ nguá»“n, hoáº·c bá» chá»n nguá»“n rá»“i nháº­p má»™t cÃ¢u há»i kiáº¿n thá»©c chung má»›i.',
+          evidence: 'GENERAL', citationRefs: [] }],
+        groundingStatus: 'GENERAL',
+      });
+    }
+    const lines: string[] = [];
+    for (const ctx of contexts) {
+      lines.push(`### Ngá»¯ cáº£nh: ${ctx.title}`);
+      lines.push(`- **Pháº¡m vi**: ${ctx.scope}`);
+      if (ctx.omittedFields && ctx.omittedFields.length > 0) {
+        lines.push(`- **Báº£o máº­t**: CÃ¡c trÆ°á»ng riÃªng tÆ° (${ctx.omittedFields.join(', ')}) Ä‘Æ°á»£c giá»¯ an toÃ n trong há»‡ thá»‘ng.`);
+      }
+    }
+    lines.push(`---\n*Ngá»¯ cáº£nh há»c táº­p Ä‘Æ°á»£c xá»­ lÃ½ an toÃ n trong ná»™i bá»™ NexEdu (LOCAL_ONLY), khÃ´ng chia sáº» ná»™i dung riÃªng tÆ° sang mÃ´ hÃ¬nh AI bÃªn ngoÃ i.*`);
+    const answerText = lines.join('\n\n');
+    return companionDraftAnswerSchema.parse({
+      blocks: [{
+        text: answerText.slice(0, COMPANION_BOUNDS.answerChars),
+        evidence: 'GENERAL',
+        citationRefs: [],
+      }],
+      groundingStatus: 'GENERAL',
+    });
+  }
+
+  private async processTurn(lease: CompanionLease, signal: AbortSignal) {
+    const row = await this.prisma.learningCompanionTurn.findFirst({ where: { id: lease.turnId, ownerId: lease.ownerId, conversationId: lease.conversationId }, include: { conversation: true } });
+    if (!row || row.status !== 'RUNNING' || row.conversation.status !== 'ACTIVE' || row.conversation.payloadExpiresAt <= new Date()) throw operatorError('STALE_TASK');
+    if (!this.config.enabled || this.config.mode === 'OFF' || row.conversation.profileVersion !== this.config.profileVersion || row.conversation.termsVersion !== this.config.termsVersion) {
+      await this.finish(lease, 'FAILED', 'CONSENT_STALE', 'NOT_SENT');
+      return;
+    }
+    const text = jsonText(row.input);
+    if (!text) { await this.finish(lease, 'FAILED', 'INVALID_INPUT', 'NOT_SENT'); return; }
+    await this.assertActive({ userId: lease.ownerId, userRole: 'learner', traceId: '' });
+
+    const inputObj = record(row.input) ? row.input : undefined;
+    const contextRefs = Array.isArray(inputObj?.contextRefs) ? (inputObj.contextRefs as CompanionContextRef[]) : undefined;
+    const contextSnapshot = Array.isArray(inputObj?.contextSnapshot) ? (inputObj.contextSnapshot as CompanionContextSnapshot[]) : undefined;
+
+    if (contextRefs && contextRefs.length > 0) {
+      const actor: TaskActor = { userId: lease.ownerId, userRole: 'learner', traceId: `turn-${lease.turnId}` };
+      if (!this.contexts) {
+        await this.finish(lease, 'FAILED', 'UNAVAILABLE', 'NOT_SENT');
+        return;
+      }
+      let resolution: CompanionContextResolution;
+      try {
+        resolution = await this.contexts.resolveCompanionContexts(actor, contextRefs, signal);
+      } catch (error) {
+        if (signal.aborted) throw error;
+        await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', 'NOT_SENT');
+        return;
+      }
+      if (resolution.rejected.length > 0 || resolution.contexts.length !== contextRefs.length) {
+        await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', 'NOT_SENT');
+        return;
+      }
+
+      if (contextSnapshot) {
+        const isStale = contextSnapshot.length !== resolution.contexts.length || resolution.contexts.some((ctx, idx) => {
+          const snap = contextSnapshot[idx];
+          return !snap || snap.ref.kind !== ctx.ref.kind || snap.contentHash !== ctx.freshness.contentHash
+            || snap.roadmapRevision !== ctx.freshness.roadmapRevision;
+        });
+        if (isStale) {
+          await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', 'NOT_SENT');
+          return;
+        }
+      }
+
+      if (resolution.contexts.some((context) => context.providerDisposition === 'LOCAL_ONLY')) {
+        const answer = this.formulateLocalContextAnswer(resolution.contexts, text);
+        const emptyBundle: CompanionKnowledgeBundle = {
+          query: text,
+          passages: [],
+          relatedResources: [],
+          retrievalReason: 'NO_MATCH',
+        };
+        const contextSummary = resolution.contexts.map((c) => ({
+          ref: c.ref,
+          title: c.title.slice(0, 200),
+          providerDisposition: c.providerDisposition,
+        }));
+        await this.finish(lease, 'COMPLETED', undefined, 'NOT_SENT', answer, undefined, emptyBundle, false, undefined, contextSummary);
+        return;
+      }
+    }
+
+    const hasImages = Array.isArray(inputObj?.imageRefs) && inputObj.imageRefs.length > 0;
+    if (!contextRefs?.length && !hasImages && inputObj?.mode !== 'PRACTICE' && isCatalogDiscoveryQuery(text)) {
+      const retrievalBudget = timeoutSignal(signal, Math.min(this.config.retrievalTimeoutMs, this.config.turnTimeoutMs));
+      let relatedLearning: CompanionRelatedLearningCard[];
+      try {
+        if (!this.grounding.lookupCompanionRoadmaps) throw new Error('Companion catalog lookup is unavailable');
+        relatedLearning = await this.grounding.lookupCompanionRoadmaps(text, retrievalBudget.signal);
+      } catch (error) {
+        if (signal.aborted) throw error;
+        await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', 'NOT_SENT');
+        return;
+      } finally {
+        retrievalBudget.close();
+      }
+      const bundle = companionKnowledgeBundleSchema.parse({ query: text, passages: [], relatedResources: [], relatedLearning,
+        retrievalReason: 'NO_MATCH' });
+      const draft = companionDraftAnswerSchema.parse({
+        groundingStatus: 'GENERAL',
+        blocks: [{ text: relatedLearning.length ? 'ÄÃ£ tÃ¬m tháº¥y káº¿t quáº£ trong catalog cÃ´ng khai NexEdu.'
+          : 'Hiá»‡n NexEdu chÆ°a cÃ³ Roadmap hoáº·c Skill phÃ¹ há»£p á»Ÿ tráº¡ng thÃ¡i Ä‘Æ°á»£c há»— trá»£.', evidence: 'GENERAL', citationRefs: [] }],
+      });
+      let projected: CompanionAnswer;
+      try {
+        projected = companionAnswerSchema.parse(await this.grounding.projectCompanionAnswer(draft, bundle, signal));
+      } catch {
+        await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', 'NOT_SENT');
+        return;
+      }
+      if (relatedLearning.length && projected.groundingStatus === 'SOURCE_UNAVAILABLE') {
+        await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', 'NOT_SENT');
+        return;
+      }
+      const currentCards = projected.relatedLearning ?? [];
+      const currentBundle = companionKnowledgeBundleSchema.parse({ ...bundle, relatedLearning: currentCards });
+      const answer = currentCards.length || !relatedLearning.length ? draft : companionDraftAnswerSchema.parse({
+        ...draft, blocks: [{ text: 'Káº¿t quáº£ tra cá»©u vá»«a thay Ä‘á»•i. HÃ£y tÃ¬m láº¡i Ä‘á»ƒ xem thÃ´ng tin hiá»‡n táº¡i.', evidence: 'GENERAL', citationRefs: [] }],
+      });
+      await this.finish(lease, 'COMPLETED', undefined, 'NOT_SENT', answer, undefined, currentBundle,
+        false, undefined, undefined, 'CATALOG_LOOKUP');
+      return;
+    }
+
+    const previous = await this.prisma.learningCompanionTurn.findMany({ where: { conversationId: lease.conversationId, sequence: { lt: row.sequence },
+      status: 'COMPLETED', result: { not: Prisma.DbNull }, input: { not: Prisma.DbNull }, payloadExpiresAt: { gt: new Date() } },
+      orderBy: { sequence: 'desc' }, take: Math.ceil(COMPANION_BOUNDS.historyMessages / 2) + 1 });
+    const historyTurnLimit = Math.ceil(COMPANION_BOUNDS.historyMessages / 2);
+    const historyTruncated = previous.length > historyTurnLimit;
+    const historyTurns = previous.slice(0, historyTurnLimit).reverse();
+    const historyProjection = timeoutSignal(signal, Math.min(COMPANION_BOUNDS.retrievalTimeoutMs, this.config.retrievalTimeoutMs, this.config.turnTimeoutMs));
+    const messages: Array<{ role: 'user' | 'assistant'; text: string }> = [];
+    try {
+      for (const turn of historyTurns) {
+        if (record(turn.result) && (turn.result.lineage || turn.result.contextSnapshot || turn.result.contextSummary)) continue;
+        if (record(turn.input) && (turn.input.kind === 'ACTION_HANDOFF' || turn.input.mode === 'PRACTICE' || turn.input.contextRefs || turn.input.contextSnapshot || turn.input.lineage || turn.input.imageRefs)) continue;
+        const userText = jsonText(turn.input);
+        const isCatalogLookup = record(turn.result) && turn.result.answerPurpose === 'CATALOG_LOOKUP';
+        const historicalGeneralText = isCatalogLookup ? undefined : generalHistoryText(turn.result);
+        const assistantText = historicalGeneralText ?? (isCatalogLookup || this.config.mode === 'GEMINI' ? undefined
+          : answerText(await this.projectStoredAnswer(turn.result, historyProjection.signal)));
+        if (userText) messages.push({ role: 'user', text: maskOperatorGoal(userText).slice(0, COMPANION_BOUNDS.textChars) });
+        if (assistantText) messages.push({ role: 'assistant', text: maskOperatorGoal(assistantText).slice(0, COMPANION_BOUNDS.textChars) });
+      }
+    } finally { historyProjection.close(); }
+    const eligibleTopicChain: string[] = [];
+    for (const turn of [...historyTurns].reverse()) {
+      if (!isEligibleTopicHistoryTurn(turn)) break;
+      const priorQuery = jsonText(turn.input);
+      if (priorQuery) eligibleTopicChain.unshift(maskOperatorGoal(priorQuery));
+    }
+    const relatedQuery = isAmbiguousFollowUp(text) && eligibleTopicChain.length
+      ? Array.from(`${eligibleTopicChain.join(' ')} ${maskOperatorGoal(text)}`).slice(-COMPANION_BOUNDS.textChars).join('') : undefined;
+    const retrievalBudget = timeoutSignal(signal, Math.min(this.config.retrievalTimeoutMs, this.config.turnTimeoutMs));
+    let bundle: CompanionKnowledgeBundle;
+    try {
+      bundle = companionKnowledgeBundleSchema.parse(await this.grounding.retrieveCompanionKnowledge(text, retrievalBudget.signal,
+        relatedQuery ? { relatedQuery: maskOperatorGoal(relatedQuery).slice(0, COMPANION_BOUNDS.textChars) } : undefined));
+    } catch (error) {
+      if (signal.aborted) throw error;
+      bundle = companionKnowledgeBundleSchema.parse({ query: text, passages: [], relatedResources: [], retrievalReason: 'SOURCE_UNAVAILABLE' });
+    } finally {
+      retrievalBudget.close();
+    }
+    if (this.config.mode === 'GEMINI') {
+      bundle = companionKnowledgeBundleSchema.parse({
+        ...bundle,
+        passages: [],
+        retrievalReason: bundle.retrievalReason === 'SOURCE_UNAVAILABLE' ? 'SOURCE_UNAVAILABLE' : 'NO_MATCH',
+      });
+    }
+    if (signal.aborted) throw signal.reason ?? operatorError('STALE_TASK');
+    const boundedMessages = messages.slice(-COMPANION_BOUNDS.historyMessages);
+    const input = companionGenerationInputSchema.parse({
+      approvedProfile: { id: 'companion.default', version: row.conversation.profileVersion }, query: text,
+      messages: boundedMessages, passages: bundle.passages, retrievalReason: bundle.retrievalReason,
+    });
+
+    if (record(row.input) && row.input.mode === 'PRACTICE') {
+      if (this.config.mode !== 'SCRIPTED' || !this.provider.generateCompanionPractice) {
+        await this.finish(lease, 'FAILED', 'PROVIDER_POLICY_REQUIRED', 'NOT_SENT'); return;
+      }
+      const settings = z.object({count: z.number().int().min(1).max(5), format: z.enum(['MCQ', 'SHORT_ANSWER'])}).strict().parse(row.input.practice);
+      await this.prepareDispatch(lease);
+      const generated = await this.provider.generateCompanionPractice({...input, passages: [], retrievalReason: 'NO_MATCH', practice: settings}, signal);
+      const practice = parseStoredCompanionPractice(generated.practice);
+      await this.finish(lease, 'COMPLETED', undefined, 'NOT_SENT', undefined, generated.usage, undefined, generated.truncated, practice);
+      return;
+    }
+
+    const imageRefs = Array.isArray(inputObj?.imageRefs) ? inputObj.imageRefs : undefined;
+    let imagePart: { mimeType: string; dataBase64: string } | undefined;
+    if (imageRefs && imageRefs.length > 0) {
+      const imagesEnabled = Boolean(this.config.enabled && this.config.imagePolicy?.enabled
+        && record(inputObj?.imageConsent)
+        && inputObj.imageConsent.accepted === true
+        && inputObj.imageConsent.termsVersion === this.config.imagePolicy.termsVersion
+        && inputObj.imageConsent.profileVersion === this.config.imagePolicy.profileVersion);
+      if (!imagesEnabled) {
+        await this.finish(lease, 'FAILED', 'PROVIDER_POLICY_REQUIRED', 'NOT_SENT');
+        return;
+      }
+      try {
+        const ref = record(imageRefs[0]) ? imageRefs[0] : undefined;
+        if (!ref || typeof ref.attachmentId !== 'string' || !UUID_PATTERN.test(ref.attachmentId)) throw operatorError('INVALID_INPUT', 400);
+        const binding = record(inputObj?.imageBinding) ? inputObj.imageBinding : undefined;
+        if (!binding || binding.attachmentId !== ref.attachmentId || typeof binding.sha256 !== 'string'
+          || !/^[a-f0-9]{64}$/u.test(binding.sha256) || binding.termsVersion !== this.config.imagePolicy!.termsVersion
+          || binding.profileVersion !== this.config.imagePolicy!.profileVersion) throw operatorError('SOURCE_UNAVAILABLE', 503);
+        const view = await this.attachments.get(lease.ownerId, lease.conversationId, ref.attachmentId, lease.turnId);
+        if (view.status !== 'READY' || !view.sha256 || view.sha256 !== binding.sha256 || view.mimeType !== binding.mimeType
+          || view.size !== binding.size || view.expiresAt !== binding.expiresAt || view.expiresAt <= new Date().toISOString()) {
+          throw operatorError('SOURCE_UNAVAILABLE', 503);
+        }
+        const content = await this.attachments.content(lease.ownerId, lease.conversationId, ref.attachmentId, 'INFER', lease.turnId);
+        if (content.sha256 !== binding.sha256 || content.mimeType !== binding.mimeType
+          || content.bytes.length !== binding.size || content.bytes.length > 5 * 1024 * 1024) {
+          throw operatorError('SOURCE_UNAVAILABLE', 503);
+        }
+        imagePart = { mimeType: view.mimeType, dataBase64: content.bytes.toString('base64') };
+      } catch (error) {
+        if (signal.aborted) throw error;
+        const code = record(error) && typeof error.code === 'string' ? error.code : 'SOURCE_UNAVAILABLE';
+        await this.finish(lease, 'FAILED', code === 'EXPIRED' ? 'ATTACHMENT_UNAVAILABLE' : 'SOURCE_UNAVAILABLE', 'NOT_SENT');
+        return;
+      }
+    }
+
+    const dispatchJournal = await this.prepareDispatch(lease);
+    if (!dispatchJournal) return;
+    if (imagePart && imageRefs?.length) {
+      const binding = record(inputObj?.imageBinding) ? inputObj.imageBinding : undefined;
+      const consent = record(inputObj?.imageConsent) ? inputObj.imageConsent : undefined;
+      const policy = this.config.imagePolicy;
+      if (!this.config.enabled || !policy?.enabled || !binding || !consent || consent.accepted !== true
+        || consent.termsVersion !== policy.termsVersion || consent.profileVersion !== policy.profileVersion
+        || binding.termsVersion !== policy.termsVersion || binding.profileVersion !== policy.profileVersion) {
+        await this.finish(lease, 'FAILED', 'PROVIDER_POLICY_REQUIRED', 'NOT_SENT');
+        return;
+      }
+      try {
+        const ref = record(imageRefs[0]) ? imageRefs[0] : undefined;
+        if (!ref || typeof ref.attachmentId !== 'string') throw operatorError('SOURCE_UNAVAILABLE', 503);
+        const view = await this.attachments.get(lease.ownerId, lease.conversationId, ref.attachmentId, lease.turnId);
+        if (view.status !== 'READY' || view.sha256 !== binding.sha256 || view.mimeType !== binding.mimeType
+          || view.size !== binding.size || view.expiresAt !== binding.expiresAt || view.expiresAt <= new Date().toISOString()) {
+          throw operatorError('SOURCE_UNAVAILABLE', 503);
+        }
+        const content = await this.attachments.content(lease.ownerId, lease.conversationId, ref.attachmentId, 'INFER', lease.turnId);
+        if (content.sha256 !== binding.sha256 || content.mimeType !== binding.mimeType
+          || content.bytes.length !== binding.size || content.bytes.length > 5 * 1024 * 1024) {
+          throw operatorError('SOURCE_UNAVAILABLE', 503);
+        }
+        imagePart = { mimeType: view.mimeType, dataBase64: content.bytes.toString('base64') };
+      } catch (error) {
+        if (signal.aborted) throw error;
+        await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', 'NOT_SENT');
+        return;
+      }
+    }
+    let generated: CompanionGenerationResult;
+    let rawGenerated: unknown;
+    try {
+      const remaining = Math.max(1, this.config.turnTimeoutMs - 1);
+      const providerSignal = timeoutSignal(signal, remaining);
+      try {
+        rawGenerated = imagePart
+          ? await this.provider.generateCompanionAnswer(input, providerSignal.signal, imagePart, {
+            actorId: lease.ownerId, conversationId: lease.conversationId, turnId: lease.turnId,
+            requestId: dispatchJournal.requestId, turnRevision: row.revision,
+          })
+          : await this.provider.generateCompanionAnswer(input, providerSignal.signal, undefined, {
+            actorId: lease.ownerId, conversationId: lease.conversationId, turnId: lease.turnId,
+            requestId: dispatchJournal.requestId, turnRevision: row.revision,
+          });
+      }
+      finally { providerSignal.close(); }
+    } catch (error) {
+      const failure = providerFailure(error);
+      if (failure.definitelyNotSent) await this.finish(lease, 'FAILED', safeProviderFailureReason(error), 'NOT_SENT', undefined, failure.usage);
+      else if (failure.usage) await this.finish(lease, 'FAILED', 'PROVIDER_RESPONSE_INVALID', 'SENT', undefined, failure.usage);
+      else await this.finish(lease, 'UNKNOWN', record(error) && error.code === 'PROVIDER_TIMEOUT'
+        ? 'PROVIDER_TIMEOUT_UNKNOWN' : 'UNKNOWN_OUTCOME', 'UNKNOWN', undefined, failure.usage);
+      return;
+    }
+
+    const parsedGenerated = companionGenerationResultSchema.safeParse(rawGenerated);
+    if (!parsedGenerated.success) {
+      const usage = record(rawGenerated) ? providerUsage(rawGenerated.usage) : undefined;
+      if (this.config.mode === 'GEMINI' && usage) {
+        await this.finish(lease, 'FAILED', 'PROVIDER_RESPONSE_INVALID', 'SENT', undefined, usage);
+      } else if (this.config.mode === 'SCRIPTED') {
+        await this.finish(lease, 'FAILED', 'PROVIDER_RESPONSE_INVALID', 'NOT_SENT');
+      } else {
+        await this.finish(lease, 'UNKNOWN', 'UNKNOWN_OUTCOME', 'UNKNOWN');
+      }
+      return;
+    }
+    generated = parsedGenerated.data;
+
+    if (generated.dispatch.state === 'NOT_SENT' && this.config.mode !== 'SCRIPTED') {
+      await this.finish(lease, 'FAILED', 'UNAVAILABLE', 'NOT_SENT', undefined, generated.usage);
+      return;
+    }
+    if (generated.dispatch.state === 'UNKNOWN') {
+      await this.finish(lease, 'UNKNOWN', 'UNKNOWN_OUTCOME', 'UNKNOWN', undefined, generated.usage);
+      return;
+    }
+    if (this.config.mode === 'GEMINI' && hasGroundedContent(generated.answer)) {
+      await this.finish(lease, 'FAILED', 'PROVIDER_RESPONSE_INVALID', 'SENT', undefined, generated.usage);
+      return;
+    }
+
+    const projectionBudget = Math.max(1, this.config.turnTimeoutMs - 1);
+    const projectionSignal = timeoutSignal(signal, projectionBudget);
+    try {
+      await this.projectStoredAnswer({ answer: generated.answer, knowledgeBundle: bundle }, projectionSignal.signal);
+      await this.finish(lease, 'COMPLETED', undefined, generated.dispatch.state, generated.answer, generated.usage, bundle,
+        historyTruncated || generated.truncated === true);
+    } catch {
+      await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', generated.dispatch.state, undefined, generated.usage);
+    } finally {
+      projectionSignal.close();
+    }
+  }
+
+  private async prepareDispatch(lease: CompanionLease): Promise<CompanionBudgetJournal | undefined> {
+    return this.prisma.$transaction(async (tx) => {
+      await operatorAdmissionLock(tx);
+      const turn = await lockCompanionTurn(tx, lease.turnId);
+      assertCompanionLease(turn, lease);
+      if (this.config.mode !== 'GEMINI' || !this.config.enabled) throw operatorError('UNAVAILABLE', 503);
+      const existing = parseBudgetJournal(turn.usageJournal);
+      const journal = existing ?? { requestId: deriveCompanionCapabilityRequestId(lease.ownerId, lease.turnId), phase: 'NOT_SENT' as const };
+      const updated = await tx.learningCompanionTurn.updateMany({ where: { id: turn.id, writerGeneration: lease.writerGeneration,
+        leaseToken: lease.leaseToken, workerSlot: lease.workerSlot, status: 'RUNNING' }, data: {
+        usageJournal: operatorJson({ ...journal, providerMode: this.config.mode }),
+      } });
+      if (!updated.count) throw operatorError('STALE_TASK');
+      return journal;
+    }, { timeout: 15_000 });
+  }
+
+  private async finish(lease: CompanionLease, status: CompanionTurnView['status'], reason: string | undefined,
+    dispatchState: 'NOT_SENT' | 'SENT' | 'UNKNOWN', answer?: CompanionDraftAnswer, usage?: OperatorUsage,
+    knowledgeBundle?: CompanionKnowledgeBundle, truncated = false, practice?: CompanionPracticeResult,
+    contextSummary?: Array<{ ref: CompanionContextRef; title: string; providerDisposition: CompanionProviderDisposition }>,
+    answerPurpose?: CompanionTurnView['answerPurpose']) {
+    const current = await this.prisma.learningCompanionTurn.findUnique({ where: { id: lease.turnId }, select: { usageJournal: true } });
+    let journal = parseBudgetJournal(current?.usageJournal);
+    let projection: { attemptIds: string[]; reservedUsdMicros: string; actualUsdMicros: string } | undefined;
+    if (journal && this.provider.getUsageProjection) {
+      try { projection = await this.provider.getUsageProjection(journal.requestId); } catch { /* Central usage remains the authority; display projection may be unavailable. */ }
+    }
+    await this.prisma.$transaction(async (tx) => {
+      await operatorAdmissionLock(tx);
+      const turn = await lockCompanionTurn(tx, lease.turnId);
+      if (turn.leaseToken !== lease.leaseToken || turn.writerGeneration !== lease.writerGeneration
+        || turn.workerSlot !== lease.workerSlot || turn.status !== 'RUNNING') return;
+      journal = parseBudgetJournal(turn.usageJournal) ?? journal;
+      if (journal) journal = { ...journal, phase: dispatchState,
+        ...(projection ? { attemptIds: projection.attemptIds.slice(0, 8), reservedUsdMicros: projection.reservedUsdMicros,
+          actualUsdMicros: projection.actualUsdMicros } : {}) };
+      const updated = await tx.learningCompanionTurn.updateMany({ where: { id: turn.id, writerGeneration: lease.writerGeneration,
+        leaseToken: lease.leaseToken, workerSlot: lease.workerSlot, status: 'RUNNING' }, data: {
+        status, revision: { increment: 1 }, dispatchState,
+        ...(reason ? { reason } : { reason: null }),
+        ...(practice ? {result: operatorJson({payloadVersion: 2, practice, reveals: {}, receipts: [], truncated})}
+          : answer && knowledgeBundle ? { result: operatorJson({ answer, knowledgeBundle, truncated,
+            ...(contextSummary ? { contextSummary } : {}), ...(answerPurpose ? { answerPurpose } : {}) }) } : { result: Prisma.DbNull }),
+        ...(status === 'UNKNOWN' ? { input: Prisma.DbNull, cancelReceipt: Prisma.DbNull } : {}),
+        ...(journal ? { usageJournal: operatorJson(journal) } : {}),
+        workerSlot: null, leaseUntil: null, leaseToken: { increment: 1 },
+      } });
+      if (!updated.count) throw operatorError('STALE_TASK');
+    }, { timeout: 15_000 });
+  }
+}

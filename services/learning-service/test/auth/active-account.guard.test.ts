@@ -2,6 +2,7 @@ import { HttpException, type ExecutionContext } from '@nestjs/common';
 import { GUARDS_METADATA, MODULE_METADATA } from '@nestjs/common/constants';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdminGuard, AuthGuard, RoleGuard } from '@lms/nestjs-common';
+import { logger } from '@lms/logger';
 import { ActiveAccountGuard, assertActiveLearningActor } from '../../src/auth/active-account.guard.js';
 import { AssessmentAttemptController, AssessmentAuthoringController, AssessmentQuizController, AdminAssessmentSupportController } from '../../src/assessment/assessment.controller.js';
 import { PracticeCoachController } from '../../src/coach/practice-coach.controller.js';
@@ -237,5 +238,20 @@ describe('ActiveAccountGuard', () => {
     expect(missingIdentity).toBeInstanceOf(HttpException);
     expect((missingIdentity as HttpException).getStatus()).toBe(401);
     expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it('keeps transport diagnostics free of the raw exception and account identity', async () => {
+    const warning = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+    fetchMock.mockRejectedValue(new Error('provider-token=fixture-secret learner-1'));
+    try {
+      await expect(assertActiveLearningActor({ userId: 'learner-1', userRole: 'LEARNER', traceId: 'trace-safe-auth' }, true))
+        .rejects.toMatchObject({ status: 503 });
+      expect(warning).toHaveBeenCalledWith({ event: 'learning.active_account_check_failed', traceId: 'trace-safe-auth' },
+        'Learning active-account check failed');
+      expect(JSON.stringify(warning.mock.calls)).not.toContain('fixture-secret');
+      expect(JSON.stringify(warning.mock.calls)).not.toContain('learner-1');
+    } finally {
+      warning.mockRestore();
+    }
   });
 });

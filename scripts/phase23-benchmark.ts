@@ -229,8 +229,6 @@ async function runBenchmark(cases: BenchmarkCase[], resume = false): Promise<voi
   if (process.env.DRAFT_ASSISTANCE_ENABLED?.trim().toLowerCase() !== 'true' || process.env.DRAFT_ASSISTANCE_PROVIDER?.trim() !== 'gemini') {
     throw new Error('P23 benchmark requires DRAFT_ASSISTANCE_ENABLED=true and DRAFT_ASSISTANCE_PROVIDER=gemini in the Course Service environment');
   }
-  if (!process.env.DRAFT_ASSISTANCE_GEMINI_API_KEY?.trim()) throw new Error('P23 benchmark requires a configured provider key; value is never printed');
-
   await fs.mkdir(evidenceDir, { recursive: true });
   const existingContent = resume ? await fs.readFile(runsPath, 'utf8').catch(() => '') : '';
   const runs: BenchmarkRun[] = existingContent.split(/\r?\n/).filter(Boolean).map((line) => JSON.parse(line) as BenchmarkRun);
@@ -276,8 +274,11 @@ async function finalizeEvidence(cases: BenchmarkCase[], runs: BenchmarkRun[], pa
 }
 
 async function main(): Promise<void> {
-  await loadServiceEnv();
   const command = process.argv[2] || 'prepare';
+  if (command === 'run' || command === 'resume') {
+    throw new Error('P23 direct-provider measurement is retired; use an approved keyless AI Service capability.');
+  }
+  await loadServiceEnv();
   const cases = buildBenchmarkCases(PHASE22_CANONICAL_PACKS);
   if (command === 'prepare') {
     await prepareArtifacts(cases);

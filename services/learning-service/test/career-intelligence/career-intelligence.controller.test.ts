@@ -64,7 +64,7 @@ describe('CareerIntelligenceController', () => {
 
     await controller.analyze(req, res);
 
-    expect(service.analyzeCareerSources).toHaveBeenCalledWith('student-1', input);
+    expect(service.analyzeCareerSources).toHaveBeenCalledWith('student-1', input, 'trace-1');
     expect(res.body.success).toBe(true);
   });
 

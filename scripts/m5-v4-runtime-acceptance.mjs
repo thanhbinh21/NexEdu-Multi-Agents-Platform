@@ -18,6 +18,10 @@ const sha = value => crypto.createHash('sha256').update(value).digest('hex');
 const args = new Set(process.argv.slice(2));
 const mode = ['prepare', 'measure', 'cleanup'].find(name => args.has('--' + name));
 if (!mode) throw Error('CHOOSE_PREPARE_MEASURE_CLEANUP');
+if (mode === 'measure') {
+  console.error('M5_DIRECT_PROVIDER_MEASUREMENT_RETIRED');
+  process.exit(1);
+}
 const safeWrite = (path, value) => fs.writeFileSync(path, JSON.stringify(value, null, 2) + '\n');
 const sources = corpus.sourceSnapshots;
 for (const s of sources) {
@@ -87,7 +91,7 @@ try {
     if (f.corpusSha256 !== sha(fs.readFileSync(corpusPath))) throw Error('FIXTURE_CORPUS_CHANGED');
     const owner = await login(f.ownerEmailEnv); const learner = await login('E2E_STUDENT_FREE_EMAIL');
     const localConfig = parseEnv(fs.readFileSync('services/course-service/.env', 'utf8'));
-    if (localConfig.NODE_ENV === 'production' || localConfig.DRAFT_ASSISTANCE_ENABLED !== 'true' || localConfig.UNIT_EXPLANATION_ENABLED !== 'true' || localConfig.DRAFT_ASSISTANCE_FALLBACK_ENABLED !== 'true' || !localConfig.GEMINI_API_KEY || !localConfig.GROQ_API_KEY || JSON.stringify(JSON.parse(localConfig.UNIT_EXPLANATION_PROVIDER_CANDIDATES || 'null')) !== JSON.stringify(protocol.candidateOrder)) throw Error('MEASUREMENT_CONFIG_MISMATCH');
+    if (localConfig.NODE_ENV === 'production' || localConfig.DRAFT_ASSISTANCE_ENABLED !== 'true' || localConfig.UNIT_EXPLANATION_ENABLED !== 'true' || localConfig.DRAFT_ASSISTANCE_FALLBACK_ENABLED !== 'true' || JSON.stringify(JSON.parse(localConfig.UNIT_EXPLANATION_PROVIDER_CANDIDATES || 'null')) !== JSON.stringify(protocol.candidateOrder)) throw Error('MEASUREMENT_CONFIG_MISMATCH');
     const configuredS2 = [
       { provider: 'gemini', model: localConfig.DRAFT_ASSISTANCE_GEMINI_MODEL },
       { provider: 'gemini', model: localConfig.DRAFT_ASSISTANCE_GEMINI_CONTROL_MODEL },

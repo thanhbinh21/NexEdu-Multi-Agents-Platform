@@ -308,6 +308,36 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Learning Companion d
     expect(await prisma.learningOperatorTask.count({ where: { ownerId, requestId } })).toBe(1);
   }, 60_000);
 
+  it('binds concurrent PREPARED recovery calls to one Operator task', async () => {
+    const taskPolicy = technicalPolicy([ownerId]);
+    const tasks = new OperatorTaskService(prisma, taskPolicy);
+    const conversation = await companion.createConversation(actor, { requestId: randomUUID(), consent: {
+      termsVersion: config.termsVersion!, profileVersion, accepted: true,
+    } });
+    createdConversationIds.push(conversation.conversationId);
+    const requestId = randomUUID();
+    const request = { requestId, expectedRevision: conversation.revision, goal: 'Synthetic concurrent recovery fixture',
+      operatorConsent: { termsVersion: taskPolicy.version, profileVersion: taskPolicy.profileVersion, accepted: true as const } };
+    const beforeRestart = new CompanionService(prisma, config, companion.provider, companion.grounding, budget, undefined, {
+      policy: taskPolicy, start: async () => { throw new Error('simulated lost ACK before task admission'); },
+    } as never);
+    await expect(beforeRestart.prepareRoadmapAction(actor, conversation.conversationId, request))
+      .rejects.toThrow('simulated lost ACK before task admission');
+
+    const afterRestart = new CompanionService(prisma, config, companion.provider, companion.grounding, budget, undefined, tasks);
+    const recovery = { recovery: true as const, requestId, expectedRevision: request.expectedRevision, operatorConsent: request.operatorConsent };
+    const recovered = await Promise.all([
+      afterRestart.recoverRoadmapAction(actor, conversation.conversationId, recovery),
+      afterRestart.recoverRoadmapAction(actor, conversation.conversationId, recovery),
+    ]);
+    createdTaskIds.push(recovered[0]!.taskId);
+
+    expect(recovered[1]!.taskId).toBe(recovered[0]!.taskId);
+    expect(await prisma.learningOperatorTask.count({ where: { ownerId, requestId } })).toBe(1);
+    await expect(prisma.learningCompanionTurn.findUniqueOrThrow({ where: { ownerId_requestId: { ownerId, requestId } } }))
+      .resolves.toMatchObject({ input: { actionBinding: { phase: 'BOUND', taskId: recovered[0]!.taskId } } });
+  }, 60_000);
+
   it.each([
     { name: 'profile changes', overrides: { profileVersion: 'changed-profile' }, reason: 'CONSENT_STALE' },
     { name: 'terms change', overrides: { termsVersion: 'changed-terms' }, reason: 'CONSENT_STALE' },

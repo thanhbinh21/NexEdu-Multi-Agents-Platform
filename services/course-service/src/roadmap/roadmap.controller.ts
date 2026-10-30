@@ -1,5 +1,5 @@
 import { Controller, Get, Param, Post, Put, Query, Req, Res, UseGuards } from '@nestjs/common';
-import { AuthGuard, InternalGuard, RoleGuard, Roles } from '@lms/nestjs-common';
+import { AuthGuard, InternalGuard, RoleGuard, Roles, ServicePurpose, ServiceScopes, ServiceTokenGuard } from '@lms/nestjs-common';
 import type { ApiResponse } from '@lms/types';
 import { ActiveAccountGuard } from '../auth/active-account.guard.js';
 import type { Request, Response } from '../common/http.js';
@@ -85,6 +85,14 @@ export class RoadmapController {
   @UseGuards(InternalGuard)
   async internalSnapshot(@Req() req: Request, @Res() res: Response): Promise<Response> {
     return this.run(req, res, () => this.roadmaps.getInternalSnapshot(), 'Đã tải dữ liệu lộ trình');
+  }
+
+  @Get('internal/roadmaps/agent-snapshot')
+  @UseGuards(ServiceTokenGuard)
+  @ServiceScopes('course:agent-public:read')
+  @ServicePurpose('course-agent-snapshot')
+  async internalAgentSnapshot(@Req() req: Request, @Res() res: Response): Promise<Response> {
+    return this.run(req, res, () => this.roadmaps.getAgentPublicSnapshot(), 'Đã tải danh mục công khai cho Agent');
   }
 
   private async run<T>(req: Request, res: Response, operation: () => Promise<T>, message: string): Promise<Response> {
