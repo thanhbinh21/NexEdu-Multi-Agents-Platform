@@ -10,7 +10,7 @@ import { logoutAction, registerAction } from '@/app/actions/auth';
 import { useAppDispatch, useAppSelector } from '@/lib/redux/hooks';
 import { logout } from '@/lib/redux/authSlice';
 import { useHydrated } from '@/hooks/use-hydrated';
-import { registerSchema, type RegisterInput } from '@/lib/schemas/auth.schema';
+import { PASSWORD_POLICY_HELP_TEXT, registerSchema, type RegisterInput } from '@/lib/schemas/auth.schema';
 import { normalizeReturnIntent, withReturnIntent } from '@/lib/return-intent';
 import { clearGoogleRegisterDraft, readGoogleRegisterDraft } from '@/lib/auth/google-register-draft';
 import { saveRegistrationPending } from '@/lib/auth/registration-pending';
@@ -18,9 +18,10 @@ import { googleOAuthErrorMessage } from '@/lib/auth/google-auth-ui';
 import { mapUiErrorMessage } from '@/lib/ui-notification';
 import { GoogleOAuthButton } from './google-oauth-button';
 import { PasswordInput } from './PasswordInput';
+import { CreatorInvitationForm } from './CreatorInvitationForm';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader } from '@/components/ui/card';
-import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
+import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
 import { Input } from '@/components/ui/input';
 import { StatusMessage } from '@/components/ui/status-message';
 import { authToast } from '@/components/ui/toast';
@@ -35,6 +36,7 @@ export default function RegisterForm({ accountType = 'LEARNER' }: { accountType?
   const isHydrated = useHydrated();
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [invitationVerified, setInvitationVerified] = useState(false);
   const isCreator = accountType === 'CREATOR';
   const returnTo = normalizeReturnIntent(searchParams.get('returnTo'));
   const oauthError = searchParams.get('oauthError');
@@ -158,6 +160,13 @@ export default function RegisterForm({ accountType = 'LEARNER' }: { accountType?
     );
   }
 
+  if (isCreator && !invitationVerified) {
+    return <CreatorInvitationForm onVerified={(email) => {
+      setValue('email', email, { shouldValidate: true });
+      setInvitationVerified(true);
+    }} />;
+  }
+
   return (
     <Card className="glass-panel w-full rounded-2xl border border-white/80 bg-white/85 p-2 shadow-[0_16px_48px_rgba(29,78,216,0.12),0_4px_16px_rgba(0,0,0,0.04)] backdrop-blur-2xl sm:rounded-3xl">
       <CardHeader className="gap-1 px-4 pb-2 pt-4 text-left sm:px-6 sm:pt-4.5">
@@ -178,7 +187,7 @@ export default function RegisterForm({ accountType = 'LEARNER' }: { accountType?
         </h1>
         <CardDescription className="text-xs leading-normal text-slate-600">
           {isCreator
-            ? 'Tạo tài khoản Creator riêng. Xác minh email để gửi hồ sơ xét duyệt.'
+            ? 'Lời mời đã được xác nhận. Tạo tài khoản và xác minh email để tiếp tục nộp hồ sơ Creator.'
             : 'Khởi đầu lộ trình học tập được chuẩn hóa và theo dõi tiến độ.'}
         </CardDescription>
       </CardHeader>
@@ -222,7 +231,7 @@ export default function RegisterForm({ accountType = 'LEARNER' }: { accountType?
                       placeholder="ban@example.com"
                       className="h-9.5 rounded-lg border border-slate-200/90 bg-white/90 px-3 text-xs shadow-xs transition-all placeholder:text-slate-400 focus-visible:border-blue-600 focus-visible:ring-2 focus-visible:ring-blue-600/20"
                       {...field}
-                      disabled={isLoading}
+                      disabled={isLoading || (isCreator && invitationVerified)}
                     />
                   </FormControl>
                   <FormMessage className="text-[10.5px] font-medium text-destructive" />
@@ -241,12 +250,13 @@ export default function RegisterForm({ accountType = 'LEARNER' }: { accountType?
                     <FormControl>
                       <PasswordInput
                         autoComplete="new-password"
-                        placeholder="Tối thiểu 15 ký tự"
+                        placeholder="Nhập mật khẩu mới"
                         className="h-9.5 rounded-lg border border-slate-200/90 bg-white/90 px-3 text-xs shadow-xs transition-all placeholder:text-slate-400 focus-visible:border-blue-600 focus-visible:ring-2 focus-visible:ring-blue-600/20"
                         {...field}
                         disabled={isLoading}
                       />
                     </FormControl>
+                    <FormDescription className="text-[10px] leading-snug">{PASSWORD_POLICY_HELP_TEXT}</FormDescription>
                     <FormMessage className="text-[10.5px] font-medium text-destructive" />
                   </FormItem>
                 )}
@@ -334,10 +344,10 @@ export default function RegisterForm({ accountType = 'LEARNER' }: { accountType?
             <p className="text-[10.5px] text-slate-500">
               Bạn là giảng viên hoặc chuyên gia?{' '}
               <Link
-                href="/register/creator"
+                href="/creator/request-access"
                 className="font-semibold text-indigo-700 hover:text-indigo-800 hover:underline underline-offset-2"
               >
-                Đăng ký Creator
+                Gửi yêu cầu Creator
               </Link>
             </p>
           ) : (

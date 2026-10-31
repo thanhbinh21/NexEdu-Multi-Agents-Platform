@@ -4,7 +4,10 @@ import {
   consumeTopicRoutes,
   KafkaEventEnvelopeSchema,
   PAYMENT_ORDER_COMPLETED_RETRY,
+  CREATOR_PATH_ORDER_COMPLETED_RETRY,
+  CreatorPathOrderCompletedSchema,
   PaymentOrderCompletedSchema,
+  type CreatorPathOrderCompletedEvent,
   TOPICS,
   type KafkaTopic,
   type PaymentOrderCompletedEvent,
@@ -47,6 +50,19 @@ export async function handlePaymentOrderCompletedEvent(event: { data: PaymentOrd
   );
 }
 
+export async function handleCreatorPathOrderCompletedEvent(event: { data: CreatorPathOrderCompletedEvent; trace_id: string }): Promise<void> {
+  const validated = CreatorPathOrderCompletedSchema.safeParse(event.data);
+  if (!validated.success) throw new Error('Invalid payment.creator-path.order.completed.v1 payload');
+  await createInstructorEarning(
+    validated.data.order_id,
+    validated.data.creator_id,
+    null,
+    validated.data.amount,
+    validated.data.creator_path_id,
+  );
+  logger.info({ orderId: validated.data.order_id, creatorId: validated.data.creator_id, creatorPathId: validated.data.creator_path_id, traceId: event.trace_id }, 'Creator Path earning ensured from payment event');
+}
+
 export async function replayPaymentOrderCompletedEvent(payload: unknown): Promise<void> {
   const parsed = KafkaEventEnvelopeSchema.safeParse(payload);
   if (!parsed.success || parsed.data.event_type !== TOPICS.PAYMENT_ORDER_COMPLETED) {
@@ -55,6 +71,16 @@ export async function replayPaymentOrderCompletedEvent(payload: unknown): Promis
   const data = PaymentOrderCompletedSchema.safeParse(parsed.data.data);
   if (!data.success) throw new Error('Invalid payment.order.completed payload');
   await handlePaymentOrderCompletedEvent({ data: data.data, trace_id: parsed.data.trace_id });
+}
+
+export async function replayCreatorPathOrderCompletedEvent(payload: unknown): Promise<void> {
+  const parsed = KafkaEventEnvelopeSchema.safeParse(payload);
+  if (!parsed.success || parsed.data.event_type !== TOPICS.CREATOR_PATH_ORDER_COMPLETED) {
+    throw new Error('Invalid payment.creator-path.order.completed.v1 event envelope');
+  }
+  const data = CreatorPathOrderCompletedSchema.safeParse(parsed.data.data);
+  if (!data.success) throw new Error('Invalid Creator Path completion payload');
+  await handleCreatorPathOrderCompletedEvent({ data: data.data, trace_id: parsed.data.trace_id });
 }
 
 export function startKafkaConsumers(): Promise<void> {
@@ -72,15 +98,21 @@ export function startKafkaConsumers(): Promise<void> {
         TOPICS.PAYMENT_ORDER_COMPLETED_RETRY_5S,
         TOPICS.PAYMENT_ORDER_COMPLETED_RETRY_30S,
         TOPICS.PAYMENT_ORDER_COMPLETED_RETRY_1M,
+        TOPICS.CREATOR_PATH_ORDER_COMPLETED,
+        TOPICS.CREATOR_PATH_ORDER_COMPLETED_RETRY_5S,
+        TOPICS.CREATOR_PATH_ORDER_COMPLETED_RETRY_30S,
+        TOPICS.CREATOR_PATH_ORDER_COMPLETED_RETRY_1M,
       ];
 
       await consumeTopicRoutes(nextConsumer, nextProducer, {
         routes: topics.map((topic) => ({
           topic,
           consumerId: HANDLER_GROUP,
-          schema: PaymentOrderCompletedSchema,
-          retry: PAYMENT_ORDER_COMPLETED_RETRY,
-          handler: handlePaymentOrderCompletedEvent,
+          schema: topic.startsWith('payment.creator-path.order.completed') ? CreatorPathOrderCompletedSchema : PaymentOrderCompletedSchema,
+          retry: topic.startsWith('payment.creator-path.order.completed') ? CREATOR_PATH_ORDER_COMPLETED_RETRY : PAYMENT_ORDER_COMPLETED_RETRY,
+          handler: topic.startsWith('payment.creator-path.order.completed')
+            ? (event: { data: CreatorPathOrderCompletedEvent; trace_id: string }) => handleCreatorPathOrderCompletedEvent(event)
+            : (event: { data: PaymentOrderCompletedEvent; trace_id: string }) => handlePaymentOrderCompletedEvent(event),
           onError: (err) => logger.error({ err, topic }, 'Payment earnings consumer failed'),
         })),
         partitionsConsumedConcurrently: topics.length,

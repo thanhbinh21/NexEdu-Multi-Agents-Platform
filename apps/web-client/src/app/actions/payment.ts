@@ -1,6 +1,7 @@
 'use server';
 
 import { callApi } from '@/lib/server/api-client';
+import type { CreatorPathPurchaseQuoteDto } from '@lms/types';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -9,8 +10,22 @@ export type OrderStatus = 'PENDING' | 'COMPLETED' | 'FAILED' | 'EXPIRED' | 'REFU
 export interface OrderDto {
   id: string;
   userId: string;
-  courseId: string;
+  courseId: string | null;
   courseTitle?: string | null;
+  productType?: 'COURSE' | 'CREATOR_PATH';
+  creatorPathId?: string | null;
+  creatorPathSlug?: string | null;
+  productTitle?: string | null;
+  lines?: Array<{
+    lineId: string;
+    contentId: string;
+    courseVersionId: string;
+    contentTitle: string;
+    contentSlug: string | null;
+    unitPrice: number;
+    chargedAmount: number;
+    accessAtQuote: 'NEW' | 'ALREADY_OWNED';
+  }>;
   amount: number;
   currency: string;
   status: OrderStatus;
@@ -41,12 +56,16 @@ export interface CreateOrderResult {
   paymentInfo: PaymentInfo;
   amount: number;
   currency: string;
+  productType?: 'COURSE' | 'CREATOR_PATH';
+  creatorPathId?: string | null;
 }
 
 export interface ContinuePaymentResult {
   action: 'PAY' | 'LEARN';
   orderId: string;
-  courseId: string;
+  courseId: string | null;
+  productType?: 'COURSE' | 'CREATOR_PATH';
+  creatorPathId?: string | null;
   paymentInfo: PaymentInfo | null;
   amount: number;
   currency: string;
@@ -64,6 +83,17 @@ export async function createOrderAction(courseId: string) {
     },
     true,
   );
+}
+
+export async function getCreatorPathQuoteAction(pathId: string) {
+  return callApi<CreatorPathPurchaseQuoteDto>(`/payment/api/creator-paths/${encodeURIComponent(pathId)}/quote`, { method: 'GET' }, true);
+}
+
+export async function createCreatorPathOrderAction(pathId: string, quoteId: string) {
+  return callApi<CreateOrderResult>(`/payment/api/creator-paths/${encodeURIComponent(pathId)}/orders`, {
+    method: 'POST',
+    body: JSON.stringify({ quoteId }),
+  }, true);
 }
 
 /** Xem chi tiet mot order. */

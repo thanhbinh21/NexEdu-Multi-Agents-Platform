@@ -30,10 +30,10 @@ describe('ReconciliationService bounded scan', () => {
     const prisma = {
       order: {
         findMany: vi.fn().mockResolvedValue([{
-          id: 'scanned-order', userId: 'student-1', courseId: 'course-1', courseVersionId: 'version-1', instructorId: 'creator-1',
+          id: 'scanned-order', userId: 'student-1', productType: 'COURSE', courseId: 'course-1', courseVersionId: 'version-1', instructorId: 'creator-1',
           amount: { toString: () => '1000' }, currency: 'VND', status: 'COMPLETED', paidAt: null, providerTransactionId: null,
         }, {
-          id: 'outside-scan', userId: 'student-2', courseId: 'course-2', courseVersionId: 'version-2', instructorId: 'creator-2',
+          id: 'outside-scan', userId: 'student-2', productType: 'COURSE', courseId: 'course-2', courseVersionId: 'version-2', instructorId: 'creator-2',
           amount: { toString: () => '1000' }, currency: 'VND', status: 'COMPLETED', paidAt: null, providerTransactionId: null,
         }]),
       },

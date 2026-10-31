@@ -14,6 +14,7 @@ const ALLOWED_ROUTE_ROOTS = [
   '/qa',
   '/support',
   '/courses',
+  '/creator-paths',
   '/certificates',
 ];
 const ALLOWED_EXACT_ROUTES = ['/creator/apply', '/creator/status'];

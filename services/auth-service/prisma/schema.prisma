@@ -30,11 +30,12 @@ model User {
   refreshTokens       RefreshToken[]
   authSessions        AuthSession[]
   passwordResetTokens PasswordResetToken[]
-  authChallenges      AuthChallenge[]
-  oauthIdentities     GoogleOAuthIdentity[]
-  oauthStates         GoogleOAuthState[]
-  oauthHandoffs       GoogleOAuthHandoff[]
-  creatorCredential   CreatorCredential?
+  authChallenges     AuthChallenge[]
+  oauthIdentities    GoogleOAuthIdentity[]
+  oauthStates        GoogleOAuthState[]
+  oauthHandoffs      GoogleOAuthHandoff[]
+  creatorCredential  CreatorCredential?
+  creatorAccessRequest CreatorAccessRequest?
 
   @@map("users")
 }
@@ -284,39 +285,40 @@ model SupportCaseEvent {
 }
 
 model InstructorRequest {
-  id                   String    @id @default(uuid())
-  userId               String    @map("user_id")
-  requestType          String    @default("APPLICATION") @map("request_type")
-  fullName             String    @map("full_name")
-  phone                String
-  email                String
-  dateOfBirth          DateTime? @map("date_of_birth")
-  address              String?
-  expertise            String
-  specialization       String
-  experienceYears      Int       @map("experience_years")
-  currentJob           String?   @map("current_job")
-  bio                  String
-  github               String?
-  linkedin             String?
-  website              String?
-  youtube              String?
-  cvFile               String?   @map("cv_file")
-  certificateFile      String?   @map("certificate_file")
-  cvMediaId            String?   @map("cv_media_id")
-  certificateMediaId   String?   @map("certificate_media_id")
-  identityCard         String?   @map("identity_card")
-  avatar               String?
-  professionalEvidence Json?     @map("professional_evidence")
-  courseTitle          String?   @map("course_title")
-  courseCategory       String?   @map("course_category")
-  courseDescription    String?   @map("course_description")
-  targetStudents       String?   @map("target_students")
-  status               String    @default("pending")
-  reviewedBy           String?   @map("reviewed_by")
-  reviewedAt           DateTime? @map("reviewed_at")
-  createdAt            DateTime  @default(now()) @map("created_at")
-  rejectionReason      String?   @map("rejection_reason")
+  id                String    @id @default(uuid())
+  userId            String    @map("user_id")
+  requestType       String    @default("APPLICATION") @map("request_type")
+  fullName          String    @map("full_name")
+  phone             String
+  email             String
+  dateOfBirth       DateTime? @map("date_of_birth")
+  address           String?
+  expertise         String
+  specialization    String
+  experienceYears   Int       @map("experience_years")
+  currentJob        String?   @map("current_job")
+  bio               String
+  github            String?
+  linkedin          String?
+  website           String?
+  youtube           String?
+  cvFile            String?   @map("cv_file")
+  certificateFile   String?   @map("certificate_file")
+  cvMediaId         String?   @map("cv_media_id")
+  certificateMediaId String?  @map("certificate_media_id")
+  supportingDocumentMediaIds String[] @default([]) @map("supporting_document_media_ids")
+  identityCard      String?   @map("identity_card")
+  avatar            String?
+  professionalEvidence Json?  @map("professional_evidence")
+  courseTitle       String?   @map("course_title")
+  courseCategory    String?   @map("course_category")
+  courseDescription String?   @map("course_description")
+  targetStudents    String?   @map("target_students")
+  status            String    @default("pending")
+  reviewedBy        String?   @map("reviewed_by")
+  reviewedAt        DateTime? @map("reviewed_at")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  rejectionReason   String?   @map("rejection_reason")
 
   @@index([userId])
   @@index([status])
@@ -344,6 +346,32 @@ model CreatorCredential {
   @@index([status])
   @@index([effectiveAt])
   @@map("creator_credentials")
+}
+
+model CreatorAccessRequest {
+  id                    String   @id @default(uuid())
+  email                 String   @unique
+  status                String   @default("PENDING")
+  reviewedBy            String?  @map("reviewed_by")
+  reviewedAt            DateTime? @map("reviewed_at")
+  rejectionReason       String?  @map("rejection_reason")
+  invitationCodeHash    String?  @map("invitation_code_hash")
+  invitationVersion     Int      @default(0) @map("invitation_version")
+  invitationAttemptCount Int    @default(0) @map("invitation_attempt_count")
+  invitationExpiresAt   DateTime? @map("invitation_expires_at")
+  invitationUsedAt      DateTime? @map("invitation_used_at")
+  emailDeliveryStatus   String   @default("NOT_SENT") @map("email_delivery_status")
+  emailDeliveryMessageId String? @map("email_delivery_message_id")
+  emailDeliveryError    String?  @map("email_delivery_error")
+  userId                String?  @unique @map("user_id")
+  createdAt             DateTime @default(now()) @map("created_at")
+  updatedAt             DateTime @updatedAt @map("updated_at")
+
+  user                  User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt(sort: Desc)])
+  @@index([emailDeliveryStatus, updatedAt])
+  @@map("creator_access_requests")
 }
 
 /// Append-only decision history for suspension, revocation and reinstatement.

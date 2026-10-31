@@ -11,7 +11,7 @@ import { scheduleTask } from '@/lib/schedule-task';
 
 type QaScope = 'LESSON' | 'COURSE';
 
-export function QaPanel({ courseId, lessonId, supportEnabled }: { courseId: string; lessonId: string; supportEnabled: boolean }) {
+export function QaPanel({ courseId, lessonId, supportEnabled, contentMode = false }: { courseId: string; lessonId: string; supportEnabled: boolean; contentMode?: boolean }) {
   const [questions, setQuestions] = useState<QaQuestion[]>([]);
   const [faqs, setFaqs] = useState<CourseFaqDto[]>([]);
   const [title, setTitle] = useState('');
@@ -22,12 +22,28 @@ export function QaPanel({ courseId, lessonId, supportEnabled }: { courseId: stri
   const [reportReasons, setReportReasons] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const [faqLoading, setFaqLoading] = useState(true);
+  const [faqLoadError, setFaqLoadError] = useState('');
   const requestKeys = useRef(new Map<string, string>());
 
   const loadFaqs = useCallback(async () => {
-    const result = await listCourseFaqsAction(courseId);
-    if (result.success && result.data) setFaqs(result.data);
-    else setMessage(result.message || 'Không thể tải FAQ. Hãy thử lại.');
+    setFaqLoading(true);
+    setFaqLoadError('');
+    try {
+      const result = await listCourseFaqsAction(courseId);
+      if (result.success && result.data) setFaqs(result.data);
+      else {
+        const error = result.message || 'Không thể tải FAQ. Hãy thử lại.';
+        setFaqLoadError(error);
+        setMessage(error);
+      }
+    } catch {
+      const error = 'Không thể tải FAQ. Hãy thử lại.';
+      setFaqLoadError(error);
+      setMessage(error);
+    } finally {
+      setFaqLoading(false);
+    }
   }, [courseId]);
 
   const loadQuestions = useCallback(async (query = '') => {
@@ -82,16 +98,26 @@ export function QaPanel({ courseId, lessonId, supportEnabled }: { courseId: stri
     if (result.success) setReportReasons((current) => ({ ...current, [faqId]: '' }));
   };
 
-  return (
+  if (contentMode && !supportEnabled && faqLoading) return null;
+  if (contentMode && !supportEnabled && faqs.length === 0) {
+    return faqLoadError ? (
+      <p role="status" className="mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-2 px-4 text-sm text-muted-foreground">
+        {faqLoadError}
+        <Button type="button" size="sm" variant="outline" onClick={() => void loadFaqs()}>Thử lại</Button>
+      </p>
+    ) : null;
+  }
+
+  const panel = (
     <section className="space-y-5 rounded-2xl border border-slate-200 bg-white px-4 py-5 shadow-sm sm:px-6" aria-labelledby="course-learning-support-title">
       <header>
-        <h2 id="course-learning-support-title" className="flex items-center gap-2 text-base font-bold text-slate-800"><MessageCircle className="size-5 text-primary" /> Hỏi đáp và câu trả lời thường gặp</h2>
-        <p className="mt-1 text-xs text-muted-foreground">FAQ và thảo luận chỉ hiển thị cho học viên đang có quyền truy cập khóa học này.</p>
+        <h2 id="course-learning-support-title" className="flex items-center gap-2 text-base font-bold text-slate-800"><MessageCircle className="size-5 text-primary" /> {contentMode ? 'Hỏi đáp và FAQ' : 'Hỏi đáp và câu trả lời thường gặp'}</h2>
+        <p className="mt-1 text-xs text-muted-foreground">FAQ và thảo luận chỉ hiển thị cho học viên đang có quyền truy cập {contentMode ? 'Content này' : 'khóa học này'}.</p>
       </header>
 
-      <div className="space-y-3" aria-labelledby="course-faq-heading">
+      {(!contentMode || faqs.length > 0) ? <div className="space-y-3" aria-labelledby="course-faq-heading">
         <div className="flex items-center justify-between gap-3">
-          <h3 id="course-faq-heading" className="font-semibold text-slate-800">FAQ của khóa học</h3>
+          <h3 id="course-faq-heading" className="font-semibold text-slate-800">FAQ của {contentMode ? 'Content' : 'khóa học'}</h3>
           <span className="rounded-full bg-primary/10 px-2.5 py-1 text-xs font-semibold text-primary">{faqs.length}</span>
         </div>
         {faqs.length === 0 ? <p className="rounded-xl bg-slate-50 px-4 py-3 text-sm text-muted-foreground">Creator chưa ghim câu trả lời thường gặp cho phiên bản này.</p> : (
@@ -111,9 +137,9 @@ export function QaPanel({ courseId, lessonId, supportEnabled }: { courseId: stri
             ))}
           </div>
         )}
-      </div>
+      </div> : null}
 
-      {!supportEnabled && (
+      {!contentMode && !supportEnabled && (
         <div role="status" aria-label="Trạng thái hỏi đáp" className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700">
           <p className="font-semibold">Phiên bản khóa học này chưa bao gồm Q&A cùng Creator.</p>
           <p className="mt-1 text-muted-foreground">Bạn vẫn có thể đọc FAQ ở trên. Câu hỏi mới chỉ mở trên phiên bản mà Creator đã bật Q&A.</p>
@@ -124,14 +150,14 @@ export function QaPanel({ courseId, lessonId, supportEnabled }: { courseId: stri
         <div className="space-y-4 border-t border-slate-200 pt-5">
           <div>
             <h3 className="font-semibold text-slate-800">Hỏi đáp cùng Creator</h3>
-            <p className="mt-1 text-xs text-muted-foreground">Tìm câu hỏi đã có trước khi tạo câu hỏi mới. Câu hỏi và trả lời được giới hạn trong CourseVersion bạn đã ghi danh.</p>
+            <p className="mt-1 text-xs text-muted-foreground">Tìm câu hỏi đã có trước khi tạo câu hỏi mới. Câu hỏi và trả lời được giới hạn trong {contentMode ? 'phiên bản Content' : 'CourseVersion'} bạn đã ghi danh.</p>
           </div>
           <form className="flex flex-col gap-2 sm:flex-row" onSubmit={(event) => { event.preventDefault(); void loadQuestions(search); }}>
-            <Input aria-label="Tìm câu hỏi trong khóa học" value={search} onChange={(event) => setSearch(event.target.value)} maxLength={120} placeholder="Tìm trong tiêu đề và nội dung" />
+            <Input aria-label={`Tìm câu hỏi trong ${contentMode ? 'Content' : 'khóa học'}`} value={search} onChange={(event) => setSearch(event.target.value)} maxLength={120} placeholder="Tìm trong tiêu đề và nội dung" />
             <label className="sr-only" htmlFor="qa-search-scope">Phạm vi tìm kiếm</label>
             <select id="qa-search-scope" className="h-10 rounded-lg border border-input bg-background px-3 text-sm" value={scope} onChange={(event) => setScope(event.target.value as QaScope)}>
               <option value="LESSON">Bài học này</option>
-              <option value="COURSE">Toàn khóa học</option>
+              <option value="COURSE">{contentMode ? 'Toàn Content' : 'Toàn khóa học'}</option>
             </select>
             <Button type="submit" variant="outline"><Search className="mr-2 size-4" />Tìm</Button>
           </form>
@@ -160,5 +186,16 @@ export function QaPanel({ courseId, lessonId, supportEnabled }: { courseId: stri
       )}
       {message && <p role="status" className="text-xs text-slate-700">{message}</p>}
     </section>
+  );
+
+  if (!contentMode) return panel;
+
+  return (
+    <details className="mx-auto w-full max-w-5xl px-4">
+      <summary className="cursor-pointer rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-semibold text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        Hỏi đáp{faqs.length > 0 ? ` · ${faqs.length} FAQ` : ''}{supportEnabled ? ' · Q&A' : ''}
+      </summary>
+      <div className="pt-3">{panel}</div>
+    </details>
   );
 }

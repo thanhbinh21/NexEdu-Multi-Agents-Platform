@@ -32,6 +32,41 @@ type CourseEnrollmentSignal = {
   createdAt: string;
 };
 
+type CreatorPathEntitlementSnapshot = {
+  orderId: string;
+  userId: string;
+  pathId: string;
+  pathRevision: number;
+  pathFingerprint: string;
+  manifest: unknown;
+  entitlementSources: Array<{
+    sourceLineId: string;
+    courseVersionId: string | null;
+    revokedAt: string | null;
+    enrollment: { userId: string; courseId: string; courseVersionId: string | null; revokedAt: string | null };
+  }>;
+};
+
+type CreatorPathPaymentOrder = {
+  id: string;
+  userId: string;
+  creatorPathId: string | null;
+  instructorId: string;
+  productTitle: string | null;
+  purchaseManifest: unknown;
+  amount: { toString(): string };
+  currency: string;
+  status: 'COMPLETED' | 'REFUNDED';
+  paidAt: Date | null;
+  providerTransactionId: string | null;
+  lines: Array<{
+    lineId: string;
+    contentId: string;
+    courseVersionId: string;
+    accessAtQuote: string;
+  }>;
+};
+
 type Candidate = {
   invariantKey: string;
   invariantType: string;
@@ -64,14 +99,19 @@ export class ReconciliationService {
   async scan(traceId: string, limit = 1000) {
     const effectiveLimit = Math.min(Math.max(limit, 1), 5_000);
     const orders = await this.prisma.order.findMany({
-      where: { status: { in: ['COMPLETED', 'REFUNDED'] } },
+      where: { productType: { in: ['COURSE', 'CREATOR_PATH'] }, status: { in: ['COMPLETED', 'REFUNDED'] } },
       orderBy: { createdAt: 'asc' },
       take: effectiveLimit + 1,
       select: {
         id: true,
         userId: true,
+        productType: true,
         courseId: true,
         courseVersionId: true,
+        creatorPathId: true,
+        productTitle: true,
+        purchaseManifest: true,
+        lines: { select: { lineId: true, contentId: true, courseVersionId: true, accessAtQuote: true } },
         instructorId: true,
         amount: true,
         currency: true,
@@ -82,10 +122,12 @@ export class ReconciliationService {
     });
     const truncated = orders.length > effectiveLimit;
     const scannedOrders = orders.slice(0, effectiveLimit);
+    const courseOrders = scannedOrders.filter((order) => order.productType === 'COURSE');
+    const creatorPathOrders = scannedOrders.filter((order) => order.productType === 'CREATOR_PATH') as CreatorPathPaymentOrder[];
 
     const learningEnrollments = await this.fetchSnapshots<LearningEnrollment>(
       `${LEARNING_SERVICE_URL}/internal/reconciliation/enrollments`,
-      scannedOrders.map((order) => order.id),
+      courseOrders.map((order) => order.id),
       traceId,
     );
     const courseSignals = await this.fetchSnapshots<CourseEnrollmentSignal>(
@@ -93,13 +135,20 @@ export class ReconciliationService {
       learningEnrollments.map((enrollment) => enrollment.orderId),
       traceId,
     );
+    const creatorPathSnapshots = await this.fetchSnapshots<CreatorPathEntitlementSnapshot>(
+      `${LEARNING_SERVICE_URL}/internal/reconciliation/creator-path-orders`,
+      creatorPathOrders.map((order) => order.id),
+      traceId,
+    );
 
     const enrollmentByOrderId = new Map(learningEnrollments.map((row) => [row.orderId, row]));
     const signalByOrderId = new Map(courseSignals.map((row) => [row.orderId, row]));
     const candidates = new Map<string, Candidate>();
 
-    for (const order of scannedOrders) {
-      const payment = serializePaymentOrder(order);
+    for (const order of courseOrders) {
+      const courseId = order.courseId;
+      if (!courseId) continue;
+      const payment = serializePaymentOrder({ ...order, courseId });
       const enrollment = enrollmentByOrderId.get(order.id);
       const paymentEvidenceHash = hashEvidence({
         orderId: order.id,
@@ -115,7 +164,7 @@ export class ReconciliationService {
       });
 
       if (!enrollment) {
-        const expectedTestFixture = order.userId.startsWith('p2-') || order.courseId.startsWith('b200');
+        const expectedTestFixture = order.userId.startsWith('p2-') || courseId.startsWith('b200');
         const expectedRefund = order.status === 'REFUNDED';
         addCandidate(candidates, {
           invariantKey: `payment-order:${order.id}:enrollment`,
@@ -179,11 +228,56 @@ export class ReconciliationService {
       }
     }
 
+    const creatorPathSnapshotByOrderId = new Map(creatorPathSnapshots.map((row) => [row.orderId, row]));
+    for (const order of creatorPathOrders) {
+      const findingKey = `payment-path-order:${order.id}:entitlement`;
+      const payment = {
+        id: order.id,
+        userId: order.userId,
+        creatorPathId: order.creatorPathId,
+        instructorId: order.instructorId,
+        productTitle: order.productTitle,
+        purchaseManifest: order.purchaseManifest,
+        amount: order.amount.toString(),
+        currency: order.currency,
+        status: order.status,
+        paidAt: order.paidAt?.toISOString() ?? null,
+        providerTransactionId: order.providerTransactionId,
+        lines: order.lines,
+      };
+      const learning = creatorPathSnapshotByOrderId.get(order.id) ?? null;
+      const evidenceHash = hashEvidence({ payment, learning, authoritative: true });
+      let classification: string | null = null;
+      if (order.status === 'COMPLETED') {
+        if (!learning) {
+          classification = 'MISSING_PATH_MANIFEST';
+        } else if (!matchesCreatorPathManifest(order, learning)) {
+          classification = 'PATH_MANIFEST_MISMATCH';
+        } else if (hasMissingActivePathEntitlements(order, learning)) {
+          classification = 'MISSING_PATH_ENTITLEMENT';
+        }
+      } else if (learning?.entitlementSources.some((source) => !source.revokedAt)) {
+        classification = 'REFUNDED_PATH_WITH_ACTIVE_ENTITLEMENT';
+      }
+      if (classification) {
+        addCandidate(candidates, {
+          invariantKey: findingKey,
+          invariantType: 'PATH_ENTITLEMENT',
+          ownerService: 'learning-service',
+          severity: 'HIGH',
+          classification,
+          documented: false,
+          snapshot: { payment, learning, paymentEvidenceHash: evidenceHash },
+        });
+      }
+    }
+
     const resolvedFindingKeys = new Map<string, Set<string>>([
       ['ORDER_ENROLLMENT', new Set<string>()],
       ['ENROLLMENT_SIGNAL', new Set<string>()],
+      ['PATH_ENTITLEMENT', new Set<string>()],
     ]);
-    for (const order of scannedOrders) {
+    for (const order of courseOrders) {
       const enrollment = enrollmentByOrderId.get(order.id);
       const orderFindingKey = `payment-order:${order.id}:enrollment`;
       if (!candidates.has(orderFindingKey)) resolvedFindingKeys.get('ORDER_ENROLLMENT')!.add(orderFindingKey);
@@ -199,6 +293,10 @@ export class ReconciliationService {
         const signalFindingKey = `learning-enrollment:${enrollment!.id}:course-signal`;
         if (!candidates.has(signalFindingKey)) resolvedFindingKeys.get('ENROLLMENT_SIGNAL')!.add(signalFindingKey);
       }
+    }
+    for (const order of creatorPathOrders) {
+      const key = `payment-path-order:${order.id}:entitlement`;
+      if (!candidates.has(key)) resolvedFindingKeys.get('PATH_ENTITLEMENT')!.add(key);
     }
 
     const now = new Date();
@@ -277,6 +375,7 @@ export class ReconciliationService {
       truncated,
       checkedEnrollments: learningEnrollments.length,
       checkedSignals: courseSignals.length,
+      checkedCreatorPathOrders: creatorPathOrders.length,
       activeFindings: persisted.filter((row) => row.status === 'OPEN').length,
       documentedExpected: persisted.filter((row) => row.status === 'DOCUMENTED' || row.status === 'RESOLVED').length,
       clearedFindings: stale.length,
@@ -432,6 +531,45 @@ function serializePaymentOrder(order: {
     paidAt: order.paidAt?.toISOString() || null,
     providerTransactionId: order.providerTransactionId,
   };
+}
+
+function matchesCreatorPathManifest(order: CreatorPathPaymentOrder, learning: CreatorPathEntitlementSnapshot): boolean {
+  const quote = asRecord(order.purchaseManifest);
+  const manifest = asRecord(learning.manifest);
+  const entries = Array.isArray(manifest.entries) ? manifest.entries.map(asRecord) : [];
+  if (!order.creatorPathId || learning.userId !== order.userId || learning.pathId !== order.creatorPathId
+    || learning.pathRevision !== quote.pathRevision || learning.pathFingerprint !== quote.pathFingerprint
+    || manifest.pathId !== order.creatorPathId || manifest.pathRevision !== quote.pathRevision
+    || manifest.pathFingerprint !== quote.pathFingerprint || manifest.sourceOrderId !== order.id
+    || entries.length !== order.lines.length) return false;
+
+  const expectedSourceLineIds = new Set<string>();
+  for (const line of order.lines) {
+    const entry = entries.find((candidate) => candidate.contentId === line.contentId
+      && candidate.requestedCourseVersionId === line.courseVersionId);
+    if (!entry) return false;
+    const source = asRecord(entry.source);
+    if (line.accessAtQuote === 'ALREADY_OWNED') {
+      if (entry.accessAtPurchase !== 'ALREADY_OWNED' || source.kind === 'PATH_ORDER') return false;
+      continue;
+    }
+    if (line.accessAtQuote !== 'NEW' || entry.accessAtPurchase !== 'GRANTED'
+      || source.kind !== 'PATH_ORDER' || source.id !== order.id || typeof source.lineId !== 'string') return false;
+    expectedSourceLineIds.add(source.lineId);
+  }
+  return expectedSourceLineIds.size === order.lines.filter((line) => line.accessAtQuote === 'NEW').length
+    && learning.entitlementSources.every((source) => expectedSourceLineIds.has(source.sourceLineId));
+}
+
+function hasMissingActivePathEntitlements(order: CreatorPathPaymentOrder, learning: CreatorPathEntitlementSnapshot): boolean {
+  for (const line of order.lines.filter((candidate) => candidate.accessAtQuote === 'NEW')) {
+    const source = learning.entitlementSources.find((candidate) => candidate.sourceLineId === line.lineId);
+    if (!source || source.revokedAt || source.enrollment.revokedAt
+      || source.courseVersionId !== line.courseVersionId
+      || source.enrollment.userId !== order.userId || source.enrollment.courseId !== line.contentId
+      || source.enrollment.courseVersionId !== line.courseVersionId) return true;
+  }
+  return false;
 }
 
 function asRecord(value: unknown): Record<string, unknown> {

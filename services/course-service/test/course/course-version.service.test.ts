@@ -184,6 +184,84 @@ describe('Course publish preflight', () => {
       .toThrow('Content-first completion is only available for free courses');
   });
 
+  it('publishes paid Creator Content with one article lesson and no certificate eligibility', () => {
+    const content = {
+      ...course,
+      creatorResourceKind: 'CONTENT',
+      price: 49000,
+      draftPrice: 49000,
+      authoringDraft: { creatorContentFormat: 'ARTICLE' },
+      chapters: [{
+        ...course.chapters[0],
+        lessons: [{ ...course.chapters[0].lessons[0], type: 'ARTICLE', isFree: false }],
+      }],
+    };
+    const contentOnly = {
+      ...input,
+      promise: { ...input.promise, outcomes: [] },
+      completionMode: 'CONTENT_ONLY' as const,
+      requiredAssessmentKeys: [],
+      outcomeMappings: [],
+    };
+
+    const snapshot = buildPublishedSnapshot(content as any, contentOnly);
+
+    expect(snapshot.sections).toHaveLength(1);
+    expect(snapshot.sections[0].lessons).toMatchObject([{ type: 'ARTICLE', isFree: false, completionRule: { type: 'ACKNOWLEDGE' } }]);
+    expect(snapshot.completionPolicy).toMatchObject({
+      schemaVersion: 2,
+      completionMode: 'CONTENT_ONLY',
+      certificateEligible: false,
+    });
+  });
+
+  it('pins a private PDF primary lesson and its practice in the published Content version', () => {
+    const contentDocument = {
+      title: 'Retry foundations',
+      description: 'Read the private PDF and check the practical steps.',
+      priceVnd: 49000,
+      lesson: {
+        stableLessonKey: 'lesson:stale-creator-key', title: 'Retry safely', format: 'ARTICLE',
+        source: { kind: 'PDF', mediaAssetId: '11111111-1111-4111-8111-111111111111', filename: 'retry-guide.pdf' },
+      },
+      practice: [{
+        key: 'practice-retry', title: 'Bounded retry', prompt: 'Choose a retry limit for this request.',
+        successCriteria: ['Set a maximum number of attempts'], hint: 'Consider the request deadline.', solution: 'Use a small fixed cap.', order: 0,
+      }],
+    };
+    const content = {
+      ...course,
+      creatorResourceKind: 'CONTENT',
+      price: 49000,
+      draftPrice: 49000,
+      authoringDraft: { creatorContentFormat: 'ARTICLE', creatorContentDocument: contentDocument },
+      chapters: [{ ...course.chapters[0], lessons: [{ ...course.chapters[0].lessons[0], content: null, isFree: false }] }],
+    };
+    const contentOnly = { ...input, promise: { ...input.promise, outcomes: [] }, completionMode: 'CONTENT_ONLY' as const, requiredAssessmentKeys: [], outcomeMappings: [] };
+
+    const snapshot = buildPublishedSnapshot(content as any, contentOnly);
+
+    expect(snapshot.creatorContentDocument).toMatchObject({
+      title: contentDocument.title,
+      description: course.description,
+      priceVnd: contentDocument.priceVnd,
+      lesson: {
+        stableLessonKey: 'lesson:lesson-1',
+        title: contentDocument.lesson.title,
+        source: { kind: 'PDF', mediaAssetId: contentDocument.lesson.source.mediaAssetId, filename: 'retry-guide.pdf' },
+      },
+      practice: [{
+        key: 'practice-retry',
+        prompt: contentDocument.practice[0].prompt,
+        successCriteria: contentDocument.practice[0].successCriteria,
+        hint: contentDocument.practice[0].hint,
+        solution: contentDocument.practice[0].solution,
+        order: 0,
+      }],
+    });
+    expect(snapshot.sections[0].lessons[0]).toMatchObject({ type: 'ARTICLE', isFree: false, content: null });
+  });
+
   it('keeps a legacy one-lesson paid course on its assessed policy and assessment binding', () => {
     const snapshot = buildPublishedSnapshot({ ...course, price: 100000 } as any, input);
     expect(snapshot.completionPolicy).toMatchObject({ schemaVersion: 1, requiredAssessmentKeys: ['assessment-1'] });
@@ -241,6 +319,38 @@ describe('Course publish preflight', () => {
     expect(result).toMatchObject({ ready: true, lessonCount: 1, assessmentCount: 1 });
     expect(result.sourceFingerprint).toMatch(/^[a-f0-9]{64}$/);
     expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('requires a ready private Course-bound DOCUMENT before publishing a PDF Content lesson', async () => {
+    const pdfId = '11111111-1111-4111-8111-111111111111';
+    const content = {
+      ...course,
+      creatorResourceKind: 'CONTENT',
+      price: 49000,
+      draftPrice: 49000,
+      instructorId: 'creator-1',
+      authoringDraft: {
+        creatorContentFormat: 'ARTICLE',
+        creatorContentDocument: {
+          title: course.title, description: 'Read this PDF and apply the example.', priceVnd: 49000,
+          lesson: { stableLessonKey: 'lesson:lesson-1', title: 'Retry safely', format: 'ARTICLE', source: { kind: 'PDF', mediaAssetId: pdfId, filename: 'guide.pdf' } },
+          practice: [],
+        },
+      },
+      chapters: [{ ...course.chapters[0], lessons: [{ ...course.chapters[0].lessons[0], content: null, isFree: false }] }],
+    };
+    const prisma = prismaMock();
+    prisma.course.findUnique.mockResolvedValue(content);
+    mocks.fetchInternalMediaReadiness.mockResolvedValueOnce(new Map([[pdfId, {
+      id: pdfId, type: 'DOCUMENT', status: 'UPLOADED', courseId: 'course-1', lessonId: null,
+      uploaderId: 'creator-1', accessClass: 'COURSE_CONTENT',
+    }]]));
+    const contentOnly = { ...input, promise: { ...input.promise, outcomes: [] }, completionMode: 'CONTENT_ONLY' as const, requiredAssessmentKeys: [], outcomeMappings: [] };
+
+    const result = await new CourseVersionService(prisma as any).preflight('course-1', contentOnly);
+
+    expect(result.ready).toBe(true);
+    expect(mocks.fetchInternalMediaReadiness).toHaveBeenCalledWith([pdfId], undefined);
   });
 
   it('blocks the same missing assessment item in preflight and publish without creating a version', async () => {

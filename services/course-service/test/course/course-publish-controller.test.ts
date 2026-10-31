@@ -47,9 +47,38 @@ describe('Course publish command', () => {
   });
 
   it.each([
-    { price: 0, isFree: true, key: '11111111-1111-4111-8111-111111111111' },
-    { price: 29000, isFree: false, key: '22222222-2222-4222-8222-222222222222' },
-  ])('creates a SINGLE_VIDEO container with preview access matching price $price and replays its key', async ({ price, isFree, key }) => {
+    {
+      title: 'Text Content',
+      source: { kind: 'TEXT', body: '<p>Readable lesson content</p>' },
+    },
+    {
+      title: 'PDF Content',
+      source: { kind: 'PDF', mediaAssetId: '123e4567-e89b-42d3-a456-426614174000', filename: 'lesson.pdf' },
+    },
+  ])('accepts the primary $title body from a Creator Content snapshot', async ({ title, source }) => {
+    prisma.lesson.findMany.mockResolvedValue([{ id: 'primary', title, content: null, sourceType: 'TEXT', mediaAssetId: null }]);
+    const courseContext = {
+      creatorResourceKind: 'CONTENT',
+      authoringDraft: {
+        creatorContentDocument: {
+          title,
+          description: 'A valid description for this lesson.',
+          priceVnd: 0,
+          lesson: { stableLessonKey: 'lesson:primary', title, format: 'ARTICLE', source },
+          practice: [],
+        },
+      },
+    };
+
+    const guard = await (controller as any).computePublishGuard('course-1', 'cover.jpg', 0, courseContext);
+
+    expect(guard.emptyArticleLessonTitles).toEqual([]);
+  });
+
+  it.each([
+    { creatorResourceKind: 'COURSE', body: { format: 'SINGLE_VIDEO', idempotencyKey: '11111111-1111-4111-8111-111111111111' } },
+    { creatorResourceKind: 'SKILL', body: { creatorResourceKind: 'SKILL', idempotencyKey: '22222222-2222-4222-8222-222222222222' } },
+  ])('does not allow Creator accounts to create a new $creatorResourceKind resource', async ({ body }) => {
     let stored: any = null;
     const tx = {
       course: {
@@ -72,19 +101,58 @@ describe('Course publish command', () => {
     };
     controller = new CourseController(prisma, publisher);
     const request = { headers: {}, params: {}, user: { userId: 'owner-1', userRole: 'CREATOR' },
-      body: { title: 'Retry budgets', description: 'A practical retry guide.', price, format: 'SINGLE_VIDEO', idempotencyKey: key },
+      body: { title: 'Retry budgets', description: 'A practical retry guide.', price: 0, ...body },
       query: {}, method: 'POST', url: '' };
+    const first = response();
+    await controller.createCourse(request as any, first);
+
+    expect(first.statusCode).toBe(403);
+    expect(first.body).toMatchObject({ success: false, code: 403 });
+    expect(tx.chapter.create).not.toHaveBeenCalled();
+    expect(tx.lesson.create).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { contentFormat: 'VIDEO' },
+    { contentFormat: 'ARTICLE' },
+  ] as const)('creates a flat $contentFormat Content draft with one primary lesson and idempotent replay', async ({ contentFormat }) => {
+    let stored: any = null;
+    const tx = {
+      course: {
+        create: vi.fn(async ({ data }: any) => (stored = {
+          ...data, draftPrice: null, totalLessons: 0, draftRevision: 0,
+          createdAt: new Date(), updatedAt: new Date(), status: 'DRAFT',
+        })),
+        update: vi.fn(async ({ data }: any) => { stored = { ...stored, ...data }; return stored; }),
+      },
+      chapter: { create: vi.fn(async ({ data }: any) => ({ ...data, id: 'chapter-1' })) },
+      lesson: { create: vi.fn(async ({ data }: any) => ({ ...data, id: 'lesson-1' })) },
+    };
+    const key = contentFormat === 'VIDEO' ? '33333333-3333-4333-8333-333333333333' : '44444444-4444-4444-8444-444444444444';
+    const findUnique = vi.fn(async () => stored);
+    prisma = {
+      course: { findUnique, findMany: vi.fn().mockResolvedValue([]) },
+      $transaction: vi.fn(async (callback: (client: typeof tx) => unknown) => callback(tx)),
+    };
+    controller = new CourseController(prisma, publisher);
+    const request = {
+      headers: {}, params: {}, user: { userId: 'owner-1', userRole: 'CREATOR' },
+      body: { title: 'HTTP basics', description: 'Learn the HTTP request lifecycle.', price: 0, creatorResourceKind: 'CONTENT', contentFormat, idempotencyKey: key },
+      query: {}, method: 'POST', url: '',
+    };
+
     const first = response();
     await controller.createCourse(request as any, first);
 
     expect(first.statusCode).toBe(201);
     expect(tx.chapter.create).toHaveBeenCalledTimes(1);
     expect(tx.lesson.create).toHaveBeenCalledTimes(1);
-    expect(tx.lesson.create.mock.calls[0][0].data.isFree).toBe(isFree);
+    expect(tx.lesson.create.mock.calls[0][0].data).toMatchObject({ isFree: true, content: null });
     expect(stored).toMatchObject({
       id: key,
+      creatorResourceKind: 'CONTENT',
       totalLessons: 1,
-      authoringDraft: { creatorContent: { format: 'SINGLE_VIDEO', primaryLessonKey: 'lesson:lesson-1', support: { mode: 'NONE' } } },
+      authoringDraft: { creatorContentFormat: contentFormat, completionPolicy: { completionMode: 'CONTENT_ONLY' } },
     });
 
     const retry = response();
@@ -92,10 +160,9 @@ describe('Course publish command', () => {
     expect(retry.statusCode).toBe(200);
     expect(tx.chapter.create).toHaveBeenCalledTimes(1);
     expect(tx.lesson.create).toHaveBeenCalledTimes(1);
-    const mismatchedPrice = response();
-    await controller.createCourse({ ...request, body: { ...request.body, price: price === 0 ? 29000 : 0 } } as any, mismatchedPrice);
-    expect(mismatchedPrice.statusCode).toBe(409);
-    expect(tx.chapter.create).toHaveBeenCalledTimes(1);
+    const mismatchedFormat = response();
+    await controller.createCourse({ ...request, body: { ...request.body, contentFormat: contentFormat === 'VIDEO' ? 'ARTICLE' : 'VIDEO' } } as any, mismatchedFormat);
+    expect(mismatchedFormat.statusCode).toBe(409);
   });
 
   it('does not allow a SINGLE_VIDEO draft update to drop its explicit format snapshot', async () => {
@@ -189,6 +256,9 @@ describe('Course publish command', () => {
     ]);
     expect(res.body.data.creatorContent.resources[1]).not.toHaveProperty('mediaAssetId');
     expect(res.body.data.completionPolicy).toMatchObject({ schemaVersion: 2, certificateEligible: false });
+    expect(res.body.data).not.toHaveProperty('authoringDraft');
+    expect(res.body.data).not.toHaveProperty('creatorContentDocument');
+    expect(res.body.data.chapters[0].lessons[0]).not.toHaveProperty('content');
     expect(prisma.course.findFirst).toHaveBeenCalledWith(expect.objectContaining({
       select: expect.objectContaining({
         versions: expect.objectContaining({ select: expect.objectContaining({ creatorContent: true }) }),
@@ -213,7 +283,7 @@ describe('Course publish command', () => {
     await controller.createCourse({
       headers: { 'x-trace-id': 'trace-category' },
       params: {},
-      user: { userId: 'owner-1', userRole: 'CREATOR' },
+      user: { userId: 'owner-1', userRole: 'ADMIN' },
       body: { title: 'Canonical category course', categoryId },
       query: {}, method: 'POST', url: '',
     } as any, res);
@@ -223,6 +293,26 @@ describe('Course publish command', () => {
     expect(prisma.course.create).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ categoryId }),
     }));
+  });
+
+  it.each(['COURSE', 'SKILL'] as const)('prevents Creators from creating new legacy %s resources', async (creatorResourceKind) => {
+    prisma.course.create = vi.fn();
+    const res = response();
+
+    await controller.createCourse({
+      headers: { 'x-trace-id': 'trace-creator-legacy-create' },
+      params: {},
+      user: { userId: 'owner-1', userRole: 'CREATOR' },
+      body: {
+        title: 'Legacy resource',
+        creatorResourceKind,
+        ...(creatorResourceKind === 'SKILL' ? { idempotencyKey: '55555555-5555-4555-8555-555555555555' } : {}),
+      },
+      query: {}, method: 'POST', url: '',
+    } as any, res);
+
+    expect(res.statusCode).toBe(403);
+    expect(prisma.course.create).not.toHaveBeenCalled();
   });
 
   it('returns lesson totals in the instructor course list projection', async () => {
@@ -250,8 +340,8 @@ describe('Course publish command', () => {
     expect(guard.emptyArticleLessonTitles).toEqual(['Empty article']);
   });
 
-  it('allows an eligible Creator to directly publish owned Courses and Skills after readiness', async () => {
-    for (const creatorResourceKind of ['COURSE', 'SKILL'] as const) {
+  it('allows an eligible Creator to directly publish owned Courses, Skills, and Content after readiness', async () => {
+    for (const creatorResourceKind of ['COURSE', 'SKILL', 'CONTENT'] as const) {
       const draft = {
         id: 'course-1', instructorId: 'owner-1', creatorResourceKind,
         thumbnail: 'cover.jpg', price: creatorResourceKind === 'COURSE' ? 99000 : 0, status: 'DRAFT',

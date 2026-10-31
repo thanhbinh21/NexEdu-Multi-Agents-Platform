@@ -10,6 +10,8 @@ const courseClientMock = vi.hoisted(() => ({
   getCourseById: vi.fn(),
   getLessonById: vi.fn(),
   getCourseVersionById: vi.fn(),
+  getCreatorPathPurchaseManifest: vi.fn(),
+  getCreatorContentCatalog: vi.fn(),
 }));
 
 const paymentClientMock = vi.hoisted(() => ({
@@ -52,8 +54,18 @@ describe('LearningController Certificate & Invariant Evaluation (TDD / ARC-115)'
       },
       lessonResumeState: { findMany: vi.fn().mockResolvedValue([]), findUnique: vi.fn(), upsert: vi.fn() },
       lessonCompletionEvidence: { findMany: vi.fn().mockResolvedValue([]), findUnique: vi.fn(), create: vi.fn() },
+      creatorPracticeSelfCheck: {
+        findMany: vi.fn().mockResolvedValue([]),
+        upsert: vi.fn().mockResolvedValue({ selfChecked: true, solutionViewedAt: null, updatedAt: new Date('2026-01-01T00:00:00Z') }),
+      },
+      enrollmentEntitlementSource: { create: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn(), count: vi.fn() },
+      creatorPathEnrollmentManifest: { findUnique: vi.fn(), findFirst: vi.fn(), create: vi.fn() },
+      creatorQuestionNote: { findMany: vi.fn().mockResolvedValue([]), findUnique: vi.fn(), upsert: vi.fn(), deleteMany: vi.fn() },
+      learningJourneyEvent: { findMany: vi.fn().mockResolvedValue([]), upsert: vi.fn().mockResolvedValue({}) },
       enrollment: {
         findUnique: vi.fn(),
+        findMany: vi.fn(),
+        create: vi.fn(),
         update: vi.fn(),
         updateMany: vi.fn(),
       },
@@ -98,6 +110,7 @@ describe('LearningController Certificate & Invariant Evaluation (TDD / ARC-115)'
         type: 'VIDEO', duration: 0, completionRule: { type: 'WATCH_THRESHOLD', thresholdPercent: 80 },
       }] }],
     });
+    courseClientMock.getCourseById.mockResolvedValue({ id: 'course-1', creatorResourceKind: 'CONTENT' });
 
     const invalidDuration = await controller.updateLessonProgress({
       headers: { 'x-trace-id': 'trace-video-invalid-duration' },
@@ -124,6 +137,10 @@ describe('LearningController Certificate & Invariant Evaluation (TDD / ARC-115)'
     expect(mockPrisma.lessonProgress.upsert).toHaveBeenCalledWith(expect.objectContaining({
       create: expect.objectContaining({ lastWatched: 5 }),
     }));
+    expect(mockPrisma.learningJourneyEvent.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { dedupeKey: 'enrollment-1:CREATOR_CONTENT_STARTED:version-1' },
+      create: expect.objectContaining({ eventType: 'CREATOR_CONTENT_STARTED', entityId: 'course-1' }),
+    }));
 
     mockPrisma.lessonResumeState.findUnique.mockResolvedValue({
       id: 'resume-1', enrollmentId: 'enrollment-1', lessonVersionId: 'lesson-version-1', positionSec: 5,
@@ -147,6 +164,47 @@ describe('LearningController Certificate & Invariant Evaluation (TDD / ARC-115)'
     expect(completion).toMatchObject({ success: true, code: 200, trace_id: 'trace-video-complete' });
     expect(mockPrisma.lessonCompletionEvidence.create).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ evidenceSnapshot: { watchedSeconds: 5, totalDuration: 5 } }),
+    }));
+  });
+
+  it('records a Content start event when completion happens without a prior progress heartbeat', async () => {
+    mockPrisma.enrollment.findUnique.mockResolvedValue({
+      id: 'enrollment-1', courseVersionId: 'version-1', revokedAt: null,
+    });
+    mockPrisma.lessonResumeState.findUnique.mockResolvedValue(null);
+    mockPrisma.lessonResumeState.upsert.mockResolvedValue({ id: 'resume-1' });
+    mockPrisma.lessonCompletionEvidence.findUnique.mockResolvedValue(null);
+    mockPrisma.lessonCompletionEvidence.create.mockResolvedValue({ id: 'evidence-1' });
+    mockPrisma.lessonProgress.upsert.mockResolvedValue({ id: 'progress-1', isCompleted: true });
+    mockPrisma.$queryRaw.mockResolvedValue([]);
+    courseClientMock.getCourseVersionById.mockResolvedValue({
+      id: 'version-1', courseId: 'course-1',
+      sections: [{ lessons: [{
+        id: 'lesson-version-1', stableLessonKey: 'lesson:lesson-1', isRequired: true,
+        type: 'ARTICLE', duration: 1, completionRule: { type: 'ACKNOWLEDGE' },
+      }] }],
+    });
+    courseClientMock.getCourseById.mockResolvedValue({ id: 'course-1', creatorResourceKind: 'CONTENT' });
+    completionService.reconcileEnrollment.mockResolvedValue({
+      decision: { outcome: 'COMPLETED', evidenceSummary: { completedLessonKeys: ['lesson:lesson-1'] } },
+      certificate: null,
+    });
+
+    const response = await controller.completeLesson({
+      headers: { 'x-trace-id': 'trace-content-complete-without-progress' },
+      params: { lessonId: 'lesson-1' }, body: { courseId: 'course-1', acknowledged: true },
+      query: {}, method: 'POST', url: '/api/lessons/lesson-1/complete',
+      user: { userId: 'learner-1', userRole: 'STUDENT' },
+    });
+
+    expect(response).toMatchObject({ success: true, code: 200, trace_id: 'trace-content-complete-without-progress' });
+    expect(mockPrisma.learningJourneyEvent.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { dedupeKey: 'enrollment-1:CREATOR_CONTENT_STARTED:version-1' },
+      create: expect.objectContaining({ eventType: 'CREATOR_CONTENT_STARTED', entityId: 'course-1' }),
+    }));
+    expect(mockPrisma.learningJourneyEvent.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { dedupeKey: 'enrollment-1:CREATOR_CONTENT_COMPLETED:version-1' },
+      create: expect.objectContaining({ eventType: 'CREATOR_CONTENT_COMPLETED', entityId: 'course-1' }),
     }));
   });
 
@@ -207,6 +265,171 @@ describe('LearningController Certificate & Invariant Evaluation (TDD / ARC-115)'
     expect(response).toMatchObject({ success: false, code: 403, data: null, trace_id: 'trace-entitlement' });
     expect(courseClientMock.getCourseVersionById).not.toHaveBeenCalled();
     expect(mockPrisma.lessonProgress.findMany).not.toHaveBeenCalled();
+  });
+
+  it('returns practice without the solution and keeps self-check state separate from lesson completion', async () => {
+    const contentDocument = {
+      title: 'Retry foundations', description: 'Read a bounded retry example.', priceVnd: 0,
+      lesson: { stableLessonKey: 'lesson:lesson-1', title: 'Retry safely', format: 'ARTICLE', source: { kind: 'TEXT', body: 'Use a bounded retry.' } },
+      practice: [{ key: 'practice-retry', title: 'Bounded retry', prompt: 'Choose a request retry limit.', successCriteria: ['Set a maximum attempt count'], starterMaterials: [], solution: 'Use a small fixed cap.', order: 0 }],
+    };
+    mockPrisma.enrollment.findUnique.mockResolvedValue({ id: 'enrollment-1', courseVersionId: 'version-1', revokedAt: null });
+    mockPrisma.creatorPracticeSelfCheck.findMany.mockResolvedValue([{ lessonVersionId: 'lesson-version-1', practiceKey: 'practice-retry', selfChecked: true, solutionViewedAt: null }]);
+    courseClientMock.getCourseById.mockResolvedValue({
+      id: 'course-1', price: 0, totalLessons: 1, instructorId: 'creator-1', status: 'PUBLISHED', servingStatus: 'AVAILABLE', activeVersionId: 'version-2',
+    });
+    courseClientMock.getCourseVersionById.mockResolvedValue({
+      id: 'version-1', courseId: 'course-1', versionNumber: 1, title: contentDocument.title, description: contentDocument.description,
+      completionPolicy: { requiredLessonKeys: ['lesson:lesson-1'], requiredAssessmentKeys: [] }, creatorContentDocument: contentDocument,
+      sections: [{ id: 'section-1', stableSectionKey: 'section:one', title: 'Nội dung chính', order: 0, lessons: [{
+        id: 'lesson-version-1', stableLessonKey: 'lesson:lesson-1', title: 'Retry safely', order: 0, type: 'ARTICLE',
+        videoSource: null, mediaAssetId: null, videoUrl: null, content: null, duration: 0, isRequired: true, isFree: true,
+        completionRule: { type: 'ACKNOWLEDGE' },
+      }] }],
+    });
+
+    const response = await controller.getLearnData({
+      headers: {}, params: { courseId: 'course-1' }, query: {}, method: 'GET', url: '/api/learn/course-1',
+      user: { userId: 'learner-1', userRole: 'STUDENT' },
+    });
+
+    const practice = (response as any).data.course.creatorContentDocument.practice[0];
+    expect(practice).toMatchObject({ key: 'practice-retry', selfChecked: true, solutionAvailable: true, solutionViewed: false });
+    expect(practice).not.toHaveProperty('solution');
+    expect(courseClientMock.getCourseVersionById).toHaveBeenCalledWith('version-1', { throwOnUnavailable: true });
+    expect((response as any).data.completedLessons).toBe(0);
+  });
+
+  it('serves a practice solution only for the learner enrollment pinned to that Content version', async () => {
+    const contentDocument = {
+      title: 'Retry foundations', description: 'Read a bounded retry example.', priceVnd: 49000,
+      lesson: { stableLessonKey: 'lesson:lesson-1', title: 'Retry safely', format: 'ARTICLE', source: { kind: 'TEXT', body: 'Use a bounded retry.' } },
+      practice: [{ key: 'practice-retry', title: 'Bounded retry', prompt: 'Choose a request retry limit.', successCriteria: ['Set a maximum attempt count'], starterMaterials: [], solution: 'Use a small fixed cap.', order: 0 }],
+    };
+    mockPrisma.enrollment.findUnique.mockResolvedValue({ id: 'enrollment-1', courseVersionId: 'version-1', revokedAt: null });
+    courseClientMock.getCourseVersionById.mockResolvedValue({
+      id: 'version-1', courseId: 'course-1', creatorContentDocument: contentDocument,
+      sections: [{ lessons: [{ id: 'lesson-version-1', stableLessonKey: 'lesson:lesson-1' }] }],
+    });
+
+    const response = await controller.getCreatorPracticeSolution({
+      headers: {}, params: { courseId: 'course-1', practiceKey: 'practice-retry' }, query: { courseVersionId: 'version-1', lessonVersionId: 'lesson-version-1' },
+      method: 'GET', url: '/api/learn/course-1/practices/practice-retry/solution', user: { userId: 'learner-1', userRole: 'STUDENT' },
+    });
+
+    expect(response).toMatchObject({ success: true, code: 200, data: { solution: 'Use a small fixed cap.' } });
+    expect(mockPrisma.creatorPracticeSelfCheck.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({ enrollmentId: 'enrollment-1', lessonVersionId: 'lesson-version-1', practiceKey: 'practice-retry' }),
+    }));
+  });
+
+  it('persists the learner self-check only for a practice in the pinned Content version', async () => {
+    const contentDocument = {
+      title: 'Retry foundations', description: 'Read a bounded retry example.', priceVnd: 0,
+      lesson: { stableLessonKey: 'lesson:lesson-1', title: 'Retry safely', format: 'ARTICLE', source: { kind: 'TEXT', body: 'Use a bounded retry.' } },
+      practice: [{ key: 'practice-retry', title: 'Bounded retry', prompt: 'Choose a request retry limit.', successCriteria: ['Set a maximum attempt count'], starterMaterials: [], solution: 'Use a small fixed cap.', order: 0 }],
+    };
+    mockPrisma.enrollment.findUnique.mockResolvedValue({ id: 'enrollment-1', courseVersionId: 'version-1', revokedAt: null });
+    courseClientMock.getCourseVersionById.mockResolvedValue({
+      id: 'version-1', courseId: 'course-1', creatorContentDocument: contentDocument,
+      sections: [{ lessons: [{ id: 'lesson-version-1', stableLessonKey: 'lesson:lesson-1' }] }],
+    });
+
+    const response = await controller.updateCreatorPracticeSelfCheck({
+      headers: {}, params: { courseId: 'course-1', practiceKey: 'practice-retry' }, body: { courseVersionId: 'version-1', lessonVersionId: 'lesson-version-1', selfChecked: true },
+      query: {}, method: 'PUT', url: '/api/learn/course-1/practices/practice-retry/self-check', user: { userId: 'learner-1', userRole: 'STUDENT' },
+    });
+
+    expect(response).toMatchObject({ success: true, code: 200, data: { selfChecked: true, solutionViewed: false } });
+    expect(mockPrisma.creatorPracticeSelfCheck.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: { enrollmentId: 'enrollment-1', lessonVersionId: 'lesson-version-1', practiceKey: 'practice-retry', selfChecked: true },
+      update: { selfChecked: true },
+    }));
+    expect(completionService.reconcileEnrollment).not.toHaveBeenCalled();
+  });
+
+  it('grants a paid path line with a null legacy order id and stores its pinned manifest atomically', async () => {
+    const pathId = '11111111-1111-4111-8111-111111111111';
+    const contentId = '22222222-2222-4222-8222-222222222222';
+    const versionId = '33333333-3333-4333-8333-333333333333';
+    const orderId = '44444444-4444-4444-8444-444444444444';
+    courseClientMock.getCourseVersionById.mockResolvedValue({
+      id: versionId, courseId: contentId, versionNumber: 1, status: 'PUBLISHED',
+      creatorContentDocument: {
+        title: 'HTTP', description: 'HTTP lesson.', priceVnd: 49_000,
+        lesson: { stableLessonKey: 'lesson:http', title: 'HTTP', format: 'ARTICLE', source: { kind: 'TEXT', body: 'Requests and responses.' } },
+        practice: [],
+      },
+      sections: [],
+    });
+    mockPrisma.creatorPathEnrollmentManifest.findUnique.mockResolvedValue(null);
+    mockPrisma.enrollment.findUnique.mockResolvedValue(null);
+    mockPrisma.enrollment.create.mockResolvedValue({ id: 'enrollment-path-1', courseVersionId: versionId, orderId: null, revokedAt: null });
+
+    const response = await controller.grantCreatorPathEntitlements({
+      headers: {}, params: { pathId }, body: {
+        requestKey: orderId, sourceOrderId: orderId, userId: 'learner-1', pathRevision: 3, pathFingerprint: 'path-fingerprint',
+        entries: [{ lineId: contentId, contentId, courseVersionId: versionId }],
+      }, query: {}, method: 'POST', url: `/internal/creator-paths/${pathId}/grants`,
+    });
+
+    expect(response).toMatchObject({ success: true, code: 201, data: { pathId, pathRevision: 3, entries: [{ contentId, accessAtPurchase: 'GRANTED', learnedCourseVersionId: versionId }] } });
+    expect(mockPrisma.enrollment.create).toHaveBeenCalledWith({ data: { userId: 'learner-1', courseId: contentId, courseVersionId: versionId, orderId: null } });
+    expect(mockPrisma.enrollmentEntitlementSource.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ sourceType: 'PATH_ORDER', sourceId: orderId, sourceLineId: contentId }),
+    }));
+    expect(mockPrisma.creatorPathEnrollmentManifest.create).toHaveBeenCalled();
+  });
+
+  it('registers a free Creator Path through Learning without creating a zero-value order', async () => {
+    const pathId = '11111111-1111-4111-8111-111111111111';
+    const contentId = '22222222-2222-4222-8222-222222222222';
+    const versionId = '33333333-3333-4333-8333-333333333333';
+    courseClientMock.getCreatorPathPurchaseManifest.mockResolvedValue({
+      pathId, pathRevision: 1, pathFingerprint: 'free-path-fingerprint', creatorId: 'creator-1', title: 'Free path',
+      contents: [{ contentId, courseVersionId: versionId, title: 'Free Content', slug: 'free-content', priceVnd: 0, available: true }],
+    });
+    mockPrisma.enrollment.findMany.mockResolvedValue([]);
+    mockPrisma.enrollment.findUnique.mockResolvedValue(null);
+    mockPrisma.enrollment.create.mockResolvedValue({ id: 'enrollment-free-path', courseVersionId: versionId, orderId: null, revokedAt: null });
+    courseClientMock.getCourseVersionById.mockResolvedValue({
+      id: versionId, courseId: contentId, versionNumber: 1, status: 'PUBLISHED',
+      creatorContentDocument: {
+        title: 'Free Content', description: 'A free learning article.', priceVnd: 0,
+        lesson: { stableLessonKey: 'lesson:free', title: 'Free', format: 'ARTICLE', source: { kind: 'TEXT', body: 'Free lesson.' } }, practice: [],
+      }, sections: [],
+    });
+
+    const response = await controller.registerFreeCreatorPath({
+      headers: {}, params: { pathId }, body: { requestKey: '44444444-4444-4444-8444-444444444444' }, query: {},
+      method: 'POST', url: `/api/creator-paths/${pathId}/register`, user: { userId: 'learner-1', userRole: 'STUDENT' },
+    });
+
+    expect(response).toMatchObject({ success: true, code: 201 });
+    expect(mockPrisma.enrollmentEntitlementSource.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ sourceType: 'FREE_PATH', courseVersionId: versionId }),
+    }));
+    expect(mockPrisma.creatorPathEnrollmentManifest.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ sourceOrderId: null }),
+    }));
+  });
+
+  it('does not create a payment-free path registration while paid Content remains unowned', async () => {
+    const pathId = '11111111-1111-4111-8111-111111111111';
+    const contentId = '22222222-2222-4222-8222-222222222222';
+    courseClientMock.getCreatorPathPurchaseManifest.mockResolvedValue({
+      pathId, pathRevision: 1, pathFingerprint: 'paid-path-fingerprint', creatorId: 'creator-1', title: 'Paid path',
+      contents: [{ contentId, courseVersionId: '33333333-3333-4333-8333-333333333333', title: 'Paid Content', slug: 'paid-content', priceVnd: 49_000, available: true }],
+    });
+    mockPrisma.enrollment.findMany.mockResolvedValue([]);
+
+    const response = await controller.registerFreeCreatorPath({
+      headers: {}, params: { pathId }, body: { requestKey: '44444444-4444-4444-8444-444444444444' }, query: {},
+      method: 'POST', url: `/api/creator-paths/${pathId}/register`, user: { userId: 'learner-1', userRole: 'STUDENT' },
+    });
+
+    expect(response).toMatchObject({ success: false, code: 402, data: { paidContentIds: [contentId] } });
+    expect(mockPrisma.$transaction).not.toHaveBeenCalled();
   });
 
   it('denies the learning player when the enrollment entitlement was revoked', async () => {
@@ -1425,5 +1648,100 @@ describe('LearningController Certificate & Invariant Evaluation (TDD / ARC-115)'
     expect(response).toMatchObject({ success: true, code: 200 });
     expect(courseClientMock.getCourseVersionById).not.toHaveBeenCalled();
     expect(mockPrisma.question.findMany.mock.calls[0][0].where).not.toHaveProperty('OR');
+  });
+
+  it('aggregates Creator Content starts, completions and questions by pinned version', async () => {
+    courseClientMock.getCreatorContentCatalog.mockResolvedValue([{
+      id: 'content-1', title: 'Content One', slug: 'content-one', activeVersionId: 'version-2',
+    }]);
+    mockPrisma.learningJourneyEvent.findMany.mockResolvedValue([
+      { userId: 'learner-1', eventType: 'CREATOR_CONTENT_STARTED', entityId: 'content-1', metadata: { courseVersionId: 'version-2' } },
+      { userId: 'learner-2', eventType: 'CREATOR_CONTENT_STARTED', entityId: 'content-1', metadata: { courseVersionId: 'version-2' } },
+      { userId: 'learner-1', eventType: 'CREATOR_CONTENT_COMPLETED', entityId: 'content-1', metadata: { courseVersionId: 'version-2' } },
+    ]);
+    mockPrisma.question.findMany.mockResolvedValue([{
+      id: 'question-1', courseId: 'content-1', courseVersionId: 'version-2', title: 'How do I use this?',
+      topicKey: 'react', tags: ['hooks'], isAnswered: true, createdAt: new Date('2026-10-26T12:00:00.000Z'),
+      answers: [{ id: 'creator-answer-1' }],
+    }, {
+      id: 'question-2', courseId: 'content-1', courseVersionId: 'version-2', title: 'Why does this fail?',
+      topicKey: 'react', tags: [], isAnswered: false, createdAt: new Date('2026-10-26T13:00:00.000Z'), answers: [],
+    }]);
+    mockPrisma.creatorQuestionNote.findMany.mockResolvedValue([{ questionId: 'question-2', note: 'Add this to the practice explanation.' }]);
+
+    const response = await controller.getCreatorContentAnalytics({
+      headers: { 'x-trace-id': 'trace-content-analytics' }, params: {}, query: { days: '30' },
+      method: 'GET', url: '/api/creator/content-analytics',
+      user: { userId: 'creator-1', userRole: 'CREATOR' },
+    });
+
+    expect(response).toMatchObject({ success: true, code: 200, trace_id: 'trace-content-analytics' });
+    expect(response.data).toMatchObject({
+      days: 30,
+      contents: [{ contentId: 'content-1', versions: [{ courseVersionId: 'version-2', isCurrent: true,
+        startedLearners: 2, completedLearners: 1, questionCount: 2, unansweredQuestionCount: 1 }] }],
+      topics: [{ topic: 'react', questionCount: 2, unansweredQuestionCount: 1 }],
+      questions: [
+        { id: 'question-1', creatorAnswerId: 'creator-answer-1', privateNote: null },
+        { id: 'question-2', creatorAnswerId: null, privateNote: 'Add this to the practice explanation.' },
+      ],
+    });
+    expect(courseClientMock.getCreatorContentCatalog).toHaveBeenCalledWith('creator-1', 'trace-content-analytics');
+    expect(mockPrisma.learningJourneyEvent.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ entityId: { in: ['content-1'] } }),
+    }));
+    expect(mockPrisma.question.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ courseId: { in: ['content-1'] } }),
+    }));
+  });
+
+  it('rejects Content analytics requests from non-Creator roles before reading data', async () => {
+    const response = await controller.getCreatorContentAnalytics({
+      headers: { 'x-trace-id': 'trace-content-analytics-denied' }, params: {}, query: { days: '30' },
+      method: 'GET', url: '/api/creator/content-analytics',
+      user: { userId: 'learner-1', userRole: 'STUDENT' },
+    });
+
+    expect(response).toMatchObject({ success: false, code: 403, trace_id: 'trace-content-analytics-denied' });
+    expect(courseClientMock.getCreatorContentCatalog).not.toHaveBeenCalled();
+    expect(mockPrisma.learningJourneyEvent.findMany).not.toHaveBeenCalled();
+    expect(mockPrisma.question.findMany).not.toHaveBeenCalled();
+  });
+
+  it('keeps private Creator question notes owner-scoped and allows clearing a note', async () => {
+    mockPrisma.question.findUnique.mockResolvedValue({
+      id: 'question-1', courseId: 'content-1', courseVersionId: 'version-2', visibility: 'COURSE', isHidden: false, deletedAt: null,
+    });
+    courseClientMock.getCourseById.mockResolvedValue({
+      id: 'content-1', instructorId: 'creator-1', creatorResourceKind: 'CONTENT',
+    });
+
+    const save = await controller.saveCreatorQuestionNote({
+      headers: { 'x-trace-id': 'trace-note-save' }, params: { questionId: 'question-1' }, query: {},
+      body: { note: '  Add a short example  ' }, method: 'PUT', url: '/api/creator/questions/question-1/note',
+      user: { userId: 'creator-1', userRole: 'CREATOR' },
+    });
+    expect(save).toMatchObject({ success: true, data: { questionId: 'question-1', note: 'Add a short example' } });
+    expect(mockPrisma.creatorQuestionNote.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { creatorId_questionId: { creatorId: 'creator-1', questionId: 'question-1' } },
+      create: expect.objectContaining({ courseId: 'content-1', courseVersionId: 'version-2', note: 'Add a short example' }),
+    }));
+
+    const clear = await controller.saveCreatorQuestionNote({
+      headers: {}, params: { questionId: 'question-1' }, query: {}, body: { note: '' },
+      method: 'PUT', url: '/api/creator/questions/question-1/note', user: { userId: 'creator-1', userRole: 'CREATOR' },
+    });
+    expect(clear).toMatchObject({ success: true, data: { questionId: 'question-1', note: null } });
+    expect(mockPrisma.creatorQuestionNote.deleteMany).toHaveBeenCalledWith({ where: { creatorId: 'creator-1', questionId: 'question-1' } });
+
+    courseClientMock.getCourseById.mockResolvedValue({
+      id: 'content-1', instructorId: 'another-creator', creatorResourceKind: 'CONTENT',
+    });
+    const denied = await controller.saveCreatorQuestionNote({
+      headers: {}, params: { questionId: 'question-1' }, query: {}, body: { note: 'not mine' },
+      method: 'PUT', url: '/api/creator/questions/question-1/note', user: { userId: 'creator-1', userRole: 'CREATOR' },
+    });
+    expect(denied).toMatchObject({ success: false, code: 403 });
+    expect(mockPrisma.creatorQuestionNote.upsert).toHaveBeenCalledTimes(1);
   });
 });

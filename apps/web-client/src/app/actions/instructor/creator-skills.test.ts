@@ -31,6 +31,27 @@ describe('Creator Skill actions', () => {
     }), true);
   });
 
+  it('creates flat Creator Content with the selected primary lesson format', async () => {
+    callApiMock.mockResolvedValueOnce({ success: true, message: 'created', data: { id: 'content-1' } });
+
+    await expect(createCourseAction(
+      'HTTP basics', 'Learn the HTTP request lifecycle.', 'CONTENT',
+      '33333333-3333-4333-8333-333333333333', 49000, 'ARTICLE',
+    )).resolves.toMatchObject({ success: true, courseId: 'content-1' });
+
+    expect(callApiMock).toHaveBeenCalledWith('/course/api/courses', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({
+        title: 'HTTP basics',
+        description: 'Learn the HTTP request lifecycle.',
+        creatorResourceKind: 'CONTENT',
+        idempotencyKey: '33333333-3333-4333-8333-333333333333',
+        price: 49000,
+        contentFormat: 'ARTICLE',
+      }),
+    }), true);
+  });
+
   it('sends skill composition commands with revision and revalidates the Course workspace on success', async () => {
     callApiMock.mockResolvedValueOnce({ success: true, code: 200, message: 'imported', data: { courseId: 'course-1' } });
     const input = {

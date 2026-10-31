@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  hasPdfSignature,
   isSupportedCreatorEvidenceDescriptor,
   matchesCreatorEvidenceFileSignature,
   MAX_CREATOR_APPLICATION_EVIDENCE_BYTES,
@@ -40,6 +41,11 @@ function makeZipWithEntries(names: string[]): Buffer {
 }
 
 describe('Creator application evidence file validation', () => {
+  it('validates the PDF signature independently for private Course documents', () => {
+    expect(hasPdfSignature(Buffer.from('%PDF-1.7\n'))).toBe(true);
+    expect(hasPdfSignature(Buffer.from('<html>not a PDF</html>'))).toBe(false);
+  });
+
   it('accepts only supported document extensions, matching MIME types and files up to 10 MiB', () => {
     expect(isSupportedCreatorEvidenceDescriptor('cv.pdf', 'application/pdf', 12)).toBe(true);
     expect(isSupportedCreatorEvidenceDescriptor('certificate.doc', 'application/msword', 12)).toBe(true);

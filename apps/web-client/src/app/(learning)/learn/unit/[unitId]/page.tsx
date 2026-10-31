@@ -519,7 +519,7 @@ function UnitState({ loading, message, returnHref = '/dashboard', onRetry }: { l
         {onRetry && <Button onClick={onRetry}>Thử lại phần này</Button>}
         <Button asChild variant="outline"><Link href={returnHref}>Quay lại nội dung trước</Link></Button>
         <Button asChild variant="outline"><Link href="/learning-packs">Mở lộ trình học</Link></Button>
-        <Button asChild variant="outline"><Link href="/courses">Khám phá khóa học</Link></Button>
+        <Button asChild variant="outline"><Link href="/creator-paths">Khám phá Lộ trình Creator</Link></Button>
       </div>
     </div>}
   </PublicPageShell>;

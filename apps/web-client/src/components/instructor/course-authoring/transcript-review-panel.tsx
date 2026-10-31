@@ -1,83 +1,183 @@
 'use client';
-
-import { useCallback, useEffect, useState } from 'react';
-import { Check, Loader2, Save, X } from 'lucide-react';
-import {
-  createManualTranscriptAction,
-  getLessonTranscriptAction,
-  reviewTranscriptAction,
-} from '@/app/actions/instructor';
-import type { TranscriptDto } from '@/app/actions/instructor/types';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import type { CreatorTranscriptList, CreatorTranscriptSegment, CreatorTranscriptionCapability } from '@lms/types';
+import { createManualTranscriptAction } from '@/app/actions/instructor/transcript';
+import { createTranscriptionJob, getTranscriptionCapability, listCreatorTranscripts, mutateCreatorTranscript } from '@/app/actions/instructor/transcription';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
 import { scheduleTask } from '@/lib/schedule-task';
 
-export function TranscriptReviewPanel({ lessonId }: { lessonId: string }) {
-  const [transcript, setTranscript] = useState<TranscriptDto | null>(null);
-  const [text, setText] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState('');
+const phases: Record<string, string> = { QUEUED: 'Đang chờ xử lý', READING_MEDIA: 'Đang đọc video', EXTRACTING_AUDIO: 'Đang tách audio', TRANSCRIBING: 'Đang chép lời', COMPLETED: 'Đã tạo bản nháp', FAILED: 'Xử lý thất bại', STALE: 'Video nguồn đã thay đổi' };
+const errors: Record<string, string> = { VIDEO_TOO_LONG: 'Video dài hơn 30 phút. Bạn vẫn có thể nhập transcript thủ công.', NO_AUDIO_TRACK: 'Video không có audio.',
+  DAILY_AUDIO_QUOTA_EXCEEDED: 'Đã hết quota audio trong ngày UTC.', STALE_MEDIA: 'Video đã thay đổi. Hãy tạo transcript cho video mới.', AUDIO_TOO_LARGE: 'Audio vượt giới hạn 25 MB.',
+  SOURCE_NOT_READY: 'Video chưa sẵn sàng hoặc chưa có hash nội dung. Hãy kiểm tra upload.', DISPATCH_OUTCOME_UNKNOWN: 'Job bị gián đoạn sau khi gửi provider. Không tự gửi lại.',
+  MEDIA_SOURCE_UNAVAILABLE: 'Không đọc được video từ Media. Lượt này chưa gửi audio đến Gemini và chưa tính quota; hãy kiểm tra video rồi thử lại.',
+  NO_SPEECH_OR_TIMESTAMPS: 'Lượt này không có transcript hoặc timestamp hợp lệ. Bạn có thể chủ động tạo lượt mới hoặc nhập thủ công.', TRANSCRIPTION_DISABLED: 'AI transcript đã được tắt.',
+  PROVIDER_HTTP_429: 'Provider đã giới hạn lượt gọi (429). Hãy thử lại sau; lượt đã gửi vẫn tính quota.',
+  PROVIDER_HTTP_503: 'Provider tạm thời không khả dụng (503). Bạn có thể chủ động thử lại.',
+  INVALID_PROVIDER_TIMESTAMPS: 'Timestamp Gemini trả về không hợp lệ. Hãy thử lại hoặc nhập transcript thủ công; các bản đã lưu vẫn được giữ.',
+  NO_TRANSCRIPT_TEXT: 'Không đọc được khối văn bản trong phản hồi Gemini. Job không tự chạy lại; bạn có thể tạo lượt mới hoặc nhập thủ công.',
+  UNRECOGNIZED_PROVIDER_RESPONSE: 'Phản hồi Gemini không có cấu trúc transcript được hỗ trợ. Đã ghi thông tin chẩn đoán; transcript chưa được tạo.',
+  PROVIDER_EMPTY_OUTPUT: 'Gemini hoàn tất nhưng không trả nội dung transcript. Bạn có thể nhập thủ công hoặc chủ động tạo lượt mới.',
+  NO_SPEECH_DETECTED: 'Gemini không nhận diện được lời nói rõ ràng trong audio. Bạn có thể nhập transcript thủ công.',
+  PROVIDER_OUTPUT_INCOMPLETE: 'Gemini trả kết quả chưa hoàn chỉnh. Hệ thống chưa lưu transcript bị cắt ngắn.',
+  PROVIDER_BLOCKED: 'Gemini từ chối xử lý audio này. Bạn có thể nhập transcript thủ công.',
+  INVALID_PROVIDER_TRANSCRIPT: 'Gemini trả kết quả không đúng định dạng transcript. Bạn có thể nhập thủ công hoặc chủ động thử lại.',
+  JOB_ABORTED_OUTCOME_UNKNOWN: 'Job bị hủy hoặc hết thời gian. Nếu đã gửi provider, kết quả chưa rõ; hệ thống không tự gửi lại.' };
+const time = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
+type GenerateCommand = { commandId: string; expectedRevision: number; language: 'vi' | 'en' | 'auto'; providerConsent: true };
 
-  const load = useCallback(async () => {
-    const result = await getLessonTranscriptAction(lessonId);
-    if (result.success && result.data) {
-      setTranscript(result.data);
-      setText(result.data.fullText || '');
-      return;
-    }
-    setTranscript(null);
-  }, [lessonId]);
-
-  useEffect(() => scheduleTask(() => { void load(); }), [load]);
-
-  const save = async () => {
-    if (!text.trim()) return;
-    setBusy(true);
-    const result = await createManualTranscriptAction(lessonId, text.trim());
-    setBusy(false);
-    setMessage(result.message);
-    await load();
+export function TranscriptReviewPanel({ courseId, lessonId, mediaAssetId, draftRevision, onRevisionChange }: {
+  courseId: string; lessonId: string; mediaAssetId?: string | null; draftRevision: number; onRevisionChange: (revision: number) => void;
+}) {
+  const uid = useId(), video = useRef<HTMLVideoElement>(null), pendingCommand = useRef<GenerateCommand | null>(null);
+  const [capability, setCapability] = useState<CreatorTranscriptionCapability | null>(null);
+  const [data, setData] = useState<CreatorTranscriptList | null>(null);
+  const [artifactId, setArtifactId] = useState(''), [segments, setSegments] = useState<CreatorTranscriptSegment[]>([]);
+  const [manual, setManual] = useState(''), [dirty, setDirty] = useState(false);
+  const [language, setLanguage] = useState<'vi' | 'en' | 'auto'>('auto');
+  const [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [loadError, setLoadError] = useState('');
+  const [pollGeneration, setPollGeneration] = useState(0);
+  const artifact = data?.transcripts.find(row => row.id === artifactId);
+  const active = Boolean(data?.job && ['QUEUED', 'PROCESSING'].includes(data.job.status));
+  const refresh = useCallback(async () => {
+    try {
+      const result = await listCreatorTranscripts(courseId, lessonId);
+      if (result.success && result.data) { setData(result.data); setLoadError(''); setPollGeneration(value => value + 1); return result.data; }
+      setLoadError(result.message || 'Không tải được transcript.');
+    } catch { setLoadError('Mất kết nối khi tải transcript.'); }
+    return null;
+  }, [courseId, lessonId]);
+  useEffect(() => {
+    let cancelled = false;
+    const cancel = scheduleTask(() => {
+      void Promise.all([listCreatorTranscripts(courseId, lessonId), getTranscriptionCapability(courseId, lessonId)]).then(([list, cap]) => {
+        if (cancelled) return;
+        if (cap.success && cap.data) setCapability(cap.data);
+        if (list.success && list.data) {
+          setData(list.data);
+          const initial = list.data.transcripts.find(row => row.selected) || list.data.transcripts[0];
+          if (initial) { setArtifactId(initial.id); setSegments(initial.segments); }
+        } else setLoadError(list.message || 'Không tải được transcript.');
+      }).catch(() => { if (!cancelled) setLoadError('Không tải được transcript.'); });
+    });
+    return () => { cancelled = true; cancel(); };
+  }, [courseId, lessonId]);
+  useEffect(() => {
+    if (!active) return;
+    let cancelled = false; let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      const result = await listCreatorTranscripts(courseId, lessonId).catch(() => null);
+      if (cancelled) return;
+      if (result?.success && result.data) {
+        setData(result.data); setLoadError('');
+        if (!result.data.job || !['QUEUED', 'PROCESSING'].includes(result.data.job.status)) return;
+      } else { setLoadError('Mất kết nối theo dõi job. Bấm tải lại để tiếp tục.'); return; }
+      timer = setTimeout(() => void poll(), 2500);
+    };
+    timer = setTimeout(() => void poll(), 2500);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [active, courseId, lessonId, pollGeneration]);
+  const choose = (id: string) => {
+    const row = data?.transcripts.find(item => item.id === id);
+    setArtifactId(id); setSegments(row?.segments || []); setDirty(false);
   };
-
-  const review = async (decision: 'APPROVED' | 'REJECTED') => {
-    if (!transcript) return;
-    setBusy(true);
-    const result = await reviewTranscriptAction(lessonId, transcript.id, decision);
-    setBusy(false);
-    setMessage(result.message);
-    await load();
+  const mutate = async (operation: 'save' | 'select' | 'review', decision?: 'APPROVED' | 'REJECTED') => {
+    if (!artifact) return;
+    setBusy(true); setMessage('');
+    try {
+      const result = await mutateCreatorTranscript(courseId, lessonId, artifact.id, operation, { commandId: crypto.randomUUID(), expectedRevision: draftRevision,
+        ...(operation === 'save' ? { segments } : {}), ...(decision ? { decision } : {}) });
+      if (!result.success || !result.data) { setMessage(result.message); return; }
+      onRevisionChange(result.data.revision);
+      const next = await refresh();
+      if (operation === 'save') {
+        setArtifactId(result.data.transcriptId); setSegments(next?.transcripts.find(row => row.id === result.data!.transcriptId)?.segments || segments); setDirty(false);
+      }
+      setMessage(operation === 'save' ? 'Đã lưu bản chỉnh sửa. Cần duyệt lại trước khi học viên xem.' : operation === 'select' ? 'Đã chọn bản dùng khi xuất bản.' : decision === 'APPROVED' ? 'Đã duyệt. Cần xuất bản phiên bản mới để cung cấp cho học viên.' : 'Đã từ chối transcript.');
+    } catch { setMessage('Mất kết nối. Nội dung chỉnh sửa được giữ lại; tải trạng thái mới trước khi thao tác tiếp.'); }
+    finally { setBusy(false); }
   };
-
-  return (
-    <section className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3" aria-label="Transcript review">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <p className="text-sm font-semibold">Transcript / caption (tùy chọn)</p>
-          <p className="text-xs text-muted-foreground">Không bắt buộc khi xuất bản. Chỉ bản đã duyệt mới hiển thị cho học viên.</p>
-          <p className="text-xs text-muted-foreground">
-            {transcript ? `${transcript.sourceType} · ${transcript.status} · ${transcript.reviewStatus || 'PENDING'}` : 'Chưa có transcript'}
-          </p>
+  const generate = async () => {
+    if (!capability?.enabled || busy || active || dirty) return;
+    setBusy(true); setMessage('');
+    pendingCommand.current ||= { commandId: crypto.randomUUID(), expectedRevision: draftRevision, language, providerConsent: true };
+    try {
+      const result = await createTranscriptionJob(courseId, lessonId, pendingCommand.current);
+      if (result.success) { pendingCommand.current = null; await refresh(); setMessage('Đã tạo job. Bạn có thể tiếp tục soạn bài và quay lại sau.'); }
+      else { if (result.code < 500) pendingCommand.current = null; setMessage(result.message); }
+    } catch { setMessage('Chưa rõ kết quả tạo job. Bấm lại để kiểm tra cùng yêu cầu, không tạo job trùng.'); }
+    finally { setBusy(false); }
+  };
+  const saveManual = async () => {
+    setBusy(true);
+    try {
+      const result = await createManualTranscriptAction(lessonId, manual.trim(), { commandId: crypto.randomUUID(), expectedRevision: draftRevision });
+      setMessage(result.message);
+      if (result.success) {
+        const next = await refresh(); if (next) onRevisionChange(next.revision);
+        const row = next?.transcripts.find(item => item.id === result.data?.id); if (row) { setArtifactId(row.id); setSegments(row.segments); }
+        setManual('');
+      }
+    } catch { setMessage('Không lưu được bản manual. Nội dung vẫn được giữ lại.'); }
+    finally { setBusy(false); }
+  };
+  const updateSegment = (index: number, patch: Partial<CreatorTranscriptSegment>) => {
+    setSegments(previous => previous.map((segment, i) => i === index ? { ...segment, ...patch } : segment)); setDirty(true);
+  };
+  return <section className="flex flex-col gap-4 rounded-xl border border-border bg-background/80 p-4" aria-label="Transcript review">
+    <div><p className="text-sm font-semibold">Transcript / caption (tùy chọn)</p><p className="text-xs text-muted-foreground">Không bắt buộc khi xuất bản. Chỉ bản đã chọn và duyệt mới hiển thị cho học viên theo phiên bản.</p></div>
+    {loadError && <div role="alert" className="text-sm text-destructive">{loadError} <Button type="button" variant="outline" size="sm" onClick={() => void refresh()}>Tải lại</Button></div>}
+    <div className="flex flex-col gap-3">
+      {(!capability?.enabled || capability.mode === 'mock') && <p className="text-xs text-muted-foreground">{capability?.message || 'Đang kiểm tra AI transcript…'}</p>}
+      {capability?.enabled && <>
+        <p className="text-xs text-muted-foreground">Tối đa 30 phút/video · {capability.actorDailySeconds / 60} phút/Creator/ngày · {capability.projectDailySeconds / 60} phút/project/ngày UTC. Lượt gửi provider bị lỗi vẫn tính quota.</p>
+        <label className="flex flex-col gap-1 text-sm" htmlFor={`${uid}-language`}>Ngôn ngữ audio
+          <select id={`${uid}-language`} className="rounded-lg border border-input bg-background p-2" value={language} onChange={e => setLanguage(e.target.value as 'vi' | 'en' | 'auto')} disabled={busy || active}>
+            <option value="auto">Tự nhận diện / Việt–Anh</option><option value="vi">Tiếng Việt</option><option value="en">Tiếng Anh</option>
+          </select>
+        </label>
+      </>}
+      <Button type="button" variant="outline" size="sm" loading={busy} disabled={!capability?.enabled || active || dirty} onClick={() => void generate()}>Tạo transcript bằng AI</Button>
+      {data?.job && <p role="status" className="text-xs text-muted-foreground">{phases[data.job.phase] || data.job.phase}{data.job.errorCode ? ` · ${errors[data.job.errorCode] || 'Provider hoặc xử lý audio gặp lỗi. Bạn có thể chủ động tạo lượt mới.'}` : ''}</p>}
+    </div>
+    {data && data.transcripts.length > 0 && <div className="flex flex-col gap-3">
+      <label htmlFor={`${uid}-version`} className="flex flex-col gap-1 text-sm">Bản transcript
+        <select id={`${uid}-version`} className="w-full min-w-0 rounded-lg border border-input bg-background p-2" value={artifactId} onChange={e => choose(e.target.value)} disabled={busy || dirty}>
+          <option value="">Chọn bản để xem</option>{data.transcripts.map(row => <option key={row.id} value={row.id}>{row.sourceType} · {row.language} · {row.reviewStatus}{row.segments.length ? ' · Có timestamp' : ' · Văn bản'}{row.selected ? ' · Đang chọn' : ''}{row.stale ? ' · Nguồn cũ' : ''} · {new Date(row.createdAt).toLocaleTimeString('vi-VN')}</option>)}
+        </select>
+      </label>
+      {artifact && <>
+        {dirty && <p className="text-xs text-muted-foreground">Có chỉnh sửa chưa lưu</p>}
+        {artifact.sourceType === 'AUTO_STT' && !artifact.segments.length && <p className="text-xs text-muted-foreground">Transcript thuần, không có caption đồng bộ theo thời gian.</p>}
+        <div className="grid min-w-0 gap-4 lg:grid-cols-2">
+          {mediaAssetId && <video ref={video} controls preload="metadata" className="aspect-video w-full rounded-lg bg-muted" src={`/api/media/${encodeURIComponent(mediaAssetId)}/content`} aria-label="Video kiểm tra transcript" />}
+          <div className="flex max-h-[28rem] min-w-0 flex-col gap-3 overflow-y-auto">
+            {segments.length ? segments.map((segment, index) => <fieldset key={index} className="flex min-w-0 flex-col gap-2 rounded-lg border border-border p-3" disabled={busy || artifact.stale}>
+              <legend className="px-1 text-xs">Đoạn {index + 1}</legend>
+              <div className="flex flex-wrap items-end gap-2">
+                <Button type="button" variant="ghost" size="sm" onClick={() => { if (video.current) video.current.currentTime = segment.start; }}>Nghe {time(segment.start)}</Button>
+                <label className="flex w-24 flex-col gap-1 text-xs">Bắt đầu (giây)<Input type="number" min="0" step="0.01" value={segment.start} onChange={e => updateSegment(index, { start: Number(e.target.value) })} /></label>
+                <label className="flex w-24 flex-col gap-1 text-xs">Kết thúc (giây)<Input type="number" min="0" step="0.01" value={segment.end} onChange={e => updateSegment(index, { end: Number(e.target.value) })} /></label>
+              </div>
+              <label className="flex flex-col gap-1 text-xs">Lời nói đoạn {index + 1}<Textarea value={segment.text} onChange={e => updateSegment(index, { text: e.target.value })} /></label>
+            </fieldset>) : <p className="whitespace-pre-wrap text-sm">{artifact.fullText}</p>}
+          </div>
         </div>
-      </div>
-      <textarea
-        aria-label="Nội dung transcript"
-        className="min-h-28 w-full rounded-lg border border-slate-200 bg-white p-3 text-sm"
-        value={text}
-        onChange={(event) => setText(event.target.value)}
-        placeholder="Nhập transcript nguyên văn để Creator duyệt"
-        disabled={busy}
-      />
-      <div className="flex flex-wrap gap-2">
-        <Button type="button" variant="outline" size="sm" onClick={() => void save()} disabled={busy || !text.trim()}>
-          {busy ? <Loader2 className="mr-1 size-3.5 animate-spin" /> : <Save className="mr-1 size-3.5" />} Lưu bản manual
-        </Button>
-        <Button type="button" size="sm" onClick={() => void review('APPROVED')} disabled={busy || !transcript || transcript.status !== 'READY'}>
-          <Check className="mr-1 size-3.5" /> Duyệt cho học viên
-        </Button>
-        <Button type="button" variant="destructive" size="sm" onClick={() => void review('REJECTED')} disabled={busy || !transcript || transcript.status !== 'READY'}>
-          <X className="mr-1 size-3.5" /> Từ chối
-        </Button>
-      </div>
-      {message && <p role="status" className="text-xs text-slate-700">{message}</p>}
-    </section>
-  );
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" size="sm" disabled={busy || !dirty || artifact.stale} onClick={() => void mutate('save')}>Lưu chỉnh sửa</Button>
+          <Button type="button" size="sm" variant="ghost" disabled={busy || !dirty} onClick={() => { setSegments(artifact.segments); setDirty(false); }}>Hủy chỉnh sửa</Button>
+          <Button type="button" size="sm" variant="outline" disabled={busy || dirty || artifact.stale || artifact.selected} onClick={() => void mutate('select')}>Chọn cho bản nháp</Button>
+          <Button type="button" size="sm" disabled={busy || dirty || artifact.stale || artifact.status !== 'READY' || artifact.reviewStatus === 'APPROVED'} onClick={() => void mutate('review', 'APPROVED')}>Duyệt cho học viên</Button>
+          <Button type="button" size="sm" variant="destructive" disabled={busy || dirty || artifact.stale || artifact.status !== 'READY'} onClick={() => void mutate('review', 'REJECTED')}>Từ chối</Button>
+        </div>
+      </>}
+    </div>}
+    <details><summary className="cursor-pointer text-sm font-medium">Nhập transcript thủ công</summary>
+      <div className="mt-3 flex flex-col gap-2"><label htmlFor={`${uid}-manual`} className="text-xs">Nội dung transcript nguyên văn</label><Textarea id={`${uid}-manual`} value={manual} onChange={e => setManual(e.target.value)} disabled={busy} placeholder="Nhập transcript nguyên văn để Creator duyệt" />
+        <Button type="button" size="sm" variant="outline" disabled={busy || !manual.trim() || dirty} onClick={() => void saveManual()}>Lưu bản manual</Button></div>
+    </details>
+    {message && <p role="status" className="text-sm">{message}</p>}
+  </section>;
 }

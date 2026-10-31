@@ -19,6 +19,14 @@ export interface DialogProps {
 }
 
 export function Dialog({ open, onOpenChange, 'aria-labelledby': labelledBy, 'aria-describedby': describedBy, focusTrapOptions, contentClassName, children }: DialogProps) {
+  const dialogRef = React.useRef<HTMLDivElement>(null);
+  const trapOptions = React.useMemo<FocusTrapProps['focusTrapOptions']>(() => ({
+    escapeDeactivates: false,
+    returnFocusOnDeactivate: true,
+    fallbackFocus: () => dialogRef.current ?? document.body,
+    ...focusTrapOptions,
+  }), [focusTrapOptions]);
+
   React.useEffect(() => {
     if (!open) return;
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -34,8 +42,9 @@ export function Dialog({ open, onOpenChange, 'aria-labelledby': labelledBy, 'ari
 
   return (
     <DialogPortal>
-      <FocusTrap focusTrapOptions={focusTrapOptions ?? { escapeDeactivates: false, returnFocusOnDeactivate: true }}>
+      <FocusTrap focusTrapOptions={trapOptions}>
         <div
+          ref={dialogRef}
           className="fixed inset-0 z-50 flex items-center justify-center p-4 overflow-y-auto"
           role="dialog"
           aria-modal="true"

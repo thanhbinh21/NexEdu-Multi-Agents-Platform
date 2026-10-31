@@ -41,6 +41,39 @@ export interface InternalAssessmentVersion {
   purpose?: 'COURSE_COMPLETION' | 'KNOWLEDGE_CHECK';
 }
 
+export async function checkLearnerEnrollmentVersion(input: {
+  userId: string;
+  courseId: string;
+  courseVersionId: string;
+}, traceId?: string): Promise<boolean | null> {
+  if (!input.userId || !input.courseId || !input.courseVersionId) return false;
+  try {
+    const query = new URLSearchParams({
+      userId: input.userId,
+      courseId: input.courseId,
+      courseVersionId: input.courseVersionId,
+    });
+    const response = await fetchWithTimeout(`${LEARNING_SERVICE_URL}/internal/enrollment/check?${query.toString()}`, {
+      method: 'GET',
+      headers: internalHeaders('course-service', traceId),
+    });
+    if (!response.ok) return null;
+
+    const payload = await response.json() as {
+      success?: boolean;
+      code?: number;
+      data?: { enrolled?: boolean; courseVersionId?: string | null; reason?: string };
+    };
+    if (payload.success !== true || payload.code !== response.status || typeof payload.data?.enrolled !== 'boolean'
+      || !['ACTIVE', 'NOT_ENROLLED', 'REVOKED', 'COURSE_VERSION_MISMATCH'].includes(String(payload.data.reason))) return null;
+    return payload.data.enrolled
+      && payload.data.reason === 'ACTIVE'
+      && payload.data.courseVersionId === input.courseVersionId;
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchInternalAssessmentVersion(
   assessmentVersionId: string,
   traceId?: string,

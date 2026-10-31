@@ -158,6 +158,33 @@ export async function fetchInternalUsersBatch(
   }
 }
 
+/** Return the current, allowlisted Admin recipients without crossing Auth database ownership. */
+export async function fetchInternalAdminIds(traceId?: string): Promise<string[]> {
+  const response = await fetchWithTimeout(`${AUTH_SERVICE_URL}/internal/admins`, {
+    method: 'GET',
+    headers: {
+      ...internalHeaders('course-service', traceId),
+      'Content-Type': 'application/json',
+    },
+  }, 5_000);
+  if (!response.ok) throw new Error(`Admin recipient lookup failed (${response.status})`);
+
+  const payload: unknown = await response.json();
+  if (!isRecord(payload) || payload.success !== true || payload.code !== response.status || !isRecord(payload.data)
+    || !Array.isArray(payload.data.users)) {
+    throw new Error('Admin recipient lookup returned an invalid response');
+  }
+
+  const ids = new Set<string>();
+  for (const user of payload.data.users) {
+    if (!isRecord(user) || typeof user.id !== 'string' || !user.id.trim() || typeof user.role !== 'string') {
+      throw new Error('Admin recipient lookup returned an invalid user');
+    }
+    if (user.role === 'ADMIN') ids.add(user.id);
+  }
+  return [...ids];
+}
+
 export interface CreatorEligibility {
   eligible: boolean;
   role: string;
