@@ -28,11 +28,11 @@ function emailKey(email: string): string {
 }
 
 function unavailable(traceId: string) {
-  return authException(503, 'RATE_LIMITER_UNAVAILABLE', 'Authentication is temporarily unavailable', traceId);
+  return authException(503, 'RATE_LIMITER_UNAVAILABLE', 'Xác thực tạm thời chưa khả dụng. Vui lòng thử lại sau.', traceId);
 }
 
 function limited(retryAfterSeconds: number, traceId: string) {
-  return authException(429, 'RATE_LIMITED', 'Too many authentication requests. Try again later.', traceId, {
+  return authException(429, 'RATE_LIMITED', 'Bạn đã gửi quá nhiều yêu cầu. Vui lòng thử lại sau.', traceId, {
     retryAfterSeconds: Math.max(1, retryAfterSeconds),
   });
 }

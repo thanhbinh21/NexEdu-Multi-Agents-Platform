@@ -15,7 +15,7 @@ interface ReadinessItem {
 }
 
 interface CreatorDirectPublishPanelProps {
-  resourceKind: 'COURSE' | 'SKILL';
+  resourceKind: 'COURSE' | 'SKILL' | 'CONTENT';
   resourceTitle: string;
   draftRevision: number;
   isPublished: boolean;
@@ -39,7 +39,7 @@ export function CreatorDirectPublishPanel({
   const [publishing, setPublishing] = useState(false);
   const [publishError, setPublishError] = useState<string | null>(null);
   const allReady = readinessItems.length > 0 && readinessItems.every((item) => item.ready);
-  const resourceLabel = resourceKind === 'SKILL' ? 'Skill' : 'khóa học';
+  const resourceLabel = resourceKind === 'CONTENT' ? 'Content' : resourceKind === 'SKILL' ? 'Skill' : 'khóa học';
 
   const confirmPublish = async (): Promise<boolean> => {
     setPublishError(null);
@@ -81,7 +81,7 @@ export function CreatorDirectPublishPanel({
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="rounded-xl border border-primary/20 bg-primary/5 p-3 text-xs text-muted-foreground">
-            Mỗi lần xuất bản tạo một CourseVersion đã khóa. Người học hiện tại tiếp tục theo phiên bản và quyền truy cập đã có.
+            Mỗi lần xuất bản tạo một {resourceKind === 'CONTENT' ? 'bản Content đã khóa' : 'CourseVersion đã khóa'}. Người học hiện tại tiếp tục theo phiên bản và quyền truy cập đã có.
           </div>
 
           <div className="space-y-3">

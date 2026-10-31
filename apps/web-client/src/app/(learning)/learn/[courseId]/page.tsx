@@ -47,6 +47,7 @@ export default function LearnCoursePage() {
         requestedCreatorVersionId: creatorVersionId,
         requestedCreatorResourceKey: creatorResourceKey,
         creatorContent: result.data.course.creatorContent,
+        creatorContentDocument: result.data.course.creatorContentDocument,
       });
       if (creatorEntry.status === 'invalid') {
         setError('Tài nguyên đã chọn không khớp với phiên bản Course bạn đã ghi danh. Mở lại lộ trình để kiểm tra phiên bản.');
@@ -54,7 +55,8 @@ export default function LearnCoursePage() {
         return;
       }
       if (creatorEntry.status === 'redirect') {
-        const query = new URLSearchParams({ creatorResourceKey: creatorResourceKey!, creatorVersionId: creatorVersionId! });
+        const query = new URLSearchParams({ creatorVersionId: creatorVersionId! });
+        if (creatorResourceKey) query.set('creatorResourceKey', creatorResourceKey);
         if (origin) query.set('returnTo', origin);
         router.replace(`/learn/${courseId}/lesson/${encodeURIComponent(creatorEntry.lessonId)}?${query.toString()}`);
         return;

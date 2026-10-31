@@ -217,6 +217,11 @@ export async function registerAction(data: RegisterInput): Promise<AuthResponse>
       password: validated.password,
       accountType: validated.accountType,
     };
+    if (validated.accountType === 'CREATOR') {
+      const creatorInvitationTicket = await readAuthCookie('authRegistration');
+      if (!creatorInvitationTicket) return { success: false, code: 401, message: 'Lời mời đã hết hạn. Hãy nhập lại email và mã mời.' };
+      Object.assign(registerData, { creatorInvitationTicket });
+    }
     const { response, result } = await publicAuthRequest('/register', 'POST', registerData);
     const pending = result.data;
     if (response.status !== 202 || !result.success || pending?.verificationRequired !== true
@@ -236,6 +241,82 @@ export async function registerAction(data: RegisterInput): Promise<AuthResponse>
     };
   } catch {
     return { success: false, code: 503, message: 'Không thể bắt đầu đăng ký lúc này. Vui lòng thử lại.' };
+  }
+}
+
+export async function submitCreatorAccessRequestAction(email: string): Promise<ActionResponse<{ accepted: true; alreadyRegistered: boolean }>> {
+  try {
+    await assertSameOriginRequest();
+    const normalizedEmail = email.trim().toLowerCase();
+    if (normalizedEmail.length > 254 || !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(normalizedEmail)) {
+      return { success: false, code: 400, message: 'Nhập địa chỉ email hợp lệ.' };
+    }
+    const { response, result } = await publicAuthRequest('/creator/access-requests', 'POST', { email: normalizedEmail });
+    if (!response.ok || !result.success) return failure(response, result, 'Chưa thể gửi yêu cầu. Vui lòng thử lại.');
+    return {
+      success: true, code: 202,
+      data: { accepted: true, alreadyRegistered: result.data?.alreadyRegistered === true },
+      message: result.message,
+    };
+  } catch {
+    return { success: false, code: 503, message: 'Không thể kết nối lúc này. Vui lòng thử lại sau.' };
+  }
+}
+
+export async function validateCreatorInvitationAction(email: string, code: string): Promise<ActionResponse<{ email: string; expiresAt: string }>> {
+  try {
+    await assertSameOriginRequest();
+    const normalizedEmail = email.trim().toLowerCase();
+    if (!/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(normalizedEmail) || !/^[a-f0-9]{64}$/i.test(code)) {
+      return { success: false, code: 400, message: 'Email hoặc mã mời không hợp lệ.' };
+    }
+    const { response, result } = await publicAuthRequest('/creator/invitations/validate', 'POST', { email: normalizedEmail, code });
+    const challengeTicket = result.data?.challengeTicket;
+    const expiresAt = result.data?.expiresAt;
+    if (!response.ok || !result.success || typeof challengeTicket !== 'string' || typeof expiresAt !== 'string') {
+      return failure(response, result, 'Lời mời không hợp lệ hoặc đã hết hạn.');
+    }
+    await writeTransientAuthCookie('authRegistration', challengeTicket, expiresAt);
+    return { success: true, code: 200, data: { email: normalizedEmail, expiresAt } };
+  } catch {
+    return { success: false, code: 503, message: 'Không thể xác nhận lời mời. Vui lòng thử lại.' };
+  }
+}
+
+export type CreatorAccessRequestDto = {
+  id: string;
+  email: string;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'REVOKED';
+  reviewedBy: string | null;
+  reviewedAt: string | null;
+  rejectionReason: string | null;
+  invitationVersion: number;
+  invitationExpiresAt: string | null;
+  invitationUsedAt: string | null;
+  emailDeliveryStatus: string;
+  emailDeliveryMessageId: string | null;
+  emailDeliveryError: string | null;
+  createdAt: string;
+};
+
+export async function listCreatorAccessRequestsAdminAction(query: { status?: string; search?: string; page?: number; limit?: number } = {}) {
+  try {
+    const { response, result } = await protectedAuthRequest(`/admin/creator/access-requests?${new URLSearchParams(Object.entries(query).filter((entry): entry is [string, string] => entry[1] !== undefined).map(([key, value]) => [key, String(value)]))}`, 'GET', undefined);
+    const rows = result?.data?.requests;
+    if (!response?.ok || !result?.success || !Array.isArray(rows)) return { success: false as const, message: result?.message || 'Không tải được yêu cầu đăng ký.' };
+    return { success: true as const, requests: rows as CreatorAccessRequestDto[], total: Number(result.data?.total) || 0 };
+  } catch {
+    return { success: false as const, message: 'Không thể kết nối dịch vụ quản trị.' };
+  }
+}
+
+export async function updateCreatorAccessRequestAdminAction(id: string, action: 'approve' | 'reject' | 'revoke' | 'reissue', reason?: string) {
+  try {
+    const { response, result } = await protectedAuthRequest(`/admin/creator/access-requests/${encodeURIComponent(id)}/${action}`, 'POST', action === 'reject' ? { reason } : {});
+    if (!response?.ok || !result?.success) return { success: false as const, message: result?.message || 'Không thể cập nhật yêu cầu.' };
+    return { success: true as const, message: result.message, request: result.data?.request as CreatorAccessRequestDto | undefined };
+  } catch {
+    return { success: false as const, message: 'Không thể kết nối dịch vụ quản trị.' };
   }
 }
 
@@ -279,11 +360,6 @@ export async function resendRegistrationEmailAction(): Promise<ActionResponse<{ 
   } catch {
     return { success: false, code: 503, message: 'Chưa thể gửi lại mã xác minh. Vui lòng thử lại sau.' };
   }
-}
-
-export async function cancelRegistrationAction(): Promise<void> {
-  await assertSameOriginRequest();
-  await clearTransientAuthCookie('authRegistration');
 }
 
 export async function restoreSessionAction(): Promise<AuthResponse> {

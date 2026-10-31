@@ -1,5 +1,5 @@
 import { Module } from '@nestjs/common';
-import { AuthGuard, RoleGuard } from '@lms/nestjs-common';
+import { AuthGuard, InternalGuard, RoleGuard } from '@lms/nestjs-common';
 import { ActiveAccountGuard } from '../auth/active-account.guard.js';
 import { CourseController } from './course.controller.js';
 import { CourseVersionService } from './course-version.service.js';
@@ -13,7 +13,7 @@ import { CreatorMetadataAssistanceService } from './creator-metadata-assistance.
 @Module({
   imports: [RoadmapModule],
   controllers: [CourseController, CreatorLearningPathController, CreatorMetadataAssistanceController],
-  providers: [AuthGuard, RoleGuard, ActiveAccountGuard, CourseVersionService, CreatorReviewService, CreatorLearningPathService, CreatorMetadataAssistanceService],
+  providers: [AuthGuard, InternalGuard, RoleGuard, ActiveAccountGuard, CourseVersionService, CreatorReviewService, CreatorLearningPathService, CreatorMetadataAssistanceService],
   exports: [CourseVersionService, CreatorReviewService],
 })
 export class CourseModule {}

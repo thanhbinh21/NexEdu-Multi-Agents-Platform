@@ -12,7 +12,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader } from '@/components/ui/card';
 import { StatusMessage } from '@/components/ui/status-message';
 import { authToast } from '@/components/ui/toast';
-import { newPasswordSchema } from '@/lib/schemas/auth.schema';
+import { PASSWORD_POLICY_HELP_TEXT, newPasswordSchema } from '@/lib/schemas/auth.schema';
 
 function ResetPasswordForm() {
   const searchParams = useSearchParams();
@@ -94,11 +94,11 @@ function ResetPasswordForm() {
           required
           value={password}
           onChange={(event) => setPassword(event.target.value)}
-          placeholder="Tối thiểu 15 ký tự"
+          placeholder="Nhập mật khẩu mới"
           className="h-11 rounded-xl border border-slate-200/90 bg-white/90 px-3.5 text-sm shadow-xs transition-all placeholder:text-slate-400 focus-visible:border-blue-600 focus-visible:ring-2 focus-visible:ring-blue-600/20"
           disabled={busy}
         />
-        <p className="text-[11px] text-slate-500">Tối thiểu 15 ký tự; tối đa 72 byte UTF-8.</p>
+        <p className="text-[11px] text-slate-500">{PASSWORD_POLICY_HELP_TEXT}</p>
       </div>
       <div className="space-y-1.5">
         <label htmlFor="confirm-password" className="text-xs font-semibold text-slate-800">Xác nhận mật khẩu</label>

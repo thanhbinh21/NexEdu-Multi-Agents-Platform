@@ -57,15 +57,16 @@ export async function getCourseCurriculumAction(courseId: string) {
 export async function createCourseAction(
   title: string,
   description: string,
-  creatorResourceKind: 'COURSE' | 'SKILL' = 'COURSE',
+  creatorResourceKind: 'COURSE' | 'SKILL' | 'CONTENT' = 'COURSE',
   idempotencyKey?: string,
   price = 0,
+  contentFormat?: 'VIDEO' | 'ARTICLE',
 ) {
   const result = await callApi<CourseDto>(
     '/course/api/courses',
     {
       method: 'POST',
-      body: JSON.stringify({ title, description, creatorResourceKind, ...(idempotencyKey ? { idempotencyKey } : {}), price }),
+      body: JSON.stringify({ title, description, creatorResourceKind, ...(idempotencyKey ? { idempotencyKey } : {}), price, ...(contentFormat ? { contentFormat } : {}) }),
     },
     true,
   );
@@ -109,6 +110,7 @@ export async function updateCourseAction(courseId: string, data: Partial<CourseD
 
   revalidatePath(`/creator/studio/courses/${courseId}`);
   revalidatePath(`/creator/studio/courses/${courseId}/detail`);
+  revalidatePath('/creator/studio/contents');
   revalidatePath(`/creator/studio/skills/${courseId}`);
   revalidatePath(`/creator/studio/skills/${courseId}/detail`);
   revalidateTag('courses', 'max');

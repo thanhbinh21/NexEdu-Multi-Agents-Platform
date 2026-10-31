@@ -57,7 +57,7 @@ export default async function InstructorsPage({
           description={q ? 'Thử tìm bằng tên khác hoặc bỏ bộ lọc tìm kiếm.' : 'Hồ sơ Creator công khai sẽ xuất hiện tại đây. Bạn có thể gửi hồ sơ để xin quyền đóng góp nội dung.'}
           action={
             <Button asChild className="rounded-xl font-semibold shadow-xs">
-              <Link href="/register/creator">
+              <Link href="/creator/request-access">
                 <GraduationCap className="mr-2 size-4" />
                 Trở thành Creator
               </Link>

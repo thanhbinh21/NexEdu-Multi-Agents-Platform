@@ -23,6 +23,7 @@ export interface BecomeInstructorInput {
   certificateFile?: string;
   cvMediaId?: string;
   certificateMediaId?: string;
+  supportingDocumentMediaIds?: string[];
   identityCard?: string;
   avatar?: string;
   professionalEvidence?: ProfessionalEvidenceDto[];
@@ -59,6 +60,7 @@ export interface InstructorRequestDto {
   certificateFile?: string | null;
   cvMediaId?: string | null;
   certificateMediaId?: string | null;
+  supportingDocumentMediaIds?: string[] | null;
   identityCard?: string | null;
   avatar?: string | null;
   professionalEvidence?: ProfessionalEvidenceDto[] | null;
@@ -102,6 +104,7 @@ export interface CourseDto {
   creatorResourceKind?: import('@lms/types').CreatorResourceKind;
   creatorComposition?: import('@lms/types').CreatorSkillComposition | null;
   creatorContent?: import('@lms/types').CreatorContentSnapshot | null;
+  creatorContentDocument?: import('@lms/types').CreatorContentDocument | null;
   id: string;
   title: string;
   slug: string;
@@ -126,6 +129,8 @@ export interface CourseDto {
   promise?: CourseCurriculumDto['promise'] | null;
   completionPolicy?: { completionMode?: 'CONTENT_ONLY' | 'ASSESSED'; requiredAssessmentKeys?: string[]; outcomeMappings?: import('@lms/types').CourseOutcomeMapping[] } | null;
   authoringDraft?: {
+    creatorContentFormat?: 'VIDEO' | 'ARTICLE';
+    creatorContentDocument?: import('@lms/types').CreatorContentDocument;
     creatorContent?: import('@lms/types').CreatorContentSnapshot | null;
     creatorComposition?: import('@lms/types').CreatorSkillComposition | null;
     promise: import('@lms/types').CoursePromise;
