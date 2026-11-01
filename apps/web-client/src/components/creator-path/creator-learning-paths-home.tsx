@@ -1,4 +1,5 @@
 'use client';
+import { safeCreatorActionError } from '@/lib/creator/safe-action-error';
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -13,6 +14,7 @@ import { LoadingState } from '@/components/ui/empty-state';
 
 const EMPTY_DOCUMENT: CreatorLearningPathDocument = {
   schemaVersion: 2,
+  learningMode: 'FREE',
   title: 'Lộ trình mới', description: '', goal: '', targetAudience: '', prerequisites: [], estimatedHours: null, stages: [],
 };
 
@@ -40,7 +42,7 @@ export function CreatorLearningPathsHome() {
     void listCreatorLearningPathsAction().then((result) => {
       if (!active) return;
       if (!result.success || !result.data) {
-        setError(result.message || 'Chưa tải được danh sách lộ trình.');
+        setError(safeCreatorActionError(result.code, 'Chưa tải được danh sách lộ trình.'));
         setLoading(false);
         return;
       }
@@ -67,7 +69,7 @@ export function CreatorLearningPathsHome() {
         setHasCreateRetry(false);
         router.push(`/creator/studio/learning-paths/${encodeURIComponent(result.data.id)}`);
       } else {
-        setError(result.message || 'Chưa tạo được bản nháp. Có thể thử lại mà không tạo lộ trình trùng.');
+        setError(safeCreatorActionError(result.code, 'Chưa tạo được bản nháp. Có thể thử lại mà không tạo lộ trình trùng.'));
       }
     } catch {
       setError('Không thể kết nối để tạo bản nháp. Hãy thử lại; yêu cầu sẽ giữ nguyên mã thao tác.');
@@ -89,7 +91,7 @@ export function CreatorLearningPathsHome() {
         expectedRevision: pending.revision,
       });
       if (!result.success || !result.data) {
-        const message = result.message || 'Chưa xóa được lộ trình. Hãy kiểm tra trạng thái rồi thử lại.';
+        const message = safeCreatorActionError(result.code, 'Chưa xóa được lộ trình. Hãy kiểm tra trạng thái rồi thử lại.');
         setDeleteError(message);
         if (result.code === 404 || result.code === 409) {
           pendingDelete.current = null;

@@ -3,27 +3,26 @@ import 'reflect-metadata';
 import helmet from 'helmet';
 import { json as expressJson } from 'express';
 import { HttpAdapterHost, NestFactory } from '@nestjs/core';
-import { closeCache, initCache } from '@lms/cache';
 import { logger } from '@lms/logger';
 import { startKafkaConsumers, stopKafkaConsumers } from './lib/kafka-consumer.js';
 import { startDlqProcessor, stopDlqProcessor } from './lib/dlq-processor.js';
 import { startLearningOutboxWorker, stopLearningOutboxWorker } from './lib/outbox.js';
 import prisma from './lib/prisma.js';
 import { AppModule } from './app.module.js';
-import { loadOperatorPolicy } from './learning-operator/operator-policy.js';
-import { loadCompanionConfig } from './learning-companion/companion.module.js';
 import { LearningExceptionFilter } from './common/filters/learning-exception.filter.js';
 import { ResponseStatusInterceptor } from './common/http.js';
 
 const requiredEnvVars = ['DATABASE_URL', 'COURSE_SERVICE_URL', 'INTERNAL_SERVICE_SECRET'] as const;
 for (const key of requiredEnvVars) {
   if (!process.env[key]) {
-    logger.error({ key }, '[learning-service] Missing required env var');
+    process.stderr.write(`${JSON.stringify({ code: 'LEARNING_REQUIRED_CONFIGURATION_MISSING', key })}\n`);
     process.exit(1);
   }
 }
 
 const PORT = parseInt(process.env.PORT || '3006', 10);
+type StartupPhase = 'create_app' | 'listen_http';
+let startupPhase: StartupPhase = 'create_app';
 
 function boundedJson(limit: string, label: string) {
   return (req: any, res: any, next: (error?: unknown) => void): void => {
@@ -39,24 +38,7 @@ function boundedJson(limit: string, label: string) {
 }
 
 async function bootstrap(): Promise<void> {
-  const app = await NestFactory.create(AppModule, { logger: false });
-
-  // Redis quota storage is initialized only for an explicitly enabled Gemini lane; failures keep that lane fail-closed.
-  const operatorPolicy = loadOperatorPolicy();
-  const companionConfig = loadCompanionConfig();
-  const operatorGemini = operatorPolicy.enabled && operatorPolicy.providerEnabled && operatorPolicy.provider.id === 'gemini';
-  const companionGemini = companionConfig.runtime.mode === 'GEMINI';
-  if (operatorGemini || companionGemini) {
-    if (process.env.CACHE_REDIS_URL) {
-      try {
-        await initCache(process.env.CACHE_REDIS_URL);
-      } catch (err) {
-        logger.warn({ err }, '[learning-service] Cache Redis init failed - Gemini dispatch will fail closed');
-      }
-    } else {
-      logger.warn('[learning-service] CACHE_REDIS_URL not set - Gemini dispatch will fail closed');
-    }
-  }
+  const app = await NestFactory.create(AppModule, { logger: false, abortOnError: false });
 
   app.use('/api/my-roadmaps', boundedJson('512kb', 'My Roadmap JSON body exceeds 512 KB'));
   app.use('/api/roadmap-intelligence', boundedJson('128kb', 'Intelligence JSON body exceeds 128 KB'));
@@ -70,30 +52,29 @@ async function bootstrap(): Promise<void> {
   app.useGlobalFilters(new LearningExceptionFilter(app.get(HttpAdapterHost)));
   app.useGlobalInterceptors(new ResponseStatusInterceptor(app.get(HttpAdapterHost)));
 
-  // Neon may defer the first TLS connection on Windows until the first query.
-  // Keep the HTTP process available and let Prisma retry lazily, matching the
-  // Auth/Course service startup behavior.
-  try {
-    await prisma.$connect();
-    logger.info('[learning-service] Database connected');
-  } catch (err) {
-    logger.warn({ err }, '[learning-service] Database connection deferred; will retry on first query');
-  }
+  // Bind HTTP before any database connection. `/readyz` checks the database;
+  // Prisma connects lazily on requests so a slow Neon handshake cannot hide the service.
 
+  startupPhase = 'listen_http';
+  await app.listen(PORT);
+  logger.info({ port: PORT }, '[learning-service] Server started');
+
+  // Keep health and API routes available even when database/Kafka background
+  // workers are slow to initialize. Readiness remains responsible for reporting
+  // dependencies that are not available yet.
   if (process.env.KAFKA_BROKER) {
-    await startLearningOutboxWorker();
-    startKafkaConsumers().catch((err) => {
-      logger.error({ err }, '[learning-service] Failed to start Kafka consumers');
+    startLearningOutboxWorker().catch(() => {
+      logger.error({ code: 'LEARNING_OUTBOX_START_FAILED' }, '[learning-service] Failed to start outbox worker');
     });
-    startDlqProcessor().catch((err) => {
-      logger.error({ err }, '[learning-service] Failed to start DLQ processor');
+    startKafkaConsumers().catch(() => {
+      logger.error({ code: 'LEARNING_KAFKA_CONSUMERS_START_FAILED' }, '[learning-service] Failed to start Kafka consumers');
+    });
+    startDlqProcessor().catch(() => {
+      logger.error({ code: 'LEARNING_DLQ_PROCESSOR_START_FAILED' }, '[learning-service] Failed to start DLQ processor');
     });
   } else {
     logger.warn('[learning-service] KAFKA_BROKER not set - skipping Kafka consumers');
   }
-
-  await app.listen(PORT);
-  logger.info({ port: PORT }, '[learning-service] Server started');
 
   const gracefulShutdown = async (signal: string) => {
     logger.info({ signal }, '[learning-service] Shutting down...');
@@ -101,7 +82,6 @@ async function bootstrap(): Promise<void> {
     await stopLearningOutboxWorker();
     await stopKafkaConsumers();
     await stopDlqProcessor();
-    await closeCache();
     await prisma.$disconnect();
     process.exit(0);
   };
@@ -115,6 +95,6 @@ async function bootstrap(): Promise<void> {
 }
 
 void bootstrap().catch((err) => {
-  logger.error({ err }, '[learning-service] Failed to start');
+  process.stderr.write(`${JSON.stringify({ code: 'LEARNING_STARTUP_FAILED', phase: startupPhase, errorType: err instanceof Error ? err.name : 'unknown' })}\n`);
   process.exit(1);
 });

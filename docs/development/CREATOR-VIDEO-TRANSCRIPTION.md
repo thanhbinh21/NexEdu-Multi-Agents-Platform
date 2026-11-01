@@ -1,5 +1,13 @@
 # Creator video transcription — contract và disposition
 
+## Cập nhật ownership — 2026-11-01
+
+- Course tiếp tục sở hữu TranscriptJob, quota, transcript revisions/selections và quyết định review/publish. Course gửi yêu cầu nội bộ có `requestId` tới AI Service; AI Service sở hữu provider credentials, Gemini upload/generation và cleanup.
+- Config `AI_TRANSCRIPTION_*` chỉ thuộc AI Service. `COURSE_TRANSCRIPTION_*` chỉ bật/tắt luồng Course và đặt quota/tool paths; Course không giữ provider key hoặc qualification flags.
+- AI Service lưu request hash để chống replay với cùng requestId, giữ kết quả tối đa 15 phút để Course nhận lại response sau timeout, rồi xóa payload nhưng giữ tombstone idempotency. Provider file name nằm trong AI Service DB để cleanup có thể retry.
+- AI migration 20261101090000_ai_transcription_requests is applied to the verified AI development database; it records request idempotency and provider-file cleanup state. No provider operation was run for this change.
+- Provider qualification vẫn **NOT PASSED**. Thay đổi ngày 2026-11-01 chỉ chạy build, test và migration dev; không gọi provider thật hoặc bật Gemini.
+
 Người dùng authorize implementation của plan AI transcript ngày **2026-10-24**, gồm bounded Free Tier evaluation, Course/Media/Web, additive development migrations và normal runtime acceptance. Không authorize production, paid fallback, deploy, commit/push hoặc human study.
 
 Cập nhật kiểm chứng: **2026-10-25**.
@@ -13,10 +21,10 @@ Cập nhật kiểm chứng: **2026-10-25**.
 - **Hiện tại — timestamp Flash-Lite, theo yêu cầu tiếp ngày 2026-10-25:** trả structured JSON `segments[{start,end,text}]` theo audio; lưu mốc sau kiểm tra số hữu hạn/tăng dần/không overlap/trong video, suy ra fullText từ segments. Không phân bổ đều văn bản hoặc sửa timestamp sai để ép PASS. Lượt worker thật đã COMPLETED với 9 đoạn/379 ký tự, start 0,05–end 29,046 giây, video 29,046757 giây; READY/PENDING, chưa selected, cleanup provider hoàn tất. Thêm 30 giây quota. Focused tests 16/16 và Course/Web typecheck PASS. Timing là AI estimate cần Creator nghe/sửa/duyệt; chưa qualification. Các checkpoint text-only dưới đây là lịch sử trước yêu cầu này.
 
 - Luồng development **mock** tạo → sửa theo timestamp → chọn → duyệt → publish → learner transcript đã có fresh browser/API acceptance. Mock và bản Creator sửa là technical fixtures, không chứng minh ASR accuracy hoặc human review.
-- **Provider qualification NOT PASSED.** Gemini/Groq đã được gọi thật bằng audio kỹ thuật; giữ `COURSE_TRANSCRIPTION_QUALIFIED=false` và không tự đổi sang Groq.
-- Theo yêu cầu ngày 2026-10-25, cho phép người dùng thử Gemini thật trong Course development qua `COURSE_TRANSCRIPTION_UNQUALIFIED_TEST_ENABLED=true`; cờ riêng này không đánh dấu provider qualified. UI hiển thị cảnh báo và yêu cầu Creator consent trước từng lần gửi audio. Production vẫn fail closed.
+- **Provider qualification NOT PASSED.** Gemini/Groq đã được gọi thật bằng audio kỹ thuật trong các lượt lịch sử; qualification hiện do AI Service quản lý qua `AI_TRANSCRIPTION_QUALIFIED=false`, không tự đổi sang Groq.
+- Gemini development test có thể được bật riêng trong AI Service qua `AI_TRANSCRIPTION_UNQUALIFIED_TEST_ENABLED=true`; cờ này không đánh dấu provider qualified. UI yêu cầu Creator chủ động gửi audio. Production vẫn fail closed.
 - Bổ sung theo duyệt ngày 2026-10-25: Gemini UI probe dùng verbatim **không có word timestamps**, đọc text trong REST `steps[].content[]` (`model_output`) và lưu thành transcript thuần (`fullText`, `segments=[]`). `output_text` là tiện ích SDK, không giả định có trong JSON REST. Không tạo caption đồng bộ hoặc timestamp giả. Script qualification evaluation tiếp tục yêu cầu timestamp.
-- Cấu hình local development được bật Gemini Free Tier cho lần thử người dùng; `QUALIFIED=false`. Key không được log hoặc ghi tài liệu.
+- Các lượt Gemini Free Tier nêu dưới đây là lịch sử development có kiểm soát; config và key hiện thuộc AI Service. Key không được log hoặc ghi tài liệu.
 - Theo quyền chẩn đoán tích hợp người dùng cấp ngày 2026-10-25, Agent chạy worker thật trên cùng video thử nghiệm: model dedicated transcribe nhận 727 audio tokens nhưng trả metadata-only, 0 output tokens. Runtime transcript thuần đổi rõ sang `gemini-3.5-flash-lite` qua generateContent với JSON `{transcript:string}`. Lượt mới COMPLETED và lưu 364 ký tự, segments rỗng, READY/PENDING, provider file đã xóa. Không kế thừa qualification của model cũ, không automatic fallback/retry. Hai lượt này tính tổng 60 giây quota, không tự review/select/publish.
 - Re-evaluation ngày 2026-10-25: English, VN sample 022878, mixed và noise PASS; VN sample 000000 thiếu anchor thời gian; Gemini trả 429 ở silence nên fixture long chưa chạy. Overall qualification vẫn NOT PASSED. Browser/API capability check cho unqualified test mode PASS; không tạo job và không gửi audio từ E2E đến Gemini.
 - Giữ transcript tùy chọn khi publish theo Master Plan. **HUMAN VALIDATION PENDING** cho usefulness và workload.
@@ -25,12 +33,12 @@ Cập nhật kiểm chứng: **2026-10-25**.
 
 - Course sở hữu `TranscriptJob`, transcript revisions/selections và ledger `TranscriptQuotaUsage`; Media sở hữu bytes. Job bind asset ID + SHA-256 ngay khi tạo, kiểm lại trước dispatch và nhận kết quả. Transcript giữ duration có phần thập phân để timestamp editing không dùng số giây quota đã làm tròn. Ledger không có FK cascade để xóa job/lesson không hoàn quota đã dispatch.
 - Giới hạn STT: video upload ≤1.800 giây, private media ≤100 MiB theo delivery hiện hành, FLAC ≤25 MiB. Chỉ lấy audio track đầu, mono 16 kHz. ffmpeg/ffprobe chặn network protocols và playlist demuxers. Không chia file, YouTube transcription, dịch hoặc diarization.
-- Config riêng `COURSE_TRANSCRIPTION_*`, mặc định disabled; Gemini UI probe cố định `gemini-3.5-flash-lite`, prompt nguyên văn theo ngôn ngữ gốc và structured JSON caption segments kèm timestamp theo audio, không fallback/retry. Chỉ nhận candidate STOP, không nhận transcript bị cắt ngắn, phản hồi bị block, JSON sai hoặc timestamp không hợp lệ. Mốc do generative model đề xuất phải được Creator nghe/sửa/duyệt, không coi structural validation là alignment accuracy. Qualification evaluation riêng vẫn dùng `gemini-3.5-transcribe` với word timestamps; không chứng minh qualification cho model UI mới. Mode mock chỉ development/test, có nhãn rõ. Mode Gemini còn cần dedicated key, Free Tier confirmation và qualification (hoặc cờ unqualified test development). Production fail closed.
+- Course dùng `COURSE_TRANSCRIPTION_*` để bật luồng và giới hạn quota/tool paths; AI Service dùng `AI_TRANSCRIPTION_*` và sở hữu provider credentials. Gemini UI probe cố định `gemini-3.5-flash-lite`, prompt theo ngôn ngữ gốc và structured JSON caption segments kèm timestamp theo audio, không fallback. Chỉ nhận candidate STOP, không nhận transcript bị cắt ngắn, phản hồi bị block, JSON sai hoặc timestamp không hợp lệ. Mốc do generative model đề xuất phải được Creator nghe/sửa/duyệt, không coi structural validation là alignment accuracy. Qualification evaluation riêng vẫn dùng `gemini-3.5-transcribe` với word timestamps; không chứng minh qualification cho model UI mới. Mode mock chỉ development/test, có nhãn rõ. AI Service cần dedicated key, Free Tier confirmation và qualification (hoặc cờ unqualified test development). Production fail closed.
 - Worker reuse Course DB queue; advisory lock claim bảo đảm một job PROCESSING toàn cục. Lease heartbeat 15 giây, timeout lease 60 giây, deadline job 10 phút. Job chưa dispatch bị gián đoạn được requeue; đã dispatch bị gián đoạn thành FAILED/unknown, chỉ Creator chủ động tạo command mới.
 - Reserve 3.600 giây/Creator/ngày và 7.200 giây/provider project/ngày UTC, configurable. Dispatch marker + quota ledger commit trước provider side effect; lượt đã gửi không được hoàn quota khi lỗi. Không giữ transaction trong upload/provider call.
 - Artifact AI gốc giữ nguyên; chỉnh sửa tạo child PENDING. Review/select/save dùng Course lock, CAS và receipt. Selection theo lesson/ngôn ngữ; selected pending/rejected/stale không fallback sang manual. Legacy không có selection giữ selector cũ. Auto language lưu `und` khi chưa có language attribution, không gán giả là tiếng Việt.
 - Publish/self-publish/review snapshot chỉ copy selected READY + APPROVED có đúng media digest; immutable CourseVersion/enrollment cũ giữ nguyên. Skill import giữ source artifact lineage và lựa chọn bản sao. Legacy manual/subtitle API vẫn dùng được, nay serialize với publish, reset review khi sửa và đồng bộ selection; manual text thay timed text sẽ xóa timing cũ.
-- Không log audio/text/secret/private URL. Audio tạm xóa trong finally; tên Gemini Files được checkpoint vào job để xóa sau xử lý và retry cleanup nếu lỗi. Unknown outcome không tự dispatch lại.
+- Không log audio/text/secret/private URL. Audio tạm được xóa trong finally. AI Service checkpoint Gemini file name trong request ledger và retry cleanup nếu lỗi; cùng requestId không gọi lại provider khi outcome chưa rõ. Kết quả transcript được giữ ở AI Service tối đa 15 phút rồi xóa, giữ metadata idempotency.
 
 API mới dưới `/course/api/creator/courses/:courseId/lessons/:lessonId/transcription`:
 
@@ -48,7 +56,7 @@ Tất cả dùng ApiResponse, Gateway identity, exact current CREATOR/ACTIVE acc
 
 ## Bounded provider evaluation
 
-Chuẩn bị bằng `powershell -File scripts/prepare-transcription-fixtures.ps1`; chạy riêng từng provider bằng `pnpm --filter @lms/course-service exec tsx src/scripts/evaluate-transcription.ts <manifest.json> gemini` hoặc `groq`. Cần dedicated evaluation key và explicit Free Tier confirmation; script không tự bật qualification hoặc runtime. Normal tests không gọi provider.
+Chuẩn bị bằng `powershell -File scripts/prepare-transcription-fixtures.ps1`; chạy riêng từng provider bằng `pnpm --filter @lms/ai-service exec tsx src/scripts/evaluate-transcription.ts <manifest.json> gemini` hoặc `groq`. Cần dedicated evaluation key và explicit Free Tier confirmation; script không tự bật qualification hoặc runtime. Normal tests không gọi provider.
 
 Contract provider: [Gemini transcription](https://ai.google.dev/gemini-api/docs/models/gemini-3.5-transcribe), [Groq speech-to-text](https://console.groq.com/docs/speech-to-text).
 

@@ -15,7 +15,7 @@ const footerGroups = [
     links: [
       { label: 'Lộ trình Creator', href: '/creator-paths' },
       { label: 'Đội ngũ Creator', href: '/creators' },
-      { label: 'Trở thành Creator', href: '/creator/apply' },
+      { label: 'Trở thành Creator', href: '/contribute' },
     ],
   },
   {

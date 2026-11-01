@@ -78,7 +78,7 @@ export function EmailVerificationForm() {
 
       clearRegistrationPending(window.sessionStorage);
       authToast('success', 'Email đã được xác minh', 'Tài khoản NexEdu của bạn đã sẵn sàng.');
-      router.replace(pending?.accountType === 'CREATOR' ? '/creator/apply' : loginDestination(result.user.role, pending?.returnTo));
+      router.replace(pending?.accountType === 'CREATOR' ? '/creator/studio' : loginDestination(result.user.role, pending?.returnTo));
     } catch {
       const message = 'Không thể xác minh email lúc này. Vui lòng thử lại.';
       setError(message);

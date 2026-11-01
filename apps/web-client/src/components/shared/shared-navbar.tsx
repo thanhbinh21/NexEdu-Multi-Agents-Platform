@@ -93,7 +93,7 @@ export function SharedNavbar() {
         { label: 'Chứng chỉ', href: '/dashboard/certificates', icon: Award },
         { label: 'Lịch sử đơn hàng', href: '/dashboard/orders', icon: Wallet },
       );
-      links.push({ label: 'Đăng ký trở thành Creator', href: '/creator/apply', icon: Clapperboard });
+      links.push({ label: 'Đăng ký trở thành Creator', href: '/contribute', icon: Clapperboard });
       links.push({ label: 'Tiến trình & hoạt động', href: '/dashboard/activity', icon: Activity });
       links.push({ label: 'Yêu cầu hỗ trợ', href: '/dashboard/support', icon: Headphones });
     }

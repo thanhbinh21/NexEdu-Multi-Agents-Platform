@@ -10,6 +10,7 @@ import type { CreatorEligibilityDto, InstructorRequestDto } from '@/app/actions/
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { LoadingState, ErrorState } from '@/components/ui/empty-state';
+import { StatusBadge } from '@/components/ui/status-badge';
 import { PublicPageHeader, PublicPageShell } from '@/components/shared/public-page';
 import { useHydrated } from '@/hooks/use-hydrated';
 import { withReturnIntent } from '@/lib/return-intent';
@@ -43,9 +44,11 @@ export default function CreatorApplicationStatusPage() {
   const [isSwitchingAccount, setIsSwitchingAccount] = useState(false);
 
   const isCreatorAccount = user?.role?.toUpperCase() === 'CREATOR';
+  const isLearnerAccount = ['LEARNER', 'STUDENT'].includes((user?.role || '').toUpperCase());
+  const canViewApplicationStatus = isCreatorAccount || isLearnerAccount;
 
   useEffect(() => {
-    if (!isHydrated || isAuthLoading || !user?.id || !isCreatorAccount) return;
+    if (!isHydrated || isAuthLoading || !user?.id || !canViewApplicationStatus) return;
     const expectedUserId = user.id;
     if (snapshotUserIdRef.current !== expectedUserId) {
       snapshotUserIdRef.current = expectedUserId;
@@ -83,7 +86,7 @@ export default function CreatorApplicationStatusPage() {
     });
 
     return () => { active = false; cancel(); };
-  }, [attempt, handoff, isAuthLoading, isCreatorAccount, isHydrated, user?.id]);
+  }, [attempt, handoff, isAuthLoading, canViewApplicationStatus, isHydrated, user?.id]);
 
   const hasCurrentSnapshot = Boolean(user?.id && snapshotUserId === user.id && snapshot);
   const eligibility = hasCurrentSnapshot ? snapshot!.eligibility : null;
@@ -97,6 +100,11 @@ export default function CreatorApplicationStatusPage() {
   const applicationType = request?.requestType || eligibility?.applicationType || 'APPLICATION';
   const isEvidenceUpdate = applicationType === 'EVIDENCE_UPDATE';
   const submittedAt = formatDate(request?.createdAt);
+  const applicationStatusLabel = applicationStatus === 'APPROVED'
+    ? isLearnerAccount ? 'Đã duyệt · Trong whitelist' : 'Đã duyệt'
+    : applicationStatus === 'PENDING' ? 'Đang chờ duyệt'
+      : applicationStatus === 'REJECTED' ? 'Cần cập nhật'
+        : applicationStatus === 'NOT_SUBMITTED' ? 'Chưa gửi' : 'Đang cập nhật';
 
   const accountLabel = useMemo(() => user?.email || 'tài khoản đang đăng nhập', [user?.email]);
 
@@ -111,7 +119,7 @@ export default function CreatorApplicationStatusPage() {
       authToast(result.serverRevoked ? 'success' : 'warning', 'Đã đăng xuất', result.serverRevoked
         ? 'Phiên đăng nhập đã được kết thúc.'
         : 'Phiên đã được xóa trên thiết bị này. Máy chủ chưa xác nhận thu hồi phiên.');
-      router.replace(withReturnIntent('/login', '/creator/status'));
+      router.replace(withReturnIntent('/login', '/contribute/status'));
     } catch (error) {
       if (error instanceof AuthSessionLockUnavailable) {
         const result = await logoutAction();
@@ -119,7 +127,7 @@ export default function CreatorApplicationStatusPage() {
         authToast(result.serverRevoked ? 'success' : 'warning', 'Đã đăng xuất', result.serverRevoked
           ? 'Phiên đăng nhập đã được kết thúc.'
           : 'Phiên đã được xóa trên thiết bị này. Máy chủ chưa xác nhận thu hồi phiên.');
-        router.replace(withReturnIntent('/login', '/creator/status'));
+        router.replace(withReturnIntent('/login', '/contribute/status'));
         return;
       }
       authToast('error', 'Chưa thể đăng xuất an toàn', 'Đã xảy ra lỗi khi đăng xuất. Vui lòng thử lại.');
@@ -135,12 +143,12 @@ export default function CreatorApplicationStatusPage() {
     return (
       <PublicPageShell mainClassName="space-y-6 py-8 md:py-10">
         <div className="mx-auto w-full max-w-3xl space-y-5">
-          <PublicPageHeader title="Trạng thái hồ sơ Creator" description="Đăng nhập bằng tài khoản Creator để hoàn tất hồ sơ hoặc xem kết quả xét duyệt." />
+          <PublicPageHeader title="Trạng thái hồ sơ Creator" description="Đăng nhập bằng tài khoản đã gửi hồ sơ để theo dõi kết quả. Learner có thể dùng tài khoản hiện tại và email Creator khác để nộp hồ sơ." />
           <Card className="glass-panel border-white/60">
-            <CardHeader><CardTitle>Bạn chưa đăng nhập</CardTitle><CardDescription>Creator dùng một tài khoản riêng. Tài khoản Learner hiện có không được chuyển thành Creator.</CardDescription></CardHeader>
+            <CardHeader><CardTitle>Bạn chưa đăng nhập</CardTitle><CardDescription>Hồ sơ được xét một lần. Nếu bạn dùng tài khoản Learner, tài khoản và lịch sử học sẽ được giữ nguyên; email Creator sẽ dùng để tạo tài khoản riêng sau khi được duyệt.</CardDescription></CardHeader>
             <CardContent className="flex flex-wrap gap-3">
-              <Button asChild><Link href="/creator/request-access">Gửi yêu cầu Creator</Link></Button>
-              <Button asChild variant="outline"><Link href={withReturnIntent('/login', '/creator/status')}>Đăng nhập Creator</Link></Button>
+              <Button asChild><Link href={withReturnIntent('/login', '/contribute')}>Đăng nhập để gửi hồ sơ</Link></Button>
+              <Button asChild variant="outline"><Link href="/creator/request-access">Chưa có tài khoản NexEdu</Link></Button>
             </CardContent>
           </Card>
         </div>
@@ -148,7 +156,7 @@ export default function CreatorApplicationStatusPage() {
     );
   }
 
-  if (!isCreatorAccount) {
+  if (!canViewApplicationStatus) {
     return (
       <PublicPageShell mainClassName="space-y-6 py-8 md:py-10">
         <div className="mx-auto w-full max-w-3xl space-y-5">
@@ -185,9 +193,11 @@ export default function CreatorApplicationStatusPage() {
     <PublicPageShell mainClassName="space-y-6 py-8 md:py-10">
       <div className="mx-auto w-full max-w-3xl space-y-5">
         <PublicPageHeader
-          eyebrow="Tài khoản Creator"
+          eyebrow={isLearnerAccount ? 'Ứng viên Creator' : 'Tài khoản Creator'}
           title="Trạng thái hồ sơ Creator"
-          description="Credential Creator hiện hành do Auth quản lý quyết định quyền vào Studio. Việc duyệt hồ sơ không tự thay đổi vai trò đăng nhập."
+          description={isLearnerAccount
+            ? 'Theo dõi hồ sơ đã gửi. Khi được duyệt, email đăng ký sẽ nhận lời mời tạo tài khoản Creator riêng; tài khoản Learner hiện tại vẫn được giữ nguyên.'
+            : 'Credential Creator hiện hành quyết định quyền vào Studio. Việc duyệt hồ sơ không tự thay đổi vai trò đăng nhập.'}
           actions={<Button type="button" variant="outline" disabled={statusLoading} onClick={() => setAttempt((value) => value + 1)}>Kiểm tra lại trạng thái</Button>}
         />
 
@@ -197,11 +207,17 @@ export default function CreatorApplicationStatusPage() {
           <CardHeader className="space-y-3">
             <div className="flex items-start gap-3">
               <span className="mt-0.5 flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary" aria-hidden="true">
-                {hasActiveCredential ? <CheckCircle2 className="size-5" /> : applicationStatus === 'PENDING' ? <Clock3 className="size-5" /> : applicationStatus === 'REJECTED' ? <ShieldAlert className="size-5" /> : <FileText className="size-5" />}
+                {hasActiveCredential || (isLearnerAccount && applicationStatus === 'APPROVED') ? <CheckCircle2 className="size-5" /> : applicationStatus === 'PENDING' ? <Clock3 className="size-5" /> : applicationStatus === 'REJECTED' ? <ShieldAlert className="size-5" /> : <FileText className="size-5" />}
               </span>
               <div className="space-y-1">
                 <CardTitle>
-                  {hasActiveCredential
+                  {isLearnerAccount && applicationStatus === 'APPROVED'
+                    ? 'Hồ sơ đã được duyệt'
+                    : isLearnerAccount && applicationStatus === 'PENDING'
+                      ? 'Hồ sơ đang chờ duyệt'
+                      : isLearnerAccount && applicationStatus === 'REJECTED'
+                        ? 'Hồ sơ cần được cập nhật'
+                        : hasActiveCredential
                     ? 'Quyền Creator đang hoạt động'
                     : eligibility?.accountStatus !== 'ACTIVE'
                       ? 'Tài khoản đang bị hạn chế'
@@ -216,7 +232,15 @@ export default function CreatorApplicationStatusPage() {
                               : 'Chưa hoàn tất hồ sơ Creator'}
                 </CardTitle>
                 <CardDescription>
-                  {hasActiveCredential
+                  {isLearnerAccount
+                    ? applicationStatus === 'APPROVED'
+                      ? `Admin đã xét hồ sơ một lần và thêm email này vào whitelist. Bạn sẽ nhận lời mời tạo tài khoản Creator riêng tại ${request?.email || 'email đã đăng ký'}. Tài khoản Learner và lịch sử học không thay đổi.`
+                      : applicationStatus === 'PENDING'
+                        ? `Hồ sơ đang chờ Admin xem xét. Nếu được duyệt, lời mời sẽ gửi đến ${request?.email || 'email đăng ký Creator'}; tài khoản Learner hiện tại không thay đổi.`
+                        : applicationStatus === 'REJECTED'
+                          ? 'Xem lý do bên dưới, cập nhật hồ sơ và email Creator rồi gửi lại. Tài khoản Learner hiện tại không thay đổi.'
+                          : 'Gửi hồ sơ chuyên môn cùng email chưa đăng ký NexEdu để Admin xem xét một lần.'
+                    : hasActiveCredential
                     ? `Credential Creator đang ACTIVE. Bạn có thể vào Studio bằng vai trò đăng nhập ${eligibility?.role ?? 'CREATOR'}.`
                     : eligibility?.accountStatus !== 'ACTIVE'
                       ? 'Trạng thái đăng nhập được quản lý riêng với hồ sơ và credential Creator.'
@@ -234,13 +258,21 @@ export default function CreatorApplicationStatusPage() {
             </div>
           </CardHeader>
           <CardContent className="space-y-4">
-            <dl className="grid gap-3 rounded-xl border border-border/60 bg-background/50 p-4 sm:grid-cols-2">
-              <div><dt className="text-xs font-semibold text-muted-foreground">Loại tài khoản</dt><dd className="mt-1 font-semibold">{eligibility?.role}</dd></div>
-              <div><dt className="text-xs font-semibold text-muted-foreground">Trạng thái tài khoản</dt><dd className="mt-1 font-semibold">{eligibility?.accountStatus}</dd></div>
-              <div><dt className="text-xs font-semibold text-muted-foreground">Trạng thái hồ sơ gần nhất</dt><dd className="mt-1 font-semibold">{applicationStatus === 'NOT_SUBMITTED' ? 'Chưa gửi' : applicationStatus}</dd></div>
-              <div><dt className="text-xs font-semibold text-muted-foreground">Credential Creator</dt><dd className="mt-1 font-semibold">{eligibility?.credentialStatus}</dd></div>
-              {submittedAt && <div className="sm:col-span-2"><dt className="text-xs font-semibold text-muted-foreground">Ngày gửi gần nhất</dt><dd className="mt-1 font-semibold">{submittedAt}</dd></div>}
-            </dl>
+            {isLearnerAccount ? (
+              <dl className="grid gap-3 rounded-xl border border-border/60 bg-background/50 p-4 sm:grid-cols-2">
+                <div><dt className="text-xs font-semibold text-muted-foreground">Trạng thái hồ sơ Creator</dt><dd className="mt-1"><StatusBadge status={applicationStatus} customLabel={applicationStatusLabel} size="sm" /></dd></div>
+                {request?.email && <div><dt className="text-xs font-semibold text-muted-foreground">{applicationStatus === 'APPROVED' ? 'Email Creator được duyệt' : 'Email đăng ký Creator'}</dt><dd className="mt-1 break-all font-semibold">{request.email}</dd></div>}
+                {submittedAt && <div className="sm:col-span-2"><dt className="text-xs font-semibold text-muted-foreground">Ngày gửi hồ sơ gần nhất</dt><dd className="mt-1 font-semibold">{submittedAt}</dd></div>}
+              </dl>
+            ) : (
+              <dl className="grid gap-3 rounded-xl border border-border/60 bg-background/50 p-4 sm:grid-cols-2">
+                <div><dt className="text-xs font-semibold text-muted-foreground">Tài khoản hiện tại</dt><dd className="mt-1 font-semibold">Creator</dd></div>
+                <div><dt className="text-xs font-semibold text-muted-foreground">Trạng thái tài khoản hiện tại</dt><dd className="mt-1 font-semibold">{({ ACTIVE: 'Đang hoạt động', BANNED: 'Đã khóa', SUSPENDED: 'Đang tạm ngưng' } as Record<string, string>)[eligibility?.accountStatus || ''] || 'Chưa xác định'}</dd></div>
+                <div><dt className="text-xs font-semibold text-muted-foreground">Trạng thái hồ sơ gần nhất</dt><dd className="mt-1 font-semibold">{applicationStatusLabel}</dd></div>
+                <div><dt className="text-xs font-semibold text-muted-foreground">Credential Creator</dt><dd className="mt-1 font-semibold">{({ ACTIVE: 'Đang hoạt động', SUSPENDED: 'Đang tạm ngưng', REVOKED: 'Đã thu hồi' } as Record<string, string>)[eligibility?.credentialStatus || ''] || 'Chưa xác định'}</dd></div>
+                {submittedAt && <div className="sm:col-span-2"><dt className="text-xs font-semibold text-muted-foreground">Ngày gửi hồ sơ gần nhất</dt><dd className="mt-1 font-semibold">{submittedAt}</dd></div>}
+              </dl>
+            )}
 
             {isEvidenceUpdate && applicationStatus === 'PENDING' && <p className="rounded-lg border border-primary/20 bg-primary/5 p-3 text-sm text-foreground">Yêu cầu cập nhật minh chứng đang được xem xét. Credential ACTIVE hiện có vẫn giữ nguyên.</p>}
             {isEvidenceUpdate && applicationStatus === 'REJECTED' && <p className="rounded-lg border border-primary/20 bg-primary/5 p-3 text-sm text-foreground">Bản cập nhật minh chứng bị từ chối; quyền Creator hiện có vẫn giữ nguyên nếu credential còn ACTIVE.</p>}
@@ -251,10 +283,16 @@ export default function CreatorApplicationStatusPage() {
               {hasActiveCredential ? (
                 <Button asChild><Link href="/creator/studio">Vào Creator Studio <ArrowRight className="ml-2 size-4" /></Link></Button>
               ) : applicationStatus === 'NOT_SUBMITTED' || applicationStatus === 'REJECTED' ? (
-                <Button asChild><Link href="/creator/apply">{applicationStatus === 'REJECTED' ? 'Sửa và gửi lại hồ sơ' : 'Hoàn tất hồ sơ'}</Link></Button>
+                <Button asChild><Link href="/contribute">{applicationStatus === 'REJECTED' ? 'Sửa và gửi lại hồ sơ' : 'Hoàn tất hồ sơ'}</Link></Button>
               ) : null}
-              {hasActiveCredential && (!isEvidenceUpdate || applicationStatus === 'REJECTED') && <Button asChild variant="outline"><Link href="/creator/apply">{isEvidenceUpdate ? 'Sửa và gửi lại minh chứng' : 'Cập nhật minh chứng'}</Link></Button>}
-              <Button asChild variant="ghost"><Link href="/dashboard">Về trang tài khoản</Link></Button>
+              {hasActiveCredential && (!isEvidenceUpdate || applicationStatus === 'REJECTED') && <Button asChild variant="outline"><Link href="/contribute">{isEvidenceUpdate ? 'Sửa và gửi lại minh chứng' : 'Cập nhật minh chứng'}</Link></Button>}
+              <Button
+                asChild
+                variant={isLearnerAccount ? 'default' : 'ghost'}
+                className={isLearnerAccount ? 'min-h-11 gap-2 px-5 font-semibold shadow-md shadow-primary/20' : undefined}
+              >
+                <Link href="/dashboard">Về trang tổng quan học tập {isLearnerAccount && <ArrowRight className="size-4" />}</Link>
+              </Button>
             </div>
           </CardContent>
         </Card>

@@ -38,7 +38,7 @@ const verificationSchema = z.object({
 });
 
 type EmailChallengePurpose = 'REGISTER' | 'EMAIL_VERIFY';
-type EmailChallengePayload = { passwordHash: string; name: string; accountType: 'LEARNER' | 'CREATOR' };
+type EmailChallengePayload = { passwordHash: string; name: string; accountType: 'LEARNER' | 'CREATOR'; reviewedBy?: string | null };
 
 export interface EmailVerificationSessionBinding {
   userId: string;
@@ -109,7 +109,7 @@ export class EmailVerificationService {
     if (parsed.data.accountType === 'CREATOR') {
       const invitationTicket = parsed.data.creatorInvitationTicket!;
       const challenge = await this.prisma.authChallenge.findUnique({ where: { ticketHash: hashTicket(invitationTicket) } });
-      const invitation = challenge?.payload as { accountType?: string; stage?: string; accessRequestId?: string; invitationVersion?: number } | null;
+      const invitation = challenge?.payload as { accountType?: string; stage?: string; accessRequestId?: string; invitationVersion?: number; reviewedBy?: string | null } | null;
       const accessRequest = invitation?.accessRequestId
         ? await this.prisma.creatorAccessRequest.findUnique({ where: { id: invitation.accessRequestId } })
         : null;
@@ -132,7 +132,7 @@ export class EmailVerificationService {
           codeVersion,
           attemptCount: { increment: 1 },
           otpHash: createCodeHash(getEnv().AUTH_OTP_SECRET, challenge.id, 'REGISTER', codeVersion, code),
-          payload: { passwordHash, name: parsed.data.name, accountType: 'CREATOR', accessRequestId: accessRequest.id, invitationVersion: accessRequest.invitationVersion },
+          payload: { passwordHash, name: parsed.data.name, accountType: 'CREATOR', accessRequestId: accessRequest.id, invitationVersion: accessRequest.invitationVersion, reviewedBy: accessRequest.reviewedBy ?? invitation.reviewedBy ?? null },
           expiresAt,
         },
       });
@@ -304,6 +304,15 @@ export class EmailVerificationService {
               data: { userId: user.id },
             });
             if (linkedInvitation.count !== 1) throw genericVerificationError(params.traceId);
+            await tx.creatorCredential.create({
+              data: {
+                userId: user.id,
+                status: 'ACTIVE',
+                reason: 'Approved Creator access request',
+                reviewedBy: payload.reviewedBy ?? null,
+                effectiveAt: now,
+              },
+            });
           }
           await lockUserSessions(tx, user.id);
           const expiresAt = new Date(now.getTime() + SESSION_SECONDS * 1000);

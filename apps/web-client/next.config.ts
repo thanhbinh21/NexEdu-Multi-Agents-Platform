@@ -31,7 +31,8 @@ const nextConfig: NextConfig = {
       { source: '/instructors/:path*', destination: '/creators/:path*', permanent: true },
       { source: '/admin/instructor-requests', destination: '/admin/creator-applications', permanent: true },
       { source: '/admin/instructor-requests/:path*', destination: '/admin/creator-applications/:path*', permanent: true },
-      { source: '/become-instructor', destination: '/creator/apply', permanent: true },
+      { source: '/creator/status', destination: '/contribute/status', permanent: true },
+      { source: '/become-instructor', destination: '/contribute', permanent: true },
     ];
   },
   experimental: {

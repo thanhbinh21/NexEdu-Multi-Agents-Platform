@@ -133,7 +133,7 @@ export default function CreatorLayout({ children }: { children: React.ReactNode 
         }
         if (destination) cacheCreatorApplicationSnapshot(expectedUserId, { request: result.request, eligibility: result.eligibility });
         setVerification({ key: lookupKey, status: 'denied' });
-        router.replace(destination || '/creator/status');
+        router.replace(destination || '/contribute/status');
       }).catch(() => {
         if (active) setVerification({ key: lookupKey, status: 'error', message: 'Không thể kết nối để xác nhận quyền Creator. Hãy thử lại.' });
       });
@@ -160,7 +160,7 @@ export default function CreatorLayout({ children }: { children: React.ReactNode 
       <main className="glass-page flex min-h-screen items-center justify-center px-4 py-10 text-foreground">
         <div className="w-full max-w-2xl space-y-4">
           <div role="alert"><ErrorState title="Không thể xác nhận quyền vào Studio" description={verification.message || 'Lỗi tra cứu không đồng nghĩa với việc chưa gửi hồ sơ. Creator Studio đang được khóa.'} onRetry={() => setAttempt((value) => value + 1)} retryLabel="Thử kiểm tra lại" /></div>
-          <div className="flex justify-center"><Button asChild variant="outline"><Link href="/creator/status">Xem trạng thái hồ sơ</Link></Button></div>
+          <div className="flex justify-center"><Button asChild variant="outline"><Link href="/contribute/status">Xem trạng thái hồ sơ</Link></Button></div>
         </div>
       </main>
     );

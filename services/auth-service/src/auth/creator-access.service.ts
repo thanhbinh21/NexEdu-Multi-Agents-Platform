@@ -74,6 +74,102 @@ export class CreatorAccessService {
     };
   }
 
+  async approveLearnerApplication(applicationId: string, adminId: string, traceId: string) {
+    const code = randomBytes(32).toString('hex');
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + INVITATION_TTL_MS);
+
+    let decision: { application: any; accessRequest: any; email: string; version: number };
+    try {
+      decision = await this.prisma.$transaction(async (tx: any) => {
+        const application = await tx.instructorRequest.findUnique({ where: { id: applicationId } });
+        if (!application) throw authException(404, 'VALIDATION_ERROR', 'Không tìm thấy hồ sơ Creator.', traceId);
+        if (application.status !== 'pending' || application.requestType !== 'APPLICATION') {
+          throw authException(409, 'ACCOUNT_CHANGED', 'Hồ sơ không còn ở trạng thái chờ duyệt.', traceId);
+        }
+
+        const applicant = await tx.user.findUnique({
+          where: { id: application.userId }, select: { id: true, email: true, role: true, status: true },
+        });
+        if (!applicant || applicant.status !== 'ACTIVE'
+          || !['LEARNER', 'STUDENT'].includes(String(applicant.role).toUpperCase())) {
+          throw authException(409, 'ACCOUNT_CHANGED', 'Tài khoản ứng viên đã thay đổi. Hãy tải lại hồ sơ.', traceId);
+        }
+
+        const parsedEmail = emailSchema.safeParse(application.email);
+        if (!parsedEmail.success || parsedEmail.data === applicant.email.trim().toLowerCase()) {
+          throw authException(409, 'ACCOUNT_CHANGED', 'Email đăng ký Creator không hợp lệ hoặc đã được dùng.', traceId);
+        }
+        const email = parsedEmail.data;
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${email}, 0))`;
+
+        const existingUser = await tx.user.findFirst({
+          where: { email: { equals: email, mode: 'insensitive' } }, select: { id: true },
+        });
+        if (existingUser) throw authException(409, 'ACCOUNT_CHANGED', 'Email này đã thuộc một tài khoản NexEdu.', traceId);
+
+        const currentAccessRequest = await tx.creatorAccessRequest.findUnique({ where: { email } });
+        if (currentAccessRequest?.status === 'APPROVED' || currentAccessRequest?.invitationUsedAt || currentAccessRequest?.userId) {
+          throw authException(409, 'ACCOUNT_CHANGED', 'Email này đã có yêu cầu Creator được duyệt.', traceId);
+        }
+
+        const version = (currentAccessRequest?.invitationVersion ?? 0) + 1;
+        const invitation = {
+          status: 'APPROVED', reviewedBy: adminId, reviewedAt: now, rejectionReason: null,
+          invitationCodeHash: hashSecret(code), invitationVersion: version, invitationExpiresAt: expiresAt,
+          invitationUsedAt: null, invitationAttemptCount: 0, emailDeliveryStatus: 'PENDING',
+          emailDeliveryMessageId: null, emailDeliveryError: null,
+        };
+        let accessRequest: any;
+        if (currentAccessRequest) {
+          const changedAccessRequest = await tx.creatorAccessRequest.updateMany({
+            where: {
+              id: currentAccessRequest.id, status: currentAccessRequest.status,
+              invitationVersion: currentAccessRequest.invitationVersion, invitationUsedAt: null, userId: null,
+            },
+            data: invitation,
+          });
+          if (changedAccessRequest.count !== 1) throw authException(409, 'ACCOUNT_CHANGED', 'Yêu cầu vừa được xử lý; hãy tải lại hồ sơ.', traceId);
+          accessRequest = await tx.creatorAccessRequest.findUnique({ where: { id: currentAccessRequest.id } });
+        } else {
+          accessRequest = await tx.creatorAccessRequest.create({ data: { email, ...invitation } });
+        }
+
+        const changedApplication = await tx.instructorRequest.updateMany({
+          where: { id: application.id, status: 'pending' },
+          data: { status: 'approved', rejectionReason: null, reviewedBy: adminId, reviewedAt: now },
+        });
+        if (changedApplication.count !== 1) throw authException(409, 'ACCOUNT_CHANGED', 'Hồ sơ vừa được xử lý; hãy tải lại danh sách.', traceId);
+        const updatedApplication = await tx.instructorRequest.findUnique({ where: { id: application.id } });
+        if (!updatedApplication || !accessRequest) throw authException(503, 'ACCOUNT_AUTHORIZATION_UNAVAILABLE', 'Chưa thể hoàn tất quyết định hồ sơ. Hãy thử lại.', traceId);
+
+        await writeAuditLog({
+          actorId: adminId, actorRole: 'ADMIN', action: 'CREATOR_APPLICATION_APPROVED',
+          resourceType: 'CREATOR_APPLICATION', resourceId: application.id, targetLabel: application.fullName,
+          payload: { userId: applicant.id, creatorEmail: email }, traceId,
+        }, tx);
+        await writeAuditLog({
+          actorId: adminId, actorRole: 'ADMIN', action: 'CREATOR_ACCESS_REQUEST_APPROVED',
+          resourceType: 'CreatorAccessRequest', resourceId: accessRequest.id, targetLabel: email,
+          payload: { applicationId: application.id, invitationVersion: version, expiresAt: expiresAt.toISOString() }, traceId,
+        }, tx);
+
+        return { application: updatedApplication, accessRequest, email, version };
+      });
+    } catch (error) {
+      if (this.isUniqueConstraintError(error)) {
+        throw authException(409, 'ACCOUNT_CHANGED', 'Email này đã có yêu cầu Creator. Hãy tải lại hồ sơ.', traceId);
+      }
+      throw error;
+    }
+
+    this.dispatchInvitationEmail({ requestId: decision.accessRequest.id, email: decision.email, code, version: decision.version, traceId });
+    return {
+      success: true, code: 200, message: 'Hồ sơ đã được duyệt; lời mời đang được gửi đến email đăng ký Creator.',
+      data: { application: decision.application, accessRequest: this.publicRequest(decision.accessRequest) }, trace_id: traceId,
+    };
+  }
+
   async validateInvitation(body: unknown, traceId: string): Promise<ApiResponse<{ challengeTicket: string; expiresAt: string }>> {
     const parsed = validateSchema.safeParse(body);
     if (!parsed.success) throw invalidInvitation(traceId);

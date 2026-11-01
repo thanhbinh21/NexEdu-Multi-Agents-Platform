@@ -7,6 +7,7 @@ import { checkCreatorMutationEligibility } from '../lib/auth-client.js';
 import { fetchInternalMediaReadiness } from '../lib/media-client.js';
 import { withCourseDraftLock } from '../course/course-authoring-command.js';
 import { findExistingCreatorCommandReceipt, runCreatorWorkflowCommand } from '../course/creator-workflow-command.js';
+import { getAiTranscriptionProfile } from '../lib/ai-transcription-client.js';
 import { commandSchema, createJobSchema, MAX_VIDEO_SECONDS, readTranscriptionConfig, segmentsSchema } from './transcription-contract.js';
 import { probeTranscriptionTools } from './transcription-audio.js';
 
@@ -46,15 +47,17 @@ export class TranscriptionService {
     const lesson = await this.owned(courseId, lessonId, actor);
     const config = readTranscriptionConfig();
     const tools = config.enabled ? await probeTranscriptionTools() : false;
+    const aiProfile = config.enabled && config.mode === 'gemini' ? await getAiTranscriptionProfile(actor.traceId) : null;
     const source = lesson.sourceType === 'UPLOAD' && Boolean(lesson.mediaAssetId);
-    const enabled = config.enabled && tools && source;
-    return { enabled, mode: config.enabled ? config.mode : 'disabled', provider: config.provider, model: config.model,
-      unqualifiedTest: enabled && config.unqualifiedTest,
+    const providerReady = config.mode !== 'gemini' || Boolean(aiProfile?.enabled && aiProfile.model);
+    const enabled = config.enabled && tools && source && providerReady;
+    return { enabled, mode: config.enabled ? config.mode : 'disabled', provider: aiProfile?.provider ?? config.provider, model: aiProfile?.model ?? config.model,
+      unqualifiedTest: enabled && Boolean(aiProfile?.unqualifiedTest),
       maxDurationSec: MAX_VIDEO_SECONDS, actorDailySeconds: config.actorSeconds, projectDailySeconds: config.projectSeconds,
       message: !source ? 'AI transcript chỉ hỗ trợ video upload đã lưu.' : !config.enabled ? 'AI transcript đang tắt hoặc chưa đạt qualification. Bạn vẫn có thể nhập transcript thủ công.'
-        : !tools ? 'Chưa có công cụ xử lý audio.' : config.unqualifiedTest
-          ? 'Gemini Free Tier đang ở chế độ thử nghiệm development; provider chưa đạt qualification. Chỉ gửi video thử nghiệm bạn được phép chia sẻ.'
-          : config.mode === 'mock' ? 'Development mock: không gọi AI provider.' : 'Gemini Free Tier: audio sẽ được gửi đến Google; dữ liệu có thể dùng để cải thiện sản phẩm.' };
+        : !tools ? 'Chưa có công cụ xử lý audio.' : config.mode === 'mock' ? 'Development mock: không gọi AI provider.'
+          : !aiProfile?.enabled ? aiProfile?.message ?? 'AI Service chưa sẵn sàng. Bạn vẫn có thể nhập transcript thủ công.'
+            : aiProfile.message };
   }
 
   async list(courseId: string, lessonId: string, actor: TranscriptActor) {
@@ -88,7 +91,11 @@ export class TranscriptionService {
       payload: { courseId, lessonId, ...input },
     });
     if (receipt) return { ...receipt.result, replayed: true };
-    if (!readTranscriptionConfig().enabled) throw new ServiceUnavailableException('AI transcript chưa khả dụng.');
+    const initialConfig = readTranscriptionConfig();
+    const aiProfile = initialConfig.mode === 'gemini' ? await getAiTranscriptionProfile(actor.traceId) : null;
+    if (!initialConfig.enabled || (initialConfig.mode === 'gemini' && (!aiProfile?.enabled || !aiProfile.model))) {
+      throw new ServiceUnavailableException('AI transcript chưa khả dụng.');
+    }
     if (lesson.sourceType !== 'UPLOAD' || !lesson.mediaAssetId) throw new BadRequestException('Cần video upload đã lưu.');
     const source = (await fetchInternalMediaReadiness([lesson.mediaAssetId], actor.traceId)).get(lesson.mediaAssetId);
     const digest = source?.contentSha256;
@@ -102,6 +109,7 @@ export class TranscriptionService {
       payload: { courseId, lessonId, ...input }, traceId: actor.traceId }, async tx => {
       const config = readTranscriptionConfig();
       if (!config.enabled || !await probeTranscriptionTools()) throw new ServiceUnavailableException('AI transcript chưa khả dụng.');
+      if (config.mode === 'gemini' && (!aiProfile?.enabled || !aiProfile.model)) throw new ServiceUnavailableException('AI transcript chưa khả dụng.');
       const locked = await withCourseDraftLock(tx, courseId, input.expectedRevision, actor);
       if (locked.course.status === 'ARCHIVED') throw new ConflictException('Course đã archive.');
       const current = await tx.lesson.findFirst({ where: { id: lessonId, draftRemovedAt: null, chapter: { courseId, draftRemovedAt: null } } });
@@ -111,7 +119,8 @@ export class TranscriptionService {
       if (active) throw new ConflictException('Lesson đang có job. Hãy chờ kết quả.');
       // No network call under draft lock. Media ownership/readiness is verified by worker before dispatch.
       const job = await tx.transcriptJob.create({ data: { lessonId, actorId: actor.userId, mediaAssetId: current.mediaAssetId,
-        sourceType: 'UPLOAD', language: input.language, provider: config.provider, model: config.model, phase: 'QUEUED',
+        sourceType: 'UPLOAD', language: input.language, provider: config.mode === 'mock' ? 'mock' : aiProfile!.provider,
+        model: config.mode === 'mock' ? config.model : aiProfile!.model!, phase: 'QUEUED',
         sourceUrl: null, videoHash: digest, status: 'QUEUED' } });
       return { result: { jobId: job.id, revision: lesson.chapter.course.draftRevision }, fromState: {}, toState: { jobId: job.id } };
     });

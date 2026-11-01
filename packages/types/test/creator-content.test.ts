@@ -8,6 +8,7 @@ const validDocument = {
   title: 'HTTP trong thực tế',
   description: 'Tạo một API HTTP có thể kiểm tra được.',
   priceVnd: 0,
+  attachments: [],
   lesson: {
     stableLessonKey: 'lesson:11111111-1111-4111-8111-111111111111',
     title: 'Gửi request và đọc response',
@@ -69,6 +70,26 @@ describe('Creator Content contract', () => {
       ...pdf,
       lesson: { ...pdf.lesson, source: { kind: 'PDF', mediaAssetId: 'not-a-uuid', filename: 'lesson.pdf' } },
     })).toThrow(CreatorContentContractError);
+  });
+
+  it('pins multiple private PDF attachments to either primary lesson format', () => {
+    const attachments = [
+      { title: 'Tài liệu kèm theo', filename: 'guide.pdf', mediaAssetId: '22222222-2222-4222-8222-222222222222' },
+      { title: 'Bản tham khảo', filename: 'reference.pdf', mediaAssetId: '33333333-3333-4333-8333-333333333333' },
+    ];
+    expect(parseCreatorContentDocument({ ...validDocument, attachments }).attachments).toEqual(attachments);
+    expect(parseCreatorContentDocument({
+      ...validDocument,
+      lesson: {
+        stableLessonKey: 'http-video', title: 'HTTP requests', format: 'VIDEO',
+        source: { kind: 'MEDIA', mediaAssetId: '11111111-1111-4111-8111-111111111111' },
+      },
+      attachments,
+    }).attachments).toEqual(attachments);
+    expect(() => parseCreatorContentDocument({
+      ...validDocument,
+      attachments: [attachments[0], { ...attachments[1], mediaAssetId: attachments[0]!.mediaAssetId }],
+    })).toThrow(/DUPLICATE_ATTACHMENT_MEDIA/);
   });
 
   it('rejects multi-lesson content and duplicate practice keys', () => {

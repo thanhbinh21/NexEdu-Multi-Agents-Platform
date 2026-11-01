@@ -193,6 +193,8 @@ export const CreatorPathOrderCompletedSchema = z.object({
   path_revision: z.number().int().nonnegative(),
   path_fingerprint: z.string().min(1).max(128),
   path_title: z.string().min(1).max(200),
+  learning_mode: z.enum(['FREE', 'SEQUENTIAL']).optional(),
+  content_order: z.array(z.string().min(1).max(160)).min(1).max(200).optional(),
   entries: z.array(CreatorPathOrderLineSchema).min(1).max(200),
   amount: z.number().positive(),
   currency: z.string().min(3).max(3),
@@ -217,6 +219,11 @@ export const CreatorPathOrderCompletedSchema = z.object({
       context.addIssue({ code: z.ZodIssueCode.custom, path: ['entries', index], message: 'INVALID_PATH_ORDER_LINE_AMOUNT' });
     }
     total += entry.charged_amount_vnd;
+  }
+  if (event.content_order && (new Set(event.content_order).size !== event.content_order.length
+    || event.content_order.length !== contentIds.size
+    || event.content_order.some((contentId) => !contentIds.has(contentId)))) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['content_order'], message: 'PATH_ORDER_CONTENTS_MISMATCH' });
   }
   if (total !== event.amount) context.addIssue({ code: z.ZodIssueCode.custom, path: ['amount'], message: 'PATH_ORDER_TOTAL_MISMATCH' });
 });
@@ -373,6 +380,8 @@ export interface CreatorPathOrderCompletedEvent {
   path_revision: number;
   path_fingerprint: string;
   path_title: string;
+  learning_mode?: 'FREE' | 'SEQUENTIAL';
+  content_order?: string[];
   entries: CreatorPathOrderLineEvent[];
   amount: number;
   currency: string;

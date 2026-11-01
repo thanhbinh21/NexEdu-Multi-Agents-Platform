@@ -300,6 +300,25 @@ model AiProviderAttempt {
   @@map("ai_provider_attempts")
 }
 
+model AiTranscriptionRequest {
+  id               String   @id @default(uuid())
+  callerService    String   @map("caller_service")
+  requestId        String   @map("request_id")
+  inputHash        String   @map("input_hash")
+  model            String
+  status           String   @default("DISPATCHING")
+  result           Json?
+  resultExpiresAt  DateTime? @map("result_expires_at")
+  cleanupFile      String?  @map("cleanup_file")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  @@unique([callerService, requestId])
+  @@index([status, updatedAt])
+  @@index([cleanupFile])
+  @@map("ai_transcription_requests")
+}
+
 model AiProviderDailyUsage {
   id                String   @id @default(uuid())
   scopeKey          String   @map("scope_key")

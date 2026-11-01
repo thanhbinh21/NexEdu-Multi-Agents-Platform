@@ -115,7 +115,9 @@ export async function fetchCreatorPathPurchaseCatalog(pathId: string, traceId?: 
     if (value.pathId !== pathId || typeof value.pathSlug !== 'string' || !value.pathSlug || !Number.isSafeInteger(value.pathRevision)
       || typeof value.pathFingerprint !== 'string' || !value.pathFingerprint
       || typeof value.creatorId !== 'string' || !value.creatorId
-      || typeof value.title !== 'string' || !value.title || !Array.isArray(value.contents) || value.contents.length < 1 || value.contents.length > 200) {
+      || typeof value.title !== 'string' || !value.title
+      || (value.learningMode !== undefined && value.learningMode !== 'FREE' && value.learningMode !== 'SEQUENTIAL')
+      || !Array.isArray(value.contents) || value.contents.length < 1 || value.contents.length > 200) {
       return { kind: 'UNAVAILABLE' };
     }
     const contents: CreatorLearningPathPurchaseCatalog['contents'] = [];
@@ -149,6 +151,10 @@ export async function fetchCreatorPathPurchaseCatalog(pathId: string, traceId?: 
         pathFingerprint: value.pathFingerprint,
         creatorId: value.creatorId,
         title: value.title,
+        learningMode: value.learningMode === 'SEQUENTIAL' ? 'SEQUENTIAL' : 'FREE',
+        contentOrder: Array.isArray(value.contentOrder) && value.contentOrder.every((id) => typeof id === 'string')
+          ? value.contentOrder as string[]
+          : contents.map((content) => content.contentId),
         contents,
       },
     };

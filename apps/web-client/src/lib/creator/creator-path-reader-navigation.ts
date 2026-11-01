@@ -6,6 +6,9 @@ export type CreatorPathReturnContext = {
   slug: string;
   view: 'graph' | 'sections';
   entryId?: string;
+  pathId?: string;
+  pathRevision?: number;
+  contentOrder?: string[];
 };
 
 export type CreatorPathReaderNavigationEntry = {
@@ -38,11 +41,16 @@ export function parseCreatorPathReturnContext(returnTo: string | null): CreatorP
   const match = /^\/creator-paths\/([A-Za-z0-9._~-]{1,160})\/?$/.exec(url.pathname);
   if (!match) return null;
   const entryId = url.searchParams.get('entry');
+  const pathId = url.searchParams.get('pathId');
+  const rawPathRevision = url.searchParams.get('revision');
+  const pathRevision = rawPathRevision === null ? Number.NaN : Number(rawPathRevision);
 
   return {
     slug: match[1],
     view: url.searchParams.get('view') === 'sections' ? 'sections' : 'graph',
     ...(entryId && /^[A-Za-z0-9._~-]{1,160}$/.test(entryId) ? { entryId } : {}),
+    ...(pathId && /^[0-9a-f-]{36}$/i.test(pathId) ? { pathId } : {}),
+    ...(Number.isSafeInteger(pathRevision) && pathRevision >= 0 ? { pathRevision } : {}),
   };
 }
 
@@ -62,6 +70,14 @@ export function withCreatorPathReturnContext(
   const returnTo = new URL(path, CREATOR_PATH_ORIGIN);
   if (context.view === 'sections') returnTo.searchParams.set('view', 'sections');
   if (context.entryId && /^[A-Za-z0-9._~-]{1,160}$/.test(context.entryId)) returnTo.searchParams.set('entry', context.entryId);
+  if (context.pathId && /^[0-9a-f-]{36}$/i.test(context.pathId)) {
+    returnTo.searchParams.set('pathId', context.pathId);
+    url.searchParams.set('creatorPathId', context.pathId);
+  }
+  if (context.pathRevision !== undefined && Number.isSafeInteger(context.pathRevision) && context.pathRevision >= 0) {
+    returnTo.searchParams.set('revision', String(context.pathRevision));
+    url.searchParams.set('creatorPathRevision', String(context.pathRevision));
+  }
   url.searchParams.set('returnTo', `${returnTo.pathname}${returnTo.search}`);
   return `${url.pathname}${url.search}${url.hash}`;
 }
@@ -108,11 +124,9 @@ export function resolveCreatorPathReaderNavigation(
       const lessonId = entry.lessonKey?.startsWith('lesson:')
         ? entry.lessonKey.slice('lesson:'.length)
         : entry.lessonKey;
-      const ownsExactVersion = entry.access === 'PAID'
-        && Boolean(entry.courseVersionId && lessonId)
-        && ownedContentVersions[entry.contentId] === entry.courseVersionId;
-      const href = ownsExactVersion
-        ? getCreatorPathContentLessonHref(entry, entry.courseVersionId) ?? entry.href
+      const enrolledVersionId = ownedContentVersions[entry.contentId];
+      const href = enrolledVersionId
+        ? getCreatorPathContentLessonHref(entry, enrolledVersionId) ?? entry.href
         : entry.href;
       return {
         contentId: entry.contentId,
@@ -120,6 +134,12 @@ export function resolveCreatorPathReaderNavigation(
         href: withCreatorPathReturnContext(href, { ...context, entryId: entry.id }),
       };
     });
+  const order = context.contentOrder;
+  if (order?.length) {
+    const rank = new Map(order.map((contentId, index) => [contentId, index]));
+    entries.sort((left, right) => (rank.get(left.contentId) ?? Number.MAX_SAFE_INTEGER)
+      - (rank.get(right.contentId) ?? Number.MAX_SAFE_INTEGER));
+  }
 
   const currentIndex = entries.findIndex((entry) => entry.contentId === currentContentId);
   if (currentIndex < 0) return null;
@@ -149,7 +169,7 @@ export function getCreatorPathReaderEntitlementCandidates(
 
   return [entries[currentIndex - 1], entries[currentIndex + 1]]
     .filter((entry): entry is CreatorLearningPathPublicEntryView & { contentId: string; href: string; courseVersionId: string } => Boolean(
-      entry && entry.access === 'PAID' && typeof entry.courseVersionId === 'string',
+      entry && typeof entry.courseVersionId === 'string',
     ))
     .map((entry) => ({ contentId: entry.contentId, courseVersionId: entry.courseVersionId }));
 }

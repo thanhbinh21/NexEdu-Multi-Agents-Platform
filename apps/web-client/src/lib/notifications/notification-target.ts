@@ -17,7 +17,7 @@ const ALLOWED_ROUTE_ROOTS = [
   '/creator-paths',
   '/certificates',
 ];
-const ALLOWED_EXACT_ROUTES = ['/creator/apply', '/creator/status'];
+const ALLOWED_EXACT_ROUTES = ['/contribute', '/contribute/status', '/creator/application', '/creator/apply', '/creator/status'];
 
 function fallbackRouteByRole(role?: string) {
   const normalizedRole = role?.toUpperCase();

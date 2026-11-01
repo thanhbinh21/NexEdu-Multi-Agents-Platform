@@ -7,6 +7,7 @@ import {
 } from '../src/creator-learning-path.js';
 
 const validDocument: CreatorLearningPathDocument = {
+  learningMode: 'FREE',
   title: 'Frontend nền tảng',
   description: 'Lộ trình tự học các kỹ năng nền tảng cho frontend.',
   goal: 'Hiểu và áp dụng các nền tảng cần thiết để xây dựng giao diện web.',
@@ -82,5 +83,25 @@ describe('Creator Learning Path contract', () => {
       schemaVersion: 2,
       stages: validDocument.stages,
     })).toThrow(/CONTENT_PATH_ENTRY_REQUIRED/);
+  });
+
+  it('pins a free-choice or sequential learning mode in the path revision', () => {
+    const sequential = parseCreatorLearningPathDocument({
+      ...validDocument,
+      schemaVersion: 2,
+      learningMode: 'SEQUENTIAL',
+      stages: [{ id: 'stage-content', title: 'Content', entries: [{
+        id: 'entry-content', kind: 'CONTENT', contentId: '11111111-1111-4111-8111-111111111111', context: 'Học theo thứ tự.',
+      }] }],
+    });
+    expect(sequential.learningMode).toBe('SEQUENTIAL');
+    expect(parseCreatorLearningPathDocument({
+      ...validDocument,
+      schemaVersion: 2,
+      stages: [{ id: 'stage-content', title: 'Content', entries: [{
+        id: 'entry-content', kind: 'CONTENT', contentId: '11111111-1111-4111-8111-111111111111', context: 'Tự do học.',
+      }] }],
+    }).learningMode).toBe('FREE');
+    expect(() => parseCreatorLearningPathDocument({ ...validDocument, schemaVersion: 2, learningMode: 'UNRECOGNIZED' })).toThrow(/INVALID_LEARNING_MODE/);
   });
 });

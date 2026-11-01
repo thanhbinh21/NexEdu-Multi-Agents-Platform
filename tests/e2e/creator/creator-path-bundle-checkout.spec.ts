@@ -308,31 +308,35 @@ test('one development Creator Path order unlocks and navigates its unique pinned
       reader.on('pageerror', (error) => readerErrors.push(error.message));
       await scenario.signIn(reader, learner.email, `/creator-paths/${publicPath.slug}?view=sections`);
       await expect(reader.getByRole('heading', { name: pathTitle })).toBeVisible();
-      await reader.getByRole('link', { name: /Học Content/ }).first().click();
-      await expect(reader).toHaveURL(/\/courses\//);
-      await reader.getByRole('button', { name: 'Vào học ngay', exact: true }).click();
-      await expect(reader).toHaveURL(new RegExp(`/learn/${checkoutContent[0].id}/lesson/`));
-      const firstReaderUrl = reader.url();
+      const [learningPage] = await Promise.all([
+        reader.waitForEvent('popup'),
+        reader.locator('[id^="creator-path-entry-"]').first().click(),
+      ]);
+      learningPage.on('pageerror', (error) => readerErrors.push(error.message));
+      await expect(learningPage).toHaveURL(new RegExp(`/learn/${checkoutContent[0].id}/lesson/`));
+      await expect(reader).toHaveURL(new RegExp(`/creator-paths/${publicPath.slug}`));
+      const firstReaderUrl = learningPage.url();
 
       // Exercise consecutive in-reader transitions before any explicit reload or return to the Path.
-      await reader.locator('[data-nav="next"]').click();
-      await expect(reader).toHaveURL(new RegExp(`/learn/${checkoutContent[1].id}/lesson/`));
-      await expect(reader.locator('[data-nav="prev"]')).toBeVisible();
-      await reader.locator('[data-nav="prev"]').click();
-      await expect(reader).toHaveURL(new RegExp(`/learn/${checkoutContent[0].id}/lesson/`));
-      await reader.locator('[data-nav="next"]').click();
-      await expect(reader).toHaveURL(new RegExp(`/learn/${checkoutContent[1].id}/lesson/`));
-      await expect(reader.getByText(/This Bundle second Content development article explains/)).toBeVisible({ timeout: 15_000 });
-      expect(reader.url()).not.toBe(firstReaderUrl);
+      await learningPage.locator('[data-nav="next"]').click();
+      await expect(learningPage).toHaveURL(new RegExp(`/learn/${checkoutContent[1].id}/lesson/`));
+      await expect(learningPage.locator('[data-nav="prev"]')).toBeVisible();
+      await learningPage.locator('[data-nav="prev"]').click();
+      await expect(learningPage).toHaveURL(new RegExp(`/learn/${checkoutContent[0].id}/lesson/`));
+      await learningPage.locator('[data-nav="next"]').click();
+      await expect(learningPage).toHaveURL(new RegExp(`/learn/${checkoutContent[1].id}/lesson/`));
+      await expect(learningPage.getByText(/This Bundle second Content development article explains/)).toBeVisible({ timeout: 15_000 });
+      expect(learningPage.url()).not.toBe(firstReaderUrl);
       expect(readerErrors).toEqual([]);
 
-      await reader.goto('/dashboard/courses');
-      await expect(reader.getByRole('heading', { name: 'Khóa học của tôi' })).toBeVisible();
-      const continueFirstContent = reader.locator(`a[href^="/learn/${checkoutContent[0].id}?"]`).first();
+      await learningPage.goto('/dashboard/courses');
+      await expect(learningPage.getByRole('heading', { name: 'Khóa học của tôi' })).toBeVisible();
+      const continueFirstContent = learningPage.locator(`a[href^="/learn/${checkoutContent[0].id}?"]`).first();
       await expect(continueFirstContent).toBeVisible();
       await continueFirstContent.click();
-      await expect(reader).toHaveURL(new RegExp(`/learn/${checkoutContent[0].id}/lesson/`));
-      await expect(reader.getByText(/This Bundle first Content development article explains/)).toBeVisible({ timeout: 15_000 });
+      await expect(learningPage).toHaveURL(new RegExp(`/learn/${checkoutContent[0].id}/lesson/`));
+      await expect(learningPage.getByText(/This Bundle first Content development article explains/)).toBeVisible({ timeout: 15_000 });
+      await learningPage.close();
     } finally {
       await readerContext.close();
     }

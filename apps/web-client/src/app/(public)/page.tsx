@@ -261,7 +261,7 @@ async function CreatorSection() {
 
             <div className="mt-6 border-t border-border/50 pt-4">
               <Button asChild className="w-full rounded-xl font-bold bg-primary text-white shadow-md shadow-primary/20 hover:shadow-primary/30">
-                <Link href="/creator/apply">
+                <Link href="/contribute">
                   Đăng ký trở thành Creator
                   <ArrowRight className="size-4 ml-2" aria-hidden="true" />
                 </Link>

@@ -49,6 +49,12 @@ const lessonSchema = z.discriminatedUnion('format', [
   }).strict(),
 ]);
 
+const attachmentSchema = z.object({
+  title: safeText(2, 200),
+  filename: safeText(1, 200),
+  mediaAssetId: mediaId,
+}).strict();
+
 const practiceSchema = z.object({
   key: z.string().regex(KEY_PATTERN),
   title: safeText(3, 200),
@@ -68,10 +74,15 @@ const creatorContentSchema = z.object({
   description: safeMultilineText(10, 4_000),
   priceVnd: z.number().int().min(0).max(1_000_000_000),
   lesson: lessonSchema,
+  attachments: z.array(attachmentSchema).max(10).default([]),
   practice: z.array(practiceSchema).max(50).default([]),
 }).strict().superRefine((document, context) => {
   const keys = new Set<string>();
   const orders = new Set<number>();
+  const attachmentMediaIds = document.attachments.map((attachment) => attachment.mediaAssetId);
+  if (new Set(attachmentMediaIds).size !== attachmentMediaIds.length) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['attachments'], message: 'DUPLICATE_ATTACHMENT_MEDIA' });
+  }
   document.practice.forEach((practice, index) => {
     if (keys.has(practice.key)) {
       context.addIssue({ code: z.ZodIssueCode.custom, path: ['practice', index, 'key'], message: 'DUPLICATE_PRACTICE_KEY' });

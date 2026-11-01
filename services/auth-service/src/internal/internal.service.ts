@@ -67,7 +67,7 @@ export class InternalService {
         HttpStatus.NOT_FOUND,
       );
     }
-    const [application, approvedApplication] = await Promise.all([
+    const [application, approvedApplication, approvedAccessRequest] = await Promise.all([
       this.prisma.instructorRequest.findFirst({
         where: { userId: id },
         orderBy: { createdAt: 'desc' },
@@ -77,6 +77,10 @@ export class InternalService {
         where: { userId: id, status: 'approved', requestType: 'APPLICATION' },
         select: { id: true },
       }),
+      this.prisma.creatorAccessRequest?.findUnique({
+        where: { userId: id },
+        select: { id: true, status: true },
+      }) ?? null,
     ]);
     const credential = this.prisma.creatorCredential
       ? await this.prisma.creatorCredential.findUnique({
@@ -91,13 +95,14 @@ export class InternalService {
       code: 200,
       message: 'OK',
       data: {
-        eligible: creatorRole && user.status === 'ACTIVE' && credentialStatus === 'ACTIVE' && (application?.status === 'approved' || Boolean(approvedApplication)),
+        eligible: creatorRole && user.status === 'ACTIVE' && credentialStatus === 'ACTIVE'
+          && (application?.status === 'approved' || Boolean(approvedApplication) || approvedAccessRequest?.status === 'APPROVED'),
         role: user.role,
         accountStatus: user.status,
         credentialStatus,
         credential,
-        applicationStatus: application?.status || 'not_submitted',
-        applicationId: application?.id || null,
+        applicationStatus: application?.status || (approvedAccessRequest?.status === 'APPROVED' ? 'approved' : 'not_submitted'),
+        applicationId: application?.id || approvedAccessRequest?.id || null,
         applicationType: application?.requestType || 'APPLICATION',
       },
       trace_id: traceId,
@@ -114,12 +119,20 @@ export class InternalService {
       WHERE u.role = 'CREATOR'
         AND u.status = 'ACTIVE'
         AND u.id NOT IN (${Prisma.join(NON_PUBLIC_TECHNICAL_CREATOR_IDS)})
-        AND EXISTS (
-          SELECT 1
-          FROM "instructor_requests" AS application
-          WHERE application."user_id" = u.id
-            AND application.status = 'approved'
-            AND application.request_type = 'APPLICATION'
+        AND (
+          EXISTS (
+            SELECT 1
+            FROM "instructor_requests" AS application
+            WHERE application."user_id" = u.id
+              AND application.status = 'approved'
+              AND application.request_type = 'APPLICATION'
+          )
+          OR EXISTS (
+            SELECT 1
+            FROM "creator_access_requests" AS access_request
+            WHERE access_request."user_id" = u.id
+              AND access_request.status = 'APPROVED'
+          )
         )
       ORDER BY u.id ASC
       LIMIT ${PUBLIC_CREATOR_LIMIT}

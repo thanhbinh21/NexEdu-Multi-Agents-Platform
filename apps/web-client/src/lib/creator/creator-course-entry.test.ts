@@ -16,6 +16,7 @@ const creatorArticle = {
   title: 'Creator article',
   description: 'A useful article for testing pinned Creator Content access.',
   priceVnd: 0,
+  attachments: [],
   lesson: {
     stableLessonKey: 'lesson:lesson-1',
     title: 'Article lesson',
