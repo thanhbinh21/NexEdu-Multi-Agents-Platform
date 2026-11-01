@@ -5,7 +5,7 @@ import { scheduleTask } from '@/lib/schedule-task';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { AlertCircle, ArrowRight, BookOpen, CheckCircle2, Clock3, FileText, Loader2, ShieldCheck } from 'lucide-react';
-import { forceRefreshSessionAction, logoutAction } from '@/app/actions/auth';
+import { forceRefreshSessionAction } from '@/app/actions/auth';
 import {
   confirmMediaUploadAction,
   createInstructorRequestAction,
@@ -14,24 +14,26 @@ import {
   type InstructorRequestDto,
   type ProfessionalEvidenceKind,
 } from '@/app/actions/instructor';
-import { logout, setUser } from '@/lib/redux/authSlice';
+import { setUser } from '@/lib/redux/authSlice';
 import { useAppDispatch, useAppSelector } from '@/lib/redux/hooks';
 import type { RootState } from '@/lib/redux/store';
 import { useHydrated } from '@/hooks/use-hydrated';
-import { consumeCreatorApplicationSnapshot, peekCreatorApplicationSnapshot } from '@/lib/creator/creator-application-snapshot';
+import { cacheCreatorApplicationSnapshot, consumeCreatorApplicationSnapshot, peekCreatorApplicationSnapshot } from '@/lib/creator/creator-application-snapshot';
+import { getStudioEntryDestination } from '@/lib/creator/studio-entry';
+import { safeCreatorActionError } from '@/lib/creator/safe-action-error';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { ErrorState } from '@/components/ui/empty-state';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { StatusMessage } from '@/components/ui/status-message';
-import { authToast, toast } from '@/components/ui/toast';
+import { toast } from '@/components/ui/toast';
 import { SectionHeader } from '@/components/ui/page-header';
 import { withReturnIntent } from '@lms/types';
-import { AuthSessionLockUnavailable, withAuthSessionLock } from '@/components/auth/auth-session-restore';
+import { withAuthSessionLock } from '@/components/auth/auth-session-restore';
 
 type InstructorRequestForm = {
-  fullName: string; phone: string; expertise: string; specialization: string; experienceYears: string;
+  email: string; fullName: string; phone: string; expertise: string; specialization: string; experienceYears: string;
   currentJob: string; bio: string; website: string; linkedin: string; youtube: string; documentFiles: File[];
   supportingDocumentMediaIds: string[]; identityCard: string; professionalEvidenceKind: ProfessionalEvidenceKind;
   professionalEvidenceUrl: string; professionalEvidenceDescription: string;
@@ -42,7 +44,7 @@ type TextFormField = Exclude<FormField, 'documentFiles' | 'supportingDocumentMed
 type FieldErrors = Partial<Record<FormField, string>>;
 
 const defaultForm: InstructorRequestForm = {
-  fullName: '', phone: '', expertise: '', specialization: '', experienceYears: '0', currentJob: '', bio: '',
+  email: '', fullName: '', phone: '', expertise: '', specialization: '', experienceYears: '0', currentJob: '', bio: '',
   website: '', linkedin: '',
   youtube: '', documentFiles: [], supportingDocumentMediaIds: [], identityCard: '',
   professionalEvidenceKind: 'TEACHING_SAMPLE', professionalEvidenceUrl: '', professionalEvidenceDescription: '',
@@ -96,7 +98,7 @@ function formFromRequest(request: InstructorRequestDto): InstructorRequestForm {
     ...(request.supportingDocumentMediaIds ?? []), request.cvMediaId, request.certificateMediaId,
   ].filter((mediaId): mediaId is string => Boolean(mediaId)))];
   return {
-    fullName: request.fullName || '', phone: request.phone || '', expertise: request.expertise || '',
+    email: request.email || '', fullName: request.fullName || '', phone: request.phone || '', expertise: request.expertise || '',
     specialization: request.specialization || '', experienceYears: String(request.experienceYears ?? 0),
     currentJob: request.currentJob || '', bio: request.bio || '', website: request.website || '', linkedin: request.linkedin || '',
     youtube: request.youtube || '', documentFiles: [], supportingDocumentMediaIds, identityCard: '',
@@ -104,8 +106,11 @@ function formFromRequest(request: InstructorRequestDto): InstructorRequestForm {
     professionalEvidenceDescription: evidence?.description || '',
   };
 }
-function validate(form: InstructorRequestForm, requireProfessionalEvidence: boolean): FieldErrors {
+function validate(form: InstructorRequestForm, requireProfessionalEvidence: boolean, requireAlternateEmail: boolean, accountEmail?: string): FieldErrors {
   const errors: FieldErrors = {};
+  const email = form.email.trim().toLowerCase();
+  if (requireAlternateEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) errors.email = 'Nhập email Creator hợp lệ.';
+  else if (requireAlternateEmail && email === accountEmail?.trim().toLowerCase()) errors.email = 'Dùng email khác với tài khoản Learner hiện tại.';
   if (form.fullName.trim().length < 2) errors.fullName = 'Nhập họ tên có ít nhất 2 ký tự.';
   if (form.phone.trim().length < 9) errors.phone = 'Số điện thoại cần có ít nhất 9 ký tự.';
   if (form.expertise.trim().length < 2) errors.expertise = 'Nhập chuyên môn chính có ít nhất 2 ký tự.';
@@ -141,7 +146,10 @@ function CreatorApplicationForm({ user, isAuthLoading }: {
   const router = useRouter();
   const dispatch = useAppDispatch();
   const isHydrated = useHydrated();
-  const canSubmitCreatorApplication = user?.role === 'CREATOR';
+  const accountRole = user?.role?.toUpperCase();
+  const isLearnerAccount = accountRole === 'LEARNER' || accountRole === 'STUDENT';
+  const canSubmitCreatorApplication = accountRole === 'CREATOR';
+  const canCheckApplicationStatus = canSubmitCreatorApplication || isLearnerAccount;
   const isMountedRef = useRef(true);
   const handoff = useMemo(() => user?.id ? peekCreatorApplicationSnapshot(user.id) : null, [user?.id]);
   const handoffHandledRef = useRef<number | null>(null);
@@ -189,7 +197,7 @@ function CreatorApplicationForm({ user, isAuthLoading }: {
   }, []);
 
   useEffect(() => {
-    if (!canSubmitCreatorApplication || isAuthLoading || !user?.id) return;
+    if (!canCheckApplicationStatus || isAuthLoading || !user?.id) return;
     if (handoff?.userId === user.id) {
       if (handoffHandledRef.current === handoff.token) return;
       if (consumeCreatorApplicationSnapshot(user.id, handoff.token)) {
@@ -212,7 +220,7 @@ function CreatorApplicationForm({ user, isAuthLoading }: {
     const expectedUserId = user.id;
     const cancel = scheduleTask(() => { if (active) void refreshStatus(expectedUserId); });
     return () => { active = false; cancel?.(); };
-  }, [canSubmitCreatorApplication, handoff, isAuthLoading, refreshStatus, user?.id]);
+  }, [canCheckApplicationStatus, handoff, isAuthLoading, refreshStatus, user?.id]);
 
   const requestStatus = normalizeStatus(existingRequest?.status);
   const hasActiveCredential = Boolean(eligibility?.eligible
@@ -220,6 +228,22 @@ function CreatorApplicationForm({ user, isAuthLoading }: {
     && eligibility.credentialStatus === 'ACTIVE'
     && eligibility.credential?.status === 'ACTIVE'
     && eligibility.credential.id);
+  const hasApprovedWhitelistAccess = accountRole === 'CREATOR'
+    && !existingRequest
+    && eligibility?.applicationStatus.toLowerCase() === 'approved'
+    && hasActiveCredential;
+  const shouldEnterCreatorStudio = hasApprovedWhitelistAccess
+    && getStudioEntryDestination({
+      authLoading: false,
+      isAuthenticated: true,
+      role: user?.role,
+      eligibility,
+    }) === '/creator/studio';
+
+  useEffect(() => {
+    if (shouldEnterCreatorStudio) router.replace('/creator/studio');
+  }, [router, shouldEnterCreatorStudio]);
+
   const canShowForm = useMemo(() => !existingRequest || requestStatus === 'REJECTED' || (isEvidenceUpdate && requestStatus === 'APPROVED'), [existingRequest, requestStatus, isEvidenceUpdate]);
   const updateField = (field: TextFormField, value: string) => {
     setForm((current) => ({ ...current, [field]: value }));
@@ -251,7 +275,7 @@ function CreatorApplicationForm({ user, isAuthLoading }: {
       type: 'DOCUMENT',
       accessClass: 'CREATOR_APPLICATION_EVIDENCE',
     }, user?.id);
-    if (!presigned.success || !presigned.data) throw new Error(presigned.message || 'Không thể bắt đầu tải tệp lên.');
+    if (!presigned.success || !presigned.data) throw new Error(safeCreatorActionError(presigned.code, 'Không thể bắt đầu tải tệp lên. Hãy thử lại.'));
 
     let uploaded: Response;
     try {
@@ -261,16 +285,16 @@ function CreatorApplicationForm({ user, isAuthLoading }: {
         body: file,
       });
     } catch {
-      throw new Error('Không thể kết nối tới Media để tải tệp. Tệp đã chọn vẫn được giữ lại; hãy thử lại.');
+      throw new Error('Không thể tải tệp lên lúc này. Tệp đã chọn vẫn được giữ lại; hãy thử lại.');
     }
     if (!uploaded.ok) {
-      const receipt = await uploaded.json().catch(() => null) as { message?: string } | null;
-      throw new Error(receipt?.message || 'Tệp chưa được tải lên. Thông tin hồ sơ vẫn được giữ lại.');
+      const receipt = await uploaded.json().catch(() => null) as { code?: number } | null;
+      throw new Error(safeCreatorActionError(receipt?.code, 'Tệp chưa được tải lên. Thông tin hồ sơ vẫn được giữ lại.'));
     }
 
     const confirmed = await confirmMediaUploadAction(presigned.data.mediaId, user?.id);
     if (!confirmed.success || confirmed.data?.status !== 'UPLOADED') {
-      throw new Error(confirmed.message || 'Media chưa xác nhận được tệp. Hãy thử lại trước khi gửi hồ sơ.');
+      throw new Error(safeCreatorActionError(confirmed.code, 'Tệp chưa sẵn sàng. Hãy thử lại trước khi gửi hồ sơ.'));
     }
     uploadedEvidenceRef.current.set(file, presigned.data.mediaId);
     return presigned.data.mediaId;
@@ -279,7 +303,7 @@ function CreatorApplicationForm({ user, isAuthLoading }: {
   const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!user) return;
-    const nextErrors = validate(form, !isEvidenceUpdate);
+    const nextErrors = validate(form, !isEvidenceUpdate, isLearnerAccount, user.email);
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length) {
       const firstErrorField = Object.keys(nextErrors)[0] as FormField;
@@ -303,6 +327,7 @@ function CreatorApplicationForm({ user, isAuthLoading }: {
       }
       const result = await createInstructorRequestAction({
         submissionType: isEvidenceUpdate ? 'EVIDENCE_UPDATE' : 'APPLICATION',
+        ...(isLearnerAccount ? { email: form.email.trim().toLowerCase() } : {}),
         fullName: form.fullName.trim(), phone: form.phone.trim(), expertise: form.expertise.trim(),
         specialization: form.specialization.trim() || form.expertise.trim(), experienceYears: Number(form.experienceYears),
         currentJob: form.currentJob.trim() || undefined, bio: form.bio.trim(),
@@ -318,12 +343,25 @@ function CreatorApplicationForm({ user, isAuthLoading }: {
       }, user.id);
       if (!isMountedRef.current) return;
       if (!result.success) {
-        setError(result.message || 'Không thể gửi hồ sơ. Thông tin đã nhập vẫn được giữ lại.');
-        toast('error', 'Gửi hồ sơ thất bại', result.message || 'Hãy kiểm tra kết nối rồi thử lại.');
+        const message = `${result.message} Thông tin đã nhập vẫn được giữ lại.`;
+        setError(message);
+        toast('error', 'Gửi hồ sơ thất bại', message);
+        return;
+      }
+      if (isLearnerAccount && result.request) {
+        const nextEligibility = eligibility ? {
+          ...eligibility,
+          applicationStatus: result.request.status,
+          applicationId: result.request.id,
+          applicationType: 'APPLICATION',
+        } : null;
+        if (nextEligibility) cacheCreatorApplicationSnapshot(user.id, { request: result.request, eligibility: nextEligibility });
+        toast('success', 'Đã gửi hồ sơ Creator', `Admin sẽ xét hồ sơ một lần và gửi lời mời đến ${result.request.email}. Tài khoản Learner hiện tại được giữ nguyên.`);
+        router.replace('/contribute/status');
         return;
       }
       toast('success', 'Đã gửi hồ sơ Creator', result.message);
-      router.replace('/creator/status');
+      router.replace('/contribute/status');
     } catch (uploadError) {
       if (!isMountedRef.current) return;
       const message = uploadError instanceof Error
@@ -352,55 +390,37 @@ function CreatorApplicationForm({ user, isAuthLoading }: {
       return;
     }
     toast('error', 'Cần đăng nhập lại', refreshed.message || 'Phiên hiện tại chưa nhận quyền Creator.');
-    router.push(withReturnIntent('/login', '/creator/apply'));
+    router.push(withReturnIntent('/login', '/contribute'));
   };
 
-  const leaveLearnerAccount = async () => {
-    try {
-      const result = await withAuthSessionLock(async () => {
-        const result = await logoutAction();
-        dispatch(logout());
-        return result;
-      });
-      authToast(result.serverRevoked ? 'success' : 'warning', 'Đã đăng xuất', result.serverRevoked
-        ? 'Phiên đăng nhập đã được kết thúc.'
-        : 'Phiên đã được xóa trên thiết bị này. Máy chủ chưa xác nhận thu hồi phiên.');
-      router.push('/creator/request-access');
-    } catch (error) {
-      if (error instanceof AuthSessionLockUnavailable) {
-        const result = await logoutAction();
-        dispatch(logout());
-        authToast(result.serverRevoked ? 'success' : 'warning', 'Đã đăng xuất', result.serverRevoked
-          ? 'Phiên đăng nhập đã được kết thúc.'
-          : 'Phiên đã được xóa trên thiết bị này. Máy chủ chưa xác nhận thu hồi phiên.');
-        router.push('/creator/request-access');
-        return;
-      }
-      authToast('error', 'Chưa thể đăng xuất an toàn', 'Đã xảy ra lỗi khi đăng xuất. Vui lòng thử lại.');
-    }
-  };
-
-  if (!isHydrated || isAuthLoading || (isCheckingStatus && canSubmitCreatorApplication)) {
+  if (!isHydrated || isAuthLoading || (isCheckingStatus && canCheckApplicationStatus)) {
     return <Card className="glass-panel border-white/60"><CardContent className="flex items-center justify-center gap-3 py-14" role="status" aria-live="polite"><Loader2 className="size-6 animate-spin text-primary" /><span className="text-sm text-muted-foreground">Đang kiểm tra trạng thái hồ sơ...</span></CardContent></Card>;
+  }
+  if (shouldEnterCreatorStudio) {
+    return <Card className="glass-panel border-white/60"><CardContent className="flex items-center justify-center gap-3 py-14" role="status" aria-live="polite"><Loader2 className="size-6 animate-spin text-primary" /><span className="text-sm text-muted-foreground">Đang mở Creator Studio...</span></CardContent></Card>;
   }
 
   if (!user) {
     return <Card className="glass-panel border-white/60">
-      <CardHeader><CardTitle>Tạo tài khoản Creator để gửi hồ sơ</CardTitle><CardDescription>Creator là tài khoản mới riêng biệt. Sau khi đăng ký, bạn sẽ quay lại đây để bổ sung hồ sơ và chờ Admin cấp credential cho quyền đóng góp.</CardDescription></CardHeader>
-      <CardContent className="flex flex-wrap gap-3"><Button asChild><Link href="/creator/request-access">Gửi yêu cầu Creator</Link></Button><Button asChild variant="outline"><Link href={withReturnIntent('/login', '/creator/apply')}>Đăng nhập tài khoản Creator</Link></Button></CardContent>
+      <CardHeader><CardTitle>Đăng nhập để gửi hồ sơ Creator</CardTitle><CardDescription>Nếu đã có tài khoản Learner, hãy đăng nhập bằng tài khoản đó rồi điền hồ sơ cùng email Creator khác. Tài khoản và lịch sử học hiện tại sẽ được giữ nguyên. Nếu chưa có tài khoản, bạn có thể gửi yêu cầu bằng email.</CardDescription></CardHeader>
+      <CardContent className="flex flex-wrap gap-3"><Button asChild><Link href={withReturnIntent('/login', '/contribute')}>Đăng nhập tài khoản hiện có</Link></Button><Button asChild variant="outline"><Link href="/creator/request-access">Chưa có tài khoản NexEdu</Link></Button></CardContent>
     </Card>;
   }
-  if (!canSubmitCreatorApplication) return <Card className="glass-panel border-white/60"><CardHeader><CardTitle>Tài khoản Learner không thể chuyển thành Creator</CardTitle><CardDescription>Đăng xuất rồi tạo một tài khoản Creator mới bằng email chưa được NexEdu đăng ký. Tài khoản và lịch sử học hiện tại sẽ được giữ riêng.</CardDescription></CardHeader><CardContent><Button type="button" onClick={() => void leaveLearnerAccount()}>Đăng xuất và tạo tài khoản Creator</Button></CardContent></Card>;
+  if (!canSubmitCreatorApplication && !isLearnerAccount) return <Card className="glass-panel border-white/60"><CardHeader><CardTitle>Tài khoản hiện tại chưa thể gửi hồ sơ Creator</CardTitle><CardDescription>Hãy đăng nhập bằng tài khoản Creator để quản lý hồ sơ chuyên môn.</CardDescription></CardHeader></Card>;
   if (!eligibility) return <div role="alert"><ErrorState title="Chưa tải được trạng thái hồ sơ" description={error || 'Lỗi tải trạng thái không có nghĩa là bạn chưa gửi hồ sơ. Hãy thử lại trước khi tiếp tục.'} onRetry={() => user?.id && void refreshStatus(user.id)} retryLabel="Tải lại trạng thái" /></div>;
 
   return <Card className="glass-panel border-white/60 shadow-lg shadow-primary/5">
     <CardHeader className="space-y-2 border-b border-primary/10 px-5 py-5 sm:px-8">
       <CardTitle className="flex items-center gap-2 text-xl"><FileText className="size-5 text-primary" />Hồ sơ Creator</CardTitle>
-      <CardDescription>Điền thông tin liên quan đến chuyên môn của bạn. Credential ACTIVE cho phép tự xuất bản Course/Skill đạt readiness; Creator Learning Path và mapping vào Item chuẩn được review riêng.</CardDescription>
+      <CardDescription>{isLearnerAccount
+        ? 'Gửi hồ sơ chuyên môn cùng email chưa đăng ký NexEdu. Admin duyệt một lần và gửi lời mời tạo tài khoản Creator riêng; tài khoản Learner và lịch sử học của bạn không thay đổi.'
+        : 'Điền thông tin liên quan đến chuyên môn của bạn. Credential ACTIVE cho phép tự xuất bản Course/Skill đạt readiness; Creator Learning Path và mapping vào Item chuẩn được review riêng.'}</CardDescription>
     </CardHeader>
     <CardContent className="space-y-6 px-5 py-6 sm:px-8">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm text-muted-foreground">Role tài khoản: <strong className="text-foreground">{eligibility.role}</strong>. Quyền Studio: <strong className="text-foreground">{eligibility.credentialStatus}</strong>.</p>
+        <p className="text-sm text-muted-foreground">{isLearnerAccount
+          ? <>Tài khoản Learner hiện tại: <strong className="text-foreground">{user.email}</strong>. Email Creator: <strong className="text-foreground">{existingRequest?.email || 'chưa nhập'}</strong>.</>
+          : <>Role tài khoản: <strong className="text-foreground">{eligibility.role}</strong>. Quyền Studio: <strong className="text-foreground">{eligibility.credentialStatus}</strong>.</>}</p>
         <Button type="button" variant="outline" size="sm" disabled={isCheckingStatus} onClick={() => user?.id && void refreshStatus(user.id)}>{isCheckingStatus ? 'Đang kiểm tra...' : 'Kiểm tra lại trạng thái'}</Button>
       </div>
       {error && <div role="alert" className="space-y-2"><StatusMessage type="error" message={error} /><Button type="button" size="sm" variant="outline" disabled={isCheckingStatus} onClick={() => user?.id && void refreshStatus(user.id)}>Thử tải lại trạng thái</Button></div>}
@@ -410,8 +430,8 @@ function CreatorApplicationForm({ user, isAuthLoading }: {
           {requestStatus === 'APPROVED' && <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1 text-xs font-semibold text-emerald-800"><CheckCircle2 className="size-3.5" />Đã duyệt</span>}
           {requestStatus === 'REJECTED' && <span className="inline-flex items-center gap-1.5 rounded-full bg-red-100 px-3 py-1 text-xs font-semibold text-red-800"><AlertCircle className="size-3.5" />Cần cập nhật</span>}
         </div>
-        {requestStatus === 'PENDING' && <div className="space-y-3"><p className="text-sm text-muted-foreground">{existingRequest.requestType === 'EVIDENCE_UPDATE' ? 'Yêu cầu cập nhật minh chứng đang được xử lý. Credential ACTIVE hiện có vẫn giữ nguyên.' : 'Hồ sơ đang chờ Admin xử lý. Studio chỉ mở sau khi Auth xác nhận credential ACTIVE.'}</p>{hasActiveCredential && existingRequest.requestType === 'EVIDENCE_UPDATE' && <Button type="button" onClick={enterStudio}>Vào Creator Studio <ArrowRight className="ml-2 size-4" /></Button>}</div>}
-        {requestStatus === 'APPROVED' && <div className="space-y-3"><p className="text-sm text-foreground">{existingRequest.requestType === 'EVIDENCE_UPDATE' ? 'Yêu cầu cập nhật minh chứng đã được xử lý; quyền Creator hiện có không đổi.' : 'Admin đã duyệt hồ sơ Creator. Auth vẫn kiểm tra credential hiện hành trước khi mở Studio.'}</p>{hasActiveCredential ? <div className="flex flex-wrap gap-2"><Button type="button" onClick={enterStudio} className="gap-2">Vào Creator Studio<ArrowRight className="size-4" /></Button>{!isEvidenceUpdate && <Button type="button" variant="outline" onClick={() => setIsEvidenceUpdate(true)}>Cập nhật minh chứng chuyên môn</Button>}</div> : <p className="text-sm text-destructive">Credential hiện không ACTIVE; không thể vào Studio.</p>}</div>}
+        {requestStatus === 'PENDING' && <div className="space-y-3"><p className="text-sm text-muted-foreground">{isLearnerAccount ? `Hồ sơ đang chờ Admin xét duyệt một lần. Nếu được duyệt, lời mời sẽ được gửi đến ${existingRequest.email}.` : existingRequest.requestType === 'EVIDENCE_UPDATE' ? 'Yêu cầu cập nhật minh chứng đang được xử lý. Credential ACTIVE hiện có vẫn giữ nguyên.' : 'Hồ sơ đang chờ Admin xử lý. Studio chỉ mở sau khi Auth xác nhận credential ACTIVE.'}</p>{hasActiveCredential && existingRequest.requestType === 'EVIDENCE_UPDATE' && <Button type="button" onClick={enterStudio}>Vào Creator Studio <ArrowRight className="ml-2 size-4" /></Button>}</div>}
+        {requestStatus === 'APPROVED' && <div className="space-y-3"><p className="text-sm text-foreground">{isLearnerAccount ? `Admin đã duyệt hồ sơ một lần. Lời mời tạo tài khoản Creator riêng sẽ đến ${existingRequest.email}; tài khoản Learner hiện tại không đổi.` : existingRequest.requestType === 'EVIDENCE_UPDATE' ? 'Yêu cầu cập nhật minh chứng đã được xử lý; quyền Creator hiện có không đổi.' : 'Admin đã duyệt hồ sơ Creator. Auth vẫn kiểm tra credential hiện hành trước khi mở Studio.'}</p>{!isLearnerAccount && (hasActiveCredential ? <div className="flex flex-wrap gap-2"><Button type="button" onClick={enterStudio} className="gap-2">Vào Creator Studio<ArrowRight className="size-4" /></Button>{!isEvidenceUpdate && <Button type="button" variant="outline" onClick={() => setIsEvidenceUpdate(true)}>Cập nhật minh chứng chuyên môn</Button>}</div> : <p className="text-sm text-destructive">Credential hiện không ACTIVE; không thể vào Studio.</p>)}</div>}
         {requestStatus === 'REJECTED' && <div className="space-y-2"><p className="text-sm text-foreground">{existingRequest.requestType === 'EVIDENCE_UPDATE' ? 'Bản cập nhật minh chứng cần chỉnh sửa. Credential ACTIVE hiện có vẫn giữ nguyên.' : 'Hồ sơ cần chỉnh sửa trước khi gửi lại.'}</p>{existingRequest.rejectionReason && <p className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm"><strong>Lý do:</strong> {existingRequest.rejectionReason}</p>}{hasActiveCredential && existingRequest.requestType === 'EVIDENCE_UPDATE' && <Button type="button" variant="outline" onClick={() => setIsEvidenceUpdate(true)}>Sửa bản cập nhật minh chứng</Button>}{hasActiveCredential && <Button type="button" onClick={enterStudio}>Vào Creator Studio <ArrowRight className="ml-2 size-4" /></Button>}</div>}
       </section>}
 
@@ -419,16 +439,31 @@ function CreatorApplicationForm({ user, isAuthLoading }: {
         {isEvidenceUpdate && <div className="rounded-lg border border-primary/20 bg-primary/5 p-3 text-sm text-foreground">Đây là yêu cầu cập nhật bằng chứng riêng. Quyền Creator hiện có không đổi trong khi chờ xử lý.</div>}
         <div className="rounded-xl border border-primary/15 bg-white/60 p-4">
           <p className="mb-3 flex items-center gap-2 font-semibold text-foreground"><ShieldCheck className="size-4 text-primary" />Quy trình xét duyệt</p>
-          <ol className="grid gap-3 text-sm text-muted-foreground sm:grid-cols-2">
-            <li><span className="font-semibold text-foreground">1.</span> Gửi thông tin và liên kết tham khảo chuyên môn.</li>
-            <li><span className="font-semibold text-foreground">2.</span> Admin xử lý hồ sơ cấp quyền đóng góp.</li>
-            <li><span className="font-semibold text-foreground">3.</span> Tự xuất bản Course/Skill của bạn khi readiness đạt; Creator Learning Path và mapping vào Item chuẩn được xét duyệt riêng.</li>
-            <li><span className="font-semibold text-foreground">4.</span> Sau khi được cấp quyền, bạn có thể tạo Course hoặc đóng góp tài nguyên miễn phí.</li>
-          </ol>
+          {isLearnerAccount ? (
+            <ol className="grid gap-3 text-sm text-muted-foreground sm:grid-cols-2">
+              <li><span className="font-semibold text-foreground">1.</span> Gửi một lần hồ sơ đầy đủ và email chưa đăng ký NexEdu.</li>
+              <li><span className="font-semibold text-foreground">2.</span> Admin duyệt hồ sơ một lần; email này được phép đăng ký và nhận lời mời.</li>
+              <li className="sm:col-span-2"><span className="font-semibold text-foreground">3.</span> Dùng lời mời để tạo tài khoản Creator riêng. Tài khoản Learner và lịch sử học vẫn được giữ nguyên.</li>
+            </ol>
+          ) : (
+            <ol className="grid gap-3 text-sm text-muted-foreground sm:grid-cols-2">
+              <li><span className="font-semibold text-foreground">1.</span> Gửi thông tin và liên kết tham khảo chuyên môn.</li>
+              <li><span className="font-semibold text-foreground">2.</span> Admin xử lý hồ sơ cấp quyền đóng góp.</li>
+              <li><span className="font-semibold text-foreground">3.</span> Tự xuất bản Course/Skill của bạn khi readiness đạt; Creator Learning Path và mapping vào Item chuẩn được xét duyệt riêng.</li>
+              <li><span className="font-semibold text-foreground">4.</span> Sau khi được cấp quyền, bạn có thể tạo Course hoặc đóng góp tài nguyên miễn phí.</li>
+            </ol>
+          )}
         </div>
         {error && <div className="space-y-2"><StatusMessage type="error" message={error} />{!isCheckingStatus && <Button type="button" variant="outline" onClick={() => void refreshStatus(user.id)}>Kiểm tra lại trạng thái</Button>}</div>}
         <form onSubmit={onSubmit} noValidate className="space-y-8" aria-describedby="creator-form-intro">
           <p id="creator-form-intro" className="text-sm text-muted-foreground">Trường có dấu * là bắt buộc. Thông tin đang nhập chỉ còn trong trang này cho đến khi gửi thành công.</p>
+          {isLearnerAccount && <section aria-labelledby="creator-email-heading" className="space-y-3 rounded-xl border border-primary/30 bg-primary/5 p-4 sm:p-5">
+            <div className="space-y-1">
+              <h2 id="creator-email-heading" className="font-semibold text-foreground">Email nhận lời mời Creator</h2>
+              <p className="text-sm leading-relaxed text-muted-foreground">Nhập email khác với email Learner hiện tại. Admin sẽ xét hồ sơ một lần và gửi lời mời tạo tài khoản Creator đến địa chỉ này.</p>
+            </div>
+            <Field id="email" label="Email dùng để tạo tài khoản Creator" required className="w-full" value={form.email} error={errors.email} onChange={(value) => updateField('email', value)} placeholder="Nhập email chưa đăng ký NexEdu" type="email" autoComplete="off" />
+          </section>}
           <section aria-labelledby="creator-profile-heading" className="space-y-4">
             <SectionHeader id="creator-profile-heading" title="Thông tin và chuyên môn" description="Cho biết cách liên hệ và lĩnh vực bạn có thể đóng góp." />
             <div className="grid gap-4 md:grid-cols-2">

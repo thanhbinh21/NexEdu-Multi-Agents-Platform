@@ -10,6 +10,14 @@ const BATCH_SIZE = Number(process.env.NOTIFICATION_OUTBOX_BATCH_SIZE || 20);
 const CLAIM_LEASE_MS = 60_000;
 const NOTIFICATION_SERVICE_URL = (process.env.NOTIFICATION_SERVICE_URL || 'http://localhost:3005').replace(/\/$/, '');
 
+class NotificationDeliveryError extends Error {
+  constructor(readonly code: string, readonly httpStatus?: number) { super(code); }
+}
+
+function deliveryErrorCode(error: unknown): string {
+  return error instanceof NotificationDeliveryError ? error.code : 'NOTIFICATION_DELIVERY_FAILED';
+}
+
 type NotificationOutboxClient = Pick<Prisma.TransactionClient, 'notificationOutbox'>;
 
 export type CourseNotificationIntentInput = {
@@ -77,15 +85,15 @@ async function deliverToAdmin(
     },
     5_000,
   );
-  const payload = await response.json().catch(() => null) as { success?: unknown; message?: unknown } | null;
+  const payload = await response.json().catch(() => null) as { success?: unknown; data?: { reason?: unknown } | null } | null;
   if (response.ok && payload?.success === true) return;
 
-  const message = typeof payload?.message === 'string' ? payload.message : '';
-  if (response.status === 403 && /^Notification recipient (could not be verified|role is not allowed)$/.test(message)) {
+  const reason = payload?.data && typeof payload.data.reason === 'string' ? payload.data.reason : undefined;
+  if (response.status === 403 && (reason === 'RECIPIENT_UNVERIFIED' || reason === 'RECIPIENT_ROLE_NOT_ALLOWED')) {
     logger.info({ eventId: event.eventId }, 'Skipped Admin notification for an account that is no longer eligible');
     return;
   }
-  throw new Error(message || `Notification service returned HTTP ${response.status}`);
+  throw new NotificationDeliveryError('NOTIFICATION_DELIVERY_REJECTED', response.status);
 }
 
 async function deliverBatch(prisma: PrismaClient): Promise<void> {
@@ -113,23 +121,23 @@ async function deliverBatch(prisma: PrismaClient): Promise<void> {
 
       try {
         const adminIds = await fetchInternalAdminIds(event.traceId || undefined);
-        if (adminIds.length === 0) throw new Error('No active Admin recipients are available');
+        if (adminIds.length === 0) throw new NotificationDeliveryError('NO_ACTIVE_ADMIN_RECIPIENTS');
         for (const adminId of adminIds) await deliverToAdmin(event, adminId);
         await prisma.notificationOutbox.update({
           where: { id: event.id },
           data: { status: 'DELIVERED', deliveredAt: new Date(), lastError: null },
         });
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
+        const errorCode = deliveryErrorCode(error);
         await prisma.notificationOutbox.update({
           where: { id: event.id },
-          data: { status: 'FAILED', nextAttemptAt: nextAttemptAt(event.attemptCount + 1), lastError: message },
+          data: { status: 'FAILED', nextAttemptAt: nextAttemptAt(event.attemptCount + 1), lastError: errorCode },
         });
-        logger.warn({ error, eventId: event.eventId }, 'Course notification intent delivery failed; will retry');
+        logger.warn({ errorCode, httpStatus: error instanceof NotificationDeliveryError ? error.httpStatus : undefined, eventId: event.eventId }, 'Course notification intent delivery failed; will retry');
       }
     }
   } catch (error) {
-    logger.warn({ error }, 'Course notification outbox tick failed');
+    logger.warn({ errorCode: deliveryErrorCode(error) }, 'Course notification outbox tick failed');
   } finally {
     running = false;
   }

@@ -15,6 +15,11 @@ export default function LearnCoursePage() {
   const origin = normalizeReturnIntent(searchParams.get('returnTo'));
   const creatorResourceKey = searchParams.get('creatorResourceKey');
   const creatorVersionId = searchParams.get('creatorVersionId');
+  const creatorPathId = searchParams.get('creatorPathId') || undefined;
+  const rawCreatorPathRevision = searchParams.get('creatorPathRevision');
+  const creatorPathRevision = rawCreatorPathRevision !== null && /^\d{1,10}$/.test(rawCreatorPathRevision)
+    ? Number(rawCreatorPathRevision)
+    : undefined;
   const params = useParams();
   const courseId = params.courseId as string;
   const [error, setError] = useState<string | null>(null);
@@ -28,7 +33,7 @@ export default function LearnCoursePage() {
       setLoading(true);
       let result: Awaited<ReturnType<typeof getLearnDataAction>>;
       try {
-        result = await getLearnDataAction(courseId);
+        result = await getLearnDataAction(courseId, creatorPathId, creatorPathRevision);
       } catch {
         if (!active) return;
         setError('Không thể tải dữ liệu khóa học. Vui lòng thử lại.');
@@ -37,7 +42,13 @@ export default function LearnCoursePage() {
       }
       if (!active) return;
       if (!result.success || !result.data) {
-        setError(result.message || 'Không thể tải dữ liệu khóa học.');
+        setError(result.code === 401
+          ? 'Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại để tiếp tục học.'
+          : result.code === 403
+            ? 'Bạn chưa có quyền học nội dung này. Hãy kiểm tra ghi danh hoặc lộ trình.'
+            : result.code === 409
+              ? 'Phiên bản nội dung không khớp với lượt học đã ghi danh. Hãy mở lại từ lộ trình.'
+              : 'Không thể tải dữ liệu khóa học. Vui lòng thử lại.');
         setLoading(false);
         return;
       }
@@ -57,6 +68,8 @@ export default function LearnCoursePage() {
       if (creatorEntry.status === 'redirect') {
         const query = new URLSearchParams({ creatorVersionId: creatorVersionId! });
         if (creatorResourceKey) query.set('creatorResourceKey', creatorResourceKey);
+        if (creatorPathId) query.set('creatorPathId', creatorPathId);
+        if (creatorPathRevision !== undefined) query.set('creatorPathRevision', String(creatorPathRevision));
         if (origin) query.set('returnTo', origin);
         router.replace(`/learn/${courseId}/lesson/${encodeURIComponent(creatorEntry.lessonId)}?${query.toString()}`);
         return;
@@ -70,6 +83,8 @@ export default function LearnCoursePage() {
       if (target) {
         const query = new URLSearchParams();
         if (creatorVersionId) query.set('creatorVersionId', creatorVersionId);
+        if (creatorPathId) query.set('creatorPathId', creatorPathId);
+        if (creatorPathRevision !== undefined) query.set('creatorPathRevision', String(creatorPathRevision));
         if (origin) query.set('returnTo', origin);
         router.replace(`/learn/${courseId}/lesson/${target.id}${query.size ? `?${query.toString()}` : ''}`);
         return;
@@ -81,7 +96,7 @@ export default function LearnCoursePage() {
     return () => {
       active = false;
     };
-  }, [courseId, router, origin, creatorResourceKey, creatorVersionId, retryRevision]);
+  }, [courseId, router, origin, creatorResourceKey, creatorVersionId, creatorPathId, creatorPathRevision, retryRevision]);
 
   if (loading) {
     return (

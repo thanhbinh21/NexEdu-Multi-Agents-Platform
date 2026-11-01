@@ -29,6 +29,7 @@ interface PaymentStatusPanelProps {
   initialPaymentInfo?: PaymentInfo | null;
   triggerLabel?: string;
   learnHref?: string;
+  learnTarget?: '_blank';
 }
 
 export function PaymentStatusPanel({
@@ -43,6 +44,7 @@ export function PaymentStatusPanel({
   initialPaymentInfo = null,
   triggerLabel,
   learnHref,
+  learnTarget,
 }: PaymentStatusPanelProps) {
   const [activeOrderId, setActiveOrderId] = useState(initialOrderId);
   const [status, setStatus] = useState<OrderStatus>(initialOrderStatus);
@@ -311,7 +313,7 @@ export function PaymentStatusPanel({
             ) : null}
             {enrollment === 'ACTIVE' ? (
               <Button asChild size="sm" className="gap-2 rounded-xl">
-                <Link href={learnHref || `/learn/${courseId}`}><CheckCircle2 className="size-4" />Vào học</Link>
+                <Link href={learnHref || `/learn/${courseId}`} target={learnTarget} rel={learnTarget === '_blank' ? 'noreferrer' : undefined}><CheckCircle2 className="size-4" />Vào học</Link>
               </Button>
             ) : null}
           </div>

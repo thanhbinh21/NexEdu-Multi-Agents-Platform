@@ -234,6 +234,8 @@ describe('Creator Path order event contract', () => {
     path_revision: 3,
     path_fingerprint: 'published-path-fingerprint',
     path_title: 'Creator Path',
+    learning_mode: 'SEQUENTIAL' as const,
+    content_order: ['33333333-3333-4333-8333-333333333333'],
     entries: [{
       line_id: 'content-line-1',
       content_id: '33333333-3333-4333-8333-333333333333',
@@ -255,6 +257,7 @@ describe('Creator Path order event contract', () => {
   it('accepts a bundle only when line ownership and charged totals are consistent', () => {
     expect(CreatorPathOrderCompletedSchema.safeParse(validEvent).success).toBe(true);
     expect(CreatorPathOrderCompletedSchema.safeParse({ ...validEvent, amount: 99_000 }).success).toBe(false);
+    expect(CreatorPathOrderCompletedSchema.safeParse({ ...validEvent, content_order: ['unknown-content'] }).success).toBe(false);
     expect(CreatorPathOrderCompletedSchema.safeParse({
       ...validEvent,
       entries: [...validEvent.entries, { ...validEvent.entries[0], line_id: 'duplicate', charged_amount_vnd: 0 }],

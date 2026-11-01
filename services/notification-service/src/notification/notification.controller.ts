@@ -14,7 +14,7 @@ import {
   type AuthSecurityAlertEventType,
   type AuthEmailFailureReason,
 } from '../lib/mailer.js';
-import { NotificationEventsService } from './notification-events.service.js';
+import { NotificationEventsService, NotificationReplayError } from './notification-events.service.js';
 import { getUserData, getUserStatus } from '../lib/user.js';
 
 const ALLOWED_INTERNAL_TYPES = new Set([
@@ -42,6 +42,12 @@ const DURABLE_TYPES = new Set([
   'MODERATION_DECISION',
 ]);
 const DURABLE_SOURCE_SERVICES = new Set(['auth-service', 'payment-service', 'course-service', 'learning-service']);
+const INTERNAL_NOTIFICATION_TEMPLATES: Record<string, { title: string; body: string }> = {
+  CREATOR_PATH_SUBMITTED: {
+    title: 'Có lộ trình Creator chờ duyệt',
+    body: 'Một lộ trình mới đã được gửi để Admin xem xét.',
+  },
+};
 const EMAIL_VERIFICATION_PURPOSES = new Set(['REGISTER', 'EMAIL_VERIFY']);
 const PASSWORD_EMAIL_PURPOSES = new Set(['PASSWORD_RESET', 'PASSWORD_SETUP']);
 const AUTH_SECURITY_ALERT_TYPES = new Set<AuthSecurityAlertEventType>([
@@ -290,10 +296,11 @@ export class NotificationController {
       await this.events.replayDeadLetter(replay.topic, replay.event);
       res.status(200).json({ success: true, code: 200, message: 'Notification event replayed', data: { replayed: true }, trace_id: traceId } satisfies ApiResponse<{ replayed: true }>);
     } catch (error) {
-      logger.error({ error, traceId, topic: replay.topic }, 'Internal Notification Service DLQ replay failed');
-      const invalid = error instanceof Error && (error.message.startsWith('Invalid ') || error.message.startsWith('No notification handler'));
+      const invalid = error instanceof NotificationReplayError;
       const code = invalid ? 400 : 500;
-      res.status(code).json({ success: false, code, message: invalid ? error.message : 'Notification Service DLQ replay failed', data: null, trace_id: traceId } satisfies ApiResponse<null>);
+      logger.error({ errorCode: invalid ? (error as NotificationReplayError).code : 'NOTIFICATION_REPLAY_FAILED', traceId, topic: replay.topic }, 'Internal Notification Service DLQ replay failed');
+      res.status(code).json({ success: false, code, message: invalid ? 'Sự kiện cần phát lại chưa hợp lệ.' : 'Chưa thể phát lại sự kiện lúc này.',
+        data: { reason: invalid ? (error as NotificationReplayError).code : 'REPLAY_FAILED' }, trace_id: traceId });
     }
   }
 
@@ -349,8 +356,8 @@ export class NotificationController {
         trace_id: traceId,
       };
       res.status(200).json(response);
-    } catch (err) {
-      logger.error({ err, userId, traceId }, 'listMyNotifications failed');
+    } catch {
+      logger.error({ errorCode: 'NOTIFICATION_LIST_FAILED', traceId }, 'listMyNotifications failed');
       const response: ApiResponse<null> = {
         success: false,
         code: 500,
@@ -386,8 +393,8 @@ export class NotificationController {
         trace_id: traceId,
       };
       res.status(200).json(response);
-    } catch (err) {
-      logger.error({ err, userId, traceId, id }, 'markAsRead failed');
+    } catch {
+      logger.error({ errorCode: 'NOTIFICATION_READ_FAILED', traceId }, 'markAsRead failed');
       const response: ApiResponse<null> = {
         success: false,
         code: 500,
@@ -422,8 +429,8 @@ export class NotificationController {
         trace_id: traceId,
       };
       res.status(200).json(response);
-    } catch (err) {
-      logger.error({ err, userId, traceId }, 'markAllAsRead failed');
+    } catch {
+      logger.error({ errorCode: 'NOTIFICATION_READ_ALL_FAILED', traceId }, 'markAllAsRead failed');
       const response: ApiResponse<null> = {
         success: false,
         code: 500,
@@ -490,8 +497,8 @@ export class NotificationController {
         trace_id: traceId,
       };
       res.status(200).json(response);
-    } catch (err) {
-      logger.error({ err, traceId }, 'listAdminNotifications failed');
+    } catch {
+      logger.error({ errorCode: 'ADMIN_NOTIFICATION_LIST_FAILED', traceId }, 'listAdminNotifications failed');
       const response: ApiResponse<null> = {
         success: false,
         code: 500,
@@ -771,6 +778,9 @@ export class NotificationController {
     };
 
     const type = body.type || 'SYSTEM';
+    const template = INTERNAL_NOTIFICATION_TEMPLATES[type];
+    const title = template?.title ?? body.title;
+    const content = template?.body ?? body.body;
     const internalCaller = String((req as Request & { internalCaller?: string }).internalCaller || '').trim();
     if (isRecord(body) && (
       Object.hasOwn(body, 'securityEventType')
@@ -780,7 +790,7 @@ export class NotificationController {
       await this.createAuthSecurityNotification(body as Record<string, unknown>, internalCaller, traceId, res);
       return;
     }
-    if (!body.userId || !body.title || !body.body || !ALLOWED_INTERNAL_TYPES.has(type)) {
+    if (!body.userId || !title || !content || !ALLOWED_INTERNAL_TYPES.has(type)) {
       const response: ApiResponse<null> = {
         success: false,
         code: 400,
@@ -803,11 +813,11 @@ export class NotificationController {
       }
       const recipient = await getUserData(body.userId);
       if (!recipient) {
-        res.status(403).json({ success: false, code: 403, message: 'Notification recipient could not be verified', data: null, trace_id: traceId } satisfies ApiResponse<null>);
+        res.status(403).json({ success: false, code: 403, message: 'Notification recipient could not be verified', data: { reason: 'RECIPIENT_UNVERIFIED' }, trace_id: traceId });
         return;
       }
       if (body.recipientRole && canonicalRole(recipient.role) !== canonicalRole(body.recipientRole)) {
-        res.status(403).json({ success: false, code: 403, message: 'Notification recipient role is not allowed', data: null, trace_id: traceId } satisfies ApiResponse<null>);
+        res.status(403).json({ success: false, code: 403, message: 'Notification recipient role is not allowed', data: { reason: 'RECIPIENT_ROLE_NOT_ALLOWED' }, trace_id: traceId });
         return;
       }
     }
@@ -822,8 +832,8 @@ export class NotificationController {
               type: type as never,
               channel: 'IN_APP',
               status: 'SENT',
-              title: body.title!,
-              body: body.body!,
+              title: title!,
+              body: content!,
               metadata: (body.metadata || {}) as never,
               eventId: body.eventId,
               traceId,
@@ -842,8 +852,8 @@ export class NotificationController {
             type: type as never,
             channel: 'IN_APP',
             status: 'SENT',
-            title: body.title!,
-            body: body.body!,
+            title: title!,
+            body: content!,
             metadata: (body.metadata || {}) as never,
             traceId,
             sourceService: body.sourceService,
@@ -863,7 +873,7 @@ export class NotificationController {
       };
       res.status(201).json(response);
     } catch (err) {
-      logger.error({ err, traceId }, 'createInternalNotification failed');
+      logger.error({ errorCode: 'NOTIFICATION_WRITE_FAILED', traceId }, 'createInternalNotification failed');
       const response: ApiResponse<null> = {
         success: false,
         code: 500,

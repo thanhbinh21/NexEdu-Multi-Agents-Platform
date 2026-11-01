@@ -7,9 +7,11 @@ describe('Learning AI policy', () => {
     expect(AI_POLICY.companion.practicePolicy).toMatchObject({ generalEnabled: false, contextualEnabled: false });
   });
 
-  it('rejects environment overrides that attempt to enable a new Companion lane', () => {
-    expect(invalidAiEnvironmentKeys({ NEXEDU_COMPANION_CONTEXT_PUBLIC_ENABLED: 'true' }))
-      .toContain('NEXEDU_COMPANION_CONTEXT_PUBLIC_ENABLED');
+  it('does not validate provider-owned Companion configuration in Learning', () => {
+    expect(invalidAiEnvironmentKeys({
+      NEXEDU_COMPANION_CONTEXT_PUBLIC_ENABLED: 'true',
+      NEXEDU_COMPANION_PROVIDER: 'gemini',
+    })).toEqual([]);
   });
 
   it('accepts only the separately approved public Goal/Catalog Operator profile ID', () => {

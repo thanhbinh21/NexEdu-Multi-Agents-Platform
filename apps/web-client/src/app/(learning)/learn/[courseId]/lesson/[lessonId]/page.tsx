@@ -3,8 +3,8 @@
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
-import { Loader2, Clock3, PlayCircle, BookOpen, CheckCircle2, ChevronLeft, ChevronRight, Keyboard, ListChecks, X, Maximize2, Minimize2 } from 'lucide-react';
-import { completeLessonAction, getEnrollmentStatusAction, getLearnDataAction, getMediaDeliveryAction, type LearnerTranscriptDto, type LearnDataDto, type LearnLessonDto } from '@/app/actions/learning';
+import { Loader2, Clock3, PlayCircle, BookOpen, CheckCircle2, ChevronLeft, ChevronRight, Keyboard, ListChecks, X } from 'lucide-react';
+import { completeLessonAction, getEnrollmentStatusAction, getLearnDataAction, getLearnerCreatorPathManifestAction, getMediaDeliveryAction, type LearnerTranscriptDto, type LearnDataDto, type LearnLessonDto } from '@/app/actions/learning';
 import { creatorAllowsDedicatedQa } from '@lms/types';
 import { VideoPlayer } from '@/components/learning/lesson/video-player';
 import { AssessmentPanel } from '@/components/learning/lesson/assessment-panel';
@@ -61,6 +61,11 @@ export default function LessonPage() {
   const origin = normalizeReturnIntent(searchParams.get('returnTo'));
   const requestedCreatorResourceKey = searchParams.get('creatorResourceKey');
   const requestedCreatorVersionId = searchParams.get('creatorVersionId');
+  const creatorPathId = searchParams.get('creatorPathId') || undefined;
+  const rawCreatorPathRevision = searchParams.get('creatorPathRevision');
+  const creatorPathRevision = rawCreatorPathRevision !== null && /^\d{1,10}$/.test(rawCreatorPathRevision)
+    ? Number(rawCreatorPathRevision)
+    : undefined;
   const userId = useAppSelector((state) => state.auth.user?.id);
 
   const [data, setData] = useState<LearnDataDto | null>(null);
@@ -73,11 +78,15 @@ export default function LessonPage() {
   const [currentTimeSec, setCurrentTimeSec] = useState<number | undefined>(undefined);
   const [mediaDelivery, setMediaDelivery] = useState<MediaDeliveryState>({ key: '', status: 'loading' });
   const [showShortcuts, setShowShortcuts] = useState(false);
-  const [contentReaderExpanded, setContentReaderExpanded] = useState(false);
   const [creatorPathContext, setCreatorPathContext] = useState<{
     slug: string;
     data: Awaited<ReturnType<typeof getPublicCreatorLearningPathAction>>['data'];
     ownedContentVersions: Record<string, string | null>;
+    pathId?: string;
+    pathRevision?: number;
+    learningMode?: 'FREE' | 'SEQUENTIAL';
+    contentOrder?: string[];
+    unlockedContentIds?: string[];
   } | null>(null);
   const deliveryRequestId = useRef(0);
   const loadRequestId = useRef(0);
@@ -111,7 +120,21 @@ export default function LessonPage() {
           ? status.data.courseVersionId
           : null] as const;
       }));
-      if (active) setCreatorPathContext({ slug: context.slug, data: result.data, ownedContentVersions: Object.fromEntries(access) });
+      const manifest = context.pathId
+        ? await getLearnerCreatorPathManifestAction(context.pathId, context.pathRevision)
+        : null;
+      if (active) setCreatorPathContext({
+        slug: context.slug,
+        data: result.data,
+        ownedContentVersions: Object.fromEntries(access),
+        ...(manifest?.success && manifest.data ? {
+          pathId: manifest.data.pathId,
+          pathRevision: manifest.data.pathRevision,
+          learningMode: manifest.data.learningMode,
+          contentOrder: manifest.data.contentOrder,
+          unlockedContentIds: manifest.data.unlockedContentIds,
+        } : {}),
+      });
     })().catch(() => {
       if (active) setCreatorPathContext(null);
     });
@@ -121,12 +144,18 @@ export default function LessonPage() {
   const fetchData = useCallback(async () => {
     const requestId = ++loadRequestId.current;
     try {
-      const res = await getLearnDataAction(courseId);
+      const res = await getLearnDataAction(courseId, creatorPathId, creatorPathRevision);
       if (requestId !== loadRequestId.current) return;
       if (!res.success || !res.data) {
         setData(null);
         setLesson(null);
-        setEntryError(res.message || 'Không thể kiểm tra quyền truy cập theo phiên bản đã chọn.');
+        setEntryError(res.code === 401
+          ? 'Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại để tiếp tục học.'
+          : res.code === 403
+            ? 'Bạn chưa có quyền học nội dung này. Hãy kiểm tra ghi danh hoặc lộ trình.'
+            : res.code === 409
+              ? 'Nội dung đang khóa theo thứ tự lộ trình hoặc phiên bản đã ghi danh đã thay đổi.'
+              : 'Không thể tải bài học lúc này. Vui lòng thử lại.');
         setLoading(false);
         return;
       }
@@ -177,7 +206,7 @@ export default function LessonPage() {
       setEntryError('Chưa thể kiểm tra quyền truy cập theo phiên bản đã chọn. Hãy thử lại hoặc quay lại lộ trình.');
       setLoading(false);
     }
-  }, [courseId, lessonId, normalizedLessonId, origin, requestedCreatorResourceKey, requestedCreatorVersionId, router]);
+  }, [courseId, lessonId, normalizedLessonId, origin, requestedCreatorResourceKey, requestedCreatorVersionId, creatorPathId, creatorPathRevision, router]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -270,9 +299,28 @@ export default function LessonPage() {
     setTogglingComplete(true);
     setCompletionError('');
     try {
-      const result = await completeLessonAction(lesson.id, courseId);
-      if (result.success) window.dispatchEvent(new Event('lms:learn-progress-updated'));
-      else setCompletionError(result.message || 'Chưa đủ điều kiện hoàn thành bài học.');
+      const result = await completeLessonAction(lesson.id, courseId, undefined, creatorPathId, creatorPathRevision);
+      if (result.success) {
+        window.dispatchEvent(new Event('lms:learn-progress-updated'));
+        if (creatorPathId) {
+          const manifest = await getLearnerCreatorPathManifestAction(creatorPathId, creatorPathRevision);
+          const manifestData = manifest.success ? manifest.data : null;
+          if (manifestData) {
+            setCreatorPathContext((current) => current ? {
+              ...current,
+              pathRevision: manifestData.pathRevision,
+              learningMode: manifestData.learningMode,
+              contentOrder: manifestData.contentOrder,
+              unlockedContentIds: manifestData.unlockedContentIds,
+            } : current);
+          }
+        }
+      }
+      else setCompletionError(result.code === 409
+        ? 'Chưa đủ điều kiện hoàn thành bài học hoặc lộ trình yêu cầu hoàn thành bài trước.'
+        : result.code === 403
+          ? 'Bạn không còn quyền ghi nhận tiến độ cho bài học này.'
+          : 'Chưa thể ghi nhận hoàn thành bài học. Vui lòng thử lại.');
       await fetchData();
     } catch {
       setCompletionError('Không thể hoàn thành bài học lúc này. Hãy thử lại.');
@@ -318,6 +366,12 @@ export default function LessonPage() {
       title: lessonMeta.next.title,
       href: withNestedReturnIntent(`/learn/${courseId}/lesson/${lessonMeta.next.id}`, origin),
     } : null;
+  const nextContentIsLocked = Boolean(
+    creatorPathContext?.learningMode === 'SEQUENTIAL'
+    && nextNavigation
+    && creatorPathContext.unlockedContentIds
+    && !creatorPathContext.unlockedContentIds.includes(nextNavigation.contentId),
+  );
 
   const closeContentReader = () => {
     const fallback = data?.course.slug
@@ -419,9 +473,9 @@ export default function LessonPage() {
   })}`;
 
   const lessonExperience = (
-    <div className={isNewCreatorContent ? 'min-h-0 bg-white pb-0' : 'min-h-screen bg-slate-50 pb-24'}>
+    <div className={isNewCreatorContent ? 'flex min-h-screen flex-col bg-white pb-0' : 'min-h-screen bg-slate-50 pb-24'}>
       {/* Video / Content Area */}
-      <div key={lesson.id} className="mx-auto max-w-5xl space-y-4 px-4 pt-4 animate-in fade-in duration-200 motion-reduce:animate-none">
+      <div key={lesson.id} className={`mx-auto w-full max-w-5xl space-y-4 px-4 pt-4 animate-in fade-in duration-200 motion-reduce:animate-none ${isNewCreatorContent ? 'flex-1' : ''}`}>
         {/* Meta Bar */}
         <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-slate-500">
           {isCreatorContent ? (
@@ -519,6 +573,23 @@ export default function LessonPage() {
 
         {pdfMediaAssetId && data.course.courseVersionId ? (
           <PdfLessonViewer mediaAssetId={pdfMediaAssetId} courseVersionId={data.course.courseVersionId} title={lesson.title} />
+        ) : null}
+
+        {contentDocument && contentDocument.attachments.length > 0 && data.course.courseVersionId ? (
+          <section className="space-y-4" aria-labelledby="creator-content-attachments-title">
+            <div>
+              <h2 id="creator-content-attachments-title" className="text-base font-bold text-slate-800">PDF đính kèm</h2>
+              <p className="mt-1 text-sm text-slate-600">Tài liệu thuộc phiên bản Content đang học.</p>
+            </div>
+            {contentDocument.attachments.map((attachment) => (
+              <PdfLessonViewer
+                key={attachment.mediaAssetId}
+                mediaAssetId={attachment.mediaAssetId}
+                courseVersionId={data.course.courseVersionId!}
+                title={attachment.title}
+              />
+            ))}
+          </section>
         ) : null}
 
         {/* Text Content */}
@@ -623,7 +694,7 @@ export default function LessonPage() {
 
       {/* Floating Bottom Bar */}
       <div className={isNewCreatorContent
-        ? 'sticky bottom-0 inset-x-0 z-30 border-t border-slate-200/80 bg-white/95 backdrop-blur-xl shadow-[0_-4px_24px_rgba(0,0,0,0.08)]'
+        ? 'sticky bottom-0 inset-x-0 z-30 mt-auto border-t border-slate-200/80 bg-white/95 backdrop-blur-xl shadow-[0_-4px_24px_rgba(0,0,0,0.08)]'
         : 'fixed bottom-0 inset-x-0 z-30 border-t border-slate-200/80 bg-white/95 backdrop-blur-xl shadow-[0_-4px_24px_rgba(0,0,0,0.08)] lg:left-80'}>
         <div className="mx-auto grid max-w-5xl grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 px-4 py-3">
           {/* Prev */}
@@ -665,7 +736,7 @@ export default function LessonPage() {
           </div>
 
           {/* Next */}
-          {nextNavigation ? (
+          {nextNavigation && !nextContentIsLocked ? (
             <Button asChild className="h-auto min-w-0 w-full max-w-[22rem] justify-self-end justify-between gap-2 rounded-xl px-4 py-2.5 text-left text-xs font-semibold shadow-md shadow-primary/20">
               <Link href={nextNavigation.href} data-nav="next">
                 <span className="min-w-0">
@@ -677,6 +748,9 @@ export default function LessonPage() {
             </Button>
           ) : (
             <div className="flex justify-self-end">
+              {nextNavigation && nextContentIsLocked ? (
+                <p className="max-w-[18rem] text-right text-xs font-medium text-muted-foreground">Hoàn thành Content hiện tại để mở bài tiếp theo.</p>
+              ) : null}
               {isCompleted && !nextNavigation && (
                 <Button asChild className="h-auto rounded-xl px-4 py-3 text-xs font-semibold shadow-md shadow-primary/20">
                   <Link href={origin || withNestedReturnIntent(`/courses/${encodeURIComponent(data.course.slug)}`, null)}>
@@ -733,30 +807,5 @@ export default function LessonPage() {
 
   if (!isNewCreatorContent) return lessonExperience;
 
-  return (
-    <Dialog
-      open
-      onOpenChange={(open) => { if (!open) closeContentReader(); }}
-      aria-labelledby="creator-content-dialog-title"
-      contentClassName={contentReaderExpanded ? 'max-w-[98vw]' : 'max-w-6xl'}
-    >
-      <DialogContent
-        onClose={closeContentReader}
-        className={cn(
-          'w-full overflow-hidden !bg-white !p-0 md:!p-0 transition-[max-width] duration-200',
-          contentReaderExpanded ? 'max-w-[98vw]' : 'max-w-6xl',
-        )}
-      >
-        <DialogTitle id="creator-content-dialog-title" className="sr-only">{lesson.title}</DialogTitle>
-        <div className="flex items-center justify-between border-b border-slate-200 bg-white px-4 py-2 pr-14">
-          <span className="text-xs font-semibold text-slate-600">Đang học Content</span>
-          <Button type="button" variant="ghost" size="sm" className="rounded-lg" onClick={() => setContentReaderExpanded((expanded) => !expanded)} aria-pressed={contentReaderExpanded}>
-            {contentReaderExpanded ? <Minimize2 className="mr-2 size-4" /> : <Maximize2 className="mr-2 size-4" />}
-            {contentReaderExpanded ? 'Thu gọn' : 'Mở rộng'}
-          </Button>
-        </div>
-        <div className="max-h-[calc(94vh-3rem)] overflow-y-auto">{lessonExperience}</div>
-      </DialogContent>
-    </Dialog>
-  );
+  return lessonExperience;
 }

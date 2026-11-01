@@ -482,6 +482,7 @@ export class CourseVersionService {
       ? [
           ...(creatorContentDocument.lesson.format === 'ARTICLE' && creatorContentDocument.lesson.source.kind === 'PDF'
             ? [creatorContentDocument.lesson.source.mediaAssetId] : []),
+          ...creatorContentDocument.attachments.map((attachment) => attachment.mediaAssetId),
           ...creatorContentDocument.practice.flatMap((practice) => practice.starterMaterials.map((material) => material.mediaAssetId)),
         ]
       : [];

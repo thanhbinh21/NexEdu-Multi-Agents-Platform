@@ -372,6 +372,7 @@ function isCreatorPathPurchaseManifest(value: unknown, expectedPathId: string): 
   if (!isRecord(value) || value.pathId !== expectedPathId || !Number.isSafeInteger(value.pathRevision) || Number(value.pathRevision) < 0
     || typeof value.pathFingerprint !== 'string' || !value.pathFingerprint || value.pathFingerprint.length > 128
     || typeof value.creatorId !== 'string' || !value.creatorId || typeof value.title !== 'string' || !value.title.trim()
+      || (value.learningMode !== undefined && value.learningMode !== 'FREE' && value.learningMode !== 'SEQUENTIAL')
     || !Array.isArray(value.contents) || value.contents.length < 1 || value.contents.length > 200) return false;
   const seen = new Set<string>();
   return value.contents.every((item) => isRecord(item)

@@ -383,6 +383,8 @@ type CreatorPathQuoteManifest = {
   pathFingerprint: string;
   creatorId: string;
   title: string;
+  learningMode?: 'FREE' | 'SEQUENTIAL';
+  contentOrder?: string[];
   contents: Array<{
     lineId: string;
     contentId: string;
@@ -402,7 +404,10 @@ function isCreatorPathQuoteManifest(value: unknown): value is CreatorPathQuoteMa
   const record = value as Record<string, unknown>;
   return typeof record.pathId === 'string' && typeof record.pathSlug === 'string' && Number.isSafeInteger(record.pathRevision)
     && typeof record.pathFingerprint === 'string' && typeof record.creatorId === 'string'
-    && typeof record.title === 'string' && Array.isArray(record.contents)
+    && typeof record.title === 'string'
+    && (record.learningMode === undefined || record.learningMode === 'FREE' || record.learningMode === 'SEQUENTIAL')
+    && (record.contentOrder === undefined || (Array.isArray(record.contentOrder) && record.contentOrder.every((id) => typeof id === 'string')))
+    && Array.isArray(record.contents)
     && record.contents.every((value) => {
       if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
       const line = value as Record<string, unknown>;
@@ -491,6 +496,8 @@ export class OrderController {
       pathFingerprint: catalog.pathFingerprint,
       creatorId: catalog.creatorId,
       title: catalog.title,
+      learningMode: catalog.learningMode,
+      contentOrder: catalog.contentOrder,
       contents: catalog.contents.map((content, index) => {
         const owned = accessStates[index] === 'ACTIVE' || alreadyPurchased.has(content.contentId);
         const unitPriceVnd = content.priceVnd!;

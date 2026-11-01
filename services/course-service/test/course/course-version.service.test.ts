@@ -262,6 +262,47 @@ describe('Course publish preflight', () => {
     expect(snapshot.sections[0].lessons[0]).toMatchObject({ type: 'ARTICLE', isFree: false, content: null });
   });
 
+  it.each(['ARTICLE', 'VIDEO'] as const)('snapshots optional PDF attachments alongside %s Content', (format) => {
+    const videoId = '33333333-3333-4333-8333-333333333333';
+    const attachment = {
+      title: 'Reference checklist', filename: 'checklist.pdf',
+      mediaAssetId: '44444444-4444-4444-8444-444444444444',
+    };
+    const contentDocument = {
+      title: 'Retry foundations', description: 'A versioned Content document.', priceVnd: 0,
+      lesson: {
+        stableLessonKey: 'lesson:lesson-1', title: 'Retry safely', format,
+        source: format === 'VIDEO'
+          ? { kind: 'MEDIA', mediaAssetId: videoId }
+          : { kind: 'TEXT', body: 'Read the retry guide.' },
+      },
+      attachments: [attachment], practice: [],
+    };
+    const content = {
+      ...course,
+      creatorResourceKind: 'CONTENT',
+      price: 0,
+      draftPrice: 0,
+      authoringDraft: { creatorContentFormat: format, creatorContentDocument: contentDocument },
+      chapters: [{ ...course.chapters[0], lessons: [{
+        ...course.chapters[0].lessons[0], type: format, content: null,
+        mediaAssetId: format === 'VIDEO' ? videoId : null, isFree: true,
+      }] }],
+    };
+    const contentOnly = {
+      ...input,
+      promise: { ...input.promise, outcomes: [] },
+      completionMode: 'CONTENT_ONLY' as const,
+      requiredAssessmentKeys: [],
+      outcomeMappings: [],
+    };
+
+    const snapshot = buildPublishedSnapshot(content as any, contentOnly);
+
+    expect(snapshot.creatorContentDocument?.attachments).toEqual([attachment]);
+    expect(snapshot.sections[0].lessons).toHaveLength(1);
+  });
+
   it('keeps a legacy one-lesson paid course on its assessed policy and assessment binding', () => {
     const snapshot = buildPublishedSnapshot({ ...course, price: 100000 } as any, input);
     expect(snapshot.completionPolicy).toMatchObject({ schemaVersion: 1, requiredAssessmentKeys: ['assessment-1'] });
@@ -323,6 +364,7 @@ describe('Course publish preflight', () => {
 
   it('requires a ready private Course-bound DOCUMENT before publishing a PDF Content lesson', async () => {
     const pdfId = '11111111-1111-4111-8111-111111111111';
+    const attachmentId = '22222222-2222-4222-8222-222222222222';
     const content = {
       ...course,
       creatorResourceKind: 'CONTENT',
@@ -334,6 +376,7 @@ describe('Course publish preflight', () => {
         creatorContentDocument: {
           title: course.title, description: 'Read this PDF and apply the example.', priceVnd: 49000,
           lesson: { stableLessonKey: 'lesson:lesson-1', title: 'Retry safely', format: 'ARTICLE', source: { kind: 'PDF', mediaAssetId: pdfId, filename: 'guide.pdf' } },
+          attachments: [{ title: 'Checklist', filename: 'checklist.pdf', mediaAssetId: attachmentId }],
           practice: [],
         },
       },
@@ -341,16 +384,16 @@ describe('Course publish preflight', () => {
     };
     const prisma = prismaMock();
     prisma.course.findUnique.mockResolvedValue(content);
-    mocks.fetchInternalMediaReadiness.mockResolvedValueOnce(new Map([[pdfId, {
-      id: pdfId, type: 'DOCUMENT', status: 'UPLOADED', courseId: 'course-1', lessonId: null,
+    mocks.fetchInternalMediaReadiness.mockResolvedValueOnce(new Map([pdfId, attachmentId].map((id) => [id, {
+      id, type: 'DOCUMENT', status: 'UPLOADED', courseId: 'course-1', lessonId: null,
       uploaderId: 'creator-1', accessClass: 'COURSE_CONTENT',
-    }]]));
+    }])));
     const contentOnly = { ...input, promise: { ...input.promise, outcomes: [] }, completionMode: 'CONTENT_ONLY' as const, requiredAssessmentKeys: [], outcomeMappings: [] };
 
     const result = await new CourseVersionService(prisma as any).preflight('course-1', contentOnly);
 
     expect(result.ready).toBe(true);
-    expect(mocks.fetchInternalMediaReadiness).toHaveBeenCalledWith([pdfId], undefined);
+    expect(mocks.fetchInternalMediaReadiness).toHaveBeenCalledWith([pdfId, attachmentId], undefined);
   });
 
   it('blocks the same missing assessment item in preflight and publish without creating a version', async () => {

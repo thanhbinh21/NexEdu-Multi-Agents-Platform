@@ -12,6 +12,8 @@ import { PageHeader } from '@/components/ui/page-header';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { LoadingState } from '@/components/ui/empty-state';
 import { StatusMessage } from '@/components/ui/status-message';
+import { PdfLessonViewer } from '@/components/learning/lesson/pdf-lesson-viewer';
+import { safeCreatorActionError } from '@/lib/creator/safe-action-error';
 import { getCreatorResourcePaths } from './creator-resource-paths';
 import {
   getCourseByIdAction,
@@ -127,14 +129,14 @@ export function CreatorResourcePreview({ resourceKind = 'COURSE' }: { resourceKi
 
       if (!courseResult.success || !courseResult.data) {
         setStatusType('error');
-        setStatusMessage(courseResult.message || 'Không tải được thông tin nội dung.');
+        setStatusMessage(safeCreatorActionError(courseResult.code, 'Không tải được thông tin nội dung.'));
         setLoading(false);
         return;
       }
 
       if (!curriculumResult.success || !curriculumResult.data) {
         setStatusType('error');
-        setStatusMessage(curriculumResult.message || 'Không tải được giáo trình.');
+        setStatusMessage(safeCreatorActionError(curriculumResult.code, 'Không tải được giáo trình.'));
         setLoading(false);
         return;
       }
@@ -429,8 +431,9 @@ export function CreatorResourcePreview({ resourceKind = 'COURSE' }: { resourceKi
             {contentText ? (
               <div className="rounded-xl border border-slate-200 bg-white p-4 text-sm leading-7 text-slate-800 whitespace-pre-wrap">{contentText}</div>
             ) : contentLesson?.format === 'ARTICLE' && contentLesson.source.kind === 'PDF' ? (
-              <div className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-700">
-                PDF chính: <span className="font-semibold">{contentLesson.source.filename}</span>
+              <div className="space-y-2">
+                <p className="text-sm text-slate-700">PDF chính: <span className="font-semibold">{contentLesson.source.filename}</span></p>
+                <PdfLessonViewer mediaAssetId={contentLesson.source.mediaAssetId} courseVersionId={`draft:${course.id}:${course.draftRevision ?? 0}`} title={contentLesson.title} />
               </div>
             ) : selected?.lesson.videoUrl && selected.lesson.sourceType !== 'YOUTUBE' ? (
               <video controls preload="metadata" className={`w-full rounded-xl border border-white/70 bg-black ${isPreviewExpanded ? 'h-130' : 'h-75'}`} src={selected.lesson.videoUrl}>
@@ -443,6 +446,22 @@ export function CreatorResourcePreview({ resourceKind = 'COURSE' }: { resourceKi
             ) : (
               <p className="rounded-xl border border-dashed border-slate-300 bg-white/70 p-4 text-sm text-muted-foreground">Chưa lưu nội dung bài học chính.</p>
             )}
+            {contentDocument && contentDocument.attachments.length > 0 ? (
+              <section className="space-y-4" aria-labelledby="creator-content-preview-attachments-title">
+                <div>
+                  <h3 id="creator-content-preview-attachments-title" className="text-sm font-semibold text-foreground">PDF đính kèm</h3>
+                  <p className="mt-1 text-xs text-muted-foreground">Xem trước tài liệu đã gắn vào bản nháp.</p>
+                </div>
+                {contentDocument.attachments.map((attachment) => (
+                  <PdfLessonViewer
+                    key={attachment.mediaAssetId}
+                    mediaAssetId={attachment.mediaAssetId}
+                    courseVersionId={`draft:${course.id}:${course.draftRevision ?? 0}`}
+                    title={attachment.title}
+                  />
+                ))}
+              </section>
+            ) : null}
           </CardContent>
         </Card>
       ) : <Card className="glass-panel rounded-2xl border-white/70">

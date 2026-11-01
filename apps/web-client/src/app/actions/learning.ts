@@ -629,9 +629,12 @@ export async function getEnrollmentStatusAction(courseId: string) {
   );
 }
 
-export async function getLearnDataAction(courseId: string) {
+export async function getLearnDataAction(courseId: string, creatorPathId?: string, creatorPathRevision?: number) {
+  const query = new URLSearchParams();
+  if (creatorPathId) query.set('creatorPathId', creatorPathId);
+  if (creatorPathRevision !== undefined) query.set('creatorPathRevision', String(creatorPathRevision));
   return callApi<LearnDataDto>(
-    `${LEARNING_API_PREFIX}/learn/${courseId}`,
+    `${LEARNING_API_PREFIX}/learn/${courseId}${query.size ? `?${query.toString()}` : ''}`,
     { method: 'GET' },
     true,
   );
@@ -673,7 +676,7 @@ export async function registerFreeCreatorPathAction(pathId: string, requestKey: 
   );
 }
 
-export async function getLearnerCreatorPathManifestAction(pathId: string) {
+export async function getLearnerCreatorPathManifestAction(pathId: string, pathRevision?: number) {
   return callApi<{
     id: string;
     pathId: string;
@@ -681,9 +684,13 @@ export async function getLearnerCreatorPathManifestAction(pathId: string) {
     pathFingerprint: string;
     sourceOrderId: string | null;
     manifest: Record<string, unknown>;
+    learningMode: 'FREE' | 'SEQUENTIAL';
+    contentOrder: string[];
+    completedContentIds: string[];
+    unlockedContentIds: string[];
     createdAt: string;
   }>(
-    `${LEARNING_API_PREFIX}/creator-paths/${encodeURIComponent(pathId)}/manifest`,
+    `${LEARNING_API_PREFIX}/creator-paths/${encodeURIComponent(pathId)}/manifest${pathRevision === undefined ? '' : `?pathRevision=${pathRevision}`}`,
     { method: 'GET' },
     true,
   );
@@ -758,7 +765,7 @@ export async function updateLessonProgressAction(
   );
 }
 
-export async function completeLessonAction(lessonId: string, courseId?: string, mediaDurationSec?: number) {
+export async function completeLessonAction(lessonId: string, courseId?: string, mediaDurationSec?: number, creatorPathId?: string, creatorPathRevision?: number) {
   return callApi<LessonProgressDto & {
     courseCompleted: boolean;
     progressPercent: number;
@@ -791,6 +798,8 @@ export async function completeLessonAction(lessonId: string, courseId?: string, 
       body: JSON.stringify({
         courseId,
         acknowledged: true,
+        ...(creatorPathId ? { creatorPathId } : {}),
+        ...(creatorPathRevision !== undefined ? { creatorPathRevision } : {}),
         ...(typeof mediaDurationSec === 'number' && Number.isFinite(mediaDurationSec) && mediaDurationSec > 0
           ? { mediaDurationSec: Math.floor(mediaDurationSec) }
           : {}),

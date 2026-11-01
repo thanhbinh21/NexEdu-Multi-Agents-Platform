@@ -317,26 +317,30 @@ export class AdminService {
         ) {
           throw new HttpException({ success: false, code: 409, message: 'Credential command key conflicts with another target or transition', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.CONFLICT);
         }
-        const [user, credential, approvedApplication] = await Promise.all([
+        const [user, credential, approvedApplication, approvedAccessRequest] = await Promise.all([
           tx.user.findUnique({ where: { id }, select: { id: true, role: true, status: true } }),
           tx.creatorCredential.findUnique({ where: { userId: id }, select: { id: true, userId: true, status: true, version: true } }),
           tx.instructorRequest.findFirst({ where: { userId: id, status: 'approved', requestType: 'APPLICATION' }, select: { id: true } }),
+          tx.creatorAccessRequest?.findUnique({ where: { userId: id }, select: { id: true, status: true } }) ?? null,
         ]);
         if (!user || !credential) {
           throw new HttpException({ success: false, code: 404, message: 'Creator credential not found', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.NOT_FOUND);
         }
-        return { user, applicationId: approvedApplication?.id ?? null, credential, replayed: true, appliedStatus: duplicate.toStatus };
+        return { user, applicationId: approvedApplication?.id ?? approvedAccessRequest?.id ?? null, credential, replayed: true, appliedStatus: duplicate.toStatus };
       }
 
-      const [user, approvedApplication] = await Promise.all([
+      const [user, approvedApplication, approvedAccessRequest] = await Promise.all([
         tx.user.findUnique({ where: { id }, select: { id: true, role: true, status: true } }),
         tx.instructorRequest.findFirst({
           where: { userId: id, status: 'approved', requestType: 'APPLICATION' },
           select: { id: true },
         }),
+        tx.creatorAccessRequest?.findUnique({ where: { userId: id }, select: { id: true, status: true } }) ?? null,
       ]);
       if (!user) throw new HttpException({ success: false, code: 404, message: 'User not found', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.NOT_FOUND);
-      if (user.role !== 'CREATOR' || user.status !== 'ACTIVE' || !approvedApplication) {
+      const approvalRecordId = approvedApplication?.id
+        ?? (approvedAccessRequest?.status === 'APPROVED' ? approvedAccessRequest.id : null);
+      if (user.role !== 'CREATOR' || user.status !== 'ACTIVE' || !approvalRecordId) {
         throw new HttpException({ success: false, code: 409, message: 'Creator credential changes require an active account with an approved Creator application', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.CONFLICT);
       }
 
@@ -392,7 +396,7 @@ export class AdminService {
           resourceType: 'CREATOR_CREDENTIAL',
           resourceId: credential.id,
           targetLabel: id,
-          payload: { applicationId: approvedApplication.id, previousStatus: credential.status, nextStatus: command.status, version: credential.version + 1, reason: command.reason, idempotencyKey: command.idempotencyKey },
+          payload: { applicationId: approvalRecordId, previousStatus: credential.status, nextStatus: command.status, version: credential.version + 1, reason: command.reason, idempotencyKey: command.idempotencyKey },
           traceId,
         }, tx);
       } else {
@@ -420,7 +424,7 @@ export class AdminService {
           resourceType: 'CREATOR_CREDENTIAL',
           resourceId: credential.id,
           targetLabel: id,
-          payload: { applicationId: approvedApplication.id, status: credential.status, version: credential.version, reason: command.reason, idempotencyKey: command.idempotencyKey },
+          payload: { applicationId: approvalRecordId, status: credential.status, version: credential.version, reason: command.reason, idempotencyKey: command.idempotencyKey },
           traceId,
         }, tx);
       }
@@ -429,7 +433,7 @@ export class AdminService {
         ? credential
         : await tx.creatorCredential.findUnique({ where: { id: credential.id }, select: { id: true, userId: true, status: true, version: true } });
       if (!currentCredential) throw new HttpException({ success: false, code: 404, message: 'Creator credential not found', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.NOT_FOUND);
-      return { user, applicationId: approvedApplication.id, credential: currentCredential, replayed: false, appliedStatus: command.status };
+      return { user, applicationId: approvalRecordId, credential: currentCredential, replayed: false, appliedStatus: command.status };
     });
 
     return {

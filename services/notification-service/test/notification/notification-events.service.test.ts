@@ -9,6 +9,10 @@ vi.mock('@lms/db-prisma', () => ({
 }));
 vi.mock('../../src/lib/user.js', () => ({ getUserData: vi.fn() }));
 vi.mock('../../src/lib/mailer.js', () => ({
+  EmailDeliveryError: class EmailDeliveryError extends Error {
+    readonly code: string;
+    constructor(code = 'EMAIL_DELIVERY_UNCERTAIN') { super(code); this.code = code; }
+  },
   getEnrollmentCreatedTemplate: vi.fn().mockReturnValue('<p>Enrollment</p>'),
   getPaymentSuccessTemplate: vi.fn().mockReturnValue('<p>Payment</p>'),
   sendEmail: vi.fn().mockResolvedValue(undefined),
@@ -28,6 +32,7 @@ describe('NotificationEventsService registered event handlers', () => {
     notification: {
       upsert: ReturnType<typeof vi.fn>;
       update: ReturnType<typeof vi.fn>;
+      updateMany: ReturnType<typeof vi.fn>;
       findUnique: ReturnType<typeof vi.fn>;
     };
   };
@@ -38,6 +43,7 @@ describe('NotificationEventsService registered event handlers', () => {
       notification: {
         upsert: vi.fn().mockResolvedValue({ id: 'notification-1', status: 'PENDING' }),
         update: vi.fn().mockResolvedValue({}),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
         findUnique: vi.fn(),
       },
     };
@@ -90,8 +96,8 @@ describe('NotificationEventsService registered event handlers', () => {
     }));
     expect(userLib.getUserData).toHaveBeenCalledWith('learner-1');
     expect(mailerLib.sendEmail).toHaveBeenCalledWith('learner@example.test', expect.any(String), expect.any(String));
-    expect(prisma.notification.update).toHaveBeenCalledWith(expect.objectContaining({
-      where: { id: 'notification-1' },
+    expect(prisma.notification.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ id: 'notification-1', status: 'FAILED' }),
       data: expect.objectContaining({ status: 'SENT' }),
     }));
   });
@@ -203,9 +209,16 @@ describe('NotificationEventsService registered event handlers', () => {
     }));
   });
 
-  it('keeps a failed email retryable and succeeds when the same event is replayed', async () => {
+  it('keeps an uncertain email outcome terminal when the same event is replayed', async () => {
     vi.mocked(userLib.getUserData).mockResolvedValue({ name: 'Learner', email: 'learner@example.test' } as never);
-    vi.mocked(mailerLib.sendEmail).mockRejectedValueOnce(new Error('temporary mail failure'));
+    vi.mocked(mailerLib.sendEmail).mockRejectedValueOnce(new mailerLib.EmailDeliveryError());
+    let status = 'PENDING';
+    prisma.notification.upsert.mockImplementation(async () => ({ id: 'notification-1', status }));
+    prisma.notification.updateMany.mockImplementation(async ({ data }: { data: { status: string } }) => {
+      if (status !== 'PENDING') return { count: 0 };
+      status = data.status;
+      return { count: 1 };
+    });
     const event = envelope(TOPICS.ENROLLMENT_CREATED, TOPICS.ENROLLMENT_CREATED, {
       user_id: 'learner-3',
       course_id: courseId,
@@ -214,18 +227,55 @@ describe('NotificationEventsService registered event handlers', () => {
       enrolled_at: timestamp,
     });
 
-    await expect(service.replayDeadLetter(TOPICS.ENROLLMENT_CREATED, event)).rejects.toThrow('temporary mail failure');
+    await expect(service.replayDeadLetter(TOPICS.ENROLLMENT_CREATED, event)).rejects.toThrow('EMAIL_DELIVERY_UNCERTAIN');
     await service.replayDeadLetter(TOPICS.ENROLLMENT_CREATED, event);
 
     expect(prisma.notification.upsert).toHaveBeenCalledTimes(2);
     expect(prisma.notification.upsert).toHaveBeenNthCalledWith(1, expect.objectContaining({ where: { eventId: event.event_id } }));
     expect(prisma.notification.upsert).toHaveBeenNthCalledWith(2, expect.objectContaining({ where: { eventId: event.event_id } }));
-    expect(prisma.notification.update).toHaveBeenCalledWith(expect.objectContaining({
-      data: expect.objectContaining({ status: 'FAILED' }),
+    expect(prisma.notification.updateMany).toHaveBeenCalledOnce();
+    expect(prisma.notification.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: 'FAILED', lastError: 'EMAIL_DELIVERY_UNCERTAIN' }),
     }));
-    expect(prisma.notification.update).toHaveBeenCalledWith(expect.objectContaining({
-      data: expect.objectContaining({ status: 'SENT' }),
-    }));
+    expect(mailerLib.sendEmail).toHaveBeenCalledOnce();
+  });
+
+  it('retries a known pre-delivery failure without retrying an uncertain SMTP outcome', async () => {
+    vi.mocked(userLib.getUserData).mockResolvedValue({ name: 'Learner', email: 'learner@example.test' } as never);
+    vi.mocked(mailerLib.sendEmail).mockRejectedValueOnce(new mailerLib.EmailDeliveryError('EMAIL_DELIVERY_UNAVAILABLE'));
+    let status = 'PENDING';
+    let lastError: string | null = null;
+    prisma.notification.upsert.mockImplementation(async () => ({ id: 'notification-1', status, lastError }));
+    prisma.notification.updateMany.mockImplementation(async ({ where, data }: {
+      where: { OR?: Array<{ status: string; lastError?: { in: string[] } }>; status?: string; lastError?: string };
+      data: { status?: string; lastError?: string | null };
+    }) => {
+      if (where.OR) {
+        const retryable = status === 'FAILED' && ['EMAIL_DELIVERY_UNAVAILABLE', 'EMAIL_DELIVERY_RETRYABLE'].includes(lastError || '');
+        if (status !== 'PENDING' && !retryable) return { count: 0 };
+        status = 'FAILED';
+        lastError = 'EMAIL_DELIVERY_UNCERTAIN';
+        return { count: 1 };
+      }
+      if (status !== where.status || lastError !== where.lastError) return { count: 0 };
+      if (data.status) status = data.status;
+      if (data.lastError !== undefined) lastError = data.lastError;
+      return { count: 1 };
+    });
+    const event = envelope(TOPICS.ENROLLMENT_CREATED, TOPICS.ENROLLMENT_CREATED, {
+      user_id: 'learner-5',
+      course_id: courseId,
+      course_version_id: courseVersionId,
+      order_id: 'order-dev-3',
+      enrolled_at: timestamp,
+    });
+
+    await expect(service.replayDeadLetter(TOPICS.ENROLLMENT_CREATED, event)).rejects.toThrow('EMAIL_DELIVERY_UNAVAILABLE');
+    await service.replayDeadLetter(TOPICS.ENROLLMENT_CREATED, event);
+
+    expect(prisma.notification.upsert).toHaveBeenCalledTimes(2);
     expect(mailerLib.sendEmail).toHaveBeenCalledTimes(2);
+    expect(status).toBe('SENT');
+    expect(lastError).toBeNull();
   });
 });

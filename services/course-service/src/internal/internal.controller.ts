@@ -556,6 +556,7 @@ export class InternalController {
         status: { in: ['PUBLISHED', 'RETIRED'] },
         OR: [
           { creatorContentDocument: { path: ['lesson', 'source', 'mediaAssetId'], equals: req.params.id } },
+          { creatorContentDocument: { path: ['attachments'], array_contains: [{ mediaAssetId: req.params.id }] } },
           { creatorContentDocument: { path: ['practice'], array_contains: [{ starterMaterials: [{ mediaAssetId: req.params.id }] }] } },
         ],
       },
@@ -571,8 +572,9 @@ export class InternalController {
       const lessonSourceId = document.lesson.format === 'ARTICLE' && document.lesson.source.kind === 'PDF'
         ? document.lesson.source.mediaAssetId
         : null;
+      const attachmentMediaIds = document.attachments.map((attachment) => attachment.mediaAssetId);
       const practiceSourceIds = document.practice.flatMap((practice) => practice.starterMaterials.map((material) => material.mediaAssetId));
-      if (lessonSourceId !== req.params.id && !practiceSourceIds.includes(req.params.id)) continue;
+      if (lessonSourceId !== req.params.id && !attachmentMediaIds.includes(req.params.id) && !practiceSourceIds.includes(req.params.id)) continue;
       byVersionId.set(version.id, {
         courseId: version.courseId,
         courseVersionId: version.id,

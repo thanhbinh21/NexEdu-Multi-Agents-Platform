@@ -70,6 +70,7 @@ export interface InstructorRequestDto {
   targetStudents?: string | null;
   status: string;
   applicantRole?: string | null;
+  applicantEmail?: string | null;
   rejectionReason?: string | null;
   createdAt: string;
 }

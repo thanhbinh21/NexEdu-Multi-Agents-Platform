@@ -1,8 +1,7 @@
 import nodemailer from 'nodemailer';
 import { logger } from '@lms/logger';
 
-// Cau hinh transporter
-// Uu tien dung real SMTP neu co bien moi truong, neu khong dung console (mock) hoac Ethereal.
+// Notification email fails closed when SMTP credentials are unavailable.
 const host = process.env.SMTP_HOST || 'smtp.ethereal.email';
 const port = parseInt(process.env.SMTP_PORT || '587', 10);
 const user = process.env.SMTP_USER;
@@ -15,26 +14,34 @@ export const transporter = nodemailer.createTransport({
   auth: user && pass ? { user, pass } : undefined,
 });
 
+export type EmailDeliveryErrorCode = 'EMAIL_DELIVERY_UNCERTAIN' | 'EMAIL_DELIVERY_UNAVAILABLE' | 'EMAIL_DELIVERY_RETRYABLE';
+
+export class EmailDeliveryError extends Error {
+  constructor(readonly code: EmailDeliveryErrorCode = 'EMAIL_DELIVERY_UNCERTAIN') {
+    super(code);
+    this.name = 'EmailDeliveryError';
+  }
+}
+
 export const sendEmail = async (to: string, subject: string, html: string) => {
   const from = process.env.SMTP_FROM || 'LMS Platform <noreply@lms.local>';
   
   if (!user || !pass) {
-    logger.warn({ to, subject }, 'No SMTP_USER/PASS provided, skipping real email send. Logging output instead.');
-    logger.info(`[MOCK EMAIL to ${to}] Subject: ${subject}`);
-    return;
+    logger.warn({ errorCode: 'EMAIL_DELIVERY_UNAVAILABLE' }, 'Email delivery is unavailable because SMTP credentials are not configured.');
+    throw new EmailDeliveryError('EMAIL_DELIVERY_UNAVAILABLE');
   }
 
   try {
-    const info = await transporter.sendMail({
+    await transporter.sendMail({
       from,
       to,
       subject,
       html,
     });
-    logger.info({ messageId: info.messageId, to }, 'Email sent successfully via SMTP');
-  } catch (err) {
-    logger.error({ err, to }, 'Failed to send email via SMTP');
-    throw err;
+    logger.info({ deliveryMode: 'smtp' }, 'Email sent successfully via SMTP');
+  } catch {
+    logger.error({ errorCode: 'EMAIL_DELIVERY_UNCERTAIN', deliveryMode: 'smtp' }, 'Email delivery outcome could not be confirmed.');
+    throw new EmailDeliveryError();
   }
 };
 

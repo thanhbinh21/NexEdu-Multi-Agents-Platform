@@ -63,7 +63,7 @@ const navGroups: NavGroup[] = [
       { label: 'Người dùng', description: 'Vai trò, trạng thái, tài khoản', href: '/admin/users', icon: Users },
       {
         label: 'Quản lý Creator',
-        description: 'Lời mời đăng ký và duyệt hồ sơ chuyên môn',
+        description: 'Duyệt hồ sơ và quản lý whitelist email Creator',
         href: '/admin/creator-applications',
         icon: GraduationCap,
       },

@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { mkdtemp, open, rm } from 'node:fs/promises';
+import { mkdtemp, open, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
@@ -9,10 +9,10 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { withCourseDraftLock } from '../course/course-authoring-command.js';
 import { fetchInternalMediaReadiness } from '../lib/media-client.js';
 import { isCourseEmbeddedWorkersEnabled } from '../lib/process-mode.js';
+import { AiTranscriptionClientError, deleteAiTranscriptionProviderFile, requestAiTranscription } from '../lib/ai-transcription-client.js';
 import { TranscriptionService, type JobRow } from './transcription.service.js';
 import { MAX_MEDIA_BYTES, readTranscriptionConfig, TRANSCRIPTION_VERSION, type Segment } from './transcription-contract.js';
 import { extractTranscriptionAudio } from './transcription-audio.js';
-import { deleteGeminiFile, transcribeGeminiCaptions, TranscriptionProviderError } from './transcription-provider.js';
 
 @Injectable()
 export class TranscriptionWorker implements OnModuleInit, OnModuleDestroy {
@@ -47,10 +47,8 @@ export class TranscriptionWorker implements OnModuleInit, OnModuleDestroy {
   }
 
   private async cleanup() {
-    const key = process.env.COURSE_TRANSCRIPTION_GEMINI_API_KEY;
-    if (!key) return;
     const rows = await this.prisma.transcriptJob.findMany({ where: { cleanupFile: { not: null }, status: { notIn: ['PROCESSING', 'QUEUED'] } }, take: 5 });
-    for (const row of rows) if (row.cleanupFile && await deleteGeminiFile(row.cleanupFile, key)) {
+    for (const row of rows) if (row.cleanupFile && await deleteAiTranscriptionProviderFile(row.cleanupFile)) {
       await this.prisma.transcriptJob.updateMany({ where: { id: row.id, cleanupFile: row.cleanupFile }, data: { cleanupFile: null } });
     }
   }
@@ -124,7 +122,7 @@ export class TranscriptionWorker implements OnModuleInit, OnModuleDestroy {
       const duration = await extractTranscriptionAudio(source, audio, control.signal);
       await this.current(job);
       const config = readTranscriptionConfig();
-      if (!config.enabled || config.model !== job.model) throw new Error('TRANSCRIPTION_DISABLED');
+      if (!config.enabled || config.mode !== (job.provider === 'mock' ? 'mock' : 'gemini')) throw new Error('TRANSCRIPTION_DISABLED');
       const seconds = Math.ceil(duration); const quotaDate = new Date().toISOString().slice(0, 10);
       // Reserve quota and commit dispatch intent before any provider side effect.
       await this.prisma.$transaction(async tx => {
@@ -150,8 +148,11 @@ export class TranscriptionWorker implements OnModuleInit, OnModuleDestroy {
         segments = [{ start: 0, end: Math.min(duration, 5), text: 'Development mock transcript. Không phải kết quả nhận diện giọng nói.' }];
         fullText = segments.map(segment => segment.text).join(' ');
       } else {
-        const result = await transcribeGeminiCaptions({ file: audio, duration, language: job.language, key: process.env.COURSE_TRANSCRIPTION_GEMINI_API_KEY!, signal: control.signal,
-          onUploaded: async cleanupFile => { await this.prisma.transcriptJob.update({ where: { id: job.id }, data: { cleanupFile } }); } });
+        if (!job.model) throw new Error('AI_TRANSCRIPTION_MODEL_CHANGED');
+        await this.phase(job, 'TRANSCRIBING');
+        const result = await requestAiTranscription({ requestId: job.id, audio: await readFile(audio), duration,
+          language: job.language as 'vi' | 'en' | 'auto', expectedModel: job.model });
+        if (result.model !== job.model) throw new Error('AI_TRANSCRIPTION_MODEL_CHANGED');
         fullText = result.fullText;
         segments = result.segments;
       }
@@ -177,13 +178,13 @@ export class TranscriptionWorker implements OnModuleInit, OnModuleDestroy {
       logger.info({ jobId: job.id, provider: job.provider, model: job.model, durationSec: seconds, latencyMs: Date.now() - startedAt }, 'Creator transcription completed; review pending');
     } catch (error) {
       const known = ['STALE_MEDIA', 'SOURCE_NOT_READY', 'MEDIA_SOURCE_UNAVAILABLE', 'MEDIA_TOO_LARGE', 'MEDIA_DIGEST_MISMATCH', 'INVALID_MEDIA_DURATION',
-        'VIDEO_TOO_LONG', 'NO_AUDIO_TRACK', 'AUDIO_TOO_LARGE', 'TRANSCRIPTION_DISABLED', 'DAILY_AUDIO_QUOTA_EXCEEDED', 'LOST_JOB_LEASE'];
-      const code = error instanceof TranscriptionProviderError ? error.code : error instanceof Error && known.includes(error.message) ? error.message
+        'VIDEO_TOO_LONG', 'NO_AUDIO_TRACK', 'AUDIO_TOO_LARGE', 'TRANSCRIPTION_DISABLED', 'DAILY_AUDIO_QUOTA_EXCEEDED', 'LOST_JOB_LEASE', 'AI_TRANSCRIPTION_MODEL_CHANGED'];
+      const code = error instanceof AiTranscriptionClientError ? error.code
+        : error instanceof Error && known.includes(error.message) ? error.message
         : control.signal.aborted ? 'JOB_ABORTED_OUTCOME_UNKNOWN' : 'TRANSCRIPTION_FAILED';
       await this.prisma.transcriptJob.updateMany({ where: { id: job.id, status: 'PROCESSING', leaseToken: job.leaseToken },
         data: { status: code === 'STALE_MEDIA' ? 'STALE' : 'FAILED', phase: code === 'STALE_MEDIA' ? 'STALE' : 'FAILED', lastError: code, completedAt: new Date(), leaseToken: null } });
       logger.warn({ jobId: job.id, provider: job.provider, model: job.model, errorCode: code,
-        providerResponse: error instanceof TranscriptionProviderError && error.diagnostics ? JSON.stringify(error.diagnostics) : undefined,
         latencyMs: Date.now() - startedAt }, 'Creator transcription did not complete');
     } finally {
       clearTimeout(deadline); clearInterval(heartbeat); this.active = undefined;

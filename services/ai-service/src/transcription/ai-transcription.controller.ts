@@ -1,0 +1,65 @@
+import { Controller, Get, HttpException, Post, Req, UseGuards } from '@nestjs/common';
+import { InternalGuard, InternalScopes, readTraceId, type InternalScope } from '@lms/nestjs-common';
+import { AiTranscriptionError, AiTranscriptionService } from './ai-transcription.service.js';
+
+type RequestLike = { headers: Record<string, string | string[] | undefined>; body: unknown };
+
+@Controller('internal/ai/transcriptions')
+@UseGuards(InternalGuard)
+export class AiTranscriptionController {
+  constructor(private readonly transcriptions: AiTranscriptionService) {}
+
+  @Get('profile')
+  @InternalScopes('ai:transcription:generate' as InternalScope)
+  profile(@Req() request: RequestLike) {
+    const traceId = readTraceId(request.headers);
+    const data = this.transcriptions.getProfile();
+    return { success: true, code: 200, message: 'Transcription capability loaded', data, trace_id: traceId };
+  }
+
+  @Post('generate')
+  @InternalScopes('ai:transcription:generate' as InternalScope)
+  async generate(@Req() request: RequestLike) {
+    const traceId = readTraceId(request.headers);
+    try {
+      const body = request.body && typeof request.body === 'object' && !Array.isArray(request.body)
+        ? request.body as Record<string, unknown> : {};
+      const allowed = ['requestId', 'audioBase64', 'duration', 'language', 'expectedModel'];
+      if (Object.keys(body).some((key) => !allowed.includes(key)) || typeof body.requestId !== 'string'
+        || typeof body.audioBase64 !== 'string' || typeof body.duration !== 'number'
+        || !['vi', 'en', 'auto'].includes(String(body.language)) || typeof body.expectedModel !== 'string') {
+        throw new AiTranscriptionError('INVALID_INPUT', 400);
+      }
+      const data = await this.transcriptions.transcribe({
+        requestId: body.requestId, audioBase64: body.audioBase64, duration: body.duration,
+        language: body.language as 'vi' | 'en' | 'auto', expectedModel: body.expectedModel,
+      });
+      return { success: true, code: 200, message: 'Transcription completed', data, trace_id: traceId };
+    } catch (error) {
+      const status = error instanceof AiTranscriptionError ? error.statusCode : 503;
+      const reason = error instanceof AiTranscriptionError ? error.code : 'UNAVAILABLE';
+      throw new HttpException({
+        success: false, code: status,
+        message: status === 400 ? 'Yêu cầu phiên âm chưa đúng định dạng.'
+          : status === 409 ? 'Yêu cầu này đã được tiếp nhận trước đó. Hãy tải lại trạng thái transcript.'
+            : 'Chưa thể tạo transcript lúc này. Vui lòng thử lại sau.',
+        data: { reason }, trace_id: traceId,
+      }, status);
+    }
+  }
+
+  @Post('provider-files/delete')
+  @InternalScopes('ai:transcription:generate' as InternalScope)
+  async deleteProviderFile(@Req() request: RequestLike) {
+    const traceId = readTraceId(request.headers);
+    const body = request.body && typeof request.body === 'object' && !Array.isArray(request.body)
+      ? request.body as Record<string, unknown> : {};
+    if (Object.keys(body).some((key) => key !== 'name') || typeof body.name !== 'string') {
+      throw new HttpException({ success: false, code: 400, message: 'Yêu cầu dọn tệp transcript chưa đúng định dạng.', data: { reason: 'INVALID_INPUT' }, trace_id: traceId }, 400);
+    }
+    const deleted = await this.transcriptions.deleteProviderFile(body.name);
+    return { success: deleted, code: deleted ? 200 : 503,
+      message: deleted ? 'Provider file cleanup completed' : 'Provider file cleanup is unavailable',
+      data: { deleted }, trace_id: traceId };
+  }
+}

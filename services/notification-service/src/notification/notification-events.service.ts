@@ -22,8 +22,25 @@ import {
   type TopicConsumerRoute,
 } from '@lms/kafka-client';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { getEnrollmentCreatedTemplate, getPaymentSuccessTemplate, sendEmail } from '../lib/mailer.js';
+import { EmailDeliveryError, getEnrollmentCreatedTemplate, getPaymentSuccessTemplate, sendEmail } from '../lib/mailer.js';
 import { getUserData } from '../lib/user.js';
+
+function notificationErrorCode(error: unknown): string {
+  if (error instanceof EmailDeliveryError) return error.code;
+  if (error instanceof Error && error.message === 'NOTIFICATION_RECIPIENT_UNAVAILABLE') return error.message;
+  return 'NOTIFICATION_EVENT_FAILED';
+}
+
+function isRetryableEmailFailure(code: unknown): boolean {
+  return code === 'EMAIL_DELIVERY_UNAVAILABLE' || code === 'EMAIL_DELIVERY_RETRYABLE';
+}
+
+export class NotificationReplayError extends Error {
+  constructor(readonly code: 'UNSUPPORTED_TOPIC' | 'INVALID_EVENT_ENVELOPE' | 'INVALID_EVENT_PAYLOAD') {
+    super(code);
+    this.name = 'NotificationReplayError';
+  }
+}
 
 @Injectable()
 export class NotificationEventsService implements OnModuleInit, OnApplicationShutdown {
@@ -50,8 +67,8 @@ export class NotificationEventsService implements OnModuleInit, OnApplicationShu
   }
 
   private startWithRetry(): void {
-    void this.startConsumers().catch((err) => {
-      logger.error({ err }, '[NOTIFICATION-SERVICE] Consumer start failed - retry in 10s');
+    void this.startConsumers().catch(() => {
+      logger.error({ errorCode: 'CONSUMER_START_FAILED' }, '[NOTIFICATION-SERVICE] Consumer start failed - retry in 10s');
       setTimeout(() => {
         this.startWithRetry();
       }, 10_000);
@@ -80,30 +97,43 @@ export class NotificationEventsService implements OnModuleInit, OnApplicationShu
     subject: string;
     html: string;
   }): Promise<void> {
+    const claimed = await withRetry(() => this.prisma.notification.updateMany({
+      where: {
+        id: params.notificationId,
+        OR: [
+          { status: 'PENDING' },
+          { status: 'FAILED', lastError: { in: ['EMAIL_DELIVERY_UNAVAILABLE', 'EMAIL_DELIVERY_RETRYABLE'] } },
+        ],
+      },
+      data: { status: 'FAILED', lastError: 'EMAIL_DELIVERY_UNCERTAIN', attemptCount: { increment: 1 } },
+    }));
+    if (claimed.count !== 1) return;
+
     const configuredFailures = Number(process.env.DEMO_NOTIFICATION_FAIL_ATTEMPTS || 0);
     const attempt = (this.demoEmailAttempts.get(params.eventId) || 0) + 1;
     this.demoEmailAttempts.set(params.eventId, attempt);
 
     try {
       if (attempt <= configuredFailures) {
-        logger.warn({ eventId: params.eventId, attempt }, 'Demo transient email failure');
-        throw new Error(`Demo transient email failure attempt ${attempt}`);
+        logger.warn({ attempt }, 'Demo transient email failure');
+        throw new EmailDeliveryError();
       }
       await sendEmail(params.to, params.subject, params.html);
-      await withRetry(() =>
-        this.prisma.notification.update({
-          where: { id: params.notificationId },
-          data: { status: 'SENT', sentAt: new Date(), attemptCount: { increment: 1 }, lastError: null },
-        }),
-      );
-    } catch (err) {
-      await withRetry(() =>
-        this.prisma.notification.update({
-          where: { id: params.notificationId },
-          data: { status: 'FAILED', attemptCount: { increment: 1 }, lastError: err instanceof Error ? err.message : String(err) },
-        }),
-      );
-      throw err;
+      const sent = await withRetry(() => this.prisma.notification.updateMany({
+        where: { id: params.notificationId, status: 'FAILED', lastError: 'EMAIL_DELIVERY_UNCERTAIN' },
+        data: { status: 'SENT', sentAt: new Date(), lastError: null },
+      }));
+      if (!sent.count) throw new EmailDeliveryError();
+    } catch (error) {
+      // Retry known pre-delivery failures; keep unconfirmed SMTP outcomes terminal to prevent duplicate sends.
+      const code = error instanceof EmailDeliveryError ? error.code : 'EMAIL_DELIVERY_UNCERTAIN';
+      if (code !== 'EMAIL_DELIVERY_UNCERTAIN') {
+        await withRetry(() => this.prisma.notification.updateMany({
+          where: { id: params.notificationId, status: 'FAILED', lastError: 'EMAIL_DELIVERY_UNCERTAIN' },
+          data: { lastError: code },
+        }));
+      }
+      throw new EmailDeliveryError(code);
     }
   }
 
@@ -114,6 +144,9 @@ export class NotificationEventsService implements OnModuleInit, OnApplicationShu
     if (notification.channel !== 'EMAIL') throw new Error('NOTIFICATION_CHANNEL_NOT_RETRYABLE');
     if (notification.type !== 'PAYMENT_SUCCESS' && notification.type !== 'ENROLLMENT_CREATED') {
       throw new Error('NOTIFICATION_RETRY_UNSUPPORTED');
+    }
+    if (!isRetryableEmailFailure(notification.lastError)) {
+      throw new Error(notification.lastError === 'EMAIL_DELIVERY_UNCERTAIN' ? 'NOTIFICATION_DELIVERY_UNCERTAIN' : 'NOTIFICATION_NOT_RETRYABLE');
     }
 
     const userData = await getUserData(notification.userId);
@@ -131,7 +164,11 @@ export class NotificationEventsService implements OnModuleInit, OnApplicationShu
       subject = 'Ghi danh thanh cong khoa hoc tren LMS';
     }
 
-    await withRetry(() => this.prisma.notification.update({ where: { id: notification.id }, data: { status: 'PENDING', lastError: null } }));
+    const retryClaim = await withRetry(() => this.prisma.notification.updateMany({
+      where: { id: notification.id, status: 'FAILED', lastError: notification.lastError },
+      data: { status: 'PENDING', lastError: null },
+    }));
+    if (retryClaim.count !== 1) throw new Error('NOTIFICATION_NOT_RETRYABLE');
     await this.deliverEmail({ notificationId: notification.id, eventId: notification.eventId || notification.id, to: userData.email, subject, html });
     const updated = await this.prisma.notification.findUnique({ where: { id: notification.id }, select: { id: true, status: true } });
     return updated || { id: notification.id, status: 'SENT' };
@@ -140,11 +177,11 @@ export class NotificationEventsService implements OnModuleInit, OnApplicationShu
   async replayDeadLetter(topic: string, payload: unknown): Promise<void> {
     if (this.replayHandlers.size === 0) await this.createConsumers(false);
     const route = this.replayHandlers.get(topic as KafkaTopic);
-    if (!route) throw new Error(`No notification handler registered for ${topic}`);
+    if (!route) throw new NotificationReplayError('UNSUPPORTED_TOPIC');
     const parsedEnvelope = KafkaEventEnvelopeSchema.safeParse(payload);
-    if (!parsedEnvelope.success || parsedEnvelope.data.event_type !== topic) throw new Error('Invalid notification event envelope');
+    if (!parsedEnvelope.success || parsedEnvelope.data.event_type !== topic) throw new NotificationReplayError('INVALID_EVENT_ENVELOPE');
     const parsedData = route.schema?.safeParse(parsedEnvelope.data.data);
-    if (route.schema && !parsedData?.success) throw new Error(`Invalid ${topic} payload`);
+    if (route.schema && !parsedData?.success) throw new NotificationReplayError('INVALID_EVENT_PAYLOAD');
     const event = {
       ...parsedEnvelope.data,
       data: route.schema ? parsedData!.data : parsedEnvelope.data.data,
@@ -183,7 +220,7 @@ export class NotificationEventsService implements OnModuleInit, OnApplicationShu
         }),
       );
 
-      if (notification.status === 'SENT') return;
+      if (notification.status !== 'PENDING' && !(notification.status === 'FAILED' && isRetryableEmailFailure(notification.lastError))) return;
       const userData = await getUserData(user_id);
       if (!userData) throw new Error(`User ${user_id} unavailable for payment email`);
       const html = getPaymentSuccessTemplate(userData.name, amount, currency, order_id);
@@ -194,7 +231,7 @@ export class NotificationEventsService implements OnModuleInit, OnApplicationShu
         subject: 'Thanh toan thanh cong don hang tren LMS',
         html,
       });
-      logger.info({ orderId: order_id, userId: user_id }, 'Email Payment Success sent.');
+      logger.info({ channel: 'EMAIL' }, 'Payment notification email sent.');
     };
 
     const paymentTopics: KafkaTopic[] = [
@@ -210,7 +247,7 @@ export class NotificationEventsService implements OnModuleInit, OnApplicationShu
       schema: PaymentOrderCompletedSchema,
       retry: PAYMENT_ORDER_COMPLETED_RETRY,
       handler: paymentHandler,
-      onError: (err: unknown) => logger.error({ err, topic }, 'Payment notification consumer failed'),
+      onError: (err: unknown) => logger.error({ errorCode: notificationErrorCode(err), topic }, 'Payment notification consumer failed'),
     })));
 
     const enrollmentHandler = async (event: KafkaEventEnvelope<EnrollmentCreatedEvent>) => {
@@ -237,7 +274,7 @@ export class NotificationEventsService implements OnModuleInit, OnApplicationShu
         }),
       );
 
-      if (notification.status === 'SENT') return;
+      if (notification.status !== 'PENDING' && !(notification.status === 'FAILED' && isRetryableEmailFailure(notification.lastError))) return;
       const userData = await getUserData(user_id);
       if (!userData) throw new Error(`User ${user_id} unavailable for enrollment email`);
       const html = getEnrollmentCreatedTemplate(userData.name);
@@ -248,7 +285,7 @@ export class NotificationEventsService implements OnModuleInit, OnApplicationShu
         subject: 'Ghi danh thanh cong khoa hoc tren LMS',
         html,
       });
-      logger.info({ courseId: course_id, userId: user_id }, 'Email Enrollment Created sent.');
+      logger.info({ channel: 'EMAIL' }, 'Enrollment notification email sent.');
     };
 
     const enrollmentTopics: KafkaTopic[] = [
@@ -263,7 +300,7 @@ export class NotificationEventsService implements OnModuleInit, OnApplicationShu
       schema: EnrollmentCreatedSchema,
       retry: ENROLLMENT_CREATED_RETRY,
       handler: enrollmentHandler,
-      onError: (err: unknown) => logger.error({ err, topic }, 'Enrollment notification consumer failed'),
+      onError: (err: unknown) => logger.error({ errorCode: notificationErrorCode(err), topic }, 'Enrollment notification consumer failed'),
     })));
 
     routes.push({
@@ -294,7 +331,7 @@ export class NotificationEventsService implements OnModuleInit, OnApplicationShu
           update: {},
         }));
       },
-      onError: (err: unknown) => logger.error({ err }, 'Completion notification consumer failed'),
+      onError: (err: unknown) => logger.error({ errorCode: notificationErrorCode(err), topic: TOPICS.COMPLETION_DECIDED }, 'Completion notification consumer failed'),
     });
 
     routes.push({
@@ -324,7 +361,7 @@ export class NotificationEventsService implements OnModuleInit, OnApplicationShu
           update: {},
         }));
       },
-      onError: (err: unknown) => logger.error({ err }, 'Certificate notification consumer failed'),
+      onError: (err: unknown) => logger.error({ errorCode: notificationErrorCode(err), topic: TOPICS.CERTIFICATE_ISSUED }, 'Certificate notification consumer failed'),
     });
 
     routes.push({
@@ -355,7 +392,7 @@ export class NotificationEventsService implements OnModuleInit, OnApplicationShu
           update: {},
         }));
       },
-      onError: (err: unknown) => logger.error({ err }, 'Q&A question notification consumer failed'),
+      onError: (err: unknown) => logger.error({ errorCode: notificationErrorCode(err), topic: TOPICS.QA_QUESTION_CREATED }, 'Q&A question notification consumer failed'),
     });
 
     routes.push({
@@ -387,7 +424,7 @@ export class NotificationEventsService implements OnModuleInit, OnApplicationShu
           update: {},
         }));
       },
-      onError: (err: unknown) => logger.error({ err }, 'Q&A answer notification consumer failed'),
+      onError: (err: unknown) => logger.error({ errorCode: notificationErrorCode(err), topic: TOPICS.QA_ANSWER_CREATED }, 'Q&A answer notification consumer failed'),
     });
 
     this.replayHandlers.clear();

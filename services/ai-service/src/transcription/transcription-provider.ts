@@ -1,22 +1,38 @@
 import { readFile } from 'node:fs/promises';
-import { GEMINI_TEXT_TRANSCRIPTION_MODEL, groupWords, segmentsSchema, type Segment } from './transcription-contract.js';
+import { z } from 'zod';
 
+export const GEMINI_TEXT_TRANSCRIPTION_MODEL = 'gemini-3.5-flash-lite';
+export const MAX_TRANSCRIPTION_AUDIO_BYTES = 25 * 1024 * 1024;
+export type Segment = { start: number; end: number; text: string };
 const API = 'https://generativelanguage.googleapis.com';
-type TextResponseDiagnostics = {
-  hasSteps: boolean; stepCount: number; modelOutputCount: number; textBlockCount: number;
-  hasOutputs: boolean; legacyTextBlockCount: number; sdkTextPresent: boolean;
-  stepTypes: string[]; contentTypes: string[];
-  outputTokens: number | null; audioInputTokens: number | null;
-};
+
 export class TranscriptionProviderError extends Error {
-  constructor(public readonly code: string, public readonly diagnostics?: TextResponseDiagnostics) { super(code); }
+  constructor(public readonly code: string) { super(code); this.name = 'TranscriptionProviderError'; }
 }
-async function requireOk(response: Response) {
-  if (!response.ok) {
-    await response.body?.cancel();
-    throw new TranscriptionProviderError(`PROVIDER_HTTP_${response.status}`);
+
+function segmentsSchema(duration: number) {
+  return z.array(z.object({ start: z.number().finite().min(0), end: z.number().finite().positive(), text: z.string().trim().min(1).max(2000) }).strict())
+    .min(1).max(10_000).superRefine((segments, context) => {
+      for (let index = 0; index < segments.length; index += 1) {
+        const segment = segments[index];
+        if (segment.end <= segment.start || segment.end > duration + 0.05
+          || (index > 0 && segment.start < segments[index - 1].end)) {
+          context.addIssue({ code: z.ZodIssueCode.custom, path: [index], message: 'Transcript timing is invalid' });
+        }
+      }
+    });
+}
+
+export function groupWords(words: Segment[]): Segment[] {
+  const result: Segment[] = [];
+  for (const word of words) {
+    const previous = result[result.length - 1];
+    if (previous && (word.start < previous.end || (word.start - previous.end < 1 && word.end - previous.start <= 6 && !/[.!?。]$/.test(previous.text)))) {
+      previous.end = Math.max(previous.end, word.end);
+      previous.text += ` ${word.text}`;
+    } else result.push({ ...word });
   }
-  return response;
+  return result;
 }
 
 export function parseGeminiTranscript(value: unknown, duration: number): Segment[] {
@@ -29,23 +45,15 @@ export function parseGeminiTranscript(value: unknown, duration: number): Segment
     words.push({ text: word.text?.trim() || '', start: seconds(word.start_offset), end: seconds(word.end_offset) });
   }
   if (words.length === 0) throw new TranscriptionProviderError('NO_SPEECH_OR_TIMESTAMPS');
-  // ASR word spans may touch/overlap within an utterance. Validate caption spans
-  // after grouping, rather than rejecting a usable sentence for word overlap.
-  if (words.some((word, i) => !Number.isFinite(word.start) || !Number.isFinite(word.end) || word.start < 0 || word.end < word.start
-    || (i > 0 && word.start < words[i - 1].start))) throw new TranscriptionProviderError('INVALID_PROVIDER_TIMESTAMPS');
+  if (words.some((word, index) => !Number.isFinite(word.start) || !Number.isFinite(word.end) || word.start < 0 || word.end < word.start
+    || (index > 0 && word.start < words[index - 1].start))) throw new TranscriptionProviderError('INVALID_PROVIDER_TIMESTAMPS');
   const checked = segmentsSchema(duration).safeParse(groupWords(words));
   if (!checked.success) throw new TranscriptionProviderError('INVALID_PROVIDER_TIMESTAMPS');
   return checked.data;
 }
 
 export function parseGeminiTextTranscript(value: unknown): string {
-  const data = (value && typeof value === 'object' ? value : {}) as {
-    status?: unknown;
-    output_text?: unknown;
-    steps?: unknown;
-    outputs?: unknown;
-    usage?: { total_output_tokens?: number; input_tokens_by_modality?: { modality?: string; tokens?: number }[] };
-  };
+  const data = (value && typeof value === 'object' ? value : {}) as { status?: unknown; output_text?: unknown; steps?: unknown; outputs?: unknown };
   if (data.status !== 'completed') throw new TranscriptionProviderError('PROVIDER_INCOMPLETE');
   const textBlocks = (blocks: unknown): { type: 'text'; text: string }[] => Array.isArray(blocks)
     ? blocks.filter(block => block && block.type === 'text' && typeof block.text === 'string') : [];
@@ -59,18 +67,7 @@ export function parseGeminiTextTranscript(value: unknown): string {
   const text = (sdkText.trim() ? sdkText : restText.trim() ? restText : legacyText).trim();
   if (!text) {
     const recognized = typeof data.output_text === 'string' || blocks.length > 0 || legacyBlocks.length > 0;
-    const safeType = (item: { type?: unknown } | null) => typeof item?.type === 'string' && /^[a-z][a-z0-9_]{0,63}$/.test(item.type) ? item.type : 'unknown';
-    const outputTokens = typeof data.usage?.total_output_tokens === 'number' ? data.usage.total_output_tokens : null;
-    const audioInputTokens = Array.isArray(data.usage?.input_tokens_by_modality)
-      ? data.usage.input_tokens_by_modality.find(item => item.modality === 'audio')?.tokens ?? null : null;
-    throw new TranscriptionProviderError(outputTokens === 0 ? 'PROVIDER_EMPTY_OUTPUT' : recognized ? 'NO_TRANSCRIPT_TEXT' : 'UNRECOGNIZED_PROVIDER_RESPONSE', {
-      hasSteps: Array.isArray(data.steps), stepCount: steps.length, modelOutputCount: modelOutputs.length,
-      textBlockCount: blocks.length, hasOutputs: Array.isArray(data.outputs), legacyTextBlockCount: legacyBlocks.length,
-      sdkTextPresent: typeof data.output_text === 'string',
-      stepTypes: steps.slice(0, 16).map(safeType),
-      contentTypes: steps.flatMap(step => Array.isArray(step?.content) ? step.content : []).slice(0, 32).map(safeType),
-      outputTokens, audioInputTokens,
-    });
+    throw new TranscriptionProviderError(recognized ? 'NO_TRANSCRIPT_TEXT' : 'UNRECOGNIZED_PROVIDER_RESPONSE');
   }
   return text;
 }
@@ -88,9 +85,7 @@ export function parseGeminiGenerateTranscript(value: unknown, duration: number):
   if (!json.trim()) throw new TranscriptionProviderError('PROVIDER_EMPTY_OUTPUT');
   let parsed: unknown;
   try { parsed = JSON.parse(json); } catch { throw new TranscriptionProviderError('INVALID_PROVIDER_TRANSCRIPT'); }
-  if (!parsed || typeof parsed !== 'object' || !('segments' in parsed) || !Array.isArray(parsed.segments)) {
-    throw new TranscriptionProviderError('INVALID_PROVIDER_TRANSCRIPT');
-  }
+  if (!parsed || typeof parsed !== 'object' || !('segments' in parsed) || !Array.isArray(parsed.segments)) throw new TranscriptionProviderError('INVALID_PROVIDER_TRANSCRIPT');
   if (!parsed.segments.length) throw new TranscriptionProviderError('NO_SPEECH_DETECTED');
   const checked = segmentsSchema(duration).safeParse(parsed.segments);
   if (!checked.success) throw new TranscriptionProviderError('INVALID_PROVIDER_TIMESTAMPS');
@@ -107,39 +102,41 @@ export async function deleteGeminiFile(name: string, key: string): Promise<boole
 }
 
 type GeminiInput = {
-  file: string; language: string; key: string; signal: AbortSignal;
-  onUploaded: (name: string | null) => Promise<void>;
+  audio: Buffer; language: string; key: string; signal: AbortSignal; duration: number;
+  onFileUploaded?: (name: string) => Promise<void>;
+  onFileCleanup?: (name: string, deleted: boolean) => Promise<void>;
 };
-type GeminiTimedInput = GeminiInput & { mode: 'timed'; duration: number };
-type GeminiCaptionInput = GeminiInput & { mode: 'captions'; duration: number };
+type GeminiTimedInput = GeminiInput & { mode: 'timed' };
+type GeminiCaptionInput = GeminiInput & { mode: 'captions' };
 
 async function transcribeGeminiWithMode(input: GeminiTimedInput): Promise<Segment[]>;
 async function transcribeGeminiWithMode(input: GeminiCaptionInput): Promise<{ fullText: string; segments: Segment[] }>;
 async function transcribeGeminiWithMode(input: GeminiTimedInput | GeminiCaptionInput): Promise<Segment[] | { fullText: string; segments: Segment[] }> {
+  if (input.audio.byteLength === 0 || input.audio.byteLength > MAX_TRANSCRIPTION_AUDIO_BYTES) throw new TranscriptionProviderError('AUDIO_TOO_LARGE');
   let name: string | undefined;
   try {
-    const bytes = await readFile(input.file);
-    if (bytes.byteLength > 25 * 1024 * 1024) throw new TranscriptionProviderError('AUDIO_TOO_LARGE');
-    const start = await requireOk(await fetch(`${API}/upload/v1beta/files`, {
+    const start = await fetch(`${API}/upload/v1beta/files`, {
       method: 'POST', headers: { 'x-goog-api-key': input.key, 'Content-Type': 'application/json',
         'X-Goog-Upload-Protocol': 'resumable', 'X-Goog-Upload-Command': 'start',
-        'X-Goog-Upload-Header-Content-Length': String(bytes.length), 'X-Goog-Upload-Header-Content-Type': 'audio/flac' },
+        'X-Goog-Upload-Header-Content-Length': String(input.audio.length), 'X-Goog-Upload-Header-Content-Type': 'audio/flac' },
       body: JSON.stringify({ file: { display_name: 'NexEdu transcription audio' } }), signal: input.signal,
-    }));
+    });
+    if (!start.ok) { await start.body?.cancel(); throw new TranscriptionProviderError(`PROVIDER_HTTP_${start.status}`); }
     const uploadUrl = start.headers.get('x-goog-upload-url');
     await start.body?.cancel();
     if (!uploadUrl || new URL(uploadUrl).origin !== API) throw new TranscriptionProviderError('INVALID_UPLOAD_TARGET');
-    const uploaded = await requireOk(await fetch(uploadUrl, { method: 'POST', headers: {
+    const uploaded = await fetch(uploadUrl, { method: 'POST', headers: {
       'X-Goog-Upload-Offset': '0', 'X-Goog-Upload-Command': 'upload, finalize', 'Content-Type': 'audio/flac',
-    }, body: bytes, signal: input.signal }));
-    const payload = await uploaded.json() as { file?: { name?: string; uri?: string; state?: string } };
+    }, body: input.audio, signal: input.signal });
+    if (!uploaded.ok) { await uploaded.body?.cancel(); throw new TranscriptionProviderError(`PROVIDER_HTTP_${uploaded.status}`); }
+    const payload = await uploaded.json() as { file?: { name?: string; uri?: string } };
     name = payload.file?.name;
-    if (!name || !/^files\/[A-Za-z0-9_-]+$/.test(name)) throw new TranscriptionProviderError('INVALID_UPLOADED_FILE');
-    await input.onUploaded(name);
-    if (!payload.file?.uri || !payload.file.uri.startsWith(`${API}/`)) throw new TranscriptionProviderError('INVALID_UPLOADED_FILE');
-    const timed = input.mode === 'timed';
-    const endpoint = timed ? `${API}/v1beta/interactions` : `${API}/v1beta/models/${GEMINI_TEXT_TRANSCRIPTION_MODEL}:generateContent`;
-    const body = timed ? { model: 'gemini-3.5-transcribe', input: [{ type: 'audio', uri: payload.file.uri, mime_type: 'audio/flac' }],
+    if (!name || !/^files\/[A-Za-z0-9_-]+$/.test(name) || !payload.file?.uri || !payload.file.uri.startsWith(`${API}/`)) {
+      throw new TranscriptionProviderError('INVALID_UPLOADED_FILE');
+    }
+    await input.onFileUploaded?.(name);
+    const endpoint = input.mode === 'timed' ? `${API}/v1beta/interactions` : `${API}/v1beta/models/${GEMINI_TEXT_TRANSCRIPTION_MODEL}:generateContent`;
+    const body = input.mode === 'timed' ? { model: 'gemini-3.5-transcribe', input: [{ type: 'audio', uri: payload.file.uri, mime_type: 'audio/flac' }],
       generation_config: { transcription_config: { language_codes: input.language === 'auto' ? [] : [input.language === 'vi' ? 'vi-VN' : 'en-US'],
         mode: { type: 'verbatim', timestamp_granularities: ['word'] } } }, store: false } : {
       systemInstruction: { parts: [{ text: 'Transcribe only the speech in the attached audio verbatim, in its original languages. '
@@ -157,24 +154,23 @@ async function transcribeGeminiWithMode(input: GeminiTimedInput | GeminiCaptionI
           properties: { start: { type: 'NUMBER' }, end: { type: 'NUMBER' }, text: { type: 'STRING' } },
           required: ['start', 'end', 'text'] } } }, required: ['segments'] } },
     };
-    const response = await requireOk(await fetch(endpoint, {
+    const response = await fetch(endpoint, {
       method: 'POST', headers: { 'x-goog-api-key': input.key, 'Content-Type': 'application/json' }, signal: input.signal,
       body: JSON.stringify(body),
-    }));
+    });
+    if (!response.ok) { await response.body?.cancel(); throw new TranscriptionProviderError(`PROVIDER_HTTP_${response.status}`); }
     const result: unknown = await response.json();
     return input.mode === 'timed' ? parseGeminiTranscript(result, input.duration) : parseGeminiGenerateTranscript(result, input.duration);
   } finally {
-    if (name && await deleteGeminiFile(name, input.key)) await input.onUploaded(null);
+    if (name) {
+      const deleted = await deleteGeminiFile(name, input.key);
+      try { await input.onFileCleanup?.(name, deleted); } catch { /* Durable cleanup metadata remains for the AI Service janitor. */ }
+    }
   }
 }
 
-/** Qualification evaluation only; requests word-level timestamps. */
-export function transcribeGemini(input: GeminiInput & { duration: number }) {
-  return transcribeGeminiWithMode({ ...input, mode: 'timed' });
-}
-
-/** Creator development captions; audio-grounded AI timing remains pending review. */
-export function transcribeGeminiCaptions(input: GeminiInput & { duration: number }): Promise<{ fullText: string; segments: Segment[] }> {
+export function transcribeGemini(input: GeminiInput) { return transcribeGeminiWithMode({ ...input, mode: 'timed' }); }
+export function transcribeGeminiCaptions(input: GeminiInput) {
   return transcribeGeminiWithMode({ ...input, mode: 'captions' });
 }
 
@@ -185,10 +181,11 @@ export async function transcribeGroq(file: string, key: string, duration: number
   form.set('model', 'whisper-large-v3');
   form.set('response_format', 'verbose_json');
   form.append('timestamp_granularities[]', 'word');
-  const response = await requireOk(await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+  const response = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
     method: 'POST', headers: { Authorization: `Bearer ${key}` }, body: form, signal,
-  }));
+  });
+  if (!response.ok) { await response.body?.cancel(); throw new TranscriptionProviderError(`PROVIDER_HTTP_${response.status}`); }
   const data = await response.json() as { words?: { start: number; end: number; word: string }[] };
-  const words = segmentsSchema(duration).parse((data.words || []).map(w => ({ start: w.start, end: w.end, text: w.word })));
+  const words = segmentsSchema(duration).parse((data.words || []).map(word => ({ start: word.start, end: word.end, text: word.word })));
   return groupWords(words);
 }

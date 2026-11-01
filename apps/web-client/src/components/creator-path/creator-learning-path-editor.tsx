@@ -1,4 +1,5 @@
 'use client';
+import { safeCreatorActionError } from '@/lib/creator/safe-action-error';
 
 import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -105,13 +106,13 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
         pendingSubmit.current = null;
         setConflict(null);
       } else {
-        setError(pathResult.message || 'Không tải được bản nháp.');
+        setError(safeCreatorActionError(pathResult.code, 'Không tải được bản nháp.'));
       }
       if (referenceResult.success && referenceResult.data) {
         setReferences(referenceResult.data);
         setReferenceError(null);
       } else {
-        setReferenceError(referenceResult.message || 'Không tải được danh sách nội dung tham chiếu.');
+        setReferenceError(safeCreatorActionError(referenceResult.code, 'Không tải được danh sách nội dung tham chiếu.'));
       }
       setLoading(false);
     }).catch(() => {
@@ -155,7 +156,7 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
         } else {
           setCanRetrySave(result.code === 503);
         }
-        setError(result.message || 'Chưa lưu được bản nháp. Nội dung đang nhập vẫn được giữ lại.');
+        setError(safeCreatorActionError(result.code, 'Chưa lưu được bản nháp. Nội dung đang nhập vẫn được giữ lại.'));
         return false;
       }
       setPath(result.data);
@@ -188,7 +189,7 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
       pendingSubmit.current = pending;
       const result = await submitCreatorLearningPathAction(path.id, { commandId: pending.commandId, expectedRevision: pending.revision });
       if (!result.success || !result.data) {
-        setError(result.message || 'Chưa gửi được lộ trình.');
+        setError(safeCreatorActionError(result.code, 'Chưa gửi được lộ trình.'));
         return;
       }
       pendingSubmit.current = null;
@@ -214,7 +215,7 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
         commandId: pending.commandId, expectedRevision: submission.draftRevision,
         submissionId: submission.id, expectedFingerprint: submission.fingerprint,
       });
-      if (!result.success) { setError(result.message || 'Chưa xuất bản được lộ trình.'); return; }
+      if (!result.success) { setError(safeCreatorActionError(result.code, 'Chưa xuất bản được lộ trình.')); return; }
       pendingPublish.current = null;
       setNotice('Lộ trình đã được xuất bản.');
       setLoading(true);
@@ -234,7 +235,7 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
       const result = await archiveCreatorLearningPathAction(path.id, {
         commandId: pending.commandId, expectedRevision: path.draftRevision, reason: 'Creator chủ động ẩn lộ trình',
       });
-      if (!result.success) { setError(result.message || 'Chưa ẩn được lộ trình.'); return; }
+      if (!result.success) { setError(safeCreatorActionError(result.code, 'Chưa ẩn được lộ trình.')); return; }
       pendingArchive.current = null;
       setNotice('Lộ trình đã được ẩn khỏi danh mục công khai.');
       setLoading(true);
@@ -302,10 +303,16 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
           <label className="space-y-1.5 text-sm font-medium sm:col-span-2">Kiến thức đầu vào
             <Input value={document.prerequisites.join(', ')} onChange={(event) => updateDocument((current) => ({ ...current, prerequisites: event.target.value.split(',').map((item) => item.trim()).filter(Boolean).slice(0, 20) }))} placeholder="Phân tách bằng dấu phẩy" />
           </label>
+          <label className="space-y-1.5 text-sm font-medium sm:col-span-2">Cách học lộ trình
+            <select aria-label="Cách học lộ trình" className="h-10 w-full rounded-xl border border-input bg-background px-3 text-sm" value={document.learningMode ?? 'FREE'} onChange={(event) => updateDocument((current) => ({ ...current, learningMode: event.target.value as 'FREE' | 'SEQUENTIAL' }))}>
+              <option value="FREE">Tự do — có thể mở bất kỳ Content nào</option>
+              <option value="SEQUENTIAL">Tuần tự — hoàn thành Content trước để mở Content tiếp theo</option>
+            </select>
+          </label>
         </CardContent></Card>
 
         <section aria-labelledby="stages-heading" className="space-y-4">
-          <div className="flex flex-wrap items-end justify-between gap-3"><div><h2 id="stages-heading" className="text-2xl font-bold">Các chặng</h2><p className="mt-1 text-sm text-muted-foreground">Người học có thể mở bất kỳ nội dung nào; thứ tự là gợi ý.</p></div>
+          <div className="flex flex-wrap items-end justify-between gap-3"><div><h2 id="stages-heading" className="text-2xl font-bold">Các chặng</h2><p className="mt-1 text-sm text-muted-foreground">{(document.learningMode ?? 'FREE') === 'SEQUENTIAL' ? 'Người học hoàn thành Content theo thứ tự; Content sau sẽ mở khi Content trước hoàn tất.' : 'Người học có thể mở bất kỳ Content nào; thứ tự là gợi ý.'}</p></div>
             <Button variant="outline" onClick={() => updateDocument((current) => ({ ...current, stages: [...current.stages, { id: crypto.randomUUID(), title: 'Chặng mới', entries: [] }] }))}><Plus className="mr-2 size-4" aria-hidden="true" />Thêm chặng</Button>
           </div>
           {document.stages.map((stage, stageIndex) => (

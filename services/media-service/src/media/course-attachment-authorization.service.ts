@@ -259,8 +259,8 @@ export class CourseAttachmentAuthorizationService {
   async authorizeCreatorApplicationEvidence(actorId: string, actorRole: string, traceId: string): Promise<AttachmentDecision> {
     const account = await this.authorizeActiveAccount(actorId, actorRole, traceId);
     if (!account.allowed) return account;
-    if (canonicalRole(actorRole) !== 'creator') {
-      return { allowed: false, status: 403, message: 'Creator application evidence upload requires a Creator account' };
+    if (!['creator', 'learner', 'student'].includes(canonicalRole(actorRole))) {
+      return { allowed: false, status: 403, message: 'Tài khoản hiện tại chưa thể tải minh chứng hồ sơ Creator lên.' };
     }
     return { allowed: true };
   }

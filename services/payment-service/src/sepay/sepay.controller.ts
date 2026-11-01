@@ -76,6 +76,10 @@ async function buildCreatorPathCompletedEvent(
     path_revision: Number(manifest.pathRevision),
     path_fingerprint: manifest.pathFingerprint,
     path_title: manifest.title,
+    learning_mode: manifest.learningMode === 'SEQUENTIAL' ? 'SEQUENTIAL' : 'FREE',
+    content_order: Array.isArray(manifest.contentOrder)
+      ? manifest.contentOrder.filter((contentId): contentId is string => typeof contentId === 'string')
+      : lines.map((line) => line.contentId),
     entries: lines.map((line) => ({
       line_id: line.lineId,
       content_id: line.contentId,

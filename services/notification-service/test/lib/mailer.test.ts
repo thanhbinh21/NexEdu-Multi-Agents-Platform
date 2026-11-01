@@ -238,6 +238,18 @@ describe('authentication email delivery', () => {
     expect(mailerMocks.createTransport).not.toHaveBeenCalled();
   });
 
+  it('fails closed instead of reporting a send when Notification SMTP credentials are missing', async () => {
+    vi.stubEnv('SMTP_USER', '');
+    vi.stubEnv('SMTP_PASS', '');
+    vi.resetModules();
+    mailerMocks.createTransport.mockReturnValue({ sendMail: mailerMocks.sendMail });
+    const notificationMailer = await import('../../src/lib/mailer.js');
+
+    await expect(notificationMailer.sendEmail('learner@example.test', 'Subject', '<p>Body</p>'))
+      .rejects.toMatchObject({ code: 'EMAIL_DELIVERY_UNAVAILABLE' });
+    expect(mailerMocks.sendMail).not.toHaveBeenCalled();
+  });
+
   describe('development email redirection', () => {
     it('accurately identifies allowed test identities', () => {
       expect(isAllowedTestIdentity('learner@nexedu.test')).toBe(true);

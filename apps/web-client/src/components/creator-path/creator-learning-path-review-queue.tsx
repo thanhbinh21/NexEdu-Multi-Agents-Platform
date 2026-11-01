@@ -1,4 +1,5 @@
 'use client';
+import { safeCreatorActionError } from '@/lib/creator/safe-action-error';
 
 import { useEffect, useRef, useState } from 'react';
 import { Check, RefreshCw, RotateCcw, X } from 'lucide-react';
@@ -42,7 +43,7 @@ export function CreatorLearningPathReviewQueue({ embedded = false }: { embedded?
     let active = true;
     void listAdminCreatorLearningPathSubmissionsAction().then((result) => {
       if (!active) return;
-      if (!result.success || !result.data) setError(result.message || 'Không tải được hàng đợi duyệt.');
+      if (!result.success || !result.data) setError(safeCreatorActionError(result.code, 'Không tải được hàng đợi duyệt.'));
       else setItems(result.data.map(readSubmission).filter((item): item is ReviewSubmission => item !== null));
       setLoading(false);
     }).catch(() => {
@@ -65,7 +66,7 @@ export function CreatorLearningPathReviewQueue({ embedded = false }: { embedded?
         commandId, submissionId: item.id, expectedRevision: item.revision,
         expectedFingerprint: item.fingerprint, decision, reason,
       });
-      if (!result.success) { setError(result.message || 'Chưa lưu được quyết định. Có thể thử lại an toàn.'); return; }
+      if (!result.success) { setError(safeCreatorActionError(result.code, 'Chưa lưu được quyết định. Có thể thử lại an toàn.')); return; }
       pending.current.delete(requestKey);
       setNotice('Đã ghi nhận quyết định và audit.');
       setLoading(true);

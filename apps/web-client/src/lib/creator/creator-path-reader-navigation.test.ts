@@ -13,7 +13,7 @@ function contentEntry(contentId: string, title: string, href: string, availabili
 
 function pathWithEntries(entries: CreatorLearningPathPublicEntryView[]): CreatorLearningPathPublicDto {
   return {
-    id: 'path-1', slug: 'creator-path-one', creatorId: 'creator-1', creatorName: 'Creator', schemaVersion: 2,
+    id: 'path-1', slug: 'creator-path-one', revision: 1, creatorId: 'creator-1', creatorName: 'Creator', schemaVersion: 2, learningMode: 'FREE',
     title: 'Path', description: '', goal: '', targetAudience: '', prerequisites: [], estimatedHours: null,
     stages: [{ id: 'stage-1', title: 'Stage 1', entries }], publishedAt: '', fingerprint: '',
   };
@@ -56,7 +56,7 @@ describe('Creator Path reader navigation', () => {
     expect(new URL(navigation!.previous!.href, 'https://nexedu.invalid').searchParams.get('returnTo')).toBe('/creator-paths/creator-path-one?entry=entry-content-1');
   });
 
-  it('opens paid Content in the reader only when the learner owns the exact pinned version', () => {
+  it('uses the learner-owned version for paid Content and keeps unowned Content on its checkout route', () => {
     const path = pathWithEntries([
       {
         ...contentEntry('content-1', 'First', '/courses/content-1'),
@@ -84,9 +84,42 @@ describe('Creator Path reader navigation', () => {
     const next = new URL(navigation!.next!.href, 'https://nexedu.invalid');
     expect(previous.pathname).toBe('/learn/content-1/lesson/first');
     expect(previous.searchParams.get('creatorVersionId')).toBe('version-1');
-    expect(next.pathname).toBe('/courses/content-3');
-    expect(next.searchParams.get('creatorContentVersionId')).toBe('version-3');
+    expect(next.pathname).toBe('/learn/content-3/lesson/next');
+    expect(next.searchParams.get('creatorVersionId')).toBe('older-version-3');
+    expect(next.searchParams.get('creatorContentVersionId')).toBeNull();
     expect(new URL(previous.searchParams.get('returnTo')!, 'https://nexedu.invalid').searchParams.get('view')).toBe('sections');
+
+    const checkoutNavigation = resolveCreatorPathReaderNavigation(path, 'content-2', context, { 'content-1': 'version-1' });
+    const checkoutNext = new URL(checkoutNavigation!.next!.href, 'https://nexedu.invalid');
+    expect(checkoutNext.pathname).toBe('/courses/content-3');
+    expect(checkoutNext.searchParams.get('creatorContentVersionId')).toBe('version-3');
+  });
+
+  it('checks enrollment for free adjacent Content and opens the learner-pinned version', () => {
+    const path = pathWithEntries([
+      {
+        ...contentEntry('content-1', 'Previous', '/courses/content-1'),
+        courseVersionId: 'published-version-1', lessonKey: 'lesson:previous',
+      },
+      contentEntry('content-2', 'Current', '/learn/content-2/lesson/lesson-current'),
+      {
+        ...contentEntry('content-3', 'Next', '/courses/content-3'),
+        courseVersionId: 'published-version-3', lessonKey: 'lesson:next',
+      },
+    ]);
+
+    expect(getCreatorPathReaderEntitlementCandidates(path, 'content-2')).toEqual([
+      { contentId: 'content-1', courseVersionId: 'published-version-1' },
+      { contentId: 'content-3', courseVersionId: 'published-version-3' },
+    ]);
+
+    const navigation = resolveCreatorPathReaderNavigation(path, 'content-2', { slug: path.slug, view: 'graph' }, {
+      'content-1': 'enrolled-version-1',
+      'content-3': 'enrolled-version-3',
+    });
+    expect(new URL(navigation!.previous!.href, 'https://nexedu.invalid').pathname).toBe('/learn/content-1/lesson/previous');
+    expect(new URL(navigation!.previous!.href, 'https://nexedu.invalid').searchParams.get('creatorVersionId')).toBe('enrolled-version-1');
+    expect(new URL(navigation!.next!.href, 'https://nexedu.invalid').searchParams.get('creatorVersionId')).toBe('enrolled-version-3');
   });
 
   it('returns empty edges at the path boundaries and rejects legacy/mismatched Paths', () => {

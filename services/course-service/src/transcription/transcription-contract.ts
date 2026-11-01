@@ -2,7 +2,6 @@ import { z } from 'zod';
 import { pickBestVerbatimTranscript, type TranscriptCandidate } from '../lib/transcript-context.js';
 
 export const TRANSCRIPTION_VERSION = 'verbatim-caption-v3';
-export const GEMINI_TEXT_TRANSCRIPTION_MODEL = 'gemini-3.5-flash-lite';
 export const MAX_VIDEO_SECONDS = 1800;
 export const MAX_MEDIA_BYTES = 100 * 1024 * 1024;
 export type Segment = { start: number; end: number; text: string };
@@ -11,18 +10,10 @@ const positiveInt = (value: string | undefined, fallback: number) => value && /^
 export function readTranscriptionConfig(env: NodeJS.ProcessEnv = process.env) {
   const mode = env.COURSE_TRANSCRIPTION_MODE || 'disabled';
   const development = ['development', 'test'].includes(env.NODE_ENV || '');
-  const qualified = env.COURSE_TRANSCRIPTION_QUALIFIED === 'true';
-  // This flag permits an explicitly enabled development probe without asserting provider qualification.
-  const unqualifiedTest = development && mode === 'gemini'
-    && env.COURSE_TRANSCRIPTION_UNQUALIFIED_TEST_ENABLED === 'true' && !qualified;
-  const ready = mode === 'mock' ? development : mode === 'gemini'
-    && env.COURSE_TRANSCRIPTION_FREE_TIER_CONFIRMED === 'true'
-    && Boolean(env.COURSE_TRANSCRIPTION_GEMINI_API_KEY?.trim())
-    && (qualified || unqualifiedTest);
+  const ready = mode === 'mock' || mode === 'gemini';
   return {
     enabled: development && env.COURSE_TRANSCRIPTION_ENABLED === 'true' && ready,
-    unqualifiedTest,
-    mode, provider: mode === 'mock' ? 'mock' : 'gemini', model: mode === 'mock' ? 'mock:transcription-v1' : GEMINI_TEXT_TRANSCRIPTION_MODEL,
+    mode, provider: mode === 'mock' ? 'mock' : 'gemini', model: mode === 'mock' ? 'mock:transcription-v1' : 'ai-service:transcription',
     actorSeconds: positiveInt(env.COURSE_TRANSCRIPTION_ACTOR_DAILY_SECONDS, 3600),
     projectSeconds: positiveInt(env.COURSE_TRANSCRIPTION_PROJECT_DAILY_SECONDS, 7200),
     deadlineMs: 600_000,

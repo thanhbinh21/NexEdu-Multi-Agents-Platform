@@ -19,6 +19,11 @@ export default function LearnLayout({ children }: { children: React.ReactNode })
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const origin = normalizeReturnIntent(searchParams.get('returnTo'));
+  const creatorPathId = searchParams.get('creatorPathId') || undefined;
+  const rawCreatorPathRevision = searchParams.get('creatorPathRevision');
+  const creatorPathRevision = rawCreatorPathRevision !== null && /^\d{1,10}$/.test(rawCreatorPathRevision)
+    ? Number(rawCreatorPathRevision)
+    : undefined;
   const params = useParams();
   const courseId = params.courseId as string;
   const currentLesson = pathname?.match(/^\/learn\/([0-9a-f-]{36})\/lesson\/([a-z0-9_-]{1,160})$/i);
@@ -38,6 +43,9 @@ export default function LearnLayout({ children }: { children: React.ReactNode })
   const [loading, setLoading] = useState(true);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [isHydrated, setIsHydrated] = useState(false);
+
+  useEffect(() => { setIsHydrated(true); }, []);
 
   const fetchData = useCallback(async () => {
     const requestId = ++certificateRequestId.current;
@@ -47,7 +55,7 @@ export default function LearnLayout({ children }: { children: React.ReactNode })
     setAccessFailure(null);
     setPublicCourse(null);
 
-    const learnDataResult = await getLearnDataAction(courseId);
+    const learnDataResult = await getLearnDataAction(courseId, creatorPathId, creatorPathRevision);
     if (learnDataResult?.success && learnDataResult.data) {
       const learnData = learnDataResult.data;
       setData(learnData);
@@ -84,20 +92,20 @@ export default function LearnLayout({ children }: { children: React.ReactNode })
         else setError('Không thể tải thông tin công khai của khóa học. Hãy thử lại.');
       } else {
         setAccessFailure('OTHER');
-        setError(statusResult.message || 'Không thể xác nhận quyền truy cập khóa học.');
+        setError('Chưa thể xác nhận quyền truy cập khóa học. Hãy tải lại hoặc thử lại sau.');
       }
     } else if (learnDataResult?.code === 409) {
       setData(null);
       setAccessFailure('VERSION_CONFLICT');
-      setError(learnDataResult.message || 'Không thể tải phiên bản khóa học đã ghi danh.');
+      setError('Phiên bản khóa học đã thay đổi. Hãy tải lại trang học để đồng bộ nội dung.');
     } else {
       setData(null);
       setAccessFailure('OTHER');
-      setError(learnDataResult?.message || 'Không thể tải dữ liệu khóa học.');
+      setError('Không thể tải nội dung khóa học. Hãy kiểm tra kết nối rồi thử lại.');
     }
 
     setLoading(false);
-  }, [courseId, learnHref, router]);
+  }, [courseId, creatorPathId, creatorPathRevision, learnHref, router]);
 
   useEffect(() => {
     if (authLoading) return;
@@ -120,7 +128,7 @@ export default function LearnLayout({ children }: { children: React.ReactNode })
   const continuation = origin ? <Link className="block px-4 py-3 text-sm font-semibold underline" href={origin}>Quay lại nhu cầu học</Link> : null;
 
   if (isCreatorContentEntry) {
-    if (authLoading || !isAuthenticated) {
+    if (!isHydrated || authLoading || !isAuthenticated) {
       return (
         <div className="glass-page flex min-h-screen items-center justify-center" role="status" aria-live="polite">
           <div className="flex flex-col items-center gap-3">
