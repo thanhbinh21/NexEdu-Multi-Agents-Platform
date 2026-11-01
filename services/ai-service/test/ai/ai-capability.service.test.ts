@@ -4,6 +4,7 @@ import type { AiCapabilityRequest } from '@lms/types';
 import { serviceBodyHash } from '@lms/nestjs-common';
 import { AiCapabilityService } from '../../src/ai/ai-capability.service.js';
 import { geminiQuotaPoolKey, geminiQuotaWindow } from '../../src/ai/gemini-quota.store.js';
+import { GeminiProviderError } from '../../src/providers/gemini-transport.js';
 
 function memoryPrisma() {
   const requests: Array<Record<string, any>> = [];
@@ -155,6 +156,14 @@ describe('central AI capability requests', () => {
     expect(attempts.map(({ phase, dispatchState }) => [phase, dispatchState])).toEqual([['COUNT_TOKENS', 'SETTLED'], ['GENERATE', 'SETTLED']]);
   });
 
+  it('reserves only input TPM while retaining output tokens for spending safety', async () => {
+    const { service, quota, attempts, usage } = setup();
+    await service.submitCapability('course-service', request(), ['ai:metadata:generate']);
+    expect(quota.reserveCall.mock.calls.map(([admission]) => admission.reservedTokens)).toEqual([0, 5]);
+    expect(attempts.find(attempt => attempt.phase === 'GENERATE')).toMatchObject({ reservedInputTokens: 5, reservedOutputTokens: 128 });
+    expect(usage.every(row => row.actualUsdMicros > 0n && row.reservedUsdMicros === 0n)).toBe(true);
+  });
+
   it('rejects the same caller request ID with a changed input hash without a second provider call', async () => {
     const { service, transport } = setup();
     const body = request();
@@ -224,10 +233,38 @@ describe('central AI capability requests', () => {
     expect(prisma.aiProviderAttempt.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({
       OR: expect.arrayContaining([expect.objectContaining({ dispatchState: 'NOT_SENT', outcome: 'QUOTA_PENDING' })]),
     }) }));
-    expect(recovered).toMatchObject({ dayRequests: 1, minuteRequests: 1, minuteTokens: 20, attemptIds: [pendingId] });
+    expect(recovered).toMatchObject({ dayRequests: 1, minuteRequests: 1, minuteTokens: 9, attemptIds: [pendingId] });
   });
 
-  it('shares the actor daily budget across operator tasks and companion turns', async () => {
+  it('rebuilds a cutover baseline without double-counting old settled attempts or dropping old unknown debt', async () => {
+    const { service, prisma, attempts } = setup();
+    const pool = geminiQuotaPoolKey('quota-cutover-fixture', 'gemini-3.5-flash-lite');
+    const window = geminiQuotaWindow(Date.now());
+    const checkpoint = { pacificDay: window.pacificDay, minuteWindow: window.minuteWindow, dayRequests: 10,
+      minuteRequests: 2, minuteTokens: 500, source: 'CUTOVER', generation: 2, capturedAt: new Date().toISOString() };
+    prisma.aiRuntimeAuthority.findUnique.mockResolvedValue({ generation: 2, state: 'FROZEN', quotaCheckpoint: { version: 1, pools: { [pool]: checkpoint } } });
+    const oldSettledId = randomUUID();
+    const oldUnknownId = randomUUID();
+    const oldPendingId = randomUUID();
+    const newSettledId = randomUUID();
+    const request = (dispatchGeneration: number) => ({ dispatchGeneration });
+    const attempt = (attemptId: string, dispatchGeneration: number, phase: string, dispatchState: string, outcome: string | null,
+      reservedInputTokens: number | null) => ({ attemptId, request: request(dispatchGeneration), quotaPool: pool,
+      quotaMinuteWindow: BigInt(window.minuteWindow), quotaPacificDay: window.pacificDay, phase, dispatchState, outcome, reservedInputTokens });
+    attempts.push(
+      attempt(oldSettledId, 1, 'GENERATE', 'SETTLED', 'SETTLED', 40),
+      attempt(oldUnknownId, 1, 'GENERATE', 'UNKNOWN', 'GENERATE_UNKNOWN', 9),
+      attempt(oldPendingId, 1, 'GENERATE', 'NOT_SENT', 'QUOTA_PENDING', 3),
+      attempt(newSettledId, 2, 'COUNT_TOKENS', 'SETTLED', 'COUNTED', null),
+    );
+
+    const recovered = await (service as any).recoverQuota(pool, window);
+
+    expect(recovered).toMatchObject({ dayRequests: 13, minuteRequests: 5, minuteTokens: 512,
+      attemptIds: [oldUnknownId, oldPendingId, newSettledId] });
+  });
+
+  it('allows normal operator and companion use without an artificial actor or turn spending cap', async () => {
     const { service, profiles, transport, prisma } = setup();
     const profile = profiles.getCapabilityProfile();
     profiles.getCapabilityProfile.mockReturnValue({ ...profile, pricing: { ...profile.pricing, actorDailyUsdMicros: 2n } });
@@ -252,17 +289,31 @@ describe('central AI capability requests', () => {
 
     const actorHash = createHash('sha256').update('operator-owner-1').digest('hex');
     expect(first.status).toBe('SETTLED');
-    expect(second).toMatchObject({ status: 'FAILED', reason: 'QUOTA_EXCEEDED' });
-    expect(transport.generate).toHaveBeenCalledTimes(1);
+    expect(second.status).toBe('SETTLED');
+    expect(transport.generate).toHaveBeenCalledTimes(2);
     expect(prisma.learningOperatorTask.findUnique).toHaveBeenCalledTimes(1);
     expect(prisma.learningCompanionTurn.findUnique).toHaveBeenCalledTimes(1);
-    expect(prisma.aiProviderDailyUsage.upsert).toHaveBeenCalledWith(expect.objectContaining({
+    expect(prisma.aiProviderDailyUsage.upsert).not.toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({ scopeKey_day: expect.objectContaining({ scopeKey: `actor:${actorHash}:gemini-free-tier-v1` }) }),
     }));
+    const taskHash = createHash('sha256').update(firstTaskId).digest('hex');
+    const scopeKeys = prisma.aiProviderDailyUsage.upsert.mock.calls.map(([args]: any) => args.where.scopeKey_day.scopeKey);
+    expect(scopeKeys).not.toContain(`task:${taskHash}:gemini-free-tier-v1`);
+    expect(scopeKeys.filter((key: string) => key === 'global:gemini-free-tier-v1')).toHaveLength(2);
+    expect(scopeKeys.filter((key: string) => key === 'project:project-test:gemini-3.5-flash-lite:gemini-free-tier-v1')).toHaveLength(2);
     const turnHash = createHash('sha256').update(turnId).digest('hex');
-    expect(prisma.aiProviderDailyUsage.upsert).toHaveBeenCalledWith(expect.objectContaining({
+    expect(prisma.aiProviderDailyUsage.upsert).not.toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({ scopeKey_day: expect.objectContaining({ scopeKey: `turn:${turnHash}:gemini-free-tier-v1` }) }),
     }));
+  });
+
+  it('retains global spending safety even when a provider has quota headroom', async () => {
+    const { service, profiles, transport } = setup();
+    const profile = profiles.getCapabilityProfile();
+    profiles.getCapabilityProfile.mockReturnValue({ ...profile, pricing: { ...profile.pricing, globalDailyUsdMicros: 2n } });
+    expect((await service.submitCapability('course-service', request(), ['ai:metadata:generate'])).status).toBe('SETTLED');
+    expect(await service.submitCapability('course-service', request(), ['ai:metadata:generate'])).toMatchObject({ status: 'FAILED', reason: 'QUOTA_EXCEEDED' });
+    expect(transport.generate).toHaveBeenCalledTimes(1);
   });
 
   it('does not accept a new request while the central writer authority is not active', async () => {
@@ -298,6 +349,42 @@ describe('central AI capability requests', () => {
     expect(attempts.map(({ phase, dispatchState }) => [phase, dispatchState])).toEqual([['COUNT_TOKENS', 'UNKNOWN'], ['GENERATE', 'NOT_SENT']]);
   });
 
+  it('classifies a received COUNT_TOKENS quota rejection without retrying or refunding its reservation', async () => {
+    const { service, transport, attempts, quota, requests } = setup({
+      countTokens: async () => { throw new GeminiProviderError('COUNT_TOKENS', 429, 30_000, 'DAILY_QUOTA_EXCEEDED', 'RESOURCE_EXHAUSTED'); },
+    });
+    const body = request();
+
+    const first = await service.submitCapability('course-service', body, ['ai:metadata:generate']);
+    const replay = await service.submitCapability('course-service', body, ['ai:metadata:generate']);
+
+    expect(first).toMatchObject({ status: 'FAILED', reason: 'QUOTA_EXCEEDED' });
+    expect(replay).toEqual(first);
+    expect(transport.countTokens).toHaveBeenCalledTimes(1);
+    expect(transport.generate).not.toHaveBeenCalled();
+    expect(attempts.map(({ phase, dispatchState }) => [phase, dispatchState])).toEqual([['COUNT_TOKENS', 'UNKNOWN'], ['GENERATE', 'NOT_SENT']]);
+    expect(attempts[0]).toMatchObject({ outcome: expect.stringMatching(/^COUNT_TOKENS_429_COOLDOWN_UNTIL_\d+$/u), reservationId: attempts[0].attemptId });
+    expect(quota.recordCooldown).toHaveBeenCalledTimes(1);
+    expect(requests[0]).toMatchObject({ status: 'FAILED', result: { reason: 'QUOTA_EXCEEDED' } });
+  });
+
+  it.each([
+    [404, 'UNKNOWN', 'UNAVAILABLE'],
+    [402, 'PRECONDITION_FAILED', 'POLICY_DENIED'],
+    [400, 'BAD_REQUEST', 'INVALID_INPUT'],
+    [403, 'AUTH_FAILED', 'FORBIDDEN'],
+  ] as const)('records a received generation HTTP %s rejection as failed without redispatch or refund', async (status, category, reason) => {
+    const { service, transport, attempts } = setup({ generate: async () => {
+      throw new GeminiProviderError('GENERATE', status, undefined, category);
+    } });
+    const body = request();
+    const first = await service.submitCapability('course-service', body, ['ai:metadata:generate']);
+    expect(first).toMatchObject({ status: 'FAILED', reason });
+    expect(await service.submitCapability('course-service', body, ['ai:metadata:generate'])).toEqual(first);
+    expect(transport.generate).toHaveBeenCalledTimes(1);
+    expect(attempts[1]).toMatchObject({ dispatchState: 'UNKNOWN', reservationId: attempts[1].attemptId });
+  });
+
   it('denies quota before countTokens or generation reaches the provider', async () => {
     const { service, transport, quota } = setup({ reserve: async () => ({ reserved: false, reason: 'RPD_EXCEEDED' }) });
     const result = await service.submitCapability('course-service', request(), ['ai:metadata:generate']);
@@ -327,6 +414,84 @@ describe('central AI capability requests', () => {
       .rejects.toMatchObject({ code: 'FORBIDDEN' });
     expect(requests).toHaveLength(0);
     expect(attempts).toHaveLength(0);
+    expect(transport.countTokens).not.toHaveBeenCalled();
+  });
+
+  it('R01: initializes a verified cutover pool baseline in the durable authority checkpoint', async () => {
+    const { service, prisma } = setup();
+    prisma.aiRuntimeAuthority.findUnique.mockResolvedValue({ generation: 1, state: 'FROZEN', quotaCheckpoint: { version: 1, pools: {} } });
+    const result = await service.initializePoolBaseline('project-test', 'gemini-3.5-flash-lite', 'CUTOVER', {
+      dayRequests: 10,
+      minuteRequests: 2,
+      minuteTokens: 500,
+    });
+
+    expect(result).toMatchObject({
+      source: 'CUTOVER',
+      generation: 2,
+    });
+    expect(prisma.aiRuntimeAuthority.update).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 'ai' },
+      data: expect.objectContaining({
+        generation: 2,
+        quotaCheckpoint: expect.objectContaining({
+          pools: expect.objectContaining({
+            [result.pool]: expect.objectContaining({
+              source: 'CUTOVER',
+              dayRequests: 10,
+              minuteRequests: 2,
+              minuteTokens: 500,
+            }),
+          }),
+        }),
+      }),
+    }));
+  });
+
+  it('refuses to initialize a cutover baseline without verified counters instead of defaulting them to zero', async () => {
+    const { service, prisma } = setup();
+    prisma.aiRuntimeAuthority.findUnique.mockResolvedValue({ generation: 1, state: 'FROZEN', quotaCheckpoint: { version: 1, pools: {} } });
+
+    await expect(service.initializePoolBaseline('project-test', 'gemini-3.5-flash-lite', 'CUTOVER' as any))
+      .rejects.toMatchObject({ code: 'INVALID_INPUT' });
+
+    expect(prisma.aiRuntimeAuthority.update).not.toHaveBeenCalled();
+  });
+
+  it('requires the central writer to be frozen before cutting over provider quota baselines', async () => {
+    const { service, prisma } = setup();
+    prisma.aiRuntimeAuthority.findUnique.mockResolvedValue({ generation: 1, state: 'ACTIVE', quotaCheckpoint: { version: 1, pools: {} } });
+
+    await expect(service.initializePoolBaseline('project-test', 'gemini-3.5-flash-lite', 'CUTOVER', {
+      dayRequests: 10, minuteRequests: 2, minuteTokens: 500,
+    })).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+
+    expect(prisma.aiRuntimeAuthority.update).not.toHaveBeenCalled();
+  });
+
+  it('does not replace a current-day cutover checkpoint with a second baseline', async () => {
+    const { service, prisma } = setup();
+    const pool = geminiQuotaPoolKey('project-test', 'gemini-3.5-flash-lite');
+    const window = geminiQuotaWindow(Date.now());
+    prisma.aiRuntimeAuthority.findUnique.mockResolvedValue({ generation: 2, state: 'FROZEN', quotaCheckpoint: { version: 1, pools: {
+      [pool]: { pacificDay: window.pacificDay, minuteWindow: window.minuteWindow, dayRequests: 10, minuteRequests: 2,
+        minuteTokens: 500, source: 'CUTOVER', generation: 2, capturedAt: new Date().toISOString() },
+    } } });
+
+    await expect(service.initializePoolBaseline('project-test', 'gemini-3.5-flash-lite', 'CUTOVER', {
+      dayRequests: 20, minuteRequests: 4, minuteTokens: 1_000,
+    })).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+
+    expect(prisma.aiRuntimeAuthority.update).not.toHaveBeenCalled();
+  });
+
+  it('R06: maps Redis store failures to UNAVAILABLE instead of QUOTA_EXCEEDED', async () => {
+    const { service, quota, transport } = setup({
+      reserve: async () => { throw new GeminiQuotaStoreUnavailableError(); },
+    });
+
+    const result = await service.submitCapability('course-service', request(), ['ai:metadata:generate']);
+    expect(result).toMatchObject({ status: 'FAILED', reason: 'UNAVAILABLE' });
     expect(transport.countTokens).not.toHaveBeenCalled();
   });
 });

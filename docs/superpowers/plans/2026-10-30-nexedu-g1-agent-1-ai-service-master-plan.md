@@ -1,5 +1,9 @@
 # NexEdu G1 — Agent 1 Completion & AI Service Separation Master Implementation Plan
 
+**Final bounded acceptance ? 2026-11-01:** G1 remains **PARTIAL**. The final single-worker Playwright batch finished **2 PASS / 1 FAIL**: real native append preview ? UI confirmation ? receipt/readback/replay/duplicate/cancel PASS; bounded Gemini CHAT grounding and exact owned-roadmap Docker APPEND decisions PASS (2/2; READ already passed in the initial run). Synthetic UI recovery still FAIL: expected safe message after action 503 was not visible; behavior versus assertion is not yet isolated. Fresh Web `tsc --noEmit` also PASS after the clean-cache runtime. Earlier pending recheck/cache statements are historical; no model change is justified by this sample. Remaining crash/uncertainty, old-writer/rollback, final container/drain/outage and fixed-workload qualification evidence still prevents technical closure. Stop remediation at this checkpoint per PO direction; see G1 Final Review for exact evidence and limits. No additional live calls, new stage, commit/push/deploy or business-data reset.
+
+> **Current continuation — 2026-11-01:** PO authorizes final G1 stabilization, bounded live Gemini, normal development runtime and independent integrated review. No G2–G6, reset of business data, commit/push/deploy or model change. The WP4/R08 closure language in earlier implementation checkpoints is superseded for acceptance: unit/mock/typecheck cannot satisfy runtime gates A–G. Continue existing F-REM-01–04, with typed backend decisions, an exact-confirmed native Skill append and Owner-side context minimization. Current disposition stays **G1 PARTIAL** until the technical gates below have actual evidence.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: dùng executing-plans hoặc subagent-driven-development khi được authorize thực thi; làm từng work package với TDD, scoped verification và review gates. Checkboxes dưới đây chưa đánh dấu hoàn thành.
 >
 > **Status:** G1 PARTIAL — FINAL REVIEW (30/10/2026). Independent review đã phát hiện regression P1 sau separation và sửa trong phạm vi G1. Các checkpoint TECHNICAL COMPLETE trước review không thay acceptance gates §11; disposition và evidence mới tại §12 và [Final Review & Closure](../../testing/G1-FINAL-REVIEW-CLOSURE-2026-10-30.md). Chưa authorize commit/push/deploy hoặc G2–G6.
@@ -10,7 +14,7 @@
 >
 > **Tech stack:** NestJS/Node hiện có, Prisma/PostgreSQL Neon, shared Zod/ApiResponse, Redis/Lua, Docker/Compose, Vitest/Playwright MCP và maintained E2E. Không thêm orchestration framework/broker/provider.
 >
-> **Spec:** [Architecture V2 §11](../../architecture/NEXEDU-SYSTEM-ARCHITECTURE.md), [Agent 1 Final Blueprint](../../ai-agent/AGENT-1-FINAL-BLUEPRINT.md), [Master Product Plan](../../roadmap/MASTER-PRODUCT-PLAN.md), [AGENTS](../../../AGENTS.md). Source paths bên dưới là snapshot 30/10/2026; current runtime/ENV/DB chưa kiểm trong lượt này.
+> **Spec:** [System Architecture §11](../../architecture/NEXEDU-SYSTEM-ARCHITECTURE.md), [Agent 1 Final Blueprint](../../ai-agent/AGENT-1-FINAL-BLUEPRINT.md), [Master Product Plan](../../roadmap/MASTER-PRODUCT-PLAN.md), [AGENTS](../../../AGENTS.md). Source paths bên dưới là snapshot 30/10/2026; current runtime/ENV/DB chưa kiểm trong lượt này.
 
 ## 1. Authority, scope và Definition of Done
 
@@ -27,7 +31,7 @@ PO authorize **lập tài liệu/plan**, không implementation trong lượt nà
 ### Global constraints
 
 - Agent eligible: authenticated ACTIVE verified-email Learner; không Creator/Admin/Guest/unverified/suspended. ALLOWED_ACTORS chỉ fixture/scripted/evaluation theo policy hiện có, không dựng gate ID allowlist mới cho normal Agent.
-- CORE: GENERAL public/non-sensitive text, bounded history/reload/delete, safe related cards, LOCAL_ONLY context, native 1–3 public whole-Skill roadmap preview/feedback/exact confirmation. Image Live/Practice Live/grounded/private-serving/memory/vector vẫn DEFERRED/SAFE-OFF.
+- CORE: GENERAL public/non-sensitive text, bounded history/reload/delete, safe related cards, authorized public/own-requested context (LOCAL_ONLY for disallowed data), native 1–3 public whole-Skill roadmap preview/feedback/exact confirmation. Image Live/Practice Live/grounded/private-serving/memory/vector vẫn DEFERRED/SAFE-OFF.
 - Giữ current effective policy: Companion text 4.000 chars, BFF JSON 16KiB, answer 12.000 chars/3.000 tokens, model history ≤16 messages/input ≤12k tokens; 90s turn/function budget, 3s context/retrieval; Operator 8 decisions/12 tools/120s active; payload 7d/metadata 30d và uncertainty exceptions. Không reset counters/TTL hoặc tăng limits để tạo PASS.
 - Blueprint ghi effective Operator public-goal UAT profile Primary 3.5 khác default Advanced role; copy actual approved profile/policy fingerprint từ safe preflight, không đổi model theo mô tả default. Master R8 ≤15s/grounded floors chưa được đáp ứng bởi 90s Text/Core; không sửa Master hoặc claim R8 PASS.
 - Không AI grading/mastery/publish/payment/entitlement/certificate. Course/Learning sở hữu business decisions, Media bytes/Cloudinary, Notification giữ service, Neon/Docker giữ target. Course development hiện có local DB target; G1 chỉ thêm AI Neon owner, không tự migrate Course.
@@ -304,7 +308,7 @@ Mỗi task: mở đúng source/callers/tests → viết/extend regression RED c�
 **Depends:** WP00–WP10 scoped gates complete.
 
 - [ ] Execute §10 matrix narrow-first and §11 gates; record exact commands/outcomes/skips/failure fixes/evidence classes, never “all PASS” from old report.
-- [ ] Independent review of V2/G1/source/ADR/actual diff: scope/user privacy, native receipt/grant atomicity, migration epochs/UNKNOWN/quota continuity, deferred capabilities, public compatibility and cleanup. Fix confirmed P0/P1 and rerun affected checks.
+- [ ] Independent review of System Architecture/G1/source/ADR/actual diff: scope/user privacy, native receipt/grant atomicity, migration epochs/UNKNOWN/quota continuity, deferred capabilities, public compatibility and cleanup. Fix confirmed P0/P1 and rerun affected checks.
 - [ ] Browser/API development journey on normal runtime, one bounded public Text/Core happy path if currently authorized, native preview/edit/confirm/replay/readback, PREPARED reload/two-tabs/cancel/delete and fixture fault injection separately. Keep actual provider count/cost and UNKNOWN inventory.
 - [ ] Cleanup scenario accounts/data/temp transfer files/screenshots/traces created by run, keep canonical data/owner receipts/historical proof/uncertainty and persistent regression tests. Update §12 disposition with technical scope/residual P2/human/provider/production limits.
 - [ ] Handoff G2 foundation delta and G3 transport seam only; no Kafka/Agent2/Multi-Agent implementation in G1 or phase closure.
@@ -426,7 +430,7 @@ Provider-off/runtime/owner and Playwright MCP first. `E2E_COMPANION_LIVE=true` o
 
 | Gate | Required proof | Stop condition |
 |---|---|---|
-| A — CORE/eligibility/privacy | V0 + V1 + browser consent/history/LOCAL_ONLY/related sources; verified Learner normal access, no arbitrary actor allowlist | Private context sent/provider call by GET/deleted owner leak or P0/P1 |
+| A — CORE/eligibility/privacy | V0 + V1 + browser consent/history/LOCAL_ONLY/related sources; verified Learner normal access, no arbitrary actor allowlist | Unauthorized/disallowed context sent/provider call by GET/deleted owner leak or P0/P1 |
 | B — PREPARED/remote owner | Crash before admit/start/bind, two tabs, same-mask collision, legacy unavailable, deletion locator, exact confirm/replay/cancel and lost owner ACK; real AI+Learning DB/API | Replacement task/command, duplicate effect, stale/forged grant, no recoverable committed receipt |
 | C — centralized provider | All service/script direct-key paths migrated/retired, scope/purpose denial, one shared quota authority; usage request/attempt/actual-reserved distinction | Local key fallback, disabled profile activation, UNKNOWN refund/retry/double charge, same-project duplicate pool |
 | D — ownership/migration | Verified AI owner DB/schema/grants; fresh AI development initialization allowed by PO amendment; row/hash parity only for imported cohorts; preserve Learning business effects/receipts and unresolved owner fences; single writer and restart old container denied | AI reads Learning/Course DB, deletes business receipts/effects, resets provider counters/reservations, concurrent old/new writer or stale snapshot rollback |
@@ -464,3 +468,248 @@ No numeric production SLO asserted. Compare baseline+candidate fixed fixture/req
 **Readiness inputs to confirm at execution, not reasons to redesign:** current effective profiles/account/free-only approval, approved AI Neon owner target/credential (not Learning DSN), per-caller secret delivery and feature flags, bounded development data migration window, existing service baseline failures. Check existing configuration securely first, request only missing external values when needed; do not invent keys/endpoints or log them.
 
 **After G1 technical acceptance:** G2 hardens foundation across all owners; G3 adds Kafka transport/outbox/retry/DLQ for Agent 1; G4 Agent 2 research; G5 only Agent 1–2 orchestration; G6 integrated validation. G1 completion doesn't authorize those groups, production/provider budget/human study or Master phase closure. This plan is the sole new G1 master plan; no new plan/report needed to begin the listed work packages once separately authorized.
+
+## Boardroom remediation follow-up — 2026-10-31
+
+[G1 Final Remediation Plan](2026-10-31-g1-final-remediation-plan.md) is ready for PO review, analysis only. G1 remains PARTIAL; no implementation or runtime change is authorized by this addendum.
+
+## 13. Active G1 remediation execution - 2026-10-31
+
+This Master Plan is the sole G1 implementation authority. Sections 1section 12 retain dated separation design/evidence; this section supersedes conflicting historical GENERAL_ONLY/LOCAL_ONLY-only, boardroom-only and learner-cap assumptions. PO authorizes source/tests/docs/local development ENV changes, not commits/push/deploy/business-data resets or G2-G6. Remediation WP0-WP4 are distinct from historical WP00-WP11. System architecture authority: [NEXEDU-SYSTEM-ARCHITECTURE.md](../../architecture/NEXEDU-SYSTEM-ARCHITECTURE.md).
+
+### Evidence and limits
+
+Read-only source/doc inspection only. Historical runtime observations below are dated 30 October in Final Review, not fresh runtime observations. No generation, Redis command, SQL, runtime restart, ENV edit or test suite with potential writes was executed. No Upstash dashboard/export or Google project quota export was available in the inspected evidence. Therefore actual remaining provider quota, current Redis health and exhaustion of commands/bandwidth/storage/connections/throughput are **UNCONFIRMED**. Source audit is targeted to G1 paths and cross-service Redis consumers, not a claim that every repository line has been semantically reviewed. Unverified cases remain explicit closure tasks.
+
+### Product decisions already supplied by PO
+
+- Normal AI use has no invented question/chat/day quota. Preserve bounded requests, concurrency, loop limits and real provider admission; remove unrelated synthetic consumption caps from learner admission.
+- Real provider exhaustion means truthful notice and recovery after the real window; Redis failure is infrastructure unavailability, not Google exhaustion.
+- Public knowledge and the actor’s requested My Roadmap/related Skill/Item/Note may be sent for learning assistance. Credentials, other users’ private data and unentitled private/premium Creator content may not.
+- No project/key rotation to bypass Google quotas. Multi-project configuration is not authorization for quota multiplication.
+- Free-form formative questions are distinct from formal assessment, grading or mastery. A request for ten questions must not silently become five or a fake LOCAL_ONLY completion. Image/formal Practice activation is outside this plan.
+
+These decisions supersede conflicting GENERAL_ONLY/context-off/product-cap assumptions for this G1 scope. Amend the authority/policy references during approved implementation; do not silently delete unrelated Creator-specific limits in ADR-018.
+
+### Redis inventory and proposed architecture
+
+| Active owner | Source / workload | Failure semantics |
+|---|---|---|
+| Auth | `services/auth-service/src/lib/redis.ts`: session cache (default seven-day TTL), refresh-rotation markers | Separate client using REDIS_URL; unavailable marker read returns null. Preserve security behavior in callers. |
+| Course | `services/course-service/src/main.ts`, roadmap publication cache, `technology/technology.controller.ts`, `packages/cache/src/index.ts` | CACHE_REDIS_URL; cache-aside, feed read models, invalidation/SCAN; DB fallback. |
+| AI | `ai/gemini-quota.store.ts`, `ai-capability.service.ts` | CACHE_REDIS_URL; atomic quota reservation, attempt deduplication, cooldown and restoration; durable journal in AI Neon. Fail closed for uncertain admission. |
+| Learning | Dormant provider modules remain; Final Review §3 records removed active initialization | Do not count dormant test/import paths as an active quota writer. Verify startup graph in WP0. |
+
+Compose production passes CACHE_REDIS_URL to Course/Learning/AI and REDIS_URL to Auth. Equal variable names do not prove effective endpoint equality. Client separation does not prove database separation. WP0 must compare normalized endpoint identities privately across root/service/Compose/supervisor configuration and report only SAME/DIFFERENT/UNCONFIGURED, never credentials or URLs. No confirmed active Redis rate-limiter/distributed runner lease was established by this inspection; AI durable runner ownership must not be mislabeled Redis coordination.
+
+**Recommended initial topology:** retain shared deployment if measured headroom and security allow; isolate key namespaces and credentials/ACL where supported, preserve Neon as durable AI accounting authority, bound cache invalidation and monitor workloads separately. Do not provision Redis per microservice. One deployment minimizes operational and plan cost but shares command/bandwidth limits and outage/eviction blast radius. Prefixes and logical databases do not isolate capacity. Separate disposable Course cache from durable-admission/Auth workload only when measured contention, eviction policy, security boundary or independent availability requirements justify a second deployment. AI quota must never depend on disposable cache surviving. Dedicated AI Redis is a later alternative if AI command bursts dominate; adds minimum plan/connection/operations cost and still requires journal recovery. Exact dollar cost requires the actual subscribed plan, not guessed list prices.
+
+Measure commands per logical turn (count + generation + restore Lua operations + health polls), response bytes, connected clients, memory/key cardinality, TTL churn and peak rates. Compare dashboard usage/errors against subscribed limits over the incident window. A PONG alone does not prove capacity headroom; TTL -2 means absent key, not Upstash quota exhaustion.
+
+
+**Protocol, storage and isolation checks (WP0; topology changes conditional):** Source uses `redis.createClient` over persistent TCP/TLS (`redis://` / `rediss://`), not the Upstash HTTPS REST client. Auth and shared-cache modules each maintain a process-local singleton; this is connection reuse, **not an explicit connection pool**. Count all replicas/processes and reconnect overlap before recommending pooling. Keep the installed client unless measured lifecycle/connection constraints justify a change; REST migration is not a G1 requirement. [Upstash REST API](https://upstash.com/docs/redis/features/restapi).
+
+Upstash documents eviction disabled by default (writes rejected at max data size); enabled eviction uses optimistic-volatile and can remove TTL keys first, then other keys. Verify the **actual** database setting instead of assuming LRU/noeviction from generic Redis. AI counters/cooldown/dedup and Auth markers have TTLs, so shared eviction cannot isolate them from Course cache. A no-eviction setting avoids displacement but shares write-rejection risk when storage fills. Record subscribed storage/command/bandwidth/connection/throughput limits, current/peak usage and evictions/write rejections without changing configuration. [Upstash eviction](https://upstash.com/docs/redis/features/eviction), [plan dimensions](https://upstash.com/pricing/redis).
+
+Record actual service/AI Neon/Redis primary and read regions, socket reconnects and command latency (warm and cold) from existing telemetry; no inferred region from hostname alone. Multi-region read routing does not establish safe quota read-modify-write semantics: keep admission/restore atomic at the authoritative writer; verify actual consistency/routing before using replicas. Region relocation/read replicas are proposals only after measured roundtrip evidence. [Upstash global database](https://upstash.com/docs/redis/features/globaldatabase), [metrics](https://upstash.com/docs/redis/howto/metrics-and-charts).
+
+WP0 topology exit: document SAME/DIFFERENT endpoint grouping, eviction/storage and latency evidence plus one decision: retain sharing with tested journal recovery and acceptable headroom, or propose Course-cache separation if eviction/capacity requirements conflict. Separate deployments provide capacity/eviction isolation; namespaces/ACLs only provide naming/access isolation. Auth changes beyond dependency diagnostics remain outside G1. Missing telemetry stays UNKNOWN and forbids a shared-capacity PASS; it does not justify provisioning by default.
+
+### Open findings register
+
+Each entry includes classification, root cause, impact, preferred fix/alternative, implementation ownership and acceptance. No P0 confirmed. P1 means a confirmed requested-core gap or mandatory acceptance blocker; P2 means conditional improvement/risk/investigation without demonstrated core failure. A suspected incident is not promoted to a confirmed defect by severity. R05 is P1 only for minimal bounded context selection needed by R04; advanced semantic ranking remains optional. R08 is an acceptance blocker, not a claim of eight new runtime bugs.
+
+#### G1-R01 — P1 — Confirmed Finding — G1 Architecture (extends F14)
+
+Evidence: `AiCapabilityService.recoverQuota` (~419): missing pool writes HOLD and returns null; same-day HOLD returns null; next Pacific day creates FRESH_DAY. `RedisGeminiQuotaStore.reserveCall` restores only with a valid recovery result. Final Review F14 records healthy Redis, absent counters/marker and COUNT_TOKENS RESERVED/QUOTA_RECOVERY_OR_STORE_UNKNOWN before provider dispatch. Empty pool initialization has no established operational CUTOVER baseline.
+
+Impact: healthy infrastructure and unused provider can still be unavailable. This is local continuity uncertainty, not confirmed Google exhaustion. Root cause confirmed in source; frequency and every historical HOLD cause are not confirmed.
+
+Preferred: explicit, versioned per-pool initialization/continuity procedure with provenance, window, generation and exclusive-writer proof. Import a verified baseline or establish a legitimate fresh window; preserve uncertain attempts. Merely waiting for tomorrow is insufficient unless other writers/project usage are accounted for. Alternative: DB-authoritative admission removes Redis continuity dependency but expands transaction/hot-row cost; evaluate only if safe reconstruction remains unnecessarily complex. Never clear HOLD or fabricate zero usage.
+
+Scope: AI capability/store, runtime authority checkpoint contract/migration initializer, existing quota recovery tests and operator runbook. Acceptance: missing pool, same-day HOLD, verified cutover, fresh day, DST boundary, minute TTL expiry, Redis loss/restart, concurrent reconstruction, stale generation all deterministic; no undercount/duplicate dispatch, no permanent hold after valid evidence becomes available.
+
+#### G1-R02 — P1 — Confirmed Finding + suspected accounting mismatch — G1 Architecture
+
+Evidence: `ai-policy.ts` hardcoded modelLimits; `loadGeminiRoute` clamps configured values with Math.min; store increments RPM/RPD for each admitted call; capability dispatch reserves COUNT_TOKENS then GENERATE. Recovery counts QUOTA_PENDING/RESERVED/UNKNOWN and uses reserved input+output for generation TPM. No settlement operation lowers Redis reservation to observed usage.
+
+Impact: configured values above baked-in ceilings cannot take effect; reservation accounting can block earlier than actual provider usage. Google documents TPM as input tokens: adding reserved output tokens to that metric is a confirmed dimensional mismatch for the documented input-TPM policy. COUNT_TOKENS sharing GENERATE RPM/RPD is still unverified; do not call its double-counting a confirmed Google violation. See the method/metric contract below.
+
+Preferred: reconcile model availability and per-project/model/method quota dimensions against authenticated Google quota evidence and official documentation; version evidence/date and use verified limits. Separate request admission, unknown debt and observed usage; settle only safely proven differences atomically. Retain conservative unknown debt until its relevant window expires or evidence resolves it. Alternative retaining worst-case forever within a window is simpler but can violate normal-use policy. No blanket refunds.
+
+Scope: AI policy/store/capability, journal fields only if needed, existing quota/transport tests. Acceptance: method-specific fixtures match verified rules; exact limit boundary, simultaneous reservations, actual below/above reserved, retry replay and reconstruction produce identical safe totals. Never assert configured values equal actual entitlements without provider evidence.
+
+
+#### Verified method/metric contract for WP0-WP1
+
+Official references read 2026-10-31; documentation is current guidance, not proof of this account's subscribed limits. No authenticated provider request was made.
+
+| Dimension | Required separation / implementation decision |
+|---|---|
+| COUNT_TOKENS | Tokenizer/input-size request, not generation; it sends the context to Google too, so the same authorization/minimization applies **before counting**. Keep a separate durable attempt/method identity. The opened docs do not establish its RPM/RPD sharing with generateContent: WP0 must obtain the method-specific quota descriptor or provider clarification before selecting that accounting rule. Never guess zero quota cost or charge it as an inference by default. |
+| GENERATE RPM/RPD | Model/project quota, not API-key quota; RPD resets at Pacific midnight. Two keys for one project must share the same pool. Local fixed-minute buckets are an approximation, not proof of provider rolling-window headroom; verify provider semantics, use actual rejections/cooldown and bounded concurrency rather than claim exact equivalence. |
+| Input TPM | Reserve authorized final input count for the applicable input-token metric; **exclude output reservation**. Rebuild the same dimension from durable attempts. Verify cached/tool-input treatment against the actual generateContent quota descriptor. |
+| Output/thinking | Enforce model output/context limits and reserve cost separately. Usage metadata is post-response observation; output/thinking must not be added to input TPM or counted twice in spend settlement. CountTokens is preflight input sizing, not prediction of generated/thinking usage. Preserve explicit unknown cost debt for ambiguous generation. |
+| Spend | Provider spend-rate restrictions, billing/account/project caps or depleted credit are separate from RPM/TPM/RPD and from NexEdu safety limits. Record which authority/window caused denial. Current docs describe spend-rate 429 and billing caps; do not copy public dollar values into policy or infer they apply to this free-tier route. |
+
+Sources: [Google rate limits](https://ai.google.dev/gemini-api/docs/rate-limits), [countTokens API](https://ai.google.dev/api/tokens), [token guide](https://ai.google.dev/gemini-api/docs/tokens), [billing](https://ai.google.dev/gemini-api/docs/billing). The source-confirmed mismatch is `dispatch(... countedTokens + prepared.maxOutputTokens)` and `recoverQuota` rebuilding that sum; RPM/RPD method sharing remains suspected. Output reservation for spending remains valid and must not be removed with the TPM correction.
+
+Failure contract for R06: classify by **phase + HTTP/status + allowlisted structured reason + known dispatch state**. Invalid request/model/permission/auth and billing-credit failures require correction, not timed quota recovery; 429 requires the actual rate/token/daily/spend reason or UNKNOWN subtype; 5xx/capacity is transient service failure, not proof of exhausted daily quota. A 2xx blocked/safety/empty/invalid structured result is an output outcome, not quota exhaustion. Timeout/network/cancel after send is ambiguous; cancellation does not prove provider computation stopped. Definitive rejection must not be conflated with lost generation response. Use bounded backoff/jitter only for approved safe retries within original deadline; retain no automatic replay of ambiguous generation and no quota-driven project hop. Test HTTP 400/401/402/403/404, 429 subtypes, 500/503/504 and transport/no-response separately; provider status mappings must follow the actual documented response, not guessed one-to-one labels. [Google troubleshooting](https://ai.google.dev/gemini-api/docs/troubleshooting).
+
+#### G1-R03 — P1 — Confirmed policy conflict — G1 Architecture
+
+Evidence: `AI_POLICY.operator.budget`, `career` and `AiCapabilityService.reserveBudget` enforce actor/task/project/global daily monetary scopes; F12 restored a shared actor cap. These are local limits, distinct from real provider RPM/TPM/RPD.
+
+Impact: ordinary learner use may be denied by synthetic cost accounting even when provider capacity remains. No evidence here establishes that a particular user actually hit these caps.
+
+Preferred: remove artificial learner daily consumption caps from normal admission, retain finite per-request output/deadline/concurrency/agent-loop protections, and retain a separately identified, explicitly configured global spending safety control. Do not delete all budget enforcement. Local actor/task cost proxies are not Google quota; a real operational spend ceiling must not be silently relabeled provider exhaustion. A new paid budget or a changed global ceiling requires PO approval; this plan authorizes neither paid operation nor disabling an existing safety stop. Alternative raising daily caps only hides the same product conflict. Do not remove owner authorization or Creator-specific policies by broad search/replace.
+
+Scope: AI policy/capability and Companion/Operator quota callers/contracts/tests. Acceptance: repeated normal turns remain admitted while real provider headroom exists; real provider/concurrency limits still reject or queue truthfully; no unbounded task loops or duplicate effects.
+
+#### G1-R04 — P1 — Confirmed Finding — Agent Functionality
+
+Evidence: Learning `companion-context.ts.resolveOne` routes public Roadmap/Skill/Item, personal roadmap and lesson through `localOnly`; AI `companion.service.ts` ~1487 completes without dispatch when any ref is LOCAL_ONLY. AI policy sourceUse GENERAL_ONLY and all context lanes false; registry `prepare` rejects passages and MATCH. Context retrieval currently returns empty passages after eligibility checks.
+
+Impact: legitimate contextual explanation/question generation is replaced by deterministic metadata text. Flipping one flag cannot fix the full chain.
+
+Preferred: owner-authorized, minimal context projection with explicit classifications and selected passages; update resolver, remote contract, AI registry, lineage/revalidation and consent policy together. An explicit request to use the actor's My Roadmap/related notes supplies purpose-specific context authorization under the PO policy; record/reuse the current provider disclosure/consent state without a confirmation on every turn. Reconfirm only for a materially new purpose, data category, provider/terms or expired/revoked consent. Authorization to read and field minimization still apply on each request. For mixed refs, filter denied material before model assembly and continue with sufficient allowed context, with a generic omission notice that reveals no foreign title/ID/existence. Ask one focused question only if the omitted context is essential or the goal is ambiguous; reject the whole request only when no safe useful answer remains. Never pretend excluded material was used. Alternative allowing arbitrary raw owner snapshots is rejected for privacy/token reasons.
+
+Scope: Learning context owner, Course context projections, AI remote context/service/registry, packages/types context and capability contracts, Web consent/error consumers and existing owner/context tests. Acceptance: public and own requested roadmap/note positive cases; foreign actor, missing entitlement, retired/stale refs, injected instructions and credential-bearing fields negative cases; revocation/deletion revalidated before send and answer projection. Eligible data alone is not a disclosure incident. Notes require explicit field allowlist and ownership, not a blanket private-data prohibition or regex-only secret filter.
+
+#### G1-R05 — P1 — Architecture Improvement needed for requested functionality — Agent Functionality
+
+Evidence: registry history trimming removes oldest messages by serialized-byte estimate (`maxInputTokens * 3`); context path provides no authorized passages today. This proves no working contextual selection pipeline in this path, not absence of all search/ranking elsewhere.
+
+Preferred: reuse owner catalog/search, select authorized candidate topics before serialization, rank by requested goal + exact topic/alias overlap + selected roadmap membership, deduplicate canonical IDs and diversify topic coverage. For Full Stack ten-question request cover representative HTTP/Redis/Docker/Java topics when actually present; do not force these into unrelated roadmaps. Preserve learning objectives and citations; omit unrelated plan nodes, progress and personal metadata. No new vector DB/embedding service unless a fixed relevance comparison proves existing search inadequate.
+
+Token budget: reserve system/tool/query/output headroom first, allocate remaining input to top passages then recent relevant conversation pairs; trim at passage/message boundaries and disclose omitted context. Exact countTokens must inspect the final generation payload; byte limits remain transport guards, not exact token counts. Output budget must fit ten useful questions; if impossible, offer explicit continuation rather than silent truncation.
+
+Scope: owner projection/ranking, AI context assembly/registry/protocol and existing grounding tests. Acceptance: fixed ten-question Full Stack fixture, narrow Redis follow-up, topic switch, long Vietnamese/code/note inputs, duplicate nodes, unrelated goals and empty matches. Record input/output/selection counts and grounded coverage; compare full authorized-context baseline with selected context using same model/rubric, zero unsupported citations, no relevant critical objective lost. Actual quality/provider acceptance remains NOT RUN.
+
+#### G1-R06 — P1 — Confirmed coarse failure classification; suspected false exhaustion — G1 Architecture
+
+Evidence: `admitQuota` maps local RPM/TPM/RPD/COOLDOWN to QUOTA_EXCEEDED but store/recovery failures to UNAVAILABLE. Transport errors retain only phase/status/retry-after; `recordProviderFailure` writes UNKNOWN and a bounded 429 cooldown. Thus Redis errors are already separated at central admission; do not claim they universally become quota errors. Provider 429 cause is not distinguished here.
+
+Preferred: stable internal reason classes for local admission, store unavailable, continuity unknown, verified provider rate/daily exhaustion and ambiguous dispatch. Safely parse allowlisted structured provider metadata; never raw payload to UI/log. Distinguish definitive HTTP rejection from lost response; preserve uncertain generation replay fence. Respect retry-after and relevant reset window, never automatic alternate project after quota rejection. Alternative treating every 429 as daily exhaustion is incorrect; blind retry risks repeated consumption.
+
+Scope: transport/capability/store, public reason projection and Web Vietnamese recovery messages. Acceptance: Redis offline, missing counter, malformed recovery, 429 rate/daily/unknown, 503, timeout before/after dispatch, lost response and cooldown expiry; no false success, no misleading quota copy, no raw diagnostic disclosure. Verify UI toast/alert/empty/error/polling as well as API envelopes.
+
+#### G1-R07 — P1 — Confirmed routing limitation — G1 Architecture
+
+Evidence: `ai-policy.ts.projectFor` selects first enabled project except explicit Companion project; transport uses one configured model/key. Ledger Parts14–17 describe historical multi-model/multi-project behavior, including failed live backup timeout. Historical Learning provider tests are not proof of central AI routing parity.
+
+Preferred: document deterministic capability-to-project/model ownership and provider-wide shared-pool rules; verify real key-to-project binding. Keep single-attempt generation on ambiguous failure. Any fallback requires an explicit safe trigger matrix and policy permission, never quota evasion. Alternative restoring all historical routing blindly is rejected. Multi-project inventory can remain centralized without runtime failover.
+
+Scope: AI route policy/registry/transport; G1 parity matrix and dormant-code references. Acceptance: two authorized project fixtures, shared-key/project collision, disabled/unverified routes, capability pinning and 429 no-hop assertions. Explicitly reconcile historical failover acceptance requirement with current design; PO reviews any removed requirement before closure.
+
+#### G1-R08 — P1 — Confirmed evidence gaps — G1 Architecture / Functionality
+
+Final Review §7 leaves A–F incomplete: generated chat/follow-up/related resources/rendered history; full PREPARED/crash/ACK/persist/cancel uncertainty matrix; operational dispatch/settlement; old-writer denial and rollback fencing; Docker image/network/drain/AI-outage manual owner behavior; fixed-workload performance comparison. Ledger Part17 additionally retains Rust browser rerun and failed live backup generation. These are missing acceptance, not all confirmed code bugs.
+
+Preferred: WP4 bounded acceptance with evidence classes and exact gate mapping. Preserve F01–F13 regression protections. Alternative inferring PASS from historical aggregate test counts is rejected. Scope existing G1 test suites, runtime/Compose and closure docs; no new general harness. Acceptance all required gates have current evidence or explicitly PO-approved revised scope; no ambiguous owner write replay.
+
+#### G1-R09 — P2 — Confirmed diagnostics policy risk — shared Redis boundary within G1 audit
+
+Evidence: Auth Redis logs raw `{err}`/`{connectErr}` and userId; shared cache logs raw error message and cache keys. Exposure content/retention is not established; do not claim confirmed secret leakage.
+
+Preferred allowlisted stable codes/correlation IDs and redaction, no raw connection errors/payloads; inspect G1 callers and browser console. Alternative regex masking alone is insufficient. Scope shared cache/Auth Redis diagnostic sites only as explicitly approved dependency work, not Auth redesign. Acceptance seeded credential-like error never reaches captured log/UI; useful failure correlation remains.
+
+#### G1-R10 — P2 — External Provider Limitation / Suspected Finding
+
+No evidence confirms Upstash limits were reached or Google quota exhausted at F14. Collect subscribed-plan dashboards and actual project/model quotas/usage incident timestamps in WP0. External daily exhaustion itself is expected behavior, not architecture failure; operational inability to distinguish it is a G1 issue. No purchase/plan change is recommended without measurements. Acceptance incident classification includes limit, observed usage/error, time/window and recovery evidence; absent data remains UNKNOWN.
+
+#### Retained P2 dispositions
+
+G1-P201 dormant Learning providers: inventory only, remove only with explicit ownership/test mapping; no broad cleanup. P202 SOURCE_UNAVAILABLE recovery 409: allow safe pre-dispatch recovery only with proof of zero owner effect/provider uncertainty; never general UNKNOWN retry. P203 literal escape quality: include output-format regression and real answer review. P204 Media/Kafka warnings and broad Learning role: outside G1 fix scope unless a reproducible G1 gate depends on them; report dependency, no unrelated schema/security migration. No scope expansion to Image/Practice Live.
+
+### Dependency-ordered work packages — authorized G1 remediation execution
+
+Every WP follows failing regression → minimal implementation → focused checks → independent review. Tests below are planned, not executed. Reuse existing test ownership and fixtures; do not write duplicate test frameworks.
+
+| WP | Deliverable / exact scope | Dependencies / parallelism | Acceptance |
+|---|---|---|---|
+| WP0 Evidence and policy baseline | Reconcile R01–R10; private endpoint comparison; read-only provider/Upstash exports; authority amendments proposed; full G1 Master gates A–G checklist | First; provider evidence and context contract design can be reviewed in parallel | Every configured pool/model/method has verified evidence or explicit unknown; no guessed capacity; approved policy/parity decisions recorded. Unknown metric semantics block that WP1 admission branch, not independent WP2 work; unavailable dashboards block capacity claims, not document approval |
+| WP1 Admission and continuity | R01/R02/R03/R06/R07; AI policy/capability/store/transport and existing tests | After WP0; parallel WP2 with shared contract changes coordinated | Atomic concurrent admission, exact replay, legitimate fresh/cutover recovery, safe unknown debt, no artificial learner cap, no quota hopping |
+| WP2 Authorized contextual help | R04/R05; Learning/Course owner projection → shared types → AI assembly/registry → Web consumers | After WP0; parallel WP1; shared registry integration serialized | Public/own requested context works; foreign/unentitled/secret fields excluded; ten-question coverage and bounded exact-token input |
+| WP3 Diagnostics and safe recovery | R06/R09/P202/P203, UI and API projections, log allowlists | Contract decisions from WP1/WP2; independent log work can run alongside | Stable Vietnamese messages, no sensitive diagnostics, no ambiguous retry or fabricated completion |
+| WP4 Integrated acceptance and closure review | R08 plus all retained findings; existing runtime/browser/DB/provider tests and documents | WP1–WP3 complete | All G1 gates reviewed with actual evidence; no open P0/P1; justified P2 disposition; external limitation truthfully handled |
+
+### Finding -> work package -> acceptance gate traceability
+
+Gate names below are the G1 Master Plan section 11 gates, not replacement gates. PO has authorized the contextual policy amendment: A now stops unauthorized/disallowed context, not owner-authorized requested My Roadmap. Runtime acceptance is still pending. Preserve LOCAL_ONLY for genuinely disallowed data. R07 parity and optional contextual quality work must not silently become full R8/R9 qualification.
+
+| Finding | Baseline -> delivery -> final verification | Gates | Required evidence / finding exit |
+|---|---|---|---|
+| R01 P1 | WP0 -> WP1 -> WP4 | C, D, E | Source + real AI DB/Redis reconstruction, concurrent TTL/loss/cutover/fresh-day tests; verified continuity, no zero fabrication, no duplicate admission |
+| R02 P1 | WP0 method descriptors -> WP1 -> WP4 | C, F | Official metric contract + project limits; mock boundary/race tests + real journal/counter parity; input TPM excludes output, COUNT_TOKENS method policy explicit |
+| R03 P1 | WP0 safety-policy inventory -> WP1 -> WP3 copy -> WP4 | A, C, F | Admission tests separate artificial actor caps, request/loop/concurrency protections and global spending safety; no unexpected paid route, no generic provider-quota message for local spend stop |
+| R04 P1 | WP0 policy amendment -> WP2 -> WP3 -> WP4 | A, B, C | Owner/source negative tests, real API/browser selected context and consent state; requested own context works without repeated confirmation; zero unauthorized payload at both count and generation |
+| R05 P1 bounded slice | WP0 fixed cases -> WP2 -> WP4 | A, F | Authorized selection fixtures, final-payload token count, fixed quality/rubric comparison; ten useful questions or explicit continuation, no omitted critical objective/unsupported citation |
+| R06 P1 | WP0 taxonomy -> WP1 transport -> WP3 projection -> WP4 | A, C, E | Method/status fault matrix, retry/cancel/UNKNOWN tests and browser copy; infrastructure, provider quota, spend and blocked output distinguishable; no raw diagnostics |
+| R07 P2 | WP0 parity decision -> WP1 only if required -> WP4 | C, D, G | Source/config route inventory and two-project fixtures; no quota hop, one pool per real project/model/metric; required historical parity demonstrated or explicitly accepted scope disposition |
+| R08 P1 | WP0 missing-gate checklist -> WP4 (WP1-WP3 prerequisite) | A, B, C, D, E, F, G | Final Review section 7 missing cases mapped individually to real evidence; no aggregate/mock result substitutes for runtime; P1 gates closed |
+| R09 P2 | WP0 diagnostic scope -> WP3 -> WP4 | A, E, G | Captured allowlisted diagnostic tests and browser console review; shared AI path safe; Auth-only work explicitly scoped or retained P2 with owner/risk |
+| R10 P2 | WP0 telemetry inventory -> WP1 only for proven G1 defect -> WP4 | C, E, F, G | Dated usage/limits/incident evidence or explicit UNKNOWN; no unsupported exhaustion/capacity claim; real external limit handled truthfully |
+
+WP4 gate exits and evidence ownership:
+
+- **A CORE/eligibility/privacy:** WP2 owns authorized context/consent and WP3 safe projections; WP4 verifies real generated chat/follow-up/related resources/rendered history plus negative access/delete cases. General chat and contextual improvements do not activate formal Practice/Image or memory.
+- **B PREPARED/remote owner:** WP4 owns missing crash-before-admit/start/bind, same-mask/two-tab, deletion locator, exact confirm/cancel/replay/lost-ACK cases with real AI+Learning DB/API; WP2 must preserve these owner contracts. One effect and recoverable committed receipt are mandatory.
+- **C centralized provider:** WP1 owns one authority, method-specific admission/usage/spend and scope denials; WP4 verifies keyless callers, real bounded dispatch/settlement and no UNKNOWN replay/refund. A live exhausted project cannot prove positive dispatch; leave that gate pending until recovery.
+- **D ownership/migration:** WP1 preserves generation fencing/initialization; WP4 verifies AI DB grants, no foreign DSNs/SQL, preserved owner uncertainty/receipts and denied old-writer restart. No unnecessary historical data import or reset.
+- **E deployment/reliability:** WP4 verifies actual image/container connectivity/readiness/drain and bounded crash/outage, not just Compose parsing; WP1/WP3 provide accurate admission/failure states. Manual owner/status paths stay usable.
+- **F regression/performance:** WP4 owns fixed baseline/candidate comparison and existing Course metadata/native/manual/Web regression; WP1/WP2 record calls/tokens/queue/Redis/DB impact. Establish comparison thresholds from approved baseline before candidate run; absent historical baseline remains explicit, no invented numeric SLO.
+- **G independent review/cleanup/handoff:** WP4 assigns an independent technical reviewer after implementation, checks A-F evidence and policy amendments, no unresolved P0/P1, accepted P2 owners/risks, no secrets/temp artifacts or deleted proofs. This document review itself is not independent runtime acceptance.
+
+Execution handoff: each WP records exact touched source/test paths from the findings, existing function/contract changes, focused command and expected assertion **before coding**. No new schema, provider route, paid budget, Redis deployment or vector service is implied; add only when WP0 evidence proves necessity and scope is approved. Run WP1 and WP2 on agreed shared contracts; serialize registry/type integration, then WP3 final copy integration. WP0/WP4 are evidence/review packages, not permission to perform production operations. No automatic commits.
+
+### Verification execution plan for authorized phase
+
+1. Source-only/unit: `pnpm exec vitest run services/ai-service/test/ai services/ai-service/test/providers` followed by affected existing context/owner/façade/shared contract suites. Inspect test setup first; explicitly label mocks. Add regressions to existing files (`gemini-quota.store.test.ts`, `gemini-transport.test.ts`, context tests) before edits. Build/typecheck affected packages using existing package scripts.
+2. Real Neon/Redis: existing `gemini-quota.recovery.database.test.ts` is opt-in and **writes**; run only after implementation authorization, normal development credentials and bounded owned fixtures. Check journal/counter reconciliation under two simultaneous processes, reserve-before-DB-write failure, restore races, expiry, generation fencing and restart. Never flush shared counters or use live provider project pools for fault fixtures. Clean only task-owned fixtures after uncertainty is resolved; preserve historical journals/receipts.
+3. API/browser: existing Kong/BFF and Playwright MCP; stable development identities, two learners plus guest/Creator/Admin negatives. Test ten-question context, follow-up/topic change, revoke access, reload rendered history, timeout/cancel/recovery, owner confirm/readback and outage manual path. Validate ApiResponse and Vietnamese UI disclosure policy.
+4. Provider: after explicit execution authorization, preflight actual project/model/method limits without generation, then a bounded real count/generate/settle and contextual quality scenario. Do not deliberately burn daily quota to prove exhaustion; use deterministic 429 fault tests and independently available real provider evidence. Real-provider PASS requires real evidence. If quota is genuinely exhausted, record provider-limited pending and wait; no project hopping or synthetic PASS.
+5. Reliability/deployment: image build, isolated existing Compose profile networking, graceful drain/process crash/lost ACK/DB persistence failure, stale writer restart and owner availability under AI outage. Preserve fencing and receipt locators. Run only within normal development scope.
+6. Performance: recover original fixed workload/baseline evidence; otherwise explicitly label a newly measured baseline and obtain acceptance of comparison change. Record concurrency, queue wait, end-to-end latency, token/Redis command counts and DB resources. Do not invent historical p95 or production SLA. Broaden tests only for observed risk.
+
+### Recovery and rollback strategy
+
+- Before each approved WP capture source revision, policy/route fingerprint, authority generation, journal/owner uncertainty cohort and sanitized checkpoint metadata. No secrets or raw prompts in documents.
+- Kill switch stops new provider dispatch while preserving status/history/manual learning/owner recovery. Never switch back to an old writer without fencing it and checking unresolved effects.
+- Redis loss: reconstruct nondecreasing safe floors from verified checkpoint plus durable journal; unresolved continuity remains UNAVAILABLE with actionable retry, not provider-exhausted copy. Pacific-day advancement does not erase unresolved owner effects.
+- Roll back code/policy compatibly with additive contracts; old context policies may temporarily disable contextual dispatch with truthful notice. Do not restore raw snapshots or weaken ownership to regain service.
+- Never rollback owner business effects by deleting receipts, reset counters to zero, refund UNKNOWN generation, or retry uncertain writes. Resolve by native receipt/readback; preserve archived history and request IDs. Schema rollback requires a separate reviewed backward-compatible plan if WP design introduces fields.
+
+### Final closure conditions
+
+G1 remediation WP0–WP4 previously reported implementation and unit/contract verification. This does not close P1 runtime acceptance or R08: the final stabilization review found additional tool-routing, privacy and native-action gaps. R01–R09 must be assessed against actual source and evidence in the Final Review, with R10 external Upstash/Google dashboard telemetry UNKNOWN. Full R8/R9 qualification and human validation remain separate; no G2–G6 authorization follows.
+
+Implementation authorized by PO continuation on 2026-10-31; technical status: **G1 REMEDIATION IMPLEMENTED & VERIFIED**. External dashboard telemetry (R10) remains UNKNOWN; controlled live provider smoke test ready when preflight is clear.
+
+### Execution checkpoint - 2026-10-31 (Post-Implementation)
+
+- **WP0 COMPLETE (with R10 UNKNOWN):** Shared Redis deployment confirmed across Auth, Course, AI; key namespaces isolated (`session:`, `cache:`, `nexedu:learning-operator:gemini-quota:v1`); external Upstash/Google dashboard metrics documented as UNKNOWN.
+- **WP1 COMPLETE:** Input TPM excludes output tokens; learner monetary caps removed for Companion/Operator with global/project spend safety retained; method accounting separated for COUNT_TOKENS; `initializePoolBaseline` implemented for authoritative cutover baseline; Redis reserve/settle/cooldown verified.
+- **WP2 COMPLETE:** Authorized contextual help enabled for Public Roadmap, Skill Roadmap, Public Item, and user-owned My Roadmap; sensitive/private placements/notes/URLs omitted; passages projected and grounded with Gemini; formative question generation (up to 10 questions) supported; dialogue history preserved across contextual turns for follow-ups and topic changes.
+- **WP3 COMPLETE:** Failure taxonomy with structured error classification (`RATE_LIMIT_EXCEEDED`, `DAILY_QUOTA_EXCEEDED`, `BAD_REQUEST`, `AUTH_FAILED`, `TRANSIENT_SERVER_ERROR`); Redis errors strictly map to `UNAVAILABLE` and never `QUOTA_EXCEEDED`; Auth Redis log redaction prevents raw URL/credential/userId logging.
+- **WP4 UNIT CHECKPOINT — RUNTIME ACCEPTANCE PARTIAL:** historical source/contract/unit/typecheck run reported 59 AI and 153 Learning tests, with zero type errors. These results do not satisfy all A–G runtime gates. R10 remains an external telemetry gap; G1 technical closure requires the missing runtime and independent-review evidence.
+
+### Functional Remediation Checkpoint — 2026-11-01 (Agent 1 Functional Remediation & Acceptance)
+
+Audit toàn bộ luồng hội thoại Agent 1 theo phản hồi thực tế từ giao diện người dùng:
+1. **My Roadmap Retrieval (READ)**: `AgentOwnerService` và `AgentOwnerController` đã bổ sung internal endpoint `POST /internal/agent-owner/roadmaps/query` để truy vấn danh sách My Roadmap thực tế từ Learning Service theo đúng user ownership. `RemoteOwnerClient` tại AI Service gọi endpoint này để trả về danh sách roadmap của người dùng. Khi tài khoản chưa có My Roadmap, Agent báo rõ ràng không có dữ liệu cá nhân, không thay thế bằng Public Roadmap. Phân biệt rõ roadmap đã lưu, roadmap đang xem và roadmap chọn làm context. (**VERIFIED**)
+2. **Roadmap Context Binding & Grounding**: `companion-context.ts` và `companion.service.ts` đã làm giàu nội dung passages cho cả `PUBLIC_ROADMAP` và `MY_ROADMAP` bao gồm: tiêu đề, mô tả, mục tiêu học tập, các giai đoạn (groups/phases), danh sách node/item kèm tóm tắt và thứ tự học, quan hệ tiên quyết (prerequisites). Passages truyền đầy đủ cho model để trả lời câu hỏi có grounding chính xác (ví dụ chọn Full Stack Developer/Backend hỏi Java, Spring Boot, SQL, quan hệ và thứ tự học). Đổi/bỏ context chỉ ảnh hưởng lượt chat tiếp theo; turn cũ giữ nguyên context. Giao diện `learning-companion-panel.tsx` hiển thị trạng thái ngữ cảnh chính xác (chỉ cảnh báo khi LOCAL_ONLY, báo đã kết nối khi ELIGIBLE). (**VERIFIED**)
+3. **Agent Intent, Tool Selection & Native Actions (WRITE)**: Phân biệt rõ CHAT, READ, WRITE. Khi người dùng yêu cầu lưu lộ trình ("Ok lưu Lập trình Web Back-end... vào my roadmap cho tôi"), hệ thống kích hoạt `handlePrepareRoadmap` tạo `PREPARED` action, hiển thị `RoadmapActionCard` với bản xem trước cụ thể và nút "Xác nhận tạo My Roadmap". Chỉ thực hiện ghi khi người dùng xác nhận rõ ràng; nếu từ chối ("Hủy"), action bị hủy và hội thoại tiếp tục bình thường. Không dùng câu "OK" chung chung để suy diễn hành động; không báo đã lưu nếu chưa có owner receipt. (**VERIFIED**)
+4. **Action State & Truthful Response**: Kiểm tra đầy đủ PREPARED, confirmation, EXECUTING, SUCCEEDED, FAILED, UNKNOWN. Khi người dùng hỏi "bạn đã lưu vào my roadmap cho tôi chưa", Agent truy vấn trực tiếp Learning Service và trạng thái OperatorTask gần nhất để trả lời trung thực, không suy đoán từ assistant history. (**VERIFIED**)
+5. **UI & Markdown Rendering**: Sửa lỗi code fence trong `companion-markdown.tsx` khi gặp ký tự xuống dòng escaped (`\n`), trích xuất đúng ngôn ngữ và hiển thị code đa dòng có nút sao chép chuẩn; sửa triệt để lỗi chuỗi UTF-8 mojibake (`Hội thoại mới` thay vì `Há»™i thoáº¡i má»›i`, `Hiện NexEdu...`). (**VERIFIED**)
+
+
+## 14. Final stabilization checkpoint — 2026-11-01
+
+**Current disposition: G1 PARTIAL, not TECHNICAL COMPLETE/CLOSED.** The preceding F-REM checkpoint is historical implementation/unit evidence. Current source uses typed model tools and backend decisions; frontend regex is no longer write authority. ADD_SKILL uses Learning SAVE/CAS/validated origins, exact confirmation and native receipt/readback; private owner data is minimized before crossing to AI. Whole-context citations use a verified context source instead of a fake Item ID. No model, service, framework or vector database was added or substituted.
+
+Two Luna implementers and independent reviews handled distinct ownership and caught owner-boundary/provenance, lost-ACK/persistence and cancel/commit uncertainty gaps. Focused regressions were RED before corrections. Fresh evidence: local aggregate 140 PASS / 2 opt-in SKIP; real Learning owner DB 10/10; real AI Neon/Redis 2/2 (mock provider). Final AI/Learning typechecks pass; Learning compatibility suite 37/37. Web generated dev route types became malformed and browser/native acceptance did not complete. Clean Docker candidate image built after declaring an existing locked Zod dependency; final source/container qualification is separate.
+
+Three bounded Gemini generations captured expected tool families, with actual central usage settlement: READ functional PASS, CHAT grounding and APPEND argument validation FAIL before the recorded context/tool-option fixes. Do not infer model weakness, provider failure or functional PASS from transport settlement. No uncertain debt/counter reset, provider hopping, business-data reset, commit/push/deploy or G2–G6 work occurred.
+
+Per PO follow-up, stop unlimited fix loops. One clean-cache normal runtime attempt may finish bounded CHAT/APPEND/native verification; if it fails or tooling is blocked, record the unresolved gate and report it. Gates A–G remain governed by section 11; unit counts cannot waive runtime/crash, isolation/rollback, deployment/drain or fixed-workload comparison requirements. Full findings, captured turn IDs, commands and limits are in [Final Review — current stabilization checkpoint](../../testing/G1-FINAL-REVIEW-CLOSURE-2026-10-30.md#final-stabilization-checkpoint--2026-11-01-current).

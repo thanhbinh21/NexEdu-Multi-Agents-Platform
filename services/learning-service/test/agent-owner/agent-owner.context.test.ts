@@ -33,4 +33,30 @@ describe('AgentOwnerService.resolveContext', () => {
 
     await expect(service.resolveContext({ traceId }, { actorId, refs })).rejects.toMatchObject({ code: 'CONTEXT_UNAVAILABLE' });
   });
+
+  it('queries active user roadmaps truthfully from PersonalRoadmapService', async () => {
+    const assertActive = vi.fn(async () => undefined);
+    const summaries = { roadmaps: [
+      { id: 'roadmap-1', title: 'Full Stack Java', status: 'ACTIVE', revision: 2, itemCount: 5, updatedAt: '2026-10-31T00:00:00Z' },
+    ] };
+    const owner = { listAgentRoadmapSummaries: vi.fn(async () => summaries) };
+    const service = new AgentOwnerService({} as never, owner as never, {} as never, assertActive);
+
+    const result = await service.queryUserRoadmaps({ userId: actorId, userRole: 'learner', traceId });
+    expect(result).toEqual(summaries);
+    expect(owner.listAgentRoadmapSummaries).toHaveBeenCalledWith(actorId);
+  });
+
+  it('returns only the owner service public projection for roadmap detail', async () => {
+    const assertActive = vi.fn(async () => undefined);
+    const publicProjection = { id: 'roadmap-1', title: 'Full Stack Java', status: 'ACTIVE', revision: 2,
+      groups: [{ title: 'Backend', order: 0 }], items: [{ itemId: 'item.java', title: 'Java', summary: 'Language basics', groupTitle: 'Backend', order: 0, prerequisites: [] }] };
+    const owner = { getAgentRoadmapDetail: vi.fn(async () => publicProjection), get: vi.fn() };
+    const service = new AgentOwnerService({} as never, owner as never, {} as never, assertActive);
+
+    const result = await service.getRoadmapDetail({ userId: actorId, userRole: 'learner', traceId }, 'roadmap-1');
+    expect(result).toEqual(publicProjection);
+    expect(owner.getAgentRoadmapDetail).toHaveBeenCalledWith(actorId, 'roadmap-1');
+    expect(owner.get).not.toHaveBeenCalled();
+  });
 });

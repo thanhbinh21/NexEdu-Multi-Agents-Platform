@@ -38,16 +38,17 @@ const outcomeMessages: Record<string, string> = {
   NO_PROGRESS: 'Không tìm thấy thêm tiến triển phù hợp cho yêu cầu này.',
   OUTSIDE_SCOPE: 'Trợ lý này chỉ hỗ trợ xây dựng lộ trình học công nghệ. Hãy thử một yêu cầu thuộc phạm vi đó.',
   NO_MATCHING_SKILL: 'Chưa tìm thấy Skill công khai phù hợp. Bạn có thể diễn đạt cụ thể hơn hoặc thử một chủ đề công nghệ khác.',
-  UNSUPPORTED_COVERAGE: 'Catalog công khai có nội dung phù hợp nhưng cấu hình trợ lý hiện chưa hỗ trợ Skill này.',
+  UNSUPPORTED_COVERAGE: 'NexEdu chưa thể chuẩn bị lộ trình cho Skill này. Hãy thử một Skill công khai khác hoặc thử lại sau.',
+  ALREADY_PRESENT: 'Skill này đã có trong My Roadmap nên không có thay đổi nào được lưu. Bạn có thể chọn Skill khác.',
   TIMEOUT: 'Yêu cầu hết thời gian xử lý. Chưa có lộ trình nào được xác minh là đã lưu.',
   BUDGET_EXHAUSTED: 'Yêu cầu chạm giới hạn xử lý. Không có lộ trình nào được lưu.',
   INVALID_INPUT: 'Yêu cầu không hợp lệ. Hãy chỉnh mục tiêu rồi thử lại.',
   BUSY: 'Hệ thống đang bận. Bạn có thể gửi yêu cầu mới sau.',
   UNAVAILABLE: 'Dữ liệu cần thiết hiện không khả dụng. Bạn có thể thử yêu cầu mới sau.',
   QUOTA_EXCEEDED: 'Yêu cầu đã chạm giới hạn xử lý cho phép. Hãy kiểm tra trạng thái trước khi tiếp tục.',
-  PROVIDER_RATE_LIMITED: 'Nhà cung cấp đang giới hạn yêu cầu. Hãy kiểm tra trạng thái trước khi tiếp tục.',
-  PROVIDER_TIMEOUT: 'Nhà cung cấp xử lý đã hết thời gian chờ. Hãy kiểm tra trạng thái; chưa thể xác minh kết quả đã lưu.',
-  PROVIDER_NETWORK_ERROR: 'Không kết nối được với nhà cung cấp xử lý. Hãy kiểm tra trạng thái trước khi tiếp tục.',
+  PROVIDER_RATE_LIMITED: 'Lượt xử lý đang tạm giới hạn. Hãy kiểm tra trạng thái trước khi tiếp tục.',
+  PROVIDER_TIMEOUT: 'Yêu cầu xử lý đã hết thời gian chờ. Hãy kiểm tra trạng thái; chưa thể xác minh kết quả đã lưu.',
+  PROVIDER_NETWORK_ERROR: 'Không thể xử lý yêu cầu lúc này. Hãy kiểm tra trạng thái trước khi tiếp tục.',
   STALE_TASK: 'Yêu cầu đã thay đổi. Hãy tải trạng thái mới trước khi tiếp tục.',
   STALE_PROPOSAL: 'Đề xuất đã thay đổi. Hãy kiểm tra bản xem trước mới trước khi xác nhận.',
   UNKNOWN_OUTCOME: 'Chưa xác định được kết quả thao tác. Hãy kiểm tra trạng thái trước khi thử lại.',
@@ -588,9 +589,9 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
                   <summary className="cursor-pointer font-medium text-foreground/90">Cách xử lý thông tin và giới hạn</summary>
                   <div className="mt-3 grid gap-2 border-t border-border/40 pt-3 text-xs leading-relaxed text-muted-foreground">
                     <p>Tin nhắn trong tác vụ được lưu để bạn có thể xem lại, tiếp tục hoặc khôi phục cuộc trò chuyện.</p>
-                    <p>{capabilities.disclosure ?? 'Tin nhắn được dùng trong phiên này để chọn Skill phù hợp.'}</p>
+                    <p>{capabilities.disclosure ?? 'Tin nhắn được dùng để tìm Skill công khai và chuẩn bị đề xuất để bạn xem lại.'}</p>
                     <p>Đề xuất tối đa {capabilities.bounds.skills} Skill. Bạn xem lại và xác nhận trước khi tạo lộ trình trong My Roadmap.</p>
-                    <p>Chế độ hiện tại: {capabilities.providerEnabled ? `${capabilities.provider} · ${capabilities.model ?? 'mô hình đã cấu hình'}` : 'Xử lý kỹ thuật chuẩn hóa'}.</p>
+                    {!capabilities.providerEnabled && <p>Đề xuất được chuẩn bị theo quy tắc học tập có sẵn; bạn sẽ xem lại trước khi xác nhận.</p>}
                   </div>
                 </details>
 
@@ -726,22 +727,44 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
                         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/40 pb-3">
                           <div>
                             <h2 id="operator-preview-heading" className="text-base sm:text-lg font-bold text-foreground">
-                              {task.kind === 'ARCHIVE_CREATED_PLAN' ? 'Kiểm tra yêu cầu lưu trữ' : 'Xem trước đề xuất'}
+                              {task.proposal.append ? 'Kiểm tra nội dung thêm vào My Roadmap' : task.kind === 'ARCHIVE_CREATED_PLAN' ? 'Kiểm tra yêu cầu lưu trữ' : 'Xem trước đề xuất'}
                             </h2>
                             <p className="mt-1 text-xs text-muted-foreground">
-                              {task.kind === 'ARCHIVE_CREATED_PLAN'
+                              {task.proposal.append
+                                ? 'Chỉ các mục dưới đây sẽ được thêm sau khi bạn xác nhận chính xác bản xem trước này.'
+                                : task.kind === 'ARCHIVE_CREATED_PLAN'
                                 ? 'Yêu cầu chỉ áp dụng cho lộ trình do yêu cầu này tạo ra.'
                                 : 'Đề xuất chỉ đọc cho đến khi bạn xác nhận. Mọi chỉnh sửa sẽ được máy chủ xem trước lại.'}
                             </p>
                           </div>
-                          {task.kind === 'GOAL_TO_SKILLS' && (
+                          {task.kind === 'GOAL_TO_SKILLS' && !task.proposal.append && (
                             <span className="rounded-full bg-primary/10 text-primary border border-primary/20 px-3 py-1 text-xs font-semibold">
                               {selectedSkills.length} Skill được chọn
                             </span>
                           )}
                         </div>
 
-                        {task.kind === 'GOAL_TO_SKILLS' && (
+                        {task.proposal.append && (
+                          <Alert>
+                            <AlertTitle>{task.proposal.append.title} · phiên bản {task.proposal.append.revision}</AlertTitle>
+                            <AlertDescription className="grid gap-2">
+                              <p>Skill công khai: <strong>{task.proposal.append.skillTitle}</strong></p>
+                              <p>
+                                Sẽ thêm {task.proposal.append.addedItems.length} mục.
+                                {task.proposal.append.skippedExistingCount > 0
+                                  ? ` ${task.proposal.append.skippedExistingCount} mục đã có sẵn sẽ được giữ nguyên.`
+                                  : ' Không có mục trùng cần bỏ qua.'}
+                              </p>
+                              <ul aria-label="Nội dung sẽ được thêm" className="grid gap-1 border-t border-border/50 pt-2">
+                                {task.proposal.append.addedItems.map((item) => (
+                                  <li key={item.itemId}><span className="font-medium">{item.title}</span><span className="text-muted-foreground"> · {item.groupTitle}</span></li>
+                                ))}
+                              </ul>
+                            </AlertDescription>
+                          </Alert>
+                        )}
+
+                        {task.kind === 'GOAL_TO_SKILLS' && !task.proposal.append && (
                           <>
                             <details className="rounded-xl border border-border/70 bg-muted/10 p-4 text-sm">
                               <summary className="cursor-pointer font-medium">Chỉnh sửa thủ công (tùy chọn)</summary>
@@ -934,7 +957,7 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
                             )}
                             <Button
                               className="rounded-xl font-bold shadow-md shadow-primary/20"
-                              disabled={busy || !!pending || !capabilities?.enabled || taskLookupTerminal || !canConfirmOperatorTask(task, capabilities?.allowApply === true) || task.kind === 'GOAL_TO_SKILLS' && (!previewCatalogComplete || proposalEdited)}
+                              disabled={busy || !!pending || !capabilities?.enabled || taskLookupTerminal || !canConfirmOperatorTask(task, capabilities?.allowApply === true) || task.kind === 'GOAL_TO_SKILLS' && !task.proposal.append && (!previewCatalogComplete || proposalEdited)}
                               loading={busy}
                               onClick={() => command(`/api/learning-operator/tasks/${encodeURIComponent(task.taskId)}/confirm`, {
                                 requestId: newPersonalCommandId(),
@@ -945,7 +968,7 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
                                 effectiveHash: task.proposal!.effectiveHash,
                               })}
                             >
-                              {task.kind === 'ARCHIVE_CREATED_PLAN' ? 'Xác nhận lưu trữ' : 'Xác nhận và lưu lộ trình'}
+                              {task.proposal.append ? 'Xác nhận thêm Skill' : task.kind === 'ARCHIVE_CREATED_PLAN' ? 'Xác nhận lưu trữ' : 'Xác nhận và lưu lộ trình'}
                             </Button>
                           </div>
                         )}

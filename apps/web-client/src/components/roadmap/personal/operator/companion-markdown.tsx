@@ -188,8 +188,22 @@ export function CompanionMarkdown({ text }: { text: string }) {
         if (rawChunk.startsWith('```') && rawChunk.endsWith('```') && rawChunk.length >= 6) {
           const inner = rawChunk.slice(3, -3);
           const firstLineBreak = inner.indexOf('\n');
-          const language = firstLineBreak >= 0 ? inner.slice(0, firstLineBreak).trim() : '';
-          const code = firstLineBreak >= 0 ? inner.slice(firstLineBreak + 1) : inner;
+          let language = '';
+          let code = '';
+
+          if (firstLineBreak >= 0) {
+            language = inner.slice(0, firstLineBreak).trim();
+            code = inner.slice(firstLineBreak + 1);
+          } else if (inner.includes('\\n')) {
+            // Handle F-FORMAT where newlines in code fence are escaped as literal \n
+            const escapedLineBreak = inner.indexOf('\\n');
+            language = inner.slice(0, escapedLineBreak).trim();
+            code = inner.slice(escapedLineBreak + 2).replace(/\\r\\n/g, '\n').replace(/\\n/g, '\n');
+          } else {
+            language = '';
+            code = inner;
+          }
+
           return <CodeBlock key={chunkIdx} code={code} language={language} />;
         }
 

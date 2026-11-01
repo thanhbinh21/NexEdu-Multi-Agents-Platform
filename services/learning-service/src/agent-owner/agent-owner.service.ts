@@ -49,13 +49,14 @@ import {
   type CommandAck,
   type PersonalCommandBoundary,
 } from '../roadmap/personal-roadmap-command.js';
-import type { OwnerArchivePreparation, PersonalRoadmapService } from '../roadmap/personal-roadmap.service.js';
+import type { OwnerArchivePreparation, PersonalRoadmapService, PreparedSkillAppend } from '../roadmap/personal-roadmap.service.js';
 import type { PreparedSkillsCreate, SkillsCreateRecipe } from '../roadmap/personal-roadmap-skills.js';
 
 type ServiceActor = { traceId: string };
 export type AgentOwnerPolicy = Pick<import('../learning-operator/operator-task.service.js').TaskPolicy,
   'enabled' | 'allowApply' | 'version' | 'manifestVersion' | 'profileVersion' | 'taskTtlMs'>;
 type OwnerJournalProof = OperatorProof & { payloadHash: string; ownerEpoch: number };
+type PreparedOwnerEffect = PreparedSkillsCreate | PreparedSkillAppend | OwnerArchivePreparation;
 type PreparedOwnerCommand = {
   recipe: OwnerRecipe;
   preview: OwnerPreparedProposal['preview'];
@@ -94,6 +95,7 @@ function parseProof(value: unknown): OwnerJournalProof | null {
     || typeof value.documentHash !== 'string' || typeof value.initStateHash !== 'string'
     || typeof value.recipeHash !== 'string' || typeof value.effectiveHash !== 'string'
     || typeof value.commandId !== 'string' || typeof value.payloadHash !== 'string'
+    || Object.prototype.hasOwnProperty.call(value, 'sourceRoadmapId') && value.sourceRoadmapId !== null && typeof value.sourceRoadmapId !== 'string'
     || !Number.isSafeInteger(value.ownerEpoch)) return null;
   return value as unknown as OwnerJournalProof;
 }
@@ -153,7 +155,7 @@ export class AgentOwnerService {
     this.assertWritableFence(fence, request.expectedControlEpoch);
     this.assertCurrentPolicy(fence, profile);
     this.assertConsent(fence, profile);
-    if (fence.kind !== (request.recipe.mode === 'SKILLS' ? 'GOAL_TO_SKILLS' : 'ARCHIVE_CREATED_PLAN')) throw operatorError('OUTSIDE_SCOPE', 403);
+    if (fence.kind !== (request.recipe.mode === 'ARCHIVE' ? 'ARCHIVE_CREATED_PLAN' : 'GOAL_TO_SKILLS')) throw operatorError('OUTSIDE_SCOPE', 403);
     const prepared = await this.prepareRecipe(actor.userId, request.recipe, fence.sourceTaskId);
     await this.assertActive(actor);
     const expiresAt = this.commandExpiry(fence);
@@ -261,12 +263,12 @@ export class AgentOwnerService {
 
     let resultProof: OwnerJournalProof | undefined;
     let resultReadback: OperatorReadbackOutcome | undefined;
-    const afterReceipt = async (tx: Prisma.TransactionClient, ack: CommandAck, prepared: PreparedSkillsCreate | OwnerArchivePreparation) => {
+    const afterReceipt = async (tx: Prisma.TransactionClient, ack: CommandAck, prepared: PreparedOwnerEffect) => {
       const proof = await this.persistOwnerProof(tx, fence, command, ack, prepared);
       resultProof = proof;
       resultReadback = this.readbackFromProof(proof, await this.snapshotInTransaction(tx, actor.userId, ack.planId));
     };
-    const boundary = (operation: 'CREATE' | 'ARCHIVE'): PersonalCommandBoundary<PreparedSkillsCreate | OwnerArchivePreparation> => ({
+    const boundary = (operation: 'CREATE' | 'ADD_SKILL' | 'ARCHIVE'): PersonalCommandBoundary<PreparedOwnerEffect> => ({
       beforeTransaction: () => this.assertActive(actor),
       authorize: async (tx, prepared) => {
         const currentFence = await this.lockFence(tx, request.taskId);
@@ -283,6 +285,10 @@ export class AgentOwnerService {
           const skills = prepared as PreparedSkillsCreate;
           if (skills.recipeHash !== currentCommand.recipeHash || skills.effectiveHash !== currentCommand.effectiveHash
             || skills.sourceFingerprint !== currentCommand.sourceFingerprint) throw operatorError('STALE_PROPOSAL');
+        } else if (operation === 'ADD_SKILL') {
+          const append = prepared as PreparedSkillAppend;
+          if (append.recipeHash !== currentCommand.recipeHash || append.effectiveHash !== currentCommand.effectiveHash
+            || append.sourceFingerprint !== currentCommand.sourceFingerprint) throw operatorError('STALE_PROPOSAL');
         } else {
           const archive = prepared as OwnerArchivePreparation;
           const recipe = currentCommand.recipe as unknown as Extract<OwnerRecipe, { mode: 'ARCHIVE' }>;
@@ -304,8 +310,11 @@ export class AgentOwnerService {
     const ack = command.kind === 'SKILLS'
       ? await this.owner.createSkillsWithBoundary(actor.userId, command.recipe as unknown as SkillsCreateRecipe,
         boundary('CREATE') as PersonalCommandBoundary<PreparedSkillsCreate>)
-      : await this.owner.archiveWithBoundary(actor.userId, (command.recipe as unknown as Extract<OwnerRecipe, { mode: 'ARCHIVE' }>).planId,
-        this.archiveInput(command.recipe as unknown as Extract<OwnerRecipe, { mode: 'ARCHIVE' }>), boundary('ARCHIVE') as PersonalCommandBoundary<OwnerArchivePreparation>);
+      : command.kind === 'ADD_SKILL'
+        ? await this.owner.appendSkillWithBoundary(actor.userId, command.recipe as unknown as Extract<OwnerRecipe, { mode: 'ADD_SKILL' }>,
+          boundary('ADD_SKILL') as PersonalCommandBoundary<PreparedSkillAppend>)
+        : await this.owner.archiveWithBoundary(actor.userId, (command.recipe as unknown as Extract<OwnerRecipe, { mode: 'ARCHIVE' }>).planId,
+          this.archiveInput(command.recipe as unknown as Extract<OwnerRecipe, { mode: 'ARCHIVE' }>), boundary('ARCHIVE') as PersonalCommandBoundary<OwnerArchivePreparation>);
     const currentFence = await this.fence(request.taskId);
     const currentCommand = await this.command(currentFence, request.operationId);
     if (currentCommand.state !== 'COMMITTED') {
@@ -423,9 +432,27 @@ export class AgentOwnerService {
     await this.assertActive(actor);
     if (!this.companionContexts) throw operatorError('UNAVAILABLE', 503);
     const resolution = await this.companionContexts.resolveCompanionContexts(actor, request.refs, AbortSignal.timeout(COMPANION_BOUNDS.retrievalTimeoutMs));
-    if (resolution.rejected.length || resolution.contexts.length !== request.refs.length
-      || resolution.contexts.some((context) => context.providerDisposition !== 'LOCAL_ONLY')) throw operatorError('CONTEXT_UNAVAILABLE');
+    if (resolution.rejected.length || resolution.contexts.length !== request.refs.length) throw operatorError('CONTEXT_UNAVAILABLE');
     return ownerResolveContextResultSchema.parse({ contexts: resolution.contexts });
+  }
+
+  async queryUserRoadmaps(actor: TaskActor): Promise<{
+    roadmaps: Array<{
+      id: string;
+      title: string;
+      status: string;
+      revision: number;
+      itemCount: number;
+      updatedAt: string;
+    }>;
+  }> {
+    await this.assertActive(actor);
+    return this.owner.listAgentRoadmapSummaries(actor.userId);
+  }
+
+  async getRoadmapDetail(actor: TaskActor, roadmapId: string) {
+    await this.assertActive(actor);
+    return this.owner.getAgentRoadmapDetail(actor.userId, roadmapId);
   }
 
   private async prepareRecipe(ownerId: string, recipe: OwnerRecipe, sourceTaskId: string | null): Promise<PreparedOwnerCommand> {
@@ -438,6 +465,12 @@ export class AgentOwnerService {
         publicSources: draft.publicSources, impacts: draft.impacts, gaps: draft.gaps }, projection: {
         nativeProjection: draft.projection, publicSources: draft.publicSources, impacts: draft.impacts, gaps: draft.gaps,
       },
+        sourceFingerprint: draft.sourceFingerprint, recipeHash: draft.recipeHash, effectiveHash: draft.effectiveHash,
+        documentHash: draft.documentHash, initStateHash: draft.initStateHash };
+    }
+    if (recipe.mode === 'ADD_SKILL') {
+      const draft = await this.owner.prepareSkillAppend(ownerId, recipe);
+      return { recipe: draft.recipe, preview: draft.preview, projection: draft,
         sourceFingerprint: draft.sourceFingerprint, recipeHash: draft.recipeHash, effectiveHash: draft.effectiveHash,
         documentHash: draft.documentHash, initStateHash: draft.initStateHash };
     }
@@ -467,7 +500,8 @@ export class AgentOwnerService {
   }
 
   private proposalView(fence: AgentOwnerTaskFence, command: AgentOwnerCommand): OwnerPreparedProposal {
-    const preview = command.kind === 'SKILLS' ? this.skillsPreview(command) : this.archivePreview(command);
+    const preview = command.kind === 'SKILLS' ? this.skillsPreview(command)
+      : command.kind === 'ADD_SKILL' ? this.appendSkillPreview(command) : this.archivePreview(command);
     return { taskId: command.taskId, operationId: command.operationId, proposalRevision: command.proposalRevision,
       controlEpoch: fence.controlEpoch, commandId: command.commandId, sourceFingerprint: command.sourceFingerprint,
       recipeHash: command.recipeHash, effectiveHash: command.effectiveHash, documentHash: command.documentHash,
@@ -488,6 +522,11 @@ export class AgentOwnerService {
       changesSinceCreate: stored.changesSinceCreate };
   }
 
+  private appendSkillPreview(command: AgentOwnerCommand): OwnerPreparedProposal['preview'] {
+    const stored = command.projection as unknown as PreparedSkillAppend;
+    return stored.preview;
+  }
+
   private async revalidate(command: AgentOwnerCommand): Promise<void> {
     const fence = await this.fence(command.taskId);
     const prepared = await this.prepareRecipe(command.ownerId, command.recipe as unknown as OwnerRecipe, fence.sourceTaskId);
@@ -496,13 +535,14 @@ export class AgentOwnerService {
   }
 
   private async persistOwnerProof(tx: Prisma.TransactionClient, fence: AgentOwnerTaskFence, command: AgentOwnerCommand,
-    ack: CommandAck, prepared: PreparedSkillsCreate | OwnerArchivePreparation): Promise<OwnerJournalProof> {
+    ack: CommandAck, prepared: PreparedOwnerEffect): Promise<OwnerJournalProof> {
     const plan = await tx.personalRoadmap.findFirst({ where: { id: ack.planId, ownerId: fence.ownerId } });
     if (!plan) throw operatorError('INTEGRITY_FAILURE', 500);
     const progress = await tx.roadmapProgressState.findUnique({ where: { userId: fence.ownerId } });
     const payloadHash = this.nativePayloadHash(fence.ownerId, command);
     const proof: OwnerJournalProof = { ownerId: fence.ownerId, taskId: fence.taskId, operationId: command.operationId, planId: plan.id,
       planRevision: ack.revision, progressRevision: progress?.revision ?? 0, title: plan.title, status: plan.status,
+      sourceRoadmapId: plan.sourceRoadmapId,
       documentHash: personalFingerprint(plan.document), initStateHash: personalFingerprint(plan.learningState),
       recipeHash: command.recipeHash, effectiveHash: command.effectiveHash, commandId: command.commandId, payloadHash,
       ownerEpoch: command.grantControlEpoch ?? fence.controlEpoch };
@@ -670,6 +710,11 @@ export class AgentOwnerService {
 
   private nativePayloadHash(ownerId: string, command: AgentOwnerCommand): string {
     if (command.kind === 'SKILLS') return personalCommandHash(ownerId, 'CREATE', null, command.recipe);
+    if (command.kind === 'ADD_SKILL') {
+      const recipe = command.recipe as unknown as Extract<OwnerRecipe, { mode: 'ADD_SKILL' }>;
+      const prepared = command.projection as unknown as PreparedSkillAppend;
+      return personalCommandHash(ownerId, 'SAVE', recipe.planId, prepared.saveInput);
+    }
     const recipe = command.recipe as unknown as Extract<OwnerRecipe, { mode: 'ARCHIVE' }>;
     return personalCommandHash(ownerId, 'ARCHIVE', recipe.planId, this.archiveInput(recipe));
   }

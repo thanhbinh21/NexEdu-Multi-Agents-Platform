@@ -439,15 +439,23 @@ export class OperatorTaskService {
           throw operatorError('STALE_TASK');
         }
         const revisionMatches = task.taskRevision === validInput.expectedTaskRevision;
+        const ownerCommitted = ack.data.status === 'COMMITTED';
+        const ownerUncertain = ack.data.status === 'INVALIDATED';
         const ownerWonConfirmRace = !revisionMatches && task.taskRevision === Number(validInput.expectedTaskRevision) + 1
           && ['APPLY_QUEUED', 'RUNNING'].includes(task.status) && ['CONFIRMED', 'APPLYING'].includes(committed?.status ?? '')
           && ack.data.status === 'CANCELLED';
         if (!TERMINAL_STATUSES.includes(task.status) && !revisionMatches && !ownerWonConfirmRace) throw operatorError('STALE_TASK');
         const storedControls = operatorJson({ ...controls, ownerControlEpoch: ack.data.controlEpoch, __cancel: { hash, requestId } });
-        if (committed?.status === 'COMMITTED' || TERMINAL_STATUSES.includes(task.status)) {
-          if (committed && committed.status !== 'COMMITTED') await tx.learningOperatorOperation.updateMany({ where: { id: committed.id, status: { in: PENDING_OPERATION_STATUSES } }, data: { status: 'REVOKED' } });
-          if (committed?.status === 'COMMITTED' && task.status !== 'COMPLETED') return tx.learningOperatorTask.update({ where: { id }, data: {
-            controls: storedControls, status: 'PARTIAL', outcome: operatorJson({ status: 'APPLIED_UNVERIFIED', planId: committed.planId }),
+        if (ownerCommitted && committed && committed.status !== 'COMMITTED') {
+          await tx.learningOperatorOperation.updateMany({ where: { id: committed.id, status: { not: 'COMMITTED' } }, data: { status: 'APPLYING' } });
+        } else if (ownerUncertain && committed && !['APPLYING', 'UNKNOWN', 'COMMITTED'].includes(committed.status)) {
+          await tx.learningOperatorOperation.updateMany({ where: { id: committed.id, status: { not: 'COMMITTED' } }, data: { status: 'UNKNOWN' } });
+        }
+        if (committed?.status === 'COMMITTED' || ownerCommitted || ownerUncertain || TERMINAL_STATUSES.includes(task.status)) {
+          if (!ownerCommitted && !ownerUncertain && committed && committed.status !== 'COMMITTED') await tx.learningOperatorOperation.updateMany({ where: { id: committed.id, status: { in: PENDING_OPERATION_STATUSES } }, data: { status: 'REVOKED' } });
+          if ((committed?.status === 'COMMITTED' || ownerCommitted || ownerUncertain) && task.status !== 'COMPLETED') return tx.learningOperatorTask.update({ where: { id }, data: {
+            controls: storedControls, status: 'PARTIAL', outcome: operatorJson({ status: 'APPLIED_UNVERIFIED',
+              ...(typeof committed?.planId === 'string' ? { planId: committed.planId } : {}) }),
             taskRevision: { increment: 1 }, leaseToken: { increment: 1 }, workerSlot: null, leaseUntil: null, segmentStartedAt: null,
             metadataExpiresAt: this.metadataExpiry(task, new Date()),
           } });

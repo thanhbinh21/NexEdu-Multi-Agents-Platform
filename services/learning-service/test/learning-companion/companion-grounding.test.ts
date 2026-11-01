@@ -489,6 +489,22 @@ describe('Companion published retrieval', () => {
     expect(answer.blocks).toEqual([{ text: expect.any(String), evidence: 'GENERAL', citationRefs: [] }]);
   });
 
+  it('withholds context citations in the inactive Item-only projector without querying Item sources', async () => {
+    const refId = 'f25f948a-c253-4f20-9dde-2c4efbf9695e';
+    const bundle: CompanionKnowledgeBundle = { query: 'Roadmap', retrievalReason: 'MATCH', relatedResources: [], passages: [{
+      refId, target: { kind: 'CONTEXT', ref: { kind: 'MY_ROADMAP', id: '140cae56-67e5-4d50-a550-d3f4b3754549' }, fingerprint: 'a'.repeat(64) },
+      locator: 'context', text: 'Canonical roadmap context', contentHash: 'a'.repeat(64), retrievedAt: '2026-11-01T00:00:00.000Z',
+      access: 'PUBLIC', providerUseEligible: true,
+    }] };
+    const result = await projectCompanionAnswer({ groundingStatus: 'GROUNDED', blocks: [{
+      text: 'Context claim', evidence: 'GROUNDED', citationRefs: [refId],
+    }] }, bundle, new AbortController().signal);
+    expect(result.supportingSources).toEqual([]);
+    expect(result.blocks[0]?.evidence).toBe('GENERAL');
+    expect(courseRoadmapClient.getPublicRoadmapCatalog).not.toHaveBeenCalled();
+    expect(courseRoadmapClient.getPublicRoadmapItem).not.toHaveBeenCalled();
+  });
+
   it('rejects model supplied cards and unknown refs before projection', async () => {
     const bundle: CompanionKnowledgeBundle = { query: 'SQL', retrievalReason: 'NO_MATCH', passages: [], relatedResources: [] };
     await expect(projectCompanionAnswer({

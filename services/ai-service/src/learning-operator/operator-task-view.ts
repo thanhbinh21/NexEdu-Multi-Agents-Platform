@@ -6,6 +6,7 @@ import {
   operatorReasonClaimSchema,
   operatorTaskKindSchema,
   operatorTaskStatusSchema,
+  ownerPreparedProposalSchema,
   validatePersonalRoadmapDocument,
   type OperatorTaskMessage,
   type OperatorTaskOutcome,
@@ -98,6 +99,11 @@ export function operatorTaskView(
     operationStatus: databaseEnum(operatorOperationStatusSchema, op.status),
     ...(typeof projection.title === 'string' ? { title: projection.title } : {}),
     ...(typeof projection.status === 'string' ? { status: projection.status } : {}),
+    ...(projection.append !== undefined ? (() => {
+      const parsed = ownerPreparedProposalSchema.shape.preview.safeParse(projection.append);
+      if (!parsed.success || parsed.data.kind !== 'ADD_SKILL') throw operatorError('INTEGRITY_FAILURE', 500);
+      return { append: parsed.data };
+    })() : {}),
     ...(typeof projection.sourceRoadmapId === 'string' || projection.sourceRoadmapId === null ? { sourceRoadmapId: projection.sourceRoadmapId } : {}),
     ...(projection.document !== undefined && validatePersonalRoadmapDocument(projection.document).errors.length === 0
       ? { document: projection.document as unknown as PersonalRoadmapDocument } : {}),

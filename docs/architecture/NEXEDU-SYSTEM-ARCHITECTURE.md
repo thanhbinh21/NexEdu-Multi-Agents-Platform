@@ -1,12 +1,14 @@
-# NexEdu — System Architecture Reference (Architecture Direction V2)
+# NexEdu — System Architecture Reference
 
-> **NexEdu System Architecture Reference — FINAL**  
-> **Technical review & PO direction reconciliation:** 30/10/2026 · V2, final refinement.  
+**Final bounded acceptance ? 2026-11-01:** G1 remains **PARTIAL**. The final single-worker Playwright batch finished **2 PASS / 1 FAIL**: real native append preview ? UI confirmation ? receipt/readback/replay/duplicate/cancel PASS; bounded Gemini CHAT grounding and exact owned-roadmap Docker APPEND decisions PASS (2/2; READ already passed in the initial run). Synthetic UI recovery still FAIL: expected safe message after action 503 was not visible; behavior versus assertion is not yet isolated. Fresh Web `tsc --noEmit` also PASS after the clean-cache runtime. Earlier pending recheck/cache statements are historical; no model change is justified by this sample. Remaining crash/uncertainty, old-writer/rollback, final container/drain/outage and fixed-workload qualification evidence still prevents technical closure. Stop remediation at this checkpoint per PO direction; see G1 Final Review for exact evidence and limits. No additional live calls, new stage, commit/push/deploy or business-data reset.
+
+> **NexEdu System Architecture Reference — FINAL**
+> **Technical review & PO direction reconciliation:** 30/10/2026 · the system architecture reference, final refinement.
 > **Vai trò chính thức:** blueprint định hướng toàn hệ thống, kế thừa ARCHITECTURE IDEA REFERENCE — FINAL; làm cơ sở chọn các hạng mục riêng. Không phải Implementation Plan, ADR phê duyệt hoặc product roadmap thứ hai. FINAL chốt bản tham khảo, không xác nhận target đã chạy hay cấp quyền triển khai.
 
 ## 1. Authority và giới hạn bằng chứng
 
-[Master Product Plan](../roadmap/MASTER-PRODUCT-PLAN.md), nhất là §0/§10/§11, tiếp tục là authority về product direction, phase và authorization. **Chỉ đạo PO trong lượt refinement 30/10/2026 chốt các đích kiến trúc tại §1.1** và thay cách phân loại “conditional/research” của bản V2 trước đó đối với chính các đích này. V2 ghi nhận quyết định đó, không tự trở thành ADR phê duyệt implementation hoặc thay đổi trạng thái phase. ADR hiện có bảo vệ domain invariants; source/config xác định hiện trạng, runtime mới chứng minh behavior đang chạy. Nếu ADR/source chưa phản ánh topology đích, ghi migration gap và cần formalize contract/ADR khi task triển khai được authorize; không dùng gap đó để mở lại quyết định PO.
+[Master Product Plan](../roadmap/MASTER-PRODUCT-PLAN.md), nhất là §0/§10/§11, tiếp tục là authority về product direction, phase và authorization. **Chỉ đạo PO trong lượt refinement 30/10/2026 chốt các đích kiến trúc tại §1.1** và thay cách phân loại “conditional/research” của bản the system architecture reference trước đó đối với chính các đích này. the system architecture reference ghi nhận quyết định đó, không tự trở thành ADR phê duyệt implementation hoặc thay đổi trạng thái phase. ADR hiện có bảo vệ domain invariants; source/config xác định hiện trạng, runtime mới chứng minh behavior đang chạy. Nếu ADR/source chưa phản ánh topology đích, ghi migration gap và cần formalize contract/ADR khi task triển khai được authorize; không dùng gap đó để mở lại quyết định PO.
 
 - **CURRENT:** hiện diện trong source/config đối chiếu ngày review; không có nghĩa đã deploy production hoặc live PASS trong lượt này.
 - **GAP / RISK:** vấn đề thấy trong source hoặc failure mode cần cân nhắc; ghi rõ nếu chưa đo để kết luận đang xảy ra.
@@ -18,7 +20,7 @@
 
 **G1 review update — 30/10/2026:** CURRENT có bảy backend owners, gồm AI Service độc lập. G1 đã có fresh development source/test/database/Redis/browser evidence và regression fixes; phạm vi chính xác, failures và phần chưa kiểm chứng tại [Final Review & Closure](../testing/G1-FINAL-REVIEW-CLOSURE-2026-10-30.md). **G1 PARTIAL**, chưa production qualification/PO UAT. Các mô tả review doc-only sau đây ghi lại lượt thiết kế trước implementation, không override source/runtime mới.
 
-Lượt G1–G6 chỉ chỉnh V2 và lập một G1 Master Implementation Plan theo yêu cầu PO; không sửa source/ENV/database/migration, commit/deploy hoặc mở implementation. Không tạo V3/report hoặc thêm plan ngoài G1. Những lượt đọc tham khảo sau không tự authorize tạo artifact hay triển khai.
+Lượt G1–G6 chỉ chỉnh the system architecture reference và lập một G1 Master Implementation Plan theo yêu cầu PO; không sửa source/ENV/database/migration, commit/deploy hoặc mở implementation. Không tạo V3/report hoặc thêm plan ngoài G1. Những lượt đọc tham khảo sau không tự authorize tạo artifact hay triển khai.
 
 ### 1.1. Quyết định PO đã chốt và quyền tối ưu kỹ thuật
 
@@ -76,7 +78,7 @@ Tên chính xác lấy từ shared Kafka contracts. Bảng không khẳng địn
 | learning.completion.decided.v1 / learning.certificate.issued.v1 | Learning outbox → Notification events group | Thông báo theo owner fact |
 | learning.qa.question.created.v1 / learning.qa.answer.created.v1 | Learning outbox → Notification events group | Delivery không buộc owner request chờ |
 
-**Source/ADR naming conflict:** ADR-007 nhắc learning.enrollment.created.v2, nhưng TOPICS.ENROLLMENT_CREATED hiện là learning.enrollment.created. V2 ghi tên wire trong source, giữ invariant payload pin course_version_id; không tự đổi topic/schema version hoặc suy ADR đã migrate consumer. Khi đổi contract cần quyết định compatibility/replay riêng.
+**Source/ADR naming conflict:** ADR-007 nhắc learning.enrollment.created.v2, nhưng TOPICS.ENROLLMENT_CREATED hiện là learning.enrollment.created. the system architecture reference ghi tên wire trong source, giữ invariant payload pin course_version_id; không tự đổi topic/schema version hoặc suy ADR đã migrate consumer. Khi đổi contract cần quyết định compatibility/replay riêng.
 
 Auth/Payment còn **notification-intent outbox gửi internal HTTP**, không phải mọi notification đi Kafka. Learning persist DLQ; Payment sở hữu failed outbox/requeue; Notification có replay handlers/API. Shared helpers không có nghĩa mọi topic cùng retry chain/quyền replay.
 
@@ -505,7 +507,7 @@ S3/R2 hoặc self-host PostgreSQL chỉ nghiên cứu khi có yêu cầu/cost/li
 | R2/S3 cho object workloads | Storage/egress/lifecycle/IAM khi use case thay đổi | Existing S3 adapter không live PASS, R2 constructor/endpoint/signing chưa qualified; [R2 compatibility](https://developers.cloudflare.com/r2/api/s3/api/) không đủ mọi S3 features, [presigned URLs](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-presigned-url.html) không thay entitlement. Không tự có transcoding tương đương Cloudinary |
 | DB replicas/sharding/self-host | Capacity/compliance/cost khi Neon không đáp ứng yêu cầu đã đo | Ops backup/security/upgrade/restore, extension/export/migration compatibility; không bắt self-host chỉ để demo Docker |
 
-Nếu được quyết định riêng sau này, migration giữ canonical refs/checksum/access classification/historical data, bounded cutover/rollback; không triển khai upgrades chỉ vì tên công nghệ xuất hiện trong V2.
+Nếu được quyết định riêng sau này, migration giữ canonical refs/checksum/access classification/historical data, bounded cutover/rollback; không triển khai upgrades chỉ vì tên công nghệ xuất hiện trong the system architecture reference.
 
 ### 7.4. D5 — Deployment Topology — full TARGET; G1 không Kafka AI workers
 
@@ -644,7 +646,7 @@ flowchart TB
 
 ## 9. Trade-offs và giới hạn thiết kế
 
-Quyết định cố định nằm tại §1.1; V2 không mở lại chúng. Những trade-offs Agent phải giải khi chọn implementation:
+Quyết định cố định nằm tại §1.1; the system architecture reference không mở lại chúng. Những trade-offs Agent phải giải khi chọn implementation:
 
 - Independent deploy/scale đổi lấy network latency, contract compatibility và ops cost; đo scoped baseline, không coi microservices tự nhanh hơn monolith.
 - Provider centralization có secret/availability blast radius; dùng per-capability scopes/bulkheads và shared admission, không cấp key lại cho caller khi lỗi.
@@ -676,7 +678,7 @@ Các Agent sau tối ưu trong ranh giới này và roadmap §11. Strategic obst
 
 Links kỹ thuật chính thức ở trên đã đọc để kiểm semantics, không xác minh account/plan/billing/server version NexEdu. Trang vendor thay đổi, recheck trước áp dụng; không dùng Free Tier/giá/limits cũ làm contract.
 
-Với task cụ thể, tái kiểm source/config/runtime để chọn thiết kế và migration phù hợp, không phân tích lại các đích PO STRATEGIC TARGET. KEEP áp dụng cho owner/invariant/implementation vẫn phù hợp, không dùng để giữ AI provider trong Learning/Course thay target tập trung. Lựa chọn kỹ thuật cần owner/alternatives/readiness/measured benefit/failure-recovery/cost/migration-rollback; thay đổi đích cần PO quyết định mới. V2 không tự authorize implementation/provider calls/real money/human study/production/phase closure.
+Với task cụ thể, tái kiểm source/config/runtime để chọn thiết kế và migration phù hợp, không phân tích lại các đích PO STRATEGIC TARGET. KEEP áp dụng cho owner/invariant/implementation vẫn phù hợp, không dùng để giữ AI provider trong Learning/Course thay target tập trung. Lựa chọn kỹ thuật cần owner/alternatives/readiness/measured benefit/failure-recovery/cost/migration-rollback; thay đổi đích cần PO quyết định mới. the system architecture reference không tự authorize implementation/provider calls/real money/human study/production/phase closure.
 
 Development accounts/fixtures chứng minh correctness/permissions/recovery/performance trong phạm vi đo. Human usefulness/reviewer workload/SLA/learning effectiveness/WTP vẫn **HUMAN VALIDATION PENDING** khi chưa study được authorize; không yêu cầu người thật để hoàn thành technical task độc lập. Real settlement cần evidence riêng.
 
@@ -715,7 +717,7 @@ Các mục này **không mở lại** AI độc lập/central provider/Kafka/Red
 
 | Cần quyết định khi chọn scope | RECOMMENDED default để thẩm định | Ảnh hưởng |
 |---|---|---|
-| Workload/SLO và recovery objective | Tách interactive API/chat, async task completion và notification convergence; fixed dataset/request mix, stepwise concurrency; freeze p95/error/lag/backlog drain targets và RTO/RPO trước acceptance | Sizing pools/workers/Redis/Kafka, timeout và cost; chưa có numeric SLA cam kết trong V2 |
+| Workload/SLO và recovery objective | Tách interactive API/chat, async task completion và notification convergence; fixed dataset/request mix, stepwise concurrency; freeze p95/error/lag/backlog drain targets và RTO/RPO trước acceptance | Sizing pools/workers/Redis/Kafka, timeout và cost; chưa có numeric SLA cam kết trong the system architecture reference |
 | Provider/cost/data-use envelope | Free-only và existing consent/purpose limits giữ nguyên cho đến khi explicit approval mới; test fixture lane trước live lane, no private-context expansion mặc định | Không tự mở paid budget/provider tools/private study/media/STT vì target hỗ trợ chúng |
 | Phạm vi workflow đầu tiên và quyền action | Ưu tiên public-catalog evidence → critique → PersonalRoadmap preview/confirm; Agent 2 roles là implementation proposal, không phải product capability đã release | Owner fields/tools/source-use và human acceptance scope; không mở grading/publish/payment action |
 | Môi trường rollout/data migration | Development trước; production/shared data, real-money/provider calls và downtime window chỉ theo authorization riêng | Cutover writer/cohorts/key rotation/backup/rollback, không reset data để thuận test |
@@ -724,3 +726,11 @@ Các mục này **không mở lại** AI độc lập/central provider/Kafka/Red
 Agent được tự đề xuất API names/DTO, OTel backend/instrumentation, worker grouping, bounded retry/circuit defaults, Redis split policy và Agent 2 role/tool implementation dựa source/budget; đưa ra concrete reviewable choice khi cần approval thay vì hỏi lại các strategic targets. Human usefulness/learning effectiveness vẫn HUMAN VALIDATION PENDING; fixture acceptance không đóng human/provider-money/production gates.
 
 **Disposition: NexEdu System Architecture Reference — FINAL.** CURRENT → TARGET, communication/data/security boundaries, năm sơ đồ có nhãn G1/full TARGET, Agent 1–2 workflow, acceptance và G1–G6 dependencies đã được mô tả để PO đánh giá kiến trúc tổng thể rồi chọn từng bundle. Đây là bản tham khảo định hướng, chưa là ADR/implementation approval, chưa xác nhận target đã chạy hay runtime/load PASS.
+
+## G1 execution reconciliation -> 2026-10-31
+
+**Final stabilization continuation — 2026-11-01:** Companion must expose explicit model tool contracts for answering, reading owned My Roadmaps and proposing create/append actions. AI validates candidate IDs supplied by owner/public projections; it cannot execute a model-selected write directly. Native Skill append reuses Learning's PersonalRoadmap SAVE/CAS/idempotency and owner fence/confirmation/proof/readback boundary. Learning sends only allowlisted canonical context and safe append deltas to AI, keeping private notes/items/URLs/learning state local. Shared Redis, centralized provider authority and separate AI Neon remain unchanged. Implementation and runtime acceptance are distinct; G1 remains PARTIAL until the existing A–G gates have evidence, with no G2–G6 authorization.
+
+This file is the sole overall system architecture authority; no separate V2/V3 document exists. Master Product Plan retains product/phase authority; ADRs retain domain invariants. G1 implementation is governed exclusively by [G1 Master Plan section 13](../superpowers/plans/2026-10-30-nexedu-g1-agent-1-ai-service-master-plan.md#13-active-g1-remediation-execution--2026-10-31), incorporating R01-R10, remediation WP0-WP4 and gates A-G. Earlier doc-only restrictions describe dated reviews, not the current PO implementation authorization.
+
+Current G1: separate AI DB/provider authority and keyless owner fa-ades exist; technical acceptance remains PARTIAL. Redis topology must follow measured endpoint/capacity/eviction evidence; no per-service Redis mandate. Input TPM, method-specific quota and spending safety are separate; no artificial learner chat caps or quota evasion. Requested own My Roadmap context is allowed with owner authorization/minimization and purpose-specific consent, without repeated confirmation. LOCAL_ONLY protects disallowed material. G2-G6 remain roadmap targets, not opened work.

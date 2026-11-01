@@ -90,7 +90,7 @@ describe.skipIf(!enabled)('durable Redis quota recovery with the AI owner databa
     const service = new AiCapabilityService(prisma!, registry as any, {} as any, {} as any);
     const recovery = async () => (service as any).recoverQuota(pool, window);
     const limits = { rpm: 2, tpm: 250_000, rpd: 20 };
-    const makeAdmission = (attemptId: string): GeminiQuotaAdmission => ({ attemptId, projectId, model, limits, reservedTokens: 10, nowMs, recover: recovery });
+    const makeAdmission = (attemptId: string): GeminiQuotaAdmission => ({ attemptId, projectId, model, limits, reservedTokens: 5, nowMs, recover: recovery });
     const firstStore = new RedisGeminiQuotaStore();
     const secondStore = new RedisGeminiQuotaStore();
 
@@ -109,7 +109,7 @@ describe.skipIf(!enabled)('durable Redis quota recovery with the AI owner databa
     const anotherRestart = new RedisGeminiQuotaStore();
     await expect(anotherRestart.reserveCall(makeAdmission(randomUUID()))).resolves.toEqual({ reserved: false, reason: 'RPM_EXCEEDED' });
     expect(await client!.get(minuteKeys[0]!)).toBe('2');
-    expect(await client!.get(minuteKeys[1]!)).toBe('20');
+    expect(await client!.get(minuteKeys[1]!)).toBe('10');
     expect(await client!.get(dayKey)).toBe('2');
   });
 });

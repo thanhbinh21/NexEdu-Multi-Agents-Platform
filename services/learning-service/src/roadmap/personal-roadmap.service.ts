@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { isCareerSkillSelections } from '@lms/types';
 import { Injectable } from '@nestjs/common';
 import { careerCatalogFingerprint, creatorSelectorKey, normalizePersonalRoadmapTitle, normalizeSkillSupportLabel, personalPlacementId, personalRoadmapProgressSummary, personalRoadmapWarnings, suggestPersonalRoadmapTitle, validatePersonalResourceSelections, validatePersonalRoadmapDocument } from '@lms/types';
-import type { AdminSkillSupportRequestPage, AdminSkillSupportRequestView, PersonalItemRef, PersonalProgressView, PersonalRoadmapCommandAck, PersonalRoadmapCreateComposition, PersonalRoadmapCreateInput, PersonalRoadmapDocument, PersonalRoadmapExpectedMapping, PersonalRoadmapItemView, PersonalRoadmapLegacyPreview, PersonalRoadmapLegacySource, PersonalRoadmapListQuery, PersonalRoadmapListResult, PersonalRoadmapPreview, PersonalRoadmapPreviewInput, PersonalRoadmapProgressInput, PersonalRoadmapSaveInput, PersonalRoadmapView, Roadmap, RoadmapCatalogSnapshot, RoadmapProgressStatus, SkillSupportRequestInput, SkillSupportRequestListQuery, SkillSupportRequestStatus, SkillSupportRequestTriageInput, SkillSupportRequestView } from '@lms/types';
+import type { AdminSkillSupportRequestPage, AdminSkillSupportRequestView, OwnerPreparedProposal, OwnerRecipe, PersonalItemRef, PersonalProgressView, PersonalRoadmapCommandAck, PersonalRoadmapCreateComposition, PersonalRoadmapCreateInput, PersonalRoadmapDocument, PersonalRoadmapExpectedMapping, PersonalRoadmapItemView, PersonalRoadmapLegacyPreview, PersonalRoadmapLegacySource, PersonalRoadmapListQuery, PersonalRoadmapListResult, PersonalRoadmapPreview, PersonalRoadmapPreviewInput, PersonalRoadmapProgressInput, PersonalRoadmapSaveInput, PersonalRoadmapView, Roadmap, RoadmapCatalogSnapshot, RoadmapProgressStatus, SkillSupportRequestInput, SkillSupportRequestListQuery, SkillSupportRequestStatus, SkillSupportRequestTriageInput, SkillSupportRequestView } from '@lms/types';
 import type { Prisma } from '../generated/prisma/index.js';
 import type { CommandAck, PersonalCommandBoundary } from './personal-roadmap-command.js';
 import type { PreparedSkillsCreate, SkillsCreateRecipe, SkillsCreateDraftInput } from './personal-roadmap-skills.js';
@@ -11,14 +11,31 @@ import { getPublicRoadmapCatalog, getPublicRoadmapItem } from './course-roadmap-
 import { MAX_REVISION, PERSONAL_UUID, PersonalRoadmapError, lockPersonalPlan, personalCommandHash, personalFingerprint, personalRecord, requirePersonalRevision, runPersonalCommand } from './personal-roadmap-command.js';
 import { composePersonalLegacy, personalLegacyPreview, readPersonalLegacy, type PersonalLegacyKind } from './personal-roadmap-legacy.js';
 import { blankPersonalDocument, clonePersonalTemplate, personalOrigin, reconcilePersonalDocument } from './personal-roadmap-structure.js';
-import { composePersonalSkills, resolvePersonalSkills, prepareSkillsCreate } from './personal-roadmap-skills.js';
+import { appendSkillRoadmapDocument, composePersonalSkills, resolvePersonalSkills, prepareSkillsCreate } from './personal-roadmap-skills.js';
 
 type Row = Record<string, any>;
 export interface OwnerArchivePreparation { planId: string; title: string; revision: number; status: string }
 type ResourceSelection = NonNullable<PersonalRoadmapDocument['resourceSelections']>[number];
 type ResourceSelectionHistory = Map<string, { itemId: string; selection: ResourceSelection }>;
 type ResourceSelectionEvent = { kind: 'ARCHIVE'; itemId: string; selection: ResourceSelection } | { kind: 'RESTORE'; selectionId: string };
-type PersonalSavePrepared = { catalog: RoadmapCatalogSnapshot | null; visibleItems: Set<string> | null; selectionHistory: ResourceSelectionHistory };
+export type PersonalRoadmapSavePreparation = { catalog: RoadmapCatalogSnapshot | null; visibleItems: Set<string> | null; selectionHistory: ResourceSelectionHistory };
+export type PreparedSkillAppend = {
+  recipe: Extract<OwnerRecipe, { mode: 'ADD_SKILL' }>;
+  recipeHash: string;
+  sourceFingerprint: string;
+  skillSourceFingerprint: string;
+  projection: { title: string; status: 'ACTIVE'; revision: number; sourceRoadmapId: string | null; document: PersonalRoadmapDocument; learningState: unknown };
+  effectiveHash: string;
+  documentHash: string;
+  initStateHash: string;
+  sourceDocumentHash: string;
+  sourceLearningStateHash: string;
+  sourceProgressRevision: number;
+  saveInput: { commandId: string; expectedRevision: number; title: string; document: PersonalRoadmapDocument;
+    originRequests: NonNullable<PersonalRoadmapSaveInput['originRequests']> };
+  preview: Extract<OwnerPreparedProposal['preview'], { kind: 'ADD_SKILL' }>;
+};
+type PersonalSavePrepared = PersonalRoadmapSavePreparation;
 const statuses = new Set<RoadmapProgressStatus>(['NOT_STARTED', 'LEARNING', 'REVIEWED', 'COMPLETED']);
 const json = (value: unknown) => value as Prisma.InputJsonValue;
 const object = (value: unknown): value is Record<string, unknown> => personalRecord(value);
@@ -56,6 +73,48 @@ const DEFAULT_MESSAGES: Record<string, string> = {
 };
 const err = (code: string, status: number, message: string, data?: unknown) => new PersonalRoadmapError(code, status, message === 'The request could not be completed' ? DEFAULT_MESSAGES[code] ?? message : message, data);
 function documentOf(row: Row): PersonalRoadmapDocument { return row.document as unknown as PersonalRoadmapDocument; }
+function publicCanonicalItems(catalog: RoadmapCatalogSnapshot) {
+  const publicIds = new Set(catalog.dataset.roadmaps
+    .filter(roadmap => roadmap.status === 'PREVIEW' || roadmap.status === 'SUPPORTED')
+    .flatMap(roadmap => roadmap.placements.map(placement => placement.itemId)));
+  return new Map(catalog.dataset.items.filter(item => publicIds.has(item.id)).map(item => [item.id, item]));
+}
+export function countPublicCanonicalItems(document: Pick<PersonalRoadmapDocument, 'placements'>, catalog: RoadmapCatalogSnapshot) {
+  const publicItems = publicCanonicalItems(catalog);
+  return new Set(document.placements.flatMap(placement => placement.ref.kind === 'CANONICAL' && publicItems.has(placement.ref.itemId)
+    ? [placement.ref.itemId] : [])).size;
+}
+export function projectAgentRoadmapDetail(plan: { id: string; title: string; status: string; revision: number; document: PersonalRoadmapDocument }, catalog: RoadmapCatalogSnapshot) {
+  const items = publicCanonicalItems(catalog);
+  const groupsById = new Map(plan.document.groups.map(group => [group.id, group]));
+  const includedPlacements = plan.document.placements.filter(placement => placement.ref.kind === 'CANONICAL'
+    && items.has(placement.ref.itemId) && groupsById.has(placement.groupId));
+  const placementItems = new Map(includedPlacements.flatMap(placement => {
+    if (placement.ref.kind !== 'CANONICAL') return [];
+    const item = items.get(placement.ref.itemId);
+    return item ? [[placement.id, item] as const] : [];
+  }));
+  const includedGroupIds = new Set(includedPlacements.map(placement => placement.groupId));
+  const groups = plan.document.groups.filter(group => includedGroupIds.has(group.id))
+    .sort((a, b) => a.order - b.order || a.id.localeCompare(b.id))
+    .map(group => ({ title: group.title, order: group.order }));
+  const projectedItems = includedPlacements
+    .sort((a, b) => a.order - b.order || a.id.localeCompare(b.id))
+    .flatMap(placement => {
+      if (placement.ref.kind !== 'CANONICAL') return [];
+      const item = items.get(placement.ref.itemId);
+      const group = groupsById.get(placement.groupId);
+      if (!item || !group) return [];
+      const prerequisites = [...new Set(plan.document.relations
+        .filter(relation => relation.type === 'PREREQUISITE' && relation.toPlacementId === placement.id)
+        .flatMap(relation => {
+          const prerequisite = placementItems.get(relation.fromPlacementId);
+          return prerequisite ? [prerequisite.id] : [];
+        }))].map(itemId => ({ itemId, title: items.get(itemId)!.title }));
+      return [{ itemId: item.id, title: item.title, summary: item.summary, groupTitle: group.title, order: placement.order, prerequisites }];
+    });
+  return { id: plan.id, title: plan.title, status: plan.status, revision: plan.revision, groups, items: projectedItems };
+}
 function selectionHistoryFromCommands(rows: unknown[]): ResourceSelectionHistory {
   const history: ResourceSelectionHistory = new Map();
   const ordered = rows.map((row, index) => ({ row, index, revision: object(row) && object(row.result) && Number.isSafeInteger(row.result.revision) ? Number(row.result.revision) : Number.MAX_SAFE_INTEGER }))
@@ -212,6 +271,51 @@ export class PersonalRoadmapService {
     return prepareSkillsCreate(catalog ?? await getPublicRoadmapCatalog(), input);
   }
 
+  async prepareSkillAppend(actor: string, recipe: Extract<OwnerRecipe, { mode: 'ADD_SKILL' }>): Promise<PreparedSkillAppend> {
+    this.requireActor(actor); this.requirePlanId(recipe.planId);
+    const snapshot = await this.readVerificationSnapshot(actor, recipe.planId);
+    if (snapshot.status !== 'ACTIVE' || snapshot.planRevision !== recipe.expectedRevision) throw err('REVISION_CONFLICT', 409, 'The request could not be completed');
+    return this.composeSkillAppend(snapshot, await getPublicRoadmapCatalog(), recipe);
+  }
+
+  private async composeSkillAppend(snapshot: Awaited<ReturnType<PersonalRoadmapService['readVerificationSnapshot']>>,
+    catalog: RoadmapCatalogSnapshot, recipe: Extract<OwnerRecipe, { mode: 'ADD_SKILL' }>): Promise<PreparedSkillAppend> {
+    const source = catalog.dataset.roadmaps.find(roadmap => roadmap.id === recipe.skillRoadmapId && roadmap.kind === 'SKILL_BASED'
+      && ['PREVIEW', 'SUPPORTED'].includes(roadmap.status));
+    if (!source) throw err('SOURCE_CHANGED', 409, 'The request could not be completed');
+    const selection = { id: source.id, label: source.title, priority: 'MUST' as const, catalogRef: { kind: 'ROADMAP' as const, id: source.id } };
+    const skills = await prepareSkillsCreate(catalog, { commandId: recipe.commandId, skills: [selection] });
+    if (skills.gaps.length) throw err('UNSUPPORTED_COVERAGE', 409, 'The request could not be completed');
+    const appended = appendSkillRoadmapDocument(snapshot.document, skills.projection.document, catalog.dataset, recipe.commandId);
+    if (!appended.addedItems.length) throw err('ALREADY_PRESENT', 409, 'The request could not be completed');
+    const projection = { title: snapshot.title, status: 'ACTIVE' as const, revision: snapshot.planRevision + 1,
+      sourceRoadmapId: snapshot.sourceRoadmapId, document: appended.document, learningState: snapshot.learningState };
+    const sourceDocumentHash = personalFingerprint(snapshot.document);
+    const sourceLearningStateHash = personalFingerprint(snapshot.learningState);
+    const sourceFingerprint = personalFingerprint({ planId: snapshot.planId, title: snapshot.title, status: snapshot.status,
+      revision: snapshot.planRevision, sourceRoadmapId: snapshot.sourceRoadmapId, sourceDocumentHash,
+      sourceLearningStateHash, progressRevision: snapshot.progressRevision, skillSourceFingerprint: skills.sourceFingerprint });
+    const recipeHash = personalFingerprint(recipe);
+    const saveDocument = structuredClone(projection.document);
+    const originRequests = appended.addedItems.map(item => {
+      const placement = saveDocument.placements.find(candidate => candidate.ref.kind === 'CANONICAL' && candidate.ref.itemId === item.itemId);
+      if (!placement?.origin) throw err('SOURCE_CHANGED', 409, 'The request could not be completed');
+      const origin = placement.origin;
+      delete placement.origin;
+      return { placementId: placement.id, roadmapId: origin.roadmapId, sourcePlacementId: origin.placementId };
+    });
+    return {
+      recipe, recipeHash, sourceFingerprint, skillSourceFingerprint: skills.sourceFingerprint, projection,
+      effectiveHash: personalFingerprint({ sourceFingerprint, projection }), documentHash: personalFingerprint(projection.document),
+      initStateHash: personalFingerprint(projection.learningState), sourceDocumentHash, sourceLearningStateHash,
+      sourceProgressRevision: snapshot.progressRevision,
+      saveInput: { commandId: recipe.commandId, expectedRevision: recipe.expectedRevision, title: projection.title,
+        document: saveDocument, originRequests },
+      preview: { kind: 'ADD_SKILL', planId: snapshot.planId, title: snapshot.title, revision: snapshot.planRevision,
+        skillRoadmapId: source.id, skillTitle: source.title, addedItems: appended.addedItems, skippedExistingCount: appended.skippedExistingCount },
+    };
+  }
+
   async createSkillsWithBoundary(actor: string, recipe: SkillsCreateRecipe, boundary: PersonalCommandBoundary<PreparedSkillsCreate>): Promise<CommandAck> {
     return this.createCommand(actor, recipe, boundary);
   }
@@ -290,6 +394,30 @@ export class PersonalRoadmapService {
     const [rows, total] = await Promise.all([this.prisma.personalRoadmap.findMany({ where, orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }], skip: (page - 1) * pageSize, take: pageSize,
       select: { id: true, title: true, status: true, sourceRoadmapId: true, revision: true, createdAt: true, updatedAt: true, archivedAt: true } }), this.prisma.personalRoadmap.count({ where })]);
     return { entries: rows.map(row => this.listEntry(row)), total, page, pageSize };
+  }
+
+  async listAgentRoadmapSummaries(actor: string) {
+    this.requireActor(actor);
+    const rows = await this.prisma.personalRoadmap.findMany({ where: { ownerId: actor, status: 'ACTIVE' },
+      orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
+      select: { id: true, title: true, status: true, revision: true, updatedAt: true, document: true } });
+    if (!rows.length) return { roadmaps: [] as { id: string; title: string; status: string; revision: number; itemCount: number; updatedAt: string }[] };
+    const catalog = await getPublicRoadmapCatalog();
+    const roadmaps = rows.map((row: Row) => {
+      const document = documentOf(row);
+      const itemCount = countPublicCanonicalItems(document, catalog);
+      return { id: row.id, title: row.title, status: row.status, revision: row.revision, itemCount, updatedAt: row.updatedAt.toISOString() };
+    });
+    return { roadmaps };
+  }
+
+  async getAgentRoadmapDetail(actor: string, id: string) {
+    this.requireActor(actor); this.requirePlanId(id);
+    const row = await this.prisma.personalRoadmap.findFirst({ where: { id, ownerId: actor },
+      select: { id: true, title: true, status: true, revision: true, document: true } });
+    if (!row) throw err('PLAN_NOT_FOUND', 404, 'The request could not be completed');
+    const catalog = await getPublicRoadmapCatalog();
+    return projectAgentRoadmapDetail({ ...row, document: documentOf(row) }, catalog);
   }
 
   async listLegacySources(actor: string): Promise<PersonalRoadmapLegacySource[]> {
@@ -455,7 +583,51 @@ export class PersonalRoadmapService {
     return { kind: 'CANONICAL', ref: placement.ref, view };
   }
 
+  async appendSkillWithBoundary(actor: string, recipe: Extract<OwnerRecipe, { mode: 'ADD_SKILL' }>,
+    boundary: PersonalCommandBoundary<PreparedSkillAppend>): Promise<CommandAck> {
+    const prepared = await this.prepareSkillAppend(actor, recipe);
+    return this.saveWithBoundary(actor, recipe.planId, prepared.saveInput, {
+      beforeTransaction: boundary.beforeTransaction,
+      authorize: async (tx, savePrepared) => {
+        await boundary.authorize(tx, prepared);
+        const catalog = savePrepared.catalog;
+        if (!catalog) throw err('SOURCE_CHANGED', 409, 'The request could not be completed');
+        const source = catalog.dataset.roadmaps.find(roadmap => roadmap.id === recipe.skillRoadmapId && roadmap.kind === 'SKILL_BASED'
+          && ['PREVIEW', 'SUPPORTED'].includes(roadmap.status));
+        if (!source) throw err('SOURCE_CHANGED', 409, 'The request could not be completed');
+        const currentSkills = await prepareSkillsCreate(catalog, { commandId: recipe.commandId, skills: [
+          { id: source.id, label: source.title, priority: 'MUST', catalogRef: { kind: 'ROADMAP', id: source.id } },
+        ] });
+        if (currentSkills.sourceFingerprint !== prepared.skillSourceFingerprint) throw err('SOURCE_CHANGED', 409, 'The request could not be completed');
+
+        await tx.roadmapProgressState.upsert({ where: { userId: actor }, create: { userId: actor, revision: 0 }, update: {} });
+        await tx.$queryRaw`SELECT user_id FROM roadmap_progress_states WHERE user_id = ${actor} FOR UPDATE`;
+        await tx.$queryRaw`SELECT id FROM personal_roadmaps WHERE id = ${recipe.planId} AND owner_id = ${actor} FOR UPDATE`;
+        const [plan, progress] = await Promise.all([
+          tx.personalRoadmap.findFirst({ where: { id: recipe.planId, ownerId: actor } }),
+          tx.roadmapProgressState.findUnique({ where: { userId: actor } }),
+        ]);
+        if (!plan || plan.status !== 'ACTIVE' || plan.revision !== recipe.expectedRevision
+          || plan.sourceRoadmapId !== prepared.projection.sourceRoadmapId
+          || personalFingerprint(plan.document) !== prepared.sourceDocumentHash
+          || personalFingerprint(plan.learningState) !== prepared.sourceLearningStateHash
+          || (progress?.revision ?? 0) !== prepared.sourceProgressRevision) throw err('REVISION_CONFLICT', 409, 'The request could not be completed');
+      },
+      afterReceipt: (tx, ack) => boundary.afterReceipt(tx, ack, prepared),
+    });
+  }
+
   async save(actor: string, id: string, raw: unknown): Promise<PersonalRoadmapCommandAck> {
+    return this.saveCommand(actor, id, raw);
+  }
+
+  async saveWithBoundary(actor: string, id: string, raw: unknown,
+    boundary: PersonalCommandBoundary<PersonalRoadmapSavePreparation>): Promise<PersonalRoadmapCommandAck> {
+    return this.saveCommand(actor, id, raw, boundary);
+  }
+
+  private async saveCommand(actor: string, id: string, raw: unknown,
+    boundary?: PersonalCommandBoundary<PersonalRoadmapSavePreparation>): Promise<PersonalRoadmapCommandAck> {
     this.requireActor(actor); this.requirePlanId(id);
     const input = this.parseSave(raw); const title = titleValue(input.title); const document = validateDocument(input.document);
     return runPersonalCommand<PersonalSavePrepared>(this.prisma, actor, 'SAVE', id, input.commandId, input, async (tx, prepared) => {
@@ -583,7 +755,7 @@ export class PersonalRoadmapService {
       if (!needsCatalog) return { visibleItems: null, catalog: null, selectionHistory };
       const catalog = await getPublicRoadmapCatalog();
       return { catalog, visibleItems: new Set(catalog.dataset.items.map(item => item.id)), selectionHistory };
-    });
+    }, boundary);
   }
 
   async archive(actor: string, id: string, raw: unknown): Promise<PersonalRoadmapCommandAck> { return this.lifecycle(actor, id, raw, 'ARCHIVE'); }

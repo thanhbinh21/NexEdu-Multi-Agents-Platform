@@ -4,7 +4,7 @@ import type { PersonalRoadmapDocument } from './personal-roadmap.js';
 export const operatorReasonSchema = z.enum([
   'INVALID_INPUT', 'OUTSIDE_SCOPE', 'BUSY', 'STALE_TASK', 'STALE_PROPOSAL', 'CONSENT_STALE',
   'QUOTA_EXCEEDED', 'EXPIRED', 'UNAVAILABLE', 'UNKNOWN_OUTCOME', 'INTEGRITY_FAILURE',
-  'NO_MATCHING_SKILL', 'UNSUPPORTED_COVERAGE',
+  'NO_MATCHING_SKILL', 'UNSUPPORTED_COVERAGE', 'ALREADY_PRESENT',
 ]);
 export type OperatorReason = z.infer<typeof operatorReasonSchema>;
 
@@ -52,7 +52,8 @@ export type OperatorToolCall = z.infer<typeof operatorToolCallSchema>;
 
 const consentSchema = z.object({ termsVersion: z.string().trim().min(1).max(100), profileVersion: z.string().trim().min(1).max(100), accepted: z.literal(true) }).strict();
 export const startOperatorTaskInputSchema = z.discriminatedUnion('kind', [
-  z.object({ requestId: uuid, kind: z.literal('GOAL_TO_SKILLS'), goal: z.string().trim().min(1).max(4000), consent: consentSchema }).strict(),
+  z.object({ requestId: uuid, kind: z.literal('GOAL_TO_SKILLS'), goal: z.string().trim().min(1).max(4000), consent: consentSchema,
+    append: z.object({ planId: uuid, expectedRevision: z.number().int().positive().max(2_147_483_647), skillRoadmapId: safeCatalogId }).strict().optional() }).strict(),
   z.object({ requestId: uuid, kind: z.literal('ARCHIVE_CREATED_PLAN'), sourceTaskId: uuid }).strict(),
 ]);
 export type StartOperatorTaskInput = z.infer<typeof startOperatorTaskInputSchema>;
@@ -89,6 +90,8 @@ export interface OperatorTaskView {
     operationId: string; revision: number; planRevision?: number; recipeHash: string; effectiveHash: string;
     operationStatus: OperatorOperationStatus; title?: string; status?: string; sourceRoadmapId?: string | null;
     document?: PersonalRoadmapDocument; skillRoadmapIds: string[]; reasonClaims?: OperatorReasonClaim[];
+    append?: { planId: string; title: string; revision: number; skillRoadmapId: string; skillTitle: string;
+      addedItems: { itemId: string; title: string; groupTitle: string }[]; skippedExistingCount: number };
     archive?: {
       sourceTaskId: string; planId: string; title: string; revision: number; status: 'ARCHIVED';
       changesSinceCreate: { documentChanged: boolean; localStateChanged: boolean; learningProgressChanged: boolean; titleChanged: boolean };
