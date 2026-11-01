@@ -19,7 +19,10 @@ function splitSourceValue(value: string): { questionId: string | null; answerId:
   return { questionId: value.slice(0, delimiter), answerId: value.slice(delimiter + 1) };
 }
 
-export function CourseFaqEditor({ courseId }: { courseId: string }) {
+export function CourseFaqEditor({ courseId, initialDraft }: {
+  courseId: string;
+  initialDraft?: { courseVersionId: string; question: string; sourceQuestionId?: string; sourceAnswerId?: string };
+}) {
   const [course, setCourse] = useState<CourseDto | null>(null);
   const [faqs, setFaqs] = useState<CourseFaqDto[]>([]);
   const [threads, setThreads] = useState<QaQuestion[]>([]);
@@ -35,6 +38,7 @@ export function CourseFaqEditor({ courseId }: { courseId: string }) {
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
   const createCommands = useRef(new Map<string, string>());
+  const initialDraftApplied = useRef(false);
 
   const selectedFaq = useMemo(() => faqs.find((faq) => faq.id === selectedId) ?? null, [faqs, selectedId]);
   const lessonOptions = useMemo(() => {
@@ -61,7 +65,10 @@ export function CourseFaqEditor({ courseId }: { courseId: string }) {
     setLoading(true);
     const courseResult = await getCourseByIdAction(courseId);
     const versions = courseResult.data?.publishedVersions ?? [];
-    const initialVersionId = courseResult.data?.activeVersionId || versions[0]?.id;
+    const requestedVersionId = initialDraft?.courseVersionId;
+    const initialVersionId = requestedVersionId && versions.some((version) => version.id === requestedVersionId)
+      ? requestedVersionId
+      : courseResult.data?.activeVersionId || versions[0]?.id;
     if (!courseResult.success || !courseResult.data || !initialVersionId) {
       setCourse(courseResult.data ?? null);
       setFaqs([]);
@@ -73,7 +80,20 @@ export function CourseFaqEditor({ courseId }: { courseId: string }) {
     setCourse(courseResult.data);
     setSelectedVersionId(initialVersionId);
     await loadVersionData(initialVersionId);
-  }, [courseId, loadVersionData]);
+    if (initialDraft && !initialDraftApplied.current) {
+      setSelectedId(null);
+      setQuestion(initialDraft.question);
+      setAnswer('');
+      setLessonId('');
+      setSourceValue(initialDraft.sourceQuestionId && initialDraft.sourceAnswerId
+        ? `${initialDraft.sourceQuestionId}:${initialDraft.sourceAnswerId}`
+        : '');
+      setDisplayOrder('0');
+      setIsPublished(false);
+      setMessage('Đã chọn câu hỏi làm gợi ý. Hãy tự viết câu trả lời rồi lưu FAQ.');
+      initialDraftApplied.current = true;
+    }
+  }, [courseId, initialDraft, loadVersionData]);
 
   useEffect(() => { void load(); }, [load]);
 

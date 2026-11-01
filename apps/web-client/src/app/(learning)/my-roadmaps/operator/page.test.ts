@@ -21,17 +21,18 @@ describe('Learning Operator route', () => {
       searchParams: Promise.resolve({ task: 'not-a-uuid' }),
     });
 
-    expect(page.props).toEqual({ initialConversationId: undefined });
-    expect(getRoadmapCatalog).not.toHaveBeenCalled();
+    expect(page.props).toEqual({ initialConversationId: undefined, catalog: null });
+    expect(getRoadmapCatalog).toHaveBeenCalledTimes(1);
   });
 
-  it('opens Companion recovery without loading the manual catalog and refuses ambiguous bindings', async () => {
+  it('opens Companion recovery with the catalog and refuses ambiguous bindings', async () => {
     const conversation = 'ce75d596-89df-4ad2-a3ee-8f6b7bab9b5f';
     const page = await LearningOperatorPage({ searchParams: Promise.resolve({ conversation }) });
-    expect(page.props).toEqual({ initialConversationId: conversation });
-    expect(getRoadmapCatalog).not.toHaveBeenCalled();
+    expect(page.props).toEqual({ initialConversationId: conversation, catalog: null });
+    expect(getRoadmapCatalog).toHaveBeenCalledTimes(1);
     const ambiguous = await LearningOperatorPage({ searchParams: Promise.resolve({ task: conversation, conversation }) });
     expect(ambiguous.props.role).toBe('alert');
+    expect(getRoadmapCatalog).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -27,14 +27,30 @@ describe('Payment Course client', () => {
       success: true,
       code: 200,
       data: {
-        id: 'course-1', title: 'Course', slug: 'course', price: 10, status: 'PUBLISHED', instructorId: 'creator-1',
+        id: 'course-1', title: 'Course', slug: 'course', creatorResourceKind: 'COURSE', price: 10, status: 'PUBLISHED', instructorId: 'creator-1',
         saleStatus: 'OPEN', servingStatus: 'AVAILABLE',
         activeVersionId: 'version-1', activeVersionNumber: 1,
       },
     }), { status: 200 }));
 
     await expect(fetchCourseByIdWithStatus('course-1', 'trace-course-client')).resolves.toMatchObject({
-      kind: 'FOUND', course: { id: 'course-1', instructorId: 'creator-1', status: 'PUBLISHED' },
+      kind: 'FOUND', course: { id: 'course-1', instructorId: 'creator-1', creatorResourceKind: 'COURSE', status: 'PUBLISHED' },
+    });
+  });
+
+  it('preserves Content kind from the Course owner projection', async () => {
+    vi.mocked(fetchCourseWithCircuitBreaker).mockResolvedValue(new Response(JSON.stringify({
+      success: true,
+      code: 200,
+      data: {
+        id: 'content-1', title: 'Content', slug: 'content', creatorResourceKind: 'CONTENT', price: 10,
+        status: 'PUBLISHED', instructorId: 'creator-1', saleStatus: 'OPEN', servingStatus: 'AVAILABLE',
+        activeVersionId: 'version-1', activeVersionNumber: 1,
+      },
+    }), { status: 200 }));
+
+    await expect(fetchCourseByIdWithStatus('content-1')).resolves.toMatchObject({
+      kind: 'FOUND', course: { id: 'content-1', creatorResourceKind: 'CONTENT' },
     });
   });
 
@@ -43,7 +59,7 @@ describe('Payment Course client', () => {
       success: true,
       code: 200,
       data: {
-        id: 'course-1', title: 'Course', slug: 'course', price: 10, status: 'PUBLISHED', instructorId: 'creator-1',
+        id: 'course-1', title: 'Course', slug: 'course', creatorResourceKind: 'COURSE', price: 10, status: 'PUBLISHED', instructorId: 'creator-1',
         activeVersionId: 'version-1', activeVersionNumber: 1,
       },
     }), { status: 200 }));
@@ -55,7 +71,7 @@ describe('Payment Course client', () => {
       success: true,
       code: 200,
       data: {
-        id: 'course-1', title: 'Course', slug: 'course', price: 10, status: 'PUBLISHED', instructorId: 'creator-1',
+        id: 'course-1', title: 'Course', slug: 'course', creatorResourceKind: 'COURSE', price: 10, status: 'PUBLISHED', instructorId: 'creator-1',
         saleStatus: 'PAUSED', servingStatus: 'AVAILABLE', activeVersionId: 'version-1', activeVersionNumber: 1,
       },
     }), { status: 200 }));
@@ -67,7 +83,7 @@ describe('Payment Course client', () => {
     vi.mocked(fetchCourseWithCircuitBreaker).mockResolvedValue(new Response(JSON.stringify({
       success: true, code: 200,
       data: {
-        id: 'course-1', title: 'Course', slug: 'course', price: 10, status: 'PUBLISHED', instructorId: 'creator-1',
+        id: 'course-1', title: 'Course', slug: 'course', creatorResourceKind: 'COURSE', price: 10, status: 'PUBLISHED', instructorId: 'creator-1',
         saleStatus: 'OPEN', servingStatus: 'PAUSED', activeVersionId: 'version-1', activeVersionNumber: 1,
       },
     }), { status: 200 }));
@@ -76,7 +92,7 @@ describe('Payment Course client', () => {
     vi.mocked(fetchCourseWithCircuitBreaker).mockResolvedValue(new Response(JSON.stringify({
       success: true, code: 200,
       data: {
-        id: 'course-1', title: 'Course', slug: 'course', price: 10, status: 'PUBLISHED', instructorId: 'creator-1',
+        id: 'course-1', title: 'Course', slug: 'course', creatorResourceKind: 'COURSE', price: 10, status: 'PUBLISHED', instructorId: 'creator-1',
         saleStatus: 'OPEN', servingStatus: 'PAUSED', activeVersionId: 'version-1', activeVersionNumber: 1,
       },
     }), { status: 200 }));
@@ -87,7 +103,7 @@ describe('Payment Course client', () => {
     vi.mocked(fetchCourseWithCircuitBreaker).mockResolvedValue(new Response(JSON.stringify({
       success: true, code: 200,
       data: {
-        id: 'course-1', title: 'Course', slug: 'course', price: 10, status: 'PUBLISHED', instructorId: 'creator-1',
+        id: 'course-1', title: 'Course', slug: 'course', creatorResourceKind: 'COURSE', price: 10, status: 'PUBLISHED', instructorId: 'creator-1',
         saleStatus: 'OPEN', servingStatus: 'UNAVAILABLE', activeVersionId: 'version-1', activeVersionNumber: 1,
       },
     }), { status: 200 }));
@@ -104,7 +120,7 @@ describe('Payment Course client', () => {
     ['boolean', false],
   ])('fails closed on a %s Course price', async (_label, price) => {
     const course: Record<string, unknown> = {
-      id: 'course-1', title: 'Course', slug: 'course', status: 'PUBLISHED', instructorId: 'creator-1', saleStatus: 'OPEN', servingStatus: 'AVAILABLE',
+      id: 'course-1', title: 'Course', slug: 'course', creatorResourceKind: 'COURSE', status: 'PUBLISHED', instructorId: 'creator-1', saleStatus: 'OPEN', servingStatus: 'AVAILABLE',
       activeVersionId: 'version-1', activeVersionNumber: 1,
     };
     if (price !== undefined) course.price = price;
@@ -117,7 +133,7 @@ describe('Payment Course client', () => {
     vi.mocked(fetchCourseWithCircuitBreaker).mockResolvedValue(new Response(JSON.stringify({
       success: true, code: 200,
       data: {
-        id: 'course-1', title: 'Course', slug: 'course', price: '10', status: 'PUBLISHED', instructorId: 'creator-1',
+        id: 'course-1', title: 'Course', slug: 'course', creatorResourceKind: 'COURSE', price: '10', status: 'PUBLISHED', instructorId: 'creator-1',
         saleStatus: 'OPEN', servingStatus: 'AVAILABLE', activeVersionId: 'version-1', activeVersionNumber: 1,
       },
     }), { status: 200 }));

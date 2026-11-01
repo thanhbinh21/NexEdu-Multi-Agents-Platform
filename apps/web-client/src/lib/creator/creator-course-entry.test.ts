@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { CreatorContentSnapshot } from '@lms/types';
+import type { CreatorContentDocument, CreatorContentSnapshot } from '@lms/types';
 import { resolveCreatorCourseEntry } from './creator-course-entry';
 
 const creatorContent = {
@@ -11,6 +11,19 @@ const creatorContent = {
   sources: [],
   support: { mode: 'NONE' },
 } satisfies CreatorContentSnapshot;
+
+const creatorArticle = {
+  title: 'Creator article',
+  description: 'A useful article for testing pinned Creator Content access.',
+  priceVnd: 0,
+  lesson: {
+    stableLessonKey: 'lesson:lesson-1',
+    title: 'Article lesson',
+    format: 'ARTICLE',
+    source: { kind: 'TEXT', body: 'A paragraph of learning content.' },
+  },
+  practice: [],
+} satisfies CreatorContentDocument;
 
 describe('Creator Course entry', () => {
   it('checks the pinned version for retained Course items without a resource key', () => {
@@ -43,6 +56,15 @@ describe('Creator Course entry', () => {
       requestedCreatorResourceKey: 'worksheet',
       creatorContent,
     })).toEqual({ status: 'invalid' });
+  });
+
+  it('opens a pinned Creator Content article at its stable primary lesson', () => {
+    expect(resolveCreatorCourseEntry({
+      courseVersionId: 'version-2',
+      requestedCreatorVersionId: 'version-2',
+      requestedCreatorResourceKey: null,
+      creatorContentDocument: creatorArticle,
+    })).toEqual({ status: 'redirect', lessonId: 'lesson-1' });
   });
 
 });

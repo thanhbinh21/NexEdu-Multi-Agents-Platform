@@ -67,13 +67,15 @@ describe('Creator application submission action', () => {
   beforeEach(() => vi.clearAllMocks());
   afterEach(() => vi.resetAllMocks());
 
-  it('sends uploaded Media IDs instead of CV or certificate URLs', async () => {
+  it('sends uploaded supporting-document Media IDs instead of file URLs', async () => {
     callApiMock.mockResolvedValueOnce({ success: true, code: 201, message: 'submitted', data: null });
     const input = {
       fullName: 'New Creator', phone: '0901234567', expertise: 'Frontend', experienceYears: 2,
       bio: 'I build accessible learning resources.',
-      cvMediaId: '11111111-1111-4111-8111-111111111111',
-      certificateMediaId: '22222222-2222-4222-8222-222222222222',
+      supportingDocumentMediaIds: [
+        '11111111-1111-4111-8111-111111111111',
+        '22222222-2222-4222-8222-222222222222',
+      ],
     };
 
     await expect(createInstructorRequestAction(input, 'creator-1')).resolves.toMatchObject({ success: true });

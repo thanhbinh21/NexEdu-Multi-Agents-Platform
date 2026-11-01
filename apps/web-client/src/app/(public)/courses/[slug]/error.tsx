@@ -12,7 +12,7 @@ export default function CourseDetailError({ reset }: { error: Error; reset: () =
       <div className="flex gap-2">
         <Button onClick={reset}>Thử lại</Button>
         <Button asChild variant="outline">
-          <Link href="/courses">Về trang khóa học</Link>
+          <Link href="/creator-paths">Về Lộ trình Creator</Link>
         </Button>
       </div>
     </div>

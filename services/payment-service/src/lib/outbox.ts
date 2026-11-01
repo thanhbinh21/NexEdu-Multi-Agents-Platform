@@ -3,9 +3,13 @@ import {
   publishEvent,
   PaymentOrderCompletedSchema,
   PaymentOrderRefundedSchema,
+  CreatorPathOrderCompletedSchema,
+  CreatorPathOrderRefundedSchema,
   TOPICS,
   type PaymentOrderCompletedEvent,
   type PaymentOrderRefundedEvent,
+  type CreatorPathOrderCompletedEvent,
+  type CreatorPathOrderRefundedEvent,
 } from '@lms/kafka-client';
 import { logger } from '@lms/logger';
 import prisma from './prisma.js';
@@ -24,6 +28,10 @@ function validatePaymentOutboxPayload(topic: string, payload: unknown) {
     ? PaymentOrderCompletedSchema
     : topic === TOPICS.PAYMENT_ORDER_REFUNDED
       ? PaymentOrderRefundedSchema
+      : topic === TOPICS.CREATOR_PATH_ORDER_COMPLETED
+        ? CreatorPathOrderCompletedSchema
+        : topic === TOPICS.CREATOR_PATH_ORDER_REFUNDED
+          ? CreatorPathOrderRefundedSchema
       : null;
   if (!schema) return { success: false as const, reason: `unsupported topic ${topic}` };
   const parsed = schema.safeParse(payload);
@@ -137,6 +145,56 @@ export async function enqueuePaymentRefundedOutbox(
   return { id: outbox.id, created: true };
 }
 
+export async function enqueueCreatorPathOrderCompletedOutbox(
+  tx: PaymentOutboxTx,
+  data: CreatorPathOrderCompletedEvent,
+  traceId?: string,
+): Promise<{ id: string; created: boolean }> {
+  const validation = validatePaymentOutboxPayload(TOPICS.CREATOR_PATH_ORDER_COMPLETED, data);
+  if (!validation.success) throw new Error(`Invalid Creator Path completion payload: ${validation.reason}`);
+  const dedupeKey = `${TOPICS.CREATOR_PATH_ORDER_COMPLETED}:${data.order_id}`;
+  const existing = await tx.outboxEvent.findUnique({ where: { dedupeKey }, select: { id: true } });
+  if (existing) return { id: existing.id, created: false };
+  const outbox = await tx.outboxEvent.upsert({
+    where: { dedupeKey },
+    create: {
+      topic: TOPICS.CREATOR_PATH_ORDER_COMPLETED,
+      eventKey: data.order_id,
+      dedupeKey,
+      payload: data as unknown as Prisma.InputJsonValue,
+      traceId,
+    },
+    update: {},
+    select: { id: true },
+  });
+  return { id: outbox.id, created: true };
+}
+
+export async function enqueueCreatorPathOrderRefundedOutbox(
+  tx: PaymentOutboxTx,
+  data: CreatorPathOrderRefundedEvent,
+  traceId?: string,
+): Promise<{ id: string; created: boolean }> {
+  const validation = validatePaymentOutboxPayload(TOPICS.CREATOR_PATH_ORDER_REFUNDED, data);
+  if (!validation.success) throw new Error(`Invalid Creator Path refund payload: ${validation.reason}`);
+  const dedupeKey = `${TOPICS.CREATOR_PATH_ORDER_REFUNDED}:${data.order_id}`;
+  const existing = await tx.outboxEvent.findUnique({ where: { dedupeKey }, select: { id: true } });
+  if (existing) return { id: existing.id, created: false };
+  const outbox = await tx.outboxEvent.upsert({
+    where: { dedupeKey },
+    create: {
+      topic: TOPICS.CREATOR_PATH_ORDER_REFUNDED,
+      eventKey: data.order_id,
+      dedupeKey,
+      payload: data as unknown as Prisma.InputJsonValue,
+      traceId,
+    },
+    update: {},
+    select: { id: true },
+  });
+  return { id: outbox.id, created: true };
+}
+
 function getNextAttemptAt(retryCount: number): Date {
   const delayMs = Math.min(60_000, 5_000 * Math.max(1, 2 ** retryCount));
   return new Date(Date.now() + delayMs);
@@ -213,7 +271,7 @@ async function publishOutboxBatch(): Promise<void> {
               eventId: event.id,
             },
           );
-        } else {
+        } else if (event.topic === TOPICS.PAYMENT_ORDER_REFUNDED) {
           await publishEvent(
             producer,
             TOPICS.PAYMENT_ORDER_REFUNDED,
@@ -223,6 +281,20 @@ async function publishOutboxBatch(): Promise<void> {
               key: event.eventKey || undefined,
               eventId: event.id,
             },
+          );
+        } else if (event.topic === TOPICS.CREATOR_PATH_ORDER_COMPLETED) {
+          await publishEvent(
+            producer,
+            TOPICS.CREATOR_PATH_ORDER_COMPLETED,
+            validation.data as CreatorPathOrderCompletedEvent,
+            { traceId: event.traceId || undefined, key: event.eventKey || undefined, eventId: event.id },
+          );
+        } else {
+          await publishEvent(
+            producer,
+            TOPICS.CREATOR_PATH_ORDER_REFUNDED,
+            validation.data as CreatorPathOrderRefundedEvent,
+            { traceId: event.traceId || undefined, key: event.eventKey || undefined, eventId: event.id },
           );
         }
 

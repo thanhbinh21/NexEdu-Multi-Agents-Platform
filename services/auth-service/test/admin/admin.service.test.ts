@@ -89,7 +89,7 @@ describe('AdminService password reset session revocation', () => {
 
   it('updates the password, revokes refresh tokens, and audits under the shared user lock', async () => {
     const result = await service.updateUserPassword(
-      'creator-1', { password: 'new-password-123' }, 'admin-1', 'trace-password-reset',
+      'creator-1', { password: 'New-password-123!' }, 'admin-1', 'trace-password-reset',
     );
 
     expect(result.data).toEqual({ id: 'creator-1' });
@@ -140,7 +140,7 @@ describe('AdminService password reset session revocation', () => {
     tx.user.findUnique.mockResolvedValue({ id: 'creator-1', role: 'ADMIN', status: 'ACTIVE' });
 
     await expect(service.updateUserPassword(
-      'creator-1', { password: 'new-password-123' }, 'admin-1', 'trace-password-reset-admin',
+      'creator-1', { password: 'New-password-123!' }, 'admin-1', 'trace-password-reset-admin',
     )).rejects.toMatchObject({ status: 403 });
 
     expect(tx.user.update).not.toHaveBeenCalled();

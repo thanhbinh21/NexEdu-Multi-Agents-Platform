@@ -355,14 +355,18 @@ export class EnrollmentController {
           totalDuration: course?.totalDuration ?? null,
           level: course?.level ?? null,
           instructorId: course?.instructorId ?? null,
+          creatorResourceKind: course?.creatorResourceKind ?? 'COURSE',
           enrolledAt: e.enrolledAt,
-          enrollmentType: e.orderId.startsWith('FREE-') ? 'FREE' : 'PAID',
+          enrollmentType: e.orderId?.startsWith('FREE-') ? 'FREE' : 'PAID',
           progressPercent: progressPercent === null ? null : Math.min(progressPercent, 100),
           completedLessons,
           totalWatchedSeconds,
           lastLessonId: isVersionedEnrollment
             ? latestVersionedState?.stableLessonKey.replace(/^lesson:/, '') || null
             : lastLessonMap[e.courseId] || null,
+          primaryLessonId: course?.creatorResourceKind === 'CONTENT'
+            ? version?.sections.flatMap((section: { lessons: Array<{ id: string }> }) => section.lessons)[0]?.id ?? null
+            : null,
           lastAccessedAt,
           courseVersionId: e.courseVersionId ?? null,
           courseAvailability: course ? 'AVAILABLE' : 'UNAVAILABLE',

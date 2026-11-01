@@ -9,10 +9,13 @@ interface ContinuePaymentButtonProps {
 }
 
 export function ContinuePaymentButton({ order, label }: ContinuePaymentButtonProps) {
+  const courseId = order.courseId;
+  if (!courseId) return null;
+
   return (
     <PaymentStatusPanel
       orderId={order.id}
-      courseId={order.courseId}
+      courseId={courseId}
       courseTitle={order.courseTitle || undefined}
       amount={order.amount}
       currency={order.currency}

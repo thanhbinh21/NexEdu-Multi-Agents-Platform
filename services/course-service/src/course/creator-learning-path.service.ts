@@ -10,13 +10,16 @@ import {
 import type {
   CreatorLearningPathDocument,
   CreatorLearningPathOwnerDto,
+  CreatorLearningPathPurchaseCatalog,
   CreatorLearningPathPublicDto,
   CreatorLearningPathReferencesDto,
 } from '@lms/types';
+import { parseCreatorContentDocument } from '@lms/types';
 import { Prisma } from '../generated/prisma/index.js';
 import { fetchInternalUsersBatch, checkCreatorMutationEligibility } from '../lib/auth-client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { RoadmapService } from '../roadmap/roadmap.service.js';
+import { enqueueCourseNotificationIntent } from '../notification-outbox/notification-outbox.js';
 import {
   parseCreatorLearningPathDocument,
   validateCreatorLearningPathForSubmission,
@@ -81,6 +84,10 @@ function safeSlug(value: string): string {
 
 function ownerView(path: PathRecord): CreatorLearningPathOwnerDto {
   const latest = (path as PathRecord & { submissions?: Array<{ id: string; status: string; revision: number; draftRevision: number; fingerprint: string; reason: string | null }> }).submissions?.[0];
+  const document = path.draftDocument as { schemaVersion?: unknown } | null;
+  const canDelete = path.status !== 'DELETED' && document?.schemaVersion === 2
+    && path.publishedAt === null && path.publicRevision === null
+    && path.publicFingerprint === null && path.publicSnapshot === null;
   return {
     id: path.id,
     slug: path.slug,
@@ -88,6 +95,7 @@ function ownerView(path: PathRecord): CreatorLearningPathOwnerDto {
     status: path.status as CreatorLearningPathOwnerDto['status'],
     draftRevision: path.draftRevision,
     document: path.draftDocument as CreatorLearningPathDocument,
+    canDelete,
     publicRevision: path.publicRevision,
     publicFingerprint: path.publicFingerprint,
     archivedAt: path.archivedAt?.toISOString() ?? null,
@@ -137,12 +145,31 @@ export class CreatorLearningPathService {
     const courseIds = [...new Set(entries.filter((entry) => entry.kind === 'COURSE').map((entry) => entry.courseId))];
     if (courseIds.length) {
       const courses = await this.prisma.course.findMany({
-        where: { id: { in: courseIds }, instructorId: actorId, status: 'PUBLISHED', discoveryStatus: 'VISIBLE' },
+        where: { id: { in: courseIds }, instructorId: actorId, creatorResourceKind: 'COURSE', status: 'PUBLISHED', discoveryStatus: 'VISIBLE' },
         select: { id: true },
       });
       const available = new Set(courses.map((course) => course.id));
       if (courseIds.some((id) => !available.has(id))) {
         throw new BadRequestException('COURSE_REFERENCE_INVALID: Only your currently published Courses can be added');
+      }
+    }
+    const contentEntries = entries.filter((entry) => entry.kind === 'CONTENT');
+    if (contentEntries.length) {
+      const contentIds = [...new Set(contentEntries.map((entry) => entry.contentId))];
+      const contents = await this.prisma.course.findMany({
+        where: {
+          id: { in: contentIds },
+          instructorId: actorId,
+          status: 'PUBLISHED',
+          discoveryStatus: 'VISIBLE',
+          creatorResourceKind: 'CONTENT',
+          versions: { some: { status: 'PUBLISHED', creatorResourceKind: 'CONTENT' } },
+        },
+        select: { id: true },
+      });
+      const available = new Set(contents.map((content) => content.id));
+      if (contentEntries.some((entry) => !available.has(entry.contentId))) {
+        throw new BadRequestException('CONTENT_REFERENCE_INVALID: Choose your currently published Content');
       }
     }
     const itemIds = [...new Set(entries.filter((entry) => entry.kind === 'SYSTEM_ITEM').map((entry) => entry.itemId))];
@@ -153,7 +180,7 @@ export class CreatorLearningPathService {
   }
 
   private async loadOwned(actorId: string, pathId: string): Promise<PathRecord> {
-    const path = await this.prisma.creatorLearningPath.findFirst({ where: { id: pathId, creatorId: actorId } });
+    const path = await this.prisma.creatorLearningPath.findFirst({ where: { id: pathId, creatorId: actorId, status: { not: 'DELETED' } } });
     if (!path) throw new NotFoundException('Creator path not found');
     return path as unknown as PathRecord;
   }
@@ -161,7 +188,7 @@ export class CreatorLearningPathService {
   async listOwner(actor: Actor): Promise<CreatorLearningPathOwnerDto[]> {
     await this.assertEligible(actor);
     const paths = await this.prisma.creatorLearningPath.findMany({
-      where: { creatorId: actor.id }, orderBy: { updatedAt: 'desc' }, take: 100,
+      where: { creatorId: actor.id, status: { not: 'DELETED' } }, orderBy: { updatedAt: 'desc' }, take: 100,
       include: { submissions: { orderBy: { createdAt: 'desc' }, take: 1, select: { id: true, status: true, revision: true, draftRevision: true, fingerprint: true, reason: true } } },
     });
     return paths.map((path) => ownerView(path as unknown as PathRecord));
@@ -170,7 +197,7 @@ export class CreatorLearningPathService {
   async getOwner(actor: Actor, pathId: string): Promise<CreatorLearningPathOwnerDto> {
     await this.assertEligible(actor);
     const path = await this.prisma.creatorLearningPath.findFirst({
-      where: { id: pathId, creatorId: actor.id },
+      where: { id: pathId, creatorId: actor.id, status: { not: 'DELETED' } },
       include: { submissions: { orderBy: { createdAt: 'desc' }, take: 1, select: { id: true, status: true, revision: true, draftRevision: true, fingerprint: true, reason: true } } },
     });
     if (!path) throw new NotFoundException('Creator path not found');
@@ -179,16 +206,27 @@ export class CreatorLearningPathService {
 
   async listReferences(actor: Actor): Promise<CreatorLearningPathReferencesDto> {
     await this.assertEligible(actor);
-    const [courses, items] = await Promise.all([
+    const [courses, contents, items] = await Promise.all([
       this.prisma.course.findMany({
-        where: { instructorId: actor.id, status: 'PUBLISHED', discoveryStatus: 'VISIBLE' },
+        where: { instructorId: actor.id, creatorResourceKind: 'COURSE', status: 'PUBLISHED', discoveryStatus: 'VISIBLE' },
         orderBy: { updatedAt: 'desc' }, take: 100,
         select: { id: true, title: true, slug: true, price: true },
+      }),
+      this.prisma.course.findMany({
+        where: { instructorId: actor.id, creatorResourceKind: 'CONTENT', status: 'PUBLISHED', discoveryStatus: 'VISIBLE' },
+        orderBy: { updatedAt: 'desc' }, take: 200,
+        select: {
+          id: true, title: true, slug: true, price: true,
+          versions: { where: { status: 'PUBLISHED', creatorResourceKind: 'CONTENT' }, orderBy: { versionNumber: 'desc' }, take: 1, select: { id: true } },
+        },
       }),
       this.roadmaps.listPublicItemReferences(),
     ]);
     return {
       courses: courses.map((course) => ({ id: course.id, title: course.title, slug: course.slug, price: Number(course.price) })),
+      contents: contents.flatMap((content) => content.versions[0]
+        ? [{ id: content.id, title: content.title, slug: content.slug, price: Number(content.price), courseVersionId: content.versions[0].id }]
+        : []),
       items: items.slice(0, 200),
     };
   }
@@ -260,7 +298,7 @@ export class CreatorLearningPathService {
           return { ...(raced.result as unknown as { path: CreatorLearningPathOwnerDto }).path, replayed: true };
         }
         const current = await tx.creatorLearningPath.findFirst({ where: { id: pathId, creatorId: actor.id } });
-        if (!current) throw new NotFoundException('Creator path not found');
+        if (!current || current.status === 'DELETED') throw new NotFoundException('Creator path not found');
         if (current.draftRevision !== input.expectedRevision) throw new ConflictException(`REVISION_CONFLICT: Current revision is ${current.draftRevision}`);
         if (current.draftRevision >= 2_147_483_647) throw new ConflictException('REVISION_LIMIT: This path can no longer be edited');
         await tx.creatorLearningPathSubmission.updateMany({ where: { pathId, status: { in: ['SUBMITTED', 'APPROVED'] } }, data: { status: 'WITHDRAWN', reason: 'Draft changed after review snapshot', revision: { increment: 1 } } });
@@ -306,12 +344,27 @@ export class CreatorLearningPathService {
         return { ...(raced.result as Record<string, unknown>), replayed: true };
       }
       const current = await tx.creatorLearningPath.findFirst({ where: { id: pathId, creatorId: actor.id } });
-      if (!current) throw new NotFoundException('Creator path not found');
+      if (!current || current.status === 'DELETED') throw new NotFoundException('Creator path not found');
       if (current.draftRevision !== input.expectedRevision) throw new ConflictException(`REVISION_CONFLICT: Current revision is ${current.draftRevision}`);
       const submission = await tx.creatorLearningPathSubmission.create({ data: {
         pathId, submittedBy: actor.id, draftRevision: current.draftRevision, fingerprint,
         snapshot: document as unknown as Prisma.InputJsonValue, status: 'SUBMITTED',
       } });
+      await enqueueCourseNotificationIntent(tx, {
+        eventId: `creator-path-submission:${submission.id}`,
+        type: 'CREATOR_PATH_SUBMITTED',
+        title: 'Có lộ trình Creator chờ duyệt',
+        body: `“${document.title}” đã được gửi để Admin xét duyệt.`,
+        metadata: {
+          route: '/admin/creator-learning-paths',
+          pathId,
+          submissionId: submission.id,
+          revision: submission.revision,
+        },
+        sourceResourceType: 'CREATOR_LEARNING_PATH_SUBMISSION',
+        sourceResourceId: submission.id,
+        traceId: actor.traceId,
+      });
       await tx.creatorLearningPath.update({ where: { id: pathId }, data: { status: 'SUBMITTED' } });
       const result = { pathId, submissionId: submission.id, status: 'SUBMITTED', draftRevision: current.draftRevision, fingerprint };
       await tx.creatorLearningPathAudit.create({ data: { pathId, actorId: actor.id, action: 'SUBMIT', fromState: current.status, toState: 'SUBMITTED', revision: submission.revision, fingerprint, traceId: actor.traceId } });
@@ -444,7 +497,7 @@ export class CreatorLearningPathService {
         return { ...(raced.result as Record<string, unknown>), replayed: true };
       }
       const path = await tx.creatorLearningPath.findFirst({ where: { id: pathId, creatorId: actor.id } });
-      if (!path) throw new NotFoundException('Creator path not found');
+      if (!path || path.status === 'DELETED') throw new NotFoundException('Creator path not found');
       if (path.draftRevision !== input.expectedRevision) throw new ConflictException(`REVISION_CONFLICT: Current revision is ${path.draftRevision}`);
       const archivedAt = path.archivedAt ?? new Date();
       await tx.creatorLearningPath.update({ where: { id: pathId }, data: { status: 'ARCHIVED', archivedAt } });
@@ -452,6 +505,54 @@ export class CreatorLearningPathService {
       await tx.creatorLearningPathAudit.create({ data: { pathId, actorId: actor.id, action: 'ARCHIVE', fromState: path.status, toState: 'ARCHIVED', revision: path.draftRevision, fingerprint: path.publicFingerprint, reason, traceId: actor.traceId } });
       await tx.creatorLearningPathCommand.create({ data: {
         actorId: actor.id, commandId: input.commandId, operation: 'ARCHIVE_PATH', subjectId: pathId, pathId,
+        requestHash, result: result as unknown as Prisma.InputJsonValue, traceId: actor.traceId,
+      } });
+      return { ...result, replayed: false };
+    });
+  }
+
+  async delete(actor: Actor, pathId: string, input: SubmitInput): Promise<Record<string, unknown>> {
+    await this.assertEligible(actor);
+    assertCommand(input.commandId, input.expectedRevision);
+    const payload = { pathId, expectedRevision: input.expectedRevision };
+    const requestHash = hash(payload);
+    const receipt = await this.findReceipt(actor.id, input.commandId, 'DELETE_PATH', pathId, requestHash);
+    if (receipt) return { ...receipt, replayed: true };
+
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM creator_learning_paths WHERE id = ${pathId} FOR UPDATE`;
+      const raced = await tx.creatorLearningPathCommand.findUnique({ where: { actorId_commandId: { actorId: actor.id, commandId: input.commandId } } });
+      if (raced) {
+        if (raced.operation !== 'DELETE_PATH' || raced.subjectId !== pathId || raced.requestHash !== requestHash) commandWasReused();
+        return { ...(raced.result as Record<string, unknown>), replayed: true };
+      }
+
+      const path = await tx.creatorLearningPath.findFirst({ where: { id: pathId, creatorId: actor.id } });
+      if (!path || path.status === 'DELETED') throw new NotFoundException('Creator path not found');
+      if (path.draftRevision !== input.expectedRevision) throw new ConflictException(`REVISION_CONFLICT: Current revision is ${path.draftRevision}`);
+      const document = path.draftDocument as { schemaVersion?: unknown } | null;
+      const hasPublicationHistory = path.publishedAt !== null || path.publicSnapshot !== null
+        || path.publicRevision !== null || path.publicFingerprint !== null;
+      if (document?.schemaVersion !== 2 || hasPublicationHistory) {
+        throw new ConflictException('PATH_DELETE_PROTECTED: Only new Creator paths that have never been published can be deleted. Hide a published path to preserve learner purchases and history.');
+      }
+
+      const deletedAt = new Date();
+      await tx.creatorLearningPathSubmission.updateMany({
+        where: { pathId, status: 'SUBMITTED' },
+        data: { status: 'WITHDRAWN', reason: 'Creator deleted this unpublished path', revision: { increment: 1 } },
+      });
+      await tx.creatorLearningPath.update({
+        where: { id: pathId },
+        data: { status: 'DELETED', archivedAt: deletedAt },
+      });
+      const result = { pathId, status: 'DELETED', deletedAt: deletedAt.toISOString() };
+      await tx.creatorLearningPathAudit.create({ data: {
+        pathId, actorId: actor.id, action: 'DELETE_PATH', fromState: path.status, toState: 'DELETED',
+        revision: path.draftRevision, reason: 'Creator deleted an unpublished Creator path', traceId: actor.traceId,
+      } });
+      await tx.creatorLearningPathCommand.create({ data: {
+        actorId: actor.id, commandId: input.commandId, operation: 'DELETE_PATH', subjectId: pathId, pathId,
         requestHash, result: result as unknown as Prisma.InputJsonValue, traceId: actor.traceId,
       } });
       return { ...result, replayed: false };
@@ -471,6 +572,62 @@ export class CreatorLearningPathService {
     return views;
   }
 
+  async getPurchaseManifest(pathId: string): Promise<CreatorLearningPathPurchaseCatalog> {
+    const path = await this.prisma.creatorLearningPath.findFirst({
+      where: { id: pathId, publishedAt: { not: null }, archivedAt: null },
+    });
+    if (!path) throw new NotFoundException('Creator path not found');
+    const document = parseCreatorLearningPathDocument(path.publicSnapshot);
+    const entries = document.stages.flatMap((stage) => stage.entries);
+    if (document.schemaVersion !== 2 || entries.length === 0 || entries.some((entry) => entry.kind !== 'CONTENT')) {
+      throw new BadRequestException('Only published Content-only Creator paths can be purchased as a bundle');
+    }
+    const contentIds = [...new Set(entries.flatMap((entry) => entry.kind === 'CONTENT' ? [entry.contentId] : []))];
+    const contents = await this.prisma.course.findMany({
+      where: { id: { in: contentIds } },
+      select: {
+        id: true, title: true, slug: true, price: true, status: true, discoveryStatus: true, servingStatus: true, saleStatus: true,
+        creatorResourceKind: true, instructorId: true,
+        versions: {
+          where: { status: 'PUBLISHED', creatorResourceKind: 'CONTENT' }, orderBy: { versionNumber: 'desc' }, take: 1,
+          select: { id: true, title: true, creatorContentDocument: true },
+        },
+      },
+    });
+    const contentById = new Map(contents.map((content) => [content.id, content]));
+    return {
+      pathId: path.id,
+      pathSlug: path.slug,
+      pathRevision: path.publicRevision ?? path.draftRevision,
+      pathFingerprint: path.publicFingerprint ?? '',
+      creatorId: path.creatorId,
+      title: document.title,
+      contents: contentIds.map((contentId) => {
+        const content = contentById.get(contentId);
+        const version = content?.versions?.[0];
+        let snapshotValid = false;
+        try {
+          if (version) {
+            const snapshot = parseCreatorContentDocument(version.creatorContentDocument);
+            snapshotValid = snapshot.lesson.stableLessonKey.length > 0;
+          }
+        } catch { /* Keep an invalid or deleted Content visible as unavailable in the manifest. */ }
+        const priceVnd = content ? Number(content.price) : null;
+        const available = Boolean(content && content.instructorId === path.creatorId && content.creatorResourceKind === 'CONTENT'
+          && content.status === 'PUBLISHED' && content.discoveryStatus === 'VISIBLE' && content.servingStatus === 'AVAILABLE'
+          && (priceVnd === 0 || content.saleStatus === 'OPEN') && Number.isSafeInteger(priceVnd) && version && snapshotValid);
+        return {
+          contentId,
+          courseVersionId: available && version ? version.id : null,
+          title: available && version ? version.title : content?.title ?? 'Content không còn khả dụng',
+          slug: content?.slug ?? null,
+          priceVnd: available ? priceVnd : null,
+          available,
+        };
+      }),
+    };
+  }
+
   async getPublic(slug: string, traceId: string): Promise<CreatorLearningPathPublicDto | null> {
     const path = await this.prisma.creatorLearningPath.findFirst({ where: { slug, publishedAt: { not: null }, archivedAt: null } });
     if (!path) return null;
@@ -481,9 +638,12 @@ export class CreatorLearningPathService {
 
   private async toPublicView(path: PathRecord, document: CreatorLearningPathDocument, creatorName: string | null): Promise<CreatorLearningPathPublicDto> {
     const entries = document.stages.flatMap((stage) => stage.entries);
-    const courseIds = [...new Set(entries.filter((entry) => entry.kind === 'COURSE').map((entry) => entry.courseId))];
+    const courseIds = [...new Set(entries.flatMap((entry) => entry.kind === 'COURSE' ? [entry.courseId] : entry.kind === 'CONTENT' ? [entry.contentId] : []))];
     const courses = await this.prisma.course.findMany({
-      where: { id: { in: courseIds } }, select: { id: true, title: true, slug: true, price: true, status: true, discoveryStatus: true, servingStatus: true, saleStatus: true },
+      where: { id: { in: courseIds } }, select: {
+        id: true, title: true, slug: true, price: true, status: true, discoveryStatus: true, servingStatus: true, saleStatus: true,
+        versions: { where: { status: 'PUBLISHED', creatorResourceKind: 'CONTENT' }, orderBy: { versionNumber: 'desc' }, take: 1, select: { id: true, title: true, creatorContentDocument: true } },
+      },
     });
     const courseById = new Map(courses.map((course) => [course.id, course]));
     const itemIds = [...new Set(entries.filter((entry) => entry.kind === 'SYSTEM_ITEM').map((entry) => entry.itemId))];
@@ -507,6 +667,29 @@ export class CreatorLearningPathService {
             access: 'FREE' as const, price: 0, reason: item ? null : 'Nội dung đã rời khỏi danh mục công khai.',
           };
         }
+        if (entry.kind === 'CONTENT') {
+          const course = courseById.get(entry.contentId);
+          const version = course?.versions?.[0];
+          let stableLessonKey: string | null = null;
+          try {
+            if (version) stableLessonKey = parseCreatorContentDocument(version.creatorContentDocument).lesson.stableLessonKey;
+          } catch { /* A malformed legacy snapshot remains unavailable in this public view. */ }
+          const available = Boolean(course && course.status === 'PUBLISHED' && course.discoveryStatus === 'VISIBLE'
+            && course.servingStatus === 'AVAILABLE' && version && stableLessonKey);
+          const price = available && course ? Number(course.price) : null;
+          const returnTo = `/creator-paths/${path.slug}`;
+          const href = available && course && stableLessonKey && version
+            ? `/courses/${encodeURIComponent(course.slug)}?resourceVersionId=${encodeURIComponent(version.id)}&returnTo=${encodeURIComponent(returnTo)}`
+            : null;
+          return {
+            id: entry.id, kind: entry.kind, contentId: entry.contentId, ...(version ? { courseVersionId: version.id } : {}),
+            ...(stableLessonKey ? { lessonKey: stableLessonKey } : {}),
+            title: available && version ? version.title : 'Content hiện không khả dụng', context: entry.context, href,
+            availability: available ? 'AVAILABLE' as const : 'UNAVAILABLE' as const,
+            access: available ? (price === 0 ? 'FREE' as const : 'PAID' as const) : 'UNKNOWN' as const,
+            price, reason: available ? null : 'Content hoặc phiên bản đã chọn không còn khả dụng.',
+          };
+        }
         const course = courseById.get(entry.courseId);
         const available = Boolean(course && course.status === 'PUBLISHED' && course.discoveryStatus === 'VISIBLE' && course.servingStatus === 'AVAILABLE');
         const price = available && course ? Number(course.price) : null;
@@ -521,6 +704,7 @@ export class CreatorLearningPathService {
     }));
     return {
       id: path.id, slug: path.slug, creatorId: path.creatorId, creatorName,
+      ...(document.schemaVersion === 2 ? { schemaVersion: 2 as const } : {}),
       title: document.title, description: document.description, goal: document.goal,
       targetAudience: document.targetAudience, prerequisites: document.prerequisites,
       estimatedHours: document.estimatedHours, stages,

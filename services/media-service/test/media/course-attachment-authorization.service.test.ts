@@ -363,7 +363,7 @@ describe('CourseAttachmentAuthorizationService private media account status', ()
       .resolves.toEqual({ ok: false, status: 403, message: 'Course authorization denied' });
   });
 
-  it('requires current Creator eligibility for private upload and confirm while permitting the Admin path', async () => {
+  it('requires the current Creator role and eligibility for private upload while permitting the Admin path', async () => {
     let eligible = true;
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ success: true, code: 200, data: { eligible } }), { status: 200 }));
     vi.stubGlobal('fetch', fetchMock);
@@ -375,7 +375,7 @@ describe('CourseAttachmentAuthorizationService private media account status', ()
     await expect(service.authorizePrivateCreatorUpload('creator-1', 'CREATOR', 'trace-private-upload'))
       .resolves.toEqual({ allowed: true });
     await expect(service.authorizePrivateCreatorUpload('creator-1', 'INSTRUCTOR', 'trace-legacy-upload'))
-      .resolves.toEqual({ allowed: true });
+      .resolves.toMatchObject({ allowed: false, status: 403 });
     eligible = false;
     await expect(service.authorizePrivateCreatorUpload('creator-1', 'CREATOR', 'trace-private-confirm'))
       .resolves.toMatchObject({ allowed: false, status: 403 });
@@ -384,10 +384,8 @@ describe('CourseAttachmentAuthorizationService private media account status', ()
     await expect(service.authorizePrivateCreatorUpload('admin-1', 'ADMIN', 'trace-private-admin'))
       .resolves.toEqual({ allowed: true });
 
-    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual([
-      'http://auth.test/internal/creators/creator-1/eligibility',
-      'http://auth.test/internal/creators/creator-1/eligibility',
       'http://auth.test/internal/creators/creator-1/eligibility',
       'http://auth.test/internal/creators/creator-1/eligibility',
     ]);

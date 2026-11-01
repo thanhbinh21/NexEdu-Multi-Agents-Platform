@@ -12,6 +12,7 @@ export default defineConfig({
     'creator-version-access.spec.ts',
     'creator-public-catalog.spec.ts',
     'creator-video-upload-recovery.spec.ts',
+    'creator-ai-transcription.spec.ts',
     'creator-learning-path-workflow.spec.ts',
     'creator-path-full-ui.spec.ts',
     'creator-qa-faq-workflow.spec.ts',

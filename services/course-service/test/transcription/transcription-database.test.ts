@@ -1,0 +1,135 @@
+import crypto from 'node:crypto';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+const auth = vi.hoisted(() => ({ checkCreatorMutationEligibility: vi.fn() }));
+vi.mock('../../src/lib/auth-client.js', () => auth);
+vi.mock('../../src/lib/media-client.js', () => ({ fetchInternalMediaReadiness: vi.fn() }));
+import { PrismaService } from '../../src/prisma/prisma.service.js';
+import { TranscriptionService } from '../../src/transcription/transcription.service.js';
+import { TranscriptionWorker } from '../../src/transcription/transcription.worker.js';
+import { fetchInternalMediaReadiness } from '../../src/lib/media-client.js';
+
+describe('Transcription commands on the normal development Course database', () => {
+  const db = new PrismaService(), service = new TranscriptionService(db);
+  const actor = { userId: crypto.randomUUID(), userRole: 'CREATOR' }, courseId = crypto.randomUUID(), chapterId = crypto.randomUUID(), lessonId = crypto.randomUUID(), mediaId = crypto.randomUUID();
+  const revision = async () => (await db.course.findUniqueOrThrow({ where: { id: courseId } })).draftRevision;
+  const command = async () => ({ commandId: crypto.randomUUID(), expectedRevision: await revision() });
+  beforeAll(async () => {
+    await db.course.create({ data: { id: courseId, title: 'Transcription database fixture', slug: `transcription-${courseId}`, instructorId: actor.userId } });
+    await db.chapter.create({ data: { id: chapterId, courseId, title: 'Technical fixture' } });
+    await db.lesson.create({ data: { id: lessonId, chapterId, title: 'Upload fixture', mediaAssetId: mediaId, duration: 10 } });
+  });
+  beforeEach(() => {
+    vi.stubEnv('NODE_ENV', 'test'); vi.stubEnv('COURSE_TRANSCRIPTION_ENABLED', 'true'); vi.stubEnv('COURSE_TRANSCRIPTION_MODE', 'mock');
+    auth.checkCreatorMutationEligibility.mockResolvedValue({ allowed: true, eligibility: { role: 'CREATOR', accountStatus: 'ACTIVE', eligible: true, credentialStatus: 'ACTIVE', credential: { status: 'ACTIVE' } } });
+    vi.mocked(fetchInternalMediaReadiness).mockImplementation(async ids => new Map(ids.map(id => [id, {
+      id, contentSha256: 'a'.repeat(64), uploaderId: actor.userId, courseId, lessonId, type: 'VIDEO', status: 'UPLOADED',
+    }])));
+  });
+  afterAll(async () => {
+    await db.creatorWorkflowCommand.deleteMany({ where: { courseId } });
+    await db.transcriptJob.deleteMany({ where: { actorId: actor.userId } });
+    await db.transcriptQuotaUsage.deleteMany({ where: { actorId: actor.userId } });
+    await db.lessonTranscript.deleteMany({ where: { lessonId } });
+    await db.lesson.deleteMany({ where: { chapterId } });
+    await db.chapter.deleteMany({ where: { courseId } });
+    await db.course.deleteMany({ where: { id: courseId } });
+    await db.$disconnect(); vi.unstubAllEnvs();
+  });
+  it('commits one job/receipt for concurrent exact replay; rejects a second active job', async () => {
+    const input = { ...await command(), language: 'vi' as const, providerConsent: true as const };
+    const [a, b] = await Promise.all([service.create(courseId, lessonId, input, actor), service.create(courseId, lessonId, input, actor)]);
+    expect(a.jobId).toBe(b.jobId);
+    expect(await db.transcriptJob.findUnique({ where: { id: a.jobId } })).toMatchObject({ mediaAssetId: mediaId, videoHash: 'a'.repeat(64) });
+    expect(await db.transcriptJob.count({ where: { lessonId } })).toBe(1);
+    await expect(service.create(courseId, lessonId, { ...input, commandId: crypto.randomUUID() }, actor)).rejects.toThrow('đang có job');
+    await expect(service.create(courseId, lessonId, { ...input, language: 'en' }, actor)).rejects.toThrow('COMMAND_REUSED');
+    await db.transcriptJob.update({ where: { id: a.jobId }, data: { status: 'FAILED' } });
+  });
+  it('keeps replay readable with flag off and forbids new jobs', async () => {
+    const input = { ...await command(), language: 'en' as const, providerConsent: true as const };
+    const first = await service.create(courseId, lessonId, input, actor);
+    vi.stubEnv('COURSE_TRANSCRIPTION_ENABLED', 'false');
+    expect((await service.create(courseId, lessonId, input, actor)).replayed).toBe(true);
+    await expect(service.create(courseId, lessonId, { ...input, commandId: crypto.randomUUID() }, actor)).rejects.toThrow('chưa khả dụng');
+    const worker = new TranscriptionWorker(db, service), process = vi.spyOn(worker, 'process');
+    await worker.tick();
+    expect(process).not.toHaveBeenCalled();
+    expect(await db.transcriptJob.findUnique({ where: { id: first.jobId } })).toMatchObject({ status: 'QUEUED', dispatchedAt: null });
+    await db.transcriptJob.update({ where: { id: first.jobId }, data: { status: 'FAILED' } });
+  });
+  it('selects and reviews an exact artifact; editing creates an immutable pending child with CAS/replay', async () => {
+    const original = await db.lessonTranscript.create({ data: { lessonId, sourceType: 'AUTO_STT', status: 'READY', reviewStatus: 'PENDING',
+      mediaAssetId: mediaId, videoHash: 'a'.repeat(64), durationSec: 10, durationExactSec: 9.25, fullText: 'React', segments: [{ start: 0, end: 2, text: 'React' }] } });
+    await service.mutate(courseId, lessonId, original.id, 'select', await command(), actor);
+    await service.mutate(courseId, lessonId, original.id, 'review', { ...await command(), decision: 'APPROVED' }, actor);
+    const save = { ...await command(), segments: [{ start: 0, end: 2, text: 'React hooks' }] };
+    const child = await service.mutate(courseId, lessonId, original.id, 'save', save, actor);
+    expect((await service.mutate(courseId, lessonId, original.id, 'save', save, actor)).transcriptId).toBe(child.transcriptId);
+    expect(await db.lessonTranscript.findUnique({ where: { id: original.id } })).toMatchObject({ fullText: 'React', reviewStatus: 'APPROVED' });
+    expect(await db.lessonTranscript.findUnique({ where: { id: child.transcriptId } })).toMatchObject({ parentTranscriptId: original.id, fullText: 'React hooks', reviewStatus: 'PENDING' });
+    await expect(service.mutate(courseId, lessonId, original.id, 'save', { ...save, commandId: crypto.randomUUID() }, actor)).rejects.toThrow('DRAFT_REVISION_CONFLICT');
+    await expect(service.mutate(courseId, lessonId, original.id, 'save', { ...save, segments: [{ start: 0, end: 2, text: 'changed intent' }] }, actor)).rejects.toThrow('COMMAND_REUSED');
+    const list = await service.list(courseId, lessonId, actor);
+    expect(list.transcripts.find(row => row.id === child.transcriptId)?.selected).toBe(true);
+  });
+  it('rejects malformed timestamps, foreign owners, suspended credentials and frozen artifacts', async () => {
+    const row = await db.lessonTranscript.findFirstOrThrow({ where: { lessonId } });
+    await expect(service.mutate(courseId, lessonId, row.id, 'save', { ...await command(), segments: [{ start: 4, end: 3, text: 'bad' }] }, actor)).rejects.toThrow('Mốc thời gian');
+    await expect(service.mutate(courseId, lessonId, row.id, 'save', { ...await command(), segments: [{ start: 0, end: 9.9, text: 'Past the actual video end' }] }, actor)).rejects.toThrow('Mốc thời gian');
+    await expect(service.list(courseId, lessonId, { ...actor, userId: crypto.randomUUID() })).rejects.toThrow('Không tìm thấy');
+    auth.checkCreatorMutationEligibility.mockResolvedValueOnce({ allowed: false, statusCode: 403 });
+    await expect(service.list(courseId, lessonId, actor)).rejects.toThrow('không hoạt động');
+    const frozen = await db.lessonTranscript.create({ data: { lessonId, lessonVersionId: crypto.randomUUID(), sourceType: 'MANUAL', status: 'READY', reviewStatus: 'APPROVED', fullText: 'Frozen' } });
+    await expect(service.mutate(courseId, lessonId, frozen.id, 'review', { ...await command(), decision: 'REJECTED' }, actor)).rejects.toThrow('Không có bản');
+  });
+  it('recovers a pre-dispatch lease but fails an uncertain dispatch and enforces one global worker', async () => {
+    // This test uses the normal queue; never claim a user's development job.
+    const foreignActive = await db.transcriptJob.count({ where: { actorId: { not: actor.userId }, status: { in: ['QUEUED', 'PROCESSING'] } } });
+    if (foreignActive) throw new Error('Run lease acceptance when the normal development transcription queue is idle.');
+    const otherLessonId = crypto.randomUUID();
+    await db.lesson.create({ data: { id: otherLessonId, chapterId, title: 'Expired dispatch fixture', mediaAssetId: mediaId } });
+    const old = new Date(Date.now() - 120_000);
+    const dispatched = await db.transcriptJob.create({ data: { lessonId: otherLessonId, actorId: actor.userId, sourceType: 'UPLOAD', status: 'PROCESSING', lockedAt: old, dispatchedAt: old, leaseToken: crypto.randomUUID() } });
+    const beforeDispatch = await db.transcriptJob.create({ data: { lessonId, actorId: actor.userId, sourceType: 'UPLOAD', status: 'PROCESSING', lockedAt: old, leaseToken: crypto.randomUUID() } });
+    const worker = new TranscriptionWorker(db, service), second = new TranscriptionWorker(db, service);
+    const process = vi.spyOn(worker, 'process').mockResolvedValue(undefined), secondProcess = vi.spyOn(second, 'process').mockResolvedValue(undefined);
+    await worker.tick(); await second.tick();
+    expect(await db.transcriptJob.findUnique({ where: { id: dispatched.id } })).toMatchObject({ status: 'FAILED', lastError: 'DISPATCH_OUTCOME_UNKNOWN' });
+    expect(await db.transcriptJob.findUnique({ where: { id: beforeDispatch.id } })).toMatchObject({ status: 'PROCESSING', attempts: 1 });
+    expect(process).toHaveBeenCalledTimes(1); expect(secondProcess).not.toHaveBeenCalled();
+    await db.transcriptJob.update({ where: { id: beforeDispatch.id }, data: { status: 'FAILED' } });
+  });
+  it('retains dispatched quota usage independently of a deleted job', async () => {
+    const jobId = crypto.randomUUID();
+    await db.transcriptQuotaUsage.create({ data: { jobId, actorId: actor.userId, provider: 'mock', quotaDate: '2026-10-24', seconds: 30 } });
+    await db.transcriptJob.deleteMany({ where: { lessonId } });
+    expect(await db.transcriptQuotaUsage.findUnique({ where: { jobId } })).toMatchObject({ seconds: 30 });
+  });
+  it('marks a changed content digest stale before dispatch or quota reservation', async () => {
+    const job = await db.transcriptJob.create({ data: { lessonId, actorId: actor.userId, mediaAssetId: mediaId,
+      sourceType: 'UPLOAD', videoHash: 'b'.repeat(64), provider: 'mock', model: 'mock:transcription-v1', status: 'PROCESSING', leaseToken: crypto.randomUUID() } });
+    vi.mocked(fetchInternalMediaReadiness).mockResolvedValueOnce(new Map([[mediaId, {
+      id: mediaId, contentSha256: 'a'.repeat(64), uploaderId: actor.userId, courseId, lessonId, type: 'VIDEO', status: 'UPLOADED',
+    }]]) as Awaited<ReturnType<typeof fetchInternalMediaReadiness>>);
+    await new TranscriptionWorker(db, service).process(job);
+    expect(await db.transcriptJob.findUnique({ where: { id: job.id } })).toMatchObject({ status: 'STALE', lastError: 'STALE_MEDIA', dispatchedAt: null });
+    expect(await db.transcriptQuotaUsage.count({ where: { jobId: job.id } })).toBe(0);
+  });
+  it('edits a legacy timed manual transcript when lesson duration is still unknown', async () => {
+    await db.lesson.update({ where: { id: lessonId }, data: { duration: 0 } });
+    const manual = await db.lessonTranscript.create({ data: { lessonId, sourceType: 'MANUAL', status: 'READY',
+      fullText: 'Manual legacy fixture', segments: [{ start: 0, end: 5, text: 'Manual legacy fixture' }] } });
+    const saved = await service.mutate(courseId, lessonId, manual.id, 'save', {
+      ...await command(), segments: [{ start: 0, end: 4.5, text: 'Updated manual fixture' }],
+    }, actor);
+    expect(await db.lessonTranscript.findUnique({ where: { id: saved.transcriptId } })).toMatchObject({ reviewStatus: 'PENDING', parentTranscriptId: manual.id });
+  });
+  it('rejects a foreign media owner before creating a job', async () => {
+    vi.mocked(fetchInternalMediaReadiness).mockResolvedValueOnce(new Map([[mediaId, {
+      id: mediaId, contentSha256: 'a'.repeat(64), uploaderId: crypto.randomUUID(), courseId, lessonId, type: 'VIDEO', status: 'UPLOADED',
+    }]]));
+    const before = await db.transcriptJob.count({ where: { lessonId } });
+    await expect(service.create(courseId, lessonId, { ...await command(), language: 'vi', providerConsent: true }, actor)).rejects.toThrow('Video không thuộc Creator');
+    expect(await db.transcriptJob.count({ where: { lessonId } })).toBe(before);
+  });
+});

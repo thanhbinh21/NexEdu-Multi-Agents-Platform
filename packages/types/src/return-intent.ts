@@ -34,6 +34,7 @@ const routeRules: Array<{ path: RegExp; query: ReadonlySet<string> }> = [
   { path: /^\/instructors\/[a-z0-9_-]+$/i, query: new Set(['returnTo']) },
   { path: /^\/creators$/, query: new Set(['page', 'q', 'returnTo']) },
   { path: /^\/creators\/[a-z0-9_-]+$/i, query: new Set(['returnTo']) },
+  { path: /^\/creator-paths\/[a-z0-9._~-]{1,160}$/i, query: new Set(['view', 'entry']) },
   { path: /^\/community$/, query: new Set(['search', 'topic', 'type', 'sort', 'contextType', 'contextId', 'page', 'returnTo']) },
   { path: /^\/community\/new$/, query: new Set(['returnTo']) },
   { path: /^\/community\/threads\/[a-z0-9_-]+$/i, query: new Set(['reply', 'returnTo']) },
@@ -108,6 +109,8 @@ function normalizeContinuation(value: string | null | undefined, depth: number):
     counts.set(key, count);
     if (key !== 'ticketId' && count > 1) return null;
     if (isRoadmapContext && key === 'view' && !['graph', 'sections'].includes(queryValue)) return null;
+    if (/^\/creator-paths\/[a-z0-9._~-]{1,160}$/i.test(parsed.pathname) && key === 'view' && !['graph', 'sections'].includes(queryValue)) return null;
+    if (/^\/creator-paths\/[a-z0-9._~-]{1,160}$/i.test(parsed.pathname) && key === 'entry' && !/^[A-Za-z0-9._~-]{1,160}$/.test(queryValue)) return null;
     if (isRoadmapContext && (key === 'item' || isRoadmapChoice) && !/^[a-z0-9][a-z0-9._-]{0,119}$/i.test(queryValue)) return null;
     if (parsed.pathname === '/my-roadmaps' && key === 'status' && !['ACTIVE', 'ARCHIVED'].includes(queryValue)) return null;
     if (parsed.pathname === '/my-roadmaps' && key === 'page' && !/^[1-9]\d{0,8}$/.test(queryValue)) return null;

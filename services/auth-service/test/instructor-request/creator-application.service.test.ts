@@ -85,11 +85,13 @@ describe('Creator application lifecycle', () => {
   it('persists private Media IDs only after Media confirms ownership, type, status and access class', async () => {
     vi.stubEnv('MEDIA_SERVICE_URL', 'http://media.test');
     vi.stubEnv('INTERNAL_SERVICE_SECRET', 'internal-test-secret');
-    const cvMediaId = '11111111-1111-4111-8111-111111111111';
-    const certificateMediaId = '22222222-2222-4222-8222-222222222222';
+    const supportingDocumentMediaIds = [
+      '11111111-1111-4111-8111-111111111111',
+      '22222222-2222-4222-8222-222222222222',
+    ];
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
       success: true, code: 200, message: 'Media readiness fetched', trace_id: 'trace-media-check',
-      data: [cvMediaId, certificateMediaId].map((id) => ({
+      data: supportingDocumentMediaIds.map((id) => ({
         id, type: 'DOCUMENT', status: 'UPLOADED', uploaderId: 'creator-1', courseId: null, lessonId: null,
         accessClass: 'CREATOR_APPLICATION_EVIDENCE',
       })),
@@ -103,20 +105,20 @@ describe('Creator application lifecycle', () => {
 
     const result = await service.create({
       fullName: 'Public Contributor', phone: '0901234567', expertise: 'Web accessibility', experienceYears: 3,
-      bio: 'I write practical accessibility guides.', cvMediaId, certificateMediaId,
+      bio: 'I write practical accessibility guides.', supportingDocumentMediaIds,
       professionalEvidence: [{ kind: 'ARTICLE', url: 'https://portfolio.example.test/accessibility', description: 'Accessibility guide' }],
     }, 'creator-1', 'trace-creator-media-evidence');
 
-    expect(result.data).toMatchObject({ cvMediaId, certificateMediaId });
+    expect(result.data).toMatchObject({ supportingDocumentMediaIds });
     expect(fetchMock).toHaveBeenCalledWith('http://media.test/internal/media-assets/readiness', expect.objectContaining({
       method: 'POST',
       headers: expect.objectContaining({
         'x-internal-call': 'auth-service', 'x-internal-secret': 'internal-test-secret', 'x-trace-id': 'trace-creator-media-evidence',
       }),
-      body: JSON.stringify({ mediaAssetIds: [cvMediaId, certificateMediaId] }),
+      body: JSON.stringify({ mediaAssetIds: supportingDocumentMediaIds }),
     }));
     expect(prisma.instructorRequest.create).toHaveBeenCalledWith(expect.objectContaining({
-      data: expect.objectContaining({ cvMediaId, certificateMediaId }),
+      data: expect.objectContaining({ supportingDocumentMediaIds }),
     }));
   });
 

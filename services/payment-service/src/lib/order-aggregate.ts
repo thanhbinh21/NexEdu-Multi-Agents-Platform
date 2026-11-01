@@ -222,6 +222,11 @@ export async function lockOrderForEventAppend(tx: Prisma.TransactionClient, orde
   await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM "orders" WHERE id = ${orderId} FOR UPDATE`;
 }
 
+/** Serialize bundle and individual Content purchases for one learner. */
+export async function lockUserCreatorContentCheckout(tx: Prisma.TransactionClient, userId: string): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`${userId}:creator-content-checkout`})::bigint)`;
+}
+
 export async function appendOrderEvents(
   tx: Prisma.TransactionClient,
   orderId: string,

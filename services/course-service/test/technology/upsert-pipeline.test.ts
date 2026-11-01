@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TechnologyIngestionService } from '../../src/technology/technology-ingestion.service.js';
 
 describe('Technology Ingestion Upsert Pipeline', () => {
@@ -7,6 +7,8 @@ describe('Technology Ingestion Upsert Pipeline', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-10-07T12:00:00.000Z'));
     prisma = {
       $queryRaw: vi.fn().mockResolvedValue([{ key: 'technology-feed-v1' }]),
       $executeRaw: vi.fn().mockResolvedValue(1),
@@ -24,6 +26,8 @@ describe('Technology Ingestion Upsert Pipeline', () => {
     };
     service = new TechnologyIngestionService(prisma);
   });
+
+  afterEach(() => vi.useRealTimers());
 
   it('inserts a new row when externalKey does not exist', async () => {
     prisma.technologySource.findMany.mockResolvedValue([
