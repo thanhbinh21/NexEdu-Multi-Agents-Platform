@@ -40,6 +40,20 @@ describe('G1 WP08 End-to-End Inter-Process Integration & Safety Gates', () => {
       if (opts.path === '/internal/learning-operator/capabilities') {
         return { enabled: true, version: 'part2-development-fixture-v1' };
       }
+      if (opts.path.startsWith('/internal/learning-operator/tasks/') && opts.path.endsWith('/control-context')) {
+        const taskId = opts.path.split('/')[4]!;
+        const task = aiTasks.get(taskId);
+        if (!task) throw { status: 404, code: 'NOT_FOUND' };
+        return {
+          taskId,
+          revision: task.revision,
+          status: task.status,
+          ownerControlEpoch: task.ownerControlEpoch,
+          operationId: task.operationId ?? null,
+          proposalRevision: task.proposalRevision ?? null,
+          operationStatus: task.operationStatus ?? null,
+        };
+      }
       if (opts.path === '/internal/learning-operator/tasks' && opts.method === 'POST') {
         const { input, rawAdmission } = opts.body;
         const taskId = rawAdmission.taskId;
@@ -52,6 +66,10 @@ describe('G1 WP08 End-to-End Inter-Process Integration & Safety Gates', () => {
           reviewedGoal: input.goal,
           budget: { reservedUsdMicros: '0', actualUsdMicros: '0' },
           counters: { decisions: 0, tools: 0 },
+          ownerControlEpoch: rawAdmission.controlEpoch,
+          operationId: null,
+          proposalRevision: null,
+          operationStatus: null,
         };
         aiTasks.set(taskId, task);
         return task;
@@ -63,6 +81,10 @@ describe('G1 WP08 End-to-End Inter-Process Integration & Safety Gates', () => {
         if (!task) throw { status: 404, code: 'NOT_FOUND' };
         task.status = 'APPLY_QUEUED';
         task.revision += 1;
+        task.ownerControlEpoch = ownerAck.controlEpoch;
+        task.operationId = input.operationId;
+        task.proposalRevision = input.proposalRevision;
+        task.operationStatus = 'CONFIRMED';
         aiOperations.set(input.operationId, { status: 'CONFIRMED', ownerAck });
         return task;
       }
@@ -70,8 +92,17 @@ describe('G1 WP08 End-to-End Inter-Process Integration & Safety Gates', () => {
         const taskId = opts.path.split('/')[4]!;
         const task = aiTasks.get(taskId);
         if (!task) throw { status: 404, code: 'NOT_FOUND' };
+        const { input, ownerAck, invalidation } = opts.body;
+        if (ownerAck.taskId !== taskId || ownerAck.requestId !== input.requestId || ownerAck.action !== 'CANCEL'
+          || ownerAck.status !== 'CANCELLED' || ownerAck.expectedTaskRevision !== input.expectedTaskRevision
+          || invalidation.taskId !== taskId || invalidation.requestId !== input.requestId || invalidation.action !== 'CANCEL'
+          || invalidation.controlEpoch !== task.ownerControlEpoch || ownerAck.controlEpoch !== task.ownerControlEpoch + 1) {
+          throw new PersonalRoadmapError('STALE_TASK', 409);
+        }
         task.status = 'CANCELLED';
         task.revision += 1;
+        task.ownerControlEpoch = ownerAck.controlEpoch;
+        task.operationStatus = task.operationId ? 'REVOKED' : null;
         return task;
       }
       // Companion endpoints
@@ -128,29 +159,36 @@ describe('G1 WP08 End-to-End Inter-Process Integration & Safety Gates', () => {
     }),
     confirm: vi.fn(async (_intent: VerifiedUserIntent, input: any) => {
       const fence = ownerFences.get(input.taskId);
-      if (!fence || fence.status === 'CANCELLED') {
+      if (!fence || fence.status === 'CANCELLED' || input.controlEpoch !== fence.controlEpoch) {
         throw new PersonalRoadmapError('STALE_TASK', 409);
       }
       const command = {
         taskId: input.taskId,
+        requestId: input.requestId,
         commandId: randomUUID(),
         operationId: input.operationId,
         proposalRevision: input.proposalRevision,
         recipeHash: input.recipeHash,
         effectiveHash: input.effectiveHash,
-        ownerEpoch: fence.controlEpoch,
-        status: 'CONFIRMED',
+        controlEpoch: fence.controlEpoch,
+        expiresAt: new Date(Date.now() + 60000).toISOString(),
+        replayed: false,
       };
       ownerCommands.set(command.commandId, command);
       return command;
     }),
     invalidate: vi.fn(async (_intent: VerifiedUserIntent, input: any) => {
       const fence = ownerFences.get(input.taskId);
+      if (!fence || fence.controlEpoch !== input.controlEpoch) {
+        throw new PersonalRoadmapError('STALE_TASK', 409);
+      }
       if (fence) {
         fence.status = 'CANCELLED';
         fence.controlEpoch += 1;
       }
-      return { taskId: input.taskId, action: 'CANCEL', ownerEpoch: fence?.controlEpoch ?? 1 };
+      return { taskId: input.taskId, requestId: input.requestId, action: input.action,
+        status: input.action === 'CANCEL' ? 'CANCELLED' : 'INVALIDATED',
+        expectedTaskRevision: input.expectedTaskRevision, controlEpoch: fence.controlEpoch, replayed: false };
     }),
   } as any;
 
@@ -174,7 +212,7 @@ describe('G1 WP08 End-to-End Inter-Process Integration & Safety Gates', () => {
 
     await operatorController.start(req, res, body);
 
-    expect(res.status).toHaveBeenCalledWith(201);
+    expect(res.status).toHaveBeenCalledWith(202);
     const expectedTaskId = deriveAgentTaskId(userId, requestId);
     expect(ownerFences.has(expectedTaskId)).toBe(true);
     expect(aiTasks.has(expectedTaskId)).toBe(true);
@@ -205,7 +243,7 @@ describe('G1 WP08 End-to-End Inter-Process Integration & Safety Gates', () => {
 
     await operatorController.start(req, res, body);
 
-    expect(res.status).toHaveBeenCalledWith(201);
+    expect(res.status).toHaveBeenCalledWith(202);
     const expectedTaskId = deriveAgentTaskId(userId, requestId);
     expect(ownerFences.get(expectedTaskId).replayed).toBe(true);
   });
@@ -243,12 +281,27 @@ describe('G1 WP08 End-to-End Inter-Process Integration & Safety Gates', () => {
     };
     const req = { headers: actorHeaders } as any;
     const res = mockRes();
+    const task = aiTasks.get(taskId);
+    task.status = 'WAITING_CONFIRMATION';
+    task.operationId = confirmBody.operationId;
+    task.proposalRevision = confirmBody.proposalRevision;
+    task.operationStatus = 'DRAFT';
+    aiOperations.set(confirmBody.operationId, { status: 'DRAFT' });
 
     await operatorController.confirm(taskId, req, res, confirmBody);
 
-    expect(res.status).toHaveBeenCalledWith(200);
-    expect(mockOwners.confirm).toHaveBeenCalled();
-    const task = aiTasks.get(taskId);
+    expect(res.status).toHaveBeenCalledWith(202);
+    expect(mockAiClient.request).toHaveBeenCalledWith(expect.objectContaining({
+      method: 'GET', path: `/internal/learning-operator/tasks/${taskId}/control-context`,
+    }));
+    expect(mockOwners.confirm).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      taskId, requestId: confirmBody.requestId, operationId: confirmBody.operationId,
+      proposalRevision: confirmBody.proposalRevision, controlEpoch: 1,
+    }));
+    expect(mockAiClient.request).toHaveBeenCalledWith(expect.objectContaining({
+      path: `/internal/learning-operator/tasks/${taskId}/confirm`,
+      body: expect.objectContaining({ input: confirmBody, ownerAck: expect.objectContaining({ controlEpoch: 1 }) }),
+    }));
     expect(task.status).toBe('APPLY_QUEUED');
   });
 
@@ -262,7 +315,9 @@ describe('G1 WP08 End-to-End Inter-Process Integration & Safety Gates', () => {
       status: 'ADMITTED',
       controlEpoch: 1,
     });
-    aiTasks.set(taskId, { taskId, status: 'WAITING_CONFIRMATION', revision: 1 });
+    const operationId = '88888888-8888-4888-8888-888888888888';
+    aiTasks.set(taskId, { taskId, status: 'WAITING_CONFIRMATION', revision: 1, ownerControlEpoch: 1,
+      operationId, proposalRevision: 1, operationStatus: 'DRAFT' });
 
     const cancelBody = {
       requestId: '66666666-6666-4666-8666-666666666666',
@@ -273,9 +328,19 @@ describe('G1 WP08 End-to-End Inter-Process Integration & Safety Gates', () => {
 
     await operatorController.cancel(taskId, req, res, cancelBody);
 
-    expect(res.status).toHaveBeenCalledWith(200);
+    expect(res.status).toHaveBeenCalledWith(202);
     expect(ownerFences.get(taskId).status).toBe('CANCELLED');
     expect(aiTasks.get(taskId).status).toBe('CANCELLED');
+    expect(mockOwners.invalidate).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      taskId, requestId: cancelBody.requestId, expectedTaskRevision: 1, action: 'CANCEL', controlEpoch: 1,
+    }));
+    expect(mockAiClient.request).toHaveBeenCalledWith(expect.objectContaining({
+      path: `/internal/learning-operator/tasks/${taskId}/cancel`,
+      body: expect.objectContaining({ input: cancelBody,
+        invalidation: expect.objectContaining({ taskId, action: 'CANCEL', controlEpoch: 1 }),
+        ownerAck: expect.objectContaining({ requestId: cancelBody.requestId, status: 'CANCELLED', controlEpoch: 2 }),
+      }),
+    }));
 
     // Attempting a late confirm on cancelled task fails closed
     const lateConfirm = {
@@ -324,7 +389,7 @@ describe('G1 WP08 End-to-End Inter-Process Integration & Safety Gates', () => {
 
     await companionController.roadmapAction(convReqId, req, res2, actionBody);
 
-    expect(res2.status).toHaveBeenCalledWith(201);
+    expect(res2.status).toHaveBeenCalledWith(202);
     const expectedTaskId = deriveAgentTaskId(userId, actionReqId);
     expect(ownerFences.has(expectedTaskId)).toBe(true);
     expect(res2.json).toHaveBeenCalledWith(expect.objectContaining({

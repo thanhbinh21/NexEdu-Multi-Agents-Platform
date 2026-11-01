@@ -30,6 +30,26 @@ describe('AI-owned provider policy', () => {
     expect(profile).toMatchObject({ capability: 'companion-text', model: 'gemini-3.5-flash-lite', configured: true, enabled: true });
   });
 
+  it('honors an explicit provider dispatch kill switch across capabilities and Agent flags', () => {
+    const env = { ...configuredEnv(), AI_PROVIDER_DISPATCH_ENABLED: 'false',
+      NEXEDU_COMPANION_ENABLED: 'true', NEXEDU_COMPANION_PROVIDER: 'gemini',
+      NEXEDU_COMPANION_APPROVED_POLICY: AI_POLICY.companion.approvalVersion,
+      NEXEDU_COMPANION_PROVIDER_OPERATION_APPROVED: 'true' };
+    const policy = loadAiPolicy(env, true);
+
+    expect(policy.profiles.every((profile) => !profile.enabled)).toBe(true);
+    expect(policy.operator.providerEnabled).toBe(false);
+    expect(policy.companion).toMatchObject({ enabled: false, providerEnabled: false, mode: 'OFF' });
+  });
+
+  it('defaults provider dispatch off outside development while retaining approved development defaults', () => {
+    const policy = loadAiPolicy({ ...configuredEnv(), NODE_ENV: 'production', CAREER_AI_ENABLED: 'true' }, true);
+
+    expect(policy.profiles.every((profile) => !profile.enabled)).toBe(true);
+    expect(policy.operator.providerEnabled).toBe(false);
+    expect(policy.companion.enabled).toBe(false);
+  });
+
   it('publishes a safe capability profile without the provider key or project identifier', () => {
     const env = configuredEnv();
     const profile = loadAiPolicy(env, true).profiles.find((candidate) => candidate.capability === 'creator-metadata')!;

@@ -236,9 +236,33 @@ const companionAnswerBlocksSchema = z.array(companionAnswerBlockSchema).min(1).m
   }
 });
 
+export const companionActionDecisionSchema = z.union([
+  z.object({ kind: z.literal('CHAT') }).strict(),
+  z.object({ kind: z.literal('READ_MY_ROADMAPS') }).strict(),
+  z.object({ kind: z.literal('PREPARE_ROADMAP'), goal: boundedNonblank(COMPANION_BOUNDS.textChars),
+    destination: z.object({ kind: z.literal('CREATE') }).strict() }).strict(),
+  z.object({ kind: z.literal('PREPARE_ROADMAP'),
+    destination: z.object({ kind: z.literal('APPEND'), roadmapId: uuid, skillRoadmapId: catalogId }).strict() }).strict(),
+]);
+export type CompanionActionDecision = z.infer<typeof companionActionDecisionSchema>;
+
+export const companionPrepareRoadmapToolArgsSchema = z.union([
+  z.object({ goal: boundedNonblank(COMPANION_BOUNDS.textChars),
+    destination: z.object({ kind: z.literal('CREATE') }).strict() }).strict(),
+  z.object({ goal: boundedNonblank(COMPANION_BOUNDS.textChars).optional(),
+    destination: z.object({ kind: z.literal('APPEND'), roadmapId: uuid, skillRoadmapId: catalogId }).strict() }).strict(),
+]);
+
+export const companionActionOptionsSchema = z.object({
+  ownedRoadmaps: z.array(z.object({ roadmapId: uuid, title: boundedNonblank(200), status: boundedNonblank(40), revision: positiveRevision }).strict()).max(20),
+  publicSkills: z.array(z.object({ skillRoadmapId: catalogId, title: boundedNonblank(200), status: z.enum(['PREVIEW', 'SUPPORTED']) }).strict()).max(20),
+}).strict();
+export type CompanionActionOptions = z.infer<typeof companionActionOptionsSchema>;
+
 const companionAnswerCoreSchema = z.object({
   blocks: companionAnswerBlocksSchema,
   groundingStatus: companionGroundingStatusSchema,
+  actionDecision: companionActionDecisionSchema.optional(),
 }).strict().superRefine((answer, context) => {
   const hasGroundedBlock = answer.blocks.some((block) => block.evidence === 'GROUNDED');
   if (answer.groundingStatus === 'GROUNDED' && !hasGroundedBlock) {
@@ -252,12 +276,16 @@ const companionAnswerCoreSchema = z.object({
 export const companionDraftAnswerSchema = companionAnswerCoreSchema;
 export type CompanionDraftAnswer = z.infer<typeof companionDraftAnswerSchema>;
 
-export const companionSourceCardSchema = z.object({
-  itemId: catalogId,
+const companionSourceCardFields = {
   title: boundedNonblank(200),
   href: z.string().min(1).max(2_048).refine(isSafeCompanionHref, 'Unsafe source link'),
   citationRefs: z.array(z.string().uuid()).min(1).max(COMPANION_BOUNDS.passages).refine((refs) => new Set(refs).size === refs.length),
-}).strict();
+};
+export const companionSourceCardSchema = z.union([
+  z.object({ itemId: catalogId, ...companionSourceCardFields }).strict(),
+  z.object({ kind: z.enum(['ITEM', 'ROADMAP', 'SKILL', 'MY_ROADMAP', 'LESSON']), sourceId: z.string().regex(/^[a-z0-9][a-z0-9._:-]{1,159}$/u),
+    ...companionSourceCardFields }).strict(),
+]);
 export type CompanionSourceCard = z.infer<typeof companionSourceCardSchema>;
 
 export const companionRelatedResourceCardSchema = z.object({
@@ -304,6 +332,7 @@ export const companionAnswerSchema = z.object({
   relatedResources: z.array(companionRelatedResourceCardSchema).max(COMPANION_BOUNDS.relatedCards),
   relatedLearning: z.array(companionRelatedLearningCardSchema).max(COMPANION_BOUNDS.relatedCards).optional(),
   groundingStatus: companionGroundingStatusSchema,
+  actionDecision: companionActionDecisionSchema.optional(),
 }).strict().superRefine((answer, context) => {
   const hasGroundedBlock = answer.blocks.some((block) => block.evidence === 'GROUNDED');
   if (answer.groundingStatus === 'GROUNDED' && (!hasGroundedBlock || answer.supportingSources.length === 0)) {
@@ -312,8 +341,8 @@ export const companionAnswerSchema = z.object({
   if (answer.groundingStatus !== 'GROUNDED' && (hasGroundedBlock || answer.supportingSources.length > 0)) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['supportingSources'], message: 'Non-grounded answers cannot have supporting sources' });
   }
-  if (new Set(answer.supportingSources.map((source) => source.itemId)).size !== answer.supportingSources.length) {
-    context.addIssue({ code: z.ZodIssueCode.custom, path: ['supportingSources'], message: 'Supporting source cards must be deduplicated by Item' });
+  if (new Set(answer.supportingSources.map(companionSourceCardIdentity)).size !== answer.supportingSources.length) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['supportingSources'], message: 'Supporting source cards must be deduplicated' });
   }
   if (!relatedResourceCardsAreUnique(answer.relatedResources)) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['relatedResources'], message: 'Related resources must have unique IDs and URLs' });
@@ -329,17 +358,31 @@ export const companionAnswerSchema = z.object({
 });
 export type CompanionAnswer = z.infer<typeof companionAnswerSchema>;
 
+function companionSourceCardIdentity(source: CompanionSourceCard): string {
+  return 'itemId' in source ? `ITEM:${source.itemId}` : `${source.kind}:${source.sourceId}`;
+}
+
 export const companionKnowledgePassageSchema = z.object({
   refId: uuid,
-  target: z.object({ kind: z.literal('ITEM'), itemId: catalogId }).strict(),
+  target: z.union([
+    z.object({ kind: z.literal('ITEM'), itemId: catalogId }).strict(),
+    z.object({ kind: z.literal('CONTEXT'), ref: companionContextRefSchema, fingerprint: contentHash }).strict(),
+  ]),
   locator: boundedNonblank(160),
   text: boundedText,
   contentHash: z.string().regex(/^[a-f0-9]{64}$/),
   retrievedAt: isoDateTime,
-  sourceIds: z.array(catalogId).min(1).max(20).refine((ids) => new Set(ids).size === ids.length),
+  sourceIds: z.array(catalogId).min(1).max(20).refine((ids) => new Set(ids).size === ids.length).optional(),
   access: z.literal('PUBLIC'),
   providerUseEligible: z.literal(true),
-}).strict();
+}).strict().superRefine((passage, context) => {
+  if (passage.target.kind === 'ITEM' && !passage.sourceIds?.length) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['sourceIds'], message: 'Catalog Item passages require source lineage' });
+  }
+  if (passage.target.kind === 'CONTEXT' && passage.sourceIds !== undefined) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['sourceIds'], message: 'Context passages use a verified context lineage' });
+  }
+});
 export type CompanionKnowledgePassage = z.infer<typeof companionKnowledgePassageSchema>;
 
 export const companionRetrievalReasonSchema = z.enum(['MATCH', 'NO_MATCH', 'SOURCE_UNAVAILABLE']);
@@ -382,8 +425,11 @@ export function hasValidCompanionAnswerReferences(
     return !passage || passage.access !== 'PUBLIC' || !passage.providerUseEligible;
   })) return false;
   if (parsedAnswer.data.groundingStatus === 'GROUNDED') {
-    const itemIds = new Set(refs.map((ref) => passagesByRef.get(ref)!.target.itemId));
-    return itemIds.size > 0 && itemIds.size <= COMPANION_BOUNDS.supportingCards;
+    const sources = new Set(refs.map((ref) => {
+      const target = passagesByRef.get(ref)!.target;
+      return target.kind === 'ITEM' ? `ITEM:${target.itemId}` : `CONTEXT:${JSON.stringify(target.ref)}`;
+    }));
+    return sources.size > 0 && sources.size <= COMPANION_BOUNDS.supportingCards;
   }
   return refs.length === 0;
 }
@@ -411,6 +457,7 @@ export const companionTurnViewSchema = z.object({
   createdAt: isoDateTime,
   inputText: boundedText.optional(),
   result: companionAnswerSchema.optional(),
+  actionDecision: companionActionDecisionSchema.optional(),
   answerOrigin: z.enum(['GEMINI', 'SCRIPTED']).optional(),
   answerPurpose: z.literal('CATALOG_LOOKUP').optional(),
   reason: boundedNonblank(120).optional(),
@@ -599,6 +646,7 @@ export const companionGenerationInputSchema = z.object({
   messages: z.array(z.object({ role: z.enum(['user', 'assistant']), text: boundedText }).strict()).max(COMPANION_BOUNDS.historyMessages),
   passages: z.array(companionKnowledgePassageSchema).max(COMPANION_BOUNDS.passages),
   retrievalReason: companionRetrievalReasonSchema,
+  actionOptions: companionActionOptionsSchema.optional(),
 }).strict().superRefine((input, context) => {
   if (input.retrievalReason === 'MATCH' && input.passages.length === 0) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['retrievalReason'], message: 'MATCH requires eligible passages' });
@@ -611,6 +659,7 @@ export type CompanionGenerationInput = z.infer<typeof companionGenerationInputSc
 
 export const companionGenerationResultSchema = z.object({
   answer: companionDraftAnswerSchema,
+  actionDecision: companionActionDecisionSchema.default({ kind: 'CHAT' }),
   truncated: z.boolean().optional(),
   usage: z.object({
     inputTokens: z.number().int().min(0).max(COMPANION_BOUNDS.inputTokens),

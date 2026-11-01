@@ -10,7 +10,7 @@ import { assertOperatorLease, lockOperatorTask, operatorError, operatorJson, typ
 export interface OperatorProof {
   ownerId: string; taskId?: string; operationId?: string; planId: string; planRevision: number; progressRevision: number;
   title: string; status: string; documentHash: string; initStateHash: string;
-  recipeHash?: string; effectiveHash?: string; payloadHash?: string; commandId?: string;
+  recipeHash?: string; effectiveHash?: string; payloadHash?: string; commandId?: string; sourceRoadmapId?: string | null;
 }
 type VerificationSnapshot = { ownerId: string; planId: string; title: string; status: string; planRevision: number;
   document: unknown; learningState: unknown; progressRevision: number; sourceRoadmapId: string | null };
@@ -23,8 +23,10 @@ export function verifyOperatorSnapshot(proof: OperatorProof | null, current: Ver
   };
   if (current.planRevision > proof.planRevision) return { kind: 'APPLIED_THEN_CHANGED', reason: 'LATER_DOCUMENT_REVISION', planId: current.planId,
     committedRevision: proof.planRevision, currentRevision: current.planRevision };
+  const sourceChanged = Object.prototype.hasOwnProperty.call(proof, 'sourceRoadmapId')
+    ? current.sourceRoadmapId !== proof.sourceRoadmapId : current.sourceRoadmapId !== null;
   if (current.title !== proof.title || current.status !== proof.status
-    || current.sourceRoadmapId !== null || personalFingerprint(current.document) !== proof.documentHash) return {
+    || sourceChanged || personalFingerprint(current.document) !== proof.documentHash) return {
     kind: 'INTEGRITY_FAILURE', reason: 'DOCUMENT_MISMATCH', planId: current.planId,
     committedRevision: proof.planRevision, currentRevision: current.planRevision,
   };

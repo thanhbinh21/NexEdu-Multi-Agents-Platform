@@ -32,6 +32,12 @@ describe('learning operator contracts', () => {
   it('validates start requests strictly without accepting server-owned identity fields', () => {
     const valid = { requestId: 'f159aa8a-56e8-4493-844c-ce4736133e56', kind: 'GOAL_TO_SKILLS', goal: 'Build backend skills', consent: { termsVersion: 'v1', profileVersion: 'p1', accepted: true } };
     expect(startOperatorTaskInputSchema.safeParse(valid).success).toBe(true);
+    expect(startOperatorTaskInputSchema.safeParse({ ...valid, append: {
+      planId: '528253b1-4717-4ff3-b460-bf21c3f58a22', expectedRevision: 4, skillRoadmapId: 'roadmap.docker',
+    } }).success).toBe(true);
+    expect(startOperatorTaskInputSchema.safeParse({ ...valid, append: {
+      planId: '528253b1-4717-4ff3-b460-bf21c3f58a22', expectedRevision: 0, skillRoadmapId: 'roadmap.docker',
+    } }).success).toBe(false);
     expect(startOperatorTaskInputSchema.safeParse({ ...valid, actorId: 'learner-1' }).success).toBe(false);
     expect(startOperatorTaskInputSchema.safeParse({ requestId: valid.requestId, kind: 'ARCHIVE_CREATED_PLAN', planId: 'plan-1' }).success).toBe(false);
   });

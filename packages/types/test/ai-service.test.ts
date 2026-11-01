@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { aiCapabilityRequestSchema, aiRequestViewSchema } from '../src/ai-service.js';
+import { aiActorContextSchema, aiCapabilityRequestSchema, aiRequestViewSchema } from '../src/ai-service.js';
 
 const request = {
   requestId: 'f876bf29-50fb-4ff3-b1dc-a1fb2a087a21',
@@ -16,6 +16,11 @@ const request = {
 };
 
 describe('AI service contracts', () => {
+  it('accepts bounded opaque Auth IDs in actor context', () => {
+    expect(aiActorContextSchema.safeParse({ actorId: 'nexedu-canonical-student-free', actorRole: 'learner',
+      callerService: 'learning-service', scopes: ['ai:companion:use'], traceId: 'trace-1' }).success).toBe(true);
+  });
+
   it('accepts a bounded request and rejects caller-injected identity, grant, provider, model, key, and unknown fields', () => {
     expect(aiCapabilityRequestSchema.safeParse(request).success).toBe(true);
     for (const field of ['actorId', 'actor', 'scope', 'grant', 'model', 'apiKey', 'provider', 'unknown']) {

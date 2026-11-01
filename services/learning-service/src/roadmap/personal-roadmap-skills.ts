@@ -1,5 +1,5 @@
 import { buildCareerSkillComposition, isCareerSkillSelections, personalPlacementId, validatePersonalRoadmapDocument } from '@lms/types';
-import type { CareerSkillComposition, CareerSkillSelection, PersonalRoadmapDocument, RoadmapCatalogSnapshot } from '@lms/types';
+import type { CareerSkillComposition, CareerSkillSelection, PersonalRoadmapDocument, RoadmapCatalogSnapshot, RoadmapDataset } from '@lms/types';
 import { PersonalRoadmapError, personalFingerprint, PERSONAL_UUID } from './personal-roadmap-command.js';
 import { personalOrigin } from './personal-roadmap-structure.js';
 
@@ -18,6 +18,11 @@ export interface PreparedSkillsCreate {
   publicSources: { roadmapIds: string[]; itemIds: string[] };
   impacts: CareerSkillComposition['outcomes'];
   gaps: CareerSkillComposition['outcomes'];
+}
+export interface AppendedSkillRoadmapDocument {
+  document: PersonalRoadmapDocument;
+  addedItems: { itemId: string; title: string; groupTitle: string }[];
+  skippedExistingCount: number;
 }
 
 function fail(code: string, status: number, message: string): never { throw new PersonalRoadmapError(code, status, message); }
@@ -50,6 +55,57 @@ export function composePersonalSkills(catalog: RoadmapCatalogSnapshot, compositi
   }
   // Independent templates can prescribe conflicting order; retain prerequisite advice in each origin instead of inventing a merged DAG.
   return document;
+}
+
+export function appendSkillRoadmapDocument(base: PersonalRoadmapDocument, addition: PersonalRoadmapDocument,
+  dataset: RoadmapDataset, commandId: string): AppendedSkillRoadmapDocument {
+  if (!PERSONAL_UUID.test(commandId)) fail('INVALID_INPUT', 400, 'Invalid append command');
+  const document = structuredClone(base);
+  const items = new Map(dataset.items.map(item => [item.id, item.title]));
+  const sourceGroups = new Map(addition.groups.map(group => [group.id, group]));
+  const existingItems = new Set(document.placements.flatMap(placement => placement.ref.kind === 'CANONICAL' ? [placement.ref.itemId] : []));
+  const kept = new Map<string, typeof addition.placements>();
+  const addedItems: AppendedSkillRoadmapDocument['addedItems'] = [];
+  let skippedExistingCount = 0;
+
+  for (const placement of addition.placements) {
+    if (placement.ref.kind !== 'CANONICAL') fail('OUTSIDE_SCOPE', 403, 'Only public Skill roadmap items can be appended');
+    const itemId = placement.ref.itemId;
+    if (existingItems.has(itemId)) { skippedExistingCount++; continue; }
+    const title = items.get(itemId);
+    const group = sourceGroups.get(placement.groupId);
+    if (!title || !group) fail('SOURCE_CHANGED', 409, 'Selected Skill content is no longer available');
+    existingItems.add(itemId);
+    const rows = kept.get(group.id) ?? [];
+    rows.push(placement);
+    kept.set(group.id, rows);
+    addedItems.push({ itemId, title, groupTitle: group.title });
+  }
+
+  const existingGroupIds = new Set(document.groups.map(group => group.id));
+  const rootGroups = document.groups.filter(group => !group.parentId);
+  const groupIds = new Map<string, string>();
+  let nextGroupOrder = Math.max(-1, ...rootGroups.map(group => group.order)) + 1;
+  for (const group of [...sourceGroups.values()].sort((a, b) => a.order - b.order)) {
+    if (!kept.has(group.id)) continue;
+    let suffix = groupIds.size;
+    let id = `append.${commandId}.${suffix}`;
+    while (existingGroupIds.has(id)) id = `append.${commandId}.${++suffix}`;
+    existingGroupIds.add(id);
+    groupIds.set(group.id, id);
+    document.groups.push({ id, title: group.title, order: nextGroupOrder++ });
+  }
+
+  let nextPlacementOrder = Math.max(-1, ...document.placements.map(placement => placement.order)) + 1;
+  for (const group of [...sourceGroups.values()].sort((a, b) => a.order - b.order)) {
+    const destinationId = groupIds.get(group.id);
+    if (!destinationId) continue;
+    for (const placement of kept.get(group.id) ?? []) document.placements.push({ ...placement, groupId: destinationId, order: nextPlacementOrder++ });
+  }
+
+  const errors = validatePersonalRoadmapDocument(document).errors;
+  if (errors.length) fail(errors.some(error => error.reason === 'DOCUMENT_TOO_LARGE') ? 'DOCUMENT_TOO_LARGE' : 'INVALID_GRAPH', 400, errors[0]!.reason);
+  return { document, addedItems, skippedExistingCount };
 }
 
 export async function prepareSkillsCreate(catalog: RoadmapCatalogSnapshot, input: SkillsCreateDraftInput): Promise<PreparedSkillsCreate> {

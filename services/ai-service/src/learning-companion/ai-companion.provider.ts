@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 import {
   COMPANION_BOUNDS,
   aiCapabilityRequestSchema,
+  companionActionDecisionSchema,
+  companionPrepareRoadmapToolArgsSchema,
   companionDraftAnswerSchema,
   companionGenerationInputSchema,
   companionGenerationResultSchema,
@@ -10,6 +12,7 @@ import {
   type CompanionDraftAnswer,
   type CompanionGenerationInput,
   type CompanionGenerationResult,
+  type CompanionActionDecision,
 } from '@lms/types';
 import { serviceBodyHash } from '@lms/nestjs-common';
 import { AiCapabilityService } from '../ai/ai-capability.service.js';
@@ -51,7 +54,7 @@ export class AiCompanionProvider {
   async generateCompanionAnswer(input: CompanionGenerationInput, signal: AbortSignal,
     imagePart?: { mimeType: string; dataBase64: string }, context?: CompanionCapabilityContext): Promise<CompanionGenerationResult> {
     const parsed = companionGenerationInputSchema.safeParse(input);
-    if (!parsed.success || !context || parsed.data.passages.length || parsed.data.retrievalReason === 'MATCH' || imagePart
+    if (!parsed.success || !context || imagePart
       || context.requestId !== deriveCompanionCapabilityRequestId(context.actorId, context.turnId)) {
       throw new OperatorProviderError('INPUT_TOO_LARGE', undefined, undefined, undefined, undefined, true);
     }
@@ -63,8 +66,11 @@ export class AiCompanionProvider {
     }
     if (!profile.enabled) throw new OperatorProviderError('PROVIDER_DISABLED', undefined, undefined, undefined, undefined, true);
 
-    const safeInput = companionGenerationInputSchema.parse({ ...parsed.data, passages: [],
-      retrievalReason: parsed.data.retrievalReason === 'SOURCE_UNAVAILABLE' ? 'SOURCE_UNAVAILABLE' : 'NO_MATCH' });
+    const safeInput = companionGenerationInputSchema.parse({
+      ...parsed.data,
+      passages: parsed.data.passages.slice(0, COMPANION_BOUNDS.passages),
+      retrievalReason: parsed.data.retrievalReason,
+    });
     const request: AiCapabilityRequest = aiCapabilityRequestSchema.parse({
       requestId: context.requestId,
       purpose: 'companion-text',
@@ -92,25 +98,91 @@ export class AiCompanionProvider {
 
     const result = view.result;
     const call = asRecord(result.functionCall) ? result.functionCall : undefined;
-    if (!call || call.name !== 'answer_learning' || !asRecord(call.args) || !usage) {
+    if (!call || !asRecord(call.args) || !usage) {
       throw new OperatorProviderError('PROVIDER_RESPONSE_INVALID', usage, undefined, undefined, undefined, false);
     }
     const raw = call.args;
-    const hasGroundedBlock = Array.isArray(raw.blocks) && raw.blocks.some((block) => asRecord(block) && block.evidence === 'GROUNDED');
-    const groundingStatus = raw.groundingStatus === 'SOURCE_UNAVAILABLE' && safeInput.retrievalReason === 'SOURCE_UNAVAILABLE'
-      ? 'SOURCE_UNAVAILABLE' : raw.groundingStatus === 'INSUFFICIENT_EVIDENCE' ? 'INSUFFICIENT_EVIDENCE' : 'GENERAL';
-    const normalized = companionDraftAnswerSchema.safeParse({ ...raw, groundingStatus,
-      blocks: Array.isArray(raw.blocks) ? raw.blocks.map((block) => asRecord(block) ? {
-        ...block, evidence: hasGroundedBlock ? 'GROUNDED' : 'GENERAL', citationRefs: [],
-      } : block) : raw.blocks });
-    if (!normalized.success || hasGroundedBlock || !hasValidCompanionAnswerReferences(normalized.data, {
-      query: safeInput.query, passages: [], relatedResources: [], retrievalReason: safeInput.retrievalReason,
-    })) throw new OperatorProviderError('PROVIDER_RESPONSE_INVALID', usage, undefined, undefined, undefined, false);
+    let actionDecision: CompanionActionDecision;
+    let answer: CompanionDraftAnswer;
 
-    const answer: CompanionDraftAnswer = safeInput.retrievalReason === 'SOURCE_UNAVAILABLE'
-      && normalized.data.groundingStatus !== 'SOURCE_UNAVAILABLE'
-      ? { ...normalized.data, groundingStatus: 'SOURCE_UNAVAILABLE' } : normalized.data;
-    return companionGenerationResultSchema.parse({ answer, ...(result.truncated === true ? { truncated: true } : {}), usage,
+    if (call.name === 'read_my_roadmaps') {
+      if (Object.keys(raw).length > 0) throw new OperatorProviderError('PROVIDER_RESPONSE_INVALID', usage, undefined, undefined, undefined, false);
+      actionDecision = { kind: 'READ_MY_ROADMAPS' };
+      answer = { blocks: [{ text: 'Đang kiểm tra My Roadmap của bạn.', evidence: 'GENERAL', citationRefs: [] }], groundingStatus: 'GENERAL' };
+    } else if (call.name === 'prepare_roadmap') {
+      const parsedArgs = companionPrepareRoadmapToolArgsSchema.safeParse(raw);
+      if (!parsedArgs.success) throw new OperatorProviderError('PROVIDER_RESPONSE_INVALID', usage, undefined, undefined, undefined, false);
+      const decisionValue = parsedArgs.data.destination.kind === 'CREATE'
+        ? { kind: 'PREPARE_ROADMAP', goal: parsedArgs.data.goal, destination: parsedArgs.data.destination }
+        : { kind: 'PREPARE_ROADMAP', destination: parsedArgs.data.destination };
+      const parsedDecision = companionActionDecisionSchema.safeParse(decisionValue);
+      if (!parsedDecision.success || parsedDecision.data.kind !== 'PREPARE_ROADMAP') {
+        throw new OperatorProviderError('PROVIDER_RESPONSE_INVALID', usage, undefined, undefined, undefined, false);
+      }
+      actionDecision = parsedDecision.data;
+      const destination = actionDecision.destination;
+      if (destination.kind === 'APPEND') {
+        const actionOptions = safeInput.actionOptions;
+        if (!actionOptions?.ownedRoadmaps.some((row) => row.roadmapId === destination.roadmapId)
+          || !actionOptions.publicSkills.some((row) => row.skillRoadmapId === destination.skillRoadmapId)) {
+          throw new OperatorProviderError('PROVIDER_RESPONSE_INVALID', usage, undefined, undefined, undefined, false);
+        }
+      } else if (safeInput.actionOptions) {
+        throw new OperatorProviderError('PROVIDER_RESPONSE_INVALID', usage, undefined, undefined, undefined, false);
+      }
+      answer = { blocks: [{ text: destination.kind === 'APPEND'
+        ? 'Mình đã xác định được Roadmap và Skill để bạn xem trước. Lộ trình chỉ được cập nhật sau khi bạn xác nhận.'
+        : 'Mình sẽ chuẩn bị một đề xuất lộ trình để bạn xem trước và xác nhận; chưa có dữ liệu nào được lưu.',
+      evidence: 'GENERAL', citationRefs: [] }], groundingStatus: 'GENERAL' };
+    } else if (call.name === 'answer_learning') {
+      actionDecision = { kind: 'CHAT' };
+      const hasGroundedBlock = Array.isArray(raw.blocks) && raw.blocks.some((block) => asRecord(block) && block.evidence === 'GROUNDED');
+      const validPassageRefs = new Set(safeInput.passages.map((p) => p.refId));
+      const canGround = hasGroundedBlock && safeInput.passages.length > 0;
+      const groundingStatus: CompanionDraftAnswer['groundingStatus'] =
+        raw.groundingStatus === 'SOURCE_UNAVAILABLE' && safeInput.retrievalReason === 'SOURCE_UNAVAILABLE'
+          ? 'SOURCE_UNAVAILABLE'
+          : raw.groundingStatus === 'INSUFFICIENT_EVIDENCE'
+            ? 'INSUFFICIENT_EVIDENCE'
+            : canGround && raw.groundingStatus === 'GROUNDED'
+              ? 'GROUNDED'
+              : 'GENERAL';
+
+      const normalizedBlocks = Array.isArray(raw.blocks)
+        ? raw.blocks.map((block) => {
+            if (!asRecord(block)) return block;
+            const isGrounded = groundingStatus === 'GROUNDED' && block.evidence === 'GROUNDED';
+            const citations = Array.isArray(block.citationRefs)
+              ? block.citationRefs.filter((ref): ref is string => typeof ref === 'string' && validPassageRefs.has(ref))
+              : [];
+            if (isGrounded && citations.length > 0) {
+              return { ...block, evidence: 'GROUNDED', citationRefs: citations };
+            }
+            return { ...block, evidence: 'GENERAL', citationRefs: [] };
+          })
+        : raw.blocks;
+
+      const hasActualGroundedBlock = Array.isArray(normalizedBlocks) && normalizedBlocks.some((b) => asRecord(b) && b.evidence === 'GROUNDED');
+      const effectiveGroundingStatus: CompanionDraftAnswer['groundingStatus'] = hasActualGroundedBlock
+        ? 'GROUNDED'
+        : (groundingStatus === 'GROUNDED' ? 'GENERAL' : groundingStatus);
+
+      const normalized = companionDraftAnswerSchema.safeParse({
+        ...raw,
+        groundingStatus: effectiveGroundingStatus,
+        blocks: normalizedBlocks,
+      });
+      if (!normalized.success || !hasValidCompanionAnswerReferences(normalized.data, {
+        query: safeInput.query, passages: safeInput.passages, relatedResources: [], retrievalReason: safeInput.retrievalReason,
+      })) throw new OperatorProviderError('PROVIDER_RESPONSE_INVALID', usage, undefined, undefined, undefined, false);
+
+      answer = safeInput.retrievalReason === 'SOURCE_UNAVAILABLE'
+        && normalized.data.groundingStatus !== 'SOURCE_UNAVAILABLE'
+        ? { ...normalized.data, groundingStatus: 'SOURCE_UNAVAILABLE' } : normalized.data;
+    } else {
+      throw new OperatorProviderError('PROVIDER_RESPONSE_INVALID', usage, undefined, undefined, undefined, false);
+    }
+    return companionGenerationResultSchema.parse({ answer, actionDecision, ...(result.truncated === true ? { truncated: true } : {}), usage,
       dispatch: { provider: 'gemini', model: typeof result.model === 'string' ? result.model : profile.model ?? 'gemini', state: 'SENT' } });
   }
 

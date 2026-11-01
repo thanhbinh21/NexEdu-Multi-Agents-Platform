@@ -32,8 +32,8 @@ export const AI_POLICY = {
   },
   companion: {
     approvalVersion: 'companion-general-v1', profileVersion: 'companion-general-live-dev-v1',
-    termsVersion: 'companion-free-general-20261024-v1', policyVersion: 'student-public-general-free-v1', sourceUse: 'GENERAL_ONLY',
-    contextPolicy: { maxRefs: 3, lanes: { public: false, ownedRoadmap: false, enrolledLesson: false }, policyVersion: 'companion-context-local-off-v1' },
+    termsVersion: 'companion-free-general-20261024-v1', policyVersion: 'student-public-general-free-v1', sourceUse: 'AUTHORIZED_CONTEXT',
+    contextPolicy: { maxRefs: 3, lanes: { public: true, ownedRoadmap: true, enrolledLesson: true }, policyVersion: 'companion-context-authorized-v1' },
     practicePolicy: { maxQuestions: 5, modes: ['MCQ', 'SHORT_ANSWER'], generalEnabled: false, contextualEnabled: false, policyVersion: 'companion-practice-off-v1' },
     imagePolicy: { enabled: false, termsVersion: 'companion-image-purpose-off-v1', profileVersion: 'companion-image-profile-off-v1' },
     payloadRetentionDays: COMPANION_BOUNDS.payloadRetentionDays, metadataRetentionDays: COMPANION_BOUNDS.metadataRetentionDays,
@@ -120,7 +120,7 @@ export function invalidAiEnvironmentKeys(env: Env): string[] {
   if (companionApproval && companionApproval !== AI_POLICY.companion.approvalVersion) invalid.push('NEXEDU_COMPANION_APPROVED_POLICY');
   const provider = env.NEXEDU_COMPANION_PROVIDER?.trim().toLowerCase();
   if (provider && !['disabled', 'gemini', 'scripted'].includes(provider)) invalid.push('NEXEDU_COMPANION_PROVIDER');
-  if (AI_POLICY.companion.sourceUse === 'GENERAL_ONLY' && env.COMPANION_APPROVED_SOURCE_USE_BASES !== undefined) {
+  if (env.COMPANION_APPROVED_SOURCE_USE_BASES !== undefined) {
     try {
       const bases: unknown = JSON.parse(env.COMPANION_APPROVED_SOURCE_USE_BASES);
       if (!Array.isArray(bases) || bases.length) invalid.push('COMPANION_APPROVED_SOURCE_USE_BASES');
@@ -246,6 +246,8 @@ function makeProfile(capability: AiCapability, env: Env, route: GeminiRoute | un
 }
 
 export function loadAiPolicy(env: Env = process.env, authorityActive = false) {
+  const providerDispatchEnabled = env.AI_PROVIDER_DISPATCH_ENABLED === 'true'
+    || (env.AI_PROVIDER_DISPATCH_ENABLED === undefined && env.NODE_ENV === 'development');
   const route = loadGeminiRoute(env);
   const allowedActors = (value: string | undefined) => value?.trim().split(',').map((item) => item.trim()).filter(Boolean) ?? [];
   const operatorApprovals: readonly string[] = [AI_POLICY.operator.approvalVersion, AI_POLICY.operator.publicGoalCatalog.approvalVersion];
@@ -266,7 +268,7 @@ export function loadAiPolicy(env: Env = process.env, authorityActive = false) {
     termsVersion: AI_POLICY.operator.publicGoalCatalog.termsVersion,
     disclosure: 'Reviewed technology-learning goal and observed public NexEdu Catalog context are sent to Google Gemini under free-tier zero-cost constraints. https://ai.google.dev/terms',
   } : AI_POLICY.operator.providerProfile;
-  const operatorProviderEnabled = Boolean(operatorEnabled && route?.projects.length && env.CACHE_REDIS_URL?.trim()
+  const operatorProviderEnabled = Boolean(providerDispatchEnabled && operatorEnabled && route?.projects.length && env.CACHE_REDIS_URL?.trim()
     && env.NEXEDU_OPERATOR_PROVIDER_OPERATION_APPROVED === 'true');
   let operatorProfileVersion: string = operatorProviderMeta.profileVersion;
   if (operatorProviderEnabled && route?.fingerprint) {
@@ -290,14 +292,16 @@ export function loadAiPolicy(env: Env = process.env, authorityActive = false) {
     provider: { id: operatorProviderEnabled ? 'gemini' as const : 'disabled' as const, ...AI_POLICY.operator.provider,
       model: operatorProviderMeta.model, profileVersion: operatorProfileVersion, termsVersion: operatorProviderMeta.termsVersion,
       disclosure: operatorProviderMeta.disclosure, apiKey: '' } };
+  const companionProviderEnabled = providerDispatchEnabled && companionMode === 'GEMINI' && Boolean(route?.projects.length
+    && env.CACHE_REDIS_URL?.trim() && projectFor(route, env, 'companion-text') && authorityActive);
   return {
     operator: operatorPolicy,
-    companion: { ...AI_POLICY.companion, enabled: companionMode === 'GEMINI' && Boolean(route?.projects.length && env.CACHE_REDIS_URL?.trim()
-        && projectFor(route, env, 'companion-text')) && authorityActive,
-      mode: companionMode, allowedActors: allowedActors(env.NEXEDU_COMPANION_ALLOWED_ACTORS), providerEnabled: companionMode === 'GEMINI' },
+    companion: { ...AI_POLICY.companion, enabled: companionProviderEnabled,
+      mode: companionProviderEnabled ? 'GEMINI' : 'OFF', allowedActors: allowedActors(env.NEXEDU_COMPANION_ALLOWED_ACTORS),
+      providerEnabled: companionProviderEnabled },
     profiles: (Object.keys({ 'creator-metadata': 1, 'creator-metadata-titles': 1, 'career-intelligence': 1,
       'draft-assistance': 1, 'companion-text': 1, 'operator-decision': 1 }) as AiCapability[])
-      .map((capability) => makeProfile(capability, env, route, authorityActive, operatorPolicy)),
+      .map((capability) => makeProfile(capability, env, route, authorityActive && providerDispatchEnabled, operatorPolicy)),
   };
 }
 

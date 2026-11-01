@@ -88,11 +88,11 @@ export const AI_POLICY = {
     profileVersion: 'companion-general-live-dev-v1',
     termsVersion: 'companion-free-general-20261024-v1',
     policyVersion: 'student-public-general-free-v1',
-    sourceUse: 'GENERAL_ONLY',
+    sourceUse: 'AUTHORIZED_CONTEXT',
     contextPolicy: {
       maxRefs: 3,
-      lanes: { public: false, ownedRoadmap: false, enrolledLesson: false },
-      policyVersion: 'companion-context-local-off-v1',
+      lanes: { public: true, ownedRoadmap: true, enrolledLesson: true },
+      policyVersion: 'companion-context-authorized-v1',
     },
     practicePolicy: {
       maxQuestions: 5,
@@ -139,7 +139,7 @@ export function invalidAiEnvironmentKeys(env: Env): string[] {
   const provider = env.NEXEDU_COMPANION_PROVIDER?.trim().toLowerCase();
   if (provider && !['disabled', 'gemini', 'scripted'].includes(provider)) invalid.push('NEXEDU_COMPANION_PROVIDER');
   // GENERAL-only is the current PO-approved source-use contract; stale settings cannot widen it.
-  if (AI_POLICY.companion.sourceUse === 'GENERAL_ONLY' && env.COMPANION_APPROVED_SOURCE_USE_BASES !== undefined) {
+  if (env.COMPANION_APPROVED_SOURCE_USE_BASES !== undefined) {
     try {
       const bases: unknown = JSON.parse(env.COMPANION_APPROVED_SOURCE_USE_BASES);
       if (!Array.isArray(bases) || bases.length) invalid.push('COMPANION_APPROVED_SOURCE_USE_BASES');

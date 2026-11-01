@@ -24,6 +24,9 @@ describe('production deploy runtime contract', () => {
   it('keeps AI deployment opt-in, internal-only, and provider-off by default', () => {
     const compose = fs.readFileSync(path.join(repositoryRoot, 'docker-compose.production.yml'), 'utf8');
     const aiService = compose.match(/  ai-service:\n([\s\S]*?)(?=\n  [a-z][a-z0-9-]*:\n|\nnetworks:|$)/)?.[0] ?? '';
+    const authService = compose.match(/  auth-service:\n([\s\S]*?)(?=\n  [a-z][a-z0-9-]*:\n|\nnetworks:|$)/)?.[0] ?? '';
+    const courseService = compose.match(/  course-service:\n([\s\S]*?)(?=\n  [a-z][a-z0-9-]*:\n|\nnetworks:|$)/)?.[0] ?? '';
+    const learningService = compose.match(/  learning-service:\n([\s\S]*?)(?=\n  [a-z][a-z0-9-]*:\n|\nnetworks:|$)/)?.[0] ?? '';
     const dockerignore = fs.readFileSync(path.join(repositoryRoot, '.dockerignore'), 'utf8');
     const manifest = JSON.parse(fs.readFileSync(path.join(repositoryRoot, 'services/ai-service/package.json'), 'utf8')) as { scripts?: Record<string, string> };
     const envValidator = fs.readFileSync(path.join(repositoryRoot, 'packages/env-validator/src/index.ts'), 'utf8');
@@ -33,7 +36,15 @@ describe('production deploy runtime contract', () => {
     expect(aiService).not.toMatch(/AI_ENV_FILE:\?/);
     expect(envValidator).toContain('AI service requires valid DATABASE_URL_AI and DIRECT_URL_AI values');
     expect(aiService).toContain('AI_PROVIDER_DISPATCH_ENABLED: "false"');
-    expect(aiService).toContain('ai-internal');
+    expect(aiService).toContain('networks: [ai-internal]');
+    expect(aiService).toContain('AUTH_SERVICE_URL: http://auth-service:3001');
+    expect(aiService).toContain('COURSE_SERVICE_URL: http://course-service:3002');
+    expect(aiService).toContain('LEARNING_SERVICE_URL: http://learning-service:3006');
+    expect(authService).toContain('networks: [default, ai-internal]');
+    expect(courseService).toContain('networks: [default, ai-internal]');
+    expect(learningService).toContain('networks: [default, ai-internal]');
+    expect(courseService).toContain('AI_SERVICE_URL: http://ai-service:3007');
+    expect(learningService).toContain('AI_SERVICE_URL: http://ai-service:3007');
     expect(aiService).not.toContain('ports:');
     expect(aiService).not.toContain('KAFKA_BROKER');
     expect(dockerignore).toMatch(/(^|\n)\.env\*/);
@@ -47,7 +58,7 @@ describe('production deploy runtime contract', () => {
       env[name] = './.env.example';
     }
     const result = spawnSync('docker', [
-      'compose', '--env-file', '.env.production.example',
+      'compose', '--profile', 'ai', '--env-file', '.env.production.example',
       '-f', 'docker-compose.yml', '-f', 'docker-compose.production.yml',
       'config', '--quiet',
     ], { cwd: repositoryRoot, env, encoding: 'utf8' });

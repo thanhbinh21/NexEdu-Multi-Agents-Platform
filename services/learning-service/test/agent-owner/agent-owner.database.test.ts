@@ -10,7 +10,7 @@ import * as sources from '../../src/roadmap/course-roadmap-client.js';
 vi.mock('../../src/roadmap/course-roadmap-client.js', () => ({ getPublicRoadmapCatalog: vi.fn() }));
 
 describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Learning agent owner boundary with the real owner database', () => {
-  const owners = Array.from({ length: 7 }, () => randomUUID());
+  const owners = Array.from({ length: 8 }, () => randomUUID());
   const admission = (taskId = randomUUID(), requestId = randomUUID()) => ({
     taskId, requestId, requestHash: 'a'.repeat(64), kind: 'GOAL_TO_SKILLS', profileVersion: 'scripted-v1',
     consent: { termsVersion: 'technical-fixture-v1', profileVersion: 'scripted-v1', accepted: true as const },
@@ -71,6 +71,43 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Learning agent owner
     await prisma.$disconnect();
   });
 
+  it('appends a public Skill once through exact confirmation, preserving private content and a native SAVE receipt', async () => {
+    const ownerId = owners[7]!;
+    const created = await owner.create(ownerId, { commandId: randomUUID(), title: 'Technical append fixture', mode: 'BLANK' });
+    const initial = await owner.get(ownerId, created.planId);
+    const document = structuredClone(initial.document);
+    document.planNote = 'Private development note must remain owner-local';
+    const saved = await owner.save(ownerId, created.planId, { commandId: randomUUID(), expectedRevision: initial.revision,
+      title: initial.title, document });
+    const input = admission();
+    await service.admit(intent(ownerId, input, 'agent-owner:admit', '/internal/agent-owner/tasks/admit'), input);
+    const recipe = { commandId: randomUUID(), mode: 'ADD_SKILL' as const, planId: created.planId,
+      expectedRevision: saved.revision, skillRoadmapId: 'roadmap.sql' };
+    const proposal = await service.prepare({ traceId: 'technical-fixture' }, { taskId: input.taskId, operationId: randomUUID(),
+      proposalRevision: 1, expectedControlEpoch: 1, recipe });
+    expect(proposal.preview).toMatchObject({ kind: 'ADD_SKILL', planId: created.planId, skillRoadmapId: 'roadmap.sql' });
+    expect(JSON.stringify(proposal)).not.toContain(document.planNote);
+    const command = { taskId: input.taskId, commandId: proposal.commandId, operationId: proposal.operationId, proposalRevision: 1,
+      recipeHash: proposal.recipeHash, effectiveHash: proposal.effectiveHash, controlEpoch: 1 };
+    await expect(service.execute({ traceId: 'technical-fixture' }, command)).rejects.toBeDefined();
+    expect((await owner.get(ownerId, created.planId)).revision).toBe(saved.revision);
+    const confirmation = { taskId: input.taskId, requestId: randomUUID(), expectedTaskRevision: 1,
+      operationId: proposal.operationId, proposalRevision: 1, recipeHash: proposal.recipeHash,
+      effectiveHash: proposal.effectiveHash, controlEpoch: 1 };
+    await service.confirm(intent(ownerId, confirmation, 'agent-owner:confirm', `/internal/agent-owner/tasks/${input.taskId}/confirm`), confirmation);
+    const acknowledgements = await Promise.all([service.execute({ traceId: 'technical-fixture' }, command), service.execute({ traceId: 'technical-fixture' }, command)]);
+    expect(acknowledgements.filter(ack => ack.replayed)).toHaveLength(1);
+    const current = await owner.get(ownerId, created.planId);
+    expect(current.revision).toBe(saved.revision + 1);
+    expect(current.document.planNote).toBe(document.planNote);
+    expect(current.document.placements.length).toBeGreaterThan(initial.document.placements.length);
+    expect(new Set(current.document.placements.filter(p => p.ref.kind === 'CANONICAL').map(p => p.ref.kind === 'CANONICAL' ? p.ref.itemId : ''))
+      .size).toBe(current.document.placements.length);
+    expect(await prisma.personalRoadmapCommand.count({ where: { ownerId, commandId: recipe.commandId, operation: 'SAVE' } })).toBe(1);
+    await expect(service.readback({ traceId: 'technical-fixture' }, { taskId: input.taskId, commandId: recipe.commandId }))
+      .resolves.toMatchObject({ kind: 'COMPLETE', planId: created.planId, committedRevision: current.revision });
+  }, 20_000);
+
   it('replays only the same actor and request hash for owner admission', async () => {
     const ownerId = owners[0]!;
     const input = admission();
@@ -85,6 +122,46 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Learning agent owner
       .rejects.toMatchObject({ statusCode: 409 });
     await expect(service.admit(intent(owners[1]!, input, 'agent-owner:admit', '/internal/agent-owner/tasks/admit'), input)).rejects.toMatchObject({ statusCode: 404 });
     expect(await prisma.agentOwnerTaskFence.count({ where: { ownerId, taskId: input.taskId } })).toBe(1);
+  });
+
+  it('invalidates a prepared proposal before accepting the next exact confirmation at the new fence epoch', async () => {
+    const prepared = await prepareSkills(4);
+    const invalidation = { taskId: prepared.input.taskId, requestId: randomUUID(), expectedTaskRevision: 2,
+      operationId: prepared.proposal.operationId, proposalRevision: 1, action: 'NEW_PROPOSAL' as const, controlEpoch: 1 };
+    const ack = await service.invalidate(intent(prepared.ownerId, invalidation, 'agent-owner:invalidate',
+      `/internal/agent-owner/tasks/${prepared.input.taskId}/invalidate`), invalidation);
+    expect(ack).toMatchObject({ status: 'INVALIDATED', controlEpoch: 2, action: 'NEW_PROPOSAL' });
+
+    const staleConfirmation = { taskId: prepared.input.taskId, requestId: randomUUID(), expectedTaskRevision: 2,
+      operationId: prepared.proposal.operationId, proposalRevision: 1, recipeHash: prepared.proposal.recipeHash,
+      effectiveHash: prepared.proposal.effectiveHash, controlEpoch: 1 };
+    await expect(service.confirm(intent(prepared.ownerId, staleConfirmation, 'agent-owner:confirm',
+      `/internal/agent-owner/tasks/${prepared.input.taskId}/confirm`), staleConfirmation)).rejects.toMatchObject({ code: 'STALE_TASK' });
+
+    const revisedDraft = await owner.prepareSkillsCreate(prepared.ownerId, { commandId: randomUUID(), title: 'Revised SQL roadmap',
+      skills: [{ id: 'skill.sql', label: 'SQL', priority: 'MUST', catalogRef: { kind: 'ROADMAP', id: 'roadmap.sql' } }] });
+    const revised = await service.prepare({ traceId: 'technical-fixture' }, { taskId: prepared.input.taskId, operationId: randomUUID(),
+      proposalRevision: 2, expectedControlEpoch: ack.controlEpoch, recipe: revisedDraft.recipe });
+    const confirmation = { taskId: prepared.input.taskId, requestId: randomUUID(), expectedTaskRevision: 3,
+      operationId: revised.operationId, proposalRevision: 2, recipeHash: revised.recipeHash, effectiveHash: revised.effectiveHash,
+      controlEpoch: ack.controlEpoch };
+    await service.confirm(intent(prepared.ownerId, confirmation, 'agent-owner:confirm',
+      `/internal/agent-owner/tasks/${prepared.input.taskId}/confirm`), confirmation);
+    expect(await prisma.agentOwnerCommand.findUnique({ where: { ownerId_commandId: { ownerId: prepared.ownerId, commandId: revised.commandId } } }))
+      .toMatchObject({ state: 'CONFIRMED', grantControlEpoch: 2 });
+  });
+
+  it('does not let feedback revoke a confirmation that already won the owner fence', async () => {
+    const prepared = await prepareSkills(5);
+    await confirmSkills(prepared);
+    const invalidation = { taskId: prepared.input.taskId, requestId: randomUUID(), expectedTaskRevision: 1,
+      operationId: prepared.proposal.operationId, proposalRevision: 1, action: 'FEEDBACK' as const, controlEpoch: 1 };
+
+    await expect(service.invalidate(intent(prepared.ownerId, invalidation, 'agent-owner:invalidate',
+      `/internal/agent-owner/tasks/${prepared.input.taskId}/invalidate`), invalidation)).rejects.toMatchObject({ code: 'STALE_PROPOSAL' });
+    expect(await prisma.agentOwnerCommand.findFirst({ where: {
+      taskId: prepared.input.taskId, operationId: prepared.proposal.operationId,
+    } })).toMatchObject({ state: 'CONFIRMED', grantControlEpoch: 1 });
   });
 
   it('serializes concurrent executes into one native effect and replays its proof after expiry only after account auth', async () => {

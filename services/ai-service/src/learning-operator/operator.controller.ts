@@ -124,13 +124,37 @@ export class OperatorController {
   @ServiceScopes('ai:operator:use' as InternalScope)
   @ServicePurpose('ai:operator:use')
   capabilities(@Req() req: OperatorRequest) {
-    const trace = readTraceId(req.headers);
+    const actor = actorFrom(req);
+    const policy = this.tasks.policy as typeof this.tasks.policy & {
+      profileVersion: string;
+      manifestVersion: string;
+      provider?: { id: string; model: string; termsVersion: string; disclosure: string };
+      fallback?: { automatic: boolean; candidate: string; activation: string };
+    };
+    const evaluation = policy.evaluationProfile;
+    const evaluationAllowed = !evaluation || evaluation.allowedActors.includes(actor.userId);
+    const modeReady = evaluation?.mode === 'DETERMINISTIC' || policy.providerEnabled !== false;
     return {
       success: true,
       code: HttpStatus.OK,
       message: 'Operator capabilities loaded',
-      data: this.tasks.policy,
-      trace_id: trace,
+      data: {
+        enabled: policy.enabled && operatorActorAllowed(policy, actor.userId) && evaluationAllowed && modeReady,
+        allowApply: policy.allowApply,
+        providerEnabled: policy.providerEnabled ?? false,
+        provider: policy.provider?.id ?? 'disabled',
+        model: policy.providerEnabled ? policy.provider?.model ?? null : null,
+        profileVersion: policy.profileVersion,
+        policyVersion: policy.version,
+        manifestVersion: policy.manifestVersion,
+        termsVersion: policy.providerEnabled ? policy.provider?.termsVersion ?? null : evaluation?.mode === 'DETERMINISTIC' ? policy.version : null,
+        disclosure: policy.providerEnabled ? policy.provider?.disclosure ?? null : evaluation?.mode === 'DETERMINISTIC'
+          ? 'Chế độ kiểm thử kỹ thuật: chọn Skill theo quy tắc, không gửi mục tiêu đến AI provider.' : null,
+        fallback: policy.fallback ?? { automatic: false, candidate: 'gemini', activation: 'EXPLICIT_PROFILE_AND_CONSENT_REQUIRED' },
+        executionMode: evaluation?.mode ?? 'OPERATOR', ...(evaluation && evaluationAllowed ? { evalBatchId: evaluation.batchId } : {}),
+        bounds: { skills: 3, calls: policy.maxCalls, tools: policy.maxTools, activeMs: policy.maxActiveMs },
+      },
+      trace_id: actor.traceId,
     };
   }
 
@@ -212,6 +236,35 @@ export class OperatorController {
     }
   }
 
+  @Get('tasks/:taskId/control-context')
+  @Header('Cache-Control', 'private, no-store')
+  @ServiceScopes('ai:operator:use' as InternalScope)
+  @ServicePurpose('ai:operator:use')
+  async controlContext(@Param('taskId') taskId: string, @Req() req: OperatorRequest) {
+    const actor = actorFrom(req);
+    try {
+      const id = z.string().uuid().parse(taskId);
+      const task = await this.tasks.get(actor, id);
+      const controls = record(task.controls) ? task.controls : {};
+      const ownerControlEpoch = controls.ownerControlEpoch;
+      if (!Number.isSafeInteger(ownerControlEpoch) || Number(ownerControlEpoch) < 1) throw operatorError('INTEGRITY_FAILURE', 500);
+      const operation = task.currentOperationId ? await this.prisma.learningOperatorOperation.findFirst({
+        where: { id: task.currentOperationId, taskId: id, ownerId: actor.userId },
+        select: { id: true, proposalRevision: true, status: true },
+      }) : null;
+      return {
+        success: true,
+        code: HttpStatus.OK,
+        message: 'Operator control context loaded',
+        data: { taskId: task.id, revision: task.taskRevision, status: task.status, ownerControlEpoch,
+          operationId: operation?.id ?? null, proposalRevision: operation?.proposalRevision ?? null, operationStatus: operation?.status ?? null },
+        trace_id: actor.traceId,
+      };
+    } catch (error) {
+      return mapError(error, actor.traceId);
+    }
+  }
+
   @Post('tasks/:taskId/input')
   @Header('Cache-Control', 'private, no-store')
   @ServiceScopes('ai:operator:use' as InternalScope)
@@ -238,11 +291,12 @@ export class OperatorController {
   @Header('Cache-Control', 'private, no-store')
   @ServiceScopes('ai:operator:use' as InternalScope)
   @ServicePurpose('ai:operator:use')
-  async messages(@Param('taskId') taskId: string, @Req() req: OperatorRequest, @Body() body: Record<string, unknown>) {
+  async messages(@Param('taskId') taskId: string, @Req() req: OperatorRequest, @Body() body: { input: Record<string, unknown>; ownerAck?: unknown; invalidation?: unknown }) {
     const actor = actorFrom(req);
     try {
-      const requestId = typeof body.requestId === 'string' ? body.requestId : '';
-      const task = await this.tasks.control(actor, taskId, requestId, body, 'message');
+      const input = body.input || body as unknown as Record<string, unknown>;
+      const requestId = typeof input.requestId === 'string' ? input.requestId : '';
+      const task = await this.tasks.control(actor, taskId, requestId, input, 'message', body.ownerAck, body.invalidation);
       const data = await this.project(actor, task);
       return {
         success: true,
@@ -283,11 +337,12 @@ export class OperatorController {
   @Header('Cache-Control', 'private, no-store')
   @ServiceScopes('ai:operator:use' as InternalScope)
   @ServicePurpose('ai:operator:use')
-  async proposal(@Param('taskId') taskId: string, @Req() req: OperatorRequest, @Body() body: Record<string, unknown>) {
+  async proposal(@Param('taskId') taskId: string, @Req() req: OperatorRequest, @Body() body: { input: Record<string, unknown>; ownerAck?: unknown; invalidation?: unknown }) {
     const actor = actorFrom(req);
     try {
-      const requestId = typeof body.requestId === 'string' ? body.requestId : '';
-      const task = await this.tasks.control(actor, taskId, requestId, body, 'proposal');
+      const input = body.input || body as unknown as Record<string, unknown>;
+      const requestId = typeof input.requestId === 'string' ? input.requestId : '';
+      const task = await this.tasks.control(actor, taskId, requestId, input, 'proposal', body.ownerAck, body.invalidation);
       const data = await this.project(actor, task);
       return {
         success: true,
@@ -335,13 +390,13 @@ export class OperatorController {
   async cancel(
     @Param('taskId') taskId: string,
     @Req() req: OperatorRequest,
-    @Body() body: { input: Record<string, unknown>; ownerAck?: unknown },
+    @Body() body: { input: Record<string, unknown>; ownerAck?: unknown; invalidation?: unknown },
   ) {
     const actor = actorFrom(req);
     try {
       const input = body.input || body;
       const requestId = typeof input.requestId === 'string' ? input.requestId : '';
-      const task = await this.tasks.control(actor, taskId, requestId, input, 'cancel', body.ownerAck);
+      const task = await this.tasks.control(actor, taskId, requestId, input, 'cancel', body.ownerAck, body.invalidation);
       const data = await this.project(actor, task);
       return {
         success: true,

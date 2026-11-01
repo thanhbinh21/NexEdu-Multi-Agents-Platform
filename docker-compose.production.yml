@@ -53,6 +53,7 @@ services:
       REDIS_URL: ${REDIS_URL:?Set REDIS_URL in .env.production}
       MEDIA_SERVICE_URL: http://media-service:3004
       NOTIFICATION_SERVICE_URL: http://notification-service:3005
+    networks: [default, ai-internal]
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:3001/readyz"]
       interval: 30s
@@ -76,6 +77,8 @@ services:
       COURSE_FAULT_DELAY_MS: ${COURSE_FAULT_DELAY_MS:-0}
       # HTTP-only: workers run as sibling containers below
       COURSE_EMBEDDED_WORKERS: "false"
+      AI_SERVICE_URL: http://ai-service:3007
+    networks: [default, ai-internal]
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:3002/readyz"]
       interval: 30s
@@ -180,6 +183,8 @@ services:
       OUTBOX_MAX_ATTEMPTS: ${OUTBOX_MAX_ATTEMPTS:-10}
       OUTBOX_POLL_INTERVAL_MS: ${OUTBOX_POLL_INTERVAL_MS:-5000}
       OUTBOX_BATCH_SIZE: ${OUTBOX_BATCH_SIZE:-20}
+      AI_SERVICE_URL: http://ai-service:3007
+    networks: [default, ai-internal]
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:3006/readyz"]
       interval: 30s
@@ -200,6 +205,9 @@ services:
       NODE_ENV: production
       PORT: "3007"
       AI_PROVIDER_DISPATCH_ENABLED: "false"
+      AUTH_SERVICE_URL: http://auth-service:3001
+      COURSE_SERVICE_URL: http://course-service:3002
+      LEARNING_SERVICE_URL: http://learning-service:3006
     expose: ["3007"]
     networks: [ai-internal]
     healthcheck:

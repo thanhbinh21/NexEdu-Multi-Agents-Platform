@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { authUserIdSchema } from './ai-owner.js';
 
 export const AI_REQUEST_MAX_BYTES = 512 * 1024;
 const uuid = z.string().uuid();
@@ -22,7 +23,7 @@ export const aiCapabilityPurposeSchema = aiCapabilitySchema;
 export type AiCapabilityPurpose = AiCapability;
 
 export const aiActorContextSchema = z.object({
-  actorId: uuid.optional(),
+  actorId: authUserIdSchema.optional(),
   actorRole: z.enum(['learner', 'creator', 'admin']).optional(),
   callerService: safeName,
   scopes: z.array(safeName).max(16),

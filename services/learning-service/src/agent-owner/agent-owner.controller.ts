@@ -12,7 +12,7 @@ import {
 import { RequireUserIntent, ServicePurpose, ServiceScopes, ServiceTokenGuard, type VerifiedUserIntent } from '@lms/nestjs-common';
 import { z } from 'zod';
 import { PersonalRoadmapError } from '../roadmap/personal-roadmap-command.js';
-import { operatorError } from '../learning-operator/operator-task.service.js';
+import { operatorError, type TaskActor } from '../learning-operator/operator-task.service.js';
 import { readHeaderValue, type Request, type Response } from '../common/http.js';
 import { AgentOwnerService } from './agent-owner.service.js';
 
@@ -116,5 +116,21 @@ export class AgentOwnerController {
   @ServiceScopes('agent-owner:context') @ServicePurpose('agent-owner:context')
   resolveContext(@Req() req: AgentOwnerRequest, @Res() res: Response, @Body() raw: unknown) {
     return this.run(req, res, 200, () => this.owners.resolveContext(this.actor(req), ownerResolveContextRequestSchema.parse(this.boundedBody(raw))));
+  }
+
+  @Post('roadmaps/query') @Header('Cache-Control', 'private, no-store')
+  @ServiceScopes('agent-owner:context') @ServicePurpose('agent-owner:context')
+  queryRoadmaps(@Req() req: AgentOwnerRequest, @Res() res: Response, @Body() raw: unknown) {
+    const input = z.object({ actorId: z.string().min(1).max(120) }).parse(this.boundedBody(raw));
+    const actor: TaskActor = { userId: input.actorId, userRole: 'learner', traceId: readHeaderValue(req.headers['x-trace-id']) };
+    return this.run(req, res, 200, () => this.owners.queryUserRoadmaps(actor));
+  }
+
+  @Post('roadmaps/detail') @Header('Cache-Control', 'private, no-store')
+  @ServiceScopes('agent-owner:context') @ServicePurpose('agent-owner:context')
+  getRoadmapDetail(@Req() req: AgentOwnerRequest, @Res() res: Response, @Body() raw: unknown) {
+    const input = z.object({ actorId: z.string().min(1).max(120), roadmapId: z.string().uuid() }).parse(this.boundedBody(raw));
+    const actor: TaskActor = { userId: input.actorId, userRole: 'learner', traceId: readHeaderValue(req.headers['x-trace-id']) };
+    return this.run(req, res, 200, () => this.owners.getRoadmapDetail(actor, input.roadmapId));
   }
 }

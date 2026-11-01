@@ -37,41 +37,44 @@ describe('runtime environment ownership', () => {
     expect(ownerCommandEnvironment('auth', env)).toEqual({ REDIS_URL: env.REDIS_URL, JWT_SECRET: env.JWT_SECRET });
     expect(ownerCommandEnvironment('course', env)).toEqual({ CACHE_REDIS_URL: env.CACHE_REDIS_URL });
     expect(ownerCommandEnvironment('media', env)).toEqual({});
-    expect(ownerCommandEnvironment('learning', env)).toEqual({ CACHE_REDIS_URL: env.CACHE_REDIS_URL });
+    expect(ownerCommandEnvironment('learning', env)).toEqual({});
     expect(ownerCommandEnvironment('payment', env)).toEqual({});
+    expect(ownerCommandEnvironment('ai', env)).toEqual({ CACHE_REDIS_URL: env.CACHE_REDIS_URL });
   });
 
-  it('keeps the shared Gemini registry and every project credential with Learning', () => {
+  it('keeps Agent policy and provider credentials inside AI Service', () => {
     const env = { GEMINI_API_KEY: 'fixture-one', GEMINI_API_KEY_2: 'fixture-two',
       GEMINI_API_KEY_3: 'fixture-three', NEXEDU_GEMINI_PROJECTS_JSON: '[]',
+      NEXEDU_OPERATOR_ENABLED: 'true', NEXEDU_OPERATOR_ALLOW_APPLY: 'true', NEXEDU_OPERATOR_APPROVED_POLICY: 'approved-policy-fixture',
       NEXEDU_OPERATOR_PROVIDER_OPERATION_APPROVED: 'false', NEXEDU_COMPANION_ENABLED: 'false' };
-    expect(ownerCommandEnvironment('learning', env)).toEqual(env);
+    expect(ownerCommandEnvironment('learning', env)).toEqual({ NEXEDU_OPERATOR_ENABLED: 'true', NEXEDU_OPERATOR_ALLOW_APPLY: 'true',
+      NEXEDU_OPERATOR_APPROVED_POLICY: 'approved-policy-fixture' });
+    expect(ownerCommandEnvironment('ai', env)).toEqual(env);
     for (const owner of ['auth', 'course', 'payment', 'media', 'notification']) {
       expect(ownerCommandEnvironment(owner, env)).toEqual({});
     }
   });
 
-  it('rejects retired provider credentials while preserving the owner feature gates', () => {
+  it('keeps the Career AI gate with both callers while centralizing provider credentials in AI', () => {
     const env = { GEMINI_API_KEY: 'learning-fixture', GROQ_API_KEY: 'retired-fixture', OPENAI_API_KEY: 'retired-fixture', DEEPGRAM_API_KEY: 'retired-fixture',
-      GOOGLE_CLIENT_SECRET: 'auth-fixture', SMTP_PASS: 'notification-fixture', TRANSCRIPT_WORKER_ENABLED: 'false', COURSE_METADATA_FREE_TIER_CONFIRMED: 'false' };
-    expect(ownerCommandEnvironment('learning', env)).toEqual({ GEMINI_API_KEY: env.GEMINI_API_KEY });
+      GOOGLE_CLIENT_SECRET: 'auth-fixture', SMTP_PASS: 'notification-fixture', TRANSCRIPT_WORKER_ENABLED: 'false', COURSE_METADATA_FREE_TIER_CONFIRMED: 'false', CAREER_AI_ENABLED: 'true' };
+    expect(ownerCommandEnvironment('learning', env)).toEqual({ CAREER_AI_ENABLED: 'true' });
+    expect(ownerCommandEnvironment('ai', env).CAREER_AI_ENABLED).toBe('true');
+    expect(ownerCommandEnvironment('ai', env)).toEqual({ GEMINI_API_KEY: env.GEMINI_API_KEY, GROQ_API_KEY: env.GROQ_API_KEY, CAREER_AI_ENABLED: 'true',
+      OPENAI_API_KEY: env.OPENAI_API_KEY, DEEPGRAM_API_KEY: env.DEEPGRAM_API_KEY, TRANSCRIPT_WORKER_ENABLED: 'false' });
     expect(ownerCommandEnvironment('course', env)).toEqual({ COURSE_METADATA_FREE_TIER_CONFIRMED: 'false' });
   });
 
-  it('keeps AI provider credentials available to both owners during the controlled cutover window', () => {
+  it('keeps AI provider credentials and database target isolated from Learning', () => {
     const env = {
       GEMINI_API_KEY: 'fixture-key',
       NEXEDU_GEMINI_PROJECTS_JSON: '[]',
       DATABASE_URL_AI: 'ai-db-fixture',
-      DIRECT_URL_AI: 'ai-direct-fixture',
-      DATABASE_URL: 'unscoped-db-fixture',
-      DIRECT_URL: 'unscoped-direct-fixture',
-      DATABASE_URL_LEARNING: 'learning-db-fixture',
     };
-    expect(ownerCommandEnvironment('learning', env)).toMatchObject({
-      GEMINI_API_KEY: env.GEMINI_API_KEY,
-      NEXEDU_GEMINI_PROJECTS_JSON: env.NEXEDU_GEMINI_PROJECTS_JSON,
-    });
+    const learningEnv = ownerCommandEnvironment('learning', env);
+    expect(learningEnv).not.toHaveProperty('GEMINI_API_KEY');
+    expect(learningEnv).not.toHaveProperty('NEXEDU_GEMINI_PROJECTS_JSON');
+    expect(learningEnv).not.toHaveProperty('DATABASE_URL_AI');
     expect(ownerCommandEnvironment('ai', env)).toMatchObject({
       GEMINI_API_KEY: env.GEMINI_API_KEY,
       NEXEDU_GEMINI_PROJECTS_JSON: env.NEXEDU_GEMINI_PROJECTS_JSON,

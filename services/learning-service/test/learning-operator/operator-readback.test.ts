@@ -23,4 +23,10 @@ describe('operator readback version planes', () => {
     expect(verifyOperatorSnapshot(null, snapshot).kind).toBe('APPLIED_UNVERIFIED');
     expect(verifyOperatorSnapshot({ ...proof, status: 'ARCHIVED' }, { ...snapshot, status: 'ARCHIVED', document: {} }).kind).toBe('INTEGRITY_FAILURE');
   });
+  it('allows a cloned roadmap only when the commit proof binds its exact source', () => {
+    const cloned = { ...snapshot, sourceRoadmapId: 'roadmap.public-source' };
+    expect(verifyOperatorSnapshot({ ...proof, sourceRoadmapId: cloned.sourceRoadmapId }, cloned).kind).toBe('COMPLETE');
+    expect(verifyOperatorSnapshot({ ...proof, sourceRoadmapId: 'roadmap.other-source' }, cloned).kind).toBe('INTEGRITY_FAILURE');
+    expect(verifyOperatorSnapshot(proof, cloned).kind).toBe('INTEGRITY_FAILURE');
+  });
 });

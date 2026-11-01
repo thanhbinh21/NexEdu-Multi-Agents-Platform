@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   createServiceAuthHeaders,
   fetchBounded,
@@ -26,10 +27,27 @@ import {
   type OwnerResolveContextRequest,
   type OwnerResolveContextResult,
 } from '@lms/types';
+import { z } from 'zod';
 
 const OWNER_TIMEOUT_MS = 8_000;
 const CONTEXT_TIMEOUT_MS = 3_000;
 const OWNER_RESPONSE_BYTES = 512 * 1024;
+
+const roadmapSummarySchema = z.object({
+  id: z.string().uuid(), title: z.string().min(1).max(200), status: z.enum(['ACTIVE', 'ARCHIVED']),
+  revision: z.number().int().positive().max(Number.MAX_SAFE_INTEGER), itemCount: z.number().int().min(0).max(100_000),
+  updatedAt: z.string().datetime({ offset: true }),
+}).strict();
+const roadmapDetailSchema = z.object({
+  id: z.string().uuid(), title: z.string().min(1).max(200), status: z.enum(['ACTIVE', 'ARCHIVED']),
+  revision: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  groups: z.array(z.object({ title: z.string().min(1).max(200), order: z.number().int().nonnegative() }).strict()).max(500),
+  items: z.array(z.object({
+    itemId: z.string().regex(/^[a-z0-9][a-z0-9._-]{1,119}$/u), title: z.string().min(1).max(200),
+    summary: z.string().max(4_000), groupTitle: z.string().min(1).max(200), order: z.number().int().nonnegative(),
+    prerequisites: z.array(z.object({ itemId: z.string().regex(/^[a-z0-9][a-z0-9._-]{1,119}$/u), title: z.string().min(1).max(200) }).strict()).max(500),
+  }).strict()).max(2_000),
+}).strict();
 
 export class RemoteOwnerError extends Error {
   constructor(readonly code: string, readonly status: number) {
@@ -130,8 +148,24 @@ export class RemoteOwnerClient {
 
   resolveContext(input: OwnerResolveContextRequest, trace: Trace, signal?: AbortSignal) {
     const path = '/internal/agent-owner/contexts/resolve';
-    return this.request({ method: 'POST', path, requestId: input.actorId, purpose: 'agent-owner:context', scope: 'agent-owner:context',
+    return this.request({ method: 'POST', path, requestId: randomUUID(), purpose: 'agent-owner:context', scope: 'agent-owner:context',
       body: input, traceId: trace.traceId, signal, timeoutMs: CONTEXT_TIMEOUT_MS }, value => ownerResolveContextResultSchema.parse(value));
+  }
+
+  queryUserRoadmaps(actorId: string, trace: Trace, signal?: AbortSignal) {
+    const path = '/internal/agent-owner/roadmaps/query';
+    return this.request({
+      method: 'POST', path, requestId: randomUUID(), purpose: 'agent-owner:context', scope: 'agent-owner:context',
+      body: { actorId }, traceId: trace.traceId, signal, timeoutMs: CONTEXT_TIMEOUT_MS,
+    }, (value) => z.object({ roadmaps: z.array(roadmapSummarySchema).max(50) }).strict().parse(value));
+  }
+
+  getUserRoadmapDetail(actorId: string, roadmapId: string, trace: Trace, signal?: AbortSignal) {
+    const path = '/internal/agent-owner/roadmaps/detail';
+    return this.request({
+      method: 'POST', path, requestId: randomUUID(), purpose: 'agent-owner:context', scope: 'agent-owner:context',
+      body: { actorId, roadmapId }, traceId: trace.traceId, signal, timeoutMs: CONTEXT_TIMEOUT_MS,
+    }, (value) => roadmapDetailSchema.parse(value));
   }
 }
 

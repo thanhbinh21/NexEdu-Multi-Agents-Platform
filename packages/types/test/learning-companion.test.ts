@@ -16,6 +16,8 @@ import {
   companionGenerationInputSchema,
   companionGenerationResultSchema,
   companionKnowledgeBundleSchema,
+  companionKnowledgePassageSchema,
+  companionPrepareRoadmapToolArgsSchema,
   companionRoadmapActionAcceptedSchema,
   companionTurnAcceptedSchema,
   companionTurnViewSchema,
@@ -38,6 +40,38 @@ describe('Learning Companion shared contracts', () => {
     const turn = { turnId, sequence: 1, status: 'COMPLETED', revision: 1, createdAt: '2026-10-24T00:00:00.000Z', answerOrigin: 'GEMINI' };
     expect(companionTurnViewSchema.safeParse(turn).success).toBe(true);
     expect(companionTurnViewSchema.safeParse({ ...turn, answerOrigin: 'invented-provider' }).success).toBe(false);
+  });
+  it('carries a typed, bounded Companion action decision through the answer and turn contracts', () => {
+    const actionDecision = { kind: 'PREPARE_ROADMAP', destination: { kind: 'APPEND', roadmapId: turnId, skillRoadmapId: 'skill.docker' } };
+    const answer = { blocks: [{ text: 'Mình đã xác định được Skill Docker và My Roadmap đích để bạn xem trước.', evidence: 'GENERAL', citationRefs: [] }],
+      groundingStatus: 'GENERAL', actionDecision };
+
+    expect(companionAnswerSchema.safeParse({ ...answer, supportingSources: [], relatedResources: [] }).success).toBe(true);
+    expect(companionTurnViewSchema.safeParse({ turnId, sequence: 1, status: 'COMPLETED', revision: 1, actionDecision,
+      createdAt: '2026-10-24T00:00:00.000Z', result: { ...answer, supportingSources: [], relatedResources: [] } }).success).toBe(true);
+    expect(companionGenerationResultSchema.safeParse({ answer: { blocks: answer.blocks, groundingStatus: 'GENERAL' }, actionDecision,
+      usage: { inputTokens: 100, outputTokens: 20 }, dispatch: { provider: 'gemini', model: 'fixture-model', state: 'SENT' } }).success).toBe(true);
+    expect(companionAnswerSchema.safeParse({ ...answer, supportingSources: [], relatedResources: [], actionDecision: {
+      kind: 'PREPARE_ROADMAP', destination: { kind: 'APPEND', roadmapId: 'not-a-uuid', skillRoadmapId: 'skill.docker' } } }).success).toBe(false);
+  });
+  it('validates tool append arguments separately from the public decision and preserves context citation source kinds', () => {
+    const roadmapId = '5748d044-4b56-41c4-b057-63e92dde44ac';
+    const ref = { kind: 'MY_ROADMAP', id: roadmapId } as const;
+    const passage = { refId: requestId, target: { kind: 'CONTEXT', ref, fingerprint: 'b'.repeat(64) }, locator: 'my_roadmap.summary',
+      text: 'Backend Roadmap: HTTP is in Foundations.', contentHash: 'a'.repeat(64), retrievedAt: '2026-10-24T00:00:00.000Z',
+      access: 'PUBLIC', providerUseEligible: true };
+    const bundle = { query: 'Where is HTTP?', passages: [passage], relatedResources: [], retrievalReason: 'MATCH' };
+    const draft = { blocks: [{ text: 'HTTP is in Foundations.', evidence: 'GROUNDED', citationRefs: [requestId] }], groundingStatus: 'GROUNDED' as const };
+    const answer = { ...draft,
+      supportingSources: [{ kind: 'MY_ROADMAP', sourceId: `my-roadmap:${roadmapId}`, title: 'Backend Roadmap',
+        href: `/my-roadmaps/${roadmapId}`, citationRefs: [requestId] }], relatedResources: [] };
+
+    expect(companionPrepareRoadmapToolArgsSchema.safeParse({ goal: 'Docker',
+      destination: { kind: 'APPEND', roadmapId, skillRoadmapId: 'roadmap.docker' } }).success).toBe(true);
+    expect(companionKnowledgePassageSchema.safeParse(passage).success).toBe(true);
+    expect(hasValidCompanionAnswerReferences(draft, bundle)).toBe(true);
+    expect(companionAnswerSchema.safeParse(answer).success).toBe(true);
+    expect(companionAnswerSchema.safeParse({ ...answer, supportingSources: [answer.supportingSources[0], answer.supportingSources[0]] }).success).toBe(false);
   });
   it('bounds turn text by Unicode characters and the serialized JSON byte limit', () => {
     const valid = { requestId, expectedRevision: 1, text: '😀'.repeat(4000) };
