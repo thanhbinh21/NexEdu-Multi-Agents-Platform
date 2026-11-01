@@ -6,11 +6,9 @@ import Link from 'next/link';
 import {
   ArrowRight,
   BookOpen,
-  CheckCircle2,
   CircleAlert,
   Inbox,
   MessageSquare,
-  PlusCircle,
   TrendingUp,
   Users,
 } from 'lucide-react';
@@ -23,7 +21,6 @@ import { EmptyState, LoadingState } from '@/components/ui/empty-state';
 import { StatusMessage } from '@/components/ui/status-message';
 import { getCreatorGoalPacksAction, getInstructorCoursesAction, type CourseDto, type CreatorGoalPackDto } from '@/app/actions/instructor';
 import { getCreatorPackOverview } from '@/lib/creator/creator-content-overview';
-import { getPracticalReviewQueueAction } from '@/app/actions/learning';
 import { listQuestionsAction } from '@/app/actions/qa';
 
 function formatDate(value?: string) {
@@ -38,23 +35,11 @@ export default function InstructorStudioHomePage() {
   const [loadingCreatorPacks, setLoadingCreatorPacks] = useState(true);
   const [errorMessage, setErrorMessage] = useState('');
   const [creatorPacksError, setCreatorPacksError] = useState('');
-  const [pendingReviewsCount, setPendingReviewsCount] = useState<number | null>(null);
   const [pendingQaCount, setPendingQaCount] = useState<number | null>(null);
-  const [loadingWorkQueue, setLoadingWorkQueue] = useState(false);
+  const [loadingQaCount, setLoadingQaCount] = useState(false);
 
-  const loadWorkQueue = useCallback(async (courseList: CourseDto[]) => {
-    setLoadingWorkQueue(true);
-    try {
-      const reviewRes = await getPracticalReviewQueueAction(25);
-      if (reviewRes.success && Array.isArray(reviewRes.data)) {
-        setPendingReviewsCount(reviewRes.data.length);
-      } else {
-        setPendingReviewsCount(0);
-      }
-    } catch {
-      setPendingReviewsCount(0);
-    }
-
+  const loadPendingQaCount = useCallback(async (courseList: CourseDto[]) => {
+    setLoadingQaCount(true);
     try {
       const published = courseList.filter((c) => c.status === 'PUBLISHED');
       if (published.length === 0) {
@@ -74,7 +59,7 @@ export default function InstructorStudioHomePage() {
     } catch {
       setPendingQaCount(0);
     } finally {
-      setLoadingWorkQueue(false);
+      setLoadingQaCount(false);
     }
   }, []);
 
@@ -107,9 +92,10 @@ export default function InstructorStudioHomePage() {
           setCourses(null);
           return;
         }
-        setCourses(result.data);
+        const contents = result.data.filter((course) => course.creatorResourceKind === 'CONTENT');
+        setCourses(contents);
         setErrorMessage('');
-        void loadWorkQueue(result.data);
+        void loadPendingQaCount(contents);
       } catch {
         setErrorMessage('Không tải được dữ liệu khóa học. Hãy thử tải lại trang.');
         setCourses(null);
@@ -119,7 +105,7 @@ export default function InstructorStudioHomePage() {
     };
 
     void fetchCourses();
-  }, []);
+  }, [loadPendingQaCount]);
 
   useEffect(() => {
     return scheduleTask(() => void loadCreatorPacks());
@@ -152,20 +138,12 @@ export default function InstructorStudioHomePage() {
         description="Theo dõi nội dung, lượt ghi danh và các việc cần xử lý để kênh của bạn vận hành trơn tru."
         variant="workspace"
         actions={
-          <div className="flex flex-col gap-2 sm:flex-row">
-            <Button asChild className="rounded-xl font-bold shadow-xs">
-              <Link href="/creator/studio/courses/create">
-                <BookOpen className="mr-2 size-4" />
-                Tạo nội dung Course
-              </Link>
-            </Button>
-            <Button asChild variant="outline" className="rounded-xl bg-white/70 font-bold shadow-xs">
-              <Link href="/creator/studio/courses/create">
-                <PlusCircle className="mr-2 size-4" />
-                Tạo tài nguyên
-              </Link>
-            </Button>
-          </div>
+          <Button asChild className="rounded-xl font-bold shadow-xs">
+            <Link href="/creator/studio/contents/create">
+              <BookOpen className="mr-2 size-4" />
+              Tạo Content
+            </Link>
+          </Button>
         }
       />
 
@@ -175,9 +153,9 @@ export default function InstructorStudioHomePage() {
 
       <div className="grid gap-4 sm:grid-cols-2">
         <MetricCard
-          label="Tổng khóa học"
+          label="Tổng Content"
           value={loading ? '...' : courses === null ? '0' : overviewStats.total.toLocaleString('vi-VN')}
-          hint={courses === null && !loading ? 'Không tải được dữ liệu khóa học.' : `${overviewStats.published} đã xuất bản · ${overviewStats.draft} bản nháp`}
+          hint={courses === null && !loading ? 'Không tải được dữ liệu Content.' : `${overviewStats.published} đã xuất bản · ${overviewStats.draft} bản nháp`}
           icon={<BookOpen className="size-5" />}
           tone="default"
         />
@@ -200,13 +178,13 @@ export default function InstructorStudioHomePage() {
             <div>
               <CardTitle className="text-base font-bold text-foreground">Hàng việc cần xử lý</CardTitle>
               <CardDescription className="text-xs text-muted-foreground">
-                Phản hồi thắc mắc Q&A và chấm bài thực hành để đảm bảo cam kết hỗ trợ người học.
+                Phản hồi câu hỏi Q&A từ học viên về Content đã xuất bản.
               </CardDescription>
             </div>
           </div>
         </CardHeader>
         <CardContent className="p-5">
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid max-w-2xl gap-4">
             <div className="flex items-center justify-between rounded-xl border border-slate-200/80 bg-white/60 p-4">
               <div className="flex items-center gap-3">
                 <div className="flex size-10 items-center justify-center rounded-xl bg-blue-50 text-blue-600">
@@ -215,7 +193,7 @@ export default function InstructorStudioHomePage() {
                 <div>
                   <p className="text-sm font-bold text-slate-900">Câu hỏi Q&A chưa trả lời</p>
                   <p className="text-xs text-slate-500">
-                    {loadingWorkQueue ? 'Đang kiểm tra...' : `${pendingQaCount ?? 0} câu hỏi đang chờ`}
+                    {loadingQaCount ? 'Đang kiểm tra...' : `${pendingQaCount ?? 0} câu hỏi đang chờ`}
                   </p>
                 </div>
               </div>
@@ -226,24 +204,6 @@ export default function InstructorStudioHomePage() {
               </Button>
             </div>
 
-            <div className="flex items-center justify-between rounded-xl border border-slate-200/80 bg-white/60 p-4">
-              <div className="flex items-center gap-3">
-                <div className="flex size-10 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600">
-                  <CheckCircle2 className="size-5" />
-                </div>
-                <div>
-                  <p className="text-sm font-bold text-slate-900">Bài thực hành chờ chấm</p>
-                  <p className="text-xs text-slate-500">
-                    {loadingWorkQueue ? 'Đang kiểm tra...' : `${pendingReviewsCount ?? 0} bài nộp đang chờ`}
-                  </p>
-                </div>
-              </div>
-              <Button asChild size="sm" variant={(pendingReviewsCount ?? 0) > 0 ? 'default' : 'outline'} className="rounded-xl font-semibold">
-                <Link href="/creator/studio/reviews">
-                  Chấm bài <ArrowRight className="ml-1 size-3" />
-                </Link>
-              </Button>
-            </div>
           </div>
         </CardContent>
       </Card>
@@ -256,27 +216,27 @@ export default function InstructorStudioHomePage() {
               <CardDescription className="text-xs text-muted-foreground">Mở trình biên tập để hoàn thiện, xem trước và xuất bản.</CardDescription>
             </div>
             <Button variant="ghost" size="sm" asChild className="rounded-xl text-xs font-bold hover:bg-white/60">
-              <Link href="/creator/studio/courses">
+              <Link href="/creator/studio/contents">
                 Xem tất cả <ArrowRight className="ml-1 size-3" />
               </Link>
             </Button>
           </CardHeader>
           <CardContent className="space-y-3 pt-5">
             {loading ? (
-              <LoadingState title="Đang tải danh sách khóa học..." />
+              <LoadingState title="Đang tải danh sách Content..." />
             ) : courses === null ? (
-              <p role="status" className="text-sm text-muted-foreground">Không tải được danh sách khóa học. Hãy tải lại trang để thử lại.</p>
+              <p role="status" className="text-sm text-muted-foreground">Không tải được danh sách Content. Hãy tải lại trang để thử lại.</p>
             ) : recentCourses.length === 0 ? (
               <EmptyState
                 icon={BookOpen}
-                title="Chưa có Course"
-                description="Tạo Course để cung cấp nội dung học có cấu trúc hoặc bắt đầu bằng một video đơn."
-                actionLabel="Tạo nội dung Course"
-                actionHref="/creator/studio/courses/create"
+                title="Chưa có Content"
+                description="Tạo bài học video hoặc bài đọc/PDF đầu tiên cho learner."
+                actionLabel="Tạo Content"
+                actionHref="/creator/studio/contents/create"
               />
             ) : (
               recentCourses.map((course) => (
-                <Link key={course.id} href={`/creator/studio/courses/${course.id}?step=1`} className="block">
+                <Link key={course.id} href={`/creator/studio/contents/${course.id}`} className="block">
                   <div className="glass-panel rounded-xl border-white/70 p-4 transition-all duration-normal hover:-translate-y-0.5 hover:shadow-glass">
                     <div className="flex items-center justify-between gap-3">
                       <p className="truncate text-sm font-bold text-foreground">{course.title}</p>
@@ -296,7 +256,7 @@ export default function InstructorStudioHomePage() {
             <div>
               <CardTitle className="text-base font-bold text-foreground">Pack lịch sử</CardTitle>
               <CardDescription className="mt-1 text-xs text-muted-foreground">
-                Nội dung Pack hiện có được giữ để phục vụ lịch sử và bảo trì; nội dung mới tạo trong Course.
+                Nội dung Pack hiện có được giữ để phục vụ lịch sử và bảo trì. Tạo nội dung mới trong Content.
               </CardDescription>
             </div>
             <Button asChild variant="outline" size="sm" className="rounded-xl bg-white/70 font-semibold shadow-xs">
@@ -321,7 +281,7 @@ export default function InstructorStudioHomePage() {
                     : 'Không có Pack lịch sử hoặc bản nháp đang hoạt động.'}
                 </p>
                 <Button asChild size="sm" className="rounded-xl font-semibold">
-                  <Link href="/creator/studio/courses/create">Tạo nội dung Course</Link>
+                  <Link href="/creator/studio/contents/create">Tạo Content</Link>
                 </Button>
               </div>
             ) : (
@@ -354,6 +314,7 @@ export default function InstructorStudioHomePage() {
 
       <div className="grid gap-4 md:grid-cols-2">
         {[
+          { href: '/creator/studio/learning-analytics', title: 'Học viên học gì', description: 'Xem Content được học nhiều và câu hỏi learner thường đặt.', icon: Users },
           { href: '/creator/studio/analytics', title: 'Xem doanh thu', description: 'Theo dõi đơn hàng và doanh thu thực tế.', icon: TrendingUp },
           { href: '/creator/studio/qa', title: 'Hỏi đáp learner', description: 'Xem câu hỏi chưa trả lời và mở đúng bài học.', icon: CircleAlert },
         ].map((item) => (

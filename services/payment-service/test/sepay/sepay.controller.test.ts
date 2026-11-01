@@ -24,7 +24,11 @@ function order(status = 'PENDING', expiresAt = new Date(Date.now() + 15 * 60_000
   return {
     id: 'order-1',
     userId: 'user-1',
+    productType: 'COURSE',
+    creatorPathId: null,
     courseId: 'course-1',
+    productTitle: 'Course',
+    purchaseManifest: null,
     courseVersionId: '33333333-3333-4333-8333-333333333333',
     instructorId: 'instructor-1',
     courseTitle: 'Course',
@@ -57,6 +61,7 @@ const webhook = {
 
 describe('SePayController payment completion contract', () => {
   let tx: {
+    $executeRaw: ReturnType<typeof vi.fn>;
     order: { findUnique: ReturnType<typeof vi.fn>; update: ReturnType<typeof vi.fn> };
     orderEvent: { findFirst: ReturnType<typeof vi.fn> };
     paymentWebhookAudit: { create: ReturnType<typeof vi.fn> };
@@ -68,6 +73,7 @@ describe('SePayController payment completion contract', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     tx = {
+      $executeRaw: vi.fn(),
       order: {
         findUnique: vi.fn().mockResolvedValue(order()),
         update: vi.fn().mockResolvedValue({ ...order('COMPLETED'), paidAt: new Date('2026-08-20T12:00:00.000Z') }),

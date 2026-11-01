@@ -170,8 +170,8 @@ export default function CertificatesPage() {
           icon={Trophy}
           title="Chưa có chứng chỉ"
           description="Chứng chỉ chỉ được cấp khi hoàn tất các yêu cầu trong chính sách của khóa học có hỗ trợ chứng chỉ. Tiến độ phần trăm không xác định điều kiện cấp."
-          actionLabel="Khám phá khóa học"
-          actionHref="/courses"
+          actionLabel="Khám phá Lộ trình Creator"
+          actionHref="/creator-paths"
         />
       ) : (
         <div className="space-y-7">

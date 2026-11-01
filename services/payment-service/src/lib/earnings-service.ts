@@ -8,8 +8,9 @@ import { Prisma } from '../generated/prisma/index.js';
 export async function createInstructorEarning(
   orderId: string,
   instructorId: string,
-  courseId: string,
+  courseId: string | null,
   grossAmount: Decimal | number,
+  creatorPathId: string | null = null,
 ): Promise<void> {
   const eventAmount = typeof grossAmount === 'number' ? grossAmount : grossAmount.toNumber();
   const earning = await prisma.$transaction(async (tx) => {
@@ -18,11 +19,10 @@ export async function createInstructorEarning(
     if (!order) throw new Error(`Completed payment event references missing order ${orderId}`);
     if (order.status === 'REFUNDED') return null;
     if (order.status !== 'COMPLETED') throw new Error(`Order ${orderId} is not completed`);
-    if (
-      order.instructorId !== instructorId
-      || order.courseId !== courseId
-      || Math.abs(order.amount.toNumber() - eventAmount) > 0.005
-    ) {
+    const productMatches = order.productType === 'COURSE'
+      ? !creatorPathId && Boolean(courseId) && order.courseId === courseId
+      : order.productType === 'CREATOR_PATH' && !courseId && Boolean(creatorPathId) && order.creatorPathId === creatorPathId;
+    if (order.instructorId !== instructorId || !productMatches || Math.abs(order.amount.toNumber() - eventAmount) > 0.005) {
       throw new Error(`Payment event does not match accepted order ${orderId}`);
     }
 
@@ -36,6 +36,7 @@ export async function createInstructorEarning(
           orderId,
           instructorId: order.instructorId,
           courseId: order.courseId,
+          creatorPathId: order.creatorPathId,
           grossAmount: split.gross,
           platformFee: split.platformFee,
           netAmount: split.netAmount,
@@ -49,9 +50,11 @@ export async function createInstructorEarning(
         recipientRole: 'CREATOR',
         type: 'EARNING_AVAILABLE',
         title: 'Ban co doanh thu moi',
-        body: 'Mot khoa hoc cua ban vua duoc mua. Doanh thu da duoc ghi vao so du kha dung.',
+        body: order.productType === 'CREATOR_PATH'
+          ? 'Một lộ trình Creator vừa được mua. Doanh thu đã được ghi vào số dư khả dụng.'
+          : 'Một Content của bạn vừa được mua. Doanh thu đã được ghi vào số dư khả dụng.',
         eventId: `earning:${orderId}`,
-        metadata: { orderId, courseId, route: '/creator/studio/settings' },
+        metadata: { orderId, courseId, creatorPathId, route: '/creator/studio/settings' },
         sourceResourceType: 'INSTRUCTOR_EARNING',
         sourceResourceId: created.id,
       });
@@ -72,7 +75,7 @@ export async function createInstructorEarning(
     targetLabel: instructorId,
     payload: {
       orderId,
-      courseId,
+      courseId: courseId ?? creatorPathId,
       grossAmount: earning.grossAmount.toString(),
       netAmount: earning.netAmount.toString(),
       platformFee: earning.platformFee.toString(),

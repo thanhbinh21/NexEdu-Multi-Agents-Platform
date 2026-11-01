@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import {
   enrollCourseAction,
@@ -32,16 +32,19 @@ interface EnrollButtonProps {
   isAccessStatusAvailable?: boolean;
   isFree?: boolean;
   price?: number;
-  resourceLabel?: 'Skill' | 'khóa học';
+  resourceLabel?: 'Content' | 'Skill' | 'khóa học';
   returnToAfterLogin?: string;
   resourceVersionReviewRequired?: boolean;
   resourceVersionUnverified?: boolean;
   currentResourceVersionId?: string;
+  enrolledResourceVersionId?: string;
   currentVersionNumber?: number;
+  primaryLessonId?: string;
 }
 
-export function EnrollButton({ courseId, courseSlug, courseTitle, isEnrolled, isAccessRevoked = false, pendingOrder = null, isOrderHistoryAvailable = true, isAccessStatusAvailable = true, isFree = true, price = 0, resourceLabel = 'khóa học', returnToAfterLogin, resourceVersionReviewRequired = false, resourceVersionUnverified = false, currentResourceVersionId, currentVersionNumber }: EnrollButtonProps) {
+export function EnrollButton({ courseId, courseSlug, courseTitle, isEnrolled, isAccessRevoked = false, pendingOrder = null, isOrderHistoryAvailable = true, isAccessStatusAvailable = true, isFree = true, price = 0, resourceLabel = 'khóa học', returnToAfterLogin, resourceVersionReviewRequired = false, resourceVersionUnverified = false, currentResourceVersionId, enrolledResourceVersionId, currentVersionNumber, primaryLessonId }: EnrollButtonProps) {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const { isAuthenticated } = useAppSelector((state) => state.auth);
   const [isLoading, setIsLoading] = useState(false);
   const [errorStr, setErrorStr] = useState<string>('');
@@ -54,12 +57,36 @@ export function EnrollButton({ courseId, courseSlug, courseTitle, isEnrolled, is
     parsedOrigin = null;
   }
   const origin = normalizeReturnIntent(parsedOrigin);
-  const learnHref = withNestedReturnIntent(`/learn/${courseId}`, origin);
+  const readerVersionId = isEnrolled ? (enrolledResourceVersionId ?? currentResourceVersionId) : currentResourceVersionId;
+  const creatorVersionQuery = resourceLabel === 'Content' && readerVersionId
+    ? `?creatorVersionId=${encodeURIComponent(readerVersionId)}`
+    : '';
+  const learnPath = resourceLabel === 'Content'
+    && primaryLessonId
+    && readerVersionId
+    && readerVersionId === currentResourceVersionId
+    ? `/learn/${courseId}/lesson/${encodeURIComponent(primaryLessonId)}${creatorVersionQuery}`
+    : `/learn/${courseId}${creatorVersionQuery}`;
+  const learnHref = withNestedReturnIntent(learnPath, origin);
   const loginReturnTo = normalizeReturnIntent(returnToAfterLogin) || `/courses/${courseSlug}`;
+  useEffect(() => {
+    if (!isEnrolled || resourceLabel !== 'Content' || searchParams.get('readerReturnFocus') !== '1') return;
+    const frame = window.requestAnimationFrame(() => {
+      document.getElementById(`creator-content-learn-${courseId}`)?.focus({ preventScroll: true });
+      const url = new URL(window.location.href);
+      url.searchParams.delete('readerReturnFocus');
+      window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [courseId, isEnrolled, resourceLabel, searchParams]);
+
+  function openLearningContent() {
+    router.push(learnHref);
+  }
 
   const handleClick = async () => {
     if (isEnrolled) {
-      router.push(learnHref);
+      openLearningContent();
       return;
     }
 
@@ -77,7 +104,7 @@ export function EnrollButton({ courseId, courseSlug, courseTitle, isEnrolled, is
       setIsLoading(false);
 
       if (result.success) {
-        router.push(learnHref);
+        openLearningContent();
       } else if (result.code === 401) {
         setErrorStr('Vui lòng đăng nhập để ghi danh!');
         setTimeout(() => router.push(withReturnIntent('/login', loginReturnTo)), 1500);
@@ -86,7 +113,7 @@ export function EnrollButton({ courseId, courseSlug, courseTitle, isEnrolled, is
         if (!currentAccess?.success || !currentAccess.data) {
           setErrorStr('Không thể xác minh quyền học. Hãy kiểm tra lại trước khi ghi danh.');
         } else if (currentAccess.data.status === 'ACTIVE') {
-          router.push(learnHref);
+          openLearningContent();
         } else if (currentAccess.data.status === 'REVOKED') {
           setErrorStr('Quyền học đã bị thu hồi. Ghi danh hoặc thanh toán lại không tự khôi phục quyền truy cập.');
         } else {
@@ -114,7 +141,7 @@ export function EnrollButton({ courseId, courseSlug, courseTitle, isEnrolled, is
           return;
         }
         if (currentAccess.data.status === 'ACTIVE') {
-          router.push(learnHref);
+          openLearningContent();
           return;
         }
         if (currentAccess.data.status === 'REVOKED') {
@@ -124,9 +151,9 @@ export function EnrollButton({ courseId, courseSlug, courseTitle, isEnrolled, is
         const detail = orderRes.message?.toLowerCase() ?? '';
         setErrorStr(detail.includes('already purchased')
           ? 'Đơn hàng đã thanh toán nhưng quyền học chưa được xác nhận. Hãy kiểm tra trạng thái đơn hàng.'
-          : detail.includes('active published version')
-            ? 'Khóa học chưa có phiên bản đang công bố để tạo đơn. Vui lòng thử lại sau.'
-            : orderRes.message || `Không thể tạo đơn cho ${resourceLabel} này.`);
+            : detail.includes('active published version')
+            ? `${resourceLabel === 'Content' ? 'Content' : 'Khóa học'} chưa có phiên bản đang công bố để tạo đơn. Vui lòng thử lại sau.`
+          : orderRes.message || `Không thể tạo đơn cho ${resourceLabel} này.`);
       } else {
         setErrorStr(orderRes.message || 'Không thể tạo đơn hàng');
       }
@@ -137,7 +164,7 @@ export function EnrollButton({ courseId, courseSlug, courseTitle, isEnrolled, is
   };
 
   if (isEnrolled) {
-    return <Button className="w-full" onClick={() => router.push(learnHref)}>Vào học ngay</Button>;
+    return <Button id={resourceLabel === 'Content' ? `creator-content-learn-${courseId}` : undefined} className="w-full" onClick={openLearningContent}>Vào học ngay</Button>;
   }
 
   if (isAccessRevoked) {
@@ -149,16 +176,16 @@ export function EnrollButton({ courseId, courseSlug, courseTitle, isEnrolled, is
 
   if (!isEnrolled && resourceVersionUnverified) {
     return <div className="space-y-2 text-left">
-      <p role="status" className="text-sm font-semibold text-amber-800">Chưa xác minh được phiên bản Course đang công bố. Tải lại thông tin khóa học trước khi ghi danh.</p>
+      <p role="status" className="text-sm font-semibold text-amber-800">Chưa xác minh được phiên bản đang công bố. Tải lại thông tin {resourceLabel === 'Content' ? 'Content' : 'khóa học'} trước khi ghi danh.</p>
       <Button type="button" variant="outline" className="w-full" onClick={() => router.refresh()}>Tải lại khóa học</Button>
     </div>;
   }
 
   if (!isEnrolled && resourceVersionReviewRequired && reviewedResourceVersionId !== currentResourceVersionId) {
     return <div className="space-y-2 text-left">
-      <p role="status" className="text-sm font-semibold text-amber-800">Gợi ý nối tới phiên bản Course khác. Xem lại phiên bản, nội dung và giá hiện đang công bố trước khi ghi danh.</p>
+      <p role="status" className="text-sm font-semibold text-amber-800">Gợi ý nối tới phiên bản nội dung khác. Xem lại phiên bản và giá hiện đang công bố trước khi ghi danh.</p>
       <Button type="button" variant="outline" className="w-full" onClick={() => setReviewedResourceVersionId(currentResourceVersionId ?? null)}>
-        Tiếp tục với CourseVersion {currentVersionNumber ? `v${currentVersionNumber}` : 'hiện hành'}
+        Tiếp tục với {resourceLabel === 'Content' ? 'Content' : 'Course'}Version {currentVersionNumber ? `v${currentVersionNumber}` : 'hiện hành'}
       </Button>
     </div>;
   }
@@ -189,7 +216,7 @@ export function EnrollButton({ courseId, courseSlug, courseTitle, isEnrolled, is
           orderStatus={pendingOrder.status}
           expiresAt={pendingOrder.expiresAt}
           learnHref={learnHref}
-          triggerLabel={pendingOrder.status === 'COMPLETED' ? 'Kiểm tra quyền học đã thanh toán' : 'Tiếp tục đơn hàng đang chờ'}
+          triggerLabel={pendingOrder.status === 'COMPLETED' ? 'Kiểm tra quyền học đã thanh toán' : 'Mua'}
         />
       ) : (
         <Button onClick={handleClick} disabled={isLoading} className="w-full whitespace-normal px-3 text-center font-bold shadow-md">
@@ -220,6 +247,7 @@ interface CourseReviewPanelProps {
   courseId: string;
   isEnrolled: boolean;
   isCourseCompleted: boolean;
+  resourceLabel?: 'Content' | 'khóa học';
   heading?: string;
 }
 
@@ -239,6 +267,7 @@ export function CourseReviewPanel({
   courseId,
   isEnrolled,
   isCourseCompleted,
+  resourceLabel = 'khóa học',
   heading = 'Đánh giá từ học viên',
 }: CourseReviewPanelProps) {
   const router = useRouter();
@@ -329,7 +358,7 @@ export function CourseReviewPanel({
     }
 
     if (myReview) {
-      setErrorStr('Bạn đã gửi đánh giá cho khóa học này');
+      setErrorStr(`Bạn đã gửi đánh giá cho ${resourceLabel} này`);
       return;
     }
 
@@ -351,7 +380,7 @@ export function CourseReviewPanel({
         return;
       }
       if (response.code === 409) {
-        setErrorStr('Bạn đã gửi đánh giá cho khóa học này');
+      setErrorStr(`Bạn đã gửi đánh giá cho ${resourceLabel} này`);
         await loadReviews(sortBy);
         return;
       }
@@ -438,13 +467,13 @@ export function CourseReviewPanel({
         <div className="space-y-4">
           {!isEnrolled && (
             <div className="rounded-2xl border border-white/70 bg-white/75 p-4 text-sm text-muted-foreground">
-              Đăng ký khóa học để mở tính năng đánh giá.
+              Đăng ký {resourceLabel} để mở tính năng đánh giá.
             </div>
           )}
 
           {isEnrolled && !isCourseCompleted && (
             <div className="rounded-2xl border border-white/70 bg-white/75 p-4 text-sm text-muted-foreground">
-              Hoàn thành 100% bài học để gửi đánh giá cho khóa học này.
+              Hoàn thành 100% bài học để gửi đánh giá cho {resourceLabel} này.
             </div>
           )}
 
@@ -523,7 +552,7 @@ export function CourseReviewPanel({
               </div>
             ) : reviews.length === 0 ? (
               <div className="rounded-2xl border border-white/70 bg-white/75 p-5 text-sm text-muted-foreground">
-                Chưa có đánh giá nào cho khóa học này.
+                Chưa có đánh giá nào cho {resourceLabel} này.
               </div>
             ) : (
               reviews.map((review) => (

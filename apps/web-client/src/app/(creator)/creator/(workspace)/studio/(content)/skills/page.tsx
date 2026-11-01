@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { BookOpen, FileEdit, PlusCircle } from 'lucide-react';
+import { BookOpen, FileEdit } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { PageHeader } from '@/components/ui/page-header';
@@ -36,10 +36,10 @@ export default function CreatorSkillsPage() {
     <div className="space-y-6">
       <PageHeader
         eyebrow="Creator Studio"
-        title="Skill của tôi"
-        description="Tạo nội dung kỹ năng chuyên sâu, miễn phí hoặc trả phí. Skill là tài nguyên học độc lập và có thể được ghép snapshot vào Course của bạn."
+        title="Skills cũ"
+        description="Mở và duy trì Skill Creator đã tạo trước đây. Nội dung Creator mới được tạo dưới dạng Content."
         variant="workspace"
-        actions={<Button onClick={() => router.push('/creator/studio/skills/create')}><PlusCircle className="mr-2 size-4" /> Tạo Skill</Button>}
+        actions={<Button onClick={() => router.push('/creator/studio/contents/create')}>Tạo Content</Button>}
       />
 
       {loading && <LoadingState title="Đang tải Skill..." />}
@@ -52,10 +52,10 @@ export default function CreatorSkillsPage() {
       {!loading && !error && skills.length === 0 && (
         <EmptyState
           icon={BookOpen}
-          title="Bạn chưa tạo Skill nào"
-          description="Bắt đầu với một Skill, xây dựng chương và bài học trong Studio, rồi kiểm tra điều kiện để tự xuất bản."
-          actionLabel="Tạo Skill đầu tiên"
-          onAction={() => router.push('/creator/studio/skills/create')}
+          title="Bạn chưa có Skill cũ"
+          description="Tạo bài học mới dưới dạng Content, rồi ghép các Content đã xuất bản vào Lộ trình Creator."
+          actionLabel="Tạo Content"
+          onAction={() => router.push('/creator/studio/contents/create')}
         />
       )}
       {!loading && !error && skills.length > 0 && (

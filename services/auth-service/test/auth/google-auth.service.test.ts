@@ -48,9 +48,12 @@ function createPrismaMock() {
     notificationOutbox: { upsert: vi.fn() },
     googleOAuthState: { create: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn() },
     googleOAuthIdentity: { findUnique: vi.fn(), create: vi.fn() },
+    creatorAccessRequest: { findUnique: vi.fn() },
     googleOAuthHandoff: { create: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn() },
     authChallenge: { create: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn() },
     $executeRawUnsafe: vi.fn(),
+    $executeRaw: vi.fn(),
+    $queryRaw: vi.fn(),
     $transaction: vi.fn(),
   };
 }
@@ -493,6 +496,34 @@ describe('AuthService Google OAuth boundary', () => {
     expect(prisma.googleOAuthIdentity.create).toHaveBeenCalledWith({
       data: expect.objectContaining({ providerSubject: 'google-subject-new', userId: 'user-new' }),
     });
+  });
+
+  it('requires Creator invitation activation before Google can create a same-email learner account', async () => {
+    prisma.googleOAuthState.findUnique.mockResolvedValue({
+      id: 'state-invited', nonceHash: 'nonce-hash', codeVerifierHash: hashOAuthSecret('raw-code-verifier'),
+      intent: 'LOGIN', userId: null, returnTo: null, expiresAt: new Date(Date.now() + 60_000), consumedAt: null,
+    });
+    prisma.googleOAuthState.updateMany.mockResolvedValue({ count: 1 });
+    mocks.verifyGoogleIdToken.mockResolvedValue({
+      sub: 'google-subject-invited', email: 'invited@example.test', emailVerified: true, name: 'Invited Creator', picture: null,
+    });
+    prisma.googleOAuthIdentity.findUnique.mockResolvedValue(null);
+    prisma.user.findMany.mockResolvedValue([]);
+    prisma.creatorAccessRequest.findUnique.mockResolvedValue({
+      status: 'APPROVED', invitationUsedAt: null, invitationExpiresAt: new Date(Date.now() + 60_000),
+    });
+
+    const result = await service.completeGoogleCallback({
+      code: 'google-code', state: 'raw-state', codeVerifier: 'raw-code-verifier', traceId: 'trace-google-invited',
+    });
+
+    expect(new URL(result.redirectUrl).pathname).toBe('/register/creator');
+    expect(new URL(result.redirectUrl).searchParams.get('oauthError')).toBe('creator_invitation_required');
+    expect(prisma.user.create).not.toHaveBeenCalled();
+    expect(prisma.googleOAuthIdentity.create).not.toHaveBeenCalled();
+    expect(prisma.googleOAuthHandoff.create).not.toHaveBeenCalled();
+    expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
+    expect(prisma.$executeRaw.mock.invocationCallOrder[0]).toBeLessThan(prisma.googleOAuthIdentity.findUnique.mock.invocationCallOrder[0]);
   });
 
   it('redirects an explicit-link subject conflict back to settings without changing either account', async () => {

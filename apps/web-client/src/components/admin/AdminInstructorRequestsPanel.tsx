@@ -371,6 +371,9 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
                 <Field label="Kênh YouTube" value={detail.youtube} />
                 <EvidenceFileField label="Tệp CV" mediaId={detail.cvMediaId} />
                 <EvidenceFileField label="Tệp chứng chỉ chuyên môn" mediaId={detail.certificateMediaId} />
+                {detail.supportingDocumentMediaIds?.map((mediaId, index) => (
+                  <EvidenceFileField key={mediaId} label={`Tệp hồ sơ ${index + 1}`} mediaId={mediaId} />
+                ))}
                 <EvidenceReferenceField label="Tham chiếu CV lịch sử" value={detail.cvFile} />
                 <EvidenceReferenceField label="Tham chiếu chứng chỉ lịch sử" value={detail.certificateFile} />
                 <EvidenceReferenceField label="Tham chiếu giấy tờ chuyên môn" value={detail.identityCard} />

@@ -1199,6 +1199,7 @@ export class AuthService {
     }
 
     const resolveIdentity = () => this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${claims.email.trim().toLowerCase()}, 0))`;
       const existingIdentity = await tx.googleOAuthIdentity.findUnique({
         where: { provider_providerSubject: { provider: 'GOOGLE', providerSubject: claims.sub } },
       });
@@ -1216,6 +1217,11 @@ export class AuthService {
 
       const emailOwners = await this.findUsersByNormalizedEmail(claims.email, tx);
       if (emailOwners.length > 0) return { kind: 'EXISTING_ACCOUNT' as const };
+      const creatorInvitation = await tx.creatorAccessRequest.findUnique({ where: { email: claims.email } });
+      if (creatorInvitation?.status === 'APPROVED' && !creatorInvitation.invitationUsedAt
+        && creatorInvitation.invitationExpiresAt && creatorInvitation.invitationExpiresAt > new Date()) {
+        return { kind: 'CREATOR_INVITATION' as const };
+      }
 
       const created = await tx.user.create({
         data: {
@@ -1253,6 +1259,11 @@ export class AuthService {
       const url = new URL('/login', getEnv().WEB_APP_URL);
       url.searchParams.set('oauthError', 'existing_account_required');
       if (savedState.returnTo) url.searchParams.set('returnTo', savedState.returnTo);
+      return { redirectUrl: url.toString() };
+    }
+    if (resolution.kind === 'CREATOR_INVITATION') {
+      const url = new URL('/register/creator', getEnv().WEB_APP_URL);
+      url.searchParams.set('oauthError', 'creator_invitation_required');
       return { redirectUrl: url.toString() };
     }
     const user = resolution.user;

@@ -16,6 +16,11 @@ export function isSupportedCreatorEvidenceDescriptor(filename: string, mimeType:
     && size <= MAX_CREATOR_APPLICATION_EVIDENCE_BYTES;
 }
 
+export function hasPdfSignature(bytes: Buffer): boolean {
+  return bytes.length >= 8 && bytes.length <= 100 * 1024 * 1024
+    && bytes.subarray(0, 1_024).includes(Buffer.from('%PDF-'));
+}
+
 function hasOpenXmlWordDocument(bytes: Buffer): boolean {
   const minimumEndRecordSize = 22;
   const endRecordSearchStart = Math.max(0, bytes.length - 22 - 65_535);
@@ -61,7 +66,7 @@ function hasOpenXmlWordDocument(bytes: Buffer): boolean {
 export function matchesCreatorEvidenceFileSignature(filename: string, mimeType: string, bytes: Buffer): boolean {
   if (!isSupportedCreatorEvidenceDescriptor(filename, mimeType, bytes.length)) return false;
   const extension = path.extname(filename.split(/[\\/]/).at(-1) || '').toLowerCase();
-  if (extension === '.pdf') return bytes.subarray(0, 1_024).includes(Buffer.from('%PDF-'));
+  if (extension === '.pdf') return hasPdfSignature(bytes);
   if (extension === '.doc') return bytes.subarray(0, 8).equals(Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]));
   return hasOpenXmlWordDocument(bytes);
 }

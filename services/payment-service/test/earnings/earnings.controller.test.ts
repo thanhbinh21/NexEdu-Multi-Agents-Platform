@@ -125,7 +125,7 @@ describe('Creator earnings statement', () => {
 
     expect(prisma.order.findMany).toHaveBeenCalledWith({
       where: { instructorId: 'creator-1', id: { in: ['order-1'] } },
-      select: { id: true, status: true, amount: true, courseTitle: true },
+      select: { id: true, status: true, amount: true, courseTitle: true, productTitle: true },
     });
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
       data: [expect.objectContaining({

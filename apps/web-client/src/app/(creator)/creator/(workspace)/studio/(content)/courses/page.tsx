@@ -44,7 +44,7 @@ export default function InstructorCoursesPage() {
       return;
     }
 
-    const mapped = result.data.filter((course: CourseDto) => course.creatorResourceKind !== 'SKILL').map((course: CourseDto) => ({
+    const mapped = result.data.filter((course: CourseDto) => course.creatorResourceKind === 'COURSE').map((course: CourseDto) => ({
       id: course.id,
       title: course.title,
       status: (course.status || 'DRAFT') as InstructorCourseView['status'],
@@ -100,13 +100,13 @@ export default function InstructorCoursesPage() {
     <div className="space-y-8">
       <PageHeader
         eyebrow="Creator Studio"
-        title="Tài nguyên của tôi"
-        description="Quản lý nội dung, bản xem trước và trạng thái xuất bản theo từng loại tài nguyên."
+        title="Khóa học cũ"
+        description="Mở và duy trì Course Creator đã tạo trước đây. Nội dung Creator mới được tạo trong mục Content."
         variant="workspace"
         actions={
-          <Button onClick={() => router.push('/creator/studio/courses/create')} className="rounded-xl font-bold shadow-xs">
+          <Button onClick={() => router.push('/creator/studio/contents/create')} className="rounded-xl font-bold shadow-xs">
             <PlusCircle className="mr-2 size-4" />
-            Tạo tài nguyên mới
+            Tạo Content
           </Button>
         }
       />
@@ -141,8 +141,8 @@ export default function InstructorCoursesPage() {
       <Card className="glass-panel rounded-2xl border-white/70">
         <CardHeader className="gap-4 border-b border-white/50 pb-4 md:flex-row md:items-center md:justify-between">
           <div>
-            <CardTitle className="text-base font-bold text-foreground">Danh sách khóa học</CardTitle>
-            <CardDescription className="text-xs text-muted-foreground">Lọc nhanh theo tên hoặc trạng thái để tiếp tục chỉnh sửa.</CardDescription>
+            <CardTitle className="text-base font-bold text-foreground">Course đã tạo</CardTitle>
+            <CardDescription className="text-xs text-muted-foreground">Nội dung cũ tiếp tục mở đúng phiên bản và luồng chỉnh sửa.</CardDescription>
           </div>
           <div className="grid gap-2 sm:grid-cols-[1fr_200px] md:w-[560px]">
             <div className="relative">
@@ -150,7 +150,7 @@ export default function InstructorCoursesPage() {
               <Input
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
-                placeholder="Tìm khóa học..."
+              placeholder="Tìm Course cũ..."
                 className="rounded-xl pl-9"
               />
             </div>
@@ -188,8 +188,8 @@ export default function InstructorCoursesPage() {
               icon={BookOpen}
               title="Chưa có khóa học nào"
               description="Bắt đầu bằng bản nháp đầu tiên, sau đó thêm chương mục, bài học và xem trước trước khi xuất bản."
-              actionLabel="Tạo khóa học mới"
-              onAction={() => router.push('/creator/studio/courses/create')}
+              actionLabel="Tạo Content mới"
+              onAction={() => router.push('/creator/studio/contents/create')}
             />
           )}
 

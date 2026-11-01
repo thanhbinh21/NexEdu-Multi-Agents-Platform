@@ -32,7 +32,8 @@ export function SearchBar() {
       if (normalized) params.set('q', normalized);
       else params.delete('q');
       params.delete('page');
-      router.push(`/courses?${params.toString()}`);
+      const queryString = params.toString();
+      router.push(queryString ? `/creator-paths?${queryString}` : '/creator-paths');
     },
     [router, searchParams],
   );
@@ -46,7 +47,7 @@ export function SearchBar() {
 
   return (
     <form
-      action="/courses"
+      action="/creator-paths"
       method="get"
       role="search"
       className="flex w-full max-w-2xl items-center rounded-2xl border border-white/80 bg-white/70 p-2 shadow-xl shadow-primary/5 backdrop-blur-md focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/30"
@@ -61,13 +62,15 @@ export function SearchBar() {
       ))}
       <Search className="ml-2 size-5 shrink-0 text-muted-foreground" />
       <input
-        type="search"
+        type="text"
+        inputMode="search"
+        enterKeyHint="search"
         name="q"
         value={value}
         onChange={handleChange}
-        placeholder="Tìm khóa học, Skill, lộ trình hoặc công nghệ..."
+        placeholder="Tìm lộ trình Creator hoặc chủ đề học..."
         className="min-w-0 flex-1 bg-transparent px-3 py-2 text-sm font-medium outline-none placeholder:text-muted-foreground"
-        aria-label="Tìm kiếm nội dung Creator"
+        aria-label="Tìm kiếm lộ trình Creator"
       />
       {value ? (
         <Button
