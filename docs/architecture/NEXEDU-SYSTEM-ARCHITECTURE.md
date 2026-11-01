@@ -1,12 +1,14 @@
-# NexEdu — System Architecture Reference (Architecture Direction V2)
+# NexEdu — System Architecture Reference
 
-> **NexEdu System Architecture Reference — FINAL**  
-> **Technical review & PO direction reconciliation:** 30/10/2026 · V2, final refinement.  
+**Final bounded acceptance ? 2026-11-01:** G1 remains **PARTIAL**. The final single-worker Playwright batch finished **2 PASS / 1 FAIL**: real native append preview ? UI confirmation ? receipt/readback/replay/duplicate/cancel PASS; bounded Gemini CHAT grounding and exact owned-roadmap Docker APPEND decisions PASS (2/2; READ already passed in the initial run). Synthetic UI recovery still FAIL: expected safe message after action 503 was not visible; behavior versus assertion is not yet isolated. Fresh Web `tsc --noEmit` also PASS after the clean-cache runtime. Earlier pending recheck/cache statements are historical; no model change is justified by this sample. Remaining crash/uncertainty, old-writer/rollback, final container/drain/outage and fixed-workload qualification evidence still prevents technical closure. Stop remediation at this checkpoint per PO direction; see G1 Final Review for exact evidence and limits. No additional live calls, new stage, commit/push/deploy or business-data reset.
+
+> **NexEdu System Architecture Reference — FINAL**
+> **Technical review & PO direction reconciliation:** 30/10/2026 · the system architecture reference, final refinement.
 > **Vai trò chính thức:** blueprint định hướng toàn hệ thống, kế thừa ARCHITECTURE IDEA REFERENCE — FINAL; làm cơ sở chọn các hạng mục riêng. Không phải Implementation Plan, ADR phê duyệt hoặc product roadmap thứ hai. FINAL chốt bản tham khảo, không xác nhận target đã chạy hay cấp quyền triển khai.
 
 ## 1. Authority và giới hạn bằng chứng
 
-[Master Product Plan](../roadmap/MASTER-PRODUCT-PLAN.md), nhất là §0/§10/§11, tiếp tục là authority về product direction, phase và authorization. **Chỉ đạo PO trong lượt refinement 30/10/2026 chốt các đích kiến trúc tại §1.1** và thay cách phân loại “conditional/research” của bản V2 trước đó đối với chính các đích này. V2 ghi nhận quyết định đó, không tự trở thành ADR phê duyệt implementation hoặc thay đổi trạng thái phase. ADR hiện có bảo vệ domain invariants; source/config xác định hiện trạng, runtime mới chứng minh behavior đang chạy. Nếu ADR/source chưa phản ánh topology đích, ghi migration gap và cần formalize contract/ADR khi task triển khai được authorize; không dùng gap đó để mở lại quyết định PO.
+[Master Product Plan](../roadmap/MASTER-PRODUCT-PLAN.md), nhất là §0/§10/§11, tiếp tục là authority về product direction, phase và authorization. **Chỉ đạo PO trong lượt refinement 30/10/2026 chốt các đích kiến trúc tại §1.1** và thay cách phân loại “conditional/research” của bản the system architecture reference trước đó đối với chính các đích này. the system architecture reference ghi nhận quyết định đó, không tự trở thành ADR phê duyệt implementation hoặc thay đổi trạng thái phase. ADR hiện có bảo vệ domain invariants; source/config xác định hiện trạng, runtime mới chứng minh behavior đang chạy. Nếu ADR/source chưa phản ánh topology đích, ghi migration gap và cần formalize contract/ADR khi task triển khai được authorize; không dùng gap đó để mở lại quyết định PO.
 
 - **CURRENT:** hiện diện trong source/config đối chiếu ngày review; không có nghĩa đã deploy production hoặc live PASS trong lượt này.
 - **GAP / RISK:** vấn đề thấy trong source hoặc failure mode cần cân nhắc; ghi rõ nếu chưa đo để kết luận đang xảy ra.
@@ -16,9 +18,9 @@
 
 Đợt cập nhật G1–G6 đối chiếu thêm [Agent 1 Final Blueprint](../ai-agent/AGENT-1-FINAL-BLUEPRINT.md), đặc biệt §B.6/§C.10, với source. Historical bounded PASS không được biến thành fresh acceptance; PREPARED có implementation/evidence cũ, cần regression các gaps còn lại khi G1 thực thi.
 
-Review đối chiếu topology CURRENT sáu backend services (TARGET thêm AI Agent Service), BFF/Kong, owner schemas, shared contracts, event handlers, AI boundaries, cache/storage và ADR hiện có. Đây là **source/config/document review**, không semantic audit từng dòng toàn repository. Không chạy service/provider, query database, benchmark hay E2E mới; không xác nhận ENV hiệu lực, account/Free Tier, migrations đã apply, HA hoặc production readiness. Acceptance lịch sử giữ nguyên phạm vi riêng.
+**G1 review update — 30/10/2026:** CURRENT có bảy backend owners, gồm AI Service độc lập. G1 đã có fresh development source/test/database/Redis/browser evidence và regression fixes; phạm vi chính xác, failures và phần chưa kiểm chứng tại [Final Review & Closure](../testing/G1-FINAL-REVIEW-CLOSURE-2026-10-30.md). **G1 PARTIAL**, chưa production qualification/PO UAT. Các mô tả review doc-only sau đây ghi lại lượt thiết kế trước implementation, không override source/runtime mới.
 
-Lượt G1–G6 chỉ chỉnh V2 và lập một G1 Master Implementation Plan theo yêu cầu PO; không sửa source/ENV/database/migration, commit/deploy hoặc mở implementation. Không tạo V3/report hoặc thêm plan ngoài G1. Những lượt đọc tham khảo sau không tự authorize tạo artifact hay triển khai.
+Lượt G1–G6 chỉ chỉnh the system architecture reference và lập một G1 Master Implementation Plan theo yêu cầu PO; không sửa source/ENV/database/migration, commit/deploy hoặc mở implementation. Không tạo V3/report hoặc thêm plan ngoài G1. Những lượt đọc tham khảo sau không tự authorize tạo artifact hay triển khai.
 
 ### 1.1. Quyết định PO đã chốt và quyền tối ưu kỹ thuật
 
@@ -47,18 +49,19 @@ Web → same-origin Next.js BFF → Kong → owner service. Kong xác minh ident
 |---|---|---|
 | Auth | Account/session, OAuth, role/Creator credential, security notification intents | Security/session decision không thuộc AI |
 | Course | Canonical Role/Skill/Item catalog, resources/editorial; Course draft/published CourseVersion; Creator assistance proposals | Canonical roadmap draft/published dataset/fingerprint khác hệ immutable CourseVersion; CAS revision không tự là content version |
-| Learning | Progress/cursor, PersonalRoadmap/receipts; pinned enrollment, assessment definitions/attempts/grading, completion/certificate, retrieval/knowledge evidence; Operator/Companion | Roadmap tick không là mastery/certificate; AI không sở hữu learning decisions |
+| Learning | Progress/cursor, PersonalRoadmap/receipts; pinned enrollment, assessment/grading/completion/certificate, retrieval/knowledge; public Agent façade và native owner APIs | Exact confirmation/fences, business mutation + native receipt/proof cùng Learning transaction; roadmap tick không là mastery/certificate |
+| AI | Companion/Operator runtime/history/tasks; centralized provider registry/credentials, quota/usage journal; AI-owned Neon schema | Không đọc Learning/Course DB; HTTP owner prepare/confirm/execute/receipt/readback; DB-backed runner G1, chưa Kafka AI jobs |
 | Payment | Order, provider receipts/audit, ledger/earning/refund/payout, reconciliation/outbox | Payment xác nhận financial facts; Learning sở hữu enrollment/access projection. Order + audit log không phải full Event Sourcing |
-| Media | Asset metadata/binding, bytes/storage adapter, private upload/delivery/lifecycle | Course giữ content reference; Learning giữ conversation/attachment association; Media không tự quyết entitlement thương mại |
+| Media | Asset metadata/binding, bytes/storage adapter, private upload/delivery/lifecycle | Course giữ content reference; AI giữ conversation authority qua Learning compatibility façade; Image Live vẫn SAFE-OFF |
 | Notification | Inbox/read state, delivery status/attempts, templates/email, consumers/internal APIs | Không chỉ gửi email, không tính lại payment/enrollment/completion |
 
 Mỗi owner có Prisma schema/migrations riêng; **chưa chứng minh credentials thực tế chặn cross-service SQL**. Có thể dùng chung managed PostgreSQL infrastructure với database/schema/role/grants riêng, không cần mỗi service một máy vật lý. Không shared tables, cross-owner SQL joins/writes hoặc shared migrations.
 
 ### 2.2. AI, Redis, Media và development topology
 
-- **AI chưa là service riêng.** Operator/Companion cùng task/conversation/turn/attempt ở Learning. Operator đã có DB claim/lease, timer pump, bounded tools/time, proposal/confirm/readback; chưa là Kafka AI worker. Companion đã có source history/context/grounding/attachments/handoff. Capability memory=false không có nghĩa không lưu history.
-- **Apply có local atomicity:** OperatorWriteBoundary phối hợp grant/fence, native PersonalRoadmap mutation, receipt và Operator proof trong owner transaction. Tách database sẽ mất khả năng dùng transaction callback này qua network.
-- **Provider access đang tập trung một phần tại Learning:** Course metadata gọi /internal/ai/metadata/generate qua learning-client, scope learning:ai:metadata; Learning chọn task model/gọi provider và Redis quota. Course giữ brief/output validation/proposal/CAS/Apply. Đây chưa là AI Agent Service độc lập. Draft-assistance cũ ở Course còn providerCandidates đọc key Gemini/Groq và gọi adapter trực tiếp; vì vậy chưa thể claim toàn hệ thống không còn key ở callers. Chỉ đọc source và ENV examples, không đọc/in giá trị secrets.
+- **AI Service độc lập — CURRENT G1:** `services/ai-service/` sở hữu task/conversation/turn/attempt, DB claim/lease/runner và provider management. AI Neon runtime role riêng đã được kiểm tra read-only; không superuser/createdb/createrole hoặc schema CREATE. Capability memory=false không có nghĩa không lưu history.
+- **Native apply giữ local atomicity trong Learning:** AgentOwnerService kiểm current actor/consent/source/exact grant/fence; native PersonalRoadmap effect + receipt + owner proof cùng transaction. AI gọi HTTP và đồng bộ qua ACK/receipt/readback, không có cross-database transaction. Feedback/revision và cancel giữ owner control epoch.
+- **Provider management — CURRENT G1:** dispatch/credentials/registry/shared Redis quota/durable request-attempt accounting thuộc AI. Learning là keyless compatibility façade/client; Course giữ domain validation/proposal/CAS/Apply và dùng central capability API. Old Learning provider modules còn trong source nhưng không được AppModule đăng ký; đây là P2 residue, không second active dispatcher. Explicit provider-off fail closed; UNKNOWN không tự refund/redispatch.
 - **Redis đã có vai trò thật:** Auth session, Course cache-aside/invalidation và Gemini atomic admission. Cache package dùng Redis protocol client, không tự suy Upstash REST. RedisGeminiQuotaStore dùng Lua/project-model keys cùng hash tag, minute RPM/TPM và Pacific-day RPD. Quota-store unavailable chặn generation; cache đọc có fallback DB.
 - **Storage abstraction đã có:** local/Cloudinary/S3, routing theo storage-key prefix. Factory ưu tiên CLOUDINARY_URL nếu có rồi mới xét STORAGE_PROVIDER. S3 constructor chưa có custom endpoint, chưa thể khẳng định R2 dùng ngay chỉ bằng ENV. Private S3 không trả getFileUrl; bytes đi qua Media, không mặc định phát signed URL cho mọi asset.
 - **Docker đã có trong config/scripts:** Compose development chứa Course PostgreSQL/Kafka KRaft/Kong; Dockerfile.service và production overlay có application service/worker containers. Target mở rộng cùng pattern cho AI API/workers, giữ Neon. Chưa chạy build/deploy hoặc kiểm DB endpoint hiệu lực. Kafka single-node/replication factor 1 trong config không phải HA.
@@ -75,7 +78,7 @@ Tên chính xác lấy từ shared Kafka contracts. Bảng không khẳng địn
 | learning.completion.decided.v1 / learning.certificate.issued.v1 | Learning outbox → Notification events group | Thông báo theo owner fact |
 | learning.qa.question.created.v1 / learning.qa.answer.created.v1 | Learning outbox → Notification events group | Delivery không buộc owner request chờ |
 
-**Source/ADR naming conflict:** ADR-007 nhắc learning.enrollment.created.v2, nhưng TOPICS.ENROLLMENT_CREATED hiện là learning.enrollment.created. V2 ghi tên wire trong source, giữ invariant payload pin course_version_id; không tự đổi topic/schema version hoặc suy ADR đã migrate consumer. Khi đổi contract cần quyết định compatibility/replay riêng.
+**Source/ADR naming conflict:** ADR-007 nhắc learning.enrollment.created.v2, nhưng TOPICS.ENROLLMENT_CREATED hiện là learning.enrollment.created. the system architecture reference ghi tên wire trong source, giữ invariant payload pin course_version_id; không tự đổi topic/schema version hoặc suy ADR đã migrate consumer. Khi đổi contract cần quyết định compatibility/replay riêng.
 
 Auth/Payment còn **notification-intent outbox gửi internal HTTP**, không phải mọi notification đi Kafka. Learning persist DLQ; Payment sở hữu failed outbox/requeue; Notification có replay handlers/API. Shared helpers không có nghĩa mọi topic cùng retry chain/quyền replay.
 
@@ -94,15 +97,15 @@ Các nhận xét “chưa thấy/chưa chứng minh” chỉ giới hạn source
 
 ## 3. Microservices
 
-### 3.1. AI Agent Service độc lập — PO STRATEGIC TARGET
+### 3.1. AI Agent Service độc lập — CURRENT G1; full TARGET còn theo G3–G6
 
-**Vấn đề:** provider credentials/policy/usage hiện rải trên nhiều paths; AI orchestration gắn Learning runtime/database, cản isolation và independent workers.
+**Vấn đề trước cutover:** provider credentials/policy/usage từng rải trên nhiều paths và orchestration gắn Learning runtime/database. G1 đã tách các active paths; legacy source residue và phần runtime chưa đủ evidence được ghi trong final review.
 
-**RECOMMENDED:** AI Agent Service sở hữu orchestration và Centralized AI Provider Management (§6.4/§6.5); API/worker có thể là nhiều containers cùng codebase/AI owner database trên Neon. Learning/Course/Media/Payment/Auth/Notification vẫn giữ business ownership. Đây là đích đã chốt, không quay về “giữ trong Learning vì nhỏ”. Worker-only cùng Learning DB có thể là trạng thái chuyển tiếp, không được gọi là target hoàn tất.
+**CURRENT G1:** AI Service sở hữu orchestration và Centralized AI Provider Management (§6.4/§6.5) với codebase/schema/Neon riêng. Learning/Course/Media/Payment/Auth/Notification giữ business ownership. G1 chạy DB-backed pumps; independent worker/Kafka topology đầy đủ vẫn thuộc future target, không được suy PASS từ separation.
 
 AI giữ conversation/turn/task/checkpoint, provider request/attempt/usage ledger, orchestration proposals/read projections. Learning giữ PersonalRoadmap, authoritative owner grant/command/receipt và learning facts. Course giữ draft proposal/source lineage, review/CAS/partial Apply/publish. Media giữ asset bytes/binding/lifecycle. “AI không là data owner” được hiểu là không sở hữu domain facts của service khác; AI vẫn sở hữu AI runtime state.
 
-**Điều kiện hiện thực hóa:** chuẩn hóa remote prepare/confirm/execute/receipt/readback và ownership mapping trước cutover; không chuyển assessment/grading/certificate khỏi Learning. ADR-001 nghỉ ai-service quiz cũ, không cấm service orchestration/provider mới. ADR-018 đặt assistance foundation trong Course: giữ domain proposal/apply ở Course, chuyển transport/credential/routing ra AI. Phần topology/provider-boundary cần formalize amendment/ADR riêng khi implementation được authorize; không sửa ADR trong lượt này.
+**Owner boundary hiện có:** typed remote prepare/confirm/execute/receipt/readback đã implement; không chuyển assessment/grading/certificate khỏi Learning. ADR-001 G1 amendment và ADR-018 provider amendment ghi topology mới; Course giữ domain proposal/apply. Acceptance và các giới hạn thực tế theo G1 §12/final review, không theo diagram target.
 
 **Lợi ích/kiểm chứng:** không key ở callers, một admission authority, API/worker isolation, independent scale/deploy, Learning manual flow còn hoạt động khi AI down; đo p95/p99/pool pressure và per-capability cost.
 
@@ -504,7 +507,7 @@ S3/R2 hoặc self-host PostgreSQL chỉ nghiên cứu khi có yêu cầu/cost/li
 | R2/S3 cho object workloads | Storage/egress/lifecycle/IAM khi use case thay đổi | Existing S3 adapter không live PASS, R2 constructor/endpoint/signing chưa qualified; [R2 compatibility](https://developers.cloudflare.com/r2/api/s3/api/) không đủ mọi S3 features, [presigned URLs](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-presigned-url.html) không thay entitlement. Không tự có transcoding tương đương Cloudinary |
 | DB replicas/sharding/self-host | Capacity/compliance/cost khi Neon không đáp ứng yêu cầu đã đo | Ops backup/security/upgrade/restore, extension/export/migration compatibility; không bắt self-host chỉ để demo Docker |
 
-Nếu được quyết định riêng sau này, migration giữ canonical refs/checksum/access classification/historical data, bounded cutover/rollback; không triển khai upgrades chỉ vì tên công nghệ xuất hiện trong V2.
+Nếu được quyết định riêng sau này, migration giữ canonical refs/checksum/access classification/historical data, bounded cutover/rollback; không triển khai upgrades chỉ vì tên công nghệ xuất hiện trong the system architecture reference.
 
 ### 7.4. D5 — Deployment Topology — full TARGET; G1 không Kafka AI workers
 
@@ -643,7 +646,7 @@ flowchart TB
 
 ## 9. Trade-offs và giới hạn thiết kế
 
-Quyết định cố định nằm tại §1.1; V2 không mở lại chúng. Những trade-offs Agent phải giải khi chọn implementation:
+Quyết định cố định nằm tại §1.1; the system architecture reference không mở lại chúng. Những trade-offs Agent phải giải khi chọn implementation:
 
 - Independent deploy/scale đổi lấy network latency, contract compatibility và ops cost; đo scoped baseline, không coi microservices tự nhanh hơn monolith.
 - Provider centralization có secret/availability blast radius; dùng per-capability scopes/bulkheads và shared admission, không cấp key lại cho caller khi lỗi.
@@ -675,7 +678,7 @@ Các Agent sau tối ưu trong ranh giới này và roadmap §11. Strategic obst
 
 Links kỹ thuật chính thức ở trên đã đọc để kiểm semantics, không xác minh account/plan/billing/server version NexEdu. Trang vendor thay đổi, recheck trước áp dụng; không dùng Free Tier/giá/limits cũ làm contract.
 
-Với task cụ thể, tái kiểm source/config/runtime để chọn thiết kế và migration phù hợp, không phân tích lại các đích PO STRATEGIC TARGET. KEEP áp dụng cho owner/invariant/implementation vẫn phù hợp, không dùng để giữ AI provider trong Learning/Course thay target tập trung. Lựa chọn kỹ thuật cần owner/alternatives/readiness/measured benefit/failure-recovery/cost/migration-rollback; thay đổi đích cần PO quyết định mới. V2 không tự authorize implementation/provider calls/real money/human study/production/phase closure.
+Với task cụ thể, tái kiểm source/config/runtime để chọn thiết kế và migration phù hợp, không phân tích lại các đích PO STRATEGIC TARGET. KEEP áp dụng cho owner/invariant/implementation vẫn phù hợp, không dùng để giữ AI provider trong Learning/Course thay target tập trung. Lựa chọn kỹ thuật cần owner/alternatives/readiness/measured benefit/failure-recovery/cost/migration-rollback; thay đổi đích cần PO quyết định mới. the system architecture reference không tự authorize implementation/provider calls/real money/human study/production/phase closure.
 
 Development accounts/fixtures chứng minh correctness/permissions/recovery/performance trong phạm vi đo. Human usefulness/reviewer workload/SLA/learning effectiveness/WTP vẫn **HUMAN VALIDATION PENDING** khi chưa study được authorize; không yêu cầu người thật để hoàn thành technical task độc lập. Real settlement cần evidence riêng.
 
@@ -714,7 +717,7 @@ Các mục này **không mở lại** AI độc lập/central provider/Kafka/Red
 
 | Cần quyết định khi chọn scope | RECOMMENDED default để thẩm định | Ảnh hưởng |
 |---|---|---|
-| Workload/SLO và recovery objective | Tách interactive API/chat, async task completion và notification convergence; fixed dataset/request mix, stepwise concurrency; freeze p95/error/lag/backlog drain targets và RTO/RPO trước acceptance | Sizing pools/workers/Redis/Kafka, timeout và cost; chưa có numeric SLA cam kết trong V2 |
+| Workload/SLO và recovery objective | Tách interactive API/chat, async task completion và notification convergence; fixed dataset/request mix, stepwise concurrency; freeze p95/error/lag/backlog drain targets và RTO/RPO trước acceptance | Sizing pools/workers/Redis/Kafka, timeout và cost; chưa có numeric SLA cam kết trong the system architecture reference |
 | Provider/cost/data-use envelope | Free-only và existing consent/purpose limits giữ nguyên cho đến khi explicit approval mới; test fixture lane trước live lane, no private-context expansion mặc định | Không tự mở paid budget/provider tools/private study/media/STT vì target hỗ trợ chúng |
 | Phạm vi workflow đầu tiên và quyền action | Ưu tiên public-catalog evidence → critique → PersonalRoadmap preview/confirm; Agent 2 roles là implementation proposal, không phải product capability đã release | Owner fields/tools/source-use và human acceptance scope; không mở grading/publish/payment action |
 | Môi trường rollout/data migration | Development trước; production/shared data, real-money/provider calls và downtime window chỉ theo authorization riêng | Cutover writer/cohorts/key rotation/backup/rollback, không reset data để thuận test |
@@ -723,3 +726,11 @@ Các mục này **không mở lại** AI độc lập/central provider/Kafka/Red
 Agent được tự đề xuất API names/DTO, OTel backend/instrumentation, worker grouping, bounded retry/circuit defaults, Redis split policy và Agent 2 role/tool implementation dựa source/budget; đưa ra concrete reviewable choice khi cần approval thay vì hỏi lại các strategic targets. Human usefulness/learning effectiveness vẫn HUMAN VALIDATION PENDING; fixture acceptance không đóng human/provider-money/production gates.
 
 **Disposition: NexEdu System Architecture Reference — FINAL.** CURRENT → TARGET, communication/data/security boundaries, năm sơ đồ có nhãn G1/full TARGET, Agent 1–2 workflow, acceptance và G1–G6 dependencies đã được mô tả để PO đánh giá kiến trúc tổng thể rồi chọn từng bundle. Đây là bản tham khảo định hướng, chưa là ADR/implementation approval, chưa xác nhận target đã chạy hay runtime/load PASS.
+
+## G1 execution reconciliation -> 2026-10-31
+
+**Final stabilization continuation — 2026-11-01:** Companion must expose explicit model tool contracts for answering, reading owned My Roadmaps and proposing create/append actions. AI validates candidate IDs supplied by owner/public projections; it cannot execute a model-selected write directly. Native Skill append reuses Learning's PersonalRoadmap SAVE/CAS/idempotency and owner fence/confirmation/proof/readback boundary. Learning sends only allowlisted canonical context and safe append deltas to AI, keeping private notes/items/URLs/learning state local. Shared Redis, centralized provider authority and separate AI Neon remain unchanged. Implementation and runtime acceptance are distinct; G1 remains PARTIAL until the existing A–G gates have evidence, with no G2–G6 authorization.
+
+This file is the sole overall system architecture authority; no separate V2/V3 document exists. Master Product Plan retains product/phase authority; ADRs retain domain invariants. G1 implementation is governed exclusively by [G1 Master Plan section 13](../superpowers/plans/2026-10-30-nexedu-g1-agent-1-ai-service-master-plan.md#13-active-g1-remediation-execution--2026-10-31), incorporating R01-R10, remediation WP0-WP4 and gates A-G. Earlier doc-only restrictions describe dated reviews, not the current PO implementation authorization.
+
+Current G1: separate AI DB/provider authority and keyless owner fa-ades exist; technical acceptance remains PARTIAL. Redis topology must follow measured endpoint/capacity/eviction evidence; no per-service Redis mandate. Input TPM, method-specific quota and spending safety are separate; no artificial learner chat caps or quota evasion. Requested own My Roadmap context is allowed with owner authorization/minimization and purpose-specific consent, without repeated confirmation. LOCAL_ONLY protects disallowed material. G2-G6 remain roadmap targets, not opened work.

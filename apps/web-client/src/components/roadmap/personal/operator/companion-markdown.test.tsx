@@ -95,4 +95,14 @@ describe('CompanionMarkdown (R03 & R08 regressions)', () => {
     expect(html).toContain('SELECT &quot;\\n&quot; FROM dual;');
     expect(html).toContain('>\\n</code>');
   });
+
+  it('correctly extracts language and multiline code when code fence delimiter uses escaped \\n', () => {
+    const rawFFormatCode = '```java\\npublic class HelloWorld {\\n    public static void main(String[] args) {\\n        System.out.println("Hello");\\n    }\\n}```';
+
+    const html = renderToStaticMarkup(<CompanionMarkdown text={rawFFormatCode} />);
+    expect(html).toContain('java</span>');
+    expect(html).toContain('public class HelloWorld {');
+    expect(html).toContain('\n    public static void main(String[] args) {');
+    expect(html).not.toContain('java\\npublic class');
+  });
 });

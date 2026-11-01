@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { randomUUID } from 'node:crypto';
 import { companionTurnViewSchema } from '../../../packages/types/src/learning-companion';
 
 const scripted = process.env.E2E_COMPANION_SCRIPTED === 'true';
@@ -18,6 +19,7 @@ test('Companion UI recovery matrix uses synthetic responses without provider cal
   const actionTurnId = '1dd93098-b7f3-43a0-8aca-55bdb94552ae';
   const taskId = '1dd93098-b7f3-43a0-8aca-55bdb94553ae';
   let turns: unknown[] = [];
+  let conversationRevision = 1;
   let turnPosts = 0;
   const actionRequests: Record<string, unknown>[] = [];
   let confirmPosts = 0;
@@ -43,7 +45,7 @@ test('Companion UI recovery matrix uses synthetic responses without provider cal
     let status = 200;
     let message = 'Synthetic UI verification';
     let data: unknown = path.endsWith('/capabilities') ? capabilities
-      : { conversationId, revision: 2, status: 'ACTIVE', turns, nextCursor: null };
+      : { conversationId, revision: conversationRevision, status: 'ACTIVE', turns, nextCursor: null };
     if (request.method() === 'POST' && path.endsWith('/conversations')) data = { conversationId, revision: 1 };
     if (request.method() === 'GET' && path.endsWith('/conversations')) data = { items: [], nextCursor: null };
     if (request.method() === 'GET' && /\/conversations\/[^/]+\/turns\/[^/]+$/.test(path)) {
@@ -53,7 +55,8 @@ test('Companion UI recovery matrix uses synthetic responses without provider cal
       turnPosts++;
       if (quota) { status = 429; data = { reason: 'PROVIDER_QUOTA_EXCEEDED' }; }
       else {
-        status = 202; data = { conversationId, turnId, revision: 2 };
+        conversationRevision++;
+        status = 202; data = { conversationId, turnId, revision: conversationRevision };
         turns = [{ turnId, sequence: 1, status: 'UNKNOWN', revision: 2,
           createdAt: new Date().toISOString(), reason: 'PROVIDER_TIMEOUT_UNKNOWN' }];
       }
@@ -71,7 +74,7 @@ test('Companion UI recovery matrix uses synthetic responses without provider cal
             turnId: actionTurnId, requestId: body.requestId, phase: 'PREPARED', reviewedGoal: 'Lộ trình Backend Developer',
             recoveryAvailable: true, expectedRevision: body.expectedRevision, operatorConsent: consent,
           } }];
-        status = 503; message = 'UNKNOWN_OUTCOME'; data = { reason: 'UNKNOWN_OUTCOME' };
+        status = 503; message = 'Chưa xác định được kết quả. Hãy kiểm tra trạng thái trước khi tiếp tục.'; data = { reason: 'UNKNOWN_OUTCOME' };
       }
     }
     if (request.method() === 'DELETE') data = { conversationId, revision: 3, status: 'DELETED', turns: [], nextCursor: null };
@@ -90,14 +93,14 @@ test('Companion UI recovery matrix uses synthetic responses without provider cal
   expect(turnPosts).toBe(0);
   await page.getByRole('button', { name: 'Gửi', exact: true }).click();
   await page.getByRole('button', { name: 'Đồng ý và tiếp tục', exact: true }).click();
-  await expect(page.getByRole('alert').filter({ hasText: 'hết quota' })).toBeVisible();
+  await expect(page.getByRole('alert').filter({ hasText: 'Đã chạm giới hạn sử dụng' })).toBeVisible();
   await expect(composer).toHaveValue('Giải thích Java');
   expect(turnPosts).toBe(1);
   quota = false;
   await page.getByRole('button', { name: 'Gửi', exact: true }).click();
-  await expect(page.getByText('Gemini đã quá thời gian trả lời', { exact: false })).toBeVisible();
+  await expect(page.getByText('Chưa xác định được kết quả của lượt hỏi này.', { exact: false })).toBeVisible();
   await page.reload();
-  await expect(page.getByText('hệ thống không tự gửi lại lượt này.', { exact: false })).toBeVisible();
+  await expect(page.getByText(/không tự gửi lại/)).toBeVisible();
   expect(turnPosts).toBe(2);
   turns = [{ turnId, sequence: 1, status: 'COMPLETED', revision: 3, createdAt: new Date().toISOString(),
     inputText: 'Hiển thị code', answerOrigin: 'GEMINI', result: {
@@ -108,8 +111,16 @@ test('Companion UI recovery matrix uses synthetic responses without provider cal
   await expect(page.locator('article pre code')).toContainText('System.out.println(6);');
   await expect(page.locator('article img, article script')).toHaveCount(0);
   await expect(page.locator('article')).toContainText('<img src=x onerror=alert(1)>');
-  await page.locator('#companion-question').fill('Tạo My Roadmap cho tôi học Backend Developer');
-  await page.getByRole('button', { name: 'Gửi', exact: true }).click();
+  const decision = { kind: 'PREPARE_ROADMAP', goal: 'Lộ trình Backend Developer', destination: { kind: 'CREATE' } };
+  conversationRevision = 3;
+  turns = [...turns, { turnId: actionTurnId, sequence: 2, status: 'COMPLETED', revision: 1,
+    createdAt: new Date().toISOString(), inputText: 'Tạo My Roadmap cho tôi học Backend Developer', actionDecision: decision,
+    result: { blocks: [{ text: 'Chưa có thay đổi nào được lưu.', evidence: 'GENERAL', citationRefs: [] }],
+      groundingStatus: 'GENERAL', supportingSources: [], relatedResources: [], actionDecision: decision } }];
+  await page.reload();
+  expect(turnPosts).toBe(2);
+  await expect(page.getByRole('button', { name: 'Chuẩn bị bản xem trước', exact: true })).toBeEnabled();
+  await page.getByRole('button', { name: 'Chuẩn bị bản xem trước', exact: true }).click();
   const roadmapDialog = page.getByRole('dialog');
   await roadmapDialog.getByLabel('Mục tiêu học tập của bạn:').fill('Lộ trình Backend Developer');
   await roadmapDialog.locator('input[type="checkbox"]').nth(0).check();
@@ -120,7 +131,7 @@ test('Companion UI recovery matrix uses synthetic responses without provider cal
   expect(originalAction).toMatchObject({ goal: 'Lộ trình Backend Developer', operatorConsent: {
     termsVersion: operatorCapabilities.termsVersion, profileVersion: operatorCapabilities.profileVersion, accepted: true,
   } });
-  await expect(page.getByText('UNKNOWN_OUTCOME')).toBeVisible();
+  await expect(page.getByText('Chưa xác định được kết quả. Hãy kiểm tra trạng thái trước khi tiếp tục.', { exact: true })).toBeVisible();
   await page.reload();
   await expect(page.getByText('Đang chờ hoàn tất chuẩn bị lộ trình', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Tiếp tục chuẩn bị', exact: true }).click();
@@ -164,8 +175,180 @@ async function login(page: Page) {
   await page.getByLabel('Email', { exact: true }).fill(process.env.E2E_STUDENT_FREE_EMAIL!);
   await page.locator('input[type="password"]').fill(process.env.E2E_PASSWORD!);
   await page.locator('button[type="submit"]').click();
-  await page.waitForURL(url => url.pathname === '/my-roadmaps/operator');
+  await expect(page).toHaveURL(url => url.pathname === '/my-roadmaps/operator', { timeout: 30_000 });
 }
+
+test('G1 native append preserves confirmation, replay, cancellation and owner readback on the real runtime', async ({ page }) => {
+  test.skip(process.env.E2E_G1_OWNER !== 'true', 'Explicit development Owner acceptance; no provider generation.');
+  test.setTimeout(150_000);
+  await login(page);
+  await page.context().setExtraHTTPHeaders({ origin });
+  const capability = (await (await page.request.get('/api/learning-operator/capabilities')).json()).data;
+  expect(capability.enabled).toBe(true);
+  const created = await page.request.post('/api/my-roadmaps', { data: {
+    commandId: randomUUID(), title: `G1 development Backend ${randomUUID().slice(0, 8)}`, mode: 'BLANK',
+  } });
+  expect(created.status()).toBe(201);
+  const { planId } = (await created.json()).data;
+  const taskIds: string[] = [];
+  const getPlan = async () => (await (await page.request.get(`/api/my-roadmaps/${planId}`)).json()).data;
+  const getTask = async (id: string) => (await (await page.request.get(`/api/learning-operator/tasks/${id}`)).json()).data;
+  const start = async (revision: number, skillRoadmapId: string) => {
+    const body = { requestId: randomUUID(), kind: 'GOAL_TO_SKILLS', goal: `Thêm ${skillRoadmapId} vào roadmap Backend của tôi`,
+      consent: { accepted: true, termsVersion: capability.termsVersion, profileVersion: capability.profileVersion },
+      append: { planId, expectedRevision: revision, skillRoadmapId } };
+    const response = await page.request.post('/api/learning-operator/tasks', { data: body });
+    expect(response.status()).toBe(202);
+    const { taskId } = (await response.json()).data;
+    taskIds.push(taskId);
+    console.log(JSON.stringify({ evidence: 'REAL_OWNER_ADMISSION', taskId, planId }));
+    await expect.poll(async () => (await getTask(taskId))?.status ?? 'UNAVAILABLE', { timeout: 30_000 }).not.toMatch(/QUEUED|RUNNING|UNAVAILABLE/);
+    return { taskId, body, view: await getTask(taskId) };
+  };
+  try {
+    const initial = await getPlan();
+    const first = await start(initial.revision, 'roadmap.docker');
+    expect(first.view.status).toBe('WAITING_CONFIRMATION');
+    expect(first.view.proposal.append).toMatchObject({ planId, skillRoadmapId: 'roadmap.docker' });
+    expect(first.view.proposal.append.addedItems.length).toBeGreaterThan(0);
+    expect((await getPlan()).revision).toBe(initial.revision);
+    const replay = await page.request.post('/api/learning-operator/tasks', { data: first.body });
+    expect((await replay.json()).data.taskId).toBe(first.taskId);
+    await page.goto(`/my-roadmaps/operator?task=${first.taskId}`);
+    await expect(page.getByText('Docker', { exact: true }).first()).toBeVisible();
+    const proposal = first.view.proposal;
+    const confirmation = page.waitForResponse(response => response.request().method() === 'POST'
+      && new URL(response.url()).pathname === `/api/learning-operator/tasks/${first.taskId}/confirm`);
+    await page.getByRole('button', { name: 'Xác nhận thêm Skill', exact: true }).click();
+    const ack = await confirmation;
+    const confirm = ack.request().postDataJSON();
+    expect(confirm).toMatchObject({ operationId: proposal.operationId, proposalRevision: proposal.revision,
+      recipeHash: proposal.recipeHash, effectiveHash: proposal.effectiveHash });
+    if (ack.status() !== 202) {
+      const failure = await ack.json();
+      console.log(JSON.stringify({ evidence: 'CONFIRM_REJECTION', status: ack.status(), reason: failure.data?.reason, traceId: failure.trace_id }));
+    }
+    expect(ack.status()).toBe(202);
+    expect((await page.request.post(`/api/learning-operator/tasks/${first.taskId}/confirm`, { data: confirm })).status()).toBe(202);
+    await expect.poll(async () => (await getTask(first.taskId))?.status ?? 'UNAVAILABLE', { timeout: 30_000 }).toBe('COMPLETED');
+    const completed = await getTask(first.taskId);
+    expect(completed.outcome).toMatchObject({ kind: 'COMPLETE', planId });
+    expect(completed.counters.decisions).toBe(0);
+    const after = await getPlan();
+    expect(after.revision).toBe(initial.revision + 1);
+    expect(after.document.placements.length).toBe(first.view.proposal.append.addedItems.length);
+    const duplicate = await start(after.revision, 'roadmap.docker');
+    expect(duplicate.view.outcome.reason).toBe('ALREADY_PRESENT');
+    expect((await getPlan()).revision).toBe(after.revision);
+    const cancelled = await start(after.revision, 'roadmap.sql');
+    expect(cancelled.view.status).toBe('WAITING_CONFIRMATION');
+    expect((await page.request.post(`/api/learning-operator/tasks/${cancelled.taskId}/cancel`, { data: {
+      requestId: randomUUID(), expectedTaskRevision: cancelled.view.revision,
+    } })).status()).toBe(202);
+    await expect.poll(async () => (await getTask(cancelled.taskId)).status).toBe('CANCELLED');
+    expect((await getPlan()).revision).toBe(after.revision);
+    console.log(JSON.stringify({ evidence: 'REAL_WEB_KONG_AI_LEARNING_NEON_NO_PROVIDER', taskId: first.taskId,
+      planId, outcome: completed.outcome.kind, decisions: completed.counters.decisions, revision: after.revision }));
+  } finally {
+    for (const taskId of taskIds) {
+      const task = await getTask(taskId);
+      if (task && ['QUEUED', 'RUNNING', 'WAITING_INPUT', 'WAITING_CONFIRMATION', 'PARTIAL', 'FAILED'].includes(task.status)) {
+        await page.request.post(`/api/learning-operator/tasks/${taskId}/cancel`, { data: {
+          requestId: randomUUID(), expectedTaskRevision: task.revision,
+        } });
+      }
+    }
+    const current = await getPlan();
+    if (current?.status === 'ACTIVE') {
+      const archived = await page.request.post(`/api/my-roadmaps/${planId}/archive`, { data: {
+        commandId: randomUUID(), expectedRevision: current.revision,
+      } });
+      expect(archived.status()).toBe(200);
+    }
+  }
+});
+
+test('G1 bounded Gemini decisions distinguish grounded chat, personal read and append preparation', async ({ page }) => {
+  test.skip(process.env.E2E_G1_LIVE !== 'true', 'At most three consented development turns; no automatic retry or model change.');
+  test.setTimeout(360_000);
+  await login(page);
+  await page.context().setExtraHTTPHeaders({ origin });
+  const capabilities = (await (await page.request.get('/api/learning-companion/capabilities')).json()).data;
+  expect(capabilities.enabled).toBe(true);
+  const title = `G1 development Backend ${randomUUID().slice(0, 8)}`;
+  const fixture = await page.request.post('/api/my-roadmaps', { data: { commandId: randomUUID(), title, mode: 'BLANK' } });
+  expect(fixture.status()).toBe(201);
+  const { planId } = (await fixture.json()).data;
+  let conversationId: string | undefined;
+  const observations: Array<Record<string, unknown>> = [];
+  try {
+    const conversation = await page.request.post('/api/learning-companion/conversations', { data: {
+      requestId: randomUUID(), consent: { accepted: true, termsVersion: capabilities.termsVersion, profileVersion: capabilities.profileVersion },
+    } });
+    expect(conversation.status()).toBe(201);
+    conversationId = (await conversation.json()).data.conversationId;
+    const run = async (scenario: string, text: string, ref?: { kind: string; id: string }) => {
+      const current = (await (await page.request.get(`/api/learning-companion/conversations/${conversationId}`)).json()).data;
+      let context: Record<string, unknown> = {};
+      if (ref) {
+        const resolved = await page.request.post('/api/learning-companion/contexts/resolve', { data: { refs: [ref] } });
+        expect(resolved.status()).toBe(200);
+        const { contexts } = (await resolved.json()).data;
+        expect(contexts).toHaveLength(1);
+        expect(contexts[0].providerDisposition).toBe('ELIGIBLE');
+        context = { contextRefs: [ref], contextSnapshot: contexts.map((c: any) => ({ ref: c.ref, ...c.freshness })) };
+      }
+      const requestId = randomUUID();
+      const started = Date.now();
+      const admitted = await page.request.post(`/api/learning-companion/conversations/${conversationId}/turns`, { data: {
+        requestId, expectedRevision: current.revision, text, ...context,
+      } });
+      expect(admitted.status()).toBe(202);
+      const { turnId } = (await admitted.json()).data;
+      let turn: ReturnType<typeof companionTurnViewSchema.parse>;
+      await expect.poll(async () => {
+        const response = await page.request.get(`/api/learning-companion/conversations/${conversationId}/turns/${turnId}`);
+        expect(response.status()).toBe(200);
+        turn = companionTurnViewSchema.parse((await response.json()).data);
+        return ['QUEUED', 'RUNNING'].includes(turn.status) ? 'PENDING' : turn.status;
+      }, { timeout: 100_000, intervals: [500, 1000, 2000] }).not.toBe('PENDING');
+      observations.push({ scenario, requestId, turnId, status: turn!.status, reason: turn!.reason,
+        origin: turn!.answerOrigin, action: turn!.result?.actionDecision, grounding: turn!.result?.groundingStatus,
+        elapsedMs: Date.now() - started });
+      console.log(JSON.stringify(observations.at(-1)));
+      expect.soft(turn!.status, `${scenario}: failed/unknown calls are retained and never resent`).toBe('COMPLETED');
+      return turn!;
+    };
+    const chat = await run('CHAT_PUBLIC_CONTEXT', 'Trong lộ trình Backend đã chọn, Java, Spring Boot và SQL liên quan thế nào và nên học theo thứ tự nào? Dựa vào các mục trong lộ trình.',
+      { kind: 'PUBLIC_ROADMAP', id: 'roadmap.backend' });
+    if (chat.status === 'COMPLETED') {
+      expect.soft(chat.answerOrigin).toBe('GEMINI');
+      expect.soft(chat.result?.groundingStatus).toBe('GROUNDED');
+      expect.soft(chat.result?.blocks.map(b => b.text).join('\n')).toMatch(/Java|Spring|SQL/i);
+    }
+    if (process.env.E2E_G1_LIVE_RECHECK !== 'true') {
+      const read = await run('READ_MY_ROADMAPS', 'Tôi đang có những roadmap cá nhân nào?');
+      if (read.status === 'COMPLETED') expect.soft(read.result?.blocks.map(b => b.text).join('\n')).toContain(title);
+    }
+    const write = await run('WRITE_APPEND_DOCKER', `Thêm Docker vào roadmap ${title} của tôi.`, { kind: 'MY_ROADMAP', id: planId });
+    if (write.status === 'COMPLETED') {
+      expect.soft(write.result?.actionDecision).toMatchObject({ kind: 'PREPARE_ROADMAP', destination: {
+        kind: 'APPEND', roadmapId: planId, skillRoadmapId: 'roadmap.docker',
+      } });
+      const plan = (await (await page.request.get(`/api/my-roadmaps/${planId}`)).json()).data;
+      expect(plan.revision).toBe(1);
+      expect(plan.document.placements).toHaveLength(0);
+    }
+    await page.goto(`/my-roadmaps/operator?conversation=${conversationId}`);
+    await expect(page.locator('article')).toHaveCount(observations.length);
+  } finally {
+    if (conversationId) expect((await page.request.delete(`/api/learning-companion/conversations/${conversationId}`)).status()).toBe(200);
+    const plan = (await (await page.request.get(`/api/my-roadmaps/${planId}`)).json()).data;
+    expect((await page.request.post(`/api/my-roadmaps/${planId}/archive`, { data: {
+      commandId: randomUUID(), expectedRevision: plan.revision,
+    } })).status()).toBe(200);
+  }
+});
 
 test('Companion safe-off keeps manual learning available and sends no turn', async ({ page }) => {
   test.skip(scripted || live, 'This check requires the default disabled development process.');

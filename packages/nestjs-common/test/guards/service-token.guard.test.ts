@@ -55,9 +55,13 @@ describe('ServiceTokenGuard', () => {
     process.env.SERVICE_AUTH_KEYS = JSON.stringify([{ ...serviceKey, audience: 'course-service', scopes: ['course:agent-public:read'], purposes: ['course-agent-snapshot'] }]);
     const binding = { method: 'GET', path: '/internal/roadmaps/agent-snapshot', requestId, purpose: 'course-agent-snapshot' };
     const headers = createServiceAuthHeaders({ ...serviceKey, audience: 'course-service' }, binding);
-    const req: Record<string, any> = { method: 'GET', originalUrl: binding.path, url: binding.path, params: {}, body: undefined,
+    const req: Record<string, any> = { method: 'GET', originalUrl: binding.path, url: binding.path, params: {}, body: {},
       headers: { ...headers, 'x-trace-id': 'trace-1' } };
 
+    expect(new ServiceTokenGuard(new Reflector()).canActivate(context('read', req))).toBe(true);
+    req.body = { unexpected: true };
+    expect(() => new ServiceTokenGuard(new Reflector()).canActivate(context('read', req))).toThrow(HttpException);
+    req.body = undefined;
     expect(new ServiceTokenGuard(new Reflector()).canActivate(context('read', req))).toBe(true);
     process.env.SERVICE_AUTH_KEYS = JSON.stringify([{ ...serviceKey, audience: 'course-service', scopes: ['course:read'], purposes: ['course-agent-snapshot'] }]);
     expect(() => new ServiceTokenGuard(new Reflector()).canActivate(context('read', req))).toThrow(HttpException);

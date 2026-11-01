@@ -13,6 +13,7 @@ import {
 } from '@lms/types';
 import type {
   CompanionAnswer,
+  CompanionContextRef,
   CompanionDraftAnswer,
   CompanionKnowledgeBundle,
   CompanionKnowledgePassage,
@@ -526,10 +527,17 @@ function publicItemSlug(dataset: RoadmapDataset | null, itemId: string): string 
     && roadmap.placements.some((placement) => placement.itemId === itemId))?.slug ?? null;
 }
 
+export type CompanionContextCitation = {
+  ref: CompanionContextRef;
+  fingerprint: string;
+  source: { kind: 'ITEM' | 'ROADMAP' | 'SKILL' | 'MY_ROADMAP' | 'LESSON'; sourceId: string; title: string; href: string };
+};
+
 export async function projectCompanionAnswer(
   draft: CompanionDraftAnswer,
   bundle: CompanionKnowledgeBundle,
   signal: AbortSignal,
+  contextCitations: CompanionContextCitation[] = [],
 ): Promise<CompanionAnswer> {
   const parsedDraft = companionDraftAnswerSchema.safeParse(draft);
   if (!parsedDraft.success || !hasValidCompanionAnswerReferences(parsedDraft.data, bundle)) {
@@ -538,7 +546,8 @@ export async function projectCompanionAnswer(
 
   const usedRefs = new Set(parsedDraft.data.blocks.flatMap((block) => block.citationRefs));
   const usedPassages = bundle.passages.filter((passage) => usedRefs.has(passage.refId));
-  const itemIds = [...new Set([...usedPassages.map((passage) => passage.target.itemId), ...bundle.relatedResources.map((resource) => resource.itemId)])];
+  const itemIds = [...new Set([...usedPassages.flatMap((passage) => passage.target.kind === 'ITEM' ? [passage.target.itemId] : []),
+    ...bundle.relatedResources.map((resource) => resource.itemId)])];
   let catalog: RoadmapDataset | null = null;
   let catalogUnavailable = false;
   if (itemIds.length || bundle.relatedLearning?.length) {
@@ -562,12 +571,17 @@ export async function projectCompanionAnswer(
 
   const allowedUseBases = approvedUseBases();
   const validRefs = new Set<string>();
+  const currentContexts = new Map(contextCitations.map((citation) => [`${JSON.stringify(citation.ref)}:${citation.fingerprint}`, citation]));
   for (const passage of usedPassages) {
-    const view = currentViews.get(passage.target.itemId);
-    if (view && catalog?.items.some((item) => item.id === passage.target.itemId)
-      && publicItemSlug(catalog, passage.target.itemId)
-      && hashItem(view.item) === passage.contentHash
-      && sourceLineageApproved(passage.sourceIds, view, allowedUseBases)) validRefs.add(passage.refId);
+    if (passage.target.kind === 'CONTEXT') {
+      if (currentContexts.has(`${JSON.stringify(passage.target.ref)}:${passage.target.fingerprint}`)) validRefs.add(passage.refId);
+    } else {
+      const itemId = passage.target.itemId;
+      const view = currentViews.get(itemId);
+      if (view && catalog?.items.some((item) => item.id === itemId)
+        && publicItemSlug(catalog, itemId) && hashItem(view.item) === passage.contentHash
+        && sourceLineageApproved(passage.sourceIds ?? [], view, allowedUseBases)) validRefs.add(passage.refId);
+    }
   }
 
   let staleCitation = catalogUnavailable || usedPassages.some((passage) => !validRefs.has(passage.refId));
@@ -578,22 +592,36 @@ export async function projectCompanionAnswer(
     return { text: STALE_CITATION_TEXT, evidence: 'GENERAL' as const, citationRefs: [] };
   });
   const groundedRefs = [...new Set(blocks.flatMap((block) => block.evidence === 'GROUNDED' ? block.citationRefs : []))];
-  const sourceGroups = new Map<string, string[]>();
+  const sourceGroups = new Map<string, { source: CompanionContextCitation['source'] | null; itemId?: string; refs: string[] }>();
   for (const ref of groundedRefs) {
-    const itemId = bundle.passages.find((passage) => passage.refId === ref)?.target.itemId;
-    if (itemId) sourceGroups.set(itemId, [...(sourceGroups.get(itemId) ?? []), ref]);
+    const target = bundle.passages.find((passage) => passage.refId === ref)?.target;
+    if (!target) continue;
+    const source = target.kind === 'CONTEXT'
+      ? currentContexts.get(`${JSON.stringify(target.ref)}:${target.fingerprint}`)?.source ?? null
+      : null;
+    const itemId = target.kind === 'ITEM' ? target.itemId : undefined;
+    const key = source ? `${source.kind}:${source.sourceId}` : `ITEM:${itemId}`;
+    const group = sourceGroups.get(key) ?? { source, ...(itemId ? { itemId } : {}), refs: [] };
+    if (source) group.source = source;
+    if (itemId) group.itemId = itemId;
+    group.refs.push(ref);
+    sourceGroups.set(key, group);
   }
 
   const supportingSources: CompanionSourceCard[] = [];
-  for (const [itemId, citationRefs] of sourceGroups) {
-    const view = currentViews.get(itemId);
-    const slug = publicItemSlug(catalog, itemId);
-    if (!view || !slug) continue;
-    const card = companionSourceCardSchema.safeParse({
-      itemId, title: safeLabel(view.item.title, 200),
-      href: `/roadmaps/${encodeURIComponent(slug)}/items/${encodeURIComponent(itemId)}`,
-      citationRefs,
-    });
+  for (const group of sourceGroups.values()) {
+    let cardInput: unknown;
+    if (group.source) {
+      cardInput = { ...group.source, title: safeLabel(group.source.title, 200), citationRefs: group.refs };
+    } else if (group.itemId) {
+      const itemId = group.itemId;
+      const view = currentViews.get(itemId);
+      const slug = publicItemSlug(catalog, itemId);
+      if (!view || !slug) continue;
+      cardInput = { itemId, title: safeLabel(view.item.title, 200),
+        href: `/roadmaps/${encodeURIComponent(slug)}/items/${encodeURIComponent(itemId)}`, citationRefs: group.refs };
+    }
+    const card = companionSourceCardSchema.safeParse(cardInput);
     if (card.success) supportingSources.push(card.data);
   }
 
@@ -627,7 +655,8 @@ export class CompanionGrounding {
     return retrieveCompanionKnowledge(query, signal, options);
   }
 
-  projectCompanionAnswer(draft: CompanionDraftAnswer, bundle: CompanionKnowledgeBundle, signal: AbortSignal) {
-    return projectCompanionAnswer(draft, bundle, signal);
+  projectCompanionAnswer(draft: CompanionDraftAnswer, bundle: CompanionKnowledgeBundle, signal: AbortSignal,
+    contextCitations?: CompanionContextCitation[]) {
+    return projectCompanionAnswer(draft, bundle, signal, contextCitations);
   }
 }

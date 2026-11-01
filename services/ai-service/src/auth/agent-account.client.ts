@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { fetchBounded, selectServiceAuthKey, createServiceAuthHeaders } from '@lms/nestjs-common';
 import { agentAccountEligibilitySchema } from '@lms/types';
 import { AgentRuntimeError } from '../agent/agent-runtime.error.js';
@@ -13,12 +14,13 @@ export class AgentAccountClient {
     if (!actor.userId || actor.userRole.toLowerCase() !== 'learner') throw new AgentRuntimeError('FORBIDDEN', 403);
     const path = `/internal/agent-accounts/${encodeURIComponent(actor.userId)}`;
     const purpose = 'auth-agent-eligibility-read';
+    const requestId = randomUUID();
     const key = selectServiceAuthKey(process.env.SERVICE_CLIENT_AUTH_KEYS, 'ai-service', 'auth-service', 'auth:agent-eligibility:read', purpose);
     if (!key) throw new AgentRuntimeError('UNAVAILABLE', 503);
     let response: Response;
     try {
       response = await fetchBounded(`${this.baseUrl}${path}`, {
-        method: 'GET', headers: { ...createServiceAuthHeaders(key, { method: 'GET', path, requestId: actor.userId, purpose }),
+        method: 'GET', headers: { ...createServiceAuthHeaders(key, { method: 'GET', path, requestId, purpose }),
           'x-trace-id': actor.traceId },
       }, { deadlineAt: Date.now() + AUTH_TIMEOUT_MS, maxResponseBytes: 16_384 });
     } catch {

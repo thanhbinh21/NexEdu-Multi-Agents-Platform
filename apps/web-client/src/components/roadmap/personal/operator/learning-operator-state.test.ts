@@ -66,11 +66,25 @@ describe('learning operator UI state', () => {
   it('releases rejected commands with reason-specific recovery guidance but keeps uncertain failures retryable', () => {
     expect(operatorCommandRejectionMessage(409, { reason: 'STALE_PROPOSAL' })).toMatch(/đề xuất đã thay đổi/i);
     expect(operatorCommandRejectionMessage(429, { reason: 'QUOTA_EXCEEDED' })).toContain('giới hạn xử lý');
-    expect(operatorCommandRejectionMessage(429, { reason: 'PROVIDER_RATE_LIMITED' })).toContain('giới hạn yêu cầu');
+    expect(operatorCommandRejectionMessage(429, { reason: 'PROVIDER_RATE_LIMITED' })).toContain('tạm giới hạn');
+    expect(operatorCommandRejectionMessage(429, { reason: 'PROVIDER_RATE_LIMITED' })).not.toContain('Nhà cung cấp');
     expect(operatorCommandRejectionMessage(400, { reason: 'OUTSIDE_SCOPE' })).toContain('Skill');
-    expect(operatorCommandRejectionMessage(400, { reason: 'UNSUPPORTED_COVERAGE' })).toContain('cấu hình trợ lý');
+    expect(operatorCommandRejectionMessage(400, { reason: 'UNSUPPORTED_COVERAGE' })).toMatch(/Skill công khai khác/);
+    expect(operatorCommandRejectionMessage(409, { reason: 'ALREADY_PRESENT' })).toContain('đã có trong My Roadmap');
+    expect(operatorCommandRejectionMessage(400, { reason: 'UNAVAILABLE' })).not.toContain('Dịch vụ');
+    expect(operatorCommandRejectionMessage(409, { reason: 'CONSENT_STALE' })).not.toContain('cấu hình');
     expect(operatorCommandRejectionMessage(503, null)).toBeNull();
     expect(operatorCommandRejectionMessage(0, null)).toBeNull();
+  });
+
+  it('requires a complete append delta before an ADD_SKILL proposal can be confirmed', () => {
+    const append = {
+      planId: 'target-plan', title: 'My Roadmap', revision: 3, skillRoadmapId: 'skill-docker', skillTitle: 'Docker',
+      addedItems: [{ itemId: 'docker-basics', title: 'Docker cơ bản', groupTitle: 'Nền tảng' }], skippedExistingCount: 1,
+    };
+    expect(canConfirmOperatorTask(task({ proposal: { ...task().proposal!, append } }), true)).toBe(true);
+    expect(canConfirmOperatorTask(task({ proposal: { ...task().proposal!, append: { ...append, addedItems: [] } } }), true)).toBe(false);
+    expect(canConfirmOperatorTask(task({ proposal: { ...task().proposal!, append: undefined } }), true)).toBe(true);
   });
 
   it('backs off failed RUNNING and VERIFYING reads and resets the delay after a successful read', () => {

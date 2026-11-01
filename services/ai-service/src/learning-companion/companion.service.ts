@@ -2,7 +2,7 @@
 import { z } from 'zod';
 import { parseStoredCompanionPractice, projectCompanionPractice, type CompanionPracticeGenerationResult, type CompanionPracticeResult, type PracticeReveals } from './companion-practice.js';
 import { revealCompanionPracticeRequestSchema, type RevealCompanionPracticeRequest, companionProviderDispositionSchema } from '@lms/types';
-import type { CompanionContextRef, CompanionContextResolution, CompanionContextSnapshot, ResolvedCompanionContext, RoadmapCatalogSnapshot, OwnerAdmission } from '@lms/types';
+import type { CompanionActionDecision, CompanionActionOptions, CompanionContextRef, CompanionContextResolution, CompanionContextSnapshot, CompanionKnowledgePassage, ResolvedCompanionContext, RoadmapCatalogSnapshot, OwnerAdmission } from '@lms/types';
 type CompanionProviderDisposition = z.infer<typeof companionProviderDispositionSchema>;
 import type { RemoteCompanionContextResolver } from './remote-companion-context.js';
 import { getPublicRoadmapCatalog } from './course-roadmap.source.js';
@@ -16,6 +16,8 @@ import {
   COMPANION_BOUNDS,
   cancelCompanionTurnRequestSchema,
   companionAnswerSchema,
+  companionActionDecisionSchema,
+  companionActionOptionsSchema,
   companionCapabilitiesSchema,
   companionConversationCreatedSchema,
   companionConversationListSchema,
@@ -64,6 +66,7 @@ import { operatorAdmissionLock, lockCompanionTurn, operatorError, operatorJson, 
 import { deriveAgentTaskId, serviceBodyHash } from '@lms/nestjs-common';
 import { ownerAdmissionSchema } from '@lms/types';
 import { deriveCompanionCapabilityRequestId } from './ai-companion.provider.js';
+import type { CompanionContextCitation } from './companion-grounding.js';
 
 const personalFingerprint = serviceBodyHash;
 
@@ -111,7 +114,8 @@ export interface CompanionAnswerGenerator {
 export interface CompanionKnowledgeSource {
   lookupCompanionRoadmaps?(query: string, signal: AbortSignal): Promise<CompanionRelatedLearningCard[]>;
   retrieveCompanionKnowledge(query: string, signal: AbortSignal, options?: { relatedQuery?: string }): Promise<CompanionKnowledgeBundle>;
-  projectCompanionAnswer(draft: CompanionGenerationResult['answer'], bundle: CompanionKnowledgeBundle, signal: AbortSignal): Promise<CompanionAnswer>;
+  projectCompanionAnswer(draft: CompanionGenerationResult['answer'], bundle: CompanionKnowledgeBundle, signal: AbortSignal,
+    contextCitations?: CompanionContextCitation[]): Promise<CompanionAnswer>;
 }
 
 export type CompanionLease = { turnId: string; conversationId: string; ownerId: string; leaseToken: number; workerSlot: number; writerGeneration: number };
@@ -180,11 +184,24 @@ function jsonText(value: unknown): string | undefined {
 }
 
 function normalizeCompanionQuery(value: string): string {
-  return value.normalize('NFKD').replace(/\p{M}/gu, '').replace(/[Ä‘Ä]/g, 'd').replace(/[â€™']/g, '').toLocaleLowerCase('vi-VN');
+  return value.normalize('NFKD').replace(/\p{M}/gu, '').replace(/[Đđ]/g, 'd').replace(/['']/g, '').toLowerCase();
+}
+
+function isAppendRequestCandidate(value: string): boolean {
+  const query = normalizeCompanionQuery(value);
+  const appendVerb = /\b(?:them|bo\s+sung|add|append)\b/u.test(query);
+  const personalRoadmap = /\b(?:my\s+(?:personal\s+)?roadmaps?|to\s+my\s+(?:personal\s+)?roadmaps?|roadmaps?\b[\s\S]{0,220}\b(?:cua\s+toi|of\s+mine)\b|lo\s+trinh\b[\s\S]{0,220}\bcua\s+toi\b|roadmap\s+ca\s+nhan)\b/u.test(query);
+  const negated = /\b(?:dont|do\s+not|never|stop|avoid|khong|dung|chua)\b[\s\S]{0,80}\b(?:add|append|them|bo\s+sung)\b/u.test(query);
+  const howTo = /^(?:how\s+(?:do|can|should|would)\b|how\s+to\b|explain\s+how\b|giai\s+thich\s+cach\b|lam\s+sao\s+(?:de\s+)?)/u.test(query);
+  const directRequest = /^(?:please\s+)?(?:add|append|them|bo\s+sung)\b/u.test(query)
+    || /\b(?:can|could|would)\s+you\s+(?:please\s+)?(?:add|append|them|bo\s+sung)\b/u.test(query)
+    || /\b(?:please|i\s+want\s+you\s+to|id\s+like\s+you\s+to|vui\s+long|giup\s+toi|hay|ban)\s+(?:please\s+)?(?:add|append|them|bo\s+sung)\b/u.test(query);
+  return appendVerb && personalRoadmap && !negated && !howTo && directRequest;
 }
 
 export function isCatalogDiscoveryQuery(value: string): boolean {
   const query = normalizeCompanionQuery(value);
+  if (/\b(?:my\s+(?:personal\s+)?roadmaps?|roadmaps?(?:\s+ca\s+nhan)?\s+cua\s+toi|lo\s+trinh(?:\s+ca\s+nhan)?\s+cua\s+toi|cua\s+minh)\b/u.test(query)) return false;
   const target = /\b(?:roadmaps?|lo\s+trinh|skills?|ky\s+nang)\b/u.test(query);
   if (!target || /^(?:(?:can|could|would)\s+you\s+)?(?:show\s+me\s+how|explain|describe|define|tell\s+me\s+how|how\s+(?:to|do|can|does)|giai\s+thich|mo\s+ta|dinh\s+nghia|chi\s+(?:toi|em|ban)\s+cach|cho\s+(?:toi|em|ban)\s+biet\s+cach|huong\s+dan(?:\s+cach)?)\b/u.test(query)
     || /\b(?:dont|don\s+t|do\s+not|never|stop|avoid|dung|khong)\s+(?:please\s+)?(?:find|search|show|list|look|browse|tim|xem)\b/u.test(query)) return false;
@@ -219,6 +236,19 @@ function isEligibleTopicHistoryTurn(turn: LearningCompanionTurn): boolean {
     || turn.input.kind === 'ACTION_HANDOFF' || turn.input.mode === 'PRACTICE' || turn.input.contextRefs
     || turn.input.contextSnapshot || turn.input.lineage || turn.input.imageRefs || !jsonText(turn.input)) return false;
   return record(turn.result) && turn.result.answerPurpose === 'CATALOG_LOOKUP' || Boolean(generalHistoryText(turn.result));
+}
+
+function matchesCurrentContextHistory(turn: LearningCompanionTurn, refs: CompanionContextRef[] | undefined,
+  snapshots: CompanionContextSnapshot[] | undefined): boolean {
+  const input = record(turn.input) ? turn.input : undefined;
+  const result = record(turn.result) ? turn.result : undefined;
+  const hasContext = Boolean(input?.contextRefs || input?.contextSnapshot || result?.contextSummary || result?.contextSnapshot);
+  if (!hasContext) return true;
+  const previousRefs = Array.isArray(input?.contextRefs) ? input.contextRefs : undefined;
+  const previousSnapshots = Array.isArray(input?.contextSnapshot) ? input.contextSnapshot : undefined;
+  return Boolean(refs?.length && snapshots?.length && previousRefs && previousSnapshots
+    && JSON.stringify(previousRefs) === JSON.stringify(refs)
+    && JSON.stringify(previousSnapshots) === JSON.stringify(snapshots));
 }
 
 function storedAnswerEnvelope(value: unknown): { answer: CompanionDraftAnswer; knowledgeBundle: CompanionKnowledgeBundle; truncated: boolean } | undefined {
@@ -298,6 +328,95 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     catalog: (signal?: AbortSignal) => Promise<RoadmapCatalogSnapshot> = getPublicRoadmapCatalog,
     readonly attachments = new CompanionAttachmentClient()) {
     this.catalog = catalog;
+  }
+
+  private async currentContextCitations(actor: TaskActor, refs: CompanionContextRef[], bundle: CompanionKnowledgeBundle,
+    signal: AbortSignal, baseline?: CompanionContextResolution): Promise<CompanionContextCitation[]> {
+    const targets = bundle.passages.flatMap((passage) => passage.target.kind === 'CONTEXT' ? [passage.target] : []);
+    if (!targets.length) return [];
+    if (!this.contexts) throw operatorError('SOURCE_UNAVAILABLE', 503);
+    const resolution = await this.contexts.resolveCompanionContexts(actor, refs, signal);
+    if (resolution.rejected.length || resolution.contexts.length !== refs.length) throw operatorError('SOURCE_UNAVAILABLE', 503);
+    if (baseline && JSON.stringify(resolution.contexts) !== JSON.stringify(baseline.contexts)) throw operatorError('SOURCE_UNAVAILABLE', 503);
+    const citedRefs = new Set(targets.map((target) => JSON.stringify(target.ref)));
+    const citedContexts = resolution.contexts.filter((context) => citedRefs.has(JSON.stringify(context.ref)));
+    if (citedContexts.length !== citedRefs.size || citedContexts.some((context) => context.providerDisposition !== 'ELIGIBLE')) {
+      throw operatorError('SOURCE_UNAVAILABLE', 503);
+    }
+    const needsCatalog = citedContexts.some((context) => ['PUBLIC_ROADMAP', 'SKILL_ROADMAP', 'ITEM'].includes(context.ref.kind));
+    const snapshot = needsCatalog ? await this.catalog(signal) : undefined;
+    const citations: CompanionContextCitation[] = [];
+    for (const context of citedContexts) {
+      const ref = context.ref;
+      let sourceSnapshot: unknown;
+      let source: CompanionContextCitation['source'];
+      if (ref.kind === 'PUBLIC_ROADMAP' || ref.kind === 'SKILL_ROADMAP') {
+        const roadmap = snapshot?.dataset.roadmaps.find((candidate) => candidate.id === ref.id
+          && candidate.kind === (ref.kind === 'PUBLIC_ROADMAP' ? 'ROLE_BASED' : 'SKILL_BASED')
+          && (candidate.status === 'PREVIEW' || candidate.status === 'SUPPORTED'));
+        if (!roadmap) throw operatorError('SOURCE_UNAVAILABLE', 503);
+        const items = roadmap.placements.map((placement) => snapshot?.dataset.items.find((item) => item.id === placement.itemId) ?? null);
+        if (items.some((item) => item === null)) throw operatorError('SOURCE_UNAVAILABLE', 503);
+        sourceSnapshot = { roadmap, items };
+        source = { kind: ref.kind === 'PUBLIC_ROADMAP' ? 'ROADMAP' : 'SKILL', sourceId: roadmap.id,
+          title: roadmap.title, href: `/roadmaps/${encodeURIComponent(roadmap.slug)}` };
+      } else if (ref.kind === 'ITEM') {
+        const item = snapshot?.dataset.items.find((candidate) => candidate.id === ref.id);
+        const slug = snapshot?.dataset.roadmaps.find((roadmap) => (roadmap.status === 'PREVIEW' || roadmap.status === 'SUPPORTED')
+          && roadmap.placements.some((placement) => placement.itemId === ref.id))?.slug;
+        if (!item || !slug) throw operatorError('SOURCE_UNAVAILABLE', 503);
+        sourceSnapshot = item;
+        source = { kind: 'ITEM', sourceId: item.id, title: item.title,
+          href: `/roadmaps/${encodeURIComponent(slug)}/items/${encodeURIComponent(item.id)}` };
+      } else if (ref.kind === 'MY_ROADMAP') {
+        const detail = await this.contexts.getUserRoadmapDetail(actor, ref.id, signal);
+        if (detail.id !== ref.id || detail.status !== 'ACTIVE' || detail.title !== context.title
+          || detail.revision !== context.freshness.roadmapRevision) throw operatorError('SOURCE_UNAVAILABLE', 503);
+        sourceSnapshot = detail;
+        source = { kind: 'MY_ROADMAP', sourceId: detail.id, title: detail.title, href: `/my-roadmaps/${encodeURIComponent(detail.id)}` };
+      } else if (ref.kind === 'LESSON') {
+        sourceSnapshot = { title: context.title, scope: context.scope, freshness: context.freshness };
+        source = { kind: 'LESSON', sourceId: `lesson:${ref.courseId}:${ref.lessonId}`, title: context.title,
+          href: `/learn/${encodeURIComponent(ref.courseId)}/lesson/${encodeURIComponent(ref.lessonId)}` };
+      } else {
+        throw operatorError('SOURCE_UNAVAILABLE', 503);
+      }
+      const fingerprint = personalFingerprint({ ref, freshness: context.freshness,
+        sourceSnapshotHash: personalFingerprint(sourceSnapshot) });
+      if (targets.some((target) => JSON.stringify(target.ref) === JSON.stringify(ref) && target.fingerprint !== fingerprint)) {
+        throw operatorError('SOURCE_UNAVAILABLE', 503);
+      }
+      citations.push({ ref, fingerprint, source });
+    }
+    return citations;
+  }
+
+  private async appendActionOptions(actor: TaskActor, query: string, signal: AbortSignal): Promise<CompanionActionOptions> {
+    if (!this.contexts) throw operatorError('SOURCE_UNAVAILABLE', 503);
+    const [ownerResult, catalog] = await Promise.all([
+      this.contexts.queryUserRoadmaps(actor, signal), this.catalog(signal),
+    ]);
+    const ownedRoadmaps = ownerResult.roadmaps.filter((roadmap) => roadmap.status === 'ACTIVE');
+    const normalizedQuery = normalizeCompanionQuery(query);
+    const namedOwned = ownedRoadmaps.filter((roadmap) => normalizedQuery.includes(normalizeCompanionQuery(roadmap.title)));
+    const selectedOwned = namedOwned.length === 1 ? namedOwned[0] : namedOwned.length === 0 && ownedRoadmaps.length === 1 ? ownedRoadmaps[0] : undefined;
+
+    const stopWords = new Set(['add', 'append', 'to', 'my', 'personal', 'roadmap', 'roadmaps', 'them', 'bo', 'sung', 'vao', 'cua', 'toi', 'lo', 'trinh']);
+    const ownedTitleTerms = new Set(selectedOwned ? normalizeCompanionQuery(selectedOwned.title).split(/[^\p{L}\p{N}]+/u) : []);
+    const queryTerms = new Set(normalizedQuery.split(/[^\p{L}\p{N}]+/u)
+      .filter((term) => term.length > 1 && !stopWords.has(term) && !ownedTitleTerms.has(term)));
+    const candidates = catalog.dataset.roadmaps.filter((roadmap) => roadmap.kind === 'SKILL_BASED'
+      && (roadmap.status === 'PREVIEW' || roadmap.status === 'SUPPORTED'))
+      .map((roadmap) => ({ roadmap, score: normalizeCompanionQuery(roadmap.title)
+        .split(/[^\p{L}\p{N}]+/u).filter((term) => queryTerms.has(term)).length }))
+      .filter((candidate) => candidate.score > 0).sort((left, right) => right.score - left.score || left.roadmap.id.localeCompare(right.roadmap.id));
+    const selectedSkill = candidates.length > 0 && (candidates.length === 1 || candidates[0]!.score > candidates[1]!.score)
+      ? candidates[0]!.roadmap : undefined;
+
+    return companionActionOptionsSchema.parse({
+      ownedRoadmaps: selectedOwned ? [{ roadmapId: selectedOwned.id, title: selectedOwned.title, status: selectedOwned.status, revision: selectedOwned.revision }] : [],
+      publicSkills: selectedSkill ? [{ skillRoadmapId: selectedSkill.id, title: selectedSkill.title, status: selectedSkill.status as 'PREVIEW' | 'SUPPORTED' }] : [],
+    });
   }
 
   private async activeGeneration(tx: PrismaTypes.TransactionClient): Promise<number> {
@@ -424,10 +543,15 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     return conversation;
   }
 
-  private async projectStoredAnswer(value: unknown, signal: AbortSignal): Promise<CompanionAnswer> {
+  private async projectStoredAnswer(value: unknown, signal: AbortSignal, actor?: TaskActor,
+    contextRefs?: CompanionContextRef[], contextCitations?: CompanionContextCitation[]): Promise<CompanionAnswer> {
     const envelope = storedAnswerEnvelope(value);
     if (!envelope) return SOURCE_UNAVAILABLE_ANSWER;
-    try { return companionAnswerSchema.parse(await this.grounding.projectCompanionAnswer(envelope.answer, envelope.knowledgeBundle, signal)); }
+    try {
+      const currentCitations = contextCitations ?? (actor && contextRefs
+        ? await this.currentContextCitations(actor, contextRefs, envelope.knowledgeBundle, signal) : []);
+      return companionAnswerSchema.parse(await this.grounding.projectCompanionAnswer(envelope.answer, envelope.knowledgeBundle, signal, currentCitations));
+    }
     catch {
       if (hasGroundedContent(envelope.answer)) return SOURCE_UNAVAILABLE_ANSWER;
       return companionAnswerSchema.parse({ ...envelope.answer, groundingStatus: 'SOURCE_UNAVAILABLE',
@@ -515,7 +639,13 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       ? maskOperatorGoal(inputObj.goal).slice(0, COMPANION_BOUNDS.textChars)
       : payloadAvailable ? jsonText(turn.input) : undefined;
     const storedResult = !isHandoff && payloadAvailable && status === 'COMPLETED' ? storedAnswerEnvelope(turn.result) : undefined;
-    const answer = !isHandoff && !isPractice && payloadAvailable && status === 'COMPLETED' ? await this.projectStoredAnswer(turn.result, signal) : undefined;
+    const storedActionDecision = storedResult?.answer.actionDecision;
+    const turnActor: TaskActor = { userId: turn.ownerId, userRole: 'learner', traceId: `turn-${turn.id}` };
+    const turnContextRefs = Array.isArray(inputObj?.contextRefs) ? inputObj.contextRefs as CompanionContextRef[] : undefined;
+    const projectedAnswer = !isHandoff && !isPractice && payloadAvailable && status === 'COMPLETED'
+      ? await this.projectStoredAnswer(turn.result, signal, turnActor, turnContextRefs) : undefined;
+    const answer = projectedAnswer && storedActionDecision
+      ? companionAnswerSchema.parse({ ...projectedAnswer, actionDecision: storedActionDecision }) : projectedAnswer;
     let practice;
     if (isPractice && payloadAvailable && status === 'COMPLETED' && record(turn.result)) {
       try { practice = projectCompanionPractice(parseStoredCompanionPractice(turn.result.practice),
@@ -536,6 +666,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       turnId: turn.id, sequence: turn.sequence, status, revision: turn.revision, createdAt: turn.acceptedAt.toISOString(),
       ...(inputText ? { inputText: maskOperatorGoal(inputText).slice(0, COMPANION_BOUNDS.textChars) } : {}),
       ...(answer ? { result: answer } : {}),
+      ...(storedActionDecision ? { actionDecision: storedActionDecision } : {}),
       ...(isPractice ? {mode: 'PRACTICE'} : {}),
       ...(practice ? {practice, answerOrigin: 'SCRIPTED'} : {}),
       ...(payloadAvailable && status === 'COMPLETED' && (storedAnswerEnvelope(turn.result)?.truncated || isPractice && record(turn.result) && turn.result.truncated === true) ? { truncated: true } : {}),
@@ -629,8 +760,8 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       }).find(Boolean);
 
       const title = firstInput
-        ? maskOperatorGoal(firstInput).replace(/[\r\n\t]+/g, ' ').trim().slice(0, 80) || 'Há»™i thoáº¡i má»›i'
-        : 'Há»™i thoáº¡i má»›i';
+        ? maskOperatorGoal(firstInput).replace(/[\r\n\t]+/g, ' ').trim().slice(0, 80) || 'Hội thoại mới'
+        : 'Hội thoại mới';
 
       const lastTurnDate = conv.turns.length ? conv.turns.at(-1)!.acceptedAt : conv.acceptedAt;
       const lastActivity = new Date(Math.max(conv.acceptedAt.getTime(), conv.updatedAt.getTime(), lastTurnDate.getTime())).toISOString();
@@ -1413,20 +1544,20 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
   private formulateLocalContextAnswer(contexts: ResolvedCompanionContext[], _query: string): CompanionDraftAnswer {
     if (contexts.some((ctx) => ctx.ref.kind === 'PUBLIC_ROADMAP' || ctx.ref.kind === 'SKILL_ROADMAP')) {
       return companionDraftAnswerSchema.parse({
-        blocks: [{ text: 'NexEdu má»›i kiá»ƒm tra thÃ´ng tin nguá»“n nÃ y; AI chÆ°a Ä‘Æ°á»£c Ä‘á»c ná»™i dung. Báº¡n cÃ³ thá»ƒ má»Ÿ nguá»“n, hoáº·c bá» chá»n nguá»“n rá»“i nháº­p má»™t cÃ¢u há»i kiáº¿n thá»©c chung má»›i.',
+        blocks: [{ text: 'NexEdu mới kiểm tra thông tin nguồn này; AI chưa được đọc nội dung. Bạn có thể mở nguồn, hoặc bỏ chọn nguồn rồi nhập một câu hỏi kiến thức chung mới.',
           evidence: 'GENERAL', citationRefs: [] }],
         groundingStatus: 'GENERAL',
       });
     }
     const lines: string[] = [];
     for (const ctx of contexts) {
-      lines.push(`### Ngá»¯ cáº£nh: ${ctx.title}`);
-      lines.push(`- **Pháº¡m vi**: ${ctx.scope}`);
+      lines.push(`### Ngữ cảnh: ${ctx.title}`);
+      lines.push(`- **Phạm vi**: ${ctx.scope}`);
       if (ctx.omittedFields && ctx.omittedFields.length > 0) {
-        lines.push(`- **Báº£o máº­t**: CÃ¡c trÆ°á»ng riÃªng tÆ° (${ctx.omittedFields.join(', ')}) Ä‘Æ°á»£c giá»¯ an toÃ n trong há»‡ thá»‘ng.`);
+        lines.push(`- **Bảo mật**: Các trường riêng tư (${ctx.omittedFields.join(', ')}) được giữ an toàn trong hệ thống.`);
       }
     }
-    lines.push(`---\n*Ngá»¯ cáº£nh há»c táº­p Ä‘Æ°á»£c xá»­ lÃ½ an toÃ n trong ná»™i bá»™ NexEdu (LOCAL_ONLY), khÃ´ng chia sáº» ná»™i dung riÃªng tÆ° sang mÃ´ hÃ¬nh AI bÃªn ngoÃ i.*`);
+    lines.push(`---\n*Ngữ cảnh học tập được xử lý an toàn trong nội bộ NexEdu (LOCAL_ONLY), không chia sẻ nội dung riêng tư sang mô hình AI bên ngoài.*`);
     const answerText = lines.join('\n\n');
     return companionDraftAnswerSchema.parse({
       blocks: [{
@@ -1450,11 +1581,14 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     await this.assertActive({ userId: lease.ownerId, userRole: 'learner', traceId: '' });
 
     const inputObj = record(row.input) ? row.input : undefined;
+    const actor: TaskActor = { userId: lease.ownerId, userRole: 'learner', traceId: `turn-${lease.turnId}` };
     const contextRefs = Array.isArray(inputObj?.contextRefs) ? (inputObj.contextRefs as CompanionContextRef[]) : undefined;
     const contextSnapshot = Array.isArray(inputObj?.contextSnapshot) ? (inputObj.contextSnapshot as CompanionContextSnapshot[]) : undefined;
+    let eligibleContextPassages: CompanionKnowledgePassage[] = [];
+    let contextCitations: CompanionContextCitation[] = [];
+    let resolvedContexts: CompanionContextResolution | undefined;
 
     if (contextRefs && contextRefs.length > 0) {
-      const actor: TaskActor = { userId: lease.ownerId, userRole: 'learner', traceId: `turn-${lease.turnId}` };
       if (!this.contexts) {
         await this.finish(lease, 'FAILED', 'UNAVAILABLE', 'NOT_SENT');
         return;
@@ -1471,6 +1605,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
         await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', 'NOT_SENT');
         return;
       }
+      resolvedContexts = resolution;
 
       if (contextSnapshot) {
         const isStale = contextSnapshot.length !== resolution.contexts.length || resolution.contexts.some((ctx, idx) => {
@@ -1484,7 +1619,8 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
         }
       }
 
-      if (resolution.contexts.some((context) => context.providerDisposition === 'LOCAL_ONLY')) {
+      const allLocalOnly = resolution.contexts.every((context) => context.providerDisposition === 'LOCAL_ONLY');
+      if (allLocalOnly) {
         const answer = this.formulateLocalContextAnswer(resolution.contexts, text);
         const emptyBundle: CompanionKnowledgeBundle = {
           query: text,
@@ -1500,9 +1636,199 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
         await this.finish(lease, 'COMPLETED', undefined, 'NOT_SENT', answer, undefined, emptyBundle, false, undefined, contextSummary);
         return;
       }
+
+      let catalogSnapshot: RoadmapCatalogSnapshot | undefined;
+      if (resolution.contexts.some(({ ref }) => ['PUBLIC_ROADMAP', 'SKILL_ROADMAP', 'ITEM'].includes(ref.kind))) {
+        try { catalogSnapshot = await this.catalog(signal); }
+        catch {
+          if (signal.aborted) throw signal.reason;
+          await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', 'NOT_SENT');
+          return;
+        }
+      }
+      const catalogItems = catalogSnapshot?.dataset.items ?? [];
+      const catalogItemsById = new Map(catalogItems.map((item) => [item.id, item]));
+      const publicItemIds = new Set((catalogSnapshot?.dataset.roadmaps ?? [])
+        .filter((roadmap) => roadmap.status === 'PREVIEW' || roadmap.status === 'SUPPORTED')
+        .flatMap((roadmap) => roadmap.placements.map((placement) => placement.itemId)));
+
+      eligibleContextPassages = [];
+      contextCitations = [];
+      for (const c of resolution.contexts.filter((ctx) => ctx.providerDisposition === 'ELIGIBLE')) {
+        const ref = c.ref;
+        let passageText = `${c.title}. ${c.scope}`;
+        let sourceSnapshot: unknown = { title: c.title, scope: c.scope, freshness: c.freshness };
+        let citationSource: CompanionContextCitation['source'] | undefined;
+        const selectedItemIds = new Set<string>();
+        const selectedItems: Array<{ id: string; title: string; summary: string; outcomes?: string[] }> = [];
+
+        if (ref.kind === 'PUBLIC_ROADMAP' || ref.kind === 'SKILL_ROADMAP') {
+          const refId = 'id' in ref ? ref.id : undefined;
+          const roadmap = refId ? catalogSnapshot?.dataset.roadmaps.find((r) => r.id === refId
+            && (r.status === 'PREVIEW' || r.status === 'SUPPORTED')) : undefined;
+          if (!roadmap) {
+            await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', 'NOT_SENT');
+            return;
+          }
+          const sourceItems = roadmap.placements.map((placement) => catalogItemsById.get(placement.itemId) ?? null);
+          sourceSnapshot = { roadmap, items: sourceItems };
+          citationSource = { kind: ref.kind === 'PUBLIC_ROADMAP' ? 'ROADMAP' : 'SKILL', sourceId: roadmap.id,
+            title: roadmap.title, href: `/roadmaps/${encodeURIComponent(roadmap.slug)}` };
+          {
+            const parts: string[] = [];
+            parts.push(`Lộ trình: ${roadmap.title}.`);
+            if (roadmap.description) parts.push(`Mô tả: ${roadmap.description}.`);
+            if (roadmap.scope?.outcomes?.length) {
+              parts.push(`Mục tiêu học tập: ${roadmap.scope.outcomes.map((o) => o.description).join('; ')}.`);
+            }
+
+            const itemsById = catalogItemsById;
+            const orderedGroups = Array.isArray(roadmap.groups) ? [...roadmap.groups].sort((a, b) => a.order - b.order) : [];
+
+            if (orderedGroups.length > 0 && Array.isArray(roadmap.placements)) {
+              parts.push('Cấu trúc và thứ tự học các môn (nodes):');
+              for (const group of orderedGroups) {
+                const placements = roadmap.placements
+                  .filter((p) => p.groupId === group.id)
+                  .sort((a, b) => a.order - b.order);
+                if (placements.length === 0) continue;
+                const itemList = placements.map((p) => {
+                  const item = itemsById.get(p.itemId);
+                  if (!item) return '';
+                  selectedItemIds.add(item.id);
+                  selectedItems.push({ id: item.id, title: item.title, summary: item.summary,
+                    outcomes: item.content.outcomes.map((outcome) => outcome.description) });
+                  const title = item.title;
+                  const summary = item?.summary ? ` (${item.summary})` : '';
+                  return `${title}${summary}`;
+                }).join(' -> ');
+                parts.push(`- Giai đoạn "${group.title}": ${itemList}`);
+              }
+            }
+
+            const prereqs = Array.isArray(roadmap.relations) ? roadmap.relations.filter((r) => r.type === 'PREREQUISITE') : [];
+            if (prereqs.length > 0 && Array.isArray(roadmap.placements)) {
+              parts.push('Quan hệ tiên quyết giữa các node:');
+              const placementsById = new Map(roadmap.placements.map((p) => [p.id, p]));
+              for (const rel of prereqs) {
+                const fromP = placementsById.get(rel.fromPlacementId);
+                const toP = placementsById.get(rel.toPlacementId);
+                if (fromP && toP) {
+                  const fromTitle = itemsById.get(fromP.itemId)?.title ?? fromP.itemId;
+                  const toTitle = itemsById.get(toP.itemId)?.title ?? toP.itemId;
+                  parts.push(`- ${fromTitle} là môn tiên quyết cần học trước ${toTitle}.`);
+                }
+              }
+            }
+
+            passageText = parts.join('\n').slice(0, COMPANION_BOUNDS.textChars);
+            if (selectedItems.length !== roadmap.placements.length) {
+              await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', 'NOT_SENT');
+              return;
+            }
+          }
+        } else if (ref.kind === 'MY_ROADMAP') {
+          let detail;
+          try { detail = await this.contexts.getUserRoadmapDetail(actor, ref.id, signal); }
+          catch {
+            if (signal.aborted) throw signal.reason;
+            await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', 'NOT_SENT');
+            return;
+          }
+          if (detail.id !== ref.id || detail.status !== 'ACTIVE' || detail.title !== c.title
+            || detail.revision !== c.freshness.roadmapRevision) {
+            await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', 'NOT_SENT');
+            return;
+          }
+          sourceSnapshot = detail;
+          citationSource = { kind: 'MY_ROADMAP', sourceId: detail.id, title: detail.title,
+            href: `/my-roadmaps/${encodeURIComponent(detail.id)}` };
+          const parts = [`Lộ trình cá nhân (My Roadmap): ${detail.title}. Trạng thái: ${detail.status}. Phiên bản: ${detail.revision}.`];
+          for (const group of [...detail.groups].sort((a, b) => a.order - b.order)) {
+            const items = detail.items.filter((item) => item.groupTitle === group.title).sort((a, b) => a.order - b.order);
+            if (items.length) parts.push(`- Giai đoạn "${group.title}": ${items.map((item) => item.title).join(' -> ')}`);
+          }
+          for (const item of detail.items) {
+            selectedItemIds.add(item.itemId);
+            selectedItems.push({ id: item.itemId, title: item.title, summary: item.summary });
+            if (item.prerequisites.length) {
+              parts.push(...item.prerequisites.map((prerequisite) => `- ${prerequisite.title} là môn tiên quyết cần học trước ${item.title}.`));
+            }
+          }
+          passageText = parts.join('\n').slice(0, COMPANION_BOUNDS.textChars);
+        } else if (ref.kind === 'ITEM') {
+          if (!publicItemIds.has(ref.id) || !catalogItemsById.has(ref.id)) {
+            await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', 'NOT_SENT');
+            return;
+          }
+          selectedItemIds.add(ref.id);
+          const item = catalogItemsById.get(ref.id)!;
+          const slug = catalogSnapshot?.dataset.roadmaps.find((roadmap) => (roadmap.status === 'PREVIEW' || roadmap.status === 'SUPPORTED')
+            && roadmap.placements.some((placement) => placement.itemId === ref.id))?.slug;
+          if (!slug) {
+            await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', 'NOT_SENT');
+            return;
+          }
+          sourceSnapshot = item;
+          citationSource = { kind: 'ITEM', sourceId: item.id, title: item.title,
+            href: `/roadmaps/${encodeURIComponent(slug)}/items/${encodeURIComponent(item.id)}` };
+          selectedItems.push({ id: item.id, title: item.title, summary: item.summary,
+            outcomes: item.content.outcomes.map((outcome) => outcome.description) });
+        }
+
+        if (ref.kind === 'LESSON') {
+          citationSource = { kind: 'LESSON', sourceId: `lesson:${ref.courseId}:${ref.lessonId}`, title: c.title,
+            href: `/learn/${encodeURIComponent(ref.courseId)}/lesson/${encodeURIComponent(ref.lessonId)}` };
+        }
+        if (!citationSource) {
+          await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', 'NOT_SENT');
+          return;
+        }
+        const contextFingerprint = personalFingerprint({ ref, freshness: c.freshness,
+          sourceSnapshotHash: personalFingerprint(sourceSnapshot) });
+        contextCitations.push({ ref: c.ref, fingerprint: contextFingerprint, source: citationSource });
+        eligibleContextPassages.push({
+          refId: randomUUID(),
+          target: { kind: 'CONTEXT' as const, ref, fingerprint: contextFingerprint },
+          locator: `${ref.kind.toLowerCase()}.summary`,
+          text: passageText,
+          contentHash: personalFingerprint({ text: passageText }),
+          retrievedAt: new Date().toISOString(),
+          access: 'PUBLIC' as const,
+          providerUseEligible: true as const,
+        });
+
+        const normalizedQuery = normalizeCompanionQuery(text);
+        for (const item of selectedItems) {
+          if (!selectedItemIds.has(item.id)) continue;
+          const itemTitleNorm = normalizeCompanionQuery(item.title);
+          if (itemTitleNorm.length >= 3 && normalizedQuery.includes(itemTitleNorm) && eligibleContextPassages.length < COMPANION_BOUNDS.passages) {
+            eligibleContextPassages.push({
+              refId: randomUUID(),
+              target: { kind: 'CONTEXT' as const, ref, fingerprint: contextFingerprint },
+              locator: 'item.summary',
+              text: `Môn học trong lộ trình: ${item.title}. Tóm tắt nội dung: ${item.summary || ''}. ${item.outcomes?.length ? `Mục tiêu: ${item.outcomes.join('; ')}` : ''}`.slice(0, COMPANION_BOUNDS.textChars),
+              contentHash: personalFingerprint({ text: `Môn học trong lộ trình: ${item.title}. Tóm tắt nội dung: ${item.summary || ''}. ${item.outcomes?.length ? `Mục tiêu: ${item.outcomes.join('; ')}` : ''}`.slice(0, COMPANION_BOUNDS.textChars) }),
+              retrievedAt: new Date().toISOString(),
+              access: 'PUBLIC' as const,
+              providerUseEligible: true as const,
+            });
+          }
+        }
+      }
     }
 
     const hasImages = Array.isArray(inputObj?.imageRefs) && inputObj.imageRefs.length > 0;
+    let actionOptions: CompanionActionOptions | undefined;
+    if (!hasImages && inputObj?.mode !== 'PRACTICE' && isAppendRequestCandidate(text)) {
+      try { actionOptions = await this.appendActionOptions(actor, text, signal); }
+      catch {
+        if (signal.aborted) throw signal.reason;
+        await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', 'NOT_SENT');
+        return;
+      }
+    }
+
     if (!contextRefs?.length && !hasImages && inputObj?.mode !== 'PRACTICE' && isCatalogDiscoveryQuery(text)) {
       const retrievalBudget = timeoutSignal(signal, Math.min(this.config.retrievalTimeoutMs, this.config.turnTimeoutMs));
       let relatedLearning: CompanionRelatedLearningCard[];
@@ -1520,8 +1846,8 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
         retrievalReason: 'NO_MATCH' });
       const draft = companionDraftAnswerSchema.parse({
         groundingStatus: 'GENERAL',
-        blocks: [{ text: relatedLearning.length ? 'ÄÃ£ tÃ¬m tháº¥y káº¿t quáº£ trong catalog cÃ´ng khai NexEdu.'
-          : 'Hiá»‡n NexEdu chÆ°a cÃ³ Roadmap hoáº·c Skill phÃ¹ há»£p á»Ÿ tráº¡ng thÃ¡i Ä‘Æ°á»£c há»— trá»£.', evidence: 'GENERAL', citationRefs: [] }],
+        blocks: [{ text: relatedLearning.length ? 'Đã tìm thấy kết quả trong catalog công khai NexEdu.'
+          : 'Hiện NexEdu chưa có Roadmap hoặc Skill phù hợp ở trạng thái được hỗ trợ.', evidence: 'GENERAL', citationRefs: [] }],
       });
       let projected: CompanionAnswer;
       try {
@@ -1537,7 +1863,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       const currentCards = projected.relatedLearning ?? [];
       const currentBundle = companionKnowledgeBundleSchema.parse({ ...bundle, relatedLearning: currentCards });
       const answer = currentCards.length || !relatedLearning.length ? draft : companionDraftAnswerSchema.parse({
-        ...draft, blocks: [{ text: 'Káº¿t quáº£ tra cá»©u vá»«a thay Ä‘á»•i. HÃ£y tÃ¬m láº¡i Ä‘á»ƒ xem thÃ´ng tin hiá»‡n táº¡i.', evidence: 'GENERAL', citationRefs: [] }],
+        ...draft, blocks: [{ text: 'Kết quả tra cứu vừa thay đổi. Hãy tìm lại để xem thông tin hiện tại.', evidence: 'GENERAL', citationRefs: [] }],
       });
       await this.finish(lease, 'COMPLETED', undefined, 'NOT_SENT', answer, undefined, currentBundle,
         false, undefined, undefined, 'CATALOG_LOOKUP');
@@ -1554,13 +1880,15 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     const messages: Array<{ role: 'user' | 'assistant'; text: string }> = [];
     try {
       for (const turn of historyTurns) {
-        if (record(turn.result) && (turn.result.lineage || turn.result.contextSnapshot || turn.result.contextSummary)) continue;
-        if (record(turn.input) && (turn.input.kind === 'ACTION_HANDOFF' || turn.input.mode === 'PRACTICE' || turn.input.contextRefs || turn.input.contextSnapshot || turn.input.lineage || turn.input.imageRefs)) continue;
+        if (record(turn.result) && turn.result.lineage) continue;
+        if (!matchesCurrentContextHistory(turn, contextRefs, contextSnapshot)) continue;
+        if (record(turn.input) && (turn.input.kind === 'ACTION_HANDOFF' || turn.input.mode === 'PRACTICE' || turn.input.lineage || turn.input.imageRefs)) continue;
         const userText = jsonText(turn.input);
         const isCatalogLookup = record(turn.result) && turn.result.answerPurpose === 'CATALOG_LOOKUP';
         const historicalGeneralText = isCatalogLookup ? undefined : generalHistoryText(turn.result);
+        const priorContextRefs = record(turn.input) && Array.isArray(turn.input.contextRefs) ? turn.input.contextRefs as CompanionContextRef[] : undefined;
         const assistantText = historicalGeneralText ?? (isCatalogLookup || this.config.mode === 'GEMINI' ? undefined
-          : answerText(await this.projectStoredAnswer(turn.result, historyProjection.signal)));
+          : answerText(await this.projectStoredAnswer(turn.result, historyProjection.signal, actor, priorContextRefs)));
         if (userText) messages.push({ role: 'user', text: maskOperatorGoal(userText).slice(0, COMPANION_BOUNDS.textChars) });
         if (assistantText) messages.push({ role: 'assistant', text: maskOperatorGoal(assistantText).slice(0, COMPANION_BOUNDS.textChars) });
       }
@@ -1584,7 +1912,10 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     } finally {
       retrievalBudget.close();
     }
-    if (this.config.mode === 'GEMINI') {
+    if (eligibleContextPassages.length > 0) {
+      bundle = companionKnowledgeBundleSchema.parse({ query: text, passages: eligibleContextPassages.slice(0, COMPANION_BOUNDS.passages),
+        relatedResources: [], retrievalReason: 'MATCH' });
+    } else if (this.config.mode === 'GEMINI' && eligibleContextPassages.length === 0) {
       bundle = companionKnowledgeBundleSchema.parse({
         ...bundle,
         passages: [],
@@ -1596,6 +1927,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     const input = companionGenerationInputSchema.parse({
       approvedProfile: { id: 'companion.default', version: row.conversation.profileVersion }, query: text,
       messages: boundedMessages, passages: bundle.passages, retrievalReason: bundle.retrievalReason,
+      ...(actionOptions ? { actionOptions } : {}),
     });
 
     if (record(row.input) && row.input.mode === 'PRACTICE') {
@@ -1680,6 +2012,15 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
         return;
       }
     }
+    if (resolvedContexts && contextRefs?.length) {
+      try {
+        contextCitations = await this.currentContextCitations(actor, contextRefs, bundle, signal, resolvedContexts);
+      } catch {
+        if (signal.aborted) throw signal.reason;
+        await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', 'NOT_SENT');
+        return;
+      }
+    }
     let generated: CompanionGenerationResult;
     let rawGenerated: unknown;
     try {
@@ -1728,17 +2069,69 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       await this.finish(lease, 'UNKNOWN', 'UNKNOWN_OUTCOME', 'UNKNOWN', undefined, generated.usage);
       return;
     }
-    if (this.config.mode === 'GEMINI' && hasGroundedContent(generated.answer)) {
+    if (contextRefs?.length) {
+      try { contextCitations = await this.currentContextCitations(actor, contextRefs, bundle, signal, resolvedContexts); }
+      catch {
+        if (signal.aborted) throw signal.reason;
+        await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', generated.dispatch.state, undefined, generated.usage);
+        return;
+      }
+    }
+    const actionDecision = companionActionDecisionSchema.parse(generated.actionDecision);
+    const destination = actionDecision.kind === 'PREPARE_ROADMAP' ? actionDecision.destination : undefined;
+    const invalidAppend = destination?.kind === 'APPEND'
+      && (!actionOptions?.ownedRoadmaps.some((roadmap) => roadmap.roadmapId === destination.roadmapId)
+        || !actionOptions.publicSkills.some((skill) => skill.skillRoadmapId === destination.skillRoadmapId));
+    if (invalidAppend || actionOptions && destination?.kind === 'CREATE') {
+      await this.finish(lease, 'FAILED', 'PROVIDER_RESPONSE_INVALID', generated.dispatch.state, undefined, generated.usage);
+      return;
+    }
+    if (actionDecision.kind === 'READ_MY_ROADMAPS') {
+      let ownerResult: { roadmaps: Array<{ id: string; title: string; status: 'ACTIVE' | 'ARCHIVED'; revision: number; itemCount: number; updatedAt: string }> };
+      try {
+        if (!this.contexts) throw operatorError('SOURCE_UNAVAILABLE', 503);
+        const response = await this.contexts.queryUserRoadmaps(actor, signal);
+        ownerResult = z.object({ roadmaps: z.array(z.object({
+          id: z.string().uuid(), title: z.string().min(1).max(200), status: z.enum(['ACTIVE', 'ARCHIVED']),
+          revision: z.number().int().positive(), itemCount: z.number().int().min(0), updatedAt: z.string().datetime({ offset: true }),
+        }).strict()).max(50) }).strict().parse(response);
+      } catch {
+        if (signal.aborted) throw signal.reason;
+        await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', generated.dispatch.state, undefined, generated.usage);
+        return;
+      }
+      const responseText = ownerResult.roadmaps.length
+        ? `Dưới đây là các lộ trình cá nhân hiện có của bạn:\n${ownerResult.roadmaps.map((roadmap) =>
+          `- **${roadmap.title}** · ${roadmap.status === 'ACTIVE' ? 'Đang học' : 'Đã lưu trữ'} · ${roadmap.itemCount} mục học · phiên bản ${roadmap.revision}`,
+        ).join('\n')}`
+        : 'Hiện tại bạn chưa có lộ trình cá nhân nào đang hoạt động trong My Roadmap.';
+      const answer = companionDraftAnswerSchema.parse({ groundingStatus: 'GENERAL', actionDecision,
+        blocks: [{ text: responseText, evidence: 'GENERAL', citationRefs: [] }] });
+      const emptyBundle = companionKnowledgeBundleSchema.parse({ query: text, passages: [], relatedResources: [], retrievalReason: 'NO_MATCH' });
+      try { await this.projectStoredAnswer({ answer, knowledgeBundle: emptyBundle }, signal); }
+      catch {
+        await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', generated.dispatch.state, undefined, generated.usage);
+        return;
+      }
+      await this.finish(lease, 'COMPLETED', undefined, generated.dispatch.state, answer, generated.usage, emptyBundle);
+      return;
+    }
+    if (this.config.mode === 'GEMINI' && hasGroundedContent(generated.answer) && bundle.passages.length === 0) {
       await this.finish(lease, 'FAILED', 'PROVIDER_RESPONSE_INVALID', 'SENT', undefined, generated.usage);
       return;
     }
 
     const projectionBudget = Math.max(1, this.config.turnTimeoutMs - 1);
     const projectionSignal = timeoutSignal(signal, projectionBudget);
+    const finalContextSummary = resolvedContexts?.contexts.map((context) => ({ ref: context.ref, title: context.title.slice(0, 200),
+      providerDisposition: context.providerDisposition }));
     try {
-      await this.projectStoredAnswer({ answer: generated.answer, knowledgeBundle: bundle }, projectionSignal.signal);
-      await this.finish(lease, 'COMPLETED', undefined, generated.dispatch.state, generated.answer, generated.usage, bundle,
-        historyTruncated || generated.truncated === true);
+      const projected = await this.projectStoredAnswer({ answer: generated.answer, knowledgeBundle: bundle }, projectionSignal.signal,
+        actor, contextRefs, contextCitations);
+      if (hasGroundedContent(generated.answer) && projected.groundingStatus === 'SOURCE_UNAVAILABLE') throw operatorError('SOURCE_UNAVAILABLE', 503);
+      const answer = companionDraftAnswerSchema.parse({ ...generated.answer, actionDecision });
+      await this.finish(lease, 'COMPLETED', undefined, generated.dispatch.state, answer, generated.usage, bundle,
+        historyTruncated || generated.truncated === true, undefined, finalContextSummary);
     } catch {
       await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', generated.dispatch.state, undefined, generated.usage);
     } finally {

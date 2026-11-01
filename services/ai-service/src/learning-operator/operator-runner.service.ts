@@ -9,7 +9,7 @@ import { operatorGreetingLanguage, OperatorProviderError, compactOperatorCheckpo
 import { deriveOperatorCapabilityRequestId } from './ai-decision.provider.js';
 import { OperatorTaskService, appendOperatorTaskMessage, maskOperatorGoal, operatorJson, operatorError, lockOperatorTask, assertOperatorLease, type OperatorLease, type TaskActor } from './operator-task.service.js';
 import { stableOwnerCommandId, stableOwnerOperationId, type OperatorTools, type OperatorToolContext } from './operator-tools.js';
-import type { RemoteOperatorWriteBoundary } from './remote-operator-write.boundary.js';
+import { OwnerDispatchNotStartedError, type RemoteOperatorWriteBoundary } from './remote-operator-write.boundary.js';
 import type { RemoteOwnerClient } from '../owner/remote-owner.client.js';
 
 export interface DecisionProvider {
@@ -148,6 +148,7 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
         await this.finishReadback(actor, task, lease); return;
       }
       if (task.kind === 'ARCHIVE_CREATED_PLAN') { await this.prepareArchive(actor, task, lease); return; }
+      if ((task.payload as Record<string, unknown> | null)?.append) { await this.prepareAppend(actor, task, lease); return; }
       const checkpoint: Checkpoint = task.checkpoint as unknown as Checkpoint ?? {
         context: { actorId: actor.userId, taskId: task.id, traceId: actor.traceId, ownerControlEpoch: 1, nextProposalRevision: 1,
           observedRefs: [], observedSkills: {}, observedItems: [], readSkills: [], candidates: {} }, observations: [],
@@ -316,7 +317,12 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
       }
     } catch (error) {
       // Cancel/takeover already owns the row; an old worker cannot publish an error or outcome.
-      try { await this.release(lease, 'PARTIAL', { reason: (error as { code?: string }).code ?? 'UNAVAILABLE' }); } catch { /* Fenced worker. */ }
+      try {
+        if (error instanceof OwnerDispatchNotStartedError) {
+          await waitFor(1000, controller.signal);
+          await this.release(lease, 'APPLY_QUEUED');
+        } else await this.release(lease, 'PARTIAL', { reason: (error as { code?: string }).code ?? 'UNAVAILABLE' });
+      } catch { /* Fenced worker. */ }
     } finally { clearInterval(heartbeat); this.aborts.delete(lease.taskId); }
   }
 
@@ -504,6 +510,32 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
     await this.present(actor, task, lease, checkpoint, { kind: 'present', candidateId, reasonClaims: [] }, true);
   }
 
+  private async prepareAppend(actor: TaskActor, task: LearningOperatorTask, lease: OperatorLease) {
+    const payload = task.payload as Record<string, unknown>;
+    const append = payload.append as { planId: string; expectedRevision: number; skillRoadmapId: string };
+    const controls = task.controls as Record<string, unknown>;
+    const controlEpoch = Number(controls.ownerControlEpoch);
+    if (!Number.isSafeInteger(controlEpoch) || controlEpoch < 1) throw operatorError('INTEGRITY_FAILURE', 500);
+    const proposalRevision = await this.tasks.prisma.learningOperatorOperation.count({ where: { taskId: task.id } }) + 1;
+    const recipe = { commandId: stableOwnerCommandId(task.id, proposalRevision), mode: 'ADD_SKILL' as const, ...append };
+    const prepared = await this.owner.prepare({ taskId: task.id, operationId: stableOwnerOperationId(task.id, proposalRevision),
+      proposalRevision, expectedControlEpoch: controlEpoch, recipe }, { traceId: actor.traceId });
+    if (prepared.preview.kind !== 'ADD_SKILL' || prepared.preview.planId !== append.planId
+      || prepared.preview.revision !== append.expectedRevision || prepared.preview.skillRoadmapId !== append.skillRoadmapId) {
+      throw operatorError('INTEGRITY_FAILURE', 500);
+    }
+    const projection = { title: prepared.preview.title, status: 'ACTIVE', revision: prepared.preview.revision + 1, append: prepared.preview };
+    await this.tasks.prisma.$transaction(async tx => {
+      const row = await lockOperatorTask(tx, task.id); assertOperatorLease(row, lease);
+      const op = await tx.learningOperatorOperation.create({ data: { id: prepared.operationId, taskId: task.id, ownerId: actor.userId,
+        proposalRevision, kind: task.kind, planId: append.planId, payload: operatorJson(recipe), projection: operatorJson(projection),
+        commandId: prepared.commandId, recipeHash: prepared.recipeHash, effectiveHash: prepared.effectiveHash,
+        sourceFingerprint: prepared.sourceFingerprint, documentHash: prepared.documentHash, initStateHash: prepared.initStateHash } });
+      await tx.learningOperatorTask.update({ where: { id: task.id }, data: { currentOperationId: op.id } });
+    });
+    await this.release(lease, 'WAITING_CONFIRMATION');
+  }
+
   private async prepareArchive(actor: TaskActor, task: LearningOperatorTask, lease: OperatorLease) {
     const sourceId = (task.payload as Record<string, unknown>)?.sourceTaskId;
     const source = await this.tasks.get(actor, String(sourceId));
@@ -522,7 +554,7 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
       proposalRevision, expectedControlEpoch: controlEpoch, recipe }, { traceId: actor.traceId });
     if (prepared.preview.kind !== 'ARCHIVE') throw operatorError('INTEGRITY_FAILURE', 500);
     const projection = { planId: prepared.preview.planId, title: prepared.preview.title, revision: prepared.preview.revision,
-      status: prepared.preview.status, changesSinceCreate: prepared.preview.changesSinceCreate };
+      status: 'ARCHIVED', changesSinceCreate: prepared.preview.changesSinceCreate };
     await this.tasks.prisma.$transaction(async tx => {
       const row = await lockOperatorTask(tx, task.id); assertOperatorLease(row, lease);
       const op = await tx.learningOperatorOperation.create({ data: { id: prepared.operationId, taskId: task.id, ownerId: actor.userId,

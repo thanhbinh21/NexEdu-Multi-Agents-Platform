@@ -28,6 +28,7 @@ import {
 } from '@lms/nestjs-common';
 import {
   cancelCompanionTurnRequestSchema,
+  companionContextRefSchema,
   cancelOperatorTaskInputSchema,
   companionRoadmapActionRequestSchema,
   confirmOperatorTaskInputSchema,
@@ -41,6 +42,8 @@ import {
   startOperatorTaskInputSchema,
   type ApiResponse,
   type OwnerAdmission,
+  ownerControlAckSchema,
+  ownerInvalidateRequestSchema,
 } from '@lms/types';
 import { AgentAccountGuard } from '../auth/active-account.guard.js';
 import { readHeaderValue, type Request, type Response } from '../common/http.js';
@@ -74,6 +77,11 @@ function userIntentFor(actorId: string, taskId: string, requestId: string, purpo
     taskId,
   };
 }
+
+const operatorControlContextSchema = z.object({
+  taskId: z.string().uuid(), revision: z.number().int().positive(), status: z.string(), ownerControlEpoch: z.number().int().positive(),
+  operationId: z.string().uuid().nullable(), proposalRevision: z.number().int().positive().nullable(), operationStatus: z.string().nullable(),
+}).strict();
 
 function handleFacadeError(error: unknown, traceId: string): never {
   if (error instanceof HttpException) throw error;
@@ -133,6 +141,29 @@ export class LearningOperatorFacadeController {
     private readonly owners: AgentOwnerService,
   ) {}
 
+  private async controlContext(actor: FacadeActor, taskId: string) {
+    return operatorControlContextSchema.parse(await this.ai.request({
+      method: 'GET', path: `/internal/learning-operator/tasks/${encodeURIComponent(taskId)}/control-context`,
+      requestId: taskId, purpose: 'ai:operator:use', scope: 'ai:operator:use', actor,
+    }));
+  }
+
+  private async invalidateProposal(actor: FacadeActor, taskId: string,
+    input: { requestId: string; expectedTaskRevision: number }, action: 'FEEDBACK' | 'NEW_PROPOSAL') {
+    const context = await this.controlContext(actor, taskId);
+    if (context.revision !== input.expectedTaskRevision || !context.operationId || !context.proposalRevision || context.operationStatus !== 'DRAFT') return {};
+    const invalidation = ownerInvalidateRequestSchema.parse({ taskId, requestId: input.requestId, expectedTaskRevision: input.expectedTaskRevision,
+      operationId: context.operationId, proposalRevision: context.proposalRevision, action, controlEpoch: context.ownerControlEpoch });
+    const intent = userIntentFor(actor.userId, taskId, input.requestId, 'agent-owner:invalidate',
+      `/internal/agent-owner/tasks/${taskId}/invalidate`, invalidation);
+    const ownerAck = ownerControlAckSchema.parse(await this.owners.invalidate(intent, invalidation));
+    if (ownerAck.status !== 'INVALIDATED' || ownerAck.controlEpoch !== context.ownerControlEpoch + 1
+      || ownerAck.requestId !== input.requestId || ownerAck.action !== action || ownerAck.expectedTaskRevision !== input.expectedTaskRevision) {
+      throw new PersonalRoadmapError('STALE_PROPOSAL', 409, 'Đề xuất đã thay đổi. Hãy tải lại trạng thái trước khi tiếp tục.');
+    }
+    return { ownerAck, invalidation };
+  }
+
   @Get('capabilities')
   @Header('Cache-Control', 'private, no-store')
   async capabilities(@Req() req: Request, @Res() res: Response) {
@@ -186,7 +217,7 @@ export class LearningOperatorFacadeController {
         body: { input, rawAdmission: admission },
         actor,
       });
-      return res.status(201).json({ success: true, code: 201, message: 'Operator task started', data, trace_id: actor.traceId });
+      return res.status(202).json({ success: true, code: 202, message: 'Operator task started', data, trace_id: actor.traceId });
     } catch (error) {
       return handleFacadeError(error, actor.traceId);
     }
@@ -248,7 +279,7 @@ export class LearningOperatorFacadeController {
         body: parsedBody,
         actor,
       });
-      return res.status(200).json({ success: true, code: 200, message: 'Operator input received', data, trace_id: actor.traceId });
+      return res.status(202).json({ success: true, code: 202, message: 'Operator input received', data, trace_id: actor.traceId });
     } catch (error) {
       return handleFacadeError(error, actor.traceId);
     }
@@ -261,16 +292,17 @@ export class LearningOperatorFacadeController {
     try {
       const parsedId = z.string().uuid().parse(taskId);
       const parsedBody = sendOperatorMessageInputSchema.parse(body);
+      const ownerControl = await this.invalidateProposal(actor, parsedId, parsedBody, 'FEEDBACK');
       const data = await this.ai.request({
         method: 'POST',
         path: `/internal/learning-operator/tasks/${encodeURIComponent(parsedId)}/messages`,
         requestId: parsedBody.requestId,
         purpose: 'ai:operator:use',
         scope: 'ai:operator:use',
-        body: parsedBody,
+        body: { input: parsedBody, ...ownerControl },
         actor,
       });
-      return res.status(200).json({ success: true, code: 200, message: 'Operator message sent', data, trace_id: actor.traceId });
+      return res.status(202).json({ success: true, code: 202, message: 'Operator message sent', data, trace_id: actor.traceId });
     } catch (error) {
       return handleFacadeError(error, actor.traceId);
     }
@@ -292,7 +324,7 @@ export class LearningOperatorFacadeController {
         body: parsedBody,
         actor,
       });
-      return res.status(200).json({ success: true, code: 200, message: 'Operator task recovered', data, trace_id: actor.traceId });
+      return res.status(202).json({ success: true, code: 202, message: 'Operator task recovered', data, trace_id: actor.traceId });
     } catch (error) {
       return handleFacadeError(error, actor.traceId);
     }
@@ -305,16 +337,17 @@ export class LearningOperatorFacadeController {
     try {
       const parsedId = z.string().uuid().parse(taskId);
       const parsedBody = reviseOperatorProposalInputSchema.parse(body);
+      const ownerControl = await this.invalidateProposal(actor, parsedId, parsedBody, 'NEW_PROPOSAL');
       const data = await this.ai.request({
         method: 'POST',
         path: `/internal/learning-operator/tasks/${encodeURIComponent(parsedId)}/proposal`,
         requestId: parsedBody.requestId,
         purpose: 'ai:operator:use',
         scope: 'ai:operator:use',
-        body: parsedBody,
+        body: { input: parsedBody, ...ownerControl },
         actor,
       });
-      return res.status(200).json({ success: true, code: 200, message: 'Operator proposal revised', data, trace_id: actor.traceId });
+      return res.status(202).json({ success: true, code: 202, message: 'Operator proposal revised', data, trace_id: actor.traceId });
     } catch (error) {
       return handleFacadeError(error, actor.traceId);
     }
@@ -327,7 +360,13 @@ export class LearningOperatorFacadeController {
     try {
       const parsedId = z.string().uuid().parse(taskId);
       const parsedBody = confirmOperatorTaskInputSchema.parse(body);
-      const controlEpoch = (parsedBody as { controlEpoch?: number }).controlEpoch ?? 1;
+      const context = await this.controlContext(actor, parsedId);
+      if (context.operationId !== parsedBody.operationId || context.proposalRevision !== parsedBody.proposalRevision
+        || !['DRAFT', 'CONFIRMED', 'COMMITTED'].includes(context.operationStatus ?? '')
+        || context.operationStatus === 'DRAFT' && context.revision !== parsedBody.expectedTaskRevision) {
+        throw new PersonalRoadmapError('STALE_PROPOSAL', 409, 'Đề xuất đã thay đổi. Hãy tải lại trạng thái trước khi xác nhận.');
+      }
+      const controlEpoch = context.ownerControlEpoch;
       const confirmInput = { ...parsedBody, taskId: parsedId, controlEpoch };
       const intent = userIntentFor(actor.userId, parsedId, parsedBody.requestId, 'agent-owner:confirm', `/internal/agent-owner/tasks/${parsedId}/confirm`, confirmInput);
       const ownerAck = await this.owners.confirm(intent, confirmInput);
@@ -340,7 +379,7 @@ export class LearningOperatorFacadeController {
         body: { input: parsedBody, ownerAck },
         actor,
       });
-      return res.status(200).json({ success: true, code: 200, message: 'Operator task confirmed', data, trace_id: actor.traceId });
+      return res.status(202).json({ success: true, code: 202, message: 'Operator task confirmed', data, trace_id: actor.traceId });
     } catch (error) {
       return handleFacadeError(error, actor.traceId);
     }
@@ -353,20 +392,32 @@ export class LearningOperatorFacadeController {
     try {
       const parsedId = z.string().uuid().parse(taskId);
       const parsedBody = cancelOperatorTaskInputSchema.parse(body);
-      const controlEpoch = (parsedBody as { controlEpoch?: number }).controlEpoch ?? 1;
+      const context = await this.controlContext(actor, parsedId);
+      if (context.revision !== parsedBody.expectedTaskRevision) {
+        const data = await this.ai.request({ method: 'POST', path: `/internal/learning-operator/tasks/${encodeURIComponent(parsedId)}/cancel`,
+          requestId: parsedBody.requestId, purpose: 'ai:operator:use', scope: 'ai:operator:use', body: { input: parsedBody }, actor });
+        return res.status(200).json({ success: true, code: 200, message: 'Operator task cancelled', data, trace_id: actor.traceId });
+      }
+      const controlEpoch = context.ownerControlEpoch;
       const cancelInput = { ...parsedBody, taskId: parsedId, controlEpoch, action: 'CANCEL' as const };
+      const invalidation = ownerInvalidateRequestSchema.parse(cancelInput);
       const intent = userIntentFor(actor.userId, parsedId, parsedBody.requestId, 'agent-owner:invalidate', `/internal/agent-owner/tasks/${parsedId}/invalidate`, cancelInput);
-      const ownerAck = await this.owners.invalidate(intent, cancelInput);
+      const ownerAck = ownerControlAckSchema.parse(await this.owners.invalidate(intent, invalidation));
+      if (ownerAck.requestId !== parsedBody.requestId || ownerAck.action !== 'CANCEL'
+        || ownerAck.expectedTaskRevision !== parsedBody.expectedTaskRevision
+        || ownerAck.controlEpoch !== (ownerAck.status === 'COMMITTED' ? controlEpoch : controlEpoch + 1)) {
+        throw new PersonalRoadmapError('STALE_TASK', 409, 'Tác vụ đã thay đổi. Hãy tải lại rồi thử lại.');
+      }
       const data = await this.ai.request({
         method: 'POST',
         path: `/internal/learning-operator/tasks/${encodeURIComponent(parsedId)}/cancel`,
         requestId: parsedBody.requestId,
         purpose: 'ai:operator:use',
         scope: 'ai:operator:use',
-        body: { input: parsedBody, ownerAck },
+        body: { input: parsedBody, ownerAck, invalidation },
         actor,
       });
-      return res.status(200).json({ success: true, code: 200, message: 'Operator task cancelled', data, trace_id: actor.traceId });
+      return res.status(202).json({ success: true, code: 202, message: 'Operator task cancelled', data, trace_id: actor.traceId });
     } catch (error) {
       return handleFacadeError(error, actor.traceId);
     }
@@ -380,6 +431,20 @@ export class LearningCompanionFacadeController {
     private readonly ai: AgentAiClient,
     private readonly owners: AgentOwnerService,
   ) {}
+
+  @Post('contexts/resolve')
+  @Header('Cache-Control', 'private, no-store')
+  async resolveContexts(@Req() req: Request, @Res() res: Response, @Body() body: unknown) {
+    const actor = actorFrom(req);
+    try {
+      const input = z.object({ refs: z.array(companionContextRefSchema).min(1).max(3) }).strict().parse(body);
+      const data = await this.ai.request({ method: 'POST', path: '/internal/learning-companion/contexts/resolve',
+        requestId: randomUUID(), purpose: 'ai:companion:use', scope: 'ai:companion:use', body: input, actor });
+      return res.status(200).json({ success: true, code: 200, message: 'Đã kiểm tra nguồn học tập.', data, trace_id: actor.traceId });
+    } catch (error) {
+      return handleFacadeError(error, actor.traceId);
+    }
+  }
 
   @Get('capabilities')
   @Header('Cache-Control', 'private, no-store')
@@ -524,7 +589,7 @@ export class LearningCompanionFacadeController {
         body: input,
         actor,
       });
-      return res.status(201).json({ success: true, code: 201, message: 'Companion turn created', data, trace_id: actor.traceId });
+      return res.status(202).json({ success: true, code: 202, message: 'Companion turn created', data, trace_id: actor.traceId });
     } catch (error) {
       return handleFacadeError(error, actor.traceId);
     }
@@ -597,21 +662,8 @@ export class LearningCompanionFacadeController {
     try {
       const parsedConvId = z.string().uuid().parse(conversationId);
       const input = companionRoadmapActionRequestSchema.parse(body);
-      if ('recovery' in input) {
-        const data = await this.ai.request({
-          method: 'POST',
-          path: `/internal/learning-companion/conversations/${encodeURIComponent(parsedConvId)}/actions/roadmap/recover`,
-          requestId: input.requestId,
-          purpose: 'ai:companion:use',
-          scope: 'ai:companion:use',
-          body: input,
-          actor,
-        });
-        return res.status(200).json({ success: true, code: 200, message: 'Companion roadmap action recovered', data, trace_id: actor.traceId });
-      }
-
       // Step 1: Prepare action turn on AI Service
-      const prep = await this.ai.request<{
+      type PreparedAction = {
         actorId: string;
         conversationId: string;
         turnId: string;
@@ -619,15 +671,19 @@ export class LearningCompanionFacadeController {
         taskId: string;
         taskRequestHash: string;
         consent: { termsVersion: string; profileVersion: string; accepted: boolean };
-      }>({
+      };
+      const prep = await this.ai.request<PreparedAction | { conversationId: string; turnId: string; taskId: string; revision: number }>({
         method: 'POST',
-        path: `/internal/learning-companion/conversations/${encodeURIComponent(parsedConvId)}/actions/roadmap/prepare`,
+        path: `/internal/learning-companion/conversations/${encodeURIComponent(parsedConvId)}/actions/roadmap/${'recovery' in input ? 'recover' : 'prepare'}`,
         requestId: input.requestId,
         purpose: 'ai:companion:use',
         scope: 'ai:companion:use',
         body: input,
         actor,
       });
+      if (!('taskRequestHash' in prep)) {
+        return res.status(202).json({ success: true, code: 202, message: 'Đã khôi phục yêu cầu tạo lộ trình.', data: prep, trace_id: actor.traceId });
+      }
 
       // Step 2: Admit task fence on Learning Owner
       const admissionPayload = {
@@ -655,7 +711,7 @@ export class LearningCompanionFacadeController {
         body: { requestId: prep.requestId, rawAdmission: admission },
         actor,
       });
-      return res.status(201).json({ success: true, code: 201, message: 'Companion roadmap action bound', data, trace_id: actor.traceId });
+      return res.status(202).json({ success: true, code: 202, message: 'Companion roadmap action bound', data, trace_id: actor.traceId });
     } catch (error) {
       return handleFacadeError(error, actor.traceId);
     }

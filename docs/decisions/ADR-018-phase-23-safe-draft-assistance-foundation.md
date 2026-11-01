@@ -79,6 +79,10 @@ Manual authoring và publish Phase 22 không bị phụ thuộc migration/provid
 
 P6.1/P6.2 được nghiệm thu trong development bằng 90/90 Course focused tests, Course/Web builds, Prisma validation, Playwright MCP trên owner flows và Browser → Kong → Course API trên development DB. Mixed metadata Apply ghi Course title và tên Chapter hiện có trong cùng revision; CAS stale, exact replay và same-key/different-selection được kiểm chứng riêng. Kill switch thật trả mode disabled, từ chối create và giữ nguyên proposal count. Plan 3 tiếp tục **TECHNICAL ACCEPTANCE PARTIAL** ngoài các dependency liên quan đã kiểm chứng; provider evaluation/API calls trong P6.3 vẫn cần authorization riêng. **HUMAN VALIDATION PENDING.** Historical benchmark phía dưới không cấp quyền provider cho metadata.
 
+## G1 provider ownership amendment — 2026-10-30
+
+Provider transport, credential lookup, routing, Redis quota and durable provider request/attempt usage now belong to independent AI Service and its own Neon database. Course retains input/source-rights validation, proposals, explicit Apply, CAS and publish decisions. Learning metadata endpoint remains a keyless compatibility proxy; neither caller owns a fallback provider key. This changes the transport topology, not Creator consent, source-use, domain validation or benchmark/promotion gates. See [ADR-001 G1 amendment](ADR-001-consolidate-ai-into-learning-service.md#g1-topology-amendment--2026-10-30) and [Final Review & Closure](../testing/G1-FINAL-REVIEW-CLOSURE-2026-10-30.md). Current G1 disposition is **PARTIAL**; no production/provider-money/phase authorization follows.
+
 ## Frozen benchmark boundary — migrated 2026-10-02
 
 Historical P23-01/P23-03 protocol `p23-01-freeze-2026-09-20`: 24 cases (16 development + 8 held-out), 3 repeats mỗi held-out, 8 negative cases; cùng claim/source/rubric với manual/template baseline. Rubric correctness/source support/alignment/clarity/usefulness, mỗi chiều 0–2. Report mọi run, không best-of-three; source/prompt/schema/model/run/reviewer lineage bắt buộc, không PII/submission/secret/answer key.

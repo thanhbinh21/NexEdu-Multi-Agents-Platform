@@ -6,6 +6,7 @@ import {
   operatorReasonClaimSchema,
   operatorTaskKindSchema,
   operatorTaskStatusSchema,
+  ownerPreparedProposalSchema,
   validatePersonalRoadmapDocument,
   type OperatorTaskMessage,
   type OperatorTaskOutcome,
@@ -65,7 +66,10 @@ export function operatorTaskView(
   const executionMode = databaseEnum(operatorExecutionModeSchema, task.executionMode);
   const checkpoint = record(task.checkpoint) ? task.checkpoint : undefined;
   const payload = record(task.payload) ? task.payload : undefined;
-  const projection = op && record(op.projection) ? op.projection : undefined;
+  const rawProjection = op && record(op.projection) ? op.projection : undefined;
+  // Older archive rows persisted the owner's current ACTIVE snapshot instead of the desired post-confirm state.
+  const projection = rawProjection && kind === 'ARCHIVE_CREATED_PLAN' && rawProjection.status === 'ACTIVE'
+    ? { ...rawProjection, status: 'ARCHIVED' } : rawProjection;
   const recipe = op && record(op.payload) ? op.payload : undefined;
   const observations = Array.isArray(checkpoint?.observations) ? checkpoint.observations : [];
   const conversation = Array.isArray(checkpoint?.conversation) ? checkpoint.conversation.flatMap((entry) =>
@@ -95,6 +99,11 @@ export function operatorTaskView(
     operationStatus: databaseEnum(operatorOperationStatusSchema, op.status),
     ...(typeof projection.title === 'string' ? { title: projection.title } : {}),
     ...(typeof projection.status === 'string' ? { status: projection.status } : {}),
+    ...(projection.append !== undefined ? (() => {
+      const parsed = ownerPreparedProposalSchema.shape.preview.safeParse(projection.append);
+      if (!parsed.success || parsed.data.kind !== 'ADD_SKILL') throw operatorError('INTEGRITY_FAILURE', 500);
+      return { append: parsed.data };
+    })() : {}),
     ...(typeof projection.sourceRoadmapId === 'string' || projection.sourceRoadmapId === null ? { sourceRoadmapId: projection.sourceRoadmapId } : {}),
     ...(projection.document !== undefined && validatePersonalRoadmapDocument(projection.document).errors.length === 0
       ? { document: projection.document as unknown as PersonalRoadmapDocument } : {}),
