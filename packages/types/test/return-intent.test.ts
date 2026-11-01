@@ -32,7 +32,7 @@ describe('return intent policy', () => {
     '/courses/free-api/resources/course-version-v3?resourceKey=resource%2Ffile%20%E2%9C%93',
     '/learn/123e4567-e89b-12d3-a456-426614174000?creatorResourceKey=resource-file-1&creatorVersionId=course-v3',
     '/learn/123e4567-e89b-12d3-a456-426614174000?creatorResourceKey=resource%2Ffile%20%E2%9C%93&creatorVersionId=course-v3',
-    '/dashboard/courses?tab=active',
+    '/dashboard/creator-paths?tab=active',
     '/dashboard/support?courseId=course-1',
     '/dashboard/qa?ticketId=ticket-1',
     '/support?subject=Learning%20Path',

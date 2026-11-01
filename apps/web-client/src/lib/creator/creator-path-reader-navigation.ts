@@ -100,8 +100,8 @@ export function getCreatorPathContentLessonHref(
   const lessonId = entry.lessonKey?.startsWith('lesson:')
     ? entry.lessonKey.slice('lesson:'.length)
     : entry.lessonKey;
-  if (!lessonId) return null;
-  return `/learn/${encodeURIComponent(entry.contentId)}/lesson/${encodeURIComponent(lessonId)}?creatorVersionId=${encodeURIComponent(courseVersionId)}`;
+  const lessonPath = lessonId ? `/lesson/${encodeURIComponent(lessonId)}` : '';
+  return `/learn/${encodeURIComponent(entry.contentId)}${lessonPath}?creatorVersionId=${encodeURIComponent(courseVersionId)}`;
 }
 
 export function resolveCreatorPathReaderNavigation(
@@ -121,9 +121,6 @@ export function resolveCreatorPathReaderNavigation(
       return true;
     })
     .map((entry) => {
-      const lessonId = entry.lessonKey?.startsWith('lesson:')
-        ? entry.lessonKey.slice('lesson:'.length)
-        : entry.lessonKey;
       const enrolledVersionId = ownedContentVersions[entry.contentId];
       const href = enrolledVersionId
         ? getCreatorPathContentLessonHref(entry, enrolledVersionId) ?? entry.href

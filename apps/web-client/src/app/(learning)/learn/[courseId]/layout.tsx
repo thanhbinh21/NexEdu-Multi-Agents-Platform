@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button';
 import { useAppSelector } from '@/lib/redux/hooks';
 import { cn } from '@/lib/utils';
 import { normalizeReturnIntent, withNestedReturnIntent, withReturnIntent } from '@/lib/return-intent';
+import { parseCreatorPathReturnContext } from '@/lib/creator/creator-path-reader-navigation';
 
 type AccessFailure = 'NOT_ENROLLED' | 'REVOKED' | 'VERSION_CONFLICT' | 'OTHER';
 
@@ -19,6 +20,8 @@ export default function LearnLayout({ children }: { children: React.ReactNode })
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const origin = normalizeReturnIntent(searchParams.get('returnTo'));
+  const creatorPathReturnContext = parseCreatorPathReturnContext(origin);
+  const creatorPathReturnHref = creatorPathReturnContext ? origin : null;
   const creatorPathId = searchParams.get('creatorPathId') || undefined;
   const rawCreatorPathRevision = searchParams.get('creatorPathRevision');
   const creatorPathRevision = rawCreatorPathRevision !== null && /^\d{1,10}$/.test(rawCreatorPathRevision)
@@ -32,7 +35,7 @@ export default function LearnLayout({ children }: { children: React.ReactNode })
     ? `/learn/${courseId}/lesson/${currentLesson[2]}`
     : `/learn/${courseId}`;
   const learnHref = withNestedReturnIntent(learnPath, origin);
-  const courseListHref = withNestedReturnIntent('/creator-paths', origin);
+  const courseListHref = creatorPathReturnHref ?? withNestedReturnIntent('/creator-paths', origin);
   const { isAuthenticated, isLoading: authLoading } = useAppSelector((state) => state.auth);
 
   const [data, setData] = useState<LearnDataDto | null>(null);
@@ -188,11 +191,11 @@ export default function LearnLayout({ children }: { children: React.ReactNode })
         </div>
         {publicCourse ? (
           <Button asChild className="rounded-xl px-8 py-6 text-base font-bold shadow-lg shadow-primary/20">
-            <Link href={withNestedReturnIntent(
+            <Link href={creatorPathReturnHref ?? withNestedReturnIntent(
               publicCourse.slug ? `/courses/${encodeURIComponent(publicCourse.slug)}` : '/creator-paths',
               origin,
             )}>
-              {publicCourse.price === 0
+              {creatorPathReturnHref ? 'Quay lại lộ trình Creator' : publicCourse.price === 0
                 ? 'Xem khóa học và ghi danh miễn phí'
                 : typeof publicCourse.price === 'number'
                   ? 'Xem giá và tiếp tục thanh toán'
@@ -228,7 +231,7 @@ export default function LearnLayout({ children }: { children: React.ReactNode })
           <p className="text-sm font-medium text-muted-foreground">Bạn cần đăng ký khóa học trước khi bắt đầu học.</p>
         </div>
         <Button asChild className="rounded-xl px-8 py-6 text-base font-bold shadow-lg shadow-primary/20">
-          <Link href={withNestedReturnIntent(`/courses/${data.course.slug}`, origin)}>Xem khóa học và tiếp tục đăng ký</Link>
+          <Link href={creatorPathReturnHref ?? withNestedReturnIntent(`/courses/${data.course.slug}`, origin)}>{creatorPathReturnHref ? 'Quay lại lộ trình Creator' : 'Xem khóa học và tiếp tục đăng ký'}</Link>
         </Button>
       </div>
     );
@@ -238,9 +241,9 @@ export default function LearnLayout({ children }: { children: React.ReactNode })
     <div className="glass-page flex h-screen overflow-hidden text-foreground">
       <aside className="glass-panel glass-shell-panel hidden w-[320px] shrink-0 flex-col border-r border-white/60 bg-white/75 backdrop-blur-md lg:flex">
         <div className="flex items-center gap-3 border-b border-white/60 px-4 py-3 bg-white/40">
-          <Link href={withNestedReturnIntent(`/courses/${data.course.slug}`, origin)} className="flex items-center gap-2 text-xs font-semibold text-muted-foreground transition-colors hover:text-foreground">
+          <Link href={creatorPathReturnHref ?? withNestedReturnIntent(`/courses/${data.course.slug}`, origin)} className="flex items-center gap-2 text-xs font-semibold text-muted-foreground transition-colors hover:text-foreground">
             <ArrowLeft className="size-4" />
-            Quay lại khóa học
+            {creatorPathReturnHref ? 'Quay lại lộ trình Creator' : 'Quay lại khóa học'}
           </Link>
         </div>
         <div className="border-b border-white/60 px-4 py-3 bg-white/30">

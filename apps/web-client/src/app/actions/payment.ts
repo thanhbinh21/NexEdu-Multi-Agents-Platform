@@ -111,6 +111,6 @@ export async function continuePaymentAction(orderId: string) {
 }
 
 /** Lich su order cua user hien tai. */
-export async function getMyOrdersAction() {
-  return callApi<OrderDto[]>(`/payment/api/orders/my`, { method: 'GET' }, true);
+export async function getMyOrdersAction(expectedUserId?: string) {
+  return callApi<OrderDto[]>(`/payment/api/orders/my`, { method: 'GET' }, true, undefined, expectedUserId);
 }

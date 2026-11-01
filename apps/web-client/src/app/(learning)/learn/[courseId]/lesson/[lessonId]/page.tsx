@@ -375,7 +375,9 @@ export default function LessonPage() {
 
   const closeContentReader = () => {
     const fallback = data?.course.slug
-      ? `/courses/${encodeURIComponent(data.course.slug)}?readerReturnFocus=1`
+      ? creatorPathReturnContext
+        ? `/creator-paths/${encodeURIComponent(creatorPathReturnContext.slug)}`
+        : `/courses/${encodeURIComponent(data.course.slug)}?readerReturnFocus=1`
       : '/creator-paths';
     router.push(origin || fallback);
   };
@@ -430,7 +432,7 @@ export default function LessonPage() {
           <Link href={withNestedReturnIntent('/dashboard?resume=goal', origin)}>
             <Button variant="outline" className="rounded-xl">Quay lại lộ trình</Button>
           </Link>
-          <Link href="/dashboard/courses">
+          <Link href="/dashboard/creator-paths">
             <Button variant="ghost" className="rounded-xl">Về khóa học của tôi</Button>
           </Link>
         </div>
@@ -753,7 +755,9 @@ export default function LessonPage() {
               ) : null}
               {isCompleted && !nextNavigation && (
                 <Button asChild className="h-auto rounded-xl px-4 py-3 text-xs font-semibold shadow-md shadow-primary/20">
-                  <Link href={origin || withNestedReturnIntent(`/courses/${encodeURIComponent(data.course.slug)}`, null)}>
+                  <Link href={origin || (creatorPathReturnContext
+                    ? `/creator-paths/${encodeURIComponent(creatorPathReturnContext.slug)}`
+                    : withNestedReturnIntent(`/courses/${encodeURIComponent(data.course.slug)}`, null))}>
                     {hasCreatorPathNavigation ? 'Về lộ trình' : 'Về danh sách'}
                   </Link>
                 </Button>

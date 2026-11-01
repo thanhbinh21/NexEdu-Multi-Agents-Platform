@@ -20,6 +20,7 @@ const nextConfig: NextConfig = {
   },
   async redirects() {
     return [
+      { source: '/dashboard/courses', destination: '/dashboard/creator-paths', permanent: true },
       { source: '/dashboard/paths', destination: '/learning-packs', permanent: false },
       { source: '/dashboard/roadmaps', destination: '/roadmaps', permanent: false },
       { source: '/dashboard/my-roadmaps', destination: '/my-roadmaps', permanent: false },

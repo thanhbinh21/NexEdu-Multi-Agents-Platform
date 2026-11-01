@@ -109,7 +109,7 @@ export function resolveNotificationTarget(notification: NotificationTargetInput,
   if (notification.type === 'CERTIFICATE_ISSUED' && certificateNumber) return `/certificates/${encodeURIComponent(certificateNumber)}`;
   if (notification.type === 'CERTIFICATE_ISSUED') return '/dashboard/certificates';
   if (notification.type === 'ENROLLMENT_CREATED' && courseId) return `/learn/${encodeURIComponent(courseId)}`;
-  if (notification.type === 'ENROLLMENT_CREATED') return '/dashboard/courses';
+  if (notification.type === 'ENROLLMENT_CREATED') return '/dashboard/creator-paths';
   if ((notification.type === 'COURSE_COMPLETED' || notification.type === 'LESSON_COMPLETED') && courseId) {
     return `/learn/${encodeURIComponent(courseId)}`;
   }

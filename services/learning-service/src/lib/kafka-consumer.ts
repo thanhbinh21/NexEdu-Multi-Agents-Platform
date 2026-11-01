@@ -425,6 +425,7 @@ export async function handleCreatorPathOrderCompletedEvent(
             pathRevision: validated.path_revision,
             pathFingerprint: validated.path_fingerprint,
             sourceOrderId: validated.order_id,
+            pathTitle: validated.path_title,
             learningMode: validated.learning_mode ?? 'FREE',
             contentOrder: validated.content_order ?? validated.entries.map((entry) => entry.content_id),
             entries: manifestEntries,

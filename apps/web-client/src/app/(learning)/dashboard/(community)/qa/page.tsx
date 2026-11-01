@@ -157,7 +157,7 @@ export default function DashboardQaPage() {
               title="Chưa có thread phù hợp"
               description="Bạn có thể đặt câu hỏi trực tiếp ngay trong từng bài giảng của khóa học."
               actionLabel="Xem khóa học của tôi"
-              actionHref="/dashboard/courses"
+              actionHref="/dashboard/creator-paths"
             />
           ) : (
             <div className="space-y-3">

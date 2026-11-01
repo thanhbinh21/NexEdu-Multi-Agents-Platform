@@ -46,8 +46,8 @@ export async function OrderHistory() {
         variant="workspace"
         actions={
           <Button asChild variant="outline" className="rounded-xl font-bold bg-white/70 shadow-xs">
-            <Link href="/dashboard/courses">
-              Khóa học của tôi
+            <Link href="/dashboard/creator-paths">
+              Lộ trình Creator của tôi
               <ArrowRight className="ml-2 size-4" />
             </Link>
           </Button>
