@@ -676,23 +676,40 @@ export async function registerFreeCreatorPathAction(pathId: string, requestKey: 
   );
 }
 
-export async function getLearnerCreatorPathManifestAction(pathId: string, pathRevision?: number) {
-  return callApi<{
-    id: string;
-    pathId: string;
-    pathRevision: number;
-    pathFingerprint: string;
-    sourceOrderId: string | null;
-    manifest: Record<string, unknown>;
-    learningMode: 'FREE' | 'SEQUENTIAL';
-    contentOrder: string[];
-    completedContentIds: string[];
-    unlockedContentIds: string[];
-    createdAt: string;
-  }>(
+export interface LearnerCreatorPathManifestDto {
+  id: string;
+  pathId: string;
+  pathRevision: number;
+  pathFingerprint: string;
+  sourceOrderId: string | null;
+  pathTitle?: string;
+  pathSlug?: string;
+  manifest: Record<string, unknown>;
+  learningMode: 'FREE' | 'SEQUENTIAL';
+  contentOrder: string[];
+  completedContentIds: string[];
+  unlockedContentIds: string[];
+  entitledContentIds?: string[];
+  createdAt: string;
+}
+
+export async function getMyLearnerCreatorPathManifestsAction(expectedUserId?: string) {
+  return callApi<LearnerCreatorPathManifestDto[]>(
+    `${LEARNING_API_PREFIX}/creator-paths/my/manifests`,
+    { method: 'GET' },
+    true,
+    undefined,
+    expectedUserId,
+  );
+}
+
+export async function getLearnerCreatorPathManifestAction(pathId: string, pathRevision?: number, expectedUserId?: string) {
+  return callApi<LearnerCreatorPathManifestDto>(
     `${LEARNING_API_PREFIX}/creator-paths/${encodeURIComponent(pathId)}/manifest${pathRevision === undefined ? '' : `?pathRevision=${pathRevision}`}`,
     { method: 'GET' },
     true,
+    undefined,
+    expectedUserId,
   );
 }
 

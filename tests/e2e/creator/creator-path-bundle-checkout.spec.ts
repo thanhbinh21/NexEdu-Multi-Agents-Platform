@@ -329,8 +329,8 @@ test('one development Creator Path order unlocks and navigates its unique pinned
       expect(learningPage.url()).not.toBe(firstReaderUrl);
       expect(readerErrors).toEqual([]);
 
-      await learningPage.goto('/dashboard/courses');
-      await expect(learningPage.getByRole('heading', { name: 'Khóa học của tôi' })).toBeVisible();
+      await learningPage.goto('/dashboard/creator-paths');
+      await expect(learningPage.getByRole('heading', { name: 'Lộ trình Creator của tôi' })).toBeVisible();
       const continueFirstContent = learningPage.locator(`a[href^="/learn/${checkoutContent[0].id}?"]`).first();
       await expect(continueFirstContent).toBeVisible();
       await continueFirstContent.click();

@@ -16,7 +16,7 @@ const ROUTE_LABELS: Record<string, string> = {
   '/dashboard/overview': 'Tổng quan học tập',
   '/dashboard/roadmaps': 'Khám phá lộ trình',
   '/dashboard/my-roadmaps': 'Lộ trình của tôi',
-  '/dashboard/courses': 'Khóa học đã sở hữu',
+  '/dashboard/creator-paths': 'Lộ trình Creator đã mở khóa',
   '/dashboard/activity': 'Tiến trình & hoạt động',
   '/dashboard/certificates': 'Chứng chỉ của tôi',
   '/dashboard/qa': 'Hỏi đáp học tập',
@@ -33,8 +33,8 @@ export function DashboardBreadcrumb() {
       ? 'Khám phá lộ trình'
       : pathname.startsWith('/dashboard/my-roadmaps')
       ? 'Lộ trình của tôi'
-      : pathname.startsWith('/dashboard/courses')
-      ? 'Khóa học đã sở hữu'
+      : pathname.startsWith('/dashboard/creator-paths')
+      ? 'Lộ trình Creator đã mở khóa'
       : pathname.startsWith('/dashboard/qa')
       ? 'Hỏi đáp học tập'
       : pathname.startsWith('/dashboard/support')

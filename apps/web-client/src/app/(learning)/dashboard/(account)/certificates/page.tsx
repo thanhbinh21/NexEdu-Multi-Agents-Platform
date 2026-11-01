@@ -134,7 +134,7 @@ export default function CertificatesPage() {
         variant="workspace"
         actions={
           <Button asChild variant="outline" className="min-h-11 rounded-xl bg-white/70 font-semibold">
-            <Link href="/dashboard/courses">Xem khóa học của tôi</Link>
+            <Link href="/dashboard/creator-paths">Xem lộ trình Creator của tôi</Link>
           </Button>
         }
       />

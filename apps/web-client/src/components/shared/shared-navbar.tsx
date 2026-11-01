@@ -88,7 +88,7 @@ export function SharedNavbar() {
       { label: 'Hồ sơ & cài đặt', href: '/profile', icon: Settings },
     ];
     if (isLearner) {
-      links.splice(1, 0, { label: 'Khóa học của tôi', href: '/dashboard/courses', icon: BookOpen });
+      links.splice(1, 0, { label: 'Lộ trình Creator của tôi', href: '/dashboard/creator-paths', icon: BookOpen });
       links.splice(3, 0,
         { label: 'Chứng chỉ', href: '/dashboard/certificates', icon: Award },
         { label: 'Lịch sử đơn hàng', href: '/dashboard/orders', icon: Wallet },

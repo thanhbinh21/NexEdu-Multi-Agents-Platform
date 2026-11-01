@@ -108,17 +108,23 @@ export function CreatorLearningPathPublicDetail({ slug }: { slug: string }) {
     ? path.stages.flatMap((stage) => stage.entries)
       .flatMap((entry) => entry.kind === 'CONTENT' && entry.contentId ? [entry.contentId] : [])
     : [];
-  const hasFullPathAccess = pathContentIds.length > 0 && pathContentIds.every((contentId) => enrolledContentIds.includes(contentId));
+  const registeredPathContentIds = enrollmentProgress?.contentOrder ?? pathContentIds;
+  const hasFullPathAccess = registeredPathContentIds.length > 0
+    && registeredPathContentIds.every((contentId) => enrolledContentIds.includes(contentId));
   const completedContentIds = new Set(enrollmentProgress?.completedContentIds ?? []);
+  const pathContentEntries = path?.schemaVersion === 2 ? path.stages.flatMap((stage) => stage.entries) : [];
   const firstEnrolledContent = path?.schemaVersion === 2
-    ? path.stages.flatMap((stage) => stage.entries)
-      .find((entry) => entry.kind === 'CONTENT'
+    ? pathContentEntries.find((entry) => entry.kind === 'CONTENT'
         && entry.contentId
         && enrolledContentIds.includes(entry.contentId)
         && !completedContentIds.has(entry.contentId)
         && entry.availability === 'AVAILABLE'
-        && entry.lessonKey
         && entry.courseVersionId)
+      ?? (hasFullPathAccess ? pathContentEntries.find((entry) => entry.kind === 'CONTENT'
+        && entry.contentId
+        && enrolledContentIds.includes(entry.contentId)
+        && entry.availability === 'AVAILABLE'
+        && entry.courseVersionId) : undefined)
     : undefined;
   const firstEnrolledContentHref = firstEnrolledContent
     ? getCreatorPathContentLessonHref(
@@ -140,6 +146,19 @@ export function CreatorLearningPathPublicDetail({ slug }: { slug: string }) {
     entryId,
     ...(path && accessReady && enrollmentProgress ? { pathId: path.id, pathRevision: enrollmentProgress.pathRevision } : {}),
   });
+  const hrefForEntry = (entry: CreatorLearningPathPublicDto['stages'][number]['entries'][number], view: 'graph' | 'sections') => {
+    const learnedVersionId = entry.kind === 'CONTENT' && entry.contentId
+      ? enrolledContentVersions[entry.contentId]
+      : null;
+    const readerHref = learnedVersionId ? getCreatorPathContentLessonHref(entry, learnedVersionId) : null;
+    const destination = readerHref ?? entry.href;
+    if (!destination) return '#';
+    const context = contextForEntry(entry.id, view);
+    return withCreatorPathReturnContext(destination, {
+      ...context,
+      ...(entry.kind !== 'CONTENT' ? { pathId: undefined, pathRevision: undefined } : {}),
+    });
+  };
   const isSequentiallyLocked = (entry: { kind: string; contentId?: string }) => Boolean(
     accessReady
     && enrollmentProgress?.learningMode === 'SEQUENTIAL'
@@ -314,7 +333,7 @@ export function CreatorLearningPathPublicDetail({ slug }: { slug: string }) {
                 </div>
                 <div className="flex w-full shrink-0 flex-col gap-2 sm:w-auto sm:flex-row">
                   {learningHref && <Button asChild className="w-full sm:w-auto"><Link href={learningHref} target="_blank" rel="noreferrer"><BookOpen className="mr-2 size-4" aria-hidden="true" />Vào học</Link></Button>}
-                  {(!learningHref || !hasFullPathAccess) && <Button variant={learningHref ? 'outline' : 'default'} className="w-full sm:w-auto" onClick={() => { void prepareCheckout(); }}>{learningHref ? 'Mở khóa phần còn lại' : purchaseLabel}</Button>}
+                  {!hasFullPathAccess && <Button variant={learningHref ? 'outline' : 'default'} className="w-full sm:w-auto" onClick={() => { void prepareCheckout(); }}>{learningHref ? 'Mở khóa phần còn lại' : purchaseLabel}</Button>}
                 </div>
               </div>
           {freeContent?.href && <Link
@@ -392,7 +411,7 @@ export function CreatorLearningPathPublicDetail({ slug }: { slug: string }) {
                                 {entry.reason && <p className="mt-1 text-xs text-amber-800">{entry.reason}</p>}
                               </div>
                             </div>
-                            {entry.availability === 'UNAVAILABLE' || !entry.href ? <span className="inline-flex shrink-0 items-center gap-2 text-sm text-muted-foreground"><LockKeyhole className="size-4" aria-hidden="true" />Hiện chưa khả dụng</span> : entry.access === 'EXTERNAL' ? <a className="inline-flex min-h-10 shrink-0 items-center justify-center rounded-xl border border-border bg-background px-4 py-2 text-sm font-semibold transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" href={entry.href} target="_blank" rel="noreferrer">Mở tài liệu <ExternalLink className="ml-2 size-4" aria-hidden="true" /></a> : isSequentiallyLocked(entry) ? <span className="inline-flex shrink-0 items-center gap-2 text-sm text-muted-foreground" aria-label="Content đang khóa theo tiến độ lộ trình"><LockKeyhole className="size-4" aria-hidden="true" />Hoàn thành bài trước để mở</span> : <Button asChild size="sm" className="min-h-10 shrink-0 rounded-xl px-4 shadow-sm"><Link id={`creator-path-entry-${entry.id}`} href={withCreatorPathReturnContext(entry.href, { ...contextForEntry(entry.id, 'graph'), ...(entry.kind !== 'CONTENT' ? { pathId: undefined, pathRevision: undefined } : {}) })} target={entry.kind === 'CONTENT' ? '_blank' : undefined} rel={entry.kind === 'CONTENT' ? 'noreferrer' : undefined}>{entry.kind === 'CONTENT' ? 'Học' : 'Mở nội dung'} <ExternalLink className="ml-2 size-4" aria-hidden="true" /></Link></Button>}
+                            {entry.availability === 'UNAVAILABLE' || !entry.href ? <span className="inline-flex shrink-0 items-center gap-2 text-sm text-muted-foreground"><LockKeyhole className="size-4" aria-hidden="true" />Hiện chưa khả dụng</span> : entry.access === 'EXTERNAL' ? <a className="inline-flex min-h-10 shrink-0 items-center justify-center rounded-xl border border-border bg-background px-4 py-2 text-sm font-semibold transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" href={entry.href} target="_blank" rel="noreferrer">Mở tài liệu <ExternalLink className="ml-2 size-4" aria-hidden="true" /></a> : isSequentiallyLocked(entry) ? <span className="inline-flex shrink-0 items-center gap-2 text-sm text-muted-foreground" aria-label="Content đang khóa theo tiến độ lộ trình"><LockKeyhole className="size-4" aria-hidden="true" />Hoàn thành bài trước để mở</span> : <Button asChild size="sm" className="min-h-10 shrink-0 rounded-xl px-4 shadow-sm"><Link id={`creator-path-entry-${entry.id}`} href={hrefForEntry(entry, 'graph')} target={entry.kind === 'CONTENT' ? '_blank' : undefined} rel={entry.kind === 'CONTENT' ? 'noreferrer' : undefined}>{entry.kind === 'CONTENT' ? 'Học' : 'Mở nội dung'} <ExternalLink className="ml-2 size-4" aria-hidden="true" /></Link></Button>}
                           </li>)}
                         </ol>
                       </section>
@@ -404,7 +423,7 @@ export function CreatorLearningPathPublicDetail({ slug }: { slug: string }) {
               <ul className="mt-4 space-y-3">{stage.entries.map((entry, entryIndex) => <li key={entry.id} className={path.schemaVersion === 2 ? `relative flex items-start gap-3 ${sectionsView ? 'rounded-xl border border-border/70 bg-white/70 p-3' : ''}` : 'flex flex-col gap-3 rounded-lg border bg-white/75 p-4 sm:flex-row sm:items-center sm:justify-between'}>
                   {path.schemaVersion === 2 && <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted text-xs font-bold text-muted-foreground" aria-label={`Content ${entryIndex + 1}`}>{entryIndex + 1}</span>}
                   <div className={path.schemaVersion === 2 ? `flex min-w-0 flex-1 flex-col gap-3 rounded-xl border border-white/80 bg-white/85 p-4 shadow-sm sm:flex-row sm:items-center sm:justify-between ${sectionsView ? 'border-transparent bg-transparent p-0 shadow-none' : ''}` : 'contents'}><div className="min-w-0"><p className="font-semibold">{entry.title}</p><p className="mt-1 text-sm text-muted-foreground">{entry.context}</p><p className="mt-2 text-xs text-muted-foreground">{formatPrice(entry.price, entry.access)}</p>{entry.reason && <p className="mt-1 text-xs text-amber-800">{entry.reason}</p>}</div>
-                    {entry.availability === 'UNAVAILABLE' || !entry.href ? <span className="inline-flex shrink-0 items-center gap-2 text-sm text-muted-foreground"><LockKeyhole className="size-4" aria-hidden="true" />Hiện chưa khả dụng</span> : entry.access === 'EXTERNAL' ? <a className="inline-flex shrink-0 items-center justify-center rounded-md border bg-background px-3 py-2 text-sm font-medium hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" href={entry.href} target="_blank" rel="noreferrer">Mở tài liệu <ExternalLink className="ml-2 size-4" aria-hidden="true" /></a> : isSequentiallyLocked(entry) ? <span className="inline-flex shrink-0 items-center gap-2 text-sm text-muted-foreground" aria-label="Content đang khóa theo tiến độ lộ trình"><LockKeyhole className="size-4" aria-hidden="true" />Hoàn thành bài trước để mở</span> : <Button asChild variant="outline" className="shrink-0"><Link id={`creator-path-entry-${entry.id}`} href={path.schemaVersion === 2 ? withCreatorPathReturnContext(entry.href, { ...contextForEntry(entry.id, sectionsView ? 'sections' : 'graph'), ...(entry.kind !== 'CONTENT' ? { pathId: undefined, pathRevision: undefined } : {}) }) : entry.href} target={entry.kind === 'CONTENT' ? '_blank' : undefined} rel={entry.kind === 'CONTENT' ? 'noreferrer' : undefined}>{entry.kind === 'CONTENT' ? 'Học' : 'Mở nội dung'} <ExternalLink className="ml-2 size-4" aria-hidden="true" /></Link></Button>}
+                    {entry.availability === 'UNAVAILABLE' || !entry.href ? <span className="inline-flex shrink-0 items-center gap-2 text-sm text-muted-foreground"><LockKeyhole className="size-4" aria-hidden="true" />Hiện chưa khả dụng</span> : entry.access === 'EXTERNAL' ? <a className="inline-flex shrink-0 items-center justify-center rounded-md border bg-background px-3 py-2 text-sm font-medium hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" href={entry.href} target="_blank" rel="noreferrer">Mở tài liệu <ExternalLink className="ml-2 size-4" aria-hidden="true" /></a> : isSequentiallyLocked(entry) ? <span className="inline-flex shrink-0 items-center gap-2 text-sm text-muted-foreground" aria-label="Content đang khóa theo tiến độ lộ trình"><LockKeyhole className="size-4" aria-hidden="true" />Hoàn thành bài trước để mở</span> : <Button asChild variant="outline" className="shrink-0"><Link id={`creator-path-entry-${entry.id}`} href={path.schemaVersion === 2 ? hrefForEntry(entry, sectionsView ? 'sections' : 'graph') : entry.href} target={entry.kind === 'CONTENT' ? '_blank' : undefined} rel={entry.kind === 'CONTENT' ? 'noreferrer' : undefined}>{entry.kind === 'CONTENT' ? 'Học' : 'Mở nội dung'} <ExternalLink className="ml-2 size-4" aria-hidden="true" /></Link></Button>}
                   </div>
                 </li>)}</ul>
             </section>)}
@@ -412,7 +431,7 @@ export function CreatorLearningPathPublicDetail({ slug }: { slug: string }) {
           {path.schemaVersion !== 2 && <p className="text-xs text-muted-foreground">Lộ trình lịch sử tiếp tục mở nội dung theo quyền truy cập đã lưu trước đây.</p>}
         </>}
       </div>
-      {path?.schemaVersion === 2 && !learningHref && !registered && (
+      {path?.schemaVersion === 2 && !learningHref && !registered && !hasFullPathAccess && (
         <div className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-background/95 px-4 py-3 shadow-lg backdrop-blur md:hidden">
           <div className="mx-auto flex max-w-5xl items-center justify-between gap-3">
             <div className="min-w-0">

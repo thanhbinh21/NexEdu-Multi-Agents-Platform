@@ -41,6 +41,8 @@ type CreatorPathGrantRequest = {
   sourceOrderId: string | null;
   learningMode: 'FREE' | 'SEQUENTIAL';
   contentOrder: string[];
+  pathTitle?: string;
+  pathSlug?: string;
   manifest: { entries: Array<Record<string, unknown>> };
 };
 
@@ -177,12 +179,17 @@ export class LearningController {
       return Boolean(enrollment && enrollment.courseVersionId === expectedVersionId
         && decision?.outcome === 'COMPLETED' && decision.courseVersionId === expectedVersionId);
     });
+    const entitledContentIds = contentOrder.filter((contentId) => {
+      const enrollment = enrollmentByCourse.get(contentId);
+      const expectedVersionId = entryByContent.get(contentId)?.learnedCourseVersionId;
+      return Boolean(enrollment && expectedVersionId && enrollment.courseVersionId === expectedVersionId);
+    });
     const firstIncompleteIndex = contentOrder.findIndex((contentId) => !completedContentIds.includes(contentId));
     const unlockedContentIds = learningMode === 'FREE'
       ? contentOrder
       : contentOrder.slice(0, firstIncompleteIndex < 0 ? contentOrder.length : firstIncompleteIndex + 1);
 
-    return { registration, snapshot, learningMode, contentOrder, entries, entryByContent, completedContentIds, unlockedContentIds };
+    return { registration, snapshot, learningMode, contentOrder, entries, entryByContent, completedContentIds, unlockedContentIds, entitledContentIds };
   }
 
   private async authorizeCreatorPathContent(
@@ -276,7 +283,10 @@ export class LearningController {
         const result = {
           pathId: normalized.pathId, pathRevision: normalized.pathRevision, pathFingerprint: normalized.pathFingerprint,
           sourceOrderId: normalized.sourceOrderId, learningMode: normalized.learningMode,
-          contentOrder: normalized.contentOrder, entries: manifestEntries,
+          contentOrder: normalized.contentOrder,
+          ...(normalized.pathTitle ? { pathTitle: normalized.pathTitle } : {}),
+          ...(normalized.pathSlug ? { pathSlug: normalized.pathSlug } : {}),
+          entries: manifestEntries,
         };
         await tx.creatorPathEnrollmentManifest.create({
           data: {
@@ -1747,7 +1757,8 @@ export class LearningController {
         requestKey, requestHash: '', userId, pathId,
         pathRevision: pathManifest.pathRevision, pathFingerprint: pathManifest.pathFingerprint,
         sourceOrderId: null, learningMode: pathManifest.learningMode ?? 'FREE',
-        contentOrder: pathManifest.contentOrder ?? pathManifest.contents.map((content) => content.contentId), manifest: { entries: [] },
+        contentOrder: pathManifest.contentOrder ?? pathManifest.contents.map((content) => content.contentId),
+        pathTitle: pathManifest.title, pathSlug: pathManifest.pathSlug, manifest: { entries: [] },
       };
       normalized.requestHash = hashEvidence({ ...normalized, requestHash: undefined, entries });
       const result = await this.applyCreatorPathGrant(normalized, entries);
@@ -1757,6 +1768,61 @@ export class LearningController {
       const status = error instanceof ServiceUnavailableException ? 503 : 409;
       return res.status(status).json({ success: false, code: status, message: 'Creator Path registration could not be confirmed; retry with the same request key', data: null, trace_id: traceId });
     }
+  }
+
+  @Get('api/creator-paths/my/manifests')
+  @UseGuards(AuthGuard, ActiveAccountGuard)
+  async getMyCreatorPathManifests(@Req() req: Request) {
+    const res = createResponseAdapter(req);
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const userId = req.user?.userId || '';
+    if (!userId) {
+      return res.status(401).json({ success: false, code: 401, message: 'Vui lòng đăng nhập để xem lộ trình đã mở khóa.', data: null, trace_id: traceId });
+    }
+
+    const registrations = await this.prisma.creatorPathEnrollmentManifest.findMany({
+      where: { userId },
+      orderBy: { createdAt: 'desc' },
+      select: { id: true, pathId: true, pathRevision: true, pathFingerprint: true, sourceOrderId: true, manifest: true, createdAt: true },
+    });
+    const latestByRevision = new Map<string, (typeof registrations)[number]>();
+    for (const registration of registrations) {
+      const key = `${registration.pathId}:${registration.pathRevision}`;
+      if (!latestByRevision.has(key)) latestByRevision.set(key, registration);
+    }
+
+    const uniqueRegistrations = [...latestByRevision.values()];
+    const data: Array<Record<string, unknown>> = [];
+    for (let index = 0; index < uniqueRegistrations.length; index += 8) {
+      const states = await Promise.all(uniqueRegistrations.slice(index, index + 8).map((registration) =>
+        this.creatorPathLearningState(userId, registration.pathId, registration.pathRevision),
+      ));
+      const titledStates = await Promise.all(states.map(async (state) => {
+        if (!state || state.entitledContentIds.length === 0) return null;
+        const savedTitle = typeof state.snapshot.pathTitle === 'string' ? state.snapshot.pathTitle : undefined;
+        const savedSlug = typeof state.snapshot.pathSlug === 'string' ? state.snapshot.pathSlug : undefined;
+        const catalog = savedTitle && savedSlug ? null : await getCreatorPathPurchaseManifest(state.registration.pathId);
+        return { state, pathTitle: savedTitle ?? catalog?.title, pathSlug: savedSlug ?? catalog?.pathSlug };
+      }));
+      for (const titledState of titledStates) {
+        if (!titledState) continue;
+        const { state, pathTitle, pathSlug } = titledState;
+        data.push({
+          ...state.registration,
+          ...(pathTitle ? { pathTitle } : {}),
+          ...(pathSlug ? { pathSlug } : {}),
+          learningMode: state.learningMode,
+          contentOrder: state.contentOrder,
+          completedContentIds: state.completedContentIds,
+          unlockedContentIds: state.unlockedContentIds,
+          entitledContentIds: state.entitledContentIds,
+        });
+      }
+    }
+
+    return res.status(200).json({
+      success: true, code: 200, message: 'Đã tải lộ trình đã mở khóa.', data, trace_id: traceId,
+    });
   }
 
   @Get('api/creator-paths/:pathId/manifest')
@@ -1778,10 +1844,10 @@ export class LearningController {
     }
     const state = await this.creatorPathLearningState(userId, pathId, pathRevision);
     if (!state) return res.status(404).json({ success: false, code: 404, message: 'No registration or purchase manifest exists for this path', data: null, trace_id: traceId });
-    const { learningMode, contentOrder, completedContentIds, unlockedContentIds } = state;
+    const { learningMode, contentOrder, completedContentIds, unlockedContentIds, entitledContentIds } = state;
     return res.status(200).json({
       success: true, code: 200, message: 'Creator Path learning manifest loaded',
-      data: { ...state.registration, learningMode, contentOrder, completedContentIds, unlockedContentIds }, trace_id: traceId,
+      data: { ...state.registration, learningMode, contentOrder, completedContentIds, unlockedContentIds, entitledContentIds }, trace_id: traceId,
     });
   }
 
