@@ -3,6 +3,7 @@ import {
   agentAccountEligibilitySchema,
   ownerAdmissionRequestSchema,
   ownerConfirmRequestSchema,
+  ownerPreparedProposalSchema,
   ownerPrepareRequestSchema,
   ownerExecuteRequestSchema,
   ownerResolveContextRequestSchema,
@@ -48,6 +49,20 @@ describe('AI owner contracts', () => {
       recipeHash: hash, effectiveHash: hash, controlEpoch: 3 }).success).toBe(true);
     expect(ownerExecuteRequestSchema.safeParse({ taskId, commandId, operationId, proposalRevision: 1,
       recipeHash: hash, effectiveHash: hash, controlEpoch: 3, actorId: taskId }).success).toBe(false);
+  });
+
+  it('accepts an append-only Skill recipe and safe delta preview', () => {
+    const recipe = { commandId, mode: 'ADD_SKILL', planId: requestId, expectedRevision: 4, skillRoadmapId: 'roadmap.docker' };
+    expect(ownerPrepareRequestSchema.safeParse({ taskId, operationId, proposalRevision: 1, expectedControlEpoch: 3, recipe }).success).toBe(true);
+    expect(ownerPreparedProposalSchema.safeParse({
+      taskId, operationId, proposalRevision: 1, controlEpoch: 3, commandId,
+      sourceFingerprint: hash, recipeHash: hash, effectiveHash: hash, documentHash: hash, initStateHash: hash,
+      expiresAt: '2026-11-01T00:00:00.000Z',
+      preview: { kind: 'ADD_SKILL', planId: requestId, title: 'My Roadmap', revision: 4, skillRoadmapId: 'roadmap.docker',
+        skillTitle: 'Docker', addedItems: [{ itemId: 'item.docker', title: 'Docker', groupTitle: 'Containers' }], skippedExistingCount: 1 },
+    }).success).toBe(true);
+    expect(ownerPrepareRequestSchema.safeParse({ taskId, operationId, proposalRevision: 1, expectedControlEpoch: 3,
+      recipe: { ...recipe, privateNotes: 'must not be accepted' } }).success).toBe(false);
   });
 
   it('binds read-only context resolution to the signed actor without requiring a task fence', () => {

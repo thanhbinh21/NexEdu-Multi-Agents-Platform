@@ -25,4 +25,48 @@ describe('central Gemini transport', () => {
 
     await expect(transport.countTokens(profile, '{}', Date.now() + 1_000)).rejects.toMatchObject({ phase: 'COUNT_TOKENS' });
   });
+
+  it('classifies 429 rate limit and daily quota errors with retry-after header', async () => {
+    const rateLimitResponse = new Response(JSON.stringify({ error: { code: 429, message: 'Resource rate limit reached for minute window', status: 'RESOURCE_EXHAUSTED' } }), {
+      status: 429, headers: { 'retry-after': '30' },
+    });
+    const transport = new GeminiProviderTransport(vi.fn(async () => rateLimitResponse) as unknown as typeof fetchBounded);
+
+    await expect(transport.generate(profile, '{}', Date.now() + 1_000)).rejects.toMatchObject({
+      phase: 'GENERATE',
+      providerStatus: 429,
+      category: 'RATE_LIMIT_EXCEEDED',
+      retryAfterMs: 30_000,
+      structuredReason: 'RESOURCE_EXHAUSTED',
+    });
+  });
+
+  it.each([[402, 'RESOURCE_EXHAUSTED'], [400, 'FAILED_PRECONDITION']])('keeps provider precondition HTTP %s separate from user input and quota', async (status, googleStatus) => {
+    const transport = new GeminiProviderTransport(vi.fn(async () => new Response(JSON.stringify({
+      error: { status: googleStatus, message: 'provider-only diagnostic' },
+    }), { status: Number(status) })) as unknown as typeof fetchBounded);
+    await expect(transport.generate(profile, '{}', Date.now() + 1_000)).rejects.toMatchObject({ category: 'PRECONDITION_FAILED' });
+  });
+
+  it('classifies 400 bad request and 503 transient server errors', async () => {
+    const badRequestResponse = new Response(JSON.stringify({ error: { code: 400, message: 'Invalid argument', status: 'INVALID_ARGUMENT' } }), {
+      status: 400,
+    });
+    const badTransport = new GeminiProviderTransport(vi.fn(async () => badRequestResponse) as unknown as typeof fetchBounded);
+    await expect(badTransport.generate(profile, '{}', Date.now() + 1_000)).rejects.toMatchObject({
+      phase: 'GENERATE',
+      providerStatus: 400,
+      category: 'BAD_REQUEST',
+    });
+
+    const serverResponse = new Response(JSON.stringify({ error: { code: 503, message: 'Service unavailable', status: 'UNAVAILABLE' } }), {
+      status: 503,
+    });
+    const serverTransport = new GeminiProviderTransport(vi.fn(async () => serverResponse) as unknown as typeof fetchBounded);
+    await expect(serverTransport.generate(profile, '{}', Date.now() + 1_000)).rejects.toMatchObject({
+      phase: 'GENERATE',
+      providerStatus: 503,
+      category: 'TRANSIENT_SERVER_ERROR',
+    });
+  });
 });

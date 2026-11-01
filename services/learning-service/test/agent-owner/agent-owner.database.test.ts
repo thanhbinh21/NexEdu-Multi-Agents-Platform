@@ -10,7 +10,7 @@ import * as sources from '../../src/roadmap/course-roadmap-client.js';
 vi.mock('../../src/roadmap/course-roadmap-client.js', () => ({ getPublicRoadmapCatalog: vi.fn() }));
 
 describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Learning agent owner boundary with the real owner database', () => {
-  const owners = Array.from({ length: 7 }, () => randomUUID());
+  const owners = Array.from({ length: 8 }, () => randomUUID());
   const admission = (taskId = randomUUID(), requestId = randomUUID()) => ({
     taskId, requestId, requestHash: 'a'.repeat(64), kind: 'GOAL_TO_SKILLS', profileVersion: 'scripted-v1',
     consent: { termsVersion: 'technical-fixture-v1', profileVersion: 'scripted-v1', accepted: true as const },
@@ -70,6 +70,43 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Learning agent owner
     await prisma.roadmapProgressState.deleteMany({ where: { userId: { in: owners } } });
     await prisma.$disconnect();
   });
+
+  it('appends a public Skill once through exact confirmation, preserving private content and a native SAVE receipt', async () => {
+    const ownerId = owners[7]!;
+    const created = await owner.create(ownerId, { commandId: randomUUID(), title: 'Technical append fixture', mode: 'BLANK' });
+    const initial = await owner.get(ownerId, created.planId);
+    const document = structuredClone(initial.document);
+    document.planNote = 'Private development note must remain owner-local';
+    const saved = await owner.save(ownerId, created.planId, { commandId: randomUUID(), expectedRevision: initial.revision,
+      title: initial.title, document });
+    const input = admission();
+    await service.admit(intent(ownerId, input, 'agent-owner:admit', '/internal/agent-owner/tasks/admit'), input);
+    const recipe = { commandId: randomUUID(), mode: 'ADD_SKILL' as const, planId: created.planId,
+      expectedRevision: saved.revision, skillRoadmapId: 'roadmap.sql' };
+    const proposal = await service.prepare({ traceId: 'technical-fixture' }, { taskId: input.taskId, operationId: randomUUID(),
+      proposalRevision: 1, expectedControlEpoch: 1, recipe });
+    expect(proposal.preview).toMatchObject({ kind: 'ADD_SKILL', planId: created.planId, skillRoadmapId: 'roadmap.sql' });
+    expect(JSON.stringify(proposal)).not.toContain(document.planNote);
+    const command = { taskId: input.taskId, commandId: proposal.commandId, operationId: proposal.operationId, proposalRevision: 1,
+      recipeHash: proposal.recipeHash, effectiveHash: proposal.effectiveHash, controlEpoch: 1 };
+    await expect(service.execute({ traceId: 'technical-fixture' }, command)).rejects.toBeDefined();
+    expect((await owner.get(ownerId, created.planId)).revision).toBe(saved.revision);
+    const confirmation = { taskId: input.taskId, requestId: randomUUID(), expectedTaskRevision: 1,
+      operationId: proposal.operationId, proposalRevision: 1, recipeHash: proposal.recipeHash,
+      effectiveHash: proposal.effectiveHash, controlEpoch: 1 };
+    await service.confirm(intent(ownerId, confirmation, 'agent-owner:confirm', `/internal/agent-owner/tasks/${input.taskId}/confirm`), confirmation);
+    const acknowledgements = await Promise.all([service.execute({ traceId: 'technical-fixture' }, command), service.execute({ traceId: 'technical-fixture' }, command)]);
+    expect(acknowledgements.filter(ack => ack.replayed)).toHaveLength(1);
+    const current = await owner.get(ownerId, created.planId);
+    expect(current.revision).toBe(saved.revision + 1);
+    expect(current.document.planNote).toBe(document.planNote);
+    expect(current.document.placements.length).toBeGreaterThan(initial.document.placements.length);
+    expect(new Set(current.document.placements.filter(p => p.ref.kind === 'CANONICAL').map(p => p.ref.kind === 'CANONICAL' ? p.ref.itemId : ''))
+      .size).toBe(current.document.placements.length);
+    expect(await prisma.personalRoadmapCommand.count({ where: { ownerId, commandId: recipe.commandId, operation: 'SAVE' } })).toBe(1);
+    await expect(service.readback({ traceId: 'technical-fixture' }, { taskId: input.taskId, commandId: recipe.commandId }))
+      .resolves.toMatchObject({ kind: 'COMPLETE', planId: created.planId, committedRevision: current.revision });
+  }, 20_000);
 
   it('replays only the same actor and request hash for owner admission', async () => {
     const ownerId = owners[0]!;

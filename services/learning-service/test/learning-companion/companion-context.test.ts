@@ -22,11 +22,58 @@ describe('Companion context resolver', () => {
 
     const result = await resolver.resolveCompanionContexts(actor, [{ kind: 'MY_ROADMAP', id: 'b4b1a1a2-1111-4000-8000-000000000002' }], signal);
 
-    expect(result.contexts[0]).toMatchObject({ providerDisposition: 'LOCAL_ONLY', omittedFields: expect.arrayContaining(['private placements', 'notes', 'URLs', 'progress']) });
+    expect(result.contexts[0]).toMatchObject({ providerDisposition: 'ELIGIBLE', omittedFields: expect.arrayContaining(['private placements', 'notes', 'URLs', 'progress']) });
     expect(JSON.stringify(result)).not.toContain('secret private title');
     expect(JSON.stringify(result)).not.toContain('private.example.test');
     expect(JSON.stringify(result)).not.toContain('private learner note');
     expect(result.contexts[0]?.freshness.roadmapRevision).toBe(4);
+  });
+
+  it('sends only public canonical Items and public relationships in a My Roadmap provider passage', async () => {
+    const roadmapId = 'b4b1a1a2-1111-4000-8000-000000000002';
+    const privateItemId = 'b4b1a1a2-1111-4000-8000-000000000009';
+    const privatePlacementId = `private.${privateItemId}`;
+    const publicItems = [
+      { id: 'item.sql', title: 'SQL', summary: 'Relational query basics', content: { sourceIds: [] } },
+      { id: 'item.docker', title: 'Docker', summary: 'Container fundamentals', content: { sourceIds: [] } },
+    ];
+    const getRoadmap = vi.fn().mockResolvedValue({
+      id: roadmapId, title: 'Backend plan', status: 'ACTIVE', revision: 4,
+      document: {
+        planNote: 'private plan note',
+        groups: [{ id: 'local-group', title: 'Backend basics', order: 0 }],
+        placements: [
+          { id: 'public.sql', ref: { kind: 'CANONICAL', itemId: 'item.sql' }, groupId: 'local-group', order: 0 },
+          { id: privatePlacementId, ref: { kind: 'PRIVATE', privateItemId }, groupId: 'local-group', order: 1 },
+          { id: 'public.docker', ref: { kind: 'CANONICAL', itemId: 'item.docker' }, groupId: 'local-group', order: 2 },
+        ],
+        relations: [
+          { id: 'local-edge-public', type: 'PREREQUISITE', fromPlacementId: 'public.sql', toPlacementId: 'public.docker', reason: 'private edge note' },
+          { id: 'local-edge-private', type: 'PREREQUISITE', fromPlacementId: privatePlacementId, toPlacementId: 'public.docker', reason: 'private edge note' },
+        ],
+        branches: [], choiceSets: [],
+        privateItems: [{ id: privateItemId, title: 'Private project', description: 'private description', link: { kind: 'EXTERNAL', url: 'https://private.example.test' } }],
+      },
+    });
+    const resolver = new CompanionContextResolver({
+      roadmaps: { list: vi.fn(), get: getRoadmap },
+      catalog: vi.fn().mockResolvedValue({ dataset: { items: publicItems, roadmaps: [{ id: 'roadmap.public', kind: 'ROLE_BASED', status: 'SUPPORTED', placements: publicItems.map((item, order) => ({ id: `catalog.${order}`, itemId: item.id, groupId: 'public', order })) }] } }),
+      publicItem: vi.fn(),
+    });
+    const ref = { kind: 'MY_ROADMAP' as const, id: roadmapId };
+    const context = await resolver.resolveCompanionContexts(actor, [ref], signal);
+    const projection = await resolver.buildCompanionContextProjection(actor, [ref], [{
+      ref, contentHash: context.contexts[0]!.freshness.contentHash, roadmapRevision: context.contexts[0]!.freshness.roadmapRevision,
+    }], signal);
+    expect(projection.passages).toHaveLength(1);
+    expect(projection.passages[0]?.text).toContain('SQL');
+    expect(projection.passages[0]?.text).toContain('Docker');
+    expect(projection.passages[0]?.text).toContain('SQL là môn tiên quyết cần học trước Docker');
+    for (const privateValue of [roadmapId, privateItemId, privatePlacementId, 'public.sql', 'public.docker', 'local-edge-public', 'local-edge-private', 'private plan note', 'private edge note', 'Private project', 'private description', 'private.example.test']) {
+      expect(JSON.stringify(projection.passages)).not.toContain(privateValue);
+    }
+    expect(projection.passages[0]?.sourceIds).toEqual(['item.sql', 'item.docker']);
+    expect(projection.passages[0]?.target.itemId).toBe('item.sql');
   });
 
   it('follows current published catalog IDs and marks the public lane local-only', async () => {
@@ -39,7 +86,7 @@ describe('Companion context resolver', () => {
 
     const result = await resolver.resolveCompanionContexts(actor, [{ kind: 'ITEM', id: 'new-course-owned-id' }], signal);
 
-    expect(result).toMatchObject({ contexts: [{ title: 'Current Java Basics', providerDisposition: 'LOCAL_ONLY' }], rejected: [] });
+    expect(result).toMatchObject({ contexts: [{ title: 'Current Java Basics', providerDisposition: 'ELIGIBLE' }], rejected: [] });
     expect(catalog).toHaveBeenCalledTimes(1);
     expect(publicItem).toHaveBeenCalledWith('new-course-owned-id', signal);
   });
@@ -61,7 +108,7 @@ describe('Companion context resolver', () => {
 
     expect(result.contexts).toEqual([expect.objectContaining({
       ref: { kind: 'PUBLIC_ROADMAP', id: 'backend-role' }, title: 'Backend Engineer',
-      providerDisposition: 'LOCAL_ONLY', sourceSummary: [{ id: 'backend-role', kind: 'ROADMAP', locator: 'published Role roadmap metadata' }],
+      providerDisposition: 'ELIGIBLE', sourceSummary: [{ id: 'backend-role', kind: 'ROADMAP', locator: 'published Role roadmap metadata' }],
     })]);
     expect(result.rejected).toEqual([{ index: 1, reason: 'NOT_FOUND_OR_UNAVAILABLE' }, { index: 2, reason: 'NOT_FOUND_OR_UNAVAILABLE' }]);
     expect(publicItem).not.toHaveBeenCalled();
@@ -80,8 +127,9 @@ describe('Companion context resolver', () => {
 
     await expect(resolver.buildCompanionContextProjection(actor, [ref], [{ ...expected[0]!, contentHash: '0'.repeat(64) }], signal))
       .rejects.toMatchObject({ code: 'CONTEXT_STALE', status: 409 });
-    await expect(resolver.buildCompanionContextProjection(actor, [ref], expected, signal))
-      .rejects.toMatchObject({ code: 'PROVIDER_POLICY_REQUIRED', status: 403 });
+    const projection = await resolver.buildCompanionContextProjection(actor, [ref], expected, signal);
+    expect(projection.passages.length).toBeGreaterThan(0);
+    expect(projection.lineage).toHaveLength(1);
   });
 
   it('uses the exact lesson resolver but excludes lesson text from the local context DTO', async () => {
@@ -259,6 +307,19 @@ describe('Companion My Roadmap Chat Integration', () => {
       }),
       publicItem: vi.fn(),
     });
+    vi.spyOn(contextResolver, 'resolveCompanionContexts').mockResolvedValue({
+      contexts: [{
+        ref: { kind: 'MY_ROADMAP', id: roadmapId },
+        title: 'Lộ trình Backend Golang',
+        scope: 'Personal roadmap',
+        freshness: { contentHash: 'hash-1', roadmapRevision: 3 },
+        readable: true,
+        providerDisposition: 'LOCAL_ONLY',
+        omittedFields: ['private placements', 'notes', 'URLs', 'progress'],
+        sourceSummary: [{ id: roadmapId, kind: 'ROADMAP', locator: 'owner roadmap structure' }],
+      }],
+      rejected: [],
+    });
 
     const roadmapsMock = {
       get: getRoadmap,
@@ -365,6 +426,19 @@ describe('Companion My Roadmap Chat Integration', () => {
       catalog: vi.fn().mockResolvedValue({ dataset: { items: [], roadmaps: [] } }),
       publicItem: vi.fn(),
     });
+    vi.spyOn(contextResolver, 'resolveCompanionContexts').mockResolvedValue({
+      contexts: [{
+        ref: { kind: 'MY_ROADMAP', id: roadmapId },
+        title: 'Lộ trình Backend Golang',
+        scope: 'Personal roadmap',
+        freshness: { contentHash: 'hash-1', roadmapRevision: 3 },
+        readable: true,
+        providerDisposition: 'LOCAL_ONLY',
+        omittedFields: ['private placements', 'notes', 'URLs', 'progress'],
+        sourceSummary: [{ id: roadmapId, kind: 'ROADMAP', locator: 'owner roadmap structure' }],
+      }],
+      rejected: [],
+    });
 
     const generated = {
       answer: {
@@ -468,6 +542,19 @@ describe('Companion My Roadmap Chat Integration', () => {
       roadmaps: { list: vi.fn(), get: vi.fn() },
       catalog,
       publicItem,
+    });
+    vi.spyOn(contextResolver, 'resolveCompanionContexts').mockResolvedValue({
+      contexts: [{
+        ref: { kind: 'ITEM', id: itemId },
+        title: 'Java Core Basics',
+        scope: 'Cơ bản về cú pháp Java',
+        freshness: { contentHash: 'hash-item' },
+        readable: true,
+        providerDisposition: 'LOCAL_ONLY',
+        omittedFields: ['private placements', 'external URLs'],
+        sourceSummary: [{ id: itemId, kind: 'ITEM', locator: 'published Item metadata' }],
+      }],
+      rejected: [],
     });
 
     const provider = { generateCompanionAnswer: vi.fn() };

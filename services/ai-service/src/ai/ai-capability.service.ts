@@ -8,7 +8,7 @@ import { serviceBodyHash } from '@lms/nestjs-common';
 import { Prisma as PrismaRuntime } from '../generated/prisma/index.js';
 import type { Prisma } from '../generated/prisma/index.js';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { capabilityScope, type ProviderProfile } from './ai-policy.js';
+import { capabilityScope, type GeminiModel, type ProviderProfile } from './ai-policy.js';
 import { AiProviderInputError, AiProviderRegistry, sanitizeCapabilityProfile, type ExtractedProviderResult, type PreparedProviderRequest } from './provider-registry.js';
 import { geminiQuotaPoolKey, geminiQuotaWindow, GeminiQuotaStoreUnavailableError, RedisGeminiQuotaStore,
   type GeminiQuotaRecovery } from './gemini-quota.store.js';
@@ -111,7 +111,19 @@ function parseStoredResult(value: unknown): SafeStoredResult {
 }
 function errorReason(error: unknown): AiRequestReason {
   if (error instanceof AiProviderInputError && error.code === 'POLICY_DENIED') return 'POLICY_DENIED';
-  if (error instanceof GeminiProviderError && error.phase === 'GENERATE') return 'UNKNOWN_OUTCOME';
+  if (error instanceof GeminiProviderError) {
+    if (error.category === 'QUOTA_EXCEEDED' || error.category === 'RATE_LIMIT_EXCEEDED' || error.category === 'DAILY_QUOTA_EXCEEDED') {
+      return 'QUOTA_EXCEEDED';
+    }
+    if (error.category === 'BAD_REQUEST') return 'INVALID_INPUT';
+    if (error.category === 'PRECONDITION_FAILED') return 'POLICY_DENIED';
+    if (error.category === 'AUTH_FAILED') return 'FORBIDDEN';
+    if (error.category === 'TRANSIENT_SERVER_ERROR') return 'UNAVAILABLE';
+    if (error.providerStatus !== undefined && error.providerStatus >= 400 && error.providerStatus < 500
+      && ![408, 499].includes(error.providerStatus)) return 'UNAVAILABLE';
+    if (error.phase === 'COUNT_TOKENS' && error.providerStatus !== undefined) return 'UNAVAILABLE';
+    if (error.phase === 'GENERATE') return 'UNKNOWN_OUTCOME';
+  }
   return 'UNKNOWN_OUTCOME';
 }
 
@@ -151,6 +163,45 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       id: { in: expired.map((row) => row.id) }, resultExpiresAt: { lte: now }, result: { not: PrismaRuntime.DbNull },
     }, data: { result: PrismaRuntime.DbNull, resultRef: null } });
     return updated.count;
+  }
+
+  async initializePoolBaseline(
+    projectId: string,
+    model: GeminiModel,
+    source: 'CUTOVER',
+    baseline: { dayRequests: number; minuteRequests: number; minuteTokens: number },
+  ): Promise<{ pool: string; pacificDay: string; source: string; generation: number }> {
+    if (source !== 'CUTOVER' || !isRecord(baseline)
+      || ![baseline.dayRequests, baseline.minuteRequests, baseline.minuteTokens].every(value => Number.isSafeInteger(value) && Number(value) >= 0)) {
+      throw new AiCapabilityError('INVALID_INPUT');
+    }
+    const pool = geminiQuotaPoolKey(projectId, model);
+    const nowMs = this.now();
+    const window = geminiQuotaWindow(nowMs);
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM ai_runtime_authorities WHERE id = 'ai' FOR UPDATE`;
+      const authority = await tx.aiRuntimeAuthority.findUnique({ where: { id: 'ai' }, select: { generation: true, state: true, quotaCheckpoint: true } });
+      if (!authority) throw new AiCapabilityError('UNAVAILABLE');
+      const checkpoint = parseQuotaCheckpoint(authority.quotaCheckpoint);
+      if (authority.state !== 'FROZEN' || !Number.isSafeInteger(authority.generation)) throw new AiCapabilityError('UNAVAILABLE');
+      const prior = checkpoint.pools[pool];
+      if (prior?.pacificDay === window.pacificDay && prior.source !== 'HOLD') throw new AiCapabilityError('INVALID_INPUT');
+      const generation = authority.generation + 1;
+      if (!Number.isSafeInteger(generation)) throw new AiCapabilityError('UNAVAILABLE');
+      const entry: QuotaCheckpointEntry = {
+        pacificDay: window.pacificDay,
+        minuteWindow: window.minuteWindow,
+        dayRequests: baseline.dayRequests,
+        minuteRequests: baseline.minuteRequests,
+        minuteTokens: baseline.minuteTokens,
+        source,
+        generation,
+        capturedAt: new Date(nowMs).toISOString(),
+      };
+      checkpoint.pools[pool] = entry;
+      await tx.aiRuntimeAuthority.update({ where: { id: 'ai' }, data: { generation, quotaCheckpoint: checkpoint as Prisma.InputJsonValue } });
+      return { pool, pacificDay: window.pacificDay, source, generation };
+    });
   }
 
   async getCapabilityProfile(capabilityValue: string, scopes?: readonly string[]) {
@@ -313,9 +364,12 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       countedTokens = await this.transport.countTokens(profile, prepared.countTokensBody, deadlineAt, signal);
       await this.updateAttempt(row, countAttempt, authority.generation, 'SETTLED', { outcome: 'COUNTED', observedInputTokens: countedTokens, settledAt: new Date(this.now()) }, true);
     } catch (error) {
+      const receivedProviderFailure = error instanceof GeminiProviderError && error.providerStatus !== undefined;
       await this.recordUnknown(row, countAttempt, authority.generation, error, 'COUNT_TOKENS');
-      await this.createAttempt(row, profile, authority, 'GENERATE', new Date(deadlineAt), { outcome: 'COUNT_TOKENS_UNKNOWN' });
-      return this.finishWithoutDispatch(row, 'UNKNOWN', 'UNKNOWN_OUTCOME');
+      await this.createAttempt(row, profile, authority, 'GENERATE', new Date(deadlineAt), {
+        outcome: receivedProviderFailure ? 'COUNT_TOKENS_REJECTED' : 'COUNT_TOKENS_UNKNOWN',
+      });
+      return this.finishWithoutDispatch(row, receivedProviderFailure ? 'FAILED' : 'UNKNOWN', errorReason(error));
     }
 
     if (countedTokens > profile.maxInputTokens || countedTokens > (profile.limits?.tpm ?? 0)) {
@@ -336,7 +390,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       await this.updateAttempt(row, generateAttempt, authority.generation, 'NOT_SENT', { outcome: 'BUDGET_UNAVAILABLE' }, false);
       return this.finishWithoutDispatch(row, 'FAILED', 'UNAVAILABLE');
     }
-    const generationAdmission = await this.admit(generateAttempt, row, profile, countedTokens + prepared.maxOutputTokens, deadlineAt);
+    const generationAdmission = await this.admit(generateAttempt, row, profile, countedTokens, deadlineAt);
     if (!generationAdmission.ok) {
       await this.releaseBudget(row, generateAttempt, authority.generation, budget);
       await this.updateAttempt(row, generateAttempt, authority.generation, generationAdmission.quotaUnknown ? 'RESERVED' : 'NOT_SENT', {
@@ -373,7 +427,9 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       return this.toView(fresh ?? { ...row, status: 'UNKNOWN', result: { reason: 'UNKNOWN_OUTCOME' }, attempts: [] });
     } catch (error) {
       await this.recordUnknown(row, generateAttempt, authority.generation, error, 'GENERATE');
-      return this.finishWithoutDispatch(row, 'UNKNOWN', errorReason(error));
+      const rejected = error instanceof GeminiProviderError && error.providerStatus !== undefined
+        && error.providerStatus >= 400 && error.providerStatus < 500 && ![408, 499].includes(error.providerStatus);
+      return this.finishWithoutDispatch(row, rejected ? 'FAILED' : 'UNKNOWN', errorReason(error));
     }
   }
 
@@ -444,7 +500,8 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
         reservedOutputTokens: true, outcome: true, settledAt: true,
         request: { select: { dispatchGeneration: true } },
       } }) as Array<any>;
-      const counted = attempts.filter((attempt) => entry.source !== 'CUTOVER' || attempt.request?.dispatchGeneration >= entry.generation);
+      const counted = attempts.filter((attempt) => entry.source !== 'CUTOVER'
+        || attempt.request?.dispatchGeneration >= entry.generation || attempt.dispatchState !== 'SETTLED');
       const minuteAttempts = counted.filter((attempt) => attempt.quotaMinuteWindow === BigInt(window.minuteWindow));
       let cooldownUntil = 0;
       for (const attempt of counted) {
@@ -457,7 +514,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       return { dayRequests: anchorDay + counted.length,
         minuteRequests: anchorMinute + minuteAttempts.length,
         minuteTokens: anchorTokens + minuteAttempts.reduce((sum, attempt) => sum + (attempt.phase === 'GENERATE'
-          ? (attempt.reservedInputTokens ?? 0) + (attempt.reservedOutputTokens ?? 0) : 0), 0),
+          ? (attempt.reservedInputTokens ?? 0) : 0), 0),
         cooldownUntil, attemptIds: counted.map((attempt) => attempt.attemptId) };
     });
   }
@@ -504,7 +561,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     const cooldownMs = error instanceof GeminiProviderError && error.providerStatus === 429
       ? Math.min(300_000, Math.max(1_000, error.retryAfterMs ?? 60_000)) : undefined;
     const outcome = cooldownMs ? `${phase}_429_COOLDOWN_UNTIL_${this.now() + cooldownMs}` : error instanceof GeminiProviderError
-      ? `${phase}_${error.providerStatus ?? 'UNKNOWN'}` : `${phase}_UNKNOWN`;
+      ? `${phase}_${error.category}_${error.providerStatus ?? 'UNKNOWN'}` : `${phase}_UNKNOWN`;
     try { await this.updateAttempt(row, attempt, generation, 'UNKNOWN', { outcome, settledAt: new Date(this.now()) }, true); } catch { /* DISPATCHING remains fenced and will not be replayed. */ }
     if (error instanceof GeminiProviderError && error.providerStatus === 429 && row.projectId && row.model) {
       try { await this.quota.recordCooldown(row.projectId, row.model, this.now(), error.retryAfterMs ?? 60_000); } catch { /* Keep the durable UNKNOWN outcome. */ }
@@ -516,12 +573,13 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       { scopeKey: `global:${profile.pricing.version}`, limit: profile.pricing.globalDailyUsdMicros },
       { scopeKey: `project:${profile.projectId}:${profile.model}:${profile.pricing.version}`, limit: profile.pricing.projectDailyUsdMicros },
     ];
-    const ownerScope = resourceScope(row.ownerResourceRef, row.capability as AiCapability, profile.pricing.version, profile.pricing.actorDailyUsdMicros);
-    if (ownerScope) scopes.push({ scopeKey: ownerScope.key, limit: ownerScope.limit });
-    if (row.capability === 'operator-decision' || row.capability === 'companion-text') {
+    const learnerCapability = row.capability === 'operator-decision' || row.capability === 'companion-text';
+    if (learnerCapability) {
       const actorHash = typeof row.ownerResourceRef === 'string' ? /(?:^|:)actor-([a-f0-9]{64})$/u.exec(row.ownerResourceRef)?.[1] : undefined;
       if (!actorHash) throw new AiCapabilityError('UNAVAILABLE');
-      scopes.push({ scopeKey: `actor:${actorHash}:${profile.pricing.version}`, limit: profile.pricing.actorDailyUsdMicros });
+    } else {
+      const ownerScope = resourceScope(row.ownerResourceRef, row.capability as AiCapability, profile.pricing.version, profile.pricing.actorDailyUsdMicros);
+      if (ownerScope) scopes.push({ scopeKey: ownerScope.key, limit: ownerScope.limit });
     }
     return scopes;
   }

@@ -26,13 +26,20 @@ const skillsRecipeSchema = z.object({
   skills: z.array(careerSkillSelectionSchema).min(1).max(3).refine((skills) => new Set(skills.map((skill) => skill.id)).size === skills.length, 'Skill IDs must be unique'),
   sourceFingerprint: hash,
 }).strict();
+const addSkillRecipeSchema = z.object({
+  commandId: uuid,
+  mode: z.literal('ADD_SKILL'),
+  planId: uuid,
+  expectedRevision: revision,
+  skillRoadmapId: catalogId,
+}).strict();
 const archiveRecipeSchema = z.object({
   commandId: uuid,
   mode: z.literal('ARCHIVE'),
   planId: uuid,
   expectedRevision: revision,
 }).strict();
-export const ownerRecipeSchema = z.discriminatedUnion('mode', [skillsRecipeSchema, archiveRecipeSchema]);
+export const ownerRecipeSchema = z.discriminatedUnion('mode', [skillsRecipeSchema, addSkillRecipeSchema, archiveRecipeSchema]);
 export type OwnerRecipe = z.infer<typeof ownerRecipeSchema>;
 
 const ownerAdmissionRequestBaseSchema = z.discriminatedUnion('kind', [
@@ -70,6 +77,12 @@ const skillsPreviewSchema = z.object({
   publicSources: z.object({ roadmapIds: z.array(catalogId).max(100), itemIds: z.array(catalogId).max(1500) }).strict(),
   impacts: z.array(careerOutcomeSchema).max(100), gaps: z.array(careerOutcomeSchema).max(100),
 }).strict();
+const addSkillPreviewSchema = z.object({
+  kind: z.literal('ADD_SKILL'), planId: uuid, title: boundedLabel, revision,
+  skillRoadmapId: catalogId, skillTitle: boundedLabel,
+  addedItems: z.array(z.object({ itemId: catalogId, title: boundedLabel, groupTitle: boundedLabel }).strict()).min(1).max(500),
+  skippedExistingCount: z.number().int().min(0).max(500),
+}).strict();
 const archivePreviewSchema = z.object({
   kind: z.literal('ARCHIVE'), planId: uuid, title: boundedLabel, status: z.enum(['ACTIVE', 'ARCHIVED']), revision,
   changesSinceCreate: z.object({ documentChanged: z.boolean(), localStateChanged: z.boolean(), learningProgressChanged: z.boolean(), titleChanged: z.boolean() }).strict(),
@@ -77,7 +90,7 @@ const archivePreviewSchema = z.object({
 export const ownerPreparedProposalSchema = z.object({
   taskId: uuid, operationId: uuid, proposalRevision: revision, controlEpoch: epoch, commandId: uuid,
   sourceFingerprint: hash, recipeHash: hash, effectiveHash: hash, documentHash: hash, initStateHash: hash,
-  expiresAt: isoDateTime, preview: z.discriminatedUnion('kind', [skillsPreviewSchema, archivePreviewSchema]),
+  expiresAt: isoDateTime, preview: z.discriminatedUnion('kind', [skillsPreviewSchema, addSkillPreviewSchema, archivePreviewSchema]),
 }).strict();
 export type OwnerPreparedProposal = z.infer<typeof ownerPreparedProposalSchema>;
 

@@ -538,7 +538,7 @@ export async function projectCompanionAnswer(
 
   const usedRefs = new Set(parsedDraft.data.blocks.flatMap((block) => block.citationRefs));
   const usedPassages = bundle.passages.filter((passage) => usedRefs.has(passage.refId));
-  const itemIds = [...new Set([...usedPassages.map((passage) => passage.target.itemId), ...bundle.relatedResources.map((resource) => resource.itemId)])];
+  const itemIds = [...new Set([...usedPassages.flatMap((passage) => passage.target.kind === 'ITEM' ? [passage.target.itemId] : []), ...bundle.relatedResources.map((resource) => resource.itemId)])];
   let catalog: RoadmapDataset | null = null;
   let catalogUnavailable = false;
   if (itemIds.length || bundle.relatedLearning?.length) {
@@ -563,11 +563,13 @@ export async function projectCompanionAnswer(
   const allowedUseBases = approvedUseBases();
   const validRefs = new Set<string>();
   for (const passage of usedPassages) {
-    const view = currentViews.get(passage.target.itemId);
-    if (view && catalog?.items.some((item) => item.id === passage.target.itemId)
-      && publicItemSlug(catalog, passage.target.itemId)
+    if (passage.target.kind !== 'ITEM') continue;
+    const itemId = passage.target.itemId;
+    const view = currentViews.get(itemId);
+    if (view && catalog?.items.some((item) => item.id === itemId)
+      && publicItemSlug(catalog, itemId)
       && hashItem(view.item) === passage.contentHash
-      && sourceLineageApproved(passage.sourceIds, view, allowedUseBases)) validRefs.add(passage.refId);
+      && sourceLineageApproved(passage.sourceIds ?? [], view, allowedUseBases)) validRefs.add(passage.refId);
   }
 
   let staleCitation = catalogUnavailable || usedPassages.some((passage) => !validRefs.has(passage.refId));
@@ -580,7 +582,8 @@ export async function projectCompanionAnswer(
   const groundedRefs = [...new Set(blocks.flatMap((block) => block.evidence === 'GROUNDED' ? block.citationRefs : []))];
   const sourceGroups = new Map<string, string[]>();
   for (const ref of groundedRefs) {
-    const itemId = bundle.passages.find((passage) => passage.refId === ref)?.target.itemId;
+    const target = bundle.passages.find((passage) => passage.refId === ref)?.target;
+    const itemId = target?.kind === 'ITEM' ? target.itemId : undefined;
     if (itemId) sourceGroups.set(itemId, [...(sourceGroups.get(itemId) ?? []), ref]);
   }
 

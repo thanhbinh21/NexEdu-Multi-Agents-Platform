@@ -32,8 +32,8 @@ export const AI_POLICY = {
   },
   companion: {
     approvalVersion: 'companion-general-v1', profileVersion: 'companion-general-live-dev-v1',
-    termsVersion: 'companion-free-general-20261024-v1', policyVersion: 'student-public-general-free-v1', sourceUse: 'GENERAL_ONLY',
-    contextPolicy: { maxRefs: 3, lanes: { public: false, ownedRoadmap: false, enrolledLesson: false }, policyVersion: 'companion-context-local-off-v1' },
+    termsVersion: 'companion-free-general-20261024-v1', policyVersion: 'student-public-general-free-v1', sourceUse: 'AUTHORIZED_CONTEXT',
+    contextPolicy: { maxRefs: 3, lanes: { public: true, ownedRoadmap: true, enrolledLesson: true }, policyVersion: 'companion-context-authorized-v1' },
     practicePolicy: { maxQuestions: 5, modes: ['MCQ', 'SHORT_ANSWER'], generalEnabled: false, contextualEnabled: false, policyVersion: 'companion-practice-off-v1' },
     imagePolicy: { enabled: false, termsVersion: 'companion-image-purpose-off-v1', profileVersion: 'companion-image-profile-off-v1' },
     payloadRetentionDays: COMPANION_BOUNDS.payloadRetentionDays, metadataRetentionDays: COMPANION_BOUNDS.metadataRetentionDays,
@@ -120,7 +120,7 @@ export function invalidAiEnvironmentKeys(env: Env): string[] {
   if (companionApproval && companionApproval !== AI_POLICY.companion.approvalVersion) invalid.push('NEXEDU_COMPANION_APPROVED_POLICY');
   const provider = env.NEXEDU_COMPANION_PROVIDER?.trim().toLowerCase();
   if (provider && !['disabled', 'gemini', 'scripted'].includes(provider)) invalid.push('NEXEDU_COMPANION_PROVIDER');
-  if (AI_POLICY.companion.sourceUse === 'GENERAL_ONLY' && env.COMPANION_APPROVED_SOURCE_USE_BASES !== undefined) {
+  if (env.COMPANION_APPROVED_SOURCE_USE_BASES !== undefined) {
     try {
       const bases: unknown = JSON.parse(env.COMPANION_APPROVED_SOURCE_USE_BASES);
       if (!Array.isArray(bases) || bases.length) invalid.push('COMPANION_APPROVED_SOURCE_USE_BASES');

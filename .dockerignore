@@ -47,6 +47,12 @@ playwright-report
 .playwright-mcp
 artifacts/playwright
 
+# Root datasets and evidence are not copied by Dockerfile.service.
+data
+docs
+tasks
+tests
+
 # Misc
 .cache
 tmp

@@ -19,7 +19,8 @@
   },
   "dependencies": {
     "@lms/logger": "workspace:*",
-    "@lms/types": "workspace:*"
+    "@lms/types": "workspace:*",
+    "zod": "^3.22.4"
   },
   "peerDependencies": {
     "@nestjs/common": "^11.0.0",

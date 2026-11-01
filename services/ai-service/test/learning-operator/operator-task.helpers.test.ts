@@ -101,6 +101,75 @@ describe('AI Operator task helpers', () => {
     });
   });
 
+  it.each([
+    { operationStatus: 'APPLYING', ackStatus: 'COMMITTED', controlEpoch: 4 },
+    { operationStatus: 'APPLYING', ackStatus: 'INVALIDATED', controlEpoch: 5 },
+    { operationStatus: 'UNKNOWN', ackStatus: 'INVALIDATED', controlEpoch: 5 },
+  ] as const)('keeps an owner $ackStatus $operationStatus write recoverable after cancellation', async ({ operationStatus, ackStatus, controlEpoch }) => {
+    const taskId = '11111111-1111-4111-8111-111111111111';
+    const operationId = '22222222-2222-4222-8222-222222222222';
+    const requestId = '33333333-3333-4333-8333-333333333333';
+    const recoveryRequestId = '44444444-4444-4444-8444-444444444444';
+    const task: Record<string, any> = { id: taskId, ownerId: 'learner-1', taskRevision: 2, writerGeneration: 1, kind: 'GOAL_TO_SKILLS',
+      status: 'APPLY_QUEUED', executionMode: 'OPERATOR', expiresAt: new Date(Date.now() + 60_000), acceptedAt: new Date(),
+      metadataExpiresAt: new Date(Date.now() + 60_000), currentOperationId: operationId, controls: { ownerControlEpoch: 4 },
+      payload: { goal: 'Learn SQL', messages: [] }, checkpoint: { observations: [] }, decisionCount: 1, toolCount: 1,
+      reservedUsdMicros: 0n, actualUsdMicros: 0n, leaseToken: 2, workerSlot: 1 };
+    const operation: Record<string, any> = { id: operationId, taskId, ownerId: task.ownerId, proposalRevision: 1, status: operationStatus,
+      commandId: '55555555-5555-4555-8555-555555555555', payload: {}, projection: {} };
+    const tx = {
+      $queryRaw: vi.fn(async (strings: TemplateStringsArray) => strings.join(' ').includes('ai_runtime_authorities')
+        ? [{ generation: 1, state: 'ACTIVE' }] : []),
+      $executeRaw: vi.fn(async () => 1),
+      learningOperatorTask: {
+        findUnique: vi.fn(async () => task),
+        update: vi.fn(async ({ data }) => {
+          Object.assign(task, data, {
+            ...(data.taskRevision?.increment ? { taskRevision: task.taskRevision + data.taskRevision.increment } : {}),
+            ...(data.leaseToken?.increment ? { leaseToken: task.leaseToken + data.leaseToken.increment } : {}),
+          });
+          return task;
+        }),
+      },
+      learningOperatorOperation: {
+        findUnique: vi.fn(async () => operation),
+        findFirst: vi.fn(async () => operation),
+        update: vi.fn(async ({ data }) => { Object.assign(operation, data); return operation; }),
+        updateMany: vi.fn(async ({ where, data }) => {
+          if (where.status?.not && operation.status === where.status.not) return { count: 0 };
+          Object.assign(operation, data);
+          return { count: 1 };
+        }),
+      },
+      learningCompanionTurn: { findFirst: vi.fn(async () => null) },
+    };
+    const service = new OperatorTaskService({
+      $transaction: vi.fn(async work => work(tx as never)),
+      learningOperatorTask: { findFirst: vi.fn(async () => task) },
+      learningOperatorOperation: { findFirst: vi.fn(async () => operation) },
+    } as never, {
+      enabled: true, allowApply: true, providerEnabled: true, version: 'policy-v1', manifestVersion: 'manifest-v1', profileVersion: 'profile-v1',
+      allowedActors: [], maxCalls: 8, maxTools: 12, maxActiveMs: 120_000, maxLiveTasks: 20, maxActorTasks: 1, maxSlots: 2,
+      taskTtlMs: 60_000, workingTtlMs: 60_000, metadataTtlMs: 60_000, leaseMs: 30_000,
+    } as never);
+    const actor = { userId: task.ownerId, userRole: 'learner', traceId: 'trace-1' };
+    const input = { requestId, expectedTaskRevision: 2 };
+    const invalidation = { taskId, requestId, expectedTaskRevision: 2, action: 'CANCEL', controlEpoch: 4 };
+    const ownerAck = { taskId, requestId, action: 'CANCEL', status: ackStatus, expectedTaskRevision: 2, controlEpoch, replayed: false };
+
+    await service.control(actor, taskId, requestId, input, 'cancel', ownerAck, invalidation);
+
+    expect(task).toMatchObject({ status: 'PARTIAL', currentOperationId: operationId, outcome: { status: 'APPLIED_UNVERIFIED' } });
+    expect(operation.status).toBe(operationStatus);
+
+    const readback = vi.fn(async () => ({ kind: 'COMPLETE', reason: 'OWNER_READBACK_VERIFIED',
+      planId: '66666666-6666-4666-8666-666666666666', committedRevision: 3, currentRevision: 3 }));
+    await service.recover(actor, taskId, { requestId: recoveryRequestId, expectedTaskRevision: task.taskRevision }, readback);
+    expect(readback).toHaveBeenCalledWith(operationId);
+    expect(operation.status).toBe('COMMITTED');
+    expect(task.status).toBe('COMPLETED');
+  });
+
   it('projects an archive as the desired ARCHIVED state while keeping the owner preview ACTIVE', async () => {
     const taskId = '11111111-1111-4111-8111-111111111111';
     const sourceTaskId = '22222222-2222-4222-8222-222222222222';

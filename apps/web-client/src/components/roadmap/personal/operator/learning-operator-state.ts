@@ -74,13 +74,14 @@ export function operatorCommandRejectionMessage(code: number, data: unknown): st
     STALE_PROPOSAL: 'Đề xuất đã thay đổi. Trạng thái mới đang được tải để bạn kiểm tra hoặc cập nhật bản xem trước.',
     OUTSIDE_SCOPE: 'Yêu cầu nằm ngoài phạm vi Skill được hỗ trợ. Hãy chỉnh mục tiêu hoặc lựa chọn Skill rồi cập nhật bản xem trước.',
     NO_MATCHING_SKILL: 'Chưa tìm thấy Skill công khai phù hợp. Hãy diễn đạt mục tiêu cụ thể hơn hoặc thử một chủ đề công nghệ khác.',
-    UNSUPPORTED_COVERAGE: 'Catalog có nội dung phù hợp nhưng cấu hình trợ lý hiện chưa hỗ trợ Skill này.',
+    UNSUPPORTED_COVERAGE: 'NexEdu chưa thể chuẩn bị lộ trình cho Skill này. Hãy thử một Skill công khai khác hoặc thử lại sau.',
+    ALREADY_PRESENT: 'Skill này đã có trong My Roadmap nên không có thay đổi nào được lưu. Bạn có thể chọn Skill khác.',
     INVALID_INPUT: 'Thông tin gửi lên chưa hợp lệ. Hãy chỉnh mục tiêu hoặc đề xuất rồi thử lại.',
     QUOTA_EXCEEDED: 'Yêu cầu đã chạm giới hạn xử lý. Chưa có xác nhận thành công; hãy kiểm tra trạng thái trước khi tiếp tục.',
-    PROVIDER_RATE_LIMITED: 'Nhà cung cấp đang giới hạn yêu cầu. Hãy kiểm tra trạng thái rồi thử lại sau.',
+    PROVIDER_RATE_LIMITED: 'Yêu cầu đang tạm giới hạn. Hãy kiểm tra trạng thái rồi thử lại sau.',
     BUSY: 'Hệ thống đang bận và chưa nhận thao tác này. Hãy kiểm tra trạng thái rồi thử lại sau.',
-    UNAVAILABLE: 'Dịch vụ chưa khả dụng và chưa xác nhận thao tác. Hãy kiểm tra trạng thái rồi thử lại sau.',
-    CONSENT_STALE: 'Điều khoản hoặc cấu hình đã thay đổi. Hãy bắt đầu yêu cầu mới và xem lại thông tin đồng ý.',
+    UNAVAILABLE: 'NexEdu chưa thể hoàn tất yêu cầu và chưa xác nhận thao tác. Hãy kiểm tra trạng thái rồi thử lại sau.',
+    CONSENT_STALE: 'Thông tin đồng ý đã thay đổi. Hãy bắt đầu yêu cầu mới và xem lại nội dung trước khi tiếp tục.',
     EXPIRED: 'Yêu cầu đã hết hạn. Hãy kiểm tra trạng thái rồi bắt đầu yêu cầu mới nếu cần.',
   };
   return messages[reason] ?? 'Máy chủ đã từ chối thao tác. Chưa có xác nhận thành công; hãy kiểm tra trạng thái trước khi tiếp tục.';
@@ -104,7 +105,13 @@ export function operatorCommandHasTask(data: OperatorTaskView | { taskId: string
 }
 
 export function canConfirmOperatorTask(task: OperatorTaskView | null, allowApply: boolean) {
-  return allowApply && !!task && task.status === 'WAITING_CONFIRMATION' && task.proposal?.operationStatus === 'DRAFT'
+  const append = task?.proposal?.append;
+  const appendReady = !append || (task?.kind === 'GOAL_TO_SKILLS'
+    && !!append.planId && !!append.title && Number.isSafeInteger(append.revision) && append.revision > 0
+    && !!append.skillRoadmapId && !!append.skillTitle && Array.isArray(append.addedItems) && append.addedItems.length > 0
+    && append.addedItems.every(item => !!item.itemId && !!item.title && !!item.groupTitle)
+    && Number.isSafeInteger(append.skippedExistingCount) && append.skippedExistingCount >= 0);
+  return allowApply && !!task && appendReady && task.status === 'WAITING_CONFIRMATION' && task.proposal?.operationStatus === 'DRAFT'
     && !!task.proposal.recipeHash && !!task.proposal.effectiveHash;
 }
 

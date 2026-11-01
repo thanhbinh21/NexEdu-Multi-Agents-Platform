@@ -2,7 +2,7 @@
 
 import { CompanionContextPicker } from './companion-context-picker';
 import { CompanionMarkdown } from './companion-markdown';
-import type { CompanionContextRef, ResolvedCompanionContext, RoadmapCatalogSnapshot } from '@lms/types';
+import type { CompanionActionDecision, CompanionContextRef, PersonalRoadmapView, ResolvedCompanionContext, RoadmapCatalogSnapshot, StartOperatorTaskInput } from '@lms/types';
 import { CompanionPracticeCard } from './companion-practice-card';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -54,7 +54,7 @@ import { isTaintedCompanionTurn } from './companion-turn-privacy';
 import { isRetryableImageTurnResponse, ownsActiveImageSend, shouldRevokeLateAllocation } from './image-send-lifecycle';
 import { clearPendingImageTurn, readCompanionSessionHint, serializeCompanionSessionHint, type PendingImageTurn } from './companion-session-hint';
 import { newPersonalCommandId, notifyPersonalRoadmapMutation, personalApi } from '../personal-client';
-import { operatorConfirmationBody, canConfirmOperatorTask, isOperatorTaskActive, operatorAutoPollDelay, type OperatorCapabilities, isOperatorTaskId, isOperatorAuthContextChanged } from './learning-operator-state';
+import { operatorConfirmationBody, canConfirmOperatorTask, isOperatorTaskActive, operatorAutoPollDelay, operatorCommandRejectionMessage, type OperatorCapabilities, isOperatorTaskId, isOperatorAuthContextChanged } from './learning-operator-state';
 
 const base = '/api/learning-companion';
 const pendingStatus = (status: string) => status === 'QUEUED' || status === 'RUNNING';
@@ -62,16 +62,16 @@ const turnReasons: Record<string, string> = {
   UNKNOWN_OUTCOME: 'Chưa xác định được kết quả từ AI. Hệ thống không tự gửi lại lượt này.',
   QUOTA_EXCEEDED: 'Đã chạm giới hạn sử dụng. Bạn vẫn có thể học qua các nguồn NexEdu.',
   PROVIDER_TIMEOUT: 'AI chưa trả lời trong thời gian cho phép. Hãy kiểm tra trạng thái trước khi gửi câu hỏi mới.',
-  PROVIDER_TIMEOUT_UNKNOWN: 'Gemini đã quá thời gian trả lời sau khi nhận yêu cầu. Chưa xác định được kết quả; hệ thống không tự gửi lại lượt này.',
-  PROVIDER_QUOTA_EXCEEDED: 'Gemini đã từ chối yêu cầu vì hết quota của project/model hiện tại. Hãy thử lại sau; hệ thống không tự chuyển API key.',
+  PROVIDER_TIMEOUT_UNKNOWN: 'Chưa xác định được kết quả của lượt hỏi này. Hệ thống không tự gửi lại; hãy kiểm tra trạng thái trước khi tiếp tục.',
+  PROVIDER_QUOTA_EXCEEDED: 'Đã chạm giới hạn sử dụng. Hãy thử lại sau hoặc mở nguồn học NexEdu.',
   BUSY: 'Hệ thống đang xử lý một yêu cầu khác. Hãy chờ lượt hiện tại hoàn tất rồi gửi lại.',
   UNAVAILABLE: 'AI tạm thời không khả dụng. Bạn có thể thử lại sau hoặc mở nguồn học NexEdu.',
-  PROVIDER_RESPONSE_INVALID: 'Gemini trả về nội dung không hợp lệ. Hệ thống không tự tạo câu trả lời thay thế.',
+  PROVIDER_RESPONSE_INVALID: 'Câu trả lời chưa thể hiển thị đầy đủ. Hãy thử lại sau hoặc mở nguồn học NexEdu.',
   CONSENT_STALE: 'Điều khoản đã thay đổi. Hãy đồng ý lại trước khi tiếp tục.',
   SOURCE_UNAVAILABLE: 'Nguồn NexEdu đang tạm thời không khả dụng.',
-  LOCAL_QUOTA_DENIED: 'Gemini đang chạm giới hạn sử dụng hoặc quota dùng chung. Hãy thử lại sau.',
+  LOCAL_QUOTA_DENIED: 'Đã chạm giới hạn sử dụng. Hãy thử lại sau hoặc mở nguồn học NexEdu.',
   INPUT_TOO_LARGE: 'Câu hỏi và ngữ cảnh vượt giới hạn xử lý. Hãy rút gọn hoặc bắt đầu hội thoại mới.',
-  PROVIDER_DISABLED: 'Gemini hiện đang tắt. Bạn vẫn có thể mở nguồn học NexEdu.',
+  PROVIDER_DISABLED: 'Trợ lý AI hiện chưa thể xử lý yêu cầu. Bạn vẫn có thể mở nguồn học NexEdu.',
 };
 
 const operatorStatusLabels: Record<string, string> = {
@@ -92,24 +92,8 @@ function AnswerText({ text }: { text: string }) {
   return <CompanionMarkdown text={text} />;
 }
 
-// Detect user intent to select/create a roadmap from conversation
-export function detectRoadmapIntent(text: string): { isIntent: boolean; extractedGoal?: string } {
-  const trimmed = text.trim();
-  const notCreate = /(?:không|đừng|chưa|hủy|ngưng|thôi|chớ)\s+(?:(?:phải|định|muốn|cần|nên|có)\s+)*(?:tạo|lập|chuẩn bị)/i;
-  const asksWhetherToCreate = /(?:^|\s)(?:có nên|tôi nên|mình nên|liệu(?: có)? nên)\s+(?:tạo|lập|chuẩn bị)\b|\b(?:không|chưa)\s*\?$/i;
-  const asksDefinition = /(?:là gì|nghĩa là gì|như thế nào|ra sao)\s*\??$/i;
-  const createRoadmap = /(?:tạo|lập|chuẩn bị)(?:\s+(?:giúp|cho))?(?:\s+tôi)?\s+(?:một\s+)?(?:my\s+)?(?:roadmap|lộ\s+trình)/i;
-  if (!trimmed || notCreate.test(trimmed) || asksWhetherToCreate.test(trimmed) || asksDefinition.test(trimmed)) return { isIntent: false };
-
-  const request = createRoadmap.exec(trimmed);
-  if (!request) return { isIntent: false };
-
-  const goal = trimmed.slice(request.index + request[0].length)
-    .replace(/^\s*(?:(?:để|về|cho|từ|theo|dựa\s+trên)\s+)?(?:(?:tôi|mình)\s+)?(?:học\s+)?/i, '')
-    .replace(/[.?!,;:\s]+(?:nhé|nha|ạ|giúp tôi|giúp mình|cho tôi|cho mình)?[.?!,;:\s]*$/i, '')
-    .trim();
-  const unclearGoal = /^(?:(?:câu trả lời|câu hỏi|tin nhắn|nguồn|ngữ cảnh|nội dung|đề xuất)(?:\s+(?:trên|trước|đã chọn|vừa rồi|này|đó))?|(?:cái|điều)\s+(?:này|đó|trên|vừa rồi))$/i;
-  return goal && !unclearGoal.test(goal) ? { isIntent: true, extractedGoal: goal } : { isIntent: true };
+export function companionRoadmapDecisionForTurn(turn: CompanionTurnView): Extract<CompanionActionDecision, { kind: 'PREPARE_ROADMAP' }> | null {
+  return !isTaintedCompanionTurn(turn) && turn.actionDecision?.kind === 'PREPARE_ROADMAP' ? turn.actionDecision : null;
 }
 
 function RoadmapActionCard({
@@ -446,6 +430,7 @@ function CompanionForActor({ actorId, initialConversationId, preselect, returnTo
   const [roadmapDialogOpen, setRoadmapDialogOpen] = useState(false);
   const [roadmapGoal, setRoadmapGoal] = useState('');
   const [recoveryAction, setRecoveryAction] = useState<{conversationId: string; recovery: NonNullable<CompanionTurnView['actionRecovery']>} | null>(null);
+  const [companionRoadmapAction, setCompanionRoadmapAction] = useState<{ conversationId: string; turnId: string; decision: Extract<CompanionActionDecision, { kind: 'PREPARE_ROADMAP' }> } | null>(null);
   const [operatorCapabilities, setOperatorCapabilities] = useState<OperatorCapabilities | null>(null);
   const [operatorConsent, setOperatorConsent] = useState(false);
   const [actionPending, setActionPending] = useState(false);
@@ -453,6 +438,7 @@ function CompanionForActor({ actorId, initialConversationId, preselect, returnTo
   const [actionRead, setActionRead] = useState(0);
   const [hasPendingFeedback, setHasPendingFeedback] = useState(false);
   const pendingAction = useRef<{conversationId: string; body: {recovery?: true; requestId: string; expectedRevision?: number; goal?: string; operatorConsent?: {termsVersion: string; profileVersion: string; accepted: true}}} | null>(null);
+  const pendingAppendTask = useRef<{ turnId: string; body: StartOperatorTaskInput } | null>(null);
   const pendingFeedback = useRef<{taskId: string; body: {requestId: string; expectedTaskRevision: number; text: string}} | null>(null);
 
   const alive = useRef(true);
@@ -930,6 +916,7 @@ function CompanionForActor({ actorId, initialConversationId, preselect, returnTo
         if (actionResult.data?.turnId) rememberAcceptedTurn(actionResult.data.turnId);
         pendingAction.current = null; setActionPending(false); setPendingActionRecovery(false);
         setRecoveryAction(null);
+        setCompanionRoadmapAction(null);
         setDraft('');
         setRoadmapGoal('');
         await refresh(current.conversationId);
@@ -943,6 +930,69 @@ function CompanionForActor({ actorId, initialConversationId, preselect, returnTo
       setActionPending(!!pendingAction.current); setError('Chưa xác định kết quả. Hãy khôi phục cùng yêu cầu.');
     } finally {
       commandLock.current = false; if (alive.current) setBusy(false);
+    }
+  };
+
+  const handlePrepareAppend = async () => {
+    const currentAction = companionRoadmapAction;
+    if (!actorId || !currentAction || currentAction.decision.destination.kind !== 'APPEND'
+      || !operatorCapabilities?.enabled || !operatorCapabilities.termsVersion || !operatorCapabilities.profileVersion
+      || !operatorConsent || consentVersion !== versions || busy || activeTurnPending || hasPending || commandLock.current) return;
+    const { roadmapId, skillRoadmapId } = currentAction.decision.destination;
+    const skill = catalog?.dataset.roadmaps.find(roadmap => roadmap.id === skillRoadmapId && roadmap.kind === 'SKILL_BASED'
+      && (roadmap.status === 'PREVIEW' || roadmap.status === 'SUPPORTED'));
+    if (!skill) { setError('Skill công khai không còn khả dụng. Hãy gửi yêu cầu mới để kiểm tra lại.'); return; }
+    if (pendingAppendTask.current && pendingAppendTask.current.turnId !== currentAction.turnId) {
+      setError('Yêu cầu trước chưa được xác nhận. Hãy kiểm tra yêu cầu đó trước khi bắt đầu yêu cầu mới.');
+      return;
+    }
+
+    commandLock.current = true; setBusy(true); setError(''); setRoadmapDialogOpen(false); setActionPending(true);
+    try {
+      let pendingAppend = pendingAppendTask.current;
+      if (!pendingAppend) {
+        const target = await personalApi<PersonalRoadmapView>(`/api/my-roadmaps/${encodeURIComponent(roadmapId)}`, undefined, actorId);
+        if (!alive.current) return;
+        if (!target.success || !target.data || target.data.id !== roadmapId || target.data.status !== 'ACTIVE') {
+          setActionPending(false);
+          setCompanionRoadmapAction(null);
+          setError('My Roadmap đã thay đổi hoặc không còn khả dụng. Hãy gửi yêu cầu mới để chuẩn bị lại.');
+          return;
+        }
+        const body: StartOperatorTaskInput = {
+          requestId: newPersonalCommandId(), kind: 'GOAL_TO_SKILLS',
+          goal: roadmapGoal.trim() || `Thêm ${skill.title} vào My Roadmap`,
+          consent: { accepted: true, profileVersion: operatorCapabilities.profileVersion, termsVersion: operatorCapabilities.termsVersion },
+          append: { planId: target.data.id, expectedRevision: target.data.revision, skillRoadmapId },
+        };
+        pendingAppend = { turnId: currentAction.turnId, body };
+        pendingAppendTask.current = pendingAppend;
+      }
+      const result = await personalApi<OperatorTaskView>('/api/learning-operator/tasks', {
+        method: 'POST', body: JSON.stringify(pendingAppend.body),
+      }, actorId);
+      if (!alive.current) return;
+      if (result.success && result.data && isOperatorTaskId(result.data.taskId)) {
+        pendingAppendTask.current = null;
+        setActionPending(false);
+        setCompanionRoadmapAction(null);
+        setOperatorConsent(false);
+        router.push(`/my-roadmaps/operator?task=${encodeURIComponent(result.data.taskId)}`);
+        return;
+      }
+      if (result.code >= 400 && result.code < 500) {
+        pendingAppendTask.current = null;
+        setActionPending(false);
+      }
+      setRoadmapDialogOpen(true);
+      setError(operatorCommandRejectionMessage(result.code, result.data)
+        ?? 'Chưa xác định được kết quả chuẩn bị. Hãy thử lại cùng yêu cầu này để kiểm tra trạng thái.');
+    } catch {
+      setRoadmapDialogOpen(true);
+      setError('Chưa xác định được kết quả chuẩn bị. Hãy thử lại cùng yêu cầu này để kiểm tra trạng thái.');
+    } finally {
+      commandLock.current = false;
+      if (alive.current) setBusy(false);
     }
   };
 
@@ -997,16 +1047,6 @@ function CompanionForActor({ actorId, initialConversationId, preselect, returnTo
         commandLock.current = false;
         if (alive.current) { setBusy(false); composer.current?.focus(); }
       }
-      return;
-    }
-
-    // Only a clear create request may hand off to the existing native roadmap review.
-    const roadmapIntent = selectedImage || pending.current?.imageRefs?.length
-      ? { isIntent: false, extractedGoal: '' }
-      : detectRoadmapIntent(draft.trim());
-    if (roadmapIntent.isIntent) {
-      setOperatorConsent(false);
-      openRoadmapDialog(roadmapIntent.extractedGoal ? `Lộ trình ${roadmapIntent.extractedGoal}` : '');
       return;
     }
 
@@ -1175,7 +1215,8 @@ function CompanionForActor({ actorId, initialConversationId, preselect, returnTo
         } else if (pending.current?.imageRefs?.length) {
           setHasPending(true);
         }
-        setError((turnReasons[reason] ?? result.message) + (pending.current ? ' Bản nháp được giữ; thử lại sẽ dùng cùng mã yêu cầu.' : ' Bản nháp được giữ để bạn chỉnh sửa hoặc thử lại.'));
+        setError((turnReasons[reason] ?? 'Chưa thể xử lý câu hỏi này. Hãy thử lại sau hoặc mở nguồn học NexEdu.')
+          + (pending.current ? ' Bản nháp được giữ; thử lại sẽ dùng cùng mã yêu cầu.' : ' Bản nháp được giữ để bạn chỉnh sửa hoặc thử lại.'));
         await refresh(current.conversationId);
       }
     } catch {
@@ -1198,6 +1239,11 @@ function CompanionForActor({ actorId, initialConversationId, preselect, returnTo
     try { sessionStorage.removeItem(storageKey); } catch { /* Best effort hint cleanup. */ }
     router.replace('/my-roadmaps/operator', { scroll: false }); composer.current?.focus();
   };
+
+  const appendAction = companionRoadmapAction?.decision.destination.kind === 'APPEND'
+    ? companionRoadmapAction.decision.destination : null;
+  const appendSkillTitle = appendAction
+    ? catalog?.dataset.roadmaps.find(roadmap => roadmap.id === appendAction.skillRoadmapId)?.title ?? 'Skill đã chọn' : '';
 
   return (
     <PublicPageShell
@@ -1466,12 +1512,12 @@ function CompanionForActor({ actorId, initialConversationId, preselect, returnTo
               )}
               {!loading && capabilities && !capabilities.enabled && (
                 <Alert className="mb-2">
-                  <AlertDescription>AI hiện chưa được mở cho tài khoản này. Bạn vẫn có thể khám phá nguồn học NexEdu bên dưới.</AlertDescription>
+                  <AlertDescription>Trợ lý AI hiện chưa thể trả lời. Bạn vẫn có thể khám phá nguồn học NexEdu bên dưới.</AlertDescription>
                 </Alert>
               )}
               {capabilities?.developmentPreview && (
                 <Alert className="mb-2">
-                  <AlertDescription>Bản minh họa development: câu trả lời được soạn sẵn, không gọi Gemini. Link học thêm được lấy từ NexEdu hiện tại.</AlertDescription>
+                  <AlertDescription>Một số câu trả lời được soạn sẵn để minh họa. Liên kết học thêm được lấy từ NexEdu.</AlertDescription>
                 </Alert>
               )}
               {error && (
@@ -1576,6 +1622,43 @@ function CompanionForActor({ actorId, initialConversationId, preselect, returnTo
                     />
                   )}
 
+                  {turn.status === 'COMPLETED' && companionRoadmapDecisionForTurn(turn) && (() => {
+                    const decision = companionRoadmapDecisionForTurn(turn)!;
+                    const append = decision.destination.kind === 'APPEND' ? decision.destination : null;
+                    const createGoal = 'goal' in decision ? decision.goal : '';
+                    const skillTitle = append
+                      ? catalog?.dataset.roadmaps.find(roadmap => roadmap.id === append.skillRoadmapId)?.title ?? 'Skill đã chọn'
+                      : null;
+                    return (
+                      <section aria-label="Đề xuất My Roadmap" className="mr-auto w-full max-w-lg rounded-2xl border border-primary/30 bg-primary/5 p-4 shadow-2xs">
+                        <p className="text-sm font-medium text-foreground">
+                          {append ? `Xem trước việc thêm ${skillTitle} vào My Roadmap` : `Xem trước My Roadmap về ${createGoal || 'mục tiêu đã chọn'}`}
+                        </p>
+                        <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                          NexEdu sẽ chuẩn bị bản xem trước. Chưa có thay đổi nào được lưu cho đến khi bạn xác nhận đề xuất.
+                        </p>
+                        <Button
+                          type="button" size="sm" className="mt-3"
+                          disabled={busy || actionPending || activeTurnPending || hasPending || !operatorCapabilities?.enabled}
+                          onClick={() => {
+                            if (!conversation) return;
+                            setCompanionRoadmapAction({ conversationId: conversation.conversationId, turnId: turn.turnId, decision });
+                            setRecoveryAction(null);
+                            setRequiresFreshPublicGoal(false);
+                            const priorBody = pendingAppendTask.current?.turnId === turn.turnId ? pendingAppendTask.current.body : undefined;
+                            const priorGoal = priorBody?.kind === 'GOAL_TO_SKILLS' ? priorBody.goal : undefined;
+                            setRoadmapGoal(priorGoal ?? (append ? turn.inputText ?? '' : createGoal));
+                            setOperatorConsent(false);
+                            setRoadmapDialogOpen(true);
+                          }}
+                        >
+                          <Sparkles className="mr-2 size-4" aria-hidden="true" />
+                          Chuẩn bị bản xem trước
+                        </Button>
+                      </section>
+                    );
+                  })()}
+
                   {turn.actionRecovery && turn.actionRecovery.phase === 'PREPARED' && !isTaintedCompanionTurn(turn) && (
                     <div className="mr-auto w-full max-w-lg rounded-2xl border border-primary/30 bg-primary/5 p-4 text-xs shadow-2xs backdrop-blur-md">
                       <div className="flex items-center gap-2 font-semibold text-primary">
@@ -1653,7 +1736,7 @@ function CompanionForActor({ actorId, initialConversationId, preselect, returnTo
 
                       {turn.contextSummary?.length ? (
                         <p className="mb-3 text-xs text-muted-foreground">
-                          {turn.contextSummary.map(context => context.title).join(' · ')} · Chỉ dùng trong NexEdu; chưa gửi nội dung nguồn cho AI.
+                          {turn.contextSummary.map(context => `${context.title}${context.providerDisposition === 'LOCAL_ONLY' ? ' (Chỉ dùng trong NexEdu)' : ' (Đã kết nối AI)'}`).join(' · ')}
                         </p>
                       ) : null}
 
@@ -1688,7 +1771,7 @@ function CompanionForActor({ actorId, initialConversationId, preselect, returnTo
                             {turn.result.supportingSources.map((source, index) => (
                               <Link
                                 id={`source-${turn.turnId}-${index}`}
-                                key={source.itemId}
+                                key={'itemId' in source ? `ITEM:${source.itemId}` : `${source.kind}:${source.sourceId}`}
                                 href={source.href}
                                 className="rounded-xl border border-border/60 bg-background/50 p-2.5 text-xs hover:bg-secondary focus-visible:outline-2 focus-visible:outline-ring transition-colors truncate"
                               >
@@ -1826,7 +1909,11 @@ function CompanionForActor({ actorId, initialConversationId, preselect, returnTo
                             ? 'Skill · Công khai'
                             : selectedContext.ref.kind === 'LESSON' ? 'Bài học · Theo quyền ghi danh' : 'Mục học · Công khai'} · {selectedContext.scope}
                     </p>
-                    <p className="text-xs text-amber-800 dark:text-amber-300">Chỉ dùng trong NexEdu; chưa gửi nội dung nguồn cho AI.</p>
+                    {selectedContext.providerDisposition === 'LOCAL_ONLY' ? (
+                      <p className="text-xs text-amber-800 dark:text-amber-300">Chỉ dùng trong NexEdu; chưa gửi nội dung nguồn cho AI.</p>
+                    ) : (
+                      <p className="text-xs text-emerald-800 dark:text-emerald-400">Đã kết nối ngữ cảnh với AI để giải đáp chuyên sâu.</p>
+                    )}
                   </div>
                   <Button type="button" size="sm" variant="outline" disabled={busy || actionPending} onClick={() => setContextPanelOpen(true)}>Đổi</Button>
                   <Button type="button" size="icon" variant="ghost" aria-label={`Bỏ ${selectedContext.title}`}
@@ -2065,15 +2152,20 @@ function CompanionForActor({ actorId, initialConversationId, preselect, returnTo
       </div>
 
       {/* Prepare Roadmap Dialog */}
-      <Dialog open={roadmapDialogOpen} onOpenChange={open => { setRoadmapDialogOpen(open); if (!open) setRecoveryAction(null); }} aria-labelledby="companion-roadmap-title" aria-describedby="companion-roadmap-description">
+      <Dialog open={roadmapDialogOpen} onOpenChange={open => {
+        setRoadmapDialogOpen(open);
+        if (!open) { setRecoveryAction(null); setCompanionRoadmapAction(null); }
+      }} aria-labelledby="companion-roadmap-title" aria-describedby="companion-roadmap-description">
         <DialogContent className="max-w-md">
-          <DialogTitle id="companion-roadmap-title">{recoveryAction ? 'Khôi phục chuẩn bị My Roadmap' : 'Chuẩn bị My Roadmap'}</DialogTitle>
+          <DialogTitle id="companion-roadmap-title">{recoveryAction ? 'Khôi phục chuẩn bị My Roadmap' : appendAction ? 'Xem trước cập nhật My Roadmap' : 'Chuẩn bị My Roadmap'}</DialogTitle>
           <DialogDescription id="companion-roadmap-description" className="my-2 leading-6 text-sm text-muted-foreground">
             {recoveryAction
               ? 'Yêu cầu đã gửi trước đó đang chờ được tiếp tục. NexEdu sẽ dùng cùng mã yêu cầu, phiên bản và mục tiêu đã lưu; bạn cần đồng ý gửi lại mục tiêu này để khôi phục trạng thái.'
-              : 'AI sẽ phân tích mục tiêu của bạn và đối chiếu các Skill công khai trong catalog NexEdu để đề xuất lộ trình. Bạn sẽ được xem trước các kỹ năng và toàn quyền chỉnh sửa hoặc xác nhận trước khi lưu thành My Roadmap.'}
+              : appendAction
+                ? `NexEdu sẽ chuẩn bị đề xuất thêm Skill ${appendSkillTitle} vào My Roadmap đã chọn. Bạn sẽ xem chính xác các nội dung được thêm và xác nhận riêng trước khi lưu.`
+                : 'AI sẽ phân tích mục tiêu của bạn và đối chiếu các Skill công khai trong NexEdu để đề xuất lộ trình. Bạn sẽ được xem trước các kỹ năng và xác nhận riêng trước khi lưu thành My Roadmap.'}
           </DialogDescription>
-          {!recoveryAction && !roadmapGoal.trim() && (
+          {!recoveryAction && !appendAction && !roadmapGoal.trim() && (
             <Alert>
               <AlertDescription>Bạn muốn học chủ đề nào? Hãy nhập một nghề nghiệp hoặc Skill công khai để chuẩn bị My Roadmap.</AlertDescription>
             </Alert>
@@ -2085,7 +2177,7 @@ function CompanionForActor({ actorId, initialConversationId, preselect, returnTo
           )}
           <div className="flex flex-col gap-2 my-3">
             <label htmlFor="roadmap-goal-input" className="text-xs font-medium text-foreground">
-              Mục tiêu học tập của bạn:
+              {appendAction ? 'Yêu cầu bạn đã gửi:' : 'Mục tiêu học tập của bạn:'}
             </label>
             <Textarea
               id="roadmap-goal-input"
@@ -2093,7 +2185,7 @@ function CompanionForActor({ actorId, initialConversationId, preselect, returnTo
               onChange={(e) => setRoadmapGoal(e.target.value)}
               placeholder="Ví dụ: Tôi muốn học lập trình Java Backend từ cơ bản đến nâng cao..."
               maxLength={4000}
-              disabled={!!recoveryAction}
+              disabled={!!recoveryAction || !!appendAction}
               className="min-h-20"
             />
           </div>
@@ -2107,7 +2199,9 @@ function CompanionForActor({ actorId, initialConversationId, preselect, returnTo
               />
               <span>{recoveryAction
                 ? 'Tôi đồng ý tiếp tục gửi mục tiêu đã hiển thị để khôi phục cùng yêu cầu lộ trình.'
-                : 'Tôi đồng ý gửi mục tiêu để Trợ lý chuẩn bị đề xuất lộ trình. Tôi sẽ xác nhận trước khi tạo My Roadmap.'}</span>
+                : appendAction
+                  ? 'Tôi đồng ý dùng yêu cầu này để chuẩn bị đề xuất cập nhật My Roadmap. Tôi sẽ kiểm tra nội dung và xác nhận riêng trước khi lưu.'
+                  : 'Tôi đồng ý dùng mục tiêu này để chuẩn bị đề xuất lộ trình. Tôi sẽ xem lại và xác nhận riêng trước khi lưu vào My Roadmap.'}</span>
             </label>
             <label className="flex items-start gap-2 cursor-pointer">
               <input
@@ -2125,9 +2219,9 @@ function CompanionForActor({ actorId, initialConversationId, preselect, returnTo
               size="sm"
               disabled={!roadmapGoal.trim() || busy || !operatorConsent || !operatorCapabilities?.enabled || consentVersion !== versions}
               loading={busy}
-              onClick={() => void handlePrepareRoadmap(roadmapGoal, recoveryAction ?? undefined)}
+              onClick={() => appendAction ? void handlePrepareAppend() : void handlePrepareRoadmap(roadmapGoal, recoveryAction ?? undefined)}
             >
-              <Sparkles className="size-4" /> {recoveryAction ? 'Khôi phục yêu cầu đã gửi' : 'Bắt đầu chuẩn bị'}
+              <Sparkles className="size-4" /> {recoveryAction ? 'Khôi phục yêu cầu đã gửi' : appendAction ? 'Chuẩn bị cập nhật' : 'Bắt đầu chuẩn bị'}
             </Button>
           </DialogFooter>
         </DialogContent>

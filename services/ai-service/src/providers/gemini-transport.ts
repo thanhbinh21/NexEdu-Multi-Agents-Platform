@@ -5,9 +5,26 @@ import type { ProviderProfile } from '../ai/ai-policy.js';
 
 const GEMINI_API_ROOT = 'https://generativelanguage.googleapis.com/v1beta/models';
 
+export type GeminiErrorCategory =
+  | 'RATE_LIMIT_EXCEEDED'
+  | 'DAILY_QUOTA_EXCEEDED'
+  | 'QUOTA_EXCEEDED'
+  | 'BAD_REQUEST'
+  | 'PRECONDITION_FAILED'
+  | 'AUTH_FAILED'
+  | 'TRANSIENT_SERVER_ERROR'
+  | 'NETWORK_OR_TIMEOUT'
+  | 'UNKNOWN';
+
 export class GeminiProviderError extends Error {
-  constructor(readonly phase: 'COUNT_TOKENS' | 'GENERATE', readonly providerStatus?: number, readonly retryAfterMs?: number) {
-    super('Gemini provider request failed');
+  constructor(
+    readonly phase: 'COUNT_TOKENS' | 'GENERATE',
+    readonly providerStatus?: number,
+    readonly retryAfterMs?: number,
+    readonly category: GeminiErrorCategory = 'UNKNOWN',
+    readonly structuredReason?: string,
+  ) {
+    super(`Gemini provider request failed (${phase}${providerStatus ? `:${providerStatus}` : ''})`);
     this.name = 'GeminiProviderError';
   }
 }
@@ -22,13 +39,56 @@ function retryAfterMs(response: Response): number | undefined {
   return Number.isFinite(delay) ? Math.min(300_000, Math.max(1_000, Math.ceil(delay))) : undefined;
 }
 
+async function parseErrorResponse(response: Response, phase: 'COUNT_TOKENS' | 'GENERATE'): Promise<GeminiProviderError> {
+  const retryAfter = retryAfterMs(response);
+  const status = response.status;
+  let category: GeminiErrorCategory = 'UNKNOWN';
+  let structuredReason: string | undefined;
+
+  try {
+    const errorText = await response.text();
+    const parsed = JSON.parse(errorText) as unknown;
+    if (typeof parsed === 'object' && parsed !== null && 'error' in parsed) {
+      const errObj = (parsed as { error: Record<string, unknown> }).error;
+      const googleStatus = typeof errObj?.status === 'string' ? errObj.status : undefined;
+      const googleMessage = typeof errObj?.message === 'string' ? errObj.message : '';
+      if (status === 402 || googleStatus === 'FAILED_PRECONDITION') {
+        category = 'PRECONDITION_FAILED';
+        structuredReason = 'FAILED_PRECONDITION';
+      } else if (status === 429 || googleStatus === 'RESOURCE_EXHAUSTED') {
+        if (/daily/i.test(googleMessage)) category = 'DAILY_QUOTA_EXCEEDED';
+        else if (/rate/i.test(googleMessage) || /minute/i.test(googleMessage)) category = 'RATE_LIMIT_EXCEEDED';
+        else category = 'QUOTA_EXCEEDED';
+        structuredReason = 'RESOURCE_EXHAUSTED';
+      } else if (status === 400 || googleStatus === 'INVALID_ARGUMENT') {
+        category = 'BAD_REQUEST';
+        structuredReason = 'INVALID_ARGUMENT';
+      } else if (status === 401 || status === 403 || googleStatus === 'PERMISSION_DENIED' || googleStatus === 'UNAUTHENTICATED') {
+        category = 'AUTH_FAILED';
+        structuredReason = googleStatus ?? 'AUTH_FAILED';
+      } else if (status >= 500) {
+        category = 'TRANSIENT_SERVER_ERROR';
+        structuredReason = googleStatus ?? 'INTERNAL';
+      }
+    }
+  } catch {
+    if (status === 402) category = 'PRECONDITION_FAILED';
+    else if (status === 429) category = 'QUOTA_EXCEEDED';
+    else if (status === 400) category = 'BAD_REQUEST';
+    else if (status === 401 || status === 403) category = 'AUTH_FAILED';
+    else if (status >= 500) category = 'TRANSIENT_SERVER_ERROR';
+  }
+
+  return new GeminiProviderError(phase, status, retryAfter, category, structuredReason);
+}
+
 @Injectable()
 export class GeminiProviderTransport {
   constructor(private readonly boundedFetch: typeof fetchBounded = fetchBounded) {}
 
   async countTokens(profile: ProviderProfile, body: string, deadlineAt: number, signal?: AbortSignal): Promise<number> {
     const response = await this.post(profile, 'COUNT_TOKENS', 'countTokens', body, deadlineAt, AI_REQUEST_MAX_BYTES, signal);
-    if (!response.ok) throw new GeminiProviderError('COUNT_TOKENS', response.status, retryAfterMs(response));
+    if (!response.ok) throw await parseErrorResponse(response, 'COUNT_TOKENS');
     let parsed: unknown;
     try { parsed = await response.json(); } catch { throw new GeminiProviderError('COUNT_TOKENS'); }
     const totalTokens = typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
@@ -39,7 +99,7 @@ export class GeminiProviderTransport {
 
   async generate(profile: ProviderProfile, body: string, deadlineAt: number, signal?: AbortSignal): Promise<GeminiGenerationResponse> {
     const response = await this.post(profile, 'GENERATE', 'generateContent', body, deadlineAt, AI_REQUEST_MAX_BYTES, signal);
-    if (!response.ok) throw new GeminiProviderError('GENERATE', response.status, retryAfterMs(response));
+    if (!response.ok) throw await parseErrorResponse(response, 'GENERATE');
     let text: string;
     let parsed: unknown;
     try { text = await response.text(); parsed = JSON.parse(text) as unknown; }

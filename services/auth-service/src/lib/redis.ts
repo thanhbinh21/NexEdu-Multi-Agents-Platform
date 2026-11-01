@@ -24,8 +24,8 @@ export async function initRedis(redisUrl: string): Promise<RedisClientType> {
     },
   });
 
-  redisClient.on('error', (err) => {
-    logger.error({ err }, 'Loi ket noi Redis');
+  redisClient.on('error', () => {
+    logger.error({ code: 'REDIS_CONNECTION_ERROR' }, 'Loi ket noi Redis');
   });
 
   redisClient.on('connect', () => {
@@ -34,8 +34,8 @@ export async function initRedis(redisUrl: string): Promise<RedisClientType> {
 
   try {
     await redisClient.connect();
-  } catch (connectErr) {
-    logger.error({ connectErr }, 'Khong the ket noi Redis — service se chay khong co session cache');
+  } catch {
+    logger.error({ code: 'REDIS_STARTUP_CONNECT_FAILED' }, 'Khong the ket noi Redis — service se chay khong co session cache');
     redisClient = null;
     return null as unknown as RedisClientType;
   }
@@ -52,22 +52,22 @@ export async function setSession(
   ttlSeconds: number = SESSION_TTL_SECONDS,
 ) {
   if (!redisClient?.isReady) {
-    logger.warn({ userId }, 'Auth session cache unavailable; skipping session cache write');
+    logger.warn('[Auth Redis] Session cache unavailable; skipping session cache write');
     return;
   }
 
   try {
     await redisClient.setEx('session:' + userId, Math.max(1, ttlSeconds), JSON.stringify(sessionData));
-    logger.debug({ userId }, 'Session da luu vao Redis');
+    logger.debug({ code: 'SESSION_CACHE_WRITTEN' }, 'Session da luu vao Redis');
   } catch {
-    logger.warn({ userId }, 'Auth session cache write failed');
+    logger.warn({ code: 'SESSION_CACHE_WRITE_FAILED' }, 'Auth session cache write failed');
   }
 }
 
 /** Lay session tu Redis */
 export async function getSession(userId: string): Promise<Record<string, any> | null> {
   if (!redisClient?.isReady) {
-    logger.warn({ userId }, 'Auth session cache unavailable; skipping session cache read');
+    logger.warn({ code: 'SESSION_CACHE_UNAVAILABLE' }, 'Auth session cache unavailable; skipping session cache read');
     return null;
   }
 
@@ -76,7 +76,7 @@ export async function getSession(userId: string): Promise<Record<string, any> | 
     if (!data) return null;
     return JSON.parse(data);
   } catch {
-    logger.warn({ userId }, 'Auth session cache read failed');
+    logger.warn({ code: 'SESSION_CACHE_READ_FAILED' }, 'Auth session cache read failed');
     return null;
   }
 }
@@ -84,15 +84,15 @@ export async function getSession(userId: string): Promise<Record<string, any> | 
 /** Xoa session (logout) */
 export async function deleteSession(userId: string) {
   if (!redisClient?.isReady) {
-    logger.warn({ userId }, 'Auth session cache unavailable; skipping session cache delete');
+    logger.warn({ code: 'SESSION_CACHE_UNAVAILABLE' }, 'Auth session cache unavailable; skipping session cache delete');
     return;
   }
 
   try {
     await redisClient.del('session:' + userId);
-    logger.debug({ userId }, 'Session da xoa');
+    logger.debug({ code: 'SESSION_CACHE_DELETED' }, 'Session da xoa');
   } catch {
-    logger.warn({ userId }, 'Auth session cache delete failed');
+    logger.warn({ code: 'SESSION_CACHE_DELETE_FAILED' }, 'Auth session cache delete failed');
   }
 }
 /** Dong ket noi Redis */
