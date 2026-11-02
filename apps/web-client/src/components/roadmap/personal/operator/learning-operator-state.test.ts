@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { operatorConfirmationBody, canConfirmOperatorTask, canResumeOperatorTask, canSendOperatorFeedback, isOperatorAuthContextChanged, isOperatorTaskActive, isOperatorTaskId, operatorAutoPollDelay, operatorCommandHasTask, operatorCommandRejectionMessage, operatorTaskNeedsRecovery, operatorTraceSummary, readOperatorRecovery, readOperatorTaskId } from './learning-operator-state';
+import { canRebindExistingRoadmapAction, operatorConfirmationBody, canConfirmOperatorTask, canResumeOperatorTask, canSendOperatorFeedback, isOperatorAuthContextChanged, isOperatorTaskActive, isOperatorTaskId, operatorAutoPollDelay, operatorCommandHasTask, operatorCommandRejectionMessage, operatorTaskNeedsRecovery, operatorTraceSummary, readOperatorRecovery, readOperatorTaskId } from './learning-operator-state';
 import type { OperatorTaskView } from '@lms/types';
 
 const task = (overrides: Partial<OperatorTaskView> = {}): OperatorTaskView => ({
@@ -10,6 +10,16 @@ const task = (overrides: Partial<OperatorTaskView> = {}): OperatorTaskView => ({
 });
 
 describe('learning operator UI state', () => {
+  it('allows only a known existing task rebind to bypass the disabled availability gate', () => {
+    const taskId = '11111111-1111-4111-8111-111111111111';
+    expect(canRebindExistingRoadmapAction({ phase: 'PREPARED', recoveryAvailable: true, taskId })).toBe(true);
+    expect(canRebindExistingRoadmapAction({ phase: 'BOUND', recoveryAvailable: true, taskId })).toBe(false);
+    expect(canRebindExistingRoadmapAction({ phase: 'PREPARED', recoveryAvailable: false, taskId })).toBe(false);
+    expect(canRebindExistingRoadmapAction({ phase: 'PREPARED', recoveryAvailable: true })).toBe(false);
+    expect(canRebindExistingRoadmapAction({ phase: 'PREPARED', recoveryAvailable: true, taskId, expectedRevision: 1,
+      operatorConsent: { accepted: true, termsVersion: 'terms', profileVersion: 'profile' } })).toBe(false);
+  });
+
   it('distinguishes authentication-context changes from domain conflicts', () => {
     expect(isOperatorAuthContextChanged({ code: 401, data: null })).toBe(true);
     expect(isOperatorAuthContextChanged({ code: 409, data: null })).toBe(true);
@@ -39,6 +49,25 @@ describe('learning operator UI state', () => {
     expect(operatorTaskNeedsRecovery(task({ status: 'COMPLETED', outcome: { kind: 'COMPLETE', reason: 'readback', planId: 'plan', committedRevision: 1, currentRevision: 1 } }))).toBe(false);
   });
 
+  it('keeps PARTIAL unknown outcomes in original-operation recovery instead of offering a safe resume', () => {
+    const unresolved = task({ status: 'PARTIAL', proposal: undefined, outcome: { reason: 'UNKNOWN_OUTCOME' } });
+    expect(operatorTaskNeedsRecovery(unresolved)).toBe(true);
+    expect(operatorAutoPollDelay(unresolved, 0)).toBe(15_000);
+    expect(canResumeOperatorTask(unresolved)).toBe(false);
+  });
+
+  it('offers explicit continuation only for the same confirmed operation after Owner proved no effect', () => {
+    const fenced = task({ status: 'PARTIAL', outcome: { reason: 'NO_EFFECT_FENCED' }, proposal: {
+      operationId: 'a8e2569d-1d13-430a-974e-c9aa35b9ae17', revision: 1, recipeHash: 'a'.repeat(64),
+      effectiveHash: 'b'.repeat(64), operationStatus: 'CONFIRMED', skillRoadmapIds: [],
+    } });
+    expect(operatorTaskNeedsRecovery(fenced)).toBe(true);
+    expect(canResumeOperatorTask(fenced)).toBe(true);
+    expect(canResumeOperatorTask(task({ status: 'PARTIAL', outcome: { reason: 'UNKNOWN_OUTCOME' }, proposal: {
+      ...fenced.proposal!, operationStatus: 'UNKNOWN',
+    } }))).toBe(false);
+  });
+
   it('keeps waiting tabs quiet and holds a 20-tab poll budget below the gateway limit', () => {
     expect(operatorAutoPollDelay(task({ status: 'WAITING_INPUT' }), 0)).toBeNull();
     expect(operatorAutoPollDelay(task({ status: 'WAITING_CONFIRMATION' }), 0)).toBeNull();
@@ -66,6 +95,8 @@ describe('learning operator UI state', () => {
   it('releases rejected commands with reason-specific recovery guidance but keeps uncertain failures retryable', () => {
     expect(operatorCommandRejectionMessage(409, { reason: 'STALE_PROPOSAL' })).toMatch(/đề xuất đã thay đổi/i);
     expect(operatorCommandRejectionMessage(429, { reason: 'QUOTA_EXCEEDED' })).toContain('giới hạn xử lý');
+    expect(operatorCommandRejectionMessage(429, { reason: 'CAPACITY_UNAVAILABLE' })).toContain('tạm thời chưa khả dụng');
+    expect(operatorCommandRejectionMessage(429, { reason: 'CAPACITY_UNAVAILABLE' })).not.toContain('giới hạn sử dụng');
     expect(operatorCommandRejectionMessage(429, { reason: 'PROVIDER_RATE_LIMITED' })).toContain('tạm giới hạn');
     expect(operatorCommandRejectionMessage(429, { reason: 'PROVIDER_RATE_LIMITED' })).not.toContain('Nhà cung cấp');
     expect(operatorCommandRejectionMessage(400, { reason: 'OUTSIDE_SCOPE' })).toContain('Skill');
@@ -117,6 +148,9 @@ describe('learning operator UI state', () => {
 
   it('offers same-task resume only for bounded, owner-effect-free unavailable work', () => {
     expect(canResumeOperatorTask(task({ status: 'PARTIAL', proposal: undefined, outcome: { reason: 'UNAVAILABLE' } }))).toBe(true);
+    expect(canResumeOperatorTask(task({ status: 'PARTIAL', proposal: undefined, outcome: { reason: 'CAPACITY_UNAVAILABLE' } }))).toBe(true);
+    expect(canResumeOperatorTask(task({ status: 'PARTIAL', proposal: undefined, outcome: { reason: 'QUOTA_EXCEEDED' } }))).toBe(false);
+    expect(operatorTaskNeedsRecovery(task({ status: 'PARTIAL', proposal: undefined, outcome: { reason: 'QUOTA_EXCEEDED' } }))).toBe(false);
     expect(canResumeOperatorTask(task({ status: 'PARTIAL', proposal: undefined, outcome: { reason: 'UNKNOWN_OUTCOME' } }))).toBe(false);
     expect(canResumeOperatorTask(task({ status: 'PARTIAL', proposal: undefined, outcome: { reason: 'NO_PROGRESS' } }))).toBe(false);
     expect(canResumeOperatorTask(task({ status: 'PARTIAL', outcome: { reason: 'UNAVAILABLE' } }))).toBe(false);

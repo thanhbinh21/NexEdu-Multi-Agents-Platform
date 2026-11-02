@@ -52,6 +52,35 @@ function rejectedMessage(result: CompanionContextResolution): string {
   return 'Không thể xác minh ngữ cảnh này. Hãy chọn lại từ danh sách.';
 }
 
+const OMITTED_FIELD_VIETNAMESE: Record<string, string> = {
+  'private placements': 'mục riêng tư',
+  'external URLs': 'liên kết ngoài',
+  notes: 'ghi chú cá nhân',
+  URLs: 'địa chỉ web',
+  progress: 'tiến độ học',
+  'enrollment details': 'thông tin ghi danh',
+  'lesson content': 'nội dung bài giảng chi tiết',
+  transcript: 'bản ghi âm/lời thoại',
+};
+
+function formatOmittedFields(fields: string[]): string {
+  if (!fields.length) return 'Chỉ hiển thị thông tin đã kiểm tra.';
+  const localized = fields.map(f => OMITTED_FIELD_VIETNAMESE[f] ?? f);
+  return `Không đưa vào ngữ cảnh: ${localized.join(', ')}.`;
+}
+
+function formatContextScope(kind: string, scope: string): string {
+  if (kind === 'MY_ROADMAP') {
+    const match = scope.match(/(\d+)\s+canonical/i);
+    const count = match ? match[1] : '0';
+    return `Lộ trình cá nhân gồm ${count} môn học; thông tin riêng tư được bảo vệ.`;
+  }
+  if (scope.includes('Published NexEdu metadata')) {
+    return 'Dữ liệu lộ trình chuẩn trên NexEdu.';
+  }
+  return scope;
+}
+
 export function CompanionContextPicker({
   actorId,
   disabled,
@@ -375,10 +404,10 @@ export function CompanionContextPicker({
                 <div className="min-w-0">
                   <p className="break-words text-sm font-semibold text-foreground">{preview.title}</p>
                   <p className="mt-1 text-xs text-muted-foreground">
-                    {preview.ref.kind === 'MY_ROADMAP' ? 'My Roadmap · Riêng tư' : preview.ref.kind === 'SKILL_ROADMAP' ? 'Skill · Công khai' : preview.ref.kind === 'PUBLIC_ROADMAP' ? 'Roadmap · Công khai' : preview.ref.kind === 'LESSON' ? 'Bài học · Theo quyền ghi danh' : 'Mục học · Công khai'} · {preview.scope}
+                    {preview.ref.kind === 'MY_ROADMAP' ? 'My Roadmap · Riêng tư' : preview.ref.kind === 'SKILL_ROADMAP' ? 'Skill · Công khai' : preview.ref.kind === 'PUBLIC_ROADMAP' ? 'Roadmap · Công khai' : preview.ref.kind === 'LESSON' ? 'Bài học · Theo quyền ghi danh' : 'Mục học · Công khai'} · {formatContextScope(preview.ref.kind, preview.scope)}
                   </p>
                   <p className="mt-2 text-xs text-amber-800 dark:text-amber-300">
-                    {preview.omittedFields.length ? `Không đưa vào xem trước: ${preview.omittedFields.join(', ')}.` : 'Chỉ hiển thị metadata đã kiểm tra.'} Nội dung nguồn chưa được gửi tới AI.
+                    {formatOmittedFields(preview.omittedFields)} Nội dung nguồn chưa được gửi tới AI.
                   </p>
                 </div>
               </div>

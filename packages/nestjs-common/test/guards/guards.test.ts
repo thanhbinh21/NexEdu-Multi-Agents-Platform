@@ -140,7 +140,9 @@ describe('InternalGuard', () => {
   it.each([
     ['media-service', 'learning:companion-attachment:authorize'],
     ['learning-service', 'media:companion-attachment:manage'],
-  ] as const)('grants %s only its Companion attachment scope %s', (caller, scope) => {
+    ['learning-service', 'ai:operator:use'],
+    ['learning-service', 'ai:companion:use'],
+  ] as const)('grants %s its required internal scope %s', (caller, scope) => {
     process.env.INTERNAL_SERVICE_SECRET = 'test-internal-secret';
     delete process.env.INTERNAL_SERVICE_SCOPES;
     const scopeReflector = { getAllAndOverride: () => [scope] } as any;

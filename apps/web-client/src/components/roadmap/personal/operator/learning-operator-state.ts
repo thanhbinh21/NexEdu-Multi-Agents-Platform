@@ -16,6 +16,17 @@ export type OperatorCapabilities = {
 
 export type OperatorPendingCommand = { path: string; body: Record<string, unknown> };
 
+export function canRebindExistingRoadmapAction(recovery: {
+  phase: string;
+  recoveryAvailable: boolean;
+  taskId?: string;
+  expectedRevision?: number;
+  operatorConsent?: unknown;
+} | null | undefined): boolean {
+  return recovery?.phase === 'PREPARED' && recovery.recoveryAvailable && isOperatorTaskId(recovery.taskId)
+    && recovery.expectedRevision === undefined && !recovery.operatorConsent;
+}
+
 export function isOperatorAuthContextChanged(response: { code: number; data: unknown | null }) {
   return response.code === 401 || response.code === 409 && response.data === null;
 }
@@ -52,7 +63,10 @@ export function operatorTaskNeedsRecovery(task: OperatorTaskView) {
     return ['UNKNOWN', 'APPLIED_UNVERIFIED', 'INTEGRITY_FAILURE'].includes(task.outcome.kind);
   }
   if (task.outcome && 'status' in task.outcome && task.outcome.status === 'APPLIED_UNVERIFIED') return true;
-  if (task.outcome && 'reason' in task.outcome && typeof task.outcome.reason === 'string') return false;
+  if (task.outcome && 'reason' in task.outcome && typeof task.outcome.reason === 'string') {
+    return ['UNKNOWN_OUTCOME', 'NO_EFFECT_FENCED'].includes(task.outcome.reason);
+  }
+  if (task.outcome && 'reason' in task.outcome && ['UNAVAILABLE', 'QUOTA_EXCEEDED'].includes(String(task.outcome.reason))) return false;
   return ['COMPLETED', 'PARTIAL'].includes(task.status);
 }
 
@@ -78,6 +92,7 @@ export function operatorCommandRejectionMessage(code: number, data: unknown): st
     ALREADY_PRESENT: 'Skill này đã có trong My Roadmap nên không có thay đổi nào được lưu. Bạn có thể chọn Skill khác.',
     INVALID_INPUT: 'Thông tin gửi lên chưa hợp lệ. Hãy chỉnh mục tiêu hoặc đề xuất rồi thử lại.',
     QUOTA_EXCEEDED: 'Yêu cầu đã chạm giới hạn xử lý. Chưa có xác nhận thành công; hãy kiểm tra trạng thái trước khi tiếp tục.',
+    CAPACITY_UNAVAILABLE: 'AI đang tạm thời chưa khả dụng. Bạn có thể quay lại sau để tiếp tục yêu cầu này.',
     PROVIDER_RATE_LIMITED: 'Yêu cầu đang tạm giới hạn. Hãy kiểm tra trạng thái rồi thử lại sau.',
     BUSY: 'Hệ thống đang bận và chưa nhận thao tác này. Hãy kiểm tra trạng thái rồi thử lại sau.',
     UNAVAILABLE: 'NexEdu chưa thể hoàn tất yêu cầu và chưa xác nhận thao tác. Hãy kiểm tra trạng thái rồi thử lại sau.',
@@ -120,8 +135,10 @@ export function canSendOperatorFeedback(task: OperatorTaskView | null) {
 }
 
 export function canResumeOperatorTask(task: OperatorTaskView | null) {
-  return !!task && task.status === 'PARTIAL' && !task.proposal
-    && task.outcome && 'reason' in task.outcome && task.outcome.reason === 'UNAVAILABLE';
+  if (!task || task.status !== 'PARTIAL' || !task.outcome || !('reason' in task.outcome)) return false;
+  const reason = task.outcome.reason;
+  if (reason === 'NO_EFFECT_FENCED') return task.proposal?.operationStatus === 'CONFIRMED';
+  return typeof reason === 'string' && !task.proposal && ['UNAVAILABLE', 'CAPACITY_UNAVAILABLE'].includes(reason);
 }
 
 export function operatorConfirmationBody(task: OperatorTaskView, requestId: string) {

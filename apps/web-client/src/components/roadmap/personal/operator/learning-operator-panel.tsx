@@ -44,8 +44,9 @@ const outcomeMessages: Record<string, string> = {
   BUDGET_EXHAUSTED: 'Yêu cầu chạm giới hạn xử lý. Không có lộ trình nào được lưu.',
   INVALID_INPUT: 'Yêu cầu không hợp lệ. Hãy chỉnh mục tiêu rồi thử lại.',
   BUSY: 'Hệ thống đang bận. Bạn có thể gửi yêu cầu mới sau.',
-  UNAVAILABLE: 'Dữ liệu cần thiết hiện không khả dụng. Bạn có thể thử yêu cầu mới sau.',
   QUOTA_EXCEEDED: 'Yêu cầu đã chạm giới hạn xử lý cho phép. Hãy kiểm tra trạng thái trước khi tiếp tục.',
+  UNAVAILABLE: 'AI đang tạm thời chưa khả dụng. Chưa có xác nhận hoàn tất; bạn có thể quay lại sau để tiếp tục yêu cầu này.',
+  CAPACITY_UNAVAILABLE: 'AI đang tạm thời chưa khả dụng. Chưa có xác nhận hoàn tất; bạn có thể quay lại sau để tiếp tục yêu cầu này.',
   PROVIDER_RATE_LIMITED: 'Lượt xử lý đang tạm giới hạn. Hãy kiểm tra trạng thái trước khi tiếp tục.',
   PROVIDER_TIMEOUT: 'Yêu cầu xử lý đã hết thời gian chờ. Hãy kiểm tra trạng thái; chưa thể xác minh kết quả đã lưu.',
   PROVIDER_NETWORK_ERROR: 'Không thể xử lý yêu cầu lúc này. Hãy kiểm tra trạng thái trước khi tiếp tục.',
@@ -1063,7 +1064,13 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
 
                     {operatorTaskNeedsRecovery(task) && (
                       <>
-                        <p role="status" className="text-sm text-muted-foreground">
+                        {task.outcome && 'reason' in task.outcome && task.outcome.reason === 'NO_EFFECT_FENCED' && (
+                          <p role="status" className="text-sm text-muted-foreground">
+                            Thao tác trước chưa tạo thay đổi. Bạn có thể tiếp tục đúng thao tác đã xác nhận.
+                          </p>
+                        )}
+                        <p role="status" hidden={!!(task.outcome && 'reason' in task.outcome && task.outcome.reason === 'NO_EFFECT_FENCED')}
+                          className="text-sm text-muted-foreground">
                           {recoveryExhausted ? 'Đã dừng việc tự động kiểm tra sau nhiều lần. Có thể kiểm tra lại thủ công khi cần.' : 'Đang kiểm tra kết quả để xác minh trạng thái cuối.'}
                         </p>
                         <Button
@@ -1087,7 +1094,10 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
                         loading={busy} onClick={() => command(`/api/learning-operator/tasks/${encodeURIComponent(task.taskId)}/recover`, {
                           requestId: newPersonalCommandId(), expectedTaskRevision: task.revision,
                         })}>
-                        {canResumeOperatorTask(task) ? 'Tiếp tục yêu cầu an toàn' : 'Kiểm tra lại kết quả'}
+                        {canResumeOperatorTask(task)
+                          ? task.outcome && 'reason' in task.outcome && task.outcome.reason === 'NO_EFFECT_FENCED'
+                            ? 'Tiếp tục thao tác đã xác nhận' : 'Tiếp tục yêu cầu an toàn'
+                          : 'Kiểm tra lại kết quả'}
                       </Button>
                     )}
 

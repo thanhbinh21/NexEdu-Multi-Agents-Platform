@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { operatorDecisionSchema, type AiCapabilityRequest, type ProviderDecisionResult } from '@lms/types';
 import { serviceBodyHash } from '@lms/nestjs-common';
-import { AiCapabilityService } from '../ai/ai-capability.service.js';
+import { AiCapabilityError, AiCapabilityService } from '../ai/ai-capability.service.js';
 import { OperatorProviderError } from '../providers/operator-provider-protocol.js';
 
 type DecisionInput = {
@@ -34,7 +34,14 @@ export class AiDecisionProvider {
   }
 
   async decide(input: DecisionInput, signal?: AbortSignal): Promise<ProviderDecisionResult> {
-    const profile = await this.capabilities.getCapabilityProfile('operator-decision', ['ai:operator:use']);
+    let profile: Awaited<ReturnType<AiCapabilityService['getCapabilityProfile']>>;
+    try { profile = await this.capabilities.getCapabilityProfile('operator-decision', ['ai:operator:use']); }
+    catch (error) {
+      if (error instanceof AiCapabilityError && ['QUOTA_EXCEEDED', 'UNAVAILABLE'].includes(error.code)) {
+        throw new OperatorProviderError('CAPACITY_UNAVAILABLE', undefined, error.statusCode, undefined, undefined, true);
+      }
+      throw error;
+    }
     if (!profile.termsVersion || profile.profileVersion !== input.profileVersion || profile.termsVersion !== input.termsVersion) {
       throw new OperatorProviderError('POLICY_MISMATCH', undefined, undefined, undefined, undefined, true);
     }
@@ -47,15 +54,30 @@ export class AiDecisionProvider {
       consent: { termsVersion: input.termsVersion, profileVersion: input.profileVersion, accepted: true }, input: payload,
       options: { maxOutputTokens: profile.maxOutputTokens }, deadlineAt: new Date(Date.now() + 90_000).toISOString(),
     };
-    const view = await this.capabilities.submitCapability('ai-service', request, ['ai:operator:use'], signal);
-    if (view.status === 'UNKNOWN' || view.status === 'RUNNING' || view.status === 'PENDING') {
-      throw new OperatorProviderError('PROVIDER_TIMEOUT', undefined, undefined, undefined, undefined, false);
+    let view: Awaited<ReturnType<AiCapabilityService['submitCapability']>>;
+    try { view = await this.capabilities.submitCapability('ai-service', request, ['ai:operator:use'], signal); }
+    catch (error) {
+      if (!(error instanceof AiCapabilityError) || !['QUOTA_EXCEEDED', 'UNAVAILABLE'].includes(error.code)) throw error;
+      let notDispatched = false;
+      try { notDispatched = (await this.getUsageProjection(input.requestId)).generateDispatchState === 'NOT_SENT'; }
+      catch (lookupError) {
+        notDispatched = lookupError instanceof AiCapabilityError && lookupError.code === 'NOT_FOUND';
+      }
+      throw new OperatorProviderError(notDispatched ? 'CAPACITY_UNAVAILABLE' : error.code === 'QUOTA_EXCEEDED' ? 'LOCAL_QUOTA_DENIED' : 'UNAVAILABLE',
+        undefined, error.statusCode, undefined, undefined, notDispatched);
     }
     if (view.status !== 'SETTLED' || !view.result) {
+      let dispatchState: 'NOT_SENT' | 'SENT' | 'UNKNOWN' | undefined;
+      try { dispatchState = (await this.getUsageProjection(input.requestId)).generateDispatchState; } catch { /* Missing proof stays uncertain. */ }
+      const notDispatched = dispatchState === 'NOT_SENT';
+      if (view.status === 'UNKNOWN' || view.status === 'RUNNING' || view.status === 'PENDING') {
+        throw new OperatorProviderError('PROVIDER_TIMEOUT', undefined, undefined, undefined, undefined, notDispatched);
+      }
       const code = view.reason === 'QUOTA_EXCEEDED' ? 'LOCAL_QUOTA_DENIED'
         : view.reason === 'CONSENT_STALE' ? 'POLICY_MISMATCH'
-          : view.reason === 'INVALID_INPUT' ? 'INPUT_TOO_LARGE' : 'UNAVAILABLE';
-      throw new OperatorProviderError(code, view.usage, undefined, undefined, undefined, view.status === 'FAILED');
+          : 'UNAVAILABLE';
+      throw new OperatorProviderError(notDispatched && ['QUOTA_EXCEEDED', 'UNAVAILABLE'].includes(String(view.reason))
+        ? 'CAPACITY_UNAVAILABLE' : code, view.usage, undefined, undefined, undefined, notDispatched);
     }
     const result = view.result;
     const decision = operatorDecisionSchema.safeParse(result.decision);

@@ -527,6 +527,11 @@ function publicItemSlug(dataset: RoadmapDataset | null, itemId: string): string 
     && roadmap.placements.some((placement) => placement.itemId === itemId))?.slug ?? null;
 }
 
+export function contextRefKey(ref: CompanionContextRef): string {
+  if (ref.kind === 'LESSON') return `LESSON:${ref.courseId}:${ref.lessonId}`;
+  return `${ref.kind}:${ref.id}`;
+}
+
 export type CompanionContextCitation = {
   ref: CompanionContextRef;
   fingerprint: string;
@@ -571,10 +576,10 @@ export async function projectCompanionAnswer(
 
   const allowedUseBases = approvedUseBases();
   const validRefs = new Set<string>();
-  const currentContexts = new Map(contextCitations.map((citation) => [`${JSON.stringify(citation.ref)}:${citation.fingerprint}`, citation]));
+  const currentContexts = new Map(contextCitations.map((citation) => [`${contextRefKey(citation.ref)}:${citation.fingerprint}`, citation]));
   for (const passage of usedPassages) {
     if (passage.target.kind === 'CONTEXT') {
-      if (currentContexts.has(`${JSON.stringify(passage.target.ref)}:${passage.target.fingerprint}`)) validRefs.add(passage.refId);
+      if (currentContexts.has(`${contextRefKey(passage.target.ref)}:${passage.target.fingerprint}`)) validRefs.add(passage.refId);
     } else {
       const itemId = passage.target.itemId;
       const view = currentViews.get(itemId);
@@ -597,7 +602,7 @@ export async function projectCompanionAnswer(
     const target = bundle.passages.find((passage) => passage.refId === ref)?.target;
     if (!target) continue;
     const source = target.kind === 'CONTEXT'
-      ? currentContexts.get(`${JSON.stringify(target.ref)}:${target.fingerprint}`)?.source ?? null
+      ? currentContexts.get(`${contextRefKey(target.ref)}:${target.fingerprint}`)?.source ?? null
       : null;
     const itemId = target.kind === 'ITEM' ? target.itemId : undefined;
     const key = source ? `${source.kind}:${source.sourceId}` : `ITEM:${itemId}`;

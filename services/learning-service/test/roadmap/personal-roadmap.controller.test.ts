@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { personalRoadmapCloneProposalViewSchema } from '@lms/types';
 import { PersonalRoadmapController } from '../../src/roadmap/personal-roadmap.controller.js';
 import { PersonalRoadmapError } from '../../src/roadmap/personal-roadmap-command.js';
 
@@ -9,6 +10,27 @@ function http() {
 }
 
 describe('PersonalRoadmapController', () => {
+  it('returns the owner-bound original clone receipt through the originating-turn lookup', async () => {
+    const view = {
+      proposalId: 'f229aa8a-56e8-4493-844c-ce4736133e56', status: 'CONFIRMED' as const,
+      expiresAt: '2026-11-02T12:00:00.000Z', originatingTurnId: 'f159aa8a-56e8-4493-844c-ce4736133e56',
+      planId: '1682db3a-7e53-4b86-b55c-11706c35e9b6',
+      receipt: { status: 'COMMITTED' as const, ack: {
+        planId: '1682db3a-7e53-4b86-b55c-11706c35e9b6', revision: 1,
+        commandId: 'f159aa8a-56e8-4493-844c-ce4736133e56', replayed: false,
+      } },
+    };
+    const service: any = { getCloneProposalForTurn: vi.fn(async () => view) };
+    const controller = new PersonalRoadmapController(service);
+    const { req, res } = http();
+    await controller.cloneProposalForTurn(view.originatingTurnId, req, res);
+
+    expect(service.getCloneProposalForTurn).toHaveBeenCalledWith('learner-a', view.originatingTurnId);
+    expect(res.statusCode).toBe(200);
+    expect(personalRoadmapCloneProposalViewSchema.safeParse(res.body.data).success).toBe(true);
+    expect(res.body.data.receipt).toEqual(view.receipt);
+  });
+
   it('keeps the shared response envelope, trace, numeric status and actor from gateway identity', async () => {
     const service: any = { list: vi.fn(async (actor: string, query: unknown) => ({ actor, query })) };
     const controller = new PersonalRoadmapController(service);

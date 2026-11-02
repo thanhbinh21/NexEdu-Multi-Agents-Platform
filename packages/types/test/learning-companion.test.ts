@@ -26,6 +26,11 @@ import {
   createCompanionTurnRequestSchema,
   companionPracticeViewSchema,
   hasValidCompanionAnswerReferences,
+  companionActionDecisionV2Schema,
+  companionActionDecisionSchema,
+  normalizeActionDecision,
+  companionClarifyToolArgsSchema,
+  companionUnsupportedToolArgsSchema,
 } from '../src/learning-companion.js';
 
 const requestId = 'f395a798-da34-4623-801c-6eca4166183c';
@@ -349,5 +354,39 @@ describe('Learning Companion shared contracts', () => {
       answer: { groundingStatus: 'GROUNDED', blocks: [{ text: 'SQL retrieves rows.', evidence: 'GROUNDED', citationRefs: [passage.refId] }] },
       usage: { inputTokens: 100, outputTokens: 20 }, dispatch: { provider: 'gemini', model: 'flash-lite', state: 'SENT' },
     }).success).toBe(true);
+  });
+
+  it('WP1: validates CompanionActionDecisionV2 vocabulary and normalization from legacy', () => {
+    const chat = { kind: 'CHAT' };
+    const read = { kind: 'READ_MY_ROADMAPS', scope: 'ACTIVE' as const };
+    const create = { kind: 'PREPARE_CREATE', goal: 'Học React' };
+    const clone = { kind: 'PREPARE_CLONE', sourceRef: { kind: 'PUBLIC_ROADMAP' as const, id: 'roadmap.backend' } };
+    const append = { kind: 'PREPARE_APPEND', roadmapId: turnId, skillRoadmapId: 'skill.docker' };
+    const clarify = { kind: 'CLARIFY', operation: 'APPEND' as const, unresolvedFields: ['roadmapId'], message: 'Bạn muốn thêm vào lộ trình nào?' };
+    const unsupported = { kind: 'UNSUPPORTED', attemptedOperation: 'UPDATE' as const, message: 'Chưa hỗ trợ đổi tên.' };
+
+    for (const d of [chat, read, create, clone, append, clarify, unsupported]) {
+      expect(companionActionDecisionV2Schema.safeParse(d).success).toBe(true);
+      expect(companionActionDecisionSchema.safeParse(d).success).toBe(true);
+      expect(normalizeActionDecision(d as any)).toEqual(d);
+    }
+
+    // Legacy decisions normalization
+    const legacyCreate = { kind: 'PREPARE_ROADMAP', goal: 'Học Java', destination: { kind: 'CREATE' } };
+    const legacyAppend = { kind: 'PREPARE_ROADMAP', destination: { kind: 'APPEND', roadmapId: turnId, skillRoadmapId: 'skill.docker' } };
+    const legacyClone = { kind: 'PREPARE_ROADMAP', destination: { kind: 'CLONE', sourceRoadmapId: 'roadmap.backend' } };
+
+    expect(companionActionDecisionSchema.safeParse(legacyCreate).success).toBe(true);
+    expect(companionActionDecisionSchema.safeParse(legacyAppend).success).toBe(true);
+    expect(companionActionDecisionSchema.safeParse(legacyClone).success).toBe(true);
+
+    expect(normalizeActionDecision(legacyCreate as any)).toEqual({ kind: 'PREPARE_CREATE', goal: 'Học Java' });
+    expect(normalizeActionDecision(legacyAppend as any)).toEqual({ kind: 'PREPARE_APPEND', roadmapId: turnId, skillRoadmapId: 'skill.docker' });
+    expect(normalizeActionDecision(legacyClone as any)).toEqual({ kind: 'PREPARE_CLONE', sourceRef: { kind: 'PUBLIC_ROADMAP', id: 'roadmap.backend' } });
+
+    // Tool args schemas
+    expect(companionPrepareRoadmapToolArgsSchema.safeParse({ destination: { kind: 'CLONE', sourceRoadmapId: 'roadmap.backend' } }).success).toBe(true);
+    expect(companionClarifyToolArgsSchema.safeParse({ message: 'Lộ trình nào?', operation: 'APPEND' }).success).toBe(true);
+    expect(companionUnsupportedToolArgsSchema.safeParse({ attemptedOperation: 'REMOVE', message: 'Không thể xóa.' }).success).toBe(true);
   });
 });

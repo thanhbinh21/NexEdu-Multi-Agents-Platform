@@ -2,22 +2,27 @@ import { randomUUID } from 'node:crypto';
 import {
   createServiceAuthHeaders,
   fetchBounded,
+  internalHeaders,
   selectServiceAuthKey,
 } from '@lms/nestjs-common';
 import {
   ownerAdmissionSchema,
   ownerCommandAckSchema,
   ownerControlAckSchema,
+  ownerDispatchResolutionSchema,
   ownerGrantAckSchema,
   ownerPreparedProposalSchema,
   ownerReadbackResultSchema,
   ownerReceiptResultSchema,
   ownerResolveContextResultSchema,
+  ownerWriterPermitAckSchema,
   type OwnerAdmission,
   type OwnerAdmissionRequest,
   type OwnerCommandAck,
   type OwnerConfirmRequest,
-  type OwnerExecuteRequest,
+  type OwnerDispatchResolution,
+  type OwnerDispatchResolutionRequest,
+  type OwnerExecuteV2Request,
   type OwnerGrantAck,
   type OwnerInvalidateRequest,
   type OwnerPreparedProposal,
@@ -26,12 +31,20 @@ import {
   type OwnerReceiptResult,
   type OwnerResolveContextRequest,
   type OwnerResolveContextResult,
+  type OwnerWriterPermitActivationRequest,
+  type OwnerWriterPermitAck,
+  type OwnerWriterPermitRenewRequest,
+  type OwnerWriterPermitRevokeRequest,
 } from '@lms/types';
 import { z } from 'zod';
 
 const OWNER_TIMEOUT_MS = 8_000;
 const CONTEXT_TIMEOUT_MS = 3_000;
 const OWNER_RESPONSE_BYTES = 512 * 1024;
+const cloneProposalCancellationSchema = z.object({
+  status: z.enum(['ABSENT', 'CANCELLED', 'EXPIRED', 'CONFIRMED']),
+  proposalId: z.string().uuid().optional(),
+}).strict();
 
 const roadmapSummarySchema = z.object({
   id: z.string().uuid(), title: z.string().min(1).max(200), status: z.enum(['ACTIVE', 'ARCHIVED']),
@@ -87,6 +100,7 @@ export class RemoteOwnerClient {
     const headers = {
       ...createServiceAuthHeaders(key, { method: input.method, path: input.path, body: input.body,
         requestId: input.requestId, purpose: input.purpose }),
+      ...internalHeaders('ai-service', input.traceId),
       'content-type': 'application/json', 'x-trace-id': input.traceId,
       ...(input.intentProof ? { 'x-service-intent': input.intentProof } : {}),
     };
@@ -122,10 +136,34 @@ export class RemoteOwnerClient {
       body: input, traceId: trace.traceId, intentProof: userIntentProof }, value => ownerGrantAckSchema.parse(value));
   }
 
-  execute(input: OwnerExecuteRequest, trace: Trace) {
+  execute(input: OwnerExecuteV2Request, trace: Trace) {
     const path = `/internal/agent-owner/tasks/${encodeURIComponent(input.taskId)}/execute`;
     return this.request({ method: 'POST', path, requestId: input.commandId, purpose: 'agent-owner:execute', scope: 'agent-owner:execute',
       body: input, traceId: trace.traceId }, value => ownerCommandAckSchema.parse(value));
+  }
+
+  resolveDispatch(input: OwnerDispatchResolutionRequest, trace: Trace): Promise<OwnerDispatchResolution> {
+    const path = `/internal/agent-owner/tasks/${encodeURIComponent(input.taskId)}/commands/${encodeURIComponent(input.commandId)}/resolve-dispatch`;
+    return this.request({ method: 'POST', path, requestId: input.commandId, purpose: 'agent-owner:execute', scope: 'agent-owner:execute',
+      body: input, traceId: trace.traceId }, value => ownerDispatchResolutionSchema.parse(value));
+  }
+
+  activateWriter(input: OwnerWriterPermitActivationRequest, trace: Trace): Promise<OwnerWriterPermitAck> {
+    const path = `/internal/agent-owner/tasks/${encodeURIComponent(input.taskId)}/writer/activate`;
+    return this.request({ method: 'POST', path, requestId: input.requestId, purpose: 'agent-owner:execute', scope: 'agent-owner:execute',
+      body: input, traceId: trace.traceId }, value => ownerWriterPermitAckSchema.parse(value));
+  }
+
+  renewWriter(input: OwnerWriterPermitRenewRequest, trace: Trace): Promise<OwnerWriterPermitAck> {
+    const path = `/internal/agent-owner/tasks/${encodeURIComponent(input.taskId)}/writer/renew`;
+    return this.request({ method: 'POST', path, requestId: input.requestId, purpose: 'agent-owner:execute', scope: 'agent-owner:execute',
+      body: input, traceId: trace.traceId }, value => ownerWriterPermitAckSchema.parse(value));
+  }
+
+  revokeWriter(input: OwnerWriterPermitRevokeRequest, trace: Trace): Promise<OwnerWriterPermitAck> {
+    const path = `/internal/agent-owner/tasks/${encodeURIComponent(input.taskId)}/writer/revoke`;
+    return this.request({ method: 'POST', path, requestId: input.requestId, purpose: 'agent-owner:execute', scope: 'agent-owner:execute',
+      body: input, traceId: trace.traceId }, value => ownerWriterPermitAckSchema.parse(value));
   }
 
   receipt(taskId: string, commandId: string, trace: Trace) {
@@ -166,6 +204,13 @@ export class RemoteOwnerClient {
       method: 'POST', path, requestId: randomUUID(), purpose: 'agent-owner:context', scope: 'agent-owner:context',
       body: { actorId, roadmapId }, traceId: trace.traceId, signal, timeoutMs: CONTEXT_TIMEOUT_MS,
     }, (value) => roadmapDetailSchema.parse(value));
+  }
+
+  cancelCloneProposalForTurn(actorId: string, turnId: string, requestId: string, trace: Trace) {
+    const path = `/internal/agent-owner/roadmap-proposals/${encodeURIComponent(turnId)}/cancel`;
+    const body = { actorId, requestId };
+    return this.request({ method: 'POST', path, requestId, purpose: 'agent-owner:clone-cancel', scope: 'agent-owner:clone-cancel',
+      body, traceId: trace.traceId }, value => cloneProposalCancellationSchema.parse(value));
   }
 }
 

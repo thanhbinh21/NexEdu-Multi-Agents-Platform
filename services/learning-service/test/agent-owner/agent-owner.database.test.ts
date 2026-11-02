@@ -38,6 +38,22 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Learning agent owner
       `/internal/agent-owner/tasks/${prepared.input.taskId}/confirm`), confirmation);
     return confirmation;
   }
+  const permits = new Map<string, { taskId: string; writerGeneration: number; leaseToken: number; permitId: string; expiresAt: string }>();
+  async function commandWithPermit<T extends { taskId: string }>(command: T) {
+    let permit = permits.get(command.taskId);
+    if (!permit) {
+      const input = { taskId: command.taskId, requestId: randomUUID(), writerGeneration: 1, leaseToken: 1,
+        permitId: randomUUID(), leaseExpiresAt: new Date(Date.now() + 30_000).toISOString() };
+      const result = await service.activateWriter({ traceId: 'technical-fixture' }, input);
+      permit = { taskId: result.taskId, writerGeneration: result.writerGeneration, leaseToken: result.leaseToken,
+        permitId: result.permitId, expiresAt: result.expiresAt };
+      permits.set(command.taskId, permit);
+    }
+    return { ...command, writerPermit: permit };
+  }
+  async function executeOwner(target: AgentOwnerService, command: { taskId: string }) {
+    return target.execute({ traceId: 'technical-fixture' }, await commandWithPermit(command));
+  }
 
   const profile = {
     capability: 'operator-decision' as const,
@@ -65,10 +81,26 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Learning agent owner
     await prisma.personalRoadmapCommand.deleteMany({ where: { ownerId: { in: owners } } });
     await prisma.personalRoadmap.deleteMany({ where: { ownerId: { in: owners } } });
     await prisma.agentOwnerCommand.deleteMany({ where: { ownerId: { in: owners } } });
+    await prisma.agentOwnerWriterPermitRequest.deleteMany({ where: { ownerId: { in: owners } } });
     await prisma.agentOwnerTaskFence.deleteMany({ where: { ownerId: { in: owners } } });
     await prisma.roadmapItemProgress.deleteMany({ where: { userId: { in: owners } } });
     await prisma.roadmapProgressState.deleteMany({ where: { userId: { in: owners } } });
     await prisma.$disconnect();
+  });
+
+  it('blocks fresh Operator admission when AI capability is unavailable but preserves exact replay', async () => {
+    const ownerId = owners[6]!;
+    const accepted = admission();
+    const proof = intent(ownerId, accepted, 'agent-owner:admit', '/internal/agent-owner/tasks/admit');
+    const original = await service.admit(proof, accepted);
+    const unavailable = new AgentOwnerService(prisma, owner, technicalPolicy(owners), async () => {}, undefined,
+      async () => ({ ...profile, enabled: false }));
+
+    await expect(unavailable.admit(proof, accepted)).resolves.toMatchObject({ taskId: original.taskId, replayed: true });
+    const blocked = admission();
+    await expect(unavailable.admit(intent(ownerId, blocked, 'agent-owner:admit', '/internal/agent-owner/tasks/admit'), blocked))
+      .rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    expect(await prisma.agentOwnerTaskFence.findUnique({ where: { taskId: blocked.taskId } })).toBeNull();
   });
 
   it('appends a public Skill once through exact confirmation, preserving private content and a native SAVE receipt', async () => {
@@ -89,13 +121,17 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Learning agent owner
     expect(JSON.stringify(proposal)).not.toContain(document.planNote);
     const command = { taskId: input.taskId, commandId: proposal.commandId, operationId: proposal.operationId, proposalRevision: 1,
       recipeHash: proposal.recipeHash, effectiveHash: proposal.effectiveHash, controlEpoch: 1 };
-    await expect(service.execute({ traceId: 'technical-fixture' }, command)).rejects.toBeDefined();
+    await expect(executeOwner(service, command)).rejects.toBeDefined();
     expect((await owner.get(ownerId, created.planId)).revision).toBe(saved.revision);
     const confirmation = { taskId: input.taskId, requestId: randomUUID(), expectedTaskRevision: 1,
       operationId: proposal.operationId, proposalRevision: 1, recipeHash: proposal.recipeHash,
       effectiveHash: proposal.effectiveHash, controlEpoch: 1 };
     await service.confirm(intent(ownerId, confirmation, 'agent-owner:confirm', `/internal/agent-owner/tasks/${input.taskId}/confirm`), confirmation);
-    const acknowledgements = await Promise.all([service.execute({ traceId: 'technical-fixture' }, command), service.execute({ traceId: 'technical-fixture' }, command)]);
+    const permittedCommand = await commandWithPermit(command);
+    const acknowledgements = await Promise.all([
+      service.execute({ traceId: 'technical-fixture' }, permittedCommand),
+      service.execute({ traceId: 'technical-fixture' }, permittedCommand),
+    ]);
     expect(acknowledgements.filter(ack => ack.replayed)).toHaveLength(1);
     const current = await owner.get(ownerId, created.planId);
     expect(current.revision).toBe(saved.revision + 1);
@@ -181,8 +217,10 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Learning agent owner
 
     const command = { taskId: input.taskId, commandId: proposal.commandId, operationId: proposal.operationId, proposalRevision: 1,
       recipeHash: proposal.recipeHash, effectiveHash: proposal.effectiveHash, controlEpoch: 1 };
+    const permittedCommand = await commandWithPermit(command);
     const [first, second] = await Promise.all([
-      service.execute({ traceId: 'technical-fixture' }, command), service.execute({ traceId: 'technical-fixture' }, command),
+      service.execute({ traceId: 'technical-fixture' }, permittedCommand),
+      service.execute({ traceId: 'technical-fixture' }, permittedCommand),
     ]);
 
     expect(new Set([first.planId, second.planId]).size).toBe(1);
@@ -196,6 +234,11 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Learning agent owner
     await expect(service.readback({ traceId: 'technical-fixture' }, { taskId: input.taskId, commandId: proposal.commandId }))
       .resolves.toMatchObject({ kind: 'COMPLETE', planId: first.planId });
 
+    const oldPermit = permits.get(input.taskId)!;
+    await expect(service.activateWriter({ traceId: 'technical-fixture' }, { taskId: input.taskId, requestId: randomUUID(),
+      writerGeneration: oldPermit.writerGeneration, leaseToken: oldPermit.leaseToken + 1, permitId: randomUUID(),
+      leaseExpiresAt: new Date(Date.now() + 20_000).toISOString() })).rejects.toMatchObject({ code: 'STALE_TASK' });
+
     await prisma.agentOwnerTaskFence.update({ where: { taskId: input.taskId }, data: { expiresAt: new Date(0) } });
     await prisma.agentOwnerCommand.update({ where: { ownerId_commandId: { ownerId, commandId: proposal.commandId } },
       data: { grantExpiresAt: new Date(0) } });
@@ -203,17 +246,95 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Learning agent owner
     const callsBeforeReplay = catalog.mock.calls.length;
     catalog.mockRejectedValueOnce(new Error('source unavailable'));
     try {
-      await expect(service.execute({ traceId: 'technical-fixture' }, command)).resolves.toMatchObject({ planId: first.planId, replayed: true });
+      await expect(executeOwner(service, command)).resolves.toMatchObject({ planId: first.planId, replayed: true });
       expect(catalog).toHaveBeenCalledTimes(callsBeforeReplay);
     } finally {
       catalog.mockReset().mockImplementation(async () => structuredClone(fixtureCatalog));
     }
 
     const inactive = new AgentOwnerService(prisma, owner, technicalPolicy(owners), async () => { throw new Error('account became inactive'); });
-    await expect(inactive.execute({ traceId: 'technical-fixture' }, command)).rejects.toThrow('account became inactive');
+    await expect(executeOwner(inactive, command)).rejects.toThrow('account became inactive');
     await expect(inactive.receipt({ traceId: 'technical-fixture' }, { taskId: input.taskId, commandId: proposal.commandId }))
       .rejects.toThrow('account became inactive');
     expect(await prisma.personalRoadmap.count({ where: { ownerId } })).toBe(1);
+  }, 60_000);
+
+  it('fences the prior writer at a newer-owner takeover and rejects its delayed renewal and execute', async () => {
+    const prepared = await prepareSkills(4);
+    await confirmSkills(prepared);
+    const command = { taskId: prepared.input.taskId, commandId: prepared.proposal.commandId,
+      operationId: prepared.proposal.operationId, proposalRevision: 1, recipeHash: prepared.proposal.recipeHash,
+      effectiveHash: prepared.proposal.effectiveHash, controlEpoch: 1 };
+    const old = await commandWithPermit(command);
+    const next = { taskId: command.taskId, requestId: randomUUID(), writerGeneration: old.writerPermit.writerGeneration + 1,
+      leaseToken: 1, permitId: randomUUID(), leaseExpiresAt: new Date(Date.now() + 20_000).toISOString() };
+    const activated = await service.activateWriter({ traceId: 'technical-fixture' }, next);
+
+    await expect(service.activateWriter({ traceId: 'technical-fixture' }, { taskId: command.taskId, requestId: randomUUID(),
+      writerGeneration: old.writerPermit.writerGeneration, leaseToken: old.writerPermit.leaseToken,
+      permitId: old.writerPermit.permitId, leaseExpiresAt: new Date(Date.now() + 20_000).toISOString() }))
+      .rejects.toMatchObject({ code: 'STALE_TASK' });
+    await expect(service.renewWriter({ traceId: 'technical-fixture' }, { ...next, requestId: randomUUID(),
+      writerGeneration: old.writerPermit.writerGeneration, leaseToken: old.writerPermit.leaseToken,
+      permitId: old.writerPermit.permitId })).rejects.toMatchObject({ code: 'STALE_TASK' });
+    await expect(service.execute({ traceId: 'technical-fixture' }, old)).rejects.toMatchObject({ code: 'STALE_TASK' });
+    expect(await prisma.personalRoadmap.count({ where: { ownerId: prepared.ownerId } })).toBe(0);
+    expect(await prisma.personalRoadmapCommand.count({ where: { ownerId: prepared.ownerId, commandId: command.commandId } })).toBe(0);
+
+    await expect(service.execute({ traceId: 'technical-fixture' }, { ...command, writerPermit: {
+      taskId: activated.taskId, writerGeneration: activated.writerGeneration, leaseToken: activated.leaseToken,
+      permitId: activated.permitId, expiresAt: activated.expiresAt,
+    } })).resolves.toMatchObject({ commandId: command.commandId, replayed: false });
+    expect(await prisma.personalRoadmap.count({ where: { ownerId: prepared.ownerId } })).toBe(1);
+    expect(await prisma.personalRoadmapCommand.count({ where: { ownerId: prepared.ownerId, commandId: command.commandId } })).toBe(1);
+  }, 60_000);
+
+  it('fences a delayed activation before proving no effect, then permits the same command under a newer writer', async () => {
+    const prepared = await prepareSkills(3);
+    await confirmSkills(prepared);
+    const command = { taskId: prepared.input.taskId, commandId: prepared.proposal.commandId,
+      operationId: prepared.proposal.operationId, proposalRevision: 1, recipeHash: prepared.proposal.recipeHash,
+      effectiveHash: prepared.proposal.effectiveHash, controlEpoch: 1 };
+    const expectedWriterPermit = { taskId: command.taskId, writerGeneration: 2, leaseToken: 3, permitId: randomUUID(),
+      expiresAt: new Date(Date.now() + 30_000).toISOString() };
+
+    await expect(service.resolveDispatch({ traceId: 'technical-fixture' }, { ...command, writerPermit: expectedWriterPermit }))
+      .resolves.toMatchObject({ kind: 'NO_EFFECT_FENCED', taskId: command.taskId, commandId: command.commandId,
+        expectedWriterPermit, fencedThrough: { writerGeneration: 2, leaseToken: 3 } });
+    await expect(service.activateWriter({ traceId: 'technical-fixture' }, { taskId: command.taskId, requestId: randomUUID(),
+      writerGeneration: expectedWriterPermit.writerGeneration, leaseToken: expectedWriterPermit.leaseToken,
+      permitId: expectedWriterPermit.permitId, leaseExpiresAt: expectedWriterPermit.expiresAt })).rejects.toMatchObject({ code: 'STALE_TASK' });
+    await expect(service.execute({ traceId: 'technical-fixture' }, { ...command, writerPermit: expectedWriterPermit }))
+      .rejects.toMatchObject({ code: 'STALE_TASK' });
+    expect(await prisma.personalRoadmap.count({ where: { ownerId: prepared.ownerId } })).toBe(0);
+    expect(await prisma.personalRoadmapCommand.count({ where: { ownerId: prepared.ownerId, commandId: command.commandId } })).toBe(0);
+
+    const activated = await service.activateWriter({ traceId: 'technical-fixture' }, { taskId: command.taskId, requestId: randomUUID(),
+      writerGeneration: expectedWriterPermit.writerGeneration, leaseToken: expectedWriterPermit.leaseToken + 1, permitId: randomUUID(),
+      leaseExpiresAt: new Date(Date.now() + 30_000).toISOString() });
+    await expect(service.execute({ traceId: 'technical-fixture' }, { ...command, writerPermit: { taskId: command.taskId,
+      writerGeneration: activated.writerGeneration, leaseToken: activated.leaseToken, permitId: activated.permitId, expiresAt: activated.expiresAt } }))
+      .resolves.toMatchObject({ commandId: command.commandId, replayed: false });
+    expect(await prisma.personalRoadmap.count({ where: { ownerId: prepared.ownerId } })).toBe(1);
+    expect(await prisma.personalRoadmapCommand.count({ where: { ownerId: prepared.ownerId, commandId: command.commandId } })).toBe(1);
+  }, 60_000);
+
+  it('returns the original committed receipt and readback when dispatch acknowledgement was lost', async () => {
+    const prepared = await prepareSkills(2);
+    await confirmSkills(prepared);
+    const command = { taskId: prepared.input.taskId, commandId: prepared.proposal.commandId,
+      operationId: prepared.proposal.operationId, proposalRevision: 1, recipeHash: prepared.proposal.recipeHash,
+      effectiveHash: prepared.proposal.effectiveHash, controlEpoch: 1 };
+    const dispatched = await commandWithPermit(command);
+    await service.execute({ traceId: 'technical-fixture' }, dispatched);
+
+    await expect(service.resolveDispatch({ traceId: 'technical-fixture' }, dispatched)).resolves.toMatchObject({
+      kind: 'COMMITTED', commandId: command.commandId,
+      evidence: { receipt: { status: 'COMMITTED', commandId: command.commandId,
+        ack: { commandId: command.commandId, planId: expect.any(String), proofLocator: expect.any(String) } },
+        readback: { kind: 'COMPLETE' } },
+    });
+    expect(await prisma.personalRoadmapCommand.count({ where: { ownerId: prepared.ownerId, commandId: command.commandId } })).toBe(1);
   }, 60_000);
 
   it('rejects executor-only confirmation and serializes cancellation against a concurrent execution', async () => {
@@ -241,7 +362,7 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Learning agent owner
       const [invalidated, executed] = await Promise.allSettled([
         peer.invalidate(intent(prepared.ownerId, cancel, 'agent-owner:invalidate',
           `/internal/agent-owner/tasks/${prepared.input.taskId}/invalidate`), cancel),
-        service.execute({ traceId: 'technical-fixture' }, command),
+        executeOwner(service, command),
       ]);
       expect(invalidated.status).toBe('fulfilled');
       const journal = await prisma.agentOwnerCommand.findUniqueOrThrow({ where: { ownerId_commandId: {
@@ -267,17 +388,18 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Learning agent owner
   it('rejects changed sources and an expired grant without creating a roadmap receipt', async () => {
     const prepared = await prepareSkills(3);
     await confirmSkills(prepared);
+    const roadmapsBefore = await prisma.personalRoadmap.count({ where: { ownerId: prepared.ownerId } });
     const command = { taskId: prepared.input.taskId, commandId: prepared.proposal.commandId,
       operationId: prepared.proposal.operationId, proposalRevision: 1, recipeHash: prepared.proposal.recipeHash,
       effectiveHash: prepared.proposal.effectiveHash, controlEpoch: 1 };
     const changed = structuredClone(fixtureCatalog);
     changed.dataset.items[0].summary = 'Changed source';
     vi.mocked(sources.getPublicRoadmapCatalog).mockResolvedValueOnce(changed);
-    await expect(service.execute({ traceId: 'technical-fixture' }, command)).rejects.toMatchObject({ code: 'STALE_PROPOSAL' });
+    await expect(executeOwner(service, command)).rejects.toMatchObject({ code: 'STALE_PROPOSAL' });
     await prisma.agentOwnerCommand.update({ where: { ownerId_commandId: { ownerId: prepared.ownerId, commandId: prepared.proposal.commandId } },
       data: { grantExpiresAt: new Date(0) } });
-    await expect(service.execute({ traceId: 'technical-fixture' }, command)).rejects.toMatchObject({ code: 'STALE_PROPOSAL' });
-    expect(await prisma.personalRoadmap.count({ where: { ownerId: prepared.ownerId } })).toBe(0);
+    await expect(executeOwner(service, command)).rejects.toMatchObject({ code: 'STALE_PROPOSAL' });
+    expect(await prisma.personalRoadmap.count({ where: { ownerId: prepared.ownerId } })).toBe(roadmapsBefore);
     expect(await prisma.personalRoadmapCommand.count({ where: { ownerId: prepared.ownerId, commandId: prepared.proposal.commandId } })).toBe(0);
   }, 60_000);
 
@@ -300,7 +422,7 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Learning agent owner
     const createCommand = { taskId: created.input.taskId, commandId: created.proposal.commandId,
       operationId: created.proposal.operationId, proposalRevision: 1, recipeHash: created.proposal.recipeHash,
       effectiveHash: created.proposal.effectiveHash, controlEpoch: 1 };
-    const createdAck = await service.execute({ traceId: 'technical-fixture' }, createCommand);
+    const createdAck = await executeOwner(service, createCommand);
 
     const archiveRequest = { taskId: randomUUID(), requestId: randomUUID(), requestHash: 'd'.repeat(64),
       kind: 'ARCHIVE_CREATED_PLAN' as const, sourceTaskId: created.input.taskId };
@@ -317,7 +439,7 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Learning agent owner
       effectiveHash: archiveProposal.effectiveHash, controlEpoch: 1 };
     await service.confirm(intent(created.ownerId, confirmation, 'agent-owner:confirm',
       `/internal/agent-owner/tasks/${archiveRequest.taskId}/confirm`), confirmation);
-    const archived = await service.execute({ traceId: 'technical-fixture' }, { taskId: archiveRequest.taskId,
+    const archived = await executeOwner(service, { taskId: archiveRequest.taskId,
       commandId: archiveProposal.commandId, operationId: archiveProposal.operationId, proposalRevision: 1,
       recipeHash: archiveProposal.recipeHash, effectiveHash: archiveProposal.effectiveHash, controlEpoch: 1 });
 
@@ -347,7 +469,7 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Learning agent owner
     const internals = service as unknown as { persistOwnerProof: (...args: unknown[]) => Promise<unknown> };
     const persistProof = vi.spyOn(internals, 'persistOwnerProof').mockRejectedValueOnce(new Error('fixture proof persistence failure'));
     try {
-      await expect(service.execute({ traceId: 'technical-fixture' }, command)).rejects.toThrow('fixture proof persistence failure');
+      await expect(executeOwner(service, command)).rejects.toThrow('fixture proof persistence failure');
     } finally {
       persistProof.mockRestore();
     }

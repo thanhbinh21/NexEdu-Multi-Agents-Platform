@@ -173,4 +173,5 @@ export * from './creator-learning-path.js';
 export * from './learning-companion.js';
 export * from './ai-service.js';
 export * from './ai-owner.js';
+export * from './ai-agent-job.js';
 export * from './authentication.js';

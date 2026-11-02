@@ -168,8 +168,8 @@ function normalizeProseChunk(chunk: string): string {
   const parts = chunk.split(/(`[^`]+`)/g);
   return parts.map((part) => {
     if (part.startsWith('`') && part.endsWith('`')) return part;
-    // In prose outside code, unescape literal \n and \r\n to actual newlines
-    return part.replace(/\\r\\n/g, '\n').replace(/\\n/g, '\n');
+    // In prose outside code, unescape literal \n, \r\n to actual newlines, and unescape literal \" to "
+    return part.replace(/\\r\\n/g, '\n').replace(/\\n/g, '\n').replace(/\\"/g, '"');
   }).join('');
 }
 

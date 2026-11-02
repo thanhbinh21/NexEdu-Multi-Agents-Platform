@@ -3,6 +3,7 @@ import {
   operatorDecisionSchema,
   operatorExecutionModeSchema,
   operatorOperationStatusSchema,
+  ownerDispatchResolutionSchema,
   operatorReasonClaimSchema,
   operatorTaskKindSchema,
   operatorTaskStatusSchema,
@@ -29,6 +30,8 @@ function databaseEnum<T extends string>(schema: z.ZodType<T>, value: unknown): T
 
 function safeOutcome(value: unknown): OperatorTaskOutcome | undefined {
   if (!record(value)) return undefined;
+  const resolution = ownerDispatchResolutionSchema.safeParse(value);
+  if (resolution.success && resolution.data.kind === 'NO_EFFECT_FENCED') return { reason: 'NO_EFFECT_FENCED' };
   if (value.status === 'APPLIED_UNVERIFIED') {
     return { status: 'APPLIED_UNVERIFIED', ...(typeof value.planId === 'string' ? { planId: value.planId } : {}) };
   }

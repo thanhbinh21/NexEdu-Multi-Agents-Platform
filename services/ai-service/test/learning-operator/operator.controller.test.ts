@@ -16,6 +16,7 @@ describe('OperatorController (AI Service)', () => {
       executionMode: 'OPERATOR', acceptedAt: new Date(), reservedUsdMicros: 0n,
       actualUsdMicros: 0n, decisionCount: 0, toolCount: 0,
     })),
+    assertStartAvailable: vi.fn(async () => undefined),
     get: vi.fn(async () => ({
       id: '11111111-1111-4111-8111-111111111111', taskRevision: 1, kind: 'GOAL_TO_SKILLS',
       status: 'QUEUED', executionMode: 'OPERATOR', acceptedAt: new Date(),
@@ -99,6 +100,16 @@ describe('OperatorController (AI Service)', () => {
       kind: 'GOAL_TO_SKILLS',
       status: 'QUEUED',
     });
+  });
+
+  it('checks Operator capacity before Learning creates its Owner admission', async () => {
+    const input = { requestId: '33333333-3333-4333-8333-333333333333', kind: 'GOAL_TO_SKILLS', goal: 'Learn Go',
+      consent: { termsVersion: 'terms-v1', profileVersion: 'profile-v1', accepted: true } };
+    const response = await controller.assertStartAvailable({ headers: {
+      'x-user-id': 'learner-1', 'x-user-role': 'learner', 'x-trace-id': 'trace-1',
+    } } as any, { input });
+    expect(dummyTasks.assertStartAvailable).toHaveBeenCalledWith(expect.objectContaining({ userId: 'learner-1' }), input);
+    expect(response).toMatchObject({ success: true, code: 200, data: { available: true }, trace_id: 'trace-1' });
   });
 
   it('maps AgentRuntimeError to safe JSON response', async () => {

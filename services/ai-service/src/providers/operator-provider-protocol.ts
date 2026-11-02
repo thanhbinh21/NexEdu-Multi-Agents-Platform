@@ -11,7 +11,7 @@ const isSafeCatalogId = (value: unknown): value is string => typeof value === 's
 export type OperatorProviderErrorCode =
   | 'PROVIDER_DISABLED' | 'POLICY_MISMATCH' | 'MODEL_NOT_QUALIFIED' | 'INPUT_TOO_LARGE'
   | 'PROVIDER_TIMEOUT' | 'PROVIDER_NETWORK_ERROR' | 'PROVIDER_HTTP_ERROR'
-  | 'RESPONSE_TOO_LARGE' | 'PROVIDER_RESPONSE_INVALID' | 'INVALID_DECISION' | 'LOCAL_QUOTA_DENIED'
+  | 'RESPONSE_TOO_LARGE' | 'PROVIDER_RESPONSE_INVALID' | 'INVALID_DECISION' | 'LOCAL_QUOTA_DENIED' | 'CAPACITY_UNAVAILABLE'
   | 'UNAVAILABLE';
 
 export class OperatorProviderError extends Error {

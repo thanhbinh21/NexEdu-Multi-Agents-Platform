@@ -1,6 +1,7 @@
 import {
   createServiceAuthHeaders,
   fetchBounded,
+  internalHeaders,
   selectServiceAuthKey,
 } from '@lms/nestjs-common';
 
@@ -53,6 +54,7 @@ export class AgentAiClient {
     const key = this.serviceKey(input.scope, input.purpose);
     const deadlineAt = Date.now() + (input.timeoutMs ?? AI_CLIENT_TIMEOUT_MS);
     const headers: Record<string, string> = {
+      ...internalHeaders('learning-service', input.actor.traceId),
       ...createServiceAuthHeaders(key, {
         method: input.method,
         path: input.path,
