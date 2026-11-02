@@ -23,3 +23,7 @@ Kafka was being referenced and configured across multiple services without clear
 - Clean, auditable message flows with verified consumers for every topic.
 - Unnecessary Kafka dependencies removed from non-event services.
 - Reliable, idempotent event processing with Dead Letter Queue visibility.
+
+## AI background-job scope clarification — A0 planning, 2026-11-02
+
+The PO-approved Kafka Background AI Jobs target in [System Architecture §4.1](../architecture/NEXEDU-SYSTEM-ARCHITECTURE.md#41-kafka-background-ai-jobs--po-strategic-target-triển-khai-tại-g3) includes durable AI task delivery, beyond the original cross-service fact examples above. The bounded [A0 recovery/resume plan §9.8–§9.14](../ai-agent/implementation/A0-IMPLEMENTATION-PLAN.md#98-remediation-baseline-authority-và-quyết-định-thiết-kế) may adopt that G3 pattern early when separately authorized for implementation. This does not restore Course's retired self-consumed catalog read model or require Kafka for ordinary CRUD/chat tokens. AI owns its job outbox, failed delivery/requeue and task reconciliation; Learning retains native commands/receipts and its integration-event DLQ. Reuse shared Kafka/outbox conventions, not a second recovery engine or another service's database. Task/checkpoint/receipt authority remains in its owner DB, delivery does not grant a second provider dispatch or business effect. This clarification records planning only; no runtime/source change or G3 stage authorization.

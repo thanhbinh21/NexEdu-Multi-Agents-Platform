@@ -17,6 +17,8 @@ import {
   cancelCompanionTurnRequestSchema,
   companionAnswerSchema,
   companionActionDecisionSchema,
+  companionPendingIntentSchema,
+  normalizeActionDecision,
   companionActionOptionsSchema,
   companionCapabilitiesSchema,
   companionConversationCreatedSchema,
@@ -47,6 +49,7 @@ import type {
   CompanionConversationSummary,
   CompanionConversationView,
   CompanionDraftAnswer,
+  CompanionPendingIntent,
   CompanionGenerationInput,
   CompanionGenerationResult,
   CompanionKnowledgeBundle,
@@ -66,7 +69,7 @@ import { operatorAdmissionLock, lockCompanionTurn, operatorError, operatorJson, 
 import { deriveAgentTaskId, serviceBodyHash } from '@lms/nestjs-common';
 import { ownerAdmissionSchema } from '@lms/types';
 import { deriveCompanionCapabilityRequestId } from './ai-companion.provider.js';
-import type { CompanionContextCitation } from './companion-grounding.js';
+import { contextRefKey, type CompanionContextCitation } from './companion-grounding.js';
 
 const personalFingerprint = serviceBodyHash;
 
@@ -80,7 +83,7 @@ const DEFAULT_PAGE_SIZE = 20;
 const MAX_PAGE_SIZE = 50;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 const SOURCE_UNAVAILABLE_ANSWER: CompanionAnswer = companionAnswerSchema.parse({
-  blocks: [{ text: 'The earlier evidence can no longer be verified. Please ask again.', evidence: 'GENERAL', citationRefs: [] }],
+  blocks: [{ text: 'Không thể xác minh nguồn NexEdu trước đó. Vui lòng hỏi lại.', evidence: 'GENERAL', citationRefs: [] }],
   supportingSources: [], relatedResources: [], groundingStatus: 'SOURCE_UNAVAILABLE',
 });
 
@@ -106,9 +109,11 @@ export type CompanionRuntimeConfig = {
 
 export interface CompanionAnswerGenerator {
   generateCompanionPractice?(input: CompanionGenerationInput & {practice: {count: number; format: 'MCQ' | 'SHORT_ANSWER'}}, signal: AbortSignal): Promise<CompanionPracticeGenerationResult>;
+  assertAvailableForNewWork(capability: 'companion-text' | 'operator-decision'): Promise<void>;
   generateCompanionAnswer(input: CompanionGenerationInput, signal: AbortSignal, imagePart?: { mimeType: string; dataBase64: string },
     context?: { actorId: string; conversationId: string; turnId: string; requestId: string; turnRevision: number }): Promise<CompanionGenerationResult>;
-  getUsageProjection?(requestId: string): Promise<{ attemptIds: string[]; reservedUsdMicros: string; actualUsdMicros: string }>;
+  getUsageProjection?(requestId: string): Promise<{ attemptIds: string[]; reservedUsdMicros: string; actualUsdMicros: string;
+    generateDispatchState: 'NOT_SENT' | 'SENT' | 'UNKNOWN' }>;
 }
 
 export interface CompanionKnowledgeSource {
@@ -199,8 +204,45 @@ function isAppendRequestCandidate(value: string): boolean {
   return appendVerb && personalRoadmap && !negated && !howTo && directRequest;
 }
 
+function isAssentQuery(value: string): boolean {
+  const q = normalizeCompanionQuery(value).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  return /^(?:dong\s+y|dong\s+y\s+nhe|dong\s+y\s+va\s+tiep\s+tuc|yes|ok|okay|tiep\s+tuc|uhm|duoc\s+nhe|duoc\s+roi|chuan\s+bi\s+di|luu\s+di|lam\s+di|chuan\s+bi\s+giup\s+toi)$/ui.test(q);
+}
+
+function isDissentQuery(value: string): boolean {
+  const q = normalizeCompanionQuery(value).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  return /^(?:khong|khong\s+can|dung\s+lai|huy|thoi|cancel|stop|doi\s+sang\s+cai\s+khac|doi\s+chu\s+de)$/ui.test(q)
+    || /^doi\s+sang\s+[\p{L}\p{N} ]{1,80}$/ui.test(q)
+    || /^(?:khong|thoi|huy)[\s,.]+(?:doi\s+sang\s+cai\s+khac|cho\s+toi\s+xem)/ui.test(q);
+}
+
+function isCloneRequestCandidate(value: string): boolean {
+  const q = normalizeCompanionQuery(value);
+  if (/^(?:how\s+(?:do|can|should|would)\b|how\s+to\b|explain\s+how\b|cach\b|giai\s+thich\s+cach\b|chi\s+(?:toi|em|ban)\s+cach\b|huong\s+dan(?:\s+cach)?\b|lam\s+sao\s+(?:de\s+)?)/u.test(q)) return false;
+  const directive = q.replace(/\b(?:chi\s+)?(?:chuan\s+bi\s+)?(?:ban\s+)?xem\s+truoc[,.;:\s]+chua\s+luu\b/gu, '');
+  if (/\b(?:dont|do\s+not|never|stop|avoid|khong|dung|chua)\b[\s\S]{0,80}\b(?:luu|copy|sao\s+chep|dua)\b/ui.test(directive)) return false;
+  const cloneVerb = /\b(?:dua|luu|copy|sao\s+chep|save|clone)\b/ui.test(directive);
+  const targetPersonal = /\b(?:my\s+roadmap|roadmap\s+cua\s+toi|lo\s+trinh\s+cua\s+toi|lo\s+trinh\s+ca\s+nhan)\b/ui.test(q);
+  const referent = /\b(?:backend\s+nay|frontend\s+nay|lo\s+trinh\s+nay|roadmap\s+nay|no\s+lai|no|cai\s+nay)\b/ui.test(q);
+  return (cloneVerb && targetPersonal) || (cloneVerb && referent && !/\b(?:skill|ky\s+nang|mon\s+hoc)\b/ui.test(q));
+}
+
+function isUnsupportedCandidate(value: string): boolean {
+  const q = normalizeCompanionQuery(value);
+  const updateVerb = /\b(?:doi\s+ten|sua\s+ten|rename|cap\s+nhat\s+ten)\b/ui.test(q);
+  const removeVerb = /\b(?:xoa|delete|remove|huy\s+bo|loai\s+bo)\b/ui.test(q);
+  const roadmapOrNode = /\b(?:roadmap|lo\s+trinh|mon\s+hoc|skill|ky\s+nang|node|giai\s+doan|phase)\b/ui.test(q);
+  return (updateVerb && roadmapOrNode) || (removeVerb && roadmapOrNode) || /\b(?:doi\s+ten\s+roadmap|xoa\s+docker|xoa\s+lo\s+trinh)\b/ui.test(q);
+}
+
+function isAmbiguousActionRequest(value: string): boolean {
+  const q = normalizeCompanionQuery(value).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  return /^(?:them\s+cai\s+nay|luu\s+no\s+lai|lam\s+giup\s+toi|them\s+va\s+luu|luu\s+giup\s+toi|them\s+giup\s+toi)(?:\s+(?:them\s+cai\s+nay|luu\s+no\s+lai|lam\s+giup\s+toi|them\s+va\s+luu|luu\s+giup\s+toi))*$/ui.test(q);
+}
+
 export function isCatalogDiscoveryQuery(value: string): boolean {
   const query = normalizeCompanionQuery(value);
+  if (/^(?:(?:please|hay|vui\s+long)\s+)?(?:tao|create|make|build)\b[\s\S]*\b(?:roadmaps?|lo\s+trinh)\b/u.test(query)) return false;
   if (/\b(?:my\s+(?:personal\s+)?roadmaps?|roadmaps?(?:\s+ca\s+nhan)?\s+cua\s+toi|lo\s+trinh(?:\s+ca\s+nhan)?\s+cua\s+toi|cua\s+minh)\b/u.test(query)) return false;
   const target = /\b(?:roadmaps?|lo\s+trinh|skills?|ky\s+nang)\b/u.test(query);
   if (!target || /^(?:(?:can|could|would)\s+you\s+)?(?:show\s+me\s+how|explain|describe|define|tell\s+me\s+how|how\s+(?:to|do|can|does)|giai\s+thich|mo\s+ta|dinh\s+nghia|chi\s+(?:toi|em|ban)\s+cach|cho\s+(?:toi|em|ban)\s+biet\s+cach|huong\s+dan(?:\s+cach)?)\b/u.test(query)
@@ -244,11 +286,16 @@ function matchesCurrentContextHistory(turn: LearningCompanionTurn, refs: Compani
   const result = record(turn.result) ? turn.result : undefined;
   const hasContext = Boolean(input?.contextRefs || input?.contextSnapshot || result?.contextSummary || result?.contextSnapshot);
   if (!hasContext) return true;
-  const previousRefs = Array.isArray(input?.contextRefs) ? input.contextRefs : undefined;
-  const previousSnapshots = Array.isArray(input?.contextSnapshot) ? input.contextSnapshot : undefined;
-  return Boolean(refs?.length && snapshots?.length && previousRefs && previousSnapshots
-    && JSON.stringify(previousRefs) === JSON.stringify(refs)
-    && JSON.stringify(previousSnapshots) === JSON.stringify(snapshots));
+  const previousRefs = Array.isArray(input?.contextRefs) ? input.contextRefs as CompanionContextRef[] : undefined;
+  const previousSnapshots = Array.isArray(input?.contextSnapshot) ? input.contextSnapshot as CompanionContextSnapshot[] : undefined;
+  const refsMatch = (!previousRefs && !refs) || (Boolean(previousRefs && refs)
+    && previousRefs!.length === refs!.length
+    && previousRefs!.every((r, i) => contextRefKey(r) === contextRefKey(refs![i]!)));
+  const snapshotsMatch = (!previousSnapshots && !snapshots) || (Boolean(previousSnapshots && snapshots)
+    && previousSnapshots!.length === snapshots!.length
+    && previousSnapshots!.every((s, i) => contextRefKey(s.ref) === contextRefKey(snapshots![i]!.ref)
+      && s.contentHash === snapshots![i]!.contentHash && s.roadmapRevision === snapshots![i]!.roadmapRevision));
+  return Boolean(result && refsMatch && snapshotsMatch);
 }
 
 function storedAnswerEnvelope(value: unknown): { answer: CompanionDraftAnswer; knowledgeBundle: CompanionKnowledgeBundle; truncated: boolean } | undefined {
@@ -257,6 +304,15 @@ function storedAnswerEnvelope(value: unknown): { answer: CompanionDraftAnswer; k
   const knowledgeBundle = companionKnowledgeBundleSchema.safeParse(value.knowledgeBundle);
   return answer.success && knowledgeBundle.success
     ? { answer: answer.data, knowledgeBundle: knowledgeBundle.data, truncated: value.truncated === true } : undefined;
+}
+
+function isCloneActionResult(value: unknown): boolean {
+  if (!record(value)) return false;
+  const pending = companionPendingIntentSchema.safeParse(value.pendingIntent);
+  if (pending.success && pending.data.operation === 'CLONE') return true;
+  const stored = storedAnswerEnvelope(value);
+  const decision = stored && companionActionDecisionSchema.safeParse(stored.answer.actionDecision);
+  return Boolean(decision?.success && normalizeActionDecision(decision.data).kind === 'PREPARE_CLONE');
 }
 
 function parseBudgetJournal(value: unknown): CompanionBudgetJournal | undefined {
@@ -338,8 +394,8 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     const resolution = await this.contexts.resolveCompanionContexts(actor, refs, signal);
     if (resolution.rejected.length || resolution.contexts.length !== refs.length) throw operatorError('SOURCE_UNAVAILABLE', 503);
     if (baseline && JSON.stringify(resolution.contexts) !== JSON.stringify(baseline.contexts)) throw operatorError('SOURCE_UNAVAILABLE', 503);
-    const citedRefs = new Set(targets.map((target) => JSON.stringify(target.ref)));
-    const citedContexts = resolution.contexts.filter((context) => citedRefs.has(JSON.stringify(context.ref)));
+    const citedRefs = new Set(targets.map((target) => contextRefKey(target.ref)));
+    const citedContexts = resolution.contexts.filter((context) => citedRefs.has(contextRefKey(context.ref)));
     if (citedContexts.length !== citedRefs.size || citedContexts.some((context) => context.providerDisposition !== 'ELIGIBLE')) {
       throw operatorError('SOURCE_UNAVAILABLE', 503);
     }
@@ -383,7 +439,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       }
       const fingerprint = personalFingerprint({ ref, freshness: context.freshness,
         sourceSnapshotHash: personalFingerprint(sourceSnapshot) });
-      if (targets.some((target) => JSON.stringify(target.ref) === JSON.stringify(ref) && target.fingerprint !== fingerprint)) {
+      if (targets.some((target) => contextRefKey(target.ref) === contextRefKey(ref) && target.fingerprint !== fingerprint)) {
         throw operatorError('SOURCE_UNAVAILABLE', 503);
       }
       citations.push({ ref, fingerprint, source });
@@ -391,17 +447,29 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     return citations;
   }
 
-  private async appendActionOptions(actor: TaskActor, query: string, signal: AbortSignal): Promise<CompanionActionOptions> {
+  private async appendActionOptions(actor: TaskActor, query: string, signal: AbortSignal, contextRefs?: CompanionContextRef[]): Promise<CompanionActionOptions> {
     if (!this.contexts) throw operatorError('SOURCE_UNAVAILABLE', 503);
     const [ownerResult, catalog] = await Promise.all([
       this.contexts.queryUserRoadmaps(actor, signal), this.catalog(signal),
     ]);
     const ownedRoadmaps = ownerResult.roadmaps.filter((roadmap) => roadmap.status === 'ACTIVE');
     const normalizedQuery = normalizeCompanionQuery(query);
-    const namedOwned = ownedRoadmaps.filter((roadmap) => normalizedQuery.includes(normalizeCompanionQuery(roadmap.title)));
-    const selectedOwned = namedOwned.length === 1 ? namedOwned[0] : namedOwned.length === 0 && ownedRoadmaps.length === 1 ? ownedRoadmaps[0] : undefined;
 
-    const stopWords = new Set(['add', 'append', 'to', 'my', 'personal', 'roadmap', 'roadmaps', 'them', 'bo', 'sung', 'vao', 'cua', 'toi', 'lo', 'trinh']);
+    const selectedContextOwned = contextRefs?.find((r) => r.kind === 'MY_ROADMAP');
+    const ownedFromContext = selectedContextOwned
+      ? ownedRoadmaps.find((r) => r.id === selectedContextOwned.id)
+      : undefined;
+
+    const stopWords = new Set(['add', 'append', 'to', 'my', 'personal', 'roadmap', 'roadmaps', 'them', 'bo', 'sung', 'vao', 'cua', 'toi', 'lo', 'trinh', 'nay', 'this', 'it']);
+    const queryWords = new Set(normalizedQuery.split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 1 && !stopWords.has(w)));
+    const matchingOwned = ownedRoadmaps.filter((roadmap) => {
+      const titleNorm = normalizeCompanionQuery(roadmap.title);
+      if (normalizedQuery.includes(titleNorm)) return true;
+      const titleWords = titleNorm.split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 1 && !stopWords.has(w));
+      return titleWords.some((w) => queryWords.has(w));
+    });
+    const selectedOwned = ownedFromContext ?? (matchingOwned.length === 1 ? matchingOwned[0] : matchingOwned.length === 0 && ownedRoadmaps.length === 1 ? ownedRoadmaps[0] : undefined);
+
     const ownedTitleTerms = new Set(selectedOwned ? normalizeCompanionQuery(selectedOwned.title).split(/[^\p{L}\p{N}]+/u) : []);
     const queryTerms = new Set(normalizedQuery.split(/[^\p{L}\p{N}]+/u)
       .filter((term) => term.length > 1 && !stopWords.has(term) && !ownedTitleTerms.has(term)));
@@ -413,10 +481,233 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     const selectedSkill = candidates.length > 0 && (candidates.length === 1 || candidates[0]!.score > candidates[1]!.score)
       ? candidates[0]!.roadmap : undefined;
 
+    const selectedContextPublic = contextRefs?.find((r) => r.kind === 'PUBLIC_ROADMAP' || r.kind === 'SKILL_ROADMAP');
+    const publicCandidates = catalog.dataset.roadmaps.filter((roadmap) =>
+      (roadmap.status === 'PREVIEW' || roadmap.status === 'SUPPORTED')
+      && ((selectedContextPublic && roadmap.id === selectedContextPublic.id)
+        || (roadmap.kind === 'ROLE_BASED' && normalizedQuery.includes(normalizeCompanionQuery(roadmap.title)))));
+    const publicRoadmaps = publicCandidates.map((r) => ({
+      roadmapId: r.id,
+      title: r.title,
+      status: r.status as 'PREVIEW' | 'SUPPORTED',
+    }));
+
     return companionActionOptionsSchema.parse({
-      ownedRoadmaps: selectedOwned ? [{ roadmapId: selectedOwned.id, title: selectedOwned.title, status: selectedOwned.status, revision: selectedOwned.revision }] : [],
+      ownedRoadmaps: selectedOwned
+        ? [{ roadmapId: selectedOwned.id, title: selectedOwned.title, status: selectedOwned.status, revision: selectedOwned.revision }]
+        : (matchingOwned.length > 1 ? matchingOwned.map((r) => ({ roadmapId: r.id, title: r.title, status: r.status, revision: r.revision })) : []),
       publicSkills: selectedSkill ? [{ skillRoadmapId: selectedSkill.id, title: selectedSkill.title, status: selectedSkill.status as 'PREVIEW' | 'SUPPORTED' }] : [],
+      ...(publicRoadmaps.length > 0 ? { publicRoadmaps } : {}),
     });
+  }
+
+  private resolveCompanionIntent(input: {
+    text: string;
+    actor: TaskActor;
+    contextRefs?: CompanionContextRef[];
+    actionOptions?: CompanionActionOptions;
+    activePendingIntent?: CompanionPendingIntent;
+    turnId: string;
+  }): { decision: CompanionActionDecision; answerText: string; pendingIntent?: CompanionPendingIntent; answerPurpose?: CompanionTurnView['answerPurpose'] } | undefined {
+    const text = input.text;
+    const actionOptions = input.actionOptions;
+    const activePendingIntent = input.activePendingIntent;
+
+    if (isUnsupportedCandidate(text)) {
+      const isRemove = /\b(?:xoa|delete|remove|huy\s+bo|loai\s+bo)\b/ui.test(text);
+      const attemptedOperation = isRemove ? 'REMOVE' : 'UPDATE';
+      const opName = isRemove ? 'xóa' : 'đổi tên hoặc chỉnh sửa';
+      const message = `Hiện tại trợ lý AI chưa hỗ trợ thao tác ${opName} lộ trình hoặc môn học. Bạn vui lòng thực hiện trực tiếp trên trang quản lý My Roadmap nhé.`;
+      return {
+        decision: { kind: 'UNSUPPORTED', attemptedOperation, message },
+        answerText: message,
+      };
+    }
+
+    if (isDissentQuery(text)) {
+      const isReadRequest = /\b(?:danh\s+sach|xem|show|list)\b[\s\S]{0,40}\b(?:my\s+roadmap|roadmap\s+cua\s+toi|lo\s+trinh\s+cua\s+toi|lo\s+trinh\s+ca\s+nhan)\b/ui.test(text);
+      if (isReadRequest) {
+        return undefined;
+      }
+      const message = 'Đã hủy yêu cầu trước đó. Bạn muốn tìm hiểu hay làm gì tiếp theo?';
+      return {
+        decision: { kind: 'CHAT' },
+        answerText: message,
+        pendingIntent: activePendingIntent ? { ...activePendingIntent, status: 'TERMINAL_CANCELLED' } : undefined,
+      };
+    }
+
+    const query = normalizeCompanionQuery(text);
+    const saveGuidance = /^(?:cach\b|huong\s+dan\b|chi\s+(?:toi|em|ban)\s+cach\b|lam\s+sao\b|how\b)/u.test(query)
+      && /\b(?:luu|sao\s+chep|copy|save)\b/u.test(query)
+      && /\b(?:my\s+roadmap|roadmap\s+cua\s+toi|lo\s+trinh\s+cua\s+toi)\b/u.test(query);
+    if (saveGuidance || /\b(?:ban\s+khong\s+giup\s+toi\s+luu\s+duoc\s+sao|sao\s+khong\s+luu\s+luon|sao\s+ban\s+khong\s+luu)\b/ui.test(query)) {
+      const message = 'Bạn có thể sao chép lộ trình công khai vào My Roadmap. Hãy chọn lộ trình, yêu cầu sao chép rồi mở bản xem trước để kiểm tra; lộ trình chỉ được lưu sau khi bạn bấm xác nhận trên giao diện.';
+      return { decision: { kind: 'CHAT' }, answerText: message, pendingIntent: activePendingIntent };
+    }
+
+    if (isAmbiguousActionRequest(text)) {
+      const message = 'Bạn muốn thêm nội dung hay Skill nào vào lộ trình nào trong My Roadmap của bạn? Bạn vui lòng cho mình biết tên lộ trình cá nhân và kỹ năng muốn thêm nhé.';
+      return {
+        decision: { kind: 'CLARIFY', operation: 'APPEND', unresolvedFields: ['targetRoadmap', 'skillRoadmap'], message },
+        answerText: message,
+        pendingIntent: {
+          operation: 'APPEND',
+          unresolvedFields: ['targetRoadmap', 'skillRoadmap'],
+          originatingTurnId: input.turnId,
+          stateRevision: 1,
+          status: 'NEEDS_CLARIFICATION',
+        },
+      };
+    }
+
+    if (isAssentQuery(text)) {
+      if (activePendingIntent && activePendingIntent.status === 'READY_TO_PREVIEW') {
+        if (activePendingIntent.operation === 'CLONE' && activePendingIntent.sourceRef) {
+          const message = 'Mình đã chuẩn bị sẵn bản xem trước để sao chép lộ trình này vào My Roadmap của bạn. Bạn hãy nhấn nút "Chuẩn bị bản xem trước" trên thẻ đề xuất bên dưới để kiểm tra và xác nhận nhé; chưa có dữ liệu nào được lưu khi bạn chưa xác nhận.';
+          return {
+            decision: { kind: 'PREPARE_ROADMAP', destination: { kind: 'CLONE', sourceRoadmapId: activePendingIntent.sourceRef.id } },
+            answerText: message,
+            pendingIntent: activePendingIntent,
+          };
+        }
+        if (activePendingIntent.operation === 'APPEND' && activePendingIntent.targetRoadmapId && activePendingIntent.skillRoadmapId) {
+          const message = 'Mình đã xác định được Roadmap và Skill để bạn xem trước. Lộ trình chỉ được cập nhật sau khi bạn xác nhận trên giao diện.';
+          return {
+            decision: { kind: 'PREPARE_ROADMAP', destination: { kind: 'APPEND', roadmapId: activePendingIntent.targetRoadmapId, skillRoadmapId: activePendingIntent.skillRoadmapId } },
+            answerText: message,
+            pendingIntent: activePendingIntent,
+          };
+        }
+        if (activePendingIntent.operation === 'CREATE' && activePendingIntent.goal) {
+          const message = 'Mình sẽ chuẩn bị một đề xuất lộ trình để bạn xem trước và xác nhận; chưa có dữ liệu nào được lưu.';
+          return {
+            decision: { kind: 'PREPARE_ROADMAP', goal: activePendingIntent.goal, destination: { kind: 'CREATE' } },
+            answerText: message,
+            pendingIntent: activePendingIntent,
+          };
+        }
+      }
+      if (activePendingIntent && activePendingIntent.status === 'NEEDS_CLARIFICATION') {
+        const message = 'Để chuẩn bị đề xuất, bạn vui lòng cho mình biết rõ hơn thông tin còn thiếu nhé.';
+        return {
+          decision: { kind: 'CLARIFY', operation: activePendingIntent.operation, unresolvedFields: activePendingIntent.unresolvedFields, message },
+          answerText: message,
+          pendingIntent: activePendingIntent,
+        };
+      }
+      return {
+        decision: { kind: 'CHAT' },
+        answerText: 'Bạn đang đồng ý với nội dung nào? Hãy cho mình biết bạn muốn học gì hoặc thao tác gì nhé.',
+      };
+    }
+
+    if (isCloneRequestCandidate(text)) {
+      const candidates = actionOptions?.publicRoadmaps ?? [];
+      if (candidates.length === 1) {
+        const target = candidates[0]!;
+        const message = `Mình đã chuẩn bị bản xem trước để bạn sao chép lộ trình ${target.title} vào My Roadmap. Bạn hãy kiểm tra đề xuất bên dưới và xác nhận trên giao diện; chưa có dữ liệu nào được lưu khi bạn chưa xác nhận.`;
+        return {
+          decision: { kind: 'PREPARE_ROADMAP', destination: { kind: 'CLONE', sourceRoadmapId: target.roadmapId } },
+          answerText: message,
+          pendingIntent: {
+            operation: 'CLONE',
+            sourceRef: { kind: 'PUBLIC_ROADMAP', id: target.roadmapId },
+            unresolvedFields: [],
+            originatingTurnId: input.turnId,
+            stateRevision: 1,
+            status: 'READY_TO_PREVIEW',
+          },
+        };
+      }
+      const message = candidates.length > 1
+        ? `Có nhiều lộ trình công khai phù hợp (${candidates.map((candidate) => candidate.title).join(', ')}). Bạn muốn sao chép lộ trình nào?`
+        : 'Bạn muốn sao chép lộ trình công khai nào vào My Roadmap? Hãy cho mình biết tên lộ trình.';
+      return {
+        decision: { kind: 'CLARIFY', operation: 'CLONE', unresolvedFields: ['sourceRoadmap'], message,
+          ...(candidates.length > 1 ? { candidateOptions: { publicRoadmaps: candidates.map(({ roadmapId, title }) => ({ roadmapId, title })) } } : {}) },
+        answerText: message,
+      };
+    }
+
+    if (isAppendRequestCandidate(text) && actionOptions && actionOptions.ownedRoadmaps.length > 1) {
+      const message = `Bạn có nhiều lộ trình phù hợp (${actionOptions.ownedRoadmaps.map((r) => r.title).join(', ')}). Bạn muốn thêm vào lộ trình nào?`;
+      return {
+        decision: {
+          kind: 'CLARIFY',
+          operation: 'APPEND',
+          unresolvedFields: ['roadmapId'],
+          message,
+          candidateOptions: { ownedRoadmaps: actionOptions.ownedRoadmaps.map((r) => ({ roadmapId: r.roadmapId, title: r.title })) },
+        },
+        answerText: message,
+        pendingIntent: {
+          operation: 'APPEND',
+          unresolvedFields: ['roadmapId'],
+          originatingTurnId: input.turnId,
+          stateRevision: 1,
+          status: 'NEEDS_CLARIFICATION',
+        },
+      };
+    }
+
+    return undefined;
+  }
+
+  private async assertProviderCapacity(capability: 'companion-text' | 'operator-decision'): Promise<void> {
+    try { await this.provider.assertAvailableForNewWork(capability); }
+    catch (error) {
+      if (record(error) && (error.code === 'QUOTA_EXCEEDED' || error.httpStatus === 429)) throw operatorError('QUOTA_EXCEEDED', 429);
+      throw operatorError('UNAVAILABLE', 503);
+    }
+  }
+
+  private requiresCompanionCapacity(actor: TaskActor, request: CreateCompanionTurnRequest): boolean {
+    if (request.mode === 'PRACTICE') return false;
+    const text = request.text;
+    const hasImages = Boolean(request.imageRefs?.length);
+    const isReadMyRoadmapsRequest = /\b(?:danh\s+sach|xem|show|list|read)\b[\s\S]{0,40}\b(?:my\s+roadmap|roadmap\s+cua\s+toi|lo\s+trinh\s+cua\s+toi|lo\s+trinh\s+ca\s+nhan)\b/ui.test(text);
+    if (!hasImages && isReadMyRoadmapsRequest) return false;
+    const isActionCandidate = (isAppendRequestCandidate(text) || isCloneRequestCandidate(text) || isAmbiguousActionRequest(text))
+      && !isAssentQuery(text) && !isDissentQuery(text) && !isUnsupportedCandidate(text);
+    if (!hasImages && !request.contextRefs?.length && !isActionCandidate && isCatalogDiscoveryQuery(text)) return false;
+    if (!hasImages && this.resolveCompanionIntent({ text, actor, contextRefs: request.contextRefs, turnId: request.requestId })) return false;
+    return true;
+  }
+
+  private async executeReadMyRoadmaps(actor: TaskActor, text: string, lease: CompanionLease, signal: AbortSignal,
+    dispatchState: 'NOT_SENT' | 'SENT' = 'NOT_SENT', usage?: OperatorUsage, priorIntent?: CompanionPendingIntent): Promise<void> {
+    let ownerResult: { roadmaps: Array<{ id: string; title: string; status: 'ACTIVE' | 'ARCHIVED'; revision: number; itemCount: number; updatedAt: string }> };
+    try {
+      if (!this.contexts) throw operatorError('SOURCE_UNAVAILABLE', 503);
+      const response = await this.contexts.queryUserRoadmaps(actor, signal);
+      ownerResult = z.object({ roadmaps: z.array(z.object({
+        id: z.string().uuid(), title: z.string().min(1).max(200), status: z.enum(['ACTIVE', 'ARCHIVED']),
+        revision: z.number().int().positive(), itemCount: z.number().int().min(0), updatedAt: z.string().datetime({ offset: true }),
+      }).strict()).max(50) }).strict().parse(response);
+    } catch {
+      if (signal.aborted) throw signal.reason;
+      await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', dispatchState, undefined, usage);
+      return;
+    }
+    const activeRoadmaps = ownerResult.roadmaps.filter((r) => r.status === 'ACTIVE');
+    const includeArchived = /\b(?:da\s+luu\s+tru|archived|tat\s+ca|all)\b/ui.test(text);
+    const displayedRoadmaps = includeArchived ? ownerResult.roadmaps : activeRoadmaps;
+    const responseText = displayedRoadmaps.length
+      ? `Dưới đây là các lộ trình cá nhân${includeArchived ? '' : ' đang học'} của bạn:\n${displayedRoadmaps.map((roadmap) =>
+        `- **${roadmap.title}** · ${roadmap.status === 'ACTIVE' ? 'Đang học' : 'Đã lưu trữ'} · ${roadmap.itemCount} mục học · phiên bản ${roadmap.revision}`,
+      ).join('\n')}`
+      : 'Hiện tại bạn chưa có lộ trình cá nhân nào đang hoạt động trong My Roadmap.';
+    const answer = companionDraftAnswerSchema.parse({ groundingStatus: 'GENERAL', actionDecision: { kind: 'READ_MY_ROADMAPS' },
+      blocks: [{ text: responseText, evidence: 'GENERAL', citationRefs: [] }] });
+    const emptyBundle = companionKnowledgeBundleSchema.parse({ query: text, passages: [], relatedResources: [], retrievalReason: 'NO_MATCH' });
+    try { await this.projectStoredAnswer({ answer, knowledgeBundle: emptyBundle }, signal); }
+    catch {
+      await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', dispatchState, undefined, usage);
+      return;
+    }
+    await this.finish(lease, 'COMPLETED', undefined, dispatchState, answer, usage, emptyBundle,
+      false, undefined, undefined, 'PERSONAL_ROADMAP_READ', priorIntent ? { ...priorIntent, status: 'TERMINAL_CANCELLED' } : undefined);
   }
 
   private async activeGeneration(tx: PrismaTypes.TransactionClient): Promise<number> {
@@ -547,13 +838,32 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     contextRefs?: CompanionContextRef[], contextCitations?: CompanionContextCitation[]): Promise<CompanionAnswer> {
     const envelope = storedAnswerEnvelope(value);
     if (!envelope) return SOURCE_UNAVAILABLE_ANSWER;
+    let currentCitations: CompanionContextCitation[] = contextCitations ?? [];
+    if (!contextCitations && actor && contextRefs && contextRefs.length > 0) {
+      try {
+        currentCitations = await this.currentContextCitations(actor, contextRefs, envelope.knowledgeBundle, signal);
+      } catch {
+        currentCitations = [];
+      }
+    }
     try {
-      const currentCitations = contextCitations ?? (actor && contextRefs
-        ? await this.currentContextCitations(actor, contextRefs, envelope.knowledgeBundle, signal) : []);
       return companionAnswerSchema.parse(await this.grounding.projectCompanionAnswer(envelope.answer, envelope.knowledgeBundle, signal, currentCitations));
     }
     catch {
-      if (hasGroundedContent(envelope.answer)) return SOURCE_UNAVAILABLE_ANSWER;
+      if (hasGroundedContent(envelope.answer)) {
+        const suppressedBlocks = envelope.answer.blocks.map((block) => ({
+          text: block.evidence === 'GROUNDED' ? 'Không thể xác minh nguồn NexEdu vì nội dung đã thay đổi.' : block.text,
+          evidence: 'GENERAL' as const,
+          citationRefs: [],
+        }));
+        return companionAnswerSchema.parse({
+          blocks: suppressedBlocks,
+          groundingStatus: 'SOURCE_UNAVAILABLE',
+          supportingSources: [],
+          relatedResources: [],
+          ...(envelope.knowledgeBundle.relatedLearning ? { relatedLearning: [] } : {}),
+        });
+      }
       return companionAnswerSchema.parse({ ...envelope.answer, groundingStatus: 'SOURCE_UNAVAILABLE',
         supportingSources: [], relatedResources: [],
         ...(envelope.knowledgeBundle.relatedLearning ? { relatedLearning: [] } : {}) });
@@ -915,6 +1225,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
         throw operatorError('EXPIRED');
       }
     }
+    if (this.requiresCompanionCapacity(actor, request)) await this.assertProviderCapacity('companion-text');
     return this.prisma.$transaction(async (tx) => {
       await operatorAdmissionLock(tx);
       const prior = await tx.learningCompanionTurn.findUnique({ where: { ownerId_requestId: { ownerId: actor.userId, requestId: request.requestId } } });
@@ -1021,6 +1332,15 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       consent: request.operatorConsent });
     const preparedRequest = { ...request, goal: maskOperatorGoal(request.goal) };
     const replayHash = personalFingerprint({ actorId: actor.userId, conversationId, request: preparedRequest });
+
+    const existing = await this.prisma.learningCompanionTurn.findUnique({
+      where: { ownerId_requestId: { ownerId: actor.userId, requestId: request.requestId } },
+    });
+    if (existing) {
+      if (existing.requestHash !== requestHash) throw operatorError('REQUEST_MISMATCH');
+      return this.actionAdmissionDescriptor(actor.userId, conversationId, existing);
+    }
+    await this.assertProviderCapacity('operator-decision');
 
     const { turn } = await this.prisma.$transaction(async (tx) => {
       await operatorAdmissionLock(tx);
@@ -1252,12 +1572,52 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     return {conversationId, revision: result.revision, turn: await this.readTurnView(result.row, 'ACTIVE')};
   }
 
+  private async terminalizePendingIntent(actorId: string, conversationId: string, turnId: string, traceId: string) {
+    const candidate = await this.prisma.learningCompanionTurn.findFirst({ where: { id: turnId, ownerId: actorId, conversationId } });
+    const candidateResult = candidate && record(candidate.result) ? candidate.result : undefined;
+    if (isCloneActionResult(candidateResult)) {
+      await this.revokeCloneProposal(actorId, turnId, turnId, traceId);
+    }
+    await this.prisma.$transaction(async tx => {
+      const turn = await lockCompanionTurn(tx, turnId);
+      if (turn.ownerId !== actorId || turn.conversationId !== conversationId || turn.status !== 'COMPLETED' || !record(turn.result)) return;
+      const intent = companionPendingIntentSchema.safeParse(turn.result.pendingIntent);
+      if (!intent.success || intent.data.status === 'TERMINAL_CANCELLED') return;
+      await tx.learningCompanionTurn.update({ where: { id: turn.id }, data: {
+        result: operatorJson({ ...turn.result, pendingIntent: { ...intent.data, status: 'TERMINAL_CANCELLED', stateRevision: intent.data.stateRevision + 1 } }),
+        revision: { increment: 1 },
+      } });
+      await tx.learningCompanionConversation.update({ where: { id: conversationId }, data: { revision: { increment: 1 } } });
+    }, { timeout: 15_000 });
+  }
+
+  private async revokeCloneProposal(actorId: string, turnId: string, requestId: string, traceId: string) {
+    if (!this.contexts) throw operatorError('OWNER_UNAVAILABLE', 503);
+    let revoke: Awaited<ReturnType<RemoteCompanionContextResolver['owner']['cancelCloneProposalForTurn']>>;
+    try {
+      revoke = await this.contexts.owner.cancelCloneProposalForTurn(actorId, turnId, requestId, { traceId });
+    } catch {
+      throw operatorError('OWNER_UNAVAILABLE', 503);
+    }
+    if (revoke.status === 'CONFIRMED') throw operatorError('STALE_TASK', 409);
+  }
+
   async cancelTurn(actor: TaskActor, conversationId: string, turnId: string, input: CancelCompanionTurnRequest): Promise<CompanionTurnView> {
     validRole(actor);
     const parsed = cancelCompanionTurnRequestSchema.safeParse(input);
     if (!parsed.success) throw operatorError('INVALID_INPUT', 400);
     const request = parsed.data;
     const hash = personalFingerprint({ action: 'cancel', conversationId, turnId, request });
+    const candidate = await this.prisma.learningCompanionTurn.findFirst({ where: { id: turnId, conversationId, ownerId: actor.userId } });
+    const candidateResult = candidate && record(candidate.result) ? candidate.result : undefined;
+    const priorReceipt = candidate && record(candidate.cancelReceipt) ? candidate.cancelReceipt : undefined;
+    const replay = priorReceipt?.requestId === request.requestId;
+    if (replay && priorReceipt?.hash !== hash) throw operatorError('REQUEST_MISMATCH');
+    if (isCloneActionResult(candidateResult) && !replay) {
+      const conversation = await this.getOwnedConversation(actor, conversationId);
+      if (conversation.revision !== request.expectedRevision) throw operatorError('STALE_TASK', 409);
+      await this.revokeCloneProposal(actor.userId, turnId, request.requestId, actor.traceId);
+    }
     const { row, abort } = await this.prisma.$transaction(async (tx) => {
       await operatorAdmissionLock(tx);
       const conversation = await this.lockConversation(tx, conversationId);
@@ -1287,9 +1647,17 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
         return { row: updated, abort: turn.status === 'RUNNING' };
       }
       if (conversation.revision !== request.expectedRevision) throw operatorError('STALE_TASK');
+      const result = record(turn.result) ? turn.result : undefined;
+      const pendingIntent = result && record(result.pendingIntent) ? result.pendingIntent : undefined;
+      const terminalResult = pendingIntent && pendingIntent.status !== 'TERMINAL_CANCELLED'
+        ? operatorJson({ ...result, pendingIntent: { ...pendingIntent, status: 'TERMINAL_CANCELLED',
+          stateRevision: Number(pendingIntent.stateRevision) + 1 } })
+        : undefined;
       const updated = await tx.learningCompanionTurn.update({ where: { id: turn.id }, data: {
+        ...(terminalResult ? { result: terminalResult, revision: { increment: 1 } } : {}),
         cancelReceipt: operatorJson({ requestId: request.requestId, hash }),
       } });
+      if (terminalResult) await tx.learningCompanionConversation.update({ where: { id: conversation.id }, data: { revision: { increment: 1 } } });
       return { row: updated, abort: false };
     }, { timeout: 15_000 });
     if (abort) this.abort(turnId);
@@ -1819,9 +2187,11 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     }
 
     const hasImages = Array.isArray(inputObj?.imageRefs) && inputObj.imageRefs.length > 0;
+    const isActionCandidate = (isAppendRequestCandidate(text) || isCloneRequestCandidate(text) || isAmbiguousActionRequest(text))
+      && !isAssentQuery(text) && !isDissentQuery(text) && !isUnsupportedCandidate(text);
     let actionOptions: CompanionActionOptions | undefined;
-    if (!hasImages && inputObj?.mode !== 'PRACTICE' && isAppendRequestCandidate(text)) {
-      try { actionOptions = await this.appendActionOptions(actor, text, signal); }
+    if (!hasImages && inputObj?.mode !== 'PRACTICE' && isActionCandidate) {
+      try { actionOptions = await this.appendActionOptions(actor, text, signal, contextRefs); }
       catch {
         if (signal.aborted) throw signal.reason;
         await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', 'NOT_SENT');
@@ -1829,7 +2199,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       }
     }
 
-    if (!contextRefs?.length && !hasImages && inputObj?.mode !== 'PRACTICE' && isCatalogDiscoveryQuery(text)) {
+    if (!contextRefs?.length && !hasImages && inputObj?.mode !== 'PRACTICE' && !isActionCandidate && isCatalogDiscoveryQuery(text)) {
       const retrievalBudget = timeoutSignal(signal, Math.min(this.config.retrievalTimeoutMs, this.config.turnTimeoutMs));
       let relatedLearning: CompanionRelatedLearningCard[];
       try {
@@ -1873,6 +2243,57 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     const previous = await this.prisma.learningCompanionTurn.findMany({ where: { conversationId: lease.conversationId, sequence: { lt: row.sequence },
       status: 'COMPLETED', result: { not: Prisma.DbNull }, input: { not: Prisma.DbNull }, payloadExpiresAt: { gt: new Date() } },
       orderBy: { sequence: 'desc' }, take: Math.ceil(COMPANION_BOUNDS.historyMessages / 2) + 1 });
+
+    let activePendingIntent: CompanionPendingIntent | undefined;
+    const isReadMyRoadmapsRequest = /\b(?:danh\s+sach|xem|show|list|read)\b[\s\S]{0,40}\b(?:my\s+roadmap|roadmap\s+cua\s+toi|lo\s+trinh\s+cua\s+toi|lo\s+trinh\s+ca\s+nhan)\b/ui.test(text);
+    for (const priorTurn of previous) {
+      if (!record(priorTurn.result)) continue;
+      const priorPending = (priorTurn.result as any).pendingIntent;
+      const parsedPending = companionPendingIntentSchema.safeParse(priorPending);
+      if (!matchesCurrentContextHistory(priorTurn, contextRefs, contextSnapshot)) {
+        if (parsedPending.success && parsedPending.data.status !== 'TERMINAL_CANCELLED') {
+          await this.terminalizePendingIntent(actor.userId, lease.conversationId, parsedPending.data.originatingTurnId, actor.traceId);
+        }
+        break;
+      }
+      if (parsedPending.success) {
+        if (parsedPending.data.status === 'TERMINAL_CANCELLED') break;
+        if (isDissentQuery(text) || isReadMyRoadmapsRequest
+          || (parsedPending.data.status === 'READY_TO_PREVIEW' && !isAssentQuery(text))) {
+          await this.terminalizePendingIntent(actor.userId, lease.conversationId, parsedPending.data.originatingTurnId, actor.traceId);
+          break;
+        }
+        activePendingIntent = parsedPending.data;
+        break;
+      }
+    }
+
+    if (!hasImages && inputObj?.mode !== 'PRACTICE' && isReadMyRoadmapsRequest) {
+      await this.executeReadMyRoadmaps(actor, text, lease, signal, 'NOT_SENT', undefined, activePendingIntent);
+      return;
+    }
+
+    const intentOutcome = this.resolveCompanionIntent({
+      text,
+      actor,
+      contextRefs,
+      actionOptions,
+      activePendingIntent,
+      turnId: lease.turnId,
+    });
+
+    if (intentOutcome) {
+      const answer = companionDraftAnswerSchema.parse({
+        groundingStatus: 'GENERAL',
+        actionDecision: intentOutcome.decision,
+        blocks: [{ text: intentOutcome.answerText, evidence: 'GENERAL', citationRefs: [] }],
+      });
+      const emptyBundle = companionKnowledgeBundleSchema.parse({ query: text, passages: [], relatedResources: [], retrievalReason: 'NO_MATCH' });
+      await this.finish(lease, 'COMPLETED', undefined, 'NOT_SENT', answer, undefined, emptyBundle,
+        false, undefined, undefined, intentOutcome.answerPurpose, intentOutcome.pendingIntent);
+      return;
+    }
+
     const historyTurnLimit = Math.ceil(COMPANION_BOUNDS.historyMessages / 2);
     const historyTruncated = previous.length > historyTurnLimit;
     const historyTurns = previous.slice(0, historyTurnLimit).reverse();
@@ -2082,38 +2503,14 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     const invalidAppend = destination?.kind === 'APPEND'
       && (!actionOptions?.ownedRoadmaps.some((roadmap) => roadmap.roadmapId === destination.roadmapId)
         || !actionOptions.publicSkills.some((skill) => skill.skillRoadmapId === destination.skillRoadmapId));
-    if (invalidAppend || actionOptions && destination?.kind === 'CREATE') {
+    const invalidClone = destination?.kind === 'CLONE'
+      && (!actionOptions?.publicRoadmaps?.some((r) => r.roadmapId === destination.sourceRoadmapId));
+    if (invalidAppend || invalidClone || (actionOptions && destination?.kind === 'CREATE' && !actionOptions.publicRoadmaps?.length)) {
       await this.finish(lease, 'FAILED', 'PROVIDER_RESPONSE_INVALID', generated.dispatch.state, undefined, generated.usage);
       return;
     }
     if (actionDecision.kind === 'READ_MY_ROADMAPS') {
-      let ownerResult: { roadmaps: Array<{ id: string; title: string; status: 'ACTIVE' | 'ARCHIVED'; revision: number; itemCount: number; updatedAt: string }> };
-      try {
-        if (!this.contexts) throw operatorError('SOURCE_UNAVAILABLE', 503);
-        const response = await this.contexts.queryUserRoadmaps(actor, signal);
-        ownerResult = z.object({ roadmaps: z.array(z.object({
-          id: z.string().uuid(), title: z.string().min(1).max(200), status: z.enum(['ACTIVE', 'ARCHIVED']),
-          revision: z.number().int().positive(), itemCount: z.number().int().min(0), updatedAt: z.string().datetime({ offset: true }),
-        }).strict()).max(50) }).strict().parse(response);
-      } catch {
-        if (signal.aborted) throw signal.reason;
-        await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', generated.dispatch.state, undefined, generated.usage);
-        return;
-      }
-      const responseText = ownerResult.roadmaps.length
-        ? `Dưới đây là các lộ trình cá nhân hiện có của bạn:\n${ownerResult.roadmaps.map((roadmap) =>
-          `- **${roadmap.title}** · ${roadmap.status === 'ACTIVE' ? 'Đang học' : 'Đã lưu trữ'} · ${roadmap.itemCount} mục học · phiên bản ${roadmap.revision}`,
-        ).join('\n')}`
-        : 'Hiện tại bạn chưa có lộ trình cá nhân nào đang hoạt động trong My Roadmap.';
-      const answer = companionDraftAnswerSchema.parse({ groundingStatus: 'GENERAL', actionDecision,
-        blocks: [{ text: responseText, evidence: 'GENERAL', citationRefs: [] }] });
-      const emptyBundle = companionKnowledgeBundleSchema.parse({ query: text, passages: [], relatedResources: [], retrievalReason: 'NO_MATCH' });
-      try { await this.projectStoredAnswer({ answer, knowledgeBundle: emptyBundle }, signal); }
-      catch {
-        await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', generated.dispatch.state, undefined, generated.usage);
-        return;
-      }
-      await this.finish(lease, 'COMPLETED', undefined, generated.dispatch.state, answer, generated.usage, emptyBundle);
+      await this.executeReadMyRoadmaps(actor, text, lease, signal, generated.dispatch.state, generated.usage, activePendingIntent);
       return;
     }
     if (this.config.mode === 'GEMINI' && hasGroundedContent(generated.answer) && bundle.passages.length === 0) {
@@ -2160,10 +2557,11 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     dispatchState: 'NOT_SENT' | 'SENT' | 'UNKNOWN', answer?: CompanionDraftAnswer, usage?: OperatorUsage,
     knowledgeBundle?: CompanionKnowledgeBundle, truncated = false, practice?: CompanionPracticeResult,
     contextSummary?: Array<{ ref: CompanionContextRef; title: string; providerDisposition: CompanionProviderDisposition }>,
-    answerPurpose?: CompanionTurnView['answerPurpose']) {
+    answerPurpose?: CompanionTurnView['answerPurpose'],
+    pendingIntent?: CompanionPendingIntent) {
     const current = await this.prisma.learningCompanionTurn.findUnique({ where: { id: lease.turnId }, select: { usageJournal: true } });
     let journal = parseBudgetJournal(current?.usageJournal);
-    let projection: { attemptIds: string[]; reservedUsdMicros: string; actualUsdMicros: string } | undefined;
+    let projection: Awaited<ReturnType<NonNullable<CompanionAnswerGenerator['getUsageProjection']>>> | undefined;
     if (journal && this.provider.getUsageProjection) {
       try { projection = await this.provider.getUsageProjection(journal.requestId); } catch { /* Central usage remains the authority; display projection may be unavailable. */ }
     }
@@ -2172,18 +2570,21 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       const turn = await lockCompanionTurn(tx, lease.turnId);
       if (turn.leaseToken !== lease.leaseToken || turn.writerGeneration !== lease.writerGeneration
         || turn.workerSlot !== lease.workerSlot || turn.status !== 'RUNNING') return;
+      const actualDispatchState = projection?.generateDispatchState ?? dispatchState;
+      const actualStatus = projection?.generateDispatchState === 'UNKNOWN' && status !== 'UNKNOWN' ? 'UNKNOWN' : status;
       journal = parseBudgetJournal(turn.usageJournal) ?? journal;
-      if (journal) journal = { ...journal, phase: dispatchState,
+      if (journal) journal = { ...journal, phase: actualDispatchState,
         ...(projection ? { attemptIds: projection.attemptIds.slice(0, 8), reservedUsdMicros: projection.reservedUsdMicros,
           actualUsdMicros: projection.actualUsdMicros } : {}) };
       const updated = await tx.learningCompanionTurn.updateMany({ where: { id: turn.id, writerGeneration: lease.writerGeneration,
         leaseToken: lease.leaseToken, workerSlot: lease.workerSlot, status: 'RUNNING' }, data: {
-        status, revision: { increment: 1 }, dispatchState,
-        ...(reason ? { reason } : { reason: null }),
-        ...(practice ? {result: operatorJson({payloadVersion: 2, practice, reveals: {}, receipts: [], truncated})}
-          : answer && knowledgeBundle ? { result: operatorJson({ answer, knowledgeBundle, truncated,
-            ...(contextSummary ? { contextSummary } : {}), ...(answerPurpose ? { answerPurpose } : {}) }) } : { result: Prisma.DbNull }),
-        ...(status === 'UNKNOWN' ? { input: Prisma.DbNull, cancelReceipt: Prisma.DbNull } : {}),
+        status: actualStatus, revision: { increment: 1 }, dispatchState: actualDispatchState,
+        ...(actualStatus === 'UNKNOWN' ? { reason: 'UNKNOWN_OUTCOME' } : reason ? { reason } : { reason: null }),
+        ...(actualStatus !== 'UNKNOWN' && practice ? {result: operatorJson({payloadVersion: 2, practice, reveals: {}, receipts: [], truncated})}
+          : actualStatus !== 'UNKNOWN' && answer && knowledgeBundle ? { result: operatorJson({ answer, knowledgeBundle, truncated,
+            ...(contextSummary ? { contextSummary } : {}), ...(answerPurpose ? { answerPurpose } : {}),
+            ...(pendingIntent ? { pendingIntent } : {}) }) } : { result: Prisma.DbNull }),
+        ...(actualStatus === 'UNKNOWN' ? { input: Prisma.DbNull, cancelReceipt: Prisma.DbNull } : {}),
         ...(journal ? { usageJournal: operatorJson(journal) } : {}),
         workerSlot: null, leaseUntil: null, leaseToken: { increment: 1 },
       } });

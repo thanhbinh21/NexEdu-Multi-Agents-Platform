@@ -206,6 +206,17 @@ export class LearningOperatorFacadeController {
             kind: 'ARCHIVE_CREATED_PLAN' as const,
             sourceTaskId: input.sourceTaskId,
           };
+      if (input.kind === 'GOAL_TO_SKILLS') {
+        await this.ai.request({
+          method: 'POST',
+          path: '/internal/learning-operator/tasks/admission',
+          requestId: input.requestId,
+          purpose: 'ai:operator:use',
+          scope: 'ai:operator:use',
+          body: { input },
+          actor,
+        });
+      }
       const intent = userIntentFor(actor.userId, taskId, input.requestId, 'agent-owner:admit', '/internal/agent-owner/tasks/admit', admissionPayload);
       const admission = await this.owners.admit(intent, admissionPayload);
       const data = await this.ai.request({

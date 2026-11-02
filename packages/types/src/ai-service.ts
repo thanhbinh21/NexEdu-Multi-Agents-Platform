@@ -5,6 +5,7 @@ export const AI_REQUEST_MAX_BYTES = 512 * 1024;
 const uuid = z.string().uuid();
 const hash = z.string().regex(/^[a-f0-9]{64}$/u);
 const safeName = z.string().min(1).max(120).regex(/^[a-z0-9][a-z0-9._:-]*$/u);
+const safeVersion = z.string().min(1).max(120).regex(/^[a-z0-9][a-z0-9._:-]*(?:@[a-f0-9]{32})?$/u);
 const boundedJsonObject = z.record(z.unknown()).superRefine((value, context) => {
   try {
     if (new TextEncoder().encode(JSON.stringify(value)).byteLength > AI_REQUEST_MAX_BYTES) {
@@ -49,7 +50,7 @@ export const aiCapabilityRequestSchema = z.object({
   inputHash: hash,
   inputSchema: safeName,
   dataPolicy: z.enum(['GENERAL', 'LOCAL_ONLY']),
-  consent: z.object({ termsVersion: safeName, profileVersion: safeName, accepted: z.literal(true) }).strict(),
+  consent: z.object({ termsVersion: safeVersion, profileVersion: safeVersion, accepted: z.literal(true) }).strict(),
   input: boundedJsonObject,
   options: z.object({ maxOutputTokens: z.number().int().min(1).max(12_000) }).strict(),
   deadlineAt: z.string().datetime({ offset: true }),

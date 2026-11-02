@@ -16,7 +16,8 @@ export interface DecisionProvider {
   decide(input: { reviewedGoal: string; checkpoint: unknown; toolSchemas: Record<string, unknown>[]; sourceRefs: string[];
     policyVersion: string; requestId: string; taskId: string; taskRevision: number; profileVersion: string; termsVersion: string },
     signal?: AbortSignal): Promise<ProviderDecisionResult>;
-  getUsageProjection?(requestId: string): Promise<{ attemptIds: string[]; reservedUsdMicros: string; actualUsdMicros: string }>;
+  getUsageProjection?(requestId: string): Promise<{ attemptIds: string[]; reservedUsdMicros: string; actualUsdMicros: string;
+    generateDispatchState: 'NOT_SENT' | 'SENT' | 'UNKNOWN' }>;
 }
 interface Checkpoint {
   context: OperatorToolContext;
@@ -108,14 +109,21 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
   }
 
   private actor(lease: OperatorLease): TaskActor { return { userId: lease.ownerId, userRole: 'learner', traceId: '' }; }
+  private async capabilityRequestId(task: LearningOperatorTask, checkpoint: Checkpoint) {
+    if (checkpoint.pendingAiRequestId) return checkpoint.pendingAiRequestId;
+    const attempts = await this.tasks.prisma.learningOperatorUsageAttempt.count({ where: { taskId: task.id } });
+    return deriveOperatorCapabilityRequestId(task.id, Math.max(task.decisionCount + 1, attempts + 1));
+  }
   private async release(lease: OperatorLease, status: string, outcome?: unknown) {
     return this.tasks.updateLease(lease, { status, taskRevision: { increment: 1 }, ...(outcome ? { outcome: operatorJson(outcome) } : {}) }, true);
   }
 
   private async run(lease: OperatorLease) {
     const controller = new AbortController(); this.aborts.set(lease.taskId, controller);
-    const heartbeat = setInterval(() => { void this.tasks.updateLease(lease, {}).catch(() => controller.abort()); }, 5000);
     const actor = this.actor(lease);
+    const heartbeat = setInterval(() => {
+      void this.tasks.updateLease(lease, {}).then(() => this.boundary.renewWriter(actor, lease)).catch(() => controller.abort());
+    }, 5000);
     try {
       let task = await this.tasks.get(actor, lease.taskId);
       // Restart resolves durable proof before any new model or source action.
@@ -207,7 +215,8 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
           || task.activeUsedMs + elapsed >= this.tasks.policy.maxActiveMs) { throw operatorError('PROVIDER_RATE_LIMITED', 429); }
         await this.assertActive(actor);
         this.assertProviderConsent(task);
-        const requestId = checkpoint.pendingAiRequestId ?? deriveOperatorCapabilityRequestId(task.id, task.decisionCount + 1);
+        const requestWasPending = Boolean(checkpoint.pendingAiRequestId);
+        const requestId = await this.capabilityRequestId(task, checkpoint);
         if (!checkpoint.pendingAiRequestId) {
           checkpoint.pendingAiRequestId = requestId;
           await this.tasks.updateLease(lease, { decisionCount: { increment: 1 }, checkpoint: operatorJson(checkpoint) });
@@ -215,6 +224,7 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
         let decision: OperatorDecision;
         let result: ProviderDecisionResult | undefined;
         let attemptSettled = false;
+        let providerCallStarted = false;
         try {
           await this.tasks.recordCapabilityRequest(lease, requestId, 'PENDING');
           const currentPayload = task.payload as Record<string, unknown> | null;
@@ -236,6 +246,7 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
           }
           const currentProposal = checkpoint.currentProposal ? { ...checkpoint.currentProposal,
             ...(typeof checkpoint.currentProposal.title === 'string' ? { title: maskOperatorGoal(checkpoint.currentProposal.title) } : {}) } : undefined;
+          providerCallStarted = true;
           result = await this.provider.decide({ reviewedGoal: maskOperatorGoal(String(currentPayload.goal)),
             checkpoint: { observations: checkpoint.observations.slice(-2), ...(conversation.length ? { conversation } : {}),
               messages, ...(skills.length ? { skills } : {}),
@@ -245,7 +256,7 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
             taskRevision: task.taskRevision, profileVersion: task.profileVersion,
             termsVersion: this.tasks.policy.provider?.termsVersion ?? AI_POLICY.operator.provider.termsVersion },
             AbortSignal.any([controller.signal, AbortSignal.timeout(Math.max(1, Math.min(AI_POLICY.geminiFunctionTimeoutMs, remainingMs)))]));
-          let projection: { reservedUsdMicros: string; actualUsdMicros: string } | undefined;
+          let projection: Awaited<ReturnType<NonNullable<DecisionProvider['getUsageProjection']>>> | undefined;
           try { projection = await this.provider.getUsageProjection?.(requestId); } catch { /* Central journal is authoritative; task totals are a projection only. */ }
           await this.tasks.recordCapabilityRequest(lease, requestId, 'SETTLED', projection);
           const parsed = operatorDecisionSchema.safeParse(result.decision);
@@ -256,7 +267,12 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
           if (result.model) checkpoint.activeModel = result.model;
           if (result.failoverChain) checkpoint.lastFailoverChain = result.failoverChain;
         } catch (error) {
-          await this.tasks.recordCapabilityRequest(lease, requestId, 'UNKNOWN').catch(() => undefined);
+          let projection: Awaited<ReturnType<NonNullable<DecisionProvider['getUsageProjection']>>> | undefined;
+          try { projection = await this.provider.getUsageProjection?.(requestId); } catch { /* Missing proof stays uncertain. */ }
+          const definitelyNotSent = projection?.generateDispatchState === 'NOT_SENT'
+            || error instanceof OperatorProviderError && error.notDispatched
+            || (!projection && !requestWasPending && !providerCallStarted);
+          await this.tasks.recordCapabilityRequest(lease, requestId, definitelyNotSent ? 'FAILED' : 'UNKNOWN', projection).catch(() => undefined);
           if (error instanceof OperatorProviderError) console.warn('[AgentOperator] decision failed', { taskId: task.id, code: error.code });
           if (controller.signal.aborted || !retryableProviderFailure(error) || (checkpoint.providerRetries ?? 0) >= 2) throw error;
           const current = await this.tasks.get(actor, task.id); assertOperatorLease(current, lease);
@@ -319,11 +335,23 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
       // Cancel/takeover already owns the row; an old worker cannot publish an error or outcome.
       try {
         if (error instanceof OwnerDispatchNotStartedError) {
-          await waitFor(1000, controller.signal);
-          await this.release(lease, 'APPLY_QUEUED');
-        } else await this.release(lease, 'PARTIAL', { reason: (error as { code?: string }).code ?? 'UNAVAILABLE' });
+          if (error.reconciliationPending) await this.release(lease, 'PARTIAL', { reason: 'UNKNOWN_OUTCOME' });
+          else {
+            await waitFor(1000, controller.signal);
+            await this.release(lease, 'APPLY_QUEUED');
+          }
+        } else {
+          const code = (error as { code?: string }).code;
+          const reason = error instanceof OperatorProviderError && !error.notDispatched
+            && ['LOCAL_QUOTA_DENIED', 'UNAVAILABLE'].includes(error.code) ? 'UNKNOWN_OUTCOME' : code ?? 'UNAVAILABLE';
+          await this.release(lease, 'PARTIAL', { reason });
+        }
       } catch { /* Fenced worker. */ }
-    } finally { clearInterval(heartbeat); this.aborts.delete(lease.taskId); }
+    } finally {
+      clearInterval(heartbeat);
+      await this.boundary.revokeWriter(actor, lease).catch(() => undefined);
+      this.aborts.delete(lease.taskId);
+    }
   }
 
   private async runEvaluationBaseline(actor: TaskActor, task: LearningOperatorTask, lease: OperatorLease, checkpoint: Checkpoint, signal: AbortSignal) {
@@ -393,27 +421,35 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
       this.assertProviderConsent(current);
       await this.assertActive(actor);
       checkpoint.workflowSelectionAttempted = true;
-      const requestId = checkpoint.pendingAiRequestId ?? deriveOperatorCapabilityRequestId(task.id, task.decisionCount + 1);
+      const requestWasPending = Boolean(checkpoint.pendingAiRequestId);
+      const requestId = await this.capabilityRequestId(task, checkpoint);
       if (!checkpoint.pendingAiRequestId) {
         checkpoint.pendingAiRequestId = requestId;
         await this.tasks.updateLease(lease, { decisionCount: { increment: 1 }, checkpoint: operatorJson(checkpoint) });
       }
       let decision: OperatorDecision;
+      let providerCallStarted = false;
       try {
         await this.tasks.recordCapabilityRequest(lease, requestId, 'PENDING');
+        providerCallStarted = true;
         const result = await this.provider.decide({ reviewedGoal: goal, checkpoint: { observations: checkpoint.observations,
           conversation: checkpoint.conversation ?? [] }, toolSchemas: [{ name: 'preview_skills', args: { roadmapIds: 'observed Skill IDs only' } }],
           sourceRefs: checkpoint.context.observedRefs, policyVersion: task.policyVersion, requestId, taskId: task.id,
           taskRevision: task.taskRevision, profileVersion: task.profileVersion,
           termsVersion: this.tasks.policy.provider?.termsVersion ?? AI_POLICY.operator.provider.termsVersion },
         AbortSignal.any([signal, AbortSignal.timeout(AI_POLICY.geminiFunctionTimeoutMs)]));
-        let projection: { reservedUsdMicros: string; actualUsdMicros: string } | undefined;
+        let projection: Awaited<ReturnType<NonNullable<DecisionProvider['getUsageProjection']>>> | undefined;
         try { projection = await this.provider.getUsageProjection?.(requestId); } catch { /* Central journal is authoritative; task totals are a projection only. */ }
         await this.tasks.recordCapabilityRequest(lease, requestId, 'SETTLED', projection);
         decision = operatorDecisionSchema.parse(result.decision);
         delete checkpoint.pendingAiRequestId;
       } catch (error) {
-        await this.tasks.recordCapabilityRequest(lease, requestId, 'UNKNOWN').catch(() => undefined);
+        let projection: Awaited<ReturnType<NonNullable<DecisionProvider['getUsageProjection']>>> | undefined;
+        try { projection = await this.provider.getUsageProjection?.(requestId); } catch { /* Missing proof stays uncertain. */ }
+        const definitelyNotSent = projection?.generateDispatchState === 'NOT_SENT'
+          || error instanceof OperatorProviderError && error.notDispatched
+          || (!projection && !requestWasPending && !providerCallStarted);
+        await this.tasks.recordCapabilityRequest(lease, requestId, definitelyNotSent ? 'FAILED' : 'UNKNOWN', projection).catch(() => undefined);
         if (error instanceof OperatorProviderError) console.warn('[AgentOperator] evaluation decision failed', { taskId: task.id, code: error.code });
         throw error;
       }
@@ -485,13 +521,9 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async finishReadback(actor: TaskActor, task: LearningOperatorTask, lease: OperatorLease) {
-    const result = await this.boundary.verify(actor, task.id, task.currentOperationId!);
-    const complete = ['COMPLETE', 'APPLIED_THEN_CHANGED', 'APPLIED_THEN_LEARNING_CHANGED'].includes(result.kind);
-    const payload = appendOperatorTaskMessage((task.payload ?? {}) as Record<string, unknown>, { id: randomUUID(), role: 'assistant',
-      text: complete ? 'Lộ trình đã được lưu và xác minh trong My Roadmap.' : 'Tôi chưa thể xác minh an toàn kết quả lưu. Hãy kiểm tra trạng thái trước khi tiếp tục.',
-      createdAt: new Date().toISOString() });
-    await this.tasks.updateLease(lease, { status: complete ? 'COMPLETED' : 'PARTIAL', taskRevision: { increment: 1 },
-      outcome: operatorJson(result), payload: operatorJson(payload) }, true);
+    const operationId = task.currentOperationId!;
+    const evidence = await this.boundary.reconcile(actor, task.id, operationId);
+    await this.tasks.finishOwnerOperation(actor, task.id, operationId, lease, evidence);
   }
 
   private async prepareRevision(actor: TaskActor, task: LearningOperatorTask, lease: OperatorLease, checkpoint: Checkpoint, correction: Record<string, unknown>) {

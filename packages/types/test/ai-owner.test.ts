@@ -6,6 +6,10 @@ import {
   ownerPreparedProposalSchema,
   ownerPrepareRequestSchema,
   ownerExecuteRequestSchema,
+  ownerExecuteV2RequestSchema,
+  ownerDispatchResolutionRequestSchema,
+  ownerDispatchResolutionSchema,
+  ownerRecoveryEvidenceSchema,
   ownerResolveContextRequestSchema,
 } from '../src/ai-owner.js';
 
@@ -49,6 +53,53 @@ describe('AI owner contracts', () => {
       recipeHash: hash, effectiveHash: hash, controlEpoch: 3 }).success).toBe(true);
     expect(ownerExecuteRequestSchema.safeParse({ taskId, commandId, operationId, proposalRevision: 1,
       recipeHash: hash, effectiveHash: hash, controlEpoch: 3, actorId: taskId }).success).toBe(false);
+  });
+
+  it('requires an Owner-issued, lease-scoped writer permit for V2 mutation execution', () => {
+    const permit = { taskId, writerGeneration: 4, leaseToken: 9, permitId: requestId,
+      expiresAt: '2026-11-01T00:00:00.000Z' };
+    const request = { taskId, commandId, operationId, proposalRevision: 1, recipeHash: hash,
+      effectiveHash: hash, controlEpoch: 3, writerPermit: permit };
+
+    expect(ownerExecuteV2RequestSchema.safeParse(request).success).toBe(true);
+    expect(ownerExecuteV2RequestSchema.safeParse({ ...request, writerPermit: undefined }).success).toBe(false);
+    expect(ownerExecuteV2RequestSchema.safeParse({ ...request, writerPermit: { ...permit, taskId: operationId } }).success).toBe(false);
+    expect(ownerExecuteV2RequestSchema.safeParse({ ...request, writerPermit: { ...permit, leaseToken: 0 } }).success).toBe(false);
+    expect(ownerExecuteV2RequestSchema.safeParse({ ...request, writerPermit: { ...permit, extra: true } }).success).toBe(false);
+  });
+
+  it('requires original Owner receipt proof alongside readback recovery evidence', () => {
+    const ack = { planId: taskId, revision: 4, commandId, replayed: true, ownerEpoch: 2, proofLocator: hash };
+    const evidence = { receipt: { status: 'COMMITTED', commandId, ownerEpoch: 2, proofLocator: hash, ack },
+      readback: { kind: 'APPLIED_THEN_CHANGED', reason: 'REVISION_ADVANCED', planId: taskId, committedRevision: 4, currentRevision: 5 } };
+
+    expect(ownerRecoveryEvidenceSchema.safeParse(evidence).success).toBe(true);
+    expect(ownerRecoveryEvidenceSchema.safeParse({ ...evidence, receipt: { status: 'COMMITTED', commandId } }).success).toBe(false);
+    expect(ownerRecoveryEvidenceSchema.safeParse({ ...evidence, receipt: { ...evidence.receipt, proofLocator: 'b'.repeat(64) } }).success).toBe(false);
+    expect(ownerRecoveryEvidenceSchema.safeParse({ ...evidence, readback: { kind: 'APPLIED_THEN_CHANGED', reason: 'REVISION_ADVANCED' } }).success).toBe(false);
+  });
+
+  it('resolves dispatch only with original evidence, a matching fenced writer, or unresolved', () => {
+    const permit = { taskId, writerGeneration: 4, leaseToken: 9, permitId: requestId, expiresAt: '2026-11-01T00:00:00.000Z' };
+    const request = { taskId, commandId, operationId, proposalRevision: 1, recipeHash: hash, effectiveHash: hash,
+      controlEpoch: 3, writerPermit: permit };
+    const ack = { planId: taskId, revision: 4, commandId, replayed: true, ownerEpoch: 2, proofLocator: hash };
+
+    expect(ownerDispatchResolutionRequestSchema.safeParse(request).success).toBe(true);
+    expect(ownerDispatchResolutionRequestSchema.safeParse({ ...request, writerPermit: undefined }).success).toBe(false);
+    expect(ownerDispatchResolutionSchema.safeParse({ kind: 'COMMITTED', commandId,
+      evidence: { receipt: { status: 'COMMITTED', commandId, ownerEpoch: 2, proofLocator: hash, ack },
+        readback: { kind: 'COMPLETE', reason: 'OWNER_READBACK_VERIFIED', planId: taskId, committedRevision: 4, currentRevision: 4 } } }).success).toBe(true);
+    expect(ownerDispatchResolutionSchema.safeParse({ kind: 'COMMITTED', commandId,
+      evidence: { receipt: { status: 'PENDING', commandId }, readback: { kind: 'UNKNOWN', reason: 'NO_OWNER_RECEIPT' } } }).success).toBe(false);
+
+    const fenced = { kind: 'NO_EFFECT_FENCED', taskId, commandId, expectedWriterPermit: permit,
+      fencedThrough: { writerGeneration: 4, leaseToken: 9 } };
+    expect(ownerDispatchResolutionSchema.safeParse(fenced).success).toBe(true);
+    expect(ownerDispatchResolutionSchema.safeParse({ ...fenced, fencedThrough: { writerGeneration: 4, leaseToken: 8 } }).success).toBe(false);
+    expect(ownerDispatchResolutionSchema.safeParse({ ...fenced, expectedWriterPermit: { ...permit, taskId: operationId } }).success).toBe(false);
+    expect(ownerDispatchResolutionSchema.safeParse({ kind: 'UNRESOLVED', taskId, commandId }).success).toBe(true);
+    expect(ownerDispatchResolutionSchema.safeParse({ kind: 'NOT_FOUND', taskId, commandId }).success).toBe(false);
   });
 
   it('accepts an append-only Skill recipe and safe delta preview', () => {

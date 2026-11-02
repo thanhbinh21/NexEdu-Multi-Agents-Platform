@@ -14,6 +14,8 @@ import {
 import { z } from 'zod';
 import {
   readTraceId,
+  InternalGuard,
+  InternalScopes,
   ServicePurpose,
   ServiceScopes,
   ServiceTokenGuard,
@@ -86,7 +88,8 @@ function mapError(error: unknown, traceId: string): never {
 }
 
 @Controller('internal/learning-operator')
-@UseGuards(ServiceTokenGuard)
+@UseGuards(ServiceTokenGuard, InternalGuard)
+@InternalScopes('ai:operator:use')
 export class OperatorController {
   constructor(
     private readonly prisma: PrismaService,
@@ -185,6 +188,20 @@ export class OperatorController {
         data,
         trace_id: actor.traceId,
       };
+    } catch (error) {
+      return mapError(error, actor.traceId);
+    }
+  }
+
+  @Post('tasks/admission')
+  @Header('Cache-Control', 'private, no-store')
+  @ServiceScopes('ai:operator:use' as InternalScope)
+  @ServicePurpose('ai:operator:use')
+  async assertStartAvailable(@Req() req: OperatorRequest, @Body() body: unknown) {
+    const actor = actorFrom(req);
+    try {
+      await this.tasks.assertStartAvailable(actor, record(body) ? body.input : undefined);
+      return { success: true, code: HttpStatus.OK, message: 'Operator admission available', data: { available: true }, trace_id: actor.traceId };
     } catch (error) {
       return mapError(error, actor.traceId);
     }
@@ -318,7 +335,7 @@ export class OperatorController {
     const actor = actorFrom(req);
     try {
       const result = await this.tasks.recover(actor, taskId, body, (opId) =>
-        this.boundary.verify(actor, taskId, opId),
+        this.boundary.reconcile(actor, taskId, opId),
       );
       const data = await this.project(actor, result.task);
       return {

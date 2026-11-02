@@ -102,6 +102,12 @@ export const TOPICS = {
   QA_QUESTION_CREATED: 'learning.qa.question.created.v1',
   QA_ANSWER_CREATED: 'learning.qa.answer.created.v1',
 
+  // Bounded AI owner-effect reconciliation jobs (G3-derived A0 slice).
+  AI_AGENT_JOBS: 'ai.agent.jobs.v1',
+  AI_AGENT_JOBS_RETRY_5S: 'ai.agent.jobs.v1.retry-5s',
+  AI_AGENT_JOBS_RETRY_30S: 'ai.agent.jobs.v1.retry-30s',
+  AI_AGENT_JOBS_RETRY_1M: 'ai.agent.jobs.v1.retry-1m',
+
   // Dead letter (Phase 15)
   DEAD_LETTER: 'system.dead-letter',
 } as const;
@@ -356,6 +362,10 @@ export interface TopicEventMap {
   [TOPICS.CERTIFICATE_ISSUED]: CertificateIssuedEvent;
   [TOPICS.QA_QUESTION_CREATED]: QaQuestionCreatedEvent;
   [TOPICS.QA_ANSWER_CREATED]: QaAnswerCreatedEvent;
+  [TOPICS.AI_AGENT_JOBS]: unknown;
+  [TOPICS.AI_AGENT_JOBS_RETRY_5S]: unknown;
+  [TOPICS.AI_AGENT_JOBS_RETRY_30S]: unknown;
+  [TOPICS.AI_AGENT_JOBS_RETRY_1M]: unknown;
   [TOPICS.DEAD_LETTER]: unknown;
 }
 
@@ -704,6 +714,16 @@ export const ENROLLMENT_CREATED_RETRY: RetryPolicy = {
   retryChain: [
     { topic: TOPICS.ENROLLMENT_CREATED_RETRY_5S, delayMs: 5_000 },
     { topic: TOPICS.ENROLLMENT_CREATED_RETRY_1M, delayMs: 60_000 },
+  ],
+  deadLetterTopic: TOPICS.DEAD_LETTER,
+};
+
+export const AI_AGENT_JOBS_RETRY: RetryPolicy = {
+  mainTopic: TOPICS.AI_AGENT_JOBS,
+  retryChain: [
+    { topic: TOPICS.AI_AGENT_JOBS_RETRY_5S, delayMs: 5_000 },
+    { topic: TOPICS.AI_AGENT_JOBS_RETRY_30S, delayMs: 30_000 },
+    { topic: TOPICS.AI_AGENT_JOBS_RETRY_1M, delayMs: 60_000 },
   ],
   deadLetterTopic: TOPICS.DEAD_LETTER,
 };

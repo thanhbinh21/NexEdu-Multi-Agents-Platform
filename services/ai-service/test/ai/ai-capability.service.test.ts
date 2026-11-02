@@ -77,6 +77,8 @@ function memoryPrisma() {
       }),
     },
     aiProviderDailyUsage: {
+      findUnique: vi.fn(async ({ where }: any) => usage.find(candidate => candidate.scopeKey === where.scopeKey_day.scopeKey
+        && candidate.day.getTime() === where.scopeKey_day.day.getTime()) ?? null),
       upsert: vi.fn(async ({ where, create }: any) => {
         let row = usage.find(candidate => candidate.scopeKey === where.scopeKey_day.scopeKey && candidate.day.getTime() === where.scopeKey_day.day.getTime());
         if (!row) { row = { reservedUsdMicros: 0n, actualUsdMicros: 0n, ...create }; usage.push(row); }
@@ -120,7 +122,8 @@ function request(requestId = randomUUID()): AiCapabilityRequest {
 
 function setup(overrides: { countTokens?: () => Promise<number>; generate?: () => Promise<any>; reserve?: () => Promise<any> } = {}) {
   const store = memoryPrisma();
-  const quota = { reserveCall: vi.fn(overrides.reserve ?? (async () => ({ reserved: true }))), recordCooldown: vi.fn(async () => {}) };
+  const quota = { inspectCapacity: vi.fn(async () => ({ available: true as const })),
+    reserveCall: vi.fn(overrides.reserve ?? (async () => ({ reserved: true }))), recordCooldown: vi.fn(async () => {}) };
   const transport = {
     countTokens: vi.fn(overrides.countTokens ?? (async () => 5)),
     generate: vi.fn(overrides.generate ?? (async () => ({ body: { text: '{"title":"Intro"}' }, responseHash: 'a'.repeat(64) }))),
@@ -154,6 +157,59 @@ describe('central AI capability requests', () => {
     expect(transport.countTokens).toHaveBeenCalledTimes(1);
     expect(transport.generate).toHaveBeenCalledTimes(1);
     expect(attempts.map(({ phase, dispatchState }) => [phase, dispatchState])).toEqual([['COUNT_TOKENS', 'SETTLED'], ['GENERATE', 'SETTLED']]);
+  });
+
+  it('rejects known exhausted capacity before creating a provider request while preserving exact replay', async () => {
+    const { service, quota, transport, requests } = setup();
+    const body = request();
+    const settled = await service.submitCapability('course-service', body, ['ai:metadata:generate']);
+    quota.inspectCapacity.mockResolvedValue({ available: false, reason: 'RPD_EXCEEDED' });
+
+    await expect(service.submitCapability('course-service', body, ['ai:metadata:generate'])).resolves.toEqual(settled);
+    const before = requests.length;
+    await expect(service.submitCapability('course-service', request(), ['ai:metadata:generate']))
+      .rejects.toMatchObject({ code: 'QUOTA_EXCEEDED', statusCode: 429 });
+
+    expect(requests).toHaveLength(before);
+    expect(transport.countTokens).toHaveBeenCalledTimes(1);
+    expect(transport.generate).toHaveBeenCalledTimes(1);
+  });
+
+  it('fails closed on a same-day HOLD checkpoint before creating a provider request', async () => {
+    const { service, prisma, quota, requests, transport } = setup();
+    const window = geminiQuotaWindow(Date.now());
+    const pool = geminiQuotaPoolKey('project-test', 'gemini-3.5-flash-lite');
+    prisma.aiRuntimeAuthority.findUnique.mockResolvedValue({ generation: 1, state: 'ACTIVE', quotaCheckpoint: {
+      version: 1, pools: { [pool]: { pacificDay: window.pacificDay, minuteWindow: window.minuteWindow,
+        dayRequests: 0, minuteRequests: 0, minuteTokens: 0, source: 'HOLD', generation: 1, capturedAt: new Date().toISOString() } },
+    } });
+
+    await expect(service.submitCapability('course-service', request(), ['ai:metadata:generate']))
+      .rejects.toMatchObject({ code: 'UNAVAILABLE', statusCode: 503 });
+
+    expect(quota.inspectCapacity).not.toHaveBeenCalled();
+    expect(requests).toHaveLength(0);
+    expect(transport.countTokens).not.toHaveBeenCalled();
+    expect(transport.generate).not.toHaveBeenCalled();
+  });
+
+  it('reports dispatch certainty only from the durable GENERATE attempt journal', async () => {
+    const { service, attempts, requests } = setup();
+    const body = request();
+    await service.submitCapability('course-service', body, ['ai:metadata:generate']);
+    const settled = await service.getUsageProjection('course-service', body.requestId);
+    expect(settled.generateDispatchState).toBe('SENT');
+
+    const generate = attempts.find(attempt => attempt.phase === 'GENERATE')!;
+    generate.dispatchState = 'UNKNOWN';
+    expect((await service.getUsageProjection('course-service', body.requestId)).generateDispatchState).toBe('UNKNOWN');
+
+    generate.dispatchState = 'NOT_SENT';
+    expect((await service.getUsageProjection('course-service', body.requestId)).generateDispatchState).toBe('NOT_SENT');
+
+    generate.dispatchState = 'RESERVED';
+    expect((await service.getUsageProjection('course-service', body.requestId)).generateDispatchState).toBe('NOT_SENT');
+    expect(requests).toHaveLength(1);
   });
 
   it('reserves only input TPM while retaining output tokens for spending safety', async () => {
@@ -308,11 +364,13 @@ describe('central AI capability requests', () => {
   });
 
   it('retains global spending safety even when a provider has quota headroom', async () => {
-    const { service, profiles, transport } = setup();
+    const { service, profiles, transport, requests } = setup();
     const profile = profiles.getCapabilityProfile();
     profiles.getCapabilityProfile.mockReturnValue({ ...profile, pricing: { ...profile.pricing, globalDailyUsdMicros: 2n } });
     expect((await service.submitCapability('course-service', request(), ['ai:metadata:generate'])).status).toBe('SETTLED');
-    expect(await service.submitCapability('course-service', request(), ['ai:metadata:generate'])).toMatchObject({ status: 'FAILED', reason: 'QUOTA_EXCEEDED' });
+    await expect(service.submitCapability('course-service', request(), ['ai:metadata:generate']))
+      .rejects.toMatchObject({ code: 'QUOTA_EXCEEDED', statusCode: 429 });
+    expect(requests).toHaveLength(1);
     expect(transport.generate).toHaveBeenCalledTimes(1);
   });
 

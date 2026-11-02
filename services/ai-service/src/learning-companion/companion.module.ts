@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { InternalGuard } from '@lms/nestjs-common';
 import { COMPANION_BOUNDS } from '@lms/types';
 import { PrismaModule } from '../prisma/prisma.module.js';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -47,6 +48,7 @@ function loadCompanionRuntimeConfig(): CompanionRuntimeConfig {
   imports: [PrismaModule, AiModule, OperatorModule],
   controllers: [CompanionController],
   providers: [
+    InternalGuard,
     CompanionAttachmentClient,
     CompanionGrounding,
     {

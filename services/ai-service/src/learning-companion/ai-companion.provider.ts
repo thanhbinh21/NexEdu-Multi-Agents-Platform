@@ -4,6 +4,8 @@ import {
   aiCapabilityRequestSchema,
   companionActionDecisionSchema,
   companionPrepareRoadmapToolArgsSchema,
+  companionClarifyToolArgsSchema,
+  companionUnsupportedToolArgsSchema,
   companionDraftAnswerSchema,
   companionGenerationInputSchema,
   companionGenerationResultSchema,
@@ -15,7 +17,7 @@ import {
   type CompanionActionDecision,
 } from '@lms/types';
 import { serviceBodyHash } from '@lms/nestjs-common';
-import { AiCapabilityService } from '../ai/ai-capability.service.js';
+import { AiCapabilityError, AiCapabilityService } from '../ai/ai-capability.service.js';
 import { AI_POLICY } from '../ai/ai-policy.js';
 import { OperatorProviderError } from '../providers/operator-provider-protocol.js';
 
@@ -51,6 +53,17 @@ export function deriveCompanionCapabilityRequestId(actorId: string, turnId: stri
 export class AiCompanionProvider {
   constructor(private readonly capabilities: AiCapabilityService) {}
 
+  async assertAvailableForNewWork(capability: 'companion-text' | 'operator-decision'): Promise<void> {
+    const scope = capability === 'companion-text' ? 'ai:companion:use' : 'ai:operator:use';
+    try { await this.capabilities.assertCapabilityAvailable(capability, [scope]); }
+    catch (error) {
+      if (error instanceof Error && 'code' in error && error.code === 'QUOTA_EXCEEDED') {
+        throw new OperatorProviderError('LOCAL_QUOTA_DENIED', undefined, 429, undefined, undefined, true);
+      }
+      throw new OperatorProviderError('UNAVAILABLE', undefined, 503, undefined, undefined, true);
+    }
+  }
+
   async generateCompanionAnswer(input: CompanionGenerationInput, signal: AbortSignal,
     imagePart?: { mimeType: string; dataBase64: string }, context?: CompanionCapabilityContext): Promise<CompanionGenerationResult> {
     const parsed = companionGenerationInputSchema.safeParse(input);
@@ -64,7 +77,19 @@ export class AiCompanionProvider {
     if (!profile.termsVersion || profile.profileVersion !== parsed.data.approvedProfile.version) {
       throw new OperatorProviderError('POLICY_MISMATCH', undefined, undefined, undefined, undefined, true);
     }
-    if (!profile.enabled) throw new OperatorProviderError('PROVIDER_DISABLED', undefined, undefined, undefined, undefined, true);
+    if (!profile.enabled) {
+      let priorExists = false;
+      try {
+        await this.capabilities.getCapabilityRequest('ai-service', 'companion-text', context.requestId, ['ai:companion:use']);
+        priorExists = true;
+      } catch (error) {
+        if (!(error instanceof AiCapabilityError) || error.code !== 'NOT_FOUND') throw error;
+      }
+      if (!priorExists) {
+        await this.assertAvailableForNewWork('companion-text');
+        throw new OperatorProviderError('PROVIDER_DISABLED', undefined, undefined, undefined, undefined, true);
+      }
+    }
 
     const safeInput = companionGenerationInputSchema.parse({
       ...parsed.data,
@@ -84,16 +109,28 @@ export class AiCompanionProvider {
       options: { maxOutputTokens: Math.min(COMPANION_BOUNDS.answerTokens, profile.maxOutputTokens) },
       deadlineAt: new Date(Date.now() + AI_POLICY.geminiFunctionTimeoutMs).toISOString(),
     });
-    const view = await this.capabilities.submitCapability('ai-service', request, ['ai:companion:use'], signal);
-    const usage = safeUsage(view.usage);
-    if (view.status === 'UNKNOWN' || view.status === 'PENDING' || view.status === 'RUNNING') {
-      throw new OperatorProviderError('PROVIDER_TIMEOUT', usage, undefined, undefined, undefined, false);
+    let view: Awaited<ReturnType<AiCapabilityService['submitCapability']>>;
+    try { view = await this.capabilities.submitCapability('ai-service', request, ['ai:companion:use'], signal); }
+    catch (error) {
+      if (error instanceof AiCapabilityError && error.code === 'QUOTA_EXCEEDED') {
+        throw new OperatorProviderError('LOCAL_QUOTA_DENIED', undefined, 429, undefined, undefined, true);
+      }
+      if (error instanceof AiCapabilityError && error.code === 'UNAVAILABLE') {
+        throw new OperatorProviderError('UNAVAILABLE', undefined, 503, undefined, undefined, true);
+      }
+      throw error;
     }
+    const usage = safeUsage(view.usage);
     if (view.status !== 'SETTLED' || !view.result) {
+      let dispatchState: 'NOT_SENT' | 'SENT' | 'UNKNOWN' | undefined;
+      try { dispatchState = (await this.getUsageProjection(context.requestId)).generateDispatchState; } catch { /* Missing proof stays uncertain. */ }
+      const notDispatched = dispatchState === 'NOT_SENT';
+      if (view.status === 'UNKNOWN' || view.status === 'PENDING' || view.status === 'RUNNING') {
+        throw new OperatorProviderError('PROVIDER_TIMEOUT', usage, undefined, undefined, undefined, notDispatched);
+      }
       const code = view.reason === 'QUOTA_EXCEEDED' ? 'LOCAL_QUOTA_DENIED'
-        : view.reason === 'CONSENT_STALE' ? 'POLICY_MISMATCH'
-          : view.reason === 'INVALID_INPUT' ? 'INPUT_TOO_LARGE' : 'UNAVAILABLE';
-      throw new OperatorProviderError(code, usage, undefined, undefined, undefined, true);
+        : view.reason === 'CONSENT_STALE' ? 'POLICY_MISMATCH' : 'UNAVAILABLE';
+      throw new OperatorProviderError(code, usage, undefined, undefined, undefined, notDispatched);
     }
 
     const result = view.result;
@@ -127,13 +164,30 @@ export class AiCompanionProvider {
           || !actionOptions.publicSkills.some((row) => row.skillRoadmapId === destination.skillRoadmapId)) {
           throw new OperatorProviderError('PROVIDER_RESPONSE_INVALID', usage, undefined, undefined, undefined, false);
         }
-      } else if (safeInput.actionOptions) {
+      } else if (destination.kind === 'CLONE') {
+        const actionOptions = safeInput.actionOptions;
+        if (actionOptions?.publicRoadmaps && !actionOptions.publicRoadmaps.some((row) => row.roadmapId === destination.sourceRoadmapId)) {
+          throw new OperatorProviderError('PROVIDER_RESPONSE_INVALID', usage, undefined, undefined, undefined, false);
+        }
+      } else if (safeInput.actionOptions && !safeInput.actionOptions.publicRoadmaps) {
         throw new OperatorProviderError('PROVIDER_RESPONSE_INVALID', usage, undefined, undefined, undefined, false);
       }
       answer = { blocks: [{ text: destination.kind === 'APPEND'
         ? 'Mình đã xác định được Roadmap và Skill để bạn xem trước. Lộ trình chỉ được cập nhật sau khi bạn xác nhận.'
-        : 'Mình sẽ chuẩn bị một đề xuất lộ trình để bạn xem trước và xác nhận; chưa có dữ liệu nào được lưu.',
+        : destination.kind === 'CLONE'
+          ? 'Mình đã chuẩn bị bản xem trước để sao chép lộ trình này vào My Roadmap của bạn. Bạn hãy kiểm tra và xác nhận trên giao diện; chưa có dữ liệu nào được lưu.'
+          : 'Mình sẽ chuẩn bị một đề xuất lộ trình để bạn xem trước và xác nhận; chưa có dữ liệu nào được lưu.',
       evidence: 'GENERAL', citationRefs: [] }], groundingStatus: 'GENERAL' };
+    } else if (call.name === 'clarify_intent') {
+      const parsedArgs = companionClarifyToolArgsSchema.safeParse(raw);
+      if (!parsedArgs.success) throw new OperatorProviderError('PROVIDER_RESPONSE_INVALID', usage, undefined, undefined, undefined, false);
+      actionDecision = { kind: 'CLARIFY', operation: parsedArgs.data.operation ?? 'UNKNOWN', unresolvedFields: parsedArgs.data.unresolvedFields ?? ['target'], message: parsedArgs.data.message };
+      answer = { blocks: [{ text: parsedArgs.data.message, evidence: 'GENERAL', citationRefs: [] }], groundingStatus: 'GENERAL' };
+    } else if (call.name === 'report_unsupported') {
+      const parsedArgs = companionUnsupportedToolArgsSchema.safeParse(raw);
+      if (!parsedArgs.success) throw new OperatorProviderError('PROVIDER_RESPONSE_INVALID', usage, undefined, undefined, undefined, false);
+      actionDecision = { kind: 'UNSUPPORTED', attemptedOperation: parsedArgs.data.attemptedOperation, message: parsedArgs.data.message };
+      answer = { blocks: [{ text: parsedArgs.data.message, evidence: 'GENERAL', citationRefs: [] }], groundingStatus: 'GENERAL' };
     } else if (call.name === 'answer_learning') {
       actionDecision = { kind: 'CHAT' };
       const hasGroundedBlock = Array.isArray(raw.blocks) && raw.blocks.some((block) => asRecord(block) && block.evidence === 'GROUNDED');

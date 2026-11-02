@@ -11,6 +11,7 @@ const blankDoc = { planNote: '', groups: [{ id: 'bc7924e0-2983-46e6-b7d7-ae8aeef
 
 function serviceWith(overrides: Record<string, any> = {}) {
   const receiptByKey = new Map<string, any>();
+  const proposalRows = new Map<string, any>();
   const plan = { id: planId, ownerId: 'learner-a', title: 'My Plan', status: 'ACTIVE', revision: 1, sourceRoadmapId: null,
     document: blankDoc, learningState: { cursorPlacementId: null, selectedChoices: {}, skippedPlacementIds: [], notes: {}, privateStatuses: {} }, createdAt: new Date(0), updatedAt: new Date(0), archivedAt: null };
   const plansList: any[] = [];
@@ -27,6 +28,13 @@ function serviceWith(overrides: Record<string, any> = {}) {
     create: vi.fn(async ({ data }: any) => { receiptByKey.set(`${data.ownerId}:${data.commandId}`, data); return data; }),
   };
   const tx: any = {
+    personalRoadmapProposal: {
+      create: vi.fn(async ({ data }: any) => { const row = { id: 'f229aa8a-56e8-4493-844c-ce4736133e56', status: 'READY', createdAt: new Date(0), updatedAt: new Date(0), ...data }; proposalRows.set(row.id, row); return row; }),
+      findFirst: vi.fn(async ({ where }: any) => [...proposalRows.values()].find((row: any) => row.ownerId === where.ownerId
+        && (where.id ? row.id === where.id : row.originatingTurnId === where.originatingTurnId)) ?? null),
+      updateMany: vi.fn(async ({ where, data }: any) => { const row = proposalRows.get(where.id); if (!row || row.ownerId !== where.ownerId || row.status !== where.status || where.expiresAt?.gt && row.expiresAt <= where.expiresAt.gt || where.expiresAt?.lte && row.expiresAt > where.expiresAt.lte) return { count: 0 }; Object.assign(row, data); return { count: 1 }; }),
+      update: vi.fn(async ({ where, data }: any) => { const row = proposalRows.get(where.id); Object.assign(row, data); return row; }),
+    },
     personalRoadmapCommand: command,
     personalRoadmap: {
       create: vi.fn(async ({ data }: any) => {
@@ -62,7 +70,7 @@ function serviceWith(overrides: Record<string, any> = {}) {
     $transaction: vi.fn(async (callback: any) => callback(tx)),
     ...overrides,
   };
-  return { service: new PersonalRoadmapService(prisma), prisma, tx, plan, plansList, receiptByKey };
+  return { service: new PersonalRoadmapService(prisma), prisma, tx, plan, plansList, receiptByKey, proposalRows };
 }
 
 describe('PersonalRoadmapService', () => {
@@ -70,6 +78,54 @@ describe('PersonalRoadmapService', () => {
     vi.clearAllMocks();
     vi.spyOn(catalogClient, 'getPublicRoadmapCatalog').mockResolvedValue({ dataset: { items: [], roadmaps: [], id: 'catalog', sources: [], resources: [], itemResourceMappings: [] } } as any);
     vi.spyOn(catalogClient, 'getPublicRoadmapItem').mockResolvedValue(null);
+  });
+
+  it('rejects a cancelled CLONE proposal at the owner boundary', async () => {
+    const { service, tx } = serviceWith();
+    const source: any = { id: 'roadmap.backend', status: 'PREVIEW', title: 'Backend', groups: [], branches: [], choiceSets: [], relations: [], placements: [] };
+    vi.mocked(catalogClient.getPublicRoadmapCatalog).mockResolvedValue({ dataset: { id: 'catalog', items: [], roadmaps: [source], sources: [], resources: [], itemResourceMappings: [] } } as any);
+    const preview = await service.preview('learner-a', { mode: 'CLONE', sourceRoadmapId: source.id });
+    const cancelled = await service.cancelCloneProposal('learner-a', preview.proposalId!, { requestId: commandId });
+    expect(cancelled.status).toBe('CANCELLED');
+    await expect(service.create('learner-a', { commandId, title: 'Backend copy', mode: 'CLONE', sourceRoadmapId: source.id,
+      sourceFingerprint: preview.sourceFingerprint, proposalId: preview.proposalId })).rejects.toMatchObject({ code: 'PROPOSAL_STALE', statusCode: 409 });
+    expect(tx.personalRoadmap.create).not.toHaveBeenCalled();
+    expect(tx.personalRoadmapCommand.create).not.toHaveBeenCalled();
+  });
+
+  it('revokes an originating turn proposal idempotently for the AI cancellation API', async () => {
+    const { service } = serviceWith();
+    const source: any = { id: 'roadmap.backend', status: 'PREVIEW', title: 'Backend', groups: [], branches: [], choiceSets: [], relations: [], placements: [] };
+    vi.mocked(catalogClient.getPublicRoadmapCatalog).mockResolvedValue({ dataset: { id: 'catalog', items: [], roadmaps: [source], sources: [], resources: [], itemResourceMappings: [] } } as any);
+    const originatingTurnId = '44444444-4444-4444-8444-444444444444';
+    const preview = await service.preview('learner-a', { mode: 'CLONE', sourceRoadmapId: source.id, originatingTurnId });
+    const input = { requestId: '55555555-5555-4555-8555-555555555555' };
+
+    await expect(service.cancelCloneProposalForTurn('learner-a', originatingTurnId, input)).resolves.toMatchObject({ status: 'CANCELLED' });
+    await expect(service.cancelCloneProposalForTurn('learner-a', originatingTurnId, input)).resolves.toMatchObject({ status: 'CANCELLED' });
+    await expect(service.create('learner-a', { commandId, title: 'Canceled', mode: 'CLONE', sourceRoadmapId: source.id,
+      sourceFingerprint: preview.sourceFingerprint, proposalId: preview.proposalId })).rejects.toMatchObject({ code: 'PROPOSAL_STALE' });
+  });
+
+  it('returns one owner proposal for concurrent previews of the same originating turn', async () => {
+    const { service, tx, proposalRows } = serviceWith();
+    const source: any = { id: 'roadmap.backend', status: 'PREVIEW', title: 'Backend', groups: [], branches: [], choiceSets: [], relations: [], placements: [] };
+    vi.mocked(catalogClient.getPublicRoadmapCatalog).mockResolvedValue({ dataset: { id: 'catalog', items: [], roadmaps: [source], sources: [], resources: [], itemResourceMappings: [] } } as any);
+    const turnId = '11111111-1111-4111-8111-111111111111';
+    const originalCreate = tx.personalRoadmapProposal.create.getMockImplementation()!;
+    tx.personalRoadmapProposal.create.mockImplementationOnce(async ({ data }: any) => {
+      const row = await originalCreate({ data });
+      return row;
+    }).mockImplementationOnce(async () => { throw { code: 'P2002' }; });
+
+    const previews = await Promise.all([
+      service.preview('learner-a', { mode: 'CLONE', sourceRoadmapId: source.id, originatingTurnId: turnId }),
+      service.preview('learner-a', { mode: 'CLONE', sourceRoadmapId: source.id, originatingTurnId: turnId }),
+    ]);
+
+    expect(previews[0]?.proposalId).toBe(previews[1]?.proposalId);
+    expect(tx.personalRoadmapProposal.create).toHaveBeenCalledTimes(2);
+    expect(proposalRows.size).toBe(1);
   });
 
   it('previews and atomically creates a whole-skill union without a base or unsupported learning nodes', async () => {
@@ -142,11 +198,38 @@ describe('PersonalRoadmapService', () => {
     const roadmap: any = { id: 'roadmap.web', status: 'PREVIEW', title: 'Web', groups: [{ id: 'group.core', title: 'Core', order: 0 }],
       branches: [], choiceSets: [], relations: [], placements: [{ id: 'placement.html', itemId: 'web.html', groupId: 'group.core', order: 0, importance: 'REQUIRED', context: 'Markup' }] };
     vi.mocked(catalogClient.getPublicRoadmapCatalog).mockResolvedValue({ dataset: { id: 'catalog', items: [{ id: 'web.html' }], roadmaps: [roadmap], sources: [], resources: [], itemResourceMappings: [] } } as any);
-    const preview = await service.preview('learner-a', { mode: 'CLONE', sourceRoadmapId: roadmap.id });
+    const originatingTurnId = 'f229aa8a-56e8-4493-844c-ce4736133e57';
+    const preview = await service.preview('learner-a', { mode: 'CLONE', sourceRoadmapId: roadmap.id, originatingTurnId });
     expect(preview.document.placements[0]).toMatchObject({ id: 'canonical.web.html', ref: { kind: 'CANONICAL', itemId: 'web.html' } });
-    const ack = await service.create('learner-a', { commandId, title: 'Web copy', mode: 'CLONE', sourceRoadmapId: roadmap.id, sourceFingerprint: preview.sourceFingerprint });
+    await expect(service.preview('learner-a', { mode: 'CLONE', sourceRoadmapId: roadmap.id, originatingTurnId })).resolves.toMatchObject({ proposalId: preview.proposalId });
+    expect(tx.personalRoadmapProposal.create).toHaveBeenCalledTimes(1);
+    await expect(service.getCloneProposalForTurn('learner-a', originatingTurnId)).resolves.toMatchObject({ proposalId: preview.proposalId, status: 'READY' });
+    const input = { commandId, title: 'Web copy', mode: 'CLONE', sourceRoadmapId: roadmap.id, sourceFingerprint: preview.sourceFingerprint, proposalId: preview.proposalId };
+    const ack = await service.create('learner-a', input);
     expect(ack).toMatchObject({ planId, revision: 1 });
+    const replay = await service.create('learner-a', input);
+    expect(replay).toMatchObject({ planId, revision: 1, commandId, replayed: true });
+    expect(tx.personalRoadmap.create).toHaveBeenCalledTimes(1);
+    const confirmed = await service.getCloneProposalForTurn('learner-a', originatingTurnId);
+    expect(confirmed).toMatchObject({ status: 'CONFIRMED', planId, originatingTurnId,
+      receipt: { status: 'COMMITTED', ack: { planId, revision: 1, commandId, replayed: false } } });
+    await expect(service.cancelCloneProposal('learner-a', preview.proposalId!, { requestId: 'd65fbbea-5726-4c44-b322-6b6176e23c53' }))
+      .resolves.toMatchObject({ status: 'CONFIRMED', planId,
+        receipt: { status: 'COMMITTED', ack: { planId, revision: 1, commandId, replayed: false } } });
     expect(tx.personalRoadmap.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ sourceRoadmapId: roadmap.id }) }));
+  });
+
+  it('keeps a legacy confirmed proposal unverified when it has no exact command receipt binding', async () => {
+    const { service, proposalRows } = serviceWith();
+    const source: any = { id: 'roadmap.backend', status: 'PREVIEW', title: 'Backend', groups: [], branches: [], choiceSets: [], relations: [], placements: [] };
+    vi.mocked(catalogClient.getPublicRoadmapCatalog).mockResolvedValue({ dataset: { id: 'catalog', items: [], roadmaps: [source], sources: [], resources: [], itemResourceMappings: [] } } as any);
+    const originatingTurnId = 'de6f6817-3761-4ca0-b9dd-8e8dcce1fa22';
+    const preview = await service.preview('learner-a', { mode: 'CLONE', sourceRoadmapId: source.id, originatingTurnId });
+    Object.assign(proposalRows.get(preview.proposalId!), { status: 'CONFIRMED', planId });
+
+    await expect(service.getCloneProposalForTurn('learner-a', originatingTurnId)).resolves.toMatchObject({
+      status: 'CONFIRMED', planId, receipt: { status: 'UNKNOWN' },
+    });
   });
 
   it('creates the base clone and selected career composition in one idempotent command', async () => {
@@ -171,7 +254,7 @@ describe('PersonalRoadmapService', () => {
       canonicalItems: [{ itemId: 'docker', importance: 'RECOMMENDED', intent: 'REVIEW' }],
       unsupportedSkills: [{ id: 'f610ad39-1174-4e70-a633-7ca7f90f9c26', label: 'Kubernetes', importance: 'OPTIONAL', intent: 'LEARN' }],
     };
-    const input = { commandId, title: 'Web career plan', mode: 'CLONE', sourceRoadmapId: base.id, selectedChoices,
+    const input = { commandId, title: 'Web career plan', mode: 'CLONE', sourceRoadmapId: base.id, selectedChoices, proposalId: preview.proposalId,
       sourceFingerprint: preview.sourceFingerprint, expectedMapping: { itemIds: ['docker'], fingerprint: await careerCatalogFingerprint(dataset, base.id, ['docker']) }, composition };
 
     const first = await service.create('learner-a', input);
@@ -204,7 +287,7 @@ describe('PersonalRoadmapService', () => {
     const preview = await service.preview('learner-a', { mode: 'CLONE', sourceRoadmapId: base.id });
     const expectedMapping = { itemIds: ['docker'], fingerprint: await careerCatalogFingerprint(dataset, base.id, ['docker']) };
     const unsupported = { id: 'f610ad39-1174-4e70-a633-7ca7f90f9c26', label: 'Kubernetes', importance: 'RECOMMENDED', intent: 'LEARN' };
-    const input = { commandId, title: 'Web plan', mode: 'CLONE', sourceRoadmapId: base.id, sourceFingerprint: preview.sourceFingerprint,
+    const input = { commandId, title: 'Web plan', mode: 'CLONE', sourceRoadmapId: base.id, proposalId: preview.proposalId, sourceFingerprint: preview.sourceFingerprint,
       expectedMapping, composition: { canonicalItems: [{ itemId: 'docker', importance: 'REQUIRED', intent: 'LEARN' }], unsupportedSkills: [unsupported] } };
 
     await expect(service.create('learner-a', { ...input, expectedMapping: { ...expectedMapping, itemIds: [] } })).rejects.toMatchObject({ code: 'INVALID_INPUT', statusCode: 400 });
@@ -222,7 +305,7 @@ describe('PersonalRoadmapService', () => {
     vi.mocked(catalogClient.getPublicRoadmapCatalog).mockResolvedValue({ dataset: { id: 'catalog', items: [{ id: 'web.html' }], roadmaps: [roadmap], sources: [], resources: [], itemResourceMappings: [] } as any });
     const preview = await service.preview('learner-a', { mode: 'CLONE', sourceRoadmapId: roadmap.id });
 
-    await expect(service.create('learner-a', { commandId, title: 'Web copy', mode: 'CLONE', sourceRoadmapId: roadmap.id, sourceFingerprint: preview.sourceFingerprint,
+    await expect(service.create('learner-a', { commandId, title: 'Web copy', mode: 'CLONE', sourceRoadmapId: roadmap.id, proposalId: preview.proposalId, sourceFingerprint: preview.sourceFingerprint,
       expectedMapping: { itemIds: ['private.item'], fingerprint: '0'.repeat(64) } })).rejects.toMatchObject({ code: 'MATCH_SOURCE_CHANGED', statusCode: 409 });
     expect(tx.personalRoadmap.create).not.toHaveBeenCalled();
   });
@@ -232,7 +315,8 @@ describe('PersonalRoadmapService', () => {
     const roadmap: any = { id: 'roadmap.web', status: 'PREVIEW', title: 'Web', groups: [{ id: 'group.core', title: 'Core', order: 0 }], branches: [], choiceSets: [], relations: [],
       placements: [{ id: 'placement.html', itemId: 'web.html', groupId: 'group.core', order: 0, importance: 'REQUIRED', context: 'Changed after preview' }] };
     vi.mocked(catalogClient.getPublicRoadmapCatalog).mockResolvedValue({ dataset: { id: 'catalog', items: [{ id: 'web.html' }], roadmaps: [roadmap], sources: [], resources: [], itemResourceMappings: [] } } as any);
-    await expect(service.create('learner-a', { commandId, title: 'Web copy', mode: 'CLONE', sourceRoadmapId: roadmap.id, sourceFingerprint: 'stale' })).rejects.toMatchObject({ code: 'SOURCE_CHANGED' });
+    const preview = await service.preview('learner-a', { mode: 'CLONE', sourceRoadmapId: roadmap.id });
+    await expect(service.create('learner-a', { commandId, title: 'Web copy', mode: 'CLONE', sourceRoadmapId: roadmap.id, proposalId: preview.proposalId, sourceFingerprint: 'stale' })).rejects.toMatchObject({ code: 'SOURCE_CHANGED' });
     expect(tx.personalRoadmap.create).not.toHaveBeenCalled();
     expect(tx.personalRoadmapCommand.create).not.toHaveBeenCalled();
   });

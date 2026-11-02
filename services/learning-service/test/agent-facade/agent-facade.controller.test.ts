@@ -3,6 +3,7 @@ import {
   LearningCompanionFacadeController,
   LearningOperatorFacadeController,
 } from '../../src/agent-facade/agent-facade.controller.js';
+import { AgentAiClientError } from '../../src/agent-facade/ai-client.js';
 
 describe('AgentFacade Controllers (Learning Service)', () => {
   beforeEach(() => {
@@ -92,7 +93,7 @@ describe('AgentFacade Controllers (Learning Service)', () => {
     }));
   });
 
-  it('operator start creates owner admission then forwards to AI service', async () => {
+  it('operator start checks AI availability before Owner admission then forwards to AI service', async () => {
     const req = { headers: actorHeaders } as any;
     const res = mockRes();
     const body = {
@@ -106,6 +107,10 @@ describe('AgentFacade Controllers (Learning Service)', () => {
       },
     };
     await operatorController.start(req, res, body);
+    const preflight = dummyAi.request.mock.calls.findIndex(([call]) => call.path === '/internal/learning-operator/tasks/admission');
+    const admission = dummyOwners.admit.mock.invocationCallOrder[0];
+    expect(preflight).toBeGreaterThanOrEqual(0);
+    expect(dummyAi.request.mock.invocationCallOrder[preflight]).toBeLessThan(admission);
     expect(dummyOwners.admit).toHaveBeenCalledOnce();
     expect(dummyAi.request).toHaveBeenCalledWith(expect.objectContaining({
       path: '/internal/learning-operator/tasks',
@@ -115,6 +120,24 @@ describe('AgentFacade Controllers (Learning Service)', () => {
       }),
     }));
     expect(res.status).toHaveBeenCalledWith(202);
+  });
+
+  it('does not create an Owner admission when AI preflight rejects new work', async () => {
+    dummyAi.request.mockImplementationOnce(async (call: any) => {
+      if (call.path === '/internal/learning-operator/tasks/admission') {
+        throw new AgentAiClientError('UNAVAILABLE', 503);
+      }
+      return { ok: true };
+    });
+    const res = mockRes();
+    const body = {
+      requestId: '11111111-1111-4111-8111-111111111112',
+      kind: 'GOAL_TO_SKILLS',
+      goal: 'Learn Docker',
+      consent: { termsVersion: 'operator-gemini-development-v1', profileVersion: 'part2-gemini-free-v1', accepted: true },
+    };
+    await expect(operatorController.start({ headers: actorHeaders } as any, res, body)).rejects.toMatchObject({ status: 503 });
+    expect(dummyOwners.admit).not.toHaveBeenCalled();
   });
 
   it('operator confirm validates owner grant then forwards to AI service', async () => {

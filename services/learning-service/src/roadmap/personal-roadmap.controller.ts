@@ -65,6 +65,21 @@ export class PersonalRoadmapController {
     return this.run(req, res, () => this.plans.preview(actorId(req), body as any), 200, 'My Roadmap preview loaded');
   }
 
+  @Get('api/my-roadmaps/proposals/:proposalId')
+  async cloneProposal(@Param('proposalId') proposalId: string, @Req() req: Request, @Res() res: Response): Promise<Response> {
+    return this.run(req, res, () => this.plans.getCloneProposal(actorId(req), proposalId), 200, 'Clone proposal status loaded');
+  }
+
+  @Get('api/my-roadmaps/proposals/by-turn/:turnId')
+  async cloneProposalForTurn(@Param('turnId') turnId: string, @Req() req: Request, @Res() res: Response): Promise<Response> {
+    return this.run(req, res, () => this.plans.getCloneProposalForTurn(actorId(req), turnId), 200, 'Clone proposal status loaded');
+  }
+
+  @Post('api/my-roadmaps/proposals/:proposalId/cancel')
+  async cancelCloneProposal(@Param('proposalId') proposalId: string, @Req() req: Request, @Res() res: Response, @Body() body: unknown): Promise<Response> {
+    return this.run(req, res, () => this.plans.cancelCloneProposal(actorId(req), proposalId, body), 200, 'Clone proposal status loaded');
+  }
+
   @Post('api/my-roadmaps')
   async create(@Req() req: Request, @Res() res: Response, @Body() body: unknown): Promise<Response> {
     return this.run(req, res, async () => { const ack = await this.plans.create(actorId(req), body); return { status: ack.replayed ? 200 : 201, data: ack }; }, 201, 'My Roadmap created');

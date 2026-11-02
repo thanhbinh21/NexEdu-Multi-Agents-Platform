@@ -2,6 +2,10 @@ import { describe, expect, it, vi } from 'vitest';
 import { operatorError, operatorRequestHash, maskOperatorGoal, OperatorTaskService } from '../../src/learning-operator/operator-task.service.js';
 import { OperatorRunnerService } from '../../src/learning-operator/operator-runner.service.js';
 import { operatorTaskView } from '../../src/learning-operator/operator-task-view.js';
+import { deriveOperatorCapabilityRequestId } from '../../src/learning-operator/ai-decision.provider.js';
+import { OperatorProviderError } from '../../src/providers/operator-provider-protocol.js';
+import { OwnerDispatchNotStartedError } from '../../src/learning-operator/remote-operator-write.boundary.js';
+import { deriveAgentTaskId } from '@lms/nestjs-common';
 
 describe('AI Operator task helpers', () => {
   it('uses the shared canonical hash and keeps safe error codes stable', () => {
@@ -12,6 +16,117 @@ describe('AI Operator task helpers', () => {
 
   it('masks sensitive goal text before it enters persisted operator summaries', () => {
     expect(maskOperatorGoal('use email person@example.com with api_key=superSecret')).toBe('use email [email] with [credential]');
+  });
+
+  it('checks capacity before new Operator tasks but lets exact replays reach Owner validation', async () => {
+    const actor = { userId: 'f876bf29-50fb-4ff3-b1dc-a1fb2a087a23', userRole: 'learner', traceId: 'trace-1' };
+    const input = { requestId: 'f876bf29-50fb-4ff3-b1dc-a1fb2a087a21', kind: 'GOAL_TO_SKILLS', goal: 'Learn TypeScript',
+      consent: { termsVersion: 'terms-v1', profileVersion: 'profile-v1', accepted: true } };
+    let prior: { id: string; requestHash: string } | null = null;
+    const capacity = vi.fn(async () => { throw operatorError('QUOTA_EXCEEDED', 429); });
+    const prisma = { learningOperatorTask: { findUnique: vi.fn(async () => prior) } };
+    const service = new OperatorTaskService(prisma as never, { enabled: true, providerEnabled: true, allowedActors: [] } as never, capacity);
+
+    await expect(service.assertStartAvailable(actor, input)).rejects.toMatchObject({ code: 'QUOTA_EXCEEDED', statusCode: 429 });
+    expect(capacity).toHaveBeenCalledOnce();
+
+    prior = { id: deriveAgentTaskId(actor.userId, input.requestId), requestHash: operatorRequestHash(input) };
+    await expect(service.assertStartAvailable(actor, input)).resolves.toBeUndefined();
+    expect(capacity).toHaveBeenCalledOnce();
+    prior = { ...prior, requestHash: '0'.repeat(64) };
+    await expect(service.assertStartAvailable(actor, input)).rejects.toMatchObject({ code: 'REQUEST_MISMATCH' });
+  });
+
+  it('stops an Owner activation retry loop and leaves the durable operation for reconciliation', async () => {
+    const task = { id: '11111111-1111-4111-8111-111111111111', ownerId: 'learner-1', writerGeneration: 1,
+      leaseToken: 1, workerSlot: 1, status: 'APPLY_QUEUED', executionMode: 'OPERATOR', kind: 'GOAL_TO_SKILLS',
+      currentOperationId: '22222222-2222-4222-8222-222222222222', taskRevision: 3, expiresAt: new Date(Date.now() + 60_000),
+      leaseUntil: new Date(Date.now() + 60_000), activeUsedMs: 0, decisionCount: 0, toolCount: 0,
+      policyVersion: 'policy-v1', manifestVersion: 'manifest-v1', profileVersion: 'profile-v1', consentVersion: 'terms-v1',
+      controls: { ownerControlEpoch: 1 }, payload: { goal: 'Learn SQL' }, checkpoint: { observations: [] } };
+    const lease = { taskId: task.id, ownerId: task.ownerId, leaseToken: 1, workerSlot: 1, writerGeneration: 1 };
+    const tasks = { policy: { enabled: true, allowApply: true, providerEnabled: true, version: 'policy-v1', manifestVersion: 'manifest-v1',
+      profileVersion: 'profile-v1', allowedActors: [], maxSlots: 1, maxCalls: 8, maxTools: 12, maxActiveMs: 120_000,
+      provider: { termsVersion: 'terms-v1', profileVersion: 'profile-v1' } },
+      claim: vi.fn().mockResolvedValueOnce(lease).mockResolvedValue(null), get: vi.fn(async () => task),
+      updateLease: vi.fn(async () => undefined), prisma: { learningOperatorOperation: {
+        findUnique: vi.fn(async () => ({ id: task.currentOperationId, status: 'APPLYING' })),
+      } } };
+    const boundary = { execute: vi.fn(async () => { throw new OwnerDispatchNotStartedError(true); }),
+      revokeWriter: vi.fn(async () => undefined) };
+    const runner = new OperatorRunnerService(tasks as never, {} as never, {} as never, boundary as never, {} as never, async () => undefined);
+
+    await runner.tick();
+
+    expect(tasks.updateLease.mock.calls[0]?.[1]).toEqual(expect.objectContaining({ status: 'PARTIAL' }));
+    expect(boundary.execute).toHaveBeenCalledOnce();
+    expect(tasks.updateLease).toHaveBeenCalledWith(lease, expect.objectContaining({ status: 'PARTIAL',
+      outcome: { reason: 'UNKNOWN_OUTCOME' } }), true);
+    expect(tasks.claim).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    { notDispatched: true, dispatch: 'NOT_SENT', priorAttempts: 0, ordinal: 1, expected: 'FAILED' },
+    { notDispatched: false, dispatch: 'UNKNOWN', priorAttempts: 0, ordinal: 1, expected: 'UNKNOWN' },
+    { notDispatched: true, dispatch: 'NOT_SENT', priorAttempts: 1, ordinal: 2, expected: 'FAILED' },
+  ] as const)('records provider failure as $expected and allocates request ordinal $ordinal', async ({ notDispatched, dispatch, priorAttempts, ordinal, expected }) => {
+    const taskId = '11111111-1111-4111-8111-111111111111';
+    const task = { id: taskId, ownerId: 'learner-1', taskRevision: 1, writerGeneration: 1, kind: 'GOAL_TO_SKILLS',
+      status: 'RUNNING', executionMode: 'OPERATOR', expiresAt: new Date(Date.now() + 60_000), acceptedAt: new Date(),
+      metadataExpiresAt: new Date(Date.now() + 60_000), currentOperationId: null, controls: { ownerControlEpoch: 1 },
+      payload: { goal: 'Learn Python' }, checkpoint: null, decisionCount: 0, toolCount: 0, activeUsedMs: 0,
+      leaseToken: 1, workerSlot: 1, leaseUntil: new Date(Date.now() + 60_000), segmentStartedAt: null,
+      policyVersion: 'policy-v1', manifestVersion: 'manifest-v1', profileVersion: 'profile-v1', consentVersion: 'terms-v1' };
+    const lease = { taskId, ownerId: task.ownerId, leaseToken: 1, workerSlot: 1, writerGeneration: 1 };
+    const statuses: string[] = [];
+    const tasks = {
+      policy: { enabled: true, allowApply: true, providerEnabled: true, version: task.policyVersion, manifestVersion: task.manifestVersion,
+        profileVersion: task.profileVersion, allowedActors: [], maxCalls: 8, maxTools: 12, maxActiveMs: 120_000, maxSlots: 1,
+        provider: { termsVersion: task.consentVersion, profileVersion: task.profileVersion } },
+      claim: vi.fn().mockResolvedValueOnce(lease).mockResolvedValue(null), get: vi.fn().mockResolvedValue(task),
+      updateLease: vi.fn().mockResolvedValue(undefined),
+      recordCapabilityRequest: vi.fn(async (_lease, _requestId, status) => { statuses.push(status); }),
+      prisma: { learningOperatorOperation: { count: vi.fn().mockResolvedValue(0) },
+        learningOperatorUsageAttempt: { count: vi.fn().mockResolvedValue(priorAttempts) } },
+    };
+    const provider = { decide: vi.fn().mockRejectedValue(new OperatorProviderError('UNAVAILABLE', undefined, undefined, undefined,
+      undefined, notDispatched)), getUsageProjection: vi.fn().mockResolvedValue({ attemptIds: ['attempt-1'], reservedUsdMicros: '0',
+      actualUsdMicros: '0', generateDispatchState: dispatch }) };
+    const tools = { execute: vi.fn() };
+    const boundary = { execute: vi.fn(), revokeWriter: vi.fn(async () => {}) };
+    const runner = new OperatorRunnerService(tasks as never, tools as never, provider as never, boundary as never, {} as never, async () => {});
+
+    await runner.tick();
+
+    expect(statuses).toEqual(['PENDING', expected]);
+    expect(tasks.recordCapabilityRequest.mock.calls[1]?.[1]).toBe(tasks.recordCapabilityRequest.mock.calls[0]?.[1]);
+    expect(provider.decide).toHaveBeenCalledOnce();
+    expect(provider.decide.mock.calls[0]?.[0].requestId).toBe(deriveOperatorCapabilityRequestId(taskId, ordinal));
+    expect(tools.execute).not.toHaveBeenCalled();
+    expect(boundary.execute).not.toHaveBeenCalled();
+  });
+
+  it('keeps failed capacity attempts on unique per-task ordinals after an explicit safe recovery', async () => {
+    const taskId = '11111111-1111-4111-8111-111111111111';
+    const task = { id: taskId, ownerId: 'learner-1', writerGeneration: 1, leaseToken: 2, workerSlot: 1,
+      status: 'RUNNING', leaseUntil: new Date(Date.now() + 60_000), expiresAt: new Date(Date.now() + 60_000), profileVersion: 'profile-v1' };
+    let created: Record<string, unknown> | undefined;
+    const tx = {
+      $queryRaw: vi.fn(async (strings: TemplateStringsArray) => strings.join('').includes('ai_runtime_authorities')
+        ? [{ generation: 1, state: 'ACTIVE' }] : []),
+      $executeRaw: vi.fn(async () => 1),
+      learningOperatorTask: { findUnique: vi.fn(async () => task), updateMany: vi.fn(async () => ({ count: 1 })) },
+      learningOperatorUsageAttempt: { findUnique: vi.fn(async () => null), count: vi.fn(async () => 1),
+        create: vi.fn(async ({ data }) => { created = data; }), aggregate: vi.fn(async () => ({ _sum: {} })) },
+    };
+    const prisma = { $transaction: vi.fn(async work => work(tx as never)) };
+    const service = new OperatorTaskService(prisma as never, {} as never);
+    const lease = { taskId, ownerId: task.ownerId, writerGeneration: 1, leaseToken: 2, workerSlot: 1 };
+    const requestId = deriveOperatorCapabilityRequestId(taskId, 2);
+
+    await service.recordCapabilityRequest(lease, requestId, 'FAILED');
+
+    expect(created).toMatchObject({ taskId, requestId, attemptNumber: 2, status: 'FAILED', reservedUsdMicros: 0n, actualUsdMicros: null });
   });
 
   it('fails closed before persistence when the Learning owner admission task id does not match the actor/request pair', async () => {
@@ -101,6 +216,70 @@ describe('AI Operator task helpers', () => {
     });
   });
 
+  it('binds receipt recovery to Owner epoch when task revision has advanced independently', async () => {
+    const taskId = '11111111-1111-4111-8111-111111111111';
+    const operationId = '22222222-2222-4222-8222-222222222222';
+    const confirmRequestId = '33333333-3333-4333-8333-333333333333';
+    const commandId = '44444444-4444-4444-8444-444444444444';
+    const planId = '55555555-5555-4555-8555-555555555555';
+    const task: Record<string, any> = { id: taskId, ownerId: 'learner-1', taskRevision: 7, recoveryRevision: 1, writerGeneration: 1,
+      kind: 'GOAL_TO_SKILLS', status: 'WAITING_CONFIRMATION', executionMode: 'OPERATOR', expiresAt: new Date(Date.now() + 60_000),
+      workingExpiresAt: new Date(Date.now() + 60_000), acceptedAt: new Date(), metadataExpiresAt: new Date(Date.now() + 60_000),
+      currentOperationId: operationId, controls: { ownerControlEpoch: 1 }, payload: { goal: 'Learn SQL', messages: [] },
+      checkpoint: { observations: [] }, decisionCount: 1, toolCount: 1, reservedUsdMicros: 0n, actualUsdMicros: 0n,
+      leaseToken: 1, workerSlot: 1, activeUsedMs: 0 };
+    const operation: Record<string, any> = { id: operationId, taskId, ownerId: task.ownerId, proposalRevision: 2, status: 'DRAFT',
+      commandId, recipeHash: 'a'.repeat(64), effectiveHash: 'b'.repeat(64), payload: {}, projection: {}, proof: null,
+      receiptKey: null, planId: null };
+    const tx = {
+      $queryRaw: vi.fn(async (strings: TemplateStringsArray) => strings.join(' ').includes('ai_runtime_authorities')
+        ? [{ generation: 1, state: 'ACTIVE' }] : []),
+      $executeRaw: vi.fn(async () => 1),
+      aiAgentJobOutbox: { updateMany: vi.fn(async () => ({ count: 1 })) },
+      learningOperatorTask: {
+        findUnique: vi.fn(async () => task),
+        update: vi.fn(async ({ data }) => { Object.assign(task, data); task.taskRevision += 1; return task; }),
+        updateMany: vi.fn(async ({ data }) => { Object.assign(task, data); task.status = data.status; return { count: 1 }; }),
+      },
+      learningOperatorOperation: {
+        findFirst: vi.fn(async () => operation),
+        findUnique: vi.fn(async () => operation),
+        update: vi.fn(async ({ data }) => { Object.assign(operation, data); return operation; }),
+        updateMany: vi.fn(async ({ data }) => { Object.assign(operation, data); return { count: 1 }; }),
+      },
+      learningCompanionTurn: { findFirst: vi.fn(async () => null) },
+    };
+    const prisma = {
+      $transaction: vi.fn(async work => work(tx as never)),
+      learningOperatorTask: { findFirst: vi.fn(async () => task) },
+      learningOperatorOperation: { findFirst: vi.fn(async () => operation) },
+    };
+    const service = new OperatorTaskService(prisma as never, {
+      enabled: true, allowApply: true, providerEnabled: true, version: 'policy-v1', manifestVersion: 'manifest-v1', profileVersion: 'profile-v1',
+      allowedActors: [], maxCalls: 8, maxTools: 12, maxActiveMs: 120_000, maxLiveTasks: 20, maxActorTasks: 1, maxSlots: 2,
+      taskTtlMs: 60_000, workingTtlMs: 60_000, metadataTtlMs: 60_000, leaseMs: 30_000,
+    } as never);
+    const actor = { userId: task.ownerId, userRole: 'learner', traceId: 'trace-1' };
+
+    await service.control(actor, taskId, confirmRequestId, { expectedTaskRevision: 7, operationId, proposalRevision: 2,
+      recipeHash: operation.recipeHash, effectiveHash: operation.effectiveHash }, 'confirm', {
+      taskId, requestId: confirmRequestId, operationId, proposalRevision: 2, controlEpoch: 1,
+      expiresAt: new Date(Date.now() + 60_000).toISOString(), replayed: false,
+    });
+    expect(operation.grantFence).toBe(1);
+
+    task.status = 'PARTIAL';
+    operation.status = 'UNKNOWN';
+    const proofLocator = 'f'.repeat(64);
+    const evidence = { receipt: { status: 'COMMITTED', commandId, ownerEpoch: 1, proofLocator,
+      ack: { planId, revision: 3, commandId, replayed: true, ownerEpoch: 1, proofLocator } },
+      readback: { kind: 'COMPLETE', reason: 'OWNER_READBACK_VERIFIED', planId, committedRevision: 3, currentRevision: 3 } };
+    await service.reconcileOwnerOperationJob({ kind: 'RECONCILE_OWNER', taskId, operationId, recoveryRevision: 1 } as any, evidence);
+
+    expect(operation).toMatchObject({ status: 'COMMITTED', grantFence: 1, receiptKey: proofLocator, proof: evidence.receipt.ack });
+    expect(task.status).toBe('COMPLETED');
+  });
+
   it.each([
     { operationStatus: 'APPLYING', ackStatus: 'COMMITTED', controlEpoch: 4 },
     { operationStatus: 'APPLYING', ackStatus: 'INVALIDATED', controlEpoch: 5 },
@@ -116,11 +295,12 @@ describe('AI Operator task helpers', () => {
       payload: { goal: 'Learn SQL', messages: [] }, checkpoint: { observations: [] }, decisionCount: 1, toolCount: 1,
       reservedUsdMicros: 0n, actualUsdMicros: 0n, leaseToken: 2, workerSlot: 1 };
     const operation: Record<string, any> = { id: operationId, taskId, ownerId: task.ownerId, proposalRevision: 1, status: operationStatus,
-      commandId: '55555555-5555-4555-8555-555555555555', payload: {}, projection: {} };
+      commandId: '55555555-5555-4555-8555-555555555555', payload: {}, projection: {}, grantFence: 1 };
     const tx = {
       $queryRaw: vi.fn(async (strings: TemplateStringsArray) => strings.join(' ').includes('ai_runtime_authorities')
         ? [{ generation: 1, state: 'ACTIVE' }] : []),
       $executeRaw: vi.fn(async () => 1),
+      aiAgentJobOutbox: { findUnique: vi.fn(async () => ({ retryCount: 1 })), updateMany: vi.fn(async () => ({ count: 0 })) },
       learningOperatorTask: {
         findUnique: vi.fn(async () => task),
         update: vi.fn(async ({ data }) => {
@@ -162,12 +342,261 @@ describe('AI Operator task helpers', () => {
     expect(task).toMatchObject({ status: 'PARTIAL', currentOperationId: operationId, outcome: { status: 'APPLIED_UNVERIFIED' } });
     expect(operation.status).toBe(operationStatus);
 
-    const readback = vi.fn(async () => ({ kind: 'COMPLETE', reason: 'OWNER_READBACK_VERIFIED',
-      planId: '66666666-6666-4666-8666-666666666666', committedRevision: 3, currentRevision: 3 }));
-    await service.recover(actor, taskId, { requestId: recoveryRequestId, expectedTaskRevision: task.taskRevision }, readback);
-    expect(readback).toHaveBeenCalledWith(operationId);
+    const proofLocator = 'f'.repeat(64);
+    const evidence = { receipt: { status: 'COMMITTED', commandId: operation.commandId, ownerEpoch: 1, proofLocator,
+      ack: { planId: '66666666-6666-4666-8666-666666666666', revision: 3, commandId: operation.commandId,
+        replayed: true, ownerEpoch: 1, proofLocator } },
+      readback: { kind: 'COMPLETE', reason: 'OWNER_READBACK_VERIFIED',
+        planId: '66666666-6666-4666-8666-666666666666', committedRevision: 3, currentRevision: 3 } };
+    const reconcile = vi.fn(async () => evidence);
+    await service.recover(actor, taskId, { requestId: recoveryRequestId, expectedTaskRevision: task.taskRevision }, reconcile);
+    expect(reconcile).toHaveBeenCalledWith(operationId);
+    expect(operation).toMatchObject({ status: 'COMMITTED', receiptKey: proofLocator, proof: evidence.receipt.ack });
+    expect(task.status).toBe('COMPLETED');
+  });
+
+  it('does not revoke a dispatched operation when releasing a task as partial', async () => {
+    const taskId = '11111111-1111-4111-8111-111111111111';
+    const operationId = '22222222-2222-4222-8222-222222222222';
+    const task: Record<string, any> = { id: taskId, ownerId: 'learner-1', taskRevision: 4, writerGeneration: 1, kind: 'GOAL_TO_SKILLS',
+      status: 'RUNNING', leaseToken: 2, workerSlot: 1, leaseUntil: new Date(Date.now() + 60_000), expiresAt: new Date(Date.now() + 60_000),
+      segmentStartedAt: null, activeUsedMs: 0, currentOperationId: operationId, metadataExpiresAt: new Date(Date.now() + 60_000) };
+    const operation = { id: operationId, taskId, ownerId: task.ownerId, status: 'APPLYING' };
+    const tx = {
+      $queryRaw: vi.fn(async (strings: TemplateStringsArray) => strings.join(' ').includes('ai_runtime_authorities')
+        ? [{ generation: 1, state: 'ACTIVE' }] : []),
+      $executeRaw: vi.fn(async () => 1),
+      learningOperatorTask: {
+        findUnique: vi.fn(async () => task),
+        updateMany: vi.fn(async ({ data }) => { Object.assign(task, data); return { count: 1 }; }),
+        findUniqueOrThrow: vi.fn(async () => task),
+      },
+      learningOperatorOperation: { updateMany: vi.fn(async ({ where, data }) => {
+        if (where.status?.in?.includes(operation.status)) Object.assign(operation, data);
+        return { count: operation.status === data.status ? 1 : 0 };
+      }) },
+    };
+    const service = new OperatorTaskService({ $transaction: vi.fn(async work => work(tx as never)) } as never, {
+      metadataTtlMs: 60_000, leaseMs: 30_000, maxActiveMs: 120_000,
+    } as never);
+    const lease = { taskId, ownerId: task.ownerId, leaseToken: 2, workerSlot: 1, writerGeneration: 1 };
+
+    await service.updateLease(lease, { status: 'PARTIAL', outcome: { reason: 'UNKNOWN_OUTCOME' } }, true);
+
+    expect(task.status).toBe('PARTIAL');
+    expect(operation.status).toBe('APPLYING');
+    expect(tx.learningOperatorOperation.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ status: { in: ['DRAFT', 'CONFIRMED'] } }),
+      data: { status: 'REVOKED' },
+    }));
+  });
+
+  it('readback-recovers a legacy revoked operation only for a partial unknown outcome', async () => {
+    const taskId = '11111111-1111-4111-8111-111111111111';
+    const operationId = '22222222-2222-4222-8222-222222222222';
+    const requestId = '33333333-3333-4333-8333-333333333333';
+    const task: Record<string, any> = { id: taskId, ownerId: 'learner-1', taskRevision: 4, writerGeneration: 1,
+      status: 'PARTIAL', currentOperationId: operationId, outcome: { reason: 'UNKNOWN_OUTCOME' }, controls: {}, payload: { messages: [] } };
+    const operation: Record<string, any> = { id: operationId, taskId, ownerId: task.ownerId, commandId: '44444444-4444-4444-8444-444444444444',
+      status: 'REVOKED', grantFence: 1 };
+    const tx = {
+      $queryRaw: vi.fn(async (strings: TemplateStringsArray) => strings.join(' ').includes('ai_runtime_authorities')
+        ? [{ generation: 1, state: 'ACTIVE' }] : []),
+      $executeRaw: vi.fn(async () => 1),
+      aiAgentJobOutbox: { findUnique: vi.fn(async () => ({ retryCount: 1 })), updateMany: vi.fn(async () => ({ count: 0 })) },
+      learningOperatorTask: {
+        findUnique: vi.fn(async () => task),
+        update: vi.fn(async ({ data }) => {
+          Object.assign(task, data, { ...(data.taskRevision?.increment ? { taskRevision: task.taskRevision + data.taskRevision.increment } : {}) });
+          return task;
+        }),
+      },
+      learningOperatorOperation: { update: vi.fn(async ({ data }) => { Object.assign(operation, data); return operation; }) },
+    };
+    const prisma = {
+      learningOperatorTask: { findFirst: vi.fn(async () => task) },
+      learningOperatorOperation: { findFirst: vi.fn(async ({ where }) => {
+        const allowed = where.status?.in ?? [where.status];
+        return where.id === operationId && where.taskId === taskId && where.ownerId === task.ownerId && allowed.includes(operation.status)
+          ? operation : null;
+      }) },
+      $transaction: vi.fn(async work => work(tx as never)),
+    };
+    const service = new OperatorTaskService(prisma as never, {} as never);
+    const actor = { userId: task.ownerId, userRole: 'learner', traceId: 'trace-1' };
+    const proofLocator = 'e'.repeat(64);
+    const receipt = { status: 'COMMITTED', commandId: operation.commandId, ownerEpoch: 1, proofLocator,
+      ack: { planId: '55555555-5555-4555-8555-555555555555', revision: 2, commandId: operation.commandId,
+        replayed: true, ownerEpoch: 1, proofLocator } };
+    const readback = vi.fn()
+      .mockResolvedValueOnce({ receipt, readback: { kind: 'UNKNOWN', reason: 'READBACK_UNAVAILABLE' } })
+      .mockResolvedValue({ receipt, readback: { kind: 'COMPLETE', reason: 'OWNER_READBACK_VERIFIED',
+        planId: '55555555-5555-4555-8555-555555555555', committedRevision: 2, currentRevision: 2 } });
+
+    await service.recover(actor, taskId, { requestId, expectedTaskRevision: 4 }, readback);
+    expect(operation).toMatchObject({ status: 'COMMITTED', receiptKey: proofLocator, proof: receipt.ack });
+    expect(task.status).toBe('PARTIAL');
+    await service.recover(actor, taskId, { requestId: '66666666-6666-4666-8666-666666666666', expectedTaskRevision: task.taskRevision }, readback);
+
+    expect(readback).toHaveBeenCalledTimes(2);
+    expect(readback).toHaveBeenLastCalledWith(operationId);
     expect(operation.status).toBe('COMMITTED');
     expect(task.status).toBe('COMPLETED');
+  });
+
+  it('rejects APPLIED_THEN_LEARNING_CHANGED when readback does not match the committed revision', async () => {
+    const taskId = '11111111-1111-4111-8111-111111111111';
+    const operationId = '22222222-2222-4222-8222-222222222222';
+    const commandId = '44444444-4444-4444-8444-444444444444';
+    const task: Record<string, any> = { id: taskId, ownerId: 'learner-1', taskRevision: 4, recoveryRevision: 2,
+      writerGeneration: 1, status: 'PARTIAL', currentOperationId: operationId, outcome: { kind: 'UNKNOWN' }, controls: {}, payload: { messages: [] } };
+    const operation: Record<string, any> = { id: operationId, taskId, ownerId: task.ownerId, commandId, status: 'APPLYING', grantFence: 1 };
+    const tx = {
+      $queryRaw: vi.fn(async () => [{ generation: 1, state: 'ACTIVE' }]), $executeRaw: vi.fn(async () => 1),
+      aiAgentJobOutbox: { updateMany: vi.fn(async () => ({ count: 1 })) },
+      learningOperatorTask: { findUnique: vi.fn(async () => task), update: vi.fn(async ({ data }) => {
+        Object.assign(task, data, { ...(data.taskRevision?.increment ? { taskRevision: task.taskRevision + data.taskRevision.increment } : {}) });
+        return task;
+      }) },
+      learningOperatorOperation: { update: vi.fn(async ({ data }) => { Object.assign(operation, data); return operation; }) },
+    };
+    const prisma = { learningOperatorTask: { findFirst: vi.fn(async () => task) },
+      learningOperatorOperation: { findFirst: vi.fn(async () => operation) },
+      $transaction: vi.fn(async work => work(tx as never)) };
+    const service = new OperatorTaskService(prisma as never, {} as never);
+    const proofLocator = 'e'.repeat(64);
+    const receipt = { status: 'COMMITTED', commandId, ownerEpoch: 1, proofLocator,
+      ack: { planId: '55555555-5555-4555-8555-555555555555', revision: 2, commandId,
+        replayed: true, ownerEpoch: 1, proofLocator } };
+
+    await service.recover({ userId: task.ownerId, userRole: 'learner', traceId: 'trace-1' }, taskId,
+      { requestId: '33333333-3333-4333-8333-333333333333', expectedTaskRevision: 4 },
+      async () => ({ receipt, readback: { kind: 'APPLIED_THEN_LEARNING_CHANGED', reason: 'LEARNING_SOURCE_CHANGED',
+        planId: receipt.ack.planId, committedRevision: 2, currentRevision: 3 } }));
+
+    expect(operation).toMatchObject({ status: 'COMMITTED', proof: receipt.ack, readback: { kind: 'INTEGRITY_FAILURE', reason: 'READBACK_MISMATCH' } });
+    expect(task).toMatchObject({ status: 'PARTIAL', outcome: { kind: 'INTEGRITY_FAILURE', reason: 'READBACK_MISMATCH' } });
+    expect(task.status).not.toBe('COMPLETED');
+  });
+
+  it('requires an explicit recover request before retrying the exact Owner command proven to have no effect', async () => {
+    const taskId = '11111111-1111-4111-8111-111111111111';
+    const operationId = '22222222-2222-4222-8222-222222222222';
+    const requestId = '33333333-3333-4333-8333-333333333333';
+    const commandId = '44444444-4444-4444-8444-444444444444';
+    const now = new Date(Date.now() + 60_000);
+    const resolution = { kind: 'NO_EFFECT_FENCED' as const, taskId, commandId,
+      expectedWriterPermit: { taskId, writerGeneration: 1, leaseToken: 4,
+        permitId: '55555555-5555-4555-8555-555555555555', expiresAt: now.toISOString() },
+      fencedThrough: { writerGeneration: 1, leaseToken: 4 } };
+    const task: Record<string, any> = { id: taskId, ownerId: 'learner-1', taskRevision: 4, recoveryRevision: 2,
+      writerGeneration: 1, kind: 'GOAL_TO_SKILLS', status: 'PARTIAL', currentOperationId: operationId, outcome: resolution,
+      controls: {}, payload: { messages: [] }, policyVersion: 'policy-1', manifestVersion: 'manifest-1', profileVersion: 'profile-1',
+      consentVersion: 'terms-1', expiresAt: now, workingExpiresAt: now, decisionCount: 1, toolCount: 1, activeUsedMs: 0 };
+    const operation = { id: operationId, taskId, ownerId: task.ownerId, commandId, status: 'CONFIRMED',
+      grantExpiresAt: now, grantPolicy: 'policy-1', proof: null, receiptKey: null, planId: null };
+    const tx = {
+      $queryRaw: vi.fn(async () => [{ generation: 1, state: 'ACTIVE' }]), $executeRaw: vi.fn(async () => 1),
+      learningOperatorTask: { findUnique: vi.fn(async () => task), update: vi.fn(async ({ data }) => {
+        Object.assign(task, data, { ...(data.taskRevision?.increment ? { taskRevision: task.taskRevision + data.taskRevision.increment } : {}) });
+        return task;
+      }) },
+      learningOperatorOperation: { findFirst: vi.fn(async () => operation) },
+      aiAgentJobOutbox: { updateMany: vi.fn(async () => ({ count: 0 })) },
+    };
+    const prisma = { learningOperatorTask: { findFirst: vi.fn(async () => task) },
+      learningOperatorOperation: { findFirst: vi.fn(async () => operation) },
+      aiAgentJobOutbox: { updateMany: vi.fn(async () => ({ count: 0 })) },
+      $transaction: vi.fn(async work => work(tx as never)) };
+    const service = new OperatorTaskService(prisma as never, { enabled: true, allowApply: true, version: 'policy-1',
+      manifestVersion: 'manifest-1', profileVersion: 'profile-1', allowedActors: [], providerEnabled: true,
+      provider: { termsVersion: 'terms-1', profileVersion: 'profile-1' }, maxActiveMs: 120_000 } as never);
+    const reconcile = vi.fn();
+
+    await expect(service.recover({ userId: task.ownerId, userRole: 'learner', traceId: 'trace-1' }, taskId,
+      { requestId, expectedTaskRevision: task.taskRevision }, reconcile)).resolves.toMatchObject({ action: 'RESUMED',
+        task: { status: 'APPLY_QUEUED', currentOperationId: operationId } });
+
+    expect(operation.status).toBe('CONFIRMED');
+    expect(task.outcome).not.toEqual(resolution);
+    expect(task.controls[requestId].action).toBe('RESUMED');
+    expect(reconcile).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { reason: 'CAPACITY_UNAVAILABLE', status: 'FAILED', outcome: 'CENTRAL_REQUEST_FAILED', reservedUsdMicros: 0n, actualUsdMicros: null, capacityAvailable: true, resumes: true },
+    { reason: 'CAPACITY_UNAVAILABLE', status: 'UNKNOWN', outcome: 'CENTRAL_OUTCOME_UNKNOWN', reservedUsdMicros: 0n, actualUsdMicros: null, capacityAvailable: true, resumes: false },
+    { reason: 'CAPACITY_UNAVAILABLE', status: 'FAILED', outcome: 'CENTRAL_REQUEST_FAILED', reservedUsdMicros: 0n, actualUsdMicros: 1n, capacityAvailable: true, resumes: false },
+    { reason: 'CAPACITY_UNAVAILABLE', status: 'FAILED', outcome: 'CENTRAL_REQUEST_FAILED', reservedUsdMicros: 0n, actualUsdMicros: null, capacityAvailable: false, resumes: false },
+    { reason: 'QUOTA_EXCEEDED', status: 'FAILED', outcome: 'CENTRAL_REQUEST_FAILED', reservedUsdMicros: 0n, actualUsdMicros: null, capacityAvailable: true, resumes: false },
+  ])('resumes only a proven capacity stop ($reason, $status, $resumes)', async evidence => {
+    const taskId = '11111111-1111-4111-8111-111111111111';
+    const requestId = '22222222-2222-4222-8222-222222222222';
+    const recoveryId = '33333333-3333-4333-8333-333333333333';
+    const now = new Date(Date.now() + 60_000);
+    const checkpoint = { pendingAiRequestId: requestId, observations: [{ name: 'read_skill' }], context: { taskId } };
+    const task: Record<string, any> = { id: taskId, ownerId: 'learner-1', taskRevision: 4, recoveryRevision: 1,
+      writerGeneration: 1, kind: 'GOAL_TO_SKILLS', status: 'PARTIAL', currentOperationId: null,
+      outcome: { reason: evidence.reason }, controls: {}, payload: { goal: 'Learn SQL' }, checkpoint,
+      policyVersion: 'policy-1', manifestVersion: 'manifest-1', profileVersion: 'profile-1', consentVersion: 'terms-1',
+      expiresAt: now, workingExpiresAt: now, decisionCount: 2, toolCount: 1, activeUsedMs: 5_000 };
+    const attempt = { taskId, profileVersion: 'profile-1', ...evidence };
+    const tx = {
+      $queryRaw: vi.fn(async () => [{ generation: 1, state: 'ACTIVE' }]), $executeRaw: vi.fn(async () => 1),
+      learningOperatorTask: { findUnique: vi.fn(async () => task), update: vi.fn(async ({ data }) => {
+        Object.assign(task, data, { ...(data.taskRevision?.increment ? { taskRevision: task.taskRevision + data.taskRevision.increment } : {}) });
+        return task;
+      }), findFirst: vi.fn(async () => null) },
+      learningOperatorOperation: { findFirst: vi.fn(async () => null) },
+      learningOperatorUsageAttempt: { findUnique: vi.fn(async () => attempt), findFirst: vi.fn(async () => null) },
+      learningCompanionTurn: { findFirst: vi.fn(async () => null) },
+    };
+    const prisma = { learningOperatorTask: { findFirst: vi.fn(async () => task) },
+      learningOperatorOperation: { findFirst: vi.fn(async () => null) },
+      $transaction: vi.fn(async work => work(tx as never)) };
+    const service = new OperatorTaskService(prisma as never, { enabled: true, allowApply: true, version: 'policy-1',
+      manifestVersion: 'manifest-1', profileVersion: 'profile-1', allowedActors: [], providerEnabled: true,
+      provider: { termsVersion: 'terms-1', profileVersion: 'profile-1' }, maxCalls: 8, maxTools: 12, maxActiveMs: 120_000 } as never,
+      async () => { if (!evidence.capacityAvailable) throw operatorError('UNAVAILABLE', 503); });
+
+    const recovery = service.recover({ userId: task.ownerId, userRole: 'learner', traceId: 'trace-1' }, taskId,
+      { requestId: recoveryId, expectedTaskRevision: 4 }, vi.fn());
+    if (!evidence.resumes) {
+      await expect(recovery).rejects.toMatchObject({ code: evidence.capacityAvailable ? 'UNKNOWN_OUTCOME' : 'UNAVAILABLE' });
+      expect(task.status).toBe('PARTIAL');
+      return;
+    }
+    const recovered = await recovery;
+    expect(recovered).toMatchObject({ action: 'RESUMED', task: { status: 'QUEUED', decisionCount: 2, toolCount: 1, activeUsedMs: 5_000 } });
+    expect(task.checkpoint).toEqual({ observations: [{ name: 'read_skill' }], context: { taskId } });
+    expect(task.outcome).not.toEqual({ reason: 'CAPACITY_UNAVAILABLE' });
+  });
+
+  it.each(['claim', 'cleanupExpired'] as const)('keeps expired uncertain writes readback-recoverable during %s', async method => {
+    const taskId = '11111111-1111-4111-8111-111111111111';
+    const operationId = '22222222-2222-4222-8222-222222222222';
+    const task: Record<string, any> = { id: taskId, ownerId: 'learner-1', writerGeneration: 1, status: 'RUNNING',
+      currentOperationId: operationId, workerSlot: 1, leaseToken: 2, expiresAt: new Date(Date.now() - 1_000) };
+    const operation = { id: operationId, status: 'APPLYING' };
+    const tx = {
+      $queryRaw: vi.fn(async () => [{ generation: 1, state: 'ACTIVE' }]), $executeRaw: vi.fn(async () => 1),
+      aiRuntimeAuthority: { findUnique: vi.fn(async () => ({ generation: 1, state: 'ACTIVE' })) },
+      learningOperatorTask: {
+        findMany: vi.fn(async ({ where }) => where.expiresAt ? [task] : []),
+        findUnique: vi.fn(async () => task), findFirst: vi.fn(async () => null),
+        update: vi.fn(async ({ data }) => { Object.assign(task, data); return task; }),
+      },
+      learningOperatorOperation: { findUnique: vi.fn(async () => operation), findMany: vi.fn(async () => []),
+        updateMany: vi.fn(async () => ({ count: 0 })) },
+      learningCompanionTurn: { findMany: vi.fn(async () => []) },
+    };
+    const service = new OperatorTaskService({ $transaction: vi.fn(async work => work(tx as never)) } as never,
+      { enabled: true, maxLiveTasks: 20, maxSlots: 2, metadataTtlMs: 60_000 } as never);
+
+    await service[method]();
+
+    expect(task).toMatchObject({ status: 'PARTIAL', currentOperationId: operationId, outcome: { reason: 'UNKNOWN_OUTCOME' }, workerSlot: null });
+    expect(operation.status).toBe('APPLYING');
   });
 
   it('projects an archive as the desired ARCHIVED state while keeping the owner preview ACTIVE', async () => {
@@ -228,5 +657,25 @@ describe('AI Operator task helpers', () => {
     } });
     expect(() => operatorTaskView(task as never, { ...operation, projection: { ...operation.projection, status: 'DELETED' } } as never))
       .toThrow(expect.objectContaining({ code: 'INTEGRITY_FAILURE' }));
+  });
+
+  it('projects a fenced no-effect proof as a safe recoverable outcome without exposing permit identity', () => {
+    const taskId = '11111111-1111-4111-8111-111111111111';
+    const operationId = '22222222-2222-4222-8222-222222222222';
+    const commandId = '33333333-3333-4333-8333-333333333333';
+    const permitId = '44444444-4444-4444-8444-444444444444';
+    const task = { id: taskId, taskRevision: 4, kind: 'GOAL_TO_SKILLS', status: 'PARTIAL', executionMode: 'OPERATOR',
+      acceptedAt: new Date(), payload: { goal: 'Learn SQL', messages: [] }, checkpoint: null,
+      reservedUsdMicros: 0n, actualUsdMicros: 0n, decisionCount: 1, toolCount: 1,
+      outcome: { kind: 'NO_EFFECT_FENCED', taskId, commandId,
+        expectedWriterPermit: { taskId, writerGeneration: 1, leaseToken: 2, permitId, expiresAt: '2026-11-02T12:00:00.000Z' },
+        fencedThrough: { writerGeneration: 1, leaseToken: 2 } } };
+    const operation = { id: operationId, proposalRevision: 1, status: 'CONFIRMED', recipeHash: 'a'.repeat(64), effectiveHash: 'b'.repeat(64),
+      payload: { skills: [] }, projection: { title: 'SQL', status: 'ACTIVE', revision: 1 } };
+
+    const view = operatorTaskView(task as never, operation as never);
+
+    expect(view.outcome).toEqual({ reason: 'NO_EFFECT_FENCED' });
+    expect(JSON.stringify(view)).not.toContain(permitId);
   });
 });

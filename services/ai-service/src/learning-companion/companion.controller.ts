@@ -15,6 +15,8 @@ import {
 import { z } from 'zod';
 import {
   readTraceId,
+  InternalGuard,
+  InternalScopes,
   ServicePurpose,
   ServiceScopes,
   ServiceTokenGuard,
@@ -82,7 +84,8 @@ function mapError(error: unknown, traceId: string): never {
 }
 
 @Controller('internal/learning-companion')
-@UseGuards(ServiceTokenGuard)
+@UseGuards(ServiceTokenGuard, InternalGuard)
+@InternalScopes('ai:companion:use')
 export class CompanionController {
   constructor(private readonly companion: CompanionService) {}
 

@@ -36,6 +36,15 @@ redis.call('PSETEX', KEYS[5], admissionTtl, '1')
 return 1
 `;
 
+const inspectScript = `
+-- inspect read-only pool state
+local minuteRequests = tonumber(redis.call('GET', KEYS[1]))
+local minuteTokens = tonumber(redis.call('GET', KEYS[2]))
+local dayRequests = tonumber(redis.call('GET', KEYS[3]))
+local cooldownUntil = tonumber(redis.call('GET', KEYS[4]) or '0')
+return cjson.encode({ minuteRequests = minuteRequests, minuteTokens = minuteTokens, dayRequests = dayRequests, cooldownUntil = cooldownUntil })
+`;
+
 const restoreScript = `
 local now = tonumber(ARGV[1])
 local minuteTtl = tonumber(ARGV[2])
@@ -87,6 +96,14 @@ export type GeminiQuotaAdmission = {
 };
 export type GeminiQuotaRecovery = { minuteRequests: number; minuteTokens: number; dayRequests: number; cooldownUntil: number; attemptIds: string[] };
 export type GeminiQuotaAdmissionResult = { reserved: true } | { reserved: false; reason: 'COOLDOWN' | 'RPD_EXCEEDED' | 'RPM_EXCEEDED' | 'TPM_EXCEEDED' };
+export type GeminiQuotaCapacityResult = { available: true } | { available: false; reason: 'COOLDOWN' | 'RPD_EXCEEDED' | 'RPM_EXCEEDED' | 'TPM_EXCEEDED' | 'UNAVAILABLE' };
+export type GeminiQuotaCapacityInspection = {
+  projectId: string;
+  model: GeminiModel;
+  limits: GeminiModelLimits;
+  nowMs: number;
+  recover: () => Promise<GeminiQuotaRecovery | null>;
+};
 
 export class GeminiQuotaStoreUnavailableError extends Error {
   constructor() { super('Gemini quota service is unavailable'); this.name = 'GeminiQuotaStoreUnavailableError'; }
@@ -144,6 +161,54 @@ export class RedisGeminiQuotaStore {
   }
 
   async isAvailable(): Promise<boolean> { return cachePing(); }
+
+  async inspectCapacity(input: GeminiQuotaCapacityInspection): Promise<GeminiQuotaCapacityResult> {
+    if (!input.projectId || !positiveSafeInteger(input.limits.rpm) || !positiveSafeInteger(input.limits.tpm)
+      || !positiveSafeInteger(input.limits.rpd) || !Number.isSafeInteger(input.nowMs) || input.nowMs < 0) {
+      return { available: false, reason: 'UNAVAILABLE' };
+    }
+    const client = this.getClient();
+    if (!client) return { available: false, reason: 'UNAVAILABLE' };
+
+    const { minuteWindow } = geminiQuotaWindow(input.nowMs);
+    const date = pacificDateParts(input.nowMs);
+    const base = keyBase(input.projectId, input.model);
+    let snapshot: { minuteRequests?: number | null; minuteTokens?: number | null; dayRequests?: number | null; cooldownUntil?: number };
+    try {
+      const raw = await client.eval(inspectScript, { keys: [
+        `${base}:minute:${minuteWindow}:requests`, `${base}:minute:${minuteWindow}:tokens`,
+        `${base}:pacific-day:${date.key}:requests`, `${base}:cooldown`,
+      ], arguments: [String(input.nowMs)] });
+      const decoded: unknown = typeof raw === 'string' ? JSON.parse(raw) : undefined;
+      if (typeof decoded !== 'object' || decoded === null || Array.isArray(decoded)) return { available: false, reason: 'UNAVAILABLE' };
+      snapshot = decoded as typeof snapshot;
+    } catch { return { available: false, reason: 'UNAVAILABLE' }; }
+
+    const cooldownUntil = snapshot.cooldownUntil;
+    if (!Number.isSafeInteger(cooldownUntil) || (cooldownUntil as number) < 0) return { available: false, reason: 'UNAVAILABLE' };
+    const values = [snapshot.minuteRequests, snapshot.minuteTokens, snapshot.dayRequests];
+    const counters = values.map((value) => Number.isSafeInteger(value) && (value as number) >= 0 ? value as number : undefined);
+    if (counters.some((value) => value === undefined)) {
+      let recovery: GeminiQuotaRecovery | null;
+      try { recovery = await input.recover(); } catch { return { available: false, reason: 'UNAVAILABLE' }; }
+      if (!recovery || ![recovery.minuteRequests, recovery.minuteTokens, recovery.dayRequests, recovery.cooldownUntil]
+        .every((value) => Number.isSafeInteger(value) && value >= 0)
+        || !Array.isArray(recovery.attemptIds) || recovery.attemptIds.some((id) => !/^[0-9a-f-]{36}$/iu.test(id))) {
+        return { available: false, reason: 'UNAVAILABLE' };
+      }
+      for (let index = 0; index < counters.length; index++) {
+        counters[index] = Math.max(counters[index] ?? 0,
+          index === 0 ? recovery.minuteRequests : index === 1 ? recovery.minuteTokens : recovery.dayRequests);
+      }
+      if (Math.max(cooldownUntil as number, recovery.cooldownUntil) > input.nowMs) return { available: false, reason: 'COOLDOWN' };
+    } else if ((cooldownUntil as number) > input.nowMs) return { available: false, reason: 'COOLDOWN' };
+
+    const [minuteRequests, minuteTokens, dayRequests] = counters as [number, number, number];
+    if (dayRequests + 1 > input.limits.rpd) return { available: false, reason: 'RPD_EXCEEDED' };
+    if (minuteRequests + 1 > input.limits.rpm) return { available: false, reason: 'RPM_EXCEEDED' };
+    if (minuteTokens >= input.limits.tpm) return { available: false, reason: 'TPM_EXCEEDED' };
+    return { available: true };
+  }
 
   async reserveCall(input: GeminiQuotaAdmission): Promise<GeminiQuotaAdmissionResult> {
     if (!/^[0-9a-f-]{36}$/iu.test(input.attemptId) || !input.projectId || !positiveSafeInteger(input.limits.rpm)

@@ -236,26 +236,114 @@ const companionAnswerBlocksSchema = z.array(companionAnswerBlockSchema).min(1).m
   }
 });
 
-export const companionActionDecisionSchema = z.union([
+export const companionActionDecisionV2Schema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('CHAT') }).strict(),
+  z.object({ kind: z.literal('READ_MY_ROADMAPS'), scope: z.enum(['ACTIVE', 'ARCHIVED', 'ALL']).optional() }).strict(),
+  z.object({ kind: z.literal('PREPARE_CREATE'), goal: boundedNonblank(COMPANION_BOUNDS.textChars) }).strict(),
+  z.object({ kind: z.literal('PREPARE_CLONE'), sourceRef: z.discriminatedUnion('kind', [
+    z.object({ kind: z.literal('PUBLIC_ROADMAP'), id: catalogId }).strict(),
+    z.object({ kind: z.literal('SKILL_ROADMAP'), id: catalogId }).strict(),
+  ]), targetTitle: boundedNonblank(200).optional() }).strict(),
+  z.object({ kind: z.literal('PREPARE_APPEND'), roadmapId: uuid, skillRoadmapId: catalogId }).strict(),
+  z.object({
+    kind: z.literal('CLARIFY'),
+    operation: z.enum(['CREATE', 'CLONE', 'APPEND', 'UNKNOWN']).optional(),
+    unresolvedFields: z.array(boundedNonblank(80)).max(10),
+    message: boundedNonblank(1_000).optional(),
+    candidateOptions: z.object({
+      ownedRoadmaps: z.array(z.object({ roadmapId: uuid, title: boundedNonblank(200) })).max(20).optional(),
+      publicSkills: z.array(z.object({ skillRoadmapId: catalogId, title: boundedNonblank(200) })).max(20).optional(),
+      publicRoadmaps: z.array(z.object({ roadmapId: catalogId, title: boundedNonblank(200) })).max(20).optional(),
+    }).strict().optional(),
+  }).strict(),
+  z.object({
+    kind: z.literal('UNSUPPORTED'),
+    attemptedOperation: z.enum(['UPDATE', 'REMOVE', 'OTHER']),
+    message: boundedNonblank(1_000).optional(),
+  }).strict(),
+]);
+export type CompanionActionDecisionV2 = z.infer<typeof companionActionDecisionV2Schema>;
+
+export const companionPendingIntentSchema = z.object({
+  operation: z.enum(['CREATE', 'CLONE', 'APPEND']),
+  sourceRef: z.discriminatedUnion('kind', [
+    z.object({ kind: z.literal('PUBLIC_ROADMAP'), id: catalogId }).strict(),
+    z.object({ kind: z.literal('SKILL_ROADMAP'), id: catalogId }).strict(),
+  ]).optional(),
+  targetRoadmapId: uuid.optional(),
+  skillRoadmapId: catalogId.optional(),
+  goal: boundedNonblank(COMPANION_BOUNDS.textChars).optional(),
+  unresolvedFields: z.array(boundedNonblank(80)).max(10),
+  originatingTurnId: uuid,
+  stateRevision: positiveRevision,
+  status: z.enum(['NEEDS_CLARIFICATION', 'READY_TO_PREVIEW', 'TERMINAL_CANCELLED']),
+}).strict();
+export type CompanionPendingIntent = z.infer<typeof companionPendingIntentSchema>;
+
+export const legacyCompanionActionDecisionSchema = z.union([
   z.object({ kind: z.literal('CHAT') }).strict(),
   z.object({ kind: z.literal('READ_MY_ROADMAPS') }).strict(),
   z.object({ kind: z.literal('PREPARE_ROADMAP'), goal: boundedNonblank(COMPANION_BOUNDS.textChars),
     destination: z.object({ kind: z.literal('CREATE') }).strict() }).strict(),
   z.object({ kind: z.literal('PREPARE_ROADMAP'),
     destination: z.object({ kind: z.literal('APPEND'), roadmapId: uuid, skillRoadmapId: catalogId }).strict() }).strict(),
+  z.object({ kind: z.literal('PREPARE_ROADMAP'),
+    destination: z.object({ kind: z.literal('CLONE'), sourceRoadmapId: catalogId }).strict() }).strict(),
+]);
+
+export const companionActionDecisionSchema = z.union([
+  companionActionDecisionV2Schema,
+  legacyCompanionActionDecisionSchema,
 ]);
 export type CompanionActionDecision = z.infer<typeof companionActionDecisionSchema>;
 
+export function normalizeActionDecision(decision: CompanionActionDecision): CompanionActionDecisionV2 {
+  if (decision.kind === 'PREPARE_ROADMAP') {
+    if (decision.destination.kind === 'CREATE') {
+      const goal = 'goal' in decision && typeof decision.goal === 'string' ? decision.goal : 'Lộ trình mới';
+      return { kind: 'PREPARE_CREATE', goal };
+    }
+    if (decision.destination.kind === 'CLONE') {
+      return { kind: 'PREPARE_CLONE', sourceRef: { kind: 'PUBLIC_ROADMAP', id: decision.destination.sourceRoadmapId } };
+    }
+    return { kind: 'PREPARE_APPEND', roadmapId: decision.destination.roadmapId, skillRoadmapId: decision.destination.skillRoadmapId };
+  }
+  return decision;
+}
+
 export const companionPrepareRoadmapToolArgsSchema = z.union([
-  z.object({ goal: boundedNonblank(COMPANION_BOUNDS.textChars),
-    destination: z.object({ kind: z.literal('CREATE') }).strict() }).strict(),
-  z.object({ goal: boundedNonblank(COMPANION_BOUNDS.textChars).optional(),
-    destination: z.object({ kind: z.literal('APPEND'), roadmapId: uuid, skillRoadmapId: catalogId }).strict() }).strict(),
+  z.object({
+    goal: boundedNonblank(COMPANION_BOUNDS.textChars),
+    destination: z.object({ kind: z.literal('CREATE') }).strict(),
+  }).strict(),
+  z.object({
+    goal: boundedNonblank(COMPANION_BOUNDS.textChars).optional(),
+    sourceRoadmapId: catalogId.optional(),
+    destination: z.object({ kind: z.literal('CLONE'), sourceRoadmapId: catalogId }).strict(),
+  }).strict(),
+  z.object({
+    goal: boundedNonblank(COMPANION_BOUNDS.textChars).optional(),
+    destination: z.object({ kind: z.literal('APPEND'), roadmapId: uuid, skillRoadmapId: catalogId }).strict(),
+  }).strict(),
 ]);
+
+export const companionClarifyToolArgsSchema = z.object({
+  operation: z.enum(['CREATE', 'CLONE', 'APPEND', 'UNKNOWN']).optional(),
+  message: boundedNonblank(1_000),
+  unresolvedFields: z.array(boundedNonblank(80)).max(10).optional(),
+}).strict();
+export type CompanionClarifyToolArgs = z.infer<typeof companionClarifyToolArgsSchema>;
+
+export const companionUnsupportedToolArgsSchema = z.object({
+  attemptedOperation: z.enum(['UPDATE', 'REMOVE', 'OTHER']),
+  message: boundedNonblank(1_000),
+}).strict();
+export type CompanionUnsupportedToolArgs = z.infer<typeof companionUnsupportedToolArgsSchema>;
 
 export const companionActionOptionsSchema = z.object({
   ownedRoadmaps: z.array(z.object({ roadmapId: uuid, title: boundedNonblank(200), status: boundedNonblank(40), revision: positiveRevision }).strict()).max(20),
   publicSkills: z.array(z.object({ skillRoadmapId: catalogId, title: boundedNonblank(200), status: z.enum(['PREVIEW', 'SUPPORTED']) }).strict()).max(20),
+  publicRoadmaps: z.array(z.object({ roadmapId: catalogId, title: boundedNonblank(200), status: z.enum(['PREVIEW', 'SUPPORTED']) }).strict()).max(20).optional(),
 }).strict();
 export type CompanionActionOptions = z.infer<typeof companionActionOptionsSchema>;
 
@@ -459,7 +547,7 @@ export const companionTurnViewSchema = z.object({
   result: companionAnswerSchema.optional(),
   actionDecision: companionActionDecisionSchema.optional(),
   answerOrigin: z.enum(['GEMINI', 'SCRIPTED']).optional(),
-  answerPurpose: z.literal('CATALOG_LOOKUP').optional(),
+  answerPurpose: z.enum(['CATALOG_LOOKUP', 'PERSONAL_ROADMAP_READ']).optional(),
   reason: boundedNonblank(120).optional(),
   truncated: z.boolean().optional(),
   mode: z.enum(['CHAT', 'PRACTICE']).optional(),

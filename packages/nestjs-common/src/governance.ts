@@ -60,6 +60,7 @@ export type InternalScope =
   | 'agent-owner:receipt'
   | 'agent-owner:readback'
   | 'agent-owner:invalidate'
+  | 'agent-owner:clone-cancel'
   | 'agent-owner:context'
   | 'course:agent-public:read'
   | 'auth:agent-eligibility:read';

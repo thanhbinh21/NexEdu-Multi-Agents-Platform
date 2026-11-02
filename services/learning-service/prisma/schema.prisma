@@ -1105,6 +1105,27 @@ model PersonalRoadmapCommand {
   @@map("personal_roadmap_commands")
 }
 
+model PersonalRoadmapProposal {
+  id                String   @id @default(uuid())
+  ownerId           String   @map("owner_id")
+  sourceRoadmapId   String   @map("source_roadmap_id")
+  sourceFingerprint String   @map("source_fingerprint")
+  selectedChoices   Json     @default("{}") @map("selected_choices")
+  originatingTurnId String?  @map("originating_turn_id")
+  status            String   @default("READY")
+  expiresAt         DateTime @map("expires_at")
+  planId            String?  @map("plan_id")
+  confirmedCommandId String?  @map("confirmed_command_id")
+  confirmedPayloadHash String? @map("confirmed_payload_hash")
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  @@unique([ownerId, originatingTurnId])
+  @@unique([ownerId, confirmedCommandId])
+  @@index([ownerId, status, expiresAt])
+  @@map("personal_roadmap_proposals")
+}
+
 model SkillSupportRequest {
   id                       String   @id @default(uuid())
   ownerId                  String   @map("owner_id")
@@ -1318,15 +1339,40 @@ model AgentOwnerTaskFence {
   manifestVersion          String   @map("manifest_version")
   policyVersion            String   @map("policy_version")
   currentOperationId       String?  @map("current_operation_id")
+  writerGeneration         Int      @default(0) @map("writer_generation")
+  writerLeaseToken         Int      @default(0) @map("writer_lease_token")
+  writerPermitId           String?  @map("writer_permit_id")
+  writerPermitExpiresAt    DateTime? @map("writer_permit_expires_at")
   acceptedAt               DateTime @default(now()) @map("accepted_at")
   updatedAt                DateTime @updatedAt @map("updated_at")
   expiresAt                DateTime @map("expires_at")
   commands                 AgentOwnerCommand[]
+  writerPermitRequests     AgentOwnerWriterPermitRequest[]
 
   @@unique([ownerId, requestId])
   @@index([ownerId, status])
   @@index([status, expiresAt])
   @@map("agent_owner_task_fences")
+}
+
+model AgentOwnerWriterPermitRequest {
+  id               String   @id @default(uuid())
+  ownerId          String   @map("owner_id")
+  taskId           String   @map("task_id")
+  requestId        String   @map("request_id")
+  requestHash      String   @map("request_hash")
+  action           String
+  writerGeneration Int      @map("writer_generation")
+  leaseToken       Int      @map("lease_token")
+  permitId         String   @map("permit_id")
+  status           String
+  expiresAt        DateTime @map("expires_at")
+  createdAt        DateTime @default(now()) @map("created_at")
+  task             AgentOwnerTaskFence @relation(fields: [taskId], references: [taskId], onDelete: Restrict)
+
+  @@unique([ownerId, requestId])
+  @@index([taskId, createdAt])
+  @@map("agent_owner_writer_permit_requests")
 }
 
 model AgentOwnerCommand {

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { verifyServiceAuthToken } from '../../../../packages/nestjs-common/src/http/service-auth.js';
+import { createInternalToken } from '../../../../packages/nestjs-common/src/governance.js';
 import { RemoteOwnerClient } from '../../src/owner/remote-owner.client.js';
 
 const key = {
@@ -17,9 +18,13 @@ describe('RemoteOwnerClient', () => {
 
   it('signs the exact readback path and accepts only the owner envelope', async () => {
     vi.stubEnv('LEARNING_SERVICE_URL', 'http://learning.test');
+    vi.stubEnv('INTERNAL_SERVICE_SECRET', 'owner-internal-test-secret');
     vi.stubEnv('SERVICE_CLIENT_AUTH_KEYS', JSON.stringify([key]));
     const fetcher = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
       const headers = new Headers(init?.headers);
+      expect(headers.get('x-internal-call')).toBe('ai-service');
+      expect(headers.get('x-internal-secret')).toBe('owner-internal-test-secret');
+      expect(headers.get('x-internal-token')).toBe(createInternalToken('ai-service', 'owner-internal-test-secret'));
       const request = { method: 'GET', path: `/internal/agent-owner/tasks/${taskId}/commands/${commandId}/readback`,
         requestId: taskId, purpose: 'agent-owner:readback' };
       expect(verifyServiceAuthToken(headers.get('x-service-auth') ?? '', [key], request)).not.toBeNull();
@@ -33,6 +38,88 @@ describe('RemoteOwnerClient', () => {
     const result = await new RemoteOwnerClient().readback({ traceId: 'trace-1' }, taskId, commandId);
 
     expect(result).toEqual({ kind: 'UNKNOWN', reason: 'NO_OWNER_RECEIPT' });
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+
+  it('uses the dedicated clone cancellation scope and stable request id', async () => {
+    const requestId = '33333333-3333-4333-8333-333333333333';
+    const cancelKey = { ...key, scopes: ['agent-owner:clone-cancel'], purposes: ['agent-owner:clone-cancel'] };
+    vi.stubEnv('LEARNING_SERVICE_URL', 'http://learning.test');
+    vi.stubEnv('SERVICE_CLIENT_AUTH_KEYS', JSON.stringify([cancelKey]));
+    const fetcher = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      expect(verifyServiceAuthToken(headers.get('x-service-auth') ?? '', [cancelKey], {
+        method: 'POST', path: `/internal/agent-owner/roadmap-proposals/${taskId}/cancel`,
+        body: { actorId: 'learner-1', requestId }, requestId, purpose: 'agent-owner:clone-cancel',
+      })).not.toBeNull();
+      return new Response(JSON.stringify({ success: true, code: 200, message: 'ok', data: { status: 'CANCELLED' }, trace_id: 'trace-1' }), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetcher);
+
+    await expect(new RemoteOwnerClient().cancelCloneProposalForTurn('learner-1', taskId, requestId, { traceId: 'trace-1' }))
+      .resolves.toEqual({ status: 'CANCELLED' });
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+
+  it('signs writer permit lifecycle calls with the execute authority and exact request identity', async () => {
+    const permitId = '33333333-3333-4333-8333-333333333333';
+    const requests = [
+      { method: 'POST', path: `/internal/agent-owner/tasks/${taskId}/writer/activate`, requestId: '44444444-4444-4444-8444-444444444444',
+        body: { taskId, requestId: '44444444-4444-4444-8444-444444444444', writerGeneration: 2, leaseToken: 3, permitId,
+          leaseExpiresAt: '2026-11-02T12:00:00.000Z' }, action: 'ACTIVE' },
+      { method: 'POST', path: `/internal/agent-owner/tasks/${taskId}/writer/renew`, requestId: '55555555-5555-4555-8555-555555555555',
+        body: { taskId, requestId: '55555555-5555-4555-8555-555555555555', writerGeneration: 2, leaseToken: 3, permitId,
+          leaseExpiresAt: '2026-11-02T12:00:00.000Z' }, action: 'ACTIVE' },
+      { method: 'POST', path: `/internal/agent-owner/tasks/${taskId}/writer/revoke`, requestId: '66666666-6666-4666-8666-666666666666',
+        body: { taskId, requestId: '66666666-6666-4666-8666-666666666666', writerGeneration: 2, leaseToken: 3, permitId }, action: 'REVOKED' },
+    ];
+    vi.stubEnv('LEARNING_SERVICE_URL', 'http://learning.test');
+    vi.stubEnv('SERVICE_CLIENT_AUTH_KEYS', JSON.stringify([{ ...key, scopes: ['agent-owner:execute'], purposes: ['agent-owner:execute'] }]));
+    const fetcher = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const path = new URL(String(input)).pathname;
+      const request = requests.find(row => row.path === path)!;
+      expect(verifyServiceAuthToken(new Headers(init?.headers).get('x-service-auth') ?? '', [
+        { ...key, scopes: ['agent-owner:execute'], purposes: ['agent-owner:execute'] },
+      ], { method: request.method, path, body: request.body, requestId: request.requestId, purpose: 'agent-owner:execute' })).not.toBeNull();
+      return new Response(JSON.stringify({ success: true, code: 200, message: 'ok', data: {
+        taskId, requestId: request.requestId, status: request.action, writerGeneration: 2, leaseToken: 3, permitId,
+        expiresAt: '2026-11-02T12:00:00.000Z', replayed: false,
+      }, trace_id: 'trace-1' }), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetcher);
+    const client = new RemoteOwnerClient();
+
+    await client.activateWriter(requests[0]!.body as any, { traceId: 'trace-1' });
+    await client.renewWriter(requests[1]!.body as any, { traceId: 'trace-1' });
+    await client.revokeWriter(requests[2]!.body as any, { traceId: 'trace-1' });
+
+    expect(fetcher).toHaveBeenCalledTimes(3);
+  });
+
+  it('signs dispatch resolution under execute authority and parses only the strict result', async () => {
+    const permitId = '33333333-3333-4333-8333-333333333333';
+    const input = { taskId, commandId, operationId: '44444444-4444-4444-8444-444444444444', proposalRevision: 1,
+      recipeHash: 'a'.repeat(64), effectiveHash: 'b'.repeat(64), controlEpoch: 2,
+      writerPermit: { taskId, writerGeneration: 2, leaseToken: 3, permitId, expiresAt: '2026-11-02T12:00:00.000Z' } };
+    const path = `/internal/agent-owner/tasks/${taskId}/commands/${commandId}/resolve-dispatch`;
+    const executeKey = { ...key, scopes: ['agent-owner:execute'], purposes: ['agent-owner:execute'] };
+    vi.stubEnv('LEARNING_SERVICE_URL', 'http://learning.test');
+    vi.stubEnv('SERVICE_CLIENT_AUTH_KEYS', JSON.stringify([executeKey]));
+    const fetcher = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      expect(verifyServiceAuthToken(headers.get('x-service-auth') ?? '', [executeKey], {
+        method: 'POST', path, body: input, requestId: commandId, purpose: 'agent-owner:execute',
+      })).not.toBeNull();
+      return new Response(JSON.stringify({ success: true, code: 200, message: 'ok', data: {
+        kind: 'NO_EFFECT_FENCED', taskId, commandId, expectedWriterPermit: input.writerPermit,
+        fencedThrough: { writerGeneration: 2, leaseToken: 3 },
+      }, trace_id: 'trace-1' }), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetcher);
+
+    await expect(new RemoteOwnerClient().resolveDispatch(input, { traceId: 'trace-1' })).resolves.toMatchObject({
+      kind: 'NO_EFFECT_FENCED', commandId, fencedThrough: { writerGeneration: 2, leaseToken: 3 },
+    });
     expect(fetcher).toHaveBeenCalledOnce();
   });
 

@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import type {
   RoadmapGroup,
   RoadmapImportance,
@@ -130,6 +131,7 @@ export interface PersonalRoadmapPreview {
   initialSelectedChoices: Record<string, string>;
   sourceRoadmapId?: string;
   sourceFingerprint?: string;
+  proposalId?: string;
   warnings: PersonalRoadmapWarning[];
   skillComposition?: CareerSkillComposition;
   unmapped?: { legacyRefKey: string; title: string; legacyPath?: string; resolution: 'UNMAPPED' }[];
@@ -138,7 +140,7 @@ export interface PersonalRoadmapPreview {
 export type PersonalRoadmapPreviewInput =
   | { mode: 'BLANK' }
   | { mode: 'SKILLS'; skills: CareerSkillSelection[] }
-  | { mode: 'CLONE'; sourceRoadmapId: string; selectedChoices?: Record<string, string> }
+  | { mode: 'CLONE'; sourceRoadmapId: string; selectedChoices?: Record<string, string>; originatingTurnId?: string }
   | { mode: 'LEGACY'; source: { kind: 'GOAL_PERSONAL_PATH' | 'KNOWLEDGE_PATH'; id: string } };
 
 export interface PersonalRoadmapCommandAck {
@@ -148,6 +150,36 @@ export interface PersonalRoadmapCommandAck {
   commandId: string;
   replayed: boolean;
 }
+
+export const personalRoadmapCommandAckSchema = z.object({
+  planId: z.string().uuid(),
+  revision: z.number().int().min(1).max(2_147_483_647),
+  progressRevision: z.number().int().min(0).max(2_147_483_647).optional(),
+  commandId: z.string().uuid(),
+  replayed: z.boolean(),
+}).strict();
+
+const cloneProposalBase = {
+  proposalId: z.string().uuid(),
+  expiresAt: z.string().datetime({ offset: true }),
+  originatingTurnId: z.string().uuid().optional(),
+};
+const cloneProposalReceiptSchema = z.discriminatedUnion('status', [
+  z.object({ status: z.literal('COMMITTED'), ack: personalRoadmapCommandAckSchema }).strict(),
+  z.object({ status: z.literal('UNKNOWN') }).strict(),
+]);
+export const personalRoadmapCloneProposalViewSchema = z.union([
+  z.object({ ...cloneProposalBase, status: z.literal('READY') }).strict(),
+  z.object({ ...cloneProposalBase, status: z.literal('CANCELLED') }).strict(),
+  z.object({ ...cloneProposalBase, status: z.literal('EXPIRED') }).strict(),
+  z.object({ ...cloneProposalBase, status: z.literal('CONFIRMED'), planId: z.string().uuid().optional(), receipt: cloneProposalReceiptSchema }).strict(),
+]).superRefine((proposal, context) => {
+  if (proposal.status === 'CONFIRMED' && proposal.receipt.status === 'COMMITTED'
+    && (!proposal.planId || proposal.receipt.ack.planId !== proposal.planId)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['receipt', 'ack', 'planId'], message: 'A committed proposal receipt must match its plan' });
+  }
+});
+export type PersonalRoadmapCloneProposalView = z.infer<typeof personalRoadmapCloneProposalViewSchema>;
 
 export interface PersonalRoadmapListQuery {
   status?: 'ACTIVE' | 'ARCHIVED';
@@ -223,23 +255,29 @@ export type PersonalRoadmapItemView = {
   reason: 'RETIRED' | 'MISSING';
 };
 
-export interface PersonalRoadmapCreateInput {
+interface PersonalRoadmapCreateInputBase {
   commandId: string;
   title: string;
-  mode: 'BLANK' | 'CLONE' | 'LEGACY' | 'SKILLS';
   skills?: CareerSkillSelection[];
   sourceRoadmapId?: string;
   selectedChoices?: Record<string, string>;
   sourceFingerprint?: string;
   expectedMapping?: PersonalRoadmapExpectedMapping;
   composition?: PersonalRoadmapCreateComposition;
-  legacy?: {
-    source: { kind: 'GOAL_PERSONAL_PATH' | 'KNOWLEDGE_PATH'; id: string };
-    mappings: { legacyRefKey: string; canonicalItemId: string }[];
-    includeHistoricalLinks: string[];
-    copyNotes?: boolean;
-  };
 }
+
+type PersonalRoadmapLegacyCreateInput = {
+  source: { kind: 'GOAL_PERSONAL_PATH' | 'KNOWLEDGE_PATH'; id: string };
+  mappings: { legacyRefKey: string; canonicalItemId: string }[];
+  includeHistoricalLinks: string[];
+  copyNotes?: boolean;
+};
+
+export type PersonalRoadmapCreateInput =
+  | (PersonalRoadmapCreateInputBase & { mode: 'BLANK'; proposalId?: never; legacy?: never })
+  | (PersonalRoadmapCreateInputBase & { mode: 'CLONE'; sourceRoadmapId: string; sourceFingerprint: string; proposalId: string; legacy?: never })
+  | (PersonalRoadmapCreateInputBase & { mode: 'LEGACY'; sourceFingerprint: string; legacy: PersonalRoadmapLegacyCreateInput; proposalId?: never })
+  | (PersonalRoadmapCreateInputBase & { mode: 'SKILLS'; sourceFingerprint: string; skills: CareerSkillSelection[]; sourceRoadmapId?: never; selectedChoices?: never; proposalId?: never; expectedMapping?: never; composition?: never; legacy?: never });
 
 export interface PersonalRoadmapCreateCanonicalItem {
   itemId: string;

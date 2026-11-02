@@ -28,6 +28,11 @@ describe('AI service contracts', () => {
     }
   });
 
+  it('rejects malformed route-bound consent version hashes', () => {
+    expect(aiCapabilityRequestSchema.safeParse({ ...request,
+      consent: { ...request.consent, profileVersion: 'part2-gemini-free-v1@not-a-hash' } }).success).toBe(false);
+  });
+
   it('rejects invalid UUIDs, request hashes, purpose names, and oversized inputs', () => {
     expect(aiCapabilityRequestSchema.safeParse({ ...request, requestId: 'not-a-uuid' }).success).toBe(false);
     expect(aiCapabilityRequestSchema.safeParse({ ...request, inputHash: 'wrong' }).success).toBe(false);

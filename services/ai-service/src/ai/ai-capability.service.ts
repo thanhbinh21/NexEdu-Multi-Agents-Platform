@@ -11,7 +11,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { capabilityScope, type GeminiModel, type ProviderProfile } from './ai-policy.js';
 import { AiProviderInputError, AiProviderRegistry, sanitizeCapabilityProfile, type ExtractedProviderResult, type PreparedProviderRequest } from './provider-registry.js';
 import { geminiQuotaPoolKey, geminiQuotaWindow, GeminiQuotaStoreUnavailableError, RedisGeminiQuotaStore,
-  type GeminiQuotaRecovery } from './gemini-quota.store.js';
+  type GeminiQuotaCapacityResult, type GeminiQuotaRecovery } from './gemini-quota.store.js';
 import { GeminiProviderError, GeminiProviderTransport } from '../providers/gemini-transport.js';
 
 const RESULT_TTL_MS = 60 * 60_000;
@@ -22,6 +22,7 @@ const BUSINESS_CODES: Record<string, { statusCode: number; message: string }> = 
   CONSENT_STALE: { statusCode: 409, message: 'Thông tin đồng ý AI đã thay đổi. Vui lòng tải lại trước khi tiếp tục.' },
   REQUEST_MISMATCH: { statusCode: 409, message: 'Mã yêu cầu đã được dùng cho nội dung khác.' },
   NOT_FOUND: { statusCode: 404, message: 'Không tìm thấy yêu cầu AI.' },
+  QUOTA_EXCEEDED: { statusCode: 429, message: 'AI tạm thời không khả dụng. Bạn vui lòng quay lại sau.' },
   UNAVAILABLE: { statusCode: 503, message: 'Dịch vụ AI hiện chưa sẵn sàng.' },
 };
 
@@ -36,7 +37,8 @@ export class AiCapabilityError extends Error {
   }
 }
 
-export type AiUsageProjection = { attemptIds: string[]; reservedUsdMicros: string; actualUsdMicros: string };
+export type AiUsageProjection = { attemptIds: string[]; reservedUsdMicros: string; actualUsdMicros: string;
+  generateDispatchState: 'NOT_SENT' | 'SENT' | 'UNKNOWN' };
 
 type Authority = { generation: number; state: 'ACTIVE' | 'DRAINING' | 'FROZEN' };
 type AttemptPhase = 'COUNT_TOKENS' | 'GENERATE';
@@ -210,16 +212,28 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     if (scopes && !scopes.includes(capabilityScope(parsed.data))) throw new AiCapabilityError('FORBIDDEN');
     const authority = await this.authority();
     let profile = this.registry.getCapabilityProfile(parsed.data, authority?.state === 'ACTIVE');
-    if (profile.enabled && !(await this.quota.isAvailable())) profile = { ...profile, enabled: false };
+    if (profile.enabled && await this.capacityAvailability(profile) !== 'AVAILABLE') profile = { ...profile, enabled: false };
     return sanitizeCapabilityProfile(profile);
+  }
+
+  async assertCapabilityAvailable(capabilityValue: string, scopes?: readonly string[]): Promise<void> {
+    const parsed = aiCapabilitySchema.safeParse(capabilityValue);
+    if (!parsed.success) throw new AiCapabilityError('INVALID_INPUT');
+    if (scopes && !scopes.includes(capabilityScope(parsed.data))) throw new AiCapabilityError('FORBIDDEN');
+    const authority = await this.authority();
+    if (!authority || authority.state !== 'ACTIVE') throw new AiCapabilityError('UNAVAILABLE');
+    const profile = this.registry.getCapabilityProfile(parsed.data, true);
+    if (!profile.enabled) throw new AiCapabilityError('UNAVAILABLE');
+    const status = await this.capacityAvailability(profile);
+    if (status === 'QUOTA_EXCEEDED') throw new AiCapabilityError('QUOTA_EXCEEDED');
+    if (status !== 'AVAILABLE') throw new AiCapabilityError('UNAVAILABLE');
   }
 
   async getRuntimeCapabilities() {
     const authority = await this.authority();
     let profiles = this.registry.getAllCapabilityProfiles(authority?.state === 'ACTIVE');
-    if (profiles.some((profile) => profile.enabled) && !(await this.quota.isAvailable())) {
-      profiles = profiles.map((profile) => profile.enabled ? { ...profile, enabled: false } : profile);
-    }
+    profiles = await Promise.all(profiles.map(async (profile) => profile.enabled
+      && await this.capacityAvailability(profile) !== 'AVAILABLE' ? { ...profile, enabled: false } : profile));
     return { providerDispatchEnabled: profiles.some((profile) => profile.enabled),
       capabilities: profiles.map(sanitizeCapabilityProfile) };
   }
@@ -251,6 +265,9 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
         if (error instanceof AiProviderInputError) throw new AiCapabilityError(error.code === 'POLICY_DENIED' ? 'FORBIDDEN' : 'INVALID_INPUT');
         throw new AiCapabilityError('INVALID_INPUT');
       }
+      const capacity = await this.capacityAvailability(profile);
+      if (capacity === 'QUOTA_EXCEEDED') throw new AiCapabilityError('QUOTA_EXCEEDED');
+      if (capacity !== 'AVAILABLE') throw new AiCapabilityError('UNAVAILABLE');
     }
     const now = new Date(this.now());
     const row = await this.createRequest(callerService, request, payloadHash, profile, authority, now, actorHash);
@@ -288,11 +305,16 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     const attempts = await this.prisma.aiProviderAttempt.findMany({ where: { requestRowId: row.id } });
     let reserved = 0n;
     let actual = 0n;
+    const generateAttempts = attempts.filter((attempt) => attempt.phase === 'GENERATE');
+    const generateDispatchState: AiUsageProjection['generateDispatchState'] = generateAttempts.some((attempt) =>
+      ['DISPATCHING', 'UNKNOWN'].includes(attempt.dispatchState)) ? 'UNKNOWN'
+      : generateAttempts.some((attempt) => attempt.dispatchState === 'SETTLED') ? 'SENT' : 'NOT_SENT';
     for (const attempt of attempts) {
       if (attempt.phase === 'GENERATE' && ['RESERVED', 'DISPATCHING', 'UNKNOWN'].includes(attempt.dispatchState)) reserved += attempt.reservedUsdMicros;
       if (attempt.phase === 'GENERATE' && attempt.dispatchState === 'SETTLED' && attempt.observedUsdMicros !== null) actual += attempt.observedUsdMicros;
     }
-    return { attemptIds: attempts.map((attempt) => attempt.attemptId), reservedUsdMicros: reserved.toString(), actualUsdMicros: actual.toString() };
+    return { attemptIds: attempts.map((attempt) => attempt.attemptId), reservedUsdMicros: reserved.toString(),
+      actualUsdMicros: actual.toString(), generateDispatchState };
   }
 
   private assertCaller(callerService: string, request: AiCapabilityRequest, scopes: readonly string[]): void {
@@ -472,6 +494,80 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  private async capacityAvailability(profile: ProviderProfile): Promise<'AVAILABLE' | 'QUOTA_EXCEEDED' | 'UNAVAILABLE'> {
+    if (!profile.enabled || !profile.projectId || !profile.model || !profile.limits) return 'UNAVAILABLE';
+    try {
+      const nowMs = this.now();
+      const pool = geminiQuotaPoolKey(profile.projectId, profile.model as GeminiModel);
+      const window = geminiQuotaWindow(nowMs);
+      const authority = await this.prisma.aiRuntimeAuthority.findUnique({ where: { id: 'ai' },
+        select: { generation: true, quotaCheckpoint: true } });
+      if (!authority) return 'UNAVAILABLE';
+      const checkpoint = parseQuotaCheckpoint(authority.quotaCheckpoint);
+      const entry = checkpoint.pools[pool];
+      if (entry?.pacificDay === window.pacificDay && entry.source === 'HOLD') return 'UNAVAILABLE';
+
+      const quota: GeminiQuotaCapacityResult = await this.quota.inspectCapacity({ projectId: profile.projectId,
+        model: profile.model as GeminiModel, limits: profile.limits, nowMs,
+        recover: () => this.readQuotaRecovery(pool, window) });
+      if (!quota.available) return quota.reason === 'UNAVAILABLE' ? 'UNAVAILABLE' : 'QUOTA_EXCEEDED';
+
+      const day = utcDay(new Date(nowMs));
+      const scopes: ScopeLimit[] = [
+        { scopeKey: `global:${profile.pricing.version}`, limit: profile.pricing.globalDailyUsdMicros },
+        { scopeKey: `project:${profile.projectId}:${profile.model}:${profile.pricing.version}`, limit: profile.pricing.projectDailyUsdMicros },
+      ];
+      for (const scope of scopes) {
+        const usage = await this.prisma.aiProviderDailyUsage.findUnique({ where: { scopeKey_day: { scopeKey: scope.scopeKey, day } },
+          select: { actualUsdMicros: true, reservedUsdMicros: true } });
+        if (usage && usage.actualUsdMicros + usage.reservedUsdMicros >= scope.limit) return 'QUOTA_EXCEEDED';
+      }
+      return 'AVAILABLE';
+    } catch { return 'UNAVAILABLE'; }
+  }
+
+  private async readQuotaRecovery(pool: string, window: ReturnType<typeof geminiQuotaWindow>): Promise<GeminiQuotaRecovery | null> {
+    return this.prisma.$transaction(async (tx) => {
+      const authority = await tx.aiRuntimeAuthority.findUnique({ where: { id: 'ai' }, select: { generation: true, quotaCheckpoint: true } });
+      if (!authority) return null;
+      const checkpoint = parseQuotaCheckpoint(authority.quotaCheckpoint);
+      let entry = checkpoint.pools[pool];
+      if (!entry) return null;
+      if (entry.pacificDay !== window.pacificDay) {
+        entry = { pacificDay: window.pacificDay, minuteWindow: window.minuteWindow, dayRequests: 0, minuteRequests: 0, minuteTokens: 0,
+          source: 'FRESH_DAY', generation: 0, capturedAt: new Date(this.now()).toISOString() };
+      } else if (entry.source === 'HOLD') return null;
+      return this.quotaRecoveryFromAttempts(tx, pool, window, entry);
+    });
+  }
+
+  private async quotaRecoveryFromAttempts(tx: Prisma.TransactionClient, pool: string, window: ReturnType<typeof geminiQuotaWindow>,
+    entry: QuotaCheckpointEntry): Promise<GeminiQuotaRecovery> {
+    const attempts = await tx.aiProviderAttempt.findMany({ where: { quotaPool: pool, quotaPacificDay: window.pacificDay,
+      OR: [{ dispatchState: { in: ['RESERVED', 'DISPATCHING', 'SETTLED', 'UNKNOWN'] } },
+        { dispatchState: 'NOT_SENT', outcome: 'QUOTA_PENDING' }] }, select: {
+      attemptId: true, phase: true, dispatchState: true, quotaMinuteWindow: true, reservedInputTokens: true,
+      reservedOutputTokens: true, outcome: true, settledAt: true,
+      request: { select: { dispatchGeneration: true } },
+    } }) as Array<any>;
+    const counted = attempts.filter((attempt) => entry.source !== 'CUTOVER'
+      || attempt.request?.dispatchGeneration >= entry.generation || attempt.dispatchState !== 'SETTLED');
+    const minuteAttempts = counted.filter((attempt) => attempt.quotaMinuteWindow === BigInt(window.minuteWindow));
+    let cooldownUntil = 0;
+    for (const attempt of counted) {
+      const encoded = typeof attempt.outcome === 'string' ? /COOLDOWN_UNTIL_(\d+)/u.exec(attempt.outcome) : null;
+      if (encoded) cooldownUntil = Math.max(cooldownUntil, Number(encoded[1]));
+    }
+    const anchorDay = entry.source === 'CUTOVER' ? entry.dayRequests : 0;
+    const anchorMinute = entry.source === 'CUTOVER' && entry.minuteWindow === window.minuteWindow ? entry.minuteRequests : 0;
+    const anchorTokens = entry.source === 'CUTOVER' && entry.minuteWindow === window.minuteWindow ? entry.minuteTokens : 0;
+    return { dayRequests: anchorDay + counted.length,
+      minuteRequests: anchorMinute + minuteAttempts.length,
+      minuteTokens: anchorTokens + minuteAttempts.reduce((sum, attempt) => sum + (attempt.phase === 'GENERATE'
+        ? (attempt.reservedInputTokens ?? 0) : 0), 0),
+      cooldownUntil, attemptIds: counted.map((attempt) => attempt.attemptId) };
+  }
+
   private async recoverQuota(pool: string, window: ReturnType<typeof geminiQuotaWindow>): Promise<GeminiQuotaRecovery | null> {
     return this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM ai_runtime_authorities WHERE id = 'ai' FOR UPDATE`;
@@ -492,30 +588,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
         checkpoint.pools[pool] = entry;
         await tx.aiRuntimeAuthority.update({ where: { id: 'ai' }, data: { quotaCheckpoint: checkpoint as Prisma.InputJsonValue } });
       } else if (entry.source === 'HOLD') return null;
-
-      const attempts = await tx.aiProviderAttempt.findMany({ where: { quotaPool: pool, quotaPacificDay: window.pacificDay,
-        OR: [{ dispatchState: { in: ['RESERVED', 'DISPATCHING', 'SETTLED', 'UNKNOWN'] } },
-          { dispatchState: 'NOT_SENT', outcome: 'QUOTA_PENDING' }] }, select: {
-        attemptId: true, phase: true, dispatchState: true, quotaMinuteWindow: true, reservedInputTokens: true,
-        reservedOutputTokens: true, outcome: true, settledAt: true,
-        request: { select: { dispatchGeneration: true } },
-      } }) as Array<any>;
-      const counted = attempts.filter((attempt) => entry.source !== 'CUTOVER'
-        || attempt.request?.dispatchGeneration >= entry.generation || attempt.dispatchState !== 'SETTLED');
-      const minuteAttempts = counted.filter((attempt) => attempt.quotaMinuteWindow === BigInt(window.minuteWindow));
-      let cooldownUntil = 0;
-      for (const attempt of counted) {
-        const encoded = typeof attempt.outcome === 'string' ? /COOLDOWN_UNTIL_(\d+)/u.exec(attempt.outcome) : null;
-        if (encoded) cooldownUntil = Math.max(cooldownUntil, Number(encoded[1]));
-      }
-      const anchorDay = entry.source === 'CUTOVER' ? entry.dayRequests : 0;
-      const anchorMinute = entry.source === 'CUTOVER' && entry.minuteWindow === window.minuteWindow ? entry.minuteRequests : 0;
-      const anchorTokens = entry.source === 'CUTOVER' && entry.minuteWindow === window.minuteWindow ? entry.minuteTokens : 0;
-      return { dayRequests: anchorDay + counted.length,
-        minuteRequests: anchorMinute + minuteAttempts.length,
-        minuteTokens: anchorTokens + minuteAttempts.reduce((sum, attempt) => sum + (attempt.phase === 'GENERATE'
-          ? (attempt.reservedInputTokens ?? 0) : 0), 0),
-        cooldownUntil, attemptIds: counted.map((attempt) => attempt.attemptId) };
+      return this.quotaRecoveryFromAttempts(tx, pool, window, entry);
     });
   }
 
