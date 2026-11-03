@@ -73,6 +73,7 @@ export default function LessonPage() {
   const origin = normalizeReturnIntent(searchParams.get('returnTo'));
   const requestedCreatorResourceKey = searchParams.get('creatorResourceKey');
   const requestedCreatorVersionId = searchParams.get('creatorVersionId');
+  const isCreatorPathPreview = searchParams.get('creatorPathPreview') === '1';
   const creatorPathId = searchParams.get('creatorPathId') || undefined;
   const rawCreatorPathRevision = searchParams.get('creatorPathRevision');
   const creatorPathRevision = rawCreatorPathRevision !== null && /^\d{1,10}$/.test(rawCreatorPathRevision)
@@ -416,7 +417,7 @@ export default function LessonPage() {
     : origin || (data?.course.slug
       ? `/courses/${encodeURIComponent(data.course.slug)}?readerReturnFocus=1`
       : '/creator-paths');
-  const creatorPathNavigation = creatorPathContext?.manifest
+  const creatorPathNavigation = isCreatorPathPreview ? null : creatorPathContext?.manifest
     ? resolveCreatorPathManifestReaderNavigation(
       creatorPathContext.manifest,
       courseId,
@@ -427,14 +428,14 @@ export default function LessonPage() {
       ? resolveCreatorPathReaderNavigation(creatorPathContext.data, courseId, creatorPathReturnContext, creatorPathContext.ownedContentVersions)
       : null;
   const hasCreatorPathNavigation = creatorPathNavigation !== null;
-  const previousNavigation: CreatorPathReaderNavigationEntry | null = hasCreatorPathNavigation
+  const previousNavigation: CreatorPathReaderNavigationEntry | null = isCreatorPathPreview ? null : hasCreatorPathNavigation
     ? creatorPathNavigation.previous
     : lessonMeta.prev ? {
       contentId: courseId,
       title: lessonMeta.prev.title,
       href: withNestedReturnIntent(`/learn/${courseId}/lesson/${lessonMeta.prev.id}`, origin),
     } : null;
-  const nextNavigation: CreatorPathReaderNavigationEntry | null = hasCreatorPathNavigation
+  const nextNavigation: CreatorPathReaderNavigationEntry | null = isCreatorPathPreview ? null : hasCreatorPathNavigation
     ? creatorPathNavigation.next
     : lessonMeta.next ? {
       contentId: courseId,
