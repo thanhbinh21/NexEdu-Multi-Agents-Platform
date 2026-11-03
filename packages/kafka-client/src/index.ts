@@ -263,7 +263,8 @@ export const CompletionDecidedSchema = z.object({
   evaluated_at: z.string().datetime(),
 });
 
-export const CertificateIssuedSchema = z.object({
+const CourseCertificateIssuedSchema = z.object({
+  certificate_type: z.literal('COURSE').optional(),
   certificate_number: z.string().min(1),
   user_id: z.string().min(1),
   course_id: z.string().uuid(),
@@ -272,6 +273,23 @@ export const CertificateIssuedSchema = z.object({
   completion_decision_id: z.string().uuid(),
   issued_at: z.string().datetime(),
 });
+
+const CreatorPathCertificateIssuedSchema = z.object({
+  certificate_type: z.literal('CREATOR_PATH'),
+  certificate_number: z.string().min(1),
+  user_id: z.string().min(1),
+  creator_path_id: z.string().min(1),
+  creator_path_revision: z.number().int().positive(),
+  creator_path_title: z.string().trim().min(1).max(300),
+  creator_path_enrollment_manifest_id: z.string().uuid(),
+  completion_evidence_hash: z.string().min(1),
+  issued_at: z.string().datetime(),
+});
+
+export const CertificateIssuedSchema = z.union([
+  CourseCertificateIssuedSchema,
+  CreatorPathCertificateIssuedSchema,
+]);
 
 export const QaQuestionCreatedSchema = z.object({
   question_id: z.string().min(1),
@@ -423,7 +441,8 @@ export interface CompletionDecidedEvent {
   evaluated_at: string;
 }
 
-export interface CertificateIssuedEvent {
+export interface CourseCertificateIssuedEvent {
+  certificate_type?: 'COURSE';
   certificate_number: string;
   user_id: string;
   course_id: string;
@@ -432,6 +451,20 @@ export interface CertificateIssuedEvent {
   completion_decision_id: string;
   issued_at: string;
 }
+
+export interface CreatorPathCertificateIssuedEvent {
+  certificate_type: 'CREATOR_PATH';
+  certificate_number: string;
+  user_id: string;
+  creator_path_id: string;
+  creator_path_revision: number;
+  creator_path_title: string;
+  creator_path_enrollment_manifest_id: string;
+  completion_evidence_hash: string;
+  issued_at: string;
+}
+
+export type CertificateIssuedEvent = CourseCertificateIssuedEvent | CreatorPathCertificateIssuedEvent;
 
 export interface QaQuestionCreatedEvent {
   question_id: string;

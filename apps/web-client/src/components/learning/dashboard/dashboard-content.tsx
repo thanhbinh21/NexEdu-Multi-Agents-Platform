@@ -6,6 +6,7 @@ import { RoadmapContinueLearning } from '@/components/dashboard/roadmap-continue
 import { PageHeader } from '@/components/ui/page-header';
 import { useAppSelector } from '@/lib/redux/hooks';
 import { PersonalRoadmapContinue } from '@/components/dashboard/personal-roadmap-continue';
+import { CreatorPathsDashboardSection } from '@/components/learning/dashboard/creator-paths-dashboard-section';
 
 export function DashboardContent({ view = 'overview' }: { view?: 'overview' | 'activity' }) {
   const { user } = useAppSelector((state) => state.auth);
@@ -21,7 +22,7 @@ export function DashboardContent({ view = 'overview' }: { view?: 'overview' | 'a
         title={isActivity ? 'Tiến trình & hoạt động' : `Xin chào, ${user.name}`}
         description={isActivity
           ? 'Vị trí học đã lưu, cập nhật gần nhất và lịch sử học trước đây.'
-          : 'Tiếp tục roadmap đang học hoặc mở lộ trình cá nhân đã lưu.'}
+          : 'Tiếp tục roadmap đang học, lộ trình cá nhân hoặc Lộ trình Creator đã mở khóa.'}
         variant="workspace"
       />
       {isActivity ? (
@@ -30,6 +31,7 @@ export function DashboardContent({ view = 'overview' }: { view?: 'overview' | 'a
         <>
           <RoadmapContinueLearning />
           <PersonalRoadmapContinue />
+          <CreatorPathsDashboardSection userId={user.id} />
         </>
       )}
     </div>

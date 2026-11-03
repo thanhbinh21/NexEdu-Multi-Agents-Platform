@@ -4,7 +4,18 @@ import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { Loader2, Clock3, PlayCircle, BookOpen, CheckCircle2, ChevronLeft, ChevronRight, Keyboard, ListChecks, X } from 'lucide-react';
-import { completeLessonAction, getEnrollmentStatusAction, getLearnDataAction, getLearnerCreatorPathManifestAction, getMediaDeliveryAction, type LearnerTranscriptDto, type LearnDataDto, type LearnLessonDto } from '@/app/actions/learning';
+import {
+  completeLessonAction,
+  getEnrollmentStatusAction,
+  getLearnDataAction,
+  getLearnerCreatorPathManifestAction,
+  getMyLearnerCreatorPathManifestsAction,
+  getMediaDeliveryAction,
+  type LearnerCreatorPathManifestDto,
+  type LearnerTranscriptDto,
+  type LearnDataDto,
+  type LearnLessonDto,
+} from '@/app/actions/learning';
 import { creatorAllowsDedicatedQa } from '@lms/types';
 import { VideoPlayer } from '@/components/learning/lesson/video-player';
 import { AssessmentPanel } from '@/components/learning/lesson/assessment-panel';
@@ -24,6 +35,7 @@ import {
   parseCreatorPathReturnContext,
   getCreatorPathReaderEntitlementCandidates,
   resolveCreatorPathReaderNavigation,
+  resolveCreatorPathManifestReaderNavigation,
   type CreatorPathReaderNavigationEntry,
 } from '@/lib/creator/creator-path-reader-navigation';
 import { getPublicCreatorLearningPathAction } from '@/app/actions/creator-learning-path';
@@ -79,9 +91,10 @@ export default function LessonPage() {
   const [mediaDelivery, setMediaDelivery] = useState<MediaDeliveryState>({ key: '', status: 'loading' });
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [creatorPathContext, setCreatorPathContext] = useState<{
-    slug: string;
-    data: Awaited<ReturnType<typeof getPublicCreatorLearningPathAction>>['data'];
+    slug?: string;
+    data: Awaited<ReturnType<typeof getPublicCreatorLearningPathAction>>['data'] | null;
     ownedContentVersions: Record<string, string | null>;
+    manifest?: LearnerCreatorPathManifestDto;
     pathId?: string;
     pathRevision?: number;
     learningMode?: 'FREE' | 'SEQUENTIAL';
@@ -102,44 +115,73 @@ export default function LessonPage() {
 
   useEffect(() => {
     const context = parseCreatorPathReturnContext(origin);
+    const pathId = context?.pathId ?? creatorPathId;
+    const pathRevision = context?.pathRevision ?? creatorPathRevision;
     setCreatorPathContext(null);
-    if (!context) return;
+    if (!context && !pathId && !requestedCreatorVersionId) return;
 
     let active = true;
     void (async () => {
-      const result = await getPublicCreatorLearningPathAction(context.slug);
+      const [pathResult, manifestResult, manifestsResult] = await Promise.all([
+        context ? getPublicCreatorLearningPathAction(context.slug).catch(() => null) : Promise.resolve(null),
+        pathId ? getLearnerCreatorPathManifestAction(pathId, pathRevision).catch(() => null) : Promise.resolve(null),
+        !pathId && requestedCreatorVersionId
+          ? getMyLearnerCreatorPathManifestsAction(userId).catch(() => null)
+          : Promise.resolve(null),
+      ]);
       if (!active) return;
-      if (!result.success || !result.data || result.data.schemaVersion !== 2) {
+      const publicPath = pathResult?.success && pathResult.data?.schemaVersion === 2 ? pathResult.data : null;
+      const explicitManifest = manifestResult?.success && manifestResult.data ? manifestResult.data : null;
+      const matchingManifests = !explicitManifest && manifestsResult?.success && manifestsResult.data && requestedCreatorVersionId
+        ? manifestsResult.data.filter((candidate) => {
+          if (context?.pathId && candidate.pathId !== context.pathId) return false;
+          if (context?.pathRevision !== undefined && candidate.pathRevision !== context.pathRevision) return false;
+          if (context?.slug && candidate.pathSlug && candidate.pathSlug !== context.slug) return false;
+          if (!candidate.contentOrder.includes(courseId)) return false;
+          const entries = Array.isArray(candidate.manifest.entries) ? candidate.manifest.entries : [];
+          return entries.some((value) => value && typeof value === 'object' && !Array.isArray(value)
+            && (value as Record<string, unknown>).contentId === courseId
+            && (value as Record<string, unknown>).learnedCourseVersionId === requestedCreatorVersionId);
+        })
+        : [];
+      const manifest = explicitManifest ?? (matchingManifests.length === 1 ? matchingManifests[0] : null);
+      if (!publicPath && !manifest) {
         setCreatorPathContext(null);
         return;
       }
-      const candidates = getCreatorPathReaderEntitlementCandidates(result.data, courseId);
+      const candidates = !manifest && publicPath ? getCreatorPathReaderEntitlementCandidates(publicPath, courseId) : [];
       const access = await Promise.all(candidates.map(async (candidate) => {
         const status = await getEnrollmentStatusAction(candidate.contentId);
         return [candidate.contentId, status.success && status.data?.enrolled
           ? status.data.courseVersionId
           : null] as const;
       }));
-      const manifest = context.pathId
-        ? await getLearnerCreatorPathManifestAction(context.pathId, context.pathRevision)
-        : null;
       if (active) setCreatorPathContext({
-        slug: context.slug,
-        data: result.data,
-        ownedContentVersions: Object.fromEntries(access),
-        ...(manifest?.success && manifest.data ? {
-          pathId: manifest.data.pathId,
-          pathRevision: manifest.data.pathRevision,
-          learningMode: manifest.data.learningMode,
-          contentOrder: manifest.data.contentOrder,
-          unlockedContentIds: manifest.data.unlockedContentIds,
+        slug: context?.slug ?? publicPath?.slug,
+        data: publicPath,
+        manifest: manifest ?? undefined,
+        ownedContentVersions: manifest
+          ? Object.fromEntries((Array.isArray(manifest.manifest.entries) ? manifest.manifest.entries : []).flatMap((value) => {
+            if (!value || typeof value !== 'object' || Array.isArray(value)) return [];
+            const entry = value as Record<string, unknown>;
+            return typeof entry.contentId === 'string' && typeof entry.learnedCourseVersionId === 'string'
+              ? [[entry.contentId, entry.learnedCourseVersionId] as const]
+              : [];
+          }))
+          : Object.fromEntries(access),
+        ...(manifest ? {
+          pathId: manifest.pathId,
+          pathRevision: manifest.pathRevision,
+          learningMode: manifest.learningMode,
+          contentOrder: manifest.contentOrder,
+          unlockedContentIds: manifest.unlockedContentIds,
         } : {}),
       });
     })().catch(() => {
       if (active) setCreatorPathContext(null);
     });
     return () => { active = false; };
-  }, [courseId, origin]);
+  }, [courseId, creatorPathId, creatorPathRevision, origin, requestedCreatorVersionId, userId]);
 
   const fetchData = useCallback(async () => {
     const requestId = ++loadRequestId.current;
@@ -177,6 +219,8 @@ export default function LessonPage() {
       if (creatorEntry.status === 'redirect' && creatorEntry.lessonId !== normalizedLessonId) {
         const query = new URLSearchParams({ creatorVersionId: requestedCreatorVersionId! });
         if (requestedCreatorResourceKey) query.set('creatorResourceKey', requestedCreatorResourceKey);
+        if (creatorPathId) query.set('creatorPathId', creatorPathId);
+        if (creatorPathRevision !== undefined) query.set('creatorPathRevision', String(creatorPathRevision));
         router.replace(withNestedReturnIntent(`/learn/${courseId}/lesson/${encodeURIComponent(creatorEntry.lessonId)}?${query.toString()}`, origin));
         return;
       }
@@ -348,9 +392,40 @@ export default function LessonPage() {
   }, [data, lesson]);
 
   const creatorPathReturnContext = parseCreatorPathReturnContext(origin);
-  const creatorPathNavigation = creatorPathContext?.data && creatorPathReturnContext?.slug === creatorPathContext.slug
-    ? resolveCreatorPathReaderNavigation(creatorPathContext.data, courseId, creatorPathReturnContext, creatorPathContext.ownedContentVersions)
-    : null;
+  const isCreatorPathLearning = Boolean(
+    requestedCreatorVersionId
+    || creatorPathContext?.manifest
+    || creatorPathReturnContext
+    || data?.course.creatorResourceKind === 'CONTENT'
+    || data?.course.creatorContentDocument
+    || data?.course.creatorContent?.format === 'SINGLE_VIDEO',
+  );
+  const manifest = creatorPathContext?.manifest;
+  const inferredCreatorPathHref = manifest?.pathSlug
+    ? `/creator-paths/${encodeURIComponent(manifest.pathSlug)}?${new URLSearchParams({
+      view: 'sections',
+      pathId: manifest.pathId,
+      revision: String(manifest.pathRevision),
+    }).toString()}`
+    : '/dashboard/creator-paths';
+  const creatorPathReturnHref = creatorPathReturnContext && origin
+    ? origin
+    : inferredCreatorPathHref;
+  const readerReturnHref = isCreatorPathLearning
+    ? creatorPathReturnHref
+    : origin || (data?.course.slug
+      ? `/courses/${encodeURIComponent(data.course.slug)}?readerReturnFocus=1`
+      : '/creator-paths');
+  const creatorPathNavigation = creatorPathContext?.manifest
+    ? resolveCreatorPathManifestReaderNavigation(
+      creatorPathContext.manifest,
+      courseId,
+      origin || '/dashboard/creator-paths',
+      creatorPathContext.data,
+    )
+    : creatorPathReturnContext && creatorPathContext?.data && creatorPathReturnContext.slug === creatorPathContext.slug
+      ? resolveCreatorPathReaderNavigation(creatorPathContext.data, courseId, creatorPathReturnContext, creatorPathContext.ownedContentVersions)
+      : null;
   const hasCreatorPathNavigation = creatorPathNavigation !== null;
   const previousNavigation: CreatorPathReaderNavigationEntry | null = hasCreatorPathNavigation
     ? creatorPathNavigation.previous
@@ -373,14 +448,7 @@ export default function LessonPage() {
     && !creatorPathContext.unlockedContentIds.includes(nextNavigation.contentId),
   );
 
-  const closeContentReader = () => {
-    const fallback = data?.course.slug
-      ? creatorPathReturnContext
-        ? `/creator-paths/${encodeURIComponent(creatorPathReturnContext.slug)}`
-        : `/courses/${encodeURIComponent(data.course.slug)}?readerReturnFocus=1`
-      : '/creator-paths';
-    router.push(origin || fallback);
-  };
+  const closeContentReader = () => router.push(readerReturnHref);
 
   if (loading && data && lesson) {
     const nextLesson = data.chapters.flatMap((chapter) => chapter.lessons).find((item) => item.id === normalizedLessonId);
@@ -755,10 +823,8 @@ export default function LessonPage() {
               ) : null}
               {isCompleted && !nextNavigation && (
                 <Button asChild className="h-auto rounded-xl px-4 py-3 text-xs font-semibold shadow-md shadow-primary/20">
-                  <Link href={origin || (creatorPathReturnContext
-                    ? `/creator-paths/${encodeURIComponent(creatorPathReturnContext.slug)}`
-                    : withNestedReturnIntent(`/courses/${encodeURIComponent(data.course.slug)}`, null))}>
-                    {hasCreatorPathNavigation ? 'Về lộ trình' : 'Về danh sách'}
+                  <Link href={readerReturnHref}>
+                    {isCreatorPathLearning ? 'Về lộ trình Creator' : 'Về danh sách'}
                   </Link>
                 </Button>
               )}

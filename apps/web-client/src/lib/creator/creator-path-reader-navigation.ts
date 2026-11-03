@@ -27,6 +27,17 @@ export type CreatorPathReaderNavigation = {
   next: CreatorPathReaderNavigationEntry | null;
 };
 
+type LearnerCreatorPathSnapshot = {
+  pathId: string;
+  pathRevision: number;
+  contentOrder: string[];
+  manifest: Record<string, unknown>;
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 export function parseCreatorPathReturnContext(returnTo: string | null): CreatorPathReturnContext | null {
   if (!returnTo || returnTo.length > 2_048) return null;
 
@@ -144,6 +155,67 @@ export function resolveCreatorPathReaderNavigation(
   return {
     previous: entries[currentIndex - 1] ?? null,
     next: entries[currentIndex + 1] ?? null,
+  };
+}
+
+export function resolveCreatorPathManifestReaderNavigation(
+  snapshot: LearnerCreatorPathSnapshot,
+  currentContentId: string,
+  returnTo: string,
+  publicPath?: CreatorLearningPathPublicDto | null,
+): CreatorPathReaderNavigation | null {
+  if (!/^[0-9a-f-]{36}$/i.test(snapshot.pathId)
+    || !Number.isSafeInteger(snapshot.pathRevision)
+    || snapshot.pathRevision < 0
+    || snapshot.contentOrder.length === 0
+    || snapshot.contentOrder.length > 200
+    || new Set(snapshot.contentOrder).size !== snapshot.contentOrder.length) return null;
+
+  const currentIndex = snapshot.contentOrder.indexOf(currentContentId);
+  if (currentIndex < 0) return null;
+
+  const rawEntries = snapshot.manifest.entries;
+  if (!Array.isArray(rawEntries)) return null;
+  const learnedVersions = new Map(rawEntries.flatMap((value) => {
+    if (!isRecord(value) || typeof value.contentId !== 'string' || typeof value.learnedCourseVersionId !== 'string') return [];
+    return [[value.contentId, value.learnedCourseVersionId] as const];
+  }));
+  const titles = new Map((publicPath?.stages ?? []).flatMap((stage) => stage.entries.flatMap((entry) =>
+    entry.kind === 'CONTENT' && entry.contentId && entry.title
+      ? [[entry.contentId, entry.title] as const]
+      : [],
+  )));
+
+  let safeReturnTo = '/dashboard/creator-paths';
+  try {
+    const parsedReturnTo = new URL(returnTo, CREATOR_PATH_ORIGIN);
+    if (parsedReturnTo.origin === CREATOR_PATH_ORIGIN) {
+      safeReturnTo = `${parsedReturnTo.pathname}${parsedReturnTo.search}${parsedReturnTo.hash}`;
+    }
+  } catch {
+    // Keep the owned Creator Path library as the safe fallback.
+  }
+
+  const toNavigationEntry = (index: number): CreatorPathReaderNavigationEntry | null => {
+    const contentId = snapshot.contentOrder[index];
+    const courseVersionId = learnedVersions.get(contentId);
+    if (!courseVersionId) return null;
+
+    const href = new URL(`/learn/${encodeURIComponent(contentId)}`, CREATOR_PATH_ORIGIN);
+    href.searchParams.set('creatorVersionId', courseVersionId);
+    href.searchParams.set('creatorPathId', snapshot.pathId);
+    href.searchParams.set('creatorPathRevision', String(snapshot.pathRevision));
+    href.searchParams.set('returnTo', safeReturnTo);
+    return {
+      contentId,
+      title: titles.get(contentId) || `Bài học ${index + 1}`,
+      href: `${href.pathname}${href.search}${href.hash}`,
+    };
+  };
+
+  return {
+    previous: currentIndex > 0 ? toNavigationEntry(currentIndex - 1) : null,
+    next: currentIndex < snapshot.contentOrder.length - 1 ? toNavigationEntry(currentIndex + 1) : null,
   };
 }
 

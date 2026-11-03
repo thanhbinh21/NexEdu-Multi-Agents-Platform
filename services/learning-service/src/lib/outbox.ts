@@ -57,7 +57,12 @@ function expectedOutboxIdentity(topic: string, data: any): { eventKey: string; d
     : topic === TOPICS.COMPLETION_DECIDED
       ? { eventKey: data.enrollment_id, id: data.decision_fingerprint }
       : topic === TOPICS.CERTIFICATE_ISSUED
-        ? { eventKey: data.enrollment_id, id: data.certificate_number }
+        ? {
+          eventKey: data.certificate_type === 'CREATOR_PATH'
+            ? data.creator_path_enrollment_manifest_id
+            : data.enrollment_id,
+          id: data.certificate_number,
+        }
         : topic === TOPICS.QA_QUESTION_CREATED
           ? { eventKey: data.recipient_user_id, id: data.question_id }
           : topic === TOPICS.QA_ANSWER_CREATED
@@ -189,10 +194,14 @@ export function enqueueCertificateIssuedOutbox(
     tx,
     TOPICS.CERTIFICATE_ISSUED,
     `learning.certificate.issued.v1:${data.certificate_number}`,
-    data.enrollment_id,
+    data.certificate_type === 'CREATOR_PATH'
+      ? data.creator_path_enrollment_manifest_id
+      : data.enrollment_id,
     data as unknown as Prisma.InputJsonValue,
     traceId,
-    data.completion_decision_id,
+    data.certificate_type === 'CREATOR_PATH'
+      ? data.completion_evidence_hash
+      : data.completion_decision_id,
   );
 }
 

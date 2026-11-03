@@ -57,6 +57,11 @@ enum CertificateStatus {
   SUPERSEDED
 }
 
+enum CertificateType {
+  COURSE
+  CREATOR_PATH
+}
+
 // ─── Models ───────────────────────────────────────────────────────────────────
 
 // Enrollment — source of truth cho access control
@@ -123,6 +128,8 @@ model CreatorPathEnrollmentManifest {
   sourceOrderId   String?  @unique @map("source_order_id")
   manifest        Json     @db.JsonB
   createdAt       DateTime @default(now()) @map("created_at")
+
+  certificates Certificate[]
 
   @@index([userId, createdAt(sort: Desc)])
   @@index([pathId, createdAt(sort: Desc)])
@@ -390,31 +397,42 @@ model CompletionDecision {
 
 // Chung chi hoan thanh khoa hoc
 model Certificate {
-  id                   String            @id @default(uuid())
-  certificateNumber    String            @unique @map("certificate_number")
-  userId               String            @map("user_id")
-  courseId             String            @map("course_id")
-  courseVersionId      String            @map("course_version_id")
-  enrollmentId         String            @map("enrollment_id")
-  completionDecisionId String            @map("completion_decision_id")
-  templateId           String?           @map("template_id")
-  status               CertificateStatus @default(ISSUED)
-  recipientName        String?           @map("recipient_name")
-  courseTitle          String?           @map("course_title")
-  revokedAt            DateTime?         @map("revoked_at")
-  revokeReason         String?           @map("revoke_reason")
-  issuedAt             DateTime          @default(now()) @map("issued_at")
-  completedAt          DateTime          @default(now()) @map("completed_at")
-  createdAt            DateTime          @default(now()) @map("created_at")
-  updatedAt            DateTime          @updatedAt @map("updated_at")
+  id                             String            @id @default(uuid())
+  certificateNumber              String            @unique @map("certificate_number")
+  certificateType                CertificateType   @default(COURSE) @map("certificate_type")
+  userId                         String            @map("user_id")
+  courseId                       String?           @map("course_id")
+  courseVersionId                String?           @map("course_version_id")
+  enrollmentId                   String?           @map("enrollment_id")
+  completionDecisionId           String?           @map("completion_decision_id")
+  creatorPathEnrollmentManifestId String?           @map("creator_path_enrollment_manifest_id")
+  creatorPathId                  String?           @map("creator_path_id")
+  creatorPathRevision            Int?              @map("creator_path_revision")
+  creatorPathFingerprint         String?           @map("creator_path_fingerprint")
+  creatorPathSlug                String?           @map("creator_path_slug")
+  completionEvidenceHash         String?           @map("completion_evidence_hash")
+  completionEvidence             Json?             @map("completion_evidence")
+  templateId                     String?           @map("template_id")
+  status                         CertificateStatus @default(ISSUED)
+  recipientName                  String?           @map("recipient_name")
+  courseTitle                    String?           @map("course_title")
+  revokedAt                      DateTime?         @map("revoked_at")
+  revokeReason                   String?           @map("revoke_reason")
+  issuedAt                       DateTime          @default(now()) @map("issued_at")
+  completedAt                    DateTime          @default(now()) @map("completed_at")
+  createdAt                      DateTime          @default(now()) @map("created_at")
+  updatedAt                      DateTime          @updatedAt @map("updated_at")
 
-  enrollment         Enrollment         @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
-  completionDecision CompletionDecision @relation(fields: [completionDecisionId], references: [id], onDelete: Restrict)
+  enrollment                   Enrollment?                    @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+  completionDecision           CompletionDecision?            @relation(fields: [completionDecisionId], references: [id], onDelete: Restrict)
+  creatorPathEnrollmentManifest CreatorPathEnrollmentManifest? @relation(fields: [creatorPathEnrollmentManifestId], references: [id], onDelete: Restrict)
 
   @@index([userId, issuedAt(sort: Desc)])
   @@index([courseId])
   @@index([certificateNumber])
   @@index([completionDecisionId])
+  @@index([creatorPathId, creatorPathRevision])
+  @@unique([userId, creatorPathId, creatorPathRevision])
   @@map("certificates")
 }
 
