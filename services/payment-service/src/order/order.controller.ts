@@ -1158,6 +1158,37 @@ export class OrderController {
     });
   }
 
+  @Get('internal/orders/:id/creator-path-title')
+  @UseGuards(InternalGuard)
+  @InternalScopes('payment:order:read')
+  async getCreatorPathOrderTitle(@Req() req: Request, @Res() res: Response, @Param('id') id: string): Promise<Response> {
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const userId = String(req.query.userId || '');
+    const creatorPathId = String(req.query.creatorPathId || '');
+    if (!userId || !creatorPathId) return apiError(res, 400, 'Creator Path title lookup is invalid', traceId);
+
+    try {
+      const order = await this.prisma.order.findUnique({
+        where: { id },
+        select: { id: true, userId: true, productType: true, creatorPathId: true, productTitle: true },
+      });
+      if (!order || order.userId !== userId || order.productType !== 'CREATOR_PATH'
+        || order.creatorPathId !== creatorPathId || !order.productTitle?.trim()) {
+        return apiError(res, 404, 'Creator Path title not found', traceId);
+      }
+      return res.status(200).json({
+        success: true,
+        code: 200,
+        message: 'Creator Path title loaded',
+        data: { orderId: order.id, userId: order.userId, creatorPathId: order.creatorPathId, title: order.productTitle.trim() },
+        trace_id: traceId,
+      });
+    } catch {
+      logger.error({ event: 'payment.creator_path_title.lookup_failed', traceId }, 'Creator Path order title lookup failed');
+      return apiError(res, 503, 'Creator Path title is temporarily unavailable', traceId);
+    }
+  }
+
   @Get('internal/orders/:id/earning-evidence')
   @UseGuards(InternalGuard)
   @InternalScopes('payment:order:read')

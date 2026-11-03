@@ -110,12 +110,16 @@ export interface MyCourseSummary {
 export interface MyCertificateSummary {
   id: string;
   certificateNumber: string;
+  certificateType: 'COURSE' | 'CREATOR_PATH';
   status: 'ISSUED' | 'REVOKED' | 'SUPERSEDED';
   revokedAt?: string | null;
   issuedAt: string;
   completedAt: string;
-  courseId?: string;
-  courseVersionId?: string;
+  courseId?: string | null;
+  courseVersionId?: string | null;
+  creatorPathId?: string | null;
+  creatorPathRevision?: number | null;
+  creatorPathSlug?: string | null;
   courseTitle?: string | null;
   recipientName?: string | null;
   template: {
@@ -849,14 +853,16 @@ export async function getMyCertificatesAction(expectedUserId?: string) {
 
 export interface CertificateDetail {
   certificateNumber: string;
+  certificateType: 'COURSE' | 'CREATOR_PATH';
   valid: boolean;
   status: 'ISSUED' | 'REVOKED' | 'SUPERSEDED';
   recipientName: string | null;
   issuedAt: string;
   completedAt: string;
   revokedAt: string | null;
-  courseId: string;
-  courseVersionId: string;
+  courseId: string | null;
+  courseVersionId: string | null;
+  creatorPathRevision: number | null;
   courseTitle: string | null;
 }
 

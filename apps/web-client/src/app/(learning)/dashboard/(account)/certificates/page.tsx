@@ -26,12 +26,17 @@ const EMPTY_CERTIFICATES: MyCertificateSummary[] = [];
 
 function CertificateCard({ certificate }: { certificate: MyCertificateSummary }) {
   const status = certificateStatus[certificate.status];
-  const courseTitle = certificate.course?.title || certificate.courseTitle || 'Khóa học';
-  const courseHref = certificate.course?.slug
-    ? `/courses/${certificate.course.slug}`
-    : certificate.courseId || certificate.course?.id
-      ? `/learn/${certificate.courseId || certificate.course.id}`
-      : null;
+  const isCreatorPath = certificate.certificateType === 'CREATOR_PATH';
+  const resourceTitle = certificate.course?.title || certificate.courseTitle || (isCreatorPath ? 'Lộ trình Creator' : 'Khóa học');
+  const resourceHref = isCreatorPath
+    ? certificate.creatorPathSlug
+      ? `/creator-paths/${encodeURIComponent(certificate.creatorPathSlug)}`
+      : '/dashboard/creator-paths'
+    : certificate.course?.slug
+      ? `/courses/${certificate.course.slug}`
+      : certificate.courseId || certificate.course?.id
+        ? `/learn/${certificate.courseId || certificate.course.id}`
+        : null;
   const date = new Date(certificate.completedAt);
 
   return (
@@ -43,7 +48,7 @@ function CertificateCard({ certificate }: { certificate: MyCertificateSummary })
           </div>
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
-              <h3 className="min-w-0 flex-1 font-bold leading-snug text-foreground">{courseTitle}</h3>
+              <h3 className="min-w-0 flex-1 font-bold leading-snug text-foreground">{resourceTitle}</h3>
               <span className={`rounded-full px-2.5 py-1 text-xs font-bold ${status.classes}`}>{status.label}</span>
             </div>
             <p className="mt-2 text-sm text-muted-foreground">
@@ -52,6 +57,9 @@ function CertificateCard({ certificate }: { certificate: MyCertificateSummary })
             <dl className="mt-3 grid gap-x-5 gap-y-1 text-xs text-muted-foreground sm:grid-cols-2">
               <div><dt className="inline">Hoàn thành: </dt><dd className="inline font-medium text-foreground">{Number.isNaN(date.getTime()) ? '—' : date.toLocaleDateString('vi-VN')}</dd></div>
               <div><dt className="inline">Mã chứng chỉ: </dt><dd className="inline break-all font-mono font-medium text-foreground">{certificate.certificateNumber}</dd></div>
+              {isCreatorPath && certificate.creatorPathRevision !== undefined && certificate.creatorPathRevision !== null && (
+                <div><dt className="inline">Phiên bản lộ trình: </dt><dd className="inline font-medium text-foreground">{certificate.creatorPathRevision}</dd></div>
+              )}
               {certificate.status === 'REVOKED' && certificate.revokedAt && (
                 <div><dt className="inline">Thu hồi: </dt><dd className="inline font-medium text-foreground">{new Date(certificate.revokedAt).toLocaleDateString('vi-VN')}</dd></div>
               )}
@@ -64,9 +72,9 @@ function CertificateCard({ certificate }: { certificate: MyCertificateSummary })
               <Award className="size-4" aria-hidden="true" /> Xem chứng chỉ và trạng thái
             </Link>
           </Button>
-          {courseHref && (
+          {resourceHref && (
             <Button asChild variant="ghost" className="min-h-11 flex-1 gap-2 rounded-xl font-semibold">
-              <Link href={courseHref}>Xem khóa học <ExternalLink className="size-4" aria-hidden="true" /></Link>
+              <Link href={resourceHref}>{isCreatorPath ? 'Xem lộ trình Creator' : 'Xem khóa học'} <ExternalLink className="size-4" aria-hidden="true" /></Link>
             </Button>
           )}
         </div>
@@ -93,7 +101,7 @@ export default function CertificatesPage() {
       const result = await getMyCertificatesAction(requestOwnerId);
       if (!isCurrent()) return;
       if (!result.success || !Array.isArray(result.data)) {
-        setState({ ownerId: requestOwnerId, status: 'error', message: result.message || 'Không thể tải danh sách chứng chỉ.' });
+        setState({ ownerId: requestOwnerId, status: 'error', message: 'Không thể tải danh sách chứng chỉ lúc này. Vui lòng thử lại.' });
         return;
       }
       setState({ ownerId: requestOwnerId, status: 'loaded', certificates: result.data });
@@ -130,7 +138,7 @@ export default function CertificatesPage() {
     <div className="space-y-6">
       <PageHeader
         title="Chứng chỉ của tôi"
-        description="Chứng chỉ được cấp theo chính sách hoàn thành của từng khóa học. Tiến độ bài học riêng lẻ không xác định điều kiện cấp."
+        description="Chứng chỉ Course theo chính sách hoàn thành; chứng chỉ Lộ trình Creator được cấp khi hoàn tất toàn bộ Content đã ghim trong revision đã mở khóa."
         variant="workspace"
         actions={
           <Button asChild variant="outline" className="min-h-11 rounded-xl bg-white/70 font-semibold">
@@ -169,7 +177,7 @@ export default function CertificatesPage() {
         <EmptyState
           icon={Trophy}
           title="Chưa có chứng chỉ"
-          description="Chứng chỉ chỉ được cấp khi hoàn tất các yêu cầu trong chính sách của khóa học có hỗ trợ chứng chỉ. Tiến độ phần trăm không xác định điều kiện cấp."
+          description="Chứng chỉ Course và Lộ trình Creator sẽ xuất hiện sau khi Learning xác nhận đủ điều kiện hoàn thành."
           actionLabel="Khám phá Lộ trình Creator"
           actionHref="/creator-paths"
         />

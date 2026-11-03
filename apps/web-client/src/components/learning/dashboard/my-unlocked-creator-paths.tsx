@@ -168,6 +168,11 @@ export function MyUnlockedCreatorPaths({
                           pathRevision: manifest.pathRevision,
                         })
                         : readerHref;
+                      const readerUrl = new URL(href, 'https://nexedu.invalid');
+                      readerUrl.searchParams.set('creatorPathId', manifest.pathId);
+                      readerUrl.searchParams.set('creatorPathRevision', String(manifest.pathRevision));
+                      if (!readerUrl.searchParams.has('returnTo')) readerUrl.searchParams.set('returnTo', '/dashboard/creator-paths');
+                      const pathReaderHref = `${readerUrl.pathname}${readerUrl.search}${readerUrl.hash}`;
                       const canOpen = isAvailable && isUnlocked && Boolean(versionId);
                       const status = !isAvailable ? 'Nội dung hiện không khả dụng' : !isUnlocked ? 'Hoàn thành bài trước để mở' : contentCompleted ? 'Đã hoàn thành' : course && courseHasStarted(course) ? 'Đang học' : 'Chưa bắt đầu';
                       return (
@@ -182,7 +187,7 @@ export function MyUnlockedCreatorPaths({
                           </div>
                           {canOpen ? (
                             <Button asChild size="sm" variant="outline" className="shrink-0 gap-1.5 rounded-lg">
-                              <Link href={href} target="_blank" rel="noreferrer"><PlayCircle className="size-4" aria-hidden="true" />{contentCompleted ? 'Xem lại' : course && courseHasStarted(course) ? 'Tiếp tục' : 'Xem bài học'}</Link>
+                              <Link href={pathReaderHref} target="_blank" rel="noreferrer"><PlayCircle className="size-4" aria-hidden="true" />{contentCompleted ? 'Xem lại' : course && courseHasStarted(course) ? 'Tiếp tục' : 'Xem bài học'}</Link>
                             </Button>
                           ) : (
                             <Button type="button" size="sm" variant="outline" disabled className="shrink-0 gap-1.5 rounded-lg">

@@ -403,7 +403,7 @@ export async function getCreatorPathPurchaseManifest(
     }
     return json.data;
   } catch (err) {
-    logger.warn({ err, pathId }, '[learning-service] getCreatorPathPurchaseManifest failed');
+    logger.warn({ event: 'learning.creator_path_manifest.lookup_failed' }, 'Creator Path purchase manifest lookup failed');
     if (options.throwOnUnavailable) {
       throw err instanceof ServiceUnavailableException ? err : new ServiceUnavailableException('Creator Path unavailable; retry');
     }

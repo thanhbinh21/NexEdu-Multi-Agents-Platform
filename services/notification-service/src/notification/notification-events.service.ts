@@ -339,21 +339,35 @@ export class NotificationEventsService implements OnModuleInit, OnApplicationShu
       consumerId: 'notification-service.events.v1',
       schema: CertificateIssuedSchema,
       handler: async (event) => {
+        const certificate = event.data;
+        const isCreatorPathCertificate = certificate.certificate_type === 'CREATOR_PATH';
         await withRetry(() => this.prisma.notification.upsert({
           where: { eventId: event.event_id },
           create: {
-            userId: event.data.user_id,
+            userId: certificate.user_id,
             type: 'CERTIFICATE_ISSUED',
             channel: 'IN_APP',
             status: 'SENT',
-            title: 'Chứng chỉ đã sẵn sàng',
-            body: `Chứng chỉ ${event.data.certificate_number} đã được cấp.`,
-            metadata: {
-              courseId: event.data.course_id,
-              courseVersionId: event.data.course_version_id,
-              certificateNumber: event.data.certificate_number,
-              route: `/certificates/${encodeURIComponent(event.data.certificate_number)}`,
-            },
+            title: isCreatorPathCertificate ? 'Chứng chỉ lộ trình đã sẵn sàng' : 'Chứng chỉ đã sẵn sàng',
+            body: isCreatorPathCertificate
+              ? `Chúc mừng! Bạn đã hoàn thành lộ trình “${certificate.creator_path_title}”. Chứng chỉ ${certificate.certificate_number} đã được cấp.`
+              : `Chứng chỉ ${certificate.certificate_number} đã được cấp.`,
+            metadata: isCreatorPathCertificate
+              ? {
+                certificateType: 'CREATOR_PATH',
+                creatorPathId: certificate.creator_path_id,
+                creatorPathRevision: certificate.creator_path_revision,
+                creatorPathTitle: certificate.creator_path_title,
+                certificateNumber: certificate.certificate_number,
+                route: `/certificates/${encodeURIComponent(certificate.certificate_number)}`,
+              }
+              : {
+                certificateType: 'COURSE',
+                courseId: certificate.course_id,
+                courseVersionId: certificate.course_version_id,
+                certificateNumber: certificate.certificate_number,
+                route: `/certificates/${encodeURIComponent(certificate.certificate_number)}`,
+              },
             eventId: event.event_id,
             traceId: event.trace_id,
             sentAt: new Date(),
