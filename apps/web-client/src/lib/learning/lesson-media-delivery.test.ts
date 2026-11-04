@@ -16,30 +16,36 @@ describe('lesson media delivery policy', () => {
     expect(JSON.stringify(rejected)).not.toContain(capability);
     expect(projectPrivateUploadReceipt(mediaAssetId, 200, { success: true, data: { mediaId: 'another-asset', size: 1902 } })).toMatchObject({ success: false, code: 503, data: null });
   });
-  it('accepts only the exact authenticated proxy for a media asset', () => {
+  it('accepts only signed playback credentials for private video playback', () => {
+    const delivery = {
+      deliveryPolicy: 'MUX_SIGNED_PLAYBACK',
+      playbackId: 'playback_id_12345678',
+      playbackToken: 'eyJhbGciOiJSUzI1NiJ9.eyJhdWQiOiJ2In0.signature',
+      watermarkLabel: 'NX-1234567890ABCDEF',
+      durationSeconds: 300,
+    };
     expect(resolveLessonVideoSource({
       mediaAssetId,
       legacyVideoUrl: 'https://media.example.test/old-private-video.mp4',
-      delivery: {
-        deliveryPolicy: 'AUTHENTICATED_REQUEST',
-        deliveryUrl: `/api/media/${mediaAssetId}/content`,
-      },
+      delivery,
     })).toEqual({
-      url: `/api/media/${mediaAssetId}/content`,
+      url: '',
       sourceType: 'UPLOAD',
       publicExternalReference: false,
+      signedPlayback: expect.objectContaining({ playbackId: 'playback_id_12345678', watermarkLabel: 'NX-1234567890ABCDEF' }),
     });
 
-    for (const deliveryUrl of [
-      `/api/media/${mediaAssetId}/content?token=old`,
-      `/api/media/00000000-0000-4000-8000-000000000001/content`,
-      'https://media.example.test/video.mp4',
-      '//media.example.test/video.mp4',
+    for (const unsafe of [
+      { ...delivery, deliveryUrl: 'https://storage.example/private.mp4' },
+      { ...delivery, playbackId: 'https://storage.example/private.mp4' },
+      { ...delivery, playbackToken: '' },
+      { ...delivery, watermarkLabel: 'learner@example.test' },
+      { deliveryPolicy: 'AUTHENTICATED_REQUEST', deliveryUrl: `/api/media/${mediaAssetId}/content` },
     ]) {
       expect(resolveLessonVideoSource({
         mediaAssetId,
         legacyVideoUrl: 'https://media.example.test/old-private-video.mp4',
-        delivery: { deliveryPolicy: 'AUTHENTICATED_REQUEST', deliveryUrl },
+        delivery: unsafe,
       })).toBeNull();
     }
 

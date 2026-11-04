@@ -600,6 +600,7 @@ export default function LessonPage() {
             courseId={courseId}
             videoUrl={visibleMediaDelivery.source.url}
             sourceType={visibleMediaDelivery.source.sourceType}
+            signedPlayback={visibleMediaDelivery.source.signedPlayback}
             publicExternalReference={visibleMediaDelivery.source.publicExternalReference}
             onRetryDelivery={lesson.mediaAssetId != null ? retryMediaDelivery : undefined}
             duration={lesson.duration}

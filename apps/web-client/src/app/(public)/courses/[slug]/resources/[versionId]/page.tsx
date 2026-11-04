@@ -5,6 +5,8 @@ import { normalizeReturnIntent } from '@/lib/return-intent';
 import { PublicPageHeader, PublicPageShell, PublicState } from '@/components/shared/public-page';
 import { Button } from '@/components/ui/button';
 import { LessonReading } from '@/components/learning/lesson/lesson-reading';
+import { PublicPreviewPlayer } from '@/components/learning/lesson/public-preview-player';
+import { resolveLessonVideoSource, type MediaDeliveryPayload } from '@/lib/learning/lesson-media-delivery';
 
 type Media = { href?: string | null } | null;
 type Caption = { language: string; label: string; src: string };
@@ -17,6 +19,14 @@ type Preview = {
   resource?: { title: string; description?: string | null };
   media?: Media;
 };
+
+function exactLessonPreviewPath(media: Media | undefined): string | null {
+  const href = media?.href;
+  return typeof href === 'string'
+    && /^\/media\/api\/public\/preview\/course-versions\/[A-Za-z0-9_-]{1,128}\/lessons\/[A-Za-z0-9_-]{1,128}$/.test(href)
+    ? href
+    : null;
+}
 
 function mediaUrl(media: Media | undefined): string | null {
   if (!media?.href) return null;
@@ -46,33 +56,31 @@ export default async function FreeCreatorResourcePage({ params, searchParams }: 
   const preview = result.data;
   if (preview.course.slug !== slug || preview.courseVersionId !== versionId) notFound();
   const lessons = preview.lesson ? [{ ...preview.lesson, media: preview.media }] : preview.lessons ?? [];
-  const exactMediaPreview = (lesson: Lesson) => lesson.media?.href?.startsWith('/media/api/public/preview/course-versions/') === true;
+  const lessonsWithDelivery = await Promise.all(lessons.map(async (lesson) => {
+    const previewPath = lesson.type === 'VIDEO' ? exactLessonPreviewPath(lesson.media) : null;
+    if (!previewPath) return { ...lesson, signedPlayback: null };
+    const delivery = await callApi<MediaDeliveryPayload & { mediaId: string }>(previewPath, { cache: 'no-store' }, false);
+    const source = delivery.success && delivery.data
+      ? resolveLessonVideoSource({ mediaAssetId: delivery.data.mediaId, delivery: delivery.data })
+      : null;
+    return { ...lesson, signedPlayback: source?.signedPlayback ?? null };
+  }));
   const resourceHref = mediaUrl(preview.media);
   return <PublicPageShell mainClassName="flex flex-col gap-6 py-6">
     <PublicPageHeader title={preview.resource?.title || preview.lesson?.title || preview.course.title} description="Tài nguyên miễn phí từ đúng phiên bản đã xuất bản. Tiến độ và quyền học đã mua được giữ nguyên." actions={<Button asChild variant="outline"><Link href={returnTo || '/roadmaps'}>Quay lại lộ trình</Link></Button>} />
-    {lessons.map(lesson => <article key={lesson.id} className="flex flex-col gap-4 rounded-xl border border-border bg-card p-5">
+    {lessonsWithDelivery.map(lesson => <article key={lesson.id} className="flex flex-col gap-4 rounded-xl border border-border bg-card p-5">
       <h2 className="text-xl font-semibold">{lesson.title}</h2>
       {lesson.content && <LessonReading content={lesson.content} />}
-      {lesson.type === 'VIDEO' && exactMediaPreview(lesson) && mediaUrl(lesson.media) && <video
-        className="aspect-video w-full rounded-lg bg-black"
-        controls
-        playsInline
-        crossOrigin="anonymous"
-        preload="metadata"
-        aria-label={`Video: ${lesson.title}`}
-      >
-        <source src={mediaUrl(lesson.media)!} />
-        {(lesson.captions ?? []).map((caption, index) => <track
-          key={`${caption.language}-${index}`}
-          kind="captions"
-          src={`${process.env.NEXT_PUBLIC_GATEWAY_URL || 'http://localhost:8000'}${caption.src}`}
-          srcLang={caption.language}
-          label={caption.label}
-          default={index === 0}
-        />)}
-        Video không được trình duyệt hỗ trợ. Hãy thử tải lại hoặc mở trên trình duyệt khác.
-      </video>}
-      {lesson.type === 'VIDEO' && !exactMediaPreview(lesson) && mediaUrl(lesson.media) && <Button asChild><a href={mediaUrl(lesson.media)!} target="_blank" rel="noopener noreferrer">Mở video miễn phí</a></Button>}
+      {lesson.type === 'VIDEO' && lesson.signedPlayback && <PublicPreviewPlayer
+        playback={lesson.signedPlayback}
+        title={lesson.title}
+        captions={(lesson.captions ?? []).map((caption) => ({
+          ...caption,
+          src: `${process.env.NEXT_PUBLIC_GATEWAY_URL || 'http://localhost:8000'}${caption.src}`,
+        }))}
+      />}
+      {lesson.type === 'VIDEO' && !lesson.signedPlayback && exactLessonPreviewPath(lesson.media) && <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">Video xem thử chưa sẵn sàng. Vui lòng tải lại sau.</p>}
+      {lesson.type === 'VIDEO' && !exactLessonPreviewPath(lesson.media) && mediaUrl(lesson.media) && <Button asChild><a href={mediaUrl(lesson.media)!} target="_blank" rel="noopener noreferrer">Mở video miễn phí</a></Button>}
     </article>)}
     {preview.resource && <article className="flex flex-col gap-4 rounded-xl border border-border bg-card p-5"><p>{preview.resource.description}</p>{resourceHref && <Button asChild><a href={resourceHref} target="_blank" rel="noopener noreferrer">Mở tài nguyên miễn phí</a></Button>}</article>}
   </PublicPageShell>;
