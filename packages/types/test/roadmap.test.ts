@@ -1,5 +1,5 @@
 import { describe,it,expect } from 'vitest';
-import { emptyRoadmapDataset, publicRoadmapDataset, roadmapNextItem, roadmapProgressSummary, validateRoadmapDataset } from '../src/roadmap.js';
+import { emptyRoadmapDataset, normalizeRoadmapSearchText, publicRoadmapDataset, roadmapNextItem, roadmapProgressSummary, validateRoadmapDataset } from '../src/roadmap.js';
 describe('canonical Roadmap validation',()=>{
   it('accepts an empty editable catalog but rejects versioned/unknown fields and malformed input',()=>{
     expect(validateRoadmapDataset(emptyRoadmapDataset())).toEqual([]);
@@ -9,6 +9,10 @@ describe('canonical Roadmap validation',()=>{
 });
 
 describe('public Roadmap projection',()=>{
+  it('normalizes Vietnamese search text across case, accents and whitespace',()=>{
+    expect(normalizeRoadmapSearchText('  ĐỒ ÁN\t Docker  ')).toBe('do an docker');
+  });
+
   const roadmap:any={id:'roadmap.frontend',status:'PREVIEW',slug:'frontend',kind:'ROLE_BASED',title:'Frontend',description:'Frontend path',
     groups:[{id:'group.core',title:'Core',order:0},{id:'group.preview',title:'Preview',order:1},{id:'group.draft',title:'Draft',order:2},{id:'group.retired',title:'Retired',order:3}],
     branches:[

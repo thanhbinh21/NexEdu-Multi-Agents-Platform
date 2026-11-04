@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { serviceBodyHash } from '@lms/nestjs-common';
+import { AiCapabilityError } from '../../src/capabilities/ai-capability.service.js';
 import { CompanionService, isCatalogDiscoveryQuery, type CompanionLease } from '../../src/learning-companion/companion.service.js';
+import { deriveCompanionReadRequestId } from '../../src/learning-companion/providers/ai-companion.provider.js';
 import { projectCompanionAnswer } from '../../src/learning-companion/companion-grounding.js';
 
 const conversationId = 'f395a798-da34-4623-801c-6eca4166183c';
@@ -17,6 +19,8 @@ function createHarness(options: {
   catalog?: () => Promise<unknown>;
   retrievedBundle?: unknown;
   previous?: unknown[];
+  readDecisions?: unknown[];
+  lifecycle?: boolean;
 }): any {
   const row: any = {
     id: turnId, ownerId, conversationId, writerGeneration: 1, leaseToken: 2, workerSlot: 1,
@@ -25,31 +29,68 @@ function createHarness(options: {
     conversation: { id: conversationId, status: 'ACTIVE', revision: 1, payloadExpiresAt: activeUntil(), profileVersion: 'profile-v1', termsVersion: 'terms-v1' },
   };
   const generatedAnswer = { blocks: [{ text: 'Provider response', evidence: 'GENERAL', citationRefs: [] }], groundingStatus: 'GENERAL' };
+  let readDecisionIndex = 0;
   const provider = {
     generateCompanionAnswer: vi.fn(async (_input: any) => ({ answer: generatedAnswer,
       actionDecision: options.actionDecision ?? { kind: 'CHAT' }, usage: { inputTokens: 18, outputTokens: 12 },
       dispatch: { provider: 'gemini', model: 'fixture-model', state: 'SENT' } })),
+    generateReadDecision: vi.fn(async (input: any) => {
+      const scripted = options.readDecisions?.[readDecisionIndex++];
+      if (scripted) return { decision: scripted, usage: { inputTokens: 18, outputTokens: 12 },
+        dispatch: { provider: 'gemini', model: 'fixture-model', state: 'SENT' } };
+      const priorDetail = input.observations.some((observation: any) => observation.capability === 'read_owned_roadmap'
+        && observation.page.status === 'OK');
+      const ownerSearch = [...input.observations].reverse().find((observation: any) => observation.capability === 'search_owned_roadmaps'
+        && observation.page.status === 'OK');
+      const decision = priorDetail
+        ? { kind: 'ANSWER', answer: { groundingStatus: 'GROUNDED', blocks: [{ text: 'Grounded owner-roadmap result.', evidence: 'GROUNDED',
+          citationRefs: input.generation.passages.map((passage: any) => passage.refId) }] } }
+        : ownerSearch?.page.data[0]
+          ? { kind: 'READ', calls: [{ name: 'read_owned_roadmap', args: { roadmapId: ownerSearch.page.data[0].id, limit: 20 } }] }
+          : { kind: 'STOP', reason: 'INSUFFICIENT_EVIDENCE' };
+      return { decision, usage: { inputTokens: 18, outputTokens: 12 },
+        dispatch: { provider: 'gemini', model: 'fixture-model', state: 'SENT' } };
+    }),
   };
   const ownerQuery = options.queryRoadmaps ?? vi.fn(async () => ({ roadmaps: [] }));
+  const ownerDetail = options.detail ?? vi.fn(async (_actor: unknown, roadmapId: string, _signal: AbortSignal, query?: unknown) => query
+    ? ownedDetailPage(roadmapId)
+    : { id: roadmapId, title: 'Backend Developer', status: 'ACTIVE', revision: 4,
+      groups: [{ title: 'Core', order: 0 }], items: [{ itemId: 'item.http', title: 'HTTP server', summary: 'Build an HTTP server.',
+        groupTitle: 'Core', order: 0, prerequisites: [] }] });
   const contexts: any = {
     queryUserRoadmaps: ownerQuery,
     owner: { cancelCloneProposalForTurn: vi.fn(async () => ({ status: 'CANCELLED' })) },
-    getUserRoadmapDetail: options.detail ?? vi.fn(async () => { throw new Error('unexpected detail request'); }),
-    resolveCompanionContexts: options.resolve ?? vi.fn(async () => ({ contexts: [], rejected: [] })),
+    getUserRoadmapDetail: ownerDetail,
+    resolveCompanionContexts: options.resolve ?? vi.fn(async (_actor: unknown, refs: any[] = []) => ({ contexts: refs.map((ref) => ({
+      ref, title: 'Backend Developer', scope: 'Personal roadmap', freshness: { contentHash: 'a'.repeat(64), roadmapRevision: 4 },
+      readable: true, providerDisposition: 'ELIGIBLE', omittedFields: [], sourceSummary: [],
+    })), rejected: [] })),
   };
   const tx: any = {
     $executeRaw: vi.fn(async () => undefined),
     $queryRaw: vi.fn(async () => []),
     learningCompanionTurn: {
-      findUnique: vi.fn(async ({ where }: any) => where.id === row.id ? row : (options.previous ?? []).find(turn => (turn as any).id === where.id) ?? null),
+      findUnique: vi.fn(async ({ where }: any) => {
+        const target: any = where.id === row.id ? row : (options.previous ?? []).find(turn => (turn as any).id === where.id);
+        return target ? options.lifecycle ? { ...target } : target : null;
+      }),
       update: vi.fn(async ({ where, data }: any) => {
         const target: any = where.id === row.id ? row : (options.previous ?? []).find(turn => (turn as any).id === where.id);
         if (target) {
-          if (typeof data.revision === 'object') target.revision = (target.revision ?? 0) + data.revision.increment;
-          if (data.result?.constructor?.name !== 'DbNull') target.result = data.result;
-          if (data.cancelReceipt) target.cancelReceipt = data.cancelReceipt;
+          if (options.lifecycle) {
+            for (const [key, value] of Object.entries(data)) {
+              if ((key === 'revision' || key === 'leaseToken') && typeof value === 'object') target[key] = (target[key] ?? 0) + (value as any).increment;
+              else if ((value as any)?.constructor?.name === 'DbNull') target[key] = null;
+              else target[key] = value;
+            }
+          } else {
+            if (typeof data.revision === 'object') target.revision = (target.revision ?? 0) + data.revision.increment;
+            if (data.result?.constructor?.name !== 'DbNull') target.result = data.result;
+            if (data.cancelReceipt) target.cancelReceipt = data.cancelReceipt;
+          }
         }
-        return target;
+        return target && options.lifecycle ? { ...target } : target;
       }),
       updateMany: vi.fn(async ({ where, data }: any) => {
         const target: any = where.id === row.id ? row : (options.previous ?? []).find(turn => (turn as any).id === where.id);
@@ -57,16 +98,33 @@ function createHarness(options: {
         for (const [key, value] of Object.entries(data)) {
           if (key === 'revision' && typeof value === 'object') target.revision = (target.revision ?? 0) + (value as any).increment;
           else if (key === 'leaseToken' && typeof value === 'object') target.leaseToken += (value as any).increment;
-          else if (key === 'result' && (value as any)?.constructor?.name === 'DbNull') target.result = null;
+          else if ((options.lifecycle || key === 'result') && (value as any)?.constructor?.name === 'DbNull') target[key] = null;
           else target[key] = value;
         }
         return { count: 1 };
       }),
+      findMany: vi.fn(async () => options.previous ?? []),
+      findFirst: vi.fn(async () => null),
     },
-    learningCompanionConversation: { findUnique: vi.fn(async () => row.conversation), update: vi.fn(async () => ({})) },
+    learningCompanionConversation: {
+      findUnique: vi.fn(async () => row.conversation),
+      update: options.lifecycle ? vi.fn(async ({ data }: any) => {
+        for (const [key, value] of Object.entries(data)) {
+          if (key === 'revision' && typeof value === 'object') row.conversation.revision += (value as any).increment;
+          else row.conversation[key] = value;
+        }
+        return row.conversation;
+      }) : vi.fn(async () => ({})),
+      findMany: vi.fn(async () => []),
+    },
+    aiRuntimeAuthority: { findUnique: vi.fn(async () => ({ id: 'ai', state: 'ACTIVE', generation: 1 })) },
+    learningOperatorTask: { findMany: vi.fn(async () => []), findFirst: vi.fn(async () => null) },
   };
   const prisma: any = {
-    learningCompanionConversation: { findFirst: vi.fn(async () => row.conversation) },
+    aiRuntimeAuthority: { findUnique: vi.fn(async () => ({ id: 'ai', state: 'ACTIVE', generation: 1 })) },
+    learningCompanionConversation: {
+      findFirst: vi.fn(async () => row.conversation), findMany: vi.fn(async () => []),
+    },
     learningCompanionTurn: {
       findFirst: vi.fn(async ({ where }: any) => where.id === row.id ? row : (options.previous ?? []).find(turn => (turn as any).id === where.id) ?? null),
       findUnique: vi.fn(async () => row),
@@ -92,7 +150,46 @@ function createHarness(options: {
 
 const roadmapSummary = { id: '5748d044-4b56-41c4-b057-63e92dde44ac', title: 'Backend Developer', status: 'ACTIVE', revision: 4, itemCount: 2, updatedAt: '2026-10-31T00:00:00.000Z' };
 
+function ownedSummaryPage() {
+  return { version: 1, status: 'OK', data: [{ id: roadmapSummary.id, type: 'MY_ROADMAP', scope: 'OWNED', title: roadmapSummary.title,
+    status: 'ACTIVE', revisionOrFingerprint: roadmapSummary.revision, matchedItems: [] }],
+    provenance: { owner: 'LEARNING', entityRefs: [{ kind: 'MY_ROADMAP', id: roadmapSummary.id }], revisionOrFingerprint: roadmapSummary.revision,
+      fetchedAt: new Date().toISOString(), exportDisposition: 'OWNER_SCOPED_READ' }, omissions: [], complete: true };
+}
+
+function ownedDetailPage(roadmapId: string) {
+  return { version: 1, status: 'OK', data: [{ placementId: 'placement.backend.http',
+    group: { id: 'group.backend.core', title: 'Core', order: 0 }, itemRef: { kind: 'ITEM', id: 'item.http' },
+    itemTitle: 'HTTP server', itemSummary: 'Build an HTTP server.', order: 0, importance: 'REQUIRED', relations: [] }],
+    provenance: { owner: 'LEARNING', entityRefs: [{ kind: 'MY_ROADMAP', id: roadmapId }], revisionOrFingerprint: roadmapSummary.revision,
+      fetchedAt: new Date().toISOString(), exportDisposition: 'OWNER_SCOPED_READ' }, omissions: [], complete: true };
+}
+
 describe('Companion intent routing and current-context grounding', () => {
+  it.each([
+    ['QUEUED', undefined, 'AVAILABLE'],
+    ['RUNNING', undefined, 'AVAILABLE'],
+    ['CANCELLED', 'EXPIRED', 'AVAILABLE'],
+    ['FAILED', 'INVALID_INPUT', 'AVAILABLE'],
+    ['FAILED', 'CONSENT_STALE', 'AVAILABLE'],
+    ['FAILED', 'SOURCE_UNAVAILABLE', 'UNAVAILABLE'],
+    ['FAILED', 'UNAVAILABLE', 'UNAVAILABLE'],
+    ['FAILED', 'PROVIDER_DISABLED', 'UNAVAILABLE'],
+    ['FAILED', 'PROVIDER_RESPONSE_INVALID', 'UNAVAILABLE'],
+    ['FAILED', 'PROVIDER_TIMEOUT', 'UNAVAILABLE'],
+    ['FAILED', 'PROVIDER_QUOTA_EXCEEDED', 'QUOTA_EXCEEDED'],
+    ['FAILED', 'LOCAL_QUOTA_DENIED', 'QUOTA_EXCEEDED'],
+    ['UNKNOWN', 'UNKNOWN_OUTCOME', 'UNKNOWN'],
+  ])('projects availability independently of turn state for %s/%s', async (status, reason, availability) => {
+    const harness = createHarness({ text: 'Explain event loops.' });
+    harness.row.status = status;
+    harness.row.reason = reason;
+
+    const view = await harness.service.turnView(harness.row, 'ACTIVE', new AbortController().signal);
+
+    expect(view.harness).toMatchObject({ state: status, availability });
+  });
+
   it('blocks a provider-backed new turn before creating a queued turn when capacity is exhausted', async () => {
     const provider = {
       assertAvailableForNewWork: vi.fn(async () => { throw Object.assign(new Error('QUOTA_EXCEEDED'), { code: 'QUOTA_EXCEEDED', statusCode: 429 }); }),
@@ -171,6 +268,7 @@ describe('Companion intent routing and current-context grounding', () => {
     const view = await harness.service.turnView(harness.row, 'ACTIVE', new AbortController().signal);
     expect(view.status).toBe('COMPLETED');
     expect(view.actionDecision).toEqual(actionDecision);
+    expect(view.harness).toMatchObject({ phase: 'CHAT', resultStatus: 'ANSWER' });
     expect(isCatalogDiscoveryQuery('Xem các Skill công khai phù hợp với Backend')).toBe(true);
   });
 
@@ -254,7 +352,7 @@ describe('Companion intent routing and current-context grounding', () => {
   });
 
   it('returns only the actual owner roadmap list after the model selects the personal-read tool', async () => {
-    const queryRoadmaps = vi.fn(async () => ({ roadmaps: [roadmapSummary] }));
+    const queryRoadmaps = vi.fn(async () => ownedSummaryPage());
     const harness = createHarness({ text: 'Show my personal roadmaps', actionDecision: { kind: 'READ_MY_ROADMAPS' }, queryRoadmaps });
 
     await harness.service.processTurn(harness.lease, new AbortController().signal);
@@ -266,6 +364,30 @@ describe('Companion intent routing and current-context grounding', () => {
     expect(view.actionDecision).toEqual({ kind: 'READ_MY_ROADMAPS' });
     expect(view.result.blocks[0]?.text).toContain('Backend Developer');
     expect(view.result.blocks[0]?.text).not.toContain('chưa có lộ trình');
+  });
+
+  it.each([
+    ['Vietnamese with preview', 'Hãy chuẩn bị bản xem trước cho một My Roadmap mới giúp tôi học Node.js backend trong 3 tuần, bắt đầu từ nền tảng và tiến dần tới một HTTP server. Chỉ dùng Skill Node.js công khai tôi vừa chọn. Chưa tạo lộ trình cho tới khi tôi xác nhận.'],
+    ['English with preview', 'Create a new My Roadmap for Node.js backend in 3 weeks. Please show a preview for the new My Roadmap; use the public Node.js Skill. Wait for my confirmation before creating anything.'],
+    ['English action without preview word', 'Create a new roadmap for Node.js backend and show my roadmap after.'],
+    ['Vietnamese action without preview word', 'Tạo lộ trình học Node.js mới và cho xem my roadmap.'],
+  ])('routes a %s CREATE request to the provider instead of reading the owner list', async (_desc, text) => {
+    const actionDecision = { kind: 'PREPARE_ROADMAP', goal: 'Node.js backend trong 3 tuần', destination: { kind: 'CREATE' } };
+    const contextRef = { kind: 'SKILL_ROADMAP', id: 'skill.nodejs' } as const;
+    const contentHash = 'a'.repeat(64);
+    const resolve = vi.fn(async () => ({ contexts: [{ ref: contextRef, title: 'Node.js', scope: 'Public Node.js Skill',
+      freshness: { contentHash }, readable: true, providerDisposition: 'ELIGIBLE', omittedFields: [], sourceSummary: [] }], rejected: [] }));
+    const catalog = vi.fn(async () => ({ dataset: { roadmaps: [{ id: contextRef.id, kind: 'SKILL_BASED', status: 'SUPPORTED',
+      title: 'Node.js', slug: 'nodejs', description: 'Node.js backend Skill', groups: [], placements: [], relations: [] }], items: [] } }));
+    const harness = createHarness({ text, actionDecision, resolve, catalog });
+    harness.row.input = { text, contextRefs: [contextRef], contextSnapshot: [{ ref: contextRef, contentHash }] };
+
+    await harness.service.processTurn(harness.lease, new AbortController().signal);
+    const view = await harness.service.turnView(harness.row, 'ACTIVE', new AbortController().signal);
+
+    expect(harness.provider.generateCompanionAnswer).toHaveBeenCalledOnce();
+    expect(view.status).toBe('COMPLETED');
+    expect(view.actionDecision).toEqual(actionDecision);
   });
 
   it('does not fetch or send private roadmap choices for a general chat turn', async () => {
@@ -687,14 +809,17 @@ describe('Companion intent routing and current-context grounding', () => {
           stateRevision: 1, status: 'READY_TO_PREVIEW' } },
       payloadExpiresAt: activeUntil(),
     }];
-    const queryRoadmaps = vi.fn(async () => ({ roadmaps: [roadmapSummary] }));
+    const queryRoadmaps = vi.fn(async () => ownedSummaryPage());
     const catalog = vi.fn(async () => ({ dataset: { roadmaps: [
       { id: publicRef.id, kind: 'ROLE_BASED', status: 'SUPPORTED', title: 'Backend Developer', description: '', groups: [], placements: [], relations: [] },
     ], items: [] } }));
-    const resolve = vi.fn(async () => ({ contexts: [{ ref: publicRef, title: 'Backend Developer', scope: 'Backend roadmap',
-      freshness: { contentHash }, readable: true, providerDisposition: 'ELIGIBLE', omittedFields: [], sourceSummary: [] }], rejected: [] }));
+    const resolve = vi.fn(async (_actor: unknown, refs: any[]) => ({ contexts: refs.map((ref) => ({ ref,
+      title: 'Backend Developer', scope: ref.kind === 'MY_ROADMAP' ? 'Personal roadmap' : 'Backend roadmap',
+      freshness: ref.kind === 'MY_ROADMAP' ? { contentHash: 'a'.repeat(64), roadmapRevision: 4 } : { contentHash },
+      readable: true, providerDisposition: 'ELIGIBLE', omittedFields: [], sourceSummary: [] })), rejected: [] }));
     const text = 'Không. Đổi sang cái khác: cho tôi xem danh sách My Roadmap của tôi.';
-    const harness = createHarness({ text, previous, queryRoadmaps, catalog, resolve });
+    const harness = createHarness({ text, previous, queryRoadmaps, catalog, resolve,
+      actionDecision: { kind: 'READ_MY_ROADMAPS' } });
     const terminalize = vi.spyOn(harness.service, 'terminalizePendingIntent');
     harness.row.input = { text, contextRefs: [publicRef], contextSnapshot: [{ ref: publicRef, contentHash }] };
 
@@ -708,7 +833,7 @@ describe('Companion intent routing and current-context grounding', () => {
     expect(terminalize).toHaveBeenCalledWith(ownerId, conversationId, previousTurnId, `turn-${harness.lease.turnId}`);
     expect(harness.tx.learningCompanionTurn.update).toHaveBeenCalledWith(expect.objectContaining({ where: { id: previousTurnId } }));
     expect((previous[0] as any).result.pendingIntent).toMatchObject({ status: 'TERMINAL_CANCELLED', stateRevision: 2 });
-    expect(harness.provider.generateCompanionAnswer).not.toHaveBeenCalled();
+    expect(harness.provider.generateCompanionAnswer).toHaveBeenCalledOnce();
   });
 
   it('does not terminalize conversational cancellation or continue READ when Owner revoke is unavailable', async () => {
@@ -851,7 +976,8 @@ describe('Companion intent routing and current-context grounding', () => {
       input: { text: 'Đưa Backend vào My Roadmap' }, result: { pendingIntent: { operation: 'CLONE', sourceRef: { kind: 'PUBLIC_ROADMAP', id: 'roadmap.backend' },
         unresolvedFields: [], originatingTurnId: prevTurnId, stateRevision: 1, status: 'READY_TO_PREVIEW' } }, payloadExpiresAt: activeUntil() }];
     const queryRoadmaps = vi.fn(async () => { throw new Error('owner unavailable'); });
-    const harness = createHarness({ text: 'Không, xem danh sách My Roadmap', previous, queryRoadmaps });
+    const harness = createHarness({ text: 'Không, xem danh sách My Roadmap', previous, queryRoadmaps,
+      actionDecision: { kind: 'READ_MY_ROADMAPS' } });
     harness.row.input = { text: 'Không, xem danh sách My Roadmap' };
 
     await harness.service.processTurn(harness.lease, new AbortController().signal);
@@ -971,5 +1097,177 @@ describe('Companion intent routing and current-context grounding', () => {
     expect(harness.contexts.owner.cancelCloneProposalForTurn).toHaveBeenCalledWith(ownerId, turnId,
       '31111111-1111-4111-8111-111111111111', { traceId: 'trace-1' });
     expect(harness.prisma.$transaction).not.toHaveBeenCalled();
+  });
+});
+
+describe('Companion lifecycle with versioned READ dispatch journals', () => {
+  async function reserveReadBeforeDispatch(harness: any) {
+    const requestId = deriveCompanionReadRequestId(ownerId, turnId, 'DECIDE');
+    await harness.service.prepareDispatch(harness.lease, { phase: 'DECIDE', requestId, inputHash: 'a'.repeat(64) });
+    expect(harness.row.dispatchState).toBe('UNKNOWN');
+    return requestId;
+  }
+
+  function simulateProjectionOutage(harness: any, requestId: string) {
+    harness.provider.getUsageProjection = vi.fn(async (requestedId: string) => {
+      if (requestedId !== requestId) throw new Error('unexpected request lookup');
+      throw Object.assign(new Error('projection temporarily unavailable'), { code: 'UNAVAILABLE' });
+    });
+  }
+
+  function trackAbort(harness: any) {
+    const controller = new AbortController();
+    harness.service.aborts.set(turnId, controller);
+    return controller;
+  }
+
+  it('keeps a v2 pre-dispatch UNKNOWN when the running turn is cancelled and aborts its worker', async () => {
+    const harness = createHarness({ text: 'Show my roadmaps.', lifecycle: true });
+    const requestId = await reserveReadBeforeDispatch(harness);
+    simulateProjectionOutage(harness, requestId);
+    const controller = trackAbort(harness);
+    vi.spyOn(harness.service, 'readTurnView').mockResolvedValue({} as any);
+    const actor = { userId: ownerId, userRole: 'learner', traceId: 'trace-1' };
+    harness.row.conversation.ownerId = ownerId;
+
+    await harness.service.cancelTurn(actor, conversationId, turnId, {
+      requestId: '91111111-1111-4111-8111-111111111111', expectedRevision: 1,
+    });
+
+    expect(harness.row.status).toBe('UNKNOWN');
+    expect(harness.row.dispatchState).toBe('UNKNOWN');
+    expect(harness.row.usageJournal.requests[0].dispatchCertainty).toBe('UNKNOWN');
+    expect(harness.row.cancelReceipt).toBeNull();
+    expect(controller.signal.aborted).toBe(true);
+    expect(harness.provider.getUsageProjection).toHaveBeenCalledWith(requestId);
+  });
+
+  it('downgrades a pre-dispatch v2 reservation only when exact central lookup proves NOT_FOUND', async () => {
+    const harness = createHarness({ text: 'Show my roadmaps.', lifecycle: true });
+    const requestId = await reserveReadBeforeDispatch(harness);
+    harness.provider.getUsageProjection = vi.fn(async (requestedId: string) => {
+      expect(requestedId).toBe(requestId);
+      throw new AiCapabilityError('NOT_FOUND');
+    });
+    const controller = trackAbort(harness);
+    vi.spyOn(harness.service, 'readTurnView').mockResolvedValue({} as any);
+    harness.row.conversation.ownerId = ownerId;
+
+    await harness.service.cancelTurn({ userId: ownerId, userRole: 'learner', traceId: 'trace-1' }, conversationId, turnId, {
+      requestId: '92222222-2222-4222-8222-222222222222', expectedRevision: 1,
+    });
+
+    expect(harness.row.status).toBe('CANCELLED');
+    expect(harness.row.dispatchState).toBe('NOT_SENT');
+    expect(harness.row.usageJournal.requests[0].dispatchCertainty).toBe('NOT_SENT');
+    expect(harness.row.cancelReceipt).toMatchObject({ requestId: '92222222-2222-4222-8222-222222222222' });
+    expect(controller.signal.aborted).toBe(true);
+    expect(harness.provider.getUsageProjection).toHaveBeenCalledWith(requestId);
+  });
+
+  it('keeps a v2 pre-dispatch UNKNOWN when its conversation is deleted and aborts its worker', async () => {
+    const harness = createHarness({ text: 'Show my roadmaps.', lifecycle: true });
+    const requestId = await reserveReadBeforeDispatch(harness);
+    simulateProjectionOutage(harness, requestId);
+    const controller = trackAbort(harness);
+    harness.row.conversation.ownerId = ownerId;
+    harness.prisma.learningCompanionTurn.findMany.mockResolvedValue([{ ...harness.row }]);
+    harness.tx.learningCompanionTurn.findMany.mockResolvedValue([harness.row]);
+    vi.spyOn(harness.service.attachments, 'revokeConversation').mockResolvedValue({ purgePendingCount: 0 } as any);
+
+    await harness.service.deleteConversation({ userId: ownerId, userRole: 'learner', traceId: 'trace-1' }, conversationId);
+
+    expect(harness.row.status).toBe('UNKNOWN');
+    expect(harness.row.dispatchState).toBe('UNKNOWN');
+    expect(harness.row.usageJournal.requests[0].dispatchCertainty).toBe('UNKNOWN');
+    expect(controller.signal.aborted).toBe(true);
+    expect(harness.provider.getUsageProjection).toHaveBeenCalledWith(requestId);
+  });
+
+  it('keeps a v2 pre-dispatch UNKNOWN when its conversation expires and aborts its worker', async () => {
+    const harness = createHarness({ text: 'Show my roadmaps.', lifecycle: true });
+    const requestId = await reserveReadBeforeDispatch(harness);
+    simulateProjectionOutage(harness, requestId);
+    const controller = trackAbort(harness);
+    harness.row.conversation.payloadExpiresAt = new Date(Date.now() - 1_000);
+    harness.row.conversation.status = 'ACTIVE';
+    harness.prisma.learningCompanionConversation.findMany.mockResolvedValueOnce([{ ...harness.row.conversation }]);
+    harness.prisma.learningCompanionTurn.findMany.mockResolvedValueOnce([{ ...harness.row }]).mockResolvedValueOnce([]);
+    harness.tx.learningCompanionConversation.findMany.mockResolvedValueOnce([{ ...harness.row.conversation }])
+      .mockResolvedValueOnce([{ ...harness.row.conversation }]).mockResolvedValueOnce([]);
+    harness.tx.learningCompanionTurn.findMany.mockResolvedValueOnce([{ ...harness.row }]).mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ ...harness.row }]).mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+
+    await harness.service.cleanupExpired();
+
+    expect(harness.row.status).toBe('UNKNOWN');
+    expect(harness.row.dispatchState).toBe('UNKNOWN');
+    expect(harness.row.usageJournal.requests[0].dispatchCertainty).toBe('UNKNOWN');
+    expect(controller.signal.aborted).toBe(true);
+    expect(harness.provider.getUsageProjection).toHaveBeenCalledWith(requestId);
+  });
+
+  it('keeps a v2 pre-dispatch UNKNOWN during cleanup recovery and aborts its stale worker', async () => {
+    const harness = createHarness({ text: 'Show my roadmaps.', lifecycle: true });
+    const requestId = await reserveReadBeforeDispatch(harness);
+    simulateProjectionOutage(harness, requestId);
+    const controller = trackAbort(harness);
+    harness.row.leaseUntil = new Date(Date.now() - 1_000);
+    harness.prisma.learningCompanionConversation.findMany.mockResolvedValueOnce([]);
+    harness.prisma.learningCompanionTurn.findMany.mockResolvedValueOnce([{ ...harness.row }]);
+    harness.tx.learningCompanionConversation.findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+    harness.tx.learningCompanionTurn.findMany.mockResolvedValueOnce([{ ...harness.row }])
+      .mockResolvedValueOnce([]).mockResolvedValueOnce([{ ...harness.row }]);
+
+    await harness.service.cleanupExpired();
+
+    expect(harness.row.status).toBe('UNKNOWN');
+    expect(harness.row.dispatchState).toBe('UNKNOWN');
+    expect(harness.row.usageJournal.requests[0].dispatchCertainty).toBe('UNKNOWN');
+    expect(controller.signal.aborted).toBe(true);
+    expect(harness.provider.getUsageProjection).toHaveBeenCalledWith(requestId);
+  });
+
+  it('keeps v2 UNKNOWN during claim-time stale lease recovery and aborts the displaced worker', async () => {
+    const harness = createHarness({ text: 'Show my roadmaps.', lifecycle: true });
+    const requestId = await reserveReadBeforeDispatch(harness);
+    simulateProjectionOutage(harness, requestId);
+    const controller = trackAbort(harness);
+    harness.row.leaseUntil = new Date(Date.now() - 1_000);
+    harness.prisma.learningCompanionConversation.findMany.mockResolvedValueOnce([]);
+    harness.prisma.learningCompanionTurn.findMany.mockResolvedValueOnce([{ ...harness.row }]);
+    harness.tx.$queryRaw.mockResolvedValue([{ generation: 1, state: 'ACTIVE' }]);
+    harness.tx.learningCompanionConversation.findMany.mockResolvedValueOnce([]);
+    harness.tx.learningCompanionConversation.findMany.mockResolvedValueOnce([]);
+    harness.tx.learningCompanionTurn.findMany.mockResolvedValueOnce([{ ...harness.row }])
+      .mockResolvedValueOnce([{ ...harness.row }]).mockResolvedValueOnce([]);
+
+    await expect(harness.service.claim()).resolves.toBeNull();
+
+    expect(harness.row.status).toBe('UNKNOWN');
+    expect(harness.row.dispatchState).toBe('UNKNOWN');
+    expect(harness.row.usageJournal.requests[0].dispatchCertainty).toBe('UNKNOWN');
+    expect(controller.signal.aborted).toBe(true);
+    expect(harness.provider.getUsageProjection).toHaveBeenCalledWith(requestId);
+  });
+
+  it('preserves v1 NOT_SENT stale-lease recovery as a safe requeue', async () => {
+    const harness = createHarness({ text: 'Explain event loops.', lifecycle: true });
+    await harness.service.prepareDispatch(harness.lease);
+    const controller = trackAbort(harness);
+    harness.row.leaseUntil = new Date(Date.now() - 1_000);
+    harness.prisma.learningCompanionConversation.findMany.mockResolvedValueOnce([]);
+    harness.prisma.learningCompanionTurn.findMany.mockResolvedValueOnce([{ ...harness.row }]);
+    harness.tx.learningCompanionConversation.findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+    harness.tx.learningCompanionTurn.findMany.mockResolvedValueOnce([{ ...harness.row }])
+      .mockResolvedValueOnce([]).mockResolvedValueOnce([{ ...harness.row }]);
+
+    await harness.service.cleanupExpired();
+
+    expect(harness.row.status).toBe('QUEUED');
+    expect(harness.row.dispatchState).toBe('NOT_SENT');
+    expect(harness.row.usageJournal).toMatchObject({ phase: 'NOT_SENT' });
+    expect(controller.signal.aborted).toBe(true);
+    expect(harness.provider.getUsageProjection).toBeUndefined();
   });
 });

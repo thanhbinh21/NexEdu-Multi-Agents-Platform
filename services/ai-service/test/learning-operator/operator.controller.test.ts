@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import { OperatorController } from '../../src/learning-operator/operator.controller.js';
-import { AgentRuntimeError } from '../../src/agent/agent-runtime.error.js';
+import { AgentRuntimeError } from '../../src/agent-core/agent-runtime.error.js';
 
 describe('OperatorController (AI Service)', () => {
   const dummyPrisma = {
     learningOperatorOperation: { findFirst: vi.fn(async () => null) },
+    learningOperatorUsageAttempt: { findFirst: vi.fn(async () => null) },
   } as any;
   const dummyTasks = {
     policy: { enabled: true, allowApply: true, version: 'test-v1', manifestVersion: 'manifest-v1', profileVersion: 'profile-v1',
@@ -12,7 +13,7 @@ describe('OperatorController (AI Service)', () => {
         termsVersion: 'terms-v1', disclosure: 'Reviewed public goals are sent to Gemini.', apiKey: 'must-not-be-exposed' },
       maxCalls: 8, maxTools: 12, maxActiveMs: 120_000 },
     start: vi.fn(async () => ({
-      id: 'task-1', taskRevision: 1, kind: 'GOAL_TO_SKILLS', status: 'QUEUED',
+      id: '11111111-1111-4111-8111-111111111111', taskRevision: 1, kind: 'GOAL_TO_SKILLS', status: 'QUEUED',
       executionMode: 'OPERATOR', acceptedAt: new Date(), reservedUsdMicros: 0n,
       actualUsdMicros: 0n, decisionCount: 0, toolCount: 0,
     })),
@@ -96,10 +97,27 @@ describe('OperatorController (AI Service)', () => {
     expect(res.success).toBe(true);
     expect(res.code).toBe(201);
     expect(res.data).toMatchObject({
-      taskId: 'task-1',
+      taskId: '11111111-1111-4111-8111-111111111111',
       kind: 'GOAL_TO_SKILLS',
       status: 'QUEUED',
+      harness: { phase: 'OPERATOR', state: 'QUEUED', availability: 'AVAILABLE', dispatchCertainty: 'NOT_SENT', resultStatus: 'NONE' },
     });
+  });
+
+  it('keeps a persisted pending request UNKNOWN when its usage-attempt projection is missing', async () => {
+    const taskId = '11111111-1111-4111-8111-111111111111';
+    const requestId = '22222222-2222-4222-8222-222222222222';
+    const tasks = { ...dummyTasks, get: vi.fn(async () => ({ ...await dummyTasks.get(), id: taskId, status: 'RUNNING',
+      checkpoint: { pendingAiRequestId: requestId } })) };
+    const prisma = { learningOperatorOperation: { findFirst: vi.fn(async () => null) },
+      learningOperatorUsageAttempt: { findFirst: vi.fn(async () => null) } } as any;
+    const internalController = new OperatorController(prisma, tasks as any, dummyBoundary);
+
+    const response = await internalController.getTask(taskId, { headers: {
+      'x-user-id': 'learner-1', 'x-user-role': 'learner', 'x-trace-id': 'trace-1',
+    } } as any);
+
+    expect(response.data.harness).toMatchObject({ requestId, state: 'RUNNING', dispatchCertainty: 'UNKNOWN', resultStatus: 'NONE' });
   });
 
   it('checks Operator capacity before Learning creates its Owner admission', async () => {
@@ -133,10 +151,94 @@ describe('OperatorController (AI Service)', () => {
         response: {
           success: false,
           code: 409,
+          message: 'Dữ liệu đã thay đổi hoặc có xung đột. Vui lòng tải lại trước khi tiếp tục.',
           data: { reason: 'STALE_TASK' },
           trace_id: 'trace-1',
         },
         status: 409,
+      });
+  });
+
+  it('uses neutral retry copy for provider quota errors without changing their reason or status', async () => {
+    const failingTasks = {
+      ...dummyTasks,
+      get: vi.fn(async () => {
+        throw new AgentRuntimeError('QUOTA_EXCEEDED', 429);
+      }),
+    };
+    const failingController = new OperatorController(dummyPrisma, failingTasks, dummyBoundary);
+    const req = { headers: { 'x-user-id': 'learner-1', 'x-user-role': 'learner', 'x-trace-id': 'trace-1' } } as any;
+
+    await expect(failingController.getTask('11111111-1111-4111-8111-111111111111', req))
+      .rejects.toMatchObject({
+        response: {
+          success: false,
+          code: 429,
+          message: 'Trợ lý đang tạm bận. Bạn có thể thử lại sau hoặc tiếp tục học trên lộ trình.',
+          data: { reason: 'QUOTA_EXCEEDED' },
+          trace_id: 'trace-1',
+        },
+        status: 429,
+      });
+  });
+
+  it('redacts unknown AgentRuntimeError codes while preserving their failure status', async () => {
+    const failingTasks = {
+      ...dummyTasks,
+      get: vi.fn(async () => {
+        throw new AgentRuntimeError('INTERNAL_DB_ERROR', 503);
+      }),
+    };
+    const failingController = new OperatorController(dummyPrisma, failingTasks, dummyBoundary);
+    const req = {
+      headers: {
+        'x-user-id': 'learner-1',
+        'x-user-role': 'learner',
+        'x-trace-id': 'trace-1',
+      },
+    } as any;
+
+    await expect(failingController.getTask('11111111-1111-4111-8111-111111111111', req))
+      .rejects.toMatchObject({
+        response: {
+          success: false,
+          code: 503,
+          message: 'Trợ lý đang tạm bận. Bạn có thể thử lại sau hoặc tiếp tục học trên lộ trình.',
+          data: { reason: 'UNAVAILABLE' },
+          trace_id: 'trace-1',
+        },
+        status: 503,
+      });
+  });
+
+  it('maps unknown errors to safe fallback without leaking architecture names or raw error codes', async () => {
+    const failingTasks = {
+      ...dummyTasks,
+      get: vi.fn(async () => {
+        const error = new Error('Database connection failed to ep-red-resonance');
+        (error as any).code = 'toString';
+        throw error;
+      }),
+    };
+    const failingController = new OperatorController(dummyPrisma, failingTasks, dummyBoundary);
+    const req = {
+      headers: {
+        'x-user-id': 'learner-1',
+        'x-user-role': 'learner',
+        'x-trace-id': 'trace-1',
+      },
+    } as any;
+
+    await expect(failingController.getTask('11111111-1111-4111-8111-111111111111', req))
+      .rejects.toMatchObject({
+        response: {
+          success: false,
+          code: 503,
+          message: 'Trợ lý đang tạm bận. Bạn có thể thử lại sau hoặc tiếp tục học trên lộ trình.',
+          data: { reason: 'UNAVAILABLE' },
+          trace_id: 'trace-1',
+        },
+        status: 503,
       });
   });
 });

@@ -1,0 +1,260 @@
+import { z } from 'zod';
+import {
+  agentOwnedRoadmapDetailArgsV1Schema, agentOwnedRoadmapReadArgsV1Schema, agentPublicRoadmapDetailArgsV1Schema,
+  agentPublicRoadmapReadArgsV1Schema,
+  operatorDecisionSchema, operatorReasonClaimSchema, operatorReasonSchema,
+  previewSkillsArgsSchema, readItemArgsSchema, readSkillArgsSchema, searchSkillsArgsSchema,
+} from '@lms/types';
+
+export type CapabilityEntry = 'COMPANION_READ' | 'OPERATOR';
+export type CapabilityEffect = 'READ' | 'PREPARE';
+export type CapabilityDefinition = {
+  name: string;
+  version: 1;
+  owner: 'COURSE' | 'LEARNING' | 'AI';
+  effect: CapabilityEffect;
+  purpose: 'companion-text' | 'operator-decision';
+  inputSchema: z.ZodTypeAny;
+  permission: string;
+  exportPolicy: 'PUBLIC_CATALOG' | 'OWNER_SCOPED_READ' | 'OWNER_PREPARE' | 'NONE';
+  availabilityKey: string;
+  executorKey: string;
+  description: string;
+  entry: CapabilityEntry;
+};
+
+const publicSearch = agentPublicRoadmapReadArgsV1Schema;
+const publicDetail = agentPublicRoadmapDetailArgsV1Schema;
+const ownedSearch = agentOwnedRoadmapReadArgsV1Schema;
+const ownedDetail = agentOwnedRoadmapDetailArgsV1Schema;
+const clarifyReadArgs = z.object({ message: z.string().trim().min(1).max(1_000),
+  candidateRefs: z.array(z.object({ kind: z.enum(['MY_ROADMAP', 'PUBLIC_ROADMAP', 'SKILL_ROADMAP', 'ITEM']), id: z.string().min(1).max(120) }).strict()).max(20) }).strict();
+const answerReadArgs = z.object({ text: z.string(), citationRefs: z.array(z.string()) }).strict();
+const stopReadArgs = z.object({ reason: z.enum(['UNAVAILABLE', 'INSUFFICIENT_EVIDENCE', 'POLICY_DENIED']) }).strict();
+const operatorPresentArgs = z.object({ candidateId: z.string().min(1).max(200), reasonClaims: z.array(operatorReasonClaimSchema).max(20) }).strict();
+const operatorAskArgs = z.object({ question: z.string().trim().min(1).max(500) }).strict();
+const operatorReplyArgs = z.object({ text: z.string().trim().min(1).max(1_000) }).strict();
+const operatorStopArgs = z.object({ reason: operatorReasonSchema }).strict();
+const definitions: CapabilityDefinition[] = [
+  { name: 'search_public_roadmaps', version: 1, owner: 'COURSE', effect: 'READ', purpose: 'companion-text', inputSchema: publicSearch,
+    permission: 'public-catalog-read', exportPolicy: 'PUBLIC_CATALOG', availabilityKey: 'course-public-snapshot', executorKey: 'search-public-roadmaps',
+    description: 'Search published public roadmaps using the supplied filters.', entry: 'COMPANION_READ' },
+  { name: 'read_public_roadmap', version: 1, owner: 'COURSE', effect: 'READ', purpose: 'companion-text', inputSchema: publicDetail,
+    permission: 'public-catalog-read', exportPolicy: 'PUBLIC_CATALOG', availabilityKey: 'course-public-snapshot', executorKey: 'read-public-roadmap',
+    description: 'Read an observed public roadmap or Skill by its exact ID.', entry: 'COMPANION_READ' },
+  { name: 'search_owned_roadmaps', version: 1, owner: 'LEARNING', effect: 'READ', purpose: 'companion-text', inputSchema: ownedSearch,
+    permission: 'actor-owned-roadmap-read', exportPolicy: 'OWNER_SCOPED_READ', availabilityKey: 'learning-owned-roadmaps', executorKey: 'search-owned-roadmaps',
+    description: 'Search the authenticated learner’s authorized My Roadmaps.', entry: 'COMPANION_READ' },
+  { name: 'read_owned_roadmap', version: 1, owner: 'LEARNING', effect: 'READ', purpose: 'companion-text', inputSchema: ownedDetail,
+    permission: 'actor-owned-roadmap-read', exportPolicy: 'OWNER_SCOPED_READ', availabilityKey: 'learning-owned-roadmaps', executorKey: 'read-owned-roadmap',
+    description: 'Read one observed My Roadmap authorized for the authenticated learner.', entry: 'COMPANION_READ' },
+  { name: 'answer_read', version: 1, owner: 'AI', effect: 'READ', purpose: 'companion-text', inputSchema: answerReadArgs,
+    permission: 'grounded-answer', exportPolicy: 'NONE', availabilityKey: 'companion-text', executorKey: 'answer-read',
+    description: 'Answer from the supplied observations and cite only supplied evidence.', entry: 'COMPANION_READ' },
+  { name: 'clarify_read', version: 1, owner: 'AI', effect: 'READ', purpose: 'companion-text', inputSchema: clarifyReadArgs,
+    permission: 'observed-candidate-clarification', exportPolicy: 'NONE', availabilityKey: 'companion-text', executorKey: 'clarify-read',
+    description: 'Ask one clarification question using only observed candidate refs.', entry: 'COMPANION_READ' },
+  { name: 'stop_read', version: 1, owner: 'AI', effect: 'READ', purpose: 'companion-text', inputSchema: stopReadArgs,
+    permission: 'safe-stop', exportPolicy: 'NONE', availabilityKey: 'companion-text', executorKey: 'stop-read',
+    description: 'Stop safely when the current evidence cannot support a response.', entry: 'COMPANION_READ' },
+  { name: 'search_skills', version: 1, owner: 'COURSE', effect: 'READ', purpose: 'operator-decision', inputSchema: searchSkillsArgsSchema,
+    permission: 'public-catalog-read', exportPolicy: 'PUBLIC_CATALOG', availabilityKey: 'course-public-snapshot', executorKey: 'search-skills',
+    description: 'Search public whole Skills matching the goal. Use page 1 initially and limit at most 8.', entry: 'OPERATOR' },
+  { name: 'read_skill', version: 1, owner: 'COURSE', effect: 'READ', purpose: 'operator-decision', inputSchema: readSkillArgsSchema,
+    permission: 'observed-public-skill-read', exportPolicy: 'PUBLIC_CATALOG', availabilityKey: 'course-public-snapshot', executorKey: 'read-skill',
+    description: 'Read the scope of one discovered Skill. Omit page/limit for scope only. Set page (limit<=8) only to discover child Item nodes when needed.', entry: 'OPERATOR' },
+  { name: 'read_item', version: 1, owner: 'COURSE', effect: 'READ', purpose: 'operator-decision', inputSchema: readItemArgsSchema,
+    permission: 'observed-public-item-read', exportPolicy: 'PUBLIC_CATALOG', availabilityKey: 'course-public-snapshot', executorKey: 'read-item',
+    description: 'Read a public Item already observed in a Skill, when its details are needed.', entry: 'OPERATOR' },
+  { name: 'preview_skills', version: 1, owner: 'LEARNING', effect: 'PREPARE', purpose: 'operator-decision', inputSchema: previewSkillsArgsSchema,
+    permission: 'owner-prepare-preview', exportPolicy: 'OWNER_PREPARE', availabilityKey: 'learning-owner-prepare', executorKey: 'preview-skills',
+    description: 'Prepare whole-Skill preview for 1–3 discovered Skills after reading their scope. Backend validates all Items and sources. Returns candidateId; no write.', entry: 'OPERATOR' },
+  { name: 'present_candidate', version: 1, owner: 'AI', effect: 'READ', purpose: 'operator-decision', inputSchema: operatorPresentArgs,
+    permission: 'observed-candidate-present', exportPolicy: 'NONE', availabilityKey: 'operator-decision', executorKey: 'present-candidate',
+    description: 'Present an existing preview candidateId for exact learner confirmation. Cite only observed sourceRefs; performs no write.', entry: 'OPERATOR' },
+  { name: 'ask_user', version: 1, owner: 'AI', effect: 'READ', purpose: 'operator-decision', inputSchema: operatorAskArgs,
+    permission: 'clarification', exportPolicy: 'NONE', availabilityKey: 'operator-decision', executorKey: 'ask-user',
+    description: 'Ask one missing-information question when the goal or choice is ambiguous.', entry: 'OPERATOR' },
+  { name: 'reply_to_user', version: 1, owner: 'AI', effect: 'READ', purpose: 'operator-decision', inputSchema: operatorReplyArgs,
+    permission: 'observed-facts-reply', exportPolicy: 'NONE', availabilityKey: 'operator-decision', executorKey: 'reply-to-user',
+    description: 'Reply briefly using only observed facts; do not provide general tutoring, mastery predictions, or job/career claims.', entry: 'OPERATOR' },
+  { name: 'stop_operator', version: 1, owner: 'AI', effect: 'READ', purpose: 'operator-decision', inputSchema: operatorStopArgs,
+    permission: 'safe-stop', exportPolicy: 'NONE', availabilityKey: 'operator-decision', executorKey: 'stop-operator',
+    description: 'Safely stop, including refusal of requests outside technology learning with OUTSIDE_SCOPE.', entry: 'OPERATOR' },
+];
+
+export function getCapabilityDefinitions(entry: CapabilityEntry): CapabilityDefinition[] {
+  return definitions.filter((definition) => definition.entry === entry);
+}
+
+function unwrap(schema: z.ZodTypeAny): { schema: z.ZodTypeAny; optional: boolean } {
+  if (!schema) throw new Error('MISSING_CAPABILITY_SCHEMA');
+  const typeName = (schema._def as { typeName?: string }).typeName;
+  if (typeName === 'ZodOptional' || typeName === 'ZodDefault') {
+    const inner = (schema._def as { innerType: z.ZodTypeAny }).innerType;
+    return { ...unwrap(inner), optional: true };
+  }
+  if (typeName === 'ZodEffects') return unwrap((schema._def as { schema: z.ZodTypeAny }).schema);
+  return { schema, optional: false };
+}
+
+export function projectProviderSchema(input: z.ZodTypeAny): Record<string, unknown> {
+  if (!input || typeof input !== 'object' || !('_def' in input)) return failUnsupported();
+  const { schema } = unwrap(input);
+  const typeName = (schema._def as { typeName?: string }).typeName;
+  if (typeName === 'ZodObject') {
+    const shape = (schema as z.AnyZodObject).shape;
+    const properties: Record<string, unknown> = {};
+    const required: string[] = [];
+    for (const [key, property] of Object.entries(shape) as [string, z.ZodTypeAny][]) {
+      const result = unwrap(property);
+      properties[key] = projectProviderSchema(result.schema);
+      if (!result.optional) required.push(key);
+    }
+    return { type: 'object', properties, required, additionalProperties: false };
+  }
+  if (typeName === 'ZodString') {
+    const checks = (schema._def as { checks?: Array<{ kind: string; value?: number; regex?: RegExp; inclusive?: boolean }> }).checks ?? [];
+    const min = checks.find((check) => check.kind === 'min')?.value;
+    const max = checks.find((check) => check.kind === 'max')?.value;
+    const regex = checks.find((check) => check.kind === 'regex')?.regex;
+    const unsupported = checks.some((check) => !['min', 'max', 'regex', 'uuid', 'trim', 'toLowerCase', 'toUpperCase'].includes(check.kind));
+    if (unsupported) return failUnsupported();
+    const providerPattern = regex && !regex.source.includes('(?') ? { pattern: regex.source } : {};
+    return { type: 'string', ...(min === undefined ? {} : { minLength: min }), ...(max === undefined ? {} : { maxLength: max }),
+      ...providerPattern };
+  }
+  if (typeName === 'ZodNumber') {
+    const checks = (schema._def as { checks?: Array<{ kind: string; value?: number; inclusive?: boolean }> }).checks ?? [];
+    const minCheck = checks.find((check) => check.kind === 'min');
+    const maxCheck = checks.find((check) => check.kind === 'max');
+    const min = minCheck?.value;
+    const max = maxCheck?.value;
+    const integer = checks.some((check) => check.kind === 'int');
+    if (checks.some((check) => !['min', 'max', 'int', 'finite', 'multipleOf'].includes(check.kind))) return failUnsupported();
+    const multipleOf = checks.find((check) => check.kind === 'multipleOf')?.value;
+    return { type: integer ? 'integer' : 'number', ...(min === undefined ? {} : minCheck?.inclusive === false ? { exclusiveMinimum: min } : { minimum: min }),
+      ...(max === undefined ? {} : maxCheck?.inclusive === false ? { exclusiveMaximum: max } : { maximum: max }),
+      ...(multipleOf === undefined ? {} : { multipleOf }) };
+  }
+  if (typeName === 'ZodEnum') return { type: 'string', enum: (schema._def as { values: string[] }).values };
+  if (typeName === 'ZodArray') {
+    const definition = schema._def as { type: z.ZodTypeAny; minLength: { value: number } | null; maxLength: { value: number } | null; exactLength: { value: number } | null };
+    return { type: 'array', items: projectProviderSchema(definition.type),
+      ...(definition.minLength ? { minItems: definition.minLength.value } : {}),
+      ...(definition.maxLength ? { maxItems: definition.maxLength.value } : {}),
+      ...(definition.exactLength ? { minItems: definition.exactLength.value, maxItems: definition.exactLength.value } : {}) };
+  }
+  if (typeName === 'ZodUnion' || typeName === 'ZodDiscriminatedUnion') {
+    const options = (schema._def as { options: z.ZodTypeAny[] | Map<string, z.ZodTypeAny> }).options;
+    const variants = Array.isArray(options) ? options : [...options.values()];
+    return { anyOf: variants.map((variant) => projectProviderSchema(variant)) };
+  }
+  if (typeName === 'ZodLiteral') {
+    const value = (schema._def as { value: unknown }).value;
+    return typeof value === 'string' ? { type: 'string', enum: [value] } : typeof value === 'number'
+      ? { type: 'number', enum: [value] } : typeof value === 'boolean' ? { type: 'boolean', enum: [value] } : failUnsupported();
+  }
+  if (typeName === 'ZodBoolean') return { type: 'boolean' };
+  return failUnsupported();
+}
+
+function failUnsupported(): never { throw new Error('UNSUPPORTED_PROVIDER_SCHEMA'); }
+
+export function projectOperatorProviderDeclarations(): Array<{ name: string; description: string; parameters: Record<string, unknown> }> {
+  return getCapabilityDefinitions('OPERATOR').map(({ name, description, inputSchema }) => {
+    if (!inputSchema) throw new Error(`MISSING_CAPABILITY_SCHEMA:${name}`);
+    return { name, description, parameters: projectProviderSchema(inputSchema) };
+  });
+}
+
+export function projectCompanionReadProviderDeclarations(allowedNames: readonly string[]) {
+  const readDefinitions = getCapabilityDefinitions('COMPANION_READ');
+  if (allowedNames.some((name) => !readDefinitions.some((definition) => definition.name === name && definition.owner !== 'AI'))) {
+    throw new Error('UNKNOWN_READ_CAPABILITY');
+  }
+  const readCalls = readDefinitions.filter((definition) => definition.owner !== 'AI' && allowedNames.includes(definition.name));
+  const callProperties = Object.fromEntries(readCalls.map(({ name, inputSchema }) => {
+    const schema = projectProviderSchema(inputSchema);
+    // Legacy Gemini parameters omit this keyword; strict typed validation still applies.
+    delete schema.additionalProperties;
+    return [name, schema];
+  }));
+  const readParameters = {
+    type: 'object', properties: { calls: { type: 'array', minItems: 1, maxItems: 2,
+      items: { type: 'object', properties: callProperties } } },
+    required: ['calls'],
+  };
+  const readDescription = `Request one or two independent reads. Each calls item must contain exactly one capability key, with only that capability’s arguments. ${readCalls.map(({ name, description, inputSchema }) => {
+    const schema = projectProviderSchema(inputSchema);
+    const required = schema.required as string[];
+    const optional = Object.keys(schema.properties as Record<string, unknown>).filter((argument) => !required.includes(argument));
+    return `${name}: ${required.length ? `${required.join(', ')} (required); ` : ''}${optional.length ? `${optional.join(', ')} (optional). ` : ''}${description}`;
+  }).join(' ')}`;
+  return [
+    ...(readCalls.length ? [{ name: 'read_roadmaps', description: readDescription, parameters: readParameters }] : []),
+    ...readDefinitions.filter(({ owner }) => owner === 'AI').map(({ name, description, inputSchema }) => ({
+      name, description,
+      parameters: name === 'answer_read' ? { type: 'object', properties: { text: { type: 'string' },
+        citationRefs: { type: 'array', items: { type: 'string' } } }, required: ['text', 'citationRefs'] }
+        : name === 'clarify_read' ? { type: 'object', properties: { message: { type: 'string' }, candidateRefs: {
+          type: 'array', items: { type: 'object', properties: { kind: { type: 'string',
+            enum: ['MY_ROADMAP', 'PUBLIC_ROADMAP', 'SKILL_ROADMAP', 'ITEM'] }, id: { type: 'string' } }, required: ['kind', 'id'] },
+        } }, required: ['message', 'candidateRefs'] }
+          : name === 'stop_read' ? { type: 'object', properties: { reason: { type: 'string',
+            enum: ['UNAVAILABLE', 'INSUFFICIENT_EVIDENCE', 'POLICY_DENIED'] } }, required: ['reason'] }
+            : projectProviderSchema(inputSchema),
+    })),
+  ];
+}
+
+export function normalizeCompanionReadProviderAnswer(value: unknown): unknown {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
+  const answer = value as Record<string, unknown>;
+  if (Object.keys(answer).length !== 2 || !Object.hasOwn(answer, 'text') || !Object.hasOwn(answer, 'citationRefs')
+    || typeof answer.text !== 'string' || !Array.isArray(answer.citationRefs)) return undefined;
+  return { blocks: [{ text: answer.text, evidence: 'GROUNDED', citationRefs: answer.citationRefs }], groundingStatus: 'GROUNDED' };
+}
+
+export function unflattenCompanionReadProviderCalls(value: unknown): unknown {
+  if (!Array.isArray(value)) return value;
+  return value.map((call) => {
+    if (typeof call !== 'object' || call === null || Array.isArray(call)) return call;
+    const record = call as Record<string, unknown>;
+    if (Object.hasOwn(record, 'name')) {
+      const { name, ...args } = record;
+      return { name, args };
+    }
+    const keys = Object.keys(record);
+    if (keys.length !== 1 || keys[0] === undefined) return call;
+    return { name: keys[0], args: record[keys[0]] };
+  });
+}
+
+export function parseOperatorProviderCall(name: string, rawArgs: unknown) {
+  const definition = getCapabilityDefinitions('OPERATOR').find((candidate) => candidate.name === name);
+  if (!definition) return undefined;
+  const args = definition.inputSchema.safeParse(rawArgs);
+  if (!args.success) return undefined;
+  const decisionValue = name === 'search_skills' || name === 'read_skill' || name === 'read_item' || name === 'preview_skills'
+    ? { kind: 'tool', name, args: args.data }
+    : name === 'present_candidate' ? { kind: 'present', ...args.data }
+      : name === 'ask_user' ? { kind: 'ask', ...args.data }
+        : name === 'reply_to_user' ? { kind: 'reply', ...args.data }
+          : name === 'stop_operator' ? { kind: 'stop', ...args.data } : undefined;
+  const decision = operatorDecisionSchema.safeParse(decisionValue);
+  return decision.success ? decision.data : undefined;
+}
+
+export function parseOperatorToolCall(value: unknown) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const record = value as Record<string, unknown>;
+  if (record.kind !== 'tool' || typeof record.name !== 'string') return undefined;
+  const definition = getCapabilityDefinitions('OPERATOR').find((candidate) => candidate.name === record.name);
+  if (!definition || definition.effect !== 'READ' && definition.effect !== 'PREPARE'
+    || !['search_skills', 'read_skill', 'read_item', 'preview_skills'].includes(definition.name)) return undefined;
+  const args = definition.inputSchema.safeParse(record.args);
+  if (!args.success) return undefined;
+  const decision = operatorDecisionSchema.safeParse({ kind: 'tool', name: definition.name, args: args.data });
+  return decision.success && decision.data.kind === 'tool' ? decision.data : undefined;
+}

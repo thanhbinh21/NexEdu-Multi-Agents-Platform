@@ -24,10 +24,15 @@ import {
 import type { InternalScope } from '@lms/nestjs-common';
 import type { OwnerAdmission } from '@lms/types';
 import type { LearningOperatorTask } from '../generated/prisma/index.js';
-import { AgentRuntimeError } from '../agent/agent-runtime.error.js';
-import { PrismaService } from '../prisma/prisma.service.js';
 import {
-  operatorActorAllowed,
+  AgentRuntimeError,
+  safeAgentErrorMessage,
+  safeAgentErrorReason,
+  safeAgentStatusCode,
+} from '../agent-core/agent-runtime.error.js';
+import { PrismaService } from '../infrastructure/prisma/prisma.service.js';
+import { agentActorAllowed } from '../agent-core/policies/actor-policy.js';
+import {
   operatorError,
   OperatorTaskService,
   type CompanionTaskBinding,
@@ -58,28 +63,31 @@ function actorFrom(req: OperatorRequest): TaskActor {
 
 function mapError(error: unknown, traceId: string): never {
   if (error instanceof AgentRuntimeError) {
+    const status = error.statusCode ?? safeAgentStatusCode(error.code);
+    const reason = safeAgentErrorReason(error.code);
     throw new HttpException(
       {
         success: false,
-        code: error.statusCode,
-        message: error.message,
-        data: { reason: error.code },
+        code: status,
+        message: safeAgentErrorMessage(reason),
+        data: { reason },
         trace_id: traceId,
       },
-      error.statusCode,
+      status,
     );
   }
   const status = typeof (error as { status?: unknown })?.status === 'number'
     ? ((error as { status: number }).status)
     : HttpStatus.SERVICE_UNAVAILABLE;
-  const reason = typeof (error as { code?: unknown })?.code === 'string'
+  const rawCode = typeof (error as { code?: unknown })?.code === 'string'
     ? ((error as { code: string }).code)
     : 'UNAVAILABLE';
+  const reason = safeAgentErrorReason(rawCode);
   throw new HttpException(
     {
       success: false,
       code: status,
-      message: 'Dịch vụ AI Operator hiện chưa sẵn sàng.',
+      message: safeAgentErrorMessage(reason),
       data: { reason },
       trace_id: traceId,
     },
@@ -109,6 +117,18 @@ export class OperatorController {
       : undefined;
     const policy = this.tasks.policy;
     const payload = record(task.payload) ? task.payload : {};
+    const checkpoint = record(task.checkpoint) ? task.checkpoint : {};
+    const pendingRequestId = typeof checkpoint.pendingAiRequestId === 'string' ? checkpoint.pendingAiRequestId : undefined;
+    const attempt = await this.prisma.learningOperatorUsageAttempt.findFirst({ where: { taskId: id },
+      orderBy: { attemptNumber: 'desc' }, select: { requestId: true, status: true, outcome: true,
+        reservedUsdMicros: true, actualUsdMicros: true } });
+    const requestId = pendingRequestId ?? attempt?.requestId;
+    const currentAttempt = pendingRequestId && attempt?.requestId !== pendingRequestId ? undefined : attempt;
+    const certainty = pendingRequestId && !currentAttempt ? 'UNKNOWN'
+      : currentAttempt?.status === 'SETTLED' ? 'SENT'
+        : currentAttempt?.status === 'FAILED' && currentAttempt.outcome === 'CENTRAL_REQUEST_FAILED'
+          && currentAttempt.reservedUsdMicros === 0n && (currentAttempt.actualUsdMicros === null || currentAttempt.actualUsdMicros === 0n)
+          ? 'NOT_SENT' : currentAttempt ? 'UNKNOWN' : 'NOT_SENT';
     const fixture =
       typeof payload.goal === 'string' &&
       policy.fixtureTextHashes?.includes(serviceBodyHash(payload.goal));
@@ -118,7 +138,8 @@ export class OperatorController {
       task,
       op,
       readback,
-      Boolean(policy.enabled && operatorActorAllowed(policy, actor.userId) && (fixture || evaluation)),
+      Boolean(policy.enabled && agentActorAllowed(policy, actor.userId) && (fixture || evaluation)),
+      { ...(requestId ? { requestId } : {}), certainty },
     );
   }
 
@@ -142,7 +163,7 @@ export class OperatorController {
       code: HttpStatus.OK,
       message: 'Operator capabilities loaded',
       data: {
-        enabled: policy.enabled && operatorActorAllowed(policy, actor.userId) && evaluationAllowed && modeReady,
+        enabled: policy.enabled && agentActorAllowed(policy, actor.userId) && evaluationAllowed && modeReady,
         allowApply: policy.allowApply,
         providerEnabled: policy.providerEnabled ?? false,
         provider: policy.provider?.id ?? 'disabled',

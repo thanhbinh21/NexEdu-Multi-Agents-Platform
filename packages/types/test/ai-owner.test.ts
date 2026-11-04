@@ -11,6 +11,14 @@ import {
   ownerDispatchResolutionSchema,
   ownerRecoveryEvidenceSchema,
   ownerResolveContextRequestSchema,
+  agentPublicRoadmapReadQueryV1Schema,
+  agentOwnedRoadmapReadQueryV1Schema,
+  agentRoadmapDetailQueryV1Schema,
+  agentRoadmapReadSummaryV1Schema,
+  agentReadPageV1Schema,
+  agentReadObservationV1Schema,
+  companionReadDecisionV1Schema,
+  companionReadDecisionInputV1Schema,
 } from '../src/ai-owner.js';
 
 const taskId = '528253b1-4717-4ff3-b460-bf21c3f58a22';
@@ -20,6 +28,101 @@ const commandId = 'd00b8713-bcf2-4db2-96d9-c4310c62a9a9';
 const hash = 'a'.repeat(64);
 
 describe('AI owner contracts', () => {
+  it('accepts only bounded, scope-specific v1 roadmap read queries', () => {
+    expect(agentPublicRoadmapReadQueryV1Schema.parse({ version: 1, query: '', kind: 'SKILL_BASED', status: 'PREVIEW' }))
+      .toMatchObject({ version: 1, kind: 'SKILL_BASED', status: 'PREVIEW', limit: 10 });
+    expect(agentOwnedRoadmapReadQueryV1Schema.parse({ version: 1, query: 'Docker', itemQuery: 'compose', status: 'ARCHIVED', limit: 20 }))
+      .toMatchObject({ version: 1, query: 'Docker', itemQuery: 'compose', status: 'ARCHIVED', limit: 20 });
+    expect(agentOwnedRoadmapReadQueryV1Schema.parse({ version: 1 }).status).toBe('ACTIVE');
+    expect(agentRoadmapDetailQueryV1Schema.parse({ version: 1 }).limit).toBe(10);
+
+    expect(agentPublicRoadmapReadQueryV1Schema.safeParse({ version: 1, itemQuery: 'Docker' }).success).toBe(false);
+    expect(agentOwnedRoadmapReadQueryV1Schema.safeParse({ version: 1, kind: 'SKILL_BASED' }).success).toBe(false);
+    expect(agentOwnedRoadmapReadQueryV1Schema.safeParse({ version: 2 }).success).toBe(false);
+    expect(agentOwnedRoadmapReadQueryV1Schema.safeParse({ version: 1, cursor: 'x'.repeat(513) }).success).toBe(false);
+    expect(agentOwnedRoadmapReadQueryV1Schema.safeParse({ version: 1, limit: 21 }).success).toBe(false);
+    expect(agentRoadmapDetailQueryV1Schema.safeParse({ version: 1, actorId: 'learner-1' }).success).toBe(false);
+  });
+
+  it('keeps read summaries and status-discriminated page envelopes bounded and non-disclosing', () => {
+    const pageSchema = agentReadPageV1Schema(agentRoadmapReadSummaryV1Schema);
+    const provenance = { owner: 'LEARNING', entityRefs: [{ kind: 'MY_ROADMAP', id: taskId }],
+      revisionOrFingerprint: 4, fetchedAt: '2026-11-04T00:00:00.000Z', exportDisposition: 'OWNER_SCOPED_READ' };
+    const owned = { id: taskId, type: 'MY_ROADMAP', scope: 'OWNED', title: 'Backend', status: 'ACTIVE',
+      revisionOrFingerprint: 4, matchedItems: [{ itemRef: { kind: 'ITEM', id: 'item.docker' }, title: 'Docker', matchBasis: 'TITLE' }] };
+
+    expect(agentRoadmapReadSummaryV1Schema.safeParse(owned).success).toBe(true);
+    expect(agentRoadmapReadSummaryV1Schema.safeParse({ ...owned, scope: 'PUBLIC' }).success).toBe(false);
+    expect(pageSchema.safeParse({ version: 1, status: 'OK', data: [owned], provenance, omissions: [], complete: true }).success).toBe(true);
+    expect(pageSchema.safeParse({ version: 1, status: 'OK', data: [owned], provenance,
+      omissions: [{ reason: 'PRIVATE_FIELDS', count: 21 }], complete: false }).success).toBe(true);
+    expect(pageSchema.safeParse({ version: 1, status: 'OK', data: [], provenance, omissions: [], complete: true, nextCursor: 'cursor' }).success).toBe(false);
+    expect(pageSchema.safeParse({ version: 1, status: 'NO_MATCH', data: [], provenance: { ...provenance, entityRefs: [] }, omissions: [], complete: true }).success).toBe(true);
+    expect(pageSchema.safeParse({ version: 1, status: 'NO_MATCH', data: [], provenance, omissions: [{ reason: 'DEADLINE' }], complete: true }).success).toBe(false);
+    expect(pageSchema.safeParse({ version: 1, status: 'UNAVAILABLE', safeReason: 'SOURCE_UNAVAILABLE', retryable: true, data: [owned] }).success).toBe(false);
+    expect(pageSchema.safeParse({ version: 1, status: 'DENIED', safeReason: 'NOT_FOUND_OR_UNAVAILABLE', retryable: false,
+      provenance, cursor: 'forged' }).success).toBe(false);
+  });
+
+  it('binds model-visible observation rows to strict capability and provenance schemas', () => {
+    const ownedRef = { kind: 'MY_ROADMAP' as const, id: taskId };
+    const itemRef = { kind: 'ITEM' as const, id: 'item.docker' };
+    const observation = { callId: requestId, capability: 'search_owned_roadmaps' as const, version: 1 as const, argsHash: hash,
+      page: { version: 1 as const, status: 'OK' as const,
+        data: [{ id: taskId, type: 'MY_ROADMAP', scope: 'OWNED', title: 'Backend', status: 'ACTIVE', revisionOrFingerprint: 4,
+          matchedItems: [{ itemRef, title: 'Docker', matchBasis: 'TITLE' }] }],
+        provenance: { owner: 'LEARNING' as const, entityRefs: [ownedRef], revisionOrFingerprint: 4,
+          fetchedAt: '2026-11-04T00:00:00.000Z', exportDisposition: 'OWNER_SCOPED_READ' as const }, omissions: [], complete: true } };
+    expect(agentReadObservationV1Schema.safeParse(observation).success).toBe(true);
+    expect(agentReadObservationV1Schema.safeParse({ ...observation, page: { ...observation.page,
+      data: [{ ...observation.page.data[0], privateNote: 'never export' }] } }).success).toBe(false);
+    expect(agentReadObservationV1Schema.safeParse({ ...observation, page: { ...observation.page,
+      provenance: { ...observation.page.provenance, entityRefs: [itemRef] } } }).success).toBe(false);
+    expect(agentReadObservationV1Schema.safeParse({ ...observation, page: { ...observation.page,
+      provenance: { ...observation.page.provenance, exportDisposition: 'LOCAL_ONLY' } } }).success).toBe(false);
+  });
+
+  it('allows only bounded READ decisions and a server-built, read-only decision context', () => {
+    const search = { name: 'search_owned_roadmaps', args: { query: 'Docker', itemQuery: 'Docker', status: 'ACTIVE', limit: 10 } };
+    const detail = { name: 'read_owned_roadmap', args: { roadmapId: taskId } };
+    expect(companionReadDecisionV1Schema.safeParse({ kind: 'READ', calls: [search] }).success).toBe(true);
+    expect(companionReadDecisionV1Schema.safeParse({ kind: 'READ', calls: [search, detail] }).success).toBe(true);
+    expect(companionReadDecisionV1Schema.safeParse({ kind: 'READ', calls: [search, detail, search] }).success).toBe(false);
+    expect(companionReadDecisionV1Schema.safeParse({ kind: 'READ', calls: [{ name: 'prepare_roadmap', args: {} }] }).success).toBe(false);
+    expect(companionReadDecisionV1Schema.safeParse({ kind: 'ANSWER', answer: { groundingStatus: 'GROUNDED',
+      blocks: [{ text: 'Docker có trong lộ trình Backend.', evidence: 'GROUNDED', citationRefs: [requestId] }] } }).success).toBe(true);
+    expect(companionReadDecisionV1Schema.safeParse({ kind: 'ANSWER', answer: { groundingStatus: 'GENERAL',
+      blocks: [{ text: 'Docker là công cụ container.', evidence: 'GENERAL', citationRefs: [] }] } }).success).toBe(false);
+    expect(companionReadDecisionV1Schema.safeParse({ kind: 'ANSWER', answer: { groundingStatus: 'GROUNDED',
+      blocks: [{ text: 'Docker có trong lộ trình Backend.', evidence: 'GROUNDED', citationRefs: [requestId] }],
+      actionDecision: { kind: 'READ_MY_ROADMAPS' } } }).success).toBe(false);
+    expect(companionReadDecisionV1Schema.safeParse({ kind: 'CLARIFY', message: 'Bạn muốn xem lộ trình nào?',
+      candidateRefs: [{ kind: 'MY_ROADMAP', id: taskId }] }).success).toBe(true);
+    expect(companionReadDecisionV1Schema.safeParse({ kind: 'STOP', reason: 'POLICY_DENIED' }).success).toBe(true);
+    expect(companionReadDecisionV1Schema.safeParse({ kind: 'READ', calls: [{ ...search, args: { ...search.args, actorId: 'forged' } }] }).success).toBe(false);
+
+    const input = { version: 1, phase: 'REFINE', generation: { approvedProfile: { id: 'companion', version: 'profile-v1' },
+      query: 'Which one has Docker?', messages: [], passages: [], retrievalReason: 'NO_MATCH' },
+      displayedRefs: [{ kind: 'MY_ROADMAP', id: taskId }], allowedTools: ['read_owned_roadmap'], observations: [{ callId: requestId,
+        capability: 'search_owned_roadmaps', version: 1, argsHash: hash,
+        page: { version: 1, status: 'NO_MATCH', data: [], provenance: { owner: 'LEARNING', entityRefs: [],
+          revisionOrFingerprint: 4, fetchedAt: '2026-11-04T00:00:00.000Z', exportDisposition: 'OWNER_SCOPED_READ' }, omissions: [], complete: true } }] };
+    expect(companionReadDecisionInputV1Schema.safeParse(input).success).toBe(true);
+    expect(companionReadDecisionInputV1Schema.safeParse({ ...input, actorId: 'learner-1' }).success).toBe(false);
+    expect(companionReadDecisionInputV1Schema.safeParse({ ...input, allowedTools: ['prepare_roadmap'] }).success).toBe(false);
+
+    const detailObservation = { callId: '5688a59b-2d08-46d4-900c-10bb22c9f19f', capability: 'read_owned_roadmap' as const, version: 1 as const,
+      argsHash: hash, page: { version: 1 as const, status: 'OK' as const, data: [{ placementId: 'placement-1',
+        group: { id: 'group-1', title: 'Foundations', order: 0 }, itemRef: { kind: 'ITEM' as const, id: 'item.docker' },
+        itemTitle: 'Docker', itemSummary: '', order: 0, importance: 'REQUIRED' as const, relations: [] }],
+        provenance: { owner: 'LEARNING' as const, entityRefs: [{ kind: 'MY_ROADMAP' as const, id: taskId }], revisionOrFingerprint: 4,
+          fetchedAt: '2026-11-04T00:00:00.000Z', exportDisposition: 'OWNER_SCOPED_READ' as const }, omissions: [], complete: true } };
+    expect(companionReadDecisionInputV1Schema.safeParse({ ...input, observations: [...input.observations, detailObservation] }).success).toBe(true);
+    expect(companionReadDecisionInputV1Schema.safeParse({ ...input, observations: [...input.observations,
+      { ...detailObservation, page: { ...detailObservation.page, provenance: { ...detailObservation.page.provenance,
+        entityRefs: [{ kind: 'MY_ROADMAP', id: requestId }] } } }] }).success).toBe(false);
+  });
+
   it('validates an admission with the original request hash and accepted consent', () => {
     expect(ownerAdmissionRequestSchema.safeParse({
       taskId, requestId, requestHash: hash, kind: 'GOAL_TO_SKILLS',

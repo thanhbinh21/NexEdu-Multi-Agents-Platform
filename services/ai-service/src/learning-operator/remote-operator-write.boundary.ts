@@ -2,9 +2,9 @@ import { randomUUID } from 'node:crypto';
 import type { AiAgentJob, OwnerDispatchResolution, OwnerDispatchResolutionRequest, OwnerExecuteV2Request, OwnerReceiptResult, OwnerRecoveryEvidence, OwnerWriterPermit, OperatorReadbackOutcome } from '@lms/types';
 import { ownerDispatchResolutionSchema, ownerExecuteRequestSchema, ownerExecuteV2RequestSchema, ownerReadbackOutcomeSchema, ownerRecoveryEvidenceSchema } from '@lms/types';
 import type { Prisma } from '../generated/prisma/index.js';
-import type { PrismaService } from '../prisma/prisma.service.js';
-import type { RemoteOwnerClient } from '../owner/remote-owner.client.js';
-import { completeOwnerReconcile, enqueueOwnerReconcile } from '../jobs/agent-job-outbox.js';
+import type { PrismaService } from '../infrastructure/prisma/prisma.service.js';
+import type { RemoteOwnerClient } from '../integrations/learning/remote-owner.client.js';
+import { completeOwnerReconcile, enqueueOwnerReconcile } from './jobs/agent-job-outbox.js';
 import { assertOperatorLease, lockOperatorTask, operatorError, operatorJson, type OperatorLease, type TaskActor } from './operator-task.service.js';
 
 function record(value: unknown): value is Record<string, unknown> {

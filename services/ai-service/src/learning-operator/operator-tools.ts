@@ -1,8 +1,10 @@
 import { randomUUID, createHash } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
-import { buildCareerSkillComposition, searchCareerCatalog, operatorDecisionSchema } from '@lms/types';
-import type { AgentPublicRoadmapSnapshot, CareerSkillSelection, OperatorObservation, OwnerRecipe, RoadmapCatalogSnapshot } from '@lms/types';
-import type { RemoteOwnerClient } from '../owner/remote-owner.client.js';
+import { buildCareerSkillComposition, searchCareerCatalog, operatorDecisionSchema, ownerPrepareRequestSchema } from '@lms/types';
+import { parseOperatorToolCall } from '../agent-core/tools/capability-definitions.js';
+import type { AgentPublicRoadmapSnapshot, CareerSkillSelection, OperatorObservation, OwnerPrepareRequest, OwnerRecipe, RoadmapCatalogSnapshot } from '@lms/types';
+import { serviceBodyHash } from '@lms/nestjs-common';
+import type { RemoteOwnerClient } from '../integrations/learning/remote-owner.client.js';
 
 type ToolCall = Extract<ReturnType<typeof operatorDecisionSchema.parse>, { kind: 'tool' }>;
 type Owner = Pick<RemoteOwnerClient, 'prepare'>;
@@ -25,6 +27,8 @@ export type RemotePreparedSkills = {
   publicSources: { roadmapIds: string[]; itemIds: string[] };
   gaps: { skillId: string; label: string; priority: 'MUST' | 'NICE' | 'UNSPECIFIED'; status: 'FULL_ROADMAP' | 'ITEM_ONLY' | 'UNSUPPORTED' | 'AMBIGUOUS'; itemIds: string[]; reason: string; roadmapId?: string }[];
 };
+
+export type PendingOwnerPrepare = { request: OwnerPrepareRequest; requestHash: string; args: Extract<ToolCall, { name: 'preview_skills' }>['args'] };
 
 export interface OperatorToolContext {
   actorId: string;
@@ -165,14 +169,35 @@ export class OperatorTools {
     return this.sources.getPublicRoadmapSnapshot(ctx.taskId, ctx.traceId);
   }
 
-  async execute(ctx: OperatorToolContext, rawCall: unknown): Promise<OperatorObservation> {
-    const parsed = operatorDecisionSchema.safeParse(rawCall);
-    if (!parsed.success || parsed.data.kind !== 'tool') return observation('denied', undefined, [], { reason: 'INVALID_INPUT' });
-    const call = parsed.data;
+  async execute(ctx: OperatorToolContext, rawCall: unknown,
+    persistOwnerPrepare?: (pending: PendingOwnerPrepare) => Promise<void>): Promise<OperatorObservation> {
+    const call = parseOperatorToolCall(rawCall);
+    if (!call) return observation('denied', undefined, [], { reason: 'INVALID_INPUT' });
     if (call.name === 'search_skills') return this.search(ctx, call);
     if (call.name === 'read_skill') return this.readSkill(ctx, call);
     if (call.name === 'read_item') return this.readItem(ctx, call);
-    return this.preview(ctx, call);
+    if (!persistOwnerPrepare) return observation('denied', undefined, [], { reason: 'INTEGRITY_FAILURE' });
+    return this.preview(ctx, call, persistOwnerPrepare);
+  }
+
+  async reconcilePendingPrepare(ctx: OperatorToolContext, rawPending: unknown): Promise<OperatorObservation> {
+    const pending = rawPending as Partial<PendingOwnerPrepare> | null;
+    const parsed = ownerPrepareRequestSchema.safeParse(pending?.request);
+    if (!parsed.success || pending?.requestHash !== serviceBodyHash(parsed.data)) throw new Error('UNKNOWN_OUTCOME');
+    const request = parsed.data;
+    const call = parseOperatorToolCall({ kind: 'tool', name: 'preview_skills', args: pending.args });
+    const roadmapIds = request.recipe.mode === 'SKILLS' ? request.recipe.skills.map(skill => skill.catalogRef?.id) : [];
+    if (!call || call.name !== 'preview_skills'
+      || request.recipe.mode !== 'SKILLS' || request.taskId !== ctx.taskId
+      || request.operationId !== stableOwnerOperationId(ctx.taskId, request.proposalRevision)
+      || request.recipe.commandId !== stableOwnerCommandId(ctx.taskId, request.proposalRevision)
+      || request.proposalRevision !== ctx.nextProposalRevision || request.expectedControlEpoch !== ctx.ownerControlEpoch
+      || call.args.roadmapIds.length !== roadmapIds.length
+      || call.args.roadmapIds.some((id, index) => id !== roadmapIds[index])
+      || call.args.title !== undefined && call.args.title !== request.recipe.title) throw new Error('UNKNOWN_OUTCOME');
+
+    const proposal = await this.owner.prepare(request, { traceId: ctx.traceId });
+    return this.projectPrepared(ctx, request, call.args.roadmapIds, proposal);
   }
 
   async prepareSkills(ctx: OperatorToolContext, roadmapIds: string[], title?: string): Promise<RemotePreparedSkills> {
@@ -344,7 +369,8 @@ export class OperatorTools {
     return observation('data', data, [sourceRef('ITEM', id), ...data.sourceIds.map(sourceId => sourceRef('SOURCE', sourceId))]);
   }
 
-  private async preview(ctx: OperatorToolContext, call: Extract<ToolCall, { name: 'preview_skills' }>): Promise<OperatorObservation> {
+  private async preview(ctx: OperatorToolContext, call: Extract<ToolCall, { name: 'preview_skills' }>,
+    persistOwnerPrepare: (pending: PendingOwnerPrepare) => Promise<void>): Promise<OperatorObservation> {
     const selections = call.args.roadmapIds.map(id => Object.values(ctx.observedSkills).find(row => row.catalogRef?.kind === 'ROADMAP' && row.catalogRef.id === id));
     if (selections.some(selection => !selection)) return observation('denied', undefined, [], { reason: 'OUTSIDE_SCOPE' });
     if (call.args.roadmapIds.some(id => !ctx.readSkills.includes(id))) return observation('needs-input', { reason: 'Read the public Skill scope before preview' }, [], { reason: 'INVALID_INPUT' });
@@ -369,7 +395,7 @@ export class OperatorTools {
       .some(id => !ctx.observedSkillItems![roadmapId]?.includes(id)))) {
       return observation('needs-input', { reason: 'Read all pages of the selected Skill scopes before preview' }, [], { reason: 'INVALID_INPUT' });
     }
-    let prepared: RemotePreparedSkills;
+    let request: OwnerPrepareRequest;
     try {
       if (!Number.isSafeInteger(ctx.ownerControlEpoch) || ctx.ownerControlEpoch < 1
         || !Number.isSafeInteger(ctx.nextProposalRevision) || ctx.nextProposalRevision < 1) throw new Error('OWNER_CONTEXT_UNAVAILABLE');
@@ -378,22 +404,33 @@ export class OperatorTools {
       const recipe = { commandId: stableOwnerId(ctx.taskId, ctx.nextProposalRevision, 'command'), mode: 'SKILLS' as const,
         title: call.args.title ?? `Lộ trình ${skills.slice(0, 3).map(skill => skill.label).join(' · ')}`.slice(0, 200),
         skills, sourceFingerprint: composition.fingerprint };
-      const proposal = await this.owner.prepare({ taskId: ctx.taskId, operationId: stableOwnerOperationId(ctx.taskId, ctx.nextProposalRevision),
-        proposalRevision: ctx.nextProposalRevision, expectedControlEpoch: ctx.ownerControlEpoch, recipe }, { traceId: ctx.traceId });
-      if (proposal.preview.kind !== 'SKILLS') throw new Error('OWNER_PROPOSAL_INVALID');
-      prepared = { operationId: proposal.operationId, proposalRevision: proposal.proposalRevision, controlEpoch: proposal.controlEpoch,
-        commandId: proposal.commandId, recipe, recipeHash: proposal.recipeHash, effectiveHash: proposal.effectiveHash,
-        sourceFingerprint: proposal.sourceFingerprint, documentHash: proposal.documentHash, initStateHash: proposal.initStateHash,
-        projection: { title: proposal.preview.title, document: proposal.preview.document }, publicSources: proposal.preview.publicSources,
-        gaps: proposal.preview.gaps };
+      request = ownerPrepareRequestSchema.parse({ taskId: ctx.taskId, operationId: stableOwnerOperationId(ctx.taskId, ctx.nextProposalRevision),
+        proposalRevision: ctx.nextProposalRevision, expectedControlEpoch: ctx.ownerControlEpoch, recipe });
     } catch {
       return observation('unavailable', undefined, call.args.roadmapIds.map(id => sourceRef('ROADMAP', id)), { reason: 'UNAVAILABLE' });
     }
+    await persistOwnerPrepare({ request, requestHash: serviceBodyHash(request), args: call.args });
+    const proposal = await this.owner.prepare(request, { traceId: ctx.traceId });
+    return this.projectPrepared(ctx, request, call.args.roadmapIds, proposal);
+  }
+
+  private projectPrepared(ctx: OperatorToolContext, request: OwnerPrepareRequest, roadmapIds: string[], proposal: Awaited<ReturnType<RemoteOwnerClient['prepare']>>): OperatorObservation {
+    const recipe = request.recipe;
+    if (recipe.mode !== 'SKILLS' || proposal.taskId !== request.taskId || proposal.operationId !== request.operationId
+      || proposal.proposalRevision !== request.proposalRevision || proposal.controlEpoch !== request.expectedControlEpoch
+      || proposal.commandId !== recipe.commandId || proposal.sourceFingerprint !== recipe.sourceFingerprint
+      || proposal.recipeHash !== serviceBodyHash(recipe)
+      || proposal.preview.kind !== 'SKILLS') throw new Error('UNKNOWN_OUTCOME');
+    const prepared: RemotePreparedSkills = { operationId: proposal.operationId, proposalRevision: proposal.proposalRevision,
+      controlEpoch: proposal.controlEpoch, commandId: proposal.commandId, recipe, recipeHash: proposal.recipeHash,
+      effectiveHash: proposal.effectiveHash, sourceFingerprint: proposal.sourceFingerprint, documentHash: proposal.documentHash,
+      initStateHash: proposal.initStateHash, projection: { title: proposal.preview.title, document: proposal.preview.document },
+      publicSources: proposal.preview.publicSources, gaps: proposal.preview.gaps };
     if (prepared.gaps.length || !prepared.publicSources.itemIds.length) {
       return observation(prepared.gaps.length ? 'needs-input' : 'unsupported', { gaps: prepared.gaps.map(gap => ({ skillId: gap.skillId, status: gap.status })) },
         prepared.publicSources.roadmapIds.map(id => sourceRef('ROADMAP', id)), { reason: prepared.gaps.length ? 'OUTSIDE_SCOPE' : 'UNAVAILABLE' });
     }
-    if (prepared.publicSources.itemIds.some(id => !call.args.roadmapIds.some(roadmapId => ctx.observedSkillItems?.[roadmapId]?.includes(id)))) return observation('needs-input', { reason: 'Selected Skill content changed; reread the scope before preview' }, [], { reason: 'STALE_PROPOSAL' });
+    if (prepared.publicSources.itemIds.some(id => !roadmapIds.some(roadmapId => ctx.observedSkillItems?.[roadmapId]?.includes(id)))) return observation('needs-input', { reason: 'Selected Skill content changed; reread the scope before preview' }, [], { reason: 'STALE_PROPOSAL' });
     const candidateId = randomUUID();
     ctx.candidates[candidateId] = prepared;
     const refs = prepared.publicSources.roadmapIds.map(id => sourceRef('ROADMAP', id));

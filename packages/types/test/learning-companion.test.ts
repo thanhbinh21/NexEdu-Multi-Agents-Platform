@@ -15,6 +15,7 @@ import {
   companionDraftAnswerSchema,
   companionGenerationInputSchema,
   companionGenerationResultSchema,
+  companionReadViewV1Schema,
   companionKnowledgeBundleSchema,
   companionKnowledgePassageSchema,
   companionPrepareRoadmapToolArgsSchema,
@@ -354,6 +355,23 @@ describe('Learning Companion shared contracts', () => {
       answer: { groundingStatus: 'GROUNDED', blocks: [{ text: 'SQL retrieves rows.', evidence: 'GROUNDED', citationRefs: [passage.refId] }] },
       usage: { inputTokens: 100, outputTokens: 20 }, dispatch: { provider: 'gemini', model: 'flash-lite', state: 'SENT' },
     }).success).toBe(true);
+  });
+
+  it('preserves the exact displayed READ candidate set and cursor for the next turn', () => {
+    const readView = { version: 1, searchCapability: 'search_owned_roadmaps', queryFingerprint: 'a'.repeat(64),
+      candidates: [{ id: conversationId, type: 'MY_ROADMAP', scope: 'OWNED', title: 'Backend', status: 'ACTIVE',
+        revisionOrFingerprint: 4, matchedItems: [{ itemRef: { kind: 'ITEM', id: 'item.docker' }, title: 'Docker', matchBasis: 'TITLE' }] }],
+      nextCursor: 'opaque-next-page', complete: false };
+    const input = { approvedProfile: { id: 'companion', version: 'profile-v1' }, query: 'Which roadmap has Docker?', messages: [],
+      passages: [], retrievalReason: 'NO_MATCH' as const, readView };
+
+    expect(companionReadViewV1Schema.safeParse(readView).success).toBe(true);
+    expect(companionGenerationInputSchema.safeParse(input).success).toBe(true);
+    expect(companionAnswerSchema.safeParse({ blocks: [{ text: 'Backend', evidence: 'GENERAL', citationRefs: [] }],
+      groundingStatus: 'GENERAL', supportingSources: [], relatedResources: [], readView }).success).toBe(true);
+    expect(companionReadViewV1Schema.safeParse({ ...readView, complete: true }).success).toBe(false);
+    expect(companionReadViewV1Schema.safeParse({ ...readView, candidates: [{ ...readView.candidates[0], id: 'bad-id' }] }).success).toBe(false);
+    expect(companionReadViewV1Schema.safeParse({ ...readView, actorId: 'learner-1' }).success).toBe(false);
   });
 
   it('WP1: validates CompanionActionDecisionV2 vocabulary and normalization from legacy', () => {
