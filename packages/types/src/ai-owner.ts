@@ -1,6 +1,22 @@
 import { z } from 'zod';
+import {
+  agentReadCursorV1Schema, companionReadCallsV1Schema,
+} from './companion-read-contract.js';
+export {
+  agentOwnedRoadmapDetailArgsV1Schema, agentOwnedRoadmapReadArgsV1Schema,
+  agentOwnedRoadmapReadQueryV1Schema, agentPublicRoadmapDetailArgsV1Schema, agentPublicRoadmapReadArgsV1Schema,
+  agentPublicRoadmapReadQueryV1Schema, agentRoadmapDetailArgsV1Schema, agentRoadmapDetailQueryV1Schema,
+  agentRoadmapReadQueryV1Schema, agentReadCursorV1Schema, companionReadCallV1Schema, companionReadCallsV1Schema,
+} from './companion-read-contract.js';
+export type {
+  AgentOwnedRoadmapDetailArgsV1, AgentOwnedRoadmapReadArgsV1, AgentOwnedRoadmapReadQueryV1,
+  AgentPublicRoadmapDetailArgsV1, AgentPublicRoadmapReadArgsV1, AgentPublicRoadmapReadQueryV1,
+  AgentRoadmapDetailArgsV1, AgentRoadmapDetailQueryV1, AgentRoadmapReadQueryV1, CompanionReadCallV1, CompanionReadCallsV1,
+} from './companion-read-contract.js';
 import { validatePersonalRoadmapDocument } from './personal-roadmap.js';
-import { companionContextRefSchema, resolvedCompanionContextSchema } from './learning-companion.js';
+import { companionContextRefSchema, companionGenerationInputSchema, companionReadEntityRefV1Schema,
+  companionOwnedRoadmapReadSummaryV1Schema, companionPublicRoadmapReadSummaryV1Schema, companionReadAnswerV1Schema,
+  companionRoadmapReadSummaryV1Schema, resolvedCompanionContextSchema } from './learning-companion.js';
 import { validateRoadmapDataset, type RoadmapDataset } from './roadmap.js';
 
 const uuid = z.string().uuid();
@@ -8,7 +24,7 @@ export const authUserIdSchema = z.string().min(1).max(120);
 const hash = z.string().regex(/^[a-f0-9]{64}$/u);
 const revision = z.number().int().min(1).max(2_147_483_647);
 const epoch = revision;
-const catalogId = z.string().regex(/^(?!__proto__$|constructor$|prototype$)[a-z0-9][a-z0-9._-]{1,119}$/u);
+const catalogId = z.string().regex(/^(?!__proto__$|constructor$|prototype$)[a-z0-9][a-z0-9._-]{1,119}$/u).max(120);
 const boundedLabel = z.string().trim().min(1).max(200);
 const isoDateTime = z.string().datetime({ offset: true });
 const consentSchema = z.object({ termsVersion: boundedLabel, profileVersion: boundedLabel, accepted: z.literal(true) }).strict();
@@ -252,3 +268,155 @@ export const agentPublicRoadmapSnapshotSchema = z.object({
   dataset: z.unknown().refine((value) => validateRoadmapDataset(value).length === 0), fingerprint: hash,
 }).strict();
 export interface AgentPublicRoadmapSnapshot { dataset: RoadmapDataset; fingerprint: string }
+
+const agentReadRevisionOrFingerprint = z.union([revision, hash]);
+
+export const agentRoadmapEntityRefV1Schema = companionReadEntityRefV1Schema;
+export type AgentRoadmapEntityRefV1 = z.infer<typeof agentRoadmapEntityRefV1Schema>;
+
+export const agentRoadmapReadSummaryV1Schema = companionRoadmapReadSummaryV1Schema;
+export type AgentRoadmapReadSummaryV1 = z.infer<typeof agentRoadmapReadSummaryV1Schema>;
+
+const detailRelationV1Schema = z.object({
+  id: z.string().min(1).max(160), type: z.enum(['PREREQUISITE', 'RECOMMENDED_BEFORE']),
+  fromPlacementId: z.string().min(1).max(160), toPlacementId: z.string().min(1).max(160),
+}).strict();
+export const agentRoadmapReadDetailRowV1Schema = z.object({
+  placementId: z.string().min(1).max(160),
+  group: z.object({ id: z.string().min(1).max(160), title: z.string().trim().min(1).max(200),
+    order: z.number().int().min(0), parentId: z.string().min(1).max(160).optional() }).strict(),
+  itemRef: z.object({ kind: z.literal('ITEM'), id: catalogId }).strict(),
+  itemTitle: z.string().trim().min(1).max(200), itemSummary: z.string().max(4_000),
+  order: z.number().int().min(0), importance: z.enum(['REQUIRED', 'RECOMMENDED', 'OPTIONAL']),
+  branchId: z.string().min(1).max(160).optional(),
+  choiceMembership: z.object({ choiceSetId: z.string().min(1).max(160), candidateId: z.string().min(1).max(160) }).strict().optional(),
+  relations: z.array(detailRelationV1Schema).max(500),
+}).strict();
+export type AgentRoadmapReadDetailRowV1 = z.infer<typeof agentRoadmapReadDetailRowV1Schema>;
+
+export const agentReadExportDispositionV1Schema = z.enum(['GENERAL', 'OWNER_SCOPED_READ', 'LOCAL_ONLY']);
+export const agentReadProvenanceV1Schema = z.object({
+  owner: z.enum(['COURSE', 'LEARNING']),
+  entityRefs: z.array(agentRoadmapEntityRefV1Schema).max(100),
+  revisionOrFingerprint: agentReadRevisionOrFingerprint,
+  fetchedAt: isoDateTime,
+  exportDisposition: agentReadExportDispositionV1Schema,
+}).strict();
+export type AgentReadProvenanceV1 = z.infer<typeof agentReadProvenanceV1Schema>;
+
+export const agentReadOmissionV1Schema = z.object({
+  reason: z.enum(['PRIVATE_FIELDS', 'UNRESOLVED_RELATION', 'SCAN_LIMIT', 'DEADLINE']),
+  count: z.number().int().min(1).max(100_000).optional(),
+}).strict();
+export type AgentReadOmissionV1 = z.infer<typeof agentReadOmissionV1Schema>;
+
+export const agentReadSafeReasonV1Schema = z.enum([
+  'SOURCE_UNAVAILABLE', 'POLICY_DENIED', 'NOT_FOUND_OR_UNAVAILABLE', 'SOURCE_CHANGED', 'INVALID_CURSOR', 'DEADLINE',
+]);
+export type AgentReadSafeReasonV1 = z.infer<typeof agentReadSafeReasonV1Schema>;
+
+export type AgentReadPageV1<T> =
+  | { version: 1; status: 'OK'; data: T[]; provenance: AgentReadProvenanceV1; omissions: AgentReadOmissionV1[]; nextCursor?: string; complete: boolean }
+  | { version: 1; status: 'NO_MATCH'; data: []; provenance: AgentReadProvenanceV1; omissions: []; complete: true }
+  | { version: 1; status: 'UNAVAILABLE' | 'DENIED' | 'STALE'; safeReason: AgentReadSafeReasonV1; retryable: boolean };
+
+export function agentReadPageV1Schema<T extends z.ZodTypeAny>(entitySchema: T) {
+  const emptyRows = z.array(entitySchema).length(0);
+  const emptyOmissions = z.array(agentReadOmissionV1Schema).length(0);
+  return z.discriminatedUnion('status', [
+    z.object({ version: z.literal(1), status: z.literal('OK'), data: z.array(entitySchema).max(20),
+      provenance: agentReadProvenanceV1Schema, omissions: z.array(agentReadOmissionV1Schema).max(20),
+      nextCursor: agentReadCursorV1Schema.optional(), complete: z.boolean() }).strict(),
+    z.object({ version: z.literal(1), status: z.literal('NO_MATCH'), data: emptyRows,
+      provenance: agentReadProvenanceV1Schema, omissions: emptyOmissions, complete: z.literal(true) }).strict(),
+    z.object({ version: z.literal(1), status: z.enum(['UNAVAILABLE', 'DENIED', 'STALE']),
+      safeReason: agentReadSafeReasonV1Schema, retryable: z.boolean() }).strict(),
+  ]).superRefine((page, context) => {
+    if (page.status === 'OK' && page.complete && page.nextCursor !== undefined) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['nextCursor'], message: 'Complete pages cannot continue' });
+    }
+  });
+}
+
+export const agentReadObservationCapabilityV1Schema = z.enum([
+  'search_public_roadmaps', 'read_public_roadmap', 'search_owned_roadmaps', 'read_owned_roadmap',
+]);
+export type AgentReadObservationCapabilityV1 = z.infer<typeof agentReadObservationCapabilityV1Schema>;
+const publicSummaryReadPageV1Schema = agentReadPageV1Schema(companionPublicRoadmapReadSummaryV1Schema);
+const ownedSummaryReadPageV1Schema = agentReadPageV1Schema(companionOwnedRoadmapReadSummaryV1Schema);
+const publicDetailReadPageV1Schema = agentReadPageV1Schema(agentRoadmapReadDetailRowV1Schema);
+const ownedDetailReadPageV1Schema = agentReadPageV1Schema(agentRoadmapReadDetailRowV1Schema);
+export const agentReadObservationV1Schema = z.discriminatedUnion('capability', [
+  z.object({ callId: uuid, capability: z.literal('search_public_roadmaps'), version: z.literal(1), argsHash: hash,
+    page: publicSummaryReadPageV1Schema }).strict(),
+  z.object({ callId: uuid, capability: z.literal('search_owned_roadmaps'), version: z.literal(1), argsHash: hash,
+    page: ownedSummaryReadPageV1Schema }).strict(),
+  z.object({ callId: uuid, capability: z.literal('read_public_roadmap'), version: z.literal(1), argsHash: hash,
+    page: publicDetailReadPageV1Schema }).strict(),
+  z.object({ callId: uuid, capability: z.literal('read_owned_roadmap'), version: z.literal(1), argsHash: hash,
+    page: ownedDetailReadPageV1Schema }).strict(),
+]).superRefine((observation, context) => {
+  const page = observation.page;
+  if (page.status !== 'OK' && page.status !== 'NO_MATCH') return;
+  const expectedOwner = observation.capability === 'search_owned_roadmaps' || observation.capability === 'read_owned_roadmap' ? 'LEARNING' : 'COURSE';
+  const expectedDisposition = expectedOwner === 'LEARNING' ? 'OWNER_SCOPED_READ' : 'GENERAL';
+  if (page.provenance.owner !== expectedOwner || page.provenance.exportDisposition !== expectedDisposition) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['page', 'provenance'], message: 'Read provenance does not match capability policy' });
+  }
+  if (page.status === 'NO_MATCH') return;
+  const refs = new Set(page.provenance.entityRefs.map((ref) => JSON.stringify(ref)));
+  for (const [index, row] of page.data.entries()) {
+    const rootRef = 'type' in row
+      ? { kind: row.type === 'MY_ROADMAP' ? 'MY_ROADMAP' : row.kind === 'SKILL_BASED' ? 'SKILL_ROADMAP' : 'PUBLIC_ROADMAP', id: row.id }
+      : undefined;
+    if (rootRef && !refs.has(JSON.stringify(rootRef))) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['page', 'data', index], message: 'Read summary root ref must be represented in provenance' });
+    }
+  }
+});
+export type AgentReadObservationV1 = z.infer<typeof agentReadObservationV1Schema>;
+
+export const companionReadDecisionV1Schema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('READ'), calls: companionReadCallsV1Schema }).strict(),
+  z.object({ kind: z.literal('ANSWER'), answer: companionReadAnswerV1Schema }).strict(),
+  z.object({ kind: z.literal('CLARIFY'), message: z.string().trim().min(1).max(1_000),
+    candidateRefs: z.array(agentRoadmapEntityRefV1Schema).max(20) }).strict(),
+  z.object({ kind: z.literal('STOP'), reason: z.enum(['UNAVAILABLE', 'INSUFFICIENT_EVIDENCE', 'POLICY_DENIED']) }).strict(),
+]);
+export type CompanionReadDecisionV1 = z.infer<typeof companionReadDecisionV1Schema>;
+
+export const companionReadDecisionInputV1Schema = z.object({
+  version: z.literal(1),
+  phase: z.enum(['DECIDE', 'REFINE', 'SYNTHESIZE']),
+  generation: companionGenerationInputSchema,
+  displayedRefs: z.array(agentRoadmapEntityRefV1Schema).max(20),
+  observations: z.array(agentReadObservationV1Schema).max(8),
+  allowedTools: z.array(agentReadObservationCapabilityV1Schema).max(4)
+    .refine((names) => new Set(names).size === names.length, 'Allowed tools must be unique'),
+}).strict().superRefine((input, context) => {
+  const baseKnownRefs = [
+    ...input.displayedRefs,
+    ...(input.generation.readView?.candidates.map((candidate): AgentRoadmapEntityRefV1 => candidate.type === 'MY_ROADMAP'
+      ? { kind: 'MY_ROADMAP', id: candidate.id }
+      : { kind: candidate.kind === 'SKILL_BASED' ? 'SKILL_ROADMAP' : 'PUBLIC_ROADMAP', id: candidate.id }) ?? []),
+  ];
+  for (const [index, observation] of input.observations.entries()) {
+    if (observation.capability !== 'read_public_roadmap' && observation.capability !== 'read_owned_roadmap') continue;
+    const page = observation.page;
+    if (page.status !== 'OK' && page.status !== 'NO_MATCH') continue;
+    const roots = page.provenance.entityRefs.filter((ref) => ref.kind !== 'ITEM');
+    if (page.status === 'NO_MATCH' && roots.length === 0) continue;
+    const knownRefs = [...baseKnownRefs, ...input.observations.slice(0, index).flatMap(({ page: previous }) =>
+      previous.status === 'OK' || previous.status === 'NO_MATCH' ? previous.provenance.entityRefs : [])];
+    const expectedKinds = observation.capability === 'read_owned_roadmap' ? ['MY_ROADMAP'] : ['PUBLIC_ROADMAP', 'SKILL_ROADMAP'];
+    if (roots.length !== 1 || roots.some((ref) => !expectedKinds.includes(ref.kind))) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['observations', index, 'page', 'provenance', 'entityRefs'],
+        message: 'Detail provenance must identify exactly one parent roadmap' });
+    }
+    if (roots.some((ref) => !knownRefs.some((known) => JSON.stringify(known) === JSON.stringify(ref)))) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['observations', index, 'page', 'provenance', 'entityRefs'],
+        message: 'Detail parent must be an observed or displayed roadmap' });
+    }
+  }
+});
+export type CompanionReadDecisionInputV1 = z.infer<typeof companionReadDecisionInputV1Schema>;

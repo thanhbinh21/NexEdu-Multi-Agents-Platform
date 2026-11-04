@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { aiActorContextSchema, aiCapabilityRequestSchema, aiRequestViewSchema } from '../src/ai-service.js';
+import { aiActorContextSchema, aiCapabilityRequestSchema, aiHarnessProjectionSchema, aiRequestViewSchema } from '../src/ai-service.js';
 
 const request = {
   requestId: 'f876bf29-50fb-4ff3-b1dc-a1fb2a087a21',
@@ -28,6 +28,13 @@ describe('AI service contracts', () => {
     }
   });
 
+  it('accepts the scoped READ export policy only as an explicit versioned capability value', () => {
+    expect(aiCapabilityRequestSchema.safeParse({ ...request,
+      provenance: { source: 'SYSTEM', requestId: request.requestId, actorId: 'learner-1', conversationId: request.resource.id, turnId: request.resource.id },
+      inputSchema: 'companion.read.v1', dataPolicy: 'OWNER_SCOPED_READ' }).success).toBe(true);
+    expect(aiCapabilityRequestSchema.safeParse({ ...request, dataPolicy: 'EXPORT_EVERYTHING' }).success).toBe(false);
+  });
+
   it('rejects malformed route-bound consent version hashes', () => {
     expect(aiCapabilityRequestSchema.safeParse({ ...request,
       consent: { ...request.consent, profileVersion: 'part2-gemini-free-v1@not-a-hash' } }).success).toBe(false);
@@ -45,5 +52,17 @@ describe('AI service contracts', () => {
     expect(aiRequestViewSchema.safeParse(view).success).toBe(true);
     expect(aiRequestViewSchema.safeParse({ ...view, model: 'private-model-name' }).success).toBe(false);
     expect(aiRequestViewSchema.safeParse({ ...view, apiKey: 'secret' }).success).toBe(false);
+  });
+
+  it('shares a versioned run projection and never projects verified owner results from UNKNOWN state', () => {
+    const projection = { version: 1, runId: request.resource.id, requestId: request.requestId, phase: 'CONTEXT', state: 'UNKNOWN',
+      availability: 'UNKNOWN', dispatchCertainty: 'UNKNOWN', resultStatus: 'UNKNOWN',
+      observation: { status: 'unavailable', sourceRefs: [], truncated: false } };
+    const view = { requestId: request.requestId, status: 'UNKNOWN', reason: 'UNKNOWN_OUTCOME', expiresAt: '2026-10-30T12:02:00.000Z' };
+
+    expect(aiHarnessProjectionSchema.safeParse(projection).success).toBe(true);
+    expect(aiHarnessProjectionSchema.safeParse({ ...projection, resultStatus: 'OWNER_VERIFIED' }).success).toBe(false);
+    expect(aiRequestViewSchema.safeParse(view).success).toBe(true);
+    expect(aiRequestViewSchema.safeParse({ ...view, harness: projection }).success).toBe(true);
   });
 });

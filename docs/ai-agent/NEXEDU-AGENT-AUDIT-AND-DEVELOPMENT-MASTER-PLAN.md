@@ -1,10 +1,14 @@
 # NexEdu Agent Audit and Development Master Plan
 
+> **Current PO disposition — 2026-11-03:** A0 **DEVELOPMENT CLOSED BY PO**, technical acceptance **PARTIAL / NOT TECHNICAL PASS** theo [A0 §9.16](implementation/A0-IMPLEMENTATION-PLAN.md#916-po-development-closure--2026-11-03). A1/A2 được authorize **planning only**, dùng [một implementation plan thống nhất](implementation/A1-A2-HARNESS-AND-READ-IMPLEMENTATION-PLAN.md) vì A2 phụ thuộc A1. [Architecture Standards §10](NEXEDU-AGENT-ARCHITECTURE-STANDARDS.md#10-quyết-định-po-multi-project-capacity--2026-11-03) chốt bắt buộc Multi-Project Capacity và không Learner usage quota. Không mở implementation A1–A7/G2–G6, không G1 closure. Checkpoints ngày 02/11 và lời “chờ PO trước planning” bên dưới là lịch sử; không dùng để reopen A0 hoặc phủ nhận quyền lập plan này.
+
 > **Agent Architecture Authority — documentation consolidation 2026-11-02.** AS-IS/TO-BE và roadmap Agent A0–A7 hiện hành; cùng Architecture Standards là hai authority Agent. Roadmap là định hướng, không tự authorize implementation. PO đã authorize riêng A0 WP0–WP5 vào 2026-11-02; kết quả hiện tại **PARTIAL**, chi tiết tại [A0 execution ledger](implementation/A0-IMPLEMENTATION-PLAN.md#9-execution-ledger--2026-11-02). A1–A7 vẫn cần authorization riêng. Old Agent 1/Companion plans chỉ còn provenance, không backlog song song. Master Product Plan, ADR và G1 system gates giữ vai trò riêng.
 
 2026-11-02 — **RESEARCH / PROPOSED / PO REVIEW; A0 execution separately authorized and PARTIAL.** Các A0–A7 work items trong roadmap vẫn không tự mở phase; A0 execution được triển khai theo authorization riêng và kết quả ở ledger. Không authorize A1–A7, production, human study, commit/push/deploy hoặc G1 closure.
 
 ## 1. Kết luận và authority
+
+**Source layout — 2026-11-04:** [AI Service module guide](../../services/ai-service/README.md) là bản đồ implementation hiện tại và quy ước ownership/import/DI. Các path cũ trong AS-IS/evidence tra theo migration map; không tái tạo module cũ. Refactor tổ chức không đổi behavior, roadmap, acceptance hoặc authorization.
 
 Agent 1 đã là một **partial modular harness**: centralized provider/admission, durable conversation/task state, bounded Operator tool loop, owner prepare/confirmation/fencing/receipt/readback. Khoảng trống chính là execution projection và continuity giữa Companion–Operator–native CLONE, coverage/read composition và acceptance/reliability; không phải thiếu toàn bộ tools hoặc cần viết lại Agent.
 
@@ -107,6 +111,8 @@ Hai ví dụ target:
 
 ### A0 — Baseline và acceptance repair prerequisite (M)
 
+- **PO development closure — 2026-11-03:** kết thúc phát triển A0 với technical acceptance PARTIAL. [§9.16](implementation/A0-IMPLEMENTATION-PLAN.md#916-po-development-closure--2026-11-03) giữ evidence và điều chỉnh claim FC3/FC4/FC6 đúng boundary: DB/component PASS không thay process/browser/final review; B06 NOT MET, S1 handling chưa tự thành resolved. Không tiếp tục A0 checklist; gaps được nhận ở A1 WP1.0/1.3/1.4, capacity ở WP1.2; broad qualification giữ A3/A6. Closure này cho phép planning, không miễn technical gates trước acceptance A1/A2.
+
 - **Remediation planning amendment — 2026-11-02:** PO authorized documentation planning only; [A0 §9.8–§9.14](implementation/A0-IMPLEMENTATION-PLAN.md#98-remediation-baseline-authority-và-quyết-định-thiết-kế) is the single F01–F04 implementation plan. Owner permit fencing → original receipt/proof reconciler + bounded shared G3 outbox/Kafka delivery → truthful CLONE state → capacity admission/checkpoint continuation → process/browser qualification/review. No learner chat/Agent usage quota; technical caps and UNKNOWN accounting remain. G3 later inherits this slice, no parallel recovery engine. A0/G1 remain PARTIAL, no code/provider/fault/mutation or new phase authorization in this planning task. The checkpoint below remains historical evidence.
 - **Implementation checkpoint — 2026-11-02:** A0 WP0–WP5 was separately authorized and remains **PARTIAL**, not technical pass. At PO request, further fixes/tests have stopped; the existing [A0 §9 remediation report](implementation/A0-IMPLEMENTATION-PLAN.md#9-execution-ledger--2026-11-02) is the handoff. Fresh CREATE remains behind Operator quota `HOLD` (no Operator GENERATE or Owner effect). R06 now has real lost-ACK process evidence and readback/replay, but AI receipt/proof continuity remains incomplete; R07 has bounded real stop/restore/cancel evidence. R09 has a source-proven Owner fencing gap and no process PASS. Confirmed CLONE/unavailable-readback state also needs remediation. G1 remains PARTIAL; A1 lacks technical dependency clearance and A1–A7 remain unauthorized.
 - Mục tiêu: bảo toàn nền đang có, phân biệt regression thật với evidence thiếu. Reuse G1 ledger/checkpoint và existing tests; không viết lại G1 plan.
@@ -117,6 +123,8 @@ Hai ví dụ target:
 
 ### A1 — Harness contract projection, CHAT → CONTEXT (M; depends A0 baseline)
 
+- **Detailed plan — 2026-11-03:** [A1/A2 unified plan §5](implementation/A1-A2-HARNESS-AND-READ-IMPLEMENTATION-PLAN.md#5-work-packages-a1): baseline/debt → contracts → Central Provider Manager sequential Multi-Project admission → truthful CHAT/CONTEXT/UI → bounded real-process/browser/A-B provider/fresh CREATE/review. Reuse A0 fencing/receipt/outbox, không refactor. A0 development closure không phải technical dependency PASS; missing safety evidence là exit gate WP1.4. Chỉ planning được authorize. Multi-Project và không Learner quota đã chốt, không hỏi lại PO.
+
 - Reuse schemas/provider governance/history; gap common run/observation/availability projection. WP1.1 definitions và contract tests từ existing DTO; WP1.2 provider mapping typed errors/dispatch certainty; WP1.3 unified safe UI states và trace links. Chưa bắt thay mọi old writer.
 - AC: general chat không gọi domain khi không cần; NexEdu questions dùng owner facts; selected context switch không leak/reuse wrong target; off/quota/error/reload truthfully render. Không tăng quyền/provider export.
 - AC disclosure: approved business-code message mapping và unknown fallback có hướng phục hồi; không raw error ở UI/toast/console; allowlisted/redacted diagnostics có stable code/correlation ID/retention. Kiểm loading/empty/error/notification và logs, không đổi failure status.
@@ -124,6 +132,8 @@ Hai ví dụ target:
 - Risk/cost: schema drift/provider compatibility; rollback per entry adapter, keep legacy readers. PO: approve target UX, proposed budget và data-export boundaries; private export extension riêng nếu cần.
 
 ### A2 — Registry và composable READ (M; depends A1)
+
+- **Detailed plan — 2026-11-03:** [unified plan §6](implementation/A1-A2-HARNESS-AND-READ-IMPLEMENTATION-PLAN.md#6-work-packages-a2--read-only-sau-a1) nhận A1 contracts/observations/availability; registry projection → Learning scoped pagination/filter + Course snapshot reads → bounded compare/referent binding → 24-case scripted corpus, 6-case live subset và API/MCP. Không business writes hoặc durable orchestration engine mới; A3/A4 riêng. A2 runtime sau A1 exit và authorization triển khai; không độc lập để chạy trước A1.
 
 - Reuse Course public APIs và Learning owned reads; WP2.1 capability inventory/schema projection; WP2.2 scoped list/search/read with bounded pagination/freshness; WP2.3 compare/relationship evidence + referent binding. Gap owner API nào chưa có phải owner-specific proposal, không AI DB query.
 - AC: find own Docker-containing roadmaps, resolve exact Java Backend, compare two public/my roadmaps với citations/omissions; empty/unavailable khác no match; ambiguous duplicate names hỏi rõ; ownership denial không leak existence.

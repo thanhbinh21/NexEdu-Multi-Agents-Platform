@@ -1,6 +1,6 @@
 import { Controller, Get, HttpStatus, Req, Res } from '@nestjs/common';
-import { PrismaService } from '../prisma/prisma.service.js';
-import { AiCapabilityService } from '../ai/ai-capability.service.js';
+import { PrismaService } from '../infrastructure/prisma/prisma.service.js';
+import { AiCapabilityService } from '../capabilities/ai-capability.service.js';
 
 type HealthRequest = { headers: Record<string, string | string[] | undefined> };
 type HealthResponse = { status(code: number): HealthResponse };

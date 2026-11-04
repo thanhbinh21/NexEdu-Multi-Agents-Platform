@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { aiCapabilityRequestSchema } from '@lms/types';
-import { AI_POLICY, loadAiPolicy } from '../../src/ai/ai-policy.js';
-import { AiCapabilityError } from '../../src/ai/ai-capability.service.js';
-import { AiDecisionProvider, deriveOperatorCapabilityRequestId } from '../../src/learning-operator/ai-decision.provider.js';
+import { AI_POLICY, loadAiPolicy } from '../../src/agent-core/policies/ai-policy.js';
+import { AiCapabilityError } from '../../src/capabilities/ai-capability.service.js';
+import { AiDecisionProvider, deriveOperatorCapabilityRequestId } from '../../src/learning-operator/providers/ai-decision.provider.js';
 
 function operatorProfile() {
   return loadAiPolicy({
@@ -68,6 +68,43 @@ describe('AiDecisionProvider capability request', () => {
     } as any);
 
     await expect(provider.decide(decisionInput(profile))).rejects.toMatchObject({ code: 'UNAVAILABLE', notDispatched: true });
+  });
+
+  it('uses the shared run certainty for operator dispatch classification', async () => {
+    const profile = operatorProfile();
+    const getUsageProjection = vi.fn(async () => ({ attemptIds: [], reservedUsdMicros: '0', actualUsdMicros: '0', generateDispatchState: 'UNKNOWN' }));
+    const provider = new AiDecisionProvider({
+      getCapabilityProfile: async () => profile,
+      submitCapability: async () => ({ status: 'FAILED', reason: 'INVALID_INPUT', harness: {
+        version: 1, runId: 'd8a24623-eca3-8ff1-b98c-d7d6012bc290', requestId: 'd8a24623-eca3-8ff1-b98c-d7d6012bc290',
+        phase: 'PROVIDER', state: 'FAILED', availability: 'UNAVAILABLE', dispatchCertainty: 'NOT_SENT', resultStatus: 'FAILED',
+      } }),
+      getUsageProjection,
+    } as any);
+
+    await expect(provider.decide(decisionInput(profile))).rejects.toMatchObject({ code: 'UNAVAILABLE', notDispatched: true });
+    expect(getUsageProjection).not.toHaveBeenCalled();
+  });
+
+  it('preserves normalized provider HTTP 503 cause separately from UNKNOWN dispatch certainty', async () => {
+    const profile = operatorProfile();
+    const getUsageProjection = vi.fn(async () => ({ attemptIds: ['attempt-1'], reservedUsdMicros: '4', actualUsdMicros: '0',
+      generateDispatchState: 'UNKNOWN' as const, dispatchCertainty: 'UNKNOWN' as const,
+      providerFailure: { phase: 'GENERATE' as const, category: 'TRANSIENT_SERVER_ERROR' as const, providerStatus: 503 },
+    }));
+    const provider = new AiDecisionProvider({
+      getCapabilityProfile: async () => profile,
+      submitCapability: async () => ({ status: 'UNKNOWN', reason: 'UNKNOWN_OUTCOME', harness: {
+        version: 1, runId: 'd8a24623-eca3-8ff1-b98c-d7d6012bc290', requestId: 'd8a24623-eca3-8ff1-b98c-d7d6012bc290',
+        phase: 'PROVIDER', state: 'UNKNOWN', availability: 'UNKNOWN', dispatchCertainty: 'UNKNOWN', resultStatus: 'UNKNOWN',
+      } }),
+      getUsageProjection,
+    } as any);
+
+    await expect(provider.decide(decisionInput(profile))).rejects.toMatchObject({
+      code: 'PROVIDER_HTTP_ERROR', httpStatus: 503, phase: 'generateContent', notDispatched: false,
+    });
+    expect(getUsageProjection).toHaveBeenCalledOnce();
   });
 
   it.each([

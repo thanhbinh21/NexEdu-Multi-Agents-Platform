@@ -1,17 +1,18 @@
 import { Module } from '@nestjs/common';
 import { InternalGuard } from '@lms/nestjs-common';
 import { COMPANION_BOUNDS } from '@lms/types';
-import { PrismaModule } from '../prisma/prisma.module.js';
-import { PrismaService } from '../prisma/prisma.service.js';
-import { AiModule } from '../ai/ai.module.js';
-import { AiCapabilityService } from '../ai/ai-capability.service.js';
-import { loadAiPolicy } from '../ai/ai-policy.js';
-import { RemoteOwnerClient } from '../owner/remote-owner.client.js';
-import { AgentAccountClient } from '../auth/agent-account.client.js';
+import { PrismaModule } from '../infrastructure/prisma/prisma.module.js';
+import { PrismaService } from '../infrastructure/prisma/prisma.service.js';
+import { CapabilitiesModule } from '../capabilities/capabilities.module.js';
+import { IntegrationsModule } from '../integrations/integrations.module.js';
+import { AiCapabilityService } from '../capabilities/ai-capability.service.js';
+import { loadAiPolicy } from '../agent-core/policies/ai-policy.js';
+import { RemoteOwnerClient } from '../integrations/learning/remote-owner.client.js';
+import { AgentAccountClient } from '../integrations/auth/agent-account.client.js';
 import { OperatorModule } from '../learning-operator/operator.module.js';
 import { OperatorTaskService } from '../learning-operator/operator-task.service.js';
-import { AiCompanionProvider } from './ai-companion.provider.js';
-import { CompanionAttachmentClient } from './companion-attachment.client.js';
+import { AiCompanionProvider } from './providers/ai-companion.provider.js';
+import { CompanionAttachmentClient } from '../integrations/media/companion-attachment.client.js';
 import { CompanionGrounding } from './companion-grounding.js';
 import { RemoteCompanionContextResolver } from './remote-companion-context.js';
 import { getPublicRoadmapCatalog } from './course-roadmap.source.js';
@@ -45,11 +46,10 @@ function loadCompanionRuntimeConfig(): CompanionRuntimeConfig {
 }
 
 @Module({
-  imports: [PrismaModule, AiModule, OperatorModule],
+  imports: [PrismaModule, CapabilitiesModule, IntegrationsModule, OperatorModule],
   controllers: [CompanionController],
   providers: [
     InternalGuard,
-    CompanionAttachmentClient,
     CompanionGrounding,
     {
       provide: AiCompanionProvider,

@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { aiHarnessProjectionSchema } from './ai-harness.js';
+import { companionReadCallsV1Schema } from './companion-read-contract.js';
 
 export const COMPANION_BOUNDS = {
   textChars: 4_000,
@@ -97,6 +99,56 @@ export const createCompanionTurnRequestSchema = requestBody(z.object({
 export type CreateCompanionTurnRequest = z.infer<typeof createCompanionTurnRequestSchema>;
 export const companionContextRefSchema = companionContextRefSchemaBase;
 export type CompanionContextRef = z.infer<typeof companionContextRefSchema>;
+
+export const companionReadEntityRefV1Schema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('MY_ROADMAP'), id: uuid }).strict(),
+  z.object({ kind: z.enum(['PUBLIC_ROADMAP', 'SKILL_ROADMAP', 'ITEM']), id: catalogId }).strict(),
+]);
+export type CompanionReadEntityRefV1 = z.infer<typeof companionReadEntityRefV1Schema>;
+
+const companionRoadmapMatchV1Schema = z.object({
+  itemRef: z.object({ kind: z.literal('ITEM'), id: catalogId }).strict(),
+  title: boundedNonblank(200),
+  matchBasis: z.enum(['TITLE', 'SUMMARY']),
+}).strict();
+export const companionPublicRoadmapReadSummaryV1Schema = z.object({
+  id: catalogId,
+  type: z.literal('PUBLIC_ROADMAP'),
+  scope: z.literal('PUBLIC'),
+  kind: z.enum(['ROLE_BASED', 'SKILL_BASED']),
+  title: boundedNonblank(200),
+  status: z.enum(['PREVIEW', 'SUPPORTED']),
+  revisionOrFingerprint: z.union([positiveRevision, contentHash]),
+  matchedItems: z.array(companionRoadmapMatchV1Schema).max(20),
+}).strict();
+export const companionOwnedRoadmapReadSummaryV1Schema = z.object({
+  id: uuid,
+  type: z.literal('MY_ROADMAP'),
+  scope: z.literal('OWNED'),
+  title: boundedNonblank(200),
+  status: z.enum(['ACTIVE', 'ARCHIVED']),
+  revisionOrFingerprint: z.union([positiveRevision, contentHash]),
+  matchedItems: z.array(companionRoadmapMatchV1Schema).max(20),
+}).strict();
+export const companionRoadmapReadSummaryV1Schema = z.discriminatedUnion('type', [
+  companionPublicRoadmapReadSummaryV1Schema,
+  companionOwnedRoadmapReadSummaryV1Schema,
+]);
+export type CompanionRoadmapReadSummaryV1 = z.infer<typeof companionRoadmapReadSummaryV1Schema>;
+
+export const companionReadViewV1Schema = z.object({
+  version: z.literal(1),
+  searchCapability: z.enum(['search_public_roadmaps', 'search_owned_roadmaps']),
+  queryFingerprint: contentHash,
+  candidates: z.array(companionRoadmapReadSummaryV1Schema).max(20),
+  nextCursor: z.string().min(1).max(512).optional(),
+  complete: z.boolean(),
+}).strict().superRefine((view, context) => {
+  if (view.complete && view.nextCursor !== undefined) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['nextCursor'], message: 'Complete read views cannot continue' });
+  }
+});
+export type CompanionReadViewV1 = z.infer<typeof companionReadViewV1Schema>;
 
 export const companionContextSnapshotSchema = z.object({
   ref: companionContextRefSchema,
@@ -238,6 +290,7 @@ const companionAnswerBlocksSchema = z.array(companionAnswerBlockSchema).min(1).m
 
 export const companionActionDecisionV2Schema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('CHAT') }).strict(),
+  z.object({ kind: z.literal('READ'), calls: companionReadCallsV1Schema }).strict(),
   z.object({ kind: z.literal('READ_MY_ROADMAPS'), scope: z.enum(['ACTIVE', 'ARCHIVED', 'ALL']).optional() }).strict(),
   z.object({ kind: z.literal('PREPARE_CREATE'), goal: boundedNonblank(COMPANION_BOUNDS.textChars) }).strict(),
   z.object({ kind: z.literal('PREPARE_CLONE'), sourceRef: z.discriminatedUnion('kind', [
@@ -364,6 +417,16 @@ const companionAnswerCoreSchema = z.object({
 export const companionDraftAnswerSchema = companionAnswerCoreSchema;
 export type CompanionDraftAnswer = z.infer<typeof companionDraftAnswerSchema>;
 
+export const companionReadAnswerV1Schema = z.object({
+  blocks: companionAnswerBlocksSchema,
+  groundingStatus: z.literal('GROUNDED'),
+}).strict().superRefine((answer, context) => {
+  if (answer.blocks.some((block) => block.evidence !== 'GROUNDED')) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['blocks'], message: 'READ answers must be grounded' });
+  }
+});
+export type CompanionReadAnswerV1 = z.infer<typeof companionReadAnswerV1Schema>;
+
 const companionSourceCardFields = {
   title: boundedNonblank(200),
   href: z.string().min(1).max(2_048).refine(isSafeCompanionHref, 'Unsafe source link'),
@@ -419,6 +482,7 @@ export const companionAnswerSchema = z.object({
   supportingSources: z.array(companionSourceCardSchema).max(COMPANION_BOUNDS.supportingCards),
   relatedResources: z.array(companionRelatedResourceCardSchema).max(COMPANION_BOUNDS.relatedCards),
   relatedLearning: z.array(companionRelatedLearningCardSchema).max(COMPANION_BOUNDS.relatedCards).optional(),
+  readView: companionReadViewV1Schema.optional(),
   groundingStatus: companionGroundingStatusSchema,
   actionDecision: companionActionDecisionSchema.optional(),
 }).strict().superRefine((answer, context) => {
@@ -557,6 +621,7 @@ export const companionTurnViewSchema = z.object({
     kind: z.literal('ROADMAP'),
     taskId: uuid,
   }).strict().optional(),
+  harness: aiHarnessProjectionSchema.optional(),
   actionRecovery: z.object({
     turnId: uuid,
     requestId: uuid,
@@ -735,6 +800,7 @@ export const companionGenerationInputSchema = z.object({
   passages: z.array(companionKnowledgePassageSchema).max(COMPANION_BOUNDS.passages),
   retrievalReason: companionRetrievalReasonSchema,
   actionOptions: companionActionOptionsSchema.optional(),
+  readView: companionReadViewV1Schema.optional(),
 }).strict().superRefine((input, context) => {
   if (input.retrievalReason === 'MATCH' && input.passages.length === 0) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['retrievalReason'], message: 'MATCH requires eligible passages' });

@@ -1,11 +1,8 @@
 import { z } from 'zod';
 import type { PersonalRoadmapDocument } from './personal-roadmap.js';
+import { aiHarnessReasonSchema, type AiHarnessObservation, type AiHarnessProjection } from './ai-harness.js';
 
-export const operatorReasonSchema = z.enum([
-  'INVALID_INPUT', 'OUTSIDE_SCOPE', 'BUSY', 'STALE_TASK', 'STALE_PROPOSAL', 'CONSENT_STALE',
-  'QUOTA_EXCEEDED', 'EXPIRED', 'UNAVAILABLE', 'UNKNOWN_OUTCOME', 'INTEGRITY_FAILURE',
-  'NO_MATCHING_SKILL', 'UNSUPPORTED_COVERAGE', 'ALREADY_PRESENT',
-]);
+export const operatorReasonSchema = aiHarnessReasonSchema;
 export type OperatorReason = z.infer<typeof operatorReasonSchema>;
 
 export const operatorTaskKindSchema = z.enum(['GOAL_TO_SKILLS', 'ARCHIVE_CREATED_PLAN']);
@@ -21,13 +18,13 @@ export const operatorOperationStatusSchema = z.enum(['DRAFT', 'CONFIRMED', 'APPL
 export type OperatorOperationStatus = z.infer<typeof operatorOperationStatusSchema>;
 
 const uuid = z.string().uuid();
-const safeCatalogId = z.string().regex(/^(?!__proto__$|constructor$|prototype$)[a-z0-9][a-z0-9._-]{1,119}$/u);
+const safeCatalogId = z.string().regex(/^(?!__proto__$|constructor$|prototype$)[a-z0-9][a-z0-9._-]{1,119}$/u).max(120);
 const hash = z.string().regex(/^[a-f0-9]{64}$/u);
 
-const searchSkillsArgsSchema = z.object({ query: z.string().trim().min(2).max(200), page: z.number().int().min(1), limit: z.number().int().min(1).max(8) }).strict();
-const readSkillArgsSchema = z.object({ roadmapId: safeCatalogId, page: z.number().int().min(1).optional(), limit: z.number().int().min(1).max(8).optional() }).strict();
-const readItemArgsSchema = z.object({ itemId: safeCatalogId }).strict();
-const previewSkillsArgsSchema = z.object({ roadmapIds: z.array(safeCatalogId).min(1).max(3).refine(ids => new Set(ids).size === ids.length), title: z.string().trim().min(1).max(200).optional() }).strict();
+export const searchSkillsArgsSchema = z.object({ query: z.string().trim().min(2).max(200), page: z.number().int().min(1), limit: z.number().int().min(1).max(8) }).strict();
+export const readSkillArgsSchema = z.object({ roadmapId: safeCatalogId, page: z.number().int().min(1).optional(), limit: z.number().int().min(1).max(8).optional() }).strict();
+export const readItemArgsSchema = z.object({ itemId: safeCatalogId }).strict();
+export const previewSkillsArgsSchema = z.object({ roadmapIds: z.array(safeCatalogId).min(1).max(3).refine(ids => new Set(ids).size === ids.length), title: z.string().trim().min(1).max(200).optional() }).strict();
 
 export const operatorReasonClaimSchema = z.object({ text: z.string().trim().min(1).max(500), sourceRefs: z.array(z.string().min(1).max(200)).min(1).max(20), locators: z.array(z.string().min(1).max(200)).max(20).optional() }).strict();
 export type OperatorReasonClaim = z.infer<typeof operatorReasonClaimSchema>;
@@ -100,6 +97,7 @@ export interface OperatorTaskView {
   budget: { reservedUsdMicros: string; actualUsdMicros: string };
   counters: { decisions: number; tools: number };
   outcome?: OperatorTaskOutcome;
+  harness?: AiHarnessProjection;
   toolTrace: Array<{ name: string; status: string; sourceRefs: string[] }>;
   evaluationEvidence?: {
     question?: string;
@@ -115,8 +113,7 @@ export type OperatorReadbackOutcome =
 export type OperatorTaskOutcome = OperatorReadbackOutcome | { reason: string; [key: string]: unknown }
   | { status: 'APPLIED_UNVERIFIED'; planId?: string; [key: string]: unknown };
 
-export interface OperatorObservation {
-  status: 'data' | 'empty' | 'needs-input' | 'unsupported' | 'unavailable' | 'retryable' | 'conflict' | 'denied';
+export interface OperatorObservation extends AiHarnessObservation {
   data?: unknown;
   sourceRefs: string[];
   candidateId?: string;

@@ -5,6 +5,10 @@ export type RoadmapImportance = 'REQUIRED' | 'RECOMMENDED' | 'OPTIONAL';
 export type RoadmapKind = 'ROLE_BASED' | 'SKILL_BASED';
 export type RoadmapCoverageStatus = 'ACCEPTED' | 'PARTIAL' | 'MISSING' | 'OUT_OF_SCOPE';
 
+export function normalizeRoadmapSearchText(value: string): string {
+  return value.normalize('NFKC').normalize('NFKD').replace(/\p{M}/gu, '').replace(/[đĐ]/gu, 'd').toLowerCase().trim().replace(/\s+/gu, ' ');
+}
+
 
 
 export interface RoadmapOutcome {

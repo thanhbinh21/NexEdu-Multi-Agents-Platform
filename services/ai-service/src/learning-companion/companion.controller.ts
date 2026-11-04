@@ -32,7 +32,12 @@ import {
   revealCompanionPracticeRequestSchema,
   type OwnerAdmission,
 } from '@lms/types';
-import { AgentRuntimeError } from '../agent/agent-runtime.error.js';
+import {
+  AgentRuntimeError,
+  safeAgentErrorMessage,
+  safeAgentErrorReason,
+  safeAgentStatusCode,
+} from '../agent-core/agent-runtime.error.js';
 import { operatorError, type TaskActor } from '../learning-operator/operator-task.service.js';
 import { CompanionService } from './companion.service.js';
 
@@ -54,28 +59,31 @@ function actorFrom(req: CompanionRequest): TaskActor {
 
 function mapError(error: unknown, traceId: string): never {
   if (error instanceof AgentRuntimeError) {
+    const status = error.statusCode ?? safeAgentStatusCode(error.code);
+    const reason = safeAgentErrorReason(error.code);
     throw new HttpException(
       {
         success: false,
-        code: error.statusCode,
-        message: error.message,
-        data: { reason: error.code },
+        code: status,
+        message: safeAgentErrorMessage(reason),
+        data: { reason },
         trace_id: traceId,
       },
-      error.statusCode,
+      status,
     );
   }
   const status = typeof (error as { status?: unknown })?.status === 'number'
     ? ((error as { status: number }).status)
     : HttpStatus.SERVICE_UNAVAILABLE;
-  const reason = typeof (error as { code?: unknown })?.code === 'string'
+  const rawCode = typeof (error as { code?: unknown })?.code === 'string'
     ? ((error as { code: string }).code)
     : 'UNAVAILABLE';
+  const reason = safeAgentErrorReason(rawCode);
   throw new HttpException(
     {
       success: false,
       code: status,
-      message: 'Dịch vụ AI Companion hiện chưa sẵn sàng.',
+      message: safeAgentErrorMessage(reason),
       data: { reason },
       trace_id: traceId,
     },
