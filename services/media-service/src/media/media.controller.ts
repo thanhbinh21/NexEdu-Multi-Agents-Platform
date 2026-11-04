@@ -4,12 +4,14 @@ import type { Request, Response } from 'express';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { ApiResponse } from '@lms/types';
+import { Prisma } from '../generated/prisma/index.js';
 import { handlePrismaError } from '../lib/prisma-errors.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { StorageService } from '../storage/storage.service.js';
 import { LocalStorageProvider } from '../storage/local.storage.js';
 import { AuthGuard, InternalGuard, Roles, RolesGuard } from '@lms/nestjs-common';
 import { CourseAttachmentAuthorizationService } from './course-attachment-authorization.service.js';
+import { MuxPlaybackService, type MuxPlaybackState } from './mux-playback.service.js';
 import { hasExternalStorageKey, isAllowlistedYoutubeUrl, isPublicExternalReference, PUBLIC_EXTERNAL_REFERENCE } from './external-reference.js';
 import { verifyLocalDelivery } from './delivery-signature.js';
 import { InvalidByteRangeError, MAX_PRIVATE_MEDIA_BYTES, normalizeByteRange } from '../storage/byte-range.js';
@@ -111,6 +113,21 @@ function inferSourceType(url?: string | null): 'UPLOAD' | 'YOUTUBE' {
   return isAllowlistedYoutubeUrl(url) ? 'YOUTUBE' : 'UPLOAD';
 }
 
+function privateContentErrorMessage(status: number): string {
+  switch (status) {
+    case HttpStatus.UNAUTHORIZED: return 'Vui lòng đăng nhập để tiếp tục.';
+    case HttpStatus.FORBIDDEN: return 'Bạn chưa có quyền xem nội dung này.';
+    case HttpStatus.NOT_FOUND: return 'Nội dung hiện không khả dụng.';
+    case HttpStatus.CONFLICT: return 'Nội dung này không thể phát theo yêu cầu hiện tại.';
+    case HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE: return 'Vị trí tải dữ liệu không hợp lệ. Hãy tải lại rồi thử.';
+    default: return 'Không thể tải nội dung lúc này. Vui lòng thử lại sau.';
+  }
+}
+
+function privateProvenanceEquals(value: unknown) {
+  return { equals: value === null || value === undefined ? Prisma.DbNull : value as Prisma.InputJsonValue };
+}
+
 function formatVttTime(totalSeconds: number): string {
   const sec = Math.max(0, totalSeconds);
   const hours = Math.floor(sec / 3600);
@@ -126,7 +143,31 @@ export class MediaController {
     private readonly prisma: PrismaService,
     private readonly storage: StorageService,
     private readonly courseAuthorization: CourseAttachmentAuthorizationService,
+    private readonly muxPlayback: MuxPlaybackService,
   ) {}
+
+  private async resolveMuxSignedPlayback(media: {
+    id: string;
+    storageKey: string;
+    status: string;
+    privateDeliveryProvenance: unknown;
+  }, viewerId: string | null): Promise<ReturnType<MuxPlaybackService['issueCredentials']> | null> {
+    const provenance = parsePrivateDeliveryProvenance(media.privateDeliveryProvenance);
+    if (!provenance?.muxPlayback) return null;
+    let expectedProvenance = media.privateDeliveryProvenance;
+    const checkpoint = async (muxPlayback: MuxPlaybackState) => {
+      const next: PrivateDeliveryProvenance = { ...provenance, muxPlayback };
+      const result = await this.prisma.mediaAsset.updateMany({
+        where: { id: media.id, storageKey: media.storageKey, status: 'UPLOADED', privateDeliveryProvenance: privateProvenanceEquals(expectedProvenance) },
+        data: { privateDeliveryProvenance: next },
+      });
+      if (result.count !== 1) throw new Error('Signed playback state changed');
+      expectedProvenance = next;
+    };
+    const ready = await this.muxPlayback.resolveReady({ mediaId: media.id, state: provenance.muxPlayback, checkpoint });
+    if (!ready || ready.status !== 'READY' || !ready.playbackId || !ready.durationSeconds) return null;
+    return this.muxPlayback.issueCredentials({ playbackId: ready.playbackId, durationSeconds: ready.durationSeconds, viewerId });
+  }
 
   private async canReadAsset(asset: { id: string; type: string; uploaderId: string; courseId?: string | null; accessClass?: string | null }, res: Response, traceId: string) {
     return this.courseAuthorization.authorizeRead({
@@ -193,12 +234,12 @@ export class MediaController {
         response.setHeader('Content-Range', `bytes */${Math.max(0, size)}`);
         return response.status(HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE).json({
           success: false, code: HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE,
-          message: error.message, data: null, trace_id: input.traceId,
+          message: privateContentErrorMessage(HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE), data: null, trace_id: input.traceId,
         } satisfies ApiResponse<null>);
       }
       return response.status(HttpStatus.SERVICE_UNAVAILABLE).json({
         success: false, code: HttpStatus.SERVICE_UNAVAILABLE,
-        message: 'Private media delivery is unavailable', data: null, trace_id: input.traceId,
+        message: privateContentErrorMessage(HttpStatus.SERVICE_UNAVAILABLE), data: null, trace_id: input.traceId,
       } satisfies ApiResponse<null>);
     }
 
@@ -212,7 +253,7 @@ export class MediaController {
         object.body.destroy();
         return response.status(413).json({
           success: false, code: 413,
-          message: 'Private media exceeds the delivery limit', data: null, trace_id: input.traceId,
+          message: 'Nội dung vượt quá giới hạn hỗ trợ.', data: null, trace_id: input.traceId,
         } satisfies ApiResponse<null>);
       }
       if (object.contentLength !== undefined && object.contentLength !== expectedLength) {
@@ -258,7 +299,7 @@ export class MediaController {
       }
       return response.status(HttpStatus.SERVICE_UNAVAILABLE).json({
         success: false, code: HttpStatus.SERVICE_UNAVAILABLE,
-        message: 'Private media delivery is unavailable', data: null, trace_id: input.traceId,
+        message: privateContentErrorMessage(HttpStatus.SERVICE_UNAVAILABLE), data: null, trace_id: input.traceId,
       } satisfies ApiResponse<null>);
     }
   }
@@ -358,7 +399,13 @@ export class MediaController {
       }
       const decision = await this.canReadAsset(asset, res, traceId);
       if (!decision.allowed) {
-        return res.status(decision.status!).json({ success: false, code: decision.status!, message: decision.message!, data: null, trace_id: traceId } as ApiResponse<null>);
+        return res.status(decision.status!).json({ success: false, code: decision.status!, message: privateContentErrorMessage(decision.status!), data: null, trace_id: traceId } as ApiResponse<null>);
+      }
+      if (asset.type === 'VIDEO') {
+        return res.status(HttpStatus.CONFLICT).json({
+          success: false, code: HttpStatus.CONFLICT,
+          message: privateContentErrorMessage(HttpStatus.CONFLICT), data: null, trace_id: traceId,
+        } satisfies ApiResponse<null>);
       }
 
       const localStorage = new LocalStorageProvider();
@@ -396,7 +443,7 @@ export class MediaController {
       const signature = String(req.query.signature || '');
       const asset = await this.prisma.mediaAsset.findUnique({
         where: { storageKey },
-        select: { status: true, accessClass: true },
+        select: { status: true, accessClass: true, type: true },
       });
       if (!asset || asset.status !== 'UPLOADED') {
         return res.status(404).json({ success: false, code: 404, message: 'File not found', data: null, trace_id: traceId } as ApiResponse<null>);
@@ -409,6 +456,12 @@ export class MediaController {
       }
       if (asset.accessClass !== 'PUBLIC_CATALOG') {
         return res.status(403).json({ success: false, code: 403, message: 'Signed local delivery is no longer available for private media', data: null, trace_id: traceId } as ApiResponse<null>);
+      }
+      if (asset.type === 'VIDEO') {
+        return res.status(HttpStatus.CONFLICT).json({
+          success: false, code: HttpStatus.CONFLICT,
+          message: privateContentErrorMessage(HttpStatus.CONFLICT), data: null, trace_id: traceId,
+        } satisfies ApiResponse<null>);
       }
       const filePath = new LocalStorageProvider().getAbsolutePath(storageKey);
       await import('node:fs/promises').then((fs) => fs.access(filePath));
@@ -428,7 +481,7 @@ export class MediaController {
         return res.status(decision.status).json({
           success: false,
           code: decision.status,
-          message: decision.message,
+          message: privateContentErrorMessage(decision.status),
           data: null,
           trace_id: traceId,
         } satisfies ApiResponse<null>);
@@ -538,7 +591,7 @@ export class MediaController {
         return res.status(decision.status).json({
           success: false,
           code: decision.status,
-          message: decision.message,
+          message: privateContentErrorMessage(decision.status),
           data: null,
           trace_id: traceId,
         } satisfies ApiResponse<null>);
@@ -548,7 +601,7 @@ export class MediaController {
         return res.status(HttpStatus.NOT_FOUND).json({
           success: false,
           code: HttpStatus.NOT_FOUND,
-          message: 'Lesson video is not available',
+          message: 'Video xem thử hiện không khả dụng.',
           data: null,
           trace_id: traceId,
         } satisfies ApiResponse<null>);
@@ -560,28 +613,31 @@ export class MediaController {
           accessClass: true, privateDeliveryProvenance: true,
         },
       });
-      if (!media || media.status !== 'UPLOADED' || media.type !== decision.type) {
+      if (!media || media.status !== 'UPLOADED' || media.type !== 'VIDEO' || decision.type !== 'VIDEO') {
         return res.status(HttpStatus.NOT_FOUND).json({
           success: false,
           code: HttpStatus.NOT_FOUND,
-          message: 'Media asset is not ready',
+          message: 'Video xem thử hiện không khả dụng.',
           data: null,
           trace_id: traceId,
         } satisfies ApiResponse<null>);
       }
-      return this.streamPrivateObject({
-        storageKey: media.storageKey,
-        size: media.size,
-        mimeType: media.mimeType,
-        request: req,
-        response: res,
-        traceId,
-      });
+      const playback = await this.resolveMuxSignedPlayback(media, null);
+      if (!playback) {
+        return res.status(HttpStatus.SERVICE_UNAVAILABLE).json({
+          success: false, code: HttpStatus.SERVICE_UNAVAILABLE,
+          message: 'Video xem thử chưa sẵn sàng. Vui lòng thử lại sau.', data: null, trace_id: traceId,
+        } satisfies ApiResponse<null>);
+      }
+      return res.status(HttpStatus.OK).json({
+        success: true, code: HttpStatus.OK, message: 'Đã xác thực quyền xem thử.',
+        data: { mediaId: media.id, deliveryPolicy: 'MUX_SIGNED_PLAYBACK', ...playback }, trace_id: traceId,
+      } satisfies ApiResponse<{ mediaId: string; deliveryPolicy: 'MUX_SIGNED_PLAYBACK' } & ReturnType<MuxPlaybackService['issueCredentials']>>);
     } catch {
       return res.status(HttpStatus.SERVICE_UNAVAILABLE).json({
         success: false,
         code: HttpStatus.SERVICE_UNAVAILABLE,
-        message: 'Public lesson preview is unavailable',
+        message: 'Không thể tải video xem thử lúc này. Vui lòng thử lại sau.',
         data: null,
         trace_id: traceId,
       } satisfies ApiResponse<null>);
@@ -603,31 +659,37 @@ export class MediaController {
       });
       if (!media || media.status !== 'UPLOADED') {
         return res.status(HttpStatus.NOT_FOUND).json({
-          success: false, code: HttpStatus.NOT_FOUND, message: 'Media asset is not ready', data: null, trace_id: traceId,
+          success: false, code: HttpStatus.NOT_FOUND, message: privateContentErrorMessage(HttpStatus.NOT_FOUND), data: null, trace_id: traceId,
         } satisfies ApiResponse<null>);
       }
       const decision = await this.canReadAsset(media, res, traceId);
       if (!decision.allowed) {
         return res.status(decision.status!).json({
-          success: false, code: decision.status!, message: decision.message!, data: null, trace_id: traceId,
+          success: false, code: decision.status!, message: privateContentErrorMessage(decision.status!), data: null, trace_id: traceId,
         } satisfies ApiResponse<null>);
       }
       if (media.accessClass === 'PUBLIC_CATALOG') {
         return res.status(HttpStatus.CONFLICT).json({
           success: false, code: HttpStatus.CONFLICT,
-          message: 'Public catalog assets use provider-managed public delivery', data: null, trace_id: traceId,
+          message: privateContentErrorMessage(HttpStatus.CONFLICT), data: null, trace_id: traceId,
+        } satisfies ApiResponse<null>);
+      }
+      if (media.type === 'VIDEO') {
+        return res.status(HttpStatus.CONFLICT).json({
+          success: false, code: HttpStatus.CONFLICT,
+          message: privateContentErrorMessage(HttpStatus.CONFLICT), data: null, trace_id: traceId,
         } satisfies ApiResponse<null>);
       }
       if (hasExternalStorageKey(media.storageKey)) {
         return res.status(HttpStatus.CONFLICT).json({
           success: false, code: HttpStatus.CONFLICT,
-          message: 'External references do not contain Media-hosted bytes', data: null, trace_id: traceId,
+          message: privateContentErrorMessage(HttpStatus.CONFLICT), data: null, trace_id: traceId,
         } satisfies ApiResponse<null>);
       }
       if (!this.hasTrustedCloudinaryPrivateDelivery(media)) {
         return res.status(HttpStatus.SERVICE_UNAVAILABLE).json({
           success: false, code: HttpStatus.SERVICE_UNAVAILABLE,
-          message: 'Private media delivery provenance is not verified', data: null, trace_id: traceId,
+          message: privateContentErrorMessage(HttpStatus.SERVICE_UNAVAILABLE), data: null, trace_id: traceId,
         } satisfies ApiResponse<null>);
       }
       return this.streamPrivateObject({
@@ -641,7 +703,7 @@ export class MediaController {
     } catch {
       return res.status(HttpStatus.SERVICE_UNAVAILABLE).json({
         success: false, code: HttpStatus.SERVICE_UNAVAILABLE,
-        message: 'Private media delivery is unavailable', data: null, trace_id: traceId,
+        message: privateContentErrorMessage(HttpStatus.SERVICE_UNAVAILABLE), data: null, trace_id: traceId,
       } satisfies ApiResponse<null>);
     }
   }
@@ -676,7 +738,7 @@ export class MediaController {
       for (const asset of assets) {
         const decision = await this.canReadAsset(asset, res, traceId);
         if (!decision.allowed) {
-          return res.status(decision.status!).json({ success: false, code: decision.status!, message: decision.message!, data: null, trace_id: traceId } as ApiResponse<null>);
+          return res.status(decision.status!).json({ success: false, code: decision.status!, message: privateContentErrorMessage(decision.status!), data: null, trace_id: traceId } as ApiResponse<null>);
         }
       }
       const assetsWithSourceType = assets.map((asset) => {
@@ -684,7 +746,7 @@ export class MediaController {
         const { courseId: _courseId, uploaderId: _uploaderId, accessClass, storageKey: _storageKey, ...publicFields } = asset;
         return {
           ...publicFields,
-          url: accessClass === 'PUBLIC_CATALOG' || publicExternalReference ? asset.url : null,
+          url: (accessClass === 'PUBLIC_CATALOG' && asset.type !== 'VIDEO') || publicExternalReference ? asset.url : null,
           sourceType: inferSourceType(asset.url),
           ...(publicExternalReference ? { deliveryPolicy: PUBLIC_EXTERNAL_REFERENCE } : {}),
         };
@@ -740,7 +802,7 @@ export class MediaController {
         const { accessClass, storageKey: _storageKey, ...publicFields } = asset;
         return {
           ...publicFields,
-          url: accessClass === 'PUBLIC_CATALOG' || publicExternalReference ? asset.url : null,
+          url: (accessClass === 'PUBLIC_CATALOG' && asset.type !== 'VIDEO') || publicExternalReference ? asset.url : null,
           sourceType: inferSourceType(asset.url),
           ...(publicExternalReference ? { deliveryPolicy: PUBLIC_EXTERNAL_REFERENCE } : {}),
         };
@@ -793,14 +855,16 @@ export class MediaController {
       }
       const decision = await this.canReadAsset(media, res, traceId);
       if (!decision.allowed) {
-        return res.status(decision.status!).json({ success: false, code: decision.status!, message: decision.message!, data: null, trace_id: traceId } as ApiResponse<null>);
+        return res.status(decision.status!).json({
+          success: false, code: decision.status!, message: privateContentErrorMessage(decision.status!), data: null, trace_id: traceId,
+        } satisfies ApiResponse<null>);
       }
 
       const publicExternalReference = isPublicExternalReference(media);
       const { accessClass, uploaderId: _uploaderId, storageKey: _storageKey, ...mediaWithoutPrivateFields } = media;
       const mediaWithSourceType = {
         ...mediaWithoutPrivateFields,
-        url: accessClass === 'PUBLIC_CATALOG' || publicExternalReference ? media.url : null,
+        url: (accessClass === 'PUBLIC_CATALOG' && media.type !== 'VIDEO') || publicExternalReference ? media.url : null,
         sourceType: inferSourceType(media.url),
         ...(publicExternalReference ? { deliveryPolicy: PUBLIC_EXTERNAL_REFERENCE } : {}),
       };
@@ -835,9 +899,9 @@ export class MediaController {
       }
       const decision = await this.canReadAsset(media, res, traceId);
       if (!decision.allowed) {
-        return res.status(decision.status!).json({ success: false, code: decision.status!, message: decision.message!, data: null, trace_id: traceId } as ApiResponse<null>);
+        return res.status(decision.status!).json({ success: false, code: decision.status!, message: privateContentErrorMessage(decision.status!), data: null, trace_id: traceId } as ApiResponse<null>);
       }
-      if (media.accessClass === 'PUBLIC_CATALOG') {
+      if (media.accessClass === 'PUBLIC_CATALOG' && media.type !== 'VIDEO') {
         try {
           const publicUrl = await this.storage.getProviderForStorageKey(media.storageKey).getFileUrl(media.storageKey);
           return res.status(HttpStatus.OK).json({
@@ -880,6 +944,31 @@ export class MediaController {
           },
           trace_id: traceId,
         });
+      }
+      if (media.type === 'VIDEO' && ['COURSE_CONTENT', 'PRIVATE_DRAFT'].includes(media.accessClass)) {
+        let playback: ReturnType<MuxPlaybackService['issueCredentials']> | null;
+        try {
+          playback = await this.resolveMuxSignedPlayback(media, String(res.locals?.userId || ''));
+        } catch {
+          playback = null;
+        }
+        if (!playback) {
+          return res.status(HttpStatus.SERVICE_UNAVAILABLE).json({
+            success: false, code: HttpStatus.SERVICE_UNAVAILABLE,
+            message: 'Video bảo vệ chưa sẵn sàng. Vui lòng thử lại sau.', data: null, trace_id: traceId,
+          } satisfies ApiResponse<null>);
+        }
+        return res.status(HttpStatus.OK).json({
+          success: true, code: HttpStatus.OK, message: 'Protected media delivery resolved',
+          data: { mediaId: media.id, expiresAt: null, deliveryPolicy: 'MUX_SIGNED_PLAYBACK' as const, ...playback },
+          trace_id: traceId,
+        });
+      }
+      if (media.type === 'VIDEO') {
+        return res.status(HttpStatus.CONFLICT).json({
+          success: false, code: HttpStatus.CONFLICT,
+          message: privateContentErrorMessage(HttpStatus.CONFLICT), data: null, trace_id: traceId,
+        } satisfies ApiResponse<null>);
       }
       return res.status(200).json({
         success: true, code: 200, message: 'Authenticated media delivery endpoint resolved',
@@ -926,7 +1015,7 @@ export class MediaController {
       const media = await this.prisma.mediaAsset.findUnique({
         where: { id: req.params.id },
         select: {
-          id: true, storageKey: true, url: true, status: true, accessClass: true, size: true, mimeType: true,
+          id: true, storageKey: true, url: true, status: true, type: true, accessClass: true, size: true, mimeType: true,
           uploaderId: true, courseId: true, lessonId: true,
           presignedExp: true, createdAt: true, privateDeliveryProvenance: true,
         },
@@ -950,6 +1039,7 @@ export class MediaController {
       }
 
       let provenance = parsePrivateDeliveryProvenance(media.privateDeliveryProvenance);
+      let expectedProvenance = media.privateDeliveryProvenance;
       const cloudinaryPrivate = media.storageKey.startsWith('cloudinary/');
       const serverUploadMarker = isPrivateUploadDigestMarker(media);
       if (legacyProof && !cloudinaryPrivate) {
@@ -1046,7 +1136,12 @@ export class MediaController {
         }
       }
 
-      if (serverUploadMarker && provenance?.deliveryVerifiedAt && !legacyProof) {
+      if (
+        serverUploadMarker
+        && provenance?.deliveryVerifiedAt
+        && !legacyProof
+        && (media.type !== 'VIDEO' || provenance.muxPlayback?.status === 'READY')
+      ) {
         return res.status(HttpStatus.OK).json({
           success: true, code: HttpStatus.OK, message: 'Private media delivery already verified',
           data: { mediaId: media.id, privateDeliveryVerified: true }, trace_id: traceId,
@@ -1061,11 +1156,13 @@ export class MediaController {
             storageKey: media.storageKey,
             status: 'UPLOADED',
             accessClass: { in: ['COURSE_CONTENT', 'PRIVATE_DRAFT'] },
+            privateDeliveryProvenance: privateProvenanceEquals(expectedProvenance),
           },
           data: { privateDeliveryProvenance: nextProvenance },
         });
         if (checkpointed.count !== 1) throw new Error('Media asset changed before private provenance was saved');
         provenance = nextProvenance;
+        expectedProvenance = nextProvenance;
       };
       const privateStorageKey = await storageProvider
         .ensurePrivateDelivery(media.storageKey, media.id, provenance, checkpoint);
@@ -1088,17 +1185,46 @@ export class MediaController {
         ...(provenance || { sourceStorageKey: media.storageKey, urls: [] }),
         deliveryVerifiedAt: new Date().toISOString(),
       };
+      provenance = verifiedProvenance;
+      if (media.type === 'VIDEO') {
+        const sourceProvider = this.storage.getProviderForStorageKey(privateStorageKey);
+        const checkpointPlaybackState = async (muxPlayback: MuxPlaybackState) => {
+          provenance = { ...verifiedProvenance, ...(provenance || {}), muxPlayback };
+          const checkpointed = await this.prisma.mediaAsset.updateMany({
+            where: { id: media.id, storageKey: media.storageKey, status: 'UPLOADED', privateDeliveryProvenance: privateProvenanceEquals(expectedProvenance) },
+            data: { privateDeliveryProvenance: provenance },
+          });
+          if (checkpointed.count !== 1) throw new Error('Signed playback state could not be checkpointed');
+          expectedProvenance = provenance;
+        };
+        await this.muxPlayback.provision({
+          mediaId: media.id,
+          source: async () => {
+            const object = await sourceProvider.getPrivateFile(privateStorageKey);
+            if (object.statusCode !== 200 || (object.contentLength !== undefined && object.contentLength !== media.size)) {
+              object.body.destroy();
+              throw new Error('Private source does not match its verified media');
+            }
+            return object.body;
+          },
+          size: media.size,
+          mimeType: media.mimeType,
+          state: provenance?.muxPlayback,
+          checkpoint: checkpointPlaybackState,
+        });
+      }
       const updated = await this.prisma.mediaAsset.updateMany({
         where: {
           id: media.id,
           storageKey: media.storageKey,
           status: 'UPLOADED',
           accessClass: { in: ['COURSE_CONTENT', 'PRIVATE_DRAFT'] },
+          privateDeliveryProvenance: privateProvenanceEquals(expectedProvenance),
         },
         data: {
           storageKey: privateStorageKey,
           url: null,
-          ...(cloudinaryPrivate ? { privateDeliveryProvenance: verifiedProvenance } : {}),
+          ...(cloudinaryPrivate || media.type === 'VIDEO' ? { privateDeliveryProvenance: provenance || verifiedProvenance } : {}),
         },
       });
       if (updated.count !== 1) {
@@ -1109,7 +1235,7 @@ export class MediaController {
       }
       return res.status(HttpStatus.OK).json({
         success: true, code: HttpStatus.OK, message: 'Private media delivery verified',
-        data: { mediaId: media.id, privateDeliveryVerified: true }, trace_id: traceId,
+        data: { mediaId: media.id, privateDeliveryVerified: true, ...(media.type === 'VIDEO' ? { playbackStatus: provenance?.muxPlayback?.status || 'PROCESSING' } : {}) }, trace_id: traceId,
       });
     } catch {
       return res.status(HttpStatus.SERVICE_UNAVAILABLE).json({

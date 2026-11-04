@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache';
 import type { CatalogSelectionSnapshot, ContentSourceReference, CreatorContentSnapshot, CreatorContentLearningAnalyticsDto, CourseSupportPromise, LearningPathCatalogDto, PersonalPathItem, PersonalPathSnapshot, SavePersonalPathInput, PublicContributionEditorialReview, CreatorContributionMetadata, StudyGuide } from '@lms/types';
 import { callApi, type ApiResponse } from '@/lib/server/api-client';
+import type { MediaDeliveryPayload } from '@/lib/learning/lesson-media-delivery';
 
 const LEARNING_PREFIX = process.env.NEXT_PUBLIC_LEARNING_PREFIX || '/learning';
 const LEARNING_API_PREFIX = `${LEARNING_PREFIX}/api`;
@@ -1171,7 +1172,7 @@ export async function reviewPracticalSubmissionAction(submissionId: string, inpu
 }
 
 export async function getMediaDeliveryAction(mediaAssetId: string) {
-  return callApi<{ mediaId: string; deliveryUrl: string; expiresAt: string | null; deliveryPolicy: 'AUTHENTICATED_REQUEST' | 'PUBLIC_EXTERNAL_REFERENCE' | 'LOCAL_SIGNED_55_MIN' | 'PROVIDER_MANAGED' }>(
+  return callApi<MediaDeliveryPayload & { mediaId: string; expiresAt: string | null }>(
     `/media/api/media/${encodeURIComponent(mediaAssetId)}/delivery`,
     { method: 'GET' },
     true,

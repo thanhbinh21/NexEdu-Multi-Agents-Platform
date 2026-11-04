@@ -519,6 +519,7 @@ export class InternalController {
           select: { courseVersion: { select: {
             id: true,
             courseId: true,
+            status: true,
             course: { select: { servingStatus: true } },
           } } },
         },
@@ -530,6 +531,7 @@ export class InternalController {
         courseId: version.courseId,
         courseVersionId: version.id,
         servingStatus: version.course.servingStatus,
+        publicationStatus: version.status,
         ...(isFree ? { isFree: true } : {}),
       }] as const;
     }));
@@ -538,7 +540,7 @@ export class InternalController {
         status: { in: ['PUBLISHED', 'RETIRED'] },
         creatorContent: { path: ['resources'], array_contains: [{ mediaAssetId: req.params.id }] },
       },
-      select: { id: true, courseId: true, creatorContent: true, course: { select: { servingStatus: true } } },
+      select: { id: true, courseId: true, status: true, creatorContent: true, course: { select: { servingStatus: true } } },
     });
     for (const version of resourceVersions) {
       const manifest = CreatorContentSnapshotSchema.safeParse(version.creatorContent);
@@ -547,6 +549,7 @@ export class InternalController {
           courseId: version.courseId,
           courseVersionId: version.id,
           servingStatus: version.course.servingStatus,
+          publicationStatus: version.status,
         });
       }
     }
@@ -560,7 +563,7 @@ export class InternalController {
           { creatorContentDocument: { path: ['practice'], array_contains: [{ starterMaterials: [{ mediaAssetId: req.params.id }] }] } },
         ],
       },
-      select: { id: true, courseId: true, price: true, creatorContentDocument: true, course: { select: { servingStatus: true } } },
+      select: { id: true, courseId: true, status: true, price: true, creatorContentDocument: true, course: { select: { servingStatus: true } } },
     });
     for (const version of contentVersions) {
       let document;
@@ -579,6 +582,7 @@ export class InternalController {
         courseId: version.courseId,
         courseVersionId: version.id,
         servingStatus: version.course.servingStatus,
+        publicationStatus: version.status,
         ...(Number(version.price) === 0 ? { isFree: true } : {}),
       });
     }

@@ -21,6 +21,16 @@ export type PrivateDeliveryProvenance = {
   uploadSignatureExpiresAt?: string;
   uploadSignatureExpiryBasis?: 'PRESIGNED_EXP' | 'MEDIA_CREATED_AT_PLUS_ONE_HOUR' | 'OPERATOR_RETAINED_EVIDENCE';
   deliveryVerifiedAt?: string;
+  muxPlayback?: {
+    status: 'UPLOADING' | 'PROCESSING' | 'READY' | 'FAILED';
+    uploadId?: string;
+    uploadUrlEncrypted?: string;
+    assetId?: string;
+    playbackId?: string;
+    durationSeconds?: number;
+    attemptId?: string;
+    leaseExpiresAt?: string;
+  };
 };
 
 export function deriveLegacyCloudinaryUploadExpiry(input: {
@@ -74,6 +84,34 @@ export function parsePrivateDeliveryProvenance(value: unknown): PrivateDeliveryP
   )) return null;
   if (row.uploadSignatureExpiryBasis !== undefined && !['PRESIGNED_EXP', 'MEDIA_CREATED_AT_PLUS_ONE_HOUR', 'OPERATOR_RETAINED_EVIDENCE'].includes(String(row.uploadSignatureExpiryBasis))) return null;
   if (row.deliveryVerifiedAt !== undefined && (typeof row.deliveryVerifiedAt !== 'string' || Number.isNaN(Date.parse(row.deliveryVerifiedAt)))) return null;
+  let muxPlayback: PrivateDeliveryProvenance['muxPlayback'];
+  if (row.muxPlayback !== undefined) {
+    if (!row.muxPlayback || typeof row.muxPlayback !== 'object' || Array.isArray(row.muxPlayback)) return null;
+    const mux = row.muxPlayback as Record<string, unknown>;
+    if (!['UPLOADING', 'PROCESSING', 'READY', 'FAILED'].includes(String(mux.status))) return null;
+    if (mux.uploadId !== undefined && (typeof mux.uploadId !== 'string' || !/^[A-Za-z0-9_-]{8,128}$/.test(mux.uploadId))) return null;
+    if (mux.uploadUrl !== undefined) return null;
+    if (mux.uploadUrlEncrypted !== undefined && (
+      typeof mux.uploadUrlEncrypted !== 'string'
+      || mux.uploadUrlEncrypted.length > 12000
+      || !/^v1\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{1,11000}$/.test(mux.uploadUrlEncrypted)
+    )) return null;
+    if (mux.assetId !== undefined && (typeof mux.assetId !== 'string' || !/^[A-Za-z0-9_-]{8,128}$/.test(mux.assetId))) return null;
+    if (mux.playbackId !== undefined && (typeof mux.playbackId !== 'string' || !/^[A-Za-z0-9_-]{8,128}$/.test(mux.playbackId))) return null;
+    if (mux.durationSeconds !== undefined && (typeof mux.durationSeconds !== 'number' || !Number.isFinite(mux.durationSeconds) || mux.durationSeconds <= 0 || mux.durationSeconds > 604800)) return null;
+    if (mux.attemptId !== undefined && (typeof mux.attemptId !== 'string' || !/^[a-f0-9-]{36}$/i.test(mux.attemptId))) return null;
+    if (mux.leaseExpiresAt !== undefined && (typeof mux.leaseExpiresAt !== 'string' || Number.isNaN(Date.parse(mux.leaseExpiresAt)))) return null;
+    muxPlayback = {
+      status: mux.status as NonNullable<PrivateDeliveryProvenance['muxPlayback']>['status'],
+      ...(typeof mux.uploadId === 'string' ? { uploadId: mux.uploadId } : {}),
+      ...(typeof mux.uploadUrlEncrypted === 'string' ? { uploadUrlEncrypted: mux.uploadUrlEncrypted } : {}),
+      ...(typeof mux.assetId === 'string' ? { assetId: mux.assetId } : {}),
+      ...(typeof mux.playbackId === 'string' ? { playbackId: mux.playbackId } : {}),
+      ...(typeof mux.durationSeconds === 'number' ? { durationSeconds: mux.durationSeconds } : {}),
+      ...(typeof mux.attemptId === 'string' ? { attemptId: mux.attemptId } : {}),
+      ...(typeof mux.leaseExpiresAt === 'string' ? { leaseExpiresAt: mux.leaseExpiresAt } : {}),
+    };
+  }
   return {
     sourceStorageKey: row.sourceStorageKey,
     ...(typeof row.targetStorageKey === 'string' ? { targetStorageKey: row.targetStorageKey } : {}),
@@ -87,6 +125,7 @@ export function parsePrivateDeliveryProvenance(value: unknown): PrivateDeliveryP
       ? { uploadSignatureExpiryBasis: row.uploadSignatureExpiryBasis }
       : {}),
     ...(typeof row.deliveryVerifiedAt === 'string' ? { deliveryVerifiedAt: row.deliveryVerifiedAt } : {}),
+    ...(muxPlayback ? { muxPlayback } : {}),
   };
 }
 

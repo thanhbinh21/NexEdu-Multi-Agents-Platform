@@ -55,20 +55,20 @@ describe('Creator resource immutable version membership', () => {
     const content = { schemaVersion: 1, format: 'SINGLE_VIDEO', primaryLessonKey: 'lesson:video', tips: [], sources: [], support: { mode: 'NONE' },
       resources: [{ key: 'code', title: 'Code', kind: 'CODE', mediaAssetId: assetId }] };
     const prisma = {
-      lessonVersion: { findMany: vi.fn().mockResolvedValue([{ sectionVersion: { courseVersion: { id: 'legacy-v1', courseId: 'legacy', course: { servingStatus: 'AVAILABLE' } } } }]) },
+      lessonVersion: { findMany: vi.fn().mockResolvedValue([{ sectionVersion: { courseVersion: { id: 'legacy-v1', courseId: 'legacy', status: 'RETIRED', course: { servingStatus: 'AVAILABLE' } } } }]) },
       courseVersion: { findMany: vi.fn()
         .mockResolvedValueOnce([
-          { id: 'creator-v1', courseId: 'creator', creatorContent: content, course: { servingStatus: 'AVAILABLE' } },
-          { id: 'creator-v2', courseId: 'creator', creatorContent: { ...content, resources: [{ ...content.resources[0], mediaAssetId: '22222222-2222-4222-8222-222222222222' }] }, course: { servingStatus: 'AVAILABLE' } },
-          { id: 'malformed', courseId: 'creator', creatorContent: { format: 'SINGLE_VIDEO' }, course: { servingStatus: 'AVAILABLE' } },
+          { id: 'creator-v1', courseId: 'creator', status: 'PUBLISHED', creatorContent: content, course: { servingStatus: 'AVAILABLE' } },
+          { id: 'creator-v2', courseId: 'creator', status: 'PUBLISHED', creatorContent: { ...content, resources: [{ ...content.resources[0], mediaAssetId: '22222222-2222-4222-8222-222222222222' }] }, course: { servingStatus: 'AVAILABLE' } },
+          { id: 'malformed', courseId: 'creator', status: 'PUBLISHED', creatorContent: { format: 'SINGLE_VIDEO' }, course: { servingStatus: 'AVAILABLE' } },
         ])
         .mockResolvedValueOnce([]) },
     };
     const res: any = { status: vi.fn().mockReturnThis(), json: vi.fn() };
     await new InternalController(prisma as never).getCourseVersionsForMediaAsset({ headers: {}, params: { id: assetId } } as any, res);
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ data: { versions: [
-      { courseId: 'legacy', courseVersionId: 'legacy-v1', servingStatus: 'AVAILABLE' },
-      { courseId: 'creator', courseVersionId: 'creator-v1', servingStatus: 'AVAILABLE' },
+      { courseId: 'legacy', courseVersionId: 'legacy-v1', servingStatus: 'AVAILABLE', publicationStatus: 'RETIRED' },
+      { courseId: 'creator', courseVersionId: 'creator-v1', servingStatus: 'AVAILABLE', publicationStatus: 'PUBLISHED' },
     ] } }));
     expect(prisma.courseVersion.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: {
       status: { in: ['PUBLISHED', 'RETIRED'] }, creatorContent: { path: ['resources'], array_contains: [{ mediaAssetId: assetId }] },
