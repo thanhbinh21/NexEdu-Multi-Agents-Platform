@@ -1,6 +1,6 @@
 import { Injectable, HttpException, HttpStatus } from '@nestjs/common';
 import { logger } from '@lms/logger';
-import type { ApiResponse } from '@lms/types';
+import { notificationAudienceSchema, type ApiResponse } from '@lms/types';
 import { Prisma } from '../generated/prisma';
 import { PrismaService } from '../prisma/prisma.service';
 import { writeAuditLog } from '../lib/audit';
@@ -37,6 +37,24 @@ export class InternalService {
       );
     }
     return { success: true, code: 200, message: 'OK', data: user, trace_id: traceId } as ApiResponse<any>;
+  }
+
+  async getNotificationAudience(audience: unknown, traceId: string) {
+    const parsed = notificationAudienceSchema.safeParse(audience);
+    if (!parsed.success) {
+      throw new HttpException({ success: false, code: 400, message: 'Notification audience is invalid', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.BAD_REQUEST);
+    }
+    const roles = parsed.data === 'ALL_USERS'
+      ? ['LEARNER', 'STUDENT', 'CREATOR']
+      : parsed.data === 'LEARNERS'
+        ? ['LEARNER', 'STUDENT']
+        : ['CREATOR'];
+    const users = await this.prisma.user.findMany({
+      where: { status: 'ACTIVE', role: { in: roles as any } },
+      orderBy: { id: 'asc' },
+      select: { id: true },
+    });
+    return { success: true, code: 200, message: 'Notification audience resolved', data: { userIds: users.map((user) => user.id) }, trace_id: traceId } as ApiResponse<{ userIds: string[] }>;
   }
 
   async getAgentAccountEligibility(id: string, traceId: string) {

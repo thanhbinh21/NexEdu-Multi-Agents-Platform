@@ -4,6 +4,7 @@ import {
   buildSePayPaymentInfo,
   loadSePayConfig,
   parseSePayWebhookPayload,
+  parseSePayTransactionDate,
   verifySePayWebhookSignature,
 } from '../../src/lib/sepay.js';
 
@@ -85,5 +86,32 @@ describe('SePay payment and webhook boundary', () => {
     }));
 
     expect(() => parseSePayWebhookPayload({ id: '', transferType: 'out', transferAmount: 250_000 })).toThrow();
+  });
+
+  it('recovers one exact NexEdu payment code from a signed transfer memo when SePay code extraction is absent', () => {
+    const orderCode = 'NEXAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+    expect(parseSePayWebhookPayload({
+      id: 12345,
+      accountNumber: '0123456789',
+      code: null,
+      content: `154406080631 0000000000 ${orderCode}`,
+      transferType: 'in',
+      transferAmount: 145_000,
+    }).orderCode).toBe(orderCode);
+
+    expect(() => parseSePayWebhookPayload({
+      id: 12345, accountNumber: '0123456789', code: null,
+      content: `${orderCode} NEXBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB`,
+      transferType: 'in', transferAmount: 145_000,
+    })).toThrow('incomplete');
+    expect(() => parseSePayWebhookPayload({
+      id: 12345, accountNumber: '0123456789', code: null,
+      content: `X${orderCode}Y`, transferType: 'in', transferAmount: 145_000,
+    })).toThrow('incomplete');
+  });
+
+  it('interprets SePay transaction time in Vietnam and rejects invalid calendar dates', () => {
+    expect(parseSePayTransactionDate('2026-10-31 16:51:25')?.toISOString()).toBe('2026-10-31T09:51:25.000Z');
+    expect(parseSePayTransactionDate('2026-02-30 16:51:25')).toBeNull();
   });
 });

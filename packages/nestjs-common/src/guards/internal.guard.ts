@@ -101,7 +101,7 @@ function defaultCallerScopes(caller: string): Set<InternalScope> {
     'learning-service': ['auth:user:read', 'auth:creator:read', 'course:read', 'course:creator-path:manifest:read', 'course:reconciliation:read', 'payment:order:read', 'dlq:replay', 'learning:reconciliation:read', 'media:companion-attachment:manage'],
     'payment-service': ['auth:user:read', 'auth:creator:read', 'auth:audit:write', 'course:read', 'course:creator-path:manifest:read', 'payment:order:read', 'learning:creator-path:grant', 'learning:enrollment:check', 'learning:enrollment:reconcile', 'learning:reconciliation:read', 'course:reconciliation:read', 'course:reconciliation:repair', 'notification:write', 'dlq:replay'],
     'media-service': ['auth:user:read', 'auth:creator:read', 'course:read', 'learning:enrollment:check', 'media:storage:remediate', 'learning:companion-attachment:authorize'],
-    'notification-service': ['auth:user:read'],
+    'notification-service': ['auth:user:read', 'auth:user:broadcast-read'],
   };
   return new Set(map[caller] || []);
 }

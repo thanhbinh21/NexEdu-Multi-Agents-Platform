@@ -2,12 +2,17 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SePayController } from '../../src/sepay/sepay.controller.js';
 
 const outboxMock = vi.hoisted(() => ({ enqueuePaymentCompletedOutbox: vi.fn() }));
+const sepayConfigMock = vi.hoisted(() => ({ loadSePayConfig: vi.fn(() => ({ webhookSecret: 'test-webhook-secret' })) }));
 const orderEventsMock = vi.hoisted(() => ({
   appendOrderEvents: vi.fn(),
   lockOrderForEventAppend: vi.fn(),
 }));
 
 vi.mock('../../src/lib/outbox.js', () => outboxMock);
+vi.mock('../../src/lib/sepay.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/lib/sepay.js')>();
+  return { ...actual, ...sepayConfigMock };
+});
 vi.mock('../../src/lib/order-aggregate.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/lib/order-aggregate.js')>();
   return { ...actual, ...orderEventsMock };
@@ -87,6 +92,24 @@ describe('SePayController payment completion contract', () => {
     outboxMock.enqueuePaymentCompletedOutbox.mockResolvedValue({ id: 'outbox-1', created: true });
   });
 
+  it('records only safe metadata when callback authentication fails', async () => {
+    const create = vi.fn().mockResolvedValue({ id: 'audit-1' });
+    const controller = new SePayController({ paymentWebhookAudit: { create } } as never);
+    const rawBody = '{"id":12345,"content":"private transfer memo"}';
+    const req = { body: Buffer.from(rawBody), headers: {}, header: () => undefined };
+    const json = vi.fn();
+    const res = { status: vi.fn(() => ({ json })) };
+
+    await controller.handleWebhook(req as never, res as never);
+
+    expect(create).toHaveBeenCalledWith({ data: expect.objectContaining({
+      outcome: 'SIGNATURE_INVALID',
+      payload: expect.objectContaining({ signaturePresent: false, timestampPresent: false }),
+    }) });
+    expect(JSON.stringify(create.mock.calls)).not.toContain('private transfer memo');
+    expect(json).toHaveBeenCalledWith(expect.objectContaining({ success: false, code: 401 }));
+  });
+
   it('never completes or enqueues when SePay amount differs from the immutable order amount', async () => {
     const controller = new SePayController(prismaMock as never);
 
@@ -122,7 +145,7 @@ describe('SePayController payment completion contract', () => {
 
     const outcome = await controller.completePaidOrderFromSePay({
       order: order('EXPIRED') as never,
-      webhook,
+      webhook: { ...webhook, transactionDate: '2026-12-01 12:00:00' },
       traceId: 'trace-sepay-expired-late-callback',
     });
 
@@ -145,7 +168,7 @@ describe('SePayController payment completion contract', () => {
 
     const outcome = await controller.completePaidOrderFromSePay({
       order: expiredOrder as never,
-      webhook,
+      webhook: { ...webhook, transactionDate: '2026-12-01 12:00:00' },
       traceId: 'trace-sepay-callback-after-expiry',
     });
 
@@ -166,6 +189,29 @@ describe('SePayController payment completion contract', () => {
     }));
     expect(tx.paymentProviderTransaction.createMany).not.toHaveBeenCalled();
     expect(outboxMock.enqueuePaymentCompletedOutbox).not.toHaveBeenCalled();
+  });
+
+  it('completes a delayed signed callback when the bank transfer occurred during the order window', async () => {
+    const createdAt = new Date('2026-10-31T09:50:52.185Z');
+    const expiresAt = new Date('2026-10-31T10:05:51.039Z');
+    const delayedOrder = { ...order('EXPIRED', expiresAt), createdAt };
+    tx.order.findUnique.mockResolvedValue(delayedOrder);
+    const controller = new SePayController(prismaMock as never);
+
+    const outcome = await controller.completePaidOrderFromSePay({
+      order: delayedOrder as never,
+      webhook: { ...webhook, transactionDate: '2026-10-31 16:51:25' },
+      traceId: 'trace-sepay-delayed-paid-in-window',
+    });
+
+    expect(outcome.status).toBe('CONFIRM_SUCCESS');
+    expect(tx.order.update).toHaveBeenCalledWith({
+      where: { id: 'order-1' },
+      data: expect.objectContaining({
+        status: 'COMPLETED',
+        paidAt: new Date('2026-10-31T09:51:25.000Z'),
+      }),
+    });
   });
 
   it('does not complete another pending order when the durable provider transaction receipt already exists', async () => {

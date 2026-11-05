@@ -219,3 +219,4 @@ export * from './learning-companion.js';
 export * from './ai-service.js';
 export * from './ai-owner.js';
 export * from './authentication.js';
+export * from './admin-notifications.js';

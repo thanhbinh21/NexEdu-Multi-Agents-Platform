@@ -1,6 +1,6 @@
-import { Controller, Get, Post, Req, Res, UseGuards, Param } from '@nestjs/common';
+import { Controller, Get, Post, Req, Res, UseGuards, Param, Body } from '@nestjs/common';
 import type { Request, Response } from 'express';
-import type { ApiResponse } from '@lms/types';
+import { createNotificationBroadcastSchema, type ApiResponse } from '@lms/types';
 import { withRetry } from '@lms/db-prisma';
 import { logger } from '@lms/logger';
 import { AdminGuard, AuthGuard, canonicalRole, InternalGuard, InternalScopes } from '@lms/nestjs-common';
@@ -15,6 +15,7 @@ import {
   type AuthEmailFailureReason,
 } from '../lib/mailer.js';
 import { NotificationEventsService, NotificationReplayError } from './notification-events.service.js';
+import { NotificationBroadcastService } from './notification-broadcast.service.js';
 import { getUserData, getUserStatus } from '../lib/user.js';
 
 const ALLOWED_INTERNAL_TYPES = new Set([
@@ -220,7 +221,11 @@ function readUserRole(req: Request, res: Response): string {
 
 @Controller()
 export class NotificationController {
-  constructor(private readonly prisma: PrismaService, private readonly events: NotificationEventsService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly events: NotificationEventsService,
+    private readonly broadcasts: NotificationBroadcastService,
+  ) {}
 
   private async requireActiveOwner(userId: string, traceId: string, res: Response): Promise<boolean> {
     const owner = await getUserStatus(userId, traceId);
@@ -455,8 +460,7 @@ export class NotificationController {
     const userId = (req.query.userId as string) || '';
 
     try {
-      const where: Record<string, unknown> = {};
-      if (type) where.type = type;
+      const where: Record<string, unknown> = type ? { type } : { type: { not: 'ADMIN_BROADCAST' } };
       if (status) where.status = status;
       if (channel) where.channel = channel;
       if (userId) where.userId = userId;
@@ -507,6 +511,94 @@ export class NotificationController {
         trace_id: traceId,
       };
       res.status(500).json(response);
+    }
+  }
+
+  @Get('api/admin/broadcasts')
+  @UseGuards(AdminGuard)
+  async listAdminBroadcasts(@Req() req: Request, @Res() res: Response): Promise<void> {
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const adminId = readUserId(req, res);
+    if (!(await this.requireActiveAdmin(adminId, readUserRole(req, res), traceId, res))) return;
+    const page = Math.max(parseInt((req.query.page as string) || '1', 10) || 1, 1);
+    const limit = Math.min(Math.max(parseInt((req.query.limit as string) || '20', 10) || 20, 1), 100);
+    try {
+      const data = await this.broadcasts.list(page, limit);
+      res.status(200).json({ success: true, code: 200, message: 'Đã tải lịch sử phát thông báo.', data, trace_id: traceId } satisfies ApiResponse<typeof data>);
+    } catch {
+      logger.error({ errorCode: 'ADMIN_BROADCAST_LIST_FAILED', traceId, adminId }, 'Admin broadcast history lookup failed');
+      res.status(503).json({ success: false, code: 503, message: 'Chưa thể tải lịch sử phát thông báo. Vui lòng thử lại.', data: null, trace_id: traceId } satisfies ApiResponse<null>);
+    }
+  }
+
+  @Get('api/admin/broadcasts/:id')
+  @UseGuards(AdminGuard)
+  async getAdminBroadcast(@Param('id') id: string, @Req() req: Request, @Res() res: Response): Promise<void> {
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const adminId = readUserId(req, res);
+    if (!(await this.requireActiveAdmin(adminId, readUserRole(req, res), traceId, res))) return;
+    try {
+      const data = await this.broadcasts.get(id);
+      res.status(200).json({ success: true, code: 200, message: 'Đã tải thông tin đợt phát.', data, trace_id: traceId } satisfies ApiResponse<typeof data>);
+    } catch (error) {
+      const code = error instanceof Error && error.message === 'BROADCAST_NOT_FOUND' ? 404 : 503;
+      const errorCode = code === 404 ? 'ADMIN_BROADCAST_NOT_FOUND' : 'ADMIN_BROADCAST_DETAIL_FAILED';
+      logger.warn({ errorCode, traceId, adminId }, 'Admin broadcast detail lookup failed');
+      res.status(code).json({ success: false, code, message: code === 404 ? 'Không tìm thấy đợt phát thông báo.' : 'Chưa thể tải đợt phát thông báo. Vui lòng thử lại.', data: null, trace_id: traceId } satisfies ApiResponse<null>);
+    }
+  }
+
+  @Post('api/admin/broadcasts')
+  @UseGuards(AdminGuard)
+  async createAdminBroadcast(@Body() body: unknown, @Req() req: Request, @Res() res: Response): Promise<void> {
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const adminId = readUserId(req, res);
+    if (!(await this.requireActiveAdmin(adminId, readUserRole(req, res), traceId, res))) return;
+    const parsed = createNotificationBroadcastSchema.safeParse(body);
+    if (!parsed.success) {
+      res.status(400).json({ success: false, code: 400, message: 'Vui lòng kiểm tra nhóm nhận, tiêu đề và nội dung thông báo.', data: null, trace_id: traceId } satisfies ApiResponse<null>);
+      return;
+    }
+    try {
+      const data = await this.broadcasts.create(parsed.data, adminId, traceId);
+      res.status(202).json({ success: true, code: 202, message: 'Đợt phát đã được ghi nhận và đang xử lý.', data, trace_id: traceId } satisfies ApiResponse<typeof data>);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : '';
+      const code = reason === 'BROADCAST_COMMAND_CONFLICT' ? 409
+        : reason === 'BROADCAST_AUDIENCE_EMPTY' ? 422
+          : reason === 'AUTH_AUDIENCE_UNAVAILABLE' ? 503
+            : 503;
+      const errorCode = reason === 'BROADCAST_COMMAND_CONFLICT' ? 'ADMIN_BROADCAST_COMMAND_CONFLICT'
+        : reason === 'BROADCAST_AUDIENCE_EMPTY' ? 'ADMIN_BROADCAST_AUDIENCE_EMPTY'
+          : reason === 'AUTH_AUDIENCE_UNAVAILABLE' ? 'ADMIN_BROADCAST_AUDIENCE_UNAVAILABLE'
+            : 'ADMIN_BROADCAST_CREATE_FAILED';
+      logger.error({ errorCode, traceId, adminId }, 'Admin broadcast creation failed');
+      const message = code === 409 ? 'Mã lệnh này đã được dùng cho nội dung khác.'
+        : code === 422 ? 'Nhóm đã chọn hiện chưa có người dùng phù hợp.'
+          : 'Chưa thể phát thông báo lúc này. Vui lòng thử lại.';
+      res.status(code).json({ success: false, code, message, data: null, trace_id: traceId } satisfies ApiResponse<null>);
+    }
+  }
+
+  @Post('api/admin/broadcasts/:id/retry')
+  @UseGuards(AdminGuard)
+  async retryAdminBroadcast(@Param('id') id: string, @Req() req: Request, @Res() res: Response): Promise<void> {
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const adminId = readUserId(req, res);
+    if (!(await this.requireActiveAdmin(adminId, readUserRole(req, res), traceId, res))) return;
+    try {
+      const data = await this.broadcasts.retry(id);
+      res.status(202).json({ success: true, code: 202, message: 'Đã đưa các thông báo lỗi vào hàng đợi thử lại.', data, trace_id: traceId } satisfies ApiResponse<typeof data>);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : '';
+      const code = reason === 'BROADCAST_NOT_FOUND' ? 404 : reason === 'BROADCAST_NOT_RETRYABLE' ? 409 : 503;
+      const errorCode = reason === 'BROADCAST_NOT_FOUND' ? 'ADMIN_BROADCAST_NOT_FOUND'
+        : reason === 'BROADCAST_NOT_RETRYABLE' ? 'ADMIN_BROADCAST_NOT_RETRYABLE' : 'ADMIN_BROADCAST_RETRY_FAILED';
+      logger.warn({ errorCode, traceId, adminId }, 'Admin broadcast retry failed');
+      const message = code === 404 ? 'Không tìm thấy đợt phát thông báo.'
+        : code === 409 ? 'Đợt phát không còn thông báo lỗi để thử lại.'
+          : 'Chưa thể thử lại đợt phát lúc này. Vui lòng thử lại.';
+      res.status(code).json({ success: false, code, message, data: null, trace_id: traceId } satisfies ApiResponse<null>);
     }
   }
 

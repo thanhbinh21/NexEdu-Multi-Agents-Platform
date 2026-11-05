@@ -65,6 +65,11 @@ export class AdminController {
     return this.adminService.listSupportTickets(query, traceId);
   }
 
+  @Get('notification-audience')
+  async getNotificationAudienceCount(@Query('audience') audience: string, @TraceId() traceId: string) {
+    return this.adminService.getNotificationAudienceCount(audience, traceId);
+  }
+
   @Get('support/metrics')
   async getSupportMetrics(@Query() query: any, @TraceId() traceId: string) {
     return this.adminService.getSupportMetrics(query, traceId);

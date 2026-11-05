@@ -29,7 +29,28 @@ enum NotificationType {
   PAYOUT_UPDATED
   SUPPORT_CASE_UPDATED
   MODERATION_DECISION
+  ADMIN_BROADCAST
   SYSTEM
+}
+
+enum NotificationBroadcastAudience {
+  ALL_USERS
+  LEARNERS
+  CREATORS
+}
+
+enum NotificationBroadcastStatus {
+  QUEUED
+  PROCESSING
+  COMPLETED
+  PARTIAL_FAILURE
+}
+
+enum NotificationBroadcastRecipientStatus {
+  PENDING
+  PROCESSING
+  SENT
+  FAILED
 }
 
 enum NotificationChannel {
@@ -74,12 +95,54 @@ model Notification {
   readAt    DateTime?           @map("read_at")
   sentAt    DateTime?           @map("sent_at")
   createdAt DateTime            @default(now()) @map("created_at")
-  updatedAt DateTime            @updatedAt @map("updated_at")
+  updatedAt DateTime            @default(now()) @updatedAt @map("updated_at")
 
   @@index([userId, createdAt(sort: Desc)])
   @@index([userId, readAt])
   @@index([type])
   @@index([status, createdAt])
-  @@index([sourceService, sourceResourceType, sourceResourceId])
+  @@index([sourceService, sourceResourceType, sourceResourceId], map: "notifications_source_service_source_resource_type_source_resour")
   @@map("notifications")
+}
+
+model NotificationBroadcast {
+  id             String                       @id @default(uuid())
+  commandId      String                       @unique @map("command_id")
+  audience       NotificationBroadcastAudience
+  title          String                       @db.VarChar(120)
+  body           String                       @db.Text
+  status         NotificationBroadcastStatus  @default(QUEUED)
+  createdBy      String                       @map("created_by")
+  recipientCount Int                          @default(0) @map("recipient_count")
+  traceId        String?                      @map("trace_id")
+  completedAt    DateTime?                    @map("completed_at")
+  createdAt      DateTime                     @default(now()) @map("created_at")
+  updatedAt      DateTime                     @updatedAt @map("updated_at")
+  recipients     NotificationBroadcastRecipient[]
+
+  @@index([createdAt(sort: Desc)])
+  @@index([status, updatedAt])
+  @@map("notification_broadcasts")
+}
+
+model NotificationBroadcastRecipient {
+  id            String                                 @id @default(uuid())
+  broadcastId   String                                 @map("broadcast_id")
+  userId        String                                 @map("user_id")
+  status        NotificationBroadcastRecipientStatus  @default(PENDING)
+  attemptCount  Int                                    @default(0) @map("attempt_count")
+  nextAttemptAt DateTime                               @default(now()) @map("next_attempt_at")
+  claimToken    String?                                @map("claim_token")
+  claimedAt     DateTime?                              @map("claimed_at")
+  deliveredAt   DateTime?                              @map("delivered_at")
+  lastErrorCode String?                                @map("last_error_code")
+  createdAt     DateTime                               @default(now()) @map("created_at")
+  updatedAt     DateTime                               @updatedAt @map("updated_at")
+  broadcast     NotificationBroadcast                 @relation(fields: [broadcastId], references: [id], onDelete: Cascade)
+
+  @@unique([broadcastId, userId])
+  @@index([status, nextAttemptAt, createdAt], map: "notification_broadcast_recipients_status_next_attempt_at_create")
+  @@index([claimToken])
+  @@index([broadcastId, status])
+  @@map("notification_broadcast_recipients")
 }

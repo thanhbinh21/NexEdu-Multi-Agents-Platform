@@ -504,7 +504,6 @@ enum OAuthOrigin {
 enum SupportTicketStatus {
   OPEN
   IN_PROGRESS
-  RESOLVED
   CLOSED
 }
 
