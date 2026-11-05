@@ -1,5 +1,5 @@
 export type CompanionReadDispatchCertainty = 'NOT_SENT' | 'SENT' | 'UNKNOWN';
-export type CompanionReadPhase = 'DECIDE' | 'REFINE' | 'SYNTHESIZE';
+export type CompanionReadPhase = 'DECIDE' | 'INITIAL_ADVANCED' | 'REFINE' | 'SYNTHESIZE';
 
 export type CompanionReadBudgetRequestV2 = {
   phase: CompanionReadPhase;

@@ -134,12 +134,25 @@ export class OperatorController {
       policy.fixtureTextHashes?.includes(serviceBodyHash(payload.goal));
     const evaluation =
       policy.evaluationProfile && task.evalBatchId === policy.evaluationProfile.batchId;
+    const linkedTurn = op && task.ownerId === actor.userId
+      ? await this.prisma.learningCompanionTurn.findFirst({ where: {
+          ownerId: actor.userId, conversation: { ownerId: actor.userId },
+          input: { path: ['actionBinding', 'taskId'], equals: task.id },
+        }, select: { id: true, conversationId: true, ownerId: true, input: true } })
+      : null;
+    const linkedInput = record(linkedTurn?.input) ? linkedTurn.input : undefined;
+    const binding = record(linkedInput?.actionBinding) ? linkedInput.actionBinding : undefined;
+    const origin = linkedTurn?.ownerId === actor.userId && linkedInput?.kind === 'ACTION_HANDOFF'
+      && binding?.phase === 'BOUND' && binding.taskId === task.id && binding.operatorRequestId === task.requestId
+      && (binding.taskRequestHash === undefined || binding.taskRequestHash === task.requestHash)
+      ? { conversationId: linkedTurn.conversationId, turnId: linkedTurn.id } : undefined;
     return operatorTaskView(
       task,
       op,
       readback,
       Boolean(policy.enabled && agentActorAllowed(policy, actor.userId) && (fixture || evaluation)),
       { ...(requestId ? { requestId } : {}), certainty },
+      origin,
     );
   }
 

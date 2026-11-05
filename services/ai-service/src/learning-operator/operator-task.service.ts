@@ -161,7 +161,7 @@ export class OperatorTaskService {
       return;
     }
     this.assertAdmission(actor);
-    if (taskInput.kind === 'GOAL_TO_SKILLS') await this.assertCapacityAvailable();
+    if (taskInput.kind === 'GOAL_TO_SKILLS' && !taskInput.append) await this.assertCapacityAvailable();
   }
 
   async start(actor: TaskActor, input: { requestId: string; kind: string; goal?: string; consent?: unknown; sourceTaskId?: string },

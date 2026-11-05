@@ -53,6 +53,27 @@ describe('Learning Companion initial render continuity', () => {
     expect(hasActiveCompanionClone({}, originatingTurns)).toBe(true);
   });
 
+  it('recovers a native clone from the server pending-action when the decision and local hint are absent', () => {
+    const conversationId = '00000000-0000-4000-8000-000000000044';
+    const turnId = '00000000-0000-4000-8000-000000000045';
+    const conversation = {
+      conversationId,
+      turns: [{
+        turnId,
+        status: 'UNKNOWN',
+        pendingAction: {
+          version: 1, lane: 'NATIVE_CLONE', operation: 'CLONE',
+          origin: { conversationId, turnId }, targetRefs: [], expiresAt: '2026-11-02T12:00:00.000Z', state: 'UNKNOWN',
+          proposalId: '00000000-0000-4000-8000-000000000046', proposalRequestId: turnId,
+          sourceRoadmapId: 'roadmap.backend', sourceFingerprint: 'a'.repeat(64),
+        },
+      }],
+    } as unknown as CompanionConversationView;
+
+    expect(cloneDecisionTurnIds(conversation)).toEqual([turnId]);
+    expect(hasActiveCompanionClone({}, cloneDecisionTurnIds(conversation))).toBe(true);
+  });
+
   it('keeps an unbound legacy clone proposal unknown and readback-only', () => {
     const flow = { kind: 'PENDING', status: 'UNKNOWN', sourceTitle: 'Backend', sourceRoadmapId: 'roadmap.backend',
       commandId: '00000000-0000-4000-8000-000000000031' } as const;
@@ -60,14 +81,16 @@ describe('Learning Companion initial render continuity', () => {
     expect(markCloneLookupOnly(flow)).toEqual({ ...flow, lookupOnly: true });
   });
 
-  it('claims one automatic proposal lookup per turn until the user explicitly checks again', () => {
+  it('waits for the exact conversation clone-storage snapshot before claiming automatic recovery', () => {
     const attempted = new Set<string>();
     const conversationId = '00000000-0000-4000-8000-000000000041';
     const turnId = '00000000-0000-4000-8000-000000000042';
 
-    expect(claimCloneProposalLookup(attempted, conversationId, turnId)).toBe(true);
-    expect(claimCloneProposalLookup(attempted, conversationId, turnId)).toBe(false);
-    expect(claimCloneProposalLookup(attempted, '00000000-0000-4000-8000-000000000043', turnId)).toBe(true);
+    expect(claimCloneProposalLookup(attempted, conversationId, turnId, false)).toBe(false);
+    expect(attempted.size).toBe(0);
+    expect(claimCloneProposalLookup(attempted, conversationId, turnId, true)).toBe(true);
+    expect(claimCloneProposalLookup(attempted, conversationId, turnId, true)).toBe(false);
+    expect(claimCloneProposalLookup(attempted, '00000000-0000-4000-8000-000000000043', turnId, true)).toBe(true);
   });
 
   it('accepts a rebuilt preview only for the exact source, proposal, and fingerprint', () => {

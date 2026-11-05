@@ -58,7 +58,19 @@ export function isOperatorTaskActive(task: OperatorTaskView) {
   return !['COMPLETED', 'PARTIAL', 'FAILED', 'CANCELLED', 'EXPIRED'].includes(task.status);
 }
 
+function operatorPendingActionMatchesTask(task: OperatorTaskView) {
+  const action = task.pendingAction;
+  if (!action) return true;
+  const append = task.proposal?.append;
+  return action.lane === 'OPERATOR' && action.operation === (append ? 'APPEND' : 'CREATE')
+    && action.taskId === task.taskId && action.taskRevision === task.revision
+    && action.operationId === task.proposal?.operationId && action.proposalRevision === task.proposal?.revision
+    && action.recipeHash === task.proposal?.recipeHash && action.effectiveHash === task.proposal?.effectiveHash
+    && (append ? action.planId === append.planId && action.expectedRevision === append.revision : !action.planId && !action.expectedRevision);
+}
+
 export function operatorTaskNeedsRecovery(task: OperatorTaskView) {
+  if (task.harness?.state === 'UNKNOWN' || task.pendingAction?.state === 'UNKNOWN' || !operatorPendingActionMatchesTask(task)) return true;
   if (task.outcome && 'kind' in task.outcome && typeof task.outcome.kind === 'string') {
     return ['UNKNOWN', 'APPLIED_UNVERIFIED', 'INTEGRITY_FAILURE'].includes(task.outcome.kind);
   }
@@ -68,6 +80,11 @@ export function operatorTaskNeedsRecovery(task: OperatorTaskView) {
   }
   if (task.outcome && 'reason' in task.outcome && ['UNAVAILABLE', 'QUOTA_EXCEEDED'].includes(String(task.outcome.reason))) return false;
   return ['COMPLETED', 'PARTIAL'].includes(task.status);
+}
+
+export function operatorVisibleStatus(task: OperatorTaskView): OperatorTaskView['status'] | 'UNKNOWN' {
+  return task.harness?.state === 'UNKNOWN' || task.pendingAction?.state === 'UNKNOWN'
+    || !operatorPendingActionMatchesTask(task) ? 'UNKNOWN' : task.status;
 }
 
 export function operatorAutoPollDelay(task: OperatorTaskView | null, attempt: number, failedReads = 0) {
@@ -102,6 +119,11 @@ export function operatorCommandRejectionMessage(code: number, data: unknown): st
   return messages[reason] ?? 'Máy chủ đã từ chối thao tác. Chưa có xác nhận thành công; hãy kiểm tra trạng thái trước khi tiếp tục.';
 }
 
+export function operatorCommandErrorMessage(code: number, data: unknown): string {
+  return operatorCommandRejectionMessage(code, data)
+    ?? 'Chưa xác định được kết quả thao tác. Yêu cầu vẫn được giữ; hãy kiểm tra trạng thái trước khi tiếp tục.';
+}
+
 export function operatorTraceSummary(trace: OperatorTaskView['toolTrace'][number]) {
   const tools: Record<string, string> = {
     search_skills: 'Tìm Skill công khai', read_skill: 'Đọc phạm vi Skill',
@@ -121,12 +143,15 @@ export function operatorCommandHasTask(data: OperatorTaskView | { taskId: string
 
 export function canConfirmOperatorTask(task: OperatorTaskView | null, allowApply: boolean) {
   const append = task?.proposal?.append;
+  const action = task?.pendingAction;
   const appendReady = !append || (task?.kind === 'GOAL_TO_SKILLS'
     && !!append.planId && !!append.title && Number.isSafeInteger(append.revision) && append.revision > 0
     && !!append.skillRoadmapId && !!append.skillTitle && Array.isArray(append.addedItems) && append.addedItems.length > 0
     && append.addedItems.every(item => !!item.itemId && !!item.title && !!item.groupTitle)
     && Number.isSafeInteger(append.skippedExistingCount) && append.skippedExistingCount >= 0);
-  return allowApply && !!task && appendReady && task.status === 'WAITING_CONFIRMATION' && task.proposal?.operationStatus === 'DRAFT'
+  const actionMatches = !!task && operatorPendingActionMatchesTask(task) && (!action || action.state === 'WAITING_CONFIRMATION')
+    && task.harness?.state !== 'UNKNOWN';
+  return allowApply && !!task && appendReady && actionMatches && task.status === 'WAITING_CONFIRMATION' && task.proposal?.operationStatus === 'DRAFT'
     && !!task.proposal.recipeHash && !!task.proposal.effectiveHash;
 }
 
@@ -135,6 +160,8 @@ export function canSendOperatorFeedback(task: OperatorTaskView | null) {
 }
 
 export function canResumeOperatorTask(task: OperatorTaskView | null) {
+  if (task?.harness?.state === 'UNKNOWN' || task?.pendingAction?.state === 'UNKNOWN'
+    || task && !operatorPendingActionMatchesTask(task)) return false;
   if (!task || task.status !== 'PARTIAL' || !task.outcome || !('reason' in task.outcome)) return false;
   const reason = task.outcome.reason;
   if (reason === 'NO_EFFECT_FENCED') return task.proposal?.operationStatus === 'CONFIRMED';

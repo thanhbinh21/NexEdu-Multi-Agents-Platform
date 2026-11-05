@@ -1,8 +1,11 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { aiCapabilityRequestSchema } from '@lms/types';
 import { AI_POLICY, loadAiPolicy } from '../../src/agent-core/policies/ai-policy.js';
+import { deriveAgentRoutingRequirements } from '../../src/agent-core/policies/ai-policy.js';
 import { AiCapabilityError } from '../../src/capabilities/ai-capability.service.js';
 import { AiDecisionProvider, deriveOperatorCapabilityRequestId } from '../../src/learning-operator/providers/ai-decision.provider.js';
+
+afterEach(() => vi.unstubAllEnvs());
 
 function operatorProfile() {
   return loadAiPolicy({
@@ -46,6 +49,49 @@ describe('AiDecisionProvider capability request', () => {
     expect(profile.profileVersion).toMatch(/^part2-gemini-free-v1@[a-f0-9]{32}$/u);
     expect(result.decision).toEqual({ kind: 'tool', name: 'search_skills', args: { query: 'backend skills', page: 1, limit: 8 } });
     expect(submitCapability).toHaveBeenCalledOnce();
+  });
+
+  it('derives Operator routing requirements from trusted source refs', async () => {
+    const profile = { ...operatorProfile(), agentRoutingEnabled: true };
+    const input = { ...decisionInput(profile), sourceRefs: ['checkpoint:one', 'checkpoint:two'] };
+    const submitCapability = vi.fn(async (_caller: string, request: unknown) => {
+      expect(aiCapabilityRequestSchema.safeParse(request).success).toBe(true);
+      return { status: 'SETTLED', usage: { inputTokens: 10, outputTokens: 8 }, result: {
+        decision: { kind: 'tool', name: 'search_skills', args: { query: 'backend skills', page: 1, limit: 8 } },
+        usage: { inputTokens: 10, outputTokens: 8 }, model: profile.model!, projectId: profile.projectId!,
+      } };
+    });
+    const provider = new AiDecisionProvider({ getCapabilityProfile: async () => profile, submitCapability } as any);
+
+    await provider.decide(input);
+
+    const submitted = submitCapability.mock.calls[0]?.[1] as { input: unknown; routingRequirements?: unknown };
+    expect(submitted.routingRequirements).toEqual(deriveAgentRoutingRequirements('OPERATOR', 'operator.decision.v1', submitted.input));
+  });
+
+  it('attaches the server qualification run only for its verified allowlisted task actor', async () => {
+    vi.stubEnv('NODE_ENV', 'development');
+    vi.stubEnv('NEXEDU_AGENT_ROUTING_QUALIFICATION_RUN_ID', 'b3a09166-ae65-4ea3-9278-768e0ca091e4');
+    vi.stubEnv('NEXEDU_AGENT_ROUTING_QUALIFICATION_VERSION', 'wr3-fixture-v1');
+    vi.stubEnv('NEXEDU_AGENT_ROUTING_QUALIFICATION_ACTORS', 'learner-1');
+    vi.stubEnv('NEXEDU_AGENT_ROUTING_QUALIFICATION_EXPIRES_AT', '2099-01-01T00:00:00.000Z');
+    vi.stubEnv('NEXEDU_AGENT_ROUTING_QUALIFICATION_MODEL', 'gemini-3.6-flash');
+    vi.stubEnv('NEXEDU_AGENT_ROUTING_QUALIFICATION_PROJECT_ID', 'project-a');
+    const profile = { ...operatorProfile(), agentRoutingEnabled: true };
+    const captured: unknown[] = [];
+    const provider = new AiDecisionProvider({
+      getCapabilityProfile: async () => profile,
+      submitCapability: async (_caller: string, value: unknown) => {
+        captured.push(value);
+        throw new AiCapabilityError('UNAVAILABLE');
+      },
+    } as any);
+
+    await expect(provider.decide({ ...decisionInput(profile), actorId: 'learner-1' } as any)).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    await expect(provider.decide({ ...decisionInput(profile), actorId: 'learner-2' } as any)).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+
+    expect((captured[0] as any).routingQualificationV1).toEqual({ version: 1, runId: 'b3a09166-ae65-4ea3-9278-768e0ca091e4' });
+    expect((captured[1] as any).routingQualificationV1).toBeUndefined();
   });
 
   it('does not call a generic FAILED/INVALID_INPUT outcome INPUT_TOO_LARGE without dispatch proof', async () => {

@@ -93,15 +93,18 @@ function createHarness(options: {
         return target && options.lifecycle ? { ...target } : target;
       }),
       updateMany: vi.fn(async ({ where, data }: any) => {
-        const target: any = where.id === row.id ? row : (options.previous ?? []).find(turn => (turn as any).id === where.id);
-        if (!target) return { count: 0 };
-        for (const [key, value] of Object.entries(data)) {
-          if (key === 'revision' && typeof value === 'object') target.revision = (target.revision ?? 0) + (value as any).increment;
-          else if (key === 'leaseToken' && typeof value === 'object') target.leaseToken += (value as any).increment;
-          else if ((options.lifecycle || key === 'result') && (value as any)?.constructor?.name === 'DbNull') target[key] = null;
-          else target[key] = value;
+        const targets: any[] = where.id
+          ? [where.id === row.id ? row : (options.previous ?? []).find(turn => (turn as any).id === where.id)].filter(Boolean)
+          : where.conversationId === conversationId ? [row, ...(options.previous ?? []).filter(turn => (turn as any).conversationId === conversationId)] : [];
+        for (const target of targets) {
+          for (const [key, value] of Object.entries(data)) {
+            if (key === 'revision' && typeof value === 'object') target.revision = (target.revision ?? 0) + (value as any).increment;
+            else if (key === 'leaseToken' && typeof value === 'object') target.leaseToken += (value as any).increment;
+            else if ((options.lifecycle || key === 'result') && (value as any)?.constructor?.name === 'DbNull') target[key] = null;
+            else target[key] = value;
+          }
         }
-        return { count: 1 };
+        return { count: targets.length };
       }),
       findMany: vi.fn(async () => options.previous ?? []),
       findFirst: vi.fn(async () => null),
@@ -1182,6 +1185,85 @@ describe('Companion lifecycle with versioned READ dispatch journals', () => {
     expect(harness.row.usageJournal.requests[0].dispatchCertainty).toBe('UNKNOWN');
     expect(controller.signal.aborted).toBe(true);
     expect(harness.provider.getUsageProjection).toHaveBeenCalledWith(requestId);
+  });
+
+  it('revokes a completed native CLONE proposal before deleting its conversation', async () => {
+    const harness = createHarness({ text: 'Đưa Backend vào My Roadmap', lifecycle: true });
+    harness.row.conversation.ownerId = ownerId;
+    harness.row.status = 'COMPLETED';
+    harness.row.result = { pendingIntent: { operation: 'CLONE', sourceRef: { kind: 'PUBLIC_ROADMAP', id: 'roadmap.backend' },
+      unresolvedFields: [], originatingTurnId: turnId, stateRevision: 1, status: 'READY_TO_PREVIEW' } };
+    harness.prisma.learningCompanionTurn.findMany.mockResolvedValueOnce([{ ...harness.row }]);
+    harness.tx.learningCompanionTurn.findMany.mockResolvedValueOnce([harness.row]);
+    vi.spyOn(harness.service.attachments, 'revokeConversation').mockResolvedValue({ purgePendingCount: 0 } as any);
+
+    await harness.service.deleteConversation({ userId: ownerId, userRole: 'learner', traceId: 'trace-1' }, conversationId);
+
+    expect(harness.contexts.owner.cancelCloneProposalForTurn).toHaveBeenCalledWith(ownerId, turnId, turnId, { traceId: 'trace-1' });
+    expect(harness.contexts.owner.cancelCloneProposalForTurn.mock.invocationCallOrder[0])
+      .toBeLessThan(harness.prisma.$transaction.mock.invocationCallOrder[0]);
+    expect(harness.row.result).toBeNull();
+  });
+
+  it('revokes a clone that completes after the preflight scan before clearing its payload', async () => {
+    const harness = createHarness({ text: 'Đưa Backend vào My Roadmap', lifecycle: true });
+    harness.row.conversation.ownerId = ownerId;
+    harness.row.status = 'COMPLETED';
+    harness.row.result = { pendingIntent: { operation: 'CLONE', sourceRef: { kind: 'PUBLIC_ROADMAP', id: 'roadmap.backend' },
+      unresolvedFields: [], originatingTurnId: turnId, stateRevision: 1, status: 'READY_TO_PREVIEW' } };
+    harness.prisma.learningCompanionTurn.findMany.mockResolvedValueOnce([]);
+    harness.tx.learningCompanionTurn.findMany.mockResolvedValueOnce([harness.row]).mockResolvedValueOnce([harness.row]);
+    vi.spyOn(harness.service.attachments, 'revokeConversation').mockResolvedValue({ purgePendingCount: 0 } as any);
+
+    await harness.service.deleteConversation({ userId: ownerId, userRole: 'learner', traceId: 'trace-1' }, conversationId);
+
+    expect(harness.prisma.$transaction).toHaveBeenCalledTimes(2);
+    expect(harness.contexts.owner.cancelCloneProposalForTurn.mock.invocationCallOrder[0])
+      .toBeLessThan(harness.tx.learningCompanionTurn.updateMany.mock.invocationCallOrder[0]);
+    expect(harness.row.result).toBeNull();
+  });
+
+  it.each([
+    ['owner outage', undefined, 'OWNER_UNAVAILABLE'],
+    ['owner returned ABSENT without a durable fence', 'ABSENT', 'OWNER_UNAVAILABLE'],
+  ])('preserves clone recovery payload when deletion cannot revoke after %s', async (_reason, ownerStatus, code) => {
+    const harness = createHarness({ text: 'Đưa Backend vào My Roadmap', lifecycle: true });
+    harness.row.conversation.ownerId = ownerId;
+    harness.row.status = 'COMPLETED';
+    harness.row.result = { pendingIntent: { operation: 'CLONE', sourceRef: { kind: 'PUBLIC_ROADMAP', id: 'roadmap.backend' },
+      unresolvedFields: [], originatingTurnId: turnId, stateRevision: 1, status: 'READY_TO_PREVIEW' } };
+    const originalResult = harness.row.result;
+    const originalInput = harness.row.input;
+    harness.prisma.learningCompanionTurn.findMany.mockResolvedValueOnce([{ ...harness.row }]);
+    if (ownerStatus) harness.contexts.owner.cancelCloneProposalForTurn.mockResolvedValueOnce({ status: ownerStatus });
+    else harness.contexts.owner.cancelCloneProposalForTurn.mockRejectedValueOnce(new Error('owner unavailable'));
+
+    await expect(harness.service.deleteConversation({ userId: ownerId, userRole: 'learner', traceId: 'trace-1' }, conversationId))
+      .rejects.toMatchObject({ code });
+
+    expect(harness.prisma.$transaction).not.toHaveBeenCalled();
+    expect(harness.row.result).toBe(originalResult);
+    expect(harness.row.input).toBe(originalInput);
+  });
+
+  it('deletes a chat with a confirmed clone while retaining only its unresolved Owner locator', async () => {
+    const harness = createHarness({ text: 'Clone Backend', lifecycle: true });
+    harness.row.conversation.ownerId = ownerId;
+    harness.row.status = 'COMPLETED';
+    harness.row.result = { pendingIntent: { operation: 'CLONE', sourceRef: { kind: 'PUBLIC_ROADMAP', id: 'roadmap.backend' },
+      unresolvedFields: [], originatingTurnId: turnId, stateRevision: 1, status: 'READY_TO_PREVIEW' } };
+    harness.prisma.learningCompanionTurn.findMany.mockResolvedValueOnce([{ ...harness.row }]);
+    harness.tx.learningCompanionTurn.findMany.mockResolvedValueOnce([harness.row]);
+    harness.contexts.owner.cancelCloneProposalForTurn.mockResolvedValueOnce({ status: 'CONFIRMED' });
+    vi.spyOn(harness.service.attachments, 'revokeConversation').mockResolvedValue({ purgePendingCount: 0 } as any);
+
+    await harness.service.deleteConversation({ userId: ownerId, userRole: 'learner', traceId: 'trace-1' }, conversationId);
+
+    expect(harness.row.conversation.status).toBe('DELETED');
+    expect(harness.row.status).toBe('UNKNOWN');
+    expect(harness.row.input).toBeNull();
+    expect(harness.row.result).toBeNull();
+    expect(harness.row.usageJournal.nativeCloneRecovery).toEqual({ version: 1, originatingTurnId: turnId });
   });
 
   it('keeps a v2 pre-dispatch UNKNOWN when its conversation expires and aborts its worker', async () => {

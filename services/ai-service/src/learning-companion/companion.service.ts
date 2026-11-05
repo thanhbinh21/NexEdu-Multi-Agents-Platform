@@ -82,7 +82,8 @@ import { PrismaService } from '../infrastructure/prisma/prisma.service.js';
 import { operatorAdmissionLock, lockCompanionTurn, operatorError, operatorJson, maskOperatorGoal, operatorRequestHash, OperatorTaskService, type TaskActor } from '../learning-operator/operator-task.service.js';
 import { deriveAgentTaskId, serviceBodyHash } from '@lms/nestjs-common';
 import { ownerAdmissionSchema } from '@lms/types';
-import { deriveCompanionCapabilityRequestId, deriveCompanionReadRequestId } from './providers/ai-companion.provider.js';
+import { companionAdvancedRequestSchema, deriveCompanionCapabilityRequestId, deriveCompanionReadRequestId,
+  type CompanionProviderResult } from './providers/ai-companion.provider.js';
 import { contextRefKey, type CompanionContextCitation } from './companion-grounding.js';
 import { agentPublicRoadmapDetailEntryV1Schema } from '../integrations/course/course-public.client.js';
 import { agentOwnedRoadmapDetailEntryV1Schema } from '../integrations/learning/remote-owner.client.js';
@@ -94,12 +95,13 @@ const personalFingerprint = serviceBodyHash;
 
 type CompanionDispatchState = 'SENT' | 'NOT_SENT' | 'UNKNOWN';
 type CompanionReadPhase = 'DECIDE' | 'REFINE' | 'SYNTHESIZE';
+type CompanionProviderPhase = CompanionReadPhase | 'INITIAL_ADVANCED';
 type CompanionBudgetJournalV1 = { requestId: string; phase: CompanionDispatchState;
   attemptIds?: string[]; reservedUsdMicros?: string; actualUsdMicros?: string; providerMode?: string };
-type CompanionReadJournalRequest = { phase: CompanionReadPhase; requestId: string; inputHash: string;
+type CompanionReadJournalRequest = { phase: CompanionProviderPhase; requestId: string; inputHash: string;
   dispatchCertainty: CompanionDispatchState; attemptIds: string[]; reservedUsdMicros: string; actualUsdMicros: string;
   inputTokens: number; outputTokens: number };
-type CompanionBudgetJournalV2 = CompanionBudgetJournalV1 & { version: 2; activePhase: CompanionReadPhase;
+type CompanionBudgetJournalV2 = CompanionBudgetJournalV1 & { version: 2; activePhase: CompanionProviderPhase;
   requests: CompanionReadJournalRequest[]; totals: { attemptIds: string[]; reservedUsdMicros: string; actualUsdMicros: string;
     inputTokens: number; outputTokens: number } };
 type CompanionBudgetJournal = CompanionBudgetJournalV1 | CompanionBudgetJournalV2;
@@ -153,7 +155,8 @@ export interface CompanionAnswerGenerator {
   generateCompanionPractice?(input: CompanionGenerationInput & {practice: {count: number; format: 'MCQ' | 'SHORT_ANSWER'}}, signal: AbortSignal): Promise<CompanionPracticeGenerationResult>;
   assertAvailableForNewWork(capability: 'companion-text' | 'operator-decision'): Promise<void>;
   generateCompanionAnswer(input: CompanionGenerationInput, signal: AbortSignal, imagePart?: { mimeType: string; dataBase64: string },
-    context?: { actorId: string; conversationId: string; turnId: string; requestId: string; turnRevision: number }): Promise<CompanionGenerationResult>;
+    context?: { actorId: string; conversationId: string; turnId: string; requestId: string; turnRevision: number;
+      phase?: 'INITIAL' | 'INITIAL_ADVANCED' }): Promise<CompanionProviderResult>;
   generateReadDecision?(input: CompanionReadDecisionInputV1, signal: AbortSignal,
     context: { actorId: string; conversationId: string; turnId: string; requestId: string; turnRevision: number; generation: 1 | 2 | 3; dataPolicy: 'GENERAL' | 'OWNER_SCOPED_READ' }): Promise<{ decision: CompanionReadDecisionV1; usage: OperatorUsage; dispatch: CompanionGenerationResult['dispatch'] }>;
   getUsageProjection?(requestId: string): Promise<{ attemptIds: string[]; reservedUsdMicros: string; actualUsdMicros: string;
@@ -389,11 +392,11 @@ function parseBudgetJournal(value: unknown): CompanionBudgetJournal | undefined 
   if (!record(value) || typeof value.requestId !== 'string' || !UUID_PATTERN.test(value.requestId)
     || typeof value.phase !== 'string' || !['SENT', 'NOT_SENT', 'UNKNOWN'].includes(value.phase)) return undefined;
   if (value.version === 2) {
-    if (!['DECIDE', 'REFINE', 'SYNTHESIZE'].includes(String(value.activePhase)) || !Array.isArray(value.requests)
+    if (!['DECIDE', 'INITIAL_ADVANCED', 'REFINE', 'SYNTHESIZE'].includes(String(value.activePhase)) || !Array.isArray(value.requests)
       || value.requests.length < 1 || value.requests.length > 3 || !record(value.totals)) return undefined;
     const phases = new Set<string>();
     for (const request of value.requests) {
-      if (!record(request) || !['DECIDE', 'REFINE', 'SYNTHESIZE'].includes(String(request.phase))
+      if (!record(request) || !['DECIDE', 'INITIAL_ADVANCED', 'REFINE', 'SYNTHESIZE'].includes(String(request.phase))
         || phases.has(String(request.phase)) || typeof request.requestId !== 'string' || !UUID_PATTERN.test(request.requestId)
         || typeof request.inputHash !== 'string' || !/^[a-f0-9]{64}$/u.test(request.inputHash)
         || !['SENT', 'NOT_SENT', 'UNKNOWN'].includes(String(request.dispatchCertainty))
@@ -820,22 +823,22 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
 
   private async continueLegacyRoadmapRead(lease: CompanionLease, actor: TaskActor, text: string, input: CompanionGenerationInput,
     generated: CompanionGenerationResult, profileVersion: string, revision: number, signal: AbortSignal,
-    contextRefs?: CompanionContextRef[]): Promise<void> {
+    contextRefs?: CompanionContextRef[], initialGenerations = 1): Promise<void> {
     await this.continueInitialReadDecision(lease, actor, text, input, { kind: 'READ', calls: [
       { name: 'search_owned_roadmaps', args: { status: 'ACTIVE', limit: 20 } },
-    ] }, generated, profileVersion, revision, signal, { kind: 'READ_MY_ROADMAPS' }, contextRefs);
+    ] }, generated, profileVersion, revision, signal, { kind: 'READ_MY_ROADMAPS' }, contextRefs, initialGenerations);
   }
 
   private async continueInitialReadDecision(lease: CompanionLease, actor: TaskActor, text: string, input: CompanionGenerationInput,
     decision: CompanionReadDecisionV1, generated: CompanionGenerationResult, profileVersion: string, revision: number,
-    signal: AbortSignal, legacyActionDecision?: CompanionActionDecision, contextRefs?: CompanionContextRef[]): Promise<void> {
+    signal: AbortSignal, legacyActionDecision?: CompanionActionDecision, contextRefs?: CompanionContextRef[], initialGenerations = 1): Promise<void> {
     const legacyRequestId = deriveCompanionCapabilityRequestId(lease.ownerId, lease.turnId);
-    await this.adoptLegacyReadPhase(lease, legacyRequestId, serviceBodyHash(input), generated.dispatch.state, generated.usage);
+    if (initialGenerations === 1) await this.adoptLegacyReadPhase(lease, legacyRequestId, serviceBodyHash(input), generated.dispatch.state, generated.usage);
     const generation = companionGenerationInputSchema.parse(input);
     await this.executeReadTurn(lease, actor, text, profileVersion, revision, signal, {
       generation, observations: [], searches: [], initialDecision: decision,
       initialDispatchState: generated.dispatch.state, initialUsage: generated.usage,
-      legacyActionDecision, contextRefs: contextRefs ?? [], phase: 'DECIDE', generationCount: 1, readCount: 0, revision,
+      legacyActionDecision, contextRefs: contextRefs ?? [], phase: 'DECIDE', generationCount: initialGenerations, readCount: 0, revision,
     });
   }
 
@@ -1343,7 +1346,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     }, { timeout: 15_000 });
   }
 
-  private async settleReadPhase(lease: CompanionLease, phase: CompanionReadPhase, state: CompanionDispatchState,
+  private async settleReadPhase(lease: CompanionLease, phase: CompanionProviderPhase, state: CompanionDispatchState,
     usage?: OperatorUsage): Promise<void> {
     const requestId = deriveCompanionReadRequestId(lease.ownerId, lease.turnId, phase);
     let projection: Awaited<ReturnType<NonNullable<CompanionAnswerGenerator['getUsageProjection']>>> | undefined;
@@ -2388,7 +2391,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     }, { timeout: 15_000 });
   }
 
-  private async revokeCloneProposal(actorId: string, turnId: string, requestId: string, traceId: string) {
+  private async revokeCloneProposal(actorId: string, turnId: string, requestId: string, traceId: string, allowConfirmed = false) {
     if (!this.contexts) throw operatorError('OWNER_UNAVAILABLE', 503);
     let revoke: Awaited<ReturnType<RemoteCompanionContextResolver['owner']['cancelCloneProposalForTurn']>>;
     try {
@@ -2396,7 +2399,9 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     } catch {
       throw operatorError('OWNER_UNAVAILABLE', 503);
     }
-    if (revoke.status === 'CONFIRMED') throw operatorError('STALE_TASK', 409);
+    if (revoke.status === 'ABSENT') throw operatorError('OWNER_UNAVAILABLE', 503);
+    if (revoke.status === 'CONFIRMED' && !allowConfirmed) throw operatorError('STALE_TASK', 409);
+    return revoke;
   }
 
   async cancelTurn(actor: TaskActor, conversationId: string, turnId: string, input: CancelCompanionTurnRequest): Promise<CompanionTurnView> {
@@ -2487,43 +2492,82 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
   async deleteConversation(actor: TaskActor, id: string): Promise<CompanionConversationView> {
     validRole(actor);
     if (!UUID_PATTERN.test(id)) throw operatorError('INVALID_INPUT', 400);
-    const deletion = await this.prisma.$transaction(async (tx) => {
-      await operatorAdmissionLock(tx);
-      const conversation = await this.lockConversation(tx, id);
-      if (conversation.ownerId !== actor.userId) throw operatorError('NOT_FOUND', 404);
-      if (conversation.status === 'DELETED') return { conversation, runningTurns: [] as LearningCompanionTurn[] };
-      const now = new Date();
-      const turns = await tx.learningCompanionTurn.findMany({ where: { conversationId: id, ownerId: actor.userId,
-        status: { in: [...TURN_PAYLOAD_STATUSES] } } });
-      const runningTurns: LearningCompanionTurn[] = [];
-      for (const row of turns) {
-        const turn = await lockCompanionTurn(tx, row.id);
-        if (turn.status === 'RUNNING') {
-          const journal = parseBudgetJournal(turn.usageJournal);
-          const stagedJournal = journal ? withJournalDispatchState(journal, 'UNKNOWN') : undefined;
-          const updated = await tx.learningCompanionTurn.updateMany({ where: { id: turn.id, ownerId: actor.userId,
-            writerGeneration: turn.writerGeneration, leaseToken: turn.leaseToken, status: 'RUNNING' }, data: {
-            status: 'UNKNOWN', revision: { increment: 1 }, reason: 'UNKNOWN_OUTCOME', dispatchState: 'UNKNOWN',
-            ...(stagedJournal ? { usageJournal: operatorJson(stagedJournal) } : {}),
-            input: Prisma.DbNull, result: Prisma.DbNull, workerSlot: null, leaseUntil: null, leaseToken: { increment: 1 },
-          } });
-          if (updated.count) {
-            const snapshot = await tx.learningCompanionTurn.findUnique({ where: { id: turn.id } });
-            if (snapshot) runningTurns.push(snapshot);
-          }
-        } else {
-          await tx.learningCompanionTurn.update({ where: { id: turn.id }, data: {
-            status: 'CANCELLED', revision: { increment: 1 }, reason: 'DELETED',
-            input: Prisma.DbNull, result: Prisma.DbNull, workerSlot: null, leaseUntil: null, leaseToken: { increment: 1 },
-          } });
-        }
+    await this.getOwnedConversation(actor, id);
+    const revokedCloneTurnIds = new Set<string>();
+    const confirmedCloneTurnIds = new Set<string>();
+    const revokeCloneTurns = async (turns: LearningCompanionTurn[]) => {
+      for (const turn of turns) {
+        if (revokedCloneTurnIds.has(turn.id) || !isCloneActionResult(turn.result)) continue;
+        const revoke = await this.revokeCloneProposal(actor.userId, turn.id, turn.id, actor.traceId, true);
+        if (revoke.status === 'CONFIRMED') confirmedCloneTurnIds.add(turn.id);
+        revokedCloneTurnIds.add(turn.id);
       }
-      await tx.learningCompanionTurn.updateMany({ where: { conversationId: id, ownerId: actor.userId }, data: { input: Prisma.DbNull, result: Prisma.DbNull } });
-      const updatedConversation = await tx.learningCompanionConversation.update({ where: { id }, data: {
-        status: 'DELETED', revision: { increment: 1 }, payloadExpiresAt: now,
-      } });
-      return { conversation: updatedConversation, runningTurns };
-    });
+    };
+    const completedTurns = await this.prisma.learningCompanionTurn.findMany({ where: {
+      conversationId: id, ownerId: actor.userId, status: 'COMPLETED',
+    } });
+    await revokeCloneTurns(completedTurns);
+    let deletion: { conversation: LearningCompanionConversation; runningTurns: LearningCompanionTurn[] };
+    while (true) {
+      const attempt = await this.prisma.$transaction(async (tx) => {
+        await operatorAdmissionLock(tx);
+        const conversation = await this.lockConversation(tx, id);
+        if (conversation.ownerId !== actor.userId) throw operatorError('NOT_FOUND', 404);
+        if (conversation.status === 'DELETED') return { conversation, runningTurns: [] as LearningCompanionTurn[] };
+        const rows = await tx.learningCompanionTurn.findMany({ where: { conversationId: id, ownerId: actor.userId,
+          status: { in: [...TURN_PAYLOAD_STATUSES, 'COMPLETED'] } } });
+        const turns: Array<{ listedStatus: string; turn: LearningCompanionTurn }> = [];
+        for (const row of rows) turns.push({ listedStatus: row.status, turn: await lockCompanionTurn(tx, row.id) });
+        const pendingRevocations = turns.filter(({ turn }) => isCloneActionResult(turn.result) && !revokedCloneTurnIds.has(turn.id))
+          .map(({ turn }) => turn);
+        if (pendingRevocations.length) return { pendingRevocations };
+
+        const now = new Date();
+        const runningTurns: LearningCompanionTurn[] = [];
+        for (const { listedStatus, turn } of turns) {
+          if (confirmedCloneTurnIds.has(turn.id)) {
+            // Owner confirmation is durable; retain its locator until readback resolves the effect.
+            await tx.learningCompanionTurn.update({ where: { id: turn.id }, data: {
+              status: 'UNKNOWN', reason: 'UNKNOWN_OUTCOME', revision: { increment: 1 },
+              usageJournal: operatorJson({ ...(record(turn.usageJournal) ? turn.usageJournal : {}),
+                nativeCloneRecovery: { version: 1, originatingTurnId: turn.id } }),
+            } });
+            continue;
+          }
+          if (turn.status === 'UNKNOWN' || turn.status === 'COMPLETED' && listedStatus === 'COMPLETED') continue;
+          if (turn.status === 'RUNNING') {
+            const journal = parseBudgetJournal(turn.usageJournal);
+            const stagedJournal = journal ? withJournalDispatchState(journal, 'UNKNOWN') : undefined;
+            const updated = await tx.learningCompanionTurn.updateMany({ where: { id: turn.id, ownerId: actor.userId,
+              writerGeneration: turn.writerGeneration, leaseToken: turn.leaseToken, status: 'RUNNING' }, data: {
+              status: 'UNKNOWN', revision: { increment: 1 }, reason: 'UNKNOWN_OUTCOME', dispatchState: 'UNKNOWN',
+              ...(stagedJournal ? { usageJournal: operatorJson(stagedJournal) } : {}),
+              input: Prisma.DbNull, result: Prisma.DbNull, workerSlot: null, leaseUntil: null, leaseToken: { increment: 1 },
+            } });
+            if (updated.count) {
+              const snapshot = await tx.learningCompanionTurn.findUnique({ where: { id: turn.id } });
+              if (snapshot) runningTurns.push(snapshot);
+            }
+          } else {
+            await tx.learningCompanionTurn.update({ where: { id: turn.id }, data: {
+              status: 'CANCELLED', revision: { increment: 1 }, reason: 'DELETED',
+              input: Prisma.DbNull, result: Prisma.DbNull, workerSlot: null, leaseUntil: null, leaseToken: { increment: 1 },
+            } });
+          }
+        }
+        await tx.learningCompanionTurn.updateMany({ where: { conversationId: id, ownerId: actor.userId }, data: { input: Prisma.DbNull, result: Prisma.DbNull } });
+        const updatedConversation = await tx.learningCompanionConversation.update({ where: { id }, data: {
+          status: 'DELETED', revision: { increment: 1 }, payloadExpiresAt: now,
+        } });
+        return { conversation: updatedConversation, runningTurns };
+      });
+      if ('pendingRevocations' in attempt && attempt.pendingRevocations) {
+        await revokeCloneTurns(attempt.pendingRevocations);
+        continue;
+      }
+      deletion = attempt;
+      break;
+    }
     const fencedTurns = deletion.runningTurns;
     const reconciliations = new Map<string, CompanionTurnReconciliation>();
     for (const turn of fencedTurns) this.abort(turn.id);
@@ -3359,6 +3403,9 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     }
     let generated: CompanionGenerationResult;
     let rawGenerated: unknown;
+    const resumingAdvanced = isCompanionBudgetJournalV2(dispatchJournal) && dispatchJournal.activePhase === 'INITIAL_ADVANCED';
+    let initialGenerations = resumingAdvanced ? 2 : 1;
+    const initialProviderStartedAt = Date.now();
     try {
       const remaining = Math.max(1, this.config.turnTimeoutMs - 1);
       const providerSignal = timeoutSignal(signal, remaining);
@@ -3367,10 +3414,12 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
           ? await this.provider.generateCompanionAnswer(input, providerSignal.signal, imagePart, {
             actorId: lease.ownerId, conversationId: lease.conversationId, turnId: lease.turnId,
             requestId: dispatchJournal.requestId, turnRevision: row.revision,
+            ...(resumingAdvanced ? { phase: 'INITIAL_ADVANCED' as const } : {}),
           })
           : await this.provider.generateCompanionAnswer(input, providerSignal.signal, undefined, {
             actorId: lease.ownerId, conversationId: lease.conversationId, turnId: lease.turnId,
             requestId: dispatchJournal.requestId, turnRevision: row.revision,
+            ...(resumingAdvanced ? { phase: 'INITIAL_ADVANCED' as const } : {}),
           });
       }
       finally { providerSignal.close(); }
@@ -3383,10 +3432,53 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       return;
     }
 
+    const advancedRequest = companionAdvancedRequestSchema.safeParse(rawGenerated);
+    if (advancedRequest.success) {
+      const control = advancedRequest.data;
+      if (resumingAdvanced) {
+        await this.settleReadPhase(lease, 'INITIAL_ADVANCED', control.dispatch.state, control.usage);
+        await this.finish(lease, 'FAILED', 'PROVIDER_RESPONSE_INVALID', control.dispatch.state, undefined, control.usage);
+        return;
+      }
+      if (control.dispatch.state !== 'SENT' || imagePart) {
+        await this.finish(lease, 'UNKNOWN', 'UNKNOWN_OUTCOME', 'UNKNOWN', undefined, control.usage);
+        return;
+      }
+      await this.adoptLegacyReadPhase(lease, dispatchJournal.requestId, serviceBodyHash(input), 'SENT', control.usage);
+      const advancedId = deriveCompanionReadRequestId(lease.ownerId, lease.turnId, 'INITIAL_ADVANCED');
+      const advancedJournal = await this.prepareDispatch(lease, { phase: 'INITIAL_ADVANCED', requestId: advancedId,
+        inputHash: serviceBodyHash({ input, initialRequestId: dispatchJournal.requestId,
+          decision: { kind: control.kind, reason: control.reason } }) });
+      if (!advancedJournal) return;
+      initialGenerations = 2;
+      const remaining = this.config.turnTimeoutMs - (Date.now() - initialProviderStartedAt) - 1;
+      if (remaining <= 0) {
+        await this.settleReadPhase(lease, 'INITIAL_ADVANCED', 'NOT_SENT');
+        await this.finish(lease, 'FAILED', 'UNAVAILABLE', 'NOT_SENT');
+        return;
+      }
+      const advancedSignal = timeoutSignal(signal, remaining);
+      try {
+        rawGenerated = await this.provider.generateCompanionAnswer(input, advancedSignal.signal, undefined, {
+          actorId: lease.ownerId, conversationId: lease.conversationId, turnId: lease.turnId,
+          requestId: advancedId, turnRevision: row.revision, phase: 'INITIAL_ADVANCED',
+        });
+      } catch (error) {
+        const failure = providerFailure(error);
+        const state = failure.definitelyNotSent ? 'NOT_SENT' : failure.usage ? 'SENT' : 'UNKNOWN';
+        await this.settleReadPhase(lease, 'INITIAL_ADVANCED', state, failure.usage);
+        await this.finish(lease, state === 'UNKNOWN' ? 'UNKNOWN' : 'FAILED',
+          state === 'UNKNOWN' ? 'UNKNOWN_OUTCOME' : safeProviderFailureReason(error), state, undefined, failure.usage);
+        return;
+      } finally { advancedSignal.close(); }
+    }
+
     const parsedGenerated = companionGenerationResultSchema.safeParse(rawGenerated);
     if (!parsedGenerated.success) {
       const usage = record(rawGenerated) ? providerUsage(rawGenerated.usage) : undefined;
-      if (this.config.mode === 'GEMINI' && usage) {
+      if (record(rawGenerated) && record(rawGenerated.dispatch) && rawGenerated.dispatch.state === 'UNKNOWN') {
+        await this.finish(lease, 'UNKNOWN', 'UNKNOWN_OUTCOME', 'UNKNOWN', undefined, usage);
+      } else if (this.config.mode === 'GEMINI' && usage) {
         await this.finish(lease, 'FAILED', 'PROVIDER_RESPONSE_INVALID', 'SENT', undefined, usage);
       } else if (this.config.mode === 'SCRIPTED') {
         await this.finish(lease, 'FAILED', 'PROVIDER_RESPONSE_INVALID', 'NOT_SENT');
@@ -3396,6 +3488,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       return;
     }
     generated = parsedGenerated.data;
+    if (initialGenerations === 2) await this.settleReadPhase(lease, 'INITIAL_ADVANCED', generated.dispatch.state, generated.usage);
 
     if (generated.dispatch.state === 'NOT_SENT' && this.config.mode !== 'SCRIPTED') {
       await this.finish(lease, 'FAILED', 'UNAVAILABLE', 'NOT_SENT', undefined, generated.usage);
@@ -3416,7 +3509,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     const initialReadDecision = companionReadDecisionV1Schema.safeParse(generated.actionDecision);
     if (initialReadDecision.success && initialReadDecision.data.kind === 'READ') {
       await this.continueInitialReadDecision(lease, actor, text, input, initialReadDecision.data, generated,
-        row.conversation.profileVersion, row.revision, signal, undefined, contextRefs ?? []);
+        row.conversation.profileVersion, row.revision, signal, undefined, contextRefs ?? [], initialGenerations);
       return;
     }
     const actionDecision = companionActionDecisionSchema.parse(generated.actionDecision);
@@ -3432,7 +3525,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     }
     if (actionDecision.kind === 'READ_MY_ROADMAPS') {
       await this.continueLegacyRoadmapRead(lease, actor, text, input, generated, row.conversation.profileVersion, row.revision, signal,
-        contextRefs ?? []);
+        contextRefs ?? [], initialGenerations);
       return;
     }
     if (this.config.mode === 'GEMINI' && hasGroundedContent(generated.answer) && bundle.passages.length === 0) {
@@ -3458,13 +3551,14 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private async prepareDispatch(lease: CompanionLease, phaseRequest?: { phase: CompanionReadPhase; requestId: string; inputHash: string }): Promise<CompanionBudgetJournal | undefined> {
+  private async prepareDispatch(lease: CompanionLease, phaseRequest?: { phase: CompanionProviderPhase; requestId: string; inputHash: string }): Promise<CompanionBudgetJournal | undefined> {
     return this.prisma.$transaction(async (tx) => {
       await operatorAdmissionLock(tx);
       const turn = await lockCompanionTurn(tx, lease.turnId);
       assertCompanionLease(turn, lease);
       if (this.config.mode !== 'GEMINI' || !this.config.enabled) throw operatorError('UNAVAILABLE', 503);
       const existing = parseBudgetJournal(turn.usageJournal);
+      if (turn.usageJournal !== null && turn.usageJournal !== undefined && !existing) throw operatorError('INTEGRITY_FAILURE');
       let journal: CompanionBudgetJournal;
       if (!phaseRequest) {
         journal = existing ?? { requestId: deriveCompanionCapabilityRequestId(lease.ownerId, lease.turnId), phase: 'NOT_SENT' };
@@ -3483,9 +3577,12 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
           if (prior.requestId !== phaseRequest.requestId || prior.inputHash !== phaseRequest.inputHash
             || prior.dispatchCertainty !== 'NOT_SENT') throw operatorError('UNKNOWN_OUTCOME');
         } else {
-          const phaseOrder = ['DECIDE', 'REFINE', 'SYNTHESIZE'];
           const previous = requests.at(-1);
-          if (requests.length >= 3 || phaseOrder[requests.length] !== phaseRequest.phase
+          const nextAllowed = !previous ? phaseRequest.phase === 'DECIDE'
+            : previous.phase === 'DECIDE' ? ['INITIAL_ADVANCED', 'REFINE'].includes(phaseRequest.phase)
+              : previous.phase === 'INITIAL_ADVANCED' ? ['REFINE', 'SYNTHESIZE'].includes(phaseRequest.phase)
+                : previous.phase === 'REFINE' && phaseRequest.phase === 'SYNTHESIZE';
+          if (requests.length >= 3 || !nextAllowed
             || requests.some((request) => request.requestId === phaseRequest.requestId)
             || requests.length === 0 && phaseRequest.phase === 'DECIDE' && !firstRequestIds.has(phaseRequest.requestId)
             || previous?.dispatchCertainty === 'UNKNOWN'

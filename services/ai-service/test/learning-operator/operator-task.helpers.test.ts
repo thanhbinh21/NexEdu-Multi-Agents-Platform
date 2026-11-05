@@ -31,6 +31,11 @@ describe('AI Operator task helpers', () => {
     await expect(service.assertStartAvailable(actor, input)).rejects.toMatchObject({ code: 'QUOTA_EXCEEDED', statusCode: 429 });
     expect(capacity).toHaveBeenCalledOnce();
 
+    await expect(service.assertStartAvailable(actor, { ...input, append: {
+      planId: '11111111-1111-4111-8111-111111111111', expectedRevision: 1, skillRoadmapId: 'roadmap.docker',
+    } })).resolves.toBeUndefined();
+    expect(capacity).toHaveBeenCalledOnce();
+
     prior = { id: deriveAgentTaskId(actor.userId, input.requestId), requestHash: operatorRequestHash(input) };
     await expect(service.assertStartAvailable(actor, input)).resolves.toBeUndefined();
     expect(capacity).toHaveBeenCalledOnce();
@@ -957,6 +962,42 @@ describe('AI Operator task helpers', () => {
       .toMatchObject({ state: 'UNKNOWN', availability: 'UNKNOWN', resultStatus: 'UNKNOWN' });
     expect(operatorTaskView({ ...task, status: 'PARTIAL', outcome: { reason: 'CAPACITY_UNAVAILABLE' } } as never).harness)
       .toMatchObject({ state: 'PARTIAL', availability: 'UNAVAILABLE', reason: 'UNAVAILABLE' });
+  });
+
+  it('projects the exact owner-bound pending action and keeps UNKNOWN unverified', () => {
+    const task = { id: '11111111-1111-4111-8111-111111111111', ownerId: 'learner-a', requestId: '33333333-3333-4333-8333-333333333333',
+      taskRevision: 4, kind: 'GOAL_TO_SKILLS', status: 'WAITING_CONFIRMATION', executionMode: 'OPERATOR', acceptedAt: new Date(),
+      expiresAt: new Date('2026-11-04T12:00:00.000Z'), payload: { goal: 'Learn SQL', append: { planId: '44444444-4444-4444-8444-444444444444', expectedRevision: 3 } },
+      checkpoint: null, reservedUsdMicros: 0n, actualUsdMicros: 0n, decisionCount: 1, toolCount: 1, outcome: null };
+    const operation = { id: '22222222-2222-4222-8222-222222222222', proposalRevision: 2, status: 'DRAFT', kind: 'GOAL_TO_SKILLS',
+      recipeHash: 'a'.repeat(64), effectiveHash: 'b'.repeat(64), payload: { mode: 'ADD_SKILL', planId: '44444444-4444-4444-8444-444444444444', expectedRevision: 3, skillRoadmapId: 'skill.docker' },
+      projection: { title: 'Backend', revision: 4, status: 'ACTIVE' } };
+    const origin = { conversationId: '55555555-5555-4555-8555-555555555555', turnId: '66666666-6666-4666-8666-666666666666' };
+    const project = operatorTaskView as unknown as (...args: any[]) => ReturnType<typeof operatorTaskView>;
+
+    expect(project(task, operation, undefined, false, { certainty: 'NOT_SENT' }, origin).pendingAction).toMatchObject({
+      version: 1, lane: 'OPERATOR', operation: 'APPEND', origin, state: 'WAITING_CONFIRMATION',
+      taskId: task.id, taskRevision: 4, operationId: operation.id, proposalRevision: 2,
+      recipeHash: 'a'.repeat(64), effectiveHash: 'b'.repeat(64), targetRefs: [
+        { kind: 'MY_ROADMAP', id: '44444444-4444-4444-8444-444444444444', revision: 3 },
+        { kind: 'SKILL_ROADMAP', id: 'skill.docker' },
+      ],
+    });
+    expect(project({ ...task, status: 'PARTIAL', outcome: { kind: 'UNKNOWN', reason: 'UNKNOWN_OUTCOME' } },
+      { ...operation, status: 'UNKNOWN' }, undefined, false, { certainty: 'UNKNOWN' }, origin).pendingAction)
+      .toMatchObject({ state: 'UNKNOWN', verification: { status: 'UNKNOWN' } });
+    expect(project({ ...task, status: 'COMPLETED', outcome: { kind: 'COMPLETE', reason: 'OWNER_READBACK_VERIFIED',
+      planId: '44444444-4444-4444-8444-444444444444', committedRevision: 4, currentRevision: 4 } },
+      { ...operation, status: 'COMMITTED', receiptKey: null, proof: null }, undefined, false, { certainty: 'SENT' }, origin).pendingAction)
+      .toMatchObject({ state: 'UNKNOWN', verification: { status: 'UNKNOWN' } });
+    const verifiedTask = { ...task, status: 'COMPLETED', outcome: { kind: 'COMPLETE', reason: 'OWNER_READBACK_VERIFIED',
+      planId: '44444444-4444-4444-8444-444444444444', committedRevision: 4, currentRevision: 4 } };
+    const verifiedOperation = { ...operation, status: 'COMMITTED', receiptKey: 'owner-receipt-1', proof: {
+      taskId: task.id, actorId: task.ownerId, operationId: operation.id, recipeHash: operation.recipeHash, effectiveHash: operation.effectiveHash,
+      planId: '44444444-4444-4444-8444-444444444444', committedRevision: 4,
+    } };
+    expect(project(verifiedTask, verifiedOperation, undefined, false, { certainty: 'UNKNOWN' }, origin).pendingAction)
+      .toMatchObject({ state: 'COMPLETED', verification: { status: 'VERIFIED', receiptRef: 'owner-receipt-1', appliedRevision: 4 } });
   });
 
   it('maps provider transport codes to safe copy without clearing UNKNOWN dispatch certainty', () => {

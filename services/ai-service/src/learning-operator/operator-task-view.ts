@@ -7,6 +7,7 @@ import {
   operatorReasonClaimSchema,
   operatorTaskKindSchema,
   operatorTaskStatusSchema,
+  aiPendingActionV1Schema,
   aiHarnessObservationSchema,
   aiHarnessProjectionSchema,
   aiHarnessReasonSchema,
@@ -15,6 +16,7 @@ import {
   type OperatorTaskMessage,
   type OperatorTaskOutcome,
   type OperatorTaskView,
+  type AiPendingActionV1,
   type AiHarnessProjection,
   type PersonalRoadmapDocument,
 } from '@lms/types';
@@ -24,6 +26,12 @@ import { compactOperatorCheckpoint } from '../agent-core/tools/operator-provider
 
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+export function projectPendingAction(input: unknown): AiPendingActionV1 {
+  const parsed = aiPendingActionV1Schema.safeParse(input);
+  if (!parsed.success) throw operatorError('INTEGRITY_FAILURE', 500);
+  return parsed.data;
 }
 
 function databaseEnum<T extends string>(schema: z.ZodType<T>, value: unknown): T {
@@ -80,6 +88,7 @@ export function operatorTaskView(
   readback?: unknown,
   evaluationEvidenceAllowed = false,
   dispatch: { requestId?: string; certainty: AiHarnessProjection['dispatchCertainty'] } = { certainty: 'NOT_SENT' },
+  origin?: { conversationId: string; turnId: string },
 ): OperatorTaskView {
   const kind = databaseEnum(operatorTaskKindSchema, task.kind);
   const status = databaseEnum(operatorTaskStatusSchema, task.status);
@@ -175,6 +184,12 @@ export function operatorTaskView(
       truncated: latestObservation.sourceRefs.length > 20 }) : undefined;
   const ownerVerified = status === 'COMPLETED' && outcome?.kind === 'COMPLETE';
   const ownerUnverified = outcome?.kind === 'APPLIED_UNVERIFIED' || outcomeRecord?.status === 'APPLIED_UNVERIFIED';
+  const ownerReceiptRef = typeof op?.receiptKey === 'string' && op.receiptKey.length > 0 ? op.receiptKey : undefined;
+  const ownerProof = record(op?.proof) ? op.proof : undefined;
+  const ownerProofMatches = Boolean(op?.status === 'COMMITTED' && ownerReceiptRef && ownerProof && outcomeRecord && op
+    && ownerProof.actorId === task.ownerId && ownerProof.taskId === task.id && ownerProof.operationId === op.id
+    && ownerProof.recipeHash === op.recipeHash && ownerProof.effectiveHash === op.effectiveHash
+    && ownerProof.planId === outcomeRecord.planId && ownerProof.committedRevision === outcomeRecord.committedRevision);
   const harness = aiHarnessProjectionSchema.parse({ version: 1, runId: task.id,
     ...(dispatch.requestId ? { requestId: dispatch.requestId } : {}),
     phase: op?.status === 'COMMITTED' || op?.status === 'UNKNOWN' ? 'OWNER_VERIFY'
@@ -186,6 +201,41 @@ export function operatorTaskView(
     resultStatus: state === 'UNKNOWN' ? 'UNKNOWN' : ownerVerified ? 'OWNER_VERIFIED' : ownerUnverified ? 'OWNER_UNVERIFIED'
       : proposal ? 'PREVIEW' : status === 'COMPLETED' ? 'ANSWER' : status === 'FAILED' ? 'FAILED' : 'NONE',
   });
+  const pendingAction = proposal && origin && kind === 'GOAL_TO_SKILLS' && task.expiresAt instanceof Date
+    ? (() => {
+        const append = recipe?.mode === 'ADD_SKILL';
+        const planId = append && typeof recipe?.planId === 'string' ? recipe.planId : undefined;
+        const expectedRevision = append && Number.isSafeInteger(recipe?.expectedRevision) ? Number(recipe.expectedRevision) : undefined;
+        const skillRefs = Array.isArray(recipe?.skills) ? recipe.skills.flatMap(skill => record(skill) && record(skill.catalogRef)
+          && skill.catalogRef.kind === 'ROADMAP' && typeof skill.catalogRef.id === 'string'
+          ? [{ kind: 'SKILL_ROADMAP' as const, id: skill.catalogRef.id }] : []) : [];
+        const ownerStatus = outcome?.kind === 'COMPLETE' || outcome?.kind === 'APPLIED_THEN_CHANGED'
+          || outcome?.kind === 'APPLIED_THEN_LEARNING_CHANGED' || ownerUnverified;
+        const verificationStatus = outcome?.kind === 'UNKNOWN' || outcome?.kind === 'INTEGRITY_FAILURE'
+          || ownerStatus && !ownerProofMatches ? 'UNKNOWN'
+          : ownerVerified && ownerProofMatches ? 'VERIFIED'
+            : outcome?.kind === 'APPLIED_THEN_CHANGED' || outcome?.kind === 'APPLIED_THEN_LEARNING_CHANGED' ? 'APPLIED_THEN_CHANGED'
+              : ownerUnverified ? 'APPLIED_UNVERIFIED' : undefined;
+        const pendingState: AiPendingActionV1['state'] = verificationStatus === 'VERIFIED' ? 'COMPLETED'
+          : verificationStatus === 'UNKNOWN' ? 'UNKNOWN'
+          : verificationStatus === 'APPLIED_THEN_CHANGED' || verificationStatus === 'APPLIED_UNVERIFIED' ? 'PARTIAL'
+            : state === 'COMPLETED' && verificationStatus !== 'VERIFIED' ? 'UNKNOWN' : state;
+        const targetRefs = append && planId && expectedRevision
+          ? [{ kind: 'MY_ROADMAP' as const, id: planId, revision: expectedRevision },
+            ...(typeof recipe?.skillRoadmapId === 'string' ? [{ kind: 'SKILL_ROADMAP' as const, id: recipe.skillRoadmapId }] : [])]
+          : skillRefs;
+        return projectPendingAction({ version: 1, lane: 'OPERATOR', operation: append ? 'APPEND' : 'CREATE', origin,
+          targetRefs,
+          expiresAt: task.expiresAt.toISOString(), state: pendingState, ...(reason.success ? { reason: reason.data } : {}),
+          taskId: task.id, taskRevision: task.taskRevision, operationId: op!.id, proposalRevision: op!.proposalRevision,
+          recipeHash: op!.recipeHash, effectiveHash: op!.effectiveHash, ...(append && planId && expectedRevision ? { planId, expectedRevision } : {}),
+          ...(verificationStatus ? { verification: { status: verificationStatus,
+            ...(ownerReceiptRef ? { receiptRef: ownerReceiptRef } : {}),
+            ...(ownerProofMatches && op ? { proofRef: op.id } : {}),
+            ...(Number.isSafeInteger(outcomeRecord?.committedRevision)
+              ? { appliedRevision: outcomeRecord!.committedRevision as number } : {}) } } : {}) });
+      })()
+    : undefined;
   return {
     taskId: task.id, revision: task.taskRevision, kind, status, executionMode,
     ...(typeof task.evalBatchId === 'string' ? { evalBatchId: task.evalBatchId } : {}),
@@ -208,6 +258,7 @@ export function operatorTaskView(
       }),
     } } : {}),
     ...(proposal ? { proposal } : {}),
+    ...(pendingAction ? { pendingAction } : {}),
     budget: { reservedUsdMicros: task.reservedUsdMicros.toString(), actualUsdMicros: task.actualUsdMicros.toString() },
     counters: { decisions: task.decisionCount, tools: task.toolCount },
     ...(outcome ? { outcome } : {}),

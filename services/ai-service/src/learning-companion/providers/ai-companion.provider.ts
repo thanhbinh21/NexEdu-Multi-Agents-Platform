@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { z } from 'zod';
 import {
   COMPANION_BOUNDS,
   aiCapabilityRequestSchema,
@@ -22,7 +23,7 @@ import {
 } from '@lms/types';
 import { serviceBodyHash } from '@lms/nestjs-common';
 import { AiCapabilityError, AiCapabilityService } from '../../capabilities/ai-capability.service.js';
-import { AI_POLICY } from '../../agent-core/policies/ai-policy.js';
+import { AI_POLICY, deriveAgentRoutingRequirements, loadAgentRoutingQualification, resolveAgentRouting } from '../../agent-core/policies/ai-policy.js';
 import { unflattenCompanionReadProviderCalls } from '../../agent-core/tools/capability-definitions.js';
 import { OperatorProviderError } from '../../agent-core/tools/operator-provider-protocol.js';
 
@@ -32,6 +33,7 @@ export type CompanionCapabilityContext = {
   turnId: string;
   requestId: string;
   turnRevision: number;
+  phase?: 'INITIAL' | 'INITIAL_ADVANCED';
 };
 
 export type CompanionReadCapabilityContext = CompanionCapabilityContext & {
@@ -60,13 +62,26 @@ export function deriveCompanionCapabilityRequestId(actorId: string, turnId: stri
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-export function deriveCompanionReadRequestId(actorId: string, turnId: string, phase: 'DECIDE' | 'REFINE' | 'SYNTHESIZE'): string {
+export function deriveCompanionReadRequestId(actorId: string, turnId: string,
+  phase: 'DECIDE' | 'REFINE' | 'SYNTHESIZE' | 'INITIAL_ADVANCED'): string {
   const digest = createHash('sha256').update(`nexedu.companion-read.v1\0${actorId}\0${turnId}\0${phase}`).digest().subarray(0, 16);
   digest[6] = (digest[6]! & 0x0f) | 0x80;
   digest[8] = (digest[8]! & 0x3f) | 0x80;
   const hex = digest.toString('hex');
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
+
+export const companionAdvancedRequestArgsSchema = z.object({
+  reason: z.literal('MULTI_CONSTRAINT_REASONING'),
+}).strict();
+export const companionAdvancedRequestSchema = z.object({
+  kind: z.literal('REQUEST_ADVANCED'), reason: z.literal('MULTI_CONSTRAINT_REASONING'),
+  usage: z.object({ inputTokens: z.number().int().min(0).max(COMPANION_BOUNDS.inputTokens),
+    outputTokens: z.number().int().min(0).max(COMPANION_BOUNDS.answerTokens) }).strict(),
+  dispatch: z.object({ provider: z.literal('gemini'), model: z.string().trim().min(1).max(120), state: z.literal('SENT') }).strict(),
+}).strict();
+export type CompanionAdvancedRequest = z.infer<typeof companionAdvancedRequestSchema>;
+export type CompanionProviderResult = CompanionGenerationResult | CompanionAdvancedRequest;
 
 export class AiCompanionProvider {
   constructor(private readonly capabilities: AiCapabilityService) {}
@@ -83,10 +98,13 @@ export class AiCompanionProvider {
   }
 
   async generateCompanionAnswer(input: CompanionGenerationInput, signal: AbortSignal,
-    imagePart?: { mimeType: string; dataBase64: string }, context?: CompanionCapabilityContext): Promise<CompanionGenerationResult> {
+    imagePart?: { mimeType: string; dataBase64: string }, context?: CompanionCapabilityContext): Promise<CompanionProviderResult> {
     const parsed = companionGenerationInputSchema.safeParse(input);
     if (!parsed.success || !context || imagePart
-      || context.requestId !== deriveCompanionCapabilityRequestId(context.actorId, context.turnId)) {
+      || context.phase !== undefined && context.phase !== 'INITIAL' && context.phase !== 'INITIAL_ADVANCED'
+      || context.requestId !== (context.phase === 'INITIAL_ADVANCED'
+        ? deriveCompanionReadRequestId(context.actorId, context.turnId, 'INITIAL_ADVANCED')
+        : deriveCompanionCapabilityRequestId(context.actorId, context.turnId))) {
       throw new OperatorProviderError('INPUT_TOO_LARGE', undefined, undefined, undefined, undefined, true);
     }
     if (signal.aborted) throw new OperatorProviderError('PROVIDER_TIMEOUT', undefined, undefined, undefined, undefined, true);
@@ -95,6 +113,8 @@ export class AiCompanionProvider {
     if (!profile.termsVersion || profile.profileVersion !== parsed.data.approvedProfile.version) {
       throw new OperatorProviderError('POLICY_MISMATCH', undefined, undefined, undefined, undefined, true);
     }
+    const qualification = profile.agentRoutingEnabled ? loadAgentRoutingQualification() : undefined;
+    const actorQualification = qualification?.allowedActors.includes(context.actorId) ? qualification : undefined;
     if (!profile.enabled) {
       let priorExists = false;
       try {
@@ -103,7 +123,7 @@ export class AiCompanionProvider {
       } catch (error) {
         if (!(error instanceof AiCapabilityError) || error.code !== 'NOT_FOUND') throw error;
       }
-      if (!priorExists) {
+      if (!priorExists && !actorQualification) {
         await this.assertAvailableForNewWork('companion-text');
         throw new OperatorProviderError('PROVIDER_DISABLED', undefined, undefined, undefined, undefined, true);
       }
@@ -114,6 +134,14 @@ export class AiCompanionProvider {
       passages: parsed.data.passages.slice(0, COMPANION_BOUNDS.passages),
       retrievalReason: parsed.data.retrievalReason,
     });
+    const routingRequirements = profile.agentRoutingEnabled
+      ? deriveAgentRoutingRequirements('COMPANION_INITIAL', 'companion.generation.v1', safeInput, context.phase === 'INITIAL_ADVANCED')
+      : undefined;
+    const routingQualificationV1 = routingRequirements && actorQualification
+      ? { version: 1 as const, runId: actorQualification.runId } : undefined;
+    if (context.phase === 'INITIAL_ADVANCED' && !routingRequirements) {
+      throw new OperatorProviderError('POLICY_MISMATCH', undefined, undefined, undefined, undefined, true);
+    }
     const request: AiCapabilityRequest = aiCapabilityRequestSchema.parse({
       requestId: context.requestId,
       purpose: 'companion-text',
@@ -123,6 +151,8 @@ export class AiCompanionProvider {
       inputSchema: 'companion.generation.v1',
       dataPolicy: 'GENERAL',
       consent: { termsVersion: profile.termsVersion, profileVersion: profile.profileVersion, accepted: true },
+      ...(routingRequirements ? { routingRequirements } : {}),
+      ...(routingQualificationV1 ? { routingQualificationV1 } : {}),
       input: safeInput,
       options: { maxOutputTokens: Math.min(COMPANION_BOUNDS.answerTokens, profile.maxOutputTokens) },
       deadlineAt: new Date(Date.now() + AI_POLICY.geminiFunctionTimeoutMs).toISOString(),
@@ -162,6 +192,15 @@ export class AiCompanionProvider {
       throw new OperatorProviderError('PROVIDER_RESPONSE_INVALID', usage, undefined, undefined, undefined, false);
     }
     const raw = call.args;
+    if (call.name === 'request_advanced') {
+      const requestDecision = companionAdvancedRequestArgsSchema.safeParse(raw);
+      if (!requestDecision.success || !routingRequirements || context.phase === 'INITIAL_ADVANCED'
+        || resolveAgentRouting(routingRequirements).group !== 'LIGHTWEIGHT') {
+        throw new OperatorProviderError('PROVIDER_RESPONSE_INVALID', usage, undefined, undefined, undefined, false);
+      }
+      return companionAdvancedRequestSchema.parse({ kind: 'REQUEST_ADVANCED', ...requestDecision.data, usage,
+        dispatch: { provider: 'gemini', model: typeof result.model === 'string' ? result.model : profile.model ?? 'gemini', state: 'SENT' } });
+    }
     let actionDecision: CompanionActionDecision;
     let answer: CompanionDraftAnswer;
 
@@ -297,6 +336,8 @@ export class AiCompanionProvider {
     if (!profile.termsVersion || profile.profileVersion !== parsed.data.generation.approvedProfile.version) {
       throw new OperatorProviderError('POLICY_MISMATCH', undefined, undefined, undefined, undefined, true);
     }
+    const qualification = profile.agentRoutingEnabled ? loadAgentRoutingQualification() : undefined;
+    const actorQualification = qualification?.allowedActors.includes(context.actorId) ? qualification : undefined;
     if (!profile.enabled) {
       let priorExists = false;
       try {
@@ -305,13 +346,17 @@ export class AiCompanionProvider {
       } catch (error) {
         if (!(error instanceof AiCapabilityError) || error.code !== 'NOT_FOUND') throw error;
       }
-      if (!priorExists) {
+      if (!priorExists && !actorQualification) {
         await this.assertAvailableForNewWork('companion-text');
         throw new OperatorProviderError('PROVIDER_DISABLED', undefined, undefined, undefined, undefined, true);
       }
     }
 
     const safeInput = companionReadDecisionInputV1Schema.parse(parsed.data);
+    const routingRequirements = profile.agentRoutingEnabled
+      ? deriveAgentRoutingRequirements('COMPANION_READ', 'companion.read.v1', safeInput) : undefined;
+    const routingQualificationV1 = routingRequirements && actorQualification
+      ? { version: 1 as const, runId: actorQualification.runId } : undefined;
     const request = aiCapabilityRequestSchema.parse({
       requestId: context.requestId,
       purpose: 'companion-text',
@@ -321,6 +366,8 @@ export class AiCompanionProvider {
       inputSchema: 'companion.read.v1',
       dataPolicy: context.dataPolicy,
       consent: { termsVersion: profile.termsVersion, profileVersion: profile.profileVersion, accepted: true },
+      ...(routingRequirements ? { routingRequirements } : {}),
+      ...(routingQualificationV1 ? { routingQualificationV1 } : {}),
       input: safeInput,
       options: { maxOutputTokens: Math.min(COMPANION_BOUNDS.answerTokens, profile.maxOutputTokens) },
       deadlineAt: new Date(Date.now() + AI_POLICY.geminiFunctionTimeoutMs).toISOString(),

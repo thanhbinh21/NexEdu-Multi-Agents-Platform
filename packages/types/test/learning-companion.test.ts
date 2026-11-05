@@ -39,6 +39,25 @@ const conversationId = '5748d044-4b56-41c4-b057-63e92dde44ac';
 const turnId = '80ca9a0c-3f03-4e08-aea8-ece79f82ab10';
 
 describe('Learning Companion shared contracts', () => {
+  it('accepts an additive, lane-bound pending action and rejects cross-lane or unverified completion', () => {
+    const base = { version: 1, operation: 'CREATE', origin: { conversationId, turnId }, targetRefs: [],
+      expiresAt: '2026-11-04T12:00:00.000Z', state: 'WAITING_CONFIRMATION' } as const;
+    const operator = { ...base, lane: 'OPERATOR', operationId: requestId, taskId: requestId, taskRevision: 2,
+      proposalRevision: 1, recipeHash: 'a'.repeat(64), effectiveHash: 'b'.repeat(64) };
+    const nativeClone = { ...base, operation: 'CLONE', lane: 'NATIVE_CLONE', proposalId: requestId,
+      proposalRequestId: turnId, sourceRoadmapId: 'roadmap.backend', sourceFingerprint: 'c'.repeat(64) };
+    const legacyTurn = { turnId, sequence: 1, status: 'COMPLETED', revision: 1, createdAt: '2026-10-24T00:00:00.000Z' };
+
+    expect(companionTurnViewSchema.safeParse({ ...legacyTurn, pendingAction: operator }).success).toBe(true);
+    expect(companionTurnViewSchema.safeParse({ ...legacyTurn, pendingAction: nativeClone }).success).toBe(true);
+    expect(companionTurnViewSchema.safeParse({ ...legacyTurn, pendingAction: { ...nativeClone, proposalRequestId: requestId } }).success).toBe(false);
+    expect(companionTurnViewSchema.safeParse({ ...legacyTurn, pendingAction: { ...nativeClone, operation: 'APPEND' } }).success).toBe(false);
+    expect(companionTurnViewSchema.safeParse({ ...legacyTurn, pendingAction: { ...operator, state: 'UNKNOWN',
+      verification: { status: 'VERIFIED', receiptRef: requestId, appliedRevision: 2 } } }).success).toBe(false);
+    expect(companionTurnViewSchema.safeParse({ ...legacyTurn, pendingAction: { ...operator, state: 'COMPLETED',
+      verification: { status: 'VERIFIED', appliedRevision: 2 } } }).success).toBe(false);
+  });
+
   it('carries history truncation and server-verified answer origin without permitting model-owned metadata', () => {
     const result = { answer: { blocks: [{ text: 'A general answer.', evidence: 'GENERAL', citationRefs: [] }], groundingStatus: 'GENERAL' },
       usage: { inputTokens: 100, outputTokens: 20 }, dispatch: { provider: 'gemini', model: 'fixture-model', state: 'SENT' }, truncated: true };

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { PersonalRoadmapDocument } from './personal-roadmap.js';
-import { aiHarnessReasonSchema, type AiHarnessObservation, type AiHarnessProjection } from './ai-harness.js';
+import { aiHarnessReasonSchema, type AiHarnessObservation, type AiHarnessProjection, type AiPendingActionV1 } from './ai-harness.js';
 
 export const operatorReasonSchema = aiHarnessReasonSchema;
 export type OperatorReason = z.infer<typeof operatorReasonSchema>;
@@ -97,6 +97,7 @@ export interface OperatorTaskView {
   budget: { reservedUsdMicros: string; actualUsdMicros: string };
   counters: { decisions: number; tools: number };
   outcome?: OperatorTaskOutcome;
+  pendingAction?: AiPendingActionV1;
   harness?: AiHarnessProjection;
   toolTrace: Array<{ name: string; status: string; sourceRefs: string[] }>;
   evaluationEvidence?: {

@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
-import { COMPANION_BOUNDS, type AiCapability } from '@lms/types';
+import { COMPANION_BOUNDS, companionGenerationInputSchema, companionReadDecisionInputV1Schema,
+  type AgentRoutingCapability, type AgentRoutingDecisionV1,
+  type AgentRoutingRequirementsV1, type AiCapability } from '@lms/types';
 
 export const AI_POLICY = {
   geminiRoles: { primary: 'gemini-3.5-flash-lite', advanced: 'gemini-3.8-flash', lightweight: 'gemini-3.1-flash-lite' },
@@ -12,6 +14,19 @@ export const AI_POLICY = {
     'gemini-3.5-flash-lite': { rpm: 15, tpm: 250_000, rpd: 500 },
     'gemini-3.1-flash-lite': { rpm: 15, tpm: 250_000, rpd: 500 },
     'gemini-3.8-flash': { rpm: 5, tpm: 250_000, rpd: 20 },
+    // Conservative local ceilings only; provider quota is unverified and 3.6 remains ineligible without explicit project qualification.
+    'gemini-3.6-flash': { rpm: 5, tpm: 250_000, rpd: 20 },
+  },
+  agentRouting: {
+    policyVersion: 'agent-model-routing-v1', profileVersion: 'agent-strategy-v1', approvalVersion: 'agent-model-routing-approved-v1',
+    groups: {
+      LIGHTWEIGHT: { profileVersion: 'agent-lightweight-v1', pricingVersion: 'gemini-agent-lightweight-budget-v1',
+        approvalVersion: 'agent-model-routing-approved-v1', models: ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'] },
+      ADVANCED: { profileVersion: 'agent-advanced-v1', pricingVersion: 'gemini-agent-advanced-budget-v1',
+        approvalVersion: 'agent-model-routing-approved-v1', models: ['gemini-3.8-flash', 'gemini-3.6-flash'] },
+    },
+    thinkingLevels: { 'gemini-3.5-flash-lite': 'MINIMAL', 'gemini-3.1-flash-lite': 'MINIMAL',
+      'gemini-3.8-flash': 'LOW', 'gemini-3.6-flash': 'MINIMAL' },
   },
   geminiFunctionTimeoutMs: 90_000,
   generation: { timeoutMs: 30_000, careerTimeoutMs: 10_000, maxPromptBytes: 24_000, maxSchemaBytes: 16_000,
@@ -45,14 +60,22 @@ export const AI_POLICY = {
 
 export type GeminiModel = keyof typeof AI_POLICY.geminiModelLimits;
 export type GeminiModelLimits = { rpm: number; tpm: number; rpd: number };
+export type AgentModelEligibility = { capabilities: AgentRoutingCapability[]; state: 'DISABLED' | 'QUALIFICATION_ONLY' | 'ENABLED';
+  qualificationVersion: string; bucketId: string };
+export type AgentRoutingCandidateRequest = { decision: AgentRoutingDecisionV1; agentCapability: AgentRoutingCapability; projectStartIndex: number;
+  qualificationRunId?: string; qualificationActorId?: string };
+export type AgentRoutingQualificationConfig = { runId: string; version: string; allowedActors: string[]; expiresAt: string;
+  model: GeminiModel; projectId: string };
 export type GeminiProject = {
   projectId: string;
   apiKeyEnv: string;
   apiKey: string;
   keyFingerprint: string;
-  modelLimits: Record<GeminiModel, GeminiModelLimits>;
+  modelLimits: Partial<Record<GeminiModel, GeminiModelLimits>>;
+  hasExplicitModelLimits: boolean;
+  agentModelEligibility: Partial<Record<GeminiModel, AgentModelEligibility>>;
 };
-export type GeminiRoute = { projects: GeminiProject[]; fingerprint: string | null };
+export type GeminiRoute = { projects: GeminiProject[]; fingerprint: string | null; routingFingerprint: string | null };
 export type ProviderProfile = {
   capability: AiCapability;
   enabled: boolean;
@@ -72,12 +95,91 @@ export type ProviderProfile = {
   maxInputTokens: number;
   maxOutputTokens: number;
   limits: GeminiModelLimits | null;
+  routingGroup?: 'LIGHTWEIGHT' | 'ADVANCED';
+  routingReason?: AgentRoutingDecisionV1['reason'];
+  routingPolicyVersion?: string;
+  routingProfileVersion?: string;
+  approvalVersion?: string;
+  agentCapability?: AgentRoutingCapability;
+  eligibilityState?: AgentModelEligibility['state'];
+  qualificationVersion?: string;
+  quotaBucketId?: string;
+  thinkingLevel?: string;
+  agentRoutingEnabled?: boolean;
   pricing: { version: string; inputMicrosPerMillion: bigint; outputMicrosPerMillion: bigint; requestMicros: bigint;
     actorDailyUsdMicros: bigint; projectDailyUsdMicros: bigint; globalDailyUsdMicros: bigint };
   disclosure: string;
 };
 
+export const AGENT_ROUTING_POLICY_VERSION = AI_POLICY.agentRouting.policyVersion;
+export function deriveAgentRoutingRequirements(capability: AgentRoutingCapability, inputSchema: string, input: unknown,
+  advanced = false): AgentRoutingRequirementsV1 {
+  if (capability === 'COMPANION_INITIAL' && inputSchema === 'companion.generation.v1') {
+    const parsed = companionGenerationInputSchema.safeParse(input);
+    if (!parsed.success) throw new TypeError('INVALID_AGENT_ROUTING_INPUT');
+    const sourceCount = new Set(parsed.data.passages.map(({ refId }) => refId)).size;
+    return { version: 1, mode: 'SINGLE_STEP', sourceCount, requiresSynthesis: sourceCount >= 2,
+      unresolvedReferent: false, reasoning: advanced ? 'COMPLEX' : 'STANDARD' };
+  }
+  if (capability === 'COMPANION_READ' && inputSchema === 'companion.read.v1') {
+    const parsed = companionReadDecisionInputV1Schema.safeParse(input);
+    if (!parsed.success) throw new TypeError('INVALID_AGENT_ROUTING_INPUT');
+    const sourceRefs = new Set(parsed.data.generation.passages.map(({ refId }) => refId));
+    for (const observation of parsed.data.observations) {
+      if ((observation.capability === 'read_public_roadmap' || observation.capability === 'read_owned_roadmap')
+        && observation.page.status === 'OK') {
+        for (const ref of observation.page.provenance.entityRefs) sourceRefs.add(`${ref.kind}:${ref.id}`);
+      }
+    }
+    const sourceCount = Math.min(32, sourceRefs.size);
+    const composed = parsed.data.phase === 'SYNTHESIZE';
+    return { version: 1, mode: composed ? 'COMPOSED' : 'SINGLE_STEP', sourceCount,
+      requiresSynthesis: composed && sourceCount >= 2,
+      unresolvedReferent: !composed && parsed.data.displayedRefs.length > 1, reasoning: 'STANDARD' };
+  }
+  if (capability === 'OPERATOR' && inputSchema === 'operator.decision.v1' && typeof input === 'object' && input !== null
+    && !Array.isArray(input)) {
+    const sourceRefs = (input as Record<string, unknown>).sourceRefs;
+    if (Array.isArray(sourceRefs) && sourceRefs.length <= 100 && sourceRefs.every((ref) => typeof ref === 'string' && ref.length > 0 && ref.length <= 200)) {
+      const sourceCount = Math.min(32, new Set(sourceRefs).size);
+      return { version: 1, mode: 'SINGLE_STEP', sourceCount, requiresSynthesis: sourceCount >= 2,
+        unresolvedReferent: false, reasoning: 'STANDARD' };
+    }
+  }
+  throw new TypeError('INVALID_AGENT_ROUTING_INPUT');
+}
+
+export function resolveAgentRouting(requirements?: AgentRoutingRequirementsV1): AgentRoutingDecisionV1 {
+  const reason: AgentRoutingDecisionV1['reason'] = requirements?.mode === 'COMPOSED' ? 'COMPOSED'
+    : requirements?.requiresSynthesis && requirements.sourceCount >= 2 ? 'MULTI_SOURCE'
+      : requirements?.unresolvedReferent ? 'ENTITY_RESOLUTION'
+        : requirements?.reasoning === 'COMPLEX' ? 'COMPLEX_REASONING' : 'SINGLE_STEP';
+  return { version: 1, group: reason === 'SINGLE_STEP' ? 'LIGHTWEIGHT' : 'ADVANCED', reason,
+    policyVersion: AGENT_ROUTING_POLICY_VERSION };
+}
+
 type Env = Record<string, string | undefined>;
+const qualificationEnvKeys = [
+  'NEXEDU_AGENT_ROUTING_QUALIFICATION_RUN_ID', 'NEXEDU_AGENT_ROUTING_QUALIFICATION_VERSION',
+  'NEXEDU_AGENT_ROUTING_QUALIFICATION_ACTORS', 'NEXEDU_AGENT_ROUTING_QUALIFICATION_EXPIRES_AT',
+  'NEXEDU_AGENT_ROUTING_QUALIFICATION_MODEL', 'NEXEDU_AGENT_ROUTING_QUALIFICATION_PROJECT_ID',
+] as const;
+
+export function loadAgentRoutingQualification(env: Env = process.env, now = Date.now()): AgentRoutingQualificationConfig | undefined {
+  if (env.NODE_ENV !== 'development') return undefined;
+  const [runId, version, rawActors, expiresAt, rawModel, projectId] = qualificationEnvKeys.map(key => env[key]?.trim());
+  if (!runId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(runId)
+    || !version || !/^[a-z0-9][a-z0-9._:-]{0,119}$/u.test(version)
+    || !rawActors || !expiresAt || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/u.test(expiresAt)
+    || !Number.isFinite(Date.parse(expiresAt)) || Date.parse(expiresAt) <= now
+    || !rawModel || !models.includes(rawModel as GeminiModel)
+    || !projectId || !/^(?:[a-z][a-z0-9-]{4,28}[a-z0-9]|[1-9][0-9]{5,19})$/u.test(projectId)) return undefined;
+  const allowedActors = rawActors.split(',').map(actor => actor.trim());
+  if (allowedActors.length === 0 || allowedActors.length > 100 || allowedActors.some(actor =>
+    !/^[A-Za-z0-9][A-Za-z0-9._@:+-]{0,119}$/u.test(actor)) || new Set(allowedActors).size !== allowedActors.length) return undefined;
+  return { runId, version, allowedActors, expiresAt, model: rawModel as GeminiModel, projectId };
+}
+
 type RuntimeOperatorPolicy = {
   version: string;
   enabled: boolean;
@@ -88,7 +190,8 @@ type RuntimeOperatorPolicy = {
   provider: Omit<typeof AI_POLICY.operator.provider, 'termsVersion'> & { model: string; profileVersion: string; termsVersion: string; disclosure: string; apiKey: string };
 };
 const models = Object.keys(AI_POLICY.geminiModelLimits) as GeminiModel[];
-const candidateKeys = ['projectId', 'displayName', 'apiKeyEnv', 'enabled', 'verified', 'authorized', 'freeTier', 'modelLimits'];
+const legacyModels: readonly GeminiModel[] = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.8-flash'];
+const candidateKeys = ['projectId', 'displayName', 'apiKeyEnv', 'enabled', 'verified', 'authorized', 'freeTier', 'modelLimits', 'agentModelEligibility'];
 const disabledProfile: Omit<ProviderProfile, 'capability' | 'requiredScope'> = {
   enabled: false, configured: false, provider: 'disabled', model: null, projectId: null, apiKey: null, routeVersion: null,
   profileVersion: 'draft-assistance-off-v1', termsVersion: 'draft-assistance-off-v1', policyVersion: 'draft-assistance-off-v1',
@@ -103,10 +206,14 @@ const runtimeKeys = new Set([
   'NEXEDU_COMPANION_ENABLED', 'NEXEDU_COMPANION_PROVIDER', 'NEXEDU_COMPANION_APPROVED_POLICY',
   'NEXEDU_COMPANION_PROVIDER_OPERATION_APPROVED', 'NEXEDU_COMPANION_ALLOWED_ACTORS',
   'NEXEDU_COMPANION_GEMINI_PROJECT_ID', 'NEXEDU_COMPANION_SCRIPTED_MODE_APPROVED',
+  'NEXEDU_AGENT_MODEL_ROUTING_V1_ENABLED',
 ]);
 
 export function invalidAiEnvironmentKeys(env: Env): string[] {
   const invalid = Object.keys(env).filter((key) => env[key] !== undefined && /^NEXEDU_(OPERATOR|COMPANION)_/u.test(key) && !runtimeKeys.has(key));
+  if (qualificationEnvKeys.some(key => env[key] !== undefined) && !loadAgentRoutingQualification(env)) {
+    invalid.push(...qualificationEnvKeys.filter(key => env[key] !== undefined));
+  }
   for (const key of runtimeKeys) {
     const value = env[key]?.trim();
     if (value && /(?:_ENABLED|_APPROVED|_ALLOW_APPLY)$/.test(key) && !['true', 'false'].includes(value)) invalid.push(key);
@@ -135,6 +242,27 @@ function positiveLimits(value: unknown): value is GeminiModelLimits {
       && ((value as Record<string, number>)[key] > 0));
 }
 
+const agentCapabilities: readonly AgentRoutingCapability[] = ['COMPANION_INITIAL', 'COMPANION_READ', 'OPERATOR'];
+function parseAgentModelEligibility(value: unknown): Partial<Record<GeminiModel, AgentModelEligibility>> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return {};
+  const result: Partial<Record<GeminiModel, AgentModelEligibility>> = {};
+  for (const model of models) {
+    const raw = (value as Record<string, unknown>)[model];
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) continue;
+    const entry = raw as Record<string, unknown>;
+    if (Object.keys(entry).some((key) => !['capabilities', 'state', 'qualificationVersion', 'bucketId'].includes(key))
+      || !Array.isArray(entry.capabilities) || entry.capabilities.length === 0 || entry.capabilities.length > agentCapabilities.length
+      || entry.capabilities.some((capability) => !agentCapabilities.includes(capability as AgentRoutingCapability))
+      || new Set(entry.capabilities).size !== entry.capabilities.length
+      || !['DISABLED', 'QUALIFICATION_ONLY', 'ENABLED'].includes(String(entry.state))
+      || typeof entry.qualificationVersion !== 'string' || !/^[a-z0-9][a-z0-9._:-]{0,119}$/u.test(entry.qualificationVersion)
+      || typeof entry.bucketId !== 'string' || !/^[a-z0-9][a-z0-9._:-]{0,63}$/u.test(entry.bucketId)) continue;
+    result[model] = { capabilities: entry.capabilities as AgentRoutingCapability[], state: entry.state as AgentModelEligibility['state'],
+      qualificationVersion: entry.qualificationVersion, bucketId: entry.bucketId };
+  }
+  return result;
+}
+
 function loadGeminiRoute(env: Env): GeminiRoute | undefined {
   const raw = env.NEXEDU_GEMINI_PROJECTS_JSON?.trim();
   if (!raw) return undefined;
@@ -151,32 +279,41 @@ function loadGeminiRoute(env: Env): GeminiRoute | undefined {
     const projectId = typeof project.projectId === 'string' ? project.projectId.trim().toLowerCase() : '';
     const apiKeyEnv = typeof project.apiKeyEnv === 'string' ? project.apiKeyEnv.trim() : '';
     const apiKey = /^GEMINI_API_KEY(?:_[1-9][0-9]*)?$/u.test(apiKeyEnv) ? env[apiKeyEnv]?.trim() ?? '' : '';
-    const rawLimits = project.modelLimits ?? AI_POLICY.geminiModelLimits;
+    const hasExplicitModelLimits = Object.hasOwn(project, 'modelLimits');
+    const rawLimits = hasExplicitModelLimits ? project.modelLimits : AI_POLICY.geminiModelLimits;
     if (!/^(?:[a-z][a-z0-9-]{4,28}[a-z0-9]|[1-9][0-9]{5,19})$/u.test(projectId)
       || !/^GEMINI_API_KEY(?:_[1-9][0-9]*)?$/u.test(apiKeyEnv) || refs.has(apiKeyEnv) || ids.has(projectId)
       || project.enabled === true && !apiKey || typeof project.verified !== 'boolean' || typeof project.authorized !== 'boolean'
       || typeof project.freeTier !== 'boolean' || typeof project.enabled !== 'boolean'
       || Object.keys(project).some((key) => !candidateKeys.includes(key))
       || typeof rawLimits !== 'object' || rawLimits === null || Array.isArray(rawLimits)
-      || !models.every((model) => positiveLimits((rawLimits as Record<string, unknown>)[model]))
-      || Object.keys(rawLimits).length !== models.length) return undefined;
+      || Object.keys(rawLimits).some((model) => !models.includes(model as GeminiModel))
+      || Object.entries(rawLimits).some(([, limits]) => !positiveLimits(limits))) return undefined;
     ids.add(projectId);
     refs.add(apiKeyEnv);
     if (!project.enabled || !project.verified || !project.authorized || !project.freeTier) continue;
     const keyFingerprint = createHash('sha256').update(apiKey).digest('hex');
     if (fingerprints.has(keyFingerprint)) return undefined;
     fingerprints.add(keyFingerprint);
-    projects.push({ projectId, apiKeyEnv, apiKey, keyFingerprint,
-      modelLimits: Object.fromEntries(models.map((model) => {
-        const max = AI_POLICY.geminiModelLimits[model];
-        const value = (rawLimits as Record<string, GeminiModelLimits>)[model]!;
-        return [model, { rpm: Math.min(max.rpm, value.rpm), tpm: Math.min(max.tpm, value.tpm), rpd: Math.min(max.rpd, value.rpd) }];
-      })) as Record<GeminiModel, GeminiModelLimits> });
+    const modelLimits = Object.fromEntries(Object.entries(rawLimits).map(([model, value]) => {
+      const typedModel = model as GeminiModel;
+      const max = AI_POLICY.geminiModelLimits[typedModel];
+      const limits = value as GeminiModelLimits;
+      return [typedModel, { rpm: Math.min(max.rpm, limits.rpm), tpm: Math.min(max.tpm, limits.tpm), rpd: Math.min(max.rpd, limits.rpd) }];
+    })) as Partial<Record<GeminiModel, GeminiModelLimits>>;
+    if (!hasExplicitModelLimits) {
+      for (const model of models) modelLimits[model] ??= AI_POLICY.geminiModelLimits[model];
+    }
+    projects.push({ projectId, apiKeyEnv, apiKey, keyFingerprint, hasExplicitModelLimits, agentModelEligibility: parseAgentModelEligibility(project.agentModelEligibility),
+      modelLimits });
   }
-  if (!projects.length) return { projects, fingerprint: null };
+  if (!projects.length) return { projects, fingerprint: null, routingFingerprint: null };
   const canonical = [...projects].sort((a, b) => a.projectId.localeCompare(b.projectId));
-  const fingerprint = createHash('sha256').update(JSON.stringify({ chain: models, projects: canonical })).digest('hex');
-  return { projects: canonical, fingerprint };
+  const legacyProjects = canonical.map(({ projectId, apiKeyEnv, apiKey, keyFingerprint, modelLimits }) => ({ projectId, apiKeyEnv, apiKey,
+    keyFingerprint, modelLimits: Object.fromEntries(legacyModels.map((model) => [model, modelLimits[model]])) }));
+  const fingerprint = createHash('sha256').update(JSON.stringify({ chain: legacyModels, projects: legacyProjects })).digest('hex');
+  const routingFingerprint = createHash('sha256').update(JSON.stringify({ chain: models, projects: canonical })).digest('hex');
+  return { projects: canonical, fingerprint, routingFingerprint };
 }
 
 function projectsFor(route: GeminiRoute | undefined): Array<GeminiProject | undefined> {
@@ -185,17 +322,24 @@ function projectsFor(route: GeminiRoute | undefined): Array<GeminiProject | unde
 }
 
 function makeProfile(capability: AiCapability, env: Env, route: GeminiRoute | undefined, authorityActive: boolean,
-  operatorPolicy: RuntimeOperatorPolicy, project: GeminiProject | undefined): ProviderProfile {
+  operatorPolicy: RuntimeOperatorPolicy, project: GeminiProject | undefined,
+  routing?: { model: GeminiModel; group: AgentRoutingDecisionV1['group']; reason: AgentRoutingDecisionV1['reason'];
+    agentCapability: AgentRoutingCapability }): ProviderProfile {
   const scope = capability === 'creator-metadata' || capability === 'creator-metadata-titles' ? 'ai:metadata:generate'
     : capability === 'career-intelligence' ? 'ai:career:generate'
       : capability === 'operator-decision' ? 'ai:operator:use' : capability === 'companion-text' ? 'ai:companion:use' : 'ai:draft-assistance:generate';
   if (capability === 'draft-assistance') return { ...disabledProfile, capability, requiredScope: scope };
-  const model = capability === 'operator-decision' ? operatorPolicy.provider.model as GeminiModel
+  const model = routing?.model ?? (capability === 'operator-decision' ? operatorPolicy.provider.model as GeminiModel
     : capability === 'companion-text' ? AI_POLICY.geminiTasks.companion
-      : AI_POLICY.geminiTasks[capability as keyof typeof AI_POLICY.geminiTasks] as GeminiModel | undefined;
+      : AI_POLICY.geminiTasks[capability as keyof typeof AI_POLICY.geminiTasks] as GeminiModel | undefined);
+  const eligibility = routing && model ? project?.agentModelEligibility[model] : undefined;
+  const limits = project && model ? project.modelLimits[model] ?? (!routing && !project.hasExplicitModelLimits
+    ? AI_POLICY.geminiModelLimits[model] : null) : null;
+  const hasRoutingProfile = !routing || Boolean(project?.hasExplicitModelLimits && eligibility
+    && eligibility.capabilities.includes(routing.agentCapability) && limits);
   const hasRedis = Boolean(env.CACHE_REDIS_URL?.trim());
-  const configured = Boolean(project && model && hasRedis);
-  const routeVersion = configured ? route!.fingerprint : null;
+  const configured = Boolean(project && model && hasRedis && limits && hasRoutingProfile);
+  const routeVersion = configured ? routing ? route!.routingFingerprint : route!.fingerprint : null;
   const operatorApproved = operatorPolicy.providerEnabled;
   const companionApproved = env.NODE_ENV === 'development' && env.NEXEDU_COMPANION_ENABLED === 'true'
     && env.NEXEDU_COMPANION_PROVIDER?.trim().toLowerCase() === 'gemini'
@@ -203,7 +347,8 @@ function makeProfile(capability: AiCapability, env: Env, route: GeminiRoute | un
     && env.NEXEDU_COMPANION_PROVIDER_OPERATION_APPROVED === 'true';
   const allowed = capability === 'operator-decision' ? operatorApproved : capability === 'companion-text' ? companionApproved
     : capability === 'career-intelligence' ? env.CAREER_AI_ENABLED === 'true' : true;
-  const enabled = configured && allowed && authorityActive;
+  const routingEnabled = env.NEXEDU_AGENT_MODEL_ROUTING_V1_ENABLED === 'true';
+  const enabled = configured && allowed && authorityActive && (!routing || routingEnabled && eligibility?.state === 'ENABLED');
   const fixedProfile = capability === 'operator-decision' ? operatorPolicy.provider.profileVersion
     : capability === 'companion-text' ? `${AI_POLICY.companion.profileVersion}${routeVersion ? `@${routeVersion.slice(0, 32)}` : ''}`
       : capability === 'career-intelligence' ? AI_POLICY.career.profileVersion
@@ -212,13 +357,14 @@ function makeProfile(capability: AiCapability, env: Env, route: GeminiRoute | un
     : capability === 'companion-text' ? AI_POLICY.companion.termsVersion
       : capability === 'career-intelligence' ? `${AI_POLICY.career.consentTermsVersion}:${routeVersion ?? ''}`
         : fixedProfile;
-  const policyVersion = capability === 'operator-decision' ? operatorPolicy.version
+  const policyVersion = routing ? AGENT_ROUTING_POLICY_VERSION : capability === 'operator-decision' ? operatorPolicy.version
     : capability === 'companion-text' ? AI_POLICY.companion.policyVersion : fixedProfile;
-  const limits = project && model ? project.modelLimits[model] : null;
+  const group = routing ? AI_POLICY.agentRouting.groups[routing.group] : undefined;
   const profile: ProviderProfile = {
-    capability, enabled, configured, provider: configured ? 'gemini' : 'disabled', model: configured ? model! : null,
-    projectId: configured ? project!.projectId : null, apiKey: configured ? project!.apiKey : null, routeVersion,
-    profileVersion: fixedProfile, termsVersion, policyVersion, requiredScope: scope,
+    capability, enabled, configured, provider: configured ? 'gemini' : 'disabled', model: configured || routing ? model! : null,
+    projectId: configured || routing ? project?.projectId ?? null : null, apiKey: configured ? project!.apiKey : null, routeVersion,
+    profileVersion: routing ? capability === 'operator-decision' ? operatorPolicy.provider.profileVersion : routeStrategyProfileVersion(route) : fixedProfile,
+    termsVersion, policyVersion, requiredScope: scope,
     timeoutMs: capability === 'operator-decision' || capability === 'companion-text' ? 90_000
       : capability === 'career-intelligence' ? AI_POLICY.generation.careerTimeoutMs : AI_POLICY.generation.timeoutMs,
     maxPromptBytes: capability === 'operator-decision' ? AI_POLICY.operator.provider.maxProtocolBytes
@@ -227,7 +373,12 @@ function makeProfile(capability: AiCapability, env: Env, route: GeminiRoute | un
     maxInputTokens: capability === 'operator-decision' ? operatorPolicy.provider.maxInputTokens : capability === 'companion-text' ? COMPANION_BOUNDS.inputTokens : 8_000,
     maxOutputTokens: capability === 'companion-text' ? COMPANION_BOUNDS.answerTokens : capability === 'operator-decision' ? operatorPolicy.provider.maxOutputTokens : AI_POLICY.generation.maxOutputTokens,
     limits,
-    pricing: { version: capability === 'career-intelligence' ? 'career-ai-flat-v1' : AI_POLICY.operator.budget.pricingVersion,
+    ...(routing ? { routingGroup: routing.group, routingReason: routing.reason, routingPolicyVersion: AGENT_ROUTING_POLICY_VERSION,
+      routingProfileVersion: group!.profileVersion, approvalVersion: group!.approvalVersion, agentCapability: routing.agentCapability,
+      ...(eligibility ? { eligibilityState: eligibility.state, qualificationVersion: eligibility.qualificationVersion,
+        quotaBucketId: eligibility.bucketId } : {}), agentRoutingEnabled: routingEnabled } : { agentRoutingEnabled: routingEnabled }),
+    thinkingLevel: model ? AI_POLICY.agentRouting.thinkingLevels[model] : undefined,
+    pricing: { version: routing ? group!.pricingVersion : capability === 'career-intelligence' ? 'career-ai-flat-v1' : AI_POLICY.operator.budget.pricingVersion,
       inputMicrosPerMillion: BigInt(AI_POLICY.operator.budget.inputMicrosPerMillion), outputMicrosPerMillion: BigInt(AI_POLICY.operator.budget.outputMicrosPerMillion),
       requestMicros: capability === 'career-intelligence' ? AI_POLICY.career.reservedUsdMicros : 0n,
       actorDailyUsdMicros: capability === 'career-intelligence' ? AI_POLICY.career.actorDailyUsdMicros : BigInt(AI_POLICY.operator.budget.maxActorDailyUsdMicros),
@@ -241,9 +392,14 @@ function makeProfile(capability: AiCapability, env: Env, route: GeminiRoute | un
   return profile;
 }
 
+function routeStrategyProfileVersion(route: GeminiRoute | undefined): string {
+  return `${AI_POLICY.agentRouting.profileVersion}${route?.routingFingerprint ? `@${route.routingFingerprint.slice(0, 32)}` : ''}`;
+}
+
 export function loadAiPolicy(env: Env = process.env, authorityActive = false) {
   const providerDispatchEnabled = env.AI_PROVIDER_DISPATCH_ENABLED === 'true'
     || (env.AI_PROVIDER_DISPATCH_ENABLED === undefined && env.NODE_ENV === 'development');
+  const agentRoutingEnabled = env.NEXEDU_AGENT_MODEL_ROUTING_V1_ENABLED === 'true';
   const route = loadGeminiRoute(env);
   const allowedActors = (value: string | undefined) => value?.trim().split(',').map((item) => item.trim()).filter(Boolean) ?? [];
   const operatorApprovals: readonly string[] = [AI_POLICY.operator.approvalVersion, AI_POLICY.operator.publicGoalCatalog.approvalVersion];
@@ -268,15 +424,17 @@ export function loadAiPolicy(env: Env = process.env, authorityActive = false) {
     && env.NEXEDU_OPERATOR_PROVIDER_OPERATION_APPROVED === 'true');
   let operatorProfileVersion: string = operatorProviderMeta.profileVersion;
   if (operatorProviderEnabled && route?.fingerprint) {
-    const bindingPayload = { id: 'gemini', model: operatorProviderMeta.model, terms: operatorProviderMeta.termsVersion,
+    const bindingPayload = { id: 'gemini', model: agentRoutingEnabled ? AI_POLICY.agentRouting.policyVersion : operatorProviderMeta.model,
+      terms: operatorProviderMeta.termsVersion,
       disclosure: operatorProviderMeta.disclosure, bound: AI_POLICY.operator.provider.inputTokenBoundVersion,
       input: AI_POLICY.operator.provider.maxInputTokens, output: AI_POLICY.operator.provider.maxOutputTokens,
       protocolBytes: AI_POLICY.operator.provider.maxProtocolBytes, budget: AI_POLICY.operator.budget,
-      geminiRouteFingerprint: route.fingerprint,
+      geminiRouteFingerprint: agentRoutingEnabled ? route.routingFingerprint : route.fingerprint,
       ...(publicGoalCatalog ? { approval: AI_POLICY.operator.publicGoalCatalog.approvalVersion,
         policy: AI_POLICY.operator.publicGoalCatalog.policyVersion, purpose: AI_POLICY.operator.publicGoalCatalog.purpose,
         operatorVersion: AI_POLICY.operator.version, manifestVersion: AI_POLICY.operator.manifestVersion } : {}) };
-    operatorProfileVersion = `${operatorProviderMeta.profileVersion}@${createHash('sha256').update(JSON.stringify(bindingPayload)).digest('hex').slice(0, 32)}`;
+    operatorProfileVersion = `${agentRoutingEnabled ? AI_POLICY.agentRouting.profileVersion : operatorProviderMeta.profileVersion}`
+      + `@${createHash('sha256').update(JSON.stringify(bindingPayload)).digest('hex').slice(0, 32)}`;
   }
   const operatorPolicy = { ...AI_POLICY.operator, enabled: operatorEnabled,
     allowApply: operatorEnabled && env.NEXEDU_OPERATOR_ALLOW_APPLY === 'true',
@@ -295,13 +453,31 @@ export function loadAiPolicy(env: Env = process.env, authorityActive = false) {
   const capabilityCandidates = Object.fromEntries(capabilities.map((capability) => [capability,
     projectsFor(route).map((project) => makeProfile(capability, env, route,
       authorityActive && providerDispatchEnabled, operatorPolicy, project))])) as Record<AiCapability, ProviderProfile[]>;
-  const companionProfileVersion = capabilityCandidates['companion-text'][0]?.profileVersion ?? AI_POLICY.companion.profileVersion;
+  const routedProfiles = (capability: AiCapability, agentCapability: AgentRoutingCapability,
+    group: AgentRoutingDecisionV1['group']) => (AI_POLICY.agentRouting.groups[group].models as readonly GeminiModel[])
+      .flatMap((model) => projectsFor(route).map((project) => makeProfile(capability, env, route,
+        authorityActive && providerDispatchEnabled, operatorPolicy, project,
+        { model, group, reason: group === 'LIGHTWEIGHT' ? 'SINGLE_STEP' : 'COMPLEX_REASONING', agentCapability })));
+  const agentRoutingCandidates: Record<AgentRoutingCapability, Record<AgentRoutingDecisionV1['group'], ProviderProfile[]>> = {
+    COMPANION_INITIAL: { LIGHTWEIGHT: routedProfiles('companion-text', 'COMPANION_INITIAL', 'LIGHTWEIGHT'),
+      ADVANCED: routedProfiles('companion-text', 'COMPANION_INITIAL', 'ADVANCED') },
+    COMPANION_READ: { LIGHTWEIGHT: routedProfiles('companion-text', 'COMPANION_READ', 'LIGHTWEIGHT'),
+      ADVANCED: routedProfiles('companion-text', 'COMPANION_READ', 'ADVANCED') },
+    OPERATOR: { LIGHTWEIGHT: routedProfiles('operator-decision', 'OPERATOR', 'LIGHTWEIGHT'),
+      ADVANCED: routedProfiles('operator-decision', 'OPERATOR', 'ADVANCED') },
+  };
+  const agentRouteVersion = route?.routingFingerprint ? `@${route.routingFingerprint.slice(0, 32)}` : '';
+  const companionProfileVersion = agentRoutingEnabled ? `${AI_POLICY.agentRouting.profileVersion}${agentRouteVersion}`
+    : capabilityCandidates['companion-text'][0]?.profileVersion ?? AI_POLICY.companion.profileVersion;
   return {
     operator: operatorPolicy,
     companion: { ...AI_POLICY.companion, enabled: companionProviderEnabled, profileVersion: companionProfileVersion,
       mode: companionProviderEnabled ? 'GEMINI' : 'OFF', allowedActors: allowedActors(env.NEXEDU_COMPANION_ALLOWED_ACTORS),
-      providerEnabled: companionProviderEnabled },
+      providerEnabled: companionProviderEnabled, agentRoutingEnabled },
     profiles: capabilities.map((capability) => capabilityCandidates[capability][0]!), capabilityCandidates,
+    agentRouting: { enabled: agentRoutingEnabled, policyVersion: AGENT_ROUTING_POLICY_VERSION,
+      profileVersion: AI_POLICY.agentRouting.profileVersion, qualification: loadAgentRoutingQualification(env) },
+    agentRoutingCandidates,
   };
 }
 

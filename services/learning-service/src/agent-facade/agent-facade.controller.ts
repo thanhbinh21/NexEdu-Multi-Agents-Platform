@@ -42,8 +42,17 @@ import {
   startOperatorTaskInputSchema,
   type ApiResponse,
   type OwnerAdmission,
+  AGENT_RUNTIME_ERROR_MESSAGES,
   ownerControlAckSchema,
   ownerInvalidateRequestSchema,
+  agentRuntimeErrorReasonSchema,
+  aiPendingActionV1Schema,
+  companionConversationViewSchema,
+  companionTurnViewSchema,
+  personalRoadmapCloneProposalViewSchema,
+  type AiPendingActionV1,
+  type CompanionConversationView,
+  type CompanionTurnView,
 } from '@lms/types';
 import { AgentAccountGuard } from '../auth/active-account.guard.js';
 import { readHeaderValue, type Request, type Response } from '../common/http.js';
@@ -86,12 +95,14 @@ const operatorControlContextSchema = z.object({
 function handleFacadeError(error: unknown, traceId: string): never {
   if (error instanceof HttpException) throw error;
   if (error instanceof AgentAiClientError) {
+    const parsedReason = agentRuntimeErrorReasonSchema.safeParse(error.code);
+    const reason = parsedReason.success ? parsedReason.data : 'UNAVAILABLE';
     throw new HttpException(
       {
         success: false,
         code: error.statusCode,
-        message: 'Dịch vụ Agent không thể hoàn tất yêu cầu.',
-        data: { reason: error.code },
+        message: AGENT_RUNTIME_ERROR_MESSAGES[reason].message,
+        data: { reason },
         trace_id: traceId,
       },
       error.statusCode,
@@ -443,6 +454,57 @@ export class LearningCompanionFacadeController {
     private readonly owners: AgentOwnerService,
   ) {}
 
+  private async projectNativeClonePendingAction(actor: FacadeActor, conversationId: string, turn: CompanionTurnView): Promise<CompanionTurnView> {
+    try {
+      const ownerView = await this.owners.findCloneProposalForTurn(actor, turn.turnId);
+      if (!ownerView) return turn;
+      const parsed = personalRoadmapCloneProposalViewSchema.safeParse(ownerView);
+      if (!parsed.success) return turn;
+      const proposal = parsed.data;
+      if (proposal.originatingTurnId !== turn.turnId || !proposal.sourceRoadmapId || !proposal.sourceFingerprint) return turn;
+
+      const targetRefs: AiPendingActionV1['targetRefs'] = [
+        { kind: 'PUBLIC_ROADMAP', id: proposal.sourceRoadmapId, fingerprint: proposal.sourceFingerprint },
+      ];
+      let state: AiPendingActionV1['state'];
+      let commandId: string | undefined;
+      let verification: AiPendingActionV1['verification'];
+      if (proposal.status === 'READY' && proposal.previewStatus === 'CURRENT' && proposal.preview) {
+        state = 'WAITING_CONFIRMATION';
+      } else if (proposal.status === 'CONFIRMED' && proposal.receipt.status === 'COMMITTED') {
+        state = proposal.readback?.kind === 'COMPLETE' ? 'COMPLETED'
+          : proposal.readback?.kind === 'APPLIED_THEN_CHANGED' ? 'PARTIAL' : 'UNKNOWN';
+        commandId = proposal.receipt.ack.commandId;
+        targetRefs.push({ kind: 'MY_ROADMAP', id: proposal.receipt.ack.planId, revision: proposal.receipt.ack.revision });
+        verification = { status: state === 'COMPLETED' ? 'VERIFIED' : state === 'PARTIAL' ? 'APPLIED_THEN_CHANGED' : 'APPLIED_UNVERIFIED',
+          receiptRef: proposal.receipt.ack.commandId, appliedRevision: proposal.receipt.ack.revision };
+      } else if (proposal.status === 'CANCELLED') {
+        state = 'CANCELLED';
+      } else if (proposal.status === 'EXPIRED') {
+        state = 'EXPIRED';
+      } else {
+        state = 'UNKNOWN';
+        verification = { status: 'UNKNOWN' };
+      }
+      const pendingAction = aiPendingActionV1Schema.safeParse({
+        version: 1, lane: 'NATIVE_CLONE', operation: 'CLONE', origin: { conversationId, turnId: turn.turnId },
+        targetRefs, expiresAt: proposal.expiresAt, state, proposalId: proposal.proposalId, proposalRequestId: turn.turnId,
+        sourceRoadmapId: proposal.sourceRoadmapId, sourceFingerprint: proposal.sourceFingerprint,
+        ...(proposal.preview?.previewHash ? { previewHash: proposal.preview.previewHash } : {}),
+        ...(commandId ? { commandId } : {}), ...(verification ? { verification } : {}),
+      });
+      return pendingAction.success ? companionTurnViewSchema.parse({ ...turn, pendingAction: pendingAction.data }) : turn;
+    } catch {
+      // Keep the AI turn available when the Owner is temporarily unavailable. Omission does not mean no proposal exists.
+      return turn;
+    }
+  }
+
+  private async projectConversationCloneActions(actor: FacadeActor, conversation: CompanionConversationView): Promise<CompanionConversationView> {
+    const turns = await Promise.all(conversation.turns.map((turn) => this.projectNativeClonePendingAction(actor, conversation.conversationId, turn)));
+    return companionConversationViewSchema.parse({ ...conversation, turns });
+  }
+
   @Post('contexts/resolve')
   @Header('Cache-Control', 'private, no-store')
   async resolveContexts(@Req() req: Request, @Res() res: Response, @Body() body: unknown) {
@@ -541,7 +603,7 @@ export class LearningCompanionFacadeController {
       if (cursor) query.set('cursor', cursor);
       if (limit) query.set('limit', limit);
       const queryStr = query.toString() ? `?${query.toString()}` : '';
-      const data = await this.ai.request({
+      const raw = await this.ai.request({
         method: 'GET',
         path: `/internal/learning-companion/conversations/${encodeURIComponent(parsedId)}${queryStr}`,
         requestId: parsedId,
@@ -549,6 +611,8 @@ export class LearningCompanionFacadeController {
         scope: 'ai:companion:use',
         actor,
       });
+      const parsed = companionConversationViewSchema.safeParse(raw);
+      const data = parsed.success ? await this.projectConversationCloneActions(actor, parsed.data) : raw;
       return res.status(200).json({ success: true, code: 200, message: 'Companion conversation loaded', data, trace_id: actor.traceId });
     } catch (error) {
       return handleFacadeError(error, actor.traceId);
@@ -618,7 +682,7 @@ export class LearningCompanionFacadeController {
     try {
       const parsedConvId = z.string().uuid().parse(conversationId);
       const parsedTurnId = z.string().uuid().parse(turnId);
-      const data = await this.ai.request({
+      const raw = await this.ai.request({
         method: 'GET',
         path: `/internal/learning-companion/conversations/${encodeURIComponent(parsedConvId)}/turns/${encodeURIComponent(parsedTurnId)}`,
         requestId: parsedTurnId,
@@ -626,6 +690,8 @@ export class LearningCompanionFacadeController {
         scope: 'ai:companion:use',
         actor,
       });
+      const parsed = companionTurnViewSchema.safeParse(raw);
+      const data = parsed.success ? await this.projectNativeClonePendingAction(actor, parsedConvId, parsed.data) : raw;
       return res.status(200).json({ success: true, code: 200, message: 'Companion turn loaded', data, trace_id: actor.traceId });
     } catch (error) {
       return handleFacadeError(error, actor.traceId);

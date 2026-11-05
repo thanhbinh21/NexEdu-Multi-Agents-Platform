@@ -1,9 +1,12 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { companionGenerationResultSchema, type AiCapabilityRequest } from '@lms/types';
 import { AiCapabilityError } from '../../src/capabilities/ai-capability.service.js';
 import { AiProviderRegistry } from '../../src/infrastructure/llm/provider-registry.js';
-import { AiCompanionProvider, deriveCompanionCapabilityRequestId, deriveCompanionReadRequestId } from '../../src/learning-companion/providers/ai-companion.provider.js';
+import { AiCompanionProvider, companionAdvancedRequestArgsSchema, deriveCompanionCapabilityRequestId, deriveCompanionReadRequestId } from '../../src/learning-companion/providers/ai-companion.provider.js';
+import { deriveAgentRoutingRequirements, resolveAgentRouting } from '../../src/agent-core/policies/ai-policy.js';
 import { normalizeCompanionReadProviderAnswer } from '../../src/agent-core/tools/capability-definitions.js';
+
+afterEach(() => vi.unstubAllEnvs());
 
 const request: AiCapabilityRequest = {
   requestId: '80ca9a0c-3f03-4e08-aea8-ece79f82ab10',
@@ -22,6 +25,56 @@ const request: AiCapabilityRequest = {
 };
 
 describe('Companion Gemini tool routing', () => {
+  it('attaches only the server run id for an allowlisted verified actor', async () => {
+    vi.stubEnv('NODE_ENV', 'development');
+    vi.stubEnv('NEXEDU_AGENT_ROUTING_QUALIFICATION_RUN_ID', 'b3a09166-ae65-4ea3-9278-768e0ca091e4');
+    vi.stubEnv('NEXEDU_AGENT_ROUTING_QUALIFICATION_VERSION', 'wr3-fixture-v1');
+    vi.stubEnv('NEXEDU_AGENT_ROUTING_QUALIFICATION_ACTORS', 'learner-1');
+    vi.stubEnv('NEXEDU_AGENT_ROUTING_QUALIFICATION_EXPIRES_AT', '2099-01-01T00:00:00.000Z');
+    vi.stubEnv('NEXEDU_AGENT_ROUTING_QUALIFICATION_MODEL', 'gemini-3.6-flash');
+    vi.stubEnv('NEXEDU_AGENT_ROUTING_QUALIFICATION_PROJECT_ID', 'project-a');
+    const profile = { enabled: false, profileVersion: 'profile-v1', termsVersion: 'terms-v1', maxOutputTokens: 1000, agentRoutingEnabled: true };
+    const captured: unknown[] = [];
+    const assertCapabilityAvailable = vi.fn();
+    const provider = new AiCompanionProvider({
+      getCapabilityProfile: async () => profile,
+      getCapabilityRequest: async () => { throw new AiCapabilityError('NOT_FOUND'); },
+      assertCapabilityAvailable,
+      submitCapability: async (_caller: string, value: unknown) => {
+        captured.push(value);
+        throw new AiCapabilityError('UNAVAILABLE');
+      },
+    } as any);
+    const turnId = '528253b1-4717-4ff3-b460-bf21c3f58a22';
+    const context = { actorId: 'learner-1', conversationId: turnId, turnId,
+      requestId: deriveCompanionCapabilityRequestId('learner-1', turnId), turnRevision: 1 };
+
+    await expect(provider.generateCompanionAnswer(request.input as any, new AbortController().signal, undefined, context))
+      .rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    expect(assertCapabilityAvailable).not.toHaveBeenCalled();
+    expect((captured[0] as any).routingQualificationV1).toEqual({ version: 1, runId: 'b3a09166-ae65-4ea3-9278-768e0ca091e4' });
+  });
+
+  it('offers REQUEST_ADVANCED only to a v1 Lightweight initial decision', () => {
+    const registry = new AiProviderRegistry();
+    const lightweightRequirements = deriveAgentRoutingRequirements('COMPANION_INITIAL', 'companion.generation.v1', request.input);
+    const lightweight = registry.prepare({ ...request, routingRequirements: lightweightRequirements }, {
+      model: 'gemini-3.5-flash-lite', maxOutputTokens: 1000, maxPromptBytes: 24_000, maxInputTokens: 12_000,
+    } as any);
+    const body = JSON.parse(lightweight.generationBody);
+    expect(body.toolConfig.functionCallingConfig.allowedFunctionNames).toContain('request_advanced');
+    const declaration = body.tools[0].functionDeclarations.find((item: { name: string }) => item.name === 'request_advanced');
+    expect(declaration.parameters).toEqual({ type: 'object', properties: {
+      reason: { type: 'string', enum: ['MULTI_CONSTRAINT_REASONING'] },
+    }, required: ['reason'] });
+
+    const advancedRequirements = deriveAgentRoutingRequirements('COMPANION_INITIAL', 'companion.generation.v1', request.input, true);
+    const advanced = registry.prepare({ ...request, routingRequirements: advancedRequirements }, {
+      model: 'gemini-3.8-flash', maxOutputTokens: 1000, maxPromptBytes: 24_000, maxInputTokens: 12_000,
+    } as any);
+    expect(JSON.parse(advanced.generationBody).toolConfig.functionCallingConfig.allowedFunctionNames).not.toContain('request_advanced');
+  });
+
   it('prepares the typed read decision with only the server-approved read tools', () => {
     const input = {
       version: 1 as const, phase: 'DECIDE' as const,
@@ -257,6 +310,50 @@ describe('Companion Gemini tool routing', () => {
     expect(capabilities.submitCapability).toHaveBeenCalledOnce();
   });
 
+  it('records bounded routing requirements and returns REQUEST_ADVANCED as a strict control result', async () => {
+    const turnId = '80ca9a0c-3f03-4e08-aea8-ece79f82ab10';
+    const capabilities = {
+      getCapabilityProfile: vi.fn(async () => ({ enabled: true, agentRoutingEnabled: true, profileVersion: 'profile-v1',
+        termsVersion: 'terms-v1', maxOutputTokens: 1000, model: 'gemini-3.5-flash-lite' })),
+      submitCapability: vi.fn(async (_caller: string, _routedRequest: unknown) => ({
+        status: 'SETTLED', usage: { inputTokens: 42, outputTokens: 6 }, result: {
+          functionCall: { name: 'request_advanced', args: { reason: 'MULTI_CONSTRAINT_REASONING' } },
+          model: 'gemini-3.5-flash-lite', projectId: 'fixture-project',
+        },
+      })),
+    };
+    const provider = new AiCompanionProvider(capabilities as any);
+    expect(companionAdvancedRequestArgsSchema.safeParse({ reason: 'MULTI_CONSTRAINT_REASONING' }).success).toBe(true);
+    expect(resolveAgentRouting(deriveAgentRoutingRequirements('COMPANION_INITIAL', 'companion.generation.v1', request.input)))
+      .toMatchObject({ group: 'LIGHTWEIGHT' });
+    const result = await provider.generateCompanionAnswer(request.input as any, new AbortController().signal, undefined, {
+      actorId: 'learner-1', conversationId: 'f395a798-da34-4623-801c-6eca4166183c', turnId,
+      requestId: deriveCompanionCapabilityRequestId('learner-1', turnId), turnRevision: 1,
+    });
+
+    expect(result).toMatchObject({ kind: 'REQUEST_ADVANCED', reason: 'MULTI_CONSTRAINT_REASONING',
+      usage: { inputTokens: 42, outputTokens: 6 }, dispatch: { provider: 'gemini', state: 'SENT' } });
+    const submitted = capabilities.submitCapability.mock.calls[0]?.[1] as AiCapabilityRequest;
+    expect(submitted.routingRequirements).toEqual(deriveAgentRoutingRequirements('COMPANION_INITIAL', 'companion.generation.v1', submitted.input));
+  });
+
+  it('rejects extra fields in the REQUEST_ADVANCED tool arguments', async () => {
+    const turnId = '80ca9a0c-3f03-4e08-aea8-ece79f82ab10';
+    const capabilities = {
+      getCapabilityProfile: async () => ({ enabled: true, agentRoutingEnabled: true, profileVersion: 'profile-v1',
+        termsVersion: 'terms-v1', maxOutputTokens: 1000, model: 'gemini-3.5-flash-lite' }),
+      submitCapability: async () => ({ status: 'SETTLED', usage: { inputTokens: 42, outputTokens: 6 }, result: {
+        functionCall: { name: 'request_advanced', args: { reason: 'MULTI_CONSTRAINT_REASONING', note: 'ignored fields are rejected' } },
+        model: 'gemini-3.5-flash-lite', projectId: 'fixture-project',
+      } }),
+    };
+
+    await expect(new AiCompanionProvider(capabilities as any).generateCompanionAnswer(request.input as any,
+      new AbortController().signal, undefined, { actorId: 'learner-1', conversationId: 'f395a798-da34-4623-801c-6eca4166183c',
+        turnId, requestId: deriveCompanionCapabilityRequestId('learner-1', turnId), turnRevision: 1 }))
+      .rejects.toMatchObject({ code: 'PROVIDER_RESPONSE_INVALID' });
+  });
+
   it('continues to decode a stored flattened read call', async () => {
     const turnId = '80ca9a0c-3f03-4e08-aea8-ece79f82ab10';
     const capabilities = {
@@ -303,8 +400,8 @@ describe('Companion Gemini tool routing', () => {
     };
     const decision = { kind: 'READ' as const, calls: [{ name: 'search_public_roadmaps' as const, args: { query: 'Java', limit: 8 } }] };
     const capabilities = {
-      getCapabilityProfile: async () => ({ enabled: true, profileVersion: 'profile-v1', termsVersion: 'terms-v1', maxOutputTokens: 1000, model: 'gemini-3.5-flash-lite' }),
-      submitCapability: vi.fn(async () => ({ status: 'SETTLED', usage: { inputTokens: 42, outputTokens: 6 }, result: {
+      getCapabilityProfile: async () => ({ enabled: true, agentRoutingEnabled: true, profileVersion: 'profile-v1', termsVersion: 'terms-v1', maxOutputTokens: 1000, model: 'gemini-3.5-flash-lite' }),
+      submitCapability: vi.fn(async (_caller: string, _routedRequest: unknown) => ({ status: 'SETTLED', usage: { inputTokens: 42, outputTokens: 6 }, result: {
         decision, model: 'gemini-3.5-flash-lite', projectId: 'fixture-project',
       } })),
     };
@@ -317,6 +414,8 @@ describe('Companion Gemini tool routing', () => {
     expect(result.decision).toEqual(decision);
     expect(result.dispatch).toMatchObject({ provider: 'gemini', state: 'SENT' });
     expect(capabilities.submitCapability).toHaveBeenCalledOnce();
+    const submitted = capabilities.submitCapability.mock.calls[0]?.[1] as AiCapabilityRequest;
+    expect(submitted.routingRequirements).toEqual(deriveAgentRoutingRequirements('COMPANION_READ', 'companion.read.v1', submitted.input));
   });
 
   it.each([

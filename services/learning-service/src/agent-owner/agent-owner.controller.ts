@@ -8,6 +8,8 @@ import {
   ownerPrepareRequestSchema,
   ownerResolveContextRequestSchema,
   ownerTaskLocatorSchema,
+  agentOwnedRoadmapReadQueryV1Schema,
+  agentRoadmapDetailQueryV1Schema,
   ownerWriterPermitActivationRequestSchema,
   ownerWriterPermitRenewRequestSchema,
   ownerWriterPermitRevokeRequestSchema,
@@ -166,17 +168,17 @@ export class AgentOwnerController {
   @Post('roadmaps/query') @Header('Cache-Control', 'private, no-store')
   @ServiceScopes('agent-owner:context') @ServicePurpose('agent-owner:context') @InternalScopes('agent-owner:context')
   queryRoadmaps(@Req() req: AgentOwnerRequest, @Res() res: Response, @Body() raw: unknown) {
-    const input = z.object({ actorId: z.string().min(1).max(120) }).parse(this.boundedBody(raw));
+    const input = z.object({ actorId: z.string().min(1).max(120), query: agentOwnedRoadmapReadQueryV1Schema.optional() }).strict().parse(this.boundedBody(raw));
     const actor: TaskActor = { userId: input.actorId, userRole: 'learner', traceId: readHeaderValue(req.headers['x-trace-id']) };
-    return this.run(req, res, 200, () => this.owners.queryUserRoadmaps(actor));
+    return this.run(req, res, 200, () => this.owners.queryUserRoadmaps(actor, input.query));
   }
 
   @Post('roadmaps/detail') @Header('Cache-Control', 'private, no-store')
   @ServiceScopes('agent-owner:context') @ServicePurpose('agent-owner:context') @InternalScopes('agent-owner:context')
   getRoadmapDetail(@Req() req: AgentOwnerRequest, @Res() res: Response, @Body() raw: unknown) {
-    const input = z.object({ actorId: z.string().min(1).max(120), roadmapId: z.string().uuid() }).parse(this.boundedBody(raw));
+    const input = z.object({ actorId: z.string().min(1).max(120), roadmapId: z.string().uuid(), query: agentRoadmapDetailQueryV1Schema.optional() }).strict().parse(this.boundedBody(raw));
     const actor: TaskActor = { userId: input.actorId, userRole: 'learner', traceId: readHeaderValue(req.headers['x-trace-id']) };
-    return this.run(req, res, 200, () => this.owners.getRoadmapDetail(actor, input.roadmapId));
+    return this.run(req, res, 200, () => this.owners.getRoadmapDetail(actor, input.roadmapId, input.query));
   }
 
   @Post('roadmap-proposals/:turnId/cancel') @Header('Cache-Control', 'private, no-store')

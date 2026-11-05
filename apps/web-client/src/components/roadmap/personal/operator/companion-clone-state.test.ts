@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canRestoreCloneProposalCommand, classifyCloneFailure, cloneProposalResolution, cloneReadbackMatches, companionClonePersistenceMessage, conversationAfterCloneCancellation, hasActiveCompanionClone, isCompanionAssent, isTerminalCloneProposalStatus, parseCloneProposalView, readCompanionCloneFlows, serializeCompanionCloneFlows } from './companion-clone-state';
+import { canClearClonePreviewMarker, canRestoreCloneProposalCommand, classifyCloneFailure, classifyCloneProposalLookup, cloneFlowFromPendingAction, cloneProposalResolution, cloneReadbackMatches, companionClonePersistenceMessage, conversationAfterCloneCancellation, hasActiveCompanionClone, isCompanionAssent, isSafeCloneProposalAbsence, isTerminalCloneProposalStatus, parseCloneProposalView, readCompanionCloneFlows, restoreCloneProposalPreview, serializeCompanionCloneFlows, shouldIgnoreCloneProposalView } from './companion-clone-state';
 
 const command = {
   commandId: '00000000-0000-4000-8000-000000000004',
@@ -12,6 +12,54 @@ const command = {
 };
 
 describe('companion clone recovery state', () => {
+  it('keeps changed or unavailable owner readback unverified and checks the receipt revision', () => {
+    const proposal = { proposalId: command.proposalId, expiresAt: '2026-11-02T12:00:00.000Z', status: 'CONFIRMED' as const,
+      planId: '00000000-0000-4000-8000-000000000099', receipt: { status: 'COMMITTED' as const,
+        ack: { commandId: command.commandId, planId: '00000000-0000-4000-8000-000000000099', revision: 1, replayed: false } } };
+    expect(cloneProposalResolution({ ...proposal, readback: { kind: 'APPLIED_THEN_CHANGED', committedRevision: 1, currentRevision: 2 } })).toBe('UNKNOWN');
+    expect(cloneProposalResolution({ ...proposal, readback: { kind: 'UNKNOWN', committedRevision: 1 } })).toBe('UNKNOWN');
+    expect(cloneReadbackMatches({ id: proposal.planId, title: command.title, sourceRoadmapId: command.sourceRoadmapId,
+      revision: 2, status: 'ACTIVE' }, { planId: proposal.planId, sourceRoadmapId: command.sourceRoadmapId, revision: 1 })).toBe(false);
+  });
+  it('treats the server pending-action as an actor-bound locator, never as confirmation', () => {
+    const conversationId = '00000000-0000-4000-8000-000000000001';
+    const turnId = command.commandId;
+    const action = {
+      version: 1 as const, lane: 'NATIVE_CLONE' as const, operation: 'CLONE' as const,
+      origin: { conversationId, turnId }, targetRefs: [], expiresAt: '2026-11-02T12:00:00.000Z', state: 'WAITING_CONFIRMATION' as const,
+      proposalId: command.proposalId, proposalRequestId: turnId, sourceRoadmapId: command.sourceRoadmapId,
+      sourceFingerprint: command.sourceFingerprint,
+    };
+
+    expect(cloneFlowFromPendingAction(action, conversationId, turnId)).toEqual({
+      kind: 'PENDING', status: 'UNKNOWN', lookupOnly: true, proposalId: command.proposalId,
+      commandId: turnId, sourceRoadmapId: command.sourceRoadmapId, sourceFingerprint: command.sourceFingerprint,
+    });
+    expect(cloneFlowFromPendingAction(action, '00000000-0000-4000-8000-000000000002', turnId)).toBeNull();
+    expect(cloneFlowFromPendingAction({ ...action, proposalRequestId: '00000000-0000-4000-8000-000000000099' }, conversationId, turnId)).toBeNull();
+  });
+
+  it('treats only a by-turn 404 as proof that no Owner proposal exists', () => {
+    const absent = classifyCloneProposalLookup({ success: false, code: 404, data: null }, true);
+    expect(absent).toEqual({ kind: 'ABSENT' });
+    expect(classifyCloneProposalLookup({ success: false, code: 503, data: null }, true)).toEqual({ kind: 'UNKNOWN' });
+    expect(classifyCloneProposalLookup({ success: false, code: 404, data: null }, false)).toEqual({ kind: 'UNKNOWN' });
+    expect(isSafeCloneProposalAbsence(absent, false, false)).toBe(true);
+    expect(isSafeCloneProposalAbsence(absent, true, false)).toBe(false);
+    expect(isSafeCloneProposalAbsence(absent, false, true)).toBe(false);
+  });
+
+  it('clears only a matching pre-preview marker after allowlisted no-effect rejection has settled', () => {
+    for (const code of [400, 401, 403, 404, 413]) {
+      expect(canClearClonePreviewMarker(code, true, false)).toBe(true);
+    }
+    for (const code of [409, 422, 500, 503]) {
+      expect(canClearClonePreviewMarker(code, true, false)).toBe(false);
+    }
+    expect(canClearClonePreviewMarker(400, false, false)).toBe(false);
+    expect(canClearClonePreviewMarker(400, true, true)).toBe(false);
+  });
+
   it('describes a verified receipt as saved while pending proposals remain unsaved', () => {
     expect(companionClonePersistenceMessage({ kind: 'RECEIPT', planId: 'plan-1', title: command.title,
       commandId: command.commandId, sourceRoadmapId: command.sourceRoadmapId, sourceTitle: 'Backend', itemCount: 8, groupCount: 2, command })).toBe('Đã lưu và xác minh bản sao trong My Roadmap.');
@@ -26,7 +74,7 @@ describe('companion clone recovery state', () => {
     expect(isCompanionAssent('Đồng ý sau khi đã hủy')).toBe(false);
     expect(isCompanionAssent('Đổi sang React')).toBe(false);
   });
-  it('round-trips the exact pending command so recovery reuses its id and payload', async () => {
+  it('persists only actor-scoped proposal locators and leaves recovery unverified', () => {
     const flows = {
       '00000000-0000-4000-8000-000000000003': {
         kind: 'PENDING' as const,
@@ -34,11 +82,36 @@ describe('companion clone recovery state', () => {
         sourceTitle: 'Backend',
         groupCount: 2,
         itemCount: 8,
+        sourceRoadmapId: command.sourceRoadmapId,
+        sourceFingerprint: command.sourceFingerprint,
+        proposalId: command.proposalId,
+        commandId: command.commandId,
         command,
       },
     };
     const saved = serializeCompanionCloneFlows(flows);
-    expect(readCompanionCloneFlows(saved)).toEqual(flows);
+    expect(saved).not.toContain(command.title);
+    expect(saved).not.toContain('selectedChoices');
+    expect(saved).not.toContain(command.sourceFingerprint);
+    expect(readCompanionCloneFlows(saved)).toEqual({
+      '00000000-0000-4000-8000-000000000003': {
+        kind: 'PENDING', status: 'UNKNOWN', proposalId: command.proposalId,
+        sourceRoadmapId: command.sourceRoadmapId, commandId: command.commandId, lookupOnly: true,
+      },
+    });
+  });
+
+  it('lets a matching Owner commit supersede a local cancelled hint but ignores stale READY reads', () => {
+    const cancelled = { kind: 'PENDING' as const, status: 'CANCELLED' as const, sourceTitle: 'Backend',
+      proposalId: command.proposalId, sourceRoadmapId: command.sourceRoadmapId, commandId: command.commandId };
+    const base = { proposalId: command.proposalId, expiresAt: '2026-11-02T12:00:00.000Z', originatingTurnId: command.commandId };
+    const ready = parseCloneProposalView({ ...base, status: 'READY' })!;
+    const committed = parseCloneProposalView({ ...base, status: 'CONFIRMED', planId: '00000000-0000-4000-8000-000000000006', receipt: {
+      status: 'COMMITTED', ack: { planId: '00000000-0000-4000-8000-000000000006', revision: 1, commandId: command.commandId, replayed: false },
+    } })!;
+
+    expect(shouldIgnoreCloneProposalView(cancelled, ready)).toBe(true);
+    expect(shouldIgnoreCloneProposalView(cancelled, committed)).toBe(false);
   });
 
   it('restores only the exact saved command when Owner still reports its proposal READY', () => {
@@ -49,10 +122,39 @@ describe('companion clone recovery state', () => {
       expiresAt: '2026-11-02T12:00:00.000Z', originatingTurnId: turnId })!;
 
     expect(canRestoreCloneProposalCommand(flow, proposal, turnId)).toBe(true);
+    expect(canRestoreCloneProposalCommand(flow, { ...proposal, previewStatus: 'STALE' }, turnId)).toBe(false);
+    expect(canRestoreCloneProposalCommand(flow, { ...proposal, previewStatus: 'UNAVAILABLE' }, turnId)).toBe(false);
     expect(canRestoreCloneProposalCommand(flow, { ...proposal, originatingTurnId: undefined }, turnId)).toBe(false);
     expect(canRestoreCloneProposalCommand(flow, { ...proposal, proposalId: '00000000-0000-4000-8000-000000000099' }, turnId)).toBe(false);
     expect(canRestoreCloneProposalCommand({ ...flow, command: { ...command, commandId: '00000000-0000-4000-8000-000000000099' } }, proposal, turnId)).toBe(false);
     expect(canRestoreCloneProposalCommand({ ...flow, sourceRoadmapId: 'roadmap.react' }, proposal, turnId)).toBe(false);
+  });
+
+  it('rehydrates the exact current Owner preview after reload and requires the destination title again', () => {
+    const turnId = command.commandId;
+    const proposal = parseCloneProposalView({
+      proposalId: command.proposalId, status: 'READY', expiresAt: '2026-12-02T12:00:00.000Z', originatingTurnId: turnId,
+      sourceRoadmapId: command.sourceRoadmapId, sourceFingerprint: command.sourceFingerprint,
+      selectedChoices: command.selectedChoices, previewStatus: 'CURRENT',
+      preview: {
+        title: 'Backend public',
+        document: { planNote: '', groups: [{ id: 'foundation' }], placements: [{ id: 'item-1' }], relations: [], branches: [], choiceSets: [], privateItems: [] },
+        initialSelectedChoices: command.selectedChoices, previewHash: 'b'.repeat(64),
+      },
+    })!;
+    const flow = { kind: 'PENDING' as const, status: 'UNKNOWN' as const, lookupOnly: true,
+      proposalId: command.proposalId, sourceRoadmapId: command.sourceRoadmapId,
+      sourceFingerprint: command.sourceFingerprint, previewHash: 'b'.repeat(64) };
+
+    expect(restoreCloneProposalPreview(flow, proposal, turnId)).toEqual({
+      kind: 'PENDING', status: 'READY', lookupOnly: false, sourceTitle: 'Backend public',
+      itemCount: 1, groupCount: 1, proposalId: command.proposalId, sourceRoadmapId: command.sourceRoadmapId,
+      sourceFingerprint: command.sourceFingerprint, previewHash: 'b'.repeat(64),
+      command: { ...command, title: '', sourceFingerprint: command.sourceFingerprint, proposalId: command.proposalId, selectedChoices: command.selectedChoices },
+    });
+    expect(restoreCloneProposalPreview(flow, { ...proposal, previewStatus: 'STALE', preview: undefined }, turnId)).toBeNull();
+    expect(restoreCloneProposalPreview(flow, { ...proposal, sourceFingerprint: 'c'.repeat(64) }, turnId)).toBeNull();
+    expect(restoreCloneProposalPreview(flow, proposal, '00000000-0000-4000-8000-000000000099')).toBeNull();
   });
 
   it('only treats the matching roadmap id, title and source as a successful readback', () => {
@@ -76,8 +178,8 @@ describe('companion clone recovery state', () => {
     };
     expect(readCompanionCloneFlows(serializeCompanionCloneFlows(flows))).toEqual({
       '00000000-0000-4000-8000-000000000003': {
-        kind: 'PENDING', status: 'UNKNOWN', sourceTitle: 'Backend', itemCount: 8, groupCount: 2, command,
-        proposalId: command.proposalId, sourceRoadmapId: command.sourceRoadmapId, commandId: command.commandId, lookupOnly: true,
+        kind: 'PENDING', status: 'UNKNOWN', proposalId: command.proposalId,
+        sourceRoadmapId: command.sourceRoadmapId, commandId: command.commandId, lookupOnly: true,
       },
     });
   });

@@ -24,13 +24,14 @@ import { cn } from '@/lib/utils';
 import { usePersonalActorId } from '../editor/personal-draft-provider';
 import { PersonalRoadmapGraph } from '../learning/personal-roadmap-graph';
 import { newPersonalCommandId, notifyPersonalRoadmapMutation, personalApi } from '../personal-client';
-import { canConfirmOperatorTask, canResumeOperatorTask, canSendOperatorFeedback, isOperatorAuthContextChanged, isOperatorTaskActive, operatorAutoPollDelay, operatorCommandHasTask, operatorCommandRejectionMessage, operatorStorageKey, operatorTaskNeedsRecovery, operatorTraceSummary, readOperatorRecovery, type OperatorCapabilities, type OperatorPendingCommand } from './learning-operator-state';
+import { canConfirmOperatorTask, canResumeOperatorTask, canSendOperatorFeedback, isOperatorAuthContextChanged, isOperatorTaskActive, operatorAutoPollDelay, operatorCommandErrorMessage, operatorCommandHasTask, operatorCommandRejectionMessage, operatorStorageKey, operatorTaskNeedsRecovery, operatorTraceSummary, operatorVisibleStatus, readOperatorRecovery, type OperatorCapabilities, type OperatorPendingCommand } from './learning-operator-state';
 import { searchCareerCatalog } from '../catalog/personal-career-catalog-search';
 
-const statusLabels: Record<OperatorTaskView['status'], string> = {
+const statusLabels: Record<OperatorTaskView['status'] | 'UNKNOWN', string> = {
   QUEUED: 'Đang xếp hàng', RUNNING: 'Đang xử lý', WAITING_INPUT: 'Cần bạn bổ sung thông tin',
   WAITING_CONFIRMATION: 'Chờ bạn xác nhận', APPLY_QUEUED: 'Đã nhận xác nhận', VERIFYING: 'Đang kiểm tra kết quả',
   COMPLETED: 'Đã hoàn tất', PARTIAL: 'Cần kiểm tra kết quả', FAILED: 'Không thể hoàn tất', CANCELLED: 'Đã dừng', EXPIRED: 'Yêu cầu đã hết hạn',
+  UNKNOWN: 'Chưa xác định kết quả',
 };
 
 const outcomeMessages: Record<string, string> = {
@@ -177,7 +178,7 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
           } catch { /* URL recovery remains available when session storage is blocked. */ }
         }
         setError('');
-      } else { setCapabilities(null); setError(result.message); }
+      } else { setCapabilities(null); setError('Không tải được quyền sử dụng. Hãy thử lại sau.'); }
       setLoading(false);
     }).catch(() => { if (active && actorRef.current === actor && generation.current === run) { setError('Không tải được trạng thái trợ lý.'); setLoading(false); } }).finally(() => capabilityRequests.delete(request));
     return () => { active = false; request.abort(); capabilityRequests.delete(request); };
@@ -229,7 +230,7 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
     if (id !== taskIdRef.current) return false;
     if (isOperatorAuthContextChanged(result)) { invalidateSession(); return false; }
     if (!result.success || !result.data) {
-      setError(result.message); setLoading(false);
+      setError(operatorCommandErrorMessage(result.code, result.data)); setLoading(false);
       setTaskLookupTerminal(result.code === 403 || result.code === 404);
       return false;
     }
@@ -367,7 +368,7 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
     setBusy(false);
     if (!result.success || !result.data) {
       const rejection = operatorCommandRejectionMessage(result.code, result.data);
-      if (!rejection) { setCommandError(result.message); return; }
+      if (!rejection) { setCommandError(operatorCommandErrorMessage(result.code, result.data)); return; }
       pendingCommandRef.current = null; setPending(null); setCommandError(rejection);
       if (command.path === '/api/learning-operator/tasks' && requestId) {
         try {
@@ -386,13 +387,10 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
         void loadTask(actor, data.taskId, run);
         return;
       }
-      if (command.path.endsWith('/recover')) {
-        void loadTask(actor, data.taskId, run);
-        return;
-      }
       if (command.path === '/api/learning-operator/tasks') setComposer('');
       rememberTask(data.taskId);
       taskRef.current = null; setTask(null);
+      void loadTask(actor, data.taskId, run);
       return;
     }
     applyTaskView(data);
@@ -666,7 +664,7 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
                   {task && (
                     <span className="inline-flex items-center gap-1.5 rounded-full bg-primary/10 px-3 py-1 text-xs font-semibold text-primary">
                       <span className={cn('size-2 rounded-full bg-primary', isOperatorTaskActive(task) && 'animate-ping')} aria-hidden="true" />
-                      {statusLabels[task.status]}
+                      {statusLabels[operatorVisibleStatus(task)]}
                     </span>
                   )}
                 </div>
@@ -676,7 +674,7 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
                   <>
                     <p role="status" className="flex items-center gap-2 text-sm font-medium text-foreground">
                       <span className="size-2 rounded-full bg-primary" aria-hidden="true" />
-                      {statusLabels[task.status]}
+                      {statusLabels[operatorVisibleStatus(task)]}
                     </p>
                     {(task.status === 'WAITING_INPUT' || task.status === 'WAITING_CONFIRMATION') && (
                       <Button className="w-fit" variant="outline" size="sm" disabled={loading || busy} loading={loading} onClick={() => void refreshTask()}>

@@ -123,4 +123,22 @@ describe('central Gemini quota recovery', () => {
     await expect(store.reserveCall(input)).rejects.toBeInstanceOf(GeminiQuotaStoreUnavailableError);
     expect(evalScript).toHaveBeenCalledTimes(1);
   });
+
+  it('shares quota keys for a verified bucket within one project and isolates another project', async () => {
+    const admittedKeys: string[] = [];
+    const store = new RedisGeminiQuotaStore(() => ({ eval: vi.fn(async (_script: string, { keys }: { keys: string[] }) => {
+      admittedKeys.push(keys[0]!);
+      return 1;
+    }) }));
+    const admission = (projectId: string, model: GeminiQuotaAdmission['model'], attemptId: string) => ({
+      ...base(attemptId), projectId, model, quotaBucketId: 'agent-shared-bucket-v1',
+    }) as GeminiQuotaAdmission & { quotaBucketId: string };
+
+    await store.reserveCall(admission('project-a', 'gemini-3.8-flash', randomUUID()));
+    await store.reserveCall(admission('project-a', 'gemini-3.6-flash', randomUUID()));
+    await store.reserveCall(admission('project-b', 'gemini-3.6-flash', randomUUID()));
+
+    expect(admittedKeys[0]).toBe(admittedKeys[1]);
+    expect(admittedKeys[2]).not.toBe(admittedKeys[0]);
+  });
 });

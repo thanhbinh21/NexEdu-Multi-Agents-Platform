@@ -28,6 +28,18 @@ describe('AI service contracts', () => {
     }
   });
 
+  it('accepts a qualification run only on an Agent routing request', () => {
+    const qualified = { ...request, routingRequirements: { version: 1, mode: 'SINGLE_STEP', sourceCount: 0,
+      requiresSynthesis: false, unresolvedReferent: false, reasoning: 'STANDARD' },
+      routingQualificationV1: { version: 1, runId: 'b3a09166-ae65-4ea3-9278-768e0ca091e4' } };
+
+    expect(aiCapabilityRequestSchema.safeParse(qualified).success).toBe(true);
+    expect(aiCapabilityRequestSchema.safeParse({ ...qualified, routingQualificationV1: { ...qualified.routingQualificationV1, runId: 'bad' } }).success).toBe(false);
+    expect(aiCapabilityRequestSchema.safeParse({ ...qualified, purpose: 'creator-metadata' }).success).toBe(false);
+    expect(aiCapabilityRequestSchema.safeParse({ ...request, routingQualificationV1: qualified.routingQualificationV1 }).success).toBe(false);
+    expect(aiCapabilityRequestSchema.safeParse({ ...qualified, routingQualificationV1: { ...qualified.routingQualificationV1, model: 'gemini-3.6-flash' } }).success).toBe(false);
+  });
+
   it('accepts the scoped READ export policy only as an explicit versioned capability value', () => {
     expect(aiCapabilityRequestSchema.safeParse({ ...request,
       provenance: { source: 'SYSTEM', requestId: request.requestId, actorId: 'learner-1', conversationId: request.resource.id, turnId: request.resource.id },

@@ -106,6 +106,7 @@ export type GeminiQuotaAdmission = {
   attemptId: string;
   projectId: string;
   model: GeminiModel;
+  quotaBucketId?: string;
   limits: GeminiModelLimits;
   reservedTokens: number;
   nowMs: number;
@@ -117,6 +118,7 @@ export type GeminiQuotaCapacityResult = { available: true } | { available: false
 export type GeminiQuotaCapacityInspection = {
   projectId: string;
   model: GeminiModel;
+  quotaBucketId?: string;
   limits: GeminiModelLimits;
   nowMs: number;
   recover: () => Promise<GeminiQuotaRecovery | null>;
@@ -151,8 +153,8 @@ function nextPacificMidnightMs(nowMs: number, date: { year: number; month: numbe
   return Math.max(nowMs + 1, nextLocalDateAsUtc - offset);
 }
 
-function keyBase(projectId: string, model: GeminiModel): string {
-  const identityHash = createHash('sha256').update(`${projectId}\0${model}`).digest('hex');
+function keyBase(projectId: string, modelOrBucketId: string): string {
+  const identityHash = createHash('sha256').update(`${projectId}\0${modelOrBucketId}`).digest('hex');
   return `${KEY_PREFIX}:{${identityHash}}`;
 }
 
@@ -170,8 +172,12 @@ export function geminiQuotaWindow(nowMs: number): { minuteWindow: number; pacifi
   return { minuteWindow: Math.floor(nowMs / 60_000), pacificDay: pacificDateParts(nowMs).key };
 }
 
-export function geminiQuotaPoolKey(projectId: string, model: GeminiModel): string {
-  return createHash('sha256').update(`${projectId}\0${model}`).digest('hex');
+export function geminiQuotaPoolKey(projectId: string, modelOrBucketId: string): string {
+  return createHash('sha256').update(`${projectId}\0${modelOrBucketId}`).digest('hex');
+}
+
+function validBucketId(value: string | undefined): boolean {
+  return value === undefined || /^[a-z0-9][a-z0-9._:-]{0,63}$/u.test(value);
 }
 
 @Injectable()
@@ -204,7 +210,7 @@ export class RedisGeminiQuotaStore {
   async isAvailable(): Promise<boolean> { return cachePing(); }
 
   async inspectCapacity(input: GeminiQuotaCapacityInspection): Promise<GeminiQuotaCapacityResult> {
-    if (!input.projectId || !positiveSafeInteger(input.limits.rpm) || !positiveSafeInteger(input.limits.tpm)
+    if (!input.projectId || !validBucketId(input.quotaBucketId) || !positiveSafeInteger(input.limits.rpm) || !positiveSafeInteger(input.limits.tpm)
       || !positiveSafeInteger(input.limits.rpd) || !Number.isSafeInteger(input.nowMs) || input.nowMs < 0) {
       return { available: false, reason: 'UNAVAILABLE' };
     }
@@ -213,7 +219,7 @@ export class RedisGeminiQuotaStore {
 
     const { minuteWindow } = geminiQuotaWindow(input.nowMs);
     const date = pacificDateParts(input.nowMs);
-    const base = keyBase(input.projectId, input.model);
+    const base = keyBase(input.projectId, input.quotaBucketId ?? input.model);
     let snapshot: { minuteRequests?: number | null; minuteTokens?: number | null; dayRequests?: number | null; cooldownUntil?: number };
     try {
       const raw = await client.eval(inspectScript, { keys: [
@@ -252,7 +258,7 @@ export class RedisGeminiQuotaStore {
   }
 
   async reserveCall(input: GeminiQuotaAdmission): Promise<GeminiQuotaAdmissionResult> {
-    if (!/^[0-9a-f-]{36}$/iu.test(input.attemptId) || !input.projectId || !positiveSafeInteger(input.limits.rpm)
+    if (!/^[0-9a-f-]{36}$/iu.test(input.attemptId) || !input.projectId || !validBucketId(input.quotaBucketId) || !positiveSafeInteger(input.limits.rpm)
       || !positiveSafeInteger(input.limits.tpm) || !positiveSafeInteger(input.limits.rpd)
       || !Number.isSafeInteger(input.reservedTokens) || input.reservedTokens < 0 || input.reservedTokens > input.limits.tpm
       || !Number.isSafeInteger(input.nowMs) || input.nowMs < 0) throw new GeminiQuotaStoreUnavailableError();
@@ -264,7 +270,7 @@ export class RedisGeminiQuotaStore {
     const nextMinute = (minuteWindow + 1) * 60_000;
     const minuteTtl = Math.max(1, nextMinute - input.nowMs + 1_000);
     const dayTtl = Math.max(1, nextPacificMidnightMs(input.nowMs, date) - input.nowMs + 1_000);
-    const base = keyBase(input.projectId, input.model);
+    const base = keyBase(input.projectId, input.quotaBucketId ?? input.model);
     const keys = [
       `${base}:minute:${minuteWindow}:requests`, `${base}:minute:${minuteWindow}:tokens`,
       `${base}:pacific-day:${date.key}:requests`, `${base}:cooldown`, `${base}:attempt:${input.attemptId}`,
@@ -299,14 +305,14 @@ export class RedisGeminiQuotaStore {
     }
   }
 
-  async recordCooldown(projectId: string, model: GeminiModel, nowMs: number, delayMs: number): Promise<void> {
-    if (!projectId || !Number.isSafeInteger(nowMs) || nowMs < 0 || !Number.isFinite(delayMs) || delayMs < 0) throw new GeminiQuotaStoreUnavailableError();
+  async recordCooldown(projectId: string, model: GeminiModel, nowMs: number, delayMs: number, quotaBucketId?: string): Promise<void> {
+    if (!projectId || !validBucketId(quotaBucketId) || !Number.isSafeInteger(nowMs) || nowMs < 0 || !Number.isFinite(delayMs) || delayMs < 0) throw new GeminiQuotaStoreUnavailableError();
     const boundedDelay = Math.min(MAX_COOLDOWN_MS, Math.floor(delayMs));
     if (boundedDelay === 0) return;
     const client = this.getClient();
     if (!client) throw new GeminiQuotaStoreUnavailableError();
     try {
-      const result = await client.eval(cooldownScript, { keys: [`${keyBase(projectId, model)}:cooldown`], arguments: [String(nowMs), String(boundedDelay)] });
+      const result = await client.eval(cooldownScript, { keys: [`${keyBase(projectId, quotaBucketId ?? model)}:cooldown`], arguments: [String(nowMs), String(boundedDelay)] });
       if (!Number.isSafeInteger(Number(result)) || Number(result) < nowMs) throw new GeminiQuotaStoreUnavailableError();
     } catch { throw new GeminiQuotaStoreUnavailableError(); }
   }

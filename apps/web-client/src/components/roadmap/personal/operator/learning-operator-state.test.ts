@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canRebindExistingRoadmapAction, operatorConfirmationBody, canConfirmOperatorTask, canResumeOperatorTask, canSendOperatorFeedback, isOperatorAuthContextChanged, isOperatorTaskActive, isOperatorTaskId, operatorAutoPollDelay, operatorCommandHasTask, operatorCommandRejectionMessage, operatorTaskNeedsRecovery, operatorTraceSummary, readOperatorRecovery, readOperatorTaskId } from './learning-operator-state';
+import { canRebindExistingRoadmapAction, operatorConfirmationBody, canConfirmOperatorTask, canResumeOperatorTask, canSendOperatorFeedback, isOperatorAuthContextChanged, isOperatorTaskActive, isOperatorTaskId, operatorAutoPollDelay, operatorCommandHasTask, operatorCommandErrorMessage, operatorCommandRejectionMessage, operatorTaskNeedsRecovery, operatorTraceSummary, operatorVisibleStatus, readOperatorRecovery, readOperatorTaskId } from './learning-operator-state';
 import type { OperatorTaskView } from '@lms/types';
 
 const task = (overrides: Partial<OperatorTaskView> = {}): OperatorTaskView => ({
@@ -56,6 +56,33 @@ describe('learning operator UI state', () => {
     expect(canResumeOperatorTask(unresolved)).toBe(false);
   });
 
+  it('uses the shared harness UNKNOWN state to preserve recovery before another task can start', () => {
+    const unresolved = task({ status: 'FAILED', outcome: { reason: 'UNAVAILABLE' },
+      harness: { version: 1, runId: task().taskId, phase: 'OPERATOR', state: 'UNKNOWN', availability: 'UNKNOWN',
+        dispatchCertainty: 'UNKNOWN', resultStatus: 'UNKNOWN' } });
+    expect(operatorTaskNeedsRecovery(unresolved)).toBe(true);
+    expect(operatorVisibleStatus(unresolved)).toBe('UNKNOWN');
+  });
+
+  it('uses the projected pending action only when it exactly matches the current native proposal', () => {
+    const current = task();
+    const pendingAction = {
+      version: 1 as const, lane: 'OPERATOR' as const, operation: 'CREATE' as const,
+      origin: { conversationId: '11111111-1111-4111-8111-111111111111', turnId: current.taskId },
+      targetRefs: [], expiresAt: '2026-11-02T12:00:00.000Z', state: 'WAITING_CONFIRMATION' as const,
+      taskId: current.taskId, taskRevision: current.revision, operationId: current.proposal!.operationId,
+      proposalRevision: current.proposal!.revision, recipeHash: current.proposal!.recipeHash, effectiveHash: current.proposal!.effectiveHash,
+    };
+    expect(canConfirmOperatorTask(task({ pendingAction }), true)).toBe(true);
+    expect(canConfirmOperatorTask(task({ pendingAction: { ...pendingAction, taskRevision: 2 } }), true)).toBe(false);
+
+    const unknown = task({ pendingAction: { ...pendingAction, state: 'UNKNOWN' } });
+    expect(canConfirmOperatorTask(unknown, true)).toBe(false);
+    expect(operatorTaskNeedsRecovery(unknown)).toBe(true);
+    expect(operatorVisibleStatus(unknown)).toBe('UNKNOWN');
+    expect(canResumeOperatorTask(task({ status: 'PARTIAL', outcome: { reason: 'NO_EFFECT_FENCED' }, pendingAction: { ...pendingAction, state: 'UNKNOWN' } }))).toBe(false);
+  });
+
   it('offers explicit continuation only for the same confirmed operation after Owner proved no effect', () => {
     const fenced = task({ status: 'PARTIAL', outcome: { reason: 'NO_EFFECT_FENCED' }, proposal: {
       operationId: 'a8e2569d-1d13-430a-974e-c9aa35b9ae17', revision: 1, recipeHash: 'a'.repeat(64),
@@ -106,6 +133,8 @@ describe('learning operator UI state', () => {
     expect(operatorCommandRejectionMessage(409, { reason: 'CONSENT_STALE' })).not.toContain('cấu hình');
     expect(operatorCommandRejectionMessage(503, null)).toBeNull();
     expect(operatorCommandRejectionMessage(0, null)).toBeNull();
+    expect(operatorCommandErrorMessage(503, { message: 'raw internal failure' })).toBe('Chưa xác định được kết quả thao tác. Yêu cầu vẫn được giữ; hãy kiểm tra trạng thái trước khi tiếp tục.');
+    expect(operatorCommandErrorMessage(503, { message: 'raw internal failure' })).not.toContain('raw internal failure');
   });
 
   it('requires a complete append delta before an ADD_SKILL proposal can be confirmed', () => {

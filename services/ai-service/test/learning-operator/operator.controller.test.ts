@@ -1,8 +1,31 @@
 import { describe, expect, it, vi } from 'vitest';
 import { OperatorController } from '../../src/learning-operator/operator.controller.js';
 import { AgentRuntimeError } from '../../src/agent-core/agent-runtime.error.js';
+import * as taskViews from '../../src/learning-operator/operator-task-view.js';
 
 describe('OperatorController (AI Service)', () => {
+  it('passes only the same-owner persisted bound Companion origin into the action projector', async () => {
+    const taskId = '11111111-1111-4111-8111-111111111111';
+    const requestId = '22222222-2222-4222-8222-222222222222';
+    const origin = { id: '33333333-3333-4333-8333-333333333333', conversationId: '44444444-4444-4444-8444-444444444444',
+      ownerId: 'learner-1', input: { kind: 'ACTION_HANDOFF', actionBinding: { phase: 'BOUND', taskId, operatorRequestId: requestId } } };
+    const prisma = { learningOperatorOperation: { findFirst: vi.fn(async () => ({ id: 'op' })) },
+      learningOperatorUsageAttempt: { findFirst: vi.fn(async () => null) },
+      learningCompanionTurn: { findFirst: vi.fn(async () => origin) } };
+    const task = { id: taskId, ownerId: 'learner-1', requestId, currentOperationId: 'op' };
+    const project = vi.spyOn(taskViews, 'operatorTaskView').mockReturnValue({} as any);
+    try {
+      const controller = new OperatorController(prisma as any, { policy: {} } as any, {} as any);
+      await (controller as any).project({ userId: 'learner-1' }, task);
+      expect(project.mock.calls.at(-1)?.[5]).toEqual({ conversationId: origin.conversationId, turnId: origin.id });
+      expect(prisma.learningCompanionTurn.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({
+        ownerId: 'learner-1', input: { path: ['actionBinding', 'taskId'], equals: taskId },
+      }) }));
+      origin.input.actionBinding.operatorRequestId = '55555555-5555-4555-8555-555555555555';
+      await (controller as any).project({ userId: 'learner-1' }, task);
+      expect(project.mock.calls.at(-1)?.[5]).toBeUndefined();
+    } finally { project.mockRestore(); }
+  });
   const dummyPrisma = {
     learningOperatorOperation: { findFirst: vi.fn(async () => null) },
     learningOperatorUsageAttempt: { findFirst: vi.fn(async () => null) },

@@ -16,6 +16,8 @@ import type {
   OwnerReceiptResult,
   OwnerResolveContextRequest,
   OwnerResolveContextResult,
+  AgentOwnedRoadmapReadQueryV1,
+  AgentRoadmapDetailQueryV1,
   OwnerTaskLocator,
   OwnerWriterPermit,
   OwnerWriterPermitAck,
@@ -24,6 +26,7 @@ import type {
   OwnerWriterPermitRevokeRequest,
   OwnerRecipe,
   OperatorReadbackOutcome,
+  PersonalRoadmapCloneProposalView,
 } from '@lms/types';
 import { COMPANION_BOUNDS } from '@lms/types';
 import {
@@ -661,18 +664,14 @@ export class AgentOwnerService {
     return ownerResolveContextResultSchema.parse({ contexts: resolution.contexts });
   }
 
-  async queryUserRoadmaps(actor: TaskActor): Promise<{
-    roadmaps: Array<{
-      id: string;
-      title: string;
-      status: string;
-      revision: number;
-      itemCount: number;
-      updatedAt: string;
-    }>;
-  }> {
+  async queryUserRoadmaps(actor: TaskActor, query?: AgentOwnedRoadmapReadQueryV1) {
     await this.assertActive(actor);
-    return this.owner.listAgentRoadmapSummaries(actor.userId);
+    return query ? this.owner.listAgentRoadmapSummaries(actor.userId, query) : this.owner.listAgentRoadmapSummaries(actor.userId);
+  }
+
+  async findCloneProposalForTurn(actor: TaskActor, originatingTurnId: string): Promise<PersonalRoadmapCloneProposalView | null> {
+    await this.assertActive(actor);
+    return this.owner.findCloneProposalForTurn(actor.userId, originatingTurnId);
   }
 
   async cancelCloneProposalForTurn(actorId: string, originatingTurnId: string, requestId: string) {
@@ -681,9 +680,9 @@ export class AgentOwnerService {
     return { status: result.status, ...('proposalId' in result && result.proposalId ? { proposalId: result.proposalId } : {}) };
   }
 
-  async getRoadmapDetail(actor: TaskActor, roadmapId: string) {
+  async getRoadmapDetail(actor: TaskActor, roadmapId: string, query?: AgentRoadmapDetailQueryV1) {
     await this.assertActive(actor);
-    return this.owner.getAgentRoadmapDetail(actor.userId, roadmapId);
+    return query ? this.owner.getAgentRoadmapDetail(actor.userId, roadmapId, query) : this.owner.getAgentRoadmapDetail(actor.userId, roadmapId);
   }
 
   private async prepareRecipe(ownerId: string, recipe: OwnerRecipe, sourceTaskId: string | null): Promise<PreparedOwnerCommand> {

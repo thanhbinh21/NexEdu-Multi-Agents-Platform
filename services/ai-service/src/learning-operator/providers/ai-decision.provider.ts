@@ -2,9 +2,11 @@ import { createHash } from 'node:crypto';
 import { operatorDecisionSchema, type AiCapabilityRequest, type ProviderDecisionResult } from '@lms/types';
 import { serviceBodyHash } from '@lms/nestjs-common';
 import { AiCapabilityError, AiCapabilityService } from '../../capabilities/ai-capability.service.js';
+import { deriveAgentRoutingRequirements, loadAgentRoutingQualification } from '../../agent-core/policies/ai-policy.js';
 import { OperatorProviderError } from '../../agent-core/tools/operator-provider-protocol.js';
 
 type DecisionInput = {
+  actorId?: string;
   reviewedGoal: string;
   checkpoint: unknown;
   toolSchemas: Record<string, unknown>[];
@@ -47,11 +49,18 @@ export class AiDecisionProvider {
     }
     const payload = { reviewedGoal: input.reviewedGoal, checkpoint: input.checkpoint, toolSchemas: input.toolSchemas,
       sourceRefs: input.sourceRefs, policyVersion: input.policyVersion };
+    const routingRequirements = profile.agentRoutingEnabled
+      ? deriveAgentRoutingRequirements('OPERATOR', 'operator.decision.v1', payload) : undefined;
+    const qualification = routingRequirements && input.actorId ? loadAgentRoutingQualification() : undefined;
+    const routingQualificationV1 = input.actorId && qualification?.allowedActors.includes(input.actorId)
+      ? { version: 1 as const, runId: qualification.runId } : undefined;
     const request: AiCapabilityRequest = {
       requestId: input.requestId, purpose: 'operator-decision', resource: { kind: 'OPERATOR_TASK', id: input.taskId, revision: input.taskRevision },
       provenance: { source: 'SYSTEM', requestId: input.requestId, taskId: input.taskId },
       inputHash: serviceBodyHash(payload), inputSchema: 'operator.decision.v1', dataPolicy: 'GENERAL',
       consent: { termsVersion: input.termsVersion, profileVersion: input.profileVersion, accepted: true }, input: payload,
+      ...(routingRequirements ? { routingRequirements } : {}),
+      ...(routingQualificationV1 ? { routingQualificationV1 } : {}),
       options: { maxOutputTokens: profile.maxOutputTokens }, deadlineAt: new Date(Date.now() + 90_000).toISOString(),
     };
     let view: Awaited<ReturnType<AiCapabilityService['submitCapability']>>;

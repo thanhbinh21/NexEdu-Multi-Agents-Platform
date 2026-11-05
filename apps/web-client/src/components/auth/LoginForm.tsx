@@ -109,7 +109,7 @@ export default function LoginForm() {
         navigationStarted = true;
         router.replace(redirectPath);
       } else {
-        const msg = mapUiErrorMessage(result.message, 'Tài khoản hoặc mật khẩu không chính xác.');
+        const msg = result.message || 'Tài khoản hoặc mật khẩu không chính xác.';
         setError(msg);
         authToast('error', 'Đăng nhập thất bại', msg);
       }

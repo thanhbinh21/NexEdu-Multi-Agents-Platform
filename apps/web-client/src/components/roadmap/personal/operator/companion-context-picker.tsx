@@ -139,21 +139,27 @@ export function CompanionContextPicker({
   useEffect(() => {
     if ((!open && !preselect) || catalog) return;
     let active = true;
-    setLoadingCatalog(true);
-    void getRoadmapCatalog().then((result) => {
-      if (!active) return;
-      if (!result.success || !result.data) {
-        setError('Chưa tải được danh mục Roadmap. Đóng rồi mở lại để thử lại.');
-        return;
+    const load = async () => {
+      setLoadingCatalog(true);
+      try {
+        const result = await getRoadmapCatalog();
+        if (!active) return;
+        if (!result.success || !result.data) {
+          setError('Chưa tải được danh mục Roadmap. Đóng rồi mở lại để thử lại.');
+          return;
+        }
+        setCatalog(result.data);
+      } catch {
+        if (active) {
+          setError('Chưa tải được danh mục Roadmap. Đóng rồi mở lại để thử lại.');
+        }
+      } finally {
+        if (active) setLoadingCatalog(false);
       }
-      setCatalog(result.data);
-    }).catch(() => {
-      if (active) {
-        setError('Chưa tải được danh mục Roadmap. Đóng rồi mở lại để thử lại.');
-      }
-    }).finally(() => { if (active) setLoadingCatalog(false); });
+    };
+    void load();
     return () => { active = false; };
-  }, [catalog, open]);
+  }, [catalog, open, preselect]);
 
   useEffect(() => () => {
     requestVersion.current += 1;

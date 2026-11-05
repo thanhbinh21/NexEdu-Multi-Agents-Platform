@@ -63,6 +63,7 @@ describe('AgentFacade Controllers (Learning Service)', () => {
     invalidate: vi.fn(async (_intent, input) => ({ taskId: input.taskId, requestId: input.requestId, action: input.action,
       status: input.action === 'CANCEL' ? 'CANCELLED' : 'INVALIDATED', expectedTaskRevision: input.expectedTaskRevision,
       controlEpoch: input.controlEpoch + 1, replayed: false })),
+    findCloneProposalForTurn: vi.fn(async () => null),
   } as any;
 
   const operatorController = new LearningOperatorFacadeController(dummyAi, dummyOwners);
@@ -250,5 +251,58 @@ describe('AgentFacade Controllers (Learning Service)', () => {
       actor: { userId: actorHeaders['x-user-id'], userRole: 'learner', traceId: 'trace-1' },
     }));
     expect(res.status).toHaveBeenCalledWith(200);
+  });
+
+  it('projects native clone pendingAction from the exact Owner by-turn preview', async () => {
+    const conversationId = '11111111-1111-4111-8111-111111111111';
+    const turnId = '22222222-2222-4222-8222-222222222222';
+    const turn = { turnId, sequence: 1, status: 'COMPLETED', revision: 1, createdAt: '2026-11-04T00:00:00.000Z' };
+    const document = { planNote: '', groups: [], placements: [], relations: [], branches: [], choiceSets: [], privateItems: [] };
+    dummyAi.request.mockResolvedValueOnce(turn);
+    dummyOwners.findCloneProposalForTurn.mockResolvedValueOnce({
+      proposalId: '33333333-3333-4333-8333-333333333333', status: 'READY', expiresAt: '2026-11-04T12:00:00.000Z',
+      originatingTurnId: turnId, sourceRoadmapId: 'roadmap.web', sourceFingerprint: 'a'.repeat(64), selectedChoices: {},
+      previewStatus: 'CURRENT', preview: { title: 'Web', document, initialSelectedChoices: {}, previewHash: 'b'.repeat(64) },
+    });
+    const res = mockRes();
+
+    await companionController.getTurn(conversationId, turnId, { headers: actorHeaders } as any, res);
+
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({
+      ...turn,
+      pendingAction: expect.objectContaining({ lane: 'NATIVE_CLONE', operation: 'CLONE', proposalRequestId: turnId,
+        proposalId: '33333333-3333-4333-8333-333333333333', sourceRoadmapId: 'roadmap.web', sourceFingerprint: 'a'.repeat(64),
+        previewHash: 'b'.repeat(64), state: 'WAITING_CONFIRMATION',
+        origin: { conversationId, turnId }, targetRefs: [{ kind: 'PUBLIC_ROADMAP', id: 'roadmap.web', fingerprint: 'a'.repeat(64) }] }),
+    }) }));
+  });
+
+  it('keeps the turn available without implying absence when Owner by-turn lookup is unavailable', async () => {
+    const conversationId = '11111111-1111-4111-8111-111111111111';
+    const turnId = '22222222-2222-4222-8222-222222222222';
+    const turn = { turnId, sequence: 1, status: 'COMPLETED', revision: 1, createdAt: '2026-11-04T00:00:00.000Z' };
+    dummyAi.request.mockResolvedValueOnce(turn);
+    dummyOwners.findCloneProposalForTurn.mockRejectedValueOnce(new Error('private owner failure'));
+    const res = mockRes();
+
+    await companionController.getTurn(conversationId, turnId, { headers: actorHeaders } as any, res);
+
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ data: turn }));
+  });
+
+  it.each([
+    ['CONSENT_STALE', 409, 'Database connection failed to ep-red-resonance', 'CONSENT_STALE', 'Thông tin đồng ý AI đã thay đổi. Vui lòng tải lại trước khi tiếp tục.'],
+    ['INTERNAL_DB_ERROR', 503, 'Database connection failed to ep-red-resonance', 'UNAVAILABLE', 'Trợ lý đang tạm bận. Bạn có thể thử lại sau hoặc tiếp tục học trên lộ trình.'],
+  ])('forwards only safe Agent errors for %s with the original status and trace', async (code, status, message, expectedReason, expectedMessage) => {
+    const error = new AgentAiClientError(code, status);
+    error.message = message;
+    dummyAi.request.mockRejectedValueOnce(error);
+
+    await expect(operatorController.capabilities({ headers: actorHeaders } as any, mockRes()))
+      .rejects.toMatchObject({
+        response: { success: false, code: status, message: expectedMessage, data: { reason: expectedReason }, trace_id: 'trace-1' },
+        status,
+      });
   });
 });

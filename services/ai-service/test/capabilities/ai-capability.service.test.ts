@@ -3,6 +3,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { AiCapabilityRequest } from '@lms/types';
 import { serviceBodyHash } from '@lms/nestjs-common';
 import { AiCapabilityService } from '../../src/capabilities/ai-capability.service.js';
+import { AGENT_ROUTING_POLICY_VERSION } from '../../src/agent-core/policies/ai-policy.js';
+import { AiProviderRegistry } from '../../src/infrastructure/llm/provider-registry.js';
 import { geminiQuotaPoolKey, geminiQuotaWindow } from '../../src/infrastructure/llm/gemini-quota.store.js';
 import { GeminiProviderError } from '../../src/infrastructure/llm/gemini-transport.js';
 
@@ -164,6 +166,14 @@ function profile(projectId: string) {
       projectDailyUsdMicros: 15_000_000n, globalDailyUsdMicros: 20_000_000n } };
 }
 
+function routingCheckpoint(candidates: Array<{ projectId: string; quotaBucketId: string }>) {
+  const now = Date.now();
+  return { version: 1, pools: Object.fromEntries(candidates.map(candidate => [geminiQuotaPoolKey(candidate.projectId, candidate.quotaBucketId), {
+    ...geminiQuotaWindow(now), dayRequests: 0, minuteRequests: 0, minuteTokens: 0, source: 'CUTOVER', generation: 1,
+    capturedAt: new Date(now).toISOString(),
+  }])) };
+}
+
 function setup(overrides: { countTokens?: () => Promise<number>; generate?: () => Promise<any>; reserve?: () => Promise<any> } = {}) {
   const store = memoryPrisma();
   const quota = { isAvailable: vi.fn(async () => true), selectProjectIndex: vi.fn(async () => 0),
@@ -175,6 +185,7 @@ function setup(overrides: { countTokens?: () => Promise<number>; generate?: () =
   };
   const profiles = {
     getCapabilityCandidates: vi.fn(() => [profile('project-test')]),
+    getAgentRoutingProfiles: vi.fn(() => []),
     getCapabilityProfile: vi.fn(() => profile('project-test')),
     prepare: vi.fn(() => ({ generationBody: '{}', countTokensBody: '{}', maxOutputTokens: 128 })),
     extract: vi.fn(() => ({ result: { text: '{"title":"Intro"}', providerCalls: 1 }, usage: { inputTokens: 5, outputTokens: 3 }, responseHash: 'a'.repeat(64) })),
@@ -185,6 +196,151 @@ function setup(overrides: { countTokens?: () => Promise<number>; generate?: () =
 
 describe('central AI capability requests', () => {
   beforeEach(() => vi.clearAllMocks());
+
+  it('pins a routing snapshot and rejects changed routing requirements before replay or dispatch', async () => {
+    const { service, profiles, requests, transport, prisma, quota } = setup();
+    const body = { ...companionReadRequest(), routingRequirements: { version: 1, mode: 'SINGLE_STEP', sourceCount: 0,
+      requiresSynthesis: false, unresolvedReferent: false, reasoning: 'STANDARD' } };
+    prisma.learningCompanionTurn.findUnique.mockResolvedValue({ ownerId: 'learner-1', conversationId: body.provenance.conversationId,
+      conversation: { ownerId: 'learner-1' } });
+    profiles.getCapabilityCandidates.mockReturnValue([{ ...profile('project-a'), routingGroup: 'LIGHTWEIGHT',
+      routingReason: 'SINGLE_STEP', routingPolicyVersion: AGENT_ROUTING_POLICY_VERSION, quotaBucketId: 'verified-lite',
+      qualificationVersion: 'fixture-v1' }] as any);
+    prisma.aiRuntimeAuthority.findUnique.mockResolvedValue({ generation: 9, state: 'ACTIVE',
+      quotaCheckpoint: routingCheckpoint([{ projectId: 'project-a', quotaBucketId: 'verified-lite' }]) });
+    const first = await service.submitCapability('ai-service', body, ['ai:companion:use']);
+    expect(requests[0]?.routingSnapshot).toMatchObject({ version: 1, group: 'LIGHTWEIGHT', bucketId: 'verified-lite', bucketGeneration: 1 });
+    await expect(service.submitCapability('ai-service', body, ['ai:companion:use'])).resolves.toEqual(first);
+    await expect(service.submitCapability('ai-service', { ...body, routingRequirements: { ...body.routingRequirements,
+      reasoning: 'COMPLEX' } }, ['ai:companion:use'])).rejects.toMatchObject({ code: 'REQUEST_MISMATCH' });
+    expect(transport.generate).toHaveBeenCalledTimes(1);
+    expect(quota.selectProjectIndex).not.toHaveBeenCalled();
+  });
+
+  it('checks Main on both projects before Secondary and advances a two-project cursor only once', async () => {
+    const { service, profiles, requests, quota, prisma } = setup();
+    const body = { ...companionReadRequest(), routingRequirements: { version: 1, mode: 'SINGLE_STEP', sourceCount: 0,
+      requiresSynthesis: false, unresolvedReferent: false, reasoning: 'STANDARD' } };
+    prisma.learningCompanionTurn.findUnique.mockResolvedValue({ ownerId: 'learner-1', conversationId: body.provenance.conversationId,
+      conversation: { ownerId: 'learner-1' } });
+    const candidates = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'].flatMap(model => ['project-a', 'project-b'].map(project => ({
+      ...profile(project), model, routingGroup: 'LIGHTWEIGHT', routingReason: 'SINGLE_STEP',
+      routingPolicyVersion: AGENT_ROUTING_POLICY_VERSION, quotaBucketId: `verified-${model}`, qualificationVersion: 'fixture-v1',
+    })));
+    profiles.getCapabilityCandidates.mockReturnValue(candidates as any);
+    prisma.aiRuntimeAuthority.findUnique.mockResolvedValue({ generation: 1, state: 'ACTIVE', quotaCheckpoint: routingCheckpoint(candidates) });
+    quota.inspectCapacity.mockImplementation(async ({ projectId }: any) => projectId === 'project-a'
+      ? { available: false, reason: 'RPD_EXCEEDED' } as any : { available: true });
+    await service.submitCapability('ai-service', body, ['ai:companion:use']);
+    await service.submitCapability('ai-service', body, ['ai:companion:use']);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({ projectId: 'project-b', model: 'gemini-3.5-flash-lite' });
+    expect(quota.selectProjectIndex).toHaveBeenCalledExactlyOnceWith('route-test', 'ai-service', body.requestId, 2);
+    expect(quota.inspectCapacity.mock.calls.map(([value]) => value.model)).toEqual([
+      'gemini-3.5-flash-lite', 'gemini-3.5-flash-lite',
+    ]);
+  });
+
+  it('rejects routing metadata that does not match the bounded input before selecting or dispatching', async () => {
+    const { service, requests, quota, transport } = setup();
+    await expect(service.submitCapability('ai-service', { ...companionReadRequest(), routingRequirements: {
+      version: 1, mode: 'COMPOSED', sourceCount: 2, requiresSynthesis: true, unresolvedReferent: false, reasoning: 'STANDARD',
+    } }, ['ai:companion:use'])).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(requests).toHaveLength(0);
+    expect(quota.selectProjectIndex).not.toHaveBeenCalled();
+    expect(transport.countTokens).not.toHaveBeenCalled();
+  });
+
+  it('fails closed on a v1 bucket without a same-day journal baseline even when Redis is ready', async () => {
+    const { service, quota, prisma } = setup();
+    const candidate = { ...profile('project-a'), routingGroup: 'LIGHTWEIGHT', quotaBucketId: 'unanchored' };
+    expect(await (service as any).capacityAvailability(candidate)).toBe('PROJECT_UNAVAILABLE');
+    expect(quota.inspectCapacity).not.toHaveBeenCalled();
+    prisma.aiRuntimeAuthority.findUnique.mockResolvedValue({ generation: 1, state: 'ACTIVE', quotaCheckpoint: routingCheckpoint([candidate]) });
+    expect(await (service as any).capacityAvailability(candidate)).toBe('AVAILABLE');
+    expect(quota.inspectCapacity).toHaveBeenCalledOnce();
+    quota.inspectCapacity.mockClear();
+    prisma.aiRuntimeAuthority.findUnique.mockResolvedValue({ generation: 1, state: 'ACTIVE' });
+    expect(await (service as any).capacityAvailability(profile('project-a'))).toBe('AVAILABLE');
+    expect(quota.inspectCapacity).toHaveBeenCalledOnce();
+  });
+
+  it('never dispatches aggregate preflight candidates when a v1 Agent request omits routing metadata', async () => {
+    const { service, profiles, quota, transport, prisma } = setup();
+    const body = companionReadRequest();
+    prisma.learningCompanionTurn.findUnique.mockResolvedValue({ ownerId: 'learner-1', conversationId: body.provenance.conversationId,
+      conversation: { ownerId: 'learner-1' } });
+    profiles.getCapabilityCandidates.mockReturnValue([{ ...profile('project-a'), agentRoutingEnabled: true }] as any);
+    await expect(service.submitCapability('ai-service', body, ['ai:companion:use']))
+      .rejects.toMatchObject({ code: 'INVALID_INPUT' });
+    expect(quota.selectProjectIndex).not.toHaveBeenCalled();
+    expect(transport.countTokens).not.toHaveBeenCalled();
+  });
+
+  it('rejects an unconfigured qualification run before selection or provider dispatch', async () => {
+    const { service, quota, transport } = setup();
+    await expect(service.submitCapability('ai-service', { ...companionReadRequest(), routingRequirements: {
+      version: 1, mode: 'SINGLE_STEP', sourceCount: 0, requiresSynthesis: false, unresolvedReferent: false, reasoning: 'STANDARD',
+    }, routingQualificationV1: { version: 1, runId: randomUUID() } }, ['ai:companion:use']))
+      .rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(quota.selectProjectIndex).not.toHaveBeenCalled();
+    expect(transport.countTokens).not.toHaveBeenCalled();
+  });
+
+  it('binds an approved qualification run to the actual owner and one exact model/project', async () => {
+    const { service, prisma, profiles, requests, transport } = setup();
+    const runId = randomUUID();
+    const values = { NODE_ENV: 'development', NEXEDU_AGENT_ROUTING_QUALIFICATION_RUN_ID: runId,
+      NEXEDU_AGENT_ROUTING_QUALIFICATION_VERSION: 'fixture-v1', NEXEDU_AGENT_ROUTING_QUALIFICATION_ACTORS: 'learner-1',
+      NEXEDU_AGENT_ROUTING_QUALIFICATION_EXPIRES_AT: new Date(Date.now() + 60_000).toISOString(),
+      NEXEDU_AGENT_ROUTING_QUALIFICATION_MODEL: 'gemini-3.5-flash-lite', NEXEDU_AGENT_ROUTING_QUALIFICATION_PROJECT_ID: 'project-a' };
+    for (const [key, value] of Object.entries(values)) vi.stubEnv(key, value);
+    try {
+      const body = { ...companionReadRequest(), routingRequirements: { version: 1, mode: 'SINGLE_STEP', sourceCount: 0,
+        requiresSynthesis: false, unresolvedReferent: false, reasoning: 'STANDARD' }, routingQualificationV1: { version: 1, runId } };
+      prisma.learningCompanionTurn.findUnique.mockResolvedValue({ ownerId: 'learner-1', conversationId: body.provenance.conversationId,
+        conversation: { ownerId: 'learner-1' } });
+      prisma.aiRuntimeAuthority.findUnique.mockResolvedValue({ generation: 1, state: 'ACTIVE', quotaCheckpoint:
+        routingCheckpoint([{ projectId: 'project-a', quotaBucketId: 'verified-lite' }]) });
+      profiles.getCapabilityCandidates.mockReturnValue([{ ...profile('project-a'), routingGroup: 'LIGHTWEIGHT',
+        routingReason: 'SINGLE_STEP', routingPolicyVersion: AGENT_ROUTING_POLICY_VERSION, quotaBucketId: 'verified-lite',
+        eligibilityState: 'QUALIFICATION_ONLY', qualificationVersion: 'fixture-v1' }] as any);
+      await service.submitCapability('ai-service', body, ['ai:companion:use']);
+      expect(requests[0]?.routingSnapshot).toMatchObject({ qualificationRunId: runId });
+      expect(profiles.getCapabilityCandidates).toHaveBeenCalledWith('companion-text', true, expect.objectContaining({
+        qualificationRunId: runId, qualificationActorId: 'learner-1',
+      }));
+      prisma.learningCompanionTurn.findUnique.mockResolvedValue({ ownerId: 'other-actor', conversationId: body.provenance.conversationId,
+        conversation: { ownerId: 'other-actor' } });
+      await expect(service.submitCapability('ai-service', { ...body, requestId: randomUUID(), provenance: {
+        ...body.provenance, requestId: undefined,
+      } }, ['ai:companion:use'])).rejects.toMatchObject({ code: 'FORBIDDEN' });
+      expect(transport.generate).toHaveBeenCalledOnce();
+    } finally { vi.unstubAllEnvs(); }
+  });
+
+  it('keeps the approved Owner consent profile available while inference capacity is unavailable', async () => {
+    const { service, quota } = setup();
+    quota.inspectCapacity.mockResolvedValue({ available: false, reason: 'UNAVAILABLE' } as any);
+    await expect(service.getCapabilityProfile('operator-decision', ['ai:operator:use']))
+      .resolves.toMatchObject({ enabled: true, configured: true });
+    await expect(service.assertCapabilityAvailable('operator-decision', ['ai:operator:use']))
+      .rejects.toMatchObject({ code: 'UNAVAILABLE' });
+  });
+
+  it('shares the existing global spend ceiling across both routed pricing groups', async () => {
+    const { service, usage } = setup();
+    const base = profile('project-a');
+    usage.push({ scopeKey: `global:${base.pricing.version}`, day: new Date(new Date().toISOString().slice(0, 10)),
+      actualUsdMicros: base.pricing.globalDailyUsdMicros, reservedUsdMicros: 0n });
+    for (const group of ['LIGHTWEIGHT', 'ADVANCED']) {
+      const candidate = { ...base, routingGroup: group, pricing: { ...base.pricing, version: `routed-${group.toLowerCase()}` } };
+      expect(await (service as any).capacityAvailability(candidate)).toBe('GLOBAL_SPEND_SAFETY');
+      const scopes = (service as any).scopeLimits({ capability: 'companion-text', ownerResourceRef: `COMPANION_TURN:turn:actor-${'a'.repeat(64)}` }, candidate);
+      expect(scopes[0].scopeKey).toBe(`global:${base.pricing.version}`);
+      expect(scopes[1].scopeKey).toBe(`project:project-a:${base.model}:${base.pricing.version}`);
+    }
+  });
 
   it('dispatches one counted request and one generation, then replays the durable result without dispatching again', async () => {
     const { service, transport, attempts } = setup();
@@ -730,6 +886,32 @@ describe('central AI capability requests', () => {
         }),
       }),
     }));
+  });
+
+  it('initializes a configured shared bucket only through the existing frozen cutover fence', async () => {
+    const { prisma, quota, transport } = setup();
+    const route = JSON.stringify([{ projectId: 'project-test', apiKeyEnv: 'GEMINI_API_KEY', verified: true, authorized: true,
+      freeTier: true, enabled: true, modelLimits: { 'gemini-3.5-flash-lite': { rpm: 15, tpm: 250_000, rpd: 500 } },
+      agentModelEligibility: { 'gemini-3.5-flash-lite': { capabilities: ['COMPANION_READ'], state: 'QUALIFICATION_ONLY',
+        qualificationVersion: 'fixture-v1', bucketId: 'shared-flash' } } }]);
+    vi.stubEnv('NODE_ENV', 'development');
+    vi.stubEnv('NEXEDU_GEMINI_PROJECTS_JSON', route);
+    vi.stubEnv('GEMINI_API_KEY', 'not-a-real-key');
+    vi.stubEnv('CACHE_REDIS_URL', 'redis://localhost:6379');
+    vi.stubEnv('NEXEDU_AGENT_MODEL_ROUTING_V1_ENABLED', 'true');
+    try {
+      const registry = new AiProviderRegistry();
+      const routingProfiles = registry.getAgentRoutingProfiles(true);
+      expect(routingProfiles).toContainEqual({ configured: true, projectId: 'project-test', model: 'gemini-3.5-flash-lite',
+        eligibilityState: 'QUALIFICATION_ONLY', qualificationVersion: 'fixture-v1', quotaBucketId: 'shared-flash' });
+      const service = new AiCapabilityService(prisma, registry, quota as any, transport as any, () => Date.now());
+      prisma.aiRuntimeAuthority.findUnique.mockResolvedValue({ generation: 1, state: 'FROZEN', quotaCheckpoint: { version: 1, pools: {} } });
+      const result = await service.initializePoolBaseline('project-test', 'gemini-3.5-flash-lite', 'CUTOVER',
+        { dayRequests: 10, minuteRequests: 2, minuteTokens: 500 }, 'shared-flash');
+      expect(result.pool).toBe(geminiQuotaPoolKey('project-test', 'shared-flash'));
+      await expect(service.initializePoolBaseline('project-test', 'gemini-3.5-flash-lite', 'CUTOVER',
+        { dayRequests: 10, minuteRequests: 2, minuteTokens: 500 }, 'not-configured')).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+    } finally { vi.unstubAllEnvs(); }
   });
 
   it('refuses to initialize a cutover baseline without verified counters instead of defaulting them to zero', async () => {
