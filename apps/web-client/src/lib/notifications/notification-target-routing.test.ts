@@ -18,6 +18,14 @@ describe('notification in-app targets', () => {
       .toBe(`/admin/support?ticketId=${ticketId}`);
   });
 
+  it('opens a private support ticket in the current Creator or Learner workspace', () => {
+    const metadata = { route: `/support/${ticketId}` };
+    expect(resolveNotificationTarget({ type: 'SUPPORT_CASE_UPDATED', metadata }, 'CREATOR'))
+      .toBe(`/creator/studio/support?ticketId=${ticketId}`);
+    expect(resolveNotificationTarget({ type: 'SUPPORT_CASE_UPDATED', metadata }, 'LEARNER'))
+      .toBe(`/dashboard/support?ticketId=${ticketId}`);
+  });
+
   it('rejects support links that do not match the ticket route contract', () => {
     expect(resolveNotificationTarget({ type: 'SUPPORT_CASE_UPDATED', metadata: { route: `/support/${ticketId}/replies` } }, 'STUDENT'))
       .toBe('/dashboard');

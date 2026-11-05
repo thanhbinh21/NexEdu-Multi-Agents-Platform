@@ -22,6 +22,7 @@ import { useRouter } from 'next/navigation';
 import { useAppSelector } from '@/lib/redux/hooks';
 import { toast } from '@/components/ui/toast';
 import { resolveNotificationTarget } from '@/lib/notifications/notification-target';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 
 export function NotificationBell() {
   const { user } = useAppSelector((state) => state.auth);
@@ -35,6 +36,7 @@ function NotificationBellForOwner({ ownerId, role }: { ownerId?: string; role?: 
   const [initialLoading, setInitialLoading] = useState(true);
   const [error, setError] = useState('');
   const [open, setOpen] = useState(false);
+  const [selectedBroadcast, setSelectedBroadcast] = useState<NotificationDto | null>(null);
   const currentOwnerId = useRef(ownerId);
   const requestSequence = useRef(0);
   const mutationSequence = useRef(0);
@@ -69,7 +71,7 @@ function NotificationBellForOwner({ ownerId, role }: { ownerId?: string; role?: 
       setError(res.message || 'Không tải được thông báo.');
     } catch {
       if (!isCurrent()) return;
-      setError('Không kết nối được notification-service. Vui lòng thử lại.');
+      setError('Chưa thể tải thông báo. Hãy kiểm tra kết nối rồi thử lại.');
     } finally {
       if (isCurrent()) setInitialLoading(false);
     }
@@ -176,12 +178,14 @@ function NotificationBellForOwner({ ownerId, role }: { ownerId?: string; role?: 
 
       if (currentOwnerId.current !== requestOwnerId) return;
       setOpen(false);
-      router.push(resolveNotificationTarget(notification, role));
+      if (notification.type === 'ADMIN_BROADCAST') setSelectedBroadcast(notification);
+      else router.push(resolveNotificationTarget(notification, role));
     } catch {
       if (currentOwnerId.current !== requestOwnerId) return;
       toast('error', 'Không thể cập nhật thông báo', 'Không xác minh được trạng thái đã đọc.');
       setOpen(false);
-      router.push(resolveNotificationTarget(notification, role));
+      if (notification.type === 'ADMIN_BROADCAST') setSelectedBroadcast(notification);
+      else router.push(resolveNotificationTarget(notification, role));
     } finally {
       if (mutationId !== null && currentOwnerId.current === requestOwnerId && activeMutation.current === mutationId) {
         activeMutation.current = null;
@@ -191,6 +195,7 @@ function NotificationBellForOwner({ ownerId, role }: { ownerId?: string; role?: 
   };
 
   return (
+    <>
     <Popover open={open} onOpenChange={handleOpenChange}>
       <PopoverTrigger asChild>
         <Button
@@ -323,5 +328,29 @@ function NotificationBellForOwner({ ownerId, role }: { ownerId?: string; role?: 
         </div>
       </PopoverContent>
     </Popover>
+    <Dialog
+      open={Boolean(selectedBroadcast)}
+      onOpenChange={(nextOpen) => { if (!nextOpen) setSelectedBroadcast(null); }}
+      aria-labelledby="admin-broadcast-notification-title"
+      aria-describedby="admin-broadcast-notification-description"
+    >
+      {selectedBroadcast && (
+        <DialogContent onClose={() => setSelectedBroadcast(null)} className="max-w-xl">
+          <DialogHeader>
+            <DialogTitle id="admin-broadcast-notification-title">{selectedBroadcast.title}</DialogTitle>
+            <DialogDescription id="admin-broadcast-notification-description">
+              Thông báo từ NexEdu · {new Date(selectedBroadcast.createdAt).toLocaleString('vi-VN')}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="max-h-[60vh] overflow-y-auto py-5">
+            <p className="whitespace-pre-wrap break-words text-sm leading-7 text-foreground">{selectedBroadcast.body}</p>
+          </div>
+          <DialogFooter>
+            <Button onClick={() => setSelectedBroadcast(null)}>Đóng</Button>
+          </DialogFooter>
+        </DialogContent>
+      )}
+    </Dialog>
+    </>
   );
 }

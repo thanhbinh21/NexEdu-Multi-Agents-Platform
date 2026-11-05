@@ -114,7 +114,7 @@ describe('NotificationController', () => {
     };
 
     eventsMock = { retryNotification: vi.fn() };
-    notificationController = new NotificationController(prismaMock, eventsMock);
+    notificationController = new NotificationController(prismaMock, eventsMock, {} as any);
     vi.spyOn(userLib, 'getUserStatus').mockResolvedValue({ ok: true, id: 'user-123', role: 'STUDENT', status: 'ACTIVE' });
     mailerMocks.sendEmail.mockResolvedValue(undefined);
     mailerMocks.sendAuthEmail.mockResolvedValue({ simulated: false, messageId: '<delivery-123@resend.dev>' });
@@ -885,7 +885,7 @@ describe('NotificationController', () => {
         attemptCount: 1,
       });
 
-      notificationController = new NotificationController(prismaMock, eventsMock);
+      notificationController = new NotificationController(prismaMock, eventsMock, {} as any);
       const replayJson = vi.fn();
       const replayRes: any = { status: vi.fn().mockReturnValue({ json: replayJson }) };
       await notificationController.createInternalNotification(req, replayRes);

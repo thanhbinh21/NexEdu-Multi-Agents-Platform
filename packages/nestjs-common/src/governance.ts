@@ -20,6 +20,7 @@ export type GovernanceCommandEnvelope = {
 
 export type InternalScope =
   | 'auth:user:read'
+  | 'auth:user:broadcast-read'
   | 'auth:creator:read'
   | 'auth:audit:write'
   | 'course:read'

@@ -7,6 +7,7 @@ import { logger } from '@lms/logger';
 import { PrismaService } from '../prisma/prisma.service.js';
 import {
   loadSePayConfig,
+  parseSePayTransactionDate,
   parseSePayWebhookPayload,
   verifySePayWebhookSignature,
   type SePayWebhookTransaction,
@@ -145,7 +146,12 @@ export class SePayController {
         });
         return { status: 'ALREADY_CONFIRMED' };
       }
-      if (current.status !== 'PENDING') {
+      const transferredAt = parseSePayTransactionDate(webhook.transactionDate);
+      const paidWithinOrderWindow = transferredAt !== null
+        && current.expiresAt !== null
+        && transferredAt.getTime() >= current.createdAt.getTime()
+        && transferredAt.getTime() <= current.expiresAt.getTime();
+      if (current.status !== 'PENDING' && !(current.status === 'EXPIRED' && paidWithinOrderWindow)) {
         await audit('IGNORED_ORDER_STATUS', current.status);
         await recordPaymentReconciliationItem(tx, {
           provider: 'sepay',
@@ -160,7 +166,7 @@ export class SePayController {
         return { status: 'IGNORED_STATUS', orderStatus: current.status };
       }
       const receivedAt = new Date();
-      if (!current.expiresAt || current.expiresAt.getTime() <= receivedAt.getTime()) {
+      if (!current.expiresAt || (current.expiresAt.getTime() <= receivedAt.getTime() && !paidWithinOrderWindow)) {
         await appendOrderEvents(tx, current.id, [
           {
             eventType: ORDER_EVENT_TYPES.ORDER_EXPIRED,
@@ -235,7 +241,7 @@ export class SePayController {
         return { status: 'ALREADY_CONFIRMED' };
       }
 
-      const paidAt = new Date();
+      const paidAt = paidWithinOrderWindow && transferredAt ? transferredAt : new Date();
       await appendOrderEvents(tx, current.id, [
         {
           eventType: ORDER_EVENT_TYPES.PAYMENT_CALLBACK_RECEIVED,
@@ -277,6 +283,7 @@ export class SePayController {
           providerBankCode: 'sepay',
           providerResponseCode: 'VERIFIED',
           paidAt,
+          failureReason: null,
         },
       });
       await audit('COMPLETED');
@@ -296,16 +303,23 @@ export class SePayController {
     const config = loadSePayConfig();
 
     if (!verifySePayWebhookSignature({ rawBody, timestamp, signature, secret: config.webhookSecret })) {
+      const timestampSeconds = Number(timestamp);
       await this.prisma.paymentWebhookAudit.create({
         data: {
           provider: 'sepay',
           signatureValid: false,
           outcome: 'SIGNATURE_INVALID',
-          payload: { rawBody },
+          payload: {
+            signaturePresent: signature.length > 0,
+            timestampPresent: timestamp.length > 0,
+            timestampFresh: Number.isSafeInteger(timestampSeconds)
+              && Math.abs(Math.floor(Date.now() / 1_000) - timestampSeconds) <= 300,
+            rawBodyPresent: rawBody.length > 0,
+          },
           note: 'Rejected before payload processing',
         },
-      }).catch((error) => logger.error({ error, traceId }, 'SePay invalid callback audit failed'));
-      return response(res, 401, 'Invalid webhook signature', null, traceId);
+      }).catch(() => logger.error({ traceId }, 'SePay invalid callback audit failed'));
+      return response(res, 401, 'Không thể xác thực thông báo thanh toán.', null, traceId);
     }
 
     let webhook: SePayWebhookTransaction;
@@ -313,9 +327,9 @@ export class SePayController {
       webhook = parseSePayWebhookPayload(JSON.parse(rawBody));
     } catch {
       await this.prisma.paymentWebhookAudit.create({
-        data: { provider: 'sepay', signatureValid: true, outcome: 'PAYLOAD_INVALID', payload: { rawBody } },
+        data: { provider: 'sepay', signatureValid: true, outcome: 'PAYLOAD_INVALID', payload: { rawBodyPresent: rawBody.length > 0 } },
       });
-      return response(res, 400, 'Invalid webhook payload', null, traceId);
+      return response(res, 400, 'Thông tin giao dịch chưa hợp lệ.', null, traceId);
     }
 
     if (webhook.accountNumber !== config.accountNumber) {
@@ -333,7 +347,7 @@ export class SePayController {
         currency: config.currency,
         reason: 'ACCOUNT_MISMATCH',
         payload: webhook.raw as Prisma.InputJsonObject,
-      }).catch((error) => logger.error({ error, traceId }, 'SePay account mismatch reconciliation record failed'));
+      }).catch(() => logger.error({ traceId }, 'SePay account mismatch reconciliation record failed'));
       return response(res, 200, 'Webhook ignored', { outcome: 'ACCOUNT_INVALID' }, traceId);
     }
 
@@ -353,7 +367,7 @@ export class SePayController {
         currency: config.currency,
         reason: 'UNMATCHED_PROVIDER_TRANSACTION',
         payload: webhook.raw as Prisma.InputJsonObject,
-      }).catch((error) => logger.error({ error, traceId }, 'SePay unmatched reconciliation record failed'));
+      }).catch(() => logger.error({ traceId }, 'SePay unmatched reconciliation record failed'));
       return response(res, 200, 'Webhook ignored', { outcome: 'NOT_FOUND' }, traceId);
     }
 

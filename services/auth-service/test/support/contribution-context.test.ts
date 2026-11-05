@@ -105,6 +105,8 @@ function makeServices() {
         state.ticket.replies.push(reply);
         return reply;
       }),
+      findFirst: vi.fn().mockImplementation(async ({ where }: any) =>
+        state.ticket?.replies.find((reply: any) => reply.ticketId === where.ticketId && reply.authorRole === where.authorRole) ?? null),
     },
     supportCaseEvent: {
       create: vi.fn().mockImplementation(async ({ data }: any) => {
@@ -335,21 +337,24 @@ describe('Auth contribution Support context', () => {
     expect(fetchMock).toHaveBeenCalledOnce();
 
     fetchMock = mockCourseEvidence(refreshedEvidence);
+    await admin.replySupportTicket('ticket-1', {
+      message: 'The exact revised contribution has been reviewed with the requester.',
+    }, 'admin-1', 'trace-admin-reply-before-close');
     await admin.updateSupportTicket('ticket-1', {
       status: 'CLOSED',
-      expectedCaseVersion: 2,
+      expectedCaseVersion: 3,
       reason: 'Reviewed the refreshed exact revision and recorded disposition',
     }, 'admin-1', 'trace-close-refreshed-context');
 
     const closeEvent = state.ticket.caseEvents.at(-1);
-    expect(state.ticket).toMatchObject({ status: 'CLOSED', caseVersion: 3, contextEvidenceHash: refreshEvent.metadata.contributionEvidenceHash });
+    expect(state.ticket).toMatchObject({ status: 'CLOSED', caseVersion: 4, contextEvidenceHash: refreshEvent.metadata.contributionEvidenceHash });
     expect(closeEvent).toMatchObject({
       eventType: 'STATUS_CHANGED',
       metadata: { contributionEvidenceHash: refreshEvent.metadata.contributionEvidenceHash, contributionEvidence: refreshedEvidence },
     });
-    expect(prisma.notificationOutbox.upsert).toHaveBeenCalledOnce();
+    expect(prisma.notificationOutbox.upsert).toHaveBeenCalledTimes(2);
     expect(prisma.notificationOutbox.upsert).toHaveBeenCalledWith({
-      where: { eventId: 'support-disposition:ticket-1:3' },
+      where: { eventId: 'support-disposition:ticket-1:4' },
       create: expect.objectContaining({
         recipientUserId: 'learner-1',
         recipientRole: null,
@@ -361,7 +366,7 @@ describe('Auth contribution Support context', () => {
         metadata: {
           ticketId: 'ticket-1',
           route: '/support/ticket-1',
-          caseVersion: 3,
+          caseVersion: 4,
           packVersionId: 'pack-version-1',
           unitId: 'unit-1',
           contentHash: 'a'.repeat(64),
@@ -371,12 +376,12 @@ describe('Auth contribution Support context', () => {
       update: {},
     });
     expect(fetchMock).toHaveBeenCalledOnce();
-    expect(prisma.supportTicket.updateMany).toHaveBeenNthCalledWith(2, expect.objectContaining({
-      where: { id: 'ticket-1', caseVersion: 2 },
+    expect(prisma.supportTicket.updateMany).toHaveBeenNthCalledWith(3, expect.objectContaining({
+      where: { id: 'ticket-1', caseVersion: 3 },
       data: expect.objectContaining({ status: 'CLOSED', caseVersion: { increment: 1 } }),
     }));
     expect(state.ticket.caseEvents[0].eventType).toBe('CASE_CREATED');
-    expect(state.ticket.caseEvents).toHaveLength(3);
+    expect(state.ticket.caseEvents).toHaveLength(4);
   });
 
   it('fails closed when stored contribution context on case creation is malformed', async () => {

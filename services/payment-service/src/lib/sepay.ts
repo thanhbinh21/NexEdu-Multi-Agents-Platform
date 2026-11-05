@@ -39,6 +39,7 @@ const webhookSchema = z.object({
   accountNumber: z.string().optional(),
   account_number: z.string().optional(),
   code: z.string().nullable().optional(),
+  content: z.string().optional(),
   transferType: z.string().optional(),
   transfer_type: z.string().optional(),
   transferAmount: z.number().optional(),
@@ -163,13 +164,25 @@ export function verifySePayWebhookSignature(params: {
   return expectedBuffer.length === receivedBuffer.length && timingSafeEqual(expectedBuffer, receivedBuffer);
 }
 
+/** SePay transactionDate is wall-clock time in Vietnam (UTC+07:00). */
+export function parseSePayTransactionDate(value: string | null): Date | null {
+  if (!value || !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(value)) return null;
+  const parsed = new Date(`${value.replace(' ', 'T')}+07:00`);
+  if (Number.isNaN(parsed.getTime())) return null;
+  const roundTrip = new Date(parsed.getTime() + 7 * 60 * 60 * 1_000).toISOString().slice(0, 19).replace('T', ' ');
+  return roundTrip === value ? parsed : null;
+}
+
 export function parseSePayWebhookPayload(payload: unknown): SePayWebhookTransaction {
   const parsed = webhookSchema.parse(payload);
   const direction = (parsed.transferType || parsed.transfer_type || '').toLowerCase();
   if (direction !== 'in') throw new Error('SePay webhook is not an inbound transfer');
 
   const accountNumber = parsed.accountNumber || parsed.account_number || '';
-  const orderCode = parsed.code?.trim() || '';
+  // SePay leaves `code` null when its dashboard payment-code structure misses
+  // the transfer memo. Accept only one complete code emitted by this service.
+  const memoCodes = [...new Set([...((parsed.content || '').matchAll(/\bNEX[A-F0-9]{30}\b/g))].map((match) => match[0]))];
+  const orderCode = parsed.code?.trim() || (memoCodes.length === 1 ? memoCodes[0] : '');
   const amount = parsed.transferAmount ?? parsed.amount_in;
   if (!accountNumber || !orderCode || typeof amount !== 'number' || !Number.isSafeInteger(amount) || amount <= 0) {
     throw new Error('SePay webhook payload is incomplete');

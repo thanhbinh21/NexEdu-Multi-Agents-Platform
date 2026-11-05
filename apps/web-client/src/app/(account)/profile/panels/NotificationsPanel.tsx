@@ -15,6 +15,7 @@ import {
   Bell,
   Award,
   BookOpen,
+  BellRing,
   CheckCheck,
   CircleDot,
   GitBranch,
@@ -93,6 +94,12 @@ const TYPE_META: Record<
     icon: GitBranch,
     color: 'text-indigo-600',
     bg: 'bg-indigo-500/10',
+  },
+  ADMIN_BROADCAST: {
+    label: 'Thông báo chung',
+    icon: BellRing,
+    color: 'text-primary',
+    bg: 'bg-primary/10',
   },
   SYSTEM: {
     label: 'Hệ thống',

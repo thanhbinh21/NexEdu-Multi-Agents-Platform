@@ -89,6 +89,9 @@ export function resolveNotificationTarget(notification: NotificationTargetInput,
 
   const userSupportMatch = /^\/support\/([^/?#]+)$/.exec(metadataRoute);
   if (userSupportMatch && isSupportTicketId(userSupportMatch[1])) {
+    if (role?.toUpperCase() === 'CREATOR') {
+      return `/creator/studio/support?ticketId=${encodeURIComponent(userSupportMatch[1])}`;
+    }
     return `/dashboard/support?ticketId=${encodeURIComponent(userSupportMatch[1])}`;
   }
 
