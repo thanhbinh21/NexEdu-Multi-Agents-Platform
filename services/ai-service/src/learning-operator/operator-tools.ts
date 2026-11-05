@@ -1,13 +1,16 @@
 import { randomUUID, createHash } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
-import { buildCareerSkillComposition, searchCareerCatalog, operatorDecisionSchema, ownerPrepareRequestSchema } from '@lms/types';
+import { aiHarnessReasonSchema, buildCareerSkillComposition, searchCareerCatalog, operatorDecisionSchema, ownerEditRecipeInputV1Schema,
+  ownerEditRecipeV1Schema, ownerPrepareRequestSchema } from '@lms/types';
 import { parseOperatorToolCall } from '../agent-core/tools/capability-definitions.js';
-import type { AgentPublicRoadmapSnapshot, CareerSkillSelection, OperatorObservation, OwnerPrepareRequest, OwnerRecipe, RoadmapCatalogSnapshot } from '@lms/types';
+import type { AgentPublicRoadmapSnapshot, AgentRoadmapDetailQueryV1, AgentRoadmapReadDetailRowV1, CareerSkillSelection,
+  OperatorObservation, OwnerEditOperationV1, OwnerEditRecipeInputV1, OwnerPrepareRequest, OwnerPreparedProposal, OwnerRecipe, RoadmapCatalogSnapshot } from '@lms/types';
 import { serviceBodyHash } from '@lms/nestjs-common';
 import type { RemoteOwnerClient } from '../integrations/learning/remote-owner.client.js';
 
 type ToolCall = Extract<ReturnType<typeof operatorDecisionSchema.parse>, { kind: 'tool' }>;
-type Owner = Pick<RemoteOwnerClient, 'prepare'>;
+type EditToolCall = Extract<ToolCall, { name: 'prepare_remove_placements' | 'prepare_rename_title' | 'prepare_reorder_placements' }>;
+type Owner = Pick<RemoteOwnerClient, 'prepare' | 'getUserRoadmapReadPage'>;
 type PublicSources = {
   getPublicRoadmapSnapshot(requestId: string, traceId: string): Promise<AgentPublicRoadmapSnapshot>;
 };
@@ -28,7 +31,25 @@ export type RemotePreparedSkills = {
   gaps: { skillId: string; label: string; priority: 'MUST' | 'NICE' | 'UNSPECIFIED'; status: 'FULL_ROADMAP' | 'ITEM_ONLY' | 'UNSUPPORTED' | 'AMBIGUOUS'; itemIds: string[]; reason: string; roadmapId?: string }[];
 };
 
-export type PendingOwnerPrepare = { request: OwnerPrepareRequest; requestHash: string; args: Extract<ToolCall, { name: 'preview_skills' }>['args'] };
+export type PendingOwnerPrepare = { request: OwnerPrepareRequest; requestHash: string; args: Record<string, unknown> };
+
+export type RemotePreparedEdit = {
+  operationId: string;
+  proposalRevision: number;
+  controlEpoch: number;
+  commandId: string;
+  recipe: Extract<OwnerRecipe, { mode: OwnerEditOperationV1 }>;
+  recipeHash: string;
+  effectiveHash: string;
+  sourceFingerprint: string;
+  documentHash: string;
+  initStateHash: string;
+  preview: Extract<OwnerPreparedProposal['preview'], { kind: 'EDIT_OWNED_ROADMAP' }>;
+};
+
+type ObservedOwnedPlacement = { placementId: string; itemId: string; itemTitle: string; groupId: string; groupTitle: string; order: number };
+type ObservedOwnedRoadmap = { revision: number; complete: true; placements: ObservedOwnedPlacement[]; privatePlacementOmissions: number };
+type ObservedEditTarget = { planId: string; expectedRevision: number };
 
 export interface OperatorToolContext {
   actorId: string;
@@ -43,14 +64,23 @@ export interface OperatorToolContext {
   candidates: Record<string, RemotePreparedSkills>;
   observedSkillItems?: Record<string, string[]>;
   observedSkillSnapshots?: Record<string, string>;
+  ownerEditOperations?: OwnerEditOperationV1[];
+  editTarget?: ObservedEditTarget;
+  editIntentGoal?: string;
+  observedOwnedRoadmaps?: Record<string, ObservedOwnedRoadmap>;
+  editCandidates?: Record<string, RemotePreparedEdit>;
 }
 
 const MAX_OBSERVATION_BYTES = 32 * 1024;
+const MAX_OWNER_READ_PAGES = 8;
 const text = (value: unknown, limit: number) => typeof value === 'string' ? value.slice(0, limit) : '';
 const unique = (values: string[]) => [...new Set(values)];
 const sourceRef = (kind: string, id: string) => `${kind}:${id}`;
 const add = (values: string[], value: string) => { if (!values.includes(value)) values.push(value); };
 const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength;
+function isEditToolCall(call: ToolCall): call is EditToolCall {
+  return call.name === 'prepare_remove_placements' || call.name === 'prepare_rename_title' || call.name === 'prepare_reorder_placements';
+}
 
 export function stableOwnerOperationId(taskId: string, proposalRevision: number): string {
   return stableOwnerId(taskId, proposalRevision, 'operation');
@@ -170,14 +200,200 @@ export class OperatorTools {
   }
 
   async execute(ctx: OperatorToolContext, rawCall: unknown,
-    persistOwnerPrepare?: (pending: PendingOwnerPrepare) => Promise<void>): Promise<OperatorObservation> {
+    persistOwnerPrepare?: (pending: PendingOwnerPrepare) => Promise<void>, reserveOwnerRead?: () => Promise<void>): Promise<OperatorObservation> {
     const call = parseOperatorToolCall(rawCall);
     if (!call) return observation('denied', undefined, [], { reason: 'INVALID_INPUT' });
     if (call.name === 'search_skills') return this.search(ctx, call);
     if (call.name === 'read_skill') return this.readSkill(ctx, call);
     if (call.name === 'read_item') return this.readItem(ctx, call);
     if (!persistOwnerPrepare) return observation('denied', undefined, [], { reason: 'INTEGRITY_FAILURE' });
-    return this.preview(ctx, call, persistOwnerPrepare);
+    if (call.name === 'preview_skills') return this.preview(ctx, call, persistOwnerPrepare);
+    if (!isEditToolCall(call)) return observation('denied', undefined, [], { reason: 'OUTSIDE_SCOPE' });
+    if (!reserveOwnerRead) return observation('denied', undefined, [], { reason: 'INTEGRITY_FAILURE' });
+    try {
+      const result = await this.prepareEdit(ctx, call, persistOwnerPrepare, reserveOwnerRead);
+      return result.observation;
+    } catch (error) {
+      const code = error instanceof Error ? error.message : 'UNAVAILABLE';
+      const parsedReason = aiHarnessReasonSchema.safeParse(code);
+      return observation(code === 'OUTSIDE_SCOPE' ? 'denied' : code === 'STALE_PROPOSAL' ? 'needs-input' : 'unavailable',
+        undefined, [], { reason: parsedReason.success ? parsedReason.data : 'UNAVAILABLE' });
+    }
+  }
+
+  async prepareEditRecipe(ctx: OperatorToolContext, recipeInput: { mode: OwnerEditOperationV1; planId: string; expectedRevision: number;
+    placementIds?: string[]; title?: string; groupId?: string; placementIdsInOrder?: string[] },
+    persistOwnerPrepare: (pending: PendingOwnerPrepare) => Promise<void>): Promise<RemotePreparedEdit> {
+    const recipe = ownerEditRecipeInputV1Schema.safeParse(recipeInput);
+    if (!recipe.success) throw new Error('INVALID_INPUT');
+    if (!ctx.ownerEditOperations?.includes(recipe.data.mode)) throw new Error('OUTSIDE_SCOPE');
+    const name = recipe.data.mode === 'REMOVE_PLACEMENTS' ? 'prepare_remove_placements'
+      : recipe.data.mode === 'RENAME_TITLE' ? 'prepare_rename_title' : 'prepare_reorder_placements';
+    const { mode: _mode, ...args } = recipe.data;
+    const parsed = operatorDecisionSchema.safeParse({ kind: 'tool', name, args });
+    if (!parsed.success || parsed.data.kind !== 'tool' || !isEditToolCall(parsed.data)) throw new Error('INVALID_INPUT');
+    const request = ownerPrepareRequestSchema.parse({ taskId: ctx.taskId,
+      operationId: stableOwnerOperationId(ctx.taskId, ctx.nextProposalRevision), proposalRevision: ctx.nextProposalRevision,
+      expectedControlEpoch: ctx.ownerControlEpoch,
+      recipe: { commandId: stableOwnerCommandId(ctx.taskId, ctx.nextProposalRevision), ...recipe.data } });
+    await persistOwnerPrepare({ request, requestHash: serviceBodyHash(request), args: parsed.data });
+    const proposal = await this.owner.prepare(request, { traceId: ctx.traceId });
+    return this.projectPreparedEdit(ctx, request, proposal);
+  }
+
+  async readOwnedEditTarget(ctx: OperatorToolContext, target: ObservedEditTarget,
+    reserveOwnerRead: () => Promise<void>): Promise<OperatorObservation> {
+    if (!ctx.ownerEditOperations?.length) throw new Error('OUTSIDE_SCOPE');
+    ctx.editTarget = target;
+    const observed = await this.readOwnedRoadmap(ctx, target.planId, target.expectedRevision, reserveOwnerRead);
+    const placements: ObservedOwnedPlacement[] = [];
+    for (const row of observed.placements.slice(0, 40)) {
+      const projected = { placementId: row.placementId, itemId: row.itemId, itemTitle: text(row.itemTitle, 120),
+        groupId: row.groupId, groupTitle: text(row.groupTitle, 120), order: row.order };
+      const next = [...placements, projected];
+      const candidate = { kind: 'OWNED_ROADMAP_EDIT_TARGET', planId: target.planId, revision: observed.revision,
+        complete: false, omissions: observed.privatePlacementOmissions + observed.placements.length - next.length, placements: next };
+      if (bytes(candidate) > MAX_OBSERVATION_BYTES - 1024) break;
+      placements.push(projected);
+    }
+    const complete = placements.length === observed.placements.length && observed.privatePlacementOmissions === 0;
+    return observation('data', { kind: 'OWNED_ROADMAP_EDIT_TARGET', planId: target.planId, revision: observed.revision,
+      complete, omissions: observed.privatePlacementOmissions + observed.placements.length - placements.length, placements },
+    [sourceRef('MY_ROADMAP', target.planId)], { truncated: !complete });
+  }
+
+  async reconcilePendingEdit(ctx: OperatorToolContext, rawPending: unknown, directRecipeInput?: OwnerEditRecipeInputV1): Promise<RemotePreparedEdit> {
+    const pending = rawPending as Partial<PendingOwnerPrepare> | null;
+    const parsed = ownerPrepareRequestSchema.safeParse(pending?.request);
+    const call = operatorDecisionSchema.safeParse(pending?.args);
+    if (!parsed.success || parsed.data.recipe.mode === 'SKILLS' || parsed.data.recipe.mode === 'ADD_SKILL'
+      || parsed.data.recipe.mode === 'ARCHIVE' || !call.success || call.data.kind !== 'tool' || !isEditToolCall(call.data)
+      || pending?.requestHash !== serviceBodyHash(parsed.data)) throw new Error('UNKNOWN_OUTCOME');
+    const request = { ...parsed.data, recipe: ownerEditRecipeV1Schema.parse(parsed.data.recipe) };
+    if (request.taskId !== ctx.taskId || request.operationId !== stableOwnerOperationId(ctx.taskId, request.proposalRevision)
+      || request.recipe.commandId !== stableOwnerCommandId(ctx.taskId, request.proposalRevision)
+      || request.proposalRevision !== ctx.nextProposalRevision || request.expectedControlEpoch !== ctx.ownerControlEpoch
+      || !ctx.ownerEditOperations?.includes(request.recipe.mode)) throw new Error('UNKNOWN_OUTCOME');
+    const recipe = request.recipe;
+    const args = call.data.args as Record<string, unknown>;
+    if (args.planId !== recipe.planId || args.expectedRevision !== recipe.expectedRevision
+      || recipe.mode === 'REMOVE_PLACEMENTS' && (call.data.name !== 'prepare_remove_placements'
+        || serviceBodyHash(args.placementIds) !== serviceBodyHash(recipe.placementIds))
+      || recipe.mode === 'RENAME_TITLE' && (call.data.name !== 'prepare_rename_title' || args.title !== recipe.title)
+      || recipe.mode === 'REORDER_PLACEMENTS' && (call.data.name !== 'prepare_reorder_placements'
+        || args.groupId !== recipe.groupId || serviceBodyHash(args.placementIdsInOrder) !== serviceBodyHash(recipe.placementIdsInOrder))) {
+      throw new Error('UNKNOWN_OUTCOME');
+    }
+    if (directRecipeInput !== undefined) {
+      const directRecipe = ownerEditRecipeInputV1Schema.safeParse(directRecipeInput);
+      if (!directRecipe.success || !ctx.ownerEditOperations?.includes(directRecipe.data.mode)) throw new Error('UNKNOWN_OUTCOME');
+      const expectedRecipe = ownerEditRecipeV1Schema.parse({ commandId: stableOwnerCommandId(ctx.taskId, ctx.nextProposalRevision), ...directRecipe.data });
+      if (serviceBodyHash(expectedRecipe) !== serviceBodyHash(recipe)) throw new Error('UNKNOWN_OUTCOME');
+    } else this.assertObservedEditRecipe(ctx, recipe);
+    const proposal = await this.owner.prepare(request, { traceId: ctx.traceId });
+    return this.projectPreparedEdit(ctx, request, proposal);
+  }
+
+  private async prepareEdit(ctx: OperatorToolContext, call: Extract<ToolCall, { name: 'prepare_remove_placements' | 'prepare_rename_title' | 'prepare_reorder_placements' }>,
+    persistOwnerPrepare: (pending: PendingOwnerPrepare) => Promise<void>, reserveOwnerRead: () => Promise<void>) {
+    const mode: OwnerEditOperationV1 = call.name === 'prepare_remove_placements' ? 'REMOVE_PLACEMENTS'
+      : call.name === 'prepare_rename_title' ? 'RENAME_TITLE' : 'REORDER_PLACEMENTS';
+    if (!ctx.ownerEditOperations?.includes(mode) || ctx.editTarget
+      && (ctx.editTarget.planId !== call.args.planId || ctx.editTarget.expectedRevision !== call.args.expectedRevision)) throw new Error('OUTSIDE_SCOPE');
+    const observed = await this.readOwnedRoadmap(ctx, call.args.planId, call.args.expectedRevision, reserveOwnerRead);
+    const recipe = { commandId: stableOwnerCommandId(ctx.taskId, ctx.nextProposalRevision), mode, ...call.args } as OwnerRecipe;
+    this.assertObservedEditRecipe(ctx, recipe as Extract<OwnerRecipe, { mode: OwnerEditOperationV1 }>);
+    const request = ownerPrepareRequestSchema.parse({ taskId: ctx.taskId, operationId: stableOwnerOperationId(ctx.taskId, ctx.nextProposalRevision),
+      proposalRevision: ctx.nextProposalRevision, expectedControlEpoch: ctx.ownerControlEpoch, recipe });
+    await persistOwnerPrepare({ request, requestHash: serviceBodyHash(request), args: call });
+    const proposal = await this.owner.prepare(request, { traceId: ctx.traceId });
+    const prepared = this.projectPreparedEdit(ctx, request, proposal);
+    const candidateId = randomUUID();
+    ctx.editCandidates ??= {};
+    ctx.editCandidates[candidateId] = prepared;
+    const refs = [sourceRef('MY_ROADMAP', call.args.planId)];
+    return { prepared, observation: observation('data', { kind: 'EDIT_OWNED_ROADMAP', operation: mode,
+      title: prepared.preview.title, revision: observed.revision, noOp: prepared.preview.operation.kind === 'REMOVE_PLACEMENTS'
+        ? false : prepared.preview.operation.noOp }, refs, { candidateId }) };
+  }
+
+  private async readOwnedRoadmap(ctx: OperatorToolContext, planId: string, expectedRevision: number,
+    reserveOwnerRead: () => Promise<void>): Promise<ObservedOwnedRoadmap> {
+    const cached = ctx.observedOwnedRoadmaps?.[planId];
+    if (cached?.complete && cached.revision === expectedRevision && Number.isSafeInteger(cached.privatePlacementOmissions)) return cached;
+    const placements: ObservedOwnedPlacement[] = [];
+    let cursor: string | undefined;
+    let fingerprint: number | string | undefined;
+    let privatePlacementOmissions = 0;
+    for (let pageNumber = 0; pageNumber < MAX_OWNER_READ_PAGES; pageNumber += 1) {
+      await reserveOwnerRead();
+      let page: Awaited<ReturnType<RemoteOwnerClient['getUserRoadmapReadPage']>>;
+      try {
+        const query: AgentRoadmapDetailQueryV1 = { version: 1, limit: 20, ...(cursor ? { cursor } : {}) };
+        page = await this.owner.getUserRoadmapReadPage(ctx.actorId, planId, { traceId: ctx.traceId }, query);
+      } catch { throw new Error('UNAVAILABLE'); }
+      if (page.status !== 'OK' && page.status !== 'NO_MATCH') {
+        throw new Error(page.status === 'STALE' ? 'STALE_PROPOSAL' : page.status === 'DENIED' ? 'OUTSIDE_SCOPE' : 'UNAVAILABLE');
+      }
+      const rootObserved = page.provenance.owner === 'LEARNING' && page.provenance.exportDisposition === 'OWNER_SCOPED_READ'
+        && page.provenance.entityRefs.some(ref => ref.kind === 'MY_ROADMAP' && ref.id === planId);
+      if (!rootObserved || page.provenance.roadmapRevision !== expectedRevision
+        || fingerprint !== undefined && fingerprint !== page.provenance.revisionOrFingerprint) throw new Error('STALE_PROPOSAL');
+      fingerprint = page.provenance.revisionOrFingerprint;
+      if (page.status === 'OK') {
+        placements.push(...page.data.map(row => ({ placementId: row.placementId, itemId: row.itemRef.id,
+          itemTitle: row.itemTitle, groupId: row.group.id, groupTitle: row.group.title, order: row.order })));
+        privatePlacementOmissions = Math.max(privatePlacementOmissions, page.omissions.reduce((count, omission) =>
+          omission.reason === 'PRIVATE_FIELDS' ? Math.max(count, omission.count ?? 1) : count, 0));
+      }
+      if (page.complete) break;
+      if (!page.nextCursor || pageNumber === MAX_OWNER_READ_PAGES - 1) throw new Error('QUOTA_EXCEEDED');
+      cursor = page.nextCursor;
+    }
+    if (fingerprint === undefined) throw new Error('STALE_PROPOSAL');
+    const result: ObservedOwnedRoadmap = { revision: expectedRevision, complete: true, placements, privatePlacementOmissions };
+    ctx.observedOwnedRoadmaps ??= {};
+    ctx.observedOwnedRoadmaps[planId] = result;
+    add(ctx.observedRefs, sourceRef('MY_ROADMAP', planId));
+    return result;
+  }
+
+  private assertObservedEditRecipe(ctx: OperatorToolContext, recipe: Extract<OwnerRecipe, { mode: OwnerEditOperationV1 }>) {
+    const observed = ctx.observedOwnedRoadmaps?.[recipe.planId];
+    if (!ctx.ownerEditOperations?.includes(recipe.mode) || !observed?.complete || observed.revision !== recipe.expectedRevision
+      || !ctx.observedRefs.includes(sourceRef('MY_ROADMAP', recipe.planId))
+      || ctx.editTarget && (ctx.editTarget.planId !== recipe.planId || ctx.editTarget.expectedRevision !== recipe.expectedRevision)) {
+      throw new Error('OUTSIDE_SCOPE');
+    }
+    if (recipe.mode !== 'RENAME_TITLE' && (!Number.isSafeInteger(observed.privatePlacementOmissions) || observed.privatePlacementOmissions > 0)) {
+      throw new Error('OUTSIDE_SCOPE');
+    }
+    const placements = observed.placements;
+    if (recipe.mode === 'REMOVE_PLACEMENTS' && recipe.placementIds.some(id => !placements.some(row => row.placementId === id))) {
+      throw new Error('OUTSIDE_SCOPE');
+    }
+    if (recipe.mode === 'REORDER_PLACEMENTS') {
+      const groupPlacements = placements.filter(row => row.groupId === recipe.groupId);
+      const knownIds = new Set(groupPlacements.map(row => row.placementId));
+      if (!groupPlacements.length || recipe.placementIdsInOrder.length !== groupPlacements.length
+        || recipe.placementIdsInOrder.some(id => !knownIds.has(id))) throw new Error('INVALID_INPUT');
+    }
+  }
+
+  private projectPreparedEdit(ctx: OperatorToolContext, request: OwnerPrepareRequest,
+    proposal: Awaited<ReturnType<RemoteOwnerClient['prepare']>>): RemotePreparedEdit {
+    const recipe = request.recipe;
+    if (recipe.mode === 'SKILLS' || recipe.mode === 'ADD_SKILL' || recipe.mode === 'ARCHIVE'
+      || proposal.taskId !== request.taskId || proposal.operationId !== request.operationId
+      || proposal.proposalRevision !== request.proposalRevision || proposal.controlEpoch !== request.expectedControlEpoch
+      || proposal.commandId !== recipe.commandId || proposal.recipeHash !== serviceBodyHash(recipe)
+      || proposal.preview.kind !== 'EDIT_OWNED_ROADMAP' || proposal.preview.planId !== recipe.planId
+      || proposal.preview.revision !== recipe.expectedRevision || proposal.preview.operation.kind !== recipe.mode
+      || !ctx.ownerEditOperations?.includes(recipe.mode)) throw new Error('UNKNOWN_OUTCOME');
+    return { operationId: proposal.operationId, proposalRevision: proposal.proposalRevision, controlEpoch: proposal.controlEpoch,
+      commandId: proposal.commandId, recipe: recipe as Extract<OwnerRecipe, { mode: OwnerEditOperationV1 }>,
+      recipeHash: proposal.recipeHash, effectiveHash: proposal.effectiveHash, sourceFingerprint: proposal.sourceFingerprint,
+      documentHash: proposal.documentHash, initStateHash: proposal.initStateHash, preview: proposal.preview };
   }
 
   async reconcilePendingPrepare(ctx: OperatorToolContext, rawPending: unknown): Promise<OperatorObservation> {

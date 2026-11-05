@@ -1,14 +1,15 @@
 import { agentActorAllowed } from '../agent-core/policies/actor-policy.js';
 import { randomUUID } from 'node:crypto';
 import type { OnModuleInit, OnModuleDestroy } from '@nestjs/common';
-import { operatorDecisionSchema, type OperatorDecision, type OperatorTaskMessage, type ProviderDecisionResult } from '@lms/types';
+import { operatorDecisionSchema, startOperatorTaskInputSchema, type OperatorDecision, type OperatorTaskMessage, type ProviderDecisionResult } from '@lms/types';
 import { AI_POLICY } from '../agent-core/policies/ai-policy.js';
 import type { LearningOperatorTask } from '../generated/prisma/index.js';
 import { serviceBodyHash } from '@lms/nestjs-common';
 import { operatorGreetingLanguage, OperatorProviderError, compactOperatorCheckpoint } from '../agent-core/tools/operator-provider-protocol.js';
 import { deriveOperatorCapabilityRequestId } from './providers/ai-decision.provider.js';
-import { OperatorTaskService, appendOperatorTaskMessage, maskOperatorGoal, operatorJson, operatorError, lockOperatorTask, assertOperatorLease, type OperatorLease, type TaskActor } from './operator-task.service.js';
-import { stableOwnerCommandId, stableOwnerOperationId, type OperatorTools, type OperatorToolContext, type PendingOwnerPrepare } from './operator-tools.js';
+import { OperatorTaskService, appendOperatorTaskMessage, maskOperatorGoal, operatorJson, operatorError, lockOperatorTask, assertOperatorLease,
+  operatorTaskBudget, parseOperatorEditIntentInput, type OperatorLease, type TaskActor } from './operator-task.service.js';
+import { stableOwnerCommandId, stableOwnerOperationId, type OperatorTools, type OperatorToolContext, type PendingOwnerPrepare, type RemotePreparedEdit } from './operator-tools.js';
 import { OwnerDispatchNotStartedError, type RemoteOperatorWriteBoundary } from './remote-operator-write.boundary.js';
 import type { RemoteOwnerClient } from '../integrations/learning/remote-owner.client.js';
 
@@ -29,6 +30,8 @@ interface Checkpoint {
   consumedMessageId?: string;
   currentProposal?: { title?: string; skillRoadmapIds?: string[] };
   pendingOwnerPrepare?: PendingOwnerPrepare;
+  ownerReadSlotsReserved?: number;
+  editToolReserved?: boolean;
   pendingAiRequestId?: string;
   workflowSelectionAttempted?: boolean;
   providerRetries?: number;
@@ -116,6 +119,20 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
   }
 
   private actor(lease: OperatorLease): TaskActor { return { userId: lease.ownerId, userRole: 'learner', traceId: '' }; }
+  private budget(task: LearningOperatorTask) {
+    const controls = task.controls && typeof task.controls === 'object' && !Array.isArray(task.controls)
+      ? task.controls as Record<string, unknown> : {};
+    return operatorTaskBudget(this.tasks.policy, controls.compositionChild);
+  }
+  private async reserveOwnerRead(lease: OperatorLease, checkpoint: Checkpoint) {
+    const current = await this.tasks.get(this.actor(lease), lease.taskId); assertOperatorLease(current, lease);
+    const budget = this.budget(current);
+    const elapsed = current.segmentStartedAt ? Date.now() - current.segmentStartedAt.getTime() : 0;
+    const used = checkpoint.ownerReadSlotsReserved ?? 0;
+    if (used >= budget.readSlots || current.activeUsedMs + elapsed >= budget.activeMs) throw operatorError('QUOTA_EXCEEDED', 429);
+    checkpoint.ownerReadSlotsReserved = used + 1;
+    await this.tasks.updateLease(lease, { checkpoint: operatorJson(checkpoint) });
+  }
   private async capabilityRequestId(task: LearningOperatorTask, checkpoint: Checkpoint) {
     if (checkpoint.pendingAiRequestId) return checkpoint.pendingAiRequestId;
     const attempts = await this.tasks.prisma.learningOperatorUsageAttempt.count({ where: { taskId: task.id } });
@@ -174,9 +191,23 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
         ? task.controls as Record<string, unknown> : {};
       const proposalRevision = await this.tasks.prisma.learningOperatorOperation.count({ where: { taskId: task.id } }) + 1;
       checkpoint.context = { ...checkpoint.context, actorId: actor.userId, taskId: task.id, traceId: actor.traceId,
-        ownerControlEpoch: Number(taskControls.ownerControlEpoch), nextProposalRevision: proposalRevision };
+        ownerControlEpoch: Number(taskControls.ownerControlEpoch), nextProposalRevision: proposalRevision,
+        ...(Array.isArray(taskControls.ownerEditOperations) ? { ownerEditOperations: taskControls.ownerEditOperations as OperatorToolContext['ownerEditOperations'] } : {}) };
+      const payload = (task.payload ?? {}) as Record<string, unknown>;
+      const parsedTaskInput = startOperatorTaskInputSchema.safeParse(payload);
+      const directRecipeForRecovery = parsedTaskInput.success && parsedTaskInput.data.kind === 'EDIT_OWNED_ROADMAP'
+        && 'recipe' in parsedTaskInput.data ? parsedTaskInput.data.recipe : undefined;
       if (checkpoint.pendingOwnerPrepare) {
         pendingOwnerPrepareInFlight = true;
+        const pendingMode = checkpoint.pendingOwnerPrepare.request.recipe.mode;
+        if (pendingMode === 'REMOVE_PLACEMENTS' || pendingMode === 'RENAME_TITLE' || pendingMode === 'REORDER_PLACEMENTS') {
+          let prepared: RemotePreparedEdit;
+          try { prepared = await this.tools.reconcilePendingEdit(checkpoint.context, checkpoint.pendingOwnerPrepare, directRecipeForRecovery); }
+          catch { await this.release(lease, 'PARTIAL', { reason: 'UNKNOWN_OUTCOME' }); return; }
+          await this.presentEdit(actor, task, lease, checkpoint, prepared);
+          pendingOwnerPrepareInFlight = false;
+          return;
+        }
         let observation: import('@lms/types').OperatorObservation;
         try {
           this.assertProviderConsent(task);
@@ -191,7 +222,47 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
         pendingOwnerPrepareInFlight = false;
         return;
       }
-      const payload = (task.payload ?? {}) as Record<string, unknown>;
+      if (task.kind === 'EDIT_OWNED_ROADMAP') {
+        const input = startOperatorTaskInputSchema.safeParse(payload);
+        if (!input.success || input.data.kind !== 'EDIT_OWNED_ROADMAP'
+          || serviceBodyHash(input.data.operations) !== serviceBodyHash(checkpoint.context.ownerEditOperations ?? [])
+          ) throw operatorError('INTEGRITY_FAILURE', 500);
+        const editIntentInput = parseOperatorEditIntentInput(input.data);
+        if ('recipe' in input.data) {
+          if (!checkpoint.context.ownerEditOperations?.includes(input.data.recipe.mode)) throw operatorError('INTEGRITY_FAILURE', 500);
+          if (!checkpoint.editToolReserved) {
+          const current = await this.tasks.get(actor, task.id); assertOperatorLease(current, lease);
+          const budget = this.budget(current);
+          const elapsed = current.segmentStartedAt ? Date.now() - current.segmentStartedAt.getTime() : 0;
+          if (current.toolCount >= budget.toolSlots || current.activeUsedMs + elapsed >= budget.activeMs) throw operatorError('QUOTA_EXCEEDED', 429);
+          checkpoint.editToolReserved = true;
+          await this.tasks.updateLease(lease, { toolCount: { increment: 1 }, checkpoint: operatorJson(checkpoint) });
+        }
+          const prepared = await this.tools.prepareEditRecipe(checkpoint.context, input.data.recipe,
+          async pending => {
+            pendingOwnerPrepareInFlight = true;
+            checkpoint.pendingOwnerPrepare = pending;
+            await this.tasks.updateLease(lease, { checkpoint: operatorJson(checkpoint) });
+          });
+          await this.presentEdit(actor, await this.tasks.get(actor, task.id), lease, checkpoint, prepared);
+          pendingOwnerPrepareInFlight = false;
+          return;
+        }
+        if (!editIntentInput) throw operatorError('INTEGRITY_FAILURE', 500);
+        checkpoint.context.editTarget = editIntentInput.target;
+        checkpoint.context.editIntentGoal = editIntentInput.goal;
+        const cached = checkpoint.context.observedOwnedRoadmaps?.[editIntentInput.target.planId];
+        const alreadyObserved = cached?.complete && cached.revision === editIntentInput.target.expectedRevision
+          && checkpoint.observations.some(row => row.name === 'read_owned_roadmap' && record(row.args)
+            && row.args.planId === editIntentInput.target.planId && row.args.expectedRevision === editIntentInput.target.expectedRevision);
+        if (!alreadyObserved) {
+          const observation = await this.tools.readOwnedEditTarget(checkpoint.context, editIntentInput.target,
+            () => this.reserveOwnerRead(lease, checkpoint));
+          if (observation.status !== 'data') throw operatorError('SOURCE_UNAVAILABLE', 503);
+          checkpoint.observations.push({ name: 'read_owned_roadmap', args: editIntentInput.target, observation });
+          await this.tasks.updateLease(lease, { checkpoint: operatorJson(checkpoint) });
+        }
+      }
       const storedMessages = Array.isArray(payload.messages) ? payload.messages.filter((row): row is OperatorTaskMessage =>
         typeof row === 'object' && row !== null && !Array.isArray(row) && typeof (row as OperatorTaskMessage).id === 'string'
           && ['user', 'assistant'].includes((row as OperatorTaskMessage).role) && typeof (row as OperatorTaskMessage).text === 'string') : [];
@@ -230,14 +301,16 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
       if (task.executionMode !== 'OPERATOR') { await this.runEvaluationBaseline(actor, task, lease, checkpoint, controller.signal); return; }
       while (!controller.signal.aborted) {
         task = await this.tasks.get(actor, task.id); assertOperatorLease(task, lease);
+        const budget = this.budget(task);
         let elapsed = task.segmentStartedAt ? Date.now() - task.segmentStartedAt.getTime() : 0;
-        if (task.decisionCount >= this.tasks.policy.maxCalls || task.toolCount >= this.tasks.policy.maxTools
-          || task.activeUsedMs + elapsed >= this.tasks.policy.maxActiveMs) { await this.release(lease, 'PARTIAL', { reason: 'QUOTA_EXCEEDED' }); return; }
-        await this.waitForProviderCooldown(controller.signal, this.tasks.policy.maxActiveMs - task.activeUsedMs - elapsed);
+        if (task.decisionCount >= budget.generationSlots || task.toolCount >= budget.toolSlots
+          || task.activeUsedMs + elapsed >= budget.activeMs) { await this.release(lease, 'PARTIAL', { reason: 'QUOTA_EXCEEDED' }); return; }
+        await this.waitForProviderCooldown(controller.signal, budget.activeMs - task.activeUsedMs - elapsed);
         task = await this.tasks.get(actor, task.id); assertOperatorLease(task, lease);
+        const refreshedBudget = this.budget(task);
         elapsed = task.segmentStartedAt ? Date.now() - task.segmentStartedAt.getTime() : 0;
-        if (task.decisionCount >= this.tasks.policy.maxCalls || task.toolCount >= this.tasks.policy.maxTools
-          || task.activeUsedMs + elapsed >= this.tasks.policy.maxActiveMs) { throw operatorError('PROVIDER_RATE_LIMITED', 429); }
+        if (task.decisionCount >= refreshedBudget.generationSlots || task.toolCount >= refreshedBudget.toolSlots
+          || task.activeUsedMs + elapsed >= refreshedBudget.activeMs) { throw operatorError('PROVIDER_RATE_LIMITED', 429); }
         await this.assertActive(actor);
         this.assertProviderConsent(task);
         const requestWasPending = Boolean(checkpoint.pendingAiRequestId);
@@ -254,7 +327,32 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
           await this.tasks.recordCapabilityRequest(lease, requestId, 'PENDING');
           const currentPayload = task.payload as Record<string, unknown> | null;
           if (!currentPayload) throw operatorError('EXPIRED');
-          const remainingMs = this.tasks.policy.maxActiveMs - task.activeUsedMs - elapsed;
+          const parsedTaskInput = startOperatorTaskInputSchema.safeParse(currentPayload);
+          const editIntent = task.kind === 'EDIT_OWNED_ROADMAP' && parsedTaskInput.success
+            && parsedTaskInput.data.kind === 'EDIT_OWNED_ROADMAP' && 'goal' in parsedTaskInput.data;
+          const ownerEditRead = checkpoint.observations.find(row => row.name === 'read_owned_roadmap' && record(row.observation)
+            && record(row.observation.data));
+          const ownerReadObservation = ownerEditRead && record(ownerEditRead.observation) ? ownerEditRead.observation : undefined;
+          const ownerReadData = ownerReadObservation && record(ownerReadObservation.data) ? ownerReadObservation.data : undefined;
+          const ownerReadArgs = ownerEditRead && record(ownerEditRead.args) ? ownerEditRead.args : undefined;
+          const validOwnerEditRead = !!ownerReadData && !!ownerReadArgs && ownerReadData.kind === 'OWNED_ROADMAP_EDIT_TARGET'
+            && typeof ownerReadArgs.planId === 'string' && Number.isSafeInteger(ownerReadArgs.expectedRevision)
+            && ownerReadObservation && Array.isArray(ownerReadObservation.sourceRefs) && ownerReadObservation.sourceRefs.length === 1
+            && ownerReadObservation.sourceRefs[0] === `MY_ROADMAP:${ownerReadArgs.planId}`
+            && ownerReadData.planId === ownerReadArgs.planId && ownerReadData.revision === ownerReadArgs.expectedRevision
+            && checkpoint.context.observedRefs.includes(`MY_ROADMAP:${ownerReadArgs.planId}`)
+            && ownerReadObservation.status === 'data' && ownerReadObservation.truncated === (ownerReadData.complete !== true);
+          const completeOwnerEditRead = validOwnerEditRead && ownerReadData.complete === true;
+          const editToolSchemas = (checkpoint.context.ownerEditOperations ?? []).flatMap(operation =>
+            operation === 'REMOVE_PLACEMENTS' && completeOwnerEditRead ? [{ name: 'prepare_remove_placements' }]
+              : operation === 'RENAME_TITLE' && validOwnerEditRead ? [{ name: 'prepare_rename_title' }]
+                : operation === 'REORDER_PLACEMENTS' && completeOwnerEditRead ? [{ name: 'prepare_reorder_placements' }] : []);
+          const responseToolSchemas = [...(editIntent ? [] : [{ name: 'present_candidate' }]),
+            { name: 'ask_user' }, { name: 'reply_to_user' }, { name: 'stop_operator' }];
+          const toolSchemas = editIntent
+            ? [...editToolSchemas, ...responseToolSchemas]
+            : [{ name: 'search_skills' }, { name: 'read_skill' }, { name: 'read_item' }, { name: 'preview_skills' }, ...responseToolSchemas];
+          const remainingMs = refreshedBudget.activeMs - task.activeUsedMs - elapsed;
           const messages = storedMessages.slice(-16).map(message => ({ role: message.role, text: maskOperatorGoal(message.text) }));
           const conversation = (checkpoint.conversation ?? []).map(turn => ({
             question: maskOperatorGoal(turn.question), answer: maskOperatorGoal(turn.answer),
@@ -284,7 +382,7 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
               ...(record(row.args) ? { args: safeToolArgs(row.args) } : {}) })), ...(conversation.length ? { conversation } : {}),
               messages, ...(skills.length ? { skills } : {}),
               currentProposal, projectId: checkpoint.projectId },
-            toolSchemas: [{ name: 'search_skills' }, { name: 'read_skill' }, { name: 'read_item' }, { name: 'preview_skills' }],
+            toolSchemas,
             sourceRefs: checkpoint.context.observedRefs, policyVersion: task.policyVersion, requestId, taskId: task.id,
             taskRevision: task.taskRevision, profileVersion: task.profileVersion,
             termsVersion: this.tasks.policy.provider?.termsVersion ?? AI_POLICY.operator.provider.termsVersion },
@@ -314,7 +412,7 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
           if (!this.tasks.policy.enabled || !agentActorAllowed(this.tasks.policy, actor.userId)
             || current.policyVersion !== this.tasks.policy.version || current.profileVersion !== this.tasks.policy.profileVersion) throw operatorError('CONSENT_STALE');
           const currentElapsed = current.segmentStartedAt ? Date.now() - current.segmentStartedAt.getTime() : 0;
-          const remainingMs = this.tasks.policy.maxActiveMs - current.activeUsedMs - currentElapsed;
+          const remainingMs = this.budget(current).activeMs - current.activeUsedMs - currentElapsed;
           const delay = (error as OperatorProviderError).retryAfterMs
             ?? Math.min(2000, 250 * (2 ** (checkpoint.providerRetries ?? 0)));
           if ((error as OperatorProviderError).httpStatus === 429) {
@@ -350,7 +448,7 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
             await this.tasks.updateLease(lease, { checkpoint: operatorJson({ ...checkpoint, pendingOwnerPrepare: pending }) });
             checkpoint.pendingOwnerPrepare = pending;
             pendingOwnerPrepareInFlight = true;
-          });
+          }, () => this.reserveOwnerRead(lease, checkpoint));
           checkpoint.observations.push({ name: decision.name, args: safeToolArgs(decision.args), observation });
           // Persist tool observations before another decision; a crash never refreshes counters.
           if (decision.name === 'preview_skills' && checkpoint.pendingOwnerPrepare) {
@@ -360,6 +458,18 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
             await this.present(actor, current, lease, checkpoint, { kind: 'present', candidateId: observation.candidateId, reasonClaims: [] });
             pendingOwnerPrepareInFlight = false;
             return;
+          }
+          if (decision.name === 'prepare_remove_placements' || decision.name === 'prepare_rename_title'
+            || decision.name === 'prepare_reorder_placements') {
+            if (observation.status !== 'data' || !observation.candidateId) {
+              if (checkpoint.pendingOwnerPrepare) { await this.release(lease, 'PARTIAL', { reason: 'UNKNOWN_OUTCOME' }); return; }
+            } else {
+              const prepared = checkpoint.context.editCandidates?.[observation.candidateId];
+              if (!prepared) throw operatorError('INTEGRITY_FAILURE', 500);
+              await this.presentEdit(actor, current, lease, checkpoint, prepared);
+              pendingOwnerPrepareInFlight = false;
+              return;
+            }
           }
           await this.tasks.updateLease(lease, { checkpoint: operatorJson(checkpoint) });
         } else if (decision.kind === 'ask') {
@@ -461,7 +571,9 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
         if (selected.length !== 1) { await this.release(lease, 'PARTIAL', { reason: 'WORKFLOW_SELECTION_INCOMPLETE' }); return; }
       } else {
       const current = await this.tasks.get(actor, task.id); assertOperatorLease(current, lease);
-      if (current.decisionCount >= this.tasks.policy.maxCalls || current.activeUsedMs + (current.segmentStartedAt ? Date.now() - current.segmentStartedAt.getTime() : 0) >= this.tasks.policy.maxActiveMs) {
+      const budget = this.budget(current);
+      if (current.decisionCount >= budget.generationSlots || current.activeUsedMs
+        + (current.segmentStartedAt ? Date.now() - current.segmentStartedAt.getTime() : 0) >= budget.activeMs) {
         throw operatorError('QUOTA_EXCEEDED', 429);
       }
       this.assertProviderConsent(current);
@@ -517,8 +629,9 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
 
   private async evaluationTool(lease: OperatorLease, checkpoint: Checkpoint, decision: Extract<OperatorDecision, { kind: 'tool' }>) {
     const task = await this.tasks.get(this.actor(lease), lease.taskId); assertOperatorLease(task, lease);
-    if (task.toolCount >= this.tasks.policy.maxTools || task.activeUsedMs
-      + (task.segmentStartedAt ? Date.now() - task.segmentStartedAt.getTime() : 0) >= this.tasks.policy.maxActiveMs) throw operatorError('QUOTA_EXCEEDED', 429);
+    const budget = this.budget(task);
+    if (task.toolCount >= budget.toolSlots || task.activeUsedMs
+      + (task.segmentStartedAt ? Date.now() - task.segmentStartedAt.getTime() : 0) >= budget.activeMs) throw operatorError('QUOTA_EXCEEDED', 429);
     await this.assertActive(this.actor(lease));
     await this.tasks.updateLease(lease, { toolCount: { increment: 1 } });
     let result: import('@lms/types').OperatorObservation;
@@ -557,7 +670,7 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
     checkpoint.currentProposal = { title: prepared.recipe.title, skillRoadmapIds: prepared.recipe.skills.flatMap(skill => skill.catalogRef?.kind === 'ROADMAP' ? [skill.catalogRef.id] : []) };
     await this.tasks.prisma.$transaction(async tx => {
       const current = await lockOperatorTask(tx, task.id); assertOperatorLease(current, lease);
-      if (current.activeUsedMs + (current.segmentStartedAt ? Date.now() - current.segmentStartedAt.getTime() : 0) >= this.tasks.policy.maxActiveMs) throw operatorError('QUOTA_EXCEEDED', 429);
+      if (current.activeUsedMs + (current.segmentStartedAt ? Date.now() - current.segmentStartedAt.getTime() : 0) >= this.budget(current).activeMs) throw operatorError('QUOTA_EXCEEDED', 429);
       const op = await tx.learningOperatorOperation.create({ data: { id: prepared.operationId, taskId: task.id, ownerId: actor.userId, proposalRevision: prepared.proposalRevision,
         kind: task.kind, payload: operatorJson(prepared.recipe), projection: operatorJson({ ...prepared.projection, reasonClaims: decision.reasonClaims }),
         recipeHash: prepared.recipeHash, effectiveHash: prepared.effectiveHash, sourceFingerprint: prepared.sourceFingerprint,
@@ -573,6 +686,39 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
         else delete nextPayload.answers;
       }
       await tx.learningOperatorTask.update({ where: { id: task.id }, data: { currentOperationId: op.id, checkpoint: operatorJson(checkpoint), payload: operatorJson(nextPayload) } });
+    });
+    await this.release(lease, 'WAITING_CONFIRMATION');
+  }
+
+  private async presentEdit(actor: TaskActor, task: LearningOperatorTask, lease: OperatorLease, checkpoint: Checkpoint,
+    prepared: RemotePreparedEdit) {
+    if (task.kind !== 'EDIT_OWNED_ROADMAP' || prepared.preview.operation.kind !== prepared.recipe.mode
+      || prepared.preview.planId !== prepared.recipe.planId || prepared.preview.revision !== prepared.recipe.expectedRevision) {
+      throw operatorError('INTEGRITY_FAILURE', 500);
+    }
+    delete checkpoint.pendingOwnerPrepare;
+    checkpoint.observations.push({ name: prepared.recipe.mode, observation: {
+      status: 'data', sourceRefs: [`MY_ROADMAP:${prepared.preview.planId}`], truncated: false,
+    } });
+    const projection = { title: prepared.preview.title, status: prepared.preview.status,
+      revision: prepared.preview.revision, edit: prepared.preview };
+    await this.tasks.prisma.$transaction(async tx => {
+      const current = await lockOperatorTask(tx, task.id); assertOperatorLease(current, lease);
+      if (current.kind !== 'EDIT_OWNED_ROADMAP') throw operatorError('INTEGRITY_FAILURE', 500);
+      if (current.activeUsedMs + (current.segmentStartedAt ? Date.now() - current.segmentStartedAt.getTime() : 0) >= this.budget(current).activeMs) {
+        throw operatorError('QUOTA_EXCEEDED', 429);
+      }
+      const operation = await tx.learningOperatorOperation.create({ data: { id: prepared.operationId, taskId: task.id,
+        ownerId: actor.userId, proposalRevision: prepared.proposalRevision, kind: task.kind, planId: prepared.preview.planId,
+        payload: operatorJson(prepared.recipe), projection: operatorJson(projection), recipeHash: prepared.recipeHash,
+        effectiveHash: prepared.effectiveHash, sourceFingerprint: prepared.sourceFingerprint,
+        documentHash: prepared.documentHash, initStateHash: prepared.initStateHash, commandId: prepared.commandId } });
+      const currentPayload = (current.payload ?? {}) as Record<string, unknown>;
+      const nextPayload = appendOperatorTaskMessage(currentPayload, { id: randomUUID(), role: 'assistant',
+        text: 'Đã chuẩn bị bản xem trước thao tác trên My Roadmap. Hãy kiểm tra các thay đổi trước khi xác nhận.',
+        createdAt: new Date().toISOString() });
+      await tx.learningOperatorTask.update({ where: { id: task.id }, data: { currentOperationId: operation.id,
+        checkpoint: operatorJson(checkpoint), payload: operatorJson(nextPayload) } });
     });
     await this.release(lease, 'WAITING_CONFIRMATION');
   }

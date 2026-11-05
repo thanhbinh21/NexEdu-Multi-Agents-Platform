@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   agentAccountEligibilitySchema,
   ownerAdmissionRequestSchema,
+  ownerAdmissionSchema,
   ownerConfirmRequestSchema,
   ownerPreparedProposalSchema,
   ownerPrepareRequestSchema,
@@ -54,6 +55,10 @@ describe('AI owner contracts', () => {
     expect(agentRoadmapReadSummaryV1Schema.safeParse(owned).success).toBe(true);
     expect(agentRoadmapReadSummaryV1Schema.safeParse({ ...owned, scope: 'PUBLIC' }).success).toBe(false);
     expect(pageSchema.safeParse({ version: 1, status: 'OK', data: [owned], provenance, omissions: [], complete: true }).success).toBe(true);
+    const detailProvenance = { ...provenance, revisionOrFingerprint: hash, roadmapRevision: 4 };
+    expect(pageSchema.safeParse({ version: 1, status: 'OK', data: [owned], provenance: detailProvenance, omissions: [], complete: true }).success).toBe(true);
+    expect(pageSchema.safeParse({ version: 1, status: 'OK', data: [owned],
+      provenance: { ...detailProvenance, roadmapRevision: 0 }, omissions: [], complete: true }).success).toBe(false);
     expect(pageSchema.safeParse({ version: 1, status: 'OK', data: [owned], provenance,
       omissions: [{ reason: 'PRIVATE_FIELDS', count: 21 }], complete: false }).success).toBe(true);
     expect(pageSchema.safeParse({ version: 1, status: 'OK', data: [], provenance, omissions: [], complete: true, nextCursor: 'cursor' }).success).toBe(false);
@@ -130,6 +135,13 @@ describe('AI owner contracts', () => {
     }).success).toBe(true);
     expect(ownerAdmissionRequestSchema.safeParse({ taskId, requestId, requestHash: 'bad', kind: 'GOAL_TO_SKILLS',
       consent: { termsVersion: 'terms-1', profileVersion: 'profile-1', accepted: true }, profileVersion: 'profile-1' }).success).toBe(false);
+    const edit = { taskId, requestId, requestHash: hash, kind: 'EDIT_OWNED_ROADMAP',
+      operations: ['REMOVE_PLACEMENTS', 'RENAME_TITLE', 'REORDER_PLACEMENTS'],
+      consent: { termsVersion: 'terms-1', profileVersion: 'profile-1', accepted: true }, profileVersion: 'profile-1' };
+    expect(ownerAdmissionRequestSchema.safeParse(edit).success).toBe(true);
+    expect(ownerAdmissionRequestSchema.safeParse({ ...edit, operations: [...edit.operations, 'REMOVE_PLACEMENTS'] }).success).toBe(false);
+    expect(ownerAdmissionSchema.safeParse({ taskId, requestId, status: 'QUEUED', controlEpoch: 1,
+      expiresAt: '2026-11-01T00:00:00.000Z', replayed: false, operations: edit.operations }).success).toBe(true);
   });
 
   it('preserves all current confirmation fields and rejects forged actor or grant data', () => {
@@ -217,6 +229,24 @@ describe('AI owner contracts', () => {
     }).success).toBe(true);
     expect(ownerPrepareRequestSchema.safeParse({ taskId, operationId, proposalRevision: 1, expectedControlEpoch: 3,
       recipe: { ...recipe, privateNotes: 'must not be accepted' } }).success).toBe(false);
+  });
+
+  it('accepts strict A5 recipes and exact, note-free owner previews', () => {
+    const recipe = { commandId, mode: 'REMOVE_PLACEMENTS', planId: requestId, expectedRevision: 4, placementIds: ['canonical.docker'] };
+    expect(ownerPrepareRequestSchema.safeParse({ taskId, operationId, proposalRevision: 1, expectedControlEpoch: 3, recipe }).success).toBe(true);
+    expect(ownerPrepareRequestSchema.safeParse({ taskId, operationId, proposalRevision: 1, expectedControlEpoch: 3,
+      recipe: { ...recipe, placementIds: ['canonical.docker', 'canonical.docker'] } }).success).toBe(false);
+    const prepared = { taskId, operationId, proposalRevision: 1, controlEpoch: 3, commandId, sourceFingerprint: hash,
+      recipeHash: hash, effectiveHash: hash, documentHash: hash, initStateHash: hash, expiresAt: '2026-11-01T00:00:00.000Z',
+      preview: { kind: 'EDIT_OWNED_ROADMAP', planId: requestId, title: 'Backend', status: 'ACTIVE', revision: 4,
+        operation: { kind: 'REMOVE_PLACEMENTS', noOp: false,
+          removedPlacements: [{ placementId: 'canonical.docker', itemId: 'item.docker', groupId: 'group.backend', order: 2,
+            importance: 'REQUIRED', contextLength: 10 }], removedRelations: [], removedChoiceCandidates: [], archivedResourceSelections: [], orderChanges: [],
+          learningRetention: { contextNotesRetained: 1, existingNotesRetained: 1, cursorWillBeFiltered: true,
+            skippedPlacementsWillBeFiltered: 1, selectedChoicesWillBeFiltered: 0, globalCanonicalProgressPreserved: true } } } };
+    expect(ownerPreparedProposalSchema.safeParse(prepared).success).toBe(true);
+    expect(ownerPreparedProposalSchema.safeParse({ ...prepared, preview: { ...prepared.preview,
+      privateNote: 'must not cross the owner preview boundary' } }).success).toBe(false);
   });
 
   it('binds read-only context resolution to the signed actor without requiring a task fence', () => {

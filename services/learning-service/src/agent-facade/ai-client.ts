@@ -1,4 +1,6 @@
 import {
+  serviceBodyHash,
+  type VerifiedUserIntent,
   createServiceAuthHeaders,
   fetchBounded,
   internalHeaders,
@@ -126,4 +128,23 @@ export class AgentAiClient {
 
     return (envelope as Record<string, unknown>).data as T;
   }
+}
+
+export function createOwnerUserIntent(actorId: string, taskId: string, requestId: string, purpose: string, path: string, body: unknown): VerifiedUserIntent {
+  const now = Math.floor(Date.now() / 1000);
+  return {
+    keyId: 'learning-facade',
+    issuer: 'learning-service',
+    audience: 'learning-service',
+    method: 'POST',
+    path,
+    body,
+    requestId,
+    purpose,
+    bodyHash: serviceBodyHash(body),
+    issuedAt: now,
+    expiresAt: now + 60,
+    actorId,
+    taskId,
+  };
 }

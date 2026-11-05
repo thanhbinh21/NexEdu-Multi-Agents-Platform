@@ -480,4 +480,145 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Learning agent owner
       ownerId: prepared.ownerId, commandId: command.commandId } } })).toMatchObject({ state: 'CONFIRMED', nativeReceiptRef: null, commitProof: null });
     expect(await prisma.agentOwnerTaskFence.findUnique({ where: { taskId: command.taskId } })).toMatchObject({ status: 'ACTIVE' });
   }, 60_000);
+
+  it('commits exact roadmap removal, title rename, and group reorder through native SAVE receipts', async () => {
+    const ownerId = owners[5]!;
+    const catalog = structuredClone(fixtureCatalog);
+    const baseItem = catalog.dataset.items[0];
+    const addItem = (id: string, title: string) => ({ ...structuredClone(baseItem), id, title,
+      content: { ...structuredClone(baseItem.content), scope: `${title} technical fixture`, outcomes: [{ id: `outcome.${id}`, description: `Understand ${title}` }] } });
+    catalog.dataset.items.push(addItem('item.java', 'Java'), addItem('item.docker', 'Docker'));
+    const selectionSelector = { kind: 'LESSON' as const, courseVersionId: randomUUID(), lessonVersionId: randomUUID() };
+    catalog.dataset.resources.push({ id: 'resource.docker', sourceId: 'source.owner-fixture', title: 'Docker lesson', origin: 'CREATOR',
+      kind: 'COURSE', language: 'en', level: 'Beginner', reviewStatus: 'REVIEWED', access: 'FREE', courseSelector: selectionSelector,
+      creatorId: randomUUID() });
+    catalog.dataset.itemResourceMappings.push({ itemId: 'item.docker', resourceId: 'resource.docker', supports: 'Docker lesson',
+      outcomeIds: ['outcome.item.docker'], status: 'REVIEWED' });
+    vi.mocked(sources.getPublicRoadmapCatalog).mockReset().mockResolvedValue(catalog);
+
+    const created = await owner.create(ownerId, { commandId: randomUUID(), title: 'A5 owner fixture', mode: 'BLANK' });
+    const sibling = await owner.create(ownerId, { commandId: randomUUID(), title: 'A5 untouched sibling', mode: 'BLANK' });
+    const initial = await owner.get(ownerId, created.planId);
+    const document = structuredClone(initial.document);
+    const groupId = document.groups[0]!.id;
+    const choiceSetId = 'choice.a5.stack';
+    const javaId = 'canonical.item.java';
+    const dockerId = 'canonical.item.docker';
+    const sqlId = 'canonical.item.sql';
+    document.planNote = 'PRIVATE_A5_PLAN_NOTE';
+    document.placements = [
+      { id: javaId, ref: { kind: 'CANONICAL', itemId: 'item.java' }, groupId, order: 0, importance: 'REQUIRED', context: '' },
+      { id: dockerId, ref: { kind: 'CANONICAL', itemId: 'item.docker' }, groupId, order: 1, importance: 'REQUIRED', context: 'PRIVATE_A5_CONTEXT',
+        choiceMembership: { choiceSetId, candidateId: 'candidate.docker' } },
+      { id: sqlId, ref: { kind: 'CANONICAL', itemId: 'item.sql' }, groupId, order: 2, importance: 'REQUIRED', context: '',
+        choiceMembership: { choiceSetId, candidateId: 'candidate.sql' } },
+    ];
+    document.choiceSets = [{ id: choiceSetId, title: 'Runtime option', required: false, candidates: [
+      { id: 'candidate.docker', kind: 'ITEM', placementId: dockerId },
+      { id: 'candidate.sql', kind: 'ITEM', placementId: sqlId },
+    ] }];
+    document.relations = [{ id: 'relation.java-docker', type: 'PREREQUISITE', fromPlacementId: javaId,
+      toPlacementId: dockerId, reason: 'Java foundation' }];
+    const selectionId = randomUUID();
+    document.resourceSelections = [{ id: selectionId, placementId: dockerId, resourceId: 'resource.docker', courseId: randomUUID(), selector: selectionSelector }];
+    const saved = await owner.save(ownerId, created.planId, { commandId: randomUUID(), expectedRevision: initial.revision,
+      title: initial.title, document });
+    await owner.updateProgress(ownerId, created.planId, { commandId: randomUUID(), expectedPlanRevision: saved.revision,
+      expectedProgressRevision: 0, statusChange: { placementId: javaId, status: 'COMPLETED' }, cursorPlacementId: dockerId,
+      choiceChanges: { [choiceSetId]: 'candidate.docker' }, placementContext: { placementId: dockerId, skipped: true, note: 'PRIVATE_A5_LEARNER_NOTE' } });
+    const progressBefore = await prisma.roadmapProgressState.findUniqueOrThrow({ where: { userId: ownerId } });
+    const globalItemProgressBefore = await prisma.roadmapItemProgress.findUniqueOrThrow({ where: { userId_itemId: { userId: ownerId, itemId: 'item.java' } } });
+    const consent = { termsVersion: 'technical-fixture-v1', profileVersion: 'scripted-v1', accepted: true as const };
+
+    async function prepareEdit(mode: 'REMOVE_PLACEMENTS' | 'RENAME_TITLE' | 'REORDER_PLACEMENTS', expectedRevision: number,
+      fields: Record<string, unknown>) {
+      const taskId = randomUUID();
+      const requestId = randomUUID();
+      const operations = [mode];
+      const inputRecipe = { mode, planId: created.planId, expectedRevision, ...fields };
+      const admissionRequest = { taskId, requestId, requestHash: serviceBodyHash({ taskId, requestId, kind: 'EDIT_OWNED_ROADMAP', operations,
+        recipe: inputRecipe, consent }), kind: 'EDIT_OWNED_ROADMAP' as const, operations, profileVersion: 'scripted-v1', consent };
+      await service.admit(intent(ownerId, admissionRequest, 'agent-owner:admit', '/internal/agent-owner/tasks/admit'), admissionRequest);
+      if (mode === 'REMOVE_PLACEMENTS') {
+        await expect(service.prepare({ traceId: 'technical-fixture' }, { taskId, operationId: randomUUID(), proposalRevision: 1,
+          expectedControlEpoch: 1, recipe: { commandId: taskId, mode: 'RENAME_TITLE', planId: created.planId,
+            expectedRevision, title: 'Unapproved rename' } })).rejects.toMatchObject({ code: 'OUTSIDE_SCOPE' });
+        expect(await prisma.agentOwnerCommand.count({ where: { taskId } })).toBe(0);
+      }
+      const recipe = { commandId: taskId, ...inputRecipe };
+      const proposal = await service.prepare({ traceId: 'technical-fixture' }, { taskId, operationId: randomUUID(), proposalRevision: 1,
+        expectedControlEpoch: 1, recipe: recipe as never });
+      expect(proposal.preview).toMatchObject({ kind: 'EDIT_OWNED_ROADMAP', planId: created.planId, status: 'ACTIVE', revision: expectedRevision,
+        operation: { kind: mode } });
+      return { taskId, proposal, recipe };
+    }
+    async function commitEdit(prepared: Awaited<ReturnType<typeof prepareEdit>>) {
+      const confirmation = { taskId: prepared.taskId, requestId: randomUUID(), expectedTaskRevision: 1,
+        operationId: prepared.proposal.operationId, proposalRevision: 1, recipeHash: prepared.proposal.recipeHash,
+        effectiveHash: prepared.proposal.effectiveHash, controlEpoch: 1 };
+      await service.confirm(intent(ownerId, confirmation, 'agent-owner:confirm',
+        `/internal/agent-owner/tasks/${prepared.taskId}/confirm`), confirmation);
+      const command = { taskId: prepared.taskId, commandId: prepared.proposal.commandId, operationId: prepared.proposal.operationId,
+        proposalRevision: 1, recipeHash: prepared.proposal.recipeHash, effectiveHash: prepared.proposal.effectiveHash, controlEpoch: 1 };
+      const ack = await executeOwner(service, command);
+      expect(ack).toMatchObject({ planId: created.planId, commandId: prepared.proposal.commandId, replayed: false });
+      await expect(service.receipt({ traceId: 'technical-fixture' }, { taskId: prepared.taskId, commandId: prepared.proposal.commandId }))
+        .resolves.toMatchObject({ status: 'COMMITTED', ack: { planId: created.planId, commandId: prepared.proposal.commandId } });
+      await expect(service.readback({ traceId: 'technical-fixture' }, { taskId: prepared.taskId, commandId: prepared.proposal.commandId }))
+        .resolves.toMatchObject({ kind: 'COMPLETE', planId: created.planId, committedRevision: ack.revision });
+      await expect(executeOwner(service, command)).resolves.toMatchObject({ commandId: prepared.proposal.commandId, replayed: true });
+      expect(await prisma.personalRoadmapCommand.count({ where: { ownerId, commandId: prepared.proposal.commandId, operation: 'SAVE' } })).toBe(1);
+      expect(await prisma.agentOwnerCommand.findUnique({ where: { ownerId_commandId: { ownerId, commandId: prepared.proposal.commandId } } }))
+        .toMatchObject({ state: 'COMMITTED', nativeReceiptRef: prepared.proposal.commandId, commitProof: expect.any(Object) });
+      return ack;
+    }
+
+    const remove = await prepareEdit('REMOVE_PLACEMENTS', saved.revision, { placementIds: [dockerId] });
+    expect(remove.proposal.preview).toMatchObject({ operation: { removedPlacements: [{ placementId: dockerId, itemId: 'item.docker' }],
+      removedRelations: [{ id: 'relation.java-docker' }], removedChoiceCandidates: [{ choiceSetId, candidateId: 'candidate.docker' }],
+      archivedResourceSelections: [{ selectionId, placementId: dockerId }],
+      learningRetention: { cursorWillBeFiltered: true, skippedPlacementsWillBeFiltered: 1, selectedChoicesWillBeFiltered: 1 } } });
+    expect(JSON.stringify(remove.proposal)).not.toContain('PRIVATE_A5_');
+    const removedAck = await commitEdit(remove);
+    const afterRemove = await owner.get(ownerId, created.planId);
+    expect(afterRemove).toMatchObject({ revision: removedAck.revision, title: 'A5 owner fixture', document: {
+      planNote: 'PRIVATE_A5_PLAN_NOTE', placements: [{ id: javaId, order: 0 }, { id: sqlId, order: 1 }],
+      relations: [], resourceSelections: [], choiceSets: [{ id: choiceSetId, candidates: [{ id: 'candidate.sql', placementId: sqlId }] }],
+    } });
+    const afterRemoveState = await owner.readVerificationSnapshot(ownerId, created.planId);
+    expect(afterRemoveState.learningState).toMatchObject({ cursorPlacementId: null, selectedChoices: {}, skippedPlacementIds: [],
+      notes: { [dockerId]: expect.stringContaining('PRIVATE_A5_LEARNER_NOTE') } });
+    expect((afterRemoveState.learningState as { notes: Record<string, string> }).notes[dockerId]).toContain('PRIVATE_A5_CONTEXT');
+    expect(await prisma.roadmapProgressState.findUniqueOrThrow({ where: { userId: ownerId } })).toMatchObject({ revision: progressBefore.revision });
+    expect(await prisma.roadmapItemProgress.findUniqueOrThrow({ where: { userId_itemId: { userId: ownerId, itemId: 'item.java' } } }))
+      .toMatchObject({ status: globalItemProgressBefore.status });
+
+    const rename = await prepareEdit('RENAME_TITLE', removedAck.revision, { title: 'A5 owner renamed' });
+    const renamedAck = await commitEdit(rename);
+    expect(await owner.get(ownerId, created.planId)).toMatchObject({ revision: renamedAck.revision, title: 'A5 owner renamed' });
+
+    const reorder = await prepareEdit('REORDER_PLACEMENTS', renamedAck.revision,
+      { groupId, placementIdsInOrder: [sqlId, javaId] });
+    const reorderedAck = await commitEdit(reorder);
+    expect(await owner.get(ownerId, created.planId)).toMatchObject({ revision: reorderedAck.revision, title: 'A5 owner renamed',
+      document: { placements: [{ id: sqlId, order: 0 }, { id: javaId, order: 1 }] } });
+    expect(await owner.get(ownerId, sibling.planId)).toMatchObject({ revision: sibling.revision, title: 'A5 untouched sibling', document: { placements: [] } });
+
+    const stale = await prepareEdit('RENAME_TITLE', reorderedAck.revision, { title: 'Must not apply stale edit' });
+    const staleConfirmation = { taskId: stale.taskId, requestId: randomUUID(), expectedTaskRevision: 1,
+      operationId: stale.proposal.operationId, proposalRevision: 1, recipeHash: stale.proposal.recipeHash,
+      effectiveHash: stale.proposal.effectiveHash, controlEpoch: 1 };
+    await service.confirm(intent(ownerId, staleConfirmation, 'agent-owner:confirm',
+      `/internal/agent-owner/tasks/${stale.taskId}/confirm`), staleConfirmation);
+    const progressAtGrant = await prisma.roadmapProgressState.findUniqueOrThrow({ where: { userId: ownerId } });
+    await owner.updateProgress(ownerId, created.planId, { commandId: randomUUID(), expectedPlanRevision: reorderedAck.revision,
+      expectedProgressRevision: progressAtGrant.revision,
+      placementContext: { placementId: javaId, note: 'Changed after edit confirmation' } });
+    const afterLearningChange = await owner.readVerificationSnapshot(ownerId, created.planId);
+    await expect(executeOwner(service, { taskId: stale.taskId, commandId: stale.proposal.commandId,
+      operationId: stale.proposal.operationId, proposalRevision: 1, recipeHash: stale.proposal.recipeHash,
+      effectiveHash: stale.proposal.effectiveHash, controlEpoch: 1 })).rejects.toMatchObject({ code: 'STALE_PROPOSAL' });
+    expect(await owner.readVerificationSnapshot(ownerId, created.planId)).toEqual(afterLearningChange);
+    expect(await prisma.personalRoadmapCommand.count({ where: { ownerId, commandId: stale.proposal.commandId } })).toBe(0);
+  }, 60_000);
 });

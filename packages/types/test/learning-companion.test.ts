@@ -1,4 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { aiPendingActionV1Schema } from '../src/ai-harness.js';
+import {
+  agentCompositionV1Schema,
+  companionCompositionProgressV1Schema,
+  selectComposedActionV1Schema,
+} from '../src/learning-companion.js';
 import {
   cancelCompanionTurnRequestSchema,
   companionAnswerSchema,
@@ -56,6 +62,11 @@ describe('Learning Companion shared contracts', () => {
       verification: { status: 'VERIFIED', receiptRef: requestId, appliedRevision: 2 } } }).success).toBe(false);
     expect(companionTurnViewSchema.safeParse({ ...legacyTurn, pendingAction: { ...operator, state: 'COMPLETED',
       verification: { status: 'VERIFIED', appliedRevision: 2 } } }).success).toBe(false);
+    const edit = { ...operator, operation: 'REMOVE_PLACEMENTS', planId: requestId, expectedRevision: 3,
+      targetRefs: [{ kind: 'MY_ROADMAP', id: requestId, revision: 3 }] };
+    expect(aiPendingActionV1Schema.safeParse(edit).success).toBe(true);
+    expect(aiPendingActionV1Schema.safeParse({ ...edit, targetRefs: [] }).success).toBe(false);
+    expect(aiPendingActionV1Schema.safeParse({ ...edit, expectedRevision: undefined }).success).toBe(false);
   });
 
   it('carries history truncation and server-verified answer origin without permitting model-owned metadata', () => {
@@ -425,5 +436,73 @@ describe('Learning Companion shared contracts', () => {
     expect(companionPrepareRoadmapToolArgsSchema.safeParse({ destination: { kind: 'CLONE', sourceRoadmapId: 'roadmap.backend' } }).success).toBe(true);
     expect(companionClarifyToolArgsSchema.safeParse({ message: 'Lộ trình nào?', operation: 'APPEND' }).success).toBe(true);
     expect(companionUnsupportedToolArgsSchema.safeParse({ attemptedOperation: 'REMOVE', message: 'Không thể xóa.' }).success).toBe(true);
+  });
+
+  it('accepts a bounded sequential composition and exposes only its safe progress projection', () => {
+    const composition = {
+      version: 1,
+      id: turnId,
+      revision: 2,
+      status: 'WAITING_INPUT',
+      origin: { conversationId, turnId, conversationRevision: 3 },
+      displayedSetFingerprint: 'a'.repeat(64),
+      steps: [
+        { id: 'read', kind: 'READ', state: 'COMPLETED', observationRefs: [requestId], selectedRefs: [] },
+        { id: 'compare', kind: 'CHOOSE', state: 'WAITING_INPUT', dependsOn: 'read', observationRefs: [requestId],
+          selectedRefs: [{ kind: 'SKILL_ROADMAP', id: 'skill.backend' }] },
+      ],
+      budget: { generationSlotsReserved: 2, generationsUsed: 1, countTokensDispatched: 1, generationUnknown: 0,
+        readsUsed: 2, toolsUsed: 2, activeUsedMs: 1_500 },
+      requestRefs: [{ turnId, requestId, phase: 'DECIDE', dispatchState: 'SENT' }],
+      providerUsageRefs: [],
+      providerUsageReconciled: false,
+      readCallIds: [requestId],
+      toolCallIds: [requestId],
+      childUsageRefs: [],
+    };
+
+    expect(agentCompositionV1Schema.safeParse(composition).success).toBe(true);
+    expect(companionCompositionProgressV1Schema.safeParse({
+      version: 1, id: turnId, revision: 2, status: 'WAITING_INPUT',
+      origin: { conversationId, turnId, conversationRevision: 3 },
+      displayedSetFingerprint: 'a'.repeat(64),
+      steps: [{ id: 'read', kind: 'READ', state: 'COMPLETED' },
+        { id: 'compare', kind: 'CHOOSE', state: 'WAITING_INPUT', dependsOn: 'read' }],
+    }).success).toBe(true);
+    expect(companionCompositionProgressV1Schema.safeParse({
+      version: 1, id: turnId, revision: 2, status: 'WAITING_INPUT',
+      origin: { conversationId, turnId, conversationRevision: 3 },
+      steps: [{ id: 'read', kind: 'READ', state: 'COMPLETED' }],
+      providerRequestId: requestId,
+    }).success).toBe(false);
+  });
+
+  it('rejects duplicate or forward-dependent composition steps and counters over the parent ceiling', () => {
+    const base = {
+      version: 1, id: turnId, revision: 1, status: 'RUNNING', origin: { conversationId, turnId, conversationRevision: 2 },
+      steps: [{ id: 'read', kind: 'READ', state: 'RUNNING', observationRefs: [], selectedRefs: [] }],
+      budget: { generationSlotsReserved: 0, generationsUsed: 0, countTokensDispatched: 0, generationUnknown: 0,
+        readsUsed: 0, toolsUsed: 0, activeUsedMs: 0 },
+      requestRefs: [], readCallIds: [], toolCallIds: [], childUsageRefs: [],
+    };
+    expect(agentCompositionV1Schema.safeParse({ ...base, steps: [base.steps[0], base.steps[0]] }).success).toBe(false);
+    expect(agentCompositionV1Schema.safeParse({ ...base, budget: { ...base.budget, toolsUsed: 13 } }).success).toBe(false);
+    expect(agentCompositionV1Schema.safeParse({ ...base, budget: { ...base.budget, generationsUsed: 1,
+      generationSlotsReserved: 0 } }).success).toBe(false);
+  });
+
+  it('requires consent and an exact owned destination for composed Operator handoff', () => {
+    const base = { action: 'SELECT_COMPOSED_ACTION', requestId, expectedRevision: 2,
+      selection: { originTurnId: turnId, expectedTurnRevision: 1, compositionRevision: 2,
+        displayedSetFingerprint: 'a'.repeat(64), ref: { kind: 'SKILL_ROADMAP', id: 'skill.backend' } } };
+    const consent = { termsVersion: 'terms-v1', profileVersion: 'profile-v1', accepted: true } as const;
+
+    expect(selectComposedActionV1Schema.safeParse({ ...base, operation: 'CLONE' }).success).toBe(true);
+    expect(selectComposedActionV1Schema.safeParse({ ...base, operation: 'CREATE', operatorConsent: consent }).success).toBe(true);
+    expect(selectComposedActionV1Schema.safeParse({ ...base, operation: 'CREATE' }).success).toBe(false);
+    expect(selectComposedActionV1Schema.safeParse({ ...base, operation: 'APPEND', operatorConsent: consent,
+      destination: { kind: 'APPEND', planId: conversationId, expectedRevision: 4 } }).success).toBe(true);
+    expect(selectComposedActionV1Schema.safeParse({ ...base, operation: 'APPEND', operatorConsent: consent }).success).toBe(false);
+    expect(selectComposedActionV1Schema.safeParse({ ...base, operation: 'CLONE', selectedRefs: [base.selection.ref] }).success).toBe(false);
   });
 });

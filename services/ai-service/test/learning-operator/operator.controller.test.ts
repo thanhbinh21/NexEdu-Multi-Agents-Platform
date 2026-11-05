@@ -4,6 +4,23 @@ import { AgentRuntimeError } from '../../src/agent-core/agent-runtime.error.js';
 import * as taskViews from '../../src/learning-operator/operator-task-view.js';
 
 describe('OperatorController (AI Service)', () => {
+  it('exposes composed cancellation binding only when the actor-owned parent journal names this exact child', async () => {
+    const taskId = '11111111-1111-4111-8111-111111111111';
+    const parentTurnId = '22222222-2222-4222-8222-222222222222';
+    const conversationId = '33333333-3333-4333-8333-333333333333';
+    const parent = { id: parentTurnId, conversationId, usageJournal: { recoveryLocator: { version: 1, originTurnId: parentTurnId, childTaskId: taskId } } };
+    const prisma = { learningCompanionTurn: { findFirst: vi.fn(async () => parent) } };
+    const tasks = { get: vi.fn(async () => ({ id: taskId, taskRevision: 2, status: 'WAITING_CONFIRMATION', currentOperationId: null,
+      controls: { ownerControlEpoch: 3, compositionChild: { parentTurnId } } })) };
+    const controller = new OperatorController(prisma as any, tasks as any, {} as any);
+    const req = { headers: { 'x-user-id': 'learner-1', 'x-user-role': 'learner', 'x-trace-id': 'trace-1' } } as any;
+    expect(await controller.controlContext(taskId, req)).toMatchObject({ data: { compositionBinding: { parentTurnId, conversationId } } });
+    expect(prisma.learningCompanionTurn.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { id: parentTurnId, ownerId: 'learner-1' } }));
+    parent.usageJournal.recoveryLocator.childTaskId = conversationId;
+    const response = await controller.controlContext(taskId, req);
+    expect(response.data).not.toHaveProperty('compositionBinding');
+  });
+
   it('passes only the same-owner persisted bound Companion origin into the action projector', async () => {
     const taskId = '11111111-1111-4111-8111-111111111111';
     const requestId = '22222222-2222-4222-8222-222222222222';

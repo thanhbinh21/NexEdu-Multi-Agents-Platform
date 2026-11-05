@@ -81,8 +81,29 @@ describe('central Gemini transport', () => {
     try { await transport.countTokens(profile, '{}', Date.now() + 1_000); } catch (error) { failure = error; }
 
     expect(failure).toMatchObject({ safeFieldPaths: ['tools[0].functionDeclarations[0].parameters.properties.calls'] });
+    expect(failure).toMatchObject({ diagnosticCode: 'OTHER_REDACTED' });
     expect((failure as Error).message).not.toContain('private');
     expect(JSON.stringify(failure)).not.toContain('private');
+  });
+
+  it.each([
+    ['Thinking is not enabled for this model.', 'MODEL_THINKING_UNSUPPORTED'],
+    ['The input token count (200001) exceeds the maximum number of tokens allowed (200000).', 'TOKEN_LIMIT_EXCEEDED'],
+    ['The specified schema produces a constraint that has too many states for serving.', 'SCHEMA_TOO_COMPLEX'],
+    ['Invalid JSON payload received. Unknown name "maxLength" at tools[0].function_declarations[0].parameters.properties.title: Cannot find field.', 'SCHEMA_KEYWORD_UNSUPPORTED'],
+    ['tools[0].function_declarations[0].parameters.properties.args.properties: should be non-empty for OBJECT type', 'SCHEMA_FIELD_SEMANTICS'],
+    ['private provider diagnostic customer-secret-7f1b', 'OTHER_REDACTED'],
+  ] as const)('stores only a bounded provider diagnostic code for known wording', async (message, diagnosticCode) => {
+    const transport = new GeminiProviderTransport(vi.fn(async () => new Response(JSON.stringify({ error: {
+      status: 'INVALID_ARGUMENT', message,
+    } }), { status: 400 })) as unknown as typeof fetchBounded);
+    let failure: unknown;
+    try { await transport.generate(profile, '{}', Date.now() + 1_000); } catch (error) { failure = error; }
+
+    expect(failure).toMatchObject({ diagnosticCode });
+    expect((failure as Error).message).not.toContain(message);
+    expect(JSON.stringify(failure)).not.toContain(message);
+    expect(JSON.stringify(failure)).not.toContain('not-a-real-key');
   });
 
   it('keeps local deadline and caller abort separate from transport failures', async () => {

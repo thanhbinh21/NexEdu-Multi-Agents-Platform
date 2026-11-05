@@ -5,6 +5,13 @@ describe('learning operator contracts', () => {
   it('accepts exactly one bounded decision and rejects unknown fields', () => {
     expect(operatorDecisionSchema.safeParse({ kind: 'tool', name: 'search_skills', args: { query: 'backend', page: 1, limit: 8 } }).success).toBe(true);
     expect(operatorDecisionSchema.safeParse({ kind: 'tool', name: 'create_plan', args: {} }).success).toBe(false);
+    expect(operatorDecisionSchema.safeParse({ kind: 'tool', name: 'prepare_remove_placements', args: {
+      planId: '528253b1-4717-4ff3-b460-bf21c3f58a22', expectedRevision: 4, placementIds: ['canonical.docker'],
+    } }).success).toBe(true);
+    expect(operatorDecisionSchema.safeParse({ kind: 'tool', name: 'prepare_reorder_placements', args: {
+      planId: '528253b1-4717-4ff3-b460-bf21c3f58a22', expectedRevision: 4, groupId: 'group.backend',
+      placementIdsInOrder: ['canonical.java', 'canonical.docker'], extra: true,
+    } }).success).toBe(false);
     expect(operatorDecisionSchema.safeParse({ kind: 'tool', name: 'read_skill', args: { roadmapId: '__proto__' } }).success).toBe(false);
     expect(operatorDecisionSchema.safeParse({ kind: 'present', candidateId: 'candidate-1', reasonClaims: [{ text: 'Source fit', sourceRefs: ['roadmap.backend'] }] }).success).toBe(true);
     expect(operatorDecisionSchema.safeParse({ kind: 'ask', question: 'What is your target?' }).success).toBe(true);
@@ -40,5 +47,17 @@ describe('learning operator contracts', () => {
     } }).success).toBe(false);
     expect(startOperatorTaskInputSchema.safeParse({ ...valid, actorId: 'learner-1' }).success).toBe(false);
     expect(startOperatorTaskInputSchema.safeParse({ requestId: valid.requestId, kind: 'ARCHIVE_CREATED_PLAN', planId: 'plan-1' }).success).toBe(false);
+    const edit = { requestId: valid.requestId, kind: 'EDIT_OWNED_ROADMAP', operations: ['REMOVE_PLACEMENTS'],
+      recipe: { mode: 'REMOVE_PLACEMENTS', planId: '528253b1-4717-4ff3-b460-bf21c3f58a22', expectedRevision: 4,
+        placementIds: ['canonical.docker'] }, consent: valid.consent };
+    expect(startOperatorTaskInputSchema.safeParse(edit).success).toBe(true);
+    expect(startOperatorTaskInputSchema.safeParse({ ...edit, recipe: { ...edit.recipe, mode: 'RENAME_TITLE', title: 'New title' } }).success).toBe(false);
+    expect(startOperatorTaskInputSchema.safeParse({ ...edit, recipe: { ...edit.recipe, commandId: valid.requestId } }).success).toBe(false);
+    const intent = { requestId: valid.requestId, kind: 'EDIT_OWNED_ROADMAP', operations: ['REMOVE_PLACEMENTS'],
+      goal: 'Remove the Docker placement from this roadmap', target: { planId: edit.recipe.planId, expectedRevision: 4 }, consent: valid.consent };
+    expect(startOperatorTaskInputSchema.safeParse(intent).success).toBe(true);
+    expect(startOperatorTaskInputSchema.safeParse({ ...intent, recipe: edit.recipe }).success).toBe(false);
+    expect(startOperatorTaskInputSchema.safeParse({ ...intent, goal: '  ' }).success).toBe(false);
+    expect(startOperatorTaskInputSchema.safeParse({ ...intent, target: { ...intent.target, expectedRevision: 0 } }).success).toBe(false);
   });
 });

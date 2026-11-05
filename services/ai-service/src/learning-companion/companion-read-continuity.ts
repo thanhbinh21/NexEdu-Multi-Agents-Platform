@@ -42,6 +42,24 @@ function hasPhrase(text: string, phrase: string): boolean {
   return ` ${text} `.includes(` ${phrase} `);
 }
 
+function hasOverlappingPhraseMatches(text: string, phrases: string[]): boolean {
+  const paddedText = ` ${text} `;
+  const matches = phrases.flatMap((phrase, phraseIndex) => {
+    const paddedPhrase = ` ${phrase} `;
+    const spans: Array<{ phraseIndex: number; start: number; end: number }> = [];
+    let offset = 0;
+    while (true) {
+      const match = paddedText.indexOf(paddedPhrase, offset);
+      if (match < 0) break;
+      spans.push({ phraseIndex, start: match + 1, end: match + phrase.length + 1 });
+      offset = match + 1;
+    }
+    return spans;
+  });
+  return matches.some((left, index) => matches.slice(index + 1).some((right) =>
+    left.phraseIndex !== right.phraseIndex && left.start < right.end && right.start < left.end));
+}
+
 function candidateRef(candidate: CompanionReadViewV1['candidates'][number]): AgentRoadmapEntityRefV1 {
   return candidate.type === 'MY_ROADMAP'
     ? { kind: 'MY_ROADMAP', id: candidate.id }
@@ -99,20 +117,23 @@ function selectRefs(text: string, view: CompanionReadViewV1, priorRefs?: AgentRo
   }
 
   const candidates = view.candidates.map((candidate) => ({ candidate, ref: candidateRef(candidate) }));
-  const ordinals = textOrdinals(text);
-  if (ordinals) {
-    const selected = ordinals.map((ordinal) => candidates[ordinal - 1]?.ref);
-    return { handled: true, selectedRefs: selected.every(Boolean) && selected.length <= 2
-      ? selected as AgentRoadmapEntityRefV1[] : undefined };
-  }
-
   const normalizedText = normalizedPhrase(text);
   const named = candidates.filter(({ candidate }) => {
     const title = normalizedPhrase(candidate.title);
     return title.length >= 2 && hasPhrase(normalizedText, title);
   });
   if (named.length) {
-    return { handled: true, selectedRefs: named.length <= 2 ? named.map(({ ref }) => ref) : undefined };
+    const hasAmbiguousNameMatch = hasOverlappingPhraseMatches(normalizedText,
+      named.map(({ candidate }) => normalizedPhrase(candidate.title)));
+    return { handled: true, selectedRefs: named.length <= 2 && !hasAmbiguousNameMatch
+      ? named.map(({ ref }) => ref) : undefined };
+  }
+
+  const ordinals = textOrdinals(text);
+  if (ordinals) {
+    const selected = ordinals.map((ordinal) => candidates[ordinal - 1]?.ref);
+    return { handled: true, selectedRefs: selected.every(Boolean) && selected.length <= 2
+      ? selected as AgentRoadmapEntityRefV1[] : undefined };
   }
 
   if (isPluralSelection(normalizedText)) {

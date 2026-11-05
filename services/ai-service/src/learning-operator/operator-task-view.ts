@@ -133,6 +133,11 @@ export function operatorTaskView(
       if (!parsed.success || parsed.data.kind !== 'ADD_SKILL') throw operatorError('INTEGRITY_FAILURE', 500);
       return { append: parsed.data };
     })() : {}),
+    ...(projection.edit !== undefined ? (() => {
+      const parsed = ownerPreparedProposalSchema.shape.preview.safeParse(projection.edit);
+      if (!parsed.success || parsed.data.kind !== 'EDIT_OWNED_ROADMAP') throw operatorError('INTEGRITY_FAILURE', 500);
+      return { edit: parsed.data };
+    })() : {}),
     ...(typeof projection.sourceRoadmapId === 'string' || projection.sourceRoadmapId === null ? { sourceRoadmapId: projection.sourceRoadmapId } : {}),
     ...(projection.document !== undefined && validatePersonalRoadmapDocument(projection.document).errors.length === 0
       ? { document: projection.document as unknown as PersonalRoadmapDocument } : {}),
@@ -201,9 +206,11 @@ export function operatorTaskView(
     resultStatus: state === 'UNKNOWN' ? 'UNKNOWN' : ownerVerified ? 'OWNER_VERIFIED' : ownerUnverified ? 'OWNER_UNVERIFIED'
       : proposal ? 'PREVIEW' : status === 'COMPLETED' ? 'ANSWER' : status === 'FAILED' ? 'FAILED' : 'NONE',
   });
-  const pendingAction = proposal && origin && kind === 'GOAL_TO_SKILLS' && task.expiresAt instanceof Date
+  const pendingAction = proposal && origin && (kind === 'GOAL_TO_SKILLS' || kind === 'EDIT_OWNED_ROADMAP') && task.expiresAt instanceof Date
     ? (() => {
         const append = recipe?.mode === 'ADD_SKILL';
+        const edit = kind === 'EDIT_OWNED_ROADMAP' ? proposal.edit : undefined;
+        if (kind === 'EDIT_OWNED_ROADMAP' && (!edit || edit.operation.kind !== recipe?.mode)) throw operatorError('INTEGRITY_FAILURE', 500);
         const planId = append && typeof recipe?.planId === 'string' ? recipe.planId : undefined;
         const expectedRevision = append && Number.isSafeInteger(recipe?.expectedRevision) ? Number(recipe.expectedRevision) : undefined;
         const skillRefs = Array.isArray(recipe?.skills) ? recipe.skills.flatMap(skill => record(skill) && record(skill.catalogRef)
@@ -220,15 +227,19 @@ export function operatorTaskView(
           : verificationStatus === 'UNKNOWN' ? 'UNKNOWN'
           : verificationStatus === 'APPLIED_THEN_CHANGED' || verificationStatus === 'APPLIED_UNVERIFIED' ? 'PARTIAL'
             : state === 'COMPLETED' && verificationStatus !== 'VERIFIED' ? 'UNKNOWN' : state;
-        const targetRefs = append && planId && expectedRevision
+        const targetRefs = edit
+          ? [{ kind: 'MY_ROADMAP' as const, id: edit.planId, revision: edit.revision }]
+          : append && planId && expectedRevision
           ? [{ kind: 'MY_ROADMAP' as const, id: planId, revision: expectedRevision },
             ...(typeof recipe?.skillRoadmapId === 'string' ? [{ kind: 'SKILL_ROADMAP' as const, id: recipe.skillRoadmapId }] : [])]
           : skillRefs;
-        return projectPendingAction({ version: 1, lane: 'OPERATOR', operation: append ? 'APPEND' : 'CREATE', origin,
+        return projectPendingAction({ version: 1, lane: 'OPERATOR', operation: edit?.operation.kind ?? (append ? 'APPEND' : 'CREATE'), origin,
           targetRefs,
           expiresAt: task.expiresAt.toISOString(), state: pendingState, ...(reason.success ? { reason: reason.data } : {}),
           taskId: task.id, taskRevision: task.taskRevision, operationId: op!.id, proposalRevision: op!.proposalRevision,
-          recipeHash: op!.recipeHash, effectiveHash: op!.effectiveHash, ...(append && planId && expectedRevision ? { planId, expectedRevision } : {}),
+          recipeHash: op!.recipeHash, effectiveHash: op!.effectiveHash,
+          ...(edit ? { planId: edit.planId, expectedRevision: edit.revision }
+            : append && planId && expectedRevision ? { planId, expectedRevision } : {}),
           ...(verificationStatus ? { verification: { status: verificationStatus,
             ...(ownerReceiptRef ? { receiptRef: ownerReceiptRef } : {}),
             ...(ownerProofMatches && op ? { proofRef: op.id } : {}),

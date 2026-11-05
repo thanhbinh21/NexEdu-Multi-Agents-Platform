@@ -2,7 +2,7 @@
 
 import { CompanionContextPicker } from './companion-context-picker';
 import { CompanionMarkdown } from './companion-markdown';
-import type { CompanionActionDecision, CompanionContextRef, CompanionContextResolution, PersonalRoadmapView, PersonalRoadmapPreview, ResolvedCompanionContext, RoadmapCatalogSnapshot, StartOperatorTaskInput } from '@lms/types';
+import type { CompanionActionDecision, CompanionContextRef, CompanionContextResolution, PersonalRoadmapView, PersonalRoadmapPreview, PersonalRoadmapListResult, ResolvedCompanionContext, RoadmapCatalogSnapshot, StartOperatorTaskInput } from '@lms/types';
 import { CompanionPracticeCard } from './companion-practice-card';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -43,7 +43,12 @@ import {
   type CreateCompanionTurnRequest,
   type CompanionRoadmapActionAccepted,
   type CompanionTurnAccepted,
+  type CompanionRoadmapReadSummaryV1,
+  type SelectComposedActionV1,
+  type SelectComposedActionResultV1,
   type OperatorTaskView,
+  selectComposedActionV1Schema,
+  selectComposedActionResultV1Schema,
 } from '@lms/types';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
@@ -128,12 +133,124 @@ export function companionRoadmapDecisionForTurn(turn: CompanionTurnView): Extrac
   return !isTaintedCompanionTurn(turn) && turn.actionDecision?.kind === 'PREPARE_ROADMAP' ? turn.actionDecision : null;
 }
 
+export function companionEditHandoffHref(turn: CompanionTurnView): string | null {
+  if (isTaintedCompanionTurn(turn) || turn.status !== 'COMPLETED' || turn.actionDecision?.kind !== 'UNSUPPORTED') return null;
+  if (turn.actionDecision.attemptedOperation === 'REMOVE') {
+    return '/my-roadmaps/operator?view=tasks&edit=1&assisted=1&operation=REMOVE_PLACEMENTS';
+  }
+  if (turn.actionDecision.attemptedOperation === 'UPDATE') return '/my-roadmaps/operator?view=tasks&edit=1&assisted=1';
+  return null;
+}
+
 export function cloneDecisionTurnIds(conversation: CompanionConversationView | null): string[] {
   if (!conversation) return [];
   return conversation.turns.filter(turn => !isTaintedCompanionTurn(turn) && (
     turn.status === 'COMPLETED' && companionRoadmapDecisionForTurn(turn)?.destination.kind === 'CLONE'
     || cloneFlowFromPendingAction(turn.pendingAction, conversation.conversationId, turn.turnId) !== null
   )).map(turn => turn.turnId);
+}
+
+const compositionStateLabels: Record<string, string> = {
+  QUEUED: 'Chưa bắt đầu', RUNNING: 'Đang xử lý', WAITING_INPUT: 'Cần thêm thông tin',
+  WAITING_CONFIRMATION: 'Chờ bạn xác nhận', EXECUTING: 'Đang thực hiện', VERIFYING: 'Đang kiểm tra kết quả',
+  COMPLETED: 'Đã hoàn tất', PARTIAL: 'Cần kiểm tra kết quả', FAILED: 'Chưa thể hoàn tất',
+  CANCELLED: 'Đã hủy', EXPIRED: 'Đã hết hạn', UNKNOWN: 'Chưa xác minh được trạng thái',
+};
+const compositionStepLabels: Record<string, string> = {
+  READ: 'Đọc lộ trình phù hợp', CHOOSE: 'Chọn lộ trình', PREPARE: 'Chuẩn bị bản xem trước',
+  AWAIT_CONFIRMATION: 'Chờ bạn xác nhận', VERIFY: 'Kiểm tra kết quả', REPORT: 'Cập nhật trạng thái',
+};
+const compositionOperationLabels: Record<string, string> = {
+  CLONE: 'Sao chép lộ trình công khai', CREATE: 'Tạo My Roadmap', APPEND: 'Thêm Skill vào My Roadmap',
+};
+
+export function companionCompositionProgressSummary(turn: CompanionTurnView) {
+  const composition = turn.composition;
+  if (!composition) return null;
+  const selected = composition.selection;
+  const sourceTitle = selected
+    ? turn.result?.readView?.candidates.find(candidate => candidate.id === selected.ref.id)?.title
+    : undefined;
+  return {
+    statusLabel: compositionStateLabels[composition.status] ?? 'Đang xử lý',
+    ...(selected ? { operationLabel: compositionOperationLabels[selected.operation] ?? 'Thao tác đã chọn' } : {}),
+    ...(sourceTitle ? { sourceTitle } : {}),
+    steps: composition.steps.map(step => ({ key: step.id,
+      label: compositionStepLabels[step.kind] ?? 'Bước xử lý',
+      statusLabel: compositionStateLabels[step.state] ?? 'Đang xử lý' })),
+  };
+}
+
+type CompanionPublicReadCandidate = Extract<CompanionRoadmapReadSummaryV1, { type: 'PUBLIC_ROADMAP' }>;
+
+export function companionComposedCloneCandidates(turn: CompanionTurnView, conversationId: string): CompanionPublicReadCandidate[] {
+  const composition = turn.composition;
+  const readView = turn.result?.readView;
+  if (isTaintedCompanionTurn(turn) || !conversationId || turn.status !== 'COMPLETED' || !composition || !readView
+    || composition.status !== 'WAITING_INPUT' || composition.id !== turn.turnId || composition.origin.turnId !== turn.turnId
+    || composition.origin.conversationId !== conversationId || !composition.displayedSetFingerprint || composition.selection
+    || !composition.steps.some(step => step.kind === 'CHOOSE' && step.state === 'WAITING_INPUT')) return [];
+  return readView.candidates.filter((candidate): candidate is CompanionPublicReadCandidate => candidate.type === 'PUBLIC_ROADMAP');
+}
+
+export function companionComposedCloneSelectionRequest(
+  conversation: CompanionConversationView,
+  turn: CompanionTurnView,
+  candidateId: string,
+  requestId: string,
+): SelectComposedActionV1 | null {
+  return companionComposedActionSelectionRequest(conversation, turn, candidateId, requestId, 'CLONE');
+}
+
+export function companionComposedActionSelectionRequest(
+  conversation: CompanionConversationView,
+  turn: CompanionTurnView,
+  candidateId: string,
+  requestId: string,
+  operation: SelectComposedActionV1['operation'],
+  operatorConsent?: SelectComposedActionV1['operatorConsent'],
+  destination?: SelectComposedActionV1['destination'],
+): SelectComposedActionV1 | null {
+  const candidate = companionComposedCloneCandidates(turn, conversation.conversationId).find(item => item.id === candidateId);
+  const composition = turn.composition;
+  if (!candidate || !composition) return null;
+  if (operation === 'APPEND' && candidate.kind !== 'SKILL_BASED') return null;
+  const parsed = selectComposedActionV1Schema.safeParse({
+    action: 'SELECT_COMPOSED_ACTION', requestId, expectedRevision: conversation.revision,
+    selection: { originTurnId: turn.turnId, expectedTurnRevision: turn.revision,
+      compositionRevision: composition.revision, displayedSetFingerprint: composition.displayedSetFingerprint,
+      ref: { kind: operation === 'APPEND' ? 'SKILL_ROADMAP' : 'PUBLIC_ROADMAP', id: candidate.id } },
+    operation,
+    ...(operatorConsent ? { operatorConsent } : {}),
+    ...(destination ? { destination } : {}),
+  });
+  return parsed.success ? parsed.data : null;
+}
+
+export function companionComposedCloneSelection(turn: CompanionTurnView, conversationId: string) {
+  const selection = turn.composition?.selection;
+  if (isTaintedCompanionTurn(turn) || !selection || selection.operation !== 'CLONE' || selection.ref.kind !== 'PUBLIC_ROADMAP'
+    || turn.composition?.status !== 'WAITING_CONFIRMATION'
+    || turn.composition?.origin.conversationId !== conversationId || turn.composition.origin.turnId !== turn.turnId
+    || turn.composition.id !== turn.turnId) return null;
+  const candidate = turn.result?.readView?.candidates.find(item => item.type === 'PUBLIC_ROADMAP' && item.id === selection.ref.id);
+  return candidate?.type === 'PUBLIC_ROADMAP'
+    ? { sourceRoadmapId: candidate.id, sourceTitle: candidate.title }
+    : null;
+}
+
+function readPendingComposedSelection(key: string): SelectComposedActionV1 | null {
+  try {
+    const raw = sessionStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = selectComposedActionV1Schema.safeParse(JSON.parse(raw));
+    return parsed.success ? parsed.data : null;
+  } catch { return null; }
+}
+
+function persistPendingComposedSelection(key: string, request: SelectComposedActionV1): boolean {
+  try { sessionStorage.setItem(key, JSON.stringify(request)); return true; }
+  catch { return false; }
 }
 
 export function parseCompanionClonePreview(value: unknown, sourceRoadmapId: string, proposalId?: string): PersonalRoadmapPreview | null {
@@ -161,6 +278,13 @@ export function latestAcceptedContextRefForRestore(turns: readonly CompanionTurn
 type CompanionCloneRevocationResult =
   | { ok: true; conversation: CompanionConversationView | null }
   | { ok: false };
+
+type ComposedOperatorSelection = {
+  turnId: string;
+  candidateId: string;
+  sourceTitle: string;
+  operation: 'CREATE' | 'APPEND';
+};
 
 function RoadmapActionCard({
   taskId,
@@ -467,6 +591,9 @@ function CompanionTurnArticle({
   handleConfirmClone,
   handleCancelClone,
   handleCheckClone,
+  handlePrepareClone,
+  handleSelectComposedClone,
+  handleOpenComposedOperatorSelection,
   handlePrepareRoadmap,
   setRecoveryAction,
   setRoadmapGoal,
@@ -497,6 +624,9 @@ function CompanionTurnArticle({
   handleConfirmClone: (conversationId: string, turnId: string, flow: CompanionClonePending) => Promise<void>;
   handleCancelClone: (conversationId: string, turnId: string, flow: CompanionClonePending) => Promise<void>;
   handleCheckClone: (conversationId: string, turnId: string, flow: CompanionClonePending) => Promise<void>;
+  handlePrepareClone: (conversationId: string, turnId: string, sourceRoadmapId: string, defaultTitle: string) => Promise<void>;
+  handleSelectComposedClone: (turn: CompanionTurnView, sourceRoadmapId: string) => Promise<void>;
+  handleOpenComposedOperatorSelection: (turn: CompanionTurnView, candidateId: string, operation: 'CREATE' | 'APPEND') => void;
   handlePrepareRoadmap: (goal: string, recoveryOpt?: { conversationId: string; recovery: NonNullable<CompanionTurnView['actionRecovery']> }) => Promise<void>;
   setRecoveryAction: (action: { conversationId: string; recovery: NonNullable<CompanionTurnView['actionRecovery']> } | null) => void;
   setRoadmapGoal: (goal: string) => void;
@@ -513,20 +643,48 @@ function CompanionTurnArticle({
   const runReason = turn.harness?.reason ?? turn.reason;
   const nativeCloneAction = !isTaintedCompanionTurn(turn)
     ? cloneFlowFromPendingAction(turn.pendingAction, conversationId, turn.turnId) : null;
+  const selectedComposedClone = companionComposedCloneSelection(turn, conversationId);
+  const composedCloneCandidates = companionComposedCloneCandidates(turn, conversationId);
   const append = decision?.destination.kind === 'APPEND' ? decision.destination : null;
   const clone = decision?.destination.kind === 'CLONE' ? decision.destination
-    : nativeCloneAction ? { kind: 'CLONE' as const, sourceRoadmapId: nativeCloneAction.sourceRoadmapId! } : null;
+    : nativeCloneAction ? { kind: 'CLONE' as const, sourceRoadmapId: nativeCloneAction.sourceRoadmapId! }
+      : selectedComposedClone ? { kind: 'CLONE' as const, sourceRoadmapId: selectedComposedClone.sourceRoadmapId } : null;
   const createGoal = decision && 'goal' in decision ? decision.goal : '';
   const skillTitle = append
     ? catalog?.dataset.roadmaps.find(roadmap => roadmap.id === append.skillRoadmapId)?.title ?? 'Skill đã chọn'
     : null;
   const cloneTitle = clone
-    ? catalog?.dataset.roadmaps.find(roadmap => roadmap.id === clone.sourceRoadmapId)?.title ?? 'Lộ trình công khai'
+    ? catalog?.dataset.roadmaps.find(roadmap => roadmap.id === clone.sourceRoadmapId)?.title ?? selectedComposedClone?.sourceTitle ?? 'Lộ trình công khai'
     : null;
   const cloneFlow = clone ? cloneFlows[turn.turnId] ?? nativeCloneAction : undefined;
+  const compositionProgress = companionCompositionProgressSummary(turn);
+  const ownedEditHandoffHref = companionEditHandoffHref(turn);
 
   return (
     <article key={turn.turnId} className="flex min-w-0 flex-col gap-4">
+      {compositionProgress && !isTaintedCompanionTurn(turn) && (
+        <section aria-label="Tiến độ tác vụ đã chọn" className="mr-auto w-full max-w-lg rounded-2xl border border-primary/25 bg-primary/5 p-4">
+          <div className="flex items-center justify-between gap-3">
+            <h3 className="text-sm font-semibold text-foreground">Đang theo dõi yêu cầu của bạn</h3>
+            <span role="status" className="rounded-full bg-background px-2.5 py-1 text-xs font-medium text-muted-foreground">
+              {compositionProgress.statusLabel}
+            </span>
+          </div>
+          {compositionProgress.operationLabel && (
+            <p className="mt-2 text-sm font-medium text-primary">
+              {compositionProgress.operationLabel}{compositionProgress.sourceTitle ? `: ${compositionProgress.sourceTitle}` : ''}
+            </p>
+          )}
+          <ol className="mt-3 grid gap-2" aria-label="Các bước xử lý">
+            {compositionProgress.steps.map(step => (
+              <li key={step.key} className="flex items-center justify-between gap-3 rounded-lg bg-background/80 px-3 py-2 text-xs">
+                <span className="text-foreground">{step.label}</span>
+                <span className="shrink-0 text-muted-foreground">{step.statusLabel}</span>
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
       {turn.reason === 'ATTACHMENT_UNAVAILABLE' && (
         <p role="status" className="rounded-xl border border-border/60 bg-card/60 px-4 py-3 text-xs text-muted-foreground">
           Ảnh đã hết hạn hoặc bị thu hồi. Câu hỏi và câu trả lời liên quan không còn khả dụng; hãy gửi một câu hỏi mới.
@@ -580,7 +738,7 @@ function CompanionTurnArticle({
         />
       )}
 
-      {((turn.status === 'COMPLETED' && !!decision) || !!nativeCloneAction) && (decision || nativeCloneAction) && (
+      {((turn.status === 'COMPLETED' && (!!decision || !!selectedComposedClone)) || !!nativeCloneAction) && (decision || nativeCloneAction || selectedComposedClone) && (
         cloneFlow?.kind === 'RECEIPT' ? (
           <section aria-label={cloneCopy.receipt} className="mr-auto w-full max-w-lg rounded-2xl border border-emerald-500/30 bg-emerald-500/5 p-4 shadow-2xs">
             <div className="flex items-center gap-2 font-semibold text-emerald-600 dark:text-emerald-400">
@@ -665,6 +823,18 @@ function CompanionTurnArticle({
               >{cloneCopy.check}</Button> : null}
               {cloneFlow.status === 'CANCELLED' || cloneFlow.status === 'EXPIRED' ? <Button asChild type="button" size="sm" variant="outline"><Link href="/my-roadmaps">{cloneCopy.openRoadmap}</Link></Button> : null}
             </div>
+          </section>
+        ) : selectedComposedClone ? (
+          <section aria-label="Tiếp tục bản sao đã chọn" className="mr-auto w-full max-w-lg rounded-2xl border border-primary/30 bg-primary/5 p-4 shadow-2xs">
+            <p className="text-sm font-medium text-foreground">Đã chọn lộ trình {selectedComposedClone.sourceTitle}</p>
+            <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+              Mở lại bản xem trước cho đúng yêu cầu này. Bạn vẫn cần kiểm tra và xác nhận trước khi lưu vào My Roadmap.
+            </p>
+            <Button type="button" size="sm" className="mt-3" disabled={busy || actionPending || activeTurnPending || hasPending}
+              loading={busy} onClick={() => void handlePrepareClone(conversationId, turn.turnId,
+                selectedComposedClone.sourceRoadmapId, selectedComposedClone.sourceTitle)}>
+              Tiếp tục xem trước
+            </Button>
           </section>
         ) : decision ? (
           <section aria-label="Đề xuất My Roadmap" className="mr-auto w-full max-w-lg rounded-2xl border border-primary/30 bg-primary/5 p-4 shadow-2xs">
@@ -860,6 +1030,55 @@ function CompanionTurnArticle({
         </div>
       )}
 
+      {composedCloneCandidates.length > 0 && (
+        <section aria-label="Chọn lộ trình để sao chép" className="mr-auto w-full max-w-lg rounded-2xl border border-border/70 bg-card/80 p-4 shadow-xs">
+          <h3 className="text-sm font-semibold text-foreground">Chọn lộ trình công khai</h3>
+          <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+            Chọn đúng kết quả để mở bản xem trước. Chưa có thay đổi nào được lưu cho đến khi bạn xác nhận.
+          </p>
+          <ul className="mt-3 grid gap-2">
+            {composedCloneCandidates.map(candidate => (
+              <li key={candidate.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border/60 bg-background/80 px-3 py-2.5">
+                <div className="min-w-0 flex-1">
+                  <p className="break-words text-sm font-medium text-foreground">{candidate.title}</p>
+                  <p className="mt-0.5 text-xs text-muted-foreground">{candidate.kind === 'SKILL_BASED' ? 'Lộ trình kỹ năng' : 'Lộ trình nghề nghiệp'}</p>
+                </div>
+                <Button type="button" size="sm" disabled={busy || actionPending || activeTurnPending || hasPending}
+                  loading={busy} onClick={() => void handleSelectComposedClone(turn, candidate.id)}>
+                  Sao chép lộ trình: {candidate.title}
+                </Button>
+                {operatorCapabilities?.enabled && (
+                  <div className="flex flex-wrap gap-2">
+                    <Button type="button" size="sm" variant="outline" disabled={busy || actionPending || activeTurnPending || hasPending}
+                      onClick={() => handleOpenComposedOperatorSelection(turn, candidate.id, 'CREATE')}>
+                      Tạo My Roadmap từ: {candidate.title}
+                    </Button>
+                    {candidate.kind === 'SKILL_BASED' && (
+                      <Button type="button" size="sm" variant="outline" disabled={busy || actionPending || activeTurnPending || hasPending}
+                        onClick={() => handleOpenComposedOperatorSelection(turn, candidate.id, 'APPEND')}>
+                        Thêm Skill vào My Roadmap: {candidate.title}
+                      </Button>
+                    )}
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {ownedEditHandoffHref && (
+          <section aria-label="Chỉnh sửa My Roadmap" className="mr-auto w-full max-w-lg rounded-2xl border border-primary/25 bg-primary/5 p-4">
+            <p className="text-sm font-medium text-foreground">Bạn có thể tiếp tục bằng cách chọn chính xác My Roadmap và mục cần chỉnh sửa.</p>
+            <p className="mt-1 text-xs leading-relaxed text-muted-foreground">NexEdu sẽ tải phiên bản hiện tại để bạn chọn thao tác và mục cụ thể. Chưa có thay đổi nào được lưu; bạn sẽ xem trước và xác nhận riêng.</p>
+            <Button asChild type="button" size="sm" className="mt-3">
+              <Link href={ownedEditHandoffHref}>
+                Chọn chính xác mục cần chỉnh sửa
+              </Link>
+            </Button>
+          </section>
+        )}
+
       {pendingStatus(runStatus) && (
         <div role="status" className="mr-auto flex items-center gap-2.5 rounded-2xl border border-border/60 bg-card/60 px-4 py-3 text-xs text-muted-foreground shadow-2xs backdrop-blur-md">
           <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none text-primary" />
@@ -947,6 +1166,11 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
   const [roadmapGoal, setRoadmapGoal] = useState('');
   const [recoveryAction, setRecoveryAction] = useState<{conversationId: string; recovery: NonNullable<CompanionTurnView['actionRecovery']>} | null>(null);
   const [companionRoadmapAction, setCompanionRoadmapAction] = useState<{ conversationId: string; turnId: string; decision: Extract<CompanionActionDecision, { kind: 'PREPARE_ROADMAP' }> } | null>(null);
+  const [composedOperatorSelection, setComposedOperatorSelection] = useState<ComposedOperatorSelection | null>(null);
+  const [composedAppendPlans, setComposedAppendPlans] = useState<PersonalRoadmapListResult | null>(null);
+  const [composedAppendPlanId, setComposedAppendPlanId] = useState('');
+  const [composedAppendPlansLoading, setComposedAppendPlansLoading] = useState(false);
+  const [composedAppendPlansError, setComposedAppendPlansError] = useState('');
   const [cloneFlows, setCloneFlows] = useState<Record<string, CompanionCloneFlow>>({});
   const cloneFlowsRef = useRef<Record<string, CompanionCloneFlow>>({});
   const cloneFlowsHydratedFor = useRef<string | null>(null);
@@ -963,6 +1187,8 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
   const alive = useRef(true);
   const requests = useRef(new Set<AbortController>());
   const commandLock = useRef(false);
+  const conversationGeneration = useRef(0);
+  const composedSelectionRequestsInFlight = useRef(new Set<string>());
   const creationId = useRef('');
   const currentConversationId = useRef(initialConversationId ?? '');
   const conversationRefreshes = useRef(new globalThis.Map<string, Promise<CompanionConversationView | null>>());
@@ -997,6 +1223,7 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
     } catch { /* Context is resolved from the owner when the page reloads. */ }
   }, [storageKey]);
   const cloneStorageKey = useCallback((id: string) => `${storageKey}:clones:${id}`, [storageKey]);
+  const composedSelectionStorageKey = useCallback((id: string, turnId: string) => `${storageKey}:composed-selection:${id}:${turnId}`, [storageKey]);
   const replaceCloneFlows = useCallback((flows: Record<string, CompanionCloneFlow>) => {
     cloneFlowsRef.current = flows;
     setCloneFlows(flows);
@@ -1222,7 +1449,7 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
     const controller = new AbortController();
     requests.current.add(controller);
     try {
-      const result = await personalApi<T>(base + path, { ...init, signal: controller.signal }, actorId);
+      const result = await personalApi<T>(path.startsWith('/api/') ? path : base + path, { ...init, signal: controller.signal }, actorId);
       if (alive.current && isOperatorAuthContextChanged(result)) {
         alive.current = false;
         for (const request of requests.current) request.abort();
@@ -1246,6 +1473,7 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
         pendingAction.current = null; pendingAppendTask.current = null; pendingFeedback.current = null;
         replaceCloneFlows({}); cloneFlowsHydratedFor.current = null;
         setActionPending(false); setPendingActionRecovery(false); setHasPending(false); setHasPendingFeedback(false);
+        setComposedOperatorSelection(null); setComposedAppendPlans(null); setComposedAppendPlanId(''); setComposedAppendPlansLoading(false); setComposedAppendPlansError(''); setRoadmapDialogOpen(false);
         setSelectedContext(null); setFeedbackTask(null);
         setConversation(null); setConversationId(''); setDraft(''); setCapabilities(null); setConsentOpen(false);
         setError('Tài khoản đã thay đổi. Hãy tải lại trang để tiếp tục.');
@@ -1565,10 +1793,12 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
   const remember = (id: string, resetTarget = true) => {
     const turnId = currentConversationId.current === id ? acceptedTurnId : null;
     if (resetTarget && currentConversationId.current !== id) {
+      conversationGeneration.current += 1;
       clearSelectedImage();
       contextSelectionVersion.current += 1;
       setFeedbackTask(null); setDraft(''); setSelectedContext(null); setContextEpoch(value => value + 1); setConversation(null);
       setAcceptedTurnId(null);
+      setComposedOperatorSelection(null); setComposedAppendPlans(null); setComposedAppendPlanId(''); setComposedAppendPlansLoading(false); setComposedAppendPlansError(''); setRoadmapDialogOpen(false);
     }
     if (currentConversationId.current !== id) loadCloneFlows(id);
     isAtBottomRef.current = true;
@@ -1808,6 +2038,265 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
       if (alive.current) setBusy(false);
     }
   }, [actorId, busy, cloneStorageKey, saveCloneFlow]);
+
+  const handleSelectComposedClone = async (turn: CompanionTurnView, sourceRoadmapId: string) => {
+    const targetConversation = conversation;
+    const targetConversationId = targetConversation?.conversationId ?? '';
+    const requestKey = `${targetConversationId}:${turn.turnId}`;
+    if (!actorId || !targetConversation || !targetConversationId || currentConversationId.current !== targetConversationId
+      || busy || actionPending || activeTurnPending || hasPending || commandLock.current
+      || composedSelectionRequestsInFlight.current.has(requestKey)) return;
+    const generation = conversationGeneration.current;
+    const stillCurrent = () => alive.current && conversationGeneration.current === generation
+      && currentConversationId.current === targetConversationId;
+    const candidate = companionComposedCloneCandidates(turn, targetConversationId).find(item => item.id === sourceRoadmapId);
+    if (!candidate) {
+      setError('Danh sách lộ trình đã thay đổi. Đang tải lại để bạn chọn từ kết quả mới nhất.');
+      void refresh(targetConversationId, true);
+      return;
+    }
+
+    const storageKeyForRequest = composedSelectionStorageKey(targetConversationId, turn.turnId);
+    const priorRequest = readPendingComposedSelection(storageKeyForRequest);
+    let request: SelectComposedActionV1 | null = priorRequest;
+    if (priorRequest && (priorRequest.operation !== 'CLONE' || priorRequest.selection.originTurnId !== turn.turnId
+      || priorRequest.selection.ref.kind !== 'PUBLIC_ROADMAP'
+      || priorRequest.selection.ref.id !== sourceRoadmapId)) {
+      setError('Lựa chọn trước chưa được xác minh. Hãy thử lại đúng lộ trình đã chọn trước khi chọn lộ trình khác.');
+      void refresh(targetConversationId, true);
+      return;
+    }
+    if (!request) {
+      request = companionComposedCloneSelectionRequest(targetConversation, turn, sourceRoadmapId, newPersonalCommandId());
+      if (!request) {
+        setError('Lựa chọn lộ trình đã cũ. Đang tải lại kết quả mới nhất.');
+        void refresh(targetConversationId, true);
+        return;
+      }
+      if (!persistPendingComposedSelection(storageKeyForRequest, request)) {
+        setError('Chưa thể giữ trạng thái lựa chọn an toàn. Hãy tải lại trang rồi thử lại.');
+        return;
+      }
+    }
+
+    composedSelectionRequestsInFlight.current.add(requestKey);
+    commandLock.current = true;
+    setBusy(true);
+    setError('');
+    let preview: { sourceRoadmapId: string; sourceTitle: string } | null = null;
+    try {
+      const result = await api<unknown>(`/conversations/${targetConversationId}/actions/roadmap`, {
+        method: 'POST', body: JSON.stringify(request),
+      });
+      if (!stillCurrent()) return;
+      if (!result.success) {
+        setError(Number(result.code) === 409
+          ? 'Danh sách lộ trình vừa thay đổi. Đang kiểm tra trạng thái; hãy thử lại cùng lựa chọn nếu lộ trình vẫn còn.'
+          : Number(result.code) === 503
+            ? 'Chưa xác minh được nguồn lộ trình. Hãy thử lại cùng lựa chọn sau khi tải lại trạng thái.'
+            : 'Chưa xác minh được lựa chọn. Hãy tải lại trạng thái rồi thử lại cùng lộ trình.');
+        void refresh(targetConversationId, true);
+        return;
+      }
+      const parsed = selectComposedActionResultV1Schema.safeParse(result.data);
+      const selected = parsed.success ? parsed.data.action : null;
+      const selectedComposition = parsed.success ? parsed.data.composition : null;
+      const selectedRef = selectedComposition?.selection?.ref;
+      if (!parsed.success || selected?.lane !== 'NATIVE_CLONE' || selected.originatingTurnId !== turn.turnId
+        || selected.sourceRoadmapId !== sourceRoadmapId || selectedComposition?.id !== turn.turnId
+        || selectedComposition.origin.conversationId !== targetConversationId
+        || selectedComposition.selection?.operation !== 'CLONE' || selectedRef?.kind !== 'PUBLIC_ROADMAP'
+        || selectedRef.id !== sourceRoadmapId) {
+        setError('Chưa xác minh được trạng thái lựa chọn. Hãy tải lại hội thoại trước khi tiếp tục.');
+        void refresh(targetConversationId, true);
+        return;
+      }
+      try { sessionStorage.removeItem(storageKeyForRequest); } catch { /* The server selection remains authoritative. */ }
+      preview = { sourceRoadmapId: selected.sourceRoadmapId, sourceTitle: candidate.title };
+    } catch {
+      if (stillCurrent()) {
+        setError('Chưa xác minh được lựa chọn. Hệ thống giữ nguyên yêu cầu; hãy tải lại trạng thái rồi thử lại cùng lộ trình.');
+        void refresh(targetConversationId, true);
+      }
+    } finally {
+      composedSelectionRequestsInFlight.current.delete(requestKey);
+      commandLock.current = false;
+      if (!preview && alive.current) setBusy(false);
+    }
+
+    if (preview && stillCurrent()) {
+      await refresh(targetConversationId, true);
+      if (stillCurrent()) {
+        await handlePrepareClone(targetConversationId, turn.turnId, preview.sourceRoadmapId, preview.sourceTitle);
+        if (stillCurrent()) await refresh(targetConversationId, true);
+      } else if (alive.current) {
+        setBusy(false);
+      }
+    } else if (preview && alive.current) {
+      setBusy(false);
+    }
+  };
+
+  const loadComposedAppendTargets = async (page = 1, append = false) => {
+    if (!actorId || composedAppendPlansLoading || !currentConversationId.current) return;
+    const actorConversationId = currentConversationId.current;
+    const generation = conversationGeneration.current;
+    const stillCurrent = () => alive.current && generation === conversationGeneration.current
+      && currentConversationId.current === actorConversationId;
+    setComposedAppendPlansLoading(true);
+    setComposedAppendPlansError('');
+    try {
+      const result = await api<PersonalRoadmapListResult>(`/api/my-roadmaps?status=ACTIVE&page=${page}&pageSize=50`);
+      if (!stillCurrent()) return;
+      if (!result.success || !result.data || !Array.isArray(result.data.entries)) {
+        setComposedAppendPlansError('Không tải được danh sách My Roadmap. Hãy thử tải lại.');
+        return;
+      }
+      const activeEntries = result.data.entries.filter(entry => entry.status === 'ACTIVE');
+      setComposedAppendPlans(current => ({ ...result.data!, entries: append
+        ? [...(current?.entries ?? []), ...activeEntries.filter(entry => !current?.entries.some(item => item.id === entry.id))]
+        : activeEntries }));
+    } catch {
+      if (stillCurrent()) setComposedAppendPlansError('Không tải được danh sách My Roadmap. Hãy thử tải lại.');
+    } finally {
+      if (stillCurrent()) setComposedAppendPlansLoading(false);
+    }
+  };
+
+  const handleOpenComposedOperatorSelection = (turn: CompanionTurnView, candidateId: string, operation: 'CREATE' | 'APPEND') => {
+    const currentConversation = conversation;
+    const candidate = companionComposedCloneCandidates(turn, conversationId).find(item => item.id === candidateId);
+    if (!actorId || !currentConversation || currentConversation.conversationId !== conversationId
+      || currentConversationId.current !== conversationId || !candidate || operation === 'APPEND' && candidate.kind !== 'SKILL_BASED'
+      || !operatorCapabilities?.enabled || !operatorCapabilities.termsVersion || !operatorCapabilities.profileVersion
+      || busy || actionPending || activeTurnPending || hasPending || commandLock.current) return;
+    setComposedOperatorSelection({ turnId: turn.turnId, candidateId, sourceTitle: candidate.title, operation });
+    setComposedAppendPlans(null);
+    setComposedAppendPlanId('');
+    setComposedAppendPlansError('');
+    setOperatorConsent(false);
+    setConsentVersion('');
+    setRoadmapDialogOpen(true);
+    if (operation === 'APPEND') void loadComposedAppendTargets();
+  };
+
+  const handleSelectComposedOperatorAction = async () => {
+    const selection = composedOperatorSelection;
+    const targetConversation = conversation;
+    if (!selection || !actorId || !targetConversation || targetConversation.conversationId !== conversationId
+      || currentConversationId.current !== conversationId || !operatorCapabilities?.enabled
+      || !operatorCapabilities.termsVersion || !operatorCapabilities.profileVersion
+      || !operatorConsent || consentVersion !== versions || busy || actionPending || activeTurnPending || hasPending || commandLock.current) return;
+    const generation = conversationGeneration.current;
+    const stillCurrent = () => alive.current && generation === conversationGeneration.current
+      && currentConversationId.current === conversationId;
+    const turn = targetConversation.turns.find(item => item.turnId === selection.turnId);
+    const candidate = turn && companionComposedCloneCandidates(turn, conversationId).find(item => item.id === selection.candidateId);
+    if (!turn || !candidate || selection.operation === 'APPEND' && candidate.kind !== 'SKILL_BASED') {
+      setError('Danh sách lộ trình đã thay đổi. Hãy tải lại hội thoại rồi chọn lại kết quả.');
+      setRoadmapDialogOpen(false);
+      void refresh(conversationId, true);
+      return;
+    }
+    const requestKey = `${conversationId}:${selection.turnId}`;
+    if (composedSelectionRequestsInFlight.current.has(requestKey)) return;
+    const storageKeyForRequest = composedSelectionStorageKey(conversationId, selection.turnId);
+    const priorRequest = readPendingComposedSelection(storageKeyForRequest);
+    const consent = { termsVersion: operatorCapabilities.termsVersion, profileVersion: operatorCapabilities.profileVersion, accepted: true as const };
+    if (priorRequest && (priorRequest.operation !== selection.operation
+      || priorRequest.selection.originTurnId !== selection.turnId
+      || priorRequest.selection.ref.id !== selection.candidateId
+      || JSON.stringify(priorRequest.operatorConsent) !== JSON.stringify(consent)
+      || selection.operation === 'APPEND' && (priorRequest.destination?.kind !== 'APPEND'
+        || priorRequest.destination.planId !== composedAppendPlanId))) {
+      setError('Lựa chọn trước chưa được xác minh. Hãy tiếp tục với cùng thao tác và My Roadmap đã chọn.');
+      return;
+    }
+
+    composedSelectionRequestsInFlight.current.add(requestKey);
+    commandLock.current = true;
+    setBusy(true);
+    setError('');
+    let request: SelectComposedActionV1 | null = priorRequest;
+    try {
+      if (!request) {
+        let destination: SelectComposedActionV1['destination'];
+        if (selection.operation === 'APPEND') {
+          if (!composedAppendPlanId) {
+            setComposedAppendPlansError('Hãy chọn My Roadmap cần cập nhật.');
+            return;
+          }
+          const target = await api<PersonalRoadmapView>(`/api/my-roadmaps/${encodeURIComponent(composedAppendPlanId)}`);
+          if (!stillCurrent()) return;
+          if (!target.success || !target.data || target.data.id !== composedAppendPlanId || target.data.status !== 'ACTIVE'
+            || !Number.isSafeInteger(target.data.revision) || target.data.revision < 1) {
+            setComposedAppendPlansError('My Roadmap đã thay đổi hoặc không còn khả dụng. Hãy tải lại danh sách để chọn lại.');
+            void loadComposedAppendTargets();
+            return;
+          }
+          destination = { kind: 'APPEND', planId: target.data.id, expectedRevision: target.data.revision };
+        }
+        request = companionComposedActionSelectionRequest(targetConversation, turn, selection.candidateId,
+          newPersonalCommandId(), selection.operation, consent, destination);
+        if (!request) {
+          setError('Lựa chọn lộ trình đã cũ. Hãy tải lại hội thoại rồi thử lại.');
+          void refresh(conversationId, true);
+          return;
+        }
+        if (!persistPendingComposedSelection(storageKeyForRequest, request)) {
+          setError('Chưa thể giữ trạng thái lựa chọn an toàn. Hãy tải lại trang rồi thử lại.');
+          return;
+        }
+      }
+
+      const result = await api<unknown>(`/conversations/${conversationId}/actions/roadmap`, {
+        method: 'POST', body: JSON.stringify(request),
+      });
+      if (!stillCurrent()) return;
+      if (!result.success) {
+        setError(Number(result.code) === 409
+          ? 'Lộ trình hoặc My Roadmap đã thay đổi. Hãy kiểm tra lại danh sách trước khi tiếp tục.'
+          : Number(result.code) === 503
+            ? 'Chưa xác minh được nguồn lộ trình. Hãy thử lại cùng thao tác sau khi tải lại trạng thái.'
+            : 'Chưa xác minh được đề xuất. Hãy tải lại trạng thái rồi thử lại cùng thao tác.');
+        void refresh(conversationId, true);
+        return;
+      }
+      const parsed = selectComposedActionResultV1Schema.safeParse(result.data);
+      const prepared = parsed.success && parsed.data.action.lane === 'OPERATOR' ? parsed.data.action.prepared : null;
+      const selectedComposition = parsed.success ? parsed.data.composition : null;
+      const selectedRef = selectedComposition?.selection?.ref;
+      const expectedRefKind = selection.operation === 'APPEND' ? 'SKILL_ROADMAP' : 'PUBLIC_ROADMAP';
+      const destinationMatches = selection.operation !== 'APPEND'
+        || selectedComposition?.selection?.destination?.kind === 'APPEND'
+          && selectedComposition.selection.destination.planId === request.destination?.planId
+          && selectedComposition.selection.destination.expectedRevision === request.destination?.expectedRevision;
+      if (!parsed.success || !prepared || !isOperatorTaskId(prepared.taskId)
+        || prepared.conversationId !== conversationId || prepared.requestId !== request.requestId
+        || selectedComposition?.id !== selection.turnId || selectedComposition.origin.conversationId !== conversationId
+        || selectedComposition.selection?.operation !== selection.operation || selectedRef?.kind !== expectedRefKind
+        || selectedRef.id !== selection.candidateId || !destinationMatches) {
+        setError('Chưa xác minh được trạng thái đề xuất. Hãy tải lại hội thoại trước khi tiếp tục.');
+        void refresh(conversationId, true);
+        return;
+      }
+      try { sessionStorage.removeItem(storageKeyForRequest); } catch { /* Server task and receipt remain authoritative. */ }
+      setRoadmapDialogOpen(false);
+      setComposedOperatorSelection(null);
+      setOperatorConsent(false);
+      setConsentVersion('');
+      router.push(`/my-roadmaps/operator?task=${encodeURIComponent(prepared.taskId)}`);
+    } catch {
+      if (stillCurrent()) {
+        setError('Chưa xác minh được đề xuất. Hệ thống giữ nguyên yêu cầu; hãy tải lại trạng thái rồi thử lại cùng thao tác.');
+        void refresh(conversationId, true);
+      }
+    } finally {
+      composedSelectionRequestsInFlight.current.delete(requestKey);
+      commandLock.current = false;
+      if (alive.current) setBusy(false);
+    }
+  };
 
   const handleCheckClone = async (conversationId: string, turnId: string, flow: CompanionClonePending) => {
     if (!actorId || !conversationId || busy || commandLock.current || currentConversationId.current !== conversationId) return;
@@ -2259,6 +2748,7 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
     if (busy || activeTurnPending || hasPending || actionPending || hasPendingFeedback) return;
     clearSelectedImage();
     setConversation(null); setConversationId(''); setConsentVersion(''); setError(''); setDraft(''); setHasPending(false);
+    setComposedOperatorSelection(null); setComposedAppendPlans(null); setComposedAppendPlanId(''); setComposedAppendPlansLoading(false); setComposedAppendPlansError('');
     contextSelectionVersion.current += 1;
     setFeedbackTask(null); setSelectedContext(null); setContextEpoch(value => value + 1);
     creationId.current = ''; pending.current = null;
@@ -2622,6 +3112,9 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
                   handleConfirmClone={handleConfirmClone}
                   handleCancelClone={handleCancelClone}
                   handleCheckClone={handleCheckClone}
+                  handlePrepareClone={handlePrepareClone}
+                  handleSelectComposedClone={handleSelectComposedClone}
+                  handleOpenComposedOperatorSelection={handleOpenComposedOperatorSelection}
                   handlePrepareRoadmap={handlePrepareRoadmap}
                   setRecoveryAction={setRecoveryAction}
                   setRoadmapGoal={setRoadmapGoal}
@@ -2966,41 +3459,77 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
       {/* Prepare Roadmap Dialog */}
       <Dialog open={roadmapDialogOpen} onOpenChange={open => {
         setRoadmapDialogOpen(open);
-        if (!open) { setRecoveryAction(null); setCompanionRoadmapAction(null); }
+        if (!open) {
+          setRecoveryAction(null); setCompanionRoadmapAction(null); setComposedOperatorSelection(null);
+          setComposedAppendPlans(null); setComposedAppendPlanId(''); setComposedAppendPlansError('');
+        }
       }} aria-labelledby="companion-roadmap-title" aria-describedby="companion-roadmap-description">
         <DialogContent className="max-w-md">
-          <DialogTitle id="companion-roadmap-title">{recoveryAction ? 'Khôi phục chuẩn bị My Roadmap' : appendAction ? 'Xem trước cập nhật My Roadmap' : 'Chuẩn bị My Roadmap'}</DialogTitle>
+          <DialogTitle id="companion-roadmap-title">{recoveryAction ? 'Khôi phục chuẩn bị My Roadmap'
+            : composedOperatorSelection?.operation === 'APPEND' || appendAction ? 'Xem trước cập nhật My Roadmap'
+              : composedOperatorSelection ? 'Chuẩn bị tạo My Roadmap' : 'Chuẩn bị My Roadmap'}</DialogTitle>
           <DialogDescription id="companion-roadmap-description" className="my-2 leading-6 text-sm text-muted-foreground">
             {recoveryAction
               ? 'Yêu cầu đã gửi trước đó đang chờ được tiếp tục. NexEdu sẽ dùng cùng mã yêu cầu, phiên bản và mục tiêu đã lưu; bạn cần đồng ý gửi lại mục tiêu này để khôi phục trạng thái.'
-              : appendAction
+              : composedOperatorSelection
+                ? composedOperatorSelection.operation === 'APPEND'
+                  ? `NexEdu sẽ dùng Skill công khai ${composedOperatorSelection.sourceTitle} và My Roadmap bạn chọn để chuẩn bị đề xuất. Ghi chú riêng và tiến độ học không được gửi; bạn sẽ kiểm tra và xác nhận riêng trước khi lưu.`
+                  : `NexEdu sẽ dùng lộ trình công khai ${composedOperatorSelection.sourceTitle} làm tham chiếu để chuẩn bị My Roadmap. Bạn sẽ kiểm tra và xác nhận riêng trước khi lưu.`
+                : appendAction
                 ? `NexEdu sẽ chuẩn bị đề xuất thêm Skill ${appendSkillTitle} vào My Roadmap đã chọn. Bạn sẽ xem chính xác các nội dung được thêm và xác nhận riêng trước khi lưu.`
                 : 'AI sẽ phân tích mục tiêu của bạn và đối chiếu các Skill công khai trong NexEdu để đề xuất lộ trình. Bạn sẽ được xem trước các kỹ năng và xác nhận riêng trước khi lưu thành My Roadmap.'}
           </DialogDescription>
-          {!recoveryAction && !appendAction && !roadmapGoal.trim() && (
+          {!recoveryAction && !appendAction && !composedOperatorSelection && !roadmapGoal.trim() && (
             <Alert>
               <AlertDescription>Bạn muốn học chủ đề nào? Hãy nhập một nghề nghiệp hoặc Skill công khai để chuẩn bị My Roadmap.</AlertDescription>
             </Alert>
           )}
-          {requiresFreshPublicGoal && (
+          {requiresFreshPublicGoal && !composedOperatorSelection && (
             <Alert>
               <AlertDescription>Ảnh hoặc nguồn hội thoại đã chọn không được dùng để điền mục tiêu. Hãy nhập một mục tiêu nghề nghiệp hoặc Skill công khai mới để xem xét trước khi tiếp tục.</AlertDescription>
             </Alert>
           )}
-          <div className="flex flex-col gap-2 my-3">
-            <label htmlFor="roadmap-goal-input" className="text-xs font-medium text-foreground">
-              {appendAction ? 'Yêu cầu bạn đã gửi:' : 'Mục tiêu học tập của bạn:'}
-            </label>
-            <Textarea
-              id="roadmap-goal-input"
-              value={roadmapGoal}
-              onChange={(e) => setRoadmapGoal(e.target.value)}
-              placeholder="Ví dụ: Tôi muốn học lập trình Java Backend từ cơ bản đến nâng cao..."
-              maxLength={4000}
-              disabled={!!recoveryAction || !!appendAction}
-              className="min-h-20"
-            />
-          </div>
+          {composedOperatorSelection ? (
+            <div className="my-3 grid gap-2 rounded-xl border border-border/70 bg-muted/10 p-3">
+              <p className="text-xs font-medium text-foreground">Lộ trình đã chọn: {composedOperatorSelection.sourceTitle}</p>
+              {composedOperatorSelection.operation === 'APPEND' && (
+                <>
+                  <label htmlFor="composed-append-target" className="text-xs font-medium text-foreground">My Roadmap cần cập nhật</label>
+                  <select id="composed-append-target" value={composedAppendPlanId} disabled={busy || composedAppendPlansLoading}
+                    onChange={event => setComposedAppendPlanId(event.target.value)}
+                    className="h-10 w-full rounded-xl border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                    <option value="">Chọn My Roadmap</option>
+                    {composedAppendPlans?.entries.map(plan => <option key={plan.id} value={plan.id}>{plan.title} · phiên bản {plan.revision}</option>)}
+                  </select>
+                  {composedAppendPlansLoading && <p role="status" className="text-xs text-muted-foreground">Đang tải My Roadmap…</p>}
+                  {composedAppendPlansError && <div className="grid gap-2">
+                    <p role="alert" className="text-xs text-destructive">{composedAppendPlansError}</p>
+                    <Button type="button" size="sm" variant="outline" className="w-fit" disabled={composedAppendPlansLoading}
+                      onClick={() => void loadComposedAppendTargets()}>Tải lại danh sách</Button>
+                  </div>}
+                  {composedAppendPlans && composedAppendPlans.entries.length < composedAppendPlans.total && !composedAppendPlansLoading && (
+                    <Button type="button" size="sm" variant="link" className="w-fit px-0"
+                      onClick={() => void loadComposedAppendTargets(composedAppendPlans.page + 1, true)}>Tải thêm My Roadmap</Button>
+                  )}
+                </>
+              )}
+            </div>
+          ) : (
+            <div className="flex flex-col gap-2 my-3">
+              <label htmlFor="roadmap-goal-input" className="text-xs font-medium text-foreground">
+                {appendAction ? 'Yêu cầu bạn đã gửi:' : 'Mục tiêu học tập của bạn:'}
+              </label>
+              <Textarea
+                id="roadmap-goal-input"
+                value={roadmapGoal}
+                onChange={(e) => setRoadmapGoal(e.target.value)}
+                placeholder="Ví dụ: Tôi muốn học lập trình Java Backend từ cơ bản đến nâng cao..."
+                maxLength={4000}
+                disabled={!!recoveryAction || !!appendAction}
+                className="min-h-20"
+              />
+            </div>
+          )}
           <div className="space-y-2 text-xs text-muted-foreground my-2">
             <label className="flex items-start gap-2 cursor-pointer">
               <input
@@ -3011,6 +3540,10 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
               />
               <span>{recoveryAction
                 ? 'Tôi đồng ý tiếp tục gửi mục tiêu đã hiển thị để khôi phục cùng yêu cầu lộ trình.'
+                : composedOperatorSelection?.operation === 'APPEND'
+                  ? `Tôi đồng ý dùng Skill ${composedOperatorSelection.sourceTitle} và My Roadmap đã chọn để chuẩn bị đề xuất; tôi sẽ kiểm tra và xác nhận riêng trước khi lưu.`
+                  : composedOperatorSelection
+                    ? `Tôi đồng ý dùng lộ trình công khai ${composedOperatorSelection.sourceTitle} để chuẩn bị đề xuất My Roadmap; tôi sẽ kiểm tra và xác nhận riêng trước khi lưu.`
                 : appendAction
                   ? 'Tôi đồng ý dùng yêu cầu này để chuẩn bị đề xuất cập nhật My Roadmap. Tôi sẽ kiểm tra nội dung và xác nhận riêng trước khi lưu.'
                   : 'Tôi đồng ý dùng mục tiêu này để chuẩn bị đề xuất lộ trình. Tôi sẽ xem lại và xác nhận riêng trước khi lưu vào My Roadmap.'}</span>
@@ -3026,14 +3559,21 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
             </label>
           </div>
           <DialogFooter className="mt-3">
-            <Button variant="outline" size="sm" onClick={() => { setRoadmapDialogOpen(false); setRecoveryAction(null); }}>Hủy</Button>
+            <Button variant="outline" size="sm" onClick={() => {
+              setRoadmapDialogOpen(false); setRecoveryAction(null); setComposedOperatorSelection(null);
+              setComposedAppendPlans(null); setComposedAppendPlanId(''); setComposedAppendPlansError('');
+            }}>Hủy</Button>
             <Button
               size="sm"
-              disabled={!roadmapGoal.trim() || busy || !operatorConsent || !operatorCapabilities?.enabled || consentVersion !== versions}
+              disabled={(!composedOperatorSelection && !roadmapGoal.trim()) || busy || !operatorConsent || !operatorCapabilities?.enabled
+                || consentVersion !== versions || composedOperatorSelection?.operation === 'APPEND' && !composedAppendPlanId}
               loading={busy}
-              onClick={() => appendAction ? void handlePrepareAppend() : void handlePrepareRoadmap(roadmapGoal, recoveryAction ?? undefined)}
+              onClick={() => composedOperatorSelection ? void handleSelectComposedOperatorAction()
+                : appendAction ? void handlePrepareAppend() : void handlePrepareRoadmap(roadmapGoal, recoveryAction ?? undefined)}
             >
-              <Sparkles className="size-4" /> {recoveryAction ? 'Khôi phục yêu cầu đã gửi' : appendAction ? 'Chuẩn bị cập nhật' : 'Bắt đầu chuẩn bị'}
+              <Sparkles className="size-4" /> {recoveryAction ? 'Khôi phục yêu cầu đã gửi'
+                : composedOperatorSelection?.operation === 'APPEND' || appendAction ? 'Chuẩn bị cập nhật'
+                  : composedOperatorSelection ? 'Chuẩn bị My Roadmap' : 'Bắt đầu chuẩn bị'}
             </Button>
           </DialogFooter>
         </DialogContent>

@@ -24,9 +24,9 @@ import {
   readTraceId,
   serviceBodyHash,
   type InternalScope,
-  type VerifiedUserIntent,
 } from '@lms/nestjs-common';
 import {
+  operatorTaskControlContextSchema as operatorControlContextSchema,
   cancelCompanionTurnRequestSchema,
   companionContextRefSchema,
   cancelOperatorTaskInputSchema,
@@ -58,7 +58,7 @@ import { AgentAccountGuard } from '../auth/active-account.guard.js';
 import { readHeaderValue, type Request, type Response } from '../common/http.js';
 import { PersonalRoadmapError } from '../roadmap/personal-roadmap-command.js';
 import { AgentOwnerService } from '../agent-owner/agent-owner.service.js';
-import { AgentAiClient, AgentAiClientError, type FacadeActor } from './ai-client.js';
+import { AgentAiClient, AgentAiClientError, createOwnerUserIntent as userIntentFor, type FacadeActor } from './ai-client.js';
 
 function actorFrom(req: Request): FacadeActor {
   const userId = req.user?.userId ?? readHeaderValue(req.headers['x-user-id']);
@@ -67,30 +67,6 @@ function actorFrom(req: Request): FacadeActor {
   if (!userId) throw new HttpException({ success: false, code: 401, message: 'Unauthenticated', data: { reason: 'UNAUTHENTICATED' }, trace_id: traceId }, 401);
   return { userId, userRole, traceId };
 }
-
-function userIntentFor(actorId: string, taskId: string, requestId: string, purpose: string, path: string, body: unknown): VerifiedUserIntent {
-  const now = Math.floor(Date.now() / 1000);
-  return {
-    keyId: 'learning-facade',
-    issuer: 'learning-service',
-    audience: 'learning-service',
-    method: 'POST',
-    path,
-    body,
-    requestId,
-    purpose,
-    bodyHash: serviceBodyHash(body),
-    issuedAt: now,
-    expiresAt: now + 60,
-    actorId,
-    taskId,
-  };
-}
-
-const operatorControlContextSchema = z.object({
-  taskId: z.string().uuid(), revision: z.number().int().positive(), status: z.string(), ownerControlEpoch: z.number().int().positive(),
-  operationId: z.string().uuid().nullable(), proposalRevision: z.number().int().positive().nullable(), operationStatus: z.string().nullable(),
-}).strict();
 
 function handleFacadeError(error: unknown, traceId: string): never {
   if (error instanceof HttpException) throw error;
@@ -109,12 +85,14 @@ function handleFacadeError(error: unknown, traceId: string): never {
     );
   }
   if (error instanceof PersonalRoadmapError) {
+    const parsedReason = agentRuntimeErrorReasonSchema.safeParse(error.code);
+    const reason = parsedReason.success ? parsedReason.data : 'UNAVAILABLE';
     throw new HttpException(
       {
         success: false,
         code: error.statusCode,
-        message: error.message,
-        data: { reason: error.code },
+        message: AGENT_RUNTIME_ERROR_MESSAGES[reason].message,
+        data: { reason },
         trace_id: traceId,
       },
       error.statusCode,
@@ -201,7 +179,13 @@ export class LearningOperatorFacadeController {
     try {
       const input = startOperatorTaskInputSchema.parse(body);
       const taskId = deriveAgentTaskId(actor.userId, input.requestId);
-      const admissionPayload = input.kind === 'GOAL_TO_SKILLS'
+      const admissionPayload = input.kind === 'EDIT_OWNED_ROADMAP'
+        ? {
+            taskId, requestId: input.requestId, requestHash: serviceBodyHash(input),
+            kind: 'EDIT_OWNED_ROADMAP' as const, operations: input.operations,
+            profileVersion: input.consent.profileVersion, consent: input.consent,
+          }
+        : input.kind === 'GOAL_TO_SKILLS'
         ? {
             taskId,
             requestId: input.requestId,
@@ -217,7 +201,7 @@ export class LearningOperatorFacadeController {
             kind: 'ARCHIVE_CREATED_PLAN' as const,
             sourceTaskId: input.sourceTaskId,
           };
-      if (input.kind === 'GOAL_TO_SKILLS') {
+      if (input.kind !== 'ARCHIVE_CREATED_PLAN') {
         await this.ai.request({
           method: 'POST',
           path: '/internal/learning-operator/tasks/admission',
@@ -739,17 +723,26 @@ export class LearningCompanionFacadeController {
     try {
       const parsedConvId = z.string().uuid().parse(conversationId);
       const input = companionRoadmapActionRequestSchema.parse(body);
+      type Selection = import('@lms/types').SelectComposedActionResultV1;
+      type PreparedAction = Extract<Selection['action'], { lane: 'OPERATOR' }>['prepared'];
+      let selectedPreparation: PreparedAction | undefined;
+      let composition: unknown;
+      if ('action' in input && input.action === 'SELECT_COMPOSED_ACTION') {
+        const data = await this.ai.request<Selection>({
+          method: 'POST',
+          path: `/internal/learning-companion/conversations/${encodeURIComponent(parsedConvId)}/actions/roadmap/select`,
+          requestId: input.requestId,
+          purpose: 'ai:companion:use', scope: 'ai:companion:use', body: input, actor,
+        });
+        if (data.action.lane === 'NATIVE_CLONE') {
+          return res.status(200).json({ success: true, code: 200,
+            message: 'Đã chọn lộ trình. Hãy kiểm tra và xác nhận thay đổi.', data, trace_id: actor.traceId });
+        }
+        selectedPreparation = data.action.prepared;
+        composition = data.composition;
+      }
       // Step 1: Prepare action turn on AI Service
-      type PreparedAction = {
-        actorId: string;
-        conversationId: string;
-        turnId: string;
-        requestId: string;
-        taskId: string;
-        taskRequestHash: string;
-        consent: { termsVersion: string; profileVersion: string; accepted: boolean };
-      };
-      const prep = await this.ai.request<PreparedAction | { conversationId: string; turnId: string; taskId: string; revision: number }>({
+      const prep = selectedPreparation ?? await this.ai.request<PreparedAction | { conversationId: string; turnId: string; taskId: string; revision: number }>({
         method: 'POST',
         path: `/internal/learning-companion/conversations/${encodeURIComponent(parsedConvId)}/actions/roadmap/${'recovery' in input ? 'recover' : 'prepare'}`,
         requestId: input.requestId,
@@ -788,7 +781,8 @@ export class LearningCompanionFacadeController {
         body: { requestId: prep.requestId, rawAdmission: admission },
         actor,
       });
-      return res.status(202).json({ success: true, code: 202, message: 'Companion roadmap action bound', data, trace_id: actor.traceId });
+      return res.status(202).json({ success: true, code: 202, message: 'Đã chuẩn bị thay đổi. Hãy kiểm tra và xác nhận.',
+        data: composition ? { composition, action: { lane: 'OPERATOR', ...(data as Record<string, unknown>) } } : data, trace_id: actor.traceId });
     } catch (error) {
       return handleFacadeError(error, actor.traceId);
     }

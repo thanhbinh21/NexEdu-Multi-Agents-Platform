@@ -22,6 +22,14 @@ export type GeminiErrorCategory =
   | 'REQUEST_LIMIT_EXCEEDED'
   | 'UNKNOWN';
 
+export type GeminiProviderDiagnosticCode =
+  | 'MODEL_THINKING_UNSUPPORTED'
+  | 'TOKEN_LIMIT_EXCEEDED'
+  | 'SCHEMA_TOO_COMPLEX'
+  | 'SCHEMA_KEYWORD_UNSUPPORTED'
+  | 'SCHEMA_FIELD_SEMANTICS'
+  | 'OTHER_REDACTED';
+
 export class GeminiProviderError extends Error {
   constructor(
     readonly phase: 'COUNT_TOKENS' | 'GENERATE',
@@ -30,6 +38,7 @@ export class GeminiProviderError extends Error {
     readonly category: GeminiErrorCategory = 'UNKNOWN',
     readonly structuredReason?: string,
     readonly safeFieldPaths: readonly string[] = [],
+    readonly diagnosticCode?: GeminiProviderDiagnosticCode,
   ) {
     super(`Gemini provider request failed (${phase}${providerStatus ? `:${providerStatus}` : ''})`);
     this.name = 'GeminiProviderError';
@@ -51,6 +60,21 @@ function safeProviderFieldPaths(details: unknown): string[] {
     });
   });
   return [...new Set(paths)].slice(0, 3);
+}
+
+function providerDiagnosticCode(message: string): GeminiProviderDiagnosticCode {
+  const normalized = message.slice(0, 4_000).toLowerCase();
+  if (normalized.includes('thinking is not enabled for this model')) return 'MODEL_THINKING_UNSUPPORTED';
+  if (normalized.includes('input token count') && normalized.includes('exceeds the maximum number of tokens allowed')) {
+    return 'TOKEN_LIMIT_EXCEEDED';
+  }
+  if (normalized.includes('too many states') || normalized.includes('too much branching')) return 'SCHEMA_TOO_COMPLEX';
+  if (normalized.includes('should be non-empty for object type')) return 'SCHEMA_FIELD_SEMANTICS';
+  if (normalized.includes('invalid json payload received')
+    && /unknown name "[a-z][a-z0-9_]*" at [^\r\n]*function(?:_|)declarations[^\r\n]*\.parameters(?:\.|\[)[^\r\n]*: cannot find field\./u.test(normalized)) {
+    return 'SCHEMA_KEYWORD_UNSUPPORTED';
+  }
+  return 'OTHER_REDACTED';
 }
 
 export type GeminiGenerationResponse = { body: unknown; responseHash: string };
@@ -76,6 +100,7 @@ async function parseErrorResponse(response: Response, phase: 'COUNT_TOKENS' | 'G
   let category: GeminiErrorCategory = 'UNKNOWN';
   let structuredReason: string | undefined;
   let safeFieldPaths: string[] = [];
+  let diagnosticCode: GeminiProviderDiagnosticCode | undefined = status === 400 ? 'OTHER_REDACTED' : undefined;
 
   try {
     const errorText = await response.text();
@@ -84,7 +109,10 @@ async function parseErrorResponse(response: Response, phase: 'COUNT_TOKENS' | 'G
       const errObj = (parsed as { error: Record<string, unknown> }).error;
       const googleStatus = typeof errObj?.status === 'string' ? errObj.status : undefined;
       const googleMessage = typeof errObj?.message === 'string' ? errObj.message : '';
-      if (status === 400) safeFieldPaths = safeProviderFieldPaths(errObj?.details);
+      if (status === 400) {
+        safeFieldPaths = safeProviderFieldPaths(errObj?.details);
+        diagnosticCode = providerDiagnosticCode(googleMessage);
+      }
       if (status === 402 || googleStatus === 'FAILED_PRECONDITION') {
         category = 'PRECONDITION_FAILED';
         structuredReason = 'FAILED_PRECONDITION';
@@ -112,7 +140,7 @@ async function parseErrorResponse(response: Response, phase: 'COUNT_TOKENS' | 'G
     else if (status >= 500) category = 'TRANSIENT_SERVER_ERROR';
   }
 
-  return new GeminiProviderError(phase, status, retryAfter, category, structuredReason, safeFieldPaths);
+  return new GeminiProviderError(phase, status, retryAfter, category, structuredReason, safeFieldPaths, diagnosticCode);
 }
 
 @Injectable()

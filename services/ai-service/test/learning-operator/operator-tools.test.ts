@@ -77,4 +77,103 @@ describe('OperatorTools owner request identity', () => {
     await expect((tools as any).reconcilePendingPrepare({ ...ctx, nextProposalRevision: 2 }, pending)).rejects.toThrow();
     expect(owner.prepare).not.toHaveBeenCalled();
   });
+
+  it('prepares an exact owner edit through the authoritative Owner boundary without lossy context reads', async () => {
+    const taskId = '11111111-1111-4111-8111-111111111111';
+    const planId = '22222222-2222-4222-8222-222222222222';
+    const ctx: any = { actorId: 'learner-1', taskId, traceId: 'trace-1', ownerControlEpoch: 3, nextProposalRevision: 1,
+      observedRefs: [], observedSkills: {}, observedItems: [], readSkills: [], candidates: {},
+      ownerEditOperations: ['REMOVE_PLACEMENTS'] };
+    const events: string[] = [];
+    const owner = {
+      getUserRoadmapReadPage: vi.fn(async () => { events.push('read'); throw new Error('context read unavailable'); }),
+      prepare: vi.fn(async (request: any) => {
+        events.push('owner');
+        return { taskId, operationId: request.operationId, proposalRevision: request.proposalRevision, controlEpoch: request.expectedControlEpoch,
+          commandId: request.recipe.commandId, recipeHash: serviceBodyHash(request.recipe), effectiveHash: 'c'.repeat(64),
+          sourceFingerprint: 'a'.repeat(64), documentHash: 'd'.repeat(64), initStateHash: 'e'.repeat(64), expiresAt: '2026-11-05T00:00:00.000Z',
+          preview: { kind: 'EDIT_OWNED_ROADMAP', planId, title: 'Roadmap', status: 'ACTIVE', revision: 3,
+            operation: { kind: 'REMOVE_PLACEMENTS', removedPlacementIds: ['placement-1'], noOp: false } } };
+      }),
+    };
+    const tools = new OperatorTools(owner as never, {} as never);
+    const persisted: any[] = [];
+
+    const prepared = await tools.prepareEditRecipe(ctx, { mode: 'REMOVE_PLACEMENTS', planId, expectedRevision: 3,
+      placementIds: ['placement-1'] }, async pending => { events.push('persist'); persisted.push(pending); });
+
+    expect(events).toEqual(['persist', 'owner']);
+    expect(owner.getUserRoadmapReadPage).not.toHaveBeenCalled();
+    expect(persisted[0]).toMatchObject({ request: { taskId, proposalRevision: 1, expectedControlEpoch: 3,
+      recipe: { commandId: stableOwnerCommandId(taskId, 1), mode: 'REMOVE_PLACEMENTS', planId, expectedRevision: 3,
+        placementIds: ['placement-1'] } } });
+    expect(prepared).toMatchObject({ operationId: stableOwnerOperationId(taskId, 1),
+      preview: { kind: 'EDIT_OWNED_ROADMAP', revision: 3 } });
+
+    const replay = await tools.reconcilePendingEdit(ctx, persisted[0], { mode: 'REMOVE_PLACEMENTS', planId, expectedRevision: 3,
+      placementIds: ['placement-1'] });
+    expect(replay).toMatchObject({ operationId: stableOwnerOperationId(taskId, 1), commandId: stableOwnerCommandId(taskId, 1) });
+    expect(owner.prepare).toHaveBeenCalledTimes(2);
+    expect(owner.prepare.mock.calls[0]?.[0]).toEqual(owner.prepare.mock.calls[1]?.[0]);
+    expect(owner.getUserRoadmapReadPage).not.toHaveBeenCalled();
+  });
+
+  it('allows only title edits when the safe owner projection omits native placements', async () => {
+    const taskId = '11111111-1111-4111-8111-111111111111';
+    const planId = '22222222-2222-4222-8222-222222222222';
+    const row = { placementId: 'public-placement', group: { id: 'public-group', title: 'Group', order: 0 },
+      itemRef: { kind: 'ITEM', id: 'item.docker' }, itemTitle: 'Docker', itemSummary: '', order: 0,
+      importance: 'REQUIRED', relations: [] };
+    const page = { version: 1 as const, status: 'OK' as const, data: [row],
+      provenance: { owner: 'LEARNING' as const, entityRefs: [{ kind: 'MY_ROADMAP' as const, id: planId }],
+        revisionOrFingerprint: 'a'.repeat(64), roadmapRevision: 3, fetchedAt: '2026-11-05T00:00:00.000Z',
+        exportDisposition: 'OWNER_SCOPED_READ' as const }, omissions: [{ reason: 'PRIVATE_FIELDS' as const, count: 1 }], complete: true };
+    const ctx: any = { actorId: 'learner-1', taskId, traceId: 'trace-1', ownerControlEpoch: 3, nextProposalRevision: 1,
+      observedRefs: [], observedSkills: {}, observedItems: [], readSkills: [], candidates: {},
+      ownerEditOperations: ['REMOVE_PLACEMENTS', 'RENAME_TITLE'] };
+    const owner = { getUserRoadmapReadPage: vi.fn(async () => page), prepare: vi.fn(async (request: any) => ({
+      taskId, operationId: request.operationId, proposalRevision: request.proposalRevision, controlEpoch: request.expectedControlEpoch,
+      commandId: request.recipe.commandId, recipeHash: serviceBodyHash(request.recipe), effectiveHash: 'c'.repeat(64),
+      sourceFingerprint: 'a'.repeat(64), documentHash: 'd'.repeat(64), initStateHash: 'e'.repeat(64), expiresAt: '2026-11-05T00:00:00.000Z',
+      preview: { kind: 'EDIT_OWNED_ROADMAP', planId, title: 'Roadmap', status: 'ACTIVE', revision: 3,
+        operation: { kind: request.recipe.mode, noOp: false } },
+    })) };
+    const tools = new OperatorTools(owner as never, {} as never);
+    const reserveOwnerRead = vi.fn(async () => undefined);
+
+    const remove = await tools.execute(ctx, { kind: 'tool', name: 'prepare_remove_placements',
+      args: { planId, expectedRevision: 3, placementIds: ['public-placement'] } }, async () => undefined, reserveOwnerRead);
+    expect(remove).toMatchObject({ status: 'denied', reason: 'OUTSIDE_SCOPE' });
+    expect(owner.prepare).not.toHaveBeenCalled();
+
+    const rename = await tools.execute(ctx, { kind: 'tool', name: 'prepare_rename_title',
+      args: { planId, expectedRevision: 3, title: 'New title' } }, async () => undefined, reserveOwnerRead);
+    expect(rename.status).toBe('data');
+    expect(owner.prepare).toHaveBeenCalledOnce();
+  });
+
+  it('accepts empty safe detail pages with a separate numeric roadmap revision', async () => {
+    const taskId = '11111111-1111-4111-8111-111111111111';
+    const planId = '22222222-2222-4222-8222-222222222222';
+    const page = { version: 1 as const, status: 'NO_MATCH' as const, data: [] as [],
+      provenance: { owner: 'LEARNING' as const, entityRefs: [{ kind: 'MY_ROADMAP' as const, id: planId }],
+        revisionOrFingerprint: 'a'.repeat(64), roadmapRevision: 3, fetchedAt: '2026-11-05T00:00:00.000Z',
+        exportDisposition: 'OWNER_SCOPED_READ' as const }, omissions: [] as [], complete: true as const };
+    const ctx: any = { actorId: 'learner-1', taskId, traceId: 'trace-1', ownerControlEpoch: 3, nextProposalRevision: 1,
+      observedRefs: [], observedSkills: {}, observedItems: [], readSkills: [], candidates: {}, ownerEditOperations: ['RENAME_TITLE'] };
+    const owner = { getUserRoadmapReadPage: vi.fn(async () => page), prepare: vi.fn(async (request: any) => ({
+      taskId, operationId: request.operationId, proposalRevision: request.proposalRevision, controlEpoch: request.expectedControlEpoch,
+      commandId: request.recipe.commandId, recipeHash: serviceBodyHash(request.recipe), effectiveHash: 'c'.repeat(64),
+      sourceFingerprint: 'a'.repeat(64), documentHash: 'd'.repeat(64), initStateHash: 'e'.repeat(64), expiresAt: '2026-11-05T00:00:00.000Z',
+      preview: { kind: 'EDIT_OWNED_ROADMAP', planId, title: 'Roadmap', status: 'ACTIVE', revision: 3,
+        operation: { kind: 'RENAME_TITLE', noOp: false } },
+    })) };
+    const tools = new OperatorTools(owner as never, {} as never);
+
+    const rename = await tools.execute(ctx, { kind: 'tool', name: 'prepare_rename_title',
+      args: { planId, expectedRevision: 3, title: 'New title' } }, async () => undefined, async () => undefined);
+
+    expect(rename.status).toBe('data');
+    expect(owner.prepare).toHaveBeenCalledOnce();
+  });
 });

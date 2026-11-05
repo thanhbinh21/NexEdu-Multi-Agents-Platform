@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { companionGenerationResultSchema, type AiCapabilityRequest } from '@lms/types';
+import { COMPANION_BOUNDS, companionGenerationResultSchema, companionReadDecisionInputV1Schema, type AiCapabilityRequest } from '@lms/types';
 import { AiCapabilityError } from '../../src/capabilities/ai-capability.service.js';
 import { AiProviderRegistry } from '../../src/infrastructure/llm/provider-registry.js';
 import { AiCompanionProvider, companionAdvancedRequestArgsSchema, deriveCompanionCapabilityRequestId, deriveCompanionReadRequestId } from '../../src/learning-companion/providers/ai-companion.provider.js';
@@ -75,7 +75,7 @@ describe('Companion Gemini tool routing', () => {
     expect(JSON.parse(advanced.generationBody).toolConfig.functionCallingConfig.allowedFunctionNames).not.toContain('request_advanced');
   });
 
-  it('prepares the typed read decision with only the server-approved read tools', () => {
+  it('prepares bounded read guidance with only the server-approved read tools', () => {
     const input = {
       version: 1 as const, phase: 'DECIDE' as const,
       generation: { approvedProfile: { id: 'companion', version: 'profile-v1' }, query: 'backend', messages: [], passages: [], retrievalReason: 'NO_MATCH' as const },
@@ -89,6 +89,11 @@ describe('Companion Gemini tool routing', () => {
 
     expect(prepared.kind).toBe('COMPANION_READ');
     expect(body.toolConfig.functionCallingConfig.allowedFunctionNames).toEqual(['read_roadmaps', 'answer_read', 'clarify_read', 'stop_read']);
+    const readDescription = body.tools[0].functionDeclarations.find((declaration: { name: string }) => declaration.name === 'read_roadmaps').description;
+    expect(readDescription).toMatch(/at most one distinct search query across the entire read turn/i);
+    expect(readDescription).toMatch(/cursor continuation of that exact query/i);
+    expect(readDescription).toMatch(/detail read.*exact .*ID.*already displayed or observed/i);
+    expect(readDescription).toMatch(/comparison.*search once.*exact candidate IDs in later calls/i);
     const prompt = JSON.parse(body.contents[0].parts[0].text);
     expect(prompt.allowedTools).toEqual(['search_public_roadmaps']);
     const answerRead = body.tools[0].functionDeclarations.find((declaration: { name: string }) => declaration.name === 'answer_read').parameters;
@@ -134,6 +139,121 @@ describe('Companion Gemini tool routing', () => {
     } as any);
     expect(JSON.parse(synthesis.generationBody).toolConfig.functionCallingConfig.allowedFunctionNames)
       .toEqual(['answer_read', 'clarify_read', 'stop_read']);
+  });
+
+  it('omits detail rows from the bounded synthesis wire prompt while retaining local observations and refs', () => {
+    const displayedRefs = [
+      { kind: 'PUBLIC_ROADMAP' as const, id: 'python-roadmap' },
+      { kind: 'PUBLIC_ROADMAP' as const, id: 'data-engineering-roadmap' },
+    ];
+    const details = displayedRefs.map((ref, roadmapIndex) => ({
+      callId: `00000000-0000-4000-8000-00000000000${roadmapIndex + 1}`,
+      capability: 'read_public_roadmap' as const,
+      version: 1 as const,
+      argsHash: String(roadmapIndex + 1).repeat(64),
+      page: {
+        version: 1 as const,
+        status: 'OK' as const,
+        data: Array.from({ length: 3 }, (_, rowIndex) => ({
+          placementId: `placement-${roadmapIndex}-${rowIndex}`,
+          group: { id: `group-${roadmapIndex}`, title: 'Foundations', order: 0 },
+          itemRef: { kind: 'ITEM' as const, id: `item-${roadmapIndex}-${rowIndex}` },
+          itemTitle: `Topic ${rowIndex + 1}`,
+          itemSummary: `${String.fromCharCode(65 + roadmapIndex)}${rowIndex}`.repeat(2_000),
+          order: rowIndex,
+          importance: 'REQUIRED' as const,
+          relations: [],
+        })),
+        provenance: {
+          owner: 'COURSE' as const,
+          entityRefs: [ref],
+          revisionOrFingerprint: String(roadmapIndex + 3).repeat(64),
+          fetchedAt: '2026-11-05T00:00:00.000Z',
+          exportDisposition: 'GENERAL' as const,
+        },
+        omissions: [],
+        complete: true,
+      },
+    }));
+    const generation = {
+      approvedProfile: { id: 'companion', version: 'profile-v1' },
+      query: 'Compare Python and Data Engineering roadmaps',
+      messages: [],
+      passages: [{
+        refId: '00000000-0000-4000-8000-000000000099',
+        target: { kind: 'ITEM' as const, itemId: 'python.overview' },
+        locator: 'Python roadmap overview',
+        text: 'Python emphasizes language and application foundations.',
+        contentHash: 'f'.repeat(64),
+        retrievedAt: '2026-11-05T00:00:00.000Z',
+        sourceIds: ['python.overview'],
+        access: 'PUBLIC' as const,
+        providerUseEligible: true as const,
+      }],
+      retrievalReason: 'MATCH' as const,
+      readView: {
+        version: 1 as const,
+        searchCapability: 'search_public_roadmaps' as const,
+        queryFingerprint: 'e'.repeat(64),
+        candidates: displayedRefs.map((ref, index) => ({
+          id: ref.id,
+          type: 'PUBLIC_ROADMAP' as const,
+          scope: 'PUBLIC' as const,
+          kind: 'ROLE_BASED' as const,
+          title: index === 0 ? 'Python' : 'Data Engineering',
+          status: 'SUPPORTED' as const,
+          revisionOrFingerprint: index + 1,
+          matchedItems: [],
+        })),
+        complete: true,
+      },
+    };
+    const input = {
+      version: 1 as const,
+      phase: 'SYNTHESIZE' as const,
+      generation,
+      displayedRefs,
+      observations: details,
+      allowedTools: [],
+    };
+    const parsedInput = companionReadDecisionInputV1Schema.safeParse(input);
+    expect(parsedInput.success).toBe(true);
+    expect(Buffer.byteLength(JSON.stringify(input), 'utf8')).toBeGreaterThan(COMPANION_BOUNDS.requestBytes);
+
+    const readRequest: AiCapabilityRequest = { ...request, inputSchema: 'companion.read.v1', dataPolicy: 'GENERAL', input };
+    const prepared = new AiProviderRegistry().prepare(readRequest, {
+      model: 'gemini-3.5-flash-lite', maxOutputTokens: 1000,
+      maxPromptBytes: COMPANION_BOUNDS.requestBytes, maxInputTokens: COMPANION_BOUNDS.inputTokens,
+    } as any);
+    const body = JSON.parse(prepared.generationBody);
+    const prompt = JSON.parse(body.contents[0].parts[0].text);
+
+    expect(prepared.kind).toBe('COMPANION_READ');
+    expect(Math.max(Buffer.byteLength(prepared.countTokensBody), Buffer.byteLength(prepared.generationBody)))
+      .toBeLessThanOrEqual(COMPANION_BOUNDS.requestBytes);
+    expect(prompt.observations).toHaveLength(2);
+    for (const [index, observation] of prompt.observations.entries()) {
+      expect(observation).toMatchObject({
+        callId: details[index]?.callId,
+        capability: 'read_public_roadmap',
+        version: 1,
+        argsHash: details[index]?.argsHash,
+        page: {
+          version: 1,
+          status: 'OK',
+          provenance: details[index]?.page.provenance,
+          omissions: [],
+          complete: true,
+          dataOmitted: true,
+        },
+      });
+      expect(observation.page).not.toHaveProperty('data');
+    }
+    expect(prompt.generation.passages).toEqual(generation.passages);
+    expect(prompt.generation.readView).toEqual(generation.readView);
+    expect(prompt.displayedRefs).toEqual(displayedRefs);
+    expect((readRequest.input as typeof input).observations[0]?.page.data[0]?.itemSummary).toHaveLength(4_000);
+    expect(companionReadDecisionInputV1Schema.safeParse(readRequest.input).success).toBe(true);
   });
 
   it('parses a read envelope through the shared decision schema', () => {

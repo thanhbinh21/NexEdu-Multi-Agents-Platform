@@ -4,6 +4,7 @@ import {
   agentPublicRoadmapReadArgsV1Schema,
   operatorDecisionSchema, operatorReasonClaimSchema, operatorReasonSchema,
   previewSkillsArgsSchema, readItemArgsSchema, readSkillArgsSchema, searchSkillsArgsSchema,
+  prepareRemovePlacementsArgsSchema, prepareRenameTitleArgsSchema, prepareReorderPlacementsArgsSchema,
 } from '@lms/types';
 
 export type CapabilityEntry = 'COMPANION_READ' | 'OPERATOR';
@@ -69,6 +70,15 @@ const definitions: CapabilityDefinition[] = [
   { name: 'preview_skills', version: 1, owner: 'LEARNING', effect: 'PREPARE', purpose: 'operator-decision', inputSchema: previewSkillsArgsSchema,
     permission: 'owner-prepare-preview', exportPolicy: 'OWNER_PREPARE', availabilityKey: 'learning-owner-prepare', executorKey: 'preview-skills',
     description: 'Prepare whole-Skill preview for 1–3 discovered Skills after reading their scope. Backend validates all Items and sources. Returns candidateId; no write.', entry: 'OPERATOR' },
+  { name: 'prepare_remove_placements', version: 1, owner: 'LEARNING', effect: 'PREPARE', purpose: 'operator-decision', inputSchema: prepareRemovePlacementsArgsSchema,
+    permission: 'owner-approved-roadmap-edit', exportPolicy: 'OWNER_PREPARE', availabilityKey: 'learning-owner-prepare', executorKey: 'prepare-remove-placements',
+    description: 'Prepare removal of exact observed placement IDs from one admitted owned roadmap. Returns an impact preview; no write.', entry: 'OPERATOR' },
+  { name: 'prepare_rename_title', version: 1, owner: 'LEARNING', effect: 'PREPARE', purpose: 'operator-decision', inputSchema: prepareRenameTitleArgsSchema,
+    permission: 'owner-approved-roadmap-edit', exportPolicy: 'OWNER_PREPARE', availabilityKey: 'learning-owner-prepare', executorKey: 'prepare-rename-title',
+    description: 'Prepare a title change for one admitted owned roadmap at its exact observed revision. Returns a preview; no write.', entry: 'OPERATOR' },
+  { name: 'prepare_reorder_placements', version: 1, owner: 'LEARNING', effect: 'PREPARE', purpose: 'operator-decision', inputSchema: prepareReorderPlacementsArgsSchema,
+    permission: 'owner-approved-roadmap-edit', exportPolicy: 'OWNER_PREPARE', availabilityKey: 'learning-owner-prepare', executorKey: 'prepare-reorder-placements',
+    description: 'Prepare a complete permutation of exact observed placements in one group of an admitted owned roadmap. Returns a preview; no write.', entry: 'OPERATOR' },
   { name: 'present_candidate', version: 1, owner: 'AI', effect: 'READ', purpose: 'operator-decision', inputSchema: operatorPresentArgs,
     permission: 'observed-candidate-present', exportPolicy: 'NONE', availabilityKey: 'operator-decision', executorKey: 'present-candidate',
     description: 'Present an existing preview candidateId for exact learner confirmation. Cite only observed sourceRefs; performs no write.', entry: 'OPERATOR' },
@@ -161,10 +171,29 @@ export function projectProviderSchema(input: z.ZodTypeAny): Record<string, unkno
 
 function failUnsupported(): never { throw new Error('UNSUPPORTED_PROVIDER_SCHEMA'); }
 
-export function projectOperatorProviderDeclarations(): Array<{ name: string; description: string; parameters: Record<string, unknown> }> {
-  return getCapabilityDefinitions('OPERATOR').map(({ name, description, inputSchema }) => {
+function omitLegacySchemaAdditionalProperties(schema: Record<string, unknown>): Record<string, unknown> {
+  const { additionalProperties: _unsupported, properties, items, anyOf, ...legacy } = schema;
+  return {
+    ...legacy,
+    ...(properties && typeof properties === 'object' && !Array.isArray(properties)
+      ? { properties: Object.fromEntries(Object.entries(properties).map(([name, property]) =>
+        [name, omitLegacySchemaAdditionalProperties(property as Record<string, unknown>)])) } : {}),
+    ...(items && typeof items === 'object' && !Array.isArray(items)
+      ? { items: omitLegacySchemaAdditionalProperties(items as Record<string, unknown>) } : {}),
+    ...(Array.isArray(anyOf) ? { anyOf: anyOf.map((variant) =>
+      omitLegacySchemaAdditionalProperties(variant as Record<string, unknown>)) } : {}),
+  };
+}
+
+export function projectOperatorProviderDeclarations(allowedNames?: readonly string[]): Array<{ name: string; description: string; parameters: Record<string, unknown> }> {
+  const definitions = getCapabilityDefinitions('OPERATOR');
+  if (allowedNames?.some((name) => !definitions.some((definition) => definition.name === name))) {
+    throw new Error('UNKNOWN_OPERATOR_CAPABILITY');
+  }
+  return definitions.filter(({ name }) => !allowedNames || allowedNames.includes(name)).map(({ name, description, inputSchema }) => {
     if (!inputSchema) throw new Error(`MISSING_CAPABILITY_SCHEMA:${name}`);
-    return { name, description, parameters: projectProviderSchema(inputSchema) };
+    // Gemini's legacy Schema subset omits additionalProperties; executor Zod validation stays strict.
+    return { name, description, parameters: omitLegacySchemaAdditionalProperties(projectProviderSchema(inputSchema)) };
   });
 }
 
@@ -185,7 +214,7 @@ export function projectCompanionReadProviderDeclarations(allowedNames: readonly 
       items: { type: 'object', properties: callProperties } } },
     required: ['calls'],
   };
-  const readDescription = `Request one or two independent reads. Each calls item must contain exactly one capability key, with only that capability’s arguments. ${readCalls.map(({ name, description, inputSchema }) => {
+  const readDescription = `Request one or two reads, but use at most one distinct search query across the entire read turn. A later search_* call may only be a cursor continuation of that exact query, using its server-provided cursor. If one response contains two calls, it may contain at most one search call; any other call must be a detail read for an exact roadmap ID already displayed or observed before that response. For comparison, search once, then read exact candidate IDs in later calls. Each calls item must contain exactly one capability key, with only that capability’s arguments. ${readCalls.map(({ name, description, inputSchema }) => {
     const schema = projectProviderSchema(inputSchema);
     const required = schema.required as string[];
     const optional = Object.keys(schema.properties as Record<string, unknown>).filter((argument) => !required.includes(argument));
@@ -237,6 +266,7 @@ export function parseOperatorProviderCall(name: string, rawArgs: unknown) {
   const args = definition.inputSchema.safeParse(rawArgs);
   if (!args.success) return undefined;
   const decisionValue = name === 'search_skills' || name === 'read_skill' || name === 'read_item' || name === 'preview_skills'
+    || name === 'prepare_remove_placements' || name === 'prepare_rename_title' || name === 'prepare_reorder_placements'
     ? { kind: 'tool', name, args: args.data }
     : name === 'present_candidate' ? { kind: 'present', ...args.data }
       : name === 'ask_user' ? { kind: 'ask', ...args.data }
@@ -252,7 +282,8 @@ export function parseOperatorToolCall(value: unknown) {
   if (record.kind !== 'tool' || typeof record.name !== 'string') return undefined;
   const definition = getCapabilityDefinitions('OPERATOR').find((candidate) => candidate.name === record.name);
   if (!definition || definition.effect !== 'READ' && definition.effect !== 'PREPARE'
-    || !['search_skills', 'read_skill', 'read_item', 'preview_skills'].includes(definition.name)) return undefined;
+    || !['search_skills', 'read_skill', 'read_item', 'preview_skills',
+      'prepare_remove_placements', 'prepare_rename_title', 'prepare_reorder_placements'].includes(definition.name)) return undefined;
   const args = definition.inputSchema.safeParse(record.args);
   if (!args.success) return undefined;
   const decision = operatorDecisionSchema.safeParse({ kind: 'tool', name: definition.name, args: args.data });

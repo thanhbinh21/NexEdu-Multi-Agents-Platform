@@ -10,6 +10,24 @@ const task = (overrides: Partial<OperatorTaskView> = {}): OperatorTaskView => ({
 });
 
 describe('learning operator UI state', () => {
+  it('confirms only the exact edit target and refuses no-op or missing edit previews', () => {
+    const current = task({ kind: 'EDIT_OWNED_ROADMAP', proposal: { ...task().proposal!, edit: {
+      kind: 'EDIT_OWNED_ROADMAP', planId: '55555555-5555-4555-8555-555555555555', title: 'Java', status: 'ACTIVE', revision: 3,
+      operation: { kind: 'RENAME_TITLE', beforeTitle: 'Java', afterTitle: 'Java Backend', noOp: false },
+    } } });
+    const pendingAction = { version: 1 as const, lane: 'OPERATOR' as const, operation: 'RENAME_TITLE' as const,
+      origin: { conversationId: '11111111-1111-4111-8111-111111111111', turnId: current.taskId },
+      targetRefs: [], expiresAt: '2026-11-06T12:00:00.000Z', state: 'WAITING_CONFIRMATION' as const,
+      taskId: current.taskId, taskRevision: current.revision, operationId: current.proposal!.operationId,
+      proposalRevision: current.proposal!.revision, recipeHash: current.proposal!.recipeHash, effectiveHash: current.proposal!.effectiveHash,
+      planId: current.proposal!.edit!.planId, expectedRevision: 3 };
+    expect(canConfirmOperatorTask({ ...current, pendingAction }, true)).toBe(true);
+    expect(canConfirmOperatorTask(current, true)).toBe(true);
+    expect(canConfirmOperatorTask({ ...current, pendingAction: { ...pendingAction, expectedRevision: 4 } }, true)).toBe(false);
+    expect(canConfirmOperatorTask(task({ kind: 'EDIT_OWNED_ROADMAP' }), true)).toBe(false);
+    expect(canConfirmOperatorTask({ ...current, pendingAction, proposal: { ...current.proposal!, edit: { ...current.proposal!.edit!,
+      operation: { kind: 'RENAME_TITLE', beforeTitle: 'Java', afterTitle: 'Java', noOp: true } } } }, true)).toBe(false);
+  });
   it('allows only a known existing task rebind to bypass the disabled availability gate', () => {
     const taskId = '11111111-1111-4111-8111-111111111111';
     expect(canRebindExistingRoadmapAction({ phase: 'PREPARED', recoveryAvailable: true, taskId })).toBe(true);
@@ -126,8 +144,8 @@ describe('learning operator UI state', () => {
     expect(operatorCommandRejectionMessage(429, { reason: 'CAPACITY_UNAVAILABLE' })).not.toContain('giới hạn sử dụng');
     expect(operatorCommandRejectionMessage(429, { reason: 'PROVIDER_RATE_LIMITED' })).toContain('tạm giới hạn');
     expect(operatorCommandRejectionMessage(429, { reason: 'PROVIDER_RATE_LIMITED' })).not.toContain('Nhà cung cấp');
-    expect(operatorCommandRejectionMessage(400, { reason: 'OUTSIDE_SCOPE' })).toContain('Skill');
-    expect(operatorCommandRejectionMessage(400, { reason: 'UNSUPPORTED_COVERAGE' })).toMatch(/Skill công khai khác/);
+    expect(operatorCommandRejectionMessage(400, { reason: 'OUTSIDE_SCOPE' })).toContain('phạm vi đã chọn');
+    expect(operatorCommandRejectionMessage(400, { reason: 'UNSUPPORTED_COVERAGE' })).toContain('phạm vi hẹp hơn');
     expect(operatorCommandRejectionMessage(409, { reason: 'ALREADY_PRESENT' })).toContain('đã có trong My Roadmap');
     expect(operatorCommandRejectionMessage(400, { reason: 'UNAVAILABLE' })).not.toContain('Dịch vụ');
     expect(operatorCommandRejectionMessage(409, { reason: 'CONSENT_STALE' })).not.toContain('cấu hình');

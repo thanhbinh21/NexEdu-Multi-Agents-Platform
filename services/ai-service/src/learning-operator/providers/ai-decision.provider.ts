@@ -56,8 +56,9 @@ export class AiDecisionProvider {
       ? { version: 1 as const, runId: qualification.runId } : undefined;
     const request: AiCapabilityRequest = {
       requestId: input.requestId, purpose: 'operator-decision', resource: { kind: 'OPERATOR_TASK', id: input.taskId, revision: input.taskRevision },
-      provenance: { source: 'SYSTEM', requestId: input.requestId, taskId: input.taskId },
-      inputHash: serviceBodyHash(payload), inputSchema: 'operator.decision.v1', dataPolicy: 'GENERAL',
+      provenance: { source: 'SYSTEM', ...(input.actorId ? { actorId: input.actorId } : {}), requestId: input.requestId, taskId: input.taskId },
+      inputHash: serviceBodyHash(payload), inputSchema: 'operator.decision.v1',
+      dataPolicy: input.sourceRefs.some(ref => ref.startsWith('MY_ROADMAP:')) ? 'OWNER_SCOPED_READ' : 'GENERAL',
       consent: { termsVersion: input.termsVersion, profileVersion: input.profileVersion, accepted: true }, input: payload,
       ...(routingRequirements ? { routingRequirements } : {}),
       ...(routingQualificationV1 ? { routingQualificationV1 } : {}),
