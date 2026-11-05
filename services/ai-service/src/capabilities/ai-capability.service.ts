@@ -40,6 +40,7 @@ export class AiCapabilityError extends Error {
 
 export type AiProviderFailureDiagnostic = { phase: 'COUNT_TOKENS' | 'GENERATE'; category: GeminiErrorCategory; providerStatus?: number };
 export type AiUsageProjection = { attemptIds: string[]; reservedUsdMicros: string; actualUsdMicros: string;
+  physicalPhases?: { attemptId: string; phase: 'COUNT_TOKENS' | 'GENERATE'; state: 'SENT' | 'UNKNOWN' }[];
   generateDispatchState: 'NOT_SENT' | 'SENT' | 'UNKNOWN'; dispatchCertainty: 'NOT_SENT' | 'SENT' | 'UNKNOWN'; providerFailure?: AiProviderFailureDiagnostic };
 
 const GEMINI_ERROR_CATEGORIES: readonly GeminiErrorCategory[] = [
@@ -74,6 +75,50 @@ type QuotaCheckpointEntry = { pacificDay: string; minuteWindow: number; dayReque
   exclusiveUseAttestation?: 'PO_EXCLUSIVE_NEXEDU_USAGE' };
 
 function isRecord(value: unknown): value is Record<string, unknown> { return typeof value === 'object' && value !== null && !Array.isArray(value); }
+
+function hasSafeOperatorEditRead(request: AiCapabilityRequest): boolean {
+  const input = isRecord(request.input) ? request.input : null;
+  const checkpoint = input && isRecord(input.checkpoint) ? input.checkpoint : null;
+  const observations = checkpoint && Array.isArray(checkpoint.observations) ? checkpoint.observations : null;
+  const sourceRefs = input && Array.isArray(input.sourceRefs) ? input.sourceRefs : null;
+  if (!input || !checkpoint || !observations || observations.length < 1 || observations.length > 4 || !sourceRefs || sourceRefs.length !== 1
+    || checkpoint.skills !== undefined && (!Array.isArray(checkpoint.skills) || checkpoint.skills.length !== 0)) return false;
+  const readRows = observations.filter((row) => isRecord(row) && row.name === 'read_owned_roadmap');
+  if (readRows.length !== 1 || observations.some((row) => !isRecord(row)
+    || row.name !== 'read_owned_roadmap' && row.name !== 'provider')) return false;
+  const row = readRows[0];
+  if (!isRecord(row) || row.name !== 'read_owned_roadmap' || !isRecord(row.args) || !isRecord(row.observation)) return false;
+  const { args, observation } = row;
+  if (Object.keys(args).sort().join('|') !== 'expectedRevision|planId'
+    || typeof args.planId !== 'string' || !/^[0-9a-f-]{36}$/iu.test(args.planId)
+    || !Number.isSafeInteger(args.expectedRevision) || (args.expectedRevision as number) < 1
+    || observation.status !== 'data' || typeof observation.truncated !== 'boolean'
+    || !Array.isArray(observation.sourceRefs) || observation.sourceRefs.length !== 1
+    || observation.sourceRefs[0] !== `MY_ROADMAP:${args.planId}` || sourceRefs[0] !== `MY_ROADMAP:${args.planId}`
+    || !isRecord(observation.data)) return false;
+  const data = observation.data;
+  if (Object.keys(data).sort().join('|') !== 'complete|kind|omissions|placements|planId|revision'
+    || data.kind !== 'OWNED_ROADMAP_EDIT_TARGET' || data.planId !== args.planId
+    || data.revision !== args.expectedRevision || !Array.isArray(data.placements) || data.placements.length > 40
+    || typeof data.complete !== 'boolean' || typeof data.omissions !== 'number' || !Number.isSafeInteger(data.omissions) || data.omissions < 0
+    || observation.truncated !== !data.complete || data.complete && data.omissions !== 0
+    || !data.complete && data.omissions < 1) return false;
+  for (const placement of data.placements) {
+    if (!isRecord(placement) || Object.keys(placement).sort().join('|') !== 'groupId|groupTitle|itemId|itemTitle|order|placementId'
+      || !['groupId', 'groupTitle', 'itemId', 'itemTitle', 'placementId'].every(key => typeof placement[key] === 'string')
+      || !Number.isSafeInteger(placement.order) || (placement.order as number) < 0) return false;
+  }
+  const toolSchemas = Array.isArray(input.toolSchemas) ? input.toolSchemas : [];
+  const safeControls = ['ask_user', 'reply_to_user', 'stop_operator'];
+  const allowedNames = new Set(['prepare_remove_placements', 'prepare_rename_title', 'prepare_reorder_placements',
+    ...safeControls]);
+  const names = toolSchemas.flatMap(tool => isRecord(tool) && typeof tool.name === 'string' ? [tool.name] : []);
+  const editNames = names.filter(name => name.startsWith('prepare_'));
+  return names.length === toolSchemas.length && new Set(names).size === names.length
+    && safeControls.every(name => names.includes(name))
+    && names.every(name => allowedNames.has(name)) && editNames.length <= 3
+    && (data.complete || editNames.every(name => name === 'prepare_rename_title'));
+}
 function isUniqueViolation(error: unknown): boolean { return isRecord(error) && error.code === 'P2002'; }
 function inputHashMatches(input: unknown, hash: string): boolean {
   try { return serviceBodyHash(input) === hash; } catch { return false; }
@@ -497,7 +542,13 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       if (attempt.phase === 'GENERATE' && ['RESERVED', 'DISPATCHING', 'UNKNOWN'].includes(attempt.dispatchState)) reserved += attempt.reservedUsdMicros;
       if (attempt.phase === 'GENERATE' && attempt.dispatchState === 'SETTLED' && attempt.observedUsdMicros !== null) actual += attempt.observedUsdMicros;
     }
-    return { attemptIds: attempts.map((attempt) => attempt.attemptId), reservedUsdMicros: reserved.toString(),
+    const physicalPhases = attempts.flatMap((attempt): NonNullable<AiUsageProjection['physicalPhases']> => {
+      if (attempt.phase !== 'COUNT_TOKENS' && attempt.phase !== 'GENERATE'
+        || !['SETTLED', 'DISPATCHING', 'UNKNOWN'].includes(attempt.dispatchState)) return [];
+      return [{ attemptId: attempt.attemptId, phase: attempt.phase,
+        state: attempt.dispatchState === 'SETTLED' ? 'SENT' : 'UNKNOWN' }];
+    });
+    return { attemptIds: attempts.map((attempt) => attempt.attemptId), physicalPhases, reservedUsdMicros: reserved.toString(),
       actualUsdMicros: actual.toString(), generateDispatchState, dispatchCertainty, ...(providerFailure ? { providerFailure } : {}) };
   }
 
@@ -523,6 +574,21 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
 
   private assertDataPolicy(callerService: string, request: AiCapabilityRequest): void {
     if (request.dataPolicy === 'LOCAL_ONLY') throw new AiCapabilityError('FORBIDDEN');
+    if (request.purpose === 'operator-decision') {
+      const input = isRecord(request.input) ? request.input : undefined;
+      const checkpoint = input && isRecord(input.checkpoint) ? input.checkpoint : undefined;
+      const observations = checkpoint && Array.isArray(checkpoint.observations) ? checkpoint.observations : [];
+      const sourceRefs = input && Array.isArray(input.sourceRefs) ? input.sourceRefs : [];
+      const hasOwnedRead = sourceRefs.some((ref) => typeof ref === 'string' && ref.startsWith('MY_ROADMAP:'))
+        || observations.some((row) => isRecord(row) && row.name === 'read_owned_roadmap');
+      if (!hasOwnedRead && request.dataPolicy === 'GENERAL') return;
+      if (callerService !== 'ai-service' || request.dataPolicy !== 'OWNER_SCOPED_READ'
+        || request.inputSchema !== 'operator.decision.v1' || request.provenance.source !== 'SYSTEM'
+        || !request.provenance.actorId || !request.provenance.requestId || request.provenance.requestId !== request.requestId
+        || request.provenance.taskId !== request.resource?.id || request.resource?.kind !== 'OPERATOR_TASK'
+        || !hasSafeOperatorEditRead(request)) throw new AiCapabilityError('FORBIDDEN');
+      return;
+    }
     const readInput = request.inputSchema === 'companion.read.v1'
       ? companionReadDecisionInputV1Schema.safeParse(request.input)
       : undefined;
@@ -920,8 +986,11 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       ? Math.min(300_000, Math.max(1_000, error.retryAfterMs ?? 60_000)) : undefined;
     const baseOutcome = cooldownMs ? `${phase}_429_COOLDOWN_UNTIL_${this.now() + cooldownMs}` : error instanceof GeminiProviderError
       ? `${phase}_${error.category}_${error.providerStatus ?? 'UNKNOWN'}` : `${phase}_UNKNOWN`;
-    const safeFields = phase === 'COUNT_TOKENS' && error instanceof GeminiProviderError ? error.safeFieldPaths : [];
-    const outcome = safeFields.length ? `${baseOutcome}|FIELDS=${safeFields.join(',')}` : baseOutcome;
+    const safeFields = error instanceof GeminiProviderError ? error.safeFieldPaths : [];
+    const safeFieldOutcome = safeFields.length ? `|FIELDS=${safeFields.join(',')}` : '';
+    const diagnosticCode = error instanceof GeminiProviderError ? error.diagnosticCode : undefined;
+    const diagnosticOutcome = diagnosticCode ? `|DIAG=${diagnosticCode}` : '';
+    const outcome = `${baseOutcome}${safeFieldOutcome}${diagnosticOutcome}`;
     try { await this.updateAttempt(row, attempt, generation, 'UNKNOWN', { outcome, settledAt: new Date(this.now()) }, true); } catch { /* DISPATCHING remains fenced and will not be replayed. */ }
     if (error instanceof GeminiProviderError && error.providerStatus === 429 && row.projectId && row.model) {
       const bucketId = isRecord(row.routingSnapshot) && typeof row.routingSnapshot.bucketId === 'string'
@@ -953,6 +1022,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       if (!taskId || request.provenance.taskId !== taskId) throw new AiCapabilityError('FORBIDDEN');
       const task = await this.prisma.learningOperatorTask.findUnique({ where: { id: taskId }, select: { ownerId: true } });
       if (!task || typeof task.ownerId !== 'string' || !task.ownerId) throw new AiCapabilityError('FORBIDDEN');
+      if (request.provenance.actorId && request.provenance.actorId !== task.ownerId) throw new AiCapabilityError('FORBIDDEN');
       return createHash('sha256').update(task.ownerId).digest('hex');
     }
     if (request.purpose === 'companion-text') {

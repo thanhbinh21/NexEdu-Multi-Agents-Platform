@@ -2,10 +2,86 @@ import { describe, expect, it, vi } from 'vitest';
 import { serviceBodyHash } from '@lms/nestjs-common';
 import { AiCompanionProvider, deriveCompanionReadRequestId } from '../../src/learning-companion/providers/ai-companion.provider.js';
 import { CompanionService, type CompanionLease } from '../../src/learning-companion/companion.service.js';
+import { createAgentComposition, displayedCompositionFingerprint } from '../../src/learning-companion/companion-composition.js';
 
 const turnId = '80ca9a0c-3f03-4e08-aea8-ece79f82ab10';
 const conversationId = 'f395a798-da34-4623-801c-6eca4166183c';
 const ownerId = 'learner-1';
+
+describe('Companion composition projection', () => {
+  it('uses original Owner readback over a cancelled display intent and never restores purged payload', async () => {
+    const childId = '11111111-1111-4111-8111-111111111111';
+    const operationId = '33333333-3333-4333-8333-333333333333';
+    const commandId = '44444444-4444-4444-8444-444444444444';
+    const planId = '55555555-5555-4555-8555-555555555555';
+    const test = harness('Compare roadmaps', {
+      operatorChild: { id: childId, ownerId, taskRevision: 2, status: 'COMPLETED', currentOperationId: operationId },
+      operatorUsage: { taskId: childId, parentTurnId: turnId, stepId: 'prepare', compositionRevision: 1,
+        used: { generationSlots: 0, readSlots: 0, toolSlots: 0, activeMs: 0 }, attempts: [] },
+      operatorOperation: { id: operationId, commandId, planId, status: 'COMMITTED', proposalRevision: 1,
+        recipeHash: 'a'.repeat(64), effectiveHash: 'b'.repeat(64), receiptKey: 'c'.repeat(64) },
+      ownerReadback: { kind: 'COMPLETE', reason: 'OWNER_VERIFIED', planId, committedRevision: 2, currentRevision: 2 },
+    });
+    test.row.result = { composition: { ...createAgentComposition({ conversationId, turnId, conversationRevision: 1 }), status: 'CANCELLED' } };
+    test.row.usageJournal = { recoveryLocator: { version: 1, originTurnId: turnId, childTaskId: childId } };
+    const actor = { userId: ownerId, userRole: 'learner', traceId: '' };
+    const mutableOperation = await test.service.prisma.learningOperatorOperation.findFirst();
+    const mutableChild = await test.operatorTasks!.get();
+    mutableOperation.status = 'DRAFT'; mutableChild.status = 'WAITING_CONFIRMATION';
+    await test.service.loadComposition(actor, conversationId, turnId);
+    expect(test.row.usageJournal.recoveryLocator.operationId).toBeUndefined();
+    mutableOperation.status = 'COMMITTED'; mutableChild.status = 'COMPLETED';
+    expect((await test.service.loadComposition(actor, conversationId, turnId)).status).toBe('COMPLETED');
+    expect(test.row.usageJournal.recoveryLocator).toMatchObject({ childTaskId: childId, operationId, commandId });
+    test.row.result = null; test.row.input = null; test.row.status = 'UNKNOWN';
+    expect(await test.service.loadComposition(actor, conversationId, turnId)).toBeUndefined();
+    expect(test.row.result).toBeNull();
+    expect(test.row.input).toBeNull();
+    expect(test.row.status).toBe('COMPLETED');
+  });
+
+  it('merges the original child usage once and discards a snapshot that loses origin CAS', async () => {
+    const childId = '11111111-1111-4111-8111-111111111111';
+    const child = { id: childId, ownerId, taskRevision: 2, status: 'WAITING_INPUT', currentOperationId: null };
+    const usage = { taskId: childId, parentTurnId: turnId, stepId: 'prepare', compositionRevision: 1,
+      used: { generationSlots: 1, readSlots: 2, toolSlots: 3, activeMs: 500 },
+      attempts: [{ attemptId: '22222222-2222-4222-8222-222222222222', phase: 'GENERATE', dispatchState: 'SETTLED' }] };
+    const test = harness('Compare roadmaps', { operatorChild: child, operatorUsage: usage });
+    const composition = createAgentComposition({ conversationId, turnId, conversationRevision: 1 });
+    composition.selection = { operation: 'CREATE', ref: { kind: 'PUBLIC_ROADMAP', id: 'roadmap.python' }, sourceFingerprint: 'a'.repeat(64) };
+    test.row.result = { composition };
+    test.row.usageJournal = { recoveryLocator: { version: 1, originTurnId: turnId, childTaskId: childId } };
+    const actor = { userId: ownerId, userRole: 'learner', traceId: '' };
+    const first = await test.service.loadComposition(actor, conversationId, turnId);
+    expect(first.budget).toMatchObject({ generationsUsed: 1, generationSlotsReserved: 1, readsUsed: 2, toolsUsed: 3, activeUsedMs: 500 });
+    expect(first.status).toBe('WAITING_INPUT');
+    const second = await test.service.loadComposition(actor, conversationId, turnId);
+    expect(second.budget).toEqual(first.budget);
+    expect(second.revision).toBe(first.revision);
+    test.operatorTasks!.getCompositionUsage.mockImplementationOnce(async () => {
+      test.row.revision++;
+      test.row.result.composition = { ...second, revision: second.revision + 1, status: 'CANCELLED' };
+      return usage;
+    });
+    expect((await test.service.loadComposition(actor, conversationId, turnId)).status).toBe('CANCELLED');
+  });
+
+  it('projects bounded progress and follow-up refs without exposing accounting or expired payload', async () => {
+    const test = harness('Compare roadmaps');
+    test.row.result = { composition: createAgentComposition({ conversationId, turnId, conversationRevision: 1 }) };
+    test.row.input.compositionRef = { turnId, revision: 1 };
+    const actor = { userId: ownerId, userRole: 'learner', traceId: '' };
+    const view = await test.service.getTurn(actor, conversationId, turnId);
+    expect(view.composition).toMatchObject({ id: turnId, origin: { conversationId, turnId }, status: 'RUNNING' });
+    expect(view.composition).not.toHaveProperty('budget');
+    expect(view.composition).not.toHaveProperty('providerUsageRefs');
+    expect(view.compositionRef).toEqual({ turnId, revision: 1 });
+    test.row.payloadExpiresAt = new Date(0);
+    const expired = await test.service.getTurn(actor, conversationId, turnId);
+    expect(expired.composition).toBeUndefined();
+    expect(expired.compositionRef).toBeUndefined();
+  });
+});
 
 type ReadHarnessOptions = {
   decisions?: any[];
@@ -19,41 +95,61 @@ type ReadHarnessOptions = {
   resolvedContexts?: any[];
   catalogDataset?: any;
   previousTurns?: any[];
+  beforeTurnUpdate?: (target: any, where: Record<string, unknown>) => void;
+  afterPublicPageRead?: () => void;
+  operatorChild?: any;
+  operatorUsage?: any;
+  operatorOperation?: any;
+  ownerReadback?: any;
 };
 
 function harness(text: string, options: ReadHarnessOptions = {}) {
   const now = new Date();
   const row: any = {
-    id: turnId, ownerId, conversationId, writerGeneration: 1, leaseToken: 2, workerSlot: 1,
+    id: turnId, ownerId, conversationId, conversationRevision: 1, writerGeneration: 1, leaseToken: 2, workerSlot: 1,
     payloadExpiresAt: new Date(now.getTime() + 60_000), leaseUntil: new Date(now.getTime() + 60_000),
     status: 'RUNNING', revision: 1, sequence: 2, acceptedAt: now,
     input: { text, ...(options.contextRefs ? { contextRefs: options.contextRefs } : {}) }, usageJournal: null,
-    dispatchState: 'NOT_SENT', conversation: { id: conversationId, status: 'ACTIVE', revision: 1,
+    dispatchState: 'NOT_SENT', conversation: { id: conversationId, ownerId, status: 'ACTIVE', revision: 1,
       payloadExpiresAt: new Date(now.getTime() + 60_000), profileVersion: 'profile-v1', termsVersion: 'terms-v1' },
   };
+  const turns = new Map<string, any>([[row.id, row], ...(options.previousTurns ?? []).map((turn) => [turn.id, turn] as const)]);
+  const findTurn = (id?: string) => (id && turns.get(id)) ?? row;
   const tx: any = {
     $executeRaw: vi.fn(async () => undefined), $queryRaw: vi.fn(async () => []),
     learningCompanionTurn: {
-      findUnique: vi.fn(async () => row),
-      updateMany: vi.fn(async ({ data }: any) => {
+      findUnique: vi.fn(async ({ where }: any = {}) => findTurn(where?.id)),
+      updateMany: vi.fn(async ({ where, data }: any) => {
+        const target = findTurn(where?.id);
+        options.beforeTurnUpdate?.(target, where ?? {});
+        if (Object.entries(where ?? {}).some(([key, expected]) => target[key] !== expected)) return { count: 0 };
         for (const [key, value] of Object.entries(data)) {
-          if (key === 'revision' && typeof value === 'object') row.revision += (value as any).increment;
-          else if (key === 'leaseToken' && typeof value === 'object') row.leaseToken += (value as any).increment;
-          else if (key === 'result' && (value as any)?.constructor?.name === 'DbNull') row.result = null;
-          else row[key] = value;
+          if (key === 'revision' && typeof value === 'object') target.revision += (value as any).increment;
+          else if (key === 'leaseToken' && typeof value === 'object') target.leaseToken += (value as any).increment;
+          else if (key === 'result' && (value as any)?.constructor?.name === 'DbNull') target.result = null;
+          else target[key] = value;
         }
         return { count: 1 };
       }),
     },
-    learningCompanionConversation: { findUnique: vi.fn(async () => row.conversation) },
+    learningCompanionConversation: { findUnique: vi.fn(async () => row.conversation),
+      update: vi.fn(async ({ data }: any) => { row.conversation.revision += data.revision.increment; return row.conversation; }) },
+    learningOperatorTask: { findFirst: vi.fn(async () => options.operatorChild) },
+    learningOperatorOperation: { findFirst: vi.fn(async () => options.operatorOperation ?? null) },
   };
   const prisma: any = {
     learningCompanionTurn: {
-      findFirst: vi.fn(async () => row), findUnique: vi.fn(async () => row), findMany: vi.fn(async () => options.previousTurns ?? []),
+      findFirst: vi.fn(async ({ where }: any = {}) => findTurn(where?.id)),
+      findUnique: vi.fn(async ({ where }: any = {}) => findTurn(where?.id)), findMany: vi.fn(async () => options.previousTurns ?? []),
     },
     learningCompanionConversation: { findFirst: vi.fn(async () => row.conversation) },
+    learningOperatorOperation: { findFirst: vi.fn(async () => options.operatorOperation ?? null) },
     $transaction: vi.fn(async (callback: (value: unknown) => unknown) => callback(tx)),
   };
+  tx.learningCompanionTurn.update = vi.fn(async (input: any) => {
+    await tx.learningCompanionTurn.updateMany(input);
+    return findTurn(input.where?.id);
+  });
   const provider = {
     generateCompanionAnswer: vi.fn(async (_input?: unknown) => ({
       answer: { blocks: [{ text: 'A general response.', evidence: 'GENERAL', citationRefs: [] }], groundingStatus: 'GENERAL' },
@@ -77,6 +173,7 @@ function harness(text: string, options: ReadHarnessOptions = {}) {
     ? options.ownedDetailPages?.shift() ?? readPage('DENIED', [], 'LEARNING') : { id: readEntityId, title: 'My Roadmap',
       status: 'ACTIVE', revision: 1, groups: [], items: [] });
   const contexts: any = { queryUserRoadmaps, getUserRoadmapDetail,
+    ...(options.ownerReadback ? { owner: { readback: vi.fn(async () => options.ownerReadback) } } : {}),
     resolveCompanionContexts: vi.fn(async () => ({ contexts: options.resolvedContexts ?? [], rejected: [] })) };
   const grounding: any = {
     retrieveCompanionKnowledge: vi.fn(async (query: string) => ({ query, passages: [], relatedResources: [], retrievalReason: 'NO_MATCH' })),
@@ -88,20 +185,28 @@ function harness(text: string, options: ReadHarnessOptions = {}) {
     turnsPerProfileDay: null, payloadRetentionMs: 60_000, metadataRetentionMs: 60_000,
     leaseMs: 60_000, turnTimeoutMs: 10_000, retrievalTimeoutMs: 2_000,
   };
-  const publicPageReader = vi.fn(async () => options.publicPages?.shift() ?? readPage('NO_MATCH', [], 'COURSE'));
+  const publicPageReader = vi.fn(async () => {
+    const page = options.publicPages?.shift() ?? readPage('NO_MATCH', [], 'COURSE');
+    options.afterPublicPageRead?.();
+    return page;
+  });
   const publicDetailReader = vi.fn(async () => options.publicDetailPages?.shift() ?? readPage('DENIED', [], 'COURSE'));
   const catalogReader = vi.fn(async () => ({ dataset: options.catalogDataset ?? { roadmaps: [], items: [] } }));
-  const service: any = new CompanionService(prisma, config, provider as any, grounding, async () => {}, undefined, contexts,
+  const operatorTasks = options.operatorChild ? { get: vi.fn(async () => options.operatorChild),
+    getCompositionUsage: vi.fn(async () => options.operatorUsage) } : undefined;
+  const service: any = new CompanionService(prisma, config, provider as any, grounding, async () => {}, operatorTasks as any, contexts,
     catalogReader, undefined, publicPageReader, publicDetailReader);
-  service.currentContextCitations = vi.fn(async (_actor: unknown, refs: Array<{ kind: string; id?: string }>) => refs.map((ref) => ({
+  const currentContextCitations = vi.fn(async (_actor: unknown, refs: Array<{ kind: string; id?: string }>) => refs.map((ref) => ({
     ref,
     fingerprint: 'b'.repeat(64),
     source: { kind: ref.kind === 'SKILL_ROADMAP' ? 'SKILL' : ref.kind === 'MY_ROADMAP' ? 'MY_ROADMAP' : 'ROADMAP',
       sourceId: ref.id ?? '', title: ref.id === 'skill.java' ? 'Java Foundations' : 'Observed Roadmap',
       href: ref.kind === 'MY_ROADMAP' ? `/my-roadmaps/${ref.id}` : `/roadmaps/${ref.id}` },
   })));
+  service.currentContextCitations = currentContextCitations;
   const lease: CompanionLease = { turnId, conversationId, ownerId, leaseToken: row.leaseToken, workerSlot: 1, writerGeneration: 1 };
-  return { row, service, provider, queryUserRoadmaps, getUserRoadmapDetail, publicPageReader, publicDetailReader, catalogReader, lease };
+  return { row, turns, service, provider, queryUserRoadmaps, getUserRoadmapDetail, publicPageReader, publicDetailReader,
+    catalogReader, currentContextCitations, lease, operatorTasks };
 }
 
 const readEntityId = '5748d044-4b56-41c4-b057-63e92dde44ac';
@@ -164,6 +269,42 @@ function priorReadTurn(selectedRefs: Array<{ kind: string; id: string }> = []) {
       readView, readState: { observations: [{ callId: '8df96a1c-fb8a-4769-bf15-187c69bc7f50', capability: 'search_public_roadmaps',
         version: 1, argsHash: serviceBodyHash(searchArgs), page }, ...detailObservations],
         searches: [{ capability: 'search_public_roadmaps', args: searchArgs, queryFingerprint }], details: [], selectedRefs, readView } } };
+}
+
+function priorComposedReadTurn(selectedRefs: Array<{ kind: string; id: string }> = [], budgets = {
+  generationSlotsReserved: 1, generationsUsed: 1, countTokensDispatched: 0, generationUnknown: 0,
+  readsUsed: 5, toolsUsed: 3, activeUsedMs: 0,
+}) {
+  const turn = priorReadTurn(selectedRefs);
+  const state = turn.result.readState;
+  const details = selectedRefs.map((ref) => ({ capability: 'read_public_roadmap', roadmapId: ref.id, args: { limit: 10 } }));
+  const passages = selectedRefs.map((ref) => {
+    const text = 'Lá»™ trÃ¬nh Foundations. Foundations: Backend';
+    return { refId: '99999999-9999-4999-8999-999999999999', target: { kind: 'CONTEXT', ref,
+      fingerprint: 'b'.repeat(64) }, locator: 'roadmap.read', text, contentHash: serviceBodyHash({ text }),
+      retrievedAt: '2026-11-04T00:00:00.000Z', access: 'PUBLIC', providerUseEligible: true };
+  });
+  const citations = selectedRefs.map((ref) => ({ ref, fingerprint: 'b'.repeat(64),
+    source: { kind: ref.kind === 'SKILL_ROADMAP' ? 'SKILL' : 'ROADMAP', sourceId: ref.id,
+      title: 'Backend Development', href: `/roadmaps/${ref.id}` } }));
+  turn.result.readState = { ...state, details, passages, citations, contextRefs: selectedRefs, publicSnapshotFingerprint: 1 };
+  turn.result.knowledgeBundle = { query: 'Find backend roadmaps', passages, relatedResources: [], retrievalReason: 'MATCH' };
+  const composition = createAgentComposition({ conversationId, turnId: turn.id, conversationRevision: 1 });
+  composition.revision = 4;
+  composition.status = 'WAITING_INPUT';
+  composition.activeStartedAt = undefined;
+  composition.displayedSetFingerprint = displayedCompositionFingerprint(state.readView);
+  composition.budget = { ...composition.budget, ...budgets };
+  composition.requestRefs = [{ turnId: turn.id, requestId: deriveCompanionReadRequestId(ownerId, turn.id, 'DECIDE'),
+    phase: 'DECIDE', dispatchState: 'SENT' }];
+  composition.toolCallIds = ['11111111-1111-4111-8111-111111111101', '11111111-1111-4111-8111-111111111102',
+    '11111111-1111-4111-8111-111111111103'];
+  composition.readCallIds = ['22222222-2222-4222-8222-222222222201', '22222222-2222-4222-8222-222222222202',
+    '22222222-2222-4222-8222-222222222203', '22222222-2222-4222-8222-222222222204',
+    '22222222-2222-4222-8222-222222222205'];
+  turn.revision = 7;
+  turn.result.composition = composition;
+  return turn;
 }
 
 describe('Companion observation-driven READ', () => {
@@ -284,6 +425,102 @@ describe('Companion observation-driven READ', () => {
     expect(test.publicPageReader.mock.calls[0]?.[0]).toMatchObject({ query: 'backend', kind: 'SKILL_BASED', limit: 10 });
     expect(test.publicDetailReader.mock.calls.map(([id]) => id)).toEqual(['skill.backend']);
     expect(test.row.result.answer.groundingStatus).toBe('GROUNDED');
+  });
+
+  it('charges the linked composition and reuses public details/citations only after matching snapshot revalidation', async () => {
+    const selectedRef = { kind: 'SKILL_ROADMAP', id: 'skill.backend' };
+    const parent = priorComposedReadTurn([selectedRef]);
+    const test = harness('Tell me more about that roadmap', {
+      previousTurns: [parent], decisions: [answerFromPassages],
+      publicPages: [readPage('OK', priorCandidates, 'COURSE')],
+    });
+
+    await test.service.processTurn(test.lease, new AbortController().signal);
+
+    expect(test.publicPageReader).toHaveBeenCalledOnce();
+    expect(test.publicDetailReader).not.toHaveBeenCalled();
+    expect(test.currentContextCitations).not.toHaveBeenCalled();
+    expect(parent.result.composition.budget).toMatchObject({ generationsUsed: 2, generationSlotsReserved: 2,
+      readsUsed: 6, toolsUsed: 4 });
+    expect(parent.result.composition.activeStartedAt).toBeUndefined();
+    expect(parent.result.composition.status).toBe('WAITING_INPUT');
+    expect(test.row.status).toBe('COMPLETED');
+  });
+
+  it.each([false, true])('reuses exact cached partial details and rejects an unexpected READ: %s', async (unexpectedRead) => {
+    const selectedRefs = [{ kind: 'PUBLIC_ROADMAP', id: 'roadmap.frontend' },
+      { kind: 'SKILL_ROADMAP', id: 'skill.backend' }];
+    const parent = priorComposedReadTurn(selectedRefs);
+    parent.result.readState.observations.forEach((entry: any, index: number) => {
+      entry.callId = `00000000-0000-4000-8000-00000000000${index + 1}`;
+    });
+    parent.result.readState.passages.forEach((passage: any, index: number) => {
+      passage.refId = `99999999-9999-4999-8999-99999999999${index + 1}`;
+    });
+    const partialDetail = parent.result.readState.observations.find((entry: any) =>
+      entry.capability === 'read_public_roadmap' && entry.page.provenance.entityRefs.some((ref: any) => ref.id === selectedRefs[0]!.id));
+    partialDetail.page.complete = false;
+    partialDetail.page.nextCursor = 'detail-next-page';
+    parent.result.readState.passages[0].text += ' Partial snapshot: only one page is available.';
+    parent.result.readState.passages[0].contentHash = serviceBodyHash({ text: parent.result.readState.passages[0].text });
+    const test = harness('Compare the first two roadmaps', {
+      previousTurns: [parent],
+      decisions: [(input: any) => unexpectedRead ? { kind: 'READ', calls: [{ name: 'read_public_roadmap',
+        args: { roadmapId: selectedRefs[0]!.id, limit: 10, cursor: 'detail-next-page' } }] }
+        : input.allowedTools.length === 0 ? answerFromPassages(input)
+        : readDetails('roadmap.frontend', 'skill.backend')],
+      publicPages: [readPage('OK', priorCandidates, 'COURSE')],
+    });
+
+    await test.service.processTurn(test.lease, new AbortController().signal);
+
+    expect(test.provider.generateReadDecision.mock.calls.map(([input, _signal, context]) => ({ phase: input.phase,
+      generation: context.generation, requestId: context.requestId, allowedTools: input.allowedTools })))
+      .toEqual([{ phase: 'SYNTHESIZE', generation: 3,
+        requestId: deriveCompanionReadRequestId(ownerId, turnId, 'SYNTHESIZE'), allowedTools: [] }]);
+    expect(test.publicDetailReader).not.toHaveBeenCalled();
+    if (unexpectedRead) {
+      expect(test.row.status).toBe('FAILED');
+      expect(test.row.reason).toBe('PROVIDER_RESPONSE_INVALID');
+      expect(parent.result.composition.budget).toMatchObject({ readsUsed: 6, toolsUsed: 4 });
+      return;
+    }
+    expect(test.row.status).toBe('COMPLETED');
+    expect(test.row.result.readState.observations.find((entry: any) => entry.page.nextCursor === 'detail-next-page')?.page.complete).toBe(false);
+    expect(test.row.result.knowledgeBundle.passages[0]?.text).toContain('Partial snapshot: only one page is available.');
+  });
+
+  it('reserves the parent read budget before public search and does not call the source at the boundary', async () => {
+    const parent = priorComposedReadTurn([{ kind: 'SKILL_ROADMAP', id: 'skill.backend' }], {
+      generationSlotsReserved: 1, generationsUsed: 1, countTokensDispatched: 0, generationUnknown: 0,
+      readsUsed: 8, toolsUsed: 3, activeUsedMs: 0,
+    });
+    const test = harness('Tell me more about that roadmap', { previousTurns: [parent], publicPages: [readPage('OK', priorCandidates)] });
+
+    await test.service.processTurn(test.lease, new AbortController().signal);
+
+    expect(test.publicPageReader).not.toHaveBeenCalled();
+    expect(test.provider.generateReadDecision).not.toHaveBeenCalled();
+    expect(test.row.status).toBe('FAILED');
+    expect(parent.result.composition.budget).toMatchObject({ readsUsed: 8, toolsUsed: 3 });
+  });
+
+  it('does not generate or revive a composition cancelled while its revalidation is in flight', async () => {
+    const parent = priorComposedReadTurn([{ kind: 'SKILL_ROADMAP', id: 'skill.backend' }]);
+    const test = harness('Tell me more about that roadmap', {
+      previousTurns: [parent], publicPages: [readPage('OK', priorCandidates)],
+      afterPublicPageRead: () => {
+        parent.result.composition = { ...parent.result.composition, revision: parent.result.composition.revision + 1,
+          status: 'CANCELLED', activeStartedAt: undefined };
+      },
+    });
+
+    await test.service.processTurn(test.lease, new AbortController().signal);
+
+    expect(test.publicPageReader).toHaveBeenCalledOnce();
+    expect(test.provider.generateReadDecision).not.toHaveBeenCalled();
+    expect(parent.result.composition.status).toBe('CANCELLED');
+    expect(test.row.status).toBe('FAILED');
   });
 
   it('treats a new technology topic as a switch and does not reuse prior roadmap refs', async () => {
@@ -758,6 +995,36 @@ describe('Companion observation-driven READ', () => {
       { ...first, dispatchCertainty: 'SENT', actualUsdMicros: '7' },
       { ...second, dispatchCertainty: 'UNKNOWN' },
     ] });
+  });
+
+  it('does not allow an initial SYNTHESIZE without a persisted trusted cache checkpoint', async () => {
+    const test = harness('Compare roadmaps');
+
+    await expect(test.service.prepareDispatch(test.lease, { phase: 'SYNTHESIZE',
+      requestId: deriveCompanionReadRequestId(ownerId, turnId, 'SYNTHESIZE'), inputHash: 'a'.repeat(64),
+      cachedCheckpointHash: 'b'.repeat(64) })).rejects.toBeDefined();
+
+    expect(test.row.usageJournal).toBeNull();
+  });
+
+  it('does not use cached first-SYNTHESIZE authorization after an UNKNOWN request', async () => {
+    const test = harness('Compare roadmaps');
+    const parent = priorComposedReadTurn([{ kind: 'PUBLIC_ROADMAP', id: 'roadmap.frontend' },
+      { kind: 'SKILL_ROADMAP', id: 'skill.backend' }]);
+    test.turns.set(parent.id, parent);
+    test.row.input.compositionRef = { turnId: parent.id, revision: parent.result.composition.revision };
+    test.row.result = { readCheckpoint: parent.result.readState };
+    const first = { phase: 'DECIDE', requestId: deriveCompanionReadRequestId(ownerId, turnId, 'DECIDE'),
+      inputHash: 'c'.repeat(64) };
+    await test.service.prepareDispatch(test.lease, first);
+    test.row.usageJournal.requests[0].dispatchCertainty = 'UNKNOWN';
+
+    await expect(test.service.prepareDispatch(test.lease, { phase: 'SYNTHESIZE',
+      requestId: deriveCompanionReadRequestId(ownerId, turnId, 'SYNTHESIZE'), inputHash: 'd'.repeat(64),
+      cachedCheckpointHash: serviceBodyHash(parent.result.readState) })).rejects.toBeDefined();
+
+    expect(test.row.usageJournal.requests.map((request: any) => request.phase)).toEqual(['DECIDE']);
+    expect(test.row.usageJournal.requests[0].dispatchCertainty).toBe('UNKNOWN');
   });
 
   it('reserves one advanced phase only after the initial phase settled and keeps the three-generation ceiling', async () => {

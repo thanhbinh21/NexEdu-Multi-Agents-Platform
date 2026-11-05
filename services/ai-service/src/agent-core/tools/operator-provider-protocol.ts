@@ -54,9 +54,23 @@ function modelNode(value: unknown): unknown {
   if (!isRecord(value)) return undefined;
   const scope = isRecord(value.scope) ? { audience: short(value.scope.audience, 96),
     inScope: strings(value.scope.inScope, 4, 80), outOfScope: strings(value.scope.outOfScope, 4, 80) } : short(value.scope, 240);
-  return { id: short(value.id, 120), roadmapId: short(value.roadmapId, 120), title: short(value.title, 120),
+  return { id: short(value.id, 120), roadmapId: short(value.roadmapId, 120), planId: short(value.planId, 120),
+    revision: Number.isSafeInteger(value.revision) ? value.revision : undefined,
+    complete: typeof value.complete === 'boolean' ? value.complete : undefined,
+    omissions: Number.isSafeInteger(value.omissions) ? value.omissions : undefined,
+    title: short(value.title, 120),
     kind: short(value.kind, 30), status: short(value.status, 30), summary: short(value.summary, 160), scope,
     inScope: strings(value.inScope, 4, 96), outOfScope: strings(value.outOfScope, 4, 96),
+    ...(typeof value.placementId === 'string' ? { placementId: value.placementId.slice(0, 160) } : {}),
+    ...(typeof value.itemId === 'string' ? { itemId: value.itemId.slice(0, 120) } : {}),
+    ...(typeof value.itemTitle === 'string' ? { itemTitle: value.itemTitle.slice(0, 120) } : {}),
+    ...(typeof value.groupId === 'string' ? { groupId: value.groupId.slice(0, 160) } : {}),
+    ...(typeof value.groupTitle === 'string' ? { groupTitle: value.groupTitle.slice(0, 120) } : {}),
+    ...(Number.isSafeInteger(value.order) ? { order: value.order } : {}),
+    placements: Array.isArray(value.placements) ? value.placements.filter(isRecord).slice(0, 40).map(row => ({
+      placementId: short(row.placementId, 160), itemId: short(row.itemId, 120), itemTitle: short(row.itemTitle, 120),
+      groupId: short(row.groupId, 160), groupTitle: short(row.groupTitle, 120), order: Number.isSafeInteger(row.order) ? row.order : undefined,
+    })) : undefined,
     outcomes: Array.isArray(value.outcomes) ? value.outcomes.filter(isRecord).slice(0, 3).map(row => ({ id: short(row.id, 120), description: short(row.description, 120) })) : undefined };
 }
 
@@ -68,6 +82,8 @@ function modelToolArgs(name: unknown, value: unknown) {
     limit: Number.isSafeInteger(value.limit) ? value.limit : undefined };
   if (name === 'read_item') return { itemId: short(value.itemId, 120) };
   if (name === 'preview_skills') return { roadmapIds: strings(value.roadmapIds, 3, 120), title: short(value.title, 200) };
+  if (name === 'read_owned_roadmap') return { planId: short(value.planId, 120),
+    expectedRevision: Number.isSafeInteger(value.expectedRevision) ? value.expectedRevision : undefined };
   return undefined;
 }
 

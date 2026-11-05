@@ -104,7 +104,7 @@ export type AiRequestReason = z.infer<typeof aiRequestReasonSchema>;
 
 export const agentRuntimeErrorReasonSchema = z.enum([
   'INVALID_INPUT', 'UNAUTHENTICATED', 'OUTSIDE_SCOPE', 'FORBIDDEN', 'PROVIDER_POLICY_REQUIRED', 'NOT_FOUND',
-  'CONFLICT', 'STALE_TASK', 'STALE_PROPOSAL', 'REQUEST_MISMATCH', 'CONSENT_STALE', 'EXPIRED', 'BUSY',
+  'CONFLICT', 'STALE_TASK', 'STALE_PROPOSAL', 'REQUEST_MISMATCH', 'CONSENT_STALE', 'NO_CHANGES', 'EXPIRED', 'BUSY',
   'QUOTA_EXCEEDED', 'PROVIDER_RATE_LIMITED', 'LOCAL_QUOTA_DENIED', 'SOURCE_UNAVAILABLE', 'OWNER_UNAVAILABLE',
   'CAPACITY_UNAVAILABLE', 'RECOVERY_UNAVAILABLE', 'UNAVAILABLE', 'CANCELLED', 'INTEGRITY_FAILURE', 'UNKNOWN_OUTCOME',
 ]);
@@ -136,6 +136,7 @@ export const AGENT_RUNTIME_ERROR_MESSAGES: Record<AgentRuntimeErrorReason, { sta
   RECOVERY_UNAVAILABLE: { statusCode: 503, message: 'Chưa thể khôi phục trạng thái vào lúc này. Vui lòng thử lại sau.' },
   UNAVAILABLE: { statusCode: 503, message: DEFAULT_AGENT_ERROR_MESSAGE },
   CANCELLED: { statusCode: 409, message: 'Yêu cầu đã được dừng.' },
+  NO_CHANGES: { statusCode: 409, message: 'Nội dung đã giống đề xuất. Không cần lưu thay đổi.' },
   INTEGRITY_FAILURE: { statusCode: 500, message: 'Chưa thể xác minh trạng thái yêu cầu. Vui lòng tải lại trước khi tiếp tục.' },
   UNKNOWN_OUTCOME: { statusCode: 409, message: 'Chưa xác định được kết quả. Vui lòng kiểm tra trạng thái trước khi thử lại.' },
 };

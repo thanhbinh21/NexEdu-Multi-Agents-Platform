@@ -18,6 +18,9 @@ import { companionContextRefSchema, companionGenerationInputSchema, companionRea
   companionOwnedRoadmapReadSummaryV1Schema, companionPublicRoadmapReadSummaryV1Schema, companionReadAnswerV1Schema,
   companionRoadmapReadSummaryV1Schema, resolvedCompanionContextSchema } from './learning-companion.js';
 import { validateRoadmapDataset, type RoadmapDataset } from './roadmap.js';
+import { ownerEditOperationV1Schema, ownerEditRecipeV1Schema } from './owner-edit.js';
+export { ownerEditOperationV1Schema, ownerEditRecipeInputV1Schema, ownerEditRecipeV1Schema } from './owner-edit.js';
+export type { OwnerEditOperationV1, OwnerEditRecipeInputV1, OwnerEditRecipeV1 } from './owner-edit.js';
 
 const uuid = z.string().uuid();
 export const authUserIdSchema = z.string().min(1).max(120);
@@ -55,7 +58,8 @@ const archiveRecipeSchema = z.object({
   planId: uuid,
   expectedRevision: revision,
 }).strict();
-export const ownerRecipeSchema = z.discriminatedUnion('mode', [skillsRecipeSchema, addSkillRecipeSchema, archiveRecipeSchema]);
+export const ownerRecipeSchema = z.discriminatedUnion('mode', [skillsRecipeSchema, addSkillRecipeSchema, archiveRecipeSchema,
+  ...ownerEditRecipeV1Schema.options]);
 export type OwnerRecipe = z.infer<typeof ownerRecipeSchema>;
 
 const ownerAdmissionRequestBaseSchema = z.discriminatedUnion('kind', [
@@ -63,10 +67,13 @@ const ownerAdmissionRequestBaseSchema = z.discriminatedUnion('kind', [
     taskId: uuid, requestId: uuid, requestHash: hash, kind: z.literal('GOAL_TO_SKILLS'),
     consent: consentSchema, profileVersion: boundedLabel,
   }).strict(),
+  z.object({ taskId: uuid, requestId: uuid, requestHash: hash, kind: z.literal('EDIT_OWNED_ROADMAP'),
+    operations: z.array(ownerEditOperationV1Schema).min(1).max(3).refine((operations) => new Set(operations).size === operations.length),
+    consent: consentSchema, profileVersion: boundedLabel }).strict(),
   z.object({ taskId: uuid, requestId: uuid, requestHash: hash, kind: z.literal('ARCHIVE_CREATED_PLAN'), sourceTaskId: uuid }).strict(),
 ]);
 export const ownerAdmissionRequestSchema = ownerAdmissionRequestBaseSchema.superRefine((value, context) => {
-  if (value.kind === 'GOAL_TO_SKILLS' && value.consent.profileVersion !== value.profileVersion) {
+  if ((value.kind === 'GOAL_TO_SKILLS' || value.kind === 'EDIT_OWNED_ROADMAP') && value.consent.profileVersion !== value.profileVersion) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['profileVersion'], message: 'Profile version must match accepted consent' });
   }
 });
@@ -74,6 +81,7 @@ export type OwnerAdmissionRequest = z.infer<typeof ownerAdmissionRequestSchema>;
 
 export const ownerAdmissionSchema = z.object({
   taskId: uuid, requestId: uuid, status: z.literal('QUEUED'), controlEpoch: epoch, expiresAt: isoDateTime, replayed: z.boolean(),
+  operations: z.array(ownerEditOperationV1Schema).min(1).max(3).optional(),
 }).strict();
 export type OwnerAdmission = z.infer<typeof ownerAdmissionSchema>;
 
@@ -103,10 +111,29 @@ const archivePreviewSchema = z.object({
   kind: z.literal('ARCHIVE'), planId: uuid, title: boundedLabel, status: z.enum(['ACTIVE', 'ARCHIVED']), revision,
   changesSinceCreate: z.object({ documentChanged: z.boolean(), localStateChanged: z.boolean(), learningProgressChanged: z.boolean(), titleChanged: z.boolean() }).strict(),
 }).strict();
+const editPlacementV1Schema = z.object({ placementId: z.string().min(1).max(160), itemId: catalogId, groupId: z.string().min(1).max(160),
+  order: z.number().int().min(0), importance: z.enum(['REQUIRED', 'RECOMMENDED', 'OPTIONAL']), contextLength: z.number().int().min(0).max(5000) }).strict();
+const editOrderRowV1Schema = z.object({ placementId: z.string().min(1).max(160), order: z.number().int().min(0) }).strict();
+const editRoadmapPreviewV1Schema = z.object({ kind: z.literal('EDIT_OWNED_ROADMAP'), planId: uuid, title: boundedLabel, status: z.literal('ACTIVE'), revision,
+  operation: z.discriminatedUnion('kind', [
+    z.object({ kind: z.literal('REMOVE_PLACEMENTS'), noOp: z.literal(false), removedPlacements: z.array(editPlacementV1Schema).min(1).max(20),
+      removedRelations: z.array(z.object({ id: z.string().min(1).max(160), type: z.enum(['PREREQUISITE', 'RECOMMENDED_BEFORE']),
+        fromPlacementId: z.string().min(1).max(160), toPlacementId: z.string().min(1).max(160) }).strict()).max(2000),
+      removedChoiceCandidates: z.array(z.object({ choiceSetId: z.string().min(1).max(160), candidateId: z.string().min(1).max(160) }).strict()).max(20),
+      archivedResourceSelections: z.array(z.object({ selectionId: z.string().min(1).max(160), placementId: z.string().min(1).max(160),
+        resourceId: z.string().min(1).max(160) }).strict()).max(2000),
+      orderChanges: z.array(z.object({ placementId: z.string().min(1).max(160), beforeOrder: z.number().int().min(0), afterOrder: z.number().int().min(0) }).strict()).max(500),
+      learningRetention: z.object({ contextNotesRetained: z.number().int().min(0).max(20), existingNotesRetained: z.number().int().min(0).max(20),
+        cursorWillBeFiltered: z.boolean(), skippedPlacementsWillBeFiltered: z.number().int().min(0).max(20),
+        selectedChoicesWillBeFiltered: z.number().int().min(0).max(50), globalCanonicalProgressPreserved: z.literal(true) }).strict() }).strict(),
+    z.object({ kind: z.literal('RENAME_TITLE'), noOp: z.boolean(), beforeTitle: boundedLabel, afterTitle: boundedLabel }).strict(),
+    z.object({ kind: z.literal('REORDER_PLACEMENTS'), noOp: z.boolean(), groupId: z.string().min(1).max(160),
+      before: z.array(editOrderRowV1Schema).min(1).max(500), after: z.array(editOrderRowV1Schema).min(1).max(500) }).strict(),
+  ]) }).strict();
 export const ownerPreparedProposalSchema = z.object({
   taskId: uuid, operationId: uuid, proposalRevision: revision, controlEpoch: epoch, commandId: uuid,
   sourceFingerprint: hash, recipeHash: hash, effectiveHash: hash, documentHash: hash, initStateHash: hash,
-  expiresAt: isoDateTime, preview: z.discriminatedUnion('kind', [skillsPreviewSchema, addSkillPreviewSchema, archivePreviewSchema]),
+  expiresAt: isoDateTime, preview: z.discriminatedUnion('kind', [skillsPreviewSchema, addSkillPreviewSchema, archivePreviewSchema, editRoadmapPreviewV1Schema]),
 }).strict();
 export type OwnerPreparedProposal = z.infer<typeof ownerPreparedProposalSchema>;
 
@@ -299,6 +326,7 @@ export const agentReadProvenanceV1Schema = z.object({
   owner: z.enum(['COURSE', 'LEARNING']),
   entityRefs: z.array(agentRoadmapEntityRefV1Schema).max(100),
   revisionOrFingerprint: agentReadRevisionOrFingerprint,
+  roadmapRevision: revision.optional(),
   fetchedAt: isoDateTime,
   exportDisposition: agentReadExportDispositionV1Schema,
 }).strict();

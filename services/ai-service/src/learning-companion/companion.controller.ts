@@ -30,6 +30,7 @@ import {
   createCompanionTurnRequestSchema,
   recoverCompanionRoadmapActionRequestSchema,
   revealCompanionPracticeRequestSchema,
+  selectComposedActionV1Schema,
   type OwnerAdmission,
 } from '@lms/types';
 import {
@@ -290,6 +291,25 @@ export class CompanionController {
         data,
         trace_id: actor.traceId,
       };
+    } catch (error) {
+      return mapError(error, actor.traceId);
+    }
+  }
+
+  @Post('conversations/:conversationId/actions/roadmap/select')
+  @Header('Cache-Control', 'private, no-store')
+  @ServiceScopes('ai:companion:use' as InternalScope)
+  @ServicePurpose('ai:companion:use')
+  async selectComposedAction(
+    @Param('conversationId') conversationId: string,
+    @Req() req: CompanionRequest,
+    @Body() body: unknown,
+  ) {
+    const actor = actorFrom(req);
+    try {
+      const input = selectComposedActionV1Schema.parse(body);
+      const data = await this.companion.selectComposedAction(actor, conversationId, input);
+      return { success: true, code: HttpStatus.OK, message: 'Đã chọn lộ trình. Hãy kiểm tra và xác nhận thay đổi.', data, trace_id: actor.traceId };
     } catch (error) {
       return mapError(error, actor.traceId);
     }

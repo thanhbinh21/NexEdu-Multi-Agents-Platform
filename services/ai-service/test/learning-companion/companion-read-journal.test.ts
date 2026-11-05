@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { reconcileCompanionReadJournal, type CompanionReadBudgetJournalV2 } from '../../src/learning-companion/companion-read-journal.js';
+import { attachCompanionRecoveryLocator, readCompanionRecoveryLocator, reconcileCompanionReadJournal, type CompanionReadBudgetJournalV2 } from '../../src/learning-companion/companion-read-journal.js';
 
 const phaseRequests: CompanionReadBudgetJournalV2['requests'] = [
   { phase: 'DECIDE', requestId: '11111111-1111-4111-8111-111111111111', inputHash: 'a'.repeat(64),
@@ -19,6 +19,17 @@ function journal(requests = phaseRequests): CompanionReadBudgetJournalV2 {
 }
 
 describe('Companion v2 READ journal reconciliation', () => {
+  it('retains only authoritative locator fields through reconciliation and rejects retargeting', async () => {
+    const locator = { version: 1 as const, originTurnId: '11111111-1111-4111-8111-111111111111',
+      childTaskId: '22222222-2222-4222-8222-222222222222' };
+    const attached = attachCompanionRecoveryLocator(journal(), locator);
+    const result = await reconcileCompanionReadJournal(attached, async () => { throw new Error('unavailable'); }, () => false);
+    expect(readCompanionRecoveryLocator(result)).toEqual(locator);
+    expect(readCompanionRecoveryLocator({ recoveryLocator: { ...locator, goal: 'private payload' } })).toBeUndefined();
+    expect(() => attachCompanionRecoveryLocator(attached, { ...locator,
+      childTaskId: '33333333-3333-4333-8333-333333333333' })).toThrow();
+    expect(readCompanionRecoveryLocator({})).toBeUndefined();
+  });
   it('looks up every exact phase request and recomputes certainty and usage without replacing token counts', async () => {
     const source = journal();
     const getProjection = vi.fn(async (requestId: string) => {

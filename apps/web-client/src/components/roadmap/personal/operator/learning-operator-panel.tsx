@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
@@ -13,7 +13,9 @@ import {
   RefreshCw,
   Sparkles,
 } from 'lucide-react';
-import type { ApiResponse, OperatorTaskView, PersonalRoadmapResolutions, RoadmapDataset, StartOperatorTaskInput } from '@lms/types';
+import type { ApiResponse, OperatorTaskView, OwnerEditOperationV1, PersonalRoadmapEditPreviewV1,
+  PersonalRoadmapListEntry, PersonalRoadmapListResult, PersonalRoadmapResolutions, PersonalRoadmapView, RoadmapDataset,
+  StartOperatorTaskInput } from '@lms/types';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -37,9 +39,9 @@ const statusLabels: Record<OperatorTaskView['status'] | 'UNKNOWN', string> = {
 const outcomeMessages: Record<string, string> = {
   CANCELLED: 'Yêu cầu đã được dừng theo thao tác của bạn.',
   NO_PROGRESS: 'Không tìm thấy thêm tiến triển phù hợp cho yêu cầu này.',
-  OUTSIDE_SCOPE: 'Trợ lý này chỉ hỗ trợ xây dựng lộ trình học công nghệ. Hãy thử một yêu cầu thuộc phạm vi đó.',
+  OUTSIDE_SCOPE: 'Thao tác nằm ngoài phạm vi đã chọn. Hãy kiểm tra lại lộ trình và nội dung cần thay đổi trước khi chuẩn bị bản xem trước mới.',
   NO_MATCHING_SKILL: 'Chưa tìm thấy Skill công khai phù hợp. Bạn có thể diễn đạt cụ thể hơn hoặc thử một chủ đề công nghệ khác.',
-  UNSUPPORTED_COVERAGE: 'NexEdu chưa thể chuẩn bị lộ trình cho Skill này. Hãy thử một Skill công khai khác hoặc thử lại sau.',
+  UNSUPPORTED_COVERAGE: 'Chưa thể chuẩn bị bản xem trước cho nội dung này. Hãy chọn phạm vi hẹp hơn hoặc tiếp tục quản lý My Roadmap thủ công.',
   ALREADY_PRESENT: 'Skill này đã có trong My Roadmap nên không có thay đổi nào được lưu. Bạn có thể chọn Skill khác.',
   TIMEOUT: 'Yêu cầu hết thời gian xử lý. Chưa có lộ trình nào được xác minh là đã lưu.',
   BUDGET_EXHAUSTED: 'Yêu cầu chạm giới hạn xử lý. Không có lộ trình nào được lưu.',
@@ -65,6 +67,51 @@ const SAMPLE_GOALS = [
   { label: 'DevOps & Docker căn bản', goal: 'Tôi muốn tìm hiểu về văn hóa DevOps, container hóa ứng dụng với Docker và triển khai thực tế.' },
 ];
 
+const editConfirmationLabels = {
+  REMOVE_PLACEMENTS: 'Xác nhận xóa mục khỏi My Roadmap',
+  RENAME_TITLE: 'Xác nhận đổi tên My Roadmap',
+  REORDER_PLACEMENTS: 'Xác nhận sắp xếp lại mục',
+};
+
+function EditPreview({ edit, dataset, labels }: {
+  edit: PersonalRoadmapEditPreviewV1; dataset: RoadmapDataset | null; labels: Record<string, string>;
+}) {
+  const operation = edit.operation;
+  const removedLabels = operation.kind === 'REMOVE_PLACEMENTS' ? Object.fromEntries(operation.removedPlacements.map(row =>
+    [row.placementId, dataset?.items.find(item => item.id === row.itemId)?.title ?? row.itemId])) : {};
+  const label = (id: string) => labels[id] ?? removedLabels[id] ?? id;
+  return <Alert variant={operation.kind === 'REMOVE_PLACEMENTS' ? 'warning' : 'info'}>
+    <AlertTitle>{edit.title} · phiên bản {edit.revision}</AlertTitle>
+    <AlertDescription className="flex flex-col gap-3">
+      {operation.kind === 'RENAME_TITLE' && <p>Tên hiện tại: <strong>{operation.beforeTitle}</strong><br />Tên mới: <strong>{operation.afterTitle}</strong></p>}
+      {operation.kind === 'REORDER_PLACEMENTS' && <div className="overflow-x-auto">
+        <table className="w-full text-left text-sm">
+          <caption className="text-left">Chỉ đổi thứ tự trong nhóm đã chọn; không chuyển nhóm hoặc thay điều kiện học.</caption>
+          <thead><tr><th scope="col">Mục học</th><th scope="col">Trước</th><th scope="col">Sau</th></tr></thead>
+          <tbody>{operation.after.map(row => <tr key={row.placementId}><th scope="row" className="font-medium">{label(row.placementId)}</th>
+            <td>{(operation.before.find(before => before.placementId === row.placementId)?.order ?? row.order) + 1}</td><td>{row.order + 1}</td></tr>)}</tbody>
+        </table>
+      </div>}
+      {operation.kind === 'REMOVE_PLACEMENTS' && <>
+        <p>Chỉ xóa {operation.removedPlacements.length} mục dưới đây khỏi lộ trình này. Không có thao tác hoàn tác tự động.</p>
+        <ul aria-label="Các mục sẽ bị xóa" className="flex flex-col gap-1">
+          {operation.removedPlacements.map(row => <li key={row.placementId}>{label(row.placementId)} · vị trí {row.order + 1}</li>)}
+        </ul>
+        <details><summary className="cursor-pointer font-medium">Chi tiết tác động</summary>
+          <ul className="mt-2 flex flex-col gap-1">
+            {operation.removedRelations.map(row => <li key={row.id}>Bỏ liên kết {label(row.fromPlacementId)} → {label(row.toPlacementId)}</li>)}
+            {operation.removedChoiceCandidates.map(row => <li key={`${row.choiceSetId}:${row.candidateId}`}>Bỏ lựa chọn {row.candidateId} trong nhóm {row.choiceSetId}</li>)}
+            {operation.archivedResourceSelections.map(row => <li key={row.selectionId}>Lưu trữ lựa chọn tài nguyên {row.resourceId} của {label(row.placementId)}</li>)}
+            {operation.orderChanges.map(row => <li key={row.placementId}>{label(row.placementId)}: vị trí {row.beforeOrder + 1} → {row.afterOrder + 1}</li>)}
+          </ul>
+        </details>
+        <p>Giữ tiến độ học, ghi chú và lịch sử tài nguyên. Con trỏ, mục bỏ qua và lựa chọn đã xóa sẽ không còn xuất hiện trong lộ trình đang học.</p>
+      </>}
+      {operation.noOp && <p role="status">Nội dung đã giống đề xuất. Không cần lưu thay đổi.</p>}
+    </AlertDescription>
+  </Alert>;
+}
+
 export function LearningOperatorPanel({ initialTaskId, dataset }: { initialTaskId?: string; dataset: RoadmapDataset | null }) {
   const actorId = usePersonalActorId();
   return <LearningOperatorPanelForActor key={actorId ?? 'guest'} actorId={actorId} initialTaskId={initialTaskId} dataset={dataset} />;
@@ -72,6 +119,7 @@ export function LearningOperatorPanel({ initialTaskId, dataset }: { initialTaskI
 
 function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { actorId: string | null; initialTaskId?: string; dataset: RoadmapDataset | null }) {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const [capabilities, setCapabilities] = useState<OperatorCapabilities | null>(null);
   const [taskId, setTaskId] = useState(initialTaskId ?? '');
   const [task, setTask] = useState<OperatorTaskView | null>(null);
@@ -80,6 +128,24 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
   const [title, setTitle] = useState('');
   const [selectedSkills, setSelectedSkills] = useState<string[]>([]);
   const [consent, setConsent] = useState(false);
+  const [editFormOpen, setEditFormOpen] = useState(false);
+  const [ownedEditPlans, setOwnedEditPlans] = useState<PersonalRoadmapListEntry[]>([]);
+  const [ownedEditPlansLoaded, setOwnedEditPlansLoaded] = useState(false);
+  const [ownedEditPlanPage, setOwnedEditPlanPage] = useState(1);
+  const [ownedEditPlansTotal, setOwnedEditPlansTotal] = useState(0);
+  const [ownedEditPlan, setOwnedEditPlan] = useState<PersonalRoadmapView | null>(null);
+  const [ownedEditPlanId, setOwnedEditPlanId] = useState('');
+  const [ownedEditPlanLoading, setOwnedEditPlanLoading] = useState(false);
+  const [ownedEditMode, setOwnedEditMode] = useState<OwnerEditOperationV1 | null>(null);
+  const [ownedEditAssisted, setOwnedEditAssisted] = useState(false);
+  const [ownedEditGoal, setOwnedEditGoal] = useState('');
+  const [ownedEditPlacementIds, setOwnedEditPlacementIds] = useState<string[]>([]);
+  const [ownedEditTitle, setOwnedEditTitle] = useState('');
+  const [ownedEditGroupId, setOwnedEditGroupId] = useState('');
+  const [ownedEditOrder, setOwnedEditOrder] = useState<string[]>([]);
+  const [ownedEditConsent, setOwnedEditConsent] = useState(false);
+  const [ownedEditError, setOwnedEditError] = useState('');
+  const [ownedEditLoading, setOwnedEditLoading] = useState(false);
   const [loading, setLoading] = useState(!!actorId);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -105,6 +171,7 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
   const pendingCommandRef = useRef<OperatorPendingCommand | null>(null);
   const recoveryPollRef = useRef({ taskId: '', attempts: 0 });
   const refreshInFlight = useRef(false);
+  const editHandoffReadStarted = useRef(false);
 
   const rememberTask = useCallback((id: string) => {
     setRequestRecoveryId(''); setRecoveryNotFound(false); setTaskLookupTerminal(false);
@@ -126,6 +193,10 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
     setCapabilities(null); setTask(null); setTaskId(''); setComposer(''); setSkillQuery('');
     setTitle(''); setSelectedSkills([]); setPending(null); setConsent(false); setBusy(false);
     setError(''); setCommandError(''); setRequestRecoveryId(''); setRecoveryNotFound(false);
+    setEditFormOpen(false); setOwnedEditPlans([]); setOwnedEditPlansLoaded(false); setOwnedEditPlansTotal(0);
+    setOwnedEditPlan(null); setOwnedEditPlanId(''); setOwnedEditPlacementIds([]); setOwnedEditTitle('');
+    setOwnedEditGroupId(''); setOwnedEditOrder([]); setOwnedEditConsent(false); setOwnedEditMode(null);
+    setOwnedEditError(''); setOwnedEditLoading(false); setOwnedEditPlanLoading(false);
     setTaskLookupTerminal(false); setRecoveryExhausted(false); setLoading(false); setSessionChanged(true);
     router.replace('/my-roadmaps/operator');
   }, [router]);
@@ -393,6 +464,7 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
       void loadTask(actor, data.taskId, run);
       return;
     }
+    if (command.path === '/api/learning-operator/tasks') rememberTask(data.taskId);
     applyTaskView(data);
     void loadTask(actor, data.taskId, run);
   }
@@ -411,6 +483,140 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
     };
     try { window.sessionStorage.setItem(operatorStorageKey(actorId), JSON.stringify({ requestId: body.requestId })); } catch { /* The requestId remains in memory and can be retried while this tab stays open. */ }
     await send({ path: '/api/learning-operator/tasks', body: body as unknown as Record<string, unknown> }, actorId, generation.current);
+  }
+
+  const loadOwnedEditPlans = useCallback(async (page = 1, append = false) => {
+    if (!actorId || ownedEditLoading || sessionInvalidated.current) return;
+    const actor = actorId;
+    const run = generation.current;
+    const request = new AbortController();
+    requests.current.add(request);
+    editHandoffReadStarted.current = true;
+    setOwnedEditLoading(true);
+    setOwnedEditError('');
+    try {
+      const result = await personalApi<PersonalRoadmapListResult>(`/api/my-roadmaps?status=ACTIVE&page=${page}&pageSize=50`, { signal: request.signal }, actor);
+      if (actorRef.current !== actor || generation.current !== run || sessionInvalidated.current) return;
+      if (isOperatorAuthContextChanged(result)) { invalidateSession(); return; }
+      if (!result.success || !result.data || !Array.isArray(result.data.entries)) {
+        setOwnedEditPlansLoaded(false);
+        setOwnedEditError('Không tải được danh sách My Roadmap. Hãy thử tải lại.');
+        return;
+      }
+      const entries = result.data.entries.filter(entry => entry.status === 'ACTIVE');
+      setOwnedEditPlans(current => append ? [...current, ...entries.filter(entry => !current.some(row => row.id === entry.id))] : entries);
+      setOwnedEditPlansLoaded(true);
+      setOwnedEditPlanPage(result.data.page);
+      setOwnedEditPlansTotal(result.data.total);
+    } catch {
+      if (actorRef.current === actor && generation.current === run && !sessionInvalidated.current) {
+        setOwnedEditPlansLoaded(false); setOwnedEditError('Không tải được danh sách My Roadmap. Hãy thử tải lại.');
+      }
+    } finally {
+      requests.current.delete(request);
+      if (generation.current === run && !sessionInvalidated.current) setOwnedEditLoading(false);
+    }
+  }, [actorId, ownedEditLoading, invalidateSession]);
+
+  const editRequested = searchParams.get('edit') === '1' && searchParams.get('view') === 'tasks';
+  const assistedEditRequested = searchParams.get('assisted') === '1';
+  const requestedEditMode = searchParams.get('operation');
+  useEffect(() => {
+    if (!editRequested || initialTaskId) return;
+    setEditFormOpen(true);
+    if (assistedEditRequested) setOwnedEditAssisted(true);
+    if (requestedEditMode === 'REMOVE_PLACEMENTS' || requestedEditMode === 'RENAME_TITLE' || requestedEditMode === 'REORDER_PLACEMENTS') {
+      setOwnedEditMode(requestedEditMode);
+    }
+    if (actorId && !editHandoffReadStarted.current) void loadOwnedEditPlans();
+  }, [actorId, assistedEditRequested, editRequested, initialTaskId, loadOwnedEditPlans, requestedEditMode]);
+
+  async function loadOwnedEditPlan(planId: string) {
+    if (!actorId || !planId || sessionInvalidated.current) { setOwnedEditPlan(null); return; }
+    const actor = actorId;
+    const run = generation.current;
+    const request = new AbortController();
+    requests.current.add(request);
+    setOwnedEditPlanId(planId);
+    setOwnedEditPlan(null);
+    setOwnedEditPlacementIds([]);
+    setOwnedEditLoading(true);
+    setOwnedEditPlanLoading(true);
+    setOwnedEditError('');
+    try {
+      const result = await personalApi<PersonalRoadmapView>(`/api/my-roadmaps/${encodeURIComponent(planId)}`, { signal: request.signal }, actor);
+      if (actorRef.current !== actor || generation.current !== run || sessionInvalidated.current) return;
+      if (isOperatorAuthContextChanged(result)) { invalidateSession(); return; }
+      if (!result.success || !result.data || result.data.id !== planId || result.data.status !== 'ACTIVE'
+        || !Number.isSafeInteger(result.data.revision) || result.data.revision < 1) {
+        setOwnedEditPlansLoaded(false);
+        setOwnedEditError('My Roadmap đã thay đổi hoặc không còn khả dụng. Tải lại danh sách để chọn lại.');
+        return;
+      }
+      const data = result.data;
+      setOwnedEditPlan(data);
+      setOwnedEditTitle(data.title);
+      const group = data.document.groups.find(row => data.document.placements.some(placement => placement.groupId === row.id));
+      setOwnedEditGroupId(group?.id ?? '');
+      setOwnedEditOrder(group ? data.document.placements.filter(placement => placement.groupId === group.id)
+        .sort((left, right) => left.order - right.order).map(placement => placement.id) : []);
+    } catch {
+      if (actorRef.current === actor && generation.current === run && !sessionInvalidated.current) {
+        setOwnedEditPlansLoaded(false); setOwnedEditError('Không tải được My Roadmap đã chọn. Hãy thử tải lại danh sách.');
+      }
+    } finally {
+      requests.current.delete(request);
+      if (generation.current === run && !sessionInvalidated.current) { setOwnedEditPlanLoading(false); setOwnedEditLoading(false); }
+    }
+  }
+
+  async function startOwnedRoadmapEdit() {
+    if (sessionInvalidated.current || !actorId || !capabilities?.enabled || !capabilities.termsVersion || !capabilities.profileVersion
+      || !ownedEditMode || !ownedEditPlan || ownedEditPlan.id !== ownedEditPlanId || !ownedEditConsent || busy || pending) return;
+    if (ownedEditAssisted && ownedEditGoal.trim().length < 2) return;
+    if (!ownedEditAssisted && (ownedEditMode === 'REMOVE_PLACEMENTS' && !ownedEditPlacementIds.length
+      || ownedEditMode === 'RENAME_TITLE' && !ownedEditTitle.trim()
+      || ownedEditMode === 'REORDER_PLACEMENTS' && !ownedEditOrder.length)) return;
+    const consent = { accepted: true as const, profileVersion: capabilities.profileVersion, termsVersion: capabilities.termsVersion };
+    const common = { requestId: newPersonalCommandId(), kind: 'EDIT_OWNED_ROADMAP' as const,
+      operations: [ownedEditMode], consent };
+    let body: StartOperatorTaskInput;
+    if (ownedEditAssisted) {
+      body = { ...common, goal: ownedEditGoal.trim(), target: { planId: ownedEditPlan.id, expectedRevision: ownedEditPlan.revision } };
+    } else if (ownedEditMode === 'REMOVE_PLACEMENTS') {
+      body = { ...common, recipe: { mode: ownedEditMode, planId: ownedEditPlan.id, expectedRevision: ownedEditPlan.revision,
+        placementIds: ownedEditPlacementIds } };
+    } else if (ownedEditMode === 'RENAME_TITLE') {
+      body = { ...common, recipe: { mode: ownedEditMode, planId: ownedEditPlan.id, expectedRevision: ownedEditPlan.revision,
+        title: ownedEditTitle.trim() } };
+    } else {
+      body = { ...common, recipe: { mode: ownedEditMode, planId: ownedEditPlan.id, expectedRevision: ownedEditPlan.revision,
+        groupId: ownedEditGroupId, placementIdsInOrder: ownedEditOrder } };
+    }
+    try { window.sessionStorage.setItem(operatorStorageKey(actorId), JSON.stringify({ requestId: body.requestId })); }
+    catch { /* The request id stays in the in-memory command for recovery. */ }
+    await send({ path: '/api/learning-operator/tasks', body: body as unknown as Record<string, unknown> }, actorId, generation.current);
+  }
+
+  function ownedEditPlacementLabel(placementId: string, index?: number) {
+    const placement = ownedEditPlan?.document.placements.find(row => row.id === placementId);
+    if (!placement || !ownedEditPlan) return placementId;
+    const groupTitle = ownedEditPlan.document.groups.find(group => group.id === placement.groupId)?.title ?? 'Nhóm đã chọn';
+    const ref = placement.ref;
+    const itemTitle = ref.kind === 'CANONICAL'
+      ? dataset?.items.find(item => item.id === ref.itemId)?.title ?? (placement.context || ref.itemId)
+      : ownedEditPlan.document.privateItems.find(item => item.id === ref.privateItemId)?.title ?? (placement.context || 'Mục cá nhân');
+    return `${itemTitle} · ${groupTitle} · vị trí ${(index ?? placement.order) + 1}`;
+  }
+
+  function moveOwnedEditPlacement(index: number, direction: -1 | 1) {
+    setOwnedEditOrder(current => {
+      const nextIndex = index + direction;
+      if (nextIndex < 0 || nextIndex >= current.length) return current;
+      const next = [...current];
+      [next[index], next[nextIndex]] = [next[nextIndex]!, next[index]!];
+      return next;
+    });
   }
 
   function sendMessage() {
@@ -635,6 +841,181 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
             </Card>
           )}
 
+          {!taskId && !requestRecoveryId && capabilities?.enabled && (
+            <section className="grid gap-3">
+              <Button type="button" variant="outline" className="w-fit rounded-xl" aria-expanded={editFormOpen}
+                onClick={() => {
+                  const next = !editFormOpen;
+                  setEditFormOpen(next);
+                  if (next && !ownedEditPlansLoaded) void loadOwnedEditPlans();
+                }}>
+                {editFormOpen ? 'Đóng chỉnh sửa My Roadmap' : 'Chỉnh sửa My Roadmap'}
+              </Button>
+              {editFormOpen && (
+                <Card className="glass-panel border-primary/20 shadow-md">
+                  <CardHeader className="border-b border-border/40 pb-4">
+                    <CardTitle className="text-lg">Chuẩn bị thao tác trên My Roadmap</CardTitle>
+                    <p className="text-sm text-muted-foreground">Chọn lộ trình và chỉ rõ nội dung cần thay đổi. Chưa có nội dung nào được lưu trước khi bạn kiểm tra và xác nhận bản xem trước.</p>
+                  </CardHeader>
+                  <CardContent className="grid gap-4 pt-5">
+                    {ownedEditLoading && !ownedEditPlan ? <p role="status" className="text-sm text-muted-foreground">Đang tải lộ trình của bạn…</p> : null}
+                    {ownedEditPlansLoaded && !ownedEditPlans.length && !ownedEditLoading ? (
+                      <p className="text-sm text-muted-foreground">Chưa có My Roadmap đang hoạt động để chỉnh sửa.</p>
+                    ) : null}
+                    {ownedEditPlans.length > 0 && (
+                      <div className="grid gap-4 sm:grid-cols-2">
+                        <label htmlFor="operator-edit-plan" className="grid gap-2 text-sm font-medium">
+                          My Roadmap cần chỉnh sửa
+                          <select id="operator-edit-plan" value={ownedEditPlanId} disabled={busy || ownedEditLoading}
+                            onChange={event => void loadOwnedEditPlan(event.target.value)}
+                            className="h-10 w-full rounded-xl border border-input bg-background px-3 text-sm font-normal shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                            <option value="">Chọn My Roadmap</option>
+                            {ownedEditPlans.map(plan => <option key={plan.id} value={plan.id}>{plan.title} · phiên bản {plan.revision}</option>)}
+                          </select>
+                        </label>
+                        <label htmlFor="operator-edit-mode" className="grid gap-2 text-sm font-medium">
+                          Thao tác
+                          <select id="operator-edit-mode" value={ownedEditMode ?? ''} disabled={busy || ownedEditLoading || !ownedEditPlan}
+                            onChange={event => {
+                              const mode = event.target.value ? event.target.value as OwnerEditOperationV1 : null;
+                              setOwnedEditMode(mode);
+                              setOwnedEditPlacementIds([]);
+                              if (mode === 'RENAME_TITLE' && ownedEditPlan) setOwnedEditTitle(ownedEditPlan.title);
+                              if (mode === 'REORDER_PLACEMENTS' && ownedEditPlan) {
+                                const group = ownedEditPlan.document.groups.find(row => ownedEditPlan.document.placements.some(placement => placement.groupId === row.id));
+                                setOwnedEditGroupId(group?.id ?? '');
+                                setOwnedEditOrder(group ? ownedEditPlan.document.placements.filter(placement => placement.groupId === group.id)
+                                  .sort((left, right) => left.order - right.order).map(placement => placement.id) : []);
+                              }
+                            }}
+                            className="h-10 w-full rounded-xl border border-input bg-background px-3 text-sm font-normal shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                            <option value="">Chọn thao tác cụ thể</option>
+                            <option value="REMOVE_PLACEMENTS">Xóa mục đã chọn</option>
+                            <option value="RENAME_TITLE">Đổi tên lộ trình</option>
+                            <option value="REORDER_PLACEMENTS">Sắp xếp mục trong một nhóm</option>
+                          </select>
+                        </label>
+                      </div>
+                    )}
+                    {ownedEditPlans.length > 0 && ownedEditPlans.length < ownedEditPlansTotal && !ownedEditLoading && (
+                      <Button type="button" variant="link" className="w-fit px-0" onClick={() => void loadOwnedEditPlans(ownedEditPlanPage + 1, true)}>
+                        Tải thêm lộ trình
+                      </Button>
+                    )}
+                    {ownedEditPlanLoading && <p role="status" className="text-sm text-muted-foreground">Đang tải phiên bản hiện tại…</p>}
+                    {ownedEditPlan && (
+                      <div className="grid gap-4 rounded-xl border border-border/70 bg-muted/10 p-4">
+                        <p className="text-sm font-medium">{ownedEditPlan.title} · phiên bản {ownedEditPlan.revision}</p>
+                        {!ownedEditAssisted && ownedEditMode === 'REMOVE_PLACEMENTS' && (
+                          <fieldset className="grid gap-2" disabled={busy || ownedEditLoading}>
+                            <legend className="text-sm font-medium">Chọn chính xác mục cần xóa (tối đa 20)</legend>
+                            <div className="grid max-h-64 gap-2 overflow-y-auto">
+                              {ownedEditPlan.document.placements.map((placement, index) => {
+                                const selected = ownedEditPlacementIds.includes(placement.id);
+                                return <label key={placement.id} className="flex min-h-11 items-start gap-3 rounded-lg border border-border/60 bg-background/70 p-3 text-sm">
+                                  <input type="checkbox" aria-label={ownedEditPlacementLabel(placement.id)} checked={selected}
+                                    disabled={!selected && ownedEditPlacementIds.length >= 20}
+                                    onChange={() => setOwnedEditPlacementIds(current => selected
+                                      ? current.filter(id => id !== placement.id) : [...current, placement.id])}
+                                    className="mt-1 size-4 shrink-0 accent-primary" />
+                                  <span>{ownedEditPlacementLabel(placement.id, index)}</span>
+                                </label>;
+                              })}
+                            </div>
+                          </fieldset>
+                        )}
+                        {!ownedEditAssisted && ownedEditMode === 'RENAME_TITLE' && (
+                          <label htmlFor="operator-edit-title" className="grid gap-2 text-sm font-medium">
+                            Tên My Roadmap mới
+                            <Input id="operator-edit-title" value={ownedEditTitle} maxLength={200} autoComplete="off"
+                              disabled={busy || ownedEditLoading} onChange={event => setOwnedEditTitle(event.target.value)} />
+                          </label>
+                        )}
+                        {!ownedEditAssisted && ownedEditMode === 'REORDER_PLACEMENTS' && (
+                          <div className="grid gap-3">
+                            <label htmlFor="operator-edit-group" className="grid gap-2 text-sm font-medium">
+                              Nhóm cần sắp xếp
+                              <select id="operator-edit-group" value={ownedEditGroupId} disabled={busy || ownedEditLoading}
+                                onChange={event => {
+                                  const groupId = event.target.value;
+                                  setOwnedEditGroupId(groupId);
+                                  setOwnedEditOrder(ownedEditPlan.document.placements.filter(placement => placement.groupId === groupId)
+                                    .sort((left, right) => left.order - right.order).map(placement => placement.id));
+                                }}
+                                className="h-10 w-full rounded-xl border border-input bg-background px-3 text-sm font-normal shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                                {ownedEditPlan.document.groups.filter(group => ownedEditPlan.document.placements.some(placement => placement.groupId === group.id))
+                                  .map(group => <option key={group.id} value={group.id}>{group.title}</option>)}
+                              </select>
+                            </label>
+                            <ol aria-label="Thứ tự mục trong nhóm" className="grid gap-2">
+                              {ownedEditOrder.map((placementId, index) => (
+                                <li key={placementId} className="flex items-center justify-between gap-3 rounded-lg border border-border/60 bg-background/70 p-3 text-sm">
+                                  <span>{index + 1}. {ownedEditPlacementLabel(placementId, index)}</span>
+                                  <span className="flex shrink-0 gap-1">
+                                    <Button type="button" variant="outline" size="sm" aria-label={`Di chuyển ${ownedEditPlacementLabel(placementId, index)} lên`}
+                                      disabled={busy || index === 0} onClick={() => moveOwnedEditPlacement(index, -1)}>Lên</Button>
+                                    <Button type="button" variant="outline" size="sm" aria-label={`Di chuyển ${ownedEditPlacementLabel(placementId, index)} xuống`}
+                                      disabled={busy || index === ownedEditOrder.length - 1} onClick={() => moveOwnedEditPlacement(index, 1)}>Xuống</Button>
+                                  </span>
+                                </li>
+                              ))}
+                            </ol>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    {ownedEditPlan && (
+                      <div className="grid gap-3 rounded-xl border border-border/70 bg-muted/10 p-4">
+                        <label className="flex items-start gap-3 text-sm cursor-pointer">
+                          <input id="operator-edit-assisted" type="checkbox" className="mt-1 size-4 accent-primary"
+                            checked={ownedEditAssisted} disabled={busy || !!pending}
+                            onChange={event => setOwnedEditAssisted(event.target.checked)} />
+                          <span className="font-medium">Nhờ trợ lý chuẩn bị từ mô tả của tôi</span>
+                        </label>
+                        {ownedEditAssisted && (
+                          <>
+                            <p className="text-xs leading-relaxed text-muted-foreground">Trợ lý sẽ dùng mô tả và các tên mục trong phiên bản My Roadmap đã chọn để chuẩn bị đề xuất. Ghi chú riêng và tiến độ học không được gửi. Bạn vẫn kiểm tra và xác nhận bản xem trước riêng trước khi lưu.</p>
+                            <label htmlFor="operator-edit-goal" className="grid gap-2 text-sm font-medium">
+                              Mô tả thật chính xác thay đổi cần chuẩn bị
+                              <Textarea id="operator-edit-goal" value={ownedEditGoal} maxLength={4000} rows={3}
+                                disabled={busy || !!pending} onChange={event => setOwnedEditGoal(event.target.value)} />
+                            </label>
+                          </>
+                        )}
+                      </div>
+                    )}
+                    {ownedEditError && <div className="flex flex-col items-start gap-2">
+                      <p role="alert" className="text-sm text-destructive">{ownedEditError}</p>
+                      <Button type="button" variant="outline" disabled={ownedEditLoading} onClick={() => void loadOwnedEditPlans()}>
+                        Tải lại danh sách My Roadmap
+                      </Button>
+                    </div>}
+                    {(commandError || error) && <p role="alert" className="text-sm text-destructive">{commandError || error}</p>}
+                    {ownedEditPlan && (
+                      <>
+                        <label className="flex items-start gap-3 text-sm cursor-pointer">
+                          <input type="checkbox" className="mt-1 size-4 accent-primary" checked={ownedEditConsent}
+                            disabled={busy || !!pending} onChange={event => setOwnedEditConsent(event.target.checked)} />
+                          <span className="text-muted-foreground">{ownedEditAssisted
+                            ? 'Tôi đồng ý dùng mô tả và tên mục trong My Roadmap đã chọn để trợ lý chuẩn bị đề xuất; tôi sẽ kiểm tra và xác nhận riêng trước khi lưu.'
+                            : 'Tôi đồng ý với điều khoản hiện hành và xác nhận thao tác chỉ áp dụng cho My Roadmap cùng các mục đã chọn.'}</span>
+                        </label>
+                        <Button type="button" className="w-fit rounded-xl" disabled={busy || !!pending || ownedEditLoading || !ownedEditConsent
+                          || !capabilities.termsVersion || !ownedEditPlan || !ownedEditAssisted && ownedEditMode === 'REMOVE_PLACEMENTS' && !ownedEditPlacementIds.length
+                          || !ownedEditAssisted && ownedEditMode === 'RENAME_TITLE' && !ownedEditTitle.trim()
+                          || !ownedEditAssisted && ownedEditMode === 'REORDER_PLACEMENTS' && (!ownedEditGroupId || !ownedEditOrder.length)
+                          || ownedEditAssisted && ownedEditGoal.trim().length < 2}
+                          loading={busy} onClick={() => void startOwnedRoadmapEdit()}>
+                          {ownedEditAssisted ? 'Nhờ trợ lý chuẩn bị xem trước' : 'Chuẩn bị bản xem trước'}
+                        </Button>
+                      </>
+                    )}
+                  </CardContent>
+                </Card>
+              )}
+            </section>
+          )}
+
           {taskId && capabilities && !capabilities.enabled && (
             <Alert variant="warning">
               <AlertTitle>Operator hiện đã tắt</AlertTitle>
@@ -762,6 +1143,8 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
                             </AlertDescription>
                           </Alert>
                         )}
+
+                        {task.proposal.edit && <EditPreview edit={task.proposal.edit} dataset={dataset} labels={previewLabels} />}
 
                         {task.kind === 'GOAL_TO_SKILLS' && !task.proposal.append && (
                           <>
@@ -955,6 +1338,7 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
                               </p>
                             )}
                             <Button
+                              variant={task.proposal.edit?.operation.kind === 'REMOVE_PLACEMENTS' ? 'destructive' : 'default'}
                               className="rounded-xl font-bold shadow-md shadow-primary/20"
                               disabled={busy || !!pending || !capabilities?.enabled || taskLookupTerminal || !canConfirmOperatorTask(task, capabilities?.allowApply === true) || task.kind === 'GOAL_TO_SKILLS' && !task.proposal.append && (!previewCatalogComplete || proposalEdited)}
                               loading={busy}
@@ -967,11 +1351,17 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
                                 effectiveHash: task.proposal!.effectiveHash,
                               })}
                             >
-                              {task.proposal.append ? 'Xác nhận thêm Skill' : task.kind === 'ARCHIVE_CREATED_PLAN' ? 'Xác nhận lưu trữ' : 'Xác nhận và lưu lộ trình'}
+                              {task.proposal.edit ? editConfirmationLabels[task.proposal.edit.operation.kind] : task.proposal.append ? 'Xác nhận thêm Skill' : task.kind === 'ARCHIVE_CREATED_PLAN' ? 'Xác nhận lưu trữ' : 'Xác nhận và lưu lộ trình'}
                             </Button>
                           </div>
                         )}
                       </section>
+                    )}
+
+                    {task.kind === 'EDIT_OWNED_ROADMAP' && completeReadback && planId && (
+                      <Alert variant="success"><AlertTitle>Đã cập nhật và kiểm tra My Roadmap.</AlertTitle>
+                        <AlertDescription><Link href={`/my-roadmaps/${encodeURIComponent(planId)}`} className="underline">Mở lộ trình đã cập nhật</Link></AlertDescription>
+                      </Alert>
                     )}
 
                     {task.kind === 'GOAL_TO_SKILLS' && completeReadback && planId && (

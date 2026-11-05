@@ -4,6 +4,7 @@ import {
   LearningOperatorFacadeController,
 } from '../../src/agent-facade/agent-facade.controller.js';
 import { AgentAiClientError } from '../../src/agent-facade/ai-client.js';
+import { PersonalRoadmapError } from '../../src/roadmap/personal-roadmap-command.js';
 
 describe('AgentFacade Controllers (Learning Service)', () => {
   beforeEach(() => {
@@ -81,6 +82,17 @@ describe('AgentFacade Controllers (Learning Service)', () => {
     'x-user-role': 'learner',
     'x-trace-id': 'trace-1',
   };
+
+  it.each(['NO_CHANGES', 'INTERNAL_STORAGE_ERROR'])('maps owner %s to safe copy while preserving failure status', async code => {
+    dummyOwners.admit.mockRejectedValueOnce(new PersonalRoadmapError(code, 409, 'private database diagnostic'));
+    await expect(operatorController.start({ headers: actorHeaders } as any, mockRes(), {
+      requestId: '22222222-2222-4222-8222-222222222222', kind: 'GOAL_TO_SKILLS', goal: 'Learn SQL',
+      consent: { termsVersion: 'operator-v4', profileVersion: 'public-goal-v2', accepted: true },
+    })).rejects.toMatchObject({ status: 409, response: { code: 409, trace_id: 'trace-1',
+      data: { reason: code === 'NO_CHANGES' ? 'NO_CHANGES' : 'UNAVAILABLE' },
+      message: code === 'NO_CHANGES' ? 'Nội dung đã giống đề xuất. Không cần lưu thay đổi.'
+        : 'Trợ lý đang tạm bận. Bạn có thể thử lại sau hoặc tiếp tục học trên lộ trình.' } });
+  });
 
   it('operator capabilities forwards to AI service', async () => {
     const req = { headers: actorHeaders } as any;
@@ -200,6 +212,22 @@ describe('AgentFacade Controllers (Learning Service)', () => {
     expect(res.status).toHaveBeenCalledWith(202);
   });
 
+  it('admits only the requested edit operations with current consent before starting the task', async () => {
+    const res = mockRes();
+    const body = { requestId: '22222222-2222-4222-8222-222222222222', kind: 'EDIT_OWNED_ROADMAP',
+      operations: ['RENAME_TITLE'], recipe: { mode: 'RENAME_TITLE', planId: '55555555-5555-4555-8555-555555555555',
+        expectedRevision: 1, title: 'Java Backend' },
+      consent: { termsVersion: 'operator-v4', profileVersion: 'public-goal-v2', accepted: true } };
+    await operatorController.start({ headers: actorHeaders } as any, res, body);
+    expect(dummyOwners.admit).toHaveBeenCalledWith(expect.objectContaining({ actorId: actorHeaders['x-user-id'] }),
+      expect.objectContaining({ kind: 'EDIT_OWNED_ROADMAP', operations: ['RENAME_TITLE'],
+        profileVersion: 'public-goal-v2', consent: body.consent }));
+    expect(dummyAi.request).toHaveBeenCalledWith(expect.objectContaining({
+      path: '/internal/learning-operator/tasks/admission', body: { input: body },
+    }));
+    expect(res.status).toHaveBeenCalledWith(202);
+  });
+
   it('companion roadmap action prepares on AI, admits on owner, then binds on AI', async () => {
     const req = { headers: actorHeaders } as any;
     const res = mockRes();
@@ -227,6 +255,28 @@ describe('AgentFacade Controllers (Learning Service)', () => {
     expect(res.status).toHaveBeenCalledWith(202);
   });
 
+  it('routes exact composed CLONE selection without admitting an Operator write', async () => {
+    const res = mockRes();
+    dummyAi.request.mockResolvedValueOnce({ composition: { revision: 2 }, action: {
+      lane: 'NATIVE_CLONE', originatingTurnId: '22222222-2222-4222-8222-222222222222', sourceRoadmapId: 'data-engineering',
+      sourceFingerprint: 'a'.repeat(64),
+    } });
+    const body = {
+      action: 'SELECT_COMPOSED_ACTION', requestId: '33333333-3333-4333-8333-333333333333', expectedRevision: 2,
+      selection: { originTurnId: '22222222-2222-4222-8222-222222222222', expectedTurnRevision: 2,
+        compositionRevision: 1, displayedSetFingerprint: 'a'.repeat(64), ref: { kind: 'PUBLIC_ROADMAP', id: 'data-engineering' } },
+      operation: 'CLONE',
+    };
+    await companionController.roadmapAction('11111111-1111-4111-8111-111111111111', { headers: actorHeaders } as any, res, body);
+    expect(dummyAi.request).toHaveBeenCalledOnce();
+    expect(dummyAi.request).toHaveBeenCalledWith(expect.objectContaining({
+      path: '/internal/learning-companion/conversations/11111111-1111-4111-8111-111111111111/actions/roadmap/select',
+      body, actor: expect.objectContaining({ userId: actorHeaders['x-user-id'] }),
+    }));
+    expect(dummyOwners.admit).not.toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(200);
+  });
+
   it('resumes PREPARED recovery through owner admission and AI binding without replacement', async () => {
     const req = { headers: actorHeaders } as any;
     const res = mockRes();
@@ -239,6 +289,26 @@ describe('AgentFacade Controllers (Learning Service)', () => {
       path: '/internal/learning-companion/conversations/11111111-1111-4111-8111-111111111111/actions/roadmap/bind',
       body: expect.objectContaining({ requestId }),
     }));
+    expect(res.status).toHaveBeenCalledWith(202);
+  });
+
+  it('admits a composed Operator preparation before binding its original child', async () => {
+    const prepared = { actorId: actorHeaders['x-user-id'], conversationId: '11111111-1111-4111-8111-111111111111',
+      turnId: '22222222-2222-4222-8222-222222222222', requestId: '33333333-3333-4333-8333-333333333333',
+      taskId: '44444444-4444-4444-8444-444444444444', taskRequestHash: 'a'.repeat(64),
+      consent: { termsVersion: 'terms-v1', profileVersion: 'prof-v1', accepted: true } };
+    dummyAi.request.mockResolvedValueOnce({ composition: { id: prepared.turnId }, action: { lane: 'OPERATOR', prepared } });
+    const res = mockRes();
+    await companionController.roadmapAction(prepared.conversationId, { headers: actorHeaders } as any, res, {
+      action: 'SELECT_COMPOSED_ACTION', requestId: prepared.requestId, expectedRevision: 2,
+      selection: { originTurnId: prepared.turnId, expectedTurnRevision: 2, compositionRevision: 1,
+        displayedSetFingerprint: 'a'.repeat(64), ref: { kind: 'SKILL_ROADMAP', id: 'roadmap.docker' } },
+      operation: 'CREATE', operatorConsent: prepared.consent,
+    });
+    expect(dummyOwners.admit).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ taskId: prepared.taskId,
+      requestHash: prepared.taskRequestHash, kind: 'GOAL_TO_SKILLS' }));
+    expect(dummyAi.request).toHaveBeenLastCalledWith(expect.objectContaining({ path:
+      `/internal/learning-companion/conversations/${prepared.conversationId}/actions/roadmap/bind` }));
     expect(res.status).toHaveBeenCalledWith(202);
   });
 

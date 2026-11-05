@@ -31,6 +31,7 @@ import {
   safeAgentStatusCode,
 } from '../agent-core/agent-runtime.error.js';
 import { PrismaService } from '../infrastructure/prisma/prisma.service.js';
+import { readCompanionRecoveryLocator } from '../learning-companion/companion-read-journal.js';
 import { agentActorAllowed } from '../agent-core/policies/actor-policy.js';
 import {
   operatorError,
@@ -303,12 +304,20 @@ export class OperatorController {
         where: { id: task.currentOperationId, taskId: id, ownerId: actor.userId },
         select: { id: true, proposalRevision: true, status: true },
       }) : null;
+      const child = record(controls.compositionChild) ? controls.compositionChild : undefined;
+      const parent = child && typeof child.parentTurnId === 'string' ? await this.prisma.learningCompanionTurn.findFirst({
+        where: { id: child.parentTurnId, ownerId: actor.userId }, select: { id: true, conversationId: true, usageJournal: true },
+      }) : null;
+      const locator = parent ? readCompanionRecoveryLocator(parent.usageJournal) : undefined;
+      const compositionBinding = parent && locator?.originTurnId === parent.id && locator.childTaskId === task.id
+        ? { parentTurnId: parent.id, conversationId: parent.conversationId } : undefined;
       return {
         success: true,
         code: HttpStatus.OK,
         message: 'Operator control context loaded',
         data: { taskId: task.id, revision: task.taskRevision, status: task.status, ownerControlEpoch,
-          operationId: operation?.id ?? null, proposalRevision: operation?.proposalRevision ?? null, operationStatus: operation?.status ?? null },
+          operationId: operation?.id ?? null, proposalRevision: operation?.proposalRevision ?? null, operationStatus: operation?.status ?? null,
+          ...(compositionBinding ? { compositionBinding } : {}) },
         trace_id: actor.traceId,
       };
     } catch (error) {

@@ -14,6 +14,7 @@ import {
   ownerAdmissionSchema,
   ownerCommandAckSchema,
   ownerControlAckSchema,
+  ownerInvalidateRequestSchema,
   ownerDispatchResolutionSchema,
   ownerGrantAckSchema,
   ownerPreparedProposalSchema,
@@ -21,6 +22,7 @@ import {
   ownerReceiptResultSchema,
   ownerResolveContextResultSchema,
   ownerWriterPermitAckSchema,
+  personalRoadmapCloneProposalViewSchema,
   type AgentOwnedRoadmapReadQueryV1,
   type AgentRoadmapDetailQueryV1,
   type AgentRoadmapReadDetailRowV1,
@@ -190,6 +192,17 @@ export class RemoteOwnerClient {
       traceId: task.traceId }, value => ownerReadbackResultSchema.parse(value));
   }
 
+  cancelCompositionChild(actorId: string, taskId: string, parentTurnId: string, conversationId: string, requestId: string, trace: Trace) {
+    return this.request({ method: 'POST', path: `/internal/agent-owner/tasks/${encodeURIComponent(taskId)}/companion-cancel`,
+      requestId, purpose: 'agent-owner:invalidate', scope: 'agent-owner:invalidate',
+      body: { actorId, parentTurnId, conversationId, requestId }, traceId: trace.traceId }, value => {
+      const result = z.object({ ownerAck: ownerControlAckSchema, invalidation: ownerInvalidateRequestSchema }).strict().parse(value);
+      if (result.ownerAck.taskId !== taskId || result.invalidation.taskId !== taskId || result.ownerAck.requestId !== requestId
+        || result.invalidation.requestId !== requestId || result.ownerAck.action !== 'CANCEL' || result.invalidation.action !== 'CANCEL') throw new RemoteOwnerError('INTEGRITY_FAILURE', 503);
+      return result;
+    });
+  }
+
   invalidate(input: OwnerInvalidateRequest, trace: Trace, userIntentProof: string) {
     const path = `/internal/agent-owner/tasks/${encodeURIComponent(input.taskId)}/invalidate`;
     return this.request({ method: 'POST', path, requestId: input.requestId, purpose: 'agent-owner:invalidate', scope: 'agent-owner:invalidate',
@@ -222,6 +235,19 @@ export class RemoteOwnerClient {
     }, (value) => query
       ? agentReadPageV1Schema(agentOwnedRoadmapDetailEntryV1Schema).parse(value)
       : roadmapDetailSchema.parse(value));
+  }
+
+  getUserRoadmapReadPage(actorId: string, roadmapId: string, trace: Trace, query: AgentRoadmapDetailQueryV1, signal?: AbortSignal)
+    : Promise<AgentReadPageV1<AgentRoadmapReadDetailRowV1>> {
+    return this.getUserRoadmapDetail(actorId, roadmapId, trace, signal, query) as Promise<AgentReadPageV1<AgentRoadmapReadDetailRowV1>>;
+  }
+
+  findCloneProposalForTurn(actorId: string, turnId: string, trace: Trace, signal?: AbortSignal) {
+    const path = `/internal/agent-owner/roadmap-proposals/${encodeURIComponent(z.string().uuid().parse(turnId))}/read`;
+    const body = { actorId: z.string().min(1).max(120).parse(actorId) };
+    return this.request({ method: 'POST', path, requestId: randomUUID(), purpose: 'agent-owner:context', scope: 'agent-owner:context',
+      body, traceId: trace.traceId, signal, timeoutMs: CONTEXT_TIMEOUT_MS },
+    value => personalRoadmapCloneProposalViewSchema.nullable().parse(value));
   }
 
   cancelCloneProposalForTurn(actorId: string, turnId: string, requestId: string, trace: Trace) {

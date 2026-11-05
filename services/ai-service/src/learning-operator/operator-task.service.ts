@@ -1,5 +1,6 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { Prisma } from '../generated/prisma/index.js';
+import { z } from 'zod';
 import type { LearningOperatorOperation, LearningOperatorTask } from '../generated/prisma/index.js';
 import { cancelOperatorTaskInputSchema, confirmOperatorTaskInputSchema, recoverOperatorTaskInputSchema, respondOperatorTaskInputSchema,
   reviseOperatorProposalInputSchema, sendOperatorMessageInputSchema, startOperatorTaskInputSchema } from '@lms/types';
@@ -18,6 +19,16 @@ import { stableOwnerCommandId, stableOwnerOperationId } from './operator-tools.j
 
 export const LIVE_OPERATOR_STATUSES = ['QUEUED', 'RUNNING', 'WAITING_INPUT', 'WAITING_CONFIRMATION', 'APPLY_QUEUED', 'VERIFYING'];
 export const operatorRequestHash = serviceBodyHash;
+export type OperatorEditIntentInput = { goal: string; target: { planId: string; expectedRevision: number } };
+export function parseOperatorEditIntentInput(value: unknown): OperatorEditIntentInput | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
+  const input = value as Record<string, unknown>;
+  if (input.kind !== 'EDIT_OWNED_ROADMAP' || typeof input.goal !== 'string'
+    || typeof input.target !== 'object' || input.target === null || Array.isArray(input.target)) return undefined;
+  const target = input.target as Record<string, unknown>;
+  if (typeof target.planId !== 'string' || !Number.isSafeInteger(target.expectedRevision)) return undefined;
+  return { goal: input.goal, target: { planId: target.planId, expectedRevision: target.expectedRevision as number } };
+}
 export const isLiveOperatorStatus = (status: string) => LIVE_OPERATOR_STATUSES.includes(status);
 export const operatorJson = (value: unknown) => value as Prisma.InputJsonValue;
 export const operatorError = (reason: string, status = 409) => new AgentRuntimeError(reason, status);
@@ -90,7 +101,49 @@ export interface TaskPolicy {
 
 export interface TaskActor { userId: string; userRole: string; traceId: string }
 export interface OperatorLease { taskId: string; ownerId: string; leaseToken: number; workerSlot: number; writerGeneration: number; executionMode?: string }
-export interface CompanionTaskBinding { conversationId: string; turnId: string; requestHash: string }
+export interface CompositionChildBudgetV1 {
+  version: 1;
+  parentTurnId: string;
+  stepId: string;
+  compositionRevision: number;
+  remaining: { generationSlots: number; readSlots: number; toolSlots: number; activeMs: number };
+}
+export interface CompositionChildUsageV1 {
+  taskId: string;
+  parentTurnId: string;
+  stepId: string;
+  compositionRevision: number;
+  used: { generationSlots: number; readSlots: number; toolSlots: number; activeMs: number };
+  attempts: Array<{ attemptId: string; phase: string; dispatchState: string; ref: string }>;
+}
+export interface CompanionTaskBinding { conversationId: string; turnId: string; requestHash: string; compositionChild?: CompositionChildBudgetV1 }
+
+const compositionChildBudgetSchema = z.object({
+  version: z.literal(1), parentTurnId: z.string().uuid(), stepId: z.string().trim().min(1).max(120),
+  compositionRevision: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  remaining: z.object({ generationSlots: z.number().int().min(0).max(8), readSlots: z.number().int().min(0).max(8),
+    toolSlots: z.number().int().min(0).max(12), activeMs: z.number().int().min(0).max(120_000) }).strict(),
+}).strict();
+
+export function operatorTaskBudget(policy: Pick<TaskPolicy, 'maxCalls' | 'maxTools' | 'maxActiveMs'>, child?: unknown) {
+  const base = { generationSlots: policy.maxCalls, readSlots: 8, toolSlots: policy.maxTools, activeMs: policy.maxActiveMs };
+  if (child === undefined) return base;
+  const parsed = compositionChildBudgetSchema.safeParse(child);
+  if (!parsed.success) throw operatorError('INVALID_INPUT', 400);
+  return {
+    generationSlots: Math.min(base.generationSlots, parsed.data.remaining.generationSlots),
+    readSlots: Math.min(base.readSlots, parsed.data.remaining.readSlots),
+    toolSlots: Math.min(base.toolSlots, parsed.data.remaining.toolSlots),
+    activeMs: Math.min(base.activeMs, parsed.data.remaining.activeMs),
+  };
+}
+
+function trustedCompositionChild(child: unknown): CompositionChildBudgetV1 | undefined {
+  if (child === undefined) return undefined;
+  const parsed = compositionChildBudgetSchema.safeParse(child);
+  if (!parsed.success) throw operatorError('INVALID_INPUT', 400);
+  return parsed.data;
+}
 
 /** Operator and Companion admission/slot changes share this lock; owner commits only take task/operation locks. */
 export async function operatorAdmissionLock(tx: Prisma.TransactionClient) {
@@ -137,10 +190,10 @@ export class OperatorTaskService {
     if (!['learner', 'student'].includes(actor.userRole.toLowerCase())) throw operatorError('OUTSIDE_SCOPE', 403);
   }
 
-  private assertAdmission(actor: TaskActor) {
+  private assertAdmission(actor: TaskActor, requiresProvider = true) {
     if (!this.policy.enabled || !agentActorAllowed(this.policy, actor.userId)) throw operatorError('UNAVAILABLE', 503);
     const evaluation = this.policy.evaluationProfile;
-    if (this.policy.providerEnabled === false && evaluation?.mode !== 'DETERMINISTIC') throw operatorError('UNAVAILABLE', 503);
+    if (requiresProvider && this.policy.providerEnabled === false && evaluation?.mode !== 'DETERMINISTIC') throw operatorError('UNAVAILABLE', 503);
     if (evaluation && (evaluation.profileVersion !== this.policy.profileVersion || !evaluation.batchId.trim()
       || !Number.isFinite(evaluation.batchStartDay.getTime()) || !evaluation.allowedActors.includes(actor.userId)
       || evaluation.mode === 'AI_WORKFLOW' && !this.policy.providerEnabled)) throw operatorError('UNAVAILABLE', 503);
@@ -160,11 +213,12 @@ export class OperatorTaskService {
       if (prior.id !== taskId || prior.requestHash !== operatorRequestHash(taskInput)) throw operatorError('REQUEST_MISMATCH');
       return;
     }
-    this.assertAdmission(actor);
+    this.assertAdmission(actor, taskInput.kind !== 'EDIT_OWNED_ROADMAP' || 'goal' in taskInput);
     if (taskInput.kind === 'GOAL_TO_SKILLS' && !taskInput.append) await this.assertCapacityAvailable();
+    if (taskInput.kind === 'EDIT_OWNED_ROADMAP' && 'goal' in taskInput) await this.assertCapacityAvailable();
   }
 
-  async start(actor: TaskActor, input: { requestId: string; kind: string; goal?: string; consent?: unknown; sourceTaskId?: string },
+  async start(actor: TaskActor, input: unknown,
     binding: CompanionTaskBinding | undefined, rawAdmission: OwnerAdmission, preparedRequestHash?: string) {
     const parsed = startOperatorTaskInputSchema.safeParse(input);
     if (!parsed.success) throw operatorError('INVALID_INPUT', 400);
@@ -174,29 +228,47 @@ export class OperatorTaskService {
     if (!/^[a-f0-9]{64}$/u.test(hash)) throw operatorError('INVALID_INPUT', 400);
     const admission = ownerAdmissionSchema.parse(rawAdmission);
     const expectedTaskId = deriveAgentTaskId(actor.userId, taskInput.requestId);
+    const compositionChild = trustedCompositionChild(binding?.compositionChild);
+    if (compositionChild && (!binding || compositionChild.parentTurnId !== binding.turnId)) throw operatorError('REQUEST_MISMATCH');
     if (admission.status !== 'QUEUED' || admission.taskId !== expectedTaskId || admission.requestId !== taskInput.requestId
       || Date.parse(admission.expiresAt) <= Date.now()) throw operatorError('REQUEST_MISMATCH');
+    if (taskInput.kind === 'EDIT_OWNED_ROADMAP' && (!admission.operations
+      || serviceBodyHash(admission.operations) !== serviceBodyHash(taskInput.operations)
+      || 'recipe' in taskInput && !admission.operations.includes(taskInput.recipe.mode))) throw operatorError('OUTSIDE_SCOPE', 403);
+    if (taskInput.kind !== 'EDIT_OWNED_ROADMAP' && admission.operations !== undefined) throw operatorError('REQUEST_MISMATCH');
+    if (binding && taskInput.kind !== 'GOAL_TO_SKILLS') throw operatorError('INVALID_INPUT', 400);
     const goal = taskInput.kind === 'GOAL_TO_SKILLS' ? taskInput.goal : undefined;
-    const storedInput = taskInput.kind === 'GOAL_TO_SKILLS' ? { ...taskInput, goal: maskOperatorGoal(taskInput.goal) } : taskInput;
+    const editIntent = taskInput.kind === 'EDIT_OWNED_ROADMAP' ? parseOperatorEditIntentInput(taskInput) : undefined;
+    const storedInput = taskInput.kind === 'GOAL_TO_SKILLS'
+      ? { ...taskInput, goal: maskOperatorGoal(taskInput.goal) }
+      : editIntent ? { ...taskInput, goal: maskOperatorGoal(editIntent.goal) } : taskInput;
     const evaluation = this.policy.evaluationProfile;
     return this.prisma.$transaction(async tx => {
       await operatorAdmissionLock(tx);
-      const prior = await tx.learningOperatorTask.findUnique({ where: { ownerId_requestId: { ownerId: actor.userId, requestId: input.requestId } } });
+      const prior = await tx.learningOperatorTask.findUnique({ where: { ownerId_requestId: { ownerId: actor.userId, requestId: taskInput.requestId } } });
       if (prior) {
         const priorPayload = prior.payload && typeof prior.payload === 'object' && !Array.isArray(prior.payload) ? prior.payload as Record<string, unknown> : null;
         if (prior.ownerId !== actor.userId || prior.requestHash !== hash || binding && (prior.kind !== 'GOAL_TO_SKILLS' || !goal
           || priorPayload?.goal !== goal && priorPayload?.goal !== maskOperatorGoal(goal)) || prior.id !== admission.taskId) throw operatorError('REQUEST_MISMATCH');
         const priorControls = prior.controls && typeof prior.controls === 'object' && !Array.isArray(prior.controls) ? prior.controls as Record<string, unknown> : {};
-        if (priorControls.ownerControlEpoch !== admission.controlEpoch) throw operatorError('REQUEST_MISMATCH');
+        if (priorControls.ownerControlEpoch !== admission.controlEpoch
+          || serviceBodyHash(priorControls.compositionChild ?? null) !== serviceBodyHash(compositionChild ?? null)
+          || taskInput.kind === 'EDIT_OWNED_ROADMAP'
+            && serviceBodyHash(priorControls.ownerEditOperations ?? null) !== serviceBodyHash(admission.operations)) throw operatorError('REQUEST_MISMATCH');
         return prior;
       }
       const writerGeneration = await this.activeGeneration(tx);
-      this.assertAdmission(actor);
+      this.assertAdmission(actor, taskInput.kind !== 'EDIT_OWNED_ROADMAP' || 'goal' in taskInput);
       if (taskInput.kind === 'GOAL_TO_SKILLS' && this.policy.fixtureTextHashes
         && !this.policy.fixtureTextHashes.includes(serviceBodyHash(taskInput.goal))) throw operatorError('OUTSIDE_SCOPE', 403);
       if (taskInput.kind === 'GOAL_TO_SKILLS' && taskInput.consent.profileVersion !== this.policy.profileVersion) throw operatorError('CONSENT_STALE');
       if (taskInput.kind === 'GOAL_TO_SKILLS' && this.policy.providerEnabled === false && evaluation?.mode === 'DETERMINISTIC'
         && taskInput.consent.termsVersion !== this.policy.version) throw operatorError('CONSENT_STALE');
+      if (taskInput.kind === 'EDIT_OWNED_ROADMAP'
+        && (taskInput.consent.profileVersion !== this.policy.profileVersion
+          || taskInput.consent.termsVersion !== (this.policy.providerEnabled ? this.policy.provider?.termsVersion : this.policy.version))) {
+        throw operatorError('CONSENT_STALE');
+      }
       const now = new Date();
       if (binding) {
         if (taskInput.kind !== 'GOAL_TO_SKILLS') throw operatorError('INVALID_INPUT', 400);
@@ -253,10 +325,12 @@ export class OperatorTaskService {
       return tx.learningOperatorTask.create({ data: {
         id: admission.taskId, ownerId: actor.userId, requestId: taskInput.requestId, requestHash: hash, kind: taskInput.kind,
         writerGeneration,
-        controls: operatorJson({ ownerControlEpoch: admission.controlEpoch, ownerAdmissionExpiresAt: admission.expiresAt }),
+        controls: operatorJson({ ownerControlEpoch: admission.controlEpoch, ownerAdmissionExpiresAt: admission.expiresAt,
+          ...(admission.operations ? { ownerEditOperations: admission.operations } : {}), ...(compositionChild ? { compositionChild } : {}) }),
         payload: operatorJson(storedInput), policyVersion: this.policy.version, manifestVersion: this.policy.manifestVersion,
-        profileVersion: this.policy.profileVersion, consentVersion: taskInput.kind === 'GOAL_TO_SKILLS' ? taskInput.consent.termsVersion : this.policy.version,
-        executionMode: evaluation?.mode ?? 'OPERATOR', evalBatchId: evaluation?.batchId ?? null,
+        profileVersion: this.policy.profileVersion, consentVersion: taskInput.kind === 'GOAL_TO_SKILLS' || taskInput.kind === 'EDIT_OWNED_ROADMAP'
+          ? taskInput.consent.termsVersion : this.policy.version,
+        executionMode: taskInput.kind === 'EDIT_OWNED_ROADMAP' ? 'OPERATOR' : evaluation?.mode ?? 'OPERATOR', evalBatchId: evaluation?.batchId ?? null,
         evalBatchStartDay: evaluation?.batchStartDay ?? null,
         expiresAt: new Date(Math.min(now.getTime() + this.policy.taskTtlMs, ownerExpiry)), workingExpiresAt: new Date(now.getTime() + this.policy.workingTtlMs),
         metadataExpiresAt: new Date(now.getTime() + this.policy.taskTtlMs + this.policy.metadataTtlMs),
@@ -274,6 +348,33 @@ export class OperatorTaskService {
     const task = await this.prisma.learningOperatorTask.findUnique({ where: { ownerId_requestId: { ownerId: actor.userId, requestId } } });
     if (!task) throw operatorError('NOT_FOUND', 404);
     return task;
+  }
+
+  async getCompositionUsage(actor: TaskActor, taskId: string, parentTurnId: string): Promise<CompositionChildUsageV1> {
+    const task = await this.get(actor, taskId);
+    const controls = task.controls && typeof task.controls === 'object' && !Array.isArray(task.controls)
+      ? task.controls as Record<string, unknown> : {};
+    const compositionChild = trustedCompositionChild(controls.compositionChild);
+    if (!compositionChild || compositionChild.parentTurnId !== parentTurnId) throw operatorError('NOT_FOUND', 404);
+    const checkpoint = task.checkpoint && typeof task.checkpoint === 'object' && !Array.isArray(task.checkpoint)
+      ? task.checkpoint as Record<string, unknown> : {};
+    const taskHash = createHash('sha256').update(task.id).digest('hex');
+    const actorHash = createHash('sha256').update(actor.userId).digest('hex');
+    const requests = await this.prisma.aiProviderRequest.findMany({
+      where: { callerService: 'ai-service', capability: 'operator-decision',
+        ownerResourceRef: { startsWith: `OPERATOR_TASK:${taskHash}:`, endsWith: `:actor-${actorHash}` } },
+      select: { attempts: { select: { attemptId: true, phase: true, dispatchState: true }, orderBy: { attemptNumber: 'asc' } } },
+    });
+    const now = Date.now();
+    const elapsed = task.segmentStartedAt ? Math.max(0, now - task.segmentStartedAt.getTime()) : 0;
+    const activeMs = Math.min(120_000, task.activeUsedMs + elapsed);
+    return {
+      taskId: task.id, parentTurnId, stepId: compositionChild.stepId, compositionRevision: compositionChild.compositionRevision,
+      used: { generationSlots: task.decisionCount, readSlots: Number.isSafeInteger(checkpoint.ownerReadSlotsReserved)
+        ? Number(checkpoint.ownerReadSlotsReserved) : 0, toolSlots: task.toolCount, activeMs },
+      attempts: requests.flatMap(request => request.attempts.map(attempt => ({ ...attempt,
+        ref: `${attempt.attemptId}:${attempt.phase}:${attempt.dispatchState}` }))),
+    };
   }
 
   async claim(): Promise<OperatorLease | null> {
@@ -480,10 +581,9 @@ export class OperatorTaskService {
         const revisionMatches = task.taskRevision === validInput.expectedTaskRevision;
         const ownerCommitted = ack.data.status === 'COMMITTED';
         const ownerUncertain = ack.data.status === 'INVALIDATED';
-        const ownerWonConfirmRace = !revisionMatches && task.taskRevision === Number(validInput.expectedTaskRevision) + 1
-          && ['APPLY_QUEUED', 'RUNNING'].includes(task.status) && ['CONFIRMED', 'APPLYING'].includes(committed?.status ?? '')
-          && ack.data.status === 'CANCELLED';
-        if (!TERMINAL_STATUSES.includes(task.status) && !revisionMatches && !ownerWonConfirmRace) throw operatorError('STALE_TASK');
+        // The matching Owner epoch proves the whole task was fenced, including a locally published proposal racing its cancellation.
+        const ownerWonControlRace = task.taskRevision > Number(validInput.expectedTaskRevision) && ack.data.status === 'CANCELLED';
+        if (!TERMINAL_STATUSES.includes(task.status) && !revisionMatches && !ownerWonControlRace) throw operatorError('STALE_TASK');
         const storedControls = operatorJson({ ...controls, ownerControlEpoch: ack.data.controlEpoch, __cancel: { hash, requestId } });
         if (ownerCommitted && committed && committed.status !== 'COMMITTED') {
           await tx.learningOperatorOperation.updateMany({ where: { id: committed.id, status: { not: 'COMMITTED' } }, data: { status: 'APPLYING' } });

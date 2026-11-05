@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { operatorError, operatorRequestHash, maskOperatorGoal, OperatorTaskService } from '../../src/learning-operator/operator-task.service.js';
+import { operatorError, operatorRequestHash, maskOperatorGoal, operatorTaskBudget, OperatorTaskService } from '../../src/learning-operator/operator-task.service.js';
 import { OperatorRunnerService } from '../../src/learning-operator/operator-runner.service.js';
 import { operatorTaskView } from '../../src/learning-operator/operator-task-view.js';
 import { deriveOperatorCapabilityRequestId } from '../../src/learning-operator/providers/ai-decision.provider.js';
@@ -17,6 +17,18 @@ describe('AI Operator task helpers', () => {
 
   it('masks sensitive goal text before it enters persisted operator summaries', () => {
     expect(maskOperatorGoal('use email person@example.com with api_key=superSecret')).toBe('use email [email] with [credential]');
+  });
+
+  it('clamps a trusted composition child to its remaining bounded generation, read, tool and active-time budgets', () => {
+    const policy = { maxCalls: 8, maxTools: 12, maxActiveMs: 120_000 };
+    const child = { version: 1, parentTurnId: '11111111-1111-4111-8111-111111111111', stepId: 'edit-1', compositionRevision: 2,
+      remaining: { generationSlots: 4, readSlots: 2, toolSlots: 6, activeMs: 30_000 } } as const;
+    expect(operatorTaskBudget(policy, child)).toEqual({ generationSlots: 4, readSlots: 2, toolSlots: 6, activeMs: 30_000 });
+    const policyLimit = { maxCalls: 3, maxTools: 5, maxActiveMs: 20_000 };
+    const generousChild = { ...child, remaining: { generationSlots: 8, readSlots: 8, toolSlots: 12, activeMs: 120_000 } };
+    expect(operatorTaskBudget(policyLimit, generousChild)).toEqual({ generationSlots: 3, readSlots: 8, toolSlots: 5, activeMs: 20_000 });
+    expect(() => operatorTaskBudget(policy, { ...child, remaining: { ...child.remaining, toolSlots: 13 } } as never))
+      .toThrow(expect.objectContaining({ code: 'INVALID_INPUT' }));
   });
 
   it('checks capacity before new Operator tasks but lets exact replays reach Owner validation', async () => {
@@ -81,7 +93,7 @@ describe('AI Operator task helpers', () => {
       metadataExpiresAt: new Date(Date.now() + 60_000), currentOperationId: null, controls: { ownerControlEpoch: 1 },
       payload: { goal: 'Learn SQL' }, checkpoint: { context: { actorId: 'learner-1', taskId, traceId: 'trace-1', ownerControlEpoch: 1,
         nextProposalRevision: 1, observedRefs: [], observedSkills: {}, observedItems: [], readSkills: [], candidates: {} }, observations: [],
-        pendingOwnerPrepare: { request: { taskId }, requestHash: 'a'.repeat(64), args: { roadmapIds: ['roadmap.sql'] } } },
+        pendingOwnerPrepare: { request: { taskId, recipe: { mode: 'SKILLS' } }, requestHash: 'a'.repeat(64), args: { roadmapIds: ['roadmap.sql'] } } },
       decisionCount: 1, toolCount: 1, activeUsedMs: 0, leaseToken: 1, workerSlot: 1, leaseUntil: new Date(Date.now() + 60_000),
       segmentStartedAt: null, policyVersion: 'policy-v1', manifestVersion: 'manifest-v1', profileVersion: 'profile-v1', consentVersion: consent };
     const lease = { taskId, ownerId: task.ownerId, leaseToken: 1, workerSlot: 1, writerGeneration: 1 };
@@ -103,6 +115,66 @@ describe('AI Operator task helpers', () => {
     expect(tools.execute).not.toHaveBeenCalled();
     expect(tasks.updateLease).toHaveBeenCalledWith(lease, expect.objectContaining({ status: 'PARTIAL',
       outcome: { reason: 'UNKNOWN_OUTCOME' } }), true);
+  });
+
+  it('offers only executable tools for edit intent and keeps Owner confirmation after preparation', async () => {
+    const taskId = '11111111-1111-4111-8111-111111111111';
+    const planId = '22222222-2222-4222-8222-222222222222';
+    const operationId = '33333333-3333-4333-8333-333333333333';
+    const candidateId = '44444444-4444-4444-8444-444444444444';
+    const sourceRef = `MY_ROADMAP:${planId}`;
+    const title = 'Updated roadmap';
+    const task = { id: taskId, ownerId: 'learner-1', writerGeneration: 1, leaseToken: 1, workerSlot: 1,
+      leaseUntil: new Date(Date.now() + 60_000), expiresAt: new Date(Date.now() + 60_000),
+      metadataExpiresAt: new Date(Date.now() + 60_000), kind: 'EDIT_OWNED_ROADMAP', status: 'RUNNING',
+      executionMode: 'OPERATOR', taskRevision: 1, currentOperationId: null,
+      controls: { ownerControlEpoch: 1, ownerEditOperations: ['RENAME_TITLE'] },
+      payload: { requestId: '55555555-5555-4555-8555-555555555555', kind: 'EDIT_OWNED_ROADMAP',
+        operations: ['RENAME_TITLE'], goal: 'Rename my roadmap', target: { planId, expectedRevision: 3 },
+        consent: { accepted: true, termsVersion: 'terms-v1', profileVersion: 'profile-v1' } },
+      checkpoint: { context: { actorId: 'learner-1', taskId, traceId: 'trace-1', ownerControlEpoch: 1,
+        nextProposalRevision: 1, observedRefs: [sourceRef], observedSkills: {}, observedItems: [], readSkills: [],
+        candidates: {}, editCandidates: {}, observedOwnedRoadmaps: { [planId]: { revision: 3, complete: true,
+          placements: [], privatePlacementOmissions: 0 } } }, observations: [{ name: 'read_owned_roadmap', args: { planId, expectedRevision: 3 },
+        observation: { status: 'data', data: { kind: 'OWNED_ROADMAP_EDIT_TARGET', planId, revision: 3,
+          complete: true, omissions: 0, placements: [] }, sourceRefs: [sourceRef], truncated: false } }] },
+      decisionCount: 0, toolCount: 0, activeUsedMs: 0, segmentStartedAt: null,
+      policyVersion: 'policy-v1', manifestVersion: 'manifest-v1', profileVersion: 'profile-v1', consentVersion: 'terms-v1' };
+    const lease = { taskId, ownerId: task.ownerId, leaseToken: 1, workerSlot: 1, writerGeneration: 1 };
+    const prepared = { operationId, proposalRevision: 1, controlEpoch: 1, commandId: '66666666-6666-4666-8666-666666666666',
+      recipe: { mode: 'RENAME_TITLE', planId, expectedRevision: 3, title }, recipeHash: 'a'.repeat(64),
+      effectiveHash: 'b'.repeat(64), sourceFingerprint: 'c'.repeat(64), documentHash: 'd'.repeat(64), initStateHash: 'e'.repeat(64),
+      preview: { kind: 'EDIT_OWNED_ROADMAP', planId, title, status: 'ACTIVE', revision: 3,
+        operation: { kind: 'RENAME_TITLE', noOp: false, beforeTitle: 'Roadmap', afterTitle: title } } };
+    const tx = { $queryRaw: vi.fn(async () => []), learningOperatorTask: {
+      findUnique: vi.fn(async () => task), update: vi.fn(async () => task),
+    }, learningOperatorOperation: { create: vi.fn(async () => prepared) } };
+    const tasks = { policy: { enabled: true, allowApply: true, providerEnabled: true, version: 'policy-v1',
+      manifestVersion: 'manifest-v1', profileVersion: 'profile-v1', allowedActors: [], maxCalls: 8, maxTools: 12,
+      maxActiveMs: 120_000, maxSlots: 1, provider: { termsVersion: 'terms-v1', profileVersion: 'profile-v1' } },
+      claim: vi.fn().mockResolvedValueOnce(lease).mockResolvedValue(null), get: vi.fn(async () => task),
+      updateLease: vi.fn(async () => undefined), recordCapabilityRequest: vi.fn(async () => undefined),
+      prisma: { learningOperatorOperation: { count: vi.fn(async () => 0) }, learningOperatorUsageAttempt: { count: vi.fn(async () => 0) },
+        $transaction: vi.fn(async work => work(tx as never)) } };
+    let offeredToolNames: string[] = [];
+    const provider = { decide: vi.fn(async (input: { toolSchemas: Record<string, unknown>[] }) => {
+      offeredToolNames = input.toolSchemas.map(tool => String(tool.name));
+      return { decision: { kind: 'tool', name: 'prepare_rename_title', args: { planId, expectedRevision: 3, title } } };
+    }) };
+    const tools = { execute: vi.fn(async (context: { editCandidates: Record<string, typeof prepared> }) => {
+      context.editCandidates[candidateId] = prepared;
+      return { status: 'data', candidateId, sourceRefs: [sourceRef], truncated: false };
+    }) };
+    const boundary = { renewWriter: vi.fn().mockResolvedValue(undefined), revokeWriter: vi.fn().mockResolvedValue(undefined) };
+    const runner = new OperatorRunnerService(tasks as never, tools as never, provider as never, boundary as never, {} as never,
+      async () => undefined);
+
+    await runner.tick();
+
+    expect(offeredToolNames).toEqual(['prepare_rename_title', 'ask_user', 'reply_to_user', 'stop_operator']);
+    expect(tools.execute).toHaveBeenCalledOnce();
+    expect(tx.learningOperatorOperation.create).toHaveBeenCalledOnce();
+    expect(tasks.updateLease).toHaveBeenCalledWith(lease, expect.objectContaining({ status: 'WAITING_CONFIRMATION' }), true);
   });
 
   it('stops before repeating an identical unavailable read', async () => {
@@ -131,6 +203,9 @@ describe('AI Operator task helpers', () => {
     await runner.tick();
 
     expect(provider.decide).toHaveBeenCalledTimes(2);
+    expect(provider.decide.mock.calls[0]?.[0].toolSchemas.map(tool => tool.name)).toEqual([
+      'search_skills', 'read_skill', 'read_item', 'preview_skills', 'present_candidate', 'ask_user', 'reply_to_user', 'stop_operator',
+    ]);
     expect(tools.execute).toHaveBeenCalledOnce();
     expect(tasks.updateLease).toHaveBeenCalledWith(lease, expect.objectContaining({ status: 'PARTIAL',
       outcome: { reason: 'SOURCE_UNAVAILABLE' } }), true);
@@ -395,16 +470,17 @@ describe('AI Operator task helpers', () => {
     expect(tx.learningOperatorOperation.update).toHaveBeenCalledWith({ where: { id: operationId }, data: { status: 'REJECTED' } });
   });
 
-  it('reconciles a cancel that wins at the owner after AI accepted the matching confirmation', async () => {
+  it.each([{ taskStatus: 'APPLY_QUEUED', operationStatus: 'CONFIRMED', taskRevision: 2 },
+    { taskStatus: 'WAITING_CONFIRMATION', operationStatus: 'DRAFT', taskRevision: 4 }])('reconciles an Owner-cancelled fence after local $taskStatus revision advances', async ({ taskStatus, operationStatus, taskRevision }) => {
     const taskId = '11111111-1111-4111-8111-111111111111';
     const operationId = '22222222-2222-4222-8222-222222222222';
     const requestId = '33333333-3333-4333-8333-333333333333';
-    const task = { id: taskId, ownerId: 'learner-1', taskRevision: 2, writerGeneration: 1, kind: 'GOAL_TO_SKILLS',
-      status: 'APPLY_QUEUED', executionMode: 'OPERATOR', expiresAt: new Date(Date.now() + 60_000), acceptedAt: new Date(),
+    const task = { id: taskId, ownerId: 'learner-1', taskRevision, writerGeneration: 1, kind: 'GOAL_TO_SKILLS',
+      status: taskStatus, executionMode: 'OPERATOR', expiresAt: new Date(Date.now() + 60_000), acceptedAt: new Date(),
       metadataExpiresAt: new Date(Date.now() + 60_000), currentOperationId: operationId, controls: { ownerControlEpoch: 4 },
       payload: { goal: 'Learn SQL', messages: [] }, checkpoint: { observations: [] }, decisionCount: 1, toolCount: 1,
       reservedUsdMicros: 0n, actualUsdMicros: 0n };
-    const operation = { id: operationId, taskId, ownerId: task.ownerId, proposalRevision: 1, status: 'CONFIRMED', payload: {}, projection: {} };
+    const operation = { id: operationId, taskId, ownerId: task.ownerId, proposalRevision: 1, status: operationStatus, payload: {}, projection: {} };
     let persisted: Record<string, unknown> | undefined;
     const tx = {
       $queryRaw: vi.fn(async (strings: TemplateStringsArray) => strings.join(' ').includes('ai_runtime_authorities')
@@ -998,6 +1074,34 @@ describe('AI Operator task helpers', () => {
     } };
     expect(project(verifiedTask, verifiedOperation, undefined, false, { certainty: 'UNKNOWN' }, origin).pendingAction)
       .toMatchObject({ state: 'COMPLETED', verification: { status: 'VERIFIED', receiptRef: 'owner-receipt-1', appliedRevision: 4 } });
+  });
+
+  it('projects an exact Owner edit preview and binds its pending action to the same plan revision', () => {
+    const taskId = '11111111-1111-4111-8111-111111111111';
+    const planId = '44444444-4444-4444-8444-444444444444';
+    const operationId = '22222222-2222-4222-8222-222222222222';
+    const task = { id: taskId, ownerId: 'learner-a', requestId: '33333333-3333-4333-8333-333333333333',
+      taskRevision: 4, kind: 'EDIT_OWNED_ROADMAP', status: 'WAITING_CONFIRMATION', executionMode: 'OPERATOR',
+      acceptedAt: new Date(), expiresAt: new Date('2026-11-04T12:00:00.000Z'),
+      payload: { requestId: '33333333-3333-4333-8333-333333333333', kind: 'EDIT_OWNED_ROADMAP',
+        operations: ['RENAME_TITLE'], recipe: { mode: 'RENAME_TITLE', planId, expectedRevision: 3, title: 'Java Backend Platform' },
+        consent: { accepted: true, termsVersion: 'terms-v1', profileVersion: 'profile-v1' } },
+      checkpoint: null, reservedUsdMicros: 0n, actualUsdMicros: 0n, decisionCount: 0, toolCount: 1, outcome: null };
+    const edit = { kind: 'EDIT_OWNED_ROADMAP', planId, title: 'Java Backend Platform', status: 'ACTIVE', revision: 3,
+      operation: { kind: 'RENAME_TITLE', noOp: false, beforeTitle: 'Java Backend', afterTitle: 'Java Backend Platform' } };
+    const operation = { id: operationId, taskId, ownerId: task.ownerId, proposalRevision: 1, status: 'DRAFT', kind: 'EDIT_OWNED_ROADMAP',
+      planId, recipeHash: 'a'.repeat(64), effectiveHash: 'b'.repeat(64), payload: { mode: 'RENAME_TITLE', planId,
+        expectedRevision: 3, title: 'Java Backend Platform' },
+      projection: { title: 'Java Backend Platform', status: 'ACTIVE', revision: 3, edit } };
+    const origin = { conversationId: '55555555-5555-4555-8555-555555555555', turnId: '66666666-6666-4666-8666-666666666666' };
+
+    const view = operatorTaskView(task as never, operation as never, undefined, false, { certainty: 'NOT_SENT' }, origin);
+
+    expect(view.proposal?.edit).toEqual(edit);
+    expect(view.pendingAction).toMatchObject({ operation: 'RENAME_TITLE', planId, expectedRevision: 3,
+      targetRefs: [{ kind: 'MY_ROADMAP', id: planId, revision: 3 }] });
+    expect(() => operatorTaskView(task as never, { ...operation, projection: { ...operation.projection, edit: { ...edit, note: 'private' } } } as never))
+      .toThrow(expect.objectContaining({ code: 'INTEGRITY_FAILURE' }));
   });
 
   it('maps provider transport codes to safe copy without clearing UNKNOWN dispatch certainty', () => {

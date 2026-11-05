@@ -1,3 +1,32 @@
+import { z } from 'zod';
+
+const recoveryId = z.string().uuid();
+const companionRecoveryLocatorSchema = z.object({
+  version: z.literal(1), originTurnId: recoveryId,
+  childTaskId: recoveryId.optional(), nativeCloneTurnId: recoveryId.optional(),
+  operationId: recoveryId.optional(), proposalId: recoveryId.optional(), commandId: recoveryId.optional(),
+  receiptKey: z.string().min(1).max(200).regex(/^[a-zA-Z0-9:._-]+$/u).optional(),
+}).strict();
+export type CompanionRecoveryLocator = z.infer<typeof companionRecoveryLocatorSchema>;
+
+export function readCompanionRecoveryLocator(journal: unknown): CompanionRecoveryLocator | undefined {
+  if (!journal || typeof journal !== 'object' || Array.isArray(journal)) return undefined;
+  const parsed = companionRecoveryLocatorSchema.safeParse((journal as Record<string, unknown>).recoveryLocator);
+  return parsed.success ? parsed.data : undefined;
+}
+
+export function attachCompanionRecoveryLocator<T extends object>(journal: T,
+  locator: CompanionRecoveryLocator): T & { recoveryLocator: CompanionRecoveryLocator } {
+  const parsed = companionRecoveryLocatorSchema.parse(locator);
+  const existing = readCompanionRecoveryLocator(journal);
+  if ('recoveryLocator' in journal && !existing) throw new TypeError('Invalid recovery locator');
+  if (existing && Object.entries(existing).some(([key, value]) =>
+    parsed[key as keyof CompanionRecoveryLocator] !== undefined && parsed[key as keyof CompanionRecoveryLocator] !== value)) {
+    throw new TypeError('Recovery locator cannot be replaced');
+  }
+  return { ...journal, recoveryLocator: { ...existing, ...parsed } };
+}
+
 export type CompanionReadDispatchCertainty = 'NOT_SENT' | 'SENT' | 'UNKNOWN';
 export type CompanionReadPhase = 'DECIDE' | 'INITIAL_ADVANCED' | 'REFINE' | 'SYNTHESIZE';
 
@@ -14,6 +43,7 @@ export type CompanionReadBudgetRequestV2 = {
 };
 
 export type CompanionReadBudgetJournalV2 = {
+  recoveryLocator?: CompanionRecoveryLocator;
   version: 2;
   requestId: string;
   phase: CompanionReadDispatchCertainty;

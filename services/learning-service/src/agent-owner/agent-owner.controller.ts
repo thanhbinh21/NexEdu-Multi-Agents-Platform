@@ -5,6 +5,8 @@ import {
   ownerDispatchResolutionRequestSchema,
   ownerExecuteV2RequestSchema,
   ownerInvalidateRequestSchema,
+  ownerControlAckSchema,
+  operatorTaskControlContextSchema,
   ownerPrepareRequestSchema,
   ownerResolveContextRequestSchema,
   ownerTaskLocatorSchema,
@@ -21,13 +23,49 @@ import { PersonalRoadmapError } from '../roadmap/personal-roadmap-command.js';
 import { operatorError, type TaskActor } from '../learning-operator/operator-task.service.js';
 import { readHeaderValue, type Request, type Response } from '../common/http.js';
 import { AgentOwnerService } from './agent-owner.service.js';
+import { AgentAiClient, createOwnerUserIntent } from '../agent-facade/ai-client.js';
 
 type AgentOwnerRequest = Request & { userIntent?: VerifiedUserIntent };
 
 @Controller('internal/agent-owner')
 @UseGuards(ServiceTokenGuard, InternalGuard)
 export class AgentOwnerController {
+  private readonly ai = new AgentAiClient();
   constructor(private readonly owners: AgentOwnerService) {}
+
+  @Post('tasks/:taskId/companion-cancel') @Header('Cache-Control', 'private, no-store')
+  @ServiceScopes('agent-owner:invalidate') @ServicePurpose('agent-owner:invalidate') @InternalScopes('agent-owner:invalidate')
+  cancelComposedChild(@Param('taskId') taskId: string, @Req() req: AgentOwnerRequest, @Res() res: Response, @Body() raw: unknown) {
+    return this.run(req, res, 200, async () => {
+      const input = z.object({ actorId: z.string().trim().min(1).max(160), parentTurnId: z.string().uuid(), conversationId: z.string().uuid(), requestId: z.string().uuid() }).strict().parse(this.boundedBody(raw));
+      const id = z.string().uuid().parse(taskId);
+      const context = operatorTaskControlContextSchema.parse(await this.ai.request({
+        method: 'GET', path: `/internal/learning-operator/tasks/${id}/control-context`, requestId: input.requestId,
+        purpose: 'ai:operator:use', scope: 'ai:operator:use',
+        actor: { userId: input.actorId, userRole: 'learner', traceId: this.actor(req).traceId },
+      }));
+      if (context.taskId !== id || context.compositionBinding?.parentTurnId !== input.parentTurnId
+        || context.compositionBinding.conversationId !== input.conversationId) throw operatorError('FORBIDDEN', 403);
+      const prior = await this.owners.findCancellationReceipt({ userId: input.actorId, userRole: 'learner', traceId: this.actor(req).traceId }, id, input.requestId);
+      if (prior) return prior;
+      const invalidation = ownerInvalidateRequestSchema.parse({ taskId: id, requestId: input.requestId,
+        expectedTaskRevision: context.revision, controlEpoch: context.ownerControlEpoch, action: 'CANCEL',
+        ...(context.operationId && context.proposalRevision ? { operationId: context.operationId, proposalRevision: context.proposalRevision } : {}) });
+      const intent = createOwnerUserIntent(input.actorId, id, input.requestId, 'agent-owner:invalidate', `/internal/agent-owner/tasks/${id}/invalidate`, invalidation);
+      let ownerAck;
+      try { ownerAck = ownerControlAckSchema.parse(await this.owners.invalidate(intent, invalidation)); }
+      catch (error) {
+        if (!(error instanceof PersonalRoadmapError) || error.code !== 'REQUEST_MISMATCH') throw error;
+        const replay = await this.owners.findCancellationReceipt({ userId: input.actorId, userRole: 'learner', traceId: this.actor(req).traceId }, id, input.requestId);
+        if (!replay) throw error;
+        return replay;
+      }
+      if (ownerAck.taskId !== id || ownerAck.requestId !== input.requestId || ownerAck.action !== 'CANCEL'
+        || ownerAck.expectedTaskRevision !== context.revision
+        || ownerAck.controlEpoch !== (ownerAck.status === 'COMMITTED' ? context.ownerControlEpoch : context.ownerControlEpoch + 1)) throw operatorError('STALE_TASK', 409);
+      return { ownerAck, invalidation };
+    });
+  }
 
   private actor(req: AgentOwnerRequest) { return { traceId: readHeaderValue(req.headers['x-trace-id']) }; }
   private intent(req: AgentOwnerRequest): VerifiedUserIntent {
@@ -179,6 +217,16 @@ export class AgentOwnerController {
     const input = z.object({ actorId: z.string().min(1).max(120), roadmapId: z.string().uuid(), query: agentRoadmapDetailQueryV1Schema.optional() }).strict().parse(this.boundedBody(raw));
     const actor: TaskActor = { userId: input.actorId, userRole: 'learner', traceId: readHeaderValue(req.headers['x-trace-id']) };
     return this.run(req, res, 200, () => this.owners.getRoadmapDetail(actor, input.roadmapId, input.query));
+  }
+
+  @Post('roadmap-proposals/:turnId/read') @Header('Cache-Control', 'private, no-store')
+  @ServiceScopes('agent-owner:context') @ServicePurpose('agent-owner:context') @InternalScopes('agent-owner:context')
+  readRoadmapProposal(@Param('turnId') turnId: string, @Req() req: AgentOwnerRequest, @Res() res: Response, @Body() raw: unknown) {
+    return this.run(req, res, 200, () => {
+      const input = z.object({ actorId: z.string().min(1).max(120) }).strict().parse(this.boundedBody(raw));
+      const actor: TaskActor = { userId: input.actorId, userRole: 'learner', traceId: readHeaderValue(req.headers['x-trace-id']) };
+      return this.owners.findCloneProposalForTurn(actor, z.string().uuid().parse(turnId));
+    });
   }
 
   @Post('roadmap-proposals/:turnId/cancel') @Header('Cache-Control', 'private, no-store')

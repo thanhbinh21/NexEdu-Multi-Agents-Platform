@@ -155,6 +155,25 @@ function companionReadRequest(): AiCapabilityRequest {
   };
 }
 
+function operatorOwnedEditRequest(): AiCapabilityRequest {
+  const requestId = randomUUID();
+  const taskId = randomUUID();
+  const planId = randomUUID();
+  const ownerRef = `MY_ROADMAP:${planId}`;
+  const input = { reviewedGoal: 'Remove the Docker placement', policyVersion: 'policy-v1', sourceRefs: [ownerRef],
+    toolSchemas: [{ name: 'prepare_remove_placements' }, { name: 'ask_user' },
+      { name: 'reply_to_user' }, { name: 'stop_operator' }],
+    checkpoint: { skills: [], observations: [{ name: 'read_owned_roadmap', args: { planId, expectedRevision: 7 },
+      observation: { status: 'data', sourceRefs: [ownerRef], truncated: false, data: { kind: 'OWNED_ROADMAP_EDIT_TARGET',
+        planId, revision: 7, complete: true, omissions: 0, placements: [{ placementId: randomUUID(), itemId: randomUUID(),
+          itemTitle: 'Docker', groupId: randomUUID(), groupTitle: 'Containers', order: 2 }] } } }] } };
+  return { requestId, purpose: 'operator-decision', resource: { kind: 'OPERATOR_TASK', id: taskId, revision: 1 },
+    provenance: { source: 'SYSTEM', actorId: 'learner-1', requestId, taskId }, inputHash: serviceBodyHash(input),
+    inputSchema: 'operator.decision.v1', dataPolicy: 'OWNER_SCOPED_READ',
+    consent: { accepted: true, termsVersion: 'terms-v1', profileVersion: 'profile-v1' }, input,
+    options: { maxOutputTokens: 128 }, deadlineAt: new Date(Date.now() + 30_000).toISOString() };
+}
+
 function profile(projectId: string) {
   return { capability: 'creator-metadata', enabled: true, configured: true, provider: 'gemini',
     model: 'gemini-3.5-flash-lite', projectId, apiKey: `not-a-real-key-${projectId}`, routeVersion: 'route-test',
@@ -500,16 +519,24 @@ describe('central AI capability requests', () => {
     await service.submitCapability('course-service', body, ['ai:metadata:generate']);
     const settled = await service.getUsageProjection('course-service', body.requestId);
     expect(settled.generateDispatchState).toBe('SENT');
+    expect(settled.physicalPhases).toEqual(expect.arrayContaining([
+      expect.objectContaining({ phase: 'COUNT_TOKENS', state: 'SENT' }),
+      expect.objectContaining({ phase: 'GENERATE', state: 'SENT' }),
+    ]));
 
     const generate = attempts.find(attempt => attempt.phase === 'GENERATE')!;
     generate.dispatchState = 'UNKNOWN';
     expect((await service.getUsageProjection('course-service', body.requestId)).generateDispatchState).toBe('UNKNOWN');
+    expect((await service.getUsageProjection('course-service', body.requestId)).physicalPhases)
+      .toContainEqual({ attemptId: generate.attemptId, phase: 'GENERATE', state: 'UNKNOWN' });
 
     generate.dispatchState = 'NOT_SENT';
     expect((await service.getUsageProjection('course-service', body.requestId)).generateDispatchState).toBe('NOT_SENT');
 
     generate.dispatchState = 'RESERVED';
     expect((await service.getUsageProjection('course-service', body.requestId)).generateDispatchState).toBe('NOT_SENT');
+    expect((await service.getUsageProjection('course-service', body.requestId)).physicalPhases)
+      .not.toEqual(expect.arrayContaining([expect.objectContaining({ phase: 'GENERATE' })]));
     expect(requests).toHaveLength(1);
   });
 
@@ -713,22 +740,25 @@ describe('central AI capability requests', () => {
     expect(attempts.map(({ phase, dispatchState }) => [phase, dispatchState])).toEqual([['COUNT_TOKENS', 'UNKNOWN'], ['GENERATE', 'NOT_SENT']]);
   });
 
-  it('keeps safe provider schema paths in internal diagnostics only', async () => {
+  it.each(['COUNT_TOKENS', 'GENERATE'] as const)('keeps safe provider schema paths in internal diagnostics only (%s)', async phase => {
     const safePath = 'tools[0].functionDeclarations[0].parameters.properties.calls';
-    const { service, attempts, transport } = setup({ countTokens: async () => {
-      throw new GeminiProviderError('COUNT_TOKENS', 400, undefined, 'BAD_REQUEST', 'INVALID_ARGUMENT', [safePath]);
-    } });
+    const failure = async () => { throw new GeminiProviderError(phase, 400, undefined, 'BAD_REQUEST', 'INVALID_ARGUMENT', [safePath], 'SCHEMA_FIELD_SEMANTICS'); };
+    const { service, attempts, transport } = setup(phase === 'COUNT_TOKENS' ? { countTokens: failure } : { generate: failure });
     const body = request();
     const result = await service.submitCapability('course-service', body, ['ai:metadata:generate']);
     const projection = await service.getUsageProjection('course-service', body.requestId);
 
     expect(result.status).toBe('FAILED');
     expect(result.harness?.dispatchCertainty).toBe('UNKNOWN');
-    expect(transport.generate).not.toHaveBeenCalled();
-    expect(attempts[0]).toMatchObject({ dispatchState: 'UNKNOWN', outcome: `COUNT_TOKENS_BAD_REQUEST_400|FIELDS=${safePath}` });
-    expect(projection.providerFailure).toMatchObject({ phase: 'COUNT_TOKENS', category: 'BAD_REQUEST', providerStatus: 400 });
+    if (phase === 'COUNT_TOKENS') expect(transport.generate).not.toHaveBeenCalled();
+    else expect(transport.generate).toHaveBeenCalledOnce();
+    expect(attempts.find(attempt => attempt.phase === phase)).toMatchObject({ dispatchState: 'UNKNOWN',
+      outcome: `${phase}_BAD_REQUEST_400|FIELDS=${safePath}|DIAG=SCHEMA_FIELD_SEMANTICS` });
+    expect(projection.providerFailure).toMatchObject({ phase, category: 'BAD_REQUEST', providerStatus: 400 });
     expect(JSON.stringify(projection)).not.toContain('functionDeclarations');
+    expect(JSON.stringify(projection)).not.toContain('SCHEMA_FIELD_SEMANTICS');
     expect(JSON.stringify(result)).not.toContain('functionDeclarations');
+    expect(JSON.stringify(result)).not.toContain('SCHEMA_FIELD_SEMANTICS');
   });
 
   it('classifies a received COUNT_TOKENS quota rejection without retrying or refunding its reservation', async () => {
@@ -855,6 +885,31 @@ describe('central AI capability requests', () => {
     expect(attempts).toHaveLength(2);
     expect(transport.countTokens).toHaveBeenCalledTimes(1);
     expect(transport.generate).toHaveBeenCalledTimes(1);
+  });
+
+  it('admits only the exact actor-bound Operator edit projection and rejects incomplete placement writes', () => {
+    const service = setup().service as any;
+    const valid = operatorOwnedEditRequest();
+    expect(() => service.assertDataPolicy('ai-service', valid)).not.toThrow();
+
+    const unexecutablePresentation = structuredClone(valid) as any;
+    unexecutablePresentation.input.toolSchemas.splice(1, 0, { name: 'present_candidate' });
+    unexecutablePresentation.inputHash = serviceBodyHash(unexecutablePresentation.input);
+    expect(() => service.assertDataPolicy('ai-service', unexecutablePresentation)).toThrow(expect.objectContaining({ code: 'FORBIDDEN' }));
+
+    expect(() => service.assertDataPolicy('ai-service', { ...valid, dataPolicy: 'GENERAL' }))
+      .toThrow(expect.objectContaining({ code: 'FORBIDDEN' }));
+    const privatePlacement = structuredClone(valid) as any;
+    privatePlacement.input.checkpoint.observations[0].observation.data.placements[0].privateNote = 'must not reach the provider';
+    privatePlacement.inputHash = serviceBodyHash(privatePlacement.input);
+    expect(() => service.assertDataPolicy('ai-service', privatePlacement)).toThrow(expect.objectContaining({ code: 'FORBIDDEN' }));
+
+    const incomplete = structuredClone(valid) as any;
+    incomplete.input.checkpoint.observations[0].observation.truncated = true;
+    incomplete.input.checkpoint.observations[0].observation.data.complete = false;
+    incomplete.input.checkpoint.observations[0].observation.data.omissions = 1;
+    incomplete.inputHash = serviceBodyHash(incomplete.input);
+    expect(() => service.assertDataPolicy('ai-service', incomplete)).toThrow(expect.objectContaining({ code: 'FORBIDDEN' }));
   });
 
   it('R01: initializes a verified cutover pool baseline in the durable authority checkpoint', async () => {

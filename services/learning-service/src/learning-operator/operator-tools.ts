@@ -133,7 +133,8 @@ export class OperatorTools {
     if (call.name === 'search_skills') return this.search(ctx, call);
     if (call.name === 'read_skill') return this.readSkill(ctx, call);
     if (call.name === 'read_item') return this.readItem(ctx, call);
-    return this.preview(ctx, call);
+    if (call.name === 'preview_skills') return this.preview(ctx, call);
+    return observation('denied', undefined, [], { reason: 'OUTSIDE_SCOPE' });
   }
 
   private async search(ctx: OperatorToolContext, call: Extract<ToolCall, { name: 'search_skills' }>): Promise<OperatorObservation> {

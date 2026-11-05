@@ -108,6 +108,62 @@ describe('resolvePriorReadView', () => {
     expect(idOnly).toEqual({ kind: 'NOT_APPLICABLE' });
   });
 
+  it('prefers explicit Vietnamese candidate titles over incidental ordinal wording', async () => {
+    const candidates = [
+      { id: 'roadmap.python', type: 'PUBLIC_ROADMAP' as const, scope: 'PUBLIC' as const, kind: 'SKILL_BASED' as const,
+        title: 'Python', status: 'SUPPORTED' as const, revisionOrFingerprint: 1, matchedItems: [] },
+      { id: 'roadmap.data-engineer', type: 'PUBLIC_ROADMAP' as const, scope: 'PUBLIC' as const, kind: 'ROLE_BASED' as const,
+        title: 'Kỹ sư Dữ liệu', status: 'SUPPORTED' as const, revisionOrFingerprint: 1, matchedItems: [] },
+      { id: 'roadmap.java', type: 'PUBLIC_ROADMAP' as const, scope: 'PUBLIC' as const, kind: 'ROLE_BASED' as const,
+        title: 'Java', status: 'SUPPORTED' as const, revisionOrFingerprint: 1, matchedItems: [] },
+      { id: 'roadmap.django', type: 'PUBLIC_ROADMAP' as const, scope: 'PUBLIC' as const, kind: 'SKILL_BASED' as const,
+        title: 'Django', status: 'SUPPORTED' as const, revisionOrFingerprint: 1, matchedItems: [] },
+      { id: 'roadmap.react', type: 'PUBLIC_ROADMAP' as const, scope: 'PUBLIC' as const, kind: 'ROLE_BASED' as const,
+        title: 'React', status: 'SUPPORTED' as const, revisionOrFingerprint: 1, matchedItems: [] },
+      { id: 'roadmap.node', type: 'PUBLIC_ROADMAP' as const, scope: 'PUBLIC' as const, kind: 'ROLE_BASED' as const,
+        title: 'Node', status: 'SUPPORTED' as const, revisionOrFingerprint: 1, matchedItems: [] },
+      { id: 'roadmap.go', type: 'PUBLIC_ROADMAP' as const, scope: 'PUBLIC' as const, kind: 'ROLE_BASED' as const,
+        title: 'Go', status: 'SUPPORTED' as const, revisionOrFingerprint: 1, matchedItems: [] },
+    ];
+    const vietnameseView = { ...view, candidates };
+    const result = await resolvePriorReadView({
+      text: 'So sánh hai lộ trình "Python" và "Kỹ sư Dữ liệu" trong kết quả vừa hiển thị. Giải thích phạm vi và thứ tự học phù hợp; chưa tạo hoặc thay đổi dữ liệu.',
+      actorId, conversationId, priorTurns: [{ actorId, conversationId, readView: vietnameseView, searchArgs: { query: 'Python', limit: 10 } }],
+      revalidate: async () => true,
+    });
+
+    expect(result).toMatchObject({ kind: 'RESOLVED', selectedRefs: [
+      { kind: 'SKILL_ROADMAP', id: 'roadmap.python' },
+      { kind: 'PUBLIC_ROADMAP', id: 'roadmap.data-engineer' },
+    ] });
+  });
+
+  it('asks for clarification when candidate titles are identical', async () => {
+    const duplicateView = { ...view, candidates: [
+      { ...view.candidates[0]!, id: 'roadmap.python', title: 'Python' },
+      { ...view.candidates[1]!, id: 'roadmap.python.advanced', title: 'Python' },
+    ] };
+    const revalidate = vi.fn(async () => true);
+    const result = await resolvePriorReadView({ text: 'Tell me about Python', actorId, conversationId,
+      priorTurns: [{ actorId, conversationId, readView: duplicateView, searchArgs: args }], revalidate });
+
+    expect(result).toEqual({ kind: 'UNRESOLVED' });
+    expect(revalidate).not.toHaveBeenCalled();
+  });
+
+  it('asks for clarification when a matched title overlaps another matched title', async () => {
+    const overlapView = { ...view, candidates: [
+      { ...view.candidates[0]!, id: 'roadmap.python', title: 'Python' },
+      { ...view.candidates[1]!, id: 'roadmap.advanced-python', title: 'Advanced Python' },
+    ] };
+    const revalidate = vi.fn(async () => true);
+    const result = await resolvePriorReadView({ text: 'Tell me about Advanced Python', actorId, conversationId,
+      priorTurns: [{ actorId, conversationId, readView: overlapView, searchArgs: args }], revalidate });
+
+    expect(result).toEqual({ kind: 'UNRESOLVED' });
+    expect(revalidate).not.toHaveBeenCalled();
+  });
+
   it('reports recognized follow-ups without a same-owner prior view as unresolved and ignores unrelated text', async () => {
     const noPrior = await resolvePriorReadView({ text: 'Tell me about the second roadmap', actorId, conversationId,
       priorTurns: [{ actorId: 'learner-2', conversationId, readView: view, searchArgs: args }], revalidate: async () => true });

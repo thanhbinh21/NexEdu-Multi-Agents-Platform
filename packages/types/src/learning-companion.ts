@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { aiHarnessProjectionSchema, aiPendingActionV1Schema } from './ai-harness.js';
+import { aiHarnessProjectionSchema, aiHarnessStateSchema, aiPendingActionV1Schema } from './ai-harness.js';
 import { companionReadCallsV1Schema } from './companion-read-contract.js';
 
 export const COMPANION_BOUNDS = {
@@ -150,6 +150,205 @@ export const companionReadViewV1Schema = z.object({
 });
 export type CompanionReadViewV1 = z.infer<typeof companionReadViewV1Schema>;
 
+const compositionBudgetSchema = z.object({
+  generationSlotsReserved: z.number().int().min(0).max(8),
+  generationsUsed: z.number().int().min(0).max(8),
+  countTokensDispatched: z.number().int().min(0).max(24),
+  generationUnknown: z.number().int().min(0).max(8),
+  readsUsed: z.number().int().min(0).max(8),
+  toolsUsed: z.number().int().min(0).max(12),
+  activeUsedMs: z.number().int().min(0).max(120_000),
+}).strict().superRefine((budget, context) => {
+  if (budget.generationsUsed > budget.generationSlotsReserved) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['generationSlotsReserved'], message: 'Generation dispatch requires a reserved slot' });
+  }
+  if (budget.generationUnknown > budget.generationsUsed) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['generationUnknown'], message: 'Unknown generations must have been dispatched' });
+  }
+});
+
+const compositionStepV1Schema = z.object({
+  id: boundedNonblank(64),
+  kind: z.enum(['READ', 'CHOOSE', 'PREPARE', 'AWAIT_CONFIRMATION', 'VERIFY', 'REPORT']),
+  state: aiHarnessStateSchema,
+  dependsOn: boundedNonblank(64).optional(),
+  observationRefs: z.array(boundedNonblank(200)).max(20),
+  selectedRefs: z.array(companionReadEntityRefV1Schema).max(2),
+  actionRef: aiPendingActionV1Schema.optional(),
+}).strict();
+
+const compositionRequestRefV1Schema = z.object({
+  turnId: uuid,
+  requestId: uuid,
+  phase: z.enum(['DECIDE', 'INITIAL_ADVANCED', 'REFINE', 'SYNTHESIZE']),
+  dispatchState: z.enum(['NOT_SENT', 'SENT', 'UNKNOWN']),
+}).strict();
+
+const compositionProviderUsageRefV1Schema = z.object({
+  attemptId: uuid,
+  phase: z.enum(['COUNT_TOKENS', 'GENERATE']),
+  state: z.enum(['SENT', 'UNKNOWN']),
+}).strict();
+
+const composedAppendDestinationV1Schema = z.object({ kind: z.literal('APPEND'), planId: uuid, expectedRevision: positiveRevision }).strict();
+
+const compositionSelectionV1Schema = z.object({
+  operation: z.enum(['CLONE', 'CREATE', 'APPEND']),
+  ref: companionReadEntityRefV1Schema,
+  sourceFingerprint: contentHash,
+  destination: composedAppendDestinationV1Schema.optional(),
+}).strict().superRefine((selection, context) => {
+  if (selection.operation === 'APPEND' && (!selection.destination || selection.ref.kind !== 'SKILL_ROADMAP')) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['destination'], message: 'APPEND requires a Skill and exact destination' });
+  }
+  if (selection.operation !== 'APPEND' && selection.destination) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['destination'], message: 'Only APPEND has an existing destination' });
+  }
+});
+export type AgentCompositionSelectionV1 = z.infer<typeof compositionSelectionV1Schema>;
+
+const compositionChildUsageRefV1Schema = z.object({
+  taskId: uuid,
+  attemptId: uuid,
+  phase: boundedNonblank(64),
+  dispatchState: z.enum(['NOT_SENT', 'SENT', 'UNKNOWN']),
+}).strict();
+
+export const agentCompositionV1Schema = z.object({
+  version: z.literal(1),
+  id: uuid,
+  revision: positiveRevision,
+  status: aiHarnessStateSchema,
+  origin: z.object({ conversationId: uuid, turnId: uuid, conversationRevision: positiveRevision }).strict(),
+  displayedSetFingerprint: contentHash.optional(),
+  selection: compositionSelectionV1Schema.optional(),
+  selectionReceipt: z.object({ requestId: uuid, requestHash: contentHash, phase: z.enum(['REVALIDATING', 'VALIDATED', 'SELECTED']) }).strict().optional(),
+  activeStartedAt: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+  steps: z.array(compositionStepV1Schema).min(1).max(6),
+  budget: compositionBudgetSchema,
+  requestRefs: z.array(compositionRequestRefV1Schema).max(24),
+  providerUsageRefs: z.array(compositionProviderUsageRefV1Schema).max(48),
+  providerUsageReconciled: z.boolean(),
+  readCallIds: z.array(uuid).max(8),
+  toolCallIds: z.array(uuid).max(12),
+  childUsageRefs: z.array(compositionChildUsageRefV1Schema).max(24),
+  childUsage: z.object({ taskId: uuid, used: z.object({ generationSlots: z.number().int().min(0).max(8),
+    readSlots: z.number().int().min(0).max(8), toolSlots: z.number().int().min(0).max(12), activeMs: z.number().int().min(0).max(120_000) }).strict() }).strict().optional(),
+}).strict().superRefine((composition, context) => {
+  if (composition.id !== composition.origin.turnId) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['origin', 'turnId'], message: 'Composition id must be its originating turn' });
+  }
+  const stepIds = new Set<string>();
+  composition.steps.forEach((step, index) => {
+    if (stepIds.has(step.id)) context.addIssue({ code: z.ZodIssueCode.custom, path: ['steps', index, 'id'], message: 'Step ids must be unique' });
+    if (step.dependsOn !== undefined && !stepIds.has(step.dependsOn)) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['steps', index, 'dependsOn'], message: 'A step may depend only on an earlier step' });
+    }
+    stepIds.add(step.id);
+  });
+  const requestKeys = composition.requestRefs.map(({ turnId, requestId, phase }) => `${turnId}:${requestId}:${phase}`);
+  if (new Set(requestKeys).size !== requestKeys.length) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['requestRefs'], message: 'Composition request refs must be unique' });
+  }
+  if (new Set(composition.readCallIds).size !== composition.readCallIds.length) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['readCallIds'], message: 'Composition READ refs must be unique' });
+  }
+  const providerKeys = composition.providerUsageRefs.map(({ attemptId, phase }) => `${attemptId}:${phase}`);
+  if (new Set(providerKeys).size !== providerKeys.length) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['providerUsageRefs'], message: 'Composition provider usage refs must be unique' });
+  }
+  if (new Set(composition.toolCallIds).size !== composition.toolCallIds.length) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['toolCallIds'], message: 'Composition tool refs must be unique' });
+  }
+  const childKeys = composition.childUsageRefs.map(({ taskId, attemptId, phase }) => `${taskId}:${attemptId}:${phase}`);
+  if (new Set(childKeys).size !== childKeys.length) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['childUsageRefs'], message: 'Composition child usage refs must be unique' });
+  }
+});
+export type AgentCompositionV1 = z.infer<typeof agentCompositionV1Schema>;
+
+export const companionCompositionProgressV1Schema = z.object({
+  version: z.literal(1),
+  id: uuid,
+  revision: positiveRevision,
+  status: aiHarnessStateSchema,
+  origin: z.object({ conversationId: uuid, turnId: uuid, conversationRevision: positiveRevision }).strict(),
+  displayedSetFingerprint: contentHash.optional(),
+  selection: compositionSelectionV1Schema.optional(),
+  steps: z.array(z.object({
+    id: boundedNonblank(64),
+    kind: z.enum(['READ', 'CHOOSE', 'PREPARE', 'AWAIT_CONFIRMATION', 'VERIFY', 'REPORT']),
+    state: aiHarnessStateSchema,
+    dependsOn: boundedNonblank(64).optional(),
+  }).strict()).min(1).max(6),
+}).strict().superRefine((composition, context) => {
+  if (composition.id !== composition.origin.turnId) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['origin', 'turnId'], message: 'Composition id must be its originating turn' });
+  }
+});
+export type CompanionCompositionProgressV1 = z.infer<typeof companionCompositionProgressV1Schema>;
+
+export const companionCompositionRefV1Schema = z.object({ turnId: uuid, revision: positiveRevision }).strict();
+export type CompanionCompositionRefV1 = z.infer<typeof companionCompositionRefV1Schema>;
+
+const composedActionSelectionV1Schema = z.object({
+  originTurnId: uuid,
+  expectedTurnRevision: positiveRevision,
+  compositionRevision: positiveRevision,
+  displayedSetFingerprint: contentHash,
+  ref: companionReadEntityRefV1Schema,
+}).strict();
+
+const preparedComposedOperatorConsentSchema = consentSchema;
+
+export const selectComposedActionV1Schema = requestBody(z.object({
+  action: z.literal('SELECT_COMPOSED_ACTION'),
+  requestId: uuid,
+  expectedRevision: positiveRevision,
+  selection: composedActionSelectionV1Schema,
+  operation: z.enum(['CLONE', 'CREATE', 'APPEND']),
+  operatorConsent: preparedComposedOperatorConsentSchema.optional(),
+  destination: composedAppendDestinationV1Schema.optional(),
+}).strict().superRefine((request, context) => {
+  if (request.operation === 'CLONE') {
+    if (request.operatorConsent || request.destination) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['operation'], message: 'CLONE does not use Operator consent or destination' });
+    }
+    if (request.selection.ref.kind === 'MY_ROADMAP' || request.selection.ref.kind === 'ITEM') {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['selection', 'ref'], message: 'CLONE requires an exact public Roadmap' });
+    }
+  }
+  if (request.operation === 'CREATE' && (!request.operatorConsent || request.destination)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['operatorConsent'], message: 'CREATE requires consent and no existing target' });
+  }
+  if (request.operation === 'APPEND' && (!request.operatorConsent || !request.destination)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['destination'], message: 'APPEND requires consent and an exact target' });
+  }
+  if (request.operation === 'APPEND' && request.selection.ref.kind !== 'SKILL_ROADMAP') {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['selection', 'ref'], message: 'APPEND requires an exact Skill Roadmap' });
+  }
+}));
+export type SelectComposedActionV1 = z.infer<typeof selectComposedActionV1Schema>;
+
+const preparedComposedOperatorAdmissionV1Schema = z.object({
+  actorId: boundedNonblank(160),
+  conversationId: uuid,
+  turnId: uuid,
+  requestId: uuid,
+  taskId: uuid,
+  taskRequestHash: contentHash,
+  consent: preparedComposedOperatorConsentSchema,
+}).strict();
+
+export const selectComposedActionResultV1Schema = z.object({
+  composition: companionCompositionProgressV1Schema,
+  action: z.discriminatedUnion('lane', [
+    z.object({ lane: z.literal('NATIVE_CLONE'), originatingTurnId: uuid, sourceRoadmapId: catalogId, sourceFingerprint: contentHash }).strict(),
+    z.object({ lane: z.literal('OPERATOR'), prepared: preparedComposedOperatorAdmissionV1Schema }).strict(),
+  ]),
+}).strict();
+export type SelectComposedActionResultV1 = z.infer<typeof selectComposedActionResultV1Schema>;
+
 export const companionContextSnapshotSchema = z.object({
   ref: companionContextRefSchema,
   contentHash,
@@ -200,6 +399,7 @@ export const createCompanionRoadmapActionRequestSchema = requestBody(z.object({
   requestId: uuid,
   expectedRevision: positiveRevision,
   goal: boundedText,
+  append: z.object({ planId: uuid, expectedRevision: positiveRevision, skillRoadmapId: catalogId }).strict().optional(),
   operatorConsent: z.object({
     termsVersion: z.string().trim().min(1).max(100),
     profileVersion: z.string().trim().min(1).max(100),
@@ -222,6 +422,7 @@ export type RecoverCompanionRoadmapActionRequest = z.infer<typeof recoverCompani
 export const companionRoadmapActionRequestSchema = z.union([
   createCompanionRoadmapActionRequestSchema,
   recoverCompanionRoadmapActionRequestSchema,
+  selectComposedActionV1Schema,
 ]);
 export type CompanionRoadmapActionRequest = z.infer<typeof companionRoadmapActionRequestSchema>;
 
@@ -637,6 +838,8 @@ export const companionTurnViewSchema = z.object({
       accepted: z.literal(true),
     }).strict().optional(),
   }).strict().optional(),
+  composition: companionCompositionProgressV1Schema.optional(),
+  compositionRef: companionCompositionRefV1Schema.optional(),
   imageRefs: z.array(z.object({
     attachmentId: uuid,
     filename: boundedNonblank(120).optional(),

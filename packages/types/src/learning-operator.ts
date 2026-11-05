@@ -1,11 +1,12 @@
 import { z } from 'zod';
-import type { PersonalRoadmapDocument } from './personal-roadmap.js';
+import type { PersonalRoadmapDocument, PersonalRoadmapEditPreviewV1 } from './personal-roadmap.js';
+import { ownerEditOperationV1Schema, ownerEditRecipeInputV1Schema } from './owner-edit.js';
 import { aiHarnessReasonSchema, type AiHarnessObservation, type AiHarnessProjection, type AiPendingActionV1 } from './ai-harness.js';
 
 export const operatorReasonSchema = aiHarnessReasonSchema;
 export type OperatorReason = z.infer<typeof operatorReasonSchema>;
 
-export const operatorTaskKindSchema = z.enum(['GOAL_TO_SKILLS', 'ARCHIVE_CREATED_PLAN']);
+export const operatorTaskKindSchema = z.enum(['GOAL_TO_SKILLS', 'ARCHIVE_CREATED_PLAN', 'EDIT_OWNED_ROADMAP']);
 export type OperatorTaskKind = z.infer<typeof operatorTaskKindSchema>;
 export const operatorExecutionModeSchema = z.enum(['OPERATOR', 'DETERMINISTIC', 'AI_WORKFLOW']);
 export type OperatorExecutionMode = z.infer<typeof operatorExecutionModeSchema>;
@@ -17,6 +18,12 @@ export type OperatorTaskStatus = z.infer<typeof operatorTaskStatusSchema>;
 export const operatorOperationStatusSchema = z.enum(['DRAFT', 'CONFIRMED', 'APPLYING', 'COMMITTED', 'UNKNOWN', 'REJECTED', 'REVOKED']);
 export type OperatorOperationStatus = z.infer<typeof operatorOperationStatusSchema>;
 
+export const operatorTaskControlContextSchema = z.object({
+  taskId: z.string().uuid(), revision: z.number().int().positive(), status: z.string(), ownerControlEpoch: z.number().int().positive(),
+  operationId: z.string().uuid().nullable(), proposalRevision: z.number().int().positive().nullable(), operationStatus: z.string().nullable(),
+  compositionBinding: z.object({ parentTurnId: z.string().uuid(), conversationId: z.string().uuid() }).strict().optional(),
+}).strict();
+
 const uuid = z.string().uuid();
 const safeCatalogId = z.string().regex(/^(?!__proto__$|constructor$|prototype$)[a-z0-9][a-z0-9._-]{1,119}$/u).max(120);
 const hash = z.string().regex(/^[a-f0-9]{64}$/u);
@@ -25,6 +32,13 @@ export const searchSkillsArgsSchema = z.object({ query: z.string().trim().min(2)
 export const readSkillArgsSchema = z.object({ roadmapId: safeCatalogId, page: z.number().int().min(1).optional(), limit: z.number().int().min(1).max(8).optional() }).strict();
 export const readItemArgsSchema = z.object({ itemId: safeCatalogId }).strict();
 export const previewSkillsArgsSchema = z.object({ roadmapIds: z.array(safeCatalogId).min(1).max(3).refine(ids => new Set(ids).size === ids.length), title: z.string().trim().min(1).max(200).optional() }).strict();
+const editPlan = { planId: uuid, expectedRevision: z.number().int().min(1).max(2_147_483_647) };
+export const prepareRemovePlacementsArgsSchema = z.object({ ...editPlan,
+  placementIds: z.array(z.string().min(1).max(160)).min(1).max(20).refine(ids => new Set(ids).size === ids.length) }).strict();
+export const prepareRenameTitleArgsSchema = z.object({ ...editPlan,
+  title: z.string().trim().min(1).max(200).refine(value => !/[\u0000-\u001f\u007f-\u009f]/u.test(value)) }).strict();
+export const prepareReorderPlacementsArgsSchema = z.object({ ...editPlan, groupId: z.string().min(1).max(160),
+  placementIdsInOrder: z.array(z.string().min(1).max(160)).min(1).max(500).refine(ids => new Set(ids).size === ids.length) }).strict();
 
 export const operatorReasonClaimSchema = z.object({ text: z.string().trim().min(1).max(500), sourceRefs: z.array(z.string().min(1).max(200)).min(1).max(20), locators: z.array(z.string().min(1).max(200)).max(20).optional() }).strict();
 export type OperatorReasonClaim = z.infer<typeof operatorReasonClaimSchema>;
@@ -33,6 +47,9 @@ export const operatorDecisionSchema = z.union([
   z.object({ kind: z.literal('tool'), name: z.literal('read_skill'), args: readSkillArgsSchema }).strict(),
   z.object({ kind: z.literal('tool'), name: z.literal('read_item'), args: readItemArgsSchema }).strict(),
   z.object({ kind: z.literal('tool'), name: z.literal('preview_skills'), args: previewSkillsArgsSchema }).strict(),
+  z.object({ kind: z.literal('tool'), name: z.literal('prepare_remove_placements'), args: prepareRemovePlacementsArgsSchema }).strict(),
+  z.object({ kind: z.literal('tool'), name: z.literal('prepare_rename_title'), args: prepareRenameTitleArgsSchema }).strict(),
+  z.object({ kind: z.literal('tool'), name: z.literal('prepare_reorder_placements'), args: prepareReorderPlacementsArgsSchema }).strict(),
   z.object({ kind: z.literal('present'), candidateId: z.string().min(1).max(200), reasonClaims: z.array(operatorReasonClaimSchema).max(20) }).strict(),
   z.object({ kind: z.literal('ask'), question: z.string().trim().min(1).max(500) }).strict(),
   z.object({ kind: z.literal('reply'), text: z.string().trim().min(1).max(1000) }).strict(),
@@ -44,15 +61,29 @@ export const operatorToolCallSchema = z.union([
   z.object({ name: z.literal('read_skill'), args: readSkillArgsSchema }).strict(),
   z.object({ name: z.literal('read_item'), args: readItemArgsSchema }).strict(),
   z.object({ name: z.literal('preview_skills'), args: previewSkillsArgsSchema }).strict(),
+  z.object({ name: z.literal('prepare_remove_placements'), args: prepareRemovePlacementsArgsSchema }).strict(),
+  z.object({ name: z.literal('prepare_rename_title'), args: prepareRenameTitleArgsSchema }).strict(),
+  z.object({ name: z.literal('prepare_reorder_placements'), args: prepareReorderPlacementsArgsSchema }).strict(),
 ]);
 export type OperatorToolCall = z.infer<typeof operatorToolCallSchema>;
 
 const consentSchema = z.object({ termsVersion: z.string().trim().min(1).max(100), profileVersion: z.string().trim().min(1).max(100), accepted: z.literal(true) }).strict();
-export const startOperatorTaskInputSchema = z.discriminatedUnion('kind', [
+const editOperationsSchema = z.array(ownerEditOperationV1Schema).min(1).max(3).refine(operations => new Set(operations).size === operations.length);
+const editTargetSchema = z.object({ planId: uuid, expectedRevision: z.number().int().positive().max(2_147_483_647) }).strict();
+export const startOperatorTaskInputSchema = z.union([
   z.object({ requestId: uuid, kind: z.literal('GOAL_TO_SKILLS'), goal: z.string().trim().min(1).max(4000), consent: consentSchema,
     append: z.object({ planId: uuid, expectedRevision: z.number().int().positive().max(2_147_483_647), skillRoadmapId: safeCatalogId }).strict().optional() }).strict(),
   z.object({ requestId: uuid, kind: z.literal('ARCHIVE_CREATED_PLAN'), sourceTaskId: uuid }).strict(),
-]);
+  z.object({ requestId: uuid, kind: z.literal('EDIT_OWNED_ROADMAP'),
+    operations: editOperationsSchema,
+    recipe: ownerEditRecipeInputV1Schema, consent: consentSchema }).strict(),
+  z.object({ requestId: uuid, kind: z.literal('EDIT_OWNED_ROADMAP'), operations: editOperationsSchema,
+    goal: z.string().trim().min(2).max(4000), target: editTargetSchema, consent: consentSchema }).strict(),
+]).superRefine((value, context) => {
+  if (value.kind === 'EDIT_OWNED_ROADMAP' && 'recipe' in value && !value.operations.includes(value.recipe.mode)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['operations'], message: 'Recipe operation must be admitted' });
+  }
+});
 export type StartOperatorTaskInput = z.infer<typeof startOperatorTaskInputSchema>;
 
 export const respondOperatorTaskInputSchema = z.object({ requestId: uuid, expectedTaskRevision: z.number().int().positive(), answer: z.string().trim().min(1).max(4000) }).strict();
@@ -93,6 +124,7 @@ export interface OperatorTaskView {
       sourceTaskId: string; planId: string; title: string; revision: number; status: 'ARCHIVED';
       changesSinceCreate: { documentChanged: boolean; localStateChanged: boolean; learningProgressChanged: boolean; titleChanged: boolean };
     };
+    edit?: PersonalRoadmapEditPreviewV1;
   };
   budget: { reservedUsdMicros: string; actualUsdMicros: string };
   counters: { decisions: number; tools: number };

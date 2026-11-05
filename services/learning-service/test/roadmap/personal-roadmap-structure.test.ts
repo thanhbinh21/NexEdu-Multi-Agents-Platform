@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { publicRoadmapDataset, validatePersonalRoadmapDocument } from '@lms/types';
 import { ROADMAP_DATASET } from '../../../../data/canonical/dataset.js';
-import { blankPersonalDocument, clonePersonalTemplate, reconcilePersonalDocument } from '../../src/roadmap/personal-roadmap-structure.js';
+import { blankPersonalDocument, clonePersonalTemplate, preparePersonalRoadmapEditV1, reconcilePersonalDocument } from '../../src/roadmap/personal-roadmap-structure.js';
 const template: any = {
   id: 'roadmap.web', title: 'Web', groups: [{ id: 'group.root', title: 'Root', order: 0 }, { id: 'group.child', title: 'Child', parentId: 'group.root', order: 0 }],
   branches: [{ id: 'branch.a', title: 'A', choiceSetId: 'choice.a' }],
@@ -10,6 +10,68 @@ const template: any = {
   relations: [{ id: 'edge.a', type: 'PREREQUISITE', fromPlacementId: 'placement.a', toPlacementId: 'placement.b', reason: 'Foundation' }],
 };
 describe('personal structural composition', () => {
+  it('previews removal by exact canonical placement and reports retained owner impacts without note text', () => {
+    const document = blankPersonalDocument();
+    document.groups = [{ id: 'group.backend', title: 'Backend', order: 0 }];
+    document.placements = [
+      { id: 'canonical.java', ref: { kind: 'CANONICAL', itemId: 'java' }, groupId: 'group.backend', order: 0, importance: 'REQUIRED', context: '' },
+      { id: 'canonical.docker', ref: { kind: 'CANONICAL', itemId: 'docker' }, groupId: 'group.backend', order: 1, importance: 'REQUIRED', context: 'Container context', choiceMembership: { choiceSetId: 'choice.stack', candidateId: 'candidate.docker' } },
+      { id: 'canonical.sql', ref: { kind: 'CANONICAL', itemId: 'sql' }, groupId: 'group.backend', order: 2, importance: 'REQUIRED', context: '' },
+    ];
+    document.placements[0]!.choiceMembership = { choiceSetId: 'choice.stack', candidateId: 'candidate.java' };
+    document.choiceSets = [{ id: 'choice.stack', title: 'Runtime', required: true, candidates: [
+      { id: 'candidate.java', kind: 'ITEM', placementId: 'canonical.java' },
+      { id: 'candidate.docker', kind: 'ITEM', placementId: 'canonical.docker' },
+    ] }];
+    document.relations = [{ id: 'edge.java-docker', type: 'PREREQUISITE', fromPlacementId: 'canonical.java', toPlacementId: 'canonical.docker', reason: 'private edge detail' }];
+    document.resourceSelections = [{ id: '33333333-3333-4333-8333-333333333333', placementId: 'canonical.docker', resourceId: 'resource.docker', courseId: '44444444-4444-4444-8444-444444444444',
+      selector: { kind: 'LESSON', courseVersionId: '11111111-1111-4111-8111-111111111111', lessonVersionId: '22222222-2222-4222-8222-222222222222' } }];
+    const learningState = { cursorPlacementId: 'canonical.docker', selectedChoices: { 'choice.stack': 'candidate.docker' },
+      skippedPlacementIds: ['canonical.docker'], notes: { 'canonical.docker': 'private learner note' }, privateStatuses: {} };
+
+    expect(validatePersonalRoadmapDocument(document).errors).toEqual([]);
+    const prepared = preparePersonalRoadmapEditV1(document, learningState, { commandId: 'command', planId: 'plan', expectedRevision: 1,
+      mode: 'REMOVE_PLACEMENTS', placementIds: ['canonical.docker'] });
+
+    expect(validatePersonalRoadmapDocument(prepared.document).errors).toEqual([]);
+    expect(prepared.document.placements.map(({ id, order }) => ({ id, order }))).toEqual([
+      { id: 'canonical.java', order: 0 }, { id: 'canonical.sql', order: 1 },
+    ]);
+    expect(prepared.operation).toMatchObject({ kind: 'REMOVE_PLACEMENTS', removedPlacements: [
+      { placementId: 'canonical.docker', itemId: 'docker', order: 1, contextLength: 17 },
+    ], removedRelations: [{ id: 'edge.java-docker', fromPlacementId: 'canonical.java', toPlacementId: 'canonical.docker' }],
+    removedChoiceCandidates: [{ choiceSetId: 'choice.stack', candidateId: 'candidate.docker' }],
+    archivedResourceSelections: [{ selectionId: '33333333-3333-4333-8333-333333333333', placementId: 'canonical.docker' }],
+    orderChanges: [{ placementId: 'canonical.sql', beforeOrder: 2, afterOrder: 1 }],
+    learningRetention: { contextNotesRetained: 1, existingNotesRetained: 1, cursorWillBeFiltered: true,
+      skippedPlacementsWillBeFiltered: 1, selectedChoicesWillBeFiltered: 1, globalCanonicalProgressPreserved: true } });
+    expect(JSON.stringify(prepared.operation)).not.toContain('private learner note');
+    expect(prepared.document.placements.find(({ id }) => id === 'canonical.java')?.choiceMembership?.candidateId).toBe('candidate.java');
+    expect(prepared.learningState).toMatchObject({ cursorPlacementId: null, selectedChoices: {}, skippedPlacementIds: [],
+      notes: { 'canonical.docker': expect.stringContaining('private learner note') } });
+    expect((prepared.learningState as { notes: Record<string, string> }).notes['canonical.docker']).toContain('[Ghi chú bối cảnh]: Container context');
+    expect(prepared.learningState).not.toEqual(learningState);
+  });
+
+  it('rejects a removal that empties a required choice route and requires a complete group permutation', () => {
+    const document = blankPersonalDocument();
+    document.groups = [{ id: 'group.backend', title: 'Backend', order: 0 }];
+    document.placements = [{ id: 'canonical.docker', ref: { kind: 'CANONICAL', itemId: 'docker' }, groupId: 'group.backend', order: 0,
+      importance: 'REQUIRED', context: '', choiceMembership: { choiceSetId: 'choice.stack', candidateId: 'candidate.docker' } }];
+    document.choiceSets = [{ id: 'choice.stack', title: 'Runtime', required: true,
+      candidates: [{ id: 'candidate.docker', kind: 'ITEM', placementId: 'canonical.docker' }] }];
+
+    expect(() => preparePersonalRoadmapEditV1(document, {}, { commandId: 'command', planId: 'plan', expectedRevision: 1,
+      mode: 'REMOVE_PLACEMENTS', placementIds: ['canonical.docker'] })).toThrow(expect.objectContaining({ code: 'UNSUPPORTED_COVERAGE' }));
+
+    const valid = blankPersonalDocument();
+    valid.groups = [{ id: 'group.backend', title: 'Backend', order: 0 }];
+    valid.placements = ['java', 'docker'].map((itemId, order) => ({ id: `canonical.${itemId}`,
+      ref: { kind: 'CANONICAL' as const, itemId }, groupId: 'group.backend', order, importance: 'REQUIRED' as const, context: '' }));
+    expect(() => preparePersonalRoadmapEditV1(valid, {}, { commandId: 'command', planId: 'plan', expectedRevision: 1,
+      mode: 'REORDER_PLACEMENTS', groupId: 'group.backend', placementIdsInOrder: ['canonical.java'] })).toThrow(expect.objectContaining({ code: 'INVALID_INPUT' }));
+  });
+
   it('retains verified skill coverage through customization and rejects client-fabricated provenance', () => {
     const previous = clonePersonalTemplate(template).document;
     previous.skillSources = [{ id: 'skill.sql', label: 'SQL', support: 'FULL_ROADMAP', roadmapId: 'roadmap.sql', itemIds: ['item.a', 'item.b'] }];

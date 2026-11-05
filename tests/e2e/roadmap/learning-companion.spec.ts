@@ -1,6 +1,8 @@
 import { test, expect, type Page } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
-import { COMPANION_BOUNDS, companionCapabilitiesSchema, companionTurnViewSchema } from '../../../packages/types/src/learning-companion';
+import { existsSync } from 'node:fs';
+import { COMPANION_BOUNDS, companionCapabilitiesSchema, companionTurnViewSchema, selectComposedActionResultV1Schema,
+  selectComposedActionV1Schema } from '../../../packages/types/src/learning-companion';
 
 const scripted = process.env.E2E_COMPANION_SCRIPTED === 'true';
 const live = process.env.E2E_COMPANION_LIVE === 'true';
@@ -1477,3 +1479,415 @@ test('approved Gemini development answers technology questions with real sources
 
 
 
+
+const a5Operations = ['REMOVE_PLACEMENTS', 'RENAME_TITLE', 'REORDER_PLACEMENTS'] as const;
+for (const operation of a5Operations) {
+  test(`A5 approved ${operation} exact owner scope`, async ({ page }) => {
+    test.skip(process.env.E2E_A5_OWNER !== 'true', 'Explicit guarded Development edit acceptance; zero provider decisions.');
+    test.setTimeout(180_000);
+    await login(page);
+    await page.context().setExtraHTTPHeaders({ origin });
+    const runId = randomUUID().slice(0, 8);
+    const assisted = operation === 'RENAME_TITLE' && process.env.E2E_A5_ASSISTED_RENAME === 'true';
+    const plans: string[] = [];
+    let taskId: string | undefined;
+    const readPlan = async (id: string) => {
+      const response = await page.request.get(`/api/my-roadmaps/${id}`);
+      expect(response.status()).toBe(200);
+      return (await response.json()).data;
+    };
+    const readTask = async () => {
+      const response = await page.request.get(`/api/learning-operator/tasks/${taskId}`);
+      expect(response.status()).toBe(200);
+      return (await response.json()).data;
+    };
+    try {
+      const catalogResponse = await page.request.get('http://localhost:8000/course/api/public/roadmaps');
+      expect(catalogResponse.status()).toBe(200);
+      const catalog = (await catalogResponse.json()).data.dataset;
+      const docker = catalog.items.find((item: { id: string }) => item.id === 'docker');
+      const dockerCompose = catalog.items.find((item: { id: string }) => item.id === 'docker-compose-orchestration');
+      const other = catalog.items.find((item: { id: string }) => item.id !== docker?.id && item.id !== dockerCompose?.id);
+      expect(docker && dockerCompose && other).toBeTruthy();
+      for (const suffix of ['Java Backend', 'untouched sibling']) {
+        const created = await page.request.post('/api/my-roadmaps', { data: {
+          commandId: randomUUID(), title: `A5 development ${runId} ${suffix}`, mode: 'BLANK',
+        } });
+        expect(created.status()).toBe(201);
+        plans.push((await created.json()).data.planId);
+        const plan = await readPlan(plans.at(-1)!);
+        const document = structuredClone(plan.document);
+        document.placements = [docker, dockerCompose, other].map((item, order) => ({
+          id: `canonical.${item.id}`, ref: { kind: 'CANONICAL', itemId: item.id },
+          groupId: document.groups[0].id, order, importance: 'REQUIRED', context: '',
+        }));
+        const saved = await page.request.put(`/api/my-roadmaps/${plan.id}`, { data: {
+          commandId: randomUUID(), expectedRevision: plan.revision, title: plan.title, document,
+        } });
+        expect(saved.status()).toBe(200);
+      }
+      const before = await readPlan(plans[0]!);
+      const sibling = await readPlan(plans[1]!);
+      const progressBefore = (await (await page.request.get(`/api/my-roadmaps/${before.id}/progress`)).json()).data;
+      expect(progressBefore.progressRevision).toEqual(expect.any(Number));
+      await page.goto('/my-roadmaps/operator?view=tasks');
+      await page.getByRole('button', { name: 'Chỉnh sửa My Roadmap', exact: true }).click();
+      await page.locator('#operator-edit-plan').selectOption(before.id);
+      await page.locator('#operator-edit-mode').selectOption(operation);
+      if (assisted) {
+        await page.locator('#operator-edit-assisted').check();
+        await page.locator('#operator-edit-goal').fill(`Đổi tên My Roadmap đã chọn thành chính xác "A5 development ${runId} renamed". Chỉ chuẩn bị đề xuất đổi tên, giữ nguyên mọi mục và chờ tôi xác nhận.`);
+      }
+      if (operation === 'REMOVE_PLACEMENTS') {
+        await page.getByRole('group', { name: 'Chọn chính xác mục cần xóa (tối đa 20)' })
+          .getByRole('checkbox', { name: /^Docker ·/u }).check();
+      } else if (operation === 'RENAME_TITLE' && !assisted) {
+        await page.getByLabel('Tên My Roadmap mới', { exact: true }).fill(`A5 development ${runId} renamed`);
+      } else if (operation === 'REORDER_PLACEMENTS') {
+        await page.getByRole('list', { name: 'Thứ tự mục trong nhóm' }).getByRole('button', { name: / xuống$/u }).first().click();
+      }
+      await page.getByRole('checkbox', { name: assisted
+        ? /Tôi đồng ý dùng mô tả và tên mục trong My Roadmap đã chọn/u
+        : /Tôi đồng ý với điều khoản hiện hành và xác nhận thao tác/u }).check();
+      const admissionResponse = page.waitForResponse(response => new URL(response.url()).pathname === '/api/learning-operator/tasks'
+        && response.request().method() === 'POST');
+      await page.getByRole('button', { name: assisted ? 'Nhờ trợ lý chuẩn bị xem trước' : 'Chuẩn bị bản xem trước', exact: true }).click();
+      const admission = await admissionResponse;
+      expect(admission.status()).toBe(202);
+      taskId = (await admission.json()).data.taskId;
+      console.log(JSON.stringify({ evidence: 'A5_ADMITTED', operation, assisted, taskId, planIds: plans }));
+      await expect.poll(async () => (await readTask()).status, { timeout: assisted ? 90_000 : 30_000 }).not.toMatch(/QUEUED|RUNNING/u);
+      const prepared = await readTask();
+      expect(prepared.status).toBe('WAITING_CONFIRMATION');
+      expect(prepared.proposal.edit).toMatchObject({ planId: before.id, revision: before.revision, operation: { kind: operation } });
+      expect((await readPlan(before.id)).revision).toBe(before.revision);
+      const labels = {
+        REMOVE_PLACEMENTS: 'Xác nhận xóa mục khỏi My Roadmap',
+        RENAME_TITLE: 'Xác nhận đổi tên My Roadmap',
+        REORDER_PLACEMENTS: 'Xác nhận sắp xếp lại mục',
+      };
+      await expect(page.getByRole('button', { name: labels[operation], exact: true })).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByRole('button', { name: labels[operation], exact: true })).toBeEnabled({ timeout: 10_000 });
+      const confirmationResponse = page.waitForResponse(response => new URL(response.url()).pathname === `/api/learning-operator/tasks/${taskId}/confirm`
+        && response.request().method() === 'POST');
+      await page.getByRole('button', { name: labels[operation], exact: true }).click();
+      const confirmation = await confirmationResponse;
+      expect(confirmation.status()).toBe(202);
+      const confirmationBody = confirmation.request().postDataJSON();
+      expect(confirmationBody).toMatchObject({ operationId: prepared.proposal.operationId, proposalRevision: prepared.proposal.revision,
+        recipeHash: prepared.proposal.recipeHash, effectiveHash: prepared.proposal.effectiveHash });
+      await expect.poll(async () => (await readTask()).status, { timeout: 30_000 }).toBe('COMPLETED');
+      const completed = await readTask();
+      expect(completed.outcome).toMatchObject({ kind: 'COMPLETE', planId: before.id });
+      if (assisted) expect(completed.counters.decisions).toBeGreaterThan(0);
+      else expect(completed.counters.decisions).toBe(0);
+      await expect(page.getByText('Đã cập nhật và kiểm tra My Roadmap.', { exact: true })).toBeVisible();
+      const after = await readPlan(before.id);
+      expect(after.revision).toBe(before.revision + 1);
+      if (operation === 'REMOVE_PLACEMENTS') {
+        expect(after.document.placements.map((row: { id: string }) => row.id)).toEqual(['canonical.docker-compose-orchestration', `canonical.${other.id}`]);
+      } else if (operation === 'RENAME_TITLE') {
+        expect(after.title).toBe(`A5 development ${runId} renamed`);
+        expect(after.document).toEqual(before.document);
+      } else {
+        expect([...after.document.placements].sort((a, b) => a.order - b.order).map(row => row.id))
+          .toEqual(['canonical.docker-compose-orchestration', 'canonical.docker', `canonical.${other.id}`]);
+      }
+      expect(await readPlan(sibling.id)).toEqual(sibling);
+      const progressAfter = (await (await page.request.get(`/api/my-roadmaps/${before.id}/progress`)).json()).data;
+      expect(progressAfter.progressRevision).toBe(progressBefore.progressRevision);
+      expect((await page.request.post(`/api/learning-operator/tasks/${taskId}/confirm`, { data: confirmationBody })).status()).toBe(202);
+      expect((await readPlan(before.id)).revision).toBe(after.revision);
+      await page.reload();
+      expect((await readTask()).outcome.kind).toBe('COMPLETE');
+      console.log(JSON.stringify({ evidence: assisted ? 'A5_WEB_KONG_GEMINI_OWNER' : 'A5_WEB_KONG_AI_OWNER_NO_PROVIDER', operation, taskId, planId: before.id,
+        revision: after.revision, decisions: completed.counters.decisions }));
+    } finally {
+      test.setTimeout(test.info().timeout + 30_000);
+      let safeToArchive = true;
+      if (taskId) {
+        const current = await readTask();
+        if (['QUEUED', 'RUNNING', 'WAITING_INPUT', 'WAITING_CONFIRMATION'].includes(current.status)) {
+          const cancelled = await page.request.post(`/api/learning-operator/tasks/${taskId}/cancel`, { data: {
+            requestId: randomUUID(), expectedTaskRevision: current.revision,
+          } });
+          expect(cancelled.status()).toBe(202);
+        } else if (['UNKNOWN', 'APPLIED_UNVERIFIED', 'INTEGRITY_FAILURE'].includes(current.outcome?.kind)
+          || ['APPLY_QUEUED', 'VERIFYING', 'UNKNOWN', 'PARTIAL', 'FAILED'].includes(current.status)) {
+          safeToArchive = false;
+          console.log(JSON.stringify({ evidence: 'A5_UNCERTAIN_FIXTURE_RETAINED', taskId, planIds: plans }));
+        }
+      }
+      if (safeToArchive) for (const id of plans) {
+        const current = await readPlan(id);
+        expect(current.title).toContain(`A5 development ${runId}`);
+        if (current.status === 'ACTIVE') expect((await page.request.post(`/api/my-roadmaps/${id}/archive`, { data: {
+          commandId: randomUUID(), expectedRevision: current.revision,
+        } })).status()).toBe(200);
+      }
+    }
+  });
+}
+
+test('A5 edit form hides prior account data on a synthetic identity conflict', async ({ page }) => {
+  test.skip(process.env.E2E_A5_UI_AUTH !== 'true', 'UI-only synthetic identity transport; no provider or Owner mutation evidence.');
+  test.setTimeout(90_000);
+  const planId = '55555555-5555-4555-8555-555555555555';
+  let listReads = 0;
+  let detailReads = 0;
+  await page.route('**/api/learning-operator/capabilities', route => route.fulfill({ json: { success: true, code: 200, message: 'Synthetic UI capability',
+    data: { enabled: true, allowApply: true, providerEnabled: true, provider: 'GEMINI', model: 'synthetic',
+      profileVersion: 'synthetic-v1', policyVersion: 'synthetic-v1', termsVersion: 'synthetic-v1', disclosure: null,
+      executionMode: 'development', bounds: { skills: 3, calls: 8, tools: 12, activeMs: 120000 } }, trace_id: '' } }));
+  await page.route('**/api/my-roadmaps**', route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/my-roadmaps') listReads++; else detailReads++;
+    return path === '/api/my-roadmaps' ? route.fulfill({ json: { success: true, code: 200, message: 'Synthetic UI list', data: {
+      entries: [{ id: planId, title: 'Synthetic prior-account roadmap', status: 'ACTIVE', revision: 1 }],
+      page: 1, pageSize: 50, total: 1,
+    }, trace_id: '' } }) : route.fulfill({ status: 409, json: {
+      success: false, code: 409, message: 'Phiên đăng nhập đã thay đổi.', data: null, trace_id: '',
+    } });
+  });
+  await login(page);
+  await page.goto('/my-roadmaps/operator?view=tasks');
+  await page.getByRole('button', { name: 'Chỉnh sửa My Roadmap', exact: true }).click();
+  const plans = page.locator('#operator-edit-plan');
+  await expect(plans).toContainText('Synthetic prior-account roadmap').catch(async () => {
+    throw new Error(JSON.stringify({ listReads, detailReads, form: await page.getByText('Chuẩn bị thao tác trên My Roadmap', { exact: true }).count(),
+      listError: await page.getByText('Không tải được danh sách My Roadmap. Hãy thử tải lại.', { exact: true }).count() }));
+  });
+  await plans.selectOption(planId);
+  await expect(page.getByRole('heading', { name: 'Phiên đăng nhập đã thay đổi', exact: true })).toBeVisible();
+  await expect(page.getByText('Synthetic prior-account roadmap', { exact: false })).toHaveCount(0);
+});
+
+test('A4 READ discovery and comparison select Data Engineering into a confirmed native CLONE', async ({ page }) => {
+  test.skip(process.env.E2E_A4_COMPOSED_CLONE !== 'true', 'Two explicitly coordinated Gemini READ turns plus owner-confirmed native CLONE; never replay an UNKNOWN turn or command.');
+  test.setTimeout(240_000);
+  let conversationId: string | undefined;
+  let selectedOriginTurnId: string | undefined;
+  let planId: string | undefined;
+  let proposalId: string | undefined;
+  let title: string | undefined;
+  let cloneVerified = false;
+  let cloneArchived = false;
+  const readTurnIds: string[] = [];
+  let completedRead: ReturnType<typeof companionTurnViewSchema.parse> | undefined;
+  let turnPosts = 0;
+  let selectionPosts = 0;
+  let previewPosts = 0;
+  let ownerCommits = 0;
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname;
+    if (request.method() === 'POST' && /\/conversations\/[^/]+\/turns$/.test(path)) turnPosts++;
+    if (request.method() === 'POST' && /\/conversations\/[^/]+\/actions\/roadmap$/.test(path)) selectionPosts++;
+    if (request.method() === 'POST' && path === '/api/my-roadmaps/preview') previewPosts++;
+    if (request.method() === 'POST' && path === '/api/my-roadmaps') ownerCommits++;
+  });
+  await login(page);
+  await page.context().setExtraHTTPHeaders({ origin });
+  const capabilitiesResponse = await page.request.get('/api/learning-companion/capabilities');
+  expect(capabilitiesResponse.status()).toBe(200);
+  const capabilities = (await capabilitiesResponse.json()).data;
+  expect(capabilities).toMatchObject({ enabled: true, mode: 'READ_ONLY', developmentPreview: false });
+  const conversationResponse = await page.request.post('/api/learning-companion/conversations', { data: {
+    requestId: randomUUID(), consent: { accepted: true, termsVersion: capabilities.termsVersion, profileVersion: capabilities.profileVersion },
+  } });
+  expect(conversationResponse.status()).toBe(201);
+  conversationId = (await conversationResponse.json()).data.conversationId;
+  const restartAckFile = process.env.E2E_A4_RESTART_ACK_FILE;
+  console.log(JSON.stringify({ evidence: 'A4_CONVERSATION_CREATED', conversationId }));
+  let discoveryTurn: ReturnType<typeof companionTurnViewSchema.parse> | undefined;
+  let comparisonTurn: ReturnType<typeof companionTurnViewSchema.parse> | undefined;
+  try {
+    if (restartAckFile) expect(existsSync(restartAckFile)).toBe(false);
+    await page.goto(new URL(`/my-roadmaps/operator?conversation=${conversationId}`, origin).toString());
+    const composer = page.locator('#companion-question');
+    await expect(composer).toBeVisible({ timeout: 15_000 });
+    await expect(composer).toBeEnabled({ timeout: 15_000 });
+
+    let needsReadConsent = true;
+    const submitRead = async (text: string) => {
+      await composer.fill(text);
+      const admissionPromise = page.waitForResponse(response => response.request().method() === 'POST'
+        && new URL(response.url()).pathname === `/api/learning-companion/conversations/${conversationId}/turns`, { timeout: 30_000 });
+      await page.getByRole('button', { name: 'Gửi', exact: true }).click();
+      if (needsReadConsent) {
+        await expect(page.getByRole('dialog', { name: 'Bắt đầu trò chuyện với NexEdu AI' })).toBeVisible();
+        await page.getByRole('button', { name: 'Đồng ý và tiếp tục', exact: true }).click();
+        needsReadConsent = false;
+      }
+      const admission = await admissionPromise;
+      expect(admission.status()).toBe(202);
+      const accepted = (await admission.json()).data as { turnId: string };
+      readTurnIds.push(accepted.turnId);
+      console.log(JSON.stringify({ evidence: 'A4_READ_ADMITTED', conversationId, turnId: accepted.turnId,
+        readNumber: readTurnIds.length, noReplay: true }));
+      let result: ReturnType<typeof companionTurnViewSchema.parse> | undefined;
+      await expect.poll(async () => {
+        const response = await page.request.get(`/api/learning-companion/conversations/${conversationId}/turns/${accepted.turnId}`);
+        expect(response.status()).toBe(200);
+        result = companionTurnViewSchema.parse((await response.json()).data);
+        return ['QUEUED', 'RUNNING'].includes(result.status) ? 'PENDING' : result.status;
+      }, { timeout: 90_000, intervals: [500, 1000, 2000] }).not.toBe('PENDING');
+      if (result!.status !== 'COMPLETED') {
+        completedRead = result;
+        console.log(JSON.stringify({ evidence: 'A4_READ_PRESERVED', conversationId, turnId: accepted.turnId,
+          status: result!.status, reason: result!.reason, noReplay: true }));
+        throw new Error('The A4 READ turn did not complete; preserve it and do not resend the provider request.');
+      }
+      completedRead = result;
+      return result!;
+    };
+
+    discoveryTurn = await submitRead('Search the public NexEdu roadmap catalog using the single keyword "Python". Show the matching roadmaps, including "Kỹ sư Dữ liệu" (Data Engineering), and summarize the scope of "Python" and "Kỹ sư Dữ liệu". Do not create or change anything.');
+    selectedOriginTurnId = discoveryTurn.turnId;
+    expect(discoveryTurn.answerOrigin).toBe('GEMINI');
+    expect(discoveryTurn.result?.groundingStatus).toBe('GROUNDED');
+    expect(discoveryTurn.result?.readView?.candidates.map(candidate => candidate.id)).toEqual(expect.arrayContaining(['roadmap.python', 'roadmap.data-engineer']));
+    expect(discoveryTurn.composition).toMatchObject({ status: 'WAITING_INPUT', id: discoveryTurn.turnId });
+    await expect(page.getByRole('button', { name: 'Sao chép lộ trình: Kỹ sư Dữ liệu', exact: true })).toBeVisible();
+
+    comparisonTurn = await submitRead('So sánh hai lộ trình "Python" và "Kỹ sư Dữ liệu" trong kết quả vừa hiển thị. Giải thích phạm vi và thứ tự học phù hợp; chưa tạo hoặc thay đổi dữ liệu.');
+    expect(comparisonTurn.answerOrigin).toBe('GEMINI');
+    expect(comparisonTurn.result?.groundingStatus).toBe('GROUNDED');
+    expect(comparisonTurn.compositionRef?.turnId).toBe(discoveryTurn.turnId);
+    expect(comparisonTurn.compositionRef!.revision).toBeGreaterThanOrEqual(discoveryTurn.composition!.revision);
+    expect(comparisonTurn.result?.readView?.candidates.map(candidate => candidate.id)).toEqual(expect.arrayContaining(['roadmap.python', 'roadmap.data-engineer']));
+    expect(readTurnIds).toHaveLength(2);
+    await expect(page.getByRole('button', { name: 'Sao chép lộ trình: Kỹ sư Dữ liệu', exact: true })).toBeVisible();
+
+    if (restartAckFile) {
+      console.log(JSON.stringify({ evidence: 'A4_RESTART_READY', conversationId, turnIds: readTurnIds,
+        compositionRef: comparisonTurn.compositionRef, readTurnPosts: turnPosts, selectionPosts, previewPosts }));
+      await expect.poll(() => existsSync(restartAckFile), { timeout: 60_000, intervals: [250, 500, 1000] }).toBe(true);
+      await page.reload();
+      await expect(composer).toBeVisible({ timeout: 20_000 });
+      expect(turnPosts).toBe(2);
+      expect(selectionPosts).toBe(0);
+      expect(previewPosts).toBe(0);
+      const afterRestart = await page.request.get(`/api/learning-companion/conversations/${conversationId}`);
+      expect(afterRestart.status()).toBe(200);
+      const restartedTurns = (await afterRestart.json()).data.turns as Array<{ turnId: string; status: string }>;
+      expect(restartedTurns.map(turn => turn.turnId)).toEqual(readTurnIds);
+      expect(restartedTurns.every(turn => turn.status === 'COMPLETED')).toBe(true);
+      await expect(page.getByRole('button', { name: 'Sao chép lộ trình: Kỹ sư Dữ liệu', exact: true })).toBeVisible();
+    }
+
+    const originResponse = await page.request.get(`/api/learning-companion/conversations/${conversationId}/turns/${discoveryTurn.turnId}`);
+    expect(originResponse.status()).toBe(200);
+    const originAfterComparison = companionTurnViewSchema.parse((await originResponse.json()).data);
+    expect(comparisonTurn.compositionRef!.revision).toBe(originAfterComparison.composition!.revision);
+    const selectionResponsePromise = page.waitForResponse(response => response.request().method() === 'POST'
+      && new URL(response.url()).pathname === `/api/learning-companion/conversations/${conversationId}/actions/roadmap`);
+    const previewResponsePromise = page.waitForResponse(response => response.request().method() === 'POST'
+      && new URL(response.url()).pathname === '/api/my-roadmaps/preview');
+    await page.getByRole('button', { name: 'Sao chép lộ trình: Kỹ sư Dữ liệu', exact: true }).click();
+    const selectionResponse = await selectionResponsePromise;
+    expect(selectionResponse.status()).toBe(200);
+    const selection = selectComposedActionV1Schema.parse(selectionResponse.request().postDataJSON());
+    expect(selection).toMatchObject({ action: 'SELECT_COMPOSED_ACTION', operation: 'CLONE',
+      expectedRevision: expect.any(Number), selection: { originTurnId: discoveryTurn.turnId,
+        expectedTurnRevision: originAfterComparison.revision, compositionRevision: originAfterComparison.composition!.revision,
+        displayedSetFingerprint: originAfterComparison.composition!.displayedSetFingerprint,
+        ref: { kind: 'PUBLIC_ROADMAP', id: 'roadmap.data-engineer' } } });
+    const selected = selectComposedActionResultV1Schema.parse((await selectionResponse.json()).data);
+    expect(selected.action).toMatchObject({ lane: 'NATIVE_CLONE', originatingTurnId: discoveryTurn.turnId,
+      sourceRoadmapId: 'roadmap.data-engineer' });
+    expect(selectionPosts).toBe(1);
+    const previewResponse = await previewResponsePromise;
+    expect(previewResponse.status()).toBe(200);
+    const preview = (await previewResponse.json()).data;
+    expect(preview).toMatchObject({ mode: 'CLONE', sourceRoadmapId: 'roadmap.data-engineer' });
+    expect(preview.sourceFingerprint).toMatch(/^[a-f0-9]{64}$/u);
+    proposalId = preview.proposalId;
+    expect(previewPosts).toBe(1);
+    const proposalByTurn = await page.request.get(`/api/my-roadmaps/proposals/by-turn/${discoveryTurn.turnId}`);
+    expect(proposalByTurn.status()).toBe(200);
+    expect((await proposalByTurn.json()).data).toMatchObject({ proposalId, originatingTurnId: discoveryTurn.turnId,
+      sourceRoadmapId: 'roadmap.data-engineer', sourceFingerprint: preview.sourceFingerprint, status: 'READY' });
+
+    const titleInput = page.locator(`#clone-title-${discoveryTurn.turnId}`);
+    await expect(titleInput).toBeVisible({ timeout: 20_000 });
+    await page.reload();
+    await expect(composer).toBeVisible({ timeout: 20_000 });
+    const restoredTitleInput = page.locator(`#clone-title-${discoveryTurn.turnId}`);
+    if (!(await restoredTitleInput.isVisible().catch(() => false))) {
+      const check = page.getByRole('button', { name: 'Kiểm tra lại trạng thái', exact: true });
+      await expect(check).toBeVisible({ timeout: 20_000 });
+      await check.click();
+    }
+    await expect(restoredTitleInput).toBeVisible({ timeout: 20_000 });
+    expect(turnPosts).toBe(2);
+    expect(selectionPosts).toBe(1);
+    expect(previewPosts).toBe(1);
+    title = `A4 composed Data Engineering ${randomUUID().slice(0, 8)}`;
+    await restoredTitleInput.fill(title);
+    const beforeConfirm = await page.request.get(`/api/my-roadmaps?status=ACTIVE&page=1&pageSize=50&search=${encodeURIComponent(title)}`);
+    expect(beforeConfirm.status()).toBe(200);
+    expect((await beforeConfirm.json()).data.total).toBe(0);
+    await page.getByRole('button', { name: 'Xác nhận sao chép và My Roadmap', exact: true }).click();
+    await expect(page.getByText('Đã xác minh bản sao trong My Roadmap.', { exact: true })).toBeVisible({ timeout: 30_000 });
+    expect(ownerCommits).toBe(1);
+    const proposalByTurnAfterCommit = await page.request.get(`/api/my-roadmaps/proposals/by-turn/${discoveryTurn.turnId}`);
+    expect(proposalByTurnAfterCommit.status()).toBe(200);
+    const committedProposal = (await proposalByTurnAfterCommit.json()).data;
+    expect(committedProposal).toMatchObject({ proposalId, originatingTurnId: discoveryTurn.turnId,
+      sourceRoadmapId: 'roadmap.data-engineer', status: 'CONFIRMED', receipt: { status: 'COMMITTED' } });
+    planId = committedProposal.receipt.ack.planId;
+    const ownerReadback = await page.request.get(`/api/my-roadmaps/${planId}`);
+    expect(ownerReadback.status()).toBe(200);
+    expect((await ownerReadback.json()).data).toMatchObject({ id: planId, title, sourceRoadmapId: 'roadmap.data-engineer', status: 'ACTIVE' });
+    cloneVerified = true;
+    console.log(JSON.stringify({ evidence: 'A4_REAL_READ_COMPARE_CHOOSE_NATIVE_CLONE', conversationId,
+      turnIds: readTurnIds, selectedOriginTurnId: discoveryTurn.turnId, compositionRef: comparisonTurn.compositionRef,
+      sourceRoadmapId: 'roadmap.data-engineer', planId, answerOrigins: [discoveryTurn.answerOrigin, comparisonTurn.answerOrigin],
+      selectionPosts, previewPosts, ownerCommits, providerRequestResends: 0 }));
+  } finally {
+    if (selectedOriginTurnId && !proposalId) {
+      const byTurn = await page.request.get(`/api/my-roadmaps/proposals/by-turn/${selectedOriginTurnId}`).catch(() => undefined);
+      if (byTurn?.ok()) {
+        const proposal = (await byTurn.json()).data;
+        proposalId = proposal?.proposalId;
+        if (proposal?.status === 'CONFIRMED' && proposal.receipt?.ack?.planId) planId = proposal.receipt.ack.planId;
+      }
+    }
+    if (proposalId && !planId) {
+      const proposal = await page.request.get(`/api/my-roadmaps/proposals/${proposalId}`).catch(() => undefined);
+      if (proposal?.ok()) {
+        const state = (await proposal.json()).data;
+        if (state.status === 'READY') {
+          const cancelled = await page.request.post(`/api/my-roadmaps/proposals/${proposalId}/cancel`, { data: { requestId: randomUUID() } }).catch(() => undefined);
+          console.log(JSON.stringify({ evidence: 'A4_COMPOSED_CLONE_PREVIEW_CLEANUP', proposalId, cancelled: cancelled?.ok() ?? false }));
+        }
+      }
+    }
+    if (planId && cloneVerified) {
+      const current = await page.request.get(`/api/my-roadmaps/${planId}`);
+      if (current.ok()) {
+        const roadmap = (await current.json()).data;
+        if (roadmap.status === 'ACTIVE' && roadmap.sourceRoadmapId === 'roadmap.data-engineer' && roadmap.title === title) {
+          const archived = await page.request.post(`/api/my-roadmaps/${planId}/archive`, { data: {
+            commandId: randomUUID(), expectedRevision: roadmap.revision,
+          } });
+          expect(archived.status()).toBe(200);
+          cloneArchived = true;
+        } else cloneVerified = false;
+      } else cloneVerified = false;
+    }
+    if (conversationId && readTurnIds.length === 0) {
+      const current = await page.request.get(`/api/learning-companion/conversations/${conversationId}`).catch(() => undefined);
+      if (current?.ok() && (await current.json()).data.turns.length === 0) {
+        const removed = await page.request.delete(`/api/learning-companion/conversations/${conversationId}`, { headers: { Origin: origin } });
+        console.log(JSON.stringify({ evidence: 'A4_EMPTY_CONVERSATION_CLEANUP', conversationId, deleted: removed.ok() }));
+      } else console.log(JSON.stringify({ evidence: 'A4_ADMISSION_UNCERTAIN_RETAINED', conversationId, noReplay: true }));
+    } else if (conversationId && discoveryTurn?.status === 'COMPLETED' && comparisonTurn?.status === 'COMPLETED' && cloneArchived) {
+      const removed = await page.request.delete(`/api/learning-companion/conversations/${conversationId}`, { headers: { Origin: origin } }).catch(() => undefined);
+      console.log(JSON.stringify({ evidence: 'A4_COMPOSITION_CLEANUP', conversationId, turnIds: readTurnIds, deleted: removed?.ok() ?? false }));
+    } else if (conversationId) {
+      console.log(JSON.stringify({ evidence: 'A4_COMPOSITION_RETAINED', conversationId, turnIds: readTurnIds,
+        reason: completedRead?.status === 'UNKNOWN' ? 'unknown-provider-outcome' : 'unverified-clone', noReplay: true }));
+    }
+  }
+});

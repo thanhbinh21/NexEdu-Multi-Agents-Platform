@@ -80,6 +80,31 @@ describe('PersonalRoadmapService', () => {
     vi.spyOn(catalogClient, 'getPublicRoadmapItem').mockResolvedValue(null);
   });
 
+  it('prepares a no-effect title preview against the exact active owner revision', async () => {
+    const { service, prisma, plan } = serviceWith();
+    const prepared = await service.prepareAgentEdit('learner-a', { commandId, mode: 'RENAME_TITLE', planId, expectedRevision: 1, title: '  New   Plan ' });
+
+    expect(prepared.preview).toMatchObject({ kind: 'EDIT_OWNED_ROADMAP', planId, title: 'My Plan', revision: 1,
+      operation: { kind: 'RENAME_TITLE', noOp: false, beforeTitle: 'My Plan', afterTitle: 'New   Plan' } });
+    expect(prepared.projection).toMatchObject({ title: 'New   Plan', status: 'ACTIVE', revision: 2, sourceRoadmapId: null });
+    expect(prepared.saveInput).toMatchObject({ commandId, expectedRevision: 1, title: 'New   Plan' });
+    expect(plan.revision).toBe(1);
+    expect(prisma.personalRoadmap.updateMany).not.toHaveBeenCalled();
+
+    const noOp = await service.prepareAgentEdit('learner-a', { commandId: 'f259aa8a-56e8-4493-844c-ce4736133e56',
+      mode: 'RENAME_TITLE', planId, expectedRevision: 1, title: 'My Plan' });
+    expect(noOp.preview).toMatchObject({ operation: { kind: 'RENAME_TITLE', noOp: true } });
+  });
+
+  it('denies roadmap edit preparation for another actor or a stale plan revision', async () => {
+    const { service, plan } = serviceWith();
+    await expect(service.prepareAgentEdit('learner-b', { commandId, mode: 'RENAME_TITLE', planId, expectedRevision: 1, title: 'New Plan' }))
+      .rejects.toMatchObject({ code: 'PLAN_NOT_FOUND' });
+    plan.revision = 2;
+    await expect(service.prepareAgentEdit('learner-a', { commandId, mode: 'RENAME_TITLE', planId, expectedRevision: 1, title: 'New Plan' }))
+      .rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+  });
+
   it('searches owned plans with title and public Item filters combined and omits private fields', async () => {
     const { service, plansList } = serviceWith();
     const plan = (id: string, title: string, status: 'ACTIVE' | 'ARCHIVED', itemId: string) => ({
@@ -195,14 +220,18 @@ describe('PersonalRoadmapService', () => {
 
   it('pages public canonical placements and preserves cross-page relation endpoints without exposing local content', async () => {
     const { service, plan } = serviceWith();
+    const privateItemId = 'b41031d2-b46d-47b2-bf57-25bd6df9d75c';
+    const privatePlacementId = `private.${privateItemId}`;
     const placements = [1, 2, 3].map((order) => ({ id: `placement.${order}`, groupId: 'group.backend', order,
       importance: 'REQUIRED', context: 'owner-only context', ref: { kind: 'CANONICAL', itemId: `item.${order}` },
       ...(order === 2 ? { branchId: 'branch.public', choiceMembership: { choiceSetId: 'choice.public', candidateId: 'candidate.public' } } : {}) }));
-    plan.document = { ...blankDoc, planNote: 'private note', privateItems: [{ id: 'custom.private', title: 'private title' }],
-      groups: [{ id: 'group.backend', title: 'Backend', order: 0, parentId: 'group.root' }], placements,
+    plan.document = { ...blankDoc, planNote: 'private note', privateItems: [{ id: privateItemId, title: 'private title', description: '', purpose: 'UNSUPPORTED_SKILL' }],
+      groups: [{ id: 'group.backend', title: 'Backend', order: 0, parentId: 'group.root' }],
+      placements: [...placements, { id: privatePlacementId, groupId: 'group.backend', order: 3, importance: 'REQUIRED',
+        ref: { kind: 'PRIVATE', privateItemId } }],
       relations: [
         { id: 'edge.first', type: 'PREREQUISITE', fromPlacementId: 'placement.1', toPlacementId: 'placement.2', reason: 'must not leak' },
-        { id: 'edge.private', type: 'PREREQUISITE', fromPlacementId: 'custom.placement', toPlacementId: 'placement.2', reason: 'private endpoint' },
+        { id: 'edge.private', type: 'PREREQUISITE', fromPlacementId: privatePlacementId, toPlacementId: 'placement.2', reason: 'private endpoint' },
       ] } as any;
     vi.mocked(catalogClient.getPublicRoadmapCatalog).mockResolvedValue({ dataset: {
       id: 'catalog', items: [1, 2, 3].map(order => ({ id: `item.${order}`, title: `Public item ${order}`, summary: 'Canonical summary' })),
@@ -213,12 +242,14 @@ describe('PersonalRoadmapService', () => {
 
     const first = await service.getAgentRoadmapDetail('learner-a', planId, query) as any;
     expect(first).toMatchObject({ version: 1, status: 'OK', complete: false,
+      provenance: { revisionOrFingerprint: expect.any(String), roadmapRevision: 1 },
+      omissions: expect.arrayContaining([{ reason: 'PRIVATE_FIELDS', count: 1 }]),
       data: [{ placementId: 'placement.1', group: { id: 'group.backend', parentId: 'group.root' }, itemRef: { id: 'item.1' } }] });
     const second = await service.getAgentRoadmapDetail('learner-a', planId, { ...query, cursor: first.nextCursor }) as any;
     expect(second).toMatchObject({ version: 1, status: 'OK', complete: false, data: [{
       placementId: 'placement.2', branchId: 'branch.public', choiceMembership: { choiceSetId: 'choice.public' },
       relations: [{ id: 'edge.first', fromPlacementId: 'placement.1', toPlacementId: 'placement.2' }],
-    }], omissions: [{ reason: 'UNRESOLVED_RELATION', count: 1 }] });
+    }], omissions: expect.arrayContaining([{ reason: 'PRIVATE_FIELDS', count: 1 }, { reason: 'UNRESOLVED_RELATION', count: 1 }]) });
     expect(JSON.stringify(second)).not.toContain('private note');
     expect(JSON.stringify(second)).not.toContain('owner-only context');
     expect(JSON.stringify(second)).not.toContain('custom.placement');
@@ -226,6 +257,22 @@ describe('PersonalRoadmapService', () => {
     plan.revision += 1;
     const stale = await service.getAgentRoadmapDetail('learner-a', planId, { ...query, cursor: second.nextCursor }) as any;
     expect(stale).toEqual({ version: 1, status: 'STALE', safeReason: 'SOURCE_CHANGED', retryable: true });
+  });
+
+  it('marks native placements omitted from the safe detail projection, including empty custom-only plans', async () => {
+    const { service, plan } = serviceWith();
+    const privateItemId = 'b41031d2-b46d-47b2-bf57-25bd6df9d75c';
+    plan.document = { ...blankDoc, privateItems: [{ id: privateItemId, title: 'private title', description: '', purpose: 'UNSUPPORTED_SKILL' }],
+      placements: [{ id: `private.${privateItemId}`, groupId: blankDoc.groups[0].id, order: 0,
+        ref: { kind: 'PRIVATE', privateItemId }, importance: 'REQUIRED' }] } as any;
+
+    const page = await service.getAgentRoadmapDetail('learner-a', planId, { version: 1, limit: 10 }) as any;
+
+    expect(page).toMatchObject({ version: 1, status: 'OK', data: [], complete: true,
+      provenance: { owner: 'LEARNING', roadmapRevision: 1, revisionOrFingerprint: expect.any(String) },
+      omissions: [{ reason: 'PRIVATE_FIELDS', count: 1 }] });
+    expect(JSON.stringify(page)).not.toContain(privateItemId);
+    expect(JSON.stringify(page)).not.toContain('private title');
   });
 
   it('rejects a cancelled CLONE proposal at the owner boundary', async () => {

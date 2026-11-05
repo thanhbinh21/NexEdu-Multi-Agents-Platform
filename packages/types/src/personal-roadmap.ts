@@ -341,6 +341,24 @@ export interface PersonalRoadmapSaveInput {
   expectedMapping?: PersonalRoadmapExpectedMapping;
 }
 
+export type PersonalRoadmapEditOperationV1 = 'REMOVE_PLACEMENTS' | 'RENAME_TITLE' | 'REORDER_PLACEMENTS';
+export type PersonalRoadmapEditPreviewOperationV1 =
+  | { kind: 'REMOVE_PLACEMENTS'; noOp: false;
+      removedPlacements: { placementId: string; itemId: string; groupId: string; order: number; importance: RoadmapImportance; contextLength: number }[];
+      removedRelations: { id: string; type: 'PREREQUISITE' | 'RECOMMENDED_BEFORE'; fromPlacementId: string; toPlacementId: string }[];
+      removedChoiceCandidates: { choiceSetId: string; candidateId: string }[];
+      archivedResourceSelections: { selectionId: string; placementId: string; resourceId: string }[];
+      orderChanges: { placementId: string; beforeOrder: number; afterOrder: number }[];
+      learningRetention: { contextNotesRetained: number; existingNotesRetained: number; cursorWillBeFiltered: boolean;
+        skippedPlacementsWillBeFiltered: number; selectedChoicesWillBeFiltered: number; globalCanonicalProgressPreserved: true } }
+  | { kind: 'RENAME_TITLE'; noOp: boolean; beforeTitle: string; afterTitle: string }
+  | { kind: 'REORDER_PLACEMENTS'; noOp: boolean; groupId: string;
+      before: { placementId: string; order: number }[]; after: { placementId: string; order: number }[] };
+export interface PersonalRoadmapEditPreviewV1 {
+  kind: 'EDIT_OWNED_ROADMAP'; planId: string; title: string; status: 'ACTIVE'; revision: number;
+  operation: PersonalRoadmapEditPreviewOperationV1;
+}
+
 export interface PersonalRoadmapExpectedMapping {
   itemIds: string[];
   fingerprint: string;

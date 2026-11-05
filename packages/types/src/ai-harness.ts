@@ -9,8 +9,9 @@ export const aiHarnessReasonSchema = z.enum([
 ]);
 export type AiHarnessReason = z.infer<typeof aiHarnessReasonSchema>;
 
-const aiHarnessStateSchema = z.enum(['QUEUED', 'RUNNING', 'WAITING_INPUT', 'WAITING_CONFIRMATION', 'EXECUTING', 'VERIFYING',
+export const aiHarnessStateSchema = z.enum(['QUEUED', 'RUNNING', 'WAITING_INPUT', 'WAITING_CONFIRMATION', 'EXECUTING', 'VERIFYING',
   'COMPLETED', 'PARTIAL', 'FAILED', 'CANCELLED', 'EXPIRED', 'UNKNOWN']);
+export type AiHarnessState = z.infer<typeof aiHarnessStateSchema>;
 
 export const aiHarnessObservationSchema = z.object({
   status: z.enum(['data', 'empty', 'needs-input', 'unsupported', 'unavailable', 'retryable', 'conflict', 'denied']),
@@ -62,7 +63,9 @@ const pendingActionShared = {
 };
 
 export const aiPendingActionV1Schema = z.discriminatedUnion('lane', [
-  z.object({ ...pendingActionShared, lane: z.literal('OPERATOR'), operation: z.enum(['CREATE', 'APPEND']),
+  z.object({ ...pendingActionShared, lane: z.literal('OPERATOR'), operation: z.enum([
+    'CREATE', 'APPEND', 'REMOVE_PLACEMENTS', 'RENAME_TITLE', 'REORDER_PLACEMENTS',
+  ]),
     taskId: uuid, taskRevision: z.number().int().positive().max(Number.MAX_SAFE_INTEGER), operationId: uuid,
     proposalRevision: z.number().int().positive().max(Number.MAX_SAFE_INTEGER), recipeHash: z.string().regex(/^[a-f0-9]{64}$/u),
     effectiveHash: z.string().regex(/^[a-f0-9]{64}$/u), planId: uuid.optional(), expectedRevision: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional() }).strict(),
@@ -75,6 +78,22 @@ export const aiPendingActionV1Schema = z.discriminatedUnion('lane', [
   }
   if (action.lane === 'OPERATOR' && (action.planId === undefined) !== (action.expectedRevision === undefined)) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['expectedRevision'], message: 'Plan target and expected revision must be paired' });
+  }
+  if (action.lane === 'OPERATOR' && ['REMOVE_PLACEMENTS', 'RENAME_TITLE', 'REORDER_PLACEMENTS'].includes(action.operation)
+    && (action.planId === undefined || action.expectedRevision === undefined)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['planId'], message: 'Roadmap edits require their exact plan and revision' });
+  }
+  if (action.lane === 'OPERATOR' && ['REMOVE_PLACEMENTS', 'RENAME_TITLE', 'REORDER_PLACEMENTS'].includes(action.operation)) {
+    const roadmapRefs = action.targetRefs.filter((ref) => ref.kind === 'MY_ROADMAP');
+    if (roadmapRefs.length !== 1 || roadmapRefs[0]?.id !== action.planId || roadmapRefs[0]?.revision !== action.expectedRevision) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['targetRefs'], message: 'Roadmap edits require one exact target reference' });
+    }
+  }
+  if (action.lane === 'OPERATOR' && action.operation === 'CREATE' && action.planId !== undefined) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['planId'], message: 'Create actions cannot carry an existing plan target' });
+  }
+  if (action.lane === 'OPERATOR' && action.operation === 'APPEND' && action.planId === undefined) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['planId'], message: 'Append actions require their exact plan target' });
   }
   if (action.state === 'UNKNOWN' && action.verification?.status === 'VERIFIED') {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['verification', 'status'], message: 'Unknown actions cannot be verified' });

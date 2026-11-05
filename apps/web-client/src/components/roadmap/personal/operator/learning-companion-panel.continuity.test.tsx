@@ -4,9 +4,9 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { setUser } from '@/lib/redux/authSlice';
 import { makeStore } from '@/lib/redux/store';
-import type { CompanionConversationView } from '@lms/types';
+import type { CompanionConversationView, CompanionTurnView } from '@lms/types';
 import { claimCloneProposalLookup, hasActiveCompanionClone, markCloneLookupOnly } from './companion-clone-state';
-import { cloneDecisionTurnIds, LearningCompanionPanel, parseCompanionClonePreview } from './learning-companion-panel';
+import { cloneDecisionTurnIds, companionCompositionProgressSummary, companionComposedCloneCandidates, companionComposedCloneSelectionRequest, companionComposedActionSelectionRequest, companionComposedCloneSelection, companionEditHandoffHref, LearningCompanionPanel, parseCompanionClonePreview } from './learning-companion-panel';
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
@@ -103,5 +103,152 @@ describe('Learning Companion initial render continuity', () => {
     expect(parseCompanionClonePreview(preview, 'roadmap.react', preview.proposalId)).toBeNull();
     expect(parseCompanionClonePreview({ ...preview, proposalId: 'different-proposal' }, 'roadmap.backend', preview.proposalId)).toBeNull();
     expect(parseCompanionClonePreview({ ...preview, sourceFingerprint: 'invalid' }, 'roadmap.backend', preview.proposalId)).toBeNull();
+  });
+
+  it('projects only safe composition progress and resolves the exact selected candidate title', () => {
+    const turn = {
+      composition: {
+        version: 1, id: '00000000-0000-4000-8000-000000000051', revision: 3, status: 'WAITING_CONFIRMATION',
+        origin: { conversationId: '00000000-0000-4000-8000-000000000052', turnId: '00000000-0000-4000-8000-000000000051', conversationRevision: 2 },
+        displayedSetFingerprint: 'a'.repeat(64),
+        selection: { operation: 'CLONE', ref: { kind: 'PUBLIC_ROADMAP', id: 'roadmap.backend' }, sourceFingerprint: 'b'.repeat(64) },
+        steps: [
+          { id: 'read', kind: 'READ', state: 'COMPLETED' },
+          { id: 'confirm', kind: 'AWAIT_CONFIRMATION', state: 'WAITING_CONFIRMATION' },
+        ],
+      },
+      result: { readView: { version: 1, searchCapability: 'search_public_roadmaps', queryFingerprint: 'c'.repeat(64), complete: true,
+        candidates: [{ id: 'roadmap.backend', type: 'PUBLIC_ROADMAP', scope: 'PUBLIC', kind: 'ROLE_BASED', title: 'Backend Engineering',
+          status: 'SUPPORTED', revisionOrFingerprint: 1, matchedItems: [] }] } },
+    } as unknown as CompanionTurnView;
+
+    expect(companionCompositionProgressSummary(turn)).toEqual({
+      statusLabel: 'Chờ bạn xác nhận', operationLabel: 'Sao chép lộ trình công khai', sourceTitle: 'Backend Engineering',
+      steps: [{ key: 'read', label: 'Đọc lộ trình phù hợp', statusLabel: 'Đã hoàn tất' },
+        { key: 'confirm', label: 'Chờ bạn xác nhận', statusLabel: 'Chờ bạn xác nhận' }],
+    });
+    expect(JSON.stringify(companionCompositionProgressSummary(turn))).not.toContain('sourceFingerprint');
+  });
+
+  it('offers only public candidates from the exact waiting composition and conversation', () => {
+    const conversationId = '00000000-0000-4000-8000-000000000061';
+    const turnId = '00000000-0000-4000-8000-000000000062';
+    const turn = {
+      turnId, revision: 5, status: 'COMPLETED',
+      composition: {
+        version: 1, id: turnId, revision: 3, status: 'WAITING_INPUT',
+        origin: { conversationId, turnId, conversationRevision: 4 },
+        displayedSetFingerprint: 'a'.repeat(64),
+        steps: [{ id: 'choose', kind: 'CHOOSE', state: 'WAITING_INPUT' }],
+      },
+      result: { readView: { version: 1, searchCapability: 'search_public_roadmaps', queryFingerprint: 'b'.repeat(64), complete: true,
+        candidates: [
+          { id: 'roadmap.backend', type: 'PUBLIC_ROADMAP', scope: 'PUBLIC', kind: 'ROLE_BASED', title: 'Backend Engineering',
+            status: 'SUPPORTED', revisionOrFingerprint: 'c'.repeat(64), matchedItems: [] },
+          { id: '00000000-0000-4000-8000-000000000063', type: 'MY_ROADMAP', scope: 'OWNED', title: 'Private plan',
+            status: 'ACTIVE', revisionOrFingerprint: 2, matchedItems: [] },
+        ] } },
+    } as unknown as CompanionTurnView;
+
+    expect(companionComposedCloneCandidates(turn, conversationId).map(candidate => candidate.id)).toEqual(['roadmap.backend']);
+    expect(companionComposedCloneCandidates(turn, '00000000-0000-4000-8000-000000000064')).toEqual([]);
+    expect(companionComposedCloneCandidates({ ...turn, composition: { ...turn.composition!, selection: {
+      operation: 'CLONE', ref: { kind: 'PUBLIC_ROADMAP', id: 'roadmap.backend' }, sourceFingerprint: 'c'.repeat(64),
+    } } }, conversationId)).toEqual([]);
+  });
+
+  it('binds clone selection to the current conversation, turn, composition, and displayed candidate set', () => {
+    const conversationId = '00000000-0000-4000-8000-000000000071';
+    const turnId = '00000000-0000-4000-8000-000000000072';
+    const requestId = '00000000-0000-4000-8000-000000000073';
+    const turn = {
+      turnId, revision: 5, status: 'COMPLETED',
+      composition: {
+        version: 1, id: turnId, revision: 3, status: 'WAITING_INPUT',
+        origin: { conversationId, turnId, conversationRevision: 4 },
+        displayedSetFingerprint: 'a'.repeat(64),
+        steps: [{ id: 'choose', kind: 'CHOOSE', state: 'WAITING_INPUT' }],
+      },
+      result: { readView: { version: 1, searchCapability: 'search_public_roadmaps', queryFingerprint: 'b'.repeat(64), complete: true,
+        candidates: [{ id: 'roadmap.backend', type: 'PUBLIC_ROADMAP', scope: 'PUBLIC', kind: 'ROLE_BASED', title: 'Backend Engineering',
+          status: 'SUPPORTED', revisionOrFingerprint: 'c'.repeat(64), matchedItems: [] }] } },
+    } as unknown as CompanionTurnView;
+    const conversation = { conversationId, revision: 7 } as CompanionConversationView;
+
+    expect(companionComposedCloneSelectionRequest(conversation, turn, 'roadmap.backend', requestId)).toEqual({
+      action: 'SELECT_COMPOSED_ACTION', requestId, expectedRevision: 7,
+      selection: { originTurnId: turnId, expectedTurnRevision: 5, compositionRevision: 3,
+        displayedSetFingerprint: 'a'.repeat(64), ref: { kind: 'PUBLIC_ROADMAP', id: 'roadmap.backend' } },
+      operation: 'CLONE',
+    });
+    expect(companionComposedCloneSelectionRequest(conversation, turn, 'roadmap.other', requestId)).toBeNull();
+    expect(companionComposedCloneSelectionRequest({ ...conversation, conversationId: '00000000-0000-4000-8000-000000000074' }, turn, 'roadmap.backend', requestId)).toBeNull();
+  });
+
+  it('resumes only the exact server-selected public clone from its origin turn', () => {
+    const conversationId = '00000000-0000-4000-8000-000000000081';
+    const turnId = '00000000-0000-4000-8000-000000000082';
+    const turn = {
+      turnId, status: 'COMPLETED',
+      composition: {
+        version: 1, id: turnId, revision: 4, status: 'WAITING_CONFIRMATION',
+        origin: { conversationId, turnId, conversationRevision: 4 },
+        selection: { operation: 'CLONE', ref: { kind: 'PUBLIC_ROADMAP', id: 'roadmap.backend' }, sourceFingerprint: 'd'.repeat(64) },
+        steps: [{ id: 'prepare', kind: 'PREPARE', state: 'WAITING_CONFIRMATION' }],
+      },
+      result: { readView: { candidates: [{ id: 'roadmap.backend', type: 'PUBLIC_ROADMAP', title: 'Backend Engineering' }] } },
+    } as unknown as CompanionTurnView;
+
+    expect(companionComposedCloneSelection(turn, conversationId)).toEqual({
+      sourceRoadmapId: 'roadmap.backend', sourceTitle: 'Backend Engineering',
+    });
+    expect(companionComposedCloneSelection(turn, '00000000-0000-4000-8000-000000000083')).toBeNull();
+    for (const status of ['CANCELLED', 'EXPIRED', 'FAILED', 'UNKNOWN', 'PARTIAL'] as const) {
+      expect(companionComposedCloneSelection({ ...turn, composition: { ...turn.composition!, status } }, conversationId)).toBeNull();
+    }
+  });
+
+  it('binds CREATE and APPEND to exact public selections, consent, and owned destination revision', () => {
+    const conversationId = '00000000-0000-4000-8000-000000000091';
+    const turnId = '00000000-0000-4000-8000-000000000092';
+    const requestId = '00000000-0000-4000-8000-000000000093';
+    const turn = {
+      turnId, revision: 5, status: 'COMPLETED',
+      composition: {
+        version: 1, id: turnId, revision: 3, status: 'WAITING_INPUT',
+        origin: { conversationId, turnId, conversationRevision: 4 },
+        displayedSetFingerprint: 'a'.repeat(64),
+        steps: [{ id: 'choose', kind: 'CHOOSE', state: 'WAITING_INPUT' }],
+      },
+      result: { readView: { version: 1, searchCapability: 'search_public_roadmaps', queryFingerprint: 'b'.repeat(64), complete: true,
+        candidates: [{ id: 'roadmap.python', type: 'PUBLIC_ROADMAP', scope: 'PUBLIC', kind: 'SKILL_BASED', title: 'Python',
+          status: 'SUPPORTED', revisionOrFingerprint: 'c'.repeat(64), matchedItems: [] }] } },
+    } as unknown as CompanionTurnView;
+    const conversation = { conversationId, revision: 7 } as CompanionConversationView;
+    const consent = { termsVersion: 'terms-v1', profileVersion: 'profile-v1', accepted: true as const };
+    const destination = { kind: 'APPEND' as const, planId: '00000000-0000-4000-8000-000000000094', expectedRevision: 6 };
+
+    expect(companionComposedActionSelectionRequest(conversation, turn, 'roadmap.python', requestId, 'CREATE', consent)).toMatchObject({
+      action: 'SELECT_COMPOSED_ACTION', operation: 'CREATE', expectedRevision: 7, operatorConsent: consent,
+      selection: { originTurnId: turnId, expectedTurnRevision: 5, compositionRevision: 3,
+        displayedSetFingerprint: 'a'.repeat(64), ref: { kind: 'PUBLIC_ROADMAP', id: 'roadmap.python' } },
+    });
+    expect(companionComposedActionSelectionRequest(conversation, turn, 'roadmap.python', requestId, 'APPEND', consent, destination)).toMatchObject({
+      operation: 'APPEND', operatorConsent: consent, destination,
+      selection: { ref: { kind: 'SKILL_ROADMAP', id: 'roadmap.python' } },
+    });
+    expect(companionComposedActionSelectionRequest(conversation, turn, 'roadmap.python', requestId, 'APPEND', consent)).toBeNull();
+    expect(companionComposedActionSelectionRequest(conversation, turn, 'roadmap.python', requestId, 'CREATE')).toBeNull();
+  });
+
+  it('offers a read-and-explicit-choice handoff only for supported update and remove intents', () => {
+    const turn = (attemptedOperation: 'UPDATE' | 'REMOVE' | 'OTHER', status = 'COMPLETED') => ({
+      status, actionDecision: { kind: 'UNSUPPORTED', attemptedOperation, message: 'safe message' },
+    } as unknown as CompanionTurnView);
+
+    expect(companionEditHandoffHref(turn('REMOVE'))).toBe('/my-roadmaps/operator?view=tasks&edit=1&assisted=1&operation=REMOVE_PLACEMENTS');
+    expect(companionEditHandoffHref(turn('UPDATE'))).toBe('/my-roadmaps/operator?view=tasks&edit=1&assisted=1');
+    expect(companionEditHandoffHref(turn('OTHER'))).toBeNull();
+    expect(companionEditHandoffHref(turn('REMOVE', 'UNKNOWN'))).toBeNull();
   });
 });

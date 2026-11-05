@@ -11,9 +11,48 @@ const taskId = '11111111-1111-4111-8111-111111111111';
 const commandId = '22222222-2222-4222-8222-222222222222';
 
 describe('RemoteOwnerClient', () => {
+  it('uses only cancellation authority for an exact composed child and rejects a substituted acknowledgement', async () => {
+    const cancelKey = { ...key, scopes: ['agent-owner:invalidate'], purposes: ['agent-owner:invalidate'] };
+    vi.stubEnv('SERVICE_CLIENT_AUTH_KEYS', JSON.stringify([cancelKey]));
+    const body = { actorId: 'learner-1', parentTurnId: commandId, conversationId: commandId, requestId: commandId };
+    const invalidation = { taskId, requestId: commandId, expectedTaskRevision: 2, controlEpoch: 3, action: 'CANCEL' };
+    const ownerAck = { taskId, requestId: commandId, expectedTaskRevision: 2, controlEpoch: 4, action: 'CANCEL', status: 'CANCELLED', replayed: false };
+    let substituted = false;
+    vi.stubGlobal('fetch', vi.fn(async (_input: unknown, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      expect(verifyServiceAuthToken(headers.get('x-service-auth') ?? '', [cancelKey], {
+        method: 'POST', path: `/internal/agent-owner/tasks/${taskId}/companion-cancel`, body, requestId: commandId, purpose: 'agent-owner:invalidate',
+      })).not.toBeNull();
+      return new Response(JSON.stringify({ success: true, code: 200, data: {
+        invalidation, ownerAck: { ...ownerAck, taskId: substituted ? commandId : taskId },
+      } }), { status: 200 });
+    }));
+    const client = new RemoteOwnerClient();
+    await expect(client.cancelCompositionChild('learner-1', taskId, commandId, commandId, commandId, { traceId: 'trace-1' })).resolves.toEqual({ ownerAck, invalidation });
+    substituted = true;
+    await expect(client.cancelCompositionChild('learner-1', taskId, commandId, commandId, commandId, { traceId: 'trace-1' })).rejects.toMatchObject({ code: 'INTEGRITY_FAILURE' });
+  });
+
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
+  });
+
+  it('reads only the actor-bound original clone with the scoped context signature', async () => {
+    const readKey = { ...key, scopes: ['agent-owner:context'], purposes: ['agent-owner:context'] };
+    vi.stubEnv('LEARNING_SERVICE_URL', 'http://learning.test');
+    vi.stubEnv('SERVICE_CLIENT_AUTH_KEYS', JSON.stringify([readKey]));
+    const fetcher = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      expect(verifyServiceAuthToken(headers.get('x-service-auth') ?? '', [readKey], {
+        method: 'POST', path: `/internal/agent-owner/roadmap-proposals/${taskId}/read`,
+        body: { actorId: 'learner-1' }, requestId: headers.get('x-request-id')!, purpose: 'agent-owner:context',
+      })).not.toBeNull();
+      return new Response(JSON.stringify({ success: true, code: 200, data: null, trace_id: 'trace-1' }), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetcher);
+    await expect(new RemoteOwnerClient().findCloneProposalForTurn('learner-1', taskId, { traceId: 'trace-1' })).resolves.toBeNull();
+    expect(fetcher).toHaveBeenCalledOnce();
   });
 
   it('signs the exact readback path and accepts only the owner envelope', async () => {
