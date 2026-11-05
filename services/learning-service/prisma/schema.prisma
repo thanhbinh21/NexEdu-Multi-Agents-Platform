@@ -1108,8 +1108,8 @@ model PersonalRoadmapCommand {
 model PersonalRoadmapProposal {
   id                String   @id @default(uuid())
   ownerId           String   @map("owner_id")
-  sourceRoadmapId   String   @map("source_roadmap_id")
-  sourceFingerprint String   @map("source_fingerprint")
+  sourceRoadmapId   String?  @map("source_roadmap_id")
+  sourceFingerprint String?  @map("source_fingerprint")
   selectedChoices   Json     @default("{}") @map("selected_choices")
   originatingTurnId String?  @map("originating_turn_id")
   status            String   @default("READY")

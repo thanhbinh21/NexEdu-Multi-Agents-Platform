@@ -39,6 +39,14 @@ describe('personal structural composition', () => {
     expect(document.placements[1].choiceMembership).toEqual({ choiceSetId: document.choiceSets[0].id, candidateId: document.choiceSets[0].candidates[0].id });
     expect(clonePersonalTemplate(template).initialSelectedChoices).toEqual({});
   });
+  it('recreates the same private structural identities for one persisted proposal seed', () => {
+    const first = clonePersonalTemplate(template, { 'choice.a': 'candidate.a' }, 'proposal-a');
+    const restored = clonePersonalTemplate(template, { 'choice.a': 'candidate.a' }, 'proposal-a');
+    const other = clonePersonalTemplate(template, { 'choice.a': 'candidate.a' }, 'proposal-b');
+
+    expect(restored).toEqual(first);
+    expect(other.document.groups.map(group => group.id)).not.toEqual(first.document.groups.map(group => group.id));
+  });
   it('clones every currently public canonical template into a valid personal document', () => {
     const catalog = publicRoadmapDataset(ROADMAP_DATASET);
     for (const roadmap of catalog.roadmaps) {

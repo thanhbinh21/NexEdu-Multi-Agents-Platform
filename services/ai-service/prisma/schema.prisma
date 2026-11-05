@@ -260,6 +260,7 @@ model AiProviderRequest {
   resultExpiresAt  DateTime? @map("result_expires_at")
   dispatchGeneration Int    @default(1) @map("dispatch_generation")
   legacySourceRef  String?  @map("legacy_source_ref")
+  routingSnapshot Json?    @map("routing_snapshot")
   createdAt        DateTime @default(now()) @map("created_at")
   updatedAt        DateTime @updatedAt @map("updated_at")
   attempts         AiProviderAttempt[]

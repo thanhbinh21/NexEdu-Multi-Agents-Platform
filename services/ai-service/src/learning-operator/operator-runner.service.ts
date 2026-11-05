@@ -13,7 +13,7 @@ import { OwnerDispatchNotStartedError, type RemoteOperatorWriteBoundary } from '
 import type { RemoteOwnerClient } from '../integrations/learning/remote-owner.client.js';
 
 export interface DecisionProvider {
-  decide(input: { reviewedGoal: string; checkpoint: unknown; toolSchemas: Record<string, unknown>[]; sourceRefs: string[];
+  decide(input: { actorId?: string; reviewedGoal: string; checkpoint: unknown; toolSchemas: Record<string, unknown>[]; sourceRefs: string[];
     policyVersion: string; requestId: string; taskId: string; taskRevision: number; profileVersion: string; termsVersion: string },
     signal?: AbortSignal): Promise<ProviderDecisionResult>;
   getUsageProjection?(requestId: string): Promise<{ attemptIds: string[]; reservedUsdMicros: string; actualUsdMicros: string;
@@ -279,7 +279,7 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
           const currentProposal = checkpoint.currentProposal ? { ...checkpoint.currentProposal,
             ...(typeof checkpoint.currentProposal.title === 'string' ? { title: maskOperatorGoal(checkpoint.currentProposal.title) } : {}) } : undefined;
           providerCallStarted = true;
-          result = await this.provider.decide({ reviewedGoal: maskOperatorGoal(String(currentPayload.goal)),
+          result = await this.provider.decide({ actorId: actor.userId, reviewedGoal: maskOperatorGoal(String(currentPayload.goal)),
             checkpoint: { observations: checkpoint.observations.slice(-2).map(row => ({ ...row,
               ...(record(row.args) ? { args: safeToolArgs(row.args) } : {}) })), ...(conversation.length ? { conversation } : {}),
               messages, ...(skills.length ? { skills } : {}),
@@ -478,7 +478,7 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
       try {
         await this.tasks.recordCapabilityRequest(lease, requestId, 'PENDING');
         providerCallStarted = true;
-        const result = await this.provider.decide({ reviewedGoal: goal, checkpoint: { observations: checkpoint.observations,
+        const result = await this.provider.decide({ actorId: actor.userId, reviewedGoal: goal, checkpoint: { observations: checkpoint.observations,
           conversation: checkpoint.conversation ?? [] }, toolSchemas: [{ name: 'preview_skills', args: { roadmapIds: 'observed Skill IDs only' } }],
           sourceRefs: checkpoint.context.observedRefs, policyVersion: task.policyVersion, requestId, taskId: task.id,
           taskRevision: task.taskRevision, profileVersion: task.profileVersion,

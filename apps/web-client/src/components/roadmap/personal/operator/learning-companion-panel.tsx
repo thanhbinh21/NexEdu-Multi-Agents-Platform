@@ -7,7 +7,7 @@ import { CompanionPracticeCard } from './companion-practice-card';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import Image from 'next/image';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   ArrowDown,
   ArrowRight,
@@ -57,7 +57,7 @@ import { usePersonalActorId } from '../editor/personal-draft-provider';
 import { isTaintedCompanionTurn } from './companion-turn-privacy';
 import { isRetryableImageTurnResponse, ownsActiveImageSend, shouldRevokeLateAllocation } from './image-send-lifecycle';
 import { clearPendingImageTurn, readCompanionSessionHint, serializeCompanionSessionHint, type PendingImageTurn } from './companion-session-hint';
-import { canRestoreCloneProposalCommand, claimCloneProposalLookup, classifyCloneFailure, cloneProposalResolution, cloneReadbackMatches, companionClonePersistenceMessage, conversationAfterCloneCancellation, hasActiveCompanionClone, isCompanionAssent, markCloneLookupOnly, parseCloneProposalView, readCompanionCloneFlows, serializeCompanionCloneFlows, type CompanionCloneFlow, type CompanionClonePending } from './companion-clone-state';
+import { canClearClonePreviewMarker, canRestoreCloneProposalCommand, claimCloneProposalLookup, classifyCloneFailure, classifyCloneProposalLookup, cloneFlowFromPendingAction, cloneProposalResolution, cloneReadbackMatches, companionClonePersistenceMessage, conversationAfterCloneCancellation, hasActiveCompanionClone, isCompanionAssent, isSafeCloneProposalAbsence, markCloneLookupOnly, parseCloneProposalView, readCompanionCloneFlows, restoreCloneProposalPreview, serializeCompanionCloneFlows, shouldIgnoreCloneProposalView, type CloneProposalLookup, type CompanionCloneFlow, type CompanionClonePending } from './companion-clone-state';
 import { newPersonalCommandId, notifyPersonalRoadmapMutation, personalApi } from '../personal-client';
 import { canRebindExistingRoadmapAction, operatorConfirmationBody, canConfirmOperatorTask, isOperatorTaskActive, operatorAutoPollDelay, operatorCommandRejectionMessage, type OperatorCapabilities, isOperatorTaskId, isOperatorAuthContextChanged } from './learning-operator-state';
 
@@ -78,6 +78,7 @@ const cloneCopy = {
   expiredDescription: 'My Roadmap \u0111\u00e3 x\u00e1c nh\u1eadn \u0111\u1ec1 xu\u1ea5t n\u00e0y h\u1ebft h\u1ea1n.',
   notSaved: 'Ch\u01b0a c\u00f3 d\u1eef li\u1ec7u n\u00e0o \u0111\u01b0\u1ee3c l\u01b0u. B\u1ea1n c\u00f3 th\u1ec3 \u0111\u1eb7t t\u00ean r\u1ed3i x\u00e1c nh\u1eadn sao ch\u00e9p v\u00e0o My Roadmap c\u00e1 nh\u00e2n.',
   title: 'T\u00ean My Roadmap',
+  titleAfterReload: 'B\u1ea3n xem tr\u01b0\u1edbc \u0111\u00e3 \u0111\u01b0\u1ee3c kh\u00f4i ph\u1ee5c. Nh\u1eadp t\u00ean My Roadmap tr\u01b0\u1edbc khi x\u00e1c nh\u1eadn.',
   titleConflict: 'T\u00ean tr\u01b0\u1edbc \u0111\u00e3 \u0111\u01b0\u1ee3c d\u00f9ng. H\u00e3y ch\u1ecdn t\u00ean kh\u00e1c r\u1ed3i x\u00e1c nh\u1eadn l\u1ea1i.',
   confirm: 'X\u00e1c nh\u1eadn sao ch\u00e9p v\u00e0o My Roadmap',
   cancel: 'H\u1ee7y \u0111\u1ec1 xu\u1ea5t',
@@ -88,6 +89,7 @@ const cloneCopy = {
   publicRoadmap: 'L\u1ed9 tr\u00ecnh c\u00f4ng khai',
 };
 const pendingStatus = (status: string) => status === 'QUEUED' || status === 'RUNNING';
+const visibleTurnStatus = (turn: CompanionTurnView) => turn.harness?.state ?? turn.status;
 const turnReasons: Record<string, string> = {
   UNKNOWN_OUTCOME: 'Chưa xác định được kết quả từ AI. Hệ thống không tự gửi lại lượt này.',
   QUOTA_EXCEEDED: 'AI t\u1ea1m th\u1eddi ch\u01b0a kh\u1ea3 d\u1ee5ng. B\u1ea1n c\u00f3 th\u1ec3 quay l\u1ea1i sau ho\u1eb7c ti\u1ebfp t\u1ee5c h\u1ecdc qua c\u00e1c ngu\u1ed3n NexEdu.',
@@ -127,8 +129,11 @@ export function companionRoadmapDecisionForTurn(turn: CompanionTurnView): Extrac
 }
 
 export function cloneDecisionTurnIds(conversation: CompanionConversationView | null): string[] {
-  return conversation?.turns.filter(turn => turn.status === 'COMPLETED'
-    && companionRoadmapDecisionForTurn(turn)?.destination.kind === 'CLONE').map(turn => turn.turnId) ?? [];
+  if (!conversation) return [];
+  return conversation.turns.filter(turn => !isTaintedCompanionTurn(turn) && (
+    turn.status === 'COMPLETED' && companionRoadmapDecisionForTurn(turn)?.destination.kind === 'CLONE'
+    || cloneFlowFromPendingAction(turn.pendingAction, conversation.conversationId, turn.turnId) !== null
+  )).map(turn => turn.turnId);
 }
 
 export function parseCompanionClonePreview(value: unknown, sourceRoadmapId: string, proposalId?: string): PersonalRoadmapPreview | null {
@@ -435,6 +440,442 @@ function RoadmapActionCard({
   );
 }
 
+const subscribeDesktopViewport = (callback: () => void) => {
+  if (typeof window === 'undefined') return () => undefined;
+  const mql = window.matchMedia('(min-width: 1024px)');
+  mql.addEventListener('change', callback);
+  return () => mql.removeEventListener('change', callback);
+};
+
+function CompanionTurnArticle({
+  turn,
+  actorId,
+  conversationId,
+  conversation,
+  catalog,
+  operatorCapabilities,
+  cloneFlows,
+  busy,
+  actionPending,
+  activeTurnPending,
+  hasPending,
+  feedbackTask,
+  hasPendingFeedback,
+  unavailableImages,
+  setUnavailableImages,
+  saveCloneFlow,
+  handleConfirmClone,
+  handleCancelClone,
+  handleCheckClone,
+  handlePrepareRoadmap,
+  setRecoveryAction,
+  setRoadmapGoal,
+  setRequiresFreshPublicGoal,
+  setOperatorConsent,
+  setRoadmapDialogOpen,
+  handleActionCardFeedback,
+  handlePracticeReveal,
+  handleOpenRoadmapAction,
+  actionRead,
+}: {
+  turn: CompanionTurnView;
+  actorId: string | null;
+  conversationId: string;
+  conversation: CompanionConversationView | null;
+  catalog?: RoadmapCatalogSnapshot | null;
+  operatorCapabilities: OperatorCapabilities | null;
+  cloneFlows: Record<string, CompanionCloneFlow>;
+  busy: boolean;
+  actionPending: boolean;
+  activeTurnPending: boolean;
+  hasPending: boolean;
+  feedbackTask: OperatorTaskView | null;
+  hasPendingFeedback: boolean;
+  unavailableImages: Set<string>;
+  setUnavailableImages: React.Dispatch<React.SetStateAction<Set<string>>>;
+  saveCloneFlow: (conversationId: string, turnId: string, flow: CompanionCloneFlow) => void;
+  handleConfirmClone: (conversationId: string, turnId: string, flow: CompanionClonePending) => Promise<void>;
+  handleCancelClone: (conversationId: string, turnId: string, flow: CompanionClonePending) => Promise<void>;
+  handleCheckClone: (conversationId: string, turnId: string, flow: CompanionClonePending) => Promise<void>;
+  handlePrepareRoadmap: (goal: string, recoveryOpt?: { conversationId: string; recovery: NonNullable<CompanionTurnView['actionRecovery']> }) => Promise<void>;
+  setRecoveryAction: (action: { conversationId: string; recovery: NonNullable<CompanionTurnView['actionRecovery']> } | null) => void;
+  setRoadmapGoal: (goal: string) => void;
+  setRequiresFreshPublicGoal: (req: boolean) => void;
+  setOperatorConsent: (consent: boolean) => void;
+  setRoadmapDialogOpen: (open: boolean) => void;
+  handleActionCardFeedback?: (task: OperatorTaskView) => void;
+  handlePracticeReveal: (turnId: string, questionId: string, stage: string) => void;
+  handleOpenRoadmapAction: (turn: CompanionTurnView, decision: Extract<CompanionActionDecision, { kind: 'PREPARE_ROADMAP' }>, cloneTitle: string | null) => void;
+  actionRead: number;
+}) {
+  const decision = companionRoadmapDecisionForTurn(turn);
+  const runStatus = visibleTurnStatus(turn);
+  const runReason = turn.harness?.reason ?? turn.reason;
+  const nativeCloneAction = !isTaintedCompanionTurn(turn)
+    ? cloneFlowFromPendingAction(turn.pendingAction, conversationId, turn.turnId) : null;
+  const append = decision?.destination.kind === 'APPEND' ? decision.destination : null;
+  const clone = decision?.destination.kind === 'CLONE' ? decision.destination
+    : nativeCloneAction ? { kind: 'CLONE' as const, sourceRoadmapId: nativeCloneAction.sourceRoadmapId! } : null;
+  const createGoal = decision && 'goal' in decision ? decision.goal : '';
+  const skillTitle = append
+    ? catalog?.dataset.roadmaps.find(roadmap => roadmap.id === append.skillRoadmapId)?.title ?? 'Skill đã chọn'
+    : null;
+  const cloneTitle = clone
+    ? catalog?.dataset.roadmaps.find(roadmap => roadmap.id === clone.sourceRoadmapId)?.title ?? 'Lộ trình công khai'
+    : null;
+  const cloneFlow = clone ? cloneFlows[turn.turnId] ?? nativeCloneAction : undefined;
+
+  return (
+    <article key={turn.turnId} className="flex min-w-0 flex-col gap-4">
+      {turn.reason === 'ATTACHMENT_UNAVAILABLE' && (
+        <p role="status" className="rounded-xl border border-border/60 bg-card/60 px-4 py-3 text-xs text-muted-foreground">
+          Ảnh đã hết hạn hoặc bị thu hồi. Câu hỏi và câu trả lời liên quan không còn khả dụng; hãy gửi một câu hỏi mới.
+        </p>
+      )}
+      {(turn.inputText || turn.imageRefs?.length) && (
+        <div className="ml-auto max-w-[85%] sm:max-w-[80%] whitespace-pre-wrap break-words rounded-2xl rounded-tr-xs bg-primary text-primary-foreground px-4 py-3 text-sm shadow-xs font-normal leading-relaxed">
+          {turn.imageRefs && turn.imageRefs.length > 0 && (
+            <div className="mb-2 flex flex-col gap-1.5">
+              {!unavailableImages.has(turn.imageRefs[0]!.attachmentId) ? (
+                <Image
+                  src={`${base}/conversations/${conversationId}/attachments/${turn.imageRefs[0]!.attachmentId}/content`}
+                  alt={turn.imageRefs[0]?.filename || 'Ảnh đính kèm'}
+                  width={512}
+                  height={384}
+                  unoptimized
+                  className="max-h-48 max-w-full rounded-lg object-contain"
+                  onError={() => setUnavailableImages(previous => new Set(previous).add(turn.imageRefs![0]!.attachmentId))}
+                />
+              ) : (
+                <div className="flex items-center gap-2 text-xs">
+                  <span>Ảnh không tải được hoặc đã hết hạn.</span>
+                  <button
+                    type="button"
+                    className="underline underline-offset-2"
+                    onClick={() => setUnavailableImages(previous => {
+                      const next = new Set(previous);
+                      next.delete(turn.imageRefs![0]!.attachmentId);
+                      return next;
+                    })}
+                  >Thử lại</button>
+                </div>
+              )}
+              <span className="flex items-center gap-1.5 rounded-lg bg-primary-foreground/15 px-2.5 py-1 text-xs font-medium">
+                <Paperclip className="size-3.5 shrink-0" />
+                <span className="truncate">{turn.imageRefs[0]?.filename || 'Hình ảnh đính kèm'} · lưu tối đa 24 giờ</span>
+              </span>
+            </div>
+          )}
+          {turn.inputText || (!turn.imageRefs?.length ? '' : 'Nội dung câu hỏi không còn khả dụng.')}
+        </div>
+      )}
+
+      {turn.actionRef && turn.actionRef.kind === 'ROADMAP' && !isTaintedCompanionTurn(turn) && (
+        <RoadmapActionCard
+          key={`${turn.actionRef.taskId}:${actionRead}`}
+          taskId={turn.actionRef.taskId}
+          actorId={actorId}
+          allowApply={operatorCapabilities?.allowApply === true}
+          onFeedback={!feedbackTask && !hasPendingFeedback ? handleActionCardFeedback : undefined}
+        />
+      )}
+
+      {((turn.status === 'COMPLETED' && !!decision) || !!nativeCloneAction) && (decision || nativeCloneAction) && (
+        cloneFlow?.kind === 'RECEIPT' ? (
+          <section aria-label={cloneCopy.receipt} className="mr-auto w-full max-w-lg rounded-2xl border border-emerald-500/30 bg-emerald-500/5 p-4 shadow-2xs">
+            <div className="flex items-center gap-2 font-semibold text-emerald-600 dark:text-emerald-400">
+              <Sparkles className="size-4 shrink-0" />
+              <span>{cloneCopy.receipt}</span>
+            </div>
+            <p className="mt-1 text-sm font-medium text-foreground">{cloneFlow.title}</p>
+            <p className="mt-1 text-xs text-muted-foreground">{cloneCopy.requestId}: {cloneFlow.commandId}</p>
+            <div className="mt-3 flex items-center gap-2">
+              <Link
+                href={'/my-roadmaps/' + encodeURIComponent(cloneFlow.planId)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 transition-colors"
+              >
+                {cloneCopy.openRoadmap}
+                <ExternalLink className="size-3.5" />
+              </Link>
+            </div>
+          </section>
+        ) : clone && cloneFlow?.kind === 'PENDING' ? (
+          <section aria-label={cloneCopy.preview} className="mr-auto w-full max-w-lg rounded-2xl border border-primary/40 bg-primary/10 p-4 shadow-sm">
+            <div className="flex items-center gap-2 font-semibold text-primary">
+              <Sparkles className="size-4 shrink-0" />
+              <span>
+                {cloneFlow.status === 'CANCELLED' ? cloneCopy.cancelled
+                  : cloneFlow.status === 'EXPIRED' ? cloneCopy.expired
+                    : cloneFlow.status === 'UNKNOWN' ? cloneCopy.checking
+                    : cloneCopy.preview + ': ' + (cloneFlow.sourceTitle ?? cloneTitle ?? cloneCopy.publicRoadmap)}
+              </span>
+            </div>
+            {cloneFlow.itemCount !== undefined && cloneFlow.groupCount !== undefined ? (
+              <p className="mt-1.5 text-xs text-foreground/90">
+                {cloneCopy.structurePrefix} <strong>{cloneFlow.groupCount}</strong> {cloneCopy.structureMiddle} <strong>{cloneFlow.itemCount}</strong> {cloneCopy.structureSuffix}
+              </p>
+            ) : null}
+            <p className="mt-1 text-xs text-muted-foreground">
+              {cloneFlow.status === 'UNKNOWN'
+                ? cloneCopy.unknown
+                : cloneFlow.status === 'CANCELLED'
+                  ? cloneCopy.cancelledDescription
+                  : cloneFlow.status === 'EXPIRED'
+                    ? cloneCopy.expiredDescription
+                    : cloneCopy.notSaved}
+            </p>
+            {cloneFlow.command ? (
+              <label className="mt-3 grid gap-1.5 text-xs font-medium text-foreground" htmlFor={'clone-title-' + turn.turnId}>
+                {cloneCopy.title}
+                <input
+                  id={'clone-title-' + turn.turnId}
+                  value={cloneFlow.command.title}
+                  maxLength={200}
+                  disabled={busy || cloneFlow.status !== 'READY'}
+                  onChange={event => saveCloneFlow(conversation!.conversationId, turn.turnId, {
+                    ...cloneFlow,
+                    titleConflict: false,
+                    command: { ...cloneFlow.command!, title: event.target.value },
+                  })}
+                  className="min-h-10 rounded-lg border border-input bg-background px-3 text-sm font-normal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60"
+                />
+              </label>
+            ) : null}
+            {cloneFlow.status === 'READY' && !cloneFlow.command?.title.trim() ? (
+              <p role="status" className="mt-2 text-xs text-muted-foreground">{cloneCopy.titleAfterReload}</p>
+            ) : null}
+            {cloneFlow.titleConflict ? <p role="status" className="text-xs text-amber-800 dark:text-amber-300">{cloneCopy.titleConflict}</p> : null}
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              {cloneFlow.status === 'READY' && cloneFlow.command ? <Button
+                type="button"
+                size="sm"
+                disabled={busy || !cloneFlow.command.title.trim() || cloneFlow.lookupOnly}
+                loading={busy}
+                onClick={() => void handleConfirmClone(conversation!.conversationId, turn.turnId, cloneFlow)}
+              >
+                <Sparkles className="mr-1.5 size-3.5" />
+                {cloneCopy.confirm}
+              </Button> : null}
+              {cloneFlow.status === 'READY' && cloneFlow.command ? <Button
+                type="button" variant="outline" size="sm" disabled={busy}
+                onClick={() => void handleCancelClone(conversation!.conversationId, turn.turnId, cloneFlow)}
+              >{cloneCopy.cancel}</Button> : null}
+              {cloneFlow.status === 'UNKNOWN' ? <Button type="button" variant="outline" size="sm" disabled={busy}
+                onClick={() => void handleCheckClone(conversation!.conversationId, turn.turnId, cloneFlow)}
+              >{cloneCopy.check}</Button> : null}
+              {cloneFlow.status === 'CANCELLED' || cloneFlow.status === 'EXPIRED' ? <Button asChild type="button" size="sm" variant="outline"><Link href="/my-roadmaps">{cloneCopy.openRoadmap}</Link></Button> : null}
+            </div>
+          </section>
+        ) : decision ? (
+          <section aria-label="Đề xuất My Roadmap" className="mr-auto w-full max-w-lg rounded-2xl border border-primary/30 bg-primary/5 p-4 shadow-2xs">
+            <p className="text-sm font-medium text-foreground">
+              {append
+                ? `Xem trước việc thêm ${skillTitle} vào My Roadmap`
+                : clone
+                  ? `Xem trước việc sao chép lộ trình ${cloneTitle} vào My Roadmap`
+                  : `Xem trước My Roadmap về ${createGoal || 'mục tiêu đã chọn'}`}
+            </p>
+            <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+              {clone
+                ? `Bản sao sẽ giữ nguyên cấu trúc các giai đoạn và môn học từ ${cloneTitle}. Bạn hãy chuẩn bị bản xem trước để kiểm tra nội dung.`
+                : append
+                  ? `Kỹ năng sẽ được thêm vào giai đoạn phù hợp trong My Roadmap của bạn. Bạn hãy chuẩn bị bản xem trước để kiểm tra nội dung.`
+                  : 'NexEdu sẽ chuẩn bị bản xem trước. Chưa có thay đổi nào được lưu cho đến khi bạn xác nhận đề xuất.'}
+            </p>
+            <Button
+              type="button" size="sm" className="mt-3"
+              disabled={busy || actionPending || activeTurnPending || hasPending || (!clone && !operatorCapabilities?.enabled)}
+              onClick={() => handleOpenRoadmapAction(turn, decision, cloneTitle)}
+            >
+              <Sparkles className="mr-2 size-4" aria-hidden="true" />
+              Chuẩn bị bản xem trước
+            </Button>
+          </section>
+        ) : null
+      )}
+
+      {turn.actionRecovery && turn.actionRecovery.phase === 'PREPARED' && !isTaintedCompanionTurn(turn) && (
+        <div className="mr-auto w-full max-w-lg rounded-2xl border border-primary/30 bg-primary/5 p-4 text-xs shadow-2xs backdrop-blur-md">
+          <div className="flex items-center gap-2 font-semibold text-primary">
+            <Sparkles className="size-4 shrink-0" />
+            <span>Đang chờ hoàn tất chuẩn bị lộ trình</span>
+          </div>
+          <p className="mt-1.5 text-muted-foreground leading-relaxed">
+            Mục tiêu: <span className="font-medium text-foreground">{turn.actionRecovery.reviewedGoal}</span>. Bạn có thể tiếp tục với cùng yêu cầu đã gửi.
+          </p>
+          <div className="mt-3 flex items-center gap-2">
+            {turn.actionRecovery.recoveryAvailable === true && turn.actionRecovery.expectedRevision !== undefined && turn.actionRecovery.operatorConsent ? (
+              <Button
+                size="sm"
+                disabled={busy}
+                onClick={() => {
+                  setRecoveryAction({conversationId: conversation?.conversationId ?? '', recovery: turn.actionRecovery!});
+                  setRoadmapGoal(turn.actionRecovery!.reviewedGoal);
+                  setRequiresFreshPublicGoal(false);
+                  setOperatorConsent(false);
+                  setRoadmapDialogOpen(true);
+                }}
+              >Tiếp tục chuẩn bị</Button>
+            ) : turn.actionRecovery.recoveryAvailable === true && turn.actionRecovery.taskId
+              && turn.actionRecovery.expectedRevision === undefined && !turn.actionRecovery.operatorConsent ? (
+              <Button size="sm" disabled={busy} loading={busy} onClick={() => void handlePrepareRoadmap('', {
+                conversationId: conversation?.conversationId ?? '', recovery: turn.actionRecovery!,
+              })}>Kết nối yêu cầu đã có</Button>
+            ) : (
+              <p className="text-muted-foreground">Yêu cầu cũ thiếu dữ liệu khôi phục an toàn. Không tạo yêu cầu thay thế.</p>
+            )}
+          </div>
+        </div>
+      )}
+      {isTaintedCompanionTurn(turn) && (turn.actionRef || turn.actionRecovery) && (
+        <p className="mr-auto text-xs text-muted-foreground">Ảnh không thể khởi tạo hoặc khôi phục hành động My Roadmap. Hãy nhập một mục tiêu công khai mới trong hộp thoại chuẩn bị.</p>
+      )}
+
+      {turn.practice && (
+        <CompanionPracticeCard
+          practice={turn.practice}
+          busy={busy}
+          onReveal={(questionId, stage) => void handlePracticeReveal(turn.turnId, questionId, stage)}
+        />
+      )}
+
+      {turn.result && (
+        <div className="mr-auto w-full max-w-full rounded-2xl border border-border/70 bg-card/80 p-5 sm:p-6 shadow-xs backdrop-blur-md transition-colors">
+          <div className="mb-4 flex items-center justify-between border-b border-border/40 pb-3">
+            <div className="flex items-center gap-2">
+              <div className="flex size-6 items-center justify-center rounded-md bg-primary/10 text-primary">
+                <Sparkles className="size-3.5" />
+              </div>
+              <span className="text-xs font-semibold text-foreground">
+                {turn.answerPurpose === 'CATALOG_LOOKUP'
+                  ? 'Kết quả tra cứu NexEdu'
+                  : turn.contextSummary?.some(context => context.providerDisposition === 'LOCAL_ONLY')
+                    ? 'NexEdu · Ngữ cảnh cục bộ'
+                  : turn.answerOrigin === 'GEMINI' ? 'NexEdu AI · Gemini' : turn.answerOrigin === 'SCRIPTED' ? 'NexEdu · Hướng dẫn' : 'NexEdu · Lịch sử'}
+              </span>
+            </div>
+          </div>
+
+          {turn.contextSummary?.length ? (
+            <p className="mb-3 text-xs text-muted-foreground">
+              {turn.contextSummary.map(context => `${context.title}${context.providerDisposition === 'LOCAL_ONLY' ? ' (Chỉ dùng trong NexEdu)' : ' (Đã kết nối AI)'}`).join(' · ')}
+            </p>
+          ) : null}
+
+          {turn.truncated && (
+            <p className="mb-3 text-xs text-muted-foreground italic">
+              Một phần hội thoại cũ đã được lược bớt để giữ giới hạn ngữ cảnh.
+            </p>
+          )}
+
+          <div className="flex flex-col gap-3">
+            {turn.result.blocks.map((block, index) => (
+              <div key={index}>
+                <AnswerText text={block.text} />
+                {block.citationRefs.map(citationId => {
+                  const sourceIndex = turn.result!.supportingSources.findIndex(source => source.citationRefs.includes(citationId));
+                  return sourceIndex >= 0 ? (
+                    <a key={citationId} href={`#source-${turn.turnId}-${sourceIndex}`} className="ml-1 text-xs text-primary underline" aria-label={`Nguồn hỗ trợ ${sourceIndex + 1}`}>
+                      [{sourceIndex + 1}]
+                    </a>
+                  ) : null;
+                })}
+              </div>
+            ))}
+          </div>
+
+          {turn.result.supportingSources.length > 0 && (
+            <div className="mt-5 pt-3.5 border-t border-border/40 flex flex-col gap-2">
+              <h2 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+                Nguồn hỗ trợ câu trả lời
+              </h2>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {turn.result.supportingSources.map((source, index) => (
+                  <Link
+                    id={`source-${turn.turnId}-${index}`}
+                    key={'itemId' in source ? `ITEM:${source.itemId}` : `${source.kind}:${source.sourceId}`}
+                    href={source.href}
+                    className="rounded-xl border border-border/60 bg-background/50 p-2.5 text-xs hover:bg-secondary focus-visible:outline-2 focus-visible:outline-ring transition-colors truncate"
+                  >
+                    <span className="font-semibold text-primary">[{index + 1}]</span> {source.title}
+                  </Link>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {turn.result.relatedLearning?.length ? (
+            <div className="mt-4 pt-3.5 border-t border-border/40 flex flex-col gap-2">
+              <h2 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+                Học thêm trên NexEdu
+              </h2>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {turn.result.relatedLearning.map(resource => (
+                  <Link
+                    key={resource.roadmapId}
+                    href={resource.href}
+                    className="group flex items-start justify-between gap-2 rounded-xl border border-border/60 bg-background/50 p-3 text-xs hover:bg-secondary/70 hover:border-primary/30 focus-visible:outline-2 focus-visible:outline-ring transition-all"
+                  >
+                    <div className="flex min-w-0 flex-1 flex-col gap-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className={cn(
+                          'rounded-md px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider',
+                          resource.kind === 'ROADMAP'
+                            ? 'bg-primary/10 text-primary border border-primary/20'
+                            : 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20'
+                        )}>
+                          {resource.kind === 'ROADMAP' ? 'Roadmap' : 'Skill'}
+                        </span>
+                        <span className="font-semibold truncate text-foreground group-hover:text-primary transition-colors">
+                          {resource.title}
+                        </span>
+                      </div>
+                      <span className="text-muted-foreground line-clamp-1">{resource.reason}</span>
+                    </div>
+                    <ArrowRight className="size-3.5 shrink-0 text-muted-foreground group-hover:text-primary group-hover:translate-x-0.5 transition-all mt-1" />
+                  </Link>
+                ))}
+              </div>
+            </div>
+          ) : turn.answerPurpose === 'CATALOG_LOOKUP' ? (
+            <div role="status" className="mt-3 flex items-center gap-2 rounded-xl border border-border/60 bg-muted/30 px-3.5 py-2.5 text-xs text-muted-foreground">
+              <Compass className="size-4 shrink-0 text-muted-foreground/80" />
+              <span>Chưa tìm thấy Roadmap hoặc Skill được hỗ trợ phù hợp trong catalog NexEdu.</span>
+            </div>
+          ) : null}
+
+          {turn.result.groundingStatus !== 'GROUNDED' && (
+            <p className="mt-3 text-[11px] text-muted-foreground/80">
+              {turn.answerPurpose === 'CATALOG_LOOKUP'
+                ? 'Tra cứu catalog NexEdu; kết quả chỉ gồm Roadmap và Skill được hỗ trợ.'
+                : turn.answerPurpose === 'PERSONAL_ROADMAP_READ' || turn.actionDecision?.kind === 'READ_MY_ROADMAPS'
+                  ? 'Dữ liệu từ danh sách My Roadmap cá nhân của bạn.'
+                  : turn.actionDecision && ['PREPARE_ROADMAP', 'PREPARE_CREATE', 'PREPARE_CLONE', 'PREPARE_APPEND'].includes(turn.actionDecision.kind)
+                    ? companionClonePersistenceMessage(cloneFlows[turn.turnId])
+                    : turn.contextSummary?.some(context => context.providerDisposition === 'LOCAL_ONLY')
+                      ? 'Câu hỏi được xử lý trong NexEdu; nội dung nguồn đã chọn chưa được gửi cho AI.'
+                      : turn.answerOrigin === 'SCRIPTED' ? 'Hướng dẫn thao tác từ NexEdu; các thẻ học thêm không phải nguồn trích dẫn.' : turn.answerOrigin !== 'GEMINI' ? 'Chưa xác minh nguồn tạo của nội dung lịch sử này.' : turn.result.groundingStatus === 'GENERAL' ? 'Giải thích từ kiến thức chung của AI; chưa có nguồn NexEdu hỗ trợ trực tiếp.' : 'Chưa đủ nguồn NexEdu để xác minh nội dung này.'}
+            </p>
+          )}
+        </div>
+      )}
+
+      {pendingStatus(runStatus) && (
+        <div role="status" className="mr-auto flex items-center gap-2.5 rounded-2xl border border-border/60 bg-card/60 px-4 py-3 text-xs text-muted-foreground shadow-2xs backdrop-blur-md">
+          <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none text-primary" />
+          <span>{runStatus === 'QUEUED' ? 'Đang tìm nguồn học trên NexEdu…' : 'AI đang suy nghĩ và soạn câu trả lời…'}</span>
+        </div>
+      )}
+
+      {['FAILED', 'UNKNOWN', 'CANCELLED'].includes(runStatus) && (
+        <div role="status" className="rounded-xl border border-destructive/20 bg-destructive/5 px-4 py-3 text-xs text-destructive">
+          {runStatus === 'CANCELLED' ? 'Đã dừng lượt trả lời.' : turnReasons[runReason ?? ''] ?? 'Lượt trả lời chưa hoàn tất. Hãy kiểm tra trạng thái trước khi tiếp tục.'}
+        </div>
+      )}
+    </article>
+  );
+}
+
 export function LearningCompanionPanel({ initialConversationId, preselect, returnTo, catalog }: { initialConversationId?: string; preselect?: CompanionContextRef; returnTo?: string; catalog?: RoadmapCatalogSnapshot | null }) {
   const actorId = usePersonalActorId();
   const hydrated = useHydrated();
@@ -464,13 +905,22 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
   const [retry, setRetry] = useState(0);
 
   // Layout states: Left Sidebar and Right Context Panel
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const isDesktop = useSyncExternalStore(
+    subscribeDesktopViewport,
+    () => window.innerWidth >= 1024,
+    () => false
+  );
+  const [userSidebarToggle, setUserSidebarToggle] = useState<boolean | null>(null);
+  const sidebarOpen = userSidebarToggle !== null ? userSidebarToggle : isDesktop;
+  const setSidebarOpen = useCallback((action: boolean | ((prev: boolean) => boolean)) => {
+    setUserSidebarToggle(prev => {
+      const current = prev !== null ? prev : (typeof window !== 'undefined' ? window.innerWidth >= 1024 : false);
+      return typeof action === 'function' ? action(current) : action;
+    });
+  }, []);
   const [contextPanelOpen, setContextPanelOpen] = useState(Boolean(preselect));
 
   useEffect(() => {
-    if (typeof window !== 'undefined' && window.innerWidth >= 1024) {
-      setSidebarOpen(true);
-    }
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (contextPanelOpen) setContextPanelOpen(false);
@@ -479,7 +929,7 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [contextPanelOpen, sidebarOpen]);
+  }, [contextPanelOpen, sidebarOpen, setSidebarOpen]);
 
   // Conversation History state
   const [historyList, setHistoryList] = useState<CompanionConversationSummary[]>([]);
@@ -499,6 +949,7 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
   const [companionRoadmapAction, setCompanionRoadmapAction] = useState<{ conversationId: string; turnId: string; decision: Extract<CompanionActionDecision, { kind: 'PREPARE_ROADMAP' }> } | null>(null);
   const [cloneFlows, setCloneFlows] = useState<Record<string, CompanionCloneFlow>>({});
   const cloneFlowsRef = useRef<Record<string, CompanionCloneFlow>>({});
+  const cloneFlowsHydratedFor = useRef<string | null>(null);
   const [operatorCapabilities, setOperatorCapabilities] = useState<OperatorCapabilities | null>(null);
   const [operatorConsent, setOperatorConsent] = useState(false);
   const [actionPending, setActionPending] = useState(false);
@@ -568,6 +1019,7 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
   const loadCloneFlows = useCallback((id: string) => {
     let flows: Record<string, CompanionCloneFlow> = {};
     try { flows = readCompanionCloneFlows(sessionStorage.getItem(cloneStorageKey(id))); } catch { /* URL recovery remains available. */ }
+    cloneFlowsHydratedFor.current = cloneStorageKey(id);
     replaceCloneFlows(Object.fromEntries(Object.entries(flows).map(([turnId, flow]) => [turnId,
       flow.kind === 'PENDING' ? { ...flow, status: 'UNKNOWN' } : flow])));
   }, [cloneStorageKey, replaceCloneFlows]);
@@ -575,13 +1027,14 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
   const imagePolicy = capabilities?.imagePolicy?.enabled ? capabilities.imagePolicy : null;
   const imagePolicyVersion = imagePolicy ? `${imagePolicy.termsVersion}:${imagePolicy.profileVersion}` : '';
   const imageConsentAccepted = !!imagePolicyVersion && imageConsentVersion === imagePolicyVersion;
-  const activeTurn = conversation?.turns.find(turn => pendingStatus(turn.status));
+  const activeTurn = conversation?.turns.find(turn => pendingStatus(visibleTurnStatus(turn)));
   const activeTurnId = acceptedTurnId ?? activeTurn?.turnId ?? null;
   const activeTurnPending = !!activeTurnId;
   const transcriptContainerRef = useRef<HTMLDivElement>(null);
   const [isAtBottom, setIsAtBottom] = useState(true);
   const isAtBottomRef = useRef(true);
   const proposalChecks = useRef(new Set<string>());
+  const clonePreviewRequestsInFlight = useRef(new Set<string>());
 
   const applyCloneProposalView = useCallback(async (
     targetConversationId: string,
@@ -594,8 +1047,7 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
     const stillCurrent = () => alive.current && currentConversationId.current === targetConversationId;
     if (!stillCurrent() || proposal.proposalId !== proposalId || proposal.originatingTurnId && proposal.originatingTurnId !== turnId) return;
     const latestFlow = cloneFlowsRef.current[turnId];
-    if (latestFlow?.kind === 'RECEIPT') return;
-    if (latestFlow?.kind === 'PENDING' && (latestFlow.status === 'CANCELLED' || latestFlow.status === 'EXPIRED')) return;
+    if (latestFlow && shouldIgnoreCloneProposalView(latestFlow, proposal)) return;
     if (proposal.status === 'READY' && latestFlow?.kind === 'PENDING' && latestFlow.lookupOnly && !flow.lookupOnly) {
       saveCloneFlow(targetConversationId, turnId, { ...latestFlow, status: 'UNKNOWN' });
       return;
@@ -614,11 +1066,11 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
       const readback = await personalApi<PersonalRoadmapView>(`/api/my-roadmaps/${encodeURIComponent(ack.planId)}`, undefined, actorId);
       if (!stillCurrent()) return;
       if (readback.success && readback.data && cloneReadbackMatches(readback.data, {
-        planId: ack.planId, title: flow.command?.title, sourceRoadmapId,
+        planId: ack.planId, title: flow.command?.title, sourceRoadmapId, revision: ack.revision,
       })) {
         saveCloneFlow(targetConversationId, turnId, {
           kind: 'RECEIPT', planId: ack.planId, title: readback.data.title, commandId: ack.commandId,
-          sourceTitle: flow.sourceTitle, itemCount: flow.itemCount, groupCount: flow.groupCount,
+          sourceTitle: flow.sourceTitle ?? cloneCopy.publicRoadmap, itemCount: flow.itemCount, groupCount: flow.groupCount,
           proposalId, sourceRoadmapId, command: flow.command,
         });
         notifyPersonalRoadmapMutation(actorId, { kind: 'lifecycle', planId: ack.planId });
@@ -626,7 +1078,8 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
       return;
     }
     if (resolution === 'UNKNOWN') {
-      saveCloneFlow(targetConversationId, turnId, { ...flow, status: 'UNKNOWN', proposalId, lookupOnly: true });
+      saveCloneFlow(targetConversationId, turnId, { ...flow, status: 'UNKNOWN', proposalId, lookupOnly: true,
+        appliedThenChanged: proposal.status === 'CONFIRMED' && proposal.readback?.kind === 'APPLIED_THEN_CHANGED' });
       return;
     }
     if (resolution === 'READY') {
@@ -634,14 +1087,15 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
         saveCloneFlow(targetConversationId, turnId, { ...latestFlow, status: 'READY', lookupOnly: false, proposalId: proposal.proposalId,
           sourceRoadmapId: latestFlow.command!.sourceRoadmapId });
       } else if (latestFlow?.kind === 'PENDING') {
-        saveCloneFlow(targetConversationId, turnId, { ...latestFlow, status: 'UNKNOWN', proposalId, lookupOnly: true });
+        const restored = restoreCloneProposalPreview(latestFlow, proposal, turnId);
+        saveCloneFlow(targetConversationId, turnId, restored ?? { ...latestFlow, status: 'UNKNOWN', proposalId, lookupOnly: true });
       }
       return;
     }
   }, [actorId, saveCloneFlow]);
 
-  const lookupCloneProposal = useCallback(async (turnId: string, flow: CompanionClonePending) => {
-    if (!actorId) return null;
+  const lookupCloneProposal = useCallback(async (turnId: string, flow: CompanionClonePending): Promise<CloneProposalLookup> => {
+    if (!actorId) return { kind: 'UNKNOWN' };
     const proposalId = flow.proposalId ?? flow.command?.proposalId;
     const result = await personalApi<unknown>(
       proposalId
@@ -649,50 +1103,68 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
         : `/api/my-roadmaps/proposals/by-turn/${encodeURIComponent(turnId)}`,
       undefined, actorId,
     );
-    const proposal = result.success ? parseCloneProposalView(result.data) : null;
-    if (!proposal || proposalId && proposal.proposalId !== proposalId
-      || proposal.originatingTurnId && proposal.originatingTurnId !== turnId) return { proposal: null };
-    return { proposal };
+    const lookup = classifyCloneProposalLookup(result, !proposalId);
+    if (lookup.kind !== 'FOUND') return lookup;
+    const proposal = lookup.proposal;
+    if (proposalId && proposal.proposalId !== proposalId || proposal.originatingTurnId !== turnId) return { kind: 'UNKNOWN' };
+    return lookup;
   }, [actorId]);
 
   useEffect(() => {
     if (!actorId || !conversationId || currentConversationId.current !== conversationId || conversation?.conversationId !== conversationId) return;
+    const cloneStorageIsHydrated = cloneFlowsHydratedFor.current === cloneStorageKey(conversationId);
     for (const turn of conversation.turns) {
-      if (turn.status !== 'COMPLETED') continue;
       const decision = companionRoadmapDecisionForTurn(turn);
       const destination = decision?.destination;
-      if (!destination || destination.kind !== 'CLONE') continue;
+      const projectedFlow = cloneFlowFromPendingAction(turn.pendingAction, conversationId, turn.turnId);
+      const sourceRoadmapId = projectedFlow?.sourceRoadmapId
+        ?? (destination?.kind === 'CLONE' ? destination.sourceRoadmapId : undefined);
+      if (!sourceRoadmapId || turn.status !== 'COMPLETED' && !projectedFlow) continue;
       const turnId = turn.turnId;
-      let flow = cloneFlowsRef.current[turnId];
+      const existingFlow = cloneFlowsRef.current[turnId];
+      let flow = existingFlow;
       if (flow?.kind === 'RECEIPT' || flow?.kind === 'PENDING' && (flow.status === 'CANCELLED' || flow.status === 'EXPIRED' || flow.status === 'READY')) continue;
+      if (!flow && projectedFlow) flow = projectedFlow;
+      else if (flow?.kind === 'PENDING' && projectedFlow) flow = {
+        ...flow,
+        proposalId: projectedFlow.proposalId,
+        sourceRoadmapId: projectedFlow.sourceRoadmapId,
+        sourceFingerprint: projectedFlow.sourceFingerprint,
+        previewHash: projectedFlow.previewHash,
+        commandId: flow.commandId ?? projectedFlow.commandId,
+      };
       if (!flow) {
-        const sourceTitle = catalog?.dataset.roadmaps.find(roadmap => roadmap.id === destination.sourceRoadmapId)?.title ?? 'Lá»™ trÃ¬nh cÃ´ng khai';
-        flow = { kind: 'PENDING', status: 'UNKNOWN', sourceTitle, sourceRoadmapId: destination.sourceRoadmapId };
-        saveCloneFlow(conversationId, turnId, flow);
+        const sourceTitle = catalog?.dataset.roadmaps.find(roadmap => roadmap.id === sourceRoadmapId)?.title ?? 'Lá»™ trÃ¬nh cÃ´ng khai';
+        flow = { kind: 'PENDING', status: 'UNKNOWN', sourceTitle, sourceRoadmapId,
+          commandId: turnId, lookupOnly: true };
       }
       if (flow.kind !== 'PENDING') continue;
-      if (!claimCloneProposalLookup(proposalChecks.current, conversationId, turnId)) continue;
+      if (!claimCloneProposalLookup(proposalChecks.current, conversationId, turnId, cloneStorageIsHydrated)) continue;
       const lookupOnlyFlow = markCloneLookupOnly(flow);
       saveCloneFlow(conversationId, turnId, lookupOnlyFlow);
       void (async () => {
         try {
           const lookup = await lookupCloneProposal(turnId, lookupOnlyFlow);
           if (!alive.current || currentConversationId.current !== conversationId) return;
-          if (lookup?.proposal) {
+          const latestFlow = cloneFlowsRef.current[turnId];
+          if (latestFlow !== lookupOnlyFlow) return;
+          if (lookup.kind === 'FOUND') {
+            const foundFlow = { ...lookupOnlyFlow, proposalId: lookup.proposal.proposalId };
+            if (!existingFlow) saveCloneFlow(conversationId, turnId, foundFlow);
             await applyCloneProposalView(conversationId, turnId, {
-              ...lookupOnlyFlow,
-              proposalId: lookup.proposal.proposalId,
-              sourceRoadmapId: lookupOnlyFlow.sourceRoadmapId ?? lookupOnlyFlow.command?.sourceRoadmapId ?? destination.sourceRoadmapId,
+              ...foundFlow,
+              sourceRoadmapId: foundFlow.sourceRoadmapId ?? foundFlow.command?.sourceRoadmapId ?? sourceRoadmapId,
             }, lookup.proposal);
+          } else if (lookup.kind === 'ABSENT' && !existingFlow && !projectedFlow
+            && !clonePreviewRequestsInFlight.current.has(`${conversationId}:${turnId}`)) {
+            saveCloneFlow(conversationId, turnId, null);
           }
         } catch {
-          if (alive.current && currentConversationId.current === conversationId) {
-            saveCloneFlow(conversationId, turnId, lookupOnlyFlow);
-          }
+          // Keep an existing recovery marker; a missing marker stays absent until Owner proves a proposal exists.
         }
       })();
     }
-  }, [actorId, applyCloneProposalView, catalog, conversation, conversationId, cloneFlows, lookupCloneProposal, saveCloneFlow]);
+  }, [actorId, applyCloneProposalView, catalog, conversation, conversationId, cloneFlows, cloneStorageKey, lookupCloneProposal, saveCloneFlow]);
 
   useEffect(() => {
     if (!conversationId) return;
@@ -740,7 +1212,6 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
   // Scroll to bottom immediately when switching conversation
   useEffect(() => {
     isAtBottomRef.current = true;
-    setIsAtBottom(true);
     const timer = setTimeout(() => {
       scrollToBottom('auto');
     }, 50);
@@ -769,14 +1240,19 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
         setSelectedImage(null);
         setImageConsentVersion('');
         setAcceptedTurnId(null);
+        currentConversationId.current = '';
         try { sessionStorage.removeItem(storageKey); } catch {}
         pending.current = null; creationId.current = '';
+        pendingAction.current = null; pendingAppendTask.current = null; pendingFeedback.current = null;
+        replaceCloneFlows({}); cloneFlowsHydratedFor.current = null;
+        setActionPending(false); setPendingActionRecovery(false); setHasPending(false); setHasPendingFeedback(false);
+        setSelectedContext(null); setFeedbackTask(null);
         setConversation(null); setConversationId(''); setDraft(''); setCapabilities(null); setConsentOpen(false);
         setError('Tài khoản đã thay đổi. Hãy tải lại trang để tiếp tục.');
       }
       return result;
     } finally { requests.current.delete(controller); }
-  }, [actorId, storageKey]);
+  }, [actorId, replaceCloneFlows, storageKey]);
 
   const restoreContextFromConversation = useCallback(async (view: CompanionConversationView) => {
     if (!actorId || preselect) return;
@@ -826,14 +1302,6 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
     setImageTurnDispatching(false);
   };
 
-  const openRoadmapDialog = (goal: string) => {
-    setRecoveryAction(null);
-    const freshPublicGoalRequired = !!conversation?.turns.some(isTaintedCompanionTurn);
-    setRequiresFreshPublicGoal(freshPublicGoalRequired);
-    setRoadmapGoal(freshPublicGoalRequired ? '' : goal);
-    setRoadmapDialogOpen(true);
-  };
-
   const rememberAcceptedTurn = useCallback((turnId: string | null) => {
     setAcceptedTurnId(turnId);
     const id = currentConversationId.current;
@@ -853,10 +1321,11 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
   useEffect(() => {
     alive.current = true;
     const controllers = requests.current;
+    const refreshes = conversationRefreshes.current;
     return () => {
       alive.current = false;
       controllers.forEach(request => request.abort());
-      conversationRefreshes.current.clear();
+      refreshes.clear();
       const pendingImageId = pending.current?.imageRefs?.[0]?.attachmentId;
       pending.current = null;
       const image = selectedImageRef.current;
@@ -920,6 +1389,7 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
         try { cloneFlows = readCompanionCloneFlows(sessionStorage.getItem(cloneStorageKey(targetConversationId))); } catch { /* Current page remains usable. */ }
         cloneFlows = Object.fromEntries(Object.entries(cloneFlows).map(([turnId, flow]) => [turnId,
           flow.kind === 'PENDING' ? { ...flow, status: 'UNKNOWN' } : flow]));
+        cloneFlowsHydratedFor.current = cloneStorageKey(targetConversationId);
         cloneFlowsRef.current = cloneFlows;
         setCloneFlows(cloneFlows);
       }
@@ -1079,7 +1549,7 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
     const poll = async () => {
       const turn = await refreshActiveTurn(conversationId, activeTurnId);
       if (cancelled) return;
-      if (!turn || pendingStatus(turn.status)) {
+      if (!turn || pendingStatus(visibleTurnStatus(turn))) {
         attempts++;
         timer = setTimeout(poll, Math.min(1000 + attempts * 200, 3000));
       } else {
@@ -1090,7 +1560,7 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
     };
     void poll();
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [actorId, activeTurnId, acceptedTurnId, conversationId, refresh, refreshActiveTurn, rememberAcceptedTurn, retry]);
+  }, [actorId, activeTurnId, acceptedTurnId, conversationId, refresh, refreshActiveTurn, rememberAcceptedTurn, retry, loadHistory]);
 
   const remember = (id: string, resetTarget = true) => {
     const turnId = currentConversationId.current === id ? acceptedTurnId : null;
@@ -1164,7 +1634,7 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
         });
         if (!alive.current) return;
         if (!created.success || !created.data || !isOperatorTaskId(created.data.conversationId)) {
-          setError(created.message);
+          setError(operatorCommandRejectionMessage(created.code, created.data) ?? 'Không thể mở hội thoại để chuẩn bị lộ trình. Hãy thử lại sau.');
           return;
         }
         remember(created.data.conversationId, false);
@@ -1195,7 +1665,8 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
       } else {
         if (actionResult.code >= 400 && actionResult.code < 500) { pendingAction.current = null; setPendingActionRecovery(false); }
         setActionPending(!!pendingAction.current);
-        setError(actionResult.message || 'Không thể khởi tạo đề xuất lộ trình.');
+        setError(operatorCommandRejectionMessage(actionResult.code, actionResult.data)
+          ?? 'Chưa xác định được kết quả chuẩn bị. Hãy khôi phục cùng yêu cầu.');
       }
     } catch {
       setActionPending(!!pendingAction.current); setError('Chưa xác định kết quả. Hãy khôi phục cùng yêu cầu.');
@@ -1267,16 +1738,27 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
     }
   };
 
-  const handlePrepareClone = async (conversationId: string, turnId: string, sourceRoadmapId: string, defaultTitle: string) => {
+  const handlePrepareClone = useCallback(async (conversationId: string, turnId: string, sourceRoadmapId: string, defaultTitle: string) => {
     if (!actorId || !conversationId || busy || commandLock.current) return;
     commandLock.current = true;
     setBusy(true); setError('');
+    const pendingFlow: CompanionClonePending = {
+      kind: 'PENDING', status: 'UNKNOWN', sourceTitle: defaultTitle, sourceRoadmapId, commandId: turnId, lookupOnly: true,
+    };
+    const lookupKey = `${conversationId}:${turnId}`;
+    proposalChecks.current.add(lookupKey);
+    clonePreviewRequestsInFlight.current.add(lookupKey);
+    saveCloneFlow(conversationId, turnId, pendingFlow);
+    let rejectedBeforeEffectCode: number | null = null;
     try {
       const res = await personalApi<PersonalRoadmapPreview>('/api/my-roadmaps/preview', {
         method: 'POST',
         body: JSON.stringify({ mode: 'CLONE', sourceRoadmapId, originatingTurnId: turnId }),
       }, actorId);
-      if (!alive.current) return;
+      if (!alive.current) {
+        if (!res.success) rejectedBeforeEffectCode = res.code;
+        return;
+      }
       const preview = res.data;
       if (res.success && preview?.mode === 'CLONE' && preview.sourceRoadmapId === sourceRoadmapId
         && typeof preview.sourceFingerprint === 'string' && preview.sourceFingerprint && preview.proposalId) {
@@ -1292,15 +1774,40 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
           },
         });
       } else {
+        if (!res.success) rejectedBeforeEffectCode = res.code;
         setError('Không thể xác minh bản xem trước lộ trình. Hãy thử tải lại rồi chuẩn bị lại.');
       }
     } catch {
       setError('Không thể tải bản xem trước lộ trình. Hãy thử lại sau.');
     } finally {
+      clonePreviewRequestsInFlight.current.delete(lookupKey);
+      if (rejectedBeforeEffectCode !== null) {
+        let latestFlow: CompanionCloneFlow | undefined = cloneFlowsRef.current[turnId];
+        if (currentConversationId.current !== conversationId || !alive.current) {
+          try { latestFlow = readCompanionCloneFlows(sessionStorage.getItem(cloneStorageKey(conversationId)))[turnId]; }
+          catch { latestFlow = undefined; }
+        }
+        const markerMatches = latestFlow?.kind === 'PENDING' && latestFlow.status === 'UNKNOWN'
+          && latestFlow.lookupOnly === true && latestFlow.commandId === turnId
+          && latestFlow.sourceRoadmapId === sourceRoadmapId && !latestFlow.command && !latestFlow.proposalId;
+        if (canClearClonePreviewMarker(rejectedBeforeEffectCode, markerMatches,
+          clonePreviewRequestsInFlight.current.has(lookupKey))) {
+          if (alive.current) saveCloneFlow(conversationId, turnId, null);
+          else {
+            try {
+              const key = cloneStorageKey(conversationId);
+              const flows = readCompanionCloneFlows(sessionStorage.getItem(key));
+              delete flows[turnId];
+              if (Object.keys(flows).length) sessionStorage.setItem(key, serializeCompanionCloneFlows(flows));
+              else sessionStorage.removeItem(key);
+            } catch { /* Storage failure keeps the existing guarded lookup state. */ }
+          }
+        }
+      }
       commandLock.current = false;
       if (alive.current) setBusy(false);
     }
-  };
+  }, [actorId, busy, cloneStorageKey, saveCloneFlow]);
 
   const handleCheckClone = async (conversationId: string, turnId: string, flow: CompanionClonePending) => {
     if (!actorId || !conversationId || busy || commandLock.current || currentConversationId.current !== conversationId) return;
@@ -1310,8 +1817,9 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
       const lookupOnlyFlow = markCloneLookupOnly(flow);
       saveCloneFlow(conversationId, turnId, lookupOnlyFlow);
       const lookup = await lookupCloneProposal(turnId, lookupOnlyFlow);
-      if (!alive.current || currentConversationId.current !== conversationId || !lookup?.proposal) return;
-      await applyCloneProposalView(conversationId, turnId, lookupOnlyFlow, lookup.proposal);
+      if (!alive.current || currentConversationId.current !== conversationId
+        || cloneFlowsRef.current[turnId] !== lookupOnlyFlow) return;
+      if (lookup.kind === 'FOUND') await applyCloneProposalView(conversationId, turnId, lookupOnlyFlow, lookup.proposal);
     } catch {
       if (alive.current && currentConversationId.current === conversationId) {
         saveCloneFlow(conversationId, turnId, markCloneLookupOnly(flow));
@@ -1325,29 +1833,40 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
   const revokeCompanionClones = async (conversationId: string): Promise<CompanionCloneRevocationResult> => {
     if (!actorId) return { ok: false };
     let currentConversation = conversation?.conversationId === conversationId ? conversation : null;
+    const candidates: [string, CompanionCloneFlow][] = Object.entries(cloneFlowsRef.current);
     for (const turn of currentConversation?.turns ?? []) {
-      if (turn.status !== 'COMPLETED') continue;
+      const projectedFlow = cloneFlowFromPendingAction(turn.pendingAction, conversationId, turn.turnId);
       const destination = companionRoadmapDecisionForTurn(turn)?.destination;
-      if (!destination || destination.kind !== 'CLONE' || cloneFlowsRef.current[turn.turnId]) continue;
-      const sourceTitle = catalog?.dataset.roadmaps.find(roadmap => roadmap.id === destination.sourceRoadmapId)?.title ?? cloneCopy.publicRoadmap;
-      saveCloneFlow(conversationId, turn.turnId, {
-        kind: 'PENDING', status: 'UNKNOWN', sourceTitle, sourceRoadmapId: destination.sourceRoadmapId,
-      });
+      const sourceRoadmapId = projectedFlow?.sourceRoadmapId
+        ?? (destination?.kind === 'CLONE' ? destination.sourceRoadmapId : undefined);
+      if (!sourceRoadmapId || turn.status !== 'COMPLETED' && !projectedFlow
+        || candidates.some(([candidateId]) => candidateId === turn.turnId)) continue;
+      const sourceTitle = catalog?.dataset.roadmaps.find(roadmap => roadmap.id === sourceRoadmapId)?.title;
+      candidates.push([turn.turnId, projectedFlow ?? { kind: 'PENDING', status: 'UNKNOWN', sourceTitle,
+        sourceRoadmapId, commandId: turn.turnId, lookupOnly: true }]);
     }
-    for (const [turnId, initialFlow] of Object.entries(cloneFlowsRef.current)) {
+    for (const [turnId, initialFlow] of candidates) {
       if (initialFlow.kind !== 'PENDING' || initialFlow.status === 'CANCELLED' || initialFlow.status === 'EXPIRED') continue;
-      let flow = cloneFlowsRef.current[turnId];
-      if (flow?.kind !== 'PENDING') continue;
+      const persistedFlow = cloneFlowsRef.current[turnId];
+      let flow: CompanionClonePending = persistedFlow?.kind === 'PENDING' ? persistedFlow : initialFlow;
       if (flow.status !== 'READY') {
         const lookup = await lookupCloneProposal(turnId, flow);
-        if (!lookup?.proposal) {
-          saveCloneFlow(conversationId, turnId, { ...flow, status: 'UNKNOWN', lookupOnly: flow.lookupOnly ?? false });
+        if (lookup.kind === 'UNKNOWN') return { ok: false };
+        if (lookup.kind === 'ABSENT') {
+          const previewInFlight = clonePreviewRequestsInFlight.current.has(`${conversationId}:${turnId}`);
+          if (isSafeCloneProposalAbsence(lookup, !!persistedFlow, previewInFlight)) continue;
           return { ok: false };
         }
+        if (!persistedFlow) {
+          flow = { ...flow, proposalId: lookup.proposal.proposalId };
+          saveCloneFlow(conversationId, turnId, flow);
+        }
         await applyCloneProposalView(conversationId, turnId, flow, lookup.proposal);
-        flow = cloneFlowsRef.current[turnId];
-        if (flow?.kind === 'RECEIPT' || flow?.kind === 'PENDING' && (flow.status === 'CANCELLED' || flow.status === 'EXPIRED')) continue;
-        if (flow?.kind !== 'PENDING' || flow.status !== 'READY') return { ok: false };
+        const latestFlow = cloneFlowsRef.current[turnId];
+        if (latestFlow?.kind === 'RECEIPT') continue;
+        if (latestFlow?.kind === 'PENDING') flow = latestFlow;
+        if (flow.status === 'CANCELLED' || flow.status === 'EXPIRED') continue;
+        if (flow.status !== 'READY') return { ok: false };
       }
       const proposalId = flow.proposalId ?? flow.command?.proposalId;
       if (!proposalId || flow.lookupOnly) return { ok: false };
@@ -1359,9 +1878,9 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
       const proposal = result.success ? parseCloneProposalView(result.data) : null;
       if (!proposal || proposal.proposalId !== proposalId || proposal.originatingTurnId && proposal.originatingTurnId !== turnId) return { ok: false };
       await applyCloneProposalView(conversationId, turnId, { ...flow, status: 'UNKNOWN', proposalId, lookupOnly: true }, proposal);
-      flow = cloneFlowsRef.current[turnId];
-      if (flow?.kind === 'RECEIPT') continue;
-      if (flow?.kind !== 'PENDING' || flow.status !== 'CANCELLED' && flow.status !== 'EXPIRED') return { ok: false };
+      const afterCancelFlow = cloneFlowsRef.current[turnId];
+      if (afterCancelFlow?.kind === 'RECEIPT') continue;
+      if (afterCancelFlow?.kind !== 'PENDING' || afterCancelFlow.status !== 'CANCELLED' && afterCancelFlow.status !== 'EXPIRED') return { ok: false };
       if (currentConversation) {
         const cancelledTurn = await api('/conversations/' + conversationId + '/turns/' + turnId + '/cancel', {
           method: 'POST', body: JSON.stringify({ requestId: newPersonalCommandId(), expectedRevision: currentConversation.revision }),
@@ -1406,12 +1925,13 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
     let nativeAttempted = false;
     try {
       const lookup = await lookupCloneProposal(turnId, pendingFlow);
-      const status = lookup?.proposal;
+      const status = lookup.kind === 'FOUND' ? lookup.proposal : null;
       if (!status) {
         setError(cloneCopy.proposalUnknown);
         return;
       }
-      if (status.status !== 'READY' || Date.parse(status.expiresAt) <= Date.now()) {
+      if (status.status !== 'READY' || Date.parse(status.expiresAt) <= Date.now()
+        || !canRestoreCloneProposalCommand({ ...pendingFlow, lookupOnly: true }, status, turnId)) {
         await applyCloneProposalView(conversationId, turnId, pendingFlow, status);
         if (status.status !== 'CANCELLED' && status.status !== 'EXPIRED') setError(cloneCopy.proposalUnknown);
         return;
@@ -1435,7 +1955,7 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
         }
       }
       const afterSubmit = await lookupCloneProposal(turnId, submittedFlow);
-      if (afterSubmit?.proposal) await applyCloneProposalView(conversationId, turnId, submittedFlow, afterSubmit.proposal);
+      if (afterSubmit.kind === 'FOUND') await applyCloneProposalView(conversationId, turnId, submittedFlow, afterSubmit.proposal);
       if (cloneFlowsRef.current[turnId]?.kind === 'RECEIPT') setError('');
       else setError(cloneCopy.resultUnknown);
     } catch {
@@ -1446,6 +1966,54 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
       if (alive.current) setBusy(false);
     }
   };
+  const handleActionCardFeedback = useCallback((task: OperatorTaskView) => {
+    contextSelectionVersion.current += 1;
+    persistContextCleared(conversation?.conversationId ?? '', true);
+    setSelectedContext(null);
+    setContextEpoch(value => value + 1);
+    setDraft('');
+    setFeedbackTask(task);
+    composer.current?.focus();
+  }, [conversation?.conversationId, persistContextCleared]);
+
+  const handlePracticeReveal = useCallback(async (turnId: string, questionId: string, stage: string) => {
+    if (commandLock.current || !conversation) return;
+    commandLock.current = true;
+    setBusy(true);
+    const id = conversation.conversationId;
+    try {
+      const response = await api(`/conversations/${id}/practice/${turnId}/reveal`, {
+        method: 'POST',
+        body: JSON.stringify({ requestId: newPersonalCommandId(), expectedRevision: conversation.revision, questionId, stage }),
+      });
+      if (!alive.current || currentConversationId.current !== id) return;
+      if (!response.success) setError(response.message);
+      await refresh(id);
+    } finally {
+      commandLock.current = false;
+      if (alive.current) setBusy(false);
+    }
+  }, [conversation, api, refresh]);
+
+  const handleOpenRoadmapAction = useCallback((turn: CompanionTurnView, decision: Extract<CompanionActionDecision, { kind: 'PREPARE_ROADMAP' }>, cloneTitle: string | null) => {
+    const clone = decision.destination.kind === 'CLONE' ? decision.destination : null;
+    if (clone) {
+      void handlePrepareClone(conversation?.conversationId ?? '', turn.turnId, clone.sourceRoadmapId, cloneTitle ?? 'Lộ trình');
+      return;
+    }
+    if (!conversation) return;
+    setCompanionRoadmapAction({ conversationId: conversation.conversationId, turnId: turn.turnId, decision });
+    setRecoveryAction(null);
+    setRequiresFreshPublicGoal(false);
+    const priorBody = pendingAppendTask.current?.turnId === turn.turnId ? pendingAppendTask.current.body : undefined;
+    const priorGoal = priorBody?.kind === 'GOAL_TO_SKILLS' ? priorBody.goal : undefined;
+    const append = decision.destination.kind === 'APPEND';
+    const createGoal = 'goal' in decision ? decision.goal : '';
+    setRoadmapGoal(priorGoal ?? (append ? turn.inputText ?? '' : createGoal));
+    setOperatorConsent(false);
+    setRoadmapDialogOpen(true);
+  }, [conversation, handlePrepareClone, setRequiresFreshPublicGoal, setRoadmapGoal, setRecoveryAction, setOperatorConsent, setRoadmapDialogOpen, setCompanionRoadmapAction]);
+
   const send = async (accepted = false) => {
     if (actionPending) return;
     if (!actorId || !draft.trim() || !capabilities?.enabled || commandLock.current || activeTurnPending) return;
@@ -2033,400 +2601,38 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
                 </div>
               )}
               {conversation?.turns.map(turn => (
-                <article key={turn.turnId} className="flex min-w-0 flex-col gap-4">
-                  {turn.reason === 'ATTACHMENT_UNAVAILABLE' && (
-                    <p role="status" className="rounded-xl border border-border/60 bg-card/60 px-4 py-3 text-xs text-muted-foreground">
-                      Ảnh đã hết hạn hoặc bị thu hồi. Câu hỏi và câu trả lời liên quan không còn khả dụng; hãy gửi một câu hỏi mới.
-                    </p>
-                  )}
-              {(turn.inputText || turn.imageRefs?.length) && (
-                    <div className="ml-auto max-w-[85%] sm:max-w-[80%] whitespace-pre-wrap break-words rounded-2xl rounded-tr-xs bg-primary text-primary-foreground px-4 py-3 text-sm shadow-xs font-normal leading-relaxed">
-                      {turn.imageRefs && turn.imageRefs.length > 0 && (
-                    <div className="mb-2 flex flex-col gap-1.5">
-                      {!unavailableImages.has(turn.imageRefs[0]!.attachmentId) ? (
-                        <Image
-                          src={`${base}/conversations/${conversationId}/attachments/${turn.imageRefs[0]!.attachmentId}/content`}
-                          alt={turn.imageRefs[0]?.filename || 'Ảnh đính kèm'}
-                          width={512}
-                          height={384}
-                          unoptimized
-                          className="max-h-48 max-w-full rounded-lg object-contain"
-                          onError={() => setUnavailableImages(previous => new Set(previous).add(turn.imageRefs![0]!.attachmentId))}
-                        />
-                      ) : (
-                        <div className="flex items-center gap-2 text-xs">
-                          <span>Ảnh không tải được hoặc đã hết hạn.</span>
-                          <button
-                            type="button"
-                            className="underline underline-offset-2"
-                            onClick={() => setUnavailableImages(previous => {
-                              const next = new Set(previous);
-                              next.delete(turn.imageRefs![0]!.attachmentId);
-                              return next;
-                            })}
-                          >Thử lại</button>
-                        </div>
-                      )}
-                      <span className="flex items-center gap-1.5 rounded-lg bg-primary-foreground/15 px-2.5 py-1 text-xs font-medium">
-                        <Paperclip className="size-3.5 shrink-0" />
-                        <span className="truncate">{turn.imageRefs[0]?.filename || 'Hình ảnh đính kèm'} · lưu tối đa 24 giờ</span>
-                      </span>
-                    </div>
-                      )}
-                  {turn.inputText || (!turn.imageRefs?.length ? '' : 'Nội dung câu hỏi không còn khả dụng.')}
-                    </div>
-                  )}
-
-                  {turn.actionRef && turn.actionRef.kind === 'ROADMAP' && !isTaintedCompanionTurn(turn) && (
-                    <RoadmapActionCard
-                      key={`${turn.actionRef.taskId}:${actionRead}`}
-                      taskId={turn.actionRef.taskId}
-                      actorId={actorId}
-                      allowApply={operatorCapabilities?.allowApply === true}
-                      onFeedback={!feedbackTask && !hasPendingFeedback ? (task) => {
-                        contextSelectionVersion.current += 1;
-                        persistContextCleared(conversation?.conversationId ?? '', true);
-                        setSelectedContext(null); setContextEpoch(value => value + 1); setDraft('');
-                        setFeedbackTask(task);
-                        composer.current?.focus();
-                      } : undefined}
-                    />
-                  )}
-
-                  {turn.status === 'COMPLETED' && companionRoadmapDecisionForTurn(turn) && (() => {
-                    const decision = companionRoadmapDecisionForTurn(turn)!;
-                    const append = decision.destination.kind === 'APPEND' ? decision.destination : null;
-                    const clone = decision.destination.kind === 'CLONE' ? decision.destination : null;
-                    const createGoal = 'goal' in decision ? decision.goal : '';
-                    const skillTitle = append
-                      ? catalog?.dataset.roadmaps.find(roadmap => roadmap.id === append.skillRoadmapId)?.title ?? 'Skill đã chọn'
-                      : null;
-                    const cloneTitle = clone
-                      ? catalog?.dataset.roadmaps.find(roadmap => roadmap.id === clone.sourceRoadmapId)?.title ?? 'Lộ trình công khai'
-                      : null;
-                    const cloneFlow = clone ? cloneFlows[turn.turnId] : undefined;
-
-                    if (cloneFlow?.kind === 'RECEIPT') {
-                      return (
-                        <section aria-label={cloneCopy.receipt} className="mr-auto w-full max-w-lg rounded-2xl border border-emerald-500/30 bg-emerald-500/5 p-4 shadow-2xs">
-                          <div className="flex items-center gap-2 font-semibold text-emerald-600 dark:text-emerald-400">
-                            <Sparkles className="size-4 shrink-0" />
-                            <span>{cloneCopy.receipt}</span>
-                          </div>
-                          <p className="mt-1 text-sm font-medium text-foreground">{cloneFlow.title}</p>
-                          <p className="mt-1 text-xs text-muted-foreground">{cloneCopy.requestId}: {cloneFlow.commandId}</p>
-                          <div className="mt-3 flex items-center gap-2">
-                            <Link
-                              href={'/my-roadmaps/' + encodeURIComponent(cloneFlow.planId)}
-                              className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 transition-colors"
-                            >
-                              {cloneCopy.openRoadmap}
-                              <ExternalLink className="size-3.5" />
-                            </Link>
-                          </div>
-                        </section>
-                      );
-                    }
-
-                    if (clone && cloneFlow?.kind === 'PENDING') {
-                      const terminal = cloneFlow.status === 'CANCELLED' || cloneFlow.status === 'EXPIRED';
-                      return (
-                        <section aria-label={cloneCopy.preview} className="mr-auto w-full max-w-lg rounded-2xl border border-primary/40 bg-primary/10 p-4 shadow-sm">
-                          <div className="flex items-center gap-2 font-semibold text-primary">
-                            <Sparkles className="size-4 shrink-0" />
-                            <span>
-                              {cloneFlow.status === 'CANCELLED' ? cloneCopy.cancelled
-                                : cloneFlow.status === 'EXPIRED' ? cloneCopy.expired
-                                  : cloneFlow.status === 'UNKNOWN' ? cloneCopy.checking
-                                    : cloneCopy.preview + ': ' + cloneFlow.sourceTitle}
-                            </span>
-                          </div>
-                          {cloneFlow.itemCount !== undefined && cloneFlow.groupCount !== undefined ? (
-                            <p className="mt-1.5 text-xs text-foreground/90">
-                              {cloneCopy.structurePrefix} <strong>{cloneFlow.groupCount}</strong> {cloneCopy.structureMiddle} <strong>{cloneFlow.itemCount}</strong> {cloneCopy.structureSuffix}
-                            </p>
-                          ) : null}
-                          <p className="mt-1 text-xs text-muted-foreground">
-                            {cloneFlow.status === 'UNKNOWN'
-                              ? cloneCopy.unknown
-                              : cloneFlow.status === 'CANCELLED'
-                                ? cloneCopy.cancelledDescription
-                                : cloneFlow.status === 'EXPIRED'
-                                  ? cloneCopy.expiredDescription
-                                  : cloneCopy.notSaved}
-                          </p>
-                          {cloneFlow.command ? (
-                            <label className="mt-3 grid gap-1.5 text-xs font-medium text-foreground" htmlFor={'clone-title-' + turn.turnId}>
-                              {cloneCopy.title}
-                              <input
-                                id={'clone-title-' + turn.turnId}
-                                value={cloneFlow.command.title}
-                                maxLength={200}
-                                disabled={busy || cloneFlow.status !== 'READY'}
-                                onChange={event => saveCloneFlow(conversation!.conversationId, turn.turnId, {
-                                  ...cloneFlow,
-                                  titleConflict: false,
-                                  command: { ...cloneFlow.command!, title: event.target.value },
-                                })}
-                                className="min-h-10 rounded-lg border border-input bg-background px-3 text-sm font-normal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60"
-                              />
-                            </label>
-                          ) : null}
-                          {cloneFlow.titleConflict ? <p role="status" className="text-xs text-amber-800 dark:text-amber-300">{cloneCopy.titleConflict}</p> : null}
-                          <div className="mt-3 flex flex-wrap items-center gap-2">
-                            {cloneFlow.status === 'READY' && cloneFlow.command ? <Button
-                              type="button"
-                              size="sm"
-                              disabled={busy || !cloneFlow.command.title.trim() || cloneFlow.lookupOnly}
-                              loading={busy}
-                              onClick={() => void handleConfirmClone(conversation!.conversationId, turn.turnId, cloneFlow)}
-                            >
-                              <Sparkles className="mr-1.5 size-3.5" />
-                              {cloneCopy.confirm}
-                            </Button> : null}
-                            {cloneFlow.status === 'READY' && cloneFlow.command ? <Button
-                              type="button" variant="outline" size="sm" disabled={busy}
-                              onClick={() => void handleCancelClone(conversation!.conversationId, turn.turnId, cloneFlow)}
-                            >{cloneCopy.cancel}</Button> : null}
-                            {cloneFlow.status === 'UNKNOWN' ? <Button type="button" variant="outline" size="sm" disabled={busy}
-                              onClick={() => void handleCheckClone(conversation!.conversationId, turn.turnId, cloneFlow)}
-                            >{cloneCopy.check}</Button> : null}
-                            {terminal ? <Button asChild type="button" size="sm" variant="outline"><Link href="/my-roadmaps">{cloneCopy.openRoadmap}</Link></Button> : null}
-                          </div>
-                        </section>
-                      );
-                    }                    return (
-                      <section aria-label="Đề xuất My Roadmap" className="mr-auto w-full max-w-lg rounded-2xl border border-primary/30 bg-primary/5 p-4 shadow-2xs">
-                        <p className="text-sm font-medium text-foreground">
-                          {append
-                            ? `Xem trước việc thêm ${skillTitle} vào My Roadmap`
-                            : clone
-                              ? `Xem trước việc sao chép lộ trình ${cloneTitle} vào My Roadmap`
-                              : `Xem trước My Roadmap về ${createGoal || 'mục tiêu đã chọn'}`}
-                        </p>
-                        <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                          {clone
-                            ? `Bản sao sẽ giữ nguyên cấu trúc các giai đoạn và môn học từ ${cloneTitle}. Bạn hãy chuẩn bị bản xem trước để kiểm tra nội dung.`
-                            : 'NexEdu sẽ chuẩn bị bản xem trước. Chưa có thay đổi nào được lưu cho đến khi bạn xác nhận đề xuất.'}
-                        </p>
-                        <Button
-                          type="button" size="sm" className="mt-3"
-                          disabled={busy || actionPending || activeTurnPending || hasPending || (!clone && !operatorCapabilities?.enabled)}
-                          onClick={() => {
-                            if (clone) {
-                              void handlePrepareClone(conversation?.conversationId ?? '', turn.turnId, clone.sourceRoadmapId, cloneTitle ?? 'Lộ trình');
-                              return;
-                            }
-                            if (!conversation) return;
-                            setCompanionRoadmapAction({ conversationId: conversation.conversationId, turnId: turn.turnId, decision });
-                            setRecoveryAction(null);
-                            setRequiresFreshPublicGoal(false);
-                            const priorBody = pendingAppendTask.current?.turnId === turn.turnId ? pendingAppendTask.current.body : undefined;
-                            const priorGoal = priorBody?.kind === 'GOAL_TO_SKILLS' ? priorBody.goal : undefined;
-                            setRoadmapGoal(priorGoal ?? (append ? turn.inputText ?? '' : createGoal));
-                            setOperatorConsent(false);
-                            setRoadmapDialogOpen(true);
-                          }}
-                        >
-                          <Sparkles className="mr-2 size-4" aria-hidden="true" />
-                          Chuẩn bị bản xem trước
-                        </Button>
-                      </section>
-                    );
-                  })()}
-
-                  {turn.actionRecovery && turn.actionRecovery.phase === 'PREPARED' && !isTaintedCompanionTurn(turn) && (
-                    <div className="mr-auto w-full max-w-lg rounded-2xl border border-primary/30 bg-primary/5 p-4 text-xs shadow-2xs backdrop-blur-md">
-                      <div className="flex items-center gap-2 font-semibold text-primary">
-                        <Sparkles className="size-4 shrink-0" />
-                        <span>Đang chờ hoàn tất chuẩn bị lộ trình</span>
-                      </div>
-                      <p className="mt-1.5 text-muted-foreground leading-relaxed">
-                        Mục tiêu: <span className="font-medium text-foreground">{turn.actionRecovery.reviewedGoal}</span>. Bạn có thể tiếp tục với cùng yêu cầu đã gửi.
-                      </p>
-                      <div className="mt-3 flex items-center gap-2">
-                        {turn.actionRecovery.recoveryAvailable === true && turn.actionRecovery.expectedRevision !== undefined && turn.actionRecovery.operatorConsent ? (
-                          <Button
-                            size="sm"
-                            disabled={busy}
-                            onClick={() => {
-                              setRecoveryAction({conversationId: conversation?.conversationId ?? '', recovery: turn.actionRecovery!});
-                              setRoadmapGoal(turn.actionRecovery!.reviewedGoal);
-                              setRequiresFreshPublicGoal(false);
-                              setOperatorConsent(false);
-                              setRoadmapDialogOpen(true);
-                            }}
-                          >Tiếp tục chuẩn bị</Button>
-                        ) : turn.actionRecovery.recoveryAvailable === true && turn.actionRecovery.taskId
-                          && turn.actionRecovery.expectedRevision === undefined && !turn.actionRecovery.operatorConsent ? (
-                          <Button size="sm" disabled={busy} loading={busy} onClick={() => void handlePrepareRoadmap('', {
-                            conversationId: conversation?.conversationId ?? '', recovery: turn.actionRecovery!,
-                          })}>Kết nối yêu cầu đã có</Button>
-                        ) : (
-                          <p className="text-muted-foreground">Yêu cầu cũ thiếu dữ liệu khôi phục an toàn. Không tạo yêu cầu thay thế.</p>
-                        )}
-                      </div>
-                    </div>
-                  )}
-                  {isTaintedCompanionTurn(turn) && (turn.actionRef || turn.actionRecovery) && (
-                    <p className="mr-auto text-xs text-muted-foreground">Ảnh không thể khởi tạo hoặc khôi phục hành động My Roadmap. Hãy nhập một mục tiêu công khai mới trong hộp thoại chuẩn bị.</p>
-                  )}
-
-                  {turn.practice && (
-                    <CompanionPracticeCard
-                      practice={turn.practice}
-                      busy={busy}
-                      onReveal={async (questionId, stage) => {
-                        if (commandLock.current || !conversation) return;
-                        commandLock.current = true; setBusy(true);
-                        const id = conversation.conversationId;
-                        try {
-                          const response = await api(`/conversations/${id}/practice/${turn.turnId}/reveal`, {
-                            method: 'POST',
-                            body: JSON.stringify({requestId: newPersonalCommandId(), expectedRevision: conversation.revision, questionId, stage}),
-                          });
-                          if (!alive.current || currentConversationId.current !== id) return;
-                          if (!response.success) setError(response.message);
-                          await refresh(id);
-                        } finally { commandLock.current = false; if (alive.current) setBusy(false); }
-                      }}
-                    />
-                  )}
-
-                  {turn.result && (
-                    <div className="mr-auto w-full max-w-full rounded-2xl border border-border/70 bg-card/80 p-5 sm:p-6 shadow-xs backdrop-blur-md transition-colors">
-                      <div className="mb-4 flex items-center justify-between border-b border-border/40 pb-3">
-                        <div className="flex items-center gap-2">
-                          <div className="flex size-6 items-center justify-center rounded-md bg-primary/10 text-primary">
-                            <Sparkles className="size-3.5" />
-                          </div>
-                          <span className="text-xs font-semibold text-foreground">
-                            {turn.answerPurpose === 'CATALOG_LOOKUP'
-                              ? 'Kết quả tra cứu NexEdu'
-                              : turn.contextSummary?.some(context => context.providerDisposition === 'LOCAL_ONLY')
-                                ? 'NexEdu · Ngữ cảnh cục bộ'
-                              : turn.answerOrigin === 'GEMINI' ? 'NexEdu AI · Gemini' : turn.answerOrigin === 'SCRIPTED' ? 'NexEdu · Hướng dẫn' : 'NexEdu · Lịch sử'}
-                          </span>
-                        </div>
-                      </div>
-
-                      {turn.contextSummary?.length ? (
-                        <p className="mb-3 text-xs text-muted-foreground">
-                          {turn.contextSummary.map(context => `${context.title}${context.providerDisposition === 'LOCAL_ONLY' ? ' (Chỉ dùng trong NexEdu)' : ' (Đã kết nối AI)'}`).join(' · ')}
-                        </p>
-                      ) : null}
-
-                      {turn.truncated && (
-                        <p className="mb-3 text-xs text-muted-foreground italic">
-                          Một phần hội thoại cũ đã được lược bớt để giữ giới hạn ngữ cảnh.
-                        </p>
-                      )}
-
-                      <div className="flex flex-col gap-3">
-                        {turn.result.blocks.map((block, index) => (
-                          <div key={index}>
-                            <AnswerText text={block.text} />
-                            {block.citationRefs.map(ref => {
-                              const sourceIndex = turn.result!.supportingSources.findIndex(source => source.citationRefs.includes(ref));
-                              return sourceIndex >= 0 ? (
-                                <a key={ref} href={`#source-${turn.turnId}-${sourceIndex}`} className="ml-1 text-xs text-primary underline" aria-label={`Nguồn hỗ trợ ${sourceIndex + 1}`}>
-                                  [{sourceIndex + 1}]
-                                </a>
-                              ) : null;
-                            })}
-                          </div>
-                        ))}
-                      </div>
-
-                      {turn.result.supportingSources.length > 0 && (
-                        <div className="mt-5 pt-3.5 border-t border-border/40 flex flex-col gap-2">
-                          <h2 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                            Nguồn hỗ trợ câu trả lời
-                          </h2>
-                          <div className="grid gap-2 sm:grid-cols-2">
-                            {turn.result.supportingSources.map((source, index) => (
-                              <Link
-                                id={`source-${turn.turnId}-${index}`}
-                                key={'itemId' in source ? `ITEM:${source.itemId}` : `${source.kind}:${source.sourceId}`}
-                                href={source.href}
-                                className="rounded-xl border border-border/60 bg-background/50 p-2.5 text-xs hover:bg-secondary focus-visible:outline-2 focus-visible:outline-ring transition-colors truncate"
-                              >
-                                <span className="font-semibold text-primary">[{index + 1}]</span> {source.title}
-                              </Link>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-
-                      {turn.result.relatedLearning?.length ? (
-                        <div className="mt-4 pt-3.5 border-t border-border/40 flex flex-col gap-2">
-                          <h2 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                            Học thêm trên NexEdu
-                          </h2>
-                          <div className="grid gap-2 sm:grid-cols-2">
-                            {turn.result.relatedLearning.map(resource => (
-                              <Link
-                                key={resource.roadmapId}
-                                href={resource.href}
-                                className="group flex items-start justify-between gap-2 rounded-xl border border-border/60 bg-background/50 p-3 text-xs hover:bg-secondary/70 hover:border-primary/30 focus-visible:outline-2 focus-visible:outline-ring transition-all"
-                              >
-                                <div className="flex min-w-0 flex-1 flex-col gap-1">
-                                  <div className="flex items-center gap-1.5">
-                                    <span className={cn(
-                                      'rounded-md px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider',
-                                      resource.kind === 'ROADMAP'
-                                        ? 'bg-primary/10 text-primary border border-primary/20'
-                                        : 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20'
-                                    )}>
-                                      {resource.kind === 'ROADMAP' ? 'Roadmap' : 'Skill'}
-                                    </span>
-                                    <span className="font-semibold truncate text-foreground group-hover:text-primary transition-colors">
-                                      {resource.title}
-                                    </span>
-                                  </div>
-                                  <span className="text-muted-foreground line-clamp-1">{resource.reason}</span>
-                                </div>
-                                <ArrowRight className="size-3.5 shrink-0 text-muted-foreground group-hover:text-primary group-hover:translate-x-0.5 transition-all mt-1" />
-                              </Link>
-                            ))}
-                          </div>
-                        </div>
-                      ) : turn.answerPurpose === 'CATALOG_LOOKUP' ? (
-                        <div role="status" className="mt-3 flex items-center gap-2 rounded-xl border border-border/60 bg-muted/30 px-3.5 py-2.5 text-xs text-muted-foreground">
-                          <Compass className="size-4 shrink-0 text-muted-foreground/80" />
-                          <span>Chưa tìm thấy Roadmap hoặc Skill được hỗ trợ phù hợp trong catalog NexEdu.</span>
-                        </div>
-                      ) : null}
-
-                      {turn.result.groundingStatus !== 'GROUNDED' && (
-                        <p className="mt-3 text-[11px] text-muted-foreground/80">
-                          {turn.answerPurpose === 'CATALOG_LOOKUP'
-                            ? 'Tra cứu catalog NexEdu; kết quả chỉ gồm Roadmap và Skill được hỗ trợ.'
-                            : turn.answerPurpose === 'PERSONAL_ROADMAP_READ' || turn.actionDecision?.kind === 'READ_MY_ROADMAPS'
-                              ? 'Dữ liệu từ danh sách My Roadmap cá nhân của bạn.'
-                              : turn.actionDecision && ['PREPARE_ROADMAP', 'PREPARE_CREATE', 'PREPARE_CLONE', 'PREPARE_APPEND'].includes(turn.actionDecision.kind)
-                                ? companionClonePersistenceMessage(cloneFlows[turn.turnId])
-                                : turn.contextSummary?.some(context => context.providerDisposition === 'LOCAL_ONLY')
-                                  ? 'Câu hỏi được xử lý trong NexEdu; nội dung nguồn đã chọn chưa được gửi cho AI.'
-                                  : turn.answerOrigin === 'SCRIPTED' ? 'Hướng dẫn thao tác từ NexEdu; các thẻ học thêm không phải nguồn trích dẫn.' : turn.answerOrigin !== 'GEMINI' ? 'Chưa xác minh nguồn tạo của nội dung lịch sử này.' : turn.result.groundingStatus === 'GENERAL' ? 'Giải thích từ kiến thức chung của AI; chưa có nguồn NexEdu hỗ trợ trực tiếp.' : 'Chưa đủ nguồn NexEdu để xác minh nội dung này.'}
-                        </p>
-                      )}
-                    </div>
-                  )}
-
-                  {pendingStatus(turn.status) && (
-                    <div role="status" className="mr-auto flex items-center gap-2.5 rounded-2xl border border-border/60 bg-card/60 px-4 py-3 text-xs text-muted-foreground shadow-2xs backdrop-blur-md">
-                      <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none text-primary" />
-                      <span>{turn.status === 'QUEUED' ? 'Đang tìm nguồn học trên NexEdu…' : 'AI đang suy nghĩ và soạn câu trả lời…'}</span>
-                    </div>
-                  )}
-
-                  {['FAILED', 'UNKNOWN', 'CANCELLED'].includes(turn.status) && (
-                    <div role="status" className="rounded-xl border border-destructive/20 bg-destructive/5 px-4 py-3 text-xs text-destructive">
-                      {turn.status === 'CANCELLED' ? 'Đã dừng lượt trả lời.' : turnReasons[turn.reason ?? ''] ?? 'Lượt trả lời chưa hoàn tất. Hãy kiểm tra trạng thái trước khi tiếp tục.'}
-                    </div>
-                  )}
-                </article>
+                <CompanionTurnArticle
+                  key={turn.turnId}
+                  turn={turn}
+                  actorId={actorId}
+                  conversationId={conversationId}
+                  conversation={conversation}
+                  catalog={catalog}
+                  operatorCapabilities={operatorCapabilities}
+                  cloneFlows={cloneFlows}
+                  busy={busy}
+                  actionPending={actionPending}
+                  activeTurnPending={activeTurnPending}
+                  hasPending={hasPending}
+                  feedbackTask={feedbackTask}
+                  hasPendingFeedback={hasPendingFeedback}
+                  unavailableImages={unavailableImages}
+                  setUnavailableImages={setUnavailableImages}
+                  saveCloneFlow={saveCloneFlow}
+                  handleConfirmClone={handleConfirmClone}
+                  handleCancelClone={handleCancelClone}
+                  handleCheckClone={handleCheckClone}
+                  handlePrepareRoadmap={handlePrepareRoadmap}
+                  setRecoveryAction={setRecoveryAction}
+                  setRoadmapGoal={setRoadmapGoal}
+                  setRequiresFreshPublicGoal={setRequiresFreshPublicGoal}
+                  setOperatorConsent={setOperatorConsent}
+                  setRoadmapDialogOpen={setRoadmapDialogOpen}
+                  handleActionCardFeedback={handleActionCardFeedback}
+                  handlePracticeReveal={handlePracticeReveal}
+                  handleOpenRoadmapAction={handleOpenRoadmapAction}
+                  actionRead={actionRead}
+                />
               ))}
               <div ref={messagesEndRef} />
             </div>

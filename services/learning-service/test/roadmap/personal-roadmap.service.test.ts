@@ -80,6 +80,154 @@ describe('PersonalRoadmapService', () => {
     vi.spyOn(catalogClient, 'getPublicRoadmapItem').mockResolvedValue(null);
   });
 
+  it('searches owned plans with title and public Item filters combined and omits private fields', async () => {
+    const { service, plansList } = serviceWith();
+    const plan = (id: string, title: string, status: 'ACTIVE' | 'ARCHIVED', itemId: string) => ({
+      id, ownerId: 'learner-a', title, status, revision: 3, updatedAt: new Date('2026-11-01T00:00:00.000Z'),
+      document: { ...blankDoc, planNote: 'private note must not be exported', privateItems: [{ id: 'local.private', title: 'secret' }],
+        placements: [{ id: `placement.${id}`, groupId: blankDoc.groups[0].id, order: 0, ref: { kind: 'CANONICAL', itemId } }] },
+    });
+    const expectedId = '00000000-0000-4000-8000-000000000001';
+    plansList.push(
+      plan(expectedId, 'Docker learning path', 'ACTIVE', 'item.docker'),
+      plan('00000000-0000-4000-8000-000000000002', 'Docker learning path', 'ACTIVE', 'item.java'),
+      plan('00000000-0000-4000-8000-000000000003', 'Java learning path', 'ACTIVE', 'item.docker'),
+      plan('00000000-0000-4000-8000-000000000004', 'Docker learning path', 'ARCHIVED', 'item.docker'),
+    );
+    vi.mocked(catalogClient.getPublicRoadmapCatalog).mockResolvedValue({ dataset: {
+      id: 'catalog', items: [{ id: 'item.docker', title: 'Docker', summary: 'Build containers' }, { id: 'item.java', title: 'Java', summary: 'JVM basics' }],
+      roadmaps: [{ id: 'roadmap.public', status: 'SUPPORTED', placements: [{ itemId: 'item.docker' }, { itemId: 'item.java' }] }],
+      sources: [], resources: [], itemResourceMappings: [],
+    } } as any);
+
+    const queryOwned = service.listAgentRoadmapSummaries as unknown as (actor: string, query: Record<string, unknown>) => Promise<unknown>;
+    const page = await queryOwned.call(service, 'learner-a', { version: 1, query: 'Docker', itemQuery: 'Docker', limit: 10 });
+
+    expect(page).toMatchObject({ version: 1, status: 'OK', complete: true, omissions: [], data: [{
+      id: expectedId, type: 'MY_ROADMAP', scope: 'OWNED', title: 'Docker learning path', status: 'ACTIVE', revisionOrFingerprint: 3,
+      matchedItems: [{ itemRef: { kind: 'ITEM', id: 'item.docker' }, title: 'Docker', matchBasis: 'TITLE' }],
+    }] });
+    expect(JSON.stringify(page)).not.toContain('private note must not be exported');
+    expect(JSON.stringify(page)).not.toContain('secret');
+  });
+
+  it('continues an incomplete owner search after scanning one hundred plans without a false no-match', async () => {
+    const { service, prisma, plansList } = serviceWith();
+    for (let index = 1; index <= 101; index += 1) plansList.push({
+      id: `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`, ownerId: 'learner-a',
+      title: index === 101 ? 'Docker platform' : `Unrelated plan ${index}`, status: 'ACTIVE', revision: 1,
+      document: blankDoc, updatedAt: new Date('2026-11-01T00:00:00.000Z'),
+    });
+    prisma.personalRoadmap.findMany.mockImplementation(async ({ where, select, take }: any) => {
+      const rows = plansList.filter((row: any) => row.ownerId === where.ownerId && (!where.status || row.status === where.status)
+        && (!where.id?.gt || row.id > where.id.gt)).sort((left: any, right: any) => left.id.localeCompare(right.id));
+      if (select && 'revision' in select && !('title' in select)) return rows.map((row: any) => ({ id: row.id, revision: row.revision, status: row.status }));
+      return typeof take === 'number' ? rows.slice(0, take) : rows;
+    });
+    const query = { version: 1 as const, query: 'Docker', limit: 10 };
+
+    const first = await service.listAgentRoadmapSummaries('learner-a', query) as any;
+    expect(first).toMatchObject({ version: 1, status: 'OK', data: [], complete: false });
+    expect(first.nextCursor).toEqual(expect.any(String));
+    expect(first).not.toHaveProperty('data.roadmaps');
+    await expect(service.listAgentRoadmapSummaries('learner-a', { ...query, query: 'different', cursor: first.nextCursor }))
+      .resolves.toEqual({ version: 1, status: 'DENIED', safeReason: 'INVALID_CURSOR', retryable: false });
+    await expect(service.listAgentRoadmapSummaries('learner-b', { ...query, cursor: first.nextCursor }))
+      .resolves.toEqual({ version: 1, status: 'DENIED', safeReason: 'INVALID_CURSOR', retryable: false });
+
+    const second = await service.listAgentRoadmapSummaries('learner-a', { ...query, cursor: first.nextCursor }) as any;
+    expect(second).toMatchObject({ version: 1, status: 'OK', complete: true,
+      data: [{ id: '00000000-0000-4000-8000-000000000101', title: 'Docker platform' }] });
+    plansList[0]!.revision += 1;
+    await expect(service.listAgentRoadmapSummaries('learner-a', { ...query, cursor: first.nextCursor }))
+      .resolves.toEqual({ version: 1, status: 'STALE', safeReason: 'SOURCE_CHANGED', retryable: true });
+  });
+
+  it('returns STALE when the public catalog changes during an owner search', async () => {
+    const { service, plansList } = serviceWith();
+    plansList.push({ id: planId, ownerId: 'learner-a', title: 'Docker plan', status: 'ACTIVE', revision: 1,
+      document: blankDoc, updatedAt: new Date() } as any);
+    const firstDataset = { id: 'catalog', items: [{ id: 'item.docker', title: 'Docker', summary: 'Containers' }], roadmaps: [], sources: [], resources: [], itemResourceMappings: [] };
+    const changedDataset = { ...firstDataset, items: [{ id: 'item.docker', title: 'Docker', summary: 'Updated summary' }] };
+    vi.mocked(catalogClient.getPublicRoadmapCatalog)
+      .mockResolvedValueOnce({ dataset: firstDataset } as any)
+      .mockResolvedValueOnce({ dataset: changedDataset } as any);
+
+    await expect(service.listAgentRoadmapSummaries('learner-a', { version: 1, query: 'Docker', limit: 10 }))
+      .resolves.toEqual({ version: 1, status: 'STALE', safeReason: 'SOURCE_CHANGED', retryable: true });
+    expect(catalogClient.getPublicRoadmapCatalog).toHaveBeenCalledTimes(2);
+  });
+
+  it('returns STALE when the public catalog changes during an owned roadmap detail page', async () => {
+    const { service, plan } = serviceWith();
+    plan.document = { ...blankDoc, placements: [{ id: 'placement.docker', groupId: blankDoc.groups[0].id, order: 0,
+      ref: { kind: 'CANONICAL', itemId: 'item.docker' }, importance: 'REQUIRED' }] } as any;
+    const firstDataset = { id: 'catalog', items: [{ id: 'item.docker', title: 'Docker', summary: 'Containers' }],
+      roadmaps: [{ id: 'roadmap.public', status: 'SUPPORTED', placements: [{ itemId: 'item.docker' }] }], sources: [], resources: [], itemResourceMappings: [] };
+    const changedDataset = { ...firstDataset, items: [{ id: 'item.docker', title: 'Docker', summary: 'Updated summary' }] };
+    vi.mocked(catalogClient.getPublicRoadmapCatalog)
+      .mockResolvedValueOnce({ dataset: firstDataset } as any)
+      .mockResolvedValueOnce({ dataset: changedDataset } as any);
+
+    await expect(service.getAgentRoadmapDetail('learner-a', planId, { version: 1, limit: 10 }))
+      .resolves.toEqual({ version: 1, status: 'STALE', safeReason: 'SOURCE_CHANGED', retryable: true });
+    expect(catalogClient.getPublicRoadmapCatalog).toHaveBeenCalledTimes(2);
+  });
+
+  it('returns a truthful bounded count for matched Items omitted from a summary', async () => {
+    const { service, plansList } = serviceWith();
+    const itemIds = Array.from({ length: 51 }, (_, index) => `item.match-${index}`);
+    plansList.push({ id: planId, ownerId: 'learner-a', title: 'Matching plan', status: 'ACTIVE', revision: 1,
+      document: { ...blankDoc, placements: itemIds.map((itemId, order) => ({ id: `placement.${order}`, groupId: blankDoc.groups[0].id,
+        order, ref: { kind: 'CANONICAL', itemId } })) }, updatedAt: new Date() } as any);
+    vi.mocked(catalogClient.getPublicRoadmapCatalog).mockResolvedValue({ dataset: {
+      id: 'catalog', items: itemIds.map(id => ({ id, title: `Match ${id}`, summary: 'matching summary' })),
+      roadmaps: [{ id: 'roadmap.public', status: 'SUPPORTED', placements: itemIds.map(itemId => ({ itemId })) }],
+      sources: [], resources: [], itemResourceMappings: [],
+    } } as any);
+
+    const page = await service.listAgentRoadmapSummaries('learner-a', { version: 1, itemQuery: 'matching', limit: 10 }) as any;
+
+    expect(page.status).toBe('OK');
+    expect(page.data[0].matchedItems).toHaveLength(20);
+    expect(page.omissions).toEqual([{ reason: 'SCAN_LIMIT', count: 31 }]);
+  });
+
+  it('pages public canonical placements and preserves cross-page relation endpoints without exposing local content', async () => {
+    const { service, plan } = serviceWith();
+    const placements = [1, 2, 3].map((order) => ({ id: `placement.${order}`, groupId: 'group.backend', order,
+      importance: 'REQUIRED', context: 'owner-only context', ref: { kind: 'CANONICAL', itemId: `item.${order}` },
+      ...(order === 2 ? { branchId: 'branch.public', choiceMembership: { choiceSetId: 'choice.public', candidateId: 'candidate.public' } } : {}) }));
+    plan.document = { ...blankDoc, planNote: 'private note', privateItems: [{ id: 'custom.private', title: 'private title' }],
+      groups: [{ id: 'group.backend', title: 'Backend', order: 0, parentId: 'group.root' }], placements,
+      relations: [
+        { id: 'edge.first', type: 'PREREQUISITE', fromPlacementId: 'placement.1', toPlacementId: 'placement.2', reason: 'must not leak' },
+        { id: 'edge.private', type: 'PREREQUISITE', fromPlacementId: 'custom.placement', toPlacementId: 'placement.2', reason: 'private endpoint' },
+      ] } as any;
+    vi.mocked(catalogClient.getPublicRoadmapCatalog).mockResolvedValue({ dataset: {
+      id: 'catalog', items: [1, 2, 3].map(order => ({ id: `item.${order}`, title: `Public item ${order}`, summary: 'Canonical summary' })),
+      roadmaps: [{ id: 'roadmap.public', status: 'SUPPORTED', placements: [1, 2, 3].map(order => ({ itemId: `item.${order}` })) }],
+      sources: [], resources: [], itemResourceMappings: [],
+    } } as any);
+    const query = { version: 1 as const, limit: 1 };
+
+    const first = await service.getAgentRoadmapDetail('learner-a', planId, query) as any;
+    expect(first).toMatchObject({ version: 1, status: 'OK', complete: false,
+      data: [{ placementId: 'placement.1', group: { id: 'group.backend', parentId: 'group.root' }, itemRef: { id: 'item.1' } }] });
+    const second = await service.getAgentRoadmapDetail('learner-a', planId, { ...query, cursor: first.nextCursor }) as any;
+    expect(second).toMatchObject({ version: 1, status: 'OK', complete: false, data: [{
+      placementId: 'placement.2', branchId: 'branch.public', choiceMembership: { choiceSetId: 'choice.public' },
+      relations: [{ id: 'edge.first', fromPlacementId: 'placement.1', toPlacementId: 'placement.2' }],
+    }], omissions: [{ reason: 'UNRESOLVED_RELATION', count: 1 }] });
+    expect(JSON.stringify(second)).not.toContain('private note');
+    expect(JSON.stringify(second)).not.toContain('owner-only context');
+    expect(JSON.stringify(second)).not.toContain('custom.placement');
+
+    plan.revision += 1;
+    const stale = await service.getAgentRoadmapDetail('learner-a', planId, { ...query, cursor: second.nextCursor }) as any;
+    expect(stale).toEqual({ version: 1, status: 'STALE', safeReason: 'SOURCE_CHANGED', retryable: true });
+  });
+
   it('rejects a cancelled CLONE proposal at the owner boundary', async () => {
     const { service, tx } = serviceWith();
     const source: any = { id: 'roadmap.backend', status: 'PREVIEW', title: 'Backend', groups: [], branches: [], choiceSets: [], relations: [], placements: [] };
@@ -105,6 +253,38 @@ describe('PersonalRoadmapService', () => {
     await expect(service.cancelCloneProposalForTurn('learner-a', originatingTurnId, input)).resolves.toMatchObject({ status: 'CANCELLED' });
     await expect(service.create('learner-a', { commandId, title: 'Canceled', mode: 'CLONE', sourceRoadmapId: source.id,
       sourceFingerprint: preview.sourceFingerprint, proposalId: preview.proposalId })).rejects.toMatchObject({ code: 'PROPOSAL_STALE' });
+  });
+
+  it('tombstones an absent originating turn so a later stale-tab preview cannot bind', async () => {
+    const { service, tx, proposalRows } = serviceWith();
+    const source: any = { id: 'roadmap.backend', status: 'PREVIEW', title: 'Backend', groups: [], branches: [], choiceSets: [], relations: [], placements: [] };
+    vi.mocked(catalogClient.getPublicRoadmapCatalog).mockResolvedValue({ dataset: { id: 'catalog', items: [], roadmaps: [source], sources: [], resources: [], itemResourceMappings: [] } } as any);
+    const originatingTurnId = '66666666-6666-4666-8666-666666666666';
+
+    const cancelled = await service.cancelCloneProposalForTurn('learner-a', originatingTurnId, { requestId: originatingTurnId });
+
+    expect(cancelled).toMatchObject({ status: 'CANCELLED', originatingTurnId });
+    expect(proposalRows.get(cancelled.proposalId)).toMatchObject({ ownerId: 'learner-a', originatingTurnId, status: 'CANCELLED',
+      sourceRoadmapId: null, sourceFingerprint: null });
+    await expect(service.preview('learner-a', { mode: 'CLONE', sourceRoadmapId: source.id, originatingTurnId }))
+      .rejects.toMatchObject({ code: 'PROPOSAL_STALE', statusCode: 409 });
+    expect(tx.personalRoadmapProposal.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('cancels the preview that wins the by-turn uniqueness race with cancellation', async () => {
+    const { service, tx, proposalRows } = serviceWith();
+    const originatingTurnId = '77777777-7777-4777-8777-777777777777';
+    const ready = { id: 'f229aa8a-56e8-4493-844c-ce4736133e56', ownerId: 'learner-a', sourceRoadmapId: 'roadmap.backend',
+      sourceFingerprint: 'a'.repeat(64), selectedChoices: {}, originatingTurnId, status: 'READY', expiresAt: new Date(Date.now() + 60_000) };
+    tx.personalRoadmapProposal.create.mockImplementationOnce(async () => {
+      proposalRows.set(ready.id, ready);
+      throw Object.assign(new Error('unique conflict'), { code: 'P2002' });
+    });
+
+    const cancelled = await service.cancelCloneProposalForTurn('learner-a', originatingTurnId, { requestId: originatingTurnId });
+
+    expect(cancelled).toMatchObject({ status: 'CANCELLED', originatingTurnId, sourceRoadmapId: 'roadmap.backend' });
+    expect(ready.status).toBe('CANCELLED');
   });
 
   it('returns one owner proposal for concurrent previews of the same originating turn', async () => {
@@ -203,16 +383,26 @@ describe('PersonalRoadmapService', () => {
     expect(preview.document.placements[0]).toMatchObject({ id: 'canonical.web.html', ref: { kind: 'CANONICAL', itemId: 'web.html' } });
     await expect(service.preview('learner-a', { mode: 'CLONE', sourceRoadmapId: roadmap.id, originatingTurnId })).resolves.toMatchObject({ proposalId: preview.proposalId });
     expect(tx.personalRoadmapProposal.create).toHaveBeenCalledTimes(1);
-    await expect(service.getCloneProposalForTurn('learner-a', originatingTurnId)).resolves.toMatchObject({ proposalId: preview.proposalId, status: 'READY' });
+    const restoredProposal = await service.getCloneProposalForTurn('learner-a', originatingTurnId);
+    expect(restoredProposal).toMatchObject({ proposalId: preview.proposalId, status: 'READY', originatingTurnId,
+      sourceRoadmapId: roadmap.id, sourceFingerprint: preview.sourceFingerprint, selectedChoices: {}, previewStatus: 'CURRENT',
+      preview: { title: 'Web', document: preview.document, initialSelectedChoices: {}, previewHash: expect.stringMatching(/^[a-f0-9]{64}$/) } });
     const input = { commandId, title: 'Web copy', mode: 'CLONE', sourceRoadmapId: roadmap.id, sourceFingerprint: preview.sourceFingerprint, proposalId: preview.proposalId };
     const ack = await service.create('learner-a', input);
     expect(ack).toMatchObject({ planId, revision: 1 });
     const replay = await service.create('learner-a', input);
     expect(replay).toMatchObject({ planId, revision: 1, commandId, replayed: true });
     expect(tx.personalRoadmap.create).toHaveBeenCalledTimes(1);
+    tx.personalRoadmap.findFirst.mockResolvedValueOnce({ id: planId, ownerId: 'learner-a', status: 'ACTIVE', revision: 1,
+      sourceRoadmapId: roadmap.id });
     const confirmed = await service.getCloneProposalForTurn('learner-a', originatingTurnId);
     expect(confirmed).toMatchObject({ status: 'CONFIRMED', planId, originatingTurnId,
-      receipt: { status: 'COMMITTED', ack: { planId, revision: 1, commandId, replayed: false } } });
+      receipt: { status: 'COMMITTED', ack: { planId, revision: 1, commandId, replayed: false } },
+      readback: { kind: 'COMPLETE', committedRevision: 1, currentRevision: 1 } });
+    tx.personalRoadmap.findFirst.mockResolvedValueOnce({ id: planId, ownerId: 'learner-a', status: 'ACTIVE', revision: 2 });
+    await expect(service.getCloneProposalForTurn('learner-a', originatingTurnId)).resolves.toMatchObject({
+      receipt: { status: 'COMMITTED' }, readback: { kind: 'APPLIED_THEN_CHANGED', committedRevision: 1, currentRevision: 2 },
+    });
     await expect(service.cancelCloneProposal('learner-a', preview.proposalId!, { requestId: 'd65fbbea-5726-4c44-b322-6b6176e23c53' }))
       .resolves.toMatchObject({ status: 'CONFIRMED', planId,
         receipt: { status: 'COMMITTED', ack: { planId, revision: 1, commandId, replayed: false } } });
@@ -230,6 +420,22 @@ describe('PersonalRoadmapService', () => {
     await expect(service.getCloneProposalForTurn('learner-a', originatingTurnId)).resolves.toMatchObject({
       status: 'CONFIRMED', planId, receipt: { status: 'UNKNOWN' },
     });
+  });
+
+  it('does not restore a stale clone source preview or make it confirmable', async () => {
+    const { service } = serviceWith();
+    const source: any = { id: 'roadmap.backend', status: 'PREVIEW', title: 'Backend', groups: [], branches: [], choiceSets: [], relations: [], placements: [] };
+    const dataset = { id: 'catalog', items: [], roadmaps: [source], sources: [], resources: [], itemResourceMappings: [] };
+    vi.mocked(catalogClient.getPublicRoadmapCatalog).mockResolvedValue({ dataset } as any);
+    const originatingTurnId = 'de6f8817-3761-4ca0-b9dd-8e8dcce1fa22';
+    const preview = await service.preview('learner-a', { mode: 'CLONE', sourceRoadmapId: source.id, originatingTurnId });
+
+    source.title = 'Backend changed';
+    const restored = await service.getCloneProposalForTurn('learner-a', originatingTurnId);
+
+    expect(restored).toMatchObject({ proposalId: preview.proposalId, status: 'READY', sourceRoadmapId: source.id,
+      sourceFingerprint: preview.sourceFingerprint, previewStatus: 'STALE' });
+    expect(restored).not.toHaveProperty('preview');
   });
 
   it('creates the base clone and selected career composition in one idempotent command', async () => {

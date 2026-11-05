@@ -167,6 +167,29 @@ function priorReadTurn(selectedRefs: Array<{ kind: string; id: string }> = []) {
 }
 
 describe('Companion observation-driven READ', () => {
+  it('settles the initial request before one durable advanced phase without repeating it on reload', async () => {
+    const test = harness('Analyze the trade-offs across several constraints');
+    test.provider.generateCompanionAnswer.mockResolvedValueOnce({ kind: 'REQUEST_ADVANCED', reason: 'MULTI_CONSTRAINT_REASONING',
+      usage: { inputTokens: 10, outputTokens: 5 }, dispatch: { provider: 'gemini', model: 'fixture-model', state: 'SENT' } } as any);
+    await test.service.processTurn(test.lease, new AbortController().signal);
+    expect(test.provider.generateCompanionAnswer).toHaveBeenCalledTimes(2);
+    expect(test.row.status).toBe('COMPLETED');
+    expect(test.row.usageJournal).toMatchObject({ version: 2, activePhase: 'INITIAL_ADVANCED',
+      requests: [{ phase: 'DECIDE', dispatchCertainty: 'SENT' }, { phase: 'INITIAL_ADVANCED', dispatchCertainty: 'SENT' }],
+      totals: { inputTokens: 20, outputTokens: 10 } });
+    await expect(test.service.processTurn(test.lease, new AbortController().signal)).rejects.toBeDefined();
+    expect(test.provider.generateCompanionAnswer).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not escalate an uncertain initial request', async () => {
+    const test = harness('Analyze the trade-offs');
+    test.provider.generateCompanionAnswer.mockResolvedValueOnce({ kind: 'REQUEST_ADVANCED', reason: 'MULTI_CONSTRAINT_REASONING',
+      usage: { inputTokens: 10, outputTokens: 5 }, dispatch: { provider: 'gemini', model: 'fixture-model', state: 'UNKNOWN' } } as any);
+    await test.service.processTurn(test.lease, new AbortController().signal);
+    expect(test.row.status).toBe('UNKNOWN');
+    expect(test.provider.generateCompanionAnswer).toHaveBeenCalledOnce();
+  });
+
   it.each([
     { label: 'public Skill search', text: 'Find Java Skills', args: { query: 'java', kind: 'SKILL_BASED', limit: 10 },
       page: readPage('OK', [publicCandidate('skill.java', 'Java Foundations', 'SKILL_BASED')]), decisions: [stop],
@@ -735,6 +758,33 @@ describe('Companion observation-driven READ', () => {
       { ...first, dispatchCertainty: 'SENT', actualUsdMicros: '7' },
       { ...second, dispatchCertainty: 'UNKNOWN' },
     ] });
+  });
+
+  it('reserves one advanced phase only after the initial phase settled and keeps the three-generation ceiling', async () => {
+    const test = harness('Analyze several technical constraints');
+    const first = { phase: 'DECIDE', requestId: deriveCompanionReadRequestId(ownerId, turnId, 'DECIDE'), inputHash: 'a'.repeat(64) };
+    const advanced = { phase: 'INITIAL_ADVANCED', requestId: '20222222-2222-4222-8222-222222222222', inputHash: 'b'.repeat(64) };
+    await test.service.prepareDispatch(test.lease, first);
+    await expect(test.service.prepareDispatch(test.lease, advanced)).rejects.toBeDefined();
+    test.row.usageJournal.requests[0].dispatchCertainty = 'SENT';
+    await test.service.prepareDispatch(test.lease, advanced);
+    expect(test.row.usageJournal).toMatchObject({ activePhase: 'INITIAL_ADVANCED', requests: [first, advanced] });
+    await expect(test.service.prepareDispatch(test.lease, advanced)).rejects.toBeDefined();
+    test.row.usageJournal.requests[1].dispatchCertainty = 'SENT';
+    await test.service.prepareDispatch(test.lease, { phase: 'REFINE', requestId: '30333333-3333-4333-8333-333333333333', inputHash: 'c'.repeat(64) });
+    test.row.usageJournal.requests[2].dispatchCertainty = 'SENT';
+    await expect(test.service.prepareDispatch(test.lease, { phase: 'SYNTHESIZE', requestId: '40444444-4444-4444-8444-444444444444',
+      inputHash: 'd'.repeat(64) })).rejects.toBeDefined();
+    expect(test.row.usageJournal.requests).toHaveLength(3);
+  });
+
+  it('does not replace a corrupt persisted phase journal with a fresh initial request', async () => {
+    const test = harness('Analyze constraints');
+    const corrupt = { version: 2, requestId: '20222222-2222-4222-8222-222222222222', phase: 'UNKNOWN',
+      activePhase: 'INITIAL_ADVANCED', requests: [] };
+    test.row.usageJournal = corrupt;
+    await expect(test.service.prepareDispatch(test.lease)).rejects.toBeDefined();
+    expect(test.row.usageJournal).toEqual(corrupt);
   });
 });
 

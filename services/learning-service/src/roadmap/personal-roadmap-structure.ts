@@ -13,7 +13,7 @@ export function personalOrigin(roadmap: Roadmap, placementId: string): PersonalP
     itemId: roadmap.placements.find(p => p.id === e.fromPlacementId)!.itemId, reason: e.reason,
   })) };
 }
-export function clonePersonalTemplate(roadmap: Roadmap, selectedChoices: Record<string, string> = {}) {
+export function clonePersonalTemplate(roadmap: Roadmap, selectedChoices: Record<string, string> = {}, identitySeed?: string) {
   if (roadmap.choiceSets.some(choice => choice.required && choice.candidates.length === 0)) {
     throw new PersonalRoadmapError('CHOICE_UNAVAILABLE', 409, 'Lộ trình chưa có nhánh bắt buộc được công bố. Hãy chọn lộ trình khác hoặc quay lại sau.');
   }
@@ -23,7 +23,14 @@ export function clonePersonalTemplate(roadmap: Roadmap, selectedChoices: Record<
   const ids = new Map<string, string>();
   const allocate = (kind: string, id: string) => {
     const key = `${kind}:${id}`;
-    if (!ids.has(key)) ids.set(key, randomUUID());
+    if (!ids.has(key)) {
+      if (!identitySeed) ids.set(key, randomUUID());
+      else {
+        const digest = personalFingerprint({ purpose: 'personal-roadmap-clone-id-v1', identitySeed, kind, id });
+        const variant = ((Number.parseInt(digest[16]!, 16) & 0x3) | 0x8).toString(16);
+        ids.set(key, `${digest.slice(0, 8)}-${digest.slice(8, 12)}-5${digest.slice(13, 16)}-${variant}${digest.slice(17, 20)}-${digest.slice(20, 32)}`);
+      }
+    }
     return ids.get(key)!;
   };
   for (const row of roadmap.groups) allocate('group', row.id);

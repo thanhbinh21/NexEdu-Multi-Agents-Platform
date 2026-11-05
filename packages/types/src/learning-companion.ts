@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { aiHarnessProjectionSchema } from './ai-harness.js';
+import { aiHarnessProjectionSchema, aiPendingActionV1Schema } from './ai-harness.js';
 import { companionReadCallsV1Schema } from './companion-read-contract.js';
 
 export const COMPANION_BOUNDS = {
@@ -621,6 +621,7 @@ export const companionTurnViewSchema = z.object({
     kind: z.literal('ROADMAP'),
     taskId: uuid,
   }).strict().optional(),
+  pendingAction: aiPendingActionV1Schema.optional(),
   harness: aiHarnessProjectionSchema.optional(),
   actionRecovery: z.object({
     turnId: uuid,

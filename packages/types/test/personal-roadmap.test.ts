@@ -40,6 +40,18 @@ describe('personal roadmap shared contract', () => {
     expect(personalRoadmapCloneProposalViewSchema.safeParse({ ...view, extra: 'internal' }).success).toBe(false);
   });
 
+  it('accepts an owner-bound clone preview only while its source is current', () => {
+    const ready = {
+      proposalId: 'f229aa8a-56e8-4493-844c-ce4736133e56', status: 'READY', expiresAt: '2026-11-02T12:00:00.000Z',
+      originatingTurnId: 'f159aa8a-56e8-4493-844c-ce4736133e56', sourceRoadmapId: 'roadmap.web', sourceFingerprint: 'a'.repeat(64),
+      selectedChoices: {}, previewStatus: 'CURRENT', preview: { title: 'Web', document: blank, initialSelectedChoices: {}, previewHash: 'b'.repeat(64) },
+    };
+    expect(personalRoadmapCloneProposalViewSchema.safeParse(ready).success).toBe(true);
+    expect(personalRoadmapCloneProposalViewSchema.safeParse({ ...ready, previewStatus: 'STALE' }).success).toBe(false);
+    expect(personalRoadmapCloneProposalViewSchema.safeParse({ ...ready, previewStatus: 'STALE', preview: undefined }).success).toBe(true);
+    expect(personalRoadmapCloneProposalViewSchema.safeParse({ ...ready, sourceFingerprint: undefined }).success).toBe(false);
+  });
+
   it('validates bounded source-free skill provenance without requiring unsupported learning nodes', () => {
     const document = { ...blank, skillSources: [
       { id: 'skill.sql', label: 'SQL', support: 'FULL_ROADMAP', roadmapId: 'roadmap.sql', itemIds: ['sql', 'sql-transactions'] },

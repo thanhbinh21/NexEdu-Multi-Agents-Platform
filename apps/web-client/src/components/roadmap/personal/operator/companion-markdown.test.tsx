@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { CompanionMarkdown, formatInlineText } from './companion-markdown';
+import { CompanionMarkdown } from './companion-markdown';
 
 describe('CompanionMarkdown (R03 & R08 regressions)', () => {
   it('renders headings 1 through 6 correctly without hanging', () => {

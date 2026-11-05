@@ -26,6 +26,29 @@ export type AiCapability = z.infer<typeof aiCapabilitySchema>;
 export const aiCapabilityPurposeSchema = aiCapabilitySchema;
 export type AiCapabilityPurpose = AiCapability;
 
+export const agentRoutingRequirementsV1Schema = z.object({
+  version: z.literal(1),
+  mode: z.enum(['SINGLE_STEP', 'COMPOSED']),
+  sourceCount: z.number().int().min(0).max(32),
+  requiresSynthesis: z.boolean(),
+  unresolvedReferent: z.boolean(),
+  reasoning: z.enum(['STANDARD', 'COMPLEX']),
+}).strict();
+export type AgentRoutingRequirementsV1 = z.infer<typeof agentRoutingRequirementsV1Schema>;
+
+export const agentRoutingQualificationV1Schema = z.object({ version: z.literal(1), runId: uuid }).strict();
+export type AgentRoutingQualificationV1 = z.infer<typeof agentRoutingQualificationV1Schema>;
+
+export const agentRoutingDecisionV1Schema = z.object({
+  version: z.literal(1),
+  group: z.enum(['LIGHTWEIGHT', 'ADVANCED']),
+  reason: z.enum(['SINGLE_STEP', 'MULTI_SOURCE', 'COMPOSED', 'ENTITY_RESOLUTION', 'COMPLEX_REASONING']),
+  policyVersion: safeVersion,
+}).strict();
+export type AgentRoutingDecisionV1 = z.infer<typeof agentRoutingDecisionV1Schema>;
+export const agentRoutingCapabilitySchema = z.enum(['COMPANION_INITIAL', 'COMPANION_READ', 'OPERATOR']);
+export type AgentRoutingCapability = z.infer<typeof agentRoutingCapabilitySchema>;
+
 export const aiActorContextSchema = z.object({
   actorId: authUserIdSchema.optional(),
   actorRole: z.enum(['learner', 'creator', 'admin']).optional(),
@@ -55,10 +78,20 @@ export const aiCapabilityRequestSchema = z.object({
   inputSchema: safeName,
   dataPolicy: z.enum(['GENERAL', 'LOCAL_ONLY', 'OWNER_SCOPED_READ']),
   consent: z.object({ termsVersion: safeVersion, profileVersion: safeVersion, accepted: z.literal(true) }).strict(),
+  routingRequirements: agentRoutingRequirementsV1Schema.optional(),
+  routingQualificationV1: agentRoutingQualificationV1Schema.optional(),
   input: boundedJsonObject,
   options: z.object({ maxOutputTokens: z.number().int().min(1).max(12_000) }).strict(),
   deadlineAt: z.string().datetime({ offset: true }),
-}).strict();
+}).strict().superRefine((request, context) => {
+  if ((request.routingRequirements || request.routingQualificationV1)
+    && request.purpose !== 'companion-text' && request.purpose !== 'operator-decision') {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['routingRequirements'], message: 'Routing is Agent-only' });
+  }
+  if (request.routingQualificationV1 && !request.routingRequirements) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['routingQualificationV1'], message: 'Qualification requires routing requirements' });
+  }
+});
 export type AiCapabilityRequest = z.infer<typeof aiCapabilityRequestSchema>;
 
 export const aiRequestStatusSchema = z.enum(['NOT_SENT', 'PENDING', 'RUNNING', 'SETTLED', 'FAILED', 'UNKNOWN']);

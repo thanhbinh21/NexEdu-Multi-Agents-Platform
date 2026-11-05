@@ -171,6 +171,8 @@ export * from './learning-operator.js';
 export * from './creator-resource.js';
 export * from './creator-learning-path.js';
 export * from './learning-companion.js';
+export { aiPendingActionV1Schema } from './ai-harness.js';
+export type { AiPendingActionV1 } from './ai-harness.js';
 export * from './ai-service.js';
 export * from './ai-owner.js';
 export * from './ai-agent-job.js';

@@ -26,6 +26,7 @@ const profileSchema = z.object({
   termsVersion: z.string().min(1).max(160).nullable(),
   disclosure: z.string().max(1_000),
   maxOutputTokens: z.number().int().min(0).max(12_000),
+  agentRoutingEnabled: z.boolean().optional(),
 }).strict().superRefine((profile, context) => {
   if (profile.enabled && profile.maxOutputTokens < 1) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['maxOutputTokens'], message: 'Enabled profiles require a positive output budget' });

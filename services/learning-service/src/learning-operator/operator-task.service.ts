@@ -497,19 +497,21 @@ export class OperatorTaskService {
     });
   }
 
-  async cleanupExpired(now = new Date(), limit = 100): Promise<{ expiredTasks: number; purgedPayloads: number; purgedMetadata: number; releasedSlots: number }> {
+  async cleanupExpired(now = new Date(), limit = 100, ownerIds?: readonly string[]): Promise<{ expiredTasks: number; purgedPayloads: number; purgedMetadata: number; releasedSlots: number }> {
     if (!Number.isFinite(now.getTime()) || !Number.isSafeInteger(limit) || limit < 1 || limit > 1000) throw operatorError('INVALID_INPUT', 400);
+    const ownerFilter = ownerIds === undefined ? {} : { ownerId: { in: [...ownerIds] } };
     return this.prisma.$transaction(async tx => {
       await operatorAdmissionLock(tx);
       let expiredTasks = 0, purgedPayloads = 0, purgedMetadata = 0, releasedSlots = 0;
-      const expiredAttempts = await tx.learningOperatorUsageAttempt.findMany({ where: { status: 'PENDING', deadlineAt: { lte: now } },
+      const expiredAttempts = await tx.learningOperatorUsageAttempt.findMany({ where: { status: 'PENDING', deadlineAt: { lte: now },
+        ...(ownerIds === undefined ? {} : { task: ownerFilter }) },
         take: limit, select: { id: true, taskId: true } });
       for (const attempt of expiredAttempts) {
         await lockOperatorTask(tx, attempt.taskId);
         await tx.learningOperatorUsageAttempt.updateMany({ where: { id: attempt.id, status: 'PENDING', deadlineAt: { lte: now } },
           data: { status: 'UNKNOWN', outcome: 'DISPATCH_DEADLINE_EXPIRED', settledAt: now } });
       }
-      const expired = await tx.learningOperatorTask.findMany({ where: { status: { in: LIVE_OPERATOR_STATUSES }, expiresAt: { lte: now } }, take: limit });
+      const expired = await tx.learningOperatorTask.findMany({ where: { status: { in: LIVE_OPERATOR_STATUSES }, expiresAt: { lte: now }, ...ownerFilter }, take: limit });
       for (const candidate of expired) {
         const task = await lockOperatorTask(tx, candidate.id);
         if (!isLiveOperatorStatus(task.status) || task.expiresAt > now) continue;
@@ -526,12 +528,13 @@ export class OperatorTaskService {
         releasedSlots += Number(task.workerSlot !== null);
         expiredTasks++;
       }
-      const payloadRows = await tx.learningOperatorTask.findMany({ where: { workingExpiresAt: { lte: now }, OR: [{ payload: { not: Prisma.DbNull } }, { checkpoint: { not: Prisma.DbNull } }] }, take: limit, select: { id: true } });
+      const payloadRows = await tx.learningOperatorTask.findMany({ where: { workingExpiresAt: { lte: now }, ...ownerFilter,
+        OR: [{ payload: { not: Prisma.DbNull } }, { checkpoint: { not: Prisma.DbNull } }] }, take: limit, select: { id: true } });
       if (payloadRows.length) {
         await tx.learningOperatorTask.updateMany({ where: { id: { in: payloadRows.map(row => row.id) } }, data: { payload: Prisma.DbNull, checkpoint: Prisma.DbNull } });
         purgedPayloads += payloadRows.length;
       }
-      const operationRows = await tx.learningOperatorOperation.findMany({ where: { task: { workingExpiresAt: { lte: now } },
+      const operationRows = await tx.learningOperatorOperation.findMany({ where: { task: { workingExpiresAt: { lte: now }, ...ownerFilter },
         status: { in: ['COMMITTED', 'UNKNOWN', 'REJECTED', 'REVOKED'] }, OR: [{ payload: { not: Prisma.DbNull } }, { projection: { not: Prisma.DbNull } }] },
         take: limit, select: { id: true } });
       if (operationRows.length) {
@@ -539,7 +542,8 @@ export class OperatorTaskService {
         purgedPayloads += operationRows.length;
       }
       const metadata = await tx.learningOperatorTask.findMany({ where: { status: { in: TERMINAL_STATUSES }, metadataExpiresAt: { lte: now },
-        attempts: { none: { status: { in: ['PENDING', 'UNKNOWN'] } } }, operations: { none: { status: { in: [...PENDING_OPERATION_STATUSES, 'UNKNOWN'] } } } }, take: limit, select: { id: true } });
+        ...ownerFilter, attempts: { none: { status: { in: ['PENDING', 'UNKNOWN'] } } },
+        operations: { none: { status: { in: [...PENDING_OPERATION_STATUSES, 'UNKNOWN'] } } } }, take: limit, select: { id: true } });
       if (metadata.length) {
         const deleted = await tx.learningOperatorTask.deleteMany({ where: { id: { in: metadata.map(row => row.id) }, status: { in: TERMINAL_STATUSES },
           metadataExpiresAt: { lte: now }, attempts: { none: { status: { in: ['PENDING', 'UNKNOWN'] } } },

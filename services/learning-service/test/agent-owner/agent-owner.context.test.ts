@@ -47,6 +47,19 @@ describe('AgentOwnerService.resolveContext', () => {
     expect(owner.listAgentRoadmapSummaries).toHaveBeenCalledWith(actorId);
   });
 
+  it('forwards the validated owner search query after rechecking the actor', async () => {
+    const query = { version: 1, query: 'Docker', itemQuery: 'compose', status: 'ARCHIVED', limit: 10 };
+    const owner = { listAgentRoadmapSummaries: vi.fn(async () => ({ version: 1, status: 'NO_MATCH', data: [], complete: true })) };
+    const assertActive = vi.fn(async () => undefined);
+    const service = new AgentOwnerService({} as never, owner as never, {} as never, assertActive);
+    const queryRoadmaps = service.queryUserRoadmaps as unknown as (actor: TaskActor, query: typeof query) => Promise<unknown>;
+
+    await queryRoadmaps.call(service, { userId: actorId, userRole: 'learner', traceId }, query);
+
+    expect(assertActive).toHaveBeenCalledOnce();
+    expect(owner.listAgentRoadmapSummaries).toHaveBeenCalledWith(actorId, query);
+  });
+
   it('returns only the owner service public projection for roadmap detail', async () => {
     const assertActive = vi.fn(async () => undefined);
     const publicProjection = { id: 'roadmap-1', title: 'Full Stack Java', status: 'ACTIVE', revision: 2,
