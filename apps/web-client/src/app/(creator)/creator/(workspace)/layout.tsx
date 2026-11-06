@@ -8,7 +8,6 @@ import {
   ArrowLeft,
   BarChart3,
   BookOpen,
-  ClipboardCheck,
   LayoutDashboard,
   Menu,
   MessageSquare,
@@ -16,7 +15,6 @@ import {
   Settings,
   UserCircle,
   X,
-  Sparkles,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useAppSelector } from '@/lib/redux/hooks';
@@ -51,10 +49,8 @@ const navGroups: NavGroup[] = [
   {
     title: 'Nội dung Creator',
     links: [
-      { label: 'Khóa học', description: 'Soạn, sửa và xuất bản nội dung', href: '/creator/studio/courses', icon: BookOpen },
-      { label: 'Skills', description: 'Tạo kỹ năng chuyên sâu miễn phí hoặc trả phí', href: '/creator/studio/skills', icon: Sparkles },
-      { label: 'Lộ trình Creator', description: 'Kết nối Course, Roadmap và tài liệu miễn phí', href: '/creator/studio/learning-paths', icon: Compass },
-      { label: 'Bài thực hành', description: 'Xem bài cần phản hồi', href: '/creator/studio/reviews', icon: ClipboardCheck },
+      { label: 'Content', description: 'Tạo bài học video hoặc bài đọc/PDF', href: '/creator/studio/contents', icon: BookOpen },
+      { label: 'Lộ trình Creator', description: 'Sắp xếp Content thành roadmap học tập', href: '/creator/studio/learning-paths', icon: Compass },
       { label: 'Hỏi & Đáp (Q&A)', description: 'Giải đáp thắc mắc học viên', href: '/creator/studio/qa', icon: MessageSquare },
       { label: 'Cập nhật công nghệ', description: 'Nối thay đổi với cơ hội học', href: '/creator/studio/technology', icon: Compass },
     ],
@@ -63,6 +59,7 @@ const navGroups: NavGroup[] = [
     title: 'Doanh thu & thanh toán',
     links: [
       { label: 'Phân tích', description: 'Doanh thu và đơn hàng', href: '/creator/studio/analytics', icon: BarChart3 },
+      { label: 'Học viên', description: 'Content được học và câu hỏi thường gặp', href: '/creator/studio/learning-analytics', icon: BarChart3 },
       { label: 'Kênh thanh toán', description: 'Số dư, ngân hàng, rút tiền', href: '/creator/studio/settings', icon: Settings },
     ],
   },
@@ -95,7 +92,8 @@ export default function CreatorLayout({ children }: { children: React.ReactNode 
   const [attempt, setAttempt] = useState(0);
   const identity = user ? `${user.id}:${user.role}` : '';
   const startedLookupKeyRef = useRef<string | null>(null);
-  const [verification, setVerification] = useState<{ identity: string; status: 'loading' | 'allowed' | 'denied' | 'error'; message?: string }>({ identity: '', status: 'loading' });
+  const verificationKey = `${identity}:${attempt}`;
+  const [verification, setVerification] = useState<{ key: string; status: 'loading' | 'allowed' | 'denied' | 'error'; message?: string }>({ key: '', status: 'loading' });
 
   useEffect(() => {
     if (!mounted || isLoading) return;
@@ -119,26 +117,25 @@ export default function CreatorLayout({ children }: { children: React.ReactNode 
     const expectedIdentity = `${expectedUserId}:${expectedRole}`;
     const lookupKey = `${expectedIdentity}:${attempt}`;
     let active = true;
-    setVerification({ identity: expectedIdentity, status: 'loading' });
     const cancel = scheduleTask(() => {
       if (!active || startedLookupKeyRef.current === lookupKey) return;
       startedLookupKeyRef.current = lookupKey;
       void getMyPendingInstructorRequestAction(expectedUserId).then((result) => {
         if (!active) return;
         if (!result.success || !result.eligibility) {
-          setVerification({ identity: expectedIdentity, status: 'error', message: result.message || 'Không thể xác nhận credential Creator hiện hành.' });
+          setVerification({ key: lookupKey, status: 'error', message: result.message || 'Không thể xác nhận credential Creator hiện hành.' });
           return;
         }
         const destination = getStudioEntryDestination({ authLoading: false, isAuthenticated: true, role: expectedRole, eligibility: result.eligibility });
         if (destination === '/creator/studio') {
-          setVerification({ identity: expectedIdentity, status: 'allowed' });
+          setVerification({ key: lookupKey, status: 'allowed' });
           return;
         }
         if (destination) cacheCreatorApplicationSnapshot(expectedUserId, { request: result.request, eligibility: result.eligibility });
-        setVerification({ identity: expectedIdentity, status: 'denied' });
+        setVerification({ key: lookupKey, status: 'denied' });
         router.replace(destination || '/creator/status');
       }).catch(() => {
-        if (active) setVerification({ identity: expectedIdentity, status: 'error', message: 'Không thể kết nối để xác nhận quyền Creator. Hãy thử lại.' });
+        if (active) setVerification({ key: lookupKey, status: 'error', message: 'Không thể kết nối để xác nhận quyền Creator. Hãy thử lại.' });
       });
     });
     return () => { active = false; cancel(); };
@@ -154,7 +151,7 @@ export default function CreatorLayout({ children }: { children: React.ReactNode 
     return null;
   }
 
-  if (verification.identity !== identity || verification.status === 'loading' || verification.status === 'denied') {
+  if (verification.key !== verificationKey || verification.status === 'loading' || verification.status === 'denied') {
     return <div className="mx-auto flex min-h-screen max-w-3xl items-center px-4"><div className="w-full" role="status" aria-live="polite"><LoadingState title="Đang xác nhận credential Creator..." description="Role tài khoản chưa đủ để mở workspace." /></div></div>;
   }
 

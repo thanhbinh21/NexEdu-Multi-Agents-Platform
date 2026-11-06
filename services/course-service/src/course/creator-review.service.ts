@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { selectDraftTranscripts } from '../transcription/transcription-contract.js';
 import {
   BadRequestException,
   ConflictException,
@@ -61,6 +62,7 @@ async function assertReviewedMediaReadiness(references: ReviewedMediaReference[]
       throw new ConflictException(`MEDIA_NOT_READY: ${reference.label} is not ready for this Course.`);
     }
   }
+  return readiness;
 }
 
 export interface CreateSubmissionInput {
@@ -204,7 +206,7 @@ export class CreatorReviewService {
         });
         if (!fullCourse) throw new NotFoundException('Course not found');
 
-        const snapshot = buildPublishedSnapshot(fullCourse as any, input.publishInput);
+        let snapshot = buildPublishedSnapshot(fullCourse as any, input.publishInput);
         for (const chapter of fullCourse.chapters) {
           for (const lesson of chapter.lessons) {
             // UPLOAD is also the legacy default for text-only ARTICLE lessons.
@@ -227,7 +229,13 @@ export class CreatorReviewService {
             lessonId: null, uploaderId: fullCourse.instructorId, label: `Creator resource "${resource.key}"`,
           });
         }
-        await assertReviewedMediaReadiness(mediaReferences, traceId);
+        const verifiedMedia = await assertReviewedMediaReadiness(mediaReferences, traceId);
+        for (const chapter of fullCourse.chapters) for (const lesson of chapter.lessons) {
+          lesson.transcripts = selectDraftTranscripts(lesson, lesson.transcripts).filter(transcript => !transcript.mediaAssetId
+            || Boolean(verifiedMedia?.get(lesson.mediaAssetId || '')?.contentSha256
+              && transcript.videoHash === verifiedMedia.get(lesson.mediaAssetId || '')?.contentSha256));
+        }
+        snapshot = buildPublishedSnapshot(fullCourse as any, input.publishInput);
         if (
           input.expectedSourceFingerprint &&
           input.expectedSourceFingerprint !== snapshot.sourceFingerprint
@@ -323,7 +331,7 @@ export class CreatorReviewService {
                 .flatMap((s: { lessons: Array<{ id: string; stableLessonKey: string }> }) => s.lessons)
                 .find((vl: { stableLessonKey: string }) => vl.stableLessonKey === `lesson:${les.id}`);
               if (versionLesson) {
-                for (const t of les.transcripts) {
+                for (const t of selectDraftTranscripts(les, les.transcripts)) {
                   const existingT = await tx.lessonTranscript.findFirst({
                     where: {
                       lessonVersionId: versionLesson.id,
@@ -339,6 +347,9 @@ export class CreatorReviewService {
                         sourceType: t.sourceType,
                         contentKind: t.contentKind,
                         provider: t.provider,
+                        mediaAssetId: t.mediaAssetId,
+                        model: t.model,
+                        parentTranscriptId: t.parentTranscriptId,
                         language: t.language,
                         status: t.status,
                         reviewStatus: t.reviewStatus,
@@ -347,6 +358,7 @@ export class CreatorReviewService {
                         fullText: t.fullText,
                         segments: t.segments as Prisma.InputJsonValue,
                         durationSec: t.durationSec,
+                        durationExactSec: t.durationExactSec,
                         fileSizeMb: t.fileSizeMb,
                         confidence: t.confidence,
                         contentHash: t.contentHash,

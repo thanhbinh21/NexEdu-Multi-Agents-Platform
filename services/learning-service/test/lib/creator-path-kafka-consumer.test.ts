@@ -1,0 +1,244 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createHash } from 'node:crypto';
+import { CreatorPathOrderCompletedSchema } from '@lms/kafka-client';
+
+const mocks = vi.hoisted(() => ({
+  manifestFindUnique: vi.fn(),
+  manifestCreate: vi.fn(),
+  enrollmentFindUnique: vi.fn(),
+  enrollmentCreate: vi.fn(),
+  enrollmentUpdateMany: vi.fn(),
+  sourceCreate: vi.fn(),
+  sourceFindUnique: vi.fn(),
+  sourceUpdateMany: vi.fn(),
+  sourceCount: vi.fn(),
+  certificateUpdateMany: vi.fn(),
+  transaction: vi.fn(),
+  getCourseVersionById: vi.fn(),
+}));
+
+vi.mock('../../src/lib/prisma.js', () => ({
+  default: {
+    creatorPathEnrollmentManifest: { findUnique: mocks.manifestFindUnique, create: mocks.manifestCreate },
+    enrollment: { findUnique: mocks.enrollmentFindUnique, create: mocks.enrollmentCreate, updateMany: mocks.enrollmentUpdateMany },
+    enrollmentEntitlementSource: {
+      create: mocks.sourceCreate,
+      findUnique: mocks.sourceFindUnique,
+      updateMany: mocks.sourceUpdateMany,
+      count: mocks.sourceCount,
+    },
+    certificate: { updateMany: mocks.certificateUpdateMany },
+    $transaction: mocks.transaction,
+  },
+}));
+vi.mock('../../src/lib/course-client.js', () => ({ getCourseVersionById: mocks.getCourseVersionById }));
+vi.mock('@lms/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), fatal: vi.fn() } }));
+
+const { handleCreatorPathOrderCompletedEvent, handleCreatorPathOrderRefundedEvent } = await import('../../src/lib/kafka-consumer.js');
+
+const orderId = '11111111-1111-4111-8111-111111111111';
+const pathId = '22222222-2222-4222-8222-222222222222';
+const contentId = '33333333-3333-4333-8333-333333333333';
+const versionId = '44444444-4444-4444-8444-444444444444';
+
+function contentDocument() {
+  return {
+    title: 'Resilient API retries',
+    description: 'Understand how to retry an API request without duplicate effects.',
+    priceVnd: 50000,
+    lesson: { stableLessonKey: 'lesson:primary', title: 'Retry safely', format: 'ARTICLE', source: { kind: 'TEXT', body: 'Use an idempotency key.' } },
+    practice: [],
+  };
+}
+
+function completedEvent() {
+  return {
+    event_id: 'path-payment-event-1',
+    trace_id: 'trace-path-payment',
+    data: {
+      order_id: orderId,
+      user_id: 'learner-1',
+      creator_id: 'creator-1',
+      creator_path_id: pathId,
+      path_revision: 2,
+      path_fingerprint: 'path-fingerprint',
+      path_title: 'Reliable APIs',
+      entries: [{
+        line_id: 'line-1',
+        content_id: contentId,
+        course_version_id: versionId,
+        content_title: 'Resilient API retries',
+        content_slug: 'resilient-api-retries',
+        unit_price_vnd: 50000,
+        charged_amount_vnd: 50000,
+        access_at_quote: 'NEW',
+      }],
+      amount: 50000,
+      currency: 'VND',
+      payment_method: 'sepay',
+      payment_reference: 'NEXEDU-PATH-ORDER',
+      provider_transaction_id: 'provider-transaction-1',
+      paid_at: '2026-10-27T00:00:00.000Z',
+    },
+  } as const;
+}
+
+describe('Creator Path order entitlement consumer', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.manifestFindUnique.mockResolvedValue(null);
+    mocks.manifestCreate.mockResolvedValue({ id: 'manifest-1' });
+    mocks.enrollmentFindUnique.mockResolvedValue(null);
+    mocks.enrollmentCreate.mockResolvedValue({
+      id: 'enrollment-1', userId: 'learner-1', courseId: contentId, courseVersionId: versionId,
+      orderId: null, revokedAt: null,
+    });
+    mocks.sourceCreate.mockResolvedValue({ id: 'source-1' });
+    mocks.sourceFindUnique.mockResolvedValue({ id: 'source-1', courseVersionId: versionId, revokedAt: null });
+    mocks.sourceUpdateMany.mockResolvedValue({ count: 1 });
+    mocks.sourceCount.mockResolvedValue(1);
+    mocks.enrollmentUpdateMany.mockResolvedValue({ count: 1 });
+    mocks.certificateUpdateMany.mockResolvedValue({ count: 0 });
+    mocks.getCourseVersionById.mockResolvedValue({
+      id: versionId, courseId: contentId, status: 'PUBLISHED', creatorContentDocument: contentDocument(),
+    });
+    mocks.transaction.mockImplementation(async (callback: (tx: unknown) => Promise<unknown>) => callback({
+      $queryRaw: vi.fn(),
+      creatorPathEnrollmentManifest: { findUnique: mocks.manifestFindUnique, create: mocks.manifestCreate },
+      enrollment: { findUnique: mocks.enrollmentFindUnique, create: mocks.enrollmentCreate, updateMany: mocks.enrollmentUpdateMany },
+      enrollmentEntitlementSource: {
+        create: mocks.sourceCreate,
+        findUnique: mocks.sourceFindUnique,
+        updateMany: mocks.sourceUpdateMany,
+        count: mocks.sourceCount,
+      },
+      certificate: { updateMany: mocks.certificateUpdateMany },
+    }));
+  });
+
+  it('grants a version-pinned Content line once and records an immutable Path manifest', async () => {
+    await handleCreatorPathOrderCompletedEvent(completedEvent());
+
+    expect(mocks.enrollmentCreate).toHaveBeenCalledWith({ data: expect.objectContaining({
+      userId: 'learner-1', courseId: contentId, courseVersionId: versionId, orderId: null,
+    }) });
+    expect(mocks.sourceCreate).toHaveBeenCalledWith({ data: expect.objectContaining({
+      sourceType: 'PATH_ORDER', sourceId: orderId, sourceLineId: 'line-1', courseVersionId: versionId,
+    }) });
+    expect(mocks.manifestCreate).toHaveBeenCalledWith({ data: expect.objectContaining({
+      requestKey: orderId,
+      sourceOrderId: orderId,
+      manifest: expect.objectContaining({ pathId, pathRevision: 2 }),
+    }) });
+  });
+
+  it('does not duplicate enrollment or entitlement sources when the same completion event is delivered again', async () => {
+    const event = completedEvent();
+    const validated = CreatorPathOrderCompletedSchema.parse(event.data);
+    const requestHash = createHash('sha256').update(JSON.stringify(validated)).digest('hex');
+    mocks.manifestFindUnique
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ requestHash });
+
+    await handleCreatorPathOrderCompletedEvent(event);
+    await handleCreatorPathOrderCompletedEvent(event);
+
+    expect(mocks.transaction).toHaveBeenCalledOnce();
+    expect(mocks.enrollmentCreate).toHaveBeenCalledOnce();
+    expect(mocks.sourceCreate).toHaveBeenCalledOnce();
+    expect(mocks.manifestCreate).toHaveBeenCalledOnce();
+  });
+
+  it('keeps an already owned Content version while granting only the new line in a mixed Path order', async () => {
+    const ownedContentId = '55555555-5555-4555-8555-555555555555';
+    const ownedVersionId = '66666666-6666-4666-8666-666666666666';
+    const newContentId = '77777777-7777-4777-8777-777777777777';
+    const newVersionId = '88888888-8888-4888-8888-888888888888';
+    const existingEnrollment = {
+      id: 'existing-enrollment', userId: 'learner-1', courseId: ownedContentId,
+      courseVersionId: ownedVersionId, orderId: 'legacy-order', revokedAt: null,
+    };
+    const event = {
+      ...completedEvent(),
+      data: {
+        ...completedEvent().data,
+        entries: [
+          {
+            line_id: 'owned-line', content_id: ownedContentId, course_version_id: versionId,
+            content_title: 'Owned snapshot', content_slug: 'owned-snapshot', unit_price_vnd: 50_000,
+            charged_amount_vnd: 0, access_at_quote: 'ALREADY_OWNED',
+          },
+          {
+            line_id: 'new-line', content_id: newContentId, course_version_id: newVersionId,
+            content_title: 'New snapshot', content_slug: 'new-snapshot', unit_price_vnd: 50_000,
+            charged_amount_vnd: 50_000, access_at_quote: 'NEW',
+          },
+        ],
+        amount: 50_000,
+      },
+    } as const;
+    mocks.enrollmentFindUnique.mockResolvedValueOnce(existingEnrollment).mockResolvedValueOnce(null);
+    mocks.enrollmentCreate.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({
+      id: 'new-enrollment', ...data, revokedAt: null,
+    }));
+    mocks.getCourseVersionById.mockImplementation(async (requestedVersionId: string) => ({
+      id: requestedVersionId,
+      courseId: requestedVersionId === versionId ? ownedContentId : newContentId,
+      status: 'PUBLISHED',
+      creatorContentDocument: contentDocument(),
+    }));
+
+    await handleCreatorPathOrderCompletedEvent(event);
+
+    expect(mocks.enrollmentCreate).toHaveBeenCalledOnce();
+    expect(mocks.enrollmentCreate).toHaveBeenCalledWith({ data: expect.objectContaining({
+      userId: 'learner-1', courseId: newContentId, courseVersionId: newVersionId, orderId: null,
+    }) });
+    expect(mocks.sourceCreate).toHaveBeenCalledOnce();
+    expect(mocks.sourceCreate).toHaveBeenCalledWith({ data: expect.objectContaining({
+      sourceType: 'PATH_ORDER', sourceId: orderId, sourceLineId: 'new-line', courseVersionId: newVersionId,
+    }) });
+    expect(mocks.manifestCreate).toHaveBeenCalledWith({ data: expect.objectContaining({
+      manifest: expect.objectContaining({ entries: [
+        expect.objectContaining({
+          contentId: ownedContentId, requestedCourseVersionId: versionId,
+          learnedCourseVersionId: ownedVersionId, accessAtPurchase: 'ALREADY_OWNED',
+        }),
+        expect.objectContaining({
+          contentId: newContentId, requestedCourseVersionId: newVersionId,
+          learnedCourseVersionId: newVersionId, accessAtPurchase: 'GRANTED',
+        }),
+      ] }),
+    }) });
+  });
+
+  it('refunds only this Path source and preserves access supplied by another purchase', async () => {
+    mocks.enrollmentFindUnique.mockResolvedValue({
+      id: 'enrollment-1', userId: 'learner-1', courseId: contentId, courseVersionId: versionId, orderId: null, revokedAt: null,
+    });
+    mocks.sourceCount.mockResolvedValue(1);
+
+    await handleCreatorPathOrderRefundedEvent({
+      event_id: 'path-refund-event-1',
+      trace_id: 'trace-path-refund',
+      data: {
+        order_id: orderId,
+        user_id: 'learner-1',
+        creator_path_id: pathId,
+        path_revision: 2,
+        path_fingerprint: 'path-fingerprint',
+        entries: [{ line_id: 'line-1', content_id: contentId, course_version_id: versionId, access_at_quote: 'NEW' }],
+        refund_reason: 'Full Path refund',
+        refunded_at: '2026-10-27T01:00:00.000Z',
+      },
+    });
+
+    expect(mocks.sourceUpdateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 'source-1', revokedAt: null },
+      data: expect.objectContaining({ revocationReason: 'Full Path refund' }),
+    }));
+    expect(mocks.enrollmentUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.certificateUpdateMany).not.toHaveBeenCalled();
+  });
+});

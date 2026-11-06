@@ -35,7 +35,7 @@ import { AuthSessionLockUnavailable, withAuthSessionLock } from '@/components/au
 const primaryNavItems: { label: string; href: string; icon?: typeof Sparkles }[] = [
   { label: 'Trang chủ', href: '/' },
   { label: 'Lộ trình', href: '/roadmaps' },
-  { label: 'Nội dung Creator', href: '/courses' },
+  { label: 'Nội dung Creator', href: '/creator-paths' },
   { label: 'Trợ lý AI', href: '/my-roadmaps/operator', icon: Sparkles },
 ];
 

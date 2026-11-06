@@ -1,7 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { CreatorLearningPathPublicDto } from '@lms/types';
-import type { DiscoveryData } from '@/app/actions/discovery';
 import { DiscoveryLayout } from './DiscoveryLayout';
 
 vi.mock('next/navigation', () => ({
@@ -21,33 +20,46 @@ const path: CreatorLearningPathPublicDto = {
   prerequisites: [], estimatedHours: 2, publishedAt: '2026-10-23T00:00:00.000Z', fingerprint: 'snapshot',
   stages: [{ id: 'stage', title: 'Nền tảng', entries: [] }],
 };
-const data: DiscoveryData = {
-  courses: [{
-    id: 'course', slug: 'independent-course', title: 'Khóa học API độc lập', description: null,
-    thumbnail: null, price: 0, level: 'BEGINNER', instructorId: 'creator', totalLessons: 1,
-    totalDuration: 10, createdAt: '2026-10-23T00:00:00.000Z', averageRating: 0,
-    ratingCount: 0, enrollmentCount: 0, category: null,
-  }],
-  total: 1, page: 1, limit: 12, filters: { categories: [], levels: [], priceRange: { min: 0, max: 0 } },
-};
+describe('Creator Path discovery', () => {
+  it('shows published paths without rendering the legacy Course and Skill catalog', () => {
+    const html = renderToStaticMarkup(<DiscoveryLayout paths={[path]} />);
 
-describe('Creator content discovery failure isolation', () => {
-  it('keeps published paths and search available when Course discovery fails', () => {
-    const html = renderToStaticMarkup(<DiscoveryLayout data={null} categories={[]} paths={[path]} />);
-
+    expect(html).toContain('Lộ trình dành cho mục tiêu của bạn');
     expect(html).toContain('Lộ trình nền tảng');
     expect(html).toContain('href="/creator-paths/foundation-path"');
-    expect(html).toContain('Không tải được khóa học và Skill');
-    expect(html).toContain('Tìm kiếm nội dung Creator');
+    expect(html).toContain('Tìm kiếm lộ trình Creator');
+    expect(html).not.toContain('Tổng giá niêm yết');
+    expect(html).not.toContain('Khóa học và Skill');
+    expect(html).not.toContain('Khóa học API độc lập');
   });
 
-  it('keeps Courses available and offers a path retry when path discovery fails', () => {
-    const html = renderToStaticMarkup(<DiscoveryLayout data={data} categories={[]} paths={null} />);
+  it('shows the unique listed Content total and one-time purchase entry point', () => {
+    const paidPath: CreatorLearningPathPublicDto = {
+      ...path,
+      schemaVersion: 2,
+      stages: [{
+        id: 'stage',
+        title: 'Nền tảng',
+        entries: [
+          { id: 'entry-one', kind: 'CONTENT', contentId: 'content-one', title: 'Content 1', context: '', href: '/courses/content-one', availability: 'AVAILABLE', access: 'PAID', price: 1_000, reason: null },
+          { id: 'entry-two', kind: 'CONTENT', contentId: 'content-two', title: 'Content 2', context: '', href: '/courses/content-two', availability: 'AVAILABLE', access: 'PAID', price: 2_000, reason: null },
+          { id: 'entry-two-again', kind: 'CONTENT', contentId: 'content-two', title: 'Content 2 lặp', context: '', href: '/courses/content-two', availability: 'AVAILABLE', access: 'PAID', price: 2_000, reason: null },
+        ],
+      }],
+    };
+    const html = renderToStaticMarkup(<DiscoveryLayout paths={[paidPath]} />);
 
-    expect(html).toContain('Khóa học API độc lập');
-    expect(html).toContain('href="/courses/independent-course"');
+    expect(html).toContain('Tổng giá niêm yết');
+    expect(html).toContain('3.000đ');
+    expect(html).toContain('Content đã sở hữu sẽ được trừ khỏi báo giá cuối cùng.');
+    expect(html).toContain('Xem chi tiết &amp; giá');
+  });
+
+  it('shows a path retry when Creator Path discovery fails', () => {
+    const html = renderToStaticMarkup(<DiscoveryLayout paths={null} />);
+
     expect(html).toContain('Chưa tải được lộ trình Creator');
-    expect(html).toContain('Thử lại lộ trình');
-    expect(html).not.toContain('Không tải được khóa học và Skill');
+    expect(html).toContain('Thử tải lại');
+    expect(html).not.toContain('Khóa học và Skill');
   });
 });

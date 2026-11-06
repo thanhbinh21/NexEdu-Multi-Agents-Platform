@@ -27,6 +27,7 @@ Accepted
    - Transcripts must carry explicit `contentKind`, `provenance`, and `reviewStatus`.
    - Only `VERBATIM_TRANSCRIPT` with `status = READY` and `reviewStatus = APPROVED` is deliverable as learner captions. `AUTO_CONTEXT` is strictly quarantined from learner caption delivery.
    - Amendment 2026-10-23 (explicit user authorization recorded in Master Plan §0): transcripts are optional for video publication. Missing or unapproved transcripts do not block readiness/review/publish; other publication requirements still apply. Only approved verbatim transcripts are snapshotted/delivered. A video without captions remains playable under its existing entitlement, and no transcript or accessibility support is fabricated.
+   - Caption compatibility clarification 2026-10-30 (recorded in Master Plan): for a learner pinned to an older CourseVersion, an approved verbatim transcript from a sibling version may serve as a caption overlay only when the same stable lesson references the exact same non-null Media Asset ID. Exact-version transcript takes precedence. This does not alter the learner's version pin, lesson snapshot, or progress, and does not create translated text; language metadata remains authoritative. Learning must confirm active access.
 
 ## Consequences
 - Guaranteed convergence of course completion regardless of client execution sequence.

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import {
   evaluateRelease,
   evaluateReleaseSignificance,
@@ -11,6 +11,12 @@ import { TechnologyController } from '../../src/technology/technology.controller
 
 describe('Technology Radar Semantic Presentation & Significance Tests', () => {
   const fixedNow = new Date('2026-09-24T12:00:00.000Z');
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(fixedNow);
+  });
+  afterEach(() => vi.useRealTimers());
 
   // 1. 3 Next.js canary releases liên tiếp -> tối đa 1 feed item (coalescing)
   it('coalesces 3 consecutive Next.js canary releases in the same 24-hour window into at most 1 item', async () => {

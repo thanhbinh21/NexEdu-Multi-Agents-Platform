@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Consumer, EachMessagePayload, Producer } from 'kafkajs';
 import {
   TOPICS,
+  CreatorPathOrderCompletedSchema,
   consumeTopicRoutes,
   ensureKafkaTopics,
   kafka,
@@ -221,6 +222,43 @@ describe('consumeTopicRoutes', () => {
         }),
       })],
     }));
+  });
+});
+
+describe('Creator Path order event contract', () => {
+  const validEvent = {
+    order_id: '11111111-1111-4111-8111-111111111111',
+    user_id: 'learner-1',
+    creator_id: 'creator-1',
+    creator_path_id: '22222222-2222-4222-8222-222222222222',
+    path_revision: 3,
+    path_fingerprint: 'published-path-fingerprint',
+    path_title: 'Creator Path',
+    entries: [{
+      line_id: 'content-line-1',
+      content_id: '33333333-3333-4333-8333-333333333333',
+      course_version_id: '44444444-4444-4444-8444-444444444444',
+      content_title: 'Content',
+      content_slug: 'content',
+      unit_price_vnd: 100_000,
+      charged_amount_vnd: 100_000,
+      access_at_quote: 'NEW' as const,
+    }],
+    amount: 100_000,
+    currency: 'VND',
+    payment_method: 'sepay' as const,
+    payment_reference: 'NEX-ORDER-1',
+    provider_transaction_id: 'provider-1',
+    paid_at: new Date().toISOString(),
+  };
+
+  it('accepts a bundle only when line ownership and charged totals are consistent', () => {
+    expect(CreatorPathOrderCompletedSchema.safeParse(validEvent).success).toBe(true);
+    expect(CreatorPathOrderCompletedSchema.safeParse({ ...validEvent, amount: 99_000 }).success).toBe(false);
+    expect(CreatorPathOrderCompletedSchema.safeParse({
+      ...validEvent,
+      entries: [...validEvent.entries, { ...validEvent.entries[0], line_id: 'duplicate', charged_amount_vnd: 0 }],
+    }).success).toBe(false);
   });
 });
 

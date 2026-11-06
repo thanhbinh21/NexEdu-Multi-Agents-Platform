@@ -17,6 +17,7 @@ import {
   BookOpen,
   CheckCheck,
   CircleDot,
+  GitBranch,
   Info,
   Loader2,
   MessageCircle,
@@ -86,6 +87,12 @@ const TYPE_META: Record<
     icon: CircleDot,
     color: 'text-blue-600',
     bg: 'bg-blue-500/10',
+  },
+  CREATOR_PATH_SUBMITTED: {
+    label: 'Duyệt lộ trình',
+    icon: GitBranch,
+    color: 'text-indigo-600',
+    bg: 'bg-indigo-500/10',
   },
   SYSTEM: {
     label: 'Hệ thống',

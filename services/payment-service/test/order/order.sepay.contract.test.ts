@@ -37,6 +37,7 @@ describe('OrderController SePay checkout contract', () => {
   };
   let transactionOrderCreateMock: ReturnType<typeof vi.fn>;
   let transactionOrderFindFirstMock: ReturnType<typeof vi.fn>;
+  let transactionOrderLineFindFirstMock: ReturnType<typeof vi.fn>;
   let transactionOrderFindUniqueMock: ReturnType<typeof vi.fn>;
   let transactionPolicyFindFirstMock: ReturnType<typeof vi.fn>;
   const originalNodeEnv = process.env.NODE_ENV;
@@ -65,6 +66,7 @@ describe('OrderController SePay checkout contract', () => {
     };
     transactionOrderCreateMock = vi.fn().mockResolvedValue(pendingOrder);
     transactionOrderFindFirstMock = vi.fn().mockResolvedValue(null);
+    transactionOrderLineFindFirstMock = vi.fn().mockResolvedValue(null);
     transactionOrderFindUniqueMock = vi.fn().mockResolvedValue(pendingOrder);
     transactionPolicyFindFirstMock = vi.fn().mockResolvedValue({
       id: 'policy-v1', version: 'creator-share.v1', revenueSharePct: 0.7, platformFeePct: 0.3,
@@ -72,6 +74,7 @@ describe('OrderController SePay checkout contract', () => {
     });
     const tx = {
       $executeRaw: vi.fn(),
+      orderLine: { findFirst: transactionOrderLineFindFirstMock },
       commercialPolicy: { findFirst: transactionPolicyFindFirstMock, create: vi.fn() },
       order: {
         findFirst: transactionOrderFindFirstMock,
@@ -653,6 +656,30 @@ describe('OrderController SePay checkout contract', () => {
     expect(transactionOrderCreateMock).not.toHaveBeenCalled();
     expect(sepayMock.buildSePayPaymentInfo).not.toHaveBeenCalled();
     expect(orderEventsMock.appendOrderEvents).not.toHaveBeenCalled();
+  });
+
+  it('blocks individual Content checkout while the same Content is pending in a Creator Path order', async () => {
+    process.env.PAYMENT_DEVELOPMENT_CHECKOUT_ENABLED = 'true';
+    courseClientMock.fetchCourseByIdWithStatus.mockResolvedValue({ kind: 'FOUND', course: {
+      id: 'course-1', title: 'Paid Content', slug: 'paid-content', creatorResourceKind: 'CONTENT', instructorId: 'creator-1',
+      price: 250_000, status: 'PUBLISHED', saleStatus: 'OPEN', servingStatus: 'AVAILABLE', activeVersionId: '33333333-3333-4333-8333-333333333333',
+      activeVersionNumber: 1,
+    } });
+    transactionOrderLineFindFirstMock
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ orderId: 'pending-path-order' });
+
+    const controller = new OrderController(prismaMock as never);
+    const res = response();
+    await controller.createOrder({ body: { courseId: 'course-1' }, headers: { 'x-trace-id': 'trace-content-pending' } } as never, res as never);
+
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
+      success: false,
+      message: expect.stringContaining('pending'),
+    }));
+    expect(transactionOrderCreateMock).not.toHaveBeenCalled();
+    expect(sepayMock.buildSePayPaymentInfo).not.toHaveBeenCalled();
   });
 
   it('returns LEARN for current access before considering a stale or refunded order', async () => {

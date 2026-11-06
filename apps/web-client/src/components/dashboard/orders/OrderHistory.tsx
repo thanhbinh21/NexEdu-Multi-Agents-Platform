@@ -20,7 +20,7 @@ function formatDate(value: string) {
 }
 
 function courseLabel(order: OrderDto) {
-  return order.courseTitle || `Khóa học ${order.courseId.slice(0, 8)}...`;
+  return order.productTitle || order.courseTitle || (order.courseId ? `Khóa học ${order.courseId.slice(0, 8)}...` : 'Lộ trình Creator');
 }
 
 export async function OrderHistory() {
@@ -112,9 +112,9 @@ export async function OrderHistory() {
         <EmptyState
           icon={Wallet}
           title="Bạn chưa có đơn hàng nào"
-          description="Khi mua khóa học, trạng thái thanh toán và mã hóa đơn sẽ xuất hiện tại đây."
-          actionLabel="Khám phá khóa học"
-          actionHref="/courses"
+          description="Khi mua nội dung Creator, trạng thái thanh toán và mã hóa đơn sẽ xuất hiện tại đây."
+          actionLabel="Khám phá Lộ trình Creator"
+          actionHref="/creator-paths"
         />
       )}
 
@@ -133,7 +133,9 @@ export async function OrderHistory() {
             <CardContent className="grid gap-4 pt-4 text-sm md:grid-cols-[1fr_auto] md:items-end">
               <div className="grid gap-3 sm:grid-cols-2">
                 <div>
-                  <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Khóa học</p>
+                  <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                    {order.productType === 'CREATOR_PATH' ? 'Lộ trình Creator' : 'Khóa học'}
+                  </p>
                   <p className="mt-1 font-semibold text-foreground">{courseLabel(order)}</p>
                 </div>
                 <div>
@@ -143,16 +145,24 @@ export async function OrderHistory() {
               </div>
               <div className="flex flex-wrap gap-2 md:justify-end">
                 {order.checkoutEnabled === false && <p className="text-xs text-muted-foreground">Thanh toán đang tắt trong môi trường development. Lịch sử và quyền học vẫn được giữ.</p>}
-                <ContinuePaymentButton
-                  order={order}
-                  label={order.status === 'PENDING'
-                    ? 'Tiếp tục thanh toán'
-                    : order.status === 'COMPLETED'
-                      ? 'Kiểm tra quyền học'
-                      : order.status === 'REFUNDED'
-                        ? 'Xem trạng thái'
-                        : 'Thanh toán lại'}
-                />
+                {order.productType === 'CREATOR_PATH' && order.creatorPathSlug ? (
+                  <Button asChild variant="outline">
+                    <Link href={`/creator-paths/${encodeURIComponent(order.creatorPathSlug)}`}>
+                      {order.status === 'PENDING' ? 'Tiếp tục lộ trình' : 'Mở lộ trình'}
+                    </Link>
+                  </Button>
+                ) : order.courseId ? (
+                  <ContinuePaymentButton
+                    order={{ ...order, courseId: order.courseId }}
+                    label={order.status === 'PENDING'
+                      ? 'Tiếp tục thanh toán'
+                      : order.status === 'COMPLETED'
+                        ? 'Kiểm tra quyền học'
+                        : order.status === 'REFUNDED'
+                          ? 'Xem trạng thái'
+                          : 'Thanh toán lại'}
+                  />
+                ) : null}
               </div>
             </CardContent>
           </Card>

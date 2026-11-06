@@ -139,7 +139,7 @@ export default function CreatorApplicationStatusPage() {
           <Card className="glass-panel border-white/60">
             <CardHeader><CardTitle>Bạn chưa đăng nhập</CardTitle><CardDescription>Creator dùng một tài khoản riêng. Tài khoản Learner hiện có không được chuyển thành Creator.</CardDescription></CardHeader>
             <CardContent className="flex flex-wrap gap-3">
-              <Button asChild><Link href="/register/creator">Tạo tài khoản Creator</Link></Button>
+              <Button asChild><Link href="/creator/request-access">Gửi yêu cầu Creator</Link></Button>
               <Button asChild variant="outline"><Link href={withReturnIntent('/login', '/creator/status')}>Đăng nhập Creator</Link></Button>
             </CardContent>
           </Card>

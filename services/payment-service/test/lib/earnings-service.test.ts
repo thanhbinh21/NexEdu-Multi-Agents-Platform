@@ -17,8 +17,10 @@ function setup(orderOverrides: Record<string, unknown> = {}, existingEarning: un
       findUnique: vi.fn().mockResolvedValue({
         id: 'order-1',
         status: 'COMPLETED',
+        productType: 'COURSE',
         instructorId: 'instructor-1',
         courseId: 'course-1',
+        creatorPathId: null,
         amount: { toNumber: () => 100 },
         revenueSharePct: { toNumber: () => 0.6 },
         platformFeePct: { toNumber: () => 0.4 },

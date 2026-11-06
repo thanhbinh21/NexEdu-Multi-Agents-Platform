@@ -62,4 +62,25 @@ describe('Creator Learning Path contract', () => {
   it('rejects unknown fields to keep the persisted snapshot contract stable', () => {
     expect(() => parseCreatorLearningPathDocument({ ...validDocument, creatorId: 'forged-owner' })).toThrow(/UNKNOWN_FIELDS/);
   });
+
+  it('accepts Content-only Creator paths and preserves legacy documents without a schema version', () => {
+    const contentPath = parseCreatorLearningPathDocument({
+      ...validDocument,
+      schemaVersion: 2,
+      stages: [{
+        id: 'stage-content', title: 'Cơ bản', entries: [{
+          id: 'entry-content', kind: 'CONTENT', contentId: '11111111-1111-4111-8111-111111111111',
+          context: 'Học bài này để nắm phần cơ bản.',
+        }],
+      }],
+    });
+    expect(contentPath.schemaVersion).toBe(2);
+    expect(() => validateCreatorLearningPathForSubmission(contentPath)).not.toThrow();
+    expect(parseCreatorLearningPathDocument(validDocument)).not.toHaveProperty('schemaVersion');
+    expect(() => parseCreatorLearningPathDocument({
+      ...validDocument,
+      schemaVersion: 2,
+      stages: validDocument.stages,
+    })).toThrow(/CONTENT_PATH_ENTRY_REQUIRED/);
+  });
 });

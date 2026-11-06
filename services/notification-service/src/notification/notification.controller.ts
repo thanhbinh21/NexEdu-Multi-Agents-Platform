@@ -8,6 +8,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import {
   getAuthSecurityAlertTemplate,
   getEmailVerificationTemplate,
+  getCreatorInvitationTemplate,
   getPasswordResetTemplate,
   sendAuthEmail,
   type AuthSecurityAlertEventType,
@@ -24,6 +25,7 @@ const ALLOWED_INTERNAL_TYPES = new Set([
   'SYSTEM',
   'CREATOR_APPLICATION',
   'CREATOR_CREDENTIAL',
+  'CREATOR_PATH_SUBMITTED',
   'EARNING_AVAILABLE',
   'PAYOUT_UPDATED',
   'SUPPORT_CASE_UPDATED',
@@ -33,6 +35,7 @@ const ALLOWED_INTERNAL_TYPES = new Set([
 const DURABLE_TYPES = new Set([
   'CREATOR_APPLICATION',
   'CREATOR_CREDENTIAL',
+  'CREATOR_PATH_SUBMITTED',
   'EARNING_AVAILABLE',
   'PAYOUT_UPDATED',
   'SUPPORT_CASE_UPDATED',
@@ -142,6 +145,17 @@ function buildPasswordResetUrl(token: string): string {
   const resetUrl = new URL('/reset-password', webUrl.origin);
   resetUrl.searchParams.set('token', token);
   return resetUrl.toString();
+}
+
+function buildCreatorInvitationUrl(requestId: string): string {
+  const configuredUrl = process.env.WEB_APP_URL;
+  if (!configuredUrl) throw new Error('WEB_APP_URL_INVALID');
+  let webUrl: URL;
+  try { webUrl = new URL(configuredUrl); } catch { throw new Error('WEB_APP_URL_INVALID'); }
+  if (!['http:', 'https:'].includes(webUrl.protocol) || webUrl.username || webUrl.password) throw new Error('WEB_APP_URL_INVALID');
+  const invitationUrl = new URL('/register/creator', webUrl.origin);
+  invitationUrl.searchParams.set('requestId', requestId);
+  return invitationUrl.toString();
 }
 
 function respondAuthEmailAccepted(res: Response, traceId: string, delivery: AuthEmailDelivery): void {
@@ -961,6 +975,43 @@ export class NotificationController {
         data: { reason },
         trace_id: traceId,
       } satisfies ApiResponse<{ reason: AuthEmailFailureReason }>);
+    }
+  }
+
+  @Post('internal/creator-invitation')
+  @UseGuards(InternalGuard)
+  @InternalScopes('notification:write')
+  async sendCreatorInvitation(@Req() req: Request, @Res() res: Response): Promise<void> {
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const internalCaller = (req as Request & { internalCaller?: string }).internalCaller;
+    const body = req.body;
+    const idempotencyKey = readAuthIdempotencyKey(req);
+    if (internalCaller !== 'auth-service') {
+      res.status(403).json({ success: false, code: 403, message: 'Forbidden', data: null, trace_id: traceId } satisfies ApiResponse<null>);
+      return;
+    }
+    if (!isRecord(body) || !hasOnlyKeys(body, ['email', 'requestId', 'code', 'expiresInDays'])
+      || !normalizeEmail(body.email) || typeof body.requestId !== 'string'
+      || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.requestId)
+      || typeof body.code !== 'string' || !/^[a-f0-9]{64}$/i.test(body.code)
+      || body.expiresInDays !== 7 || !idempotencyKey
+      || !new RegExp(`^creator-invitation/${body.requestId}/[1-9][0-9]*$`).test(idempotencyKey)) {
+      res.status(400).json({ success: false, code: 400, message: 'Invalid Creator invitation payload', data: null, trace_id: traceId } satisfies ApiResponse<null>);
+      return;
+    }
+
+    try {
+      const invitationUrl = buildCreatorInvitationUrl(body.requestId);
+      const delivery = await sendAuthEmail({
+        to: normalizeEmail(body.email)!,
+        ...getCreatorInvitationTemplate(invitationUrl, body.code, 7),
+        idempotencyKey,
+      });
+      respondAuthEmailAccepted(res, traceId, delivery);
+    } catch (error) {
+      const reason = authEmailFailureReason(error);
+      logger.error({ reason, traceId }, 'Creator invitation delivery failed');
+      res.status(503).json({ success: false, code: 503, message: 'Authentication email delivery unavailable', data: { reason }, trace_id: traceId } satisfies ApiResponse<{ reason: AuthEmailFailureReason }>);
     }
   }
 

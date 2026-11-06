@@ -1,10 +1,12 @@
+import { writeLegacyTranscript } from '../transcription/legacy-transcript-write.js';
+import { z } from 'zod';
 import crypto from 'node:crypto';
-import { Controller, Get, Post, Req, Res, UseGuards } from '@nestjs/common';
+import { Controller, Get, HttpException, Post, Req, Res, UseGuards } from '@nestjs/common';
 import type { Request, Response } from '../common/http.js';
-import type { ApiResponse, ContributionSupportEvidence, GoalPackLifecycleDto } from '@lms/types';
+import { parseCreatorContentDocument, type ApiResponse, type ContributionSupportEvidence, type GoalPackLifecycleDto } from '@lms/types';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { logger } from '@lms/logger';
-import type { Prisma } from '../generated/prisma/index.js';
+import { Prisma } from '../generated/prisma/index.js';
 import { AuthGuard, InternalGuard, InternalScopes } from '@lms/nestjs-common';
 import {
   computeContentHash,
@@ -20,6 +22,7 @@ import { parseCreatorContributionMetadata } from '../goal-pack/contribution-meta
 import { creatorContributionContentHash, validatedPublicContributionEditorialReview } from '../goal-pack/contribution-review.js';
 import { CreatorContentSnapshotSchema } from '../course/course-version.validator.js';
 import { fetchInternalMediaReadiness } from '../lib/media-client.js';
+import { checkLearnerEnrollmentVersion } from '../lib/learning-client.js';
 import { checkCreatorMutationEligibility } from '../lib/auth-client.js';
 import { CreatorResourceResolver, CreatorResourceResolverError } from '../roadmap/creator-resource-resolver.js';
 
@@ -152,6 +155,7 @@ export class InternalController {
           id: true,
           title: true,
           slug: true,
+          creatorResourceKind: true,
           price: true,
           status: true,
           saleStatus: true,
@@ -545,6 +549,36 @@ export class InternalController {
           servingStatus: version.course.servingStatus,
         });
       }
+    }
+    const contentVersions = await this.prisma.courseVersion.findMany({
+      where: {
+        creatorResourceKind: 'CONTENT',
+        status: { in: ['PUBLISHED', 'RETIRED'] },
+        OR: [
+          { creatorContentDocument: { path: ['lesson', 'source', 'mediaAssetId'], equals: req.params.id } },
+          { creatorContentDocument: { path: ['practice'], array_contains: [{ starterMaterials: [{ mediaAssetId: req.params.id }] }] } },
+        ],
+      },
+      select: { id: true, courseId: true, price: true, creatorContentDocument: true, course: { select: { servingStatus: true } } },
+    });
+    for (const version of contentVersions) {
+      let document;
+      try {
+        document = parseCreatorContentDocument(version.creatorContentDocument);
+      } catch {
+        continue;
+      }
+      const lessonSourceId = document.lesson.format === 'ARTICLE' && document.lesson.source.kind === 'PDF'
+        ? document.lesson.source.mediaAssetId
+        : null;
+      const practiceSourceIds = document.practice.flatMap((practice) => practice.starterMaterials.map((material) => material.mediaAssetId));
+      if (lessonSourceId !== req.params.id && !practiceSourceIds.includes(req.params.id)) continue;
+      byVersionId.set(version.id, {
+        courseId: version.courseId,
+        courseVersionId: version.id,
+        servingStatus: version.course.servingStatus,
+        ...(Number(version.price) === 0 ? { isFree: true } : {}),
+      });
     }
     return res.status(200).json({
       success: true, code: 200, message: 'Media course versions fetched',
@@ -1514,16 +1548,141 @@ export class InternalController {
     if (!privileged && !requestedVersionId) {
       return res.status(400).json({ success: false, code: 400, message: 'lessonVersionId is required', data: null, trace_id: traceId });
     }
-    const entitled = privileged || await canDeliverLearnerTranscript(this.prisma, {
-      userId,
-      courseId: course.id,
-      lessonId: req.params.id,
-      lessonVersionId: requestedVersionId!,
-    });
+    const pinnedLesson = requestedVersionId
+      ? await this.prisma.lessonVersion.findUnique({
+          where: { id: requestedVersionId },
+          select: { stableLessonKey: true, sectionVersion: { select: { courseVersionId: true, courseVersion: { select: { courseId: true } } } } },
+        })
+      : null;
+    if (requestedVersionId && (!pinnedLesson
+      || pinnedLesson.stableLessonKey !== `lesson:${req.params.id}`
+      || pinnedLesson.sectionVersion.courseVersion.courseId !== course.id)) {
+      return res.status(404).json({ success: false, code: 404, message: 'Lesson version not found', data: null, trace_id: traceId });
+    }
+    const localEntitlement = !privileged && requestedVersionId
+      ? await canDeliverLearnerTranscript(this.prisma, {
+          userId,
+          courseId: course.id,
+          lessonId: req.params.id,
+          lessonVersionId: requestedVersionId,
+        })
+      : false;
+    const learningEntitlement = !privileged && requestedVersionId && pinnedLesson && !localEntitlement
+      ? await checkLearnerEnrollmentVersion({
+          userId,
+          courseId: course.id,
+          courseVersionId: pinnedLesson.sectionVersion.courseVersionId,
+        }, traceId)
+      : false;
+    const entitled = privileged || localEntitlement || learningEntitlement === true;
     if (!entitled) {
       return res.status(403).json({ success: false, code: 403, message: 'Enrollment is required', data: null, trace_id: traceId });
     }
     return this.handleGetLessonTranscript(req, res, traceId, !privileged, privileged);
+  }
+
+  @Get('api/lessons/:id/transcripts')
+  @UseGuards(AuthGuard)
+  async getLessonTranscripts(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
+    const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
+    const userId = req.user?.userId || '';
+    const userRole = req.user?.userRole?.toLowerCase() || '';
+    const lessonId = req.params.id;
+    const lesson = await this.prisma.lesson.findUnique({
+      where: { id: lessonId },
+      select: { chapter: { select: { course: { select: { id: true, instructorId: true } } } } },
+    });
+    if (!lesson) {
+      return res.status(404).json({ success: false, code: 404, message: 'Lesson not found', data: null, trace_id: traceId });
+    }
+
+    const course = lesson.chapter.course;
+    const privileged = userRole === 'admin' || course.instructorId === userId;
+    const requestedVersionId = typeof req.query.lessonVersionId === 'string' ? req.query.lessonVersionId : null;
+    if (!privileged && !requestedVersionId) {
+      return res.status(400).json({ success: false, code: 400, message: 'lessonVersionId is required', data: null, trace_id: traceId });
+    }
+    try {
+      const pinnedLesson = requestedVersionId
+        ? await this.prisma.lessonVersion.findUnique({
+            where: { id: requestedVersionId },
+            select: { stableLessonKey: true, mediaAssetId: true, sectionVersion: { select: { courseVersionId: true, courseVersion: { select: { courseId: true } } } } },
+          })
+        : null;
+      if (requestedVersionId && (!pinnedLesson
+        || pinnedLesson.stableLessonKey !== `lesson:${lessonId}`
+        || pinnedLesson.sectionVersion.courseVersion.courseId !== course.id)) {
+        return res.status(404).json({ success: false, code: 404, message: 'Lesson version not found', data: null, trace_id: traceId });
+      }
+
+      const localEntitlement = !privileged && requestedVersionId
+        ? await canDeliverLearnerTranscript(this.prisma, {
+            userId,
+            courseId: course.id,
+            lessonId,
+            lessonVersionId: requestedVersionId,
+          })
+        : false;
+      const learningEntitlement = !privileged && requestedVersionId && pinnedLesson && !localEntitlement
+        ? await checkLearnerEnrollmentVersion({
+            userId,
+            courseId: course.id,
+            courseVersionId: pinnedLesson.sectionVersion.courseVersionId,
+          }, traceId)
+        : false;
+      if (!privileged && !localEntitlement && learningEntitlement !== true) {
+        return res.status(403).json({ success: false, code: 403, message: 'Enrollment is required', data: null, trace_id: traceId });
+      }
+
+      const rows = await this.prisma.lessonTranscript.findMany({
+        where: {
+          lessonId,
+          ...(requestedVersionId
+            ? {
+                OR: [
+                  { lessonVersionId: requestedVersionId },
+                  ...(pinnedLesson?.mediaAssetId ? [{ mediaAssetId: pinnedLesson.mediaAssetId }] : []),
+                ],
+              }
+            : { lessonVersionId: null }),
+          contentKind: 'VERBATIM_TRANSCRIPT',
+          status: 'READY',
+          reviewStatus: 'APPROVED',
+          fullText: { not: null },
+        },
+        orderBy: [{ language: 'asc' }, { updatedAt: 'desc' }],
+        select: {
+          id: true,
+          sourceType: true,
+          contentKind: true,
+          status: true,
+          reviewStatus: true,
+          fullText: true,
+          segments: true,
+          language: true,
+          lessonVersionId: true,
+          mediaAssetId: true,
+          updatedAt: true,
+        },
+      });
+      const exactRows = rows.filter((row) => row.lessonVersionId === requestedVersionId);
+      const sameMediaRows = pinnedLesson?.mediaAssetId
+        ? rows.filter((row) => row.lessonVersionId !== requestedVersionId && row.mediaAssetId === pinnedLesson.mediaAssetId)
+        : [];
+      const languages = [...new Set([...exactRows, ...sameMediaRows].map((row) => row.language))];
+      const transcripts = languages.flatMap((language) => {
+        const exactTranscript = pickBestVerbatimTranscript(exactRows.filter((row) => row.language === language));
+        const transcript = exactTranscript
+          ?? pickBestVerbatimTranscript(sameMediaRows.filter((row) => row.language === language));
+        return transcript && transcript.fullText
+          ? [{ id: transcript.id, lessonVersionId: transcript.lessonVersionId, language, fullText: transcript.fullText, segments: transcript.segments }]
+          : [];
+      });
+      return res.status(200).json({ success: true, code: 200, message: 'Approved transcripts fetched', data: transcripts, trace_id: traceId });
+    } catch (error) {
+      logger.error({ error, lessonId, requestedVersionId, traceId }, 'getLessonTranscripts error');
+      return res.status(500).json({ success: false, code: 500, message: 'Internal Server Error', data: null, trace_id: traceId });
+    }
   }
 
   /**
@@ -1535,11 +1694,11 @@ export class InternalController {
     const { id } = req.params;
 
     try {
-      const { fullText, segments, language } = req.body as {
-        fullText?: string;
-        segments?: unknown[];
-        language?: string;
-      };
+      const { fullText, segments, language } = z.object({
+        fullText: z.string().trim().min(1).max(500_000),
+        segments: z.array(z.object({ start: z.number().finite().min(0), end: z.number().finite().positive(), text: z.string().trim().min(1).max(2000) }).strict().refine(s => s.end > s.start)).max(10_000).optional(),
+        language: z.string().regex(/^[a-zA-Z]{2,8}(?:-[a-zA-Z0-9]{1,8})*$/).max(35).optional(),
+      }).passthrough().parse(req.body);
 
       if (!fullText || fullText.trim().length === 0) {
         const response: ApiResponse<null> = {
@@ -1567,7 +1726,8 @@ export class InternalController {
         return res.status(403).json(response);
       }
 
-      const transcript = await this.prisma.lessonTranscript.upsert({
+      const legacyCommand = z.object({ commandId: z.string().uuid().optional(), expectedRevision: z.number().int().nonnegative().optional() }).passthrough().parse(req.body);
+      const transcript = await writeLegacyTranscript(this.prisma, { userId: instructorId, userRole: userRole || '', traceId }, id, { ...legacyCommand, operation: 'LEGACY_TRANSCRIPT_MANUAL', payload: req.body as Record<string, unknown> }, tx => tx.lessonTranscript.upsert({
         where: { id: `manual-${id}` },
         create: {
           id: `manual-${id}`,
@@ -1582,7 +1742,7 @@ export class InternalController {
           reviewedAt: null,
           fullText,
           contentHash: computeContentHash(fullText),
-          segments: segments as Prisma.InputJsonValue | undefined,
+          segments: segments === undefined ? Prisma.JsonNull : segments as Prisma.InputJsonValue,
           generatedAt: new Date(),
         },
         update: {
@@ -1596,10 +1756,10 @@ export class InternalController {
           reviewedAt: null,
           fullText,
           contentHash: computeContentHash(fullText),
-          segments: segments as Prisma.InputJsonValue | undefined,
+          segments: segments === undefined ? Prisma.JsonNull : segments as Prisma.InputJsonValue,
           generatedAt: new Date(),
         },
-      });
+      }));
 
       logger.info({ lessonId: id, instructorId, traceId }, 'Manual transcript created');
 
@@ -1608,7 +1768,11 @@ export class InternalController {
       };
       return res.status(201).json(response);
     } catch (err) {
-      logger.error({ err, id }, 'createManualTranscript error');
+      if (err instanceof HttpException || err instanceof z.ZodError) {
+        const code = err instanceof HttpException ? err.getStatus() : 400;
+        return res.status(code).json({ success: false, code, message: err instanceof z.ZodError ? 'Invalid transcript input' : err.message, data: null, trace_id: traceId });
+      }
+      logger.error({ lessonId: id }, 'createManualTranscript error');
       const response: ApiResponse<null> = {
         success: false, code: 500, message: 'Internal Server Error', data: null, trace_id: traceId,
       };
@@ -1639,12 +1803,10 @@ export class InternalController {
     const { id } = req.params;
 
     try {
-      const { subtitleText, fullText, language, fileName } = req.body as {
-        subtitleText?: string;
-        fullText?: string;
-        language?: string;
-        fileName?: string;
-      };
+      const { subtitleText, fullText, language, fileName } = z.object({
+        subtitleText: z.string().max(1_000_000).optional(), fullText: z.string().max(1_000_000).optional(),
+        language: z.string().regex(/^[a-zA-Z]{2,8}(?:-[a-zA-Z0-9]{1,8})*$/).max(35).optional(), fileName: z.string().max(255).optional(),
+      }).passthrough().parse(req.body);
       const rawSubtitle = (subtitleText ?? fullText ?? '').trim();
 
       if (!rawSubtitle) {
@@ -1681,7 +1843,8 @@ export class InternalController {
         return res.status(400).json(response);
       }
 
-      const transcript = await this.prisma.lessonTranscript.upsert({
+      const legacyCommand = z.object({ commandId: z.string().uuid().optional(), expectedRevision: z.number().int().nonnegative().optional() }).passthrough().parse(req.body);
+      const transcript = await writeLegacyTranscript(this.prisma, { userId: instructorId, userRole: userRole || '', traceId }, id, { ...legacyCommand, operation: 'LEGACY_TRANSCRIPT_SUBTITLE', payload: req.body as Record<string, unknown> }, tx => tx.lessonTranscript.upsert({
         where: { id: `subtitle-${id}` },
         create: {
           id: `subtitle-${id}`,
@@ -1715,7 +1878,7 @@ export class InternalController {
           errorMessage: null,
           generatedAt: new Date(),
         },
-      });
+      }));
 
       logger.info({ lessonId: id, instructorId, traceId }, 'Subtitle transcript created');
 
@@ -1724,7 +1887,11 @@ export class InternalController {
       };
       return res.status(201).json(response);
     } catch (err) {
-      logger.error({ err, id }, 'createSubtitleTranscript error');
+      if (err instanceof HttpException || err instanceof z.ZodError) {
+        const code = err instanceof HttpException ? err.getStatus() : 400;
+        return res.status(code).json({ success: false, code, message: err instanceof z.ZodError ? 'Invalid transcript input' : err.message, data: null, trace_id: traceId });
+      }
+      logger.error({ lessonId: id }, 'createSubtitleTranscript error');
       const response: ApiResponse<null> = {
         success: false, code: 500, message: 'Internal Server Error', data: null, trace_id: traceId,
       };
@@ -1765,14 +1932,15 @@ export class InternalController {
     if (userRole !== 'admin' && lesson.chapter.course.instructorId !== reviewerId) {
       return res.status(403).json({ success: false, code: 403, message: 'Forbidden', data: null, trace_id: traceId });
     }
-    const transcript = await this.prisma.lessonTranscript.findFirst({ where: { id: transcriptId, lessonId: id } });
+    const transcript = await this.prisma.lessonTranscript.findFirst({ where: { id: transcriptId, lessonId: id, lessonVersionId: null } });
     if (!transcript || transcript.contentKind !== 'VERBATIM_TRANSCRIPT' || transcript.status !== 'READY') {
       return res.status(409).json({ success: false, code: 409, message: 'Only ready verbatim transcripts can be reviewed', data: null, trace_id: traceId });
     }
-    const updated = await this.prisma.lessonTranscript.update({
+    const legacyCommand = z.object({ commandId: z.string().uuid().optional(), expectedRevision: z.number().int().nonnegative().optional() }).passthrough().parse(req.body);
+    const updated = await writeLegacyTranscript(this.prisma, { userId: reviewerId, userRole, traceId }, id, { ...legacyCommand, operation: 'LEGACY_TRANSCRIPT_REVIEW', payload: req.body as Record<string, unknown> }, tx => tx.lessonTranscript.update({
       where: { id: transcript.id },
       data: { reviewStatus: decision!, reviewedBy: reviewerId, reviewedAt: new Date() },
-    });
+    }));
     return res.status(200).json({ success: true, code: 200, message: `Transcript ${decision?.toLowerCase()}`, data: updated, trace_id: traceId });
   }
 
@@ -1788,12 +1956,15 @@ export class InternalController {
     try {
       const courses = await this.prisma.course.findMany({
         where: { instructorId },
-        select: { id: true, title: true, slug: true },
+        select: {
+          id: true, title: true, slug: true, creatorResourceKind: true, status: true, servingStatus: true,
+          versions: { where: { status: 'PUBLISHED' }, orderBy: { versionNumber: 'desc' }, take: 1, select: { id: true } },
+        },
       });
 
       const data = {
         courseIds: courses.map((c) => c.id),
-        courses: courses,
+        courses: courses.map(({ versions, ...course }) => ({ ...course, activeVersionId: versions[0]?.id ?? null })),
       };
 
       const response: ApiResponse<typeof data> = {

@@ -49,6 +49,8 @@ describe('return intent policy', () => {
     '/creator/studio/qa',
     '/creator/studio/courses/create',
     '/creator/studio/courses/123e4567-e89b-12d3-a456-426614174000?step=3',
+    '/creator-paths/lo-trinh-moi-73520590?view=sections',
+    '/creator-paths/lo-trinh-moi-73520590?view=sections&entry=123e4567-e89b-12d3-a456-426614174000',
     '/creators/mai-phuong?returnTo=%2Fsearch%3Fq%3DHTTP',
     '/admin/creator-applications',
     '/admin/creator-applications/request_123',
@@ -103,6 +105,7 @@ describe('return intent policy', () => {
     '/instructor/courses/123e4567-e89b-12d3-a456-426614174000?step=6',
     '/instructor/courses/123e4567-e89b-12d3-a456-426614174000?step=2&step=3',
     '/profile?tab=admin',
+    '/creator-paths/lo-trinh-moi-73520590?view=invalid',
     '/community/threads/thread-123?reply=2',
     '/search?kind=NEWS',
     '/search?level=EXPERT',
@@ -112,6 +115,9 @@ describe('return intent policy', () => {
     '/learning-packs/java-backend?focusModuleKey=not%20a%20module',
     '/learn/unit/123e4567-e89b-12d3-a456-426614174000?personalPathRevision=-1',
     '/profile?tab=security&oauthStatus=provider-secret',
+    '/creator-paths/lo-trinh-moi-73520590?entry=bad%2Fentry',
+    '/creator-paths/lo-trinh-moi-73520590?entry=not%20valid',
+    '/creator-paths/lo-trinh-moi-73520590?entry=',
     '/creator/apply?returnTo=https%3A%2F%2Fevil.example',
     '/courses/free-api?resourceVersionId=course-v3&resourceKey=%20',
     '/courses/free-api/resources/course-version-v3',
@@ -146,6 +152,26 @@ describe('return intent policy', () => {
     expect(courseUrl.searchParams.get('resourceVersionId')).toBe('course-v3');
     expect(courseUrl.searchParams.get('resourceKey')).toBe('resource-file-1');
     expect(courseUrl.searchParams.get('returnTo')).toBe('/learning-packs');
+  });
+
+  it('preserves Creator Path reader view through a nested lesson return target', () => {
+    const learnHref = withNestedReturnIntent(
+      '/learn/123e4567-e89b-12d3-a456-426614174000/lesson/lesson-1?creatorVersionId=course-v3',
+      '/creator-paths/lo-trinh-moi-73520590?view=sections',
+    );
+    const learnUrl = new URL(learnHref, 'https://nexedu.test');
+    expect(learnUrl.searchParams.get('creatorVersionId')).toBe('course-v3');
+    expect(learnUrl.searchParams.get('returnTo')).toBe('/creator-paths/lo-trinh-moi-73520590?view=sections');
+  });
+
+  it('preserves the selected Creator Path node through a nested lesson return target', () => {
+    const destination = '/creator-paths/lo-trinh-moi-73520590?view=sections&entry=123e4567-e89b-12d3-a456-426614174000';
+    const learnHref = withNestedReturnIntent(
+      '/learn/123e4567-e89b-12d3-a456-426614174000/lesson/lesson-1?creatorVersionId=course-v3',
+      destination,
+    );
+    expect(normalizeReturnIntent(learnHref)).toBe(learnHref);
+    expect(new URL(learnHref, 'https://nexedu.test').searchParams.get('returnTo')).toBe(destination);
   });
 
   it('bounds free-text focus without weakening path or nested return validation', () => {

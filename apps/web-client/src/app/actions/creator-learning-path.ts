@@ -72,6 +72,19 @@ export async function archiveCreatorLearningPathAction(pathId: string, input: { 
   return result;
 }
 
+export async function deleteCreatorLearningPathAction(pathId: string, input: { commandId: string; expectedRevision: number }) {
+  const result = await callApi<Record<string, unknown>>(`${OWNER}/${encodeURIComponent(pathId)}`, {
+    method: 'DELETE', body: JSON.stringify(input), cache: 'no-store',
+  }, true);
+  if (result.success) {
+    revalidatePath('/creator/studio/learning-paths');
+    revalidatePath(`/creator/studio/learning-paths/${encodeURIComponent(pathId)}`);
+    revalidatePath('/creator-paths');
+    revalidateTag('creator-learning-paths', 'max');
+  }
+  return result;
+}
+
 export async function listAdminCreatorLearningPathSubmissionsAction() {
   return callApi<Array<Record<string, unknown>>>(ADMIN, { method: 'GET', cache: 'no-store' }, true);
 }

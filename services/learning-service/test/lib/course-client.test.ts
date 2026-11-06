@@ -191,7 +191,7 @@ describe('Course client availability semantics', () => {
         { status: 200, headers: { 'content-type': 'application/json' } },
       ))
       .mockResolvedValueOnce(response(200, { id: 'course-6', title: 'Course', totalLessons: 2 }))
-      .mockResolvedValueOnce(response(200, { id: 'course-7', title: 'Course', totalLessons: 2, instructorId: 'creator-1', servingStatus: 'AVAILABLE' }));
+      .mockResolvedValueOnce(response(200, { id: 'course-7', title: 'Course', totalLessons: 2, instructorId: 'creator-1', creatorResourceKind: 'COURSE', servingStatus: 'AVAILABLE' }));
     vi.stubGlobal('fetch', fetchMock);
 
     for (const courseId of ['course-1', 'course-2', 'course-3', 'course-4', 'course-5', 'course-6']) {
@@ -204,6 +204,7 @@ describe('Course client availability semantics', () => {
       title: 'Course',
       totalLessons: 2,
       instructorId: 'creator-1',
+      creatorResourceKind: 'COURSE',
       servingStatus: 'AVAILABLE',
     });
   });

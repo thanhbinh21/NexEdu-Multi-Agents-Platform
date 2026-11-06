@@ -25,6 +25,8 @@ describe('Learning Operator route', () => {
 
     expect(page.props).toEqual({ initialConversationId: undefined, catalog: null });
     expect(getRoadmapCatalog).toHaveBeenCalledTimes(1);
+    expect(page.props).toEqual({ initialConversationId: undefined, catalog: null });
+    expect(getRoadmapCatalog).toHaveBeenCalledTimes(1);
   });
 
   it('passes the current catalog to Companion recovery and refuses ambiguous bindings before loading it again', async () => {

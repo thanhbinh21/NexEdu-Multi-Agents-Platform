@@ -94,6 +94,8 @@ services:
                   if method == "POST" then
                     if path == "/auth/login"
                       or path == "/auth/register"
+                      or path == "/auth/creator/access-requests"
+                      or path == "/auth/creator/invitations/validate"
                       or path == "/auth/email/verify"
                       or path == "/auth/email/resend"
                       or path == "/auth/refresh"

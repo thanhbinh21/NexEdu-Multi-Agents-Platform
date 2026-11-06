@@ -1,5 +1,5 @@
-import { BadRequestException, Controller, Get, HttpException, NotFoundException, Param, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
-import { AuthGuard, RoleGuard, Roles } from '@lms/nestjs-common';
+import { BadRequestException, Controller, Delete, Get, HttpException, NotFoundException, Param, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
+import { AuthGuard, InternalGuard, InternalScopes, RoleGuard, Roles } from '@lms/nestjs-common';
 import type { ApiResponse } from '@lms/types';
 import { CreatorLearningPathContractError } from '@lms/types';
 import { ActiveAccountGuard } from '../auth/active-account.guard.js';
@@ -102,6 +102,14 @@ export class CreatorLearningPathController {
     return this.run(req, res, () => this.paths.publish(actor(req), pathId, input), 'Đã xuất bản lộ trình Creator');
   }
 
+  @Delete('api/creator/learning-paths/:pathId')
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
+  @Roles('CREATOR')
+  async delete(@Param('pathId') pathId: string, @Req() req: Request, @Res() res: Response): Promise<Response> {
+    const { commandId, expectedRevision } = commandInput(req.body);
+    return this.run(req, res, () => this.paths.delete(actor(req), pathId, { commandId, expectedRevision }), 'Creator path draft deleted');
+  }
+
   @Post('api/creator/learning-paths/:pathId/archive')
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   @Roles('CREATOR')
@@ -154,6 +162,13 @@ export class CreatorLearningPathController {
       if (!result) throw new NotFoundException('Creator path not found');
       return result;
     }, 'Đã tải lộ trình Creator');
+  }
+
+  @Get('internal/creator-learning-paths/:pathId/purchase-manifest')
+  @UseGuards(InternalGuard)
+  @InternalScopes('course:creator-path:manifest:read')
+  async getPurchaseManifest(@Param('pathId') pathId: string, @Req() req: Request, @Res() res: Response): Promise<Response> {
+    return this.run(req, res, () => this.paths.getPurchaseManifest(pathId), 'Creator Path purchase manifest loaded');
   }
 
   private async run<T>(req: Request, res: Response, operation: () => Promise<T>, message: string, successStatus = 200): Promise<Response> {

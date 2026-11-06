@@ -8,6 +8,7 @@ describe('Creator resource contracts', () => {
   it('accepts the two Course aggregate resource kinds', () => {
     expect(CreatorResourceKindSchema.parse('SKILL')).toBe('SKILL');
     expect(CreatorResourceKindSchema.parse('COURSE')).toBe('COURSE');
+    expect(CreatorResourceKindSchema.parse('CONTENT')).toBe('CONTENT');
     expect(() => CreatorResourceKindSchema.parse('ROADMAP')).toThrow();
   });
 

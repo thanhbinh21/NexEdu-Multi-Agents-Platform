@@ -92,7 +92,7 @@ export default function MyCoursesPage() {
         variant="workspace"
         actions={
           <Button asChild className="rounded-xl font-bold shadow-xs">
-            <Link href="/courses">Khám phá khóa học</Link>
+            <Link href="/creator-paths">Khám phá Lộ trình Creator</Link>
           </Button>
         }
       />
@@ -168,8 +168,8 @@ export default function MyCoursesPage() {
               icon={BookOpen}
               title="Bạn chưa có khóa học nào"
               description="Khám phá thư viện khóa học để bắt đầu lộ trình học tập của bạn."
-              actionLabel="Khám phá khóa học"
-              actionHref="/courses"
+              actionLabel="Khám phá Lộ trình Creator"
+              actionHref="/creator-paths"
             />
           ) : filtered.length === 0 ? (
             <EmptyState
@@ -186,7 +186,15 @@ export default function MyCoursesPage() {
                 const isRevoked = item.accessStatus === 'REVOKED' || item.completionOutcome === 'REVOKED';
                 const isUnavailable = item.accessStatus === 'UNAVAILABLE';
                 const hasStarted = courseHasStarted(item);
-                const href = `/learn/${item.id}?returnTo=${encodeURIComponent('/dashboard/courses')}`;
+                const isCreatorContent = item.creatorResourceKind === 'CONTENT' && Boolean(item.courseVersionId);
+                const contentLessonId = item.lastLessonId || item.primaryLessonId;
+                const contentReturnQuery = new URLSearchParams({
+                  creatorVersionId: item.courseVersionId || '',
+                  returnTo: '/dashboard/courses',
+                });
+                const href = isCreatorContent && contentLessonId
+                  ? `/learn/${item.id}/lesson/${encodeURIComponent(contentLessonId)}?${contentReturnQuery.toString()}`
+                  : `/learn/${item.id}?returnTo=${encodeURIComponent('/dashboard/courses')}${isCreatorContent ? `&creatorVersionId=${encodeURIComponent(item.courseVersionId!)}` : ''}`;
                 return (
                   <Card
                     key={item.id}

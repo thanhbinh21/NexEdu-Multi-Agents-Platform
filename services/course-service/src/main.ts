@@ -10,6 +10,7 @@ import prisma from './lib/prisma.js';
 import { disconnectProducer } from './lib/kafka-producer.js';
 import { startKafkaConsumers, stopKafkaConsumers } from './lib/kafka-consumer.js';
 import { isCourseEmbeddedWorkersEnabled } from './lib/process-mode.js';
+import { startCourseNotificationOutboxWorker, stopCourseNotificationOutboxWorker } from './notification-outbox/notification-outbox.js';
 import { AppModule } from './app.module.js';
 import { CourseExceptionFilter } from './common/filters/course-exception.filter.js';
 import { ResponseStatusInterceptor } from './common/http.js';
@@ -78,6 +79,7 @@ async function bootstrap(): Promise<void> {
   logger.info(`[COURSE-SERVICE] Da khoi dong tren port ${PORT}`);
   logger.info(`Moi truong: ${process.env.NODE_ENV}`);
 
+  startCourseNotificationOutboxWorker(prisma);
   startEmbeddedBackgroundServices();
 
   const shutdown = async (signal: string) => {
@@ -85,6 +87,7 @@ async function bootstrap(): Promise<void> {
     const forceExitTimer = setTimeout(() => process.exit(1), 10_000);
 
     try {
+      stopCourseNotificationOutboxWorker();
       await app.close();
       await stopKafkaConsumers();
       await disconnectProducer();

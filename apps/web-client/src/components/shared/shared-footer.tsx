@@ -13,7 +13,7 @@ const footerGroups = [
   {
     title: 'Khám phá & Chuyên sâu',
     links: [
-      { label: 'Nội dung Creator', href: '/courses' },
+      { label: 'Lộ trình Creator', href: '/creator-paths' },
       { label: 'Đội ngũ Creator', href: '/creators' },
       { label: 'Trở thành Creator', href: '/creator/apply' },
     ],
@@ -45,7 +45,7 @@ export function SharedFooter() {
             <p className="text-lg font-bold">NEXEDU</p>
           </div>
           <p className="max-w-md text-sm font-medium leading-relaxed text-muted-foreground">
-            Học kiến thức nền miễn phí theo lộ trình của NEXEDU. Nội dung Creator giúp bạn học sâu hơn; phạm vi và điều kiện hiển thị trên từng tài nguyên.
+            Học kiến thức nền miễn phí theo lộ trình của NEXEDU. Lộ trình Creator kết hợp các bài học do Creator biên soạn để bạn học sâu theo mục tiêu.
           </p>
         </div>
 
