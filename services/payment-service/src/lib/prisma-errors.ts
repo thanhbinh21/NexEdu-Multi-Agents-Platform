@@ -8,6 +8,7 @@ export function handlePrismaError(
   traceId: string,
   context: string,
 ): Response {
+  void context;
   if (err instanceof Prisma.PrismaClientKnownRequestError) {
     switch (err.code) {
       case 'P2025':
@@ -42,7 +43,7 @@ export function handlePrismaError(
   return res.status(500).json({
     success: false,
     code: 500,
-    message: process.env.NODE_ENV === 'production' ? 'Internal server error' : `${context}: ${(err as Error)?.message || 'Unknown error'}`,
+    message: 'Chưa thể hoàn tất yêu cầu. Hãy thử lại sau.',
     data: null,
     trace_id: traceId,
   } as ApiResponse<null>);

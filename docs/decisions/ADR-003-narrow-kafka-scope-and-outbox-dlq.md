@@ -23,3 +23,9 @@ Kafka was being referenced and configured across multiple services without clear
 - Clean, auditable message flows with verified consumers for every topic.
 - Unnecessary Kafka dependencies removed from non-event services.
 - Reliable, idempotent event processing with Dead Letter Queue visibility.
+
+## Implementation update — 2026-11-06
+
+The development implementation standardizes automatic consumer delivery to three total processing attempts: the initial attempt and two durable retries, each delayed by 30 seconds. Retry handoff is persisted before the source offset is committed; the main business partition is not held by a sleeping handler. Invalid non-retryable payloads go directly to the owner DLQ. Consumer-specific inbox/business keys protect database effects from Kafka redelivery. A stopped consumer leaves messages pending and does not consume an attempt.
+
+Learning owns failed integration event replay; Payment owns failed outbox dispatch and requeue. Admin recovery is an audited, owner-scoped command. Payment outbox dispatch failures and Learning DLQ failures remain separate states and recovery paths. Event payloads carry correlation/idempotency metadata and must not include full bank account data or provider credentials. The 30-second retry schedule applies to internal consumer processing, not SePay webhook redelivery.

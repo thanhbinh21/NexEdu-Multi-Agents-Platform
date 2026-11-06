@@ -16,6 +16,44 @@ import type {
   PaginationDto,
 } from './types';
 
+export interface AdminPaymentOutboxDto {
+  id: string;
+  topic: string;
+  status: string;
+  attemptCount: number;
+  nextAttemptAt: string;
+  errorCode: string;
+  traceId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type AdminLearningOutboxDto = AdminPaymentOutboxDto;
+
+export async function getAdminFailedPaymentOutboxAction() {
+  return callApi<AdminPaymentOutboxDto[]>('/payment/api/admin/payment-outbox', { method: 'GET' }, true);
+}
+
+export async function requeueAdminPaymentOutboxAction(id: string, reason: string) {
+  return callApi<{ id: string; status: string; topic: string }>(
+    `/payment/api/admin/payment-outbox/${encodeURIComponent(id)}/requeue`,
+    { method: 'POST', body: JSON.stringify({ reason }) },
+    true,
+  );
+}
+
+export async function getAdminFailedLearningOutboxAction() {
+  return callApi<AdminLearningOutboxDto[]>('/learning/api/admin/dlq/outbox', { method: 'GET' }, true);
+}
+
+export async function requeueAdminLearningOutboxAction(id: string, reason: string) {
+  return callApi<{ id: string; status: string; topic: string }>(
+    `/learning/api/admin/dlq/outbox/${encodeURIComponent(id)}/requeue`,
+    { method: 'POST', body: JSON.stringify({ reason }) },
+    true,
+  );
+}
+
 export async function getAdminFailedEvents(params: {
   page?: number;
   limit?: number;
@@ -55,10 +93,19 @@ export async function getAdminFailedEvent(
 
 export async function retryAdminFailedEvent(
   eventId: string,
-): Promise<ApiResponse<{ result: 'ENROLLMENT_CREATED' | 'ENROLLMENT_ALREADY_EXISTS' }>> {
-  return callApi<{ result: 'ENROLLMENT_CREATED' | 'ENROLLMENT_ALREADY_EXISTS' }>(
+  reason: string,
+): Promise<ApiResponse<{
+  failedEvent: AdminFailedEventDto;
+  result: unknown;
+  verification: { verified: boolean; reason?: string; checks?: Record<string, unknown> };
+}>> {
+  return callApi<{
+    failedEvent: AdminFailedEventDto;
+    result: unknown;
+    verification: { verified: boolean; reason?: string; checks?: Record<string, unknown> };
+  }>(
     `/learning/api/admin/dlq/${eventId}/retry`,
-    { method: 'POST' },
+    { method: 'POST', body: JSON.stringify({ reason }) },
     true,
   );
 }
@@ -66,10 +113,11 @@ export async function retryAdminFailedEvent(
 export async function resolveAdminFailedEvent(
   eventId: string,
   status: string,
+  reason: string,
 ): Promise<ApiResponse<AdminFailedEventDto>> {
   return callApi<AdminFailedEventDto>(
     `/learning/api/admin/dlq/${eventId}/resolve`,
-    { method: 'PATCH', body: JSON.stringify({ status }) },
+    { method: 'PATCH', body: JSON.stringify({ status, reason }) },
     true,
   );
 }

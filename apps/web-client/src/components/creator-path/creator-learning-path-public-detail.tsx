@@ -583,7 +583,34 @@ export function CreatorLearningPathPublicDetail({ slug }: { slug: string }) {
             <Button className="w-full" disabled={checkoutLoading} onClick={() => { void createOrder(); }}>Tạo đơn và thanh toán một lần</Button>
           </div>}
           {activeOrder && <div className="space-y-4">
-            {activeOrder.paymentInfo && <div className="grid gap-4 sm:grid-cols-[180px_1fr]"><img src={activeOrder.paymentInfo.qrCodeUrl} alt="Mã QR thanh toán lộ trình Creator" className="mx-auto aspect-square w-44 rounded-lg border bg-white object-contain p-2" /><div className="space-y-2 text-sm"><p>Chuyển khoản đúng số tiền <strong>{activeOrder.amount.toLocaleString('vi-VN')}đ</strong> với nội dung <strong className="font-mono">{activeOrder.paymentInfo.paymentCode}</strong>.</p><p>{activeOrder.paymentInfo.bankName} · {activeOrder.paymentInfo.accountNumber} · {activeOrder.paymentInfo.accountName}</p><p className="text-xs text-muted-foreground">Đơn hết hạn lúc {new Date(activeOrder.paymentInfo.expiresAt).toLocaleTimeString('vi-VN')}.</p></div></div>}
+            {activeOrder.paymentInfo?.environment === 'test' ? (
+              <div className="space-y-3 rounded-xl border border-sky-200 bg-sky-50 p-4 text-sm text-slate-700">
+                <div>
+                  <p className="font-semibold text-sky-900">Thanh toán kiểm thử · Không chuyển tiền thật</p>
+                  <p className="mt-1">Dùng SePay Test Mode để mô phỏng giao dịch cho đơn này.</p>
+                </div>
+                <p>Số tiền: <strong>{activeOrder.amount.toLocaleString('vi-VN')}đ</strong></p>
+                <p>Nội dung chuyển khoản: <strong className="break-all font-mono">{activeOrder.paymentInfo.paymentCode}</strong></p>
+                <ol className="list-inside list-decimal space-y-1">
+                  <li>Mở mục mô phỏng giao dịch trong SePay Test Mode.</li>
+                  <li>Chọn tài khoản Test Mode, loại giao dịch tiền vào.</li>
+                  <li>Nhập đúng số tiền và nội dung ở trên rồi gửi giao dịch thử.</li>
+                </ol>
+                <p className="text-xs">Sau khi webhook được xác nhận, Learning sẽ mở quyền học cho nội dung trong đơn. Không quét QR hoặc chuyển khoản từ ngân hàng thật.</p>
+                <p className="text-xs text-muted-foreground">Đơn hết hạn lúc {new Date(activeOrder.paymentInfo.expiresAt).toLocaleTimeString('vi-VN')}.</p>
+              </div>
+            ) : activeOrder.paymentInfo ? (
+              <div className="grid gap-4 sm:grid-cols-[180px_1fr]">
+                {activeOrder.paymentInfo.qrCodeUrl ? <img src={activeOrder.paymentInfo.qrCodeUrl} alt="Mã QR thanh toán lộ trình Creator" className="mx-auto aspect-square w-44 rounded-lg border bg-white object-contain p-2" /> : null}
+                <div className="space-y-2 text-sm">
+                  <p>Chuyển khoản đúng số tiền <strong>{activeOrder.amount.toLocaleString('vi-VN')}đ</strong> với nội dung <strong className="font-mono">{activeOrder.paymentInfo.paymentCode}</strong>.</p>
+                  {activeOrder.paymentInfo.bankName && activeOrder.paymentInfo.accountNumber && activeOrder.paymentInfo.accountName
+                    ? <p>{activeOrder.paymentInfo.bankName} · {activeOrder.paymentInfo.accountNumber} · {activeOrder.paymentInfo.accountName}</p>
+                    : null}
+                  <p className="text-xs text-muted-foreground">Đơn hết hạn lúc {new Date(activeOrder.paymentInfo.expiresAt).toLocaleTimeString('vi-VN')}.</p>
+                </div>
+              </div>
+            ) : null}
             <p role="status" aria-live="polite" className="rounded-lg border bg-muted/30 p-3 text-sm">{accessReady ? 'Đã mở khóa toàn bộ Content trong snapshot đã mua.' : orderStatus === 'COMPLETED' ? 'Đã nhận thanh toán. Đang chờ Learning xác nhận quyền cho tất cả Content…' : orderStatus === 'EXPIRED' ? 'Đơn đã hết hạn. Hãy đóng cửa sổ và lấy báo giá mới.' : 'Đang chờ xác nhận thanh toán. Quyền học sẽ hiện sau khi Learning xác nhận đủ Content.'}</p>
           </div>}
         </DialogContent>

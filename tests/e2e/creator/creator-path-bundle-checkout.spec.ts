@@ -18,14 +18,16 @@ function readPaymentDevelopmentConfig() {
     const raw = trimmed.slice(separator + 1).trim();
     values.set(key, raw.replace(/^(['"])(.*)\1$/, '$2'));
   }
-  const accountNumber = values.get('SEPAY_ACCOUNT_NUMBER');
-  const webhookSecret = values.get('SEPAY_WEBHOOK_SECRET');
-  if (values.get('NODE_ENV') !== 'development'
-    || values.get('PAYMENT_DEVELOPMENT_CHECKOUT_ENABLED') !== 'true'
-    || values.get('PAYMENT_DEVELOPMENT_REFUND_CONFIRM_ENABLED') !== 'true'
-    || values.get('SEPAY_SANDBOX_CONFIRMED') !== 'true'
+  const get = (key: string) => process.env[key]?.trim() || values.get(key);
+  const accountNumber = get('SEPAY_ACCOUNT_NUMBER');
+  const webhookSecret = get('SEPAY_TEST_WEBHOOK_SECRET');
+  if (get('NODE_ENV') !== 'development'
+    || get('SEPAY_WEBHOOK_MODE') !== 'test'
+    || get('PAYMENT_DEVELOPMENT_CHECKOUT_ENABLED') !== 'true'
+    || get('PAYMENT_DEVELOPMENT_REFUND_CONFIRM_ENABLED') !== 'true'
+    || get('SEPAY_SANDBOX_CONFIRMED') !== 'true'
     || !accountNumber
-    || values.get('SEPAY_SANDBOX_ACCOUNT') !== accountNumber
+    || get('SEPAY_SANDBOX_ACCOUNT') !== accountNumber
     || !webhookSecret
     || /^(replace-with|change-this)/i.test(webhookSecret)) return null;
   return { accountNumber, webhookSecret };
@@ -33,7 +35,7 @@ function readPaymentDevelopmentConfig() {
 
 const paymentConfig = readPaymentDevelopmentConfig();
 
-test('one development Creator Path order unlocks and navigates its unique pinned Content once', async ({ browser }) => {
+test('one development Creator Path order unlocks and navigates its unique pinned Content once @finance', async ({ browser }) => {
   test.skip(!paymentConfig, 'Creator Path checkout/refund acceptance requires explicitly confirmed local development sandbox configuration.');
   test.setTimeout(360_000);
   const scenario = await creatorScenario();
@@ -215,6 +217,15 @@ test('one development Creator Path order unlocks and navigates its unique pinned
       order.productType === 'CREATOR_PATH' && order.creatorPathId === path.id)).toHaveLength(1);
     expect(createdOrder.amount).toBe(3_000);
     expect(createdOrder.productType).toBe('CREATOR_PATH');
+    expect(createdOrder.paymentInfo).toMatchObject({
+      environment: 'test',
+      paymentCode: expect.any(String),
+      amount: 3_000,
+      qrCodeUrl: null,
+      accountNumber: null,
+      bankName: null,
+      accountName: null,
+    });
     const orderId = createdOrder.orderId as string;
     const orderBeforePayment = await scenario.ok(learner.token, `/payment/api/orders/${orderId}`);
     expect(orderBeforePayment.status).toBe('PENDING');
@@ -232,11 +243,13 @@ test('one development Creator Path order unlocks and navigates its unique pinned
       await expect(orderPage).toHaveURL(new RegExp(`/creator-paths/${pathSlug}`));
       await expect(orderPage.getByRole('heading', { name: 'Mua trọn lộ trình một lần', exact: true })).toBeVisible();
       await expect(orderPage.getByText('Tổng giá niêm yết', { exact: true })).toBeVisible();
-      await expect(orderPage.getByText('3.000đ', { exact: true })).toBeVisible();
+      await expect(orderPage.getByLabel('Mua trọn lộ trình một lần').getByText('3.000đ', { exact: true })).toBeVisible();
       await orderPage.getByRole('button', { name: 'Mua trọn lộ trình một lần', exact: true }).click();
       await expect(orderPage.getByRole('dialog').getByText('3.000đ', { exact: true })).toBeVisible();
       await orderPage.getByRole('button', { name: 'Tạo đơn và thanh toán một lần', exact: true }).click();
       await expect(orderPage.getByRole('dialog').getByText(createdOrder.paymentInfo.paymentCode, { exact: true })).toBeVisible();
+      await expect(orderPage.getByRole('dialog').getByText('Thanh toán kiểm thử · Không chuyển tiền thật', { exact: true })).toBeVisible();
+      await expect(orderPage.getByRole('dialog').locator('img')).toHaveCount(0);
       const afterPendingRetry = await scenario.ok(learner.token, '/payment/api/orders/my');
       expect(afterPendingRetry.filter((order: { productType: string; creatorPathId: string }) =>
         order.productType === 'CREATOR_PATH' && order.creatorPathId === path.id)).toHaveLength(1);
@@ -269,10 +282,10 @@ test('one development Creator Path order unlocks and navigates its unique pinned
     });
     const firstCallback = await sendSyntheticSandboxCallback();
     if (firstCallback.status() !== 200) throw new Error(`Synthetic development webhook was rejected (${firstCallback.status()}).`);
-    expect((await firstCallback.json()).data.outcome).toBe('CONFIRM_SUCCESS');
+    expect(await firstCallback.json()).toEqual({ success: true });
     const duplicateCallback = await sendSyntheticSandboxCallback();
     if (duplicateCallback.status() !== 200) throw new Error(`Duplicate development webhook was rejected (${duplicateCallback.status()}).`);
-    expect((await duplicateCallback.json()).data.outcome).toBe('ALREADY_CONFIRMED');
+    expect(await duplicateCallback.json()).toEqual({ success: true });
 
     await expect.poll(async () => {
       const order = await scenario.ok(learner.token, `/payment/api/orders/${orderId}`);
@@ -331,7 +344,7 @@ test('one development Creator Path order unlocks and navigates its unique pinned
 
       await learningPage.goto('/dashboard/creator-paths');
       await expect(learningPage.getByRole('heading', { name: 'Lộ trình Creator của tôi' })).toBeVisible();
-      const continueFirstContent = learningPage.locator(`a[href^="/learn/${checkoutContent[0].id}?"]`).first();
+      const continueFirstContent = learningPage.locator(`a[href^="/learn/${checkoutContent[0].id}/lesson/"]`).first();
       await expect(continueFirstContent).toBeVisible();
       await continueFirstContent.click();
       await expect(learningPage).toHaveURL(new RegExp(`/learn/${checkoutContent[0].id}/lesson/`));

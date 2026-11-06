@@ -33,6 +33,7 @@ enum PaymentMethod {
 }
 
 enum EarningStatus {
+  HELD
   PENDING
   AVAILABLE
   WITHDRAWN
@@ -202,6 +203,9 @@ model CommercialPolicy {
   currency        String    @default("VND")
   effectiveFrom   DateTime  @map("effective_from")
   effectiveTo     DateTime? @map("effective_to")
+  earningHoldHours Int      @default(168) @map("earning_hold_hours")
+  payoutMinimum   Decimal   @default(50000) @map("payout_minimum") @db.Decimal(12, 2)
+  payoutMaximum   Decimal   @default(10000000) @map("payout_maximum") @db.Decimal(12, 2)
   reason          String
   actorId         String    @map("actor_id")
   createdAt       DateTime  @default(now()) @map("created_at")
@@ -299,9 +303,10 @@ model InstructorEarning {
   platformFeePct  Decimal       @default(0.3000) @map("platform_fee_pct") @db.Decimal(5, 4)
   netAmount       Decimal       @map("net_amount") @db.Decimal(12, 2)
   status          EarningStatus @default(PENDING)
+  availableAt     DateTime?     @map("available_at")
   createdAt       DateTime      @default(now()) @map("created_at")
 
-  payoutAllocation PayoutAllocation?
+  payoutAllocations PayoutAllocation[]
 
   @@index([instructorId])
   @@index([courseId])
@@ -328,12 +333,20 @@ model Payout {
   id                  String       @id @default(uuid())
   instructorId        String       @map("instructor_id")
   amount              Decimal      @db.Decimal(12, 2)
+  minimumAmount       Decimal?     @map("minimum_amount") @db.Decimal(12, 2)
+  maximumAmount       Decimal?     @map("maximum_amount") @db.Decimal(12, 2)
   bankAccountMasked   String       @map("bank_account_masked")
   status              PayoutStatus @default(PENDING)
   adminNote           String?      @map("admin_note")
   policyVersion       String?      @map("policy_version")
   destinationSnapshot Json?        @map("destination_snapshot") @db.JsonB
+  idempotencyKey      String?      @unique @map("idempotency_key")
+  requestHash         String?      @map("request_hash")
   settlementReference String?      @unique @map("settlement_reference")
+  settlementIdempotencyKey String? @unique @map("settlement_idempotency_key")
+  settlementRequestHash String?    @map("settlement_request_hash")
+  transferStartedAt   DateTime?    @map("transfer_started_at")
+  transferStartedBy   String?      @map("transfer_started_by")
   settledAt           DateTime?    @map("settled_at")
   attemptCount        Int          @default(0) @map("attempt_count")
   processedAt         DateTime?    @map("processed_at")
@@ -353,6 +366,8 @@ model PayoutAttempt {
   id                  String    @id @default(uuid())
   payoutId            String    @map("payout_id")
   attemptNumber       Int       @map("attempt_number")
+  idempotencyKey      String?   @unique @map("idempotency_key")
+  requestHash         String?   @map("request_hash")
   status              String
   amount              Decimal   @db.Decimal(12, 2)
   destinationSnapshot Json      @map("destination_snapshot") @db.JsonB
@@ -412,19 +427,21 @@ model RefundEvent {
   @@map("refund_events")
 }
 
-/// Immutable ownership of the exact earnings reserved by one payout request.
+/// Historical partial reservations and settlements for Creator earnings.
 model PayoutAllocation {
   id        String   @id @default(uuid())
   payoutId  String   @map("payout_id")
-  earningId String   @unique @map("earning_id")
+  earningId String   @map("earning_id")
   amount    Decimal  @db.Decimal(12, 2)
+  status    String   @default("RESERVED")
   createdAt DateTime @default(now()) @map("created_at")
 
   payout  Payout            @relation(fields: [payoutId], references: [id], onDelete: Restrict)
   earning InstructorEarning @relation(fields: [earningId], references: [id], onDelete: Restrict)
 
   @@unique([payoutId, earningId])
-  @@index([payoutId])
+  @@index([payoutId, status])
+  @@index([earningId, status])
   @@map("payout_allocations")
 }
 

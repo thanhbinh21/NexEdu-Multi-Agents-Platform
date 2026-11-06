@@ -64,10 +64,10 @@ export async function getMyInstructorPayoutsAction() {
   );
 }
 
-export async function createInstructorPayoutAction(amount: number) {
+export async function createInstructorPayoutAction(amount: number, idempotencyKey: string) {
   return callApi<InstructorPayoutDto>(
     `/payment/api/instructor/payouts`,
-    { method: 'POST', body: JSON.stringify({ amount }) },
+    { method: 'POST', headers: { 'Idempotency-Key': idempotencyKey }, body: JSON.stringify({ amount }) },
     true,
   );
 }

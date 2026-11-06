@@ -134,7 +134,7 @@ describe('OrderController SePay checkout contract', () => {
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
       success: false,
       code: 503,
-      message: 'Priced checkout is disabled in development',
+      message: 'Thanh toán hiện chưa khả dụng. Hãy thử lại sau.',
     }));
     expect(transactionOrderCreateMock).not.toHaveBeenCalled();
     expect(sepayMock.buildSePayPaymentInfo).not.toHaveBeenCalled();
@@ -169,10 +169,32 @@ describe('OrderController SePay checkout contract', () => {
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
       success: false,
       code: 503,
-      message: 'Priced checkout is disabled in development',
+      message: 'Thanh toán hiện chưa khả dụng. Hãy thử lại sau.',
     }));
     expect(transactionOrderCreateMock).not.toHaveBeenCalled();
     expect(sepayMock.buildSePayPaymentInfo).not.toHaveBeenCalled();
+    expect(orderEventsMock.appendOrderEvents).not.toHaveBeenCalled();
+  });
+
+  it('fails closed with a safe retry message when SePay Test Mode configuration is unavailable', async () => {
+    process.env.PAYMENT_DEVELOPMENT_CHECKOUT_ENABLED = 'true';
+    sepayMock.loadSePayConfig.mockImplementationOnce(() => {
+      throw new Error('SEPAY_TEST_WEBHOOK_SECRET=private-value at sepay.ts:1');
+    });
+    const controller = new OrderController(prismaMock as never);
+    const res = response();
+
+    await controller.createOrder({ body: { courseId: 'course-1' }, headers: { 'x-trace-id': 'trace-sepay-config-off' } } as never, res as never);
+
+    expect(res.status).toHaveBeenCalledWith(503);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
+      success: false,
+      code: 503,
+      message: 'Thanh toán hiện chưa khả dụng. Hãy thử lại sau.',
+    }));
+    expect(JSON.stringify(res.json.mock.calls[0]?.[0])).not.toContain('SEPAY_TEST_WEBHOOK_SECRET');
+    expect(JSON.stringify(res.json.mock.calls[0]?.[0])).not.toContain('private-value');
+    expect(transactionOrderCreateMock).not.toHaveBeenCalled();
     expect(orderEventsMock.appendOrderEvents).not.toHaveBeenCalled();
   });
 
@@ -303,7 +325,7 @@ describe('OrderController SePay checkout contract', () => {
     );
 
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
-      success: false, code: 409, message: 'Course sales are stopped. You can keep using existing access.',
+      success: false, code: 409, message: 'Trạng thái vừa thay đổi hoặc chưa đủ điều kiện. Hãy tải lại rồi thử lại.',
     }));
     expect(prismaMock.$transaction).toHaveBeenCalledOnce();
     expect(transactionOrderCreateMock).not.toHaveBeenCalled();
@@ -324,7 +346,7 @@ describe('OrderController SePay checkout contract', () => {
     );
 
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
-      success: false, code: 409, message: 'You have already purchased this course',
+      success: false, code: 409, message: 'Trạng thái vừa thay đổi hoặc chưa đủ điều kiện. Hãy tải lại rồi thử lại.',
     }));
     expect(transactionOrderCreateMock).not.toHaveBeenCalled();
   });
@@ -361,7 +383,7 @@ describe('OrderController SePay checkout contract', () => {
     );
 
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
-      success: false, code: 503, message: 'Course content is temporarily unavailable. Try again before paying.',
+      success: false, code: 503, message: 'Thanh toán hiện chưa khả dụng. Hãy thử lại sau.',
     }));
     expect(transactionOrderCreateMock).not.toHaveBeenCalled();
     expect(sepayMock.buildSePayPaymentInfo).not.toHaveBeenCalled();
@@ -382,7 +404,7 @@ describe('OrderController SePay checkout contract', () => {
     );
 
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
-      success: false, code: 503, message: 'Course content is temporarily unavailable. Try again before paying.',
+      success: false, code: 503, message: 'Thanh toán hiện chưa khả dụng. Hãy thử lại sau.',
     }));
     expect(transactionOrderCreateMock).not.toHaveBeenCalled();
     expect(sepayMock.buildSePayPaymentInfo).not.toHaveBeenCalled();
@@ -421,7 +443,7 @@ describe('OrderController SePay checkout contract', () => {
         expect.objectContaining({
           success: false,
           code: 409,
-          message: 'Phiên bản khóa học đã thay đổi hoặc không khớp với ưu đãi mong muốn',
+          message: 'Trạng thái vừa thay đổi hoặc chưa đủ điều kiện. Hãy tải lại rồi thử lại.',
         }),
       );
       expect(transactionOrderCreateMock).not.toHaveBeenCalled();
@@ -447,7 +469,7 @@ describe('OrderController SePay checkout contract', () => {
         expect.objectContaining({
           success: false,
           code: 409,
-          message: 'Giá khóa học đã thay đổi so với ưu đãi hiển thị',
+          message: 'Trạng thái vừa thay đổi hoặc chưa đủ điều kiện. Hãy tải lại rồi thử lại.',
         }),
       );
       expect(transactionOrderCreateMock).not.toHaveBeenCalled();
@@ -503,7 +525,7 @@ describe('OrderController SePay checkout contract', () => {
         expect.objectContaining({
           success: false,
           code: 409,
-          message: 'Phiên bản khóa học đã thay đổi hoặc không khớp với ưu đãi mong muốn',
+          message: 'Trạng thái vừa thay đổi hoặc chưa đủ điều kiện. Hãy tải lại rồi thử lại.',
         }),
       );
     });
@@ -528,7 +550,7 @@ describe('OrderController SePay checkout contract', () => {
         expect.objectContaining({
           success: false,
           code: 409,
-          message: 'Giá khóa học đã thay đổi so với ưu đãi hiển thị',
+          message: 'Trạng thái vừa thay đổi hoặc chưa đủ điều kiện. Hãy tải lại rồi thử lại.',
         }),
       );
     });
@@ -676,7 +698,7 @@ describe('OrderController SePay checkout contract', () => {
     expect(res.status).toHaveBeenCalledWith(409);
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
       success: false,
-      message: expect.stringContaining('pending'),
+      message: 'Trạng thái vừa thay đổi hoặc chưa đủ điều kiện. Hãy tải lại rồi thử lại.',
     }));
     expect(transactionOrderCreateMock).not.toHaveBeenCalled();
     expect(sepayMock.buildSePayPaymentInfo).not.toHaveBeenCalled();

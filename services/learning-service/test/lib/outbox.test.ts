@@ -29,10 +29,39 @@ describe('enrollment outbox lineage', () => {
       .resolves.toEqual({ id: 'outbox-1', created: true });
 
     expect(upsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { dedupeKey: `learning.enrollment.created:${event.order_id}:${event.course_id}` },
+    }));
+    expect(upsert).toHaveBeenCalledWith(expect.objectContaining({
       create: expect.objectContaining({
         topic: 'learning.enrollment.created',
         traceId: 'trace-1',
         causationId: 'payment-event-1',
+      }),
+    }));
+  });
+
+  it('retains a legacy order-only key only for the same Content', async () => {
+    findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce({
+      id: 'legacy-outbox', payload: { order_id: event.order_id, course_id: event.course_id },
+    });
+    const result = await enqueueEnrollmentCreatedOutbox({ outboxEvent: { findUnique, upsert } } as never, event);
+    expect(result).toEqual({ id: 'legacy-outbox', created: false });
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it('does not let a legacy order-only key suppress another Content from a Path order', async () => {
+    findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce({
+      id: 'legacy-outbox', payload: { order_id: event.order_id, course_id: 'another-content' },
+    });
+    upsert.mockResolvedValue({ id: 'outbox-content-2' });
+    const result = await enqueueEnrollmentCreatedOutbox({ outboxEvent: { findUnique, upsert } } as never, {
+      ...event,
+      course_id: '77777777-7777-4777-8777-777777777777',
+    });
+    expect(result).toEqual({ id: 'outbox-content-2', created: true });
+    expect(upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({
+        dedupeKey: `learning.enrollment.created:${event.order_id}:77777777-7777-4777-8777-777777777777`,
       }),
     }));
   });

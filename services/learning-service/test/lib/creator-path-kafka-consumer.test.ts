@@ -13,6 +13,8 @@ const mocks = vi.hoisted(() => ({
   sourceUpdateMany: vi.fn(),
   sourceCount: vi.fn(),
   certificateUpdateMany: vi.fn(),
+  outboxFindUnique: vi.fn(),
+  outboxUpsert: vi.fn(),
   transaction: vi.fn(),
   getCourseVersionById: vi.fn(),
 }));
@@ -28,6 +30,7 @@ vi.mock('../../src/lib/prisma.js', () => ({
       count: mocks.sourceCount,
     },
     certificate: { updateMany: mocks.certificateUpdateMany },
+    outboxEvent: { findUnique: mocks.outboxFindUnique, upsert: mocks.outboxUpsert },
     $transaction: mocks.transaction,
   },
 }));
@@ -99,6 +102,8 @@ describe('Creator Path order entitlement consumer', () => {
     mocks.sourceCount.mockResolvedValue(1);
     mocks.enrollmentUpdateMany.mockResolvedValue({ count: 1 });
     mocks.certificateUpdateMany.mockResolvedValue({ count: 0 });
+    mocks.outboxFindUnique.mockResolvedValue(null);
+    mocks.outboxUpsert.mockImplementation(async ({ create }: { create: { dedupeKey: string } }) => ({ id: create.dedupeKey }));
     mocks.getCourseVersionById.mockResolvedValue({
       id: versionId, courseId: contentId, status: 'PUBLISHED', creatorContentDocument: contentDocument(),
     });
@@ -113,6 +118,7 @@ describe('Creator Path order entitlement consumer', () => {
         count: mocks.sourceCount,
       },
       certificate: { updateMany: mocks.certificateUpdateMany },
+      outboxEvent: { findUnique: mocks.outboxFindUnique, upsert: mocks.outboxUpsert },
     }));
   });
 
@@ -130,6 +136,9 @@ describe('Creator Path order entitlement consumer', () => {
       sourceOrderId: orderId,
       manifest: expect.objectContaining({ pathId, pathRevision: 2 }),
     }) });
+    expect(mocks.outboxUpsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({ dedupeKey: `learning.enrollment.created:${orderId}:${contentId}` }),
+    }));
   });
 
   it('does not duplicate enrollment or entitlement sources when the same completion event is delivered again', async () => {
@@ -147,6 +156,7 @@ describe('Creator Path order entitlement consumer', () => {
     expect(mocks.transaction).toHaveBeenCalledOnce();
     expect(mocks.enrollmentCreate).toHaveBeenCalledOnce();
     expect(mocks.sourceCreate).toHaveBeenCalledOnce();
+    expect(mocks.outboxUpsert).toHaveBeenCalledOnce();
     expect(mocks.manifestCreate).toHaveBeenCalledOnce();
   });
 
@@ -211,6 +221,51 @@ describe('Creator Path order entitlement consumer', () => {
         }),
       ] }),
     }) });
+  });
+
+  it('emits a distinct Course enrollment signal for every newly unlocked Content in one Path order', async () => {
+    const secondContentId = '99999999-9999-4999-8999-999999999999';
+    const secondVersionId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const event = {
+      ...completedEvent(),
+      data: {
+        ...completedEvent().data,
+        entries: [
+          completedEvent().data.entries[0],
+          {
+            line_id: 'line-2',
+            content_id: secondContentId,
+            course_version_id: secondVersionId,
+            content_title: 'Second Content',
+            content_slug: 'second-content',
+            unit_price_vnd: 50_000,
+            charged_amount_vnd: 50_000,
+            access_at_quote: 'NEW',
+          },
+        ],
+        amount: 100_000,
+      },
+    } as const;
+    mocks.getCourseVersionById.mockImplementation(async (requestedVersionId: string) => ({
+      id: requestedVersionId,
+      courseId: requestedVersionId === versionId ? contentId : secondContentId,
+      status: 'PUBLISHED',
+      creatorContentDocument: contentDocument(),
+    }));
+    mocks.enrollmentCreate.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({
+      id: `enrollment-${String(data.courseId)}`,
+      ...data,
+      revokedAt: null,
+    }));
+
+    await handleCreatorPathOrderCompletedEvent(event);
+
+    expect(mocks.enrollmentCreate).toHaveBeenCalledTimes(2);
+    expect(mocks.outboxUpsert).toHaveBeenCalledTimes(2);
+    expect(mocks.outboxUpsert.mock.calls.map(([args]) => args.create.dedupeKey)).toEqual([
+      `learning.enrollment.created:${orderId}:${contentId}`,
+      `learning.enrollment.created:${orderId}:${secondContentId}`,
+    ]);
   });
 
   it('refunds only this Path source and preserves access supplied by another purchase', async () => {

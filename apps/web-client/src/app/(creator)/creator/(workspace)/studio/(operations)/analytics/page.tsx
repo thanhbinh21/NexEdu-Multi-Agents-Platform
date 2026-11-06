@@ -161,7 +161,7 @@ export default function InstructorAnalyticsPage() {
   const courseNameById = useMemo(() => {
     const names = new Map((courses ?? []).map((course) => [course.id, course.title]));
     for (const earning of earnings ?? []) {
-      if (!names.has(earning.courseId) && earning.courseTitle) names.set(earning.courseId, earning.courseTitle);
+      if (earning.courseId && !names.has(earning.courseId) && earning.courseTitle) names.set(earning.courseId, earning.courseTitle);
     }
     return names;
   }, [courses, earnings]);
@@ -169,6 +169,7 @@ export default function InstructorAnalyticsPage() {
   const topCourses = useMemo(() => {
     const revenueByCourse = new Map<string, { courseId: string; revenue: number; orders: number }>();
     for (const earning of netEarnings) {
+      if (!earning.courseId) continue;
       const current = revenueByCourse.get(earning.courseId) || { courseId: earning.courseId, revenue: 0, orders: 0 };
       current.revenue += earning.netAmount;
       current.orders += 1;
@@ -297,7 +298,7 @@ export default function InstructorAnalyticsPage() {
               <article key={earning.id} className="glass-panel grid min-w-0 gap-3 rounded-xl border-white/70 p-4 sm:grid-cols-[minmax(0,1.25fr)_repeat(4,minmax(0,1fr))] sm:items-center">
                 <div className="min-w-0">
                   <p className="truncate text-sm font-bold text-foreground">
-                    {earning.courseTitle || courseNameById.get(earning.courseId) || `Khóa ${earning.courseId.slice(0, 8)}`}
+                    {earning.courseTitle || (earning.courseId ? courseNameById.get(earning.courseId) || `Khóa ${earning.courseId.slice(0, 8)}` : earning.creatorPathId ? `Lộ trình ${earning.creatorPathId.slice(0, 8)}` : 'Lộ trình Creator')}
                   </p>
                   <p className="mt-1 text-xs text-muted-foreground">{new Date(earning.createdAt).toLocaleDateString('vi-VN')} · {earningStatusLabel(earning)}</p>
                   <p className="mt-1 break-all text-[10px] text-muted-foreground">Order {earning.orderId}</p>

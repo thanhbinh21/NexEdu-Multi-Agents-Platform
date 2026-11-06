@@ -87,23 +87,43 @@ export const TOPICS = {
   PAYMENT_ORDER_COMPLETED: 'payment.order.completed',
   PAYMENT_ORDER_COMPLETED_RETRY_5S: 'payment.order.completed.retry-5s',
   PAYMENT_ORDER_COMPLETED_RETRY_30S: 'payment.order.completed.retry-30s',
+  PAYMENT_ORDER_COMPLETED_RETRY_30S_2: 'payment.order.completed.retry-30s-2',
   PAYMENT_ORDER_COMPLETED_RETRY_1M: 'payment.order.completed.retry-1m',
   CREATOR_PATH_ORDER_COMPLETED: 'payment.creator-path.order.completed.v1',
   CREATOR_PATH_ORDER_COMPLETED_RETRY_5S: 'payment.creator-path.order.completed.retry-5s',
   CREATOR_PATH_ORDER_COMPLETED_RETRY_30S: 'payment.creator-path.order.completed.retry-30s',
+  CREATOR_PATH_ORDER_COMPLETED_RETRY_30S_2: 'payment.creator-path.order.completed.retry-30s-2',
   CREATOR_PATH_ORDER_COMPLETED_RETRY_1M: 'payment.creator-path.order.completed.retry-1m',
   PAYMENT_ORDER_REFUNDED: 'payment.order.refunded.v1',
   PAYMENT_ORDER_REFUNDED_RETRY_5S: 'payment.order.refunded.retry-5s',
   PAYMENT_ORDER_REFUNDED_RETRY_30S: 'payment.order.refunded.retry-30s',
+  PAYMENT_ORDER_REFUNDED_RETRY_30S_2: 'payment.order.refunded.retry-30s-2',
   PAYMENT_ORDER_REFUNDED_RETRY_1M: 'payment.order.refunded.retry-1m',
   CREATOR_PATH_ORDER_REFUNDED: 'payment.creator-path.order.refunded.v1',
   CREATOR_PATH_ORDER_REFUNDED_RETRY_5S: 'payment.creator-path.order.refunded.retry-5s',
   CREATOR_PATH_ORDER_REFUNDED_RETRY_30S: 'payment.creator-path.order.refunded.retry-30s',
+  CREATOR_PATH_ORDER_REFUNDED_RETRY_30S_2: 'payment.creator-path.order.refunded.retry-30s-2',
   CREATOR_PATH_ORDER_REFUNDED_RETRY_1M: 'payment.creator-path.order.refunded.retry-1m',
+
+  // Creator wallet and payout notifications
+  PAYMENT_EARNING_HELD: 'payment.earning.held.v1',
+  PAYMENT_EARNING_HELD_RETRY_30S: 'payment.earning.held.retry-30s',
+  PAYMENT_EARNING_HELD_RETRY_30S_2: 'payment.earning.held.retry-30s-2',
+  PAYMENT_EARNING_AVAILABLE: 'payment.earning.available.v1',
+  PAYMENT_EARNING_AVAILABLE_RETRY_30S: 'payment.earning.available.retry-30s',
+  PAYMENT_EARNING_AVAILABLE_RETRY_30S_2: 'payment.earning.available.retry-30s-2',
+  PAYOUT_REQUESTED: 'payment.payout.requested.v1',
+  PAYOUT_REQUESTED_RETRY_30S: 'payment.payout.requested.retry-30s',
+  PAYOUT_REQUESTED_RETRY_30S_2: 'payment.payout.requested.retry-30s-2',
+  PAYOUT_STATUS_CHANGED: 'payment.payout.status-changed.v1',
+  PAYOUT_STATUS_CHANGED_RETRY_30S: 'payment.payout.status-changed.retry-30s',
+  PAYOUT_STATUS_CHANGED_RETRY_30S_2: 'payment.payout.status-changed.retry-30s-2',
 
   // Enrollment flow (Phase 16)
   ENROLLMENT_CREATED: 'learning.enrollment.created',
   ENROLLMENT_CREATED_RETRY_5S: 'learning.enrollment.created.retry-5s',
+  ENROLLMENT_CREATED_RETRY_30S: 'learning.enrollment.created.retry-30s',
+  ENROLLMENT_CREATED_RETRY_30S_2: 'learning.enrollment.created.retry-30s-2',
   ENROLLMENT_CREATED_RETRY_1M: 'learning.enrollment.created.retry-1m',
   COMPLETION_DECIDED: 'learning.completion.decided.v1',
   CERTIFICATE_ISSUED: 'learning.certificate.issued.v1',
@@ -245,6 +265,33 @@ export const CreatorPathOrderRefundedSchema = z.object({
   refunded_at: z.string().datetime(),
 });
 
+const CreatorEarningNotificationSchema = z.object({
+  earning_id: z.string().uuid(),
+  order_id: z.string().uuid(),
+  creator_id: z.string().min(1),
+  amount_vnd: z.number().int().positive(),
+  available_at: z.string().datetime(),
+}).strict();
+
+export const PaymentEarningHeldSchema = CreatorEarningNotificationSchema;
+export const PaymentEarningAvailableSchema = CreatorEarningNotificationSchema;
+
+const PayoutStatusSchema = z.enum(['PENDING', 'APPROVED', 'REJECTED', 'PAID']);
+export const PayoutRequestedSchema = z.object({
+  payout_id: z.string().uuid(),
+  creator_id: z.string().min(1),
+  amount_vnd: z.number().int().positive(),
+  requested_at: z.string().datetime(),
+}).strict();
+
+export const PayoutStatusChangedSchema = z.object({
+  payout_id: z.string().uuid(),
+  creator_id: z.string().min(1),
+  amount_vnd: z.number().int().positive(),
+  status: PayoutStatusSchema,
+  changed_at: z.string().datetime(),
+}).strict();
+
 export const EnrollmentCreatedSchema = z.object({
   user_id: z.string().min(1),
   course_id: z.string().uuid(),
@@ -279,7 +326,7 @@ const CreatorPathCertificateIssuedSchema = z.object({
   certificate_number: z.string().min(1),
   user_id: z.string().min(1),
   creator_path_id: z.string().min(1),
-  creator_path_revision: z.number().int().positive(),
+  creator_path_revision: z.number().int().nonnegative(),
   creator_path_title: z.string().trim().min(1).max(300),
   creator_path_enrollment_manifest_id: z.string().uuid(),
   completion_evidence_hash: z.string().min(1),
@@ -423,6 +470,31 @@ export interface CreatorPathOrderRefundedEvent {
   refunded_at: string;
 }
 
+export interface PaymentEarningHeldEvent {
+  earning_id: string;
+  order_id: string;
+  creator_id: string;
+  amount_vnd: number;
+  available_at: string;
+}
+
+export type PaymentEarningAvailableEvent = PaymentEarningHeldEvent;
+
+export interface PayoutRequestedEvent {
+  payout_id: string;
+  creator_id: string;
+  amount_vnd: number;
+  requested_at: string;
+}
+
+export interface PayoutStatusChangedEvent {
+  payout_id: string;
+  creator_id: string;
+  amount_vnd: number;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'PAID';
+  changed_at: string;
+}
+
 export interface EnrollmentCreatedEvent {
   user_id: string;
   course_id: string;
@@ -493,21 +565,39 @@ export interface TopicEventMap {
   [TOPICS.PAYMENT_ORDER_COMPLETED]: PaymentOrderCompletedEvent;
   [TOPICS.PAYMENT_ORDER_COMPLETED_RETRY_5S]: PaymentOrderCompletedEvent;
   [TOPICS.PAYMENT_ORDER_COMPLETED_RETRY_30S]: PaymentOrderCompletedEvent;
+  [TOPICS.PAYMENT_ORDER_COMPLETED_RETRY_30S_2]: PaymentOrderCompletedEvent;
   [TOPICS.PAYMENT_ORDER_COMPLETED_RETRY_1M]: PaymentOrderCompletedEvent;
   [TOPICS.CREATOR_PATH_ORDER_COMPLETED]: CreatorPathOrderCompletedEvent;
   [TOPICS.CREATOR_PATH_ORDER_COMPLETED_RETRY_5S]: CreatorPathOrderCompletedEvent;
   [TOPICS.CREATOR_PATH_ORDER_COMPLETED_RETRY_30S]: CreatorPathOrderCompletedEvent;
+  [TOPICS.CREATOR_PATH_ORDER_COMPLETED_RETRY_30S_2]: CreatorPathOrderCompletedEvent;
   [TOPICS.CREATOR_PATH_ORDER_COMPLETED_RETRY_1M]: CreatorPathOrderCompletedEvent;
   [TOPICS.PAYMENT_ORDER_REFUNDED]: PaymentOrderRefundedEvent;
   [TOPICS.PAYMENT_ORDER_REFUNDED_RETRY_5S]: PaymentOrderRefundedEvent;
   [TOPICS.PAYMENT_ORDER_REFUNDED_RETRY_30S]: PaymentOrderRefundedEvent;
+  [TOPICS.PAYMENT_ORDER_REFUNDED_RETRY_30S_2]: PaymentOrderRefundedEvent;
   [TOPICS.PAYMENT_ORDER_REFUNDED_RETRY_1M]: PaymentOrderRefundedEvent;
   [TOPICS.CREATOR_PATH_ORDER_REFUNDED]: CreatorPathOrderRefundedEvent;
   [TOPICS.CREATOR_PATH_ORDER_REFUNDED_RETRY_5S]: CreatorPathOrderRefundedEvent;
   [TOPICS.CREATOR_PATH_ORDER_REFUNDED_RETRY_30S]: CreatorPathOrderRefundedEvent;
+  [TOPICS.CREATOR_PATH_ORDER_REFUNDED_RETRY_30S_2]: CreatorPathOrderRefundedEvent;
   [TOPICS.CREATOR_PATH_ORDER_REFUNDED_RETRY_1M]: CreatorPathOrderRefundedEvent;
+  [TOPICS.PAYMENT_EARNING_HELD]: PaymentEarningHeldEvent;
+  [TOPICS.PAYMENT_EARNING_HELD_RETRY_30S]: PaymentEarningHeldEvent;
+  [TOPICS.PAYMENT_EARNING_HELD_RETRY_30S_2]: PaymentEarningHeldEvent;
+  [TOPICS.PAYMENT_EARNING_AVAILABLE]: PaymentEarningAvailableEvent;
+  [TOPICS.PAYMENT_EARNING_AVAILABLE_RETRY_30S]: PaymentEarningAvailableEvent;
+  [TOPICS.PAYMENT_EARNING_AVAILABLE_RETRY_30S_2]: PaymentEarningAvailableEvent;
+  [TOPICS.PAYOUT_REQUESTED]: PayoutRequestedEvent;
+  [TOPICS.PAYOUT_REQUESTED_RETRY_30S]: PayoutRequestedEvent;
+  [TOPICS.PAYOUT_REQUESTED_RETRY_30S_2]: PayoutRequestedEvent;
+  [TOPICS.PAYOUT_STATUS_CHANGED]: PayoutStatusChangedEvent;
+  [TOPICS.PAYOUT_STATUS_CHANGED_RETRY_30S]: PayoutStatusChangedEvent;
+  [TOPICS.PAYOUT_STATUS_CHANGED_RETRY_30S_2]: PayoutStatusChangedEvent;
   [TOPICS.ENROLLMENT_CREATED]: EnrollmentCreatedEvent;
   [TOPICS.ENROLLMENT_CREATED_RETRY_5S]: EnrollmentCreatedEvent;
+  [TOPICS.ENROLLMENT_CREATED_RETRY_30S]: EnrollmentCreatedEvent;
+  [TOPICS.ENROLLMENT_CREATED_RETRY_30S_2]: EnrollmentCreatedEvent;
   [TOPICS.ENROLLMENT_CREATED_RETRY_1M]: EnrollmentCreatedEvent;
   [TOPICS.COMPLETION_DECIDED]: CompletionDecidedEvent;
   [TOPICS.CERTIFICATE_ISSUED]: CertificateIssuedEvent;
@@ -569,17 +659,13 @@ export async function publishEvent<T extends KafkaTopic>(
 
 // ─── Retry + DLQ consumer wrapper ─────────────────────────────────────────────
 //
-// Kafka khong co native delayed queue. Pattern chuan:
-//   main topic -> (fail) -> retry-5s topic (delay 5s truoc khi process lai)
-//                        -> retry-30s topic (delay 30s)
-//                        -> retry-1m topic (delay 60s)
-//                        -> dead-letter topic
-// Moi topic retry co consumer rieng dung chung handler nhung delay truoc khi chay.
+// Kafka khong co native delayed queue. Pattern: initial attempt -> retry-30s -> retry-30s-2 -> DLQ.
+// Retry topics keep dueAt in Kafka headers; only retry consumers wait, with heartbeats.
 
 export interface RetryPolicy {
   /** Topic goc chinh (source of truth). */
   mainTopic: KafkaTopic;
-  /** Chuoi retry xep tu nhanh -> cham. Moi phan tu la [topic, delayMs]. */
+  /** Retry deliveries in order; dueAt is durably stored in Kafka headers. */
   retryChain: Array<{ topic: KafkaTopic; delayMs: number }>;
   /** Topic cuoi khi het retry. */
   deadLetterTopic: KafkaTopic;
@@ -637,17 +723,59 @@ function getNumberHeader(payload: EachMessagePayload, key: string): number {
   return Number.isFinite(n) ? n : 0;
 }
 
+function getHeader(payload: EachMessagePayload, key: string): string | null {
+  const raw = payload.message.headers?.[key];
+  if (raw === undefined || raw === null) return null;
+  return Buffer.isBuffer(raw) ? raw.toString('utf-8') : String(raw);
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 async function waitForRetry(ms: number, heartbeat: EachMessagePayload['heartbeat']): Promise<void> {
-  // KafkaJS cannot heartbeat automatically while eachMessage awaits a long delay.
+  // Only a retry topic waits. The source business topic has already been committed.
   for (let remaining = ms; remaining > 0; remaining -= 3_000) {
     await heartbeat();
     await sleep(Math.min(remaining, 3_000));
   }
   await heartbeat();
+}
+
+function stableFailureCode(err: unknown): string {
+  if (err instanceof Error && err.message === 'INVALID_EVENT_ENVELOPE') return 'INVALID_EVENT_ENVELOPE';
+  if (err instanceof Error && err.message === 'INVALID_EVENT_PAYLOAD') return 'INVALID_EVENT_PAYLOAD';
+  return 'HANDLER_FAILED';
+}
+
+async function publishDeadLetter(
+  consumer: Consumer,
+  producer: Producer,
+  retry: RetryPolicy,
+  route: TopicConsumerRoute<any>,
+  payload: EachMessagePayload,
+  value: string,
+  eventId: string,
+  traceId: string,
+  retryCount: number,
+  failureCode: string,
+): Promise<void> {
+  await producer.send({
+    topic: retry.deadLetterTopic,
+    messages: [{
+      key: payload.message.key,
+      value,
+      headers: {
+        'x-original-topic': retry.mainTopic,
+        'x-consumer-id': route.consumerId,
+        'x-event-id': eventId,
+        'x-retry-count': String(retryCount),
+        'x-trace-id': traceId,
+      'x-failure-code': failureCode,
+      },
+    }],
+  });
+  await commitMessage(consumer, payload);
 }
 
 function getRetryStage(topic: KafkaTopic): string {
@@ -682,94 +810,101 @@ async function processRoutedMessage(
     await commitMessage(consumer, payload);
     return;
   }
+
+  if (retry && topic !== retry.mainTopic) {
+    const dueAt = getHeader(payload, 'x-due-at');
+    const dueAtMs = dueAt ? Date.parse(dueAt) : Number.NaN;
+    if (Number.isFinite(dueAtMs) && dueAtMs > Date.now()) {
+      await waitForRetry(dueAtMs - Date.now(), payload.heartbeat);
+    }
+  }
+
   const value = payload.message.value?.toString('utf-8') || '{}';
-  let envelope: KafkaEventEnvelope<any>;
+  let envelope: KafkaEventEnvelope<any> | null = null;
+  const retryCount = getNumberHeader(payload, 'x-retry-count');
+  const eventIdFromHeader = getHeader(payload, 'x-event-id') || createHash('sha256').update(value).digest('hex');
+  const traceIdFromHeader = getHeader(payload, 'x-trace-id') || '';
+
   try {
     envelope = JSON.parse(value) as KafkaEventEnvelope<any>;
   } catch {
     if (retry) {
-      const eventId = createHash('sha256').update(value).digest('hex');
-      await producer.send({
-        topic: retry.deadLetterTopic,
-        messages: [{
-          key: payload.message.key,
-          value,
-          headers: {
-            'x-original-topic': retry.mainTopic,
-            'x-consumer-id': route.consumerId,
-            'x-event-id': eventId,
-            'x-failure-reason': 'invalid-json',
-          },
-        }],
-      });
+      await publishDeadLetter(consumer, producer, retry, route, payload, value, eventIdFromHeader, traceIdFromHeader, retryCount, 'INVALID_EVENT_JSON');
       console.warn(JSON.stringify({
         event: 'kafka.dlq',
-        message: `kafka.dlq published ${retry.deadLetterTopic}`,
+        message: 'kafka.dlq message handed off',
         sourceTopic: topic,
-        deadLetterTopic: retry.deadLetterTopic,
-        reason: 'invalid-json',
+        failureCode: 'INVALID_EVENT_JSON',
       }));
-      await commitMessage(consumer, payload);
       return;
     }
-    throw new Error(`Invalid JSON message on ${topic}`);
+    throw new Error('INVALID_EVENT_JSON');
+  }
+
+  const envelopeResult = KafkaEventEnvelopeSchema.safeParse(envelope);
+  if (!envelopeResult.success) {
+    if (retry) {
+      await publishDeadLetter(consumer, producer, retry, route, payload, value, eventIdFromHeader, traceIdFromHeader, retryCount, 'INVALID_EVENT_ENVELOPE');
+      return;
+    }
+    throw new Error('INVALID_EVENT_ENVELOPE');
+  }
+  envelope = envelopeResult.data as KafkaEventEnvelope<unknown>;
+  if (route.schema) {
+    const payloadResult = route.schema.safeParse(envelope.data);
+    if (!payloadResult.success) {
+      if (retry) {
+        await publishDeadLetter(
+          consumer,
+          producer,
+          retry,
+          route,
+          payload,
+          value,
+          envelope.event_id,
+          envelope.trace_id,
+          retryCount,
+          'INVALID_EVENT_PAYLOAD',
+        );
+        return;
+      }
+      throw new Error('INVALID_EVENT_PAYLOAD');
+    }
+    envelope = { ...envelope, data: payloadResult.data };
   }
 
   try {
-    const envelopeResult = KafkaEventEnvelopeSchema.safeParse(envelope);
-    if (!envelopeResult.success) {
-      throw new Error(`Invalid Kafka event envelope on ${topic}`);
-    }
-    envelope = envelopeResult.data as KafkaEventEnvelope<unknown>;
-    if (route.schema) {
-      const payloadResult = route.schema.safeParse(envelope.data);
-      if (!payloadResult.success) {
-        throw new Error(`Invalid ${envelope.event_type} payload`);
-      }
-      envelope = { ...envelope, data: payloadResult.data };
-    }
     await handler(envelope, payload);
     await commitMessage(consumer, payload);
   } catch (err) {
-    onError?.(err, payload);
+    const failureCode = stableFailureCode(err);
+    onError?.(new Error(failureCode), payload);
     if (!retry) throw err;
 
-    const retryCount = getNumberHeader(payload, 'x-retry-count');
     const nextStep = retry.retryChain[retryCount];
-    const eventId = typeof envelope?.event_id === 'string' && envelope.event_id
-      ? envelope.event_id
-      : createHash('sha256').update(value).digest('hex');
-    const traceId = typeof envelope?.trace_id === 'string' ? envelope.trace_id : '';
+    const eventId = envelope.event_id;
+    const traceId = envelope.trace_id;
     const failureHeaders = {
       'x-original-topic': retry.mainTopic,
       'x-consumer-id': route.consumerId,
       'x-event-id': eventId,
       'x-retry-count': String(retryCount),
       'x-trace-id': traceId,
-      'x-failure-reason': err instanceof Error ? err.message : String(err),
+      'x-failure-code': failureCode,
     };
     if (!nextStep) {
-      await producer.send({
-        topic: retry.deadLetterTopic,
-        messages: [{
-          key: payload.message.key,
-          value,
-          headers: failureHeaders,
-        }],
-      });
+      await publishDeadLetter(consumer, producer, retry, route, payload, value, eventId, traceId, retryCount, failureCode);
       console.warn(JSON.stringify({
         event: 'kafka.dlq',
-        message: `kafka.dlq published ${retry.deadLetterTopic}`,
+        message: 'kafka.dlq message handed off',
         sourceTopic: retry.mainTopic,
-        deadLetterTopic: retry.deadLetterTopic,
+        failureCode,
         retryCount,
-        reason: err instanceof Error ? err.message : String(err),
       }));
-      await commitMessage(consumer, payload);
       return;
     }
 
-    await waitForRetry(nextStep.delayMs, payload.heartbeat);
+    const dueAt = new Date(Date.now() + nextStep.delayMs).toISOString();
     await producer.send({
       topic: nextStep.topic,
       messages: [{
@@ -781,7 +916,8 @@ async function processRoutedMessage(
           'x-consumer-id': route.consumerId,
           'x-event-id': eventId,
           'x-trace-id': traceId,
-          'x-failure-reason': err instanceof Error ? err.message : String(err),
+          'x-failure-code': failureCode,
+          'x-due-at': dueAt,
         },
       }],
     });
@@ -792,6 +928,7 @@ async function processRoutedMessage(
       retryTopic: nextStep.topic,
       retryCount: retryCount + 1,
       delayMs: nextStep.delayMs,
+      dueAt,
     }));
     await commitMessage(consumer, payload);
   }
@@ -839,9 +976,8 @@ export async function consumeWithRetry<T = unknown>(
 export const PAYMENT_ORDER_COMPLETED_RETRY: RetryPolicy = {
   mainTopic: TOPICS.PAYMENT_ORDER_COMPLETED,
   retryChain: [
-    { topic: TOPICS.PAYMENT_ORDER_COMPLETED_RETRY_5S, delayMs: 5_000 },
     { topic: TOPICS.PAYMENT_ORDER_COMPLETED_RETRY_30S, delayMs: 30_000 },
-    { topic: TOPICS.PAYMENT_ORDER_COMPLETED_RETRY_1M, delayMs: 60_000 },
+    { topic: TOPICS.PAYMENT_ORDER_COMPLETED_RETRY_30S_2, delayMs: 30_000 },
   ],
   deadLetterTopic: TOPICS.DEAD_LETTER,
 };
@@ -849,9 +985,8 @@ export const PAYMENT_ORDER_COMPLETED_RETRY: RetryPolicy = {
 export const PAYMENT_ORDER_REFUNDED_RETRY: RetryPolicy = {
   mainTopic: TOPICS.PAYMENT_ORDER_REFUNDED,
   retryChain: [
-    { topic: TOPICS.PAYMENT_ORDER_REFUNDED_RETRY_5S, delayMs: 5_000 },
     { topic: TOPICS.PAYMENT_ORDER_REFUNDED_RETRY_30S, delayMs: 30_000 },
-    { topic: TOPICS.PAYMENT_ORDER_REFUNDED_RETRY_1M, delayMs: 60_000 },
+    { topic: TOPICS.PAYMENT_ORDER_REFUNDED_RETRY_30S_2, delayMs: 30_000 },
   ],
   deadLetterTopic: TOPICS.DEAD_LETTER,
 };
@@ -859,9 +994,8 @@ export const PAYMENT_ORDER_REFUNDED_RETRY: RetryPolicy = {
 export const CREATOR_PATH_ORDER_COMPLETED_RETRY: RetryPolicy = {
   mainTopic: TOPICS.CREATOR_PATH_ORDER_COMPLETED,
   retryChain: [
-    { topic: TOPICS.CREATOR_PATH_ORDER_COMPLETED_RETRY_5S, delayMs: 5_000 },
     { topic: TOPICS.CREATOR_PATH_ORDER_COMPLETED_RETRY_30S, delayMs: 30_000 },
-    { topic: TOPICS.CREATOR_PATH_ORDER_COMPLETED_RETRY_1M, delayMs: 60_000 },
+    { topic: TOPICS.CREATOR_PATH_ORDER_COMPLETED_RETRY_30S_2, delayMs: 30_000 },
   ],
   deadLetterTopic: TOPICS.DEAD_LETTER,
 };
@@ -869,9 +1003,8 @@ export const CREATOR_PATH_ORDER_COMPLETED_RETRY: RetryPolicy = {
 export const CREATOR_PATH_ORDER_REFUNDED_RETRY: RetryPolicy = {
   mainTopic: TOPICS.CREATOR_PATH_ORDER_REFUNDED,
   retryChain: [
-    { topic: TOPICS.CREATOR_PATH_ORDER_REFUNDED_RETRY_5S, delayMs: 5_000 },
     { topic: TOPICS.CREATOR_PATH_ORDER_REFUNDED_RETRY_30S, delayMs: 30_000 },
-    { topic: TOPICS.CREATOR_PATH_ORDER_REFUNDED_RETRY_1M, delayMs: 60_000 },
+    { topic: TOPICS.CREATOR_PATH_ORDER_REFUNDED_RETRY_30S_2, delayMs: 30_000 },
   ],
   deadLetterTopic: TOPICS.DEAD_LETTER,
 };
@@ -879,8 +1012,44 @@ export const CREATOR_PATH_ORDER_REFUNDED_RETRY: RetryPolicy = {
 export const ENROLLMENT_CREATED_RETRY: RetryPolicy = {
   mainTopic: TOPICS.ENROLLMENT_CREATED,
   retryChain: [
-    { topic: TOPICS.ENROLLMENT_CREATED_RETRY_5S, delayMs: 5_000 },
-    { topic: TOPICS.ENROLLMENT_CREATED_RETRY_1M, delayMs: 60_000 },
+    { topic: TOPICS.ENROLLMENT_CREATED_RETRY_30S, delayMs: 30_000 },
+    { topic: TOPICS.ENROLLMENT_CREATED_RETRY_30S_2, delayMs: 30_000 },
+  ],
+  deadLetterTopic: TOPICS.DEAD_LETTER,
+};
+
+export const PAYMENT_EARNING_HELD_RETRY: RetryPolicy = {
+  mainTopic: TOPICS.PAYMENT_EARNING_HELD,
+  retryChain: [
+    { topic: TOPICS.PAYMENT_EARNING_HELD_RETRY_30S, delayMs: 30_000 },
+    { topic: TOPICS.PAYMENT_EARNING_HELD_RETRY_30S_2, delayMs: 30_000 },
+  ],
+  deadLetterTopic: TOPICS.DEAD_LETTER,
+};
+
+export const PAYMENT_EARNING_AVAILABLE_RETRY: RetryPolicy = {
+  mainTopic: TOPICS.PAYMENT_EARNING_AVAILABLE,
+  retryChain: [
+    { topic: TOPICS.PAYMENT_EARNING_AVAILABLE_RETRY_30S, delayMs: 30_000 },
+    { topic: TOPICS.PAYMENT_EARNING_AVAILABLE_RETRY_30S_2, delayMs: 30_000 },
+  ],
+  deadLetterTopic: TOPICS.DEAD_LETTER,
+};
+
+export const PAYOUT_REQUESTED_RETRY: RetryPolicy = {
+  mainTopic: TOPICS.PAYOUT_REQUESTED,
+  retryChain: [
+    { topic: TOPICS.PAYOUT_REQUESTED_RETRY_30S, delayMs: 30_000 },
+    { topic: TOPICS.PAYOUT_REQUESTED_RETRY_30S_2, delayMs: 30_000 },
+  ],
+  deadLetterTopic: TOPICS.DEAD_LETTER,
+};
+
+export const PAYOUT_STATUS_CHANGED_RETRY: RetryPolicy = {
+  mainTopic: TOPICS.PAYOUT_STATUS_CHANGED,
+  retryChain: [
+    { topic: TOPICS.PAYOUT_STATUS_CHANGED_RETRY_30S, delayMs: 30_000 },
+    { topic: TOPICS.PAYOUT_STATUS_CHANGED_RETRY_30S_2, delayMs: 30_000 },
   ],
   deadLetterTopic: TOPICS.DEAD_LETTER,
 };

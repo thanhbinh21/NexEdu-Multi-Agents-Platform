@@ -15,6 +15,7 @@ import {
 import { enqueueCreatorPathOrderCompletedOutbox, enqueuePaymentCompletedOutbox } from '../lib/outbox.js';
 import { appendOrderEvents, lockOrderForEventAppend, lockUserCreatorContentCheckout, ORDER_EVENT_TYPES } from '../lib/order-aggregate.js';
 import { recordPaymentReconciliationItem } from '../lib/payment-reconciliation.js';
+import { createInstructorEarningForCompletedOrder } from '../lib/earnings-service.js';
 
 type CompletionOutcome =
   | { status: 'SIGNATURE_INVALID' }
@@ -28,6 +29,11 @@ type CompletionOutcome =
 function response<T>(res: Response, code: number, message: string, data: T | null, traceId: string): Response {
   const body: ApiResponse<T> = { success: code < 400, code, message, data, trace_id: traceId };
   return res.status(code).json(body);
+}
+
+function acknowledgeSePay(res: Response): Response {
+  // Provider callbacks follow SePay's acknowledgement contract, not the app API envelope.
+  return res.status(200).json({ success: true });
 }
 
 function buildPaymentCompletedEvent(order: Order, transactionId: string): PaymentOrderCompletedEvent {
@@ -286,6 +292,7 @@ export class SePayController {
           failureReason: null,
         },
       });
+      await createInstructorEarningForCompletedOrder(tx, updated, paidAt, traceId);
       await audit('COMPLETED');
       const outbox = updated.productType === 'CREATOR_PATH'
         ? await enqueueCreatorPathOrderCompletedOutbox(tx, await buildCreatorPathCompletedEvent(tx, updated, webhook.transactionId), traceId)
@@ -300,7 +307,13 @@ export class SePayController {
     const rawBody = Buffer.isBuffer(req.body) ? req.body.toString('utf8') : '';
     const timestamp = req.header('x-sepay-timestamp') || '';
     const signature = req.header('x-sepay-signature') || '';
-    const config = loadSePayConfig();
+    let config: ReturnType<typeof loadSePayConfig>;
+    try {
+      config = loadSePayConfig();
+    } catch {
+      logger.error({ errorCode: 'SEPAY_CONFIGURATION_UNAVAILABLE', traceId }, 'SePay webhook configuration unavailable');
+      return response(res, 503, 'Chưa thể xác nhận thanh toán lúc này. Hệ thống sẽ thử xử lý lại.', null, traceId);
+    }
 
     if (!verifySePayWebhookSignature({ rawBody, timestamp, signature, secret: config.webhookSecret })) {
       const timestampSeconds = Number(timestamp);
@@ -348,7 +361,7 @@ export class SePayController {
         reason: 'ACCOUNT_MISMATCH',
         payload: webhook.raw as Prisma.InputJsonObject,
       }).catch(() => logger.error({ traceId }, 'SePay account mismatch reconciliation record failed'));
-      return response(res, 200, 'Webhook ignored', { outcome: 'ACCOUNT_INVALID' }, traceId);
+      return acknowledgeSePay(res);
     }
 
     const order = await this.prisma.order.findUnique({ where: { paymentCode: webhook.orderCode } });
@@ -368,13 +381,13 @@ export class SePayController {
         reason: 'UNMATCHED_PROVIDER_TRANSACTION',
         payload: webhook.raw as Prisma.InputJsonObject,
       }).catch(() => logger.error({ traceId }, 'SePay unmatched reconciliation record failed'));
-      return response(res, 200, 'Webhook ignored', { outcome: 'NOT_FOUND' }, traceId);
+      return acknowledgeSePay(res);
     }
 
     const outcome = await this.completePaidOrderFromSePay({ order, webhook, traceId });
     if (outcome.status === 'CONFIRM_SUCCESS') {
       logger.info({ event: 'payment.order.completed', orderId: order.id, traceId }, 'SePay payment completed');
     }
-    return response(res, 200, 'Webhook processed', { outcome: outcome.status }, traceId);
+    return acknowledgeSePay(res);
   }
 }

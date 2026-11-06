@@ -20,6 +20,7 @@ vi.mock('@lms/kafka-client', async (importOriginal) => ({
 
 import { createProducer, publishEvent } from '@lms/kafka-client';
 import {
+  enqueueFinanceNotificationOutbox,
   enqueuePaymentCompletedOutbox,
   enqueuePaymentRefundedOutbox,
   startPaymentOutboxWorker,
@@ -127,6 +128,33 @@ describe('payment completed outbox dedupe', () => {
     }));
   });
 
+  it('writes only allowlisted payout notification data to the transactional outbox', async () => {
+    tx.outboxEvent.findUnique.mockResolvedValue(null);
+    tx.outboxEvent.upsert.mockResolvedValue({ id: 'outbox-payout' });
+    const payload = {
+      payout_id: '55555555-5555-4555-8555-555555555555',
+      creator_id: 'creator-1',
+      amount_vnd: 50_000,
+      requested_at: '2026-10-22T00:00:00.000Z',
+    };
+
+    await expect(enqueueFinanceNotificationOutbox(tx as never, 'payment.payout.requested.v1', payload, 'trace-payout'))
+      .resolves.toEqual({ id: 'outbox-payout', created: true });
+    expect(tx.outboxEvent.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { dedupeKey: `payment.payout.requested.v1:${payload.payout_id}` },
+      create: expect.objectContaining({
+        topic: 'payment.payout.requested.v1',
+        eventKey: payload.payout_id,
+        traceId: 'trace-payout',
+        payload,
+      }),
+    }));
+    await expect(enqueueFinanceNotificationOutbox(tx as never, 'payment.payout.requested.v1', {
+      ...payload,
+      bank_account: '1234567890',
+    } as never)).rejects.toThrow('INVALID_EVENT_PAYLOAD');
+  });
+
   it('retries a failed Kafka publish and marks the same outbox event published once delivery succeeds', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-10-22T00:00:00.000Z'));
@@ -167,10 +195,11 @@ describe('payment completed outbox dedupe', () => {
         status: 'PENDING',
         retryCount: 1,
         nextAttemptAt: expect.any(Date),
-        lastError: 'Kafka temporarily unavailable',
+        lastError: 'OUTBOX_PUBLISH_FAILED',
       }),
     });
     const scheduledRetry = database.outboxEvent.update.mock.calls[0]![0].data.nextAttemptAt as Date;
+    expect(scheduledRetry.getTime()).toBe(new Date('2026-10-22T00:00:00.000Z').getTime() + 30_000);
     vi.setSystemTime(new Date(scheduledRetry.getTime() + 1));
 
     await startPaymentOutboxWorker();

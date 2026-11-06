@@ -1,12 +1,16 @@
+import { createHmac } from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SePayController } from '../../src/sepay/sepay.controller.js';
 
 const outboxMock = vi.hoisted(() => ({ enqueuePaymentCompletedOutbox: vi.fn() }));
-const sepayConfigMock = vi.hoisted(() => ({ loadSePayConfig: vi.fn(() => ({ webhookSecret: 'test-webhook-secret' })) }));
+const sepayConfigMock = vi.hoisted(() => ({ loadSePayConfig: vi.fn(() => ({
+  webhookSecret: 'test-webhook-secret', accountNumber: '0123456789', currency: 'VND',
+})) }));
 const orderEventsMock = vi.hoisted(() => ({
   appendOrderEvents: vi.fn(),
   lockOrderForEventAppend: vi.fn(),
 }));
+const earningMock = vi.hoisted(() => ({ createInstructorEarningForCompletedOrder: vi.fn() }));
 
 vi.mock('../../src/lib/outbox.js', () => outboxMock);
 vi.mock('../../src/lib/sepay.js', async (importOriginal) => {
@@ -17,6 +21,7 @@ vi.mock('../../src/lib/order-aggregate.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/lib/order-aggregate.js')>();
   return { ...actual, ...orderEventsMock };
 });
+vi.mock('../../src/lib/earnings-service.js', () => earningMock);
 vi.mock('@lms/logger', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
@@ -77,6 +82,9 @@ describe('SePayController payment completion contract', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    sepayConfigMock.loadSePayConfig.mockImplementation(() => ({
+      webhookSecret: 'test-webhook-secret', accountNumber: '0123456789', currency: 'VND',
+    }));
     tx = {
       $executeRaw: vi.fn(),
       order: {
@@ -90,6 +98,54 @@ describe('SePayController payment completion contract', () => {
     };
     prismaMock = { $transaction: vi.fn(async (callback) => callback(tx)) };
     outboxMock.enqueuePaymentCompletedOutbox.mockResolvedValue({ id: 'outbox-1', created: true });
+    earningMock.createInstructorEarningForCompletedOrder.mockResolvedValue({ id: 'earning-1', status: 'HELD' });
+  });
+
+  it('returns a safe retryable response when webhook configuration is unavailable', async () => {
+    sepayConfigMock.loadSePayConfig.mockImplementation(() => {
+      throw new Error('SEPAY_TEST_WEBHOOK_SECRET is required');
+    });
+    const controller = new SePayController(prismaMock as never);
+    const req = { body: Buffer.from('{}'), headers: {}, header: () => undefined };
+    const json = vi.fn();
+    const res = { status: vi.fn(() => ({ json })) };
+
+    await controller.handleWebhook(req as never, res as never);
+
+    expect(res.status).toHaveBeenCalledWith(503);
+    expect(json).toHaveBeenCalledWith(expect.objectContaining({
+      success: false,
+      code: 503,
+      message: 'Chưa thể xác nhận thanh toán lúc này. Hệ thống sẽ thử xử lý lại.',
+    }));
+    expect(JSON.stringify(json.mock.calls)).not.toContain('SEPAY_TEST_WEBHOOK_SECRET');
+    expect(prismaMock.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('uses SePay’s minimal success acknowledgement for a signed unmatched transaction', async () => {
+    const timestamp = String(Math.floor(Date.now() / 1_000));
+    const rawBody = JSON.stringify({
+      id: 12345, accountNumber: '9999999999', code: 'NEXAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+      transferType: 'in', transferAmount: 250_000,
+    });
+    const signature = `sha256=${createHmac('sha256', 'test-webhook-secret')
+      .update(`${timestamp}.${rawBody}`).digest('hex')}`;
+    const create = vi.fn().mockResolvedValue({ id: 'audit-1' });
+    const controller = new SePayController({
+      paymentWebhookAudit: { create },
+      paymentReconciliationItem: { upsert: vi.fn().mockResolvedValue({ id: 'reconciliation-1' }) },
+    } as never);
+    const req = {
+      body: Buffer.from(rawBody), headers: {},
+      header: (name: string) => ({ 'x-sepay-timestamp': timestamp, 'x-sepay-signature': signature }[name]),
+    };
+    const json = vi.fn();
+    const res = { status: vi.fn(() => ({ json })) };
+
+    await controller.handleWebhook(req as never, res as never);
+
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(json).toHaveBeenCalledWith({ success: true });
   });
 
   it('records only safe metadata when callback authentication fails', async () => {
@@ -249,6 +305,12 @@ describe('SePayController payment completion contract', () => {
     expect(outboxMock.enqueuePaymentCompletedOutbox).toHaveBeenCalledWith(
       tx,
       expect.objectContaining({ order_id: 'order-1', amount: 250_000 }),
+      'trace-sepay-success',
+    );
+    expect(earningMock.createInstructorEarningForCompletedOrder).toHaveBeenCalledWith(
+      tx,
+      expect.objectContaining({ status: 'COMPLETED', paidAt: expect.any(Date) }),
+      expect.any(Date),
       'trace-sepay-success',
     );
     expect(tx.paymentProviderTransaction.createMany).toHaveBeenCalledWith(expect.objectContaining({

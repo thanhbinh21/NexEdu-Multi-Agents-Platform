@@ -10,9 +10,11 @@ vi.mock('nodemailer', () => ({
 }));
 
 import {
+  getEnrollmentCreatedTemplate,
   getCreatorInvitationTemplate,
   getEmailVerificationTemplate,
   getPasswordResetTemplate,
+  getPaymentSuccessTemplate,
   isAllowedTestIdentity,
   sendAuthEmail,
 } from '../../src/lib/mailer.js';
@@ -36,6 +38,19 @@ describe('authentication email delivery', () => {
   });
 
   afterEach(() => vi.unstubAllEnvs());
+
+  it('keeps payment receipt separate from learning access and escapes user-provided HTML', () => {
+    const payment = getPaymentSuccessTemplate('<Learner>', 500_000, 'VND', '<order-1>');
+    const enrollment = getEnrollmentCreatedTemplate('<Learner>', '<Course>');
+
+    expect(payment).toContain('Đã nhận thanh toán');
+    expect(payment).toContain('Hệ thống đang hoàn tất quyền học');
+    expect(payment).toContain('&lt;Learner&gt;');
+    expect(payment).toContain('&lt;order-1&gt;');
+    expect(payment).not.toContain('bắt đầu học tập ngay');
+    expect(enrollment).toContain('Nội dung đã sẵn sàng để học');
+    expect(enrollment).toContain('&lt;Course&gt;');
+  });
 
   it('uses a fixed post-change security alert template and rejects unknown event types', () => {
     expect(getSecurityAlertTemplate).toBeTypeOf('function');
