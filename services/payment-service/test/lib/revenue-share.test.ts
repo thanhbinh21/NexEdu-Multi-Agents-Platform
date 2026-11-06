@@ -29,4 +29,9 @@ describe('calculateRevenueSplit', () => {
     expect(result.netAmount + result.platformFee).toBe(gross);
     expect(result.platformFeePct + result.revenueSharePct).toBeCloseTo(1, 4);
   });
+
+  it('rounds VND creator share half-up to a whole đồng', () => {
+    expect(calculateRevenueSplit(3, 0.5)).toMatchObject({ gross: 3, netAmount: 2, platformFee: 1 });
+    expect(calculateRevenueSplit(101, 0.3333)).toMatchObject({ gross: 101, netAmount: 34, platformFee: 67 });
+  });
 });

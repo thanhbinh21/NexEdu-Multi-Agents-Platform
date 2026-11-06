@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const fetchMock = vi.fn();
+const outboxMock = vi.hoisted(() => ({ requeueLearningOutbox: vi.fn() }));
+
+vi.mock('../../src/lib/outbox.js', () => outboxMock);
 
 const { DlqController } = await import('../../src/dlq/dlq.controller.js');
 
@@ -45,6 +48,7 @@ describe('Learning DLQ owner replay', () => {
       },
       supportActionAudit: { create: vi.fn().mockResolvedValue({}) },
     };
+    outboxMock.requeueLearningOutbox.mockResolvedValue({ id: 'outbox-1', topic: 'learning.enrollment.created.v1', status: 'PENDING' });
     prisma.$transaction = vi.fn(async (callback: (tx: any) => unknown) => callback(prisma));
     controller = new DlqController(prisma);
     fetchMock.mockResolvedValue({
@@ -109,5 +113,41 @@ describe('Learning DLQ owner replay', () => {
     expect(result).toMatchObject({ success: false, code: 409, data: null });
     expect(fetchMock).not.toHaveBeenCalled();
     expect(prisma.failedEvent.update).not.toHaveBeenCalled();
+  });
+
+  it('returns a Vietnamese confirmation when a Learning outbox event is requeued', async () => {
+    const req = {
+      ...request(),
+      params: { id: 'outbox-1' },
+      url: '/api/admin/dlq/outbox/outbox-1/requeue',
+      body: { reason: 'Đã xác minh nguyên nhân và điều kiện xử lý.' },
+    };
+
+    const result = await controller.requeueOutbox(req);
+
+    expect(result).toMatchObject({
+      success: true,
+      message: 'Đã đưa sự kiện trở lại hàng đợi xử lý.',
+      trace_id: 'trace-owner-replay',
+    });
+  });
+
+  it('does not expose internal outbox errors when requeue fails', async () => {
+    outboxMock.requeueLearningOutbox.mockRejectedValueOnce(new Error('provider token hidden at internal/outbox.ts:9'));
+    const req = {
+      ...request(),
+      params: { id: 'outbox-1' },
+      url: '/api/admin/dlq/outbox/outbox-1/requeue',
+      body: { reason: 'Đã xác minh nguyên nhân và điều kiện xử lý.' },
+    };
+
+    const result = await controller.requeueOutbox(req);
+
+    expect(result).toMatchObject({
+      success: false,
+      message: 'Sự kiện chưa đủ điều kiện khôi phục. Hãy kiểm tra trạng thái rồi thử lại.',
+    });
+    expect(JSON.stringify(result)).not.toContain('provider token hidden');
+    expect(JSON.stringify(result)).not.toContain('internal/outbox.ts');
   });
 });

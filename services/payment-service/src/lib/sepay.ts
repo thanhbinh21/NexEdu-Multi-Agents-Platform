@@ -8,6 +8,7 @@ export interface SePayConfig {
   accountName: string;
   qrTemplate: string;
   currency: 'VND';
+  webhookMode: 'test' | 'live';
   webhookSecret: string;
   verifyTimeoutMs: number;
   apiUrl: string;
@@ -15,13 +16,14 @@ export interface SePayConfig {
 }
 
 export interface SePayPaymentInfo {
+  environment: 'test' | 'live';
   paymentCode: string;
-  accountNumber: string;
-  bankName: string;
-  accountName: string;
+  accountNumber: string | null;
+  bankName: string | null;
+  accountName: string | null;
   amount: number;
   currency: 'VND';
-  qrCodeUrl: string;
+  qrCodeUrl: string | null;
 }
 
 export interface SePayWebhookTransaction {
@@ -83,7 +85,11 @@ export function loadSePayConfig(env: NodeJS.ProcessEnv = process.env): SePayConf
   } catch {
     throw new Error('SEPAY_API_URL must be a valid HTTPS endpoint');
   }
+  const webhookMode = env.SEPAY_WEBHOOK_MODE?.trim().toLowerCase() || 'live';
   if (env.NODE_ENV === 'development') {
+    if (webhookMode !== 'test') {
+      throw new Error('Development payment requires an explicitly configured Test Mode webhook');
+    }
     if (apiHost !== 'userapi-sandbox.sepay.vn') {
       throw new Error('Development payment requires the SePay sandbox API host');
     }
@@ -91,12 +97,19 @@ export function loadSePayConfig(env: NodeJS.ProcessEnv = process.env): SePayConf
     if (!sandboxAccount || sandboxAccount !== accountNumber || env.SEPAY_SANDBOX_CONFIRMED !== 'true') {
       throw new Error('Development payment requires an explicitly confirmed SePay sandbox account');
     }
-  } else if (apiHost === 'userapi-sandbox.sepay.vn') {
-    throw new Error('The SePay sandbox API host cannot be used outside development');
+  } else {
+    if (webhookMode !== 'live') {
+      throw new Error('Test Mode webhook cannot be used outside development');
+    }
+    if (apiHost === 'userapi-sandbox.sepay.vn') {
+      throw new Error('The SePay sandbox API host cannot be used outside development');
+    }
   }
-  const webhookSecret = required('SEPAY_WEBHOOK_SECRET');
+  const webhookSecret = env.NODE_ENV === 'development'
+    ? required('SEPAY_TEST_WEBHOOK_SECRET')
+    : required('SEPAY_WEBHOOK_SECRET');
   if (/^(replace-with|change-this)/i.test(webhookSecret)) {
-    throw new Error('SEPAY_WEBHOOK_SECRET must be configured with a non-placeholder value');
+    throw new Error('SePay webhook secret must be configured with a non-placeholder value');
   }
 
   return {
@@ -106,6 +119,7 @@ export function loadSePayConfig(env: NodeJS.ProcessEnv = process.env): SePayConf
     accountName: required('SEPAY_ACCOUNT_NAME'),
     qrTemplate: env.SEPAY_QR_TEMPLATE?.trim() || 'compact',
     currency: 'VND',
+    webhookMode: webhookMode as 'test' | 'live',
     webhookSecret,
     verifyTimeoutMs: parseDurationMs(env.SEPAY_VERIFY_TIMEOUT || '30s'),
     apiUrl,
@@ -114,7 +128,7 @@ export function loadSePayConfig(env: NodeJS.ProcessEnv = process.env): SePayConf
 }
 
 export function buildSePayPaymentInfo(
-  config: Pick<SePayConfig, 'accountNumber' | 'bankName' | 'accountName' | 'qrTemplate' | 'currency'>,
+  config: Pick<SePayConfig, 'accountNumber' | 'bankName' | 'accountName' | 'qrTemplate' | 'currency' | 'webhookMode'>,
   params: { orderCode: string; amount: number },
 ): SePayPaymentInfo {
   if (!Number.isSafeInteger(params.amount) || params.amount <= 0) {
@@ -135,13 +149,14 @@ export function buildSePayPaymentInfo(
   });
 
   return {
+    environment: config.webhookMode,
     paymentCode: params.orderCode,
-    accountNumber: config.accountNumber,
-    bankName: config.bankName,
-    accountName: config.accountName,
+    accountNumber: config.webhookMode === 'live' ? config.accountNumber : null,
+    bankName: config.webhookMode === 'live' ? config.bankName : null,
+    accountName: config.webhookMode === 'live' ? config.accountName : null,
     amount: params.amount,
     currency: config.currency,
-    qrCodeUrl: `https://vietqr.app/img?${query.toString()}`,
+    qrCodeUrl: config.webhookMode === 'live' ? `https://vietqr.app/img?${query.toString()}` : null,
   };
 }
 

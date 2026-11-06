@@ -17,10 +17,38 @@ import { requeueLearningOutbox } from '../lib/outbox.js';
 import { ActiveAccountGuard } from '../auth/active-account.guard.js';
 
 type ManualRetryResult = {
-  failedEvent: any;
+  failedEvent: ReturnType<typeof mapFailedEvent>;
   result: unknown;
   verification: { verified: boolean; reason?: string; checks?: Record<string, unknown> };
 };
+
+const DLQ_ERROR_CODES = new Set([
+  'INVALID_EVENT_JSON', 'INVALID_EVENT_ENVELOPE', 'INVALID_EVENT_PAYLOAD',
+  'HANDLER_FAILED', 'OWNER_REPLAY_FAILED', 'OWNER_REPLAY_UNAVAILABLE',
+  'REPLAY_POSTCONDITION_FAILED', 'KAFKA_EVENT_MOVED_TO_DLQ',
+]);
+
+function mapFailedEvent(event: {
+  id: string; topic: string; consumerId: string; eventId: string; traceId: string | null;
+  retryCount: number; status: string; errorMessage: string; createdAt: Date;
+}) {
+  return {
+    id: event.id,
+    topic: event.topic,
+    consumerId: event.consumerId,
+    eventId: event.eventId,
+    traceId: event.traceId,
+    retryCount: event.retryCount,
+    status: event.status,
+    errorCode: DLQ_ERROR_CODES.has(event.errorMessage) ? event.errorMessage : 'HANDLER_FAILED',
+    createdAt: event.createdAt,
+  };
+}
+
+function outboxErrorCode(value: string | null): string {
+  if (value === 'OUTBOX_PUBLISH_FAILED' || value === 'INVALID_EVENT_PAYLOAD' || value === 'MANUAL_REQUEUE') return value;
+  return 'OUTBOX_FAILED';
+}
 
 class ConsumerOwnerReplayError extends Error {
   constructor(readonly statusCode: number, message: string) {
@@ -32,16 +60,21 @@ function remoteOwnerUrl(consumerId: string, topic: string): string | null {
   if (consumerId === 'course-service.enrollment-count' && topic === TOPICS.ENROLLMENT_CREATED) {
     return (process.env.COURSE_SERVICE_URL || 'http://localhost:3002').replace(/\/$/, '');
   }
-  if (consumerId === 'payment-service.earnings-writer' && topic === TOPICS.PAYMENT_ORDER_COMPLETED) {
+  if (consumerId === 'payment-service.earnings-writer' && [TOPICS.PAYMENT_ORDER_COMPLETED, TOPICS.CREATOR_PATH_ORDER_COMPLETED].includes(topic as never)) {
     return (process.env.PAYMENT_SERVICE_URL || 'http://localhost:3003').replace(/\/$/, '');
   }
   if (consumerId === 'notification-service.events.v1' && [
     TOPICS.PAYMENT_ORDER_COMPLETED,
+    TOPICS.CREATOR_PATH_ORDER_COMPLETED,
     TOPICS.ENROLLMENT_CREATED,
     TOPICS.COMPLETION_DECIDED,
     TOPICS.CERTIFICATE_ISSUED,
     TOPICS.QA_QUESTION_CREATED,
     TOPICS.QA_ANSWER_CREATED,
+    TOPICS.PAYMENT_EARNING_HELD,
+    TOPICS.PAYMENT_EARNING_AVAILABLE,
+    TOPICS.PAYOUT_REQUESTED,
+    TOPICS.PAYOUT_STATUS_CHANGED,
   ].includes(topic as never)) {
     return (process.env.NOTIFICATION_SERVICE_URL || 'http://localhost:3005').replace(/\/$/, '');
   }
@@ -129,12 +162,12 @@ export class DlqController {
         trace_id: traceId,
       };
       return res.status(200).json(response);
-    } catch (err) {
-      logger.error({ err, traceId }, 'getFailedEventStats failed');
+    } catch {
+      logger.error({ errorCode: 'ADMIN_DLQ_STATS_FAILED', traceId }, 'Admin failed event statistics could not be loaded');
       const response: ApiResponse<null> = {
         success: false,
         code: 500,
-        message: 'Internal server error',
+        message: 'Chưa tải được thống kê sự kiện. Hãy thử lại.',
         data: null,
         trace_id: traceId,
       };
@@ -162,31 +195,62 @@ export class DlqController {
       if (topic) where.topic = topic;
 
       const [events, total] = await Promise.all([
-        this.prisma.failedEvent.findMany({ where, skip, take: limit, orderBy: { createdAt: 'desc' } }),
+        this.prisma.failedEvent.findMany({
+          where, skip, take: limit, orderBy: { createdAt: 'desc' },
+          select: { id: true, topic: true, consumerId: true, eventId: true, traceId: true, retryCount: true, status: true, errorMessage: true, createdAt: true },
+        }),
         this.prisma.failedEvent.count({ where }),
       ]);
 
       const response: ApiResponse<unknown> = {
         success: true,
         code: 200,
-        message: 'Failed events fetched',
+        message: 'Đã tải danh sách sự kiện cần xử lý.',
         data: {
-          events,
+          events: events.map(mapFailedEvent),
           pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
         },
         trace_id: traceId,
       };
       return res.status(200).json(response);
-    } catch (err) {
-      logger.error({ err, traceId }, 'listFailedEvents failed');
+    } catch {
+      logger.error({ errorCode: 'ADMIN_DLQ_LIST_FAILED', traceId }, 'Admin failed event list could not be loaded');
       const response: ApiResponse<null> = {
         success: false,
         code: 500,
-        message: 'Internal server error',
+        message: 'Chưa tải được danh sách sự kiện cần xử lý. Hãy thử lại.',
         data: null,
         trace_id: traceId,
       };
       return res.status(500).json(response);
+    }
+  }
+
+  @Get('outbox')
+  async listFailedLearningOutbox(@Req() req: Request) {
+    const res = createResponseAdapter(req);
+    const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
+    try {
+      const rows = await this.prisma.outboxEvent.findMany({
+        where: { status: 'FAILED' },
+        orderBy: { updatedAt: 'desc' },
+        take: 100,
+        select: { id: true, topic: true, status: true, retryCount: true, nextAttemptAt: true, lastError: true, traceId: true, createdAt: true, updatedAt: true },
+      });
+      const data = rows.map((event) => ({
+        id: event.id,
+        topic: event.topic,
+        status: event.status,
+        attemptCount: event.retryCount,
+        nextAttemptAt: event.nextAttemptAt,
+        traceId: event.traceId,
+        errorCode: outboxErrorCode(event.lastError),
+        createdAt: event.createdAt,
+        updatedAt: event.updatedAt,
+      }));
+      return res.status(200).json({ success: true, code: 200, message: 'Đã tải sự kiện Learning cần khôi phục.', data, trace_id: traceId });
+    } catch {
+      return res.status(500).json({ success: false, code: 500, message: 'Chưa tải được sự kiện Learning cần xử lý. Hãy thử lại.', data: null, trace_id: traceId });
     }
   }
 
@@ -197,32 +261,36 @@ export class DlqController {
     const { id } = req.params;
 
     try {
-      const event = await this.prisma.failedEvent.findUnique({ where: { id } });
+      const event = await this.prisma.failedEvent.findUnique({
+        where: { id },
+        select: { id: true, topic: true, consumerId: true, eventId: true, traceId: true, retryCount: true, status: true, errorMessage: true, createdAt: true },
+      });
       if (!event) {
         const response: ApiResponse<null> = {
           success: false,
           code: 404,
-          message: 'Failed event not found',
+          message: 'Không tìm thấy sự kiện cần xử lý.',
           data: null,
           trace_id: traceId,
         };
         return res.status(404).json(response);
       }
 
-      const response: ApiResponse<typeof event> = {
+      const safeEvent = mapFailedEvent(event);
+      const response: ApiResponse<typeof safeEvent> = {
         success: true,
         code: 200,
-        message: 'OK',
-        data: event,
+        message: 'Đã tải thông tin sự kiện.',
+        data: safeEvent,
         trace_id: traceId,
       };
       return res.status(200).json(response);
-    } catch (err) {
-      logger.error({ err, id, traceId }, 'getFailedEvent failed');
+    } catch {
+      logger.error({ errorCode: 'ADMIN_DLQ_DETAIL_FAILED', eventId: id, traceId }, 'Admin failed event details could not be loaded');
       const response: ApiResponse<null> = {
         success: false,
         code: 500,
-        message: 'Internal server error',
+        message: 'Chưa tải được thông tin sự kiện. Hãy thử lại.',
         data: null,
         trace_id: traceId,
       };
@@ -238,8 +306,8 @@ export class DlqController {
     const body = (req.body ?? {}) as { reason?: unknown };
     const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
     const actorId = readActorId(req);
-    if (!actorId || reason.length < 5) {
-      return res.status(400).json({ success: false, code: 400, message: 'actor identity and retry reason are required', data: null, trace_id: traceId });
+    if (!actorId || reason.length < 10 || reason.length > 500) {
+      return res.status(400).json({ success: false, code: 400, message: 'Nhập lý do xử lý từ 10 đến 500 ký tự.', data: null, trace_id: traceId });
     }
 
     try {
@@ -248,7 +316,7 @@ export class DlqController {
         const response: ApiResponse<null> = {
           success: false,
           code: 404,
-          message: 'Failed event not found',
+          message: 'Không tìm thấy sự kiện cần xử lý.',
           data: null,
           trace_id: traceId,
         };
@@ -260,7 +328,7 @@ export class DlqController {
       const ownerUrl = remoteOwnerUrl(event.consumerId, event.topic);
       if (!learningOwner && !ownerUrl) {
         const response: ApiResponse<null> = {
-          success: false, code: 409, message: `No registered consumer owner can replay ${event.topic} for ${event.consumerId}`,
+          success: false, code: 409, message: 'Sự kiện chưa có luồng phục hồi tự động. Hãy chuyển cho quản trị viên kiểm tra.',
           data: null, trace_id: traceId,
         };
         return res.status(409).json(response);
@@ -291,7 +359,7 @@ export class DlqController {
       });
       if (!claimed) {
         const response: ApiResponse<null> = {
-          success: false, code: 409, message: 'Failed event is no longer pending retry',
+          success: false, code: 409, message: 'Sự kiện đã được cập nhật ở nơi khác. Hãy tải lại danh sách.',
           data: null, trace_id: traceId,
         };
         return res.status(409).json(response);
@@ -314,7 +382,9 @@ export class DlqController {
           result = await handlePaymentOrderRefundedEvent(envelope);
         }
       } catch (error) {
-        const failureReason = error instanceof Error ? error.message : String(error);
+        const failureReason = error instanceof ConsumerOwnerReplayError && error.statusCode === 503
+          ? 'OWNER_REPLAY_UNAVAILABLE'
+          : 'OWNER_REPLAY_FAILED';
         await this.prisma.$transaction(async (tx) => {
           await tx.failedEvent.updateMany({
             where: { id, status: 'CLAIMED' },
@@ -330,7 +400,7 @@ export class DlqController {
               idempotencyKey: `${idempotencyKey}:failed`,
               traceId,
               request: { topic: event.topic, consumerId: event.consumerId },
-              result: { attemptNumber, status: 'FAILED_AGAIN', failureReason },
+              result: { attemptNumber, status: 'FAILED_AGAIN', errorCode: failureReason },
             },
           });
         });
@@ -339,7 +409,7 @@ export class DlqController {
 
       const verification = await verifyReplay(this.prisma, event);
       if (!verification.verified) {
-        const failureReason = `Replay post-condition failed: ${verification.reason}`;
+        const failureReason = 'REPLAY_POSTCONDITION_FAILED';
         await this.prisma.$transaction(async (tx) => {
           await tx.failedEvent.updateMany({
             where: { id, status: 'CLAIMED' },
@@ -355,7 +425,7 @@ export class DlqController {
               idempotencyKey: `${idempotencyKey}:unverified`,
               traceId,
               request: { topic: event.topic, consumerId: event.consumerId },
-              result: { attemptNumber, status: 'FAILED_AGAIN', verification } as Prisma.InputJsonValue,
+              result: { attemptNumber, status: 'FAILED_AGAIN', errorCode: failureReason, verification } as Prisma.InputJsonValue,
             },
           });
         });
@@ -387,40 +457,44 @@ export class DlqController {
         },
       });
 
-      logger.info({ eventId: id, topic: event.topic, traceId, result }, 'Admin retried failed event');
-      logger.info({ eventId: id, topic: event.topic, traceId, result }, 'Admin failed event retry succeeded');
+      logger.info({ eventId: id, topic: event.topic, traceId }, 'Admin failed event replay verified');
 
       const response: ApiResponse<ManualRetryResult> = {
         success: true,
         code: 200,
-        message: 'Failed event retried successfully',
-        data: { failedEvent: updated, result, verification },
+        message: 'Đã phát lại sự kiện và xác minh kết quả.',
+        data: { failedEvent: mapFailedEvent(updated), result, verification },
         trace_id: traceId,
       };
       return res.status(200).json(response);
     } catch (err) {
-      logger.error({ err, id, traceId }, 'Admin failed event retry failed');
+      logger.error({ errorCode: 'ADMIN_DLQ_REPLAY_FAILED', eventId: id, traceId }, 'Admin failed event retry failed');
       if (err instanceof InvalidPaymentOrderCompletedEventError || err instanceof InvalidPaymentOrderRefundedEventError || err instanceof SyntaxError) {
-        const message = err instanceof InvalidPaymentOrderRefundedEventError
-          ? 'Invalid payment.order.refunded.v1 payload'
-          : 'Invalid payment.order.completed payload';
         const response: ApiResponse<null> = {
           success: false,
           code: 400,
-          message,
+          message: 'Dữ liệu sự kiện không hợp lệ nên chưa thể phát lại.',
           data: null,
           trace_id: traceId,
         };
         return res.status(400).json(response);
       }
       if (err instanceof ConsumerOwnerReplayError) {
-        const response: ApiResponse<null> = { success: false, code: err.statusCode, message: err.message, data: null, trace_id: traceId };
+        const response: ApiResponse<null> = {
+          success: false,
+          code: err.statusCode,
+          message: err.statusCode === 503
+            ? 'Service nhận sự kiện chưa phản hồi. Sự kiện vẫn được giữ để xử lý sau.'
+            : 'Service nhận sự kiện chưa xác nhận được kết quả. Hãy kiểm tra trạng thái rồi thử lại.',
+          data: null,
+          trace_id: traceId,
+        };
         return res.status(err.statusCode).json(response);
       }
       const response: ApiResponse<null> = {
         success: false,
         code: 500,
-        message: 'Failed event retry handling failed',
+        message: 'Chưa xử lý được sự kiện. Sự kiện vẫn được giữ để kiểm tra và thử lại.',
         data: null,
         trace_id: traceId,
       };
@@ -434,13 +508,14 @@ export class DlqController {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
     const { id } = req.params;
     const { status, reason } = (req.body ?? {}) as { status?: string; reason?: string };
+    const normalizedReason = typeof reason === 'string' ? reason.trim() : '';
     const actorId = readActorId(req);
 
-    if (!status || !['RESOLVED', 'IGNORED'].includes(status) || !actorId || !reason?.trim()) {
+    if (!status || !['RESOLVED', 'IGNORED'].includes(status) || !actorId || normalizedReason.length < 10 || normalizedReason.length > 500) {
       const response: ApiResponse<null> = {
         success: false,
         code: 400,
-        message: 'status, actor identity and reason are required; status must be RESOLVED or IGNORED',
+        message: 'Chọn kết quả và nhập lý do xử lý từ 10 đến 500 ký tự.',
         data: null,
         trace_id: traceId,
       };
@@ -450,10 +525,10 @@ export class DlqController {
     try {
       const changed = await this.prisma.failedEvent.updateMany({
         where: { id, status: { in: ['PENDING', 'FAILED_AGAIN'] } },
-        data: { status: status as 'RESOLVED' | 'IGNORED', resolvedBy: actorId, resolutionReason: reason.trim(), claimedAt: null },
+        data: { status: status as 'RESOLVED' | 'IGNORED', resolvedBy: actorId, resolutionReason: normalizedReason, claimedAt: null },
       });
       if (changed.count !== 1) {
-        const conflict: ApiResponse<null> = { success: false, code: 409, message: 'Only pending failed events can be resolved', data: null, trace_id: traceId };
+        const conflict: ApiResponse<null> = { success: false, code: 409, message: 'Sự kiện đã được cập nhật ở nơi khác. Hãy tải lại danh sách.', data: null, trace_id: traceId };
         return res.status(409).json(conflict);
       }
       const updated = await this.prisma.failedEvent.findUniqueOrThrow({ where: { id } });
@@ -464,7 +539,7 @@ export class DlqController {
           action: `DLQ_${status}`,
           resourceType: 'FAILED_EVENT',
           resourceId: id,
-          reason: reason.trim(),
+          reason: normalizedReason,
           idempotencyKey: `dlq:${id}:${status}:${Date.now()}`,
           traceId,
           request: { topic: updated.topic, consumerId: updated.consumerId, eventId: updated.eventId },
@@ -474,20 +549,20 @@ export class DlqController {
 
       logger.info({ eventId: id, status, traceId }, 'Admin resolved failed event');
 
-      const response: ApiResponse<typeof updated> = {
+      const response: ApiResponse<ReturnType<typeof mapFailedEvent>> = {
         success: true,
         code: 200,
-        message: `Failed event marked as ${status}`,
-        data: updated,
+        message: status === 'RESOLVED' ? 'Đã ghi nhận sự kiện được xử lý.' : 'Đã ghi nhận sự kiện được bỏ qua.',
+        data: mapFailedEvent(updated),
         trace_id: traceId,
       };
       return res.status(200).json(response);
     } catch (err) {
-      logger.error({ err, id, traceId }, 'resolveFailedEvent failed');
+      logger.error({ errorCode: 'ADMIN_DLQ_RESOLVE_FAILED', eventId: id, traceId }, 'Admin failed event resolution could not be saved');
       const response: ApiResponse<null> = {
         success: false,
         code: 500,
-        message: 'Internal server error',
+        message: 'Chưa cập nhật được trạng thái sự kiện. Hãy tải lại rồi thử lại.',
         data: null,
         trace_id: traceId,
       };
@@ -503,7 +578,7 @@ export class DlqController {
     const reason = typeof (req.body as { reason?: unknown } | undefined)?.reason === 'string'
       ? String((req.body as { reason: string }).reason).trim()
       : '';
-    if (!actorId || reason.length < 5) return res.status(400).json({ success: false, code: 400, message: 'actor identity and reason are required', data: null, trace_id: traceId });
+    if (!actorId || reason.length < 10 || reason.length > 500) return res.status(400).json({ success: false, code: 400, message: 'Nhập lý do khôi phục từ 10 đến 500 ký tự.', data: null, trace_id: traceId });
     try {
       const result = await requeueLearningOutbox(req.params.id, actorId, reason);
       await this.prisma.supportActionAudit.create({
@@ -519,11 +594,13 @@ export class DlqController {
           result,
         },
       });
-      return res.status(200).json({ success: true, code: 200, message: 'Learning outbox event requeued for guarded retry', data: result, trace_id: traceId });
+      return res.status(200).json({ success: true, code: 200, message: 'Đã đưa sự kiện trở lại hàng đợi xử lý.', data: result, trace_id: traceId });
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'OUTBOX_REQUEUE_FAILED';
-      const code = message === 'OUTBOX_NOT_FOUND' ? 404 : 409;
-      return res.status(code).json({ success: false, code, message: 'Learning outbox event was not eligible for requeue', data: null, trace_id: traceId });
+      const code = error instanceof Error && error.message === 'OUTBOX_NOT_FOUND' ? 404 : 409;
+      const message = code === 404
+        ? 'Không tìm thấy sự kiện cần xử lý.'
+        : 'Sự kiện chưa đủ điều kiện khôi phục. Hãy kiểm tra trạng thái rồi thử lại.';
+      return res.status(code).json({ success: false, code, message, data: null, trace_id: traceId });
     }
   }
 }
@@ -552,15 +629,18 @@ async function verifyReplay(prisma: PrismaService, event: { topic: string; consu
     const url = `${(process.env.COURSE_SERVICE_URL || 'http://localhost:3002').replace(/\/$/, '')}/internal/reconciliation/enrollment-signals?orderIds=${encodeURIComponent(String(data.order_id))}`;
     try {
       const response = await fetch(url, { headers: internalHeaders('learning-service', envelope.trace_id), signal: AbortSignal.timeout(8_000) });
-      const body = await response.json() as { success?: boolean; data?: { items?: unknown[] } };
-      return response.ok && body.success && (body.data?.items?.length || 0) > 0
-        ? { verified: true, checks: { courseSignal: true } }
+      const body = await response.json() as { success?: boolean; data?: { items?: Array<{ orderId?: string; courseId?: string; courseVersionId?: string }> } };
+      const courseSignal = body.data?.items?.some((item) => item.orderId === String(data.order_id)
+        && item.courseId === String(data.course_id)
+        && item.courseVersionId === String(data.course_version_id)) ?? false;
+      return response.ok && body.success && courseSignal
+        ? { verified: true, checks: { courseSignal: true, courseId: data.course_id } }
         : { verified: false, reason: 'course enrollment signal is still missing' };
     } catch {
       return { verified: false, reason: 'course owner verification unavailable' };
     }
   }
-  if (event.consumerId === 'payment-service.earnings-writer' && event.topic === TOPICS.PAYMENT_ORDER_COMPLETED) {
+  if (event.consumerId === 'payment-service.earnings-writer' && [TOPICS.PAYMENT_ORDER_COMPLETED, TOPICS.CREATOR_PATH_ORDER_COMPLETED].includes(event.topic as never)) {
     const url = `${(process.env.PAYMENT_SERVICE_URL || 'http://localhost:3003').replace(/\/$/, '')}/internal/orders/${encodeURIComponent(String(data.order_id))}/earning-evidence`;
     try {
       const response = await fetch(url, { headers: internalHeaders('learning-service', envelope.trace_id), signal: AbortSignal.timeout(8_000) });
@@ -568,6 +648,35 @@ async function verifyReplay(prisma: PrismaService, event: { topic: string; consu
       return response.ok && body.success ? { verified: true, checks: { earning: true } } : { verified: false, reason: 'earning projection is still missing' };
     } catch {
       return { verified: false, reason: 'payment owner verification unavailable' };
+    }
+  }
+  if (event.consumerId === 'notification-service.events.v1' && [
+    TOPICS.PAYMENT_ORDER_COMPLETED,
+    TOPICS.CREATOR_PATH_ORDER_COMPLETED,
+    TOPICS.ENROLLMENT_CREATED,
+    TOPICS.COMPLETION_DECIDED,
+    TOPICS.CERTIFICATE_ISSUED,
+    TOPICS.QA_QUESTION_CREATED,
+    TOPICS.QA_ANSWER_CREATED,
+    TOPICS.PAYMENT_EARNING_HELD,
+    TOPICS.PAYMENT_EARNING_AVAILABLE,
+    TOPICS.PAYOUT_REQUESTED,
+    TOPICS.PAYOUT_STATUS_CHANGED,
+  ].includes(event.topic as never)) {
+    const url = `${(process.env.NOTIFICATION_SERVICE_URL || 'http://localhost:3005').replace(/\/$/, '')}/internal/dlq/verify`;
+    try {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { ...internalHeaders('learning-service', envelope.trace_id), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ consumerId: event.consumerId, topic: event.topic, eventId: envelope.event_id }),
+        signal: AbortSignal.timeout(8_000),
+      });
+      const body = await response.json() as { success?: boolean; data?: { verified?: boolean; notificationCount?: number } };
+      return response.ok && body.success && body.data?.verified
+        ? { verified: true, checks: { notifications: body.data.notificationCount ?? 0 } }
+        : { verified: false, reason: 'notification delivery is not confirmed' };
+    } catch {
+      return { verified: false, reason: 'notification owner verification unavailable' };
     }
   }
   return { verified: false, reason: `no verification contract for ${event.consumerId}:${event.topic}` };

@@ -6,7 +6,7 @@ import type { ApiResponse, ContinuePaymentResult, CreatorPathPurchaseQuoteDto, C
 import { Prisma } from '../generated/prisma/index.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { logger } from '@lms/logger';
-import { buildSePayPaymentInfo, loadSePayConfig } from '../lib/sepay.js';
+import { buildSePayPaymentInfo, loadSePayConfig, type SePayConfig } from '../lib/sepay.js';
 import { fetchCourseByIdWithStatus, fetchCreatorPathPurchaseCatalog, type CourseLite } from '../lib/course-client.js';
 import { checkEnrollmentStatus } from '../lib/learning-client.js';
 import { appendOrderEvents, lockOrderForEventAppend, lockUserCreatorContentCheckout, ORDER_EVENT_TYPES } from '../lib/order-aggregate.js';
@@ -30,9 +30,35 @@ const continuePaymentSchema = z.object({
   expectedPriceVnd: z.number().finite().nonnegative().optional(),
 });
 const PAYMENT_INSTRUCTIONS_TTL_MS = 15 * 60_000;
-const DEVELOPMENT_CHECKOUT_DISABLED_MESSAGE = 'Priced checkout is disabled in development';
-const CREATOR_PATH_PURCHASE_DISABLED_MESSAGE = 'Creator Path purchases are temporarily disabled';
-const DEVELOPMENT_REFUND_CONFIRM_DISABLED_MESSAGE = 'Refund confirmation is disabled in development';
+const DEVELOPMENT_CHECKOUT_DISABLED_MESSAGE = 'Thanh toán có phí hiện chưa khả dụng. Hãy thử lại sau.';
+const CREATOR_PATH_PURCHASE_DISABLED_MESSAGE = 'Thanh toán lộ trình Creator hiện chưa khả dụng. Hãy thử lại sau.';
+const DEVELOPMENT_REFUND_CONFIRM_DISABLED_MESSAGE = 'Xác nhận hoàn tiền hiện chưa khả dụng. Hãy thử lại sau.';
+
+class SePayConfigurationUnavailableError extends Error {
+  constructor() {
+    super('SEPAY_CONFIGURATION_UNAVAILABLE');
+    this.name = 'SePayConfigurationUnavailableError';
+  }
+}
+
+function requireSePayConfig(): SePayConfig {
+  try {
+    return loadSePayConfig();
+  } catch {
+    throw new SePayConfigurationUnavailableError();
+  }
+}
+
+function safeApiErrorMessage(code: number): string {
+  if (code === 400) return 'Thông tin yêu cầu chưa hợp lệ. Hãy kiểm tra lại rồi thử lại.';
+  if (code === 401) return 'Phiên đăng nhập không còn hợp lệ. Hãy đăng nhập lại.';
+  if (code === 403) return 'Bạn không có quyền thực hiện thao tác này.';
+  if (code === 404) return 'Không tìm thấy dữ liệu yêu cầu.';
+  if (code === 409) return 'Trạng thái vừa thay đổi hoặc chưa đủ điều kiện. Hãy tải lại rồi thử lại.';
+  if (code === 422) return 'Thông tin chưa đáp ứng điều kiện xử lý. Hãy kiểm tra lại.';
+  if (code === 503) return 'Thanh toán hiện chưa khả dụng. Hãy thử lại sau.';
+  return 'Chưa xử lý được yêu cầu. Hãy thử lại sau.';
+}
 
 function isPricedCheckoutEnabled(): boolean {
   return process.env.NODE_ENV !== 'development' || process.env.PAYMENT_DEVELOPMENT_CHECKOUT_ENABLED === 'true';
@@ -54,8 +80,14 @@ const commercialPolicySchema = z.object({
   revenueSharePct: z.coerce.number().min(0).max(1),
   platformFeePct: z.coerce.number().min(0).max(1),
   currency: z.string().trim().length(3).default('VND'),
+  earningHoldHours: z.coerce.number().int().min(0).max(24 * 365).default(168),
+  payoutMinimum: z.coerce.number().int().min(1).default(50_000),
+  payoutMaximum: z.coerce.number().int().min(1).default(10_000_000),
   effectiveFrom: z.coerce.date().optional(),
   reason: z.string().trim().min(5).max(500),
+}).refine((policy) => policy.payoutMaximum >= policy.payoutMinimum, {
+  message: 'Giới hạn rút tối đa phải lớn hơn hoặc bằng giới hạn tối thiểu',
+  path: ['payoutMaximum'],
 });
 const reconciliationImportSchema = z.object({
   provider: z.string().trim().min(2).max(40),
@@ -74,10 +106,10 @@ const reconciliationResolveSchema = z.object({
 function apiError(
   res: Response,
   code: number,
-  message: string,
+  _message: string,
   traceId: string,
 ): Response {
-  const response: ApiResponse<null> = { success: false, code, message, data: null, trace_id: traceId };
+  const response: ApiResponse<null> = { success: false, code, message: safeApiErrorMessage(code), data: null, trace_id: traceId };
   return res.status(code).json(response);
 }
 
@@ -162,7 +194,7 @@ function toNumberAmount(amount: { toNumber: () => number } | number): number {
 }
 
 function isPaymentInfoStillUsable(order: Pick<PaymentOrderRecord, 'status' | 'paymentQrUrl' | 'expiresAt'>, now: Date): boolean {
-  if (order.status !== 'PENDING' || !order.paymentQrUrl || !order.expiresAt) return false;
+  if (order.status !== 'PENDING' || !order.expiresAt) return false;
   return order.expiresAt.getTime() > now.getTime();
 }
 
@@ -241,7 +273,7 @@ async function createPendingOrder(
     traceId: string;
   },
 ): Promise<PaymentOrderRecord> {
-  const config = loadSePayConfig();
+  const config = requireSePayConfig();
   const paymentCode = generatePaymentCode();
   const { course, userId, traceId } = params;
   const paymentInfo = buildSePayPaymentInfo(config, { orderCode: paymentCode, amount: Math.round(course.price) });
@@ -322,7 +354,7 @@ async function createPendingOrder(
 }
 
 function paymentInfoForOrder(order: PaymentOrderRecord) {
-  const base = buildSePayPaymentInfo(loadSePayConfig(), {
+  const base = buildSePayPaymentInfo(requireSePayConfig(), {
     orderCode: order.paymentCode,
     amount: toNumberAmount(order.amount),
   });
@@ -552,9 +584,9 @@ export class OrderController {
         return apiError(res, 503, CREATOR_PATH_PURCHASE_DISABLED_MESSAGE, traceId);
       }
       const quote = await this.issueCreatorPathQuote(userId, resolved.snapshot);
-      return res.status(200).json({ success: true, code: 200, message: quote.requiresRegistration ? 'Creator Path is ready for free registration' : 'Creator Path quote ready', data: quote, trace_id: traceId });
+      return res.status(200).json({ success: true, code: 200, message: quote.requiresRegistration ? 'Lộ trình Creator đã sẵn sàng để đăng ký miễn phí.' : 'Đã tạo báo giá lộ trình Creator.', data: quote, trace_id: traceId });
     } catch (error) {
-      logger.error({ err: error, pathId, userId, traceId }, 'Creator Path quote failed');
+      logger.error({ errorCode: 'CREATOR_PATH_QUOTE_FAILED', traceId }, 'Creator Path quote failed');
       return apiError(res, 503, 'Creator Path price or access could not be verified. Try again.', traceId);
     }
   }
@@ -582,7 +614,7 @@ export class OrderController {
           if (quotedOrder.status === 'PENDING' && isPaymentInfoStillUsable(quotedOrder, new Date())) {
             if (!isPricedCheckoutEnabled()) return apiError(res, 503, DEVELOPMENT_CHECKOUT_DISABLED_MESSAGE, traceId);
             const data = toCreatorPathOrderResult(quotedOrder);
-            return res.status(200).json({ success: true, code: 200, message: 'Creator Path order already ready for payment', data, trace_id: traceId });
+            return res.status(200).json({ success: true, code: 200, message: 'Đơn lộ trình Creator đã sẵn sàng thanh toán.', data, trace_id: traceId });
           }
           if (quotedOrder.status === 'COMPLETED') return apiError(res, 409, 'This Creator Path order has already been paid', traceId);
         }
@@ -601,13 +633,13 @@ export class OrderController {
       if (quoteChanged || quote.expiresAt.getTime() <= Date.now() || quote.orderId) {
         const refreshedQuote = await this.issueCreatorPathQuote(userId, current.snapshot);
         return res.status(409).json({
-          success: false, code: 409, message: quote.orderId ? 'This quote was already used; review the current price before continuing' : 'The Creator Path quote changed or expired; review the new price',
+          success: false, code: 409, message: 'Báo giá hoặc trạng thái lộ trình vừa thay đổi. Hãy xem lại mức giá mới trước khi tiếp tục.',
           data: { quote: refreshedQuote }, trace_id: traceId,
         });
       }
       if (current.snapshot.amount <= 0) return apiError(res, 409, 'This Creator Path should be registered through Learning without a payment order', traceId);
 
-      const config = loadSePayConfig();
+      const config = requireSePayConfig();
       const paymentCode = generatePaymentCode();
       const paymentInfo = buildSePayPaymentInfo(config, { orderCode: paymentCode, amount: current.snapshot.amount });
       const orderId = randomUUID();
@@ -723,14 +755,15 @@ export class OrderController {
       if (policyResult.kind === 'QUOTE_STALE') {
         const refreshed = await this.resolveCreatorPathQuote(pathId, userId, traceId);
         const nextQuote = refreshed.kind === 'FOUND' ? await this.issueCreatorPathQuote(userId, refreshed.snapshot) : null;
-        return res.status(409).json({ success: false, code: 409, message: 'Another checkout changed Creator Path ownership; review the updated price', data: { quote: nextQuote }, trace_id: traceId });
+        return res.status(409).json({ success: false, code: 409, message: 'Quyền sở hữu lộ trình vừa thay đổi. Hãy xem lại báo giá mới trước khi tiếp tục.', data: { quote: nextQuote }, trace_id: traceId });
       }
       const order = policyResult.order as PaymentOrderRecord;
       const result: CreateOrderResult = toCreatorPathOrderResult(order);
-      return res.status(policyResult.created ? 201 : 200).json({ success: true, code: policyResult.created ? 201 : 200, message: 'Creator Path order ready for payment', data: result, trace_id: traceId });
+      return res.status(policyResult.created ? 201 : 200).json({ success: true, code: policyResult.created ? 201 : 200, message: 'Đơn lộ trình Creator đã sẵn sàng thanh toán.', data: result, trace_id: traceId });
     } catch (error) {
-      logger.error({ err: error, pathId, quoteId, userId, traceId }, 'Creator Path order creation failed');
-      return apiError(res, 500, 'Creator Path order could not be created', traceId);
+      const configUnavailable = error instanceof SePayConfigurationUnavailableError;
+      logger.error({ errorCode: configUnavailable ? 'SEPAY_CONFIGURATION_UNAVAILABLE' : 'CREATOR_PATH_ORDER_CREATE_FAILED', traceId }, 'Creator Path order creation failed');
+      return apiError(res, configUnavailable ? 503 : 500, 'Creator Path order could not be created', traceId);
     }
   }
 
@@ -887,8 +920,9 @@ export class OrderController {
       };
       return res.status(response.code).json(response);
     } catch (err) {
-      logger.error({ err, courseId, userId }, 'createOrder error');
-      return apiError(res, 500, 'Internal server error', traceId);
+      const configUnavailable = err instanceof SePayConfigurationUnavailableError;
+      logger.error({ errorCode: configUnavailable ? 'SEPAY_CONFIGURATION_UNAVAILABLE' : 'ORDER_CREATE_FAILED', traceId }, 'Order creation failed');
+      return apiError(res, configUnavailable ? 503 : 500, 'Internal server error', traceId);
     }
   }
 
@@ -920,13 +954,13 @@ export class OrderController {
             creatorPathId: targetOrder.creatorPathId, paymentInfo: null,
             amount: toNumberAmount(targetOrder.amount), currency: targetOrder.currency,
           };
-          return res.status(200).json({ success: true, code: 200, message: 'Payment received; Creator Path access is synchronizing', data: result, trace_id: traceId });
+          return res.status(200).json({ success: true, code: 200, message: 'Đã nhận thanh toán; hệ thống đang mở quyền học lộ trình.', data: result, trace_id: traceId });
         }
         if (!isPricedCheckoutEnabled()) return apiError(res, 503, DEVELOPMENT_CHECKOUT_DISABLED_MESSAGE, traceId);
         const now = new Date();
         if (targetOrder.status === 'PENDING' && isPaymentInfoStillUsable(targetOrder, now)) {
           const result = toContinuePaymentResult(targetOrder);
-          return res.status(200).json({ success: true, code: 200, message: 'Creator Path payment instructions ready', data: result, trace_id: traceId });
+          return res.status(200).json({ success: true, code: 200, message: 'Thông tin thanh toán lộ trình Creator đã sẵn sàng.', data: result, trace_id: traceId });
         }
         if (targetOrder.status === 'PENDING') {
           await this.prisma.$transaction((tx) => expirePendingOrder(tx, targetOrder, traceId, now));
@@ -1053,14 +1087,15 @@ export class OrderController {
       const response: ApiResponse<ContinuePaymentResult> = {
         success: true,
         code: 200,
-        message: outcome.kind === 'LEARN' ? 'Course access is active' : 'Payment instructions ready',
+        message: outcome.kind === 'LEARN' ? 'Bạn đã có quyền truy cập khóa học.' : 'Thông tin thanh toán đã sẵn sàng.',
         data,
         trace_id: traceId,
       };
       return res.status(200).json(response);
     } catch (err) {
-      logger.error({ err, orderId: id, userId }, 'continuePayment error');
-      return apiError(res, 500, 'Internal server error', traceId);
+      const configUnavailable = err instanceof SePayConfigurationUnavailableError;
+      logger.error({ errorCode: configUnavailable ? 'SEPAY_CONFIGURATION_UNAVAILABLE' : 'CONTINUE_PAYMENT_FAILED', traceId }, 'Continue payment failed');
+      return apiError(res, configUnavailable ? 503 : 500, 'Internal server error', traceId);
     }
   }
 
@@ -1086,7 +1121,7 @@ export class OrderController {
       };
       return res.status(200).json(response);
     } catch (err) {
-      logger.error({ err, userId }, 'getMyOrders error');
+      logger.error({ errorCode: 'USER_ORDERS_UNAVAILABLE', traceId }, 'User orders unavailable');
       return apiError(res, 500, 'Internal server error', traceId);
     }
   }
@@ -1115,7 +1150,7 @@ export class OrderController {
       };
       return res.status(200).json(response);
     } catch (err) {
-      logger.error({ err, id }, 'getOrder error');
+      logger.error({ errorCode: 'ORDER_UNAVAILABLE', traceId }, 'Order unavailable');
       return apiError(res, 500, 'Internal server error', traceId);
     }
   }
@@ -1314,7 +1349,7 @@ export class OrderController {
       };
       return res.status(200).json(response);
     } catch (err) {
-      logger.error({ err }, 'getRevenueAnalytics error');
+      logger.error({ errorCode: 'REVENUE_ANALYTICS_UNAVAILABLE', traceId }, 'Revenue analytics unavailable');
       return apiError(res, 500, 'Internal server error', traceId);
     }
   }
@@ -1425,7 +1460,7 @@ export class OrderController {
       };
       return res.status(200).json(response);
     } catch (err) {
-      logger.error({ err }, 'getAdminRevenueAnalytics error');
+      logger.error({ errorCode: 'ADMIN_REVENUE_ANALYTICS_UNAVAILABLE', traceId }, 'Admin revenue analytics unavailable');
       return apiError(res, 500, 'Internal server error', traceId);
     }
   }
@@ -1495,7 +1530,7 @@ export class OrderController {
       };
       return res.status(200).json(response);
     } catch (err) {
-      logger.error({ err }, 'getAdminOrders error');
+      logger.error({ errorCode: 'ADMIN_ORDERS_UNAVAILABLE', traceId }, 'Admin orders unavailable');
       return apiError(res, 500, 'Internal server error', traceId);
     }
   }
@@ -1537,6 +1572,9 @@ export class OrderController {
             revenueSharePct: parsed.data.revenueSharePct,
             platformFeePct: parsed.data.platformFeePct,
             currency: parsed.data.currency,
+            earningHoldHours: parsed.data.earningHoldHours,
+            payoutMinimum: parsed.data.payoutMinimum,
+            payoutMaximum: parsed.data.payoutMaximum,
             effectiveFrom: parsed.data.effectiveFrom || now,
             reason: parsed.data.reason,
             actorId,
@@ -1545,7 +1583,7 @@ export class OrderController {
       });
       return res.status(201).json({ success: true, code: 201, message: 'Commercial policy created', data: policy, trace_id: traceId });
     } catch (err) {
-      logger.error({ err, traceId }, 'createCommercialPolicy failed');
+      logger.error({ errorCode: 'COMMERCIAL_POLICY_CREATE_FAILED', traceId }, 'Commercial policy creation failed');
       return apiError(res, 409, 'Commercial policy version already exists or is invalid', traceId);
     }
   }
@@ -1574,7 +1612,7 @@ export class OrderController {
         trace_id: traceId,
       });
     } catch (error) {
-      logger.error({ error, traceId }, 'listPaymentReconciliation failed');
+      logger.error({ errorCode: 'PAYMENT_RECONCILIATION_LIST_FAILED', traceId }, 'Payment reconciliation list failed');
       return apiError(res, 500, 'Payment reconciliation unavailable', traceId);
     }
   }
@@ -1628,7 +1666,7 @@ export class OrderController {
       });
       return res.status(201).json({ success: true, code: 201, message: 'Payment reconciliation item queued for review', data: { ...item, amount: item.amount.toNumber() }, trace_id: traceId });
     } catch (error) {
-      logger.error({ error, traceId }, 'importPaymentReconciliation failed');
+      logger.error({ errorCode: 'PAYMENT_RECONCILIATION_IMPORT_FAILED', traceId }, 'Payment reconciliation import failed');
       return apiError(res, 409, 'Payment reconciliation import conflicts with an existing provider transaction', traceId);
     }
   }
@@ -1651,7 +1689,7 @@ export class OrderController {
       await writeAuditLog({ actorId, actorRole: 'ADMIN', action: 'PAYMENT_RECONCILIATION_RESOLVED', resourceType: 'PAYMENT_RECONCILIATION', resourceId: id, targetLabel: item.providerTransactionId, payload: { resolution: parsed.data.resolution, reason: parsed.data.reason }, traceId });
       return res.status(200).json({ success: true, code: 200, message: 'Payment reconciliation item resolved without mutating order state', data: { ...resolved, amount: resolved.amount.toNumber() }, trace_id: traceId });
     } catch (error) {
-      logger.error({ error, id, traceId }, 'resolvePaymentReconciliation failed');
+      logger.error({ errorCode: 'PAYMENT_RECONCILIATION_RESOLVE_FAILED', traceId }, 'Payment reconciliation resolution failed');
       return apiError(res, 500, 'Payment reconciliation resolution failed', traceId);
     }
   }
@@ -1691,14 +1729,17 @@ export class OrderController {
           where: { orderId },
           select: {
             status: true,
-            payoutAllocation: { select: { payout: { select: { status: true } } } },
+            payoutAllocations: {
+              where: { status: { in: ['RESERVED', 'SETTLED'] } },
+              select: { status: true, payout: { select: { status: true } } },
+            },
           },
         });
-        const payoutStatus = earning?.payoutAllocation?.payout.status;
-        if (payoutStatus === 'PENDING' || payoutStatus === 'APPROVED') {
+        const payoutStatuses = earning?.payoutAllocations.map((allocation) => allocation.payout.status) ?? [];
+        if (payoutStatuses.some((status) => status === 'PENDING' || status === 'APPROVED')) {
           return { kind: 'PAYOUT_PENDING' as const };
         }
-        if (payoutStatus === 'PAID' || earning?.status === 'WITHDRAWN') {
+        if (payoutStatuses.includes('PAID') || earning?.status === 'WITHDRAWN') {
           return { kind: 'PAYOUT_SETTLED' as const };
         }
 
@@ -1780,7 +1821,7 @@ export class OrderController {
           trace_id: traceId,
       });
     } catch (err) {
-      logger.error({ err, orderId, traceId }, 'refundOrderAdmin error');
+      logger.error({ errorCode: 'REFUND_REQUEST_FAILED', traceId }, 'Refund request failed');
       return apiError(res, 500, 'Internal server error', traceId);
     }
   }
@@ -1821,13 +1862,16 @@ export class OrderController {
           where: { orderId: currentOrder.id },
           select: {
             status: true,
-            payoutAllocation: { select: { payout: { select: { status: true } } } },
+            payoutAllocations: {
+              where: { status: { in: ['RESERVED', 'SETTLED'] } },
+              select: { status: true, payout: { select: { status: true } } },
+            },
           },
         });
-        const payoutStatus = earning?.payoutAllocation?.payout.status;
-        if (payoutStatus === 'PENDING' || payoutStatus === 'APPROVED') return { kind: 'PAYOUT_PENDING' as const };
+        const payoutStatuses = earning?.payoutAllocations.map((allocation) => allocation.payout.status) ?? [];
+        if (payoutStatuses.some((status) => status === 'PENDING' || status === 'APPROVED')) return { kind: 'PAYOUT_PENDING' as const };
         if (earning?.status === 'REFUNDED') return { kind: 'PRECONDITION_FAILED' as const };
-        if (payoutStatus === 'PAID' || earning?.status === 'WITHDRAWN') {
+        if (payoutStatuses.includes('PAID') || earning?.status === 'WITHDRAWN') {
           return { kind: 'PAYOUT_SETTLED' as const };
         }
 
@@ -1902,7 +1946,7 @@ export class OrderController {
         trace_id: traceId,
       });
     } catch (err) {
-      logger.error({ err, refundId, traceId }, 'confirmRefund failed');
+      logger.error({ errorCode: 'REFUND_CONFIRM_FAILED', traceId }, 'Refund confirmation failed');
       return apiError(res, 409, 'Refund settlement reference is already used or confirmation failed', traceId);
     }
   }
@@ -1938,7 +1982,7 @@ export class OrderController {
       if (result.kind === 'PRECONDITION_FAILED') return apiError(res, 409, 'Order is not in a refundable completed state', traceId);
       return res.status(200).json({ success: true, code: 200, message: 'Refund marked failed and can be retried', data: result.refund, trace_id: traceId });
     } catch (err) {
-      logger.error({ err, refundId, traceId }, 'failRefund failed');
+      logger.error({ errorCode: 'REFUND_FAILURE_RECORD_FAILED', traceId }, 'Refund failure record failed');
       return apiError(res, 409, 'Refund cannot be marked failed', traceId);
     }
   }

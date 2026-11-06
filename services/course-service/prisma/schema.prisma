@@ -479,7 +479,7 @@ model TranscriptJob {
 // Enrollment signals tu learning-service (idempotent theo orderId)
 model EnrollmentSignal {
   id        String   @id @default(uuid())
-  orderId   String   @unique @map("order_id")
+  orderId   String   @map("order_id")
   userId    String   @map("user_id")
   courseId  String   @map("course_id")
   courseVersionId String? @map("course_version_id")
@@ -490,6 +490,7 @@ model EnrollmentSignal {
   @@index([courseId])
   @@index([userId])
   @@index([userId, courseId, courseVersionId])
+  @@unique([orderId, courseId])
   @@map("enrollment_signals")
 }
 

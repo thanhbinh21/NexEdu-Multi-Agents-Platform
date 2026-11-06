@@ -52,14 +52,18 @@ const authProofEnvSchema = z.object({
 
 // SePay bank transfer (payment-service)
 const paymentEnvSchema = z.object({
-  SEPAY_ACCOUNT_NUMBER: z.string().min(1, 'SEPAY_ACCOUNT_NUMBER is required'),
+  SEPAY_ACCOUNT_NUMBER: z.string().min(1).optional(),
   SEPAY_BANK_ACCOUNT: z.string().min(1).optional(),
-  SEPAY_BANK_NAME: z.string().min(1, 'SEPAY_BANK_NAME is required'),
-  SEPAY_ACCOUNT_NAME: z.string().min(1, 'SEPAY_ACCOUNT_NAME is required'),
-  SEPAY_WEBHOOK_SECRET: z.string().min(1, 'SEPAY_WEBHOOK_SECRET is required'),
+  SEPAY_BANK_NAME: z.string().min(1).optional(),
+  SEPAY_ACCOUNT_NAME: z.string().min(1).optional(),
+  SEPAY_WEBHOOK_MODE: z.enum(['test', 'live']).optional(),
+  SEPAY_TEST_WEBHOOK_SECRET: z.string().min(1).optional(),
+  SEPAY_WEBHOOK_SECRET: z.string().min(1).optional(),
   SEPAY_QR_TEMPLATE: z.string().min(1).optional(),
-  SEPAY_API_URL: z.string().url('SEPAY_API_URL must be valid URL'),
-  SEPAY_API_TOKEN: z.string().min(1, 'SEPAY_API_TOKEN is required'),
+  SEPAY_API_URL: z.string().url().optional(),
+  SEPAY_API_TOKEN: z.string().min(1).optional(),
+  SEPAY_SANDBOX_ACCOUNT: z.string().min(1).optional(),
+  SEPAY_SANDBOX_CONFIRMED: z.enum(['true', 'false']).optional(),
   SEPAY_VERIFY_TIMEOUT: z.string().min(1).optional(),
   PAYMENT_CURRENCY: z.string().default('VND'),
   PAYMENT_INSTRUCTOR_SHARE_RATIO: z
@@ -69,6 +73,16 @@ const paymentEnvSchema = z.object({
       return Number.isFinite(n) && n > 0 && n < 1;
     }, 'PAYMENT_INSTRUCTOR_SHARE_RATIO must be a number between 0 and 1')
     .default('0.7'),
+});
+
+const livePaymentProviderEnvSchema = z.object({
+  SEPAY_ACCOUNT_NUMBER: z.string().min(1),
+  SEPAY_BANK_NAME: z.string().min(1),
+  SEPAY_ACCOUNT_NAME: z.string().min(1),
+  SEPAY_WEBHOOK_MODE: z.literal('live').optional(),
+  SEPAY_WEBHOOK_SECRET: z.string().min(1),
+  SEPAY_API_URL: z.string().url(),
+  SEPAY_API_TOKEN: z.string().min(1),
 });
 
 // Service discovery noi bo (payment -> course de verify price)
@@ -196,14 +210,20 @@ export const validateCourseServiceEnv = () =>
     internalServiceEnvSchema,
   );
 
-export const validatePaymentServiceEnv = () =>
-  validateEnv(
+export const validatePaymentServiceEnv = () => {
+  const env = validateEnv(
     baseEnvSchema,
     databaseEnvSchema,
     kafkaEnvSchema,
     paymentEnvSchema,
     internalServiceEnvSchema,
   );
+
+  if (env.NODE_ENV !== 'development' && !livePaymentProviderEnvSchema.safeParse(process.env).success) {
+    throw new Error('Payment service requires a complete Live SePay configuration.');
+  }
+  return env;
+};
 
 // Media-service: Storage provider; service hiện không có cache consumer
 export const validateMediaServiceEnv = () =>

@@ -1,11 +1,12 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { scheduleTask } from '@/lib/schedule-task';
 import {
   ArrowDownToLine,
   Bell,
   CheckCircle2,
+  Clock,
   CreditCard,
   Loader2,
   RefreshCw,
@@ -47,10 +48,6 @@ function formatVND(value: number) {
   return `${Math.round(value).toLocaleString('vi-VN')} đ`;
 }
 
-function getErrorMessage(error: unknown) {
-  return error instanceof Error ? error.message : 'Có lỗi xảy ra. Vui lòng thử lại.';
-}
-
 function validateBankProfile(params: { bankAccount: string; bankName: string; accountHolder: string }) {
   const bankAccount = params.bankAccount.trim();
   if (!/^[0-9]{8,20}$/.test(bankAccount)) {
@@ -69,7 +66,7 @@ export default function InstructorChannelSettingsPage() {
   const [summary, setSummary] = useState<InstructorEarningsSummary | null>(null);
   const [earnings, setEarnings] = useState<InstructorEarningDto[] | null>(null);
   const [payouts, setPayouts] = useState<InstructorPayoutDto[] | null>(null);
-  const [payoutCapability, setPayoutCapability] = useState<{ enabled: boolean } | null>(null);
+  const [payoutCapability, setPayoutCapability] = useState<{ enabled: boolean; minimumAmount: number; maximumAmount: number } | null>(null);
   const [payoutProfileLoaded, setPayoutProfileLoaded] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -77,6 +74,7 @@ export default function InstructorChannelSettingsPage() {
   const [requestingPayout, setRequestingPayout] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [statusMessage, setStatusMessage] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const payoutIdempotencyKey = useRef<string | null>(null);
 
   const [bankAccount, setBankAccount] = useState('');
   const [bankName, setBankName] = useState('');
@@ -109,14 +107,14 @@ export default function InstructorChannelSettingsPage() {
         setSummary(summaryRes.data);
         setPayoutAmount(summaryRes.data.availableBalance > 0 ? String(Math.floor(summaryRes.data.availableBalance)) : '');
       } else {
-        failures.push(summaryRes.message || 'Không thể tải tổng thu nhập.');
+        failures.push('Không thể tải tổng thu nhập.');
       }
       if (earningsRes.success && earningsRes.data) setEarnings(earningsRes.data);
-      else failures.push(earningsRes.message || 'Không thể tải danh sách earning.');
+      else failures.push('Không thể tải danh sách doanh thu.');
       if (payoutsRes.success && payoutsRes.data) setPayouts(payoutsRes.data);
-      else failures.push(payoutsRes.message || 'Không thể tải lịch sử payout.');
+      else failures.push('Không thể tải lịch sử yêu cầu rút tiền.');
       if (capabilityRes.success && capabilityRes.data) setPayoutCapability(capabilityRes.data);
-      else failures.push(capabilityRes.message || 'Không thể xác minh payout capability.');
+      else failures.push('Không thể xác minh khả năng rút tiền.');
       if (profileRes.success) {
         setPayoutProfileLoaded(true);
         if (profileRes.data) {
@@ -125,7 +123,7 @@ export default function InstructorChannelSettingsPage() {
           setBankAccountMasked(profileRes.data.bankAccountMasked);
         }
       } else {
-        failures.push(profileRes.message || 'Không thể tải hồ sơ ngân hàng.');
+        failures.push('Không thể tải hồ sơ ngân hàng.');
       }
       setLoadError(failures.join(' '));
     } catch {
@@ -144,18 +142,20 @@ export default function InstructorChannelSettingsPage() {
     return scheduleTask(() => void loadData());
   }, []);
 
-  const hasPendingPayout = useMemo(() => (payouts ?? []).some((item) => item.status === 'PENDING'), [payouts]);
+  const hasPendingPayout = useMemo(() => (payouts ?? []).some((item) => ['PENDING', 'APPROVED'].includes(item.status)), [payouts]);
   const parsedPayoutAmount = Number(payoutAmount || 0);
   const recentEarnings = (earnings ?? []).slice(0, 5);
   const payoutBlockReason = useMemo(() => {
     if (!payoutCapability) return 'Chưa xác minh được khả năng rút tiền. Hãy thử tải lại trước khi gửi yêu cầu.';
-    if (!payoutCapability.enabled) return 'Tính năng tạo payout hiện chưa được bật trong pilot settlement.';
+    if (!payoutCapability.enabled) return 'Tính năng rút tiền hiện chưa khả dụng.';
     if (!summary || summary.availableBalance <= 0) return 'Chưa có số dư khả dụng để rút.';
     if (!payoutProfileLoaded) return 'Không thể xác minh hồ sơ ngân hàng. Tải lại trước khi gửi yêu cầu.';
     if (!bankAccountMasked) return 'Vui lòng lưu thông tin ngân hàng trước khi rút tiền.';
-    if (payouts === null) return 'Không thể xác minh yêu cầu payout đang chờ. Tải lại trước khi gửi yêu cầu mới.';
+    if (payouts === null) return 'Không thể xác minh yêu cầu rút tiền đang chờ. Tải lại trước khi gửi yêu cầu mới.';
     if (hasPendingPayout) return 'Bạn đang có một yêu cầu rút tiền chờ xử lý.';
-    if (!Number.isFinite(parsedPayoutAmount) || parsedPayoutAmount <= 0) return 'Nhập số tiền muốn rút lớn hơn 0.';
+    if (!Number.isFinite(parsedPayoutAmount) || !Number.isInteger(parsedPayoutAmount)) return 'Số tiền rút phải là số VND nguyên.';
+    if (parsedPayoutAmount < (payoutCapability?.minimumAmount ?? 50_000)) return `Số tiền rút tối thiểu là ${(payoutCapability?.minimumAmount ?? 50_000).toLocaleString('vi-VN')}đ.`;
+    if (parsedPayoutAmount > (payoutCapability?.maximumAmount ?? 10_000_000)) return `Số tiền rút tối đa là ${(payoutCapability?.maximumAmount ?? 10_000_000).toLocaleString('vi-VN')}đ.`;
     if (parsedPayoutAmount > summary.availableBalance) return 'Số tiền rút không được vượt quá số dư khả dụng.';
     return '';
   }, [bankAccountMasked, hasPendingPayout, parsedPayoutAmount, payoutCapability, payoutProfileLoaded, payouts, summary]);
@@ -187,12 +187,12 @@ export default function InstructorChannelSettingsPage() {
         setBankAccount('');
         setBankAccountMasked(result.data.bankAccountMasked);
       } else {
-        const message = result.message || 'Không thể lưu thông tin nhận thanh toán.';
+        const message = 'Không thể lưu thông tin nhận thanh toán. Hãy kiểm tra kết nối và thử lại.';
         setStatusMessage({ type: 'error', message });
         toast('error', 'Lưu thông tin thất bại', message);
       }
-    } catch (error) {
-      const message = getErrorMessage(error);
+    } catch {
+      const message = 'Không thể lưu thông tin nhận thanh toán. Hãy kiểm tra kết nối và thử lại.';
       setStatusMessage({ type: 'error', message });
       toast('error', 'Lưu thông tin thất bại', message);
     } finally {
@@ -205,20 +205,22 @@ export default function InstructorChannelSettingsPage() {
     setStatusMessage(null);
     setRequestingPayout(true);
     try {
-      const result = await createInstructorPayoutAction(parsedPayoutAmount);
+      payoutIdempotencyKey.current ??= crypto.randomUUID();
+      const result = await createInstructorPayoutAction(parsedPayoutAmount, payoutIdempotencyKey.current);
       if (result.success) {
+        payoutIdempotencyKey.current = null;
         setStatusMessage({ type: 'success', message: 'Đã tạo yêu cầu rút tiền. Admin sẽ xử lý và cập nhật trạng thái tại đây.' });
         toast('success', 'Đã tạo yêu cầu rút tiền');
         await loadData();
         return true;
       } else {
-        const message = result.message || 'Không thể tạo yêu cầu rút tiền.';
+        const message = 'Không thể tạo yêu cầu rút tiền. Kiểm tra số dư và trạng thái rồi thử lại.';
         setStatusMessage({ type: 'error', message });
         toast('error', 'Tạo yêu cầu rút tiền thất bại', message);
         return false;
       }
-    } catch (error) {
-      const message = getErrorMessage(error);
+    } catch {
+      const message = 'Không thể tạo yêu cầu rút tiền. Kiểm tra số dư và trạng thái rồi thử lại.';
       setStatusMessage({ type: 'error', message });
       toast('error', 'Tạo yêu cầu rút tiền thất bại', message);
       return false;
@@ -252,29 +254,43 @@ export default function InstructorChannelSettingsPage() {
         {statusMessage && <StatusMessage type={statusMessage.type} message={statusMessage.message} />}
         {loadError && <StatusMessage type="error" message={loadError} />}
 
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           <MetricCard
             label="Số dư khả dụng"
             value={loading ? '...' : (summary ? formatVND(summary.availableBalance) : '—')}
             hint={payoutCapability?.enabled === true
-              ? 'Payout đang bật; yêu cầu còn phụ thuộc số dư, hồ sơ và xử lý của admin.'
+              ? 'Tính năng rút tiền đang hoạt động; yêu cầu còn phụ thuộc số dư, hồ sơ và xử lý của quản trị viên.'
               : payoutCapability === null
                 ? 'Chưa xác minh được khả năng rút tiền.'
-                : 'Payout chưa được bật; số dư chưa thể rút qua sản phẩm.'}
+                : 'Tính năng rút tiền hiện chưa khả dụng.'}
             icon={<Wallet className="size-5" />}
             tone="success"
           />
           <MetricCard
+            label="Đang giữ"
+            value={loading ? '...' : (summary ? formatVND(summary.heldBalance) : '—')}
+            hint="Doanh thu mới sẽ khả dụng sau 7 ngày"
+            icon={<CreditCard className="size-5" />}
+            tone="warning"
+          />
+          <MetricCard
+            label="Đang rút"
+            value={loading ? '...' : (summary ? formatVND(summary.allocatedBalance) : '—')}
+            hint="Đã giữ cho yêu cầu đang xử lý"
+            icon={<ArrowDownToLine className="size-5" />}
+            tone="primary"
+          />
+          <MetricCard
             label="Đã rút"
             value={loading ? '...' : (summary ? formatVND(summary.withdrawnBalance) : '—')}
-            hint="Payout đã chi trả"
+            hint="Yêu cầu đã chi trả"
             icon={<ArrowDownToLine className="size-5" />}
             tone="default"
           />
           <MetricCard
             label="Tổng thu nhập"
             value={loading ? '...' : (summary ? formatVND(summary.totalEarned) : '—')}
-            hint="Net earning sau phí"
+            hint="Doanh thu thuần sau phí"
             icon={<ShieldCheck className="size-5" />}
             tone="primary"
           />
@@ -294,15 +310,15 @@ export default function InstructorChannelSettingsPage() {
               <CardTitle className="text-base font-bold text-foreground">Luồng thu nhập</CardTitle>
             </div>
             <CardDescription className="text-xs text-muted-foreground">
-              Mỗi đơn hàng hoàn tất sẽ tạo earning. Khi earning ở trạng thái khả dụng, bạn có thể gửi yêu cầu payout.
+              Doanh thu mới được giữ 7 ngày từ lúc thanh toán, sau đó chuyển sang khả dụng nếu đơn chưa hoàn tiền.
             </CardDescription>
           </CardHeader>
           <CardContent className="grid gap-3 pt-5 md:grid-cols-4">
             {[
               ['1', 'Đơn hàng hoàn tất', 'Học viên thanh toán thành công.'],
-              ['2', 'Ghi nhận earning', 'Tỷ lệ phí được lưu theo từng đơn và hiển thị trong chi tiết earning.'],
-              ['3', 'Số dư khả dụng', 'Khoản đủ điều kiện sẽ cộng vào balance.'],
-              ['4', 'Yêu cầu rút tiền', 'Admin duyệt, từ chối hoặc đánh dấu đã chi trả.'],
+              ['2', 'Ghi nhận doanh thu', 'Tỷ lệ phí được lưu theo từng đơn và hiển thị trong chi tiết khoản thu.'],
+              ['3', 'Số dư khả dụng', 'Khoản đủ điều kiện sẽ cộng vào số dư.'],
+              ['4', 'Yêu cầu rút tiền', 'Quản trị viên duyệt, từ chối hoặc xác nhận đã chi trả.'],
             ].map(([step, title, description]) => (
               <div key={step} className="glass-panel rounded-xl border-white/70 p-3.5">
                 <div className="mb-2 flex size-7 items-center justify-center rounded-full bg-primary/10 text-xs font-bold text-primary">{step}</div>
@@ -321,7 +337,7 @@ export default function InstructorChannelSettingsPage() {
                 <CardTitle className="text-base font-bold text-foreground">Thông tin nhận thanh toán</CardTitle>
               </div>
               <CardDescription className="text-xs text-muted-foreground">
-                Tài khoản ngân hàng được dùng khi admin xử lý payout. Số tài khoản đầy đủ chỉ gửi qua API khi bạn lưu.
+                Thông tin này được dùng để xử lý yêu cầu rút tiền. Số tài khoản trên lịch sử sẽ được che.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4 pt-5">
@@ -383,28 +399,28 @@ export default function InstructorChannelSettingsPage() {
             <CardHeader className="border-b border-white/50 pb-4">
               <div className="flex items-center gap-2">
                 <ArrowDownToLine className="size-4 text-primary" />
-                <CardTitle className="text-base font-bold text-foreground">Payout capability</CardTitle>
+              <CardTitle className="text-base font-bold text-foreground">Yêu cầu rút tiền</CardTitle>
               </div>
               <CardDescription className="text-xs text-muted-foreground">
-                Earnings trong pilot là read-only; payout chỉ khả dụng khi capability được bật.
+                Mỗi yêu cầu từ {(payoutCapability?.minimumAmount ?? 50_000).toLocaleString('vi-VN')}đ đến {(payoutCapability?.maximumAmount ?? 10_000_000).toLocaleString('vi-VN')}đ. Có thể rút một phần số dư khả dụng.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4 pt-5">
               {payoutCapability?.enabled !== true ? (
                 <div className="rounded-xl border border-amber-300/70 bg-amber-50/60 p-4 text-sm text-amber-900">
                   <p className="font-bold">
-                    {loading ? 'Đang kiểm tra payout capability' : payoutCapability === null ? 'Không kiểm tra được payout capability' : 'Payout chưa khả dụng trong pilot'}
+                    {loading ? 'Đang kiểm tra khả năng rút tiền' : payoutCapability === null ? 'Không kiểm tra được khả năng rút tiền' : 'Rút tiền hiện chưa khả dụng'}
                   </p>
                   <p className="mt-1 text-xs">
                     {payoutCapability === null
-                      ? 'Trạng thái rút tiền chưa được xác minh. Hãy thử tải lại trước khi dựa vào số dư.'
-                      : 'Earnings vẫn được ghi nhận. Tính năng tạo payout chỉ khả dụng sau khi capability được bật.'}
+                      ? 'Trạng thái rút tiền chưa được xác minh. Hãy thử tải lại trước khi gửi yêu cầu.'
+                      : 'Doanh thu vẫn được ghi nhận. Hiện chưa thể gửi yêu cầu rút tiền.'}
                   </p>
                 </div>
               ) : (
                 <>
               <div className="glass-panel rounded-xl border-white/70 p-4">
-                <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-muted-foreground">Tối đa có thể rút</p>
+                <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-muted-foreground">Số dư khả dụng</p>
                 <p className="text-2xl font-bold text-emerald-600">{summary ? formatVND(summary.availableBalance) : '...'}</p>
               </div>
               <div className="space-y-2">
@@ -412,7 +428,9 @@ export default function InstructorChannelSettingsPage() {
                 <Input
                   id="payout-amount"
                   type="number"
-                  min={0}
+                  min={payoutCapability?.minimumAmount ?? 50_000}
+                  step={1}
+                  inputMode="numeric"
                   max={summary?.availableBalance ?? 0}
                   value={payoutAmount}
                   onChange={(event) => setPayoutAmount(event.target.value)}
@@ -442,19 +460,19 @@ export default function InstructorChannelSettingsPage() {
                 <Wallet className="size-4 text-primary" />
                 <CardTitle className="text-base font-bold text-foreground">Lịch sử rút tiền</CardTitle>
               </div>
-              <CardDescription className="text-xs text-muted-foreground">Nếu yêu cầu bị từ chối, lý do từ admin sẽ hiển thị ngay dưới giao dịch.</CardDescription>
+              <CardDescription className="text-xs text-muted-foreground">Nếu yêu cầu bị từ chối, lý do từ quản trị viên sẽ hiển thị ngay dưới giao dịch.</CardDescription>
             </CardHeader>
             <CardContent className="pt-5">
               {loading ? (
-                <LoadingState title="Đang tải lịch sử payout..." />
+                <LoadingState title="Đang tải lịch sử yêu cầu rút tiền..." />
               ) : payouts === null ? (
-                <p role="status" className="text-sm text-muted-foreground">Không tải được lịch sử payout. Làm mới trang để thử lại.</p>
+                <p role="status" className="text-sm text-muted-foreground">Không tải được lịch sử yêu cầu rút tiền. Làm mới trang để thử lại.</p>
               ) : payouts.length === 0 ? (
                 <EmptyState
                   icon={Wallet}
                   compact
                   title="Chưa có yêu cầu rút tiền"
-                  description="Khi có số dư khả dụng, hãy gửi payout để admin xử lý."
+                  description="Khi có số dư khả dụng, hãy gửi yêu cầu rút tiền để quản trị viên xử lý."
                 />
               ) : (
                 <div className="overflow-hidden rounded-xl border border-white/70">
@@ -489,19 +507,19 @@ export default function InstructorChannelSettingsPage() {
 
           <Card className="glass-panel rounded-2xl border-white/70">
             <CardHeader className="border-b border-white/50 pb-4">
-              <CardTitle className="text-base font-bold text-foreground">Earning gần đây</CardTitle>
-              <CardDescription className="text-xs text-muted-foreground">Danh sách khoản thu net từ các đơn hàng đã hoàn tất.</CardDescription>
+              <CardTitle className="text-base font-bold text-foreground">Khoản thu gần đây</CardTitle>
+              <CardDescription className="text-xs text-muted-foreground">Danh sách doanh thu thuần từ các đơn hàng đã hoàn tất.</CardDescription>
             </CardHeader>
             <CardContent className="space-y-3 pt-5">
               {loading ? (
-                <LoadingState title="Đang tải earning..." />
+                <LoadingState title="Đang tải khoản thu..." />
               ) : earnings === null ? (
-                <p role="status" className="text-sm text-muted-foreground">Không tải được earning. Làm mới trang để thử lại.</p>
+                <p role="status" className="text-sm text-muted-foreground">Không tải được khoản thu. Làm mới trang để thử lại.</p>
               ) : recentEarnings.length === 0 ? (
                 <EmptyState
                   icon={ShieldCheck}
                   compact
-                  title="Chưa có earning nào"
+                  title="Chưa có khoản thu nào"
                   description="Khi học viên thanh toán khóa học của bạn, khoản thu sẽ xuất hiện tại đây."
                 />
               ) : (
@@ -516,7 +534,12 @@ export default function InstructorChannelSettingsPage() {
                     </p>
                     {earning.orderStatus === 'REFUNDED' && earning.status === 'WITHDRAWN' && (
                       <p role="status" className="mt-2 text-xs font-semibold text-amber-800">
-                        Đơn đã hoàn tiền sau payout. Số tiền đã trả chưa được tự trừ và cần đối soát riêng.
+                        Đơn đã được hoàn tiền sau khi đã chi trả. Số tiền đã chuyển chưa được tự trừ và cần được kiểm tra riêng.
+                      </p>
+                    )}
+                    {earning.status === 'HELD' && earning.availableAt && (
+                      <p className="mt-2 text-xs font-semibold text-amber-800">
+                        Khoản thu đang được giữ đến {new Date(earning.availableAt).toLocaleDateString('vi-VN')}.
                       </p>
                     )}
                   </div>
@@ -530,10 +553,10 @@ export default function InstructorChannelSettingsPage() {
           <CardHeader>
             <div className="flex items-center gap-2">
               <Bell className="size-4 text-primary" />
-              <CardTitle className="text-base font-bold text-foreground">Thông báo payout</CardTitle>
+              <CardTitle className="text-base font-bold text-foreground">Thông báo rút tiền</CardTitle>
             </div>
             <CardDescription className="text-xs text-muted-foreground">
-              Khi admin duyệt, từ chối hoặc đánh dấu đã chi trả payout, thông báo sẽ xuất hiện trong chuông thông báo và trạng thái trên trang này sẽ cập nhật sau khi làm mới.
+              Khi quản trị viên duyệt, từ chối hoặc xác nhận đã chuyển khoản, thông báo sẽ xuất hiện trong chuông và trạng thái tại đây sẽ cập nhật sau khi làm mới.
             </CardDescription>
           </CardHeader>
         </Card>
@@ -544,7 +567,7 @@ export default function InstructorChannelSettingsPage() {
         onClose={() => setConfirmOpen(false)}
         onConfirm={requestPayout}
         title="Gửi yêu cầu rút tiền?"
-        message={`Bạn sẽ gửi yêu cầu rút ${formatVND(parsedPayoutAmount)} về tài khoản ${bankAccountMasked}. Trong thời gian chờ xử lý, bạn không thể tạo thêm yêu cầu payout mới.`}
+        message={`Bạn sẽ gửi yêu cầu rút ${formatVND(parsedPayoutAmount)} về tài khoản ${bankAccountMasked}. Trong thời gian chờ xử lý, bạn không thể tạo thêm yêu cầu rút tiền mới.`}
         confirmLabel="Gửi yêu cầu"
         loadingLabel="Đang gửi..."
         loading={requestingPayout}

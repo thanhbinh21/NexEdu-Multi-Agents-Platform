@@ -97,6 +97,8 @@ export function startKafkaConsumers(): Promise<void> {
       const topics: KafkaTopic[] = [
         TOPICS.ENROLLMENT_CREATED,
         TOPICS.ENROLLMENT_CREATED_RETRY_5S,
+        TOPICS.ENROLLMENT_CREATED_RETRY_30S,
+        TOPICS.ENROLLMENT_CREATED_RETRY_30S_2,
         TOPICS.ENROLLMENT_CREATED_RETRY_1M,
       ];
 
@@ -107,7 +109,7 @@ export function startKafkaConsumers(): Promise<void> {
           schema: EnrollmentCreatedSchema,
           retry: ENROLLMENT_CREATED_RETRY,
           handler: handleEnrollmentCreatedEvent,
-          onError: (err) => logger.error({ err, topic }, '[course-service] Enrollment signal consumer failed'),
+          onError: () => logger.error({ errorCode: 'KAFKA_CONSUMER_HANDLER_FAILED', topic }, '[course-service] Enrollment signal consumer failed'),
         })),
         partitionsConsumedConcurrently: topics.length,
       });

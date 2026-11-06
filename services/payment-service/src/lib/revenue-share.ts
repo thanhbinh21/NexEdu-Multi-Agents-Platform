@@ -18,9 +18,12 @@ export function calculateRevenueSplit(
   shareRatio = getInstructorRevenueShareRatio(),
 ): { gross: number; netAmount: number; platformFee: number; revenueSharePct: number; platformFeePct: number } {
   const gross = typeof grossAmount === 'number' ? grossAmount : grossAmount.toNumber();
+  if (!Number.isSafeInteger(gross) || gross < 0) {
+    throw new Error('VND_GROSS_AMOUNT_MUST_BE_A_SAFE_INTEGER');
+  }
   const revenueSharePct = Number(shareRatio.toFixed(4));
   const platformFeePct = Number((1 - revenueSharePct).toFixed(4));
-  const netAmount = Number((gross * revenueSharePct).toFixed(2));
-  const platformFee = Number((gross - netAmount).toFixed(2));
+  const netAmount = Math.floor(gross * revenueSharePct + 0.5);
+  const platformFee = gross - netAmount;
   return { gross, netAmount, platformFee, revenueSharePct, platformFeePct };
 }

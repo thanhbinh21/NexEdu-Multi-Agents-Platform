@@ -39,6 +39,34 @@ export interface AdminCommercialPolicyDto {
   currency: string;
   effectiveFrom: string;
   effectiveTo?: string | null;
+  earningHoldHours: number;
+  payoutMinimum: number;
+  payoutMaximum: number;
+  reason?: string;
+}
+
+export async function createAdminCommercialPolicyAction(input: {
+  version: string;
+  creatorSharePct: number;
+  earningHoldHours: number;
+  payoutMinimum: number;
+  payoutMaximum: number;
+  reason: string;
+}): Promise<ApiResponse<AdminCommercialPolicyDto>> {
+  return callApi<AdminCommercialPolicyDto>('/payment/api/admin/commercial-policy', {
+    method: 'POST',
+    body: JSON.stringify({
+      version: input.version,
+      revenueSharePct: input.creatorSharePct / 100,
+      platformFeePct: (100 - input.creatorSharePct) / 100,
+      currency: 'VND',
+      earningHoldHours: input.earningHoldHours,
+      payoutMinimum: input.payoutMinimum,
+      payoutMaximum: input.payoutMaximum,
+      reason: input.reason,
+      effectiveFrom: new Date().toISOString(),
+    }),
+  }, true);
 }
 
 export async function getAdminCommercialPolicyAction(): Promise<ApiResponse<AdminCommercialPolicyDto | null>> {

@@ -28,6 +28,7 @@ const ALLOWED_INTERNAL_TYPES = new Set([
   'CREATOR_CREDENTIAL',
   'CREATOR_PATH_SUBMITTED',
   'EARNING_AVAILABLE',
+  'EARNING_HELD',
   'PAYOUT_UPDATED',
   'SUPPORT_CASE_UPDATED',
   'MODERATION_DECISION',
@@ -38,6 +39,7 @@ const DURABLE_TYPES = new Set([
   'CREATOR_CREDENTIAL',
   'CREATOR_PATH_SUBMITTED',
   'EARNING_AVAILABLE',
+  'EARNING_HELD',
   'PAYOUT_UPDATED',
   'SUPPORT_CASE_UPDATED',
   'MODERATION_DECISION',
@@ -306,6 +308,34 @@ export class NotificationController {
       logger.error({ errorCode: invalid ? (error as NotificationReplayError).code : 'NOTIFICATION_REPLAY_FAILED', traceId, topic: replay.topic }, 'Internal Notification Service DLQ replay failed');
       res.status(code).json({ success: false, code, message: invalid ? 'Sự kiện cần phát lại chưa hợp lệ.' : 'Chưa thể phát lại sự kiện lúc này.',
         data: { reason: invalid ? (error as NotificationReplayError).code : 'REPLAY_FAILED' }, trace_id: traceId });
+    }
+  }
+
+  @Post('internal/dlq/verify')
+  @UseGuards(InternalGuard)
+  @InternalScopes('dlq:replay')
+  async verifyDlqEvent(@Req() req: Request, @Res() res: Response): Promise<void> {
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const body = req.body as { consumerId?: unknown; topic?: unknown; eventId?: unknown };
+    if (body?.consumerId !== 'notification-service.events.v1'
+      || typeof body.topic !== 'string' || typeof body.eventId !== 'string') {
+      res.status(400).json({ success: false, code: 400, message: 'Thông tin sự kiện cần kiểm tra chưa hợp lệ.', data: null, trace_id: traceId } satisfies ApiResponse<null>);
+      return;
+    }
+    try {
+      const result = await this.events.verifyDeadLetter(body.topic, body.eventId);
+      res.status(200).json({ success: true, code: 200, message: 'Đã kiểm tra kết quả xử lý thông báo.', data: result, trace_id: traceId } satisfies ApiResponse<typeof result>);
+    } catch (error) {
+      const invalid = error instanceof NotificationReplayError;
+      const code = invalid ? 400 : 503;
+      logger.warn({ errorCode: invalid ? error.code : 'NOTIFICATION_REPLAY_VERIFICATION_FAILED', traceId }, 'Internal Notification Service DLQ verification failed');
+      res.status(code).json({
+        success: false,
+        code,
+        message: invalid ? 'Sự kiện chưa được đăng ký xử lý.' : 'Chưa kiểm tra được kết quả xử lý. Hãy thử lại sau.',
+        data: null,
+        trace_id: traceId,
+      } satisfies ApiResponse<null>);
     }
   }
 

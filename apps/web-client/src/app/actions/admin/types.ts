@@ -68,11 +68,12 @@ export interface AdminCourseStatsDto {
 export interface AdminFailedEventDto {
   id: string;
   topic: string;
+  consumerId: string;
+  eventId: string;
+  traceId: string | null;
   status: string;
-  retryCount?: number;
-  error?: string | null;
-  errorMessage?: string | null;
-  payload?: unknown;
+  retryCount: number;
+  errorCode: string;
   createdAt: string;
 }
 
@@ -101,6 +102,12 @@ export interface AdminPayoutDto {
   status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'PAID';
   adminNote?: string | null;
   processedAt?: string | null;
+  settledAt?: string | null;
+  transferStartedAt?: string | null;
+  attemptCount?: number;
+  lastAttemptId?: string | null;
+  lastAttemptStatus?: string | null;
+  lastAttemptNumber?: number | null;
   createdAt: string;
   updatedAt?: string;
 }

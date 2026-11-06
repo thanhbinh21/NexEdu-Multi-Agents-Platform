@@ -5,23 +5,43 @@ import {
   PaymentOrderRefundedSchema,
   CreatorPathOrderCompletedSchema,
   CreatorPathOrderRefundedSchema,
+  PaymentEarningHeldSchema,
+  PaymentEarningAvailableSchema,
+  PayoutRequestedSchema,
+  PayoutStatusChangedSchema,
   TOPICS,
   type PaymentOrderCompletedEvent,
   type PaymentOrderRefundedEvent,
   type CreatorPathOrderCompletedEvent,
   type CreatorPathOrderRefundedEvent,
+  type PaymentEarningHeldEvent,
+  type PaymentEarningAvailableEvent,
+  type PayoutRequestedEvent,
+  type PayoutStatusChangedEvent,
 } from '@lms/kafka-client';
 import { logger } from '@lms/logger';
 import prisma from './prisma.js';
 import type { Prisma } from '../generated/prisma/index.js';
 
-const MAX_ATTEMPTS = Number(process.env.OUTBOX_MAX_ATTEMPTS || 10);
+const MAX_ATTEMPTS = 3;
 const POLL_INTERVAL_MS = Number(process.env.OUTBOX_POLL_INTERVAL_MS || 5_000);
 const BATCH_SIZE = Number(process.env.OUTBOX_BATCH_SIZE || 20);
 const CLAIM_LEASE_MS = 60_000;
 const TERMINAL_RETRY_AT = new Date('9999-12-31T00:00:00.000Z');
 
 type PaymentOutboxTx = Pick<typeof prisma, 'outboxEvent'>;
+type FinanceNotificationTopic = typeof TOPICS.PAYMENT_EARNING_HELD
+  | typeof TOPICS.PAYMENT_EARNING_AVAILABLE
+  | typeof TOPICS.PAYOUT_REQUESTED
+  | typeof TOPICS.PAYOUT_STATUS_CHANGED;
+type FinanceNotificationEvent = PaymentEarningHeldEvent | PaymentEarningAvailableEvent | PayoutRequestedEvent | PayoutStatusChangedEvent;
+
+const financeNotificationTopics = new Set<string>([
+  TOPICS.PAYMENT_EARNING_HELD,
+  TOPICS.PAYMENT_EARNING_AVAILABLE,
+  TOPICS.PAYOUT_REQUESTED,
+  TOPICS.PAYOUT_STATUS_CHANGED,
+]);
 
 function validatePaymentOutboxPayload(topic: string, payload: unknown) {
   const schema = topic === TOPICS.PAYMENT_ORDER_COMPLETED
@@ -30,9 +50,17 @@ function validatePaymentOutboxPayload(topic: string, payload: unknown) {
       ? PaymentOrderRefundedSchema
       : topic === TOPICS.CREATOR_PATH_ORDER_COMPLETED
         ? CreatorPathOrderCompletedSchema
-        : topic === TOPICS.CREATOR_PATH_ORDER_REFUNDED
-          ? CreatorPathOrderRefundedSchema
-      : null;
+      : topic === TOPICS.CREATOR_PATH_ORDER_REFUNDED
+        ? CreatorPathOrderRefundedSchema
+        : topic === TOPICS.PAYMENT_EARNING_HELD
+          ? PaymentEarningHeldSchema
+          : topic === TOPICS.PAYMENT_EARNING_AVAILABLE
+            ? PaymentEarningAvailableSchema
+            : topic === TOPICS.PAYOUT_REQUESTED
+              ? PayoutRequestedSchema
+              : topic === TOPICS.PAYOUT_STATUS_CHANGED
+                ? PayoutStatusChangedSchema
+                : null;
   if (!schema) return { success: false as const, reason: `unsupported topic ${topic}` };
   const parsed = schema.safeParse(payload);
   if (!parsed.success) {
@@ -42,29 +70,45 @@ function validatePaymentOutboxPayload(topic: string, payload: unknown) {
   return { success: true as const, data: parsed.data };
 }
 
-function isUuid(value: string): boolean {
-  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+function getOutboxEventKey(topic: string, payload: Record<string, unknown>): string | null {
+  if (topic === TOPICS.PAYMENT_ORDER_COMPLETED || topic === TOPICS.PAYMENT_ORDER_REFUNDED
+    || topic === TOPICS.CREATOR_PATH_ORDER_COMPLETED || topic === TOPICS.CREATOR_PATH_ORDER_REFUNDED) {
+    return typeof payload.order_id === 'string' ? payload.order_id : null;
+  }
+  if (topic === TOPICS.PAYMENT_EARNING_HELD || topic === TOPICS.PAYMENT_EARNING_AVAILABLE) {
+    return typeof payload.earning_id === 'string' ? payload.earning_id : null;
+  }
+  if (financeNotificationTopics.has(topic)) return typeof payload.payout_id === 'string' ? payload.payout_id : null;
+  return null;
 }
 
-function terminalPayloadError(reason: string): string {
-  return `INVALID_EVENT_PAYLOAD: ${reason}`;
+function getOutboxDedupeKey(topic: string, payload: Record<string, unknown>): string | null {
+  const eventKey = getOutboxEventKey(topic, payload);
+  if (!eventKey) return null;
+  return topic === TOPICS.PAYOUT_STATUS_CHANGED && typeof payload.status === 'string'
+    ? `${topic}:${eventKey}:${payload.status}`
+    : `${topic}:${eventKey}`;
+}
+
+function isUuid(value: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 }
 
 let outboxTimer: NodeJS.Timeout | null = null;
 let isPublishing = false;
 let producerPromise: ReturnType<typeof createProducer> | null = null;
 
-function logProducerReconnectScheduled(reason: 'connect_failed' | 'publish_failed', err: unknown): void {
+function logProducerReconnectScheduled(reason: 'connect_failed' | 'publish_failed'): void {
   logger.warn(
-    { err, event: 'kafka.producer.reconnect_scheduled', reason },
+    { errorCode: reason === 'connect_failed' ? 'KAFKA_CONNECT_FAILED' : 'KAFKA_PUBLISH_FAILED', event: 'kafka.producer.reconnect_scheduled', reason },
     'Payment outbox Kafka producer reconnect scheduled',
   );
 }
 
-function resetProducerAfterPublishFailure(err: unknown): void {
+function resetProducerAfterPublishFailure(): void {
   const pendingProducer = producerPromise;
   producerPromise = null;
-  logProducerReconnectScheduled('publish_failed', err);
+  logProducerReconnectScheduled('publish_failed');
 
   if (pendingProducer) {
     void pendingProducer
@@ -75,11 +119,11 @@ function resetProducerAfterPublishFailure(err: unknown): void {
 
 function getProducer() {
   if (!producerPromise) {
-    producerPromise = createProducer().catch((err) => {
+    producerPromise = createProducer().catch(() => {
       // Cho phep tick sau ket noi lai khi Kafka tam thoi unavailable.
       producerPromise = null;
-      logProducerReconnectScheduled('connect_failed', err);
-      throw err;
+      logProducerReconnectScheduled('connect_failed');
+      throw new Error('KAFKA_CONNECT_FAILED');
     });
   }
   return producerPromise;
@@ -195,9 +239,38 @@ export async function enqueueCreatorPathOrderRefundedOutbox(
   return { id: outbox.id, created: true };
 }
 
+export async function enqueueFinanceNotificationOutbox(
+  tx: PaymentOutboxTx,
+  topic: FinanceNotificationTopic,
+  data: FinanceNotificationEvent,
+  traceId?: string,
+): Promise<{ id: string; created: boolean }> {
+  const validation = validatePaymentOutboxPayload(topic, data);
+  if (!validation.success) throw new Error('INVALID_EVENT_PAYLOAD');
+  const payload = validation.data as unknown as Record<string, unknown>;
+  const eventKey = getOutboxEventKey(topic, payload);
+  const dedupeKey = getOutboxDedupeKey(topic, payload);
+  if (!eventKey || !dedupeKey) throw new Error('INVALID_EVENT_PAYLOAD');
+  const existing = await tx.outboxEvent.findUnique({ where: { dedupeKey }, select: { id: true } });
+  if (existing) return { id: existing.id, created: false };
+  const outbox = await tx.outboxEvent.upsert({
+    where: { dedupeKey },
+    create: {
+      topic,
+      eventKey,
+      dedupeKey,
+      payload: payload as Prisma.InputJsonValue,
+      traceId,
+    },
+    update: {},
+    select: { id: true },
+  });
+  return { id: outbox.id, created: true };
+}
+
 function getNextAttemptAt(retryCount: number): Date {
-  const delayMs = Math.min(60_000, 5_000 * Math.max(1, 2 ** retryCount));
-  return new Date(Date.now() + delayMs);
+  void retryCount;
+  return new Date(Date.now() + 30_000);
 }
 
 async function publishOutboxBatch(): Promise<void> {
@@ -233,26 +306,22 @@ async function publishOutboxBatch(): Promise<void> {
       if (claimed.count !== 1) continue;
 
       const validation = validatePaymentOutboxPayload(event.topic, event.payload);
+      const eventData = validation.success ? validation.data as unknown as Record<string, unknown> : null;
+      const expectedEventKey = eventData ? getOutboxEventKey(event.topic, eventData) : null;
+      const expectedDedupeKey = eventData ? getOutboxDedupeKey(event.topic, eventData) : null;
       const invalidIdentity = validation.success
-        && (event.eventKey !== validation.data.order_id || event.dedupeKey !== `${event.topic}:${validation.data.order_id}`);
+        && (event.eventKey !== expectedEventKey || event.dedupeKey !== expectedDedupeKey);
       if (!validation.success || !isUuid(event.id) || invalidIdentity) {
-        const reason = !isUuid(event.id)
-          ? 'outbox event id is not a UUID'
-          : invalidIdentity
-            ? 'outbox event key or dedupe key does not match payload order_id'
-            : validation.success
-              ? 'outbox payload identity is invalid'
-              : validation.reason;
         await prisma.outboxEvent.update({
           where: { id: event.id },
           data: {
             status: 'FAILED',
             retryCount: MAX_ATTEMPTS,
             nextAttemptAt: TERMINAL_RETRY_AT,
-            lastError: terminalPayloadError(reason),
+            lastError: 'INVALID_EVENT_PAYLOAD',
           },
         });
-        logger.error({ event: 'outbox.invalid_payload', outboxId: event.id, topic: event.topic, reason }, 'Payment outbox event rejected before publish');
+        logger.error({ errorCode: 'INVALID_EVENT_PAYLOAD', event: 'outbox.invalid_payload', outboxId: event.id, topic: event.topic }, 'Payment outbox event rejected before publish');
         continue;
       }
 
@@ -289,11 +358,18 @@ async function publishOutboxBatch(): Promise<void> {
             validation.data as CreatorPathOrderCompletedEvent,
             { traceId: event.traceId || undefined, key: event.eventKey || undefined, eventId: event.id },
           );
-        } else {
+        } else if (event.topic === TOPICS.CREATOR_PATH_ORDER_REFUNDED) {
           await publishEvent(
             producer,
             TOPICS.CREATOR_PATH_ORDER_REFUNDED,
             validation.data as CreatorPathOrderRefundedEvent,
+            { traceId: event.traceId || undefined, key: event.eventKey || undefined, eventId: event.id },
+          );
+        } else {
+          await publishEvent(
+            producer,
+            event.topic as FinanceNotificationTopic,
+            validation.data as FinanceNotificationEvent,
             { traceId: event.traceId || undefined, key: event.eventKey || undefined, eventId: event.id },
           );
         }
@@ -307,9 +383,9 @@ async function publishOutboxBatch(): Promise<void> {
           },
         });
         logger.info({ event: 'outbox.published', outboxId: event.id, topic: event.topic }, 'Payment outbox event published');
-      } catch (err) {
+      } catch {
         if (publishAttempted) {
-          resetProducerAfterPublishFailure(err);
+          resetProducerAfterPublishFailure();
         }
         const nextRetryCount = event.retryCount + 1;
         const retryLimitReached = nextRetryCount >= MAX_ATTEMPTS;
@@ -319,10 +395,10 @@ async function publishOutboxBatch(): Promise<void> {
             status: retryLimitReached ? 'FAILED' : 'PENDING',
             retryCount: nextRetryCount,
             nextAttemptAt: getNextAttemptAt(nextRetryCount),
-            lastError: err instanceof Error ? err.message : String(err),
+            lastError: 'OUTBOX_PUBLISH_FAILED',
           },
         });
-        logger.error({ err, event: 'outbox.publish_failed', outboxId: event.id, topic: event.topic }, 'Payment outbox publish failed');
+        logger.error({ errorCode: 'OUTBOX_PUBLISH_FAILED', event: 'outbox.publish_failed', outboxId: event.id, topic: event.topic }, 'Payment outbox publish failed');
         if (publishAttempted) return;
       }
     }
@@ -342,8 +418,8 @@ export async function startPaymentOutboxWorker(): Promise<void> {
   await publishOutboxBatch();
 
   outboxTimer = setInterval(() => {
-    publishOutboxBatch().catch((err) =>
-      logger.error({ err, event: 'outbox.worker_tick_failed' }, 'Payment outbox worker tick failed'),
+    publishOutboxBatch().catch(() =>
+      logger.error({ errorCode: 'OUTBOX_WORKER_TICK_FAILED', event: 'outbox.worker_tick_failed' }, 'Payment outbox worker tick failed'),
     );
   }, POLL_INTERVAL_MS);
 
@@ -355,6 +431,7 @@ export async function requeuePaymentOutbox(
   actorId: string,
   reason: string,
 ): Promise<{ id: string; status: string; topic: string }> {
+  void actorId;
   const event = await prisma.outboxEvent.findUnique({ where: { id: outboxId } });
   if (!event) throw new Error('OUTBOX_NOT_FOUND');
   if (event.status !== 'FAILED') throw new Error('OUTBOX_NOT_FAILED');
@@ -362,13 +439,27 @@ export async function requeuePaymentOutbox(
 
   const parsed = validatePaymentOutboxPayload(event.topic, event.payload);
   if (!parsed.success) throw new Error('OUTBOX_PAYLOAD_INVALID');
-  const order = await prisma.order.findUnique({ where: { id: parsed.data.order_id }, select: { status: true } });
-  const expectedStatus = event.topic === TOPICS.PAYMENT_ORDER_COMPLETED ? 'COMPLETED' : 'REFUNDED';
-  if (order?.status !== expectedStatus) throw new Error('OUTBOX_DOMAIN_PRECONDITION_FAILED');
+  const data = parsed.data as unknown as Record<string, unknown>;
+  if (!financeNotificationTopics.has(event.topic)) {
+    const orderId = getOutboxEventKey(event.topic, data);
+    if (!orderId) throw new Error('OUTBOX_PAYLOAD_INVALID');
+    const order = await prisma.order.findUnique({ where: { id: orderId }, select: { status: true } });
+    const isCompletedEvent = event.topic === TOPICS.PAYMENT_ORDER_COMPLETED || event.topic === TOPICS.CREATOR_PATH_ORDER_COMPLETED;
+    const expectedStatus = isCompletedEvent ? 'COMPLETED' : 'REFUNDED';
+    if (order?.status !== expectedStatus) throw new Error('OUTBOX_DOMAIN_PRECONDITION_FAILED');
+  } else if (event.topic === TOPICS.PAYMENT_EARNING_HELD || event.topic === TOPICS.PAYMENT_EARNING_AVAILABLE) {
+    const earningId = getOutboxEventKey(event.topic, data);
+    const earning = earningId ? await prisma.instructorEarning.findUnique({ where: { id: earningId }, select: { id: true } }) : null;
+    if (!earning) throw new Error('OUTBOX_DOMAIN_PRECONDITION_FAILED');
+  } else {
+    const payoutId = getOutboxEventKey(event.topic, data);
+    const payout = payoutId ? await prisma.payout.findUnique({ where: { id: payoutId }, select: { id: true } }) : null;
+    if (!payout) throw new Error('OUTBOX_DOMAIN_PRECONDITION_FAILED');
+  }
 
   const changed = await prisma.outboxEvent.updateMany({
     where: { id: outboxId, status: 'FAILED' },
-    data: { status: 'PENDING', nextAttemptAt: new Date(), lastError: `Manual requeue by ${actorId}: ${reason.trim()}` },
+    data: { status: 'PENDING', nextAttemptAt: new Date(), lastError: 'MANUAL_REQUEUE' },
   });
   if (changed.count !== 1) throw new Error('OUTBOX_NOT_FAILED');
   return { id: outboxId, status: 'PENDING', topic: event.topic };

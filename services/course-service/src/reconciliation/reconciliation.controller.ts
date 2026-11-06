@@ -70,7 +70,7 @@ export class ReconciliationController {
       return { success: false, code: 400, message: 'owner evidence, actor, reason and signal identity are required', data: null, trace_id: traceId };
     }
 
-    const current = await this.prisma.enrollmentSignal.findUnique({ where: { orderId } });
+    const current = await this.prisma.enrollmentSignal.findUnique({ where: { orderId_courseId: { orderId, courseId } } });
     if (current && (current.userId !== userId || current.courseId !== courseId || current.courseVersionId !== courseVersionId)) {
       return { success: false, code: 409, message: 'Existing enrollment signal does not match owner evidence', data: null, trace_id: traceId };
     }
