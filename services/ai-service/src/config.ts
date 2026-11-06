@@ -1,5 +1,5 @@
 import { resolveAiServiceEnv } from '@lms/env-validator';
-import { loadAiPolicy } from './ai/ai-policy.js';
+import { loadAiPolicy } from './agent-core/policies/ai-policy.js';
 
 export function resolveAiServiceConfig(env: NodeJS.ProcessEnv = process.env) {
   const policy = loadAiPolicy(env, false);

@@ -1,62 +1,15 @@
 # Quy tắc Coding Agent NexEdu
 
-Áp dụng policy chính thức tại `AGENTS.md`, mục **Global User-Facing Error & Information Disclosure Policy**, cho mọi implementation và review; không duy trì policy trùng lặp.
+Áp dụng policy chính thức tại `AGENTS.md`, mục **Global User-Facing Error & Information Disclosure Policy** và **Problem-Solving First — Evidence Second** tại [AGENTS.md](AGENTS.md#problem-solving-first--evidence-second), cho mọi implementation và review; giữ required safety/testing gates và không biến thiếu historical evidence thành blocker ngoài scope. Không duy trì policy trùng lặp.
 
-Bắt buộc đọc và tuân thủ `AGENTS.md` tại root repository trước khi thực hiện task. Các quy tắc về product authority, kiến trúc, development runtime, credentials, technical acceptance và human validation trong đó áp dụng đầy đủ cho Claude/Claude Code cùng mọi Subagent. Giữ các hướng dẫn và skill hiện có trong phạm vi task.
+Bắt buộc đọc và tuân thủ [AGENTS.md](AGENTS.md) tại root repository trước khi thực hiện task. Các quy tắc về product authority, kiến trúc, development runtime, credentials, technical acceptance và human validation trong đó áp dụng đầy đủ cho Claude/Claude Code cùng mọi Subagent. Giữ các hướng dẫn và skill hiện có trong phạm vi task.
 
-Bộ quy tắc chung dưới đây phải được giữ đồng bộ với phần cùng tên trong `AGENTS.md`.
+Agent/provider capacity dùng dẫn chiếu **Agent PO policy — 2026-11-03** trong [AGENTS.md](AGENTS.md#authority-theo-task), authority chính thức tại [Agent Architecture Standards §10](docs/ai-agent/NEXEDU-AGENT-ARCHITECTURE-STANDARDS.md#10-quyết-định-po-multi-project-capacity--2026-11-03). Đọc cùng [A0 PO closure](docs/ai-agent/implementation/A0-IMPLEMENTATION-PLAN.md#916-po-development-closure--2026-11-03) và [A1/A2 plan](docs/ai-agent/implementation/A1-A2-HARNESS-AND-READ-IMPLEMENTATION-PLAN.md); không tự diễn giải Learner usage quota hoặc mở implementation từ checkpoint cũ. Không duy trì bản policy capacity riêng tại đây.
+
+Quyền và môi trường làm việc dùng nguồn duy nhất tại [Development Runtime](AGENTS.md#development-runtime): hoạt động như Developer trên checkout/tài nguyên NexEdu hiện có, với quyền development và Development DB READ/WRITE đã xác minh trong phạm vi task. Áp dụng đầy đủ quy tắc không xin phép lại cho bước thường lệ, chuyển execution context hợp lệ khi sandbox bị chặn, yêu cầu đúng technical permission khi còn thiếu và không tự tạo môi trường thay thế. Không duy trì bản policy quyền riêng tại đây.
+
+Trước khi viết/sửa test hoặc thực hiện verification, bắt buộc đọc và áp dụng [Testing Environment & Evidence Policy](AGENTS.md#testing-environment--evidence-policy), cùng instruction files kế thừa trong phạm vi task. Khi giao task cho Subagent, truyền đường dẫn policy và yêu cầu đọc trước khi kiểm thử. Rule cấp thư mục/skill không tự nới lỏng policy; không suy quyền chạy test hoặc mutation từ một task chỉ audit/doc.
 
 ## Repository Organization & Test Hygiene — Mandatory Agent Rules
 
-Áp dụng bắt buộc cho tất cả Coding Agent, Main Agent và mọi Subagent, xuyên suốt NexEdu và không phụ thuộc loại task, khi tạo mới, chỉnh sửa, refactor hoặc kiểm thử source code.
-
-### 1. Cấu trúc repository gọn gàng, có tổ chức
-
-- Luôn tuân thủ cấu trúc và naming convention hiện có của NexEdu.
-- Tổ chức source code theo domain, feature hoặc trách nhiệm rõ ràng; áp dụng nhất quán từ thư mục gốc đến các thư mục con.
-- Không để hàng chục file hoặc folder không liên quan nằm ngang hàng nếu có thể gom nhóm hợp lý.
-- Không tạo folder, abstraction, layer hoặc package mới khi chưa có nhu cầu thực tế.
-- Ưu tiên sử dụng lại module, component, hook, utility và cấu trúc hiện có.
-- Mỗi module cần có ownership rõ ràng; không trộn business logic, UI, infrastructure và test một cách tùy tiện.
-- Với Next.js, giữ đúng App Router convention, Route Groups, URL, layout và authorization.
-- Không refactor hàng loạt chỉ để thay đổi hình thức hoặc giảm số lượng folder.
-
-**Mục tiêu:** Source code dễ tìm kiếm, dễ đọc, dễ bảo trì, ít phân tán và không over-engineering.
-
-### 2. Test tối thiểu nhưng có giá trị
-
-- Không tự động tạo test file cho mọi component, hook, helper hoặc thay đổi nhỏ.
-- UI ưu tiên kiểm tra trực tiếp bằng browser và các test suite hiện có. Chỉ bổ sung automated tests cho hành vi quan trọng, regression có thật hoặc logic phức tạp.
-- Service ưu tiên kiểm thử business rules, API contracts, authorization, data integrity và các luồng có rủi ro.
-- Dataset ưu tiên kiểm chứng schema, consistency, invariants và những quy tắc dữ liệu quan trọng.
-- Trước khi viết test mới, kiểm tra khả năng tái sử dụng hoặc mở rộng test hiện có.
-- Không tạo nhiều test trùng lặp chỉ để tăng số lượng test hoặc coverage.
-- Không viết test chỉ để chứng minh một implementation hiển nhiên.
-
-**Nguyên tắc:** Test đủ để bảo vệ hành vi quan trọng, không biến test thành phần lớn hơn cả chức năng cần triển khai.
-
-### 3. Quản lý test và cleanup
-
-- Test phải nằm đúng phạm vi sở hữu: Web, Service, Package hoặc cross-system.
-- Tuân thủ convention colocated test hoặc thư mục test hiện có; không phân tán tùy tiện.
-- Phân biệt rõ persistent regression tests và temporary verification scripts.
-- Sau khi hoàn tất công việc, dọn test tạm, script thử nghiệm, mock không sử dụng, screenshot, trace, report và artifact sinh ra trong quá trình kiểm thử.
-- Rà soát test cũ; chỉ xóa khi đã lỗi thời, trùng lặp hoặc không còn giá trị, sau khi xác minh không làm mất regression coverage.
-- Không xóa test còn giá trị chỉ vì đã PASS hoặc đã tồn tại lâu.
-- Không tích lũy file test, fixture và artifact không còn owner hoặc mục đích rõ ràng.
-- Không xóa evidence lịch sử, canonical data hoặc fixture còn được sử dụng.
-
-### 4. Trách nhiệm của Agent
-
-Trước khi tạo file mới, Agent phải xác định:
-
-- Có module hoặc test hiện tại có thể tái sử dụng không?
-- File nên thuộc domain hoặc thư mục nào?
-- Có thực sự cần tạo folder hoặc test mới không?
-- Sau khi hoàn thành, có file tạm, artifact hoặc code dư thừa cần cleanup không?
-
-Ưu tiên thay đổi nhỏ, đúng ownership, có kiểm chứng và không ảnh hưởng các chức năng khác.
-
-**Definition of Done:** Code được tổ chức đúng chỗ, không tạo cấu trúc thừa, test cần thiết PASS, không để lại file tạm hoặc artifact không cần thiết, không xóa nhầm test và evidence quan trọng.
-
-Quy tắc này áp dụng cho Main Agent và mọi Subagent, không phụ thuộc vào loại task.
+Áp dụng đầy đủ phần [Repository Organization & Test Hygiene — Mandatory Agent Rules](AGENTS.md#repository-organization--test-hygiene--mandatory-agent-rules) trong `AGENTS.md` cho Main Agent và mọi Subagent. Chỉ duy trì nội dung chuẩn tại đó; không sao chép policy để tránh lệch quy tắc giữa hai file.

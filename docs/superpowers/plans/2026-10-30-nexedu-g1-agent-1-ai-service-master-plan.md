@@ -14,7 +14,7 @@
 >
 > **Tech stack:** NestJS/Node hiện có, Prisma/PostgreSQL Neon, shared Zod/ApiResponse, Redis/Lua, Docker/Compose, Vitest/Playwright MCP và maintained E2E. Không thêm orchestration framework/broker/provider.
 >
-> **Spec:** [System Architecture §11](../../architecture/NEXEDU-SYSTEM-ARCHITECTURE.md), [Agent 1 Final Blueprint](../../ai-agent/AGENT-1-FINAL-BLUEPRINT.md), [Master Product Plan](../../roadmap/MASTER-PRODUCT-PLAN.md), [AGENTS](../../../AGENTS.md). Source paths bên dưới là snapshot 30/10/2026; current runtime/ENV/DB chưa kiểm trong lượt này.
+> **Spec:** [System Architecture §11](../../architecture/NEXEDU-SYSTEM-ARCHITECTURE.md), [Agent 1 Final Blueprint](../../ai-agent/archive/agent-1/AGENT-1-FINAL-BLUEPRINT.md), [Master Product Plan](../../roadmap/MASTER-PRODUCT-PLAN.md), [AGENTS](../../../AGENTS.md). Source paths bên dưới là snapshot 30/10/2026; current runtime/ENV/DB chưa kiểm trong lượt này.
 
 ## 1. Authority, scope và Definition of Done
 

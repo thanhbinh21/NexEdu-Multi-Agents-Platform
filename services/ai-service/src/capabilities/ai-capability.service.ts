@@ -1,0 +1,1238 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { Inject, Injectable, Optional, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
+import {
+  AI_REQUEST_MAX_BYTES, aiCapabilityRequestSchema, aiCapabilitySchema, aiRequestViewSchema,
+  companionGenerationInputSchema, companionReadDecisionInputV1Schema,
+  type AiCapability, type AiCapabilityRequest, type AiRequestReason, type AiRequestView,
+} from '@lms/types';
+import { serviceBodyHash } from '@lms/nestjs-common';
+import { Prisma as PrismaRuntime } from '../generated/prisma/index.js';
+import type { Prisma } from '../generated/prisma/index.js';
+import { PrismaService } from '../infrastructure/prisma/prisma.service.js';
+import { AI_POLICY, capabilityScope, deriveAgentRoutingRequirements, loadAgentRoutingQualification, resolveAgentRouting, type GeminiModel, type ProviderProfile } from '../agent-core/policies/ai-policy.js';
+import { AiProviderInputError, AiProviderRegistry, sanitizeCapabilityProfile, type ExtractedProviderResult, type PreparedProviderRequest } from '../infrastructure/llm/provider-registry.js';
+import { geminiQuotaPoolKey, geminiQuotaWindow, GeminiQuotaStoreUnavailableError, RedisGeminiQuotaStore,
+  type GeminiQuotaCapacityResult, type GeminiQuotaRecovery } from '../infrastructure/llm/gemini-quota.store.js';
+import { GeminiProviderError, GeminiProviderTransport, type GeminiErrorCategory } from '../infrastructure/llm/gemini-transport.js';
+
+const RESULT_TTL_MS = 60 * 60_000;
+const PROVIDER_SETTLEMENT_RESERVE_MS = 2_000;
+export const AI_CLOCK = Symbol('AI_CLOCK');
+const BUSINESS_CODES: Record<string, { statusCode: number; message: string }> = {
+  INVALID_INPUT: { statusCode: 400, message: 'Yêu cầu AI chưa đúng định dạng.' },
+  FORBIDDEN: { statusCode: 403, message: 'Dịch vụ chưa được cấp quyền cho yêu cầu này.' },
+  CONSENT_STALE: { statusCode: 409, message: 'Thông tin đồng ý AI đã thay đổi. Vui lòng tải lại trước khi tiếp tục.' },
+  REQUEST_MISMATCH: { statusCode: 409, message: 'Mã yêu cầu đã được dùng cho nội dung khác.' },
+  NOT_FOUND: { statusCode: 404, message: 'Không tìm thấy yêu cầu AI.' },
+  QUOTA_EXCEEDED: { statusCode: 429, message: 'AI tạm thời không khả dụng. Bạn vui lòng quay lại sau.' },
+  UNAVAILABLE: { statusCode: 503, message: 'Dịch vụ AI hiện chưa sẵn sàng.' },
+};
+
+export class AiCapabilityError extends Error {
+  readonly statusCode: number;
+  readonly messageVi: string;
+  constructor(readonly code: keyof typeof BUSINESS_CODES, statusCode?: number) {
+    super(code);
+    this.name = 'AiCapabilityError';
+    this.statusCode = statusCode ?? BUSINESS_CODES[code].statusCode;
+    this.messageVi = BUSINESS_CODES[code].message;
+  }
+}
+
+export type AiProviderFailureDiagnostic = { phase: 'COUNT_TOKENS' | 'GENERATE'; category: GeminiErrorCategory; providerStatus?: number };
+export type AiUsageProjection = { attemptIds: string[]; reservedUsdMicros: string; actualUsdMicros: string;
+  physicalPhases?: { attemptId: string; phase: 'COUNT_TOKENS' | 'GENERATE'; state: 'SENT' | 'UNKNOWN' }[];
+  generateDispatchState: 'NOT_SENT' | 'SENT' | 'UNKNOWN'; dispatchCertainty: 'NOT_SENT' | 'SENT' | 'UNKNOWN'; providerFailure?: AiProviderFailureDiagnostic };
+
+const GEMINI_ERROR_CATEGORIES: readonly GeminiErrorCategory[] = [
+  'RATE_LIMIT_EXCEEDED', 'DAILY_QUOTA_EXCEEDED', 'QUOTA_EXCEEDED', 'BAD_REQUEST', 'PRECONDITION_FAILED', 'AUTH_FAILED',
+  'TRANSIENT_SERVER_ERROR', 'RESPONSE_TOO_LARGE', 'LOCAL_DEADLINE_EXCEEDED', 'CALLER_ABORTED', 'TASK_LEASE_RENEWAL_FAILED',
+  'OWNER_WRITER_RENEWAL_FAILED', 'TRANSPORT_FAILURE', 'MALFORMED_RESPONSE', 'REQUEST_LIMIT_EXCEEDED', 'UNKNOWN',
+];
+
+function providerFailureDiagnostic(phase: unknown, outcome: unknown): AiProviderFailureDiagnostic | undefined {
+  if ((phase !== 'COUNT_TOKENS' && phase !== 'GENERATE') || typeof outcome !== 'string') return undefined;
+  const prefix = `${phase}_`;
+  if (!outcome.startsWith(prefix)) return undefined;
+  const detail = outcome.slice(prefix.length).split('|', 1)[0]!;
+  const separator = detail.lastIndexOf('_');
+  if (separator < 1) return undefined;
+  const category = detail.slice(0, separator) as GeminiErrorCategory;
+  if (!GEMINI_ERROR_CATEGORIES.includes(category)) return undefined;
+  const status = detail.slice(separator + 1);
+  if (status === 'UNKNOWN') return { phase, category };
+  if (!/^\d{3}$/u.test(status) || Number(status) < 100 || Number(status) > 599) return undefined;
+  return { phase, category, providerStatus: Number(status) };
+}
+
+type Authority = { generation: number; state: 'ACTIVE' | 'DRAINING' | 'FROZEN' };
+type AttemptPhase = 'COUNT_TOKENS' | 'GENERATE';
+type ScopeLimit = { scopeKey: string; limit: bigint };
+type BudgetReservation = { day: Date; amount: bigint; scopes: ScopeLimit[] };
+type CapacityState = 'AVAILABLE' | 'PROJECT_QUOTA_EXCEEDED' | 'PROJECT_UNAVAILABLE' | 'GLOBAL_SPEND_SAFETY' | 'COMMON_UNAVAILABLE';
+type SafeStoredResult = { payload?: Record<string, unknown>; reason?: AiRequestReason; usage?: { inputTokens: number; outputTokens: number } };
+type QuotaCheckpointEntry = { pacificDay: string; minuteWindow: number; dayRequests: number; minuteRequests: number;
+  minuteTokens: number; source: 'CUTOVER' | 'FRESH_DAY' | 'HOLD' | 'JOURNAL'; generation: number; capturedAt: string;
+  exclusiveUseAttestation?: 'PO_EXCLUSIVE_NEXEDU_USAGE' };
+
+function isRecord(value: unknown): value is Record<string, unknown> { return typeof value === 'object' && value !== null && !Array.isArray(value); }
+
+function hasSafeOperatorEditRead(request: AiCapabilityRequest): boolean {
+  const input = isRecord(request.input) ? request.input : null;
+  const checkpoint = input && isRecord(input.checkpoint) ? input.checkpoint : null;
+  const observations = checkpoint && Array.isArray(checkpoint.observations) ? checkpoint.observations : null;
+  const sourceRefs = input && Array.isArray(input.sourceRefs) ? input.sourceRefs : null;
+  if (!input || !checkpoint || !observations || observations.length < 1 || observations.length > 4 || !sourceRefs || sourceRefs.length !== 1
+    || checkpoint.skills !== undefined && (!Array.isArray(checkpoint.skills) || checkpoint.skills.length !== 0)) return false;
+  const readRows = observations.filter((row) => isRecord(row) && row.name === 'read_owned_roadmap');
+  if (readRows.length !== 1 || observations.some((row) => !isRecord(row)
+    || row.name !== 'read_owned_roadmap' && row.name !== 'provider')) return false;
+  const row = readRows[0];
+  if (!isRecord(row) || row.name !== 'read_owned_roadmap' || !isRecord(row.args) || !isRecord(row.observation)) return false;
+  const { args, observation } = row;
+  if (Object.keys(args).sort().join('|') !== 'expectedRevision|planId'
+    || typeof args.planId !== 'string' || !/^[0-9a-f-]{36}$/iu.test(args.planId)
+    || !Number.isSafeInteger(args.expectedRevision) || (args.expectedRevision as number) < 1
+    || observation.status !== 'data' || typeof observation.truncated !== 'boolean'
+    || !Array.isArray(observation.sourceRefs) || observation.sourceRefs.length !== 1
+    || observation.sourceRefs[0] !== `MY_ROADMAP:${args.planId}` || sourceRefs[0] !== `MY_ROADMAP:${args.planId}`
+    || !isRecord(observation.data)) return false;
+  const data = observation.data;
+  if (Object.keys(data).sort().join('|') !== 'complete|kind|omissions|placements|planId|revision'
+    || data.kind !== 'OWNED_ROADMAP_EDIT_TARGET' || data.planId !== args.planId
+    || data.revision !== args.expectedRevision || !Array.isArray(data.placements) || data.placements.length > 40
+    || typeof data.complete !== 'boolean' || typeof data.omissions !== 'number' || !Number.isSafeInteger(data.omissions) || data.omissions < 0
+    || observation.truncated !== !data.complete || data.complete && data.omissions !== 0
+    || !data.complete && data.omissions < 1) return false;
+  for (const placement of data.placements) {
+    if (!isRecord(placement) || Object.keys(placement).sort().join('|') !== 'groupId|groupTitle|itemId|itemTitle|order|placementId'
+      || !['groupId', 'groupTitle', 'itemId', 'itemTitle', 'placementId'].every(key => typeof placement[key] === 'string')
+      || !Number.isSafeInteger(placement.order) || (placement.order as number) < 0) return false;
+  }
+  const toolSchemas = Array.isArray(input.toolSchemas) ? input.toolSchemas : [];
+  const safeControls = ['ask_user', 'reply_to_user', 'stop_operator'];
+  const allowedNames = new Set(['prepare_remove_placements', 'prepare_rename_title', 'prepare_reorder_placements',
+    ...safeControls]);
+  const names = toolSchemas.flatMap(tool => isRecord(tool) && typeof tool.name === 'string' ? [tool.name] : []);
+  const editNames = names.filter(name => name.startsWith('prepare_'));
+  return names.length === toolSchemas.length && new Set(names).size === names.length
+    && safeControls.every(name => names.includes(name))
+    && names.every(name => allowedNames.has(name)) && editNames.length <= 3
+    && (data.complete || editNames.every(name => name === 'prepare_rename_title'));
+}
+function isUniqueViolation(error: unknown): boolean { return isRecord(error) && error.code === 'P2002'; }
+function inputHashMatches(input: unknown, hash: string): boolean {
+  try { return serviceBodyHash(input) === hash; } catch { return false; }
+}
+
+type DispatchCertainty = 'NOT_SENT' | 'SENT' | 'UNKNOWN';
+
+function attemptDispatchCertainty(attempt: { dispatchState?: string; outcome?: unknown }): DispatchCertainty {
+  if (typeof attempt.outcome === 'string') {
+    const diagnostic = /(?:^|\|)CERTAINTY=(NOT_SENT|SENT|UNKNOWN)(?:\||$)/u.exec(attempt.outcome)?.[1];
+    if (diagnostic === 'NOT_SENT' || diagnostic === 'SENT' || diagnostic === 'UNKNOWN') return diagnostic;
+  }
+  return attempt.dispatchState === 'SETTLED' ? 'SENT'
+    : attempt.dispatchState === 'UNKNOWN' || attempt.dispatchState === 'DISPATCHING' ? 'UNKNOWN' : 'NOT_SENT';
+}
+
+function aggregateDispatchCertainty(attempts: readonly { dispatchState?: string; outcome?: unknown }[]): DispatchCertainty {
+  const states = attempts.map(attemptDispatchCertainty);
+  return states.includes('UNKNOWN') ? 'UNKNOWN' : states.includes('SENT') ? 'SENT' : 'NOT_SENT';
+}
+function safeTraceId(value: unknown): string | undefined {
+  return typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(value) ? value : undefined;
+}
+function requestPayloadHash(request: AiCapabilityRequest, routingPolicyVersion?: string): string {
+  const provenance = { ...request.provenance };
+  delete provenance.traceId;
+  const payload = { purpose: request.purpose, resource: request.resource ?? null, provenance,
+    inputHash: request.inputHash, inputSchema: request.inputSchema, dataPolicy: request.dataPolicy,
+    consent: request.consent, input: request.input, options: request.options };
+  // Historical requests retain their original hash when routing metadata is absent.
+  return serviceBodyHash(request.routingRequirements ? { ...payload, routingRequirements: request.routingRequirements,
+    ...(request.routingQualificationV1 ? { routingQualificationV1: request.routingQualificationV1 } : {}),
+    routingPolicyVersion: routingPolicyVersion ?? resolveAgentRouting(request.routingRequirements).policyVersion } : payload);
+}
+function safeResourceRef(resource: AiCapabilityRequest['resource'], actorHash?: string): string | null {
+  if (!resource) return null;
+  const idHash = createHash('sha256').update(resource.id).digest('hex');
+  return `${resource.kind}:${idHash}${resource.revision ? `:${resource.revision}` : ''}${actorHash ? `:actor-${actorHash}` : ''}`;
+}
+function resourceScope(resourceRef: string | null, capability: AiCapability, version: string, actorDailyLimit: bigint): { key: string; limit: bigint } | undefined {
+  if (!resourceRef) return undefined;
+  const [kind, hash] = resourceRef.split(':');
+  if (!kind || !hash) return undefined;
+  if (capability === 'career-intelligence' && kind === 'CAREER_PROFILE') return { key: `actor:${hash}:${version}`, limit: actorDailyLimit };
+  if (capability === 'operator-decision' && kind === 'OPERATOR_TASK') return { key: `task:${hash}:${version}`, limit: actorDailyLimit };
+  if (capability === 'companion-text' && kind === 'COMPANION_TURN') return { key: `turn:${hash}:${version}`, limit: actorDailyLimit };
+  return undefined;
+}
+function utcDay(at: Date): Date { return new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), at.getUTCDate())); }
+function ceilMicros(tokens: number, microsPerMillion: bigint): bigint {
+  return (BigInt(tokens) * microsPerMillion + 999_999n) / 1_000_000n;
+}
+function reserveMicros(profile: ProviderProfile, countedTokens: number, maxOutputTokens: number): bigint {
+  if (profile.pricing.requestMicros > 0n) return profile.pricing.requestMicros;
+  return ceilMicros(countedTokens, profile.pricing.inputMicrosPerMillion)
+    + ceilMicros(maxOutputTokens, profile.pricing.outputMicrosPerMillion);
+}
+function actualMicros(profile: ProviderProfile, usage: { inputTokens: number; outputTokens: number }): bigint {
+  if (profile.pricing.requestMicros > 0n) return profile.pricing.requestMicros;
+  return ceilMicros(usage.inputTokens, profile.pricing.inputMicrosPerMillion)
+    + ceilMicros(usage.outputTokens, profile.pricing.outputMicrosPerMillion);
+}
+function safeReason(reason: unknown): AiRequestReason | undefined {
+  return typeof reason === 'string' && ['INVALID_INPUT', 'FORBIDDEN', 'CONSENT_STALE', 'POLICY_DENIED', 'QUOTA_EXCEEDED',
+    'EXPIRED', 'UNAVAILABLE', 'SOURCE_UNAVAILABLE', 'NO_MATCHING_SKILL', 'UNSUPPORTED_COVERAGE', 'UNKNOWN_OUTCOME', 'INTEGRITY_FAILURE'].includes(reason)
+    ? reason as AiRequestReason : undefined;
+}
+function parseQuotaCheckpoint(value: unknown): { version: 1; pools: Record<string, QuotaCheckpointEntry> } {
+  if (!isRecord(value) || value.version !== 1 || !isRecord(value.pools)) return { version: 1, pools: {} };
+  const pools: Record<string, QuotaCheckpointEntry> = {};
+  for (const [key, raw] of Object.entries(value.pools)) {
+    if (!/^[a-f0-9]{64}$/u.test(key) || !isRecord(raw) || typeof raw.pacificDay !== 'string' || !/^\d{4}-\d{2}-\d{2}$/u.test(raw.pacificDay)
+      || !Number.isSafeInteger(raw.minuteWindow) || (raw.minuteWindow as number) < 0 || !['CUTOVER', 'FRESH_DAY', 'HOLD', 'JOURNAL'].includes(String(raw.source))
+      || !Number.isSafeInteger(raw.generation) || typeof raw.capturedAt !== 'string') continue;
+    if (raw.source === 'JOURNAL' && raw.exclusiveUseAttestation !== 'PO_EXCLUSIVE_NEXEDU_USAGE') continue;
+    const number = (field: unknown) => Number.isSafeInteger(field) && (field as number) >= 0;
+    if (!number(raw.dayRequests) || !number(raw.minuteRequests) || !number(raw.minuteTokens)) continue;
+    pools[key] = raw as unknown as QuotaCheckpointEntry;
+  }
+  return { version: 1, pools };
+}
+function parseStoredResult(value: unknown): SafeStoredResult {
+  if (!isRecord(value)) return {};
+  return { ...(isRecord(value.payload) ? { payload: value.payload } : {}),
+    ...(safeReason(value.reason) ? { reason: safeReason(value.reason)! } : {}),
+    ...(isRecord(value.usage) && Number.isSafeInteger(value.usage.inputTokens) && Number.isSafeInteger(value.usage.outputTokens)
+      ? { usage: { inputTokens: value.usage.inputTokens as number, outputTokens: value.usage.outputTokens as number } } : {}) };
+}
+function errorReason(error: unknown): AiRequestReason {
+  if (error instanceof AiProviderInputError && error.code === 'POLICY_DENIED') return 'POLICY_DENIED';
+  if (error instanceof GeminiProviderError) {
+    if (error.category === 'QUOTA_EXCEEDED' || error.category === 'RATE_LIMIT_EXCEEDED' || error.category === 'DAILY_QUOTA_EXCEEDED') {
+      return 'QUOTA_EXCEEDED';
+    }
+    if (error.category === 'BAD_REQUEST') return 'INVALID_INPUT';
+    if (error.category === 'PRECONDITION_FAILED') return 'POLICY_DENIED';
+    if (error.category === 'AUTH_FAILED') return 'FORBIDDEN';
+    if (error.category === 'TRANSIENT_SERVER_ERROR') return 'UNAVAILABLE';
+    if (error.providerStatus !== undefined && error.providerStatus >= 400 && error.providerStatus < 500
+      && ![408, 499].includes(error.providerStatus)) return 'UNAVAILABLE';
+    if (error.phase === 'COUNT_TOKENS' && error.providerStatus !== undefined) return 'UNAVAILABLE';
+    if (error.phase === 'GENERATE') return 'UNKNOWN_OUTCOME';
+  }
+  return 'UNKNOWN_OUTCOME';
+}
+
+@Injectable()
+export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
+  private resultCleanupTimer?: ReturnType<typeof setInterval>;
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly registry: AiProviderRegistry = new AiProviderRegistry(),
+    private readonly quota: RedisGeminiQuotaStore = new RedisGeminiQuotaStore(),
+    private readonly transport: GeminiProviderTransport = new GeminiProviderTransport(),
+    @Optional() @Inject(AI_CLOCK) private readonly now: () => number = Date.now,
+  ) {}
+
+  async onModuleInit(): Promise<void> {
+    const routingStatus = this.registry.getAgentRoutingStatus();
+    if (!routingStatus.enabled) console.warn('[AiCapabilityService] Agent routing uses legacy profiles', { code: routingStatus.reasonCode });
+    if (process.env.CACHE_REDIS_URL?.trim()) {
+      try { await this.quota.initialize(); } catch { /* Provider admission fails closed; status reads remain available. */ }
+    }
+    void this.purgeExpiredResults().catch(() => console.warn('[AiCapabilityService] result cleanup failed', { code: 'RESULT_RETENTION_CLEANUP_FAILED' }));
+    this.resultCleanupTimer = setInterval(() => {
+      void this.purgeExpiredResults().catch(() => console.warn('[AiCapabilityService] result cleanup failed', { code: 'RESULT_RETENTION_CLEANUP_FAILED' }));
+    }, 900_000);
+    this.resultCleanupTimer.unref();
+  }
+
+  onModuleDestroy(): void {
+    clearInterval(this.resultCleanupTimer);
+  }
+
+  async purgeExpiredResults(now = new Date()): Promise<number> {
+    const expired = await this.prisma.aiProviderRequest.findMany({ where: {
+      resultExpiresAt: { lte: now }, result: { not: PrismaRuntime.DbNull },
+    }, orderBy: { resultExpiresAt: 'asc' }, take: 100, select: { id: true } });
+    if (!expired.length) return 0;
+    const updated = await this.prisma.aiProviderRequest.updateMany({ where: {
+      id: { in: expired.map((row) => row.id) }, resultExpiresAt: { lte: now }, result: { not: PrismaRuntime.DbNull },
+    }, data: { result: PrismaRuntime.DbNull, resultRef: null } });
+    return updated.count;
+  }
+
+  async initializePoolBaseline(
+    projectId: string,
+    model: GeminiModel,
+    source: 'CUTOVER',
+    baseline: { dayRequests: number; minuteRequests: number; minuteTokens: number },
+    quotaBucketId?: string,
+  ): Promise<{ pool: string; pacificDay: string; source: string; generation: number }> {
+    if (source !== 'CUTOVER' || !isRecord(baseline)
+      || ![baseline.dayRequests, baseline.minuteRequests, baseline.minuteTokens].every(value => Number.isSafeInteger(value) && Number(value) >= 0)) {
+      throw new AiCapabilityError('INVALID_INPUT');
+    }
+    if (quotaBucketId !== undefined) {
+      const configured = this.registry.getAgentRoutingProfiles(true)
+        .some(profile => profile.configured && profile.projectId === projectId && profile.model === model
+          && profile.quotaBucketId === quotaBucketId && !!profile.qualificationVersion
+          && (profile.eligibilityState === 'ENABLED' || profile.eligibilityState === 'QUALIFICATION_ONLY'));
+      if (!configured) throw new AiCapabilityError('INVALID_INPUT');
+    }
+    const pool = geminiQuotaPoolKey(projectId, quotaBucketId ?? model);
+    const nowMs = this.now();
+    const window = geminiQuotaWindow(nowMs);
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM ai_runtime_authorities WHERE id = 'ai' FOR UPDATE`;
+      const authority = await tx.aiRuntimeAuthority.findUnique({ where: { id: 'ai' }, select: { generation: true, state: true, quotaCheckpoint: true } });
+      if (!authority) throw new AiCapabilityError('UNAVAILABLE');
+      const checkpoint = parseQuotaCheckpoint(authority.quotaCheckpoint);
+      if (authority.state !== 'FROZEN' || !Number.isSafeInteger(authority.generation)) throw new AiCapabilityError('UNAVAILABLE');
+      const prior = checkpoint.pools[pool];
+      if (prior?.pacificDay === window.pacificDay && prior.source !== 'HOLD') throw new AiCapabilityError('INVALID_INPUT');
+      const generation = authority.generation + 1;
+      if (!Number.isSafeInteger(generation)) throw new AiCapabilityError('UNAVAILABLE');
+      const entry: QuotaCheckpointEntry = {
+        pacificDay: window.pacificDay,
+        minuteWindow: window.minuteWindow,
+        dayRequests: baseline.dayRequests,
+        minuteRequests: baseline.minuteRequests,
+        minuteTokens: baseline.minuteTokens,
+        source,
+        generation,
+        capturedAt: new Date(nowMs).toISOString(),
+      };
+      checkpoint.pools[pool] = entry;
+      await tx.aiRuntimeAuthority.update({ where: { id: 'ai' }, data: { generation, quotaCheckpoint: checkpoint as Prisma.InputJsonValue } });
+      return { pool, pacificDay: window.pacificDay, source, generation };
+    });
+  }
+
+  async initializePoolBaselineFromJournal(projectId: string, model: GeminiModel,
+    attestation: 'PO_EXCLUSIVE_NEXEDU_USAGE'): Promise<{ pool: string; pacificDay: string; source: 'JOURNAL'; generation: number;
+      dayRequests: number; minuteRequests: number; minuteTokens: number }> {
+    if (attestation !== 'PO_EXCLUSIVE_NEXEDU_USAGE') throw new AiCapabilityError('INVALID_INPUT');
+    const pool = geminiQuotaPoolKey(projectId, model);
+    const profiles = (['creator-metadata', 'creator-metadata-titles', 'career-intelligence', 'companion-text', 'operator-decision'] as const)
+      .flatMap((capability) => this.registry.getCapabilityCandidates(capability, true))
+      .filter((profile) => profile.enabled && profile.configured && profile.provider === 'gemini' && profile.model === model
+        && profile.projectId && profile.routeVersion && profile.limits);
+    const target = profiles.find((profile) => profile.projectId === projectId);
+    const equivalentPeer = profiles.find((profile) => profile.projectId !== projectId
+      && JSON.stringify(profile.limits) === JSON.stringify(target?.limits));
+    if (!target || !equivalentPeer) throw new AiCapabilityError('UNAVAILABLE');
+
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM ai_runtime_authorities WHERE id = 'ai' FOR UPDATE`;
+      const authority = await tx.aiRuntimeAuthority.findUnique({ where: { id: 'ai' },
+        select: { generation: true, state: true, quotaCheckpoint: true } });
+      if (!authority || authority.state !== 'ACTIVE' || !Number.isSafeInteger(authority.generation)) {
+        throw new AiCapabilityError('UNAVAILABLE');
+      }
+      const rawCheckpoint = isRecord(authority.quotaCheckpoint) && isRecord(authority.quotaCheckpoint.pools)
+        ? authority.quotaCheckpoint.pools : {};
+      const checkpoint = parseQuotaCheckpoint(authority.quotaCheckpoint);
+      if (Object.hasOwn(rawCheckpoint, pool) || Object.hasOwn(checkpoint.pools, pool)) throw new AiCapabilityError('UNAVAILABLE');
+
+      const freeze = await tx.aiRuntimeAuthority.updateMany({ where: { id: 'ai', generation: authority.generation, state: 'ACTIVE' },
+        data: { state: 'FROZEN' } });
+      if (freeze.count !== 1) throw new AiCapabilityError('UNAVAILABLE');
+      const activeRequest = await tx.aiProviderRequest.findFirst({ where: { status: { in: ['ADMITTED', 'PENDING', 'RUNNING'] } },
+        select: { id: true } });
+      const activeAttempt = await tx.aiProviderAttempt.findFirst({ where: { dispatchState: 'DISPATCHING' }, select: { id: true } });
+      if (activeRequest || activeAttempt) throw new AiCapabilityError('UNAVAILABLE');
+
+      const nowMs = this.now();
+      const window = geminiQuotaWindow(nowMs);
+      const recovered = await this.quotaRecoveryFromAttempts(tx, pool, window, {
+        pacificDay: window.pacificDay, minuteWindow: window.minuteWindow, dayRequests: 0,
+        minuteRequests: 0, minuteTokens: 0, source: 'FRESH_DAY', generation: 0, capturedAt: new Date(nowMs).toISOString(),
+      });
+      const generation = authority.generation + 1;
+      if (!Number.isSafeInteger(generation)) throw new AiCapabilityError('UNAVAILABLE');
+      checkpoint.pools[pool] = { pacificDay: window.pacificDay, minuteWindow: window.minuteWindow,
+        dayRequests: recovered.dayRequests, minuteRequests: recovered.minuteRequests, minuteTokens: recovered.minuteTokens,
+        source: 'JOURNAL', generation, capturedAt: new Date(nowMs).toISOString(), exclusiveUseAttestation: attestation };
+      const activate = await tx.aiRuntimeAuthority.updateMany({ where: { id: 'ai', generation: authority.generation, state: 'FROZEN' },
+        data: { state: 'ACTIVE', generation, quotaCheckpoint: checkpoint as Prisma.InputJsonValue } });
+      if (activate.count !== 1) throw new AiCapabilityError('UNAVAILABLE');
+      return { pool, pacificDay: window.pacificDay, source: 'JOURNAL' as const, generation,
+        dayRequests: recovered.dayRequests, minuteRequests: recovered.minuteRequests, minuteTokens: recovered.minuteTokens };
+    });
+  }
+
+  async getCapabilityProfile(capabilityValue: string, scopes?: readonly string[]) {
+    const parsed = aiCapabilitySchema.safeParse(capabilityValue);
+    if (!parsed.success) throw new AiCapabilityError('INVALID_INPUT');
+    if (scopes && !scopes.includes(capabilityScope(parsed.data))) throw new AiCapabilityError('FORBIDDEN');
+    const authority = await this.authority();
+    if (parsed.data === 'operator-decision' || parsed.data === 'companion-text') {
+      const candidates = this.registry.getCapabilityCandidates(parsed.data, authority?.state === 'ACTIVE');
+      const approved = candidates.find(profile => profile.enabled) ?? candidates[0];
+      if (!approved) throw new AiCapabilityError('UNAVAILABLE');
+      return sanitizeCapabilityProfile(approved);
+    }
+    const resolution = await this.resolveCapabilityProfile(parsed.data, authority?.state === 'ACTIVE');
+    return sanitizeCapabilityProfile({ ...resolution.profile, enabled: resolution.state === 'AVAILABLE' });
+  }
+
+  async assertCapabilityAvailable(capabilityValue: string, scopes?: readonly string[]): Promise<void> {
+    const parsed = aiCapabilitySchema.safeParse(capabilityValue);
+    if (!parsed.success) throw new AiCapabilityError('INVALID_INPUT');
+    if (scopes && !scopes.includes(capabilityScope(parsed.data))) throw new AiCapabilityError('FORBIDDEN');
+    const authority = await this.authority();
+    if (!authority || authority.state !== 'ACTIVE') throw new AiCapabilityError('UNAVAILABLE');
+    const resolution = await this.resolveCapabilityProfile(parsed.data, true);
+    if (resolution.state === 'AVAILABLE') return;
+    if (resolution.state === 'PROJECT_QUOTA_EXCEEDED' || resolution.state === 'GLOBAL_SPEND_SAFETY') {
+      throw new AiCapabilityError('QUOTA_EXCEEDED');
+    }
+    throw new AiCapabilityError('UNAVAILABLE');
+  }
+
+  async getRuntimeCapabilities() {
+    const authority = await this.authority();
+    const profiles = await Promise.all(this.registry.getAllCapabilityProfiles(authority?.state === 'ACTIVE').map(async (profile) => {
+      const resolution = await this.resolveCapabilityProfile(profile.capability, authority?.state === 'ACTIVE');
+      return { ...resolution.profile, enabled: resolution.state === 'AVAILABLE' };
+    }));
+    return { providerDispatchEnabled: profiles.some((profile) => profile.enabled),
+      capabilities: profiles.map(sanitizeCapabilityProfile) };
+  }
+
+  async submitCapability(callerService: string, rawRequest: unknown, scopes: readonly string[], signal?: AbortSignal): Promise<AiRequestView> {
+    const parsed = aiCapabilityRequestSchema.safeParse(rawRequest);
+    if (!parsed.success) throw new AiCapabilityError('INVALID_INPUT');
+    const request = parsed.data;
+    this.assertCaller(callerService, request, scopes);
+    if (!inputHashMatches(request.input, request.inputHash)) throw new AiCapabilityError('INVALID_INPUT');
+    const prior = await this.findRequest(callerService, request.requestId);
+    const priorPolicyVersion = isRecord(prior?.routingSnapshot) && typeof prior.routingSnapshot.policyVersion === 'string'
+      ? prior.routingSnapshot.policyVersion : undefined;
+    const payloadHash = requestPayloadHash(request, priorPolicyVersion);
+    if (prior) return this.replay(prior, payloadHash);
+
+    const authority = await this.authority();
+    if (!authority) throw new AiCapabilityError('UNAVAILABLE');
+    if (authority.state !== 'ACTIVE') throw new AiCapabilityError('UNAVAILABLE');
+    let qualificationActorId: string | undefined;
+    const qualification = request.routingQualificationV1 ? loadAgentRoutingQualification(process.env, this.now()) : undefined;
+    if (request.routingQualificationV1) {
+      if (!qualification || qualification.runId !== request.routingQualificationV1.runId || callerService !== 'ai-service') {
+        throw new AiCapabilityError('FORBIDDEN');
+      }
+      if (request.purpose === 'operator-decision' && request.resource?.kind === 'OPERATOR_TASK'
+        && request.provenance.taskId === request.resource.id) {
+        const task = await this.prisma.learningOperatorTask.findUnique({ where: { id: request.resource.id }, select: { ownerId: true } });
+        qualificationActorId = task?.ownerId;
+      } else if (request.purpose === 'companion-text' && request.resource?.kind === 'COMPANION_TURN'
+        && request.provenance.turnId === request.resource.id) {
+        const turn = await this.prisma.learningCompanionTurn.findUnique({ where: { id: request.resource.id },
+          select: { ownerId: true, conversationId: true, conversation: { select: { ownerId: true } } } });
+        if (turn?.ownerId === turn?.conversation?.ownerId && turn?.conversationId === request.provenance.conversationId) {
+          qualificationActorId = turn?.ownerId;
+        }
+      }
+      if (!qualificationActorId || !qualification.allowedActors.includes(qualificationActorId)) throw new AiCapabilityError('FORBIDDEN');
+    }
+    const routing = request.routingRequirements ? { decision: resolveAgentRouting(request.routingRequirements),
+      agentCapability: request.purpose === 'operator-decision' ? 'OPERATOR' as const
+        : request.inputSchema === 'companion.read.v1' ? 'COMPANION_READ' as const : 'COMPANION_INITIAL' as const,
+      projectStartIndex: 0, ...(qualification ? { qualificationRunId: qualification.runId, qualificationActorId } : {}) } : undefined;
+    if (routing) {
+      let advanced = false;
+      if (routing.agentCapability === 'COMPANION_INITIAL' && request.routingRequirements?.reasoning === 'COMPLEX') {
+        const turn = await this.prisma.learningCompanionTurn.findUnique({ where: { id: request.provenance.turnId },
+          select: { usageJournal: true } });
+        const journal = isRecord(turn?.usageJournal) ? turn.usageJournal : undefined;
+        const phases = Array.isArray(journal?.requests) ? journal.requests.flatMap(value => isRecord(value) ? [value] : []) : [];
+        const active = phases.find(phase => phase.phase === 'INITIAL_ADVANCED');
+        const initial = phases.find(phase => phase.phase === 'DECIDE');
+        if (journal?.activePhase !== 'INITIAL_ADVANCED' || active?.requestId !== request.requestId
+          || typeof initial?.requestId !== 'string' || initial.inputHash !== request.inputHash
+          || active.inputHash !== serviceBodyHash({ input: request.input, initialRequestId: initial.requestId,
+            decision: { kind: 'REQUEST_ADVANCED', reason: 'MULTI_CONSTRAINT_REASONING' } })) throw new AiCapabilityError('FORBIDDEN');
+        const settled = await this.findRequest(callerService, initial.requestId);
+        const result = isRecord(settled?.result) && isRecord(settled.result.payload) ? settled.result.payload : undefined;
+        if (settled?.status !== 'SETTLED' || !isRecord(result?.decision)
+          || result.decision.kind !== 'REQUEST_ADVANCED' || result.decision.reason !== 'MULTI_CONSTRAINT_REASONING') throw new AiCapabilityError('FORBIDDEN');
+        advanced = true;
+      }
+      let expected;
+      try { expected = deriveAgentRoutingRequirements(routing.agentCapability, request.inputSchema, request.input, advanced); }
+      catch { throw new AiCapabilityError('INVALID_INPUT'); }
+      if (serviceBodyHash(expected) !== serviceBodyHash(request.routingRequirements)) throw new AiCapabilityError('FORBIDDEN');
+    }
+    let candidates = this.registry.getCapabilityCandidates(request.purpose, true, routing);
+    if (!routing && (request.purpose === 'companion-text' || request.purpose === 'operator-decision')
+      && candidates.some(candidate => candidate.agentRoutingEnabled)) throw new AiCapabilityError('INVALID_INPUT');
+    const initialProfile = candidates[0];
+    if (!initialProfile) throw new AiCapabilityError('UNAVAILABLE');
+    this.assertProvenance(callerService, request);
+    if (request.consent.profileVersion !== initialProfile.profileVersion || request.consent.termsVersion !== initialProfile.termsVersion) {
+      throw new AiCapabilityError('CONSENT_STALE');
+    }
+    this.assertDataPolicy(callerService, request);
+    const actorHash = await this.budgetActorHash(request);
+    let prepared: PreparedProviderRequest | undefined;
+    let startIndex = 0;
+    const routeProfile = candidates.find((candidate) => candidate.enabled && candidate.routeVersion);
+    const projectCount = routing ? new Set(candidates.filter(candidate => candidate.enabled).map(candidate => candidate.projectId)).size : candidates.length;
+    if (routeProfile && projectCount > 1) {
+      try { startIndex = await this.quota.selectProjectIndex(routeProfile.routeVersion!, callerService, request.requestId, projectCount); }
+      catch { throw new AiCapabilityError('UNAVAILABLE'); }
+    }
+    if (routing) {
+      candidates = this.registry.getCapabilityCandidates(request.purpose, true, { ...routing, projectStartIndex: startIndex });
+      startIndex = 0;
+    }
+    const resolution = await this.resolveCapabilityProfile(request.purpose, true, candidates, startIndex);
+    if (candidates.some((candidate) => candidate.enabled) && resolution.state !== 'AVAILABLE') {
+      this.recordCapacityFailure(request.purpose, request.requestId, resolution);
+      throw new AiCapabilityError(resolution.state === 'PROJECT_QUOTA_EXCEEDED' || resolution.state === 'GLOBAL_SPEND_SAFETY'
+        ? 'QUOTA_EXCEEDED' : 'UNAVAILABLE');
+    }
+    const profile = resolution.profile;
+    if (qualification && (profile.eligibilityState !== 'QUALIFICATION_ONLY' || profile.qualificationVersion !== qualification.version
+      || profile.projectId !== qualification.projectId || profile.model !== qualification.model)) throw new AiCapabilityError('FORBIDDEN');
+    if (routing && (!profile.enabled || !profile.routingGroup || !profile.routingReason
+      || profile.routingPolicyVersion !== routing.decision.policyVersion || profile.routingGroup !== routing.decision.group
+      || !profile.quotaBucketId || !profile.qualificationVersion)) {
+      throw new AiCapabilityError('UNAVAILABLE');
+    }
+    if (request.consent.profileVersion !== profile.profileVersion || request.consent.termsVersion !== profile.termsVersion) {
+      throw new AiCapabilityError('CONSENT_STALE');
+    }
+    if (profile.enabled) {
+      try { prepared = this.registry.prepare(request, profile); }
+      catch (error) {
+        if (error instanceof AiProviderInputError) throw new AiCapabilityError(error.code === 'POLICY_DENIED' ? 'FORBIDDEN' : 'INVALID_INPUT');
+        throw new AiCapabilityError('INVALID_INPUT');
+      }
+    }
+    const now = new Date(this.now());
+    const row = await this.createRequest(callerService, request, payloadHash, profile, authority, now, actorHash,
+      resolution.candidates.filter(candidate => candidate.state !== 'AVAILABLE').slice(0, 4));
+    if (!row.created) return this.replay(row.request, payloadHash);
+    if (Date.parse(request.deadlineAt) <= now.getTime()) {
+      return this.finishWithoutDispatch(row.request, 'FAILED', 'EXPIRED');
+    }
+    if (!profile.enabled || !prepared) {
+      const reason: AiRequestReason = request.purpose === 'draft-assistance' || request.dataPolicy !== 'GENERAL' ? 'POLICY_DENIED'
+        : profile.configured ? 'POLICY_DENIED' : 'UNAVAILABLE';
+      return this.finishWithoutDispatch(row.request, 'FAILED', reason);
+    }
+
+    const deadlineAt = Math.min(Date.parse(request.deadlineAt), now.getTime() + profile.timeoutMs,
+      qualification ? Date.parse(qualification.expiresAt) : Number.MAX_SAFE_INTEGER);
+    if (deadlineAt <= this.now()) return this.finishWithoutDispatch(row.request, 'FAILED', 'EXPIRED');
+    return this.dispatch(row.request, request, profile, prepared, authority, deadlineAt, signal);
+  }
+
+  async getCapabilityRequest(callerService: string, capabilityValue: string, requestId: string, scopes: readonly string[]): Promise<AiRequestView> {
+    const capability = aiCapabilitySchema.safeParse(capabilityValue);
+    if (!capability.success || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(requestId)
+      || !/^[a-z0-9][a-z0-9._:-]{0,119}$/u.test(callerService)) {
+      throw new AiCapabilityError('INVALID_INPUT');
+    }
+    const row = await this.findRequest(callerService, requestId);
+    if (!row) throw new AiCapabilityError('NOT_FOUND');
+    if (row.capability !== capability.data) throw new AiCapabilityError('FORBIDDEN');
+    if (!scopes.includes(capabilityScope(capability.data))) throw new AiCapabilityError('FORBIDDEN');
+    return this.toView(row);
+  }
+
+  async getUsageProjection(callerService: string, requestId: string): Promise<AiUsageProjection> {
+    const row = await this.findRequest(callerService, requestId);
+    if (!row) throw new AiCapabilityError('NOT_FOUND');
+    const attempts = await this.prisma.aiProviderAttempt.findMany({ where: { requestRowId: row.id }, orderBy: { attemptNumber: 'asc' } });
+    let reserved = 0n;
+    let actual = 0n;
+    const generateAttempts = attempts.filter((attempt) => attempt.phase === 'GENERATE');
+    const generateDispatchState = aggregateDispatchCertainty(generateAttempts);
+    const dispatchCertainty = aggregateDispatchCertainty(attempts);
+    const providerFailure = attempts.filter((attempt) => attempt.dispatchState === 'UNKNOWN')
+      .map((attempt) => providerFailureDiagnostic(attempt.phase, attempt.outcome)).filter((failure) => failure !== undefined).at(-1);
+    for (const attempt of attempts) {
+      if (attempt.phase === 'GENERATE' && ['RESERVED', 'DISPATCHING', 'UNKNOWN'].includes(attempt.dispatchState)) reserved += attempt.reservedUsdMicros;
+      if (attempt.phase === 'GENERATE' && attempt.dispatchState === 'SETTLED' && attempt.observedUsdMicros !== null) actual += attempt.observedUsdMicros;
+    }
+    const physicalPhases = attempts.flatMap((attempt): NonNullable<AiUsageProjection['physicalPhases']> => {
+      if (attempt.phase !== 'COUNT_TOKENS' && attempt.phase !== 'GENERATE'
+        || !['SETTLED', 'DISPATCHING', 'UNKNOWN'].includes(attempt.dispatchState)) return [];
+      const certainty = attemptDispatchCertainty(attempt);
+      return certainty === 'NOT_SENT' ? [] : [{ attemptId: attempt.attemptId, phase: attempt.phase, state: certainty }];
+    });
+    return { attemptIds: attempts.map((attempt) => attempt.attemptId), physicalPhases, reservedUsdMicros: reserved.toString(),
+      actualUsdMicros: actual.toString(), generateDispatchState, dispatchCertainty, ...(providerFailure ? { providerFailure } : {}) };
+  }
+
+  private assertCaller(callerService: string, request: AiCapabilityRequest, scopes: readonly string[]): void {
+    if (!/^[a-z0-9][a-z0-9._:-]{0,119}$/u.test(callerService) || !scopes.includes(capabilityScope(request.purpose))) {
+      throw new AiCapabilityError('FORBIDDEN');
+    }
+    if (request.provenance.requestId && request.provenance.requestId !== request.requestId) throw new AiCapabilityError('INVALID_INPUT');
+  }
+
+  private assertProvenance(callerService: string, request: AiCapabilityRequest): void {
+    const source = request.provenance.source;
+    if (source === 'SYSTEM' && callerService === 'ai-service') return;
+    const expected = request.purpose === 'creator-metadata' || request.purpose === 'creator-metadata-titles' || request.purpose === 'draft-assistance'
+      ? 'COURSE_FACADE' : 'LEARNING_FACADE';
+    const resourceKinds: Record<AiCapability, string[]> = {
+      'creator-metadata': ['COURSE', 'DRAFT_PROPOSAL'], 'creator-metadata-titles': ['COURSE', 'DRAFT_PROPOSAL'],
+      'career-intelligence': ['CAREER_PROFILE'], 'draft-assistance': ['DRAFT_PROPOSAL'],
+      'companion-text': ['COMPANION_TURN'], 'operator-decision': ['OPERATOR_TASK'],
+    };
+    if (source !== expected || !request.resource || !resourceKinds[request.purpose].includes(request.resource.kind)) throw new AiCapabilityError('FORBIDDEN');
+  }
+
+  private assertDataPolicy(callerService: string, request: AiCapabilityRequest): void {
+    if (request.dataPolicy === 'LOCAL_ONLY') throw new AiCapabilityError('FORBIDDEN');
+    if (request.purpose === 'operator-decision') {
+      const input = isRecord(request.input) ? request.input : undefined;
+      const checkpoint = input && isRecord(input.checkpoint) ? input.checkpoint : undefined;
+      const observations = checkpoint && Array.isArray(checkpoint.observations) ? checkpoint.observations : [];
+      const sourceRefs = input && Array.isArray(input.sourceRefs) ? input.sourceRefs : [];
+      const hasOwnedRead = sourceRefs.some((ref) => typeof ref === 'string' && ref.startsWith('MY_ROADMAP:'))
+        || observations.some((row) => isRecord(row) && row.name === 'read_owned_roadmap');
+      if (!hasOwnedRead && request.dataPolicy === 'GENERAL') return;
+      if (callerService !== 'ai-service' || request.dataPolicy !== 'OWNER_SCOPED_READ'
+        || request.inputSchema !== 'operator.decision.v1' || request.provenance.source !== 'SYSTEM'
+        || !request.provenance.actorId || !request.provenance.requestId || request.provenance.requestId !== request.requestId
+        || request.provenance.taskId !== request.resource?.id || request.resource?.kind !== 'OPERATOR_TASK'
+        || !hasSafeOperatorEditRead(request)) throw new AiCapabilityError('FORBIDDEN');
+      return;
+    }
+    const readInput = request.inputSchema === 'companion.read.v1'
+      ? companionReadDecisionInputV1Schema.safeParse(request.input)
+      : undefined;
+    if (request.inputSchema === 'companion.read.v1' && !readInput?.success) throw new AiCapabilityError('FORBIDDEN');
+    const legacyCompanionInput = request.inputSchema === 'companion.generation.v1'
+      ? companionGenerationInputSchema.safeParse(request.input)
+      : undefined;
+
+    const input = readInput?.success ? readInput.data : undefined;
+    const ownerPages = input?.observations.flatMap(({ page }) =>
+      page.status === 'OK' || page.status === 'NO_MATCH' ? [page.provenance] : []).filter(({ owner }) => owner === 'LEARNING') ?? [];
+    const hasOwnedView = input?.generation.readView?.candidates.some(({ scope }) => scope === 'OWNED')
+      || legacyCompanionInput?.success && legacyCompanionInput.data.readView?.candidates.some(({ scope }) => scope === 'OWNED')
+      || false;
+    const hasOwnerProjection = ownerPages.length > 0;
+    if (request.dataPolicy === 'GENERAL') {
+      if (hasOwnedView || hasOwnerProjection) throw new AiCapabilityError('FORBIDDEN');
+      return;
+    }
+
+    if (callerService !== 'ai-service' || request.purpose !== 'companion-text' || request.inputSchema !== 'companion.read.v1'
+      || request.resource?.kind !== 'COMPANION_TURN' || request.provenance.source !== 'SYSTEM'
+      || !request.provenance.actorId || !request.provenance.conversationId
+      || request.provenance.turnId !== request.resource.id || request.provenance.requestId !== request.requestId
+      || !input || !hasOwnerProjection
+      || ownerPages.some(({ exportDisposition }) => exportDisposition !== 'OWNER_SCOPED_READ')) {
+      throw new AiCapabilityError('FORBIDDEN');
+    }
+
+    const authorizedRefs = new Set(ownerPages.flatMap(({ entityRefs }) => entityRefs
+      .filter((ref) => ref.kind === 'MY_ROADMAP').map(({ id }) => id)));
+    if (input.displayedRefs.some((ref) => ref.kind === 'MY_ROADMAP' && !authorizedRefs.has(ref.id))
+      || input.generation.readView?.candidates.some((candidate) => candidate.scope === 'OWNED' && !authorizedRefs.has(candidate.id))) {
+      throw new AiCapabilityError('FORBIDDEN');
+    }
+  }
+
+  private async authority(): Promise<Authority | null> {
+    return await this.prisma.aiRuntimeAuthority.findUnique({ where: { id: 'ai' }, select: { generation: true, state: true } }) as Authority | null;
+  }
+
+  private async findRequest(callerService: string, requestId: string): Promise<any | null> {
+    return this.prisma.aiProviderRequest.findUnique({ where: { callerService_requestId: { callerService, requestId } }, include: { attempts: true } });
+  }
+
+  private async createRequest(callerService: string, request: AiCapabilityRequest, payloadHash: string, profile: ProviderProfile,
+    authority: Authority, now: Date, actorHash?: string, skippedCandidates: Array<{ alias: string; state: CapacityState }> = []): Promise<{ created: true; request: any } | { created: false; request: any }> {
+    try {
+      const created = await this.prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM ai_runtime_authorities WHERE id = 'ai' FOR UPDATE`;
+        const current = await tx.aiRuntimeAuthority.findUnique({ where: { id: 'ai' }, select: { generation: true, state: true, quotaCheckpoint: true } });
+        if (!current || current.generation !== authority.generation || current.state !== 'ACTIVE') throw new AiCapabilityError('UNAVAILABLE');
+        const bucket = request.routingRequirements && profile.projectId && profile.quotaBucketId
+          ? parseQuotaCheckpoint(current.quotaCheckpoint).pools[geminiQuotaPoolKey(profile.projectId, profile.quotaBucketId)] : undefined;
+        if (request.routingRequirements && (!bucket || bucket.pacificDay !== geminiQuotaWindow(now.getTime()).pacificDay
+          || bucket.source === 'HOLD')) throw new AiCapabilityError('UNAVAILABLE');
+        return tx.aiProviderRequest.create({ data: {
+          callerService, requestId: request.requestId, inputHash: payloadHash, capability: request.purpose, purpose: request.purpose,
+          profileVersion: request.consent.profileVersion, ownerResourceRef: safeResourceRef(request.resource, actorHash), policyVersion: profile.policyVersion,
+          provider: profile.enabled ? profile.provider : null, projectId: profile.enabled ? profile.projectId : null,
+          model: profile.enabled ? profile.model : null, deadlineAt: new Date(request.deadlineAt), status: 'ADMITTED',
+          dispatchGeneration: authority.generation, createdAt: now,
+          ...(request.routingRequirements ? { routingSnapshot: { version: 1, group: profile.routingGroup,
+            reason: profile.routingReason, policyVersion: profile.routingPolicyVersion, profileVersion: profile.profileVersion,
+            qualificationVersion: profile.qualificationVersion, bucketId: profile.quotaBucketId,
+            bucketGeneration: bucket!.generation, skippedCandidates,
+            ...(request.routingQualificationV1 ? { qualificationRunId: request.routingQualificationV1.runId } : {}) } } : {}),
+        } });
+      });
+      return { created: true, request: created };
+    } catch (error) {
+      if (!isUniqueViolation(error)) throw new AiCapabilityError('UNAVAILABLE');
+      const prior = await this.findRequest(callerService, request.requestId);
+      if (!prior) throw new AiCapabilityError('UNAVAILABLE');
+      return { created: false, request: prior };
+    }
+  }
+
+  private replay(row: any, payloadHash: string): AiRequestView {
+    if (row.inputHash !== payloadHash) throw new AiCapabilityError('REQUEST_MISMATCH');
+    return this.toView(row);
+  }
+
+  private async finishWithoutDispatch(row: any, status: 'FAILED' | 'UNKNOWN', reason: AiRequestReason): Promise<AiRequestView> {
+    await this.writeRequestResult(row.id, row.dispatchGeneration, status, { reason });
+    const fresh = await this.prisma.aiProviderRequest.findUnique({ where: { id: row.id }, include: { attempts: true } });
+    return this.toView(fresh ?? { ...row, status, result: { reason }, resultExpiresAt: null });
+  }
+
+  private async dispatch(row: any, request: AiCapabilityRequest, profile: ProviderProfile, prepared: PreparedProviderRequest,
+    authority: Authority, deadlineAt: number, signal?: AbortSignal): Promise<AiRequestView> {
+    const providerDeadlineAt = deadlineAt - PROVIDER_SETTLEMENT_RESERVE_MS;
+    if (providerDeadlineAt <= this.now()) return this.finishWithoutDispatch(row, 'FAILED', 'EXPIRED');
+    const countAttempt = await this.createAttempt(row, profile, authority, 'COUNT_TOKENS', new Date(providerDeadlineAt));
+    const countAdmission = await this.admit(countAttempt, row, profile, 0, providerDeadlineAt, signal);
+    if (!countAdmission.ok) return this.finishWithoutDispatch(row, 'FAILED', countAdmission.reason);
+    let countedTokens: number;
+    let countResponseReceived = false;
+    let countDispatchStarted = false;
+    let countStartedAt = this.now();
+    try {
+      await this.markDispatched(row, countAttempt, authority.generation);
+      countDispatchStarted = true;
+      countStartedAt = this.now();
+      countedTokens = await this.transport.countTokens(profile, prepared.countTokensBody, providerDeadlineAt, signal);
+      countResponseReceived = true;
+      await this.updateAttempt(row, countAttempt, authority.generation, 'SETTLED', { outcome: 'COUNTED', observedInputTokens: countedTokens, settledAt: new Date(this.now()) }, true);
+    } catch (error) {
+      const failedBeforeDispatch = !countDispatchStarted;
+      const receivedProviderFailure = error instanceof GeminiProviderError && error.providerStatus !== undefined;
+      const recorded = await this.recordUnknown(row, countAttempt, authority.generation, error, 'COUNT_TOKENS', request.requestId,
+        request.provenance.traceId, providerDeadlineAt, this.now() - countStartedAt, countResponseReceived, failedBeforeDispatch);
+      if (failedBeforeDispatch && !recorded) return this.finishWithoutDispatch(row, 'UNKNOWN', 'UNKNOWN_OUTCOME');
+      await this.createAttempt(row, profile, authority, 'GENERATE', new Date(providerDeadlineAt), {
+        outcome: failedBeforeDispatch ? 'COUNT_TOKENS_NOT_SENT'
+          : receivedProviderFailure ? 'COUNT_TOKENS_REJECTED' : 'COUNT_TOKENS_UNKNOWN',
+      });
+      if (failedBeforeDispatch) return this.finishWithoutDispatch(row, 'FAILED', 'UNAVAILABLE');
+      return this.finishWithoutDispatch(row, receivedProviderFailure ? 'FAILED' : 'UNKNOWN', errorReason(error));
+    }
+
+    if (countedTokens > profile.maxInputTokens || countedTokens > (profile.limits?.tpm ?? 0)) {
+      const generateAttempt = await this.createAttempt(row, profile, authority, 'GENERATE', new Date(providerDeadlineAt), { outcome: 'INPUT_TOKENS_EXCEEDED' });
+      return this.finishWithoutDispatch(row, 'FAILED', 'POLICY_DENIED');
+    }
+    const generateAttempt = await this.createAttempt(row, profile, authority, 'GENERATE', new Date(providerDeadlineAt), {
+      reservedInputTokens: countedTokens, reservedOutputTokens: prepared.maxOutputTokens,
+    });
+    let budget: BudgetReservation;
+    try {
+      budget = await this.reserveBudget(row, generateAttempt, profile, request, authority.generation, countedTokens, prepared.maxOutputTokens);
+    } catch (error) {
+      if (error instanceof BudgetLimitError) {
+        await this.updateAttempt(row, generateAttempt, authority.generation, 'NOT_SENT', { outcome: 'BUDGET_DENIED' }, false);
+        return this.finishWithoutDispatch(row, 'FAILED', 'QUOTA_EXCEEDED');
+      }
+      await this.updateAttempt(row, generateAttempt, authority.generation, 'NOT_SENT', { outcome: 'BUDGET_UNAVAILABLE' }, false);
+      return this.finishWithoutDispatch(row, 'FAILED', 'UNAVAILABLE');
+    }
+    const generationAdmission = await this.admit(generateAttempt, row, profile, countedTokens, providerDeadlineAt, signal);
+    if (!generationAdmission.ok) {
+      await this.releaseBudget(row, generateAttempt, authority.generation, budget);
+      await this.updateAttempt(row, generateAttempt, authority.generation, generationAdmission.quotaUnknown ? 'RESERVED' : 'NOT_SENT', {
+        reservedUsdMicros: 0n, ...(!generationAdmission.quotaUnknown ? { reservationId: null, quotaPool: null,
+          quotaMinuteWindow: null, quotaPacificDay: null } : {}), outcome: generationAdmission.quotaUnknown ? 'QUOTA_ADMISSION_UNKNOWN' : generationAdmission.reason,
+      }, false);
+      return this.finishWithoutDispatch(row, 'FAILED', generationAdmission.reason === 'QUOTA_EXCEEDED' ? 'QUOTA_EXCEEDED' : 'UNAVAILABLE');
+    }
+
+    let generated: { body: unknown; responseHash: string };
+    let extracted: ExtractedProviderResult;
+    let generationStartedAt = this.now();
+    let generationResponseReceived = false;
+    let generationDispatchStarted = false;
+    try {
+      await this.markDispatched(row, generateAttempt, authority.generation);
+      generationDispatchStarted = true;
+      generationStartedAt = this.now();
+      generated = await this.transport.generate(profile, prepared.generationBody, providerDeadlineAt, signal);
+      generationResponseReceived = true;
+      extracted = this.registry.extract(request, profile, prepared, generated.body);
+      const encoded = JSON.stringify(extracted.result);
+      if (!encoded || Buffer.byteLength(encoded, 'utf8') > AI_REQUEST_MAX_BYTES) throw new AiProviderInputError();
+      const actual = actualMicros(profile, extracted.usage);
+      if (actual > budget.amount) {
+        const safeTrace = safeTraceId(request.provenance.traceId);
+        const elapsed = Math.min(3_600_000, Math.max(0, Math.floor(this.now() - generationStartedAt)));
+        const remaining = Math.min(3_600_000, Math.max(0, Math.floor(providerDeadlineAt - this.now())));
+        await this.updateAttempt(row, generateAttempt, authority.generation, 'UNKNOWN', {
+          outcome: `OVER_RESERVATION|ORIGIN=LOCAL_RUNTIME|HOP=AI_CAPABILITY_SERVICE|HTTP=NONE|NETWORK=NONE|ABORT=NONE`
+            + `|ELAPSED_MS=${elapsed}|REMAINING_MS=${remaining}|REQUEST_ID=${request.requestId}|ATTEMPT_ID=${generateAttempt.attemptId}`
+            + `${safeTrace ? `|TRACE_ID=${safeTrace}` : ''}|CERTAINTY=SENT`,
+          observedInputTokens: extracted.usage.inputTokens, observedOutputTokens: extracted.usage.outputTokens,
+          observedUsdMicros: actual, responseHash: generated.responseHash, settledAt: new Date(this.now()),
+        }, false);
+        return this.finishWithoutDispatch(row, 'UNKNOWN', 'UNKNOWN_OUTCOME');
+      }
+      await this.settleBudget(row, generateAttempt, authority.generation, budget, actual, extracted, generated.responseHash);
+      const expiresAt = new Date(this.now() + RESULT_TTL_MS);
+      try {
+        await this.writeRequestResult(row.id, authority.generation, 'SETTLED', { payload: extracted.result, usage: extracted.usage }, expiresAt);
+      } catch {
+        return this.finishWithoutDispatch(row, 'UNKNOWN', 'UNKNOWN_OUTCOME');
+      }
+      const fresh = await this.findRequest(row.callerService, row.requestId);
+      return this.toView(fresh ?? { ...row, status: 'UNKNOWN', result: { reason: 'UNKNOWN_OUTCOME' }, attempts: [] });
+    } catch (error) {
+      const failedBeforeDispatch = !generationDispatchStarted;
+      const recorded = await this.recordUnknown(row, generateAttempt, authority.generation, error, 'GENERATE', request.requestId,
+        request.provenance.traceId, providerDeadlineAt, this.now() - generationStartedAt, generationResponseReceived, failedBeforeDispatch);
+      if (failedBeforeDispatch) {
+        if (!recorded) return this.finishWithoutDispatch(row, 'UNKNOWN', 'UNKNOWN_OUTCOME');
+        await this.releaseBudget(row, generateAttempt, authority.generation, budget);
+        return this.finishWithoutDispatch(row, 'FAILED', 'UNAVAILABLE');
+      }
+      const rejected = error instanceof GeminiProviderError && error.providerStatus !== undefined
+        && error.providerStatus >= 400 && error.providerStatus < 500 && ![408, 499].includes(error.providerStatus);
+      return this.finishWithoutDispatch(row, rejected ? 'FAILED' : 'UNKNOWN', errorReason(error));
+    }
+  }
+
+  private async createAttempt(row: any, profile: ProviderProfile, authority: Authority, phase: AttemptPhase, deadlineAt: Date,
+    extra: Record<string, unknown> = {}): Promise<any> {
+    const attemptNumber = await this.prisma.aiProviderAttempt.count({ where: { requestRowId: row.id } }) + 1;
+    return this.prisma.aiProviderAttempt.create({ data: { requestRowId: row.id, attemptNumber, attemptId: randomUUID(), phase,
+      dispatchState: 'NOT_SENT', reservationId: null, quotaPool: null, policyVersion: profile.policyVersion,
+      reservedInputTokens: null, observedInputTokens: null, reservedOutputTokens: null, observedOutputTokens: null,
+      reservedUsdMicros: 0n, observedUsdMicros: null, deadlineAt, ...extra } });
+  }
+
+  private async waitForQuotaDependencyRetry(deadlineAt: number, signal?: AbortSignal): Promise<boolean> {
+    const delayMs = 250 + Math.floor(Math.random() * 501);
+    if (signal?.aborted || deadlineAt - this.now() <= delayMs) return false;
+    return new Promise<boolean>((resolve) => {
+      const finish = (elapsed: boolean) => {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', onAbort);
+        resolve(elapsed && !signal?.aborted && deadlineAt > this.now());
+      };
+      const onAbort = () => finish(false);
+      const timer = setTimeout(() => finish(true), delayMs);
+      signal?.addEventListener('abort', onAbort, { once: true });
+    });
+  }
+
+  private async admit(attempt: any, row: any, profile: ProviderProfile, reservedTokens: number, deadlineAt: number, signal?: AbortSignal): Promise<
+    { ok: true } | { ok: false; reason: AiRequestReason; quotaUnknown?: boolean }> {
+    let dependencyRetries = 0;
+    const pool = geminiQuotaPoolKey(profile.projectId!, profile.quotaBucketId ?? profile.model!);
+    while (true) {
+      if (deadlineAt <= this.now()) {
+        await this.updateAttempt(row, attempt, row.dispatchGeneration, 'NOT_SENT', { outcome: 'DEADLINE_EXCEEDED' }, false);
+        return { ok: false, reason: 'EXPIRED' };
+      }
+      const nowMs = this.now();
+      const window = geminiQuotaWindow(nowMs);
+      await this.updateAttempt(row, attempt, row.dispatchGeneration, 'NOT_SENT', { quotaPool: pool,
+        quotaMinuteWindow: BigInt(window.minuteWindow), quotaPacificDay: window.pacificDay, outcome: 'QUOTA_PENDING' }, false);
+      try {
+        const result = await this.quota.reserveCall({ attemptId: attempt.attemptId, projectId: profile.projectId!, model: profile.model as never,
+          quotaBucketId: profile.quotaBucketId,
+          limits: profile.limits!, reservedTokens, nowMs, recover: () => this.recoverQuota(pool, window) });
+        if (!result.reserved) {
+          await this.updateAttempt(row, attempt, row.dispatchGeneration, 'NOT_SENT', { reservationId: null, quotaPool: null,
+            quotaMinuteWindow: null, quotaPacificDay: null, outcome: result.reason }, false);
+          return { ok: false, reason: result.reason === 'RPD_EXCEEDED' || result.reason === 'RPM_EXCEEDED'
+            || result.reason === 'TPM_EXCEEDED' || result.reason === 'COOLDOWN' ? 'QUOTA_EXCEEDED' : 'UNAVAILABLE' };
+        }
+        await this.updateAttempt(row, attempt, row.dispatchGeneration, 'RESERVED', { reservationId: attempt.attemptId, outcome: null }, false);
+        return { ok: true };
+      } catch (error) {
+        if (error instanceof GeminiQuotaStoreUnavailableError && dependencyRetries === 0
+          && await this.waitForQuotaDependencyRetry(deadlineAt, signal)) {
+          dependencyRetries += 1;
+          continue;
+        }
+        await this.updateAttempt(row, attempt, row.dispatchGeneration, 'RESERVED', { reservationId: attempt.attemptId,
+          outcome: error instanceof GeminiQuotaStoreUnavailableError
+            ? 'QUOTA_RECOVERY_OR_STORE_UNKNOWN' : 'QUOTA_ADMISSION_UNKNOWN', settledAt: new Date(this.now()) }, false);
+        return { ok: false, reason: 'UNAVAILABLE', quotaUnknown: true };
+      }
+    }
+  }
+
+  private async resolveCapabilityProfile(capability: AiCapability, authorityActive: boolean,
+    candidates = this.registry.getCapabilityCandidates(capability, authorityActive), startIndex = 0):
+    Promise<{ profile: ProviderProfile; state: CapacityState; candidates: Array<{ alias: string; state: CapacityState }> }> {
+    const first = candidates[0];
+    if (!first) throw new AiCapabilityError('UNAVAILABLE');
+    if (!Number.isSafeInteger(startIndex) || startIndex < 0 || startIndex >= candidates.length) throw new AiCapabilityError('UNAVAILABLE');
+    const checked: Array<{ alias: string; state: CapacityState }> = [];
+    for (let offset = 0; offset < candidates.length; offset += 1) {
+      const index = (startIndex + offset) % candidates.length;
+      const profile = candidates[index]!;
+      if (!profile.enabled) continue;
+      const state = await this.capacityAvailability(profile);
+      checked.push({ alias: String.fromCharCode(65 + index), state });
+      if (state === 'AVAILABLE' || state === 'GLOBAL_SPEND_SAFETY' || state === 'COMMON_UNAVAILABLE') {
+        return { profile, state, candidates: checked };
+      }
+    }
+    const state: CapacityState = checked.length && checked.every((candidate) => candidate.state === 'PROJECT_QUOTA_EXCEEDED')
+      ? 'PROJECT_QUOTA_EXCEEDED' : 'PROJECT_UNAVAILABLE';
+    return { profile: first, state, candidates: checked };
+  }
+
+  private recordCapacityFailure(capability: AiCapability, requestId: string,
+    resolution: { state: CapacityState; candidates: Array<{ alias: string; state: CapacityState }> }): void {
+    const code = resolution.state === 'GLOBAL_SPEND_SAFETY' ? 'GLOBAL_SPEND_SAFETY'
+      : resolution.state === 'COMMON_UNAVAILABLE' ? 'PROVIDER_AUTHORITY_UNAVAILABLE' : 'ALL_PROJECTS_CAPACITY_UNAVAILABLE';
+    console.warn('[AiCapabilityService] provider admission unavailable', {
+      code, correlationId: requestId, capability,
+      pools: resolution.candidates.map(({ alias, state }) => ({ project: alias, reason: state })),
+    });
+  }
+
+  private async capacityAvailability(profile: ProviderProfile): Promise<CapacityState> {
+    if (!profile.enabled || !profile.projectId || !profile.model || !profile.limits) return 'PROJECT_UNAVAILABLE';
+    try {
+      const nowMs = this.now();
+      const pool = geminiQuotaPoolKey(profile.projectId, profile.quotaBucketId ?? profile.model);
+      const window = geminiQuotaWindow(nowMs);
+      const authority = await this.prisma.aiRuntimeAuthority.findUnique({ where: { id: 'ai' },
+        select: { generation: true, quotaCheckpoint: true } });
+      if (!authority) return 'COMMON_UNAVAILABLE';
+      const day = utcDay(new Date(nowMs));
+      const budgetVersion = profile.routingGroup ? AI_POLICY.operator.budget.pricingVersion : profile.pricing.version;
+      const globalUsage = await this.prisma.aiProviderDailyUsage.findUnique({
+        where: { scopeKey_day: { scopeKey: `global:${budgetVersion}`, day } },
+        select: { actualUsdMicros: true, reservedUsdMicros: true },
+      });
+      if (globalUsage && globalUsage.actualUsdMicros + globalUsage.reservedUsdMicros >= profile.pricing.globalDailyUsdMicros) {
+        return 'GLOBAL_SPEND_SAFETY';
+      }
+      const checkpoint = parseQuotaCheckpoint(authority.quotaCheckpoint);
+      const entry = checkpoint.pools[pool];
+      if (profile.routingGroup && (!entry || entry.pacificDay !== window.pacificDay || entry.source === 'HOLD')) {
+        return 'PROJECT_UNAVAILABLE';
+      }
+      if (entry?.pacificDay === window.pacificDay && entry.source === 'HOLD') return 'PROJECT_UNAVAILABLE';
+
+      const quota: GeminiQuotaCapacityResult = await this.quota.inspectCapacity({ projectId: profile.projectId,
+        quotaBucketId: profile.quotaBucketId,
+        model: profile.model as GeminiModel, limits: profile.limits, nowMs,
+        recover: () => this.readQuotaRecovery(pool, window) });
+      if (!quota.available) {
+        if (quota.reason === 'UNAVAILABLE') return await this.quota.isAvailable() ? 'PROJECT_UNAVAILABLE' : 'COMMON_UNAVAILABLE';
+        return 'PROJECT_QUOTA_EXCEEDED';
+      }
+
+      const projectUsage = await this.prisma.aiProviderDailyUsage.findUnique({
+        where: { scopeKey_day: { scopeKey: `project:${profile.projectId}:${profile.model}:${budgetVersion}`, day } },
+        select: { actualUsdMicros: true, reservedUsdMicros: true },
+      });
+      if (projectUsage && projectUsage.actualUsdMicros + projectUsage.reservedUsdMicros >= profile.pricing.projectDailyUsdMicros) {
+        return 'PROJECT_QUOTA_EXCEEDED';
+      }
+      return 'AVAILABLE';
+    } catch { return 'COMMON_UNAVAILABLE'; }
+  }
+
+  private async readQuotaRecovery(pool: string, window: ReturnType<typeof geminiQuotaWindow>): Promise<GeminiQuotaRecovery | null> {
+    return this.prisma.$transaction(async (tx) => {
+      const authority = await tx.aiRuntimeAuthority.findUnique({ where: { id: 'ai' }, select: { generation: true, quotaCheckpoint: true } });
+      if (!authority) return null;
+      const checkpoint = parseQuotaCheckpoint(authority.quotaCheckpoint);
+      let entry = checkpoint.pools[pool];
+      if (!entry) return null;
+      if (entry.pacificDay !== window.pacificDay) {
+        entry = { pacificDay: window.pacificDay, minuteWindow: window.minuteWindow, dayRequests: 0, minuteRequests: 0, minuteTokens: 0,
+          source: 'FRESH_DAY', generation: 0, capturedAt: new Date(this.now()).toISOString() };
+      } else if (entry.source === 'HOLD') return null;
+      return this.quotaRecoveryFromAttempts(tx, pool, window, entry);
+    });
+  }
+
+  private async quotaRecoveryFromAttempts(tx: Prisma.TransactionClient, pool: string, window: ReturnType<typeof geminiQuotaWindow>,
+    entry: QuotaCheckpointEntry): Promise<GeminiQuotaRecovery> {
+    const attempts = await tx.aiProviderAttempt.findMany({ where: { quotaPool: pool, quotaPacificDay: window.pacificDay,
+      OR: [{ dispatchState: { in: ['RESERVED', 'DISPATCHING', 'SETTLED', 'UNKNOWN'] } },
+        { dispatchState: 'NOT_SENT', outcome: 'QUOTA_PENDING' }] }, select: {
+      attemptId: true, phase: true, dispatchState: true, quotaMinuteWindow: true, reservedInputTokens: true,
+      reservedOutputTokens: true, outcome: true, settledAt: true,
+      request: { select: { dispatchGeneration: true } },
+    } }) as Array<any>;
+    const counted = attempts.filter((attempt) => entry.source === 'JOURNAL'
+      ? attempt.request?.dispatchGeneration >= entry.generation
+      : entry.source !== 'CUTOVER' || attempt.request?.dispatchGeneration >= entry.generation || attempt.dispatchState !== 'SETTLED');
+    const minuteAttempts = counted.filter((attempt) => attempt.quotaMinuteWindow === BigInt(window.minuteWindow));
+    let cooldownUntil = 0;
+    for (const attempt of counted) {
+      const encoded = typeof attempt.outcome === 'string' ? /COOLDOWN_UNTIL_(\d+)/u.exec(attempt.outcome) : null;
+      if (encoded) cooldownUntil = Math.max(cooldownUntil, Number(encoded[1]));
+    }
+    const anchorDay = entry.source === 'CUTOVER' || entry.source === 'JOURNAL' ? entry.dayRequests : 0;
+    const anchorMinute = (entry.source === 'CUTOVER' || entry.source === 'JOURNAL') && entry.minuteWindow === window.minuteWindow ? entry.minuteRequests : 0;
+    const anchorTokens = (entry.source === 'CUTOVER' || entry.source === 'JOURNAL') && entry.minuteWindow === window.minuteWindow ? entry.minuteTokens : 0;
+    return { dayRequests: anchorDay + counted.length,
+      minuteRequests: anchorMinute + minuteAttempts.length,
+      minuteTokens: anchorTokens + minuteAttempts.reduce((sum, attempt) => sum + (attempt.phase === 'GENERATE'
+        ? (attempt.reservedInputTokens ?? 0) : 0), 0),
+      cooldownUntil, attemptIds: counted.map((attempt) => attempt.attemptId) };
+  }
+
+  private async recoverQuota(pool: string, window: ReturnType<typeof geminiQuotaWindow>): Promise<GeminiQuotaRecovery | null> {
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM ai_runtime_authorities WHERE id = 'ai' FOR UPDATE`;
+      const authority = await tx.aiRuntimeAuthority.findUnique({ where: { id: 'ai' }, select: { generation: true, quotaCheckpoint: true } });
+      if (!authority) return null;
+      const checkpoint = parseQuotaCheckpoint(authority.quotaCheckpoint);
+      let entry = checkpoint.pools[pool];
+      if (!entry) {
+        checkpoint.pools[pool] = { pacificDay: window.pacificDay, minuteWindow: window.minuteWindow, dayRequests: 0,
+          minuteRequests: 0, minuteTokens: 0, source: 'HOLD', generation: authority.generation,
+          capturedAt: new Date(this.now()).toISOString() };
+        await tx.aiRuntimeAuthority.update({ where: { id: 'ai' }, data: { quotaCheckpoint: checkpoint as Prisma.InputJsonValue } });
+        return null;
+      }
+      if (entry.pacificDay !== window.pacificDay) {
+        entry = { pacificDay: window.pacificDay, minuteWindow: window.minuteWindow, dayRequests: 0, minuteRequests: 0, minuteTokens: 0,
+          source: 'FRESH_DAY', generation: 0, capturedAt: new Date(this.now()).toISOString() };
+        checkpoint.pools[pool] = entry;
+        await tx.aiRuntimeAuthority.update({ where: { id: 'ai' }, data: { quotaCheckpoint: checkpoint as Prisma.InputJsonValue } });
+      } else if (entry.source === 'HOLD') return null;
+      return this.quotaRecoveryFromAttempts(tx, pool, window, entry);
+    });
+  }
+
+  private async markDispatched(row: any, attempt: any, generation: number): Promise<void> {
+    const changed = await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM ai_runtime_authorities WHERE id = 'ai' FOR UPDATE`;
+      const authority = await tx.aiRuntimeAuthority.findUnique({ where: { id: 'ai' }, select: { generation: true, state: true } });
+      if (!authority || authority.generation !== generation || authority.state !== 'ACTIVE') return false;
+      const request = await tx.aiProviderRequest.findUnique({ where: { id: row.id }, select: { dispatchGeneration: true } });
+      if (!request || request.dispatchGeneration !== generation) return false;
+      const result = await tx.aiProviderAttempt.updateMany({ where: { id: attempt.id, dispatchState: 'RESERVED' }, data: { dispatchState: 'DISPATCHING' } });
+      if (!result.count) return false;
+      await tx.aiProviderRequest.updateMany({ where: { id: row.id, dispatchGeneration: generation }, data: { status: 'RUNNING' } });
+      return true;
+    });
+    if (!changed) throw new AiCapabilityError('UNAVAILABLE');
+  }
+
+  private async updateAttempt(row: any, attempt: any, generation: number,
+    state: 'NOT_SENT' | 'RESERVED' | 'DISPATCHING' | 'SETTLED' | 'UNKNOWN', data: Record<string, unknown>, requireDispatched: boolean): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      const authority = await tx.aiRuntimeAuthority.findUnique({ where: { id: 'ai' }, select: { generation: true, state: true } });
+      if (!authority || authority.generation !== generation || authority.state === 'FROZEN') throw new AiCapabilityError('UNAVAILABLE');
+      const request = await tx.aiProviderRequest.findUnique({ where: { id: row.id }, select: { dispatchGeneration: true } });
+      if (!request || request.dispatchGeneration !== generation) throw new AiCapabilityError('UNAVAILABLE');
+      const priorStates: ('NOT_SENT' | 'RESERVED' | 'DISPATCHING')[] = requireDispatched ? ['DISPATCHING'] : ['NOT_SENT', 'RESERVED', 'DISPATCHING'];
+      const updated = await tx.aiProviderAttempt.updateMany({ where: { id: attempt.id, dispatchState: { in: priorStates } }, data: { ...data, dispatchState: state } });
+      if (!updated.count) throw new AiCapabilityError('UNAVAILABLE');
+    });
+  }
+
+  private async writeRequestResult(rowId: string, generation: number, status: string, result: SafeStoredResult, expiresAt?: Date): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      const authority = await tx.aiRuntimeAuthority.findUnique({ where: { id: 'ai' }, select: { generation: true, state: true } });
+      if (!authority || authority.generation !== generation || authority.state === 'FROZEN') throw new AiCapabilityError('UNAVAILABLE');
+      const updated = await tx.aiProviderRequest.updateMany({ where: { id: rowId, dispatchGeneration: generation }, data: {
+        status, result: result as Prisma.InputJsonValue, ...(expiresAt ? { resultExpiresAt: expiresAt } : {}),
+      } });
+      if (!updated.count) throw new AiCapabilityError('UNAVAILABLE');
+    });
+  }
+
+  private async recordUnknown(row: any, attempt: any, generation: number, error: unknown, phase: 'COUNT_TOKENS' | 'GENERATE',
+    requestId: string, traceId: string | undefined, deadlineAt: number, elapsedMs: number, responseReceived = false,
+    failedBeforeDispatch = false): Promise<boolean> {
+    const providerError = error instanceof GeminiProviderError ? error : undefined;
+    const rateLimited = providerError?.providerStatus === 429;
+    const transientUnavailable = providerError?.providerStatus === 500 || providerError?.providerStatus === 503;
+    const requestedCooldownMs = providerError?.retryAfterMs;
+    const fallbackCooldownMs = rateLimited ? 60_000 : 30_000;
+    const cooldownMs = rateLimited || transientUnavailable
+      ? Math.min(300_000, Math.max(1_000, Math.floor(Number.isFinite(requestedCooldownMs) ? requestedCooldownMs! : fallbackCooldownMs))) : undefined;
+    const cooldownUntil = cooldownMs ? this.now() + cooldownMs : undefined;
+    const baseOutcome = failedBeforeDispatch ? `${phase}_DISPATCH_MARKER_FAILED`
+      : rateLimited && cooldownUntil !== undefined
+      ? `${phase}_429_COOLDOWN_UNTIL_${cooldownUntil}`
+      : providerError
+      ? `${phase}_${providerError.category}_${providerError.providerStatus ?? 'UNKNOWN'}` : `${phase}_UNKNOWN`;
+    const cooldownOutcome = transientUnavailable && cooldownUntil !== undefined ? `|COOLDOWN_UNTIL=${cooldownUntil}` : '';
+    const safeFields = error instanceof GeminiProviderError ? error.safeFieldPaths : [];
+    const safeFieldOutcome = safeFields.length ? `|FIELDS=${safeFields.join(',')}` : '';
+    const diagnosticCode = error instanceof GeminiProviderError ? error.diagnosticCode : undefined;
+    const diagnosticOutcome = diagnosticCode ? `|DIAG=${diagnosticCode}` : '';
+    const hop = providerError ? 'AI_GEMINI_TRANSPORT' : error instanceof AiProviderInputError ? 'AI_PROVIDER_REGISTRY' : 'AI_CAPABILITY_SERVICE';
+    const abortCause = providerError && ['LOCAL_DEADLINE_EXCEEDED', 'CALLER_ABORTED', 'TASK_LEASE_RENEWAL_FAILED', 'OWNER_WRITER_RENEWAL_FAILED']
+      .includes(providerError.category) ? providerError.category : 'NONE';
+    const certainty: DispatchCertainty = failedBeforeDispatch ? 'NOT_SENT'
+      : providerError?.dispatchCertainty ?? (providerError?.providerStatus !== undefined || responseReceived ? 'SENT' : 'UNKNOWN');
+    const origin = providerError?.category === 'RESPONSE_TOO_LARGE' ? 'LOCAL_RUNTIME'
+      : providerError?.providerStatus !== undefined ? 'GEMINI'
+      : providerError
+        ? abortCause !== 'NONE' || ['REQUEST_LIMIT_EXCEEDED', 'RESPONSE_TOO_LARGE'].includes(providerError.category)
+          ? 'LOCAL_RUNTIME' : providerError.networkCode || providerError.category === 'TRANSPORT_FAILURE' ? 'NETWORK' : 'GEMINI'
+        : 'AI_SERVICE';
+    const safeTrace = safeTraceId(traceId);
+    const remainingMs = Math.min(3_600_000, Math.max(0, Math.floor(deadlineAt - this.now())));
+    const elapsed = Math.min(3_600_000, Math.max(0, Math.floor(elapsedMs)));
+    const diagnostics = `|ORIGIN=${origin}|HOP=${hop}|HTTP=${providerError?.providerStatus ?? 'NONE'}`
+      + `|NETWORK=${providerError?.networkCode ?? 'NONE'}|ABORT=${abortCause}|ELAPSED_MS=${elapsed}|REMAINING_MS=${remainingMs}`
+      + `|REQUEST_ID=${requestId}|ATTEMPT_ID=${attempt.attemptId}${safeTrace ? `|TRACE_ID=${safeTrace}` : ''}|CERTAINTY=${certainty}`;
+    const outcome = `${baseOutcome}${cooldownOutcome}${safeFieldOutcome}${diagnosticOutcome}${diagnostics}`;
+    let recorded = false;
+    try {
+      await this.updateAttempt(row, attempt, generation, failedBeforeDispatch ? 'NOT_SENT' : 'UNKNOWN',
+        { outcome, settledAt: new Date(this.now()) }, !failedBeforeDispatch);
+      recorded = true;
+    } catch { /* Preserve the fence when durable transport certainty cannot be recorded. */ }
+    if (!failedBeforeDispatch && (rateLimited || transientUnavailable) && row.projectId && row.model) {
+      const bucketId = isRecord(row.routingSnapshot) && typeof row.routingSnapshot.bucketId === 'string'
+        ? row.routingSnapshot.bucketId : undefined;
+      try { await this.quota.recordCooldown(row.projectId, row.model, this.now(), cooldownMs!, bucketId); } catch { /* Keep the durable UNKNOWN outcome. */ }
+    }
+    return recorded;
+  }
+
+  private scopeLimits(row: any, profile: ProviderProfile): ScopeLimit[] {
+    const budgetVersion = profile.routingGroup ? AI_POLICY.operator.budget.pricingVersion : profile.pricing.version;
+    const scopes: ScopeLimit[] = [
+      { scopeKey: `global:${budgetVersion}`, limit: profile.pricing.globalDailyUsdMicros },
+      { scopeKey: `project:${profile.projectId}:${profile.model}:${budgetVersion}`, limit: profile.pricing.projectDailyUsdMicros },
+    ];
+    const learnerCapability = row.capability === 'operator-decision' || row.capability === 'companion-text';
+    if (learnerCapability) {
+      const actorHash = typeof row.ownerResourceRef === 'string' ? /(?:^|:)actor-([a-f0-9]{64})$/u.exec(row.ownerResourceRef)?.[1] : undefined;
+      if (!actorHash) throw new AiCapabilityError('UNAVAILABLE');
+    } else {
+      const ownerScope = resourceScope(row.ownerResourceRef, row.capability as AiCapability, profile.pricing.version, profile.pricing.actorDailyUsdMicros);
+      if (ownerScope) scopes.push({ scopeKey: ownerScope.key, limit: ownerScope.limit });
+    }
+    return scopes;
+  }
+
+  private async budgetActorHash(request: AiCapabilityRequest): Promise<string | undefined> {
+    if (request.purpose === 'operator-decision') {
+      const taskId = request.resource?.kind === 'OPERATOR_TASK' ? request.resource.id : undefined;
+      if (!taskId || request.provenance.taskId !== taskId) throw new AiCapabilityError('FORBIDDEN');
+      const task = await this.prisma.learningOperatorTask.findUnique({ where: { id: taskId }, select: { ownerId: true } });
+      if (!task || typeof task.ownerId !== 'string' || !task.ownerId) throw new AiCapabilityError('FORBIDDEN');
+      if (request.provenance.actorId && request.provenance.actorId !== task.ownerId) throw new AiCapabilityError('FORBIDDEN');
+      return createHash('sha256').update(task.ownerId).digest('hex');
+    }
+    if (request.purpose === 'companion-text') {
+      const turnId = request.resource?.kind === 'COMPANION_TURN' ? request.resource.id : undefined;
+      const conversationId = request.provenance.conversationId;
+      if (!turnId || request.provenance.turnId !== turnId || !conversationId) throw new AiCapabilityError('FORBIDDEN');
+      const turn = await this.prisma.learningCompanionTurn.findUnique({ where: { id: turnId }, select: {
+        ownerId: true, conversationId: true, conversation: { select: { ownerId: true } },
+      } });
+      if (!turn || turn.conversationId !== conversationId || !turn.ownerId || turn.ownerId !== turn.conversation.ownerId) {
+        throw new AiCapabilityError('FORBIDDEN');
+      }
+      if (request.provenance.actorId && request.provenance.actorId !== turn.ownerId) throw new AiCapabilityError('FORBIDDEN');
+      return createHash('sha256').update(turn.ownerId).digest('hex');
+    }
+    return undefined;
+  }
+
+  private async reserveBudget(row: any, attempt: any, profile: ProviderProfile, request: AiCapabilityRequest, generation: number,
+    inputTokens: number, outputTokens: number): Promise<BudgetReservation> {
+    const amount = reserveMicros(profile, inputTokens, outputTokens);
+    const day = utcDay(new Date(this.now()));
+    const scopes = this.scopeLimits(row, profile);
+    await this.prisma.$transaction(async (tx) => {
+      const authority = await tx.aiRuntimeAuthority.findUnique({ where: { id: 'ai' }, select: { generation: true, state: true } });
+      if (!authority || authority.generation !== generation || authority.state !== 'ACTIVE') throw new AiCapabilityError('UNAVAILABLE');
+      for (const scope of scopes) await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`ai-provider:usage:${scope.scopeKey}:${day.toISOString().slice(0, 10)}`}))`;
+      for (const scope of scopes) {
+        const usage = await tx.aiProviderDailyUsage.upsert({ where: { scopeKey_day: { scopeKey: scope.scopeKey, day } },
+          create: { id: randomUUID(), scopeKey: scope.scopeKey, day }, update: {} });
+        if (usage.actualUsdMicros + usage.reservedUsdMicros + amount > scope.limit) throw new BudgetLimitError();
+      }
+      for (const scope of scopes) await tx.aiProviderDailyUsage.update({ where: { scopeKey_day: { scopeKey: scope.scopeKey, day } },
+        data: { reservedUsdMicros: { increment: amount } } });
+      const updated = await tx.aiProviderAttempt.updateMany({ where: { id: attempt.id, dispatchState: 'NOT_SENT' }, data: {
+        reservationId: attempt.attemptId, reservedInputTokens: inputTokens,
+        reservedOutputTokens: outputTokens, reservedUsdMicros: amount,
+      } });
+      if (!updated.count) throw new AiCapabilityError('UNAVAILABLE');
+    });
+    return { day, amount, scopes };
+  }
+
+  private async releaseBudget(row: any, attempt: any, generation: number, budget: BudgetReservation): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      const authority = await tx.aiRuntimeAuthority.findUnique({ where: { id: 'ai' }, select: { generation: true, state: true } });
+      if (!authority || authority.generation !== generation || authority.state === 'FROZEN') throw new AiCapabilityError('UNAVAILABLE');
+      for (const scope of budget.scopes) await tx.aiProviderDailyUsage.update({ where: { scopeKey_day: { scopeKey: scope.scopeKey, day: budget.day } },
+        data: { reservedUsdMicros: { decrement: budget.amount } } });
+    });
+  }
+
+  private async settleBudget(row: any, attempt: any, generation: number, budget: BudgetReservation, actual: bigint,
+    extracted: ExtractedProviderResult, responseHash: string): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      const authority = await tx.aiRuntimeAuthority.findUnique({ where: { id: 'ai' }, select: { generation: true, state: true } });
+      if (!authority || authority.generation !== generation || authority.state === 'FROZEN') throw new AiCapabilityError('UNAVAILABLE');
+      for (const scope of budget.scopes) await tx.aiProviderDailyUsage.update({ where: { scopeKey_day: { scopeKey: scope.scopeKey, day: budget.day } },
+        data: { reservedUsdMicros: { decrement: budget.amount }, actualUsdMicros: { increment: actual } } });
+      const updated = await tx.aiProviderAttempt.updateMany({ where: { id: attempt.id, dispatchState: 'DISPATCHING' }, data: {
+        dispatchState: 'SETTLED', observedInputTokens: extracted.usage.inputTokens, observedOutputTokens: extracted.usage.outputTokens,
+        observedUsdMicros: actual, responseHash, providerRequestId: extracted.providerRequestId ?? null,
+        outcome: 'SETTLED', settledAt: new Date(this.now()),
+      } });
+      if (!updated.count) throw new AiCapabilityError('UNAVAILABLE');
+    });
+  }
+
+  private toView(row: any): AiRequestView {
+    if (!row) throw new AiCapabilityError('NOT_FOUND');
+    const stored = parseStoredResult(row.result);
+    const expired = row.resultExpiresAt && new Date(row.resultExpiresAt).getTime() <= this.now();
+    const attempts = Array.isArray(row.attempts) ? row.attempts : [];
+    let status: AiRequestView['status'] = row.status === 'ADMITTED' ? 'NOT_SENT'
+      : row.status === 'RUNNING' ? 'RUNNING'
+        : ['NOT_SENT', 'PENDING', 'RUNNING', 'SETTLED', 'FAILED', 'UNKNOWN'].includes(row.status) ? row.status : 'UNKNOWN';
+    let reason = stored.reason;
+    if (status === 'RUNNING' && attempts.some((attempt: any) => attempt.dispatchState === 'DISPATCHING' && new Date(attempt.deadlineAt).getTime() <= this.now())) {
+      status = 'UNKNOWN'; reason = 'UNKNOWN_OUTCOME';
+    }
+    if (row.status === 'RUNNING' && attempts.some((attempt: any) => attempt.phase === 'GENERATE' && attempt.dispatchState === 'SETTLED') && !stored.payload) {
+      status = 'UNKNOWN'; reason = 'INTEGRITY_FAILURE';
+    }
+    const dispatchCertainty = aggregateDispatchCertainty(attempts);
+    const availability = status === 'UNKNOWN' ? 'UNKNOWN'
+      : reason === 'QUOTA_EXCEEDED' ? 'QUOTA_EXCEEDED'
+        : reason === 'UNAVAILABLE' || reason === 'SOURCE_UNAVAILABLE' ? 'UNAVAILABLE' : 'AVAILABLE';
+    const view = aiRequestViewSchema.parse({ requestId: row.requestId, status,
+      ...(reason ? { reason } : {}), harness: { version: 1, runId: row.id, requestId: row.requestId, phase: 'PROVIDER',
+        state: status === 'NOT_SENT' ? 'QUEUED' : status === 'PENDING' || status === 'RUNNING' ? 'RUNNING'
+          : status === 'SETTLED' ? 'COMPLETED' : status === 'UNKNOWN' ? 'UNKNOWN'
+            : reason === 'EXPIRED' ? 'EXPIRED' : 'FAILED', availability, dispatchCertainty,
+        ...(reason ? { reason } : {}), resultStatus: status === 'SETTLED' ? 'ANSWER' : status === 'UNKNOWN' ? 'UNKNOWN'
+          : status === 'FAILED' ? 'FAILED' : 'NONE' },
+      ...(!expired && stored.usage ? { usage: stored.usage } : {}),
+      ...(!expired && stored.payload ? { result: stored.payload } : {}),
+      expiresAt: (row.resultExpiresAt ?? row.deadlineAt).toISOString(),
+    });
+    return view;
+  }
+}
+
+class BudgetLimitError extends Error {}

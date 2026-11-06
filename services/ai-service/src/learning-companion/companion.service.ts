@@ -1,22 +1,24 @@
-﻿import { operatorActorAllowed } from '../learning-operator/operator-task.service.js';
+import { agentActorAllowed } from '../agent-core/policies/actor-policy.js';
 import { z } from 'zod';
 import { parseStoredCompanionPractice, projectCompanionPractice, type CompanionPracticeGenerationResult, type CompanionPracticeResult, type PracticeReveals } from './companion-practice.js';
 import { revealCompanionPracticeRequestSchema, type RevealCompanionPracticeRequest, companionProviderDispositionSchema } from '@lms/types';
-import type { CompanionActionDecision, CompanionActionOptions, CompanionContextRef, CompanionContextResolution, CompanionContextSnapshot, CompanionKnowledgePassage, ResolvedCompanionContext, RoadmapCatalogSnapshot, OwnerAdmission } from '@lms/types';
+import type { AgentOwnedRoadmapReadArgsV1, AgentPublicRoadmapReadArgsV1, AgentRoadmapDetailArgsV1, AgentRoadmapEntityRefV1, AgentRoadmapReadSummaryV1, AgentReadObservationV1, AgentReadPageV1, CompanionReadDecisionInputV1, CompanionReadDecisionV1, CompanionReadViewV1, CompanionReadModelNarrativeV1, CompanionActionDecision, CompanionActionOptions, CompanionContextRef, CompanionContextResolution, CompanionContextSnapshot, CompanionKnowledgePassage, ResolvedCompanionContext, RoadmapCatalogSnapshot, OwnerAdmission } from '@lms/types';
 type CompanionProviderDisposition = z.infer<typeof companionProviderDispositionSchema>;
 import type { RemoteCompanionContextResolver } from './remote-companion-context.js';
-import { getPublicRoadmapCatalog } from './course-roadmap.source.js';
+import { getPublicRoadmapCatalog, getPublicRoadmapPage, getPublicRoadmapDetailPage } from './course-roadmap.source.js';
 import { randomUUID } from 'node:crypto';
 import type { Readable } from 'node:stream';
-import { CompanionAttachmentClient } from './companion-attachment.client.js';
+import { CompanionAttachmentClient } from '../integrations/media/companion-attachment.client.js';
 import { companionAttachmentViewSchema, initCompanionAttachmentRequestSchema, type CompanionAttachmentView, type InitCompanionAttachmentRequest } from '@lms/types';
 import type { OnModuleDestroy, OnModuleInit } from '@nestjs/common';
-import type { InternalCompanionAttachmentView } from './companion-attachment.client.js';
+import type { InternalCompanionAttachmentView } from '../integrations/media/companion-attachment.client.js';
 import {
   COMPANION_BOUNDS,
   cancelCompanionTurnRequestSchema,
   companionAnswerSchema,
   companionActionDecisionSchema,
+  companionPendingIntentSchema,
+  normalizeActionDecision,
   companionActionOptionsSchema,
   companionCapabilitiesSchema,
   companionConversationCreatedSchema,
@@ -27,15 +29,37 @@ import {
   companionGenerationInputSchema,
   companionGenerationResultSchema,
   companionKnowledgeBundleSchema,
+  companionKnowledgePassageSchema,
   companionDraftAnswerSchema,
   companionRoadmapActionAcceptedSchema,
   companionTurnAcceptedSchema,
   companionTurnStatusSchema,
   companionTurnViewSchema,
+  aiHarnessProjectionSchema,
+  aiHarnessReasonSchema,
   createCompanionConversationRequestSchema,
   createCompanionRoadmapActionRequestSchema,
   recoverCompanionRoadmapActionRequestSchema,
   createCompanionTurnRequestSchema,
+  agentOwnedRoadmapReadArgsV1Schema,
+  agentPublicRoadmapReadArgsV1Schema,
+  agentRoadmapDetailArgsV1Schema,
+  agentReadPageV1Schema,
+  agentReadObservationV1Schema,
+  agentRoadmapReadSummaryV1Schema,
+  agentRoadmapEntityRefV1Schema,
+  companionContextRefSchema,
+  companionReadDecisionInputV1Schema,
+  companionReadDecisionV1Schema,
+  companionReadModelNarrativeV1Schema,
+  companionReadViewV1Schema,
+  agentCompositionV1Schema,
+  companionCompositionProgressV1Schema,
+  companionCompositionRefV1Schema,
+  selectComposedActionV1Schema,
+  selectComposedActionResultV1Schema,
+  personalRoadmapCloneProposalViewSchema,
+  hasValidCompanionAnswerReferences,
 } from '@lms/types';
 import type {
   CancelCompanionTurnRequest,
@@ -47,6 +71,7 @@ import type {
   CompanionConversationSummary,
   CompanionConversationView,
   CompanionDraftAnswer,
+  CompanionPendingIntent,
   CompanionGenerationInput,
   CompanionGenerationResult,
   CompanionKnowledgeBundle,
@@ -56,31 +81,118 @@ import type {
   CompanionTurnView,
   CreateCompanionConversationRequest,
   CreateCompanionRoadmapActionRequest,
+  AgentCompositionV1,
+  SelectComposedActionV1,
+  SelectComposedActionResultV1,
   RecoverCompanionRoadmapActionRequest,
   CreateCompanionTurnRequest,
 } from '@lms/types';
 import { Prisma } from '../generated/prisma/index.js';
-import type { LearningCompanionConversation, LearningCompanionTurn, Prisma as PrismaTypes } from '../generated/prisma/index.js';
-import { PrismaService } from '../prisma/prisma.service.js';
-import { operatorAdmissionLock, lockCompanionTurn, operatorError, operatorJson, maskOperatorGoal, operatorRequestHash, OperatorTaskService, type TaskActor } from '../learning-operator/operator-task.service.js';
+import type { LearningCompanionConversation, LearningCompanionTurn, LearningOperatorOperation, Prisma as PrismaTypes } from '../generated/prisma/index.js';
+import { PrismaService } from '../infrastructure/prisma/prisma.service.js';
+import { operatorAdmissionLock, lockCompanionTurn, operatorError, operatorJson, maskOperatorGoal, operatorRequestHash,
+  lockOperatorTask, OperatorTaskService, type CompositionChildBudgetV1, type CompanionTaskBinding, type TaskActor } from '../learning-operator/operator-task.service.js';
 import { deriveAgentTaskId, serviceBodyHash } from '@lms/nestjs-common';
 import { ownerAdmissionSchema } from '@lms/types';
-import { deriveCompanionCapabilityRequestId } from './ai-companion.provider.js';
-import type { CompanionContextCitation } from './companion-grounding.js';
+import { companionAdvancedRequestSchema, deriveCompanionCapabilityRequestId, deriveCompanionReadRequestId,
+  type CompanionProviderResult } from './providers/ai-companion.provider.js';
+import { contextRefKey, type CompanionContextCitation } from './companion-grounding.js';
+import { agentPublicRoadmapDetailEntryV1Schema } from '../integrations/course/course-public.client.js';
+import { agentOwnedRoadmapDetailEntryV1Schema } from '../integrations/learning/remote-owner.client.js';
+import { AiCapabilityError } from '../capabilities/ai-capability.service.js';
+import { attachCompanionRecoveryLocator, readCompanionRecoveryLocator, reconcileCompanionReadJournal,
+  type CompanionReadBudgetJournalV2, type CompanionRecoveryLocator } from './companion-read-journal.js';
+import { mergeReadViewCandidateLedger, resolvePriorReadView, resolveRequestedReadRefs, type PriorReadTurn } from './companion-read-continuity.js';
+import { createAgentComposition, displayedCompositionFingerprint, reconcileCompositionProviderPhases, reserveCompositionGeneration,
+  recordCompositionGeneration, reserveCompositionReadInitiation, reserveCompositionToolCall, resolveCompositionSelection,
+  compositionActiveBudgetRemaining, reconcileCompositionChildUsage, resolveReservedCompositionSelection,
+  settleCompositionActiveSegment, startCompositionActiveSegment, terminalizeCompositionSelection,
+  updateComposition, updateCompositionStep } from './companion-composition.js';
 
 const personalFingerprint = serviceBodyHash;
+const compositionCancellationReceiptSchema = z.object({ version: z.literal(1), parentTurnId: z.string().uuid(), childTaskId: z.string().uuid(),
+  compositionRevision: z.number().int().positive().max(Number.MAX_SAFE_INTEGER), requestId: z.string().uuid() }).strict();
+type CompositionCancellationReceipt = z.infer<typeof compositionCancellationReceiptSchema>;
+const compositionChildBudgetSchema = z.object({ version: z.literal(1), parentTurnId: z.string().uuid(), stepId: z.string().trim().min(1).max(120),
+  compositionRevision: z.number().int().positive().max(Number.MAX_SAFE_INTEGER), remaining: z.object({
+    generationSlots: z.number().int().min(0).max(8), readSlots: z.number().int().min(0).max(8),
+    toolSlots: z.number().int().min(0).max(12), activeMs: z.number().int().min(0).max(120_000),
+  }).strict() }).strict();
 
-type CompanionBudgetJournal = { requestId: string; phase: 'SENT' | 'NOT_SENT' | 'UNKNOWN';
-  attemptIds?: string[]; reservedUsdMicros?: string; actualUsdMicros?: string; providerMode?: string };
+type CompanionDispatchState = 'SENT' | 'NOT_SENT' | 'UNKNOWN';
+type CompanionReadPhase = 'DECIDE' | 'REFINE' | 'SYNTHESIZE';
+type CompanionProviderPhase = CompanionReadPhase | 'INITIAL_ADVANCED';
+type CompanionBudgetJournalV1 = { requestId: string; phase: CompanionDispatchState;
+  attemptIds?: string[]; reservedUsdMicros?: string; actualUsdMicros?: string; providerMode?: string; recoveryLocator?: CompanionRecoveryLocator;
+  compositionCancellation?: CompositionCancellationReceipt; correlationId?: string };
+type CompanionReadJournalRequest = { phase: CompanionProviderPhase; requestId: string; inputHash: string;
+  dispatchCertainty: CompanionDispatchState; attemptIds: string[]; reservedUsdMicros: string; actualUsdMicros: string;
+  inputTokens: number; outputTokens: number };
+type CompanionBudgetJournalV2 = CompanionBudgetJournalV1 & { version: 2; activePhase: CompanionProviderPhase;
+  requests: CompanionReadJournalRequest[]; totals: { attemptIds: string[]; reservedUsdMicros: string; actualUsdMicros: string;
+    inputTokens: number; outputTokens: number } };
+type CompanionBudgetJournal = CompanionBudgetJournalV1 | CompanionBudgetJournalV2;
 type OperatorUsage = { inputTokens: number; outputTokens: number };
+type CompanionReadSearchState = { capability: 'search_public_roadmaps' | 'search_owned_roadmaps'; args: Record<string, unknown>;
+  queryFingerprint: string; cursor?: string };
+type CompanionReadDetailState = { capability: 'read_public_roadmap' | 'read_owned_roadmap'; roadmapId: string; args: Record<string, unknown> };
+type CompanionReadStoredState = { observations: AgentReadObservationV1[]; readView?: CompanionReadViewV1;
+  searches: CompanionReadSearchState[]; details?: CompanionReadDetailState[]; requestedRefs?: AgentRoadmapEntityRefV1[];
+  selectedRefs?: AgentRoadmapEntityRefV1[]; modelNarrative?: CompanionReadModelNarrativeV1;
+  contextRefs?: CompanionContextRef[]; passages?: CompanionKnowledgePassage[]; citations?: CompanionContextCitation[];
+  publicSnapshotFingerprint?: string | number };
+type CompanionReadSeed = { generation: CompanionGenerationInput; observations: AgentReadObservationV1[]; searches: CompanionReadSearchState[];
+  readView?: CompanionReadViewV1; details?: CompanionReadDetailState[]; requestedRefs?: AgentRoadmapEntityRefV1[];
+  contextRefs?: CompanionContextRef[]; passages?: CompanionKnowledgePassage[];
+  selectedRefs?: AgentRoadmapEntityRefV1[]; citations?: CompanionContextCitation[]; publicSnapshotFingerprint?: string | number;
+  initialDecision?: CompanionReadDecisionV1; initialDispatchState?: CompanionDispatchState;
+  initialUsage?: OperatorUsage; legacyActionDecision?: CompanionActionDecision;
+  phase: CompanionReadPhase; generationCount: number; readCount: number; revision: number };
+type CompanionTurnReconciliation = { snapshotHash: string; journal?: CompanionBudgetJournal; dispatchState: CompanionDispatchState };
+type CompositionRecoveryRetention = { locatorHash: string; unresolved: boolean;
+  child?: { taskId: string; taskRevision: number; status: string; currentOperationId: string | null }; ownerEvidenceHash?: string };
+type CompositionTarget = { followup: LearningCompanionTurn; origin: LearningCompanionTurn; composition?: AgentCompositionV1;
+  linked: boolean; ref?: { turnId: string; revision: number } };
+type CloneRevocationResult = { status: 'ABSENT' | 'CANCELLED' | 'EXPIRED'; proposalId?: string }
+  | { status: 'CONFIRMED'; proposalId?: string; unresolved: boolean };
+type CompanionReadCall = Extract<CompanionReadDecisionV1, { kind: 'READ' }>['calls'][number];
 
 const TURN_PAYLOAD_STATUSES = ['QUEUED', 'RUNNING'] as const;
 const OPERATOR_EXECUTING_STATUSES = ['QUEUED', 'RUNNING', 'APPLY_QUEUED', 'VERIFYING'] as const;
 const DEFAULT_PAGE_SIZE = 20;
 const MAX_PAGE_SIZE = 50;
+const COMPANION_PROVIDER_RESERVE_MS = 2_000;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
+const SAFE_TRACE_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/u;
+
+function safeCompanionTraceId(value: unknown, turnId: string): string {
+  return typeof value === 'string' && SAFE_TRACE_ID_PATTERN.test(value) && value !== 'unknown' ? value : `turn-${turnId}`;
+}
+
+export function truncateCompanionText(value: string, limits: { maxCodePoints: number; maxBytes?: number; graphemeAware?: boolean }): string {
+  const maxCodePoints = Math.max(0, Math.floor(limits.maxCodePoints));
+  const maxBytes = limits.maxBytes === undefined ? Number.POSITIVE_INFINITY : Math.max(0, limits.maxBytes);
+  const segmenter = limits.graphemeAware && typeof (Intl as any).Segmenter === 'function'
+    ? new (Intl as any).Segmenter(undefined, { granularity: 'grapheme' }) as { segment: (text: string) => Iterable<{ segment: string }> }
+    : undefined;
+  const units = segmenter ? Array.from(segmenter.segment(value), ({ segment }) => segment) : Array.from(value);
+  let text = '';
+  let codePoints = 0;
+  let bytes = 0;
+  for (const unit of units) {
+    if (/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(unit)) break;
+    const unitCodePoints = Array.from(unit).length;
+    const unitBytes = Buffer.byteLength(unit, 'utf8');
+    if (codePoints + unitCodePoints > maxCodePoints || bytes + unitBytes > maxBytes) break;
+    text += unit;
+    codePoints += unitCodePoints;
+    bytes += unitBytes;
+  }
+  return text;
+}
+
 const SOURCE_UNAVAILABLE_ANSWER: CompanionAnswer = companionAnswerSchema.parse({
-  blocks: [{ text: 'The earlier evidence can no longer be verified. Please ask again.', evidence: 'GENERAL', citationRefs: [] }],
+  blocks: [{ text: 'Không thể xác minh nguồn NexEdu trước đó. Vui lòng hỏi lại.', evidence: 'GENERAL', citationRefs: [] }],
   supportingSources: [], relatedResources: [], groundingStatus: 'SOURCE_UNAVAILABLE',
 });
 
@@ -106,9 +218,16 @@ export type CompanionRuntimeConfig = {
 
 export interface CompanionAnswerGenerator {
   generateCompanionPractice?(input: CompanionGenerationInput & {practice: {count: number; format: 'MCQ' | 'SHORT_ANSWER'}}, signal: AbortSignal): Promise<CompanionPracticeGenerationResult>;
+  assertAvailableForNewWork(capability: 'companion-text' | 'operator-decision'): Promise<void>;
   generateCompanionAnswer(input: CompanionGenerationInput, signal: AbortSignal, imagePart?: { mimeType: string; dataBase64: string },
-    context?: { actorId: string; conversationId: string; turnId: string; requestId: string; turnRevision: number }): Promise<CompanionGenerationResult>;
-  getUsageProjection?(requestId: string): Promise<{ attemptIds: string[]; reservedUsdMicros: string; actualUsdMicros: string }>;
+    context?: { actorId: string; conversationId: string; turnId: string; requestId: string; turnRevision: number;
+      traceId?: string; deadlineAt?: string; phase?: 'INITIAL' | 'INITIAL_ADVANCED' }): Promise<CompanionProviderResult>;
+  generateReadDecision?(input: CompanionReadDecisionInputV1, signal: AbortSignal,
+    context: { actorId: string; conversationId: string; turnId: string; requestId: string; turnRevision: number; generation: 1 | 2 | 3;
+      dataPolicy: 'GENERAL' | 'OWNER_SCOPED_READ'; traceId?: string; deadlineAt?: string }): Promise<{ decision: CompanionReadDecisionV1; usage: OperatorUsage; dispatch: CompanionGenerationResult['dispatch'] }>;
+  getUsageProjection?(requestId: string): Promise<{ attemptIds: string[]; reservedUsdMicros: string; actualUsdMicros: string;
+    generateDispatchState: 'NOT_SENT' | 'SENT' | 'UNKNOWN'; dispatchCertainty?: 'NOT_SENT' | 'SENT' | 'UNKNOWN';
+    physicalPhases?: Array<{ attemptId: string; phase: 'COUNT_TOKENS' | 'GENERATE'; state: 'SENT' | 'UNKNOWN' }> }>;
 }
 
 export interface CompanionKnowledgeSource {
@@ -128,9 +247,28 @@ export type PreparedCompanionActionAdmission = {
   taskRequestHash: string;
   consent: { termsVersion: string; profileVersion: string; accepted: true };
 };
+type ComposedSelectionContext = {
+  originTurnId: string;
+  expectedTurnRevision: number;
+  expectedCompositionRevision: number;
+  requestId: string;
+  requestHash: string;
+  selection: NonNullable<AgentCompositionV1['selection']>;
+  compositionChild: CompositionChildBudgetV1;
+  lane: 'NATIVE_CLONE' | 'OPERATOR';
+};
 
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function deriveCompositionCancellationRequestId(actorId: string, parentTurnId: string, childTaskId: string, compositionRevision: number): string {
+  const hex = serviceBodyHash({ domain: 'nexedu.companion-composition-child-cancel.v1', actorId, parentTurnId, childTaskId, compositionRevision })
+    .slice(0, 32).split('');
+  hex[12] = '8';
+  hex[16] = ((Number.parseInt(hex[16]!, 16) & 0x3) | 0x8).toString(16);
+  const value = hex.join('');
+  return `${value.slice(0, 8)}-${value.slice(8, 12)}-${value.slice(12, 16)}-${value.slice(16, 20)}-${value.slice(20)}`;
 }
 
 function validRole(actor: TaskActor) {
@@ -187,6 +325,13 @@ function normalizeCompanionQuery(value: string): string {
   return value.normalize('NFKD').replace(/\p{M}/gu, '').replace(/[Đđ]/g, 'd').replace(/['']/g, '').toLowerCase();
 }
 
+function isReadMyRoadmapsRequest(value: string): boolean {
+  const query = normalizeCompanionQuery(value);
+  if (/\b(?:xem\s+truoc|preview)\b/u.test(query)) return false;
+  if (/\b(?:tao|create|make|build|them|add|append|clone|copy|sao\s+chep)\b/u.test(query)) return false;
+  return /\b(?:danh\s+sach|xem|show|list|read)\b[\s\S]{0,40}\b(?:my\s+roadmap|roadmap\s+cua\s+toi|lo\s+trinh\s+cua\s+toi|lo\s+trinh\s+ca\s+nhan)\b/u.test(query);
+}
+
 function isAppendRequestCandidate(value: string): boolean {
   const query = normalizeCompanionQuery(value);
   const appendVerb = /\b(?:them|bo\s+sung|add|append)\b/u.test(query);
@@ -199,8 +344,45 @@ function isAppendRequestCandidate(value: string): boolean {
   return appendVerb && personalRoadmap && !negated && !howTo && directRequest;
 }
 
+function isAssentQuery(value: string): boolean {
+  const q = normalizeCompanionQuery(value).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  return /^(?:dong\s+y|dong\s+y\s+nhe|dong\s+y\s+va\s+tiep\s+tuc|yes|ok|okay|tiep\s+tuc|uhm|duoc\s+nhe|duoc\s+roi|chuan\s+bi\s+di|luu\s+di|lam\s+di|chuan\s+bi\s+giup\s+toi)$/ui.test(q);
+}
+
+function isDissentQuery(value: string): boolean {
+  const q = normalizeCompanionQuery(value).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  return /^(?:khong|khong\s+can|dung\s+lai|huy|thoi|cancel|stop|doi\s+sang\s+cai\s+khac|doi\s+chu\s+de)$/ui.test(q)
+    || /^doi\s+sang\s+[\p{L}\p{N} ]{1,80}$/ui.test(q)
+    || /^(?:khong|thoi|huy)[\s,.]+(?:doi\s+sang\s+cai\s+khac|cho\s+toi\s+xem)/ui.test(q);
+}
+
+function isCloneRequestCandidate(value: string): boolean {
+  const q = normalizeCompanionQuery(value);
+  if (/^(?:how\s+(?:do|can|should|would)\b|how\s+to\b|explain\s+how\b|cach\b|giai\s+thich\s+cach\b|chi\s+(?:toi|em|ban)\s+cach\b|huong\s+dan(?:\s+cach)?\b|lam\s+sao\s+(?:de\s+)?)/u.test(q)) return false;
+  const directive = q.replace(/\b(?:chi\s+)?(?:chuan\s+bi\s+)?(?:ban\s+)?xem\s+truoc[,.;:\s]+chua\s+luu\b/gu, '');
+  if (/\b(?:dont|do\s+not|never|stop|avoid|khong|dung|chua)\b[\s\S]{0,80}\b(?:luu|copy|sao\s+chep|dua)\b/ui.test(directive)) return false;
+  const cloneVerb = /\b(?:dua|luu|copy|sao\s+chep|save|clone)\b/ui.test(directive);
+  const targetPersonal = /\b(?:my\s+roadmap|roadmap\s+cua\s+toi|lo\s+trinh\s+cua\s+toi|lo\s+trinh\s+ca\s+nhan)\b/ui.test(q);
+  const referent = /\b(?:backend\s+nay|frontend\s+nay|lo\s+trinh\s+nay|roadmap\s+nay|no\s+lai|no|cai\s+nay)\b/ui.test(q);
+  return (cloneVerb && targetPersonal) || (cloneVerb && referent && !/\b(?:skill|ky\s+nang|mon\s+hoc)\b/ui.test(q));
+}
+
+function isUnsupportedCandidate(value: string): boolean {
+  const q = normalizeCompanionQuery(value);
+  const updateVerb = /\b(?:doi\s+ten|sua\s+ten|rename|cap\s+nhat\s+ten)\b/ui.test(q);
+  const removeVerb = /\b(?:xoa|delete|remove|huy\s+bo|loai\s+bo)\b/ui.test(q);
+  const roadmapOrNode = /\b(?:roadmap|lo\s+trinh|mon\s+hoc|skill|ky\s+nang|node|giai\s+doan|phase)\b/ui.test(q);
+  return (updateVerb && roadmapOrNode) || (removeVerb && roadmapOrNode) || /\b(?:doi\s+ten\s+roadmap|xoa\s+docker|xoa\s+lo\s+trinh)\b/ui.test(q);
+}
+
+function isAmbiguousActionRequest(value: string): boolean {
+  const q = normalizeCompanionQuery(value).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  return /^(?:them\s+cai\s+nay|luu\s+no\s+lai|lam\s+giup\s+toi|them\s+va\s+luu|luu\s+giup\s+toi|them\s+giup\s+toi)(?:\s+(?:them\s+cai\s+nay|luu\s+no\s+lai|lam\s+giup\s+toi|them\s+va\s+luu|luu\s+giup\s+toi))*$/ui.test(q);
+}
+
 export function isCatalogDiscoveryQuery(value: string): boolean {
   const query = normalizeCompanionQuery(value);
+  if (/^(?:(?:please|hay|vui\s+long)\s+)?(?:tao|create|make|build)\b[\s\S]*\b(?:roadmaps?|lo\s+trinh)\b/u.test(query)) return false;
   if (/\b(?:my\s+(?:personal\s+)?roadmaps?|roadmaps?(?:\s+ca\s+nhan)?\s+cua\s+toi|lo\s+trinh(?:\s+ca\s+nhan)?\s+cua\s+toi|cua\s+minh)\b/u.test(query)) return false;
   const target = /\b(?:roadmaps?|lo\s+trinh|skills?|ky\s+nang)\b/u.test(query);
   if (!target || /^(?:(?:can|could|would)\s+you\s+)?(?:show\s+me\s+how|explain|describe|define|tell\s+me\s+how|how\s+(?:to|do|can|does)|giai\s+thich|mo\s+ta|dinh\s+nghia|chi\s+(?:toi|em|ban)\s+cach|cho\s+(?:toi|em|ban)\s+biet\s+cach|huong\s+dan(?:\s+cach)?)\b/u.test(query)
@@ -244,25 +426,362 @@ function matchesCurrentContextHistory(turn: LearningCompanionTurn, refs: Compani
   const result = record(turn.result) ? turn.result : undefined;
   const hasContext = Boolean(input?.contextRefs || input?.contextSnapshot || result?.contextSummary || result?.contextSnapshot);
   if (!hasContext) return true;
-  const previousRefs = Array.isArray(input?.contextRefs) ? input.contextRefs : undefined;
-  const previousSnapshots = Array.isArray(input?.contextSnapshot) ? input.contextSnapshot : undefined;
-  return Boolean(refs?.length && snapshots?.length && previousRefs && previousSnapshots
-    && JSON.stringify(previousRefs) === JSON.stringify(refs)
-    && JSON.stringify(previousSnapshots) === JSON.stringify(snapshots));
+  const previousRefs = Array.isArray(input?.contextRefs) ? input.contextRefs as CompanionContextRef[] : undefined;
+  const previousSnapshots = Array.isArray(input?.contextSnapshot) ? input.contextSnapshot as CompanionContextSnapshot[] : undefined;
+  const refsMatch = (!previousRefs && !refs) || (Boolean(previousRefs && refs)
+    && previousRefs!.length === refs!.length
+    && previousRefs!.every((r, i) => contextRefKey(r) === contextRefKey(refs![i]!)));
+  const snapshotsMatch = (!previousSnapshots && !snapshots) || (Boolean(previousSnapshots && snapshots)
+    && previousSnapshots!.length === snapshots!.length
+    && previousSnapshots!.every((s, i) => contextRefKey(s.ref) === contextRefKey(snapshots![i]!.ref)
+      && s.contentHash === snapshots![i]!.contentHash && s.roadmapRevision === snapshots![i]!.roadmapRevision));
+  return Boolean(result && refsMatch && snapshotsMatch);
 }
 
-function storedAnswerEnvelope(value: unknown): { answer: CompanionDraftAnswer; knowledgeBundle: CompanionKnowledgeBundle; truncated: boolean } | undefined {
+function storedAnswerEnvelope(value: unknown): { answer: CompanionDraftAnswer; knowledgeBundle: CompanionKnowledgeBundle; truncated: boolean;
+  readView?: CompanionReadViewV1; readState?: CompanionReadStoredState } | undefined {
   if (!record(value)) return undefined;
   const answer = companionDraftAnswerSchema.safeParse(value.answer);
   const knowledgeBundle = companionKnowledgeBundleSchema.safeParse(value.knowledgeBundle);
+  const readView = companionReadViewV1Schema.safeParse(value.readView);
+  const rawState = record(value.readState) ? value.readState : undefined;
+  const observations = rawState ? z.array(agentReadObservationV1Schema).max(8).safeParse(rawState.observations) : undefined;
+  const searches = rawState && Array.isArray(rawState.searches) && rawState.searches.length <= 2 ? rawState.searches : undefined;
+  const details = rawState && Array.isArray(rawState.details) && rawState.details.length <= 8
+    && rawState.details.every((detail) => record(detail) && ['read_public_roadmap', 'read_owned_roadmap'].includes(String(detail.capability))
+      && typeof detail.roadmapId === 'string' && record(detail.args)) ? rawState.details as CompanionReadDetailState[] : undefined;
+  const passages = rawState ? z.array(companionKnowledgePassageSchema).max(COMPANION_BOUNDS.passages).safeParse(rawState.passages ?? []) : undefined;
+  const selectedRefs = rawState ? z.array(agentRoadmapEntityRefV1Schema).max(20).safeParse(rawState.selectedRefs ?? []) : undefined;
+  const requestedRefs = rawState?.requestedRefs === undefined ? undefined
+    : z.array(agentRoadmapEntityRefV1Schema).max(2).refine((refs) => refs.every((ref) => ref.kind !== 'ITEM')
+      && new Set(refs.map((ref) => JSON.stringify(ref))).size === refs.length).safeParse(rawState.requestedRefs);
+  const rawNarrative = rawState?.modelNarrative ?? value.modelNarrative;
+  const modelNarrative = rawNarrative === undefined ? undefined : companionReadModelNarrativeV1Schema.safeParse(rawNarrative);
+  const citations = rawState && Array.isArray(rawState.citations) && rawState.citations.length <= 2
+    ? rawState.citations.map(parsePublicCompanionCitation) : undefined;
+  const publicSnapshotFingerprint = rawState && (Number.isSafeInteger(rawState.publicSnapshotFingerprint)
+    && (rawState.publicSnapshotFingerprint as number) > 0 || typeof rawState.publicSnapshotFingerprint === 'string'
+    && /^[a-f0-9]{64}$/iu.test(rawState.publicSnapshotFingerprint)) ? rawState.publicSnapshotFingerprint as string | number : undefined;
+  const narrativeMatchesTargets = !modelNarrative || modelNarrative.success && requestedRefs?.success === true
+    && modelNarrative.data.targetRefs.length === requestedRefs.data.length
+    && modelNarrative.data.targetRefs.every((ref, index) => JSON.stringify(ref) === JSON.stringify(requestedRefs.data[index]))
+    && passages?.success === true && modelNarrative.data.blocks.every((block) => block.citationRefs.every((ref) => passages.data.some((passage) => passage.refId === ref)));
+  const readState = observations?.success && searches && (!requestedRefs || requestedRefs.success)
+    && (!modelNarrative || modelNarrative.success)
+    && narrativeMatchesTargets
+    ? { observations: observations.data, searches: searches as CompanionReadSearchState[],
+      ...(details ? { details } : {}),
+      ...(requestedRefs ? { requestedRefs: requestedRefs.data } : {}),
+      ...(selectedRefs?.success && selectedRefs.data.length ? { selectedRefs: selectedRefs.data } : {}),
+        ...(modelNarrative ? { modelNarrative: modelNarrative.data } : {}),
+      ...(readView.success ? { readView: readView.data } : {}),
+      ...(Array.isArray(rawState?.contextRefs) ? { contextRefs: rawState.contextRefs as CompanionContextRef[] } : {}),
+      ...(passages?.success && passages.data.length ? { passages: passages.data } : {}),
+      ...(citations?.length && citations.every((citation): citation is CompanionContextCitation => citation !== undefined)
+        ? { citations: citations as CompanionContextCitation[] } : {}),
+      ...(publicSnapshotFingerprint !== undefined ? { publicSnapshotFingerprint } : {}) }
+    : undefined;
   return answer.success && knowledgeBundle.success
-    ? { answer: answer.data, knowledgeBundle: knowledgeBundle.data, truncated: value.truncated === true } : undefined;
+    ? { answer: answer.data, knowledgeBundle: knowledgeBundle.data, truncated: value.truncated === true,
+      ...(readView.success ? { readView: readView.data } : {}), ...(readState ? { readState } : {}) } : undefined;
+}
+
+function parsePublicCompanionCitation(value: unknown): CompanionContextCitation | undefined {
+  if (!record(value)) return undefined;
+  const ref = companionContextRefSchema.safeParse(value.ref);
+  if (!ref.success || (ref.data.kind !== 'PUBLIC_ROADMAP' && ref.data.kind !== 'SKILL_ROADMAP')
+    || typeof value.fingerprint !== 'string' || !/^[a-f0-9]{64}$/iu.test(value.fingerprint) || !record(value.source)) return undefined;
+  const expectedKind = ref.data.kind === 'SKILL_ROADMAP' ? 'SKILL' : 'ROADMAP';
+  const source = value.source;
+  if (source.kind !== expectedKind || source.sourceId !== ref.data.id || typeof source.title !== 'string'
+    || !source.title.trim() || source.title.length > 200 || typeof source.href !== 'string'
+    || !/^\/roadmaps\/[A-Za-z0-9%._~/-]+$/u.test(source.href) || source.href.includes('..')) return undefined;
+  return { ref: ref.data, fingerprint: value.fingerprint, source: { kind: expectedKind, sourceId: ref.data.id,
+    title: source.title, href: source.href } };
+}
+
+function storedReadCheckpoint(value: unknown): CompanionReadStoredState | undefined {
+  if (!record(value) || !record(value.readCheckpoint)) return undefined;
+  const answer = storedAnswerEnvelope({ answer: { groundingStatus: 'GENERAL', blocks: [{ text: 'Checkpoint', evidence: 'GENERAL', citationRefs: [] }] },
+    knowledgeBundle: { query: 'checkpoint', passages: [], relatedResources: [], retrievalReason: 'NO_MATCH' },
+    readState: value.readCheckpoint, readView: value.readCheckpoint.readView });
+  return answer?.readState;
+}
+
+function roadmapContextKey(ref: CompanionContextRef): string | undefined {
+  return ref.kind === 'MY_ROADMAP' || ref.kind === 'PUBLIC_ROADMAP' || ref.kind === 'SKILL_ROADMAP'
+    ? `${ref.kind}:${ref.id}` : undefined;
+}
+
+function exactRequestedReadEvidenceAvailable(state: CompanionReadStoredState): boolean {
+  const requested = state.requestedRefs;
+  if (!requested?.length || requested.length > 2 || requested.some((ref) => ref.kind === 'ITEM')) return false;
+  const contextKeys = new Set((state.contextRefs ?? []).flatMap((ref) => roadmapContextKey(ref) ?? []));
+  const passageKeys = new Set((state.passages ?? []).flatMap((passage) => passage.target.kind === 'CONTEXT'
+    ? [roadmapContextKey(passage.target.ref) ?? ''] : []));
+  const citationKeys = new Set((state.citations ?? []).flatMap((citation) => {
+    const key = roadmapContextKey(citation.ref);
+    return key ? [key] : [];
+  }));
+  return requested.every((ref) => {
+    const key = `${ref.kind}:${ref.id}`;
+    const capability = ref.kind === 'MY_ROADMAP' ? 'read_owned_roadmap' : 'read_public_roadmap';
+    const detail = state.details?.find((candidate) => candidate.capability === capability && candidate.roadmapId === ref.id);
+    const observation = detail && state.observations.some((candidate) => candidate.capability === detail.capability
+      && candidate.argsHash === serviceBodyHash({ roadmapId: detail.roadmapId, ...detail.args })
+      && candidate.page.status === 'OK' && candidate.page.provenance.entityRefs.some((entity) => entity.kind === ref.kind && entity.id === ref.id));
+    const citation = state.citations?.find((candidate) => roadmapContextKey(candidate.ref) === key);
+    const passage = state.passages?.find((candidate) => candidate.target.kind === 'CONTEXT'
+      && roadmapContextKey(candidate.target.ref) === key && candidate.target.fingerprint === citation?.fingerprint);
+    return Boolean(observation && contextKeys.has(key) && passageKeys.has(key) && citationKeys.has(key) && passage && citation);
+  }) && contextKeys.size === requested.length && requested.every((ref) => contextKeys.has(`${ref.kind}:${ref.id}`));
+}
+
+function stripInlinePassageRefIds(text: string, refIds: Iterable<string>): string {
+  const validIds = [...refIds].filter((refId) => UUID_PATTERN.test(refId));
+  if (!validIds.length) return text;
+  const alternation = validIds.map((refId) => refId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+  const groupPattern = new RegExp(
+    `\\s*(?:\\[[\\s,;]*(?:${alternation})(?:[\\s,;]+(?:${alternation}))*[\\s,;]*\\]|\\([\\s,;]*(?:${alternation})(?:[\\s,;]+(?:${alternation}))*[\\s,;]*\\))`,
+    'giu',
+  );
+  const cleaned = text.replace(groupPattern, '').trim();
+  return cleaned || text;
+}
+
+function sanitizeModelNarrativePassageRefs(
+  narrative: CompanionReadModelNarrativeV1,
+  refIds: Iterable<string>,
+): CompanionReadModelNarrativeV1 {
+  const blocks = narrative.blocks.map((block) => ({
+    ...block,
+    text: stripInlinePassageRefIds(block.text, refIds),
+  }));
+  const parsed = companionReadModelNarrativeV1Schema.safeParse({ ...narrative, blocks });
+  return parsed.success ? parsed.data : narrative;
+}
+
+function groundedReadNarrative(answer: Extract<CompanionReadDecisionV1, { kind: 'ANSWER' }>['answer'],
+  state: CompanionReadStoredState): CompanionReadModelNarrativeV1 | undefined {
+  const targets = state.requestedRefs;
+  if (!targets?.length || !exactRequestedReadEvidenceAvailable(state)) return undefined;
+  const passages = state.passages ?? [];
+  const passageTargets = new Map(passages.flatMap((passage) => passage.target.kind === 'CONTEXT'
+    ? [[passage.refId, roadmapContextKey(passage.target.ref) ?? ''] as const] : []));
+  const expected = new Set(targets.map((ref) => `${ref.kind}:${ref.id}`));
+  const citedTargets = new Set<string>();
+  for (const block of answer.blocks) for (const ref of block.citationRefs) {
+    const key = passageTargets.get(ref);
+    if (key) citedTargets.add(key);
+  }
+  if (answer.blocks.some((block) => block.evidence !== 'GROUNDED'
+    || block.citationRefs.some((ref) => !expected.has(passageTargets.get(ref) ?? '')))
+    || targets.some((ref) => !citedTargets.has(`${ref.kind}:${ref.id}`))) return undefined;
+  const refIds = passages.map((passage) => passage.refId);
+  const blocks = answer.blocks.map((block) => ({ ...block, text: stripInlinePassageRefIds(block.text, refIds) }));
+  const parsed = companionReadModelNarrativeV1Schema.safeParse({ blocks, targetRefs: targets });
+  return parsed.success ? parsed.data : undefined;
+}
+
+function modelNarrativeMatchesProjectedAnswer(narrative: CompanionReadModelNarrativeV1, answer: CompanionAnswer): boolean {
+  if (answer.groundingStatus !== 'GROUNDED') return false;
+  const sourceRefs = new Set(answer.supportingSources.flatMap((source) => source.citationRefs));
+  if (narrative.blocks.some((block) => block.citationRefs.some((ref) => !sourceRefs.has(ref)))) return false;
+  return narrative.targetRefs.every((ref) => {
+    const sourceKind = ref.kind === 'PUBLIC_ROADMAP' ? 'ROADMAP' : ref.kind === 'SKILL_ROADMAP' ? 'SKILL'
+      : ref.kind === 'MY_ROADMAP' ? 'MY_ROADMAP' : undefined;
+    return Boolean(sourceKind && answer.supportingSources.some((source) => 'kind' in source && source.kind === sourceKind && source.sourceId === ref.id));
+  });
+}
+
+function checkpointContainsSuccessfulRead(value: unknown): boolean {
+  const checkpoint = storedReadCheckpoint(value);
+  return Boolean(checkpoint?.readView && checkpoint.searches.length > 0
+    && checkpoint.observations.some(({ page }) => page.status === 'OK' || page.status === 'NO_MATCH'));
+}
+
+function cachedPublicSelectionReady(state: CompanionReadStoredState): boolean {
+  const selectedRefs = state.selectedRefs ?? [];
+  const requestedRefs = state.requestedRefs;
+  const details = state.details ?? [];
+  const passages = state.passages ?? [];
+  const citations = state.citations ?? [];
+  if (requestedRefs?.length === 0 || requestedRefs?.length && requestedRefs.some((ref) =>
+    !selectedRefs.some((selected) => JSON.stringify(selected) === JSON.stringify(ref)))) return false;
+  return state.publicSnapshotFingerprint !== undefined && selectedRefs.length > 0
+    && selectedRefs.every((ref) => (ref.kind === 'PUBLIC_ROADMAP' || ref.kind === 'SKILL_ROADMAP')
+      && details.some((detail) => detail.capability === 'read_public_roadmap' && detail.roadmapId === ref.id
+        && state.observations.some((observation) => observation.capability === detail.capability
+          && observation.argsHash === serviceBodyHash({ roadmapId: detail.roadmapId, ...detail.args })
+          && observation.page.status === 'OK' && observation.page.provenance.owner === 'COURSE'
+          && observation.page.provenance.exportDisposition === 'GENERAL'
+          && observation.page.provenance.revisionOrFingerprint === state.publicSnapshotFingerprint
+          && observation.page.provenance.entityRefs.some((entity) => entity.kind === ref.kind && entity.id === ref.id)))
+      && passages.some((passage) => {
+        const target = passage.target;
+        return target.kind === 'CONTEXT' && contextRefKey(target.ref) === contextRefKey(ref)
+          && citations.some((citation) => contextRefKey(citation.ref) === contextRefKey(ref)
+            && citation.fingerprint === target.fingerprint);
+      }));
+}
+
+function storedComposition(value: unknown): AgentCompositionV1 | undefined {
+  if (!record(value)) return undefined;
+  const parsed = agentCompositionV1Schema.safeParse(value.composition);
+  return parsed.success ? parsed.data : undefined;
+}
+
+function publicSnapshotFingerprintOf(observations: AgentReadObservationV1[]): string | number | undefined {
+  for (const observation of [...observations].reverse()) {
+    if (observation.capability !== 'search_public_roadmaps'
+      || (observation.page.status !== 'OK' && observation.page.status !== 'NO_MATCH')
+      || observation.page.provenance.owner !== 'COURSE' || observation.page.provenance.exportDisposition !== 'GENERAL') continue;
+    const fingerprint = observation.page.provenance.revisionOrFingerprint;
+    if (typeof fingerprint === 'string' || Number.isSafeInteger(fingerprint)) return fingerprint;
+  }
+  return undefined;
+}
+
+function compositionProgress(composition: AgentCompositionV1) {
+  return companionCompositionProgressV1Schema.parse({ version: composition.version, id: composition.id,
+    revision: composition.revision, status: composition.status, origin: composition.origin,
+    ...(composition.displayedSetFingerprint ? { displayedSetFingerprint: composition.displayedSetFingerprint } : {}),
+    ...(composition.selection ? { selection: composition.selection } : {}),
+    steps: composition.steps.map(({ id, kind, state, dependsOn }) => ({ id, kind, state, ...(dependsOn ? { dependsOn } : {}) })) });
+}
+
+function compositionAfterOperatorChild(composition: AgentCompositionV1, task: Record<string, unknown>, operation?: Record<string, unknown>, actorId?: string) {
+  const outcome = record(task.outcome) ? task.outcome : {};
+  const proof = operation && record(operation.proof) ? operation.proof : undefined;
+  const verified = task.status === 'COMPLETED' && outcome.kind === 'COMPLETE' && operation?.status === 'COMMITTED'
+    && proof?.actorId === actorId && proof?.taskId === task.id && proof?.operationId === operation.id
+    && proof?.recipeHash === operation.recipeHash && proof?.effectiveHash === operation.effectiveHash
+    && outcome.planId === operation.planId && outcome.committedRevision === proof?.committedRevision;
+  const uncertain = operation?.status === 'UNKNOWN' || operation?.status === 'APPLYING'
+    || outcome.reason === 'UNKNOWN_OUTCOME' || task.status === 'PARTIAL' && operation?.status === 'COMMITTED' && !verified;
+  let status: AgentCompositionV1['status'];
+  let prepare: AgentCompositionV1['steps'][number]['state'];
+  let confirm: AgentCompositionV1['steps'][number]['state'];
+  let verify: AgentCompositionV1['steps'][number]['state'];
+  let report: AgentCompositionV1['steps'][number]['state'];
+  if (verified) [status, prepare, confirm, verify, report] = ['COMPLETED', 'COMPLETED', 'COMPLETED', 'COMPLETED', 'COMPLETED'];
+  else if (uncertain) [status, prepare, confirm, verify, report] = ['UNKNOWN', 'COMPLETED', 'COMPLETED', 'UNKNOWN', 'WAITING_INPUT'];
+  else if (task.status === 'WAITING_CONFIRMATION') [status, prepare, confirm, verify, report] = ['WAITING_CONFIRMATION', 'COMPLETED', 'WAITING_CONFIRMATION', 'QUEUED', 'QUEUED'];
+  else if (task.status === 'APPLY_QUEUED' || task.status === 'VERIFYING') [status, prepare, confirm, verify, report] = ['EXECUTING', 'COMPLETED', 'COMPLETED', 'RUNNING', 'QUEUED'];
+  else if (task.status === 'WAITING_INPUT') [status, prepare, confirm, verify, report] = ['WAITING_INPUT', 'RUNNING', 'WAITING_INPUT', 'QUEUED', 'QUEUED'];
+  else if (task.status === 'CANCELLED' && operation?.status !== 'COMMITTED') [status, prepare, confirm, verify, report] = ['CANCELLED', 'COMPLETED', 'CANCELLED', 'QUEUED', 'QUEUED'];
+  else if (task.status === 'FAILED' || task.status === 'EXPIRED' || task.status === 'PARTIAL') [status, prepare, confirm, verify, report] = ['PARTIAL', 'COMPLETED', 'COMPLETED', 'PARTIAL', 'WAITING_INPUT'];
+  else [status, prepare, confirm, verify, report] = ['RUNNING', 'RUNNING', 'QUEUED', 'QUEUED', 'QUEUED'];
+  return agentCompositionV1Schema.parse({ ...composition, status,
+    steps: composition.steps.map((step) => step.id === 'prepare' ? { ...step, state: prepare }
+      : step.id === 'confirm' ? { ...step, state: confirm }
+        : step.id === 'verify' ? { ...step, state: verify }
+          : step.id === 'report' ? { ...step, state: report } : step) });
+}
+
+function compositionAfterCloneProposal(composition: AgentCompositionV1, raw: unknown) {
+  const parsed = personalRoadmapCloneProposalViewSchema.safeParse(raw);
+  if (!parsed.success || parsed.data.originatingTurnId !== composition.id
+    || parsed.data.sourceRoadmapId !== composition.selection?.ref.id
+    || parsed.data.sourceFingerprint !== composition.selection?.sourceFingerprint) return composition;
+  const proposal = parsed.data;
+  let status: AgentCompositionV1['status'];
+  let confirm: AgentCompositionV1['steps'][number]['state'];
+  let verify: AgentCompositionV1['steps'][number]['state'];
+  let report: AgentCompositionV1['steps'][number]['state'];
+  if (proposal.status === 'READY') [status, confirm, verify, report] = ['WAITING_CONFIRMATION', 'WAITING_CONFIRMATION', 'QUEUED', 'QUEUED'];
+  else if (proposal.status === 'CANCELLED') [status, confirm, verify, report] = ['CANCELLED', 'CANCELLED', 'QUEUED', 'QUEUED'];
+  else if (proposal.status === 'EXPIRED') [status, confirm, verify, report] = ['EXPIRED', 'EXPIRED', 'QUEUED', 'QUEUED'];
+  else if (proposal.receipt.status === 'UNKNOWN') [status, confirm, verify, report] = ['UNKNOWN', 'COMPLETED', 'UNKNOWN', 'WAITING_INPUT'];
+  else if (proposal.readback?.kind === 'COMPLETE') [status, confirm, verify, report] = ['COMPLETED', 'COMPLETED', 'COMPLETED', 'COMPLETED'];
+  else if (proposal.readback?.kind === 'APPLIED_THEN_CHANGED') [status, confirm, verify, report] = ['PARTIAL', 'COMPLETED', 'PARTIAL', 'WAITING_INPUT'];
+  else [status, confirm, verify, report] = ['UNKNOWN', 'COMPLETED', 'UNKNOWN', 'WAITING_INPUT'];
+  const steps = composition.steps.map((step) => step.id === 'prepare' ? { ...step, state: 'COMPLETED' as const }
+    : step.id === 'confirm' ? { ...step, state: confirm }
+      : step.id === 'verify' ? { ...step, state: verify }
+        : step.id === 'report' ? { ...step, state: report } : step);
+  if (composition.status === status && serviceBodyHash(composition.steps) === serviceBodyHash(steps)) return composition;
+  return agentCompositionV1Schema.parse({ ...composition, revision: composition.revision + 1, status,
+    steps });
+}
+
+function isCloneActionResult(value: unknown): boolean {
+  if (!record(value)) return false;
+  if (storedComposition(value)?.selection?.operation === 'CLONE') return true;
+  const pending = companionPendingIntentSchema.safeParse(value.pendingIntent);
+  if (pending.success && pending.data.operation === 'CLONE') return true;
+  const stored = storedAnswerEnvelope(value);
+  const decision = stored && companionActionDecisionSchema.safeParse(stored.answer.actionDecision);
+  return Boolean(decision?.success && normalizeActionDecision(decision.data).kind === 'PREPARE_CLONE');
 }
 
 function parseBudgetJournal(value: unknown): CompanionBudgetJournal | undefined {
   if (!record(value) || typeof value.requestId !== 'string' || !UUID_PATTERN.test(value.requestId)
-    || typeof value.phase !== 'string' || !['SENT', 'NOT_SENT', 'UNKNOWN'].includes(value.phase)) return undefined;
+    || typeof value.phase !== 'string' || !['SENT', 'NOT_SENT', 'UNKNOWN'].includes(value.phase)
+    || value.correlationId !== undefined && (typeof value.correlationId !== 'string'
+      || !SAFE_TRACE_ID_PATTERN.test(value.correlationId) || value.correlationId === 'unknown')) return undefined;
+  if (value.version === 2) {
+    if (!['DECIDE', 'INITIAL_ADVANCED', 'REFINE', 'SYNTHESIZE'].includes(String(value.activePhase)) || !Array.isArray(value.requests)
+      || value.requests.length < 1 || value.requests.length > 3 || !record(value.totals)) return undefined;
+    const phases = new Set<string>();
+    for (const request of value.requests) {
+      if (!record(request) || !['DECIDE', 'INITIAL_ADVANCED', 'REFINE', 'SYNTHESIZE'].includes(String(request.phase))
+        || phases.has(String(request.phase)) || typeof request.requestId !== 'string' || !UUID_PATTERN.test(request.requestId)
+        || typeof request.inputHash !== 'string' || !/^[a-f0-9]{64}$/u.test(request.inputHash)
+        || !['SENT', 'NOT_SENT', 'UNKNOWN'].includes(String(request.dispatchCertainty))
+        || !Array.isArray(request.attemptIds) || request.attemptIds.length > 8
+        || !request.attemptIds.every((id) => typeof id === 'string' && UUID_PATTERN.test(id))
+        || !/^(?:0|[1-9]\d*)$/u.test(String(request.reservedUsdMicros)) || !/^(?:0|[1-9]\d*)$/u.test(String(request.actualUsdMicros))
+        || !Number.isSafeInteger(request.inputTokens) || Number(request.inputTokens) < 0
+        || !Number.isSafeInteger(request.outputTokens) || Number(request.outputTokens) < 0) return undefined;
+      phases.add(String(request.phase));
+    }
+    if (!phases.has(String(value.activePhase)) || !Array.isArray(value.totals.attemptIds)
+      || value.totals.attemptIds.length > 24 || !value.totals.attemptIds.every((id) => typeof id === 'string' && UUID_PATTERN.test(id))
+      || !/^(?:0|[1-9]\d*)$/u.test(String(value.totals.reservedUsdMicros)) || !/^(?:0|[1-9]\d*)$/u.test(String(value.totals.actualUsdMicros))
+      || !Number.isSafeInteger(value.totals.inputTokens) || Number(value.totals.inputTokens) < 0
+      || !Number.isSafeInteger(value.totals.outputTokens) || Number(value.totals.outputTokens) < 0) return undefined;
+    return value as unknown as CompanionBudgetJournalV2;
+  }
+  if (value.version !== undefined) return undefined;
   return value as CompanionBudgetJournal;
+}
+
+function isCompanionBudgetJournalV2(value: CompanionBudgetJournal | undefined): value is CompanionBudgetJournalV2 {
+  return Boolean(value && 'version' in value && value.version === 2);
+}
+
+function journalDispatchState(journal: CompanionBudgetJournal | undefined): CompanionDispatchState {
+  if (!journal || !('version' in journal)) return journal?.phase ?? 'NOT_SENT';
+  if (journal.requests.some((request) => request.dispatchCertainty === 'UNKNOWN')) return 'UNKNOWN';
+  return journal.requests.some((request) => request.dispatchCertainty === 'SENT') ? 'SENT' : 'NOT_SENT';
+}
+
+function journalRequest(journal: CompanionBudgetJournal | undefined, phase?: CompanionReadPhase): CompanionReadJournalRequest | undefined {
+  if (!journal || !('version' in journal)) return undefined;
+  return journal.requests.find((request) => request.phase === (phase ?? journal.activePhase));
+}
+
+function isStructuredNotFound(error: unknown): boolean {
+  return error instanceof AiCapabilityError && error.code === 'NOT_FOUND';
+}
+
+function withJournalDispatchState(journal: CompanionBudgetJournal, state: CompanionDispatchState): CompanionBudgetJournal {
+  if (!('version' in journal)) return { ...journal, phase: state };
+  const active = journalRequest(journal)!;
+  const requests = journal.requests.map((request) => request === active ? { ...request, dispatchCertainty: state } : request);
+  return { ...journal, phase: journalDispatchState({ ...journal, requests }), requests,
+    totals: readJournalTotals(requests) };
+}
+
+function readJournalTotals(requests: CompanionReadJournalRequest[]) {
+  return {
+    attemptIds: [...new Set(requests.flatMap((request) => request.attemptIds))].slice(0, 24),
+    reservedUsdMicros: requests.reduce((sum, request) => sum + BigInt(request.reservedUsdMicros), 0n).toString(),
+    actualUsdMicros: requests.reduce((sum, request) => sum + BigInt(request.actualUsdMicros), 0n).toString(),
+    inputTokens: requests.reduce((sum, request) => sum + request.inputTokens, 0),
+    outputTokens: requests.reduce((sum, request) => sum + request.outputTokens, 0),
+  };
 }
 
 function providerUsage(value: unknown): OperatorUsage | undefined {
@@ -320,27 +839,34 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
   private readonly aborts = new Map<string, AbortController>();
 
   private readonly catalog: (signal?: AbortSignal) => Promise<RoadmapCatalogSnapshot>;
+  private readonly publicPageReader: (query: AgentPublicRoadmapReadArgsV1, signal?: AbortSignal) => Promise<unknown>;
+  private readonly publicDetailReader: (roadmapId: string, query: AgentRoadmapDetailArgsV1, signal?: AbortSignal) => Promise<unknown>;
 
   constructor(readonly prisma: PrismaService, readonly config: CompanionRuntimeConfig,
     readonly provider: CompanionAnswerGenerator, readonly grounding: CompanionKnowledgeSource,
     readonly assertActive: (actor: TaskActor) => Promise<void> = async () => {},
     readonly operatorTasks?: OperatorTaskService, readonly contexts?: RemoteCompanionContextResolver,
     catalog: (signal?: AbortSignal) => Promise<RoadmapCatalogSnapshot> = getPublicRoadmapCatalog,
-    readonly attachments = new CompanionAttachmentClient()) {
+    readonly attachments = new CompanionAttachmentClient(),
+    publicPageReader: (query: AgentPublicRoadmapReadArgsV1, signal?: AbortSignal) => Promise<unknown> = getPublicRoadmapPage,
+    publicDetailReader: (roadmapId: string, query: AgentRoadmapDetailArgsV1, signal?: AbortSignal) => Promise<unknown> = getPublicRoadmapDetailPage) {
     this.catalog = catalog;
+    this.publicPageReader = publicPageReader;
+    this.publicDetailReader = publicDetailReader;
   }
 
   private async currentContextCitations(actor: TaskActor, refs: CompanionContextRef[], bundle: CompanionKnowledgeBundle,
-    signal: AbortSignal, baseline?: CompanionContextResolution): Promise<CompanionContextCitation[]> {
+    signal: AbortSignal, baseline?: CompanionContextResolution, allowArchived = false, includeAllRefs = false): Promise<CompanionContextCitation[]> {
     const targets = bundle.passages.flatMap((passage) => passage.target.kind === 'CONTEXT' ? [passage.target] : []);
-    if (!targets.length) return [];
+    if (!targets.length && !refs.length) return [];
     if (!this.contexts) throw operatorError('SOURCE_UNAVAILABLE', 503);
     const resolution = await this.contexts.resolveCompanionContexts(actor, refs, signal);
     if (resolution.rejected.length || resolution.contexts.length !== refs.length) throw operatorError('SOURCE_UNAVAILABLE', 503);
     if (baseline && JSON.stringify(resolution.contexts) !== JSON.stringify(baseline.contexts)) throw operatorError('SOURCE_UNAVAILABLE', 503);
-    const citedRefs = new Set(targets.map((target) => JSON.stringify(target.ref)));
-    const citedContexts = resolution.contexts.filter((context) => citedRefs.has(JSON.stringify(context.ref)));
-    if (citedContexts.length !== citedRefs.size || citedContexts.some((context) => context.providerDisposition !== 'ELIGIBLE')) {
+    const citedRefs = new Set(targets.map((target) => contextRefKey(target.ref)));
+    const citedContexts = includeAllRefs ? resolution.contexts
+      : resolution.contexts.filter((context) => citedRefs.has(contextRefKey(context.ref)));
+    if ((!includeAllRefs && citedContexts.length !== citedRefs.size) || citedContexts.some((context) => context.providerDisposition !== 'ELIGIBLE')) {
       throw operatorError('SOURCE_UNAVAILABLE', 503);
     }
     const needsCatalog = citedContexts.some((context) => ['PUBLIC_ROADMAP', 'SKILL_ROADMAP', 'ITEM'].includes(context.ref.kind));
@@ -369,8 +895,13 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
         source = { kind: 'ITEM', sourceId: item.id, title: item.title,
           href: `/roadmaps/${encodeURIComponent(slug)}/items/${encodeURIComponent(item.id)}` };
       } else if (ref.kind === 'MY_ROADMAP') {
-        const detail = await this.contexts.getUserRoadmapDetail(actor, ref.id, signal);
-        if (detail.id !== ref.id || detail.status !== 'ACTIVE' || detail.title !== context.title
+        const detail = await this.contexts.getUserRoadmapDetail(actor, ref.id, signal) as {
+          id: string; title: string; status: 'ACTIVE' | 'ARCHIVED'; revision: number;
+          groups: Array<{ title: string; order: number }>;
+          items: Array<{ itemId: string; title: string; summary: string; groupTitle: string; order: number;
+            prerequisites: Array<{ itemId: string; title: string }> }>;
+        };
+        if (detail.id !== ref.id || (!allowArchived && detail.status !== 'ACTIVE') || detail.title !== context.title
           || detail.revision !== context.freshness.roadmapRevision) throw operatorError('SOURCE_UNAVAILABLE', 503);
         sourceSnapshot = detail;
         source = { kind: 'MY_ROADMAP', sourceId: detail.id, title: detail.title, href: `/my-roadmaps/${encodeURIComponent(detail.id)}` };
@@ -383,7 +914,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       }
       const fingerprint = personalFingerprint({ ref, freshness: context.freshness,
         sourceSnapshotHash: personalFingerprint(sourceSnapshot) });
-      if (targets.some((target) => JSON.stringify(target.ref) === JSON.stringify(ref) && target.fingerprint !== fingerprint)) {
+      if (targets.some((target) => contextRefKey(target.ref) === contextRefKey(ref) && target.fingerprint !== fingerprint)) {
         throw operatorError('SOURCE_UNAVAILABLE', 503);
       }
       citations.push({ ref, fingerprint, source });
@@ -391,17 +922,32 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     return citations;
   }
 
-  private async appendActionOptions(actor: TaskActor, query: string, signal: AbortSignal): Promise<CompanionActionOptions> {
+  private async appendActionOptions(actor: TaskActor, query: string, signal: AbortSignal, contextRefs?: CompanionContextRef[]): Promise<CompanionActionOptions> {
     if (!this.contexts) throw operatorError('SOURCE_UNAVAILABLE', 503);
-    const [ownerResult, catalog] = await Promise.all([
+    const [ownerResultRaw, catalog] = await Promise.all([
       this.contexts.queryUserRoadmaps(actor, signal), this.catalog(signal),
     ]);
+    const ownerResult = z.object({ roadmaps: z.array(z.object({ id: z.string().uuid(), title: z.string().min(1).max(200),
+      status: z.enum(['ACTIVE', 'ARCHIVED']), revision: z.number().int().positive(), itemCount: z.number().int().min(0),
+      updatedAt: z.string().datetime({ offset: true }) }).strict()).max(50) }).strict().parse(ownerResultRaw);
     const ownedRoadmaps = ownerResult.roadmaps.filter((roadmap) => roadmap.status === 'ACTIVE');
     const normalizedQuery = normalizeCompanionQuery(query);
-    const namedOwned = ownedRoadmaps.filter((roadmap) => normalizedQuery.includes(normalizeCompanionQuery(roadmap.title)));
-    const selectedOwned = namedOwned.length === 1 ? namedOwned[0] : namedOwned.length === 0 && ownedRoadmaps.length === 1 ? ownedRoadmaps[0] : undefined;
 
-    const stopWords = new Set(['add', 'append', 'to', 'my', 'personal', 'roadmap', 'roadmaps', 'them', 'bo', 'sung', 'vao', 'cua', 'toi', 'lo', 'trinh']);
+    const selectedContextOwned = contextRefs?.find((r) => r.kind === 'MY_ROADMAP');
+    const ownedFromContext = selectedContextOwned
+      ? ownedRoadmaps.find((r) => r.id === selectedContextOwned.id)
+      : undefined;
+
+    const stopWords = new Set(['add', 'append', 'to', 'my', 'personal', 'roadmap', 'roadmaps', 'them', 'bo', 'sung', 'vao', 'cua', 'toi', 'lo', 'trinh', 'nay', 'this', 'it']);
+    const queryWords = new Set(normalizedQuery.split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 1 && !stopWords.has(w)));
+    const matchingOwned = ownedRoadmaps.filter((roadmap) => {
+      const titleNorm = normalizeCompanionQuery(roadmap.title);
+      if (normalizedQuery.includes(titleNorm)) return true;
+      const titleWords = titleNorm.split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 1 && !stopWords.has(w));
+      return titleWords.some((w) => queryWords.has(w));
+    });
+    const selectedOwned = ownedFromContext ?? (matchingOwned.length === 1 ? matchingOwned[0] : matchingOwned.length === 0 && ownedRoadmaps.length === 1 ? ownedRoadmaps[0] : undefined);
+
     const ownedTitleTerms = new Set(selectedOwned ? normalizeCompanionQuery(selectedOwned.title).split(/[^\p{L}\p{N}]+/u) : []);
     const queryTerms = new Set(normalizedQuery.split(/[^\p{L}\p{N}]+/u)
       .filter((term) => term.length > 1 && !stopWords.has(term) && !ownedTitleTerms.has(term)));
@@ -413,10 +959,1318 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     const selectedSkill = candidates.length > 0 && (candidates.length === 1 || candidates[0]!.score > candidates[1]!.score)
       ? candidates[0]!.roadmap : undefined;
 
+    const selectedContextPublic = contextRefs?.find((r) => r.kind === 'PUBLIC_ROADMAP' || r.kind === 'SKILL_ROADMAP');
+    const publicCandidates = catalog.dataset.roadmaps.filter((roadmap) =>
+      (roadmap.status === 'PREVIEW' || roadmap.status === 'SUPPORTED')
+      && ((selectedContextPublic && roadmap.id === selectedContextPublic.id)
+        || (roadmap.kind === 'ROLE_BASED' && normalizedQuery.includes(normalizeCompanionQuery(roadmap.title)))));
+    const publicRoadmaps = publicCandidates.map((r) => ({
+      roadmapId: r.id,
+      title: r.title,
+      status: r.status as 'PREVIEW' | 'SUPPORTED',
+    }));
+
     return companionActionOptionsSchema.parse({
-      ownedRoadmaps: selectedOwned ? [{ roadmapId: selectedOwned.id, title: selectedOwned.title, status: selectedOwned.status, revision: selectedOwned.revision }] : [],
+      ownedRoadmaps: selectedOwned
+        ? [{ roadmapId: selectedOwned.id, title: selectedOwned.title, status: selectedOwned.status, revision: selectedOwned.revision }]
+        : (matchingOwned.length > 1 ? matchingOwned.map((r) => ({ roadmapId: r.id, title: r.title, status: r.status, revision: r.revision })) : []),
       publicSkills: selectedSkill ? [{ skillRoadmapId: selectedSkill.id, title: selectedSkill.title, status: selectedSkill.status as 'PREVIEW' | 'SUPPORTED' }] : [],
+      ...(publicRoadmaps.length > 0 ? { publicRoadmaps } : {}),
     });
+  }
+
+  private resolveCompanionIntent(input: {
+    text: string;
+    actor: TaskActor;
+    contextRefs?: CompanionContextRef[];
+    actionOptions?: CompanionActionOptions;
+    activePendingIntent?: CompanionPendingIntent;
+    turnId: string;
+  }): { decision: CompanionActionDecision; answerText: string; pendingIntent?: CompanionPendingIntent; answerPurpose?: CompanionTurnView['answerPurpose'] } | undefined {
+    const text = input.text;
+    const actionOptions = input.actionOptions;
+    const activePendingIntent = input.activePendingIntent;
+
+    if (isUnsupportedCandidate(text)) {
+      const isRemove = /\b(?:xoa|delete|remove|huy\s+bo|loai\s+bo)\b/ui.test(text);
+      const attemptedOperation = isRemove ? 'REMOVE' : 'UPDATE';
+      const opName = isRemove ? 'xóa' : 'đổi tên hoặc chỉnh sửa';
+      const message = `Hiện tại trợ lý AI chưa hỗ trợ thao tác ${opName} lộ trình hoặc môn học. Bạn vui lòng thực hiện trực tiếp trên trang quản lý My Roadmap nhé.`;
+      return {
+        decision: { kind: 'UNSUPPORTED', attemptedOperation, message },
+        answerText: message,
+      };
+    }
+
+    if (isDissentQuery(text)) {
+      const isReadRequest = isReadMyRoadmapsRequest(text);
+      if (isReadRequest) {
+        return undefined;
+      }
+      const message = 'Đã hủy yêu cầu trước đó. Bạn muốn tìm hiểu hay làm gì tiếp theo?';
+      return {
+        decision: { kind: 'CHAT' },
+        answerText: message,
+        pendingIntent: activePendingIntent ? { ...activePendingIntent, status: 'TERMINAL_CANCELLED' } : undefined,
+      };
+    }
+
+    const query = normalizeCompanionQuery(text);
+    const saveGuidance = /^(?:cach\b|huong\s+dan\b|chi\s+(?:toi|em|ban)\s+cach\b|lam\s+sao\b|how\b)/u.test(query)
+      && /\b(?:luu|sao\s+chep|copy|save)\b/u.test(query)
+      && /\b(?:my\s+roadmap|roadmap\s+cua\s+toi|lo\s+trinh\s+cua\s+toi)\b/u.test(query);
+    if (saveGuidance || /\b(?:ban\s+khong\s+giup\s+toi\s+luu\s+duoc\s+sao|sao\s+khong\s+luu\s+luon|sao\s+ban\s+khong\s+luu)\b/ui.test(query)) {
+      const message = 'Bạn có thể sao chép lộ trình công khai vào My Roadmap. Hãy chọn lộ trình, yêu cầu sao chép rồi mở bản xem trước để kiểm tra; lộ trình chỉ được lưu sau khi bạn bấm xác nhận trên giao diện.';
+      return { decision: { kind: 'CHAT' }, answerText: message, pendingIntent: activePendingIntent };
+    }
+
+    if (isAmbiguousActionRequest(text)) {
+      const message = 'Bạn muốn thêm nội dung hay Skill nào vào lộ trình nào trong My Roadmap của bạn? Bạn vui lòng cho mình biết tên lộ trình cá nhân và kỹ năng muốn thêm nhé.';
+      return {
+        decision: { kind: 'CLARIFY', operation: 'APPEND', unresolvedFields: ['targetRoadmap', 'skillRoadmap'], message },
+        answerText: message,
+        pendingIntent: {
+          operation: 'APPEND',
+          unresolvedFields: ['targetRoadmap', 'skillRoadmap'],
+          originatingTurnId: input.turnId,
+          stateRevision: 1,
+          status: 'NEEDS_CLARIFICATION',
+        },
+      };
+    }
+
+    if (isAssentQuery(text)) {
+      if (activePendingIntent && activePendingIntent.status === 'READY_TO_PREVIEW') {
+        if (activePendingIntent.operation === 'CLONE' && activePendingIntent.sourceRef) {
+          const message = 'Mình đã chuẩn bị sẵn bản xem trước để sao chép lộ trình này vào My Roadmap của bạn. Bạn hãy nhấn nút "Chuẩn bị bản xem trước" trên thẻ đề xuất bên dưới để kiểm tra và xác nhận nhé; chưa có dữ liệu nào được lưu khi bạn chưa xác nhận.';
+          return {
+            decision: { kind: 'PREPARE_ROADMAP', destination: { kind: 'CLONE', sourceRoadmapId: activePendingIntent.sourceRef.id } },
+            answerText: message,
+            pendingIntent: activePendingIntent,
+          };
+        }
+        if (activePendingIntent.operation === 'APPEND' && activePendingIntent.targetRoadmapId && activePendingIntent.skillRoadmapId) {
+          const message = 'Mình đã xác định được Roadmap và Skill để bạn xem trước. Lộ trình chỉ được cập nhật sau khi bạn xác nhận trên giao diện.';
+          return {
+            decision: { kind: 'PREPARE_ROADMAP', destination: { kind: 'APPEND', roadmapId: activePendingIntent.targetRoadmapId, skillRoadmapId: activePendingIntent.skillRoadmapId } },
+            answerText: message,
+            pendingIntent: activePendingIntent,
+          };
+        }
+        if (activePendingIntent.operation === 'CREATE' && activePendingIntent.goal) {
+          const message = 'Mình sẽ chuẩn bị một đề xuất lộ trình để bạn xem trước và xác nhận; chưa có dữ liệu nào được lưu.';
+          return {
+            decision: { kind: 'PREPARE_ROADMAP', goal: activePendingIntent.goal, destination: { kind: 'CREATE' } },
+            answerText: message,
+            pendingIntent: activePendingIntent,
+          };
+        }
+      }
+      if (activePendingIntent && activePendingIntent.status === 'NEEDS_CLARIFICATION') {
+        const message = 'Để chuẩn bị đề xuất, bạn vui lòng cho mình biết rõ hơn thông tin còn thiếu nhé.';
+        return {
+          decision: { kind: 'CLARIFY', operation: activePendingIntent.operation, unresolvedFields: activePendingIntent.unresolvedFields, message },
+          answerText: message,
+          pendingIntent: activePendingIntent,
+        };
+      }
+      return {
+        decision: { kind: 'CHAT' },
+        answerText: 'Bạn đang đồng ý với nội dung nào? Hãy cho mình biết bạn muốn học gì hoặc thao tác gì nhé.',
+      };
+    }
+
+    if (isCloneRequestCandidate(text)) {
+      const candidates = actionOptions?.publicRoadmaps ?? [];
+      if (candidates.length === 1) {
+        const target = candidates[0]!;
+        const message = `Mình đã chuẩn bị bản xem trước để bạn sao chép lộ trình ${target.title} vào My Roadmap. Bạn hãy kiểm tra đề xuất bên dưới và xác nhận trên giao diện; chưa có dữ liệu nào được lưu khi bạn chưa xác nhận.`;
+        return {
+          decision: { kind: 'PREPARE_ROADMAP', destination: { kind: 'CLONE', sourceRoadmapId: target.roadmapId } },
+          answerText: message,
+          pendingIntent: {
+            operation: 'CLONE',
+            sourceRef: { kind: 'PUBLIC_ROADMAP', id: target.roadmapId },
+            unresolvedFields: [],
+            originatingTurnId: input.turnId,
+            stateRevision: 1,
+            status: 'READY_TO_PREVIEW',
+          },
+        };
+      }
+      const message = candidates.length > 1
+        ? `Có nhiều lộ trình công khai phù hợp (${candidates.map((candidate) => candidate.title).join(', ')}). Bạn muốn sao chép lộ trình nào?`
+        : 'Bạn muốn sao chép lộ trình công khai nào vào My Roadmap? Hãy cho mình biết tên lộ trình.';
+      return {
+        decision: { kind: 'CLARIFY', operation: 'CLONE', unresolvedFields: ['sourceRoadmap'], message,
+          ...(candidates.length > 1 ? { candidateOptions: { publicRoadmaps: candidates.map(({ roadmapId, title }) => ({ roadmapId, title })) } } : {}) },
+        answerText: message,
+      };
+    }
+
+    if (isAppendRequestCandidate(text) && actionOptions && actionOptions.ownedRoadmaps.length > 1) {
+      const message = `Bạn có nhiều lộ trình phù hợp (${actionOptions.ownedRoadmaps.map((r) => r.title).join(', ')}). Bạn muốn thêm vào lộ trình nào?`;
+      return {
+        decision: {
+          kind: 'CLARIFY',
+          operation: 'APPEND',
+          unresolvedFields: ['roadmapId'],
+          message,
+          candidateOptions: { ownedRoadmaps: actionOptions.ownedRoadmaps.map((r) => ({ roadmapId: r.roadmapId, title: r.title })) },
+        },
+        answerText: message,
+        pendingIntent: {
+          operation: 'APPEND',
+          unresolvedFields: ['roadmapId'],
+          originatingTurnId: input.turnId,
+          stateRevision: 1,
+          status: 'NEEDS_CLARIFICATION',
+        },
+      };
+    }
+
+    return undefined;
+  }
+
+  private async assertProviderCapacity(capability: 'companion-text' | 'operator-decision'): Promise<void> {
+    try { await this.provider.assertAvailableForNewWork(capability); }
+    catch (error) {
+      if (record(error) && (error.code === 'QUOTA_EXCEEDED' || error.httpStatus === 429)) throw operatorError('QUOTA_EXCEEDED', 429);
+      throw operatorError('UNAVAILABLE', 503);
+    }
+  }
+
+  private requiresCompanionCapacity(actor: TaskActor, request: CreateCompanionTurnRequest): boolean {
+    if (request.mode === 'PRACTICE') return false;
+    const text = request.text;
+    const hasImages = Boolean(request.imageRefs?.length);
+    const isActionCandidate = (isAppendRequestCandidate(text) || isCloneRequestCandidate(text) || isAmbiguousActionRequest(text))
+      && !isAssentQuery(text) && !isDissentQuery(text) && !isUnsupportedCandidate(text);
+    if (!hasImages && this.resolveCompanionIntent({ text, actor, contextRefs: request.contextRefs, turnId: request.requestId })) return false;
+    return true;
+  }
+
+  private async continueLegacyRoadmapRead(lease: CompanionLease, actor: TaskActor, text: string, input: CompanionGenerationInput,
+    generated: CompanionGenerationResult, profileVersion: string, revision: number, signal: AbortSignal,
+    deadlineAt: string, contextRefs?: CompanionContextRef[], initialGenerations = 1): Promise<void> {
+    await this.continueInitialReadDecision(lease, actor, text, input, { kind: 'READ', calls: [
+      { name: 'search_owned_roadmaps', args: { status: 'ACTIVE', limit: 20 } },
+    ] }, generated, profileVersion, revision, signal, deadlineAt, { kind: 'READ_MY_ROADMAPS' }, contextRefs, initialGenerations);
+  }
+
+  private async continueInitialReadDecision(lease: CompanionLease, actor: TaskActor, text: string, input: CompanionGenerationInput,
+    decision: CompanionReadDecisionV1, generated: CompanionGenerationResult, profileVersion: string, revision: number,
+    signal: AbortSignal, deadlineAt: string, legacyActionDecision?: CompanionActionDecision,
+    contextRefs?: CompanionContextRef[], initialGenerations = 1): Promise<void> {
+    const legacyRequestId = deriveCompanionCapabilityRequestId(lease.ownerId, lease.turnId);
+    if (initialGenerations === 1) await this.adoptLegacyReadPhase(lease, legacyRequestId, serviceBodyHash(input), generated.dispatch.state, generated.usage);
+    const generation = companionGenerationInputSchema.parse(input);
+    await this.executeReadTurn(lease, actor, text, profileVersion, revision, signal, {
+      generation, observations: [], searches: [], initialDecision: decision,
+      initialDispatchState: generated.dispatch.state, initialUsage: generated.usage,
+      legacyActionDecision, contextRefs: contextRefs ?? [], phase: 'DECIDE', generationCount: initialGenerations, readCount: 0, revision,
+    }, deadlineAt);
+  }
+
+  private async continuePriorReadFollowup(lease: CompanionLease, actor: TaskActor, text: string, profileVersion: string,
+    revision: number, signal: AbortSignal, deadlineAt: string, previous: LearningCompanionTurn[]): Promise<boolean> {
+    const latestStored = previous[0] && storedAnswerEnvelope(previous[0].result);
+    if (!latestStored?.readState?.readView) return false;
+    const compositionSources = new Map<string, { turnId: string; revision: number; fingerprint: string }>();
+    const priorReadSources = new Map<string, CompanionReadStoredState>();
+    const priorTurns: PriorReadTurn[] = previous.flatMap((turn) => {
+      if (turn.ownerId !== lease.ownerId || turn.conversationId !== lease.conversationId) return [];
+      const stored = storedAnswerEnvelope(turn.result);
+      const state = stored?.readState;
+      const view = state?.readView ?? stored?.readView;
+      const search = state?.searches[0];
+      if (!view || !search || (search.capability !== 'search_public_roadmaps' && search.capability !== 'search_owned_roadmaps')) return [];
+      const rawArgs = { ...search.args, ...(search.cursor ? { cursor: search.cursor } : {}) };
+      const parsedArgs = search.capability === 'search_owned_roadmaps'
+        ? agentOwnedRoadmapReadArgsV1Schema.safeParse(rawArgs) : agentPublicRoadmapReadArgsV1Schema.safeParse(rawArgs);
+      if (!parsedArgs.success) return [];
+      const sourceKey = serviceBodyHash({ actorId: turn.ownerId, conversationId: turn.conversationId,
+        readView: view, searchArgs: parsedArgs.data });
+      if (state && !priorReadSources.has(sourceKey)) priorReadSources.set(sourceKey, state);
+      const composition = storedComposition(turn.result);
+      if (!compositionSources.has(sourceKey) && composition?.id === turn.id && composition.origin.turnId === turn.id
+        && composition.origin.conversationId === turn.conversationId && composition.status === 'WAITING_INPUT'
+        && !composition.selection && !composition.selectionReceipt
+        && composition.displayedSetFingerprint === displayedCompositionFingerprint(view)) {
+        compositionSources.set(sourceKey, { turnId: composition.id, revision: composition.revision,
+          fingerprint: composition.displayedSetFingerprint });
+      }
+      const selectedRefs = (state?.selectedRefs ?? []).filter((ref) => state?.observations.some((observation) =>
+        (observation.capability === 'read_owned_roadmap' || observation.capability === 'read_public_roadmap')
+        && observation.page.status === 'OK' && observation.page.provenance.entityRefs.some((candidate) => JSON.stringify(candidate) === JSON.stringify(ref))));
+      return [{ actorId: turn.ownerId, conversationId: turn.conversationId, readView: view,
+        searchArgs: parsedArgs.data, ...(state?.requestedRefs ? { requestedRefs: state.requestedRefs } : {}), selectedRefs }];
+    });
+    let validated: { observation: AgentReadObservationV1; search: CompanionReadSearchState; readView: CompanionReadViewV1 } | undefined;
+    let continuityFailure: 'STALE_TASK' | 'QUOTA_EXCEEDED' | 'SOURCE_UNAVAILABLE' | undefined;
+    const followup = await this.prisma.learningCompanionTurn.findUnique({ where: { id: lease.turnId } });
+    const checkpoint = storedReadCheckpoint(followup?.result);
+    const revalidationCallId = deriveCompanionReadRequestId(lease.ownerId, lease.turnId, 'DECIDE');
+    const resolution = await resolvePriorReadView({ text, actorId: lease.ownerId, conversationId: lease.conversationId, priorTurns,
+      revalidate: async (view, searchArgs) => {
+        const sourceKey = serviceBodyHash({ actorId: lease.ownerId, conversationId: lease.conversationId, readView: view, searchArgs });
+        const compositionSource = compositionSources.get(sourceKey);
+        if (compositionSource) {
+          if (!await this.persistCompositionRefForFollowup(lease, compositionSource)) {
+            continuityFailure = 'STALE_TASK';
+            return false;
+          }
+        }
+        const capability = view.searchCapability;
+        const checkpointObservation = compositionSource && checkpoint?.observations.find((observation) =>
+          observation.callId === revalidationCallId && observation.capability === capability
+          && observation.argsHash === serviceBodyHash(searchArgs));
+        let rawPage: unknown;
+        if (checkpointObservation) rawPage = checkpointObservation.page;
+        else {
+          if (compositionSource) {
+            try {
+              if (!await this.reserveCompositionToolForTurn(lease, revalidationCallId, capability === 'search_owned_roadmaps', true)) {
+                continuityFailure = 'QUOTA_EXCEEDED';
+                return false;
+              }
+            } catch {
+              continuityFailure = 'STALE_TASK';
+              return false;
+            }
+          }
+          try {
+            rawPage = capability === 'search_owned_roadmaps'
+              ? await this.contexts?.queryUserRoadmaps(actor, signal, agentOwnedRoadmapReadArgsV1Schema.parse(searchArgs))
+              : await this.publicPageReader(agentPublicRoadmapReadArgsV1Schema.parse(searchArgs), signal);
+          } catch {
+            if (signal.aborted) throw signal.reason;
+            rawPage = { version: 1, status: 'UNAVAILABLE', safeReason: 'SOURCE_UNAVAILABLE', retryable: false };
+          }
+        }
+        const pageSchema = agentReadPageV1Schema(agentRoadmapReadSummaryV1Schema);
+        const parsed = pageSchema.safeParse(rawPage);
+        if (!parsed.success || (parsed.data.status !== 'OK' && parsed.data.status !== 'NO_MATCH')) {
+          if (compositionSource) continuityFailure = 'SOURCE_UNAVAILABLE';
+          return false;
+        }
+        const page = parsed.data;
+        const baseArgs = { ...searchArgs } as Record<string, unknown>;
+        const cursor = typeof baseArgs.cursor === 'string' ? baseArgs.cursor : undefined;
+        delete baseArgs.cursor;
+        const fingerprint = serviceBodyHash({ capability, args: baseArgs, sourceFingerprint: page.provenance.revisionOrFingerprint });
+        if (fingerprint !== view.queryFingerprint) {
+          if (compositionSource) continuityFailure = 'SOURCE_UNAVAILABLE';
+          return false;
+        }
+        const observation = this.parseReadObservation(capability, searchArgs, page, compositionSource ? revalidationCallId : undefined);
+        if (!observation) {
+          if (compositionSource) continuityFailure = 'SOURCE_UNAVAILABLE';
+          return false;
+        }
+        validated = { observation, readView: view,
+          search: { capability, args: baseArgs, queryFingerprint: fingerprint, ...(cursor ? { cursor } : {}) } };
+        if (compositionSource && !checkpointObservation) {
+          try {
+            await this.saveReadCheckpoint(lease, { observations: [observation], searches: [validated.search], readView: view });
+          } catch {
+            continuityFailure = 'STALE_TASK';
+            return false;
+          }
+        }
+        return true;
+      } });
+    if (resolution.kind === 'NOT_APPLICABLE') return false;
+    if (continuityFailure) {
+      await this.finish(lease, 'FAILED', continuityFailure, 'NOT_SENT');
+      return true;
+    }
+    if (resolution.kind === 'UNRESOLVED' || !validated) {
+      const answer = companionDraftAnswerSchema.parse({ groundingStatus: 'GENERAL', blocks: [{
+        text: 'Mình chưa thể xác định lộ trình bạn đang nhắc tới. Bạn có thể tìm lại danh sách hoặc nêu rõ tên lộ trình.',
+        evidence: 'GENERAL', citationRefs: [],
+      }] });
+      const bundle = companionKnowledgeBundleSchema.parse({ query: text, passages: [], relatedResources: [], retrievalReason: 'NO_MATCH' });
+      await this.finish(lease, 'COMPLETED', undefined, 'NOT_SENT', answer, undefined, bundle,
+        false, undefined, undefined, undefined, undefined, validated ? { observations: [validated.observation], searches: [validated.search],
+          readView: validated.readView } : undefined);
+      return true;
+    }
+    const requestedTargets = resolution.requestedRefs?.length ? resolution.requestedRefs
+      : resolution.selectedRefs.length ? resolution.selectedRefs : undefined;
+    const validatedSearchArgs = { ...validated.search.args, ...(validated.search.cursor ? { cursor: validated.search.cursor } : {}) };
+    const sourceKey = serviceBodyHash({ actorId: lease.ownerId, conversationId: lease.conversationId,
+      readView: resolution.readView, searchArgs: validatedSearchArgs });
+    const priorReadState = priorReadSources.get(sourceKey);
+    const publicSnapshotFingerprint = publicSnapshotFingerprintOf([validated.observation]);
+    const cacheMatchesSnapshot = publicSnapshotFingerprint !== undefined && priorReadState?.publicSnapshotFingerprint !== undefined
+      && priorReadState.publicSnapshotFingerprint === publicSnapshotFingerprint;
+    const cachedDetails: CompanionReadDetailState[] = [];
+    const cachedDetailObservations: AgentReadObservationV1[] = [];
+    if (cacheMatchesSnapshot) for (const ref of requestedTargets ?? []) {
+      if (ref.kind !== 'PUBLIC_ROADMAP' && ref.kind !== 'SKILL_ROADMAP') continue;
+      const detail = priorReadState.details?.find((candidate) => candidate.capability === 'read_public_roadmap'
+        && candidate.roadmapId === ref.id);
+      if (!detail) continue;
+      const args = { roadmapId: detail.roadmapId, ...detail.args };
+      const observation = priorReadState.observations.find((candidate) => candidate.capability === 'read_public_roadmap'
+        && candidate.argsHash === serviceBodyHash(args) && candidate.page.status === 'OK'
+        && candidate.page.provenance.owner === 'COURSE' && candidate.page.provenance.exportDisposition === 'GENERAL'
+        && candidate.page.provenance.revisionOrFingerprint === publicSnapshotFingerprint
+        && candidate.page.provenance.entityRefs.filter((entity) => entity.kind !== 'ITEM').length === 1
+        && candidate.page.provenance.entityRefs.some((entity) => entity.kind === ref.kind && entity.id === ref.id));
+      if (!observation) continue;
+      cachedDetails.push(detail);
+      cachedDetailObservations.push(observation);
+    }
+    const reusableRefKeys = new Set(cachedDetails.map((detail) => {
+      const ref = requestedTargets?.find((candidate) => candidate.id === detail.roadmapId)!;
+      return contextRefKey({ kind: ref.kind, id: ref.id });
+    }));
+    const cachedSelectedRefs = requestedTargets?.filter((ref) => cachedDetails.some((detail) => detail.roadmapId === ref.id
+      && detail.capability === (ref.kind === 'MY_ROADMAP' ? 'read_owned_roadmap' : 'read_public_roadmap'))) ?? [];
+    const selectedContextRefs = cachedSelectedRefs.flatMap((ref): CompanionContextRef[] =>
+      ref.kind === 'MY_ROADMAP' || ref.kind === 'PUBLIC_ROADMAP' || ref.kind === 'SKILL_ROADMAP' ? [{ kind: ref.kind, id: ref.id }] : []);
+    const cachedPassages = cacheMatchesSnapshot ? (priorReadState.passages ?? []).filter((passage) => passage.target.kind === 'CONTEXT'
+      && reusableRefKeys.has(contextRefKey(passage.target.ref))) : [];
+    const cachedCitations = cacheMatchesSnapshot ? (priorReadState.citations ?? []).filter((citation) => reusableRefKeys.has(contextRefKey(citation.ref))
+      && cachedPassages.some((passage) => passage.target.kind === 'CONTEXT' && contextRefKey(passage.target.ref) === contextRefKey(citation.ref)
+        && passage.target.fingerprint === citation.fingerprint)) : [];
+    const generation = companionGenerationInputSchema.parse({ approvedProfile: { id: 'companion.default', version: profileVersion },
+      query: text, messages: [], passages: cachedPassages, retrievalReason: cachedPassages.length ? 'MATCH' : 'NO_MATCH', readView: resolution.readView });
+    await this.executeReadTurn(lease, actor, text, profileVersion, revision, signal, {
+      generation, observations: [validated.observation, ...cachedDetailObservations], searches: [validated.search], readView: resolution.readView,
+      details: cachedDetails, passages: cachedPassages, citations: cachedCitations, publicSnapshotFingerprint,
+      requestedRefs: requestedTargets,
+      selectedRefs: cachedSelectedRefs, contextRefs: selectedContextRefs, phase: 'DECIDE', generationCount: 0,
+      readCount: 1, revision,
+    }, deadlineAt);
+    return true;
+  }
+
+  private async persistCompositionRefForFollowup(lease: CompanionLease, source: { turnId: string; revision: number; fingerprint: string }): Promise<boolean> {
+      const ref = companionCompositionRefV1Schema.parse({ turnId: source.turnId, revision: source.revision });
+    return this.prisma.$transaction(async (tx) => {
+      await operatorAdmissionLock(tx);
+      const conversation = await this.lockConversation(tx, lease.conversationId);
+      if (conversation.ownerId !== lease.ownerId || conversation.status !== 'ACTIVE' || conversation.payloadExpiresAt <= new Date()) return false;
+      const ids = [lease.turnId, source.turnId].sort();
+      const turns = new Map<string, LearningCompanionTurn>();
+      for (const id of ids) turns.set(id, await lockCompanionTurn(tx, id));
+      const followup = turns.get(lease.turnId)!;
+      const origin = turns.get(source.turnId)!;
+      assertCompanionLease(followup, lease);
+      const composition = storedComposition(origin.result);
+      if (origin.ownerId !== lease.ownerId || origin.conversationId !== lease.conversationId || origin.status !== 'COMPLETED'
+        || origin.payloadExpiresAt <= new Date() || !composition || composition.revision !== source.revision
+        || composition.id !== origin.id || composition.origin.turnId !== origin.id || composition.origin.conversationId !== lease.conversationId
+        || composition.status !== 'WAITING_INPUT' || composition.selection || composition.selectionReceipt
+        || composition.displayedSetFingerprint !== source.fingerprint
+        || origin.id === followup.id) return false;
+      const input = record(followup.input) ? followup.input : {};
+      const previousRef = companionCompositionRefV1Schema.safeParse(input.compositionRef);
+      if (previousRef.success && (previousRef.data.turnId !== ref.turnId || previousRef.data.revision > ref.revision)) return false;
+      if (!previousRef.success && Object.hasOwn(input, 'compositionRef')) return false;
+      const active = startCompositionActiveSegment(composition);
+      if (active !== composition) {
+        const changedOrigin = await tx.learningCompanionTurn.updateMany({ where: { id: origin.id, ownerId: lease.ownerId,
+          conversationId: lease.conversationId, status: 'COMPLETED', revision: origin.revision }, data: {
+          result: operatorJson({ ...(record(origin.result) ? origin.result : {}), composition: active }), revision: { increment: 1 },
+        } });
+        if (!changedOrigin.count) throw operatorError('STALE_TASK');
+      }
+      const nextRef = companionCompositionRefV1Schema.parse({ turnId: source.turnId, revision: active.revision });
+      if (previousRef.success && previousRef.data.revision === nextRef.revision) return true;
+      const changed = await tx.learningCompanionTurn.updateMany({ where: { id: followup.id, ownerId: lease.ownerId,
+        conversationId: lease.conversationId, writerGeneration: lease.writerGeneration, leaseToken: lease.leaseToken,
+        workerSlot: lease.workerSlot, status: 'RUNNING', revision: followup.revision }, data: {
+        input: operatorJson({ ...input, compositionRef: nextRef }), revision: { increment: 1 },
+      } });
+      if (!changed.count) throw operatorError('STALE_TASK');
+      await tx.learningCompanionConversation.update({ where: { id: conversation.id }, data: { revision: { increment: 1 } } });
+      return true;
+    }, { timeout: 15_000 });
+  }
+
+  private async persistTopicCompositionState(actor: TaskActor, conversationId: string, snapshot: LearningCompanionTurn,
+    composition: AgentCompositionV1, state: 'CANCELLED' | 'UNKNOWN' | 'PARTIAL'): Promise<void> {
+    const locator = readCompanionRecoveryLocator(snapshot.usageJournal);
+    await this.prisma.$transaction(async (tx) => {
+      await operatorAdmissionLock(tx);
+      const conversation = await this.lockConversation(tx, conversationId);
+      if (conversation.ownerId !== actor.userId || conversation.status !== 'ACTIVE' || conversation.payloadExpiresAt <= new Date()) return;
+      const turn = await lockCompanionTurn(tx, snapshot.id);
+      const current = storedComposition(turn.result);
+      const currentLocator = readCompanionRecoveryLocator(turn.usageJournal);
+      if (turn.ownerId !== actor.userId || turn.conversationId !== conversationId || turn.status !== 'COMPLETED'
+        || turn.revision !== snapshot.revision || !current || current.revision !== composition.revision
+        || serviceBodyHash(currentLocator ?? null) !== serviceBodyHash(locator ?? null)) return;
+      const stepState: Record<string, AgentCompositionV1['steps'][number]['state']> = state === 'CANCELLED'
+        ? { prepare: 'CANCELLED', confirm: 'CANCELLED' }
+        : state === 'UNKNOWN' ? { prepare: 'COMPLETED', confirm: 'UNKNOWN', verify: 'UNKNOWN', report: 'WAITING_INPUT' }
+          : { prepare: 'COMPLETED', confirm: 'COMPLETED', verify: 'PARTIAL', report: 'WAITING_INPUT' };
+      const next = agentCompositionV1Schema.parse({ ...current, revision: current.revision + 1, status: state,
+        activeStartedAt: undefined, selectionReceipt: undefined,
+        steps: current.steps.map((step) => step.id in stepState ? { ...step, state: stepState[step.id]! } : step) });
+      await tx.learningCompanionTurn.update({ where: { id: turn.id }, data: {
+        result: operatorJson({ ...(record(turn.result) ? turn.result : {}), composition: next }), revision: { increment: 1 },
+      } });
+      await tx.learningCompanionConversation.update({ where: { id: conversationId }, data: { revision: { increment: 1 } } });
+    }, { timeout: 15_000 });
+  }
+
+  private async reserveCompositionChildCancellation(actor: TaskActor, conversationId: string, snapshot: LearningCompanionTurn,
+    composition: AgentCompositionV1, childTaskId: string): Promise<{ turn: LearningCompanionTurn; requestId: string } | undefined> {
+    const snapshotLocator = readCompanionRecoveryLocator(snapshot.usageJournal);
+    if (!composition.selection || !snapshotLocator || snapshotLocator.originTurnId !== snapshot.id || snapshotLocator.childTaskId !== childTaskId) return undefined;
+    return this.prisma.$transaction(async (tx) => {
+      await operatorAdmissionLock(tx);
+      const conversation = await this.lockConversation(tx, conversationId);
+      if (conversation.ownerId !== actor.userId || conversation.status !== 'ACTIVE' || conversation.payloadExpiresAt <= new Date()) return undefined;
+      const turn = await lockCompanionTurn(tx, snapshot.id);
+      const current = storedComposition(turn.result);
+      const currentLocator = readCompanionRecoveryLocator(turn.usageJournal);
+      if (turn.ownerId !== actor.userId || turn.conversationId !== conversationId || turn.status !== 'COMPLETED'
+        || turn.revision !== snapshot.revision || !current || current.id !== turn.id || current.revision !== composition.revision
+        || !current.selection
+        || serviceBodyHash(currentLocator ?? null) !== serviceBodyHash(snapshotLocator)) return undefined;
+      const journal = record(turn.usageJournal) ? turn.usageJournal : {};
+      const rawReceipt = journal.compositionCancellation;
+      if (rawReceipt !== undefined) {
+        const parsed = compositionCancellationReceiptSchema.safeParse(rawReceipt);
+        if (!parsed.success || parsed.data.parentTurnId !== turn.id || parsed.data.childTaskId !== childTaskId
+          || parsed.data.compositionRevision > current.revision) return undefined;
+        return { turn, requestId: parsed.data.requestId };
+      }
+      const receipt: CompositionCancellationReceipt = {
+        version: 1, parentTurnId: turn.id, childTaskId, compositionRevision: current.revision,
+        requestId: deriveCompositionCancellationRequestId(actor.userId, turn.id, childTaskId, current.revision),
+      };
+      const updatedTurn = await tx.learningCompanionTurn.update({ where: { id: turn.id }, data: {
+        usageJournal: operatorJson({ ...journal, compositionCancellation: receipt }), revision: { increment: 1 },
+      } });
+      await tx.learningCompanionConversation.update({ where: { id: conversationId }, data: { revision: { increment: 1 } } });
+      return { turn: updatedTurn, requestId: receipt.requestId };
+    }, { timeout: 15_000 });
+  }
+
+  private async terminalizeCompositionsForTopicChange(actor: TaskActor, conversationId: string,
+    previous: LearningCompanionTurn[]): Promise<void> {
+    for (const snapshot of previous) {
+      const composition = storedComposition(snapshot.result);
+      if (!composition) continue;
+      if (composition.selection && !['COMPLETED', 'CANCELLED', 'EXPIRED', 'FAILED', 'PARTIAL'].includes(composition.status)) {
+        const locator = readCompanionRecoveryLocator(snapshot.usageJournal);
+        if (composition.selection.operation === 'CLONE' && locator?.originTurnId === snapshot.id
+          && locator.nativeCloneTurnId === snapshot.id) {
+          let revocation: CloneRevocationResult;
+          try { revocation = await this.revokeCloneProposal(actor.userId, locator.nativeCloneTurnId, snapshot.id, actor.traceId, true); }
+          catch {
+            await this.persistTopicCompositionState(actor, conversationId, snapshot, composition, 'UNKNOWN');
+            continue;
+          }
+          if (revocation.status === 'CONFIRMED') {
+            const reconciled = await this.reconcileNativeCloneCompositionAction(actor, conversationId, snapshot.id).catch(() => composition);
+            if (reconciled && ['COMPLETED', 'CANCELLED', 'EXPIRED'].includes(reconciled.status)) continue;
+            await this.persistTopicCompositionState(actor, conversationId, snapshot, composition,
+              revocation.unresolved ? 'UNKNOWN' : 'PARTIAL');
+            continue;
+          }
+          const reconciled = await this.reconcileNativeCloneCompositionAction(actor, conversationId, snapshot.id).catch(() => composition);
+          if (reconciled && ['CANCELLED', 'EXPIRED'].includes(reconciled.status)) continue;
+          await this.persistTopicCompositionState(actor, conversationId, snapshot, composition,
+            ['ABSENT', 'CANCELLED', 'EXPIRED'].includes(revocation.status) ? 'CANCELLED' : 'UNKNOWN');
+          continue;
+        }
+        if (composition.selection.operation !== 'CLONE' && locator?.originTurnId === snapshot.id && locator.childTaskId
+          && this.contexts && this.operatorTasks) {
+          let currentComposition = await this.loadComposition(actor, conversationId, snapshot.id).catch(() => undefined);
+          let currentTurn = await this.prisma.learningCompanionTurn.findFirst({ where: { id: snapshot.id, ownerId: actor.userId, conversationId } });
+          if (currentTurn) currentComposition = storedComposition(currentTurn.result) ?? currentComposition;
+          if (!currentTurn || !currentComposition || ['COMPLETED', 'CANCELLED', 'EXPIRED', 'FAILED', 'PARTIAL'].includes(currentComposition.status)) continue;
+          let state: 'CANCELLED' | 'UNKNOWN' = 'UNKNOWN';
+          const cancellationReservation = await this.reserveCompositionChildCancellation(actor, conversationId, currentTurn,
+            currentComposition, locator.childTaskId);
+          if (!cancellationReservation) {
+            await this.persistTopicCompositionState(actor, conversationId, currentTurn, currentComposition, 'UNKNOWN');
+            continue;
+          }
+          currentTurn = cancellationReservation.turn;
+          try {
+            const requestId = cancellationReservation.requestId;
+            const cancellation = await this.contexts.owner.cancelCompositionChild(actor.userId, locator.childTaskId,
+              snapshot.id, conversationId, requestId, { traceId: actor.traceId });
+            const exactRequestId = cancellation.invalidation.requestId;
+            if (exactRequestId !== requestId || cancellation.ownerAck.requestId !== exactRequestId) throw new Error('OWNER_CANCELLATION_RECEIPT_MISMATCH');
+            const cancelled = await this.operatorTasks.control(actor, locator.childTaskId, exactRequestId, {
+              requestId: exactRequestId, expectedTaskRevision: cancellation.invalidation.expectedTaskRevision,
+            }, 'cancel', cancellation.ownerAck, cancellation.invalidation);
+            if (cancellation.ownerAck.status === 'CANCELLED' && cancelled.status === 'CANCELLED') state = 'CANCELLED';
+            else if (cancellation.ownerAck.status === 'COMMITTED') {
+              const reconciled = await this.loadComposition(actor, conversationId, snapshot.id).catch(() => undefined);
+              if (reconciled && ['COMPLETED', 'CANCELLED', 'EXPIRED'].includes(reconciled.status)) continue;
+              if (reconciled?.status === 'PARTIAL') continue;
+            }
+          } catch {
+            state = 'UNKNOWN';
+          }
+          await this.persistTopicCompositionState(actor, conversationId, currentTurn, currentComposition, state);
+          continue;
+        }
+        // Without a strict child binding or Owner cancellation proof, retain uncertainty rather than claim a cancellation.
+        await this.persistTopicCompositionState(actor, conversationId, snapshot, composition, 'UNKNOWN');
+        continue;
+      }
+      if (composition.status !== 'WAITING_INPUT' || composition.selection) continue;
+      await this.prisma.$transaction(async (tx) => {
+        await operatorAdmissionLock(tx);
+        const conversation = await this.lockConversation(tx, conversationId);
+        if (conversation.ownerId !== actor.userId || conversation.status !== 'ACTIVE' || conversation.payloadExpiresAt <= new Date()) return;
+        const turn = await lockCompanionTurn(tx, snapshot.id);
+        const current = storedComposition(turn.result);
+        const currentLocator = readCompanionRecoveryLocator(turn.usageJournal);
+        const snapshotLocator = readCompanionRecoveryLocator(snapshot.usageJournal);
+        if (turn.ownerId !== actor.userId || turn.conversationId !== conversationId || turn.status !== 'COMPLETED'
+          || turn.revision !== snapshot.revision || !current || current.revision !== composition.revision
+          || current.status !== 'WAITING_INPUT' || current.selection
+          || serviceBodyHash(currentLocator ?? null) !== serviceBodyHash(snapshotLocator ?? null)) return;
+        const settled = settleCompositionActiveSegment(current) ?? agentCompositionV1Schema.parse({ ...current,
+          revision: current.revision + 1, activeStartedAt: undefined, budget: { ...current.budget, activeUsedMs: 120_000 } });
+        const terminal = terminalizeCompositionSelection(settled);
+        await tx.learningCompanionTurn.update({ where: { id: turn.id }, data: {
+          result: operatorJson({ ...(record(turn.result) ? turn.result : {}), composition: terminal }), revision: { increment: 1 },
+        } });
+        await tx.learningCompanionConversation.update({ where: { id: conversationId }, data: { revision: { increment: 1 } } });
+      }, { timeout: 15_000 });
+    }
+  }
+
+  private async adoptLegacyReadPhase(lease: CompanionLease, requestId: string, inputHash: string,
+    dispatchState: CompanionDispatchState, usage: OperatorUsage): Promise<void> {
+    let projection: Awaited<ReturnType<NonNullable<CompanionAnswerGenerator['getUsageProjection']>>> | undefined;
+    if (this.provider.getUsageProjection) {
+      try { projection = await this.provider.getUsageProjection(requestId); } catch { /* The settled provider result remains the source of dispatch certainty. */ }
+    }
+    await this.prisma.$transaction(async (tx) => {
+      await operatorAdmissionLock(tx);
+      const turn = await lockCompanionTurn(tx, lease.turnId);
+      assertCompanionLease(turn, lease);
+      const correlationId = safeCompanionTraceId(record(turn.input) ? turn.input.traceId : undefined, turn.id);
+      const storedComp = storedComposition(turn.result);
+      let updatedComp = storedComp ? recordCompositionGeneration(storedComp, requestId,
+        projection?.generateDispatchState ?? dispatchState) : undefined;
+      if (updatedComp && projection?.physicalPhases) updatedComp = reconcileCompositionProviderPhases(updatedComp, projection.physicalPhases);
+      const compositionData = updatedComp ? { result: operatorJson({ ...(record(turn.result) ? turn.result : {}), composition: updatedComp }),
+        revision: { increment: 1 } } : {};
+      const existing = parseBudgetJournal(turn.usageJournal);
+      if (existing && 'version' in existing) {
+        const prior = journalRequest(existing, 'DECIDE');
+        if (!prior || prior.requestId !== requestId || prior.inputHash !== inputHash) throw operatorError('INTEGRITY_FAILURE');
+        const certainty = projection?.dispatchCertainty ?? projection?.generateDispatchState ?? dispatchState;
+        const requests = existing.requests.map((request) => request.phase !== 'DECIDE' ? request : {
+          ...request, dispatchCertainty: certainty,
+          attemptIds: projection?.attemptIds.slice(0, 8) ?? request.attemptIds,
+          reservedUsdMicros: projection?.reservedUsdMicros ?? request.reservedUsdMicros,
+          actualUsdMicros: projection?.actualUsdMicros ?? request.actualUsdMicros,
+          inputTokens: usage.inputTokens, outputTokens: usage.outputTokens,
+        });
+        const journal: CompanionBudgetJournalV2 = { ...existing, correlationId, phase: journalDispatchState({ ...existing, requests }), requests,
+          totals: readJournalTotals(requests) };
+        const updated = await tx.learningCompanionTurn.updateMany({ where: { id: turn.id, writerGeneration: lease.writerGeneration,
+          leaseToken: lease.leaseToken, workerSlot: lease.workerSlot, status: 'RUNNING' }, data: {
+          ...compositionData,
+          usageJournal: operatorJson(journal), dispatchState: journalDispatchState(journal),
+        } });
+        if (!updated.count) throw operatorError('STALE_TASK');
+        return;
+      }
+      if (!existing || existing.requestId !== requestId) throw operatorError('INTEGRITY_FAILURE');
+      const certainty = projection?.dispatchCertainty ?? projection?.generateDispatchState ?? dispatchState;
+      const first: CompanionReadJournalRequest = { phase: 'DECIDE', requestId, inputHash, dispatchCertainty: certainty,
+        attemptIds: projection?.attemptIds.slice(0, 8) ?? existing.attemptIds?.slice(0, 8) ?? [],
+        reservedUsdMicros: projection?.reservedUsdMicros ?? existing.reservedUsdMicros ?? '0',
+        actualUsdMicros: projection?.actualUsdMicros ?? existing.actualUsdMicros ?? '0',
+        inputTokens: usage.inputTokens, outputTokens: usage.outputTokens };
+      const journal: CompanionBudgetJournalV2 = { version: 2, requestId, phase: certainty, activePhase: 'DECIDE',
+        requests: [first], totals: readJournalTotals([first]), providerMode: this.config.mode, correlationId };
+      const updated = await tx.learningCompanionTurn.updateMany({ where: { id: turn.id, writerGeneration: lease.writerGeneration,
+        leaseToken: lease.leaseToken, workerSlot: lease.workerSlot, status: 'RUNNING' }, data: {
+        ...compositionData,
+        usageJournal: operatorJson(journal), dispatchState: certainty,
+      } });
+      if (!updated.count) throw operatorError('STALE_TASK');
+    }, { timeout: 15_000 });
+  }
+
+  private async reconcileTurnDispatch(turn: LearningCompanionTurn): Promise<CompanionTurnReconciliation> {
+    const journal = parseBudgetJournal(turn.usageJournal);
+    const snapshotHash = serviceBodyHash(turn.usageJournal ?? null);
+    if (!journal || !isCompanionBudgetJournalV2(journal)) {
+      return { snapshotHash, ...(journal ? { journal } : {}), dispatchState: turn.dispatchState as CompanionDispatchState };
+    }
+    let reconciled: CompanionBudgetJournalV2 = journal;
+    if (this.provider.getUsageProjection) {
+      reconciled = await reconcileCompanionReadJournal(journal as CompanionReadBudgetJournalV2,
+        (requestId) => this.provider.getUsageProjection!(requestId), isStructuredNotFound) as CompanionBudgetJournalV2;
+    }
+    return { snapshotHash, journal: reconciled, dispatchState: journalDispatchState(reconciled) };
+  }
+
+  private reconciledTurnDispatch(turn: LearningCompanionTurn, reconciliation?: CompanionTurnReconciliation): CompanionTurnReconciliation {
+    if (reconciliation && reconciliation.snapshotHash === serviceBodyHash(turn.usageJournal ?? null)) return reconciliation;
+    const journal = parseBudgetJournal(turn.usageJournal);
+    return { snapshotHash: serviceBodyHash(turn.usageJournal ?? null), ...(journal ? { journal } : {}),
+      dispatchState: journal ? journalDispatchState(journal) : turn.dispatchState as CompanionDispatchState };
+  }
+
+  private async fenceRunningTurn(tx: PrismaTypes.TransactionClient, turn: LearningCompanionTurn): Promise<LearningCompanionTurn | undefined> {
+    if (turn.status !== 'RUNNING') return undefined;
+    const fenced = await tx.learningCompanionTurn.updateMany({ where: { id: turn.id, writerGeneration: turn.writerGeneration,
+      leaseToken: turn.leaseToken, workerSlot: turn.workerSlot, status: 'RUNNING' }, data: { leaseToken: { increment: 1 } } });
+    if (!fenced.count) return undefined;
+    const current = await tx.learningCompanionTurn.findUnique({ where: { id: turn.id } });
+    return current ?? undefined;
+  }
+
+  private async executeReadTurn(lease: CompanionLease, actor: TaskActor, text: string, profileVersion: string,
+    initialRevision: number, signal: AbortSignal, seed?: CompanionReadSeed, deadlineAt = new Date(Date.now() + this.config.turnTimeoutMs).toISOString()): Promise<void> {
+    if (!this.provider.generateReadDecision && !seed?.initialDecision) {
+      await this.finish(lease, 'FAILED', 'UNAVAILABLE', 'NOT_SENT');
+      return;
+    }
+    const baseGeneration = seed?.generation ?? companionGenerationInputSchema.parse({ approvedProfile: { id: 'companion.default', version: profileVersion },
+      query: text, messages: [], passages: [], retrievalReason: 'NO_MATCH' });
+    let observations = seed?.observations ?? [];
+    let searches = seed?.searches ?? [];
+    let details = seed?.details ?? [];
+    let readView = seed?.readView;
+    let requestedRefs = seed?.requestedRefs;
+    let contextRefs = seed?.contextRefs ?? [];
+    let selectedRefs = seed?.selectedRefs ?? [];
+    let passages = seed?.passages ?? [];
+    let citations = seed?.citations ?? [];
+    let publicSnapshotFingerprint = seed?.publicSnapshotFingerprint ?? publicSnapshotFingerprintOf(observations);
+    let phase = seed?.phase ?? 'DECIDE';
+    let revision = seed?.revision ?? initialRevision;
+    let readCount = seed?.readCount ?? 0;
+    let generationCount = seed?.generationCount ?? 0;
+    let initialDecision = seed?.initialDecision;
+    const legacyActionDecision = seed?.legacyActionDecision;
+    const checkpointState = (): CompanionReadStoredState => ({ observations, searches, details, requestedRefs, selectedRefs,
+      contextRefs, passages, citations, publicSnapshotFingerprint, ...(readView ? { readView } : {}) });
+    const blocked = new Set<string>();
+    for (const observation of observations) if (['UNAVAILABLE', 'DENIED', 'STALE'].includes(observation.page.status)) blocked.add(observation.capability);
+    const cachedSelectionReady = phase === 'DECIDE' && cachedPublicSelectionReady({ observations, searches, details,
+      requestedRefs, selectedRefs, contextRefs, passages, citations, publicSnapshotFingerprint, ...(readView ? { readView } : {}) });
+    let cachedCheckpointHash: string | undefined;
+    if (cachedSelectionReady) {
+      const checkpoint = checkpointState();
+      revision = await this.saveReadCheckpoint(lease, checkpoint);
+      cachedCheckpointHash = serviceBodyHash(checkpoint);
+      phase = 'SYNTHESIZE';
+    }
+
+    while (generationCount < 3) {
+      if (signal.aborted) throw signal.reason ?? operatorError('STALE_TASK');
+      let decision: CompanionReadDecisionV1;
+      let dispatchState: CompanionDispatchState;
+      let usage: OperatorUsage | undefined;
+      if (initialDecision) {
+        const parsedInitial = companionReadDecisionV1Schema.safeParse(initialDecision);
+        initialDecision = undefined;
+        if (!parsedInitial.success) {
+          await this.finish(lease, 'FAILED', 'PROVIDER_RESPONSE_INVALID', seed?.initialDispatchState ?? 'SENT', undefined, seed?.initialUsage);
+          return;
+        }
+        decision = parsedInitial.data;
+        dispatchState = seed?.initialDispatchState ?? 'SENT';
+        usage = seed?.initialUsage;
+      } else {
+        if (!this.provider.generateReadDecision) {
+          await this.finish(lease, 'FAILED', 'UNAVAILABLE', 'NOT_SENT');
+          return;
+        }
+      const providerBudgetMs = Date.parse(deadlineAt) - Date.now() - COMPANION_PROVIDER_RESERVE_MS;
+      if (providerBudgetMs <= 0) {
+        await this.finish(lease, 'FAILED', 'PROVIDER_TIMEOUT', 'NOT_SENT');
+        return;
+      }
+      const allowedTools = phase === 'SYNTHESIZE' || cachedSelectionReady
+        ? [] as const
+        : (['search_public_roadmaps', 'read_public_roadmap', 'search_owned_roadmaps', 'read_owned_roadmap'] as const)
+          .filter((name) => {
+            if (blocked.has(name)) return false;
+            if (name.startsWith('read_') && requestedRefs?.length === 0) return false;
+            if (name.startsWith('search_')) {
+              if (!searches.length) return true;
+              if (searches[0]!.capability !== name) return false;
+              if (selectedRefs.length > 0) return false;
+              const page = [...observations].reverse().find((entry) => entry.capability === name)?.page;
+              return page?.status === 'OK' && Boolean(page.nextCursor);
+            }
+              return this.displayedReadRefs(observations, readView, contextRefs, selectedRefs).length > 0;
+          });
+      const generation = companionGenerationInputSchema.parse({ ...baseGeneration, passages,
+        retrievalReason: passages.length ? 'MATCH' : 'NO_MATCH', ...(readView ? { readView } : {}) });
+      const input = companionReadDecisionInputV1Schema.parse({ version: 1, phase, generation,
+        displayedRefs: this.displayedReadRefs(observations, readView, contextRefs, selectedRefs),
+        ...(requestedRefs !== undefined ? { requestedRefs } : {}),
+        observations, allowedTools });
+      const requestId = deriveCompanionReadRequestId(lease.ownerId, lease.turnId, phase);
+      const compositionSlot = await this.reserveCompositionGenerationForTurn(lease, { turnId: lease.turnId, requestId, phase });
+      if (compositionSlot === null) {
+        await this.finish(lease, 'FAILED', 'QUOTA_EXCEEDED', 'NOT_SENT');
+        return;
+      }
+      const prepared = await this.prepareDispatch(lease, { phase, requestId, inputHash: serviceBodyHash(input),
+        ...(cachedCheckpointHash ? { cachedCheckpointHash } : {}) });
+      if (!prepared) return;
+      let generated: Awaited<ReturnType<NonNullable<CompanionAnswerGenerator['generateReadDecision']>>>;
+      const deadline = timeoutSignal(signal, providerBudgetMs);
+      try {
+        generated = await this.provider.generateReadDecision(input, deadline.signal, { actorId: lease.ownerId,
+          conversationId: lease.conversationId, turnId: lease.turnId, requestId, turnRevision: revision,
+          generation: ({ DECIDE: 1, REFINE: 2, SYNTHESIZE: 3 } as const)[phase],
+          dataPolicy: observations.some((observation) => observation.page.status === 'OK' && observation.page.provenance.owner === 'LEARNING')
+            || readView?.searchCapability === 'search_owned_roadmaps' ? 'OWNER_SCOPED_READ' : 'GENERAL',
+          traceId: actor.traceId, deadlineAt });
+      } catch (error) {
+        deadline.close();
+        const failure = providerFailure(error);
+        const state = failure.definitelyNotSent ? 'NOT_SENT' : failure.usage ? 'SENT' : 'UNKNOWN';
+        await this.settleReadPhase(lease, phase, state, failure.usage);
+        if (state === 'UNKNOWN') await this.finish(lease, 'UNKNOWN', 'UNKNOWN_OUTCOME', 'UNKNOWN', undefined, failure.usage);
+        else await this.finish(lease, 'FAILED', safeProviderFailureReason(error), state, undefined, failure.usage);
+        return;
+      } finally { deadline.close(); }
+      generationCount += 1;
+      await this.settleReadPhase(lease, phase, generated.dispatch.state, generated.usage);
+      if (generated.dispatch.state === 'UNKNOWN') {
+        await this.finish(lease, 'UNKNOWN', 'UNKNOWN_OUTCOME', 'UNKNOWN', undefined, generated.usage);
+        return;
+      }
+      if (generated.dispatch.state === 'NOT_SENT' && this.config.mode !== 'SCRIPTED') {
+        await this.finish(lease, 'FAILED', 'UNAVAILABLE', 'NOT_SENT', undefined, generated.usage);
+        return;
+      }
+      const parsedDecision = companionReadDecisionV1Schema.safeParse(generated.decision);
+      if (!parsedDecision.success) {
+        await this.finish(lease, 'FAILED', 'PROVIDER_RESPONSE_INVALID', generated.dispatch.state, undefined, generated.usage);
+        return;
+      }
+        decision = parsedDecision.data;
+        dispatchState = generated.dispatch.state;
+        usage = generated.usage;
+      }
+      if (decision.kind === 'READ') {
+        if (phase === 'SYNTHESIZE' || cachedSelectionReady || decision.calls.length > 2 || readCount + decision.calls.length > 8) {
+          await this.finish(lease, 'FAILED', 'PROVIDER_RESPONSE_INVALID', dispatchState, undefined, usage);
+          return;
+        }
+        const searchCalls = decision.calls.filter((call) => call.name.startsWith('search_'));
+        if (searchCalls.length > 1 || searchCalls.length === 1 && searches.length > 0 && searchCalls[0]!.name !== searches[0]!.capability) {
+          await this.finish(lease, 'FAILED', 'PROVIDER_RESPONSE_INVALID', dispatchState, undefined, usage);
+          return;
+        }
+        const plannedDetails = [...details];
+        let sourceStale = false;
+        const observationCountBeforeCalls = observations.length;
+        for (const call of decision.calls) {
+          if (blocked.has(call.name) || !this.readCallFitsBudget(call, observations, searches, readView, plannedDetails, contextRefs, selectedRefs, requestedRefs)) {
+            await this.finish(lease, 'FAILED', 'PROVIDER_RESPONSE_INVALID', dispatchState, undefined, usage);
+            return;
+          }
+          if ((call.name === 'read_public_roadmap' || call.name === 'read_owned_roadmap') && 'roadmapId' in call.args
+            && !plannedDetails.some((detail) => detail.capability === call.name && detail.roadmapId === call.args.roadmapId)) {
+            const detailArgs = { ...(call.args as Record<string, unknown>) };
+            delete detailArgs.roadmapId;
+            delete detailArgs.cursor;
+            plannedDetails.push({ capability: call.name, roadmapId: call.args.roadmapId, args: detailArgs });
+          }
+        }
+        for (const call of decision.calls) {
+          if ((call.name === 'read_public_roadmap' || call.name === 'read_owned_roadmap') && 'roadmapId' in call.args
+            && !details.some((detail) => detail.capability === call.name && detail.roadmapId === call.args.roadmapId)) {
+            const detailArgs = { ...(call.args as Record<string, unknown>) };
+            delete detailArgs.roadmapId;
+            delete detailArgs.cursor;
+            details.push({ capability: call.name, roadmapId: call.args.roadmapId, args: detailArgs });
+          }
+          let page: unknown;
+          const callId = randomUUID();
+          const isOwnerRead = call.name === 'search_owned_roadmaps' || call.name === 'read_owned_roadmap';
+          if (!await this.reserveCompositionToolForTurn(lease, callId, isOwnerRead)) {
+            await this.finish(lease, 'FAILED', 'QUOTA_EXCEEDED', dispatchState, undefined, usage);
+            return;
+          }
+          try { page = await this.invokeReadCall(actor, call, signal); }
+          catch {
+            if (signal.aborted) throw signal.reason;
+            page = { version: 1, status: 'UNAVAILABLE', safeReason: 'SOURCE_UNAVAILABLE', retryable: false };
+          }
+          const observation = this.parseReadObservation(call.name, call.args, page, callId);
+          if (!observation) {
+            await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', dispatchState, undefined, usage);
+            return;
+          }
+          if (call.name.startsWith('search_') && (observation.page.status === 'OK' || observation.page.status === 'NO_MATCH')
+            && readView?.searchCapability === call.name) {
+            const searchArgs = { ...(call.args as Record<string, unknown>) };
+            delete searchArgs.cursor;
+            const queryFingerprint = serviceBodyHash({ capability: call.name, args: searchArgs,
+              sourceFingerprint: observation.page.provenance.revisionOrFingerprint });
+            if (queryFingerprint !== readView.queryFingerprint) {
+              observations = [observation];
+              searches = [];
+              details = [];
+              readView = undefined;
+              requestedRefs = undefined;
+              contextRefs = [];
+              selectedRefs = [];
+              passages = [];
+              citations = [];
+              publicSnapshotFingerprint = undefined;
+              await this.saveReadCheckpoint(lease, checkpointState());
+              await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', dispatchState, undefined, usage);
+              return;
+            }
+          }
+          observations.push(observation);
+          readCount += 1;
+          if (observation.page.status === 'OK' && (call.name === 'read_public_roadmap' || call.name === 'read_owned_roadmap')) {
+            const ref = observation.page.provenance.entityRefs.find((entity) => entity.id === call.args.roadmapId
+              && (call.name === 'read_owned_roadmap' ? entity.kind === 'MY_ROADMAP' : entity.kind === 'PUBLIC_ROADMAP' || entity.kind === 'SKILL_ROADMAP'));
+            if (ref && !selectedRefs.some((existing) => JSON.stringify(existing) === JSON.stringify(ref))) selectedRefs.push(ref);
+          }
+          if (observation.page.status === 'STALE') {
+            sourceStale = true;
+            observations = [observation];
+            searches = [];
+            details = [];
+            readView = undefined;
+            requestedRefs = undefined;
+            contextRefs = [];
+            selectedRefs = [];
+            passages = [];
+            citations = [];
+          }
+          if (['UNAVAILABLE', 'DENIED', 'STALE'].includes(observation.page.status)) blocked.add(call.name);
+          if (call.name.startsWith('search_')) {
+            if (observation.page.status === 'UNAVAILABLE' || observation.page.status === 'DENIED' || observation.page.status === 'STALE') {
+              blocked.add(call.name);
+            } else {
+              const searchArgs = { ...(call.args as Record<string, unknown>) };
+              delete searchArgs.cursor;
+              if (observation.page.status !== 'OK' && observation.page.status !== 'NO_MATCH') continue;
+              publicSnapshotFingerprint = call.name === 'search_public_roadmaps'
+                ? observation.page.provenance.revisionOrFingerprint : undefined;
+              const sourceFingerprint = observation.page.provenance.revisionOrFingerprint;
+              const queryFingerprint = serviceBodyHash({ capability: call.name, args: searchArgs, sourceFingerprint });
+              const prior = searches.find((entry) => entry.capability === call.name);
+              if (prior) { prior.queryFingerprint = queryFingerprint; prior.cursor = typeof call.args.cursor === 'string' ? call.args.cursor : undefined; }
+              else searches.push({ capability: call.name as CompanionReadSearchState['capability'], args: searchArgs, queryFingerprint,
+                ...(typeof call.args.cursor === 'string' ? { cursor: call.args.cursor } : {}) });
+              const pageView = companionReadViewV1Schema.parse({ version: 1, searchCapability: call.name as 'search_public_roadmaps' | 'search_owned_roadmaps',
+                queryFingerprint, candidates: observation.page.status === 'OK' ? observation.page.data : [],
+                ...(observation.page.status === 'OK' && observation.page.nextCursor ? { nextCursor: observation.page.nextCursor } : {}),
+                complete: observation.page.status === 'NO_MATCH' || observation.page.complete });
+              readView = mergeReadViewCandidateLedger(readView, pageView, [...(requestedRefs ?? []), ...selectedRefs], text);
+              const resolved = resolveRequestedReadRefs(text, readView);
+              if (resolved.kind === 'RESOLVED') requestedRefs = resolved.refs;
+              else if (resolved.kind === 'UNRESOLVED') requestedRefs = [];
+            }
+          }
+          revision = await this.saveReadCheckpoint(lease, checkpointState());
+          if (sourceStale) break;
+        }
+        const callObservations = observations.slice(observationCountBeforeCalls);
+        if (callObservations.length === decision.calls.length
+          && callObservations.every(({ page }) => page.status === 'UNAVAILABLE')) {
+          await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', dispatchState, undefined, usage);
+          return;
+        }
+        let evidence: Awaited<ReturnType<CompanionService['prepareReadEvidence']>>;
+        try { evidence = await this.prepareReadEvidence(actor, text, observations, readView, details, signal, 8 - readCount, lease,
+          { citations, passages, cachedSnapshotFingerprint: seed?.publicSnapshotFingerprint, currentSnapshotFingerprint: publicSnapshotFingerprint }); }
+        catch (error) {
+          if (record(error) && error.code === 'QUOTA_EXCEEDED') {
+            await this.finish(lease, 'FAILED', 'QUOTA_EXCEEDED', dispatchState, undefined, usage);
+            return;
+          }
+          throw error;
+        }
+        if (!evidence) {
+          await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', dispatchState, undefined, usage);
+          return;
+        }
+        if (readCount + evidence.readsUsed > 8) {
+          await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', dispatchState, undefined, usage);
+          return;
+        }
+        readCount += evidence.readsUsed;
+        contextRefs = evidence.contextRefs;
+        passages = evidence.passages;
+        citations = evidence.citations;
+        const requestedOrder = new Map((requestedRefs?.length ? requestedRefs : selectedRefs).map((ref, index) => [`${ref.kind}:${ref.id}`, index]));
+        const compareRefOrder = (left: CompanionContextRef, right: CompanionContextRef) =>
+          (requestedOrder.get(roadmapContextKey(left) ?? '') ?? Number.MAX_SAFE_INTEGER)
+            - (requestedOrder.get(roadmapContextKey(right) ?? '') ?? Number.MAX_SAFE_INTEGER);
+        contextRefs = [...contextRefs].sort(compareRefOrder);
+        passages = [...passages].sort((left, right) => left.target.kind !== 'CONTEXT' || right.target.kind !== 'CONTEXT' ? 0
+          : compareRefOrder(left.target.ref, right.target.ref));
+        citations = [...citations].sort((left, right) => compareRefOrder(left.ref, right.ref));
+        revision = await this.saveReadCheckpoint(lease, checkpointState());
+        phase = phase === 'DECIDE' ? 'REFINE' : 'SYNTHESIZE';
+        continue;
+      }
+      if (decision.kind === 'CLARIFY') {
+        if (exactRequestedReadEvidenceAvailable(checkpointState())) {
+          await this.finish(lease, 'FAILED', 'PROVIDER_RESPONSE_INVALID', dispatchState, undefined, usage);
+          return;
+        }
+        const eligibleRefs = new Set(this.displayedReadRefs(observations, readView, contextRefs, selectedRefs).map((ref) => JSON.stringify(ref)));
+        if (decision.candidateRefs.some((ref) => !eligibleRefs.has(JSON.stringify(ref)))) {
+          await this.finish(lease, 'FAILED', 'PROVIDER_RESPONSE_INVALID', dispatchState, undefined, usage);
+          return;
+        }
+        const answer = companionDraftAnswerSchema.parse({ groundingStatus: 'GENERAL',
+          ...(legacyActionDecision ? { actionDecision: legacyActionDecision } : {}),
+          blocks: [{ text: decision.message, evidence: 'GENERAL', citationRefs: [] }] });
+        const bundle = companionKnowledgeBundleSchema.parse({ query: text, passages: [], relatedResources: [], retrievalReason: 'NO_MATCH' });
+        await this.finish(lease, 'COMPLETED', undefined, dispatchState, answer, usage, bundle,
+          false, undefined, undefined, undefined, undefined, checkpointState());
+        return;
+      }
+      if (decision.kind === 'STOP') {
+        if (exactRequestedReadEvidenceAvailable(checkpointState())) {
+          await this.finish(lease, 'FAILED', 'PROVIDER_RESPONSE_INVALID', dispatchState, undefined, usage);
+          return;
+        }
+        const safeText = decision.reason === 'UNAVAILABLE' ? 'Không thể truy cập dữ liệu lúc này. Vui lòng thử lại sau.'
+          : decision.reason === 'POLICY_DENIED' ? 'Bạn không có quyền xem dữ liệu này.'
+            : 'Chưa đủ thông tin để xác nhận. Bạn có thể nêu rõ Roadmap hoặc mục học cần xem.';
+        const answer = companionDraftAnswerSchema.parse({ groundingStatus: 'GENERAL',
+          ...(legacyActionDecision ? { actionDecision: legacyActionDecision } : {}),
+          blocks: [{ text: safeText, evidence: 'GENERAL', citationRefs: [] }] });
+        const bundle = companionKnowledgeBundleSchema.parse({ query: text, passages: [], relatedResources: [], retrievalReason: 'NO_MATCH' });
+        await this.finish(lease, 'COMPLETED', undefined, dispatchState, answer, usage, bundle,
+          false, undefined, undefined, undefined, undefined, checkpointState());
+        return;
+      }
+      await this.finishReadAnswer(lease, text, decision, dispatchState, usage ?? { inputTokens: 0, outputTokens: 0 },
+        checkpointState(),
+        citations, signal, legacyActionDecision);
+      return;
+    }
+    if (exactRequestedReadEvidenceAvailable(checkpointState())) {
+      await this.finish(lease, 'FAILED', 'PROVIDER_RESPONSE_INVALID', 'SENT');
+      return;
+    }
+    const answer = companionDraftAnswerSchema.parse({ groundingStatus: 'GENERAL',
+      blocks: [{ text: 'Chưa đủ thông tin để xác nhận. Bạn có thể nêu rõ Roadmap hoặc mục học cần xem.', evidence: 'GENERAL', citationRefs: [] }] });
+    const bundle = companionKnowledgeBundleSchema.parse({ query: text, passages: [], relatedResources: [], retrievalReason: 'NO_MATCH' });
+    await this.finish(lease, 'COMPLETED', undefined, 'SENT', answer, undefined, bundle, false, undefined, undefined,
+      undefined, undefined, checkpointState());
+  }
+
+  private async invokeReadCall(actor: TaskActor, call: CompanionReadCall,
+    signal: AbortSignal): Promise<unknown> {
+    const args = call.args as Record<string, unknown>;
+    if (call.name === 'search_public_roadmaps') return this.publicPageReader(agentPublicRoadmapReadArgsV1Schema.parse(args), signal);
+    if (call.name === 'read_public_roadmap') {
+      const { roadmapId, ...query } = args;
+      return this.publicDetailReader(String(roadmapId), agentRoadmapDetailArgsV1Schema.parse(query), signal);
+    }
+    if (!this.contexts) throw operatorError('SOURCE_UNAVAILABLE', 503);
+    if (call.name === 'search_owned_roadmaps') return this.contexts.queryUserRoadmaps(actor, signal, agentOwnedRoadmapReadArgsV1Schema.parse(args));
+    const { roadmapId, ...query } = args;
+    return this.contexts.getUserRoadmapDetail(actor, String(roadmapId), signal, agentRoadmapDetailArgsV1Schema.parse(query));
+  }
+
+  private parseReadObservation(name: string, args: unknown, raw: unknown, callId: string = randomUUID()): AgentReadObservationV1 | undefined {
+    const entitySchema = name.startsWith('search_') ? agentRoadmapReadSummaryV1Schema
+      : name === 'read_public_roadmap' ? agentPublicRoadmapDetailEntryV1Schema : agentOwnedRoadmapDetailEntryV1Schema;
+    const parsed = agentReadPageV1Schema(entitySchema).safeParse(raw);
+    if (!parsed.success) return undefined;
+    const page = parsed.data;
+    if (page.status === 'OK' || page.status === 'NO_MATCH') {
+      const expectedOwner = name.includes('owned') ? 'LEARNING' : 'COURSE';
+      const expectedDisposition = name.includes('owned') ? 'OWNER_SCOPED_READ' : 'GENERAL';
+      if (page.provenance.owner !== expectedOwner || page.provenance.exportDisposition !== expectedDisposition) return undefined;
+      if (name === 'read_public_roadmap' || name === 'read_owned_roadmap') {
+        const rootRefs = page.provenance.entityRefs.filter((ref) => ref.kind !== 'ITEM');
+        if (page.status === 'NO_MATCH' && rootRefs.length === 0) return agentReadObservationV1Schema.parse({
+          callId, capability: name, version: 1, argsHash: serviceBodyHash(args), page });
+        if (!record(args) || rootRefs.length !== 1 || rootRefs[0]!.id !== args.roadmapId
+          || (name === 'read_owned_roadmap' ? rootRefs[0]!.kind !== 'MY_ROADMAP'
+            : rootRefs[0]!.kind !== 'PUBLIC_ROADMAP' && rootRefs[0]!.kind !== 'SKILL_ROADMAP')) return undefined;
+      }
+    }
+    return agentReadObservationV1Schema.parse({ callId, capability: name, version: 1,
+      argsHash: serviceBodyHash(args), page });
+  }
+
+  private readCallFitsBudget(call: CompanionReadCall,
+    observations: AgentReadObservationV1[], searches: CompanionReadSearchState[], readView?: CompanionReadViewV1,
+    details: CompanionReadDetailState[] = [], contextRefs: CompanionContextRef[] = [],
+    selectedRefs: AgentRoadmapEntityRefV1[] = [], requestedRefs?: AgentRoadmapEntityRefV1[]): boolean {
+    if (observations.length >= 8) return false;
+    if (call.name.startsWith('search_')) {
+      const previous = searches.find((entry) => entry.capability === call.name);
+      if (!previous) return searches.length === 0 && !('cursor' in call.args && call.args.cursor !== undefined);
+      const page = [...observations].reverse().find((entry) => entry.capability === call.name)?.page;
+      if (page?.status !== 'OK' || !page.nextCursor || page.nextCursor !== call.args.cursor) return false;
+      const args = { ...(call.args as Record<string, unknown>) };
+      delete args.cursor;
+      return serviceBodyHash(args) === serviceBodyHash(previous.args);
+    }
+    if (call.name !== 'read_public_roadmap' && call.name !== 'read_owned_roadmap') return false;
+    const roadmapId = call.args.roadmapId;
+    const candidate = readView?.candidates.find((item) => item.id === roadmapId);
+    const ref = candidate
+      ? candidate.type === 'MY_ROADMAP' ? { kind: 'MY_ROADMAP', id: roadmapId }
+        : { kind: candidate.kind === 'SKILL_BASED' ? 'SKILL_ROADMAP' : 'PUBLIC_ROADMAP', id: roadmapId }
+      : this.displayedReadRefs(observations, readView, contextRefs, selectedRefs).find((displayed) => displayed.id === roadmapId
+        && (call.name === 'read_owned_roadmap' ? displayed.kind === 'MY_ROADMAP'
+          : displayed.kind === 'PUBLIC_ROADMAP' || displayed.kind === 'SKILL_ROADMAP'));
+    if (!ref || requestedRefs === undefined && selectedRefs.length > 0
+      && !selectedRefs.some((selected) => JSON.stringify(selected) === JSON.stringify(ref))) return false;
+    if (requestedRefs !== undefined && !requestedRefs.some((requested) => JSON.stringify(requested) === JSON.stringify(ref))) return false;
+    if (call.name === 'read_owned_roadmap' && ref.kind !== 'MY_ROADMAP') return false;
+    if (call.name === 'read_public_roadmap' && ref.kind !== 'PUBLIC_ROADMAP' && ref.kind !== 'SKILL_ROADMAP') return false;
+    const eligible = this.displayedReadRefs(observations, readView, contextRefs, selectedRefs)
+      .some((displayed) => JSON.stringify(displayed) === JSON.stringify(ref));
+    if (!eligible) return false;
+    const previous = details.find((entry) => entry.capability === call.name && entry.roadmapId === roadmapId);
+    const detailTargets = new Set(details.map((entry) => `${entry.capability}:${entry.roadmapId}`));
+    if (!previous && detailTargets.size >= 2) return false;
+    const latest = [...observations].reverse().find((entry) => entry.capability === call.name
+      && entry.page.status === 'OK' && entry.page.provenance.entityRefs.some((item) => item.id === roadmapId))?.page;
+    if (!previous) return !('cursor' in call.args && call.args.cursor !== undefined);
+    if (latest?.status !== 'OK' || !latest.nextCursor || latest.nextCursor !== call.args.cursor) return false;
+    const args = { ...(call.args as Record<string, unknown>) };
+    delete args.roadmapId;
+    delete args.cursor;
+    return serviceBodyHash(args) === serviceBodyHash(previous.args)
+      && !observations.some((entry) => entry.capability === call.name && entry.argsHash === serviceBodyHash(call.args));
+  }
+
+  private displayedReadRefs(observations: AgentReadObservationV1[], readView?: CompanionReadViewV1,
+    contextRefs: CompanionContextRef[] = [], selectedRefs: AgentRoadmapEntityRefV1[] = []): AgentRoadmapEntityRefV1[] {
+    const refs = [ ...(readView?.candidates.map((candidate) => ({
+      kind: candidate.type === 'MY_ROADMAP' ? 'MY_ROADMAP' : candidate.kind === 'SKILL_BASED' ? 'SKILL_ROADMAP' : 'PUBLIC_ROADMAP',
+      id: candidate.id,
+    } as AgentRoadmapEntityRefV1)) ?? []),
+      ...observations.flatMap(({ capability, page }) => capability.startsWith('read_') && (page.status === 'OK' || page.status === 'NO_MATCH')
+        ? page.provenance.entityRefs : []),
+      ...contextRefs.flatMap((ref): AgentRoadmapEntityRefV1[] => ref.kind === 'MY_ROADMAP' || ref.kind === 'PUBLIC_ROADMAP' || ref.kind === 'SKILL_ROADMAP'
+        ? [{ kind: ref.kind, id: ref.id }] : []),
+      ...selectedRefs ];
+    return refs.filter((ref, index) => refs.findIndex((candidate) => JSON.stringify(candidate) === JSON.stringify(ref)) === index).slice(0, 20);
+  }
+
+  private async saveReadCheckpoint(lease: CompanionLease, state: CompanionReadStoredState): Promise<number> {
+    return this.prisma.$transaction(async (tx) => {
+      await operatorAdmissionLock(tx);
+      const target = await this.lockCompositionTarget(tx, lease);
+      const turn = target.followup;
+      const composition = target.composition;
+      const updatedComposition = composition ? updateCompositionStep(composition, 'read', { state: 'RUNNING',
+        observationRefs: state.observations.map((observation) => observation.callId).slice(-20),
+        selectedRefs: (state.selectedRefs ?? []).slice(0, 2) }) : undefined;
+      if (target.linked && updatedComposition) await this.persistCompositionTarget(tx, lease, target, updatedComposition);
+      const updated = await tx.learningCompanionTurn.updateMany({ where: { id: turn.id, writerGeneration: lease.writerGeneration,
+        leaseToken: lease.leaseToken, workerSlot: lease.workerSlot, status: 'RUNNING' }, data: {
+        result: operatorJson({ readCheckpoint: state, ...(!target.linked && updatedComposition ? { composition: updatedComposition } : {}) }),
+        revision: { increment: 1 },
+      } });
+      if (!updated.count) throw operatorError('STALE_TASK');
+      return turn.revision + (target.linked && updatedComposition ? 2 : 1);
+    }, { timeout: 15_000 });
+  }
+
+  private async settleReadPhase(lease: CompanionLease, phase: CompanionProviderPhase, state: CompanionDispatchState,
+    usage?: OperatorUsage): Promise<void> {
+    const requestId = deriveCompanionReadRequestId(lease.ownerId, lease.turnId, phase);
+    let projection: Awaited<ReturnType<NonNullable<CompanionAnswerGenerator['getUsageProjection']>>> | undefined;
+    if (this.provider.getUsageProjection) {
+      try { projection = await this.provider.getUsageProjection(requestId); } catch { /* The local journal keeps the conservative dispatch state. */ }
+    }
+    await this.prisma.$transaction(async (tx) => {
+      await operatorAdmissionLock(tx);
+      const target = await this.lockCompositionTarget(tx, lease);
+      const turn = target.followup;
+      const storedComp = target.composition;
+      let updatedComp = storedComp ? recordCompositionGeneration(storedComp, requestId,
+        projection?.generateDispatchState ?? state) : undefined;
+      if (updatedComp && projection?.physicalPhases) updatedComp = reconcileCompositionProviderPhases(updatedComp, projection.physicalPhases);
+      if (target.linked && updatedComp) await this.persistCompositionTarget(tx, lease, target, updatedComp);
+      const compositionData = updatedComp && !target.linked ? { result: operatorJson({ ...(record(turn.result) ? turn.result : {}), composition: updatedComp }),
+        revision: { increment: 1 } } : {};
+      const journal = parseBudgetJournal(turn.usageJournal);
+      if (!journal || !('version' in journal) || journal.activePhase !== phase) throw operatorError('INTEGRITY_FAILURE');
+      const actualState = projection?.dispatchCertainty ?? projection?.generateDispatchState ?? state;
+      const requests = journal.requests.map((request) => request.phase !== phase ? request : {
+        ...request, dispatchCertainty: actualState,
+        ...(projection ? { attemptIds: projection.attemptIds.slice(0, 8), reservedUsdMicros: projection.reservedUsdMicros,
+          actualUsdMicros: projection.actualUsdMicros } : {}),
+        ...(usage ? { inputTokens: usage.inputTokens, outputTokens: usage.outputTokens } : {}),
+      });
+      const next = { ...journal, phase: journalDispatchState({ ...journal, requests }), requests,
+        totals: readJournalTotals(requests) };
+      const updated = await tx.learningCompanionTurn.updateMany({ where: { id: turn.id, writerGeneration: lease.writerGeneration,
+        leaseToken: lease.leaseToken, workerSlot: lease.workerSlot, status: 'RUNNING' }, data: {
+        ...compositionData,
+        usageJournal: operatorJson(next), dispatchState: journalDispatchState(next),
+      } });
+      if (!updated.count) throw operatorError('STALE_TASK');
+    }, { timeout: 15_000 });
+  }
+
+  private async prepareReadEvidence(actor: TaskActor, query: string, observations: AgentReadObservationV1[],
+    readView: CompanionReadViewV1 | undefined, details: CompanionReadDetailState[], signal: AbortSignal, remainingReads = 8 - observations.length,
+    lease?: CompanionLease, cache?: { citations: CompanionContextCitation[]; passages: CompanionKnowledgePassage[];
+      cachedSnapshotFingerprint?: string | number; currentSnapshotFingerprint?: string | number }): Promise<{ contextRefs: CompanionContextRef[];
+      passages: CompanionKnowledgePassage[]; citations: CompanionContextCitation[]; readsUsed: number } | undefined> {
+    const detailRefs = details.flatMap((detail) => {
+      const succeeded = [...observations].reverse().some(({ capability, page }) => capability === detail.capability
+        && page.status === 'OK' && page.provenance.entityRefs.some((ref) => ref.id === detail.roadmapId));
+      if (!succeeded) return [];
+      const candidate = readView?.candidates.find((item) => item.id === detail.roadmapId);
+      if (candidate) return [{ kind: candidate.type === 'MY_ROADMAP' ? 'MY_ROADMAP'
+        : candidate.kind === 'SKILL_BASED' ? 'SKILL_ROADMAP' : 'PUBLIC_ROADMAP', id: candidate.id } as AgentRoadmapEntityRefV1];
+      return observations.flatMap(({ capability, page }) => capability === detail.capability && (page.status === 'OK' || page.status === 'NO_MATCH')
+        ? page.provenance.entityRefs.filter((ref) => ref.id === detail.roadmapId) : []);
+    });
+    const refs = detailRefs
+      .filter((ref, index, all) => all.findIndex((candidate) => JSON.stringify(candidate) === JSON.stringify(ref)) === index)
+      .slice(0, 2);
+    const contextRefs = refs.flatMap((ref): CompanionContextRef[] => ref.kind === 'MY_ROADMAP'
+      ? [{ kind: 'MY_ROADMAP', id: ref.id }]
+      : ref.kind === 'PUBLIC_ROADMAP' || ref.kind === 'SKILL_ROADMAP' ? [{ kind: ref.kind, id: ref.id }] : []);
+    if (!contextRefs.length) return { contextRefs, passages: [], citations: [], readsUsed: 0 };
+    const validPublicCache = cache?.currentSnapshotFingerprint !== undefined
+      && cache.cachedSnapshotFingerprint === cache.currentSnapshotFingerprint;
+    const cachedByRef = new Map<string, { citation: CompanionContextCitation; passage: CompanionKnowledgePassage }>();
+    if (validPublicCache) for (const ref of contextRefs) {
+      if (ref.kind !== 'PUBLIC_ROADMAP' && ref.kind !== 'SKILL_ROADMAP') continue;
+      const key = contextRefKey(ref);
+      const citation = cache!.citations.find((entry) => contextRefKey(entry.ref) === key);
+      const passage = cache!.passages.find((entry) => entry.target.kind === 'CONTEXT' && contextRefKey(entry.target.ref) === key
+        && entry.target.fingerprint === citation?.fingerprint && entry.access === 'PUBLIC' && entry.providerUseEligible);
+      if (citation && passage) cachedByRef.set(key, { citation, passage });
+    }
+    const missingRefs = contextRefs.filter((ref) => !cachedByRef.has(contextRefKey(ref)));
+    const readsUsed = missingRefs.length ? 1 + missingRefs.filter((ref) => ref.kind === 'MY_ROADMAP').length
+      + (missingRefs.some((ref) => ref.kind === 'PUBLIC_ROADMAP' || ref.kind === 'SKILL_ROADMAP') ? 1 : 0) : 0;
+    if (readsUsed > remainingReads) return undefined;
+    if (lease) for (let index = 0; index < readsUsed; index++) {
+      if (!await this.reserveCompositionReadForTurn(lease, randomUUID())) throw operatorError('QUOTA_EXCEEDED', 429);
+    }
+    const emptyBundle = companionKnowledgeBundleSchema.parse({ query, passages: [], relatedResources: [], retrievalReason: 'NO_MATCH' });
+    let freshCitations: CompanionContextCitation[];
+    try { freshCitations = missingRefs.length
+      ? await this.currentContextCitations(actor, missingRefs, emptyBundle, signal, undefined, true, true) : []; }
+    catch { return undefined; }
+    if (freshCitations.length !== missingRefs.length) return undefined;
+    const citations = contextRefs.flatMap((ref) => {
+      const cached = cachedByRef.get(contextRefKey(ref));
+      const fresh = freshCitations.find((candidate) => contextRefKey(candidate.ref) === contextRefKey(ref));
+      return cached ? [cached.citation] : fresh ? [fresh] : [];
+    });
+    if (citations.length !== contextRefs.length) return undefined;
+    const passages: CompanionKnowledgePassage[] = contextRefs.map((ref) => {
+      const citation = citations.find((candidate) => contextRefKey(candidate.ref) === contextRefKey(ref));
+      if (!citation) throw operatorError('SOURCE_UNAVAILABLE', 503);
+      const cached = cachedByRef.get(contextRefKey(ref));
+      if (cached) return cached.passage;
+      const refId = 'id' in ref ? ref.id : undefined;
+      const details = observations.flatMap(({ capability, page }) => {
+        if (page.status !== 'OK' || !page.provenance.entityRefs.some((item) => item.kind !== 'ITEM' && 'id' in item && item.id === refId)) return [];
+        const rows: any[] = page.data;
+        const selected = capability.startsWith('search_') ? rows.filter((row) => row.id === refId) : rows;
+        return selected.map((row) => {
+          if (typeof row.itemTitle === 'string') {
+            const relationText = Array.isArray(row.relations) ? row.relations.map((edge: any) => `${edge.type} (${edge.fromPlacementId} → ${edge.toPlacementId})`).join('; ') : '';
+            return `${row.group?.title ?? 'Giai đoạn'}: ${row.itemTitle}${row.itemSummary ? ` — ${row.itemSummary}` : ''}${relationText ? `; quan hệ: ${relationText}` : ''}`;
+          }
+          if (typeof row.title === 'string') return `${row.title}${row.status ? `; trạng thái: ${row.status}` : ''}${row.matchedItems?.length
+            ? `; mục khớp: ${row.matchedItems.map((item: any) => item.title).join(', ')}` : ''}`;
+          return '';
+        }).filter(Boolean);
+      });
+      const partial = observations.some(({ page }) => page.status === 'OK' && page.complete === false)
+        ? 'Kết quả chỉ bao gồm một phần dữ liệu.' : '';
+      const passageText = truncateCompanionText([`Lộ trình ${citation.source.title}.`, ...details, partial].filter(Boolean).join('\n'),
+        { maxCodePoints: COMPANION_BOUNDS.textChars, maxBytes: COMPANION_BOUNDS.requestBytes, graphemeAware: true });
+      return { refId: randomUUID(), target: { kind: 'CONTEXT', ref, fingerprint: citation.fingerprint }, locator: 'roadmap.read',
+        text: passageText, contentHash: serviceBodyHash({ text: passageText }), retrievedAt: new Date().toISOString(),
+        access: 'PUBLIC', providerUseEligible: true };
+    });
+    return { contextRefs, passages, citations, readsUsed };
+  }
+
+  private async finishReadAnswer(lease: CompanionLease, text: string,
+    decision: Extract<CompanionReadDecisionV1, { kind: 'ANSWER' }>, dispatchState: CompanionDispatchState, usage: OperatorUsage,
+    state: CompanionReadStoredState, citations: CompanionContextCitation[], signal: AbortSignal,
+    legacyActionDecision?: CompanionActionDecision): Promise<void> {
+    if (state.requestedRefs !== undefined
+      && (state.requestedRefs.length === 0 || !exactRequestedReadEvidenceAvailable(state))) {
+      await this.finish(lease, 'FAILED', 'PROVIDER_RESPONSE_INVALID', dispatchState, undefined, usage);
+      return;
+    }
+    const contextRefs = state.contextRefs ?? [];
+    if (state.observations.some(({ page }) => page.status === 'NO_MATCH') && !contextRefs.length) {
+      const answer = companionDraftAnswerSchema.parse({ groundingStatus: 'GENERAL',
+        ...(legacyActionDecision ? { actionDecision: legacyActionDecision } : {}),
+        blocks: [{ text: 'Không tìm thấy kết quả phù hợp trong dữ liệu hiện có.', evidence: 'GENERAL', citationRefs: [] }] });
+      const bundle = companionKnowledgeBundleSchema.parse({ query: text, passages: [], relatedResources: [], retrievalReason: 'NO_MATCH' });
+      await this.finish(lease, 'COMPLETED', undefined, dispatchState, answer, usage, bundle, false, undefined, undefined,
+        'CATALOG_LOOKUP', undefined, state);
+      return;
+    }
+    const passages = state.passages ?? [];
+    if (!contextRefs.length || !passages.length || !citations.length) {
+      await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', dispatchState, undefined, usage);
+      return;
+    }
+    const bundle = companionKnowledgeBundleSchema.parse({ query: text, passages, relatedResources: [], retrievalReason: 'MATCH' });
+    if (!hasValidCompanionAnswerReferences(decision.answer, { query: text, passages, relatedResources: [], retrievalReason: 'MATCH' })) {
+      await this.finish(lease, 'FAILED', 'PROVIDER_RESPONSE_INVALID', dispatchState, undefined, usage);
+      return;
+    }
+    const modelNarrative = groundedReadNarrative(decision.answer, state);
+    if (state.requestedRefs?.length && !modelNarrative) {
+      await this.finish(lease, 'FAILED', 'PROVIDER_RESPONSE_INVALID', dispatchState, undefined, usage);
+      return;
+    }
+    const blocks = passages.map((passage) => ({ text: passage.text, evidence: 'GROUNDED' as const, citationRefs: [passage.refId] }));
+    const compareRows = contextRefs.map((ref) => ({ ref, rows: state.observations.flatMap(({ capability, page }) =>
+      (capability === 'read_public_roadmap' || capability === 'read_owned_roadmap') && page.status === 'OK'
+        && page.provenance.entityRefs.some((entity) => entity.id === ('id' in ref ? ref.id : undefined))
+        ? page.data as Array<{ itemRef: { id: string }; itemTitle: string }> : []) }));
+    if (compareRows.length === 2) {
+      const left = new Map(compareRows[0]!.rows.map((item) => [item.itemRef.id, item.itemTitle]));
+      const right = new Map(compareRows[1]!.rows.map((item) => [item.itemRef.id, item.itemTitle]));
+      const shared = [...left.keys()].filter((id) => right.has(id)).sort();
+      const leftOnly = [...left.keys()].filter((id) => !right.has(id)).sort();
+      const rightOnly = [...right.keys()].filter((id) => !left.has(id)).sort();
+      const label = (ids: string[], source: Map<string, string>) => ids.length ? ids.map((id) => source.get(id) ?? id).join(', ') : 'không có mục nào trong phần dữ liệu đã đọc';
+      blocks.push({ text: `Trong phần dữ liệu đã đọc, hai lộ trình cùng có: ${label(shared, left)}. `
+        + `${compareRows[0]!.ref.kind === 'MY_ROADMAP' ? 'My Roadmap thứ nhất' : 'Lộ trình thứ nhất'} có thêm: ${label(leftOnly, left)}. `
+        + `${compareRows[1]!.ref.kind === 'MY_ROADMAP' ? 'My Roadmap thứ hai' : 'Lộ trình thứ hai'} có thêm: ${label(rightOnly, right)}.`,
+      evidence: 'GROUNDED', citationRefs: passages.map((passage) => passage.refId) });
+    }
+    const supportedAnswer = companionDraftAnswerSchema.parse({ groundingStatus: 'GROUNDED', blocks,
+      ...(legacyActionDecision ? { actionDecision: legacyActionDecision } : {}) });
+    const projected = await this.grounding.projectCompanionAnswer(supportedAnswer, bundle, signal, citations);
+    if (projected.groundingStatus !== 'GROUNDED') {
+      await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', dispatchState, undefined, usage);
+      return;
+    }
+    if (modelNarrative) state.modelNarrative = modelNarrative;
+    await this.finish(lease, 'COMPLETED', undefined, dispatchState, supportedAnswer, usage, bundle, false, undefined, undefined,
+      'PERSONAL_ROADMAP_READ', undefined, state);
   }
 
   private async activeGeneration(tx: PrismaTypes.TransactionClient): Promise<number> {
@@ -544,16 +2398,35 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async projectStoredAnswer(value: unknown, signal: AbortSignal, actor?: TaskActor,
-    contextRefs?: CompanionContextRef[], contextCitations?: CompanionContextCitation[]): Promise<CompanionAnswer> {
+    contextRefs?: CompanionContextRef[], contextCitations?: CompanionContextCitation[], allowArchived = false): Promise<CompanionAnswer> {
     const envelope = storedAnswerEnvelope(value);
     if (!envelope) return SOURCE_UNAVAILABLE_ANSWER;
+    let currentCitations: CompanionContextCitation[] = contextCitations ?? [];
+    if (!contextCitations && actor && contextRefs && contextRefs.length > 0) {
+      try {
+        currentCitations = await this.currentContextCitations(actor, contextRefs, envelope.knowledgeBundle, signal, undefined, allowArchived);
+      } catch {
+        currentCitations = [];
+      }
+    }
     try {
-      const currentCitations = contextCitations ?? (actor && contextRefs
-        ? await this.currentContextCitations(actor, contextRefs, envelope.knowledgeBundle, signal) : []);
       return companionAnswerSchema.parse(await this.grounding.projectCompanionAnswer(envelope.answer, envelope.knowledgeBundle, signal, currentCitations));
     }
     catch {
-      if (hasGroundedContent(envelope.answer)) return SOURCE_UNAVAILABLE_ANSWER;
+      if (hasGroundedContent(envelope.answer)) {
+        const suppressedBlocks = envelope.answer.blocks.map((block) => ({
+          text: block.evidence === 'GROUNDED' ? 'Không thể xác minh nguồn NexEdu vì nội dung đã thay đổi.' : block.text,
+          evidence: 'GENERAL' as const,
+          citationRefs: [],
+        }));
+        return companionAnswerSchema.parse({
+          blocks: suppressedBlocks,
+          groundingStatus: 'SOURCE_UNAVAILABLE',
+          supportingSources: [],
+          relatedResources: [],
+          ...(envelope.knowledgeBundle.relatedLearning ? { relatedLearning: [] } : {}),
+        });
+      }
       return companionAnswerSchema.parse({ ...envelope.answer, groundingStatus: 'SOURCE_UNAVAILABLE',
         supportingSources: [], relatedResources: [],
         ...(envelope.knowledgeBundle.relatedLearning ? { relatedLearning: [] } : {}) });
@@ -589,6 +2462,8 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       });
     }
     const payloadAvailable = !restricted && conversationStatus === 'ACTIVE' && turn.payloadExpiresAt > now;
+    const composition = payloadAvailable ? storedComposition(turn.result) : undefined;
+    const compositionRef = payloadAvailable ? companionCompositionRefV1Schema.safeParse(inputObj?.compositionRef) : undefined;
     const isHandoff = inputObj?.kind === 'ACTION_HANDOFF';
     const actionBinding = isHandoff && record(inputObj?.actionBinding) ? inputObj.actionBinding : undefined;
     const actionPhase = actionBinding && typeof actionBinding.phase === 'string' ? actionBinding.phase : undefined;
@@ -606,7 +2481,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     if (payloadAvailable && actionPhase === 'PREPARED' && !exactRecoveryAvailable && this.operatorTasks && actionBinding
       && typeof actionBinding.goal === 'string') {
       const policy = this.operatorTasks.policy;
-      if (policy.enabled && operatorActorAllowed(policy, turn.ownerId)) {
+      if (policy.enabled && agentActorAllowed(policy, turn.ownerId)) {
         const task = await this.prisma.learningOperatorTask.findUnique({ where: {
           ownerId_requestId: { ownerId: turn.ownerId, requestId: String(actionBinding.operatorRequestId) },
         } });
@@ -636,16 +2511,25 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
         }
       : undefined;
     const inputText = payloadAvailable && isHandoff && typeof inputObj?.goal === 'string'
-      ? maskOperatorGoal(inputObj.goal).slice(0, COMPANION_BOUNDS.textChars)
+      ? truncateCompanionText(maskOperatorGoal(inputObj.goal),
+        { maxCodePoints: COMPANION_BOUNDS.textChars, maxBytes: COMPANION_BOUNDS.requestBytes, graphemeAware: true })
       : payloadAvailable ? jsonText(turn.input) : undefined;
     const storedResult = !isHandoff && payloadAvailable && status === 'COMPLETED' ? storedAnswerEnvelope(turn.result) : undefined;
     const storedActionDecision = storedResult?.answer.actionDecision;
-    const turnActor: TaskActor = { userId: turn.ownerId, userRole: 'learner', traceId: `turn-${turn.id}` };
+    const turnActor: TaskActor = { userId: turn.ownerId, userRole: 'learner',
+      traceId: safeCompanionTraceId(inputObj?.traceId, turn.id) };
     const turnContextRefs = Array.isArray(inputObj?.contextRefs) ? inputObj.contextRefs as CompanionContextRef[] : undefined;
+    const effectiveContextRefs = storedResult?.readState?.contextRefs ?? turnContextRefs;
     const projectedAnswer = !isHandoff && !isPractice && payloadAvailable && status === 'COMPLETED'
-      ? await this.projectStoredAnswer(turn.result, signal, turnActor, turnContextRefs) : undefined;
-    const answer = projectedAnswer && storedActionDecision
-      ? companionAnswerSchema.parse({ ...projectedAnswer, actionDecision: storedActionDecision }) : projectedAnswer;
+      ? await this.projectStoredAnswer(turn.result, signal, turnActor, effectiveContextRefs, undefined, Boolean(storedResult?.readState)) : undefined;
+    const modelNarrative = projectedAnswer && storedResult?.readState?.modelNarrative
+      && modelNarrativeMatchesProjectedAnswer(storedResult.readState.modelNarrative, projectedAnswer)
+      ? sanitizeModelNarrativePassageRefs(storedResult.readState.modelNarrative,
+        (storedResult.knowledgeBundle.passages ?? []).map((passage) => passage.refId)) : undefined;
+    const answer = projectedAnswer
+      ? companionAnswerSchema.parse({ ...projectedAnswer, ...(storedResult?.readView ? { readView: storedResult.readView } : {}),
+        ...(modelNarrative ? { modelNarrative } : {}),
+        ...(storedActionDecision ? { actionDecision: storedActionDecision } : {}) }) : projectedAnswer;
     let practice;
     if (isPractice && payloadAvailable && status === 'COMPLETED' && record(turn.result)) {
       try { practice = projectCompanionPractice(parseStoredCompanionPractice(turn.result.practice),
@@ -654,17 +2538,42 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     const usageJournal = record(turn.usageJournal) ? turn.usageJournal : undefined;
     const answerOrigin = storedResult && usageJournal?.providerMode === 'GEMINI' ? 'GEMINI'
       : storedResult ? 'SCRIPTED' : undefined;
-    const answerPurpose = storedResult && record(turn.result) && turn.result.answerPurpose === 'CATALOG_LOOKUP'
-      ? 'CATALOG_LOOKUP' as const : undefined;
+    const answerPurpose = storedResult && record(turn.result)
+      && (turn.result.answerPurpose === 'CATALOG_LOOKUP' || turn.result.answerPurpose === 'PERSONAL_ROADMAP_READ')
+      ? turn.result.answerPurpose : undefined;
     const contextSummary = record(turn.result) && Array.isArray(turn.result.contextSummary)
       ? (turn.result.contextSummary as CompanionTurnView['contextSummary'])
       : undefined;
     const imageRefs = imageView && imageInputRefs?.length === 1 && record(imageInputRefs[0])
       ? [{ attachmentId: String(imageInputRefs[0].attachmentId), mimeType: imageView.mimeType, size: imageView.size }]
       : undefined;
+    const contextSourceRefs = (turnContextRefs ?? []).map((ref) => ref.kind === 'LESSON'
+      ? `LESSON:${ref.courseId}:${ref.lessonId}` : `${ref.kind}:${ref.id}`);
+    const dispatchCertainty = ['NOT_SENT', 'SENT', 'UNKNOWN'].includes(turn.dispatchState) ? turn.dispatchState as 'NOT_SENT' | 'SENT' | 'UNKNOWN' : 'UNKNOWN';
+    const projectedReason = status === 'UNKNOWN' ? 'UNKNOWN_OUTCOME' : imageUnavailable ? 'SOURCE_UNAVAILABLE'
+      : ['LOCAL_QUOTA_DENIED', 'PROVIDER_QUOTA_EXCEEDED'].includes(turn.reason ?? '') ? 'QUOTA_EXCEEDED' : turn.reason;
+    const harnessReason = aiHarnessReasonSchema.safeParse(projectedReason);
+    const availability = status === 'UNKNOWN' || harnessReason.data === 'UNKNOWN_OUTCOME' ? 'UNKNOWN'
+      : harnessReason.data === 'QUOTA_EXCEEDED' ? 'QUOTA_EXCEEDED'
+        : ['UNAVAILABLE', 'SOURCE_UNAVAILABLE', 'INTEGRITY_FAILURE', 'BUSY'].includes(harnessReason.data ?? '')
+          || ['PROVIDER_DISABLED', 'PROVIDER_POLICY_REQUIRED', 'PROVIDER_RESPONSE_INVALID', 'PROVIDER_TIMEOUT']
+            .includes(turn.reason ?? '') ? 'UNAVAILABLE' : 'AVAILABLE';
+    const harness = aiHarnessProjectionSchema.parse({ version: 1, runId: turn.id,
+      ...(usageJournal && typeof usageJournal.requestId === 'string' && UUID_PATTERN.test(usageJournal.requestId)
+        ? { requestId: usageJournal.requestId } : {}),
+      phase: actionRef ? 'OWNER_EXECUTE' : turnContextRefs?.length ? 'CONTEXT' : 'CHAT',
+      state: status, availability,
+      dispatchCertainty, ...(harnessReason.success ? { reason: harnessReason.data } : {}),
+      ...(turnContextRefs?.length ? { observation: { status: status === 'COMPLETED' ? 'data'
+        : status === 'FAILED' ? 'unavailable' : status === 'UNKNOWN' ? 'retryable' : 'empty', sourceRefs: contextSourceRefs,
+        truncated: Boolean(storedAnswerEnvelope(turn.result)?.truncated) } } : {}),
+      resultStatus: status === 'UNKNOWN' ? 'UNKNOWN' : status === 'FAILED' ? 'FAILED' : status !== 'COMPLETED' ? 'NONE'
+        : actionRef ? 'PREVIEW' : answer ? 'ANSWER' : 'NONE',
+    });
     return companionTurnViewSchema.parse({
       turnId: turn.id, sequence: turn.sequence, status, revision: turn.revision, createdAt: turn.acceptedAt.toISOString(),
-      ...(inputText ? { inputText: maskOperatorGoal(inputText).slice(0, COMPANION_BOUNDS.textChars) } : {}),
+      ...(inputText ? { inputText: truncateCompanionText(maskOperatorGoal(inputText),
+        { maxCodePoints: COMPANION_BOUNDS.textChars, maxBytes: COMPANION_BOUNDS.requestBytes, graphemeAware: true }) } : {}),
       ...(answer ? { result: answer } : {}),
       ...(storedActionDecision ? { actionDecision: storedActionDecision } : {}),
       ...(isPractice ? {mode: 'PRACTICE'} : {}),
@@ -676,6 +2585,10 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       ...(imageUnavailable ? { reason: 'ATTACHMENT_UNAVAILABLE' }
         : typeof turn.reason === 'string' && /^[A-Z0-9_]{1,120}$/u.test(turn.reason) ? { reason: turn.reason } : {}),
       ...(actionRef ? { actionRef } : {}),
+      ...(composition && composition.origin.turnId === turn.id && composition.origin.conversationId === turn.conversationId
+        ? { composition: compositionProgress(composition) } : {}),
+      ...(compositionRef?.success ? { compositionRef: compositionRef.data } : {}),
+      harness,
       ...(actionRecovery ? { actionRecovery } : {}),
       ...(imageRefs ? { imageRefs } : {})
     });
@@ -685,6 +2598,15 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     const budget = timeoutSignal(new AbortController().signal, Math.min(COMPANION_BOUNDS.retrievalTimeoutMs, this.config.retrievalTimeoutMs || COMPANION_BOUNDS.retrievalTimeoutMs));
     try { return await this.turnView(turn, conversationStatus, budget.signal); }
     finally { budget.close(); }
+  }
+
+  private async reconcileVisibleComposition(actor: TaskActor, turn: LearningCompanionTurn): Promise<LearningCompanionTurn> {
+    const locator = readCompanionRecoveryLocator(turn.usageJournal);
+    if (!storedComposition(turn.result) || !locator || locator.originTurnId !== turn.id
+      || (!locator.childTaskId && !locator.nativeCloneTurnId)) return turn;
+    await this.loadComposition(actor, turn.conversationId, turn.id);
+    return await this.prisma.learningCompanionTurn.findFirst({ where: { id: turn.id, ownerId: actor.userId,
+      conversationId: turn.conversationId } }) ?? turn;
   }
 
   private async conversationView(conversation: LearningCompanionConversation, actor: TaskActor, cursor?: string, pageSize?: unknown): Promise<CompanionConversationView> {
@@ -704,7 +2626,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     let turns: CompanionTurnView[];
     try {
       turns = [];
-      for (const turn of page) turns.push(await this.turnView(turn, status, projectionBudget.signal));
+      for (const turn of page) turns.push(await this.turnView(await this.reconcileVisibleComposition(actor, turn), status, projectionBudget.signal));
     } finally { projectionBudget.close(); }
     return companionConversationViewSchema.parse({ conversationId: conversation.id, revision: conversation.revision, status,
       turns, nextCursor });
@@ -915,7 +2837,11 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
         throw operatorError('EXPIRED');
       }
     }
-    return this.prisma.$transaction(async (tx) => {
+    if (this.requiresCompanionCapacity(actor, request)) await this.assertProviderCapacity('companion-text');
+    const admittedTurnId = randomUUID();
+    const correlationId = safeCompanionTraceId(actor.traceId, admittedTurnId);
+    let created = false;
+    const accepted = await this.prisma.$transaction(async (tx) => {
       await operatorAdmissionLock(tx);
       const prior = await tx.learningCompanionTurn.findUnique({ where: { ownerId_requestId: { ownerId: actor.userId, requestId: request.requestId } } });
       if (prior) {
@@ -943,9 +2869,10 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
 
       const nextRevision = conversation.revision + 1;
       const turn = await tx.learningCompanionTurn.create({ data: {
-        id: randomUUID(), conversationId, ownerId: actor.userId, requestId: request.requestId, requestHash,
+        id: admittedTurnId, conversationId, ownerId: actor.userId, requestId: request.requestId, requestHash,
         sequence: conversation.nextSequence, conversationRevision: nextRevision, status: 'QUEUED', revision: 1, writerGeneration,
         input: operatorJson({
+          traceId: correlationId,
           text: maskOperatorGoal(request.text),
           ...(request.contextRefs ? { contextRefs: request.contextRefs } : {}),
           ...(request.contextSnapshot ? { contextSnapshot: request.contextSnapshot } : {}),
@@ -961,8 +2888,11 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       await tx.learningCompanionConversation.update({ where: { id: conversation.id }, data: {
         revision: { increment: 1 }, nextSequence: { increment: 1 },
       } });
+      created = true;
       return companionTurnAcceptedSchema.parse({ conversationId, turnId: turn.id, revision: nextRevision });
     }, { timeout: 15_000 });
+    if (created) console.info('[CompanionService] Turn admitted', { code: 'TURN_ADMITTED', turnId: accepted.turnId, traceId: correlationId });
+    return accepted;
   }
 
   private async bindPreparedRoadmapAction(actor: TaskActor, conversationId: string, turnId: string, requestId: string,
@@ -986,19 +2916,580 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       if (binding.phase !== 'PREPARED') throw operatorError('RECOVERY_UNAVAILABLE');
       const task = await tx.learningOperatorTask.findFirst({ where: { id: taskId, ownerId: actor.userId, requestId } });
       const payload = record(task?.payload) ? task.payload : undefined;
-      if (!task || task.kind !== 'GOAL_TO_SKILLS' || payload?.goal !== maskOperatorGoal(goal)) throw operatorError('RECOVERY_UNAVAILABLE');
+      if (!task || task.kind !== 'GOAL_TO_SKILLS' || payload?.goal !== maskOperatorGoal(goal)
+        || serviceBodyHash(payload?.append ?? null) !== serviceBodyHash(binding.append ?? null)) throw operatorError('RECOVERY_UNAVAILABLE');
       await tx.learningCompanionTurn.update({ where: { id: current.id }, data: {
         input: operatorJson({ kind: 'ACTION_HANDOFF', goal: maskOperatorGoal(goal), actionBinding: {
           phase: 'BOUND', goal: maskOperatorGoal(goal), requestHash, operatorRequestId: requestId, taskId,
           ...(typeof binding.taskRequestHash === 'string' ? { taskRequestHash: binding.taskRequestHash } : {}),
           ...(expectedRevision !== undefined ? { expectedRevision } : {}), ...(operatorConsent ? { operatorConsent } : {}),
           ...(replayHash ? { replayHash } : {}),
+          ...(binding.append ? { append: binding.append } : {}),
+          ...(binding.compositionChild ? { compositionChild: binding.compositionChild } : {}),
+          ...(binding.compositionOriginTurnId ? { compositionOriginTurnId: binding.compositionOriginTurnId } : {}),
+          ...(binding.compositionSelection ? { compositionSelection: binding.compositionSelection } : {}),
         } }),
       } });
     }, { timeout: 15_000 });
   }
 
-  async prepareRoadmapAction(actor: TaskActor, conversationId: string, input: CreateCompanionRoadmapActionRequest): Promise<PreparedCompanionActionAdmission> {
+  async loadComposition(actor: TaskActor, conversationId: string, turnId: string): Promise<AgentCompositionV1 | undefined> {
+    validRole(actor);
+    if (!UUID_PATTERN.test(conversationId) || !UUID_PATTERN.test(turnId)) throw operatorError('INVALID_INPUT', 400);
+    await this.reconcileOperatorCompositionChild(actor, conversationId, turnId);
+    await this.reconcileNativeCloneCompositionAction(actor, conversationId, turnId);
+    const turn = await this.prisma.learningCompanionTurn.findFirst({ where: { id: turnId, conversationId, ownerId: actor.userId } });
+    return turn ? storedComposition(turn.result) : undefined;
+  }
+
+  private async reconcileOperatorCompositionChild(actor: TaskActor, conversationId: string, turnId: string): Promise<AgentCompositionV1 | undefined> {
+    const snapshot = await this.prisma.learningCompanionTurn.findFirst({ where: { id: turnId, conversationId, ownerId: actor.userId } });
+    const composition = snapshot ? storedComposition(snapshot.result) : undefined;
+    const locator = snapshot ? readCompanionRecoveryLocator(snapshot.usageJournal) : undefined;
+    if (!snapshot || !locator?.childTaskId || locator.originTurnId !== turnId || !this.operatorTasks) return composition;
+    const expectedTurnRevision = snapshot.revision;
+    let child: Awaited<ReturnType<OperatorTaskService['get']>>;
+    let usage: Awaited<ReturnType<OperatorTaskService['getCompositionUsage']>>;
+    let operation: LearningOperatorOperation | null = null;
+    let readback: import('@lms/types').OwnerReadbackResult | undefined;
+    try {
+      child = await this.operatorTasks.get(actor, locator.childTaskId);
+      usage = await this.operatorTasks.getCompositionUsage(actor, child.id, turnId);
+      if (child.ownerId !== actor.userId || usage.taskId !== locator.childTaskId || usage.parentTurnId !== turnId
+        || usage.stepId !== 'prepare') throw operatorError('INTEGRITY_FAILURE', 500);
+      if (child.currentOperationId) operation = await this.prisma.learningOperatorOperation.findFirst({ where: {
+        id: child.currentOperationId, taskId: child.id, ownerId: actor.userId,
+      } });
+    } catch { return composition; }
+    if (operation && this.contexts?.owner && ['COMMITTED', 'APPLYING', 'UNKNOWN'].includes(operation.status)) {
+      try { readback = await this.contexts.owner.readback({ traceId: actor.traceId }, child.id, operation.commandId); }
+      catch { /* Owner uncertainty does not discard the child's durable usage. */ }
+    }
+    const committed = readback && ['COMPLETE', 'APPLIED_THEN_CHANGED', 'APPLIED_THEN_LEARNING_CHANGED'].includes(readback.kind);
+    if (committed && readback && operation?.planId && readback.planId !== operation.planId) return composition;
+    let state: AgentCompositionV1['status'] = child.status === 'WAITING_CONFIRMATION' ? 'WAITING_CONFIRMATION'
+      : child.status === 'WAITING_INPUT' ? 'WAITING_INPUT'
+        : child.status === 'CANCELLED' ? 'CANCELLED' : child.status === 'EXPIRED' ? 'EXPIRED'
+          : child.status === 'FAILED' ? 'FAILED' : ['APPLY_QUEUED', 'VERIFYING'].includes(child.status) ? 'VERIFYING'
+            : child.status === 'PARTIAL' || child.status === 'COMPLETED' ? 'UNKNOWN' : 'RUNNING';
+    if (readback?.kind === 'COMPLETE') state = 'COMPLETED';
+    else if (committed) state = 'PARTIAL';
+    else if (readback) state = 'UNKNOWN';
+    else if (operation && ['COMMITTED', 'APPLYING', 'UNKNOWN'].includes(operation.status)) state = 'UNKNOWN';
+    return this.prisma.$transaction(async tx => {
+      const conversation = await this.lockConversation(tx, conversationId);
+      const turn = await lockCompanionTurn(tx, turnId);
+      const current = storedComposition(turn.result);
+      const currentLocator = readCompanionRecoveryLocator(turn.usageJournal);
+      if (conversation.ownerId !== actor.userId || turn.ownerId !== actor.userId || turn.conversationId !== conversationId
+        || turn.revision !== expectedTurnRevision || current?.revision !== composition?.revision
+        || serviceBodyHash(currentLocator ?? null) !== serviceBodyHash(locator)) return current;
+      const currentChild = await tx.learningOperatorTask.findFirst({ where: { id: child.id, ownerId: actor.userId } });
+      if (!currentChild || currentChild.taskRevision !== child.taskRevision || currentChild.currentOperationId !== child.currentOperationId
+        || currentChild.status !== child.status) return current;
+      if (operation) {
+        const currentOperation = await tx.learningOperatorOperation.findFirst({ where: { id: operation.id, taskId: child.id, ownerId: actor.userId } });
+        if (!currentOperation || currentOperation.commandId !== operation.commandId || currentOperation.proposalRevision !== operation.proposalRevision
+          || currentOperation.recipeHash !== operation.recipeHash || currentOperation.effectiveHash !== operation.effectiveHash
+          || currentOperation.status !== operation.status) return current;
+      }
+      const nextJournal = operation && ['APPLYING', 'UNKNOWN', 'COMMITTED'].includes(operation.status)
+        ? attachCompanionRecoveryLocator(record(turn.usageJournal) ? turn.usageJournal : {}, {
+        ...locator, operationId: operation.id, commandId: operation.commandId, ...(operation.receiptKey ? { receiptKey: operation.receiptKey } : {}),
+      }) : turn.usageJournal;
+      if (!current) {
+        if (serviceBodyHash(nextJournal) !== serviceBodyHash(turn.usageJournal) || committed && turn.status === 'UNKNOWN') {
+          await tx.learningCompanionTurn.updateMany({ where: { id: turn.id, ownerId: actor.userId, revision: expectedTurnRevision },
+            data: { usageJournal: operatorJson(nextJournal), ...(committed ? { status: 'COMPLETED', reason: null } : {}), revision: { increment: 1 } } });
+        }
+        return undefined;
+      }
+      const merged = reconcileCompositionChildUsage(current, usage);
+      if (!merged) state = 'PARTIAL';
+      if (!committed && ['COMPLETED', 'CANCELLED', 'EXPIRED', 'FAILED'].includes(current.status)) state = current.status;
+      const progress = merged ?? current;
+      const next = agentCompositionV1Schema.parse({ ...progress, status: state, steps: progress.steps.map(step => {
+        if (step.id === 'prepare') return { ...step, state: operation ? 'COMPLETED' : state };
+        if (step.id === 'confirm') return { ...step, state: committed ? 'COMPLETED' : state === 'WAITING_CONFIRMATION' ? state : step.state };
+        if (step.id === 'verify' || step.id === 'report') return { ...step, state: committed ? state : step.state };
+        return step;
+      }) });
+      if (serviceBodyHash({ ...next, revision: 0 }) === serviceBodyHash({ ...current, revision: 0 })
+        && serviceBodyHash(nextJournal) === serviceBodyHash(turn.usageJournal)) return current;
+      next.revision = Math.max(next.revision, current.revision + 1);
+      await tx.learningCompanionTurn.updateMany({ where: { id: turn.id, ownerId: actor.userId, revision: expectedTurnRevision }, data: {
+        result: operatorJson({ ...(record(turn.result) ? turn.result : {}), composition: next }),
+        usageJournal: operatorJson(nextJournal), revision: { increment: 1 },
+      } });
+      return next;
+    }, { timeout: 15_000 });
+  }
+
+  private async beginComposition(lease: CompanionLease, conversationRevision: number, requestId: string): Promise<AgentCompositionV1> {
+    return this.prisma.$transaction(async (tx) => {
+      await operatorAdmissionLock(tx);
+      const turn = await lockCompanionTurn(tx, lease.turnId);
+      assertCompanionLease(turn, lease);
+      const existing = storedComposition(turn.result);
+      if (existing) {
+        if (existing.status !== 'RUNNING') return existing;
+        const now = Date.now();
+        const settled = settleCompositionActiveSegment(existing, now);
+        const resumed = settled ? startCompositionActiveSegment(settled, now)
+          : agentCompositionV1Schema.parse({ ...existing, revision: existing.revision + 1, status: 'PARTIAL', activeStartedAt: undefined,
+            budget: { ...existing.budget, activeUsedMs: 120_000 } });
+        if (resumed === existing) return existing;
+        await tx.learningCompanionTurn.update({ where: { id: turn.id }, data: {
+          result: operatorJson({ ...(record(turn.result) ? turn.result : {}), composition: resumed }), revision: { increment: 1 },
+        } });
+        return resumed;
+      }
+      const created = createAgentComposition({ conversationId: lease.conversationId, turnId: lease.turnId, conversationRevision });
+      const reserved = reserveCompositionGeneration(created, { turnId: lease.turnId, requestId, phase: 'DECIDE' });
+      if (!reserved) throw operatorError('QUOTA_EXCEEDED', 429);
+      await tx.learningCompanionTurn.update({ where: { id: turn.id }, data: {
+        result: operatorJson({ ...(record(turn.result) ? turn.result : {}), composition: reserved }), revision: { increment: 1 },
+      } });
+      return reserved;
+    }, { timeout: 15_000 });
+  }
+
+  private async advanceComposition(lease: CompanionLease, expectedRevision: number, next: AgentCompositionV1): Promise<boolean> {
+    return this.prisma.$transaction(async (tx) => {
+      await operatorAdmissionLock(tx);
+      const turn = await lockCompanionTurn(tx, lease.turnId);
+      assertCompanionLease(turn, lease);
+      const current = storedComposition(turn.result);
+      if (!current || current.revision !== expectedRevision || next.revision !== expectedRevision + 1) return false;
+      const updated = await tx.learningCompanionTurn.updateMany({ where: { id: turn.id, ownerId: lease.ownerId,
+        conversationId: lease.conversationId, writerGeneration: lease.writerGeneration, leaseToken: lease.leaseToken,
+        workerSlot: lease.workerSlot, status: 'RUNNING' }, data: {
+        result: operatorJson({ ...(record(turn.result) ? turn.result : {}), composition: next }), revision: { increment: 1 },
+      } });
+      return updated.count === 1;
+    }, { timeout: 15_000 });
+  }
+
+  private async lockCompositionTarget(tx: PrismaTypes.TransactionClient, lease: CompanionLease): Promise<CompositionTarget> {
+    const followup = await lockCompanionTurn(tx, lease.turnId);
+    assertCompanionLease(followup, lease);
+    const input = record(followup.input) ? followup.input : {};
+    if (!Object.hasOwn(input, 'compositionRef')) {
+      return { followup, origin: followup, composition: storedComposition(followup.result), linked: false };
+    }
+    const ref = companionCompositionRefV1Schema.safeParse(input.compositionRef);
+    if (!ref.success || ref.data.turnId === followup.id) throw operatorError('STALE_TASK');
+    const conversation = await this.lockConversation(tx, lease.conversationId);
+    if (conversation.ownerId !== lease.ownerId || conversation.status !== 'ACTIVE' || conversation.payloadExpiresAt <= new Date()) {
+      throw operatorError('STALE_TASK');
+    }
+    const origin = await lockCompanionTurn(tx, ref.data.turnId);
+    const composition = storedComposition(origin.result);
+    const stored = storedAnswerEnvelope(origin.result);
+    const readView = stored?.readState?.readView ?? stored?.readView;
+    if (origin.id !== ref.data.turnId || origin.ownerId !== lease.ownerId || origin.conversationId !== lease.conversationId
+      || origin.status !== 'COMPLETED' || origin.payloadExpiresAt <= new Date() || !record(origin.result) || !composition
+      || composition.id !== origin.id || composition.origin.turnId !== origin.id || composition.origin.conversationId !== lease.conversationId
+      || composition.revision !== ref.data.revision || composition.status !== 'WAITING_INPUT' || composition.selection || composition.selectionReceipt
+      || !readView || !composition.displayedSetFingerprint
+      || composition.displayedSetFingerprint !== displayedCompositionFingerprint(readView)) throw operatorError('STALE_TASK');
+    return { followup, origin, composition, linked: true, ref: ref.data };
+  }
+
+  private async persistCompositionTarget(tx: PrismaTypes.TransactionClient, lease: CompanionLease,
+    target: CompositionTarget, next: AgentCompositionV1): Promise<void> {
+    const current = target.composition;
+    if (!current || next === current) return;
+    if (next.id !== current.id || next.revision <= current.revision) throw operatorError('INTEGRITY_FAILURE');
+    const where = target.linked ? { id: target.origin.id, ownerId: lease.ownerId, conversationId: lease.conversationId,
+      status: 'COMPLETED', revision: target.origin.revision }
+      : { id: target.origin.id, ownerId: lease.ownerId, conversationId: lease.conversationId, writerGeneration: lease.writerGeneration,
+        leaseToken: lease.leaseToken, workerSlot: lease.workerSlot, status: 'RUNNING', revision: target.origin.revision };
+    const changedOrigin = await tx.learningCompanionTurn.updateMany({ where, data: {
+      result: operatorJson({ ...(record(target.origin.result) ? target.origin.result : {}), composition: next }), revision: { increment: 1 },
+    } });
+    if (!changedOrigin.count) throw operatorError('STALE_TASK');
+    if (!target.linked) return;
+    const input = record(target.followup.input) ? target.followup.input : {};
+    const currentRef = companionCompositionRefV1Schema.safeParse(input.compositionRef);
+    if (!currentRef.success || currentRef.data.turnId !== current.id || currentRef.data.revision !== target.ref?.revision) {
+      throw operatorError('STALE_TASK');
+    }
+    const changedFollowup = await tx.learningCompanionTurn.updateMany({ where: { id: target.followup.id, ownerId: lease.ownerId,
+      conversationId: lease.conversationId, writerGeneration: lease.writerGeneration, leaseToken: lease.leaseToken,
+      workerSlot: lease.workerSlot, status: 'RUNNING', revision: target.followup.revision }, data: {
+      input: operatorJson({ ...input, compositionRef: { turnId: current.id, revision: next.revision } }), revision: { increment: 1 },
+    } });
+    if (!changedFollowup.count) throw operatorError('STALE_TASK');
+    await tx.learningCompanionConversation.update({ where: { id: lease.conversationId }, data: { revision: { increment: 1 } } });
+  }
+
+  private async reserveCompositionGenerationForTurn(lease: CompanionLease,
+    ref: Pick<AgentCompositionV1['requestRefs'][number], 'turnId' | 'requestId' | 'phase'>): Promise<AgentCompositionV1 | null | undefined> {
+    return this.prisma.$transaction(async (tx) => {
+      await operatorAdmissionLock(tx);
+      const target = await this.lockCompositionTarget(tx, lease);
+      const composition = target.composition;
+      if (!composition) return undefined;
+      const next = reserveCompositionGeneration(composition, ref);
+      if (!next) return null;
+      if (next === composition) return composition;
+      await this.persistCompositionTarget(tx, lease, target, next);
+      return next;
+    }, { timeout: 15_000 });
+  }
+
+  private async reserveCompositionToolForTurn(lease: CompanionLease, callId: string, isOwnerRead: boolean,
+    rejectPreviouslyReserved = false): Promise<boolean> {
+    return this.prisma.$transaction(async (tx) => {
+      await operatorAdmissionLock(tx);
+      const target = await this.lockCompositionTarget(tx, lease);
+      const composition = target.composition;
+      if (!composition) return true;
+      if (rejectPreviouslyReserved && composition.toolCallIds.includes(callId)) throw operatorError('STALE_TASK');
+      const next = reserveCompositionToolCall(composition, callId, isOwnerRead);
+      if (!next) return false;
+      const withRead = isOwnerRead ? next : reserveCompositionReadInitiation(next, callId);
+      if (!withRead) return false;
+      if (withRead !== composition) await this.persistCompositionTarget(tx, lease, target, withRead);
+      return true;
+    }, { timeout: 15_000 });
+  }
+
+  private async reserveCompositionReadForTurn(lease: CompanionLease, readId: string): Promise<boolean> {
+    return this.prisma.$transaction(async (tx) => {
+      await operatorAdmissionLock(tx);
+      const target = await this.lockCompositionTarget(tx, lease);
+      const composition = target.composition;
+      if (!composition) return true;
+      const next = reserveCompositionReadInitiation(composition, readId);
+      if (!next) return false;
+      if (next === composition) return true;
+      await this.persistCompositionTarget(tx, lease, target, next);
+      return true;
+    }, { timeout: 15_000 });
+  }
+
+  private async reserveCompositionSelectionRead(actor: TaskActor, conversationId: string, request: SelectComposedActionV1,
+    requestHash: string) {
+    return this.prisma.$transaction(async (tx) => {
+      await operatorAdmissionLock(tx);
+      const conversation = await this.lockConversation(tx, conversationId);
+      if (conversation.ownerId !== actor.userId || conversation.status !== 'ACTIVE' || conversation.payloadExpiresAt <= new Date()) {
+        throw operatorError('NOT_FOUND', 404);
+      }
+      const origin = await lockCompanionTurn(tx, request.selection.originTurnId);
+      if (origin.ownerId !== actor.userId || origin.conversationId !== conversationId || origin.status !== 'COMPLETED'
+        || origin.payloadExpiresAt <= new Date() || !record(origin.result)) throw operatorError('NOT_FOUND', 404);
+      const composition = storedComposition(origin.result);
+      const stored = storedAnswerEnvelope(origin.result);
+      const readView = stored?.readState?.readView ?? stored?.readView;
+      if (!composition || !readView) throw operatorError('STALE_TASK');
+      const priorReceipt = composition.selectionReceipt;
+      if (priorReceipt?.phase === 'SELECTED') {
+        if (priorReceipt.requestId !== request.requestId || priorReceipt.requestHash !== requestHash) throw operatorError('REQUEST_MISMATCH');
+        return { conversation, origin, composition, readView, repeated: true };
+      }
+      if (priorReceipt && (priorReceipt.requestId !== request.requestId || priorReceipt.requestHash !== requestHash)) throw operatorError('BUSY', 409);
+      if (!priorReceipt && composition.activeStartedAt !== undefined) throw operatorError('BUSY', 409);
+      if (priorReceipt?.phase === 'VALIDATED') return { conversation, origin, composition, readView, repeated: true };
+      if (!priorReceipt && (conversation.revision !== request.expectedRevision || origin.revision !== request.selection.expectedTurnRevision
+        || composition.revision !== request.selection.compositionRevision)) throw operatorError('STALE_TASK');
+      if (priorReceipt && conversation.revision < request.expectedRevision) throw operatorError('STALE_TASK');
+      if (!resolveCompositionSelection(composition, readView, request.selection)) {
+        if (!priorReceipt) throw operatorError('STALE_TASK');
+        // A prior reserved READ advances the composition revision. Validate its immutable origin/display tuple directly.
+        if (composition.id !== request.selection.originTurnId || composition.displayedSetFingerprint !== request.selection.displayedSetFingerprint
+          || displayedCompositionFingerprint(readView) !== request.selection.displayedSetFingerprint) throw operatorError('STALE_TASK');
+      }
+      const callId = priorReceipt ? randomUUID() : request.requestId;
+      const active = startCompositionActiveSegment(composition);
+      const reserved = reserveCompositionToolCall(active, callId, true);
+      if (!reserved) throw operatorError('QUOTA_EXCEEDED', 429);
+      const nextComposition = agentCompositionV1Schema.parse({ ...reserved, revision: reserved.revision + 1,
+        selectionReceipt: { requestId: request.requestId, requestHash, phase: 'REVALIDATING' } });
+      const nextResult = { ...origin.result, composition: nextComposition };
+      await tx.learningCompanionTurn.update({ where: { id: origin.id }, data: {
+        result: operatorJson(nextResult), revision: { increment: 1 },
+      } });
+      const updatedConversation = await tx.learningCompanionConversation.update({ where: { id: conversationId }, data: { revision: { increment: 1 } } });
+      return { conversation: updatedConversation, origin: { ...origin, result: nextResult, revision: origin.revision + 1 },
+        composition: nextComposition, readView, repeated: false };
+    }, { timeout: 15_000 });
+  }
+
+  private async markComposedSelectionValidated(actor: TaskActor, conversationId: string, request: SelectComposedActionV1,
+    requestHash: string, reservation: { conversation: LearningCompanionConversation; origin: LearningCompanionTurn;
+      composition: AgentCompositionV1; readView: CompanionReadViewV1; repeated: boolean }) {
+    return this.prisma.$transaction(async (tx) => {
+      await operatorAdmissionLock(tx);
+      const conversation = await this.lockConversation(tx, conversationId);
+      const origin = await lockCompanionTurn(tx, request.selection.originTurnId);
+      const composition = storedComposition(origin.result);
+      if (conversation.ownerId !== actor.userId || conversation.status !== 'ACTIVE' || conversation.revision !== reservation.conversation.revision
+        || conversation.payloadExpiresAt <= new Date() || origin.ownerId !== actor.userId || origin.conversationId !== conversationId
+        || origin.status !== 'COMPLETED' || origin.payloadExpiresAt <= new Date() || origin.revision !== reservation.origin.revision
+        || !record(origin.result) || !composition || composition.revision !== reservation.composition.revision
+        || composition.selectionReceipt?.phase !== 'REVALIDATING' || composition.selectionReceipt.requestId !== request.requestId
+        || composition.selectionReceipt.requestHash !== requestHash) throw operatorError('STALE_TASK');
+      const nextComposition = agentCompositionV1Schema.parse({ ...composition, revision: composition.revision + 1,
+        selectionReceipt: { requestId: request.requestId, requestHash, phase: 'VALIDATED' } });
+      const nextResult = { ...origin.result, composition: nextComposition };
+      await tx.learningCompanionTurn.update({ where: { id: origin.id }, data: {
+        result: operatorJson(nextResult), revision: { increment: 1 },
+      } });
+      const nextConversation = await tx.learningCompanionConversation.update({ where: { id: conversationId }, data: { revision: { increment: 1 } } });
+      return { conversation: nextConversation, origin: { ...origin, result: nextResult, revision: origin.revision + 1 },
+        composition: nextComposition, readView: reservation.readView, repeated: false };
+    }, { timeout: 15_000 });
+  }
+
+  private async verifySelectedCompositionReplay(actor: TaskActor, conversationId: string, request: SelectComposedActionV1, requestHash: string) {
+    return this.prisma.$transaction(async (tx) => {
+      await operatorAdmissionLock(tx);
+      const conversation = await this.lockConversation(tx, conversationId);
+      const origin = await lockCompanionTurn(tx, request.selection.originTurnId);
+      const composition = storedComposition(origin.result);
+      if (conversation.ownerId !== actor.userId || conversation.status !== 'ACTIVE' || conversation.payloadExpiresAt <= new Date()
+        || origin.ownerId !== actor.userId || origin.conversationId !== conversationId || origin.status !== 'COMPLETED'
+        || origin.payloadExpiresAt <= new Date() || !composition || composition.selectionReceipt?.phase !== 'SELECTED'
+        || composition.selectionReceipt.requestId !== request.requestId || composition.selectionReceipt.requestHash !== requestHash
+        || !composition.selection || composition.selection.operation !== request.operation
+        || composition.selection.ref.kind !== request.selection.ref.kind || composition.selection.ref.id !== request.selection.ref.id) {
+        throw operatorError('RECOVERY_UNAVAILABLE');
+      }
+      return composition;
+    }, { timeout: 15_000 });
+  }
+
+  private async pauseComposedSelectionRetry(actor: TaskActor, conversationId: string, request: SelectComposedActionV1,
+    requestHash: string, reservation: { conversation: LearningCompanionConversation; origin: LearningCompanionTurn;
+      composition: AgentCompositionV1 }) {
+    await this.prisma.$transaction(async (tx) => {
+      await operatorAdmissionLock(tx);
+      const conversation = await this.lockConversation(tx, conversationId);
+      const origin = await lockCompanionTurn(tx, request.selection.originTurnId);
+      const composition = storedComposition(origin.result);
+      if (conversation.ownerId !== actor.userId || conversation.status !== 'ACTIVE' || conversation.revision !== reservation.conversation.revision
+        || origin.ownerId !== actor.userId || origin.conversationId !== conversationId || origin.status !== 'COMPLETED'
+        || origin.revision !== reservation.origin.revision || !record(origin.result) || !composition || composition.revision !== reservation.composition.revision
+        || composition.selectionReceipt?.phase !== 'REVALIDATING' || composition.selectionReceipt.requestId !== request.requestId
+        || composition.selectionReceipt.requestHash !== requestHash) return;
+      const settled = settleCompositionActiveSegment(composition);
+      const next = settled ?? terminalizeCompositionSelection(agentCompositionV1Schema.parse({ ...composition, activeStartedAt: undefined,
+        budget: { ...composition.budget, activeUsedMs: 120_000 } }));
+      const result = { ...origin.result, composition: next };
+      await tx.learningCompanionTurn.update({ where: { id: origin.id }, data: {
+        result: operatorJson(result), revision: { increment: 1 },
+      } });
+      await tx.learningCompanionConversation.update({ where: { id: conversation.id }, data: { revision: { increment: 1 } } });
+    }, { timeout: 15_000 });
+  }
+
+  private async terminalizeStaleComposedSelection(actor: TaskActor, conversationId: string, request: SelectComposedActionV1,
+    requestHash: string, reservation: { conversation: LearningCompanionConversation; origin: LearningCompanionTurn;
+      composition: AgentCompositionV1 }) {
+    await this.prisma.$transaction(async (tx) => {
+      await operatorAdmissionLock(tx);
+      const conversation = await this.lockConversation(tx, conversationId);
+      const origin = await lockCompanionTurn(tx, request.selection.originTurnId);
+      const composition = storedComposition(origin.result);
+      if (conversation.ownerId !== actor.userId || conversation.status !== 'ACTIVE' || conversation.revision !== reservation.conversation.revision
+        || origin.ownerId !== actor.userId || origin.conversationId !== conversationId || origin.status !== 'COMPLETED'
+        || origin.revision !== reservation.origin.revision || !record(origin.result) || !composition || composition.revision !== reservation.composition.revision
+        || composition.selectionReceipt?.phase !== 'REVALIDATING' || composition.selectionReceipt.requestId !== request.requestId
+        || composition.selectionReceipt.requestHash !== requestHash) return;
+      const settled = settleCompositionActiveSegment(composition);
+      const base = settled ?? agentCompositionV1Schema.parse({ ...composition, activeStartedAt: undefined,
+        budget: { ...composition.budget, activeUsedMs: 120_000 } });
+      const next = terminalizeCompositionSelection(base);
+      await tx.learningCompanionTurn.update({ where: { id: origin.id }, data: {
+        result: operatorJson({ ...origin.result, composition: next }), revision: { increment: 1 },
+      } });
+      await tx.learningCompanionConversation.update({ where: { id: conversation.id }, data: { revision: { increment: 1 } } });
+    }, { timeout: 15_000 });
+  }
+
+  private async revalidateComposedRead(composition: AgentCompositionV1, readView: CompanionReadViewV1,
+    result: unknown): Promise<'CURRENT' | 'STALE' | 'UNAVAILABLE'> {
+    const stored = storedAnswerEnvelope(result);
+    const search = stored?.readState?.searches.find((entry) => entry.capability === readView.searchCapability);
+    if (!search || search.capability !== 'search_public_roadmaps' || readView.searchCapability !== 'search_public_roadmaps') return 'STALE';
+    const args = { ...search.args, ...(search.cursor ? { cursor: search.cursor } : {}) };
+    let raw: unknown;
+    try { raw = await this.publicPageReader(agentPublicRoadmapReadArgsV1Schema.parse(args)); }
+    catch { return 'UNAVAILABLE'; }
+    const parsed = agentReadPageV1Schema(agentRoadmapReadSummaryV1Schema).safeParse(raw);
+    if (!parsed.success) return 'UNAVAILABLE';
+    if (parsed.data.status === 'STALE') return 'STALE';
+    if (parsed.data.status !== 'OK' && parsed.data.status !== 'NO_MATCH') return 'UNAVAILABLE';
+    if (parsed.data.provenance.owner !== 'COURSE' || parsed.data.provenance.exportDisposition !== 'GENERAL') return 'UNAVAILABLE';
+    const baseArgs = { ...search.args };
+    const fingerprint = serviceBodyHash({ capability: search.capability, args: baseArgs,
+      sourceFingerprint: parsed.data.provenance.revisionOrFingerprint });
+    const page = parsed.data;
+    const candidates = page.status === 'OK' ? page.data : [];
+    const nextCursor = page.status === 'OK' ? page.nextCursor : undefined;
+    const complete = page.status === 'NO_MATCH' || page.complete;
+    return composition.displayedSetFingerprint === displayedCompositionFingerprint(readView)
+      && fingerprint === readView.queryFingerprint && JSON.stringify(candidates) === JSON.stringify(readView.candidates)
+      && nextCursor === readView.nextCursor && complete === readView.complete ? 'CURRENT' : 'STALE';
+  }
+
+  private async commitComposedSelection(tx: PrismaTypes.TransactionClient, origin: LearningCompanionTurn,
+    composition: AgentCompositionV1, requestHash: string,
+    selection: NonNullable<AgentCompositionV1['selection']>, lane: ComposedSelectionContext['lane'], childTaskId?: string) {
+    const prior = composition.selectionReceipt;
+    if (composition.selection) {
+      if (prior?.requestHash !== requestHash) throw operatorError('REQUEST_MISMATCH');
+      return composition;
+    }
+    if (!prior || !['VALIDATED', 'REVALIDATING'].includes(prior.phase) || prior.requestHash !== requestHash) throw operatorError('STALE_TASK');
+    const settled = settleCompositionActiveSegment(composition);
+    if (!settled) throw operatorError('QUOTA_EXCEEDED', 429);
+    const nextComposition = agentCompositionV1Schema.parse({ ...settled, revision: settled.revision + 1,
+      status: lane === 'NATIVE_CLONE' ? 'WAITING_CONFIRMATION' : 'RUNNING', selection,
+      selectionReceipt: { ...prior, phase: 'SELECTED' },
+      steps: composition.steps.map((step) => step.id === 'choose' ? { ...step, state: 'COMPLETED',
+        selectedRefs: [selection.ref] }
+        : step.id === 'prepare' ? { ...step, state: lane === 'NATIVE_CLONE' ? 'WAITING_CONFIRMATION' : 'RUNNING',
+          selectedRefs: [selection.ref] }
+          : step.id === 'confirm' ? { ...step, state: 'WAITING_CONFIRMATION', selectedRefs: [selection.ref] } : step) });
+    const locator = attachCompanionRecoveryLocator(record(origin.usageJournal) ? origin.usageJournal : {}, {
+      version: 1, originTurnId: origin.id,
+      ...(lane === 'NATIVE_CLONE' ? { nativeCloneTurnId: origin.id } : childTaskId ? { childTaskId } : {}),
+    });
+    await tx.learningCompanionTurn.update({ where: { id: origin.id }, data: {
+      result: operatorJson({ ...(record(origin.result) ? origin.result : {}), composition: nextComposition }),
+      usageJournal: operatorJson(locator), revision: { increment: 1 },
+    } });
+    return nextComposition;
+  }
+
+  private async commitNativeComposedSelection(actor: TaskActor, conversationId: string, request: SelectComposedActionV1,
+    requestHash: string, reservation: { conversation: LearningCompanionConversation; origin: LearningCompanionTurn;
+      composition: AgentCompositionV1; readView: CompanionReadViewV1 }) {
+    return this.prisma.$transaction(async (tx) => {
+      await operatorAdmissionLock(tx);
+      const conversation = await this.lockConversation(tx, conversationId);
+      const origin = await lockCompanionTurn(tx, request.selection.originTurnId);
+      if (conversation.ownerId !== actor.userId || conversation.status !== 'ACTIVE' || conversation.revision !== reservation.conversation.revision
+        || origin.ownerId !== actor.userId || origin.conversationId !== conversationId || origin.revision !== reservation.origin.revision
+        || origin.status !== 'COMPLETED' || !record(origin.result)) throw operatorError('STALE_TASK');
+      const composition = storedComposition(origin.result);
+      const stored = storedAnswerEnvelope(origin.result);
+      const readView = stored?.readState?.readView ?? stored?.readView;
+      if (!composition || composition.revision !== reservation.composition.revision || !readView
+        || displayedCompositionFingerprint(readView) !== request.selection.displayedSetFingerprint
+        || !resolveCompositionSelection({ ...composition, revision: request.selection.compositionRevision }, readView, request.selection)) {
+        throw operatorError('STALE_TASK');
+      }
+      const candidate = resolveCompositionSelection({ ...composition, revision: request.selection.compositionRevision }, readView, request.selection)?.candidate;
+      if (!candidate || request.operation !== 'CLONE' || candidate.type !== 'PUBLIC_ROADMAP') throw operatorError('OUTSIDE_SCOPE', 403);
+      const selected = { operation: 'CLONE' as const, ref: request.selection.ref, sourceFingerprint: serviceBodyHash(candidate) };
+      const nextComposition = await this.commitComposedSelection(tx, origin, composition, requestHash, selected, 'NATIVE_CLONE');
+      const nextConversation = await tx.learningCompanionConversation.update({ where: { id: conversationId }, data: { revision: { increment: 1 } } });
+      return { composition: nextComposition, conversation: nextConversation };
+    }, { timeout: 15_000 });
+  }
+
+  async selectComposedAction(actor: TaskActor, conversationId: string, input: SelectComposedActionV1): Promise<SelectComposedActionResultV1> {
+    validRole(actor);
+    this.assertAdmission(actor);
+    if (!UUID_PATTERN.test(conversationId)) throw operatorError('INVALID_INPUT', 400);
+    const parsed = selectComposedActionV1Schema.safeParse(input);
+    if (!parsed.success) throw operatorError('INVALID_INPUT', 400);
+    const request = parsed.data;
+    const requestHash = personalFingerprint({ actorId: actor.userId, conversationId, request });
+    const current = await this.prisma.learningCompanionTurn.findFirst({ where: {
+      id: request.selection.originTurnId, conversationId, ownerId: actor.userId }, include: { conversation: true } });
+    const initialComposition = current && storedComposition(current.result);
+    const initialStored = current && storedAnswerEnvelope(current.result);
+    const initialReadView = initialStored?.readState?.readView ?? initialStored?.readView;
+    if (!current || !initialComposition || !initialReadView || current.status !== 'COMPLETED'
+      || current.payloadExpiresAt <= new Date() || current.conversation.status !== 'ACTIVE'
+      || current.conversation.payloadExpiresAt <= new Date()) throw operatorError('NOT_FOUND', 404);
+    if (initialComposition.selectionReceipt?.phase === 'SELECTED') {
+      if (['UNKNOWN', 'PARTIAL', 'CANCELLED', 'EXPIRED'].includes(initialComposition.status)) throw operatorError('RECOVERY_UNAVAILABLE');
+      if (initialComposition.selectionReceipt.requestId !== request.requestId || initialComposition.selectionReceipt.requestHash !== requestHash
+        || !initialComposition.selection) throw operatorError('REQUEST_MISMATCH');
+      const selectedComposition = await this.verifySelectedCompositionReplay(actor, conversationId, request, requestHash);
+      if (request.operation === 'CLONE') return selectComposedActionResultV1Schema.parse({
+        composition: compositionProgress(selectedComposition), action: { lane: 'NATIVE_CLONE', originatingTurnId: selectedComposition.id,
+          sourceRoadmapId: selectedComposition.selection!.ref.id, sourceFingerprint: selectedComposition.selection!.sourceFingerprint },
+      });
+      const actionTurn = await this.prisma.learningCompanionTurn.findUnique({
+        where: { ownerId_requestId: { ownerId: actor.userId, requestId: request.requestId } },
+      });
+      if (!actionTurn) throw operatorError('RECOVERY_UNAVAILABLE');
+      return selectComposedActionResultV1Schema.parse({ composition: compositionProgress(selectedComposition),
+        action: { lane: 'OPERATOR', prepared: this.actionAdmissionDescriptor(actor.userId, conversationId, actionTurn) } });
+    }
+    if (initialComposition.status !== 'WAITING_INPUT') throw operatorError('STALE_TASK');
+    const receipt = initialComposition.selectionReceipt;
+    if (receipt && receipt.requestId === request.requestId && receipt.requestHash !== requestHash) throw operatorError('REQUEST_MISMATCH');
+    if (receipt && (receipt.requestId !== request.requestId || receipt.requestHash !== requestHash)) throw operatorError('BUSY', 409);
+    const selectionResolution = resolveCompositionSelection(initialComposition, initialReadView, request.selection)
+      ?? (receipt ? resolveReservedCompositionSelection(initialComposition, initialReadView, request.selection) : undefined);
+    if (!selectionResolution) throw operatorError('STALE_TASK');
+    const selectionCandidate = selectionResolution.candidate;
+    if (request.operation === 'CLONE' && selectionCandidate.type !== 'PUBLIC_ROADMAP'
+      || request.operation === 'APPEND' && (selectionCandidate.type !== 'PUBLIC_ROADMAP' || selectionCandidate.kind !== 'SKILL_BASED')
+      || request.operation !== 'CLONE' && selectionCandidate.type !== 'PUBLIC_ROADMAP') throw operatorError('OUTSIDE_SCOPE', 403);
+    const reservation = await this.reserveCompositionSelectionRead(actor, conversationId, request, requestHash);
+    let validatedReservation = reservation;
+    if (!reservation.repeated) {
+      const readValidation = await this.revalidateComposedRead(reservation.composition, reservation.readView, reservation.origin.result);
+      if (readValidation === 'UNAVAILABLE') {
+        await this.pauseComposedSelectionRetry(actor, conversationId, request, requestHash, reservation);
+        throw operatorError('SOURCE_UNAVAILABLE', 503);
+      }
+      if (readValidation === 'STALE') {
+        await this.terminalizeStaleComposedSelection(actor, conversationId, request, requestHash, reservation);
+        throw operatorError('STALE_TASK');
+      }
+      validatedReservation = await this.markComposedSelectionValidated(actor, conversationId, request, requestHash, reservation);
+    }
+    const fresh = await this.loadComposition(actor, conversationId, request.selection.originTurnId);
+    if (!fresh || fresh.selectionReceipt?.requestHash !== requestHash) throw operatorError('STALE_TASK');
+    const selected = { operation: request.operation, ref: request.selection.ref,
+      sourceFingerprint: serviceBodyHash(selectionCandidate),
+      ...(request.operation === 'APPEND' && request.destination ? { destination: request.destination } : {}) } as NonNullable<AgentCompositionV1['selection']>;
+    if (request.operation === 'CLONE') {
+      const committed = await this.commitNativeComposedSelection(actor, conversationId, request, requestHash, validatedReservation);
+      return selectComposedActionResultV1Schema.parse({ composition: compositionProgress(committed.composition),
+        action: { lane: 'NATIVE_CLONE', originatingTurnId: committed.composition.id,
+          sourceRoadmapId: selectionCandidate.id, sourceFingerprint: selected.sourceFingerprint } });
+    }
+    if (!this.operatorTasks) throw operatorError('UNAVAILABLE', 503);
+    const policy = this.operatorTasks.policy;
+    const consent = request.operatorConsent!;
+    const expectedTermsVersion = policy.providerEnabled ? policy.provider?.termsVersion : policy.version;
+    if (!policy.enabled || !agentActorAllowed(policy, actor.userId)) throw operatorError('UNAVAILABLE', 503);
+    if (consent.termsVersion !== expectedTermsVersion || consent.profileVersion !== policy.profileVersion) throw operatorError('CONSENT_STALE');
+    const child: CompositionChildBudgetV1 = { version: 1, parentTurnId: fresh.id, stepId: 'prepare',
+      compositionRevision: fresh.revision + 2,
+      remaining: { generationSlots: Math.max(0, 8 - fresh.budget.generationSlotsReserved),
+        readSlots: Math.max(0, 8 - fresh.budget.readsUsed), toolSlots: Math.max(0, 12 - fresh.budget.toolsUsed),
+        activeMs: compositionActiveBudgetRemaining(fresh) } };
+    const goal = request.operation === 'CREATE'
+      ? `Create a learning roadmap centered on the selected public Roadmap ${selectionCandidate.title} (${selectionCandidate.id}).`
+      : `Add the selected Skill ${selectionCandidate.title} (${selectionCandidate.id}) to the specified My Roadmap.`;
+    const append = request.operation === 'APPEND' && request.destination
+      ? { planId: request.destination.planId, expectedRevision: request.destination.expectedRevision, skillRoadmapId: selectionCandidate.id } : undefined;
+    const prepared = await this.prepareRoadmapAction(actor, conversationId, {
+      requestId: request.requestId, expectedRevision: validatedReservation.conversation.revision, goal, operatorConsent: consent,
+      ...(append ? { append } : {}),
+    }, { composition: { originTurnId: request.selection.originTurnId, expectedTurnRevision: validatedReservation.origin.revision,
+      expectedCompositionRevision: validatedReservation.composition.revision, requestId: request.requestId, requestHash, selection: selected,
+      compositionChild: child, lane: 'OPERATOR' } });
+    const composed = await this.loadComposition(actor, conversationId, request.selection.originTurnId);
+    if (!composed?.selectionReceipt || composed.selectionReceipt.requestHash !== requestHash) throw operatorError('RECOVERY_UNAVAILABLE');
+    return selectComposedActionResultV1Schema.parse({ composition: compositionProgress(composed), action: { lane: 'OPERATOR', prepared } });
+  }
+
+  async prepareRoadmapAction(actor: TaskActor, conversationId: string, input: CreateCompanionRoadmapActionRequest,
+    internal?: { composition: ComposedSelectionContext }): Promise<PreparedCompanionActionAdmission> {
     validRole(actor);
     this.assertAdmission(actor);
     if (!UUID_PATTERN.test(conversationId)) throw operatorError('INVALID_INPUT', 400);
@@ -1008,7 +3499,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
 
     if (!this.operatorTasks) throw operatorError('UNAVAILABLE', 503);
     const policy = this.operatorTasks.policy;
-    if (!policy.enabled || !operatorActorAllowed(policy, actor.userId)) throw operatorError('UNAVAILABLE', 503);
+    if (!policy.enabled || !agentActorAllowed(policy, actor.userId)) throw operatorError('UNAVAILABLE', 503);
 
     const expectedTermsVersion = policy.providerEnabled ? policy.provider?.termsVersion : policy.version;
     const expectedProfileVersion = policy.profileVersion;
@@ -1016,11 +3507,22 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       throw operatorError('CONSENT_STALE', 409);
     }
 
-    const requestHash = personalFingerprint({ actorId: actor.userId, conversationId, request });
+    const requestHash = personalFingerprint({ actorId: actor.userId, conversationId, request,
+      ...(internal ? { compositionRequestHash: internal.composition.requestHash } : {}) });
     const taskRequestHash = operatorRequestHash({ requestId: request.requestId, kind: 'GOAL_TO_SKILLS', goal: request.goal,
-      consent: request.operatorConsent });
+      consent: request.operatorConsent, ...(request.append ? { append: request.append } : {}) });
     const preparedRequest = { ...request, goal: maskOperatorGoal(request.goal) };
-    const replayHash = personalFingerprint({ actorId: actor.userId, conversationId, request: preparedRequest });
+    const replayHash = personalFingerprint({ actorId: actor.userId, conversationId, request: preparedRequest,
+      ...(internal ? { compositionChild: internal.composition.compositionChild, selection: internal.composition.selection } : {}) });
+
+    const existing = await this.prisma.learningCompanionTurn.findUnique({
+      where: { ownerId_requestId: { ownerId: actor.userId, requestId: request.requestId } },
+    });
+    if (existing) {
+      if (existing.requestHash !== requestHash) throw operatorError('REQUEST_MISMATCH');
+      return this.actionAdmissionDescriptor(actor.userId, conversationId, existing);
+    }
+    if (!request.append) await this.assertProviderCapacity('operator-decision');
 
     const { turn } = await this.prisma.$transaction(async (tx) => {
       await operatorAdmissionLock(tx);
@@ -1038,6 +3540,15 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       if (conversation.status !== 'ACTIVE' || conversation.payloadExpiresAt <= new Date()) throw operatorError('NOT_FOUND', 404);
       if (conversation.termsVersion !== this.config.termsVersion || conversation.profileVersion !== this.config.profileVersion) throw operatorError('CONSENT_STALE');
       if (conversation.revision !== request.expectedRevision) throw operatorError('STALE_TASK');
+      if (internal) {
+        const origin = await lockCompanionTurn(tx, internal.composition.originTurnId);
+        const composition = storedComposition(origin.result);
+        if (!composition || origin.revision !== internal.composition.expectedTurnRevision
+          || composition.revision !== internal.composition.expectedCompositionRevision
+          || origin.ownerId !== actor.userId || origin.conversationId !== conversationId || origin.status !== 'COMPLETED') throw operatorError('STALE_TASK');
+        await this.commitComposedSelection(tx, origin, composition, internal.composition.requestHash,
+          internal.composition.selection, 'OPERATOR', deriveAgentTaskId(actor.userId, request.requestId));
+      }
 
       const pendingHandoff = await tx.learningCompanionTurn.findFirst({ where: { writerGeneration,
         ownerId: actor.userId, status: 'COMPLETED', payloadExpiresAt: { gt: new Date() },
@@ -1080,6 +3591,10 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
               operatorRequestId: request.requestId,
               expectedRevision: request.expectedRevision,
               operatorConsent: request.operatorConsent,
+              ...(request.append ? { append: request.append } : {}),
+              ...(internal ? { compositionChild: internal.composition.compositionChild } : {}),
+              ...(internal ? { compositionOriginTurnId: internal.composition.originTurnId } : {}),
+              ...(internal ? { compositionSelection: internal.composition.selection } : {}),
             },
           }),
           payloadExpiresAt: conversation.payloadExpiresAt,
@@ -1127,8 +3642,15 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     const actionBinding = input.actionBinding as Record<string, unknown>;
     const goal = typeof actionBinding.goal === 'string' ? actionBinding.goal : '';
     if (!goal) throw operatorError('RECOVERY_UNAVAILABLE');
-    const task = await this.operatorTasks.start(actor, { requestId, kind: 'GOAL_TO_SKILLS', goal, consent: descriptor.consent },
-      { conversationId, turnId: turn.id, requestHash: String(actionBinding.requestHash) }, admission, descriptor.taskRequestHash);
+    const append = record(actionBinding.append) ? actionBinding.append as NonNullable<CreateCompanionRoadmapActionRequest['append']> : undefined;
+    const compositionChildRaw = actionBinding.compositionChild;
+    const compositionChildParsed = compositionChildBudgetSchema.safeParse(compositionChildRaw);
+    if (compositionChildRaw !== undefined && !compositionChildParsed.success) throw operatorError('RECOVERY_UNAVAILABLE');
+    const compositionChild: CompositionChildBudgetV1 | undefined = compositionChildParsed.success ? compositionChildParsed.data : undefined;
+    const task = await this.operatorTasks.start(actor, { requestId, kind: 'GOAL_TO_SKILLS', goal, consent: descriptor.consent,
+      ...(append ? { append } : {}) },
+      { conversationId, turnId: turn.id, requestHash: String(actionBinding.requestHash), ...(compositionChild ? { compositionChild } : {}) },
+      admission, descriptor.taskRequestHash);
     if (actionBinding.phase === 'PREPARED') {
       await this.bindPreparedRoadmapAction(actor, conversationId, turn.id, requestId, String(actionBinding.requestHash), goal,
         task.id, Number.isSafeInteger(actionBinding.expectedRevision) ? Number(actionBinding.expectedRevision) : undefined,
@@ -1145,7 +3667,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     const request = parsed.data;
     if (!this.operatorTasks) throw operatorError('UNAVAILABLE', 503);
     const policy = this.operatorTasks.policy;
-    if (!policy.enabled || !operatorActorAllowed(policy, actor.userId)) throw operatorError('UNAVAILABLE', 503);
+    if (!policy.enabled || !agentActorAllowed(policy, actor.userId)) throw operatorError('UNAVAILABLE', 503);
     const expectedTermsVersion = policy.providerEnabled ? policy.provider?.termsVersion : policy.version;
     if (request.operatorConsent && (request.operatorConsent.termsVersion !== expectedTermsVersion
       || request.operatorConsent.profileVersion !== policy.profileVersion)) throw operatorError('CONSENT_STALE');
@@ -1212,7 +3734,8 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     const row = await this.prisma.learningCompanionTurn.findFirst({ where: { id: turnId, conversationId, ownerId: actor.userId },
       include: { conversation: true } });
     if (!row) throw operatorError('NOT_FOUND', 404);
-    return this.readTurnView(row, row.conversation.status);
+    const current = await this.reconcileVisibleComposition(actor, row);
+    return this.readTurnView(current, row.conversation.status);
   }
 
   async revealCompanionPractice(actor: TaskActor, conversationId: string, turnId: string, input: RevealCompanionPracticeRequest) {
@@ -1252,12 +3775,206 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     return {conversationId, revision: result.revision, turn: await this.readTurnView(result.row, 'ACTIVE')};
   }
 
+  private async terminalizePendingIntent(actorId: string, conversationId: string, turnId: string, traceId: string) {
+    const candidate = await this.prisma.learningCompanionTurn.findFirst({ where: { id: turnId, ownerId: actorId, conversationId } });
+    const candidateResult = candidate && record(candidate.result) ? candidate.result : undefined;
+    if (isCloneActionResult(candidateResult)) {
+      await this.revokeCloneProposal(actorId, turnId, turnId, traceId);
+    }
+    await this.prisma.$transaction(async tx => {
+      const turn = await lockCompanionTurn(tx, turnId);
+      if (turn.ownerId !== actorId || turn.conversationId !== conversationId || turn.status !== 'COMPLETED' || !record(turn.result)) return;
+      const intent = companionPendingIntentSchema.safeParse(turn.result.pendingIntent);
+      if (!intent.success || intent.data.status === 'TERMINAL_CANCELLED') return;
+      await tx.learningCompanionTurn.update({ where: { id: turn.id }, data: {
+        result: operatorJson({ ...turn.result, pendingIntent: { ...intent.data, status: 'TERMINAL_CANCELLED', stateRevision: intent.data.stateRevision + 1 } }),
+        revision: { increment: 1 },
+      } });
+      await tx.learningCompanionConversation.update({ where: { id: conversationId }, data: { revision: { increment: 1 } } });
+    }, { timeout: 15_000 });
+  }
+
+  private async revokeCloneProposal(actorId: string, turnId: string, requestId: string, traceId: string, allowConfirmed = false): Promise<CloneRevocationResult> {
+    if (!this.contexts) throw operatorError('OWNER_UNAVAILABLE', 503);
+    let proposal: Awaited<ReturnType<RemoteCompanionContextResolver['owner']['findCloneProposalForTurn']>>;
+    try { proposal = await this.contexts.owner.findCloneProposalForTurn(actorId, turnId, { traceId }); }
+    catch { throw operatorError('OWNER_UNAVAILABLE', 503); }
+    if (!proposal) return { status: 'ABSENT' as const };
+    if (proposal.status === 'CANCELLED' || proposal.status === 'EXPIRED') return { status: proposal.status };
+    if (proposal.status === 'CONFIRMED') {
+      if (!allowConfirmed) throw operatorError('STALE_TASK', 409);
+      return { status: 'CONFIRMED' as const, proposalId: proposal.proposalId,
+        unresolved: proposal.receipt.status === 'UNKNOWN' || !proposal.readback || proposal.readback.kind === 'UNKNOWN' };
+    }
+    let revoke: Awaited<ReturnType<RemoteCompanionContextResolver['owner']['cancelCloneProposalForTurn']>>;
+    try { revoke = await this.contexts.owner.cancelCloneProposalForTurn(actorId, turnId, requestId, { traceId }); }
+    catch { throw operatorError('OWNER_UNAVAILABLE', 503); }
+    if (revoke.status !== 'CONFIRMED') return { status: revoke.status as 'ABSENT' | 'CANCELLED' | 'EXPIRED',
+      ...(revoke.proposalId ? { proposalId: revoke.proposalId } : {}) };
+    if (!allowConfirmed) throw operatorError('STALE_TASK', 409);
+    {
+      try { proposal = await this.contexts.owner.findCloneProposalForTurn(actorId, turnId, { traceId }); }
+      catch { throw operatorError('OWNER_UNAVAILABLE', 503); }
+      return { ...revoke, unresolved: !proposal || proposal.status !== 'CONFIRMED' || proposal.receipt.status === 'UNKNOWN'
+        || !proposal.readback || proposal.readback.kind === 'UNKNOWN' };
+    }
+  }
+
+  /** Reconcile native clone progress outside the DB transaction, then commit only against its exact source revision. */
+  private async reconcileNativeCloneCompositionAction(actor: TaskActor, conversationId: string, turnId: string): Promise<AgentCompositionV1 | undefined> {
+    const snapshot = await this.prisma.learningCompanionTurn.findFirst({ where: { id: turnId, ownerId: actor.userId, conversationId },
+      include: { conversation: true } });
+    const composition = snapshot ? storedComposition(snapshot.result) : undefined;
+    if (!snapshot || !composition || composition.selection?.operation !== 'CLONE'
+      || ['COMPLETED', 'CANCELLED', 'EXPIRED'].includes(composition.status)) return composition;
+    const locator = readCompanionRecoveryLocator(snapshot.usageJournal);
+    if (locator?.originTurnId !== turnId || locator.nativeCloneTurnId !== turnId || !this.contexts) return composition;
+    let proposal: unknown;
+    try { proposal = await this.contexts.owner.findCloneProposalForTurn(actor.userId, turnId, { traceId: actor.traceId }); }
+    catch { return composition; }
+    if (!proposal) return composition;
+    const next = compositionAfterCloneProposal(composition, proposal);
+    if (next === composition) return composition;
+    await this.prisma.$transaction(async (tx) => {
+      await operatorAdmissionLock(tx);
+      const conversation = await this.lockConversation(tx, conversationId);
+      const origin = await lockCompanionTurn(tx, turnId);
+      const current = storedComposition(origin.result);
+      const currentLocator = readCompanionRecoveryLocator(origin.usageJournal);
+      if (conversation.ownerId !== actor.userId || conversation.id !== snapshot.conversationId || conversation.status !== 'ACTIVE'
+        || conversation.revision !== snapshot.conversation.revision || conversation.payloadExpiresAt <= new Date()
+        || origin.ownerId !== actor.userId || origin.conversationId !== conversationId || origin.status !== 'COMPLETED'
+        || origin.revision !== snapshot.revision || origin.payloadExpiresAt <= new Date()
+        || !current || current.revision !== composition.revision
+        || serviceBodyHash(currentLocator ?? null) !== serviceBodyHash(locator)) return;
+      await tx.learningCompanionTurn.update({ where: { id: turnId }, data: {
+        result: operatorJson({ ...(record(origin.result) ? origin.result : {}), composition: next }), revision: { increment: 1 },
+      } });
+      await tx.learningCompanionConversation.update({ where: { id: conversationId }, data: { revision: { increment: 1 } } });
+    }, { timeout: 15_000 });
+    const fresh = await this.prisma.learningCompanionTurn.findFirst({ where: { id: turnId, ownerId: actor.userId, conversationId } });
+    return fresh ? storedComposition(fresh.result) : undefined;
+  }
+
+  private async compositionRecoveryRetention(turn: LearningCompanionTurn): Promise<CompositionRecoveryRetention | undefined> {
+    const journal = record(turn.usageJournal) ? turn.usageJournal : undefined;
+    if (!journal || !Object.hasOwn(journal, 'recoveryLocator')) return undefined;
+    const locator = readCompanionRecoveryLocator(journal);
+    if (!locator || locator.originTurnId !== turn.id) return { locatorHash: serviceBodyHash(journal.recoveryLocator), unresolved: true };
+    let unresolved = false;
+    let child: { taskId: string; taskRevision: number; status: string; currentOperationId: string | null } | undefined;
+    let ownerEvidenceHash: string | undefined;
+    if (locator.childTaskId) {
+      if (!this.operatorTasks) return { locatorHash: serviceBodyHash(locator), unresolved: true };
+      try {
+        const task = await this.operatorTasks.get({ userId: turn.ownerId, userRole: 'learner', traceId: `retention-${turn.id}` }, locator.childTaskId);
+        const controls = record(task.controls) ? task.controls : {};
+        const binding = compositionChildBudgetSchema.safeParse(controls.compositionChild);
+        if (task.ownerId !== turn.ownerId || !binding.success || binding.data.parentTurnId !== turn.id) {
+          return { locatorHash: serviceBodyHash(locator), unresolved: true };
+        }
+        child = { taskId: task.id, taskRevision: task.taskRevision, status: task.status, currentOperationId: task.currentOperationId };
+        const operation = task.currentOperationId ? await this.prisma.learningOperatorOperation.findFirst({
+          where: { id: task.currentOperationId, taskId: task.id, ownerId: turn.ownerId },
+        }) : null;
+        const outcome = record(task.outcome) ? task.outcome : {};
+        const proof = operation && record(operation.proof) ? operation.proof : undefined;
+        const verified = task.status === 'COMPLETED' && outcome.kind === 'COMPLETE' && operation?.status === 'COMMITTED'
+          && proof?.actorId === turn.ownerId && proof?.taskId === task.id && proof?.operationId === operation.id
+          && proof?.recipeHash === operation.recipeHash && proof?.effectiveHash === operation.effectiveHash
+          && outcome.planId === operation.planId && outcome.committedRevision === proof?.committedRevision;
+        unresolved = ['QUEUED', 'RUNNING', 'WAITING_INPUT', 'WAITING_CONFIRMATION', 'APPLY_QUEUED', 'VERIFYING', 'PARTIAL', 'UNKNOWN'].includes(task.status)
+          || ['UNKNOWN', 'APPLYING', 'COMMITTED'].includes(operation?.status ?? '') && !verified
+          || task.status === 'COMPLETED' && Boolean(task.currentOperationId) && !verified;
+      } catch {
+        return { locatorHash: serviceBodyHash(locator), unresolved: true };
+      }
+    }
+    if (locator.nativeCloneTurnId) {
+      if (!this.contexts) return { locatorHash: serviceBodyHash(locator), unresolved: true, ...(child ? { child } : {}) };
+      try {
+        const proposal = await this.contexts.owner.findCloneProposalForTurn(turn.ownerId, locator.nativeCloneTurnId,
+          { traceId: `retention-${turn.id}` });
+        ownerEvidenceHash = serviceBodyHash(proposal);
+        if (proposal) {
+          const composition = storedComposition(turn.result);
+          const bound = proposal.originatingTurnId === locator.originTurnId
+            && (!composition?.selection || proposal.sourceRoadmapId === composition.selection.ref.id
+              && proposal.sourceFingerprint === composition.selection.sourceFingerprint);
+          if (!bound || proposal.status === 'READY'
+            || proposal.status === 'CONFIRMED' && (proposal.receipt.status === 'UNKNOWN' || !proposal.readback
+              || proposal.readback.kind === 'UNKNOWN')) unresolved = true;
+        }
+      } catch {
+        unresolved = true;
+      }
+    }
+    return { locatorHash: serviceBodyHash(locator), unresolved, ...(child ? { child } : {}), ...(ownerEvidenceHash ? { ownerEvidenceHash } : {}) };
+  }
+
+  private async settleCancelledFollowupComposition(tx: PrismaTypes.TransactionClient, actorId: string, conversationId: string,
+    followup: LearningCompanionTurn, status: 'CANCELLED' | 'UNKNOWN'): Promise<{ turnId: string; revision: number } | undefined> {
+    const input = record(followup.input) ? followup.input : {};
+    const ref = companionCompositionRefV1Schema.safeParse(input.compositionRef);
+    if (!ref.success || ref.data.turnId === followup.id) return undefined;
+    const origin = await lockCompanionTurn(tx, ref.data.turnId);
+    const composition = storedComposition(origin.result);
+    if (origin.id !== ref.data.turnId || origin.ownerId !== actorId || origin.conversationId !== conversationId
+      || origin.status !== 'COMPLETED' || origin.payloadExpiresAt <= new Date() || !composition
+      || composition.id !== origin.id || composition.origin.turnId !== origin.id || composition.origin.conversationId !== conversationId
+      || composition.revision !== ref.data.revision || composition.status !== 'WAITING_INPUT'
+      || composition.selection || composition.selectionReceipt) return undefined;
+    const settledSegment = composition.activeStartedAt === undefined ? composition : settleCompositionActiveSegment(composition);
+    const settled = settledSegment ?? agentCompositionV1Schema.parse({ ...composition, activeStartedAt: undefined,
+      budget: { ...composition.budget, activeUsedMs: 120_000 } });
+    const next = agentCompositionV1Schema.parse({ ...settled, revision: composition.revision + 1, status,
+      activeStartedAt: undefined,
+      steps: settled.steps.map((step) => step.id === 'read' || step.id === 'choose' ? { ...step,
+        state: status === 'UNKNOWN' ? 'UNKNOWN' : 'CANCELLED' } : step) });
+    const updated = await tx.learningCompanionTurn.updateMany({ where: { id: origin.id, ownerId: actorId,
+      conversationId, status: 'COMPLETED', revision: origin.revision }, data: {
+      result: operatorJson({ ...(record(origin.result) ? origin.result : {}), composition: next }), revision: { increment: 1 },
+    } });
+    if (!updated.count) return undefined;
+    return { turnId: next.id, revision: next.revision };
+  }
+
   async cancelTurn(actor: TaskActor, conversationId: string, turnId: string, input: CancelCompanionTurnRequest): Promise<CompanionTurnView> {
     validRole(actor);
     const parsed = cancelCompanionTurnRequestSchema.safeParse(input);
     if (!parsed.success) throw operatorError('INVALID_INPUT', 400);
     const request = parsed.data;
     const hash = personalFingerprint({ action: 'cancel', conversationId, turnId, request });
+    const candidate = await this.prisma.learningCompanionTurn.findFirst({ where: { id: turnId, conversationId, ownerId: actor.userId } });
+    const candidateResult = candidate && record(candidate.result) ? candidate.result : undefined;
+    const priorReceipt = candidate && record(candidate.cancelReceipt) ? candidate.cancelReceipt : undefined;
+    const replay = priorReceipt?.requestId === request.requestId;
+    if (replay && priorReceipt?.hash !== hash) throw operatorError('REQUEST_MISMATCH');
+    if (candidate && !replay && !['COMPLETED', 'FAILED', 'CANCELLED', 'UNKNOWN'].includes(candidate.status)) {
+      const currentConversation = await this.getOwnedConversation(actor, conversationId);
+      if (currentConversation.revision !== request.expectedRevision) throw operatorError('STALE_TASK');
+    }
+    if (isCloneActionResult(candidateResult) && !replay) {
+      const conversation = await this.getOwnedConversation(actor, conversationId);
+      if (conversation.revision !== request.expectedRevision) throw operatorError('STALE_TASK', 409);
+      await this.revokeCloneProposal(actor.userId, turnId, request.requestId, actor.traceId);
+    }
+    let reconciliation: CompanionTurnReconciliation | undefined;
+    if (candidate?.status === 'RUNNING' && !replay) {
+      const fenced = await this.prisma.$transaction(async (tx) => {
+        await operatorAdmissionLock(tx);
+        const conversation = await this.lockConversation(tx, conversationId);
+        if (conversation.ownerId !== actor.userId) throw operatorError('NOT_FOUND', 404);
+        if (conversation.revision !== request.expectedRevision) throw operatorError('STALE_TASK');
+        const turn = await lockCompanionTurn(tx, turnId);
+        if (turn.ownerId !== actor.userId || turn.conversationId !== conversationId) throw operatorError('NOT_FOUND', 404);
+        return this.fenceRunningTurn(tx, turn);
+      });
+      if (fenced) {
+        this.abort(turnId);
+        reconciliation = await this.reconcileTurnDispatch(fenced);
+      }
+    }
     const { row, abort } = await this.prisma.$transaction(async (tx) => {
       await operatorAdmissionLock(tx);
       const conversation = await this.lockConversation(tx, conversationId);
@@ -1271,25 +3988,37 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       }
       if (turn.status === 'UNKNOWN') return { row: turn, abort: false };
       if (turn.status !== 'COMPLETED' && turn.status !== 'FAILED' && turn.status !== 'CANCELLED' && turn.status !== 'UNKNOWN') {
-        if (conversation.revision !== request.expectedRevision) throw operatorError('STALE_TASK');
-        const uncertain = turn.status === 'RUNNING' && turn.dispatchState !== 'NOT_SENT';
+        if (!reconciliation && conversation.revision !== request.expectedRevision) throw operatorError('STALE_TASK');
+        const reconciled = this.reconciledTurnDispatch(turn, reconciliation);
+        const uncertain = turn.status === 'RUNNING' && reconciled.dispatchState !== 'NOT_SENT';
         const status = uncertain ? 'UNKNOWN' : 'CANCELLED';
-        const journal = parseBudgetJournal(turn.usageJournal);
+        const journal = reconciled.journal;
+        const nextJournal = journal;
+        const parentRef = await this.settleCancelledFollowupComposition(tx, actor.userId, conversationId, turn, status);
         const updated = await tx.learningCompanionTurn.update({ where: { id: turn.id }, data: {
           status, revision: { increment: 1 }, reason: uncertain ? 'UNKNOWN_OUTCOME' : 'CANCELLED',
-          dispatchState: uncertain ? 'UNKNOWN' : turn.dispatchState,
-          ...(uncertain && journal ? { usageJournal: operatorJson({ ...journal, phase: 'UNKNOWN' }) } : {}),
+          dispatchState: uncertain ? 'UNKNOWN' : reconciled.dispatchState,
+          ...(nextJournal ? { usageJournal: operatorJson(nextJournal) } : {}),
           ...(uncertain ? { input: Prisma.DbNull, result: Prisma.DbNull, cancelReceipt: Prisma.DbNull }
             : { cancelReceipt: operatorJson({ requestId: request.requestId, hash }) }),
+          ...(!uncertain && parentRef ? { input: operatorJson({ ...(record(turn.input) ? turn.input : {}), compositionRef: parentRef }) } : {}),
           ...(turn.status === 'RUNNING' ? { workerSlot: null, leaseUntil: null, leaseToken: { increment: 1 } } : {}),
         } });
         await tx.learningCompanionConversation.update({ where: { id: conversation.id }, data: { revision: { increment: 1 } } });
         return { row: updated, abort: turn.status === 'RUNNING' };
       }
       if (conversation.revision !== request.expectedRevision) throw operatorError('STALE_TASK');
+      const result = record(turn.result) ? turn.result : undefined;
+      const pendingIntent = result && record(result.pendingIntent) ? result.pendingIntent : undefined;
+      const terminalResult = pendingIntent && pendingIntent.status !== 'TERMINAL_CANCELLED'
+        ? operatorJson({ ...result, pendingIntent: { ...pendingIntent, status: 'TERMINAL_CANCELLED',
+          stateRevision: Number(pendingIntent.stateRevision) + 1 } })
+        : undefined;
       const updated = await tx.learningCompanionTurn.update({ where: { id: turn.id }, data: {
+        ...(terminalResult ? { result: terminalResult, revision: { increment: 1 } } : {}),
         cancelReceipt: operatorJson({ requestId: request.requestId, hash }),
       } });
+      if (terminalResult) await tx.learningCompanionConversation.update({ where: { id: conversation.id }, data: { revision: { increment: 1 } } });
       return { row: updated, abort: false };
     }, { timeout: 15_000 });
     if (abort) this.abort(turnId);
@@ -1300,51 +4029,137 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
   async deleteConversation(actor: TaskActor, id: string): Promise<CompanionConversationView> {
     validRole(actor);
     if (!UUID_PATTERN.test(id)) throw operatorError('INVALID_INPUT', 400);
-    const { conversation, runningTurns } = await this.prisma.$transaction(async (tx) => {
-      await operatorAdmissionLock(tx);
-      const current = await this.lockConversation(tx, id);
-      if (current.ownerId !== actor.userId) throw operatorError('NOT_FOUND', 404);
-      if (current.status === 'DELETED') return { conversation: current, runningTurns: [] as string[] };
-      const now = new Date();
-      const turns = await tx.learningCompanionTurn.findMany({ where: { conversationId: id, status: { in: [...TURN_PAYLOAD_STATUSES] } } });
-      const runningTurns: string[] = [];
+    await this.getOwnedConversation(actor, id);
+    const revokedCloneTurnIds = new Set<string>();
+    const confirmedCloneTurnIds = new Set<string>();
+    const revokeCloneTurns = async (turns: LearningCompanionTurn[]) => {
       for (const turn of turns) {
-        const uncertain = turn.status === 'RUNNING' && turn.dispatchState !== 'NOT_SENT';
-        if (turn.status === 'RUNNING') runningTurns.push(turn.id);
-        const journal = parseBudgetJournal(turn.usageJournal);
-        await tx.learningCompanionTurn.update({ where: { id: turn.id }, data: {
-          status: uncertain ? 'UNKNOWN' : 'CANCELLED', revision: { increment: 1 }, reason: uncertain ? 'UNKNOWN_OUTCOME' : 'DELETED',
-          dispatchState: uncertain ? 'UNKNOWN' : turn.dispatchState,
-          ...(uncertain && journal ? { usageJournal: operatorJson({ ...journal, phase: 'UNKNOWN' }) } : {}),
-          input: Prisma.DbNull, result: Prisma.DbNull, workerSlot: null, leaseUntil: null, leaseToken: { increment: 1 },
-        } });
+        if (revokedCloneTurnIds.has(turn.id) || !isCloneActionResult(turn.result)
+          && !readCompanionRecoveryLocator(turn.usageJournal)?.nativeCloneTurnId) continue;
+        const revoke = await this.revokeCloneProposal(actor.userId, turn.id, turn.id, actor.traceId, true);
+        if (revoke.status === 'CONFIRMED' && revoke.unresolved) confirmedCloneTurnIds.add(turn.id);
+        revokedCloneTurnIds.add(turn.id);
       }
-      await tx.learningCompanionTurn.updateMany({ where: { conversationId: id }, data: { input: Prisma.DbNull, result: Prisma.DbNull } });
-      const updated = await tx.learningCompanionConversation.update({ where: { id }, data: {
-        status: 'DELETED', revision: { increment: 1 }, payloadExpiresAt: now,
-      } });
-      return { conversation: updated, runningTurns };
-    }, { timeout: 15_000 });
-    for (const turnId of runningTurns) this.abort(turnId);
+    };
+    const completedTurns = await this.prisma.learningCompanionTurn.findMany({ where: {
+      conversationId: id, ownerId: actor.userId, status: { in: ['COMPLETED', 'UNKNOWN'] },
+    } });
+    await revokeCloneTurns(completedTurns);
+    const unresolvedLocatorTurnIds = new Set<string>();
+    for (const turn of completedTurns) {
+      const retention = await this.compositionRecoveryRetention(turn);
+      if (retention?.unresolved) unresolvedLocatorTurnIds.add(turn.id);
+    }
+    let deletion: { conversation: LearningCompanionConversation; runningTurns: LearningCompanionTurn[] };
+    while (true) {
+      const attempt = await this.prisma.$transaction(async (tx) => {
+        await operatorAdmissionLock(tx);
+        const conversation = await this.lockConversation(tx, id);
+        if (conversation.ownerId !== actor.userId) throw operatorError('NOT_FOUND', 404);
+        if (conversation.status === 'DELETED') return { conversation, runningTurns: [] as LearningCompanionTurn[] };
+        const rows = await tx.learningCompanionTurn.findMany({ where: { conversationId: id, ownerId: actor.userId,
+          status: { in: [...TURN_PAYLOAD_STATUSES, 'COMPLETED'] } } });
+        const turns: Array<{ listedStatus: string; turn: LearningCompanionTurn }> = [];
+        for (const row of rows) turns.push({ listedStatus: row.status, turn: await lockCompanionTurn(tx, row.id) });
+        const pendingRevocations = turns.filter(({ turn }) => isCloneActionResult(turn.result) && !revokedCloneTurnIds.has(turn.id))
+          .map(({ turn }) => turn);
+        if (pendingRevocations.length) return { pendingRevocations };
+
+        const now = new Date();
+        const runningTurns: LearningCompanionTurn[] = [];
+        for (const { listedStatus, turn } of turns) {
+          if (confirmedCloneTurnIds.has(turn.id)) {
+            // Owner confirmation is durable; retain its locator until readback resolves the effect.
+            const locatorJournal = attachCompanionRecoveryLocator(record(turn.usageJournal) ? turn.usageJournal : {}, {
+              version: 1, originTurnId: turn.id, nativeCloneTurnId: turn.id,
+            });
+            await tx.learningCompanionTurn.update({ where: { id: turn.id }, data: {
+              status: 'UNKNOWN', reason: 'UNKNOWN_OUTCOME', revision: { increment: 1 },
+              usageJournal: operatorJson(locatorJournal),
+            } });
+            continue;
+          }
+          if (unresolvedLocatorTurnIds.has(turn.id)) {
+            await tx.learningCompanionTurn.update({ where: { id: turn.id }, data: {
+              status: 'UNKNOWN', reason: 'UNKNOWN_OUTCOME', revision: { increment: 1 },
+            } });
+            continue;
+          }
+          if (turn.status === 'UNKNOWN' || turn.status === 'COMPLETED' && listedStatus === 'COMPLETED') continue;
+          if (turn.status === 'RUNNING') {
+            const journal = parseBudgetJournal(turn.usageJournal);
+            const stagedJournal = journal ? withJournalDispatchState(journal, 'UNKNOWN') : undefined;
+            const updated = await tx.learningCompanionTurn.updateMany({ where: { id: turn.id, ownerId: actor.userId,
+              writerGeneration: turn.writerGeneration, leaseToken: turn.leaseToken, status: 'RUNNING' }, data: {
+              status: 'UNKNOWN', revision: { increment: 1 }, reason: 'UNKNOWN_OUTCOME', dispatchState: 'UNKNOWN',
+              ...(stagedJournal ? { usageJournal: operatorJson(stagedJournal) } : {}),
+              input: Prisma.DbNull, result: Prisma.DbNull, workerSlot: null, leaseUntil: null, leaseToken: { increment: 1 },
+            } });
+            if (updated.count) {
+              const snapshot = await tx.learningCompanionTurn.findUnique({ where: { id: turn.id } });
+              if (snapshot) runningTurns.push(snapshot);
+            }
+          } else {
+            await tx.learningCompanionTurn.update({ where: { id: turn.id }, data: {
+              status: 'CANCELLED', revision: { increment: 1 }, reason: 'DELETED',
+              input: Prisma.DbNull, result: Prisma.DbNull, workerSlot: null, leaseUntil: null, leaseToken: { increment: 1 },
+            } });
+          }
+        }
+        await tx.learningCompanionTurn.updateMany({ where: { conversationId: id, ownerId: actor.userId }, data: { input: Prisma.DbNull, result: Prisma.DbNull } });
+        const updatedConversation = await tx.learningCompanionConversation.update({ where: { id }, data: {
+          status: 'DELETED', revision: { increment: 1 }, payloadExpiresAt: now,
+        } });
+        return { conversation: updatedConversation, runningTurns };
+      });
+      if ('pendingRevocations' in attempt && attempt.pendingRevocations) {
+        await revokeCloneTurns(attempt.pendingRevocations);
+        continue;
+      }
+      deletion = attempt;
+      break;
+    }
+    const fencedTurns = deletion.runningTurns;
+    const reconciliations = new Map<string, CompanionTurnReconciliation>();
+    for (const turn of fencedTurns) this.abort(turn.id);
+    await Promise.all(fencedTurns.map(async (turn) => reconciliations.set(turn.id, await this.reconcileTurnDispatch(turn))));
+    if (reconciliations.size) {
+      await this.prisma.$transaction(async (tx) => {
+        await operatorAdmissionLock(tx);
+        for (const turn of fencedTurns) {
+          const current = await lockCompanionTurn(tx, turn.id);
+          if (current.status !== 'UNKNOWN' || current.leaseToken !== turn.leaseToken) continue;
+          const reconciled = this.reconciledTurnDispatch(current, reconciliations.get(current.id));
+          const notSent = reconciled.dispatchState === 'NOT_SENT';
+          await tx.learningCompanionTurn.update({ where: { id: current.id }, data: {
+            status: notSent ? 'CANCELLED' : 'UNKNOWN', reason: notSent ? 'DELETED' : 'UNKNOWN_OUTCOME',
+            dispatchState: notSent ? 'NOT_SENT' : 'UNKNOWN', ...(reconciled.journal ? { usageJournal: operatorJson(reconciled.journal) } : {}),
+            revision: { increment: 1 },
+          } });
+        }
+      }, { timeout: 15_000 });
+    }
+    const { conversation } = deletion;
     const revocation = await this.attachments.revokeConversation(actor.userId, id, actor.traceId).catch(() => undefined);
     const view = await this.conversationView(conversation, actor);
     return companionConversationViewSchema.parse({ ...view,
       attachmentPurgePending: !revocation || revocation.purgePendingCount > 0 });
   }
 
-  private async expireConversation(tx: PrismaTypes.TransactionClient, conversation: LearningCompanionConversation, now: Date, writerGeneration: number) {
+  private async expireConversation(tx: PrismaTypes.TransactionClient, conversation: LearningCompanionConversation, now: Date, writerGeneration: number,
+    reconciliations: Map<string, CompanionTurnReconciliation> = new Map()) {
     if (conversation.status !== 'ACTIVE' || conversation.payloadExpiresAt > now) return false;
     const turns = await tx.learningCompanionTurn.findMany({ where: { conversationId: conversation.id, writerGeneration, status: { in: [...TURN_PAYLOAD_STATUSES] } } });
     for (const turn of turns) {
-      const uncertain = turn.status === 'RUNNING' && turn.dispatchState !== 'NOT_SENT';
-      const journal = parseBudgetJournal(turn.usageJournal);
+      const reconciled = this.reconciledTurnDispatch(turn, reconciliations.get(turn.id));
+      const uncertain = turn.status === 'RUNNING' && reconciled.dispatchState !== 'NOT_SENT';
+      const nextJournal = reconciled.journal;
       await tx.learningCompanionTurn.updateMany({ where: { id: turn.id, writerGeneration, leaseToken: turn.leaseToken }, data: {
         status: uncertain ? 'UNKNOWN' : 'CANCELLED', revision: { increment: 1 }, reason: uncertain ? 'UNKNOWN_OUTCOME' : 'EXPIRED',
-        dispatchState: uncertain ? 'UNKNOWN' : turn.dispatchState,
-        ...(uncertain && journal ? { usageJournal: operatorJson({ ...journal, phase: 'UNKNOWN' }) } : {}),
+        dispatchState: uncertain ? 'UNKNOWN' : reconciled.dispatchState,
+        ...(nextJournal ? { usageJournal: operatorJson(nextJournal) } : {}),
         input: Prisma.DbNull, result: Prisma.DbNull, workerSlot: null, leaseUntil: null, leaseToken: { increment: 1 },
       } });
-      if (turn.status === 'RUNNING') this.abort(turn.id);
     }
     await tx.learningCompanionTurn.updateMany({ where: { conversationId: conversation.id, writerGeneration }, data: { input: Prisma.DbNull, result: Prisma.DbNull } });
     await tx.learningCompanionConversation.update({ where: { id: conversation.id }, data: {
@@ -1354,21 +4169,90 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async expireConversationIfDue(actor: TaskActor, id: string, now: Date) {
-    const current = await this.prisma.learningCompanionConversation.findFirst({ where: { id, ownerId: actor.userId } });
-    if (!current || current.status !== 'ACTIVE' || current.payloadExpiresAt > now) return;
+    const preflight = await this.prisma.$transaction(async (tx) => {
+      await operatorAdmissionLock(tx);
+      const conversation = await this.lockConversation(tx, id);
+      if (conversation.ownerId !== actor.userId) throw operatorError('NOT_FOUND', 404);
+      if (conversation.status !== 'ACTIVE' || conversation.payloadExpiresAt > now) return { due: false, turns: [] as LearningCompanionTurn[] };
+      let writerGeneration: number;
+      try { writerGeneration = await this.activeGeneration(tx); } catch { return { due: false, turns: [] as LearningCompanionTurn[] }; }
+      const running = await tx.learningCompanionTurn.findMany({ where: { conversationId: id, ownerId: actor.userId,
+        writerGeneration, status: 'RUNNING' } });
+      const fenced: LearningCompanionTurn[] = [];
+      for (const turn of running) {
+        const snapshot = await this.fenceRunningTurn(tx, turn);
+        if (snapshot) fenced.push(snapshot);
+      }
+      return { due: true, turns: fenced };
+    });
+    if (!preflight.due) return;
+    const snapshots = preflight.turns;
+    const reconciliations = new Map<string, CompanionTurnReconciliation>();
+    for (const turn of snapshots) this.abort(turn.id);
+    await Promise.all(snapshots.map(async (turn) => reconciliations.set(turn.id, await this.reconcileTurnDispatch(turn))));
     await this.prisma.$transaction(async (tx) => {
       await operatorAdmissionLock(tx);
       let generation: number;
       try { generation = await this.activeGeneration(tx); } catch { return; }
       const conversation = await this.lockConversation(tx, id);
       if (conversation.ownerId !== actor.userId) throw operatorError('NOT_FOUND', 404);
-      await this.expireConversation(tx, conversation, now, generation);
+      await this.expireConversation(tx, conversation, now, generation, reconciliations);
     });
   }
 
   async cleanupExpired(now = new Date(), limit = 100): Promise<{ expiredConversations: number; purgedPayloads: number; purgedMetadata: number; releasedSlots: number }> {
     if (!Number.isFinite(now.getTime()) || !Number.isSafeInteger(limit) || limit < 1 || limit > 1000) throw operatorError('INVALID_INPUT', 400);
-    return this.prisma.$transaction(async (tx) => {
+    const preflight = await this.prisma.$transaction(async (tx) => {
+      await operatorAdmissionLock(tx);
+      const authority = await tx.aiRuntimeAuthority.findUnique({ where: { id: 'ai' } });
+      if (!authority || authority.state !== 'ACTIVE' || !Number.isSafeInteger(authority.generation)) return undefined;
+      const expired = await tx.learningCompanionConversation.findMany({ where: { status: 'ACTIVE', payloadExpiresAt: { lte: now } }, take: limit });
+      const fenced = new Map<string, LearningCompanionTurn>();
+      for (const candidate of expired) {
+        const conversation = await this.lockConversation(tx, candidate.id);
+        if (conversation.status !== 'ACTIVE' || conversation.payloadExpiresAt > now) continue;
+        const running = await tx.learningCompanionTurn.findMany({ where: { conversationId: conversation.id,
+          writerGeneration: authority.generation, status: 'RUNNING' } });
+        for (const row of running) {
+          if (fenced.has(row.id)) continue;
+          const turn = await lockCompanionTurn(tx, row.id);
+          const snapshot = await this.fenceRunningTurn(tx, turn);
+          if (snapshot) fenced.set(snapshot.id, snapshot);
+        }
+      }
+      const stale = await tx.learningCompanionTurn.findMany({ where: { writerGeneration: authority.generation, status: 'RUNNING',
+        workerSlot: { not: null }, leaseUntil: { lte: now } }, take: 2 });
+      for (const row of stale) {
+        if (fenced.has(row.id)) continue;
+        const turn = await lockCompanionTurn(tx, row.id);
+        if (turn.writerGeneration !== authority.generation || !turn.workerSlot || !turn.leaseUntil || turn.leaseUntil > now) continue;
+        const snapshot = await this.fenceRunningTurn(tx, turn);
+        if (snapshot) fenced.set(snapshot.id, snapshot);
+      }
+      return { writerGeneration: authority.generation, turns: [...fenced.values()] };
+    });
+    if (!preflight) {
+      return { expiredConversations: 0, purgedPayloads: 0, purgedMetadata: 0, releasedSlots: 0 };
+    }
+    const toReconcile = preflight.turns;
+    for (const turn of toReconcile) this.abort(turn.id);
+    const reconciliations = new Map<string, CompanionTurnReconciliation>();
+    await Promise.all(toReconcile.map(async (turn) => reconciliations.set(turn.id, await this.reconcileTurnDispatch(turn))));
+    const metadataCandidates = await this.prisma.learningCompanionConversation.findMany({ where: {
+      status: { in: ['DELETED', 'EXPIRED'] }, metadataExpiresAt: { lte: now },
+    }, take: limit, select: { id: true, revision: true } });
+    const metadataSnapshots = new Map<string, { revision: number; turns: Map<string, {
+      revision: number; ownerId: string; status: string; dispatchState: string; retention?: CompositionRecoveryRetention;
+    }> }>();
+    for (const candidate of metadataCandidates) {
+      const turns = await this.prisma.learningCompanionTurn.findMany({ where: { conversationId: candidate.id } });
+      const snapshots = new Map<string, { revision: number; ownerId: string; status: string; dispatchState: string;
+        retention?: CompositionRecoveryRetention }>();
+      for (const turn of turns) snapshots.set(turn.id, { revision: turn.revision, ownerId: turn.ownerId,
+        status: turn.status, dispatchState: turn.dispatchState, retention: await this.compositionRecoveryRetention(turn) });
+      metadataSnapshots.set(candidate.id, { revision: candidate.revision, turns: snapshots });
+    }
+    const result = await this.prisma.$transaction(async (tx) => {
       await operatorAdmissionLock(tx);
       const authority = await tx.aiRuntimeAuthority.findUnique({ where: { id: 'ai' } });
       if (!authority || authority.state !== 'ACTIVE' || !Number.isSafeInteger(authority.generation)) {
@@ -1382,7 +4266,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       const expired = await tx.learningCompanionConversation.findMany({ where: { status: 'ACTIVE', payloadExpiresAt: { lte: now } }, take: limit });
       for (const candidate of expired) {
         const conversation = await this.lockConversation(tx, candidate.id);
-        if (await this.expireConversation(tx, conversation, now, writerGeneration)) expiredConversations++;
+        if (await this.expireConversation(tx, conversation, now, writerGeneration, reconciliations)) expiredConversations++;
       }
       const payloadRows = await tx.learningCompanionTurn.findMany({ where: { writerGeneration, payloadExpiresAt: { lte: now },
         OR: [{ input: { not: Prisma.DbNull } }, { result: { not: Prisma.DbNull } }] }, take: limit, select: { id: true } });
@@ -1390,32 +4274,70 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
         await tx.learningCompanionTurn.updateMany({ where: { id: { in: payloadRows.map((row) => row.id) }, writerGeneration }, data: { input: Prisma.DbNull, result: Prisma.DbNull } });
         purgedPayloads = payloadRows.length;
       }
-      const metadata = await tx.learningCompanionConversation.findMany({ where: { status: { in: ['DELETED', 'EXPIRED'] }, metadataExpiresAt: { lte: now },
-        turns: { none: { status: 'UNKNOWN' } } }, take: limit, select: { id: true } });
-      if (metadata.length) {
-        const rows = await tx.learningCompanionConversation.deleteMany({ where: { id: { in: metadata.map((row) => row.id) },
-          status: { in: ['DELETED', 'EXPIRED'] }, metadataExpiresAt: { lte: now }, turns: { none: { status: 'UNKNOWN' } } } });
-        purgedMetadata = rows.count;
+      for (const candidate of metadataCandidates) {
+        const snapshot = metadataSnapshots.get(candidate.id);
+        if (!snapshot) continue;
+        const conversation = await this.lockConversation(tx, candidate.id);
+        if (!['DELETED', 'EXPIRED'].includes(conversation.status) || conversation.metadataExpiresAt > now
+          || conversation.revision !== snapshot.revision) continue;
+        const listedTurns = await tx.learningCompanionTurn.findMany({ where: { conversationId: conversation.id },
+          orderBy: { id: 'asc' }, select: { id: true } });
+        const turns: LearningCompanionTurn[] = [];
+        for (const listed of listedTurns) turns.push(await lockCompanionTurn(tx, listed.id));
+        let retain = false;
+        for (const row of turns) {
+          const prior = snapshot.turns.get(row.id);
+          if (!prior || prior.revision !== row.revision || prior.ownerId !== row.ownerId || prior.status !== row.status
+            || prior.dispatchState !== row.dispatchState) { retain = true; break; }
+          const journal = record(row.usageJournal) ? row.usageJournal : undefined;
+          const hasLocator = Boolean(journal && Object.hasOwn(journal, 'recoveryLocator'));
+          if (row.status === 'UNKNOWN' && (!hasLocator || row.dispatchState === 'UNKNOWN')) { retain = true; break; }
+          if (!hasLocator) continue;
+          const locator = readCompanionRecoveryLocator(row.usageJournal);
+          if (!locator || prior.retention?.unresolved || prior.retention?.locatorHash !== serviceBodyHash(locator)) { retain = true; break; }
+          if (locator.childTaskId) {
+            let child: Awaited<ReturnType<typeof lockOperatorTask>> | undefined;
+            try { child = await lockOperatorTask(tx, locator.childTaskId); } catch { child = undefined; }
+            const childSnapshot = prior.retention.child;
+            if (!childSnapshot || !child || child.ownerId !== row.ownerId || child.id !== childSnapshot.taskId
+              || child.taskRevision !== childSnapshot.taskRevision || child.status !== childSnapshot.status
+              || child.currentOperationId !== childSnapshot.currentOperationId) { retain = true; break; }
+          }
+        }
+        if (retain) continue;
+        const deleted = await tx.learningCompanionConversation.deleteMany({ where: { id: conversation.id,
+          status: { in: ['DELETED', 'EXPIRED'] }, metadataExpiresAt: { lte: now }, revision: conversation.revision } });
+        purgedMetadata += deleted.count;
       }
       const staleTurns = await tx.learningCompanionTurn.findMany({ where: { writerGeneration, status: 'RUNNING', workerSlot: { not: null }, leaseUntil: { lte: now } }, take: 2 });
       for (const candidate of staleTurns) {
         const turn = await lockCompanionTurn(tx, candidate.id);
         if (turn.writerGeneration !== writerGeneration || !turn.workerSlot || !turn.leaseUntil || turn.leaseUntil > now) continue;
         const expiredPayload = turn.payloadExpiresAt <= now;
-        const uncertain = turn.dispatchState !== 'NOT_SENT';
+        const reconciled = this.reconciledTurnDispatch(turn, reconciliations.get(turn.id));
+        const uncertain = reconciled.dispatchState !== 'NOT_SENT';
         const parent = await tx.learningCompanionConversation.findUnique({ where: { id: turn.conversationId }, select: { status: true } });
         const canRequeue = !expiredPayload && parent?.status === 'ACTIVE' && !uncertain;
-        const journal = parseBudgetJournal(turn.usageJournal);
+        const readCheckpoint = uncertain && !expiredPayload && parent?.status === 'ACTIVE' ? storedReadCheckpoint(turn.result) : undefined;
+        const nextJournal = reconciled.journal;
+        const composition = canRequeue ? storedComposition(turn.result) : undefined;
+        const settledComposition = composition?.activeStartedAt === undefined ? undefined
+          : settleCompositionActiveSegment(composition, Math.min(now.getTime(), turn.leaseUntil.getTime()))
+            ?? agentCompositionV1Schema.parse({ ...composition, revision: composition.revision + 1, status: 'PARTIAL', activeStartedAt: undefined,
+              budget: { ...composition.budget, activeUsedMs: 120_000 } });
         await tx.learningCompanionTurn.updateMany({ where: { id: turn.id, writerGeneration, leaseToken: turn.leaseToken, workerSlot: turn.workerSlot }, data: {
           status: canRequeue ? 'QUEUED' : uncertain ? 'UNKNOWN' : 'CANCELLED',
           ...(!canRequeue ? { reason: uncertain ? 'UNKNOWN_OUTCOME' : expiredPayload ? 'EXPIRED' : 'DELETED' } : {}),
-          ...(uncertain && journal ? { usageJournal: operatorJson({ ...journal, phase: 'UNKNOWN' }) } : {}),
-          ...(expiredPayload || parent?.status !== 'ACTIVE' || uncertain
-            ? { input: Prisma.DbNull, result: Prisma.DbNull, cancelReceipt: Prisma.DbNull } : {}),
+          dispatchState: uncertain ? 'UNKNOWN' : reconciled.dispatchState,
+          ...(nextJournal ? { usageJournal: operatorJson(nextJournal) } : {}),
+          ...(settledComposition && record(turn.result) ? { result: operatorJson({ ...turn.result, composition: settledComposition }) } : {}),
+          ...(expiredPayload || parent?.status !== 'ACTIVE'
+            ? { input: Prisma.DbNull, result: Prisma.DbNull, cancelReceipt: Prisma.DbNull }
+            : uncertain ? { input: Prisma.DbNull, result: readCheckpoint ? operatorJson({ readCheckpoint }) : Prisma.DbNull,
+              cancelReceipt: Prisma.DbNull } : {}),
           workerSlot: null, leaseUntil: null, leaseToken: { increment: 1 }, revision: { increment: 1 },
         } });
         releasedSlots++;
-        if (uncertain) this.abort(turn.id);
       }
       const enabled = this.config.enabled && this.config.mode !== 'OFF' && this.config.profileVersion && this.config.termsVersion;
       if (!enabled || this.config.mode === 'SCRIPTED') await tx.learningCompanionTurn.updateMany({ where: { writerGeneration, status: 'QUEUED', dispatchState: 'NOT_SENT',
@@ -1431,6 +4353,8 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       } });
       return { expiredConversations, purgedPayloads, purgedMetadata, releasedSlots };
     }, { timeout: 20_000 });
+    for (const turn of toReconcile) this.abort(turn.id);
+    return result;
   }
 
   async claim(): Promise<CompanionLease | null> {
@@ -1438,25 +4362,71 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     const termsVersion = this.config.termsVersion;
     const allowedActors = this.config.allowedActors;
     if (!this.config.enabled || this.config.mode === 'OFF' || this.stopping || !profileVersion || !termsVersion || this.config.mode === 'SCRIPTED' && !allowedActors.length) return null;
-    return this.prisma.$transaction(async (tx) => {
+    const preflight = await this.prisma.$transaction(async (tx) => {
+      await operatorAdmissionLock(tx);
+      let writerGeneration: number;
+      try { writerGeneration = await this.activeGeneration(tx); } catch { return undefined; }
+      const now = new Date();
+      const expired = await tx.learningCompanionConversation.findMany({ where: { status: 'ACTIVE', payloadExpiresAt: { lte: now } }, take: 100 });
+      const fenced = new Map<string, LearningCompanionTurn>();
+      for (const candidate of expired) {
+        const conversation = await this.lockConversation(tx, candidate.id);
+        if (conversation.status !== 'ACTIVE' || conversation.payloadExpiresAt > now) continue;
+        const running = await tx.learningCompanionTurn.findMany({ where: { conversationId: conversation.id, writerGeneration, status: 'RUNNING' } });
+        for (const row of running) {
+          if (fenced.has(row.id)) continue;
+          const turn = await lockCompanionTurn(tx, row.id);
+          const snapshot = await this.fenceRunningTurn(tx, turn);
+          if (snapshot) fenced.set(snapshot.id, snapshot);
+        }
+      }
+      const stale = await tx.learningCompanionTurn.findMany({ where: { writerGeneration, status: 'RUNNING',
+        workerSlot: { not: null }, leaseUntil: { lte: now } }, take: 2 });
+      for (const row of stale) {
+        if (fenced.has(row.id)) continue;
+        const turn = await lockCompanionTurn(tx, row.id);
+        if (turn.writerGeneration !== writerGeneration || !turn.workerSlot || !turn.leaseUntil || turn.leaseUntil > now) continue;
+        const snapshot = await this.fenceRunningTurn(tx, turn);
+        if (snapshot) fenced.set(snapshot.id, snapshot);
+      }
+      return { turns: [...fenced.values()] };
+    });
+    if (!preflight) return null;
+    const toReconcile = preflight.turns;
+    for (const turn of toReconcile) this.abort(turn.id);
+    const reconciliations = new Map<string, CompanionTurnReconciliation>();
+    await Promise.all(toReconcile.map(async (turn) => reconciliations.set(turn.id, await this.reconcileTurnDispatch(turn))));
+    const result = await this.prisma.$transaction(async (tx) => {
       await operatorAdmissionLock(tx);
       const writerGeneration = await this.activeGeneration(tx);
       const now = new Date();
       const expired = await tx.learningCompanionConversation.findMany({ where: { status: 'ACTIVE', payloadExpiresAt: { lte: now } }, take: 100 });
-      for (const candidate of expired) await this.expireConversation(tx, await this.lockConversation(tx, candidate.id), now, writerGeneration);
+      for (const candidate of expired) await this.expireConversation(tx, await this.lockConversation(tx, candidate.id), now, writerGeneration, reconciliations);
 
       const stale = await tx.learningCompanionTurn.findMany({ where: { writerGeneration, status: 'RUNNING', workerSlot: { not: null }, leaseUntil: { lte: now } }, take: 2 });
       for (const candidate of stale) {
         const turn = await lockCompanionTurn(tx, candidate.id);
         if (turn.writerGeneration !== writerGeneration || !turn.workerSlot || !turn.leaseUntil || turn.leaseUntil > now) continue;
         const parent = await tx.learningCompanionConversation.findUnique({ where: { id: turn.conversationId }, select: { status: true } });
-        const canRequeue = turn.dispatchState === 'NOT_SENT' && turn.payloadExpiresAt > now && parent?.status === 'ACTIVE';
-        const journal = parseBudgetJournal(turn.usageJournal);
+        const reconciled = this.reconciledTurnDispatch(turn, reconciliations.get(turn.id));
+        const canRequeue = reconciled.dispatchState === 'NOT_SENT' && turn.payloadExpiresAt > now && parent?.status === 'ACTIVE';
+        const terminalState = reconciled.dispatchState === 'NOT_SENT' ? 'CANCELLED' : 'UNKNOWN';
+        const readCheckpoint = terminalState === 'UNKNOWN' && turn.payloadExpiresAt > now && parent?.status === 'ACTIVE'
+          ? storedReadCheckpoint(turn.result) : undefined;
+        const nextJournal = reconciled.journal;
+        const composition = canRequeue ? storedComposition(turn.result) : undefined;
+        const settledComposition = composition?.activeStartedAt === undefined ? undefined
+          : settleCompositionActiveSegment(composition, Math.min(now.getTime(), turn.leaseUntil.getTime()))
+            ?? agentCompositionV1Schema.parse({ ...composition, revision: composition.revision + 1, status: 'PARTIAL', activeStartedAt: undefined,
+              budget: { ...composition.budget, activeUsedMs: 120_000 } });
         await tx.learningCompanionTurn.updateMany({ where: { id: turn.id, writerGeneration, leaseToken: turn.leaseToken, workerSlot: turn.workerSlot }, data: {
-          status: canRequeue ? 'QUEUED' : turn.dispatchState !== 'NOT_SENT' ? 'UNKNOWN' : 'CANCELLED',
-          ...(!canRequeue ? { reason: turn.dispatchState !== 'NOT_SENT' ? 'UNKNOWN_OUTCOME' : 'EXPIRED' } : {}),
-          ...(turn.dispatchState !== 'NOT_SENT' && journal ? { usageJournal: operatorJson({ ...journal, phase: 'UNKNOWN' }) } : {}),
-          ...(!canRequeue ? { input: Prisma.DbNull, result: Prisma.DbNull, cancelReceipt: Prisma.DbNull } : {}),
+          status: canRequeue ? 'QUEUED' : terminalState,
+          ...(!canRequeue ? { reason: terminalState === 'UNKNOWN' ? 'UNKNOWN_OUTCOME' : 'EXPIRED' } : {}),
+          dispatchState: canRequeue ? 'NOT_SENT' : terminalState === 'UNKNOWN' ? 'UNKNOWN' : reconciled.dispatchState,
+          ...(nextJournal ? { usageJournal: operatorJson(nextJournal) } : {}),
+          ...(settledComposition && record(turn.result) ? { result: operatorJson({ ...turn.result, composition: settledComposition }) } : {}),
+          ...(!canRequeue ? { input: Prisma.DbNull, result: readCheckpoint ? operatorJson({ readCheckpoint }) : Prisma.DbNull,
+            cancelReceipt: Prisma.DbNull } : {}),
           workerSlot: null, leaseUntil: null, leaseToken: { increment: 1 }, revision: { increment: 1 },
         } });
       }
@@ -1487,6 +4457,8 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       return { turnId: claimed.id, conversationId: claimed.conversationId, ownerId: claimed.ownerId,
         leaseToken: claimed.leaseToken, workerSlot, writerGeneration };
     }, { timeout: 15_000 });
+    for (const turn of toReconcile) this.abort(turn.id);
+    return result;
   }
 
   async tick() {
@@ -1513,6 +4485,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
   private async run(lease: CompanionLease) {
     const controller = new AbortController();
     this.aborts.set(lease.turnId, controller);
+    const deadlineAt = new Date(Date.now() + this.config.turnTimeoutMs).toISOString();
     const heartbeat = setInterval(() => {
       void this.prisma.$transaction(async (tx) => {
         const turn = await lockCompanionTurn(tx, lease.turnId);
@@ -1524,11 +4497,19 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       }).catch(() => controller.abort());
     }, 5000);
     heartbeat.unref();
-    const deadline = setTimeout(() => controller.abort(new Error('TIMEOUT')), this.config.turnTimeoutMs);
+    const deadline = setTimeout(() => controller.abort(new Error('TIMEOUT')),
+      Math.max(1, Date.parse(deadlineAt) - Date.now()));
     try {
-      await this.processTurn(lease, controller.signal);
+      const queued = await this.prisma.learningCompanionTurn.findUnique({ where: { id: lease.turnId }, select: { input: true } });
+      const correlationId = safeCompanionTraceId(record(queued?.input) ? queued.input.traceId : undefined, lease.turnId);
+      console.info('[CompanionService] Turn dequeued', { code: 'TURN_DEQUEUED', turnId: lease.turnId,
+        traceId: correlationId, workerSlot: lease.workerSlot });
+      await this.processTurn(lease, controller.signal, deadlineAt);
     } catch {
-      console.warn('[CompanionService] Turn execution failed', { turnId: lease.turnId, code: 'TURN_EXECUTION_FAILED', timedOut: controller.signal.aborted });
+      const queuedTurn = await this.prisma.learningCompanionTurn.findUnique({ where: { id: lease.turnId }, select: { input: true } }).catch(() => null);
+      const correlationId = safeCompanionTraceId(record(queuedTurn?.input) ? queuedTurn.input.traceId : undefined, lease.turnId);
+      console.warn('[CompanionService] Turn execution failed', { turnId: lease.turnId, traceId: correlationId,
+        code: 'TURN_EXECUTION_FAILED', timedOut: controller.signal.aborted });
       const turn = await this.prisma.learningCompanionTurn.findUnique({ where: { id: lease.turnId } }).catch(() => null);
       if (turn?.dispatchState === 'NOT_SENT') {
         await this.finish(lease, 'FAILED', 'UNAVAILABLE', 'NOT_SENT');
@@ -1561,7 +4542,8 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     const answerText = lines.join('\n\n');
     return companionDraftAnswerSchema.parse({
       blocks: [{
-        text: answerText.slice(0, COMPANION_BOUNDS.answerChars),
+        text: truncateCompanionText(answerText, { maxCodePoints: COMPANION_BOUNDS.answerChars,
+          maxBytes: COMPANION_BOUNDS.answerChars * 4, graphemeAware: true }),
         evidence: 'GENERAL',
         citationRefs: [],
       }],
@@ -1569,7 +4551,8 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
-  private async processTurn(lease: CompanionLease, signal: AbortSignal) {
+  private async processTurn(lease: CompanionLease, signal: AbortSignal,
+    deadlineAt = new Date(Date.now() + this.config.turnTimeoutMs).toISOString()) {
     const row = await this.prisma.learningCompanionTurn.findFirst({ where: { id: lease.turnId, ownerId: lease.ownerId, conversationId: lease.conversationId }, include: { conversation: true } });
     if (!row || row.status !== 'RUNNING' || row.conversation.status !== 'ACTIVE' || row.conversation.payloadExpiresAt <= new Date()) throw operatorError('STALE_TASK');
     if (!this.config.enabled || this.config.mode === 'OFF' || row.conversation.profileVersion !== this.config.profileVersion || row.conversation.termsVersion !== this.config.termsVersion) {
@@ -1581,9 +4564,15 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     await this.assertActive({ userId: lease.ownerId, userRole: 'learner', traceId: '' });
 
     const inputObj = record(row.input) ? row.input : undefined;
-    const actor: TaskActor = { userId: lease.ownerId, userRole: 'learner', traceId: `turn-${lease.turnId}` };
+    const correlationId = safeCompanionTraceId(inputObj?.traceId, lease.turnId);
+    const actor: TaskActor = { userId: lease.ownerId, userRole: 'learner', traceId: correlationId };
+    console.info('[CompanionService] Turn started', { code: 'TURN_STARTED', turnId: lease.turnId,
+      traceId: correlationId, workerSlot: lease.workerSlot });
     const contextRefs = Array.isArray(inputObj?.contextRefs) ? (inputObj.contextRefs as CompanionContextRef[]) : undefined;
     const contextSnapshot = Array.isArray(inputObj?.contextSnapshot) ? (inputObj.contextSnapshot as CompanionContextSnapshot[]) : undefined;
+    const hasImages = Array.isArray(inputObj?.imageRefs) && inputObj.imageRefs.length > 0;
+    const isActionCandidate = (isAppendRequestCandidate(text) || isCloneRequestCandidate(text) || isAmbiguousActionRequest(text))
+      && !isAssentQuery(text) && !isDissentQuery(text) && !isUnsupportedCandidate(text);
     let eligibleContextPassages: CompanionKnowledgePassage[] = [];
     let contextCitations: CompanionContextCitation[] = [];
     let resolvedContexts: CompanionContextResolution | undefined;
@@ -1721,7 +4710,8 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
               }
             }
 
-            passageText = parts.join('\n').slice(0, COMPANION_BOUNDS.textChars);
+            passageText = truncateCompanionText(parts.join('\n'),
+              { maxCodePoints: COMPANION_BOUNDS.textChars, maxBytes: COMPANION_BOUNDS.requestBytes, graphemeAware: true });
             if (selectedItems.length !== roadmap.placements.length) {
               await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', 'NOT_SENT');
               return;
@@ -1729,7 +4719,12 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
           }
         } else if (ref.kind === 'MY_ROADMAP') {
           let detail;
-          try { detail = await this.contexts.getUserRoadmapDetail(actor, ref.id, signal); }
+          try { detail = await this.contexts.getUserRoadmapDetail(actor, ref.id, signal) as {
+            id: string; title: string; status: 'ACTIVE' | 'ARCHIVED'; revision: number;
+            groups: Array<{ title: string; order: number }>;
+            items: Array<{ itemId: string; title: string; summary: string; groupTitle: string; order: number;
+              prerequisites: Array<{ itemId: string; title: string }> }>;
+          }; }
           catch {
             if (signal.aborted) throw signal.reason;
             await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', 'NOT_SENT');
@@ -1755,7 +4750,8 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
               parts.push(...item.prerequisites.map((prerequisite) => `- ${prerequisite.title} là môn tiên quyết cần học trước ${item.title}.`));
             }
           }
-          passageText = parts.join('\n').slice(0, COMPANION_BOUNDS.textChars);
+          passageText = truncateCompanionText(parts.join('\n'),
+            { maxCodePoints: COMPANION_BOUNDS.textChars, maxBytes: COMPANION_BOUNDS.requestBytes, graphemeAware: true });
         } else if (ref.kind === 'ITEM') {
           if (!publicItemIds.has(ref.id) || !catalogItemsById.has(ref.id)) {
             await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', 'NOT_SENT');
@@ -1803,12 +4799,15 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
           if (!selectedItemIds.has(item.id)) continue;
           const itemTitleNorm = normalizeCompanionQuery(item.title);
           if (itemTitleNorm.length >= 3 && normalizedQuery.includes(itemTitleNorm) && eligibleContextPassages.length < COMPANION_BOUNDS.passages) {
+            const itemPassageText = truncateCompanionText(
+              `Môn học trong lộ trình: ${item.title}. Tóm tắt nội dung: ${item.summary || ''}. ${item.outcomes?.length ? `Mục tiêu: ${item.outcomes.join('; ')}` : ''}`,
+              { maxCodePoints: COMPANION_BOUNDS.textChars, maxBytes: COMPANION_BOUNDS.requestBytes, graphemeAware: true });
             eligibleContextPassages.push({
               refId: randomUUID(),
               target: { kind: 'CONTEXT' as const, ref, fingerprint: contextFingerprint },
               locator: 'item.summary',
-              text: `Môn học trong lộ trình: ${item.title}. Tóm tắt nội dung: ${item.summary || ''}. ${item.outcomes?.length ? `Mục tiêu: ${item.outcomes.join('; ')}` : ''}`.slice(0, COMPANION_BOUNDS.textChars),
-              contentHash: personalFingerprint({ text: `Môn học trong lộ trình: ${item.title}. Tóm tắt nội dung: ${item.summary || ''}. ${item.outcomes?.length ? `Mục tiêu: ${item.outcomes.join('; ')}` : ''}`.slice(0, COMPANION_BOUNDS.textChars) }),
+              text: itemPassageText,
+              contentHash: personalFingerprint({ text: itemPassageText }),
               retrievedAt: new Date().toISOString(),
               access: 'PUBLIC' as const,
               providerUseEligible: true as const,
@@ -1818,10 +4817,9 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       }
     }
 
-    const hasImages = Array.isArray(inputObj?.imageRefs) && inputObj.imageRefs.length > 0;
     let actionOptions: CompanionActionOptions | undefined;
-    if (!hasImages && inputObj?.mode !== 'PRACTICE' && isAppendRequestCandidate(text)) {
-      try { actionOptions = await this.appendActionOptions(actor, text, signal); }
+    if (!hasImages && inputObj?.mode !== 'PRACTICE' && isActionCandidate) {
+      try { actionOptions = await this.appendActionOptions(actor, text, signal, contextRefs); }
       catch {
         if (signal.aborted) throw signal.reason;
         await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', 'NOT_SENT');
@@ -1829,50 +4827,60 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       }
     }
 
-    if (!contextRefs?.length && !hasImages && inputObj?.mode !== 'PRACTICE' && isCatalogDiscoveryQuery(text)) {
-      const retrievalBudget = timeoutSignal(signal, Math.min(this.config.retrievalTimeoutMs, this.config.turnTimeoutMs));
-      let relatedLearning: CompanionRelatedLearningCard[];
-      try {
-        if (!this.grounding.lookupCompanionRoadmaps) throw new Error('Companion catalog lookup is unavailable');
-        relatedLearning = await this.grounding.lookupCompanionRoadmaps(text, retrievalBudget.signal);
-      } catch (error) {
-        if (signal.aborted) throw error;
-        await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', 'NOT_SENT');
-        return;
-      } finally {
-        retrievalBudget.close();
-      }
-      const bundle = companionKnowledgeBundleSchema.parse({ query: text, passages: [], relatedResources: [], relatedLearning,
-        retrievalReason: 'NO_MATCH' });
-      const draft = companionDraftAnswerSchema.parse({
-        groundingStatus: 'GENERAL',
-        blocks: [{ text: relatedLearning.length ? 'Đã tìm thấy kết quả trong catalog công khai NexEdu.'
-          : 'Hiện NexEdu chưa có Roadmap hoặc Skill phù hợp ở trạng thái được hỗ trợ.', evidence: 'GENERAL', citationRefs: [] }],
-      });
-      let projected: CompanionAnswer;
-      try {
-        projected = companionAnswerSchema.parse(await this.grounding.projectCompanionAnswer(draft, bundle, signal));
-      } catch {
-        await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', 'NOT_SENT');
-        return;
-      }
-      if (relatedLearning.length && projected.groundingStatus === 'SOURCE_UNAVAILABLE') {
-        await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', 'NOT_SENT');
-        return;
-      }
-      const currentCards = projected.relatedLearning ?? [];
-      const currentBundle = companionKnowledgeBundleSchema.parse({ ...bundle, relatedLearning: currentCards });
-      const answer = currentCards.length || !relatedLearning.length ? draft : companionDraftAnswerSchema.parse({
-        ...draft, blocks: [{ text: 'Kết quả tra cứu vừa thay đổi. Hãy tìm lại để xem thông tin hiện tại.', evidence: 'GENERAL', citationRefs: [] }],
-      });
-      await this.finish(lease, 'COMPLETED', undefined, 'NOT_SENT', answer, undefined, currentBundle,
-        false, undefined, undefined, 'CATALOG_LOOKUP');
-      return;
-    }
-
     const previous = await this.prisma.learningCompanionTurn.findMany({ where: { conversationId: lease.conversationId, sequence: { lt: row.sequence },
       status: 'COMPLETED', result: { not: Prisma.DbNull }, input: { not: Prisma.DbNull }, payloadExpiresAt: { gt: new Date() } },
       orderBy: { sequence: 'desc' }, take: Math.ceil(COMPANION_BOUNDS.historyMessages / 2) + 1 });
+
+    let activePendingIntent: CompanionPendingIntent | undefined;
+    const isReadRequest = isReadMyRoadmapsRequest(text);
+    for (const priorTurn of previous) {
+      if (!record(priorTurn.result)) continue;
+      const priorPending = (priorTurn.result as any).pendingIntent;
+      const parsedPending = companionPendingIntentSchema.safeParse(priorPending);
+      if (!matchesCurrentContextHistory(priorTurn, contextRefs, contextSnapshot)) {
+        if (parsedPending.success && parsedPending.data.status !== 'TERMINAL_CANCELLED') {
+          await this.terminalizePendingIntent(actor.userId, lease.conversationId, parsedPending.data.originatingTurnId, actor.traceId);
+        }
+        break;
+      }
+      if (parsedPending.success) {
+        if (parsedPending.data.status === 'TERMINAL_CANCELLED') break;
+        if (isDissentQuery(text) || isReadRequest
+          || (parsedPending.data.status === 'READY_TO_PREVIEW' && !isAssentQuery(text))) {
+          await this.terminalizePendingIntent(actor.userId, lease.conversationId, parsedPending.data.originatingTurnId, actor.traceId);
+          break;
+        }
+        activePendingIntent = parsedPending.data;
+        break;
+      }
+    }
+
+    const intentOutcome = this.resolveCompanionIntent({
+      text,
+      actor,
+      contextRefs,
+      actionOptions,
+      activePendingIntent,
+      turnId: lease.turnId,
+    });
+
+    if (intentOutcome) {
+      await this.terminalizeCompositionsForTopicChange(actor, lease.conversationId, previous);
+      const answer = companionDraftAnswerSchema.parse({
+        groundingStatus: 'GENERAL',
+        actionDecision: intentOutcome.decision,
+        blocks: [{ text: intentOutcome.answerText, evidence: 'GENERAL', citationRefs: [] }],
+      });
+      const emptyBundle = companionKnowledgeBundleSchema.parse({ query: text, passages: [], relatedResources: [], retrievalReason: 'NO_MATCH' });
+      await this.finish(lease, 'COMPLETED', undefined, 'NOT_SENT', answer, undefined, emptyBundle,
+        false, undefined, undefined, intentOutcome.answerPurpose, intentOutcome.pendingIntent);
+      return;
+    }
+
+    if (!contextRefs?.length && await this.continuePriorReadFollowup(lease, actor, text,
+      row.conversation.profileVersion, row.revision, signal, deadlineAt, previous)) return;
+    await this.terminalizeCompositionsForTopicChange(actor, lease.conversationId, previous);
+
     const historyTurnLimit = Math.ceil(COMPANION_BOUNDS.historyMessages / 2);
     const historyTruncated = previous.length > historyTurnLimit;
     const historyTurns = previous.slice(0, historyTurnLimit).reverse();
@@ -1889,8 +4897,10 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
         const priorContextRefs = record(turn.input) && Array.isArray(turn.input.contextRefs) ? turn.input.contextRefs as CompanionContextRef[] : undefined;
         const assistantText = historicalGeneralText ?? (isCatalogLookup || this.config.mode === 'GEMINI' ? undefined
           : answerText(await this.projectStoredAnswer(turn.result, historyProjection.signal, actor, priorContextRefs)));
-        if (userText) messages.push({ role: 'user', text: maskOperatorGoal(userText).slice(0, COMPANION_BOUNDS.textChars) });
-        if (assistantText) messages.push({ role: 'assistant', text: maskOperatorGoal(assistantText).slice(0, COMPANION_BOUNDS.textChars) });
+        if (userText) messages.push({ role: 'user', text: truncateCompanionText(maskOperatorGoal(userText),
+          { maxCodePoints: COMPANION_BOUNDS.textChars, maxBytes: COMPANION_BOUNDS.requestBytes, graphemeAware: true }) });
+        if (assistantText) messages.push({ role: 'assistant', text: truncateCompanionText(maskOperatorGoal(assistantText),
+          { maxCodePoints: COMPANION_BOUNDS.textChars, maxBytes: COMPANION_BOUNDS.requestBytes, graphemeAware: true }) });
       }
     } finally { historyProjection.close(); }
     const eligibleTopicChain: string[] = [];
@@ -1905,7 +4915,8 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     let bundle: CompanionKnowledgeBundle;
     try {
       bundle = companionKnowledgeBundleSchema.parse(await this.grounding.retrieveCompanionKnowledge(text, retrievalBudget.signal,
-        relatedQuery ? { relatedQuery: maskOperatorGoal(relatedQuery).slice(0, COMPANION_BOUNDS.textChars) } : undefined));
+        relatedQuery ? { relatedQuery: truncateCompanionText(maskOperatorGoal(relatedQuery),
+          { maxCodePoints: COMPANION_BOUNDS.textChars, maxBytes: COMPANION_BOUNDS.requestBytes, graphemeAware: true }) } : undefined));
     } catch (error) {
       if (signal.aborted) throw error;
       bundle = companionKnowledgeBundleSchema.parse({ query: text, passages: [], relatedResources: [], retrievalReason: 'SOURCE_UNAVAILABLE' });
@@ -1980,7 +4991,25 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       }
     }
 
-    const dispatchJournal = await this.prepareDispatch(lease);
+    const legacyOwnedReadCandidate = !contextRefs?.length && !hasImages && inputObj?.mode !== 'PRACTICE'
+      && isReadMyRoadmapsRequest(text);
+    const startsComposition = !contextRefs?.length && !hasImages && inputObj?.mode !== 'PRACTICE'
+      && isCatalogDiscoveryQuery(text) && !isUnsupportedCandidate(text);
+    if (startsComposition) {
+      const composition = await this.beginComposition(lease, row.conversationRevision,
+        deriveCompanionCapabilityRequestId(lease.ownerId, lease.turnId));
+      if (composition.status === 'PARTIAL') {
+        await this.finish(lease, 'FAILED', 'QUOTA_EXCEEDED', 'NOT_SENT');
+        return;
+      }
+    }
+    if (Date.parse(deadlineAt) - Date.now() <= COMPANION_PROVIDER_RESERVE_MS) {
+      await this.finish(lease, 'FAILED', 'PROVIDER_TIMEOUT', 'NOT_SENT');
+      return;
+    }
+    const dispatchJournal = await this.prepareDispatch(lease, legacyOwnedReadCandidate ? {
+      phase: 'DECIDE', requestId: deriveCompanionCapabilityRequestId(lease.ownerId, lease.turnId), inputHash: serviceBodyHash(input),
+    } : undefined);
     if (!dispatchJournal) return;
     if (imagePart && imageRefs?.length) {
       const binding = record(inputObj?.imageBinding) ? inputObj.imageBinding : undefined;
@@ -2023,18 +5052,29 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     }
     let generated: CompanionGenerationResult;
     let rawGenerated: unknown;
+    const resumingAdvanced = isCompanionBudgetJournalV2(dispatchJournal) && dispatchJournal.activePhase === 'INITIAL_ADVANCED';
+    let initialGenerations = resumingAdvanced ? 2 : 1;
+    const providerBudgetMs = Date.parse(deadlineAt) - Date.now() - COMPANION_PROVIDER_RESERVE_MS;
+    if (providerBudgetMs <= 0) {
+      if (isCompanionBudgetJournalV2(dispatchJournal)) await this.settleReadPhase(lease, dispatchJournal.activePhase, 'NOT_SENT');
+      await this.finish(lease, 'FAILED', 'PROVIDER_TIMEOUT', 'NOT_SENT');
+      return;
+    }
     try {
-      const remaining = Math.max(1, this.config.turnTimeoutMs - 1);
-      const providerSignal = timeoutSignal(signal, remaining);
+      const providerSignal = timeoutSignal(signal, providerBudgetMs);
       try {
         rawGenerated = imagePart
           ? await this.provider.generateCompanionAnswer(input, providerSignal.signal, imagePart, {
             actorId: lease.ownerId, conversationId: lease.conversationId, turnId: lease.turnId,
             requestId: dispatchJournal.requestId, turnRevision: row.revision,
+            traceId: actor.traceId, deadlineAt,
+            ...(resumingAdvanced ? { phase: 'INITIAL_ADVANCED' as const } : {}),
           })
           : await this.provider.generateCompanionAnswer(input, providerSignal.signal, undefined, {
             actorId: lease.ownerId, conversationId: lease.conversationId, turnId: lease.turnId,
             requestId: dispatchJournal.requestId, turnRevision: row.revision,
+            traceId: actor.traceId, deadlineAt,
+            ...(resumingAdvanced ? { phase: 'INITIAL_ADVANCED' as const } : {}),
           });
       }
       finally { providerSignal.close(); }
@@ -2047,10 +5087,57 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       return;
     }
 
+    const advancedRequest = companionAdvancedRequestSchema.safeParse(rawGenerated);
+    if (advancedRequest.success) {
+      const control = advancedRequest.data;
+      if (resumingAdvanced) {
+        await this.settleReadPhase(lease, 'INITIAL_ADVANCED', control.dispatch.state, control.usage);
+        await this.finish(lease, 'FAILED', 'PROVIDER_RESPONSE_INVALID', control.dispatch.state, undefined, control.usage);
+        return;
+      }
+      if (control.dispatch.state !== 'SENT' || imagePart) {
+        await this.finish(lease, 'UNKNOWN', 'UNKNOWN_OUTCOME', 'UNKNOWN', undefined, control.usage);
+        return;
+      }
+      await this.adoptLegacyReadPhase(lease, dispatchJournal.requestId, serviceBodyHash(input), 'SENT', control.usage);
+      const advancedId = deriveCompanionReadRequestId(lease.ownerId, lease.turnId, 'INITIAL_ADVANCED');
+      if (await this.reserveCompositionGenerationForTurn(lease, { turnId: lease.turnId, requestId: advancedId, phase: 'INITIAL_ADVANCED' }) === null) {
+        await this.finish(lease, 'FAILED', 'QUOTA_EXCEEDED', 'NOT_SENT');
+        return;
+      }
+      const advancedJournal = await this.prepareDispatch(lease, { phase: 'INITIAL_ADVANCED', requestId: advancedId,
+        inputHash: serviceBodyHash({ input, initialRequestId: dispatchJournal.requestId,
+          decision: { kind: control.kind, reason: control.reason } }) });
+      if (!advancedJournal) return;
+      initialGenerations = 2;
+      const remaining = Date.parse(deadlineAt) - Date.now() - COMPANION_PROVIDER_RESERVE_MS;
+      if (remaining <= 0) {
+        await this.settleReadPhase(lease, 'INITIAL_ADVANCED', 'NOT_SENT');
+        await this.finish(lease, 'FAILED', 'PROVIDER_TIMEOUT', 'NOT_SENT');
+        return;
+      }
+      const advancedSignal = timeoutSignal(signal, remaining);
+      try {
+        rawGenerated = await this.provider.generateCompanionAnswer(input, advancedSignal.signal, undefined, {
+          actorId: lease.ownerId, conversationId: lease.conversationId, turnId: lease.turnId,
+          requestId: advancedId, turnRevision: row.revision, phase: 'INITIAL_ADVANCED', traceId: actor.traceId, deadlineAt,
+        });
+      } catch (error) {
+        const failure = providerFailure(error);
+        const state = failure.definitelyNotSent ? 'NOT_SENT' : failure.usage ? 'SENT' : 'UNKNOWN';
+        await this.settleReadPhase(lease, 'INITIAL_ADVANCED', state, failure.usage);
+        await this.finish(lease, state === 'UNKNOWN' ? 'UNKNOWN' : 'FAILED',
+          state === 'UNKNOWN' ? 'UNKNOWN_OUTCOME' : safeProviderFailureReason(error), state, undefined, failure.usage);
+        return;
+      } finally { advancedSignal.close(); }
+    }
+
     const parsedGenerated = companionGenerationResultSchema.safeParse(rawGenerated);
     if (!parsedGenerated.success) {
       const usage = record(rawGenerated) ? providerUsage(rawGenerated.usage) : undefined;
-      if (this.config.mode === 'GEMINI' && usage) {
+      if (record(rawGenerated) && record(rawGenerated.dispatch) && rawGenerated.dispatch.state === 'UNKNOWN') {
+        await this.finish(lease, 'UNKNOWN', 'UNKNOWN_OUTCOME', 'UNKNOWN', undefined, usage);
+      } else if (this.config.mode === 'GEMINI' && usage) {
         await this.finish(lease, 'FAILED', 'PROVIDER_RESPONSE_INVALID', 'SENT', undefined, usage);
       } else if (this.config.mode === 'SCRIPTED') {
         await this.finish(lease, 'FAILED', 'PROVIDER_RESPONSE_INVALID', 'NOT_SENT');
@@ -2060,6 +5147,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       return;
     }
     generated = parsedGenerated.data;
+    if (initialGenerations === 2) await this.settleReadPhase(lease, 'INITIAL_ADVANCED', generated.dispatch.state, generated.usage);
 
     if (generated.dispatch.state === 'NOT_SENT' && this.config.mode !== 'SCRIPTED') {
       await this.finish(lease, 'FAILED', 'UNAVAILABLE', 'NOT_SENT', undefined, generated.usage);
@@ -2077,43 +5165,26 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
         return;
       }
     }
+    const initialReadDecision = companionReadDecisionV1Schema.safeParse(generated.actionDecision);
+    if (initialReadDecision.success && initialReadDecision.data.kind === 'READ') {
+      await this.continueInitialReadDecision(lease, actor, text, input, initialReadDecision.data, generated,
+        row.conversation.profileVersion, row.revision, signal, deadlineAt, undefined, contextRefs ?? [], initialGenerations);
+      return;
+    }
     const actionDecision = companionActionDecisionSchema.parse(generated.actionDecision);
     const destination = actionDecision.kind === 'PREPARE_ROADMAP' ? actionDecision.destination : undefined;
     const invalidAppend = destination?.kind === 'APPEND'
       && (!actionOptions?.ownedRoadmaps.some((roadmap) => roadmap.roadmapId === destination.roadmapId)
         || !actionOptions.publicSkills.some((skill) => skill.skillRoadmapId === destination.skillRoadmapId));
-    if (invalidAppend || actionOptions && destination?.kind === 'CREATE') {
+    const invalidClone = destination?.kind === 'CLONE'
+      && (!actionOptions?.publicRoadmaps?.some((r) => r.roadmapId === destination.sourceRoadmapId));
+    if (invalidAppend || invalidClone || (actionOptions && destination?.kind === 'CREATE' && !actionOptions.publicRoadmaps?.length)) {
       await this.finish(lease, 'FAILED', 'PROVIDER_RESPONSE_INVALID', generated.dispatch.state, undefined, generated.usage);
       return;
     }
     if (actionDecision.kind === 'READ_MY_ROADMAPS') {
-      let ownerResult: { roadmaps: Array<{ id: string; title: string; status: 'ACTIVE' | 'ARCHIVED'; revision: number; itemCount: number; updatedAt: string }> };
-      try {
-        if (!this.contexts) throw operatorError('SOURCE_UNAVAILABLE', 503);
-        const response = await this.contexts.queryUserRoadmaps(actor, signal);
-        ownerResult = z.object({ roadmaps: z.array(z.object({
-          id: z.string().uuid(), title: z.string().min(1).max(200), status: z.enum(['ACTIVE', 'ARCHIVED']),
-          revision: z.number().int().positive(), itemCount: z.number().int().min(0), updatedAt: z.string().datetime({ offset: true }),
-        }).strict()).max(50) }).strict().parse(response);
-      } catch {
-        if (signal.aborted) throw signal.reason;
-        await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', generated.dispatch.state, undefined, generated.usage);
-        return;
-      }
-      const responseText = ownerResult.roadmaps.length
-        ? `Dưới đây là các lộ trình cá nhân hiện có của bạn:\n${ownerResult.roadmaps.map((roadmap) =>
-          `- **${roadmap.title}** · ${roadmap.status === 'ACTIVE' ? 'Đang học' : 'Đã lưu trữ'} · ${roadmap.itemCount} mục học · phiên bản ${roadmap.revision}`,
-        ).join('\n')}`
-        : 'Hiện tại bạn chưa có lộ trình cá nhân nào đang hoạt động trong My Roadmap.';
-      const answer = companionDraftAnswerSchema.parse({ groundingStatus: 'GENERAL', actionDecision,
-        blocks: [{ text: responseText, evidence: 'GENERAL', citationRefs: [] }] });
-      const emptyBundle = companionKnowledgeBundleSchema.parse({ query: text, passages: [], relatedResources: [], retrievalReason: 'NO_MATCH' });
-      try { await this.projectStoredAnswer({ answer, knowledgeBundle: emptyBundle }, signal); }
-      catch {
-        await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', generated.dispatch.state, undefined, generated.usage);
-        return;
-      }
-      await this.finish(lease, 'COMPLETED', undefined, generated.dispatch.state, answer, generated.usage, emptyBundle);
+      await this.continueLegacyRoadmapRead(lease, actor, text, input, generated, row.conversation.profileVersion, row.revision, signal,
+        deadlineAt, contextRefs ?? [], initialGenerations);
       return;
     }
     if (this.config.mode === 'GEMINI' && hasGroundedContent(generated.answer) && bundle.passages.length === 0) {
@@ -2139,17 +5210,75 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private async prepareDispatch(lease: CompanionLease): Promise<CompanionBudgetJournal | undefined> {
+  private async prepareDispatch(lease: CompanionLease, phaseRequest?: { phase: CompanionProviderPhase; requestId: string;
+    inputHash: string; cachedCheckpointHash?: string }): Promise<CompanionBudgetJournal | undefined> {
     return this.prisma.$transaction(async (tx) => {
       await operatorAdmissionLock(tx);
       const turn = await lockCompanionTurn(tx, lease.turnId);
       assertCompanionLease(turn, lease);
       if (this.config.mode !== 'GEMINI' || !this.config.enabled) throw operatorError('UNAVAILABLE', 503);
       const existing = parseBudgetJournal(turn.usageJournal);
-      const journal = existing ?? { requestId: deriveCompanionCapabilityRequestId(lease.ownerId, lease.turnId), phase: 'NOT_SENT' as const };
+      const correlationId = safeCompanionTraceId(record(turn.input) ? turn.input.traceId : undefined, turn.id);
+      if (turn.usageJournal !== null && turn.usageJournal !== undefined && !existing) throw operatorError('INTEGRITY_FAILURE');
+      let journal: CompanionBudgetJournal;
+      if (!phaseRequest) {
+        journal = existing ?? { requestId: deriveCompanionCapabilityRequestId(lease.ownerId, lease.turnId), phase: 'NOT_SENT' };
+      } else {
+        if (!UUID_PATTERN.test(phaseRequest.requestId) || !/^[a-f0-9]{64}$/u.test(phaseRequest.inputHash)
+          || phaseRequest.cachedCheckpointHash !== undefined && (phaseRequest.phase !== 'SYNTHESIZE'
+            || !/^[a-f0-9]{64}$/u.test(phaseRequest.cachedCheckpointHash))) throw operatorError('INVALID_INPUT');
+        const firstRequestIds = new Set([deriveCompanionCapabilityRequestId(lease.ownerId, lease.turnId),
+          deriveCompanionReadRequestId(lease.ownerId, lease.turnId, 'DECIDE')]);
+        const requests: CompanionReadJournalRequest[] = existing && 'version' in existing
+          ? existing.requests.map((request) => ({ ...request, attemptIds: [...request.attemptIds] }))
+          : existing?.phase === 'NOT_SENT'
+            ? [{ phase: 'DECIDE', requestId: existing.requestId, inputHash: phaseRequest.inputHash, dispatchCertainty: 'UNKNOWN',
+              attemptIds: [], reservedUsdMicros: '0', actualUsdMicros: '0', inputTokens: 0, outputTokens: 0 }]
+            : [];
+        const prior = requests.find((request) => request.phase === phaseRequest.phase);
+        if (prior) {
+          if (prior.requestId !== phaseRequest.requestId || prior.inputHash !== phaseRequest.inputHash
+            || prior.dispatchCertainty !== 'NOT_SENT') throw operatorError('UNKNOWN_OUTCOME');
+        } else {
+          const previous = requests.at(-1);
+          const firstSynthesize = !previous && phaseRequest.phase === 'SYNTHESIZE';
+          if (firstSynthesize) {
+            const result = record(turn.result) ? turn.result : undefined;
+            const rawCheckpoint = result?.readCheckpoint;
+            const checkpoint = storedReadCheckpoint(result);
+            if (turn.usageJournal !== null && turn.usageJournal !== undefined
+              || phaseRequest.requestId !== deriveCompanionReadRequestId(lease.ownerId, lease.turnId, 'SYNTHESIZE')
+              || !phaseRequest.cachedCheckpointHash || !record(rawCheckpoint)
+              || serviceBodyHash(rawCheckpoint) !== phaseRequest.cachedCheckpointHash
+              || !checkpoint || !cachedPublicSelectionReady(checkpoint)) throw operatorError('INTEGRITY_FAILURE');
+            const target = await this.lockCompositionTarget(tx, lease);
+            if (!target.linked || !target.composition) throw operatorError('INTEGRITY_FAILURE');
+          }
+          const nextAllowed = firstSynthesize || (!previous ? phaseRequest.phase === 'DECIDE'
+            : previous.phase === 'DECIDE' ? ['INITIAL_ADVANCED', 'REFINE'].includes(phaseRequest.phase)
+              : previous.phase === 'INITIAL_ADVANCED' ? ['REFINE', 'SYNTHESIZE'].includes(phaseRequest.phase)
+                : previous.phase === 'REFINE' && phaseRequest.phase === 'SYNTHESIZE');
+          if (requests.length >= 3 || !nextAllowed
+            || requests.some((request) => request.requestId === phaseRequest.requestId)
+            || requests.length === 0 && phaseRequest.phase === 'DECIDE' && !firstRequestIds.has(phaseRequest.requestId)
+            || previous?.dispatchCertainty === 'UNKNOWN'
+            || previous !== undefined && previous.dispatchCertainty !== 'SENT') {
+            throw operatorError('INTEGRITY_FAILURE');
+          }
+          requests.push({ phase: phaseRequest.phase, requestId: phaseRequest.requestId, inputHash: phaseRequest.inputHash,
+            dispatchCertainty: 'UNKNOWN', attemptIds: [], reservedUsdMicros: '0',
+            actualUsdMicros: '0', inputTokens: 0, outputTokens: 0 });
+        }
+        const active = requests.find((request) => request.phase === phaseRequest.phase)!;
+        journal = { version: 2, requestId: active.requestId, phase: journalDispatchState(existing), activePhase: phaseRequest.phase,
+          requests, totals: readJournalTotals(requests), providerMode: this.config.mode };
+        journal.phase = journalDispatchState(journal);
+      }
+      journal = { ...journal, correlationId };
       const updated = await tx.learningCompanionTurn.updateMany({ where: { id: turn.id, writerGeneration: lease.writerGeneration,
         leaseToken: lease.leaseToken, workerSlot: lease.workerSlot, status: 'RUNNING' }, data: {
         usageJournal: operatorJson({ ...journal, providerMode: this.config.mode }),
+        dispatchState: journalDispatchState(journal),
       } });
       if (!updated.count) throw operatorError('STALE_TASK');
       return journal;
@@ -2160,11 +5289,18 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     dispatchState: 'NOT_SENT' | 'SENT' | 'UNKNOWN', answer?: CompanionDraftAnswer, usage?: OperatorUsage,
     knowledgeBundle?: CompanionKnowledgeBundle, truncated = false, practice?: CompanionPracticeResult,
     contextSummary?: Array<{ ref: CompanionContextRef; title: string; providerDisposition: CompanionProviderDisposition }>,
-    answerPurpose?: CompanionTurnView['answerPurpose']) {
-    const current = await this.prisma.learningCompanionTurn.findUnique({ where: { id: lease.turnId }, select: { usageJournal: true } });
+    answerPurpose?: CompanionTurnView['answerPurpose'],
+    pendingIntent?: CompanionPendingIntent, readState?: CompanionReadStoredState) {
+    const current = await this.prisma.learningCompanionTurn.findUnique({ where: { id: lease.turnId }, select: { usageJournal: true, result: true } });
     let journal = parseBudgetJournal(current?.usageJournal);
-    let projection: { attemptIds: string[]; reservedUsdMicros: string; actualUsdMicros: string } | undefined;
-    if (journal && this.provider.getUsageProjection) {
+    let projection: Awaited<ReturnType<NonNullable<CompanionAnswerGenerator['getUsageProjection']>>> | undefined;
+    let reconciledV2: CompanionBudgetJournalV2 | undefined;
+    const journalSnapshotHash = serviceBodyHash(current?.usageJournal ?? null);
+    let settledEvent: { traceId: string; status: CompanionTurnView['status']; dispatchState: CompanionDispatchState; reason?: string } | undefined;
+    if (journal && isCompanionBudgetJournalV2(journal) && this.provider.getUsageProjection) {
+      reconciledV2 = await reconcileCompanionReadJournal(journal as CompanionReadBudgetJournalV2,
+        (requestId) => this.provider.getUsageProjection!(requestId), isStructuredNotFound) as CompanionBudgetJournalV2;
+    } else if (journal && this.provider.getUsageProjection) {
       try { projection = await this.provider.getUsageProjection(journal.requestId); } catch { /* Central usage remains the authority; display projection may be unavailable. */ }
     }
     await this.prisma.$transaction(async (tx) => {
@@ -2172,22 +5308,126 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       const turn = await lockCompanionTurn(tx, lease.turnId);
       if (turn.leaseToken !== lease.leaseToken || turn.writerGeneration !== lease.writerGeneration
         || turn.workerSlot !== lease.workerSlot || turn.status !== 'RUNNING') return;
-      journal = parseBudgetJournal(turn.usageJournal) ?? journal;
-      if (journal) journal = { ...journal, phase: dispatchState,
+      const input = record(turn.input) ? turn.input : {};
+      const correlationId = safeCompanionTraceId(input.traceId ?? parseBudgetJournal(turn.usageJournal)?.correlationId, turn.id);
+      const linkedRef = companionCompositionRefV1Schema.safeParse(input.compositionRef);
+      let linkedOrigin: LearningCompanionTurn | undefined;
+      if (linkedRef.success && linkedRef.data.turnId !== turn.id) {
+        try { linkedOrigin = await lockCompanionTurn(tx, linkedRef.data.turnId); } catch { linkedOrigin = undefined; }
+      }
+      const actualDispatchState = projection?.dispatchCertainty ?? projection?.generateDispatchState ?? dispatchState;
+      const persistedJournal = parseBudgetJournal(turn.usageJournal);
+      journal = persistedJournal ?? journal;
+      if (isCompanionBudgetJournalV2(journal)) {
+        const reconciled = journalSnapshotHash === serviceBodyHash(turn.usageJournal ?? null) && reconciledV2 ? reconciledV2 : journal;
+        const activePhase = reconciled.activePhase;
+        const priorActive = reconciled.requests.find((request) => request.phase === activePhase);
+        const activeState: CompanionDispatchState = actualDispatchState === 'SENT' || priorActive?.dispatchCertainty === 'SENT'
+          ? 'SENT' : priorActive?.dispatchCertainty === 'NOT_SENT' ? 'NOT_SENT' : 'UNKNOWN';
+        const requests = reconciled.requests.map((request) => request.phase !== activePhase ? request : {
+          ...request, dispatchCertainty: activeState,
+          ...(projection ? { attemptIds: [...new Set([...request.attemptIds, ...projection.attemptIds])].slice(0, 8),
+            reservedUsdMicros: BigInt(request.reservedUsdMicros) > BigInt(projection.reservedUsdMicros) ? request.reservedUsdMicros : projection.reservedUsdMicros,
+            actualUsdMicros: BigInt(request.actualUsdMicros) > BigInt(projection.actualUsdMicros) ? request.actualUsdMicros : projection.actualUsdMicros } : {}),
+          ...(usage ? { inputTokens: usage.inputTokens, outputTokens: usage.outputTokens } : {}),
+        });
+        journal = { ...reconciled, phase: journalDispatchState({ ...reconciled, requests }), requests,
+          totals: readJournalTotals(requests) };
+      } else if (journal) journal = { ...journal, phase: actualDispatchState,
         ...(projection ? { attemptIds: projection.attemptIds.slice(0, 8), reservedUsdMicros: projection.reservedUsdMicros,
           actualUsdMicros: projection.actualUsdMicros } : {}) };
+      const aggregateDispatchState = isCompanionBudgetJournalV2(journal) ? journal.phase : actualDispatchState;
+      const actualStatus = aggregateDispatchState === 'UNKNOWN' && status !== 'UNKNOWN' ? 'UNKNOWN' : status;
+      let composition = storedComposition(turn.result);
+      if (composition?.activeStartedAt !== undefined) {
+        composition = settleCompositionActiveSegment(composition) ?? agentCompositionV1Schema.parse({ ...composition,
+          revision: composition.revision + 1, status: 'PARTIAL', activeStartedAt: undefined,
+          budget: { ...composition.budget, activeUsedMs: 120_000 } });
+      }
+      if (composition && actualStatus !== 'UNKNOWN') {
+        if (readState?.readView) {
+          composition = agentCompositionV1Schema.parse({ ...composition, revision: composition.revision + 1,
+            status: 'WAITING_INPUT', displayedSetFingerprint: displayedCompositionFingerprint(readState.readView),
+            steps: composition.steps.map((step) => step.id === 'read' ? { ...step, state: 'COMPLETED',
+              observationRefs: readState.observations.map((observation) => observation.callId).slice(-20),
+              selectedRefs: (readState.selectedRefs ?? []).slice(0, 2) }
+              : step.id === 'choose' ? { ...step, state: 'WAITING_INPUT' } : step) });
+        } else {
+          composition = agentCompositionV1Schema.parse({ ...composition, revision: composition.revision + 1,
+            status: actualStatus === 'COMPLETED' ? 'PARTIAL' : 'FAILED',
+            steps: composition.steps.map((step) => step.id === 'read' ? { ...step, state: 'FAILED' } : step) });
+        }
+      } else if (composition && actualStatus === 'UNKNOWN') {
+        composition = agentCompositionV1Schema.parse({ ...composition, revision: composition.revision + 1, status: 'UNKNOWN',
+          steps: composition.steps.map((step) => step.id === 'read' ? { ...step, state: 'UNKNOWN' } : step) });
+      }
+      let linkedComposition: AgentCompositionV1 | undefined;
+      if (linkedRef.success && linkedOrigin && linkedOrigin.ownerId === lease.ownerId && linkedOrigin.conversationId === lease.conversationId
+        && linkedOrigin.status === 'COMPLETED' && linkedOrigin.payloadExpiresAt > new Date()) {
+        const current = storedComposition(linkedOrigin.result);
+        const stored = storedAnswerEnvelope(linkedOrigin.result);
+        const currentView = stored?.readState?.readView ?? stored?.readView;
+        if (current && current.revision === linkedRef.data.revision && current.status === 'WAITING_INPUT'
+          && !current.selection && current.id === linkedOrigin.id && currentView
+          && current.displayedSetFingerprint === displayedCompositionFingerprint(currentView)) {
+          const settledSegment = current.activeStartedAt === undefined ? current : settleCompositionActiveSegment(current);
+          const exhausted = settledSegment === undefined || current.activeStartedAt !== undefined
+            && settledSegment.budget.activeUsedMs >= 120_000;
+          const settled = settledSegment ?? agentCompositionV1Schema.parse({ ...current,
+            budget: { ...current.budget, activeUsedMs: 120_000 }, activeStartedAt: undefined });
+          const freshReadView = readState?.readView;
+          const displayStillMatches = !freshReadView || current.displayedSetFingerprint === displayedCompositionFingerprint(freshReadView);
+          const nextStatus = actualStatus === 'UNKNOWN' ? 'UNKNOWN'
+            : !displayStillMatches || exhausted ? 'PARTIAL' : 'WAITING_INPUT';
+          linkedComposition = agentCompositionV1Schema.parse({ ...settled, revision: current.revision + 1,
+            activeStartedAt: undefined, status: nextStatus,
+            ...(freshReadView && displayStillMatches ? { displayedSetFingerprint: displayedCompositionFingerprint(freshReadView) } : {}),
+            steps: settled.steps.map((step) => step.id === 'read' ? { ...step,
+              state: actualStatus === 'UNKNOWN' ? 'UNKNOWN' : nextStatus === 'WAITING_INPUT' ? 'COMPLETED' : 'FAILED',
+              ...(freshReadView && displayStillMatches ? { observationRefs: (readState?.observations ?? []).map((item) => item.callId).slice(-20),
+                selectedRefs: (readState?.selectedRefs ?? []).slice(0, 2) } : {}) }
+              : step.id === 'choose' ? { ...step, state: nextStatus === 'WAITING_INPUT' ? 'WAITING_INPUT' : 'FAILED' } : step) });
+          const changedOrigin = await tx.learningCompanionTurn.updateMany({ where: { id: linkedOrigin.id, ownerId: lease.ownerId,
+            conversationId: lease.conversationId, status: 'COMPLETED', revision: linkedOrigin.revision }, data: {
+            result: operatorJson({ ...(record(linkedOrigin.result) ? linkedOrigin.result : {}), composition: linkedComposition }),
+            revision: { increment: 1 },
+          } });
+          if (changedOrigin.count) {
+            await tx.learningCompanionConversation.update({ where: { id: lease.conversationId }, data: { revision: { increment: 1 } } });
+          } else linkedComposition = undefined;
+        }
+      }
+      const recoverableReadFailure = actualStatus === 'FAILED'
+        && ['PROVIDER_RESPONSE_INVALID', 'SOURCE_UNAVAILABLE', 'QUOTA_EXCEEDED', 'UNAVAILABLE', 'PROVIDER_TIMEOUT'].includes(reason ?? '')
+        && checkpointContainsSuccessfulRead(turn.result);
+      const preserveReadCheckpoint = actualStatus === 'UNKNOWN' || recoverableReadFailure;
+      const readCheckpoint = preserveReadCheckpoint && turn.payloadExpiresAt > new Date()
+        ? storedReadCheckpoint(turn.result) : undefined;
+      const persistedResult = preserveReadCheckpoint
+        ? (readCheckpoint ? operatorJson({ readCheckpoint }) : Prisma.DbNull)
+        : practice ? operatorJson({ payloadVersion: 2, practice, reveals: {}, receipts: [], truncated })
+          : answer && knowledgeBundle ? operatorJson({ answer, knowledgeBundle, truncated,
+            ...(readState?.readView ? { readView: readState.readView } : {}), ...(readState ? { readState } : {}),
+            ...(readState?.modelNarrative ? { modelNarrative: readState.modelNarrative } : {}),
+            ...(contextSummary ? { contextSummary } : {}), ...(answerPurpose ? { answerPurpose } : {}),
+            ...(pendingIntent ? { pendingIntent } : {}), ...(composition ? { composition } : {}) })
+            : composition ? operatorJson({ composition }) : Prisma.DbNull;
       const updated = await tx.learningCompanionTurn.updateMany({ where: { id: turn.id, writerGeneration: lease.writerGeneration,
         leaseToken: lease.leaseToken, workerSlot: lease.workerSlot, status: 'RUNNING' }, data: {
-        status, revision: { increment: 1 }, dispatchState,
-        ...(reason ? { reason } : { reason: null }),
-        ...(practice ? {result: operatorJson({payloadVersion: 2, practice, reveals: {}, receipts: [], truncated})}
-          : answer && knowledgeBundle ? { result: operatorJson({ answer, knowledgeBundle, truncated,
-            ...(contextSummary ? { contextSummary } : {}), ...(answerPurpose ? { answerPurpose } : {}) }) } : { result: Prisma.DbNull }),
-        ...(status === 'UNKNOWN' ? { input: Prisma.DbNull, cancelReceipt: Prisma.DbNull } : {}),
+        status: actualStatus, revision: { increment: 1 }, dispatchState: aggregateDispatchState,
+        ...(actualStatus === 'UNKNOWN' ? { reason: 'UNKNOWN_OUTCOME' } : reason ? { reason } : { reason: null }),
+        result: persistedResult,
+        ...(linkedComposition && actualStatus !== 'UNKNOWN' ? { input: operatorJson({ ...input,
+          compositionRef: { turnId: linkedComposition.id, revision: linkedComposition.revision } }) } : {}),
+        ...(actualStatus === 'UNKNOWN' ? { input: Prisma.DbNull, cancelReceipt: Prisma.DbNull } : {}),
         ...(journal ? { usageJournal: operatorJson(journal) } : {}),
         workerSlot: null, leaseUntil: null, leaseToken: { increment: 1 },
       } });
       if (!updated.count) throw operatorError('STALE_TASK');
+      settledEvent = { traceId: correlationId, status: actualStatus, dispatchState: aggregateDispatchState,
+        ...(actualStatus === 'UNKNOWN' ? { reason: 'UNKNOWN_OUTCOME' } : reason ? { reason } : {}) };
     }, { timeout: 15_000 });
+    if (settledEvent) console.info('[CompanionService] Turn settled', { code: 'TURN_SETTLED', turnId: lease.turnId,
+      ...settledEvent });
   }
 }

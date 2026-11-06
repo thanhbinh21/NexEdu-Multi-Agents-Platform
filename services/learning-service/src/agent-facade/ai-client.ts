@@ -1,15 +1,20 @@
 import {
+  serviceBodyHash,
+  type VerifiedUserIntent,
   createServiceAuthHeaders,
   fetchBounded,
+  internalHeaders,
   selectServiceAuthKey,
 } from '@lms/nestjs-common';
+import { AGENT_RUNTIME_ERROR_MESSAGES, agentRuntimeErrorReasonSchema } from '@lms/types';
 
 const AI_CLIENT_TIMEOUT_MS = 15_000;
 const AI_RESPONSE_MAX_BYTES = 512 * 1024;
 
 export class AgentAiClientError extends Error {
   constructor(readonly code: string, readonly statusCode = 503) {
-    super(code);
+    const parsedReason = agentRuntimeErrorReasonSchema.safeParse(code);
+    super(AGENT_RUNTIME_ERROR_MESSAGES[parsedReason.success ? parsedReason.data : 'UNAVAILABLE'].message);
     this.name = 'AgentAiClientError';
   }
 }
@@ -53,6 +58,7 @@ export class AgentAiClient {
     const key = this.serviceKey(input.scope, input.purpose);
     const deadlineAt = Date.now() + (input.timeoutMs ?? AI_CLIENT_TIMEOUT_MS);
     const headers: Record<string, string> = {
+      ...internalHeaders('learning-service', input.actor.traceId),
       ...createServiceAuthHeaders(key, {
         method: input.method,
         path: input.path,
@@ -100,10 +106,13 @@ export class AgentAiClient {
       (envelope as Record<string, unknown>).success === false
     ) {
       const data = (envelope as Record<string, unknown>).data;
-      const reason =
+      const rawReason =
         typeof data === 'object' && data !== null && !Array.isArray(data)
-          ? String((data as Record<string, unknown>).reason || 'UNAVAILABLE')
+          && typeof (data as Record<string, unknown>).reason === 'string'
+          ? (data as Record<string, string>).reason
           : 'UNAVAILABLE';
+      const parsedReason = agentRuntimeErrorReasonSchema.safeParse(rawReason);
+      const reason = parsedReason.success ? parsedReason.data : 'UNAVAILABLE';
       throw new AgentAiClientError(reason, response.status || 503);
     }
 
@@ -119,4 +128,23 @@ export class AgentAiClient {
 
     return (envelope as Record<string, unknown>).data as T;
   }
+}
+
+export function createOwnerUserIntent(actorId: string, taskId: string, requestId: string, purpose: string, path: string, body: unknown): VerifiedUserIntent {
+  const now = Math.floor(Date.now() / 1000);
+  return {
+    keyId: 'learning-facade',
+    issuer: 'learning-service',
+    audience: 'learning-service',
+    method: 'POST',
+    path,
+    body,
+    requestId,
+    purpose,
+    bodyHash: serviceBodyHash(body),
+    issuedAt: now,
+    expiresAt: now + 60,
+    actorId,
+    taskId,
+  };
 }

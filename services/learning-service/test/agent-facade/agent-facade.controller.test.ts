@@ -3,6 +3,8 @@ import {
   LearningCompanionFacadeController,
   LearningOperatorFacadeController,
 } from '../../src/agent-facade/agent-facade.controller.js';
+import { AgentAiClientError } from '../../src/agent-facade/ai-client.js';
+import { PersonalRoadmapError } from '../../src/roadmap/personal-roadmap-command.js';
 
 describe('AgentFacade Controllers (Learning Service)', () => {
   beforeEach(() => {
@@ -62,6 +64,7 @@ describe('AgentFacade Controllers (Learning Service)', () => {
     invalidate: vi.fn(async (_intent, input) => ({ taskId: input.taskId, requestId: input.requestId, action: input.action,
       status: input.action === 'CANCEL' ? 'CANCELLED' : 'INVALIDATED', expectedTaskRevision: input.expectedTaskRevision,
       controlEpoch: input.controlEpoch + 1, replayed: false })),
+    findCloneProposalForTurn: vi.fn(async () => null),
   } as any;
 
   const operatorController = new LearningOperatorFacadeController(dummyAi, dummyOwners);
@@ -80,6 +83,17 @@ describe('AgentFacade Controllers (Learning Service)', () => {
     'x-trace-id': 'trace-1',
   };
 
+  it.each(['NO_CHANGES', 'INTERNAL_STORAGE_ERROR'])('maps owner %s to safe copy while preserving failure status', async code => {
+    dummyOwners.admit.mockRejectedValueOnce(new PersonalRoadmapError(code, 409, 'private database diagnostic'));
+    await expect(operatorController.start({ headers: actorHeaders } as any, mockRes(), {
+      requestId: '22222222-2222-4222-8222-222222222222', kind: 'GOAL_TO_SKILLS', goal: 'Learn SQL',
+      consent: { termsVersion: 'operator-v4', profileVersion: 'public-goal-v2', accepted: true },
+    })).rejects.toMatchObject({ status: 409, response: { code: 409, trace_id: 'trace-1',
+      data: { reason: code === 'NO_CHANGES' ? 'NO_CHANGES' : 'UNAVAILABLE' },
+      message: code === 'NO_CHANGES' ? 'Nội dung đã giống đề xuất. Không cần lưu thay đổi.'
+        : 'Trợ lý đang tạm bận. Bạn có thể thử lại sau hoặc tiếp tục học trên lộ trình.' } });
+  });
+
   it('operator capabilities forwards to AI service', async () => {
     const req = { headers: actorHeaders } as any;
     const res = mockRes();
@@ -92,7 +106,7 @@ describe('AgentFacade Controllers (Learning Service)', () => {
     }));
   });
 
-  it('operator start creates owner admission then forwards to AI service', async () => {
+  it('operator start checks AI availability before Owner admission then forwards to AI service', async () => {
     const req = { headers: actorHeaders } as any;
     const res = mockRes();
     const body = {
@@ -106,6 +120,10 @@ describe('AgentFacade Controllers (Learning Service)', () => {
       },
     };
     await operatorController.start(req, res, body);
+    const preflight = dummyAi.request.mock.calls.findIndex(([call]) => call.path === '/internal/learning-operator/tasks/admission');
+    const admission = dummyOwners.admit.mock.invocationCallOrder[0];
+    expect(preflight).toBeGreaterThanOrEqual(0);
+    expect(dummyAi.request.mock.invocationCallOrder[preflight]).toBeLessThan(admission);
     expect(dummyOwners.admit).toHaveBeenCalledOnce();
     expect(dummyAi.request).toHaveBeenCalledWith(expect.objectContaining({
       path: '/internal/learning-operator/tasks',
@@ -115,6 +133,24 @@ describe('AgentFacade Controllers (Learning Service)', () => {
       }),
     }));
     expect(res.status).toHaveBeenCalledWith(202);
+  });
+
+  it('does not create an Owner admission when AI preflight rejects new work', async () => {
+    dummyAi.request.mockImplementationOnce(async (call: any) => {
+      if (call.path === '/internal/learning-operator/tasks/admission') {
+        throw new AgentAiClientError('UNAVAILABLE', 503);
+      }
+      return { ok: true };
+    });
+    const res = mockRes();
+    const body = {
+      requestId: '11111111-1111-4111-8111-111111111112',
+      kind: 'GOAL_TO_SKILLS',
+      goal: 'Learn Docker',
+      consent: { termsVersion: 'operator-gemini-development-v1', profileVersion: 'part2-gemini-free-v1', accepted: true },
+    };
+    await expect(operatorController.start({ headers: actorHeaders } as any, res, body)).rejects.toMatchObject({ status: 503 });
+    expect(dummyOwners.admit).not.toHaveBeenCalled();
   });
 
   it('operator confirm validates owner grant then forwards to AI service', async () => {
@@ -176,6 +212,22 @@ describe('AgentFacade Controllers (Learning Service)', () => {
     expect(res.status).toHaveBeenCalledWith(202);
   });
 
+  it('admits only the requested edit operations with current consent before starting the task', async () => {
+    const res = mockRes();
+    const body = { requestId: '22222222-2222-4222-8222-222222222222', kind: 'EDIT_OWNED_ROADMAP',
+      operations: ['RENAME_TITLE'], recipe: { mode: 'RENAME_TITLE', planId: '55555555-5555-4555-8555-555555555555',
+        expectedRevision: 1, title: 'Java Backend' },
+      consent: { termsVersion: 'operator-v4', profileVersion: 'public-goal-v2', accepted: true } };
+    await operatorController.start({ headers: actorHeaders } as any, res, body);
+    expect(dummyOwners.admit).toHaveBeenCalledWith(expect.objectContaining({ actorId: actorHeaders['x-user-id'] }),
+      expect.objectContaining({ kind: 'EDIT_OWNED_ROADMAP', operations: ['RENAME_TITLE'],
+        profileVersion: 'public-goal-v2', consent: body.consent }));
+    expect(dummyAi.request).toHaveBeenCalledWith(expect.objectContaining({
+      path: '/internal/learning-operator/tasks/admission', body: { input: body },
+    }));
+    expect(res.status).toHaveBeenCalledWith(202);
+  });
+
   it('companion roadmap action prepares on AI, admits on owner, then binds on AI', async () => {
     const req = { headers: actorHeaders } as any;
     const res = mockRes();
@@ -203,6 +255,28 @@ describe('AgentFacade Controllers (Learning Service)', () => {
     expect(res.status).toHaveBeenCalledWith(202);
   });
 
+  it('routes exact composed CLONE selection without admitting an Operator write', async () => {
+    const res = mockRes();
+    dummyAi.request.mockResolvedValueOnce({ composition: { revision: 2 }, action: {
+      lane: 'NATIVE_CLONE', originatingTurnId: '22222222-2222-4222-8222-222222222222', sourceRoadmapId: 'data-engineering',
+      sourceFingerprint: 'a'.repeat(64),
+    } });
+    const body = {
+      action: 'SELECT_COMPOSED_ACTION', requestId: '33333333-3333-4333-8333-333333333333', expectedRevision: 2,
+      selection: { originTurnId: '22222222-2222-4222-8222-222222222222', expectedTurnRevision: 2,
+        compositionRevision: 1, displayedSetFingerprint: 'a'.repeat(64), ref: { kind: 'PUBLIC_ROADMAP', id: 'data-engineering' } },
+      operation: 'CLONE',
+    };
+    await companionController.roadmapAction('11111111-1111-4111-8111-111111111111', { headers: actorHeaders } as any, res, body);
+    expect(dummyAi.request).toHaveBeenCalledOnce();
+    expect(dummyAi.request).toHaveBeenCalledWith(expect.objectContaining({
+      path: '/internal/learning-companion/conversations/11111111-1111-4111-8111-111111111111/actions/roadmap/select',
+      body, actor: expect.objectContaining({ userId: actorHeaders['x-user-id'] }),
+    }));
+    expect(dummyOwners.admit).not.toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(200);
+  });
+
   it('resumes PREPARED recovery through owner admission and AI binding without replacement', async () => {
     const req = { headers: actorHeaders } as any;
     const res = mockRes();
@@ -218,6 +292,26 @@ describe('AgentFacade Controllers (Learning Service)', () => {
     expect(res.status).toHaveBeenCalledWith(202);
   });
 
+  it('admits a composed Operator preparation before binding its original child', async () => {
+    const prepared = { actorId: actorHeaders['x-user-id'], conversationId: '11111111-1111-4111-8111-111111111111',
+      turnId: '22222222-2222-4222-8222-222222222222', requestId: '33333333-3333-4333-8333-333333333333',
+      taskId: '44444444-4444-4444-8444-444444444444', taskRequestHash: 'a'.repeat(64),
+      consent: { termsVersion: 'terms-v1', profileVersion: 'prof-v1', accepted: true } };
+    dummyAi.request.mockResolvedValueOnce({ composition: { id: prepared.turnId }, action: { lane: 'OPERATOR', prepared } });
+    const res = mockRes();
+    await companionController.roadmapAction(prepared.conversationId, { headers: actorHeaders } as any, res, {
+      action: 'SELECT_COMPOSED_ACTION', requestId: prepared.requestId, expectedRevision: 2,
+      selection: { originTurnId: prepared.turnId, expectedTurnRevision: 2, compositionRevision: 1,
+        displayedSetFingerprint: 'a'.repeat(64), ref: { kind: 'SKILL_ROADMAP', id: 'roadmap.docker' } },
+      operation: 'CREATE', operatorConsent: prepared.consent,
+    });
+    expect(dummyOwners.admit).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ taskId: prepared.taskId,
+      requestHash: prepared.taskRequestHash, kind: 'GOAL_TO_SKILLS' }));
+    expect(dummyAi.request).toHaveBeenLastCalledWith(expect.objectContaining({ path:
+      `/internal/learning-companion/conversations/${prepared.conversationId}/actions/roadmap/bind` }));
+    expect(res.status).toHaveBeenCalledWith(202);
+  });
+
   it('forwards context resolution with trusted actor identity', async () => {
     const res = mockRes();
     const body = { refs: [{ kind: 'SKILL_ROADMAP', id: 'roadmap.sql' }] };
@@ -227,5 +321,58 @@ describe('AgentFacade Controllers (Learning Service)', () => {
       actor: { userId: actorHeaders['x-user-id'], userRole: 'learner', traceId: 'trace-1' },
     }));
     expect(res.status).toHaveBeenCalledWith(200);
+  });
+
+  it('projects native clone pendingAction from the exact Owner by-turn preview', async () => {
+    const conversationId = '11111111-1111-4111-8111-111111111111';
+    const turnId = '22222222-2222-4222-8222-222222222222';
+    const turn = { turnId, sequence: 1, status: 'COMPLETED', revision: 1, createdAt: '2026-11-04T00:00:00.000Z' };
+    const document = { planNote: '', groups: [], placements: [], relations: [], branches: [], choiceSets: [], privateItems: [] };
+    dummyAi.request.mockResolvedValueOnce(turn);
+    dummyOwners.findCloneProposalForTurn.mockResolvedValueOnce({
+      proposalId: '33333333-3333-4333-8333-333333333333', status: 'READY', expiresAt: '2026-11-04T12:00:00.000Z',
+      originatingTurnId: turnId, sourceRoadmapId: 'roadmap.web', sourceFingerprint: 'a'.repeat(64), selectedChoices: {},
+      previewStatus: 'CURRENT', preview: { title: 'Web', document, initialSelectedChoices: {}, previewHash: 'b'.repeat(64) },
+    });
+    const res = mockRes();
+
+    await companionController.getTurn(conversationId, turnId, { headers: actorHeaders } as any, res);
+
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({
+      ...turn,
+      pendingAction: expect.objectContaining({ lane: 'NATIVE_CLONE', operation: 'CLONE', proposalRequestId: turnId,
+        proposalId: '33333333-3333-4333-8333-333333333333', sourceRoadmapId: 'roadmap.web', sourceFingerprint: 'a'.repeat(64),
+        previewHash: 'b'.repeat(64), state: 'WAITING_CONFIRMATION',
+        origin: { conversationId, turnId }, targetRefs: [{ kind: 'PUBLIC_ROADMAP', id: 'roadmap.web', fingerprint: 'a'.repeat(64) }] }),
+    }) }));
+  });
+
+  it('keeps the turn available without implying absence when Owner by-turn lookup is unavailable', async () => {
+    const conversationId = '11111111-1111-4111-8111-111111111111';
+    const turnId = '22222222-2222-4222-8222-222222222222';
+    const turn = { turnId, sequence: 1, status: 'COMPLETED', revision: 1, createdAt: '2026-11-04T00:00:00.000Z' };
+    dummyAi.request.mockResolvedValueOnce(turn);
+    dummyOwners.findCloneProposalForTurn.mockRejectedValueOnce(new Error('private owner failure'));
+    const res = mockRes();
+
+    await companionController.getTurn(conversationId, turnId, { headers: actorHeaders } as any, res);
+
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ data: turn }));
+  });
+
+  it.each([
+    ['CONSENT_STALE', 409, 'Database connection failed to ep-red-resonance', 'CONSENT_STALE', 'Thông tin đồng ý AI đã thay đổi. Vui lòng tải lại trước khi tiếp tục.'],
+    ['INTERNAL_DB_ERROR', 503, 'Database connection failed to ep-red-resonance', 'UNAVAILABLE', 'Trợ lý đang tạm bận. Bạn có thể thử lại sau hoặc tiếp tục học trên lộ trình.'],
+  ])('forwards only safe Agent errors for %s with the original status and trace', async (code, status, message, expectedReason, expectedMessage) => {
+    const error = new AgentAiClientError(code, status);
+    error.message = message;
+    dummyAi.request.mockRejectedValueOnce(error);
+
+    await expect(operatorController.capabilities({ headers: actorHeaders } as any, mockRes()))
+      .rejects.toMatchObject({
+        response: { success: false, code: status, message: expectedMessage, data: { reason: expectedReason }, trace_id: 'trace-1' },
+        status,
+      });
   });
 });

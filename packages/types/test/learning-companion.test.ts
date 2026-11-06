@@ -1,4 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { aiPendingActionV1Schema } from '../src/ai-harness.js';
+import {
+  agentCompositionV1Schema,
+  companionCompositionProgressV1Schema,
+  selectComposedActionV1Schema,
+} from '../src/learning-companion.js';
 import {
   cancelCompanionTurnRequestSchema,
   companionAnswerSchema,
@@ -15,6 +21,7 @@ import {
   companionDraftAnswerSchema,
   companionGenerationInputSchema,
   companionGenerationResultSchema,
+  companionReadViewV1Schema,
   companionKnowledgeBundleSchema,
   companionKnowledgePassageSchema,
   companionPrepareRoadmapToolArgsSchema,
@@ -26,6 +33,11 @@ import {
   createCompanionTurnRequestSchema,
   companionPracticeViewSchema,
   hasValidCompanionAnswerReferences,
+  companionActionDecisionV2Schema,
+  companionActionDecisionSchema,
+  normalizeActionDecision,
+  companionClarifyToolArgsSchema,
+  companionUnsupportedToolArgsSchema,
 } from '../src/learning-companion.js';
 
 const requestId = 'f395a798-da34-4623-801c-6eca4166183c';
@@ -33,6 +45,30 @@ const conversationId = '5748d044-4b56-41c4-b057-63e92dde44ac';
 const turnId = '80ca9a0c-3f03-4e08-aea8-ece79f82ab10';
 
 describe('Learning Companion shared contracts', () => {
+  it('accepts an additive, lane-bound pending action and rejects cross-lane or unverified completion', () => {
+    const base = { version: 1, operation: 'CREATE', origin: { conversationId, turnId }, targetRefs: [],
+      expiresAt: '2026-11-04T12:00:00.000Z', state: 'WAITING_CONFIRMATION' } as const;
+    const operator = { ...base, lane: 'OPERATOR', operationId: requestId, taskId: requestId, taskRevision: 2,
+      proposalRevision: 1, recipeHash: 'a'.repeat(64), effectiveHash: 'b'.repeat(64) };
+    const nativeClone = { ...base, operation: 'CLONE', lane: 'NATIVE_CLONE', proposalId: requestId,
+      proposalRequestId: turnId, sourceRoadmapId: 'roadmap.backend', sourceFingerprint: 'c'.repeat(64) };
+    const legacyTurn = { turnId, sequence: 1, status: 'COMPLETED', revision: 1, createdAt: '2026-10-24T00:00:00.000Z' };
+
+    expect(companionTurnViewSchema.safeParse({ ...legacyTurn, pendingAction: operator }).success).toBe(true);
+    expect(companionTurnViewSchema.safeParse({ ...legacyTurn, pendingAction: nativeClone }).success).toBe(true);
+    expect(companionTurnViewSchema.safeParse({ ...legacyTurn, pendingAction: { ...nativeClone, proposalRequestId: requestId } }).success).toBe(false);
+    expect(companionTurnViewSchema.safeParse({ ...legacyTurn, pendingAction: { ...nativeClone, operation: 'APPEND' } }).success).toBe(false);
+    expect(companionTurnViewSchema.safeParse({ ...legacyTurn, pendingAction: { ...operator, state: 'UNKNOWN',
+      verification: { status: 'VERIFIED', receiptRef: requestId, appliedRevision: 2 } } }).success).toBe(false);
+    expect(companionTurnViewSchema.safeParse({ ...legacyTurn, pendingAction: { ...operator, state: 'COMPLETED',
+      verification: { status: 'VERIFIED', appliedRevision: 2 } } }).success).toBe(false);
+    const edit = { ...operator, operation: 'REMOVE_PLACEMENTS', planId: requestId, expectedRevision: 3,
+      targetRefs: [{ kind: 'MY_ROADMAP', id: requestId, revision: 3 }] };
+    expect(aiPendingActionV1Schema.safeParse(edit).success).toBe(true);
+    expect(aiPendingActionV1Schema.safeParse({ ...edit, targetRefs: [] }).success).toBe(false);
+    expect(aiPendingActionV1Schema.safeParse({ ...edit, expectedRevision: undefined }).success).toBe(false);
+  });
+
   it('carries history truncation and server-verified answer origin without permitting model-owned metadata', () => {
     const result = { answer: { blocks: [{ text: 'A general answer.', evidence: 'GENERAL', citationRefs: [] }], groundingStatus: 'GENERAL' },
       usage: { inputTokens: 100, outputTokens: 20 }, dispatch: { provider: 'gemini', model: 'fixture-model', state: 'SENT' }, truncated: true };
@@ -72,6 +108,18 @@ describe('Learning Companion shared contracts', () => {
     expect(hasValidCompanionAnswerReferences(draft, bundle)).toBe(true);
     expect(companionAnswerSchema.safeParse(answer).success).toBe(true);
     expect(companionAnswerSchema.safeParse({ ...answer, supportingSources: [answer.supportingSources[0], answer.supportingSources[0]] }).success).toBe(false);
+  });
+  it('projects grounded model narrative with its exact cited targets separately from deterministic blocks', () => {
+    const base = { blocks: [{ text: 'Python and Data Engineer share the observed foundation.', evidence: 'GROUNDED', citationRefs: [requestId] }],
+      groundingStatus: 'GROUNDED', supportingSources: [{ kind: 'ROADMAP', sourceId: 'roadmap.python', title: 'Python',
+        href: '/roadmaps/roadmap.python', citationRefs: [requestId] }], relatedResources: [] };
+    const narrative = { blocks: [{ text: 'The model compared the requested sources.', evidence: 'GROUNDED', citationRefs: [requestId] }],
+      targetRefs: [{ kind: 'PUBLIC_ROADMAP', id: 'roadmap.python' }, { kind: 'PUBLIC_ROADMAP', id: 'roadmap.data-engineer' }] };
+
+    expect(companionAnswerSchema.safeParse({ ...base, modelNarrative: narrative }).success).toBe(true);
+    expect(companionAnswerSchema.safeParse({ ...base, modelNarrative: { ...narrative,
+      blocks: [{ text: 'Uncited narrative.', evidence: 'GROUNDED', citationRefs: [] }] } }).success).toBe(false);
+    expect(companionAnswerSchema.safeParse({ ...base, modelNarrative: { ...narrative, targetRefs: [] } }).success).toBe(false);
   });
   it('bounds turn text by Unicode characters and the serialized JSON byte limit', () => {
     const valid = { requestId, expectedRevision: 1, text: '😀'.repeat(4000) };
@@ -349,5 +397,124 @@ describe('Learning Companion shared contracts', () => {
       answer: { groundingStatus: 'GROUNDED', blocks: [{ text: 'SQL retrieves rows.', evidence: 'GROUNDED', citationRefs: [passage.refId] }] },
       usage: { inputTokens: 100, outputTokens: 20 }, dispatch: { provider: 'gemini', model: 'flash-lite', state: 'SENT' },
     }).success).toBe(true);
+  });
+
+  it('preserves the exact displayed READ candidate set and cursor for the next turn', () => {
+    const readView = { version: 1, searchCapability: 'search_owned_roadmaps', queryFingerprint: 'a'.repeat(64),
+      candidates: [{ id: conversationId, type: 'MY_ROADMAP', scope: 'OWNED', title: 'Backend', status: 'ACTIVE',
+        revisionOrFingerprint: 4, matchedItems: [{ itemRef: { kind: 'ITEM', id: 'item.docker' }, title: 'Docker', matchBasis: 'TITLE' }] }],
+      nextCursor: 'opaque-next-page', complete: false };
+    const input = { approvedProfile: { id: 'companion', version: 'profile-v1' }, query: 'Which roadmap has Docker?', messages: [],
+      passages: [], retrievalReason: 'NO_MATCH' as const, readView };
+
+    expect(companionReadViewV1Schema.safeParse(readView).success).toBe(true);
+    expect(companionGenerationInputSchema.safeParse(input).success).toBe(true);
+    expect(companionAnswerSchema.safeParse({ blocks: [{ text: 'Backend', evidence: 'GENERAL', citationRefs: [] }],
+      groundingStatus: 'GENERAL', supportingSources: [], relatedResources: [], readView }).success).toBe(true);
+    expect(companionReadViewV1Schema.safeParse({ ...readView, complete: true }).success).toBe(false);
+    expect(companionReadViewV1Schema.safeParse({ ...readView, candidates: [{ ...readView.candidates[0], id: 'bad-id' }] }).success).toBe(false);
+    expect(companionReadViewV1Schema.safeParse({ ...readView, actorId: 'learner-1' }).success).toBe(false);
+  });
+
+  it('WP1: validates CompanionActionDecisionV2 vocabulary and normalization from legacy', () => {
+    const chat = { kind: 'CHAT' };
+    const read = { kind: 'READ_MY_ROADMAPS', scope: 'ACTIVE' as const };
+    const create = { kind: 'PREPARE_CREATE', goal: 'Học React' };
+    const clone = { kind: 'PREPARE_CLONE', sourceRef: { kind: 'PUBLIC_ROADMAP' as const, id: 'roadmap.backend' } };
+    const append = { kind: 'PREPARE_APPEND', roadmapId: turnId, skillRoadmapId: 'skill.docker' };
+    const clarify = { kind: 'CLARIFY', operation: 'APPEND' as const, unresolvedFields: ['roadmapId'], message: 'Bạn muốn thêm vào lộ trình nào?' };
+    const unsupported = { kind: 'UNSUPPORTED', attemptedOperation: 'UPDATE' as const, message: 'Chưa hỗ trợ đổi tên.' };
+
+    for (const d of [chat, read, create, clone, append, clarify, unsupported]) {
+      expect(companionActionDecisionV2Schema.safeParse(d).success).toBe(true);
+      expect(companionActionDecisionSchema.safeParse(d).success).toBe(true);
+      expect(normalizeActionDecision(d as any)).toEqual(d);
+    }
+
+    // Legacy decisions normalization
+    const legacyCreate = { kind: 'PREPARE_ROADMAP', goal: 'Học Java', destination: { kind: 'CREATE' } };
+    const legacyAppend = { kind: 'PREPARE_ROADMAP', destination: { kind: 'APPEND', roadmapId: turnId, skillRoadmapId: 'skill.docker' } };
+    const legacyClone = { kind: 'PREPARE_ROADMAP', destination: { kind: 'CLONE', sourceRoadmapId: 'roadmap.backend' } };
+
+    expect(companionActionDecisionSchema.safeParse(legacyCreate).success).toBe(true);
+    expect(companionActionDecisionSchema.safeParse(legacyAppend).success).toBe(true);
+    expect(companionActionDecisionSchema.safeParse(legacyClone).success).toBe(true);
+
+    expect(normalizeActionDecision(legacyCreate as any)).toEqual({ kind: 'PREPARE_CREATE', goal: 'Học Java' });
+    expect(normalizeActionDecision(legacyAppend as any)).toEqual({ kind: 'PREPARE_APPEND', roadmapId: turnId, skillRoadmapId: 'skill.docker' });
+    expect(normalizeActionDecision(legacyClone as any)).toEqual({ kind: 'PREPARE_CLONE', sourceRef: { kind: 'PUBLIC_ROADMAP', id: 'roadmap.backend' } });
+
+    // Tool args schemas
+    expect(companionPrepareRoadmapToolArgsSchema.safeParse({ destination: { kind: 'CLONE', sourceRoadmapId: 'roadmap.backend' } }).success).toBe(true);
+    expect(companionClarifyToolArgsSchema.safeParse({ message: 'Lộ trình nào?', operation: 'APPEND' }).success).toBe(true);
+    expect(companionUnsupportedToolArgsSchema.safeParse({ attemptedOperation: 'REMOVE', message: 'Không thể xóa.' }).success).toBe(true);
+  });
+
+  it('accepts a bounded sequential composition and exposes only its safe progress projection', () => {
+    const composition = {
+      version: 1,
+      id: turnId,
+      revision: 2,
+      status: 'WAITING_INPUT',
+      origin: { conversationId, turnId, conversationRevision: 3 },
+      displayedSetFingerprint: 'a'.repeat(64),
+      steps: [
+        { id: 'read', kind: 'READ', state: 'COMPLETED', observationRefs: [requestId], selectedRefs: [] },
+        { id: 'compare', kind: 'CHOOSE', state: 'WAITING_INPUT', dependsOn: 'read', observationRefs: [requestId],
+          selectedRefs: [{ kind: 'SKILL_ROADMAP', id: 'skill.backend' }] },
+      ],
+      budget: { generationSlotsReserved: 2, generationsUsed: 1, countTokensDispatched: 1, generationUnknown: 0,
+        readsUsed: 2, toolsUsed: 2, activeUsedMs: 1_500 },
+      requestRefs: [{ turnId, requestId, phase: 'DECIDE', dispatchState: 'SENT' }],
+      providerUsageRefs: [],
+      providerUsageReconciled: false,
+      readCallIds: [requestId],
+      toolCallIds: [requestId],
+      childUsageRefs: [],
+    };
+
+    expect(agentCompositionV1Schema.safeParse(composition).success).toBe(true);
+    expect(companionCompositionProgressV1Schema.safeParse({
+      version: 1, id: turnId, revision: 2, status: 'WAITING_INPUT',
+      origin: { conversationId, turnId, conversationRevision: 3 },
+      displayedSetFingerprint: 'a'.repeat(64),
+      steps: [{ id: 'read', kind: 'READ', state: 'COMPLETED' },
+        { id: 'compare', kind: 'CHOOSE', state: 'WAITING_INPUT', dependsOn: 'read' }],
+    }).success).toBe(true);
+    expect(companionCompositionProgressV1Schema.safeParse({
+      version: 1, id: turnId, revision: 2, status: 'WAITING_INPUT',
+      origin: { conversationId, turnId, conversationRevision: 3 },
+      steps: [{ id: 'read', kind: 'READ', state: 'COMPLETED' }],
+      providerRequestId: requestId,
+    }).success).toBe(false);
+  });
+
+  it('rejects duplicate or forward-dependent composition steps and counters over the parent ceiling', () => {
+    const base = {
+      version: 1, id: turnId, revision: 1, status: 'RUNNING', origin: { conversationId, turnId, conversationRevision: 2 },
+      steps: [{ id: 'read', kind: 'READ', state: 'RUNNING', observationRefs: [], selectedRefs: [] }],
+      budget: { generationSlotsReserved: 0, generationsUsed: 0, countTokensDispatched: 0, generationUnknown: 0,
+        readsUsed: 0, toolsUsed: 0, activeUsedMs: 0 },
+      requestRefs: [], readCallIds: [], toolCallIds: [], childUsageRefs: [],
+    };
+    expect(agentCompositionV1Schema.safeParse({ ...base, steps: [base.steps[0], base.steps[0]] }).success).toBe(false);
+    expect(agentCompositionV1Schema.safeParse({ ...base, budget: { ...base.budget, toolsUsed: 13 } }).success).toBe(false);
+    expect(agentCompositionV1Schema.safeParse({ ...base, budget: { ...base.budget, generationsUsed: 1,
+      generationSlotsReserved: 0 } }).success).toBe(false);
+  });
+
+  it('requires consent and an exact owned destination for composed Operator handoff', () => {
+    const base = { action: 'SELECT_COMPOSED_ACTION', requestId, expectedRevision: 2,
+      selection: { originTurnId: turnId, expectedTurnRevision: 1, compositionRevision: 2,
+        displayedSetFingerprint: 'a'.repeat(64), ref: { kind: 'SKILL_ROADMAP', id: 'skill.backend' } } };
+    const consent = { termsVersion: 'terms-v1', profileVersion: 'profile-v1', accepted: true } as const;
+
+    expect(selectComposedActionV1Schema.safeParse({ ...base, operation: 'CLONE' }).success).toBe(true);
+    expect(selectComposedActionV1Schema.safeParse({ ...base, operation: 'CREATE', operatorConsent: consent }).success).toBe(true);
+    expect(selectComposedActionV1Schema.safeParse({ ...base, operation: 'CREATE' }).success).toBe(false);
+    expect(selectComposedActionV1Schema.safeParse({ ...base, operation: 'APPEND', operatorConsent: consent,
+      destination: { kind: 'APPEND', planId: conversationId, expectedRevision: 4 } }).success).toBe(true);
+    expect(selectComposedActionV1Schema.safeParse({ ...base, operation: 'APPEND', operatorConsent: consent }).success).toBe(false);
+    expect(selectComposedActionV1Schema.safeParse({ ...base, operation: 'CLONE', selectedRefs: [base.selection.ref] }).success).toBe(false);
   });
 });

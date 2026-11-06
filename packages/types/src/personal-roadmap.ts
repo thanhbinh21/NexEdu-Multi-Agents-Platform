@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import type {
   RoadmapGroup,
   RoadmapImportance,
@@ -130,6 +131,7 @@ export interface PersonalRoadmapPreview {
   initialSelectedChoices: Record<string, string>;
   sourceRoadmapId?: string;
   sourceFingerprint?: string;
+  proposalId?: string;
   warnings: PersonalRoadmapWarning[];
   skillComposition?: CareerSkillComposition;
   unmapped?: { legacyRefKey: string; title: string; legacyPath?: string; resolution: 'UNMAPPED' }[];
@@ -138,7 +140,7 @@ export interface PersonalRoadmapPreview {
 export type PersonalRoadmapPreviewInput =
   | { mode: 'BLANK' }
   | { mode: 'SKILLS'; skills: CareerSkillSelection[] }
-  | { mode: 'CLONE'; sourceRoadmapId: string; selectedChoices?: Record<string, string> }
+  | { mode: 'CLONE'; sourceRoadmapId: string; selectedChoices?: Record<string, string>; originatingTurnId?: string }
   | { mode: 'LEGACY'; source: { kind: 'GOAL_PERSONAL_PATH' | 'KNOWLEDGE_PATH'; id: string } };
 
 export interface PersonalRoadmapCommandAck {
@@ -148,6 +150,69 @@ export interface PersonalRoadmapCommandAck {
   commandId: string;
   replayed: boolean;
 }
+
+export const personalRoadmapCommandAckSchema = z.object({
+  planId: z.string().uuid(),
+  revision: z.number().int().min(1).max(2_147_483_647),
+  progressRevision: z.number().int().min(0).max(2_147_483_647).optional(),
+  commandId: z.string().uuid(),
+  replayed: z.boolean(),
+}).strict();
+
+const cloneProposalBase = {
+  proposalId: z.string().uuid(),
+  expiresAt: z.string().datetime({ offset: true }),
+  originatingTurnId: z.string().uuid().optional(),
+  sourceRoadmapId: z.string().regex(/^(?!__proto__$|constructor$|prototype$)[a-z0-9][a-z0-9._-]{1,119}$/u).optional(),
+  sourceFingerprint: z.string().regex(/^[a-f0-9]{64}$/u).optional(),
+  selectedChoices: z.record(z.string().min(1).max(160), z.string().min(1).max(160)).optional(),
+  previewStatus: z.enum(['CURRENT', 'STALE', 'UNAVAILABLE']).optional(),
+  preview: z.object({
+    title: z.string().min(1).max(200),
+    document: z.object({
+      planNote: z.string(), groups: z.array(z.unknown()), placements: z.array(z.unknown()), relations: z.array(z.unknown()),
+      branches: z.array(z.unknown()), choiceSets: z.array(z.unknown()), privateItems: z.array(z.unknown()),
+      resourceSelections: z.array(z.unknown()).optional(), skillSources: z.array(z.unknown()).optional(), legacyImport: z.unknown().optional(),
+    }).passthrough(),
+    initialSelectedChoices: z.record(z.string().min(1).max(160), z.string().min(1).max(160)),
+    previewHash: z.string().regex(/^[a-f0-9]{64}$/u),
+  }).strict().optional(),
+};
+const cloneProposalReceiptSchema = z.discriminatedUnion('status', [
+  z.object({ status: z.literal('COMMITTED'), ack: personalRoadmapCommandAckSchema }).strict(),
+  z.object({ status: z.literal('UNKNOWN') }).strict(),
+]);
+export const personalRoadmapCloneProposalViewSchema = z.union([
+  z.object({ ...cloneProposalBase, status: z.literal('READY') }).strict(),
+  z.object({ ...cloneProposalBase, status: z.literal('CANCELLED') }).strict(),
+  z.object({ ...cloneProposalBase, status: z.literal('EXPIRED') }).strict(),
+  z.object({ ...cloneProposalBase, status: z.literal('CONFIRMED'), planId: z.string().uuid().optional(), receipt: cloneProposalReceiptSchema,
+    readback: z.object({ kind: z.enum(['COMPLETE', 'APPLIED_THEN_CHANGED', 'UNKNOWN']),
+      committedRevision: z.number().int().positive(), currentRevision: z.number().int().positive().optional() }).strict().optional(),
+  }).strict(),
+]).superRefine((proposal, context) => {
+  if (proposal.status === 'CONFIRMED' && proposal.receipt.status === 'COMMITTED'
+    && (!proposal.planId || proposal.receipt.ack.planId !== proposal.planId)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['receipt', 'ack', 'planId'], message: 'A committed proposal receipt must match its plan' });
+  }
+  if (proposal.status === 'CONFIRMED' && proposal.readback
+    && (proposal.receipt.status !== 'COMMITTED' || proposal.readback.committedRevision !== proposal.receipt.ack.revision
+      || proposal.readback.kind === 'COMPLETE' && proposal.readback.currentRevision !== proposal.receipt.ack.revision)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['readback'], message: 'Readback must match the original committed receipt' });
+  }
+  if (proposal.preview && (proposal.previewStatus !== 'CURRENT' || !proposal.sourceRoadmapId || !proposal.sourceFingerprint
+    || !proposal.originatingTurnId || !proposal.selectedChoices)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['preview'], message: 'A restored preview must retain its complete source binding' });
+  }
+  if (proposal.previewStatus === 'CURRENT' && (!proposal.preview || !proposal.sourceRoadmapId || !proposal.sourceFingerprint
+    || !proposal.originatingTurnId || !proposal.selectedChoices)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['previewStatus'], message: 'A current preview requires its complete source binding' });
+  }
+  if (proposal.previewStatus !== 'CURRENT' && proposal.preview) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['preview'], message: 'Stale or unavailable previews cannot be restored' });
+  }
+});
+export type PersonalRoadmapCloneProposalView = z.infer<typeof personalRoadmapCloneProposalViewSchema>;
 
 export interface PersonalRoadmapListQuery {
   status?: 'ACTIVE' | 'ARCHIVED';
@@ -223,23 +288,29 @@ export type PersonalRoadmapItemView = {
   reason: 'RETIRED' | 'MISSING';
 };
 
-export interface PersonalRoadmapCreateInput {
+interface PersonalRoadmapCreateInputBase {
   commandId: string;
   title: string;
-  mode: 'BLANK' | 'CLONE' | 'LEGACY' | 'SKILLS';
   skills?: CareerSkillSelection[];
   sourceRoadmapId?: string;
   selectedChoices?: Record<string, string>;
   sourceFingerprint?: string;
   expectedMapping?: PersonalRoadmapExpectedMapping;
   composition?: PersonalRoadmapCreateComposition;
-  legacy?: {
-    source: { kind: 'GOAL_PERSONAL_PATH' | 'KNOWLEDGE_PATH'; id: string };
-    mappings: { legacyRefKey: string; canonicalItemId: string }[];
-    includeHistoricalLinks: string[];
-    copyNotes?: boolean;
-  };
 }
+
+type PersonalRoadmapLegacyCreateInput = {
+  source: { kind: 'GOAL_PERSONAL_PATH' | 'KNOWLEDGE_PATH'; id: string };
+  mappings: { legacyRefKey: string; canonicalItemId: string }[];
+  includeHistoricalLinks: string[];
+  copyNotes?: boolean;
+};
+
+export type PersonalRoadmapCreateInput =
+  | (PersonalRoadmapCreateInputBase & { mode: 'BLANK'; proposalId?: never; legacy?: never })
+  | (PersonalRoadmapCreateInputBase & { mode: 'CLONE'; sourceRoadmapId: string; sourceFingerprint: string; proposalId: string; legacy?: never })
+  | (PersonalRoadmapCreateInputBase & { mode: 'LEGACY'; sourceFingerprint: string; legacy: PersonalRoadmapLegacyCreateInput; proposalId?: never })
+  | (PersonalRoadmapCreateInputBase & { mode: 'SKILLS'; sourceFingerprint: string; skills: CareerSkillSelection[]; sourceRoadmapId?: never; selectedChoices?: never; proposalId?: never; expectedMapping?: never; composition?: never; legacy?: never });
 
 export interface PersonalRoadmapCreateCanonicalItem {
   itemId: string;
@@ -268,6 +339,24 @@ export interface PersonalRoadmapSaveInput {
   originRequests?: { placementId: string; roadmapId: string; sourcePlacementId: string }[];
   placementReplacements?: { fromPlacementId: string; toPlacementId: string }[];
   expectedMapping?: PersonalRoadmapExpectedMapping;
+}
+
+export type PersonalRoadmapEditOperationV1 = 'REMOVE_PLACEMENTS' | 'RENAME_TITLE' | 'REORDER_PLACEMENTS';
+export type PersonalRoadmapEditPreviewOperationV1 =
+  | { kind: 'REMOVE_PLACEMENTS'; noOp: false;
+      removedPlacements: { placementId: string; itemId: string; groupId: string; order: number; importance: RoadmapImportance; contextLength: number }[];
+      removedRelations: { id: string; type: 'PREREQUISITE' | 'RECOMMENDED_BEFORE'; fromPlacementId: string; toPlacementId: string }[];
+      removedChoiceCandidates: { choiceSetId: string; candidateId: string }[];
+      archivedResourceSelections: { selectionId: string; placementId: string; resourceId: string }[];
+      orderChanges: { placementId: string; beforeOrder: number; afterOrder: number }[];
+      learningRetention: { contextNotesRetained: number; existingNotesRetained: number; cursorWillBeFiltered: boolean;
+        skippedPlacementsWillBeFiltered: number; selectedChoicesWillBeFiltered: number; globalCanonicalProgressPreserved: true } }
+  | { kind: 'RENAME_TITLE'; noOp: boolean; beforeTitle: string; afterTitle: string }
+  | { kind: 'REORDER_PLACEMENTS'; noOp: boolean; groupId: string;
+      before: { placementId: string; order: number }[]; after: { placementId: string; order: number }[] };
+export interface PersonalRoadmapEditPreviewV1 {
+  kind: 'EDIT_OWNED_ROADMAP'; planId: string; title: string; status: 'ACTIVE'; revision: number;
+  operation: PersonalRoadmapEditPreviewOperationV1;
 }
 
 export interface PersonalRoadmapExpectedMapping {

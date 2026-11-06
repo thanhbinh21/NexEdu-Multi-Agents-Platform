@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { CompanionMarkdown, formatInlineText } from './companion-markdown';
+import { CompanionMarkdown } from './companion-markdown';
 
 describe('CompanionMarkdown (R03 & R08 regressions)', () => {
   it('renders headings 1 through 6 correctly without hanging', () => {
@@ -104,5 +104,12 @@ describe('CompanionMarkdown (R03 & R08 regressions)', () => {
     expect(html).toContain('public class HelloWorld {');
     expect(html).toContain('\n    public static void main(String[] args) {');
     expect(html).not.toContain('java\\npublic class');
+  });
+
+  it('WP4: unescapes literal escaped quotes \\" in prose while preserving code blocks and inline code', () => {
+    const text = 'Giai đoạn \\"Cơ bản Backend\\" bao gồm `String s = "\\"";` và mã nguồn.';
+    const html = renderToStaticMarkup(<CompanionMarkdown text={text} />);
+    expect(html).toContain('Giai đoạn &quot;Cơ bản Backend&quot; bao gồm');
+    expect(html).toContain('String s = &quot;\\&quot;&quot;;');
   });
 });

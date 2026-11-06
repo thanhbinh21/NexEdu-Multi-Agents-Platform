@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   normalizePersonalRoadmapTitle,
+  personalRoadmapCloneProposalViewSchema,
   personalPlacementId,
   personalRoadmapNextPlacement,
   personalRoadmapProgressSummary,
@@ -21,6 +22,36 @@ const blank: PersonalRoadmapDocument = {
 };
 
 describe('personal roadmap shared contract', () => {
+  it('requires a matching native command receipt before a confirmed clone is verifiable', () => {
+    const view = {
+      proposalId: 'f229aa8a-56e8-4493-844c-ce4736133e56',
+      status: 'CONFIRMED',
+      expiresAt: '2026-11-02T12:00:00.000Z',
+      originatingTurnId: 'f159aa8a-56e8-4493-844c-ce4736133e56',
+      planId: '1682db3a-7e53-4b86-b55c-11706c35e9b6',
+      receipt: { status: 'COMMITTED', ack: {
+        planId: '1682db3a-7e53-4b86-b55c-11706c35e9b6', revision: 1,
+        commandId: 'f159aa8a-56e8-4493-844c-ce4736133e56', replayed: false,
+      } },
+    };
+    expect(personalRoadmapCloneProposalViewSchema.safeParse(view).success).toBe(true);
+    expect(personalRoadmapCloneProposalViewSchema.safeParse({ ...view, receipt: { status: 'UNKNOWN' } }).success).toBe(true);
+    expect(personalRoadmapCloneProposalViewSchema.safeParse({ ...view, receipt: { ...view.receipt, ack: { ...view.receipt.ack, planId: 'a7ddfa7a-4f95-4cc0-8b9b-3f06b7b20c9a' } } }).success).toBe(false);
+    expect(personalRoadmapCloneProposalViewSchema.safeParse({ ...view, extra: 'internal' }).success).toBe(false);
+  });
+
+  it('accepts an owner-bound clone preview only while its source is current', () => {
+    const ready = {
+      proposalId: 'f229aa8a-56e8-4493-844c-ce4736133e56', status: 'READY', expiresAt: '2026-11-02T12:00:00.000Z',
+      originatingTurnId: 'f159aa8a-56e8-4493-844c-ce4736133e56', sourceRoadmapId: 'roadmap.web', sourceFingerprint: 'a'.repeat(64),
+      selectedChoices: {}, previewStatus: 'CURRENT', preview: { title: 'Web', document: blank, initialSelectedChoices: {}, previewHash: 'b'.repeat(64) },
+    };
+    expect(personalRoadmapCloneProposalViewSchema.safeParse(ready).success).toBe(true);
+    expect(personalRoadmapCloneProposalViewSchema.safeParse({ ...ready, previewStatus: 'STALE' }).success).toBe(false);
+    expect(personalRoadmapCloneProposalViewSchema.safeParse({ ...ready, previewStatus: 'STALE', preview: undefined }).success).toBe(true);
+    expect(personalRoadmapCloneProposalViewSchema.safeParse({ ...ready, sourceFingerprint: undefined }).success).toBe(false);
+  });
+
   it('validates bounded source-free skill provenance without requiring unsupported learning nodes', () => {
     const document = { ...blank, skillSources: [
       { id: 'skill.sql', label: 'SQL', support: 'FULL_ROADMAP', roadmapId: 'roadmap.sql', itemIds: ['sql', 'sql-transactions'] },

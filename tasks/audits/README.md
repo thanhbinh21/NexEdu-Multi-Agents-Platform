@@ -4,7 +4,7 @@
 
 ## Current work and official documents
 
-Keep the October 18 Admin/My Roadmap plan and unresolved audit/stabilization records; this cleanup does not close their work. Agent 1 uses its [README](../../docs/ai-agent/README.md), [architecture](../../docs/ai-agent/TECHNICAL-ARCHITECTURE.md), [active plan](../../docs/ai-agent/IMPLEMENTATION-PLAN-AGENT-1.md) and [ledger](../../docs/ai-agent/WP00-EXECUTION-LEDGER.md); Gemini integration and qualification limits are unchanged. [ADRs](../../docs/decisions/) and [research charter](../../docs/research/CHARTER.md), protocol and measurement documents retain their authority. The [R1-R7 manual UAT guide](../../docs/testing/R1-R7-MANUAL-PRODUCT-UAT-GUIDE.md) remains in use.
+Keep the October 18 Admin/My Roadmap plan and unresolved audit/stabilization records; this cleanup does not close their work. Agent documentation starts at its [README](../../docs/ai-agent/README.md), [Architecture Standards](../../docs/ai-agent/NEXEDU-AGENT-ARCHITECTURE-STANDARDS.md) and [Development Master Plan](../../docs/ai-agent/NEXEDU-AGENT-AUDIT-AND-DEVELOPMENT-MASTER-PLAN.md). The [historical ledger](../../docs/ai-agent/archive/agent-1/WP00-EXECUTION-LEDGER.md) preserves Gemini integration and qualification limits; G1 remains PARTIAL. [ADRs](../../docs/decisions/) and [research charter](../../docs/research/CHARTER.md), protocol and measurement documents retain their authority. The [R1-R7 manual UAT guide](../../docs/testing/R1-R7-MANUAL-PRODUCT-UAT-GUIDE.md) remains in use.
 
 <a id="r1"></a>
 ## R1-R2: canonical catalog and discovery

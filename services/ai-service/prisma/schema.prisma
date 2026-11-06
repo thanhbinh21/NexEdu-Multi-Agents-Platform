@@ -72,6 +72,7 @@ model LearningOperatorTask {
   kind               String
   status             String   @default("QUEUED")
   taskRevision       Int      @default(1)
+  recoveryRevision   Int      @default(1) @map("recovery_revision")
   writerGeneration   Int      @default(1) @map("writer_generation")
   executionMode      String   @default("OPERATOR")
   evalBatchId        String?
@@ -259,6 +260,7 @@ model AiProviderRequest {
   resultExpiresAt  DateTime? @map("result_expires_at")
   dispatchGeneration Int    @default(1) @map("dispatch_generation")
   legacySourceRef  String?  @map("legacy_source_ref")
+  routingSnapshot Json?    @map("routing_snapshot")
   createdAt        DateTime @default(now()) @map("created_at")
   updatedAt        DateTime @updatedAt @map("updated_at")
   attempts         AiProviderAttempt[]
@@ -322,4 +324,25 @@ model AiRuntimeAuthority {
   updatedAt  DateTime @updatedAt @map("updated_at")
 
   @@map("ai_runtime_authorities")
+}
+
+model AiAgentJobOutbox {
+  id             String   @id @default(uuid())
+  dedupeKey      String   @unique @map("dedupe_key")
+  job            Json
+  traceId        String?  @map("trace_id")
+  causationId    String?  @map("causation_id")
+  status         String   @default("PENDING")
+  retryCount     Int      @default(0) @map("retry_count")
+  nextAttemptAt  DateTime @default(now()) @map("next_attempt_at")
+  claimToken     String?  @map("claim_token")
+  lockedUntil    DateTime? @map("locked_until")
+  publishedAt    DateTime? @map("published_at")
+  lastErrorCode  String?  @map("last_error_code")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  @@index([status, nextAttemptAt])
+  @@index([lockedUntil])
+  @@map("ai_agent_job_outbox")
 }

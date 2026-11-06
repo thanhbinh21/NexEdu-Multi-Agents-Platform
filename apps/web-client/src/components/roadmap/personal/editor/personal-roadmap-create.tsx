@@ -14,7 +14,7 @@ import { usePersonalActorId } from './personal-draft-provider';
 import { usePersonalDraft } from './personal-draft-provider';
 import type { PersonalPendingCommand } from './personal-draft-state';
 import { newPersonalCommandId, personalApi } from '../personal-client';
-import { personalRoadmapConflictSuggestion, suggestOwnerPersonalRoadmapTitle } from '../personal-roadmap-title-suggestion';
+import { classifyPersonalRoadmapFailure, personalRoadmapConflictSuggestion, personalRoadmapCreateErrorMessage, suggestOwnerPersonalRoadmapTitle } from '../personal-roadmap-title-suggestion';
 import { buildPersonalFollowLoginHref, readPersonalFollowChoices, sameSourcePersonalRoadmaps, withPersonalFollowChoices } from '../personal-follow';
 import { useHydrated } from '@/hooks/use-hydrated';
 import { useAppSelector } from '@/lib/redux/hooks';
@@ -97,7 +97,7 @@ function PersonalRoadmapCreatePage({ dataset, sourceId, choiceParams = {}, actor
     }, actorId);
     if (!activeRef.current || actorRef.current !== actorId) return;
     if (previewGeneration.current !== generation) { setBusy(false); return; }
-    if (!result.success || !result.data) setMessage(result.message);
+    if (!result.success || !result.data) setMessage('Không tải được bản xem trước. Hãy thử lại sau.');
     else {
       const data = result.data;
       setPreview(data);
@@ -118,8 +118,12 @@ function PersonalRoadmapCreatePage({ dataset, sourceId, choiceParams = {}, actor
     if (!activeRef.current || actorRef.current !== actor) return;
     if (result.success && result.data?.planId) { draft.setPendingCreate(null); router.replace(`/my-roadmaps/${result.data.planId}`); }
     else {
-      setMessage(result.message);
+      setMessage(personalRoadmapCreateErrorMessage(result));
       setTitleConflictSuggestion(personalRoadmapConflictSuggestion(result));
+      const failure = classifyPersonalRoadmapFailure(result);
+      if (failure.kind === 'PROPOSAL_STALE' || failure.kind === 'SOURCE_CHANGED') {
+        setPreview(null); setPreviewChoices({});
+      }
       if (result.code >= 400 && result.code < 500) draft.setPendingCreate(null);
     }
     setBusy(false);
@@ -130,10 +134,14 @@ function PersonalRoadmapCreatePage({ dataset, sourceId, choiceParams = {}, actor
     if (pendingCreate) { await runCreate(pendingCreate); return; }
     if (anotherPendingCommand) { setMessage('Hãy xử lý yêu cầu đang chờ trong lộ trình trước khi theo dõi roadmap khác.'); return; }
     if (!preview) return;
+    if (preview.mode === 'CLONE' && !preview.proposalId) {
+      setMessage('Chưa xác minh được quyền xác nhận bản xem trước. Hãy tải lại để chuẩn bị lại.');
+      return;
+    }
     setTitleConflictSuggestion(null);
     const finalTitle = customTitle.trim() || preview.title;
     const commandId = newPersonalCommandId();
-    const create: Record<string, unknown> = { commandId, title: finalTitle, mode: 'CLONE', sourceRoadmapId: preview.sourceRoadmapId, sourceFingerprint: preview.sourceFingerprint, ...withPersonalFollowChoices(previewChoices) };
+    const create: Record<string, unknown> = { commandId, title: finalTitle, mode: 'CLONE', sourceRoadmapId: preview.sourceRoadmapId, sourceFingerprint: preview.sourceFingerprint, proposalId: preview.proposalId, ...withPersonalFollowChoices(previewChoices) };
     const command: PersonalPendingCommand = { commandId, method: 'POST', path: '/api/my-roadmaps', body: create };
     draft.setPendingCreate(command);
     await runCreate(command);

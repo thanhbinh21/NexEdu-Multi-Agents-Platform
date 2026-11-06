@@ -605,7 +605,7 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('operator real databa
       locked(); await finishOwner;
     });
     await lockReady;
-    const cleanup = tasks.cleanupExpired(new Date(), 10);
+    const cleanup = tasks.cleanupExpired(new Date(), 10, [owners[0]!]);
     await new Promise(resolve => setTimeout(resolve, 150));
     release(); await ownerCommit; await cleanup;
     const saved = await tasks.get(actor(0), task.id);
@@ -639,17 +639,21 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('operator real databa
   it('expires and releases stale work, purges payloads after working TTL, then purges metadata after retention', async () => {
     const task = await tasks.start(actor(0), { requestId: randomUUID(), kind: 'GOAL_TO_SKILLS', goal: 'Retention fixture',
       consent: { termsVersion: 'terms-v1', profileVersion: 'scripted-v1', accepted: true } });
+    const otherTask = await tasks.start(actor(1), { requestId: randomUUID(), kind: 'GOAL_TO_SKILLS', goal: 'Other owner retention fixture',
+      consent: { termsVersion: 'terms-v1', profileVersion: 'scripted-v1', accepted: true } });
     const old = new Date('2020-01-01T00:00:00.000Z');
     await prisma.learningOperatorTask.update({ where: { id: task.id }, data: { status: 'RUNNING', workerSlot: 1, leaseUntil: new Date(Date.now() + 30_000),
       segmentStartedAt: old, expiresAt: old, workingExpiresAt: old, payload: { privateGoal: 'synthetic only' }, checkpoint: { privateAnswer: 'synthetic only' } } });
-    const cleanup = await tasks.cleanupExpired(new Date(), 10);
+    await prisma.learningOperatorTask.update({ where: { id: otherTask.id }, data: { workingExpiresAt: old, payload: { privateGoal: 'other fixture' } } });
+    const cleanup = await tasks.cleanupExpired(new Date(), 10, [owners[0]!]);
     expect(cleanup).toMatchObject({ expiredTasks: 1, purgedPayloads: 1, releasedSlots: 1, purgedMetadata: 0 });
     const retained = await tasks.get(actor(0), task.id);
     expect(retained.status).toBe('EXPIRED');
     expect(retained.payload).toBeNull();
     expect(retained.checkpoint).toBeNull();
+    expect((await tasks.get(actor(1), otherTask.id)).payload).toEqual({ privateGoal: 'other fixture' });
     await prisma.learningOperatorTask.update({ where: { id: task.id }, data: { metadataExpiresAt: old } });
-    expect(await tasks.cleanupExpired(new Date(), 10)).toMatchObject({ purgedMetadata: 1 });
+    expect(await tasks.cleanupExpired(new Date(), 10, [owners[0]!])).toMatchObject({ purgedMetadata: 1 });
     await expect(tasks.get(actor(0), task.id)).rejects.toMatchObject({ statusCode: 404 });
   });
 
@@ -670,7 +674,7 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('operator real databa
     await prisma.learningOperatorTask.update({ where: { id: task.id }, data: { status: 'PARTIAL', currentOperationId: operationId,
       workingExpiresAt: old, metadataExpiresAt: old } });
 
-    const result = await tasks.cleanupExpired(new Date(), 10);
+    const result = await tasks.cleanupExpired(new Date(), 10, [owners[0]!]);
     expect(result.purgedPayloads).toBe(2);
     expect(result.purgedMetadata).toBe(0);
     expect(await tasks.get(actor(0), task.id)).toBeDefined();
@@ -678,8 +682,8 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('operator real databa
     expect(operation).toMatchObject({ status: 'COMMITTED', proof: { planId: 'plan-fixture' }, planId: 'plan-fixture', payload: null, projection: null });
     expect(await prisma.learningOperatorUsageAttempt.findFirst({ where: { taskId: task.id, status: 'UNKNOWN' } })).toBeDefined();
     await prisma.learningOperatorUsageAttempt.updateMany({ where: { taskId: task.id }, data: { status: 'SETTLED' } });
-    expect((await tasks.cleanupExpired(new Date(), 10)).purgedMetadata).toBe(0);
+    expect((await tasks.cleanupExpired(new Date(), 10, [owners[0]!])).purgedMetadata).toBe(0);
     await prisma.learningOperatorOperation.update({ where: { id: unknownOperationId }, data: { status: 'REJECTED' } });
-    expect((await tasks.cleanupExpired(new Date(), 10)).purgedMetadata).toBe(1);
+    expect((await tasks.cleanupExpired(new Date(), 10, [owners[0]!])).purgedMetadata).toBe(1);
   });
 });

@@ -292,6 +292,9 @@ importers:
       '@lms/env-validator':
         specifier: workspace:*
         version: link:../../packages/env-validator
+      '@lms/kafka-client':
+        specifier: workspace:*
+        version: link:../../packages/kafka-client
       '@lms/nestjs-common':
         specifier: workspace:*
         version: link:../../packages/nestjs-common

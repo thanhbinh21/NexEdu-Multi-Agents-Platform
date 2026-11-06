@@ -14,6 +14,8 @@ import {
 import { z } from 'zod';
 import {
   readTraceId,
+  InternalGuard,
+  InternalScopes,
   ServicePurpose,
   ServiceScopes,
   ServiceTokenGuard,
@@ -22,10 +24,16 @@ import {
 import type { InternalScope } from '@lms/nestjs-common';
 import type { OwnerAdmission } from '@lms/types';
 import type { LearningOperatorTask } from '../generated/prisma/index.js';
-import { AgentRuntimeError } from '../agent/agent-runtime.error.js';
-import { PrismaService } from '../prisma/prisma.service.js';
 import {
-  operatorActorAllowed,
+  AgentRuntimeError,
+  safeAgentErrorMessage,
+  safeAgentErrorReason,
+  safeAgentStatusCode,
+} from '../agent-core/agent-runtime.error.js';
+import { PrismaService } from '../infrastructure/prisma/prisma.service.js';
+import { readCompanionRecoveryLocator } from '../learning-companion/companion-read-journal.js';
+import { agentActorAllowed } from '../agent-core/policies/actor-policy.js';
+import {
   operatorError,
   OperatorTaskService,
   type CompanionTaskBinding,
@@ -56,28 +64,31 @@ function actorFrom(req: OperatorRequest): TaskActor {
 
 function mapError(error: unknown, traceId: string): never {
   if (error instanceof AgentRuntimeError) {
+    const status = error.statusCode ?? safeAgentStatusCode(error.code);
+    const reason = safeAgentErrorReason(error.code);
     throw new HttpException(
       {
         success: false,
-        code: error.statusCode,
-        message: error.message,
-        data: { reason: error.code },
+        code: status,
+        message: safeAgentErrorMessage(reason),
+        data: { reason },
         trace_id: traceId,
       },
-      error.statusCode,
+      status,
     );
   }
   const status = typeof (error as { status?: unknown })?.status === 'number'
     ? ((error as { status: number }).status)
     : HttpStatus.SERVICE_UNAVAILABLE;
-  const reason = typeof (error as { code?: unknown })?.code === 'string'
+  const rawCode = typeof (error as { code?: unknown })?.code === 'string'
     ? ((error as { code: string }).code)
     : 'UNAVAILABLE';
+  const reason = safeAgentErrorReason(rawCode);
   throw new HttpException(
     {
       success: false,
       code: status,
-      message: 'Dịch vụ AI Operator hiện chưa sẵn sàng.',
+      message: safeAgentErrorMessage(reason),
       data: { reason },
       trace_id: traceId,
     },
@@ -86,7 +97,8 @@ function mapError(error: unknown, traceId: string): never {
 }
 
 @Controller('internal/learning-operator')
-@UseGuards(ServiceTokenGuard)
+@UseGuards(ServiceTokenGuard, InternalGuard)
+@InternalScopes('ai:operator:use')
 export class OperatorController {
   constructor(
     private readonly prisma: PrismaService,
@@ -106,16 +118,42 @@ export class OperatorController {
       : undefined;
     const policy = this.tasks.policy;
     const payload = record(task.payload) ? task.payload : {};
+    const checkpoint = record(task.checkpoint) ? task.checkpoint : {};
+    const pendingRequestId = typeof checkpoint.pendingAiRequestId === 'string' ? checkpoint.pendingAiRequestId : undefined;
+    const attempt = await this.prisma.learningOperatorUsageAttempt.findFirst({ where: { taskId: id },
+      orderBy: { attemptNumber: 'desc' }, select: { requestId: true, status: true, outcome: true,
+        reservedUsdMicros: true, actualUsdMicros: true } });
+    const requestId = pendingRequestId ?? attempt?.requestId;
+    const currentAttempt = pendingRequestId && attempt?.requestId !== pendingRequestId ? undefined : attempt;
+    const certainty = pendingRequestId && !currentAttempt ? 'UNKNOWN'
+      : currentAttempt?.status === 'SETTLED' ? 'SENT'
+        : currentAttempt?.status === 'FAILED' && currentAttempt.outcome === 'CENTRAL_REQUEST_FAILED'
+          && currentAttempt.reservedUsdMicros === 0n && (currentAttempt.actualUsdMicros === null || currentAttempt.actualUsdMicros === 0n)
+          ? 'NOT_SENT' : currentAttempt ? 'UNKNOWN' : 'NOT_SENT';
     const fixture =
       typeof payload.goal === 'string' &&
       policy.fixtureTextHashes?.includes(serviceBodyHash(payload.goal));
     const evaluation =
       policy.evaluationProfile && task.evalBatchId === policy.evaluationProfile.batchId;
+    const linkedTurn = op && task.ownerId === actor.userId
+      ? await this.prisma.learningCompanionTurn.findFirst({ where: {
+          ownerId: actor.userId, conversation: { ownerId: actor.userId },
+          input: { path: ['actionBinding', 'taskId'], equals: task.id },
+        }, select: { id: true, conversationId: true, ownerId: true, input: true } })
+      : null;
+    const linkedInput = record(linkedTurn?.input) ? linkedTurn.input : undefined;
+    const binding = record(linkedInput?.actionBinding) ? linkedInput.actionBinding : undefined;
+    const origin = linkedTurn?.ownerId === actor.userId && linkedInput?.kind === 'ACTION_HANDOFF'
+      && binding?.phase === 'BOUND' && binding.taskId === task.id && binding.operatorRequestId === task.requestId
+      && (binding.taskRequestHash === undefined || binding.taskRequestHash === task.requestHash)
+      ? { conversationId: linkedTurn.conversationId, turnId: linkedTurn.id } : undefined;
     return operatorTaskView(
       task,
       op,
       readback,
-      Boolean(policy.enabled && operatorActorAllowed(policy, actor.userId) && (fixture || evaluation)),
+      Boolean(policy.enabled && agentActorAllowed(policy, actor.userId) && (fixture || evaluation)),
+      { ...(requestId ? { requestId } : {}), certainty },
+      origin,
     );
   }
 
@@ -139,7 +177,7 @@ export class OperatorController {
       code: HttpStatus.OK,
       message: 'Operator capabilities loaded',
       data: {
-        enabled: policy.enabled && operatorActorAllowed(policy, actor.userId) && evaluationAllowed && modeReady,
+        enabled: policy.enabled && agentActorAllowed(policy, actor.userId) && evaluationAllowed && modeReady,
         allowApply: policy.allowApply,
         providerEnabled: policy.providerEnabled ?? false,
         provider: policy.provider?.id ?? 'disabled',
@@ -185,6 +223,20 @@ export class OperatorController {
         data,
         trace_id: actor.traceId,
       };
+    } catch (error) {
+      return mapError(error, actor.traceId);
+    }
+  }
+
+  @Post('tasks/admission')
+  @Header('Cache-Control', 'private, no-store')
+  @ServiceScopes('ai:operator:use' as InternalScope)
+  @ServicePurpose('ai:operator:use')
+  async assertStartAvailable(@Req() req: OperatorRequest, @Body() body: unknown) {
+    const actor = actorFrom(req);
+    try {
+      await this.tasks.assertStartAvailable(actor, record(body) ? body.input : undefined);
+      return { success: true, code: HttpStatus.OK, message: 'Operator admission available', data: { available: true }, trace_id: actor.traceId };
     } catch (error) {
       return mapError(error, actor.traceId);
     }
@@ -252,12 +304,20 @@ export class OperatorController {
         where: { id: task.currentOperationId, taskId: id, ownerId: actor.userId },
         select: { id: true, proposalRevision: true, status: true },
       }) : null;
+      const child = record(controls.compositionChild) ? controls.compositionChild : undefined;
+      const parent = child && typeof child.parentTurnId === 'string' ? await this.prisma.learningCompanionTurn.findFirst({
+        where: { id: child.parentTurnId, ownerId: actor.userId }, select: { id: true, conversationId: true, usageJournal: true },
+      }) : null;
+      const locator = parent ? readCompanionRecoveryLocator(parent.usageJournal) : undefined;
+      const compositionBinding = parent && locator?.originTurnId === parent.id && locator.childTaskId === task.id
+        ? { parentTurnId: parent.id, conversationId: parent.conversationId } : undefined;
       return {
         success: true,
         code: HttpStatus.OK,
         message: 'Operator control context loaded',
         data: { taskId: task.id, revision: task.taskRevision, status: task.status, ownerControlEpoch,
-          operationId: operation?.id ?? null, proposalRevision: operation?.proposalRevision ?? null, operationStatus: operation?.status ?? null },
+          operationId: operation?.id ?? null, proposalRevision: operation?.proposalRevision ?? null, operationStatus: operation?.status ?? null,
+          ...(compositionBinding ? { compositionBinding } : {}) },
         trace_id: actor.traceId,
       };
     } catch (error) {
@@ -318,7 +378,7 @@ export class OperatorController {
     const actor = actorFrom(req);
     try {
       const result = await this.tasks.recover(actor, taskId, body, (opId) =>
-        this.boundary.verify(actor, taskId, opId),
+        this.boundary.reconcile(actor, taskId, opId),
       );
       const data = await this.project(actor, result.task);
       return {

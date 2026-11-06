@@ -1,5 +1,5 @@
 import { Module } from '@nestjs/common';
-import { ServiceTokenGuard } from '@lms/nestjs-common';
+import { InternalGuard, ServiceTokenGuard } from '@lms/nestjs-common';
 import { AiProviderClient } from '@lms/nestjs-common';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { PersonalRoadmapService } from '../roadmap/personal-roadmap.service.js';
@@ -15,7 +15,7 @@ import { loadAgentOwnerPolicy } from './agent-owner.policy.js';
 @Module({
   imports: [RoadmapProgressModule],
   controllers: [AgentOwnerController],
-  providers: [ServiceTokenGuard,
+  providers: [InternalGuard, ServiceTokenGuard,
     { provide: CompanionContextResolver, inject: [PrismaService, PersonalRoadmapService],
       useFactory: (prisma: PrismaService, owner: PersonalRoadmapService) => new CompanionContextResolver({
         roadmaps: owner, catalog: getPublicRoadmapCatalog, publicItem: getPublicRoadmapItem,

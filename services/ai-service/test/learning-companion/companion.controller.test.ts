@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { companionCapabilitiesSchema } from '@lms/types';
 import { CompanionController } from '../../src/learning-companion/companion.controller.js';
-import { AgentRuntimeError } from '../../src/agent/agent-runtime.error.js';
+import { AgentRuntimeError } from '../../src/agent-core/agent-runtime.error.js';
 
 describe('CompanionController (AI Service)', () => {
   const capabilities = {
@@ -28,6 +28,7 @@ describe('CompanionController (AI Service)', () => {
     getTurn: vi.fn(async () => ({ id: 'turn-1', status: 'COMPLETED' })),
     cancelTurn: vi.fn(async () => ({ id: 'turn-1', status: 'CANCELLED' })),
     prepareRoadmapAction: vi.fn(async () => ({ taskId: 'task-1', requestId: 'req-1' })),
+    selectComposedAction: vi.fn(async () => ({ action: { lane: 'NATIVE_CLONE', sourceRoadmapId: 'data-engineering' } })),
     bindAdmittedRoadmapAction: vi.fn(async () => ({ taskId: 'task-1', accepted: true })),
     recoverRoadmapAction: vi.fn(async () => ({ taskId: 'task-1', recovered: true })),
     revealCompanionPractice: vi.fn(async () => ({ revealed: true })),
@@ -35,6 +36,18 @@ describe('CompanionController (AI Service)', () => {
   } as any;
 
   const controller = new CompanionController(dummyCompanion);
+
+  it('validates exact composition selection and forwards only the authenticated actor', async () => {
+    const body = { action: 'SELECT_COMPOSED_ACTION', requestId: '33333333-3333-4333-8333-333333333333', expectedRevision: 2,
+      selection: { originTurnId: '22222222-2222-4222-8222-222222222222', expectedTurnRevision: 2,
+        compositionRevision: 1, displayedSetFingerprint: 'a'.repeat(64), ref: { kind: 'PUBLIC_ROADMAP', id: 'data-engineering' } },
+      operation: 'CLONE' };
+    const response = await controller.selectComposedAction('11111111-1111-4111-8111-111111111111',
+      { headers: { 'x-user-id': 'learner-1', 'x-user-role': 'learner', 'x-trace-id': 'trace-1' } }, body);
+    expect(response.code).toBe(200);
+    expect(dummyCompanion.selectComposedAction).toHaveBeenCalledWith(
+      { userId: 'learner-1', userRole: 'learner', traceId: 'trace-1' }, '11111111-1111-4111-8111-111111111111', body);
+  });
 
   it('resolves local context using the authenticated actor and validated references', async () => {
     const req = { headers: { 'x-user-id': 'learner-1', 'x-user-role': 'learner', 'x-trace-id': 'trace-1' } };
@@ -114,10 +127,65 @@ describe('CompanionController (AI Service)', () => {
         response: {
           success: false,
           code: 404,
+          message: 'Không tìm thấy thông tin được yêu cầu.',
           data: { reason: 'NOT_FOUND' },
           trace_id: 'trace-1',
         },
         status: 404,
+      });
+  });
+
+  it('redacts unknown AgentRuntimeError codes while preserving their failure status', async () => {
+    const failingCompanion = {
+      ...dummyCompanion,
+      getConversation: vi.fn(async () => {
+        throw new AgentRuntimeError('INTERNAL_DB_ERROR', 503);
+      }),
+    };
+    const failingController = new CompanionController(failingCompanion);
+    const req = { headers: { 'x-user-id': 'learner-1', 'x-user-role': 'learner', 'x-trace-id': 'trace-1' } } as any;
+
+    await expect(failingController.getConversation('conv-1', req))
+      .rejects.toMatchObject({
+        response: {
+          success: false,
+          code: 503,
+          message: 'Trợ lý đang tạm bận. Bạn có thể thử lại sau hoặc tiếp tục học trên lộ trình.',
+          data: { reason: 'UNAVAILABLE' },
+          trace_id: 'trace-1',
+        },
+        status: 503,
+      });
+  });
+
+  it('maps unknown errors to safe fallback without leaking architecture names or raw error codes', async () => {
+    const failingCompanion = {
+      ...dummyCompanion,
+      getConversation: vi.fn(async () => {
+        const error = new Error('Database connection failed to ep-red-resonance');
+        (error as any).code = 'toString';
+        throw error;
+      }),
+    };
+    const failingController = new CompanionController(failingCompanion);
+    const req = {
+      headers: {
+        'x-user-id': 'learner-1',
+        'x-user-role': 'learner',
+        'x-trace-id': 'trace-1',
+      },
+    } as any;
+
+    await expect(failingController.getConversation('conv-1', req))
+      .rejects.toMatchObject({
+        response: {
+          success: false,
+          code: 503,
+          message: 'Trợ lý đang tạm bận. Bạn có thể thử lại sau hoặc tiếp tục học trên lộ trình.',
+          data: { reason: 'UNAVAILABLE' },
+          trace_id: 'trace-1',
+        },
+        status: 503,
       });
   });
 });

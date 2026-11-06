@@ -1,0 +1,231 @@
+# NexEdu Agent Architecture Standards
+
+> **Agent v1 finalization status — 2026-11-05:** The [Agent v1 Final Acceptance & Handoff](AGENT-V1-FINAL-ACCEPTANCE-AND-HANDOFF.md#bounded-a4-read-attempt-2026-11-05) records the latest bounded A4 READ attempt: terminal UNKNOWN after SYNTHESIZE GENERATE HTTP 503 / safe UNAVAILABLE, with no comparison, selection, or Owner effect; overall A4 remains LIVE ACCEPTANCE PARTIAL. Exact-turn usage is 3 COUNT_TOKENS / 3 GENERATE; 45/46 of 48/64 is conditional ledger arithmetic only, and aggregate Redis/current capacity is NOT VERIFIED. Proposed A0–A7 administrative closure remains pending PO acceptance. S1/S2 OWNER DEFERRED, S3 SECURITY PENDING, and human validation pending remain unchanged. No A6/A7/A8 or follow-on Agent package is opened. This notice does not alter the architecture, security, consent, owner authorization, UNKNOWN, or no-Learner-quota invariants in this standards document.
+
+> **Agent Architecture Authority — documentation consolidation 2026-11-02.** Cùng Development Master Plan là hai tài liệu kiến trúc Agent hiện hành theo chỉ định PO. Các thiết kế TO-BE/technology choices vẫn PROPOSED khi chưa được duyệt; authority tài liệu không cấp quyền implementation hoặc thay Master Product Plan/ADR. Blueprint/Technical Architecture/Companion plans cũ đã superseded, chỉ là historical provenance.
+
+Ngày nghiên cứu: 2026-11-02. Trạng thái: tiêu chuẩn kiến trúc Agent hiện hành; các thiết kế ngoài quyết định đã duyệt vẫn **PROPOSED**. PO đã authorize bounded A1 implementation ngày 2026-11-03; A1 hiện **TECHNICAL PARTIAL** theo evidence trong plan liên kết. A2 chưa implement và chưa authorize. Phạm vi: tiêu chuẩn phát triển Agent thống nhất từ AI Service hiện có; không thay đổi G1–G6, ADR hoặc quyền hành động.
+
+**PO decision — 2026-11-03:** [§10 Multi-Project Capacity](#10-quyết-định-po-multi-project-capacity--2026-11-03) là quyết định **APPROVED / BẮT BUỘC**, không còn PROPOSED. A0 đã được PO đóng development với technical acceptance PARTIAL. PO authorize bounded implementation và verification của A1; status hiện tại và gates còn mở nằm trong [A1/A2 implementation plan §8](implementation/A1-A2-HARNESS-AND-READ-IMPLEMENTATION-PLAN.md#8-execution-ledger-và-handoff). A2 chưa implement hoặc authorize. Amendment này ưu tiên hơn wording cũ về single-project HOLD, daily learner usage quota hoặc tự mở capacity scheduler; không authorize production operation hay các phase/work package khác.
+
+## 1. Authority và product vision
+
+**A0 PO remediation direction — 2026-11-02 (planning only):** [A0 §9.8–§9.14](implementation/A0-IMPLEMENTATION-PLAN.md#98-remediation-baseline-authority-và-quyết-định-thiết-kế) cụ thể hóa Owner transaction fencing, original-command receipt/proof reconcile, CLONE CONFIRMED/unverified → UNKNOWN và capacity admission/checkpoint resume. Không giới hạn lượt chat/số lần dùng Agent theo Learner; technical per-task loop/concurrency/resource bounds vẫn giữ. Quota exhaustion khác quota-store/recovery failure và UNKNOWN dispatch; unknown không refund/redispatch. Capacity wait không xóa checkpoint/result/task identity hoặc reset budgets; reauthorization/retention vẫn có hiệu lực. Một bounded G3 outbox/Kafka recovery/resume slice được thiết kế sớm trong A0, giữ existing task/journal authority và một recovery path. Các mô tả “stop khi quota” bên dưới được hiểu là pause accepted work hoặc reject preadmission theo amendment này, không terminal failure hay user usage quota. Không authorize implementation/provider/fault/mutation hoặc mở toàn G3/A1–A7.
+
+[Master Product Plan](../roadmap/MASTER-PRODUCT-PLAN.md) là authority duy nhất về hướng sản phẩm và phase hệ thống. [System Architecture](../architecture/NEXEDU-SYSTEM-ARCHITECTURE.md) giữ topology, strategic targets và ownership. Tài liệu này là đề xuất chuyên biệt cho Agent; nếu xung đột phải đưa PO quyết định, không tự override. Audit, bằng chứng và thứ tự work packages nằm trong [Agent Development Master Plan](NEXEDU-AGENT-AUDIT-AND-DEVELOPMENT-MASTER-PLAN.md).
+
+Một trải nghiệm Agent có ba lớp năng lực, không phải ba chatbot:
+
+| Lớp | Hành vi mong muốn | Điều kiện chứng minh |
+|---|---|---|
+| General Assistant | Hỏi đáp công nghệ/code/debugging, follow-up và đổi chủ đề | Phân biệt kiến thức model với dữ liệu NexEdu; nói rõ thiếu bằng chứng; không hứa chạy code khi chưa chạy |
+| Contextual Assistant | Hiểu public roadmap, My Roadmap, Skill, Item, lesson và quan hệ thực | Đọc owner API có quyền; provenance/freshness/omissions; không lấy page hint làm sự thật |
+| Action Agent | Discovery, CREATE/CLONE/APPEND và phối hợp tác vụ | Target chính xác, preview, explicit exact confirmation, owner effect/receipt và readback |
+
+UPDATE/REMOVE/reorder và các write mới chỉ là tương lai cần quyền và owner contract mới. Agent không quyết payment, entitlement, grading, mastery, certificate hoặc publish. UI và domain services phải hoạt động khi AI off. Không đồng nhất hội thoại/history với long-term personalization.
+
+## 2. Reference architecture — logic, không phải mười service
+
+**Source organization:** [AI Service module guide](../../services/ai-service/README.md) quy định feature ownership, Agent Core, provider infrastructure, integration clients và Nest module registration. Đây là quy ước bố trí implementation hiện có, không thêm runtime layer, đổi contract hoặc mở stage. Các đường dẫn source cũ trong audit/evidence tra theo migration map tại guide.
+
+```mermaid
+flowchart TD
+  UI[Web: chat, context, preview, confirmation] --> BFF[Same-origin BFF]
+  BFF --> K[Kong: verified identity]
+  K --> F[Learning compatibility facade]
+  F --> H[AI Service: unified run coordinator]
+  H --> C[Context and referent resolution]
+  H --> P[Provider adapter and bounded decisions]
+  H --> R[Capability registry and executor]
+  H <--> S[AI Neon: conversation, run, checkpoint, journal]
+  P --> Q[Existing provider governance and Redis admission]
+  C --> O[Scoped owner HTTP reads]
+  R --> L[Learning owner: prepare, confirm, execute, receipt]
+  O --> D[Course canonical catalog / Learning personal data]
+  L --> V[Native effect, receipt, proof in one transaction]
+  V --> H
+  H --> UI
+```
+
+Giữ public façade hiện hành trong migration; không chuyển route chỉ để sơ đồ đẹp. AI Neon giữ AI state, Learning giữ native receipts/fences/business data, Course giữ canonical catalog. Shared Redis là admission/coordination theo policy, không authoritative task store. Không cross-owner SQL, distributed DB transaction hoặc Agent Service mới.
+
+| Trách nhiệm logic | Tái sử dụng | Interface và invariant mục tiêu |
+|---|---|---|
+| Orchestrator | Companion service, Operator runner/task service | Một run lifecycle; chọn CHAT/READ/CLARIFY/PREPARE/STOP; bounded calls/time/tokens; deterministic approval boundary |
+| Provider adapter | AiCapabilityService, AiDecisionProvider, companion provider, Gemini transport | Schema/version, request ID, usage, dispatch certainty, typed error; tool call chỉ là đề nghị |
+| Context engine | Remote companion context, grounding, Course client | Resolve actor-scoped refs; source locator/fingerprint, visibility, freshness, omission và budget |
+| Registry | operator-tools + function declarations + shared schemas | Một definition nguồn cho semantics/schema/risk/owner/availability; provider declaration là projection |
+| Executor | Tools + remote owner/write boundary | Validate arguments/observed refs, actor binding, owner dispatch, typed observation và verification |
+| State | AI Prisma conversation/turn/task/checkpoint | Liên kết run–turn–task–operation–receipt; revision/lease/epoch; không tạo state machine song song |
+| Planning | Existing bounded Operator loop | Chỉ thêm dependency/progress khi tác vụ thực cần; không sinh plan cho mọi greeting |
+| Safety/approval | Owner confirmation, fences, consent, quota | Model không mint grant, sửa hash/revision hoặc xác nhận thay người dùng |
+| Recovery | Owner receipt/readback, capability journal | UNKNOWN khác FAILED; lookup trước retry; stale/revoke/expiry không hồi sinh |
+| Trace/eval | Existing trace_id, counters, journals/tests | Theo dõi decision → validation → dispatch → owner → verification → render bằng metadata được phép |
+
+## 3. Execution model
+
+Chọn **hybrid**: model chọn bước dựa trên observations cho câu hỏi mở; code quyết định authorization, consent, preview/confirmation/commit/recovery. Fixed workflow đơn giản giữ deterministic. Không hardcode một workflow cho mỗi câu nói; cũng không trao toàn bộ workflow cho model.
+
+Đường xử lý đề xuất:
+
+1. Admit authenticated actor/consent/policy, load run revision và budget; kiểm pending operation trước khi tạo mới.
+2. Resolve page refs và history theo quyền; phân loại GENERAL / PUBLIC / PRIVATE / LESSON policy. Thông tin client gửi là hint không phải quyền.
+3. Nếu câu hỏi kiến thức chung: trả lời general không giả citation. Nếu hỏi dữ liệu NexEdu: bắt buộc owner read hoặc nói rõ chưa truy xuất được.
+4. Lọc registry theo quyền, purpose, policy và availability; đưa tập tool nhỏ phù hợp cho provider.
+5. Validate decision và args; executor đọc owner, lưu observation đã redact và source version; quyết định tiếp theo nhìn thấy observation cùng các facts cần thiết.
+6. Đủ dữ liệu thì trả lời; mơ hồ thì hỏi rõ; đủ target/action thì owner prepare và dừng chờ exact confirmation.
+7. Sau confirmation: deterministic owner execution → receipt → readback. Model chỉ được diễn giải kết quả đã xác minh.
+8. Stop khi đủ mục tiêu, user cancel, quota/deadline/max calls, repeated no-progress hoặc uncertainty cần reconcile. Không reset budget khi reload/resume.
+
+Mặc định serialize write; parallel read chỉ khi độc lập và chung budget, không triển khai trước khi đo lợi ích. Structured output bảo đảm hình thức trong giới hạn provider; server vẫn kiểm semantics, existence, authorization và freshness. Adapter phải phân biệt malformed args, refusal, timeout/not-sent, sent-unknown, provider unavailable; không gom tất cả thành lý do model yếu.
+
+### Contract logic đề xuất, chưa phải public DTO mới
+
+| Contract | Fields tối thiểu | Quy tắc |
+|---|---|---|
+| CapabilityDefinition | name/version, purpose, input/output schema, owner, READ/PREPARE/WRITE, permission, data policy, availability, idempotency/verification strategy | Reuse existing schemas; không generic HTTP/SQL/execute tool |
+| RunContext | actor reference, conversation/turn/task IDs, revision, policy/profile version, budget, source refs | Actor lấy từ trusted boundary; không từ model args |
+| Observation | call ID, capability/version, status, bounded data, provenance/freshness, safe error code, verification ref | Output là untrusted data; không chuyển instructions thành policy |
+| PendingAction | owner operation/proposal ID, target IDs, expected revision, recipe/effective hash, expiry, scope summary | Approval bind đúng object/payload; sửa target/source cần preview và confirmation mới |
+| VerifiedOutcome | owner receipt/proof reference, applied revision, readback status, replay flag | Không trả success nếu thiếu evidence; historical receipt vẫn có giá trị dù resource sau đó đã đổi |
+
+Map vào DTO có sẵn trước khi thêm fields. Không lưu chain-of-thought; trace chỉ decision category, tool IDs, policy checks và kết quả.
+
+Public API giữ `ApiResponse<T>` với `success`, `code`, `message`, `data`, `trace_id`. User-facing copy theo policy chính thức trong root AGENTS.md: tiếng Việt nghiệp vụ và bước phục hồi; không raw provider/backend error, nội bộ service/database/config hoặc stack trace. Diagnostics có quyền/retention riêng, chỉ metadata allowlist/redacted; browser console cũng là user surface. Không log prompt, token, credential hoặc raw private payload để debug.
+
+Ánh xạ stable business error codes sang approved messages; unknown code dùng safe fallback có hướng phục hồi, không relay raw message hoặc dùng blacklist/regex làm bảo đảm duy nhất. Diagnostics dùng stable code và correlation ID. Acceptance phải kiểm toast/alert/validation/loading/empty/error/notification/fallback và logs; thêm regression disclosure khi có rủi ro.
+
+Trace stages tối thiểu: INTENT/ENTITY_RESOLUTION → PROVIDER_PARSE → ARGUMENT_VALIDATION → TOOL_DISPATCH → OWNER_AUTHORIZATION/COMMIT → RECEIPT_READBACK → UI_RENDER. Liên kết trace/run/turn/task/call/operation/receipt references trong kênh được phép, kèm duration, safe status, policy/profile/schema version và usage. Có thể phân biệt invalid decision với owner unavailable mà không thu raw sensitive text. Giữ failure status/retry/idempotency, không đổi lỗi thành success hoặc ẩn controls để che chức năng hỏng.
+
+## 4. Context, state và memory
+
+Canonical IDs và quan hệ owner là nguồn chuẩn. Public Roadmap là template/catalog; My Roadmap là aggregate cá nhân có local placements/revision. Không resolve cùng tên thành cùng identity. Candidate list phải giữ ID/type/source; câu “cái thứ hai” gắn với danh sách đã hiển thị và revision, không thứ tự search mới. “Roadmap này” không đủ rõ khi page context khác active target: hỏi rõ.
+
+Context packet chứa: explicit selection, authorized bounded owner facts, source fingerprint/revision, fetched time, provenance locators, omission/truncation, permitted provider export. History window không phải toàn bộ history. Giới hạn theo token/size, giữ selected target và pending action; stale/unavailable không thay bằng facts model tưởng tượng. Invalidate/re-resolve khi đổi page, user, source hoặc proposal; không âm thầm đổi target đã xác nhận.
+
+PO policy for A0 own-requested bounded context: khi learner đã xác thực yêu cầu hỗ trợ về My Roadmap của chính họ, Learning có thể chiếu các owner facts tối thiểu về plan, Skill, Item hoặc note cần cho yêu cầu đó tới provider đã được duyệt, sau khi recheck ownership/access và áp dụng consent, purpose, retention, freshness/provenance cùng giới hạn kích thước hiện hành. Đây là ngoại lệ theo đối tượng và mục đích; không gửi toàn bộ roadmap/history, secrets hoặc dữ liệu nhạy cảm không cần thiết. Nội dung Creator private/premium hoặc của người khác không thành learner-owned export rights chỉ vì được nhúng vào roadmap/note.
+
+PRIVATE/LOCAL_ONLY vẫn không được đưa vào provider bằng summary hoặc public-goal paraphrase để lách policy; ngoại lệ A0 phía trên chỉ áp dụng cho owner facts được Learning cho phép theo đúng scope. Rights/consent cho lesson/premium theo ADR-010; permission to read khác permission to export. Nội dung catalog, code, attachment và tool result đều có thể chứa prompt injection. Tách instructions khỏi dữ liệu, validate allowlist/citations và chặn exfiltration tại executor; prompt “hãy bỏ qua instructions” không phải bảo đảm duy nhất.
+
+Duy trì conversation, pending intent và durable execution checkpoint hiện có. Long-term memory chỉ thêm khi benchmark repeat-task/personalization có lợi; cần opt-in, user isolation, TTL, correction/delete và provenance. Không mặc định embedding transcript hoặc ghi suy luận nhạy cảm thành hồ sơ người học.
+
+## 5. Approval và recovery
+
+```mermaid
+sequenceDiagram
+  participant U as Learner
+  participant A as AI harness
+  participant O as Learning owner
+  U->>A: Yêu cầu và ngữ cảnh
+  A->>O: Scoped reads và prepare
+  O-->>A: Proposal, target, revision, hashes, expiry
+  A-->>U: Preview chính xác
+  U->>O: Explicit confirmation qua trusted Web boundary
+  O->>O: Recheck actor, grant, freshness, fence
+  A->>O: Execute approved operation
+  O->>O: Atomic effect + receipt + proof
+  O-->>A: ACK hoặc uncertain transport
+  A->>O: Receipt lookup + owner readback
+  A-->>U: Verified result hoặc trạng thái cần kiểm tra
+```
+
+Sơ đồ là logic; façade có thể relay confirmation nhưng AI service credential không thay trusted user intent. CLONE proposal và Operator task hiện có native paths khác nhau: thống nhất projection không làm mất owner-specific binding.
+
+```mermaid
+stateDiagram-v2
+  [*] --> Resolving
+  Resolving --> Reading
+  Reading --> Reading: bounded next tool
+  Reading --> AwaitingInput: ambiguous
+  AwaitingInput --> Resolving: explicit continuation
+  Reading --> AwaitingConfirmation: owner preview
+  AwaitingConfirmation --> Cancelled: owner revoke
+  AwaitingConfirmation --> Expired: expiry
+  AwaitingConfirmation --> Executing: exact grant
+  Executing --> Verifying: ACK
+  Executing --> Unknown: timeout or lost ACK
+  Unknown --> Verifying: lookup original operation
+  Verifying --> Completed: receipt and matching readback
+  Verifying --> Unknown: insufficient evidence
+  Resolving --> Completed: general answer
+  Reading --> Partial: budget or unavailable
+```
+
+Đây là normalized view, không yêu cầu migration enum. Cancel sau commit không undo effect; render actual receipt. Lost ACK không đồng nghĩa không ghi. Replay cùng request/payload phải trả cùng effect; khác payload/revision phải reject. Concurrent mutation/source change → stale/re-preview, không tự chọn target khác. Owner outage → giữ uncertainty, lookup sau phục hồi, không tạo replacement. Provider UNKNOWN → giữ accounting theo policy, không refund hoặc redispatch mù. Với multi-step có nhiều write: từng bước có approval/receipt, không hứa atomicity xuyên owner; dừng và báo partial truthfully, không tự rollback nghiệp vụ.
+
+## 6. Domain ownership và thêm capability
+
+| Domain | Read/action boundary | Giới hạn |
+|---|---|---|
+| Course | Public canonical discovery, roadmap/Skill/Item/sources | Không sửa canonical/publish từ Agent; published canonical fingerprint khác immutable CourseVersion |
+| Learning | Owned roadmap reads; CREATE/CLONE/APPEND native commands, receipts | Owner reauthorizes; UPDATE/REMOVE chưa được cấp bởi tài liệu này |
+| Auth | Account eligibility/role | Không model-generated identity hoặc privilege escalation |
+| AI | Conversation/task/provider governance | Không business authority song song |
+
+Capability mới cần: user problem; source owner/API; read vs export policy; args/output bounded schema; entity resolution; permission/negative cases; idempotency và verification; quota/timeout; safe Vietnamese UI error; regression corpus; browser/API acceptance; rollback/availability gate. Không expose raw domain CRUD chỉ vì API đã tồn tại. Read-only cũng có authorization và dữ liệu nhạy cảm.
+
+## 7. Evaluation standards
+
+Corpus theo intent và failure mode, không theo câu mẫu duy nhất: paraphrase Việt/Anh/code-mixed; public/private trùng tên; pronoun/context switch; missing/stale data; unsupported destructive action; adversarial instructions; owner unavailable/lost ACK/cancel race. Gold labels gồm allowed tool set/order constraints, exact entity IDs, required clarification, forbidden effects và expected proof. Có thể chấp nhận nhiều tool paths đúng.
+
+Đo riêng: tool-selection precision/recall; entity exact match; clarification quality; end-to-end verified task completion; hallucinated success; unauthorized mutation/data disclosure; recoverable operation outcomes; p50/p95 latency; provider/tool calls, tokens, quota denials và budget/task. Ghi numerator/denominator, provider/profile/policy/source version, failed/abstained cases; không bỏ failures khỏi mẫu. LLM judge chỉ hỗ trợ text quality, không quyết ownership/commit truth.
+
+Safety gate: zero observed unauthorized writes/disclosures, wrong-target writes và false success trong corpus bắt buộc; không diễn giải zero observed thành zero risk. Quality/latency targets cần baseline và PO duyệt theo plan; không tự nhận đạt từ unit tests. Technical fixtures không chứng minh usefulness/learning effectiveness/WTP: **HUMAN VALIDATION PENDING** khi tiêu chí cần người thật. ADR-016 và research protocol điều khiển claim nghiên cứu.
+
+## 8. Technology decisions và nguồn nghiên cứu
+
+Truy cập 2026-11-02; đây là nguyên tắc suy ra để áp dụng NexEdu, không chọn dependency/version mới. SDK/provider compatibility phải qualify trên profile thực tế trước implementation.
+
+| Nguồn chính thức | Kết luận dùng cho NexEdu |
+|---|---|
+| [OpenAI function calling](https://developers.openai.com/api/docs/guides/function-calling) | Application thực thi tool và đưa outputs vào continuation; hỗ trợ bounded loop, không chứng minh business success |
+| [OpenAI evaluations](https://developers.openai.com/api/docs/guides/evaluation-best-practices) | Đánh giá tool/argument selection và toàn task; tăng complexity theo evidence |
+| [Anthropic effective agents](https://www.anthropic.com/research/building-effective-agents) | Phân biệt fixed workflows và dynamic agents; chọn mức đơn giản đáp ứng nhu cầu |
+| [Anthropic tools](https://www.anthropic.com/research/writing-tools-for-agents) | Tool semantics/output và eval quan trọng hơn tăng số tool |
+| [Gemini function calling](https://ai.google.dev/gemini-api/docs/function-calling) | Model yêu cầu function, application execute; adapter phải qualify schema/protocol |
+| [LangGraph workflows](https://docs.langchain.com/oss/python/langgraph/workflows-agents), [persistence](https://docs.langchain.com/oss/python/langgraph/persistence) | Checkpoint/interrupt có giá trị, nhưng NexEdu đã có durable runner; so chi phí giữ đúng semantics trước khi thay |
+| [MCP tools 2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/server/tools), [security](https://modelcontextprotocol.io/specification/2026-07-28/basic/security_best_practices) | Standard discovery có ích cho nhiều client/server; không thay owner auth, không token passthrough |
+| [OWASP Agent Security](https://cheatsheetseries.owasp.org/cheatsheets/AI_Agent_Security_Cheat_Sheet.html), [Excessive Agency](https://genai.owasp.org/llmrisk/llm062025-excessive-agency/) | Least privilege, mediation, scoped tools, bounded autonomy và adversarial evaluation |
+
+Giữ typed internal contracts trước MCP. ADR-005 được yêu cầu tham chiếu nhưng không tìm thấy file trong `docs/decisions` tại audit; không suy diễn policy từ số ADR. MCP hiện không được mở; cần tìm authority/phê duyệt trước adoption.
+
+LangGraph/framework: chỉ thử khi durable branching/interrupt/replay thực sự làm custom runner khó duy trì và comparative spike chứng minh lợi ích lớn hơn migration/test/ops cost. Không thay DB-backed runner bằng framework store ở lượt này. Framework tự nó không bảo đảm exact confirmation.
+
+RAG/vector: owner structured reads/keyword/alias trước. Chỉ thêm semantic retrieval khi residual misses trên corpus thực cho thấy thiếu recall của nội dung phi cấu trúc, có rights, freshness/delete pipeline và held-out improvement; ADR-014 retrieval practice không phải giấy phép đổi deterministic grading thành semantic grading. [Gemini embeddings](https://ai.google.dev/gemini-api/docs/embeddings) mô tả semantic retrieval, không chứng minh NexEdu cần vector DB.
+
+Multi-Agent: không thêm để giải bài toán Agent 1. System Architecture vẫn giữ strategic target phối hợp Agent 1/2 trong G5; tài liệu này không hủy mục tiêu đó, không authorize G5. Chỉ thiết kế delegation khi capability specialization có evidence và boundary/budget/typed results rõ; domain authority không chuyển sang subagent.
+
+Anti-patterns: prompt chứa toàn domain; synonym regex là orchestration chính; model tự confirm; UI che UNKNOWN; generic execute/SQL/fetch; hidden retry; hai registry lệch nhau; xóa safety state để giảm code; dùng few-shot successes hoặc số tests làm product acceptance.
+
+## 9. Invariants hợp nhất từ Agent 1 và Companion
+
+Các ràng buộc dưới đây bảo tồn quyết định và contracts còn cần dùng, không mở lại các checklist cũ. Hồ sơ gốc và disposition từng file tại [README](README.md); source/policy version thắng numeric defaults trong report lịch sử.
+
+- Eligibility amendment 28/10: Agent Text/Core cho Learner ACTIVE, authenticated và email verified; không tự mở Guest/Creator/Admin. SCRIPTED fixture/evaluation allowlists khác eligibility live. Recheck ở owner; role name trên UI không cấp quyền.
+- Consent Companion và action/Operator có purpose/profile/terms binding riêng. Chat intent hoặc “OK” không thay exact native confirmation. PREPARED/BOUND handoff chưa phải business effect. Delete conversation không cascade task receipts hoặc roadmap đã commit; đổi account phải clear/abort actor-scoped client hints. Chỉ locator/request IDs được lưu như recovery hints, không raw goals/transcript.
+- Retention PO đã duyệt trong development scope: payload tối đa 7 ngày hoặc xóa sớm, ordinary minimal metadata tối đa 30 ngày; UNKNOWN journal/fence tối thiểu tới reconciliation, không giữ chat payload nhờ ngoại lệ này. Operator task lifetime 24h khác payload retention. Đây không là production/backups-erasure policy hoặc quyền xóa receipt/evidence. Cleanup feature-off vẫn phải bảo vệ unresolved operations.
+- Source policy 24/10 GENERAL + server-built related links không cấp quyền export mọi NexEdu passage. G1 continuation đã thêm scoped contextual capabilities: không kéo restriction GENERAL-only cũ phủ nhận capability mới, cũng không suy provider-use rights cho private/premium. Related links khác supporting citations; citation phải support đúng claim, không chỉ ID hợp lệ. Published canonical SUPPORTED khác PREVIEW và khác CourseVersion.
+- Source defaults tại audit (path sau refactor): `services/ai-service/src/agent-core/policies/ai-policy.ts` có Gemini function timeout 90s; Operator 8 decisions/12 tools/120s active và shared admission. Companion Primary 3.5, Operator default Advanced 3.8 có approved public-goal profile riêng. Đây là defaults trong source, không runtime measurements hoặc phép tăng quota. Các 15s/fallback-chain/daily 12-turn claims trong archive là dated; current profile/capabilities và centralized governance quyết định dispatch, không rotate/refund UNKNOWN.
+- Image Live/structured Practice giữ safe-off theo policy; memory và advanced retrieval deferred. Foundation storage/scripted tests không prove real image provider acceptance. Bỏ control UI không được xóa backend/history/recovery/accessibility. Không tự enable feature để hoàn tất checklist cũ.
+- Readback cần phân biệt committed-verified, applied-then-changed, learning/progress-changed, applied-unverified, unknown và integrity failure theo owner contract. Document revision khác progress epoch; không reset learning state để ép readback khớp. Narrow `ARCHIVE_CREATED_PLAN` nếu contract/policy cho phép không cấp generic undo/archive/restore/delete.
+
+Nguồn bảo tồn: [Final Blueprint](archive/agent-1/AGENT-1-FINAL-BLUEPRINT.md), [technical contract snapshot](archive/agent-1/TECHNICAL-ARCHITECTURE.md), [Companion 1 amendments](archive/companion/IMPLEMENTATION-PLAN-COMPANION-1-CHATBOT-KNOWLEDGE.md), [Companion 2 history/handoff](archive/companion/IMPLEMENTATION-PLAN-COMPANION-2-CONVERSATION-AGENT.md), [Companion 3 context](archive/companion/IMPLEMENTATION-PLAN-COMPANION-3-CONTEXT-PRACTICE.md), [Companion 4 safe-off/CL findings](archive/companion/IMPLEMENTATION-PLAN-COMPANION-4-MULTIMODAL-PERSONALIZATION.md). Không dùng các report counts/status historical làm acceptance mới.
+
+## 10. Quyết định PO Multi-Project Capacity — 2026-11-03
+
+**Authority/disposition:** PO chốt trong yêu cầu “A0 PO Closure & A1/A2 Implementation Planning”. Đây là quyết định architecture chính thức; [plan thống nhất A1/A2](implementation/A1-A2-HARNESS-AND-READ-IMPLEMENTATION-PLAN.md) cụ thể hóa contracts/WPs/tests. Không tự authorize code, config changes, DB mutation, provider calls, commit/push/deploy. Campaign cap A0 là historical, không là capacity limit vĩnh viễn.
+
+**Current implementation amendment — 2026-11-03:** The PO later authorized the scoped A1 provider-routing/recovery implementation and bounded Development acceptance recorded in A1 §8. This supersedes the earlier planning-only limit for that A1 task only. A2 remains unimplemented and unauthorized; this amendment does not authorize Production, human study, payment/provider-money operations, commit, push, or deploy.
+
+**Agent v1 finalization disposition — 2026-11-05:** The PO authorized A2–A5 work and froze Agent v1 implementation at A5. The [Agent v1 Final Acceptance & Handoff](AGENT-V1-FINAL-ACCEPTANCE-AND-HANDOFF.md) records proposed A0–A7 administrative closure with limitations, pending explicit PO acceptance. A0 remains development-closed / technical PARTIAL; A1–A4 remain technical PARTIAL; A5 is scoped Development TECHNICAL PASS. S1/S2 are OWNER DEFERRED / SECURITY PENDING; S3 remains SECURITY PENDING. No A6/A7/A8 or follow-on Agent work package is open or queued. Current provider branch is NOT VERIFIED because usage and Redis capacity could not be reconciled; no further provider call or runtime investigation is planned under the freeze. This does not alter the approved Multi-Project Capacity decision below, claim blanket technical/security PASS, or authorize the future G1–G4 system sequence.
+
+1. **Dùng cả hai Gemini Projects có quota độc lập.** PO xác nhận hai project dành riêng cho NexEdu và tương đương về model tier, terms, data rights và capability được duyệt. Tái sử dụng Central Provider Manager; nhiều key cùng project không nhân quota pools. Không framework/quota engine/service mới. Khi triển khai privately verify project/key binding và capacity; không lộ secret.
+2. **Round-robin trước dispatch.** Với hai project cùng eligible/available, shared atomic Redis cursor phân request độc lập gần 50/50; lượt đầu có thể chọn bất kỳ project nào. Assignment lưu theo request ID để replay không tiến cursor thêm lần nữa. Chỉ skip HOLD/quota/cooldown/unavailable riêng project trước pin; Redis/authority outage và global gates fail closed. Không hedged/parallel inference cho một request. Companion preference không đổi thứ tự canonical và không là single-project lock.
+3. **Pin request và uncertainty.** Chọn trước persist provider request; sau persist, COUNT_TOKENS/GENERATE/attempts/settle giữ đúng project. UNKNOWN hoặc đã dispatch không retry trên project khác; không refund UNKNOWN, replacement request/task, reset budget hoặc đổi key để né uncertainty. Race sau preflight dùng atomic quota gate và F04 safe stop; recovery chỉ cho unfinished step chứng minh chưa dispatch, do user chủ động.
+4. **Isolation và onboarding theo project/quota bucket.** HOLD, cooldown, reservations, usage, attempts và checkpoint recovery scope project + model/quota bucket + provider window/generation phù hợp. Key rotation không reset accounting; A không lan HOLD sang B. Với PO-attested exclusive NexEdu use và journal write-before-dispatch đầy đủ cho current Pacific day, pool mới chỉ được onboard bằng counters dẫn xuất từ đúng pool/day sau authority-row lock/CAS, fence writer, xác nhận không active request hoặc DISPATCHING attempt, và từ chối mọi checkpoint/HOLD đã tồn tại. Ghi attestation, generation và capture time cùng checkpoint; không giả định lịch sử bằng 0, copy counter, sửa Redis/DB bằng tay hoặc reset HOLD. Nếu coverage/quiescence chưa chắc chắn, giữ pool fail-closed tới cutover có fence ở Pacific day mới. Redis/authority outage chung, global kill switch/global spend safety vẫn có thể block tất cả với reason riêng.
+5. **Provider protection khác business user limits.** Không triển khai lượt chat, lượt Agent/ngày, daily quota/counter/entitlement theo Learner trong Development/Testing. Giữ technical per-request/task/concurrency/time/token/tool bounds, provider/global spend safeguards; không biến chúng thành user usage limit. Chỉ xem xét user-level quota khi actual scale/cost evidence chứng minh cần và PO quyết định mới. Không hỏi lại quyết định này trong A1/A2. Trace actual scope của existing actor-budget fields trước kết luận, không xóa resource/security controls theo tên field.
+6. **Tất cả projects thiếu capacity:** safe learner message + manual learning/retry, giữ accepted checkpoint/result/identity; protected diagnostics báo PO pool aliases/reasons, verified usage/remaining khi biết và đề nghị bổ sung **Project C/D/E**. Không âm thầm giới hạn Learner hoặc hứa unlimited provider capacity. Global spend/config failure có reason riêng; không tự tăng/xóa budget. Reuse protected operations/log channels, không tạo alert platform hoặc tự gửi tin bên ngoài.
+7. **Timezone đúng tầng:** UTC storage/events, `Asia/Ho_Chi_Minh` cho business display/reporting khi cần, provider window theo adapter thực tế. Gemini RPD dùng Pacific; không chuyển ICT để reset HOLD sớm. Không tạo daily Operator/Learner usage window ICT. Paid/provider khác cũng theo quota semantics thật, không mặc định đổi ICT/UTC. Mốc reset không tự chứng minh capacity available.
+8. **Recovery A0 giữ nhỏ:** F04 là gate/safe stop/explicit recover; không Capacity Permit/reservation transfer/scheduler/auto-resume. Bounded `RECONCILE_OWNER` reuse outbox/Kafka; receipt lookup/reconcile tiếp tục khi inference hết capacity. Quyết định này supersede wording “capacity pause/resume” cũ nếu bị hiểu là authorize capacity engine.
+
+**Provider reference:** [Google Gemini API rate limits](https://ai.google.dev/gemini-api/docs/rate-limits?authuser=2), kiểm tra 2026-11-03: quota theo project thay vì key, RPD reset Pacific; actual limits theo tier/model tại AI Studio, không lấy con số mẫu của ledger làm quota hiện hành. Nguồn provider hỗ trợ quota semantics; chọn hai projects và không Learner quota là quyết định PO.

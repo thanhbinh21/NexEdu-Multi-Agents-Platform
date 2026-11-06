@@ -10,7 +10,7 @@ PO Manual UAT/HUMAN VALIDATION PENDING, production readiness, full R8/R9 qualifi
 
 ## 1. Scope and evidence classes
 
-Reviewed the G1 plan/ledger §12, [System Architecture](../architecture/NEXEDU-SYSTEM-ARCHITECTURE.md), [Final Blueprint](../ai-agent/AGENT-1-FINAL-BLUEPRINT.md), [technical architecture](../ai-agent/TECHNICAL-ARCHITECTURE.md), Master Product Plan, AGENTS.md, ADR-001/018 amendments and the touched source/contracts/configuration. Independent reviewers examined provider/security/accounting, Agent/owner boundaries and the fixes; the coordinator separately exercised runtime/API/browser/database paths.
+Reviewed the G1 plan/ledger §12, [System Architecture](../architecture/NEXEDU-SYSTEM-ARCHITECTURE.md), [Final Blueprint](../ai-agent/archive/agent-1/AGENT-1-FINAL-BLUEPRINT.md), [technical architecture](../ai-agent/archive/agent-1/TECHNICAL-ARCHITECTURE.md), Master Product Plan, AGENTS.md, ADR-001/018 amendments and the touched source/contracts/configuration. Independent reviewers examined provider/security/accounting, Agent/owner boundaries and the fixes; the coordinator separately exercised runtime/API/browser/database paths.
 
 Evidence is classified as **SOURCE**, **UNIT/MOCK**, **REAL DB**, **REAL REDIS**, **BROWSER/API**, **SYNTHETIC UI**, or **LIVE PROVIDER**. A test called `agent-facade.e2e.test.ts` uses in-memory maps and mocked clients: it is UNIT/MOCK, not inter-process runtime evidence. Likewise, the AI capability database test uses the real AI database with mocked authority/profile/transport; it is not full provider admission acceptance.
 
