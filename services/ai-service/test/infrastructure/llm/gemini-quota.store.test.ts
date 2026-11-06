@@ -96,6 +96,31 @@ describe('central Gemini quota recovery', () => {
       .resolves.toEqual({ available: false, reason });
   });
 
+  it('uses the shared atomic pair cooldown to hold only independent new admissions', async () => {
+    const nowMs = Date.UTC(2026, 9, 30, 12, 34, 0);
+    let cooldownUntil = 0;
+    const evalScript = vi.fn(async (script: string, { arguments: args }: { keys: string[]; arguments: string[] }) => {
+      if (script.includes('requestedUntil')) {
+        cooldownUntil = Math.max(cooldownUntil, Number(args[0]) + Number(args[1]));
+        return cooldownUntil;
+      }
+      return JSON.stringify({ minuteRequests: 0, minuteTokens: 0, dayRequests: 0, cooldownUntil });
+    });
+    const store = new RedisGeminiQuotaStore(() => ({ eval: evalScript }));
+    const model = 'gemini-3.5-flash-lite';
+
+    await store.recordCooldown('fixture-project', model, nowMs, 30_000);
+    await store.recordCooldown('fixture-project', model, nowMs + 1_000, 1_000);
+    const capacity = await store.inspectCapacity({ projectId: 'fixture-project', model,
+      limits: { rpm: 2, tpm: 250_000, rpd: 20 }, nowMs: nowMs + 10_000, recover: async () => null });
+
+    expect(capacity).toEqual({ available: false, reason: 'COOLDOWN' });
+    const cooldownCalls = evalScript.mock.calls.filter(([script]) => script.includes('requestedUntil'));
+    expect(cooldownCalls).toHaveLength(2);
+    expect(cooldownCalls[0]?.[1].keys).toEqual(cooldownCalls[1]?.[1].keys);
+    expect(cooldownUntil).toBe(nowMs + 30_000);
+  });
+
   it('restores durable floors and attempt markers before retrying an admission', async () => {
     const priorAttemptId = randomUUID();
     const results = [-99, 1, -3];

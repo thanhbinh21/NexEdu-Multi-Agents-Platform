@@ -15,7 +15,8 @@ import type { RemoteOwnerClient } from '../integrations/learning/remote-owner.cl
 
 export interface DecisionProvider {
   decide(input: { actorId?: string; reviewedGoal: string; checkpoint: unknown; toolSchemas: Record<string, unknown>[]; sourceRefs: string[];
-    policyVersion: string; requestId: string; taskId: string; taskRevision: number; profileVersion: string; termsVersion: string },
+    policyVersion: string; requestId: string; taskId: string; taskRevision: number; profileVersion: string; termsVersion: string;
+    traceId?: string; deadlineAt?: string },
     signal?: AbortSignal): Promise<ProviderDecisionResult>;
   getUsageProjection?(requestId: string): Promise<{ attemptIds: string[]; reservedUsdMicros: string; actualUsdMicros: string;
     generateDispatchState: 'NOT_SENT' | 'SENT' | 'UNKNOWN'; dispatchCertainty?: 'NOT_SENT' | 'SENT' | 'UNKNOWN' }>;
@@ -118,7 +119,7 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
     await waitFor(delay, signal);
   }
 
-  private actor(lease: OperatorLease): TaskActor { return { userId: lease.ownerId, userRole: 'learner', traceId: '' }; }
+  private actor(lease: OperatorLease): TaskActor { return { userId: lease.ownerId, userRole: 'learner', traceId: lease.traceId ?? '' }; }
   private budget(task: LearningOperatorTask) {
     const controls = task.controls && typeof task.controls === 'object' && !Array.isArray(task.controls)
       ? task.controls as Record<string, unknown> : {};
@@ -190,7 +191,7 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
       const taskControls = task.controls && typeof task.controls === 'object' && !Array.isArray(task.controls)
         ? task.controls as Record<string, unknown> : {};
       const proposalRevision = await this.tasks.prisma.learningOperatorOperation.count({ where: { taskId: task.id } }) + 1;
-      checkpoint.context = { ...checkpoint.context, actorId: actor.userId, taskId: task.id, traceId: actor.traceId,
+      checkpoint.context = { ...checkpoint.context, actorId: actor.userId, taskId: task.id, traceId: actor.traceId || checkpoint.context.traceId,
         ownerControlEpoch: Number(taskControls.ownerControlEpoch), nextProposalRevision: proposalRevision,
         ...(Array.isArray(taskControls.ownerEditOperations) ? { ownerEditOperations: taskControls.ownerEditOperations as OperatorToolContext['ownerEditOperations'] } : {}) };
       const payload = (task.payload ?? {}) as Record<string, unknown>;
@@ -353,6 +354,7 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
             ? [...editToolSchemas, ...responseToolSchemas]
             : [{ name: 'search_skills' }, { name: 'read_skill' }, { name: 'read_item' }, { name: 'preview_skills' }, ...responseToolSchemas];
           const remainingMs = refreshedBudget.activeMs - task.activeUsedMs - elapsed;
+          const deadlineAt = new Date(Date.now() + Math.max(1, Math.min(AI_POLICY.geminiFunctionTimeoutMs, remainingMs))).toISOString();
           const messages = storedMessages.slice(-16).map(message => ({ role: message.role, text: maskOperatorGoal(message.text) }));
           const conversation = (checkpoint.conversation ?? []).map(turn => ({
             question: maskOperatorGoal(turn.question), answer: maskOperatorGoal(turn.answer),
@@ -385,8 +387,9 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
             toolSchemas,
             sourceRefs: checkpoint.context.observedRefs, policyVersion: task.policyVersion, requestId, taskId: task.id,
             taskRevision: task.taskRevision, profileVersion: task.profileVersion,
-            termsVersion: this.tasks.policy.provider?.termsVersion ?? AI_POLICY.operator.provider.termsVersion },
-            AbortSignal.any([controller.signal, AbortSignal.timeout(Math.max(1, Math.min(AI_POLICY.geminiFunctionTimeoutMs, remainingMs)))]));
+            termsVersion: this.tasks.policy.provider?.termsVersion ?? AI_POLICY.operator.provider.termsVersion,
+            traceId: checkpoint.context.traceId, deadlineAt },
+            AbortSignal.any([controller.signal, AbortSignal.timeout(Math.max(1, Date.parse(deadlineAt) - Date.now()))]));
           let projection: Awaited<ReturnType<NonNullable<DecisionProvider['getUsageProjection']>>> | undefined;
           try { projection = await this.provider.getUsageProjection?.(requestId); } catch { /* Central journal is authoritative; task totals are a projection only. */ }
           await this.tasks.recordCapabilityRequest(lease, requestId, 'SETTLED', projection);
@@ -590,12 +593,16 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
       try {
         await this.tasks.recordCapabilityRequest(lease, requestId, 'PENDING');
         providerCallStarted = true;
+        const remainingMs = budget.activeMs - current.activeUsedMs
+          - (current.segmentStartedAt ? Date.now() - current.segmentStartedAt.getTime() : 0);
+        const deadlineAt = new Date(Date.now() + Math.max(1, Math.min(AI_POLICY.geminiFunctionTimeoutMs, remainingMs))).toISOString();
         const result = await this.provider.decide({ actorId: actor.userId, reviewedGoal: goal, checkpoint: { observations: checkpoint.observations,
           conversation: checkpoint.conversation ?? [] }, toolSchemas: [{ name: 'preview_skills', args: { roadmapIds: 'observed Skill IDs only' } }],
           sourceRefs: checkpoint.context.observedRefs, policyVersion: task.policyVersion, requestId, taskId: task.id,
           taskRevision: task.taskRevision, profileVersion: task.profileVersion,
-          termsVersion: this.tasks.policy.provider?.termsVersion ?? AI_POLICY.operator.provider.termsVersion },
-        AbortSignal.any([signal, AbortSignal.timeout(AI_POLICY.geminiFunctionTimeoutMs)]));
+          termsVersion: this.tasks.policy.provider?.termsVersion ?? AI_POLICY.operator.provider.termsVersion,
+          traceId: checkpoint.context.traceId, deadlineAt },
+        AbortSignal.any([signal, AbortSignal.timeout(Math.max(1, Date.parse(deadlineAt) - Date.now()))]));
         let projection: Awaited<ReturnType<NonNullable<DecisionProvider['getUsageProjection']>>> | undefined;
         try { projection = await this.provider.getUsageProjection?.(requestId); } catch { /* Central journal is authoritative; task totals are a projection only. */ }
         await this.tasks.recordCapabilityRequest(lease, requestId, 'SETTLED', projection);

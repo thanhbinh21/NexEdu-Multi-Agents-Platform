@@ -168,12 +168,18 @@ export function parseGeminiFunctionCallEnvelope(value: unknown, allowedFunctionN
   const candidate = value.candidates[0];
   const usage = tokenUsage(value.usageMetadata);
   if (!isRecord(candidate) || candidate.finishReason !== 'STOP' || !isRecord(candidate.content)
-    || !Array.isArray(candidate.content.parts) || candidate.content.parts.length !== 1 || !usage) {
+    || !Array.isArray(candidate.content.parts) || !usage) {
     throw new OperatorProviderError('PROVIDER_RESPONSE_INVALID', usage);
   }
-  const part = candidate.content.parts[0];
+  const actionableParts = candidate.content.parts.filter((part) => !(isRecord(part) && part.thought === true && typeof part.text === 'string'
+    && !['inlineData', 'fileData', 'functionCall', 'functionResponse', 'videoMetadata', 'executableCode', 'codeExecutionResult']
+      .some((key) => key in part)));
+  if (actionableParts.length !== 1) throw new OperatorProviderError('PROVIDER_RESPONSE_INVALID', usage);
+  const part = actionableParts[0];
   if (!isRecord(part) || !isRecord(part.functionCall) || typeof part.functionCall.name !== 'string'
-    || !isRecord(part.functionCall.args) || !allowedFunctionNames.includes(part.functionCall.name)) {
+    || 'text' in part || 'inlineData' in part || 'fileData' in part || 'functionResponse' in part
+    || 'executableCode' in part || 'codeExecutionResult' in part || !isRecord(part.functionCall.args)
+    || !allowedFunctionNames.includes(part.functionCall.name)) {
     throw new OperatorProviderError('PROVIDER_RESPONSE_INVALID', usage);
   }
   const providerRequestId = typeof value.responseId === 'string' && /^[a-zA-Z0-9_-]{1,200}$/u.test(value.responseId) ? value.responseId : undefined;

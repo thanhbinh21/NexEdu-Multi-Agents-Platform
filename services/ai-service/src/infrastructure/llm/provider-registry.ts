@@ -69,7 +69,7 @@ const companionActionFunctions = (publicRoadmapIds?: string[]) => [
 ];
 const initialReadDeclaration = projectCompanionReadProviderDeclarations([
   'search_public_roadmaps', 'read_public_roadmap', 'search_owned_roadmaps', 'read_owned_roadmap',
-]).find(({ name }) => name === 'read_roadmaps');
+], 1).find(({ name }) => name === 'read_roadmaps');
 if (!initialReadDeclaration) throw new Error('MISSING_COMPANION_READ_DECLARATION');
 const companionFunctionDeclarations = [companionFunction, initialReadDeclaration!, ...companionActionFunctions()];
 const companionFunctionNames = companionFunctionDeclarations.map(({ name }) => name);
@@ -171,12 +171,20 @@ export class AiProviderRegistry {
     return policy.capabilityCandidates[capability];
   }
 
-  getAgentRoutingProfiles(authorityActive = false): Array<Pick<ProviderProfile,
-    'configured' | 'projectId' | 'model' | 'eligibilityState' | 'qualificationVersion' | 'quotaBucketId'>> {
-    const policy = loadAiPolicy(process.env, authorityActive);
+  getAgentRoutingStatus(env: NodeJS.ProcessEnv = process.env): { enabled: boolean; reasonCode?: 'AGENT_ROUTING_LEGACY_PROFILE_ACTIVE' } {
+    const enabled = loadAiPolicy(env).agentRouting.enabled;
+    return enabled ? { enabled } : { enabled, reasonCode: 'AGENT_ROUTING_LEGACY_PROFILE_ACTIVE' };
+  }
+
+  getAgentRoutingProfiles(authorityActive = false, env: NodeJS.ProcessEnv = process.env): Array<Pick<ProviderProfile,
+    'configured' | 'projectId' | 'model' | 'eligibilityState' | 'qualificationVersion' | 'quotaBucketId' | 'agentRoutingEnabled'>
+      & { routingOffReason?: 'AGENT_ROUTING_LEGACY_PROFILE_ACTIVE' }> {
+    const policy = loadAiPolicy(env, authorityActive);
     return Object.values(policy.agentRoutingCandidates).flatMap(groups => Object.values(groups).flat())
       .map(({ configured, projectId, model, eligibilityState, qualificationVersion, quotaBucketId }) => ({
         configured, projectId, model, eligibilityState, qualificationVersion, quotaBucketId,
+        agentRoutingEnabled: policy.agentRouting.enabled,
+        ...(!policy.agentRouting.enabled ? { routingOffReason: 'AGENT_ROUTING_LEGACY_PROFILE_ACTIVE' as const } : {}),
       }));
   }
 
@@ -279,12 +287,13 @@ export class AiProviderRegistry {
         passages: input.data.passages.map((p) => ({ refId: p.refId, locator: p.locator, text: p.text })),
         ...(input.data.actionOptions ? { actionOptions: input.data.actionOptions } : {}),
       });
-      let bodies = functionPayload(`${companionSystemPrompt} For roadmap lookup, call read_roadmaps with one or two exact typed search or detail capabilities. Do not guess IDs; arguments only request server-side reads and are not evidence.`, promptFor(retainedMessages), declarations, allowedFunctionNames, profile, maxOutputTokens);
+      const initialSystemPrompt = `${companionSystemPrompt} For an initial roadmap lookup, call read_roadmaps once and wait for its result before requesting further reads. If several roadmaps or types are requested, use one broad search query rather than separate searches. Do not guess IDs; arguments only request server-side reads and are not evidence.`;
+      let bodies = functionPayload(initialSystemPrompt, promptFor(retainedMessages), declarations, allowedFunctionNames, profile, maxOutputTokens);
       const maxBytes = Math.min(profile.maxPromptBytes, profile.maxInputTokens * 3);
       let truncated = false;
       while (retainedMessages.length && Math.max(Buffer.byteLength(bodies.countTokensBody), Buffer.byteLength(bodies.generationBody)) > maxBytes) {
         retainedMessages.shift(); truncated = true;
-        bodies = functionPayload(`${companionSystemPrompt} For roadmap lookup, call read_roadmaps with one or two exact typed search or detail capabilities. Do not guess IDs; arguments only request server-side reads and are not evidence.`, promptFor(retainedMessages), declarations, allowedFunctionNames, profile, maxOutputTokens);
+        bodies = functionPayload(initialSystemPrompt, promptFor(retainedMessages), declarations, allowedFunctionNames, profile, maxOutputTokens);
       }
       if (Math.max(Buffer.byteLength(bodies.countTokensBody), Buffer.byteLength(bodies.generationBody)) > profile.maxPromptBytes) throw new AiProviderInputError();
       return { kind: 'COMPANION', ...bodies, maxOutputTokens, ...(truncated ? { truncated: true } : {}) };

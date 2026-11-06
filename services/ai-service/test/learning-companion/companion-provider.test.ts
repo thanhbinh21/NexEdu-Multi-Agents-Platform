@@ -46,13 +46,17 @@ describe('Companion Gemini tool routing', () => {
       },
     } as any);
     const turnId = '528253b1-4717-4ff3-b460-bf21c3f58a22';
+    const deadlineAt = new Date(Date.now() + 12_000).toISOString();
     const context = { actorId: 'learner-1', conversationId: turnId, turnId,
-      requestId: deriveCompanionCapabilityRequestId('learner-1', turnId), turnRevision: 1 };
+      requestId: deriveCompanionCapabilityRequestId('learner-1', turnId), turnRevision: 1,
+      traceId: 'trace-companion-1', deadlineAt };
 
     await expect(provider.generateCompanionAnswer(request.input as any, new AbortController().signal, undefined, context))
       .rejects.toMatchObject({ code: 'UNAVAILABLE' });
     expect(assertCapabilityAvailable).not.toHaveBeenCalled();
     expect((captured[0] as any).routingQualificationV1).toEqual({ version: 1, runId: 'b3a09166-ae65-4ea3-9278-768e0ca091e4' });
+    expect((captured[0] as AiCapabilityRequest).provenance.traceId).toBe('trace-companion-1');
+    expect((captured[0] as AiCapabilityRequest).deadlineAt).toBe(deadlineAt);
   });
 
   it('offers REQUEST_ADVANCED only to a v1 Lightweight initial decision', () => {
@@ -92,10 +96,26 @@ describe('Companion Gemini tool routing', () => {
     const readDescription = body.tools[0].functionDeclarations.find((declaration: { name: string }) => declaration.name === 'read_roadmaps').description;
     expect(readDescription).toMatch(/at most one distinct search query across the entire read turn/i);
     expect(readDescription).toMatch(/cursor continuation of that exact query/i);
+    expect(readDescription).toMatch(/broad keyword search.*omit kind unless the learner explicitly restricts/i);
+    expect(readDescription).toMatch(/request for all or matching roadmaps.*omit kind/i);
     expect(readDescription).toMatch(/detail read.*exact .*ID.*already displayed or observed/i);
     expect(readDescription).toMatch(/comparison.*search once.*exact candidate IDs in later calls/i);
     const prompt = JSON.parse(body.contents[0].parts[0].text);
     expect(prompt.allowedTools).toEqual(['search_public_roadmaps']);
+    const refineInput = { ...input, phase: 'REFINE' as const,
+      displayedRefs: [{ kind: 'SKILL_ROADMAP' as const, id: 'roadmap.python' },
+        { kind: 'PUBLIC_ROADMAP' as const, id: 'roadmap.data-engineer' }],
+      allowedTools: ['read_public_roadmap' as const] };
+    const refineRequest: AiCapabilityRequest = { ...request, inputSchema: 'companion.read.v1', dataPolicy: 'GENERAL', input: refineInput };
+    const refineBody = JSON.parse(new AiProviderRegistry().prepare(refineRequest, {
+      model: 'gemini-3.5-flash-lite', maxOutputTokens: 1000, maxPromptBytes: 24_000, maxInputTokens: 12_000,
+    } as any).generationBody);
+    const refineRead = refineBody.tools[0].functionDeclarations.find((declaration: { name: string }) => declaration.name === 'read_roadmaps');
+    expect(refineBody.toolConfig.functionCallingConfig.allowedFunctionNames)
+      .toEqual(['read_roadmaps', 'answer_read', 'clarify_read', 'stop_read']);
+    expect(refineRead.parameters.properties.calls).toMatchObject({ minItems: 1, maxItems: 2 });
+    expect(refineRead.parameters.properties.calls.items.properties).toHaveProperty('read_public_roadmap');
+    expect(refineRead.parameters.properties.calls.items.properties).not.toHaveProperty('search_public_roadmaps');
     const answerRead = body.tools[0].functionDeclarations.find((declaration: { name: string }) => declaration.name === 'answer_read').parameters;
     expect(answerRead.properties).toHaveProperty('text');
     expect(answerRead.properties).toHaveProperty('citationRefs');
@@ -358,12 +378,14 @@ describe('Companion Gemini tool routing', () => {
       .toEqual(['answer_learning', 'read_roadmaps', 'read_my_roadmaps', 'prepare_roadmap', 'clarify_intent', 'report_unsupported']);
     const readCalls = body.tools[0].functionDeclarations.find((declaration: { name: string }) => declaration.name === 'read_roadmaps')
       .parameters.properties.calls;
-    expect(readCalls).toMatchObject({ minItems: 1, maxItems: 2 });
+    expect(readCalls).toMatchObject({ minItems: 1, maxItems: 1 });
     expect(readCalls.items).not.toHaveProperty('anyOf');
     expect(readCalls.items).not.toHaveProperty('additionalProperties');
     const readDeclaration = body.tools[0].functionDeclarations.find((declaration: { name: string }) => declaration.name === 'read_roadmaps');
+    expect(readDeclaration.description).toMatch(/request one read.*initial lookup.*one call.*wait for its result/i);
     expect(readDeclaration.parameters).not.toHaveProperty('additionalProperties');
     expect(JSON.stringify(readDeclaration)).not.toContain('"additionalProperties"');
+    expect(body.systemInstruction.parts[0].text).toMatch(/initial roadmap lookup.*call read_roadmaps once.*wait for its result/i);
     expect(Object.keys(readCalls.items.properties)).toEqual(['search_public_roadmaps', 'read_public_roadmap',
       'search_owned_roadmaps', 'read_owned_roadmap']);
     expect(readCalls.items.properties.search_owned_roadmaps.properties).not.toHaveProperty('kind');

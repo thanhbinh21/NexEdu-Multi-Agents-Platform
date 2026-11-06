@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { operatorDecisionSchema, type AiCapabilityRequest, type ProviderDecisionResult } from '@lms/types';
 import { serviceBodyHash } from '@lms/nestjs-common';
 import { AiCapabilityError, AiCapabilityService } from '../../capabilities/ai-capability.service.js';
-import { deriveAgentRoutingRequirements, loadAgentRoutingQualification } from '../../agent-core/policies/ai-policy.js';
+import { AI_POLICY, deriveAgentRoutingRequirements, loadAgentRoutingQualification } from '../../agent-core/policies/ai-policy.js';
 import { OperatorProviderError } from '../../agent-core/tools/operator-provider-protocol.js';
 
 type DecisionInput = {
@@ -17,6 +17,8 @@ type DecisionInput = {
   taskRevision: number;
   profileVersion: string;
   termsVersion: string;
+  traceId?: string;
+  deadlineAt?: string;
 };
 
 export function deriveOperatorCapabilityRequestId(taskId: string, decisionNumber: number): string {
@@ -54,15 +56,22 @@ export class AiDecisionProvider {
     const qualification = routingRequirements && input.actorId ? loadAgentRoutingQualification() : undefined;
     const routingQualificationV1 = input.actorId && qualification?.allowedActors.includes(input.actorId)
       ? { version: 1 as const, runId: qualification.runId } : undefined;
+    const now = Date.now();
+    const outerDeadline = input.deadlineAt === undefined ? now + AI_POLICY.geminiFunctionTimeoutMs : Date.parse(input.deadlineAt);
+    if (!Number.isFinite(outerDeadline) || outerDeadline <= now) {
+      throw new OperatorProviderError('PROVIDER_TIMEOUT', undefined, undefined, undefined, undefined, true);
+    }
     const request: AiCapabilityRequest = {
       requestId: input.requestId, purpose: 'operator-decision', resource: { kind: 'OPERATOR_TASK', id: input.taskId, revision: input.taskRevision },
-      provenance: { source: 'SYSTEM', ...(input.actorId ? { actorId: input.actorId } : {}), requestId: input.requestId, taskId: input.taskId },
+      provenance: { source: 'SYSTEM', ...(input.actorId ? { actorId: input.actorId } : {}), requestId: input.requestId, taskId: input.taskId,
+        ...(input.traceId ? { traceId: input.traceId } : {}) },
       inputHash: serviceBodyHash(payload), inputSchema: 'operator.decision.v1',
       dataPolicy: input.sourceRefs.some(ref => ref.startsWith('MY_ROADMAP:')) ? 'OWNER_SCOPED_READ' : 'GENERAL',
       consent: { termsVersion: input.termsVersion, profileVersion: input.profileVersion, accepted: true }, input: payload,
       ...(routingRequirements ? { routingRequirements } : {}),
       ...(routingQualificationV1 ? { routingQualificationV1 } : {}),
-      options: { maxOutputTokens: profile.maxOutputTokens }, deadlineAt: new Date(Date.now() + 90_000).toISOString(),
+      options: { maxOutputTokens: profile.maxOutputTokens },
+      deadlineAt: new Date(Math.min(outerDeadline, now + AI_POLICY.geminiFunctionTimeoutMs)).toISOString(),
     };
     let view: Awaited<ReturnType<AiCapabilityService['submitCapability']>>;
     try { view = await this.capabilities.submitCapability('ai-service', request, ['ai:operator:use'], signal); }

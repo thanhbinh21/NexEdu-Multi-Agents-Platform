@@ -1,5 +1,7 @@
 # A1/A2 Harness, Multi-Project Capacity và Composable READ Implementation Plan
 
+> **Agent v1 finalization status — 2026-11-05:** A1 and A2 remain TECHNICAL PARTIAL. A1 retains its bounded fresh CREATE PASS; A2 source/offline implementation is complete but live READ acceptance remains PARTIAL / NOT VERIFIED. A later bounded A4 READ ended terminal UNKNOWN after SYNTHESIZE GENERATE HTTP 503 / safe UNAVAILABLE, without downstream comparison or Owner effect; this does not change A1/A2 verdicts. The [Agent v1 Final Acceptance & Handoff](../AGENT-V1-FINAL-ACCEPTANCE-AND-HANDOFF.md#bounded-a4-read-attempt-2026-11-05) records 3 COUNT_TOKENS / 3 GENERATE for that turn; 45/46 of 48/64 is conditional arithmetic only, and aggregate Redis/current capacity is NOT VERIFIED. S1/S2 are OWNER DEFERRED / SECURITY PENDING; S3 SECURITY PENDING. Administrative A0–A7 closure remains proposed pending PO acceptance of limitations; no blanket technical/security/production PASS or follow-on Agent package. No further provider call is planned. All subsequent dated entries are historical evidence.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use executing-plans to implement this plan task-by-task; subagent-driven-development khi được chọn. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Tận dụng cả hai Gemini Projects trong provider manager hiện hữu, thống nhất projection CHAT/CONTEXT và cung cấp scoped READ/search/compare có bằng chứng, không thêm quyền ghi.
@@ -658,3 +660,9 @@ The remaining gate is concrete: verify the final Gemini parameter projection on 
 **Additional unit-check limitation:** the implementer's expanded `vitest run test/learning-companion/companion-provider.test.ts test/providers/operator-provider-protocol.test.ts` command exited1 (28 passed / 1 failed): the already-dirty protocol test at lines14–15 expects a roadmap-ID regex `pattern`, while the pre-existing shared projector deliberately omits lookaround patterns. That test file was not edited by this continuation; the Companion-only keyword correction does not alter that projector behavior. This failure is retained, not reported as a full AI-suite PASS. The final focused Companion/provider/tools checks above passed; no full-suite qualification is claimed.
 
 **Final independent review:** Luna re-reviewed the final local provider-dialect correction, strict decoding, declaration regression, single-case E2E evidence retention/cleanup and this acceptance ledger; no critical/high finding in the bounded delta. The two earlier non-high E2E findings are addressed: delete conversations only after full acceptance/readback, and surface failed fixture cleanup reads with exact IDs. Reviewer did not run tests or connect DB/provider; Main owns the runtime evidence above. Final disposition remains PARTIAL, not live acceptance PASS or stage closure.
+
+
+## Addendum 2026-11-06 — Final remediation result (pointer)
+
+A4 READ → Compare → Select → Preview → Confirm → native CLONE → Owner receipt/readback was completed once on Development (6 GENERATE / 6 COUNT_TOKENS, 0 UNKNOWN) after fixing the multi-target search matcher. Historical UNKNOWN verdicts above are unchanged. See [Final Handoff § Final E2E campaign](../AGENT-V1-FINAL-ACCEPTANCE-AND-HANDOFF.md#final-e2e-campaign-2026-11-06). Security, production and human validation remain PENDING.
+

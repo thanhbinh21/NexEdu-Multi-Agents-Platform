@@ -111,7 +111,7 @@ describe('central Gemini transport', () => {
       throw new BoundedHttpError('DEADLINE_EXCEEDED');
     }) as unknown as typeof fetchBounded);
     await expect(deadlineTransport.generate(profile, '{}', Date.now() + 1_000))
-      .rejects.toMatchObject({ phase: 'GENERATE', category: 'LOCAL_DEADLINE_EXCEEDED' });
+      .rejects.toMatchObject({ phase: 'GENERATE', category: 'LOCAL_DEADLINE_EXCEEDED', dispatchCertainty: 'UNKNOWN' });
 
     const controller = new AbortController();
     controller.abort();
@@ -119,7 +119,7 @@ describe('central Gemini transport', () => {
       throw new BoundedHttpError('REQUEST_ABORTED');
     }) as unknown as typeof fetchBounded);
     await expect(abortTransport.generate(profile, '{}', Date.now() + 1_000, controller.signal))
-      .rejects.toMatchObject({ phase: 'GENERATE', category: 'CALLER_ABORTED' });
+      .rejects.toMatchObject({ phase: 'GENERATE', category: 'CALLER_ABORTED', dispatchCertainty: 'NOT_SENT' });
   });
 
   it.each([
@@ -146,13 +146,56 @@ describe('central Gemini transport', () => {
     expect((failure as Error).message).not.toContain('private socket detail');
   });
 
+  it('retains only allowlisted network error codes for diagnostics', async () => {
+    const allowed = Object.assign(new TypeError('private socket detail'), { cause: { code: 'ECONNRESET' } });
+    const transport = new GeminiProviderTransport(vi.fn(async () => { throw allowed; }) as unknown as typeof fetchBounded);
+    let failure: unknown;
+    try { await transport.generate(profile, '{}', Date.now() + 1_000); } catch (error) { failure = error; }
+
+    expect(failure).toMatchObject({ category: 'TRANSPORT_FAILURE', networkCode: 'ECONNRESET' });
+    expect(JSON.stringify(failure)).not.toContain('private socket detail');
+
+    const unknown = Object.assign(new TypeError('private socket detail'), { cause: { code: 'CUSTOM_SECRET_CODE' } });
+    const unknownTransport = new GeminiProviderTransport(vi.fn(async () => { throw unknown; }) as unknown as typeof fetchBounded);
+    try { await unknownTransport.generate(profile, '{}', Date.now() + 1_000); } catch (error) { failure = error; }
+    expect(failure).toMatchObject({ category: 'TRANSPORT_FAILURE', networkCode: undefined });
+    expect(JSON.stringify(failure)).not.toContain('CUSTOM_SECRET_CODE');
+  });
+
   it('classifies malformed provider response bodies without returning their content', async () => {
     const fetcher = vi.fn(async () => new Response('private malformed provider content', { status: 200 })) as unknown as typeof fetchBounded;
     const transport = new GeminiProviderTransport(fetcher);
     let failure: unknown;
     try { await transport.generate(profile, '{}', Date.now() + 1_000); } catch (error) { failure = error; }
 
-    expect(failure).toMatchObject({ phase: 'GENERATE', category: 'MALFORMED_RESPONSE' });
+    expect(failure).toMatchObject({ phase: 'GENERATE', providerStatus: 200, category: 'MALFORMED_RESPONSE', dispatchCertainty: 'SENT' });
     expect((failure as Error).message).not.toContain('private malformed provider content');
+  });
+
+  it('preserves provider HTTP status and sent certainty for malformed COUNT_TOKENS responses', async () => {
+    const transport = new GeminiProviderTransport(vi.fn(async () => new Response('{', { status: 200 })) as unknown as typeof fetchBounded);
+
+    await expect(transport.countTokens(profile, '{}', Date.now() + 1_000)).rejects.toMatchObject({
+      providerStatus: 200, category: 'MALFORMED_RESPONSE', dispatchCertainty: 'SENT',
+    });
+  });
+
+  it('distinguishes a provider response exceeding the local byte cap from malformed JSON', async () => {
+    const oversized = new BoundedHttpError('RESPONSE_TOO_LARGE', 200);
+    const transport = new GeminiProviderTransport(vi.fn(async () => { throw oversized; }) as unknown as typeof fetchBounded);
+
+    await expect(transport.generate(profile, '{}', Date.now() + 1_000)).rejects.toMatchObject({
+      providerStatus: 200, category: 'RESPONSE_TOO_LARGE', dispatchCertainty: 'SENT',
+    });
+  });
+
+  it('proves an already-expired provider deadline was not sent', async () => {
+    const fetcher = vi.fn(async () => Response.json({ text: 'unexpected' }));
+    const transport = new GeminiProviderTransport(fetcher as unknown as typeof fetchBounded);
+
+    await expect(transport.generate(profile, '{}', Date.now() - 1)).rejects.toMatchObject({
+      category: 'LOCAL_DEADLINE_EXCEEDED', dispatchCertainty: 'NOT_SENT',
+    });
+    expect(fetcher).not.toHaveBeenCalled();
   });
 });

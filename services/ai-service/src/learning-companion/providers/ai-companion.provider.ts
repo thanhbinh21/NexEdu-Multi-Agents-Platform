@@ -33,6 +33,8 @@ export type CompanionCapabilityContext = {
   turnId: string;
   requestId: string;
   turnRevision: number;
+  traceId?: string;
+  deadlineAt?: string;
   phase?: 'INITIAL' | 'INITIAL_ADVANCED';
 };
 
@@ -142,11 +144,17 @@ export class AiCompanionProvider {
     if (context.phase === 'INITIAL_ADVANCED' && !routingRequirements) {
       throw new OperatorProviderError('POLICY_MISMATCH', undefined, undefined, undefined, undefined, true);
     }
+    const now = Date.now();
+    const outerDeadline = context.deadlineAt === undefined ? now + AI_POLICY.geminiFunctionTimeoutMs : Date.parse(context.deadlineAt);
+    if (!Number.isFinite(outerDeadline) || outerDeadline <= now) {
+      throw new OperatorProviderError('PROVIDER_TIMEOUT', undefined, undefined, undefined, undefined, true);
+    }
     const request: AiCapabilityRequest = aiCapabilityRequestSchema.parse({
       requestId: context.requestId,
       purpose: 'companion-text',
       resource: { kind: 'COMPANION_TURN', id: context.turnId, revision: context.turnRevision },
-      provenance: { source: 'SYSTEM', requestId: context.requestId, conversationId: context.conversationId, turnId: context.turnId },
+      provenance: { source: 'SYSTEM', requestId: context.requestId, conversationId: context.conversationId, turnId: context.turnId,
+        ...(context.traceId ? { traceId: context.traceId } : {}) },
       inputHash: serviceBodyHash(safeInput),
       inputSchema: 'companion.generation.v1',
       dataPolicy: 'GENERAL',
@@ -155,7 +163,7 @@ export class AiCompanionProvider {
       ...(routingQualificationV1 ? { routingQualificationV1 } : {}),
       input: safeInput,
       options: { maxOutputTokens: Math.min(COMPANION_BOUNDS.answerTokens, profile.maxOutputTokens) },
-      deadlineAt: new Date(Date.now() + AI_POLICY.geminiFunctionTimeoutMs).toISOString(),
+      deadlineAt: new Date(Math.min(outerDeadline, now + AI_POLICY.geminiFunctionTimeoutMs)).toISOString(),
     });
     let view: Awaited<ReturnType<AiCapabilityService['submitCapability']>>;
     try { view = await this.capabilities.submitCapability('ai-service', request, ['ai:companion:use'], signal); }
@@ -357,11 +365,17 @@ export class AiCompanionProvider {
       ? deriveAgentRoutingRequirements('COMPANION_READ', 'companion.read.v1', safeInput) : undefined;
     const routingQualificationV1 = routingRequirements && actorQualification
       ? { version: 1 as const, runId: actorQualification.runId } : undefined;
+    const now = Date.now();
+    const outerDeadline = context.deadlineAt === undefined ? now + AI_POLICY.geminiFunctionTimeoutMs : Date.parse(context.deadlineAt);
+    if (!Number.isFinite(outerDeadline) || outerDeadline <= now) {
+      throw new OperatorProviderError('PROVIDER_TIMEOUT', undefined, undefined, undefined, undefined, true);
+    }
     const request = aiCapabilityRequestSchema.parse({
       requestId: context.requestId,
       purpose: 'companion-text',
       resource: { kind: 'COMPANION_TURN', id: context.turnId, revision: context.turnRevision },
-      provenance: { source: 'SYSTEM', requestId: context.requestId, conversationId: context.conversationId, turnId: context.turnId },
+      provenance: { source: 'SYSTEM', requestId: context.requestId, conversationId: context.conversationId, turnId: context.turnId,
+        ...(context.traceId ? { traceId: context.traceId } : {}) },
       inputHash: serviceBodyHash(safeInput),
       inputSchema: 'companion.read.v1',
       dataPolicy: context.dataPolicy,
@@ -370,7 +384,7 @@ export class AiCompanionProvider {
       ...(routingQualificationV1 ? { routingQualificationV1 } : {}),
       input: safeInput,
       options: { maxOutputTokens: Math.min(COMPANION_BOUNDS.answerTokens, profile.maxOutputTokens) },
-      deadlineAt: new Date(Date.now() + AI_POLICY.geminiFunctionTimeoutMs).toISOString(),
+      deadlineAt: new Date(Math.min(outerDeadline, now + AI_POLICY.geminiFunctionTimeoutMs)).toISOString(),
     });
     let view: Awaited<ReturnType<AiCapabilityService['submitCapability']>>;
     try { view = await this.capabilities.submitCapability('ai-service', request, ['ai:companion:use'], signal); }

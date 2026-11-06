@@ -1,9 +1,86 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { serviceBodyHash } from '@lms/nestjs-common';
+import { ownerPrepareRequestSchema } from '@lms/types';
 import { stableOwnerCommandId, stableOwnerOperationId, OperatorTools } from '../../src/learning-operator/operator-tools.js';
 
 describe('OperatorTools owner request identity', () => {
+  it('uses the readable default title when preparing Skills without a title', async () => {
+    const dataset = JSON.parse(readFileSync(new URL('../../../../data/generated/CANONICAL-CORPUS.json', import.meta.url), 'utf8'));
+    const taskId = '11111111-1111-4111-8111-111111111111';
+    const ctx: any = { actorId: 'learner-1', taskId, traceId: 'trace-1', ownerControlEpoch: 1, nextProposalRevision: 1 };
+    const owner = { prepare: vi.fn(async () => { throw new Error('stop after capture'); }) };
+    const tools = new OperatorTools(owner as never, { getPublicRoadmapSnapshot: async () => ({ dataset }) } as never);
+
+    await expect(tools.prepareSkills(ctx, ['roadmap.sql'])).rejects.toThrow('stop after capture');
+
+    expect(owner.prepare.mock.calls[0]?.[0].recipe.title).toBe('Lộ trình SQL');
+  });
+
+  it('keeps provider-visible catalog text within Unicode and UTF-8 budgets', async () => {
+    const dataset = JSON.parse(readFileSync(new URL('../../../../data/generated/CANONICAL-CORPUS.json', import.meta.url), 'utf8'));
+    const roadmap = dataset.roadmaps.find((row: any) => row.id === 'roadmap.sql');
+    const item = dataset.items.find((row: any) => row.id === roadmap.placements[0].itemId);
+    roadmap.title = `${'R'.repeat(119)}e\u0301🙂tail`;
+    roadmap.description = `${'D'.repeat(155)}\n"\\🙂tail`;
+    roadmap.scope.audience = `${'e\u0301'.repeat(47)}🙂tail`;
+    roadmap.scope.inScope[0] = `${'I'.repeat(78)}🙂tail`;
+    roadmap.scope.outOfScope[0] = `${'o'.repeat(79)}e\u0301tail`;
+    item.title = `${'T'.repeat(118)}🙂tail`;
+    item.summary = `${'S'.repeat(94)}🙂tail`;
+    item.content.scope = `${'P'.repeat(236)}🙂\uD800tail`;
+    item.content.inScope[0] = `${'N'.repeat(94)}🙂tail`;
+    item.content.outcomes[0].description = `${'O'.repeat(118)}🙂tail`;
+    const taskId = '11111111-1111-4111-8111-111111111111';
+    const ctx: any = { actorId: 'learner-1', taskId, traceId: 'trace-1', ownerControlEpoch: 1, nextProposalRevision: 1,
+      observedRefs: [], observedSkills: { 'skill.sql': { id: 'skill.sql', label: roadmap.title, priority: 'UNSPECIFIED',
+        catalogRef: { kind: 'ROADMAP', id: roadmap.id } } }, observedItems: [], readSkills: [], candidates: {} };
+    const tools = new OperatorTools({} as never, { getPublicRoadmapSnapshot: async () => ({ dataset }) } as never);
+
+    const skill = await tools.execute(ctx, { kind: 'tool', name: 'read_skill', args: { roadmapId: roadmap.id, page: 1, limit: 1 } });
+    expect(skill.status).toBe('data');
+    const projectedRoadmap = skill.data as any;
+    expect(projectedRoadmap.title).toBe('R'.repeat(119));
+    expect(projectedRoadmap.summary).toBe(`${'D'.repeat(155)}\n"\\🙂`);
+    expect(projectedRoadmap.scope.audience).toBe(`${'e\u0301'.repeat(47)}🙂`);
+    expect(projectedRoadmap.scope.inScope[0]).toBe(`${'I'.repeat(78)}🙂`);
+    expect(projectedRoadmap.scope.outOfScope[0]).toBe('o'.repeat(79));
+    expect(projectedRoadmap.items[0].title).toBe(`${'T'.repeat(118)}🙂`);
+    expect(projectedRoadmap.items[0].summary).toBe(`${'S'.repeat(94)}🙂`);
+
+    const detail = await tools.execute(ctx, { kind: 'tool', name: 'read_item', args: { itemId: item.id } });
+    expect((detail.data as any).scope).toBe(`${'P'.repeat(236)}🙂`);
+    expect((detail.data as any).inScope[0]).toBe(`${'N'.repeat(94)}🙂`);
+    expect((detail.data as any).outcomes[0].description).toBe(`${'O'.repeat(118)}🙂`);
+    expect(JSON.stringify({ skill, detail })).not.toContain('\uFFFD');
+    expect(Buffer.byteLength(JSON.stringify({ skill, detail }), 'utf8')).toBeLessThanOrEqual(32 * 1024);
+  });
+
+  it('does not cut a Vietnamese combining sequence in a default Owner title', async () => {
+    const dataset = JSON.parse(readFileSync(new URL('../../../../data/generated/CANONICAL-CORPUS.json', import.meta.url), 'utf8'));
+    const roadmap = dataset.roadmaps.find((row: any) => row.id === 'roadmap.sql');
+    roadmap.title = `${'x'.repeat(191)}e\u0301🙂`;
+    const taskId = '11111111-1111-4111-8111-111111111111';
+    const ctx: any = { actorId: 'learner-1', taskId, traceId: 'trace-1', ownerControlEpoch: 1, nextProposalRevision: 1 };
+    const owner = { prepare: vi.fn(async () => { throw new Error('stop after capture'); }) };
+    const tools = new OperatorTools(owner as never, { getPublicRoadmapSnapshot: async () => ({ dataset }) } as never);
+
+    await expect(tools.prepareSkills(ctx, [roadmap.id])).rejects.toThrow('stop after capture');
+
+    const title = owner.prepare.mock.calls[0]?.[0].recipe.title as string;
+    expect(Array.from(title)).toHaveLength(200);
+    expect(title.endsWith('e')).toBe(false);
+    expect(title.endsWith('\u0301')).toBe(false);
+    expect(ownerPrepareRequestSchema.parse(owner.prepare.mock.calls[0]?.[0]).recipe.title).toBe(title);
+
+    roadmap.title = '🙂'.repeat(100);
+    await expect(tools.prepareSkills(ctx, [roadmap.id])).rejects.toThrow('stop after capture');
+    const astralTitle = owner.prepare.mock.calls[1]?.[0].recipe.title as string;
+    expect(astralTitle.length).toBeLessThanOrEqual(200);
+    expect(Array.from(astralTitle).length).toBeLessThanOrEqual(200);
+    expect(ownerPrepareRequestSchema.parse(owner.prepare.mock.calls[1]?.[0]).recipe.title).toBe(astralTitle);
+  });
+
   it('reuses one owner operation id for the same task proposal revision', () => {
     const taskId = '11111111-1111-4111-8111-111111111111';
     const first = stableOwnerOperationId(taskId, 2);

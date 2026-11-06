@@ -100,7 +100,7 @@ export interface TaskPolicy {
 }
 
 export interface TaskActor { userId: string; userRole: string; traceId: string }
-export interface OperatorLease { taskId: string; ownerId: string; leaseToken: number; workerSlot: number; writerGeneration: number; executionMode?: string }
+export interface OperatorLease { taskId: string; ownerId: string; leaseToken: number; workerSlot: number; writerGeneration: number; executionMode?: string; traceId?: string }
 export interface CompositionChildBudgetV1 {
   version: 1;
   parentTurnId: string;
@@ -143,6 +143,10 @@ function trustedCompositionChild(child: unknown): CompositionChildBudgetV1 | und
   const parsed = compositionChildBudgetSchema.safeParse(child);
   if (!parsed.success) throw operatorError('INVALID_INPUT', 400);
   return parsed.data;
+}
+
+function safeTraceId(value: unknown): string | undefined {
+  return typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(value) ? value : undefined;
 }
 
 /** Operator and Companion admission/slot changes share this lock; owner commits only take task/operation locks. */
@@ -228,6 +232,7 @@ export class OperatorTaskService {
     if (!/^[a-f0-9]{64}$/u.test(hash)) throw operatorError('INVALID_INPUT', 400);
     const admission = ownerAdmissionSchema.parse(rawAdmission);
     const expectedTaskId = deriveAgentTaskId(actor.userId, taskInput.requestId);
+    const traceId = safeTraceId(actor.traceId) ?? 'unknown';
     const compositionChild = trustedCompositionChild(binding?.compositionChild);
     if (compositionChild && (!binding || compositionChild.parentTurnId !== binding.turnId)) throw operatorError('REQUEST_MISMATCH');
     if (admission.status !== 'QUEUED' || admission.taskId !== expectedTaskId || admission.requestId !== taskInput.requestId
@@ -325,7 +330,7 @@ export class OperatorTaskService {
       return tx.learningOperatorTask.create({ data: {
         id: admission.taskId, ownerId: actor.userId, requestId: taskInput.requestId, requestHash: hash, kind: taskInput.kind,
         writerGeneration,
-        controls: operatorJson({ ownerControlEpoch: admission.controlEpoch, ownerAdmissionExpiresAt: admission.expiresAt,
+        controls: operatorJson({ ownerControlEpoch: admission.controlEpoch, ownerAdmissionExpiresAt: admission.expiresAt, traceId,
           ...(admission.operations ? { ownerEditOperations: admission.operations } : {}), ...(compositionChild ? { compositionChild } : {}) }),
         payload: operatorJson(storedInput), policyVersion: this.policy.version, manifestVersion: this.policy.manifestVersion,
         profileVersion: this.policy.profileVersion, consentVersion: taskInput.kind === 'GOAL_TO_SKILLS' || taskInput.kind === 'EDIT_OWNED_ROADMAP'
@@ -458,7 +463,10 @@ export class OperatorTaskService {
         } });
         if (!claimed.count) return null;
         const row = await tx.learningOperatorTask.findUniqueOrThrow({ where: { id: task.id } });
-        return { taskId: row.id, ownerId: row.ownerId, leaseToken: row.leaseToken, workerSlot: slot, writerGeneration, executionMode: row.executionMode };
+        const controls = row.controls && typeof row.controls === 'object' && !Array.isArray(row.controls)
+          ? row.controls as Record<string, unknown> : {};
+        return { taskId: row.id, ownerId: row.ownerId, leaseToken: row.leaseToken, workerSlot: slot, writerGeneration,
+          executionMode: row.executionMode, ...(safeTraceId(controls.traceId) ? { traceId: safeTraceId(controls.traceId) } : {}) };
     });
   }
 

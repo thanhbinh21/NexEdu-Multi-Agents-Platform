@@ -113,6 +113,15 @@ describe('AI owner contracts', () => {
         page: { version: 1, status: 'NO_MATCH', data: [], provenance: { owner: 'LEARNING', entityRefs: [],
           revisionOrFingerprint: 4, fetchedAt: '2026-11-04T00:00:00.000Z', exportDisposition: 'OWNER_SCOPED_READ' }, omissions: [], complete: true } }] };
     expect(companionReadDecisionInputV1Schema.safeParse(input).success).toBe(true);
+    expect(companionReadDecisionInputV1Schema.safeParse({ ...input, requestedRefs: [
+      { kind: 'MY_ROADMAP', id: taskId },
+    ] }).success).toBe(true);
+    expect(companionReadDecisionInputV1Schema.safeParse({ ...input, requestedRefs: [
+      { kind: 'MY_ROADMAP', id: taskId }, { kind: 'MY_ROADMAP', id: taskId }, { kind: 'MY_ROADMAP', id: taskId },
+    ] }).success).toBe(false);
+    expect(companionReadDecisionInputV1Schema.safeParse({ ...input, requestedRefs: [
+      { kind: 'ITEM', id: 'item.docker' },
+    ] }).success).toBe(false);
     expect(companionReadDecisionInputV1Schema.safeParse({ ...input, actorId: 'learner-1' }).success).toBe(false);
     expect(companionReadDecisionInputV1Schema.safeParse({ ...input, allowedTools: ['prepare_roadmap'] }).success).toBe(false);
 

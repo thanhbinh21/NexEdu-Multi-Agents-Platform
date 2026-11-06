@@ -79,6 +79,30 @@ describe.skipIf(!enabled)('durable Redis quota recovery with the AI owner databa
     expect(await client.get(routeKeys[0]![0]!)).toBe('4');
   });
 
+  it('applies the atomic cooldown to new admissions for the same project/model pair', async () => {
+    const nowMs = Math.floor(Date.now() / 60_000) * 60_000 + 10_000;
+    const window = geminiQuotaWindow(nowMs);
+    const attemptId = randomUUID();
+    const keyBase = `nexedu:learning-operator:gemini-quota:v1:{${pool}}`;
+    const keys = [`${keyBase}:minute:${window.minuteWindow}:requests`, `${keyBase}:minute:${window.minuteWindow}:tokens`,
+      `${keyBase}:pacific-day:${window.pacificDay}:requests`, `${keyBase}:cooldown`, `${keyBase}:attempt:${attemptId}`];
+    await client!.del(keys);
+    const store = new RedisGeminiQuotaStore();
+    const admission = (attemptId: string, at: number): GeminiQuotaAdmission => ({ attemptId, projectId, model,
+      limits: { rpm: 15, tpm: 250_000, rpd: 500 }, reservedTokens: 5, nowMs: at,
+      recover: async () => ({ minuteRequests: 0, minuteTokens: 0, dayRequests: 0, cooldownUntil: 0, attemptIds: [] }) });
+
+    try {
+      await expect(store.reserveCall(admission(attemptId, nowMs))).resolves.toEqual({ reserved: true });
+      expect(await client!.get(keys[0]!)).toBe('1');
+      await store.recordCooldown(projectId, model, nowMs, 30_000);
+      await expect(store.inspectCapacity({ projectId, model, limits: { rpm: 15, tpm: 250_000, rpd: 500 },
+        nowMs, recover: async () => null })).resolves.toEqual({ available: false, reason: 'COOLDOWN' });
+    } finally {
+      await client!.del(keys);
+    }
+  });
+
   it('restores fixture counters from AI attempt floors across independent store instances', async () => {
     const nowMs = Date.now();
     const window = geminiQuotaWindow(nowMs);

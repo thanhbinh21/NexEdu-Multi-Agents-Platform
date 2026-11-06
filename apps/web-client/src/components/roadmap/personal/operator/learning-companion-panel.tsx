@@ -45,7 +45,6 @@ import {
   type CompanionTurnAccepted,
   type CompanionRoadmapReadSummaryV1,
   type SelectComposedActionV1,
-  type SelectComposedActionResultV1,
   type OperatorTaskView,
   selectComposedActionV1Schema,
   selectComposedActionResultV1Schema,
@@ -164,24 +163,58 @@ const compositionOperationLabels: Record<string, string> = {
   CLONE: 'Sao chép lộ trình công khai', CREATE: 'Tạo My Roadmap', APPEND: 'Thêm Skill vào My Roadmap',
 };
 
-export function companionCompositionProgressSummary(turn: CompanionTurnView) {
+export function companionCompositionProgressSummary(turn: CompanionTurnView, cloneFlow?: CompanionCloneFlow) {
   const composition = turn.composition;
   if (!composition) return null;
   const selected = composition.selection;
   const sourceTitle = selected
     ? turn.result?.readView?.candidates.find(candidate => candidate.id === selected.ref.id)?.title
     : undefined;
+  const cloneCompleted = selected?.operation === 'CLONE' && cloneFlow?.kind === 'RECEIPT' && Boolean(cloneFlow.sourceRoadmapId && cloneFlow.sourceRoadmapId === selected.ref.id);
   return {
-    statusLabel: compositionStateLabels[composition.status] ?? 'Đang xử lý',
+    statusLabel: compositionStateLabels[cloneCompleted ? 'COMPLETED' : composition.status] ?? 'Đang xử lý',
     ...(selected ? { operationLabel: compositionOperationLabels[selected.operation] ?? 'Thao tác đã chọn' } : {}),
     ...(sourceTitle ? { sourceTitle } : {}),
     steps: composition.steps.map(step => ({ key: step.id,
       label: compositionStepLabels[step.kind] ?? 'Bước xử lý',
-      statusLabel: compositionStateLabels[step.state] ?? 'Đang xử lý' })),
+      statusLabel: compositionStateLabels[cloneCompleted ? 'COMPLETED' : step.state] ?? 'Đang xử lý' })),
   };
 }
 
 type CompanionPublicReadCandidate = Extract<CompanionRoadmapReadSummaryV1, { type: 'PUBLIC_ROADMAP' }>;
+
+export const companionSettledResult = (turn: CompanionTurnView) => turn.status === 'COMPLETED' ? turn.result : undefined;
+export const companionSettledModelNarrative = (turn: CompanionTurnView) => {
+  const result = companionSettledResult(turn);
+  return result?.groundingStatus === 'GROUNDED' ? result.modelNarrative : undefined;
+};
+
+export function companionSettledReadProjection(
+  turn: CompanionTurnView,
+  conversation: CompanionConversationView | null,
+  expectedConversationId: string,
+) {
+  const readView = turn.result?.readView;
+  const expectedCapability = turn.answerPurpose === 'CATALOG_LOOKUP' ? 'search_public_roadmaps'
+    : turn.answerPurpose === 'PERSONAL_ROADMAP_READ' ? 'search_owned_roadmaps' : null;
+  if (isTaintedCompanionTurn(turn) || turn.status !== 'COMPLETED' || !readView || !expectedCapability
+    || readView.searchCapability !== expectedCapability || !conversation || !expectedConversationId
+    || conversation.conversationId !== expectedConversationId
+    || !conversation.turns.some(current => current.turnId === turn.turnId && current.revision === turn.revision && current.status === 'COMPLETED')) return null;
+  return {
+    complete: readView.complete,
+    candidates: readView.candidates.map(candidate => {
+      const summary = {
+        title: candidate.title,
+        status: candidate.status,
+        matchedItems: candidate.matchedItems.map(({ title }) => title),
+      };
+      return candidate.type === 'PUBLIC_ROADMAP'
+        ? { ...summary, id: candidate.id, type: candidate.type, kind: candidate.kind }
+        : { ...summary, type: candidate.type };
+    }),
+  };
+}
 
 export function companionComposedCloneCandidates(turn: CompanionTurnView, conversationId: string): CompanionPublicReadCandidate[] {
   const composition = turn.composition;
@@ -229,7 +262,7 @@ export function companionComposedActionSelectionRequest(
 
 export function companionComposedCloneSelection(turn: CompanionTurnView, conversationId: string) {
   const selection = turn.composition?.selection;
-  if (isTaintedCompanionTurn(turn) || !selection || selection.operation !== 'CLONE' || selection.ref.kind !== 'PUBLIC_ROADMAP'
+  if (isTaintedCompanionTurn(turn) || turn.status !== 'COMPLETED' || !selection || selection.operation !== 'CLONE' || selection.ref.kind !== 'PUBLIC_ROADMAP'
     || turn.composition?.status !== 'WAITING_CONFIRMATION'
     || turn.composition?.origin.conversationId !== conversationId || turn.composition.origin.turnId !== turn.turnId
     || turn.composition.id !== turn.turnId) return null;
@@ -650,6 +683,9 @@ function CompanionTurnArticle({
     : nativeCloneAction ? { kind: 'CLONE' as const, sourceRoadmapId: nativeCloneAction.sourceRoadmapId! }
       : selectedComposedClone ? { kind: 'CLONE' as const, sourceRoadmapId: selectedComposedClone.sourceRoadmapId } : null;
   const createGoal = decision && 'goal' in decision ? decision.goal : '';
+  const safeResult = companionSettledResult(turn);
+  const modelNarrative = companionSettledModelNarrative(turn);
+  const readProjection = companionSettledReadProjection(turn, conversation, conversationId);
   const skillTitle = append
     ? catalog?.dataset.roadmaps.find(roadmap => roadmap.id === append.skillRoadmapId)?.title ?? 'Skill đã chọn'
     : null;
@@ -657,7 +693,7 @@ function CompanionTurnArticle({
     ? catalog?.dataset.roadmaps.find(roadmap => roadmap.id === clone.sourceRoadmapId)?.title ?? selectedComposedClone?.sourceTitle ?? 'Lộ trình công khai'
     : null;
   const cloneFlow = clone ? cloneFlows[turn.turnId] ?? nativeCloneAction : undefined;
-  const compositionProgress = companionCompositionProgressSummary(turn);
+  const compositionProgress = companionCompositionProgressSummary(turn, cloneFlow);
   const ownedEditHandoffHref = companionEditHandoffHref(turn);
 
   return (
@@ -909,20 +945,20 @@ function CompanionTurnArticle({
         />
       )}
 
-      {turn.result && (
+      {safeResult && (
         <div className="mr-auto w-full max-w-full rounded-2xl border border-border/70 bg-card/80 p-5 sm:p-6 shadow-xs backdrop-blur-md transition-colors">
           <div className="mb-4 flex items-center justify-between border-b border-border/40 pb-3">
             <div className="flex items-center gap-2">
               <div className="flex size-6 items-center justify-center rounded-md bg-primary/10 text-primary">
                 <Sparkles className="size-3.5" />
               </div>
-              <span className="text-xs font-semibold text-foreground">
+              <h2 className="text-xs font-semibold text-foreground">
                 {turn.answerPurpose === 'CATALOG_LOOKUP'
                   ? 'Kết quả tra cứu NexEdu'
                   : turn.contextSummary?.some(context => context.providerDisposition === 'LOCAL_ONLY')
                     ? 'NexEdu · Ngữ cảnh cục bộ'
                   : turn.answerOrigin === 'GEMINI' ? 'NexEdu AI · Gemini' : turn.answerOrigin === 'SCRIPTED' ? 'NexEdu · Hướng dẫn' : 'NexEdu · Lịch sử'}
-              </span>
+              </h2>
             </div>
           </div>
 
@@ -938,12 +974,13 @@ function CompanionTurnArticle({
             </p>
           )}
 
+          {readProjection && <h3 className="text-xs font-semibold text-muted-foreground">Thông tin tra cứu từ NexEdu</h3>}
           <div className="flex flex-col gap-3">
-            {turn.result.blocks.map((block, index) => (
+            {safeResult.blocks.map((block, index) => (
               <div key={index}>
                 <AnswerText text={block.text} />
                 {block.citationRefs.map(citationId => {
-                  const sourceIndex = turn.result!.supportingSources.findIndex(source => source.citationRefs.includes(citationId));
+                  const sourceIndex = safeResult.supportingSources.findIndex(source => source.citationRefs.includes(citationId));
                   return sourceIndex >= 0 ? (
                     <a key={citationId} href={`#source-${turn.turnId}-${sourceIndex}`} className="ml-1 text-xs text-primary underline" aria-label={`Nguồn hỗ trợ ${sourceIndex + 1}`}>
                       [{sourceIndex + 1}]
@@ -954,13 +991,34 @@ function CompanionTurnArticle({
             ))}
           </div>
 
-          {turn.result.supportingSources.length > 0 && (
+          {modelNarrative && (
+            <section aria-label="Phần AI tổng hợp từ nguồn đã đọc" className="mt-4 border-t border-border/40 pt-3.5">
+              <h3 className="mb-3 text-xs font-semibold text-muted-foreground">AI tổng hợp từ các nguồn đã đọc</h3>
+              <div className="flex flex-col gap-3">
+                {modelNarrative.blocks.map((block, index) => (
+                  <div key={index}>
+                    <AnswerText text={block.text} />
+                    {block.citationRefs.map(citationId => {
+                      const sourceIndex = safeResult.supportingSources.findIndex(source => source.citationRefs.includes(citationId));
+                      return sourceIndex >= 0 ? (
+                        <a key={citationId} href={`#source-${turn.turnId}-${sourceIndex}`} className="ml-1 text-xs text-primary underline" aria-label={`Nguồn hỗ trợ ${sourceIndex + 1}`}>
+                          [{sourceIndex + 1}]
+                        </a>
+                      ) : null;
+                    })}
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {safeResult.supportingSources.length > 0 && (
             <div className="mt-5 pt-3.5 border-t border-border/40 flex flex-col gap-2">
               <h2 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
                 Nguồn hỗ trợ câu trả lời
               </h2>
               <div className="grid gap-2 sm:grid-cols-2">
-                {turn.result.supportingSources.map((source, index) => (
+                {safeResult.supportingSources.map((source, index) => (
                   <Link
                     id={`source-${turn.turnId}-${index}`}
                     key={'itemId' in source ? `ITEM:${source.itemId}` : `${source.kind}:${source.sourceId}`}
@@ -974,13 +1032,13 @@ function CompanionTurnArticle({
             </div>
           )}
 
-          {turn.result.relatedLearning?.length ? (
+          {safeResult.relatedLearning?.length ? (
             <div className="mt-4 pt-3.5 border-t border-border/40 flex flex-col gap-2">
               <h2 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
                 Học thêm trên NexEdu
               </h2>
               <div className="grid gap-2 sm:grid-cols-2">
-                {turn.result.relatedLearning.map(resource => (
+                {safeResult.relatedLearning.map(resource => (
                   <Link
                     key={resource.roadmapId}
                     href={resource.href}
@@ -1014,7 +1072,7 @@ function CompanionTurnArticle({
             </div>
           ) : null}
 
-          {turn.result.groundingStatus !== 'GROUNDED' && (
+          {safeResult.groundingStatus !== 'GROUNDED' && (
             <p className="mt-3 text-[11px] text-muted-foreground/80">
               {turn.answerPurpose === 'CATALOG_LOOKUP'
                 ? 'Tra cứu catalog NexEdu; kết quả chỉ gồm Roadmap và Skill được hỗ trợ.'
@@ -1024,10 +1082,52 @@ function CompanionTurnArticle({
                     ? companionClonePersistenceMessage(cloneFlows[turn.turnId])
                     : turn.contextSummary?.some(context => context.providerDisposition === 'LOCAL_ONLY')
                       ? 'Câu hỏi được xử lý trong NexEdu; nội dung nguồn đã chọn chưa được gửi cho AI.'
-                      : turn.answerOrigin === 'SCRIPTED' ? 'Hướng dẫn thao tác từ NexEdu; các thẻ học thêm không phải nguồn trích dẫn.' : turn.answerOrigin !== 'GEMINI' ? 'Chưa xác minh nguồn tạo của nội dung lịch sử này.' : turn.result.groundingStatus === 'GENERAL' ? 'Giải thích từ kiến thức chung của AI; chưa có nguồn NexEdu hỗ trợ trực tiếp.' : 'Chưa đủ nguồn NexEdu để xác minh nội dung này.'}
+                      : turn.answerOrigin === 'SCRIPTED' ? 'Hướng dẫn thao tác từ NexEdu; các thẻ học thêm không phải nguồn trích dẫn.' : turn.answerOrigin !== 'GEMINI' ? 'Chưa xác minh nguồn tạo của nội dung lịch sử này.' : safeResult.groundingStatus === 'GENERAL' ? 'Giải thích từ kiến thức chung của AI; chưa có nguồn NexEdu hỗ trợ trực tiếp.' : 'Chưa đủ nguồn NexEdu để xác minh nội dung này.'}
             </p>
           )}
         </div>
+      )}
+
+      {readProjection && (
+        <section aria-label="Nguồn đã đọc" className="mr-auto w-full max-w-lg rounded-2xl border border-border/70 bg-card/80 p-4 shadow-xs">
+          <h2 className="text-sm font-semibold text-foreground">Nguồn đã đọc</h2>
+          {readProjection.candidates.length > 0 ? (
+            <ul className="mt-3 grid gap-2">
+              {readProjection.candidates.map((candidate, index) => {
+                const source = candidate.type === 'PUBLIC_ROADMAP'
+                  ? catalog?.dataset.roadmaps.find(roadmap => roadmap.id === candidate.id)
+                  : undefined;
+                const label = candidate.type === 'PUBLIC_ROADMAP'
+                  ? candidate.kind === 'SKILL_BASED' ? 'Lộ trình kỹ năng' : 'Lộ trình nghề nghiệp'
+                  : 'My Roadmap của bạn';
+                const state = candidate.status === 'SUPPORTED' ? 'Được hỗ trợ'
+                  : candidate.status === 'PREVIEW' ? 'Bản xem trước'
+                    : candidate.status === 'ARCHIVED' ? 'Đã lưu trữ' : 'Đang hoạt động';
+                return (
+                  <li key={index} className="rounded-lg border border-border/60 bg-background/80 px-3 py-2.5">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <h3 className="break-words text-sm font-medium text-foreground">{candidate.title}</h3>
+                        <p className="mt-0.5 text-xs text-muted-foreground">{label} · {state}</p>
+                      </div>
+                      {source && <Link href={`/roadmaps/${encodeURIComponent(source.slug)}`} aria-label={`Mở lộ trình: ${candidate.title}`} className="shrink-0 text-xs font-medium text-primary underline underline-offset-2">Mở lộ trình</Link>}
+                    </div>
+                    {candidate.matchedItems.length > 0 && (
+                      <ul className="mt-2 grid gap-1 border-t border-border/40 pt-2" aria-label={`Mục được khớp trong ${candidate.title}`}>
+                        {candidate.matchedItems.map((item, itemIndex) => <li key={itemIndex} className="text-xs text-muted-foreground">{item}</li>)}
+                      </ul>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <p role="status" className="mt-2 text-xs text-muted-foreground">Chưa tìm thấy lộ trình phù hợp trong kết quả đã đọc.</p>
+          )}
+          {!readProjection.complete && (
+            <p role="status" className="mt-3 rounded-lg bg-muted/50 px-3 py-2 text-xs text-muted-foreground">Kết quả mới gồm một phần danh sách. Hãy thu hẹp từ khóa để tìm chính xác hơn.</p>
+          )}
+        </section>
       )}
 
       {composedCloneCandidates.length > 0 && (
@@ -1361,7 +1461,7 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
         commandId: flow.commandId ?? projectedFlow.commandId,
       };
       if (!flow) {
-        const sourceTitle = catalog?.dataset.roadmaps.find(roadmap => roadmap.id === sourceRoadmapId)?.title ?? 'Lá»™ trÃ¬nh cÃ´ng khai';
+        const sourceTitle = catalog?.dataset.roadmaps.find(roadmap => roadmap.id === sourceRoadmapId)?.title ?? 'Lộ trình công khai';
         flow = { kind: 'PENDING', status: 'UNKNOWN', sourceTitle, sourceRoadmapId,
           commandId: turnId, lookupOnly: true };
       }

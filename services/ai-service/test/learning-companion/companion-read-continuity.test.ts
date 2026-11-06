@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { resolvePriorReadView } from '../../src/learning-companion/companion-read-continuity.js';
+import { mergeReadViewCandidateLedger, resolvePriorReadView, resolveRequestedReadRefs } from '../../src/learning-companion/companion-read-continuity.js';
 
 const actorId = 'learner-1';
 const conversationId = 'f395a798-da34-4623-801c-6eca4166183c';
@@ -18,17 +18,40 @@ const view = {
 };
 
 describe('resolvePriorReadView', () => {
-  it('resolves an ordinal against the nearest same-conversation view and maps Skill refs canonically', async () => {
+  it('pins named targets while trimming an overflowing paginated candidate ledger', () => {
+    const makeCandidate = (id: string, title: string) => ({ ...view.candidates[0]!, id, title });
+    const previous = { ...view, complete: false, nextCursor: 'cursor-next', candidates: [
+      { ...makeCandidate('roadmap.python', 'Python'), kind: 'SKILL_BASED' as const },
+      ...Array.from({ length: 19 }, (_, index) => makeCandidate(`roadmap.previous-${index}`, `Previous ${index}`)),
+    ] };
+    const current = { ...view, complete: true, candidates: [
+      makeCandidate('roadmap.data-engineer', 'Data Engineer'),
+      ...Array.from({ length: 19 }, (_, index) => makeCandidate(`roadmap.current-${index}`, `Current ${index}`)),
+    ] };
+
+    const ledger = mergeReadViewCandidateLedger(previous, current, [], 'Compare Python and Data Engineer');
+
+    expect(ledger.candidateLedgerOmitted).toBe(true);
+    expect(ledger.complete).toBe(false);
+    expect(ledger.candidates).toHaveLength(20);
+    expect(resolveRequestedReadRefs('Compare Python and Data Engineer', ledger)).toEqual({ kind: 'RESOLVED', refs: [
+      { kind: 'SKILL_ROADMAP', id: 'roadmap.python' },
+      { kind: 'PUBLIC_ROADMAP', id: 'roadmap.data-engineer' },
+    ] });
+  });
+
+  it('resolves an ordinal against the nearest same-conversation view in production newest-first order', async () => {
     const revalidate = vi.fn(async () => true);
     const earlierView = { ...view, queryFingerprint: 'b'.repeat(64), candidates: [view.candidates[0]!] };
 
     const result = await resolvePriorReadView({ text: 'Tell me about the second roadmap', actorId, conversationId,
       priorTurns: [
-        { actorId, conversationId, readView: earlierView, searchArgs: args },
         { actorId, conversationId, readView: view, searchArgs: args },
+        { actorId, conversationId, readView: earlierView, searchArgs: args },
       ], revalidate });
 
-    expect(result).toEqual({ kind: 'RESOLVED', readView: view, selectedRefs: [{ kind: 'SKILL_ROADMAP', id: 'skill.backend' }] });
+    expect(result).toEqual({ kind: 'RESOLVED', readView: view, selectedRefs: [{ kind: 'SKILL_ROADMAP', id: 'skill.backend' }],
+      requestedRefs: [{ kind: 'SKILL_ROADMAP', id: 'skill.backend' }] });
     expect(revalidate).toHaveBeenCalledOnce();
     expect(revalidate).toHaveBeenCalledWith(view, args);
   });
@@ -48,14 +71,43 @@ describe('resolvePriorReadView', () => {
   it('continues only an incomplete view that still has a cursor', async () => {
     const revalidate = vi.fn(async () => true);
     const partialView = { ...view, complete: false, nextCursor: 'cursor-next' };
+    const requestedRefs = [{ kind: 'PUBLIC_ROADMAP', id: 'roadmap.frontend' }, { kind: 'SKILL_ROADMAP', id: 'skill.backend' }];
 
     const result = await resolvePriorReadView({ text: 'Continue', actorId, conversationId,
-      priorTurns: [{ actorId, conversationId, readView: partialView, searchArgs: args }], revalidate });
+      priorTurns: [{ actorId, conversationId, readView: partialView, searchArgs: args, requestedRefs }], revalidate });
     const completeResult = await resolvePriorReadView({ text: 'Continue', actorId, conversationId,
       priorTurns: [{ actorId, conversationId, readView: view, searchArgs: args }], revalidate });
 
-    expect(result).toEqual({ kind: 'RESOLVED', readView: partialView, selectedRefs: [] });
+    expect(result).toEqual({ kind: 'RESOLVED', readView: partialView, selectedRefs: [], requestedRefs });
     expect(completeResult).toEqual({ kind: 'UNRESOLVED' });
+  });
+
+  it('carries an unresolved-detail requested pair into a natural Vietnamese compare follow-up', async () => {
+    const requestedRefs = [{ kind: 'PUBLIC_ROADMAP', id: 'roadmap.frontend' }, { kind: 'SKILL_ROADMAP', id: 'skill.backend' }];
+    const revalidate = vi.fn(async () => true);
+
+    const result = await resolvePriorReadView({ text: 'So sánh hai lộ trình vừa tìm', actorId, conversationId,
+      priorTurns: [{ actorId, conversationId, readView: view, searchArgs: args, requestedRefs }], revalidate });
+
+    expect(result).toEqual({ kind: 'RESOLVED', readView: view, selectedRefs: requestedRefs, requestedRefs });
+    expect(revalidate).toHaveBeenCalledOnce();
+  });
+
+  it('keeps both requested sources when a Vietnamese comparison also names one candidate title', async () => {
+    const comparisonView = { ...view, candidates: [
+      { ...view.candidates[0]!, id: 'roadmap.python', title: 'Python', kind: 'SKILL_BASED' as const },
+      { ...view.candidates[1]!, id: 'roadmap.data-engineer', title: 'Kỹ sư Dữ liệu', kind: 'ROLE_BASED' as const },
+    ] };
+    const requestedRefs = [{ kind: 'SKILL_ROADMAP' as const, id: 'roadmap.python' },
+      { kind: 'PUBLIC_ROADMAP' as const, id: 'roadmap.data-engineer' }];
+    const result = await resolvePriorReadView({
+      text: 'So sánh hai lộ trình vừa tìm về nội dung, thứ tự học và phần nền tảng chung. Tôi mới bắt đầu và muốn theo hướng kỹ sư dữ liệu; chưa sao chép.',
+      actorId, conversationId,
+      priorTurns: [{ actorId, conversationId, readView: comparisonView, searchArgs: args, requestedRefs, selectedRefs: requestedRefs }],
+      revalidate: async () => true,
+    });
+
+    expect(result).toMatchObject({ kind: 'RESOLVED', selectedRefs: requestedRefs, requestedRefs });
   });
 
   it('returns both explicitly selected candidates in display order', async () => {
@@ -79,6 +131,18 @@ describe('resolvePriorReadView', () => {
       { kind: 'PUBLIC_ROADMAP', id: 'roadmap.frontend' },
       { kind: 'SKILL_ROADMAP', id: 'skill.backend' },
     ]);
+  });
+
+  it('uses the requested pair when only one member has successful read evidence so far', async () => {
+    const requestedRefs = [
+      { kind: 'PUBLIC_ROADMAP' as const, id: 'roadmap.frontend' },
+      { kind: 'SKILL_ROADMAP' as const, id: 'skill.backend' },
+    ];
+    const result = await resolvePriorReadView({ text: 'Compare them', actorId, conversationId,
+      priorTurns: [{ actorId, conversationId, readView: view, searchArgs: args, requestedRefs,
+        selectedRefs: [requestedRefs[0]!] }], revalidate: async () => true });
+
+    expect(result).toEqual({ kind: 'RESOLVED', readView: view, selectedRefs: requestedRefs, requestedRefs });
   });
 
   it('does not carry refs across actors, conversations, or a failed source revalidation', async () => {
@@ -179,12 +243,46 @@ describe('resolvePriorReadView', () => {
     const revalidate = vi.fn(async (candidate: typeof view) => candidate.queryFingerprint === 'b'.repeat(64));
     const result = await resolvePriorReadView({ text: 'Tell me about the first roadmap', actorId, conversationId,
       priorTurns: [
-        { actorId, conversationId, readView: earlier, searchArgs: args },
         { actorId, conversationId, readView: view, searchArgs: args },
+        { actorId, conversationId, readView: earlier, searchArgs: args },
       ], revalidate });
 
     expect(result).toEqual({ kind: 'UNRESOLVED' });
     expect(revalidate).toHaveBeenCalledOnce();
     expect(revalidate).toHaveBeenCalledWith(view, args);
+  });
+
+  it('resolves Vietnamese comparison aliases with "và" and parenthetical title aliases in either order', () => {
+    const aliasView = {
+      ...view,
+      candidates: [
+        { id: 'roadmap.golang', type: 'PUBLIC_ROADMAP' as const, scope: 'PUBLIC' as const, kind: 'SKILL_BASED' as const,
+          title: 'Go (Golang)', status: 'PREVIEW' as const, revisionOrFingerprint: 1, matchedItems: [] },
+        { id: 'roadmap.data-engineer', type: 'PUBLIC_ROADMAP' as const, scope: 'PUBLIC' as const, kind: 'ROLE_BASED' as const,
+          title: 'Kỹ sư Dữ liệu', status: 'PREVIEW' as const, revisionOrFingerprint: 1, matchedItems: [] },
+      ],
+    };
+
+    expect(resolveRequestedReadRefs('Tìm lộ trình Golang và Kỹ sư Dữ liệu', aliasView)).toEqual({
+      kind: 'RESOLVED',
+      refs: [
+        { kind: 'SKILL_ROADMAP', id: 'roadmap.golang' },
+        { kind: 'PUBLIC_ROADMAP', id: 'roadmap.data-engineer' },
+      ],
+    });
+    expect(resolveRequestedReadRefs('Tìm lộ trình Kỹ sư Dữ liệu và Go', aliasView)).toEqual({
+      kind: 'RESOLVED',
+      refs: [
+        { kind: 'PUBLIC_ROADMAP', id: 'roadmap.data-engineer' },
+        { kind: 'SKILL_ROADMAP', id: 'roadmap.golang' },
+      ],
+    });
+    expect(resolveRequestedReadRefs('So sánh lộ trình Frontend và Backend', view)).toEqual({
+      kind: 'RESOLVED',
+      refs: [
+        { kind: 'PUBLIC_ROADMAP', id: 'roadmap.frontend' },
+        { kind: 'SKILL_ROADMAP', id: 'skill.backend' },
+      ],
+    });
   });
 });

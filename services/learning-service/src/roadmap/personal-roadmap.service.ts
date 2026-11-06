@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { isCareerSkillSelections } from '@lms/types';
 import { Injectable } from '@nestjs/common';
 import { ownerEditRecipeV1Schema, personalRoadmapCloneProposalViewSchema, personalRoadmapCommandAckSchema } from '@lms/types';
-import { agentOwnedRoadmapReadQueryV1Schema, agentReadPageV1Schema, agentRoadmapDetailQueryV1Schema, agentRoadmapReadDetailRowV1Schema, agentRoadmapReadSummaryV1Schema, careerCatalogFingerprint, creatorSelectorKey, normalizePersonalRoadmapTitle, normalizeRoadmapSearchText, normalizeSkillSupportLabel, personalPlacementId, personalRoadmapProgressSummary, personalRoadmapWarnings, suggestPersonalRoadmapTitle, validatePersonalResourceSelections, validatePersonalRoadmapDocument } from '@lms/types';
+import { agentOwnedRoadmapReadQueryV1Schema, agentReadPageV1Schema, agentRoadmapDetailQueryV1Schema, agentRoadmapReadDetailRowV1Schema, agentRoadmapReadSummaryV1Schema, careerCatalogFingerprint, creatorSelectorKey, hasRoadmapSearchWholePhrase, normalizePersonalRoadmapTitle, normalizeRoadmapSearchText, normalizeSkillSupportLabel, personalPlacementId, personalRoadmapProgressSummary, personalRoadmapWarnings, resolveRoadmapSearchTargets, roadmapIdentityPhrases, suggestPersonalRoadmapTitle, validatePersonalResourceSelections, validatePersonalRoadmapDocument } from '@lms/types';
 import type { AgentOwnedRoadmapReadQueryV1, AgentReadPageV1, AgentRoadmapDetailQueryV1, AgentRoadmapReadDetailRowV1, AgentRoadmapReadSummaryV1, AdminSkillSupportRequestPage, AdminSkillSupportRequestView, OwnerEditRecipeV1, OwnerPreparedProposal, OwnerRecipe, PersonalItemRef, PersonalProgressView, PersonalRoadmapCloneProposalView, PersonalRoadmapCommandAck, PersonalRoadmapCreateComposition, PersonalRoadmapCreateInput, PersonalRoadmapDocument, PersonalRoadmapExpectedMapping, PersonalRoadmapItemView, PersonalRoadmapLegacyPreview, PersonalRoadmapLegacySource, PersonalRoadmapListQuery, PersonalRoadmapListResult, PersonalRoadmapPreview, PersonalRoadmapPreviewInput, PersonalRoadmapProgressInput, PersonalRoadmapSaveInput, PersonalRoadmapView, Roadmap, RoadmapCatalogSnapshot, RoadmapProgressStatus, SkillSupportRequestInput, SkillSupportRequestListQuery, SkillSupportRequestStatus, SkillSupportRequestTriageInput, SkillSupportRequestView } from '@lms/types';
 import { z } from 'zod';
 import type { Prisma } from '../generated/prisma/index.js';
@@ -682,12 +682,18 @@ export class PersonalRoadmapService {
       orderBy: [{ id: 'asc' }], take: 100,
       select: { id: true, title: true, status: true, revision: true, document: true } });
     const publicItems = publicCanonicalItems(catalog);
+    const titleTargets = resolveRoadmapSearchTargets(query.query ?? '', (rows as Row[]).map((row: Row) => ({ title: String(row.title ?? '') })));
     const data: AgentRoadmapReadSummaryV1[] = [];
     let omittedMatchCount = 0;
     let lastScannedId = cursor?.lastScannedId;
     for (const row of rows as Row[]) {
       lastScannedId = row.id;
-      if (titleQuery && !normalizeRoadmapSearchText(row.title).includes(titleQuery)) continue;
+      if (titleTargets.length === 1) {
+        const target = titleTargets[0]!;
+        if (!roadmapIdentityPhrases({ title: row.title }).some(phrase => phrase.includes(target) || hasRoadmapSearchWholePhrase(phrase, target))) continue;
+      } else if (titleTargets.length > 1) {
+        if (!titleTargets.some(target => roadmapIdentityPhrases({ title: row.title }).some(phrase => phrase === target || hasRoadmapSearchWholePhrase(phrase, target)))) continue;
+      }
       const matchedItems = new Map<string, AgentRoadmapReadSummaryV1['matchedItems'][number]>();
       if (itemQuery) {
         for (const placement of documentOf(row).placements) {

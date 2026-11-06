@@ -5,7 +5,7 @@ import { serviceBodyHash } from '@lms/nestjs-common';
 import { AiCapabilityService } from '../../src/capabilities/ai-capability.service.js';
 import { AGENT_ROUTING_POLICY_VERSION } from '../../src/agent-core/policies/ai-policy.js';
 import { AiProviderRegistry } from '../../src/infrastructure/llm/provider-registry.js';
-import { geminiQuotaPoolKey, geminiQuotaWindow } from '../../src/infrastructure/llm/gemini-quota.store.js';
+import { GeminiQuotaStoreUnavailableError, geminiQuotaPoolKey, geminiQuotaWindow } from '../../src/infrastructure/llm/gemini-quota.store.js';
 import { GeminiProviderError } from '../../src/infrastructure/llm/gemini-transport.js';
 
 function memoryPrisma() {
@@ -481,9 +481,9 @@ describe('central AI capability requests', () => {
   });
 
   it.each([
-    ['transport failure', undefined, 'TRANSPORT_FAILURE', 'GENERATE_TRANSPORT_FAILURE_UNKNOWN'],
-    ['HTTP 503', 503, 'TRANSIENT_SERVER_ERROR', 'GENERATE_TRANSIENT_SERVER_ERROR_503'],
-  ] as const)('keeps an UNKNOWN request pinned to its original project on replay after %s', async (_cause, providerStatus, category, outcome) => {
+    ['transport failure', undefined, 'TRANSPORT_FAILURE', 'GENERATE_TRANSPORT_FAILURE_UNKNOWN', 'NETWORK'],
+    ['HTTP 503', 503, 'TRANSIENT_SERVER_ERROR', 'GENERATE_TRANSIENT_SERVER_ERROR_503', 'GEMINI'],
+  ] as const)('keeps an UNKNOWN request pinned to its original project on replay after %s', async (_cause, providerStatus, category, outcome, origin) => {
     const { service, prisma, quota, requests, transport, attempts, usage } = setup({
       generate: async () => { throw new GeminiProviderError('GENERATE', providerStatus, undefined, category); },
     });
@@ -495,7 +495,8 @@ describe('central AI capability requests', () => {
 
     expect(first.status).toBe('UNKNOWN');
     expect(first.reason).toBe(providerStatus === 503 ? 'UNAVAILABLE' : 'UNKNOWN_OUTCOME');
-    expect(first.harness).toMatchObject({ state: 'UNKNOWN', availability: 'UNKNOWN', dispatchCertainty: 'UNKNOWN', resultStatus: 'UNKNOWN' });
+    const certainty = providerStatus === undefined ? 'UNKNOWN' : 'SENT';
+    expect(first.harness).toMatchObject({ state: 'UNKNOWN', availability: 'UNKNOWN', dispatchCertainty: certainty, resultStatus: 'UNKNOWN' });
     expect(JSON.stringify(first)).not.toContain('TRANSIENT_SERVER_ERROR');
     expect(replay).toEqual(first);
     expect(requests).toHaveLength(1);
@@ -503,11 +504,14 @@ describe('central AI capability requests', () => {
     expect(quota.reserveCall.mock.calls.map(([admission]) => admission.projectId)).toEqual(['project-a', 'project-a']);
     expect(transport.generate).toHaveBeenCalledTimes(1);
     expect(prisma.aiProviderRequest.create).toHaveBeenCalledTimes(1);
-    expect(attempts.find(attempt => attempt.phase === 'GENERATE')).toMatchObject({
-      dispatchState: 'UNKNOWN', outcome,
-    });
+    const failedGenerate = attempts.find(attempt => attempt.phase === 'GENERATE');
+    expect(failedGenerate?.dispatchState).toBe('UNKNOWN');
+    const diagnostics = providerStatus === undefined
+      ? new RegExp(`^${outcome}\\|ORIGIN=${origin}\\|HOP=AI_GEMINI_TRANSPORT\\|HTTP=NONE\\|NETWORK=NONE\\|ABORT=NONE\\|ELAPSED_MS=\\d+\\|REMAINING_MS=\\d+\\|REQUEST_ID=${body.requestId}\\|ATTEMPT_ID=${failedGenerate?.attemptId}\\|CERTAINTY=UNKNOWN$`, 'u')
+      : new RegExp(`^GENERATE_TRANSIENT_SERVER_ERROR_503\\|COOLDOWN_UNTIL=\\d+\\|ORIGIN=${origin}\\|HOP=AI_GEMINI_TRANSPORT\\|HTTP=503\\|NETWORK=NONE\\|ABORT=NONE\\|ELAPSED_MS=\\d+\\|REMAINING_MS=\\d+\\|REQUEST_ID=${body.requestId}\\|ATTEMPT_ID=${failedGenerate?.attemptId}\\|CERTAINTY=SENT$`, 'u');
+    expect(failedGenerate?.outcome).toMatch(diagnostics);
     const projection = await service.getUsageProjection('course-service', body.requestId);
-    expect(projection).toMatchObject({ generateDispatchState: 'UNKNOWN', dispatchCertainty: 'UNKNOWN',
+    expect(projection).toMatchObject({ generateDispatchState: certainty, dispatchCertainty: certainty,
       providerFailure: { phase: 'GENERATE', category, ...(providerStatus ? { providerStatus } : {}) } });
     expect(usage.some(row => row.reservedUsdMicros > 0n)).toBe(true);
     expect(usage.every(row => row.actualUsdMicros === 0n)).toBe(true);
@@ -728,6 +732,154 @@ describe('central AI capability requests', () => {
     expect(attempts.map(({ phase, dispatchState }) => [phase, dispatchState])).toEqual([['COUNT_TOKENS', 'SETTLED'], ['GENERATE', 'UNKNOWN']]);
   });
 
+  it('shares one provider deadline and reserves settlement time inside the caller deadline', async () => {
+    const { service, transport } = setup();
+    const body = { ...request(), deadlineAt: new Date(Date.now() + 60_000).toISOString() };
+
+    await service.submitCapability('course-service', body, ['ai:metadata:generate']);
+
+    const countDeadline = transport.countTokens.mock.calls[0]?.[2] as number;
+    const generateDeadline = transport.generate.mock.calls[0]?.[2] as number;
+    expect(countDeadline).toBe(generateDeadline);
+    expect(Date.now() + 30_000 - countDeadline).toBeGreaterThanOrEqual(1_990);
+    expect(Date.now() + 30_000 - countDeadline).toBeLessThanOrEqual(2_010);
+  });
+
+  it('keeps trace correlation out of idempotency while preserving the settled request', async () => {
+    const { service, transport } = setup();
+    const base = request();
+    const body = { ...base, provenance: { ...base.provenance, traceId: 'trace-first' } } as any;
+    const first = await service.submitCapability('course-service', body, ['ai:metadata:generate']);
+    const replay = await service.submitCapability('course-service', { ...body,
+      provenance: { ...body.provenance, traceId: 'trace-replay' } }, ['ai:metadata:generate']);
+
+    expect(replay).toEqual(first);
+    expect(transport.countTokens).toHaveBeenCalledOnce();
+    expect(transport.generate).toHaveBeenCalledOnce();
+  });
+
+  it('persists only allowlisted origin diagnostics and request correlation after an unknown transport outcome', async () => {
+    const { service, attempts } = setup({ generate: async () => {
+      throw new GeminiProviderError('GENERATE', undefined, undefined, 'TRANSPORT_FAILURE', undefined, [], undefined, 'ECONNRESET');
+    } });
+    const base = request();
+    const body = { ...base, provenance: { ...base.provenance, traceId: 'trace-safe-1' } } as any;
+    await service.submitCapability('course-service', body, ['ai:metadata:generate']);
+    const attempt = attempts.find(value => value.phase === 'GENERATE')!;
+
+    expect(attempt.outcome).toMatch(/^GENERATE_TRANSPORT_FAILURE_UNKNOWN\|ORIGIN=NETWORK\|HOP=AI_GEMINI_TRANSPORT\|HTTP=NONE\|NETWORK=ECONNRESET\|ABORT=NONE\|ELAPSED_MS=\d+\|REMAINING_MS=\d+\|REQUEST_ID=[0-9a-f-]+\|ATTEMPT_ID=[0-9a-f-]+\|TRACE_ID=trace-safe-1\|CERTAINTY=UNKNOWN$/u);
+    expect(attempt.outcome).not.toContain('raw');
+    expect((await service.getUsageProjection('course-service', body.requestId)).dispatchCertainty).toBe('UNKNOWN');
+  });
+
+  it('keeps terminal request uncertainty separate from a confirmed pre-send deadline', async () => {
+    const { service, attempts, transport } = setup({ countTokens: async () => {
+      throw new GeminiProviderError('COUNT_TOKENS', undefined, undefined, 'LOCAL_DEADLINE_EXCEEDED', undefined, [], undefined, undefined, 'NOT_SENT');
+    } });
+    const body = request();
+    const result = await service.submitCapability('course-service', body, ['ai:metadata:generate']);
+    const attempt = attempts.find(value => value.phase === 'COUNT_TOKENS')!;
+
+    expect(result.status).toBe('UNKNOWN');
+    expect(result.harness?.dispatchCertainty).toBe('NOT_SENT');
+    expect(attempt.dispatchState).toBe('UNKNOWN');
+    expect(attempt.outcome).toMatch(new RegExp(`^COUNT_TOKENS_LOCAL_DEADLINE_EXCEEDED_UNKNOWN\\|ORIGIN=LOCAL_RUNTIME\\|HOP=AI_GEMINI_TRANSPORT\\|HTTP=NONE\\|NETWORK=NONE\\|ABORT=LOCAL_DEADLINE_EXCEEDED\\|ELAPSED_MS=\\d+\\|REMAINING_MS=\\d+\\|REQUEST_ID=${body.requestId}\\|ATTEMPT_ID=${attempt.attemptId}\\|CERTAINTY=NOT_SENT$`, 'u'));
+    expect(await service.getUsageProjection('course-service', body.requestId)).toMatchObject({ dispatchCertainty: 'NOT_SENT', generateDispatchState: 'NOT_SENT', physicalPhases: [] });
+    expect(transport.generate).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['malformed response', 'MALFORMED_RESPONSE', 'GEMINI'],
+    ['local response byte cap', 'RESPONSE_TOO_LARGE', 'LOCAL_RUNTIME'],
+  ] as const)('preserves HTTP-200 origin and SENT certainty for %s', async (_label, category, origin) => {
+    const { service, attempts } = setup({ generate: async () => {
+      throw new GeminiProviderError('GENERATE', 200, undefined, category, undefined, [], undefined, undefined, 'SENT');
+    } });
+    const body = request();
+    const result = await service.submitCapability('course-service', body, ['ai:metadata:generate']);
+    const projection = await service.getUsageProjection('course-service', body.requestId);
+    const attempt = attempts.find(value => value.phase === 'GENERATE')!;
+
+    expect(result).toMatchObject({ status: 'UNKNOWN', harness: { state: 'UNKNOWN', resultStatus: 'UNKNOWN', dispatchCertainty: 'SENT' } });
+    expect(attempt.dispatchState).toBe('UNKNOWN');
+    expect(attempt.outcome).toMatch(new RegExp(`^GENERATE_${category}_200\\|ORIGIN=${origin}\\|HOP=AI_GEMINI_TRANSPORT\\|HTTP=200\\|NETWORK=NONE\\|ABORT=NONE\\|ELAPSED_MS=\\d+\\|REMAINING_MS=\\d+\\|REQUEST_ID=${body.requestId}\\|ATTEMPT_ID=${attempt.attemptId}\\|CERTAINTY=SENT$`, 'u'));
+    expect(projection).toMatchObject({ dispatchCertainty: 'SENT', generateDispatchState: 'SENT',
+      providerFailure: { phase: 'GENERATE', category, providerStatus: 200 } });
+  });
+
+  it('records SENT certainty when COUNT_TOKENS returns before its durable settlement fails', async () => {
+    const { service, attempts, prisma, transport } = setup();
+    const updateMany = prisma.aiProviderAttempt.updateMany.getMockImplementation()!;
+    prisma.aiProviderAttempt.updateMany.mockImplementation(async (args: any) => {
+      const attempt = attempts.find((value: any) => value.id === args.where.id);
+      if (attempt?.phase === 'COUNT_TOKENS' && args.data.dispatchState === 'SETTLED') throw new Error('local persistence failure');
+      return updateMany(args);
+    });
+    const body = request();
+    const result = await service.submitCapability('course-service', body, ['ai:metadata:generate']);
+    const attempt = attempts.find(value => value.phase === 'COUNT_TOKENS')!;
+
+    expect(result.status).toBe('UNKNOWN');
+    expect(result.harness?.dispatchCertainty).toBe('SENT');
+    expect(attempt.dispatchState).toBe('UNKNOWN');
+    expect(attempt.outcome).toMatch(new RegExp(`^COUNT_TOKENS_UNKNOWN\\|ORIGIN=AI_SERVICE\\|HOP=AI_CAPABILITY_SERVICE\\|HTTP=NONE\\|NETWORK=NONE\\|ABORT=NONE\\|ELAPSED_MS=\\d+\\|REMAINING_MS=\\d+\\|REQUEST_ID=${body.requestId}\\|ATTEMPT_ID=${attempt.attemptId}\\|CERTAINTY=SENT$`, 'u'));
+    expect(transport.generate).not.toHaveBeenCalled();
+  });
+
+  it('keeps a received GENERATE response SENT when actual usage exceeds its reservation', async () => {
+    const { service, profiles, attempts, transport } = setup();
+    profiles.extract.mockReturnValue({ result: { text: 'bounded result' }, usage: { inputTokens: 5, outputTokens: 1_000_000 },
+      responseHash: 'b'.repeat(64) } as any);
+    const base = request();
+    const body = { ...base, provenance: { ...base.provenance, traceId: 'trace-over-reservation' } } as any;
+
+    const result = await service.submitCapability('course-service', body, ['ai:metadata:generate']);
+    const replay = await service.submitCapability('course-service', body, ['ai:metadata:generate']);
+    const attempt = attempts.find(value => value.phase === 'GENERATE')!;
+    const projection = await service.getUsageProjection('course-service', body.requestId);
+
+    expect(result).toMatchObject({ status: 'UNKNOWN', reason: 'UNKNOWN_OUTCOME',
+      harness: { state: 'UNKNOWN', resultStatus: 'UNKNOWN', dispatchCertainty: 'SENT' } });
+    expect(replay).toEqual(result);
+    expect(attempt.dispatchState).toBe('UNKNOWN');
+    expect(attempt.outcome).toMatch(new RegExp(`^OVER_RESERVATION\\|ORIGIN=LOCAL_RUNTIME\\|HOP=AI_CAPABILITY_SERVICE\\|HTTP=NONE\\|NETWORK=NONE\\|ABORT=NONE\\|ELAPSED_MS=\\d+\\|REMAINING_MS=\\d+\\|REQUEST_ID=${body.requestId}\\|ATTEMPT_ID=${attempt.attemptId}\\|TRACE_ID=trace-over-reservation\\|CERTAINTY=SENT$`, 'u'));
+    expect(projection).toMatchObject({ dispatchCertainty: 'SENT', generateDispatchState: 'SENT' });
+    expect(transport.countTokens).toHaveBeenCalledOnce();
+    expect(transport.generate).toHaveBeenCalledOnce();
+  });
+
+  it.each(['COUNT_TOKENS', 'GENERATE'] as const)('records NOT_SENT if the %s dispatch marker fails before transport invocation', async phase => {
+    const { service, attempts, prisma, transport, usage } = setup();
+    const updateMany = prisma.aiProviderAttempt.updateMany.getMockImplementation()!;
+    prisma.aiProviderAttempt.updateMany.mockImplementation(async (args: any) => {
+      const attempt = attempts.find((value: any) => value.id === args.where.id);
+      if (attempt?.phase === phase && args.data.dispatchState === 'DISPATCHING') throw new Error('dispatch marker failed');
+      return updateMany(args);
+    });
+    const body = request();
+
+    const result = await service.submitCapability('course-service', body, ['ai:metadata:generate']);
+    const replay = await service.submitCapability('course-service', body, ['ai:metadata:generate']);
+    const attempt = attempts.find(value => value.phase === phase)!;
+    const projection = await service.getUsageProjection('course-service', body.requestId);
+
+    expect(result).toMatchObject({ status: 'FAILED', reason: 'UNAVAILABLE' });
+    expect(replay).toEqual(result);
+    expect(attempt.dispatchState).toBe('NOT_SENT');
+    expect(attempt.outcome).toMatch(new RegExp(`^${phase}_DISPATCH_MARKER_FAILED\\|ORIGIN=AI_SERVICE\\|HOP=AI_CAPABILITY_SERVICE\\|HTTP=NONE\\|NETWORK=NONE\\|ABORT=NONE\\|ELAPSED_MS=\\d+\\|REMAINING_MS=\\d+\\|REQUEST_ID=${body.requestId}\\|ATTEMPT_ID=${attempt.attemptId}\\|CERTAINTY=NOT_SENT$`, 'u'));
+    expect(projection.generateDispatchState).toBe(phase === 'GENERATE' ? 'NOT_SENT' : 'NOT_SENT');
+    if (phase === 'COUNT_TOKENS') {
+      expect(result.harness?.dispatchCertainty).toBe('NOT_SENT');
+      expect(transport.countTokens).not.toHaveBeenCalled();
+      expect(transport.generate).not.toHaveBeenCalled();
+    } else {
+      expect(projection.dispatchCertainty).toBe('SENT');
+      expect(transport.countTokens).toHaveBeenCalledOnce();
+      expect(transport.generate).not.toHaveBeenCalled();
+      expect(usage.every(row => row.reservedUsdMicros === 0n)).toBe(true);
+    }
+  });
+
   it('keeps count UNKNOWN distinct from a generation attempt that was NOT_SENT', async () => {
     const { service, transport, attempts } = setup({ countTokens: async () => { throw new Error('network'); } });
     const body = request();
@@ -749,12 +901,15 @@ describe('central AI capability requests', () => {
     const projection = await service.getUsageProjection('course-service', body.requestId);
 
     expect(result.status).toBe('FAILED');
-    expect(result.harness?.dispatchCertainty).toBe('UNKNOWN');
+    expect(result.harness?.dispatchCertainty).toBe('SENT');
     if (phase === 'COUNT_TOKENS') expect(transport.generate).not.toHaveBeenCalled();
     else expect(transport.generate).toHaveBeenCalledOnce();
-    expect(attempts.find(attempt => attempt.phase === phase)).toMatchObject({ dispatchState: 'UNKNOWN',
-      outcome: `${phase}_BAD_REQUEST_400|FIELDS=${safePath}|DIAG=SCHEMA_FIELD_SEMANTICS` });
+    const failedAttempt = attempts.find(attempt => attempt.phase === phase);
+    expect(failedAttempt?.dispatchState).toBe('UNKNOWN');
+    const escapedPath = safePath.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+    expect(failedAttempt?.outcome).toMatch(new RegExp(`^${phase}_BAD_REQUEST_400\\|FIELDS=${escapedPath}\\|DIAG=SCHEMA_FIELD_SEMANTICS\\|ORIGIN=GEMINI\\|HOP=AI_GEMINI_TRANSPORT\\|HTTP=400\\|NETWORK=NONE\\|ABORT=NONE\\|ELAPSED_MS=\\d+\\|REMAINING_MS=\\d+\\|REQUEST_ID=${body.requestId}\\|ATTEMPT_ID=${failedAttempt?.attemptId}\\|CERTAINTY=SENT$`, 'u'));
     expect(projection.providerFailure).toMatchObject({ phase, category: 'BAD_REQUEST', providerStatus: 400 });
+    expect(projection.dispatchCertainty).toBe('SENT');
     expect(JSON.stringify(projection)).not.toContain('functionDeclarations');
     expect(JSON.stringify(projection)).not.toContain('SCHEMA_FIELD_SEMANTICS');
     expect(JSON.stringify(result)).not.toContain('functionDeclarations');
@@ -776,9 +931,55 @@ describe('central AI capability requests', () => {
     expect(transport.countTokens).toHaveBeenCalledTimes(1);
     expect(transport.generate).not.toHaveBeenCalled();
     expect(attempts.map(({ phase, dispatchState }) => [phase, dispatchState])).toEqual([['COUNT_TOKENS', 'UNKNOWN'], ['GENERATE', 'NOT_SENT']]);
-    expect(attempts[0]).toMatchObject({ outcome: expect.stringMatching(/^COUNT_TOKENS_429_COOLDOWN_UNTIL_\d+$/u), reservationId: attempts[0].attemptId });
+    expect(attempts[0]).toMatchObject({ outcome: expect.stringMatching(/^COUNT_TOKENS_429_COOLDOWN_UNTIL_\d+\|ORIGIN=GEMINI\|/u), reservationId: attempts[0].attemptId });
     expect(quota.recordCooldown).toHaveBeenCalledTimes(1);
     expect(requests[0]).toMatchObject({ status: 'FAILED', result: { reason: 'QUOTA_EXCEEDED' } });
+  });
+
+  it.each([500, 503])('applies passive pair cooldown after HTTP %s without retrying the original request', async status => {
+    const { service, transport, attempts, quota, requests } = setup({ generate: async () => {
+      throw new GeminiProviderError('GENERATE', status, undefined, 'TRANSIENT_SERVER_ERROR');
+    } });
+    const body = request();
+    const first = await service.submitCapability('course-service', body, ['ai:metadata:generate']);
+    const replay = await service.submitCapability('course-service', body, ['ai:metadata:generate']);
+
+    expect(first).toMatchObject({ status: 'UNKNOWN', reason: 'UNAVAILABLE',
+      harness: { state: 'UNKNOWN', dispatchCertainty: 'SENT', resultStatus: 'UNKNOWN' } });
+    expect(replay).toEqual(first);
+    expect(transport.generate).toHaveBeenCalledOnce();
+    expect(requests).toHaveLength(1);
+    expect(quota.reserveCall).toHaveBeenCalledTimes(2);
+    expect(quota.recordCooldown).toHaveBeenCalledWith('project-test', 'gemini-3.5-flash-lite', expect.any(Number), 30_000, undefined);
+    const outcome = attempts.find(attempt => attempt.phase === 'GENERATE')?.outcome as string;
+    expect(outcome).toMatch(new RegExp(`^GENERATE_TRANSIENT_SERVER_ERROR_${status}\\|COOLDOWN_UNTIL=\\d+\\|ORIGIN=GEMINI\\|HOP=AI_GEMINI_TRANSPORT\\|HTTP=${status}\\|NETWORK=NONE\\|ABORT=NONE\\|ELAPSED_MS=\\d+\\|REMAINING_MS=\\d+\\|REQUEST_ID=${body.requestId}\\|ATTEMPT_ID=${attempts.find(attempt => attempt.phase === 'GENERATE')?.attemptId}\\|CERTAINTY=SENT$`, 'u'));
+    const projection = await service.getUsageProjection('course-service', body.requestId);
+    expect(projection).toMatchObject({ dispatchCertainty: 'SENT', generateDispatchState: 'SENT' });
+  });
+
+  it('retries one quota-store dependency failure only before provider dispatch with the same attempt and pin', async () => {
+    const { service, quota, attempts, transport } = setup({ reserve: vi.fn()
+      .mockRejectedValueOnce(new GeminiQuotaStoreUnavailableError())
+      .mockResolvedValueOnce({ reserved: true }).mockResolvedValue({ reserved: true }) });
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0);
+    try {
+      const body = request();
+      const result = await service.submitCapability('course-service', body, ['ai:metadata:generate']);
+
+      expect(result.status).toBe('SETTLED');
+      expect(quota.reserveCall).toHaveBeenCalledTimes(3);
+      const admissions = quota.reserveCall.mock.calls.map(([admission]) => admission);
+      expect(admissions[0]?.attemptId).toBe(admissions[1]?.attemptId);
+      expect(admissions[2]?.attemptId).not.toBe(admissions[0]?.attemptId);
+      expect(admissions.map(admission => [admission.projectId, admission.model])).toEqual([
+        ['project-test', 'gemini-3.5-flash-lite'], ['project-test', 'gemini-3.5-flash-lite'], ['project-test', 'gemini-3.5-flash-lite'],
+      ]);
+      expect(attempts.filter(attempt => attempt.phase === 'COUNT_TOKENS')).toHaveLength(1);
+      expect(transport.countTokens).toHaveBeenCalledOnce();
+      expect(transport.generate).toHaveBeenCalledOnce();
+    } finally {
+      random.mockRestore();
+    }
   });
 
   it.each([
@@ -794,6 +995,7 @@ describe('central AI capability requests', () => {
     const first = await service.submitCapability('course-service', body, ['ai:metadata:generate']);
     expect(first).toMatchObject({ status: 'FAILED', reason, harness: {
       availability: reason === 'UNAVAILABLE' ? 'UNAVAILABLE' : 'AVAILABLE',
+      dispatchCertainty: 'SENT',
     } });
     expect(await service.submitCapability('course-service', body, ['ai:metadata:generate'])).toEqual(first);
     expect(transport.generate).toHaveBeenCalledTimes(1);
@@ -945,20 +1147,26 @@ describe('central AI capability requests', () => {
 
   it('initializes a configured shared bucket only through the existing frozen cutover fence', async () => {
     const { prisma, quota, transport } = setup();
-    const route = JSON.stringify([{ projectId: 'project-test', apiKeyEnv: 'GEMINI_API_KEY', verified: true, authorized: true,
-      freeTier: true, enabled: true, modelLimits: { 'gemini-3.5-flash-lite': { rpm: 15, tpm: 250_000, rpd: 500 } },
-      agentModelEligibility: { 'gemini-3.5-flash-lite': { capabilities: ['COMPANION_READ'], state: 'QUALIFICATION_ONLY',
-        qualificationVersion: 'fixture-v1', bucketId: 'shared-flash' } } }]);
+    const modelPolicy = { 'gemini-3.5-flash-lite': { rpm: 15, tpm: 250_000, rpd: 500 } };
+    const eligibility = { 'gemini-3.5-flash-lite': { capabilities: ['COMPANION_READ'], state: 'QUALIFICATION_ONLY',
+      qualificationVersion: 'fixture-v1', bucketId: 'shared-flash' } };
+    const route = JSON.stringify([
+      { projectId: 'project-test', apiKeyEnv: 'GEMINI_API_KEY', verified: true, authorized: true,
+        freeTier: true, enabled: true, modelLimits: modelPolicy, agentModelEligibility: eligibility },
+      { projectId: 'project-secondary', apiKeyEnv: 'GEMINI_API_KEY_2', verified: true, authorized: true,
+        freeTier: true, enabled: true, modelLimits: modelPolicy, agentModelEligibility: eligibility },
+    ]);
     vi.stubEnv('NODE_ENV', 'development');
     vi.stubEnv('NEXEDU_GEMINI_PROJECTS_JSON', route);
     vi.stubEnv('GEMINI_API_KEY', 'not-a-real-key');
+    vi.stubEnv('GEMINI_API_KEY_2', 'not-a-real-key-2');
     vi.stubEnv('CACHE_REDIS_URL', 'redis://localhost:6379');
     vi.stubEnv('NEXEDU_AGENT_MODEL_ROUTING_V1_ENABLED', 'true');
     try {
       const registry = new AiProviderRegistry();
       const routingProfiles = registry.getAgentRoutingProfiles(true);
-      expect(routingProfiles).toContainEqual({ configured: true, projectId: 'project-test', model: 'gemini-3.5-flash-lite',
-        eligibilityState: 'QUALIFICATION_ONLY', qualificationVersion: 'fixture-v1', quotaBucketId: 'shared-flash' });
+      expect(routingProfiles).toContainEqual(expect.objectContaining({ configured: true, projectId: 'project-test', model: 'gemini-3.5-flash-lite',
+        eligibilityState: 'QUALIFICATION_ONLY', qualificationVersion: 'fixture-v1', quotaBucketId: 'shared-flash', agentRoutingEnabled: true }));
       const service = new AiCapabilityService(prisma, registry, quota as any, transport as any, () => Date.now());
       prisma.aiRuntimeAuthority.findUnique.mockResolvedValue({ generation: 1, state: 'FROZEN', quotaCheckpoint: { version: 1, pools: {} } });
       const result = await service.initializePoolBaseline('project-test', 'gemini-3.5-flash-lite', 'CUTOVER',

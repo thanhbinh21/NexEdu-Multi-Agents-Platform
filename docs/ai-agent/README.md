@@ -1,6 +1,8 @@
 # NexEdu AI Agent — documentation entry
 
-> **Current — 2026-11-03:** A0 **DEVELOPMENT CLOSED BY PO / technical PARTIAL, NOT TECHNICAL PASS** theo [§9.16](implementation/A0-IMPLEMENTATION-PLAN.md#916-po-development-closure--2026-11-03). Tiếp theo là [A1/A2 unified implementation plan](implementation/A1-A2-HARNESS-AND-READ-IMPLEMENTATION-PLAN.md) cho **PO review, planning only**; A2 phụ thuộc A1. [Standards §10](NEXEDU-AGENT-ARCHITECTURE-STANDARDS.md#10-quyết-định-po-multi-project-capacity--2026-11-03) chốt Multi-Project Capacity/no Learner usage quota. Không tự tiếp tục A0 hoặc triển khai A1–A7; G1 PARTIAL. Paragraphs 02/11 bên dưới là consolidation history, được supersede về status/next action bởi notice này.
+> **Agent v1 finalization status — 2026-11-05:** PO froze new Agent v1 implementation at A5 and authorized finalization. The [Agent v1 Final Acceptance & Handoff](AGENT-V1-FINAL-ACCEPTANCE-AND-HANDOFF.md#bounded-a4-read-attempt-2026-11-05) is the current status/evidence entry. The latest bounded A4 READ ended terminal UNKNOWN after SYNTHESIZE GENERATE HTTP 503 / safe UNAVAILABLE; no comparison, selection, or Owner effect occurred, so overall A4 remains LIVE ACCEPTANCE PARTIAL. Exact-turn usage is 3 COUNT_TOKENS / 3 GENERATE; 45/46 of 48/64 is conditional arithmetic only, and aggregate Redis/current capacity is NOT VERIFIED. A0 remains development-closed / technical PARTIAL; A1/A2/A3/A4 remain TECHNICAL PARTIAL; A5 W5.0–W5.3 is scoped Development TECHNICAL PASS. Administrative A0–A7 closure remains proposed pending PO acceptance of limitations. Security and human validation remain pending. No A6/A7/A8 or follow-on Agent package; no further provider call is planned.
+
+> **Historical Agent status as of 2026-11-03 — superseded for current finalization planning:** A0 **DEVELOPMENT CLOSED BY PO / technical PARTIAL, NOT TECHNICAL PASS** theo [§9.16](implementation/A0-IMPLEMENTATION-PLAN.md#916-po-development-closure--2026-11-03). Tiếp theo là [A1/A2 unified implementation plan](implementation/A1-A2-HARNESS-AND-READ-IMPLEMENTATION-PLAN.md) cho **PO review, planning only**; A2 phụ thuộc A1. [Standards §10](NEXEDU-AGENT-ARCHITECTURE-STANDARDS.md#10-quyết-định-po-multi-project-capacity--2026-11-03) chốt Multi-Project Capacity/no Learner usage quota. Không tự tiếp tục A0 hoặc triển khai A1–A7; G1 PARTIAL. Paragraphs 02/11 bên dưới là consolidation history. Evidence và decisions của mốc này được giữ nguyên, không quyết định final scope closure.
 
 Consolidated 2026-11-02. **Hai Agent Architecture Authority** dưới đây là điểm đọc hiện hành. Consolidation chỉ authorize documentation, không implementation A0–A7, provider calls, G2–G6 hoặc closure. **G1 vẫn PARTIAL.**
 
@@ -9,7 +11,7 @@ Consolidated 2026-11-02. **Hai Agent Architecture Authority** dưới đây là 
 1. Xác nhận scope được giao và authority map trong [Master Product Plan](../roadmap/MASTER-PRODUCT-PLAN.md). Product direction, system phases và ADR không bị hai tài liệu Agent thay thế.
 2. Đọc [Architecture Standards](NEXEDU-AGENT-ARCHITECTURE-STANDARDS.md): chuẩn dài hạn, ownership, contracts, context, safety và recovery.
 3. Đọc [Audit & Development Master Plan](NEXEDU-AGENT-AUDIT-AND-DEVELOPMENT-MASTER-PLAN.md): AS-IS/evidence, TO-BE và dependencies/acceptance A0–A7.
-4. Đọc [A0 PO closure §9.16](implementation/A0-IMPLEMENTATION-PLAN.md#916-po-development-closure--2026-11-03), [A1/A2 plan](implementation/A1-A2-HARNESS-AND-READ-IMPLEMENTATION-PLAN.md), rồi source/ADR trực tiếp liên quan. A0 development đã đóng với technical PARTIAL; A1/A2 chỉ planning được authorize. Plan nhận missing evidence vào đúng work package, không tiếp tục checklist A0 hoặc tự mở implementation/phase.
+4. Đọc [final handoff](AGENT-V1-FINAL-ACCEPTANCE-AND-HANDOFF.md) cho trạng thái hiện tại; [A0 PO closure §9.16](implementation/A0-IMPLEMENTATION-PLAN.md#916-po-development-closure--2026-11-03), [A1/A2 ledger](implementation/A1-A2-HARNESS-AND-READ-IMPLEMENTATION-PLAN.md) và A3–A5 là evidence theo thời điểm. A0 technical PARTIAL, A1/A2 live acceptance PARTIAL, A5 bounded Development PASS; không tự mở implementation/phase từ checklist lịch sử.
 
 Không cần đọc toàn archive để bắt đầu. Hai authority đã giữ invariants/open gaps; chỉ mở hồ sơ gốc khi cần kiểm decision/evidence cụ thể. Source/config/runtime quyết định behavior hiện tại; consolidation không tạo fresh runtime PASS.
 
@@ -24,7 +26,7 @@ docs/ai-agent/
   NEXEDU-AGENT-AUDIT-AND-DEVELOPMENT-MASTER-PLAN.md
   implementation/
     A0-IMPLEMENTATION-PLAN.md      # PO development closed; technical PARTIAL; §9.16
-    A1-A2-HARNESS-AND-READ-IMPLEMENTATION-PLAN.md # planning only; A1 precedes A2
+    A1-A2-HARNESS-AND-READ-IMPLEMENTATION-PLAN.md # implementation/evidence ledger; live acceptance PARTIAL
   archive/
     agent-1/                      # blueprint, design, plan, ledger và entry cũ
       diagrams/                   # drawio + SVG historical, không re-render
@@ -32,7 +34,7 @@ docs/ai-agent/
     reviews/                      # audits/review/implementation reports lịch sử
 ```
 
-Không tạo folder `implementation/` rỗng trong Git hoặc tám plan rỗng. Plan tương lai dùng `A<n>-<scope>-IMPLEMENTATION-PLAN.md`, cập nhật kết quả tại chính plan và link từ Development Master Plan; không dựng roadmap/blueprint song song.
+Không tạo thêm plan Agent implementation song song hoặc A8; tồn đọng v1 tập trung tại finalization plan. Không tạo folder `implementation/` rỗng hoặc tám plan rỗng.
 
 [System Architecture](../architecture/NEXEDU-SYSTEM-ARCHITECTURE.md), [ADRs](../decisions/), [G1 Master Plan + ledger §12](../superpowers/plans/2026-10-30-nexedu-g1-agent-1-ai-service-master-plan.md#12-execution-ledger-and-next-boundary), [G1 Final Review](../testing/G1-FINAL-REVIEW-CLOSURE-2026-10-30.md) và [quality checkpoint §11](../superpowers/plans/2026-11-01-agent-1-quality-functional-improvement-master-plan.md) giữ nguyên vị trí/vai trò system scope hoặc evidence. Đây không là Agent Architecture Authority thứ ba. Không sửa kết quả lịch sử để khớp thiết kế mới.
 

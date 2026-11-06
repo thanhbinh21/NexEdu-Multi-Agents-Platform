@@ -1,5 +1,7 @@
 # A0 — Baseline & Acceptance Repair Implementation Plan
 
+> **Agent v1 finalization status — 2026-11-05:** A0 remains PO DEVELOPMENT CLOSED / TECHNICAL PARTIAL, NOT TECHNICAL PASS. The [Agent v1 Final Acceptance & Handoff](../AGENT-V1-FINAL-ACCEPTANCE-AND-HANDOFF.md#bounded-a4-read-attempt-2026-11-05) is the current finalization report; the previous plan-only status is historical. A later bounded A4 READ ended terminal UNKNOWN after SYNTHESIZE GENERATE HTTP 503 / safe UNAVAILABLE, without comparison or Owner effect; A4 remains PARTIAL. Per-turn usage is 3 COUNT_TOKENS / 3 GENERATE; aggregate capacity is NOT VERIFIED. No A0 reopen or follow-on Agent package. Preserve §9.16 evidence and all earlier history. Final administrative closure of A0–A7 remains proposed pending PO acceptance of listed limitations. No further provider call is planned.
+
 > **PO DEVELOPMENT CLOSED — 2026-11-03; TECHNICAL ACCEPTANCE PARTIAL, NOT TECHNICAL PASS.** Disposition hiện hành tại [§9.16](#916-po-development-closure--2026-11-03). Các checkpoint/next executable action bên dưới là lịch sử, không authorize tiếp tục A0 hoặc đổi evidence. A1/A2 mới chỉ được lập kế hoạch tại [plan thống nhất](A1-A2-HARNESS-AND-READ-IMPLEMENTATION-PLAN.md).
 
 > **For agentic workers:** Thực thi WP0→WP5 theo dependency dưới đây khi đã được authorize; dùng TDD cho behavioral changes, systematic debugging trước sửa và independent review trước kết luận. Không commit tự động. Checklist mô tả acceptance cần đạt; trạng thái và evidence thực tế ghi tại §9.
@@ -1018,3 +1020,9 @@ Giữ nguyên §9.1–§9.15, source fixes, raw evidence, UNKNOWN, receipts, quo
 §9.15.5 có mốc ICT **14:00 và 15:00 mâu thuẫn**. Không dùng mốc ghi tay đó làm oracle dispatch; dùng adapter timezone `America/Los_Angeles`, current quota journal và trustworthy recovery. Rollover không bảo đảm available. Đề xuất tự động refactor `OperatorCapacityWindow`/daily internal quota ở §9.15.5 **không được tiếp tục**: không cần daily Learner/Operator usage window để làm Multi-Project. UTC storage, ICT display và provider quota window là ba trách nhiệm riêng.
 
 **Handoff:** [A1/A2 unified implementation plan](A1-A2-HARNESS-AND-READ-IMPLEMENTATION-PLAN.md) nhận các gaps đúng WPs và có dependency/evidence gates; không mở A1/A2 code, A3–A7/G2–G6, production/human study hoặc commit/push/deploy. Human usefulness/effectiveness/WTP vẫn HUMAN VALIDATION PENDING khi tiêu chí cần người thật. Lượt này chỉ đọc source/tài liệu và sửa docs, không test/runtime/DB/provider; không có fresh technical PASS mới.
+
+
+## Addendum 2026-11-06 — Final remediation result (pointer)
+
+A4 READ → Compare → Select → Preview → Confirm → native CLONE → Owner receipt/readback was completed once on Development (6 GENERATE / 6 COUNT_TOKENS, 0 UNKNOWN) after fixing the multi-target search matcher. Historical UNKNOWN verdicts above are unchanged. See [Final Handoff § Final E2E campaign](../AGENT-V1-FINAL-ACCEPTANCE-AND-HANDOFF.md#final-e2e-campaign-2026-11-06). Security, production and human validation remain PENDING.
+

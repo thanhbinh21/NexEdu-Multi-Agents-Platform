@@ -125,14 +125,28 @@ describe('AI-local Operator Gemini protocol', () => {
     expect(compact.observations[0].args).not.toHaveProperty('ignored');
   });
 
-  it('accepts one STOP candidate with one allowed function call and rejects extra candidates or parts', () => {
-    const envelope = { candidates: [{ finishReason: 'STOP', content: { parts: [{ functionCall: { name: 'ask_user', args: { question: 'Which one?' } } }] } }],
+  it('accepts one allowed function call with thought metadata and rejects extra actionable calls', () => {
+    const callPart = { functionCall: { name: 'ask_user', args: { question: 'Which one?' } }, thoughtSignature: 'opaque-signature' };
+    const envelope = { candidates: [{ finishReason: 'STOP', content: { parts: [
+      { thought: true, text: 'provider thought summary' }, callPart,
+    ] } }],
       usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 2, totalTokenCount: 12 } };
     expect(parseGeminiFunctionCallEnvelope(envelope, ['ask_user'])).toMatchObject({
       functionCall: { name: 'ask_user', args: { question: 'Which one?' } }, usage: { inputTokens: 10, outputTokens: 2 },
     });
     expect(() => parseGeminiFunctionCallEnvelope({ ...envelope, candidates: [...envelope.candidates, envelope.candidates[0]] }, ['ask_user'])).toThrow();
-    expect(() => parseGeminiFunctionCallEnvelope({ ...envelope, candidates: [{ ...envelope.candidates[0], content: { parts: [...envelope.candidates[0].content.parts, { text: 'extra' }] } }] }, ['ask_user'])).toThrow();
+    expect(() => parseGeminiFunctionCallEnvelope({ ...envelope, candidates: [{ ...envelope.candidates[0], content: { parts: [
+      callPart, { functionCall: { name: 'stop_operator', args: { reason: 'DONE' } } },
+    ] } }] }, ['ask_user', 'stop_operator'])).toThrow();
+    expect(() => parseGeminiFunctionCallEnvelope({ ...envelope, candidates: [{ ...envelope.candidates[0], content: { parts: [
+      callPart, { text: 'unmarked non-actionable text' },
+    ] } }] }, ['ask_user'])).toThrow();
+    expect(() => parseGeminiFunctionCallEnvelope({ ...envelope, candidates: [{ ...envelope.candidates[0], content: { parts: [
+      callPart, { functionCall: { name: 'unknown_action', args: {} } },
+    ] } }] }, ['ask_user'])).toThrow();
+    expect(() => parseGeminiFunctionCallEnvelope({ ...envelope, candidates: [{ ...envelope.candidates[0], content: { parts: [
+      callPart, { thought: true, text: 'thought metadata cannot hide another call', functionCall: { name: 'stop_operator', args: { reason: 'DONE' } } },
+    ] } }] }, ['ask_user', 'stop_operator'])).toThrow();
     expect(() => parseGeminiFunctionCallEnvelope({ ...envelope, candidates: [{ ...envelope.candidates[0], finishReason: 'MAX_TOKENS' }] }, ['ask_user'])).toThrow();
     expect(() => parseGeminiFunctionCallEnvelope({ ...envelope, usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 2, totalTokenCount: 99 } }, ['ask_user'])).toThrow();
   });
