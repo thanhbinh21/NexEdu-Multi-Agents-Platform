@@ -9,7 +9,7 @@ const key = { keyId: 'ai-service', issuer: 'ai-service', audience: 'course-servi
 const requestId = '11111111-1111-4111-8111-111111111111';
 
 describe('CoursePublicClient', () => {
-  afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
+  afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
   it('loads only the bounded public Agent snapshot using the AI caller identity', async () => {
     vi.stubEnv('COURSE_SERVICE_URL', 'http://course.test');
@@ -29,6 +29,21 @@ describe('CoursePublicClient', () => {
 
     expect(result).toEqual({ dataset: emptyRoadmapDataset(), fingerprint: 'a'.repeat(64) });
     expect(fetcher).toHaveBeenCalledOnce();
+  });
+
+  it('logs only allowlisted owner-read origin metadata when Course is unavailable', async () => {
+    vi.stubEnv('COURSE_SERVICE_URL', 'http://course.test');
+    vi.stubEnv('SERVICE_CLIENT_AUTH_KEYS', JSON.stringify([key]));
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('private host and socket details'); }));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    await expect(new CoursePublicClient().getAgentSnapshot(requestId, 'trace-course-1')).rejects.toMatchObject({ code: 'SOURCE_UNAVAILABLE' });
+
+    expect(warn).toHaveBeenCalledWith('[AiAgentDependency] read failed', expect.objectContaining({
+      code: 'AGENT_OWNER_READ_FAILED', origin: 'NETWORK', hop: 'AI_TO_COURSE', operation: 'PUBLIC_SNAPSHOT', phase: 'FETCH',
+      requestId, traceId: 'trace-course-1', certainty: 'NOT_APPLICABLE',
+    }));
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('private host and socket details');
   });
 
   it('filters public Skill roadmaps and rejects a page cursor after the Course fingerprint changes', async () => {
@@ -95,5 +110,64 @@ describe('CoursePublicClient', () => {
       data: [{ placementId: to.id, relations: [{ id: crossPageRelation.id, fromPlacementId: from.id, toPlacementId: to.id }] }] });
     expect(JSON.stringify(page)).not.toContain('reason');
     expect(JSON.stringify(page)).not.toContain('reviewQuestions');
+  });
+
+  it('matches multiple roadmap targets in a single query across orders and connectors while preserving single-target and NO_MATCH semantics', async () => {
+    const dataset = publicRoadmapDataset(ROADMAP_DATASET);
+    vi.stubEnv('COURSE_SERVICE_URL', 'http://course.test');
+    vi.stubEnv('SERVICE_CLIENT_AUTH_KEYS', JSON.stringify([key]));
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+      success: true, code: 200, message: 'ok', data: { dataset, fingerprint: 'd'.repeat(64) }, trace_id: 'trace-multi-1',
+    }), { status: 200 })));
+
+    const client = new CoursePublicClient();
+
+    for (const query of [
+      'Python Kỹ sư Dữ liệu',
+      'Kỹ sư Dữ liệu Python',
+      'Python và Kỹ sư Dữ liệu',
+      'Kỹ sư Dữ liệu và Python',
+      'Python, Kỹ sư Dữ liệu',
+      'Python / Kỹ sư Dữ liệu',
+      'Data Engineer Python',
+      'Python Data Engineer',
+    ]) {
+      const page = await client.searchRoadmaps({ version: 1, query, limit: 10 }, 'trace-multi-1');
+      expect(page.status, `query=${query}`).toBe('OK');
+      if (page.status !== 'OK') continue;
+      expect(page.data.map(row => row.id), `query=${query}`).toEqual(['roadmap.data-engineer', 'roadmap.python']);
+      expect(page.provenance.entityRefs, `query=${query}`).toEqual([
+        { kind: 'PUBLIC_ROADMAP', id: 'roadmap.data-engineer' },
+        { kind: 'SKILL_ROADMAP', id: 'roadmap.python' },
+      ]);
+    }
+
+    const goAndDocker = await client.searchRoadmaps({ version: 1, query: 'Golang và Docker', limit: 10 }, 'trace-multi-1');
+    expect(goAndDocker).toMatchObject({
+      status: 'OK',
+      data: [
+        expect.objectContaining({ id: 'roadmap.docker', title: 'Docker' }),
+        expect.objectContaining({ id: 'roadmap.golang', title: 'Go (Golang)' }),
+      ],
+    });
+
+    const singleWithConjunctionInTitle = await client.searchRoadmaps({ version: 1, query: 'Git và GitHub', limit: 10 }, 'trace-multi-1');
+    expect(singleWithConjunctionInTitle).toMatchObject({ status: 'OK' });
+    if (singleWithConjunctionInTitle.status === 'OK') {
+      expect(singleWithConjunctionInTitle.data.some(row => row.id === 'roadmap.git-github')).toBe(true);
+    }
+
+    const singlePython = await client.searchRoadmaps({ version: 1, query: 'Python', limit: 10 }, 'trace-multi-1');
+    expect(singlePython).toMatchObject({ status: 'OK' });
+    if (singlePython.status === 'OK') {
+      expect(singlePython.data.some(row => row.id === 'roadmap.python')).toBe(true);
+    }
+
+    for (const missingQuery of ['Cobol Fortran', 'Cobol và Fortran', 'Kỹ sư Vũ trụ', 'missing java']) {
+      const noMatch = await client.searchRoadmaps({ version: 1, query: missingQuery, limit: 10 }, 'trace-multi-1');
+      expect(noMatch, `missingQuery=${missingQuery}`).toMatchObject({
+        version: 1, status: 'NO_MATCH', data: [], complete: true,
+      });
+    }
   });
 });

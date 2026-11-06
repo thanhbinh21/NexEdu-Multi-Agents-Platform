@@ -36,6 +36,7 @@ describe('RemoteOwnerClient', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
+    vi.restoreAllMocks();
   });
 
   it('reads only the actor-bound original clone with the scoped context signature', async () => {
@@ -78,6 +79,22 @@ describe('RemoteOwnerClient', () => {
 
     expect(result).toEqual({ kind: 'UNKNOWN', reason: 'NO_OWNER_RECEIPT' });
     expect(fetcher).toHaveBeenCalledOnce();
+  });
+
+  it('logs only allowlisted owner-read origin metadata when Learning is unavailable', async () => {
+    vi.stubEnv('LEARNING_SERVICE_URL', 'http://learning.test');
+    vi.stubEnv('SERVICE_CLIENT_AUTH_KEYS', JSON.stringify([key]));
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('private learning endpoint details'); }));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    await expect(new RemoteOwnerClient().readback({ traceId: 'trace-learning-1' }, taskId, commandId))
+      .rejects.toMatchObject({ code: 'UNAVAILABLE', status: 503 });
+
+    expect(warn).toHaveBeenCalledWith('[AiAgentDependency] read failed', expect.objectContaining({
+      code: 'AGENT_OWNER_READ_FAILED', origin: 'NETWORK', hop: 'AI_TO_LEARNING', operation: 'OWNER_READBACK', phase: 'FETCH',
+      requestId: taskId, traceId: 'trace-learning-1', certainty: 'NOT_APPLICABLE',
+    }));
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('private learning endpoint details');
   });
 
   it('uses the dedicated clone cancellation scope and stable request id', async () => {

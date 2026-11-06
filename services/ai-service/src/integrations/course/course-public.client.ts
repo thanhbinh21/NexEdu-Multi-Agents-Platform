@@ -1,6 +1,7 @@
 import { createServiceAuthHeaders, fetchBounded, selectServiceAuthKey } from '@lms/nestjs-common';
-import { agentPublicRoadmapReadQueryV1Schema, agentPublicRoadmapSnapshotSchema, agentReadPageV1Schema, agentRoadmapDetailQueryV1Schema, agentRoadmapReadDetailRowV1Schema, agentRoadmapReadSummaryV1Schema, normalizeRoadmapSearchText, type AgentPublicRoadmapReadQueryV1, type AgentPublicRoadmapSnapshot, type AgentReadPageV1, type AgentRoadmapDetailQueryV1, type AgentRoadmapReadDetailRowV1, type AgentRoadmapReadSummaryV1 } from '@lms/types';
+import { agentPublicRoadmapReadQueryV1Schema, agentPublicRoadmapSnapshotSchema, agentReadPageV1Schema, agentRoadmapDetailQueryV1Schema, agentRoadmapReadDetailRowV1Schema, agentRoadmapReadSummaryV1Schema, hasRoadmapSearchWholePhrase, normalizeRoadmapSearchText, resolveRoadmapSearchTargets, roadmapIdentityPhrases, type AgentPublicRoadmapReadQueryV1, type AgentPublicRoadmapSnapshot, type AgentReadPageV1, type AgentRoadmapDetailQueryV1, type AgentRoadmapReadDetailRowV1, type AgentRoadmapReadSummaryV1 } from '@lms/types';
 import { AgentRuntimeError } from '../../agent-core/agent-runtime.error.js';
+import { logAgentDependencyReadFailure } from '../dependency-diagnostic.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 
@@ -32,14 +33,27 @@ export class CoursePublicClient {
         method: 'GET', headers: { ...createServiceAuthHeaders(key, { method: 'GET', path: SNAPSHOT_PATH, requestId, purpose }),
           'x-trace-id': traceId }, signal,
       }, { deadlineAt: Date.now() + REQUEST_TIMEOUT_MS, maxResponseBytes: SNAPSHOT_MAX_BYTES });
-    } catch {
+    } catch (error) {
+      logAgentDependencyReadFailure({ owner: 'COURSE', operation: 'PUBLIC_SNAPSHOT', phase: 'FETCH', requestId, traceId, error });
       throw new AgentRuntimeError('SOURCE_UNAVAILABLE', 503);
     }
     let envelope: unknown;
-    try { envelope = await response.json(); } catch { throw new AgentRuntimeError('SOURCE_UNAVAILABLE', 503); }
-    if (!response.ok || !isEnvelope(envelope, response.status)) throw new AgentRuntimeError('SOURCE_UNAVAILABLE', 503);
+    try { envelope = await response.json(); } catch (error) {
+      logAgentDependencyReadFailure({ owner: 'COURSE', operation: 'PUBLIC_SNAPSHOT', phase: 'PARSE', requestId, traceId,
+        httpStatus: response.status, error });
+      throw new AgentRuntimeError('SOURCE_UNAVAILABLE', 503);
+    }
+    if (!response.ok || !isEnvelope(envelope, response.status)) {
+      logAgentDependencyReadFailure({ owner: 'COURSE', operation: 'PUBLIC_SNAPSHOT', phase: 'RESPONSE', requestId, traceId,
+        httpStatus: response.status });
+      throw new AgentRuntimeError('SOURCE_UNAVAILABLE', 503);
+    }
     const snapshot = agentPublicRoadmapSnapshotSchema.safeParse(envelope.data);
-    if (!snapshot.success) throw new AgentRuntimeError('SOURCE_UNAVAILABLE', 503);
+    if (!snapshot.success) {
+      logAgentDependencyReadFailure({ owner: 'COURSE', operation: 'PUBLIC_SNAPSHOT', phase: 'SCHEMA', requestId, traceId,
+        httpStatus: response.status });
+      throw new AgentRuntimeError('SOURCE_UNAVAILABLE', 503);
+    }
     return snapshot.data as AgentPublicRoadmapSnapshot;
   }
 
@@ -58,22 +72,66 @@ export class CoursePublicClient {
       if (cursor.sourceHash !== snapshot.fingerprint) return parsePage({ version: 1, status: 'STALE', safeReason: 'SOURCE_CHANGED', retryable: true });
     }
     const items = new Map(snapshot.dataset.items.map(item => [item.id, item]));
-    const matches = snapshot.dataset.roadmaps.filter(roadmap => ['PREVIEW', 'SUPPORTED'].includes(roadmap.status)
-      && (!query.kind || roadmap.kind === query.kind) && (!query.status || roadmap.status === query.status))
-      .map(roadmap => {
-        const matchedItems = new Map<string, AgentRoadmapReadSummaryV1['matchedItems'][number]>();
-        if (needle) for (const placement of roadmap.placements) {
-          const item = items.get(placement.itemId);
-          if (!item || matchedItems.has(item.id)) continue;
-          const titleMatches = normalizeRoadmapSearchText(item.title).includes(needle);
-          const summaryMatches = normalizeRoadmapSearchText(item.summary).includes(needle);
-          if (titleMatches || summaryMatches) matchedItems.set(item.id, { itemRef: { kind: 'ITEM', id: item.id }, title: item.title,
+    const eligibleRoadmaps = snapshot.dataset.roadmaps.filter(roadmap => ['PREVIEW', 'SUPPORTED'].includes(roadmap.status)
+      && (!query.kind || roadmap.kind === query.kind) && (!query.status || roadmap.status === query.status));
+    const targets = resolveRoadmapSearchTargets(query.query ?? '', eligibleRoadmaps, snapshot.dataset.items);
+    const collectItemMatches = (roadmap: typeof eligibleRoadmaps[number], target: string, wholeWordOnly: boolean) => {
+      const matchedItems = new Map<string, AgentRoadmapReadSummaryV1['matchedItems'][number]>();
+      if (!target) return matchedItems;
+      for (const placement of roadmap.placements) {
+        const item = items.get(placement.itemId);
+        if (!item || matchedItems.has(item.id)) continue;
+        const titleMatches = wholeWordOnly
+          ? hasRoadmapSearchWholePhrase(item.title, target) || (item.aliases ?? []).some(alias => hasRoadmapSearchWholePhrase(alias, target))
+          : normalizeRoadmapSearchText(item.title).includes(target) || hasRoadmapSearchWholePhrase(item.title, target)
+            || (item.aliases ?? []).some(alias => normalizeRoadmapSearchText(alias).includes(target) || hasRoadmapSearchWholePhrase(alias, target));
+        const summaryMatches = wholeWordOnly
+          ? hasRoadmapSearchWholePhrase(item.summary, target)
+          : normalizeRoadmapSearchText(item.summary).includes(target) || hasRoadmapSearchWholePhrase(item.summary, target);
+        if (titleMatches || summaryMatches) {
+          matchedItems.set(item.id, { itemRef: { kind: 'ITEM', id: item.id }, title: item.title,
             matchBasis: titleMatches ? 'TITLE' : 'SUMMARY' });
         }
-        const roadmapMatches = !needle || [roadmap.title, roadmap.description, roadmap.slug]
-          .some(value => normalizeRoadmapSearchText(value).includes(needle));
-        return { roadmap, matchedItems: [...matchedItems.values()], roadmapMatches };
-      }).filter(row => row.roadmapMatches || row.matchedItems.length > 0)
+      }
+      return matchedItems;
+    };
+    const matchesByRoadmapId = new Map<string, { roadmap: typeof eligibleRoadmaps[number];
+      matchedItems: Map<string, AgentRoadmapReadSummaryV1['matchedItems'][number]>; roadmapMatches: boolean }>();
+    if (targets.length <= 1) {
+      const target = targets[0] ?? '';
+      for (const roadmap of eligibleRoadmaps) {
+        const matchedItems = collectItemMatches(roadmap, target, false);
+        const roadmapMatches = !target || [roadmap.title, roadmap.description, roadmap.slug, ...roadmapIdentityPhrases(roadmap)]
+          .some(value => normalizeRoadmapSearchText(value).includes(target) || hasRoadmapSearchWholePhrase(value, target));
+        if (roadmapMatches || matchedItems.size > 0) {
+          matchesByRoadmapId.set(roadmap.id, { roadmap, matchedItems, roadmapMatches });
+        }
+      }
+    } else {
+      for (const target of targets) {
+        const identityMatched = eligibleRoadmaps.filter(roadmap =>
+          roadmapIdentityPhrases(roadmap).some(phrase => phrase === target || hasRoadmapSearchWholePhrase(phrase, target)));
+        const candidatesForTarget = identityMatched.length > 0 ? identityMatched : eligibleRoadmaps;
+        for (const roadmap of candidatesForTarget) {
+          const itemMatches = collectItemMatches(roadmap, target, true);
+          const roadmapMatches = identityMatched.length > 0
+            || hasRoadmapSearchWholePhrase(roadmap.description, target);
+          if (!roadmapMatches && itemMatches.size === 0) continue;
+          const existing = matchesByRoadmapId.get(roadmap.id);
+          if (existing) {
+            existing.roadmapMatches = existing.roadmapMatches || roadmapMatches;
+            for (const [itemId, entry] of itemMatches) {
+              if (!existing.matchedItems.has(itemId)) existing.matchedItems.set(itemId, entry);
+            }
+          } else {
+            matchesByRoadmapId.set(roadmap.id, { roadmap, matchedItems: itemMatches, roadmapMatches });
+          }
+        }
+      }
+    }
+    const matches = [...matchesByRoadmapId.values()]
+      .map(row => ({ roadmap: row.roadmap, matchedItems: [...row.matchedItems.values()], roadmapMatches: row.roadmapMatches }))
+      .filter(row => row.roadmapMatches || row.matchedItems.length > 0)
       .sort((left, right) => left.roadmap.id.localeCompare(right.roadmap.id));
     const start = cursor ? matches.findIndex(row => row.roadmap.id === cursor!.lastId) + 1 : 0;
     if (cursor && start === 0) return parsePage({ version: 1, status: 'DENIED', safeReason: 'INVALID_CURSOR', retryable: false });

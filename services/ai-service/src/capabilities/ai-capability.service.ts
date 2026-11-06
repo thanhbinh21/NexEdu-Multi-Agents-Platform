@@ -16,6 +16,7 @@ import { geminiQuotaPoolKey, geminiQuotaWindow, GeminiQuotaStoreUnavailableError
 import { GeminiProviderError, GeminiProviderTransport, type GeminiErrorCategory } from '../infrastructure/llm/gemini-transport.js';
 
 const RESULT_TTL_MS = 60 * 60_000;
+const PROVIDER_SETTLEMENT_RESERVE_MS = 2_000;
 export const AI_CLOCK = Symbol('AI_CLOCK');
 const BUSINESS_CODES: Record<string, { statusCode: number; message: string }> = {
   INVALID_INPUT: { statusCode: 400, message: 'Yêu cầu AI chưa đúng định dạng.' },
@@ -45,7 +46,7 @@ export type AiUsageProjection = { attemptIds: string[]; reservedUsdMicros: strin
 
 const GEMINI_ERROR_CATEGORIES: readonly GeminiErrorCategory[] = [
   'RATE_LIMIT_EXCEEDED', 'DAILY_QUOTA_EXCEEDED', 'QUOTA_EXCEEDED', 'BAD_REQUEST', 'PRECONDITION_FAILED', 'AUTH_FAILED',
-  'TRANSIENT_SERVER_ERROR', 'LOCAL_DEADLINE_EXCEEDED', 'CALLER_ABORTED', 'TASK_LEASE_RENEWAL_FAILED',
+  'TRANSIENT_SERVER_ERROR', 'RESPONSE_TOO_LARGE', 'LOCAL_DEADLINE_EXCEEDED', 'CALLER_ABORTED', 'TASK_LEASE_RENEWAL_FAILED',
   'OWNER_WRITER_RENEWAL_FAILED', 'TRANSPORT_FAILURE', 'MALFORMED_RESPONSE', 'REQUEST_LIMIT_EXCEEDED', 'UNKNOWN',
 ];
 
@@ -123,8 +124,29 @@ function isUniqueViolation(error: unknown): boolean { return isRecord(error) && 
 function inputHashMatches(input: unknown, hash: string): boolean {
   try { return serviceBodyHash(input) === hash; } catch { return false; }
 }
+
+type DispatchCertainty = 'NOT_SENT' | 'SENT' | 'UNKNOWN';
+
+function attemptDispatchCertainty(attempt: { dispatchState?: string; outcome?: unknown }): DispatchCertainty {
+  if (typeof attempt.outcome === 'string') {
+    const diagnostic = /(?:^|\|)CERTAINTY=(NOT_SENT|SENT|UNKNOWN)(?:\||$)/u.exec(attempt.outcome)?.[1];
+    if (diagnostic === 'NOT_SENT' || diagnostic === 'SENT' || diagnostic === 'UNKNOWN') return diagnostic;
+  }
+  return attempt.dispatchState === 'SETTLED' ? 'SENT'
+    : attempt.dispatchState === 'UNKNOWN' || attempt.dispatchState === 'DISPATCHING' ? 'UNKNOWN' : 'NOT_SENT';
+}
+
+function aggregateDispatchCertainty(attempts: readonly { dispatchState?: string; outcome?: unknown }[]): DispatchCertainty {
+  const states = attempts.map(attemptDispatchCertainty);
+  return states.includes('UNKNOWN') ? 'UNKNOWN' : states.includes('SENT') ? 'SENT' : 'NOT_SENT';
+}
+function safeTraceId(value: unknown): string | undefined {
+  return typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(value) ? value : undefined;
+}
 function requestPayloadHash(request: AiCapabilityRequest, routingPolicyVersion?: string): string {
-  const payload = { purpose: request.purpose, resource: request.resource ?? null, provenance: request.provenance,
+  const provenance = { ...request.provenance };
+  delete provenance.traceId;
+  const payload = { purpose: request.purpose, resource: request.resource ?? null, provenance,
     inputHash: request.inputHash, inputSchema: request.inputSchema, dataPolicy: request.dataPolicy,
     consent: request.consent, input: request.input, options: request.options };
   // Historical requests retain their original hash when routing metadata is absent.
@@ -217,6 +239,8 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
   ) {}
 
   async onModuleInit(): Promise<void> {
+    const routingStatus = this.registry.getAgentRoutingStatus();
+    if (!routingStatus.enabled) console.warn('[AiCapabilityService] Agent routing uses legacy profiles', { code: routingStatus.reasonCode });
     if (process.env.CACHE_REDIS_URL?.trim()) {
       try { await this.quota.initialize(); } catch { /* Provider admission fails closed; status reads remain available. */ }
     }
@@ -530,12 +554,8 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     let reserved = 0n;
     let actual = 0n;
     const generateAttempts = attempts.filter((attempt) => attempt.phase === 'GENERATE');
-    const generateDispatchState: AiUsageProjection['generateDispatchState'] = generateAttempts.some((attempt) =>
-      ['DISPATCHING', 'UNKNOWN'].includes(attempt.dispatchState)) ? 'UNKNOWN'
-      : generateAttempts.some((attempt) => attempt.dispatchState === 'SETTLED') ? 'SENT' : 'NOT_SENT';
-    const dispatchCertainty: AiUsageProjection['dispatchCertainty'] = attempts.some((attempt) =>
-      ['DISPATCHING', 'UNKNOWN'].includes(attempt.dispatchState)) ? 'UNKNOWN'
-      : attempts.some((attempt) => attempt.dispatchState === 'SETTLED') ? 'SENT' : 'NOT_SENT';
+    const generateDispatchState = aggregateDispatchCertainty(generateAttempts);
+    const dispatchCertainty = aggregateDispatchCertainty(attempts);
     const providerFailure = attempts.filter((attempt) => attempt.dispatchState === 'UNKNOWN')
       .map((attempt) => providerFailureDiagnostic(attempt.phase, attempt.outcome)).filter((failure) => failure !== undefined).at(-1);
     for (const attempt of attempts) {
@@ -545,8 +565,8 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     const physicalPhases = attempts.flatMap((attempt): NonNullable<AiUsageProjection['physicalPhases']> => {
       if (attempt.phase !== 'COUNT_TOKENS' && attempt.phase !== 'GENERATE'
         || !['SETTLED', 'DISPATCHING', 'UNKNOWN'].includes(attempt.dispatchState)) return [];
-      return [{ attemptId: attempt.attemptId, phase: attempt.phase,
-        state: attempt.dispatchState === 'SETTLED' ? 'SENT' : 'UNKNOWN' }];
+      const certainty = attemptDispatchCertainty(attempt);
+      return certainty === 'NOT_SENT' ? [] : [{ attemptId: attempt.attemptId, phase: attempt.phase, state: certainty }];
     });
     return { attemptIds: attempts.map((attempt) => attempt.attemptId), physicalPhases, reservedUsdMicros: reserved.toString(),
       actualUsdMicros: actual.toString(), generateDispatchState, dispatchCertainty, ...(providerFailure ? { providerFailure } : {}) };
@@ -680,28 +700,41 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
 
   private async dispatch(row: any, request: AiCapabilityRequest, profile: ProviderProfile, prepared: PreparedProviderRequest,
     authority: Authority, deadlineAt: number, signal?: AbortSignal): Promise<AiRequestView> {
-    const countAttempt = await this.createAttempt(row, profile, authority, 'COUNT_TOKENS', new Date(deadlineAt));
-    const countAdmission = await this.admit(countAttempt, row, profile, 0, deadlineAt);
+    const providerDeadlineAt = deadlineAt - PROVIDER_SETTLEMENT_RESERVE_MS;
+    if (providerDeadlineAt <= this.now()) return this.finishWithoutDispatch(row, 'FAILED', 'EXPIRED');
+    const countAttempt = await this.createAttempt(row, profile, authority, 'COUNT_TOKENS', new Date(providerDeadlineAt));
+    const countAdmission = await this.admit(countAttempt, row, profile, 0, providerDeadlineAt, signal);
     if (!countAdmission.ok) return this.finishWithoutDispatch(row, 'FAILED', countAdmission.reason);
     let countedTokens: number;
+    let countResponseReceived = false;
+    let countDispatchStarted = false;
+    let countStartedAt = this.now();
     try {
       await this.markDispatched(row, countAttempt, authority.generation);
-      countedTokens = await this.transport.countTokens(profile, prepared.countTokensBody, deadlineAt, signal);
+      countDispatchStarted = true;
+      countStartedAt = this.now();
+      countedTokens = await this.transport.countTokens(profile, prepared.countTokensBody, providerDeadlineAt, signal);
+      countResponseReceived = true;
       await this.updateAttempt(row, countAttempt, authority.generation, 'SETTLED', { outcome: 'COUNTED', observedInputTokens: countedTokens, settledAt: new Date(this.now()) }, true);
     } catch (error) {
+      const failedBeforeDispatch = !countDispatchStarted;
       const receivedProviderFailure = error instanceof GeminiProviderError && error.providerStatus !== undefined;
-      await this.recordUnknown(row, countAttempt, authority.generation, error, 'COUNT_TOKENS');
-      await this.createAttempt(row, profile, authority, 'GENERATE', new Date(deadlineAt), {
-        outcome: receivedProviderFailure ? 'COUNT_TOKENS_REJECTED' : 'COUNT_TOKENS_UNKNOWN',
+      const recorded = await this.recordUnknown(row, countAttempt, authority.generation, error, 'COUNT_TOKENS', request.requestId,
+        request.provenance.traceId, providerDeadlineAt, this.now() - countStartedAt, countResponseReceived, failedBeforeDispatch);
+      if (failedBeforeDispatch && !recorded) return this.finishWithoutDispatch(row, 'UNKNOWN', 'UNKNOWN_OUTCOME');
+      await this.createAttempt(row, profile, authority, 'GENERATE', new Date(providerDeadlineAt), {
+        outcome: failedBeforeDispatch ? 'COUNT_TOKENS_NOT_SENT'
+          : receivedProviderFailure ? 'COUNT_TOKENS_REJECTED' : 'COUNT_TOKENS_UNKNOWN',
       });
+      if (failedBeforeDispatch) return this.finishWithoutDispatch(row, 'FAILED', 'UNAVAILABLE');
       return this.finishWithoutDispatch(row, receivedProviderFailure ? 'FAILED' : 'UNKNOWN', errorReason(error));
     }
 
     if (countedTokens > profile.maxInputTokens || countedTokens > (profile.limits?.tpm ?? 0)) {
-      const generateAttempt = await this.createAttempt(row, profile, authority, 'GENERATE', new Date(deadlineAt), { outcome: 'INPUT_TOKENS_EXCEEDED' });
+      const generateAttempt = await this.createAttempt(row, profile, authority, 'GENERATE', new Date(providerDeadlineAt), { outcome: 'INPUT_TOKENS_EXCEEDED' });
       return this.finishWithoutDispatch(row, 'FAILED', 'POLICY_DENIED');
     }
-    const generateAttempt = await this.createAttempt(row, profile, authority, 'GENERATE', new Date(deadlineAt), {
+    const generateAttempt = await this.createAttempt(row, profile, authority, 'GENERATE', new Date(providerDeadlineAt), {
       reservedInputTokens: countedTokens, reservedOutputTokens: prepared.maxOutputTokens,
     });
     let budget: BudgetReservation;
@@ -715,7 +748,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       await this.updateAttempt(row, generateAttempt, authority.generation, 'NOT_SENT', { outcome: 'BUDGET_UNAVAILABLE' }, false);
       return this.finishWithoutDispatch(row, 'FAILED', 'UNAVAILABLE');
     }
-    const generationAdmission = await this.admit(generateAttempt, row, profile, countedTokens, deadlineAt);
+    const generationAdmission = await this.admit(generateAttempt, row, profile, countedTokens, providerDeadlineAt, signal);
     if (!generationAdmission.ok) {
       await this.releaseBudget(row, generateAttempt, authority.generation, budget);
       await this.updateAttempt(row, generateAttempt, authority.generation, generationAdmission.quotaUnknown ? 'RESERVED' : 'NOT_SENT', {
@@ -727,16 +760,28 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
 
     let generated: { body: unknown; responseHash: string };
     let extracted: ExtractedProviderResult;
+    let generationStartedAt = this.now();
+    let generationResponseReceived = false;
+    let generationDispatchStarted = false;
     try {
       await this.markDispatched(row, generateAttempt, authority.generation);
-      generated = await this.transport.generate(profile, prepared.generationBody, deadlineAt, signal);
+      generationDispatchStarted = true;
+      generationStartedAt = this.now();
+      generated = await this.transport.generate(profile, prepared.generationBody, providerDeadlineAt, signal);
+      generationResponseReceived = true;
       extracted = this.registry.extract(request, profile, prepared, generated.body);
       const encoded = JSON.stringify(extracted.result);
       if (!encoded || Buffer.byteLength(encoded, 'utf8') > AI_REQUEST_MAX_BYTES) throw new AiProviderInputError();
       const actual = actualMicros(profile, extracted.usage);
       if (actual > budget.amount) {
+        const safeTrace = safeTraceId(request.provenance.traceId);
+        const elapsed = Math.min(3_600_000, Math.max(0, Math.floor(this.now() - generationStartedAt)));
+        const remaining = Math.min(3_600_000, Math.max(0, Math.floor(providerDeadlineAt - this.now())));
         await this.updateAttempt(row, generateAttempt, authority.generation, 'UNKNOWN', {
-          outcome: 'OVER_RESERVATION', observedInputTokens: extracted.usage.inputTokens, observedOutputTokens: extracted.usage.outputTokens,
+          outcome: `OVER_RESERVATION|ORIGIN=LOCAL_RUNTIME|HOP=AI_CAPABILITY_SERVICE|HTTP=NONE|NETWORK=NONE|ABORT=NONE`
+            + `|ELAPSED_MS=${elapsed}|REMAINING_MS=${remaining}|REQUEST_ID=${request.requestId}|ATTEMPT_ID=${generateAttempt.attemptId}`
+            + `${safeTrace ? `|TRACE_ID=${safeTrace}` : ''}|CERTAINTY=SENT`,
+          observedInputTokens: extracted.usage.inputTokens, observedOutputTokens: extracted.usage.outputTokens,
           observedUsdMicros: actual, responseHash: generated.responseHash, settledAt: new Date(this.now()),
         }, false);
         return this.finishWithoutDispatch(row, 'UNKNOWN', 'UNKNOWN_OUTCOME');
@@ -751,7 +796,14 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       const fresh = await this.findRequest(row.callerService, row.requestId);
       return this.toView(fresh ?? { ...row, status: 'UNKNOWN', result: { reason: 'UNKNOWN_OUTCOME' }, attempts: [] });
     } catch (error) {
-      await this.recordUnknown(row, generateAttempt, authority.generation, error, 'GENERATE');
+      const failedBeforeDispatch = !generationDispatchStarted;
+      const recorded = await this.recordUnknown(row, generateAttempt, authority.generation, error, 'GENERATE', request.requestId,
+        request.provenance.traceId, providerDeadlineAt, this.now() - generationStartedAt, generationResponseReceived, failedBeforeDispatch);
+      if (failedBeforeDispatch) {
+        if (!recorded) return this.finishWithoutDispatch(row, 'UNKNOWN', 'UNKNOWN_OUTCOME');
+        await this.releaseBudget(row, generateAttempt, authority.generation, budget);
+        return this.finishWithoutDispatch(row, 'FAILED', 'UNAVAILABLE');
+      }
       const rejected = error instanceof GeminiProviderError && error.providerStatus !== undefined
         && error.providerStatus >= 400 && error.providerStatus < 500 && ![408, 499].includes(error.providerStatus);
       return this.finishWithoutDispatch(row, rejected ? 'FAILED' : 'UNKNOWN', errorReason(error));
@@ -767,34 +819,57 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       reservedUsdMicros: 0n, observedUsdMicros: null, deadlineAt, ...extra } });
   }
 
-  private async admit(attempt: any, row: any, profile: ProviderProfile, reservedTokens: number, deadlineAt: number): Promise<
+  private async waitForQuotaDependencyRetry(deadlineAt: number, signal?: AbortSignal): Promise<boolean> {
+    const delayMs = 250 + Math.floor(Math.random() * 501);
+    if (signal?.aborted || deadlineAt - this.now() <= delayMs) return false;
+    return new Promise<boolean>((resolve) => {
+      const finish = (elapsed: boolean) => {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', onAbort);
+        resolve(elapsed && !signal?.aborted && deadlineAt > this.now());
+      };
+      const onAbort = () => finish(false);
+      const timer = setTimeout(() => finish(true), delayMs);
+      signal?.addEventListener('abort', onAbort, { once: true });
+    });
+  }
+
+  private async admit(attempt: any, row: any, profile: ProviderProfile, reservedTokens: number, deadlineAt: number, signal?: AbortSignal): Promise<
     { ok: true } | { ok: false; reason: AiRequestReason; quotaUnknown?: boolean }> {
-    if (deadlineAt <= this.now()) {
-      await this.updateAttempt(row, attempt, row.dispatchGeneration, 'NOT_SENT', { outcome: 'DEADLINE_EXCEEDED' }, false);
-      return { ok: false, reason: 'EXPIRED' };
-    }
-    const nowMs = this.now();
+    let dependencyRetries = 0;
     const pool = geminiQuotaPoolKey(profile.projectId!, profile.quotaBucketId ?? profile.model!);
-    const window = geminiQuotaWindow(nowMs);
-    await this.updateAttempt(row, attempt, row.dispatchGeneration, 'NOT_SENT', { quotaPool: pool,
-      quotaMinuteWindow: BigInt(window.minuteWindow), quotaPacificDay: window.pacificDay, outcome: 'QUOTA_PENDING' }, false);
-    try {
-      const result = await this.quota.reserveCall({ attemptId: attempt.attemptId, projectId: profile.projectId!, model: profile.model as never,
-        quotaBucketId: profile.quotaBucketId,
-        limits: profile.limits!, reservedTokens, nowMs, recover: () => this.recoverQuota(pool, window) });
-      if (!result.reserved) {
-        await this.updateAttempt(row, attempt, row.dispatchGeneration, 'NOT_SENT', { reservationId: null, quotaPool: null,
-          quotaMinuteWindow: null, quotaPacificDay: null, outcome: result.reason }, false);
-        return { ok: false, reason: result.reason === 'RPD_EXCEEDED' || result.reason === 'RPM_EXCEEDED'
-          || result.reason === 'TPM_EXCEEDED' || result.reason === 'COOLDOWN' ? 'QUOTA_EXCEEDED' : 'UNAVAILABLE' };
+    while (true) {
+      if (deadlineAt <= this.now()) {
+        await this.updateAttempt(row, attempt, row.dispatchGeneration, 'NOT_SENT', { outcome: 'DEADLINE_EXCEEDED' }, false);
+        return { ok: false, reason: 'EXPIRED' };
       }
-      await this.updateAttempt(row, attempt, row.dispatchGeneration, 'RESERVED', { reservationId: attempt.attemptId, outcome: null }, false);
-      return { ok: true };
-    } catch (error) {
-      await this.updateAttempt(row, attempt, row.dispatchGeneration, 'RESERVED', { reservationId: attempt.attemptId,
-        outcome: error instanceof GeminiQuotaStoreUnavailableError
-        ? 'QUOTA_RECOVERY_OR_STORE_UNKNOWN' : 'QUOTA_ADMISSION_UNKNOWN', settledAt: new Date(this.now()) }, false);
-      return { ok: false, reason: 'UNAVAILABLE', quotaUnknown: true };
+      const nowMs = this.now();
+      const window = geminiQuotaWindow(nowMs);
+      await this.updateAttempt(row, attempt, row.dispatchGeneration, 'NOT_SENT', { quotaPool: pool,
+        quotaMinuteWindow: BigInt(window.minuteWindow), quotaPacificDay: window.pacificDay, outcome: 'QUOTA_PENDING' }, false);
+      try {
+        const result = await this.quota.reserveCall({ attemptId: attempt.attemptId, projectId: profile.projectId!, model: profile.model as never,
+          quotaBucketId: profile.quotaBucketId,
+          limits: profile.limits!, reservedTokens, nowMs, recover: () => this.recoverQuota(pool, window) });
+        if (!result.reserved) {
+          await this.updateAttempt(row, attempt, row.dispatchGeneration, 'NOT_SENT', { reservationId: null, quotaPool: null,
+            quotaMinuteWindow: null, quotaPacificDay: null, outcome: result.reason }, false);
+          return { ok: false, reason: result.reason === 'RPD_EXCEEDED' || result.reason === 'RPM_EXCEEDED'
+            || result.reason === 'TPM_EXCEEDED' || result.reason === 'COOLDOWN' ? 'QUOTA_EXCEEDED' : 'UNAVAILABLE' };
+        }
+        await this.updateAttempt(row, attempt, row.dispatchGeneration, 'RESERVED', { reservationId: attempt.attemptId, outcome: null }, false);
+        return { ok: true };
+      } catch (error) {
+        if (error instanceof GeminiQuotaStoreUnavailableError && dependencyRetries === 0
+          && await this.waitForQuotaDependencyRetry(deadlineAt, signal)) {
+          dependencyRetries += 1;
+          continue;
+        }
+        await this.updateAttempt(row, attempt, row.dispatchGeneration, 'RESERVED', { reservationId: attempt.attemptId,
+          outcome: error instanceof GeminiQuotaStoreUnavailableError
+            ? 'QUOTA_RECOVERY_OR_STORE_UNKNOWN' : 'QUOTA_ADMISSION_UNKNOWN', settledAt: new Date(this.now()) }, false);
+        return { ok: false, reason: 'UNAVAILABLE', quotaUnknown: true };
+      }
     }
   }
 
@@ -981,22 +1056,57 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
-  private async recordUnknown(row: any, attempt: any, generation: number, error: unknown, phase: 'COUNT_TOKENS' | 'GENERATE'): Promise<void> {
-    const cooldownMs = error instanceof GeminiProviderError && error.providerStatus === 429
-      ? Math.min(300_000, Math.max(1_000, error.retryAfterMs ?? 60_000)) : undefined;
-    const baseOutcome = cooldownMs ? `${phase}_429_COOLDOWN_UNTIL_${this.now() + cooldownMs}` : error instanceof GeminiProviderError
-      ? `${phase}_${error.category}_${error.providerStatus ?? 'UNKNOWN'}` : `${phase}_UNKNOWN`;
+  private async recordUnknown(row: any, attempt: any, generation: number, error: unknown, phase: 'COUNT_TOKENS' | 'GENERATE',
+    requestId: string, traceId: string | undefined, deadlineAt: number, elapsedMs: number, responseReceived = false,
+    failedBeforeDispatch = false): Promise<boolean> {
+    const providerError = error instanceof GeminiProviderError ? error : undefined;
+    const rateLimited = providerError?.providerStatus === 429;
+    const transientUnavailable = providerError?.providerStatus === 500 || providerError?.providerStatus === 503;
+    const requestedCooldownMs = providerError?.retryAfterMs;
+    const fallbackCooldownMs = rateLimited ? 60_000 : 30_000;
+    const cooldownMs = rateLimited || transientUnavailable
+      ? Math.min(300_000, Math.max(1_000, Math.floor(Number.isFinite(requestedCooldownMs) ? requestedCooldownMs! : fallbackCooldownMs))) : undefined;
+    const cooldownUntil = cooldownMs ? this.now() + cooldownMs : undefined;
+    const baseOutcome = failedBeforeDispatch ? `${phase}_DISPATCH_MARKER_FAILED`
+      : rateLimited && cooldownUntil !== undefined
+      ? `${phase}_429_COOLDOWN_UNTIL_${cooldownUntil}`
+      : providerError
+      ? `${phase}_${providerError.category}_${providerError.providerStatus ?? 'UNKNOWN'}` : `${phase}_UNKNOWN`;
+    const cooldownOutcome = transientUnavailable && cooldownUntil !== undefined ? `|COOLDOWN_UNTIL=${cooldownUntil}` : '';
     const safeFields = error instanceof GeminiProviderError ? error.safeFieldPaths : [];
     const safeFieldOutcome = safeFields.length ? `|FIELDS=${safeFields.join(',')}` : '';
     const diagnosticCode = error instanceof GeminiProviderError ? error.diagnosticCode : undefined;
     const diagnosticOutcome = diagnosticCode ? `|DIAG=${diagnosticCode}` : '';
-    const outcome = `${baseOutcome}${safeFieldOutcome}${diagnosticOutcome}`;
-    try { await this.updateAttempt(row, attempt, generation, 'UNKNOWN', { outcome, settledAt: new Date(this.now()) }, true); } catch { /* DISPATCHING remains fenced and will not be replayed. */ }
-    if (error instanceof GeminiProviderError && error.providerStatus === 429 && row.projectId && row.model) {
+    const hop = providerError ? 'AI_GEMINI_TRANSPORT' : error instanceof AiProviderInputError ? 'AI_PROVIDER_REGISTRY' : 'AI_CAPABILITY_SERVICE';
+    const abortCause = providerError && ['LOCAL_DEADLINE_EXCEEDED', 'CALLER_ABORTED', 'TASK_LEASE_RENEWAL_FAILED', 'OWNER_WRITER_RENEWAL_FAILED']
+      .includes(providerError.category) ? providerError.category : 'NONE';
+    const certainty: DispatchCertainty = failedBeforeDispatch ? 'NOT_SENT'
+      : providerError?.dispatchCertainty ?? (providerError?.providerStatus !== undefined || responseReceived ? 'SENT' : 'UNKNOWN');
+    const origin = providerError?.category === 'RESPONSE_TOO_LARGE' ? 'LOCAL_RUNTIME'
+      : providerError?.providerStatus !== undefined ? 'GEMINI'
+      : providerError
+        ? abortCause !== 'NONE' || ['REQUEST_LIMIT_EXCEEDED', 'RESPONSE_TOO_LARGE'].includes(providerError.category)
+          ? 'LOCAL_RUNTIME' : providerError.networkCode || providerError.category === 'TRANSPORT_FAILURE' ? 'NETWORK' : 'GEMINI'
+        : 'AI_SERVICE';
+    const safeTrace = safeTraceId(traceId);
+    const remainingMs = Math.min(3_600_000, Math.max(0, Math.floor(deadlineAt - this.now())));
+    const elapsed = Math.min(3_600_000, Math.max(0, Math.floor(elapsedMs)));
+    const diagnostics = `|ORIGIN=${origin}|HOP=${hop}|HTTP=${providerError?.providerStatus ?? 'NONE'}`
+      + `|NETWORK=${providerError?.networkCode ?? 'NONE'}|ABORT=${abortCause}|ELAPSED_MS=${elapsed}|REMAINING_MS=${remainingMs}`
+      + `|REQUEST_ID=${requestId}|ATTEMPT_ID=${attempt.attemptId}${safeTrace ? `|TRACE_ID=${safeTrace}` : ''}|CERTAINTY=${certainty}`;
+    const outcome = `${baseOutcome}${cooldownOutcome}${safeFieldOutcome}${diagnosticOutcome}${diagnostics}`;
+    let recorded = false;
+    try {
+      await this.updateAttempt(row, attempt, generation, failedBeforeDispatch ? 'NOT_SENT' : 'UNKNOWN',
+        { outcome, settledAt: new Date(this.now()) }, !failedBeforeDispatch);
+      recorded = true;
+    } catch { /* Preserve the fence when durable transport certainty cannot be recorded. */ }
+    if (!failedBeforeDispatch && (rateLimited || transientUnavailable) && row.projectId && row.model) {
       const bucketId = isRecord(row.routingSnapshot) && typeof row.routingSnapshot.bucketId === 'string'
         ? row.routingSnapshot.bucketId : undefined;
-      try { await this.quota.recordCooldown(row.projectId, row.model, this.now(), error.retryAfterMs ?? 60_000, bucketId); } catch { /* Keep the durable UNKNOWN outcome. */ }
+      try { await this.quota.recordCooldown(row.projectId, row.model, this.now(), cooldownMs!, bucketId); } catch { /* Keep the durable UNKNOWN outcome. */ }
     }
+    return recorded;
   }
 
   private scopeLimits(row: any, profile: ProviderProfile): ScopeLimit[] {
@@ -1106,9 +1216,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     if (row.status === 'RUNNING' && attempts.some((attempt: any) => attempt.phase === 'GENERATE' && attempt.dispatchState === 'SETTLED') && !stored.payload) {
       status = 'UNKNOWN'; reason = 'INTEGRITY_FAILURE';
     }
-    const generateAttempts = attempts.filter((attempt: any) => attempt.phase === 'GENERATE');
-    const dispatchCertainty = attempts.some((attempt: any) => ['DISPATCHING', 'UNKNOWN'].includes(attempt.dispatchState)) ? 'UNKNOWN'
-      : attempts.some((attempt: any) => attempt.dispatchState === 'SETTLED') ? 'SENT' : 'NOT_SENT';
+    const dispatchCertainty = aggregateDispatchCertainty(attempts);
     const availability = status === 'UNKNOWN' ? 'UNKNOWN'
       : reason === 'QUOTA_EXCEEDED' ? 'QUOTA_EXCEEDED'
         : reason === 'UNAVAILABLE' || reason === 'SOURCE_UNAVAILABLE' ? 'UNAVAILABLE' : 'AVAILABLE';

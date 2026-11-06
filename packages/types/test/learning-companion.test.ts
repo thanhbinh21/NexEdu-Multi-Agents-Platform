@@ -109,6 +109,18 @@ describe('Learning Companion shared contracts', () => {
     expect(companionAnswerSchema.safeParse(answer).success).toBe(true);
     expect(companionAnswerSchema.safeParse({ ...answer, supportingSources: [answer.supportingSources[0], answer.supportingSources[0]] }).success).toBe(false);
   });
+  it('projects grounded model narrative with its exact cited targets separately from deterministic blocks', () => {
+    const base = { blocks: [{ text: 'Python and Data Engineer share the observed foundation.', evidence: 'GROUNDED', citationRefs: [requestId] }],
+      groundingStatus: 'GROUNDED', supportingSources: [{ kind: 'ROADMAP', sourceId: 'roadmap.python', title: 'Python',
+        href: '/roadmaps/roadmap.python', citationRefs: [requestId] }], relatedResources: [] };
+    const narrative = { blocks: [{ text: 'The model compared the requested sources.', evidence: 'GROUNDED', citationRefs: [requestId] }],
+      targetRefs: [{ kind: 'PUBLIC_ROADMAP', id: 'roadmap.python' }, { kind: 'PUBLIC_ROADMAP', id: 'roadmap.data-engineer' }] };
+
+    expect(companionAnswerSchema.safeParse({ ...base, modelNarrative: narrative }).success).toBe(true);
+    expect(companionAnswerSchema.safeParse({ ...base, modelNarrative: { ...narrative,
+      blocks: [{ text: 'Uncited narrative.', evidence: 'GROUNDED', citationRefs: [] }] } }).success).toBe(false);
+    expect(companionAnswerSchema.safeParse({ ...base, modelNarrative: { ...narrative, targetRefs: [] } }).success).toBe(false);
+  });
   it('bounds turn text by Unicode characters and the serialized JSON byte limit', () => {
     const valid = { requestId, expectedRevision: 1, text: '😀'.repeat(4000) };
     expect(createCompanionTurnRequestSchema.safeParse(valid).success).toBe(true);

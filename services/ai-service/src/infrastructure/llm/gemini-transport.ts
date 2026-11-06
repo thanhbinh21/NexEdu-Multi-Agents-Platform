@@ -19,8 +19,11 @@ export type GeminiErrorCategory =
   | 'OWNER_WRITER_RENEWAL_FAILED'
   | 'TRANSPORT_FAILURE'
   | 'MALFORMED_RESPONSE'
+  | 'RESPONSE_TOO_LARGE'
   | 'REQUEST_LIMIT_EXCEEDED'
   | 'UNKNOWN';
+
+export type GeminiDispatchCertainty = 'NOT_SENT' | 'SENT' | 'UNKNOWN';
 
 export type GeminiProviderDiagnosticCode =
   | 'MODEL_THINKING_UNSUPPORTED'
@@ -29,6 +32,9 @@ export type GeminiProviderDiagnosticCode =
   | 'SCHEMA_KEYWORD_UNSUPPORTED'
   | 'SCHEMA_FIELD_SEMANTICS'
   | 'OTHER_REDACTED';
+
+export type GeminiNetworkErrorCode = 'ECONNRESET' | 'ECONNREFUSED' | 'ENOTFOUND' | 'EAI_AGAIN' | 'ETIMEDOUT'
+  | 'EHOSTUNREACH' | 'ENETUNREACH' | 'EPIPE' | 'UND_ERR_CONNECT_TIMEOUT' | 'UND_ERR_HEADERS_TIMEOUT' | 'UND_ERR_BODY_TIMEOUT';
 
 export class GeminiProviderError extends Error {
   constructor(
@@ -39,10 +45,25 @@ export class GeminiProviderError extends Error {
     readonly structuredReason?: string,
     readonly safeFieldPaths: readonly string[] = [],
     readonly diagnosticCode?: GeminiProviderDiagnosticCode,
+    readonly networkCode?: GeminiNetworkErrorCode,
+    readonly dispatchCertainty?: GeminiDispatchCertainty,
   ) {
     super(`Gemini provider request failed (${phase}${providerStatus ? `:${providerStatus}` : ''})`);
     this.name = 'GeminiProviderError';
   }
+}
+
+const SAFE_NETWORK_ERROR_CODES: ReadonlySet<string> = new Set([
+  'ECONNRESET', 'ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ETIMEDOUT', 'EHOSTUNREACH', 'ENETUNREACH', 'EPIPE',
+  'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT',
+]);
+
+function safeNetworkErrorCode(error: unknown): GeminiNetworkErrorCode | undefined {
+  if (!error || typeof error !== 'object') return undefined;
+  const cause = (error as { cause?: unknown }).cause;
+  if (!cause || typeof cause !== 'object' || !('code' in cause)) return undefined;
+  const code = (cause as { code?: unknown }).code;
+  return typeof code === 'string' && SAFE_NETWORK_ERROR_CODES.has(code) ? code as GeminiNetworkErrorCode : undefined;
 }
 
 const SAFE_PROVIDER_FIELD_PATH = /^[A-Za-z][A-Za-z0-9_]*(?:\[\d+\])*(?:\.[A-Za-z][A-Za-z0-9_]*(?:\[\d+\])*)*$/u;
@@ -140,7 +161,7 @@ async function parseErrorResponse(response: Response, phase: 'COUNT_TOKENS' | 'G
     else if (status >= 500) category = 'TRANSIENT_SERVER_ERROR';
   }
 
-  return new GeminiProviderError(phase, status, retryAfter, category, structuredReason, safeFieldPaths, diagnosticCode);
+  return new GeminiProviderError(phase, status, retryAfter, category, structuredReason, safeFieldPaths, diagnosticCode, undefined, 'SENT');
 }
 
 @Injectable()
@@ -151,11 +172,13 @@ export class GeminiProviderTransport {
     const response = await this.post(profile, 'COUNT_TOKENS', 'countTokens', body, deadlineAt, AI_REQUEST_MAX_BYTES, signal);
     if (!response.ok) throw await parseErrorResponse(response, 'COUNT_TOKENS');
     let parsed: unknown;
-    try { parsed = await response.json(); } catch { throw new GeminiProviderError('COUNT_TOKENS', undefined, undefined, 'MALFORMED_RESPONSE'); }
+    try { parsed = await response.json(); } catch {
+      throw new GeminiProviderError('COUNT_TOKENS', response.status, undefined, 'MALFORMED_RESPONSE', undefined, [], undefined, undefined, 'SENT');
+    }
     const totalTokens = typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
       ? (parsed as Record<string, unknown>).totalTokens : undefined;
     if (!Number.isSafeInteger(totalTokens) || (totalTokens as number) < 0) {
-      throw new GeminiProviderError('COUNT_TOKENS', undefined, undefined, 'MALFORMED_RESPONSE');
+      throw new GeminiProviderError('COUNT_TOKENS', response.status, undefined, 'MALFORMED_RESPONSE', undefined, [], undefined, undefined, 'SENT');
     }
     return totalTokens as number;
   }
@@ -166,13 +189,21 @@ export class GeminiProviderTransport {
     let text: string;
     let parsed: unknown;
     try { text = await response.text(); parsed = JSON.parse(text) as unknown; }
-    catch { throw new GeminiProviderError('GENERATE', undefined, undefined, 'MALFORMED_RESPONSE'); }
+    catch { throw new GeminiProviderError('GENERATE', response.status, undefined, 'MALFORMED_RESPONSE', undefined, [], undefined, undefined, 'SENT'); }
     return { body: parsed, responseHash: serviceBodyHash(parsed) };
   }
 
   private async post(profile: ProviderProfile, phase: 'COUNT_TOKENS' | 'GENERATE', operation: string, body: string,
     deadlineAt: number, maxResponseBytes: number, signal?: AbortSignal): Promise<Response> {
-    if (!profile.model || !profile.apiKey || Buffer.byteLength(body, 'utf8') > AI_REQUEST_MAX_BYTES) throw new GeminiProviderError(phase);
+    if (!profile.model || !profile.apiKey || Buffer.byteLength(body, 'utf8') > AI_REQUEST_MAX_BYTES) {
+      throw new GeminiProviderError(phase, undefined, undefined, 'REQUEST_LIMIT_EXCEEDED', undefined, [], undefined, undefined, 'NOT_SENT');
+    }
+    if (deadlineAt <= Date.now()) {
+      throw new GeminiProviderError(phase, undefined, undefined, 'LOCAL_DEADLINE_EXCEEDED', undefined, [], undefined, undefined, 'NOT_SENT');
+    }
+    if (signal?.aborted) {
+      throw new GeminiProviderError(phase, undefined, undefined, abortCategory(signal), undefined, [], undefined, undefined, 'NOT_SENT');
+    }
     try {
       return await this.boundedFetch(`${GEMINI_API_ROOT}/${encodeURIComponent(profile.model)}:${operation}`, {
         method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': profile.apiKey },
@@ -183,9 +214,13 @@ export class GeminiProviderTransport {
       const category = error instanceof BoundedHttpError
         ? error.code === 'DEADLINE_EXCEEDED' ? 'LOCAL_DEADLINE_EXCEEDED'
           : error.code === 'REQUEST_ABORTED' ? abortCategory(signal)
-            : error.code === 'RESPONSE_TOO_LARGE' ? 'MALFORMED_RESPONSE' : 'REQUEST_LIMIT_EXCEEDED'
+            : error.code === 'RESPONSE_TOO_LARGE' ? 'RESPONSE_TOO_LARGE' : 'REQUEST_LIMIT_EXCEEDED'
         : signal?.aborted ? abortCategory(signal) : 'TRANSPORT_FAILURE';
-      throw new GeminiProviderError(phase, undefined, undefined, category);
+      const httpStatus = error instanceof BoundedHttpError ? error.httpStatus : undefined;
+      const dispatchCertainty = error instanceof BoundedHttpError && error.code === 'REQUEST_TOO_LARGE' ? 'NOT_SENT'
+        : error instanceof BoundedHttpError && error.code === 'RESPONSE_TOO_LARGE' ? 'SENT' : 'UNKNOWN';
+      throw new GeminiProviderError(phase, httpStatus, undefined, category, undefined, [], undefined,
+        safeNetworkErrorCode(error), dispatchCertainty);
     }
   }
 }

@@ -321,6 +321,15 @@ function projectsFor(route: GeminiRoute | undefined): Array<GeminiProject | unde
   return route.projects;
 }
 
+function hasEquivalentAgentModelPair(route: GeminiRoute | undefined, model: GeminiModel): boolean {
+  const projects = route?.projects ?? [];
+  if (projects.length !== 2 || projects.some(project => !project.hasExplicitModelLimits || !project.modelLimits[model])) return false;
+  const first = projects[0]!.agentModelEligibility[model];
+  const second = projects[1]!.agentModelEligibility[model];
+  return Boolean(first && second && first.state === second.state && first.qualificationVersion === second.qualificationVersion
+    && first.bucketId === second.bucketId && JSON.stringify([...first.capabilities].sort()) === JSON.stringify([...second.capabilities].sort()));
+}
+
 function makeProfile(capability: AiCapability, env: Env, route: GeminiRoute | undefined, authorityActive: boolean,
   operatorPolicy: RuntimeOperatorPolicy, project: GeminiProject | undefined,
   routing?: { model: GeminiModel; group: AgentRoutingDecisionV1['group']; reason: AgentRoutingDecisionV1['reason'];
@@ -455,9 +464,12 @@ export function loadAiPolicy(env: Env = process.env, authorityActive = false) {
       authorityActive && providerDispatchEnabled, operatorPolicy, project))])) as Record<AiCapability, ProviderProfile[]>;
   const routedProfiles = (capability: AiCapability, agentCapability: AgentRoutingCapability,
     group: AgentRoutingDecisionV1['group']) => (AI_POLICY.agentRouting.groups[group].models as readonly GeminiModel[])
-      .flatMap((model) => projectsFor(route).map((project) => makeProfile(capability, env, route,
-        authorityActive && providerDispatchEnabled, operatorPolicy, project,
-        { model, group, reason: group === 'LIGHTWEIGHT' ? 'SINGLE_STEP' : 'COMPLEX_REASONING', agentCapability })));
+      .flatMap((model) => projectsFor(route).map((project) => {
+        const profile = makeProfile(capability, env, route, authorityActive && providerDispatchEnabled, operatorPolicy, project,
+          { model, group, reason: group === 'LIGHTWEIGHT' ? 'SINGLE_STEP' : 'COMPLEX_REASONING', agentCapability });
+        return hasEquivalentAgentModelPair(route, model) ? profile : { ...profile, configured: false, enabled: false,
+          provider: 'disabled' as const, apiKey: null, routeVersion: null, limits: null, eligibilityState: 'DISABLED' as const };
+      }));
   const agentRoutingCandidates: Record<AgentRoutingCapability, Record<AgentRoutingDecisionV1['group'], ProviderProfile[]>> = {
     COMPANION_INITIAL: { LIGHTWEIGHT: routedProfiles('companion-text', 'COMPANION_INITIAL', 'LIGHTWEIGHT'),
       ADVANCED: routedProfiles('companion-text', 'COMPANION_INITIAL', 'ADVANCED') },

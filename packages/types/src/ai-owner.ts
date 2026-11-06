@@ -418,6 +418,9 @@ export const companionReadDecisionInputV1Schema = z.object({
   phase: z.enum(['DECIDE', 'REFINE', 'SYNTHESIZE']),
   generation: companionGenerationInputSchema,
   displayedRefs: z.array(agentRoadmapEntityRefV1Schema).max(20),
+  requestedRefs: z.array(agentRoadmapEntityRefV1Schema).max(2).refine((refs) =>
+    refs.every((ref) => ref.kind !== 'ITEM')
+      && new Set(refs.map((ref) => JSON.stringify(ref))).size === refs.length, 'Requested refs must be unique roadmap targets').optional(),
   observations: z.array(agentReadObservationV1Schema).max(8),
   allowedTools: z.array(agentReadObservationCapabilityV1Schema).max(4)
     .refine((names) => new Set(names).size === names.length, 'Allowed tools must be unique'),
@@ -428,6 +431,12 @@ export const companionReadDecisionInputV1Schema = z.object({
       ? { kind: 'MY_ROADMAP', id: candidate.id }
       : { kind: candidate.kind === 'SKILL_BASED' ? 'SKILL_ROADMAP' : 'PUBLIC_ROADMAP', id: candidate.id }) ?? []),
   ];
+  if (input.requestedRefs && input.requestedRefs.some((ref) => !baseKnownRefs.some((known) => JSON.stringify(known) === JSON.stringify(ref)))) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['requestedRefs'], message: 'Requested refs must be displayed or observed' });
+  }
+  if (input.requestedRefs?.length === 0 && input.allowedTools.some((name) => name.startsWith('read_'))) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['allowedTools'], message: 'Unresolved requested refs cannot enable detail reads' });
+  }
   for (const [index, observation] of input.observations.entries()) {
     if (observation.capability !== 'read_public_roadmap' && observation.capability !== 'read_owned_roadmap') continue;
     const page = observation.page;
@@ -444,6 +453,10 @@ export const companionReadDecisionInputV1Schema = z.object({
     if (roots.some((ref) => !knownRefs.some((known) => JSON.stringify(known) === JSON.stringify(ref)))) {
       context.addIssue({ code: z.ZodIssueCode.custom, path: ['observations', index, 'page', 'provenance', 'entityRefs'],
         message: 'Detail parent must be an observed or displayed roadmap' });
+    }
+    if (input.requestedRefs !== undefined && roots.some((ref) => !input.requestedRefs!.some((requested) => JSON.stringify(requested) === JSON.stringify(ref)))) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['observations', index, 'page', 'provenance', 'entityRefs'],
+        message: 'Detail parent must match a requested target' });
     }
   }
 });

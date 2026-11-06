@@ -90,13 +90,13 @@ describe('AI Operator task helpers', () => {
     const taskId = '11111111-1111-4111-8111-111111111111';
     const task = { id: taskId, ownerId: 'learner-1', taskRevision: 2, writerGeneration: 1, kind: 'GOAL_TO_SKILLS',
       status: 'RUNNING', executionMode: 'OPERATOR', expiresAt: new Date(Date.now() + 60_000), acceptedAt: new Date(),
-      metadataExpiresAt: new Date(Date.now() + 60_000), currentOperationId: null, controls: { ownerControlEpoch: 1 },
+      metadataExpiresAt: new Date(Date.now() + 60_000), currentOperationId: null, controls: { ownerControlEpoch: 1, traceId: 'trace-runner-1' },
       payload: { goal: 'Learn SQL' }, checkpoint: { context: { actorId: 'learner-1', taskId, traceId: 'trace-1', ownerControlEpoch: 1,
         nextProposalRevision: 1, observedRefs: [], observedSkills: {}, observedItems: [], readSkills: [], candidates: {} }, observations: [],
         pendingOwnerPrepare: { request: { taskId, recipe: { mode: 'SKILLS' } }, requestHash: 'a'.repeat(64), args: { roadmapIds: ['roadmap.sql'] } } },
       decisionCount: 1, toolCount: 1, activeUsedMs: 0, leaseToken: 1, workerSlot: 1, leaseUntil: new Date(Date.now() + 60_000),
       segmentStartedAt: null, policyVersion: 'policy-v1', manifestVersion: 'manifest-v1', profileVersion: 'profile-v1', consentVersion: consent };
-    const lease = { taskId, ownerId: task.ownerId, leaseToken: 1, workerSlot: 1, writerGeneration: 1 };
+    const lease = { taskId, ownerId: task.ownerId, leaseToken: 1, workerSlot: 1, writerGeneration: 1, traceId: 'trace-runner-1' };
     const tasks = { policy: { enabled: true, allowApply: true, providerEnabled: true, version: 'policy-v1', manifestVersion: 'manifest-v1',
       profileVersion: 'profile-v1', allowedActors: [], maxCalls: 8, maxTools: 12, maxActiveMs: 120_000, maxSlots: 1,
       provider: { termsVersion: 'terms-v1', profileVersion: 'profile-v1' } },
@@ -181,11 +181,11 @@ describe('AI Operator task helpers', () => {
     const taskId = '11111111-1111-4111-8111-111111111111';
     const task = { id: taskId, ownerId: 'learner-1', taskRevision: 1, writerGeneration: 1, kind: 'GOAL_TO_SKILLS',
       status: 'RUNNING', executionMode: 'OPERATOR', expiresAt: new Date(Date.now() + 60_000), acceptedAt: new Date(),
-      metadataExpiresAt: new Date(Date.now() + 60_000), currentOperationId: null, controls: { ownerControlEpoch: 1 },
+      metadataExpiresAt: new Date(Date.now() + 60_000), currentOperationId: null, controls: { ownerControlEpoch: 1, traceId: 'trace-runner-1' },
       payload: { goal: 'Learn SQL' }, checkpoint: null, decisionCount: 0, toolCount: 0, activeUsedMs: 0,
       leaseToken: 1, workerSlot: 1, leaseUntil: new Date(Date.now() + 60_000), segmentStartedAt: null,
       policyVersion: 'policy-v1', manifestVersion: 'manifest-v1', profileVersion: 'profile-v1', consentVersion: 'terms-v1' };
-    const lease = { taskId, ownerId: task.ownerId, leaseToken: 1, workerSlot: 1, writerGeneration: 1 };
+    const lease = { taskId, ownerId: task.ownerId, leaseToken: 1, workerSlot: 1, writerGeneration: 1, traceId: 'trace-runner-1' };
     const tasks = { policy: { enabled: true, allowApply: true, providerEnabled: true, version: 'policy-v1', manifestVersion: 'manifest-v1',
       profileVersion: 'profile-v1', allowedActors: [], maxCalls: 8, maxTools: 12, maxActiveMs: 120_000, maxSlots: 1,
       provider: { termsVersion: 'terms-v1', profileVersion: 'profile-v1' } },
@@ -203,6 +203,8 @@ describe('AI Operator task helpers', () => {
     await runner.tick();
 
     expect(provider.decide).toHaveBeenCalledTimes(2);
+    expect(provider.decide.mock.calls[0]?.[0]).toMatchObject({ traceId: 'trace-runner-1' });
+    expect(Date.parse(provider.decide.mock.calls[0]?.[0].deadlineAt ?? '')).toBeGreaterThan(Date.now());
     expect(provider.decide.mock.calls[0]?.[0].toolSchemas.map(tool => tool.name)).toEqual([
       'search_skills', 'read_skill', 'read_item', 'preview_skills', 'present_candidate', 'ask_user', 'reply_to_user', 'stop_operator',
     ]);

@@ -9,6 +9,126 @@ export function normalizeRoadmapSearchText(value: string): string {
   return value.normalize('NFKC').normalize('NFKD').replace(/\p{M}/gu, '').replace(/[đĐ]/gu, 'd').toLowerCase().trim().replace(/\s+/gu, ' ');
 }
 
+export function normalizeRoadmapSearchPhrase(value: string): string {
+  return normalizeRoadmapSearchText(value).replace(/[^\p{L}\p{N}]+/gu, ' ').trim().replace(/\s+/gu, ' ');
+}
+
+export function hasRoadmapSearchWholePhrase(text: string, phrase: string): boolean {
+  const normalizedText = normalizeRoadmapSearchPhrase(text);
+  const normalizedPhrase = normalizeRoadmapSearchPhrase(phrase);
+  if (!normalizedText || !normalizedPhrase) return false;
+  return ` ${normalizedText} `.includes(` ${normalizedPhrase} `);
+}
+
+export function roadmapIdentityPhrases(roadmap: { title: string; slug?: string }): string[] {
+  const phrases = new Set<string>();
+  const add = (raw: string | undefined) => {
+    if (!raw) return;
+    const text = normalizeRoadmapSearchText(raw);
+    const phrase = normalizeRoadmapSearchPhrase(raw);
+    if (text.length >= 2) phrases.add(text);
+    if (phrase.length >= 2) phrases.add(phrase);
+  };
+  add(roadmap.title);
+  const parenMatch = /^([^(]+)\(([^)]+)\)/u.exec(roadmap.title);
+  if (parenMatch) {
+    add(parenMatch[1]);
+    add(parenMatch[2]);
+  }
+  if (roadmap.slug) add(roadmap.slug);
+  return [...phrases];
+}
+
+const ROADMAP_SEARCH_CONNECTOR_TOKENS = new Set([
+  'va', 'and', 'vs', 'versus', 'hoac', 'or', 'voi', 'cung',
+]);
+
+export function resolveRoadmapSearchTargets(
+  rawQuery: string,
+  roadmaps: ReadonlyArray<{ title: string; slug?: string }>,
+  items?: ReadonlyArray<{ title: string; aliases?: string[] }>,
+): string[] {
+  const needle = normalizeRoadmapSearchText(rawQuery);
+  if (!needle) return [];
+  const phraseNeedle = normalizeRoadmapSearchPhrase(rawQuery);
+
+  const matchesSingleRoadmapIdentity = roadmaps.some((roadmap) =>
+    roadmapIdentityPhrases(roadmap).some((phrase) =>
+      phrase.includes(needle) || (phraseNeedle.length >= 2 && phrase.includes(phraseNeedle))));
+  if (matchesSingleRoadmapIdentity) return [needle];
+
+  const matchesSingleItemIdentity = (items ?? []).some((item) =>
+    [item.title, ...(item.aliases ?? [])].some((value) => normalizeRoadmapSearchText(value).includes(needle)));
+  if (matchesSingleItemIdentity) return [needle];
+
+  const knownPhrases = new Set<string>();
+  for (const roadmap of roadmaps) {
+    for (const phrase of roadmapIdentityPhrases(roadmap)) {
+      const norm = normalizeRoadmapSearchPhrase(phrase);
+      if (norm.length >= 2) knownPhrases.add(norm);
+    }
+  }
+  for (const item of items ?? []) {
+    for (const raw of [item.title, ...(item.aliases ?? [])]) {
+      const norm = normalizeRoadmapSearchPhrase(raw);
+      if (norm.length >= 2) knownPhrases.add(norm);
+    }
+  }
+
+  const segmentKnownPhrases = (clause: string): string[] | undefined => {
+    const tokens = normalizeRoadmapSearchPhrase(clause).split(' ').filter(Boolean);
+    if (tokens.length < 2) return undefined;
+    const memo = new Map<number, string[] | null>();
+    const solve = (index: number): string[] | null => {
+      if (index >= tokens.length) return [];
+      if (memo.has(index)) return memo.get(index)!;
+      for (let end = tokens.length; end > index; end -= 1) {
+        const candidate = tokens.slice(index, end).join(' ');
+        if (candidate.length < 2 || !knownPhrases.has(candidate)) continue;
+        const rest = solve(end);
+        if (rest !== null) {
+          const result = [candidate, ...rest];
+          memo.set(index, result);
+          return result;
+        }
+      }
+      if (ROADMAP_SEARCH_CONNECTOR_TOKENS.has(tokens[index]!)) {
+        const skipped = solve(index + 1);
+        if (skipped !== null) {
+          memo.set(index, skipped);
+          return skipped;
+        }
+      }
+      memo.set(index, null);
+      return null;
+    };
+    const covered = solve(0);
+    if (!covered) return undefined;
+    const unique = [...new Set(covered)];
+    return unique.length >= 2 ? unique : undefined;
+  };
+
+  const wholeCovered = segmentKnownPhrases(rawQuery);
+  if (wholeCovered) return wholeCovered;
+
+  const rawClauses = rawQuery
+    .split(/(?:\s*[,;|/&+]\s*|\s+\b(?:và|va|and|vs|versus|hoặc|hoac|or|với|voi|cùng|cung)\b\s+)/iu)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (rawClauses.length >= 2) {
+    const expanded = rawClauses.flatMap((clause) => {
+      const sub = segmentKnownPhrases(clause);
+      if (sub) return sub;
+      const norm = normalizeRoadmapSearchText(clause);
+      return norm.length >= 2 ? [norm] : [];
+    });
+    const unique = [...new Set(expanded)];
+    if (unique.length >= 2) return unique;
+  }
+
+  return [needle];
+}
+
 
 
 export interface RoadmapOutcome {

@@ -16,11 +16,17 @@ export type PriorReadTurn = {
   conversationId: string;
   readView: CompanionReadViewV1;
   searchArgs: PriorReadSearchArgs;
+  requestedRefs?: AgentRoadmapEntityRefV1[];
   selectedRefs?: AgentRoadmapEntityRefV1[];
 };
 
+export type RequestedReadRefsResolution =
+  | { kind: 'RESOLVED'; refs: AgentRoadmapEntityRefV1[] }
+  | { kind: 'UNRESOLVED' }
+  | { kind: 'NOT_APPLICABLE' };
+
 type ReadViewResolution =
-  | { kind: 'RESOLVED'; readView: CompanionReadViewV1; selectedRefs: AgentRoadmapEntityRefV1[] }
+  | { kind: 'RESOLVED'; readView: CompanionReadViewV1; selectedRefs: AgentRoadmapEntityRefV1[]; requestedRefs?: AgentRoadmapEntityRefV1[] }
   | { kind: 'UNRESOLVED' }
   | { kind: 'NOT_APPLICABLE' };
 
@@ -36,6 +42,29 @@ type Selection = { handled: false } | { handled: true; selectedRefs: AgentRoadma
 
 function normalizedPhrase(value: string): string {
   return normalizeRoadmapSearchText(value).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+}
+
+function candidateTitlePhrases(title: string): string[] {
+  const phrases = new Set<string>();
+  const full = normalizedPhrase(title);
+  if (full.length >= 2) phrases.add(full);
+  const parenMatch = /^([^(]+)\(([^)]+)\)/u.exec(title);
+  if (parenMatch) {
+    const base = normalizedPhrase(parenMatch[1]!);
+    const alias = normalizedPhrase(parenMatch[2]!);
+    if (base.length >= 2) phrases.add(base);
+    if (alias.length >= 2) phrases.add(alias);
+  }
+  return [...phrases];
+}
+
+function matchedCandidatePhrase(text: string, title: string): { phrase: string; index: number } | undefined {
+  const padded = ` ${text} `;
+  for (const phrase of candidateTitlePhrases(title)) {
+    const index = padded.indexOf(` ${phrase} `);
+    if (index >= 0) return { phrase, index };
+  }
+  return undefined;
 }
 
 function hasPhrase(text: string, phrase: string): boolean {
@@ -104,7 +133,24 @@ function isDemonstrative(text: string): boolean {
 
 function isPluralSelection(text: string): boolean {
   return ['both', 'both roadmaps', 'both results', 'compare them', 'compare those', 'these roadmaps', 'those roadmaps',
-    'ca hai', 'ca hai lo trinh', 'hai lo trinh do'].some((phrase) => hasPhrase(text, phrase));
+    'ca hai', 'ca hai lo trinh', 'hai lo trinh do', 'so sanh hai lo trinh vua tim']
+    .some((phrase) => hasPhrase(text, phrase));
+}
+
+function isComparisonRequest(text: string): boolean {
+  return ['compare', 'comparison', 'versus', 'vs', 'difference between', 'differences between', 'so sanh', 'khac nhau']
+    .some((phrase) => hasPhrase(text, phrase));
+}
+
+function comparisonAliases(text: string, view: CompanionReadViewV1): AgentRoadmapEntityRefV1[] | undefined {
+  const clauses = normalizedPhrase(text).replace(/^(?:compare|comparison|so sanh)\b/u, ' ')
+    .replace(/\b(?:my|the|roadmaps?|roadmap|skills?|lo trinh)\b/gu, ' ')
+    .split(/\b(?:and|va|voi|versus|vs|v)\b/u).map((clause) => clause.trim()).filter(Boolean);
+  if (clauses.length !== 2 || clauses.some((clause) => clause.length < 2)) return undefined;
+  const matches = clauses.map((clause) => view.candidates.filter((candidate) =>
+    candidateTitlePhrases(candidate.title).some((phrase) => hasPhrase(phrase, clause))));
+  if (matches.some((candidates) => candidates.length !== 1) || matches[0]![0]!.id === matches[1]![0]!.id) return undefined;
+  return matches.map(([candidate]) => candidateRef(candidate!));
 }
 
 function isExplicitFollowup(text: string): boolean {
@@ -118,13 +164,23 @@ function selectRefs(text: string, view: CompanionReadViewV1, priorRefs?: AgentRo
 
   const candidates = view.candidates.map((candidate) => ({ candidate, ref: candidateRef(candidate) }));
   const normalizedText = normalizedPhrase(text);
-  const named = candidates.filter(({ candidate }) => {
-    const title = normalizedPhrase(candidate.title);
-    return title.length >= 2 && hasPhrase(normalizedText, title);
-  });
+  const named = candidates.flatMap(({ candidate, ref }) => {
+    const match = matchedCandidatePhrase(normalizedText, candidate.title);
+    return match ? [{ candidate, ref, match }] : [];
+  }).sort((left, right) => left.match.index - right.match.index);
+  if (isPluralSelection(normalizedText) && named.length < 2) {
+    const selected = (priorRefs ?? []).flatMap((ref) => {
+      const parsed = agentRoadmapEntityRefV1Schema.safeParse(ref);
+      return parsed.success && candidates.some(({ ref: candidate }) => JSON.stringify(candidate) === JSON.stringify(parsed.data))
+        ? [parsed.data] : [];
+    });
+    if (selected.length === 2) return { handled: true, selectedRefs: selected };
+    if (selected.length === 1) return { handled: true, selectedRefs: undefined };
+    return { handled: true, selectedRefs: candidates.length === 2 ? candidates.map(({ ref }) => ref) : undefined };
+  }
   if (named.length) {
     const hasAmbiguousNameMatch = hasOverlappingPhraseMatches(normalizedText,
-      named.map(({ candidate }) => normalizedPhrase(candidate.title)));
+      named.map(({ match }) => match.phrase));
     return { handled: true, selectedRefs: named.length <= 2 && !hasAmbiguousNameMatch
       ? named.map(({ ref }) => ref) : undefined };
   }
@@ -160,6 +216,48 @@ function selectRefs(text: string, view: CompanionReadViewV1, priorRefs?: AgentRo
   return { handled: false };
 }
 
+export function resolveRequestedReadRefs(text: string, view: CompanionReadViewV1): RequestedReadRefsResolution {
+  const normalizedText = normalizedPhrase(text);
+  const selection = selectRefs(normalizedText, view);
+  const comparison = isComparisonRequest(normalizedText);
+  const selectedRefs = selection.handled && selection.selectedRefs?.length === 2
+    ? selection.selectedRefs : comparison ? comparisonAliases(normalizedText, view)
+      : selection.handled ? selection.selectedRefs : undefined;
+  if (!selection.handled && !comparison) return { kind: 'NOT_APPLICABLE' };
+  if (!selectedRefs || comparison && selectedRefs.length !== 2) {
+    return { kind: 'UNRESOLVED' };
+  }
+  return { kind: 'RESOLVED', refs: selectedRefs };
+}
+
+function candidateKey(candidate: CompanionReadViewV1['candidates'][number]): string {
+  return `${candidate.type}:${candidate.id}`;
+}
+
+function refCandidateKey(ref: AgentRoadmapEntityRefV1): string {
+  return `${ref.kind === 'MY_ROADMAP' ? 'MY_ROADMAP' : 'PUBLIC_ROADMAP'}:${ref.id}`;
+}
+
+export function mergeReadViewCandidateLedger(previous: CompanionReadViewV1 | undefined, current: CompanionReadViewV1,
+  pinnedRefs: AgentRoadmapEntityRefV1[] = [], requestedText?: string): CompanionReadViewV1 {
+  if (!previous || previous.searchCapability !== current.searchCapability || previous.queryFingerprint !== current.queryFingerprint) return current;
+  const candidates = [...new Map([...previous.candidates, ...current.candidates].map((candidate) => [candidateKey(candidate), candidate])).values()];
+  const omitted = previous.candidateLedgerOmitted === true || current.candidateLedgerOmitted === true || candidates.length > 20;
+  if (!omitted) return { ...current, candidates };
+
+  const requestSelection = requestedText ? selectRefs(normalizedPhrase(requestedText), { ...current, candidates }) : undefined;
+  const selection = requestSelection?.handled ? requestSelection.selectedRefs ?? comparisonAliases(requestedText!, { ...current, candidates }) ?? []
+    : requestedText ? comparisonAliases(requestedText, { ...current, candidates }) ?? [] : [];
+  const pinned = new Set([...pinnedRefs, ...selection].map(refCandidateKey));
+  const retained = new Set(candidates.filter((candidate) => pinned.has(candidateKey(candidate))).map(candidateKey));
+  for (const candidate of current.candidates) {
+    if (retained.size >= 20) break;
+    retained.add(candidateKey(candidate));
+  }
+  return { ...current, candidates: candidates.filter((candidate) => retained.has(candidateKey(candidate))).slice(0, 20),
+    candidateLedgerOmitted: true, complete: false };
+}
+
 function parsePriorTurn(turn: PriorReadTurn): { readView: CompanionReadViewV1; searchArgs: PriorReadSearchArgs } | undefined {
   const view = companionReadViewV1Schema.safeParse(turn.readView);
   if (!view.success) return undefined;
@@ -172,18 +270,26 @@ function parsePriorTurn(turn: PriorReadTurn): { readView: CompanionReadViewV1; s
 export async function resolvePriorReadView(input: ContinuityInput): Promise<ReadViewResolution> {
   const text = normalizedPhrase(input.text);
   const explicitFollowup = isExplicitFollowup(text);
-  const eligible = [...input.priorTurns].reverse().find((prior) =>
+  const eligible = input.priorTurns.find((prior) =>
     prior.actorId === input.actorId && prior.conversationId === input.conversationId);
   if (!eligible) return explicitFollowup ? { kind: 'UNRESOLVED' } : { kind: 'NOT_APPLICABLE' };
   const parsed = parsePriorTurn(eligible);
   if (!parsed) return explicitFollowup ? { kind: 'UNRESOLVED' } : { kind: 'NOT_APPLICABLE' };
-  const selection = selectRefs(text, parsed.readView, eligible.selectedRefs);
+  const priorSelectionRefs = isPluralSelection(text) && eligible.requestedRefs?.length
+    ? eligible.requestedRefs : eligible.selectedRefs?.length ? eligible.selectedRefs : eligible.requestedRefs;
+  const selection = selectRefs(text, parsed.readView, priorSelectionRefs);
   if (!selection.handled) return { kind: 'NOT_APPLICABLE' };
   if (!selection.selectedRefs) return { kind: 'UNRESOLVED' };
+  const requestedRefs = selection.selectedRefs.length
+    ? selection.selectedRefs
+    : isContinuation(text) && eligible.requestedRefs?.length ? eligible.requestedRefs : undefined;
+  if (requestedRefs?.some((ref) => !parsed.readView.candidates.some((candidate) =>
+    JSON.stringify(candidateRef(candidate)) === JSON.stringify(ref)))) return { kind: 'UNRESOLVED' };
   try {
     if (!await input.revalidate(parsed.readView, parsed.searchArgs)) return { kind: 'UNRESOLVED' };
   } catch {
     return { kind: 'UNRESOLVED' };
   }
-  return { kind: 'RESOLVED', readView: parsed.readView, selectedRefs: selection.selectedRefs };
+  return { kind: 'RESOLVED', readView: parsed.readView, selectedRefs: selection.selectedRefs,
+    ...(requestedRefs ? { requestedRefs } : {}) };
 }

@@ -73,7 +73,22 @@ export interface OperatorToolContext {
 
 const MAX_OBSERVATION_BYTES = 32 * 1024;
 const MAX_OWNER_READ_PAGES = 8;
-const text = (value: unknown, limit: number) => typeof value === 'string' ? value.slice(0, limit) : '';
+const text = (value: unknown, limit: number) => {
+  if (typeof value !== 'string') return '';
+  let result = '';
+  let count = 0;
+  const segmenter = typeof Intl.Segmenter === 'function'
+    ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : undefined;
+  const units = segmenter ? Array.from(segmenter.segment(value), ({ segment }) => segment) : Array.from(value);
+  for (const unit of units) {
+    if (/^[\uD800-\uDFFF]$/u.test(unit)) break;
+    const unitCount = Array.from(unit).length;
+    if (count + unitCount > limit || result.length + unit.length > limit) break;
+    result += unit;
+    count += unitCount;
+  }
+  return result;
+};
 const unique = (values: string[]) => [...new Set(values)];
 const sourceRef = (kind: string, id: string) => `${kind}:${id}`;
 const add = (values: string[], value: string) => { if (!values.includes(value)) values.push(value); };
@@ -428,7 +443,7 @@ export class OperatorTools {
     });
     const composition = await buildCareerSkillComposition(snapshot.dataset, skills);
     const recipe = { commandId: stableOwnerId(ctx.taskId, ctx.nextProposalRevision, 'command'), mode: 'SKILLS' as const,
-      title: title ?? `Lá»™ trÃ¬nh ${skills.map((skill) => skill.label).join(' Â· ')}`.slice(0, 200), skills,
+      title: title ?? text(`Lộ trình ${skills.map((skill) => skill.label).join(' · ')}`, 200), skills,
       sourceFingerprint: composition.fingerprint };
     const proposal = await this.owner.prepare({ taskId: ctx.taskId, operationId: stableOwnerOperationId(ctx.taskId, ctx.nextProposalRevision),
       proposalRevision: ctx.nextProposalRevision, expectedControlEpoch: ctx.ownerControlEpoch, recipe }, { traceId: ctx.traceId });
@@ -618,7 +633,7 @@ export class OperatorTools {
       const skills = selections as CareerSkillSelection[];
       const composition = await buildCareerSkillComposition(snapshot.dataset, skills);
       const recipe = { commandId: stableOwnerId(ctx.taskId, ctx.nextProposalRevision, 'command'), mode: 'SKILLS' as const,
-        title: call.args.title ?? `Lộ trình ${skills.slice(0, 3).map(skill => skill.label).join(' · ')}`.slice(0, 200),
+        title: call.args.title ?? text(`Lộ trình ${skills.slice(0, 3).map(skill => skill.label).join(' · ')}`, 200),
         skills, sourceFingerprint: composition.fingerprint };
       request = ownerPrepareRequestSchema.parse({ taskId: ctx.taskId, operationId: stableOwnerOperationId(ctx.taskId, ctx.nextProposalRevision),
         proposalRevision: ctx.nextProposalRevision, expectedControlEpoch: ctx.ownerControlEpoch, recipe });

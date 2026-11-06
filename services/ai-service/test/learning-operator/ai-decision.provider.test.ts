@@ -51,6 +51,25 @@ describe('AiDecisionProvider capability request', () => {
     expect(submitCapability).toHaveBeenCalledOnce();
   });
 
+  it('propagates one parent trace and absolute worker deadline into capability admission', async () => {
+    const profile = operatorProfile();
+    const submitCapability = vi.fn(async (_callerService: string, request: unknown) => {
+      expect(aiCapabilityRequestSchema.safeParse(request).success).toBe(true);
+      return { status: 'SETTLED', usage: { inputTokens: 10, outputTokens: 8 }, result: {
+        decision: { kind: 'tool', name: 'search_skills', args: { query: 'backend skills', page: 1, limit: 8 } },
+        usage: { inputTokens: 10, outputTokens: 8 }, model: profile.model!, projectId: profile.projectId!,
+      } };
+    });
+    const provider = new AiDecisionProvider({ getCapabilityProfile: async () => profile, submitCapability } as any);
+    const deadlineAt = new Date(Date.now() + 12_000).toISOString();
+
+    await provider.decide({ ...decisionInput(profile), traceId: 'trace-worker-1', deadlineAt });
+
+    const submitted = submitCapability.mock.calls[0]?.[1] as AiCapabilityRequest;
+    expect(submitted.provenance.traceId).toBe('trace-worker-1');
+    expect(submitted.deadlineAt).toBe(deadlineAt);
+  });
+
   it('derives Operator routing requirements from trusted source refs', async () => {
     const profile = { ...operatorProfile(), agentRoutingEnabled: true };
     const input = { ...decisionInput(profile), sourceRefs: ['checkpoint:one', 'checkpoint:two'] };

@@ -39,7 +39,8 @@ const operatorStopArgs = z.object({ reason: operatorReasonSchema }).strict();
 const definitions: CapabilityDefinition[] = [
   { name: 'search_public_roadmaps', version: 1, owner: 'COURSE', effect: 'READ', purpose: 'companion-text', inputSchema: publicSearch,
     permission: 'public-catalog-read', exportPolicy: 'PUBLIC_CATALOG', availabilityKey: 'course-public-snapshot', executorKey: 'search-public-roadmaps',
-    description: 'Search published public roadmaps using the supplied filters.', entry: 'COMPANION_READ' },
+    description: 'Search published public roadmaps using the learner-supplied query. For a broad keyword search or request for all or matching roadmaps, omit kind unless the learner explicitly restricts the results to one roadmap type.',
+    entry: 'COMPANION_READ' },
   { name: 'read_public_roadmap', version: 1, owner: 'COURSE', effect: 'READ', purpose: 'companion-text', inputSchema: publicDetail,
     permission: 'public-catalog-read', exportPolicy: 'PUBLIC_CATALOG', availabilityKey: 'course-public-snapshot', executorKey: 'read-public-roadmap',
     description: 'Read an observed public roadmap or Skill by its exact ID.', entry: 'COMPANION_READ' },
@@ -197,7 +198,7 @@ export function projectOperatorProviderDeclarations(allowedNames?: readonly stri
   });
 }
 
-export function projectCompanionReadProviderDeclarations(allowedNames: readonly string[]) {
+export function projectCompanionReadProviderDeclarations(allowedNames: readonly string[], maxCalls: 1 | 2 = 2) {
   const readDefinitions = getCapabilityDefinitions('COMPANION_READ');
   if (allowedNames.some((name) => !readDefinitions.some((definition) => definition.name === name && definition.owner !== 'AI'))) {
     throw new Error('UNKNOWN_READ_CAPABILITY');
@@ -210,11 +211,16 @@ export function projectCompanionReadProviderDeclarations(allowedNames: readonly 
     return [name, schema];
   }));
   const readParameters = {
-    type: 'object', properties: { calls: { type: 'array', minItems: 1, maxItems: 2,
+    type: 'object', properties: { calls: { type: 'array', minItems: 1, maxItems: maxCalls,
       items: { type: 'object', properties: callProperties } } },
     required: ['calls'],
   };
-  const readDescription = `Request one or two reads, but use at most one distinct search query across the entire read turn. A later search_* call may only be a cursor continuation of that exact query, using its server-provided cursor. If one response contains two calls, it may contain at most one search call; any other call must be a detail read for an exact roadmap ID already displayed or observed before that response. For comparison, search once, then read exact candidate IDs in later calls. Each calls item must contain exactly one capability key, with only that capability’s arguments. ${readCalls.map(({ name, description, inputSchema }) => {
+  const readCountGuidance = maxCalls === 1 ? 'Request one read' : 'Request one or two reads';
+  const initialLookupGuidance = maxCalls === 1
+    ? 'For this initial lookup, send one call and wait for its result before requesting any further reads. If several names or roadmap types are requested, use one broad search query rather than separate searches.' : '';
+  const multiCallGuidance = maxCalls === 1 ? ''
+    : ' If one response contains two calls, it may contain at most one search call; any other call must be a detail read for an exact roadmap ID already displayed or observed before that response.';
+  const readDescription = `${readCountGuidance}, using at most one distinct search query across the entire read turn. ${initialLookupGuidance} A later search_* call may only be a cursor continuation of that exact query, using its server-provided cursor.${multiCallGuidance} For comparison, search once, then read exact candidate IDs in later calls. Each calls item must contain exactly one capability key, with only that capability’s arguments. ${readCalls.map(({ name, description, inputSchema }) => {
     const schema = projectProviderSchema(inputSchema);
     const required = schema.required as string[];
     const optional = Object.keys(schema.properties as Record<string, unknown>).filter((argument) => !required.includes(argument));

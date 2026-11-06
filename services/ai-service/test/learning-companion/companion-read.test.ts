@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { serviceBodyHash } from '@lms/nestjs-common';
 import { AiCompanionProvider, deriveCompanionReadRequestId } from '../../src/learning-companion/providers/ai-companion.provider.js';
-import { CompanionService, type CompanionLease } from '../../src/learning-companion/companion.service.js';
+import { CompanionService, truncateCompanionText, type CompanionLease } from '../../src/learning-companion/companion.service.js';
 import { createAgentComposition, displayedCompositionFingerprint } from '../../src/learning-companion/companion-composition.js';
 
 const turnId = '80ca9a0c-3f03-4e08-aea8-ece79f82ab10';
@@ -83,6 +83,30 @@ describe('Companion composition projection', () => {
   });
 });
 
+describe('Companion text projection boundaries', () => {
+  it('preserves UTF-8 text and hashes, and keeps code points, graphemes, and bytes within separate limits', () => {
+    const source = 'Đường đi e\u0302\u0301; café; 😀; code `x\\n` thật.\nHọc tiếp';
+    const unchanged = truncateCompanionText(source, { maxCodePoints: 100, maxBytes: 1000 });
+    expect(unchanged).toBe(source);
+    expect(serviceBodyHash({ text: unchanged })).toBe(serviceBodyHash({ text: source }));
+    expect(unchanged).toContain('x\\n');
+    expect(unchanged).toContain('.\nHọc');
+
+    const codePointBounded = truncateCompanionText('😀ab', { maxCodePoints: 2, maxBytes: 100 });
+    expect(codePointBounded).toBe('😀a');
+    expect(Array.from(codePointBounded)).toHaveLength(2);
+
+    const byteBounded = truncateCompanionText('Đ😀x', { maxCodePoints: 10, maxBytes: 6 });
+    expect(byteBounded).toBe('Đ😀');
+    expect(Buffer.byteLength(byteBounded, 'utf8')).toBeLessThanOrEqual(6);
+
+    const graphemeBounded = truncateCompanionText('e\u0302\u0301x', { maxCodePoints: 3, maxBytes: 100, graphemeAware: true });
+    expect(graphemeBounded).toBe('e\u0302\u0301');
+    expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(`${codePointBounded}${byteBounded}${graphemeBounded}`)).toBe(false);
+    expect(`${codePointBounded}${byteBounded}${graphemeBounded}`).not.toContain('\uFFFD');
+  });
+});
+
 type ReadHarnessOptions = {
   decisions?: any[];
   legacyRead?: boolean;
@@ -126,7 +150,7 @@ function harness(text: string, options: ReadHarnessOptions = {}) {
         for (const [key, value] of Object.entries(data)) {
           if (key === 'revision' && typeof value === 'object') target.revision += (value as any).increment;
           else if (key === 'leaseToken' && typeof value === 'object') target.leaseToken += (value as any).increment;
-          else if (key === 'result' && (value as any)?.constructor?.name === 'DbNull') target.result = null;
+          else if ((value as any)?.constructor?.name === 'DbNull') target[key] = null;
           else target[key] = value;
         }
         return { count: 1 };
@@ -205,19 +229,20 @@ function harness(text: string, options: ReadHarnessOptions = {}) {
   })));
   service.currentContextCitations = currentContextCitations;
   const lease: CompanionLease = { turnId, conversationId, ownerId, leaseToken: row.leaseToken, workerSlot: 1, writerGeneration: 1 };
-  return { row, turns, service, provider, queryUserRoadmaps, getUserRoadmapDetail, publicPageReader, publicDetailReader,
+  return { row, turns, tx, prisma, service, provider, queryUserRoadmaps, getUserRoadmapDetail, publicPageReader, publicDetailReader,
     catalogReader, currentContextCitations, lease, operatorTasks };
 }
 
 const readEntityId = '5748d044-4b56-41c4-b057-63e92dde44ac';
 function readPage(status: 'OK' | 'NO_MATCH' | 'UNAVAILABLE' | 'DENIED' | 'STALE', data: any[] = [], owner: 'COURSE' | 'LEARNING' = 'COURSE',
-  options: { nextCursor?: string; complete?: boolean; entityRefs?: Array<{ kind: string; id: string }> } = {}) {
+  options: { nextCursor?: string; complete?: boolean; entityRefs?: Array<{ kind: string; id: string }>;
+    revisionOrFingerprint?: string | number } = {}) {
   if (status === 'UNAVAILABLE' || status === 'DENIED' || status === 'STALE') {
     return { version: 1, status, safeReason: status === 'STALE' ? 'SOURCE_CHANGED' : status === 'DENIED' ? 'POLICY_DENIED' : 'SOURCE_UNAVAILABLE', retryable: false };
   }
   const entityRefs = options.entityRefs ?? data.map((row) => ({ kind: row.type === 'MY_ROADMAP' ? 'MY_ROADMAP'
     : row.kind === 'SKILL_BASED' ? 'SKILL_ROADMAP' : 'PUBLIC_ROADMAP', id: row.id }));
-  const provenance = { owner, entityRefs, revisionOrFingerprint: 1, fetchedAt: '2026-11-04T00:00:00.000Z',
+  const provenance = { owner, entityRefs, revisionOrFingerprint: options.revisionOrFingerprint ?? 1, fetchedAt: '2026-11-04T00:00:00.000Z',
     exportDisposition: owner === 'LEARNING' ? 'OWNER_SCOPED_READ' : 'GENERAL' };
   return status === 'NO_MATCH'
     ? { version: 1, status, data: [], provenance: { ...provenance, entityRefs: [] }, omissions: [], complete: true }
@@ -245,6 +270,10 @@ const noMatchAnswer = { kind: 'ANSWER', answer: { groundingStatus: 'GROUNDED', b
 const answerFromPassages = (input: any) => ({ kind: 'ANSWER', answer: { groundingStatus: 'GROUNDED',
   blocks: [{ text: 'The requested roadmap has this observed content.', evidence: 'GROUNDED',
     citationRefs: input.generation.passages.map((passage: any) => passage.refId) }] } });
+// Mirrors live Gemini output that echoes internal passage refIds inside the narrative text.
+const echoRefIdsInline = (input: any) => { const ids = input.generation.passages.map((passage: any) => passage.refId);
+  return { kind: 'ANSWER', answer: { groundingStatus: 'GROUNDED', blocks: [{ text: `The requested roadmap has this observed content. [${ids[0]}] [${ids.join(', ')}]`,
+    evidence: 'GROUNDED', citationRefs: ids }] } }; };
 const priorCandidates = [publicCandidate('roadmap.frontend', 'Frontend Developer', 'ROLE_BASED'),
   publicCandidate('skill.backend', 'Backend Development', 'SKILL_BASED')];
 function priorReadTurn(selectedRefs: Array<{ kind: string; id: string }> = []) {
@@ -308,6 +337,50 @@ function priorComposedReadTurn(selectedRefs: Array<{ kind: string; id: string }>
 }
 
 describe('Companion observation-driven READ', () => {
+  it('persists a bounded admission trace separately from the actor and request hash', async () => {
+    const test = harness('Explain event loops.');
+    const traceId = 'trace-admission-42';
+    const request = { requestId: '33333333-3333-4333-8333-333333333333', expectedRevision: 1, text: 'Explain event loops.' };
+    test.provider.assertAvailableForNewWork = vi.fn(async () => undefined);
+    test.prisma.learningCompanionTurn.findUnique = vi.fn(async () => null);
+    test.tx.$queryRaw = vi.fn(async () => [{ generation: 1, state: 'ACTIVE' }]);
+    test.tx.learningCompanionTurn.findUnique = vi.fn(async () => null);
+    test.tx.learningCompanionTurn.findFirst = vi.fn(async () => null);
+    test.tx.learningCompanionTurn.count = vi.fn(async () => 0);
+    test.tx.learningCompanionTurn.create = vi.fn(async ({ data }: any) => data);
+    test.tx.learningOperatorTask.count = vi.fn(async () => 0);
+    const admittedLog = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    let admissionEvent: unknown;
+
+    try {
+      await test.service.createTurn({ userId: ownerId, userRole: 'student', traceId }, conversationId, request);
+    } finally {
+      admissionEvent = admittedLog.mock.calls.at(-1);
+      admittedLog.mockRestore();
+    }
+
+    const created = test.tx.learningCompanionTurn.create.mock.calls[0]?.[0].data;
+    expect(created.input).toMatchObject({ text: request.text, traceId });
+    expect(created.input).not.toHaveProperty('actorId');
+    expect(created.requestHash).toBe(serviceBodyHash({ actorId: ownerId, conversationId, request }));
+    expect(admissionEvent).toEqual(['[CompanionService] Turn admitted', expect.objectContaining({ code: 'TURN_ADMITTED', traceId })]);
+  });
+
+  it('carries the admission trace through READ dispatch and keeps it separate from the actor id', async () => {
+    const test = harness('Find Java Skills', {
+      initialReadCalls: [{ name: 'search_public_roadmaps', args: publicSearch().calls[0].args }],
+      decisions: [stop], publicPages: [foundPage],
+    });
+    test.row.input.traceId = 'trace-admission-42';
+
+    await test.service.processTurn(test.lease, new AbortController().signal);
+
+    const providerContext = test.provider.generateReadDecision.mock.calls[0]?.[2];
+    expect(providerContext).toMatchObject({ actorId: ownerId, traceId: 'trace-admission-42' });
+    expect(Date.parse(providerContext.deadlineAt)).toBeGreaterThan(Date.now());
+    expect(test.row.usageJournal.correlationId).toBe('trace-admission-42');
+  });
+
   it('settles the initial request before one durable advanced phase without repeating it on reload', async () => {
     const test = harness('Analyze the trade-offs across several constraints');
     test.provider.generateCompanionAnswer.mockResolvedValueOnce({ kind: 'REQUEST_ADVANCED', reason: 'MULTI_CONSTRAINT_REASONING',
@@ -639,6 +712,9 @@ describe('Companion observation-driven READ', () => {
       expect.objectContaining({ text: expect.stringContaining('hai lộ trình cùng có: HTTP'), evidence: 'GROUNDED' }),
     ]));
     expect(test.row.result.answer.groundingStatus).toBe('GROUNDED');
+    expect(test.row.result.answerPurpose).toBe('PERSONAL_ROADMAP_READ');
+    const view = await test.service.turnView(test.row, 'ACTIVE', new AbortController().signal);
+    expect(view.answerPurpose).toBe('PERSONAL_ROADMAP_READ');
   });
 
   it('labels a partial public comparison as partial and grounds only observed detail rows', async () => {
@@ -828,7 +904,159 @@ describe('Companion observation-driven READ', () => {
     expect(test.publicPageReader).toHaveBeenCalledOnce();
     expect(test.publicDetailReader).not.toHaveBeenCalled();
     expect(test.row.status).toBe('FAILED');
-    expect(JSON.stringify(test.row.result)).not.toContain('roadmap.secret');
+    expect(test.row.result.readCheckpoint.observations.map((entry: any) => entry.capability)).toEqual(['search_public_roadmaps']);
+    expect(test.row.result.readCheckpoint.details).toEqual([]);
+    expect(test.row.result).not.toHaveProperty('answer');
+  });
+
+  it('pins READ detail calls to the exact named targets resolved from the requested search', async () => {
+    const candidates = [
+      publicCandidate('roadmap.design', 'Product Designer', 'ROLE_BASED'),
+      publicCandidate('roadmap.python', 'Python', 'ROLE_BASED'),
+      publicCandidate('skill.ai', 'AI Fundamentals', 'SKILL_BASED'),
+      publicCandidate('roadmap.data-analyst', 'Data Analyst', 'ROLE_BASED'),
+      publicCandidate('roadmap.data-engineer', 'Data Engineer', 'ROLE_BASED'),
+      publicCandidate('skill.cloud', 'Cloud Engineering', 'SKILL_BASED'),
+      publicCandidate('roadmap.java', 'Java Developer', 'ROLE_BASED'),
+    ];
+    const test = harness('Compare Python and Data Engineer', {
+      initialReadCalls: [{ name: 'search_public_roadmaps', args: { query: 'Python Data Engineer', limit: 10 } }],
+      decisions: [readDetails('roadmap.data-analyst', 'roadmap.java')],
+      publicPages: [readPage('OK', candidates)],
+    });
+
+    await test.service.processTurn(test.lease, new AbortController().signal);
+
+    expect(test.provider.generateReadDecision.mock.calls[0]?.[0].requestedRefs).toEqual([
+      { kind: 'PUBLIC_ROADMAP', id: 'roadmap.python' },
+      { kind: 'PUBLIC_ROADMAP', id: 'roadmap.data-engineer' },
+    ]);
+    expect(test.publicDetailReader).not.toHaveBeenCalled();
+    expect(test.row.status).toBe('FAILED');
+    expect(test.row.reason).toBe('PROVIDER_RESPONSE_INVALID');
+  });
+
+  it('retains the bounded page-one candidate ledger after a cursor continuation', async () => {
+    const test = harness('Tell me about Python', {
+      initialReadCalls: [{ name: 'search_public_roadmaps', args: { query: 'Python', kind: 'ROLE_BASED', limit: 10 } }],
+      decisions: [{ kind: 'READ', calls: [
+        { name: 'search_public_roadmaps', args: { query: 'Python', kind: 'ROLE_BASED', limit: 10, cursor: 'cursor-page-2' } },
+        { name: 'read_public_roadmap', args: { roadmapId: 'roadmap.python', limit: 10 } },
+      ] }, answerFromPassages],
+      publicPages: [
+        readPage('OK', [publicCandidate('roadmap.python', 'Python', 'ROLE_BASED'),
+          publicCandidate('roadmap.data-analyst', 'Data Analyst', 'ROLE_BASED')], 'COURSE', { nextCursor: 'cursor-page-2' }),
+        readPage('OK', [publicCandidate('roadmap.data-engineer', 'Data Engineer', 'ROLE_BASED')]),
+      ],
+      publicDetailPages: [readPage('OK', [{ placementId: 'python-first', group: { id: 'core', title: 'Core', order: 0 },
+        itemRef: { kind: 'ITEM', id: 'item.python' }, itemTitle: 'Python syntax', itemSummary: '', order: 0,
+        importance: 'REQUIRED', relations: [] }], 'COURSE', { entityRefs: [{ kind: 'PUBLIC_ROADMAP', id: 'roadmap.python' }] })],
+    });
+
+    await test.service.processTurn(test.lease, new AbortController().signal);
+
+    expect(test.row.status).toBe('COMPLETED');
+    expect(test.row.result.readView.candidates.map((candidate: any) => candidate.id)).toEqual([
+      'roadmap.python', 'roadmap.data-analyst', 'roadmap.data-engineer',
+    ]);
+    expect(test.row.result.readState.selectedRefs).toEqual([{ kind: 'PUBLIC_ROADMAP', id: 'roadmap.python' }]);
+  });
+
+  it('drops the previous candidate ledger when a cursor page reports a new source snapshot', async () => {
+    const test = harness('Tell me about Python', {
+      initialReadCalls: [{ name: 'search_public_roadmaps', args: { query: 'Python', kind: 'ROLE_BASED', limit: 10 } }],
+      decisions: [{ kind: 'READ', calls: [{ name: 'search_public_roadmaps',
+        args: { query: 'Python', kind: 'ROLE_BASED', limit: 10, cursor: 'cursor-page-2' } }] }],
+      publicPages: [
+        readPage('OK', [publicCandidate('roadmap.python', 'Python', 'ROLE_BASED')], 'COURSE',
+          { nextCursor: 'cursor-page-2', revisionOrFingerprint: 1 }),
+        readPage('OK', [publicCandidate('roadmap.python-old', 'Python (old snapshot)', 'ROLE_BASED')], 'COURSE',
+          { revisionOrFingerprint: 2 }),
+      ],
+    });
+    const checkpoints: any[] = [];
+    vi.spyOn(test.service, 'saveReadCheckpoint').mockImplementation(async (_lease: any, state: any) => {
+      checkpoints.push(state);
+      return 1;
+    });
+
+    await test.service.processTurn(test.lease, new AbortController().signal);
+
+    expect(test.row.status).toBe('FAILED');
+    expect(test.row.reason).toBe('SOURCE_UNAVAILABLE');
+    expect(checkpoints.at(-1)?.readView).toBeUndefined();
+    expect(checkpoints.at(-1)?.observations).toHaveLength(1);
+    expect(checkpoints.at(-1)?.observations[0]?.page.provenance.revisionOrFingerprint).toBe(2);
+  });
+
+  it('does not accept a generic model stop after all exact requested targets were read', async () => {
+    const test = harness('Compare Python and Data Engineer', {
+      initialReadCalls: [{ name: 'search_public_roadmaps', args: { query: 'Python Data Engineer', limit: 10 } }],
+      decisions: [readDetails('roadmap.python', 'roadmap.data-engineer'), stop],
+      publicPages: [readPage('OK', [publicCandidate('roadmap.python', 'Python', 'ROLE_BASED'),
+        publicCandidate('roadmap.data-engineer', 'Data Engineer', 'ROLE_BASED')])],
+      publicDetailPages: [
+        readPage('OK', [{ placementId: 'python-first', group: { id: 'core', title: 'Core', order: 0 },
+          itemRef: { kind: 'ITEM', id: 'item.python' }, itemTitle: 'Python syntax', itemSummary: '', order: 0,
+          importance: 'REQUIRED', relations: [] }], 'COURSE', { entityRefs: [{ kind: 'PUBLIC_ROADMAP', id: 'roadmap.python' }] }),
+        readPage('OK', [{ placementId: 'data-first', group: { id: 'core', title: 'Core', order: 0 },
+          itemRef: { kind: 'ITEM', id: 'item.data' }, itemTitle: 'Data pipelines', itemSummary: '', order: 0,
+          importance: 'REQUIRED', relations: [] }], 'COURSE', { entityRefs: [{ kind: 'PUBLIC_ROADMAP', id: 'roadmap.data-engineer' }] }),
+      ],
+    });
+
+    await test.service.processTurn(test.lease, new AbortController().signal);
+
+    expect(test.row.status).toBe('FAILED');
+    expect(test.row.reason).toBe('PROVIDER_RESPONSE_INVALID');
+    expect(test.row.result.readCheckpoint.requestedRefs).toEqual([
+      { kind: 'PUBLIC_ROADMAP', id: 'roadmap.python' },
+      { kind: 'PUBLIC_ROADMAP', id: 'roadmap.data-engineer' },
+    ]);
+    expect(test.row.result.readCheckpoint.observations.map((entry: any) => entry.capability))
+      .toEqual(['search_public_roadmaps', 'read_public_roadmap', 'read_public_roadmap']);
+  });
+
+  it('keeps accepted model narrative separate from deterministic grounded facts', async () => {
+    const test = harness('Compare Python and Data Engineer', {
+      initialReadCalls: [{ name: 'search_public_roadmaps', args: { query: 'Python Data Engineer', limit: 10 } }],
+      decisions: [readDetails('roadmap.python', 'roadmap.data-engineer'), echoRefIdsInline],
+      publicPages: [readPage('OK', [publicCandidate('roadmap.python', 'Python', 'ROLE_BASED'),
+        publicCandidate('roadmap.data-engineer', 'Data Engineer', 'ROLE_BASED')])],
+      publicDetailPages: [
+        readPage('OK', [{ placementId: 'python-first', group: { id: 'core', title: 'Core', order: 0 },
+          itemRef: { kind: 'ITEM', id: 'item.python' }, itemTitle: 'Python syntax', itemSummary: '', order: 0,
+          importance: 'REQUIRED', relations: [] }], 'COURSE', { entityRefs: [{ kind: 'PUBLIC_ROADMAP', id: 'roadmap.python' }] }),
+        readPage('OK', [{ placementId: 'data-first', group: { id: 'core', title: 'Core', order: 0 },
+          itemRef: { kind: 'ITEM', id: 'item.data' }, itemTitle: 'Data pipelines', itemSummary: '', order: 0,
+          importance: 'REQUIRED', relations: [] }], 'COURSE', { entityRefs: [{ kind: 'PUBLIC_ROADMAP', id: 'roadmap.data-engineer' }] }),
+      ],
+    });
+
+    await test.service.processTurn(test.lease, new AbortController().signal);
+
+    expect(test.row.status).toBe('COMPLETED');
+    expect(test.row.result.modelNarrative).toMatchObject({
+      targetRefs: [
+        { kind: 'PUBLIC_ROADMAP', id: 'roadmap.python' },
+        { kind: 'PUBLIC_ROADMAP', id: 'roadmap.data-engineer' },
+      ],
+      blocks: [{ text: 'The requested roadmap has this observed content.', evidence: 'GROUNDED' }],
+    });
+    expect(JSON.stringify(test.row.result.modelNarrative.blocks[0].text)).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/iu);
+    expect(test.row.result.answer.blocks.some((block: any) => block.text.includes('Trong phần dữ liệu đã đọc'))).toBe(true);
+    const passages = test.row.result.knowledgeBundle.passages;
+    const supportingSources = test.row.result.modelNarrative.targetRefs.map((ref: any) => ({
+      kind: ref.kind === 'SKILL_ROADMAP' ? 'SKILL' : ref.kind === 'MY_ROADMAP' ? 'MY_ROADMAP' : 'ROADMAP',
+      sourceId: ref.id, title: ref.id, href: `/roadmaps/${ref.id}`,
+      citationRefs: passages.filter((passage: any) => passage.target.kind === 'CONTEXT'
+        && passage.target.ref.kind === ref.kind && passage.target.ref.id === ref.id).map((passage: any) => passage.refId),
+    }));
+    vi.spyOn(test.service, 'projectStoredAnswer').mockResolvedValue({
+      blocks: test.row.result.answer.blocks, groundingStatus: 'GROUNDED', supportingSources, relatedResources: [],
+    });
+    const view = await test.service.turnView(test.row, 'ACTIVE', new AbortController().signal);
+    expect(view.result?.modelNarrative).toEqual(test.row.result.modelNarrative);
   });
 
   it('stops after an unavailable public search without switching to an owner search', async () => {
@@ -899,6 +1127,54 @@ describe('Companion observation-driven READ', () => {
     expect(reloaded.status).toBe('UNKNOWN');
     expect(test.provider.generateCompanionAnswer).toHaveBeenCalledTimes(answerCallsBeforeReload);
     expect(test.provider.generateReadDecision).toHaveBeenCalledTimes(readCallsBeforeReload);
+  });
+
+  it('retains the validated READ checkpoint when SYNTHESIZE becomes UNKNOWN', async () => {
+    const detail = { placementId: 'placement-java', group: { id: 'foundations', title: 'Foundations', order: 0 },
+      itemRef: { kind: 'ITEM', id: 'item.java' }, itemTitle: 'Java', itemSummary: 'Language fundamentals', order: 0,
+      importance: 'REQUIRED', relations: [] };
+    const test = harness('Find Java Skills', {
+      initialReadCalls: [{ name: 'search_public_roadmaps', args: { query: 'java', kind: 'SKILL_BASED', limit: 10 } }],
+      decisions: [readDetails('skill.java'), { __dispatch: 'UNKNOWN' }],
+      publicPages: [readPage('OK', [publicCandidate('skill.java', 'Java Foundations', 'SKILL_BASED')])],
+      publicDetailPages: [readPage('OK', [detail], 'COURSE', { entityRefs: [{ kind: 'SKILL_ROADMAP', id: 'skill.java' }] })],
+    });
+
+    await test.service.processTurn(test.lease, new AbortController().signal);
+    const reloaded = await test.service.getTurn({ userId: ownerId, userRole: 'learner', traceId: '' }, conversationId, turnId);
+
+    expect(test.row.status).toBe('UNKNOWN');
+    expect(test.row.reason).toBe('UNKNOWN_OUTCOME');
+    expect(test.row.input).toBeNull();
+    expect(test.row.result.readCheckpoint.observations.map((entry: any) => entry.capability))
+      .toEqual(['search_public_roadmaps', 'read_public_roadmap']);
+    expect(test.row.result.readCheckpoint.observations[1].page.data).toEqual([detail]);
+    expect(test.row.result).not.toHaveProperty('answer');
+    expect(reloaded.status).toBe('UNKNOWN');
+    expect(reloaded).not.toHaveProperty('result');
+    expect(test.provider.generateReadDecision).toHaveBeenCalledTimes(2);
+  });
+
+  it('retains successful search evidence when an unobserved detail request fails validation', async () => {
+    const candidate = publicCandidate('roadmap.data-engineer', 'Kỹ sư Dữ liệu', 'ROLE_BASED');
+    const test = harness('Find Python and Data Engineering roadmaps', {
+      initialReadCalls: [{ name: 'search_public_roadmaps', args: { query: 'Python', kind: 'ROLE_BASED' } }],
+      decisions: [readDetails('roadmap.python', 'roadmap.data-engineer')],
+      publicPages: [readPage('OK', [candidate])],
+    });
+
+    await test.service.processTurn(test.lease, new AbortController().signal);
+    const reloaded = await test.service.getTurn({ userId: ownerId, userRole: 'learner', traceId: '' }, conversationId, turnId);
+
+    expect(test.row.status).toBe('FAILED');
+    expect(test.row.reason).toBe('PROVIDER_RESPONSE_INVALID');
+    expect(test.publicDetailReader).not.toHaveBeenCalled();
+    expect(test.row.result.readCheckpoint.observations).toMatchObject([
+      { capability: 'search_public_roadmaps', page: { status: 'OK', data: [{ id: candidate.id }] } },
+    ]);
+    expect(test.row.result).not.toHaveProperty('answer');
+    expect(reloaded.status).toBe('FAILED');
+    expect(reloaded).not.toHaveProperty('result');
   });
 
   it('routes public catalog discovery through the read decision protocol instead of the deterministic list shortcut', async () => {
@@ -1082,4 +1358,52 @@ it('preserves an empty public detail NO_MATCH observation', () => {
   const observation = (test.service as any).parseReadObservation('read_public_roadmap', { roadmapId: 'backend' },
     readPage('NO_MATCH', [], 'COURSE', { entityRefs: [] }));
   expect(observation?.page.status).toBe('NO_MATCH');
+});
+
+it('completes a multi-target discovery turn from a combined search query through dual detail reads and grounded synthesis', async () => {
+  const pythonCandidate = publicCandidate('roadmap.python', 'Python', 'SKILL_BASED');
+  const dataEngineerCandidate = publicCandidate('roadmap.data-engineer', 'Kỹ sư Dữ liệu', 'ROLE_BASED');
+  const pythonDetailPage = readPage('OK', [{
+    placementId: 'pl-python-1',
+    group: { id: 'grp-py', title: 'Nền tảng Python', order: 0 },
+    itemRef: { kind: 'ITEM', id: 'item.python-syntax' },
+    itemTitle: 'Cú pháp Python cơ bản',
+    itemSummary: 'Biến, kiểu dữ liệu và cấu trúc điều khiển.',
+    order: 0,
+    importance: 'REQUIRED',
+    relations: [],
+  }], 'COURSE', { entityRefs: [{ kind: 'SKILL_ROADMAP', id: 'roadmap.python' }] });
+  const dataEngineerDetailPage = readPage('OK', [{
+    placementId: 'pl-de-1',
+    group: { id: 'grp-de', title: 'Kỹ thuật dữ liệu cốt lõi', order: 0 },
+    itemRef: { kind: 'ITEM', id: 'item.python-syntax' },
+    itemTitle: 'Cú pháp Python cơ bản',
+    itemSummary: 'Biến, kiểu dữ liệu và cấu trúc điều khiển.',
+    order: 0,
+    importance: 'REQUIRED',
+    relations: [],
+  }], 'COURSE', { entityRefs: [{ kind: 'PUBLIC_ROADMAP', id: 'roadmap.data-engineer' }] });
+
+  const test = harness('Tìm và đọc lộ trình Python và Kỹ sư Dữ liệu, giải thích phạm vi từng nguồn.', {
+    initialReadCalls: [{ name: 'search_public_roadmaps', args: { query: 'Python Kỹ sư Dữ liệu', limit: 10 } }],
+    decisions: [
+      readDetails('roadmap.python', 'roadmap.data-engineer'),
+      answerFromPassages,
+    ],
+    publicPages: [readPage('OK', [dataEngineerCandidate, pythonCandidate], 'COURSE')],
+    publicDetailPages: [pythonDetailPage, dataEngineerDetailPage],
+  });
+
+  await test.service.processTurn(test.lease, new AbortController().signal);
+
+  expect(test.row.status).toBe('COMPLETED');
+  expect(test.row.result.readState.requestedRefs).toEqual([
+    { kind: 'SKILL_ROADMAP', id: 'roadmap.python' },
+    { kind: 'PUBLIC_ROADMAP', id: 'roadmap.data-engineer' },
+  ]);
+  expect(test.row.result.readState.selectedRefs).toEqual([
+    { kind: 'SKILL_ROADMAP', id: 'roadmap.python' },
+    { kind: 'PUBLIC_ROADMAP', id: 'roadmap.data-engineer' },
+  ]);
+  expect(test.row.result.answer.groundingStatus).toBe('GROUNDED');
 });

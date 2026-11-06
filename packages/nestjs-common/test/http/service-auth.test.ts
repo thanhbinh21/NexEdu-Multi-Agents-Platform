@@ -107,10 +107,10 @@ describe('fetchBounded', () => {
   it('stops while streaming a response once the byte budget is exceeded', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(new ReadableStream({
       start(controller) { controller.enqueue(new TextEncoder().encode('123')); controller.enqueue(new TextEncoder().encode('45')); controller.close(); },
-    }))));
+    }), { status: 200 })));
 
     await expect(fetchBounded('https://service.test/read', {}, { deadlineAt: now + 1_000, maxResponseBytes: 4, now: () => now }))
-      .rejects.toMatchObject({ code: 'RESPONSE_TOO_LARGE' });
+      .rejects.toMatchObject({ code: 'RESPONSE_TOO_LARGE', httpStatus: 200 });
   });
 
   it('does not send a request after its remaining deadline is exhausted', async () => {

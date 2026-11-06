@@ -49,6 +49,7 @@ import {
   type OwnerWriterPermitRevokeRequest,
 } from '@lms/types';
 import { z } from 'zod';
+import { logAgentDependencyReadFailure } from '../dependency-diagnostic.js';
 
 const OWNER_TIMEOUT_MS = 8_000;
 const CONTEXT_TIMEOUT_MS = 3_000;
@@ -109,6 +110,12 @@ export class RemoteOwnerClient {
     method: 'GET' | 'POST'; path: string; requestId: string; purpose: string; scope: string;
     body?: unknown; traceId: string; signal?: AbortSignal; timeoutMs?: number; intentProof?: string;
   }, parse: (value: unknown) => T): Promise<T> {
+    const operation = input.purpose === 'agent-owner:readback' ? 'OWNER_READBACK'
+      : input.purpose === 'agent-owner:receipt' ? 'OWNER_RECEIPT' : 'OWNER_READ';
+    const logReadFailure = (phase: 'FETCH' | 'RESPONSE' | 'PARSE' | 'SCHEMA', options: { httpStatus?: number; error?: unknown } = {}) => {
+      if (input.method === 'GET') logAgentDependencyReadFailure({ owner: 'LEARNING', operation, phase,
+        requestId: input.requestId, traceId: input.traceId, ...options });
+    };
     const key = serviceKey(input.scope, input.purpose);
     const deadlineAt = Date.now() + (input.timeoutMs ?? OWNER_TIMEOUT_MS);
     const headers = {
@@ -123,13 +130,23 @@ export class RemoteOwnerClient {
       response = await fetchBounded(`${this.baseUrl}${input.path}`, {
         method: input.method, headers, ...(input.body === undefined ? {} : { body: JSON.stringify(input.body) }), signal: input.signal,
       }, { deadlineAt, maxRequestBytes: 65_536, maxResponseBytes: OWNER_RESPONSE_BYTES });
-    } catch {
+    } catch (error) {
+      logReadFailure('FETCH', { error });
       throw new RemoteOwnerError('UNAVAILABLE', 503);
     }
     let envelope: unknown;
-    try { envelope = await response.json(); } catch { throw new RemoteOwnerError('UNAVAILABLE', response.status || 503); }
-    if (!response.ok || !isOwnerEnvelope(envelope, response.status)) throw new RemoteOwnerError(errorCode(response.status, envelope), response.status || 503);
-    try { return parse(envelope.data); } catch { throw new RemoteOwnerError('INTEGRITY_FAILURE', 503); }
+    try { envelope = await response.json(); } catch (error) {
+      logReadFailure('PARSE', { httpStatus: response.status, error });
+      throw new RemoteOwnerError('UNAVAILABLE', response.status || 503);
+    }
+    if (!response.ok || !isOwnerEnvelope(envelope, response.status)) {
+      logReadFailure('RESPONSE', { httpStatus: response.status });
+      throw new RemoteOwnerError(errorCode(response.status, envelope), response.status || 503);
+    }
+    try { return parse(envelope.data); } catch (error) {
+      logReadFailure('SCHEMA', { httpStatus: response.status, error });
+      throw new RemoteOwnerError('INTEGRITY_FAILURE', 503);
+    }
   }
 
   admit(input: OwnerAdmissionRequest, trace: Trace, userIntentProof: string) {

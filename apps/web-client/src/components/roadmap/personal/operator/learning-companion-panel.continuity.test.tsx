@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { readFileSync } from 'node:fs';
 import { Provider } from 'react-redux';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
@@ -6,7 +7,7 @@ import { setUser } from '@/lib/redux/authSlice';
 import { makeStore } from '@/lib/redux/store';
 import type { CompanionConversationView, CompanionTurnView } from '@lms/types';
 import { claimCloneProposalLookup, hasActiveCompanionClone, markCloneLookupOnly } from './companion-clone-state';
-import { cloneDecisionTurnIds, companionCompositionProgressSummary, companionComposedCloneCandidates, companionComposedCloneSelectionRequest, companionComposedActionSelectionRequest, companionComposedCloneSelection, companionEditHandoffHref, LearningCompanionPanel, parseCompanionClonePreview } from './learning-companion-panel';
+import { cloneDecisionTurnIds, companionCompositionProgressSummary, companionComposedCloneCandidates, companionComposedCloneSelectionRequest, companionComposedActionSelectionRequest, companionComposedCloneSelection, companionEditHandoffHref, companionSettledModelNarrative, companionSettledReadProjection, companionSettledResult, LearningCompanionPanel, parseCompanionClonePreview } from './learning-companion-panel';
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
@@ -37,6 +38,57 @@ describe('Learning Companion initial render continuity', () => {
     expect(unauthenticatedMarkup).toContain('role="status"');
     expect(unauthenticatedMarkup).toContain('Đang kiểm tra phiên đăng nhập');
     expect(unauthenticatedMarkup).not.toContain('href="/login"');
+  });
+
+  it('keeps the pending public-roadmap fallback title readable in Vietnamese', () => {
+    const source = readFileSync(new URL('./learning-companion-panel.tsx', import.meta.url), 'utf8');
+
+    expect(source).toContain("?? 'Lộ trình công khai'");
+    expect(source).not.toContain('Lá»™ trÃ¬nh cÃ´ng khai');
+  });
+
+  it('projects only settled read candidates for the current conversation without exposing checkpoint fingerprints', () => {
+    const conversationId = '00000000-0000-4000-8000-000000000101';
+    const turnId = '00000000-0000-4000-8000-000000000102';
+    const turn = {
+      turnId, revision: 4, status: 'COMPLETED', answerPurpose: 'CATALOG_LOOKUP',
+      result: { groundingStatus: 'GROUNDED', readView: { version: 1, searchCapability: 'search_public_roadmaps',
+        queryFingerprint: 'a'.repeat(64), complete: false, nextCursor: 'opaque-cursor', candidates: [{
+          id: 'roadmap.python', type: 'PUBLIC_ROADMAP', scope: 'PUBLIC', kind: 'SKILL_BASED', title: 'Lộ trình Python',
+          status: 'SUPPORTED', revisionOrFingerprint: 'b'.repeat(64), matchedItems: [{
+            itemRef: { kind: 'ITEM', id: 'item.python.variables' }, title: 'Biến và kiểu dữ liệu', matchBasis: 'TITLE',
+          }],
+        }] } },
+    } as unknown as CompanionTurnView;
+    const conversation = { conversationId, turns: [turn] } as unknown as CompanionConversationView;
+    expect(companionSettledReadProjection(turn, conversation, conversationId)).toEqual({ complete: false, candidates: [{
+      title: 'Lộ trình Python', id: 'roadmap.python', type: 'PUBLIC_ROADMAP', kind: 'SKILL_BASED',
+      status: 'SUPPORTED', matchedItems: ['Biến và kiểu dữ liệu'],
+    }] });
+    expect(JSON.stringify(companionSettledReadProjection(turn, conversation, conversationId))).not.toMatch(/fingerprint|opaque-cursor|item\.python/u);
+    expect(companionSettledReadProjection({ ...turn, status: 'UNKNOWN' } as CompanionTurnView, conversation, conversationId)).toBeNull();
+    expect(companionSettledReadProjection(turn, { ...conversation, conversationId: '00000000-0000-4000-8000-000000000103' }, conversationId)).toBeNull();
+    expect(companionSettledReadProjection({ ...turn, contextSummary: [{ providerDisposition: 'LOCAL_ONLY' }] } as CompanionTurnView, conversation, conversationId)).toBeNull();
+    expect(companionSettledReadProjection(turn, { ...conversation, turns: [{ ...turn, revision: turn.revision + 1 }] } as CompanionConversationView, conversationId)).toBeNull();
+  });
+
+  it('hides an attached result payload until its turn is settled', () => {
+    const result = { blocks: [{ text: 'hidden checkpoint content', evidence: 'GENERAL', citationRefs: [] }],
+      supportingSources: [], relatedResources: [], groundingStatus: 'GENERAL' } as unknown as CompanionTurnView['result'];
+
+    expect(companionSettledResult({ status: 'UNKNOWN', result } as CompanionTurnView)).toBeUndefined();
+    expect(companionSettledResult({ status: 'COMPLETED', result } as CompanionTurnView)).toBe(result);
+  });
+
+  it('keeps grounded model narrative separate and hides it when the answer is not grounded', () => {
+    const narrative = { targetRefs: [{ kind: 'PUBLIC_ROADMAP', id: 'roadmap.python' }], blocks: [{
+      text: 'Lộ trình tập trung vào Python.', evidence: 'GROUNDED', citationRefs: ['source-python'],
+    }] };
+    const turn = { status: 'COMPLETED', result: { groundingStatus: 'GROUNDED', modelNarrative: narrative } } as unknown as CompanionTurnView;
+
+    expect(companionSettledModelNarrative(turn)).toBe(narrative);
+    expect(companionSettledModelNarrative({ ...turn, result: { ...turn.result!, groundingStatus: 'GENERAL' } })).toBeUndefined();
+    expect(companionSettledModelNarrative({ ...turn, status: 'UNKNOWN' })).toBeUndefined();
   });
 
   it('keeps a clone action active when the per-turn browser hint is missing', () => {
@@ -128,6 +180,11 @@ describe('Learning Companion initial render continuity', () => {
         { key: 'confirm', label: 'Chờ bạn xác nhận', statusLabel: 'Chờ bạn xác nhận' }],
     });
     expect(JSON.stringify(companionCompositionProgressSummary(turn))).not.toContain('sourceFingerprint');
+    const receipt = { kind: 'RECEIPT', planId: 'p', title: 'T', commandId: 'c', sourceTitle: 'Backend Engineering', sourceRoadmapId: 'roadmap.backend', proposalId: 'x' } as unknown as Parameters<typeof companionCompositionProgressSummary>[1];
+    const done = companionCompositionProgressSummary(turn, receipt);
+    expect(done?.statusLabel).toBe('Đã hoàn tất');
+    expect(done?.steps.every(step => step.statusLabel === 'Đã hoàn tất')).toBe(true);
+    expect(companionCompositionProgressSummary(turn, { ...receipt, sourceRoadmapId: 'roadmap.other' } as typeof receipt)?.statusLabel).toBe('Chờ bạn xác nhận');
   });
 
   it('offers only public candidates from the exact waiting composition and conversation', () => {
@@ -203,6 +260,7 @@ describe('Learning Companion initial render continuity', () => {
       sourceRoadmapId: 'roadmap.backend', sourceTitle: 'Backend Engineering',
     });
     expect(companionComposedCloneSelection(turn, '00000000-0000-4000-8000-000000000083')).toBeNull();
+    expect(companionComposedCloneSelection({ ...turn, status: 'UNKNOWN' }, conversationId)).toBeNull();
     for (const status of ['CANCELLED', 'EXPIRED', 'FAILED', 'UNKNOWN', 'PARTIAL'] as const) {
       expect(companionComposedCloneSelection({ ...turn, composition: { ...turn.composition!, status } }, conversationId)).toBeNull();
     }

@@ -1603,6 +1603,18 @@ describe('Companion lifecycle with versioned READ dispatch journals', () => {
     const harness = createHarness({ text: 'Show my roadmaps.', lifecycle: true });
     const requestId = await reserveReadBeforeDispatch(harness);
     simulateProjectionOutage(harness, requestId);
+    const candidate = { id: 'roadmap.python', type: 'PUBLIC_ROADMAP', scope: 'PUBLIC', kind: 'ROLE_BASED',
+      title: 'Python', status: 'SUPPORTED', revisionOrFingerprint: 1, matchedItems: [] };
+    const queryFingerprint = 'a'.repeat(64);
+    harness.row.result = { readCheckpoint: {
+      observations: [{ callId: '33333333-3333-4333-8333-333333333333', capability: 'search_public_roadmaps', version: 1,
+        argsHash: 'b'.repeat(64), page: { version: 1, status: 'OK', data: [candidate],
+          provenance: { owner: 'COURSE', entityRefs: [{ kind: 'PUBLIC_ROADMAP', id: candidate.id }], revisionOrFingerprint: 1,
+            fetchedAt: new Date().toISOString(), exportDisposition: 'GENERAL' }, omissions: [], complete: true } }],
+      searches: [{ capability: 'search_public_roadmaps', args: { query: 'Python', limit: 10 }, queryFingerprint }],
+      requestedRefs: [{ kind: 'PUBLIC_ROADMAP', id: candidate.id }],
+      readView: { version: 1, searchCapability: 'search_public_roadmaps', queryFingerprint, candidates: [candidate], complete: true },
+    } };
     const controller = trackAbort(harness);
     harness.row.leaseUntil = new Date(Date.now() - 1_000);
     harness.prisma.learningCompanionConversation.findMany.mockResolvedValueOnce([]);
@@ -1616,6 +1628,8 @@ describe('Companion lifecycle with versioned READ dispatch journals', () => {
     expect(harness.row.status).toBe('UNKNOWN');
     expect(harness.row.dispatchState).toBe('UNKNOWN');
     expect(harness.row.usageJournal.requests[0].dispatchCertainty).toBe('UNKNOWN');
+    expect(harness.row.result.readCheckpoint.observations).toHaveLength(1);
+    expect(harness.row.result.readCheckpoint.requestedRefs).toEqual([{ kind: 'PUBLIC_ROADMAP', id: 'roadmap.python' }]);
     expect(controller.signal.aborted).toBe(true);
     expect(harness.provider.getUsageProjection).toHaveBeenCalledWith(requestId);
   });

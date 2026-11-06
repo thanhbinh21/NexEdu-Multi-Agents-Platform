@@ -142,6 +142,7 @@ export const companionReadViewV1Schema = z.object({
   queryFingerprint: contentHash,
   candidates: z.array(companionRoadmapReadSummaryV1Schema).max(20),
   nextCursor: z.string().min(1).max(512).optional(),
+  candidateLedgerOmitted: z.literal(true).optional(),
   complete: z.boolean(),
 }).strict().superRefine((view, context) => {
   if (view.complete && view.nextCursor !== undefined) {
@@ -489,6 +490,17 @@ const companionAnswerBlocksSchema = z.array(companionAnswerBlockSchema).min(1).m
   }
 });
 
+export const companionReadModelNarrativeV1Schema = z.object({
+  blocks: companionAnswerBlocksSchema,
+  targetRefs: z.array(companionReadEntityRefV1Schema).min(1).max(2).refine((refs) =>
+    refs.every((ref) => ref.kind !== 'ITEM') && new Set(refs.map((ref) => `${ref.kind}:${ref.id}`)).size === refs.length),
+}).strict().superRefine((narrative, context) => {
+  if (narrative.blocks.some((block) => block.evidence !== 'GROUNDED')) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['blocks'], message: 'Model narrative must stay grounded' });
+  }
+});
+export type CompanionReadModelNarrativeV1 = z.infer<typeof companionReadModelNarrativeV1Schema>;
+
 export const companionActionDecisionV2Schema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('CHAT') }).strict(),
   z.object({ kind: z.literal('READ'), calls: companionReadCallsV1Schema }).strict(),
@@ -684,6 +696,7 @@ export const companionAnswerSchema = z.object({
   relatedResources: z.array(companionRelatedResourceCardSchema).max(COMPANION_BOUNDS.relatedCards),
   relatedLearning: z.array(companionRelatedLearningCardSchema).max(COMPANION_BOUNDS.relatedCards).optional(),
   readView: companionReadViewV1Schema.optional(),
+  modelNarrative: companionReadModelNarrativeV1Schema.optional(),
   groundingStatus: companionGroundingStatusSchema,
   actionDecision: companionActionDecisionSchema.optional(),
 }).strict().superRefine((answer, context) => {
@@ -693,6 +706,11 @@ export const companionAnswerSchema = z.object({
   }
   if (answer.groundingStatus !== 'GROUNDED' && (hasGroundedBlock || answer.supportingSources.length > 0)) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['supportingSources'], message: 'Non-grounded answers cannot have supporting sources' });
+  }
+  if (answer.modelNarrative && (answer.groundingStatus !== 'GROUNDED'
+    || answer.modelNarrative.blocks.some((block) => block.citationRefs.some((ref) => !answer.supportingSources
+      .some((source) => source.citationRefs.includes(ref)))))) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['modelNarrative'], message: 'Model narrative must use current grounded answer citations' });
   }
   if (new Set(answer.supportingSources.map(companionSourceCardIdentity)).size !== answer.supportingSources.length) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['supportingSources'], message: 'Supporting source cards must be deduplicated' });
