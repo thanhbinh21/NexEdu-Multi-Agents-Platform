@@ -24,9 +24,9 @@ import {
   readTraceId,
   serviceBodyHash,
   type InternalScope,
-  type VerifiedUserIntent,
 } from '@lms/nestjs-common';
 import {
+  operatorTaskControlContextSchema as operatorControlContextSchema,
   cancelCompanionTurnRequestSchema,
   companionContextRefSchema,
   cancelOperatorTaskInputSchema,
@@ -42,14 +42,23 @@ import {
   startOperatorTaskInputSchema,
   type ApiResponse,
   type OwnerAdmission,
+  AGENT_RUNTIME_ERROR_MESSAGES,
   ownerControlAckSchema,
   ownerInvalidateRequestSchema,
+  agentRuntimeErrorReasonSchema,
+  aiPendingActionV1Schema,
+  companionConversationViewSchema,
+  companionTurnViewSchema,
+  personalRoadmapCloneProposalViewSchema,
+  type AiPendingActionV1,
+  type CompanionConversationView,
+  type CompanionTurnView,
 } from '@lms/types';
 import { AgentAccountGuard } from '../auth/active-account.guard.js';
 import { readHeaderValue, type Request, type Response } from '../common/http.js';
 import { PersonalRoadmapError } from '../roadmap/personal-roadmap-command.js';
 import { AgentOwnerService } from '../agent-owner/agent-owner.service.js';
-import { AgentAiClient, AgentAiClientError, type FacadeActor } from './ai-client.js';
+import { AgentAiClient, AgentAiClientError, createOwnerUserIntent as userIntentFor, type FacadeActor } from './ai-client.js';
 
 function actorFrom(req: Request): FacadeActor {
   const userId = req.user?.userId ?? readHeaderValue(req.headers['x-user-id']);
@@ -59,51 +68,31 @@ function actorFrom(req: Request): FacadeActor {
   return { userId, userRole, traceId };
 }
 
-function userIntentFor(actorId: string, taskId: string, requestId: string, purpose: string, path: string, body: unknown): VerifiedUserIntent {
-  const now = Math.floor(Date.now() / 1000);
-  return {
-    keyId: 'learning-facade',
-    issuer: 'learning-service',
-    audience: 'learning-service',
-    method: 'POST',
-    path,
-    body,
-    requestId,
-    purpose,
-    bodyHash: serviceBodyHash(body),
-    issuedAt: now,
-    expiresAt: now + 60,
-    actorId,
-    taskId,
-  };
-}
-
-const operatorControlContextSchema = z.object({
-  taskId: z.string().uuid(), revision: z.number().int().positive(), status: z.string(), ownerControlEpoch: z.number().int().positive(),
-  operationId: z.string().uuid().nullable(), proposalRevision: z.number().int().positive().nullable(), operationStatus: z.string().nullable(),
-}).strict();
-
 function handleFacadeError(error: unknown, traceId: string): never {
   if (error instanceof HttpException) throw error;
   if (error instanceof AgentAiClientError) {
+    const parsedReason = agentRuntimeErrorReasonSchema.safeParse(error.code);
+    const reason = parsedReason.success ? parsedReason.data : 'UNAVAILABLE';
     throw new HttpException(
       {
         success: false,
         code: error.statusCode,
-        message: 'Dịch vụ Agent không thể hoàn tất yêu cầu.',
-        data: { reason: error.code },
+        message: AGENT_RUNTIME_ERROR_MESSAGES[reason].message,
+        data: { reason },
         trace_id: traceId,
       },
       error.statusCode,
     );
   }
   if (error instanceof PersonalRoadmapError) {
+    const parsedReason = agentRuntimeErrorReasonSchema.safeParse(error.code);
+    const reason = parsedReason.success ? parsedReason.data : 'UNAVAILABLE';
     throw new HttpException(
       {
         success: false,
         code: error.statusCode,
-        message: error.message,
-        data: { reason: error.code },
+        message: AGENT_RUNTIME_ERROR_MESSAGES[reason].message,
+        data: { reason },
         trace_id: traceId,
       },
       error.statusCode,
@@ -190,7 +179,13 @@ export class LearningOperatorFacadeController {
     try {
       const input = startOperatorTaskInputSchema.parse(body);
       const taskId = deriveAgentTaskId(actor.userId, input.requestId);
-      const admissionPayload = input.kind === 'GOAL_TO_SKILLS'
+      const admissionPayload = input.kind === 'EDIT_OWNED_ROADMAP'
+        ? {
+            taskId, requestId: input.requestId, requestHash: serviceBodyHash(input),
+            kind: 'EDIT_OWNED_ROADMAP' as const, operations: input.operations,
+            profileVersion: input.consent.profileVersion, consent: input.consent,
+          }
+        : input.kind === 'GOAL_TO_SKILLS'
         ? {
             taskId,
             requestId: input.requestId,
@@ -206,6 +201,17 @@ export class LearningOperatorFacadeController {
             kind: 'ARCHIVE_CREATED_PLAN' as const,
             sourceTaskId: input.sourceTaskId,
           };
+      if (input.kind !== 'ARCHIVE_CREATED_PLAN') {
+        await this.ai.request({
+          method: 'POST',
+          path: '/internal/learning-operator/tasks/admission',
+          requestId: input.requestId,
+          purpose: 'ai:operator:use',
+          scope: 'ai:operator:use',
+          body: { input },
+          actor,
+        });
+      }
       const intent = userIntentFor(actor.userId, taskId, input.requestId, 'agent-owner:admit', '/internal/agent-owner/tasks/admit', admissionPayload);
       const admission = await this.owners.admit(intent, admissionPayload);
       const data = await this.ai.request({
@@ -432,6 +438,57 @@ export class LearningCompanionFacadeController {
     private readonly owners: AgentOwnerService,
   ) {}
 
+  private async projectNativeClonePendingAction(actor: FacadeActor, conversationId: string, turn: CompanionTurnView): Promise<CompanionTurnView> {
+    try {
+      const ownerView = await this.owners.findCloneProposalForTurn(actor, turn.turnId);
+      if (!ownerView) return turn;
+      const parsed = personalRoadmapCloneProposalViewSchema.safeParse(ownerView);
+      if (!parsed.success) return turn;
+      const proposal = parsed.data;
+      if (proposal.originatingTurnId !== turn.turnId || !proposal.sourceRoadmapId || !proposal.sourceFingerprint) return turn;
+
+      const targetRefs: AiPendingActionV1['targetRefs'] = [
+        { kind: 'PUBLIC_ROADMAP', id: proposal.sourceRoadmapId, fingerprint: proposal.sourceFingerprint },
+      ];
+      let state: AiPendingActionV1['state'];
+      let commandId: string | undefined;
+      let verification: AiPendingActionV1['verification'];
+      if (proposal.status === 'READY' && proposal.previewStatus === 'CURRENT' && proposal.preview) {
+        state = 'WAITING_CONFIRMATION';
+      } else if (proposal.status === 'CONFIRMED' && proposal.receipt.status === 'COMMITTED') {
+        state = proposal.readback?.kind === 'COMPLETE' ? 'COMPLETED'
+          : proposal.readback?.kind === 'APPLIED_THEN_CHANGED' ? 'PARTIAL' : 'UNKNOWN';
+        commandId = proposal.receipt.ack.commandId;
+        targetRefs.push({ kind: 'MY_ROADMAP', id: proposal.receipt.ack.planId, revision: proposal.receipt.ack.revision });
+        verification = { status: state === 'COMPLETED' ? 'VERIFIED' : state === 'PARTIAL' ? 'APPLIED_THEN_CHANGED' : 'APPLIED_UNVERIFIED',
+          receiptRef: proposal.receipt.ack.commandId, appliedRevision: proposal.receipt.ack.revision };
+      } else if (proposal.status === 'CANCELLED') {
+        state = 'CANCELLED';
+      } else if (proposal.status === 'EXPIRED') {
+        state = 'EXPIRED';
+      } else {
+        state = 'UNKNOWN';
+        verification = { status: 'UNKNOWN' };
+      }
+      const pendingAction = aiPendingActionV1Schema.safeParse({
+        version: 1, lane: 'NATIVE_CLONE', operation: 'CLONE', origin: { conversationId, turnId: turn.turnId },
+        targetRefs, expiresAt: proposal.expiresAt, state, proposalId: proposal.proposalId, proposalRequestId: turn.turnId,
+        sourceRoadmapId: proposal.sourceRoadmapId, sourceFingerprint: proposal.sourceFingerprint,
+        ...(proposal.preview?.previewHash ? { previewHash: proposal.preview.previewHash } : {}),
+        ...(commandId ? { commandId } : {}), ...(verification ? { verification } : {}),
+      });
+      return pendingAction.success ? companionTurnViewSchema.parse({ ...turn, pendingAction: pendingAction.data }) : turn;
+    } catch {
+      // Keep the AI turn available when the Owner is temporarily unavailable. Omission does not mean no proposal exists.
+      return turn;
+    }
+  }
+
+  private async projectConversationCloneActions(actor: FacadeActor, conversation: CompanionConversationView): Promise<CompanionConversationView> {
+    const turns = await Promise.all(conversation.turns.map((turn) => this.projectNativeClonePendingAction(actor, conversation.conversationId, turn)));
+    return companionConversationViewSchema.parse({ ...conversation, turns });
+  }
+
   @Post('contexts/resolve')
   @Header('Cache-Control', 'private, no-store')
   async resolveContexts(@Req() req: Request, @Res() res: Response, @Body() body: unknown) {
@@ -530,7 +587,7 @@ export class LearningCompanionFacadeController {
       if (cursor) query.set('cursor', cursor);
       if (limit) query.set('limit', limit);
       const queryStr = query.toString() ? `?${query.toString()}` : '';
-      const data = await this.ai.request({
+      const raw = await this.ai.request({
         method: 'GET',
         path: `/internal/learning-companion/conversations/${encodeURIComponent(parsedId)}${queryStr}`,
         requestId: parsedId,
@@ -538,6 +595,8 @@ export class LearningCompanionFacadeController {
         scope: 'ai:companion:use',
         actor,
       });
+      const parsed = companionConversationViewSchema.safeParse(raw);
+      const data = parsed.success ? await this.projectConversationCloneActions(actor, parsed.data) : raw;
       return res.status(200).json({ success: true, code: 200, message: 'Companion conversation loaded', data, trace_id: actor.traceId });
     } catch (error) {
       return handleFacadeError(error, actor.traceId);
@@ -607,7 +666,7 @@ export class LearningCompanionFacadeController {
     try {
       const parsedConvId = z.string().uuid().parse(conversationId);
       const parsedTurnId = z.string().uuid().parse(turnId);
-      const data = await this.ai.request({
+      const raw = await this.ai.request({
         method: 'GET',
         path: `/internal/learning-companion/conversations/${encodeURIComponent(parsedConvId)}/turns/${encodeURIComponent(parsedTurnId)}`,
         requestId: parsedTurnId,
@@ -615,6 +674,8 @@ export class LearningCompanionFacadeController {
         scope: 'ai:companion:use',
         actor,
       });
+      const parsed = companionTurnViewSchema.safeParse(raw);
+      const data = parsed.success ? await this.projectNativeClonePendingAction(actor, parsedConvId, parsed.data) : raw;
       return res.status(200).json({ success: true, code: 200, message: 'Companion turn loaded', data, trace_id: actor.traceId });
     } catch (error) {
       return handleFacadeError(error, actor.traceId);
@@ -662,17 +723,26 @@ export class LearningCompanionFacadeController {
     try {
       const parsedConvId = z.string().uuid().parse(conversationId);
       const input = companionRoadmapActionRequestSchema.parse(body);
+      type Selection = import('@lms/types').SelectComposedActionResultV1;
+      type PreparedAction = Extract<Selection['action'], { lane: 'OPERATOR' }>['prepared'];
+      let selectedPreparation: PreparedAction | undefined;
+      let composition: unknown;
+      if ('action' in input && input.action === 'SELECT_COMPOSED_ACTION') {
+        const data = await this.ai.request<Selection>({
+          method: 'POST',
+          path: `/internal/learning-companion/conversations/${encodeURIComponent(parsedConvId)}/actions/roadmap/select`,
+          requestId: input.requestId,
+          purpose: 'ai:companion:use', scope: 'ai:companion:use', body: input, actor,
+        });
+        if (data.action.lane === 'NATIVE_CLONE') {
+          return res.status(200).json({ success: true, code: 200,
+            message: 'Đã chọn lộ trình. Hãy kiểm tra và xác nhận thay đổi.', data, trace_id: actor.traceId });
+        }
+        selectedPreparation = data.action.prepared;
+        composition = data.composition;
+      }
       // Step 1: Prepare action turn on AI Service
-      type PreparedAction = {
-        actorId: string;
-        conversationId: string;
-        turnId: string;
-        requestId: string;
-        taskId: string;
-        taskRequestHash: string;
-        consent: { termsVersion: string; profileVersion: string; accepted: boolean };
-      };
-      const prep = await this.ai.request<PreparedAction | { conversationId: string; turnId: string; taskId: string; revision: number }>({
+      const prep = selectedPreparation ?? await this.ai.request<PreparedAction | { conversationId: string; turnId: string; taskId: string; revision: number }>({
         method: 'POST',
         path: `/internal/learning-companion/conversations/${encodeURIComponent(parsedConvId)}/actions/roadmap/${'recovery' in input ? 'recover' : 'prepare'}`,
         requestId: input.requestId,
@@ -711,7 +781,8 @@ export class LearningCompanionFacadeController {
         body: { requestId: prep.requestId, rawAdmission: admission },
         actor,
       });
-      return res.status(202).json({ success: true, code: 202, message: 'Companion roadmap action bound', data, trace_id: actor.traceId });
+      return res.status(202).json({ success: true, code: 202, message: 'Đã chuẩn bị thay đổi. Hãy kiểm tra và xác nhận.',
+        data: composition ? { composition, action: { lane: 'OPERATOR', ...(data as Record<string, unknown>) } } : data, trace_id: actor.traceId });
     } catch (error) {
       return handleFacadeError(error, actor.traceId);
     }

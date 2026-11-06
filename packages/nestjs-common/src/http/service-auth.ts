@@ -235,7 +235,7 @@ export function parseUserIntentKeys(raw = process.env.SERVICE_INTENT_KEYS): User
 }
 
 export class BoundedHttpError extends Error {
-  constructor(readonly code: 'DEADLINE_EXCEEDED' | 'REQUEST_ABORTED' | 'REQUEST_TOO_LARGE' | 'RESPONSE_TOO_LARGE') {
+  constructor(readonly code: 'DEADLINE_EXCEEDED' | 'REQUEST_ABORTED' | 'REQUEST_TOO_LARGE' | 'RESPONSE_TOO_LARGE', readonly httpStatus?: number) {
     super(code);
     this.name = 'BoundedHttpError';
   }
@@ -305,7 +305,7 @@ export async function fetchBounded(input: string | URL, init: RequestInit, optio
       total += part.value.byteLength;
       if (total > options.maxResponseBytes) {
         void reader.cancel();
-        throw new BoundedHttpError('RESPONSE_TOO_LARGE');
+        throw new BoundedHttpError('RESPONSE_TOO_LARGE', response.status);
       }
       chunks.push(part.value);
     }

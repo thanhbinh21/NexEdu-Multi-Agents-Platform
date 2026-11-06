@@ -1,3 +1,14 @@
+import type { AuthErrorReason } from '@lms/types';
+
+const authErrorMessages: Partial<Record<AuthErrorReason, string>> = {
+  VALIDATION_ERROR: 'Thông tin chưa hợp lệ. Hãy kiểm tra lại rồi thử lại.',
+  INVALID_CREDENTIALS: 'Tài khoản hoặc mật khẩu không chính xác.',
+  RATE_LIMITED: 'Bạn đã thử quá nhiều lần. Vui lòng chờ một lát rồi thử lại.',
+  RATE_LIMITER_UNAVAILABLE: 'Chưa thể xác thực lúc này. Vui lòng thử lại sau.',
+  ACCOUNT_INACTIVE: 'Tài khoản hiện không thể sử dụng. Vui lòng liên hệ hỗ trợ.',
+  ADMIN_NOT_ALLOWED: 'Tài khoản không có quyền truy cập. Vui lòng liên hệ hỗ trợ.',
+};
+
 function tryParseJson(text: string): unknown {
   try {
     return JSON.parse(text);
@@ -44,7 +55,13 @@ export function mapUiErrorMessage(raw: unknown, fallback: string): string {
     return 'Hệ thống đang bận, vui lòng thử lại sau.';
   }
 
-  return message;
+  return fallback;
+}
+
+export function mapAuthErrorReason(raw: unknown, fallback: string): string {
+  return typeof raw === 'string' && Object.hasOwn(authErrorMessages, raw)
+    ? authErrorMessages[raw as AuthErrorReason] ?? fallback
+    : fallback;
 }
 
 export function mapUiSuccessMessage(raw: unknown, fallback: string): string {

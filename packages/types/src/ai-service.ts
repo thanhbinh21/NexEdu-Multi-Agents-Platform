@@ -1,10 +1,14 @@
 import { z } from 'zod';
 import { authUserIdSchema } from './ai-owner.js';
+import { aiHarnessProjectionSchema } from './ai-harness.js';
+export { aiHarnessObservationSchema, aiHarnessProjectionSchema, aiHarnessReasonSchema } from './ai-harness.js';
+export type { AiHarnessObservation, AiHarnessProjection, AiHarnessReason } from './ai-harness.js';
 
 export const AI_REQUEST_MAX_BYTES = 512 * 1024;
 const uuid = z.string().uuid();
 const hash = z.string().regex(/^[a-f0-9]{64}$/u);
 const safeName = z.string().min(1).max(120).regex(/^[a-z0-9][a-z0-9._:-]*$/u);
+const safeVersion = z.string().min(1).max(120).regex(/^[a-z0-9][a-z0-9._:-]*(?:@[a-f0-9]{32})?$/u);
 const boundedJsonObject = z.record(z.unknown()).superRefine((value, context) => {
   try {
     if (new TextEncoder().encode(JSON.stringify(value)).byteLength > AI_REQUEST_MAX_BYTES) {
@@ -21,6 +25,29 @@ export const aiCapabilitySchema = z.enum([
 export type AiCapability = z.infer<typeof aiCapabilitySchema>;
 export const aiCapabilityPurposeSchema = aiCapabilitySchema;
 export type AiCapabilityPurpose = AiCapability;
+
+export const agentRoutingRequirementsV1Schema = z.object({
+  version: z.literal(1),
+  mode: z.enum(['SINGLE_STEP', 'COMPOSED']),
+  sourceCount: z.number().int().min(0).max(32),
+  requiresSynthesis: z.boolean(),
+  unresolvedReferent: z.boolean(),
+  reasoning: z.enum(['STANDARD', 'COMPLEX']),
+}).strict();
+export type AgentRoutingRequirementsV1 = z.infer<typeof agentRoutingRequirementsV1Schema>;
+
+export const agentRoutingQualificationV1Schema = z.object({ version: z.literal(1), runId: uuid }).strict();
+export type AgentRoutingQualificationV1 = z.infer<typeof agentRoutingQualificationV1Schema>;
+
+export const agentRoutingDecisionV1Schema = z.object({
+  version: z.literal(1),
+  group: z.enum(['LIGHTWEIGHT', 'ADVANCED']),
+  reason: z.enum(['SINGLE_STEP', 'MULTI_SOURCE', 'COMPOSED', 'ENTITY_RESOLUTION', 'COMPLEX_REASONING']),
+  policyVersion: safeVersion,
+}).strict();
+export type AgentRoutingDecisionV1 = z.infer<typeof agentRoutingDecisionV1Schema>;
+export const agentRoutingCapabilitySchema = z.enum(['COMPANION_INITIAL', 'COMPANION_READ', 'OPERATOR']);
+export type AgentRoutingCapability = z.infer<typeof agentRoutingCapabilitySchema>;
 
 export const aiActorContextSchema = z.object({
   actorId: authUserIdSchema.optional(),
@@ -41,19 +68,31 @@ export const aiCapabilityRequestSchema = z.object({
   }).strict().optional(),
   provenance: z.object({
     source: z.enum(['LEARNING_FACADE', 'COURSE_FACADE', 'SYSTEM']),
+    actorId: authUserIdSchema.optional(),
     requestId: uuid.optional(),
     taskId: uuid.optional(),
     conversationId: uuid.optional(),
     turnId: uuid.optional(),
+    traceId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u).optional(),
   }).strict(),
   inputHash: hash,
   inputSchema: safeName,
-  dataPolicy: z.enum(['GENERAL', 'LOCAL_ONLY']),
-  consent: z.object({ termsVersion: safeName, profileVersion: safeName, accepted: z.literal(true) }).strict(),
+  dataPolicy: z.enum(['GENERAL', 'LOCAL_ONLY', 'OWNER_SCOPED_READ']),
+  consent: z.object({ termsVersion: safeVersion, profileVersion: safeVersion, accepted: z.literal(true) }).strict(),
+  routingRequirements: agentRoutingRequirementsV1Schema.optional(),
+  routingQualificationV1: agentRoutingQualificationV1Schema.optional(),
   input: boundedJsonObject,
   options: z.object({ maxOutputTokens: z.number().int().min(1).max(12_000) }).strict(),
   deadlineAt: z.string().datetime({ offset: true }),
-}).strict();
+}).strict().superRefine((request, context) => {
+  if ((request.routingRequirements || request.routingQualificationV1)
+    && request.purpose !== 'companion-text' && request.purpose !== 'operator-decision') {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['routingRequirements'], message: 'Routing is Agent-only' });
+  }
+  if (request.routingQualificationV1 && !request.routingRequirements) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['routingQualificationV1'], message: 'Qualification requires routing requirements' });
+  }
+});
 export type AiCapabilityRequest = z.infer<typeof aiCapabilityRequestSchema>;
 
 export const aiRequestStatusSchema = z.enum(['NOT_SENT', 'PENDING', 'RUNNING', 'SETTLED', 'FAILED', 'UNKNOWN']);
@@ -64,10 +103,50 @@ export const aiRequestReasonSchema = z.enum([
 ]);
 export type AiRequestReason = z.infer<typeof aiRequestReasonSchema>;
 
+export const agentRuntimeErrorReasonSchema = z.enum([
+  'INVALID_INPUT', 'UNAUTHENTICATED', 'OUTSIDE_SCOPE', 'FORBIDDEN', 'PROVIDER_POLICY_REQUIRED', 'NOT_FOUND',
+  'CONFLICT', 'STALE_TASK', 'STALE_PROPOSAL', 'REQUEST_MISMATCH', 'CONSENT_STALE', 'NO_CHANGES', 'EXPIRED', 'BUSY',
+  'QUOTA_EXCEEDED', 'PROVIDER_RATE_LIMITED', 'LOCAL_QUOTA_DENIED', 'SOURCE_UNAVAILABLE', 'OWNER_UNAVAILABLE',
+  'CAPACITY_UNAVAILABLE', 'RECOVERY_UNAVAILABLE', 'UNAVAILABLE', 'CANCELLED', 'INTEGRITY_FAILURE', 'UNKNOWN_OUTCOME',
+]);
+export type AgentRuntimeErrorReason = z.infer<typeof agentRuntimeErrorReasonSchema>;
+
+export const DEFAULT_AGENT_ERROR_MESSAGE = 'Trợ lý đang tạm bận. Bạn có thể thử lại sau hoặc tiếp tục học trên lộ trình.';
+
+/** Approved public copy and failure status for Agent runtime reason codes. */
+export const AGENT_RUNTIME_ERROR_MESSAGES: Record<AgentRuntimeErrorReason, { statusCode: number; message: string }> = {
+  INVALID_INPUT: { statusCode: 400, message: 'Yêu cầu chưa đúng định dạng. Vui lòng kiểm tra lại.' },
+  UNAUTHENTICATED: { statusCode: 401, message: 'Bạn cần đăng nhập để sử dụng tính năng này.' },
+  OUTSIDE_SCOPE: { statusCode: 403, message: 'Yêu cầu nằm ngoài phạm vi hỗ trợ của trợ lý học tập.' },
+  FORBIDDEN: { statusCode: 403, message: 'Dịch vụ chưa được cấp quyền cho yêu cầu này.' },
+  PROVIDER_POLICY_REQUIRED: { statusCode: 403, message: 'Dịch vụ chưa được cấp quyền cho yêu cầu này.' },
+  NOT_FOUND: { statusCode: 404, message: 'Không tìm thấy thông tin được yêu cầu.' },
+  CONFLICT: { statusCode: 409, message: 'Dữ liệu đã thay đổi hoặc có xung đột. Vui lòng tải lại trước khi tiếp tục.' },
+  STALE_TASK: { statusCode: 409, message: 'Dữ liệu đã thay đổi hoặc có xung đột. Vui lòng tải lại trước khi tiếp tục.' },
+  STALE_PROPOSAL: { statusCode: 409, message: 'Đề xuất lộ trình đã thay đổi. Vui lòng tải lại trước khi tiếp tục.' },
+  REQUEST_MISMATCH: { statusCode: 409, message: 'Mã yêu cầu đã được dùng cho nội dung khác.' },
+  CONSENT_STALE: { statusCode: 409, message: 'Thông tin đồng ý AI đã thay đổi. Vui lòng tải lại trước khi tiếp tục.' },
+  EXPIRED: { statusCode: 410, message: 'Yêu cầu đã hết hạn. Vui lòng tạo yêu cầu mới.' },
+  BUSY: { statusCode: 429, message: 'Trợ lý đang tạm bận. Bạn có thể thử lại sau hoặc tiếp tục học trên lộ trình.' },
+  QUOTA_EXCEEDED: { statusCode: 429, message: DEFAULT_AGENT_ERROR_MESSAGE },
+  PROVIDER_RATE_LIMITED: { statusCode: 429, message: 'Trợ lý đang tạm bận. Bạn có thể thử lại sau hoặc tiếp tục học trên lộ trình.' },
+  LOCAL_QUOTA_DENIED: { statusCode: 429, message: 'Trợ lý đang tạm bận. Bạn có thể thử lại sau hoặc tiếp tục học trên lộ trình.' },
+  SOURCE_UNAVAILABLE: { statusCode: 503, message: 'Trợ lý đang tạm bận. Bạn có thể thử lại sau hoặc tiếp tục học trên lộ trình.' },
+  OWNER_UNAVAILABLE: { statusCode: 503, message: 'Trợ lý đang tạm bận. Bạn có thể thử lại sau hoặc tiếp tục học trên lộ trình.' },
+  CAPACITY_UNAVAILABLE: { statusCode: 503, message: 'Trợ lý đang tạm bận. Bạn có thể thử lại sau hoặc tiếp tục học trên lộ trình.' },
+  RECOVERY_UNAVAILABLE: { statusCode: 503, message: 'Chưa thể khôi phục trạng thái vào lúc này. Vui lòng thử lại sau.' },
+  UNAVAILABLE: { statusCode: 503, message: DEFAULT_AGENT_ERROR_MESSAGE },
+  CANCELLED: { statusCode: 409, message: 'Yêu cầu đã được dừng.' },
+  NO_CHANGES: { statusCode: 409, message: 'Nội dung đã giống đề xuất. Không cần lưu thay đổi.' },
+  INTEGRITY_FAILURE: { statusCode: 500, message: 'Chưa thể xác minh trạng thái yêu cầu. Vui lòng tải lại trước khi tiếp tục.' },
+  UNKNOWN_OUTCOME: { statusCode: 409, message: 'Chưa xác định được kết quả. Vui lòng kiểm tra trạng thái trước khi thử lại.' },
+};
+
 export const aiRequestViewSchema = z.object({
   requestId: uuid,
   status: aiRequestStatusSchema,
   reason: aiRequestReasonSchema.optional(),
+  harness: aiHarnessProjectionSchema.optional(),
   usage: z.object({ inputTokens: z.number().int().nonnegative(), outputTokens: z.number().int().nonnegative() }).strict().optional(),
   result: boundedJsonObject.optional(),
   expiresAt: z.string().datetime({ offset: true }),

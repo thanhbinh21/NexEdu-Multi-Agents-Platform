@@ -115,6 +115,7 @@ Thumbs.db
 /docs/evidence/agent1/**/profile.pending.env
 /docs/evidence/agent1/**/checkpoint-*.jsonl
 /docs/evidence/agent1/**/stopped-services.json
+/docs/ai-agent/evidence
 /tasks/
 !/tasks/
 /tasks/*

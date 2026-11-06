@@ -1,7 +1,8 @@
 import 'reflect-metadata';
 import { afterEach, describe, expect, it } from 'vitest';
+import { GUARDS_METADATA } from '@nestjs/common/constants';
 import { Reflector } from '@nestjs/core';
-import { createInternalToken, InternalGuard, INTERNAL_SCOPES_METADATA_KEY } from '@lms/nestjs-common';
+import { createInternalToken, InternalGuard, INTERNAL_SCOPES_METADATA_KEY, ServiceTokenGuard } from '@lms/nestjs-common';
 import {
   InternalAssessmentQuizController,
   InternalAssessmentVersionController,
@@ -10,6 +11,7 @@ import {
 import { RetrievalDefinitionController } from '../../src/foundation/retrieval-definition.controller.js';
 import { LearningController } from '../../src/learning/learning.controller.js';
 import { OperationsMetricsController } from '../../src/observability/operations-metrics.controller.js';
+import { AgentOwnerController } from '../../src/agent-owner/agent-owner.controller.js';
 
 const uncoveredInternalHandlers = [
   ['assessment version read', InternalAssessmentVersionController, 'getAssessmentVersion', 'learning:assessment:read'],
@@ -28,6 +30,7 @@ const uncoveredInternalHandlers = [
 const previousEnv = {
   secret: process.env.INTERNAL_SERVICE_SECRET,
   scopes: process.env.INTERNAL_SERVICE_SCOPES,
+  callers: process.env.INTERNAL_SERVICE_CALLERS,
   requireScopedToken: process.env.INTERNAL_REQUIRE_SCOPED_TOKEN,
 };
 
@@ -36,6 +39,8 @@ afterEach(() => {
   else process.env.INTERNAL_SERVICE_SECRET = previousEnv.secret;
   if (previousEnv.scopes === undefined) delete process.env.INTERNAL_SERVICE_SCOPES;
   else process.env.INTERNAL_SERVICE_SCOPES = previousEnv.scopes;
+  if (previousEnv.callers === undefined) delete process.env.INTERNAL_SERVICE_CALLERS;
+  else process.env.INTERNAL_SERVICE_CALLERS = previousEnv.callers;
   if (previousEnv.requireScopedToken === undefined) delete process.env.INTERNAL_REQUIRE_SCOPED_TOKEN;
   else process.env.INTERNAL_REQUIRE_SCOPED_TOKEN = previousEnv.requireScopedToken;
 });
@@ -63,5 +68,27 @@ describe('Learning internal route scopes', () => {
 
     expect(reflector.getAllAndOverride(INTERNAL_SCOPES_METADATA_KEY, [handler, controller])).toEqual([scope]);
     expect(new InternalGuard(reflector).canActivate(context)).toBe(true);
+  });
+
+  it('adds the scoped internal-secret guard alongside signed service authentication for Owner routes', () => {
+    const handler = AgentOwnerController.prototype.receipt;
+    const reflector = new Reflector();
+    const request = { headers: {
+      'x-internal-secret': 'owner-test-secret', 'x-internal-call': 'ai-service',
+      'x-internal-token': createInternalToken('ai-service', 'owner-test-secret'),
+    } };
+    const context = { getHandler: () => handler, getClass: () => AgentOwnerController,
+      switchToHttp: () => ({ getRequest: () => request }) } as any;
+    process.env.INTERNAL_SERVICE_SECRET = 'owner-test-secret';
+    process.env.INTERNAL_SERVICE_CALLERS = 'ai-service';
+    process.env.INTERNAL_SERVICE_SCOPES = JSON.stringify({ 'ai-service': ['agent-owner:receipt'] });
+
+    expect(Reflect.getMetadata(GUARDS_METADATA, AgentOwnerController)).toContain(ServiceTokenGuard);
+    expect(Reflect.getMetadata(GUARDS_METADATA, AgentOwnerController)).toContain(InternalGuard);
+    expect(reflector.getAllAndOverride(INTERNAL_SCOPES_METADATA_KEY, [handler, AgentOwnerController])).toEqual(['agent-owner:receipt']);
+    expect(new InternalGuard(reflector).canActivate(context)).toBe(true);
+
+    delete request.headers['x-internal-secret'];
+    expect(() => new InternalGuard(reflector).canActivate(context)).toThrow();
   });
 });

@@ -15,6 +15,8 @@ import {
 import { z } from 'zod';
 import {
   readTraceId,
+  InternalGuard,
+  InternalScopes,
   ServicePurpose,
   ServiceScopes,
   ServiceTokenGuard,
@@ -28,9 +30,15 @@ import {
   createCompanionTurnRequestSchema,
   recoverCompanionRoadmapActionRequestSchema,
   revealCompanionPracticeRequestSchema,
+  selectComposedActionV1Schema,
   type OwnerAdmission,
 } from '@lms/types';
-import { AgentRuntimeError } from '../agent/agent-runtime.error.js';
+import {
+  AgentRuntimeError,
+  safeAgentErrorMessage,
+  safeAgentErrorReason,
+  safeAgentStatusCode,
+} from '../agent-core/agent-runtime.error.js';
 import { operatorError, type TaskActor } from '../learning-operator/operator-task.service.js';
 import { CompanionService } from './companion.service.js';
 
@@ -52,28 +60,31 @@ function actorFrom(req: CompanionRequest): TaskActor {
 
 function mapError(error: unknown, traceId: string): never {
   if (error instanceof AgentRuntimeError) {
+    const status = error.statusCode ?? safeAgentStatusCode(error.code);
+    const reason = safeAgentErrorReason(error.code);
     throw new HttpException(
       {
         success: false,
-        code: error.statusCode,
-        message: error.message,
-        data: { reason: error.code },
+        code: status,
+        message: safeAgentErrorMessage(reason),
+        data: { reason },
         trace_id: traceId,
       },
-      error.statusCode,
+      status,
     );
   }
   const status = typeof (error as { status?: unknown })?.status === 'number'
     ? ((error as { status: number }).status)
     : HttpStatus.SERVICE_UNAVAILABLE;
-  const reason = typeof (error as { code?: unknown })?.code === 'string'
+  const rawCode = typeof (error as { code?: unknown })?.code === 'string'
     ? ((error as { code: string }).code)
     : 'UNAVAILABLE';
+  const reason = safeAgentErrorReason(rawCode);
   throw new HttpException(
     {
       success: false,
       code: status,
-      message: 'Dịch vụ AI Companion hiện chưa sẵn sàng.',
+      message: safeAgentErrorMessage(reason),
       data: { reason },
       trace_id: traceId,
     },
@@ -82,7 +93,8 @@ function mapError(error: unknown, traceId: string): never {
 }
 
 @Controller('internal/learning-companion')
-@UseGuards(ServiceTokenGuard)
+@UseGuards(ServiceTokenGuard, InternalGuard)
+@InternalScopes('ai:companion:use')
 export class CompanionController {
   constructor(private readonly companion: CompanionService) {}
 
@@ -279,6 +291,25 @@ export class CompanionController {
         data,
         trace_id: actor.traceId,
       };
+    } catch (error) {
+      return mapError(error, actor.traceId);
+    }
+  }
+
+  @Post('conversations/:conversationId/actions/roadmap/select')
+  @Header('Cache-Control', 'private, no-store')
+  @ServiceScopes('ai:companion:use' as InternalScope)
+  @ServicePurpose('ai:companion:use')
+  async selectComposedAction(
+    @Param('conversationId') conversationId: string,
+    @Req() req: CompanionRequest,
+    @Body() body: unknown,
+  ) {
+    const actor = actorFrom(req);
+    try {
+      const input = selectComposedActionV1Schema.parse(body);
+      const data = await this.companion.selectComposedAction(actor, conversationId, input);
+      return { success: true, code: HttpStatus.OK, message: 'Đã chọn lộ trình. Hãy kiểm tra và xác nhận thay đổi.', data, trace_id: actor.traceId };
     } catch (error) {
       return mapError(error, actor.traceId);
     }

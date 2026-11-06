@@ -1,0 +1,298 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AI_POLICY, loadAiPolicy, resolveAgentRouting } from '../../../src/agent-core/policies/ai-policy.js';
+import { AiProviderRegistry, sanitizeCapabilityProfile } from '../../../src/infrastructure/llm/provider-registry.js';
+
+afterEach(() => vi.unstubAllEnvs());
+
+function configuredEnv() {
+  return {
+    NODE_ENV: 'development', CACHE_REDIS_URL: 'redis://127.0.0.1:6379',
+    NEXEDU_GEMINI_PROJECTS_JSON: JSON.stringify([{ projectId: 'nexedu-test', apiKeyEnv: 'GEMINI_API_KEY', enabled: true,
+      verified: true, authorized: true, freeTier: true }]),
+    GEMINI_API_KEY: 'not-a-real-key',
+    NEXEDU_OPERATOR_ENABLED: 'true', NEXEDU_OPERATOR_APPROVED_POLICY: AI_POLICY.operator.approvalVersion,
+    NEXEDU_OPERATOR_PROVIDER_OPERATION_APPROVED: 'true',
+  };
+}
+
+describe('AI-owned provider policy', () => {
+  it('reports the legacy profile reason in controlled routing diagnostics when routing v1 is off', () => {
+    const env = { ...configuredEnv(), NEXEDU_AGENT_MODEL_ROUTING_V1_ENABLED: 'false' };
+    const registry = new AiProviderRegistry();
+
+    expect(registry.getAgentRoutingStatus(env)).toEqual({ enabled: false, reasonCode: 'AGENT_ROUTING_LEGACY_PROFILE_ACTIVE' });
+    const profiles = registry.getAgentRoutingProfiles(false, env);
+    expect(profiles.length).toBeGreaterThan(0);
+    expect(profiles.every(profile => !profile.agentRoutingEnabled
+      && profile.routingOffReason === 'AGENT_ROUTING_LEGACY_PROFILE_ACTIVE')).toBe(true);
+  });
+
+  it('returns canonical equivalent project candidates without a Companion project preference', () => {
+    const projects = [
+      { projectId: 'nexedu-project-b', apiKeyEnv: 'GEMINI_API_KEY_2', enabled: true, verified: true, authorized: true, freeTier: true },
+      { projectId: 'nexedu-project-a', apiKeyEnv: 'GEMINI_API_KEY', enabled: true, verified: true, authorized: true, freeTier: true },
+    ];
+    vi.stubEnv('NODE_ENV', 'development');
+    vi.stubEnv('CACHE_REDIS_URL', 'redis://127.0.0.1:6379');
+    vi.stubEnv('NEXEDU_GEMINI_PROJECTS_JSON', JSON.stringify(projects));
+    vi.stubEnv('GEMINI_API_KEY', 'not-a-real-key-a');
+    vi.stubEnv('GEMINI_API_KEY_2', 'not-a-real-key-b');
+    vi.stubEnv('NEXEDU_OPERATOR_ENABLED', 'true');
+    vi.stubEnv('NEXEDU_OPERATOR_APPROVED_POLICY', AI_POLICY.operator.approvalVersion);
+    vi.stubEnv('NEXEDU_OPERATOR_PROVIDER_OPERATION_APPROVED', 'true');
+    vi.stubEnv('NEXEDU_COMPANION_ENABLED', 'true');
+    vi.stubEnv('NEXEDU_COMPANION_PROVIDER', 'gemini');
+    vi.stubEnv('NEXEDU_COMPANION_APPROVED_POLICY', AI_POLICY.companion.approvalVersion);
+    vi.stubEnv('NEXEDU_COMPANION_PROVIDER_OPERATION_APPROVED', 'true');
+    vi.stubEnv('NEXEDU_COMPANION_GEMINI_PROJECT_ID', 'nexedu-project-b');
+
+    const registry = new AiProviderRegistry();
+    const operatorCandidates = registry.getCapabilityCandidates('operator-decision', true);
+    expect(operatorCandidates.map(profile => ({ projectId: profile.projectId, model: profile.model, termsVersion: profile.termsVersion })))
+      .toEqual([
+        { projectId: 'nexedu-project-a', model: 'gemini-3.5-flash-lite', termsVersion: 'gemini-terms-v1' },
+        { projectId: 'nexedu-project-b', model: 'gemini-3.5-flash-lite', termsVersion: 'gemini-terms-v1' },
+      ]);
+    expect(new Set(operatorCandidates.map(profile => profile.profileVersion)).size).toBe(1);
+    expect(registry.getCapabilityCandidates('companion-text', true).map(profile => profile.projectId))
+      .toEqual(['nexedu-project-a', 'nexedu-project-b']);
+    expect(new Set(registry.getCapabilityCandidates('companion-text', true).map(profile => profile.profileVersion)).size).toBe(1);
+    const policy = loadAiPolicy({
+      NODE_ENV: 'development', CACHE_REDIS_URL: 'redis://127.0.0.1:6379',
+      NEXEDU_GEMINI_PROJECTS_JSON: JSON.stringify(projects), GEMINI_API_KEY: 'not-a-real-key-a', GEMINI_API_KEY_2: 'not-a-real-key-b',
+      NEXEDU_COMPANION_ENABLED: 'true', NEXEDU_COMPANION_PROVIDER: 'gemini',
+      NEXEDU_COMPANION_APPROVED_POLICY: AI_POLICY.companion.approvalVersion,
+      NEXEDU_COMPANION_PROVIDER_OPERATION_APPROVED: 'true', NEXEDU_COMPANION_GEMINI_PROJECT_ID: 'nexedu-project-b',
+    }, true);
+    expect(policy.companion.profileVersion).toBe(policy.capabilityCandidates['companion-text'][0]?.profileVersion);
+  });
+
+  it('keeps capability model routes fixed and does not expose provider credentials in profile output', () => {
+    const policy = loadAiPolicy(configuredEnv(), true);
+    expect(policy.profiles.find(profile => profile.capability === 'creator-metadata')).toMatchObject({ model: 'gemini-3.5-flash-lite', enabled: true });
+    expect(policy.profiles.find(profile => profile.capability === 'creator-metadata-titles')).toMatchObject({ model: 'gemini-3.1-flash-lite', enabled: true });
+    expect(policy.profiles.find(profile => profile.capability === 'operator-decision')).toMatchObject({ model: 'gemini-3.5-flash-lite', enabled: true });
+    expect(policy.profiles.find(profile => profile.capability === 'companion-text')).toMatchObject({ model: 'gemini-3.5-flash-lite', enabled: false });
+    expect(policy.profiles.find(profile => profile.capability === 'draft-assistance')).toMatchObject({ provider: 'disabled', enabled: false, model: null });
+  });
+
+  it('resolves the approved companion route to its AI-owned profile', () => {
+    const env = { ...configuredEnv(), NEXEDU_COMPANION_ENABLED: 'true', NEXEDU_COMPANION_PROVIDER: 'gemini',
+      NEXEDU_COMPANION_APPROVED_POLICY: AI_POLICY.companion.approvalVersion, NEXEDU_COMPANION_PROVIDER_OPERATION_APPROVED: 'true' };
+    const profile = loadAiPolicy(env, true).profiles.find(candidate => candidate.capability === 'companion-text');
+    expect(profile).toMatchObject({ capability: 'companion-text', model: 'gemini-3.5-flash-lite', configured: true, enabled: true });
+  });
+
+  it('honors an explicit provider dispatch kill switch across capabilities and Agent flags', () => {
+    const env = { ...configuredEnv(), AI_PROVIDER_DISPATCH_ENABLED: 'false',
+      NEXEDU_COMPANION_ENABLED: 'true', NEXEDU_COMPANION_PROVIDER: 'gemini',
+      NEXEDU_COMPANION_APPROVED_POLICY: AI_POLICY.companion.approvalVersion,
+      NEXEDU_COMPANION_PROVIDER_OPERATION_APPROVED: 'true' };
+    const policy = loadAiPolicy(env, true);
+
+    expect(policy.profiles.every((profile) => !profile.enabled)).toBe(true);
+    expect(policy.operator.providerEnabled).toBe(false);
+    expect(policy.companion).toMatchObject({ enabled: false, providerEnabled: false, mode: 'OFF' });
+  });
+
+  it('defaults provider dispatch off outside development while retaining approved development defaults', () => {
+    const policy = loadAiPolicy({ ...configuredEnv(), NODE_ENV: 'production', CAREER_AI_ENABLED: 'true' }, true);
+
+    expect(policy.profiles.every((profile) => !profile.enabled)).toBe(true);
+    expect(policy.operator.providerEnabled).toBe(false);
+    expect(policy.companion.enabled).toBe(false);
+  });
+
+  it('publishes a safe capability profile without the provider key or project identifier', () => {
+    const env = configuredEnv();
+    const profile = loadAiPolicy(env, true).profiles.find((candidate) => candidate.capability === 'creator-metadata')!;
+    const safe = sanitizeCapabilityProfile(profile);
+
+    expect(safe).toMatchObject({ capability: 'creator-metadata', configured: true, enabled: true, model: 'gemini-3.5-flash-lite' });
+    expect(JSON.stringify(safe)).not.toContain('not-a-real-key');
+    expect(JSON.stringify(safe)).not.toContain('nexedu-test');
+  });
+
+  it('fails closed on unapproved operator policy overrides without disabling other approved capabilities', () => {
+    const env = { ...configuredEnv(), NEXEDU_OPERATOR_MODEL: 'gemini-3.5-flash-lite' };
+    const policy = loadAiPolicy(env, true);
+
+    expect(policy.operator.providerEnabled).toBe(false);
+    expect(policy.profiles.find(profile => profile.capability === 'operator-decision')?.enabled).toBe(false);
+    expect(policy.profiles.find(profile => profile.capability === 'creator-metadata')?.enabled).toBe(true);
+  });
+
+  it('routes bounded and composed requirements to their fixed groups, with missing requirements lightweight', () => {
+    const route = (requirements?: Parameters<typeof resolveAgentRouting>[0]) => resolveAgentRouting(requirements);
+
+    expect(route()).toMatchObject({ version: 1, group: 'LIGHTWEIGHT', reason: 'SINGLE_STEP' });
+    expect(route({ version: 1, mode: 'SINGLE_STEP', sourceCount: 1, requiresSynthesis: false,
+      unresolvedReferent: false, reasoning: 'STANDARD' })).toMatchObject({ group: 'LIGHTWEIGHT', reason: 'SINGLE_STEP' });
+    expect(route({ version: 1, mode: 'SINGLE_STEP', sourceCount: 2, requiresSynthesis: true,
+      unresolvedReferent: false, reasoning: 'STANDARD' })).toMatchObject({ group: 'ADVANCED', reason: 'MULTI_SOURCE' });
+    expect(route({ version: 1, mode: 'COMPOSED', sourceCount: 1, requiresSynthesis: false,
+      unresolvedReferent: false, reasoning: 'STANDARD' })).toMatchObject({ group: 'ADVANCED', reason: 'COMPOSED' });
+    expect(route({ version: 1, mode: 'SINGLE_STEP', sourceCount: 0, requiresSynthesis: false,
+      unresolvedReferent: true, reasoning: 'STANDARD' })).toMatchObject({ group: 'ADVANCED', reason: 'ENTITY_RESOLUTION' });
+    expect(route({ version: 1, mode: 'SINGLE_STEP', sourceCount: 0, requiresSynthesis: false,
+      unresolvedReferent: false, reasoning: 'COMPLEX' })).toMatchObject({ group: 'ADVANCED', reason: 'COMPLEX_REASONING' });
+  });
+
+  it('orders qualified Main models across A/B before Secondary and keeps non-pair routes off', () => {
+    const modelLimits = Object.fromEntries(Object.keys(AI_POLICY.geminiModelLimits).map((model) => [model,
+      { rpm: 10, tpm: 100_000, rpd: 100 }])) as Record<string, { rpm: number; tpm: number; rpd: number }>;
+    const agentModelEligibility = Object.fromEntries(Object.keys(AI_POLICY.geminiModelLimits).map((model) => [model, {
+      capabilities: ['COMPANION_INITIAL', 'COMPANION_READ', 'OPERATOR'], state: 'ENABLED',
+      qualificationVersion: 'unit-fixture-v1', bucketId: model,
+    }]));
+    vi.stubEnv('NODE_ENV', 'development');
+    vi.stubEnv('CACHE_REDIS_URL', 'redis://127.0.0.1:6379');
+    vi.stubEnv('NEXEDU_GEMINI_PROJECTS_JSON', JSON.stringify([
+      { projectId: 'project-b', apiKeyEnv: 'GEMINI_API_KEY_2', enabled: true, verified: true, authorized: true, freeTier: true, modelLimits, agentModelEligibility },
+      { projectId: 'project-a', apiKeyEnv: 'GEMINI_API_KEY', enabled: true, verified: true, authorized: true, freeTier: true, modelLimits, agentModelEligibility },
+    ]));
+    vi.stubEnv('GEMINI_API_KEY', 'not-a-real-key-a');
+    vi.stubEnv('GEMINI_API_KEY_2', 'not-a-real-key-b');
+    vi.stubEnv('NEXEDU_COMPANION_ENABLED', 'true');
+    vi.stubEnv('NEXEDU_COMPANION_PROVIDER', 'gemini');
+    vi.stubEnv('NEXEDU_COMPANION_APPROVED_POLICY', AI_POLICY.companion.approvalVersion);
+    vi.stubEnv('NEXEDU_COMPANION_PROVIDER_OPERATION_APPROVED', 'true');
+    vi.stubEnv('NEXEDU_OPERATOR_ENABLED', 'true');
+    vi.stubEnv('NEXEDU_OPERATOR_APPROVED_POLICY', AI_POLICY.operator.approvalVersion);
+    vi.stubEnv('NEXEDU_OPERATOR_PROVIDER_OPERATION_APPROVED', 'true');
+    vi.stubEnv('NEXEDU_AGENT_MODEL_ROUTING_V1_ENABLED', 'true');
+
+    const candidates = new AiProviderRegistry().getCapabilityCandidates('companion-text', true,
+      { decision: resolveAgentRouting({ version: 1, mode: 'SINGLE_STEP', sourceCount: 0, requiresSynthesis: false,
+        unresolvedReferent: false, reasoning: 'STANDARD' }), agentCapability: 'COMPANION_INITIAL', projectStartIndex: 1 });
+
+    const summary = (profiles: typeof candidates) => profiles.map(({ model, projectId, routingGroup, enabled }) => ({ model, projectId, routingGroup, enabled }));
+    expect(summary(candidates)).toEqual([
+      { model: 'gemini-3.5-flash-lite', projectId: 'project-b', routingGroup: 'LIGHTWEIGHT', enabled: true },
+      { model: 'gemini-3.5-flash-lite', projectId: 'project-a', routingGroup: 'LIGHTWEIGHT', enabled: true },
+      { model: 'gemini-3.1-flash-lite', projectId: 'project-b', routingGroup: 'LIGHTWEIGHT', enabled: true },
+      { model: 'gemini-3.1-flash-lite', projectId: 'project-a', routingGroup: 'LIGHTWEIGHT', enabled: true },
+    ]);
+    expect(new Set(candidates.map(profile => profile.profileVersion)).size).toBe(1);
+
+    const advanced = new AiProviderRegistry().getCapabilityCandidates('operator-decision', true,
+      { decision: resolveAgentRouting({ version: 1, mode: 'SINGLE_STEP', sourceCount: 0, requiresSynthesis: false,
+        unresolvedReferent: false, reasoning: 'COMPLEX' }), agentCapability: 'OPERATOR', projectStartIndex: 1 });
+    expect(summary(advanced)).toEqual([
+      { model: 'gemini-3.8-flash', projectId: 'project-b', routingGroup: 'ADVANCED', enabled: true },
+      { model: 'gemini-3.8-flash', projectId: 'project-a', routingGroup: 'ADVANCED', enabled: true },
+      { model: 'gemini-3.6-flash', projectId: 'project-b', routingGroup: 'ADVANCED', enabled: true },
+      { model: 'gemini-3.6-flash', projectId: 'project-a', routingGroup: 'ADVANCED', enabled: true },
+    ]);
+    expect(new Set(advanced.map(profile => profile.profileVersion)).size).toBe(1);
+
+    const strategyCandidates = new AiProviderRegistry().getCapabilityCandidates('companion-text', true);
+    expect(new Set(strategyCandidates.map(profile => profile.model))).toEqual(new Set(Object.keys(AI_POLICY.geminiModelLimits)));
+    expect(strategyCandidates).toHaveLength(8);
+    expect(new Set(strategyCandidates.map(profile => profile.profileVersion)).size).toBe(1);
+    expect(strategyCandidates.every(profile => profile.enabled)).toBe(true);
+    const operatorStrategyCandidates = new AiProviderRegistry().getCapabilityCandidates('operator-decision', true);
+    expect(new Set(operatorStrategyCandidates.map(profile => profile.model))).toEqual(new Set(Object.keys(AI_POLICY.geminiModelLimits)));
+    expect(operatorStrategyCandidates).toHaveLength(8);
+    expect(new Set(operatorStrategyCandidates.map(profile => profile.profileVersion)).size).toBe(1);
+
+    vi.stubEnv('GEMINI_API_KEY_3', 'not-a-real-key-c');
+    vi.stubEnv('NEXEDU_GEMINI_PROJECTS_JSON', JSON.stringify([
+      { projectId: 'project-b', apiKeyEnv: 'GEMINI_API_KEY_2', enabled: true, verified: true, authorized: true, freeTier: true, modelLimits, agentModelEligibility },
+      { projectId: 'project-a', apiKeyEnv: 'GEMINI_API_KEY', enabled: true, verified: true, authorized: true, freeTier: true, modelLimits },
+      { projectId: 'project-c', apiKeyEnv: 'GEMINI_API_KEY_3', enabled: true, verified: true, authorized: true, freeTier: true, modelLimits, agentModelEligibility },
+    ]));
+    const withUnqualifiedProject = new AiProviderRegistry().getCapabilityCandidates('companion-text', true,
+      { decision: resolveAgentRouting({ version: 1, mode: 'SINGLE_STEP', sourceCount: 0, requiresSynthesis: false,
+        unresolvedReferent: false, reasoning: 'STANDARD' }), agentCapability: 'COMPANION_INITIAL', projectStartIndex: 0 });
+    expect(withUnqualifiedProject.every(profile => !profile.enabled && !profile.configured)).toBe(true);
+  });
+
+  it('loads a strict three-model limit map while leaving an unqualified 3.6 pair unavailable', () => {
+    const projects = [{ ...JSON.parse(configuredEnv().NEXEDU_GEMINI_PROJECTS_JSON)[0], modelLimits: {
+      'gemini-3.5-flash-lite': { rpm: 10, tpm: 100_000, rpd: 100 },
+      'gemini-3.1-flash-lite': { rpm: 10, tpm: 100_000, rpd: 100 },
+      'gemini-3.8-flash': { rpm: 10, tpm: 100_000, rpd: 100 },
+    } }];
+    const policy = loadAiPolicy({ ...configuredEnv(), NEXEDU_GEMINI_PROJECTS_JSON: JSON.stringify(projects) }, true);
+    const advanced = new AiProviderRegistry().getCapabilityCandidates('companion-text', true,
+      { decision: resolveAgentRouting({ version: 1, mode: 'SINGLE_STEP', sourceCount: 0, requiresSynthesis: false,
+        unresolvedReferent: false, reasoning: 'COMPLEX' }), agentCapability: 'COMPANION_INITIAL', projectStartIndex: 0 });
+
+    expect(policy.profiles.find(profile => profile.capability === 'creator-metadata')).toMatchObject({ enabled: true, model: 'gemini-3.5-flash-lite' });
+    expect(advanced.find(profile => profile.model === 'gemini-3.6-flash')).toMatchObject({ enabled: false, configured: false, limits: null });
+  });
+
+  it('keeps an A/B model capability pair off when its eligibility matrix differs', () => {
+    const models = Object.keys(AI_POLICY.geminiModelLimits);
+    const modelLimits = Object.fromEntries(models.map(model => [model, { rpm: 10, tpm: 100_000, rpd: 100 }]));
+    const eligibility = Object.fromEntries(models.map(model => [model, { capabilities: ['COMPANION_INITIAL', 'COMPANION_READ', 'OPERATOR'],
+      state: 'ENABLED', qualificationVersion: 'unit-fixture-v1', bucketId: model }]));
+    const secondary = { ...eligibility, 'gemini-3.8-flash': { ...eligibility['gemini-3.8-flash'], capabilities: ['COMPANION_INITIAL', 'COMPANION_READ'] } };
+    const env = { ...configuredEnv(), NEXEDU_AGENT_MODEL_ROUTING_V1_ENABLED: 'true',
+      NEXEDU_GEMINI_PROJECTS_JSON: JSON.stringify([
+        { projectId: 'project-a', apiKeyEnv: 'GEMINI_API_KEY', enabled: true, verified: true, authorized: true, freeTier: true, modelLimits, agentModelEligibility: eligibility },
+        { projectId: 'project-b', apiKeyEnv: 'GEMINI_API_KEY_2', enabled: true, verified: true, authorized: true, freeTier: true, modelLimits, agentModelEligibility: secondary },
+      ]), GEMINI_API_KEY_2: 'not-a-real-key-b' };
+    for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
+    const routing = { decision: resolveAgentRouting({ version: 1, mode: 'SINGLE_STEP', sourceCount: 0,
+      requiresSynthesis: false, unresolvedReferent: false, reasoning: 'COMPLEX' }), agentCapability: 'OPERATOR' as const, projectStartIndex: 0 };
+    const candidates = new AiProviderRegistry().getCapabilityCandidates('operator-decision', true, routing);
+
+    expect(candidates.filter(profile => profile.model === 'gemini-3.8-flash').map(profile => profile.enabled)).toEqual([false, false]);
+    expect(candidates.filter(profile => profile.model === 'gemini-3.6-flash').map(profile => profile.enabled)).toEqual([true, true]);
+  });
+
+  it('keeps QUALIFICATION_ONLY off normal routing and enables only its live run, actor, project, model, and version pair', () => {
+    const runId = 'b3a09166-ae65-4ea3-9278-768e0ca091e4';
+    const qualificationVersion = 'wr3-fixture-v1';
+    const modelLimits = Object.fromEntries(Object.keys(AI_POLICY.geminiModelLimits).map((model) => [model,
+      { rpm: 10, tpm: 100_000, rpd: 100 }])) as Record<string, { rpm: number; tpm: number; rpd: number }>;
+    const env = {
+      ...configuredEnv(), NEXEDU_AGENT_MODEL_ROUTING_V1_ENABLED: 'true',
+      NEXEDU_AGENT_ROUTING_QUALIFICATION_RUN_ID: runId,
+      NEXEDU_AGENT_ROUTING_QUALIFICATION_VERSION: qualificationVersion,
+      NEXEDU_AGENT_ROUTING_QUALIFICATION_ACTORS: 'learner-1',
+      NEXEDU_AGENT_ROUTING_QUALIFICATION_EXPIRES_AT: '2099-01-01T00:00:00.000Z',
+      NEXEDU_AGENT_ROUTING_QUALIFICATION_MODEL: 'gemini-3.6-flash',
+      NEXEDU_AGENT_ROUTING_QUALIFICATION_PROJECT_ID: 'project-a',
+      NEXEDU_COMPANION_ENABLED: 'true', NEXEDU_COMPANION_PROVIDER: 'gemini',
+      NEXEDU_COMPANION_APPROVED_POLICY: AI_POLICY.companion.approvalVersion,
+      NEXEDU_COMPANION_PROVIDER_OPERATION_APPROVED: 'true',
+      NEXEDU_GEMINI_PROJECTS_JSON: JSON.stringify(['project-a', 'project-b'].map((projectId, index) => ({
+        projectId, apiKeyEnv: index ? 'GEMINI_API_KEY_2' : 'GEMINI_API_KEY', enabled: true,
+        verified: true, authorized: true, freeTier: true, modelLimits,
+        agentModelEligibility: { 'gemini-3.6-flash': { capabilities: ['COMPANION_INITIAL'], state: 'QUALIFICATION_ONLY',
+          qualificationVersion, bucketId: 'gemini-3.6-flash' } },
+      }))),
+    };
+    vi.stubEnv('NODE_ENV', env.NODE_ENV!);
+    vi.stubEnv('CACHE_REDIS_URL', env.CACHE_REDIS_URL!);
+    vi.stubEnv('NEXEDU_GEMINI_PROJECTS_JSON', env.NEXEDU_GEMINI_PROJECTS_JSON);
+    vi.stubEnv('GEMINI_API_KEY', 'not-a-real-key');
+    vi.stubEnv('GEMINI_API_KEY_2', 'not-a-real-key-b');
+    for (const [key, value] of Object.entries(env)) if (key.startsWith('NEXEDU_')) vi.stubEnv(key, value ?? '');
+    const registry = new AiProviderRegistry();
+    const routing = { decision: resolveAgentRouting({ version: 1 as const, mode: 'SINGLE_STEP' as const, sourceCount: 0,
+      requiresSynthesis: false, unresolvedReferent: false, reasoning: 'COMPLEX' as const }), agentCapability: 'COMPANION_INITIAL' as const,
+      projectStartIndex: 0 };
+
+    const ordinary = registry.getCapabilityCandidates('companion-text', true, routing);
+    expect(ordinary.some(profile => profile.model === 'gemini-3.6-flash')).toBe(false);
+
+    const qualification = registry.getCapabilityCandidates('companion-text', true,
+      { ...routing, projectStartIndex: 1, qualificationRunId: runId, qualificationActorId: 'learner-1' } as any);
+    expect(qualification.map(({ model, projectId, eligibilityState, qualificationVersion, enabled }) =>
+      ({ model, projectId, eligibilityState, qualificationVersion, enabled }))).toEqual([{
+      model: 'gemini-3.6-flash', projectId: 'project-a', eligibilityState: 'QUALIFICATION_ONLY', qualificationVersion, enabled: true,
+    }]);
+
+    const wrongActor = registry.getCapabilityCandidates('companion-text', true,
+      { ...routing, qualificationRunId: runId, qualificationActorId: 'learner-2' } as any);
+    expect(wrongActor).toEqual([]);
+    vi.stubEnv('NEXEDU_AGENT_ROUTING_QUALIFICATION_EXPIRES_AT', '2000-01-01T00:00:00.000Z');
+    const expiredRun = registry.getCapabilityCandidates('companion-text', true,
+      { ...routing, qualificationRunId: runId, qualificationActorId: 'learner-1' } as any);
+    expect(expiredRun).toEqual([]);
+  });
+});

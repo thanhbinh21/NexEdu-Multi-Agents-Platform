@@ -16,6 +16,7 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('operator budget data
   let prisma: PrismaService;
   let budget: OperatorBudgetService;
   let taskId: string | undefined;
+  let parallelTaskId: string | undefined;
   let secondTaskId: string | undefined;
   let actorDay: Date;
   let lease: { taskId: string; ownerId: string; leaseToken: number; workerSlot: number } | undefined;
@@ -30,7 +31,8 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('operator budget data
 
   afterAll(async () => {
     if (!prisma) return;
-    const attempts = taskId ? await prisma.learningOperatorUsageAttempt.findMany({ where: { taskId } }) : [];
+    const taskIds = [taskId, parallelTaskId, secondTaskId].filter((id): id is string => Boolean(id));
+    const attempts = taskIds.length ? await prisma.learningOperatorUsageAttempt.findMany({ where: { taskId: { in: taskIds } } }) : [];
     const reserved = attempts.filter(attempt => ['PENDING', 'UNKNOWN'].includes(attempt.status))
       .reduce((sum, attempt) => sum + attempt.reservedUsdMicros, 0n);
     const actual = attempts.reduce((sum, attempt) => sum + (attempt.actualUsdMicros ?? 0n), 0n);
@@ -42,34 +44,51 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('operator budget data
     if (actor && (reserved || actual)) await prisma.learningOperatorDailyUsage.update({ where: { id: actor.id }, data: {
       reservedUsdMicros: { decrement: reserved }, actualUsdMicros: { decrement: actual },
     } });
-    if (taskId || secondTaskId) await prisma.learningOperatorTask.deleteMany({ where: { id: { in: [taskId, secondTaskId].filter((id): id is string => Boolean(id)) } } });
+    if (taskIds.length) await prisma.learningOperatorTask.deleteMany({ where: { id: { in: taskIds } } });
     if (actor && reserved === 0n && actual === 0n) await prisma.learningOperatorDailyUsage.delete({ where: { id: actor.id } });
     await prisma.$disconnect();
   });
 
   it('reserves parallel calls under the task cap and settles each exactly once', async () => {
     const occupiedSlots = new Set((await prisma.learningOperatorTask.findMany({ where: { workerSlot: { not: null } }, select: { workerSlot: true } })).map(task => task.workerSlot));
-    const workerSlot = [1, 2].find(slot => !occupiedSlots.has(slot));
-    expect(workerSlot, 'a free worker slot is required for the mandatory database accounting case').toBeDefined();
-    if (!workerSlot) throw new Error('No free worker slot for database accounting test');
-    const now = new Date();
-    const task = await prisma.learningOperatorTask.create({ data: {
-      id: randomUUID(), ownerId, requestId: randomUUID(), requestHash: 'budget-fixture', kind: 'GOAL_TO_SKILLS',
-      status: 'RUNNING', profileVersion: testConfig.profileVersion, consentVersion: testConfig.profileVersion,
-      manifestVersion: 'budget-manifest-v1', policyVersion: 'budget-policy-v1', workerSlot,
-      leaseToken: 1, decisionCount: 1, leaseUntil: new Date(now.getTime() + 30_000), heartbeatAt: now, segmentStartedAt: now,
-      expiresAt: new Date(now.getTime() + 86_400_000), workingExpiresAt: new Date(now.getTime() + 604_800_000),
-      metadataExpiresAt: new Date(now.getTime() + 2_592_000_000),
-    } });
+    const freeSlots = [1, 2].filter(slot => !occupiedSlots.has(slot));
+    expect(freeSlots, 'two free worker slots are required for parallel task accounting').toHaveLength(2);
+    if (freeSlots.length !== 2) throw new Error('No two free worker slots for database accounting test');
+    const createTask = (workerSlot: number, requestHash: string) => {
+      const now = new Date();
+      return prisma.learningOperatorTask.create({ data: {
+        id: randomUUID(), ownerId, requestId: randomUUID(), requestHash, kind: 'GOAL_TO_SKILLS',
+        status: 'RUNNING', profileVersion: testConfig.profileVersion, consentVersion: testConfig.profileVersion,
+        manifestVersion: 'budget-manifest-v1', policyVersion: 'budget-policy-v1', workerSlot,
+        leaseToken: 1, decisionCount: 1, leaseUntil: new Date(now.getTime() + 30_000), heartbeatAt: now, segmentStartedAt: now,
+        expiresAt: new Date(now.getTime() + 86_400_000), workingExpiresAt: new Date(now.getTime() + 604_800_000),
+        metadataExpiresAt: new Date(now.getTime() + 2_592_000_000),
+      } });
+    };
+    const task = await createTask(freeSlots[0]!, 'budget-fixture');
     taskId = task.id;
-    lease = { taskId: task.id, ownerId, leaseToken: task.leaseToken, workerSlot };
+    lease = { taskId: task.id, ownerId, leaseToken: task.leaseToken, workerSlot: freeSlots[0]! };
+    const parallelTask = await createTask(freeSlots[1]!, 'budget-parallel-fixture');
+    parallelTaskId = parallelTask.id;
+    const parallelLease = { taskId: parallelTask.id, ownerId, leaseToken: parallelTask.leaseToken, workerSlot: freeSlots[1]! };
     const requestIds = [randomUUID(), randomUUID(), randomUUID()];
-    const reservations = await Promise.allSettled(requestIds.map(requestId => budget.reserveAttempt(lease!, requestId)));
+    const reservations = await Promise.allSettled([
+      budget.reserveAttempt(lease, requestIds[0]!),
+      budget.reserveAttempt(parallelLease, requestIds[1]!),
+      budget.reserveAttempt(lease, requestIds[2]!),
+    ]);
     expect(reservations.filter(result => result.status === 'fulfilled')).toHaveLength(2);
-    expect(reservations.filter(result => result.status === 'rejected')).toHaveLength(1);
-    const attempts = reservations.flatMap(result => result.status === 'fulfilled' ? [result.value] : []);
+    const rejected = reservations.filter(result => result.status === 'rejected');
+    expect(rejected).toHaveLength(1);
+    expect(rejected).toMatchObject([{ status: 'rejected', reason: { code: 'BUSY' } }]);
+    const fulfilled = reservations.flatMap(result => result.status === 'fulfilled' ? [result.value] : []);
+    const taskAttempt = fulfilled.find(attempt => attempt.taskId === task.id)!;
+    const parallelAttempt = fulfilled.find(attempt => attempt.taskId === parallelTask.id)!;
+    expect(taskAttempt).toBeDefined();
+    expect(parallelAttempt).toBeDefined();
+    const attempts = [taskAttempt, parallelAttempt];
     expect(attempts.every(attempt => attempt.shouldDispatch)).toBe(true);
-    const local = attempts[0]!;
+    const local = taskAttempt;
     expect(await budget.settleAttempt(local.id, { inputTokens: 0, outputTokens: 0 }, 'NOT_DISPATCHED')).toBe('SETTLED');
     expect(await prisma.learningOperatorUsageAttempt.findUniqueOrThrow({ where: { id: local.id } }))
       .toMatchObject({ status: 'SETTLED', outcome: 'NOT_DISPATCHED', actualUsdMicros: 0n });
@@ -83,23 +102,17 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('operator budget data
     expect(await budget.settleAttempt(attempts[1]!.id, { inputTokens: 12_000, outputTokens: 2_000 })).toBe('UNKNOWN');
     expect(await budget.settleAttempt(attempts[1]!.id, { inputTokens: 0, outputTokens: 0 }, 'NOT_DISPATCHED')).toBe('UNKNOWN');
     await prisma.learningOperatorUsageAttempt.update({ where: { id: attempts[1]!.id }, data: { status: 'PENDING', deadlineAt: new Date(0) } });
-    await new OperatorTaskService(prisma, { ...technicalPolicy([ownerId]), enabled: false, metadataTtlMs: 0 }).cleanupExpired();
+    await new OperatorTaskService(prisma, { ...technicalPolicy([ownerId]), enabled: false, metadataTtlMs: 0 }).cleanupExpired(new Date(), 100, [ownerId]);
     expect(await prisma.learningOperatorUsageAttempt.findUniqueOrThrow({ where: { id: attempts[1]!.id } }))
       .toMatchObject({ status: 'UNKNOWN', reservedUsdMicros: actualCost, outcome: 'DISPATCH_DEADLINE_EXPIRED' });
-    await expect(budget.reserveAttempt({ ...lease, taskId: task.id }, randomUUID()))
+    await expect(budget.reserveAttempt(parallelLease, randomUUID()))
       .rejects.toMatchObject({ code: 'UNKNOWN_OUTCOME' });
     await prisma.learningOperatorTask.update({ where: { id: task.id }, data: { status: 'PARTIAL', workerSlot: null, leaseUntil: null } });
-    const second = await prisma.learningOperatorTask.create({ data: {
-      id: randomUUID(), ownerId, requestId: randomUUID(), requestHash: 'budget-profile-block-fixture', kind: 'GOAL_TO_SKILLS',
-      status: 'RUNNING', profileVersion: testConfig.profileVersion, consentVersion: testConfig.profileVersion,
-      manifestVersion: 'budget-manifest-v1', policyVersion: 'budget-policy-v1', workerSlot,
-      leaseToken: 1, decisionCount: 1, leaseUntil: new Date(now.getTime() + 30_000), heartbeatAt: now, segmentStartedAt: now,
-      expiresAt: new Date(now.getTime() + 86_400_000), workingExpiresAt: new Date(now.getTime() + 604_800_000),
-      metadataExpiresAt: new Date(now.getTime() + 2_592_000_000),
-    } });
+    const second = await createTask(freeSlots[0]!, 'budget-profile-block-fixture');
     secondTaskId = second.id;
     await expect(budget.reserveAttempt({ ...lease, taskId: second.id }, randomUUID()))
       .rejects.toMatchObject({ code: 'UNAVAILABLE' });
-    expect(await prisma.learningOperatorTask.findUniqueOrThrow({ where: { id: task.id } })).toMatchObject({ reservedUsdMicros: actualCost, actualUsdMicros: actualCost + 1n });
+    expect(await prisma.learningOperatorTask.findUniqueOrThrow({ where: { id: task.id } })).toMatchObject({ reservedUsdMicros: 0n, actualUsdMicros: actualCost + 1n });
+    expect(await prisma.learningOperatorTask.findUniqueOrThrow({ where: { id: parallelTask.id } })).toMatchObject({ reservedUsdMicros: actualCost, actualUsdMicros: 0n });
   }, 60_000);
 });

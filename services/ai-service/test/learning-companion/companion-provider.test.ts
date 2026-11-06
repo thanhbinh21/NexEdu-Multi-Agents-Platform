@@ -1,7 +1,12 @@
-import { describe, expect, it, vi } from 'vitest';
-import type { AiCapabilityRequest } from '@lms/types';
-import { AiProviderRegistry } from '../../src/ai/provider-registry.js';
-import { AiCompanionProvider, deriveCompanionCapabilityRequestId } from '../../src/learning-companion/ai-companion.provider.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { COMPANION_BOUNDS, companionGenerationResultSchema, companionReadDecisionInputV1Schema, type AiCapabilityRequest } from '@lms/types';
+import { AiCapabilityError } from '../../src/capabilities/ai-capability.service.js';
+import { AiProviderRegistry } from '../../src/infrastructure/llm/provider-registry.js';
+import { AiCompanionProvider, companionAdvancedRequestArgsSchema, deriveCompanionCapabilityRequestId, deriveCompanionReadRequestId } from '../../src/learning-companion/providers/ai-companion.provider.js';
+import { deriveAgentRoutingRequirements, resolveAgentRouting } from '../../src/agent-core/policies/ai-policy.js';
+import { normalizeCompanionReadProviderAnswer } from '../../src/agent-core/tools/capability-definitions.js';
+
+afterEach(() => vi.unstubAllEnvs());
 
 const request: AiCapabilityRequest = {
   requestId: '80ca9a0c-3f03-4e08-aea8-ece79f82ab10',
@@ -13,12 +18,354 @@ const request: AiCapabilityRequest = {
   consent: { termsVersion: 'terms-v1', profileVersion: 'profile-v1', accepted: true },
   input: { approvedProfile: { id: 'companion', version: 'profile-v1' }, query: 'Thêm Docker vào My Roadmap', messages: [], passages: [], retrievalReason: 'NO_MATCH',
     actionOptions: { ownedRoadmaps: [{ roadmapId: '5748d044-4b56-41c4-b057-63e92dde44ac', title: 'Backend Developer', status: 'ACTIVE', revision: 4 }],
-      publicSkills: [{ skillRoadmapId: 'skill.docker', title: 'Docker', status: 'PREVIEW' }] } },
+      publicSkills: [{ skillRoadmapId: 'skill.docker', title: 'Docker', status: 'PREVIEW' }],
+      publicRoadmaps: [{ roadmapId: 'roadmap.backend', title: 'Backend Developer', status: 'SUPPORTED' }] } },
   options: { maxOutputTokens: 1000 },
   deadlineAt: '2026-10-31T00:00:00.000Z',
 };
 
 describe('Companion Gemini tool routing', () => {
+  it('attaches only the server run id for an allowlisted verified actor', async () => {
+    vi.stubEnv('NODE_ENV', 'development');
+    vi.stubEnv('NEXEDU_AGENT_ROUTING_QUALIFICATION_RUN_ID', 'b3a09166-ae65-4ea3-9278-768e0ca091e4');
+    vi.stubEnv('NEXEDU_AGENT_ROUTING_QUALIFICATION_VERSION', 'wr3-fixture-v1');
+    vi.stubEnv('NEXEDU_AGENT_ROUTING_QUALIFICATION_ACTORS', 'learner-1');
+    vi.stubEnv('NEXEDU_AGENT_ROUTING_QUALIFICATION_EXPIRES_AT', '2099-01-01T00:00:00.000Z');
+    vi.stubEnv('NEXEDU_AGENT_ROUTING_QUALIFICATION_MODEL', 'gemini-3.6-flash');
+    vi.stubEnv('NEXEDU_AGENT_ROUTING_QUALIFICATION_PROJECT_ID', 'project-a');
+    const profile = { enabled: false, profileVersion: 'profile-v1', termsVersion: 'terms-v1', maxOutputTokens: 1000, agentRoutingEnabled: true };
+    const captured: unknown[] = [];
+    const assertCapabilityAvailable = vi.fn();
+    const provider = new AiCompanionProvider({
+      getCapabilityProfile: async () => profile,
+      getCapabilityRequest: async () => { throw new AiCapabilityError('NOT_FOUND'); },
+      assertCapabilityAvailable,
+      submitCapability: async (_caller: string, value: unknown) => {
+        captured.push(value);
+        throw new AiCapabilityError('UNAVAILABLE');
+      },
+    } as any);
+    const turnId = '528253b1-4717-4ff3-b460-bf21c3f58a22';
+    const deadlineAt = new Date(Date.now() + 12_000).toISOString();
+    const context = { actorId: 'learner-1', conversationId: turnId, turnId,
+      requestId: deriveCompanionCapabilityRequestId('learner-1', turnId), turnRevision: 1,
+      traceId: 'trace-companion-1', deadlineAt };
+
+    await expect(provider.generateCompanionAnswer(request.input as any, new AbortController().signal, undefined, context))
+      .rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    expect(assertCapabilityAvailable).not.toHaveBeenCalled();
+    expect((captured[0] as any).routingQualificationV1).toEqual({ version: 1, runId: 'b3a09166-ae65-4ea3-9278-768e0ca091e4' });
+    expect((captured[0] as AiCapabilityRequest).provenance.traceId).toBe('trace-companion-1');
+    expect((captured[0] as AiCapabilityRequest).deadlineAt).toBe(deadlineAt);
+  });
+
+  it('offers REQUEST_ADVANCED only to a v1 Lightweight initial decision', () => {
+    const registry = new AiProviderRegistry();
+    const lightweightRequirements = deriveAgentRoutingRequirements('COMPANION_INITIAL', 'companion.generation.v1', request.input);
+    const lightweight = registry.prepare({ ...request, routingRequirements: lightweightRequirements }, {
+      model: 'gemini-3.5-flash-lite', maxOutputTokens: 1000, maxPromptBytes: 24_000, maxInputTokens: 12_000,
+    } as any);
+    const body = JSON.parse(lightweight.generationBody);
+    expect(body.toolConfig.functionCallingConfig.allowedFunctionNames).toContain('request_advanced');
+    const declaration = body.tools[0].functionDeclarations.find((item: { name: string }) => item.name === 'request_advanced');
+    expect(declaration.parameters).toEqual({ type: 'object', properties: {
+      reason: { type: 'string', enum: ['MULTI_CONSTRAINT_REASONING'] },
+    }, required: ['reason'] });
+
+    const advancedRequirements = deriveAgentRoutingRequirements('COMPANION_INITIAL', 'companion.generation.v1', request.input, true);
+    const advanced = registry.prepare({ ...request, routingRequirements: advancedRequirements }, {
+      model: 'gemini-3.8-flash', maxOutputTokens: 1000, maxPromptBytes: 24_000, maxInputTokens: 12_000,
+    } as any);
+    expect(JSON.parse(advanced.generationBody).toolConfig.functionCallingConfig.allowedFunctionNames).not.toContain('request_advanced');
+  });
+
+  it('prepares bounded read guidance with only the server-approved read tools', () => {
+    const input = {
+      version: 1 as const, phase: 'DECIDE' as const,
+      generation: { approvedProfile: { id: 'companion', version: 'profile-v1' }, query: 'backend', messages: [], passages: [], retrievalReason: 'NO_MATCH' as const },
+      displayedRefs: [], observations: [], allowedTools: ['search_public_roadmaps' as const],
+    };
+    const readRequest: AiCapabilityRequest = { ...request, inputSchema: 'companion.read.v1', dataPolicy: 'GENERAL', input };
+    const prepared = new AiProviderRegistry().prepare(readRequest, {
+      model: 'gemini-3.5-flash-lite', maxOutputTokens: 1000, maxPromptBytes: 24_000, maxInputTokens: 12_000,
+    } as any);
+    const body = JSON.parse(prepared.generationBody);
+
+    expect(prepared.kind).toBe('COMPANION_READ');
+    expect(body.toolConfig.functionCallingConfig.allowedFunctionNames).toEqual(['read_roadmaps', 'answer_read', 'clarify_read', 'stop_read']);
+    const readDescription = body.tools[0].functionDeclarations.find((declaration: { name: string }) => declaration.name === 'read_roadmaps').description;
+    expect(readDescription).toMatch(/at most one distinct search query across the entire read turn/i);
+    expect(readDescription).toMatch(/cursor continuation of that exact query/i);
+    expect(readDescription).toMatch(/broad keyword search.*omit kind unless the learner explicitly restricts/i);
+    expect(readDescription).toMatch(/request for all or matching roadmaps.*omit kind/i);
+    expect(readDescription).toMatch(/detail read.*exact .*ID.*already displayed or observed/i);
+    expect(readDescription).toMatch(/comparison.*search once.*exact candidate IDs in later calls/i);
+    const prompt = JSON.parse(body.contents[0].parts[0].text);
+    expect(prompt.allowedTools).toEqual(['search_public_roadmaps']);
+    const refineInput = { ...input, phase: 'REFINE' as const,
+      displayedRefs: [{ kind: 'SKILL_ROADMAP' as const, id: 'roadmap.python' },
+        { kind: 'PUBLIC_ROADMAP' as const, id: 'roadmap.data-engineer' }],
+      allowedTools: ['read_public_roadmap' as const] };
+    const refineRequest: AiCapabilityRequest = { ...request, inputSchema: 'companion.read.v1', dataPolicy: 'GENERAL', input: refineInput };
+    const refineBody = JSON.parse(new AiProviderRegistry().prepare(refineRequest, {
+      model: 'gemini-3.5-flash-lite', maxOutputTokens: 1000, maxPromptBytes: 24_000, maxInputTokens: 12_000,
+    } as any).generationBody);
+    const refineRead = refineBody.tools[0].functionDeclarations.find((declaration: { name: string }) => declaration.name === 'read_roadmaps');
+    expect(refineBody.toolConfig.functionCallingConfig.allowedFunctionNames)
+      .toEqual(['read_roadmaps', 'answer_read', 'clarify_read', 'stop_read']);
+    expect(refineRead.parameters.properties.calls).toMatchObject({ minItems: 1, maxItems: 2 });
+    expect(refineRead.parameters.properties.calls.items.properties).toHaveProperty('read_public_roadmap');
+    expect(refineRead.parameters.properties.calls.items.properties).not.toHaveProperty('search_public_roadmaps');
+    const answerRead = body.tools[0].functionDeclarations.find((declaration: { name: string }) => declaration.name === 'answer_read').parameters;
+    expect(answerRead.properties).toHaveProperty('text');
+    expect(answerRead.properties).toHaveProperty('citationRefs');
+    expect(answerRead.properties).not.toHaveProperty('blocks');
+    expect(answerRead.properties).not.toHaveProperty('answer');
+    const clarifyRead = body.tools[0].functionDeclarations.find((declaration: { name: string }) => declaration.name === 'clarify_read').parameters;
+    expect(clarifyRead.properties.candidateRefs.items.properties.kind.enum)
+      .toEqual(['MY_ROADMAP', 'PUBLIC_ROADMAP', 'SKILL_ROADMAP', 'ITEM']);
+    expect(JSON.stringify(clarifyRead)).not.toContain('anyOf');
+    const stopRead = body.tools[0].functionDeclarations.find((declaration: { name: string }) => declaration.name === 'stop_read').parameters;
+    expect(stopRead.properties.reason.enum).toEqual(['UNAVAILABLE', 'INSUFFICIENT_EVIDENCE', 'POLICY_DENIED']);
+    expect(stopRead).not.toHaveProperty('additionalProperties');
+    const publicCalls = body.tools[0].functionDeclarations[0].parameters.properties.calls;
+    expect(publicCalls).toMatchObject({ minItems: 1, maxItems: 2, items: { properties: {
+      search_public_roadmaps: { type: 'object', properties: { query: { type: 'string', maxLength: 200 },
+        kind: { enum: ['ROLE_BASED', 'SKILL_BASED'] }, limit: { maximum: 20 } } },
+    } } });
+    expect(publicCalls.items).not.toHaveProperty('anyOf');
+    const ownedSearch = new AiProviderRegistry().prepare({ ...readRequest, input: { ...input,
+      allowedTools: ['search_owned_roadmaps'] } }, { model: 'gemini-3.5-flash-lite', maxOutputTokens: 1000,
+      maxPromptBytes: 24_000, maxInputTokens: 12_000 } as any);
+    const ownedCalls = JSON.parse(ownedSearch.generationBody).tools[0].functionDeclarations[0].parameters.properties.calls;
+    expect(ownedCalls.items.properties.search_owned_roadmaps).toMatchObject({ type: 'object', properties: {
+      status: { enum: ['ACTIVE', 'ARCHIVED', 'ALL'] }, itemQuery: { maxLength: 200 },
+    } });
+    expect(ownedCalls.items.properties.search_owned_roadmaps.properties).not.toHaveProperty('kind');
+    expect(ownedCalls.items.properties).not.toHaveProperty('name');
+    expect(ownedCalls).toMatchObject({ minItems: 1, maxItems: 2 });
+
+    const detailRequest = { ...readRequest, input: { ...input, allowedTools: ['read_public_roadmap'] } };
+    const detailPrepared = new AiProviderRegistry().prepare(detailRequest, { model: 'gemini-3.5-flash-lite', maxOutputTokens: 1000,
+      maxPromptBytes: 24_000, maxInputTokens: 12_000 } as any);
+    const detailCall = JSON.parse(detailPrepared.generationBody).tools[0].functionDeclarations[0].parameters.properties.calls.items.properties.read_public_roadmap;
+    expect(detailCall).toMatchObject({ required: ['roadmapId'],
+      properties: { roadmapId: { maxLength: 120 }, cursor: { maxLength: 512 }, limit: { maximum: 20 } } });
+    expect(detailCall.properties.roadmapId).not.toHaveProperty('pattern');
+    expect(detailCall.properties).not.toHaveProperty('itemQuery');
+
+    const synthesis = new AiProviderRegistry().prepare({ ...readRequest, input: { ...input, phase: 'SYNTHESIZE', allowedTools: [] } }, {
+      model: 'gemini-3.5-flash-lite', maxOutputTokens: 1000, maxPromptBytes: 24_000, maxInputTokens: 12_000,
+    } as any);
+    expect(JSON.parse(synthesis.generationBody).toolConfig.functionCallingConfig.allowedFunctionNames)
+      .toEqual(['answer_read', 'clarify_read', 'stop_read']);
+  });
+
+  it('omits detail rows from the bounded synthesis wire prompt while retaining local observations and refs', () => {
+    const displayedRefs = [
+      { kind: 'PUBLIC_ROADMAP' as const, id: 'python-roadmap' },
+      { kind: 'PUBLIC_ROADMAP' as const, id: 'data-engineering-roadmap' },
+    ];
+    const details = displayedRefs.map((ref, roadmapIndex) => ({
+      callId: `00000000-0000-4000-8000-00000000000${roadmapIndex + 1}`,
+      capability: 'read_public_roadmap' as const,
+      version: 1 as const,
+      argsHash: String(roadmapIndex + 1).repeat(64),
+      page: {
+        version: 1 as const,
+        status: 'OK' as const,
+        data: Array.from({ length: 3 }, (_, rowIndex) => ({
+          placementId: `placement-${roadmapIndex}-${rowIndex}`,
+          group: { id: `group-${roadmapIndex}`, title: 'Foundations', order: 0 },
+          itemRef: { kind: 'ITEM' as const, id: `item-${roadmapIndex}-${rowIndex}` },
+          itemTitle: `Topic ${rowIndex + 1}`,
+          itemSummary: `${String.fromCharCode(65 + roadmapIndex)}${rowIndex}`.repeat(2_000),
+          order: rowIndex,
+          importance: 'REQUIRED' as const,
+          relations: [],
+        })),
+        provenance: {
+          owner: 'COURSE' as const,
+          entityRefs: [ref],
+          revisionOrFingerprint: String(roadmapIndex + 3).repeat(64),
+          fetchedAt: '2026-11-05T00:00:00.000Z',
+          exportDisposition: 'GENERAL' as const,
+        },
+        omissions: [],
+        complete: true,
+      },
+    }));
+    const generation = {
+      approvedProfile: { id: 'companion', version: 'profile-v1' },
+      query: 'Compare Python and Data Engineering roadmaps',
+      messages: [],
+      passages: [{
+        refId: '00000000-0000-4000-8000-000000000099',
+        target: { kind: 'ITEM' as const, itemId: 'python.overview' },
+        locator: 'Python roadmap overview',
+        text: 'Python emphasizes language and application foundations.',
+        contentHash: 'f'.repeat(64),
+        retrievedAt: '2026-11-05T00:00:00.000Z',
+        sourceIds: ['python.overview'],
+        access: 'PUBLIC' as const,
+        providerUseEligible: true as const,
+      }],
+      retrievalReason: 'MATCH' as const,
+      readView: {
+        version: 1 as const,
+        searchCapability: 'search_public_roadmaps' as const,
+        queryFingerprint: 'e'.repeat(64),
+        candidates: displayedRefs.map((ref, index) => ({
+          id: ref.id,
+          type: 'PUBLIC_ROADMAP' as const,
+          scope: 'PUBLIC' as const,
+          kind: 'ROLE_BASED' as const,
+          title: index === 0 ? 'Python' : 'Data Engineering',
+          status: 'SUPPORTED' as const,
+          revisionOrFingerprint: index + 1,
+          matchedItems: [],
+        })),
+        complete: true,
+      },
+    };
+    const input = {
+      version: 1 as const,
+      phase: 'SYNTHESIZE' as const,
+      generation,
+      displayedRefs,
+      observations: details,
+      allowedTools: [],
+    };
+    const parsedInput = companionReadDecisionInputV1Schema.safeParse(input);
+    expect(parsedInput.success).toBe(true);
+    expect(Buffer.byteLength(JSON.stringify(input), 'utf8')).toBeGreaterThan(COMPANION_BOUNDS.requestBytes);
+
+    const readRequest: AiCapabilityRequest = { ...request, inputSchema: 'companion.read.v1', dataPolicy: 'GENERAL', input };
+    const prepared = new AiProviderRegistry().prepare(readRequest, {
+      model: 'gemini-3.5-flash-lite', maxOutputTokens: 1000,
+      maxPromptBytes: COMPANION_BOUNDS.requestBytes, maxInputTokens: COMPANION_BOUNDS.inputTokens,
+    } as any);
+    const body = JSON.parse(prepared.generationBody);
+    const prompt = JSON.parse(body.contents[0].parts[0].text);
+
+    expect(prepared.kind).toBe('COMPANION_READ');
+    expect(Math.max(Buffer.byteLength(prepared.countTokensBody), Buffer.byteLength(prepared.generationBody)))
+      .toBeLessThanOrEqual(COMPANION_BOUNDS.requestBytes);
+    expect(prompt.observations).toHaveLength(2);
+    for (const [index, observation] of prompt.observations.entries()) {
+      expect(observation).toMatchObject({
+        callId: details[index]?.callId,
+        capability: 'read_public_roadmap',
+        version: 1,
+        argsHash: details[index]?.argsHash,
+        page: {
+          version: 1,
+          status: 'OK',
+          provenance: details[index]?.page.provenance,
+          omissions: [],
+          complete: true,
+          dataOmitted: true,
+        },
+      });
+      expect(observation.page).not.toHaveProperty('data');
+    }
+    expect(prompt.generation.passages).toEqual(generation.passages);
+    expect(prompt.generation.readView).toEqual(generation.readView);
+    expect(prompt.displayedRefs).toEqual(displayedRefs);
+    expect((readRequest.input as typeof input).observations[0]?.page.data[0]?.itemSummary).toHaveLength(4_000);
+    expect(companionReadDecisionInputV1Schema.safeParse(readRequest.input).success).toBe(true);
+  });
+
+  it('parses a read envelope through the shared decision schema', () => {
+    const input = {
+      version: 1 as const, phase: 'DECIDE' as const,
+      generation: { approvedProfile: { id: 'companion', version: 'profile-v1' }, query: 'backend', messages: [], passages: [], retrievalReason: 'NO_MATCH' as const },
+      displayedRefs: [], observations: [], allowedTools: ['search_public_roadmaps' as const],
+    };
+    const readRequest: AiCapabilityRequest = { ...request, inputSchema: 'companion.read.v1', dataPolicy: 'GENERAL', input };
+    const profile = { model: 'gemini-3.5-flash-lite', projectId: 'fixture-project' } as any;
+    const prepared = new AiProviderRegistry().prepare(readRequest, { ...profile, maxOutputTokens: 1000, maxPromptBytes: 24_000, maxInputTokens: 12_000 });
+    const extracted = new AiProviderRegistry().extract(readRequest, profile, prepared, {
+      responseId: 'response-1', usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 3, totalTokenCount: 13 },
+      candidates: [{ finishReason: 'STOP', content: { parts: [{ functionCall: { name: 'read_roadmaps', args: {
+        calls: [{ search_public_roadmaps: { query: 'backend', limit: 5 } }],
+      } } }] } }],
+    });
+
+    expect(extracted.result.decision).toEqual({ kind: 'READ', calls: [{ name: 'search_public_roadmaps', args: { query: 'backend', limit: 5 } }] });
+    expect(() => new AiProviderRegistry().extract(readRequest, profile, prepared, {
+      responseId: 'response-2', usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 3, totalTokenCount: 13 },
+      candidates: [{ finishReason: 'STOP', content: { parts: [{ functionCall: { name: 'read_roadmaps', args: {
+        calls: [{ search_owned_roadmaps: { query: 'backend', limit: 5 } }],
+      } } }] } }],
+    })).toThrow();
+    expect(() => new AiProviderRegistry().extract(readRequest, profile, prepared, {
+      responseId: 'response-3', usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 3, totalTokenCount: 13 },
+      candidates: [{ finishReason: 'STOP', content: { parts: [{ functionCall: { name: 'read_roadmaps', args: {
+        calls: [{ search_public_roadmaps: { query: 'backend', unexpected: 'must not be dispatched' } }],
+      } } }] } }],
+    })).toThrow();
+  });
+
+  it('uses the central capability admission for Companion and Operator work', async () => {
+    const capabilities = { assertCapabilityAvailable: vi.fn(async () => {}) };
+    const provider = new AiCompanionProvider(capabilities as any);
+
+    await provider.assertAvailableForNewWork('companion-text');
+    await provider.assertAvailableForNewWork('operator-decision');
+
+    expect(capabilities.assertCapabilityAvailable.mock.calls).toEqual([
+      ['companion-text', ['ai:companion:use']], ['operator-decision', ['ai:operator:use']],
+    ]);
+  });
+
+  it.each([
+    ['QUOTA_EXCEEDED', 'LOCAL_QUOTA_DENIED', 429],
+    ['UNAVAILABLE', 'UNAVAILABLE', 503],
+  ])('maps central %s admission to a safe not-dispatched provider error', async (sourceCode, providerCode, statusCode) => {
+    const capabilities = { assertCapabilityAvailable: vi.fn(async () => { throw Object.assign(new Error(sourceCode), { code: sourceCode }); }) };
+
+    await expect(new AiCompanionProvider(capabilities as any).assertAvailableForNewWork('companion-text'))
+      .rejects.toMatchObject({ code: providerCode, httpStatus: statusCode, notDispatched: true });
+  });
+
+  it('marks a central pre-dispatch capacity denial as definitely not sent', async () => {
+    const capabilities = {
+      getCapabilityProfile: vi.fn(async () => ({ enabled: true, profileVersion: 'profile-v1', termsVersion: 'terms-v1',
+        maxOutputTokens: 1000, model: 'gemini-3.5-flash-lite' })),
+      submitCapability: vi.fn(async () => { throw new AiCapabilityError('QUOTA_EXCEEDED'); }),
+    };
+    const turnId = '80ca9a0c-3f03-4e08-aea8-ece79f82ab10';
+
+    await expect(new AiCompanionProvider(capabilities as any).generateCompanionAnswer(request.input as any,
+      new AbortController().signal, undefined, { actorId: 'learner-1', conversationId: 'f395a798-da34-4623-801c-6eca4166183c',
+        turnId, requestId: deriveCompanionCapabilityRequestId('learner-1', turnId), turnRevision: 1 }))
+      .rejects.toMatchObject({ code: 'LOCAL_QUOTA_DENIED', httpStatus: 429, notDispatched: true });
+    expect(capabilities.submitCapability).toHaveBeenCalledOnce();
+  });
+
+  it('replays an existing central request before rejecting a disabled capacity profile', async () => {
+    const capabilities = {
+      getCapabilityProfile: vi.fn(async () => ({ enabled: false, profileVersion: 'profile-v1', termsVersion: 'terms-v1',
+        maxOutputTokens: 1000, model: 'gemini-3.5-flash-lite' })),
+      getCapabilityRequest: vi.fn(async () => ({ requestId: 'existing' })),
+      assertCapabilityAvailable: vi.fn(async () => { throw new AiCapabilityError('QUOTA_EXCEEDED'); }),
+      submitCapability: vi.fn(async () => ({ status: 'SETTLED', usage: { inputTokens: 42, outputTokens: 6 }, result: {
+        functionCall: { name: 'read_my_roadmaps', args: {} }, model: 'gemini-3.5-flash-lite',
+      } })),
+    };
+    const turnId = '80ca9a0c-3f03-4e08-aea8-ece79f82ab10';
+
+    const result = await new AiCompanionProvider(capabilities as any).generateCompanionAnswer(request.input as any,
+      new AbortController().signal, undefined, { actorId: 'learner-1', conversationId: 'f395a798-da34-4623-801c-6eca4166183c',
+        turnId, requestId: deriveCompanionCapabilityRequestId('learner-1', turnId), turnRevision: 1 });
+
+    expect(result.actionDecision).toEqual({ kind: 'READ_MY_ROADMAPS' });
+    expect(capabilities.getCapabilityRequest).toHaveBeenCalledOnce();
+    expect(capabilities.assertCapabilityAvailable).not.toHaveBeenCalled();
+    expect(capabilities.submitCapability).toHaveBeenCalledOnce();
+  });
+
   it('offers distinct answer, personal-read, and roadmap-prepare decisions for natural turns', () => {
     const prepared = new AiProviderRegistry().prepare(request, {
       model: 'gemini-3.5-flash-lite', maxOutputTokens: 1000, maxPromptBytes: 24_000, maxInputTokens: 12_000,
@@ -26,10 +373,43 @@ describe('Companion Gemini tool routing', () => {
     const body = JSON.parse(prepared.generationBody);
 
     expect(body.toolConfig.functionCallingConfig).toEqual({ mode: 'ANY',
-      allowedFunctionNames: ['answer_learning', 'read_my_roadmaps', 'prepare_roadmap'] });
+      allowedFunctionNames: ['answer_learning', 'read_roadmaps', 'read_my_roadmaps', 'prepare_roadmap', 'clarify_intent', 'report_unsupported'] });
     expect(body.tools[0].functionDeclarations.map((declaration: { name: string }) => declaration.name))
-      .toEqual(['answer_learning', 'read_my_roadmaps', 'prepare_roadmap']);
+      .toEqual(['answer_learning', 'read_roadmaps', 'read_my_roadmaps', 'prepare_roadmap', 'clarify_intent', 'report_unsupported']);
+    const readCalls = body.tools[0].functionDeclarations.find((declaration: { name: string }) => declaration.name === 'read_roadmaps')
+      .parameters.properties.calls;
+    expect(readCalls).toMatchObject({ minItems: 1, maxItems: 1 });
+    expect(readCalls.items).not.toHaveProperty('anyOf');
+    expect(readCalls.items).not.toHaveProperty('additionalProperties');
+    const readDeclaration = body.tools[0].functionDeclarations.find((declaration: { name: string }) => declaration.name === 'read_roadmaps');
+    expect(readDeclaration.description).toMatch(/request one read.*initial lookup.*one call.*wait for its result/i);
+    expect(readDeclaration.parameters).not.toHaveProperty('additionalProperties');
+    expect(JSON.stringify(readDeclaration)).not.toContain('"additionalProperties"');
+    expect(body.systemInstruction.parts[0].text).toMatch(/initial roadmap lookup.*call read_roadmaps once.*wait for its result/i);
+    expect(Object.keys(readCalls.items.properties)).toEqual(['search_public_roadmaps', 'read_public_roadmap',
+      'search_owned_roadmaps', 'read_owned_roadmap']);
+    expect(readCalls.items.properties.search_owned_roadmaps.properties).not.toHaveProperty('kind');
+    expect(readCalls.items.properties.search_public_roadmaps.properties.kind.enum).toEqual(['ROLE_BASED', 'SKILL_BASED']);
+    expect(readCalls.items.properties.read_public_roadmap).toMatchObject({ required: ['roadmapId'], properties: {
+      roadmapId: { maxLength: 120 }, cursor: { maxLength: 512 }, limit: { maximum: 20 },
+    } });
+    expect(readCalls.items.properties.read_public_roadmap.properties.roadmapId).not.toHaveProperty('pattern');
+    expect(body.tools[0].functionDeclarations.find((declaration: { name: string }) => declaration.name === 'read_roadmaps')
+      .description).toContain('read_public_roadmap: roadmapId (required)');
+    expect(body.tools[0].functionDeclarations.find((declaration: { name: string }) => declaration.name === 'prepare_roadmap')
+      .parameters.properties.destination.properties.sourceRoadmapId)
+      .toEqual({ type: 'string', enum: ['roadmap.backend'] });
+    expect(JSON.stringify(body)).not.toContain('"format":"uuid"');
     expect(JSON.parse(body.contents[0].parts[0].text).actionOptions).toEqual(request.input.actionOptions);
+  });
+
+  it('normalizes only the shallow grounded answer fields and rejects extra provider fields', () => {
+    const providerAnswer = { text: 'A grounded statement.', citationRefs: ['31111111-1111-4111-8111-111111111111'] };
+    expect(normalizeCompanionReadProviderAnswer(providerAnswer)).toEqual({
+      blocks: [{ text: providerAnswer.text, evidence: 'GROUNDED', citationRefs: providerAnswer.citationRefs }],
+      groundingStatus: 'GROUNDED',
+    });
+    expect(normalizeCompanionReadProviderAnswer({ ...providerAnswer, sourceTitle: 'untrusted' })).toBeUndefined();
   });
 
   it('returns the model-selected personal-read tool as a typed server handoff', async () => {
@@ -49,6 +429,190 @@ describe('Companion Gemini tool routing', () => {
     expect(result.actionDecision).toEqual({ kind: 'READ_MY_ROADMAPS' });
     expect(result.dispatch).toMatchObject({ provider: 'gemini', state: 'SENT' });
     expect(capabilities.submitCapability).toHaveBeenCalledOnce();
+  });
+
+  it('returns initial structured roadmap calls as the first-generation READ decision', async () => {
+    const turnId = '80ca9a0c-3f03-4e08-aea8-ece79f82ab10';
+    const calls = [{ name: 'search_owned_roadmaps', args: { query: 'Backend', itemQuery: 'Docker', status: 'ARCHIVED', limit: 10 } }];
+    const providerCalls = [{ search_owned_roadmaps: calls[0].args }];
+    const capabilities = {
+      getCapabilityProfile: async () => ({ enabled: true, profileVersion: 'profile-v1', termsVersion: 'terms-v1', maxOutputTokens: 1000, model: 'gemini-3.5-flash-lite' }),
+      submitCapability: vi.fn(async () => ({ status: 'SETTLED', usage: { inputTokens: 42, outputTokens: 6 }, result: {
+        functionCall: { name: 'read_roadmaps', args: { calls: providerCalls } }, model: 'gemini-3.5-flash-lite', projectId: 'fixture-project',
+      } })),
+    };
+
+    const result = await new AiCompanionProvider(capabilities as any).generateCompanionAnswer(request.input as any, new AbortController().signal, undefined, {
+      actorId: 'learner-1', conversationId: 'f395a798-da34-4623-801c-6eca4166183c', turnId,
+      requestId: deriveCompanionCapabilityRequestId('learner-1', turnId), turnRevision: 1,
+    });
+
+    expect(result.actionDecision).toEqual({ kind: 'READ', calls });
+    expect(companionGenerationResultSchema.safeParse(result).success).toBe(true);
+    expect(capabilities.submitCapability).toHaveBeenCalledOnce();
+  });
+
+  it('records bounded routing requirements and returns REQUEST_ADVANCED as a strict control result', async () => {
+    const turnId = '80ca9a0c-3f03-4e08-aea8-ece79f82ab10';
+    const capabilities = {
+      getCapabilityProfile: vi.fn(async () => ({ enabled: true, agentRoutingEnabled: true, profileVersion: 'profile-v1',
+        termsVersion: 'terms-v1', maxOutputTokens: 1000, model: 'gemini-3.5-flash-lite' })),
+      submitCapability: vi.fn(async (_caller: string, _routedRequest: unknown) => ({
+        status: 'SETTLED', usage: { inputTokens: 42, outputTokens: 6 }, result: {
+          functionCall: { name: 'request_advanced', args: { reason: 'MULTI_CONSTRAINT_REASONING' } },
+          model: 'gemini-3.5-flash-lite', projectId: 'fixture-project',
+        },
+      })),
+    };
+    const provider = new AiCompanionProvider(capabilities as any);
+    expect(companionAdvancedRequestArgsSchema.safeParse({ reason: 'MULTI_CONSTRAINT_REASONING' }).success).toBe(true);
+    expect(resolveAgentRouting(deriveAgentRoutingRequirements('COMPANION_INITIAL', 'companion.generation.v1', request.input)))
+      .toMatchObject({ group: 'LIGHTWEIGHT' });
+    const result = await provider.generateCompanionAnswer(request.input as any, new AbortController().signal, undefined, {
+      actorId: 'learner-1', conversationId: 'f395a798-da34-4623-801c-6eca4166183c', turnId,
+      requestId: deriveCompanionCapabilityRequestId('learner-1', turnId), turnRevision: 1,
+    });
+
+    expect(result).toMatchObject({ kind: 'REQUEST_ADVANCED', reason: 'MULTI_CONSTRAINT_REASONING',
+      usage: { inputTokens: 42, outputTokens: 6 }, dispatch: { provider: 'gemini', state: 'SENT' } });
+    const submitted = capabilities.submitCapability.mock.calls[0]?.[1] as AiCapabilityRequest;
+    expect(submitted.routingRequirements).toEqual(deriveAgentRoutingRequirements('COMPANION_INITIAL', 'companion.generation.v1', submitted.input));
+  });
+
+  it('rejects extra fields in the REQUEST_ADVANCED tool arguments', async () => {
+    const turnId = '80ca9a0c-3f03-4e08-aea8-ece79f82ab10';
+    const capabilities = {
+      getCapabilityProfile: async () => ({ enabled: true, agentRoutingEnabled: true, profileVersion: 'profile-v1',
+        termsVersion: 'terms-v1', maxOutputTokens: 1000, model: 'gemini-3.5-flash-lite' }),
+      submitCapability: async () => ({ status: 'SETTLED', usage: { inputTokens: 42, outputTokens: 6 }, result: {
+        functionCall: { name: 'request_advanced', args: { reason: 'MULTI_CONSTRAINT_REASONING', note: 'ignored fields are rejected' } },
+        model: 'gemini-3.5-flash-lite', projectId: 'fixture-project',
+      } }),
+    };
+
+    await expect(new AiCompanionProvider(capabilities as any).generateCompanionAnswer(request.input as any,
+      new AbortController().signal, undefined, { actorId: 'learner-1', conversationId: 'f395a798-da34-4623-801c-6eca4166183c',
+        turnId, requestId: deriveCompanionCapabilityRequestId('learner-1', turnId), turnRevision: 1 }))
+      .rejects.toMatchObject({ code: 'PROVIDER_RESPONSE_INVALID' });
+  });
+
+  it('continues to decode a stored flattened read call', async () => {
+    const turnId = '80ca9a0c-3f03-4e08-aea8-ece79f82ab10';
+    const capabilities = {
+      getCapabilityProfile: async () => ({ enabled: true, profileVersion: 'profile-v1', termsVersion: 'terms-v1', maxOutputTokens: 1000, model: 'gemini-3.5-flash-lite' }),
+      submitCapability: vi.fn(async () => ({ status: 'SETTLED', usage: { inputTokens: 42, outputTokens: 6 }, result: {
+        functionCall: { name: 'read_roadmaps', args: { calls: [{ name: 'search_owned_roadmaps', query: 'Backend' }] } },
+        model: 'gemini-3.5-flash-lite', projectId: 'fixture-project',
+      } })),
+    };
+
+    const result = await new AiCompanionProvider(capabilities as any).generateCompanionAnswer(request.input as any,
+      new AbortController().signal, undefined, { actorId: 'learner-1', conversationId: 'f395a798-da34-4623-801c-6eca4166183c',
+        turnId, requestId: deriveCompanionCapabilityRequestId('learner-1', turnId), turnRevision: 1 } );
+
+    expect(result.actionDecision).toEqual({ kind: 'READ', calls: [{ name: 'search_owned_roadmaps', args: {
+      query: 'Backend', status: 'ACTIVE', limit: 10,
+    } }] });
+  });
+
+  it('continues to reject a legacy owned read call with a public-only kind field', async () => {
+    const turnId = '80ca9a0c-3f03-4e08-aea8-ece79f82ab10';
+    const capabilities = {
+      getCapabilityProfile: async () => ({ enabled: true, profileVersion: 'profile-v1', termsVersion: 'terms-v1', maxOutputTokens: 1000, model: 'gemini-3.5-flash-lite' }),
+      submitCapability: vi.fn(async () => ({ status: 'SETTLED', usage: { inputTokens: 42, outputTokens: 6 }, result: {
+        functionCall: { name: 'read_roadmaps', args: { calls: [{ name: 'search_owned_roadmaps', kind: 'SKILL_BASED', query: 'Docker' }] } },
+        model: 'gemini-3.5-flash-lite', projectId: 'fixture-project',
+      } })),
+    };
+
+    await expect(new AiCompanionProvider(capabilities as any).generateCompanionAnswer(request.input as any,
+      new AbortController().signal, undefined, { actorId: 'learner-1', conversationId: 'f395a798-da34-4623-801c-6eca4166183c',
+        turnId, requestId: deriveCompanionCapabilityRequestId('learner-1', turnId), turnRevision: 1 }))
+      .rejects.toMatchObject({ code: 'PROVIDER_RESPONSE_INVALID' });
+    expect(capabilities.submitCapability).toHaveBeenCalledOnce();
+  });
+
+  it('consumes the validated decision stored by the capability registry', async () => {
+    const turnId = '80ca9a0c-3f03-4e08-aea8-ece79f82ab10';
+    const input = {
+      version: 1 as const, phase: 'DECIDE' as const,
+      generation: { approvedProfile: { id: 'companion.default', version: 'profile-v1' }, query: 'Java',
+        messages: [], passages: [], retrievalReason: 'NO_MATCH' as const },
+      displayedRefs: [], observations: [], allowedTools: ['search_public_roadmaps' as const],
+    };
+    const decision = { kind: 'READ' as const, calls: [{ name: 'search_public_roadmaps' as const, args: { query: 'Java', limit: 8 } }] };
+    const capabilities = {
+      getCapabilityProfile: async () => ({ enabled: true, agentRoutingEnabled: true, profileVersion: 'profile-v1', termsVersion: 'terms-v1', maxOutputTokens: 1000, model: 'gemini-3.5-flash-lite' }),
+      submitCapability: vi.fn(async (_caller: string, _routedRequest: unknown) => ({ status: 'SETTLED', usage: { inputTokens: 42, outputTokens: 6 }, result: {
+        decision, model: 'gemini-3.5-flash-lite', projectId: 'fixture-project',
+      } })),
+    };
+
+    const result = await new AiCompanionProvider(capabilities as any).generateReadDecision(input, new AbortController().signal, {
+      actorId: 'learner-1', conversationId: 'f395a798-da34-4623-801c-6eca4166183c', turnId,
+      requestId: deriveCompanionReadRequestId('learner-1', turnId, 'DECIDE'), turnRevision: 1, generation: 1, dataPolicy: 'GENERAL',
+    });
+
+    expect(result.decision).toEqual(decision);
+    expect(result.dispatch).toMatchObject({ provider: 'gemini', state: 'SENT' });
+    expect(capabilities.submitCapability).toHaveBeenCalledOnce();
+    const submitted = capabilities.submitCapability.mock.calls[0]?.[1] as AiCapabilityRequest;
+    expect(submitted.routingRequirements).toEqual(deriveAgentRoutingRequirements('COMPANION_READ', 'companion.read.v1', submitted.input));
+  });
+
+  it.each([
+    [{ search_public_roadmaps: { itemQuery: 'Docker', limit: 10 } }],
+    [
+      { search_public_roadmaps: { query: 'Java', limit: 10 } },
+      { search_owned_roadmaps: { query: 'Backend', limit: 10 } },
+      { read_public_roadmap: { roadmapId: 'roadmap.backend', limit: 10 } },
+    ],
+  ])('rejects invalid or over-budget initial read calls before a server handoff', async (calls) => {
+    const turnId = '80ca9a0c-3f03-4e08-aea8-ece79f82ab10';
+    const capabilities = {
+      getCapabilityProfile: async () => ({ enabled: true, profileVersion: 'profile-v1', termsVersion: 'terms-v1', maxOutputTokens: 1000, model: 'gemini-3.5-flash-lite' }),
+      submitCapability: vi.fn(async () => ({ status: 'SETTLED', usage: { inputTokens: 42, outputTokens: 6 }, result: {
+        functionCall: { name: 'read_roadmaps', args: { calls } }, model: 'gemini-3.5-flash-lite', projectId: 'fixture-project',
+      } })),
+    };
+
+    await expect(new AiCompanionProvider(capabilities as any).generateCompanionAnswer(request.input as any,
+      new AbortController().signal, undefined, { actorId: 'learner-1', conversationId: 'f395a798-da34-4623-801c-6eca4166183c',
+        turnId, requestId: deriveCompanionCapabilityRequestId('learner-1', turnId), turnRevision: 1 }))
+      .rejects.toMatchObject({ code: 'PROVIDER_RESPONSE_INVALID' });
+    expect(capabilities.submitCapability).toHaveBeenCalledOnce();
+  });
+
+  it('keeps a failed Companion request uncertain unless the central GENERATE journal proves NOT_SENT', async () => {
+    const turnId = '80ca9a0c-3f03-4e08-aea8-ece79f82ab10';
+    const capabilities = {
+      getCapabilityProfile: async () => ({ enabled: true, profileVersion: 'profile-v1', termsVersion: 'terms-v1', maxOutputTokens: 1000 }),
+      submitCapability: async () => ({ status: 'FAILED', reason: 'INVALID_INPUT' }),
+      getUsageProjection: async () => ({ attemptIds: ['attempt-1'], reservedUsdMicros: '0', actualUsdMicros: '0', generateDispatchState: 'UNKNOWN' }),
+    };
+
+    await expect(new AiCompanionProvider(capabilities as any).generateCompanionAnswer(request.input as any, new AbortController().signal, undefined, {
+      actorId: 'learner-1', conversationId: 'f395a798-da34-4623-801c-6eca4166183c', turnId,
+      requestId: deriveCompanionCapabilityRequestId('learner-1', turnId), turnRevision: 1,
+    })).rejects.toMatchObject({ code: 'UNAVAILABLE', notDispatched: false });
+  });
+
+  it('uses the shared run certainty before falling back to the legacy usage lookup', async () => {
+    const turnId = '80ca9a0c-3f03-4e08-aea8-ece79f82ab10';
+    const capabilities = {
+      getCapabilityProfile: async () => ({ enabled: true, profileVersion: 'profile-v1', termsVersion: 'terms-v1', maxOutputTokens: 1000 }),
+      submitCapability: async () => ({ status: 'FAILED', reason: 'INVALID_INPUT', harness: {
+        version: 1, runId: '80ca9a0c-3f03-4e08-aea8-ece79f82ab10', requestId: '80ca9a0c-3f03-4e08-aea8-ece79f82ab10',
+        phase: 'PROVIDER', state: 'FAILED', availability: 'UNAVAILABLE', dispatchCertainty: 'NOT_SENT', resultStatus: 'FAILED',
+      } }),
+      getUsageProjection: vi.fn(async () => ({ attemptIds: [], reservedUsdMicros: '0', actualUsdMicros: '0', generateDispatchState: 'UNKNOWN' })),
+    };
+
+    await expect(new AiCompanionProvider(capabilities as any).generateCompanionAnswer(request.input as any,
+      new AbortController().signal, undefined, { actorId: 'learner-1', conversationId: 'f395a798-da34-4623-801c-6eca4166183c',
+        turnId, requestId: deriveCompanionCapabilityRequestId('learner-1', turnId), turnRevision: 1 }))
+      .rejects.toMatchObject({ code: 'UNAVAILABLE', notDispatched: true });
+    expect(capabilities.getUsageProjection).not.toHaveBeenCalled();
   });
 
   it('turns the model’s exact Docker append choice into a typed proposal without invoking an owner write', async () => {
@@ -110,5 +674,86 @@ describe('Companion Gemini tool routing', () => {
       actorId: 'learner-1', conversationId: 'f395a798-da34-4623-801c-6eca4166183c', turnId,
       requestId: deriveCompanionCapabilityRequestId('learner-1', turnId), turnRevision: 1,
     })).rejects.toMatchObject({ code: 'PROVIDER_RESPONSE_INVALID' });
+  });
+
+  it('WP1: parses public CLONE proposal tool choice matching available public roadmaps', async () => {
+    const turnId = '80ca9a0c-3f03-4e08-aea8-ece79f82ab10';
+    const input = {
+      approvedProfile: { id: 'companion', version: 'profile-v1' },
+      query: 'Lưu lộ trình Backend này vào My Roadmap',
+      messages: [],
+      passages: [],
+      retrievalReason: 'NO_MATCH' as const,
+      actionOptions: {
+        ownedRoadmaps: [],
+        publicSkills: [],
+        publicRoadmaps: [{ roadmapId: 'roadmap.backend', title: 'Backend Developer', status: 'SUPPORTED' as const }],
+      },
+    };
+    const capabilities = {
+      getCapabilityProfile: async () => ({ enabled: true, profileVersion: 'profile-v1', termsVersion: 'terms-v1', maxOutputTokens: 1000, model: 'gemini-3.5-flash-lite' }),
+      submitCapability: vi.fn(async () => ({ status: 'SETTLED', usage: { inputTokens: 50, outputTokens: 8 }, result: {
+        functionCall: { name: 'prepare_roadmap', args: { destination: { kind: 'CLONE', sourceRoadmapId: 'roadmap.backend' } } },
+        model: 'gemini-3.5-flash-lite', projectId: 'fixture-project',
+      } })),
+    };
+    const provider = new AiCompanionProvider(capabilities as any);
+
+    const result = await provider.generateCompanionAnswer(input, new AbortController().signal, undefined, {
+      actorId: 'learner-1', conversationId: 'f395a798-da34-4623-801c-6eca4166183c', turnId,
+      requestId: deriveCompanionCapabilityRequestId('learner-1', turnId), turnRevision: 1,
+    });
+
+    expect(result.actionDecision).toEqual({ kind: 'PREPARE_ROADMAP', destination: { kind: 'CLONE', sourceRoadmapId: 'roadmap.backend' } });
+    expect(result.answer.blocks[0]?.text).toContain('sao chép lộ trình này');
+  });
+
+  it('WP1: parses clarify_intent tool call as typed CLARIFY decision without performing write', async () => {
+    const turnId = '80ca9a0c-3f03-4e08-aea8-ece79f82ab10';
+    const capabilities = {
+      getCapabilityProfile: async () => ({ enabled: true, profileVersion: 'profile-v1', termsVersion: 'terms-v1', maxOutputTokens: 1000, model: 'gemini-3.5-flash-lite' }),
+      submitCapability: vi.fn(async () => ({ status: 'SETTLED', usage: { inputTokens: 40, outputTokens: 15 }, result: {
+        functionCall: { name: 'clarify_intent', args: { operation: 'APPEND', message: 'Bạn muốn thêm vào lộ trình Backend hay Data?' } },
+        model: 'gemini-3.5-flash-lite', projectId: 'fixture-project',
+      } })),
+    };
+    const provider = new AiCompanionProvider(capabilities as any);
+
+    const result = await provider.generateCompanionAnswer(request.input as any, new AbortController().signal, undefined, {
+      actorId: 'learner-1', conversationId: 'f395a798-da34-4623-801c-6eca4166183c', turnId,
+      requestId: deriveCompanionCapabilityRequestId('learner-1', turnId), turnRevision: 1,
+    });
+
+    expect(result.actionDecision).toEqual({
+      kind: 'CLARIFY',
+      operation: 'APPEND',
+      unresolvedFields: ['target'],
+      message: 'Bạn muốn thêm vào lộ trình Backend hay Data?',
+    });
+    expect(result.answer.blocks[0]?.text).toBe('Bạn muốn thêm vào lộ trình Backend hay Data?');
+  });
+
+  it('WP1: parses report_unsupported tool call as typed UNSUPPORTED decision for update/remove requests', async () => {
+    const turnId = '80ca9a0c-3f03-4e08-aea8-ece79f82ab10';
+    const capabilities = {
+      getCapabilityProfile: async () => ({ enabled: true, profileVersion: 'profile-v1', termsVersion: 'terms-v1', maxOutputTokens: 1000, model: 'gemini-3.5-flash-lite' }),
+      submitCapability: vi.fn(async () => ({ status: 'SETTLED', usage: { inputTokens: 40, outputTokens: 15 }, result: {
+        functionCall: { name: 'report_unsupported', args: { attemptedOperation: 'UPDATE', message: 'Trợ lý AI chưa hỗ trợ đổi tên lộ trình.' } },
+        model: 'gemini-3.5-flash-lite', projectId: 'fixture-project',
+      } })),
+    };
+    const provider = new AiCompanionProvider(capabilities as any);
+
+    const result = await provider.generateCompanionAnswer(request.input as any, new AbortController().signal, undefined, {
+      actorId: 'learner-1', conversationId: 'f395a798-da34-4623-801c-6eca4166183c', turnId,
+      requestId: deriveCompanionCapabilityRequestId('learner-1', turnId), turnRevision: 1,
+    });
+
+    expect(result.actionDecision).toEqual({
+      kind: 'UNSUPPORTED',
+      attemptedOperation: 'UPDATE',
+      message: 'Trợ lý AI chưa hỗ trợ đổi tên lộ trình.',
+    });
+    expect(result.answer.blocks[0]?.text).toBe('Trợ lý AI chưa hỗ trợ đổi tên lộ trình.');
   });
 });

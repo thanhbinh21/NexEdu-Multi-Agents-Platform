@@ -16,6 +16,17 @@ export type OperatorCapabilities = {
 
 export type OperatorPendingCommand = { path: string; body: Record<string, unknown> };
 
+export function canRebindExistingRoadmapAction(recovery: {
+  phase: string;
+  recoveryAvailable: boolean;
+  taskId?: string;
+  expectedRevision?: number;
+  operatorConsent?: unknown;
+} | null | undefined): boolean {
+  return recovery?.phase === 'PREPARED' && recovery.recoveryAvailable && isOperatorTaskId(recovery.taskId)
+    && recovery.expectedRevision === undefined && !recovery.operatorConsent;
+}
+
 export function isOperatorAuthContextChanged(response: { code: number; data: unknown | null }) {
   return response.code === 401 || response.code === 409 && response.data === null;
 }
@@ -47,13 +58,35 @@ export function isOperatorTaskActive(task: OperatorTaskView) {
   return !['COMPLETED', 'PARTIAL', 'FAILED', 'CANCELLED', 'EXPIRED'].includes(task.status);
 }
 
+function operatorPendingActionMatchesTask(task: OperatorTaskView) {
+  const action = task.pendingAction;
+  if (!action) return true;
+  const append = task.proposal?.append;
+  const edit = task.proposal?.edit;
+  const target = edit ?? append;
+  return action.lane === 'OPERATOR' && action.operation === (edit ? edit.operation.kind : append ? 'APPEND' : 'CREATE')
+    && action.taskId === task.taskId && action.taskRevision === task.revision
+    && action.operationId === task.proposal?.operationId && action.proposalRevision === task.proposal?.revision
+    && action.recipeHash === task.proposal?.recipeHash && action.effectiveHash === task.proposal?.effectiveHash
+    && (target ? action.planId === target.planId && action.expectedRevision === target.revision : !action.planId && !action.expectedRevision);
+}
+
 export function operatorTaskNeedsRecovery(task: OperatorTaskView) {
+  if (task.harness?.state === 'UNKNOWN' || task.pendingAction?.state === 'UNKNOWN' || !operatorPendingActionMatchesTask(task)) return true;
   if (task.outcome && 'kind' in task.outcome && typeof task.outcome.kind === 'string') {
     return ['UNKNOWN', 'APPLIED_UNVERIFIED', 'INTEGRITY_FAILURE'].includes(task.outcome.kind);
   }
   if (task.outcome && 'status' in task.outcome && task.outcome.status === 'APPLIED_UNVERIFIED') return true;
-  if (task.outcome && 'reason' in task.outcome && typeof task.outcome.reason === 'string') return false;
+  if (task.outcome && 'reason' in task.outcome && typeof task.outcome.reason === 'string') {
+    return ['UNKNOWN_OUTCOME', 'NO_EFFECT_FENCED'].includes(task.outcome.reason);
+  }
+  if (task.outcome && 'reason' in task.outcome && ['UNAVAILABLE', 'QUOTA_EXCEEDED'].includes(String(task.outcome.reason))) return false;
   return ['COMPLETED', 'PARTIAL'].includes(task.status);
+}
+
+export function operatorVisibleStatus(task: OperatorTaskView): OperatorTaskView['status'] | 'UNKNOWN' {
+  return task.harness?.state === 'UNKNOWN' || task.pendingAction?.state === 'UNKNOWN'
+    || !operatorPendingActionMatchesTask(task) ? 'UNKNOWN' : task.status;
 }
 
 export function operatorAutoPollDelay(task: OperatorTaskView | null, attempt: number, failedReads = 0) {
@@ -72,12 +105,13 @@ export function operatorCommandRejectionMessage(code: number, data: unknown): st
   const messages: Record<string, string> = {
     STALE_TASK: 'Yêu cầu đã thay đổi. Trạng thái mới đang được tải để bạn kiểm tra trước khi tiếp tục.',
     STALE_PROPOSAL: 'Đề xuất đã thay đổi. Trạng thái mới đang được tải để bạn kiểm tra hoặc cập nhật bản xem trước.',
-    OUTSIDE_SCOPE: 'Yêu cầu nằm ngoài phạm vi Skill được hỗ trợ. Hãy chỉnh mục tiêu hoặc lựa chọn Skill rồi cập nhật bản xem trước.',
+    OUTSIDE_SCOPE: 'Thao tác nằm ngoài phạm vi đã chọn. Hãy kiểm tra lại lộ trình và nội dung cần thay đổi trước khi chuẩn bị bản xem trước mới.',
     NO_MATCHING_SKILL: 'Chưa tìm thấy Skill công khai phù hợp. Hãy diễn đạt mục tiêu cụ thể hơn hoặc thử một chủ đề công nghệ khác.',
-    UNSUPPORTED_COVERAGE: 'NexEdu chưa thể chuẩn bị lộ trình cho Skill này. Hãy thử một Skill công khai khác hoặc thử lại sau.',
+    UNSUPPORTED_COVERAGE: 'Chưa thể chuẩn bị bản xem trước cho nội dung này. Hãy chọn phạm vi hẹp hơn hoặc tiếp tục quản lý My Roadmap thủ công.',
     ALREADY_PRESENT: 'Skill này đã có trong My Roadmap nên không có thay đổi nào được lưu. Bạn có thể chọn Skill khác.',
     INVALID_INPUT: 'Thông tin gửi lên chưa hợp lệ. Hãy chỉnh mục tiêu hoặc đề xuất rồi thử lại.',
     QUOTA_EXCEEDED: 'Yêu cầu đã chạm giới hạn xử lý. Chưa có xác nhận thành công; hãy kiểm tra trạng thái trước khi tiếp tục.',
+    CAPACITY_UNAVAILABLE: 'AI đang tạm thời chưa khả dụng. Bạn có thể quay lại sau để tiếp tục yêu cầu này.',
     PROVIDER_RATE_LIMITED: 'Yêu cầu đang tạm giới hạn. Hãy kiểm tra trạng thái rồi thử lại sau.',
     BUSY: 'Hệ thống đang bận và chưa nhận thao tác này. Hãy kiểm tra trạng thái rồi thử lại sau.',
     UNAVAILABLE: 'NexEdu chưa thể hoàn tất yêu cầu và chưa xác nhận thao tác. Hãy kiểm tra trạng thái rồi thử lại sau.',
@@ -85,6 +119,11 @@ export function operatorCommandRejectionMessage(code: number, data: unknown): st
     EXPIRED: 'Yêu cầu đã hết hạn. Hãy kiểm tra trạng thái rồi bắt đầu yêu cầu mới nếu cần.',
   };
   return messages[reason] ?? 'Máy chủ đã từ chối thao tác. Chưa có xác nhận thành công; hãy kiểm tra trạng thái trước khi tiếp tục.';
+}
+
+export function operatorCommandErrorMessage(code: number, data: unknown): string {
+  return operatorCommandRejectionMessage(code, data)
+    ?? 'Chưa xác định được kết quả thao tác. Yêu cầu vẫn được giữ; hãy kiểm tra trạng thái trước khi tiếp tục.';
 }
 
 export function operatorTraceSummary(trace: OperatorTaskView['toolTrace'][number]) {
@@ -106,12 +145,20 @@ export function operatorCommandHasTask(data: OperatorTaskView | { taskId: string
 
 export function canConfirmOperatorTask(task: OperatorTaskView | null, allowApply: boolean) {
   const append = task?.proposal?.append;
+  const edit = task?.proposal?.edit;
+  const editReady = task?.kind === 'EDIT_OWNED_ROADMAP'
+    ? !!edit && !edit.operation.noOp && !!edit.planId && !!edit.title
+      && edit.status === 'ACTIVE' && Number.isSafeInteger(edit.revision) && edit.revision > 0
+    : !edit;
+  const action = task?.pendingAction;
   const appendReady = !append || (task?.kind === 'GOAL_TO_SKILLS'
     && !!append.planId && !!append.title && Number.isSafeInteger(append.revision) && append.revision > 0
     && !!append.skillRoadmapId && !!append.skillTitle && Array.isArray(append.addedItems) && append.addedItems.length > 0
     && append.addedItems.every(item => !!item.itemId && !!item.title && !!item.groupTitle)
     && Number.isSafeInteger(append.skippedExistingCount) && append.skippedExistingCount >= 0);
-  return allowApply && !!task && appendReady && task.status === 'WAITING_CONFIRMATION' && task.proposal?.operationStatus === 'DRAFT'
+  const actionMatches = !!task && operatorPendingActionMatchesTask(task) && (!action || action.state === 'WAITING_CONFIRMATION')
+    && task.harness?.state !== 'UNKNOWN';
+  return allowApply && !!task && editReady && appendReady && actionMatches && task.status === 'WAITING_CONFIRMATION' && task.proposal?.operationStatus === 'DRAFT'
     && !!task.proposal.recipeHash && !!task.proposal.effectiveHash;
 }
 
@@ -120,8 +167,12 @@ export function canSendOperatorFeedback(task: OperatorTaskView | null) {
 }
 
 export function canResumeOperatorTask(task: OperatorTaskView | null) {
-  return !!task && task.status === 'PARTIAL' && !task.proposal
-    && task.outcome && 'reason' in task.outcome && task.outcome.reason === 'UNAVAILABLE';
+  if (task?.harness?.state === 'UNKNOWN' || task?.pendingAction?.state === 'UNKNOWN'
+    || task && !operatorPendingActionMatchesTask(task)) return false;
+  if (!task || task.status !== 'PARTIAL' || !task.outcome || !('reason' in task.outcome)) return false;
+  const reason = task.outcome.reason;
+  if (reason === 'NO_EFFECT_FENCED') return task.proposal?.operationStatus === 'CONFIRMED';
+  return typeof reason === 'string' && !task.proposal && ['UNAVAILABLE', 'CAPACITY_UNAVAILABLE'].includes(reason);
 }
 
 export function operatorConfirmationBody(task: OperatorTaskView, requestId: string) {

@@ -34,6 +34,14 @@ function setup() {
 }
 
 describe('OperatorTools', () => {
+  it('refuses Agent edit tools in the legacy Skills-only runner', async () => {
+    const { tools, ctx, owner, sources } = setup();
+    expect(await tools.execute(ctx, { kind: 'tool', name: 'prepare_rename_title', args: {
+      planId: '11111111-1111-4111-8111-111111111111', expectedRevision: 1, title: 'Java Backend',
+    } })).toMatchObject({ status: 'denied', reason: 'OUTSIDE_SCOPE' });
+    expect(owner.prepareSkillsCreate).not.toHaveBeenCalled();
+    expect(sources.getPublicRoadmapCatalog).not.toHaveBeenCalled();
+  });
   it('discovers a newly published Rust roadmap without changing task configuration', async () => {
     const { tools, ctx, owner, setSnapshot } = setup();
     owner.prepareSkillsCreate.mockImplementation(async (_actor: string, input: any, catalog: any) => prepareSkillsCreate(catalog, input) as any);

@@ -3,6 +3,7 @@
 import { loginSchema, registerSchema, newPasswordSchema, type LoginInput, type RegisterInput } from '@/lib/schemas/auth.schema';
 import { callApi } from '@/lib/server/api-client';
 import { normalizeReturnIntent } from '@/lib/return-intent';
+import { mapAuthErrorReason, mapUiErrorMessage } from '@/lib/ui-notification';
 import { googleOAuthPkceCookieName, type AuthSecurityHistory, type AuthSessionList, type AuthSessionRevocation } from '@lms/types';
 import {
   assertSameOriginRequest,
@@ -194,7 +195,12 @@ export async function loginAction(data: LoginInput): Promise<AuthResponse> {
     const session = normalizeSessionMetadata(result.data?.session);
     if (!response.ok || !result.success || typeof accessToken !== 'string'
       || typeof refreshToken !== 'string' || !session) {
-      return { success: false, code: response.status, message: result.message || 'Tài khoản hoặc mật khẩu không chính xác.' };
+      const fallback = 'Tài khoản hoặc mật khẩu không chính xác.';
+      return {
+        success: false,
+        code: response.status,
+        message: mapAuthErrorReason(result.data?.reason, mapUiErrorMessage(result.message, fallback)),
+      };
     }
     await writeAuthSessionCookies({
       accessToken,

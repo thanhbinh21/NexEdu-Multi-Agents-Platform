@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { creatorSelectorKey } from '@lms/types';
-import type { PersonalPlacementOrigin, PersonalRoadmapDocument, Roadmap, RoadmapCatalogSnapshot } from '@lms/types';
-import { PersonalRoadmapError, personalFingerprint } from './personal-roadmap-command.js';
+import { creatorSelectorKey, validatePersonalRoadmapDocument } from '@lms/types';
+import type { OwnerEditRecipeV1, PersonalPlacementOrigin, PersonalRoadmapDocument, PersonalRoadmapEditPreviewOperationV1, Roadmap, RoadmapCatalogSnapshot } from '@lms/types';
+import { PersonalRoadmapError, personalFingerprint, personalRecord } from './personal-roadmap-command.js';
 
 export function blankPersonalDocument(): PersonalRoadmapDocument {
   return { planNote: '', groups: [{ id: randomUUID(), title: 'Chưa phân nhóm', order: 0 }], placements: [], relations: [], branches: [], choiceSets: [], privateItems: [] };
@@ -13,7 +13,7 @@ export function personalOrigin(roadmap: Roadmap, placementId: string): PersonalP
     itemId: roadmap.placements.find(p => p.id === e.fromPlacementId)!.itemId, reason: e.reason,
   })) };
 }
-export function clonePersonalTemplate(roadmap: Roadmap, selectedChoices: Record<string, string> = {}) {
+export function clonePersonalTemplate(roadmap: Roadmap, selectedChoices: Record<string, string> = {}, identitySeed?: string) {
   if (roadmap.choiceSets.some(choice => choice.required && choice.candidates.length === 0)) {
     throw new PersonalRoadmapError('CHOICE_UNAVAILABLE', 409, 'Lộ trình chưa có nhánh bắt buộc được công bố. Hãy chọn lộ trình khác hoặc quay lại sau.');
   }
@@ -23,7 +23,14 @@ export function clonePersonalTemplate(roadmap: Roadmap, selectedChoices: Record<
   const ids = new Map<string, string>();
   const allocate = (kind: string, id: string) => {
     const key = `${kind}:${id}`;
-    if (!ids.has(key)) ids.set(key, randomUUID());
+    if (!ids.has(key)) {
+      if (!identitySeed) ids.set(key, randomUUID());
+      else {
+        const digest = personalFingerprint({ purpose: 'personal-roadmap-clone-id-v1', identitySeed, kind, id });
+        const variant = ((Number.parseInt(digest[16]!, 16) & 0x3) | 0x8).toString(16);
+        ids.set(key, `${digest.slice(0, 8)}-${digest.slice(8, 12)}-5${digest.slice(13, 16)}-${variant}${digest.slice(17, 20)}-${digest.slice(20, 32)}`);
+      }
+    }
     return ids.get(key)!;
   };
   for (const row of roadmap.groups) allocate('group', row.id);
@@ -137,4 +144,120 @@ export function reconcilePersonalDocument(
     validateNewSelections(previous, next, catalog);
   }
   return next;
+}
+
+export function preparePersonalRoadmapEditV1(document: PersonalRoadmapDocument, rawState: unknown, recipe: OwnerEditRecipeV1, currentTitle = '') {
+  const currentValidation = validatePersonalRoadmapDocument(document);
+  if (currentValidation.errors.length) throw new PersonalRoadmapError('INVALID_GRAPH', 409, 'The owned roadmap has invalid structure');
+  const next = structuredClone(document);
+  if (recipe.mode === 'RENAME_TITLE') return { document: next, learningState: rawState,
+    operation: { kind: 'RENAME_TITLE', noOp: recipe.title === currentTitle, beforeTitle: currentTitle, afterTitle: recipe.title } satisfies PersonalRoadmapEditPreviewOperationV1 };
+  if (recipe.mode === 'REORDER_PLACEMENTS') {
+    const group = next.groups.find(candidate => candidate.id === recipe.groupId);
+    const inGroup = next.placements.filter(placement => placement.groupId === recipe.groupId).sort((left, right) => left.order - right.order);
+    const requested = recipe.placementIdsInOrder;
+    if (!group || !inGroup.length || requested.length !== inGroup.length
+      || new Set(requested).size !== requested.length || requested.some(id => !inGroup.some(placement => placement.id === id))) {
+      throw new PersonalRoadmapError('INVALID_INPUT', 400, 'The requested order must include every placement in one group');
+    }
+    const sorted = [...next.placements].sort((left, right) => left.order - right.order);
+    const groupPositions = sorted.flatMap((placement, index) => placement.groupId === recipe.groupId ? [index] : []);
+    const byId = new Map(inGroup.map(placement => [placement.id, placement]));
+    for (let index = 0; index < groupPositions.length; index++) sorted[groupPositions[index]!] = byId.get(requested[index]!)!;
+    const before = inGroup.map(({ id: placementId, order }) => ({ placementId, order }));
+    next.placements = sorted.map((placement, order) => ({ ...placement, order }));
+    const validation = validatePersonalRoadmapDocument(next);
+    if (validation.errors.length || validation.warnings.some(warning => warning.reason === 'RELATION_REVERSES_ORDER')) {
+      throw new PersonalRoadmapError('UNSUPPORTED_COVERAGE', 409, 'The requested order would make the roadmap structure invalid');
+    }
+    const after = requested.map(placementId => ({ placementId, order: next.placements.find(placement => placement.id === placementId)!.order }));
+    return { document: next, learningState: rawState, operation: { kind: 'REORDER_PLACEMENTS', noOp: before.every((row, index) => row.placementId === requested[index]),
+      groupId: recipe.groupId, before, after } satisfies PersonalRoadmapEditPreviewOperationV1 };
+  }
+
+  const removedIds = new Set(recipe.placementIds);
+  const removed = document.placements.filter(placement => removedIds.has(placement.id)).sort((left, right) => left.order - right.order);
+  if (removed.length !== removedIds.size || removed.some(placement => placement.ref.kind !== 'CANONICAL')) {
+    throw new PersonalRoadmapError('INVALID_REFERENCE', 400, 'Only exact canonical placements in the owned roadmap can be removed');
+  }
+  for (const placement of removed) if (placement.branchId
+    && !document.placements.some(candidate => candidate.branchId === placement.branchId && !removedIds.has(candidate.id))) {
+    throw new PersonalRoadmapError('UNSUPPORTED_COVERAGE', 409, 'Removing the last placement in a branch is not supported');
+  }
+
+  const removedRelations = document.relations.filter(relation => removedIds.has(relation.fromPlacementId) || removedIds.has(relation.toPlacementId));
+  const removedChoiceCandidates = removed.flatMap(placement => {
+    if (!placement.choiceMembership) return [];
+    const choice = document.choiceSets.find(candidate => candidate.id === placement.choiceMembership!.choiceSetId);
+    const candidate = choice?.candidates.find(row => row.id === placement.choiceMembership!.candidateId);
+    return candidate?.kind === 'ITEM' && candidate.placementId === placement.id
+      ? [{ choiceSetId: choice!.id, candidateId: candidate.id }] : [];
+  });
+  const archivedResourceSelections = (document.resourceSelections ?? []).filter(selection => removedIds.has(selection.placementId))
+    .map(({ id: selectionId, placementId, resourceId }) => ({ selectionId, placementId, resourceId }));
+  const beforeOrders = new Map(document.placements.map(placement => [placement.id, placement.order]));
+  next.placements = document.placements.filter(placement => !removedIds.has(placement.id)).sort((left, right) => left.order - right.order)
+    .map((placement, order) => ({ ...placement, order }));
+  next.relations = document.relations.filter(relation => !removedIds.has(relation.fromPlacementId) && !removedIds.has(relation.toPlacementId));
+  next.choiceSets = document.choiceSets.map(choice => ({ ...choice, candidates: choice.candidates.filter(candidate =>
+    !removedChoiceCandidates.some(removedCandidate => removedCandidate.choiceSetId === choice.id && removedCandidate.candidateId === candidate.id)) }));
+  if (document.resourceSelections) next.resourceSelections = document.resourceSelections.filter(selection => !removedIds.has(selection.placementId));
+  const validation = validatePersonalRoadmapDocument(next);
+  if (validation.errors.length) throw new PersonalRoadmapError('UNSUPPORTED_COVERAGE', 409, 'Removing these placements would make the roadmap structure invalid');
+
+  const sourceState = personalRecord(rawState) ? rawState : {};
+  const originalNotes = personalRecord(sourceState.notes) ? sourceState.notes : {};
+  const sourceCursor = typeof sourceState.cursorPlacementId === 'string' ? sourceState.cursorPlacementId : null;
+  const sourceSelectedChoices = personalRecord(sourceState.selectedChoices) ? sourceState.selectedChoices : {};
+  const sourceSkippedPlacements = Array.isArray(sourceState.skippedPlacementIds)
+    ? sourceState.skippedPlacementIds.filter((id): id is string => typeof id === 'string') : [];
+  const selectedChoicesWillBeFiltered = Object.entries(sourceSelectedChoices).filter(([choiceSetId, candidateId]) =>
+    removedChoiceCandidates.some(removedCandidate => removedCandidate.choiceSetId === choiceSetId && removedCandidate.candidateId === candidateId)).length;
+  const skippedPlacementsWillBeFiltered = sourceSkippedPlacements.filter(id => removedIds.has(id)).length;
+  const cursorWillBeFiltered = sourceCursor !== null && removedIds.has(sourceCursor);
+  const state = {
+    ...sourceState,
+    cursorPlacementId: cursorWillBeFiltered ? null : sourceCursor,
+    selectedChoices: Object.fromEntries(Object.entries(sourceSelectedChoices).filter(([choiceSetId, candidateId]) =>
+      !removedChoiceCandidates.some(removedCandidate => removedCandidate.choiceSetId === choiceSetId && removedCandidate.candidateId === candidateId))),
+    skippedPlacementIds: sourceSkippedPlacements.filter(id => !removedIds.has(id)),
+    notes: personalRecord(sourceState.notes) ? { ...sourceState.notes } : {},
+    privateStatuses: personalRecord(sourceState.privateStatuses) ? sourceState.privateStatuses : {},
+  };
+  let learningState: unknown = rawState;
+  let stateChanged = cursorWillBeFiltered || selectedChoicesWillBeFiltered > 0 || skippedPlacementsWillBeFiltered > 0;
+  let contextNotesRetained = 0;
+  for (const placement of removed) {
+    const context = placement.context.trim();
+    if (!context || context === placement.id) continue;
+    contextNotesRetained++;
+    const existingValue = state.notes[placement.id] || '';
+    if (typeof existingValue !== 'string') throw new PersonalRoadmapError('INVALID_GRAPH', 409, 'The saved learning context is invalid');
+    const existing = existingValue;
+    if (existing.includes(context)) continue;
+    const combined = existing ? `${existing}\n\n[Ghi chú bối cảnh]: ${context}` : context;
+    if (typeof combined !== 'string' || combined.length > 5000) throw new PersonalRoadmapError('NOTE_TOO_LONG', 409, 'A retained placement note exceeds the allowed length');
+    state.notes[placement.id] = combined;
+    stateChanged = true;
+  }
+  if (stateChanged) {
+    if (new TextEncoder().encode(JSON.stringify(state)).byteLength > 250_000) throw new PersonalRoadmapError('DOCUMENT_TOO_LARGE', 413, 'The retained learning context exceeds the allowed size');
+    learningState = state;
+  }
+  const orderChanges = next.placements.flatMap(placement => {
+    const beforeOrder = beforeOrders.get(placement.id)!;
+    return beforeOrder === placement.order ? [] : [{ placementId: placement.id, beforeOrder, afterOrder: placement.order }];
+  });
+  const operation: PersonalRoadmapEditPreviewOperationV1 = {
+    kind: 'REMOVE_PLACEMENTS', noOp: false,
+    removedPlacements: removed.map(placement => ({ placementId: placement.id, itemId: placement.ref.kind === 'CANONICAL' ? placement.ref.itemId : '',
+      groupId: placement.groupId, order: placement.order, importance: placement.importance, contextLength: placement.context.trim().length })),
+    removedRelations: removedRelations.map(({ id, type, fromPlacementId, toPlacementId }) => ({ id, type, fromPlacementId, toPlacementId })),
+    removedChoiceCandidates, archivedResourceSelections, orderChanges,
+    learningRetention: { contextNotesRetained, existingNotesRetained: removed.filter(placement => typeof originalNotes[placement.id] === 'string').length,
+      cursorWillBeFiltered,
+      skippedPlacementsWillBeFiltered,
+      selectedChoicesWillBeFiltered, globalCanonicalProgressPreserved: true },
+  };
+  return { document: next, learningState, operation };
 }

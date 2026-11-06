@@ -3,22 +3,35 @@ import {
   operatorDecisionSchema,
   operatorExecutionModeSchema,
   operatorOperationStatusSchema,
+  ownerDispatchResolutionSchema,
   operatorReasonClaimSchema,
   operatorTaskKindSchema,
   operatorTaskStatusSchema,
+  aiPendingActionV1Schema,
+  aiHarnessObservationSchema,
+  aiHarnessProjectionSchema,
+  aiHarnessReasonSchema,
   ownerPreparedProposalSchema,
   validatePersonalRoadmapDocument,
   type OperatorTaskMessage,
   type OperatorTaskOutcome,
   type OperatorTaskView,
+  type AiPendingActionV1,
+  type AiHarnessProjection,
   type PersonalRoadmapDocument,
 } from '@lms/types';
 import type { LearningOperatorOperation, LearningOperatorTask } from '../generated/prisma/index.js';
 import { legacyOperatorTaskMessages, maskOperatorGoal, operatorError } from './operator-task.service.js';
-import { compactOperatorCheckpoint } from '../providers/operator-provider-protocol.js';
+import { compactOperatorCheckpoint } from '../agent-core/tools/operator-provider-protocol.js';
 
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+export function projectPendingAction(input: unknown): AiPendingActionV1 {
+  const parsed = aiPendingActionV1Schema.safeParse(input);
+  if (!parsed.success) throw operatorError('INTEGRITY_FAILURE', 500);
+  return parsed.data;
 }
 
 function databaseEnum<T extends string>(schema: z.ZodType<T>, value: unknown): T {
@@ -27,27 +40,41 @@ function databaseEnum<T extends string>(schema: z.ZodType<T>, value: unknown): T
   return parsed.data;
 }
 
+function safeOutcomeReason(value: unknown, kind?: string): string {
+  if (typeof value !== 'string') return 'UNAVAILABLE';
+  const parsed = aiHarnessReasonSchema.safeParse(value);
+  if (parsed.success) return parsed.data;
+  if (value === 'LOCAL_QUOTA_DENIED' || value === 'PROVIDER_RATE_LIMITED') return 'QUOTA_EXCEEDED';
+  if (value === 'OWNER_READBACK_VERIFIED' && ['COMPLETE', 'APPLIED_THEN_CHANGED', 'APPLIED_THEN_LEARNING_CHANGED'].includes(kind ?? '')) {
+    return value;
+  }
+  if (['READBACK_MISMATCH', 'RECEIPT_MISMATCH', 'RECOVERY_EVIDENCE_INVALID'].includes(value)) return 'INTEGRITY_FAILURE';
+  return 'UNAVAILABLE';
+}
+
 function safeOutcome(value: unknown): OperatorTaskOutcome | undefined {
   if (!record(value)) return undefined;
+  const resolution = ownerDispatchResolutionSchema.safeParse(value);
+  if (resolution.success && resolution.data.kind === 'NO_EFFECT_FENCED') return { reason: 'NO_EFFECT_FENCED' };
   if (value.status === 'APPLIED_UNVERIFIED') {
     return { status: 'APPLIED_UNVERIFIED', ...(typeof value.planId === 'string' ? { planId: value.planId } : {}) };
   }
   if (typeof value.kind !== 'string' || typeof value.reason !== 'string') {
-    return typeof value.reason === 'string' ? { reason: value.reason } : undefined;
+    return typeof value.reason === 'string' ? { reason: safeOutcomeReason(value.reason) } : undefined;
   }
   if (value.kind === 'COMPLETE' && typeof value.planId === 'string' && Number.isSafeInteger(value.committedRevision) && Number.isSafeInteger(value.currentRevision)) {
-    return { kind: 'COMPLETE', reason: value.reason, planId: value.planId, committedRevision: value.committedRevision as number, currentRevision: value.currentRevision as number };
+    return { kind: 'COMPLETE', reason: safeOutcomeReason(value.reason, value.kind), planId: value.planId, committedRevision: value.committedRevision as number, currentRevision: value.currentRevision as number };
   }
   if (value.kind === 'APPLIED_THEN_CHANGED' || value.kind === 'APPLIED_THEN_LEARNING_CHANGED') {
     return {
-      kind: value.kind, reason: value.reason, ...(typeof value.planId === 'string' ? { planId: value.planId } : {}),
+      kind: value.kind, reason: safeOutcomeReason(value.reason, value.kind), ...(typeof value.planId === 'string' ? { planId: value.planId } : {}),
       ...(Number.isSafeInteger(value.committedRevision) ? { committedRevision: value.committedRevision as number } : {}),
       ...(Number.isSafeInteger(value.currentRevision) ? { currentRevision: value.currentRevision as number } : {}),
     };
   }
   if (value.kind === 'APPLIED_UNVERIFIED' || value.kind === 'UNKNOWN' || value.kind === 'INTEGRITY_FAILURE') {
     return {
-      kind: value.kind, reason: value.reason, ...(typeof value.planId === 'string' ? { planId: value.planId } : {}),
+      kind: value.kind, reason: safeOutcomeReason(value.reason, value.kind), ...(typeof value.planId === 'string' ? { planId: value.planId } : {}),
       ...(Number.isSafeInteger(value.committedRevision) ? { committedRevision: value.committedRevision as number } : {}),
       ...(Number.isSafeInteger(value.currentRevision) ? { currentRevision: value.currentRevision as number } : {}),
     };
@@ -60,6 +87,8 @@ export function operatorTaskView(
   op?: LearningOperatorOperation | null,
   readback?: unknown,
   evaluationEvidenceAllowed = false,
+  dispatch: { requestId?: string; certainty: AiHarnessProjection['dispatchCertainty'] } = { certainty: 'NOT_SENT' },
+  origin?: { conversationId: string; turnId: string },
 ): OperatorTaskView {
   const kind = databaseEnum(operatorTaskKindSchema, task.kind);
   const status = databaseEnum(operatorTaskStatusSchema, task.status);
@@ -104,6 +133,11 @@ export function operatorTaskView(
       if (!parsed.success || parsed.data.kind !== 'ADD_SKILL') throw operatorError('INTEGRITY_FAILURE', 500);
       return { append: parsed.data };
     })() : {}),
+    ...(projection.edit !== undefined ? (() => {
+      const parsed = ownerPreparedProposalSchema.shape.preview.safeParse(projection.edit);
+      if (!parsed.success || parsed.data.kind !== 'EDIT_OWNED_ROADMAP') throw operatorError('INTEGRITY_FAILURE', 500);
+      return { edit: parsed.data };
+    })() : {}),
     ...(typeof projection.sourceRoadmapId === 'string' || projection.sourceRoadmapId === null ? { sourceRoadmapId: projection.sourceRoadmapId } : {}),
     ...(projection.document !== undefined && validatePersonalRoadmapDocument(projection.document).errors.length === 0
       ? { document: projection.document as unknown as PersonalRoadmapDocument } : {}),
@@ -133,6 +167,86 @@ export function operatorTaskView(
     })() : {}),
   } : undefined;
   const outcome = safeOutcome(readback ?? task.outcome);
+  const state: AiHarnessProjection['state'] = op?.status === 'UNKNOWN' || outcome?.kind === 'UNKNOWN'
+    || dispatch.certainty === 'UNKNOWN' && ['COMPLETED', 'PARTIAL', 'FAILED'].includes(status)
+    || status === 'PARTIAL' && outcome?.reason === 'UNKNOWN_OUTCOME' ? 'UNKNOWN'
+    : status === 'APPLY_QUEUED' ? 'EXECUTING' : status;
+  const rawReason = record(outcome) ? outcome.reason : undefined;
+  const outcomeRecord = record(outcome) ? outcome as Record<string, unknown> : undefined;
+  const projectedReason = rawReason === 'CAPACITY_UNAVAILABLE' ? 'UNAVAILABLE'
+    : rawReason === 'LOCAL_QUOTA_DENIED' || rawReason === 'PROVIDER_RATE_LIMITED' ? 'QUOTA_EXCEEDED' : rawReason;
+  const reason = aiHarnessReasonSchema.safeParse(projectedReason);
+  const availability: AiHarnessProjection['availability'] = state === 'UNKNOWN' || reason.data === 'UNKNOWN_OUTCOME' ? 'UNKNOWN'
+    : reason.data === 'QUOTA_EXCEEDED' ? 'QUOTA_EXCEEDED'
+      : ['UNAVAILABLE', 'SOURCE_UNAVAILABLE', 'INTEGRITY_FAILURE', 'BUSY'].includes(reason.data ?? '')
+        || ['PROVIDER_TIMEOUT', 'PROVIDER_RESPONSE_INVALID'].includes(String(rawReason)) ? 'UNAVAILABLE' : 'AVAILABLE';
+  const latest = observations.at(-1);
+  const latestObservation = record(latest) && record(latest.observation) ? latest.observation : undefined;
+  const observationStatus = aiHarnessObservationSchema.shape.status.safeParse(latestObservation?.status);
+  const observation = latestObservation && observationStatus.success && Array.isArray(latestObservation.sourceRefs)
+    ? aiHarnessObservationSchema.parse({ status: observationStatus.data,
+      sourceRefs: latestObservation.sourceRefs.filter((ref): ref is string => typeof ref === 'string').slice(0, 20),
+      truncated: latestObservation.sourceRefs.length > 20 }) : undefined;
+  const ownerVerified = status === 'COMPLETED' && outcome?.kind === 'COMPLETE';
+  const ownerUnverified = outcome?.kind === 'APPLIED_UNVERIFIED' || outcomeRecord?.status === 'APPLIED_UNVERIFIED';
+  const ownerReceiptRef = typeof op?.receiptKey === 'string' && op.receiptKey.length > 0 ? op.receiptKey : undefined;
+  const ownerProof = record(op?.proof) ? op.proof : undefined;
+  const ownerProofMatches = Boolean(op?.status === 'COMMITTED' && ownerReceiptRef && ownerProof && outcomeRecord && op
+    && ownerProof.actorId === task.ownerId && ownerProof.taskId === task.id && ownerProof.operationId === op.id
+    && ownerProof.recipeHash === op.recipeHash && ownerProof.effectiveHash === op.effectiveHash
+    && ownerProof.planId === outcomeRecord.planId && ownerProof.committedRevision === outcomeRecord.committedRevision);
+  const harness = aiHarnessProjectionSchema.parse({ version: 1, runId: task.id,
+    ...(dispatch.requestId ? { requestId: dispatch.requestId } : {}),
+    phase: op?.status === 'COMMITTED' || op?.status === 'UNKNOWN' ? 'OWNER_VERIFY'
+      : op?.status === 'APPLYING' ? 'OWNER_EXECUTE' : op ? 'OWNER_PREPARE' : 'OPERATOR',
+    state,
+    availability,
+    dispatchCertainty: dispatch.certainty,
+    ...(reason.success ? { reason: reason.data } : {}), ...(observation ? { observation } : {}),
+    resultStatus: state === 'UNKNOWN' ? 'UNKNOWN' : ownerVerified ? 'OWNER_VERIFIED' : ownerUnverified ? 'OWNER_UNVERIFIED'
+      : proposal ? 'PREVIEW' : status === 'COMPLETED' ? 'ANSWER' : status === 'FAILED' ? 'FAILED' : 'NONE',
+  });
+  const pendingAction = proposal && origin && (kind === 'GOAL_TO_SKILLS' || kind === 'EDIT_OWNED_ROADMAP') && task.expiresAt instanceof Date
+    ? (() => {
+        const append = recipe?.mode === 'ADD_SKILL';
+        const edit = kind === 'EDIT_OWNED_ROADMAP' ? proposal.edit : undefined;
+        if (kind === 'EDIT_OWNED_ROADMAP' && (!edit || edit.operation.kind !== recipe?.mode)) throw operatorError('INTEGRITY_FAILURE', 500);
+        const planId = append && typeof recipe?.planId === 'string' ? recipe.planId : undefined;
+        const expectedRevision = append && Number.isSafeInteger(recipe?.expectedRevision) ? Number(recipe.expectedRevision) : undefined;
+        const skillRefs = Array.isArray(recipe?.skills) ? recipe.skills.flatMap(skill => record(skill) && record(skill.catalogRef)
+          && skill.catalogRef.kind === 'ROADMAP' && typeof skill.catalogRef.id === 'string'
+          ? [{ kind: 'SKILL_ROADMAP' as const, id: skill.catalogRef.id }] : []) : [];
+        const ownerStatus = outcome?.kind === 'COMPLETE' || outcome?.kind === 'APPLIED_THEN_CHANGED'
+          || outcome?.kind === 'APPLIED_THEN_LEARNING_CHANGED' || ownerUnverified;
+        const verificationStatus = outcome?.kind === 'UNKNOWN' || outcome?.kind === 'INTEGRITY_FAILURE'
+          || ownerStatus && !ownerProofMatches ? 'UNKNOWN'
+          : ownerVerified && ownerProofMatches ? 'VERIFIED'
+            : outcome?.kind === 'APPLIED_THEN_CHANGED' || outcome?.kind === 'APPLIED_THEN_LEARNING_CHANGED' ? 'APPLIED_THEN_CHANGED'
+              : ownerUnverified ? 'APPLIED_UNVERIFIED' : undefined;
+        const pendingState: AiPendingActionV1['state'] = verificationStatus === 'VERIFIED' ? 'COMPLETED'
+          : verificationStatus === 'UNKNOWN' ? 'UNKNOWN'
+          : verificationStatus === 'APPLIED_THEN_CHANGED' || verificationStatus === 'APPLIED_UNVERIFIED' ? 'PARTIAL'
+            : state === 'COMPLETED' && verificationStatus !== 'VERIFIED' ? 'UNKNOWN' : state;
+        const targetRefs = edit
+          ? [{ kind: 'MY_ROADMAP' as const, id: edit.planId, revision: edit.revision }]
+          : append && planId && expectedRevision
+          ? [{ kind: 'MY_ROADMAP' as const, id: planId, revision: expectedRevision },
+            ...(typeof recipe?.skillRoadmapId === 'string' ? [{ kind: 'SKILL_ROADMAP' as const, id: recipe.skillRoadmapId }] : [])]
+          : skillRefs;
+        return projectPendingAction({ version: 1, lane: 'OPERATOR', operation: edit?.operation.kind ?? (append ? 'APPEND' : 'CREATE'), origin,
+          targetRefs,
+          expiresAt: task.expiresAt.toISOString(), state: pendingState, ...(reason.success ? { reason: reason.data } : {}),
+          taskId: task.id, taskRevision: task.taskRevision, operationId: op!.id, proposalRevision: op!.proposalRevision,
+          recipeHash: op!.recipeHash, effectiveHash: op!.effectiveHash,
+          ...(edit ? { planId: edit.planId, expectedRevision: edit.revision }
+            : append && planId && expectedRevision ? { planId, expectedRevision } : {}),
+          ...(verificationStatus ? { verification: { status: verificationStatus,
+            ...(ownerReceiptRef ? { receiptRef: ownerReceiptRef } : {}),
+            ...(ownerProofMatches && op ? { proofRef: op.id } : {}),
+            ...(Number.isSafeInteger(outcomeRecord?.committedRevision)
+              ? { appliedRevision: outcomeRecord!.committedRevision as number } : {}) } } : {}) });
+      })()
+    : undefined;
   return {
     taskId: task.id, revision: task.taskRevision, kind, status, executionMode,
     ...(typeof task.evalBatchId === 'string' ? { evalBatchId: task.evalBatchId } : {}),
@@ -148,13 +262,18 @@ export function operatorTaskView(
         const parsed = operatorDecisionSchema.safeParse({ kind: 'tool', name: row.name, args: row.args });
         if (!parsed.success || parsed.data.kind !== 'tool') return [];
         const compact = compactOperatorCheckpoint({ observations: [row] }) as { observations: Array<{ observation: import('@lms/types').OperatorObservation }> };
-        return [{ name: parsed.data.name, args: parsed.data.args, observation: compact.observations[0]!.observation }];
+        const args = Object.fromEntries(Object.entries(parsed.data.args).map(([key, value]) => [key,
+          typeof value === 'string' ? maskOperatorGoal(value).slice(0, 200)
+            : Array.isArray(value) ? value.map(item => typeof item === 'string' ? maskOperatorGoal(item).slice(0, 200) : item) : value]));
+        return [{ name: parsed.data.name, args, observation: compact.observations[0]!.observation }];
       }),
     } } : {}),
     ...(proposal ? { proposal } : {}),
+    ...(pendingAction ? { pendingAction } : {}),
     budget: { reservedUsdMicros: task.reservedUsdMicros.toString(), actualUsdMicros: task.actualUsdMicros.toString() },
     counters: { decisions: task.decisionCount, tools: task.toolCount },
     ...(outcome ? { outcome } : {}),
+    harness,
     toolTrace: observations.flatMap((row) => record(row) && typeof row.name === 'string' && record(row.observation)
       && typeof row.observation.status === 'string' && Array.isArray(row.observation.sourceRefs)
       ? [{ name: row.name, status: row.observation.status, sourceRefs: row.observation.sourceRefs.filter((ref): ref is string => typeof ref === 'string') }] : []),

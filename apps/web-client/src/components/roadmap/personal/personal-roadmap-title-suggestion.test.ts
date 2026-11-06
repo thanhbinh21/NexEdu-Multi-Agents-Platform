@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ApiResponse, PersonalRoadmapListResult } from '@lms/types';
+import type { ApiResponse } from '@lms/types';
 
 vi.mock('./personal-client', () => ({ personalApi: vi.fn() }));
 
 import { personalApi } from './personal-client';
-import { personalRoadmapConflictSuggestion, suggestOwnerPersonalRoadmapTitle } from './personal-roadmap-title-suggestion';
+import { personalRoadmapConflictSuggestion, personalRoadmapCreateErrorMessage, suggestOwnerPersonalRoadmapTitle } from './personal-roadmap-title-suggestion';
 
 describe('owner-wide personal roadmap title suggestions', () => {
   beforeEach(() => vi.clearAllMocks());
@@ -33,6 +33,13 @@ describe('owner-wide personal roadmap title suggestions', () => {
     expect(personalRoadmapConflictSuggestion(conflict)).toBe('My Plan (1)');
     expect(personalRoadmapConflictSuggestion({ ...conflict, message: 'REVISION_CONFLICT: stale' })).toBeNull();
     expect(personalRoadmapConflictSuggestion({ ...conflict, data: null })).toBeNull();
+  });
+
+  it('maps a stale preview to Vietnamese recovery without exposing unknown server messages', () => {
+    expect(personalRoadmapCreateErrorMessage({ success: false, code: 409, message: 'PROPOSAL_STALE: internal details', data: null, trace_id: '' }))
+      .toBe('Bản xem trước đã hết hiệu lực. Hãy nhấn “Xem nội dung” để chuẩn bị bản mới rồi xác nhận lại.');
+    expect(personalRoadmapCreateErrorMessage({ success: false, code: 503, message: 'provider-secret: unavailable', data: null, trace_id: '' }))
+      .not.toContain('provider-secret');
   });
 
   it('searches a bounded prefix for titles longer than the list API search limit', async () => {

@@ -104,7 +104,7 @@ function ToastContent({ item, onRemove, auth = false }: { item: ToastItem; onRem
 
   return (
     <div
-      className={`flex items-start gap-3 rounded-xl border p-4 shadow-lg ${auth ? 'animate-in slide-in-from-bottom-2 fade-in duration-200 motion-reduce:animate-none' : 'animate-in slide-in-from-top-2 fade-in duration-300'} ${variantClass}`}
+      className={`flex items-start gap-3 rounded-xl border p-4 shadow-lg ${auth ? 'animate-in slide-in-from-top-2 fade-in duration-200 motion-reduce:animate-none' : 'animate-in slide-in-from-top-2 fade-in duration-300'} ${variantClass}`}
       onPointerEnter={auth ? pause : undefined}
       onPointerLeave={auth ? resume : undefined}
       onFocusCapture={auth ? pause : undefined}
@@ -144,7 +144,7 @@ export function AuthToastContainer() {
   const mounted = useHydrated();
   if (!mounted) return null;
   return createPortal(
-    <div role="status" aria-live="polite" aria-label="Thông báo xác thực" className="pointer-events-none fixed bottom-[max(1rem,env(safe-area-inset-bottom))] right-[max(1rem,env(safe-area-inset-right))] z-[110] flex w-[calc(100vw-2rem)] max-w-[340px] flex-col gap-2">
+    <div role="status" aria-live="polite" aria-label="Thông báo xác thực" className="pointer-events-none fixed top-[max(1rem,env(safe-area-inset-top))] right-[max(1rem,env(safe-area-inset-right))] z-[110] flex w-[calc(100vw-2rem)] max-w-[340px] flex-col gap-2">
       {toasts.map((item) => <div key={item.id} className="pointer-events-auto"><ToastContent item={item} onRemove={removeToast} auth /></div>)}
     </div>,
     document.body,

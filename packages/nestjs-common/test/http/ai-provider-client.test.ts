@@ -58,12 +58,12 @@ describe('AiProviderClient', () => {
     })).toMatchObject({ issuer: 'learning-service', requestId: request.requestId });
   });
 
-  it('reads only the signed caller capability profile and exposes no provider credentials', async () => {
+  it.each([undefined, false, true])('reads the signed capability profile with routing flag %s and exposes no credentials', async (agentRoutingEnabled) => {
     vi.stubEnv('AI_SERVICE_URL', 'http://ai-service.test');
     vi.stubEnv('SERVICE_CLIENT_AUTH_KEYS', JSON.stringify([key]));
     const fetcher = vi.fn(async () => new Response(JSON.stringify({
       success: true, code: 200,
-      data: { capability: 'career-intelligence', configured: true, enabled: true, provider: 'gemini', model: 'gemini-3.5-flash-lite', routeVersion: 'route-v1', profileVersion: 'career-intelligence-v1', termsVersion: 'career-gemini-free-reviewed-v1:route-v1', disclosure: 'Review the source before sharing.', maxOutputTokens: 2000 },
+      data: { capability: 'career-intelligence', configured: true, enabled: true, provider: 'gemini', model: 'gemini-3.5-flash-lite', routeVersion: 'route-v1', profileVersion: 'career-intelligence-v1', termsVersion: 'career-gemini-free-reviewed-v1:route-v1', disclosure: 'Review the source before sharing.', maxOutputTokens: 2000, agentRoutingEnabled },
       trace_id: 'trace-fixture',
     }), { status: 200, headers: { 'content-type': 'application/json' } }));
     vi.stubGlobal('fetch', fetcher);

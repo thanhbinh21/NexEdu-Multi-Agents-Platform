@@ -33,7 +33,7 @@ export class InternalGuard implements CanActivate {
       context.getHandler(),
       context.getClass(),
     ]) || [];
-    const knownCallers = new Set((process.env.INTERNAL_SERVICE_CALLERS || 'auth-service,course-service,learning-service,payment-service,media-service,notification-service').split(',').map((item) => item.trim()).filter(Boolean));
+    const knownCallers = new Set((process.env.INTERNAL_SERVICE_CALLERS || 'auth-service,course-service,learning-service,payment-service,media-service,notification-service,ai-service').split(',').map((item) => item.trim()).filter(Boolean));
 
     const sharedSecretValid = Boolean(expected && providedSecret && providedSecret === expected);
     const scopedTokenValid = Boolean(caller && providedToken && providedToken === createInternalToken(caller, expected));
@@ -97,10 +97,12 @@ function defaultCallerScopes(caller: string): Set<InternalScope> {
       'learning:completion:read', 'learning:enrollment:check',
       'course:read', 'course:creator-path:manifest:read', 'course:reconciliation:read',
     ],
-    'learning-service': ['auth:user:read', 'auth:creator:read', 'course:read', 'course:creator-path:manifest:read', 'course:reconciliation:read', 'payment:order:read', 'dlq:replay', 'learning:reconciliation:read', 'media:companion-attachment:manage'],
-    'payment-service': ['auth:user:read', 'auth:creator:read', 'auth:audit:write', 'course:read', 'course:creator-path:manifest:read', 'payment:order:read', 'learning:creator-path:grant', 'learning:enrollment:check', 'learning:enrollment:reconcile', 'learning:reconciliation:read', 'course:reconciliation:read', 'course:reconciliation:repair', 'notification:write', 'dlq:replay'],
+    'learning-service': ['auth:user:read', 'auth:creator:read', 'course:read', 'course:reconciliation:read', 'payment:order:read', 'dlq:replay', 'learning:reconciliation:read', 'media:companion-attachment:manage', 'ai:operator:use', 'ai:companion:use'],
+    'payment-service': ['auth:user:read', 'auth:creator:read', 'auth:audit:write', 'course:read', 'payment:order:read', 'learning:enrollment:check', 'learning:enrollment:reconcile', 'learning:reconciliation:read', 'course:reconciliation:read', 'course:reconciliation:repair', 'notification:write', 'dlq:replay'],
     'media-service': ['auth:user:read', 'auth:creator:read', 'course:read', 'learning:enrollment:check', 'media:storage:remediate', 'learning:companion-attachment:authorize'],
     'notification-service': ['auth:user:read'],
+    'ai-service': ['agent-owner:admit', 'agent-owner:prepare', 'agent-owner:confirm', 'agent-owner:execute',
+      'agent-owner:receipt', 'agent-owner:readback', 'agent-owner:invalidate', 'agent-owner:clone-cancel', 'agent-owner:context'],
   };
   return new Set(map[caller] || []);
 }

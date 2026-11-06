@@ -32,3 +32,24 @@ export function personalRoadmapConflictSuggestion(response: ApiResponse<unknown>
   const title = response.data.suggestedTitle.trim();
   return title && title.length <= 200 ? title : null;
 }
+
+export function classifyPersonalRoadmapFailure(response: ApiResponse<unknown>) {
+  const suggestedTitle = personalRoadmapConflictSuggestion(response);
+  if (suggestedTitle) return { kind: 'TITLE_CONFLICT' as const, suggestedTitle };
+  const code = /^([A-Z_]+):/.exec(response.message)?.[1] ?? '';
+  if (code === 'PROPOSAL_STALE') return { kind: 'PROPOSAL_STALE' as const };
+  if (code === 'SOURCE_CHANGED' || code === 'CHOICE_UNAVAILABLE') return { kind: 'SOURCE_CHANGED' as const };
+  if (code === 'COMMAND_MISMATCH') return { kind: 'COMMAND_MISMATCH' as const };
+  if (!response.success && response.code >= 400 && response.code < 500) return { kind: 'REJECTED' as const };
+  return { kind: 'UNKNOWN' as const };
+}
+
+export function personalRoadmapCreateErrorMessage(response: ApiResponse<unknown>): string {
+  const failure = classifyPersonalRoadmapFailure(response);
+  if (failure.kind === 'PROPOSAL_STALE') return 'Bản xem trước đã hết hiệu lực. Hãy nhấn “Xem nội dung” để chuẩn bị bản mới rồi xác nhận lại.';
+  if (failure.kind === 'TITLE_CONFLICT') return 'Tên My Roadmap đã được dùng. Hãy chọn tên gợi ý rồi xác nhận lại.';
+  if (failure.kind === 'SOURCE_CHANGED') return 'Lộ trình nguồn đã thay đổi. Hãy xem nội dung lại trước khi xác nhận.';
+  if (failure.kind === 'COMMAND_MISMATCH') return 'Mã yêu cầu đã được dùng cho nội dung khác. Hãy tải lại My Roadmap để kiểm tra trước khi tiếp tục.';
+  if (failure.kind === 'REJECTED') return 'Không thể xác nhận bản xem trước. Hãy kiểm tra thông tin rồi thử lại.';
+  return 'Chưa xác minh được kết quả tạo My Roadmap. Hãy kiểm tra My Roadmap trước khi thử lại cùng yêu cầu.';
+}

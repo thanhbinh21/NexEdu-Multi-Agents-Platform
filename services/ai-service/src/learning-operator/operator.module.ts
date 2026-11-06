@@ -1,26 +1,28 @@
 import { Module } from '@nestjs/common';
-import { PrismaModule } from '../prisma/prisma.module.js';
-import { PrismaService } from '../prisma/prisma.service.js';
-import { AiModule } from '../ai/ai.module.js';
-import { AiCapabilityService } from '../ai/ai-capability.service.js';
-import { loadAiPolicy } from '../ai/ai-policy.js';
-import { CoursePublicClient } from '../owner/course-public.client.js';
-import { RemoteOwnerClient } from '../owner/remote-owner.client.js';
-import { AgentAccountClient } from '../auth/agent-account.client.js';
-import { OperatorTaskService } from './operator-task.service.js';
+import { InternalGuard } from '@lms/nestjs-common';
+import { PrismaModule } from '../infrastructure/prisma/prisma.module.js';
+import { PrismaService } from '../infrastructure/prisma/prisma.service.js';
+import { CapabilitiesModule } from '../capabilities/capabilities.module.js';
+import { IntegrationsModule } from '../integrations/integrations.module.js';
+import { AiCapabilityError, AiCapabilityService } from '../capabilities/ai-capability.service.js';
+import { loadAiPolicy } from '../agent-core/policies/ai-policy.js';
+import { CoursePublicClient } from '../integrations/course/course-public.client.js';
+import { RemoteOwnerClient } from '../integrations/learning/remote-owner.client.js';
+import { AgentAccountClient } from '../integrations/auth/agent-account.client.js';
+import { operatorError, OperatorTaskService } from './operator-task.service.js';
 import { OperatorTools } from './operator-tools.js';
-import { AiDecisionProvider } from './ai-decision.provider.js';
+import { AiDecisionProvider } from './providers/ai-decision.provider.js';
 import { RemoteOperatorWriteBoundary } from './remote-operator-write.boundary.js';
 import { OperatorRunnerService } from './operator-runner.service.js';
 import { OperatorController } from './operator.controller.js';
+import { AgentJobOutboxService } from './jobs/agent-job-outbox.service.js';
 
 @Module({
-  imports: [PrismaModule, AiModule],
+  imports: [PrismaModule, CapabilitiesModule, IntegrationsModule],
   controllers: [OperatorController],
   providers: [
-    CoursePublicClient,
-    RemoteOwnerClient,
-    AgentAccountClient,
+    InternalGuard,
+    AgentJobOutboxService,
     {
       provide: RemoteOperatorWriteBoundary,
       inject: [PrismaService, RemoteOwnerClient],
@@ -44,10 +46,16 @@ import { OperatorController } from './operator.controller.js';
     },
     {
       provide: OperatorTaskService,
-      inject: [PrismaService],
-      useFactory: (prisma: PrismaService) => {
+      inject: [PrismaService, AiCapabilityService],
+      useFactory: (prisma: PrismaService, capabilities: AiCapabilityService) => {
         const policy = loadAiPolicy(process.env).operator;
-        return new OperatorTaskService(prisma, policy);
+        return new OperatorTaskService(prisma, policy, async () => {
+          try { await capabilities.assertCapabilityAvailable('operator-decision', ['ai:operator:use']); }
+          catch (error) {
+            throw operatorError(error instanceof AiCapabilityError && error.code === 'QUOTA_EXCEEDED' ? 'CAPACITY_UNAVAILABLE' : 'UNAVAILABLE',
+              error instanceof AiCapabilityError ? error.statusCode : 503);
+          }
+        });
       },
     },
     {
@@ -78,6 +86,6 @@ import { OperatorController } from './operator.controller.js';
         ),
     },
   ],
-  exports: [OperatorTaskService, OperatorRunnerService, RemoteOperatorWriteBoundary, RemoteOwnerClient, AgentAccountClient],
+  exports: [OperatorTaskService],
 })
 export class OperatorModule {}
