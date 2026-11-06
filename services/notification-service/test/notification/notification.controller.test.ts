@@ -7,6 +7,7 @@ const mailerMocks = vi.hoisted(() => ({
   sendEmail: vi.fn(),
   sendAuthEmail: vi.fn(),
   getEmailVerificationTemplate: vi.fn(),
+  getCreatorInvitationTemplate: vi.fn(),
   getPasswordResetTemplate: vi.fn(),
   getAuthSecurityAlertTemplate: vi.fn(),
 }));
@@ -14,6 +15,7 @@ vi.mock('../../src/lib/mailer.js', () => ({
   sendEmail: mailerMocks.sendEmail,
   sendAuthEmail: mailerMocks.sendAuthEmail,
   getEmailVerificationTemplate: mailerMocks.getEmailVerificationTemplate,
+  getCreatorInvitationTemplate: mailerMocks.getCreatorInvitationTemplate,
   getPasswordResetTemplate: mailerMocks.getPasswordResetTemplate,
   getAuthSecurityAlertTemplate: mailerMocks.getAuthSecurityAlertTemplate,
 }));
@@ -126,6 +128,7 @@ describe('NotificationController', () => {
       text: 'reset text',
       html: 'reset html',
     });
+    mailerMocks.getCreatorInvitationTemplate.mockReturnValue({ subject: 'invite subject', text: 'invite text', html: 'invite html' });
     mailerMocks.getAuthSecurityAlertTemplate.mockReturnValue({
       subject: 'NexEdu security alert',
       text: 'security text',
@@ -975,6 +978,50 @@ describe('NotificationController', () => {
       await notificationController.cleanupAuthSecurityNotifications(req, res);
       expect(res.status).toHaveBeenLastCalledWith(400);
       expect(prismaMock.notification.deleteMany).not.toHaveBeenCalled();
+    });
+  });
+  describe('sendCreatorInvitation', () => {
+    it('accepts only Auth invitations and builds a same-origin activation link', async () => {
+      const requestId = '8f74e73b-cfc4-47e1-a213-4c86c1d35ec2';
+      const req: any = {
+        headers: { 'x-trace-id': 'trace-invite', 'idempotency-key': `creator-invitation/${requestId}/2` },
+        body: { email: 'Creator@example.test', requestId, code: 'a'.repeat(64), expiresInDays: 7 },
+        internalCaller: 'auth-service',
+      };
+      const jsonMock = vi.fn();
+      const res: any = { status: vi.fn().mockReturnValue({ json: jsonMock }) };
+
+      await notificationController.sendCreatorInvitation(req, res);
+
+      expect(mailerMocks.getCreatorInvitationTemplate).toHaveBeenCalledWith(
+        `http://localhost:3000/register/creator?requestId=${requestId}`, 'a'.repeat(64), 7,
+      );
+      expect(mailerMocks.sendAuthEmail).toHaveBeenCalledWith(expect.objectContaining({
+        to: 'creator@example.test', subject: 'invite subject', text: 'invite text', html: 'invite html',
+        idempotencyKey: `creator-invitation/${requestId}/2`,
+      }));
+      expect(res.status).toHaveBeenCalledWith(202);
+      expect(JSON.stringify(jsonMock.mock.calls)).not.toContain('a'.repeat(64));
+      expect(JSON.stringify(vi.mocked(logger.info).mock.calls)).not.toContain('a'.repeat(64));
+    });
+
+    it('rejects non-Auth senders and malformed invitation identifiers', async () => {
+      const requestId = '8f74e73b-cfc4-47e1-a213-4c86c1d35ec2';
+      const req: any = {
+        headers: { 'idempotency-key': `creator-invitation/${requestId}/1` },
+        body: { email: 'creator@example.test', requestId, code: 'a'.repeat(64), expiresInDays: 7 },
+        internalCaller: 'payment-service',
+      };
+      const jsonMock = vi.fn();
+      const res: any = { status: vi.fn().mockReturnValue({ json: jsonMock }) };
+      await notificationController.sendCreatorInvitation(req, res);
+      expect(res.status).toHaveBeenCalledWith(403);
+
+      req.internalCaller = 'auth-service';
+      req.body.requestId = '../../other';
+      await notificationController.sendCreatorInvitation(req, res);
+      expect(res.status).toHaveBeenLastCalledWith(400);
+      expect(mailerMocks.sendAuthEmail).not.toHaveBeenCalled();
     });
   });
 });

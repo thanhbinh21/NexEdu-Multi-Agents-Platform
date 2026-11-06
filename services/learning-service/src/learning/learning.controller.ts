@@ -1,9 +1,9 @@
 import { Controller, Get, Patch, Post, Put, Req, ServiceUnavailableException, UseGuards } from '@nestjs/common';
-import type { ApiResponse } from '@lms/types';
-import { creatorAllowsDedicatedQa } from '@lms/types';
+import type { ApiResponse, CreatorContentDocument, CreatorContentLearningDocument } from '@lms/types';
+import { creatorAllowsDedicatedQa, parseCreatorContentDocument } from '@lms/types';
 import { logger } from '@lms/logger';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { getCourseById, getLessonById, getCourseVersionById, type CourseVersionInfo } from '../lib/course-client.js';
+import { getCourseById, getLessonById, getCourseVersionById, getCreatorPathPurchaseManifest, getCreatorContentCatalog, type CourseVersionInfo } from '../lib/course-client.js';
 import { checkCreatorMutationEligibility, getUsersBatch } from '../lib/auth-client.js';
 import { AdminGuard, AuthGuard, InternalGuard, InternalScopes, hashEvidence } from '@lms/nestjs-common';
 import { type Request, createResponseAdapter } from '../common/http.js';
@@ -19,6 +19,7 @@ import {
 import { recordLearningJourneyEvent } from '../metrics/learning-journey.js';
 import { getPaymentEntitlementEvidence, type PaymentEntitlementEvidence } from '../lib/payment-client.js';
 import { ActiveAccountGuard } from '../auth/active-account.guard.js';
+import type { Prisma } from '../generated/prisma/index.js';
 
 type RestoreEnrollmentRequest = {
   userId: string;
@@ -27,6 +28,18 @@ type RestoreEnrollmentRequest = {
   expectedRevokedAt: string;
   reason: string;
   idempotencyKey: string;
+};
+
+type CreatorPathGrantEntry = { lineId: string; contentId: string; courseVersionId: string };
+type CreatorPathGrantRequest = {
+  requestKey: string;
+  requestHash: string;
+  userId: string;
+  pathId: string;
+  pathRevision: number;
+  pathFingerprint: string;
+  sourceOrderId: string | null;
+  manifest: { entries: Array<Record<string, unknown>> };
 };
 
 type RestoreEnrollmentEvidence =
@@ -114,6 +127,92 @@ export class LearningController {
     private readonly prisma: PrismaService,
     private readonly completionService: CompletionService,
   ) {}
+
+  private async applyCreatorPathGrant(
+    normalized: CreatorPathGrantRequest,
+    entries: CreatorPathGrantEntry[],
+  ): Promise<{ status: 200 | 201 | 409; message: string; data: unknown }> {
+    const existing = await this.prisma.creatorPathEnrollmentManifest.findUnique({ where: { requestKey: normalized.requestKey } });
+    if (existing) {
+      if (existing.requestHash !== normalized.requestHash) {
+        return { status: 409, message: 'This grant request key was already used for a different manifest', data: null };
+      }
+      return { status: 200, message: 'Creator Path entitlement already granted', data: existing.manifest };
+    }
+
+    const versions = await Promise.all(entries.map((entry) => getCourseVersionById(entry.courseVersionId)));
+    const versionsValid = versions.every((version, index) => {
+      if (!version || version.courseId !== entries[index].contentId || !['PUBLISHED', 'RETIRED'].includes(version.status)) return false;
+      try {
+        parseCreatorContentDocument(version.creatorContentDocument);
+        return true;
+      } catch {
+        return false;
+      }
+    });
+    if (!versionsValid) {
+      return { status: 409, message: 'A Content version in the path manifest is no longer available', data: null };
+    }
+
+    try {
+      const manifest = await this.prisma.$transaction(async (tx) => {
+        const manifestEntries: Array<Record<string, unknown>> = [];
+        const sourceType = normalized.sourceOrderId ? 'PATH_ORDER' : 'FREE_PATH';
+        const sourceId = normalized.sourceOrderId ?? normalized.requestKey;
+        for (const entry of entries) {
+          await tx.$queryRaw`SELECT id FROM "enrollments" WHERE user_id = ${normalized.userId} AND course_id = ${entry.contentId} FOR UPDATE`;
+          const current = await tx.enrollment.findUnique({ where: { userId_courseId: { userId: normalized.userId, courseId: entry.contentId } } });
+          if (current && !current.revokedAt) {
+            manifestEntries.push({
+              contentId: entry.contentId, requestedCourseVersionId: entry.courseVersionId,
+              learnedCourseVersionId: current.courseVersionId ?? entry.courseVersionId, accessAtPurchase: 'ALREADY_OWNED',
+              source: current.orderId ? { kind: 'LEGACY_ORDER', id: current.orderId } : { kind: 'EXISTING_GRANT' },
+            });
+            continue;
+          }
+
+          const enrollment = current
+            ? await tx.enrollment.update({
+              where: { id: current.id },
+              data: { orderId: null, courseVersionId: entry.courseVersionId, enrolledAt: new Date(), revokedAt: null, revocationReason: null },
+            })
+            : await tx.enrollment.create({ data: { userId: normalized.userId, courseId: entry.contentId, courseVersionId: entry.courseVersionId, orderId: null } });
+          await tx.enrollmentEntitlementSource.create({
+            data: {
+              enrollmentId: enrollment.id, sourceType, sourceId, sourceLineId: entry.lineId,
+              courseVersionId: entry.courseVersionId,
+            },
+          });
+          manifestEntries.push({
+            contentId: entry.contentId, requestedCourseVersionId: entry.courseVersionId,
+            learnedCourseVersionId: enrollment.courseVersionId, accessAtPurchase: 'GRANTED',
+            source: { kind: sourceType, id: sourceId, lineId: entry.lineId },
+          });
+        }
+        const result = {
+          pathId: normalized.pathId, pathRevision: normalized.pathRevision, pathFingerprint: normalized.pathFingerprint,
+          sourceOrderId: normalized.sourceOrderId, entries: manifestEntries,
+        };
+        await tx.creatorPathEnrollmentManifest.create({
+          data: {
+            requestKey: normalized.requestKey, requestHash: normalized.requestHash, userId: normalized.userId, pathId: normalized.pathId,
+            pathRevision: normalized.pathRevision, pathFingerprint: normalized.pathFingerprint, sourceOrderId: normalized.sourceOrderId,
+            manifest: result as unknown as Prisma.InputJsonValue,
+          },
+        });
+        return result;
+      });
+      return { status: 201, message: 'Creator Path entitlement manifest recorded', data: manifest };
+    } catch (error) {
+      if (isPrismaUniqueConflict(error)) {
+        const raced = await this.prisma.creatorPathEnrollmentManifest.findUnique({ where: { requestKey: normalized.requestKey } });
+        if (raced?.requestHash === normalized.requestHash) {
+          return { status: 200, message: 'Creator Path entitlement already granted', data: raced.manifest };
+        }
+      }
+      throw error;
+    }
+  }
 
   private async authorizeCourseFaqMutation(courseId: string, userId: string, userRole: string, traceId: string): Promise<{
     allowed: boolean;
@@ -359,7 +458,7 @@ export class LearningController {
           success: false, code: 409, message: 'Không thể tải phiên bản đã ghi danh', data: null, trace_id: traceId,
         });
       }
-      const [resumeStates, completionEvidence, latestDecision] = enrollment
+      const [resumeStates, completionEvidence, latestDecision, practiceStates] = enrollment
         ? await Promise.all([
             this.prisma.lessonResumeState.findMany({ where: { enrollmentId: enrollment.id } }),
             this.prisma.lessonCompletionEvidence.findMany({ where: { enrollmentId: enrollment.id } }),
@@ -367,8 +466,11 @@ export class LearningController {
               where: { enrollmentId: enrollment.id, courseVersionId: version.id },
               orderBy: { evaluatedAt: 'desc' },
             }),
+            this.prisma.creatorPracticeSelfCheck?.findMany?.({
+              where: { enrollmentId: enrollment.id, lessonVersionId: { in: version.sections.flatMap((section) => section.lessons.map((lesson) => lesson.id)) } },
+            }) ?? Promise.resolve([]),
           ])
-        : [[], [], null];
+        : [[], [], null, []];
 
       const versionLessons = version.sections.flatMap((section) => section.lessons);
       const versionLessonIds = new Set(versionLessons.map((lesson) => lesson.id));
@@ -381,6 +483,8 @@ export class LearningController {
           .map((state) => [state.lessonVersionId, state]),
       );
       const evidenceMap = new Map(currentEvidence.map((evidence) => [evidence.lessonVersionId, evidence]));
+      const practiceStateByKey = new Map((practiceStates as Array<{ lessonVersionId: string; practiceKey: string; selfChecked: boolean; solutionViewedAt: Date | null }>)
+        .map((state) => [`${state.lessonVersionId}:${state.practiceKey}`, state]));
       const completedCount = new Set(completedRequiredEvidence.map((evidence) => evidence.stableLessonKey)).size;
       const totalLessons = version.completionPolicy.requiredLessonKeys.length;
       const progressPercent = totalLessons > 0 ? Math.round((completedCount / totalLessons) * 100) : 0;
@@ -428,6 +532,27 @@ export class LearningController {
         }),
       }));
 
+      let creatorContentDocument: CreatorContentLearningDocument | null = null;
+      if (version.creatorContentDocument) {
+        try {
+          const document = parseCreatorContentDocument(version.creatorContentDocument as CreatorContentDocument);
+          const lessonVersion = versionLessons.find((lesson) => lesson.stableLessonKey === document.lesson.stableLessonKey);
+          creatorContentDocument = {
+            ...document,
+            practice: document.practice.map(({ solution, ...practice }) => {
+              const state = lessonVersion ? practiceStateByKey.get(`${lessonVersion.id}:${practice.key}`) : undefined;
+              return {
+                ...practice,
+                solutionAvailable: Boolean(solution),
+                selfChecked: state?.selfChecked ?? false,
+                solutionViewed: Boolean(state?.solutionViewedAt),
+              };
+            }),
+          };
+        } catch {
+          throw new ServiceUnavailableException('Creator Content snapshot is invalid; retry the learning request');
+        }
+      }
       const data = {
         course: {
           ...course,
@@ -437,6 +562,7 @@ export class LearningController {
           courseVersionNumber: version.versionNumber,
           completionPolicy: version.completionPolicy,
           creatorContent: version.creatorContent ?? null,
+          creatorContentDocument,
         },
         enrolled: !!enrollment,
         chapters,
@@ -474,6 +600,84 @@ export class LearningController {
       };
       return res.status(500).json(response);
     }
+  }
+
+  @Put('api/learn/:courseId/practices/:practiceKey/self-check')
+  @UseGuards(AuthGuard, ActiveAccountGuard)
+  async updateCreatorPracticeSelfCheck(@Req() req: Request) {
+    const res = createResponseAdapter(req);
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const userId = req.user?.userId || '';
+    const { courseId, practiceKey } = req.params;
+    const body = isRecord(req.body) ? req.body : {};
+    const courseVersionId = typeof body.courseVersionId === 'string' ? body.courseVersionId : '';
+    const lessonVersionId = typeof body.lessonVersionId === 'string' ? body.lessonVersionId : '';
+    if (!courseVersionId || !lessonVersionId || typeof body.selfChecked !== 'boolean') {
+      return res.status(400).json({ success: false, code: 400, message: 'Course version, lesson version and self-check state are required', data: null, trace_id: traceId });
+    }
+
+    const enrollment = await this.prisma.enrollment.findUnique({ where: { userId_courseId: { userId, courseId } } });
+    if (!enrollment || enrollment.revokedAt || enrollment.courseVersionId !== courseVersionId) {
+      return res.status(403).json({ success: false, code: 403, message: 'Active enrollment in this Content version is required', data: null, trace_id: traceId });
+    }
+    const version = await getCourseVersionById(courseVersionId, { throwOnUnavailable: true });
+    if (!version || version.courseId !== courseId || !version.sections.some((section) => section.lessons.some((lesson) => lesson.id === lessonVersionId))) {
+      return res.status(404).json({ success: false, code: 404, message: 'Pinned Content practice was not found', data: null, trace_id: traceId });
+    }
+    let document;
+    try { document = parseCreatorContentDocument(version.creatorContentDocument); }
+    catch { return res.status(404).json({ success: false, code: 404, message: 'Creator Content practice was not found', data: null, trace_id: traceId }); }
+    const lesson = version.sections.flatMap((section) => section.lessons).find((item) => item.id === lessonVersionId);
+    if (document.lesson.stableLessonKey !== lesson?.stableLessonKey || !document.practice.some((item) => item.key === practiceKey)) {
+      return res.status(404).json({ success: false, code: 404, message: 'Practice is not part of this pinned Content version', data: null, trace_id: traceId });
+    }
+    const state = await this.prisma.creatorPracticeSelfCheck.upsert({
+      where: { enrollmentId_lessonVersionId_practiceKey: { enrollmentId: enrollment.id, lessonVersionId, practiceKey } },
+      create: { enrollmentId: enrollment.id, lessonVersionId, practiceKey, selfChecked: body.selfChecked },
+      update: { selfChecked: body.selfChecked },
+      select: { selfChecked: true, solutionViewedAt: true, updatedAt: true },
+    });
+    return res.status(200).json({ success: true, code: 200, message: 'Practice self-check saved', data: { ...state, solutionViewed: Boolean(state.solutionViewedAt) }, trace_id: traceId });
+  }
+
+  @Get('api/learn/:courseId/practices/:practiceKey/solution')
+  @UseGuards(AuthGuard, ActiveAccountGuard)
+  async getCreatorPracticeSolution(@Req() req: Request) {
+    const res = createResponseAdapter(req);
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const userId = req.user?.userId || '';
+    const { courseId, practiceKey } = req.params;
+    const courseVersionId = typeof req.query.courseVersionId === 'string' ? req.query.courseVersionId : '';
+    const lessonVersionId = typeof req.query.lessonVersionId === 'string' ? req.query.lessonVersionId : '';
+    if (!courseVersionId || !lessonVersionId) {
+      return res.status(400).json({ success: false, code: 400, message: 'Course and lesson version are required', data: null, trace_id: traceId });
+    }
+    const enrollment = await this.prisma.enrollment.findUnique({ where: { userId_courseId: { userId, courseId } } });
+    if (!enrollment || enrollment.revokedAt || enrollment.courseVersionId !== courseVersionId) {
+      return res.status(403).json({ success: false, code: 403, message: 'Active enrollment in this Content version is required', data: null, trace_id: traceId });
+    }
+    const version = await getCourseVersionById(courseVersionId, { throwOnUnavailable: true });
+    if (!version || version.courseId !== courseId || !version.sections.some((section) => section.lessons.some((lesson) => lesson.id === lessonVersionId))) {
+      return res.status(404).json({ success: false, code: 404, message: 'Pinned Content practice was not found', data: null, trace_id: traceId });
+    }
+    let document;
+    try { document = parseCreatorContentDocument(version.creatorContentDocument); }
+    catch { return res.status(404).json({ success: false, code: 404, message: 'Creator Content practice was not found', data: null, trace_id: traceId }); }
+    const lesson = version.sections.flatMap((section) => section.lessons).find((item) => item.id === lessonVersionId);
+    const practice = document.lesson.stableLessonKey === lesson?.stableLessonKey
+      ? document.practice.find((item) => item.key === practiceKey)
+      : undefined;
+    if (!practice?.solution) {
+      return res.status(404).json({ success: false, code: 404, message: 'This practice has no saved solution', data: null, trace_id: traceId });
+    }
+    const viewedAt = new Date();
+    await this.prisma.creatorPracticeSelfCheck.upsert({
+      where: { enrollmentId_lessonVersionId_practiceKey: { enrollmentId: enrollment.id, lessonVersionId, practiceKey } },
+      create: { enrollmentId: enrollment.id, lessonVersionId, practiceKey, selfChecked: false, solutionViewedAt: viewedAt },
+      update: { solutionViewedAt: viewedAt },
+      select: { id: true },
+    });
+    return res.status(200).json({ success: true, code: 200, message: 'Practice solution fetched', data: { solution: practice.solution }, trace_id: traceId });
   }
 
   @Get('api/courses/:courseId/progress')
@@ -806,6 +1010,30 @@ export class LearningController {
           dedupeKey: `${enrollment.id}:COURSE_COMPLETED`,
           metadata: { courseId },
         });
+        try {
+          const course = await getCourseById(courseId, { throwOnUnavailable: true });
+          if (course?.creatorResourceKind === 'CONTENT') {
+            // An ARTICLE may complete on its first interaction without a progress heartbeat.
+            await recordLearningJourneyEvent(this.prisma, {
+              userId,
+              eventType: 'CREATOR_CONTENT_STARTED',
+              entityType: 'CREATOR_CONTENT',
+              entityId: courseId,
+              dedupeKey: `${enrollment.id}:CREATOR_CONTENT_STARTED:${enrollment.courseVersionId}`,
+              metadata: { courseId, courseVersionId: enrollment.courseVersionId },
+            });
+            await recordLearningJourneyEvent(this.prisma, {
+              userId,
+              eventType: 'CREATOR_CONTENT_COMPLETED',
+              entityType: 'CREATOR_CONTENT',
+              entityId: courseId,
+              dedupeKey: `${enrollment.id}:CREATOR_CONTENT_COMPLETED:${enrollment.courseVersionId}`,
+              metadata: { courseId, courseVersionId: enrollment.courseVersionId },
+            });
+          }
+        } catch (error) {
+          logger.warn({ err: error, courseId, userId, traceId }, 'Creator Content completion analytics event could not be recorded');
+        }
       }
 
       const response: ApiResponse<{
@@ -923,6 +1151,23 @@ export class LearningController {
         create: { userId, lessonId, courseId, enrollmentId: enrollment.id, lastWatched: nextPosition },
         update: { lastWatched: nextPosition },
       });
+      if (!existingResume) {
+        try {
+          const course = await getCourseById(courseId, { throwOnUnavailable: true });
+          if (course?.creatorResourceKind === 'CONTENT' && enrollment.courseVersionId) {
+            await recordLearningJourneyEvent(this.prisma, {
+              userId,
+              eventType: 'CREATOR_CONTENT_STARTED',
+              entityType: 'CREATOR_CONTENT',
+              entityId: courseId,
+              dedupeKey: `${enrollment.id}:CREATOR_CONTENT_STARTED:${enrollment.courseVersionId}`,
+              metadata: { courseId, courseVersionId: enrollment.courseVersionId },
+            });
+          }
+        } catch (error) {
+          logger.warn({ err: error, courseId, userId, traceId }, 'Creator Content start analytics event could not be recorded');
+        }
+      }
 
       const response: ApiResponse<typeof resumeState> = {
         success: true, code: 200, message: 'Đã lưu tiến độ', data: resumeState, trace_id: traceId,
@@ -934,6 +1179,187 @@ export class LearningController {
         success: false, code: 500, message: 'Lỗi hệ thống', data: null, trace_id: traceId,
       };
       return res.status(500).json(response);
+    }
+  }
+
+  @Get('api/creator/content-analytics')
+  @UseGuards(AuthGuard, ActiveAccountGuard)
+  async getCreatorContentAnalytics(@Req() req: Request) {
+    const res = createResponseAdapter(req);
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const userId = req.user?.userId || '';
+    const userRole = String(req.user?.userRole || req.headers['x-user-role'] || '').toUpperCase();
+    if (userRole !== 'CREATOR') {
+      return res.status(403).json({ success: false, code: 403, message: 'Chỉ Creator được xem analytics Content', data: null, trace_id: traceId });
+    }
+    const rawDays = typeof req.query.days === 'string' ? Number(req.query.days) : 30;
+    const days = ([7, 30, 90] as const).find((value) => value === rawDays) ?? null;
+    if (!days) return res.status(400).json({ success: false, code: 400, message: 'days phải là 7, 30 hoặc 90', data: null, trace_id: traceId });
+
+    try {
+      const eligibility = await checkCreatorMutationEligibility(userId, 'CREATOR', traceId);
+      if (!eligibility.allowed) {
+        return res.status(eligibility.statusCode).json({ success: false, code: eligibility.statusCode, message: eligibility.message, data: null, trace_id: traceId });
+      }
+      const catalog = await getCreatorContentCatalog(userId, traceId);
+      const contentIds = catalog.map((content) => content.id);
+      const now = new Date();
+      const from = new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
+      const [events, questions] = contentIds.length === 0 ? [[], []] : await Promise.all([
+        this.prisma.learningJourneyEvent.findMany({
+          where: {
+            entityType: 'CREATOR_CONTENT', entityId: { in: contentIds },
+            eventType: { in: ['CREATOR_CONTENT_STARTED', 'CREATOR_CONTENT_COMPLETED'] },
+            occurredAt: { gte: from, lte: now },
+          },
+          select: { userId: true, eventType: true, entityId: true, metadata: true },
+        }),
+        this.prisma.question.findMany({
+          where: {
+            courseId: { in: contentIds }, courseVersionId: { not: null }, visibility: 'COURSE',
+            isHidden: false, deletedAt: null, createdAt: { gte: from, lte: now },
+          },
+          orderBy: { createdAt: 'desc' }, take: 2_000,
+          select: {
+            id: true, courseId: true, courseVersionId: true, title: true, topicKey: true,
+            tags: true, isAnswered: true, createdAt: true,
+            answers: { where: { isInstructor: true, isHidden: false, deletedAt: null }, orderBy: { createdAt: 'asc' }, take: 1, select: { id: true } },
+          },
+        }),
+      ]);
+      const questionIds = questions.map((question) => question.id);
+      const notes = questionIds.length === 0 ? [] : await this.prisma.creatorQuestionNote.findMany({
+        where: { creatorId: userId, questionId: { in: questionIds } },
+        select: { questionId: true, note: true },
+      });
+      const noteByQuestionId = new Map(notes.map((note) => [note.questionId, note.note]));
+      const courseById = new Map(catalog.map((content) => [content.id, content]));
+      const versionRows = new Map<string, {
+        contentId: string; courseVersionId: string; started: Set<string>; completed: Set<string>;
+        questionCount: number; unansweredQuestionCount: number;
+      }>();
+      const getVersion = (contentId: string, courseVersionId: string) => {
+        const key = `${contentId}:${courseVersionId}`;
+        let row = versionRows.get(key);
+        if (!row) {
+          row = { contentId, courseVersionId, started: new Set(), completed: new Set(), questionCount: 0, unansweredQuestionCount: 0 };
+          versionRows.set(key, row);
+        }
+        return row;
+      };
+      for (const content of catalog) if (content.activeVersionId) getVersion(content.id, content.activeVersionId);
+      for (const event of events) {
+        if (!event.entityId || !courseById.has(event.entityId) || !isRecord(event.metadata)) continue;
+        const courseVersionId = event.metadata.courseVersionId;
+        if (typeof courseVersionId !== 'string') continue;
+        const row = getVersion(event.entityId, courseVersionId);
+        (event.eventType === 'CREATOR_CONTENT_STARTED' ? row.started : row.completed).add(event.userId);
+      }
+      const topicCounts = new Map<string, { questionCount: number; unansweredQuestionCount: number }>();
+      const questionDtos = questions.flatMap((question) => {
+        if (!question.courseId || !question.courseVersionId || !courseById.has(question.courseId)) return [];
+        const tags = Array.isArray(question.tags) ? question.tags.filter((tag): tag is string => typeof tag === 'string').slice(0, 10) : [];
+        const topic = question.topicKey?.trim() || tags[0] || 'Chưa gắn chủ đề';
+        const row = getVersion(question.courseId, question.courseVersionId);
+        row.questionCount += 1;
+        const creatorAnswerId = question.answers[0]?.id ?? null;
+        if (!creatorAnswerId) row.unansweredQuestionCount += 1;
+        const topicCount = topicCounts.get(topic) ?? { questionCount: 0, unansweredQuestionCount: 0 };
+        topicCount.questionCount += 1;
+        if (!creatorAnswerId) topicCount.unansweredQuestionCount += 1;
+        topicCounts.set(topic, topicCount);
+        return [{
+          id: question.id,
+          contentId: question.courseId,
+          courseVersionId: question.courseVersionId,
+          title: question.title,
+          topic,
+          tags,
+          isAnswered: Boolean(creatorAnswerId),
+          answerCount: creatorAnswerId ? 1 : 0,
+          creatorAnswerId,
+          createdAt: question.createdAt.toISOString(),
+          privateNote: noteByQuestionId.get(question.id) ?? null,
+        }];
+      });
+      const contents = catalog.map((content) => ({
+        contentId: content.id,
+        title: content.title,
+        slug: content.slug,
+        versions: [...versionRows.values()].filter((row) => row.contentId === content.id)
+          .sort((left, right) => left.courseVersionId === content.activeVersionId ? -1 : right.courseVersionId === content.activeVersionId ? 1 : 0)
+          .map((row) => ({
+            courseVersionId: row.courseVersionId,
+            isCurrent: row.courseVersionId === content.activeVersionId,
+            startedLearners: row.started.size,
+            completedLearners: row.completed.size,
+            questionCount: row.questionCount,
+            unansweredQuestionCount: row.unansweredQuestionCount,
+          })),
+      })).sort((left, right) => {
+        const leftStarts = left.versions.reduce((total, version) => total + version.startedLearners, 0);
+        const rightStarts = right.versions.reduce((total, version) => total + version.startedLearners, 0);
+        return rightStarts - leftStarts || left.title.localeCompare(right.title);
+      });
+      const data = {
+        from: from.toISOString(), to: now.toISOString(), days,
+        contents,
+        topics: [...topicCounts.entries()].map(([topic, counts]) => ({ topic, ...counts }))
+          .sort((left, right) => right.questionCount - left.questionCount).slice(0, 10),
+        questions: questionDtos,
+      };
+      return res.status(200).json({ success: true, code: 200, message: 'Creator Content analytics loaded', data, trace_id: traceId });
+    } catch (error) {
+      logger.error({ err: error, userId, traceId }, 'Creator Content analytics failed');
+      return res.status(503).json({ success: false, code: 503, message: 'Chưa thể tải analytics Content; hãy thử lại', data: null, trace_id: traceId });
+    }
+  }
+
+  @Put('api/creator/questions/:questionId/note')
+  @UseGuards(AuthGuard, ActiveAccountGuard)
+  async saveCreatorQuestionNote(@Req() req: Request) {
+    const res = createResponseAdapter(req);
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const userId = req.user?.userId || '';
+    const userRole = String(req.user?.userRole || req.headers['x-user-role'] || '').toUpperCase();
+    if (userRole !== 'CREATOR') {
+      return res.status(403).json({ success: false, code: 403, message: 'Chỉ Creator được lưu ghi chú câu hỏi', data: null, trace_id: traceId });
+    }
+    const questionId = req.params.questionId;
+    const rawNote = (req.body as { note?: unknown } | undefined)?.note;
+    if (typeof rawNote !== 'string' || rawNote.length > 4_000) {
+      return res.status(400).json({ success: false, code: 400, message: 'Ghi chú phải là văn bản tối đa 4.000 ký tự', data: null, trace_id: traceId });
+    }
+    const note = rawNote.trim();
+    try {
+      const question = await this.prisma.question.findUnique({
+        where: { id: questionId },
+        select: { id: true, courseId: true, courseVersionId: true, visibility: true, isHidden: true, deletedAt: true },
+      });
+      if (!question || !question.courseId || !question.courseVersionId || question.visibility !== 'COURSE' || question.isHidden || question.deletedAt) {
+        return res.status(404).json({ success: false, code: 404, message: 'Không tìm thấy câu hỏi Content', data: null, trace_id: traceId });
+      }
+      const course = await getCourseById(question.courseId, { throwOnUnavailable: true });
+      if (!course || course.instructorId !== userId || course.creatorResourceKind !== 'CONTENT') {
+        return res.status(403).json({ success: false, code: 403, message: 'Bạn không sở hữu Content của câu hỏi này', data: null, trace_id: traceId });
+      }
+      const eligibility = await checkCreatorMutationEligibility(userId, 'CREATOR', traceId);
+      if (!eligibility.allowed) {
+        return res.status(eligibility.statusCode).json({ success: false, code: eligibility.statusCode, message: eligibility.message, data: null, trace_id: traceId });
+      }
+      if (!note) {
+        await this.prisma.creatorQuestionNote.deleteMany({ where: { creatorId: userId, questionId } });
+      } else {
+        await this.prisma.creatorQuestionNote.upsert({
+          where: { creatorId_questionId: { creatorId: userId, questionId } },
+          create: { creatorId: userId, questionId, courseId: question.courseId, courseVersionId: question.courseVersionId, note },
+          update: { courseId: question.courseId, courseVersionId: question.courseVersionId, note },
+        });
+      }
+      return res.status(200).json({ success: true, code: 200, message: note ? 'Ghi chú riêng đã được lưu' : 'Ghi chú riêng đã được xóa', data: { questionId, note: note || null }, trace_id: traceId });
+    } catch (error) {
+      logger.error({ err: error, questionId, userId, traceId }, 'Creator Question note save failed');
+      return res.status(503).json({ success: false, code: 503, message: 'Chưa thể lưu ghi chú; hãy thử lại', data: null, trace_id: traceId });
     }
   }
 
@@ -1108,6 +1534,131 @@ export class LearningController {
     } catch (err) {
       return res.status(500).json({ success: false, code: 500, message: 'Internal error', data: null, trace_id: traceId });
     }
+  }
+
+  @Post('internal/creator-paths/:pathId/grants')
+  @UseGuards(InternalGuard)
+  @InternalScopes('learning:creator-path:grant')
+  async grantCreatorPathEntitlements(@Req() req: Request) {
+    const res = createResponseAdapter(req);
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const { pathId } = req.params;
+    const body = isRecord(req.body) ? req.body : {};
+    const requestKey = typeof body.requestKey === 'string' ? body.requestKey.trim() : '';
+    const userId = typeof body.userId === 'string' ? body.userId.trim() : '';
+    const pathRevision = body.pathRevision;
+    const pathFingerprint = typeof body.pathFingerprint === 'string' ? body.pathFingerprint.trim() : '';
+    const sourceOrderId = body.sourceOrderId === null || body.sourceOrderId === undefined
+      ? null
+      : typeof body.sourceOrderId === 'string' ? body.sourceOrderId.trim() : '';
+    const rawEntries = body.entries;
+    if (!isUuid(pathId) || !requestKey || requestKey.length > 160 || !userId || userId.length > 160
+      || !Number.isInteger(pathRevision) || Number(pathRevision) < 0 || !pathFingerprint || pathFingerprint.length > 128
+      || sourceOrderId === '' || (sourceOrderId && (sourceOrderId.length > 160 || sourceOrderId !== requestKey))
+      || !Array.isArray(rawEntries) || rawEntries.length < 1 || rawEntries.length > 200) {
+      return res.status(400).json({ success: false, code: 400, message: 'A path revision, fingerprint, request key, user, and Content manifest are required', data: null, trace_id: traceId });
+    }
+
+    const entries: CreatorPathGrantEntry[] = [];
+    const lineIds = new Set<string>();
+    const contentIds = new Set<string>();
+    for (const value of rawEntries) {
+      if (!isRecord(value) || typeof value.lineId !== 'string' || !value.lineId.trim() || value.lineId.length > 160
+        || typeof value.contentId !== 'string' || !isUuid(value.contentId)
+        || typeof value.courseVersionId !== 'string' || !isUuid(value.courseVersionId)) {
+        return res.status(400).json({ success: false, code: 400, message: 'Each manifest line must identify a Content and CourseVersion', data: null, trace_id: traceId });
+      }
+      if (lineIds.has(value.lineId) || contentIds.has(value.contentId)) {
+        return res.status(400).json({ success: false, code: 400, message: 'A Content may appear only once in a path manifest', data: null, trace_id: traceId });
+      }
+      lineIds.add(value.lineId);
+      contentIds.add(value.contentId);
+      entries.push({ lineId: value.lineId.trim(), contentId: value.contentId, courseVersionId: value.courseVersionId });
+    }
+
+    const normalized: CreatorPathGrantRequest = {
+      requestKey, requestHash: '', userId, pathId, pathRevision: Number(pathRevision), pathFingerprint,
+      sourceOrderId, manifest: { entries: [] },
+    };
+    const requestPayload = { ...normalized, requestHash: undefined };
+    normalized.requestHash = hashEvidence({ ...requestPayload, entries });
+    try {
+      const result = await this.applyCreatorPathGrant(normalized, entries);
+      return res.status(result.status).json({ success: result.status < 400, code: result.status, message: result.message, data: result.data, trace_id: traceId });
+    } catch (error) {
+      logger.error({ err: error, pathId, traceId }, 'Creator Path entitlement grant failed');
+      return res.status(503).json({ success: false, code: 503, message: 'Creator Path entitlement grant could not be confirmed; retry with the same request key', data: null, trace_id: traceId });
+    }
+  }
+
+  @Post('api/creator-paths/:pathId/register')
+  @UseGuards(AuthGuard, ActiveAccountGuard)
+  async registerFreeCreatorPath(@Req() req: Request) {
+    const res = createResponseAdapter(req);
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const userId = req.user?.userId || '';
+    const { pathId } = req.params;
+    const body = isRecord(req.body) ? req.body : {};
+    const requestKey = typeof body.requestKey === 'string' ? body.requestKey.trim() : '';
+    if (!userId || !isUuid(pathId) || !isUuid(requestKey)) {
+      return res.status(400).json({ success: false, code: 400, message: 'A Creator Path and UUID request key are required', data: null, trace_id: traceId });
+    }
+
+    try {
+      const pathManifest = await getCreatorPathPurchaseManifest(pathId, { throwOnUnavailable: true });
+      if (!pathManifest) return res.status(404).json({ success: false, code: 404, message: 'Creator Path not found', data: null, trace_id: traceId });
+      if (pathManifest.contents.some((content) => !content.available || !content.courseVersionId || content.priceVnd === null)) {
+        return res.status(409).json({ success: false, code: 409, message: 'A Content in this path is not currently available for registration', data: null, trace_id: traceId });
+      }
+
+      const contentIds = pathManifest.contents.map((content) => content.contentId);
+      const activeEnrollments = await this.prisma.enrollment.findMany({
+        where: { userId, courseId: { in: contentIds }, revokedAt: null },
+        select: { courseId: true },
+      });
+      const owned = new Set(activeEnrollments.map((enrollment) => enrollment.courseId));
+      const paidNotOwned = pathManifest.contents.filter((content) => !owned.has(content.contentId) && (content.priceVnd ?? 0) > 0);
+      if (paidNotOwned.length > 0) {
+        return res.status(402).json({
+          success: false, code: 402, message: 'This path has paid Content that is not yet owned',
+          data: { paidContentIds: paidNotOwned.map((content) => content.contentId) }, trace_id: traceId,
+        });
+      }
+
+      const entries = pathManifest.contents.map((content) => ({
+        lineId: content.contentId, contentId: content.contentId, courseVersionId: content.courseVersionId!,
+      }));
+      const normalized: CreatorPathGrantRequest = {
+        requestKey, requestHash: '', userId, pathId,
+        pathRevision: pathManifest.pathRevision, pathFingerprint: pathManifest.pathFingerprint,
+        sourceOrderId: null, manifest: { entries: [] },
+      };
+      normalized.requestHash = hashEvidence({ ...normalized, requestHash: undefined, entries });
+      const result = await this.applyCreatorPathGrant(normalized, entries);
+      return res.status(result.status).json({ success: result.status < 400, code: result.status, message: result.message, data: result.data, trace_id: traceId });
+    } catch (error) {
+      logger.warn({ err: error, pathId, userId, traceId }, 'Creator Path free registration failed');
+      const status = error instanceof ServiceUnavailableException ? 503 : 409;
+      return res.status(status).json({ success: false, code: status, message: 'Creator Path registration could not be confirmed; retry with the same request key', data: null, trace_id: traceId });
+    }
+  }
+
+  @Get('api/creator-paths/:pathId/manifest')
+  @UseGuards(AuthGuard, ActiveAccountGuard)
+  async getLearnerCreatorPathManifest(@Req() req: Request) {
+    const res = createResponseAdapter(req);
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const userId = req.user?.userId || '';
+    const { pathId } = req.params;
+    if (!userId || !isUuid(pathId)) {
+      return res.status(400).json({ success: false, code: 400, message: 'A Creator Path is required', data: null, trace_id: traceId });
+    }
+    const manifest = await this.prisma.creatorPathEnrollmentManifest.findFirst({
+      where: { userId, pathId }, orderBy: { createdAt: 'desc' },
+      select: { id: true, pathId: true, pathRevision: true, pathFingerprint: true, sourceOrderId: true, manifest: true, createdAt: true },
+    });
+    if (!manifest) return res.status(404).json({ success: false, code: 404, message: 'No registration or purchase manifest exists for this path', data: null, trace_id: traceId });
+    return res.status(200).json({ success: true, code: 200, message: 'Creator Path learning manifest loaded', data: manifest, trace_id: traceId });
   }
 
   @Get('internal/courses/:courseId/completion')
@@ -1419,6 +1970,11 @@ export class LearningController {
       }
 
       let evidence: RestoreEnrollmentEvidence;
+      if (!current.orderId) {
+        return res.status(409).json({
+          success: false, code: 409, message: 'This access is managed by a Creator Path grant; restore it from its entitlement source', data: null, trace_id: traceId,
+        });
+      }
       if (current.orderId.startsWith('FREE-')) {
         if (courseVersionPrice !== 0) {
           return res.status(409).json({

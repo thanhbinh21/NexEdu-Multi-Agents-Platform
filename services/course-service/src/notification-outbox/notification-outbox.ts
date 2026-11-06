@@ -1,0 +1,148 @@
+import { internalHeaders } from '@lms/nestjs-common';
+import { logger } from '@lms/logger';
+import { Prisma } from '../generated/prisma/index.js';
+import type { PrismaClient } from '../generated/prisma/index.js';
+import { fetchInternalAdminIds } from '../lib/auth-client.js';
+import { fetchWithTimeout } from '../lib/http.js';
+
+const POLL_INTERVAL_MS = Number(process.env.NOTIFICATION_OUTBOX_POLL_INTERVAL_MS || 5_000);
+const BATCH_SIZE = Number(process.env.NOTIFICATION_OUTBOX_BATCH_SIZE || 20);
+const CLAIM_LEASE_MS = 60_000;
+const NOTIFICATION_SERVICE_URL = (process.env.NOTIFICATION_SERVICE_URL || 'http://localhost:3005').replace(/\/$/, '');
+
+type NotificationOutboxClient = Pick<Prisma.TransactionClient, 'notificationOutbox'>;
+
+export type CourseNotificationIntentInput = {
+  eventId: string;
+  type: string;
+  title: string;
+  body: string;
+  metadata: Record<string, unknown>;
+  sourceResourceType: string;
+  sourceResourceId: string;
+  traceId?: string;
+};
+
+export async function enqueueCourseNotificationIntent(
+  client: NotificationOutboxClient,
+  input: CourseNotificationIntentInput,
+): Promise<void> {
+  await client.notificationOutbox.upsert({
+    where: { eventId: input.eventId },
+    create: {
+      eventId: input.eventId,
+      recipientRole: 'ADMIN',
+      type: input.type,
+      title: input.title,
+      body: input.body,
+      metadata: input.metadata as Prisma.InputJsonValue,
+      sourceService: 'course-service',
+      sourceResourceType: input.sourceResourceType,
+      sourceResourceId: input.sourceResourceId,
+      traceId: input.traceId || null,
+    },
+    update: {},
+  });
+}
+
+let timer: NodeJS.Timeout | null = null;
+let running = false;
+
+function nextAttemptAt(attemptCount: number): Date {
+  const delayMs = Math.min(300_000, 5_000 * Math.max(1, 2 ** Math.min(attemptCount, 6)));
+  return new Date(Date.now() + delayMs);
+}
+
+async function deliverToAdmin(
+  event: Awaited<ReturnType<PrismaClient['notificationOutbox']['findMany']>>[number],
+  adminId: string,
+): Promise<void> {
+  const response = await fetchWithTimeout(
+    `${NOTIFICATION_SERVICE_URL}/internal/notifications`,
+    {
+      method: 'POST',
+      headers: { ...internalHeaders('course-service', event.traceId || ''), 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        userId: adminId,
+        recipientRole: 'ADMIN',
+        type: event.type,
+        title: event.title,
+        body: event.body,
+        metadata: event.metadata,
+        eventId: `${event.eventId}:${adminId}`,
+        sourceService: event.sourceService,
+        sourceResourceType: event.sourceResourceType,
+        sourceResourceId: event.sourceResourceId,
+      }),
+    },
+    5_000,
+  );
+  const payload = await response.json().catch(() => null) as { success?: unknown; message?: unknown } | null;
+  if (response.ok && payload?.success === true) return;
+
+  const message = typeof payload?.message === 'string' ? payload.message : '';
+  if (response.status === 403 && /^Notification recipient (could not be verified|role is not allowed)$/.test(message)) {
+    logger.info({ eventId: event.eventId }, 'Skipped Admin notification for an account that is no longer eligible');
+    return;
+  }
+  throw new Error(message || `Notification service returned HTTP ${response.status}`);
+}
+
+async function deliverBatch(prisma: PrismaClient): Promise<void> {
+  if (running) return;
+  running = true;
+  try {
+    const expiredLease = new Date(Date.now() - CLAIM_LEASE_MS);
+    await prisma.notificationOutbox.updateMany({
+      where: { status: 'PROCESSING', updatedAt: { lte: expiredLease } },
+      data: { status: 'PENDING', nextAttemptAt: new Date() },
+    });
+
+    const events = await prisma.notificationOutbox.findMany({
+      where: { status: { in: ['PENDING', 'FAILED'] }, nextAttemptAt: { lte: new Date() } },
+      orderBy: { createdAt: 'asc' },
+      take: BATCH_SIZE,
+    });
+
+    for (const event of events) {
+      const claimed = await prisma.notificationOutbox.updateMany({
+        where: { id: event.id, status: event.status, updatedAt: event.updatedAt },
+        data: { status: 'PROCESSING', attemptCount: { increment: 1 } },
+      });
+      if (claimed.count !== 1) continue;
+
+      try {
+        const adminIds = await fetchInternalAdminIds(event.traceId || undefined);
+        if (adminIds.length === 0) throw new Error('No active Admin recipients are available');
+        for (const adminId of adminIds) await deliverToAdmin(event, adminId);
+        await prisma.notificationOutbox.update({
+          where: { id: event.id },
+          data: { status: 'DELIVERED', deliveredAt: new Date(), lastError: null },
+        });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        await prisma.notificationOutbox.update({
+          where: { id: event.id },
+          data: { status: 'FAILED', nextAttemptAt: nextAttemptAt(event.attemptCount + 1), lastError: message },
+        });
+        logger.warn({ error, eventId: event.eventId }, 'Course notification intent delivery failed; will retry');
+      }
+    }
+  } catch (error) {
+    logger.warn({ error }, 'Course notification outbox tick failed');
+  } finally {
+    running = false;
+  }
+}
+
+export function startCourseNotificationOutboxWorker(prisma: PrismaClient): void {
+  if (timer || process.env.NOTIFICATION_OUTBOX_ENABLED === 'false') return;
+  void deliverBatch(prisma);
+  timer = setInterval(() => { void deliverBatch(prisma); }, POLL_INTERVAL_MS);
+}
+
+export function stopCourseNotificationOutboxWorker(): void {
+  if (!timer) return;
+  clearInterval(timer);
+  timer = null;
+}

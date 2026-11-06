@@ -76,11 +76,25 @@ const createRequestSchema = z.object({
   certificateFile: optionalExternalEvidenceReference,
   cvMediaId: z.string().uuid('Media ID CV không hợp lệ').optional(),
   certificateMediaId: z.string().uuid('Media ID chứng chỉ không hợp lệ').optional(),
+  supportingDocumentMediaIds: z.array(z.string().uuid('Media ID tài liệu không hợp lệ'))
+    .max(10, 'Tối đa 10 tệp đính kèm')
+    .optional(),
   identityCard: optionalExternalEvidenceReference,
   avatar: optionalExternalEvidenceReference,
   professionalEvidence: z.array(professionalEvidenceSchema).max(10, 'Tối đa 10 minh chứng').default([]),
   targetStudents: z.string().optional(),
 }).superRefine((value, context) => {
+  const applicationMediaIds = [
+    ...(value.supportingDocumentMediaIds ?? []),
+    value.cvMediaId,
+    value.certificateMediaId,
+  ].filter((mediaId): mediaId is string => Boolean(mediaId));
+  if (applicationMediaIds.length > 10) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['supportingDocumentMediaIds'], message: 'Tối đa 10 tệp đính kèm.' });
+  }
+  if (new Set(applicationMediaIds).size !== applicationMediaIds.length) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['supportingDocumentMediaIds'], message: 'Không gửi trùng tệp đính kèm.' });
+  }
   if (value.cvFile && value.cvMediaId) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['cvMediaId'], message: 'Chỉ chọn tệp CV hoặc tham chiếu cũ, không gửi cả hai.' });
   }
@@ -207,7 +221,7 @@ export class InstructorRequestService {
     }
 
     await this.validateCreatorEvidenceFiles(
-      [v.cvMediaId, v.certificateMediaId].filter((mediaId): mediaId is string => Boolean(mediaId)),
+      [v.cvMediaId, v.certificateMediaId, ...(v.supportingDocumentMediaIds ?? [])].filter((mediaId): mediaId is string => Boolean(mediaId)),
       userId,
       traceId,
     );
@@ -229,6 +243,7 @@ export class InstructorRequestService {
             github: v.github || null, linkedin: v.linkedin || null,
             website: v.website || null, youtube: v.youtube || null,
             cvFile, certificateFile, cvMediaId: v.cvMediaId || null, certificateMediaId: v.certificateMediaId || null,
+            supportingDocumentMediaIds: v.supportingDocumentMediaIds || [],
             identityCard, avatar,
             professionalEvidence: v.professionalEvidence,
             courseTitle: v.courseTitle || null, courseCategory: v.courseCategory || null,

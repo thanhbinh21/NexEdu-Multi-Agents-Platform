@@ -1,10 +1,10 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams, usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { ArrowLeft, Loader2, Menu, X } from 'lucide-react';
-import { getEnrollmentStatusAction, getLearnDataAction, type LearnDataDto } from '@/app/actions/learning';
+import { getEnrollmentStatusAction, getLearnDataAction, getMyCertificatesAction, type LearnDataDto } from '@/app/actions/learning';
 import { getPublicCourseDetailAction, type CourseCurriculumDto } from '@/app/actions/instructor';
 import { CurriculumSidebar } from '@/components/learning/lesson/curriculum-sidebar';
 import { Button } from '@/components/ui/button';
@@ -22,14 +22,17 @@ export default function LearnLayout({ children }: { children: React.ReactNode })
   const params = useParams();
   const courseId = params.courseId as string;
   const currentLesson = pathname?.match(/^\/learn\/([0-9a-f-]{36})\/lesson\/([a-z0-9_-]{1,160})$/i);
+  const isCreatorContentEntry = Boolean(searchParams.get('creatorVersionId'));
   const learnPath = currentLesson && currentLesson[1]?.toLowerCase() === courseId.toLowerCase()
     ? `/learn/${courseId}/lesson/${currentLesson[2]}`
     : `/learn/${courseId}`;
   const learnHref = withNestedReturnIntent(learnPath, origin);
-  const courseListHref = withNestedReturnIntent('/courses', origin);
+  const courseListHref = withNestedReturnIntent('/creator-paths', origin);
   const { isAuthenticated, isLoading: authLoading } = useAppSelector((state) => state.auth);
 
   const [data, setData] = useState<LearnDataDto | null>(null);
+  const [certificateNumber, setCertificateNumber] = useState<string | null>(null);
+  const certificateRequestId = useRef(0);
   const [publicCourse, setPublicCourse] = useState<CourseCurriculumDto | null>(null);
   const [accessFailure, setAccessFailure] = useState<AccessFailure | null>(null);
   const [loading, setLoading] = useState(true);
@@ -37,6 +40,8 @@ export default function LearnLayout({ children }: { children: React.ReactNode })
   const [error, setError] = useState<string | null>(null);
 
   const fetchData = useCallback(async () => {
+    const requestId = ++certificateRequestId.current;
+    setCertificateNumber(null);
     setLoading(true);
     setError(null);
     setAccessFailure(null);
@@ -44,7 +49,26 @@ export default function LearnLayout({ children }: { children: React.ReactNode })
 
     const learnDataResult = await getLearnDataAction(courseId);
     if (learnDataResult?.success && learnDataResult.data) {
-      setData(learnDataResult.data);
+      const learnData = learnDataResult.data;
+      setData(learnData);
+      const pinnedCourseVersionId = learnData.course.courseVersionId;
+      if (
+        pinnedCourseVersionId
+        && learnData.completionDecision?.outcome === 'COMPLETED'
+        && learnData.course.completionPolicy?.certificateEligible !== false
+      ) {
+        void getMyCertificatesAction().then((certificateResult) => {
+          if (requestId !== certificateRequestId.current || !certificateResult.success || !certificateResult.data) return;
+          const certificate = certificateResult.data.find((item) =>
+            item.status === 'ISSUED'
+            && item.courseId === learnData.course.id
+            && item.courseVersionId === pinnedCourseVersionId,
+          );
+          setCertificateNumber(certificate?.certificateNumber ?? null);
+        }).catch(() => {
+          if (requestId === certificateRequestId.current) setCertificateNumber(null);
+        });
+      }
     } else if (learnDataResult?.code === 401) {
       router.push(withReturnIntent('/login', learnHref));
       setData(null);
@@ -81,17 +105,34 @@ export default function LearnLayout({ children }: { children: React.ReactNode })
       router.push(withReturnIntent('/login', learnHref));
       return;
     }
+    if (isCreatorContentEntry) return;
     const timer = window.setTimeout(() => void fetchData(), 0);
     return () => window.clearTimeout(timer);
-  }, [authLoading, courseId, fetchData, isAuthenticated, learnHref, router]);
+  }, [authLoading, courseId, fetchData, isAuthenticated, isCreatorContentEntry, learnHref, router]);
 
   useEffect(() => {
+    if (isCreatorContentEntry) return;
     const handleProgressUpdated = () => void fetchData();
     window.addEventListener('lms:learn-progress-updated', handleProgressUpdated);
     return () => window.removeEventListener('lms:learn-progress-updated', handleProgressUpdated);
-  }, [fetchData]);
+  }, [fetchData, isCreatorContentEntry]);
 
   const continuation = origin ? <Link className="block px-4 py-3 text-sm font-semibold underline" href={origin}>Quay lại nhu cầu học</Link> : null;
+
+  if (isCreatorContentEntry) {
+    if (authLoading || !isAuthenticated) {
+      return (
+        <div className="glass-page flex min-h-screen items-center justify-center" role="status" aria-live="polite">
+          <div className="flex flex-col items-center gap-3">
+            <Loader2 className="size-8 animate-spin text-primary" />
+            <p className="text-sm font-medium text-muted-foreground">Đang mở Content...</p>
+          </div>
+        </div>
+      );
+    }
+
+    return <>{children}</>;
+  }
 
   if (authLoading || loading) {
     return (
@@ -140,7 +181,7 @@ export default function LearnLayout({ children }: { children: React.ReactNode })
         {publicCourse ? (
           <Button asChild className="rounded-xl px-8 py-6 text-base font-bold shadow-lg shadow-primary/20">
             <Link href={withNestedReturnIntent(
-              publicCourse.slug ? `/courses/${encodeURIComponent(publicCourse.slug)}` : '/courses',
+              publicCourse.slug ? `/courses/${encodeURIComponent(publicCourse.slug)}` : '/creator-paths',
               origin,
             )}>
               {publicCourse.price === 0
@@ -152,7 +193,7 @@ export default function LearnLayout({ children }: { children: React.ReactNode })
           </Button>
         ) : null}
         <Button variant="ghost" onClick={() => void fetchData()}>{error && !publicCourse ? 'Tải lại thông tin khóa học' : 'Kiểm tra lại quyền học'}</Button>
-        <Link href={courseListHref} className="text-sm font-semibold text-muted-foreground hover:text-primary">Khám phá khóa học</Link>
+        <Link href={courseListHref} className="text-sm font-semibold text-muted-foreground hover:text-primary">Khám phá Lộ trình Creator</Link>
       </div>
     );
   }
@@ -164,7 +205,7 @@ export default function LearnLayout({ children }: { children: React.ReactNode })
         <div className="flex flex-wrap justify-center gap-2">
           <Button variant="outline" onClick={() => void fetchData()}>Thử lại</Button>
           <Button asChild variant="ghost">
-            <Link href={courseListHref}>Quay lại danh sách khóa học</Link>
+            <Link href={courseListHref}>Quay lại Lộ trình Creator</Link>
           </Button>
         </div>
       </div>
@@ -197,37 +238,43 @@ export default function LearnLayout({ children }: { children: React.ReactNode })
         <div className="border-b border-white/60 px-4 py-3 bg-white/30">
           <h2 className="line-clamp-2 text-sm font-bold leading-tight text-foreground">{data.course.title}</h2>
         </div>
-        <CurriculumSidebar
-          courseId={courseId}
-          chapters={data.chapters}
-          enrolled={data.enrolled}
-          completedLessons={data.completedLessons}
-          totalLessons={data.totalLessons}
-          progressPercent={data.progressPercent}
-          returnTo={origin}
-        />
+        <div className="min-h-0 flex-1">
+          <CurriculumSidebar
+            courseId={courseId}
+            chapters={data.chapters}
+            enrolled={data.enrolled}
+            completedLessons={data.completedLessons}
+            totalLessons={data.totalLessons}
+            progressPercent={data.progressPercent}
+            certificateNumber={certificateNumber}
+            returnTo={origin}
+          />
+        </div>
       </aside>
 
       {sidebarOpen ? (
         <div className="fixed inset-0 z-50 lg:hidden">
           <button type="button" className="absolute inset-0 bg-slate-900/40 backdrop-blur-xs" aria-label="Đóng giáo trình" onClick={() => setSidebarOpen(false)} />
-          <aside className="glass-panel glass-shell-panel absolute inset-y-0 left-0 w-[min(320px,90vw)] bg-white/95 shadow-elevated">
+          <aside className="glass-panel glass-shell-panel absolute inset-y-0 left-0 flex w-[min(320px,90vw)] flex-col bg-white/95 shadow-elevated">
             <div className="flex items-center justify-between border-b border-white/60 px-4 py-3">
               <h2 className="line-clamp-1 text-sm font-bold text-foreground">{data.course.title}</h2>
               <Button variant="ghost" size="icon" onClick={() => setSidebarOpen(false)} aria-label="Đóng menu giáo trình" className="text-muted-foreground hover:bg-slate-100 hover:text-foreground">
                 <X className="size-5" />
               </Button>
             </div>
-            <CurriculumSidebar
-              courseId={courseId}
-              chapters={data.chapters}
-              enrolled={data.enrolled}
-              completedLessons={data.completedLessons}
-              totalLessons={data.totalLessons}
-              progressPercent={data.progressPercent}
-              returnTo={origin}
-              onLessonNavigate={() => setSidebarOpen(false)}
-            />
+            <div className="min-h-0 flex-1">
+              <CurriculumSidebar
+                courseId={courseId}
+                chapters={data.chapters}
+                enrolled={data.enrolled}
+                completedLessons={data.completedLessons}
+                totalLessons={data.totalLessons}
+                progressPercent={data.progressPercent}
+                certificateNumber={certificateNumber}
+                returnTo={origin}
+                onNavigate={() => setSidebarOpen(false)}
+              />
+            </div>
           </aside>
         </div>
       ) : null}

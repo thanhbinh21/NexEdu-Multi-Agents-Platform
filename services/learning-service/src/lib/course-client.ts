@@ -1,7 +1,7 @@
 import { logger } from '@lms/logger';
 import { internalHeaders } from '@lms/nestjs-common';
 import { ServiceUnavailableException } from '@nestjs/common';
-import type { CatalogSelectionSnapshot, CourseSupportPromise, CourseVersionResourceManifest, CreatorContentSnapshot, CreatorResourceManifest, GoalPackLifecycleDto } from '@lms/types';
+import type { CatalogSelectionSnapshot, CourseSupportPromise, CourseVersionResourceManifest, CreatorContentDocument, CreatorContentSnapshot, CreatorLearningPathPurchaseCatalog, CreatorResourceManifest, GoalPackLifecycleDto } from '@lms/types';
 
 const COURSE_SERVICE_URL = (process.env.COURSE_SERVICE_URL || 'http://localhost:3002').replace(/\/$/, '');
 const TIMEOUT_MS = 8000;
@@ -19,6 +19,7 @@ export interface CourseBasicInfo {
   totalDuration: number;
   level: 'BEGINNER' | 'INTERMEDIATE' | 'ADVANCED';
   instructorId: string;
+  creatorResourceKind: 'COURSE' | 'SKILL' | 'CONTENT';
   servingStatus: 'AVAILABLE' | 'UNAVAILABLE';
   activeVersionId?: string | null;
   activeVersionNumber?: number | null;
@@ -27,6 +28,13 @@ export interface CourseBasicInfo {
 export interface CourseLookupOptions {
   throwOnUnavailable?: boolean;
   signal?: AbortSignal;
+}
+
+export interface CreatorContentCatalogEntry {
+  id: string;
+  title: string;
+  slug: string;
+  activeVersionId: string | null;
 }
 
 export interface LessonCompanionContext {
@@ -66,6 +74,7 @@ function isStrictCourseBasicInfo(value: unknown, courseId: string): value is Cou
     && value.title.trim().length > 0
     && typeof value.instructorId === 'string'
     && value.instructorId.trim().length > 0
+    && ['COURSE', 'SKILL', 'CONTENT'].includes(String(value.creatorResourceKind))
     && (value.servingStatus === 'AVAILABLE' || value.servingStatus === 'UNAVAILABLE')
     && typeof value.totalLessons === 'number'
     && Number.isFinite(value.totalLessons)
@@ -140,6 +149,7 @@ export interface CourseVersionInfo {
     supportPromise?: CourseSupportPromise | null;
   };
   creatorContent?: CreatorContentSnapshot | null;
+  creatorContentDocument?: CreatorContentDocument | null;
   sections: Array<{
     id: string;
     stableSectionKey: string;
@@ -353,6 +363,48 @@ export async function getCourseVersionById(versionId: string, options: CourseLoo
       throw err instanceof ServiceUnavailableException
         ? err
         : new ServiceUnavailableException('Course dependency unavailable; retry the current version');
+    }
+    return null;
+  }
+}
+
+function isCreatorPathPurchaseManifest(value: unknown, expectedPathId: string): value is CreatorLearningPathPurchaseCatalog {
+  if (!isRecord(value) || value.pathId !== expectedPathId || !Number.isSafeInteger(value.pathRevision) || Number(value.pathRevision) < 0
+    || typeof value.pathFingerprint !== 'string' || !value.pathFingerprint || value.pathFingerprint.length > 128
+    || typeof value.creatorId !== 'string' || !value.creatorId || typeof value.title !== 'string' || !value.title.trim()
+    || !Array.isArray(value.contents) || value.contents.length < 1 || value.contents.length > 200) return false;
+  const seen = new Set<string>();
+  return value.contents.every((item) => isRecord(item)
+    && typeof item.contentId === 'string' && /^[0-9a-f-]{36}$/i.test(item.contentId)
+    && !seen.has(item.contentId) && Boolean(seen.add(item.contentId))
+    && (item.courseVersionId === null || (typeof item.courseVersionId === 'string' && /^[0-9a-f-]{36}$/i.test(item.courseVersionId)))
+    && typeof item.title === 'string'
+    && (item.slug === null || typeof item.slug === 'string')
+    && (item.priceVnd === null || (typeof item.priceVnd === 'number' && Number.isFinite(item.priceVnd) && item.priceVnd >= 0))
+    && typeof item.available === 'boolean'
+    && (!item.available || (item.courseVersionId !== null && item.slug !== null && item.priceVnd !== null)));
+}
+
+export async function getCreatorPathPurchaseManifest(
+  pathId: string,
+  options: CourseLookupOptions = {},
+): Promise<CreatorLearningPathPurchaseCatalog | null> {
+  try {
+    const res = await fetch(`${COURSE_SERVICE_URL}/internal/creator-learning-paths/${encodeURIComponent(pathId)}/purchase-manifest`, {
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+      headers: internalHeaders('learning-service'),
+    });
+    if (res.status === 404) return null;
+    if (!res.ok) throw new ServiceUnavailableException('Creator Path dependency unavailable');
+    const json: unknown = await res.json();
+    if (!isRecord(json) || !isCreatorPathPurchaseManifest(json.data, pathId)) {
+      throw new ServiceUnavailableException('Creator Path purchase manifest is invalid');
+    }
+    return json.data;
+  } catch (err) {
+    logger.warn({ err, pathId }, '[learning-service] getCreatorPathPurchaseManifest failed');
+    if (options.throwOnUnavailable) {
+      throw err instanceof ServiceUnavailableException ? err : new ServiceUnavailableException('Creator Path unavailable; retry');
     }
     return null;
   }
@@ -675,5 +727,35 @@ export async function getCourseCurriculum(
     throw err instanceof ServiceUnavailableException
       ? err
       : new ServiceUnavailableException('Course dependency unavailable; retry the current version');
+  }
+}
+
+export async function getCreatorContentCatalog(creatorId: string, traceId = ''): Promise<CreatorContentCatalogEntry[]> {
+  try {
+    const response = await fetch(`${COURSE_SERVICE_URL}/internal/instructors/${encodeURIComponent(creatorId)}/courses`, {
+      headers: internalHeaders('learning-service', traceId),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    const body: unknown = await response.json();
+    if (!response.ok || !isRecord(body) || body.success !== true || body.code !== response.status
+      || !isRecord(body.data) || !Array.isArray(body.data.courses)) {
+      throw new ServiceUnavailableException('Creator Content catalog is unavailable');
+    }
+    const entries: CreatorContentCatalogEntry[] = [];
+    for (const raw of body.data.courses) {
+      if (!isRecord(raw) || typeof raw.id !== 'string' || typeof raw.title !== 'string' || typeof raw.slug !== 'string'
+        || (raw.activeVersionId !== null && typeof raw.activeVersionId !== 'string')) {
+        throw new ServiceUnavailableException('Creator Content catalog response is invalid');
+      }
+      if (raw.creatorResourceKind === 'CONTENT' && raw.status === 'PUBLISHED' && raw.servingStatus === 'AVAILABLE') {
+        entries.push({ id: raw.id, title: raw.title, slug: raw.slug, activeVersionId: raw.activeVersionId });
+      }
+    }
+    return entries;
+  } catch (error) {
+    logger.warn({ err: error, creatorId, traceId }, 'Creator Content catalog lookup failed');
+    throw error instanceof ServiceUnavailableException
+      ? error
+      : new ServiceUnavailableException('Creator Content catalog is unavailable; retry analytics');
   }
 }

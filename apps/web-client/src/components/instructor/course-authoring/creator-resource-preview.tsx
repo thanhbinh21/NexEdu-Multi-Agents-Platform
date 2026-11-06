@@ -12,6 +12,7 @@ import { PageHeader } from '@/components/ui/page-header';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { LoadingState } from '@/components/ui/empty-state';
 import { StatusMessage } from '@/components/ui/status-message';
+import { getCreatorResourcePaths } from './creator-resource-paths';
 import {
   getCourseByIdAction,
   getCourseCurriculumAction,
@@ -20,6 +21,7 @@ import {
   type ChapterDto,
   type LessonDto,
 } from '@/app/actions/instructor';
+import type { CreatorContentLesson } from '@lms/types';
 
 interface LessonSelection {
   chapterTitle: string;
@@ -56,18 +58,42 @@ function getYoutubeEmbedUrl(url?: string | null): string | null {
   return null;
 }
 
-export function CreatorResourcePreview({ resourceKind = 'COURSE' }: { resourceKind?: 'COURSE' | 'SKILL' }) {
+export function isCreatorContentSourceReady(input: {
+  lesson?: CreatorContentLesson | null;
+  format?: 'VIDEO' | 'ARTICLE';
+  primaryLesson?: LessonDto | null;
+}): boolean {
+  if (input.lesson?.format === 'ARTICLE') {
+    return input.lesson.source.kind === 'TEXT'
+      ? Boolean(input.lesson.source.body.trim())
+      : Boolean(input.lesson.source.mediaAssetId);
+  }
+  if (input.lesson?.format === 'VIDEO') {
+    return input.lesson.source.kind === 'MEDIA'
+      ? Boolean(input.lesson.source.mediaAssetId)
+      : Boolean(input.lesson.source.url);
+  }
+  if (input.format !== 'VIDEO' || !input.primaryLesson) return false;
+  return input.primaryLesson.sourceType === 'YOUTUBE'
+    ? Boolean(input.primaryLesson.videoUrl?.trim())
+    : Boolean(input.primaryLesson.mediaAssetId?.trim());
+}
+
+export function CreatorResourcePreview({ resourceKind = 'COURSE' }: { resourceKind?: 'COURSE' | 'SKILL' | 'CONTENT' }) {
   const params = useParams();
   const router = useRouter();
   const pathname = usePathname();
   const courseId = String(params.courseId);
 
   const [course, setCourse] = useState<CourseDto | null>(null);
-  const isSkill = course ? course.creatorResourceKind === 'SKILL' : resourceKind === 'SKILL';
-  const resourceLabel = isSkill ? 'Skill' : 'khóa học';
-  const resourceTitle = isSkill ? 'Skill' : 'Khóa học';
-  const resourceListPath = isSkill ? '/creator/studio/skills' : '/creator/studio/courses';
-  const resourceEditorPath = `${resourceListPath}/${encodeURIComponent(courseId)}`;
+  const effectiveKind = course?.creatorResourceKind ?? resourceKind;
+  const isContent = effectiveKind === 'CONTENT';
+  const isSkill = effectiveKind === 'SKILL';
+  const resourceLabel = isContent ? 'Content' : isSkill ? 'Skill' : 'khóa học';
+  const resourceTitle = isContent ? 'Content' : isSkill ? 'Skill' : 'Khóa học';
+  const resourcePaths = getCreatorResourcePaths(effectiveKind, courseId);
+  const resourceListPath = resourcePaths.listPath;
+  const resourceEditorPath = resourcePaths.editorPath;
   const [curriculum, setCurriculum] = useState<CourseCurriculumDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [statusType, setStatusType] = useState<'success' | 'error'>('success');
@@ -159,8 +185,25 @@ export function CreatorResourcePreview({ resourceKind = 'COURSE' }: { resourceKi
   const publishedLessons = lessons.filter((l) => l.lesson.isPublished).length;
   const previewLesson = lessons.find((l) => l.lesson.isFree);
   const hasChapters = (curriculum?.chapters?.length ?? 0) > 0;
+  const contentDocument = course.authoringDraft?.creatorContentDocument ?? course.creatorContentDocument ?? null;
+  const contentLesson = contentDocument?.lesson;
+  const contentFormat = course.authoringDraft?.creatorContentFormat;
+  const primaryLesson = lessons.length === 1 ? lessons[0].lesson : null;
+  const contentIsVideo = contentLesson?.format === 'VIDEO' || contentFormat === 'VIDEO';
+  const contentText = contentLesson?.format === 'ARTICLE' && contentLesson.source.kind === 'TEXT'
+    ? contentLesson.source.body
+    : '';
+  const youtubePreviewUrl = contentLesson?.format === 'VIDEO' && contentLesson.source.kind === 'YOUTUBE'
+    ? contentLesson.source.url
+    : primaryLesson?.sourceType === 'YOUTUBE' ? primaryLesson.videoUrl : null;
+  const youtubeEmbedUrl = getYoutubeEmbedUrl(youtubePreviewUrl);
+  const contentSourceReady = isCreatorContentSourceReady({
+    lesson: contentLesson,
+    format: contentFormat,
+    primaryLesson,
+  });
 
-  const checklist = [
+  const legacyChecklist = [
     {
       label: `Có tiêu đề ${resourceLabel}`,
       ok: !!course.title?.trim(),
@@ -202,6 +245,15 @@ export function CreatorResourcePreview({ resourceKind = 'COURSE' }: { resourceKi
       action: 'Kiểm tra bài học miễn phí có video hoặc nội dung',
     },
   ];
+  const contentChecklist = [
+    { label: 'Có tiêu đề Content', ok: !!course.title?.trim(), action: !course.title?.trim() ? 'Quay lại bước Cơ bản để thêm tiêu đề.' : undefined },
+    { label: 'Có mô tả Content', ok: !!course.description?.trim(), action: !course.description?.trim() ? 'Quay lại phần Chi tiết để thêm mô tả.' : undefined },
+    { label: 'Có ảnh bìa Content', ok: !!course.thumbnail, action: !course.thumbnail ? 'Quay lại phần Chi tiết để thêm ảnh bìa.' : undefined },
+    { label: 'Có đúng một bài học chính', ok: lessons.length === 1, action: lessons.length !== 1 ? 'Content chỉ có một bài học chính.' : undefined },
+    { label: 'Nguồn bài học đã sẵn sàng', ok: contentSourceReady, action: !contentSourceReady ? 'Lưu bài đọc hoặc gắn video ở bước Nội dung.' : undefined },
+    { label: 'Giá Content hợp lệ', ok: Number(course.price) >= 0, action: undefined },
+  ];
+  const checklist = isContent ? contentChecklist : legacyChecklist;
 
   const passCount = checklist.filter((c) => c.ok).length;
   const allPass = passCount === checklist.length;
@@ -209,7 +261,7 @@ export function CreatorResourcePreview({ resourceKind = 'COURSE' }: { resourceKi
   return (
     <div className="space-y-8">
       <Link href={resourceListPath} className="flex items-center text-sm font-semibold text-muted-foreground hover:text-foreground transition-colors w-fit">
-        <ArrowLeft className="w-4 h-4 mr-2" /> Quay lại danh sách {isSkill ? 'Skills' : 'khóa học'}
+        <ArrowLeft className="w-4 h-4 mr-2" /> Quay lại danh sách {isContent ? 'Content' : isSkill ? 'Skills' : 'khóa học'}
       </Link>
 
       {statusMessage && <StatusMessage type={statusType} message={statusMessage} />}
@@ -217,15 +269,15 @@ export function CreatorResourcePreview({ resourceKind = 'COURSE' }: { resourceKi
       <PageHeader
         eyebrow="Preview & Checklist"
         title={course.title}
-        description="Trang chi tiết đầy đủ dành cho Creator: kiểm tra tính sẵn sàng trước khi xuất bản."
+          description={isContent ? 'Xem lại bài học chính, thông tin và trạng thái sẵn sàng của Content.' : 'Trang chi tiết đầy đủ dành cho Creator: kiểm tra tính sẵn sàng trước khi xuất bản.'}
         variant="workspace"
         actions={
           <div className="flex gap-2">
             <Button variant="outline" className="rounded-xl font-bold bg-white/70 shadow-xs" onClick={() => router.push(`${resourceEditorPath}?step=2`)}>
               <FileEdit className="w-4 h-4 mr-2" /> Cấu hình
             </Button>
-            <Button variant="outline" className="rounded-xl font-bold bg-white/70 shadow-xs" onClick={() => router.push(`${resourceEditorPath}?step=3`)}>
-              <List className="w-4 h-4 mr-2" /> Chương trình
+              <Button variant="outline" className="rounded-xl font-bold bg-white/70 shadow-xs" onClick={() => router.push(`${resourceEditorPath}?step=${isContent ? 4 : 3}`)}>
+                <List className="w-4 h-4 mr-2" /> {isContent ? 'Bài học chính' : 'Chương trình'}
             </Button>
           </div>
         }
@@ -301,10 +353,17 @@ export function CreatorResourcePreview({ resourceKind = 'COURSE' }: { resourceKi
                 <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Giá</p>
                 <p className="mt-1 font-bold text-foreground">{Number(course.price).toLocaleString('vi-VN')} đ</p>
               </div>
-              <div>
-                <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Tổng bài học</p>
-                <p className="mt-1 font-bold text-foreground">{totalLessons}</p>
-              </div>
+              {isContent ? (
+                <div>
+                  <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Bài học chính</p>
+                  <p className="mt-1 font-bold text-foreground">{contentLesson?.title || lessons[0]?.lesson.title || course.title}</p>
+                </div>
+              ) : (
+                <div>
+                  <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Tổng bài học</p>
+                  <p className="mt-1 font-bold text-foreground">{totalLessons}</p>
+                </div>
+              )}
               <div>
                 <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Ngày tạo</p>
                 <p className="mt-1 font-bold text-foreground">{new Date(course.createdAt).toLocaleString('vi-VN')}</p>
@@ -331,7 +390,7 @@ export function CreatorResourcePreview({ resourceKind = 'COURSE' }: { resourceKi
 
         <Card className="glass-panel rounded-2xl border-white/70">
           <CardHeader className="border-b border-white/50 pb-4">
-            <CardTitle className="flex items-center gap-2 text-base font-bold text-foreground"><Eye className="w-4 h-4 text-primary" /> Danh sách bài học</CardTitle>
+          <CardTitle className="flex items-center gap-2 text-base font-bold text-foreground"><Eye className="w-4 h-4 text-primary" /> {isContent ? 'Bài học chính' : 'Danh sách bài học'}</CardTitle>
           </CardHeader>
           <CardContent className="space-y-2.5 pt-5 max-h-155 overflow-auto">
             {lessons.length === 0 ? (
@@ -343,7 +402,7 @@ export function CreatorResourcePreview({ resourceKind = 'COURSE' }: { resourceKi
                   className={`w-full text-left p-3.5 rounded-xl border transition-all duration-normal ${selected?.lesson.id === item.lesson.id ? 'border-primary/50 bg-primary/10 shadow-xs' : 'border-white/70 bg-white/60 hover:bg-white hover:shadow-glass'}`}
                   onClick={() => setSelectedLessonId(item.lesson.id)}
                 >
-                  <p className="text-xs text-muted-foreground font-semibold">{item.chapterTitle}</p>
+                  {!isContent && <p className="text-xs text-muted-foreground font-semibold">{item.chapterTitle}</p>}
                   <p className="font-bold text-sm text-foreground mt-0.5">{item.lesson.title}</p>
                   <p className="text-[11px] text-muted-foreground mt-1.5 flex items-center gap-2">
                     <span>{item.lesson.sourceType}</span>
@@ -359,7 +418,34 @@ export function CreatorResourcePreview({ resourceKind = 'COURSE' }: { resourceKi
         </Card>
       </div>
 
-      <Card className="glass-panel rounded-2xl border-white/70">
+      {isContent ? (
+        <Card className="glass-panel rounded-2xl border-white/70">
+          <CardHeader className="border-b border-white/50 pb-4">
+            <CardTitle className="text-base font-bold text-foreground">
+              {contentIsVideo ? 'Video chính' : 'Bài đọc chính'}
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-4 pt-5">
+            {contentText ? (
+              <div className="rounded-xl border border-slate-200 bg-white p-4 text-sm leading-7 text-slate-800 whitespace-pre-wrap">{contentText}</div>
+            ) : contentLesson?.format === 'ARTICLE' && contentLesson.source.kind === 'PDF' ? (
+              <div className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-700">
+                PDF chính: <span className="font-semibold">{contentLesson.source.filename}</span>
+              </div>
+            ) : selected?.lesson.videoUrl && selected.lesson.sourceType !== 'YOUTUBE' ? (
+              <video controls preload="metadata" className={`w-full rounded-xl border border-white/70 bg-black ${isPreviewExpanded ? 'h-130' : 'h-75'}`} src={selected.lesson.videoUrl}>
+                Trình duyệt không hỗ trợ phát video.
+              </video>
+            ) : contentIsVideo && youtubeEmbedUrl ? (
+              <iframe title="Xem trước video Content" src={youtubeEmbedUrl} className={`w-full rounded-xl border border-white/70 bg-black ${isPreviewExpanded ? 'h-130' : 'h-75'}`} allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowFullScreen />
+            ) : contentIsVideo ? (
+              <p className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-muted-foreground">Video chính đã được gắn vào Content. Phát thử đầy đủ trong reader sau khi có bản học đã xuất bản.</p>
+            ) : (
+              <p className="rounded-xl border border-dashed border-slate-300 bg-white/70 p-4 text-sm text-muted-foreground">Chưa lưu nội dung bài học chính.</p>
+            )}
+          </CardContent>
+        </Card>
+      ) : <Card className="glass-panel rounded-2xl border-white/70">
         <CardHeader className="border-b border-white/50 pb-4">
           <CardTitle className="text-base font-bold text-foreground">Video bài học</CardTitle>
         </CardHeader>
@@ -397,7 +483,7 @@ export function CreatorResourcePreview({ resourceKind = 'COURSE' }: { resourceKi
             </Button>
           ) : null}
         </CardContent>
-      </Card>
+      </Card>}
     </div>
   );
 }

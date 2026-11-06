@@ -21,10 +21,12 @@ import { CatalogModule } from './catalog/catalog.module.js';
 import { KnowledgeModule } from './knowledge/knowledge.module.js';
 import { RoadmapModule } from './roadmap/roadmap.module.js';
 import { ScheduleModule } from '@nestjs/schedule';
+import { TranscriptionModule } from './transcription/transcription.module.js';
 
 @Module({
   imports: [
     PrismaModule,
+    TranscriptionModule,
     CourseModule,
     ChapterModule,
     LessonModule,

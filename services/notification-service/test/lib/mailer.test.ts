@@ -10,6 +10,7 @@ vi.mock('nodemailer', () => ({
 }));
 
 import {
+  getCreatorInvitationTemplate,
   getEmailVerificationTemplate,
   getPasswordResetTemplate,
   isAllowedTestIdentity,
@@ -80,6 +81,49 @@ describe('authentication email delivery', () => {
       html: content.html,
       headers: { 'Resend-Idempotency-Key': 'auth-email-verification/challenge-1/2' },
     }));
+  });
+
+  it('allows plain SMTP auth only for a loopback development sink', async () => {
+    vi.stubEnv('NODE_ENV', 'development');
+    vi.stubEnv('SMTP_HOST', '127.0.0.1');
+    vi.stubEnv('SMTP_PORT', '1025');
+
+    await sendAuthEmail({
+      to: 'learner@example.test',
+      ...getEmailVerificationTemplate('004207', 10, 'REGISTER'),
+      idempotencyKey: 'auth-email-verification/local-sink/1',
+    });
+
+    expect(mailerMocks.createTransport).toHaveBeenCalledWith(expect.objectContaining({
+      host: '127.0.0.1', port: 1025, secure: false, requireTLS: false,
+      auth: { user: 'resend', pass: 'test-only-placeholder' },
+    }));
+  });
+
+  it('continues to require STARTTLS for non-loopback SMTP hosts in development', async () => {
+    vi.stubEnv('NODE_ENV', 'development');
+    vi.stubEnv('SMTP_HOST', 'mailpit');
+    vi.stubEnv('SMTP_PORT', '1025');
+
+    await sendAuthEmail({
+      to: 'learner@example.test',
+      ...getEmailVerificationTemplate('004207', 10, 'REGISTER'),
+      idempotencyKey: 'auth-email-verification/remote-smtp/1',
+    });
+
+    expect(mailerMocks.createTransport).toHaveBeenCalledWith(expect.objectContaining({
+      host: 'mailpit', port: 1025, secure: false, requireTLS: true,
+    }));
+  });
+
+  it('renders the Creator invitation link and one-time code in both mail formats', () => {
+    const template = getCreatorInvitationTemplate('http://localhost:3000/register/creator?requestId=request-1', 'a'.repeat(64), 7);
+    expect(template.subject).toContain('Creator');
+    expect(template.text).toContain('http://localhost:3000/register/creator?requestId=request-1');
+    expect(template.text).toContain('a'.repeat(64));
+    expect(template.html).toContain('Mở biểu mẫu đăng ký Creator');
+    expect(template.html).toContain('a'.repeat(64));
+    expect(template.html).toContain('7 ngày');
   });
 
   it('uses a setup-specific label and escapes the reset link in HTML', () => {
