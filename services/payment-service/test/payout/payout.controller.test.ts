@@ -344,6 +344,31 @@ describe('payout controller', () => {
     expect(res.status).toHaveBeenCalledWith(400);
   });
 
+  it('returns a conflict when another admin changes a payout before the locked transition', async () => {
+    const pending = {
+      id: 'payout-race', instructorId: 'creator-1', amount: decimal(100_000), status: 'PENDING', adminNote: null,
+    };
+    prismaMock.payout.findUnique
+      .mockResolvedValueOnce(pending)
+      .mockResolvedValueOnce({ ...pending, status: 'REJECTED' });
+    const res = mockResponse('admin-1', 'ADMIN');
+
+    await controller.updatePayout({
+      params: { id: pending.id }, body: { status: 'APPROVED' }, headers: { 'x-trace-id': 'trace-payout-race' },
+    } as any, res, pending.id);
+
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(res.json.mock.calls[0][0]).toMatchObject({
+      success: false,
+      code: 409,
+      message: 'Yêu cầu rút tiền vừa được xử lý. Hãy tải lại danh sách.',
+      trace_id: 'trace-payout-race',
+    });
+    expect(prismaMock.payout.update).not.toHaveBeenCalled();
+    expect(prismaMock.outboxEvent.upsert).not.toHaveBeenCalled();
+    expect(auditMock.writeAuditLog).not.toHaveBeenCalled();
+  });
+
   it('keeps payout settlement disabled until the local sandbox flags are enabled', async () => {
     delete process.env.PAYOUT_SETTLEMENT_ENABLED;
     delete process.env.PAYOUT_SANDBOX_APPROVED;

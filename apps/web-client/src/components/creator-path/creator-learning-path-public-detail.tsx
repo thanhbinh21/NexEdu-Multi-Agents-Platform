@@ -198,6 +198,7 @@ export function CreatorLearningPathPublicDetail({ slug }: { slug: string }) {
     setCheckoutLoading(true);
     setCheckoutError(null);
     setCheckoutRequiresLogin(false);
+    setQuote(null);
     setRegistered(false);
     setActiveOrder(null);
     setOrderStatus(null);
@@ -580,7 +581,7 @@ export function CreatorLearningPathPublicDetail({ slug }: { slug: string }) {
             <div className="flex items-end justify-between border-b pb-3"><div><p className="text-sm text-muted-foreground">Cần thanh toán</p><p className="text-3xl font-bold">{quote.amount.toLocaleString('vi-VN')}đ</p></div><p className="text-xs text-muted-foreground">Báo giá có hiệu lực đến {quote.expiresAt ? new Date(quote.expiresAt).toLocaleTimeString('vi-VN') : '—'}</p></div>
             <ul className="max-h-64 space-y-2 overflow-y-auto">{quote.contents.map((content) => <li key={content.contentId} className="flex items-center justify-between gap-3 rounded-lg border bg-white p-3 text-sm"><span className="min-w-0"><span className="block truncate font-medium">{content.title}</span><span className="text-xs text-muted-foreground">{content.accessAtQuote === 'ALREADY_OWNED' ? 'Đã sở hữu' : 'Content trong lộ trình'}</span></span><span className="shrink-0 font-medium">{content.chargedAmountVnd === 0 ? '0đ' : `${content.chargedAmountVnd.toLocaleString('vi-VN')}đ`}</span></li>)}</ul>
             <p className="text-xs text-muted-foreground">Nội dung và giá được lưu tại thời điểm tạo đơn. Nếu giá hoặc quyền sở hữu thay đổi, máy chủ sẽ yêu cầu xác nhận báo giá mới.</p>
-            <Button className="w-full" disabled={checkoutLoading} onClick={() => { void createOrder(); }}>Tạo đơn và thanh toán một lần</Button>
+            <Button className="w-full" disabled={checkoutLoading || Boolean(checkoutError) || !quote.quoteId} onClick={() => { void createOrder(); }}>Tạo đơn và thanh toán một lần</Button>
           </div>}
           {activeOrder && <div className="space-y-4">
             {activeOrder.paymentInfo?.environment === 'test' ? (

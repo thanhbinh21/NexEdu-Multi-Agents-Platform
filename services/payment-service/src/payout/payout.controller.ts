@@ -9,6 +9,7 @@ import { checkCreatorMutationEligibility, fetchUsersByIds } from '../lib/auth-cl
 import { enqueueFinanceNotificationOutbox } from '../lib/outbox.js';
 import { TOPICS } from '@lms/kafka-client';
 import { writeAuditLog } from '../lib/audit.js';
+import { logger } from '@lms/logger';
 import { AdminGuard, AuthGuard, CreatorGuard } from '@lms/nestjs-common';
 import { ActiveAccountGuard } from '../auth/active-account.guard.js';
 
@@ -42,6 +43,30 @@ function readHeaderValue(value: string | string[] | undefined): string {
     return value[0] || '';
   }
   return value || '';
+}
+
+function payoutUpdateErrorCode(error: unknown): string {
+  if (!(error instanceof Error)) return 'PAYOUT_UPDATE_FAILED';
+  const knownFailureCodes: Record<string, string> = {
+    PAYOUT_STATE_CHANGED: 'PAYOUT_STATE_CHANGED',
+    PAYOUT_TRANSFER_IN_PROGRESS: 'PAYOUT_TRANSFER_IN_PROGRESS',
+    'Payout earning reservation is not consistent': 'PAYOUT_ALLOCATION_INCONSISTENT',
+    'Payout earning transition changed concurrently': 'PAYOUT_ALLOCATION_CHANGED',
+    INVALID_EVENT_PAYLOAD: 'PAYOUT_NOTIFICATION_INVALID',
+  };
+  if (Object.hasOwn(knownFailureCodes, error.message)) return knownFailureCodes[error.message];
+  const databaseCode = (error as Error & { code?: unknown }).code;
+  return typeof databaseCode === 'string' && /^P\d{4}$/.test(databaseCode)
+    ? `PRISMA_${databaseCode}`
+    : 'PAYOUT_UPDATE_FAILED';
+}
+
+function payoutUpdateConflictMessage(error: unknown): string | null {
+  if (!(error instanceof Error)) return null;
+  if (error.message === 'PAYOUT_STATE_CHANGED') return 'Yêu cầu rút tiền vừa được xử lý. Hãy tải lại danh sách.';
+  if (error.message === 'PAYOUT_TRANSFER_IN_PROGRESS') return 'Yêu cầu đang có lần chuyển cần đối soát. Hãy kiểm tra trạng thái trước khi thay đổi.';
+  if (error.message === 'Payout earning transition changed concurrently') return 'Phân bổ số dư vừa thay đổi. Hãy tải lại danh sách rồi thử lại.';
+  return null;
 }
 
 function creatorEligibilityMessage(statusCode: number): string {
@@ -523,6 +548,19 @@ export class PayoutController {
       };
       return res.status(200).json(response);
     } catch (err) {
+      const conflictMessage = payoutUpdateConflictMessage(err);
+      if (conflictMessage) {
+        logger.warn({ errorCode: payoutUpdateErrorCode(err), traceId }, 'Admin payout update conflicted');
+        const response: ApiResponse<null> = {
+          success: false,
+          code: 409,
+          message: conflictMessage,
+          data: null,
+          trace_id: traceId,
+        };
+        return res.status(409).json(response);
+      }
+      logger.error({ errorCode: payoutUpdateErrorCode(err), traceId }, 'Admin payout update failed');
       return handlePrismaError(err, res, traceId, 'updatePayout');
     }
   }

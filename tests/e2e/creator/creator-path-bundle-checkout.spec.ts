@@ -1,10 +1,51 @@
 import { createHmac, randomUUID } from 'node:crypto';
+import { execFile } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { expect, request, test } from '@playwright/test';
+import { pathToFileURL } from 'node:url';
+import pg from 'pg';
+import { createConsumer, TOPICS } from '../../../packages/kafka-client/src/index';
+import { expect, request, test, type BrowserContext, type Page } from '@playwright/test';
 import { creatorScenario } from '../helpers/creator-scenario';
 
 test.use({ trace: 'off', video: 'off', screenshot: 'off' });
+
+async function ownerDb(service: string) {
+  const { resolveDevelopmentTarget, verifyDevelopmentTarget } = await new Function('url', 'return import(url)')(
+    pathToFileURL(path.resolve('scripts/lib/development-targets.mjs')).href,
+  );
+  const target = resolveDevelopmentTarget(service, { includeGenericOverrides: false });
+  await verifyDevelopmentTarget(target);
+  const db = new pg.Client({ connectionString: target.connectionString });
+  await db.connect();
+  return db;
+}
+
+function runCourseDatabase(action: 'start' | 'stop'): Promise<void> {
+  return new Promise((resolve, reject) => {
+    execFile('docker', ['compose', action, 'course-db'], {
+      cwd: process.cwd(),
+      timeout: 30_000,
+      windowsHide: true,
+    }, (error) => {
+      if (error) reject(new Error(`Could not ${action} the local Course database for retry acceptance.`));
+      else resolve();
+    });
+  });
+}
+
+async function courseDatabaseReadyStatus(): Promise<number> {
+  try {
+    return (await fetch('http://localhost:3002/readyz', { signal: AbortSignal.timeout(2_000) })).status;
+  } catch {
+    return 0;
+  }
+}
+
+function kafkaHeaderText(value: Buffer | string | (Buffer | string)[] | undefined): string {
+  const first = Array.isArray(value) ? value[0] : value;
+  return Buffer.isBuffer(first) ? first.toString('utf8') : typeof first === 'string' ? first : '';
+}
 
 function readPaymentDevelopmentConfig() {
   const envPath = path.resolve(process.cwd(), 'services/payment-service/.env');
@@ -44,8 +85,15 @@ test('one development Creator Path order unlocks and navigates its unique pinned
   const gateway = process.env.GATEWAY_URL || 'http://localhost:8000';
   const checkoutContent: Array<{ id: string; versionId: string }> = [];
   let callbackClient: Awaited<ReturnType<typeof request.newContext>> | null = null;
+  let orderContext: BrowserContext | null = null;
+  let orderPage: Page | null = null;
+  let retryObserver: Awaited<ReturnType<typeof createConsumer>> | null = null;
+  let learningDb: Awaited<ReturnType<typeof ownerDb>> | null = null;
+  let failedEventId: string | null = null;
+  let courseDatabaseNeedsRecovery = false;
 
   try {
+    learningDb = await ownerDb('learning');
     const categories = await scenario.ok(creator.token, '/course/api/categories');
     expect(categories.length).toBeGreaterThan(0);
     const categoryId = categories[0].id as string;
@@ -128,6 +176,7 @@ test('one development Creator Path order unlocks and navigates its unique pinned
       return { id: created.id as string, versionId: published.activeVersionId as string };
     }
 
+    await scenario.courseBudget(65);
     checkoutContent.push(await publishPaidArticle('Bundle first Content', 1_000));
     checkoutContent.push(await publishPaidArticle('Bundle second Content', 2_000));
 
@@ -194,75 +243,91 @@ test('one development Creator Path order unlocks and navigates its unique pinned
       .toEqual([1_000, 2_000]);
 
     const orderPath = `/payment/api/creator-paths/${path.id}/orders`;
-    const concurrentAttempts = await Promise.all([
-      scenario.call(learner.token, orderPath, 'POST', { quoteId: quote.quoteId }),
-      scenario.call(learner.token, orderPath, 'POST', { quoteId: quote.quoteId }),
-    ]);
-    const createdAttempt = concurrentAttempts.find((attempt) => attempt.response.status() === 201);
-    expect(createdAttempt?.body.success, 'one concurrent request creates the Path order').toBe(true);
-    const createdOrder = createdAttempt!.body.data;
-    const otherAttempt = concurrentAttempts.find((attempt) => attempt !== createdAttempt)!;
-    expect([200, 409]).toContain(otherAttempt.response.status());
-    if (otherAttempt.response.status() === 200) {
-      expect(otherAttempt.body.data.orderId).toBe(createdOrder.orderId);
-    } else {
-      expect(otherAttempt.body.data.quote?.quoteId).toBeTruthy();
-      const retriedOrder = await scenario.ok(learner.token, orderPath, 'POST', {
-        quoteId: otherAttempt.body.data.quote.quoteId,
-      }, 200);
-      expect(retriedOrder.orderId).toBe(createdOrder.orderId);
-    }
-    const pathOrders = await scenario.ok(learner.token, '/payment/api/orders/my');
-    expect(pathOrders.filter((order: { productType: string; creatorPathId: string }) =>
-      order.productType === 'CREATOR_PATH' && order.creatorPathId === path.id)).toHaveLength(1);
-    expect(createdOrder.amount).toBe(3_000);
-    expect(createdOrder.productType).toBe('CREATOR_PATH');
-    expect(createdOrder.paymentInfo).toMatchObject({
-      environment: 'test',
-      paymentCode: expect.any(String),
-      amount: 3_000,
-      qrCodeUrl: null,
-      accountNumber: null,
-      bankName: null,
-      accountName: null,
-    });
-    const orderId = createdOrder.orderId as string;
-    const orderBeforePayment = await scenario.ok(learner.token, `/payment/api/orders/${orderId}`);
-    expect(orderBeforePayment.status).toBe('PENDING');
-    expect(orderBeforePayment.lines).toHaveLength(2);
-    expect(orderBeforePayment.lines.map((line: { courseVersionId: string }) => line.courseVersionId).sort())
-      .toEqual(checkoutContent.map((content) => content.versionId).sort());
-
-    const orderContext = await browser.newContext({ baseURL: process.env.E2E_BASE_URL || 'http://localhost:3000' });
+    let orderId = '';
+    let paymentCode = '';
+    let orderAmount = 0;
+    orderContext = await browser.newContext({ baseURL: process.env.E2E_BASE_URL || 'http://localhost:3000' });
     try {
-      const orderPage = await orderContext.newPage();
-      await scenario.signIn(orderPage, learner.email, '/dashboard/orders');
-      await expect(orderPage.getByRole('heading', { name: 'Lịch sử đơn hàng', exact: true })).toBeVisible();
-      await expect(orderPage.getByText(pathTitle, { exact: true })).toBeVisible();
-      await orderPage.getByRole('link', { name: 'Tiếp tục lộ trình', exact: true }).click();
+      orderPage = await orderContext.newPage();
+      await scenario.signIn(orderPage, learner.email, `/creator-paths/${pathSlug}`);
       await expect(orderPage).toHaveURL(new RegExp(`/creator-paths/${pathSlug}`));
       await expect(orderPage.getByRole('heading', { name: 'Mua trọn lộ trình một lần', exact: true })).toBeVisible();
-      await expect(orderPage.getByText('Tổng giá niêm yết', { exact: true })).toBeVisible();
-      await expect(orderPage.getByLabel('Mua trọn lộ trình một lần').getByText('3.000đ', { exact: true })).toBeVisible();
       await orderPage.getByRole('button', { name: 'Mua trọn lộ trình một lần', exact: true }).click();
       await expect(orderPage.getByRole('dialog').getByText('3.000đ', { exact: true })).toBeVisible();
-      await orderPage.getByRole('button', { name: 'Tạo đơn và thanh toán một lần', exact: true }).click();
-      await expect(orderPage.getByRole('dialog').getByText(createdOrder.paymentInfo.paymentCode, { exact: true })).toBeVisible();
+      const initialOrders = await scenario.ok(learner.token, '/payment/api/orders/my');
+      expect(initialOrders.filter((order: { productType: string; creatorPathId: string }) =>
+        order.productType === 'CREATOR_PATH' && order.creatorPathId === path.id)).toHaveLength(0);
+      const createOrderButton = orderPage.getByRole('button', { name: 'Tạo đơn và thanh toán một lần', exact: true });
+      await runCourseDatabase('stop');
+      courseDatabaseNeedsRecovery = true;
+      await expect.poll(courseDatabaseReadyStatus, { timeout: 15_000 }).toBe(503);
+      await createOrderButton.click();
+      const quoteFailure = orderPage.getByRole('dialog').getByRole('alert');
+      await expect(quoteFailure).toContainText('Dịch vụ tạm thời chưa xử lý được yêu cầu. Hãy thử lại sau.');
+      await expect(orderPage.getByRole('dialog').getByText('3.000đ', { exact: true })).toBeVisible();
+      await expect(createOrderButton).toBeDisabled();
+      const ordersAfterFailedCreate = await scenario.ok(learner.token, '/payment/api/orders/my');
+      expect(ordersAfterFailedCreate.filter((order: { productType: string; creatorPathId: string }) =>
+        order.productType === 'CREATOR_PATH' && order.creatorPathId === path.id)).toHaveLength(0);
+
+      await runCourseDatabase('start');
+      await expect.poll(courseDatabaseReadyStatus, { timeout: 60_000, intervals: [500, 1_000, 2_000] }).toBe(200);
+      courseDatabaseNeedsRecovery = false;
+      await orderPage.getByRole('button', { name: 'Lấy báo giá mới', exact: true }).click();
+      await expect(quoteFailure).toHaveCount(0);
+      await expect(orderPage.getByRole('dialog').getByText('3.000đ', { exact: true })).toBeVisible();
+      await createOrderButton.click();
       await expect(orderPage.getByRole('dialog').getByText('Thanh toán kiểm thử · Không chuyển tiền thật', { exact: true })).toBeVisible();
       await expect(orderPage.getByRole('dialog').locator('img')).toHaveCount(0);
+      const pathOrders = await scenario.ok(learner.token, '/payment/api/orders/my');
+      const matchingPathOrders = pathOrders.filter((order: { productType: string; creatorPathId: string }) =>
+        order.productType === 'CREATOR_PATH' && order.creatorPathId === path.id);
+      expect(matchingPathOrders).toHaveLength(1);
+      const listedOrder = matchingPathOrders[0];
+      expect(listedOrder.amount).toBe(3_000);
+      expect(listedOrder.productType).toBe('CREATOR_PATH');
+      orderId = listedOrder.id as string;
+      const createdOrder = await scenario.ok(learner.token, `/payment/api/orders/${orderId}`);
+      expect(createdOrder.status).toBe('PENDING');
+      expect(createdOrder.lines).toHaveLength(2);
+      expect(createdOrder.lines.map((line: { courseVersionId: string }) => line.courseVersionId).sort())
+        .toEqual(checkoutContent.map((content) => content.versionId).sort());
+      paymentCode = (await orderPage.getByRole('dialog').locator('strong.font-mono').textContent())?.trim() || '';
+      orderAmount = createdOrder.amount;
+      expect(paymentCode).toBeTruthy();
+      const concurrentAttempts = await Promise.all([
+        scenario.call(learner.token, orderPath, 'POST', { quoteId: quote.quoteId }),
+        scenario.call(learner.token, orderPath, 'POST', { quoteId: quote.quoteId }),
+      ]);
+      expect(concurrentAttempts.some((attempt) => attempt.response.status() === 200)).toBe(true);
+      expect(concurrentAttempts.every((attempt) => [200, 409].includes(attempt.response.status()))).toBe(true);
+      const staleAttempt = concurrentAttempts.find((attempt) => attempt.response.status() === 409);
+      if (staleAttempt) {
+        expect(staleAttempt.body.data.quote?.quoteId).toBeTruthy();
+        const retriedOrder = await scenario.ok(learner.token, orderPath, 'POST', {
+          quoteId: staleAttempt.body.data.quote.quoteId,
+        }, 200);
+        expect(retriedOrder.orderId).toBe(orderId);
+      }
+      for (const attempt of concurrentAttempts.filter((entry) => entry.response.status() === 200)) {
+        expect(attempt.body.data.orderId).toBe(orderId);
+      }
       const afterPendingRetry = await scenario.ok(learner.token, '/payment/api/orders/my');
       expect(afterPendingRetry.filter((order: { productType: string; creatorPathId: string }) =>
         order.productType === 'CREATOR_PATH' && order.creatorPathId === path.id)).toHaveLength(1);
-    } finally {
+    } catch (error) {
       await orderContext.close();
+      orderContext = null;
+      orderPage = null;
+      throw error;
     }
 
     const callbackPayload = {
       id: `DEV-${randomUUID()}`,
       accountNumber: paymentConfig!.accountNumber,
-      code: createdOrder.paymentInfo.paymentCode,
+      code: paymentCode!,
       transferType: 'in',
-      transferAmount: createdOrder.amount,
+      transferAmount: orderAmount,
       transactionDate: new Date().toISOString(),
       referenceCode: 'synthetic-development-event',
     };
@@ -280,6 +345,46 @@ test('one development Creator Path order unlocks and navigates its unique pinned
         'x-trace-id': randomUUID(),
       },
     });
+    retryObserver = await createConsumer('nexedu-e2e-creator-path-retry-observer');
+    let observerJoined = false;
+    retryObserver.on(retryObserver.events.GROUP_JOIN, () => { observerJoined = true; });
+    const observedRetries = new Map<string, { retryCount: string; dueAt: string; publishedAt: number }>();
+    let observedDeadLetter: { retryCount: string; failureCode: string; originalTopic: string } | null = null;
+    for (const topic of [
+      TOPICS.CREATOR_PATH_ORDER_COMPLETED_RETRY_30S,
+      TOPICS.CREATOR_PATH_ORDER_COMPLETED_RETRY_30S_2,
+      TOPICS.DEAD_LETTER,
+    ]) {
+      await retryObserver.subscribe({ topic, fromBeginning: false });
+    }
+    await retryObserver.run({
+      eachMessage: async ({ topic, message }) => {
+        try {
+          const envelope = JSON.parse(message.value?.toString('utf8') || '{}') as { data?: { order_id?: unknown } };
+          if (envelope.data?.order_id !== orderId) return;
+          if (topic === TOPICS.DEAD_LETTER) {
+            observedDeadLetter = {
+              retryCount: kafkaHeaderText(message.headers?.['x-retry-count']),
+              failureCode: kafkaHeaderText(message.headers?.['x-failure-code']),
+              originalTopic: kafkaHeaderText(message.headers?.['x-original-topic']),
+            };
+          } else {
+            observedRetries.set(topic, {
+              retryCount: kafkaHeaderText(message.headers?.['x-retry-count']),
+              dueAt: kafkaHeaderText(message.headers?.['x-due-at']),
+              publishedAt: Number(message.timestamp),
+            });
+          }
+        } catch {
+          // Ignore unrelated or malformed messages on these shared topics.
+        }
+      },
+    });
+    await expect.poll(() => observerJoined, { timeout: 15_000 }).toBe(true);
+
+    await runCourseDatabase('stop');
+    courseDatabaseNeedsRecovery = true;
+    await expect.poll(courseDatabaseReadyStatus, { timeout: 15_000 }).toBe(503);
     const firstCallback = await sendSyntheticSandboxCallback();
     if (firstCallback.status() !== 200) throw new Error(`Synthetic development webhook was rejected (${firstCallback.status()}).`);
     expect(await firstCallback.json()).toEqual({ success: true });
@@ -292,10 +397,80 @@ test('one development Creator Path order unlocks and navigates its unique pinned
       return order.status;
     }, { timeout: 60_000 }).toBe('COMPLETED');
 
+    if (!orderPage) throw new Error('The checkout browser page was not available for fulfillment verification.');
+    await expect(orderPage.getByRole('status').filter({ hasText: 'Đã nhận thanh toán. Đang chờ Learning xác nhận quyền cho tất cả Content…' }))
+      .toBeVisible({ timeout: 30_000 });
+
+    await expect.poll(
+      () => observedRetries.get(TOPICS.CREATOR_PATH_ORDER_COMPLETED_RETRY_30S) ?? null,
+      { timeout: 75_000, intervals: [250, 500, 1_000] },
+    ).not.toBeNull();
+    const firstRetry = observedRetries.get(TOPICS.CREATOR_PATH_ORDER_COMPLETED_RETRY_30S)!;
+    expect(firstRetry.retryCount).toBe('1');
+    const firstDueAt = Date.parse(firstRetry.dueAt);
+    expect(firstDueAt - firstRetry.publishedAt).toBeGreaterThanOrEqual(28_000);
+    expect(firstDueAt - firstRetry.publishedAt).toBeLessThanOrEqual(31_000);
+
+    await expect.poll(
+      () => observedRetries.get(TOPICS.CREATOR_PATH_ORDER_COMPLETED_RETRY_30S_2) ?? null,
+      { timeout: 75_000, intervals: [250, 500, 1_000] },
+    ).not.toBeNull();
+    const secondRetry = observedRetries.get(TOPICS.CREATOR_PATH_ORDER_COMPLETED_RETRY_30S_2)!;
+    expect(secondRetry.retryCount).toBe('2');
+    const secondDueAt = Date.parse(secondRetry.dueAt);
+    expect(secondDueAt - secondRetry.publishedAt).toBeGreaterThanOrEqual(28_000);
+    expect(secondDueAt - secondRetry.publishedAt).toBeLessThanOrEqual(31_000);
+
+    await expect.poll(() => observedDeadLetter, { timeout: 75_000, intervals: [250, 500, 1_000] }).not.toBeNull();
+    expect(observedDeadLetter).toMatchObject({ retryCount: '2', originalTopic: TOPICS.CREATOR_PATH_ORDER_COMPLETED });
+    let failedEvent: { id: string; trace_id: string; retry_count: number; status: string } | null = null;
     await expect.poll(async () => {
-      const enrollments = await scenario.ok(learner.token, '/learning/api/my-enrollments');
-      return enrollments.filter((entry: { id: string }) => checkoutContent.some((content) => content.id === entry.id)).length;
-    }, { timeout: 60_000 }).toBe(2);
+      const result = await learningDb!.query(
+        `SELECT id, trace_id, retry_count, status FROM failed_events
+          WHERE topic = $1 AND consumer_id = 'learning-service.enrollment-creator' AND original_key = $2
+          ORDER BY created_at DESC LIMIT 1`,
+        [TOPICS.CREATOR_PATH_ORDER_COMPLETED, orderId],
+      );
+      failedEvent = result.rows[0] as { id: string; trace_id: string; retry_count: number; status: string } | undefined ?? null;
+      return failedEvent?.status ?? null;
+    }, { timeout: 30_000, intervals: [250, 500, 1_000] }).toBe('PENDING');
+    if (!failedEvent) throw new Error('The exhausted Creator Path event was not persisted by the Learning DLQ processor.');
+    failedEventId = failedEvent.id;
+    expect(failedEvent).toMatchObject({ retry_count: 2, status: 'PENDING' });
+    const unreleasedEntitlements = await learningDb.query(
+      `SELECT count(*)::int AS count FROM enrollment_entitlement_sources
+        WHERE source_type = 'PATH_ORDER' AND source_id = $1`,
+      [orderId],
+    );
+    expect(unreleasedEntitlements.rows[0].count).toBe(0);
+    const missingPathManifest = await learningDb.query(
+      'SELECT count(*)::int AS count FROM creator_path_enrollment_manifests WHERE request_key = $1',
+      [orderId],
+    );
+    expect(missingPathManifest.rows[0].count).toBe(0);
+
+    await runCourseDatabase('start');
+    await expect.poll(courseDatabaseReadyStatus, { timeout: 60_000, intervals: [500, 1_000, 2_000] }).toBe(200);
+    courseDatabaseNeedsRecovery = false;
+    await scenario.signIn(orderPage, process.env.E2E_ADMIN_EMAIL!, '/admin/system');
+    const failedEventRow = orderPage.getByRole('row').filter({ hasText: failedEvent.trace_id });
+    await expect(failedEventRow).toBeVisible({ timeout: 30_000 });
+    await orderPage.getByLabel(`Lý do xử lý ${failedEvent.id}`).fill('Đã khôi phục Course và xác minh đơn đã thanh toán.');
+    await failedEventRow.getByRole('button', { name: 'Thử lại', exact: true }).click();
+    const replayConfirmation = orderPage.getByRole('dialog');
+    await expect(replayConfirmation).toBeVisible();
+    await replayConfirmation.getByRole('button', { name: 'Xác nhận', exact: true }).click();
+    await expect(orderPage.getByText('Đã xử lý lại sự kiện', { exact: true })).toBeVisible();
+    await expect.poll(async () => {
+      const result = await learningDb!.query('SELECT status, retry_count FROM failed_events WHERE id = $1', [failedEvent.id]);
+      return result.rows[0];
+    }, { timeout: 30_000, intervals: [250, 500, 1_000] }).toMatchObject({ status: 'REPLAYED', retry_count: 3 });
+    await scenario.signIn(orderPage, learner.email, `/creator-paths/${pathSlug}`);
+    await expect(orderPage.getByRole('link', { name: 'Vào học', exact: true })).toBeVisible({ timeout: 30_000 });
+
+    await orderContext?.close();
+    orderContext = null;
+    orderPage = null;
 
     const manifest = await scenario.ok(learner.token, `/learning/api/creator-paths/${path.id}/manifest`);
     expect(manifest.sourceOrderId).toBe(orderId);
@@ -321,9 +496,11 @@ test('one development Creator Path order unlocks and navigates its unique pinned
       reader.on('pageerror', (error) => readerErrors.push(error.message));
       await scenario.signIn(reader, learner.email, `/creator-paths/${publicPath.slug}?view=sections`);
       await expect(reader.getByRole('heading', { name: pathTitle })).toBeVisible();
+      const firstContentLink = reader.locator(`a[id^="creator-path-entry-"][href^="/learn/${checkoutContent[0].id}/lesson/"]`).first();
+      await expect(firstContentLink).toBeVisible({ timeout: 30_000 });
       const [learningPage] = await Promise.all([
         reader.waitForEvent('popup'),
-        reader.locator('[id^="creator-path-entry-"]').first().click(),
+        firstContentLink.click(),
       ]);
       learningPage.on('pageerror', (error) => readerErrors.push(error.message));
       await expect(learningPage).toHaveURL(new RegExp(`/learn/${checkoutContent[0].id}/lesson/`));
@@ -344,11 +521,17 @@ test('one development Creator Path order unlocks and navigates its unique pinned
 
       await learningPage.goto('/dashboard/creator-paths');
       await expect(learningPage.getByRole('heading', { name: 'Lộ trình Creator của tôi' })).toBeVisible();
-      const continueFirstContent = learningPage.locator(`a[href^="/learn/${checkoutContent[0].id}/lesson/"]`).first();
+      const purchasedPath = learningPage.locator('details').filter({ hasText: pathTitle }).first();
+      await purchasedPath.locator('summary').click();
+      const continueFirstContent = purchasedPath.locator(`a[href^="/learn/${checkoutContent[0].id}/lesson/"]`).first();
       await expect(continueFirstContent).toBeVisible();
-      await continueFirstContent.click();
-      await expect(learningPage).toHaveURL(new RegExp(`/learn/${checkoutContent[0].id}/lesson/`));
-      await expect(learningPage.getByText(/This Bundle first Content development article explains/)).toBeVisible({ timeout: 15_000 });
+      const [continuedContentPage] = await Promise.all([
+        learningPage.waitForEvent('popup'),
+        continueFirstContent.click(),
+      ]);
+      await expect(continuedContentPage).toHaveURL(new RegExp(`/learn/${checkoutContent[0].id}/lesson/`));
+      await expect(continuedContentPage.getByText(/This Bundle first Content development article explains/)).toBeVisible({ timeout: 15_000 });
+      await continuedContentPage.close();
       await learningPage.close();
     } finally {
       await readerContext.close();
@@ -359,6 +542,7 @@ test('one development Creator Path order unlocks and navigates its unique pinned
       return earnings.filter((earning: { orderId: string }) => earning.orderId === orderId).length;
     }, { timeout: 60_000 }).toBe(1);
 
+    await scenario.courseBudget(65);
     const purchasedPathRevision = manifest.manifest.pathRevision;
     const addedContent = await publishPaidArticle('Added after Path purchase', 500);
     const pathDraft = await readPath();
@@ -402,6 +586,7 @@ test('one development Creator Path order unlocks and navigates its unique pinned
     expect(addedContentQuote.contents.find((line: { contentId: string }) => line.contentId === addedContent.id))
       .toMatchObject({ accessAtQuote: 'NEW', chargedAmountVnd: 500 });
 
+    await scenario.courseBudget(65);
     const freeSharedContent = await publishPaidArticle('Free shared-Path Content', 0);
     const secondPathTitle = `${scenario.marker} shared Content free registration`;
     const secondPath = await scenario.ok(creator.token, '/course/api/creator/learning-paths', 'POST', {
@@ -479,6 +664,21 @@ test('one development Creator Path order unlocks and navigates its unique pinned
     const refundedEarnings = await scenario.ok(creator.token, '/payment/api/instructor/earnings');
     expect(refundedEarnings.find((earning: { orderId: string }) => earning.orderId === orderId)).toMatchObject({ status: 'REFUNDED' });
   } finally {
+    if (courseDatabaseNeedsRecovery) {
+      await runCourseDatabase('start');
+      await expect.poll(courseDatabaseReadyStatus, { timeout: 60_000, intervals: [500, 1_000, 2_000] }).toBe(200);
+      courseDatabaseNeedsRecovery = false;
+    }
+    await retryObserver?.disconnect().catch(() => undefined);
+    if (failedEventId && learningDb) {
+      await learningDb.query(
+        `DELETE FROM support_action_audits WHERE resource_type = 'FAILED_EVENT' AND resource_id = $1`,
+        [failedEventId],
+      ).catch(() => undefined);
+      await learningDb.query('DELETE FROM failed_events WHERE id = $1', [failedEventId]).catch(() => undefined);
+    }
+    await learningDb?.end().catch(() => undefined);
+    await orderContext?.close().catch(() => undefined);
     await callbackClient?.dispose();
     await scenario.cleanup();
   }
