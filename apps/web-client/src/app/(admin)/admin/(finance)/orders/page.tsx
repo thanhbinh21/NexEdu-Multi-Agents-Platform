@@ -39,6 +39,13 @@ function formatVnd(v: number) {
   return `${v.toLocaleString('vi-VN')} đ`;
 }
 
+function getOrderTitle(order: AdminOrderDto) {
+  const title = order.productTitle?.trim() || order.courseTitle?.trim();
+  if (title) return title;
+  if (order.productType === 'CREATOR_PATH') return 'Lộ trình Creator';
+  return order.courseId ? `${order.courseId.slice(0, 12)}…` : 'Khóa học';
+}
+
 function formatDate(iso: string) {
   return new Date(iso).toLocaleString('vi-VN', {
     day: '2-digit', month: '2-digit', year: 'numeric',
@@ -161,7 +168,7 @@ export default function AdminOrdersPage() {
                 <TableHeader>
                   <TableRow className="border-b border-white/50 hover:bg-transparent">
                     <TableHead className="font-bold text-muted-foreground">Mã đơn</TableHead>
-                    <TableHead className="font-bold text-muted-foreground">Khóa học</TableHead>
+                    <TableHead className="font-bold text-muted-foreground">Nội dung mua</TableHead>
                     <TableHead className="font-bold text-muted-foreground">Số tiền</TableHead>
                     <TableHead className="font-bold text-muted-foreground">Trạng thái</TableHead>
                     <TableHead className="font-bold text-muted-foreground">Ngày tạo</TableHead>
@@ -176,7 +183,7 @@ export default function AdminOrdersPage() {
                         <p className="text-[11px] text-muted-foreground">{order.paymentCode}</p>
                       </TableCell>
                       <TableCell className="max-w-64 truncate">
-                        <p className="font-semibold text-foreground text-xs">{order.courseTitle ?? order.courseId.slice(0, 12) + '…'}</p>
+                        <p className="font-semibold text-foreground text-xs">{getOrderTitle(order)}</p>
                         <p className="font-mono text-[11px] text-muted-foreground">user: {order.userId.slice(0, 8)}…</p>
                       </TableCell>
                       <TableCell className="text-xs font-bold text-foreground">

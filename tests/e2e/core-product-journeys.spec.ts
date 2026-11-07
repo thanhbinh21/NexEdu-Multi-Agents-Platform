@@ -14,7 +14,7 @@ const pendingOrderId = process.env.E2E_PENDING_ORDER_ID || '1c73e873-cd4c-5f3e-a
 async function login(page: Page, email: string, destination: string) {
   await page.goto('/login');
   await page.getByLabel('Email').fill(email);
-  await page.getByLabel('Mật khẩu').fill(password);
+  await page.getByLabel('Mật khẩu', { exact: true }).fill(password);
   await page.getByRole('button', { name: 'Đăng nhập' }).click();
   await page.waitForURL((url: URL) => url.pathname.startsWith(destination), { timeout: 120_000 });
 }
@@ -178,8 +178,12 @@ test.describe('Core product journeys', () => {
   test('A1 admin can inspect order/refund work queue and status evidence', async ({ page }) => {
     await login(page, admin, '/admin');
     await page.goto('/admin/orders');
+    await expect(page.getByRole('button', { name: 'Làm mới', exact: true })).toBeEnabled();
     await expect(page.getByRole('heading', { name: /đơn (thanh toán|hàng)|order/i })).toBeVisible();
     await expect(page.getByText(/Hoàn tiền|REFUNDED|Đã hoàn tiền|ORDER_REFUNDED/i).first()).toBeVisible();
+    await page.getByRole('link', { name: /^Rút tiền/ }).click();
+    await expect(page).toHaveURL(/\/admin\/payouts$/);
+    await expect(page.getByRole('heading', { name: 'Quản lý rút tiền', exact: true })).toBeVisible();
   });
 
   test('A2 admin moderation view exposes reason and immutable history workflow', async ({ page }) => {

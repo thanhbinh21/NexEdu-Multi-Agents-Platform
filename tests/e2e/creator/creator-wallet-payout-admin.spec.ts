@@ -172,20 +172,19 @@ test('Creator partial withdrawal is reserved, reviewed, settled, and notified th
     const payoutRow = page.getByRole('row').filter({ hasText: scenario.creator.email }).filter({ hasText: '50.000' });
     await expect(payoutRow).toBeVisible({ timeout: 30_000 });
     await expect(payoutRow).toContainText('1111');
+    await expect(payoutRow).not.toContainText(updatedBankAccount);
+    await payoutRow.getByRole('button', { name: 'Xem thông tin ngân hàng', exact: true }).click();
+    const bankDetails = page.getByRole('dialog');
+    await expect(bankDetails.getByText(updatedBankAccount, { exact: true })).toBeVisible();
+    await expect(bankDetails.getByText('NGÂN HÀNG MỚI', { exact: true })).toBeVisible();
+    await expect(bankDetails.getByRole('button', { name: 'Ghi nhận và bắt đầu lần chuyển', exact: true })).toHaveCount(0);
+    await bankDetails.getByText('Đóng', { exact: true }).click();
     await payoutRow.getByRole('button', { name: 'Duyệt', exact: true }).click();
-    await page.getByRole('dialog').getByRole('button', { name: 'Xác nhận', exact: true }).click();
-    await expect(payoutRow).toContainText('Đã duyệt');
-
-    await payoutRow.getByRole('button', { name: 'Chuyển khoản', exact: true }).click();
-    const transferDialog = page.getByRole('dialog');
-    await expect(transferDialog).toBeVisible();
-    await expect(transferDialog.getByText(updatedBankAccount, { exact: true })).toBeVisible();
-    await expect(transferDialog.getByText('NGÂN HÀNG MỚI', { exact: true })).toBeVisible();
-    await transferDialog.getByRole('button', { name: 'Ghi nhận và bắt đầu lần chuyển', exact: true }).click();
-    await expect(transferDialog.getByLabel('Mã giao dịch ngân hàng')).toBeEnabled();
-    await transferDialog.getByLabel('Mã giao dịch ngân hàng').fill(`DEV-NO-TRANSFER-${randomUUID()}`);
-    await transferDialog.getByRole('button', { name: 'Xác nhận đã chuyển', exact: true }).click();
+    const approvalDialog = page.getByRole('dialog');
+    await expect(approvalDialog).toContainText('Chỉ duyệt nếu bạn đã chuyển đúng 50.000 đ');
+    await approvalDialog.getByRole('button', { name: 'Duyệt và hoàn tất', exact: true }).click();
     await expect(payoutRow).toContainText('Đã chi trả');
+    await expect(payoutRow.getByRole('button')).toHaveCount(0);
 
     const ledger = (await payment.query(
       `SELECT p.status AS payout_status, p.amount::numeric AS payout_amount,
@@ -201,7 +200,7 @@ test('Creator partial withdrawal is reserved, reviewed, settled, and notified th
     )).rows[0] as Record<string, unknown>;
     expect(ledger).toMatchObject({
       payout_status: 'PAID', allocation_status: 'SETTLED', earning_status: 'AVAILABLE', attempt_status: 'SETTLED',
-      settlement_reference: expect.stringMatching(/^DEV-NO-TRANSFER-/),
+      settlement_reference: null,
     });
     expect(Number(ledger.payout_amount)).toBe(50_000);
     expect(Number(ledger.allocation_amount)).toBe(50_000);
@@ -246,7 +245,7 @@ test('Creator partial withdrawal is reserved, reviewed, settled, and notified th
       return result.items
         .filter((item: { type: string; metadata?: { payoutId?: string } }) => item.type === 'PAYOUT_UPDATED' && item.metadata?.payoutId === payout!.id)
         .map((item: { metadata?: { status?: string } }) => item.metadata?.status);
-    }, { timeout: 45_000, intervals: [1_000, 2_000, 3_000] }).toEqual(expect.arrayContaining(['PENDING', 'APPROVED', 'PAID']));
+    }, { timeout: 45_000, intervals: [1_000, 2_000, 3_000] }).toEqual(expect.arrayContaining(['PENDING', 'PAID']));
     await expect.poll(async () => {
       const rows = await notification.query(
         `SELECT count(*)::int AS count FROM notifications

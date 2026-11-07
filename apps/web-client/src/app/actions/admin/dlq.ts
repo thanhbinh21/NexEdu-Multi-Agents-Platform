@@ -93,7 +93,6 @@ export async function getAdminFailedEvent(
 
 export async function retryAdminFailedEvent(
   eventId: string,
-  reason: string,
 ): Promise<ApiResponse<{
   failedEvent: AdminFailedEventDto;
   result: unknown;
@@ -105,19 +104,18 @@ export async function retryAdminFailedEvent(
     verification: { verified: boolean; reason?: string; checks?: Record<string, unknown> };
   }>(
     `/learning/api/admin/dlq/${eventId}/retry`,
-    { method: 'POST', body: JSON.stringify({ reason }) },
+    { method: 'POST', signal: AbortSignal.timeout(25_000) },
     true,
   );
 }
 
 export async function resolveAdminFailedEvent(
   eventId: string,
-  status: string,
-  reason: string,
+  status: 'RESOLVED' | 'IGNORED',
 ): Promise<ApiResponse<AdminFailedEventDto>> {
   return callApi<AdminFailedEventDto>(
     `/learning/api/admin/dlq/${eventId}/resolve`,
-    { method: 'PATCH', body: JSON.stringify({ status, reason }) },
+    { method: 'PATCH', body: JSON.stringify({ status }) },
     true,
   );
 }

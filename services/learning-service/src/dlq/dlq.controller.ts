@@ -315,10 +315,10 @@ export class DlqController {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
     const { id } = req.params;
     const body = (req.body ?? {}) as { reason?: unknown };
-    const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
+    const reason = readOptionalDlqReason(body.reason, 'Admin yêu cầu xử lý lại sự kiện.');
     const actorId = readActorId(req);
-    if (!actorId || reason.length < 10 || reason.length > 500) {
-      return res.status(400).json({ success: false, code: 400, message: 'Nhập lý do xử lý từ 10 đến 500 ký tự.', data: null, trace_id: traceId });
+    if (!actorId || reason === null) {
+      return res.status(400).json({ success: false, code: 400, message: 'Chưa xác nhận được thao tác. Hãy tải lại trang rồi thử lại.', data: null, trace_id: traceId });
     }
 
     try {
@@ -525,15 +525,17 @@ export class DlqController {
     const res = createResponseAdapter(req);
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
     const { id } = req.params;
-    const { status, reason } = (req.body ?? {}) as { status?: string; reason?: string };
-    const normalizedReason = typeof reason === 'string' ? reason.trim() : '';
+    const { status, reason } = (req.body ?? {}) as { status?: string; reason?: unknown };
+    const normalizedReason = readOptionalDlqReason(reason, status === 'IGNORED'
+      ? 'Admin xác nhận bỏ qua sự kiện.'
+      : 'Admin xác nhận đã xử lý sự kiện.');
     const actorId = readActorId(req);
 
-    if (!status || !['RESOLVED', 'IGNORED'].includes(status) || !actorId || normalizedReason.length < 10 || normalizedReason.length > 500) {
+    if ((status !== 'RESOLVED' && status !== 'IGNORED') || !actorId || normalizedReason === null) {
       const response: ApiResponse<null> = {
         success: false,
         code: 400,
-        message: 'Chọn kết quả và nhập lý do xử lý từ 10 đến 500 ký tự.',
+        message: 'Chưa xác nhận được trạng thái đã chọn. Hãy tải lại trang rồi thử lại.',
         data: null,
         trace_id: traceId,
       };
@@ -543,7 +545,7 @@ export class DlqController {
     try {
       const changed = await this.prisma.failedEvent.updateMany({
         where: { id, status: { in: ['PENDING', 'FAILED_AGAIN'] } },
-        data: { status: status as 'RESOLVED' | 'IGNORED', resolvedBy: actorId, resolutionReason: normalizedReason, claimedAt: null },
+        data: { status, resolvedBy: actorId, resolutionReason: normalizedReason, claimedAt: null },
       });
       if (changed.count !== 1) {
         const conflict: ApiResponse<null> = { success: false, code: 409, message: 'Sự kiện đã được cập nhật ở nơi khác. Hãy tải lại danh sách.', data: null, trace_id: traceId };
@@ -621,6 +623,13 @@ export class DlqController {
       return res.status(code).json({ success: false, code, message, data: null, trace_id: traceId });
     }
   }
+}
+
+function readOptionalDlqReason(value: unknown, defaultReason: string): string | null {
+  if (value === undefined) return defaultReason;
+  if (typeof value !== 'string') return null;
+  const reason = value.trim();
+  return reason.length >= 10 && reason.length <= 500 ? reason : null;
 }
 
 function readActorId(req: Request): string {
