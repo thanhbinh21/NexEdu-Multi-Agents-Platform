@@ -2,8 +2,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const fetchMock = vi.fn();
 const outboxMock = vi.hoisted(() => ({ requeueLearningOutbox: vi.fn() }));
+const kafkaConsumerMock = vi.hoisted(() => ({
+  handlePaymentOrderCompletedEvent: vi.fn(),
+  handlePaymentOrderRefundedEvent: vi.fn(),
+  handleCreatorPathOrderCompletedEvent: vi.fn(),
+  InvalidPaymentOrderCompletedEventError: class InvalidPaymentOrderCompletedEventError extends Error {},
+  InvalidPaymentOrderRefundedEventError: class InvalidPaymentOrderRefundedEventError extends Error {},
+}));
 
 vi.mock('../../src/lib/outbox.js', () => outboxMock);
+vi.mock('../../src/lib/kafka-consumer.js', () => kafkaConsumerMock);
 
 const { DlqController } = await import('../../src/dlq/dlq.controller.js');
 
@@ -46,6 +54,9 @@ describe('Learning DLQ owner replay', () => {
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
         update: vi.fn().mockResolvedValue({ ...event, status: 'RETRIED', retryCount: 1 }),
       },
+    creatorPathEnrollmentManifest: {
+      findUnique: vi.fn(),
+    },
       supportActionAudit: { create: vi.fn().mockResolvedValue({}) },
     };
     outboxMock.requeueLearningOutbox.mockResolvedValue({ id: 'outbox-1', topic: 'learning.enrollment.created.v1', status: 'PENDING' });
@@ -56,6 +67,7 @@ describe('Learning DLQ owner replay', () => {
       status: 200,
       json: async () => ({ success: true, code: 200, data: { replayed: true } }),
     });
+    kafkaConsumerMock.handleCreatorPathOrderCompletedEvent.mockResolvedValue('PATH_ENTITLEMENT_GRANTED');
   });
 
   afterEach(() => vi.unstubAllGlobals());
@@ -76,6 +88,76 @@ describe('Learning DLQ owner replay', () => {
       data: expect.objectContaining({ status: 'CLAIMED' }),
     }));
     expect(prisma.failedEvent.update).toHaveBeenCalledWith(expect.objectContaining({ where: { id: event.id } }));
+  });
+
+  it('replays a Creator Path order through the Learning owner and verifies its manifest', async () => {
+    const pathOrderId = 'a8be2a89-1878-412a-95c4-527d02b6e983';
+    const pathId = 'e4f3d0fd-ddd2-4852-a927-441954f64c79';
+    const pathEvent = {
+      ...event,
+      consumerId: 'learning-service.enrollment-creator',
+      topic: 'payment.creator-path.order.completed.v1',
+      eventId: 'path-payment-event-1',
+      traceId: 'trace-creator-path-replay',
+      payload: {
+        event_id: 'path-payment-event-1',
+        event_type: 'payment.creator-path.order.completed.v1',
+        schema_version: 1,
+        timestamp: '2026-10-27T00:00:00.000Z',
+        trace_id: 'trace-creator-path-replay',
+        data: {
+          order_id: pathOrderId,
+          user_id: 'learner-1',
+          creator_id: 'creator-1',
+          creator_path_id: pathId,
+          path_revision: 2,
+          path_fingerprint: 'path-fingerprint',
+          path_title: 'Reliable APIs',
+          entries: [{
+            line_id: 'line-1',
+            content_id: '6e3f0687-6fd8-487f-966e-2e0f56ef8fac',
+            course_version_id: '114f8015-554b-465b-9fc3-1b7fe3188a79',
+            content_title: 'Resilient API retries',
+            content_slug: 'resilient-api-retries',
+            unit_price_vnd: 50_000,
+            charged_amount_vnd: 50_000,
+            access_at_quote: 'NEW',
+          }],
+          amount: 50_000,
+          currency: 'VND',
+          payment_method: 'sepay',
+          payment_reference: 'NEXEDU-PATH-ORDER',
+          provider_transaction_id: 'provider-transaction-1',
+          paid_at: '2026-10-27T00:00:00.000Z',
+        },
+      },
+    };
+    prisma.failedEvent.findUnique.mockResolvedValueOnce(pathEvent);
+    prisma.creatorPathEnrollmentManifest.findUnique.mockResolvedValueOnce({
+      id: 'manifest-path-1',
+      sourceOrderId: pathOrderId,
+      pathId,
+      pathRevision: 2,
+      pathFingerprint: 'path-fingerprint',
+      manifest: { sourceOrderId: pathOrderId, pathId, pathRevision: 2, pathFingerprint: 'path-fingerprint', entries: [{ contentId: '6e3f0687-6fd8-487f-966e-2e0f56ef8fac', requestedCourseVersionId: '114f8015-554b-465b-9fc3-1b7fe3188a79' }] },
+    });
+
+    const result = await controller.retryFailedEvent(request());
+
+    expect(result).toMatchObject({
+      success: true,
+      code: 200,
+      trace_id: 'trace-owner-replay',
+      data: { result: 'PATH_ENTITLEMENT_GRANTED', verification: { verified: true } },
+    });
+    expect(kafkaConsumerMock.handleCreatorPathOrderCompletedEvent).toHaveBeenCalledWith(expect.objectContaining({
+      data: pathEvent.payload.data,
+      trace_id: 'trace-creator-path-replay',
+    }));
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(prisma.creatorPathEnrollmentManifest.findUnique).toHaveBeenCalledWith(expect.objectContaining({
+      where: { requestKey: pathOrderId },
+    }));
   });
 
   it('restores PENDING when consumer owner is unavailable', async () => {

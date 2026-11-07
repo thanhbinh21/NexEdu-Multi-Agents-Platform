@@ -4,8 +4,17 @@ import type { ApiResponse } from '@lms/types';
 import { logger } from '@lms/logger';
 import type { Prisma } from '../generated/prisma/index.js';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { TOPICS, KafkaEventEnvelopeSchema, type KafkaEventEnvelope, type PaymentOrderCompletedEvent, type PaymentOrderRefundedEvent } from '@lms/kafka-client';
 import {
+  TOPICS,
+  KafkaEventEnvelopeSchema,
+  CreatorPathOrderCompletedSchema,
+  type CreatorPathOrderCompletedEvent,
+  type KafkaEventEnvelope,
+  type PaymentOrderCompletedEvent,
+  type PaymentOrderRefundedEvent,
+} from '@lms/kafka-client';
+import {
+  handleCreatorPathOrderCompletedEvent,
   handlePaymentOrderCompletedEvent,
   handlePaymentOrderRefundedEvent,
   InvalidPaymentOrderCompletedEventError,
@@ -55,6 +64,8 @@ class ConsumerOwnerReplayError extends Error {
     super(message);
   }
 }
+
+class InvalidCreatorPathOrderCompletedEventError extends Error {}
 
 function remoteOwnerUrl(consumerId: string, topic: string): string | null {
   if (consumerId === 'course-service.enrollment-count' && topic === TOPICS.ENROLLMENT_CREATED) {
@@ -324,7 +335,7 @@ export class DlqController {
       }
 
       const learningOwner = event.consumerId === 'learning-service.enrollment-creator'
-        && [TOPICS.PAYMENT_ORDER_COMPLETED, TOPICS.PAYMENT_ORDER_REFUNDED].includes(event.topic as never);
+        && [TOPICS.PAYMENT_ORDER_COMPLETED, TOPICS.PAYMENT_ORDER_REFUNDED, TOPICS.CREATOR_PATH_ORDER_COMPLETED].includes(event.topic as never);
       const ownerUrl = remoteOwnerUrl(event.consumerId, event.topic);
       if (!learningOwner && !ownerUrl) {
         const response: ApiResponse<null> = {
@@ -375,6 +386,12 @@ export class DlqController {
           const envelope = parseEnvelope<PaymentOrderCompletedEvent>(event.payload);
           if (envelope.event_type !== event.topic) throw new InvalidPaymentOrderCompletedEventError();
           result = await handlePaymentOrderCompletedEvent(envelope);
+        } else if (event.topic === TOPICS.CREATOR_PATH_ORDER_COMPLETED) {
+          logger.info({ eventId: id, consumerId: event.consumerId, topic: event.topic, traceId }, 'Admin retry handling creator path order completion');
+          const envelope = parseEnvelope<CreatorPathOrderCompletedEvent>(event.payload, InvalidCreatorPathOrderCompletedEventError);
+          const data = CreatorPathOrderCompletedSchema.safeParse(envelope.data);
+          if (envelope.event_type !== event.topic || !data.success) throw new InvalidCreatorPathOrderCompletedEventError();
+          result = await handleCreatorPathOrderCompletedEvent({ data: data.data, event_id: envelope.event_id, trace_id: envelope.trace_id });
         } else {
           logger.info({ eventId: id, consumerId: event.consumerId, topic: event.topic, traceId }, 'Admin retry handling payment.order.refunded');
           const envelope = parseEnvelope<PaymentOrderRefundedEvent>(event.payload, InvalidPaymentOrderRefundedEventError);
@@ -469,7 +486,8 @@ export class DlqController {
       return res.status(200).json(response);
     } catch (err) {
       logger.error({ errorCode: 'ADMIN_DLQ_REPLAY_FAILED', eventId: id, traceId }, 'Admin failed event retry failed');
-      if (err instanceof InvalidPaymentOrderCompletedEventError || err instanceof InvalidPaymentOrderRefundedEventError || err instanceof SyntaxError) {
+      if (err instanceof InvalidPaymentOrderCompletedEventError || err instanceof InvalidPaymentOrderRefundedEventError
+        || err instanceof InvalidCreatorPathOrderCompletedEventError || err instanceof SyntaxError) {
         const response: ApiResponse<null> = {
           success: false,
           code: 400,
@@ -624,6 +642,28 @@ async function verifyReplay(prisma: PrismaService, event: { topic: string; consu
   if (event.consumerId === 'learning-service.enrollment-creator' && event.topic === TOPICS.PAYMENT_ORDER_REFUNDED) {
     const enrollment = await prisma.enrollment.findUnique({ where: { orderId: String(data.order_id) }, select: { id: true, revokedAt: true } });
     return enrollment?.revokedAt ? { verified: true, checks: { enrollmentId: enrollment.id, revoked: true } } : { verified: false, reason: 'refunded entitlement is not revoked' };
+  }
+  if (event.consumerId === 'learning-service.enrollment-creator' && event.topic === TOPICS.CREATOR_PATH_ORDER_COMPLETED) {
+    const parsed = CreatorPathOrderCompletedSchema.safeParse(data);
+    if (!parsed.success) return { verified: false, reason: 'invalid Creator Path completion payload' };
+    const pathManifest = await prisma.creatorPathEnrollmentManifest.findUnique({
+      where: { requestKey: parsed.data.order_id },
+      select: { id: true, sourceOrderId: true, pathId: true, pathRevision: true, pathFingerprint: true, manifest: true },
+    });
+    const storedManifest = isRecord(pathManifest?.manifest) ? pathManifest.manifest : null;
+    const storedEntries = storedManifest && Array.isArray(storedManifest.entries) ? storedManifest.entries : [];
+    const entriesMatch = storedEntries.length === parsed.data.entries.length
+      && parsed.data.entries.every((entry) => storedEntries.some((storedEntry) => isRecord(storedEntry)
+        && storedEntry.contentId === entry.content_id
+        && storedEntry.requestedCourseVersionId === entry.course_version_id));
+    return pathManifest
+      && pathManifest.sourceOrderId === parsed.data.order_id
+      && pathManifest.pathId === parsed.data.creator_path_id
+      && pathManifest.pathRevision === parsed.data.path_revision
+      && pathManifest.pathFingerprint === parsed.data.path_fingerprint
+      && entriesMatch
+      ? { verified: true, checks: { manifestId: pathManifest.id, contentCount: storedEntries.length } }
+      : { verified: false, reason: 'Creator Path entitlement manifest is still missing or mismatched' };
   }
   if (event.consumerId === 'course-service.enrollment-count' && event.topic === TOPICS.ENROLLMENT_CREATED) {
     const url = `${(process.env.COURSE_SERVICE_URL || 'http://localhost:3002').replace(/\/$/, '')}/internal/reconciliation/enrollment-signals?orderIds=${encodeURIComponent(String(data.order_id))}`;
