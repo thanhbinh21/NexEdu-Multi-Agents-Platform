@@ -142,7 +142,7 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
       ]);
 
       if (!statsRes.success || !statsRes.stats) {
-        setError(statsRes.message || 'Không tải được thống kê đơn đăng ký Creator.');
+        setError('Không tải được thống kê hồ sơ Creator. Hãy thử tải lại.');
         setStats(null);
       } else {
         setStats(statsRes.stats);
@@ -150,7 +150,7 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
 
       if (!listRes.success) {
         setError((prev) => {
-          const listError = listRes.message || 'Không tải được danh sách đơn.';
+          const listError = 'Không tải được danh sách hồ sơ Creator. Hãy thử tải lại.';
           return prev ? `${prev} ${listError}` : listError;
         });
         setRequests([]);
@@ -179,7 +179,7 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
         const result = await getInstructorRequestByIdAdminAction(requestId as string);
         if (cancelled) return;
         if (!result.success || !result.request) {
-          setDetailError(result.message || 'Không tìm thấy đơn đăng ký.');
+          setDetailError('Không tìm thấy hồ sơ hoặc hồ sơ không còn khả dụng.');
           setDetail(null);
         } else {
           setDetail(result.request);
@@ -210,8 +210,12 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
   }, [requestId]);
 
   const canReview = useMemo(() => normalizeStatus(detail?.status) === 'PENDING', [detail?.status]);
-  const isLegacyLearnerApplicant = ['LEARNER', 'STUDENT'].includes((detail?.applicantRole || '').toUpperCase());
-  const canApprove = canReview && !isLegacyLearnerApplicant;
+  const isLearnerApplicant = ['LEARNER', 'STUDENT'].includes((detail?.applicantRole || '').toUpperCase());
+  const hasAlternateLearnerEmail = Boolean(
+    detail?.applicantEmail
+      && detail.email.trim().toLowerCase() !== detail.applicantEmail.trim().toLowerCase(),
+  );
+  const canApprove = canReview && (!isLearnerApplicant || hasAlternateLearnerEmail);
 
   const handleApprove = async () => {
     if (!requestId || !detail || !canApprove) return false;
@@ -220,7 +224,7 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
     try {
       const result = await approveInstructorRequestAction(requestId);
       if (!result.success) {
-        const message = result.message || 'Duyệt đơn thất bại.';
+        const message = 'Chưa thể duyệt hồ sơ. Hãy tải lại trang và thử lại.';
         setDetailError(message);
         toast('error', 'Duyệt thất bại', message);
         return false;
@@ -230,7 +234,9 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
         detail.requestType === 'EVIDENCE_UPDATE' ? 'Đã xử lý cập nhật hồ sơ' : 'Đã duyệt hồ sơ Creator',
         detail.requestType === 'EVIDENCE_UPDATE'
           ? `Cập nhật hồ sơ của ${detail.fullName} đã được xử lý; quyền publish hiện tại được giữ nguyên. Thao tác này không chứng nhận chuyên môn độc lập.`
-          : `${detail.fullName} được phép publish nội dung; loại tài khoản Creator không thay đổi.`,
+          : isLearnerApplicant
+            ? `Lời mời tạo tài khoản Creator riêng đang được gửi đến ${detail.email}. Tài khoản Learner và lịch sử học của ${detail.fullName} được giữ nguyên.`
+            : `${detail.fullName} được phép publish nội dung; loại tài khoản Creator không thay đổi.`,
       );
       onBackToList();
       return true;
@@ -257,7 +263,7 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
     try {
       const result = await rejectInstructorRequestAction(requestId, reason);
       if (!result.success) {
-        const message = result.message || 'Từ chối đơn thất bại.';
+        const message = 'Chưa thể cập nhật hồ sơ. Hãy tải lại trang và thử lại.';
         setDetailError(message);
         toast('error', 'Từ chối thất bại', message);
         return false;
@@ -298,7 +304,11 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
         ) : detail ? (
           <>
             {detailError && <StatusMessage type="error" message={detailError} />}
-            {canReview && isLegacyLearnerApplicant && <div role="note" className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">Tài khoản này là Learner cũ. Không thể duyệt hồ sơ để chuyển thành Creator; hãy từ chối hồ sơ này hoặc giữ nguyên trạng thái để bảo toàn lịch sử.</div>}
+            {canReview && isLearnerApplicant && <div role="note" className={`rounded-xl px-4 py-3 text-sm ${hasAlternateLearnerEmail ? 'border border-primary/20 bg-primary/5 text-foreground' : 'border border-amber-300 bg-amber-50 text-amber-950'}`}>
+              {hasAlternateLearnerEmail
+                ? 'Duyệt một lần sẽ xét hồ sơ, cho phép email đăng ký Creator tạo tài khoản và gửi lời mời. Tài khoản Learner cùng lịch sử học vẫn được giữ nguyên.'
+                : 'Hồ sơ này dùng email tài khoản Learner cũ. Từ chối hồ sơ với hướng dẫn cập nhật email khác để ứng viên gửi lại; không duyệt vào tài khoản Learner.'}
+            </div>}
 
             <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
               <div>
@@ -329,7 +339,7 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
                   </div>
 
                   <div className="flex flex-wrap gap-2">
-                    <Button type="button" disabled={actionLoading || !canApprove} title={!canApprove ? 'Learner không thể được chuyển thành Creator bằng cách duyệt hồ sơ.' : undefined} className="gap-1.5 rounded-xl font-bold text-xs shadow-xs" onClick={() => setConfirmDialog({ isOpen: true, mode: 'approve' })}>
+                    <Button type="button" disabled={actionLoading || !canApprove} title={isLearnerApplicant && !hasAlternateLearnerEmail ? 'Hồ sơ cần email Creator khác với email tài khoản Learner.' : undefined} className="gap-1.5 rounded-xl font-bold text-xs shadow-xs" onClick={() => setConfirmDialog({ isOpen: true, mode: 'approve' })}>
                       <CheckCircle className="size-3.5" />
                       Duyệt
                     </Button>
@@ -348,14 +358,15 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
                 <CardDescription className="text-xs text-muted-foreground">
                   {detail.requestType === 'EVIDENCE_UPDATE' ? 'Admin xử lý bản cập nhật hồ sơ; trạng thái này không xác nhận chuyên môn độc lập hoặc chất lượng nội dung.' : null}
                   {normalizeStatus(detail.status) === 'PENDING' && 'Đơn đang chờ Admin xử lý.'}
-                  {normalizeStatus(detail.status) === 'APPROVED' && (detail.requestType === 'EVIDENCE_UPDATE' ? 'Bản cập nhật hồ sơ đã được Admin xử lý; quyền publish đã có không đổi.' : 'Đơn đã được duyệt; Creator có thể xuất bản nội dung. Việc duyệt cấp quyền publish, không xác nhận mọi nội dung.')}
+                  {normalizeStatus(detail.status) === 'APPROVED' && (detail.requestType === 'EVIDENCE_UPDATE' ? 'Bản cập nhật hồ sơ đã được Admin xử lý; quyền publish đã có không đổi.' : isLearnerApplicant ? `Đơn đã được duyệt; lời mời tạo tài khoản Creator riêng được gửi đến ${detail.email}. Tài khoản Learner hiện tại không thay đổi.` : 'Đơn đã được duyệt; Creator có thể xuất bản nội dung. Việc duyệt cấp quyền publish, không xác nhận mọi nội dung.')}
                   {normalizeStatus(detail.status) === 'REJECTED' && (detail.requestType === 'EVIDENCE_UPDATE' ? 'Yêu cầu cập nhật này bị từ chối; quyền publish đã có vẫn được giữ.' : 'Đơn đã bị từ chối. Lý do từ chối hiển thị trực tiếp cho Creator.')}
                 </CardDescription>
               </CardHeader>
               <CardContent className="grid gap-5 md:grid-cols-2 pt-5">
                 <Field label="Loại hồ sơ" value={detail.requestType === 'EVIDENCE_UPDATE' ? 'Cập nhật thông tin Creator' : 'Đăng ký Creator'} />
                 <Field label="Loại tài khoản" value={detail.applicantRole || 'Không xác định'} />
-                <Field label="Email" value={detail.email} />
+                <Field label={isLearnerApplicant ? 'Email đăng ký Creator' : 'Email'} value={detail.email} />
+                {isLearnerApplicant && <Field label="Email tài khoản Learner" value={detail.applicantEmail} />}
                 <Field label="Điện thoại" value={detail.phone} />
                 <Field label="Chuyên môn" value={detail.expertise} />
                 <Field label="Số năm kinh nghiệm" value={detail.experienceYears} />
@@ -399,6 +410,8 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
                     : 'Bạn có chắc muốn từ chối hồ sơ này? Lý do sẽ được gửi cho Creator để họ bổ sung.'
                   : detail.requestType === 'EVIDENCE_UPDATE'
                     ? 'Duyệt yêu cầu sẽ ghi nhận trạng thái xử lý hồ sơ. Quyền publish hiện tại của Creator không đổi; thao tác này không chứng nhận chuyên môn độc lập.'
+                    : isLearnerApplicant
+                      ? `Duyệt sẽ hoàn tất xét hồ sơ một lần, cho phép ${detail.email} tạo tài khoản và gửi lời mời Creator riêng. Tài khoản Learner cùng lịch sử học của ${detail.fullName} không thay đổi.`
                     : 'Duyệt hồ sơ này sẽ cấp quyền publish nội dung cho Creator. Tài khoản vẫn giữ loại Creator; nội dung vẫn cần đáp ứng policy riêng.'
               }
               variant={confirmDialog.mode === 'reject' ? 'danger' : 'default'}
@@ -416,7 +429,7 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
       <PageHeader
         eyebrow="Người dùng"
         title="Quản lý đơn đăng ký Creator"
-        description="Xử lý hồ sơ Creator và cấp quyền publish. Việc duyệt không xác nhận chuyên môn độc lập hoặc chất lượng của mọi nội dung Creator."
+        description="Xem hồ sơ và quyết định một lần. Với Learner, email Creator được cho phép đăng ký và nhận lời mời riêng; tài khoản cùng lịch sử học hiện tại được giữ nguyên."
         variant="workspace"
       />
 

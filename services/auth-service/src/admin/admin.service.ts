@@ -3,11 +3,11 @@ import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import { logger } from '@lms/logger';
-import type { ApiResponse } from '@lms/types';
+import { notificationAudienceSchema, type ApiResponse } from '@lms/types';
 import { PrismaService } from '../prisma/prisma.service';
 import { deleteSession } from '../lib/redis';
 import { writeAuditLog } from '../lib/audit';
-import { createGovernanceCommand, hashEvidence, GOVERNANCE_POLICY_VERSION } from '@lms/nestjs-common';
+import { canonicalRole, createGovernanceCommand, hashEvidence, GOVERNANCE_POLICY_VERSION } from '@lms/nestjs-common';
 import { enqueueAuthNotificationIntent } from '../notification-outbox/notification-outbox';
 import { storedContributionContext, verifyContributionSupportContext } from '../support/contribution-context';
 import { lockUserSessions, revokeAuthSessions, updatePasswordAndRevokeSessions } from '../auth/session-security';
@@ -43,7 +43,7 @@ const updateConfigSchema = z.object({
 });
 
 const updateTicketSchema = z.object({
-  status: z.enum(['OPEN', 'IN_PROGRESS', 'RESOLVED', 'CLOSED']).optional(),
+  status: z.enum(['OPEN', 'IN_PROGRESS', 'CLOSED']).optional(),
   priority: z.enum(['LOW', 'NORMAL', 'HIGH']).optional(),
   reason: z.string().trim().min(5).max(1000).optional(),
   expectedCaseVersion: z.coerce.number().int().positive().optional(),
@@ -58,8 +58,9 @@ const replySchema = z.object({
 const listSupportQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20),
-  status: z.enum(['OPEN', 'IN_PROGRESS', 'RESOLVED', 'CLOSED']).optional(),
+  status: z.enum(['OPEN', 'IN_PROGRESS', 'CLOSED']).optional(),
   category: z.enum(['PAYMENT', 'COURSE', 'ACCOUNT', 'SYSTEM', 'OTHER']).optional(),
+  role: z.enum(['LEARNER', 'CREATOR']).optional(),
   search: z.string().trim().optional(),
 });
 
@@ -128,6 +129,7 @@ function enrichTicket(ticket: any, userMap: Map<string, { id: string; name: stri
     ...ticket,
     userName: owner?.name || null,
     userEmail: owner?.email || null,
+    userRole: owner?.role ? canonicalRole(owner.role).toUpperCase() : null,
     replies: (ticket.replies || []).map((reply: any) => {
       const author = userMap.get(reply.authorId) || null;
       return { ...reply, authorName: author?.name || null, authorEmail: author?.email || null };
@@ -138,6 +140,20 @@ function enrichTicket(ticket: any, userMap: Map<string, { id: string; name: stri
 @Injectable()
 export class AdminService {
   constructor(private readonly prisma: PrismaService) {}
+
+  async getNotificationAudienceCount(audience: unknown, traceId: string) {
+    const parsed = notificationAudienceSchema.safeParse(audience);
+    if (!parsed.success) {
+      throw new HttpException({ success: false, code: 400, message: 'Notification audience is invalid', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.BAD_REQUEST);
+    }
+    const roles = parsed.data === 'ALL_USERS'
+      ? ['LEARNER', 'STUDENT', 'CREATOR']
+      : parsed.data === 'LEARNERS'
+        ? ['LEARNER', 'STUDENT']
+        : ['CREATOR'];
+    const recipientCount = await this.prisma.user.count({ where: { status: 'ACTIVE', role: { in: roles as any } } });
+    return { success: true, code: 200, message: 'Notification audience counted', data: { audience: parsed.data, recipientCount }, trace_id: traceId } as ApiResponse<{ audience: string; recipientCount: number }>;
+  }
 
   private async fetchUsers(userIds: string[]) {
     const uniqueIds = [...new Set(userIds.filter(Boolean))];
@@ -317,26 +333,30 @@ export class AdminService {
         ) {
           throw new HttpException({ success: false, code: 409, message: 'Credential command key conflicts with another target or transition', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.CONFLICT);
         }
-        const [user, credential, approvedApplication] = await Promise.all([
+        const [user, credential, approvedApplication, approvedAccessRequest] = await Promise.all([
           tx.user.findUnique({ where: { id }, select: { id: true, role: true, status: true } }),
           tx.creatorCredential.findUnique({ where: { userId: id }, select: { id: true, userId: true, status: true, version: true } }),
           tx.instructorRequest.findFirst({ where: { userId: id, status: 'approved', requestType: 'APPLICATION' }, select: { id: true } }),
+          tx.creatorAccessRequest?.findUnique({ where: { userId: id }, select: { id: true, status: true } }) ?? null,
         ]);
         if (!user || !credential) {
           throw new HttpException({ success: false, code: 404, message: 'Creator credential not found', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.NOT_FOUND);
         }
-        return { user, applicationId: approvedApplication?.id ?? null, credential, replayed: true, appliedStatus: duplicate.toStatus };
+        return { user, applicationId: approvedApplication?.id ?? approvedAccessRequest?.id ?? null, credential, replayed: true, appliedStatus: duplicate.toStatus };
       }
 
-      const [user, approvedApplication] = await Promise.all([
+      const [user, approvedApplication, approvedAccessRequest] = await Promise.all([
         tx.user.findUnique({ where: { id }, select: { id: true, role: true, status: true } }),
         tx.instructorRequest.findFirst({
           where: { userId: id, status: 'approved', requestType: 'APPLICATION' },
           select: { id: true },
         }),
+        tx.creatorAccessRequest?.findUnique({ where: { userId: id }, select: { id: true, status: true } }) ?? null,
       ]);
       if (!user) throw new HttpException({ success: false, code: 404, message: 'User not found', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.NOT_FOUND);
-      if (user.role !== 'CREATOR' || user.status !== 'ACTIVE' || !approvedApplication) {
+      const approvalRecordId = approvedApplication?.id
+        ?? (approvedAccessRequest?.status === 'APPROVED' ? approvedAccessRequest.id : null);
+      if (user.role !== 'CREATOR' || user.status !== 'ACTIVE' || !approvalRecordId) {
         throw new HttpException({ success: false, code: 409, message: 'Creator credential changes require an active account with an approved Creator application', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.CONFLICT);
       }
 
@@ -392,7 +412,7 @@ export class AdminService {
           resourceType: 'CREATOR_CREDENTIAL',
           resourceId: credential.id,
           targetLabel: id,
-          payload: { applicationId: approvedApplication.id, previousStatus: credential.status, nextStatus: command.status, version: credential.version + 1, reason: command.reason, idempotencyKey: command.idempotencyKey },
+          payload: { applicationId: approvalRecordId, previousStatus: credential.status, nextStatus: command.status, version: credential.version + 1, reason: command.reason, idempotencyKey: command.idempotencyKey },
           traceId,
         }, tx);
       } else {
@@ -420,7 +440,7 @@ export class AdminService {
           resourceType: 'CREATOR_CREDENTIAL',
           resourceId: credential.id,
           targetLabel: id,
-          payload: { applicationId: approvedApplication.id, status: credential.status, version: credential.version, reason: command.reason, idempotencyKey: command.idempotencyKey },
+          payload: { applicationId: approvalRecordId, status: credential.status, version: credential.version, reason: command.reason, idempotencyKey: command.idempotencyKey },
           traceId,
         }, tx);
       }
@@ -429,7 +449,7 @@ export class AdminService {
         ? credential
         : await tx.creatorCredential.findUnique({ where: { id: credential.id }, select: { id: true, userId: true, status: true, version: true } });
       if (!currentCredential) throw new HttpException({ success: false, code: 404, message: 'Creator credential not found', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.NOT_FOUND);
-      return { user, applicationId: approvedApplication.id, credential: currentCredential, replayed: false, appliedStatus: command.status };
+      return { user, applicationId: approvalRecordId, credential: currentCredential, replayed: false, appliedStatus: command.status };
     });
 
     return {
@@ -592,10 +612,17 @@ export class AdminService {
     if (!parsed.success) {
       throw new HttpException({ success: false, code: 400, message: parsed.error.issues[0]?.message || 'Query khong hop le', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.BAD_REQUEST);
     }
-    const { page, limit, status, category, search } = parsed.data;
+    const { page, limit, status, category, role, search } = parsed.data;
     const where: Record<string, any> = {};
     if (status) where.status = status;
     if (category) where.category = category;
+    if (role) {
+      const requesters = await this.prisma.user.findMany({
+        where: { role: role === 'LEARNER' ? { in: ['LEARNER', 'STUDENT'] } : role },
+        select: { id: true },
+      });
+      where.userId = { in: requesters.map((requester: { id: string }) => requester.id) };
+    }
     if (search) {
       where.OR = [
         { subject: { contains: search, mode: 'insensitive' } },
@@ -703,7 +730,7 @@ export class AdminService {
     if (contributionContext && parsed.data.expectedCaseVersion === undefined) throw new HttpException({success:false,code:400,message:'Contribution case changes require the exact case version',data:null,trace_id:traceId},400);
     if (parsed.data.refreshContributionContext && (!contributionContext || status || parsed.data.priority)) throw new HttpException({success:false,code:400,message:'Contribution context refresh is a separate reasoned case command',data:null,trace_id:traceId},400);
     let contributionVerification: Awaited<ReturnType<typeof verifyContributionSupportContext>> | null = null;
-    if (contributionContext && (parsed.data.refreshContributionContext || ['RESOLVED', 'CLOSED'].includes(nextStatus))) {
+    if (contributionContext && (parsed.data.refreshContributionContext || nextStatus === 'CLOSED')) {
       if (parsed.data.expectedCaseVersion === undefined || !parsed.data.reason) throw new HttpException({success:false,code:400,message:'Contribution disposition requires the exact case version and a review reason',data:null,trace_id:traceId},400);
       contributionVerification = await verifyContributionSupportContext(contributionContext, ticket.userId, traceId);
       if (!parsed.data.refreshContributionContext && contributionContext.classification === 'RIGHTS_DISPUTE'
@@ -717,6 +744,22 @@ export class AdminService {
         ? 'STATUS_CHANGED'
         : 'PRIORITY_CHANGED';
     const updated = await this.prisma.$transaction(async (tx) => {
+      if (nextStatus === 'CLOSED') {
+        await tx.$queryRaw`SELECT id FROM support_tickets WHERE id = ${id} FOR UPDATE`;
+        const adminReply = await tx.supportTicketReply.findFirst({
+          where: { ticketId: id, authorRole: 'ADMIN' },
+          select: { id: true },
+        });
+        if (!adminReply) {
+          throw new HttpException({
+            success: false,
+            code: 409,
+            message: 'An Admin reply is required before closing this support ticket',
+            data: null,
+            trace_id: traceId,
+          } as ApiResponse<null>, HttpStatus.CONFLICT);
+        }
+      }
       const changed = await tx.supportTicket.updateMany({
         where: {
           id,

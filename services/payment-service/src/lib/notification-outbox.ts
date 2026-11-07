@@ -99,23 +99,22 @@ async function deliverBatch(): Promise<void> {
         );
         const responseBody = await response.json().catch(() => null) as { message?: string; success?: boolean } | null;
         if (!response.ok || responseBody?.success === false) {
-          throw new Error(responseBody?.message || `Notification service returned HTTP ${response.status}`);
+          throw new Error('NOTIFICATION_DELIVERY_FAILED');
         }
         await prisma.notificationOutbox.update({
           where: { id: event.id },
           data: { status: 'DELIVERED', deliveredAt: new Date(), lastError: null },
         });
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
+      } catch {
         await prisma.notificationOutbox.update({
           where: { id: event.id },
-          data: { status: 'FAILED', nextAttemptAt: nextAttemptAt(event.attemptCount + 1), lastError: message },
+          data: { status: 'FAILED', nextAttemptAt: nextAttemptAt(event.attemptCount + 1), lastError: 'NOTIFICATION_DELIVERY_FAILED' },
         });
-        logger.warn({ error, eventId: event.eventId }, 'Payment notification intent delivery failed; will retry');
+        logger.warn({ errorCode: 'NOTIFICATION_DELIVERY_FAILED', eventId: event.eventId }, 'Payment notification intent delivery failed; will retry');
       }
     }
-  } catch (error) {
-    logger.warn({ error }, 'Payment notification outbox tick failed');
+  } catch {
+    logger.warn({ errorCode: 'NOTIFICATION_OUTBOX_TICK_FAILED' }, 'Payment notification outbox tick failed');
   } finally {
     running = false;
   }

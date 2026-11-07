@@ -1,4 +1,6 @@
 import { Injectable, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import { logger } from '@lms/logger';
 import { PrismaClient } from '../generated/prisma/index.js';
 import { createCoursePrismaAdapter } from '../lib/prisma-adapter.js';
 
@@ -7,13 +9,13 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
   constructor() {
     super({
       adapter: createCoursePrismaAdapter(),
-      log: process.env.NODE_ENV === 'development' ? ['query', 'warn'] : [],
+      log: [],
     });
   }
 
   async onModuleInit() {
-    await this.$connect().catch((err) => {
-      console.warn('[PrismaService] Prisma failed to connect to database at startup. Will retry on demand.', err);
+    await this.$connect().catch(() => {
+      logger.warn({ errorCode: 'COURSE_DATABASE_CONNECT_FAILED', traceId: randomUUID() }, 'Initial database connection deferred');
     });
   }
 

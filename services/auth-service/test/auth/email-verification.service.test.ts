@@ -41,6 +41,7 @@ function createPrismaMock() {
     user: { findMany: vi.fn(), findUnique: vi.fn(), create: vi.fn(), update: vi.fn() },
     authChallenge: { create: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn() },
     creatorAccessRequest: { findUnique: vi.fn(), updateMany: vi.fn() },
+    creatorCredential: { create: vi.fn() },
     refreshToken: { create: vi.fn() },
     authSession: { create: vi.fn() },
     $executeRawUnsafe: vi.fn(),
@@ -301,13 +302,13 @@ describe('Email registration verification', () => {
     };
     const request = {
       id: 'access-1', email: 'learner@example.test', status: 'APPROVED', invitationVersion: 3,
-      invitationUsedAt: null, invitationExpiresAt: new Date(Date.now() + 60_000),
+      invitationUsedAt: null, invitationExpiresAt: new Date(Date.now() + 60_000), reviewedBy: 'admin-1',
     };
     const verificationChallenge = {
       ...invitationChallenge,
       codeVersion: 2,
       otpHash: createHmac('sha256', OTP_SECRET).update('REGISTER:challenge-1:2:012345').digest('hex'),
-      payload: { passwordHash: 'stored-hash', name: 'Creator', accountType: 'CREATOR', accessRequestId: 'access-1', invitationVersion: 3 },
+      payload: { passwordHash: 'stored-hash', name: 'Creator', accountType: 'CREATOR', accessRequestId: 'access-1', invitationVersion: 3, reviewedBy: 'admin-1' },
     };
     prisma.authChallenge.findUnique.mockResolvedValueOnce(invitationChallenge).mockResolvedValue(verificationChallenge);
     prisma.creatorAccessRequest.findUnique.mockResolvedValue(request);
@@ -335,6 +336,11 @@ describe('Email registration verification', () => {
       where: expect.objectContaining({ id: 'access-1', status: 'APPROVED', invitationVersion: 3, invitationUsedAt: expect.any(Date), userId: null }),
       data: { userId: 'creator-user-1' },
     }));
+    expect(prisma.creatorCredential.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        userId: 'creator-user-1', status: 'ACTIVE', reviewedBy: 'admin-1',
+      }),
+    });
     expect(prisma.creatorAccessRequest.updateMany.mock.invocationCallOrder[0]).toBeLessThan(prisma.user.create.mock.invocationCallOrder[0]);
     expect(prisma.user.create.mock.invocationCallOrder[0]).toBeLessThan(prisma.creatorAccessRequest.updateMany.mock.invocationCallOrder[1]);
     expect(prisma.$executeRaw.mock.invocationCallOrder[0]).toBeLessThan(prisma.user.findMany.mock.invocationCallOrder.at(-1)!);

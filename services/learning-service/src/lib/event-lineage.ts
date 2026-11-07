@@ -14,7 +14,9 @@ export function correlationForOutboxEvent(topic: string, payload: unknown, fallb
   const key = topic === ORDER_CORRELATED_TOPIC
     ? data.order_id
     : ENROLLMENT_CORRELATED_TOPICS.has(topic)
-      ? data.enrollment_id
+      ? (data.certificate_type === 'CREATOR_PATH'
+        ? data.creator_path_enrollment_manifest_id
+        : data.enrollment_id)
       : null;
   return typeof key === 'string' && key.length > 0 ? key : fallback;
 }

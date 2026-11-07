@@ -8,6 +8,7 @@ export interface SePayConfig {
   accountName: string;
   qrTemplate: string;
   currency: 'VND';
+  webhookMode: 'test' | 'live';
   webhookSecret: string;
   verifyTimeoutMs: number;
   apiUrl: string;
@@ -15,13 +16,14 @@ export interface SePayConfig {
 }
 
 export interface SePayPaymentInfo {
+  environment: 'test' | 'live';
   paymentCode: string;
-  accountNumber: string;
-  bankName: string;
-  accountName: string;
+  accountNumber: string | null;
+  bankName: string | null;
+  accountName: string | null;
   amount: number;
   currency: 'VND';
-  qrCodeUrl: string;
+  qrCodeUrl: string | null;
 }
 
 export interface SePayWebhookTransaction {
@@ -39,6 +41,7 @@ const webhookSchema = z.object({
   accountNumber: z.string().optional(),
   account_number: z.string().optional(),
   code: z.string().nullable().optional(),
+  content: z.string().optional(),
   transferType: z.string().optional(),
   transfer_type: z.string().optional(),
   transferAmount: z.number().optional(),
@@ -82,7 +85,11 @@ export function loadSePayConfig(env: NodeJS.ProcessEnv = process.env): SePayConf
   } catch {
     throw new Error('SEPAY_API_URL must be a valid HTTPS endpoint');
   }
+  const webhookMode = env.SEPAY_WEBHOOK_MODE?.trim().toLowerCase() || 'live';
   if (env.NODE_ENV === 'development') {
+    if (webhookMode !== 'test') {
+      throw new Error('Development payment requires an explicitly configured Test Mode webhook');
+    }
     if (apiHost !== 'userapi-sandbox.sepay.vn') {
       throw new Error('Development payment requires the SePay sandbox API host');
     }
@@ -90,12 +97,19 @@ export function loadSePayConfig(env: NodeJS.ProcessEnv = process.env): SePayConf
     if (!sandboxAccount || sandboxAccount !== accountNumber || env.SEPAY_SANDBOX_CONFIRMED !== 'true') {
       throw new Error('Development payment requires an explicitly confirmed SePay sandbox account');
     }
-  } else if (apiHost === 'userapi-sandbox.sepay.vn') {
-    throw new Error('The SePay sandbox API host cannot be used outside development');
+  } else {
+    if (webhookMode !== 'live') {
+      throw new Error('Test Mode webhook cannot be used outside development');
+    }
+    if (apiHost === 'userapi-sandbox.sepay.vn') {
+      throw new Error('The SePay sandbox API host cannot be used outside development');
+    }
   }
-  const webhookSecret = required('SEPAY_WEBHOOK_SECRET');
+  const webhookSecret = env.NODE_ENV === 'development'
+    ? required('SEPAY_TEST_WEBHOOK_SECRET')
+    : required('SEPAY_WEBHOOK_SECRET');
   if (/^(replace-with|change-this)/i.test(webhookSecret)) {
-    throw new Error('SEPAY_WEBHOOK_SECRET must be configured with a non-placeholder value');
+    throw new Error('SePay webhook secret must be configured with a non-placeholder value');
   }
 
   return {
@@ -105,6 +119,7 @@ export function loadSePayConfig(env: NodeJS.ProcessEnv = process.env): SePayConf
     accountName: required('SEPAY_ACCOUNT_NAME'),
     qrTemplate: env.SEPAY_QR_TEMPLATE?.trim() || 'compact',
     currency: 'VND',
+    webhookMode: webhookMode as 'test' | 'live',
     webhookSecret,
     verifyTimeoutMs: parseDurationMs(env.SEPAY_VERIFY_TIMEOUT || '30s'),
     apiUrl,
@@ -113,7 +128,7 @@ export function loadSePayConfig(env: NodeJS.ProcessEnv = process.env): SePayConf
 }
 
 export function buildSePayPaymentInfo(
-  config: Pick<SePayConfig, 'accountNumber' | 'bankName' | 'accountName' | 'qrTemplate' | 'currency'>,
+  config: Pick<SePayConfig, 'accountNumber' | 'bankName' | 'accountName' | 'qrTemplate' | 'currency' | 'webhookMode'>,
   params: { orderCode: string; amount: number },
 ): SePayPaymentInfo {
   if (!Number.isSafeInteger(params.amount) || params.amount <= 0) {
@@ -134,13 +149,14 @@ export function buildSePayPaymentInfo(
   });
 
   return {
+    environment: config.webhookMode,
     paymentCode: params.orderCode,
-    accountNumber: config.accountNumber,
-    bankName: config.bankName,
-    accountName: config.accountName,
+    accountNumber: config.webhookMode === 'live' ? config.accountNumber : null,
+    bankName: config.webhookMode === 'live' ? config.bankName : null,
+    accountName: config.webhookMode === 'live' ? config.accountName : null,
     amount: params.amount,
     currency: config.currency,
-    qrCodeUrl: `https://vietqr.app/img?${query.toString()}`,
+    qrCodeUrl: config.webhookMode === 'live' ? `https://vietqr.app/img?${query.toString()}` : null,
   };
 }
 
@@ -163,13 +179,25 @@ export function verifySePayWebhookSignature(params: {
   return expectedBuffer.length === receivedBuffer.length && timingSafeEqual(expectedBuffer, receivedBuffer);
 }
 
+/** SePay transactionDate is wall-clock time in Vietnam (UTC+07:00). */
+export function parseSePayTransactionDate(value: string | null): Date | null {
+  if (!value || !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(value)) return null;
+  const parsed = new Date(`${value.replace(' ', 'T')}+07:00`);
+  if (Number.isNaN(parsed.getTime())) return null;
+  const roundTrip = new Date(parsed.getTime() + 7 * 60 * 60 * 1_000).toISOString().slice(0, 19).replace('T', ' ');
+  return roundTrip === value ? parsed : null;
+}
+
 export function parseSePayWebhookPayload(payload: unknown): SePayWebhookTransaction {
   const parsed = webhookSchema.parse(payload);
   const direction = (parsed.transferType || parsed.transfer_type || '').toLowerCase();
   if (direction !== 'in') throw new Error('SePay webhook is not an inbound transfer');
 
   const accountNumber = parsed.accountNumber || parsed.account_number || '';
-  const orderCode = parsed.code?.trim() || '';
+  // SePay leaves `code` null when its dashboard payment-code structure misses
+  // the transfer memo. Accept only one complete code emitted by this service.
+  const memoCodes = [...new Set([...((parsed.content || '').matchAll(/\bNEX[A-F0-9]{30}\b/g))].map((match) => match[0]))];
+  const orderCode = parsed.code?.trim() || (memoCodes.length === 1 ? memoCodes[0] : '');
   const amount = parsed.transferAmount ?? parsed.amount_in;
   if (!accountNumber || !orderCode || typeof amount !== 'number' || !Number.isSafeInteger(amount) || amount <= 0) {
     throw new Error('SePay webhook payload is incomplete');

@@ -36,7 +36,7 @@ export default function StudioEntryPage() {
           <Card className="glass-panel border-white/60">
             <CardHeader><CardTitle>Đăng nhập để tiếp tục</CardTitle><CardDescription>Tài khoản Creator là identity riêng. Đăng ký Creator chưa tự cấp quyền authoring.</CardDescription></CardHeader>
             <CardContent className="flex flex-wrap gap-3">
-              <Button asChild><Link href="/creator/request-access">Gửi yêu cầu Creator</Link></Button>
+              <Button asChild><Link href="/contribute">Gửi hồ sơ Creator</Link></Button>
               <Button asChild variant="outline"><Link href={withReturnIntent('/login', '/creator/studio')}>Đăng nhập Creator</Link></Button>
             </CardContent>
           </Card>
@@ -52,7 +52,7 @@ export default function StudioEntryPage() {
           <PublicPageHeader title="Dùng tài khoản Creator riêng" description="Tài khoản và lịch sử học Learner hiện tại vẫn được giữ nguyên." />
           <Card className="glass-panel border-white/60">
             <CardHeader><CardTitle>Tài khoản này không có quyền Creator</CardTitle><CardDescription>Hãy đăng xuất có chủ ý rồi đăng nhập hoặc tạo tài khoản Creator riêng. Không có dữ liệu học tập hay đơn hàng nào được chuyển.</CardDescription></CardHeader>
-            <CardContent className="flex flex-wrap gap-3"><Button asChild><Link href="/creator/request-access">Gửi yêu cầu Creator</Link></Button><Button asChild variant="outline"><Link href="/roadmaps">Tiếp tục học tập</Link></Button></CardContent>
+            <CardContent className="flex flex-wrap gap-3"><Button asChild><Link href="/contribute">Gửi hồ sơ Creator</Link></Button><Button asChild variant="outline"><Link href="/roadmaps">Tiếp tục học tập</Link></Button></CardContent>
           </Card>
         </div>
       </PublicPageShell>

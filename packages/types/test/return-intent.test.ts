@@ -32,7 +32,7 @@ describe('return intent policy', () => {
     '/courses/free-api/resources/course-version-v3?resourceKey=resource%2Ffile%20%E2%9C%93',
     '/learn/123e4567-e89b-12d3-a456-426614174000?creatorResourceKey=resource-file-1&creatorVersionId=course-v3',
     '/learn/123e4567-e89b-12d3-a456-426614174000?creatorResourceKey=resource%2Ffile%20%E2%9C%93&creatorVersionId=course-v3',
-    '/dashboard/courses?tab=active',
+    '/dashboard/creator-paths?tab=active',
     '/dashboard/support?courseId=course-1',
     '/dashboard/qa?ticketId=ticket-1',
     '/support?subject=Learning%20Path',
@@ -44,6 +44,9 @@ describe('return intent policy', () => {
     '/community/threads/thread-123?reply=1',
     '/instructors/mai-phuong?returnTo=%2Fsearch%3Fq%3DHTTP',
     '/creator/apply',
+    '/creator/application',
+    '/contribute',
+    '/contribute/status',
     '/creator/status',
     '/creator/studio',
     '/creator/studio/qa',
@@ -67,7 +70,8 @@ describe('return intent policy', () => {
     expect(normalizeReturnIntent(value)).toBe(value);
   });
 
-  it('preserves the Creator status page when returning from login', () => {
+  it('preserves the Creator application status page when returning from login', () => {
+    expect(withReturnIntent('/login', '/contribute/status')).toBe('/login?returnTo=%2Fcontribute%2Fstatus');
     expect(withReturnIntent('/login', '/creator/status')).toBe('/login?returnTo=%2Fcreator%2Fstatus');
   });
 
@@ -106,6 +110,9 @@ describe('return intent policy', () => {
     '/instructor/courses/123e4567-e89b-12d3-a456-426614174000?step=2&step=3',
     '/profile?tab=admin',
     '/creator-paths/lo-trinh-moi-73520590?view=invalid',
+    '/creator-paths/lo-trinh-moi-73520590?pathId=not-a-uuid',
+    '/creator-paths/lo-trinh-moi-73520590?revision=-1',
+    '/creator-paths/lo-trinh-moi-73520590?revision=9007199254740992',
     '/community/threads/thread-123?reply=2',
     '/search?kind=NEWS',
     '/search?level=EXPERT',
@@ -127,6 +134,8 @@ describe('return intent policy', () => {
     '/courses/free-api/resources/course-version-v3?sectionId=bad%2Fselector',
     '/courses/free-api/resources/%2F%2Fevil?lessonId=lesson-v1',
     '/learn/123e4567-e89b-12d3-a456-426614174000?creatorResourceKey=resource-file-1&creatorVersionId=bad%2Fversion',
+    '/learn/123e4567-e89b-12d3-a456-426614174000?creatorPathId=not-a-uuid',
+    '/learn/123e4567-e89b-12d3-a456-426614174000?creatorPathRevision=-1',
     '/learn/123e4567-e89b-12d3-a456-426614174000?creatorVersionId=course-v3&extra=unexpected',
   ])('rejects unsafe or unsupported destinations: %s', (value) => {
     expect(normalizeReturnIntent(value)).toBeNull();
@@ -174,6 +183,18 @@ describe('return intent policy', () => {
     expect(new URL(learnHref, 'https://nexedu.test').searchParams.get('returnTo')).toBe(destination);
   });
 
+  it('preserves a pinned Creator Path enrollment and revision through the reader return target', () => {
+    const destination = '/creator-paths/lo-trinh-moi-73520590?view=sections&entry=entry-1&pathId=123e4567-e89b-42d3-a456-426614174000&revision=7';
+    const learnHref = withNestedReturnIntent(
+      '/learn/123e4567-e89b-42d3-a456-426614174000/lesson/lesson-1?creatorVersionId=course-v3&creatorPathId=123e4567-e89b-42d3-a456-426614174000&creatorPathRevision=7',
+      destination,
+    );
+
+    expect(normalizeReturnIntent(learnHref)).toBe(learnHref);
+    expect(normalizeReturnIntent(destination)).toBe(destination);
+    expect(new URL(learnHref, 'https://nexedu.test').searchParams.get('returnTo')).toBe(destination);
+  });
+
   it('bounds free-text focus without weakening path or nested return validation', () => {
     expect(normalizeReturnIntent(`/learning-packs/java-backend?focus=${'a'.repeat(301)}`)).toBeNull();
     expect(normalizeReturnIntent('/learning-packs/java-backend?focus=%20%20')).toBeNull();
@@ -195,9 +216,9 @@ describe('role-aware login destination', () => {
   });
 
   it.each(['LEARNER', 'CREATOR', undefined])('does not send a non-Admin account to an Admin destination (%s)', (role) => {
-    expect(loginDestination(role, '/admin/instructor-requests/request_123')).toBe(role === 'CREATOR' ? '/creator/apply' : '/dashboard');
-    expect(loginDestination(role, '/admin/roadmaps')).toBe(role === 'CREATOR' ? '/creator/apply' : '/dashboard');
-    expect(loginDestination(role, '/admin/courses')).toBe(role === 'CREATOR' ? '/creator/apply' : '/dashboard');
+    expect(loginDestination(role, '/admin/instructor-requests/request_123')).toBe(role === 'CREATOR' ? '/creator/studio' : '/dashboard');
+    expect(loginDestination(role, '/admin/roadmaps')).toBe(role === 'CREATOR' ? '/creator/studio' : '/dashboard');
+    expect(loginDestination(role, '/admin/courses')).toBe(role === 'CREATOR' ? '/creator/studio' : '/dashboard');
   });
 
   it.each(['LEARNER', undefined])('does not send a Student account to an Instructor continuation (%s)', (role) => {
@@ -213,12 +234,17 @@ describe('role-aware login destination', () => {
     expect(loginDestination('CREATOR', '/instructor/courses/create')).toBe('/instructor/courses/create');
   });
 
+  it('sends an approved Creator past application forms into Creator Studio', () => {
+    expect(loginDestination('CREATOR', '/contribute')).toBe('/creator/studio');
+    expect(loginDestination('CREATOR', '/contribute/status')).toBe('/creator/studio');
+  });
+
   it('does not treat Instructor as a canonical role', () => {
     expect(loginDestination('INSTRUCTOR', '/creator/studio/courses/create')).toBe('/dashboard');
   });
 
-  it('sends a Creator login straight to application status without opening the Studio entry guard first', () => {
-    expect(loginDestination('CREATOR', null)).toBe('/creator/apply');
+  it('sends a Creator login straight to Creator Studio', () => {
+    expect(loginDestination('CREATOR', null)).toBe('/creator/studio');
     expect(loginDestination('INSTRUCTOR', null)).toBe('/dashboard');
     expect(loginDestination('LEARNER', null)).toBe('/dashboard');
   });

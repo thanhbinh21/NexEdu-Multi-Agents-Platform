@@ -20,12 +20,15 @@ function loadLocalEnv() {
 }
 
 function requireDevelopmentConfig() {
-  const required = ['SEPAY_ACCOUNT_NUMBER', 'SEPAY_WEBHOOK_SECRET', 'SEPAY_API_URL'];
+  const required = ['SEPAY_ACCOUNT_NUMBER', 'SEPAY_TEST_WEBHOOK_SECRET', 'SEPAY_API_URL'];
   for (const key of required) {
     const value = process.env[key]?.trim();
     if (!value || /^(replace-with|change-this)/i.test(value)) throw new Error(`${key} must be configured with a development value`);
   }
   if (process.env.NODE_ENV !== 'development') throw new Error('Local webhook sender requires NODE_ENV=development');
+  if (process.env.SEPAY_WEBHOOK_MODE?.trim().toLowerCase() !== 'test') {
+    throw new Error('Local webhook sender requires SEPAY_WEBHOOK_MODE=test');
+  }
   if (process.env.SEPAY_SANDBOX_CONFIRMED !== 'true'
     || process.env.SEPAY_SANDBOX_ACCOUNT !== process.env.SEPAY_ACCOUNT_NUMBER) {
     throw new Error('Local webhook sender requires the confirmed SePay sandbox account');
@@ -69,7 +72,7 @@ try {
     };
     const rawBody = JSON.stringify(payload);
     const timestamp = String(Math.floor(Date.now() / 1_000));
-    const signature = `sha256=${createHmac('sha256', process.env.SEPAY_WEBHOOK_SECRET)
+    const signature = `sha256=${createHmac('sha256', process.env.SEPAY_TEST_WEBHOOK_SECRET)
       .update(`${timestamp}.${rawBody}`)
       .digest('hex')}`;
     const target = 'http://localhost:8000/payment/api/sepay/webhook';

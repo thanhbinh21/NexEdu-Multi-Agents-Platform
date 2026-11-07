@@ -1,6 +1,6 @@
 'use server';
 
-import { callApi } from '@/lib/server/api-client';
+import { callApi, type ApiResponse } from '@/lib/server/api-client';
 import type { CreatorPathPurchaseQuoteDto } from '@lms/types';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -41,11 +41,12 @@ export interface OrderDto {
 
 export interface PaymentInfo {
   provider: 'sepay';
+  environment: 'test' | 'live';
   paymentCode: string;
-  qrCodeUrl: string;
-  accountNumber: string;
-  accountName: string;
-  bankName: string;
+  qrCodeUrl: string | null;
+  accountNumber: string | null;
+  accountName: string | null;
+  bankName: string | null;
   amount: number;
   currency: string;
   expiresAt: string;
@@ -89,6 +90,22 @@ export async function getCreatorPathQuoteAction(pathId: string) {
   return callApi<CreatorPathPurchaseQuoteDto>(`/payment/api/creator-paths/${encodeURIComponent(pathId)}/quote`, { method: 'GET' }, true);
 }
 
+function safePaymentActionResponse<T>(response: ApiResponse<T>, fallback: string): ApiResponse<T> {
+  if (response.success) return response;
+  const message = response.code === 401
+    ? 'Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại rồi thử tiếp.'
+    : response.code === 403
+      ? 'Bạn không có quyền thực hiện thao tác thanh toán này.'
+      : response.code === 404
+        ? 'Không tìm thấy đơn hàng. Hãy tải lại trang để kiểm tra.'
+        : response.code === 409
+          ? 'Trạng thái đơn hàng vừa thay đổi. Hãy kiểm tra lại trước khi tiếp tục.'
+          : response.code === 503
+            ? 'Thanh toán tạm thời chưa khả dụng. Hãy thử lại sau.'
+            : fallback;
+  return { ...response, message, data: null };
+}
+
 export async function createCreatorPathOrderAction(pathId: string, quoteId: string) {
   return callApi<CreateOrderResult>(`/payment/api/creator-paths/${encodeURIComponent(pathId)}/orders`, {
     method: 'POST',
@@ -98,19 +115,22 @@ export async function createCreatorPathOrderAction(pathId: string, quoteId: stri
 
 /** Xem chi tiet mot order. */
 export async function getOrderAction(orderId: string) {
-  return callApi<OrderDto>(`/payment/api/orders/${orderId}`, { method: 'GET' }, true);
+  return safePaymentActionResponse(
+    await callApi<OrderDto>(`/payment/api/orders/${encodeURIComponent(orderId)}`, { method: 'GET' }, true),
+    'Chưa kiểm tra được trạng thái đơn hàng. Hãy thử lại.',
+  );
 }
 
 /** Tiep tuc thanh toan voi SePay QR con han hoac order moi neu QR cu da het han. */
 export async function continuePaymentAction(orderId: string) {
-  return callApi<ContinuePaymentResult>(
+  return safePaymentActionResponse(await callApi<ContinuePaymentResult>(
     `/payment/api/orders/${orderId}/continue`,
     { method: 'POST', body: JSON.stringify({}) },
     true,
-  );
+  ), 'Chưa thể tiếp tục thanh toán. Hãy kiểm tra lại đơn hàng.');
 }
 
 /** Lich su order cua user hien tai. */
-export async function getMyOrdersAction() {
-  return callApi<OrderDto[]>(`/payment/api/orders/my`, { method: 'GET' }, true);
+export async function getMyOrdersAction(expectedUserId?: string) {
+  return callApi<OrderDto[]>(`/payment/api/orders/my`, { method: 'GET' }, true, undefined, expectedUserId);
 }

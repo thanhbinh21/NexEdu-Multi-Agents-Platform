@@ -64,7 +64,7 @@ describe('safe authentication return intent', () => {
     expect(loginDestination('INSTRUCTOR', '/community/threads/thread-123?reply=1')).toBe('/community/threads/thread-123?reply=1');
     expect(loginDestination('STUDENT', '/profile')).toBe('/profile');
     expect(loginDestination('INSTRUCTOR', 'https://attacker.example')).toBe('/dashboard');
-    expect(loginDestination('CREATOR', 'https://attacker.example')).toBe('/creator/apply');
+    expect(loginDestination('CREATOR', 'https://attacker.example')).toBe('/contribute');
     expect(withReturnIntent('/login', '/learn/12345678-1234-1234-1234-123456789012')).toContain('returnTo=');
   });
 });

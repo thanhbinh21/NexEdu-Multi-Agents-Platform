@@ -20,6 +20,7 @@ export type GovernanceCommandEnvelope = {
 
 export type InternalScope =
   | 'auth:user:read'
+  | 'auth:user:broadcast-read'
   | 'auth:creator:read'
   | 'auth:audit:write'
   | 'course:read'
@@ -51,6 +52,7 @@ export type InternalScope =
   | 'ai:companion:use'
   | 'ai:operator:use'
   | 'ai:metadata:generate'
+  | 'ai:transcription:generate'
   | 'ai:career:generate'
   | 'ai:draft-assistance:generate'
   | 'ai:capability:read'

@@ -12,12 +12,15 @@ vi.mock('@/components/shared/public-page', () => ({
   PublicPageHeader: ({ title, description }: { title: string; description: string }) => <header><h1>{title}</h1><p>{description}</p></header>,
   PublicState: () => <p role="alert">Unavailable</p>,
 }));
+vi.mock('@/components/learning/lesson/public-preview-player', () => ({
+  PublicPreviewPlayer: ({ playback, title, captions }: { playback: { playbackId: string; watermarkLabel: string }; title: string; captions: Array<{ src: string }> }) => <div data-playback-id={playback.playbackId} data-watermark={playback.watermarkLabel} data-caption-src={captions[0]?.src}>{title}</div>,
+}));
 
 import FreeCreatorResourcePage from './page';
 
 describe('free exact-version creator resource page', () => {
-  it('plays the exact free video with its approved language tracks and no progress player', async () => {
-    callApi.mockResolvedValue({
+  it('plays the exact free video using signed playback, preview watermark and approved captions', async () => {
+    callApi.mockResolvedValueOnce({
       success: true,
       code: 200,
       data: {
@@ -33,6 +36,15 @@ describe('free exact-version creator resource page', () => {
         media: { href: '/media/api/public/preview/course-versions/version-v2/lessons/lesson-v2' },
       },
     });
+    callApi.mockResolvedValueOnce({
+      success: true,
+      code: 200,
+      data: {
+        mediaId: '12345678-1234-1234-1234-123456789012', deliveryPolicy: 'MUX_SIGNED_PLAYBACK',
+        playbackId: 'playback_id_12345678', playbackToken: 'header.payload.signature',
+        watermarkLabel: 'BẢN XEM THỬ', durationSeconds: 60,
+      },
+    });
 
     const element = await FreeCreatorResourcePage({
       params: Promise.resolve({ slug: 'course', versionId: 'version-v2' }),
@@ -40,12 +52,11 @@ describe('free exact-version creator resource page', () => {
     });
     const html = renderToStaticMarkup(element);
 
-    expect(html).toContain('<video');
-    expect(html).toContain('aria-label="Video: Free lesson"');
-    expect(html).toContain('crossorigin="anonymous"');
-    expect(html).toContain('kind="captions"');
-    expect(html).toContain('srcLang="vi"');
-    expect(html).toContain('/media/api/public/preview/course-versions/version-v2/lessons/lesson-v2/captions/vi');
+    expect(callApi).toHaveBeenNthCalledWith(2, '/media/api/public/preview/course-versions/version-v2/lessons/lesson-v2', { cache: 'no-store' }, false);
+    expect(html).toContain('data-playback-id="playback_id_12345678"');
+    expect(html).toContain('data-watermark="BẢN XEM THỬ"');
+    expect(html).toContain('http://localhost:8000/media/api/public/preview/course-versions/version-v2/lessons/lesson-v2/captions/vi');
+    expect(html).not.toContain('<video');
     expect(html).not.toContain('progress');
   });
 });

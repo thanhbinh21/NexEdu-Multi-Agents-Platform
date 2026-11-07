@@ -1,4 +1,5 @@
 'use client';
+import { safeCreatorActionError } from '@/lib/creator/safe-action-error';
 
 import { useState } from 'react';
 import Link from 'next/link';
@@ -16,7 +17,7 @@ import { StatusMessage } from '@/components/ui/status-message';
 const requestSchema = z.object({ email: z.string().trim().toLowerCase().email('Nhập địa chỉ email hợp lệ.') });
 type RequestInput = z.infer<typeof requestSchema>;
 
-export function CreatorAccessRequestForm() {
+export function CreatorAccessRequestForm({ applicationEmail }: { applicationEmail?: string }) {
   const [error, setError] = useState('');
   const [submitted, setSubmitted] = useState(false);
   const [alreadyRegistered, setAlreadyRegistered] = useState(false);
@@ -30,7 +31,7 @@ export function CreatorAccessRequestForm() {
     try {
       const result = await submitCreatorAccessRequestAction(email);
       if (!result.success) {
-        setError(result.message || 'Chưa thể gửi yêu cầu. Vui lòng thử lại.');
+        setError(safeCreatorActionError(result.code, 'Chưa thể gửi yêu cầu. Vui lòng thử lại.'));
         return;
       }
       if (result.data?.alreadyRegistered) {
@@ -50,11 +51,23 @@ export function CreatorAccessRequestForm() {
       <CardHeader className="gap-2 px-5 pb-3 pt-5 sm:px-6 sm:pt-6">
         <div className="flex items-center gap-2 text-indigo-700"><MailCheck className="size-4" aria-hidden="true" /><span className="text-xs font-semibold">Yêu cầu quyền đăng ký</span></div>
         <h1 className="text-xl font-black tracking-tight text-slate-900 sm:text-2xl">Trở thành Creator NexEdu</h1>
-        <CardDescription className="text-sm leading-relaxed text-slate-600">Gửi email để Admin xem xét. Nếu được duyệt, bạn sẽ nhận hướng dẫn đăng ký tại email đó.</CardDescription>
+        <CardDescription className="text-sm leading-relaxed text-slate-600">Dùng email chưa đăng ký NexEdu. Sau đó gửi email kèm hồ sơ Creator để Admin xem xét một lần. Khi được duyệt, bạn nhận lời mời tạo tài khoản Creator riêng.</CardDescription>
       </CardHeader>
       <CardContent className="px-5 pb-5 sm:px-6 sm:pb-6">
         {submitted ? (
-          <StatusMessage type="success" message="Đã ghi nhận yêu cầu. Nếu đủ điều kiện, NexEdu sẽ gửi email sau khi Admin xem xét." />
+          <div className="space-y-3">
+            <StatusMessage type="success" message="Đã ghi nhận email. Hãy gửi kèm hồ sơ Creator để Admin xem xét và duyệt quyền đăng ký." />
+            {applicationEmail ? (
+              <Button asChild className="w-full">
+                <a href={`mailto:${encodeURIComponent(applicationEmail)}?subject=${encodeURIComponent(`Hồ sơ Creator NexEdu - ${form.getValues('email')}`)}&body=${encodeURIComponent(`Email đăng ký Creator: ${form.getValues('email')}\n\nTôi gửi kèm hồ sơ để Admin xem xét.`)}`}>
+                  <MailCheck className="mr-2 size-4" aria-hidden="true" />Soạn email kèm hồ sơ
+                </a>
+              </Button>
+            ) : (
+              <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">Vui lòng gửi hồ sơ kèm email đăng ký đến địa chỉ tiếp nhận Creator do NexEdu công bố.</p>
+            )}
+            <p className="text-xs text-muted-foreground">Hãy đính kèm hồ sơ Creator trong thư trước khi gửi.</p>
+          </div>
         ) : (
           <Form {...form}>
             <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4" aria-busy={isLoading}>

@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Param, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, Post, Query, UseGuards } from '@nestjs/common';
 import { InternalGuard, InternalScopes, TraceId } from '@lms/nestjs-common';
 import { InternalService } from './internal.service';
 
@@ -6,6 +6,12 @@ import { InternalService } from './internal.service';
 @UseGuards(InternalGuard)
 export class InternalController {
   constructor(private readonly internalService: InternalService) {}
+
+  @Get('users/notification-audience')
+  @InternalScopes('auth:user:broadcast-read')
+  async getNotificationAudience(@Query('audience') audience: string, @TraceId() traceId: string) {
+    return this.internalService.getNotificationAudience(audience, traceId);
+  }
 
   @Get('users/:id')
   @InternalScopes('auth:user:read')

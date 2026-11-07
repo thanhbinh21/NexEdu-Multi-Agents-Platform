@@ -1,16 +1,13 @@
 import { HttpException, HttpStatus, Injectable } from '@nestjs/common';
-import axios from 'axios';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import { internalHeaders } from '@lms/nestjs-common';
 import type { ApiResponse } from '@lms/types';
-import { logger } from '@lms/logger';
 import { withRetry } from '@lms/db-prisma';
 import { z } from 'zod';
 import { PrismaService } from '../prisma/prisma.service';
 import { authException } from './auth-errors';
 import { consumeEmailActionBudget } from './auth-rate-limit';
 import { writeAuditLog } from '../lib/audit';
-import { getEnv } from '../lib/env';
+import { encryptCreatorInvitationCode } from './creator-invitation-outbox';
 
 const INVITATION_TTL_MS = 7 * 24 * 60 * 60_000;
 const REGISTRATION_TICKET_TTL_MS = 15 * 60_000;
@@ -71,6 +68,109 @@ export class CreatorAccessService {
     return {
       success: true, code: 202, message: 'Nếu yêu cầu đủ điều kiện, NexEdu sẽ gửi email sau khi Admin xem xét.',
       data: { accepted: true, alreadyRegistered: false }, trace_id: traceId,
+    };
+  }
+
+  async approveLearnerApplication(applicationId: string, adminId: string, traceId: string) {
+    const code = randomBytes(32).toString('hex');
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + INVITATION_TTL_MS);
+
+    let decision: { application: any; accessRequest: any };
+    try {
+      decision = await this.prisma.$transaction(async (tx: any) => {
+        const application = await tx.instructorRequest.findUnique({ where: { id: applicationId } });
+        if (!application) throw authException(404, 'VALIDATION_ERROR', 'Không tìm thấy hồ sơ Creator.', traceId);
+        if (application.status !== 'pending' || application.requestType !== 'APPLICATION') {
+          throw authException(409, 'ACCOUNT_CHANGED', 'Hồ sơ không còn ở trạng thái chờ duyệt.', traceId);
+        }
+
+        const applicant = await tx.user.findUnique({
+          where: { id: application.userId }, select: { id: true, email: true, role: true, status: true },
+        });
+        if (!applicant || applicant.status !== 'ACTIVE'
+          || !['LEARNER', 'STUDENT'].includes(String(applicant.role).toUpperCase())) {
+          throw authException(409, 'ACCOUNT_CHANGED', 'Tài khoản ứng viên đã thay đổi. Hãy tải lại hồ sơ.', traceId);
+        }
+
+        const parsedEmail = emailSchema.safeParse(application.email);
+        if (!parsedEmail.success || parsedEmail.data === applicant.email.trim().toLowerCase()) {
+          throw authException(409, 'ACCOUNT_CHANGED', 'Email đăng ký Creator không hợp lệ hoặc đã được dùng.', traceId);
+        }
+        const email = parsedEmail.data;
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${email}, 0))`;
+
+        const existingUser = await tx.user.findFirst({
+          where: { email: { equals: email, mode: 'insensitive' } }, select: { id: true },
+        });
+        if (existingUser) throw authException(409, 'ACCOUNT_CHANGED', 'Email này đã thuộc một tài khoản NexEdu.', traceId);
+
+        const currentAccessRequest = await tx.creatorAccessRequest.findUnique({ where: { email } });
+        if (currentAccessRequest?.status === 'APPROVED' || currentAccessRequest?.invitationUsedAt || currentAccessRequest?.userId) {
+          throw authException(409, 'ACCOUNT_CHANGED', 'Email này đã có yêu cầu Creator được duyệt.', traceId);
+        }
+
+        const version = (currentAccessRequest?.invitationVersion ?? 0) + 1;
+        const invitation = {
+          status: 'APPROVED', reviewedBy: adminId, reviewedAt: now, rejectionReason: null,
+          invitationCodeHash: hashSecret(code), invitationVersion: version, invitationExpiresAt: expiresAt,
+          invitationUsedAt: null, invitationAttemptCount: 0, emailDeliveryStatus: 'PENDING',
+          emailDeliveryMessageId: null, emailDeliveryError: null,
+        };
+        let accessRequest: any;
+        if (currentAccessRequest) {
+          const changedAccessRequest = await tx.creatorAccessRequest.updateMany({
+            where: {
+              id: currentAccessRequest.id, status: currentAccessRequest.status,
+              invitationVersion: currentAccessRequest.invitationVersion, invitationUsedAt: null, userId: null,
+            },
+            data: invitation,
+          });
+          if (changedAccessRequest.count !== 1) throw authException(409, 'ACCOUNT_CHANGED', 'Yêu cầu vừa được xử lý; hãy tải lại hồ sơ.', traceId);
+          accessRequest = await tx.creatorAccessRequest.findUnique({ where: { id: currentAccessRequest.id } });
+        } else {
+          accessRequest = await tx.creatorAccessRequest.create({ data: { email, ...invitation } });
+        }
+        await tx.creatorInvitationOutbox.updateMany({
+          where: { requestId: accessRequest.id, invitationVersion: { lt: version }, status: { in: ['PENDING', 'PROCESSING'] } },
+          data: { status: 'CANCELLED', encryptedCode: null, leaseToken: null, leaseExpiresAt: null, lastError: 'INVITATION_SUPERSEDED' },
+        });
+        await tx.creatorInvitationOutbox.create({ data: {
+          requestId: accessRequest.id, invitationVersion: version,
+          encryptedCode: encryptCreatorInvitationCode(accessRequest.id, version, code), traceId, status: 'PENDING',
+        } });
+
+        const changedApplication = await tx.instructorRequest.updateMany({
+          where: { id: application.id, status: 'pending' },
+          data: { status: 'approved', rejectionReason: null, reviewedBy: adminId, reviewedAt: now },
+        });
+        if (changedApplication.count !== 1) throw authException(409, 'ACCOUNT_CHANGED', 'Hồ sơ vừa được xử lý; hãy tải lại danh sách.', traceId);
+        const updatedApplication = await tx.instructorRequest.findUnique({ where: { id: application.id } });
+        if (!updatedApplication || !accessRequest) throw authException(503, 'ACCOUNT_AUTHORIZATION_UNAVAILABLE', 'Chưa thể hoàn tất quyết định hồ sơ. Hãy thử lại.', traceId);
+
+        await writeAuditLog({
+          actorId: adminId, actorRole: 'ADMIN', action: 'CREATOR_APPLICATION_APPROVED',
+          resourceType: 'CREATOR_APPLICATION', resourceId: application.id, targetLabel: application.fullName,
+          payload: { userId: applicant.id, creatorEmail: email }, traceId,
+        }, tx);
+        await writeAuditLog({
+          actorId: adminId, actorRole: 'ADMIN', action: 'CREATOR_ACCESS_REQUEST_APPROVED',
+          resourceType: 'CreatorAccessRequest', resourceId: accessRequest.id, targetLabel: email,
+          payload: { applicationId: application.id, invitationVersion: version, expiresAt: expiresAt.toISOString() }, traceId,
+        }, tx);
+
+        return { application: updatedApplication, accessRequest };
+      });
+    } catch (error) {
+      if (this.isUniqueConstraintError(error)) {
+        throw authException(409, 'ACCOUNT_CHANGED', 'Email này đã có yêu cầu Creator. Hãy tải lại hồ sơ.', traceId);
+      }
+      throw error;
+    }
+
+    return {
+      success: true, code: 200, message: 'Hồ sơ đã được duyệt; lời mời đã được xếp hàng gửi đến email đăng ký Creator.',
+      data: { application: decision.application, accessRequest: this.publicRequest(decision.accessRequest) }, trace_id: traceId,
     };
   }
 
@@ -197,6 +297,14 @@ export class CreatorAccessService {
         },
       });
       if (changed.count !== 1) throw authException(409, 'ACCOUNT_CHANGED', 'Yêu cầu vừa được xử lý; hãy tải lại danh sách.', traceId);
+      await tx.creatorInvitationOutbox.updateMany({
+        where: { requestId: request.id, invitationVersion: { lt: nextVersion }, status: { in: ['PENDING', 'PROCESSING'] } },
+        data: { status: 'CANCELLED', encryptedCode: null, leaseToken: null, leaseExpiresAt: null, lastError: 'INVITATION_SUPERSEDED' },
+      });
+      await tx.creatorInvitationOutbox.create({ data: {
+        requestId: request.id, invitationVersion: nextVersion,
+        encryptedCode: encryptCreatorInvitationCode(request.id, nextVersion, code), traceId, status: 'PENDING',
+      } });
       const current = await tx.creatorAccessRequest.findUnique({ where: { id: request.id } });
       await writeAuditLog({
         actorId: adminId, actorRole: 'ADMIN', action: approval ? 'CREATOR_ACCESS_REQUEST_APPROVED' : 'CREATOR_ACCESS_INVITATION_REISSUED',
@@ -205,8 +313,7 @@ export class CreatorAccessService {
       }, tx);
       return current;
     });
-    this.dispatchInvitationEmail({ requestId: request.id, email: request.email, code, version: nextVersion, traceId });
-    return { success: true, code: 200, message: 'Đã duyệt và gửi lời mời.', data: this.publicRequest(updated), trace_id: traceId };
+    return { success: true, code: 200, message: 'Đã duyệt; lời mời đã được xếp hàng gửi.', data: this.publicRequest(updated), trace_id: traceId };
   }
 
   private async decide(id: string, adminId: string, traceId: string, allowed: string[], data: Record<string, unknown>, action: string) {
@@ -219,6 +326,14 @@ export class CreatorAccessService {
         where: { id, status: request.status, invitationVersion: request.invitationVersion, invitationUsedAt: null, userId: null }, data,
       });
       if (changed.count !== 1) throw authException(409, 'ACCOUNT_CHANGED', 'Yêu cầu vừa được xử lý; hãy tải lại danh sách.', traceId);
+      const updatedVersion = data.invitationVersion && typeof data.invitationVersion === 'object'
+        && 'increment' in data.invitationVersion ? request.invitationVersion + Number((data.invitationVersion as { increment: unknown }).increment) : request.invitationVersion;
+      if (updatedVersion !== request.invitationVersion) {
+        await tx.creatorInvitationOutbox.updateMany({
+          where: { requestId: request.id, invitationVersion: { lt: updatedVersion }, status: { in: ['PENDING', 'PROCESSING'] } },
+          data: { status: 'CANCELLED', encryptedCode: null, leaseToken: null, leaseExpiresAt: null, lastError: 'INVITATION_SUPERSEDED' },
+        });
+      }
       const current = await tx.creatorAccessRequest.findUnique({ where: { id } });
       await writeAuditLog({ actorId: adminId, actorRole: 'ADMIN', action, resourceType: 'CreatorAccessRequest', resourceId: id, targetLabel: request.email, traceId }, tx);
       return current;
@@ -235,39 +350,6 @@ export class CreatorAccessService {
   private publicRequest(request: any) {
     const { invitationCodeHash: _secret, ...safe } = request;
     return safe;
-  }
-
-  private dispatchInvitationEmail(input: { requestId: string; email: string; code: string; version: number; traceId: string }) {
-    setImmediate(() => { void this.sendInvitationEmail(input); });
-  }
-
-  private async sendInvitationEmail(input: { requestId: string; email: string; code: string; version: number; traceId: string }) {
-    try {
-      const env = getEnv();
-      const notificationUrl = (env.NOTIFICATION_SERVICE_URL || 'http://localhost:3005').replace(/\/$/, '');
-      const response = await axios.post(`${notificationUrl}/internal/creator-invitation`, {
-        email: input.email, requestId: input.requestId, code: input.code, expiresInDays: 7,
-      }, {
-        timeout: 20_000,
-        headers: {
-          ...internalHeaders('auth-service', input.traceId, env.INTERNAL_SERVICE_SECRET),
-          'Idempotency-Key': `creator-invitation/${input.requestId}/${input.version}`,
-          'Content-Type': 'application/json',
-        },
-      });
-      const data = response.data?.data;
-      await this.prisma.creatorAccessRequest.updateMany({
-        where: { id: input.requestId, invitationVersion: input.version, invitationUsedAt: null },
-        data: { emailDeliveryStatus: data?.simulated === true ? 'SIMULATED' : 'SENT', emailDeliveryMessageId: data?.messageId || null, emailDeliveryError: null },
-      });
-    } catch (error) {
-      const status = (error as any)?.response?.data?.data?.reason === 'AUTH_EMAIL_REJECTED' ? 'FAILED' : 'UNKNOWN';
-      await this.prisma.creatorAccessRequest.updateMany({
-        where: { id: input.requestId, invitationVersion: input.version, invitationUsedAt: null },
-        data: { emailDeliveryStatus: status, emailDeliveryMessageId: null, emailDeliveryError: status },
-      }).catch(() => undefined);
-      logger.warn({ requestId: input.requestId, version: input.version, status, traceId: input.traceId }, 'Creator invitation email was not confirmed');
-    }
   }
 
   private isUniqueConstraintError(error: unknown): boolean {

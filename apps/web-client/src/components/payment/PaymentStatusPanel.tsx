@@ -29,6 +29,7 @@ interface PaymentStatusPanelProps {
   initialPaymentInfo?: PaymentInfo | null;
   triggerLabel?: string;
   learnHref?: string;
+  learnTarget?: '_blank';
 }
 
 export function PaymentStatusPanel({
@@ -43,6 +44,7 @@ export function PaymentStatusPanel({
   initialPaymentInfo = null,
   triggerLabel,
   learnHref,
+  learnTarget,
 }: PaymentStatusPanelProps) {
   const [activeOrderId, setActiveOrderId] = useState(initialOrderId);
   const [status, setStatus] = useState<OrderStatus>(initialOrderStatus);
@@ -94,7 +96,7 @@ export function PaymentStatusPanel({
       } else {
         setEnrollment('ERROR');
         setPaymentInfo(null);
-        setCheckError((current) => current || enrollmentResult.message || 'Không thể kiểm tra quyền học.');
+        setCheckError((current) => current || 'Chưa xác minh được quyền học. Hãy thử kiểm tra lại.');
       }
     } catch {
       setEnrollment('ERROR');
@@ -142,7 +144,7 @@ export function PaymentStatusPanel({
       if (!enrollmentResult.success || !enrollmentResult.data) {
         setEnrollment('ERROR');
         setPaymentInfo(null);
-        setCheckError(enrollmentResult.message || 'Chưa xác minh được quyền học. Kiểm tra trạng thái trước khi tiếp tục thanh toán.');
+        setCheckError('Chưa xác minh được quyền học. Hãy kiểm tra trạng thái trước khi tiếp tục thanh toán.');
         return;
       }
       setEnrollment(enrollmentResult.data.status);
@@ -256,30 +258,52 @@ export function PaymentStatusPanel({
             </div>
             <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700">
               {status === 'COMPLETED' ? <CheckCircle2 className="size-3.5" /> : status === 'FAILED' || status === 'EXPIRED' || status === 'REFUNDED' ? <XCircle className="size-3.5" /> : <Clock3 className="size-3.5" />}
-              {!checkoutEnabled && status === 'PENDING' ? 'Đơn đang chờ · thanh toán đang tắt' : statusLabel[status]}
+              {!checkoutEnabled && status === 'PENDING' ? 'Đang chờ thanh toán' : statusLabel[status]}
             </span>
           </div>
 
-          {!checkoutEnabled && <p role="status" className="mt-3 text-sm text-slate-600">Thanh toán đang tắt trong môi trường development. Không chuyển khoản; vẫn có thể kiểm tra lịch sử và quyền học.</p>}
+          {!checkoutEnabled && <p role="status" className="mt-3 text-sm text-slate-600">Thanh toán cho đơn này hiện chưa khả dụng. Không chuyển khoản; bạn vẫn có thể xem lịch sử và quyền học.</p>}
           {checkoutEnabled && paymentInfo && status === 'PENDING' && enrollment === 'NOT_ENROLLED' ? (
-            <div className="mt-4 grid min-w-0 grid-cols-1 gap-4 @sm/payment:grid-cols-[160px_minmax(0,1fr)] @sm/payment:items-center">
-              <div className="mx-auto w-full max-w-40">
-                {qrExpired || qrExpiryUnknown ? (
-                  <div className="flex aspect-square items-center justify-center rounded-xl border border-amber-200 bg-amber-50 px-4 text-center text-sm font-semibold text-amber-800">{qrExpired ? 'Mã QR đã hết hạn' : 'Chưa xác định được hạn QR'}</div>
-                ) : (
-                  // QR URL comes from payment-service and is rendered inline.
-                  <img src={paymentInfo.qrCodeUrl} alt="Mã QR thanh toán SePay" className="aspect-square w-full rounded-lg border border-slate-100 object-contain" />
-                )}
+            paymentInfo.environment === 'test' ? (
+              <div className="mt-4 space-y-3 rounded-xl border border-sky-200 bg-sky-50 p-4 text-sm text-slate-700">
+                <div>
+                  <p className="font-semibold text-sky-900">Thanh toán kiểm thử · Không chuyển tiền thật</p>
+                  <p className="mt-1">Dùng SePay Test Mode để mô phỏng giao dịch cho đơn này.</p>
+                </div>
+                <dl className="grid gap-2 @sm/payment:grid-cols-[auto_1fr]">
+                  <dt>Số tiền</dt>
+                  <dd className="font-semibold">{Number(paymentInfo.amount).toLocaleString('vi-VN')}đ</dd>
+                  <dt>Nội dung chuyển khoản</dt>
+                  <dd className="break-all font-mono font-bold">{paymentInfo.paymentCode}</dd>
+                </dl>
+                <ol className="list-inside list-decimal space-y-1">
+                  <li>Mở mục mô phỏng giao dịch trong SePay Test Mode.</li>
+                  <li>Chọn tài khoản Test Mode, loại giao dịch tiền vào.</li>
+                  <li>Nhập đúng số tiền và nội dung ở trên rồi gửi giao dịch thử.</li>
+                </ol>
+                <p className="text-xs">Sau khi SePay gửi webhook, đơn sẽ được xác nhận và quyền học cập nhật. Không quét QR hoặc chuyển khoản từ ngân hàng thật.</p>
+                {expiresAt ? <p className="text-xs text-slate-500">Hạn thanh toán: {new Date(expiresAt).toLocaleString('vi-VN')}</p> : null}
               </div>
-              <div className="min-w-0 space-y-1 break-words text-sm">
-                <p className="font-semibold">{paymentInfo.bankName} · {paymentInfo.accountNumber}</p>
-                <p>{paymentInfo.accountName}</p>
-                <p>Số tiền: <strong>{Number(paymentInfo.amount).toLocaleString('vi-VN')}đ</strong></p>
-                <p>Nội dung: <span className="break-all font-mono font-bold">{paymentInfo.paymentCode}</span></p>
-                {expiresAt ? <p className="text-xs text-slate-500">Hạn QR: {new Date(expiresAt).toLocaleString('vi-VN')}</p> : null}
-                {!qrExpired && status === 'PENDING' ? <p className="text-xs text-slate-500">Đơn và quyền học được kiểm tra riêng. Webhook xác nhận thanh toán.</p> : null}
+            ) : (
+              <div className="mt-4 grid min-w-0 grid-cols-1 gap-4 @sm/payment:grid-cols-[160px_minmax(0,1fr)] @sm/payment:items-center">
+                <div className="mx-auto w-full max-w-40">
+                  {qrExpired || qrExpiryUnknown || !paymentInfo.qrCodeUrl ? (
+                    <div className="flex aspect-square items-center justify-center rounded-xl border border-amber-200 bg-amber-50 px-4 text-center text-sm font-semibold text-amber-800">{qrExpired ? 'Mã QR đã hết hạn' : 'Chưa xác định được thông tin QR'}</div>
+                  ) : (
+                    // QR URL comes from payment-service and is rendered inline.
+                    <img src={paymentInfo.qrCodeUrl} alt="Mã QR thanh toán SePay" className="aspect-square w-full rounded-lg border border-slate-100 object-contain" />
+                  )}
+                </div>
+                <div className="min-w-0 space-y-1 break-words text-sm">
+                  {paymentInfo.bankName && paymentInfo.accountNumber ? <p className="font-semibold">{paymentInfo.bankName} · {paymentInfo.accountNumber}</p> : null}
+                  {paymentInfo.accountName ? <p>{paymentInfo.accountName}</p> : null}
+                  <p>Số tiền: <strong>{Number(paymentInfo.amount).toLocaleString('vi-VN')}đ</strong></p>
+                  <p>Nội dung: <span className="break-all font-mono font-bold">{paymentInfo.paymentCode}</span></p>
+                  {expiresAt ? <p className="text-xs text-slate-500">Hạn thanh toán: {new Date(expiresAt).toLocaleString('vi-VN')}</p> : null}
+                  {!qrExpired && status === 'PENDING' ? <p className="text-xs text-slate-500">Trạng thái đơn và quyền học sẽ được cập nhật sau khi hệ thống xác nhận giao dịch.</p> : null}
+                </div>
               </div>
-            </div>
+            )
           ) : null}
 
           <div className="mt-4 rounded-xl bg-slate-50 px-3 py-3 text-sm">
@@ -306,12 +330,12 @@ export function PaymentStatusPanel({
             </Button>
             {checkoutEnabled && enrollment === 'NOT_ENROLLED' && (qrExpired || qrExpiryUnknown || (canStartPayment && (status !== 'PENDING' || !paymentInfo))) ? (
               <Button type="button" size="sm" className="rounded-xl" disabled={isStarting} onClick={() => void continuePayment()}>
-                {isStarting ? 'Đang tạo mã QR...' : 'Tạo mã QR hợp lệ'}
+                {isStarting ? 'Đang tải thông tin...' : paymentInfo?.environment === 'test' ? 'Tải lại thông tin mô phỏng' : 'Tạo mã QR hợp lệ'}
               </Button>
             ) : null}
             {enrollment === 'ACTIVE' ? (
               <Button asChild size="sm" className="gap-2 rounded-xl">
-                <Link href={learnHref || `/learn/${courseId}`}><CheckCircle2 className="size-4" />Vào học</Link>
+                <Link href={learnHref || `/learn/${courseId}`} target={learnTarget} rel={learnTarget === '_blank' ? 'noreferrer' : undefined}><CheckCircle2 className="size-4" />Vào học</Link>
               </Button>
             ) : null}
           </div>

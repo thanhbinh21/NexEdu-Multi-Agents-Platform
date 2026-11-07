@@ -1,26 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { GEMINI_TEXT_TRANSCRIPTION_MODEL, readTranscriptionConfig, segmentsSchema, selectDraftTranscripts, groupWords } from '../../src/transcription/transcription-contract.js';
+import { readTranscriptionConfig, segmentsSchema, selectDraftTranscripts, groupWords } from '../../src/transcription/transcription-contract.js';
 
 describe('Creator transcription contracts', () => {
-  it('fails closed without explicit free-tier qualification and a dedicated key', () => {
+  it('keeps transcription job creation development-only and disabled by default', () => {
     expect(readTranscriptionConfig({ NODE_ENV: 'development', COURSE_TRANSCRIPTION_ENABLED: 'true' }).enabled).toBe(false);
     expect(readTranscriptionConfig({ NODE_ENV: 'production', COURSE_TRANSCRIPTION_MODE: 'mock', COURSE_TRANSCRIPTION_ENABLED: 'true' }).enabled).toBe(false);
   });
-  it('allows an explicitly enabled unqualified Gemini test only in development with Free Tier and a key', () => {
-    const testEnv = {
-      NODE_ENV: 'development', COURSE_TRANSCRIPTION_ENABLED: 'true', COURSE_TRANSCRIPTION_MODE: 'gemini',
-      COURSE_TRANSCRIPTION_QUALIFIED: 'false', COURSE_TRANSCRIPTION_FREE_TIER_CONFIRMED: 'true',
-      COURSE_TRANSCRIPTION_GEMINI_API_KEY: 'test-key', COURSE_TRANSCRIPTION_UNQUALIFIED_TEST_ENABLED: 'true',
-    };
+  it('keeps Course in charge of job availability while provider qualification stays in AI Service', () => {
+    const testEnv = { NODE_ENV: 'development', COURSE_TRANSCRIPTION_ENABLED: 'true', COURSE_TRANSCRIPTION_MODE: 'gemini' };
     const config = readTranscriptionConfig(testEnv);
     expect(config.enabled).toBe(true);
-    expect(config.model).toBe(GEMINI_TEXT_TRANSCRIPTION_MODEL);
-    expect(config.unqualifiedTest).toBe(true);
-    expect(readTranscriptionConfig({ ...testEnv, COURSE_TRANSCRIPTION_UNQUALIFIED_TEST_ENABLED: undefined }).enabled).toBe(false);
+    expect(config.model).toBe('ai-service:transcription');
+    expect(config.provider).toBe('gemini');
     expect(readTranscriptionConfig({ ...testEnv, NODE_ENV: 'production' }).enabled).toBe(false);
-    expect(readTranscriptionConfig({ ...testEnv, COURSE_TRANSCRIPTION_UNQUALIFIED_TEST_ENABLED: 'false' }).enabled).toBe(false);
-    expect(readTranscriptionConfig({ ...testEnv, COURSE_TRANSCRIPTION_FREE_TIER_CONFIRMED: 'false' }).enabled).toBe(false);
-    expect(readTranscriptionConfig({ ...testEnv, COURSE_TRANSCRIPTION_GEMINI_API_KEY: '' }).enabled).toBe(false);
+    expect(readTranscriptionConfig({ ...testEnv, COURSE_TRANSCRIPTION_ENABLED: 'false' }).enabled).toBe(false);
   });
   it('rejects inverted, overlapping and out-of-range segments', () => {
     expect(segmentsSchema(10).safeParse([{ start: 4, end: 3, text: 'bad' }]).success).toBe(false);

@@ -446,7 +446,7 @@ export function ProfileSettings() {
                         )}
                         {isLearner && (
                           <Button asChild variant="outline" className="gap-2 rounded-xl border-primary/30 font-bold">
-                            <Link href="/creator/apply">
+                            <Link href="/contribute">
                               <Clapperboard className="size-4 shrink-0" />
                               Gửi hồ sơ Creator bằng tài khoản này
                             </Link>

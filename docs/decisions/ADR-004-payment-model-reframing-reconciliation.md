@@ -16,3 +16,9 @@ The documentation previously claimed full Event Sourcing for `payment-service`. 
 ## Consequences
 - Documentation and terminology match real code capabilities.
 - Audit history remains intact and immutable without the overhead of event-sourced state reconstruction engines.
+
+## Implementation update — 2026-11-06
+
+For the development implementation, an authenticated payment confirmation commits the provider receipt, order completion, Creator earning hold, order history, and Payment outbox atomically in the Payment database. Cross-service Learning fulfillment and Course/Notification projections are asynchronous and idempotent; a completed payment and a fulfilled learning entitlement are distinct learner-visible states. Payment reconciliation detects absent or mismatched Creator earnings. Admin may repair an absent earning through an audited idempotent owner command; mismatched amounts remain for investigation instead of being silently overwritten.
+
+Payment owns the Creator earnings ledger and payout reservations. New eligible earnings are held for seven days from payment confirmation, then made available once. Withdrawal reserves an amount using FIFO partial allocations, a request-time bank snapshot, and idempotency. Admin approval does not mean money has been paid: a claimed manual transfer must be confirmed with a unique bank reference before settlement is recorded. Rejection releases only its reservation. These are technical workflow decisions; local synthetic settlement is not evidence of a real bank transfer or production/provider operation.

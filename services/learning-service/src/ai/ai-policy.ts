@@ -113,18 +113,13 @@ export const AI_POLICY = {
 
 const runtimeKeys = new Set([
   'NEXEDU_OPERATOR_ENABLED', 'NEXEDU_OPERATOR_ALLOW_APPLY',
-  'NEXEDU_OPERATOR_APPROVED_POLICY', 'NEXEDU_OPERATOR_PROVIDER_OPERATION_APPROVED',
-  'NEXEDU_OPERATOR_ALLOWED_ACTORS',
-  'NEXEDU_COMPANION_ENABLED', 'NEXEDU_COMPANION_PROVIDER', 'NEXEDU_COMPANION_APPROVED_POLICY',
-  'NEXEDU_COMPANION_PROVIDER_OPERATION_APPROVED', 'NEXEDU_COMPANION_ALLOWED_ACTORS',
-  'NEXEDU_COMPANION_GEMINI_PROJECT_ID',
-  'NEXEDU_COMPANION_SCRIPTED_MODE_APPROVED',
+  'NEXEDU_OPERATOR_APPROVED_POLICY',
 ]);
 type Env = Record<string, string | undefined>;
 
 export function invalidAiEnvironmentKeys(env: Env): string[] {
   const invalid = Object.keys(env).filter(key => env[key] !== undefined
-    && /^NEXEDU_(OPERATOR|COMPANION)_/.test(key) && !runtimeKeys.has(key));
+    && /^NEXEDU_OPERATOR_/.test(key) && !runtimeKeys.has(key));
   for (const key of runtimeKeys) {
     const value = env[key]?.trim();
     if (value && /(?:_ENABLED|_APPROVED|_ALLOW_APPLY)$/.test(key) && !['true', 'false'].includes(value)) invalid.push(key);
@@ -133,17 +128,6 @@ export function invalidAiEnvironmentKeys(env: Env): string[] {
   if (operatorApproval && ![AI_POLICY.operator.approvalVersion, AI_POLICY.operator.publicGoalCatalog.approvalVersion]
     .some(approval => approval === operatorApproval)) {
     invalid.push('NEXEDU_OPERATOR_APPROVED_POLICY');
-  }
-  const companionApproval = env.NEXEDU_COMPANION_APPROVED_POLICY?.trim();
-  if (companionApproval && companionApproval !== AI_POLICY.companion.approvalVersion) invalid.push('NEXEDU_COMPANION_APPROVED_POLICY');
-  const provider = env.NEXEDU_COMPANION_PROVIDER?.trim().toLowerCase();
-  if (provider && !['disabled', 'gemini', 'scripted'].includes(provider)) invalid.push('NEXEDU_COMPANION_PROVIDER');
-  // GENERAL-only is the current PO-approved source-use contract; stale settings cannot widen it.
-  if (env.COMPANION_APPROVED_SOURCE_USE_BASES !== undefined) {
-    try {
-      const bases: unknown = JSON.parse(env.COMPANION_APPROVED_SOURCE_USE_BASES);
-      if (!Array.isArray(bases) || bases.length) invalid.push('COMPANION_APPROVED_SOURCE_USE_BASES');
-    } catch { invalid.push('COMPANION_APPROVED_SOURCE_USE_BASES'); }
   }
   return [...new Set(invalid)].sort();
 }

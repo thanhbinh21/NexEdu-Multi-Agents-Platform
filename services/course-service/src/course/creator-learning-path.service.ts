@@ -353,8 +353,8 @@ export class CreatorLearningPathService {
       await enqueueCourseNotificationIntent(tx, {
         eventId: `creator-path-submission:${submission.id}`,
         type: 'CREATOR_PATH_SUBMITTED',
-        title: 'Có lộ trình Creator chờ duyệt',
-        body: `“${document.title}” đã được gửi để Admin xét duyệt.`,
+        title: 'CREATOR_PATH_SUBMITTED',
+        body: '',
         metadata: {
           route: '/admin/creator-learning-paths',
           pathId,
@@ -602,6 +602,8 @@ export class CreatorLearningPathService {
       pathFingerprint: path.publicFingerprint ?? '',
       creatorId: path.creatorId,
       title: document.title,
+      learningMode: document.learningMode ?? 'FREE',
+      contentOrder: contentIds,
       contents: contentIds.map((contentId) => {
         const content = contentById.get(contentId);
         const version = content?.versions?.[0];
@@ -703,8 +705,9 @@ export class CreatorLearningPathService {
       }),
     }));
     return {
-      id: path.id, slug: path.slug, creatorId: path.creatorId, creatorName,
+      id: path.id, slug: path.slug, revision: path.publicRevision ?? path.draftRevision, creatorId: path.creatorId, creatorName,
       ...(document.schemaVersion === 2 ? { schemaVersion: 2 as const } : {}),
+      learningMode: document.learningMode ?? 'FREE',
       title: document.title, description: document.description, goal: document.goal,
       targetAudience: document.targetAudience, prerequisites: document.prerequisites,
       estimatedHours: document.estimatedHours, stages,

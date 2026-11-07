@@ -4,6 +4,9 @@ import { logger } from '@lms/logger';
 import type { Prisma } from '../generated/prisma/index.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { fetchWithTimeout } from '../lib/http.js';
+import { calculateRevenueSplit } from '../lib/revenue-share.js';
+import { createInstructorEarningForCompletedOrder } from '../lib/earnings-service.js';
+import { writeAuditLog } from '../lib/audit.js';
 
 const LEARNING_SERVICE_URL = (process.env.LEARNING_SERVICE_URL || 'http://localhost:3006').replace(/\/$/, '');
 const COURSE_SERVICE_URL = (process.env.COURSE_SERVICE_URL || 'http://localhost:3002').replace(/\/$/, '');
@@ -114,6 +117,8 @@ export class ReconciliationService {
         lines: { select: { lineId: true, contentId: true, courseVersionId: true, accessAtQuote: true } },
         instructorId: true,
         amount: true,
+        revenueSharePct: true,
+        platformFeePct: true,
         currency: true,
         status: true,
         paidAt: true,
@@ -141,9 +146,105 @@ export class ReconciliationService {
       traceId,
     );
 
+    const completedOrders = scannedOrders.filter((order) => order.status === 'COMPLETED');
+    const earnings = completedOrders.length > 0 ? await this.prisma.instructorEarning.findMany({
+      where: { orderId: { in: completedOrders.map((order) => order.id) } },
+      select: {
+        orderId: true,
+        instructorId: true,
+        courseId: true,
+        creatorPathId: true,
+        grossAmount: true,
+        platformFee: true,
+        netAmount: true,
+        revenueSharePct: true,
+        platformFeePct: true,
+        status: true,
+      },
+    }) : [];
+
     const enrollmentByOrderId = new Map(learningEnrollments.map((row) => [row.orderId, row]));
     const signalByOrderId = new Map(courseSignals.map((row) => [row.orderId, row]));
+    const earningByOrderId = new Map(earnings.map((row) => [row.orderId, row]));
     const candidates = new Map<string, Candidate>();
+
+    for (const order of completedOrders) {
+      const invariantKey = `payment-order:${order.id}:creator-earning`;
+      const payment = {
+        id: order.id,
+        userId: order.userId,
+        productType: order.productType,
+        courseId: order.courseId,
+        courseVersionId: order.courseVersionId,
+        creatorPathId: order.creatorPathId,
+        instructorId: order.instructorId,
+        amount: order.amount.toString(),
+        currency: order.currency,
+        status: order.status,
+        paidAt: order.paidAt?.toISOString() ?? null,
+        providerTransactionId: order.providerTransactionId,
+        revenueSharePct: order.revenueSharePct.toNumber(),
+        platformFeePct: order.platformFeePct.toNumber(),
+      };
+      const split = calculateRevenueSplit(order.amount, order.revenueSharePct.toNumber());
+      const earning = earningByOrderId.get(order.id) ?? null;
+      const expected = {
+        instructorId: order.instructorId,
+        courseId: order.productType === 'COURSE' ? order.courseId : null,
+        creatorPathId: order.productType === 'CREATOR_PATH' ? order.creatorPathId : null,
+        grossAmount: split.gross,
+        platformFee: split.platformFee,
+        netAmount: split.netAmount,
+        revenueSharePct: split.revenueSharePct,
+        platformFeePct: order.platformFeePct.toNumber(),
+      };
+      const paymentEvidenceHash = hashEvidence({ payment, authoritative: true });
+
+      if (!earning) {
+        addCandidate(candidates, {
+          invariantKey,
+          invariantType: 'CREATOR_EARNING',
+          ownerService: 'payment-service',
+          severity: 'HIGH',
+          classification: 'MISSING_CREATOR_EARNING',
+          documented: false,
+          snapshot: { payment, earning: null, expected, paymentEvidenceHash },
+        });
+        continue;
+      }
+
+      const actual = {
+        instructorId: earning.instructorId,
+        courseId: earning.courseId,
+        creatorPathId: earning.creatorPathId,
+        grossAmount: earning.grossAmount.toNumber(),
+        platformFee: earning.platformFee.toNumber(),
+        netAmount: earning.netAmount.toNumber(),
+        revenueSharePct: earning.revenueSharePct.toNumber(),
+        platformFeePct: earning.platformFeePct.toNumber(),
+        status: earning.status,
+      };
+      const mismatch = actual.instructorId !== expected.instructorId
+        || actual.courseId !== expected.courseId
+        || actual.creatorPathId !== expected.creatorPathId
+        || !sameMoney(actual.grossAmount, expected.grossAmount)
+        || !sameMoney(actual.platformFee, expected.platformFee)
+        || !sameMoney(actual.netAmount, expected.netAmount)
+        || !sameRatio(actual.revenueSharePct, expected.revenueSharePct)
+        || !sameRatio(actual.platformFeePct, expected.platformFeePct)
+        || actual.status === 'REFUNDED';
+      if (mismatch) {
+        addCandidate(candidates, {
+          invariantKey,
+          invariantType: 'CREATOR_EARNING',
+          ownerService: 'payment-service',
+          severity: 'HIGH',
+          classification: 'CREATOR_EARNING_MISMATCH',
+          documented: false,
+          snapshot: { payment, earning: actual, expected, paymentEvidenceHash },
+        });
+      }
+    }
 
     for (const order of courseOrders) {
       const courseId = order.courseId;
@@ -273,10 +374,15 @@ export class ReconciliationService {
     }
 
     const resolvedFindingKeys = new Map<string, Set<string>>([
+      ['CREATOR_EARNING', new Set<string>()],
       ['ORDER_ENROLLMENT', new Set<string>()],
       ['ENROLLMENT_SIGNAL', new Set<string>()],
       ['PATH_ENTITLEMENT', new Set<string>()],
     ]);
+    for (const order of completedOrders) {
+      const key = `payment-order:${order.id}:creator-earning`;
+      if (!candidates.has(key)) resolvedFindingKeys.get('CREATOR_EARNING')!.add(key);
+    }
     for (const order of courseOrders) {
       const enrollment = enrollmentByOrderId.get(order.id);
       const orderFindingKey = `payment-order:${order.id}:enrollment`;
@@ -376,6 +482,7 @@ export class ReconciliationService {
       checkedEnrollments: learningEnrollments.length,
       checkedSignals: courseSignals.length,
       checkedCreatorPathOrders: creatorPathOrders.length,
+      checkedCreatorEarnings: completedOrders.length,
       activeFindings: persisted.filter((row) => row.status === 'OPEN').length,
       documentedExpected: persisted.filter((row) => row.status === 'DOCUMENTED' || row.status === 'RESOLVED').length,
       clearedFindings: stale.length,
@@ -387,12 +494,12 @@ export class ReconciliationService {
 
   async resolveFinding(input: { id: string; action: 'DOCUMENT_EXPECTED' | 'REPAIR_OWNER'; reason: string; actorId: string; traceId: string }) {
     const finding = await this.prisma.reconciliationFinding.findUnique({ where: { id: input.id } });
-    if (!finding) throw new ReconciliationCommandError(404, 'Reconciliation finding not found');
-    if (input.reason.trim().length < 5) throw new ReconciliationCommandError(400, 'Resolution reason is required');
+    if (!finding) throw new ReconciliationCommandError(404, 'Không tìm thấy mục đối soát.');
+    if (input.reason.trim().length < 5) throw new ReconciliationCommandError(400, 'Vui lòng nhập lý do xử lý.');
 
     if (input.action === 'DOCUMENT_EXPECTED') {
       if (!finding.classification.startsWith('EXPECTED_')) {
-        throw new ReconciliationCommandError(409, 'Only policy-expected findings may be documented');
+        throw new ReconciliationCommandError(409, 'Chỉ ghi nhận các sai lệch đã được xác nhận theo chính sách.');
       }
       const updated = await this.prisma.reconciliationFinding.update({
         where: { id: finding.id },
@@ -411,8 +518,10 @@ export class ReconciliationService {
       await this.repairLearningEnrollment(snapshot, finding, input);
     } else if (finding.classification === 'MISSING_ENROLLMENT_SIGNAL') {
       await this.repairCourseSignal(snapshot, finding, input);
+    } else if (finding.classification === 'MISSING_CREATOR_EARNING') {
+      await this.repairMissingCreatorEarning(snapshot, input);
     } else {
-      throw new ReconciliationCommandError(409, 'Finding requires domain-specific review; automatic repair is not safe');
+      throw new ReconciliationCommandError(409, 'Sai lệch này cần được kiểm tra thủ công; chưa thể khôi phục an toàn.');
     }
 
     await this.scan(input.traceId);
@@ -423,9 +532,45 @@ export class ReconciliationService {
       verification: {
         verified: verifiedState,
         status: verified?.status || 'CLEARED',
-        message: verifiedState ? 'Owner post-condition verified' : 'Owner command applied; downstream projection still pending',
+        message: verifiedState ? 'Đã xác nhận trạng thái sau xử lý.' : 'Đã gửi yêu cầu xử lý; dữ liệu liên quan vẫn đang chờ cập nhật.',
       },
     };
+  }
+
+  private async repairMissingCreatorEarning(
+    snapshot: Record<string, unknown>,
+    input: { reason: string; actorId: string; traceId: string },
+  ): Promise<void> {
+    const payment = asRecord(snapshot.payment);
+    const orderId = stringValue(payment.id);
+    const priorEarning = asRecord(snapshot.earning);
+    if (!orderId || payment.status !== 'COMPLETED' || Object.keys(priorEarning).length > 0) {
+      throw new ReconciliationCommandError(409, 'Đơn hàng không còn đủ điều kiện để khôi phục doanh thu.');
+    }
+
+    const created = await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM "orders" WHERE id = ${orderId} FOR UPDATE`;
+      const order = await tx.order.findUnique({ where: { id: orderId } });
+      if (!order || order.status !== 'COMPLETED') {
+        throw new ReconciliationCommandError(409, 'Đơn hàng không còn đủ điều kiện để khôi phục doanh thu.');
+      }
+      const existing = await tx.instructorEarning.findUnique({ where: { orderId } });
+      if (existing) return null;
+      return createInstructorEarningForCompletedOrder(tx, order, new Date(), input.traceId);
+    });
+
+    if (created) {
+      await writeAuditLog({
+        actorId: input.actorId,
+        actorRole: 'ADMIN',
+        action: 'CREATOR_EARNING_RECONCILED',
+        resourceType: 'INSTRUCTOR_EARNING',
+        resourceId: created.id,
+        targetLabel: orderId,
+        payload: { orderId, reason: input.reason.trim() },
+        traceId: input.traceId,
+      });
+    }
   }
 
   private async repairLearningEnrollment(snapshot: Record<string, unknown>, finding: { id: string; evidenceHash: string }, input: { reason: string; actorId: string; traceId: string }): Promise<void> {
@@ -492,10 +637,10 @@ export class ReconciliationService {
       const chunk = ids.slice(index, index + 100);
       const url = `${baseUrl}?orderIds=${encodeURIComponent(chunk.join(','))}`;
       const response = await fetchWithTimeout(url, { headers: { ...internalHeaders('payment-service', traceId) } });
-      if (!response.ok) throw new ReconciliationCommandError(503, `Owner snapshot unavailable (${response.status})`);
+      if (!response.ok) throw new ReconciliationCommandError(503, 'Không thể tải dữ liệu đối soát từ bộ phận sở hữu.');
       const payload = await response.json() as OwnerSnapshotResponse<T>;
       if (!payload.success || !Array.isArray(payload.data?.items)) {
-        throw new ReconciliationCommandError(503, payload.message || 'Owner snapshot unavailable');
+        throw new ReconciliationCommandError(503, 'Không thể tải dữ liệu đối soát từ bộ phận sở hữu.');
       }
       result.push(...payload.data.items);
     }
@@ -505,6 +650,14 @@ export class ReconciliationService {
 
 function addCandidate(map: Map<string, Candidate>, candidate: Candidate): void {
   map.set(candidate.invariantKey, candidate);
+}
+
+function sameMoney(left: number, right: number): boolean {
+  return Number.isFinite(left) && Number.isFinite(right) && Math.abs(left - right) < 0.005;
+}
+
+function sameRatio(left: number, right: number): boolean {
+  return Number.isFinite(left) && Number.isFinite(right) && Math.abs(left - right) < 0.00005;
 }
 
 function serializePaymentOrder(order: {

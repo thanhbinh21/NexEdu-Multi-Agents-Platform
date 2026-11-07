@@ -403,6 +403,13 @@ export async function handleCreatorPathOrderCompletedEvent(
             grantedAt: new Date(validated.paid_at),
           },
         });
+        await enqueueEnrollmentCreatedOutbox(tx, {
+          user_id: validated.user_id,
+          course_id: entry.content_id,
+          course_version_id: entry.course_version_id,
+          order_id: validated.order_id,
+          enrolled_at: new Date(validated.paid_at).toISOString(),
+        }, event.trace_id, event.event_id);
         manifestEntries.push({
           contentId: entry.content_id,
           requestedCourseVersionId: entry.course_version_id,
@@ -425,6 +432,9 @@ export async function handleCreatorPathOrderCompletedEvent(
             pathRevision: validated.path_revision,
             pathFingerprint: validated.path_fingerprint,
             sourceOrderId: validated.order_id,
+            pathTitle: validated.path_title,
+            learningMode: validated.learning_mode ?? 'FREE',
+            contentOrder: validated.content_order ?? validated.entries.map((entry) => entry.content_id),
             entries: manifestEntries,
           } as Prisma.InputJsonValue,
         },
@@ -489,20 +499,24 @@ export function startKafkaConsumers(): Promise<void> {
         TOPICS.PAYMENT_ORDER_COMPLETED,
         TOPICS.PAYMENT_ORDER_COMPLETED_RETRY_5S,
         TOPICS.PAYMENT_ORDER_COMPLETED_RETRY_30S,
+        TOPICS.PAYMENT_ORDER_COMPLETED_RETRY_30S_2,
         TOPICS.PAYMENT_ORDER_COMPLETED_RETRY_1M,
         TOPICS.CREATOR_PATH_ORDER_COMPLETED,
         TOPICS.CREATOR_PATH_ORDER_COMPLETED_RETRY_5S,
         TOPICS.CREATOR_PATH_ORDER_COMPLETED_RETRY_30S,
+        TOPICS.CREATOR_PATH_ORDER_COMPLETED_RETRY_30S_2,
         TOPICS.CREATOR_PATH_ORDER_COMPLETED_RETRY_1M,
       ];
       const refundedTopics: KafkaTopic[] = [
         TOPICS.PAYMENT_ORDER_REFUNDED,
         TOPICS.PAYMENT_ORDER_REFUNDED_RETRY_5S,
         TOPICS.PAYMENT_ORDER_REFUNDED_RETRY_30S,
+        TOPICS.PAYMENT_ORDER_REFUNDED_RETRY_30S_2,
         TOPICS.PAYMENT_ORDER_REFUNDED_RETRY_1M,
         TOPICS.CREATOR_PATH_ORDER_REFUNDED,
         TOPICS.CREATOR_PATH_ORDER_REFUNDED_RETRY_5S,
         TOPICS.CREATOR_PATH_ORDER_REFUNDED_RETRY_30S,
+        TOPICS.CREATOR_PATH_ORDER_REFUNDED_RETRY_30S_2,
         TOPICS.CREATOR_PATH_ORDER_REFUNDED_RETRY_1M,
       ];
 
@@ -516,7 +530,7 @@ export function startKafkaConsumers(): Promise<void> {
             handler: topic.startsWith('payment.creator-path.order.completed')
               ? async (event: KafkaEventEnvelope<CreatorPathOrderCompletedEvent>) => { await handleCreatorPathOrderCompletedEvent(event); }
               : async (event: KafkaEventEnvelope<PaymentOrderCompletedEvent>) => { await handlePaymentOrderCompletedEvent(event); },
-            onError: (err: unknown) => logger.error({ err, topic }, '[learning-service] Consumer handler failed'),
+            onError: () => logger.error({ errorCode: 'KAFKA_CONSUMER_HANDLER_FAILED', topic }, '[learning-service] Consumer handler failed'),
           })),
           ...refundedTopics.map((topic) => ({
             topic,
@@ -526,7 +540,7 @@ export function startKafkaConsumers(): Promise<void> {
             handler: topic.startsWith('payment.creator-path.order.refunded')
               ? async (event: KafkaEventEnvelope<CreatorPathOrderRefundedEvent>) => { await handleCreatorPathOrderRefundedEvent(event); }
               : async (event: KafkaEventEnvelope<PaymentOrderRefundedEvent>) => { await handlePaymentOrderRefundedEvent(event); },
-            onError: (err: unknown) => logger.error({ err, topic }, '[learning-service] Refund consumer failed'),
+            onError: () => logger.error({ errorCode: 'KAFKA_CONSUMER_HANDLER_FAILED', topic }, '[learning-service] Refund consumer failed'),
           })),
         ],
         partitionsConsumedConcurrently: completedTopics.length + refundedTopics.length,

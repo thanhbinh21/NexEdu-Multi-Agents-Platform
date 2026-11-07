@@ -142,6 +142,13 @@ describe('InternalGuard', () => {
     ['learning-service', 'media:companion-attachment:manage'],
     ['learning-service', 'ai:operator:use'],
     ['learning-service', 'ai:companion:use'],
+    ['course-service', 'ai:transcription:generate'],
+    ['learning-service', 'course:creator-path:manifest:read'],
+    ['payment-service', 'course:creator-path:manifest:read'],
+    ['payment-service', 'learning:creator-path:grant'],
+    ['notification-service', 'auth:user:broadcast-read'],
+    ['ai-service', 'agent-owner:context'],
+    ['ai-service', 'agent-owner:clone-cancel'],
   ] as const)('grants %s its required internal scope %s', (caller, scope) => {
     process.env.INTERNAL_SERVICE_SECRET = 'test-internal-secret';
     delete process.env.INTERNAL_SERVICE_SCOPES;
@@ -160,6 +167,8 @@ describe('InternalGuard', () => {
   it.each([
     ['course-service', 'learning:companion-attachment:authorize'],
     ['course-service', 'media:companion-attachment:manage'],
+    ['ai-service', 'learning:creator-path:grant'],
+    ['course-service', 'auth:user:broadcast-read'],
   ] as const)('does not grant %s attachment scope %s', (caller, scope) => {
     process.env.INTERNAL_SERVICE_SECRET = 'test-internal-secret';
     delete process.env.INTERNAL_SERVICE_SCOPES;

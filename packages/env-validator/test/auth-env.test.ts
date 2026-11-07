@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { validateAuthServiceEnv, validateNotificationServiceEnv } from '../src/index.js';
+import { validateAuthServiceEnv, validateNotificationServiceEnv, validatePaymentServiceEnv } from '../src/index.js';
 
 const base = {
   DATABASE_URL: 'postgresql://user:password@example.test/db',
@@ -120,5 +120,56 @@ describe('Auth email environment validation', () => {
     expect(validateNotificationServiceEnv().AUTH_DEV_EMAIL_REDIRECT).toBe('dev-mailbox@example.test');
     stubMailEnv({ AUTH_DEV_EMAIL_REDIRECT: 'dev-mailbox@example.test', NODE_ENV: 'production' });
     expect(() => validateNotificationServiceEnv()).toThrow('forbidden in production');
+  });
+});
+
+describe('Payment service environment validation', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  function stubPaymentEnv(overrides: Record<string, string | undefined> = {}) {
+    for (const [key, value] of Object.entries({
+      NODE_ENV: 'development',
+      DATABASE_URL: 'postgresql://user:password@example.test/payment',
+      KAFKA_BROKER: 'localhost:9092',
+      INTERNAL_SERVICE_SECRET: 'development-only-internal-secret',
+      SEPAY_ACCOUNT_NUMBER: undefined,
+      SEPAY_BANK_ACCOUNT: undefined,
+      SEPAY_BANK_NAME: undefined,
+      SEPAY_ACCOUNT_NAME: undefined,
+      SEPAY_WEBHOOK_MODE: undefined,
+      SEPAY_TEST_WEBHOOK_SECRET: undefined,
+      SEPAY_WEBHOOK_SECRET: undefined,
+      SEPAY_API_URL: undefined,
+      SEPAY_API_TOKEN: undefined,
+      SEPAY_SANDBOX_ACCOUNT: undefined,
+      SEPAY_SANDBOX_CONFIRMED: undefined,
+      ...overrides,
+    })) vi.stubEnv(key, value);
+  }
+
+  it('allows local service startup while SePay Test Mode is not configured', () => {
+    stubPaymentEnv();
+    expect(validatePaymentServiceEnv().NODE_ENV).toBe('development');
+  });
+
+  it('accepts isolated Test Mode credentials without requiring the Live webhook secret', () => {
+    stubPaymentEnv({
+      SEPAY_ACCOUNT_NUMBER: 'test-account',
+      SEPAY_BANK_NAME: 'Test bank',
+      SEPAY_ACCOUNT_NAME: 'Test account',
+      SEPAY_WEBHOOK_MODE: 'test',
+      SEPAY_TEST_WEBHOOK_SECRET: 'test-only-secret',
+      SEPAY_API_URL: 'https://userapi-sandbox.sepay.vn/v2',
+      SEPAY_API_TOKEN: 'test-only-token',
+      SEPAY_SANDBOX_ACCOUNT: 'test-account',
+      SEPAY_SANDBOX_CONFIRMED: 'true',
+    });
+
+    expect(validatePaymentServiceEnv().SEPAY_WEBHOOK_MODE).toBe('test');
+  });
+
+  it('requires complete Live provider configuration outside development', () => {
+    stubPaymentEnv({ NODE_ENV: 'production' });
+    expect(() => validatePaymentServiceEnv()).toThrow('complete Live SePay configuration');
   });
 });

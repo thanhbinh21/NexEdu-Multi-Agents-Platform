@@ -1,6 +1,6 @@
 'use server';
 
-import { callApi } from '@/lib/server/api-client';
+import { callApi, type ApiResponse } from '@/lib/server/api-client';
 
 const NOTIFICATION_PREFIX =
   process.env.NEXT_PUBLIC_NOTIFICATION_PREFIX || '/notification';
@@ -16,6 +16,10 @@ export type NotificationType =
   | 'QA_ANSWER_CREATED'
   | 'LESSON_COMPLETED'
   | 'CREATOR_PATH_SUBMITTED'
+  | 'EARNING_AVAILABLE'
+  | 'EARNING_HELD'
+  | 'PAYOUT_UPDATED'
+  | 'ADMIN_BROADCAST'
   | 'SYSTEM';
 
 export type NotificationChannel = 'IN_APP' | 'EMAIL';
@@ -43,6 +47,18 @@ export interface NotificationListResult {
   nextCursor: string | null;
 }
 
+function safeNotificationResponse<T>(response: ApiResponse<T>): ApiResponse<T> {
+  if (response.success) return response;
+  const message = response.code === 401
+    ? 'Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại rồi thử tiếp.'
+    : response.code === 403
+      ? 'Bạn không có quyền xem thông báo này.'
+      : response.code === 404
+        ? 'Không tìm thấy thông báo. Hãy tải lại danh sách.'
+        : 'Chưa thể hoàn tất thao tác thông báo. Hãy thử tải lại sau.';
+  return { ...response, message, data: null };
+}
+
 // ─── Actions ──────────────────────────────────────────────────────────────────
 
 /** Lay danh sach notifications cua user hien tai. */
@@ -57,27 +73,27 @@ export async function getMyNotificationsAction(options?: {
   if (options?.cursor) params.set('cursor', options.cursor);
   const qs = params.toString();
   const path = `${NOTIFICATION_PREFIX}/api/my${qs ? `?${qs}` : ''}`;
-  return callApi<NotificationListResult>(path, { method: 'GET' }, true, undefined, expectedUserId);
+  return safeNotificationResponse(await callApi<NotificationListResult>(path, { method: 'GET' }, true, undefined, expectedUserId));
 }
 
 /** Danh dau 1 notification la da doc. */
 export async function markNotificationReadAction(id: string, expectedUserId?: string) {
-  return callApi<{ updated: number }>(
+  return safeNotificationResponse(await callApi<{ updated: number }>(
     `${NOTIFICATION_PREFIX}/api/${encodeURIComponent(id)}/read`,
     { method: 'POST' },
     true,
     undefined,
     expectedUserId,
-  );
+  ));
 }
 
 /** Danh dau tat ca notification la da doc. */
 export async function markAllNotificationsReadAction(expectedUserId?: string) {
-  return callApi<{ updated: number }>(
+  return safeNotificationResponse(await callApi<{ updated: number }>(
     `${NOTIFICATION_PREFIX}/api/read-all`,
     { method: 'POST' },
     true,
     undefined,
     expectedUserId,
-  );
+  ));
 }

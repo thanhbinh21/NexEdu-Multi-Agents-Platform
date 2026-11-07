@@ -2,13 +2,13 @@
 
 The NexEdu callback is `POST /payment/api/sepay/webhook` at Kong (`http://localhost:8000/payment/api/sepay/webhook` locally). The payment-service owner route behind Kong is `POST /api/sepay/webhook` on port `3003`.
 
-For SePay's dashboard, set the webhook destination to the public HTTPS Kong URL ending in `/payment/api/sepay/webhook`. SePay cannot reach `localhost`. To test the local service without provider delivery, use the signed development helper below.
+The webhook destination is configured in SePay Dashboard, not in this service's `.env`. For Test Mode, set it to the current public Dev Tunnel URL ending in `/payment/api/sepay/webhook`; SePay cannot reach `localhost`. Update the Test Mode webhook URL if the tunnel hostname changes. Keep the Live webhook separate and unchanged. To test the local service without provider delivery, use the signed development helper below.
 
 ## Authorized Test mode integration
 
 The 2026-10-22 authorization in Master Plan §0 permits a bounded provider-backed sandbox journey through the existing Kong runtime. Real transfers, settlement, payout and refund confirmation remain outside this scope.
 
-1. Enable **Test mode** in SePay. Under bank accounts, create a test account or copy the Live account into Test mode. Create a separate API token under Test mode → API Access and a separate JSON inbound webhook with HMAC-SHA256. Store the token and webhook secret only in the payment-service local `.env`.
+1. Enable **Test mode** in SePay. Under bank accounts, create a test account or copy the Live account into Test mode. Create a separate API token under Test mode → API Access and a separate JSON inbound webhook with HMAC-SHA256. Store the token and Test Mode webhook secret only in the payment-service local `.env`.
 2. Verify the token using `GET https://userapi-sandbox.sepay.vn/v2/bank-accounts` with server-side Bearer authorization. Confirm the configured recipient appears before setting `SEPAY_SANDBOX_ACCOUNT` and `SEPAY_SANDBOX_CONFIRMED=true`. A matching number alone does not establish Test mode; Live tokens do not authenticate against the sandbox API.
 3. In Test mode → Configuration, enable payment-code recognition and add an active structure with prefix `NEX`, minimum and maximum suffix length **30**, and alphanumeric characters. New orders use 15 cryptographically random bytes as 30 uppercase hex characters; existing order codes are not rewritten.
 4. Reuse a persistent Dev Tunnel to Kong, with anonymous access for provider delivery:
@@ -21,7 +21,7 @@ The 2026-10-22 authorization in Master Plan §0 permits a bounded provider-backe
 
    Create the tunnel/port once; subsequently run only `devtunnel host nexedu-sepay`. Copy the HTTPS URL printed by the CLI and append `/payment/api/sepay/webhook` in the Test mode webhook. Keep the host process running.
 5. Start/restart Payment using the existing development runtime. Require HTTP 200 from `/payment/health` through both local Kong and the tunnel. Enable `PAYMENT_DEVELOPMENT_CHECKOUT_ENABLED` only for the authorized sandbox journey. Leave payout and development refund confirmation disabled.
-6. Create a development order through Kong for a published paid CourseVersion. Use Test mode → Simulate transaction with the exact amount and payment code; verify SePay extracted the entire code, the webhook result, order completion, pinned Learning enrollment and one earning. Replay must not duplicate those effects. Use existing contract tests for invalid signatures/amounts and retry boundaries. Clean up scenario data through owner workflows and disable development checkout after the bounded check.
+6. Create a development order through Kong for a published paid CourseVersion. Use Test mode → Simulate transaction with the exact amount and payment code; verify SePay extracted the entire code, the webhook result, order completion, pinned Learning enrollment and one earning. **Do not scan the development QR or make a real bank transfer:** a copied Test mode account can still be a real bank destination, while the sandbox transaction ledger is isolated from Live. Replay must not duplicate those effects. Use existing contract tests for invalid signatures/amounts and retry boundaries. Clean up scenario data through owner workflows and disable development checkout after the bounded check.
 
 Reference: [SePay Test mode accounts](https://developer.sepay.vn/vi/tien-ich-khac/test-mode/tai-khoan-ngan-hang), [sandbox API token](https://developer.sepay.vn/vi/tien-ich-khac/test-mode/api-access), [payment-code structure](https://developer.sepay.vn/vi/tien-ich-khac/test-mode/cau-hinh), [Dev Tunnel CLI](https://learn.microsoft.com/en-us/azure/developer/dev-tunnels/cli-commands).
 
@@ -35,19 +35,20 @@ Cleanup suspended the scenario learner through Auth and resolved the expected ne
 
 ## SePay dashboard authentication
 
-In SePay's webhook security settings, select **HMAC-SHA256** and enter the same value configured as `SEPAY_WEBHOOK_SECRET` in `services/payment-service/.env`. SePay sends `X-SePay-Timestamp` as Unix seconds and `X-SePay-Signature` as `sha256=<hex HMAC>`, calculated over `<timestamp>.<exact raw request body>`. NexEdu accepts timestamps within five minutes. Keep this value private and do not paste it into logs or source files.
+For the Test Mode webhook, select **HMAC-SHA256** and enter the same value configured as `SEPAY_TEST_WEBHOOK_SECRET` in `services/payment-service/.env`. `SEPAY_WEBHOOK_SECRET` is reserved for Live and is never used as the development fallback. SePay sends `X-SePay-Timestamp` as Unix seconds and `X-SePay-Signature` as `sha256=<hex HMAC>`, calculated over `<timestamp>.<exact raw request body>`. NexEdu accepts timestamps within five minutes. Keep both secrets private and do not paste them into logs or source files.
 
 Configure the payment-service development environment with:
 
 - `NODE_ENV=development`
+- `SEPAY_WEBHOOK_MODE=test`
 - `SEPAY_ACCOUNT_NUMBER` and `SEPAY_BANK_ACCOUNT` set to the same sandbox recipient account
 - `SEPAY_SANDBOX_ACCOUNT` equal to that account and `SEPAY_SANDBOX_CONFIRMED=true`
 - `SEPAY_BANK_NAME` and `SEPAY_ACCOUNT_NAME` for the displayed VietQR instructions
-- `SEPAY_WEBHOOK_SECRET` matching the SePay HMAC-SHA256 key
+- `SEPAY_TEST_WEBHOOK_SECRET` matching the Test Mode webhook's HMAC-SHA256 key
 - `SEPAY_API_URL=https://userapi-sandbox.sepay.vn/v2` and a configured `SEPAY_API_TOKEN` field; the current webhook handler does not use this token
 - `SEPAY_VERIFY_TIMEOUT` as a positive duration such as `30s`
 
-`SEPAY_API_TOKEN` is not used to authenticate callbacks or complete orders. Keep development checkout and refund confirmation flags false unless a separately authorized development scenario needs them. A placeholder `SEPAY_WEBHOOK_SECRET` is rejected at startup.
+`SEPAY_API_TOKEN` is not used to authenticate callbacks or complete orders. Keep development checkout and refund confirmation flags false unless a separately authorized development scenario needs them. A placeholder `SEPAY_TEST_WEBHOOK_SECRET` is rejected at startup. Never copy the Live secret into `SEPAY_TEST_WEBHOOK_SECRET`.
 
 Provider-backed checkout is not qualified merely by saving ENV or starting the service. Readiness probes below keep `PAYMENT_DEVELOPMENT_CHECKOUT_ENABLED` unset/false. The authorized Test mode journey above may temporarily enable it after sandbox account verification; turn it off again afterward. No probe below creates a provider transfer or treats a callback as real settlement.
 

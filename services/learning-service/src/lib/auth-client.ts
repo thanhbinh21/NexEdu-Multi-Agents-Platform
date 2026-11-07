@@ -29,8 +29,8 @@ export async function getUserDisplayName(userId: string): Promise<string | null>
     if (!response.ok) return null;
     const body = await response.json() as { data?: { name?: string } };
     return body.data?.name?.trim() || null;
-  } catch (error) {
-    logger.warn({ error, userId }, '[learning-service] getUserDisplayName failed');
+  } catch {
+    logger.warn({ event: 'auth.user_display_name.lookup_failed' }, '[learning-service] user display name lookup failed');
     return null;
   }
 }

@@ -18,6 +18,7 @@ const prismaMock = {
   supportTicketReply: {
     create: vi.fn(),
     findUnique: vi.fn(),
+    findFirst: vi.fn(),
   },
   supportCaseEvent: {
     create: vi.fn(),
@@ -25,9 +26,13 @@ const prismaMock = {
   user: {
     findUnique: vi.fn(),
     findMany: vi.fn(),
+    count: vi.fn(),
   },
   auditLog: {
     create: vi.fn(),
+  },
+  notificationOutbox: {
+    upsert: vi.fn(),
   },
   $queryRaw: vi.fn(),
   $executeRaw: vi.fn(),
@@ -122,6 +127,77 @@ describe('support Nest services', () => {
     expect(createResponse.code).toBe(201);
     expect(getResponse.code).toBe(200);
     expect(getResponse.data.id).toBe('ticket-1');
+  });
+
+  it('stores Creator as the requester role and notifies active Admins for a new ticket', async () => {
+    prismaMock.user.findUnique.mockResolvedValue({ id: 'creator-1', role: 'CREATOR', status: 'ACTIVE' });
+    prismaMock.supportTicket.findUnique.mockResolvedValue(undefined);
+    prismaMock.supportTicket.create.mockResolvedValue(ticket({ id: '6a9d6f04-ddf0-4df2-8f8d-2c252c0db424', userId: 'creator-1' }));
+
+    await supportService.create({
+      commandId: '6a9d6f04-ddf0-4df2-8f8d-2c252c0db424',
+      subject: 'Can ho tro Creator',
+      description: 'Toi can Admin ho tro ve tai khoan Creator.',
+    }, 'creator-1', 'trace-creator-create');
+
+    expect(prismaMock.supportTicket.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        id: '6a9d6f04-ddf0-4df2-8f8d-2c252c0db424',
+        caseEvents: { create: expect.objectContaining({ actorRole: 'CREATOR' }) },
+      }),
+    }));
+    expect(prismaMock.user.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { role: 'ADMIN', status: 'ACTIVE' },
+    }));
+    expect(prismaMock.notificationOutbox.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({
+        recipientRole: 'ADMIN',
+        type: 'SUPPORT_CASE_UPDATED',
+        sourceResourceId: '6a9d6f04-ddf0-4df2-8f8d-2c252c0db424',
+      }),
+    }));
+  });
+
+  it('replays a support ticket creation command without creating a duplicate', async () => {
+    const commandId = '6a9d6f04-ddf0-4df2-8f8d-2c252c0db424';
+    const payload = {
+      commandId,
+      subject: 'Can ho tro thanh toan',
+      description: 'Toi can kiem tra giao dich vua thanh toan',
+      category: 'PAYMENT',
+    };
+    const existing = ticket({ id: commandId, userId: 'user-1', ...payload });
+    prismaMock.supportTicket.findUnique.mockResolvedValue(undefined);
+    prismaMock.supportTicket.create.mockResolvedValue(existing);
+    await supportService.create(payload, 'user-1', 'trace-create-first');
+
+    prismaMock.supportTicket.findUnique.mockResolvedValue(existing);
+    const replay = await supportService.create(payload, 'user-1', 'trace-create-replay');
+
+    expect(replay.code).toBe(200);
+    expect(replay.data.id).toBe(commandId);
+    expect(prismaMock.supportTicket.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects reusing a support ticket command for different content or another account', async () => {
+    const commandId = '6a9d6f04-ddf0-4df2-8f8d-2c252c0db424';
+    prismaMock.supportTicket.findUnique.mockResolvedValue(ticket({ id: commandId, userId: 'user-1' }));
+
+    await expect(supportService.create({
+      commandId,
+      subject: 'Can ho tro khac',
+      description: 'Toi can kiem tra giao dich vua thanh toan',
+    }, 'user-1', 'trace-create-conflict')).rejects.toSatisfy(
+      (error) => error instanceof HttpException && error.getStatus() === 409,
+    );
+    await expect(supportService.create({
+      commandId,
+      subject: 'Can ho tro thanh toan',
+      description: 'Toi can kiem tra giao dich vua thanh toan',
+    }, 'another-user', 'trace-create-owner-conflict')).rejects.toSatisfy(
+      (error) => error instanceof HttpException && error.getStatus() === 409,
+    );
+    expect(prismaMock.supportTicket.create).not.toHaveBeenCalled();
   });
 
   it('user khong xem duoc ticket cua nguoi khac', async () => {
@@ -249,6 +325,96 @@ describe('support Nest services', () => {
         data: expect.objectContaining({ actorId: 'admin-1', action: 'SUPPORT_TICKET_REPLIED' }),
       }),
     );
+  });
+
+  it('rejects closing a ticket until an Admin has replied', async () => {
+    prismaMock.supportTicket.findUnique.mockResolvedValue(ticket({ status: 'IN_PROGRESS', caseVersion: 2 }));
+    prismaMock.supportTicketReply.findFirst.mockResolvedValue(null);
+
+    await expect(adminService.updateSupportTicket(
+      'ticket-1',
+      { status: 'CLOSED' },
+      'admin-1',
+      'trace-close-without-reply',
+    )).rejects.toSatisfy((error) => error instanceof HttpException && error.getStatus() === 409);
+
+    expect(prismaMock.supportTicketReply.findFirst).toHaveBeenCalledWith({
+      where: { ticketId: 'ticket-1', authorRole: 'ADMIN' },
+      select: { id: true },
+    });
+    expect(prismaMock.supportTicket.updateMany).not.toHaveBeenCalled();
+    expect(prismaMock.supportCaseEvent.create).not.toHaveBeenCalled();
+  });
+
+  it('allows closing a ticket after an Admin has replied', async () => {
+    const adminReply = { id: 'admin-reply-1' };
+    const closed = ticket({ status: 'CLOSED', closedAt: new Date(), caseVersion: 3 });
+    prismaMock.supportTicket.findUnique.mockResolvedValue(ticket({ status: 'IN_PROGRESS', caseVersion: 2 }));
+    prismaMock.supportTicketReply.findFirst.mockResolvedValue(adminReply);
+    prismaMock.supportTicket.findUniqueOrThrow.mockResolvedValue(closed);
+
+    const response = await adminService.updateSupportTicket(
+      'ticket-1',
+      { status: 'CLOSED' },
+      'admin-1',
+      'trace-close-after-reply',
+    );
+
+    expect(response.data.status).toBe('CLOSED');
+    expect(prismaMock.supportTicket.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 'ticket-1', caseVersion: 2 },
+      data: expect.objectContaining({ status: 'CLOSED' }),
+    }));
+  });
+
+  it('filters Admin support tickets by current requester role', async () => {
+    prismaMock.user.findMany.mockResolvedValue([
+      { id: 'creator-1', name: 'Creator', email: 'creator@example.com', role: 'CREATOR' },
+    ]);
+    prismaMock.supportTicket.findMany.mockResolvedValue([]);
+    prismaMock.supportTicket.count.mockResolvedValue(0);
+
+    const response = await adminService.listSupportTickets({ role: 'CREATOR' }, 'trace-creator-filter');
+
+    expect(response.data.pagination.total).toBe(0);
+    expect(prismaMock.supportTicket.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ userId: { in: ['creator-1'] } }),
+    }));
+  });
+
+  it('counts only active Learner and Creator accounts for announcement audiences', async () => {
+    prismaMock.user.count.mockResolvedValue(4);
+
+    const response = await adminService.getNotificationAudienceCount('ALL_USERS', 'trace-audience-count');
+
+    expect(response.data).toEqual({ audience: 'ALL_USERS', recipientCount: 4 });
+    expect(prismaMock.user.count).toHaveBeenCalledWith({
+      where: { status: 'ACTIVE', role: { in: ['LEARNER', 'STUDENT', 'CREATOR'] } },
+    });
+  });
+
+  it('does not allow Admin accounts to open user support requests', async () => {
+    prismaMock.user.findUnique.mockResolvedValue({ id: 'admin-1', role: 'ADMIN', status: 'ACTIVE' });
+
+    await expect(supportService.create({
+      subject: 'Admin support request', description: 'Admins use the shared support inbox',
+    }, 'admin-1', 'trace-admin-request')).rejects.toMatchObject({ status: 403 });
+    expect(prismaMock.supportTicket.create).not.toHaveBeenCalled();
+  });
+
+  it('keeps a support ticket in progress when its requester adds more details', async () => {
+    const inProgress = ticket({ status: 'IN_PROGRESS', caseVersion: 2 });
+    prismaMock.supportTicket.findUnique.mockResolvedValue(inProgress);
+    prismaMock.supportTicket.updateMany.mockResolvedValue({ count: 1 });
+    prismaMock.supportTicketReply.create.mockResolvedValue({ id: 'reply-requester', ticketId: inProgress.id });
+    prismaMock.supportTicket.findUniqueOrThrow.mockResolvedValue(ticket({ status: 'IN_PROGRESS', replies: [] }));
+
+    await supportService.reply(inProgress.id, { message: 'Van can them ho tro' }, 'user-1', 'STUDENT', 'trace-in-progress-reply');
+
+    expect(prismaMock.supportTicket.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ status: 'IN_PROGRESS' }),
+      data: expect.not.objectContaining({ status: expect.anything() }),
+    }));
   });
 
   it('replays the same support reply command once and rejects a changed payload', async () => {

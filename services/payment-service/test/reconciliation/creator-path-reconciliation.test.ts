@@ -20,7 +20,9 @@ function pathOrder(status: 'COMPLETED' | 'REFUNDED') {
     productTitle: 'HTTP reliability',
     purchaseManifest: { pathRevision: 2, pathFingerprint: 'path-fingerprint' },
     instructorId: 'creator-1',
-    amount: { toString: () => '50000' },
+    amount: { toString: () => '50000', toNumber: () => 50000 },
+    revenueSharePct: { toNumber: () => 0.7 },
+    platformFeePct: { toNumber: () => 0.3 },
     currency: 'VND',
     status,
     paidAt: new Date('2026-10-27T00:00:00.000Z'),
@@ -58,6 +60,21 @@ function learningSnapshot(withActiveSource: boolean) {
   };
 }
 
+function creatorEarning() {
+  return {
+    orderId,
+    instructorId: 'creator-1',
+    courseId: null,
+    creatorPathId: pathId,
+    grossAmount: { toNumber: () => 50000 },
+    platformFee: { toNumber: () => 15000 },
+    netAmount: { toNumber: () => 35000 },
+    revenueSharePct: { toNumber: () => 0.7 },
+    platformFeePct: { toNumber: () => 0.3 },
+    status: 'HELD',
+  };
+}
+
 describe('Creator Path payment reconciliation', () => {
   beforeEach(() => vi.clearAllMocks());
 
@@ -72,6 +89,7 @@ describe('Creator Path payment reconciliation', () => {
         findMany: vi.fn().mockResolvedValue([]),
         updateMany: vi.fn(),
       },
+      instructorEarning: { findMany: vi.fn().mockResolvedValue([creatorEarning()]) },
     };
     httpMock.fetchWithTimeout.mockImplementation(async (url: string) => new Response(JSON.stringify({
       success: true,
@@ -87,6 +105,79 @@ describe('Creator Path payment reconciliation', () => {
         invariantType: 'PATH_ENTITLEMENT',
         classification: 'MISSING_PATH_ENTITLEMENT',
         ownerService: 'learning-service',
+      }),
+    }));
+  });
+
+  it('creates an Admin finding when a completed Creator Path order has no Creator earning', async () => {
+    const order = pathOrder('COMPLETED');
+    const upsert = vi.fn(async ({ create }: { create: Record<string, unknown> }) => create);
+    const prisma = {
+      order: { findMany: vi.fn().mockResolvedValue([order]) },
+      instructorEarning: { findMany: vi.fn().mockResolvedValue([]) },
+      reconciliationFinding: {
+        findUnique: vi.fn().mockResolvedValue(null),
+        upsert,
+        findMany: vi.fn().mockResolvedValue([]),
+        updateMany: vi.fn(),
+      },
+    };
+    httpMock.fetchWithTimeout.mockImplementation(async (url: string) => new Response(JSON.stringify({
+      success: true,
+      data: { items: String(url).includes('/creator-path-orders') ? [learningSnapshot(true)] : [] },
+    }), { status: 200 }));
+
+    const result = await new ReconciliationService(prisma as never).scan('trace-path-missing-earning', 10);
+
+    expect(result.summary).toMatchObject({ checkedOrders: 1, activeFindings: 1 });
+    expect(upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({
+        invariantKey: `payment-order:${orderId}:creator-earning`,
+        invariantType: 'CREATOR_EARNING',
+        classification: 'MISSING_CREATOR_EARNING',
+        ownerService: 'payment-service',
+      }),
+    }));
+  });
+
+  it('finds a Creator earning whose recorded split differs from the paid order snapshot', async () => {
+    const order = pathOrder('COMPLETED');
+    const upsert = vi.fn(async ({ create }: { create: Record<string, unknown> }) => create);
+    const prisma = {
+      order: { findMany: vi.fn().mockResolvedValue([order]) },
+      instructorEarning: {
+        findMany: vi.fn().mockResolvedValue([{
+          orderId,
+          instructorId: 'creator-1',
+          courseId: null,
+          creatorPathId: pathId,
+          grossAmount: { toNumber: () => 50000 },
+          platformFee: { toNumber: () => 10000 },
+          netAmount: { toNumber: () => 40000 },
+          revenueSharePct: { toNumber: () => 0.7 },
+          platformFeePct: { toNumber: () => 0.3 },
+        }]),
+      },
+      reconciliationFinding: {
+        findUnique: vi.fn().mockResolvedValue(null),
+        upsert,
+        findMany: vi.fn().mockResolvedValue([]),
+        updateMany: vi.fn(),
+      },
+    };
+    httpMock.fetchWithTimeout.mockImplementation(async (url: string) => new Response(JSON.stringify({
+      success: true,
+      data: { items: String(url).includes('/creator-path-orders') ? [learningSnapshot(true)] : [] },
+    }), { status: 200 }));
+
+    await new ReconciliationService(prisma as never).scan('trace-path-mismatched-earning', 10);
+
+    expect(upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({
+        invariantKey: `payment-order:${orderId}:creator-earning`,
+        invariantType: 'CREATOR_EARNING',
+        classification: 'CREATOR_EARNING_MISMATCH',
+        ownerService: 'payment-service',
       }),
     }));
   });
@@ -136,6 +227,7 @@ describe('Creator Path payment reconciliation', () => {
             : []),
         updateMany,
       },
+      instructorEarning: { findMany: vi.fn().mockResolvedValue([creatorEarning()]) },
     };
     httpMock.fetchWithTimeout.mockImplementation(async (url: string) => new Response(JSON.stringify({
       success: true,

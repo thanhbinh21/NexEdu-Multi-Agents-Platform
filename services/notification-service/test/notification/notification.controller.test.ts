@@ -114,7 +114,7 @@ describe('NotificationController', () => {
     };
 
     eventsMock = { retryNotification: vi.fn() };
-    notificationController = new NotificationController(prismaMock, eventsMock);
+    notificationController = new NotificationController(prismaMock, eventsMock, {} as any);
     vi.spyOn(userLib, 'getUserStatus').mockResolvedValue({ ok: true, id: 'user-123', role: 'STUDENT', status: 'ACTIVE' });
     mailerMocks.sendEmail.mockResolvedValue(undefined);
     mailerMocks.sendAuthEmail.mockResolvedValue({ simulated: false, messageId: '<delivery-123@resend.dev>' });
@@ -683,6 +683,36 @@ describe('NotificationController', () => {
     });
   });
 
+  it('renders Creator Path submission copy inside Notification Service and returns stable recipient reasons', async () => {
+    const rows = installNotificationStore(prismaMock);
+    const getUserData = vi.spyOn(userLib, 'getUserData').mockResolvedValue({ id: 'admin-1', name: 'Admin', email: 'admin@example.test', role: 'ADMIN' } as never);
+    const req: any = {
+      headers: { 'x-trace-id': 'trace-creator-path' },
+      body: { userId: 'admin-1', recipientRole: 'ADMIN', type: 'CREATOR_PATH_SUBMITTED', title: 'caller title', body: 'caller body',
+        metadata: { route: '/admin/creator-learning-paths' }, eventId: 'path-submission-1:admin-1', sourceService: 'course-service',
+        sourceResourceType: 'CREATOR_LEARNING_PATH_SUBMISSION', sourceResourceId: 'submission-1' },
+      internalCaller: 'course-service',
+    };
+    const json = vi.fn();
+    const res: any = { status: vi.fn().mockReturnValue({ json }) };
+
+    await notificationController.createInternalNotification(req, res);
+
+    expect(res.status).toHaveBeenCalledWith(201);
+    expect(rows.get('path-submission-1:admin-1')).toMatchObject({
+      title: 'Có lộ trình Creator chờ duyệt',
+      body: 'Một lộ trình mới đã được gửi để Admin xem xét.',
+    });
+
+    getUserData.mockResolvedValue(null);
+    const unavailableJson = vi.fn();
+    const unavailableRes: any = { status: vi.fn().mockReturnValue({ json: unavailableJson }) };
+    await notificationController.createInternalNotification({ ...req, body: { ...req.body, eventId: 'path-submission-2:admin-1' } }, unavailableRes);
+    expect(unavailableRes.status).toHaveBeenCalledWith(403);
+    expect(unavailableJson).toHaveBeenCalledWith(expect.objectContaining({ data: { reason: 'RECIPIENT_UNVERIFIED' } }));
+    getUserData.mockRestore();
+  });
+
   describe('createInternalNotification security alerts', () => {
     it('stores an in-app alert without the recipient snapshot and sends a separate idempotent email receipt', async () => {
       const rows = installNotificationStore(prismaMock);
@@ -855,7 +885,7 @@ describe('NotificationController', () => {
         attemptCount: 1,
       });
 
-      notificationController = new NotificationController(prismaMock, eventsMock);
+      notificationController = new NotificationController(prismaMock, eventsMock, {} as any);
       const replayJson = vi.fn();
       const replayRes: any = { status: vi.fn().mockReturnValue({ json: replayJson }) };
       await notificationController.createInternalNotification(req, replayRes);

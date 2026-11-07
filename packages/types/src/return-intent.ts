@@ -26,7 +26,7 @@ const routeRules: Array<{ path: RegExp; query: ReadonlySet<string> }> = [
   { path: /^\/knowledge\/[a-z0-9._-]+$/i, query: new Set(['returnTo']) },
   { path: /^\/learning-packs$/, query: new Set(['returnTo', 'page', 'topic', 'catalogVersion', 'mode', 'role', 'focus', 'focusModuleKey']) },
   { path: /^\/learning-packs\/[a-z0-9_-]+$/i, query: new Set(['versionId', 'catalogVersion', 'returnTo', 'mode', 'topic', 'role', 'focus', 'focusModuleKey']) },
-  { path: /^\/learn\/[0-9a-f-]{36}(?:\/lesson\/[a-z0-9_-]{1,160})?$/i, query: new Set(['returnTo', 'creatorResourceKey', 'creatorVersionId']) },
+  { path: /^\/learn\/[0-9a-f-]{36}(?:\/lesson\/[a-z0-9_-]{1,160})?$/i, query: new Set(['returnTo', 'creatorResourceKey', 'creatorVersionId', 'creatorPathId', 'creatorPathRevision']) },
   { path: /^\/learn\/unit\/[0-9a-f-]{36}$/i, query: new Set(['goalPlanId', 'versionId', 'personalPathRevision', 'returnTo']) },
   { path: /^\/technology$/, query: new Set(['page', 'tab', 'topic', 'type', 'window', 'returnTo']) },
   { path: /^\/technology\/[a-z0-9_-]+$/i, query: new Set(['returnTo']) },
@@ -34,11 +34,14 @@ const routeRules: Array<{ path: RegExp; query: ReadonlySet<string> }> = [
   { path: /^\/instructors\/[a-z0-9_-]+$/i, query: new Set(['returnTo']) },
   { path: /^\/creators$/, query: new Set(['page', 'q', 'returnTo']) },
   { path: /^\/creators\/[a-z0-9_-]+$/i, query: new Set(['returnTo']) },
-  { path: /^\/creator-paths\/[a-z0-9._~-]{1,160}$/i, query: new Set(['view', 'entry']) },
+  { path: /^\/creator-paths\/[a-z0-9._~-]{1,160}$/i, query: new Set(['view', 'entry', 'pathId', 'revision']) },
   { path: /^\/community$/, query: new Set(['search', 'topic', 'type', 'sort', 'contextType', 'contextId', 'page', 'returnTo']) },
   { path: /^\/community\/new$/, query: new Set(['returnTo']) },
   { path: /^\/community\/threads\/[a-z0-9_-]+$/i, query: new Set(['reply', 'returnTo']) },
   { path: /^\/creator\/apply$/, query: new Set() },
+  { path: /^\/creator\/application$/, query: new Set() },
+  { path: /^\/contribute$/, query: new Set() },
+  { path: /^\/contribute\/status$/, query: new Set() },
   { path: /^\/creator\/status$/, query: new Set() },
   { path: /^\/admin\/instructor-requests(?:\/[a-z0-9_-]{1,128})?$/i, query: new Set() },
   { path: /^\/admin\/creator-applications(?:\/[a-z0-9_-]{1,128})?$/i, query: new Set() },
@@ -111,6 +114,14 @@ function normalizeContinuation(value: string | null | undefined, depth: number):
     if (isRoadmapContext && key === 'view' && !['graph', 'sections'].includes(queryValue)) return null;
     if (/^\/creator-paths\/[a-z0-9._~-]{1,160}$/i.test(parsed.pathname) && key === 'view' && !['graph', 'sections'].includes(queryValue)) return null;
     if (/^\/creator-paths\/[a-z0-9._~-]{1,160}$/i.test(parsed.pathname) && key === 'entry' && !/^[A-Za-z0-9._~-]{1,160}$/.test(queryValue)) return null;
+    if (/^\/creator-paths\/[a-z0-9._~-]{1,160}$/i.test(parsed.pathname) && key === 'pathId'
+      && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(queryValue)) return null;
+    if (/^\/creator-paths\/[a-z0-9._~-]{1,160}$/i.test(parsed.pathname) && key === 'revision'
+      && (!/^(0|[1-9]\d{0,15})$/.test(queryValue) || !Number.isSafeInteger(Number(queryValue)))) return null;
+    if (/^\/learn\/[0-9a-f-]{36}(?:\/lesson\/[a-z0-9_-]{1,160})?$/i.test(parsed.pathname) && key === 'creatorPathId'
+      && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(queryValue)) return null;
+    if (/^\/learn\/[0-9a-f-]{36}(?:\/lesson\/[a-z0-9_-]{1,160})?$/i.test(parsed.pathname) && key === 'creatorPathRevision'
+      && (!/^(0|[1-9]\d{0,15})$/.test(queryValue) || !Number.isSafeInteger(Number(queryValue)))) return null;
     if (isRoadmapContext && (key === 'item' || isRoadmapChoice) && !/^[a-z0-9][a-z0-9._-]{0,119}$/i.test(queryValue)) return null;
     if (parsed.pathname === '/my-roadmaps' && key === 'status' && !['ACTIVE', 'ARCHIVED'].includes(queryValue)) return null;
     if (parsed.pathname === '/my-roadmaps' && key === 'page' && !/^[1-9]\d{0,8}$/.test(queryValue)) return null;
@@ -164,10 +175,13 @@ export function loginDestination(role: string | undefined, returnTo: string | nu
     && /^\/admin\/(?:roadmaps|creator-applications(?:\/[a-z0-9_-]{1,128})?|instructor-requests(?:\/[a-z0-9_-]{1,128})?|courses|courses\/submissions\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/i.test(safeReturnTo);
   const isCreatorContinuation = safeReturnTo !== null && /^\/(?:creator\/studio\/courses|instructor\/courses)(?:\/|$)/i.test(safeReturnTo);
   const isCreatorRole = normalizedRole === 'CREATOR';
+  const isCreatorApplicationDestination = safeReturnTo !== null
+    && ['/contribute', '/contribute/status', '/creator/apply', '/creator/application', '/creator/status'].includes(safeReturnTo.split(/[?#]/, 1)[0]);
+  if (isCreatorRole && isCreatorApplicationDestination) return '/creator/studio';
   if (safeReturnTo && (!isAdminDestination || normalizedRole === 'ADMIN' && isSupportedAdminContinuation)
     && (!isCreatorContinuation || isCreatorRole)) return safeReturnTo;
   if (normalizedRole === 'ADMIN') return '/admin';
-  if (normalizedRole === 'CREATOR') return '/creator/apply';
+  if (normalizedRole === 'CREATOR') return '/creator/studio';
   return '/dashboard';
 }
 

@@ -44,6 +44,7 @@ export interface CreatorLearningPathStage {
 export interface CreatorLearningPathDocument {
   /** Omitted documents are legacy; schemaVersion 2 paths contain Creator Content only. */
   schemaVersion?: 2;
+  learningMode?: 'FREE' | 'SEQUENTIAL';
   title: string;
   description: string;
   goal: string;
@@ -112,9 +113,11 @@ export interface CreatorLearningPathPublicStageView {
 export interface CreatorLearningPathPublicDto {
   id: string;
   slug: string;
+  revision: number;
   creatorId: string;
   creatorName: string | null;
   schemaVersion?: 2;
+  learningMode: 'FREE' | 'SEQUENTIAL';
   title: string;
   description: string;
   goal: string;
@@ -133,6 +136,8 @@ export interface CreatorLearningPathPurchaseCatalog {
   pathFingerprint: string;
   creatorId: string;
   title: string;
+  learningMode: 'FREE' | 'SEQUENTIAL';
+  contentOrder: string[];
   contents: Array<{
     contentId: string;
     courseVersionId: string | null;
@@ -236,9 +241,13 @@ function parseEntry(value: unknown, path: string): CreatorLearningPathEntry {
 
 export function parseCreatorLearningPathDocument(value: unknown): CreatorLearningPathDocument {
   if (!isRecord(value)) throw new CreatorLearningPathContractError('INVALID_DOCUMENT', 'document must be an object');
-  assertKeys(value, ['schemaVersion', 'title', 'description', 'goal', 'targetAudience', 'prerequisites', 'estimatedHours', 'stages'], 'document');
+  assertKeys(value, ['schemaVersion', 'learningMode', 'title', 'description', 'goal', 'targetAudience', 'prerequisites', 'estimatedHours', 'stages'], 'document');
   if (value.schemaVersion !== undefined && value.schemaVersion !== 2) {
     throw new CreatorLearningPathContractError('INVALID_SCHEMA_VERSION', 'Only Creator path schema version 2 is supported for new documents');
+  }
+  const learningMode = value.learningMode === undefined ? 'FREE' : value.learningMode;
+  if (learningMode !== 'FREE' && learningMode !== 'SEQUENTIAL') {
+    throw new CreatorLearningPathContractError('INVALID_LEARNING_MODE', 'learningMode must be FREE or SEQUENTIAL');
   }
   if (!Array.isArray(value.prerequisites) || value.prerequisites.length > 20) {
     throw new CreatorLearningPathContractError('INVALID_PREREQUISITES', 'prerequisites must contain at most 20 entries');
@@ -278,6 +287,7 @@ export function parseCreatorLearningPathDocument(value: unknown): CreatorLearnin
 
   return {
     ...(value.schemaVersion === 2 ? { schemaVersion: 2 as const } : {}),
+    learningMode,
     title: boundedText(value.title, 'title', 3, 150),
     description: boundedText(value.description, 'description', 0, 2_000, true),
     goal: boundedText(value.goal, 'goal', 0, 1_000, true),

@@ -59,7 +59,11 @@ export async function startDlqProcessor(): Promise<void> {
           || createHash('sha256').update(value).digest('hex');
         const traceId = headerToString(headers['x-trace-id']) || parsed.traceId;
         const retryCount = Number(headerToString(headers['x-retry-count']) || 0);
-        const errorMessage = headerToString(headers['x-failure-reason']) || 'Kafka event moved to DLQ';
+        const failureCode = headerToString(headers['x-failure-code']) || '';
+        const errorMessage = [
+          'INVALID_EVENT_JSON', 'INVALID_EVENT_ENVELOPE', 'INVALID_EVENT_PAYLOAD',
+          'HANDLER_FAILED', 'OWNER_REPLAY_FAILED', 'OWNER_REPLAY_UNAVAILABLE',
+        ].includes(failureCode) ? failureCode : 'KAFKA_EVENT_MOVED_TO_DLQ';
         const originalKey = payload.message.key?.toString('utf-8');
 
         await prisma.failedEvent.upsert({

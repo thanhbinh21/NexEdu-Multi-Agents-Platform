@@ -47,11 +47,11 @@ describe('getStudioEntryDestination', () => {
   });
 
   it.each([
-    ['not submitted', 'not_submitted', 'REVOKED', '/creator/apply'],
-    ['pending application', 'pending', 'REVOKED', '/creator/status'],
-    ['rejected application', 'rejected', 'REVOKED', '/creator/status'],
-    ['suspended credential', 'approved', 'SUSPENDED', '/creator/status'],
-    ['revoked credential', 'approved', 'REVOKED', '/creator/status'],
+    ['not submitted', 'not_submitted', 'REVOKED', '/contribute'],
+    ['pending application', 'pending', 'REVOKED', '/contribute/status'],
+    ['rejected application', 'rejected', 'REVOKED', '/contribute/status'],
+    ['suspended credential', 'approved', 'SUSPENDED', '/contribute/status'],
+    ['revoked credential', 'approved', 'REVOKED', '/contribute/status'],
   ])('routes an ineligible Creator with %s to the application flow', (_label, applicationStatus, credentialStatus, destination) => {
     expect(getStudioEntryDestination({
       authLoading: false,

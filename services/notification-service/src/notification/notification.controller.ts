@@ -1,6 +1,6 @@
-import { Controller, Get, Post, Req, Res, UseGuards, Param } from '@nestjs/common';
+import { Controller, Get, Post, Req, Res, UseGuards, Param, Body } from '@nestjs/common';
 import type { Request, Response } from 'express';
-import type { ApiResponse } from '@lms/types';
+import { createNotificationBroadcastSchema, type ApiResponse } from '@lms/types';
 import { withRetry } from '@lms/db-prisma';
 import { logger } from '@lms/logger';
 import { AdminGuard, AuthGuard, canonicalRole, InternalGuard, InternalScopes } from '@lms/nestjs-common';
@@ -14,7 +14,8 @@ import {
   type AuthSecurityAlertEventType,
   type AuthEmailFailureReason,
 } from '../lib/mailer.js';
-import { NotificationEventsService } from './notification-events.service.js';
+import { NotificationEventsService, NotificationReplayError } from './notification-events.service.js';
+import { NotificationBroadcastService } from './notification-broadcast.service.js';
 import { getUserData, getUserStatus } from '../lib/user.js';
 
 const ALLOWED_INTERNAL_TYPES = new Set([
@@ -27,6 +28,7 @@ const ALLOWED_INTERNAL_TYPES = new Set([
   'CREATOR_CREDENTIAL',
   'CREATOR_PATH_SUBMITTED',
   'EARNING_AVAILABLE',
+  'EARNING_HELD',
   'PAYOUT_UPDATED',
   'SUPPORT_CASE_UPDATED',
   'MODERATION_DECISION',
@@ -37,11 +39,18 @@ const DURABLE_TYPES = new Set([
   'CREATOR_CREDENTIAL',
   'CREATOR_PATH_SUBMITTED',
   'EARNING_AVAILABLE',
+  'EARNING_HELD',
   'PAYOUT_UPDATED',
   'SUPPORT_CASE_UPDATED',
   'MODERATION_DECISION',
 ]);
 const DURABLE_SOURCE_SERVICES = new Set(['auth-service', 'payment-service', 'course-service', 'learning-service']);
+const INTERNAL_NOTIFICATION_TEMPLATES: Record<string, { title: string; body: string }> = {
+  CREATOR_PATH_SUBMITTED: {
+    title: 'Có lộ trình Creator chờ duyệt',
+    body: 'Một lộ trình mới đã được gửi để Admin xem xét.',
+  },
+};
 const EMAIL_VERIFICATION_PURPOSES = new Set(['REGISTER', 'EMAIL_VERIFY']);
 const PASSWORD_EMAIL_PURPOSES = new Set(['PASSWORD_RESET', 'PASSWORD_SETUP']);
 const AUTH_SECURITY_ALERT_TYPES = new Set<AuthSecurityAlertEventType>([
@@ -214,7 +223,11 @@ function readUserRole(req: Request, res: Response): string {
 
 @Controller()
 export class NotificationController {
-  constructor(private readonly prisma: PrismaService, private readonly events: NotificationEventsService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly events: NotificationEventsService,
+    private readonly broadcasts: NotificationBroadcastService,
+  ) {}
 
   private async requireActiveOwner(userId: string, traceId: string, res: Response): Promise<boolean> {
     const owner = await getUserStatus(userId, traceId);
@@ -290,10 +303,39 @@ export class NotificationController {
       await this.events.replayDeadLetter(replay.topic, replay.event);
       res.status(200).json({ success: true, code: 200, message: 'Notification event replayed', data: { replayed: true }, trace_id: traceId } satisfies ApiResponse<{ replayed: true }>);
     } catch (error) {
-      logger.error({ error, traceId, topic: replay.topic }, 'Internal Notification Service DLQ replay failed');
-      const invalid = error instanceof Error && (error.message.startsWith('Invalid ') || error.message.startsWith('No notification handler'));
+      const invalid = error instanceof NotificationReplayError;
       const code = invalid ? 400 : 500;
-      res.status(code).json({ success: false, code, message: invalid ? error.message : 'Notification Service DLQ replay failed', data: null, trace_id: traceId } satisfies ApiResponse<null>);
+      logger.error({ errorCode: invalid ? (error as NotificationReplayError).code : 'NOTIFICATION_REPLAY_FAILED', traceId, topic: replay.topic }, 'Internal Notification Service DLQ replay failed');
+      res.status(code).json({ success: false, code, message: invalid ? 'Sự kiện cần phát lại chưa hợp lệ.' : 'Chưa thể phát lại sự kiện lúc này.',
+        data: { reason: invalid ? (error as NotificationReplayError).code : 'REPLAY_FAILED' }, trace_id: traceId });
+    }
+  }
+
+  @Post('internal/dlq/verify')
+  @UseGuards(InternalGuard)
+  @InternalScopes('dlq:replay')
+  async verifyDlqEvent(@Req() req: Request, @Res() res: Response): Promise<void> {
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const body = req.body as { consumerId?: unknown; topic?: unknown; eventId?: unknown };
+    if (body?.consumerId !== 'notification-service.events.v1'
+      || typeof body.topic !== 'string' || typeof body.eventId !== 'string') {
+      res.status(400).json({ success: false, code: 400, message: 'Thông tin sự kiện cần kiểm tra chưa hợp lệ.', data: null, trace_id: traceId } satisfies ApiResponse<null>);
+      return;
+    }
+    try {
+      const result = await this.events.verifyDeadLetter(body.topic, body.eventId);
+      res.status(200).json({ success: true, code: 200, message: 'Đã kiểm tra kết quả xử lý thông báo.', data: result, trace_id: traceId } satisfies ApiResponse<typeof result>);
+    } catch (error) {
+      const invalid = error instanceof NotificationReplayError;
+      const code = invalid ? 400 : 503;
+      logger.warn({ errorCode: invalid ? error.code : 'NOTIFICATION_REPLAY_VERIFICATION_FAILED', traceId }, 'Internal Notification Service DLQ verification failed');
+      res.status(code).json({
+        success: false,
+        code,
+        message: invalid ? 'Sự kiện chưa được đăng ký xử lý.' : 'Chưa kiểm tra được kết quả xử lý. Hãy thử lại sau.',
+        data: null,
+        trace_id: traceId,
+      } satisfies ApiResponse<null>);
     }
   }
 
@@ -349,8 +391,8 @@ export class NotificationController {
         trace_id: traceId,
       };
       res.status(200).json(response);
-    } catch (err) {
-      logger.error({ err, userId, traceId }, 'listMyNotifications failed');
+    } catch {
+      logger.error({ errorCode: 'NOTIFICATION_LIST_FAILED', traceId }, 'listMyNotifications failed');
       const response: ApiResponse<null> = {
         success: false,
         code: 500,
@@ -386,8 +428,8 @@ export class NotificationController {
         trace_id: traceId,
       };
       res.status(200).json(response);
-    } catch (err) {
-      logger.error({ err, userId, traceId, id }, 'markAsRead failed');
+    } catch {
+      logger.error({ errorCode: 'NOTIFICATION_READ_FAILED', traceId }, 'markAsRead failed');
       const response: ApiResponse<null> = {
         success: false,
         code: 500,
@@ -422,8 +464,8 @@ export class NotificationController {
         trace_id: traceId,
       };
       res.status(200).json(response);
-    } catch (err) {
-      logger.error({ err, userId, traceId }, 'markAllAsRead failed');
+    } catch {
+      logger.error({ errorCode: 'NOTIFICATION_READ_ALL_FAILED', traceId }, 'markAllAsRead failed');
       const response: ApiResponse<null> = {
         success: false,
         code: 500,
@@ -448,8 +490,7 @@ export class NotificationController {
     const userId = (req.query.userId as string) || '';
 
     try {
-      const where: Record<string, unknown> = {};
-      if (type) where.type = type;
+      const where: Record<string, unknown> = type ? { type } : { type: { not: 'ADMIN_BROADCAST' } };
       if (status) where.status = status;
       if (channel) where.channel = channel;
       if (userId) where.userId = userId;
@@ -490,8 +531,8 @@ export class NotificationController {
         trace_id: traceId,
       };
       res.status(200).json(response);
-    } catch (err) {
-      logger.error({ err, traceId }, 'listAdminNotifications failed');
+    } catch {
+      logger.error({ errorCode: 'ADMIN_NOTIFICATION_LIST_FAILED', traceId }, 'listAdminNotifications failed');
       const response: ApiResponse<null> = {
         success: false,
         code: 500,
@@ -500,6 +541,94 @@ export class NotificationController {
         trace_id: traceId,
       };
       res.status(500).json(response);
+    }
+  }
+
+  @Get('api/admin/broadcasts')
+  @UseGuards(AdminGuard)
+  async listAdminBroadcasts(@Req() req: Request, @Res() res: Response): Promise<void> {
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const adminId = readUserId(req, res);
+    if (!(await this.requireActiveAdmin(adminId, readUserRole(req, res), traceId, res))) return;
+    const page = Math.max(parseInt((req.query.page as string) || '1', 10) || 1, 1);
+    const limit = Math.min(Math.max(parseInt((req.query.limit as string) || '20', 10) || 20, 1), 100);
+    try {
+      const data = await this.broadcasts.list(page, limit);
+      res.status(200).json({ success: true, code: 200, message: 'Đã tải lịch sử phát thông báo.', data, trace_id: traceId } satisfies ApiResponse<typeof data>);
+    } catch {
+      logger.error({ errorCode: 'ADMIN_BROADCAST_LIST_FAILED', traceId, adminId }, 'Admin broadcast history lookup failed');
+      res.status(503).json({ success: false, code: 503, message: 'Chưa thể tải lịch sử phát thông báo. Vui lòng thử lại.', data: null, trace_id: traceId } satisfies ApiResponse<null>);
+    }
+  }
+
+  @Get('api/admin/broadcasts/:id')
+  @UseGuards(AdminGuard)
+  async getAdminBroadcast(@Param('id') id: string, @Req() req: Request, @Res() res: Response): Promise<void> {
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const adminId = readUserId(req, res);
+    if (!(await this.requireActiveAdmin(adminId, readUserRole(req, res), traceId, res))) return;
+    try {
+      const data = await this.broadcasts.get(id);
+      res.status(200).json({ success: true, code: 200, message: 'Đã tải thông tin đợt phát.', data, trace_id: traceId } satisfies ApiResponse<typeof data>);
+    } catch (error) {
+      const code = error instanceof Error && error.message === 'BROADCAST_NOT_FOUND' ? 404 : 503;
+      const errorCode = code === 404 ? 'ADMIN_BROADCAST_NOT_FOUND' : 'ADMIN_BROADCAST_DETAIL_FAILED';
+      logger.warn({ errorCode, traceId, adminId }, 'Admin broadcast detail lookup failed');
+      res.status(code).json({ success: false, code, message: code === 404 ? 'Không tìm thấy đợt phát thông báo.' : 'Chưa thể tải đợt phát thông báo. Vui lòng thử lại.', data: null, trace_id: traceId } satisfies ApiResponse<null>);
+    }
+  }
+
+  @Post('api/admin/broadcasts')
+  @UseGuards(AdminGuard)
+  async createAdminBroadcast(@Body() body: unknown, @Req() req: Request, @Res() res: Response): Promise<void> {
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const adminId = readUserId(req, res);
+    if (!(await this.requireActiveAdmin(adminId, readUserRole(req, res), traceId, res))) return;
+    const parsed = createNotificationBroadcastSchema.safeParse(body);
+    if (!parsed.success) {
+      res.status(400).json({ success: false, code: 400, message: 'Vui lòng kiểm tra nhóm nhận, tiêu đề và nội dung thông báo.', data: null, trace_id: traceId } satisfies ApiResponse<null>);
+      return;
+    }
+    try {
+      const data = await this.broadcasts.create(parsed.data, adminId, traceId);
+      res.status(202).json({ success: true, code: 202, message: 'Đợt phát đã được ghi nhận và đang xử lý.', data, trace_id: traceId } satisfies ApiResponse<typeof data>);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : '';
+      const code = reason === 'BROADCAST_COMMAND_CONFLICT' ? 409
+        : reason === 'BROADCAST_AUDIENCE_EMPTY' ? 422
+          : reason === 'AUTH_AUDIENCE_UNAVAILABLE' ? 503
+            : 503;
+      const errorCode = reason === 'BROADCAST_COMMAND_CONFLICT' ? 'ADMIN_BROADCAST_COMMAND_CONFLICT'
+        : reason === 'BROADCAST_AUDIENCE_EMPTY' ? 'ADMIN_BROADCAST_AUDIENCE_EMPTY'
+          : reason === 'AUTH_AUDIENCE_UNAVAILABLE' ? 'ADMIN_BROADCAST_AUDIENCE_UNAVAILABLE'
+            : 'ADMIN_BROADCAST_CREATE_FAILED';
+      logger.error({ errorCode, traceId, adminId }, 'Admin broadcast creation failed');
+      const message = code === 409 ? 'Mã lệnh này đã được dùng cho nội dung khác.'
+        : code === 422 ? 'Nhóm đã chọn hiện chưa có người dùng phù hợp.'
+          : 'Chưa thể phát thông báo lúc này. Vui lòng thử lại.';
+      res.status(code).json({ success: false, code, message, data: null, trace_id: traceId } satisfies ApiResponse<null>);
+    }
+  }
+
+  @Post('api/admin/broadcasts/:id/retry')
+  @UseGuards(AdminGuard)
+  async retryAdminBroadcast(@Param('id') id: string, @Req() req: Request, @Res() res: Response): Promise<void> {
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const adminId = readUserId(req, res);
+    if (!(await this.requireActiveAdmin(adminId, readUserRole(req, res), traceId, res))) return;
+    try {
+      const data = await this.broadcasts.retry(id);
+      res.status(202).json({ success: true, code: 202, message: 'Đã đưa các thông báo lỗi vào hàng đợi thử lại.', data, trace_id: traceId } satisfies ApiResponse<typeof data>);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : '';
+      const code = reason === 'BROADCAST_NOT_FOUND' ? 404 : reason === 'BROADCAST_NOT_RETRYABLE' ? 409 : 503;
+      const errorCode = reason === 'BROADCAST_NOT_FOUND' ? 'ADMIN_BROADCAST_NOT_FOUND'
+        : reason === 'BROADCAST_NOT_RETRYABLE' ? 'ADMIN_BROADCAST_NOT_RETRYABLE' : 'ADMIN_BROADCAST_RETRY_FAILED';
+      logger.warn({ errorCode, traceId, adminId }, 'Admin broadcast retry failed');
+      const message = code === 404 ? 'Không tìm thấy đợt phát thông báo.'
+        : code === 409 ? 'Đợt phát không còn thông báo lỗi để thử lại.'
+          : 'Chưa thể thử lại đợt phát lúc này. Vui lòng thử lại.';
+      res.status(code).json({ success: false, code, message, data: null, trace_id: traceId } satisfies ApiResponse<null>);
     }
   }
 
@@ -771,6 +900,9 @@ export class NotificationController {
     };
 
     const type = body.type || 'SYSTEM';
+    const template = INTERNAL_NOTIFICATION_TEMPLATES[type];
+    const title = template?.title ?? body.title;
+    const content = template?.body ?? body.body;
     const internalCaller = String((req as Request & { internalCaller?: string }).internalCaller || '').trim();
     if (isRecord(body) && (
       Object.hasOwn(body, 'securityEventType')
@@ -780,7 +912,7 @@ export class NotificationController {
       await this.createAuthSecurityNotification(body as Record<string, unknown>, internalCaller, traceId, res);
       return;
     }
-    if (!body.userId || !body.title || !body.body || !ALLOWED_INTERNAL_TYPES.has(type)) {
+    if (!body.userId || !title || !content || !ALLOWED_INTERNAL_TYPES.has(type)) {
       const response: ApiResponse<null> = {
         success: false,
         code: 400,
@@ -803,11 +935,11 @@ export class NotificationController {
       }
       const recipient = await getUserData(body.userId);
       if (!recipient) {
-        res.status(403).json({ success: false, code: 403, message: 'Notification recipient could not be verified', data: null, trace_id: traceId } satisfies ApiResponse<null>);
+        res.status(403).json({ success: false, code: 403, message: 'Notification recipient could not be verified', data: { reason: 'RECIPIENT_UNVERIFIED' }, trace_id: traceId });
         return;
       }
       if (body.recipientRole && canonicalRole(recipient.role) !== canonicalRole(body.recipientRole)) {
-        res.status(403).json({ success: false, code: 403, message: 'Notification recipient role is not allowed', data: null, trace_id: traceId } satisfies ApiResponse<null>);
+        res.status(403).json({ success: false, code: 403, message: 'Notification recipient role is not allowed', data: { reason: 'RECIPIENT_ROLE_NOT_ALLOWED' }, trace_id: traceId });
         return;
       }
     }
@@ -822,8 +954,8 @@ export class NotificationController {
               type: type as never,
               channel: 'IN_APP',
               status: 'SENT',
-              title: body.title!,
-              body: body.body!,
+              title: title!,
+              body: content!,
               metadata: (body.metadata || {}) as never,
               eventId: body.eventId,
               traceId,
@@ -842,8 +974,8 @@ export class NotificationController {
             type: type as never,
             channel: 'IN_APP',
             status: 'SENT',
-            title: body.title!,
-            body: body.body!,
+            title: title!,
+            body: content!,
             metadata: (body.metadata || {}) as never,
             traceId,
             sourceService: body.sourceService,
@@ -863,7 +995,7 @@ export class NotificationController {
       };
       res.status(201).json(response);
     } catch (err) {
-      logger.error({ err, traceId }, 'createInternalNotification failed');
+      logger.error({ errorCode: 'NOTIFICATION_WRITE_FAILED', traceId }, 'createInternalNotification failed');
       const response: ApiResponse<null> = {
         success: false,
         code: 500,

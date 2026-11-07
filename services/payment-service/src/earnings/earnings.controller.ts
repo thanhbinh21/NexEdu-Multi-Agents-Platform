@@ -24,11 +24,24 @@ interface CreatorEarningStatement {
   orderStatus: string | null;
   payoutStatus: string | null;
   payoutAllocationAmount: number | null;
+  reservedAmount: number;
+  withdrawnAmount: number;
+  availableAt: Date | null;
   createdAt: Date;
 }
 
-function apiError(res: Response, code: number, message: string, traceId: string): Response {
-  return res.status(code).json({ success: false, code, message, data: null, trace_id: traceId } as ApiResponse<null>);
+function safeApiErrorMessage(code: number): string {
+  if (code === 400) return 'Thông tin yêu cầu chưa hợp lệ. Hãy kiểm tra lại rồi thử lại.';
+  if (code === 401) return 'Phiên đăng nhập không còn hợp lệ. Hãy đăng nhập lại.';
+  if (code === 403) return 'Bạn không có quyền thực hiện thao tác này.';
+  if (code === 404) return 'Không tìm thấy dữ liệu yêu cầu.';
+  if (code === 409) return 'Trạng thái vừa thay đổi hoặc chưa đủ điều kiện. Hãy tải lại rồi thử lại.';
+  if (code === 503) return 'Thông tin doanh thu tạm thời chưa khả dụng. Hãy thử lại sau.';
+  return 'Chưa xử lý được yêu cầu. Hãy thử lại sau.';
+}
+
+function apiError(res: Response, code: number, _message: string, traceId: string): Response {
+  return res.status(code).json({ success: false, code, message: safeApiErrorMessage(code), data: null, trace_id: traceId } as ApiResponse<null>);
 }
 
 const payoutProfileSchema = z.object({
@@ -64,12 +77,15 @@ export class EarningsController {
         platformFeePct: true,
         status: true,
         createdAt: true,
-        payoutAllocation: {
+        payoutAllocations: {
+          orderBy: { createdAt: 'desc' },
           select: {
             amount: true,
+            status: true,
             payout: { select: { status: true } },
           },
         },
+        availableAt: true,
       },
     });
     const orders = await this.prisma.order.findMany({
@@ -80,6 +96,13 @@ export class EarningsController {
 
     return earnings.map((earning) => {
       const order = orderById.get(earning.orderId);
+      const reservedAmount = earning.payoutAllocations
+        .filter((allocation) => allocation.status === 'RESERVED')
+        .reduce((sum, allocation) => sum + allocation.amount.toNumber(), 0);
+      const withdrawnAmount = earning.payoutAllocations
+        .filter((allocation) => allocation.status === 'SETTLED')
+        .reduce((sum, allocation) => sum + allocation.amount.toNumber(), 0);
+      const latestPayoutStatus = earning.payoutAllocations[0]?.payout.status ?? null;
       return {
         id: earning.id,
         orderId: earning.orderId,
@@ -94,8 +117,11 @@ export class EarningsController {
         platformFeePct: earning.platformFeePct.toNumber(),
         status: earning.status,
         orderStatus: order?.status ?? null,
-        payoutStatus: earning.payoutAllocation?.payout.status ?? null,
-        payoutAllocationAmount: earning.payoutAllocation?.amount.toNumber() ?? null,
+        payoutStatus: latestPayoutStatus,
+        payoutAllocationAmount: reservedAmount + withdrawnAmount,
+        reservedAmount,
+        withdrawnAmount,
+        availableAt: earning.availableAt,
         createdAt: earning.createdAt,
       };
     });
@@ -117,7 +143,7 @@ export class EarningsController {
       > = {
         success: true,
         code: 200,
-        message: 'Earnings fetched',
+        message: 'Đã tải thông tin doanh thu.',
         data: earnings,
         trace_id: traceId,
       };
@@ -154,7 +180,7 @@ export class EarningsController {
       } | null> = {
         success: true,
         code: 200,
-        message: 'Payout profile fetched',
+        message: 'Đã tải thông tin nhận thanh toán.',
         data: profile,
         trace_id: traceId,
       };
@@ -214,7 +240,7 @@ export class EarningsController {
       const response: ApiResponse<typeof profile> = {
         success: true,
         code: 200,
-        message: 'Payout profile saved',
+        message: 'Đã lưu thông tin nhận thanh toán.',
         data: profile,
         trace_id: traceId,
       };
@@ -238,7 +264,7 @@ export class EarningsController {
       const response: ApiResponse<typeof summary> = {
         success: true,
         code: 200,
-        message: 'Earnings summary fetched',
+        message: 'Đã tải số dư doanh thu.',
         data: summary,
         trace_id: traceId,
       };

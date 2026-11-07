@@ -33,7 +33,7 @@ type TabId =
   | 'my-roadmaps'
   | 'ai-operator'
   | 'activity'
-  | 'my-courses'
+  | 'my-creator-paths'
   | 'certificates'
   | 'qa'
   | 'orders'
@@ -70,7 +70,7 @@ const NAV_GROUPS: NavGroup[] = [
   {
     title: 'Lịch sử & tài khoản',
     items: [
-      { id: 'my-courses', label: 'Khóa học đã sở hữu', description: 'Tiếp tục nội dung Creator đã mua', href: '/dashboard/courses', icon: GraduationCap },
+      { id: 'my-creator-paths', label: 'Lộ trình Creator đã mở khóa', description: 'Tiếp tục các bài học và video trong lộ trình', href: '/dashboard/creator-paths', icon: GraduationCap },
       { id: 'activity', label: 'Tiến trình & hoạt động', description: 'Tự luyện, đánh giá và lịch sử học', href: '/dashboard/activity', icon: Activity },
       { id: 'certificates', label: 'Chứng chỉ', description: 'Chứng chỉ đã nhận', href: '/dashboard/certificates', icon: Award },
       { id: 'qa', label: 'Hỏi đáp', description: 'Theo dõi câu hỏi và trả lời', href: '/dashboard/qa', icon: MessageCircle },

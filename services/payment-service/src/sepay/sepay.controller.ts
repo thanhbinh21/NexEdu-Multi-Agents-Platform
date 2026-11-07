@@ -7,6 +7,7 @@ import { logger } from '@lms/logger';
 import { PrismaService } from '../prisma/prisma.service.js';
 import {
   loadSePayConfig,
+  parseSePayTransactionDate,
   parseSePayWebhookPayload,
   verifySePayWebhookSignature,
   type SePayWebhookTransaction,
@@ -14,6 +15,7 @@ import {
 import { enqueueCreatorPathOrderCompletedOutbox, enqueuePaymentCompletedOutbox } from '../lib/outbox.js';
 import { appendOrderEvents, lockOrderForEventAppend, lockUserCreatorContentCheckout, ORDER_EVENT_TYPES } from '../lib/order-aggregate.js';
 import { recordPaymentReconciliationItem } from '../lib/payment-reconciliation.js';
+import { createInstructorEarningForCompletedOrder } from '../lib/earnings-service.js';
 
 type CompletionOutcome =
   | { status: 'SIGNATURE_INVALID' }
@@ -27,6 +29,11 @@ type CompletionOutcome =
 function response<T>(res: Response, code: number, message: string, data: T | null, traceId: string): Response {
   const body: ApiResponse<T> = { success: code < 400, code, message, data, trace_id: traceId };
   return res.status(code).json(body);
+}
+
+function acknowledgeSePay(res: Response): Response {
+  // Provider callbacks follow SePay's acknowledgement contract, not the app API envelope.
+  return res.status(200).json({ success: true });
 }
 
 function buildPaymentCompletedEvent(order: Order, transactionId: string): PaymentOrderCompletedEvent {
@@ -76,6 +83,10 @@ async function buildCreatorPathCompletedEvent(
     path_revision: Number(manifest.pathRevision),
     path_fingerprint: manifest.pathFingerprint,
     path_title: manifest.title,
+    learning_mode: manifest.learningMode === 'SEQUENTIAL' ? 'SEQUENTIAL' : 'FREE',
+    content_order: Array.isArray(manifest.contentOrder)
+      ? manifest.contentOrder.filter((contentId): contentId is string => typeof contentId === 'string')
+      : lines.map((line) => line.contentId),
     entries: lines.map((line) => ({
       line_id: line.lineId,
       content_id: line.contentId,
@@ -141,7 +152,12 @@ export class SePayController {
         });
         return { status: 'ALREADY_CONFIRMED' };
       }
-      if (current.status !== 'PENDING') {
+      const transferredAt = parseSePayTransactionDate(webhook.transactionDate);
+      const paidWithinOrderWindow = transferredAt !== null
+        && current.expiresAt !== null
+        && transferredAt.getTime() >= current.createdAt.getTime()
+        && transferredAt.getTime() <= current.expiresAt.getTime();
+      if (current.status !== 'PENDING' && !(current.status === 'EXPIRED' && paidWithinOrderWindow)) {
         await audit('IGNORED_ORDER_STATUS', current.status);
         await recordPaymentReconciliationItem(tx, {
           provider: 'sepay',
@@ -156,7 +172,7 @@ export class SePayController {
         return { status: 'IGNORED_STATUS', orderStatus: current.status };
       }
       const receivedAt = new Date();
-      if (!current.expiresAt || current.expiresAt.getTime() <= receivedAt.getTime()) {
+      if (!current.expiresAt || (current.expiresAt.getTime() <= receivedAt.getTime() && !paidWithinOrderWindow)) {
         await appendOrderEvents(tx, current.id, [
           {
             eventType: ORDER_EVENT_TYPES.ORDER_EXPIRED,
@@ -231,7 +247,7 @@ export class SePayController {
         return { status: 'ALREADY_CONFIRMED' };
       }
 
-      const paidAt = new Date();
+      const paidAt = paidWithinOrderWindow && transferredAt ? transferredAt : new Date();
       await appendOrderEvents(tx, current.id, [
         {
           eventType: ORDER_EVENT_TYPES.PAYMENT_CALLBACK_RECEIVED,
@@ -273,8 +289,10 @@ export class SePayController {
           providerBankCode: 'sepay',
           providerResponseCode: 'VERIFIED',
           paidAt,
+          failureReason: null,
         },
       });
+      await createInstructorEarningForCompletedOrder(tx, updated, paidAt, traceId);
       await audit('COMPLETED');
       const outbox = updated.productType === 'CREATOR_PATH'
         ? await enqueueCreatorPathOrderCompletedOutbox(tx, await buildCreatorPathCompletedEvent(tx, updated, webhook.transactionId), traceId)
@@ -289,19 +307,32 @@ export class SePayController {
     const rawBody = Buffer.isBuffer(req.body) ? req.body.toString('utf8') : '';
     const timestamp = req.header('x-sepay-timestamp') || '';
     const signature = req.header('x-sepay-signature') || '';
-    const config = loadSePayConfig();
+    let config: ReturnType<typeof loadSePayConfig>;
+    try {
+      config = loadSePayConfig();
+    } catch {
+      logger.error({ errorCode: 'SEPAY_CONFIGURATION_UNAVAILABLE', traceId }, 'SePay webhook configuration unavailable');
+      return response(res, 503, 'Chưa thể xác nhận thanh toán lúc này. Hệ thống sẽ thử xử lý lại.', null, traceId);
+    }
 
     if (!verifySePayWebhookSignature({ rawBody, timestamp, signature, secret: config.webhookSecret })) {
+      const timestampSeconds = Number(timestamp);
       await this.prisma.paymentWebhookAudit.create({
         data: {
           provider: 'sepay',
           signatureValid: false,
           outcome: 'SIGNATURE_INVALID',
-          payload: { rawBody },
+          payload: {
+            signaturePresent: signature.length > 0,
+            timestampPresent: timestamp.length > 0,
+            timestampFresh: Number.isSafeInteger(timestampSeconds)
+              && Math.abs(Math.floor(Date.now() / 1_000) - timestampSeconds) <= 300,
+            rawBodyPresent: rawBody.length > 0,
+          },
           note: 'Rejected before payload processing',
         },
-      }).catch((error) => logger.error({ error, traceId }, 'SePay invalid callback audit failed'));
-      return response(res, 401, 'Invalid webhook signature', null, traceId);
+      }).catch(() => logger.error({ traceId }, 'SePay invalid callback audit failed'));
+      return response(res, 401, 'Không thể xác thực thông báo thanh toán.', null, traceId);
     }
 
     let webhook: SePayWebhookTransaction;
@@ -309,9 +340,9 @@ export class SePayController {
       webhook = parseSePayWebhookPayload(JSON.parse(rawBody));
     } catch {
       await this.prisma.paymentWebhookAudit.create({
-        data: { provider: 'sepay', signatureValid: true, outcome: 'PAYLOAD_INVALID', payload: { rawBody } },
+        data: { provider: 'sepay', signatureValid: true, outcome: 'PAYLOAD_INVALID', payload: { rawBodyPresent: rawBody.length > 0 } },
       });
-      return response(res, 400, 'Invalid webhook payload', null, traceId);
+      return response(res, 400, 'Thông tin giao dịch chưa hợp lệ.', null, traceId);
     }
 
     if (webhook.accountNumber !== config.accountNumber) {
@@ -329,8 +360,8 @@ export class SePayController {
         currency: config.currency,
         reason: 'ACCOUNT_MISMATCH',
         payload: webhook.raw as Prisma.InputJsonObject,
-      }).catch((error) => logger.error({ error, traceId }, 'SePay account mismatch reconciliation record failed'));
-      return response(res, 200, 'Webhook ignored', { outcome: 'ACCOUNT_INVALID' }, traceId);
+      }).catch(() => logger.error({ traceId }, 'SePay account mismatch reconciliation record failed'));
+      return acknowledgeSePay(res);
     }
 
     const order = await this.prisma.order.findUnique({ where: { paymentCode: webhook.orderCode } });
@@ -349,14 +380,14 @@ export class SePayController {
         currency: config.currency,
         reason: 'UNMATCHED_PROVIDER_TRANSACTION',
         payload: webhook.raw as Prisma.InputJsonObject,
-      }).catch((error) => logger.error({ error, traceId }, 'SePay unmatched reconciliation record failed'));
-      return response(res, 200, 'Webhook ignored', { outcome: 'NOT_FOUND' }, traceId);
+      }).catch(() => logger.error({ traceId }, 'SePay unmatched reconciliation record failed'));
+      return acknowledgeSePay(res);
     }
 
     const outcome = await this.completePaidOrderFromSePay({ order, webhook, traceId });
     if (outcome.status === 'CONFIRM_SUCCESS') {
       logger.info({ event: 'payment.order.completed', orderId: order.id, traceId }, 'SePay payment completed');
     }
-    return response(res, 200, 'Webhook processed', { outcome: outcome.status }, traceId);
+    return acknowledgeSePay(res);
   }
 }

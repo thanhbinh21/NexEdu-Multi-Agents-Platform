@@ -70,6 +70,7 @@ export interface InstructorRequestDto {
   targetStudents?: string | null;
   status: string;
   applicantRole?: string | null;
+  applicantEmail?: string | null;
   rejectionReason?: string | null;
   createdAt: string;
 }
@@ -359,7 +360,8 @@ export interface CoursePublishPreflightDto {
 export interface InstructorEarningDto {
   id: string;
   orderId: string;
-  courseId: string;
+  courseId: string | null;
+  creatorPathId: string | null;
   courseTitle: string | null;
   orderAmount: number | null;
   grossAmount: number;
@@ -371,6 +373,9 @@ export interface InstructorEarningDto {
   orderStatus: string | null;
   payoutStatus: string | null;
   payoutAllocationAmount: number | null;
+  reservedAmount: number;
+  withdrawnAmount: number;
+  availableAt: string | null;
   createdAt: string;
 }
 
@@ -379,6 +384,7 @@ export interface InstructorEarningsSummary {
   platformFees: number;
   totalEarned: number;
   availableBalance: number;
+  heldBalance: number;
   pendingBalance: number;
   allocatedBalance: number;
   withdrawnBalance: number;
@@ -400,6 +406,8 @@ export interface InstructorPayoutProfileDto {
 
 export interface InstructorPayoutCapabilityDto {
   enabled: boolean;
+  minimumAmount: number;
+  maximumAmount: number;
 }
 
 export interface InstructorCourseLearnerDto {
@@ -446,6 +454,9 @@ export interface InstructorPayoutDto {
   status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'PAID';
   adminNote?: string | null;
   processedAt?: string | null;
+  settledAt?: string | null;
+  transferStartedAt?: string | null;
+  attemptCount?: number;
   createdAt: string;
   updatedAt?: string;
 }

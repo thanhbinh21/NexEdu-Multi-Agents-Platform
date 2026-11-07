@@ -519,6 +519,7 @@ export class InternalController {
           select: { courseVersion: { select: {
             id: true,
             courseId: true,
+            status: true,
             course: { select: { servingStatus: true } },
           } } },
         },
@@ -530,6 +531,7 @@ export class InternalController {
         courseId: version.courseId,
         courseVersionId: version.id,
         servingStatus: version.course.servingStatus,
+        publicationStatus: version.status,
         ...(isFree ? { isFree: true } : {}),
       }] as const;
     }));
@@ -538,7 +540,7 @@ export class InternalController {
         status: { in: ['PUBLISHED', 'RETIRED'] },
         creatorContent: { path: ['resources'], array_contains: [{ mediaAssetId: req.params.id }] },
       },
-      select: { id: true, courseId: true, creatorContent: true, course: { select: { servingStatus: true } } },
+      select: { id: true, courseId: true, status: true, creatorContent: true, course: { select: { servingStatus: true } } },
     });
     for (const version of resourceVersions) {
       const manifest = CreatorContentSnapshotSchema.safeParse(version.creatorContent);
@@ -547,6 +549,7 @@ export class InternalController {
           courseId: version.courseId,
           courseVersionId: version.id,
           servingStatus: version.course.servingStatus,
+          publicationStatus: version.status,
         });
       }
     }
@@ -556,10 +559,11 @@ export class InternalController {
         status: { in: ['PUBLISHED', 'RETIRED'] },
         OR: [
           { creatorContentDocument: { path: ['lesson', 'source', 'mediaAssetId'], equals: req.params.id } },
+          { creatorContentDocument: { path: ['attachments'], array_contains: [{ mediaAssetId: req.params.id }] } },
           { creatorContentDocument: { path: ['practice'], array_contains: [{ starterMaterials: [{ mediaAssetId: req.params.id }] }] } },
         ],
       },
-      select: { id: true, courseId: true, price: true, creatorContentDocument: true, course: { select: { servingStatus: true } } },
+      select: { id: true, courseId: true, status: true, price: true, creatorContentDocument: true, course: { select: { servingStatus: true } } },
     });
     for (const version of contentVersions) {
       let document;
@@ -571,12 +575,14 @@ export class InternalController {
       const lessonSourceId = document.lesson.format === 'ARTICLE' && document.lesson.source.kind === 'PDF'
         ? document.lesson.source.mediaAssetId
         : null;
+      const attachmentMediaIds = document.attachments.map((attachment) => attachment.mediaAssetId);
       const practiceSourceIds = document.practice.flatMap((practice) => practice.starterMaterials.map((material) => material.mediaAssetId));
-      if (lessonSourceId !== req.params.id && !practiceSourceIds.includes(req.params.id)) continue;
+      if (lessonSourceId !== req.params.id && !attachmentMediaIds.includes(req.params.id) && !practiceSourceIds.includes(req.params.id)) continue;
       byVersionId.set(version.id, {
         courseId: version.courseId,
         courseVersionId: version.id,
         servingStatus: version.course.servingStatus,
+        publicationStatus: version.status,
         ...(Number(version.price) === 0 ? { isFree: true } : {}),
       });
     }

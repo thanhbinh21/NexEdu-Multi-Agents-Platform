@@ -400,7 +400,7 @@ describe('CourseAttachmentAuthorizationService private media account status', ()
         : value.includes('/internal/courses/')
           ? { id: 'course-1', instructorId: 'creator-1', servingStatus: 'AVAILABLE' }
           : value.includes('/course-versions')
-            ? { versions: [{ courseId: 'course-1', courseVersionId: 'version-6', servingStatus: 'AVAILABLE' }] }
+            ? { versions: [{ courseId: 'course-1', courseVersionId: 'version-6', servingStatus: 'AVAILABLE', publicationStatus: 'PUBLISHED' }] }
             : { enrolled, courseVersionId: 'version-6', reason: enrolled ? 'ACTIVE' : 'REVOKED' };
       return new Response(JSON.stringify({ success: true, code: 200, data }), { status: 200 });
     });
@@ -423,7 +423,7 @@ describe('CourseAttachmentAuthorizationService private media account status', ()
         : value.includes('/internal/courses/')
           ? { id: 'course-1', instructorId: 'creator-1', servingStatus: 'UNAVAILABLE' }
         : value.includes('/course-versions')
-            ? { versions: [{ courseId: 'course-1', courseVersionId: 'version-6', servingStatus: 'UNAVAILABLE' }] }
+            ? { versions: [{ courseId: 'course-1', courseVersionId: 'version-6', servingStatus: 'UNAVAILABLE', publicationStatus: 'PUBLISHED' }] }
             : { enrolled: true, courseVersionId: 'version-6', reason: 'ACTIVE' };
       return new Response(JSON.stringify({ success: true, code: 200, data }), { status: 200 });
     });
@@ -451,8 +451,8 @@ describe('CourseAttachmentAuthorizationService private media account status', ()
           ? { id: 'skill-1', instructorId: 'creator-1', servingStatus: 'UNAVAILABLE' }
           : value.includes('/course-versions')
             ? { versions: [
-                { courseId: 'skill-1', courseVersionId: 'skill-v1', servingStatus: 'UNAVAILABLE' },
-                { courseId: 'course-1', courseVersionId: 'course-v3', servingStatus: 'AVAILABLE', isFree: true },
+                { courseId: 'skill-1', courseVersionId: 'skill-v1', servingStatus: 'UNAVAILABLE', publicationStatus: 'PUBLISHED' },
+                { courseId: 'course-1', courseVersionId: 'course-v3', servingStatus: 'AVAILABLE', publicationStatus: 'PUBLISHED', isFree: true },
               ] }
             : null;
       return new Response(JSON.stringify({ success: true, code: 200, data }), { status: 200 });
@@ -473,7 +473,7 @@ describe('CourseAttachmentAuthorizationService private media account status', ()
         : value.includes('/internal/courses/')
           ? { id: 'course-1', instructorId: 'creator-1', servingStatus: 'AVAILABLE' }
           : value.includes('/course-versions')
-            ? { versions: [{ courseId: 'course-1', courseVersionId: 'version-6', servingStatus: 'AVAILABLE' }] }
+            ? { versions: [{ courseId: 'course-1', courseVersionId: 'version-6', servingStatus: 'AVAILABLE', publicationStatus: 'PUBLISHED' }] }
             : { enrolled: 'true', courseVersionId: 'version-6', reason: 'ACTIVE' };
       return new Response(JSON.stringify({ success: true, code: 200, data }), { status: 200 });
     });
@@ -492,7 +492,7 @@ describe('CourseAttachmentAuthorizationService private media account status', ()
         || (condition === 'learning-outage' && value.includes('/enrollment/check'))) return new Response('', { status: 503 });
       const data = value.includes('/internal/users/') ? { id: 'learner-1', role: 'LEARNER', status: 'ACTIVE' }
         : value.includes('/internal/courses/') ? { id: 'course-1', instructorId: 'creator-1', servingStatus: 'AVAILABLE' }
-        : value.includes('/course-versions') ? { versions: [{ courseId: 'course-1', courseVersionId: 'resource-v2', servingStatus: 'AVAILABLE' }] }
+        : value.includes('/course-versions') ? { versions: [{ courseId: 'course-1', courseVersionId: 'resource-v2', servingStatus: 'AVAILABLE', publicationStatus: 'PUBLISHED' }] }
         : { enrolled: true, courseVersionId: 'pinned-v1', reason: 'ACTIVE' };
       return new Response(JSON.stringify({ success: true, code: 200, data }), { status: 200 });
     }));
@@ -510,7 +510,7 @@ describe('CourseAttachmentAuthorizationService private media account status', ()
         : value.includes('/internal/courses/')
           ? { id: 'course-1', instructorId: 'creator-1', servingStatus: 'AVAILABLE' }
           : value.includes('/course-versions')
-            ? { versions: [{ courseId: 'course-1', courseVersionId: 'version-free-1', servingStatus: 'AVAILABLE', isFree: true }] }
+            ? { versions: [{ courseId: 'course-1', courseVersionId: 'version-free-1', servingStatus: 'AVAILABLE', publicationStatus: 'PUBLISHED', isFree: true }] }
             : null;
       return new Response(JSON.stringify({ success: true, code: 200, data }), { status: 200 });
     });
@@ -523,5 +523,27 @@ describe('CourseAttachmentAuthorizationService private media account status', ()
 
     // Verify learning-service enrollment check was bypassed
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/enrollment/check'))).toBe(false);
+  });
+
+  it('requires entitlement when a lesson is marked free only in a retired version', async () => {
+    const fetchMock = vi.fn(async (url: string | URL | Request) => {
+      const value = String(url);
+      const data = value.includes('/internal/users/')
+        ? { id: 'learner-1', role: 'LEARNER', status: 'ACTIVE' }
+        : value.includes('/internal/courses/')
+          ? { id: 'course-1', instructorId: 'creator-1', servingStatus: 'AVAILABLE' }
+          : value.includes('/course-versions')
+            ? { versions: [{ courseId: 'course-1', courseVersionId: 'version-retired', servingStatus: 'AVAILABLE', publicationStatus: 'RETIRED', isFree: true }] }
+            : { enrolled: false, courseVersionId: 'version-retired', reason: 'NOT_ENROLLED' };
+      return new Response(JSON.stringify({ success: true, code: 200, data }), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(service.authorizeRead({
+      actorId: 'learner-1', actorRole: 'LEARNER', uploaderId: 'creator-1', mediaAssetId: 'asset-retired-free',
+      mediaType: 'VIDEO', courseId: 'course-1', accessClass: 'COURSE_CONTENT', traceId: 'trace-retired-free',
+    })).resolves.toMatchObject({ allowed: false, status: 403 });
+
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/enrollment/check'))).toBe(true);
   });
 });

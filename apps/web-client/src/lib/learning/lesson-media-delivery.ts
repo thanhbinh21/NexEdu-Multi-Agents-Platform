@@ -24,11 +24,43 @@ export interface LessonVideoSource {
   url: string;
   sourceType: 'UPLOAD' | 'YOUTUBE';
   publicExternalReference: boolean;
+  signedPlayback?: MuxSignedPlayback;
 }
 
-export interface MediaDeliveryPayload {
-  deliveryUrl: string;
+export interface MuxSignedPlayback {
+  playbackId: string;
+  playbackToken: string;
+  thumbnailToken?: string;
+  storyboardToken?: string;
+  watermarkLabel: string;
+  durationSeconds: number;
+}
+
+export interface MediaDeliveryPayload extends Partial<MuxSignedPlayback> {
+  deliveryUrl?: string;
   deliveryPolicy: string;
+}
+
+const MUX_ID_PATTERN = /^[A-Za-z0-9_-]{8,128}$/;
+const JWT_PATTERN = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
+
+function parseMuxSignedPlayback(value: MediaDeliveryPayload): MuxSignedPlayback | null {
+  if (value.deliveryUrl !== undefined
+    || typeof value.playbackId !== 'string' || !MUX_ID_PATTERN.test(value.playbackId)
+    || typeof value.playbackToken !== 'string' || !JWT_PATTERN.test(value.playbackToken)
+    || typeof value.watermarkLabel !== 'string'
+    || !(/^[A-Z]{2}-[A-F0-9]{16}$/.test(value.watermarkLabel) || value.watermarkLabel === 'BẢN XEM THỬ')
+    || typeof value.durationSeconds !== 'number' || !Number.isFinite(value.durationSeconds) || value.durationSeconds <= 0) return null;
+  if (value.thumbnailToken !== undefined && (typeof value.thumbnailToken !== 'string' || !JWT_PATTERN.test(value.thumbnailToken))) return null;
+  if (value.storyboardToken !== undefined && (typeof value.storyboardToken !== 'string' || !JWT_PATTERN.test(value.storyboardToken))) return null;
+  return {
+    playbackId: value.playbackId,
+    playbackToken: value.playbackToken,
+    ...(typeof value.thumbnailToken === 'string' ? { thumbnailToken: value.thumbnailToken } : {}),
+    ...(typeof value.storyboardToken === 'string' ? { storyboardToken: value.storyboardToken } : {}),
+    watermarkLabel: value.watermarkLabel,
+    durationSeconds: value.durationSeconds,
+  };
 }
 
 export function getAllowlistedYoutubeVideoId(value: unknown): string | null {
@@ -71,13 +103,16 @@ export function resolveLessonVideoSource(input: {
   if (mediaAssetId !== null && mediaAssetId !== undefined) {
     if (!MEDIA_ASSET_ID_PATTERN.test(mediaAssetId)) return null;
 
-    const authenticatedUrl = `/api/media/${mediaAssetId}/content`;
-    if (delivery?.deliveryPolicy === 'AUTHENTICATED_REQUEST' && delivery.deliveryUrl === authenticatedUrl) {
-      return { url: authenticatedUrl, sourceType: 'UPLOAD', publicExternalReference: false };
+    const signedPlayback = delivery?.deliveryPolicy === 'MUX_SIGNED_PLAYBACK' ? parseMuxSignedPlayback(delivery) : null;
+    if (signedPlayback) {
+      return { url: '', sourceType: 'UPLOAD', publicExternalReference: false, signedPlayback };
     }
 
-    if (delivery?.deliveryPolicy === 'PUBLIC_EXTERNAL_REFERENCE' && getAllowlistedYoutubeVideoId(delivery.deliveryUrl)) {
-      return { url: delivery.deliveryUrl, sourceType: 'YOUTUBE', publicExternalReference: true };
+    const deliveryUrl = delivery?.deliveryUrl;
+    if (delivery?.deliveryPolicy === 'PUBLIC_EXTERNAL_REFERENCE'
+      && typeof deliveryUrl === 'string'
+      && getAllowlistedYoutubeVideoId(deliveryUrl)) {
+      return { url: deliveryUrl, sourceType: 'YOUTUBE', publicExternalReference: true };
     }
 
     return null;

@@ -29,6 +29,10 @@ Accepted
    - Amendment 2026-10-23 (explicit user authorization recorded in Master Plan §0): transcripts are optional for video publication. Missing or unapproved transcripts do not block readiness/review/publish; other publication requirements still apply. Only approved verbatim transcripts are snapshotted/delivered. A video without captions remains playable under its existing entitlement, and no transcript or accessibility support is fabricated.
    - Caption compatibility clarification 2026-10-30 (recorded in Master Plan): for a learner pinned to an older CourseVersion, an approved verbatim transcript from a sibling version may serve as a caption overlay only when the same stable lesson references the exact same non-null Media Asset ID. Exact-version transcript takes precedence. This does not alter the learner's version pin, lesson snapshot, or progress, and does not create translated text; language metadata remains authoritative. Learning must confirm active access.
 
+## Amendment — Creator Path Certificates (2026-11-03)
+
+Learning may issue a Path-level certificate when every Content and CourseVersion in one learner's immutable Creator Path enrollment manifest has a matching `COMPLETED` `CompletionDecision`. The certificate records the learner, Path ID/revision/fingerprint, ordered per-Content decision fingerprints, evidence hash, completion time, and display snapshot. Issuance is idempotent per learner and Path revision, and uses the existing certificate list, public verification, and revocation lifecycle. A Path certificate does not replace or synthesize a Course certificate; percentage progress and Creator practice self-checks are not completion evidence.
+
 ## Consequences
 - Guaranteed convergence of course completion regardless of client execution sequence.
 - Safe, tamper-evident certificate issuance with privacy-preserving public verification.

@@ -18,7 +18,7 @@ import prisma from './prisma.js';
 import type { Prisma } from '../generated/prisma/index.js';
 import { correlationForOutboxEvent } from './event-lineage.js';
 
-const MAX_ATTEMPTS = Number(process.env.OUTBOX_MAX_ATTEMPTS || 10);
+const MAX_ATTEMPTS = 3;
 const POLL_INTERVAL_MS = Number(process.env.OUTBOX_POLL_INTERVAL_MS || 5_000);
 const BATCH_SIZE = Number(process.env.OUTBOX_BATCH_SIZE || 20);
 const CLAIM_LEASE_MS = 60_000;
@@ -53,11 +53,16 @@ function isUuid(value: string): boolean {
 
 function expectedOutboxIdentity(topic: string, data: any): { eventKey: string; dedupeKey: string } | null {
   const identity = topic === TOPICS.ENROLLMENT_CREATED
-    ? { eventKey: data.user_id, id: data.order_id }
+    ? { eventKey: data.user_id, id: `${data.order_id}:${data.course_id}` }
     : topic === TOPICS.COMPLETION_DECIDED
       ? { eventKey: data.enrollment_id, id: data.decision_fingerprint }
       : topic === TOPICS.CERTIFICATE_ISSUED
-        ? { eventKey: data.enrollment_id, id: data.certificate_number }
+        ? {
+          eventKey: data.certificate_type === 'CREATOR_PATH'
+            ? data.creator_path_enrollment_manifest_id
+            : data.enrollment_id,
+          id: data.certificate_number,
+        }
         : topic === TOPICS.QA_QUESTION_CREATED
           ? { eventKey: data.recipient_user_id, id: data.question_id }
           : topic === TOPICS.QA_ANSWER_CREATED
@@ -68,6 +73,12 @@ function expectedOutboxIdentity(topic: string, data: any): { eventKey: string; d
 
 function identityMatches(event: { topic: string; eventKey: string | null; dedupeKey: string }, data: any): boolean {
   const expected = expectedOutboxIdentity(event.topic, data);
+  if (event.topic === TOPICS.ENROLLMENT_CREATED) {
+    const legacyDedupeKey = `${TOPICS.ENROLLMENT_CREATED}:${data.order_id}`;
+    return Boolean(expected)
+      && event.eventKey === expected!.eventKey
+      && [expected!.dedupeKey, legacyDedupeKey].includes(event.dedupeKey);
+  }
   return expected !== null && event.eventKey === expected.eventKey && event.dedupeKey === expected.dedupeKey;
 }
 
@@ -75,17 +86,17 @@ let outboxTimer: NodeJS.Timeout | null = null;
 let isPublishing = false;
 let producerPromise: ReturnType<typeof createProducer> | null = null;
 
-function logProducerReconnectScheduled(reason: 'connect_failed' | 'publish_failed', err: unknown): void {
+function logProducerReconnectScheduled(reason: 'connect_failed' | 'publish_failed'): void {
   logger.warn(
-    { err, event: 'kafka.producer.reconnect_scheduled', reason },
+    { errorCode: reason === 'connect_failed' ? 'KAFKA_CONNECT_FAILED' : 'KAFKA_PUBLISH_FAILED', event: 'kafka.producer.reconnect_scheduled', reason },
     'Learning outbox Kafka producer reconnect scheduled',
   );
 }
 
-function resetProducerAfterPublishFailure(err: unknown): void {
+function resetProducerAfterPublishFailure(): void {
   const pendingProducer = producerPromise;
   producerPromise = null;
-  logProducerReconnectScheduled('publish_failed', err);
+  logProducerReconnectScheduled('publish_failed');
 
   if (pendingProducer) {
     void pendingProducer
@@ -96,11 +107,11 @@ function resetProducerAfterPublishFailure(err: unknown): void {
 
 function getProducer() {
   if (!producerPromise) {
-    producerPromise = createProducer().catch((err) => {
+    producerPromise = createProducer().catch(() => {
       // Cho phep tick sau ket noi lai khi Kafka tam thoi unavailable.
       producerPromise = null;
-      logProducerReconnectScheduled('connect_failed', err);
-      throw err;
+      logProducerReconnectScheduled('connect_failed');
+      throw new Error('KAFKA_CONNECT_FAILED');
     });
   }
   return producerPromise;
@@ -114,13 +125,21 @@ export async function enqueueEnrollmentCreatedOutbox(
 ): Promise<{ id: string; created: boolean }> {
   const validation = validateLearningOutboxPayload(TOPICS.ENROLLMENT_CREATED, data);
   if (!validation.success) throw new Error(`Invalid learning.enrollment.created payload: ${validation.reason}`);
-  const dedupeKey = `learning.enrollment.created:${data.order_id}`;
+  const dedupeKey = `learning.enrollment.created:${data.order_id}:${data.course_id}`;
   const existing = await tx.outboxEvent.findUnique({
     where: { dedupeKey },
     select: { id: true },
   });
   if (existing) {
     return { id: existing.id, created: false };
+  }
+  const legacy = await tx.outboxEvent.findUnique({
+    where: { dedupeKey: `learning.enrollment.created:${data.order_id}` },
+    select: { id: true, payload: true },
+  });
+  if (legacy && legacy.payload && typeof legacy.payload === 'object' && !Array.isArray(legacy.payload)
+    && 'course_id' in legacy.payload && legacy.payload.course_id === data.course_id) {
+    return { id: legacy.id, created: false };
   }
 
   const outbox = await tx.outboxEvent.upsert({
@@ -189,10 +208,14 @@ export function enqueueCertificateIssuedOutbox(
     tx,
     TOPICS.CERTIFICATE_ISSUED,
     `learning.certificate.issued.v1:${data.certificate_number}`,
-    data.enrollment_id,
+    data.certificate_type === 'CREATOR_PATH'
+      ? data.creator_path_enrollment_manifest_id
+      : data.enrollment_id,
     data as unknown as Prisma.InputJsonValue,
     traceId,
-    data.completion_decision_id,
+    data.certificate_type === 'CREATOR_PATH'
+      ? data.completion_evidence_hash
+      : data.completion_decision_id,
   );
 }
 
@@ -227,8 +250,8 @@ export function enqueueQaAnswerCreatedOutbox(
 }
 
 function getNextAttemptAt(retryCount: number): Date {
-  const delayMs = Math.min(60_000, 5_000 * Math.max(1, 2 ** retryCount));
-  return new Date(Date.now() + delayMs);
+  void retryCount;
+  return new Date(Date.now() + 30_000);
 }
 
 async function publishOutboxBatch(): Promise<void> {
@@ -277,10 +300,10 @@ async function publishOutboxBatch(): Promise<void> {
             status: 'FAILED',
             retryCount: MAX_ATTEMPTS,
             nextAttemptAt: TERMINAL_RETRY_AT,
-            lastError: `INVALID_EVENT_PAYLOAD: ${reason}`,
+            lastError: 'INVALID_EVENT_PAYLOAD',
           },
         });
-        logger.error({ event: 'outbox.invalid_payload', outboxId: event.id, topic: event.topic, reason }, 'Learning outbox event rejected before publish');
+        logger.error({ errorCode: 'INVALID_EVENT_PAYLOAD', event: 'outbox.invalid_payload', outboxId: event.id, topic: event.topic }, 'Learning outbox event rejected before publish');
         continue;
       }
 
@@ -326,9 +349,9 @@ async function publishOutboxBatch(): Promise<void> {
           },
         });
         logger.info({ event: 'outbox.published', outboxId: event.id, topic: event.topic }, 'Learning outbox event published');
-      } catch (err) {
+      } catch {
         if (publishAttempted) {
-          resetProducerAfterPublishFailure(err);
+          resetProducerAfterPublishFailure();
         }
         const nextRetryCount = event.retryCount + 1;
         const retryLimitReached = nextRetryCount >= MAX_ATTEMPTS;
@@ -338,10 +361,10 @@ async function publishOutboxBatch(): Promise<void> {
             status: retryLimitReached ? 'FAILED' : 'PENDING',
             retryCount: nextRetryCount,
             nextAttemptAt: getNextAttemptAt(nextRetryCount),
-            lastError: err instanceof Error ? err.message : String(err),
+            lastError: 'OUTBOX_PUBLISH_FAILED',
           },
         });
-        logger.error({ err, event: 'outbox.publish_failed', outboxId: event.id, topic: event.topic }, 'Learning outbox publish failed');
+        logger.error({ errorCode: 'OUTBOX_PUBLISH_FAILED', event: 'outbox.publish_failed', outboxId: event.id, topic: event.topic }, 'Learning outbox publish failed');
         if (publishAttempted) return;
       }
     }
@@ -361,8 +384,8 @@ export async function startLearningOutboxWorker(): Promise<void> {
   await publishOutboxBatch();
 
   outboxTimer = setInterval(() => {
-    publishOutboxBatch().catch((err) =>
-      logger.error({ err, event: 'outbox.worker_tick_failed' }, 'Learning outbox worker tick failed'),
+    publishOutboxBatch().catch(() =>
+      logger.error({ errorCode: 'OUTBOX_WORKER_TICK_FAILED', event: 'outbox.worker_tick_failed' }, 'Learning outbox worker tick failed'),
     );
   }, POLL_INTERVAL_MS);
 
@@ -391,6 +414,7 @@ export async function requeueLearningOutbox(
   actorId: string,
   reason: string,
 ): Promise<{ id: string; status: string; topic: string }> {
+  void actorId;
   const event = await prisma.outboxEvent.findUnique({ where: { id: outboxId } });
   if (!event) throw new Error('OUTBOX_NOT_FOUND');
   if (event.status !== 'FAILED') throw new Error('OUTBOX_NOT_FAILED');
@@ -418,7 +442,7 @@ export async function requeueLearningOutbox(
 
   const changed = await prisma.outboxEvent.updateMany({
     where: { id: outboxId, status: 'FAILED' },
-    data: { status: 'PENDING', nextAttemptAt: new Date(), lastError: `Manual requeue by ${actorId}: ${reason.trim()}` },
+    data: { status: 'PENDING', nextAttemptAt: new Date(), lastError: 'MANUAL_REQUEUE' },
   });
   if (changed.count !== 1) throw new Error('OUTBOX_NOT_FAILED');
   return { id: outboxId, status: 'PENDING', topic: event.topic };

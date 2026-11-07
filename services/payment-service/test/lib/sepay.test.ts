@@ -4,6 +4,7 @@ import {
   buildSePayPaymentInfo,
   loadSePayConfig,
   parseSePayWebhookPayload,
+  parseSePayTransactionDate,
   verifySePayWebhookSignature,
 } from '../../src/lib/sepay.js';
 
@@ -13,6 +14,7 @@ const config = {
   accountName: 'NEXEDU',
   qrTemplate: 'compact',
   currency: 'VND',
+  webhookMode: 'live',
   webhookSecret: 'test-webhook-secret',
   verifyTimeoutMs: 30_000,
   apiUrl: 'https://userapi-sandbox.sepay.vn/v2',
@@ -28,7 +30,9 @@ describe('SePay payment and webhook boundary', () => {
       SEPAY_BANK_ACCOUNT: 'sandbox-account',
       SEPAY_BANK_NAME: 'Sandbox Bank',
       SEPAY_ACCOUNT_NAME: 'NEXEDU TEST',
-      SEPAY_WEBHOOK_SECRET: 'test-webhook-secret',
+      SEPAY_WEBHOOK_MODE: 'test',
+      SEPAY_WEBHOOK_SECRET: 'live-webhook-secret',
+      SEPAY_TEST_WEBHOOK_SECRET: 'test-webhook-secret',
       SEPAY_API_URL: 'https://userapi-sandbox.sepay.vn/v2',
       SEPAY_API_TOKEN: 'test-api-token',
       SEPAY_SANDBOX_ACCOUNT: 'sandbox-account',
@@ -36,11 +40,47 @@ describe('SePay payment and webhook boundary', () => {
     } as NodeJS.ProcessEnv;
 
     expect(loadSePayConfig(env).apiUrl).toBe('https://userapi-sandbox.sepay.vn/v2');
+    expect(loadSePayConfig(env).webhookSecret).toBe('test-webhook-secret');
     expect(() => loadSePayConfig({ ...env, SEPAY_SANDBOX_ACCOUNT: 'different-account' })).toThrow(/sandbox account/);
     expect(() => loadSePayConfig({ ...env, SEPAY_API_URL: 'https://userapi.sepay.vn/v2' })).toThrow(/sandbox API host/);
     expect(() => loadSePayConfig({ ...env, SEPAY_SANDBOX_CONFIRMED: 'false' })).toThrow(/sandbox account/);
-    expect(() => loadSePayConfig({ ...env, SEPAY_WEBHOOK_SECRET: 'replace-with-sepay-webhook-secret' })).toThrow(/non-placeholder/);
+    expect(() => loadSePayConfig({ ...env, SEPAY_TEST_WEBHOOK_SECRET: 'replace-with-sepay-webhook-secret' })).toThrow(/non-placeholder/);
+    expect(() => loadSePayConfig({ ...env, SEPAY_WEBHOOK_MODE: 'live' })).toThrow(/Test Mode webhook/);
     expect(() => loadSePayConfig({ ...env, NODE_ENV: 'production' })).toThrow(/cannot be used outside development/);
+  });
+
+  it('requires a Test Mode webhook secret in development instead of reusing the Live secret', () => {
+    const env = {
+      NODE_ENV: 'development',
+      PAYMENT_CURRENCY: 'VND',
+      SEPAY_ACCOUNT_NUMBER: 'sandbox-account',
+      SEPAY_BANK_NAME: 'Sandbox Bank',
+      SEPAY_ACCOUNT_NAME: 'NEXEDU TEST',
+      SEPAY_WEBHOOK_MODE: 'test',
+      SEPAY_WEBHOOK_SECRET: 'live-webhook-secret',
+      SEPAY_API_URL: 'https://userapi-sandbox.sepay.vn/v2',
+      SEPAY_API_TOKEN: 'test-api-token',
+      SEPAY_SANDBOX_ACCOUNT: 'sandbox-account',
+      SEPAY_SANDBOX_CONFIRMED: 'true',
+    } as NodeJS.ProcessEnv;
+
+    expect(() => loadSePayConfig(env)).toThrow(/SEPAY_TEST_WEBHOOK_SECRET is required/);
+  });
+
+  it('rejects a Test Mode webhook mode outside development', () => {
+    const env = {
+      NODE_ENV: 'production',
+      PAYMENT_CURRENCY: 'VND',
+      SEPAY_ACCOUNT_NUMBER: 'live-account',
+      SEPAY_BANK_NAME: 'Bank',
+      SEPAY_ACCOUNT_NAME: 'NEXEDU',
+      SEPAY_WEBHOOK_SECRET: 'live-webhook-secret',
+      SEPAY_WEBHOOK_MODE: 'test',
+      SEPAY_API_URL: 'https://userapi.sepay.vn/v2',
+      SEPAY_API_TOKEN: 'live-api-token',
+    } as NodeJS.ProcessEnv;
+
+    expect(() => loadSePayConfig(env)).toThrow(/Test Mode webhook cannot be used outside development/);
   });
 
   it('builds QR/payment info from a server-owned integer VND amount and canonical order code', () => {
@@ -60,6 +100,22 @@ describe('SePay payment and webhook boundary', () => {
     expect(info.qrCodeUrl).toContain('https://vietqr.app/img?');
     expect(info.qrCodeUrl).toContain('amount=250000');
     expect(info.qrCodeUrl).toContain('des=NEXEDU-ORDER-123');
+  });
+
+  it('does not expose a bank account or transferable QR in Test Mode', () => {
+    const info = buildSePayPaymentInfo({ ...config, webhookMode: 'test' }, {
+      orderCode: 'NEXEDU-ORDER-123',
+      amount: 250_000,
+    });
+
+    expect(info).toMatchObject({
+      paymentCode: 'NEXEDU-ORDER-123',
+      amount: 250_000,
+      qrCodeUrl: null,
+      accountNumber: null,
+      bankName: null,
+      accountName: null,
+    });
   });
 
   it('rejects invalid payment amounts instead of emitting a transferable QR', () => {
@@ -85,5 +141,32 @@ describe('SePay payment and webhook boundary', () => {
     }));
 
     expect(() => parseSePayWebhookPayload({ id: '', transferType: 'out', transferAmount: 250_000 })).toThrow();
+  });
+
+  it('recovers one exact NexEdu payment code from a signed transfer memo when SePay code extraction is absent', () => {
+    const orderCode = 'NEXAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+    expect(parseSePayWebhookPayload({
+      id: 12345,
+      accountNumber: '0123456789',
+      code: null,
+      content: `154406080631 0000000000 ${orderCode}`,
+      transferType: 'in',
+      transferAmount: 145_000,
+    }).orderCode).toBe(orderCode);
+
+    expect(() => parseSePayWebhookPayload({
+      id: 12345, accountNumber: '0123456789', code: null,
+      content: `${orderCode} NEXBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB`,
+      transferType: 'in', transferAmount: 145_000,
+    })).toThrow('incomplete');
+    expect(() => parseSePayWebhookPayload({
+      id: 12345, accountNumber: '0123456789', code: null,
+      content: `X${orderCode}Y`, transferType: 'in', transferAmount: 145_000,
+    })).toThrow('incomplete');
+  });
+
+  it('interprets SePay transaction time in Vietnam and rejects invalid calendar dates', () => {
+    expect(parseSePayTransactionDate('2026-10-31 16:51:25')?.toISOString()).toBe('2026-10-31T09:51:25.000Z');
+    expect(parseSePayTransactionDate('2026-02-30 16:51:25')).toBeNull();
   });
 });

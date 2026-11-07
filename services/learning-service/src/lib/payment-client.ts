@@ -16,6 +16,30 @@ export type PaymentEntitlementEvidence = {
   evidenceHash: string;
 };
 
+export async function getPaymentCreatorPathOrderTitle(input: {
+  orderId: string;
+  userId: string;
+  creatorPathId: string;
+  traceId: string;
+}): Promise<string | null> {
+  try {
+    const params = new URLSearchParams({ userId: input.userId, creatorPathId: input.creatorPathId });
+    const response = await fetch(`${PAYMENT_SERVICE_URL}/internal/orders/${encodeURIComponent(input.orderId)}/creator-path-title?${params.toString()}`, {
+      headers: { ...internalHeaders('learning-service', input.traceId) },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!response.ok) return null;
+    const body: unknown = await response.json().catch(() => null);
+    if (!body || typeof body !== 'object' || Array.isArray(body) || !('data' in body)) return null;
+    const data = body.data;
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+    const title = 'title' in data ? data.title : null;
+    return typeof title === 'string' && title.trim() ? title.trim().slice(0, 300) : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function getPaymentEntitlementEvidence(input: {
   orderId: string;
   userId: string;

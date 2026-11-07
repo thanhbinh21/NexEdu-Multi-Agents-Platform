@@ -35,13 +35,10 @@ describe('loadLocalEnv', () => {
     expect(message).not.toContain('never-print-this-fixture-key');
   });
 
-  it('validates safe-off examples and rejects invalid boolean overrides', () => {
-    expect(() => validateAiEnvironment({ NEXEDU_OPERATOR_ENABLED: 'false',
-      NEXEDU_COMPANION_ENABLED: 'false' })).not.toThrow();
+  it('validates Learning owner policy while leaving provider config to AI Service', () => {
+    expect(() => validateAiEnvironment({ NEXEDU_OPERATOR_ENABLED: 'false' })).not.toThrow();
     expect(() => validateAiEnvironment({ NEXEDU_OPERATOR_ALLOW_APPLY: 'yes' })).toThrow('NEXEDU_OPERATOR_ALLOW_APPLY');
-    expect(() => validateAiEnvironment({ NEXEDU_COMPANION_APPROVED_POLICY: 'unapproved' })).toThrow('NEXEDU_COMPANION_APPROVED_POLICY');
-    expect(() => validateAiEnvironment({ NEXEDU_COMPANION_PROVIDER: 'groq' })).toThrow('NEXEDU_COMPANION_PROVIDER');
-    expect(() => validateAiEnvironment({ NEXEDU_COMPANION_GEMINI_MODEL: 'unqualified' })).toThrow('NEXEDU_COMPANION_GEMINI_MODEL');
+    expect(() => validateAiEnvironment({ NEXEDU_COMPANION_APPROVED_POLICY: 'unapproved', NEXEDU_COMPANION_PROVIDER: 'groq' })).not.toThrow();
   });
 
   it('loads service-local .env values without overriding shell values', () => {

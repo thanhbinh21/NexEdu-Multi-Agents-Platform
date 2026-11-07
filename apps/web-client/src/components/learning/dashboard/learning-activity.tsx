@@ -549,7 +549,7 @@ export function LegacyLearningActivity({ userId }: { userId: string }) {
                 <Link href="/roadmaps">Khám phá roadmap</Link>
               </Button>
               <Button asChild variant="ghost" size="sm" className="rounded-xl text-xs font-bold text-primary">
-                <Link href="/dashboard/courses">Nội dung Creator</Link>
+                <Link href="/dashboard/creator-paths">Nội dung Creator</Link>
               </Button>
               <Button asChild variant="ghost" size="sm" className="rounded-xl text-xs font-bold text-primary">
                 <Link href="/dashboard/certificates">Chứng chỉ của tôi</Link>

@@ -5,6 +5,8 @@ export interface EarningsSummaryRow {
   status: string;
   orderStatus: string | null;
   payoutStatus: string | null;
+  reservedAmount?: number;
+  withdrawnAmount?: number;
 }
 
 export interface CreatorEarningsSummary {
@@ -12,6 +14,7 @@ export interface CreatorEarningsSummary {
   platformFees: number;
   totalEarned: number;
   availableBalance: number;
+  heldBalance: number;
   pendingBalance: number;
   allocatedBalance: number;
   withdrawnBalance: number;
@@ -39,27 +42,34 @@ export function summarizeCreatorEarnings(rows: EarningsSummaryRow[]): CreatorEar
     (isStatus(row.status, 'REFUNDED') || isStatus(row.orderStatus, 'REFUNDED') ? refunded : retained).push(row);
   }
   const available = retained.filter((row) => isStatus(row.status, 'AVAILABLE'));
+  const held = retained.filter((row) => isStatus(row.status, 'HELD'));
   const pending = retained.filter((row) => isStatus(row.status, 'PENDING'));
-  const allocated = pending.filter((row) =>
+  const legacyAllocated = pending.filter((row) =>
     isStatus(row.payoutStatus, 'PENDING') || isStatus(row.payoutStatus, 'APPROVED'));
-  const awaitingEarning = pending.filter((row) => !allocated.includes(row));
+  const awaitingEarning = pending.filter((row) => !legacyAllocated.includes(row));
   const withdrawn = rows.filter((row) => isStatus(row.status, 'WITHDRAWN'));
-  const refundedAfterPayout = refunded.filter((row) => isStatus(row.status, 'WITHDRAWN'));
+  const refundedAfterPayout = refunded.filter((row) =>
+    isStatus(row.status, 'WITHDRAWN') || (row.withdrawnAmount ?? 0) > 0);
 
   return {
     grossSales: sum(retained, 'grossAmount'),
     platformFees: sum(retained, 'platformFee'),
     totalEarned: sum(retained, 'netAmount'),
-    availableBalance: sum(available, 'netAmount'),
+    availableBalance: available.reduce((total, row) => total + row.netAmount - (row.reservedAmount ?? 0) - (row.withdrawnAmount ?? 0), 0),
+    heldBalance: sum(held, 'netAmount'),
     pendingBalance: sum(awaitingEarning, 'netAmount'),
-    allocatedBalance: sum(allocated, 'netAmount'),
-    withdrawnBalance: sum(withdrawn, 'netAmount'),
+    allocatedBalance: legacyAllocated.reduce((total, row) => total + row.netAmount, 0)
+      + available.reduce((total, row) => total + (row.reservedAmount ?? 0), 0),
+    withdrawnBalance: sum(withdrawn, 'netAmount')
+      + available.reduce((total, row) => total + (row.withdrawnAmount ?? 0), 0)
+      + refunded.filter((row) => !isStatus(row.status, 'WITHDRAWN')).reduce((total, row) => total + (row.withdrawnAmount ?? 0), 0),
     totalOrders: retained.length,
     refundGrossAmount: sum(refunded, 'grossAmount'),
     refundNetAmount: sum(refunded, 'netAmount'),
     refundOrderCount: refunded.length,
     refundedAfterPayoutGrossAmount: sum(refundedAfterPayout, 'grossAmount'),
-    refundedAfterPayoutNetAmount: sum(refundedAfterPayout, 'netAmount'),
+    refundedAfterPayoutNetAmount: refundedAfterPayout.reduce((total, row) =>
+      total + (row.withdrawnAmount ?? (isStatus(row.status, 'WITHDRAWN') ? row.netAmount : 0)), 0),
     refundedAfterPayoutCount: refundedAfterPayout.length,
   };
 }
