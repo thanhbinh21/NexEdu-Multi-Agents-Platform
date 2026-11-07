@@ -51,6 +51,7 @@ describe('LearningController Certificate & Invariant Evaluation (TDD / ARC-115)'
       },
       completionDecision: {
         findFirst: vi.fn().mockResolvedValue(null),
+        findMany: vi.fn().mockResolvedValue([]),
       },
       lessonResumeState: { findMany: vi.fn().mockResolvedValue([]), findUnique: vi.fn(), upsert: vi.fn() },
       lessonCompletionEvidence: { findMany: vi.fn().mockResolvedValue([]), findUnique: vi.fn(), create: vi.fn() },
@@ -430,6 +431,72 @@ describe('LearningController Certificate & Invariant Evaluation (TDD / ARC-115)'
 
     expect(response).toMatchObject({ success: false, code: 402, data: { paidContentIds: [contentId] } });
     expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('pins sequential access to the registered Content order and opens the next Content after completion', async () => {
+    const pathId = '11111111-1111-4111-8111-111111111111';
+    const firstContentId = '22222222-2222-4222-8222-222222222222';
+    const secondContentId = '33333333-3333-4333-8333-333333333333';
+    const firstVersionId = '44444444-4444-4444-8444-444444444444';
+    const secondVersionId = '55555555-5555-4555-8555-555555555555';
+    mockPrisma.creatorPathEnrollmentManifest.findFirst.mockResolvedValue({
+      id: 'path-enrollment-1', userId: 'learner-1', pathId, pathRevision: 7, pathFingerprint: 'pinned-fingerprint',
+      sourceOrderId: null, createdAt: new Date('2026-10-01T00:00:00Z'),
+      manifest: {
+        learningMode: 'SEQUENTIAL', contentOrder: [firstContentId, secondContentId],
+        entries: [
+          { contentId: firstContentId, learnedCourseVersionId: firstVersionId },
+          { contentId: secondContentId, learnedCourseVersionId: secondVersionId },
+        ],
+      },
+    });
+    mockPrisma.enrollment.findMany.mockResolvedValue([
+      { id: 'first-enrollment', courseId: firstContentId, courseVersionId: firstVersionId },
+      { id: 'second-enrollment', courseId: secondContentId, courseVersionId: secondVersionId },
+    ]);
+    mockPrisma.completionDecision.findMany.mockResolvedValue([]);
+
+    const locked = await (controller as any).authorizeCreatorPathContent(
+      'learner-1', secondContentId, secondVersionId, pathId, 7,
+    );
+    expect(locked).toMatchObject({ allowed: false, code: 409 });
+
+    mockPrisma.completionDecision.findMany.mockResolvedValue([
+      { enrollmentId: 'first-enrollment', courseVersionId: firstVersionId, outcome: 'COMPLETED' },
+    ]);
+    const unlocked = await (controller as any).authorizeCreatorPathContent(
+      'learner-1', secondContentId, secondVersionId, pathId, 7,
+    );
+    expect(unlocked).toEqual({ allowed: true });
+
+    expect(mockPrisma.creatorPathEnrollmentManifest.findFirst).toHaveBeenLastCalledWith(expect.objectContaining({
+      where: { userId: 'learner-1', pathId, pathRevision: 7 },
+    }));
+  });
+
+  it('keeps legacy path registrations free-choice when projecting their learning manifest', async () => {
+    const pathId = '11111111-1111-4111-8111-111111111111';
+    const firstContentId = '22222222-2222-4222-8222-222222222222';
+    const secondContentId = '33333333-3333-4333-8333-333333333333';
+    mockPrisma.creatorPathEnrollmentManifest.findFirst.mockResolvedValue({
+      id: 'legacy-path-enrollment', pathId, pathRevision: 2, pathFingerprint: 'legacy-fingerprint',
+      sourceOrderId: null, createdAt: new Date('2026-01-01T00:00:00Z'),
+      manifest: { entries: [
+        { contentId: firstContentId, learnedCourseVersionId: 'version-1' },
+        { contentId: secondContentId, learnedCourseVersionId: 'version-2' },
+      ] },
+    });
+    mockPrisma.enrollment.findMany.mockResolvedValue([]);
+
+    const response = await controller.getLearnerCreatorPathManifest({
+      headers: {}, params: { pathId }, query: {}, method: 'GET', url: `/api/creator-paths/${pathId}/manifest`,
+      user: { userId: 'learner-1', userRole: 'STUDENT' },
+    });
+
+    expect(response).toMatchObject({
+      success: true,
+      data: { learningMode: 'FREE', contentOrder: [firstContentId, secondContentId], completedContentIds: [], unlockedContentIds: [firstContentId, secondContentId] },
+    });
   });
 
   it('denies the learning player when the enrollment entitlement was revoked', async () => {

@@ -1,32 +1,7 @@
-import { fetchWithTimeout } from './http.js';
 import { internalHeaders } from '@lms/nestjs-common';
-import type { ProviderJsonSchema } from '@lms/nestjs-common';
+import { fetchWithTimeout } from './http.js';
 
 const LEARNING_SERVICE_URL = (process.env.LEARNING_SERVICE_URL || 'http://localhost:3006').replace(/\/$/, '');
-
-export async function fetchInternalGeminiMetadata(input: {
-  prompt: string;
-  schema: ProviderJsonSchema;
-  model?: string;
-  maxOutputTokens: number;
-}, traceId?: string): Promise<{
-  model: string;
-  text: string;
-  usage: { inputTokens?: number; outputTokens?: number };
-  providerCalls: number;
-}> {
-  const response = await fetchWithTimeout(LEARNING_SERVICE_URL + '/internal/ai/metadata/generate', {
-    method: 'POST',
-    headers: { ...internalHeaders('course-service', traceId), 'Content-Type': 'application/json' },
-    body: JSON.stringify(input),
-  }, 30_000);
-  const envelope = await response.json() as {
-    success?: boolean;
-    data?: { model: string; text: string; usage: { inputTokens?: number; outputTokens?: number }; providerCalls: number };
-  };
-  if (!response.ok || !envelope.success || !envelope.data) throw new Error('Learning Gemini metadata generation failed');
-  return envelope.data;
-}
 
 export interface InternalAssessmentVersion {
   id: string;

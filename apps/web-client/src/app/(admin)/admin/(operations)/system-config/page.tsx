@@ -7,8 +7,9 @@ import { PageHeader } from '@/components/ui/page-header';
 import { MetricCard } from '@/components/ui/metric-card';
 import { LoadingState } from '@/components/ui/empty-state';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { getAdminCommercialPolicyAction, getAdminSystemConfigsAction, type AdminCommercialPolicyDto } from '@/app/actions/admin/ops';
+import { createAdminCommercialPolicyAction, getAdminCommercialPolicyAction, getAdminSystemConfigsAction, type AdminCommercialPolicyDto } from '@/app/actions/admin/ops';
 import type { AdminSystemConfigDto } from '@/app/actions/admin';
 
 type StoredSetting = { key: string; label: string };
@@ -49,6 +50,15 @@ export default function AdminSystemConfigPage() {
   const [loading, setLoading] = useState(true);
   const [configError, setConfigError] = useState('');
   const [policyError, setPolicyError] = useState('');
+  const [policySaving, setPolicySaving] = useState(false);
+  const [policyDraft, setPolicyDraft] = useState({
+    version: `creator-payout-${new Date().toISOString().slice(0, 10)}`,
+    creatorSharePct: 70,
+    earningHoldHours: 168,
+    payoutMinimum: 50_000,
+    payoutMaximum: 10_000_000,
+    reason: '',
+  });
 
   const loadConfigs = useCallback(async () => {
     setLoading(true);
@@ -62,9 +72,9 @@ export default function AdminSystemConfigPage() {
         getAdminCommercialPolicyAction(),
       ]);
       if (configResult.success && configResult.data) setConfigs(configResult.data);
-      else setConfigError(configResult.message || 'Không thể tải bản ghi Auth SystemConfig.');
+      else setConfigError('Không thể tải các bản ghi cấu hình đã lưu. Hãy thử tải lại.');
       if (policyResult.success) setCommercialPolicy(policyResult.data ?? null);
-      else setPolicyError(policyResult.message || 'Không thể tải chính sách thương mại từ Payment owner.');
+      else setPolicyError('Không thể tải chính sách doanh thu Creator. Hãy thử lại.');
     } catch {
       setConfigError('Không thể kết nối để tải trạng thái cấu hình.');
       setPolicyError('Không thể kết nối tới Payment owner.');
@@ -72,6 +82,30 @@ export default function AdminSystemConfigPage() {
       setLoading(false);
     }
   }, []);
+
+  async function saveCommercialPolicy() {
+    const draft = { ...policyDraft, version: policyDraft.version.trim(), reason: policyDraft.reason.trim() };
+    if (!draft.version || draft.reason.length < 10 || draft.creatorSharePct <= 0 || draft.creatorSharePct >= 100
+      || !Number.isInteger(draft.earningHoldHours) || draft.earningHoldHours < 0
+      || !Number.isInteger(draft.payoutMinimum) || !Number.isInteger(draft.payoutMaximum)
+      || draft.payoutMinimum < 1 || draft.payoutMaximum < draft.payoutMinimum) {
+      setPolicyError('Kiểm tra phiên bản, tỷ lệ chia sẻ, thời gian giữ tiền, giới hạn rút và lý do thay đổi.');
+      return;
+    }
+    setPolicySaving(true);
+    setPolicyError('');
+    try {
+      const result = await createAdminCommercialPolicyAction(draft);
+      if (!result.success) {
+        setPolicyError('Chưa lưu được chính sách. Kiểm tra phiên bản có bị trùng và thử lại.');
+        return;
+      }
+      setPolicyDraft((current) => ({ ...current, version: `${current.version.split('-').slice(0, 2).join('-')}-${Date.now()}`, reason: '' }));
+      await loadConfigs();
+    } finally {
+      setPolicySaving(false);
+    }
+  }
 
   useEffect(() => scheduleTask(() => void loadConfigs()), [loadConfigs]);
 
@@ -97,7 +131,7 @@ export default function AdminSystemConfigPage() {
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         <MetricCard label="Bản ghi Auth đã lưu" value={loading ? '...' : `${knownStoredCount}/${knownSettingCount}`} hint="Không đồng nghĩa với hiệu lực runtime" icon={<Database className="size-5" />} tone="default" />
         <MetricCard label="Chính sách Payment" value={loading ? '...' : commercialPolicy ? commercialPolicy.version : 'Chưa có'} hint="Nguồn chuẩn do Payment owner quản lý" icon={<Percent className="size-5" />} tone="primary" />
-        <MetricCard label="Cấu hình có thể chỉnh tại đây" value="0" hint="Auth SystemConfig chưa có runtime consumer" icon={<Settings2 className="size-5" />} tone="default" />
+        <MetricCard label="Cấu hình Auth có thể chỉnh tại đây" value="0" hint="Các key Auth chỉ phục vụ đối chiếu" icon={<Settings2 className="size-5" />} tone="default" />
       </div>
 
       {loading ? <LoadingState title="Đang tải trạng thái cấu hình..." /> : (
@@ -105,19 +139,36 @@ export default function AdminSystemConfigPage() {
           <Card className="glass-panel rounded-2xl border-white/70">
             <CardHeader className="border-b border-white/50 pb-4">
               <CardTitle className="text-base font-bold">Chính sách thương mại đang hoạt động</CardTitle>
-              <CardDescription className="text-xs">Giá trị đọc trực tiếp từ Payment owner. Auth SystemConfig không thể thay đổi phí hoặc tỷ lệ chia sẻ.</CardDescription>
+              <CardDescription className="text-xs">Chính sách mới được version hóa tại Payment owner. Đơn mới chụp snapshot; yêu cầu rút giữ giới hạn tại thời điểm tạo.</CardDescription>
             </CardHeader>
             <CardContent className="pt-5">
               {policyError ? (
                 <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">{policyError}</p>
               ) : commercialPolicy ? (
-                <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                   <div className="rounded-xl border border-white/70 bg-white/60 p-4"><dt className="text-xs text-muted-foreground">Phiên bản</dt><dd className="mt-1 font-bold">{commercialPolicy.version}</dd></div>
                   <div className="rounded-xl border border-white/70 bg-white/60 p-4"><dt className="text-xs text-muted-foreground">Phí nền tảng</dt><dd className="mt-1 font-bold">{(commercialPolicy.platformFeePct * 100).toFixed(2)}%</dd></div>
                   <div className="rounded-xl border border-white/70 bg-white/60 p-4"><dt className="text-xs text-muted-foreground">Creator nhận</dt><dd className="mt-1 font-bold">{(commercialPolicy.revenueSharePct * 100).toFixed(2)}%</dd></div>
+                  <div className="rounded-xl border border-white/70 bg-white/60 p-4"><dt className="text-xs text-muted-foreground">Thời gian giữ doanh thu</dt><dd className="mt-1 font-bold">{commercialPolicy.earningHoldHours} giờ</dd></div>
+                  <div className="rounded-xl border border-white/70 bg-white/60 p-4"><dt className="text-xs text-muted-foreground">Giới hạn rút mỗi yêu cầu</dt><dd className="mt-1 font-bold">{commercialPolicy.payoutMinimum.toLocaleString('vi-VN')}đ – {commercialPolicy.payoutMaximum.toLocaleString('vi-VN')}đ</dd></div>
                   <div className="rounded-xl border border-white/70 bg-white/60 p-4"><dt className="text-xs text-muted-foreground">Hiệu lực từ</dt><dd className="mt-1 font-bold">{new Date(commercialPolicy.effectiveFrom).toLocaleString('vi-VN')}</dd></div>
                 </dl>
               ) : <p className="text-sm text-muted-foreground">Payment owner chưa trả về chính sách đang hoạt động.</p>}
+              <div className="mt-6 border-t border-white/60 pt-5">
+                <h3 className="text-sm font-bold">Tạo phiên bản chính sách mới</h3>
+                <p className="mt-1 text-xs text-muted-foreground">Tỷ lệ nền tảng được tính bằng phần còn lại. Không thay đổi snapshot của đơn đã tạo.</p>
+                <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  <Input aria-label="Phiên bản chính sách" value={policyDraft.version} onChange={(event) => setPolicyDraft((current) => ({ ...current, version: event.target.value }))} placeholder="Phiên bản" />
+                  <Input aria-label="Tỷ lệ Creator phần trăm" type="number" min="1" max="99.99" step="0.01" value={policyDraft.creatorSharePct} onChange={(event) => setPolicyDraft((current) => ({ ...current, creatorSharePct: Number(event.target.value) }))} />
+                  <Input aria-label="Thời gian giữ doanh thu theo giờ" type="number" min="0" max="8760" step="1" value={policyDraft.earningHoldHours} onChange={(event) => setPolicyDraft((current) => ({ ...current, earningHoldHours: Number(event.target.value) }))} />
+                  <Input aria-label="Số tiền rút tối thiểu" type="number" min="1" step="1" value={policyDraft.payoutMinimum} onChange={(event) => setPolicyDraft((current) => ({ ...current, payoutMinimum: Number(event.target.value) }))} />
+                  <Input aria-label="Số tiền rút tối đa" type="number" min="1" step="1" value={policyDraft.payoutMaximum} onChange={(event) => setPolicyDraft((current) => ({ ...current, payoutMaximum: Number(event.target.value) }))} />
+                  <Input aria-label="Lý do thay đổi chính sách" value={policyDraft.reason} onChange={(event) => setPolicyDraft((current) => ({ ...current, reason: event.target.value }))} placeholder="Lý do thay đổi (ít nhất 10 ký tự)" />
+                </div>
+                <div className="mt-4 flex justify-end">
+                  <Button type="button" disabled={policySaving} onClick={() => void saveCommercialPolicy()}>{policySaving ? 'Đang lưu...' : 'Lưu phiên bản chính sách'}</Button>
+                </div>
+              </div>
             </CardContent>
           </Card>
 

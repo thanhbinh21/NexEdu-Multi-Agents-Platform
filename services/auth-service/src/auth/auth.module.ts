@@ -8,6 +8,6 @@ import { CreatorAccessService } from './creator-access.service';
 @Module({
   controllers: [AuthController, CreatorAccessController, AdminCreatorAccessController],
   providers: [AuthService, EmailVerificationService, CreatorAccessService],
-  exports: [AuthService],
+  exports: [AuthService, CreatorAccessService],
 })
 export class AuthModule {}

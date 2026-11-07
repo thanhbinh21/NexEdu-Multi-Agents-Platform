@@ -7,9 +7,10 @@ import { CourseAttachmentAuthorizationService } from './course-attachment-author
 import { CompanionAttachmentService } from './companion-attachment.service.js';
 import { CompanionAttachmentAuthorizationService } from './companion-attachment-authorization.service.js';
 import { CompanionAttachmentController } from './companion-attachment.controller.js';
+import { MuxPlaybackService } from './mux-playback.service.js';
 
 @Module({
   controllers: [MediaController, UploadController, CompanionAttachmentController],
-  providers: [AuthGuard, InternalGuard, RolesGuard, LocalUploadRoutesGuard, CourseAttachmentAuthorizationService, CompanionAttachmentService, CompanionAttachmentAuthorizationService],
+  providers: [AuthGuard, InternalGuard, RolesGuard, LocalUploadRoutesGuard, CourseAttachmentAuthorizationService, CompanionAttachmentService, CompanionAttachmentAuthorizationService, MuxPlaybackService],
 })
 export class MediaModule {}

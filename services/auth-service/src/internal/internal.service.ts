@@ -1,6 +1,6 @@
 import { Injectable, HttpException, HttpStatus } from '@nestjs/common';
 import { logger } from '@lms/logger';
-import type { ApiResponse } from '@lms/types';
+import { notificationAudienceSchema, type ApiResponse } from '@lms/types';
 import { Prisma } from '../generated/prisma';
 import { PrismaService } from '../prisma/prisma.service';
 import { writeAuditLog } from '../lib/audit';
@@ -39,6 +39,24 @@ export class InternalService {
     return { success: true, code: 200, message: 'OK', data: user, trace_id: traceId } as ApiResponse<any>;
   }
 
+  async getNotificationAudience(audience: unknown, traceId: string) {
+    const parsed = notificationAudienceSchema.safeParse(audience);
+    if (!parsed.success) {
+      throw new HttpException({ success: false, code: 400, message: 'Notification audience is invalid', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.BAD_REQUEST);
+    }
+    const roles = parsed.data === 'ALL_USERS'
+      ? ['LEARNER', 'STUDENT', 'CREATOR']
+      : parsed.data === 'LEARNERS'
+        ? ['LEARNER', 'STUDENT']
+        : ['CREATOR'];
+    const users = await this.prisma.user.findMany({
+      where: { status: 'ACTIVE', role: { in: roles as any } },
+      orderBy: { id: 'asc' },
+      select: { id: true },
+    });
+    return { success: true, code: 200, message: 'Notification audience resolved', data: { userIds: users.map((user) => user.id) }, trace_id: traceId } as ApiResponse<{ userIds: string[] }>;
+  }
+
   async getAgentAccountEligibility(id: string, traceId: string) {
     const user = await this.prisma.user.findUnique({
       where: { id },
@@ -67,7 +85,7 @@ export class InternalService {
         HttpStatus.NOT_FOUND,
       );
     }
-    const [application, approvedApplication] = await Promise.all([
+    const [application, approvedApplication, approvedAccessRequest] = await Promise.all([
       this.prisma.instructorRequest.findFirst({
         where: { userId: id },
         orderBy: { createdAt: 'desc' },
@@ -77,6 +95,10 @@ export class InternalService {
         where: { userId: id, status: 'approved', requestType: 'APPLICATION' },
         select: { id: true },
       }),
+      this.prisma.creatorAccessRequest?.findUnique({
+        where: { userId: id },
+        select: { id: true, status: true },
+      }) ?? null,
     ]);
     const credential = this.prisma.creatorCredential
       ? await this.prisma.creatorCredential.findUnique({
@@ -91,13 +113,14 @@ export class InternalService {
       code: 200,
       message: 'OK',
       data: {
-        eligible: creatorRole && user.status === 'ACTIVE' && credentialStatus === 'ACTIVE' && (application?.status === 'approved' || Boolean(approvedApplication)),
+        eligible: creatorRole && user.status === 'ACTIVE' && credentialStatus === 'ACTIVE'
+          && (application?.status === 'approved' || Boolean(approvedApplication) || approvedAccessRequest?.status === 'APPROVED'),
         role: user.role,
         accountStatus: user.status,
         credentialStatus,
         credential,
-        applicationStatus: application?.status || 'not_submitted',
-        applicationId: application?.id || null,
+        applicationStatus: application?.status || (approvedAccessRequest?.status === 'APPROVED' ? 'approved' : 'not_submitted'),
+        applicationId: application?.id || approvedAccessRequest?.id || null,
         applicationType: application?.requestType || 'APPLICATION',
       },
       trace_id: traceId,
@@ -114,12 +137,20 @@ export class InternalService {
       WHERE u.role = 'CREATOR'
         AND u.status = 'ACTIVE'
         AND u.id NOT IN (${Prisma.join(NON_PUBLIC_TECHNICAL_CREATOR_IDS)})
-        AND EXISTS (
-          SELECT 1
-          FROM "instructor_requests" AS application
-          WHERE application."user_id" = u.id
-            AND application.status = 'approved'
-            AND application.request_type = 'APPLICATION'
+        AND (
+          EXISTS (
+            SELECT 1
+            FROM "instructor_requests" AS application
+            WHERE application."user_id" = u.id
+              AND application.status = 'approved'
+              AND application.request_type = 'APPLICATION'
+          )
+          OR EXISTS (
+            SELECT 1
+            FROM "creator_access_requests" AS access_request
+            WHERE access_request."user_id" = u.id
+              AND access_request.status = 'APPROVED'
+          )
         )
       ORDER BY u.id ASC
       LIMIT ${PUBLIC_CREATOR_LIMIT}

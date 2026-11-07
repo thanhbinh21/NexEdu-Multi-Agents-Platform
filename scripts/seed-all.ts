@@ -1652,7 +1652,7 @@ async function seedNotifications(params: {
     type: 'ENROLLMENT_CREATED',
     title: 'Ban da duoc ghi danh',
     body: 'Ban da duoc ghi danh vao khoa NodeJS Microservices.',
-    metadata: { courseTitle: 'NodeJS Microservices', route: '/dashboard/courses' },
+    metadata: { courseTitle: 'NodeJS Microservices', route: '/dashboard/creator-paths' },
     eventId: 'seed-student-enrollment-created',
     read: true,
   });
@@ -1861,7 +1861,7 @@ function printDemoSummary() {
   [
     '/courses',
     '/dashboard',
-    '/dashboard/courses',
+    '/dashboard/creator-paths',
     '/dashboard/orders',
     '/become-instructor',
     '/instructor',

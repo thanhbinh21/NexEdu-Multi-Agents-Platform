@@ -22,7 +22,7 @@ describe('production deploy runtime contract', () => {
   });
 
   it('keeps AI deployment opt-in, internal-only, and provider-off by default', () => {
-    const compose = fs.readFileSync(path.join(repositoryRoot, 'docker-compose.production.yml'), 'utf8');
+    const compose = fs.readFileSync(path.join(repositoryRoot, 'docker-compose.production.yml'), 'utf8').replace(/\r\n/g, '\n');
     const aiService = compose.match(/  ai-service:\n([\s\S]*?)(?=\n  [a-z][a-z0-9-]*:\n|\nnetworks:|$)/)?.[0] ?? '';
     const authService = compose.match(/  auth-service:\n([\s\S]*?)(?=\n  [a-z][a-z0-9-]*:\n|\nnetworks:|$)/)?.[0] ?? '';
     const courseService = compose.match(/  course-service:\n([\s\S]*?)(?=\n  [a-z][a-z0-9-]*:\n|\nnetworks:|$)/)?.[0] ?? '';

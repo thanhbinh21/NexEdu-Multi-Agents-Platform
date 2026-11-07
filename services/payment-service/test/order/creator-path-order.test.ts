@@ -157,7 +157,7 @@ describe('Creator Path server-priced checkout', () => {
     expect(paidResponse.status).toHaveBeenCalledWith(503);
     expect(paidResponse.json.mock.calls[0][0]).toMatchObject({
       success: false,
-      message: 'Creator Path purchases are temporarily disabled',
+      message: 'Thanh toán hiện chưa khả dụng. Hãy thử lại sau.',
     });
     expect(quoteCreate).not.toHaveBeenCalled();
 
@@ -210,7 +210,7 @@ describe('Creator Path server-priced checkout', () => {
     expect(response.status).toHaveBeenCalledWith(409);
     expect(response.json.mock.calls[0][0]).toMatchObject({
       success: false,
-      message: expect.stringContaining('changed'),
+      message: 'Báo giá hoặc trạng thái lộ trình vừa thay đổi. Hãy xem lại mức giá mới trước khi tiếp tục.',
       data: { quote: { amount: 250_000, pathRevision: 8, pathFingerprint: 'revised-published-fingerprint' } },
     });
     expect(orderCreate).not.toHaveBeenCalled();
@@ -229,7 +229,7 @@ describe('Creator Path server-priced checkout', () => {
     expect(response.status).toHaveBeenCalledWith(409);
     expect(response.json.mock.calls[0][0]).toMatchObject({
       success: false,
-      message: expect.stringContaining('expired'),
+      message: 'Báo giá hoặc trạng thái lộ trình vừa thay đổi. Hãy xem lại mức giá mới trước khi tiếp tục.',
       data: { quote: { amount: 200_000, expiresAt: expect.any(String) } },
     });
     expect(Date.parse(response.json.mock.calls[0][0].data.quote.expiresAt)).toBeGreaterThan(Date.now());
@@ -266,7 +266,7 @@ describe('Creator Path server-priced checkout', () => {
     expect(retryResponse.status).toHaveBeenCalledWith(200);
     expect(retryResponse.json.mock.calls[0][0]).toMatchObject({
       success: true,
-      message: 'Creator Path order already ready for payment',
+      message: 'Đơn lộ trình Creator đã sẵn sàng thanh toán.',
       data: { orderId: firstOrder.orderId, amount: 200_000, productType: 'CREATOR_PATH' },
     });
     expect(orderCreate).toHaveBeenCalledOnce();
@@ -284,7 +284,7 @@ describe('Creator Path server-priced checkout', () => {
     expect(response.status).toHaveBeenCalledWith(409);
     expect(response.json.mock.calls[0][0]).toMatchObject({
       success: false,
-      message: expect.stringContaining('pending'),
+      message: 'Trạng thái vừa thay đổi hoặc chưa đủ điều kiện. Hãy tải lại rồi thử lại.',
     });
     expect(orderCreate).not.toHaveBeenCalled();
   });
@@ -319,7 +319,7 @@ describe('Creator Path server-priced checkout', () => {
     expect(response.status).toHaveBeenCalledWith(409);
     expect(response.json.mock.calls[0][0]).toMatchObject({
       success: false,
-      message: expect.stringContaining('pending'),
+      message: 'Trạng thái vừa thay đổi hoặc chưa đủ điều kiện. Hãy tải lại rồi thử lại.',
     });
     expect(orderCreate).not.toHaveBeenCalled();
   });

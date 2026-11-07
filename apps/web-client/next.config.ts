@@ -20,6 +20,7 @@ const nextConfig: NextConfig = {
   },
   async redirects() {
     return [
+      { source: '/dashboard/courses', destination: '/dashboard/creator-paths', permanent: true },
       { source: '/dashboard/paths', destination: '/learning-packs', permanent: false },
       { source: '/dashboard/roadmaps', destination: '/roadmaps', permanent: false },
       { source: '/dashboard/my-roadmaps', destination: '/my-roadmaps', permanent: false },
@@ -31,7 +32,8 @@ const nextConfig: NextConfig = {
       { source: '/instructors/:path*', destination: '/creators/:path*', permanent: true },
       { source: '/admin/instructor-requests', destination: '/admin/creator-applications', permanent: true },
       { source: '/admin/instructor-requests/:path*', destination: '/admin/creator-applications/:path*', permanent: true },
-      { source: '/become-instructor', destination: '/creator/apply', permanent: true },
+      { source: '/creator/status', destination: '/contribute/status', permanent: true },
+      { source: '/become-instructor', destination: '/contribute', permanent: true },
     ];
   },
   experimental: {

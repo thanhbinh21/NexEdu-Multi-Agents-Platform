@@ -31,7 +31,8 @@ describe('ReconciliationService bounded scan', () => {
       order: {
         findMany: vi.fn().mockResolvedValue([{
           id: 'scanned-order', userId: 'student-1', productType: 'COURSE', courseId: 'course-1', courseVersionId: 'version-1', instructorId: 'creator-1',
-          amount: { toString: () => '1000' }, currency: 'VND', status: 'COMPLETED', paidAt: null, providerTransactionId: null,
+          amount: { toString: () => '1000', toNumber: () => 1000 }, revenueSharePct: { toNumber: () => 0.7 }, platformFeePct: { toNumber: () => 0.3 },
+          currency: 'VND', status: 'COMPLETED', paidAt: null, providerTransactionId: null,
         }, {
           id: 'outside-scan', userId: 'student-2', productType: 'COURSE', courseId: 'course-2', courseVersionId: 'version-2', instructorId: 'creator-2',
           amount: { toString: () => '1000' }, currency: 'VND', status: 'COMPLETED', paidAt: null, providerTransactionId: null,
@@ -44,6 +45,18 @@ describe('ReconciliationService bounded scan', () => {
           staleFindings.filter((finding) => where.OR?.some((entry) => entry.invariantType === finding.invariantType && entry.invariantKey.in.includes(finding.invariantKey)))),
         updateMany,
       },
+      instructorEarning: { findMany: vi.fn().mockResolvedValue([{
+        orderId: 'scanned-order',
+        instructorId: 'creator-1',
+        courseId: 'course-1',
+        creatorPathId: null,
+        grossAmount: { toNumber: () => 1000 },
+        platformFee: { toNumber: () => 300 },
+        netAmount: { toNumber: () => 700 },
+        revenueSharePct: { toNumber: () => 0.7 },
+        platformFeePct: { toNumber: () => 0.3 },
+        status: 'HELD',
+      }]) },
     };
     httpMock.fetchWithTimeout.mockImplementation(async (url: string) => {
       const items = String(url).includes('/internal/reconciliation/enrollments')

@@ -7,6 +7,7 @@ import type { ApiResponse } from '@lms/types';
 import { PrismaService } from '../prisma/prisma.service';
 import { writeAuditLog } from '../lib/audit';
 import { enqueueAuthNotificationIntent } from '../notification-outbox/notification-outbox';
+import { CreatorAccessService } from '../auth/creator-access.service';
 
 const EXTERNAL_EVIDENCE_PREFIX = 'EXTERNAL_REFERENCE:';
 const SENSITIVE_REFERENCE_QUERY_KEYS = new Set([
@@ -64,7 +65,7 @@ const createRequestSchema = z.object({
   courseTitle: z.string().trim().min(2, 'Tên khóa học dự kiến là bắt buộc').optional(),
   courseCategory: z.string().trim().min(2, 'Danh mục khóa học là bắt buộc').optional(),
   courseDescription: z.string().trim().min(10, 'Mô tả khóa học tối thiểu 10 ký tự').optional(),
-  email: z.string().email().optional(),
+  email: z.string().trim().toLowerCase().email().max(254).optional(),
   dateOfBirth: z.string().optional(),
   address: z.string().optional(),
   currentJob: z.string().optional(),
@@ -127,7 +128,10 @@ const listQuerySchema = z.object({
 
 @Injectable()
 export class InstructorRequestService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly creatorAccess: CreatorAccessService = new CreatorAccessService(prisma),
+  ) {}
 
   private async validateCreatorEvidenceFiles(mediaIds: string[], userId: string, traceId: string): Promise<void> {
     if (mediaIds.length === 0) return;
@@ -184,7 +188,7 @@ export class InstructorRequestService {
     });
     if (!valid) {
       throw new HttpException({
-        success: false, code: 400, message: 'Tệp CV hoặc chứng chỉ chưa tải xong hoặc không thuộc tài khoản Creator này.', data: null, trace_id: traceId,
+        success: false, code: 400, message: 'Tệp minh chứng chưa tải xong hoặc không thuộc tài khoản đang gửi hồ sơ.', data: null, trace_id: traceId,
       } satisfies ApiResponse<null>, HttpStatus.BAD_REQUEST);
     }
   }
@@ -194,22 +198,40 @@ export class InstructorRequestService {
     if (!parsed.success) {
       throw new HttpException({ success: false, code: 400, message: parsed.error.errors[0]?.message || 'Dữ liệu không hợp lệ', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.BAD_REQUEST);
     }
+    const v = parsed.data;
 
     const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { id: true, email: true, role: true, status: true } });
     if (!user) throw new HttpException({ success: false, code: 401, message: 'Không tìm thấy người dùng', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.UNAUTHORIZED);
-    if (user.role !== 'CREATOR' || (user.status && user.status !== 'ACTIVE')) {
+    const learnerApplicant = ['LEARNER', 'STUDENT'].includes(String(user.role).toUpperCase());
+    const supportedApplicant = user.role === 'CREATOR' || learnerApplicant;
+    if (!supportedApplicant || (user.status && user.status !== 'ACTIVE')) {
       const inactive = Boolean(user.status && user.status !== 'ACTIVE');
       const message = inactive
         ? 'Tài khoản hiện chưa hoạt động. Vui lòng khôi phục quyền truy cập trước khi gửi hồ sơ Creator.'
-        : 'Hồ sơ Creator chỉ dành cho tài khoản Creator mới. Tài khoản Learner hiện tại không thể chuyển đổi.';
+        : 'Tài khoản hiện tại chưa thể gửi hồ sơ Creator.';
       throw new HttpException({ success: false, code: inactive ? 400 : 403, message, data: null, trace_id: traceId } as ApiResponse<null>, inactive ? HttpStatus.BAD_REQUEST : HttpStatus.FORBIDDEN);
+    }
+    if (learnerApplicant && (v.submissionType !== 'APPLICATION' || !v.email || v.email === user.email.trim().toLowerCase())) {
+      throw new HttpException({
+        success: false, code: 400, message: 'Hãy gửi hồ sơ đăng ký bằng một email khác chưa được dùng cho tài khoản NexEdu.', data: null, trace_id: traceId,
+      } as ApiResponse<null>, HttpStatus.BAD_REQUEST);
+    }
+    const applicationEmail = learnerApplicant ? v.email! : user.email.trim().toLowerCase();
+    if (learnerApplicant) {
+      const existingEmailAccount = await this.prisma.user.findFirst({
+        where: { email: { equals: applicationEmail, mode: 'insensitive' } }, select: { id: true },
+      });
+      if (existingEmailAccount) {
+        throw new HttpException({
+          success: false, code: 409, message: 'Email này đã được sử dụng. Vui lòng dùng email khác.', data: null, trace_id: traceId,
+        } as ApiResponse<null>, HttpStatus.CONFLICT);
+      }
     }
 
     const existingPending = await this.prisma.instructorRequest.findFirst({ where: { userId, status: 'pending' } });
     if (existingPending) {
       throw new HttpException({ success: false, code: 409, message: 'Bạn đã có hồ sơ đang chờ duyệt', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.CONFLICT);
     }
-    const v = parsed.data;
     const existingApproved = await this.prisma.instructorRequest.findFirst({
       where: { userId, status: 'approved', requestType: 'APPLICATION' },
     });
@@ -234,7 +256,7 @@ export class InstructorRequestService {
     const request = await this.prisma.$transaction(async (tx) => {
         const created = await tx.instructorRequest.create({
           data: {
-            userId, requestType: v.submissionType, fullName: v.fullName, phone: v.phone, email: user.email,
+            userId, requestType: v.submissionType, fullName: v.fullName, phone: v.phone, email: applicationEmail,
             dateOfBirth: v.dateOfBirth ? new Date(v.dateOfBirth) : null,
             address: v.address || null, expertise: v.expertise,
             specialization: v.specialization || v.expertise,
@@ -295,14 +317,15 @@ export class InstructorRequestService {
         HttpStatus.NOT_FOUND,
       );
     }
-    if (user.role !== 'CREATOR') {
+    const supportedApplicant = user.role === 'CREATOR' || ['LEARNER', 'STUDENT'].includes(String(user.role).toUpperCase());
+    if (!supportedApplicant) {
       throw new HttpException(
-        { success: false, code: 403, message: 'Trạng thái hồ sơ này chỉ dành cho tài khoản Creator riêng.', data: null, trace_id: traceId } as ApiResponse<null>,
+        { success: false, code: 403, message: 'Tài khoản hiện tại chưa thể xem trạng thái hồ sơ Creator.', data: null, trace_id: traceId } as ApiResponse<null>,
         HttpStatus.FORBIDDEN,
       );
     }
 
-    const [request, approvedApplication, credential] = await Promise.all([
+    const [request, approvedApplication, credential, approvedAccessRequest] = await Promise.all([
       this.prisma.instructorRequest.findFirst({ where: { userId }, orderBy: { createdAt: 'desc' } }),
       this.prisma.instructorRequest.findFirst({
         where: { userId, status: 'approved', requestType: 'APPLICATION' },
@@ -312,16 +335,21 @@ export class InstructorRequestService {
         where: { userId },
         select: { id: true, status: true, version: true, policyVersion: true, reason: true, effectiveAt: true, appealStatus: true },
       }),
+      this.prisma.creatorAccessRequest?.findUnique({
+        where: { userId },
+        select: { id: true, status: true },
+      }) ?? null,
     ]);
     const credentialStatus = credential?.status ?? 'REVOKED';
     const eligibility = {
-      eligible: user.status === 'ACTIVE' && credentialStatus === 'ACTIVE' && Boolean(approvedApplication),
+      eligible: user.role === 'CREATOR' && user.status === 'ACTIVE' && credentialStatus === 'ACTIVE'
+        && (Boolean(approvedApplication) || approvedAccessRequest?.status === 'APPROVED'),
       role: user.role,
       accountStatus: user.status,
       credentialStatus,
       credential,
-      applicationStatus: request?.status || 'not_submitted',
-      applicationId: request?.id || null,
+      applicationStatus: request?.status || (approvedAccessRequest?.status === 'APPROVED' ? 'approved' : 'not_submitted'),
+      applicationId: request?.id || approvedAccessRequest?.id || null,
       applicationType: request?.requestType || 'APPLICATION',
     };
     return { success: true, code: 200, message: 'OK', data: { request, eligibility }, trace_id: traceId } as ApiResponse<any>;
@@ -354,14 +382,18 @@ export class InstructorRequestService {
   async getById(id: string, traceId: string) {
     const request = await this.prisma.instructorRequest.findUnique({ where: { id } });
     if (!request) throw new HttpException({ success: false, code: 404, message: 'Không tìm thấy đơn đăng ký', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.NOT_FOUND);
-    const applicant = await this.prisma.user.findUnique({ where: { id: request.userId }, select: { role: true } });
-    return { success: true, code: 200, message: 'OK', data: { ...request, applicantRole: applicant?.role ?? null }, trace_id: traceId } as ApiResponse<any>;
+    const applicant = await this.prisma.user.findUnique({ where: { id: request.userId }, select: { role: true, email: true } });
+    return { success: true, code: 200, message: 'OK', data: { ...request, applicantRole: applicant?.role ?? null, applicantEmail: applicant?.email ?? null }, trace_id: traceId } as ApiResponse<any>;
   }
 
   async approve(id: string, _body: any, adminId: string, traceId: string) {
     const found = await this.prisma.instructorRequest.findUnique({ where: { id } });
     if (!found) throw new HttpException({ success: false, code: 404, message: 'Không tìm thấy đơn đăng ký', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.NOT_FOUND);
     if (found.status !== 'pending') throw new HttpException({ success: false, code: 400, message: 'Đơn này đã được xử lý', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.BAD_REQUEST);
+    const applicant = await this.prisma.user.findUnique({ where: { id: found.userId }, select: { role: true } });
+    if (['LEARNER', 'STUDENT'].includes(String(applicant?.role || '').toUpperCase())) {
+      return this.creatorAccess.approveLearnerApplication(id, adminId, traceId);
+    }
 
     const request = await this.prisma.$transaction(async (tx) => {
         const applicant = await tx.user.findUnique({ where: { id: found.userId }, select: { role: true, status: true } });
@@ -388,7 +420,7 @@ export class InstructorRequestService {
           recipientUserId: found.userId, recipientRole: 'CREATOR', type: 'CREATOR_CREDENTIAL',
           title: isEvidenceUpdate ? 'Cập nhật hồ sơ Creator đã được xử lý' : 'Hồ sơ Creator đã được duyệt',
           body: isEvidenceUpdate ? 'Admin đã xử lý yêu cầu cập nhật hồ sơ. Quyền publish hiện tại của bạn không đổi; thao tác này không phải chứng nhận chuyên môn độc lập.' : 'Bạn có thể vào Creator Studio để đóng góp nội dung và publish. Việc duyệt hồ sơ không xác nhận mọi nội dung bạn gửi.',
-          eventId: `creator-application-approved:${updated.id}`, metadata: { requestId: updated.id, route: '/creator/status' },
+          eventId: `creator-application-approved:${updated.id}`, metadata: { requestId: updated.id, route: '/contribute/status' },
           sourceResourceType: 'CREATOR_APPLICATION', sourceResourceId: updated.id, traceId,
         });
         return updated;
@@ -419,13 +451,15 @@ export class InstructorRequestService {
         if (transition.count !== 1) throw new HttpException({ success: false, code: 409, message: 'Hồ sơ đã được Admin khác xử lý', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.CONFLICT);
         const updated = await tx.instructorRequest.findUnique({ where: { id } });
         if (!updated) throw new HttpException({ success: false, code: 404, message: 'Không tìm thấy hồ sơ Creator', data: null, trace_id: traceId }, HttpStatus.NOT_FOUND);
+        const applicant = await tx.user.findUnique({ where: { id: found.userId }, select: { role: true } });
+        const isLearnerApplicant = ['LEARNER', 'STUDENT'].includes(String(applicant?.role || '').toUpperCase());
         const isEvidenceUpdate = found.requestType === 'EVIDENCE_UPDATE';
         await writeAuditLog({ actorId: adminId, actorRole: 'ADMIN', action: isEvidenceUpdate ? 'CREATOR_PROFESSIONAL_EVIDENCE_UPDATE_REJECTED' : 'CREATOR_APPLICATION_REJECTED', resourceType: 'CREATOR_APPLICATION', resourceId: id, targetLabel: found.fullName, payload: { userId: found.userId, reason: parsed.data.reason }, traceId }, tx);
         await enqueueAuthNotificationIntent(tx, {
-          recipientUserId: found.userId, recipientRole: 'CREATOR', type: 'CREATOR_CREDENTIAL',
+          recipientUserId: found.userId, recipientRole: applicant?.role || 'CREATOR', type: 'CREATOR_CREDENTIAL',
           title: isEvidenceUpdate ? 'Bằng chứng chuyên môn cần cập nhật' : 'Hồ sơ Creator cần cập nhật',
           body: isEvidenceUpdate ? `${parsed.data.reason} Hồ sơ chuyên môn đã được duyệt trước đó và quyền publish được giữ nguyên.` : parsed.data.reason,
-          eventId: `instructor-request-rejected:${updated.id}`, metadata: { requestId: updated.id, reason: parsed.data.reason, route: '/creator/status' },
+          eventId: `instructor-request-rejected:${updated.id}`, metadata: { requestId: updated.id, reason: parsed.data.reason, route: isLearnerApplicant ? '/contribute' : '/contribute/status' },
           sourceResourceType: 'CREATOR_APPLICATION', sourceResourceId: updated.id, traceId,
         });
         return updated;

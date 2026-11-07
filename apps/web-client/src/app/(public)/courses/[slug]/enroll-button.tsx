@@ -17,6 +17,7 @@ import { getEnrollmentStatusAction } from '@/app/actions/learning';
 import { createOrderAction, type OrderDto, type PaymentInfo } from '@/app/actions/payment';
 import { Loader2, ShoppingCart, Star, MessageSquare, Filter } from 'lucide-react';
 import { useAppSelector } from '@/lib/redux/hooks';
+import { safeCreatorActionError } from '@/lib/creator/safe-action-error';
 import { scheduleTask } from '@/lib/schedule-task';
 import { normalizeReturnIntent, withNestedReturnIntent, withReturnIntent } from '@/lib/return-intent';
 import { PaymentStatusPanel } from '@/components/payment/PaymentStatusPanel';
@@ -80,7 +81,17 @@ export function EnrollButton({ courseId, courseSlug, courseTitle, isEnrolled, is
     return () => window.cancelAnimationFrame(frame);
   }, [courseId, isEnrolled, resourceLabel, searchParams]);
 
-  function openLearningContent() {
+  function openLearningContent(target?: Window | null) {
+    if (resourceLabel === 'Content') {
+      const learningTab = target ?? window.open(learnHref, '_blank');
+      if (!learningTab) {
+        setErrorStr('Không mở được trang học. Hãy cho phép mở tab mới rồi thử lại.');
+        return;
+      }
+      learningTab.opener = null;
+      learningTab.location.replace(learnHref);
+      return;
+    }
     router.push(learnHref);
   }
 
@@ -99,28 +110,48 @@ export function EnrollButton({ courseId, courseSlug, courseTitle, isEnrolled, is
     setErrorStr('');
 
     if (isFree) {
+      const learningTab = resourceLabel === 'Content' ? window.open('about:blank', '_blank') : null;
+      if (resourceLabel === 'Content' && !learningTab) {
+        setIsLoading(false);
+        setErrorStr('Không mở được trang học. Hãy cho phép mở tab mới rồi thử lại.');
+        return;
+      }
+      if (learningTab) learningTab.opener = null;
       // Khoa hoc free: goi thang learning-service enroll.
-      const result = await enrollCourseAction(courseId);
+      let result: Awaited<ReturnType<typeof enrollCourseAction>>;
+      try {
+        result = await enrollCourseAction(courseId);
+      } catch {
+        learningTab?.close();
+        setIsLoading(false);
+        setErrorStr('Chưa thể ghi danh lúc này. Vui lòng thử lại.');
+        return;
+      }
       setIsLoading(false);
 
       if (result.success) {
-        openLearningContent();
+        openLearningContent(learningTab);
       } else if (result.code === 401) {
+        learningTab?.close();
         setErrorStr('Vui lòng đăng nhập để ghi danh!');
         setTimeout(() => router.push(withReturnIntent('/login', loginReturnTo)), 1500);
       } else if (result.code === 409) {
         const currentAccess = await getEnrollmentStatusAction(courseId).catch(() => null);
         if (!currentAccess?.success || !currentAccess.data) {
+          learningTab?.close();
           setErrorStr('Không thể xác minh quyền học. Hãy kiểm tra lại trước khi ghi danh.');
         } else if (currentAccess.data.status === 'ACTIVE') {
-          openLearningContent();
+          openLearningContent(learningTab);
         } else if (currentAccess.data.status === 'REVOKED') {
+          learningTab?.close();
           setErrorStr('Quyền học đã bị thu hồi. Ghi danh hoặc thanh toán lại không tự khôi phục quyền truy cập.');
         } else {
-          setErrorStr(result.message || `Không thể ghi danh ${resourceLabel} lúc này.`);
+          learningTab?.close();
+          setErrorStr(safeCreatorActionError(result.code, `Không thể ghi danh ${resourceLabel} lúc này.`));
         }
       } else {
-        setErrorStr(result.message || 'Có lỗi xảy ra');
+        learningTab?.close();
+        setErrorStr(safeCreatorActionError(result.code, 'Không thể ghi danh lúc này. Hãy thử lại sau.'));
       }
       return;
     }
@@ -148,14 +179,9 @@ export function EnrollButton({ courseId, courseSlug, courseTitle, isEnrolled, is
           setErrorStr('Quyền học đã bị thu hồi. Ghi danh hoặc thanh toán lại không tự khôi phục quyền truy cập.');
           return;
         }
-        const detail = orderRes.message?.toLowerCase() ?? '';
-        setErrorStr(detail.includes('already purchased')
-          ? 'Đơn hàng đã thanh toán nhưng quyền học chưa được xác nhận. Hãy kiểm tra trạng thái đơn hàng.'
-            : detail.includes('active published version')
-            ? `${resourceLabel === 'Content' ? 'Content' : 'Khóa học'} chưa có phiên bản đang công bố để tạo đơn. Vui lòng thử lại sau.`
-          : orderRes.message || `Không thể tạo đơn cho ${resourceLabel} này.`);
+        setErrorStr(safeCreatorActionError(orderRes.code, `Không thể tạo đơn cho ${resourceLabel} này.`));
       } else {
-        setErrorStr(orderRes.message || 'Không thể tạo đơn hàng');
+        setErrorStr(safeCreatorActionError(orderRes.code, 'Không thể tạo đơn hàng. Hãy thử lại sau.'));
       }
       return;
     }
@@ -164,7 +190,9 @@ export function EnrollButton({ courseId, courseSlug, courseTitle, isEnrolled, is
   };
 
   if (isEnrolled) {
-    return <Button id={resourceLabel === 'Content' ? `creator-content-learn-${courseId}` : undefined} className="w-full" onClick={openLearningContent}>Vào học ngay</Button>;
+    return resourceLabel === 'Content'
+      ? <Button asChild id={`creator-content-learn-${courseId}`} className="w-full"><a href={learnHref} target="_blank" rel="noreferrer">Vào học ngay</a></Button>
+      : <Button className="w-full" onClick={() => openLearningContent()}>Vào học ngay</Button>;
   }
 
   if (isAccessRevoked) {
@@ -216,6 +244,7 @@ export function EnrollButton({ courseId, courseSlug, courseTitle, isEnrolled, is
           orderStatus={pendingOrder.status}
           expiresAt={pendingOrder.expiresAt}
           learnHref={learnHref}
+          learnTarget={resourceLabel === 'Content' ? '_blank' : undefined}
           triggerLabel={pendingOrder.status === 'COMPLETED' ? 'Kiểm tra quyền học đã thanh toán' : 'Mua'}
         />
       ) : (
@@ -236,6 +265,7 @@ export function EnrollButton({ courseId, courseSlug, courseTitle, isEnrolled, is
           currency={payment.paymentInfo.currency}
           initialPaymentInfo={payment.paymentInfo}
           learnHref={learnHref}
+          learnTarget={resourceLabel === 'Content' ? '_blank' : undefined}
         />
       )}
       {errorStr && <p className="text-xs text-red-500 font-semibold">{errorStr}</p>}

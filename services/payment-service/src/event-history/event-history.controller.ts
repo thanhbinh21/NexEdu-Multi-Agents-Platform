@@ -120,7 +120,7 @@ export class EventHistoryController {
 
       return res.status(200).json(response);
     } catch (err) {
-      logger.error({ err, orderId }, 'getOrderEventHistory error');
+      logger.error({ errorCode: 'ORDER_EVENT_HISTORY_UNAVAILABLE', traceId }, 'Order event history unavailable');
       return apiError(res, 500, 'Internal server error', traceId);
     }
   }

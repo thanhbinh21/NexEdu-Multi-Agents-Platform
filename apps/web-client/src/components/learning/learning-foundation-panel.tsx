@@ -390,7 +390,7 @@ export function LearningFoundationPanel({ userId, goalId, refreshKey = 0, compac
       {journey.catalogNotice && <p role="status" className="text-xs text-amber-800">{journey.catalogNotice}</p>}
       <div className="border-t border-border pt-3">
         <h3 className="text-sm font-semibold text-slate-700">Nội dung &amp; lịch sử</h3>
-        <div className="mt-2 flex flex-wrap gap-x-4 gap-y-2 text-sm"><Link href="/dashboard/courses" className="font-medium text-primary underline">Khóa học của tôi</Link><Link href="/dashboard/activity" className="font-medium text-primary underline">Lịch sử hoạt động</Link></div>
+        <div className="mt-2 flex flex-wrap gap-x-4 gap-y-2 text-sm"><Link href="/dashboard/creator-paths" className="font-medium text-primary underline">Lộ trình Creator của tôi</Link><Link href="/dashboard/activity" className="font-medium text-primary underline">Lịch sử hoạt động</Link></div>
       </div>
     </section>;
 
@@ -413,7 +413,7 @@ export function LearningFoundationPanel({ userId, goalId, refreshKey = 0, compac
       <h2 id="next-action-title" className="text-lg font-semibold">Lộ trình đã lưu trước đây</h2>
       <p className="text-sm leading-relaxed">{copy}</p>
       <div className="flex flex-wrap gap-2">{legacyUnitHref && <Button asChild><Link href={legacyUnitHref}>Tiếp tục phần đang học</Link></Button>}<Button asChild variant="outline"><Link href="/my-roadmaps">Lộ trình của tôi</Link></Button></div>
-      <div className="border-t border-border pt-3"><h3 className="text-sm font-semibold text-slate-700">Nội dung &amp; lịch sử</h3><div className="mt-2 flex flex-wrap gap-x-4 gap-y-2 text-sm"><Link href="/dashboard/courses" className="font-medium text-primary underline">Khóa học của tôi</Link><Link href="/dashboard/activity" className="font-medium text-primary underline">Lịch sử hoạt động</Link></div></div>
+      <div className="border-t border-border pt-3"><h3 className="text-sm font-semibold text-slate-700">Nội dung &amp; lịch sử</h3><div className="mt-2 flex flex-wrap gap-x-4 gap-y-2 text-sm"><Link href="/dashboard/creator-paths" className="font-medium text-primary underline">Lộ trình Creator của tôi</Link><Link href="/dashboard/activity" className="font-medium text-primary underline">Lịch sử hoạt động</Link></div></div>
     </section>;
     return <Card className="glass-panel rounded-2xl border-white/70 shadow-xs">
       <CardHeader><CardTitle className="text-lg">{journey.mode === 'GUIDED_GOAL' ? 'Lộ trình đã lưu trước đây' : 'Bắt đầu với lộ trình'}</CardTitle><CardDescription>{copy}</CardDescription></CardHeader>
@@ -430,7 +430,7 @@ export function LearningFoundationPanel({ userId, goalId, refreshKey = 0, compac
         : <Button asChild><Link href={journey.status === 'READY' ? '/dashboard/activity' : '/roadmaps'}>{journey.status === 'READY' ? 'Xem lộ trình và hoạt động' : 'Tìm roadmap phù hợp'}</Link></Button>}
       <p className="text-sm text-muted-foreground">Tự luyện ghi nhận quá trình học; không tự xác nhận thành thạo.</p>
     </>}
-    <div className="border-t border-border pt-3"><h3 className="text-sm font-semibold text-slate-700">Nội dung &amp; lịch sử</h3><div className="mt-2 flex flex-wrap gap-x-4 gap-y-2 text-sm"><Link href="/dashboard/courses" className="font-medium text-primary underline">Khóa học của tôi</Link><Link href="/dashboard/activity" className="font-medium text-primary underline">Lịch sử hoạt động</Link></div></div>
+    <div className="border-t border-border pt-3"><h3 className="text-sm font-semibold text-slate-700">Nội dung &amp; lịch sử</h3><div className="mt-2 flex flex-wrap gap-x-4 gap-y-2 text-sm"><Link href="/dashboard/creator-paths" className="font-medium text-primary underline">Lộ trình Creator của tôi</Link><Link href="/dashboard/activity" className="font-medium text-primary underline">Lịch sử hoạt động</Link></div></div>
   </section>;
 
   return (

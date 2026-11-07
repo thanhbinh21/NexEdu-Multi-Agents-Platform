@@ -2,6 +2,7 @@
 
 import { revalidatePath, revalidateTag } from 'next/cache';
 import { callApi, type ApiResponse } from '@/lib/server/api-client';
+import { safeCreatorActionError } from '@/lib/creator/safe-action-error';
 import type {
   BecomeInstructorInput,
   CreatorEligibilityDto,
@@ -27,8 +28,8 @@ import type {
   TranscriptDto,
 } from './types';
 
-export async function createInstructorRequestAction(data: BecomeInstructorInput, expectedUserId?: string): Promise<{ success: boolean; message: string }> {
-  const result = await callApi<unknown>(
+export async function createInstructorRequestAction(data: BecomeInstructorInput, expectedUserId?: string): Promise<{ success: boolean; message: string; code?: number; request?: InstructorRequestDto | null }> {
+  const result = await callApi<InstructorRequestDto>(
     '/auth/creator/application',
     {
       method: 'POST',
@@ -41,11 +42,15 @@ export async function createInstructorRequestAction(data: BecomeInstructorInput,
 
   return {
     success: result.success,
-    message:
-      result.message ||
-      (result.success
-        ? 'Đã gửi hồ sơ thành công. Admin sẽ xem xét trong thời gian sớm nhất.'
-        : 'Không thể gửi hồ sơ ứng tuyển Creator.'),
+    code: result.code,
+    message: result.success
+      ? result.message || 'Đã gửi hồ sơ thành công. Admin sẽ xem xét trong thời gian sớm nhất.'
+      : result.code === 400
+        ? 'Hãy kiểm tra email và các mục được đánh dấu rồi thử gửi lại.'
+        : result.code === 409
+          ? 'Email Creator đã được dùng hoặc hồ sơ đang được xử lý. Hãy chọn email khác hoặc kiểm tra trạng thái hồ sơ.'
+          : safeCreatorActionError(result.code, 'Chưa thể gửi hồ sơ ứng tuyển Creator. Hãy thử lại.'),
+    request: result.success && result.data ? result.data : null,
   };
 }
 
@@ -85,7 +90,7 @@ export async function getMyPendingInstructorRequestAction(expectedUserId?: strin
     success: result.success && validSnapshot,
     message: result.success && !validSnapshot
       ? 'Không thể xác nhận trạng thái Creator hiện tại. Hãy thử tải lại.'
-      : result.message,
+      : result.success ? result.message : safeCreatorActionError(result.code, 'Không thể tải trạng thái hồ sơ. Hãy thử lại.'),
     request: result.success && validSnapshot && result.data ? result.data.request : null,
     eligibility: validSnapshot ? eligibility : null,
   };

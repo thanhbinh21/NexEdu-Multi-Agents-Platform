@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { scheduleTask } from '@/lib/schedule-task';
-import { Headphones, Search, Send } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Headphones, Search, Send } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { PageHeader } from '@/components/ui/page-header';
 import { Button } from '@/components/ui/button';
@@ -29,7 +29,6 @@ import { useAppSelector } from '@/lib/redux/hooks';
 const STATUS_LABEL: Record<SupportTicketStatus, string> = {
   OPEN: 'Mới',
   IN_PROGRESS: 'Đang xử lý',
-  RESOLVED: 'Đã giải quyết',
   CLOSED: 'Đã đóng',
 };
 
@@ -40,6 +39,7 @@ const CATEGORY_LABEL: Record<SupportTicketCategory, string> = {
   SYSTEM: 'Lỗi hệ thống',
   OTHER: 'Khác',
 };
+const ROLE_LABEL = { LEARNER: 'Học viên', CREATOR: 'Creator' } as const;
 
 type AdminReplyCommand = { commandId: string; actorId: string; message: string };
 
@@ -60,9 +60,12 @@ export default function AdminSupportPage() {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('');
-  const listQuery = JSON.stringify([statusFilter, categoryFilter, search]);
+  const [roleFilter, setRoleFilter] = useState('');
+  const [page, setPage] = useState(1);
+  const [pagination, setPagination] = useState({ page: 1, limit: 20, total: 0, totalPages: 0 });
+  const listQuery = JSON.stringify([statusFilter, categoryFilter, roleFilter, search, page]);
   const currentListQuery = useRef(listQuery);
-  const currentFilters = useRef({ statusFilter, categoryFilter, search });
+  const currentFilters = useRef({ statusFilter, categoryFilter, roleFilter, search, page });
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [caseReason, setCaseReason] = useState('');
   const [caseBusy, setCaseBusy] = useState(false);
@@ -100,7 +103,7 @@ export default function AdminSupportPage() {
 
   useLayoutEffect(() => {
     currentListQuery.current = listQuery;
-    currentFilters.current = { statusFilter, categoryFilter, search };
+    currentFilters.current = { statusFilter, categoryFilter, roleFilter, search, page };
   }, [listQuery, statusFilter, categoryFilter, search]);
 
   const loadTickets = useCallback(async () => {
@@ -115,23 +118,26 @@ export default function AdminSupportPage() {
     setLoading(true);
     try {
     const result = await getAdminSupportTicketsAction({
-      page: 1,
-      limit: 100,
+      page: filters.page,
+      limit: 20,
       status: filters.statusFilter ? filters.statusFilter as SupportTicketStatus : undefined,
       category: filters.categoryFilter ? filters.categoryFilter as SupportTicketCategory : undefined,
+      role: filters.roleFilter ? filters.roleFilter as 'LEARNER' | 'CREATOR' : undefined,
       search: filters.search || undefined,
     });
     if (!isCurrent()) return;
     if (result.success && result.data) {
       const data = result.data;
+      setPagination(data.pagination);
       let items = data.items;
       if (ticketRequestNow.kind === 'ticket' && !items.some((ticket) => ticket.id === ticketRequestNow.id)) {
         for (let page = 2; page <= data.pagination.totalPages; page += 1) {
           const pageResult = await getAdminSupportTicketsAction({
             page,
-            limit: 100,
+            limit: 20,
             status: filters.statusFilter ? filters.statusFilter as SupportTicketStatus : undefined,
             category: filters.categoryFilter ? filters.categoryFilter as SupportTicketCategory : undefined,
+            role: filters.roleFilter ? filters.roleFilter as 'LEARNER' | 'CREATOR' : undefined,
             search: filters.search || undefined,
           });
           if (!isCurrent()) return;
@@ -152,7 +158,7 @@ export default function AdminSupportPage() {
         return items.some((ticket) => ticket.id === current) ? current : items[0]?.id || '';
       });
       if (ticketRequestNow.kind === 'invalid' || (ticketRequestNow.kind === 'ticket' && !items.some((ticket) => ticket.id === ticketRequestNow.id))) {
-        setMessage({ type: 'error', text: 'Ticket not found or unavailable for the current filters.' });
+        setMessage({ type: 'error', text: 'Không tìm thấy yêu cầu hoặc yêu cầu không có trong bộ lọc hiện tại.' });
       } else {
         setMessage(null);
       }
@@ -169,12 +175,21 @@ export default function AdminSupportPage() {
   useEffect(() => {
     const cancel = scheduleTask(() => void loadTickets());
     return () => { loadVersion.current += 1; cancel(); };
-  }, [loadTickets, statusFilter, categoryFilter, requestedTicketQuery]);
+  }, [loadTickets, statusFilter, categoryFilter, roleFilter, page, requestedTicketQuery]);
+
+  function applySearch() {
+    const nextFilters = { statusFilter, categoryFilter, roleFilter, search, page: 1 };
+    currentFilters.current = nextFilters;
+    currentListQuery.current = JSON.stringify([statusFilter, categoryFilter, roleFilter, search, 1]);
+    setPage(1);
+    void loadTickets();
+  }
 
   const selectedTicket = useMemo(
     () => tickets.find((ticket) => ticket.id === selectedId) || (selectedId ? null : tickets[0] || null),
     [selectedId, tickets],
   );
+  const hasAdminReply = selectedTicket?.replies.some((reply) => reply.authorRole === 'ADMIN') ?? false;
 
   const contributionContext = selectedTicket?.caseEvents?.find((event) => event.eventType === 'CASE_CREATED')?.metadata?.contributionContext;
   const contributionEvidence = selectedTicket?.caseEvents?.slice().reverse().find((event) => event.metadata?.contributionEvidence)?.metadata?.contributionEvidence;
@@ -409,13 +424,13 @@ export default function AdminSupportPage() {
       <Card className="glass-panel rounded-2xl border-white/70">
         <CardHeader className="border-b border-white/50 pb-4">
           <CardTitle className="text-base font-bold text-foreground">Danh sách yêu cầu</CardTitle>
-          <CardDescription className="text-xs text-muted-foreground">Lọc theo trạng thái, nhóm vấn đề hoặc từ khóa tìm kiếm.</CardDescription>
-          <div className="mt-4 grid gap-3 lg:grid-cols-[1fr_180px_180px_auto]">
+          <CardDescription className="text-xs text-muted-foreground">Lọc theo trạng thái, nhóm vấn đề, vai trò người gửi hoặc từ khóa.</CardDescription>
+          <div className="mt-4 grid gap-3 lg:grid-cols-[1fr_150px_160px_150px_auto]">
             <div className="relative">
               <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input value={search} onChange={(event) => {
                 const nextSearch = event.target.value;
-                currentListQuery.current = JSON.stringify([statusFilter, categoryFilter, nextSearch]);
+                currentListQuery.current = JSON.stringify([statusFilter, categoryFilter, roleFilter, nextSearch, 1]);
                 setSearch(nextSearch);
               }} placeholder="Tìm theo tiêu đề hoặc mô tả..." className="h-10 rounded-xl pl-9" />
             </div>
@@ -424,7 +439,8 @@ export default function AdminSupportPage() {
               value={statusFilter}
               onChange={(event) => {
                 const nextStatus = event.target.value;
-                currentListQuery.current = JSON.stringify([nextStatus, categoryFilter, search]);
+                currentListQuery.current = JSON.stringify([nextStatus, categoryFilter, roleFilter, search, 1]);
+                setPage(1);
                 setStatusFilter(nextStatus);
               }}
               options={[
@@ -437,7 +453,8 @@ export default function AdminSupportPage() {
               value={categoryFilter}
               onChange={(event) => {
                 const nextCategory = event.target.value;
-                currentListQuery.current = JSON.stringify([statusFilter, nextCategory, search]);
+                currentListQuery.current = JSON.stringify([statusFilter, nextCategory, roleFilter, search, 1]);
+                setPage(1);
                 setCategoryFilter(nextCategory);
               }}
               options={[
@@ -445,7 +462,21 @@ export default function AdminSupportPage() {
                 ...Object.entries(CATEGORY_LABEL).map(([val, lab]) => ({ label: lab, value: val })),
               ]}
             />
-            <Button variant="outline" className="rounded-xl font-semibold bg-white/70 shadow-xs" onClick={loadTickets}>Tìm kiếm</Button>
+            <Select
+              aria-label="Lọc theo vai trò người gửi"
+              value={roleFilter}
+              onChange={(event) => {
+                const nextRole = event.target.value;
+                currentListQuery.current = JSON.stringify([statusFilter, categoryFilter, nextRole, search, 1]);
+                setPage(1);
+                setRoleFilter(nextRole);
+              }}
+              options={[
+                { label: 'Mọi vai trò', value: '' },
+                ...Object.entries(ROLE_LABEL).map(([value, label]) => ({ value, label })),
+              ]}
+            />
+            <Button variant="outline" className="rounded-xl font-semibold bg-white/70 shadow-xs" onClick={applySearch}>Tìm kiếm</Button>
           </div>
         </CardHeader>
         <CardContent className="pt-5">
@@ -458,6 +489,7 @@ export default function AdminSupportPage() {
               description="Hiện tại không có ticket hỗ trợ nào phù hợp với bộ lọc."
             />
           ) : (
+            <>
             <div className="grid gap-6 xl:grid-cols-[380px_1fr]">
               <div className="space-y-2">
                 {tickets.map((ticket) => (
@@ -476,7 +508,7 @@ export default function AdminSupportPage() {
                       <StatusBadge status={ticket.status} size="sm" />
                     </div>
                     <p className="mt-2 text-[11px] text-muted-foreground">
-                      {ticket.userName || ticket.userEmail || ticket.userId.slice(0, 8)} · {CATEGORY_LABEL[ticket.category]}
+                      {ROLE_LABEL[ticket.userRole as keyof typeof ROLE_LABEL] || 'Người dùng'} · {ticket.userName || ticket.userEmail || ticket.userId.slice(0, 8)} · {CATEGORY_LABEL[ticket.category]}
                     </p>
                   </button>
                 ))}
@@ -488,22 +520,30 @@ export default function AdminSupportPage() {
                     <div>
                       <h2 className="text-base font-bold text-foreground">{selectedTicket.subject}</h2>
                       <p className="mt-1 text-xs text-muted-foreground">
-                        {selectedTicket.userName || selectedTicket.userEmail || selectedTicket.userId} · {CATEGORY_LABEL[selectedTicket.category]} · {new Date(selectedTicket.createdAt).toLocaleString('vi-VN')}
+                        {ROLE_LABEL[selectedTicket.userRole as keyof typeof ROLE_LABEL] || 'Người dùng'} · {selectedTicket.userName || selectedTicket.userEmail || selectedTicket.userId} · {CATEGORY_LABEL[selectedTicket.category]} · {new Date(selectedTicket.createdAt).toLocaleString('vi-VN')}
                       </p>
                     </div>
-                    <div className="flex flex-wrap gap-2">
-                      {(['IN_PROGRESS', 'RESOLVED', 'CLOSED'] as const).map((status) => (
-                        <Button
-                          key={status}
-                          size="sm"
-                          variant={selectedTicket.status === status ? 'default' : 'outline'}
-                          className="rounded-xl text-xs font-semibold shadow-xs"
-                          onClick={() => updateTicket(status)}
-                          disabled={caseBusy || reconciliationTicketId === selectedTicket.id || Boolean(contributionContext && (selectedTicket.caseVersion === undefined || (status !== 'IN_PROGRESS' && caseReason.trim().length < 5)))}
-                        >
-                          {STATUS_LABEL[status]}
-                        </Button>
-                      ))}
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap gap-2">
+                        {(['IN_PROGRESS', 'CLOSED'] as const).map((status) => (
+                          <Button
+                            key={status}
+                            size="sm"
+                            variant={selectedTicket.status === status ? 'default' : 'outline'}
+                            className="rounded-xl text-xs font-semibold shadow-xs"
+                            onClick={() => updateTicket(status)}
+                            aria-describedby={status === 'CLOSED' && !hasAdminReply ? 'support-close-requirement' : undefined}
+                            disabled={caseBusy || reconciliationTicketId === selectedTicket.id || (status === 'CLOSED' && !hasAdminReply) || Boolean(contributionContext && (selectedTicket.caseVersion === undefined || (status !== 'IN_PROGRESS' && caseReason.trim().length < 5)))}
+                          >
+                            {STATUS_LABEL[status]}
+                          </Button>
+                        ))}
+                      </div>
+                      {!hasAdminReply && (
+                        <p id="support-close-requirement" className="max-w-sm text-xs leading-relaxed text-muted-foreground">
+                          Cần gửi ít nhất một phản hồi cho người dùng trước khi đóng yêu cầu.
+                        </p>
+                      )}
                     </div>
                   </div>
 
@@ -563,6 +603,22 @@ export default function AdminSupportPage() {
                 </div>
               )}
             </div>
+            {pagination.totalPages > 1 && (
+              <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-border/60 pt-4">
+                <p className="text-sm text-muted-foreground">
+                  Trang {pagination.page}/{pagination.totalPages} · {pagination.total} yêu cầu
+                </p>
+                <div className="flex gap-2">
+                  <Button variant="outline" size="sm" disabled={page <= 1 || loading} onClick={() => setPage((current) => Math.max(1, current - 1))}>
+                    <ChevronLeft aria-hidden="true" className="mr-1 size-4" /> Trước
+                  </Button>
+                  <Button variant="outline" size="sm" disabled={page >= pagination.totalPages || loading} onClick={() => setPage((current) => Math.min(pagination.totalPages, current + 1))}>
+                    Sau <ChevronRight aria-hidden="true" className="ml-1 size-4" />
+                  </Button>
+                </div>
+              </div>
+            )}
+            </>
           )}
         </CardContent>
       </Card>

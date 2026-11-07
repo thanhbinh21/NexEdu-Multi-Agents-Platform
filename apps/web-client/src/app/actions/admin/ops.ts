@@ -2,6 +2,7 @@
 
 import { revalidatePath, revalidateTag } from 'next/cache';
 import { callApi, type ApiResponse } from '@/lib/server/api-client';
+import type { CreateNotificationBroadcast, NotificationAudience, NotificationBroadcastDto } from '@lms/types';
 import type {
   AdminCategoryDto,
   AdminPayoutDto,
@@ -38,6 +39,34 @@ export interface AdminCommercialPolicyDto {
   currency: string;
   effectiveFrom: string;
   effectiveTo?: string | null;
+  earningHoldHours: number;
+  payoutMinimum: number;
+  payoutMaximum: number;
+  reason?: string;
+}
+
+export async function createAdminCommercialPolicyAction(input: {
+  version: string;
+  creatorSharePct: number;
+  earningHoldHours: number;
+  payoutMinimum: number;
+  payoutMaximum: number;
+  reason: string;
+}): Promise<ApiResponse<AdminCommercialPolicyDto>> {
+  return callApi<AdminCommercialPolicyDto>('/payment/api/admin/commercial-policy', {
+    method: 'POST',
+    body: JSON.stringify({
+      version: input.version,
+      revenueSharePct: input.creatorSharePct / 100,
+      platformFeePct: (100 - input.creatorSharePct) / 100,
+      currency: 'VND',
+      earningHoldHours: input.earningHoldHours,
+      payoutMinimum: input.payoutMinimum,
+      payoutMaximum: input.payoutMaximum,
+      reason: input.reason,
+      effectiveFrom: new Date().toISOString(),
+    }),
+  }, true);
 }
 
 export async function getAdminCommercialPolicyAction(): Promise<ApiResponse<AdminCommercialPolicyDto | null>> {
@@ -59,11 +88,68 @@ export async function getAdminNotificationHistoryAction(params?: {
   if (params?.limit) query.set('limit', String(params.limit));
   if (params?.type) query.set('type', params.type);
   if (params?.status) query.set('status', params.status);
-  return callApi<{ items: AdminNotificationHistoryDto[]; pagination: PaginationDto }>(
+  return safeBroadcastResponse(await callApi<{ items: AdminNotificationHistoryDto[]; pagination: PaginationDto }>(
     `/notification/api/admin/history?${query.toString()}`,
     { method: 'GET' },
     true,
-  );
+  ));
+}
+
+function safeBroadcastResponse<T>(response: ApiResponse<T>): ApiResponse<T> {
+  if (response.success) return response;
+  const message = response.code === 400
+    ? 'Vui lòng kiểm tra lại nhóm nhận, tiêu đề và nội dung.'
+    : response.code === 401
+      ? 'Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại rồi thử tiếp.'
+      : response.code === 403
+        ? 'Bạn không có quyền thực hiện thao tác này.'
+        : response.code === 404
+          ? 'Không tìm thấy đợt phát thông báo.'
+          : response.code === 409
+            ? 'Đợt phát vừa thay đổi hoặc mã lệnh đã gắn với nội dung khác. Hãy tải lại lịch sử.'
+            : response.code === 422
+              ? 'Nhóm đã chọn hiện chưa có người dùng phù hợp.'
+              : 'Chưa thể hoàn tất thao tác phát thông báo. Hãy thử lại sau.';
+  return { ...response, message, data: null };
+}
+
+export async function getAdminNotificationAudienceCountAction(audience: NotificationAudience): Promise<ApiResponse<{ audience: NotificationAudience; recipientCount: number }>> {
+  const query = new URLSearchParams({ audience });
+  return safeBroadcastResponse(await callApi<{ audience: NotificationAudience; recipientCount: number }>(
+    `/auth/admin/notification-audience?${query.toString()}`,
+    { method: 'GET' },
+    true,
+  ));
+}
+
+export async function createNotificationBroadcastAction(payload: CreateNotificationBroadcast): Promise<ApiResponse<NotificationBroadcastDto>> {
+  return safeBroadcastResponse(await callApi<NotificationBroadcastDto>(
+    '/notification/api/admin/broadcasts',
+    { method: 'POST', body: JSON.stringify(payload) },
+    true,
+  ));
+}
+
+export async function getNotificationBroadcastsAction(params?: { page?: number; limit?: number }): Promise<ApiResponse<{
+  items: NotificationBroadcastDto[];
+  pagination: PaginationDto;
+}>> {
+  const query = new URLSearchParams();
+  if (params?.page) query.set('page', String(params.page));
+  if (params?.limit) query.set('limit', String(params.limit));
+  return safeBroadcastResponse(await callApi<{ items: NotificationBroadcastDto[]; pagination: PaginationDto }>(
+    `/notification/api/admin/broadcasts?${query.toString()}`,
+    { method: 'GET' },
+    true,
+  ));
+}
+
+export async function retryNotificationBroadcastAction(id: string): Promise<ApiResponse<NotificationBroadcastDto>> {
+  return safeBroadcastResponse(await callApi<NotificationBroadcastDto>(
+    `/notification/api/admin/broadcasts/${encodeURIComponent(id)}/retry`,
+    { method: 'POST' },
+    true,
+  ));
 }
 
 export async function getAdminSystemConfigsAction(): Promise<ApiResponse<AdminSystemConfigDto[]>> {

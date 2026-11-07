@@ -15,7 +15,7 @@ vi.mock('@/app/actions/learning', () => ({ getMyCoursesAction: vi.fn() }));
 vi.mock('@/app/actions/payment', () => ({ createOrderAction: vi.fn() }));
 
 const path: CreatorLearningPathPublicDto = {
-  id: 'path', slug: 'foundation-path', creatorId: 'creator', creatorName: 'Creator thử nghiệm',
+  id: 'path', slug: 'foundation-path', revision: 1, creatorId: 'creator', creatorName: 'Creator thử nghiệm', learningMode: 'FREE',
   title: 'Lộ trình nền tảng', description: 'Kết nối các nội dung học.', goal: '', targetAudience: '',
   prerequisites: [], estimatedHours: 2, publishedAt: '2026-10-23T00:00:00.000Z', fingerprint: 'snapshot',
   stages: [{ id: 'stage', title: 'Nền tảng', entries: [] }],

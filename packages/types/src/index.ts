@@ -169,11 +169,12 @@ export interface EnrollmentData {
 
 export interface PaymentInfo {
   provider: 'sepay';
+  environment: 'test' | 'live';
   paymentCode: string;
-  qrCodeUrl: string;
-  accountNumber: string;
-  accountName: string;
-  bankName: string;
+  qrCodeUrl: string | null;
+  accountNumber: string | null;
+  accountName: string | null;
+  bankName: string | null;
   amount: number;
   currency: string;
   expiresAt: string;
@@ -222,3 +223,4 @@ export * from './ai-service.js';
 export * from './ai-owner.js';
 export * from './ai-agent-job.js';
 export * from './authentication.js';
+export * from './admin-notifications.js';

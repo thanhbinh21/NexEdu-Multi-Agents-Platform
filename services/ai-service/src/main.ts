@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import 'reflect-metadata';
 import helmet from 'helmet';
 import { NestFactory } from '@nestjs/core';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule } from './app.module.js';
 import { resolveAiServiceConfig } from './config.js';
 
@@ -31,13 +32,14 @@ function loadLocalEnv(): void {
 async function bootstrap(): Promise<void> {
   loadLocalEnv();
   const config = resolveAiServiceConfig();
-  const app = await NestFactory.create(AppModule, { logger: false });
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, { logger: false });
+  app.useBodyParser('json', { limit: '36mb' });
   app.use(helmet());
   app.enableShutdownHooks(['SIGINT', 'SIGTERM']);
   await app.listen(config.port, '0.0.0.0');
 }
 
-void bootstrap().catch((err) => {
-  process.stderr.write(`[ai-service] Startup failed: ${err instanceof Error ? err.stack : String(err)}\n`);
+void bootstrap().catch(() => {
+  process.stderr.write('[ai-service] Startup failed (AI_SERVICE_STARTUP_FAILED).\n');
   process.exit(1);
 });

@@ -3,12 +3,9 @@ import { createHash } from 'node:crypto';
 
 const mocks = vi.hoisted(() => ({
   emailBudget: vi.fn(),
-  axiosPost: vi.fn(),
   writeAuditLog: vi.fn(),
-  loggerWarn: vi.fn(),
 }));
 
-vi.mock('axios', () => ({ default: { post: mocks.axiosPost } }));
 vi.mock('@lms/nestjs-common', () => ({ internalHeaders: vi.fn(() => ({ 'x-internal-secret': 'internal' })) }));
 vi.mock('../../src/lib/env', () => ({ getEnv: () => ({
   AUTH_OTP_SECRET: 'development-test-secret-at-least-32-bytes',
@@ -17,7 +14,7 @@ vi.mock('../../src/lib/env', () => ({ getEnv: () => ({
 }) }));
 vi.mock('../../src/lib/audit', () => ({ writeAuditLog: mocks.writeAuditLog }));
 vi.mock('../../src/auth/auth-rate-limit', () => ({ consumeEmailActionBudget: mocks.emailBudget }));
-vi.mock('@lms/logger', () => ({ logger: { info: vi.fn(), warn: mocks.loggerWarn, error: vi.fn() } }));
+vi.mock('@lms/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 
 import { CreatorAccessService } from '../../src/auth/creator-access.service';
 
@@ -26,6 +23,7 @@ function createPrismaMock() {
     creatorAccessRequest: {
       findUnique: vi.fn(), findMany: vi.fn(), count: vi.fn(), create: vi.fn(), updateMany: vi.fn(), update: vi.fn(),
     },
+    creatorInvitationOutbox: { create: vi.fn(), updateMany: vi.fn(), findMany: vi.fn() },
     user: { findFirst: vi.fn() },
     authChallenge: { create: vi.fn() },
     auditLog: { create: vi.fn() },
@@ -48,6 +46,8 @@ describe('Creator access invitations', () => {
     mocks.emailBudget.mockResolvedValue(undefined);
     prisma.creatorAccessRequest.findUnique.mockResolvedValue(null);
     prisma.creatorAccessRequest.updateMany.mockResolvedValue({ count: 1 });
+    prisma.creatorInvitationOutbox.updateMany.mockResolvedValue({ count: 0 });
+    prisma.creatorInvitationOutbox.create.mockResolvedValue({ id: 'invitation-outbox-1' });
     prisma.user.findFirst.mockResolvedValue(null);
     prisma.creatorAccessRequest.create.mockResolvedValue({ id: 'request-1' });
     prisma.auditLog.create.mockResolvedValue({ id: 'audit-1' });
@@ -153,30 +153,29 @@ describe('Creator access invitations', () => {
     expect(prisma.creatorAccessRequest.updateMany).not.toHaveBeenCalled();
   });
 
-  it('approves by persisting only a hash and dispatching a versioned invitation after commit', async () => {
+  it('approves by persisting a hash and encrypted invitation delivery in the same transaction', async () => {
     const pending = { id: 'request-1', email: 'creator@example.test', status: 'PENDING', invitationVersion: 0, invitationUsedAt: null, userId: null };
     const approved = { ...pending, status: 'APPROVED', invitationVersion: 1, invitationCodeHash: 'stored-hash' };
     prisma.creatorAccessRequest.findUnique.mockResolvedValueOnce(pending).mockResolvedValueOnce(approved);
-    const dispatch = vi.spyOn(service as any, 'dispatchInvitationEmail').mockImplementation(() => undefined);
-
     const result = await service.approve('request-1', 'admin-1', 'trace-approve');
     const persisted = prisma.creatorAccessRequest.updateMany.mock.calls[0][0].data;
-    const sent = dispatch.mock.calls[0][0];
+    const outbox = prisma.creatorInvitationOutbox.create.mock.calls[0][0].data;
 
     expect(persisted).toMatchObject({
       status: 'APPROVED', invitationVersion: { increment: 1 }, invitationAttemptCount: 0,
       emailDeliveryStatus: 'PENDING', invitationExpiresAt: expect.any(Date),
     });
-    expect(persisted.invitationCodeHash).toBe(createHash('sha256').update(sent.code).digest('hex'));
-    expect(persisted.invitationCodeHash).not.toBe(sent.code);
-    expect(sent).toMatchObject({ requestId: 'request-1', email: pending.email, version: 1 });
+    expect(persisted.invitationCodeHash).toMatch(/^[a-f0-9]{64}$/);
+    expect(outbox).toMatchObject({ requestId: 'request-1', invitationVersion: 1, status: 'PENDING', traceId: 'trace-approve' });
+    expect(outbox.encryptedCode).toMatch(/^v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
+    expect(outbox.encryptedCode).not.toContain(persisted.invitationCodeHash);
     expect(result.data).not.toHaveProperty('invitationCodeHash');
     expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
     expect(prisma.$executeRaw.mock.invocationCallOrder[0]).toBeLessThan(prisma.user.findFirst.mock.invocationCallOrder[0]);
     expect(mocks.writeAuditLog).toHaveBeenCalled();
   });
 
-  it('reissues with a new code version so the previous invitation stops working', async () => {
+  it('reissues with a new versioned outbox event so the previous invitation stops working', async () => {
     const oldCode = 'e'.repeat(64);
     const approved = {
       id: 'request-1', email: 'creator@example.test', status: 'APPROVED', invitationVersion: 4,
@@ -185,15 +184,15 @@ describe('Creator access invitations', () => {
     };
     const reissued = { ...approved, invitationVersion: 5, invitationAttemptCount: 0, invitationCodeHash: 'new-hash' };
     prisma.creatorAccessRequest.findUnique.mockResolvedValueOnce(approved).mockResolvedValueOnce(reissued).mockResolvedValue(reissued);
-    const dispatch = vi.spyOn(service as any, 'dispatchInvitationEmail').mockImplementation(() => undefined);
-
     await service.reissue('request-1', 'admin-1', 'trace-reissue');
     const persisted = prisma.creatorAccessRequest.updateMany.mock.calls[0][0].data;
+    const outbox = prisma.creatorInvitationOutbox.create.mock.calls[0][0].data;
 
     expect(persisted.invitationVersion).toEqual({ increment: 1 });
     expect(persisted.invitationAttemptCount).toBe(0);
-    expect(persisted.invitationCodeHash).toBe(createHash('sha256').update(dispatch.mock.calls[0][0].code).digest('hex'));
-    expect(dispatch.mock.calls[0][0].version).toBe(5);
+    expect(persisted.invitationCodeHash).toMatch(/^[a-f0-9]{64}$/);
+    expect(outbox).toMatchObject({ requestId: 'request-1', invitationVersion: 5, status: 'PENDING', traceId: 'trace-reissue' });
+    expect(outbox.encryptedCode).toMatch(/^v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
     prisma.creatorAccessRequest.findUnique.mockResolvedValue({
       ...reissued, invitationCodeHash: persisted.invitationCodeHash, invitationExpiresAt: new Date(Date.now() + 60_000),
     });
@@ -216,19 +215,6 @@ describe('Creator access invitations', () => {
     expect(persisted).toMatchObject({ status: 'REVOKED', invitationCodeHash: null, invitationVersion: { increment: 1 } });
     expect(result.data).toMatchObject({ status: 'REVOKED', invitationVersion: 3 });
     expect(mocks.writeAuditLog).toHaveBeenCalled();
-  });
-
-  it('keeps interrupted invitation delivery as unknown and does not log the code on failure', async () => {
-    const code = 'd'.repeat(64);
-    mocks.axiosPost.mockRejectedValueOnce(new Error('transport interrupted'));
-
-    await (service as any).sendInvitationEmail({ requestId: 'request-1', email: 'creator@example.test', code, version: 3, traceId: 'trace-mail' });
-
-    expect(prisma.creatorAccessRequest.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { id: 'request-1', invitationVersion: 3, invitationUsedAt: null },
-      data: { emailDeliveryStatus: 'UNKNOWN', emailDeliveryMessageId: null, emailDeliveryError: 'UNKNOWN' },
-    }));
-    expect(JSON.stringify(mocks.loggerWarn.mock.calls)).not.toContain(code);
   });
 
   it('projects an old pending email delivery as unknown without exposing the invitation hash', async () => {

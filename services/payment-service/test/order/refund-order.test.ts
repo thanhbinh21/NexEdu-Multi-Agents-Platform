@@ -85,7 +85,7 @@ describe('OrderController refund settlement', () => {
         createMany: vi.fn().mockResolvedValue({ count: 2 }),
       },
       instructorEarning: {
-        findUnique: vi.fn(async () => { eventLog.push('earning-read'); return { status: 'AVAILABLE', payoutAllocation: null }; }),
+        findUnique: vi.fn(async () => { eventLog.push('earning-read'); return { status: 'AVAILABLE', payoutAllocations: [] }; }),
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       },
       $queryRaw: vi.fn(async () => { eventLog.push('earning-lock'); return []; }),
@@ -112,7 +112,7 @@ describe('OrderController refund settlement', () => {
     expect(result).toMatchObject({
       success: false,
       code: 503,
-      message: 'Refund confirmation is disabled in development',
+      message: 'Thanh toán hiện chưa khả dụng. Hãy thử lại sau.',
     });
     expect(response.status).toHaveBeenCalledWith(503);
     expect(prisma.$transaction).not.toHaveBeenCalled();
@@ -200,11 +200,11 @@ describe('OrderController refund settlement', () => {
   });
 
   it.each([
-    ['course version is missing', createOrder({ courseVersionId: null }), { status: 'AVAILABLE', payoutAllocation: null }],
-    ['order is not completed', createOrder({ status: 'PENDING' }), { status: 'AVAILABLE', payoutAllocation: null }],
-    ['payout is still pending', createOrder(), { status: 'PENDING', payoutAllocation: { payout: { status: 'PENDING' } } }],
-    ['payout is approved', createOrder(), { status: 'PENDING', payoutAllocation: { payout: { status: 'APPROVED' } } }],
-    ['payout is already settled', createOrder(), { status: 'WITHDRAWN', payoutAllocation: { payout: { status: 'PAID' } } }],
+    ['course version is missing', createOrder({ courseVersionId: null }), { status: 'AVAILABLE', payoutAllocations: [] }],
+    ['order is not completed', createOrder({ status: 'PENDING' }), { status: 'AVAILABLE', payoutAllocations: [] }],
+    ['payout is still pending', createOrder(), { status: 'AVAILABLE', payoutAllocations: [{ status: 'RESERVED', payout: { status: 'PENDING' } }] }],
+    ['payout is approved', createOrder(), { status: 'AVAILABLE', payoutAllocations: [{ status: 'RESERVED', payout: { status: 'APPROVED' } }] }],
+    ['payout is already settled', createOrder(), { status: 'WITHDRAWN', payoutAllocations: [{ status: 'SETTLED', payout: { status: 'PAID' } }] }],
   ] as const)('does not confirm when %s', async (_description, invalidOrder, earning) => {
     order = invalidOrder;
     prisma.instructorEarning.findUnique.mockResolvedValue(earning);
@@ -241,7 +241,7 @@ describe('OrderController refund settlement', () => {
 
   it('does not request a refund while an allocated payout is pending', async () => {
     refund = createRefund({ status: 'FAILED' });
-    prisma.instructorEarning.findUnique.mockResolvedValue({ status: 'PENDING', payoutAllocation: { payout: { status: 'PENDING' } } });
+    prisma.instructorEarning.findUnique.mockResolvedValue({ status: 'AVAILABLE', payoutAllocations: [{ status: 'RESERVED', payout: { status: 'PENDING' } }] });
     const response = createResponse();
 
     const result = await controller.refundOrderAdmin('order-1', {

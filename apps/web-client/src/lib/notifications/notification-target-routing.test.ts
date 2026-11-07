@@ -18,6 +18,14 @@ describe('notification in-app targets', () => {
       .toBe(`/admin/support?ticketId=${ticketId}`);
   });
 
+  it('opens a private support ticket in the current Creator or Learner workspace', () => {
+    const metadata = { route: `/support/${ticketId}` };
+    expect(resolveNotificationTarget({ type: 'SUPPORT_CASE_UPDATED', metadata }, 'CREATOR'))
+      .toBe(`/creator/studio/support?ticketId=${ticketId}`);
+    expect(resolveNotificationTarget({ type: 'SUPPORT_CASE_UPDATED', metadata }, 'LEARNER'))
+      .toBe(`/dashboard/support?ticketId=${ticketId}`);
+  });
+
   it('rejects support links that do not match the ticket route contract', () => {
     expect(resolveNotificationTarget({ type: 'SUPPORT_CASE_UPDATED', metadata: { route: `/support/${ticketId}/replies` } }, 'STUDENT'))
       .toBe('/dashboard');
@@ -36,8 +44,8 @@ describe('notification in-app targets', () => {
   it('preserves exact Creator application routes and falls back for unsupported routes', () => {
     expect(resolveNotificationTarget({ type: 'CREATOR_CREDENTIAL', metadata: { route: '/creator/status' } }, 'CREATOR'))
       .toBe('/creator/status');
-    expect(resolveNotificationTarget({ type: 'CREATOR_CREDENTIAL', metadata: { route: '/creator/apply?tab=status' } }, 'CREATOR'))
-      .toBe('/creator/apply?tab=status');
+    expect(resolveNotificationTarget({ type: 'CREATOR_CREDENTIAL', metadata: { route: '/contribute?tab=status' } }, 'CREATOR'))
+      .toBe('/contribute?tab=status');
     for (const route of ['/creator', '/creator/profile', '/creator/apply/history']) {
       expect(resolveNotificationTarget({ type: 'CREATOR_CREDENTIAL', metadata: { route } }, 'CREATOR')).toBe('/creator');
     }

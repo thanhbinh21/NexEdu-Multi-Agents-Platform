@@ -10,7 +10,7 @@ export function getStudioEntryDestination(input: {
     credential?: { id?: string | null; status?: string | null } | null;
     applicationStatus?: string | null;
   } | null;
-}): '/creator/studio' | '/creator/apply' | '/creator/status' | null {
+}): '/creator/studio' | '/contribute' | '/contribute/status' | null {
   if (input.authLoading) return null;
   const normalizedRole = input.role?.toUpperCase();
   if (!input.isAuthenticated || normalizedRole !== 'CREATOR') return null;
@@ -24,6 +24,6 @@ export function getStudioEntryDestination(input: {
     && Boolean(eligibility.credential.id?.trim())) return '/creator/studio';
 
   return eligibility.applicationStatus?.toLowerCase() === 'not_submitted'
-    ? '/creator/apply'
-    : '/creator/status';
+    ? '/contribute'
+    : '/contribute/status';
 }

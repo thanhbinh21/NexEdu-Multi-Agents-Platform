@@ -1,4 +1,5 @@
 'use client';
+import { safeCreatorActionError, safeCreatorPublishBlocker } from '@/lib/creator/safe-action-error';
 
 import Image from 'next/image';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -28,6 +29,7 @@ import { CreatorItemMappingPanel } from '@/components/instructor/course-authorin
 import { CreatorSkillCompositionPanel } from '@/components/instructor/course-authoring/creator-skill-composition-panel';
 import { CreatorMetadataAssistancePanel } from '@/components/instructor/course-authoring/creator-metadata-assistance-panel';
 import { CreatorThumbnailPicker } from '@/components/instructor/course-authoring/creator-thumbnail-picker';
+import { PdfLessonViewer } from '@/components/learning/lesson/pdf-lesson-viewer';
 import { groupCourseChapters, moveCourseChapterGroup } from '@/components/instructor/course-authoring/course-chapter-order';
 import { useAppSelector } from '@/lib/redux/hooks';
 import type { CreatorContentDocument, CreatorContentPractice, CourseOutcomeMapping, CourseSupportPromise } from '@lms/types';
@@ -201,7 +203,7 @@ function CreateCategoryModal({ open, onClose, onSuccess }: CreateCategoryModalPr
         onSuccess(result.data);
         onClose();
       } else {
-        setError(result.message || 'Không thể tạo danh mục.');
+        setError(safeCreatorActionError(undefined, 'Không thể tạo danh mục.'));
       }
     } catch {
       setError('Đã có lỗi hệ thống.');
@@ -277,7 +279,7 @@ function CreateCertificateModal({ open, onClose, onSuccess }: CreateCertificateM
         onSuccess(result.data);
         onClose();
       } else {
-        setError(result.message || 'Không thể tạo mẫu chứng chỉ.');
+        setError(safeCreatorActionError(result.code, 'Không thể tạo mẫu chứng chỉ.'));
       }
     } catch {
       setError('Đã có lỗi hệ thống.');
@@ -467,6 +469,8 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
   const [youtubeUrlByLesson, setYoutubeUrlByLesson] = useState<Record<string, string>>({});
   const [contentByLesson, setContentByLesson] = useState<Record<string, string>>({});
   const [articleSource, setArticleSource] = useState<'TEXT' | 'PDF'>('TEXT');
+  const [contentAttachments, setContentAttachments] = useState<CreatorContentDocument['attachments']>([]);
+  const [savingAttachments, setSavingAttachments] = useState(false);
   const [practiceDrafts, setPracticeDrafts] = useState<CreatorContentPractice[]>([]);
 
   const setStatus = (type: 'success' | 'error', message: string) => {
@@ -603,7 +607,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
   const publisherReadinessItems = currentPublishPreflight?.ready
     ? [{ id: 'publisher', label: 'Course owner xác nhận bản nháp sẵn sàng', ready: true }]
     : currentPublishPreflight
-    ? currentPublishPreflight.blockers.map((blocker, index) => ({ id: `${blocker.code}-${index}`, label: blocker.message, ready: false }))
+    ? currentPublishPreflight.blockers.map((blocker, index) => ({ id: `${blocker.code}-${index}`, label: safeCreatorPublishBlocker(blocker.code), ready: false }))
     : [{ id: 'publisher', label: 'Chưa kiểm tra readiness', ready: false, hint: 'Chạy kiểm tra readiness trước khi xuất bản.' }];
   const reviewReadinessItems = workflowUnavailable
     ? [{ id: 'workflow', label: 'Trạng thái duyệt chưa tải được', ready: false, hint: 'Thử tải lại workflow trước khi gửi duyệt.' }]
@@ -641,12 +645,12 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
     ]);
 
     if (!courseResult.success || !courseResult.data) {
-      setStatus('error', courseResult.message || 'Không tải được nội dung.');
+      setStatus('error', safeCreatorActionError(courseResult.code, 'Không tải được nội dung.'));
       setLoading(false);
       return;
     }
     if (!curriculumResult.success || !curriculumResult.data) {
-      setStatus('error', curriculumResult.message || 'Không tải được giáo trình.');
+      setStatus('error', safeCreatorActionError(curriculumResult.code, 'Không tải được giáo trình.'));
       setLoading(false);
       return;
     }
@@ -785,6 +789,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
     syncLessonDraftInputs(curriculumResult.data);
     const savedPrimaryLesson = c.authoringDraft?.creatorContentDocument?.lesson;
     setPracticeDrafts(c.authoringDraft?.creatorContentDocument?.practice ?? []);
+    setContentAttachments(c.authoringDraft?.creatorContentDocument?.attachments ?? []);
     if (savedPrimaryLesson?.format === 'ARTICLE') {
       setArticleSource(savedPrimaryLesson.source.kind === 'PDF' ? 'PDF' : 'TEXT');
       if (savedPrimaryLesson.source.kind === 'TEXT') {
@@ -925,8 +930,8 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
     saveInFlightRef.current = false;
 
     if (!result.success || !result.data) {
-      if (result.code === 409) setDraftConflict(result.message || 'Bản nháp đã thay đổi ở tab khác.');
-      setStatus('error', result.message || 'Không thể lưu bước 1.');
+      if (result.code === 409) setDraftConflict(safeCreatorActionError(result.code, 'Bản nháp đã thay đổi ở tab khác.'));
+      setStatus('error', safeCreatorActionError(result.code, 'Không thể lưu bước 1.'));
       return false;
     }
 
@@ -949,7 +954,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
     const result = await updateCourseCertificateTemplatesAction(course.id, selectedTemplateIds);
     setSavingTemplates(false);
     if (!result.success) {
-      setStatus('error', result.message || 'Không lưu được chứng chỉ.');
+      setStatus('error', safeCreatorActionError(result.code, 'Không lưu được chứng chỉ.'));
       return false;
     }
     return true;
@@ -985,8 +990,8 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
     saveInFlightRef.current = false;
 
     if (!result.success || !result.data) {
-      if (result.code === 409) setDraftConflict(result.message || 'Bản nháp đã thay đổi ở tab khác.');
-      setStatus('error', result.message || 'Không thể lưu bước 2.');
+      if (result.code === 409) setDraftConflict(safeCreatorActionError(result.code, 'Bản nháp đã thay đổi ở tab khác.'));
+      setStatus('error', safeCreatorActionError(result.code, 'Không thể lưu bước 2.'));
       return false;
     }
 
@@ -1022,8 +1027,8 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
     saveInFlightRef.current = false;
 
     if (!result.success || !result.data) {
-      if (result.code === 409) setDraftConflict(result.message || 'Bản nháp đã thay đổi ở tab khác.');
-      setStatus('error', result.message || 'Không thể lưu cam kết và mapping của bản nháp.');
+      if (result.code === 409) setDraftConflict(safeCreatorActionError(result.code, 'Bản nháp đã thay đổi ở tab khác.'));
+      setStatus('error', safeCreatorActionError(result.code, 'Không thể lưu cam kết và mapping của bản nháp.'));
       return false;
     }
 
@@ -1196,16 +1201,18 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
     setIsUploadingThumbnail(true);
     try {
       const presigned = await requestCourseThumbnailUploadAction({ filename: file.name, mimeType: file.type || 'image/jpeg', size: file.size, courseId: course.id });
-      if (!presigned.success || !presigned.data) { setStatus('error', presigned.message || 'Không tạo được phiên upload ảnh bìa.'); return false; }
+      if (!presigned.success || !presigned.data) { setStatus('error', safeCreatorActionError(presigned.code, 'Không tạo được phiên upload ảnh bìa.')); return false; }
       const uploaded = await uploadWithPresigned(presigned.data.presignedUrl, file, presigned.data.uploadMethod === 'POST_FORM' ? presigned.data.uploadFields : undefined);
       if (!uploaded) { setStatus('error', 'Upload ảnh bìa thất bại.'); return false; }
       const confirmed = await confirmLessonUploadAction(presigned.data.mediaId);
-      if (!confirmed.success || !confirmed.data?.url) { setStatus('error', confirmed.message || 'Không xác nhận được ảnh bìa.'); return false; }
+      if (!confirmed.success || !confirmed.data?.url) { setStatus('error', safeCreatorActionError(confirmed.code, 'Không xác nhận được ảnh bìa.')); return false; }
       const nextThumbnail = confirmed.data.url;
       const saved = await updateCourseAction(course.id, { thumbnail: nextThumbnail, expectedRevision: course.draftRevision || 0 });
       if (!saved.success || !saved.data) {
-        if (saved.code === 409) setDraftConflict(saved.message || 'Bản nháp đã thay đổi ở tab khác.');
-        setStatus('error', saved.message || 'Chưa xác nhận được kết quả lưu ảnh. Vùng cắt vẫn được giữ để bạn đồng bộ bản nháp rồi thử lại.');
+        if (saved.code === 409) setDraftConflict('Bản nháp đã thay đổi. Hãy đồng bộ phiên bản mới rồi thử lại.');
+        setStatus('error', saved.code === 409
+          ? 'Bản nháp đã thay đổi. Vùng cắt được giữ để bạn đồng bộ rồi thử lại.'
+          : 'Chưa xác nhận được kết quả lưu ảnh. Vùng cắt vẫn được giữ để bạn thử lại.');
         return false;
       }
       setCourse(saved.data);
@@ -1239,7 +1246,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
     const nextChapterIndex = curriculum.chapters.length + 1;
     const chapterTitle = buildNumberedChapterTitle(nextChapterIndex, newChapterTitle);
     const result = await createChapterAction(course.id, chapterTitle);
-    if (!result.success) { setStatus('error', result.message || 'Không tạo được chương.'); return; }
+    if (!result.success) { setStatus('error', safeCreatorActionError(undefined, 'Không tạo được chương.')); return; }
     setNewChapterTitle('');
     await loadWizardData();
     setLastSavedAt(new Date());
@@ -1252,7 +1259,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
     if (chapterIndex <= 0) { setStatus('error', 'Không tìm thấy chương cần cập nhật.'); return; }
     const finalTitle = buildNumberedChapterTitle(chapterIndex, editingChapterTitle);
     const result = await updateChapterAction(course.id, chapterId, { title: finalTitle });
-    if (!result.success) { setStatus('error', result.message || 'Không đổi tên được chương.'); return; }
+    if (!result.success) { setStatus('error', safeCreatorActionError(undefined, 'Không đổi tên được chương.')); return; }
     setEditingChapterId('');
     setEditingChapterTitle('');
     await loadWizardData();
@@ -1263,7 +1270,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
   const handleDeleteChapter = async (chapterId: string) => {
     if (!course) return;
     const result = await deleteChapterAction(course.id, chapterId, course.draftRevision ?? 0);
-    if (!result.success) { setStatus('error', result.message || 'Không xóa được chương.'); return; }
+    if (!result.success) { setStatus('error', safeCreatorActionError(undefined, 'Không xóa được chương.')); return; }
     setPendingDeleteChapterId('');
     await loadWizardData();
     setLastSavedAt(new Date());
@@ -1275,7 +1282,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
     const parsed = Number(lessonPriceText);
     if (!Number.isFinite(parsed) || parsed <= 0) { setStatus('error', 'Lesson trả phí bắt buộc nhập giá hợp lệ.'); return false; }
     const courseUpdated = await updateCourseAction(course.id, { price: parsed });
-    if (!courseUpdated.success || !courseUpdated.data) { setStatus('error', courseUpdated.message || 'Không cập nhật được giá.'); return false; }
+    if (!courseUpdated.success || !courseUpdated.data) { setStatus('error', safeCreatorActionError(courseUpdated.code, 'Không cập nhật được giá.')); return false; }
     setCourse(courseUpdated.data);
     setPricingMode('PAID');
     setPrice(String(parsed));
@@ -1290,7 +1297,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
     const lessonPriceText = (newLessonPriceByChapter[chapterId] || '').trim();
     if (!isFree) { const okPrice = await syncCoursePriceForPaidLesson(lessonPriceText); if (!okPrice) return; }
     const result = await createLessonAction(course.id, chapterId, nextTitle, isFree);
-    if (!result.success) { setStatus('error', result.message || 'Không tạo được bài học.'); return; }
+    if (!result.success) { setStatus('error', safeCreatorActionError(undefined, 'Không tạo được bài học.')); return; }
     setNewLessonByChapter((prev) => ({ ...prev, [chapterId]: '' }));
     setNewLessonFreeByChapter((prev) => ({ ...prev, [chapterId]: true }));
     setNewLessonPriceByChapter((prev) => ({ ...prev, [chapterId]: '' }));
@@ -1313,7 +1320,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
     if (editingLessonTitle.trim().length < 2) { setStatus('error', 'Tên bài học cần ít nhất 2 ký tự.'); return; }
     if (!editingLessonFree) { const okPrice = await syncCoursePriceForPaidLesson(editingLessonPrice); if (!okPrice) return; }
     const result = await updateLessonAction(course.id, editingLessonChapterId, editingLessonId, { title: editingLessonTitle.trim(), isFree: editingLessonFree });
-    if (!result.success) { setStatus('error', result.message || 'Không chỉnh sửa được bài học.'); return; }
+    if (!result.success) { setStatus('error', safeCreatorActionError(undefined, 'Không chỉnh sửa được bài học.')); return; }
     setEditingLessonId(''); setEditingLessonChapterId(''); setEditingLessonTitle(''); setEditingLessonPrice(''); setEditingLessonFree(true);
     await loadWizardData();
     setLastSavedAt(new Date());
@@ -1323,7 +1330,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
   const handleDeleteLesson = async (chapterId: string, lessonId: string) => {
     if (!course) return;
     const result = await deleteLessonAction(course.id, chapterId, lessonId);
-    if (!result.success) { setStatus('error', result.message || 'Không xóa được bài học.'); return; }
+    if (!result.success) { setStatus('error', safeCreatorActionError(undefined, 'Không xóa được bài học.')); return; }
     setPendingDeleteLessonId('');
     await loadWizardData();
     setLastSavedAt(new Date());
@@ -1332,10 +1339,20 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
 
   const handleUploadLessonVideo = async (payload: FlatLesson, file?: File | null) => {
     if (!file || !course) return;
+    const supportedMimeByExtension: Record<string, string> = {
+      mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime', avi: 'video/x-msvideo',
+    };
+    const extension = file.name.split('.').pop()?.toLowerCase();
+    const mimeType = file.type || (extension ? supportedMimeByExtension[extension] : undefined);
+    if (!extension || !supportedMimeByExtension[extension] || mimeType !== supportedMimeByExtension[extension]
+      || file.size < 1 || file.size > 100 * 1024 * 1024) {
+      setStatus('error', 'Không hỗ trợ định dạng video này hoặc tệp vượt quá 100 MiB. Chọn MP4, WebM, MOV hoặc AVI.');
+      return;
+    }
     setUploadingLessonId(payload.lesson.id);
     try {
-      const presigned = await requestLessonUploadAction({ filename: file.name, mimeType: file.type || 'video/mp4', size: file.size, courseId: course.id, lessonId: payload.lesson.id });
-      if (!presigned.success || !presigned.data) { setStatus('error', presigned.message || 'Không chuẩn bị được upload. Vui lòng thử lại.'); return; }
+      const presigned = await requestLessonUploadAction({ filename: file.name, mimeType, size: file.size, courseId: course.id, lessonId: payload.lesson.id });
+      if (!presigned.success || !presigned.data) { setStatus('error', safeCreatorActionError(presigned.code, 'Không chuẩn bị được upload. Vui lòng thử lại.')); return; }
       let bytesPersisted = false;
       for (let attempt = 1; attempt <= 3; attempt++) {
         setUploadAttemptByLesson((current) => ({ ...current, [payload.lesson.id]: attempt }));
@@ -1355,7 +1372,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
           mediaAssetId: confirmed.data.id,
           sourceType: 'UPLOAD',
         });
-        if (!updated.success) { setStatus('error', updated.message || 'Không cập nhật được lesson.'); return; }
+        if (!updated.success) { setStatus('error', safeCreatorActionError(undefined, 'Không cập nhật được lesson.')); return; }
         await loadWizardData();
         setLastSavedAt(new Date());
         setStatus('success', `Đã upload video cho "${payload.lesson.title}".`);
@@ -1387,7 +1404,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
     setSavingCurriculumOrder(true);
     try {
       const result = await updateCurriculumOrderAction(course.id, orderedIds, course.draftRevision ?? 0);
-      if (!result.success) { setStatus('error', result.message || 'Không thể đổi thứ tự giáo trình.'); return; }
+      if (!result.success) { setStatus('error', safeCreatorActionError(undefined, 'Không thể đổi thứ tự giáo trình.')); return; }
       await loadWizardData();
       setLastSavedAt(new Date());
       setStatus('success', group.sourceSkillId
@@ -1407,7 +1424,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
     const orderedIds = chapter.lessons.map((lesson) => lesson.id);
     [orderedIds[lessonIndex], orderedIds[target]] = [orderedIds[target], orderedIds[lessonIndex]];
     const result = await updateLessonOrderAction(course.id, chapter.id, orderedIds);
-    if (!result.success) { setStatus('error', result.message || 'Không thể đổi thứ tự bài học.'); return; }
+      if (!result.success) { setStatus('error', safeCreatorActionError(undefined, 'Không thể đổi thứ tự bài học.')); return; }
     await loadWizardData();
     setLastSavedAt(new Date());
   };
@@ -1418,7 +1435,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
     if (!youtubeUrl) { setStatus('error', 'Vui lòng nhập URL YouTube.'); return; }
     setSavingLessonId(payload.lesson.id);
     const updated = await updateLessonAction(course.id, payload.chapterId, payload.lesson.id, { sourceType: 'YOUTUBE', videoUrl: youtubeUrl });
-    if (!updated.success) { setSavingLessonId(''); setStatus('error', updated.message || 'Không cập nhật được.'); return; }
+    if (!updated.success) { setSavingLessonId(''); setStatus('error', safeCreatorActionError(undefined, 'Không cập nhật được.')); return; }
     await registerYoutubeMediaAction({ title: payload.lesson.title, youtubeUrl, courseId: course.id, lessonId: payload.lesson.id });
     await loadWizardData();
     setSavingLessonId('');
@@ -1430,7 +1447,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
     if (!course) return;
     setSavingLessonId(payload.lesson.id);
     const updated = await updateLessonAction(course.id, payload.chapterId, payload.lesson.id, { sourceType: 'UPLOAD', videoUrl: null, mediaAssetId: null });
-    if (!updated.success) { setSavingLessonId(''); setStatus('error', updated.message || 'Không thể bỏ media.'); return; }
+    if (!updated.success) { setSavingLessonId(''); setStatus('error', safeCreatorActionError(undefined, 'Không thể bỏ media.')); return; }
     await loadWizardData();
     setSavingLessonId('');
     setLastSavedAt(new Date());
@@ -1447,6 +1464,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
         title: course.title,
         description: course.description?.trim() || `Bài học ${course.title}`,
         priceVnd: Number(course.draftPrice ?? course.price),
+        attachments: course.authoringDraft?.creatorContentDocument?.attachments ?? contentAttachments,
         lesson: {
           stableLessonKey: `lesson:${payload.lesson.id}`,
           title: payload.lesson.title,
@@ -1462,8 +1480,10 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
       });
       setSavingLessonId('');
       if (!saved.success || !saved.data) {
-        if (saved.code === 409) setDraftConflict(saved.message || 'Bản nháp đã thay đổi ở tab khác.');
-        setStatus('error', saved.message || 'Chưa lưu được nội dung. Bản nháp vẫn được giữ để thử lại.');
+        if (saved.code === 409) setDraftConflict('Bản nháp đã thay đổi. Hãy đồng bộ phiên bản mới rồi thử lại.');
+        setStatus('error', saved.code === 409
+          ? 'Bản nháp đã thay đổi. Hãy đồng bộ rồi thử lưu nội dung lại.'
+          : 'Chưa lưu được nội dung. Bản nháp vẫn được giữ để thử lại.');
         return;
       }
       setCourse(saved.data);
@@ -1475,7 +1495,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
     setSavingLessonId(payload.lesson.id);
     const updated = await updateLessonAction(course.id, payload.chapterId, payload.lesson.id, { content: nextContent.length > 0 ? nextContent : null });
     setSavingLessonId('');
-    if (!updated.success) { setStatus('error', updated.message || 'Không lưu được mô tả.'); return; }
+    if (!updated.success) { setStatus('error', safeCreatorActionError(undefined, 'Không lưu được mô tả.')); return; }
     await loadWizardData();
     setLastSavedAt(new Date());
     setStatus('success', `Đã lưu mô tả cho "${payload.lesson.title}".`);
@@ -1493,16 +1513,17 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
         filename: file.name, mimeType: 'application/pdf', size: file.size,
         type: 'DOCUMENT', courseId: course.id,
       });
-      if (!presigned.success || !presigned.data) { setStatus('error', presigned.message || 'Không tạo được phiên tải PDF.'); return; }
+      if (!presigned.success || !presigned.data) { setStatus('error', safeCreatorActionError(presigned.code, 'Không tạo được phiên tải PDF.')); return; }
       const uploaded = await uploadWithPresigned(presigned.data.presignedUrl, file,
         presigned.data.uploadMethod === 'POST_FORM' ? presigned.data.uploadFields : undefined);
       if (!uploaded) { setStatus('error', 'Tải PDF thất bại. Bản nháp hiện tại vẫn được giữ.'); return; }
       const confirmed = await confirmMediaUploadAction(presigned.data.mediaId);
-      if (!confirmed.success || !confirmed.data?.id) { setStatus('error', confirmed.message || 'Không xác nhận được tệp PDF.'); return; }
+      if (!confirmed.success || !confirmed.data?.id) { setStatus('error', safeCreatorActionError(confirmed.code, 'Không xác nhận được tệp PDF.')); return; }
       const document: CreatorContentDocument = {
         title: course.title,
         description: course.description?.trim() || `Bài học ${course.title}`,
         priceVnd: Number(course.draftPrice ?? course.price),
+        attachments: course.authoringDraft?.creatorContentDocument?.attachments ?? contentAttachments,
         lesson: {
           stableLessonKey: `lesson:${payload.lesson.id}`,
           title: payload.lesson.title,
@@ -1516,8 +1537,10 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
         expectedRevision: course.draftRevision ?? 0,
       });
       if (!saved.success || !saved.data) {
-        if (saved.code === 409) setDraftConflict(saved.message || 'Bản nháp đã thay đổi ở tab khác.');
-        setStatus('error', saved.message || 'PDF đã tải lên nhưng chưa gắn vào bản nháp. Nội dung đang nhập được giữ để thử lại.');
+        if (saved.code === 409) setDraftConflict('Bản nháp đã thay đổi. Hãy đồng bộ phiên bản mới rồi thử lại.');
+        setStatus('error', saved.code === 409
+          ? 'Bản nháp đã thay đổi. PDF vẫn được giữ để bạn đồng bộ rồi gắn lại.'
+          : 'PDF đã tải lên nhưng chưa gắn vào bản nháp. Nội dung đang nhập được giữ để thử lại.');
         return;
       }
       setCourse(saved.data);
@@ -1560,8 +1583,74 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
       description: course.description?.trim() || `Bài học ${course.title}`,
       priceVnd: Number(course.draftPrice ?? course.price),
       lesson,
+      attachments: course.authoringDraft?.creatorContentDocument?.attachments ?? contentAttachments,
       practice: practice.map((item, index) => ({ ...item, order: index })),
     };
+  };
+
+  const saveContentAttachments = async (attachments: CreatorContentDocument['attachments']) => {
+    if (!course) return false;
+    const document = buildContentDocumentWithPractice(course.authoringDraft?.creatorContentDocument?.practice ?? []);
+    if (!document) return false;
+    const nextDocument = { ...document, attachments };
+    setSavingAttachments(true);
+    try {
+      const saved = await updateCourseAction(course.id, {
+        authoringDraft: { ...authoringDraft, creatorContentDocument: nextDocument },
+        expectedRevision: course.draftRevision ?? 0,
+      });
+      if (!saved.success || !saved.data) {
+        if (saved.code === 409) setDraftConflict(safeCreatorActionError(saved.code, 'Bản nháp đã thay đổi ở tab khác.'));
+        setStatus('error', 'Chưa lưu được danh sách tài liệu. Bản nháp vẫn được giữ; hãy tải lại rồi thử lại.');
+        return false;
+      }
+      setCourse(saved.data);
+      setContentAttachments(nextDocument.attachments);
+      setLastSavedAt(new Date());
+      return true;
+    } catch {
+      setStatus('error', 'Chưa lưu được danh sách tài liệu. Bản nháp vẫn được giữ; hãy thử lại.');
+      return false;
+    } finally {
+      setSavingAttachments(false);
+    }
+  };
+
+  const handleUploadContentAttachment = async (file?: File | null) => {
+    if (!file || !course) return;
+    if (!file.name.toLowerCase().endsWith('.pdf') || (file.type && file.type !== 'application/pdf') || file.size > 100 * 1024 * 1024) {
+      setStatus('error', 'Chọn tệp PDF hợp lệ, dung lượng tối đa 100 MiB.');
+      return;
+    }
+    if (contentAttachments.length >= 10) {
+      setStatus('error', 'Content có thể đính kèm tối đa 10 tệp PDF.');
+      return;
+    }
+    setUploadingLessonId('content-attachment');
+    try {
+      const presigned = await requestMediaUploadAction({
+        filename: file.name, mimeType: 'application/pdf', size: file.size, type: 'DOCUMENT', courseId: course.id,
+      });
+      if (!presigned.success || !presigned.data) { setStatus('error', 'Không thể chuẩn bị tệp PDF. Vui lòng thử lại.'); return; }
+      const uploaded = await uploadWithPresigned(presigned.data.presignedUrl, file,
+        presigned.data.uploadMethod === 'POST_FORM' ? presigned.data.uploadFields : undefined);
+      if (!uploaded) { setStatus('error', 'Tải PDF thất bại. Bản nháp hiện tại vẫn được giữ.'); return; }
+      const confirmed = await confirmMediaUploadAction(presigned.data.mediaId);
+      if (!confirmed.success || !confirmed.data?.id) { setStatus('error', 'Không xác nhận được tệp PDF. Vui lòng thử lại.'); return; }
+      const attachment = { title: file.name.replace(/\.pdf$/iu, '').slice(0, 200) || 'Tài liệu PDF', filename: file.name, mediaAssetId: confirmed.data.id };
+      const nextAttachments = [...contentAttachments, attachment];
+      if (!await saveContentAttachments(nextAttachments)) return;
+      setStatus('success', `Đã đính kèm PDF "${file.name}".`);
+    } catch {
+      setStatus('error', 'Không thể hoàn tất tải PDF. Bản nháp hiện tại vẫn được giữ.');
+    } finally {
+      setUploadingLessonId('');
+    }
+  };
+
+  const handleRemoveContentAttachment = async (mediaAssetId: string) => {
+    const nextAttachments = contentAttachments.filter((attachment) => attachment.mediaAssetId !== mediaAssetId);
+    if (await saveContentAttachments(nextAttachments)) setStatus('success', 'Đã gỡ PDF khỏi bản nháp Content.');
   };
 
   const savePracticeDrafts = async () => {
@@ -1580,8 +1669,8 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
     });
     setSavingStep(false);
     if (!saved.success || !saved.data) {
-      if (saved.code === 409) setDraftConflict(saved.message || 'Bản nháp đã thay đổi ở tab khác.');
-      setStatus('error', saved.message || 'Chưa lưu được thực hành. Nội dung đang nhập vẫn được giữ.');
+      if (saved.code === 409) setDraftConflict(safeCreatorActionError(saved.code, 'Bản nháp đã thay đổi ở tab khác.'));
+      setStatus('error', safeCreatorActionError(saved.code, 'Chưa lưu được thực hành. Nội dung đang nhập vẫn được giữ.'));
       return;
     }
     setCourse(saved.data);
@@ -1605,11 +1694,11 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
     setUploadingLessonId(busyKey);
     try {
       const presigned = await requestMediaUploadAction({ filename: file.name, mimeType, size: file.size, type: 'DOCUMENT', courseId: course.id });
-      if (!presigned.success || !presigned.data) { setStatus('error', presigned.message || 'Không tạo được phiên tải tài liệu.'); return; }
+      if (!presigned.success || !presigned.data) { setStatus('error', safeCreatorActionError(presigned.code, 'Không tạo được phiên tải tài liệu.')); return; }
       const uploaded = await uploadWithPresigned(presigned.data.presignedUrl, file, presigned.data.uploadMethod === 'POST_FORM' ? presigned.data.uploadFields : undefined);
       if (!uploaded) { setStatus('error', 'Tải tài liệu thực hành thất bại.'); return; }
       const confirmed = await confirmMediaUploadAction(presigned.data.mediaId);
-      if (!confirmed.success || !confirmed.data?.id) { setStatus('error', confirmed.message || 'Không xác nhận được tài liệu thực hành.'); return; }
+      if (!confirmed.success || !confirmed.data?.id) { setStatus('error', safeCreatorActionError(confirmed.code, 'Không xác nhận được tài liệu thực hành.')); return; }
       setPracticeDrafts((items) => items.map((item, index) => index === practiceIndex
         ? { ...item, starterMaterials: [...item.starterMaterials, { title: file.name, mediaAssetId: confirmed.data!.id }] }
         : item));
@@ -1630,19 +1719,19 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
       const result = await getCoursePublishPreflightAction(course.id, publishInput);
       if (!result.success || !result.data) {
         setPublishPreflight(null);
-        setStatus('error', result.message || 'Không thể kiểm tra readiness với Publisher.');
+        setStatus('error', safeCreatorActionError(result.code, 'Không thể kiểm tra readiness với Publisher.'));
         return null;
       }
       setPublishPreflight({ fingerprint: publishInputFingerprint, data: result.data });
       if (!result.data.ready) {
-        setStatus('error', result.data.blockers[0]?.message || 'Publisher đang chặn xuất bản.');
+        setStatus('error', 'Nội dung chưa đủ điều kiện xuất bản. Hãy kiểm tra lại các mục bắt buộc trong biểu mẫu.');
         return null;
       }
       setStatus('success', 'Publisher xác nhận nội dung đã sẵn sàng; bước kiểm tra này chưa xuất bản.');
       return result.data;
-    } catch (error) {
+    } catch {
       setPublishPreflight(null);
-      setStatus('error', error instanceof Error ? error.message : 'Không thể kiểm tra readiness với Publisher.');
+      setStatus('error', 'Chưa thể kiểm tra điều kiện xuất bản. Hãy thử lại sau.');
       return null;
     } finally {
       setCheckingPublishReadiness(false);
@@ -1664,7 +1753,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
           expectedSourceFingerprint: readiness.sourceFingerprint,
         });
         if (!result.success) {
-          setStatus('error', result.message || 'Không thể xuất bản nội dung Creator.');
+        setStatus('error', safeCreatorActionError(undefined, 'Không thể xuất bản nội dung Creator.'));
           await loadWizardData();
           return false;
         }
@@ -1672,9 +1761,9 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
         const publishedSlug = result.data?.slug || course.slug;
         router.push(`/courses/${encodeURIComponent(publishedSlug)}`);
         return true;
-      } catch (error) {
+      } catch {
         await loadWizardData();
-        setStatus('error', error instanceof Error ? error.message : 'Kết quả xuất bản chưa xác nhận. Kiểm tra trạng thái rồi thử lại.');
+        setStatus('error', 'Kết quả xuất bản chưa xác nhận. Hãy tải lại trạng thái trước khi thử lại.');
         return false;
       } finally {
         setPublishing(false);
@@ -1704,7 +1793,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
           window.localStorage.removeItem(submissionAttemptKey);
           setPendingSubmissionAttempt(null);
         }
-        setStatus('error', result.message || `Không thể gửi duyệt ${resourceLabel}.`);
+        setStatus('error', safeCreatorActionError(result.code, `Không thể gửi duyệt ${resourceLabel}.`));
         await loadWizardData();
         return false;
       }
@@ -2422,6 +2511,29 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
                                     </div>
                                   </div>}
                                   {isContent && (
+                                    <section className="space-y-3 rounded-xl border border-slate-200 bg-white/70 p-4" aria-labelledby="creator-content-attachments-title">
+                                      <div>
+                                        <h3 id="creator-content-attachments-title" className="text-sm font-semibold text-foreground">PDF đính kèm</h3>
+                                        <p className="mt-1 text-xs text-muted-foreground">Có thể thêm tối đa 10 tệp PDF, mỗi tệp không quá 100 MiB.</p>
+                                      </div>
+                                      <label className={`inline-flex h-10 cursor-pointer items-center rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700 hover:border-primary hover:text-primary ${savingAttachments || uploadingLessonId === 'content-attachment' || contentAttachments.length >= 10 ? 'pointer-events-none opacity-60' : ''}`}>
+                                        <UploadCloud className="mr-2 size-4" />
+                                        {uploadingLessonId === 'content-attachment' ? 'Đang tải PDF…' : 'Thêm PDF'}
+                                        <input type="file" accept="application/pdf,.pdf" className="sr-only" aria-label="Thêm PDF đính kèm cho Content" disabled={savingAttachments || uploadingLessonId === 'content-attachment' || contentAttachments.length >= 10} onChange={(event) => { void handleUploadContentAttachment(event.target.files?.[0]); event.currentTarget.value = ''; }} />
+                                      </label>
+                                      {contentAttachments.length > 0 ? (
+                                        <ul className="divide-y divide-slate-100 rounded-lg border border-slate-100 bg-white px-3">
+                                          {contentAttachments.map((attachment) => (
+                                            <li key={attachment.mediaAssetId} className="flex items-center justify-between gap-3 py-2.5">
+                                              <span className="min-w-0 truncate text-sm text-slate-700">{attachment.title} · {attachment.filename}</span>
+                                              <Button type="button" size="sm" variant="ghost" disabled={savingAttachments || uploadingLessonId === 'content-attachment'} onClick={() => void handleRemoveContentAttachment(attachment.mediaAssetId)}>Gỡ</Button>
+                                            </li>
+                                          ))}
+                                        </ul>
+                                      ) : <p className="text-sm text-muted-foreground">Chưa có PDF đính kèm.</p>}
+                                    </section>
+                                  )}
+                                  {isContent && (
                                     <section className="space-y-4 rounded-2xl border border-primary/15 bg-primary/[0.025] p-4" aria-labelledby="creator-practice-title">
                                       <div className="flex flex-wrap items-start justify-between gap-3">
                                         <div>
@@ -2688,7 +2800,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
                       ? <p className="mt-1 text-xs">{isContent
                         ? 'Đã kiểm tra bài học chính. Kiểm tra readiness chưa tạo phiên bản Content.'
                         : `Đã kiểm tra ${currentPublishPreflight.lessonCount ?? 0} bài học và ${currentPublishPreflight.assessmentCount ?? 0} assessment. Kiểm tra readiness chưa tạo Course version.`}</p>
-                      : <ul className="mt-2 list-disc space-y-1 pl-5 text-xs">{currentPublishPreflight.blockers.map((blocker, index) => <li key={`${blocker.code}-${index}`}>{blocker.message}</li>)}</ul>}
+                      : <ul className="mt-2 list-disc space-y-1 pl-5 text-xs">{currentPublishPreflight.blockers.map((blocker, index) => <li key={`${blocker.code}-${index}`}>{safeCreatorPublishBlocker(blocker.code)}</li>)}</ul>}
                   </div>
                 )}
                 <div className="flex flex-wrap gap-2">

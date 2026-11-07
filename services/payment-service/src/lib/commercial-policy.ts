@@ -16,6 +16,9 @@ export type CommercialPolicySnapshot = {
   platformFeePct: number;
   currency: string;
   effectiveFrom: string;
+  earningHoldHours: number;
+  payoutMinimum: number;
+  payoutMaximum: number;
 };
 
 function toNumber(value: unknown, fallback: number): number {
@@ -42,6 +45,9 @@ export async function ensureActiveCommercialPolicy(
       platformFeePct: fallbackFee,
       currency: 'VND',
       effectiveFrom: now.toISOString(),
+      earningHoldHours: 168,
+      payoutMinimum: 50_000,
+      payoutMaximum: 10_000_000,
     };
   }
 
@@ -62,6 +68,9 @@ export async function ensureActiveCommercialPolicy(
       platformFeePct: fallbackFee,
       currency: 'VND',
       effectiveFrom: now,
+      earningHoldHours: 168,
+      payoutMinimum: 50_000,
+      payoutMaximum: 10_000_000,
       reason: 'Initial Payment-owned policy created from the safe development default',
       actorId: 'system',
     },
@@ -74,6 +83,9 @@ export async function ensureActiveCommercialPolicy(
     platformFeePct: toNumber(policy.platformFeePct, fallbackFee),
     currency: policy.currency || 'VND',
     effectiveFrom: new Date(policy.effectiveFrom).toISOString(),
+    earningHoldHours: toNumber(policy.earningHoldHours, 168),
+    payoutMinimum: toNumber(policy.payoutMinimum, 50_000),
+    payoutMaximum: toNumber(policy.payoutMaximum, 10_000_000),
   };
 }
 

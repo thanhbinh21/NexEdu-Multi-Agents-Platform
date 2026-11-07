@@ -15,11 +15,10 @@ import { KnowledgeLearningModule } from './knowledge/knowledge-learning.module.j
 import { RoadmapProgressModule } from './roadmap/roadmap-progress.module.js';
 import { CareerIntelligenceModule } from './career-intelligence/career-intelligence.module.js';
 import { AgentFacadeModule } from './agent-facade/agent-facade.module.js';
-import { GeminiGenerationModule } from './ai/gemini-generation.module.js';
 import { AgentOwnerModule } from './agent-owner/agent-owner.module.js';
 
 @Module({
-  imports: [PrismaModule, EnrollmentModule, LearningModule, AssessmentModule, DlqModule, OperationsMetricsModule, FoundationModule, KnowledgeLearningModule, RoadmapProgressModule, CareerIntelligenceModule, AgentFacadeModule, AgentOwnerModule, GeminiGenerationModule, MetricsModule, PracticeCoachModule, CommunityModule, ReconciliationModule],
+  imports: [PrismaModule, EnrollmentModule, LearningModule, AssessmentModule, DlqModule, OperationsMetricsModule, FoundationModule, KnowledgeLearningModule, RoadmapProgressModule, CareerIntelligenceModule, AgentFacadeModule, AgentOwnerModule, MetricsModule, PracticeCoachModule, CommunityModule, ReconciliationModule],
   controllers: [HealthController],
 })
 export class AppModule {}

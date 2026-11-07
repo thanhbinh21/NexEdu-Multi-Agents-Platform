@@ -368,10 +368,36 @@ model CreatorAccessRequest {
   updatedAt             DateTime @updatedAt @map("updated_at")
 
   user                  User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  invitationOutbox      CreatorInvitationOutbox[]
 
   @@index([status, createdAt(sort: Desc)])
   @@index([emailDeliveryStatus, updatedAt])
   @@map("creator_access_requests")
+}
+
+/// Durable delivery request for Creator invitations. The one-time code is encrypted at rest.
+model CreatorInvitationOutbox {
+  id                String    @id @default(uuid())
+  requestId         String    @map("request_id")
+  invitationVersion Int       @map("invitation_version")
+  encryptedCode     String?   @map("encrypted_code") @db.Text
+  traceId           String?   @map("trace_id")
+  status            String    @default("PENDING")
+  attemptCount      Int       @default(0) @map("attempt_count")
+  nextAttemptAt     DateTime  @default(now()) @map("next_attempt_at")
+  leaseToken        String?   @map("lease_token")
+  leaseExpiresAt    DateTime? @map("lease_expires_at")
+  lastError         String?   @map("last_error")
+  deliveredAt       DateTime? @map("delivered_at")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  request CreatorAccessRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+
+  @@unique([requestId, invitationVersion])
+  @@index([status, nextAttemptAt])
+  @@index([requestId, invitationVersion])
+  @@map("creator_invitation_outbox")
 }
 
 /// Append-only decision history for suspension, revocation and reinstatement.
@@ -478,7 +504,6 @@ enum OAuthOrigin {
 enum SupportTicketStatus {
   OPEN
   IN_PROGRESS
-  RESOLVED
   CLOSED
 }
 

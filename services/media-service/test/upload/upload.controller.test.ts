@@ -69,6 +69,7 @@ describe('UploadController', () => {
   let storageServiceMock: any;
   let storageProviderMock: any;
   let courseAuthorizationMock: any;
+  let muxPlaybackMock: any;
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -93,6 +94,9 @@ describe('UploadController', () => {
       ensurePrivateDelivery: vi.fn().mockImplementation(async (storageKey: string) => storageKey),
       uploadPrivateFile: vi.fn().mockResolvedValue(undefined),
       fileExists: vi.fn(),
+      getPrivateFile: vi.fn().mockResolvedValue({
+        statusCode: 200, body: Readable.from([Buffer.from('12345')]), contentLength: 5,
+      }),
     };
 
     storageServiceMock = {
@@ -106,8 +110,11 @@ describe('UploadController', () => {
       authorizePrivateCreatorUpload: vi.fn().mockResolvedValue({ allowed: true }),
       authorizeCreatorApplicationEvidence: vi.fn().mockResolvedValue({ allowed: true }),
     };
+    muxPlaybackMock = {
+      provision: vi.fn().mockResolvedValue({ status: 'PROCESSING', uploadId: 'upload_id_12345678', assetId: 'asset_id_12345678' }),
+    };
 
-    uploadController = new UploadController(prismaMock, storageServiceMock, courseAuthorizationMock);
+    uploadController = new UploadController(prismaMock, storageServiceMock, courseAuthorizationMock, muxPlaybackMock);
   });
 
   describe('requestPresignedUpload', () => {
@@ -454,6 +461,61 @@ describe('UploadController', () => {
   });
 
   describe('confirmUpload', () => {
+    it('creates a signed playback processing record before marking private course video uploaded', async () => {
+      const mediaId = '12345678-1234-1234-1234-123456789012';
+      const storageKey = `local/private/${mediaId}.mp4`;
+      const req: any = { body: { mediaId }, headers: { 'x-trace-id': 'trace-confirm-signed-playback' } };
+      const jsonMock = vi.fn();
+      const res: any = { status: vi.fn().mockReturnValue({ json: jsonMock }), locals: { userId: 'creator-1', userRole: 'CREATOR' } };
+      prismaMock.mediaAsset.findUnique.mockResolvedValue({
+        id: mediaId, uploaderId: 'creator-1', status: 'PENDING', filename: 'lesson.mp4', type: 'VIDEO',
+        mimeType: 'video/mp4', size: 5, accessClass: 'COURSE_CONTENT', courseId: 'course-1', lessonId: 'lesson-1',
+        storageKey, presignedExp: new Date(Date.now() + 60_000),
+        privateDeliveryProvenance: { sourceStorageKey: storageKey, urls: [], contentSha256: 'a'.repeat(64), contentSize: 5, contentMimeType: 'video/mp4' },
+      });
+      storageProviderMock.fileExists.mockResolvedValue(true);
+      muxPlaybackMock.provision.mockImplementationOnce(async (input: any) => {
+        const state = { status: 'PROCESSING', uploadId: 'upload_id_12345678', assetId: 'asset_id_12345678' };
+        await input.checkpoint(state);
+        return state;
+      });
+
+      await uploadController.confirmUpload(req, res);
+
+      expect(muxPlaybackMock.provision).toHaveBeenCalledWith(expect.objectContaining({
+        mediaId, size: 5, mimeType: 'video/mp4',
+        state: undefined,
+        checkpoint: expect.any(Function),
+        source: expect.any(Function),
+      }));
+      expect(prismaMock.mediaAsset.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({ status: 'UPLOADED', privateDeliveryProvenance: expect.objectContaining({ muxPlayback: expect.objectContaining({ status: 'PROCESSING' }) }) }),
+      }));
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(JSON.stringify(jsonMock.mock.calls)).not.toContain(storageKey);
+    });
+
+    it('keeps private course video pending when signed playback provisioning is unavailable', async () => {
+      const mediaId = '12345678-1234-1234-1234-123456789012';
+      const storageKey = `local/private/${mediaId}.mp4`;
+      const req: any = { body: { mediaId }, headers: { 'x-trace-id': 'trace-confirm-signed-playback-unavailable' } };
+      const jsonMock = vi.fn();
+      const res: any = { status: vi.fn().mockReturnValue({ json: jsonMock }), locals: { userId: 'creator-1', userRole: 'CREATOR' } };
+      prismaMock.mediaAsset.findUnique.mockResolvedValue({
+        id: mediaId, uploaderId: 'creator-1', status: 'PENDING', type: 'VIDEO', mimeType: 'video/mp4', size: 5,
+        accessClass: 'COURSE_CONTENT', courseId: 'course-1', storageKey, presignedExp: new Date(Date.now() + 60_000),
+        privateDeliveryProvenance: { sourceStorageKey: storageKey, urls: [], contentSha256: 'a'.repeat(64), contentSize: 5, contentMimeType: 'video/mp4' },
+      });
+      storageProviderMock.fileExists.mockResolvedValue(true);
+      muxPlaybackMock.provision.mockRejectedValueOnce(new Error('private provider detail'));
+
+      await uploadController.confirmUpload(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(503);
+      expect(prismaMock.mediaAsset.updateMany).not.toHaveBeenCalled();
+      expect(JSON.stringify(jsonMock.mock.calls)).not.toContain('private provider detail');
+    });
+
     it('confirms application evidence for a pending Creator without requesting authoring eligibility', async () => {
       const mediaId = '12345678-1234-1234-1234-123456789012';
       const req: any = { body: { mediaId }, headers: { 'x-trace-id': 'trace-confirm-creator-evidence' } };

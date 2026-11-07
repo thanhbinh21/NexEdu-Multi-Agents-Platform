@@ -114,9 +114,16 @@ describe('runtime environment ownership', () => {
     expect(ownerCommandEnvironment('auth', env)).toEqual({});
   });
 
-  it('keeps dedicated Creator STT credentials in Course only', () => {
-    const env = { COURSE_TRANSCRIPTION_GEMINI_API_KEY: 'synthetic-fixture', COURSE_TRANSCRIPTION_ENABLED: 'false' };
-    expect(ownerCommandEnvironment('course', env)).toEqual(env);
+  it('keeps Creator transcription provider credentials in AI Service only', () => {
+    const env = {
+      AI_TRANSCRIPTION_GEMINI_API_KEY: 'synthetic-fixture', AI_TRANSCRIPTION_ENABLED: 'false',
+      COURSE_TRANSCRIPTION_GEMINI_API_KEY: 'retired-fixture', COURSE_TRANSCRIPTION_ENABLED: 'false',
+      COURSE_TRANSCRIPTION_ACTOR_DAILY_SECONDS: '3600',
+    };
+    expect(ownerCommandEnvironment('ai', env)).toEqual({ AI_TRANSCRIPTION_GEMINI_API_KEY: env.AI_TRANSCRIPTION_GEMINI_API_KEY,
+      AI_TRANSCRIPTION_ENABLED: env.AI_TRANSCRIPTION_ENABLED });
+    expect(ownerCommandEnvironment('course', env)).toEqual({ COURSE_TRANSCRIPTION_ENABLED: env.COURSE_TRANSCRIPTION_ENABLED,
+      COURSE_TRANSCRIPTION_ACTOR_DAILY_SECONDS: env.COURSE_TRANSCRIPTION_ACTOR_DAILY_SECONDS });
     for (const owner of ['learning', 'auth', 'media', 'payment', 'notification']) expect(ownerCommandEnvironment(owner, env)).toEqual({});
     expect(webRuntimeEnvironment(env)).toEqual({});
   });

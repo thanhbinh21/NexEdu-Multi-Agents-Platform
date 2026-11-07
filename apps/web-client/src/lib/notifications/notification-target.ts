@@ -17,7 +17,7 @@ const ALLOWED_ROUTE_ROOTS = [
   '/creator-paths',
   '/certificates',
 ];
-const ALLOWED_EXACT_ROUTES = ['/creator/apply', '/creator/status'];
+const ALLOWED_EXACT_ROUTES = ['/contribute', '/contribute/status', '/creator/application', '/creator/apply', '/creator/status'];
 
 function fallbackRouteByRole(role?: string) {
   const normalizedRole = role?.toUpperCase();
@@ -89,6 +89,9 @@ export function resolveNotificationTarget(notification: NotificationTargetInput,
 
   const userSupportMatch = /^\/support\/([^/?#]+)$/.exec(metadataRoute);
   if (userSupportMatch && isSupportTicketId(userSupportMatch[1])) {
+    if (role?.toUpperCase() === 'CREATOR') {
+      return `/creator/studio/support?ticketId=${encodeURIComponent(userSupportMatch[1])}`;
+    }
     return `/dashboard/support?ticketId=${encodeURIComponent(userSupportMatch[1])}`;
   }
 
@@ -109,7 +112,7 @@ export function resolveNotificationTarget(notification: NotificationTargetInput,
   if (notification.type === 'CERTIFICATE_ISSUED' && certificateNumber) return `/certificates/${encodeURIComponent(certificateNumber)}`;
   if (notification.type === 'CERTIFICATE_ISSUED') return '/dashboard/certificates';
   if (notification.type === 'ENROLLMENT_CREATED' && courseId) return `/learn/${encodeURIComponent(courseId)}`;
-  if (notification.type === 'ENROLLMENT_CREATED') return '/dashboard/courses';
+  if (notification.type === 'ENROLLMENT_CREATED') return '/dashboard/creator-paths';
   if ((notification.type === 'COURSE_COMPLETED' || notification.type === 'LESSON_COMPLETED') && courseId) {
     return `/learn/${encodeURIComponent(courseId)}`;
   }

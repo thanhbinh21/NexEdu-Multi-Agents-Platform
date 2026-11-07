@@ -8,6 +8,7 @@ import multer from 'multer';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import type { ApiResponse } from '@lms/types';
+import { Prisma } from '../generated/prisma/index.js';
 import { handlePrismaError } from '../lib/prisma-errors.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { StorageService } from '../storage/storage.service.js';
@@ -15,6 +16,7 @@ import { LocalStorageProvider } from '../storage/local.storage.js';
 import { AuthGuard, Roles, RolesGuard } from '@lms/nestjs-common';
 import { LocalUploadRoutesGuard } from '../common/guards/local-upload.guard.js';
 import { CourseAttachmentAuthorizationService } from '../media/course-attachment-authorization.service.js';
+import { MuxPlaybackService, type MuxPlaybackState } from '../media/mux-playback.service.js';
 import { isAllowlistedYoutubeUrl } from '../media/external-reference.js';
 import { parsePrivateDeliveryProvenance, resolveLegacyCloudinaryUploadExpiry, PrivateUploadConflictError, type PrivateDeliveryProvenance } from '../storage/storage.interface.js';
 import { hasPdfSignature, isSupportedCreatorEvidenceDescriptor, matchesCreatorEvidenceFileSignature, MAX_CREATOR_APPLICATION_EVIDENCE_BYTES } from './creator-evidence-file.js';
@@ -35,6 +37,10 @@ function respondAndCloseUnreadRequest(req: Request, res: Response, status: numbe
     success: false, code: status, message, data: null,
     trace_id: (req.headers['x-trace-id'] as string) || '',
   } satisfies ApiResponse<null>);
+}
+
+function privateProvenanceEquals(value: unknown) {
+  return { equals: value === null || value === undefined ? Prisma.DbNull : value as Prisma.InputJsonValue };
 }
 
 async function spoolPrivateUploadBody(
@@ -155,6 +161,7 @@ function mediaUploadResponseData(media: {
   id: string;
   filename: string;
   status: string;
+  type?: string;
   url?: string | null;
   lessonId?: string | null;
   accessClass?: string;
@@ -164,7 +171,7 @@ function mediaUploadResponseData(media: {
     filename: media.filename,
     sourceType: 'UPLOAD' as const,
     status: media.status,
-    url: media.accessClass === 'PUBLIC_CATALOG' ? media.url ?? null : null,
+    url: media.accessClass === 'PUBLIC_CATALOG' && media.type !== 'VIDEO' ? media.url ?? null : null,
     lessonId: media.lessonId ?? null,
   };
 }
@@ -219,6 +226,7 @@ export class UploadController {
     private readonly prisma: PrismaService,
     private readonly storage: StorageService,
     private readonly courseAuthorization: CourseAttachmentAuthorizationService,
+    private readonly muxPlayback: MuxPlaybackService,
   ) {}
   @Post('api/upload/presigned')
   @UseGuards(AuthGuard)
@@ -757,6 +765,7 @@ export class UploadController {
       }
 
       let provenance = parsePrivateDeliveryProvenance(media.privateDeliveryProvenance);
+      let expectedProvenance = media.privateDeliveryProvenance;
       if (media.accessClass !== 'PUBLIC_CATALOG' && media.storageKey.startsWith('cloudinary/')) {
         if (!serverUploadMarker) {
           const now = Date.now();
@@ -809,11 +818,15 @@ export class UploadController {
         if (media.accessClass !== 'PUBLIC_CATALOG') {
           const checkpoint = async (nextProvenance: PrivateDeliveryProvenance) => {
             const result = await this.prisma.mediaAsset.updateMany({
-              where: { id: media.id, storageKey: media.storageKey, uploaderId, status: 'PENDING' },
+              where: {
+                id: media.id, storageKey: media.storageKey, uploaderId, status: 'PENDING',
+                privateDeliveryProvenance: privateProvenanceEquals(expectedProvenance),
+              },
               data: { privateDeliveryProvenance: nextProvenance },
             });
             if (result.count !== 1) throw new Error('Media asset changed before private provenance was saved');
             provenance = nextProvenance;
+            expectedProvenance = nextProvenance;
           };
           confirmedStorageKey = await storage.ensurePrivateDelivery(media.storageKey, media.id, provenance, checkpoint);
         }
@@ -867,8 +880,53 @@ export class UploadController {
         }
       }
 
+      const requiresSignedPlayback = media.type === 'VIDEO' && ['COURSE_CONTENT', 'PRIVATE_DRAFT'].includes(media.accessClass);
+      if (requiresSignedPlayback) {
+        const sourceProvider = this.storage.getProviderForStorageKey(confirmedStorageKey);
+        const checkpointPlaybackState = async (muxPlayback: MuxPlaybackState) => {
+          provenance = { ...(provenance || { sourceStorageKey: confirmedStorageKey, urls: [] }), muxPlayback };
+          const checkpointed = await this.prisma.mediaAsset.updateMany({
+            where: {
+              id: media.id, storageKey: media.storageKey, uploaderId, status: 'PENDING',
+              privateDeliveryProvenance: privateProvenanceEquals(expectedProvenance),
+            },
+            data: { privateDeliveryProvenance: provenance },
+          });
+          if (checkpointed.count !== 1) throw new Error('Signed playback state could not be checkpointed');
+          expectedProvenance = provenance;
+        };
+        try {
+          await this.muxPlayback.provision({
+            mediaId: media.id,
+            size: media.size,
+            mimeType: media.mimeType,
+            state: provenance?.muxPlayback,
+            source: async () => {
+              const object = await sourceProvider.getPrivateFile(confirmedStorageKey);
+              if (object.statusCode !== 200 || (object.contentLength !== undefined && object.contentLength !== media.size)) {
+                object.body.destroy();
+                throw new Error('Private source does not match the confirmed media');
+              }
+              return object.body;
+            },
+            checkpoint: checkpointPlaybackState,
+          });
+        } catch {
+          return res.status(503).json({
+            success: false, code: 503,
+            message: 'Video chưa thể hoàn tất xử lý bảo vệ. Vui lòng thử lại sau.',
+            data: null, trace_id: traceId,
+          } satisfies ApiResponse<null>);
+        }
+      }
+
       const updated = await this.prisma.mediaAsset.updateMany({
-        where: { id: mediaId, storageKey: media.storageKey, status: 'PENDING', uploaderId },
+        where: {
+          id: mediaId, storageKey: media.storageKey, status: 'PENDING', uploaderId,
+          ...(requiresSignedPlayback || (media.accessClass !== 'PUBLIC_CATALOG' && confirmedStorageKey.startsWith('cloudinary/'))
+            ? { privateDeliveryProvenance: privateProvenanceEquals(expectedProvenance) }
+            : {}),
+        },
         data: {
           status: 'UPLOADED',
           ...(confirmedStorageKey !== media.storageKey ? { storageKey: confirmedStorageKey } : {}),
@@ -878,6 +936,7 @@ export class UploadController {
           ...(media.accessClass !== 'PUBLIC_CATALOG' && confirmedStorageKey.startsWith('cloudinary/')
             ? { privateDeliveryProvenance: provenance! }
             : {}),
+          ...(requiresSignedPlayback && provenance ? { privateDeliveryProvenance: provenance } : {}),
         },
       });
       if (updated.count !== 1) {
@@ -893,6 +952,7 @@ export class UploadController {
           id: media.id,
           filename: media.filename,
           status: 'UPLOADED',
+          type: media.type,
           url: publicUrl,
           lessonId: media.lessonId,
           accessClass: media.accessClass,

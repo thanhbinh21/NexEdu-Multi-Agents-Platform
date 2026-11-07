@@ -7,6 +7,9 @@ import { Button } from '@/components/ui/button';
 import { hasUnpersistedLessonProgress } from '@/lib/learning/lesson-progress';
 import { getAllowlistedYoutubeVideoId } from '@/lib/learning/lesson-media-delivery';
 import { cn } from '@/lib/utils';
+import { MuxSignedPlaybackPlayer } from './mux-signed-playback-player';
+import type { MuxPlayerRefAttributes } from '@mux/mux-player-react';
+import type { MuxSignedPlayback } from '@/lib/learning/lesson-media-delivery';
 
 const TRACK_INTERVAL_MS = 15_000;
 const YOUTUBE_IFRAME_API = 'https://www.youtube.com/iframe_api';
@@ -85,6 +88,7 @@ interface VideoPlayerProps {
   courseId: string;
   videoUrl: string;
   sourceType: 'UPLOAD' | 'YOUTUBE';
+  signedPlayback?: MuxSignedPlayback;
   publicExternalReference?: boolean;
   onRetryDelivery?: () => void;
   duration: number;
@@ -105,6 +109,7 @@ export function VideoPlayer({
   courseId,
   videoUrl,
   sourceType,
+  signedPlayback,
   publicExternalReference = false,
   onRetryDelivery,
   duration,
@@ -116,8 +121,7 @@ export function VideoPlayer({
   onComplete,
   onPositionChange,
 }: VideoPlayerProps) {
-  const videoRef = useRef<HTMLVideoElement>(null);
-  const captionTrackRef = useRef<HTMLTrackElement>(null);
+  const videoRef = useRef<MuxPlayerRefAttributes>(null);
   const youtubeContainerRef = useRef<HTMLDivElement>(null);
   const youtubePlayerRef = useRef<YouTubePlayer | null>(null);
   const youtubePollRef = useRef<number | null>(null);
@@ -133,50 +137,12 @@ export function VideoPlayer({
   const [completionMessage, setCompletionMessage] = useState('');
   const [completionError, setCompletionError] = useState('');
   const [playerError, setPlayerError] = useState('');
-  const [playbackSpeed, setPlaybackSpeed] = useState(1);
   const [watchedSeconds, setWatchedSeconds] = useState(0);
   const [mediaDurationSec, setMediaDurationSec] = useState(initialMediaDuration);
   const [playheadSeconds, setPlayheadSeconds] = useState(lastPosition);
   const [captionsEnabled, setCaptionsEnabled] = useState(true);
 
   const thresholdPercent = completionRule.thresholdPercent ?? 80;
-
-  useEffect(() => {
-    const track = captionTrackRef.current;
-    const validCues = captions?.filter((cue) => Number.isFinite(cue.start)
-      && Number.isFinite(cue.end) && cue.start >= 0 && cue.end > cue.start && cue.text.trim()) ?? [];
-    if (!track || sourceType === 'YOUTUBE' || validCues.length === 0) return;
-
-    const formatTime = (seconds: number) => {
-      const milliseconds = Math.max(0, Math.round(seconds * 1000));
-      const hours = Math.floor(milliseconds / 3_600_000);
-      const minutes = Math.floor(milliseconds / 60_000) % 60;
-      const wholeSeconds = Math.floor(milliseconds / 1000) % 60;
-      const remainder = milliseconds % 1000;
-      return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(wholeSeconds).padStart(2, '0')}.${String(remainder).padStart(3, '0')}`;
-    };
-    const escapeCueText = (text: string) => text
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;');
-    const vtt = `WEBVTT\n\n${validCues.map((cue) => `${formatTime(cue.start)} --> ${formatTime(cue.end)}\n${escapeCueText(cue.text)}`).join('\n\n')}\n`;
-    const url = URL.createObjectURL(new Blob([vtt], { type: 'text/vtt' }));
-    const markTrackReady = () => { track.track.mode = captionsEnabled ? 'showing' : 'disabled'; };
-    track.addEventListener('load', markTrackReady);
-    track.src = url;
-    return () => {
-      track.removeEventListener('load', markTrackReady);
-      track.removeAttribute('src');
-      URL.revokeObjectURL(url);
-    };
-  }, [captions, captionsEnabled, sourceType]);
-
-  useEffect(() => {
-    const track = captionTrackRef.current;
-    if (track && sourceType !== 'YOUTUBE' && captions?.length) {
-      track.track.mode = captionsEnabled ? 'showing' : 'disabled';
-    }
-  }, [captions, captionsEnabled, sourceType]);
 
   const updateMediaDuration = useCallback((seconds: number) => {
     const normalized = Number.isFinite(seconds) && seconds >= 1 && seconds <= 86_400
@@ -252,11 +218,6 @@ export function VideoPlayer({
     }, 0);
     return () => window.clearTimeout(timer);
   }, [lessonId, initialCompleted, lastPosition, completionRule.type, duration, sourceType, thresholdPercent]);
-
-  useEffect(() => {
-    const element = videoRef.current;
-    if (element && sourceType !== 'YOUTUBE') element.playbackRate = playbackSpeed;
-  }, [playbackSpeed, sourceType]);
 
   useEffect(() => {
     const youtubeId = sourceType === 'YOUTUBE' ? getAllowlistedYoutubeVideoId(videoUrl) : null;
@@ -400,27 +361,20 @@ export function VideoPlayer({
               role="region"
               aria-label="Video bài học YouTube"
             />
-          ) : sourceType !== 'YOUTUBE' ? (
-            <video
+          ) : sourceType !== 'YOUTUBE' && signedPlayback ? (
+            <MuxSignedPlaybackPlayer
               ref={videoRef}
-              src={videoUrl}
-              className="absolute inset-0 h-full w-full bg-black"
-              controls
-              controlsList="nodownload"
+              playback={signedPlayback}
+              title="Video bài học"
+              startTime={lastPosition}
               onTimeUpdate={handleTimeUpdate}
               onLoadedMetadata={handleVideoLoaded}
               onError={() => setPlayerError('Không thể phát video. Quyền xem hoặc kết nối có thể đã thay đổi.')}
-            >
-              {Boolean(captions?.length) && (
-                <track
-                  ref={captionTrackRef}
-                  kind="captions"
-                  srcLang={captionLanguage || 'und'}
-                  label={(captionLanguage || 'Transcript').toUpperCase()}
-                  default
-                />
-              )}
-            </video>
+            />
+          ) : sourceType !== 'YOUTUBE' ? (
+            <div className="absolute inset-0 flex items-center justify-center bg-slate-950 px-6 text-center text-sm text-white" role="alert">
+              Video chưa được xử lý bảo vệ. Hãy xác nhận lại quyền phát rồi thử lại.
+            </div>
           ) : (
             <div className="absolute inset-0 flex items-center justify-center bg-slate-950 px-6 text-center text-sm text-white" role="alert">
               Không thể nhận diện video YouTube này.
@@ -428,7 +382,7 @@ export function VideoPlayer({
           )}
         </div>
 
-        {sourceType === 'YOUTUBE' && activeCaption && (
+        {(sourceType === 'YOUTUBE' || signedPlayback) && activeCaption && (
           <div
             className="pointer-events-none absolute inset-x-6 bottom-14 z-10 mx-auto max-w-3xl text-center text-base font-semibold leading-relaxed text-white [text-shadow:0_1px_3px_rgba(0,0,0,0.95)] sm:text-xl"
             role="status"
@@ -450,24 +404,6 @@ export function VideoPlayer({
           </button>
         )}
 
-        {sourceType !== 'YOUTUBE' && (
-          <div className="absolute bottom-3 right-3 z-10">
-            <select
-              value={playbackSpeed}
-              onChange={(event) => setPlaybackSpeed(Number(event.target.value))}
-              className="rounded-lg border border-white/30 bg-black/60 px-2 py-1 text-xs text-white backdrop-blur-sm focus:border-white/60 focus:outline-none"
-              title="Tốc độ phát"
-            >
-              <option value={0.5}>0.5x</option>
-              <option value={0.75}>0.75x</option>
-              <option value={1}>1x</option>
-              <option value={1.25}>1.25x</option>
-              <option value={1.5}>1.5x</option>
-              <option value={1.75}>1.75x</option>
-              <option value={2}>2x</option>
-            </select>
-          </div>
-        )}
       </div>
 
       {publicExternalReference && (

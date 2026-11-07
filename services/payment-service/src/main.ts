@@ -10,11 +10,16 @@ import prisma from './lib/prisma.js';
 import { startPaymentOutboxWorker, stopPaymentOutboxWorker } from './lib/outbox.js';
 import { startPaymentNotificationOutboxWorker, stopPaymentNotificationOutboxWorker } from './lib/notification-outbox.js';
 import { startKafkaConsumers, stopKafkaConsumers } from './lib/kafka-consumer.js';
+import { startEarningReleaseWorker, stopEarningReleaseWorker } from './lib/earnings-service.js';
 import { AppModule } from './app.module.js';
 import { PaymentExceptionFilter } from './common/filters/payment-exception.filter.js';
 
 validatePaymentServiceEnv();
-loadSePayConfig();
+try {
+  loadSePayConfig();
+} catch {
+  logger.warn({ errorCode: 'SEPAY_CONFIGURATION_UNAVAILABLE' }, 'SePay checkout is unavailable until a valid environment is configured');
+}
 
 const PORT = process.env.PORT || 3003;
 const embeddedWorkersEnabled = process.env.PAYMENT_EMBEDDED_WORKERS !== 'false';
@@ -40,14 +45,15 @@ async function bootstrap(): Promise<void> {
 
   if (embeddedWorkersEnabled) {
     startPaymentNotificationOutboxWorker();
+    startEarningReleaseWorker();
   } else {
     logger.info('[PAYMENT-SERVICE] Embedded workers disabled for this process');
   }
 
   if (embeddedWorkersEnabled && process.env.KAFKA_BROKER) {
     await startPaymentOutboxWorker();
-    startKafkaConsumers().catch((err) => {
-      logger.error({ err }, '[PAYMENT-SERVICE] Kafka consumer failed to start');
+    startKafkaConsumers().catch(() => {
+      logger.error({ errorCode: 'KAFKA_CONSUMER_START_FAILED' }, '[PAYMENT-SERVICE] Kafka consumer failed to start');
     });
   }
 
@@ -58,14 +64,15 @@ async function bootstrap(): Promise<void> {
     try {
       await app.close();
       stopPaymentNotificationOutboxWorker();
+      stopEarningReleaseWorker();
       await stopPaymentOutboxWorker();
       await stopKafkaConsumers();
       await prisma.$disconnect();
       clearTimeout(forceExit);
       logger.info('payment-service closed');
       process.exit(0);
-    } catch (err) {
-      logger.error({ err }, 'Error during shutdown');
+    } catch {
+      logger.error({ errorCode: 'PAYMENT_SHUTDOWN_FAILED' }, 'Payment service shutdown failed');
       clearTimeout(forceExit);
       process.exit(1);
     }
@@ -73,17 +80,17 @@ async function bootstrap(): Promise<void> {
 
   process.on('SIGTERM', () => void shutdown('SIGTERM'));
   process.on('SIGINT', () => void shutdown('SIGINT'));
-  process.on('uncaughtException', (err) => {
-    logger.fatal(err, 'uncaughtException');
+  process.on('uncaughtException', () => {
+    logger.fatal({ errorCode: 'PAYMENT_UNCAUGHT_EXCEPTION' }, 'Payment service stopped after an unexpected failure');
     process.exit(1);
   });
-  process.on('unhandledRejection', (err) => {
-    logger.fatal({ err }, 'unhandledRejection');
+  process.on('unhandledRejection', () => {
+    logger.fatal({ errorCode: 'PAYMENT_UNHANDLED_REJECTION' }, 'Payment service stopped after an unexpected asynchronous failure');
     process.exit(1);
   });
 }
 
-void bootstrap().catch((err) => {
-  logger.error({ err }, '[PAYMENT-SERVICE] Failed to start');
+void bootstrap().catch(() => {
+  logger.error({ errorCode: 'PAYMENT_START_FAILED' }, '[PAYMENT-SERVICE] Failed to start');
   process.exit(1);
 });

@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache';
 import type { CatalogSelectionSnapshot, ContentSourceReference, CreatorContentSnapshot, CreatorContentLearningAnalyticsDto, CourseSupportPromise, LearningPathCatalogDto, PersonalPathItem, PersonalPathSnapshot, SavePersonalPathInput, PublicContributionEditorialReview, CreatorContributionMetadata, StudyGuide } from '@lms/types';
 import { callApi, type ApiResponse } from '@/lib/server/api-client';
+import type { MediaDeliveryPayload } from '@/lib/learning/lesson-media-delivery';
 
 const LEARNING_PREFIX = process.env.NEXT_PUBLIC_LEARNING_PREFIX || '/learning';
 const LEARNING_API_PREFIX = `${LEARNING_PREFIX}/api`;
@@ -110,12 +111,16 @@ export interface MyCourseSummary {
 export interface MyCertificateSummary {
   id: string;
   certificateNumber: string;
+  certificateType: 'COURSE' | 'CREATOR_PATH';
   status: 'ISSUED' | 'REVOKED' | 'SUPERSEDED';
   revokedAt?: string | null;
   issuedAt: string;
   completedAt: string;
-  courseId?: string;
-  courseVersionId?: string;
+  courseId?: string | null;
+  courseVersionId?: string | null;
+  creatorPathId?: string | null;
+  creatorPathRevision?: number | null;
+  creatorPathSlug?: string | null;
   courseTitle?: string | null;
   recipientName?: string | null;
   template: {
@@ -629,9 +634,12 @@ export async function getEnrollmentStatusAction(courseId: string) {
   );
 }
 
-export async function getLearnDataAction(courseId: string) {
+export async function getLearnDataAction(courseId: string, creatorPathId?: string, creatorPathRevision?: number) {
+  const query = new URLSearchParams();
+  if (creatorPathId) query.set('creatorPathId', creatorPathId);
+  if (creatorPathRevision !== undefined) query.set('creatorPathRevision', String(creatorPathRevision));
   return callApi<LearnDataDto>(
-    `${LEARNING_API_PREFIX}/learn/${courseId}`,
+    `${LEARNING_API_PREFIX}/learn/${courseId}${query.size ? `?${query.toString()}` : ''}`,
     { method: 'GET' },
     true,
   );
@@ -673,19 +681,40 @@ export async function registerFreeCreatorPathAction(pathId: string, requestKey: 
   );
 }
 
-export async function getLearnerCreatorPathManifestAction(pathId: string) {
-  return callApi<{
-    id: string;
-    pathId: string;
-    pathRevision: number;
-    pathFingerprint: string;
-    sourceOrderId: string | null;
-    manifest: Record<string, unknown>;
-    createdAt: string;
-  }>(
-    `${LEARNING_API_PREFIX}/creator-paths/${encodeURIComponent(pathId)}/manifest`,
+export interface LearnerCreatorPathManifestDto {
+  id: string;
+  pathId: string;
+  pathRevision: number;
+  pathFingerprint: string;
+  sourceOrderId: string | null;
+  pathTitle?: string;
+  pathSlug?: string;
+  manifest: Record<string, unknown>;
+  learningMode: 'FREE' | 'SEQUENTIAL';
+  contentOrder: string[];
+  completedContentIds: string[];
+  unlockedContentIds: string[];
+  entitledContentIds?: string[];
+  createdAt: string;
+}
+
+export async function getMyLearnerCreatorPathManifestsAction(expectedUserId?: string) {
+  return callApi<LearnerCreatorPathManifestDto[]>(
+    `${LEARNING_API_PREFIX}/creator-paths/my/manifests`,
     { method: 'GET' },
     true,
+    undefined,
+    expectedUserId,
+  );
+}
+
+export async function getLearnerCreatorPathManifestAction(pathId: string, pathRevision?: number, expectedUserId?: string) {
+  return callApi<LearnerCreatorPathManifestDto>(
+    `${LEARNING_API_PREFIX}/creator-paths/${encodeURIComponent(pathId)}/manifest${pathRevision === undefined ? '' : `?pathRevision=${pathRevision}`}`,
+    { method: 'GET' },
+    true,
+    undefined,
+    expectedUserId,
   );
 }
 
@@ -758,7 +787,7 @@ export async function updateLessonProgressAction(
   );
 }
 
-export async function completeLessonAction(lessonId: string, courseId?: string, mediaDurationSec?: number) {
+export async function completeLessonAction(lessonId: string, courseId?: string, mediaDurationSec?: number, creatorPathId?: string, creatorPathRevision?: number) {
   return callApi<LessonProgressDto & {
     courseCompleted: boolean;
     progressPercent: number;
@@ -791,6 +820,8 @@ export async function completeLessonAction(lessonId: string, courseId?: string, 
       body: JSON.stringify({
         courseId,
         acknowledged: true,
+        ...(creatorPathId ? { creatorPathId } : {}),
+        ...(creatorPathRevision !== undefined ? { creatorPathRevision } : {}),
         ...(typeof mediaDurationSec === 'number' && Number.isFinite(mediaDurationSec) && mediaDurationSec > 0
           ? { mediaDurationSec: Math.floor(mediaDurationSec) }
           : {}),
@@ -823,14 +854,16 @@ export async function getMyCertificatesAction(expectedUserId?: string) {
 
 export interface CertificateDetail {
   certificateNumber: string;
+  certificateType: 'COURSE' | 'CREATOR_PATH';
   valid: boolean;
   status: 'ISSUED' | 'REVOKED' | 'SUPERSEDED';
   recipientName: string | null;
   issuedAt: string;
   completedAt: string;
   revokedAt: string | null;
-  courseId: string;
-  courseVersionId: string;
+  courseId: string | null;
+  courseVersionId: string | null;
+  creatorPathRevision: number | null;
   courseTitle: string | null;
 }
 
@@ -1139,7 +1172,7 @@ export async function reviewPracticalSubmissionAction(submissionId: string, inpu
 }
 
 export async function getMediaDeliveryAction(mediaAssetId: string) {
-  return callApi<{ mediaId: string; deliveryUrl: string; expiresAt: string | null; deliveryPolicy: 'AUTHENTICATED_REQUEST' | 'PUBLIC_EXTERNAL_REFERENCE' | 'LOCAL_SIGNED_55_MIN' | 'PROVIDER_MANAGED' }>(
+  return callApi<MediaDeliveryPayload & { mediaId: string; expiresAt: string | null }>(
     `/media/api/media/${encodeURIComponent(mediaAssetId)}/delivery`,
     { method: 'GET' },
     true,
