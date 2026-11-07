@@ -82,7 +82,8 @@ export default function LearnCoursePage() {
 
       if (target) {
         const query = new URLSearchParams();
-        if (creatorVersionId) query.set('creatorVersionId', creatorVersionId);
+        const readerVersion = creatorVersionId || (result.data.course.creatorResourceKind === 'CONTENT' ? result.data.course.courseVersionId : undefined);
+        if (readerVersion) query.set('creatorVersionId', readerVersion);
         if (creatorPathId) query.set('creatorPathId', creatorPathId);
         if (creatorPathRevision !== undefined) query.set('creatorPathRevision', String(creatorPathRevision));
         if (origin) query.set('returnTo', origin);

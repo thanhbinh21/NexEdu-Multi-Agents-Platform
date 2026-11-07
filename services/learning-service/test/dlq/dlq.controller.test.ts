@@ -51,6 +51,7 @@ describe('Learning DLQ owner replay', () => {
     prisma = {
       failedEvent: {
         findUnique: vi.fn().mockResolvedValue(event),
+        findUniqueOrThrow: vi.fn().mockResolvedValue({ ...event, status: 'IGNORED' }),
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
         update: vi.fn().mockResolvedValue({ ...event, status: 'RETRIED', retryCount: 1 }),
       },
@@ -73,7 +74,7 @@ describe('Learning DLQ owner replay', () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it('dispatches replay to the consumer owner and records successful retry', async () => {
-    const req = request();
+    const req = { ...request(), body: undefined };
     const result = await controller.retryFailedEvent(req);
     const paymentUrl = (process.env.PAYMENT_SERVICE_URL || 'http://localhost:3003').replace(/\/$/, '');
 
@@ -88,6 +89,18 @@ describe('Learning DLQ owner replay', () => {
       data: expect.objectContaining({ status: 'CLAIMED' }),
     }));
     expect(prisma.failedEvent.update).toHaveBeenCalledWith(expect.objectContaining({ where: { id: event.id } }));
+    expect(prisma.supportActionAudit.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ actorId: 'admin-1', action: 'DLQ_REPLAY_VERIFIED', reason: 'Admin yêu cầu xử lý lại sự kiện.' }),
+    }));
+  });
+
+  it('audits a status change when the admin confirms without entering a reason', async () => {
+    const result = await controller.resolveFailedEvent({ ...request(), method: 'PATCH', body: { status: 'IGNORED' } });
+
+    expect(result).toMatchObject({ success: true, code: 200, data: { status: 'IGNORED' } });
+    expect(prisma.supportActionAudit.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ actorId: 'admin-1', action: 'DLQ_IGNORED', reason: 'Admin xác nhận bỏ qua sự kiện.' }),
+    }));
   });
 
   it('replays a Creator Path order through the Learning owner and verifies its manifest', async () => {

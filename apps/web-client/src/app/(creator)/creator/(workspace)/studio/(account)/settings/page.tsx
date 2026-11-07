@@ -31,6 +31,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { toast } from '@/components/ui/toast';
+import { safeCreatorActionError } from '@/lib/creator/safe-action-error';
 import {
   createInstructorPayoutAction,
   getInstructorEarningsAction,
@@ -187,7 +188,9 @@ export default function InstructorChannelSettingsPage() {
         setBankAccount('');
         setBankAccountMasked(result.data.bankAccountMasked);
       } else {
-        const message = 'Không thể lưu thông tin nhận thanh toán. Hãy kiểm tra kết nối và thử lại.';
+        const message = result.code === 400
+          ? 'Thông tin nhận thanh toán chưa hợp lệ. Hãy kiểm tra lại số tài khoản, tên ngân hàng và tên chủ tài khoản.'
+          : safeCreatorActionError(result.code, 'Chưa lưu được thông tin nhận thanh toán. Hãy thử lại.');
         setStatusMessage({ type: 'error', message });
         toast('error', 'Lưu thông tin thất bại', message);
       }

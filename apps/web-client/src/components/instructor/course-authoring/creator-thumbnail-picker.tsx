@@ -2,8 +2,9 @@
 
 import { useEffect, useId, useRef, useState } from 'react';
 import { UploadCloud } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { cn } from '@/lib/utils';
 import { thumbnailCrop, THUMBNAIL_HEIGHT, THUMBNAIL_WIDTH } from '@/lib/creator/thumbnail-crop';
 
 interface Props {
@@ -13,6 +14,7 @@ interface Props {
 
 export function CreatorThumbnailPicker({ disabled, onConfirm }: Props) {
   const id = useId();
+  const inputId = `${id}-file`;
   const input = useRef<HTMLInputElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [source, setSource] = useState<HTMLImageElement | null>(null);
@@ -71,11 +73,27 @@ export function CreatorThumbnailPicker({ disabled, onConfirm }: Props) {
 
   return (
     <div className="flex flex-col gap-2">
-      <Button type="button" variant="outline" disabled={disabled || busy} onClick={() => input.current?.click()} className="self-start">
-        <UploadCloud className="size-4" /> Chọn ảnh bìa
-      </Button>
-      <input ref={input} type="file" accept="image/jpeg,image/png,image/webp,image/gif" aria-label="Upload ảnh bìa" className="sr-only" disabled={disabled || busy}
+      <input id={inputId} ref={input} type="file" accept="image/jpeg,image/png,image/webp,image/gif" aria-label="Upload ảnh bìa" aria-hidden="true" tabIndex={-1} className="sr-only" disabled={disabled || busy}
         onChange={(event) => { void selectFile(event.target.files?.[0]); event.currentTarget.value = ''; }} />
+      <label
+        htmlFor={inputId}
+        role="button"
+        tabIndex={disabled || busy ? -1 : 0}
+        aria-disabled={disabled || busy}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            if (!disabled && !busy) input.current?.click();
+          }
+        }}
+        className={cn(
+          buttonVariants({ variant: 'outline' }),
+          'self-start cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
+          (disabled || busy) && 'pointer-events-none cursor-not-allowed opacity-50',
+        )}
+      >
+        <UploadCloud className="size-4" /> Chọn ảnh bìa
+      </label>
       {!source && error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       <p className="text-xs text-muted-foreground">Ảnh ngang 16:9, khuyên dùng 1280 × 720. Bạn xem và chọn vùng cắt trước khi thay ảnh hiện tại.</p>
       <Dialog open={Boolean(source)} onOpenChange={(open) => { if (!open && !busy) { setSource(null); setError(''); } }} aria-labelledby={`${id}-title`} aria-describedby={`${id}-description`} contentClassName="max-w-2xl">

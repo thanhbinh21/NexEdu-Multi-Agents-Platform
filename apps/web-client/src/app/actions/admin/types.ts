@@ -164,8 +164,11 @@ export interface AdminSystemConfigDto {
 export interface AdminOrderDto {
   id: string;
   userId: string;
-  courseId: string;
+  productType: 'COURSE' | 'CREATOR_PATH';
+  productTitle: string | null;
+  courseId: string | null;
   courseTitle: string | null;
+  creatorPathId: string | null;
   instructorId?: string;
   amount: number;
   currency: string;

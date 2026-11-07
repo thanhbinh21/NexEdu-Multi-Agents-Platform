@@ -15,7 +15,9 @@ function isMuxUploadUrl(value: string): boolean {
   try {
     const url = new URL(value);
     return url.protocol === 'https:'
-      && (url.hostname === 'storage.googleapis.com' || url.hostname.endsWith('.storage.googleapis.com'))
+      && (url.hostname.endsWith('.mux.com')
+        || url.hostname === 'storage.googleapis.com'
+        || url.hostname.endsWith('.storage.googleapis.com'))
       && (!url.port || url.port === '443')
       && !url.username
       && !url.password;

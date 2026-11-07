@@ -647,23 +647,6 @@ export default function LessonPage() {
           <PdfLessonViewer mediaAssetId={pdfMediaAssetId} courseVersionId={data.course.courseVersionId} title={lesson.title} />
         ) : null}
 
-        {contentDocument && contentDocument.attachments.length > 0 && data.course.courseVersionId ? (
-          <section className="space-y-4" aria-labelledby="creator-content-attachments-title">
-            <div>
-              <h2 id="creator-content-attachments-title" className="text-base font-bold text-slate-800">PDF đính kèm</h2>
-              <p className="mt-1 text-sm text-slate-600">Tài liệu thuộc phiên bản Content đang học.</p>
-            </div>
-            {contentDocument.attachments.map((attachment) => (
-              <PdfLessonViewer
-                key={attachment.mediaAssetId}
-                mediaAssetId={attachment.mediaAssetId}
-                courseVersionId={data.course.courseVersionId!}
-                title={attachment.title}
-              />
-            ))}
-          </section>
-        ) : null}
-
         {/* Text Content */}
         {hasTextContent && (
           <div className="rounded-2xl border border-slate-200/80 bg-white px-6 py-5 shadow-sm">
@@ -762,6 +745,23 @@ export default function LessonPage() {
         )}
 
         {data.enrolled ? <QaPanel courseId={courseId} lessonId={lesson.id} supportEnabled={hasDedicatedCreatorQa} contentMode={isNewCreatorContent} /> : null}
+
+        {contentDocument && contentDocument.attachments.length > 0 && data.course.courseVersionId ? (
+          <section className="space-y-4" aria-labelledby="creator-content-attachments-title">
+            <div>
+              <h2 id="creator-content-attachments-title" className="text-base font-bold text-slate-800">PDF đính kèm</h2>
+              <p className="mt-1 text-sm text-slate-600">Tài liệu thuộc phiên bản Content đang học.</p>
+            </div>
+            {contentDocument.attachments.map((attachment) => (
+              <PdfLessonViewer
+                key={attachment.mediaAssetId}
+                mediaAssetId={attachment.mediaAssetId}
+                courseVersionId={data.course.courseVersionId!}
+                title={attachment.title}
+              />
+            ))}
+          </section>
+        ) : null}
       </div>
 
       {/* Floating Bottom Bar */}

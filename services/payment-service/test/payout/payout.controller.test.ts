@@ -188,6 +188,7 @@ describe('payout controller', () => {
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     if (originalPayoutCreationEnabled === undefined) delete process.env.PAYOUT_CREATION_ENABLED;
     else process.env.PAYOUT_CREATION_ENABLED = originalPayoutCreationEnabled;
     if (originalPayoutSettlementEnabled === undefined) delete process.env.PAYOUT_SETTLEMENT_ENABLED;
@@ -403,6 +404,37 @@ describe('payout controller', () => {
     expect(transaction.outboxEvent.upsert).toHaveBeenCalledOnce();
     expect(transaction.outboxEvent.upsert.mock.calls[0]?.[0].create.payload).toEqual(expect.objectContaining({ status: 'PAID' }));
     expect(transaction.payout.findUnique).toHaveBeenCalledTimes(3);
+  });
+
+  it('finalizes a previously approved payout with an active attempt only once on manual approval', async () => {
+    vi.stubEnv('PAYOUT_MANUAL_APPROVAL_ENABLED', 'true');
+    vi.stubEnv('PAYOUT_SETTLEMENT_ENABLED', 'false');
+    vi.stubEnv('PAYOUT_SANDBOX_APPROVED', 'false');
+    const { transaction } = setupSettlementMocks();
+    const id = '44444444-4444-4444-8444-444444444444';
+    const request = {
+      body: { manualTransferConfirmed: true },
+      headers: { 'idempotency-key': `manual-approval:${id}` },
+    } as any;
+    const firstResponse = mockResponse('admin-1', 'ADMIN');
+    const duplicateResponse = mockResponse('admin-1', 'ADMIN');
+
+    await controller.settlePayout(request, firstResponse, id);
+    await controller.settlePayout(request, duplicateResponse, id);
+
+    expect(firstResponse.status).toHaveBeenCalledWith(200);
+    expect(duplicateResponse.status).toHaveBeenCalledWith(200);
+    expect(transaction.payoutAllocation.updateMany).toHaveBeenCalledOnce();
+    expect(transaction.payoutAttempt.updateMany).toHaveBeenCalledExactlyOnceWith({
+      where: { id: 'attempt-settle-1', status: { in: ['IN_PROGRESS', 'UNKNOWN'] } },
+      data: { status: 'SETTLED', actorId: 'admin-1', settledAt: expect.any(Date) },
+    });
+    expect(transaction.payout.update).toHaveBeenCalledExactlyOnceWith({
+      where: { id },
+      data: expect.objectContaining({ status: 'PAID', settlementReference: null }),
+    });
+    expect(transaction.outboxEvent.upsert).toHaveBeenCalledOnce();
+    expect(transaction.outboxEvent.upsert.mock.calls[0]?.[0].create.payload).toMatchObject({ status: 'PAID' });
   });
 
   it('rolls back allocation settlement if the transfer attempt changed concurrently', async () => {

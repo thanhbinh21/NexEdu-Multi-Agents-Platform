@@ -82,11 +82,22 @@ test('Admin replays a failed paid-order event and verifies the learner entitleme
     await scenario.signIn(page, process.env.E2E_ADMIN_EMAIL!, '/admin/system');
     const row = page.getByRole('row').filter({ hasText: traceId });
     await expect(row).toBeVisible({ timeout: 30_000 });
-    await row.getByLabel(`Lý do xử lý ${failedEventId}`).fill('Đã xác minh nội dung đơn và quyền học cần cấp.');
-    await row.getByRole('button', { name: 'Thử lại', exact: true }).click();
+    await page.setViewportSize({ width: 390, height: 844 });
+    const statusFilter = page.getByRole('combobox', { name: 'Lọc theo trạng thái' });
+    const topicFilter = page.getByRole('combobox', { name: 'Lọc theo loại sự kiện' });
+    const statusBounds = (await statusFilter.boundingBox())!;
+    const topicBounds = (await topicFilter.boundingBox())!;
+    expect(statusBounds.y + statusBounds.height).toBeLessThanOrEqual(topicBounds.y);
+    const retry = row.getByRole('button', { name: 'Thử lại', exact: true });
+    await expect(retry).toBeEnabled();
+    await expect.poll(() => retry.evaluate((button) => button.getBoundingClientRect().right <= window.innerWidth)).toBe(true);
+    await retry.click();
     const confirmation = page.getByRole('dialog');
     await expect(confirmation).toBeVisible();
-    await confirmation.getByRole('button', { name: 'Xác nhận', exact: true }).click();
+    const confirm = confirmation.getByRole('button', { name: 'Xác nhận', exact: true });
+    await expect(confirm).toBeEnabled();
+    await expect(confirmation.getByRole('textbox')).toHaveCount(0);
+    await confirm.click();
     await expect(page.getByText('Đã xử lý lại sự kiện', { exact: true })).toBeVisible();
 
     await expect.poll(async () => {

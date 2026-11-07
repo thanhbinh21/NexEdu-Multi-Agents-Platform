@@ -637,7 +637,7 @@ services:
         headers:
           authorization:
             - "~*.+"
-        plugins:
+        plugins: &media-protected-plugins
           - name: rate-limiting
             config:
               minute: 100
@@ -734,6 +734,24 @@ services:
                     end
                   end
                   return kong.response.exit(401, { success = false, code = 401, message = "Unauthorized", data = ngx.null, trace_id = kong.request.get_header("x-trace-id") or "" })
+
+  - name: media-upload-completion-service
+    url: http://host.docker.internal:3004/api/upload/complete
+    connect_timeout: 2000
+    # Confirmation can upload to Mux for up to five minutes, plus API calls.
+    read_timeout: 420000
+    write_timeout: 5000
+    retries: 0
+    routes:
+      - name: media-upload-completion-route
+        paths:
+          - /media/api/upload/complete
+        strip_path: true
+        methods: [POST]
+        headers:
+          authorization:
+            - "~*.+"
+        plugins: *media-protected-plugins
 
   - name: notification-service
     url: http://host.docker.internal:3005

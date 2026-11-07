@@ -36,9 +36,9 @@ function profile(env: NodeJS.ProcessEnv = process.env): AiTranscriptionProfile {
     model: enabled ? GEMINI_TEXT_TRANSCRIPTION_MODEL : null, qualified: enabled && qualified,
     unqualifiedTest: enabled && unqualifiedTest,
     message: !enabled
-      ? 'Tính năng phiên âm hiện chưa khả dụng.'
+      ? 'Chưa thể tạo transcript tự động. Bạn vẫn có thể nhập transcript thủ công.'
       : unqualifiedTest
-        ? 'AI Service đang chạy thử nghiệm development; transcript cần được rà soát trước khi sử dụng.'
+        ? 'Hãy nghe lại và rà soát transcript do AI tạo trước khi sử dụng.'
         : 'Âm thanh sẽ được gửi tới Gemini Free Tier để tạo bản nháp transcript; Creator cần rà soát trước khi sử dụng.',
   };
 }

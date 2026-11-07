@@ -2,11 +2,10 @@
 import { safeCreatorActionError } from '@/lib/creator/safe-action-error';
 
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
-import { usePathname, useSearchParams } from 'next/navigation';
+import { useEffect, useState, useTransition } from 'react';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { ArrowLeft, BookOpen, Clock3, ExternalLink, List, LockKeyhole, Network, RefreshCw } from 'lucide-react';
 import type { CreatorLearningPathPublicDto, CreatorLearningPathPublicEntryView } from '@lms/types';
-import { getPublicCreatorLearningPathAction } from '@/app/actions/creator-learning-path';
 import {
   createCreatorPathOrderAction,
   getCreatorPathQuoteAction,
@@ -39,10 +38,12 @@ function readManifestContentVersions(value: unknown): Record<string, string | nu
     ? record.manifest as Record<string, unknown>
     : record;
   if (!Array.isArray(manifest.entries)) return {};
+  const entitled = Array.isArray(record.entitledContentIds) ? new Set(record.entitledContentIds) : null;
   return Object.fromEntries(manifest.entries.flatMap((entry) => {
     if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) return [];
     const item = entry as Record<string, unknown>;
     if (typeof item.contentId !== 'string' || !item.contentId) return [];
+    if (entitled && !entitled.has(item.contentId)) return [];
     const versionId = typeof item.learnedCourseVersionId === 'string'
       ? item.learnedCourseVersionId
       : typeof item.requestedCourseVersionId === 'string' ? item.requestedCourseVersionId : null;
@@ -78,17 +79,28 @@ function readLearnerPathProgress(value: unknown): LearnerPathProgress | null {
   };
 }
 
-export function CreatorLearningPathPublicDetail({ slug }: { slug: string }) {
+export type PathAccessSnapshot = {
+  learnerId: string | null;
+  status: 'ready' | 'waiting' | 'failed';
+  manifest: unknown;
+};
+
+export function CreatorLearningPathPublicDetail({ slug, path, pathError, initialAccess }: {
+  slug: string;
+  path: CreatorLearningPathPublicDto | null;
+  pathError: string | null;
+  initialAccess: PathAccessSnapshot;
+}) {
+  const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const returnPath = `${pathname}${searchParams.toString() ? `?${searchParams.toString()}` : ''}`;
   const loginHref = withReturnIntent('/login', returnPath);
-  const learnerId = useAppSelector((state) => state.auth.user?.id);
+  const clientLearnerId = useAppSelector((state) => state.auth.user?.id);
+  const restoringSession = useAppSelector((state) => state.auth.isLoading);
+  const learnerId = clientLearnerId ?? (restoringSession ? initialAccess.learnerId : null);
   const [sectionsView, setSectionsView] = useState(false);
-  const [path, setPath] = useState<CreatorLearningPathPublicDto | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [attempt, setAttempt] = useState(0);
+  const [refreshing, startRefresh] = useTransition();
   const [quote, setQuote] = useState<CreatorPathPurchaseQuoteDto | null>(null);
   const [checkoutLoading, setCheckoutLoading] = useState(false);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
@@ -96,11 +108,18 @@ export function CreatorLearningPathPublicDetail({ slug }: { slug: string }) {
   const [registered, setRegistered] = useState(false);
   const [activeOrder, setActiveOrder] = useState<CreateOrderResult | null>(null);
   const [orderStatus, setOrderStatus] = useState<OrderStatus | null>(null);
-  const [accessReady, setAccessReady] = useState(false);
-  const [enrolledContentVersions, setEnrolledContentVersions] = useState<Record<string, string | null>>({});
-  const [enrollmentProgress, setEnrollmentProgress] = useState<LearnerPathProgress | null>(null);
+  const [checkoutAccessReady, setCheckoutAccessReady] = useState(false);
+  const [accessUpdate, setAccessUpdate] = useState<PathAccessSnapshot | null>(null);
   const [openingContentId, setOpeningContentId] = useState<string | null>(null);
   const [freeContentError, setFreeContentError] = useState<string | null>(null);
+  const access = accessUpdate && accessUpdate.learnerId === learnerId
+    ? accessUpdate
+    : initialAccess.learnerId === learnerId ? initialAccess : null;
+  const accessChecking = refreshing || ((access?.status === 'waiting' || !access) && Boolean(learnerId || restoringSession));
+  const accessUnavailable = !accessChecking && access?.status === 'failed';
+  const canPurchase = !accessChecking && !accessUnavailable;
+  const enrolledContentVersions = readManifestContentVersions(access?.manifest);
+  const enrollmentProgress = readLearnerPathProgress(access?.manifest);
   const enrolledContentIds = Object.keys(enrolledContentVersions);
   const listedPrice = path ? getCreatorPathListedPrice(path) : null;
   const freeContent = path?.schemaVersion === 2
@@ -140,14 +159,14 @@ export function CreatorLearningPathPublicDetail({ slug }: { slug: string }) {
         slug: path.slug,
         view: sectionsView ? 'sections' : 'graph',
         entryId: firstEnrolledContent.id,
-        ...(accessReady && enrollmentProgress ? { pathId: path.id, pathRevision: enrollmentProgress.pathRevision } : {}),
+        ...(enrollmentProgress ? { pathId: path.id, pathRevision: enrollmentProgress.pathRevision } : {}),
       })
     : null;
   const contextForEntry = (entryId: string, view: 'graph' | 'sections') => ({
     slug: path?.slug ?? slug,
     view,
     entryId,
-    ...(path && accessReady && enrollmentProgress ? { pathId: path.id, pathRevision: enrollmentProgress.pathRevision } : {}),
+    ...(path && enrollmentProgress ? { pathId: path.id, pathRevision: enrollmentProgress.pathRevision } : {}),
   });
   const hrefForEntry = (entry: CreatorLearningPathPublicDto['stages'][number]['entries'][number], view: 'graph' | 'sections') => {
     const learnedVersionId = entry.kind === 'CONTENT' && entry.contentId
@@ -163,8 +182,7 @@ export function CreatorLearningPathPublicDetail({ slug }: { slug: string }) {
     });
   };
   const isSequentiallyLocked = (entry: { kind: string; contentId?: string }) => Boolean(
-    accessReady
-    && enrollmentProgress?.learningMode === 'SEQUENTIAL'
+    enrollmentProgress?.learningMode === 'SEQUENTIAL'
     && entry.kind === 'CONTENT'
     && entry.contentId
     && (!enrollmentProgress.contentOrder.includes(entry.contentId)
@@ -193,8 +211,13 @@ export function CreatorLearningPathPublicDetail({ slug }: { slug: string }) {
     setSectionsView(view === 'sections');
   }
 
+  function refreshPage() {
+    setAccessUpdate(null);
+    startRefresh(() => router.refresh());
+  }
+
   async function prepareCheckout() {
-    if (!path || path.schemaVersion !== 2) return;
+    if (!path || path.schemaVersion !== 2 || !canPurchase) return;
     setCheckoutLoading(true);
     setCheckoutError(null);
     setCheckoutRequiresLogin(false);
@@ -202,7 +225,7 @@ export function CreatorLearningPathPublicDetail({ slug }: { slug: string }) {
     setRegistered(false);
     setActiveOrder(null);
     setOrderStatus(null);
-    setAccessReady(false);
+    setCheckoutAccessReady(false);
     try {
       const result = await getCreatorPathQuoteAction(path.id);
       if (!result.success || !result.data) {
@@ -219,10 +242,9 @@ export function CreatorLearningPathPublicDetail({ slug }: { slug: string }) {
           setCheckoutError(requiresLogin ? null : safeCreatorActionError(registration.code, 'Không thể ghi danh lộ trình miễn phí.'));
           return;
         }
-        setEnrolledContentVersions(readManifestContentVersions(registration.data));
-        setEnrollmentProgress(readLearnerPathProgress(registration.data));
+        setAccessUpdate({ learnerId, status: 'ready', manifest: registration.data });
         setRegistered(true);
-        setAccessReady(true);
+        setCheckoutAccessReady(true);
         return;
       }
       setQuote(result.data);
@@ -234,7 +256,7 @@ export function CreatorLearningPathPublicDetail({ slug }: { slug: string }) {
   }
 
   async function openFreeContentInReader(entry: CreatorLearningPathPublicEntryView) {
-    if (!path || entry.kind !== 'CONTENT' || !entry.contentId || !entry.courseVersionId) return;
+    if (!path || !canPurchase || entry.kind !== 'CONTENT' || !entry.contentId || !entry.courseVersionId) return;
 
     const readerTab = window.open('about:blank', '_blank');
     if (!readerTab) {
@@ -261,20 +283,17 @@ export function CreatorLearningPathPublicDetail({ slug }: { slug: string }) {
       let registeredPathRevision: number | undefined;
 
       if (!courseVersionId) {
-        const currentManifest = await getLearnerCreatorPathManifestAction(path.id);
+        const currentManifest = await getLearnerCreatorPathManifestAction(path.id, undefined, learnerId);
         if (currentManifest.success && currentManifest.data) {
           const versions = readManifestContentVersions(currentManifest.data);
           courseVersionId = versions[entry.contentId] ?? null;
           if (courseVersionId) {
-            const progress = readLearnerPathProgress(currentManifest.data);
-            setEnrolledContentVersions(versions);
-            setEnrollmentProgress(progress);
-            setAccessReady(true);
+            setAccessUpdate({ learnerId, status: 'ready', manifest: currentManifest.data });
             registeredPathId = path.id;
             registeredPathRevision = currentManifest.data.pathRevision;
           }
         }
-      } else if (accessReady && enrollmentProgress) {
+      } else if (enrollmentProgress) {
         registeredPathId = path.id;
         registeredPathRevision = enrollmentProgress.pathRevision;
       }
@@ -289,9 +308,7 @@ export function CreatorLearningPathPublicDetail({ slug }: { slug: string }) {
             closeWithError('Không tìm thấy phiên bản Content trong lộ trình đã ghi danh. Hãy tải lại lộ trình rồi thử lại.');
             return;
           }
-          setEnrolledContentVersions(versions);
-          setEnrollmentProgress(progress);
-          setAccessReady(true);
+          setAccessUpdate({ learnerId, status: 'ready', manifest: registration.data });
           registeredPathId = path.id;
           registeredPathRevision = progress.pathRevision;
         } else if (registration.code === 402) {
@@ -375,54 +392,40 @@ export function CreatorLearningPathPublicDetail({ slug }: { slug: string }) {
   }
 
   useEffect(() => {
-    if (!activeOrder?.orderId || !path) return;
+    if (!activeOrder?.orderId || !path || !learnerId || checkoutAccessReady) return;
     let active = true;
     const refresh = async () => {
       const order = await getOrderAction(activeOrder.orderId);
       if (!active || !order.success || !order.data) return;
       setOrderStatus(order.data.status);
       if (order.data.status === 'COMPLETED') {
-        const manifest = await getLearnerCreatorPathManifestAction(path.id);
+        const manifest = await getLearnerCreatorPathManifestAction(path.id, undefined, learnerId);
         if (active && manifest.success && manifest.data?.sourceOrderId === activeOrder.orderId) {
-          setEnrolledContentVersions(readManifestContentVersions(manifest.data));
-          setEnrollmentProgress(readLearnerPathProgress(manifest.data));
-          setAccessReady(true);
+          setAccessUpdate({ learnerId, status: 'ready', manifest: manifest.data });
+          setCheckoutAccessReady(true);
         }
       }
     };
     void refresh();
     const interval = setInterval(() => { void refresh(); }, 4_000);
     return () => { active = false; clearInterval(interval); };
-  }, [activeOrder?.orderId, path]);
+  }, [activeOrder?.orderId, path, learnerId, checkoutAccessReady]);
 
   useEffect(() => {
+    if (!path || path.schemaVersion !== 2 || !clientLearnerId
+      || (initialAccess.status !== 'waiting' && initialAccess.learnerId === clientLearnerId)) return;
     let active = true;
-    if (!path || path.schemaVersion !== 2 || !learnerId) return () => { active = false; };
-
-    void getLearnerCreatorPathManifestAction(path.id).then((result) => {
-      if (!active || !result.success || !result.data) return;
-      const contentVersions = readManifestContentVersions(result.data);
-      if (Object.keys(contentVersions).length > 0) {
-        setEnrolledContentVersions(contentVersions);
-        setEnrollmentProgress(readLearnerPathProgress(result.data));
-        setAccessReady(true);
-      }
-    }).catch(() => undefined);
-    return () => { active = false; };
-  }, [path, learnerId]);
-
-  useEffect(() => {
-    let active = true;
-    void getPublicCreatorLearningPathAction(slug).then((result) => {
-      if (!active) return;
-      if (!result.success || !result.data) setError(safeCreatorActionError(result.code, 'Chưa tải được lộ trình.'));
-      else { setPath(result.data); setError(null); }
-      setLoading(false);
+    void getLearnerCreatorPathManifestAction(path.id, undefined, clientLearnerId).then((result) => {
+      if (active) setAccessUpdate({
+        learnerId: clientLearnerId,
+        status: result.success || result.code === 404 ? 'ready' : 'failed',
+        manifest: result.success ? result.data : null,
+      });
     }).catch(() => {
-      if (active) { setError('Không thể kết nối để tải lộ trình.'); setLoading(false); }
+      if (active) setAccessUpdate({ learnerId: clientLearnerId, status: 'failed', manifest: null });
     });
     return () => { active = false; };
-  }, [slug, attempt]);
+  }, [path, clientLearnerId, initialAccess.learnerId, initialAccess.status]);
 
   useEffect(() => {
     const entryId = searchParams.get('entry');
@@ -437,12 +440,22 @@ export function CreatorLearningPathPublicDetail({ slug }: { slug: string }) {
     <main className={cn('glass-page min-h-screen px-4 py-8 text-foreground sm:px-6 lg:px-8', path?.schemaVersion === 2 && 'pb-28 md:pb-8')}>
       <div className="mx-auto max-w-5xl space-y-6">
         <Button asChild variant="ghost" size="sm"><Link href="/creator-paths"><ArrowLeft className="mr-2 size-4" aria-hidden="true" />Lộ trình Creator</Link></Button>
-        {loading ? <p role="status" aria-live="polite">Đang tải snapshot đã xuất bản…</p> : error || !path ? (
-          <div role="alert" className="space-y-3 rounded-xl border border-destructive/30 bg-white/65 p-6"><h1 className="text-xl font-semibold">Chưa tải được lộ trình</h1><p className="text-sm text-muted-foreground">{error || 'Lộ trình này không còn công khai.'}</p><div className="flex flex-wrap gap-2"><Button variant="outline" onClick={() => { setLoading(true); setAttempt((value) => value + 1); }}><RefreshCw className="mr-2 size-4" aria-hidden="true" />Thử lại</Button><Button asChild variant="ghost"><Link href="/creator-paths">Quay lại Lộ trình Creator</Link></Button></div></div>
+        {!path ? (
+          <div role="alert" className="space-y-3 rounded-xl border border-destructive/30 bg-white/65 p-6"><h1 className="text-xl font-semibold">Chưa tải được lộ trình</h1><p className="text-sm text-muted-foreground">{pathError || 'Lộ trình này không còn công khai.'}</p><div className="flex flex-wrap gap-2"><Button variant="outline" disabled={refreshing} onClick={refreshPage}><RefreshCw className="mr-2 size-4" aria-hidden="true" />{refreshing ? 'Đang tải lại…' : 'Thử lại'}</Button><Button asChild variant="ghost"><Link href="/creator-paths">Quay lại Lộ trình Creator</Link></Button></div></div>
         ) : <>
           <header className="space-y-3"><span className="inline-flex rounded-full bg-primary/10 px-3 py-1 text-xs font-semibold text-primary">{path.schemaVersion === 2 ? 'Lộ trình Content Creator' : 'Lộ trình Creator lịch sử'}</span><h1 className="text-3xl font-bold tracking-tight sm:text-5xl">{path.title}</h1><p className="max-w-3xl text-muted-foreground">{path.description}</p><p className="text-sm text-muted-foreground">{path.creatorName ? `Tác giả: ${path.creatorName}` : 'Tác giả Creator'}{path.targetAudience ? ` · Dành cho ${path.targetAudience}` : ''}</p></header>
           {path.schemaVersion === 2 && <section aria-labelledby="path-purchase-title" className="rounded-2xl border border-primary/20 bg-white/80 p-5 shadow-sm sm:p-6">
-              <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+              {accessChecking ? (
+                <h2 id="path-purchase-title" role="status" className="font-medium text-muted-foreground">Đang kiểm tra quyền học…</h2>
+              ) : accessUnavailable ? (
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 id="path-purchase-title" className="text-lg font-semibold">Chưa kiểm tra được quyền học</h2>
+                    <p className="text-sm text-muted-foreground">Hãy thử lại để xác nhận quyền học lộ trình.</p>
+                  </div>
+                  <Button variant="outline" onClick={refreshPage}>Thử lại</Button>
+                </div>
+              ) : <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                 <div className="min-w-0">
                   <h2 id="path-purchase-title" className="text-lg font-semibold">{hasFullPathAccess ? 'Bạn đã có quyền học lộ trình' : learningHref ? 'Bạn đã có Content được mở khóa' : 'Mua trọn lộ trình một lần'}</h2>
                   <p className="mt-1 max-w-2xl text-sm text-muted-foreground">{hasFullPathAccess ? 'Tiếp tục từ Content đầu tiên đã được mở khóa trong lộ trình.' : learningHref ? 'Bạn có thể tiếp tục học Content đã sở hữu hoặc xem báo giá cho phần còn lại.' : 'Thanh toán một lần để mở khóa Content trong phiên bản lộ trình này. Content đã sở hữu sẽ được trừ khỏi báo giá cuối cùng.'}</p>
@@ -456,8 +469,8 @@ export function CreatorLearningPathPublicDetail({ slug }: { slug: string }) {
                   {learningHref && <Button asChild className="w-full sm:w-auto"><Link href={learningHref} target="_blank" rel="noreferrer"><BookOpen className="mr-2 size-4" aria-hidden="true" />Vào học</Link></Button>}
                   {!hasFullPathAccess && <Button variant={learningHref ? 'outline' : 'default'} className="w-full sm:w-auto" onClick={() => { void prepareCheckout(); }}>{learningHref ? 'Mở khóa phần còn lại' : purchaseLabel}</Button>}
                 </div>
-              </div>
-          {freeContent?.href && <Button
+              </div>}
+          {canPurchase && freeContent?.href && <Button
                 type="button"
                 variant="link"
                 disabled={openingContentId === freeContent.id}
@@ -474,7 +487,7 @@ export function CreatorLearningPathPublicDetail({ slug }: { slug: string }) {
               <div>
                 <h2 id="path-stages" className="text-2xl font-bold">Các chặng gợi ý</h2>
                 <p className="mt-1 text-sm text-muted-foreground">
-                  {accessReady && enrollmentProgress
+                  {enrollmentProgress
                     ? enrollmentProgress.learningMode === 'SEQUENTIAL'
                       ? 'Lộ trình này học tuần tự. Hoàn thành bài đang mở để tiếp tục theo thứ tự đã ghi danh.'
                       : 'Lộ trình này cho phép học Content theo thứ tự tùy chọn.'
@@ -532,7 +545,7 @@ export function CreatorLearningPathPublicDetail({ slug }: { slug: string }) {
                                 {entry.reason && <p className="mt-1 text-xs text-amber-800">{entry.reason}</p>}
                               </div>
                             </div>
-                            {entry.availability === 'UNAVAILABLE' || !entry.href ? <span className="inline-flex shrink-0 items-center gap-2 text-sm text-muted-foreground"><LockKeyhole className="size-4" aria-hidden="true" />Hiện chưa khả dụng</span> : entry.access === 'EXTERNAL' ? <a className="inline-flex min-h-10 shrink-0 items-center justify-center rounded-xl border border-border bg-background px-4 py-2 text-sm font-semibold transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" href={entry.href} target="_blank" rel="noreferrer">Mở tài liệu <ExternalLink className="ml-2 size-4" aria-hidden="true" /></a> : isSequentiallyLocked(entry) ? <span className="inline-flex shrink-0 items-center gap-2 text-sm text-muted-foreground" aria-label="Content đang khóa theo tiến độ lộ trình"><LockKeyhole className="size-4" aria-hidden="true" />Hoàn thành bài trước để mở</span> : entry.kind === 'CONTENT' && entry.access === 'FREE' && !enrolledContentVersions[entry.contentId ?? ''] ? <Button id={`creator-path-entry-${entry.id}`} type="button" size="sm" disabled={openingContentId === entry.id} className="min-h-10 shrink-0 rounded-xl px-4 shadow-sm" onClick={() => { void openFreeContentInReader(entry); }}>{openingContentId === entry.id ? 'Đang mở…' : 'Học miễn phí'} <ExternalLink className="ml-2 size-4" aria-hidden="true" /></Button> : entry.kind === 'CONTENT' && entry.access === 'PAID' && !enrolledContentVersions[entry.contentId ?? ''] ? <Button id={`creator-path-entry-${entry.id}`} type="button" variant="outline" disabled={checkoutLoading} className="min-h-10 shrink-0 rounded-xl px-4" onClick={() => { void prepareCheckout(); }}>Mở khóa qua lộ trình</Button> : <Button asChild size="sm" className="min-h-10 shrink-0 rounded-xl px-4 shadow-sm"><Link id={`creator-path-entry-${entry.id}`} href={hrefForEntry(entry, 'graph')} target={entry.kind === 'CONTENT' ? '_blank' : undefined} rel={entry.kind === 'CONTENT' ? 'noreferrer' : undefined}>{entry.kind === 'CONTENT' ? 'Học' : 'Mở nội dung'} <ExternalLink className="ml-2 size-4" aria-hidden="true" /></Link></Button>}
+                            {entry.availability === 'UNAVAILABLE' || !entry.href ? <span className="inline-flex shrink-0 items-center gap-2 text-sm text-muted-foreground"><LockKeyhole className="size-4" aria-hidden="true" />Hiện chưa khả dụng</span> : entry.access === 'EXTERNAL' ? <a className="inline-flex min-h-10 shrink-0 items-center justify-center rounded-xl border border-border bg-background px-4 py-2 text-sm font-semibold transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" href={entry.href} target="_blank" rel="noreferrer">Mở tài liệu <ExternalLink className="ml-2 size-4" aria-hidden="true" /></a> : isSequentiallyLocked(entry) ? <span className="inline-flex shrink-0 items-center gap-2 text-sm text-muted-foreground" aria-label="Content đang khóa theo tiến độ lộ trình"><LockKeyhole className="size-4" aria-hidden="true" />Hoàn thành bài trước để mở</span> : entry.kind === 'CONTENT' && entry.access === 'FREE' && !enrolledContentVersions[entry.contentId ?? ''] ? <Button id={`creator-path-entry-${entry.id}`} type="button" size="sm" disabled={!canPurchase || openingContentId === entry.id} className="min-h-10 shrink-0 rounded-xl px-4 shadow-sm" onClick={() => { void openFreeContentInReader(entry); }}>{openingContentId === entry.id ? 'Đang mở…' : 'Học miễn phí'} <ExternalLink className="ml-2 size-4" aria-hidden="true" /></Button> : entry.kind === 'CONTENT' && entry.access === 'PAID' && !enrolledContentVersions[entry.contentId ?? ''] ? <Button id={`creator-path-entry-${entry.id}`} type="button" variant="outline" disabled={checkoutLoading || !canPurchase} className="min-h-10 shrink-0 rounded-xl px-4" onClick={() => { void prepareCheckout(); }}>Mở khóa qua lộ trình</Button> : <Button asChild size="sm" className="min-h-10 shrink-0 rounded-xl px-4 shadow-sm"><Link id={`creator-path-entry-${entry.id}`} href={hrefForEntry(entry, 'graph')} target={entry.kind === 'CONTENT' ? '_blank' : undefined} rel={entry.kind === 'CONTENT' ? 'noreferrer' : undefined}>{entry.kind === 'CONTENT' ? 'Học' : 'Mở nội dung'} <ExternalLink className="ml-2 size-4" aria-hidden="true" /></Link></Button>}
                           </li>)}
                         </ol>
                       </section>
@@ -544,7 +557,7 @@ export function CreatorLearningPathPublicDetail({ slug }: { slug: string }) {
               <ul className="mt-4 space-y-3">{stage.entries.map((entry, entryIndex) => <li key={entry.id} className={path.schemaVersion === 2 ? `relative flex items-start gap-3 ${sectionsView ? 'rounded-xl border border-border/70 bg-white/70 p-3' : ''}` : 'flex flex-col gap-3 rounded-lg border bg-white/75 p-4 sm:flex-row sm:items-center sm:justify-between'}>
                   {path.schemaVersion === 2 && <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted text-xs font-bold text-muted-foreground" aria-label={`Content ${entryIndex + 1}`}>{entryIndex + 1}</span>}
                   <div className={path.schemaVersion === 2 ? `flex min-w-0 flex-1 flex-col gap-3 rounded-xl border border-white/80 bg-white/85 p-4 shadow-sm sm:flex-row sm:items-center sm:justify-between ${sectionsView ? 'border-transparent bg-transparent p-0 shadow-none' : ''}` : 'contents'}><div className="min-w-0"><p className="font-semibold">{entry.title}</p><p className="mt-1 text-sm text-muted-foreground">{entry.context}</p><p className="mt-2 text-xs text-muted-foreground">{formatPrice(entry.price, entry.access)}</p>{entry.reason && <p className="mt-1 text-xs text-amber-800">{entry.reason}</p>}</div>
-                    {entry.availability === 'UNAVAILABLE' || !entry.href ? <span className="inline-flex shrink-0 items-center gap-2 text-sm text-muted-foreground"><LockKeyhole className="size-4" aria-hidden="true" />Hiện chưa khả dụng</span> : entry.access === 'EXTERNAL' ? <a className="inline-flex shrink-0 items-center justify-center rounded-md border bg-background px-3 py-2 text-sm font-medium hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" href={entry.href} target="_blank" rel="noreferrer">Mở tài liệu <ExternalLink className="ml-2 size-4" aria-hidden="true" /></a> : isSequentiallyLocked(entry) ? <span className="inline-flex shrink-0 items-center gap-2 text-sm text-muted-foreground" aria-label="Content đang khóa theo tiến độ lộ trình"><LockKeyhole className="size-4" aria-hidden="true" />Hoàn thành bài trước để mở</span> : path.schemaVersion === 2 && entry.kind === 'CONTENT' && entry.access === 'FREE' && !enrolledContentVersions[entry.contentId ?? ''] ? <Button id={`creator-path-entry-${entry.id}`} type="button" variant="outline" disabled={openingContentId === entry.id} className="shrink-0" onClick={() => { void openFreeContentInReader(entry); }}>{openingContentId === entry.id ? 'Đang mở…' : 'Học miễn phí'} <ExternalLink className="ml-2 size-4" aria-hidden="true" /></Button> : path.schemaVersion === 2 && entry.kind === 'CONTENT' && entry.access === 'PAID' && !enrolledContentVersions[entry.contentId ?? ''] ? <Button id={`creator-path-entry-${entry.id}`} type="button" variant="outline" disabled={checkoutLoading} className="shrink-0" onClick={() => { void prepareCheckout(); }}>Mở khóa qua lộ trình</Button> : <Button asChild variant="outline" className="shrink-0"><Link id={`creator-path-entry-${entry.id}`} href={path.schemaVersion === 2 ? hrefForEntry(entry, sectionsView ? 'sections' : 'graph') : entry.href} target={entry.kind === 'CONTENT' ? '_blank' : undefined} rel={entry.kind === 'CONTENT' ? 'noreferrer' : undefined}>{entry.kind === 'CONTENT' ? 'Học' : 'Mở nội dung'} <ExternalLink className="ml-2 size-4" aria-hidden="true" /></Link></Button>}
+                    {entry.availability === 'UNAVAILABLE' || !entry.href ? <span className="inline-flex shrink-0 items-center gap-2 text-sm text-muted-foreground"><LockKeyhole className="size-4" aria-hidden="true" />Hiện chưa khả dụng</span> : entry.access === 'EXTERNAL' ? <a className="inline-flex shrink-0 items-center justify-center rounded-md border bg-background px-3 py-2 text-sm font-medium hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" href={entry.href} target="_blank" rel="noreferrer">Mở tài liệu <ExternalLink className="ml-2 size-4" aria-hidden="true" /></a> : isSequentiallyLocked(entry) ? <span className="inline-flex shrink-0 items-center gap-2 text-sm text-muted-foreground" aria-label="Content đang khóa theo tiến độ lộ trình"><LockKeyhole className="size-4" aria-hidden="true" />Hoàn thành bài trước để mở</span> : path.schemaVersion === 2 && entry.kind === 'CONTENT' && entry.access === 'FREE' && !enrolledContentVersions[entry.contentId ?? ''] ? <Button id={`creator-path-entry-${entry.id}`} type="button" variant="outline" disabled={!canPurchase || openingContentId === entry.id} className="shrink-0" onClick={() => { void openFreeContentInReader(entry); }}>{openingContentId === entry.id ? 'Đang mở…' : 'Học miễn phí'} <ExternalLink className="ml-2 size-4" aria-hidden="true" /></Button> : path.schemaVersion === 2 && entry.kind === 'CONTENT' && entry.access === 'PAID' && !enrolledContentVersions[entry.contentId ?? ''] ? <Button id={`creator-path-entry-${entry.id}`} type="button" variant="outline" disabled={checkoutLoading || !canPurchase} className="shrink-0" onClick={() => { void prepareCheckout(); }}>Mở khóa qua lộ trình</Button> : <Button asChild variant="outline" className="shrink-0"><Link id={`creator-path-entry-${entry.id}`} href={path.schemaVersion === 2 ? hrefForEntry(entry, sectionsView ? 'sections' : 'graph') : entry.href} target={entry.kind === 'CONTENT' ? '_blank' : undefined} rel={entry.kind === 'CONTENT' ? 'noreferrer' : undefined}>{entry.kind === 'CONTENT' ? 'Học' : 'Mở nội dung'} <ExternalLink className="ml-2 size-4" aria-hidden="true" /></Link></Button>}
                   </div>
                 </li>)}</ul>
             </section>)}
@@ -552,7 +565,7 @@ export function CreatorLearningPathPublicDetail({ slug }: { slug: string }) {
           {path.schemaVersion !== 2 && <p className="text-xs text-muted-foreground">Lộ trình lịch sử tiếp tục mở nội dung theo quyền truy cập đã lưu trước đây.</p>}
         </>}
       </div>
-      {path?.schemaVersion === 2 && !learningHref && !registered && !hasFullPathAccess && (
+      {path?.schemaVersion === 2 && canPurchase && !learningHref && !registered && !hasFullPathAccess && (
         <div className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-background/95 px-4 py-3 shadow-lg backdrop-blur md:hidden">
           <div className="mx-auto flex max-w-5xl items-center justify-between gap-3">
             <div className="min-w-0">
@@ -561,14 +574,14 @@ export function CreatorLearningPathPublicDetail({ slug }: { slug: string }) {
                 {listedPrice === null ? 'Kiểm tra giá' : listedPrice === 0 ? 'Miễn phí' : listedPrice.toLocaleString('vi-VN') + 'đ'}
               </p>
             </div>
-            {learningHref ? <Button asChild className="shrink-0"><Link href={learningHref} target="_blank" rel="noreferrer"><BookOpen className="mr-2 size-4" aria-hidden="true" />Vào học</Link></Button> : <Button className="shrink-0" onClick={() => { void prepareCheckout(); }}>{purchaseLabel}</Button>}
+            <Button className="shrink-0" onClick={() => { void prepareCheckout(); }}>{purchaseLabel}</Button>
           </div>
         </div>
       )}
       <Dialog open={checkoutLoading || Boolean(quote) || Boolean(activeOrder) || registered || checkoutRequiresLogin || Boolean(checkoutError)} onOpenChange={(open) => { if (!open && !checkoutLoading) { setQuote(null); setActiveOrder(null); setCheckoutError(null); setCheckoutRequiresLogin(false); setRegistered(false); } }}>
         <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
           <DialogHeader>
-            <DialogTitle>{registered ? 'Đã ghi danh lộ trình' : accessReady ? 'Đã mở khóa lộ trình' : activeOrder ? 'Thanh toán lộ trình' : 'Báo giá lộ trình'}</DialogTitle>
+            <DialogTitle>{registered ? 'Đã ghi danh lộ trình' : checkoutAccessReady ? 'Đã mở khóa lộ trình' : activeOrder ? 'Thanh toán lộ trình' : 'Báo giá lộ trình'}</DialogTitle>
             <DialogDescription>{path?.title || 'Creator Path'}</DialogDescription>
           </DialogHeader>
           {checkoutLoading && <p role="status" className="text-sm text-muted-foreground">Đang kiểm tra quyền sở hữu và tính giá từ máy chủ…</p>}
@@ -576,7 +589,7 @@ export function CreatorLearningPathPublicDetail({ slug }: { slug: string }) {
             ? <DialogFooter className="border-t-0 pt-4"><Button asChild className="w-full sm:w-auto"><Link href={loginHref}>Đăng nhập để tiếp tục</Link></Button></DialogFooter>
             : checkoutError && <div role="alert" className="space-y-3 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm"><p>{checkoutError}</p><Button variant="outline" size="sm" onClick={() => { void prepareCheckout(); }}>Lấy báo giá mới</Button></div>}
           {registered && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">Lộ trình miễn phí đã được ghi danh. Bạn có thể mở từng Content theo thứ tự gợi ý.</p>}
-          {accessReady && learningHref && <DialogFooter className="border-t-0 pt-2"><Button asChild className="w-full sm:w-auto"><Link href={learningHref} target="_blank" rel="noreferrer"><BookOpen className="mr-2 size-4" aria-hidden="true" />Vào học</Link></Button></DialogFooter>}
+          {checkoutAccessReady && learningHref && <DialogFooter className="border-t-0 pt-2"><Button asChild className="w-full sm:w-auto"><Link href={learningHref} target="_blank" rel="noreferrer"><BookOpen className="mr-2 size-4" aria-hidden="true" />Vào học</Link></Button></DialogFooter>}
           {quote && !activeOrder && <div className="space-y-4">
             <div className="flex items-end justify-between border-b pb-3"><div><p className="text-sm text-muted-foreground">Cần thanh toán</p><p className="text-3xl font-bold">{quote.amount.toLocaleString('vi-VN')}đ</p></div><p className="text-xs text-muted-foreground">Báo giá có hiệu lực đến {quote.expiresAt ? new Date(quote.expiresAt).toLocaleTimeString('vi-VN') : '—'}</p></div>
             <ul className="max-h-64 space-y-2 overflow-y-auto">{quote.contents.map((content) => <li key={content.contentId} className="flex items-center justify-between gap-3 rounded-lg border bg-white p-3 text-sm"><span className="min-w-0"><span className="block truncate font-medium">{content.title}</span><span className="text-xs text-muted-foreground">{content.accessAtQuote === 'ALREADY_OWNED' ? 'Đã sở hữu' : 'Content trong lộ trình'}</span></span><span className="shrink-0 font-medium">{content.chargedAmountVnd === 0 ? '0đ' : `${content.chargedAmountVnd.toLocaleString('vi-VN')}đ`}</span></li>)}</ul>
@@ -612,7 +625,7 @@ export function CreatorLearningPathPublicDetail({ slug }: { slug: string }) {
                 </div>
               </div>
             ) : null}
-            <p role="status" aria-live="polite" className="rounded-lg border bg-muted/30 p-3 text-sm">{accessReady ? 'Đã mở khóa toàn bộ Content trong snapshot đã mua.' : orderStatus === 'COMPLETED' ? 'Đã nhận thanh toán. Đang chờ Learning xác nhận quyền cho tất cả Content…' : orderStatus === 'EXPIRED' ? 'Đơn đã hết hạn. Hãy đóng cửa sổ và lấy báo giá mới.' : 'Đang chờ xác nhận thanh toán. Quyền học sẽ hiện sau khi Learning xác nhận đủ Content.'}</p>
+            <p role="status" aria-live="polite" className="rounded-lg border bg-muted/30 p-3 text-sm">{checkoutAccessReady ? 'Đã mở khóa toàn bộ Content trong snapshot đã mua.' : orderStatus === 'COMPLETED' ? 'Đã nhận thanh toán. Đang chờ Learning xác nhận quyền cho tất cả Content…' : orderStatus === 'EXPIRED' ? 'Đơn đã hết hạn. Hãy đóng cửa sổ và lấy báo giá mới.' : 'Đang chờ xác nhận thanh toán. Quyền học sẽ hiện sau khi Learning xác nhận đủ Content.'}</p>
           </div>}
         </DialogContent>
       </Dialog>

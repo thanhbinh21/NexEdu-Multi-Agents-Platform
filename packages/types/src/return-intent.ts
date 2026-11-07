@@ -26,7 +26,7 @@ const routeRules: Array<{ path: RegExp; query: ReadonlySet<string> }> = [
   { path: /^\/knowledge\/[a-z0-9._-]+$/i, query: new Set(['returnTo']) },
   { path: /^\/learning-packs$/, query: new Set(['returnTo', 'page', 'topic', 'catalogVersion', 'mode', 'role', 'focus', 'focusModuleKey']) },
   { path: /^\/learning-packs\/[a-z0-9_-]+$/i, query: new Set(['versionId', 'catalogVersion', 'returnTo', 'mode', 'topic', 'role', 'focus', 'focusModuleKey']) },
-  { path: /^\/learn\/[0-9a-f-]{36}(?:\/lesson\/[a-z0-9_-]{1,160})?$/i, query: new Set(['returnTo', 'creatorResourceKey', 'creatorVersionId', 'creatorPathId', 'creatorPathRevision']) },
+  { path: /^\/learn\/[0-9a-f-]{36}(?:\/lesson\/[a-z0-9_-]{1,160})?$/i, query: new Set(['returnTo', 'creatorResourceKey', 'creatorVersionId', 'creatorPathId', 'creatorPathRevision', 'resourceVersionId']) },
   { path: /^\/learn\/unit\/[0-9a-f-]{36}$/i, query: new Set(['goalPlanId', 'versionId', 'personalPathRevision', 'returnTo']) },
   { path: /^\/technology$/, query: new Set(['page', 'tab', 'topic', 'type', 'window', 'returnTo']) },
   { path: /^\/technology\/[a-z0-9_-]+$/i, query: new Set(['returnTo']) },
