@@ -41,6 +41,7 @@ import { CompletionService } from '../learning/completion.service.js';
  */
 
 const HANDLER_GROUP = 'learning-service.enrollment-creator';
+const CREATOR_PATH_GRANT_TRANSACTION_TIMEOUT_MS = 15_000;
 
 let consumer: Consumer | null = null;
 let producer: Producer | null = null;
@@ -439,7 +440,7 @@ export async function handleCreatorPathOrderCompletedEvent(
           } as Prisma.InputJsonValue,
         },
       });
-    });
+    }, { timeout: CREATOR_PATH_GRANT_TRANSACTION_TIMEOUT_MS });
   } catch (error) {
     if (isPrismaUniqueConflict(error)) {
       const raced = await prisma.creatorPathEnrollmentManifest.findUnique({ where: { requestKey: validated.order_id } });

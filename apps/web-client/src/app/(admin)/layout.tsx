@@ -23,6 +23,7 @@ import {
   Sparkles,
   Star,
   Users,
+  Wallet,
   X,
 } from 'lucide-react';
 
@@ -105,6 +106,12 @@ const navGroups: NavGroup[] = [
         description: 'Vận hành order và lịch sử lifecycle bất biến',
         href: '/admin/orders',
         icon: Receipt,
+      },
+      {
+        label: 'Rút tiền',
+        description: 'Quản lý yêu cầu rút tiền của Creator',
+        href: '/admin/payouts',
+        icon: Wallet,
       },
     ],
   },

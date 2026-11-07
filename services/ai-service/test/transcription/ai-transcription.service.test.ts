@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { HTTP_CODE_METADATA } from '@nestjs/common/constants';
 
 const provider = vi.hoisted(() => ({
   transcribeGeminiCaptions: vi.fn(),
@@ -13,6 +14,7 @@ vi.mock('../../src/transcription/transcription-provider.js', () => ({
 }));
 
 import { AiTranscriptionError, AiTranscriptionService } from '../../src/transcription/ai-transcription.service.js';
+import { AiTranscriptionController } from '../../src/transcription/ai-transcription.controller.js';
 
 const input = {
   requestId: '11111111-1111-4111-8111-111111111111',
@@ -62,6 +64,10 @@ describe('AI transcription request ownership and replay', () => {
     vi.stubEnv('AI_TRANSCRIPTION_QUALIFIED', 'true');
     vi.stubEnv('AI_TRANSCRIPTION_GEMINI_API_KEY', 'synthetic-test-key');
   };
+
+  it('uses HTTP 200 for the successful transcription response envelope', () => {
+    expect(Reflect.getMetadata(HTTP_CODE_METADATA, AiTranscriptionController.prototype.generate)).toBe(200);
+  });
 
   it('returns the retained result on replay without calling the provider twice', async () => {
     configure();

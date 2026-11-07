@@ -461,7 +461,7 @@ export class CourseController {
   ): Promise<ApiResponse<null> | null> {
     const guard = await this.computePublishGuard(courseId, thumbnail, price, courseContext);
 
-    if (!guard.hasThumbnail) {
+    if (courseContext?.creatorResourceKind !== 'CONTENT' && !guard.hasThumbnail) {
       return {
         success: false,
         code: 400,

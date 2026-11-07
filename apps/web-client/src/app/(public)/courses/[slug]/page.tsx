@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { notFound } from 'next/navigation';
+import { notFound, redirect } from 'next/navigation';
 import { ArrowLeft, BookOpen, Clock3, Lock, MessageCircle, PlayCircle, UserCircle } from 'lucide-react';
 import { getInstructorBySlugAction, getPublicCourseDetailAction } from '@/app/actions/instructor';
 import { getCourseProgressAction } from '@/app/actions/student';
@@ -62,14 +62,21 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
     if (result.code === 404) notFound();
     return (
       <PublicPageShell mainClassName="max-w-4xl py-10">
-        <PublicState icon={BookOpen} variant="error" title="Chưa tải được khóa học" description="Dịch vụ khóa học đang tạm thời không phản hồi. Bạn có thể thử lại mà không mất trang đang xem." action={<Link href={courseRequestPath} className="font-semibold text-primary hover:underline">Thử lại</Link>} />
+        <PublicState icon={BookOpen} variant="error" title="Chưa tải được nội dung" description="Bạn có thể thử tải lại trang để tiếp tục." action={<Link href={courseRequestPath} className="font-semibold text-primary hover:underline">Thử lại</Link>} />
       </PublicPageShell>
     );
   }
 
   const course = result.data;
+  if (course.creatorResourceKind === 'CONTENT') {
+    const versionQuery = resourceVersionId
+      ? `?${new URLSearchParams({ resourceVersionId }).toString()}`
+      : '';
+    redirect(withNestedReturnIntent(`/learn/${encodeURIComponent(course.id)}${versionQuery}`, returnTo));
+  }
+
   const creatorContent = course.creatorContent?.format === 'SINGLE_VIDEO' ? course.creatorContent : null;
-  const isCreatorContent = course.creatorResourceKind === 'CONTENT' || Boolean(creatorContent);
+  const isCreatorContent = Boolean(creatorContent);
   const primaryContentLesson = course.chapters.flatMap((chapter) => chapter.lessons)[0] ?? null;
   const primaryContentFormat = primaryContentLesson?.type === 'ARTICLE' ? 'Bài đọc' : 'Video';
   const supportPromise = course.promise?.supportPromise;
@@ -137,7 +144,7 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
       isAccessStatusAvailable={enrollmentStatusRes.success || enrollmentStatusRes.code === 401}
       isFree={price === 0}
       price={price}
-      resourceLabel={course.creatorResourceKind === 'CONTENT' ? 'Content' : course.creatorResourceKind === 'SKILL' ? 'Skill' : 'khóa học'}
+      resourceLabel={course.creatorResourceKind === 'SKILL' ? 'Skill' : 'khóa học'}
       returnToAfterLogin={courseReturnPath}
       resourceVersionReviewRequired={resourceVersionMismatch}
       resourceVersionUnverified={resourceVersionUnverified}
@@ -171,11 +178,11 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
         ) : (
           <Link href="/creator-paths" className="inline-flex items-center gap-2 text-sm font-semibold text-muted-foreground hover:text-primary">
             <ArrowLeft className="size-4" />
-            {course.creatorResourceKind === 'CONTENT' ? 'Quay lại Content' : 'Quay lại Lộ trình Creator'}
+            Quay lại Lộ trình Creator
           </Link>
         )}
         <div className="flex flex-wrap items-center justify-end gap-3">
-          <Link href={withNestedReturnIntent(`/community?contextType=COURSE&contextId=${encodeURIComponent(course.id)}`, courseReturnPath)} className="inline-flex items-center gap-2 rounded-xl border border-border/70 bg-white/70 px-4 py-2 text-sm font-semibold text-muted-foreground transition-colors hover:text-primary"><MessageCircle className="size-4" />{course.creatorResourceKind === 'CONTENT' ? 'Thảo luận Content' : 'Thảo luận khóa học'}</Link>
+          <Link href={withNestedReturnIntent(`/community?contextType=COURSE&contextId=${encodeURIComponent(course.id)}`, courseReturnPath)} className="inline-flex items-center gap-2 rounded-xl border border-border/70 bg-white/70 px-4 py-2 text-sm font-semibold text-muted-foreground transition-colors hover:text-primary"><MessageCircle className="size-4" />Thảo luận khóa học</Link>
         </div>
       </div>
 
@@ -208,21 +215,16 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
         <div className="grid gap-8 lg:grid-cols-[1fr_340px]">
           <div>
               <PublicPageHeader
-              eyebrow={course.creatorResourceKind === 'CONTENT' ? 'Content Creator' : course.creatorResourceKind === 'SKILL' ? 'Kỹ năng của Creator' : creatorContent ? 'Nội dung Creator' : 'Chi tiết khóa học'}
+              eyebrow={course.creatorResourceKind === 'SKILL' ? 'Kỹ năng của Creator' : creatorContent ? 'Nội dung Creator' : 'Chi tiết khóa học'}
               title={course.title}
-              description={course.description || (course.creatorResourceKind === 'CONTENT' ? 'Một bài học chính, có thể kèm phần thực hành tự kiểm tra.' : 'Khóa học đang được Creator cập nhật nội dung chi tiết.')}
+              description={course.description || 'Khóa học đang được Creator cập nhật nội dung chi tiết.'}
                 className="py-0"
               />
               {isDemo ? <p className="mt-3 text-sm text-muted-foreground">Dữ liệu demo phát triển. Nội dung dùng thử không chứng minh đánh giá từ người học thật, doanh thu hoặc kết quả học tập.</p> : null}
             <div className="mt-5 flex flex-wrap gap-2">
               <Badge className="bg-primary/10 text-primary hover:bg-primary/10">{levelLabel(course.level)}</Badge>
-              <Badge variant="secondary">{course.creatorResourceKind === 'CONTENT' ? 'Content Creator' : course.creatorResourceKind === 'SKILL' ? 'Skill Creator' : 'Khóa học Creator'}</Badge>
-              {course.creatorResourceKind === 'CONTENT' ? (
-                <>
-                  <Badge variant="secondary">{primaryContentFormat} chính</Badge>
-                  <Badge variant="secondary">1 bài học</Badge>
-                </>
-              ) : creatorContent ? (
+              <Badge variant="secondary">{course.creatorResourceKind === 'SKILL' ? 'Skill Creator' : 'Khóa học Creator'}</Badge>
+              {creatorContent ? (
                 <Badge variant="secondary">Nội dung video</Badge>
               ) : (
                 <>
@@ -472,7 +474,7 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
       </Card>
 
       <Card className="glass-panel rounded-2xl border-white/70" aria-labelledby="creator-relevance-title">
-        <CardHeader><CardTitle id="creator-relevance-title" className="text-lg">{course.creatorResourceKind === 'CONTENT' ? 'Hồ sơ Creator' : 'Hồ sơ Creator và liên quan tới khóa học'}</CardTitle></CardHeader>
+        <CardHeader><CardTitle id="creator-relevance-title" className="text-lg">Hồ sơ Creator và liên quan tới khóa học</CardTitle></CardHeader>
         <CardContent className="space-y-4 text-sm text-slate-700">
           {course.promise?.instructorRelevanceStatement ? (
             <div className="rounded-xl border border-blue-200 bg-blue-50/60 p-3.5 space-y-1 text-slate-800">
@@ -485,8 +487,6 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
           )}
           {!isCreatorContent ? (
           <p><strong>Kết quả học tập đã công bố:</strong> {course.promise?.outcomes.length ? course.promise.outcomes.join(' · ') : 'Phiên bản khóa học chưa công bố kết quả học tập.'}</p>
-          ) : course.creatorResourceKind === 'CONTENT' ? (
-            <p>Content tập trung vào một bài học chính dạng {primaryContentFormat.toLowerCase()}; trạng thái hoàn thành chỉ ghi nhận việc học nội dung.</p>
           ) : (
             <p>Nội dung video chia sẻ hướng dẫn và kinh nghiệm của Creator; trạng thái xem không xác nhận kết quả học tập hay mastery.</p>
           )}
@@ -526,21 +526,7 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
         </CardContent>
       </Card>
 
-      {course.creatorResourceKind === 'CONTENT' ? (
-        <section className="space-y-4" aria-labelledby="creator-content-lesson-title">
-          <h2 id="creator-content-lesson-title" className="text-xl font-bold">Bài học chính</h2>
-          {primaryContentLesson ? (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/70 bg-white/70 px-4 py-4">
-              <div className="min-w-0">
-                <p className="text-xs font-semibold text-primary">{primaryContentFormat}</p>
-                <p className="mt-1 text-sm font-semibold">{primaryContentLesson.title}</p>
-                {primaryContentLesson.duration > 0 ? <p className="mt-1 text-xs text-muted-foreground">{formatDuration(primaryContentLesson.duration)}</p> : null}
-              </div>
-              {isEnrolled ? <Badge className="bg-emerald-100 text-emerald-700 hover:bg-emerald-100">Đã mở khóa</Badge> : <Badge variant="secondary">{price === 0 ? 'Miễn phí sau khi ghi danh' : 'Mở khóa khi mua'}</Badge>}
-            </div>
-          ) : <PublicState icon={BookOpen} title="Content chưa có bài học công khai" description="Bài học sẽ xuất hiện sau khi Creator xuất bản Content." />}
-        </section>
-      ) : !creatorContent ? <section className="space-y-4">
+      {!creatorContent ? <section className="space-y-4">
         <h2 className="text-xl font-bold">Giáo trình khóa học</h2>
         {course.chapters.length === 0 ? (
           <PublicState
@@ -586,7 +572,7 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
       {Array.isArray(course.relatedCourses) && course.relatedCourses.length > 0 ? (
         <section className="space-y-4">
           <div>
-            <h2 className="text-xl font-bold">{course.creatorResourceKind === 'CONTENT' ? 'Nội dung liên quan' : 'Khóa học liên quan'}</h2>
+            <h2 className="text-xl font-bold">Khóa học liên quan</h2>
             <p className="text-sm font-medium text-muted-foreground">Gợi ý thêm theo cùng chủ đề hoặc Creator.</p>
           </div>
           <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
@@ -606,8 +592,6 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
           courseId={course.id}
           isEnrolled={isEnrolled}
           isCourseCompleted={isCourseCompleted}
-          resourceLabel={course.creatorResourceKind === 'CONTENT' ? 'Content' : 'khóa học'}
-          heading={course.creatorResourceKind === 'CONTENT' ? 'Đánh giá Content' : 'Đánh giá và nhận xét'}
         />
       )}
     </PublicPageShell>

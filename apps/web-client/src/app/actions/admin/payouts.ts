@@ -59,39 +59,14 @@ export async function getAdminPayoutTransferDetailsAction(payoutId: string) {
   return callApi<AdminPayoutTransferDetailsDto>(`/payment/api/admin/payouts/${encodeURIComponent(payoutId)}/details`, { method: 'GET' }, true);
 }
 
-export async function startAdminPayoutTransferAction(payoutId: string, idempotencyKey: string) {
-  return callApi<{ attemptId: string; status: string; attemptNumber: number }>(
-    `/payment/api/admin/payouts/${encodeURIComponent(payoutId)}/transfer/start`,
-    { method: 'POST', headers: { 'Idempotency-Key': idempotencyKey }, body: JSON.stringify({}) },
-    true,
-  );
-}
-
-export async function settleAdminPayoutAction(
-  payoutId: string,
-  idempotencyKey: string,
-  settlementReference: string,
-  transferredAt?: string,
-) {
+export async function approveManualAdminPayoutAction(payoutId: string) {
   return callApi<AdminPayoutDto>(
     `/payment/api/admin/payouts/${encodeURIComponent(payoutId)}/settle`,
-    { method: 'POST', headers: { 'Idempotency-Key': idempotencyKey }, body: JSON.stringify({ settlementReference, transferredAt }) },
-    true,
-  );
-}
-
-export async function markAdminPayoutTransferUncertainAction(payoutId: string, attemptId: string, reason: string) {
-  return callApi<{ status: string }>(
-    `/payment/api/admin/payouts/${encodeURIComponent(payoutId)}/transfer/uncertain`,
-    { method: 'POST', body: JSON.stringify({ attemptId, reason }) },
-    true,
-  );
-}
-
-export async function reconcileAdminPayoutNotSentAction(payoutId: string, attemptId: string, reason: string) {
-  return callApi<{ status: string }>(
-    `/payment/api/admin/payouts/${encodeURIComponent(payoutId)}/transfer/reconcile-not-sent`,
-    { method: 'POST', body: JSON.stringify({ attemptId, reason }) },
+    {
+      method: 'POST',
+      headers: { 'Idempotency-Key': `manual-approval:${payoutId}` },
+      body: JSON.stringify({ manualTransferConfirmed: true }),
+    },
     true,
   );
 }

@@ -2,7 +2,7 @@
 import { safeCreatorActionError, safeCreatorPublishBlocker } from '@/lib/creator/safe-action-error';
 
 import Image from 'next/image';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { scheduleTask } from '@/lib/schedule-task';
 import { normalizeCourseOutcomeMappings } from '@/lib/creator/course-outcome-mappings';
 import Link from 'next/link';
@@ -339,6 +339,7 @@ export function CreatorResourceEditor({ resourceKind = 'COURSE' }: { resourceKin
 }
 
 function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorId?: string; actorRole?: string; resourceKind: 'COURSE' | 'SKILL' | 'CONTENT' }) {
+  const videoUploadInputIdPrefix = useId();
   const router = useRouter();
   const pathname = usePathname();
   const params = useParams();
@@ -384,7 +385,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
     ? STEP_DEFINITIONS.map((step) => step.id === 1
       ? { ...step, subtitle: 'Tên Content, danh mục, trình độ và ngôn ngữ' }
       : step.id === 2
-        ? { ...step, subtitle: 'Mô tả, ảnh bìa và giá' }
+        ? { ...step, subtitle: 'Mô tả và giá' }
         : step.id === 3
           ? { ...step, title: 'Bài học', subtitle: 'Một bài học chính' }
           : step.id === 4
@@ -506,7 +507,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
     level,
     language,
     description,
-    thumbnail,
+    thumbnail: isContent ? course?.thumbnail ?? '' : thumbnail,
     price,
     pricingMode,
     outcomesText,
@@ -523,7 +524,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
     instructorRelevanceStatement,
     requiredAssessmentKeys,
     outcomeMappings,
-  }), [title, categoryId, level, language, description, thumbnail, price, pricingMode,
+  }), [title, categoryId, level, language, description, thumbnail, course?.thumbnail, isContent, price, pricingMode,
     outcomesText, targetLearnersText, prerequisitesText, workload,
     guidedLearningMinutes, optionalPracticeMinutes, completionSummary,
     accessibilitySummary, qnaEnabled, expectedResponseWindowHours,
@@ -559,7 +560,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
       : normalizeCourseOutcomeMappings(outcomeMappings.filter((mapping) => outcomes.includes(mapping.outcome)));
     return {
       completionMode: isContent || (Number(price) === 0 && !requiredAssessmentKeys.length && (!course?.activeVersionId || course?.completionPolicy?.completionMode === 'CONTENT_ONLY')) ? 'CONTENT_ONLY' : undefined,
-      thumbnail: thumbnail.trim() || undefined,
+      thumbnail: (isContent ? course?.thumbnail ?? '' : thumbnail).trim() || undefined,
       requiredAssessmentKeys: isContent ? [] : requiredAssessmentKeys,
       outcomeMappings: versionOutcomeMappings,
       promise: {
@@ -586,7 +587,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
     };
   }, [thumbnail, requiredAssessmentKeys, outcomeMappings, outcomesText, targetLearnersText, prerequisitesText,
     workload, guidedLearningMinutes, optionalPracticeMinutes, language, completionSummary, accessibilitySummary,
-    qnaEnabled, expectedResponseWindowHours, supportTermsSummary, instructorRelevanceStatement, price, isContent, resourceLabel, flatLessons, course?.activeVersionId, course?.completionPolicy?.completionMode]);
+    qnaEnabled, expectedResponseWindowHours, supportTermsSummary, instructorRelevanceStatement, price, isContent, resourceLabel, flatLessons, course?.thumbnail, course?.activeVersionId, course?.completionPolicy?.completionMode]);
   const creatorContentFormat = course?.authoringDraft?.creatorContentFormat;
   const creatorContentDocument = course?.authoringDraft?.creatorContentDocument;
   const authoringDraft = useMemo<NonNullable<CourseDto['authoringDraft']>>(() => ({
@@ -835,13 +836,13 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
   const stepCompletion = useMemo(() => {
     const step1 = title.trim().length >= 3 && categoryId.trim().length > 0;
     const parsedPrice = Number(price);
-    const step2 = description.trim().length >= 10 && thumbnail.trim().length > 0
+    const step2 = description.trim().length >= 10 && (isContent || thumbnail.trim().length > 0)
       && (pricingMode === 'FREE' || (Number.isFinite(parsedPrice) && parsedPrice > 0));
     const step3 = flatLessons.length > 0;
     const step4 = true;
     const step5 = (course?.status || 'DRAFT') === 'PUBLISHED';
     return { step1, step2, step3, step4, step5 };
-  }, [title, categoryId, description, thumbnail, pricingMode, price, flatLessons.length, course?.status]);
+  }, [title, categoryId, description, thumbnail, isContent, pricingMode, price, flatLessons.length, course?.status]);
 
   const isStepUnlocked = useCallback((targetStep: WizardStep): boolean => {
     if (targetStep === 1) return true;
@@ -972,7 +973,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
       setStatus('error', `Mô tả ${resourceLabel} cần tối thiểu 10 ký tự.`);
       return false;
     }
-    if (!thumbnail.trim()) {
+    if (!isContent && !thumbnail.trim()) {
       setStatus('error', 'Bắt buộc phải có ảnh bìa.');
       return false;
     }
@@ -981,7 +982,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
     setSavingStep(true);
     const result = await updateCourseAction(course.id, {
       description: description.trim(),
-      thumbnail: thumbnail.trim(),
+      ...(!isContent ? { thumbnail: thumbnail.trim() } : {}),
       price: pricingMode === 'PAID' ? parsedPrice : 0,
       authoringDraft,
       expectedRevision: course.draftRevision || 0,
@@ -1000,7 +1001,10 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
     setPrice(normalizedPrice);
     const nextServerDraft = {
       ...(lastServerDraftRef.current || currentDraftFields),
-      description: description.trim(), thumbnail: thumbnail.trim(), price: normalizedPrice, pricingMode,
+      description: description.trim(),
+      ...(!isContent ? { thumbnail: thumbnail.trim() } : {}),
+      price: normalizedPrice,
+      pricingMode,
     };
     lastServerDraftRef.current = nextServerDraft;
     lastServerFingerprintRef.current = draftFingerprint(nextServerDraft);
@@ -1013,7 +1017,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
       await loadWizardData();
     }
     return true;
-  }, [course, price, pricingMode, thumbnail, description, loadWizardData, currentDraftFields, currentDraftFingerprint, localDraftKey, authoringDraft, resourceLabel, resourceTitle]);
+  }, [course, price, pricingMode, thumbnail, description, loadWizardData, currentDraftFields, currentDraftFingerprint, localDraftKey, authoringDraft, resourceLabel, resourceTitle, isContent]);
 
   const saveAuthoringDraft = async (): Promise<boolean> => {
     if (!course || saveInFlightRef.current) return false;
@@ -1065,7 +1069,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
     const step1Dirty = !serverDraft
       || title !== serverDraft.title || categoryId !== serverDraft.categoryId || level !== serverDraft.level || language !== serverDraft.language;
     const step2Dirty = !serverDraft
-      || description !== serverDraft.description || thumbnail !== serverDraft.thumbnail
+      || description !== serverDraft.description || (!isContent && thumbnail !== serverDraft.thumbnail)
       || price !== serverDraft.price || pricingMode !== serverDraft.pricingMode;
 
     const timer = window.setTimeout(() => {
@@ -1074,13 +1078,13 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
         currentStep === 2
         && step2Dirty
         && description.trim().length >= 10
-        && thumbnail.trim()
+        && (isContent || thumbnail.trim())
         && (pricingMode === 'FREE' || (Number.isFinite(Number(price)) && Number(price) > 0))
       ) void saveStep2(true);
     }, 1_500);
 
     return () => window.clearTimeout(timer);
-  }, [course, courseId, localDraftKey, loading, publishing, draftConflict, recoveryDraft, draftLocked, currentDraftFields, currentDraftFingerprint, currentStep, title, categoryId, level, language, description, thumbnail, pricingMode, price, saveStep1, saveStep2]);
+  }, [course, courseId, localDraftKey, loading, publishing, draftConflict, recoveryDraft, draftLocked, currentDraftFields, currentDraftFingerprint, currentStep, title, categoryId, level, language, description, thumbnail, isContent, pricingMode, price, saveStep1, saveStep2]);
 
   useEffect(() => {
     const handleStorage = (event: StorageEvent) => {
@@ -1753,11 +1757,16 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
           expectedSourceFingerprint: readiness.sourceFingerprint,
         });
         if (!result.success) {
-        setStatus('error', safeCreatorActionError(undefined, 'Không thể xuất bản nội dung Creator.'));
+          setStatus('error', safeCreatorActionError(undefined, 'Không thể xuất bản nội dung Creator.'));
           await loadWizardData();
           return false;
         }
-        setStatus('success', `Đã xuất bản ${course.creatorResourceKind === 'CONTENT' ? 'Content' : course.creatorResourceKind === 'SKILL' ? 'Skill' : 'khóa học'} thành công.`);
+        if (isContent) {
+          toast('success', 'Đã xuất bản Content', course.title);
+          router.replace(resourceListPath);
+          return true;
+        }
+        setStatus('success', `Đã xuất bản ${isSkill ? 'Skill' : 'khóa học'} thành công.`);
         const publishedSlug = result.data?.slug || course.slug;
         router.push(`/courses/${encodeURIComponent(publishedSlug)}`);
         return true;
@@ -2025,7 +2034,9 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
                   <Eye className="size-5 text-primary" />
                   Chi tiết {resourceLabel}
                 </CardTitle>
-                <CardDescription className="text-xs text-muted-foreground">Mô tả, ảnh bìa và định giá là bắt buộc để có thể xuất bản.</CardDescription>
+                <CardDescription className="text-xs text-muted-foreground">
+                  {isContent ? 'Mô tả Content là bắt buộc để có thể xuất bản.' : 'Mô tả, ảnh bìa và định giá là bắt buộc để có thể xuất bản.'}
+                </CardDescription>
               </CardHeader>
               <CardContent className="space-y-5 pt-5">
                 <div>
@@ -2033,7 +2044,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
                   <textarea id="course-description" className="min-h-32 w-full rounded-xl border border-input bg-background/80 p-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" value={description} onChange={(e) => setDescription(e.target.value)} placeholder={`Nhập mô tả chi tiết về ${resourceLabel}...`} />
                 </div>
 
-                <div>
+                {!isContent && <div>
                   <label className="mb-1.5 block text-sm font-semibold text-foreground">Ảnh bìa</label>
                   <div className="flex aspect-video max-w-sm items-center justify-center overflow-hidden rounded-xl border border-dashed border-slate-300/80 bg-white/50">
                     {thumbnail ? (
@@ -2060,7 +2071,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
                     />
                     <p className="text-xs text-muted-foreground">Nhập URL ảnh đầy đủ hoặc tải ảnh lên từ khu vực phía trên.</p>
                   </div>
-                </div>
+                </div>}
 
                 <div>
                   <label className="mb-1.5 block text-sm font-semibold text-foreground">Định giá</label>
@@ -2416,6 +2427,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
                             chapter.lessons.map((lesson) => {
                               const flatPayload = flatLessons.find((item) => item.lesson.id === lesson.id && item.chapterId === chapter.id);
                               if (!flatPayload) return null;
+                              const videoUploadInputId = `${videoUploadInputIdPrefix}-${lesson.id}`;
                               const youtubeInput = youtubeUrlByLesson[lesson.id] ?? '';
                               const contentInput = contentByLesson[lesson.id] ?? lesson.content ?? '';
                               const isBusy = uploadingLessonId === lesson.id || savingLessonId === lesson.id;
@@ -2443,19 +2455,34 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
 
                                   {/* Video sources are hidden for article Content. */}
                                   {(!isContent || course.authoringDraft?.creatorContentFormat === 'VIDEO') && <div className="grid gap-3 md:grid-cols-[auto_1fr_auto]">
-                                    <label className={`inline-flex h-10 items-center rounded-xl border border-dashed bg-white/70 px-3 text-sm font-semibold text-slate-600 transition-colors focus-within:outline-none focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2 ${isBusy ? 'cursor-not-allowed opacity-60' : 'cursor-pointer border-slate-300/80 hover:border-primary hover:text-primary'}`}>
+                                    <input
+                                      id={videoUploadInputId}
+                                      type="file"
+                                      accept="video/mp4,video/webm,video/quicktime,video/x-msvideo"
+                                      className="sr-only"
+                                      aria-hidden="true"
+                                      tabIndex={-1}
+                                      disabled={isBusy}
+                                      onChange={(event) => { const file = event.target.files?.[0]; void handleUploadLessonVideo(flatPayload, file); event.currentTarget.value = ''; }}
+                                    />
+                                    <label
+                                      htmlFor={videoUploadInputId}
+                                      role="button"
+                                      tabIndex={isBusy ? -1 : 0}
+                                      aria-disabled={isBusy}
+                                      aria-label={`Upload video cho bài học ${lesson.title}`}
+                                      onKeyDown={(event) => {
+                                        if (event.key === 'Enter' || event.key === ' ') {
+                                          event.preventDefault();
+                                          if (!isBusy) document.getElementById(videoUploadInputId)?.click();
+                                        }
+                                      }}
+                                      className={`inline-flex h-10 items-center rounded-xl border border-dashed bg-white/70 px-3 text-sm font-semibold text-slate-600 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ${isBusy ? 'pointer-events-none cursor-not-allowed opacity-60' : 'cursor-pointer border-slate-300/80 hover:border-primary hover:text-primary'}`}
+                                    >
                                       <UploadCloud className="mr-2 size-4" />
                                       {uploadingLessonId === lesson.id
                                         ? `Đang upload ${uploadProgressByLesson[lesson.id] || 0}% · lần ${uploadAttemptByLesson[lesson.id] || 1}/3`
                                         : 'Upload video'}
-                                      <input
-                                        type="file"
-                                        accept="video/mp4,video/webm,video/quicktime,video/x-msvideo"
-                                        className="sr-only"
-                                        aria-label={`Upload video cho bài học ${lesson.title}`}
-                                        disabled={isBusy}
-                                        onChange={(event) => { const file = event.target.files?.[0]; void handleUploadLessonVideo(flatPayload, file); event.currentTarget.value = ''; }}
-                                      />
                                     </label>
                                     <Input value={youtubeInput}
                                       onChange={(e) => setYoutubeUrlByLesson((prev) => ({ ...prev, [lesson.id]: e.target.value }))}
@@ -2832,7 +2859,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
                     </Link>
                   </Button>
 
-                  {course.status === 'PUBLISHED' && (
+                  {!isContent && course.status === 'PUBLISHED' && (
                     <Button variant="outline" asChild className="rounded-xl font-semibold gap-1.5 h-12 bg-white/70 shadow-xs">
                       <Link href={`/courses/${course.slug}`} target="_blank">
                         <ExternalLink className="size-4" /> Xem trang công khai

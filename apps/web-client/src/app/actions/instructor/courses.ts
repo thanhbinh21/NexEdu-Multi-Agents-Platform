@@ -133,6 +133,7 @@ export async function publishCourseAction(courseId: string, input: CoursePublish
   revalidatePath(`/creator/studio/courses/${courseId}/detail`);
   revalidatePath(`/creator/studio/skills/${courseId}`);
   revalidatePath(`/creator/studio/skills/${courseId}/detail`);
+  revalidatePath('/creator/studio/contents');
   revalidatePath('/courses');
   revalidateTag('courses', 'max');
   revalidateTag('categories', 'max');
