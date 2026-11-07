@@ -101,6 +101,8 @@ export async function confirmMediaUploadAction(mediaId: string, expectedUserId?:
     {
       method: 'POST',
       body: JSON.stringify({ mediaId }),
+      // Give the gateway's seven-minute confirmation window time to return.
+      signal: AbortSignal.timeout(435_000),
     },
     true,
     undefined,

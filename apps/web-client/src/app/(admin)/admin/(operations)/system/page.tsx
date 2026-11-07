@@ -88,6 +88,21 @@ function ownerLabel(consumerId: string) {
   return 'Tác vụ hệ thống';
 }
 
+const EVENT_ACTIONS = {
+  RETRY: {
+    title: 'Thử lại sự kiện',
+    message: 'Sự kiện sẽ được xử lý lại và kết quả sẽ được kiểm tra.',
+  },
+  RESOLVED: {
+    title: 'Đánh dấu đã xử lý',
+    message: 'Chỉ xác nhận sau khi đã xử lý sự kiện thủ công.',
+  },
+  IGNORED: {
+    title: 'Bỏ qua sự kiện lỗi',
+    message: 'Chỉ xác nhận khi đã xác minh sự kiện không cần xử lý lại.',
+  },
+} as const;
+
 export default function AdminSystemEventsPage() {
   const [events, setEvents] = useState<AdminFailedEventDto[]>([]);
   const [paymentOutbox, setPaymentOutbox] = useState<AdminPaymentOutboxDto[]>([]);
@@ -96,7 +111,6 @@ export default function AdminSystemEventsPage() {
   const [learningOutboxReasons, setLearningOutboxReasons] = useState<Record<string, string>>({});
   const [outboxLoading, setOutboxLoading] = useState(false);
   const [learningOutboxLoading, setLearningOutboxLoading] = useState(false);
-  const [eventReasons, setEventReasons] = useState<Record<string, string>>({});
   const [pagination, setPagination] = useState<PaginationDto | null>(null);
   const [stats, setStats] = useState<AdminFailedEventStatsDto | null>(null);
   const [loading, setLoading] = useState(true);
@@ -108,13 +122,10 @@ export default function AdminSystemEventsPage() {
   const [actionLoading, setActionLoading] = useState(false);
   const [payloadModal, setPayloadModal] = useState<{ isOpen: boolean; event: AdminFailedEventDto | null }>({ isOpen: false, event: null });
   const [payloadLoading, setPayloadLoading] = useState(false);
-  const [confirmDialog, setConfirmDialog] = useState<{
-    isOpen: boolean;
-    title: string;
-    message: string;
-    onConfirm: () => void | boolean | Promise<void | boolean>;
-    variant: 'danger' | 'default';
-  }>({ isOpen: false, title: '', message: '', onConfirm: () => {}, variant: 'default' });
+  const [eventAction, setEventAction] = useState<{
+    eventId: string;
+    status: keyof typeof EVENT_ACTIONS;
+  } | null>(null);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const fetchPaymentOutbox = useCallback(async () => {
@@ -188,62 +199,29 @@ export default function AdminSystemEventsPage() {
     setPayloadLoading(false);
   }
 
-  function handleRetry(eventId: string, reason: string) {
-    if (reason.trim().length < 10 || reason.trim().length > 500) {
-      toast('error', 'Cần bổ sung lý do', 'Nhập lý do xử lý từ 10 đến 500 ký tự.');
-      return;
+  async function submitEventAction() {
+    if (!eventAction) return false;
+    const { eventId, status } = eventAction;
+    const retrying = status === 'RETRY';
+    setActionLoading(true);
+    try {
+      const result = retrying
+        ? await retryAdminFailedEvent(eventId)
+        : await resolveAdminFailedEvent(eventId, status);
+      if (!result.success) {
+        toast('error', retrying ? 'Chưa xử lý lại được sự kiện' : 'Chưa cập nhật được sự kiện', 'Kiểm tra trạng thái sự kiện rồi thử lại.');
+        return false;
+      }
+      if (retrying) {
+        toast('success', 'Đã xử lý lại sự kiện', 'Kết quả xử lý đã được xác minh.');
+      } else {
+        toast('success', status === 'IGNORED' ? 'Đã bỏ qua sự kiện' : 'Đã đánh dấu xử lý');
+      }
+      void fetchEvents();
+      return true;
+    } finally {
+      setActionLoading(false);
     }
-    setConfirmDialog({
-      isOpen: true,
-      title: 'Thử lại sự kiện',
-      message: 'Bạn có chắc muốn đưa sự kiện này vào luồng xử lý lại?',
-      variant: 'default',
-      onConfirm: async () => {
-        setActionLoading(true);
-        try {
-          const result = await retryAdminFailedEvent(eventId, reason.trim());
-          if (result.success) {
-      toast('success', 'Đã xử lý lại sự kiện', 'Kết quả xử lý đã được xác minh.');
-            void fetchEvents();
-            return true;
-          }
-          toast('error', 'Chưa phát lại được sự kiện', 'Kiểm tra trạng thái sự kiện rồi thử lại.');
-          return false;
-        } finally {
-          setActionLoading(false);
-        }
-      },
-    });
-  }
-
-  function handleResolve(eventId: string, status: string, reason: string) {
-    if (reason.trim().length < 10 || reason.trim().length > 500) {
-      toast('error', 'Cần bổ sung lý do', 'Nhập lý do xử lý từ 10 đến 500 ký tự.');
-      return;
-    }
-    setConfirmDialog({
-      isOpen: true,
-      title: status === 'IGNORED' ? 'Bỏ qua sự kiện lỗi' : 'Đánh dấu đã xử lý',
-      message: status === 'IGNORED'
-        ? 'Bạn có chắc muốn bỏ qua sự kiện này? Chỉ dùng khi đã xác nhận sự kiện không cần xử lý lại.'
-        : 'Bạn có chắc sự kiện này đã được xử lý thủ công?',
-      variant: status === 'IGNORED' ? 'danger' : 'default',
-      onConfirm: async () => {
-        setActionLoading(true);
-        try {
-          const result = await resolveAdminFailedEvent(eventId, status, reason.trim());
-          if (result.success) {
-            toast('success', status === 'IGNORED' ? 'Đã bỏ qua sự kiện' : 'Đã đánh dấu xử lý');
-            void fetchEvents();
-            return true;
-          }
-          toast('error', 'Chưa cập nhật được sự kiện', 'Tải lại danh sách rồi thử lại.');
-          return false;
-        } finally {
-          setActionLoading(false);
-        }
-      },
-    });
   }
 
   async function handlePaymentOutboxRequeue(eventId: string) {
@@ -415,7 +393,7 @@ export default function AdminSystemEventsPage() {
         <CardHeader className="border-b border-white/50 pb-4">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <CardTitle className="text-base font-bold text-foreground">Sự kiện thất bại</CardTitle>
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3">
               <label className="flex items-center gap-2 text-xs font-semibold text-muted-foreground cursor-pointer">
                 <input type="checkbox" checked={autoRefresh} onChange={(event) => setAutoRefresh(event.target.checked)} className="rounded border-zinc-300" />
                 Tự động làm mới (15s)
@@ -425,8 +403,8 @@ export default function AdminSystemEventsPage() {
               </Button>
             </div>
           </div>
-          <div className="mt-4 flex flex-col gap-3 sm:flex-row">
-            <div className="w-full sm:w-56">
+          <div className="mt-4 grid gap-3 md:max-w-2xl lg:grid-cols-2">
+            <div className="min-w-0">
               <Select
                 aria-label="Lọc theo trạng thái"
                 value={statusFilter}
@@ -434,13 +412,15 @@ export default function AdminSystemEventsPage() {
                 options={[
                   { label: 'Tất cả trạng thái', value: '' },
                   { label: 'Chờ xử lý', value: 'PENDING' },
+                  { label: 'Thử lại thất bại', value: 'FAILED_AGAIN' },
+                  { label: 'Đã xử lý lại', value: 'REPLAYED' },
                   { label: 'Đã thử lại', value: 'RETRIED' },
                   { label: 'Đã xử lý', value: 'RESOLVED' },
                   { label: 'Bỏ qua', value: 'IGNORED' },
                 ]}
               />
             </div>
-            <div className="w-full sm:w-64">
+            <div className="min-w-0">
               <Select
                 aria-label="Lọc theo loại sự kiện"
                 value={topicFilter}
@@ -463,81 +443,67 @@ export default function AdminSystemEventsPage() {
               description="Hệ thống vận hành bình thường, không có lỗi cần xử lý."
             />
           ) : (
-            <div className="overflow-x-auto rounded-xl border border-white/70">
-              <Table>
-                <TableHeader>
-                  <TableRow className="border-b border-white/50 hover:bg-transparent">
-                    <TableHead className="font-bold text-muted-foreground">Lý do</TableHead>
-                    <TableHead className="font-bold text-muted-foreground">Loại sự kiện</TableHead>
-                    <TableHead className="font-bold text-muted-foreground">Bộ phận xử lý</TableHead>
-                    <TableHead className="font-bold text-muted-foreground">Trace ID</TableHead>
-                    <TableHead className="font-bold text-muted-foreground">Lỗi</TableHead>
-                    <TableHead className="font-bold text-muted-foreground">Trạng thái</TableHead>
-                    <TableHead className="font-bold text-muted-foreground text-center">Thử lại</TableHead>
-                    <TableHead className="font-bold text-muted-foreground">Ngày tạo</TableHead>
-                    <TableHead className="font-bold text-muted-foreground text-right">Hành động</TableHead>
+            <Table role="table" aria-label="Sự kiện thất bại" className="block lg:table lg:table-fixed">
+              <TableHeader className="hidden lg:table-header-group">
+                <TableRow>
+                  <TableHead scope="col" className="w-[48%]">Sự kiện</TableHead>
+                  <TableHead scope="col" className="w-[22%]">Trạng thái</TableHead>
+                  <TableHead scope="col">Thao tác</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody role="rowgroup" className="block lg:table-row-group">
+                {events.map((event) => (
+                  <TableRow key={event.id} role="row" className="grid min-w-0 grid-cols-1 lg:table-row">
+                    <TableCell role="cell" className="min-w-0 pb-2 align-top lg:pb-4">
+                      <p className="font-semibold">{eventLabel(event.topic)}</p>
+                      <p className="mt-1 text-xs text-muted-foreground">{ownerLabel(event.consumerId)}</p>
+                      <p className="mt-2 text-xs text-muted-foreground">
+                        Trace ID <code className="break-all">{event.traceId ?? '—'}</code>
+                      </p>
+                      <p className="mt-1 text-xs text-muted-foreground">Mã lỗi <code className="break-all">{event.errorCode}</code></p>
+                    </TableCell>
+                    <TableCell role="cell" className="min-w-0 py-2 align-top lg:py-4">
+                      <StatusBadge status={event.status} size="sm" />
+                      <p className="mt-1 text-xs text-muted-foreground">{event.retryCount ?? 0} lần thử lại</p>
+                      <p className="mt-1 text-xs text-muted-foreground">{new Date(event.createdAt).toLocaleDateString('vi-VN')}</p>
+                    </TableCell>
+                    <TableCell role="cell" className="min-w-0 pt-2 align-top lg:pt-4">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button variant="ghost" size="sm" onClick={() => void handleViewPayload(event.id)}>
+                          <Eye className="size-3" /> Xem
+                        </Button>
+                        {['PENDING', 'FAILED_AGAIN'].includes(event.status) && (
+                          <>
+                            <Button size="sm" disabled={actionLoading} onClick={() => setEventAction({ eventId: event.id, status: 'RETRY' })}>
+                              <Play className="size-3" /> Thử lại
+                            </Button>
+                            <div className="w-36 max-w-full">
+                              <Select
+                                aria-label="Thao tác xử lý"
+                                disabled={actionLoading}
+                                className="h-8 py-1 text-xs"
+                                value=""
+                                onChange={(selectEvent) => {
+                                  const status = selectEvent.target.value;
+                                  if (status === 'RESOLVED' || status === 'IGNORED') {
+                                    setEventAction({ eventId: event.id, status });
+                                  }
+                                }}
+                                options={[
+                                  { label: 'Xử lý khác', value: '' },
+                                  { label: 'Đã xử lý', value: 'RESOLVED' },
+                                  { label: 'Bỏ qua', value: 'IGNORED' },
+                                ]}
+                              />
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    </TableCell>
                   </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {events.map((event) => (
-                    <TableRow key={event.id} className="border-b border-white/40 hover:bg-white/50">
-                      <TableCell className="min-w-64">
-                        <Input
-                          aria-label={`Lý do xử lý ${event.id}`}
-                          value={eventReasons[event.id] ?? ''}
-                          onChange={(inputEvent) => setEventReasons((current) => ({ ...current, [event.id]: inputEvent.target.value }))}
-                          placeholder="Tối thiểu 10 ký tự"
-                          maxLength={500}
-                        />
-                      </TableCell>
-                      <TableCell className="align-top font-mono text-xs">
-                        <span className="rounded-md border border-white/70 bg-white/80 px-2 py-0.5 text-foreground font-semibold">
-                          {eventLabel(event.topic)}
-                        </span>
-                      </TableCell>
-                      <TableCell className="align-top text-xs">{ownerLabel(event.consumerId)}</TableCell>
-                      <TableCell className="align-top max-w-36 truncate font-mono text-xs" title={event.traceId ?? ''}>{event.traceId ?? '—'}</TableCell>
-                      <TableCell className="align-top max-w-64 truncate text-xs text-muted-foreground">
-                        {event.errorCode}
-                      </TableCell>
-                      <TableCell className="align-top"><StatusBadge status={event.status} size="sm" /></TableCell>
-                      <TableCell className="align-top text-center text-xs font-bold text-foreground">{event.retryCount ?? 0}</TableCell>
-                      <TableCell className="align-top text-xs text-muted-foreground">{new Date(event.createdAt).toLocaleDateString('vi-VN')}</TableCell>
-                      <TableCell className="align-top text-right">
-                        <div className="flex items-center justify-end gap-2">
-                          <Button variant="ghost" size="sm" className="rounded-xl text-xs font-semibold" onClick={() => handleViewPayload(event.id)}>
-                            <Eye className="size-3 mr-1" /> Xem
-                          </Button>
-                          {['PENDING', 'FAILED_AGAIN'].includes(event.status) && (
-                            <>
-                              <Button variant="outline" size="sm" disabled={actionLoading || (eventReasons[event.id]?.trim().length ?? 0) < 10} className="rounded-xl text-xs font-semibold bg-white/70 shadow-xs" onClick={() => handleRetry(event.id, eventReasons[event.id] ?? '')}>
-                                <Play className="size-3 mr-1" /> Thử lại
-                              </Button>
-                              <div className="w-24 text-left">
-                                <Select
-                                  aria-label="Thao tác xử lý"
-                                  disabled={actionLoading || (eventReasons[event.id]?.trim().length ?? 0) < 10}
-                                  className="h-8 text-xs rounded-xl"
-                                  value=""
-                                  onChange={(selectEvent) => {
-                                    if (selectEvent.target.value) handleResolve(event.id, selectEvent.target.value, eventReasons[event.id] ?? '');
-                                  }}
-                                  options={[
-                                    { label: 'Xử lý...', value: '' },
-                                    { label: 'Đã xử lý', value: 'RESOLVED' },
-                                    { label: 'Bỏ qua', value: 'IGNORED' },
-                                  ]}
-                                />
-                              </div>
-                            </>
-                          )}
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
+                ))}
+              </TableBody>
+            </Table>
           )}
 
           {pagination && pagination.totalPages > 1 && (
@@ -618,15 +584,17 @@ export default function AdminSystemEventsPage() {
         </div>
       )}
 
-      <ConfirmDialog
-        isOpen={confirmDialog.isOpen}
-        onClose={() => setConfirmDialog((prev) => ({ ...prev, isOpen: false }))}
-        onConfirm={confirmDialog.onConfirm}
-        title={confirmDialog.title}
-        message={confirmDialog.message}
-        variant={confirmDialog.variant}
-        loading={actionLoading}
-      />
+      {eventAction && (
+        <ConfirmDialog
+          isOpen
+          onClose={() => setEventAction(null)}
+          onConfirm={submitEventAction}
+          title={EVENT_ACTIONS[eventAction.status].title}
+          message={EVENT_ACTIONS[eventAction.status].message}
+          variant={eventAction.status === 'IGNORED' ? 'danger' : 'default'}
+          loading={actionLoading}
+        />
+      )}
     </div>
   );
 }

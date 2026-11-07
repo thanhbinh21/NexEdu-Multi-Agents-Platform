@@ -111,7 +111,10 @@ describe('Mux signed playback', () => {
     expect(state).toEqual({ status: 'PROCESSING', uploadId: 'retry_upload_12345678', assetId: 'retry_asset_12345678' });
   });
 
-  it('stores resumable upload capabilities encrypted and recovers a failed upload on retry', async () => {
+  it.each([
+    'upload.storage.googleapis.com',
+    'direct-uploads-oci-us-ashburn-1-vop1.mux.com',
+  ])('stores encrypted upload capabilities and retries uploads to %s', async (hostname) => {
     const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
     vi.stubEnv('MUX_TOKEN_ID', 'mux-test-id');
     vi.stubEnv('MUX_TOKEN_SECRET', 'mux-test-secret');
@@ -120,8 +123,9 @@ describe('Mux signed playback', () => {
     vi.stubEnv('MEDIA_WATERMARK_SECRET_BASE64', Buffer.alloc(32, 7).toString('base64'));
     vi.stubEnv('MUX_UPLOAD_URL_ENCRYPTION_KEY_BASE64', Buffer.alloc(32, 9).toString('base64'));
 
+    const uploadUrl = `https://${hostname}/signed/resume`;
     const fetchMock = vi.fn()
-      .mockResolvedValueOnce(new Response(JSON.stringify({ data: { id: 'resume_upload_12345678', url: 'https://upload.storage.googleapis.com/signed/resume' } }), { status: 201 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ data: { id: 'resume_upload_12345678', url: uploadUrl } }), { status: 201 }))
       .mockResolvedValueOnce(new Response('', { status: 503 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ data: { status: 'waiting' } }), { status: 200 }))
       .mockResolvedValueOnce(new Response('', { status: 200 }))
@@ -138,12 +142,12 @@ describe('Mux signed playback', () => {
     const resumableState = checkpoints.at(-1);
     expect(resumableState.uploadUrlEncrypted).toMatch(/^v1\./);
     expect(resumableState).not.toHaveProperty('uploadUrl');
-    expect(JSON.stringify(checkpoints)).not.toContain('https://upload.storage.googleapis.com');
+    expect(JSON.stringify(checkpoints)).not.toContain(uploadUrl);
 
     await expect(service.provision({ ...input, state: resumableState })).resolves.toMatchObject({
       status: 'PROCESSING', uploadId: 'resume_upload_12345678', assetId: 'resume_asset_12345678',
     });
-    expect(String(fetchMock.mock.calls[3][0])).toBe('https://upload.storage.googleapis.com/signed/resume');
+    expect(fetchMock.mock.calls[3][0]).toBe(uploadUrl);
   });
 
   it('does not provision a second Mux upload while a persisted lease is active', async () => {

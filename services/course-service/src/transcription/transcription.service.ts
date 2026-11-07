@@ -56,7 +56,7 @@ export class TranscriptionService {
       maxDurationSec: MAX_VIDEO_SECONDS, actorDailySeconds: config.actorSeconds, projectDailySeconds: config.projectSeconds,
       message: !source ? 'AI transcript chỉ hỗ trợ video upload đã lưu.' : !config.enabled ? 'AI transcript đang tắt hoặc chưa đạt qualification. Bạn vẫn có thể nhập transcript thủ công.'
         : !tools ? 'Chưa có công cụ xử lý audio.' : config.mode === 'mock' ? 'Development mock: không gọi AI provider.'
-          : !aiProfile?.enabled ? aiProfile?.message ?? 'AI Service chưa sẵn sàng. Bạn vẫn có thể nhập transcript thủ công.'
+          : !aiProfile?.enabled ? 'Chưa thể tạo transcript tự động. Bạn vẫn có thể nhập transcript thủ công.'
             : aiProfile.message };
   }
 

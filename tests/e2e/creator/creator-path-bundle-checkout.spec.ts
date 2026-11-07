@@ -455,7 +455,6 @@ test('one development Creator Path order unlocks and navigates its unique pinned
     await scenario.signIn(orderPage, process.env.E2E_ADMIN_EMAIL!, '/admin/system');
     const failedEventRow = orderPage.getByRole('row').filter({ hasText: failedEvent.trace_id });
     await expect(failedEventRow).toBeVisible({ timeout: 30_000 });
-    await orderPage.getByLabel(`Lý do xử lý ${failedEvent.id}`).fill('Đã khôi phục Course và xác minh đơn đã thanh toán.');
     await failedEventRow.getByRole('button', { name: 'Thử lại', exact: true }).click();
     const replayConfirmation = orderPage.getByRole('dialog');
     await expect(replayConfirmation).toBeVisible();
@@ -467,6 +466,11 @@ test('one development Creator Path order unlocks and navigates its unique pinned
     }, { timeout: 30_000, intervals: [250, 500, 1_000] }).toMatchObject({ status: 'REPLAYED', retry_count: 3 });
     await scenario.signIn(orderPage, learner.email, `/creator-paths/${pathSlug}`);
     await expect(orderPage.getByRole('link', { name: 'Vào học', exact: true })).toBeVisible({ timeout: 30_000 });
+    const initialPage = await orderPage.request.get(`/creator-paths/${pathSlug}`);
+    expect(initialPage.ok()).toBe(true);
+    const initialHtml = await initialPage.text();
+    expect(/<a\b[^>]*href="\/learn\/[^"]+"[^>]*>(?:(?!<\/a>)[\s\S])*?Vào học<\/a>/.test(initialHtml)).toBe(true);
+    expect(initialHtml.includes('Mua trọn lộ trình một lần')).toBe(false);
 
     await orderContext?.close();
     orderContext = null;

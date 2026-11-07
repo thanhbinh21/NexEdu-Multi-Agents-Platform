@@ -26,6 +26,13 @@ function decodeAccessToken(token: string): AccessTokenPayload | null {
   }
 }
 
+/** Session hint for binding rendered data to the request account. Kong verifies the token for API reads. */
+export async function readRequestAccountId(): Promise<string | null> {
+  const token = await getAccessToken();
+  const userId = token ? decodeAccessToken(token)?.userId : null;
+  return typeof userId === 'string' && userId ? userId : null;
+}
+
 function authContextChanged<T>(): ApiResponse<T> {
   return {
     success: false,

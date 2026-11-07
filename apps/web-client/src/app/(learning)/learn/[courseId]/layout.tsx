@@ -6,6 +6,8 @@ import { useParams, usePathname, useRouter, useSearchParams } from 'next/navigat
 import { ArrowLeft, Loader2, Menu, X } from 'lucide-react';
 import { getEnrollmentStatusAction, getLearnDataAction, getMyCertificatesAction, type LearnDataDto } from '@/app/actions/learning';
 import { getPublicCourseDetailAction, type CourseCurriculumDto } from '@/app/actions/instructor';
+import { getMyOrdersAction, type OrderDto } from '@/app/actions/payment';
+import { EnrollButton } from '@/app/(public)/courses/[slug]/enroll-button';
 import { CurriculumSidebar } from '@/components/learning/lesson/curriculum-sidebar';
 import { Button } from '@/components/ui/button';
 import { useAppSelector } from '@/lib/redux/hooks';
@@ -20,6 +22,8 @@ export default function LearnLayout({ children }: { children: React.ReactNode })
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const origin = normalizeReturnIntent(searchParams.get('returnTo'));
+  const requestedVersion = searchParams.get('resourceVersionId');
+  const resourceVersionId = requestedVersion && requestedVersion.length <= 160 ? requestedVersion : null;
   const creatorPathReturnContext = parseCreatorPathReturnContext(origin);
   const creatorPathReturnHref = creatorPathReturnContext ? origin : null;
   const creatorPathId = searchParams.get('creatorPathId') || undefined;
@@ -34,7 +38,15 @@ export default function LearnLayout({ children }: { children: React.ReactNode })
   const learnPath = currentLesson && currentLesson[1]?.toLowerCase() === courseId.toLowerCase()
     ? `/learn/${courseId}/lesson/${currentLesson[2]}`
     : `/learn/${courseId}`;
-  const learnHref = withNestedReturnIntent(learnPath, origin);
+  const learnQuery = new URLSearchParams();
+  for (const key of ['resourceVersionId', 'creatorVersionId', 'creatorResourceKey', 'creatorPathId', 'creatorPathRevision']) {
+    const value = searchParams.get(key);
+    if (value) learnQuery.set(key, value);
+  }
+  const continuationPath = learnQuery.size
+    ? normalizeReturnIntent(`${learnPath}?${learnQuery.toString()}`) ?? learnPath
+    : learnPath;
+  const learnHref = withNestedReturnIntent(continuationPath, origin);
   const courseListHref = creatorPathReturnHref ?? withNestedReturnIntent('/creator-paths', origin);
   const { isAuthenticated, isLoading: authLoading } = useAppSelector((state) => state.auth);
 
@@ -42,11 +54,14 @@ export default function LearnLayout({ children }: { children: React.ReactNode })
   const [certificateNumber, setCertificateNumber] = useState<string | null>(null);
   const certificateRequestId = useRef(0);
   const [publicCourse, setPublicCourse] = useState<CourseCurriculumDto | null>(null);
+  const [contentOrders, setContentOrders] = useState<OrderDto[] | null>(null);
   const [accessFailure, setAccessFailure] = useState<AccessFailure | null>(null);
   const [loading, setLoading] = useState(true);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isHydrated, setIsHydrated] = useState(false);
+  const useContentReader = isCreatorContentEntry || Boolean(data?.enrolled
+    && data.course.id === courseId && data.course.creatorResourceKind === 'CONTENT');
 
   useEffect(() => { setIsHydrated(true); }, []);
 
@@ -57,9 +72,12 @@ export default function LearnLayout({ children }: { children: React.ReactNode })
     setError(null);
     setAccessFailure(null);
     setPublicCourse(null);
+    setContentOrders(null);
 
     const learnDataResult = await getLearnDataAction(courseId, creatorPathId, creatorPathRevision);
-    if (learnDataResult?.success && learnDataResult.data) {
+    const lockedContent = learnDataResult?.success && learnDataResult.data?.course.creatorResourceKind === 'CONTENT'
+      && !learnDataResult.data.enrolled;
+    if (learnDataResult?.success && learnDataResult.data && !lockedContent) {
       const learnData = learnDataResult.data;
       setData(learnData);
       const pinnedCourseVersionId = learnData.course.courseVersionId;
@@ -83,7 +101,7 @@ export default function LearnLayout({ children }: { children: React.ReactNode })
     } else if (learnDataResult?.code === 401) {
       router.push(withReturnIntent('/login', learnHref));
       setData(null);
-    } else if (learnDataResult?.code === 403) {
+    } else if (learnDataResult?.code === 403 || lockedContent) {
       setData(null);
       const statusResult = await getEnrollmentStatusAction(courseId);
       if (statusResult.success && statusResult.data?.status === 'REVOKED') {
@@ -91,8 +109,16 @@ export default function LearnLayout({ children }: { children: React.ReactNode })
       } else if (statusResult.success && statusResult.data?.status === 'NOT_ENROLLED') {
         setAccessFailure('NOT_ENROLLED');
         const courseResult = await getPublicCourseDetailAction(courseId);
-        if (courseResult.success && courseResult.data) setPublicCourse(courseResult.data);
-        else setError('Không thể tải thông tin công khai của khóa học. Hãy thử lại.');
+        if (courseResult.success && courseResult.data) {
+          const course = courseResult.data;
+          if (course.creatorResourceKind === 'CONTENT' && Number(course.price) > 0) {
+            const orders = await getMyOrdersAction().catch(() => null);
+            if (requestId !== certificateRequestId.current) return;
+            if (orders?.success) setContentOrders(orders.data ?? []);
+          }
+          if (requestId !== certificateRequestId.current) return;
+          setPublicCourse(course);
+        } else setError('Không thể tải thông tin nội dung. Hãy thử lại.');
       } else {
         setAccessFailure('OTHER');
         setError('Chưa thể xác nhận quyền truy cập khóa học. Hãy tải lại hoặc thử lại sau.');
@@ -122,15 +148,15 @@ export default function LearnLayout({ children }: { children: React.ReactNode })
   }, [authLoading, courseId, fetchData, isAuthenticated, isCreatorContentEntry, learnHref, router]);
 
   useEffect(() => {
-    if (isCreatorContentEntry) return;
+    if (useContentReader) return;
     const handleProgressUpdated = () => void fetchData();
     window.addEventListener('lms:learn-progress-updated', handleProgressUpdated);
     return () => window.removeEventListener('lms:learn-progress-updated', handleProgressUpdated);
-  }, [fetchData, isCreatorContentEntry]);
+  }, [fetchData, useContentReader]);
 
   const continuation = origin ? <Link className="block px-4 py-3 text-sm font-semibold underline" href={origin}>Quay lại nhu cầu học</Link> : null;
 
-  if (isCreatorContentEntry) {
+  if (useContentReader) {
     if (!isHydrated || authLoading || !isAuthenticated) {
       return (
         <div className="glass-page flex min-h-screen items-center justify-center" role="status" aria-live="polite">
@@ -170,6 +196,47 @@ export default function LearnLayout({ children }: { children: React.ReactNode })
   }
 
   if (accessFailure === 'NOT_ENROLLED') {
+    if (publicCourse?.creatorResourceKind === 'CONTENT') {
+      const price = Number(publicCourse.price || 0);
+      const pendingOrder = contentOrders?.filter((order) => order.courseId === courseId && order.status !== 'REFUNDED')
+        .sort((left, right) => right.createdAt.localeCompare(left.createdAt))[0] ?? null;
+      return (
+        <div className="glass-page flex min-h-screen flex-col items-center justify-center gap-4 px-4 text-center">
+          <div className="w-full max-w-md space-y-4">
+            <h1 className="text-2xl font-bold text-foreground">{publicCourse.title}</h1>
+            <p className="text-sm text-muted-foreground">
+              {price === 0 ? 'Ghi danh miễn phí để mở bài học.' : 'Mua Content để mở bài học. Quyền học được cấp sau khi xác nhận thanh toán.'}
+            </p>
+            {creatorPathReturnHref ? (
+              <Button asChild><Link href={creatorPathReturnHref}>Quay lại Lộ trình Creator</Link></Button>
+            ) : (
+              <EnrollButton
+                courseId={courseId}
+                courseSlug={publicCourse.slug ?? courseId}
+                courseTitle={publicCourse.title}
+                isEnrolled={false}
+                isFree={price === 0}
+                price={price}
+                resourceLabel="Content"
+                pendingOrder={pendingOrder}
+                isOrderHistoryAvailable={price === 0 || contentOrders !== null}
+                returnToAfterLogin={learnHref}
+                resourceVersionReviewRequired={Boolean(resourceVersionId && publicCourse.activeVersionId && resourceVersionId !== publicCourse.activeVersionId)}
+                resourceVersionUnverified={Boolean(resourceVersionId && !publicCourse.activeVersionId)}
+                currentResourceVersionId={publicCourse.activeVersionId}
+                currentVersionNumber={publicCourse.activeVersionNumber}
+                primaryLessonId={publicCourse.chapters.flatMap((chapter) => chapter.lessons)[0]?.id}
+              />
+            )}
+          </div>
+          <Button variant="ghost" onClick={() => void fetchData()}>Kiểm tra lại quyền học</Button>
+          <Link href={origin ?? courseListHref} className="text-sm font-semibold text-muted-foreground hover:text-primary">
+            {origin ? 'Quay lại trang trước' : 'Khám phá Lộ trình Creator'}
+          </Link>
+        </div>
+      );
+    }
+
     return (
       <div className="glass-page flex min-h-screen flex-col items-center justify-center gap-6 px-4 text-center">
         {continuation}

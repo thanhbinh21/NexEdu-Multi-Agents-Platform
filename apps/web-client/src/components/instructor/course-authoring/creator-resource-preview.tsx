@@ -250,7 +250,6 @@ export function CreatorResourcePreview({ resourceKind = 'COURSE' }: { resourceKi
   const contentChecklist = [
     { label: 'Có tiêu đề Content', ok: !!course.title?.trim(), action: !course.title?.trim() ? 'Quay lại bước Cơ bản để thêm tiêu đề.' : undefined },
     { label: 'Có mô tả Content', ok: !!course.description?.trim(), action: !course.description?.trim() ? 'Quay lại phần Chi tiết để thêm mô tả.' : undefined },
-    { label: 'Có ảnh bìa Content', ok: !!course.thumbnail, action: !course.thumbnail ? 'Quay lại phần Chi tiết để thêm ảnh bìa.' : undefined },
     { label: 'Có đúng một bài học chính', ok: lessons.length === 1, action: lessons.length !== 1 ? 'Content chỉ có một bài học chính.' : undefined },
     { label: 'Nguồn bài học đã sẵn sàng', ok: contentSourceReady, action: !contentSourceReady ? 'Lưu bài đọc hoặc gắn video ở bước Nội dung.' : undefined },
     { label: 'Giá Content hợp lệ', ok: Number(course.price) >= 0, action: undefined },

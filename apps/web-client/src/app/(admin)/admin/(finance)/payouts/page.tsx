@@ -24,17 +24,14 @@ import { toast } from '@/components/ui/toast';
 import {
   getAdminPayoutsAction,
   getAdminPayoutTransferDetailsAction,
-  markAdminPayoutTransferUncertainAction,
-  reconcileAdminPayoutNotSentAction,
-  settleAdminPayoutAction,
-  startAdminPayoutTransferAction,
+  approveManualAdminPayoutAction,
   updateAdminPayoutAction,
   type AdminPayoutDto,
   type AdminPayoutTransferDetailsDto,
 } from '@/app/actions/admin';
 import type { PaginationDto } from '@/app/actions/admin/types';
 
-type PayoutAction = 'APPROVED' | 'REJECTED';
+type PayoutAction = 'PAID' | 'REJECTED';
 
 export default function AdminPayoutsPage() {
   const [items, setItems] = useState<AdminPayoutDto[]>([]);
@@ -51,16 +48,7 @@ export default function AdminPayoutsPage() {
     payout: AdminPayoutDto | null;
     nextStatus: PayoutAction | null;
   }>({ isOpen: false, payout: null, nextStatus: null });
-  const [transferDialog, setTransferDialog] = useState<{
-    payout: AdminPayoutDto;
-    details: AdminPayoutTransferDetailsDto;
-    attemptId: string | null;
-    attemptStatus: string | null;
-    settlementReference: string;
-    reconciliationReason: string;
-    startKey: string;
-    settleKey: string;
-  } | null>(null);
+  const [bankDetails, setBankDetails] = useState<AdminPayoutTransferDetailsDto | null>(null);
 
   async function fetchPayouts() {
     setLoading(true);
@@ -108,129 +96,45 @@ export default function AdminPayoutsPage() {
     setConfirmDialog({ isOpen: true, payout, nextStatus });
   }
 
-  async function openTransferDialog(payout: AdminPayoutDto) {
+  async function openBankDetails(payout: AdminPayoutDto) {
     setActionLoading(true);
-    const result = await getAdminPayoutTransferDetailsAction(payout.id);
+    const result = await getAdminPayoutTransferDetailsAction(payout.id).catch(() => null);
     setActionLoading(false);
-    if (!result.success || !result.data) {
-      toast('error', 'Chưa tải được thông tin nhận tiền', 'Hãy thử lại hoặc yêu cầu Creator xác nhận lại thông tin ngân hàng.');
+    if (!result?.success || !result.data) {
+      toast('error', 'Chưa tải được thông tin nhận tiền', result?.code === 409
+        ? 'Yêu cầu Creator xác nhận lại thông tin ngân hàng.'
+        : 'Hãy thử mở lại thông tin ngân hàng.');
       return;
     }
-    setTransferDialog({
-      payout,
-      details: result.data,
-      attemptId: payout.lastAttemptId ?? null,
-      attemptStatus: payout.lastAttemptStatus ?? null,
-      settlementReference: '',
-      reconciliationReason: '',
-      startKey: crypto.randomUUID(),
-      settleKey: crypto.randomUUID(),
-    });
-  }
-
-  async function startTransfer() {
-    if (!transferDialog) return;
-    setActionLoading(true);
-    try {
-      const result = await startAdminPayoutTransferAction(transferDialog.payout.id, transferDialog.startKey);
-      if (!result.success || !result.data) {
-        toast('error', 'Chưa ghi nhận được lần chuyển', 'Hãy kiểm tra trạng thái yêu cầu rồi thử lại.');
-        return;
-      }
-      setTransferDialog((current) => current ? { ...current, attemptId: result.data!.attemptId, attemptStatus: result.data!.status } : current);
-      toast('success', 'Đã ghi nhận lần chuyển', 'Bạn có thể chuyển khoản ngoài hệ thống theo thông tin đã chốt bên dưới.');
-      await fetchPayouts();
-    } finally {
-      setActionLoading(false);
-    }
-  }
-
-  async function settleTransfer() {
-    if (!transferDialog?.attemptId || transferDialog.settlementReference.trim().length < 3) return;
-    setActionLoading(true);
-    try {
-      const result = await settleAdminPayoutAction(
-        transferDialog.payout.id,
-        transferDialog.settleKey,
-        transferDialog.settlementReference.trim(),
-      );
-      if (!result.success) {
-        toast('error', 'Chưa xác nhận được chi trả', 'Kiểm tra mã giao dịch và trạng thái ngân hàng trước khi thử lại.');
-        return;
-      }
-      toast('success', 'Đã xác nhận chi trả', 'Yêu cầu rút tiền đã được cập nhật và lưu nhật ký.');
-      setTransferDialog(null);
-      await fetchPayouts();
-    } finally {
-      setActionLoading(false);
-    }
-  }
-
-  async function markTransferUncertain() {
-    if (!transferDialog?.attemptId || transferDialog.reconciliationReason.trim().length < 5) return;
-    setActionLoading(true);
-    try {
-      const result = await markAdminPayoutTransferUncertainAction(
-        transferDialog.payout.id,
-        transferDialog.attemptId,
-        transferDialog.reconciliationReason.trim(),
-      );
-      if (!result.success) {
-        toast('error', 'Chưa cập nhật được trạng thái', 'Hãy tải lại yêu cầu và kiểm tra trước khi thao tác tiếp.');
-        return;
-      }
-      setTransferDialog((current) => current ? { ...current, attemptStatus: 'UNKNOWN' } : current);
-      toast('success', 'Đã chuyển sang cần đối soát', 'Khoản tiền vẫn được giữ cho đến khi xác minh xong.');
-      await fetchPayouts();
-    } finally {
-      setActionLoading(false);
-    }
-  }
-
-  async function reconcileNotSent() {
-    if (!transferDialog?.attemptId || transferDialog.reconciliationReason.trim().length < 5) return;
-    setActionLoading(true);
-    try {
-      const result = await reconcileAdminPayoutNotSentAction(
-        transferDialog.payout.id,
-        transferDialog.attemptId,
-        transferDialog.reconciliationReason.trim(),
-      );
-      if (!result.success) {
-        toast('error', 'Chưa hoàn tất đối soát', 'Hãy tải lại yêu cầu và kiểm tra trạng thái trước khi tiếp tục.');
-        return;
-      }
-      setTransferDialog((current) => current ? { ...current, attemptStatus: 'FAILED', attemptId: null, startKey: crypto.randomUUID() } : current);
-      toast('success', 'Đã xác nhận chưa chuyển khoản', 'Có thể bắt đầu một lần chuyển mới.');
-      await fetchPayouts();
-    } finally {
-      setActionLoading(false);
-    }
+    setBankDetails(result.data);
   }
 
   async function submitUpdate() {
     if (!confirmDialog.payout || !confirmDialog.nextStatus) return false;
     setActionLoading(true);
     try {
-      const result = await updateAdminPayoutAction(
-        confirmDialog.payout.id,
-        confirmDialog.nextStatus,
-        confirmDialog.nextStatus === 'REJECTED' ? rejectReason.trim() : undefined,
-      );
+      const result = confirmDialog.nextStatus === 'PAID'
+        ? await approveManualAdminPayoutAction(confirmDialog.payout.id)
+        : await updateAdminPayoutAction(confirmDialog.payout.id, 'REJECTED', rejectReason.trim());
 
       if (!result.success) {
-        toast('error', 'Chưa cập nhật được yêu cầu', 'Hãy tải lại danh sách và thử lại.');
+        toast('error', 'Chưa cập nhật được yêu cầu', result.code === 503
+          ? 'Hiện chưa thể hoàn tất yêu cầu. Hãy thử lại sau.'
+          : 'Hãy kiểm tra trạng thái yêu cầu rồi thử lại.');
         return false;
       }
 
       const successTitle =
         confirmDialog.nextStatus === 'REJECTED'
           ? 'Đã từ chối yêu cầu rút tiền'
-          : 'Đã duyệt yêu cầu rút tiền';
-      toast('success', successTitle, 'Thao tác đã được ghi audit log.');
+          : 'Đã hoàn tất chi trả';
+      toast('success', successTitle, 'Creator sẽ nhận được thông báo.');
       setRejectReason('');
       await fetchPayouts();
       return true;
+    } catch {
+      toast('error', 'Chưa xác nhận được kết quả', 'Hãy tải lại danh sách để kiểm tra trước khi thử lại.');
+      return false;
     } finally {
       setActionLoading(false);
     }
@@ -240,14 +144,14 @@ export default function AdminPayoutsPage() {
   const dialogTitle =
     confirmDialog.nextStatus === 'REJECTED'
       ? 'Từ chối yêu cầu rút tiền'
-      : 'Duyệt yêu cầu rút tiền';
+      : 'Duyệt và hoàn tất chi trả';
 
   return (
     <div className="space-y-8">
       <PageHeader
         eyebrow="Tài chính"
         title="Quản lý rút tiền"
-        description="Duyệt, từ chối hoặc xác nhận đã chi trả các yêu cầu rút tiền của Creator. Từ chối phải có lý do rõ ràng."
+        description="Xem thông tin ngân hàng, chuyển khoản bên ngoài và duyệt để hoàn tất yêu cầu rút tiền."
         variant="workspace"
       />
 
@@ -260,9 +164,9 @@ export default function AdminPayoutsPage() {
           tone={summary.pending > 0 ? 'warning' : 'default'}
         />
         <MetricCard
-          label="Đã duyệt chờ chi"
+          label="Chờ hoàn tất"
           value={loading ? '...' : String(summary.approved)}
-          hint="Cần đối soát ngân hàng"
+          hint="Yêu cầu đã duyệt trước đây"
           icon={<CheckCircle2 className="size-5" />}
           tone="primary"
         />
@@ -289,7 +193,7 @@ export default function AdminPayoutsPage() {
           <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
             <div>
               <CardTitle className="text-base font-bold text-foreground">Danh sách yêu cầu rút tiền</CardTitle>
-              <CardDescription className="text-xs text-muted-foreground">Ưu tiên xử lý PENDING, sau đó đối soát các yêu cầu đã duyệt.</CardDescription>
+              <CardDescription className="text-xs text-muted-foreground">Xem tài khoản nhận tiền và chỉ duyệt sau khi đã chuyển khoản.</CardDescription>
             </div>
             <div className="grid gap-3 sm:grid-cols-3">
               <div className="relative">
@@ -348,21 +252,21 @@ export default function AdminPayoutsPage() {
                       <TableCell className="align-top"><StatusBadge status={payout.status} size="sm" /></TableCell>
                       <TableCell className="align-top">
                         <div className="flex flex-wrap items-center gap-2">
-                          {payout.status === 'PENDING' && (
+                          {['PENDING', 'APPROVED'].includes(payout.status) && (
                             <>
-                              <Button size="sm" className="rounded-xl gap-1 text-xs font-bold shadow-xs" disabled={actionLoading} onClick={() => openUpdateConfirm(payout, 'APPROVED')}>
-                                <CheckCircle2 className="size-3.5" />
-                                Duyệt
+                              <Button size="sm" variant="outline" className="rounded-xl text-xs font-semibold" disabled={actionLoading} onClick={() => void openBankDetails(payout)}>
+                                Xem thông tin ngân hàng
                               </Button>
-                              <Button size="sm" variant="destructive" className="rounded-xl gap-1 text-xs font-bold shadow-xs" disabled={actionLoading} onClick={() => openUpdateConfirm(payout, 'REJECTED')}>
-                                <XCircle className="size-3.5" />
-                                Từ chối
+                              <Button size="sm" className="rounded-xl gap-1 text-xs font-bold shadow-xs" disabled={actionLoading} onClick={() => openUpdateConfirm(payout, 'PAID')}>
+                                <CheckCircle2 className="size-3.5" />
+                                {payout.status === 'APPROVED' ? 'Duyệt hoàn tất' : 'Duyệt'}
                               </Button>
                             </>
                           )}
-                          {payout.status === 'APPROVED' && (
-                            <Button size="sm" variant="outline" className="rounded-xl text-xs font-semibold bg-white/70 shadow-xs" disabled={actionLoading} onClick={() => void openTransferDialog(payout)}>
-                              {payout.lastAttemptStatus === 'UNKNOWN' ? 'Đối soát chuyển khoản' : payout.lastAttemptStatus === 'IN_PROGRESS' ? 'Tiếp tục xử lý' : 'Chuyển khoản'}
+                          {payout.status === 'PENDING' && (
+                            <Button size="sm" variant="destructive" className="rounded-xl gap-1 text-xs font-bold shadow-xs" disabled={actionLoading} onClick={() => openUpdateConfirm(payout, 'REJECTED')}>
+                              <XCircle className="size-3.5" />
+                              Từ chối
                             </Button>
                           )}
                           {!['PENDING', 'APPROVED'].includes(payout.status) && (
@@ -401,79 +305,31 @@ export default function AdminPayoutsPage() {
         onClose={() => setConfirmDialog((prev) => ({ ...prev, isOpen: false }))}
         onConfirm={submitUpdate}
         title={dialogTitle}
-        message={`Bạn có chắc muốn chuyển yêu cầu này sang trạng thái ${confirmDialog.nextStatus ?? ''}? Thao tác sẽ được ghi audit log và gửi thông báo liên quan nếu backend cấu hình.`}
+        message={confirmDialog.nextStatus === 'REJECTED'
+          ? 'Creator sẽ nhận được lý do từ chối và số tiền giữ cho yêu cầu này sẽ được hoàn lại vào số dư.'
+          : `Chỉ duyệt nếu bạn đã chuyển đúng ${formatMoney(confirmDialog.payout?.amount ?? 0)} đến tài khoản đã lưu. Creator sẽ được thông báo khi yêu cầu hoàn tất.`}
         variant={confirmDialog.nextStatus === 'REJECTED' ? 'danger' : 'default'}
-        confirmLabel={confirmDialog.nextStatus === 'REJECTED' ? 'Từ chối' : 'Xác nhận'}
+        confirmLabel={confirmDialog.nextStatus === 'REJECTED' ? 'Từ chối' : 'Duyệt và hoàn tất'}
         loading={actionLoading}
       />
 
-      <Dialog open={Boolean(transferDialog)} onOpenChange={(open) => { if (!open && !actionLoading) setTransferDialog(null); }} aria-labelledby="payout-transfer-title" aria-describedby="payout-transfer-description">
-        {transferDialog && (
-          <DialogContent className="max-w-xl" onClose={() => setTransferDialog(null)}>
+      <Dialog open={Boolean(bankDetails)} onOpenChange={(open) => { if (!open) setBankDetails(null); }} aria-labelledby="payout-bank-title" aria-describedby="payout-bank-description">
+        {bankDetails && (
+          <DialogContent className="max-w-xl" onClose={() => setBankDetails(null)}>
             <DialogHeader>
-              <DialogTitle id="payout-transfer-title">Xử lý chuyển khoản thủ công</DialogTitle>
-              <DialogDescription id="payout-transfer-description">
-                Xác nhận đúng người nhận và số tiền. Việc chuyển tiền được thực hiện ngoài hệ thống.
+              <DialogTitle id="payout-bank-title">Thông tin ngân hàng</DialogTitle>
+              <DialogDescription id="payout-bank-description">
+                Thông tin người nhận được lưu tại thời điểm Creator gửi yêu cầu rút tiền.
               </DialogDescription>
             </DialogHeader>
-            <div className="space-y-4 py-4 text-sm">
-              <div className="grid gap-3 rounded-xl border border-border/70 bg-muted/30 p-4 sm:grid-cols-2">
-                <p><span className="text-muted-foreground">Số tiền:</span> <strong>{formatMoney(transferDialog.details.amount)}</strong></p>
-                <p><span className="text-muted-foreground">Ngân hàng:</span> <strong>{transferDialog.details.bankName}</strong></p>
-                <p><span className="text-muted-foreground">Số tài khoản:</span> <strong className="font-mono">{transferDialog.details.bankAccount}</strong></p>
-                <p><span className="text-muted-foreground">Chủ tài khoản:</span> <strong>{transferDialog.details.accountHolder}</strong></p>
-              </div>
-              <p className="text-muted-foreground">Trạng thái lần chuyển: <strong className="text-foreground">{transferDialog.attemptStatus ?? 'Chưa bắt đầu'}</strong></p>
-              {!transferDialog.attemptId && (
-                <Button type="button" disabled={actionLoading} onClick={() => void startTransfer()}>
-                  Ghi nhận và bắt đầu lần chuyển
-                </Button>
-              )}
-              {transferDialog.attemptId && (
-                <>
-                  <div className="space-y-2">
-                    <label htmlFor="payout-settlement-reference" className="font-semibold">Mã giao dịch ngân hàng</label>
-                    <Input
-                      id="payout-settlement-reference"
-                      value={transferDialog.settlementReference}
-                      onChange={(event) => setTransferDialog((current) => current ? { ...current, settlementReference: event.target.value } : current)}
-                      placeholder="Nhập mã giao dịch sau khi ngân hàng xác nhận"
-                      autoComplete="off"
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <label htmlFor="payout-reconciliation-reason" className="font-semibold">Ghi chú đối soát</label>
-                    <Input
-                      id="payout-reconciliation-reason"
-                      value={transferDialog.reconciliationReason}
-                      onChange={(event) => setTransferDialog((current) => current ? { ...current, reconciliationReason: event.target.value } : current)}
-                      placeholder="Ghi ít nhất 5 ký tự khi cần đối soát"
-                    />
-                  </div>
-                  {transferDialog.attemptStatus === 'IN_PROGRESS' && (
-                    <Button type="button" variant="outline" disabled={actionLoading || transferDialog.reconciliationReason.trim().length < 5} onClick={() => void markTransferUncertain()}>
-                      Kết quả chưa rõ, cần đối soát
-                    </Button>
-                  )}
-                  {transferDialog.attemptStatus === 'UNKNOWN' && (
-                    <Button type="button" variant="outline" disabled={actionLoading || transferDialog.reconciliationReason.trim().length < 5} onClick={() => void reconcileNotSent()}>
-                      Đã xác minh chưa chuyển khoản
-                    </Button>
-                  )}
-                </>
-              )}
+            <div className="grid gap-3 rounded-xl border border-border/70 bg-muted/30 p-4 text-sm sm:grid-cols-2">
+              <p><span className="text-muted-foreground">Số tiền:</span> <strong>{formatMoney(bankDetails.amount)}</strong></p>
+              <p><span className="text-muted-foreground">Ngân hàng:</span> <strong>{bankDetails.bankName}</strong></p>
+              <p><span className="text-muted-foreground">Số tài khoản:</span> <strong className="font-mono">{bankDetails.bankAccount}</strong></p>
+              <p><span className="text-muted-foreground">Chủ tài khoản:</span> <strong>{bankDetails.accountHolder}</strong></p>
             </div>
             <DialogFooter>
-              <Button type="button" variant="outline" disabled={actionLoading} onClick={() => setTransferDialog(null)}>Đóng</Button>
-              {transferDialog.attemptId && (
-                <Button
-                  type="button"
-                  disabled={actionLoading || transferDialog.settlementReference.trim().length < 3}
-                  onClick={() => void settleTransfer()}
-                >
-                  Xác nhận đã chuyển
-                </Button>
-              )}
+              <Button type="button" variant="outline" onClick={() => setBankDetails(null)}>Đóng</Button>
             </DialogFooter>
           </DialogContent>
         )}

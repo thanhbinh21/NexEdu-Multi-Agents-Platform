@@ -1,4 +1,4 @@
-import { Controller, Get, HttpException, Post, Req, UseGuards } from '@nestjs/common';
+import { Controller, Get, HttpCode, HttpException, HttpStatus, Post, Req, UseGuards } from '@nestjs/common';
 import { InternalGuard, InternalScopes, readTraceId, type InternalScope } from '@lms/nestjs-common';
 import { AiTranscriptionError, AiTranscriptionService } from './ai-transcription.service.js';
 
@@ -18,6 +18,7 @@ export class AiTranscriptionController {
   }
 
   @Post('generate')
+  @HttpCode(HttpStatus.OK)
   @InternalScopes('ai:transcription:generate' as InternalScope)
   async generate(@Req() request: RequestLike) {
     const traceId = readTraceId(request.headers);
