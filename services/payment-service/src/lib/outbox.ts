@@ -21,13 +21,17 @@ import {
 } from '@lms/kafka-client';
 import { logger } from '@lms/logger';
 import prisma from './prisma.js';
-import type { Prisma } from '../generated/prisma/index.js';
+import { Prisma } from '../generated/prisma/index.js';
 
 const MAX_ATTEMPTS = 3;
 const POLL_INTERVAL_MS = Number(process.env.OUTBOX_POLL_INTERVAL_MS || 5_000);
 const BATCH_SIZE = Number(process.env.OUTBOX_BATCH_SIZE || 20);
 const CLAIM_LEASE_MS = 60_000;
 const TERMINAL_RETRY_AT = new Date('9999-12-31T00:00:00.000Z');
+const PAYMENT_OUTBOX_PAYLOAD_TTL_ENV = 'PAYMENT_OUTBOX_PAYLOAD_TTL_START_AT';
+const PAYMENT_OUTBOX_PAYLOAD_TTL_MS = 7 * 24 * 60 * 60 * 1_000;
+const PAYMENT_OUTBOX_PAYLOAD_TTL_INTERVAL_MS = 60 * 60 * 1_000;
+const PAYMENT_OUTBOX_PAYLOAD_TTL_BATCH_SIZE = 500;
 
 type PaymentOutboxTx = Pick<typeof prisma, 'outboxEvent'>;
 type FinanceNotificationTopic = typeof TOPICS.PAYMENT_EARNING_HELD
@@ -95,8 +99,83 @@ function isUuid(value: string): boolean {
 }
 
 let outboxTimer: NodeJS.Timeout | null = null;
+let payloadTtlTimer: NodeJS.Timeout | null = null;
 let isPublishing = false;
 let producerPromise: ReturnType<typeof createProducer> | null = null;
+
+function getPaymentOutboxPayloadTtlStartAt(): Date | null {
+  const value = process.env[PAYMENT_OUTBOX_PAYLOAD_TTL_ENV];
+  if (!value) return null;
+
+  const match = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,3}))?Z$/.exec(value);
+  if (!match) return null;
+
+  const startAt = new Date(value);
+  const expectedIso = `${match[1]}.${(match[2] ?? '').padEnd(3, '0')}Z`;
+  if (!Number.isFinite(startAt.getTime()) || startAt.toISOString() !== expectedIso) return null;
+  return startAt;
+}
+
+export async function prunePublishedPaymentOutboxPayloads(
+  now = new Date(),
+  database: Pick<typeof prisma, 'outboxEvent'> = prisma,
+): Promise<number> {
+  const startAt = getPaymentOutboxPayloadTtlStartAt();
+  if (!startAt) return 0;
+
+  const cutoff = new Date(now.getTime() - PAYMENT_OUTBOX_PAYLOAD_TTL_MS);
+  const eligible = {
+    status: 'PUBLISHED' as const,
+    payloadPrunedAt: null,
+    publishedAt: { gte: startAt, lte: cutoff },
+  };
+  const events = await database.outboxEvent.findMany({
+    where: eligible,
+    orderBy: { publishedAt: 'asc' },
+    take: PAYMENT_OUTBOX_PAYLOAD_TTL_BATCH_SIZE,
+    select: { id: true },
+  });
+  if (events.length === 0) return 0;
+
+  const changed = await database.outboxEvent.updateMany({
+    where: { ...eligible, id: { in: events.map((event) => event.id) } },
+    data: { payload: Prisma.JsonNull, payloadPrunedAt: now },
+  });
+  return changed.count;
+}
+
+async function runPaymentOutboxPayloadTtlJob(): Promise<void> {
+  try {
+    const prunedCount = await prunePublishedPaymentOutboxPayloads();
+    if (prunedCount > 0) {
+      logger.info({ event: 'outbox.payloads_pruned', count: prunedCount }, 'Published Payment outbox payloads pruned');
+    }
+  } catch {
+    logger.error(
+      { errorCode: 'OUTBOX_PAYLOAD_TTL_FAILED', event: 'outbox.payload_ttl_failed' },
+      'Payment outbox payload retention job failed',
+    );
+  }
+}
+
+function startPaymentOutboxPayloadTtlJob(): void {
+  if (payloadTtlTimer) return;
+
+  const startAt = getPaymentOutboxPayloadTtlStartAt();
+  if (!startAt) {
+    if (process.env[PAYMENT_OUTBOX_PAYLOAD_TTL_ENV]) {
+      logger.warn(
+        { errorCode: 'OUTBOX_PAYLOAD_TTL_CONFIG_INVALID' },
+        'Payment outbox payload retention job is disabled because its activation timestamp is invalid',
+      );
+    }
+    return;
+  }
+
+  void runPaymentOutboxPayloadTtlJob();
+  payloadTtlTimer = setInterval(() => void runPaymentOutboxPayloadTtlJob(), PAYMENT_OUTBOX_PAYLOAD_TTL_INTERVAL_MS);
+  logger.info({ intervalMs: PAYMENT_OUTBOX_PAYLOAD_TTL_INTERVAL_MS, startAt: startAt.toISOString() }, 'Payment outbox payload retention job started');
+}
 
 function logProducerReconnectScheduled(reason: 'connect_failed' | 'publish_failed'): void {
   logger.warn(
@@ -410,6 +489,8 @@ async function publishOutboxBatch(): Promise<void> {
 export async function startPaymentOutboxWorker(): Promise<void> {
   if (outboxTimer) return;
 
+  startPaymentOutboxPayloadTtlJob();
+
   const leaseExpiredAt = new Date(Date.now() - CLAIM_LEASE_MS);
   await prisma.outboxEvent.updateMany({
     where: { status: 'PROCESSING', updatedAt: { lte: leaseExpiredAt } },
@@ -469,6 +550,10 @@ export async function stopPaymentOutboxWorker(): Promise<void> {
   if (outboxTimer) {
     clearInterval(outboxTimer);
     outboxTimer = null;
+  }
+  if (payloadTtlTimer) {
+    clearInterval(payloadTtlTimer);
+    payloadTtlTimer = null;
   }
   if (producerPromise) {
     const pendingProducer = producerPromise;
