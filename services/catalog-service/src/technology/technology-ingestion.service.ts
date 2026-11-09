@@ -1,4 +1,4 @@
-import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { createHash, randomUUID } from 'node:crypto';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -113,10 +113,12 @@ const SEED_SOURCES = [
 ];
 
 @Injectable()
-export class TechnologyIngestionService implements OnModuleInit {
+export class TechnologyIngestionService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(TechnologyIngestionService.name);
   private readonly adapters: TechnologySourceAdapter[] = createDefaultAdapters();
+  private readonly scheduledRefreshes = new Set<Promise<unknown>>();
   private running = false;
+  private stopping = false;
 
   constructor(private readonly prisma: PrismaService) {}
 
@@ -145,11 +147,17 @@ export class TechnologyIngestionService implements OnModuleInit {
     }
   }
 
+  async onModuleDestroy(): Promise<void> {
+    this.stopping = true;
+    await Promise.allSettled(this.scheduledRefreshes);
+  }
+
   @Cron(CronExpression.EVERY_HOUR)
-  async scheduledRefresh(): Promise<void> {
-    const isEnabled = process.env.TECH_RADAR_ENABLED !== 'false';
-    if (!isEnabled) return;
-    await this.refresh();
+  scheduledRefresh(): Promise<void> {
+    if (this.stopping || process.env.TECH_RADAR_ENABLED === 'false') return Promise.resolve();
+    const refresh = this.refresh();
+    this.scheduledRefreshes.add(refresh);
+    return refresh.then(() => undefined).finally(() => this.scheduledRefreshes.delete(refresh));
   }
 
   async refresh(targetSourceKey?: string, force = false): Promise<{

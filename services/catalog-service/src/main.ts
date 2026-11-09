@@ -1,12 +1,12 @@
 import './lib/load-env.js';
 import 'reflect-metadata';
+import { randomUUID } from 'node:crypto';
 import express from 'express';
 import helmet from 'helmet';
 import { HttpAdapterHost, NestFactory } from '@nestjs/core';
 import { logger } from '@lms/logger';
 import { validateCourseServiceEnv } from '@lms/env-validator';
 import { initCache, closeCache } from '@lms/cache';
-import prisma from './lib/prisma.js';
 import { disconnectProducer } from './lib/kafka-producer.js';
 import { startKafkaConsumers, stopKafkaConsumers } from './lib/kafka-consumer.js';
 import { isCourseEmbeddedWorkersEnabled } from './lib/process-mode.js';
@@ -14,6 +14,7 @@ import { startCourseNotificationOutboxWorker, stopCourseNotificationOutboxWorker
 import { AppModule } from './app.module.js';
 import { CourseExceptionFilter } from './common/filters/course-exception.filter.js';
 import { ResponseStatusInterceptor } from './common/http.js';
+import { PrismaService } from './prisma/prisma.service.js';
 
 validateCourseServiceEnv();
 
@@ -24,7 +25,7 @@ const PORT = process.env.PORT || 3002;
  * Production should set COURSE_EMBEDDED_WORKERS=false and run:
  *   - start:enrollment-consumer
  */
-function startEmbeddedBackgroundServices(): void {
+function startEmbeddedBackgroundServices(prisma: PrismaService): () => void {
   if (!isCourseEmbeddedWorkersEnabled()) {
     logger.info(
       {
@@ -32,29 +33,44 @@ function startEmbeddedBackgroundServices(): void {
       },
       '[COURSE-SERVICE] HTTP-only mode — background workers run as separate processes',
     );
-    return;
+    return () => undefined;
   }
 
   logger.warn(
     '[COURSE-SERVICE] COURSE_EMBEDDED_WORKERS enabled — kafka enrollment consumer may run in HTTP process',
   );
 
-  if (process.env.KAFKA_BROKER) {
-    startKafkaConsumers().catch((err) => {
-      logger.error({ err }, '[COURSE-SERVICE] Kafka consumer start failed - se thu lai sau 10s');
-      setTimeout(() => {
-        startKafkaConsumers().catch((retryErr) =>
-          logger.error({ err: retryErr }, '[COURSE-SERVICE] Kafka consumer retry failed'),
-        );
-      }, 10_000);
+  let stopping = false;
+  let retryTimer: NodeJS.Timeout | null = null;
+  const start = () => {
+    if (stopping) return;
+    void startKafkaConsumers(prisma).catch((error: unknown) => {
+      logger.error({ errorCode: 'CATALOG_KAFKA_START_FAILED', traceId: randomUUID() }, 'Catalog Kafka consumer start failed');
+      if (!stopping && !(error instanceof Error && error.message === 'KAFKA_START_CLEANUP_FAILED')) {
+        retryTimer = setTimeout(() => {
+          retryTimer = null;
+          start();
+        }, 10_000);
+      }
     });
+  };
+
+  if (process.env.KAFKA_BROKER) {
+    start();
   } else {
-    logger.warn('KAFKA_BROKER chua set - bo qua enrollment consumer (enrollmentCount se khong cap nhat)');
+    logger.warn('KAFKA_BROKER chưa set - bỏ qua enrollment consumer (enrollmentCount sẽ không cập nhật)');
   }
+
+  return () => {
+    stopping = true;
+    if (retryTimer) clearTimeout(retryTimer);
+    retryTimer = null;
+  };
 }
 
 async function bootstrap(): Promise<void> {
   const app = await NestFactory.create(AppModule, { logger: false, bodyParser: false });
+  const prisma = app.get(PrismaService);
 
   // Roadmap teaching bodies are bounded to 8 MB by the catalog validator; apply that finite limit only to draft replacement.
   app.use('/api/admin/roadmaps/draft', express.json({ limit: '8mb' }));
@@ -68,58 +84,81 @@ async function bootstrap(): Promise<void> {
 
   // Cache is part of HTTP read path (course discovery), not a Kafka worker.
   if (process.env.CACHE_REDIS_URL) {
-    initCache(process.env.CACHE_REDIS_URL).catch((err) => {
-      logger.warn({ err }, '[COURSE-SERVICE] Cache Redis init failed - se chay khong co cache');
+    initCache(process.env.CACHE_REDIS_URL).catch(() => {
+      logger.warn({ errorCode: 'CATALOG_CACHE_INIT_FAILED', traceId: randomUUID() }, 'Catalog cache initialization failed');
     });
   } else {
-    logger.warn('CACHE_REDIS_URL chua set - bo qua cache layer');
+    logger.warn('CACHE_REDIS_URL chưa set - bỏ qua cache layer');
   }
 
   await app.listen(PORT);
-  logger.info(`[COURSE-SERVICE] Da khoi dong tren port ${PORT}`);
-  logger.info(`Moi truong: ${process.env.NODE_ENV}`);
+  logger.info(`[COURSE-SERVICE] Đã khởi động trên port ${PORT}`);
+  logger.info(`Môi trường: ${process.env.NODE_ENV}`);
 
   startCourseNotificationOutboxWorker(prisma);
-  startEmbeddedBackgroundServices();
+  const stopEmbeddedBackgroundServices = startEmbeddedBackgroundServices(prisma);
 
-  const shutdown = async (signal: string) => {
-    logger.info(`${signal} - dang tat server`);
-    const forceExitTimer = setTimeout(() => process.exit(1), 10_000);
+  let shutdownPromise: Promise<void> | null = null;
+  const shutdown = (signal: string): Promise<void> => {
+    if (shutdownPromise) return shutdownPromise;
+    shutdownPromise = (async () => {
+      logger.info({ signal }, 'Catalog service is shutting down');
+      const forceExitTimer = setTimeout(() => process.exit(1), 10_000);
+      const failedSteps: string[] = [];
 
-    try {
-      stopCourseNotificationOutboxWorker();
-      await app.close();
-      await stopKafkaConsumers();
-      await disconnectProducer();
-      await prisma.$disconnect();
-      await closeCache();
+      stopEmbeddedBackgroundServices();
+      try {
+        await stopCourseNotificationOutboxWorker();
+      } catch {
+        failedSteps.push('OUTBOX_DRAIN_FAILED');
+      }
+      try {
+        await stopKafkaConsumers();
+      } catch {
+        failedSteps.push('KAFKA_DRAIN_FAILED');
+      }
+      try {
+        // Nest drains module workers before PrismaService closes its owner pool in onApplicationShutdown.
+        await app.close();
+      } catch {
+        failedSteps.push('NEST_APP_CLOSE_FAILED');
+      }
+      try {
+        await disconnectProducer();
+      } catch {
+        failedSteps.push('KAFKA_PRODUCER_CLOSE_FAILED');
+      }
+      try {
+        await closeCache();
+      } catch {
+        failedSteps.push('CACHE_CLOSE_FAILED');
+      }
+
       clearTimeout(forceExitTimer);
-      logger.info('Server closed');
+      if (failedSteps.length) {
+        logger.error({ errorCode: 'CATALOG_SHUTDOWN_FAILED', traceId: randomUUID(), failedSteps }, 'Catalog service shutdown failed');
+        process.exit(1);
+        return;
+      }
+      logger.info('Catalog service closed');
       process.exit(0);
-    } catch (error) {
-      logger.error({ error }, 'Loi khi dong Prisma luc shutdown');
-      clearTimeout(forceExitTimer);
-      process.exit(1);
-    }
+    })();
+    return shutdownPromise;
   };
 
-  process.on('SIGTERM', () => {
-    void shutdown('SIGTERM');
-  });
-  process.on('SIGINT', () => {
-    void shutdown('SIGINT');
-  });
-  process.on('uncaughtException', (err) => {
-    logger.fatal(err, 'Uncaught exception');
+  process.once('SIGTERM', () => { void shutdown('SIGTERM'); });
+  process.once('SIGINT', () => { void shutdown('SIGINT'); });
+  process.on('uncaughtException', () => {
+    logger.fatal({ errorCode: 'CATALOG_UNCAUGHT_EXCEPTION', traceId: randomUUID() }, 'Catalog service encountered an uncaught exception');
     process.exit(1);
   });
-  process.on('unhandledRejection', (err) => {
-    logger.fatal(err, 'Unhandled rejection');
+  process.on('unhandledRejection', () => {
+    logger.fatal({ errorCode: 'CATALOG_UNHANDLED_REJECTION', traceId: randomUUID() }, 'Catalog service encountered an unhandled rejection');
     process.exit(1);
   });
 }
 
-void bootstrap().catch((err) => {
-  logger.error({ err }, '[COURSE-SERVICE] Failed to start HTTP server');
+void bootstrap().catch(() => {
+  logger.error({ errorCode: 'CATALOG_STARTUP_FAILED', traceId: randomUUID() }, 'Catalog service failed to start');
   process.exit(1);
 });

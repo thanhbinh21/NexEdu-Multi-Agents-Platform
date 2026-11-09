@@ -20,8 +20,14 @@ const REDIS_TTL_SECONDS = 24 * 60 * 60;
 export class TechnologyFeedCache<T> {
   private readonly memory = new Map<string, CachedTechnologyFeed<T>>();
   private readonly refreshes = new Map<string, Promise<void>>();
+  private stopping = false;
 
   constructor(private readonly store?: TechnologyFeedCacheStore | null) {}
+
+  async close(): Promise<void> {
+    this.stopping = true;
+    await Promise.all(this.refreshes.values());
+  }
 
   async get(key: string, loader: () => Promise<T>, now = new Date()): Promise<TechnologyFeedCacheResult<T>> {
     const cached = await this.read(key);
@@ -63,7 +69,7 @@ export class TechnologyFeedCache<T> {
   }
 
   private revalidate(key: string, loader: () => Promise<T>): void {
-    if (this.refreshes.has(key)) return;
+    if (this.stopping || this.refreshes.has(key)) return;
     const refresh = loader()
       .then((value) => this.write(key, { generatedAt: new Date().toISOString(), value }))
       .catch(() => undefined)

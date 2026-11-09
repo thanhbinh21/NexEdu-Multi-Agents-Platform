@@ -13,7 +13,8 @@ import {
   EnrollmentCreatedSchema,
 } from '@lms/kafka-client';
 import { logger } from '@lms/logger';
-import prisma from './prisma.js';
+import { randomUUID } from 'node:crypto';
+import type { PrismaClient } from '../generated/prisma/index.js';
 
 /**
  * Course-service Kafka consumers (Phase 4 cleanup / ADR-003).
@@ -32,8 +33,13 @@ const HANDLER_GROUP = 'course-service.enrollment-count';
 let consumer: Consumer | null = null;
 let producer: Producer | null = null;
 let startPromise: Promise<void> | null = null;
+let stopPromise: Promise<void> | null = null;
+let stopping = false;
 
-async function handleEnrollmentCreatedEvent(event: { data: EnrollmentCreatedEvent; trace_id: string }): Promise<void> {
+async function handleEnrollmentCreatedEvent(
+  prisma: PrismaClient,
+  event: { data: EnrollmentCreatedEvent; trace_id: string },
+): Promise<void> {
   const validated = validateKafkaEvent(
     EnrollmentCreatedSchema,
     event.data,
@@ -72,7 +78,7 @@ async function handleEnrollmentCreatedEvent(event: { data: EnrollmentCreatedEven
   }
 }
 
-export async function replayEnrollmentCreatedEvent(payload: unknown): Promise<void> {
+export async function replayEnrollmentCreatedEvent(prisma: PrismaClient, payload: unknown): Promise<void> {
   const parsed = KafkaEventEnvelopeSchema.safeParse(payload);
   if (!parsed.success || parsed.data.event_type !== TOPICS.ENROLLMENT_CREATED) {
     throw new Error('Invalid learning.enrollment.created event envelope');
@@ -80,17 +86,49 @@ export async function replayEnrollmentCreatedEvent(payload: unknown): Promise<vo
   const event = parsed.data;
   const data = EnrollmentCreatedSchema.safeParse(event.data);
   if (!data.success) throw new Error('Invalid learning.enrollment.created payload');
-  await handleEnrollmentCreatedEvent({ data: data.data, trace_id: event.trace_id });
+  await handleEnrollmentCreatedEvent(prisma, { data: data.data, trace_id: event.trace_id });
 }
 
-export function startKafkaConsumers(): Promise<void> {
+async function disconnectKafkaResources(activeConsumer: Consumer | null, activeProducer: Producer | null): Promise<{
+  consumer: Consumer | null;
+  producer: Producer | null;
+}> {
+  let failedConsumer: Consumer | null = null;
+  let failedProducer: Producer | null = null;
+  try {
+    await activeConsumer?.disconnect();
+  } catch {
+    failedConsumer = activeConsumer;
+  }
+  try {
+    await activeProducer?.disconnect();
+  } catch {
+    failedProducer = activeProducer;
+  }
+  if (failedConsumer || failedProducer) {
+    logger.error({ errorCode: 'KAFKA_CLIENT_DISCONNECT_FAILED', traceId: randomUUID() }, 'Catalog Kafka client disconnect failed');
+  }
+  return { consumer: failedConsumer, producer: failedProducer };
+}
+
+export function startKafkaConsumers(prisma: PrismaClient): Promise<void> {
+  if (stopping) return Promise.reject(new Error('KAFKA_CONSUMER_STOPPING'));
   if (startPromise) return startPromise;
   startPromise = (async () => {
     let nextProducer: Producer | null = null;
     let nextConsumer: Consumer | null = null;
     try {
       nextProducer = await createProducer();
+      if (stopping) {
+        producer = nextProducer;
+        return;
+      }
       nextConsumer = await createConsumer(HANDLER_GROUP);
+      if (stopping) {
+        consumer = nextConsumer;
+        producer = nextProducer;
+        return;
+      }
       producer = nextProducer;
       consumer = nextConsumer;
 
@@ -108,30 +146,41 @@ export function startKafkaConsumers(): Promise<void> {
           consumerId: HANDLER_GROUP,
           schema: EnrollmentCreatedSchema,
           retry: ENROLLMENT_CREATED_RETRY,
-          handler: handleEnrollmentCreatedEvent,
+          handler: (event) => handleEnrollmentCreatedEvent(prisma, event),
           onError: () => logger.error({ errorCode: 'KAFKA_CONSUMER_HANDLER_FAILED', topic }, '[course-service] Enrollment signal consumer failed'),
         })),
         partitionsConsumedConcurrently: topics.length,
       });
       logger.info({ topics }, '[course-service] Enrollment signal consumer running');
-    } catch (err) {
-      await nextConsumer?.disconnect().catch(() => undefined);
-      await nextProducer?.disconnect().catch(() => undefined);
-      consumer = null;
-      producer = null;
-      startPromise = null;
-      throw err;
+    } catch (error) {
+      const failedResources = await disconnectKafkaResources(nextConsumer, nextProducer);
+      consumer = failedResources.consumer;
+      producer = failedResources.producer;
+      if (consumer || producer) stopping = true;
+      else if (!stopping) startPromise = null;
+      const cleanupFailed = Boolean(consumer || producer);
+      if (cleanupFailed) throw new Error('KAFKA_START_CLEANUP_FAILED');
+      throw error;
     }
   })();
   return startPromise;
 }
 
-export async function stopKafkaConsumers(): Promise<void> {
-  const activeConsumer = consumer;
-  const activeProducer = producer;
-  consumer = null;
-  producer = null;
-  startPromise = null;
-  await activeConsumer?.disconnect().catch(() => undefined);
-  await activeProducer?.disconnect().catch(() => undefined);
+export function stopKafkaConsumers(): Promise<void> {
+  if (stopPromise) return stopPromise;
+  stopping = true;
+  const starting = startPromise;
+  stopPromise = (async () => {
+    let startFailed = false;
+    try {
+      await starting;
+    } catch {
+      startFailed = true;
+    }
+    const failedResources = await disconnectKafkaResources(consumer, producer);
+    consumer = failedResources.consumer;
+    producer = failedResources.producer;
+    if (startFailed || consumer || producer) throw new Error('KAFKA_CONSUMER_SHUTDOWN_FAILED');
+  })();
+  return stopPromise;
 }
