@@ -1,13 +1,14 @@
 # Backend Refactoring Execution State
 
-**Scope:** RF-NAME-01 — source-only Course owner rename; RF-P0-01, RF-P1-01A, and RF-P0-02 remain accepted
+**Scope:** RF-P1-01B — Nest module cycle guard, architecture CI, and conventions; RF-NAME-01, RF-P0-01, RF-P1-01A, and RF-P0-02 are accepted
 **Branch:** `refactor/nexedu-backend-modularization-20261108`
 **Baseline HEAD:** `e8014dfd0e3e92cb548e92797923c706e33f9767`
 **Current base HEAD for RF-P1-01A:** `a4f076ac7b2fb05500a5d122b894e4be7f1edfde`
 **RF-P0-02 base HEAD:** `d43c952af04216523552fec85654f5d887fd63eb` (accepted RF-P1-01A commit)
 **RF-NAME-01 base HEAD:** `66ea160e3ac2dbee7d1f8044315634ccf340473e` (accepted D0-7 inventory)
+**Current base HEAD for RF-P1-01B:** `ae8fa2c15f87896705302ea338a376d051719c4a` (accepted RF-NAME-01 commit)
 **Checkpoint commit:** resolve with `git log -1 --format=%H -- docs/refactoring/EXECUTION-STATE.md`; the containing commit records this checkpoint without a circular self-hash. Use `git rev-parse HEAD` for current HEAD.
-**Status:** RF-NAME-01 source/config implementation is COMPLETE / ACCEPTED after independent Luna review and manager verification; its containing commit records this checkpoint. Fresh source-only checks passed (recorded below). No DB mutation, migration, service start, provider operation, or runtime cutover was performed. Remaining P1 foundations and P2/P3 work remain unstarted.
+**Status:** RF-NAME-01 is accepted at `ae8fa2c`. RF-P1-01B is COMPLETE / ACCEPTED after independent Luna spec/quality review and fresh manager verification recorded below. This WP does not complete P1: Prisma and worker lifecycle foundations and remaining CI baselines stay open. No DB mutation, migration, service start, provider operation, or runtime cutover was performed.
 
 ## P0 checkpoint
 
@@ -29,15 +30,16 @@ The inventory identified the active M5 helper-test dependency on frozen runner i
 
 ## CI and available guard evidence
 
-- No `.github/workflows` directory is present in this checkout; no repository architecture CI gate is recorded here.
+- At the RF-P1-01B base (`ae8fa2c`), no `.github/workflows` directory or architecture CI gate was present. RF-P1-01B adds `.github/workflows/backend-architecture.yml` for the architecture suite only.
 - Root `package.json` exposes `test:architecture` as `vitest run tests/architecture tests/seed tests/tooling`. Existing relevant guard is `tests/architecture/service-database-isolation.test.ts`.
 - Manager-reported fresh baseline at source HEAD `e8014df`: `pnpm.cmd exec vitest run tests/architecture` exited 0 (3 files, 5 tests passed, 0 skipped), Node v24.11.1, Vitest 4.1.5. This is a source-only static guard baseline, not DB/runtime evidence.
+- The new workflow uses Node 24, pnpm 8.15.0, frozen lockfile install with scripts disabled, and `pnpm exec vitest run tests/architecture`; it has no DB/service/provider credentials. Official action references: [checkout releases](https://github.com/actions/checkout/releases), [setup-node releases](https://github.com/actions/setup-node/releases), and [pnpm/action-setup releases](https://github.com/pnpm/action-setup/releases).
 - No test was run for the P0 documentation WP. RF-P1-01A verification is recorded below; it adds no database/runtime dependencies.
 
 ## Ordered authorized work
 
 1. **RF-NAME-01 — source-only rename:** authorized before remaining P1 foundations by the current user instruction. This supersedes the frozen inventory's earlier “remaining P1 first” order for this rename only. Runtime cutover remains a separate gate.
-2. **Remaining P1 foundations:** RF-P1-01B and scoped Nest/Prisma/worker lifecycle foundations remain unstarted and outside this WP.
+2. **Remaining P1 foundations:** RF-P1-01B is implemented pending independent review; Prisma and worker lifecycle foundations plus typecheck/Prisma validation/backend ESLint CI baselines remain open.
 3. **P2 — Catalog (`RF-C-*`):** small Course-domain extraction WPs follow remaining P1; no schema migration or implicit culling.
 4. **P3 — Learning (`RF-L-*`):** enrollment, progress/evidence, assessment/grading, completion/certificates, roadmap/knowledge and AgentOwner remain unstarted.
 
@@ -63,7 +65,7 @@ P1 includes the accepted protective guard plus remaining scoped Nest/Prisma/work
 
 ## Open gates
 
-- D0-7 is accepted; RF-NAME-01 source-only checks are recorded below and independent review remains pending. Runtime cutover, worker/process reconciliation, DB target mutation, deployment, and migration are separate gates and were not performed here.
+- RF-NAME-01 is accepted at `ae8fa2c`; RF-P1-01B review is pending. Runtime cutover, worker/process reconciliation, DB target mutation, deployment, and migration remain separate gates and were not performed in this WP.
 - Any actual code/data retirement requires the relevant caller, history, recovery and product-scope gates in the disposition register. Career behavior remains KEEP; structural refactoring does not require new product approval.
 
 ## RF-P0-01 file and handoff record
@@ -94,7 +96,7 @@ P1 includes the accepted protective guard plus remaining scoped Nest/Prisma/work
 - Review: bounded Luna source inventory review confirmed owner mappings, retained/deprecated tool classifications and frozen M5 dependency. A separate independent reviewer approved D0-7, independently confirmed 140/140 coverage and 313 tree files, and checked apparent extra dynamic callers; no blocking gap remained. Manager accepted RF-P0-02. No rename or runtime acceptance is implied.
 - No application tests/build/DB/service/provider checks were run for this doc-only WP. Accepted RF-P0-01/RF-P1-01A work/tests were reused as history, not redone or relabeled fresh evidence.
 - Existing user-owned AI deletion, `.claude/settings.local.json`, untracked audit/plan inputs and all ignored files remain untouched and must not be staged. Only the inventory and this checkpoint belong to this WP's local commit; the containing commit is resolved by the command at the top of this file.
-- Next: scope RF-P1-01B, then remaining P1 foundations before RF-NAME-01. A future rename session compares reference deltas against this frozen inventory, verifies the importer-scoped frozen-test resolver, preserves owner/security/event identities, and performs its own runtime/target checks when authorized. Do not rerun RF-P0-01/RF-P1-01A, redo this global reference classification, rename now, implement P2/P3 now, rewrite frozen hashes, or enter P4–P8.
+- At inventory freeze, next was RF-P1-01B before RF-NAME-01. Later user authorization moved the rename first; RF-NAME-01 is accepted at `ae8fa2c`. The next scoped P1 item after RF-P1-01B is RF-P1-02A for Catalog owner Prisma/worker lifecycle. Do not redo RF-P0-01/RF-P1-01A or this global reference classification, rewrite frozen hashes, or enter P4–P8.
 - Rollback of this documentation WP: scoped revert of its containing commit only; no reset/stash/clean, source/data rollback, migration, push/merge/deploy or operational action.
 
 ## RF-NAME-01 source-only rename record — 2026-11-09
@@ -104,3 +106,15 @@ P1 includes the accepted protective guard plus remaining scoped Nest/Prisma/work
 - **Verification:** `pnpm.cmd --filter @lms/catalog-service exec node -p "process.cwd()"` exited 0 and resolved to `services/catalog-service`. My focused Vitest command (architecture isolation guard plus the five rename tooling/M5 tests) exited 0: 6 files, 64 tests passed, 0 skipped. Manager's fresh broader command `pnpm.cmd exec vitest run tests/architecture tests/tooling/development-targets.test.ts tests/tooling/development-startup-safety.test.ts tests/tooling/deployment-runtime-contract.test.ts tests/tooling/runtime-environment.test.ts tests/tooling/m5-benchmark.test.ts tests/tooling/m5-recovery.test.ts` exited 0: 9 files, 79 tests passed, 0 skipped (Node 24.11.1, Vitest 4.1.5). `node --check` passed for the changed JavaScript/MJS tooling. Staged and unstaged `git diff --check` passed; Git emitted LF→CRLF working-copy normalization warnings only. The tracked tree move is 313 entries; only `services/catalog-service/package.json` and `src/main.ts` have content edits inside it. The active old source-path scan leaves only the deliberate scoped specifier in the test config.
 - **Limits:** verification is source/tooling-only. No install, build, migration, DB connection, service/runtime start, provider call, Kong regeneration, or process cutover was run. Existing ignored launcher/PID/generated gateway state remains untouched. Before operational use, the separate runtime/worker cutover gate must check local URL overrides and single-owner process state.
 - **Review/working tree:** independent Luna review approved spec compliance and code quality with no actionable issues; manager accepted the source-only WP after fresh 9-file/79-test verification and staged/unstaged diff checks. Existing AI-service deletion, `.claude/settings.local.json`, and untracked audit/refactor-plan inputs remain untouched and unstaged. Rollback is a scoped move-back/revert; do not reset, stash, clean, migrate, or alter database/event offsets.
+
+- **Manager follow-up after acceptance:** `pnpm.cmd build:shared` exited 0 for all seven shared packages. Initial Catalog/Learning `tsc` checks exposed stale generated Prisma clients; the manager compared generated and authored schema models, then ran each service's Prisma 6.19.3 generate command sequentially (both exit 0, without DB access). Fresh Catalog and Learning `tsc -p ... --noEmit --pretty false` checks then exited 0. This covers their configured TypeScript scope only; Learning `tsconfig` excludes `src/assessment/**/*`. Whole-backend typecheck, Prisma validation, backend ESLint, and lifecycle gates remain open.
+
+## RF-P1-01B — Nest module cycle guard and architecture CI — 2026-11-09
+
+- **Base and changed scope:** base `ae8fa2c15f87896705302ea338a376d051719c4a`. Changed `tests/architecture/nest-module-cycles.test.ts`, `.github/workflows/backend-architecture.yml`, `docs/architecture/NESTJS-MODULE-CONVENTIONS.md`, the standards link in `docs/architecture/BACKEND-ARCHITECTURE-STANDARDS.md`, and this checkpoint. No service source, dependency, generated client, configuration outside CI, fixture, schema, migration, or business behavior changed.
+- **Guard:** dynamically discovers authored `*.module.ts` under `services`, excluding `generated`, `dist`, and `node_modules`; uses the installed TypeScript parser and root `tsconfig.json` resolution for static value imports, import-equals, and re-exports. Type-only imports/exports are excluded. The budget is zero module-file cycles. In-memory checks cover a DAG, a cycle, a self-cycle, and type-only handling; the live scan asserts it found module files and edges before checking the cycle budget.
+- **Limit:** this is only the static module-file dependency graph. It does not inspect other source-file edges, computed/dynamic imports, or runtime Nest metadata; it is not a full source graph proof. No hardcoded module-file count or new dependency was added.
+- **TDD and verification:** RED `pnpm.cmd exec vitest run tests/architecture/nest-module-cycles.test.ts` exited 1 as expected: four helper tests failed at the unimplemented helpers. Final `pnpm.cmd exec vitest run tests/architecture` exited 0 with 4 files / 22 tests passed / 0 skipped (Node v24.11.1, Vitest v4.1.5); manager independently reran it with the same result. `git diff --check` exited 0; Git reported LF-to-CRLF working-copy normalization warnings for existing Markdown files only. The full local install and workflow execution were not run.
+- **CI:** Node 24, pnpm 8.15.0, `pnpm install --frozen-lockfile --ignore-scripts`, then `pnpm exec vitest run tests/architecture`; read-only repository permission and no DB/service/provider secrets. Action major versions were checked against official [checkout](https://github.com/actions/checkout/releases), [setup-node](https://github.com/actions/setup-node/releases), and [pnpm/action-setup](https://github.com/pnpm/action-setup/releases) releases.
+- **Open P1 gates:** Prisma/worker lifecycle, whole-backend typecheck coverage, Prisma validation, and backend ESLint baselines remain open. Next scoped item: RF-P1-02A, Catalog owner Prisma/worker lifecycle. P2 Catalog feature extraction and P3 Learning remain authorized but unstarted; this WP does not accept or complete P1.
+- **Data safety and rollback:** no DB/runtime operation or business-feature removal occurred. Preserve current culling policy: definite dead code with no callers or retained obligations may be removed autonomously; removing a whole business feature requires user confirmation. Rollback is a scoped revert of the RF-P1-01B commit once created; no reset/stash/clean, migration, push, merge, or deploy. Independent Luna spec/quality review approved this bounded WP with no actionable findings; manager accepted after fresh 22-test verification and diff checks.
