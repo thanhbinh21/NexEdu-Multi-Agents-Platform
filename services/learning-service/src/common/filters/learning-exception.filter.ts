@@ -1,18 +1,8 @@
-import { ArgumentsHost, Catch, ExceptionFilter, HttpException, HttpStatus } from '@nestjs/common';
+import { ArgumentsHost, Catch, ExceptionFilter, HttpException } from '@nestjs/common';
 import { HttpAdapterHost } from '@nestjs/core';
-import type { ApiResponse } from '@lms/types';
+import { isApiErrorResponse, safeHttpExceptionMessage } from '@lms/nestjs-common';
+import { logger, safeLogTraceId } from '@lms/logger';
 import { readHeaderValue, type Request } from '../http.js';
-
-function hasApiResponseShape(value: unknown): value is ApiResponse<unknown> {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    'success' in value &&
-    'code' in value &&
-    'message' in value &&
-    'data' in value
-  );
-}
 
 @Catch()
 export class LearningExceptionFilter implements ExceptionFilter {
@@ -23,36 +13,31 @@ export class LearningExceptionFilter implements ExceptionFilter {
     const req = ctx.getRequest<Request>();
     const res = ctx.getResponse<unknown>();
     const traceId = readHeaderValue(req.headers['x-trace-id']) || 'unknown';
+    const statusCode = exception instanceof HttpException ? exception.getStatus() : 500;
 
-    if (exception instanceof HttpException) {
-      const status = exception.getStatus();
-      const body = exception.getResponse();
-
-      if (hasApiResponseShape(body)) {
-        this.adapterHost.httpAdapter.reply(res, body, status);
-        return;
-      }
-
-      const exceptionMessage = typeof body === 'string'
-        ? body
-        : typeof body === 'object' && body !== null && 'message' in body
-          ? Array.isArray(body.message) ? body.message.join('; ') : String(body.message)
-          : exception.message;
-      const message = status >= HttpStatus.INTERNAL_SERVER_ERROR
-        ? 'Internal server error'
-        : exceptionMessage || HttpStatus[status] || 'Request failed';
+    if (statusCode >= 500) {
+      const logTraceId = safeLogTraceId(req.headers['x-trace-id']);
+      logger.error({ errorCode: 'REQUEST_FAILED', ...(logTraceId ? { traceId: logTraceId } : {}), statusCode, method: req.method }, 'REQUEST_FAILED');
       this.adapterHost.httpAdapter.reply(
         res,
-        { success: false, code: status, message, data: null, trace_id: traceId },
-        status,
+        { success: false, code: statusCode, message: 'Không thể hoàn tất yêu cầu lúc này. Vui lòng thử lại sau.', data: null, trace_id: traceId },
+        statusCode,
       );
       return;
     }
 
+    if (exception instanceof HttpException) {
+      const body = exception.getResponse();
+      if (isApiErrorResponse(body, statusCode)) {
+        this.adapterHost.httpAdapter.reply(res, body, statusCode);
+        return;
+      }
+    }
+
     this.adapterHost.httpAdapter.reply(
       res,
-      { success: false, code: 500, message: 'Internal server error', data: null, trace_id: traceId },
-      500,
+      { success: false, code: statusCode, message: safeHttpExceptionMessage(statusCode), data: null, trace_id: traceId },
+      statusCode,
     );
   }
 }

@@ -25,6 +25,20 @@ function stubAuthEnv(overrides: Record<string, string | undefined> = {}) {
 describe('Auth service environment validation', () => {
   afterEach(() => vi.unstubAllEnvs());
 
+  it('logs a stable validation code without exposing environment field names', () => {
+    stubAuthEnv({ DATABASE_URL: undefined });
+    const diagnostic = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    try {
+      expect(() => validateAuthServiceEnv()).toThrow('ENV_VALIDATION_FAILED');
+      expect(diagnostic.mock.calls).toEqual([[JSON.stringify({ errorCode: 'ENV_VALIDATION_FAILED' })]]);
+      expect(JSON.stringify(diagnostic.mock.calls)).not.toContain('DATABASE_URL');
+      expect(JSON.stringify(diagnostic.mock.calls)).not.toContain('postgresql');
+    } finally {
+      diagnostic.mockRestore();
+    }
+  });
+
   it('requires a Web callback origin when the complete Google OAuth unit is enabled', () => {
     stubAuthEnv({
       GOOGLE_CLIENT_ID: 'client-id.apps.googleusercontent.com',

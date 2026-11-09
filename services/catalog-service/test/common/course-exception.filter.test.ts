@@ -27,7 +27,7 @@ describe('CourseExceptionFilter', () => {
     const reply = vi.fn();
     const log = vi.spyOn(logger, 'error').mockImplementation(() => undefined);
     const response = {};
-    const request = { headers: { 'x-trace-id': 'trace-500' }, method: 'POST', url: '/payment?token=private' };
+    const request = { headers: { 'x-trace-id': '11111111-1111-4111-8111-111111111111' }, method: 'POST', url: '/payment?token=private' };
     const filter = new CourseExceptionFilter({ httpAdapter: { reply } } as never);
 
     try {
@@ -39,9 +39,9 @@ describe('CourseExceptionFilter', () => {
 
       expect(reply).toHaveBeenCalledWith(response, {
         success: false, code: 503, message: 'Không thể hoàn tất yêu cầu lúc này. Vui lòng thử lại sau.',
-        data: null, trace_id: 'trace-500',
+        data: null, trace_id: '11111111-1111-4111-8111-111111111111',
       }, 503);
-      expect(log).toHaveBeenCalledWith({ traceId: 'trace-500', statusCode: 503, method: 'POST' }, 'REQUEST_FAILED');
+      expect(log).toHaveBeenCalledWith({ errorCode: 'REQUEST_FAILED', traceId: '11111111-1111-4111-8111-111111111111', statusCode: 503, method: 'POST' }, 'REQUEST_FAILED');
       expect(JSON.stringify(reply.mock.calls)).not.toMatch(/provider|secret|password|private|internal-trace/);
       expect(JSON.stringify(log.mock.calls)).not.toMatch(/provider|secret|password|private|payment\?/);
     } finally {
