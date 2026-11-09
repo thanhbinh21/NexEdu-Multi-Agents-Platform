@@ -16,6 +16,8 @@ services/<owner>/src/
 
 The four feature folders are guidance, not a requirement to create empty layers. Controllers map transport to application operations. Application operations own workflow and transaction boundaries. Domain policies hold deterministic rules. Infrastructure implements database, messaging and external-service access. Keep dependencies one-way toward domain policy; do not add cycles or shared business logic across owners. Do not introduce a service or generic abstraction just to move files.
 
+See [NestJS module conventions](NESTJS-MODULE-CONVENTIONS.md) for composition, request-boundary, response, and transport-exception rules.
+
 ## Ownership and cross-service boundaries
 
 - A service reads and writes only its own database. Cross-service communication uses the established HTTP/API or event contract; never import another service's Prisma schema, client, or private implementation.
