@@ -19,10 +19,12 @@ vi.mock('@lms/kafka-client', async (importOriginal) => ({
 }));
 
 import { createProducer, publishEvent } from '@lms/kafka-client';
+import { logger } from '@lms/logger';
 import {
   enqueueFinanceNotificationOutbox,
   enqueuePaymentCompletedOutbox,
   enqueuePaymentRefundedOutbox,
+  prunePublishedPaymentOutboxPayloads,
   startPaymentOutboxWorker,
   stopPaymentOutboxWorker,
 } from '../../src/lib/outbox.js';
@@ -211,5 +213,145 @@ describe('payment completed outbox dedupe', () => {
       data: expect.objectContaining({ status: 'PUBLISHED', lastError: null, publishedAt: expect.any(Date) }),
     });
     expect(database.outboxEvent.update).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('published payment outbox payload TTL', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  afterEach(async () => {
+    await stopPaymentOutboxWorker();
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+  });
+
+  it('prunes published payloads at the seven-day boundary and rechecks eligibility atomically', async () => {
+    vi.stubEnv('PAYMENT_OUTBOX_PAYLOAD_TTL_START_AT', '2026-10-01T00:00:00.000Z');
+    const now = new Date('2026-11-08T00:00:00.000Z');
+    database.outboxEvent.findMany.mockResolvedValue([{ id: 'outbox-oldest' }]);
+    database.outboxEvent.updateMany.mockResolvedValue({ count: 1 });
+
+    await expect(prunePublishedPaymentOutboxPayloads(now)).resolves.toBe(1);
+
+    const eligibility = {
+      status: 'PUBLISHED',
+      payloadPrunedAt: null,
+      publishedAt: {
+        gte: new Date('2026-10-01T00:00:00.000Z'),
+        lte: new Date('2026-11-01T00:00:00.000Z'),
+      },
+    };
+    expect(database.outboxEvent.findMany).toHaveBeenCalledWith({
+      where: eligibility,
+      orderBy: { publishedAt: 'asc' },
+      take: 500,
+      select: { id: true },
+    });
+    expect(database.outboxEvent.updateMany).toHaveBeenCalledWith({
+      where: { ...eligibility, id: { in: ['outbox-oldest'] } },
+      data: { payload: expect.anything(), payloadPrunedAt: now },
+    });
+  });
+
+  it('does not query or prune when the activation timestamp is missing or invalid', async () => {
+    const now = new Date('2026-11-08T00:00:00.000Z');
+    vi.stubEnv('PAYMENT_OUTBOX_PAYLOAD_TTL_START_AT', 'not-a-utc-timestamp');
+    await expect(prunePublishedPaymentOutboxPayloads(now)).resolves.toBe(0);
+    vi.stubEnv('PAYMENT_OUTBOX_PAYLOAD_TTL_START_AT', '2026-02-31T00:00:00.000Z');
+    await expect(prunePublishedPaymentOutboxPayloads(now)).resolves.toBe(0);
+    vi.stubEnv('PAYMENT_OUTBOX_PAYLOAD_TTL_START_AT', '');
+    await expect(prunePublishedPaymentOutboxPayloads(now)).resolves.toBe(0);
+
+    expect(database.outboxEvent.findMany).not.toHaveBeenCalled();
+    expect(database.outboxEvent.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('uses a capped oldest-first batch and leaves ineligible states and pre-activation events untouched', async () => {
+    vi.stubEnv('PAYMENT_OUTBOX_PAYLOAD_TTL_START_AT', '2026-10-01T00:00:00Z');
+    const now = new Date('2026-11-08T00:00:00.000Z');
+    const ids = Array.from({ length: 500 }, (_, index) => `outbox-${index}`);
+    database.outboxEvent.findMany.mockResolvedValue(ids.map((id) => ({ id })));
+    database.outboxEvent.updateMany.mockResolvedValue({ count: 500 });
+
+    await expect(prunePublishedPaymentOutboxPayloads(now)).resolves.toBe(500);
+
+    expect(database.outboxEvent.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        status: 'PUBLISHED',
+        payloadPrunedAt: null,
+        publishedAt: {
+          gte: new Date('2026-10-01T00:00:00.000Z'),
+          lte: new Date('2026-11-01T00:00:00.000Z'),
+        },
+      }),
+      orderBy: { publishedAt: 'asc' },
+      take: 500,
+    }));
+    const update = database.outboxEvent.updateMany.mock.calls[0]![0];
+    expect(update.where.id).toEqual({ in: ids });
+    expect(update.where.status).toBe('PUBLISHED');
+    expect(update.where.payloadPrunedAt).toBeNull();
+  });
+
+  it('is safe to run again after the first pass has removed eligible payloads', async () => {
+    vi.stubEnv('PAYMENT_OUTBOX_PAYLOAD_TTL_START_AT', '2026-10-01T00:00:00Z');
+    database.outboxEvent.findMany
+      .mockResolvedValueOnce([{ id: 'outbox-pruned' }])
+      .mockResolvedValueOnce([]);
+    database.outboxEvent.updateMany.mockResolvedValue({ count: 1 });
+    const now = new Date('2026-11-08T00:00:00.000Z');
+
+    await expect(prunePublishedPaymentOutboxPayloads(now)).resolves.toBe(1);
+    await expect(prunePublishedPaymentOutboxPayloads(now)).resolves.toBe(0);
+
+    expect(database.outboxEvent.updateMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('runs once when the worker starts and schedules the next cleanup one hour later', async () => {
+    vi.stubEnv('PAYMENT_OUTBOX_PAYLOAD_TTL_START_AT', '2026-10-01T00:00:00Z');
+    database.outboxEvent.findMany.mockResolvedValue([]);
+    database.outboxEvent.updateMany.mockResolvedValue({ count: 0 });
+    const setInterval = vi.spyOn(globalThis, 'setInterval');
+
+    await startPaymentOutboxWorker();
+
+    expect(database.outboxEvent.findMany).toHaveBeenCalled();
+    expect(setInterval).toHaveBeenCalledWith(expect.any(Function), 60 * 60 * 1_000);
+    await stopPaymentOutboxWorker();
+    setInterval.mockRestore();
+  });
+
+  it('logs a stable error code when pruning fails and still publishes the outbox batch', async () => {
+    vi.stubEnv('PAYMENT_OUTBOX_PAYLOAD_TTL_START_AT', '2026-10-01T00:00:00Z');
+    const producer = { disconnect: vi.fn().mockResolvedValue(undefined) };
+    vi.mocked(createProducer).mockResolvedValue(producer as never);
+    vi.mocked(publishEvent).mockResolvedValue(undefined as never);
+    const pending = {
+      id: '44444444-4444-4444-8444-444444444444',
+      topic: 'payment.order.completed',
+      eventKey: event.order_id,
+      dedupeKey: `payment.order.completed:${event.order_id}`,
+      payload: event,
+      traceId: 'trace-ttl-isolation',
+      retryCount: 0,
+      status: 'PENDING',
+      updatedAt: new Date('2026-11-08T00:00:00.000Z'),
+    };
+    database.outboxEvent.findMany
+      .mockRejectedValueOnce(new Error('private database detail'))
+      .mockResolvedValueOnce([pending]);
+    database.outboxEvent.updateMany.mockResolvedValue({ count: 1 });
+    database.outboxEvent.update.mockResolvedValue({});
+
+    await startPaymentOutboxWorker();
+    await stopPaymentOutboxWorker();
+
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.objectContaining({ errorCode: 'OUTBOX_PAYLOAD_TTL_FAILED' }),
+      expect.any(String),
+    );
+    expect(publishEvent).toHaveBeenCalledTimes(1);
   });
 });

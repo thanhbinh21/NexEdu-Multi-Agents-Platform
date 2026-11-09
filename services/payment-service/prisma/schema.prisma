@@ -458,10 +458,12 @@ model OutboxEvent {
   nextAttemptAt DateTime     @default(now()) @map("next_attempt_at")
   lastError     String?      @map("last_error") @db.Text
   publishedAt   DateTime?    @map("published_at")
+  payloadPrunedAt DateTime? @map("payload_pruned_at") @db.Timestamptz(6)
   createdAt     DateTime     @default(now()) @map("created_at")
   updatedAt     DateTime     @updatedAt @map("updated_at")
 
   @@index([status, nextAttemptAt])
+  @@index([status, payloadPrunedAt, publishedAt], map: "outbox_events_ttl_idx")
   @@index([topic])
   @@map("outbox_events")
 }
