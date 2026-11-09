@@ -1,10 +1,10 @@
 import { PrismaClient as AuthPrisma } from '../../services/auth-service/src/generated/prisma/index.js';
-import { PrismaClient as CoursePrisma } from '../../services/course-service/src/generated/prisma/index.js';
+import { PrismaClient as CoursePrisma } from '../../services/catalog-service/src/generated/prisma/index.js';
 import { PrismaClient as LearningPrisma } from '../../services/learning-service/src/generated/prisma/index.js';
 import { createAuthPrismaAdapter } from '../../services/auth-service/src/lib/prisma-adapter.js';
-import { createCoursePrismaAdapter } from '../../services/course-service/src/lib/prisma-adapter.js';
+import { createCoursePrismaAdapter } from '../../services/catalog-service/src/lib/prisma-adapter.js';
 import { createLearningPrismaAdapter } from '../../services/learning-service/src/lib/prisma-adapter.js';
-import { GoalPackController } from '../../services/course-service/src/goal-pack/goal-pack.controller.js';
+import { GoalPackController } from '../../services/catalog-service/src/goal-pack/goal-pack.controller.js';
 import { CANONICAL_GOAL_PACKS, type CanonicalGoalPack, type CanonicalLearningUnit } from './canonical-content.js';
 import { getCanonicalProducerIdentity } from './canonical-producer-contract.js';
 import { resolveCanonicalDraftVersion } from './canonical-version.js';

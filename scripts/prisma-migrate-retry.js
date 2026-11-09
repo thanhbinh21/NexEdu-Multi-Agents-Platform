@@ -56,7 +56,8 @@ function runPrismaMigrate(env) {
 
 async function main() {
   const serviceName = getServiceName();
-  const service = serviceName.replace(/^@lms\//, "").replace(/-service$/, "");
+  const packageOwner = serviceName.replace(/^@lms\//, "").replace(/-service$/, "");
+  const service = packageOwner === "catalog" ? "course" : packageOwner;
   const { resolveDevelopmentTarget, targetEnvironment, verifyDevelopmentTarget } = await import("./lib/development-targets.mjs");
   const target = resolveDevelopmentTarget(service, { useMigrationTarget: service === "ai" });
   await verifyDevelopmentTarget(target);

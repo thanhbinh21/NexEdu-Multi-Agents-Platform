@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PrismaClient as AuthPrisma } from '../services/auth-service/src/generated/prisma/index.js';
-import { PrismaClient as CoursePrisma } from '../services/course-service/src/generated/prisma/index.js';
+import { PrismaClient as CoursePrisma } from '../services/catalog-service/src/generated/prisma/index.js';
 import { PrismaClient as LearningPrisma } from '../services/learning-service/src/generated/prisma/index.js';
 import { PrismaClient as PaymentPrisma } from '../services/payment-service/src/generated/prisma/index.js';
 
@@ -10,7 +10,8 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PHASE72_MIGRATION = '20260904120000_phase7_2_';
 
 function readEnvFile(service: string, key: string): string | undefined {
-  const filePath = path.join(ROOT, 'services', `${service}-service`, '.env');
+  const serviceDirectory = service === 'course' ? 'catalog-service' : `${service}-service`;
+  const filePath = path.join(ROOT, 'services', serviceDirectory, '.env');
   if (!fs.existsSync(filePath)) return undefined;
   for (const line of fs.readFileSync(filePath, 'utf8').split(/\r?\n/)) {
     const trimmed = line.trim();
@@ -28,7 +29,8 @@ function databaseUrl(service: string): string {
 }
 
 function localMigrations(service: string): string[] {
-  return fs.readdirSync(path.join(ROOT, 'services', `${service}-service`, 'prisma', 'migrations'), { withFileTypes: true })
+  const serviceDirectory = service === 'course' ? 'catalog-service' : `${service}-service`;
+  return fs.readdirSync(path.join(ROOT, 'services', serviceDirectory, 'prisma', 'migrations'), { withFileTypes: true })
     .filter((entry) => entry.isDirectory())
     .map((entry) => entry.name)
     .sort();

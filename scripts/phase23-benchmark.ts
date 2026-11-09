@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DraftAssistanceError, DraftAssistanceService } from '../services/course-service/src/draft-assistance/draft-assistance.service.ts';
+import { DraftAssistanceError, DraftAssistanceService } from '../services/catalog-service/src/draft-assistance/draft-assistance.service.ts';
 import { PHASE22_CANONICAL_PACKS } from './phase22-canonical-content.ts';
 import {
   P23_BASE_UPDATED_AT,
@@ -29,7 +29,7 @@ const reviewPath = path.join(evidenceDir, 'review-template.csv');
 const readmePath = path.join(evidenceDir, 'README.md');
 
 async function loadServiceEnv(): Promise<void> {
-  const envPath = path.join(repoRoot, 'services', 'course-service', '.env');
+  const envPath = path.join(repoRoot, 'services', 'catalog-service', '.env');
   try {
     const content = await fs.readFile(envPath, 'utf8');
     loadEnvFileFromContent(content);

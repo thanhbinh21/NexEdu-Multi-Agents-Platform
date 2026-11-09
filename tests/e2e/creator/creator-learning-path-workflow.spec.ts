@@ -2,8 +2,8 @@ import { expect, request as playwrightRequest, test } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { PrismaClient as AuthPrisma } from '../../../services/auth-service/src/generated/prisma/index.js';
 import { createAuthPrismaAdapter } from '../../../services/auth-service/src/lib/prisma-adapter.js';
-import { PrismaClient as CoursePrisma } from '../../../services/course-service/src/generated/prisma/index.js';
-import { createCoursePrismaAdapter } from '../../../services/course-service/src/lib/prisma-adapter.js';
+import { PrismaClient as CoursePrisma } from '../../../services/catalog-service/src/generated/prisma/index.js';
+import { createCoursePrismaAdapter } from '../../../services/catalog-service/src/lib/prisma-adapter.js';
 
 test.use({ trace: 'off', video: 'off', screenshot: 'off' });
 

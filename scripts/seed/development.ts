@@ -1,7 +1,7 @@
 // Legacy compatibility seed. The canonical development source of truth is
 // canonical-development.ts, invoked by scripts/dev-seed.mjs.
 import { PrismaClient as AuthPrisma } from '../../services/auth-service/src/generated/prisma/index.js';
-import { PrismaClient as CoursePrisma } from '../../services/course-service/src/generated/prisma/index.js';
+import { PrismaClient as CoursePrisma } from '../../services/catalog-service/src/generated/prisma/index.js';
 import { PrismaClient as LearningPrisma } from '../../services/learning-service/src/generated/prisma/index.js';
 import { PrismaClient as PaymentPrisma } from '../../services/payment-service/src/generated/prisma/index.js';
 import bcrypt from 'bcryptjs';
@@ -18,7 +18,8 @@ const developmentTargets = await resolveAndVerifyDevelopmentTargets(['auth', 'co
 const targetByService = new Map(developmentTargets.map((target) => [target.service, target]));
 
 function readEnvFile(service: string, key: string): string | undefined {
-  const filePath = path.join(ROOT, 'services', `${service}-service`, '.env');
+  const serviceDirectory = service === 'course' ? 'catalog-service' : `${service}-service`;
+  const filePath = path.join(ROOT, 'services', serviceDirectory, '.env');
   if (!fs.existsSync(filePath)) return undefined;
   for (const line of fs.readFileSync(filePath, 'utf8').split(/\r?\n/)) {
     const trimmed = line.trim();

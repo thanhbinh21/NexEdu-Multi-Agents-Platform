@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-const content = ['services/course-service/src/scripts/data/java-backend-foundation.ts', 'services/course-service/src/scripts/data/learning-path-manifests.ts', 'scripts/seed/pre-m6-demo.mjs'].map(file => readFileSync(file, 'utf8')).join('\n');
+const content = ['services/catalog-service/src/scripts/data/java-backend-foundation.ts', 'services/catalog-service/src/scripts/data/learning-path-manifests.ts', 'scripts/seed/pre-m6-demo.mjs'].map(file => readFileSync(file, 'utf8')).join('\n');
 const urls = [...new Set([...content.matchAll(/https:\/\/[^'"\s)]+/g)].map(match => match[0]))];
 for (let index = 0; index < urls.length; index += 4) {
   const results = await Promise.all(urls.slice(index, index + 4).map(async url => {

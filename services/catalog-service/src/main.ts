@@ -28,7 +28,7 @@ function startEmbeddedBackgroundServices(): void {
   if (!isCourseEmbeddedWorkersEnabled()) {
     logger.info(
       {
-        enrollment: 'pnpm --filter @lms/course-service start:enrollment-consumer',
+        enrollment: 'pnpm --filter @lms/catalog-service start:enrollment-consumer',
       },
       '[COURSE-SERVICE] HTTP-only mode — background workers run as separate processes',
     );
