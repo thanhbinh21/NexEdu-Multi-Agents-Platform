@@ -60,13 +60,13 @@ services:
       timeout: 5s
       retries: 3
 
-  course-service:
+  catalog-service:
     <<: *service-defaults
     build:
       context: .
       dockerfile: Dockerfile.service
-      args: { SERVICE_FILTER: "@lms/course-service" }
-    env_file: ${COURSE_ENV_FILE:-./services/course-service/.env}
+      args: { SERVICE_FILTER: "@lms/catalog-service" }
+    env_file: ${COURSE_ENV_FILE:-./services/catalog-service/.env}
     environment:
       <<: *service-environment
       AUTH_SERVICE_URL: http://auth-service:3001
@@ -91,18 +91,18 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.service
-      args: { SERVICE_FILTER: "@lms/course-service" }
-    env_file: ${COURSE_ENV_FILE:-./services/course-service/.env}
+      args: { SERVICE_FILTER: "@lms/catalog-service" }
+    env_file: ${COURSE_ENV_FILE:-./services/catalog-service/.env}
     environment:
       <<: *service-environment
       AUTH_SERVICE_URL: http://auth-service:3001
       LEARNING_SERVICE_URL: http://learning-service:3006
       CACHE_REDIS_URL: ${CACHE_REDIS_URL:?Set CACHE_REDIS_URL in .env.production}
-    command: ["sh", "-c", "pnpm --filter @lms/course-service start:enrollment-consumer"]
+    command: ["sh", "-c", "pnpm --filter @lms/catalog-service start:enrollment-consumer"]
     depends_on:
       kafka:
         condition: service_healthy
-      course-service:
+      catalog-service:
         condition: service_healthy
 
   payment-service:
@@ -114,7 +114,7 @@ services:
     env_file: ${PAYMENT_ENV_FILE:-./services/payment-service/.env}
     environment:
       <<: *service-environment
-      COURSE_SERVICE_URL: http://course-service:3002
+      COURSE_SERVICE_URL: http://catalog-service:3002
       AUTH_SERVICE_URL: http://auth-service:3001
       NOTIFICATION_SERVICE_URL: http://notification-service:3005
       COURSE_CIRCUIT_FAILURE_THRESHOLD: ${COURSE_CIRCUIT_FAILURE_THRESHOLD:-3}
@@ -142,7 +142,7 @@ services:
       <<: *service-environment
       STORAGE_PROVIDER: ${MEDIA_STORAGE_PROVIDER:?Set MEDIA_STORAGE_PROVIDER in .env.production}
       MEDIA_PUBLIC_BASE_URL: ${PUBLIC_GATEWAY_URL:?Set PUBLIC_GATEWAY_URL in .env.production}/media
-      COURSE_SERVICE_URL: http://course-service:3002
+      COURSE_SERVICE_URL: http://catalog-service:3002
       LEARNING_SERVICE_URL: http://learning-service:3006
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:3004/readyz"]
@@ -177,7 +177,7 @@ services:
     environment:
       <<: *service-environment
       CACHE_REDIS_URL: ${CACHE_REDIS_URL:?Set CACHE_REDIS_URL in .env.production}
-      COURSE_SERVICE_URL: http://course-service:3002
+      COURSE_SERVICE_URL: http://catalog-service:3002
       PAYMENT_SERVICE_URL: http://payment-service:3003
       NOTIFICATION_SERVICE_URL: http://notification-service:3005
       OUTBOX_MAX_ATTEMPTS: ${OUTBOX_MAX_ATTEMPTS:-10}
@@ -206,7 +206,7 @@ services:
       PORT: "3007"
       AI_PROVIDER_DISPATCH_ENABLED: "false"
       AUTH_SERVICE_URL: http://auth-service:3001
-      COURSE_SERVICE_URL: http://course-service:3002
+      COURSE_SERVICE_URL: http://catalog-service:3002
       LEARNING_SERVICE_URL: http://learning-service:3006
     expose: ["3007"]
     networks: [ai-internal]

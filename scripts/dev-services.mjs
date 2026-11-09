@@ -52,7 +52,7 @@ if (bootstrap) {
 const services = [
   '@lms/auth-service',
   '@lms/ai-service',
-  '@lms/course-service',
+  '@lms/catalog-service',
   '@lms/learning-service',
   '@lms/media-service',
   '@lms/notification-service',
@@ -65,7 +65,8 @@ const children = [];
 let stopping = false;
 let exitCode = 0;
 for (const filter of services.slice(0, concurrency())) {
-  const owner = filter.replace(/^@lms\//, '').replace(/-service$/, '');
+  const packageOwner = filter.replace(/^@lms\//, '').replace(/-service$/, '');
+  const owner = packageOwner === 'catalog' ? 'course' : packageOwner;
   const child = spawn(pnpm, ['--filter', filter, 'dev'], {
     cwd: root,
     stdio: 'inherit',

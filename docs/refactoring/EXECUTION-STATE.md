@@ -1,12 +1,13 @@
 # Backend Refactoring Execution State
 
-**Scope:** RF-P0-02 — Freeze D0-7 Rename Inventory only; RF-P0-01 and RF-P1-01A remain accepted
+**Scope:** RF-NAME-01 — source-only Course owner rename; RF-P0-01, RF-P1-01A, and RF-P0-02 remain accepted
 **Branch:** `refactor/nexedu-backend-modularization-20261108`
 **Baseline HEAD:** `e8014dfd0e3e92cb548e92797923c706e33f9767`
 **Current base HEAD for RF-P1-01A:** `a4f076ac7b2fb05500a5d122b894e4be7f1edfde`
 **RF-P0-02 base HEAD:** `d43c952af04216523552fec85654f5d887fd63eb` (accepted RF-P1-01A commit)
+**RF-NAME-01 base HEAD:** `66ea160e3ac2dbee7d1f8044315634ccf340473e` (accepted D0-7 inventory)
 **Checkpoint commit:** resolve with `git log -1 --format=%H -- docs/refactoring/EXECUTION-STATE.md`; the containing commit records this checkpoint without a circular self-hash. Use `git rev-parse HEAD` for current HEAD.
-**Status:** RF-P0-02 **COMPLETE / ACCEPTED** after independent review and manager verification. D0-7 is frozen; P0's scoped documentation/contract deliverables D0-1–D0-7 are accepted. RF-P0-01 and RF-P1-01A were not repeated. P1 remains **PARTIAL** with CI/lifecycle foundations unstarted. P2/P3 remain unstarted; no rename is performed. This session stops at the completed RF-P0-02 boundary.
+**Status:** RF-NAME-01 source/config implementation is COMPLETE / ACCEPTED after independent Luna review and manager verification; its containing commit records this checkpoint. Fresh source-only checks passed (recorded below). No DB mutation, migration, service start, provider operation, or runtime cutover was performed. Remaining P1 foundations and P2/P3 work remain unstarted.
 
 ## P0 checkpoint
 
@@ -20,11 +21,11 @@
 | D0-6 risk and rollback policy | Accepted RF-P0-01 (reused) | Standards and disposition register: source-only scoped revert; data/schema changes are separate and not in this scope |
 | D0-7 rename reference map | Frozen / accepted RF-P0-02 | [RF-P0-02 rename inventory](RF-P0-02-RENAME-INVENTORY.md): complete baseline file classification, exact future edit set and preserved compatibility identities |
 
-### Rename reference map (supersedes preliminary RF-P0-01 search)
+### Frozen rename reference map (pre-move baseline)
 
-Current tree: `services/course-service/`; target tree: `services/catalog-service/`. The [D0-7 inventory](RF-P0-02-RENAME-INVENTORY.md) replaces the preliminary list. It covers 140 tracked literal-hit files, 313 tracked move-tree files, constructed paths and ignored/untracked operational references. The future edit set distinguishes package/directory/Compose DNS/Kong names from retained logical DB owner `course`, security identity `course-service`, health/source metadata, and Kafka consumer/replay keys. Do not replace every string or rewrite history.
+At the D0-7 freeze, the source tree was `services/course-service/` and the target was `services/catalog-service/`. RF-NAME-01 has since moved the sole active owner tree to `services/catalog-service/`. The [D0-7 inventory](RF-P0-02-RENAME-INVENTORY.md) remains the frozen pre-move reference: 140 tracked literal-hit files, 313 move-tree files, constructed paths, and ignored/untracked operational references. Its classifications distinguish technical package/directory/Compose/Kong names from retained logical DB owner `course`, security identity `course-service`, health/source metadata, and Kafka consumer/replay keys. Do not replace every occurrence or rewrite history.
 
-The inventory includes the active M5 helper-test dependency on frozen runner imports. Resolve that dependency only in the test loader at the future rename gate; do not copy a second owner tree or change pinned runner/fixture hashes. The rename still requires remaining P1 foundations and its own focused verification, independent review and authorization. No runtime cutover, DB operation or generated-code rewrite is performed here.
+The inventory identified the active M5 helper-test dependency on frozen runner imports. RF-NAME-01 added a test-loader resolver scoped to the exact old specifier and the two frozen runner importers; both helper tests passed and pinned runner/fixture hashes remain unchanged. The current user instruction authorized RF-NAME-01 before remaining P1 foundations, superseding the inventory's earlier sequencing prerequisite. Source-only verification and independent review are recorded below; no runtime cutover, DB operation, or generated-code rewrite was performed.
 
 ## CI and available guard evidence
 
@@ -35,11 +36,12 @@ The inventory includes the active M5 helper-test dependency on frozen runner imp
 
 ## Ordered authorized work
 
-1. **Next: RF-P1-01B — Remaining P1 guardrails/conventions scoping.** Reuse the accepted import guard and frozen D0-7 inventory; define a bounded CI/Nest foundation WP, then remaining Prisma/worker lifecycle WPs. These are unstarted and are not authorized for execution by this RF-P0-02-only session. Complete required P1 acceptance before P2.
-2. **P2 — Rename, then Catalog (`RF-NAME-01`, `RF-C-*`):** use the frozen inventory, check only deltas since its baseline, move the single owner tree and verify the exact edit/compatibility set. Then make small Catalog extraction WPs. This session does not execute P2; no schema migration or implicit culling.
-3. **P3 — Learning (`RF-L-*`):** enrollment, progress/evidence, assessment/grading, completion/certificates, roadmap/knowledge and AgentOwner remain unstarted. Preserve the accepted business boundaries. This session does not execute P3.
+1. **RF-NAME-01 — source-only rename:** authorized before remaining P1 foundations by the current user instruction. This supersedes the frozen inventory's earlier “remaining P1 first” order for this rename only. Runtime cutover remains a separate gate.
+2. **Remaining P1 foundations:** RF-P1-01B and scoped Nest/Prisma/worker lifecycle foundations remain unstarted and outside this WP.
+3. **P2 — Catalog (`RF-C-*`):** small Course-domain extraction WPs follow remaining P1; no schema migration or implicit culling.
+4. **P3 — Learning (`RF-L-*`):** enrollment, progress/evidence, assessment/grading, completion/certificates, roadmap/knowledge and AgentOwner remain unstarted.
 
-P1 includes the completed protective guard and remaining scoped Nest/Prisma/worker lifecycle foundations. The source plan places the rename at P1.0, Catalog at Phase 2, and Learning at Phase 3; this authorization sequences RF-P0-02, remaining P1 foundations, rename then Catalog as P2, and Learning as P3. This changes execution order only. P4–P8 are outside the authorized scope.
+P1 includes the accepted protective guard plus remaining scoped Nest/Prisma/worker lifecycle foundations. The source plan labels the rename P1.0, Catalog Phase 2, and Learning Phase 3; the current user instruction sequences RF-NAME-01 before remaining P1, then P2 Catalog and P3 Learning. This changes ordering only. P4–P8 remain outside scope. No legacy culling is included in RF-NAME-01. In later bounded WPs, dead code with no callers or retained obligations may be removed autonomously; removal of an entire business feature requires concise user confirmation. Protect database state, history, security controls, and frozen artifacts.
 
 ## Risk and rollback register
 
@@ -61,7 +63,7 @@ P1 includes the completed protective guard and remaining scoped Nest/Prisma/work
 
 ## Open gates
 
-- D0-7 is accepted; remaining P1 and the future rename verification gates stay open. An inventory is not runtime acceptance or permission to rename in this session, deploy or migrate.
+- D0-7 is accepted; RF-NAME-01 source-only checks are recorded below and independent review remains pending. Runtime cutover, worker/process reconciliation, DB target mutation, deployment, and migration are separate gates and were not performed here.
 - Any actual code/data retirement requires the relevant caller, history, recovery and product-scope gates in the disposition register. Career behavior remains KEEP; structural refactoring does not require new product approval.
 
 ## RF-P0-01 file and handoff record
@@ -94,3 +96,11 @@ P1 includes the completed protective guard and remaining scoped Nest/Prisma/work
 - Existing user-owned AI deletion, `.claude/settings.local.json`, untracked audit/plan inputs and all ignored files remain untouched and must not be staged. Only the inventory and this checkpoint belong to this WP's local commit; the containing commit is resolved by the command at the top of this file.
 - Next: scope RF-P1-01B, then remaining P1 foundations before RF-NAME-01. A future rename session compares reference deltas against this frozen inventory, verifies the importer-scoped frozen-test resolver, preserves owner/security/event identities, and performs its own runtime/target checks when authorized. Do not rerun RF-P0-01/RF-P1-01A, redo this global reference classification, rename now, implement P2/P3 now, rewrite frozen hashes, or enter P4–P8.
 - Rollback of this documentation WP: scoped revert of its containing commit only; no reset/stash/clean, source/data rollback, migration, push/merge/deploy or operational action.
+
+## RF-NAME-01 source-only rename record — 2026-11-09
+
+- **Move and boundaries:** `git mv services/course-service services/catalog-service` moved all 313 tracked files. The old tree is absent. The ignored local `.env` traveled with the directory unchanged (pre/post SHA-256 matched); its contents were not displayed or edited. `draft-assistance.schema.ts` matches the frozen inventory SHA-256 and Git blob. All tracked M5 runner/fixture blobs match HEAD. No schema, migration, IDs, Course domain behavior, public route/API response, Kafka identity, security audience, DB owner (`course`), or ENV key was changed.
+- **Rewiring:** applied the frozen inventory's package/workspace/import, command, owner-directory, Compose/Kong, tooling, test, and maintained-document edits. Added only `vitest.config.ts` for the exact old schema specifier imported by `scripts/m5-benchmark.mjs` and `scripts/m5-recovery.mjs`; assertions accepted those two importers and rejected another importer, another specifier, and a missing importer. Frozen M5 tests/runners/fixtures were not edited.
+- **Verification:** `pnpm.cmd --filter @lms/catalog-service exec node -p "process.cwd()"` exited 0 and resolved to `services/catalog-service`. My focused Vitest command (architecture isolation guard plus the five rename tooling/M5 tests) exited 0: 6 files, 64 tests passed, 0 skipped. Manager's fresh broader command `pnpm.cmd exec vitest run tests/architecture tests/tooling/development-targets.test.ts tests/tooling/development-startup-safety.test.ts tests/tooling/deployment-runtime-contract.test.ts tests/tooling/runtime-environment.test.ts tests/tooling/m5-benchmark.test.ts tests/tooling/m5-recovery.test.ts` exited 0: 9 files, 79 tests passed, 0 skipped (Node 24.11.1, Vitest 4.1.5). `node --check` passed for the changed JavaScript/MJS tooling. Staged and unstaged `git diff --check` passed; Git emitted LF→CRLF working-copy normalization warnings only. The tracked tree move is 313 entries; only `services/catalog-service/package.json` and `src/main.ts` have content edits inside it. The active old source-path scan leaves only the deliberate scoped specifier in the test config.
+- **Limits:** verification is source/tooling-only. No install, build, migration, DB connection, service/runtime start, provider call, Kong regeneration, or process cutover was run. Existing ignored launcher/PID/generated gateway state remains untouched. Before operational use, the separate runtime/worker cutover gate must check local URL overrides and single-owner process state.
+- **Review/working tree:** independent Luna review approved spec compliance and code quality with no actionable issues; manager accepted the source-only WP after fresh 9-file/79-test verification and staged/unstaged diff checks. Existing AI-service deletion, `.claude/settings.local.json`, and untracked audit/refactor-plan inputs remain untouched and unstaged. Rollback is a scoped move-back/revert; do not reset, stash, clean, migrate, or alter database/event offsets.

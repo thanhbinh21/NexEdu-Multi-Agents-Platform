@@ -56,7 +56,7 @@ if (mode === 'production') {
   const appOrigin = getRequiredValue('APP_ORIGIN');
   const upstreams = new Map([
     ['http://host.docker.internal:3001', 'http://auth-service:3001'],
-    ['http://host.docker.internal:3002', 'http://course-service:3002'],
+    ['http://host.docker.internal:3002', 'http://catalog-service:3002'],
     ['http://host.docker.internal:3003', 'http://payment-service:3003'],
     ['http://host.docker.internal:3004', 'http://media-service:3004'],
     ['http://host.docker.internal:3005', 'http://notification-service:3005'],

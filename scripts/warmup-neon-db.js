@@ -115,7 +115,7 @@ function createPgConfig(connectionString) {
 async function warmupService(serviceDir) {
   const serviceName = path.basename(serviceDir);
   const env = parseEnvFile(path.join(serviceDir, ".env"));
-  if (serviceName === "course-service" && env.DATABASE_TARGET_MODE === "local") {
+  if (serviceName === "catalog-service" && env.DATABASE_TARGET_MODE === "local") {
     console.log(`[warmup:db] ${serviceName} skipped: local PostgreSQL does not need Neon warmup`);
     return;
   }

@@ -96,7 +96,7 @@ describe('development startup process ownership', () => {
 
   it('keeps the local Course PostgreSQL out of Neon cold-start warmup', () => {
     const source = fs.readFileSync(path.resolve(import.meta.dirname, '../../scripts/warmup-neon-db.js'), 'utf8');
-    expect(source).toContain('serviceName === "course-service" && env.DATABASE_TARGET_MODE === "local"');
+    expect(source).toContain('serviceName === "catalog-service" && env.DATABASE_TARGET_MODE === "local"');
   });
 
   it('fails closed when a service port belongs to an existing process and leaves it running', async () => {

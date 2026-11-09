@@ -6,7 +6,7 @@ NexEdu là nền tảng học công nghệ lấy roadmap làm trung tâm, kế t
 |---|---|---:|
 | `apps/web-client` | Next.js web/BFF | 3000 |
 | `auth-service` | Identity, role, session | 3001 |
-| `course-service` | Catalog, course và lesson | 3002 |
+| `catalog-service` | Catalog, course và lesson | 3002 |
 | `payment-service` | Order, SePay, earnings, payout | 3003 |
 | `media-service` | Upload và protected media delivery | 3004 |
 | `notification-service` | Notification | 3005 |

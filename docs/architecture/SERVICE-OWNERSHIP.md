@@ -4,7 +4,7 @@ This is the Stage 1 refactor ownership baseline. Source `AppModule` registration
 
 | Owner | Current source / composition root | Owns | Must not own |
 |---|---|---|---|
-| **Course** (planned directory name: `catalog-service`) | `services/course-service/src/app.module.ts` | Course/CourseVersion/LessonVersion, creator Course and Skill, Creator Learning Paths, canonical Role/Skill/Item catalog and publication, public roadmap/discovery and catalog editorial mappings | Learner enrollment/progress/certificate decisions; payment settlement; AI provider execution |
+| **Course** (directory: `catalog-service`, renamed from `course-service`) | `services/catalog-service/src/app.module.ts` | Course/CourseVersion/LessonVersion, creator Course and Skill, Creator Learning Paths, canonical Role/Skill/Item catalog and publication, public roadmap/discovery and catalog editorial mappings | Learner enrollment/progress/certificate decisions; payment settlement; AI provider execution |
 | **Learning** | `services/learning-service/src/app.module.ts` | Enrollment and pinned versions, progress and evidence, assessment/grading, completion/certificates, PersonalRoadmap, retrieval/knowledge state, Agent owner commands/facade, integration DLQ/replay governance | Course publication, payment truth, AI provider keys or direct AI/Course database access |
 | **AI** | `services/ai-service/src/app.module.ts` | AI conversations/tasks/leases, Companion and Operator execution, capability/provider registry and credentials, quota/usage accounting | Learning grading/mastery, Course publication, payment/entitlement/certificate truth, direct owner database access |
 | **Payment** | `services/payment-service/src/app.module.ts` | Orders, verified provider receipts, refund, Creator earnings/payout, financial audit/reconciliation and Payment outbox dispatch | Learning enrollment/entitlement decision or Course access rules |
@@ -25,7 +25,7 @@ Kong supplies authenticated identity headers. The receiving owner performs resou
 
 ## Current composition roots and transition notes
 
-- The seven owners above are retained; Course is renamed by a source-tree move to `services/catalog-service` only after the protective foundation WP. Keep Course domain names, routes, database/schema, event contracts, and data unchanged.
+- The seven owners above are retained; the Course source tree moved from `services/course-service` to `services/catalog-service`. Keep Course domain names, routes, database/schema, event contracts, and data unchanged.
 - Course's current root registers both canonical modules and legacy `FoundationModule`, `GoalPackModule`, `CatalogModule`, and `KnowledgeModule`. Their registration is not a reason to delete them now; use the disposition register and caller gates.
 - Learning's root currently registers `CommunityModule` and `CareerIntelligenceModule`, along with Learning, enrollment, assessment, roadmap, knowledge, and Agent owner modules. Preserve Career behavior while its product scope remains unresolved; no retirement is implied by structural refactoring.
 - AI's root registers current capabilities, Operator, Companion, transcription, and Prisma modules. Learning remains the native owner boundary for owner actions.
@@ -37,7 +37,7 @@ These maps are target boundaries for the later Catalog and Learning WPs. They ar
 
 ### Course → Catalog
 
-| Current path in `services/course-service/src/` | Planned feature boundary |
+| Current path in `services/catalog-service/src/` | Planned feature boundary |
 |---|---|
 | `course/`, `chapter/`, `lesson/`, `category/`, `instructor/` | `modules/course` and `modules/curriculum` (transport, use cases, policies, owner adapters) |
 | `admin/`, `internal/`, `reconciliation/` | `modules/admin`, `modules/internal`, and owner reconciliation commands; preserve current authorization and routes |
