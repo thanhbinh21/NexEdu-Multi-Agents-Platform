@@ -1,5 +1,4 @@
 import { Prisma } from '../generated/prisma/index.js';
-import prisma from './prisma.js';
 
 export const ORDER_EVENT_TYPES = {
   ORDER_CREATED: 'ORDER_CREATED',
@@ -206,15 +205,6 @@ export function foldOrderEvents(events: StoredOrderEvent[]): OrderState {
   }
 
   return state;
-}
-
-export async function getOrderState(orderId: string): Promise<OrderState | null> {
-  const events = await prisma.orderEvent.findMany({
-    where: { orderId },
-    orderBy: { version: 'asc' },
-  });
-
-  return events.length > 0 ? foldOrderEvents(events) : null;
 }
 
 export async function lockOrderForEventAppend(tx: Prisma.TransactionClient, orderId: string): Promise<void> {

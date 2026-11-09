@@ -8,7 +8,6 @@ const database = vi.hoisted(() => ({
   },
 }));
 
-vi.mock('../../src/lib/prisma.js', () => ({ default: database }));
 vi.mock('@lms/logger', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
@@ -186,7 +185,7 @@ describe('payment completed outbox dedupe', () => {
       }]);
     database.outboxEvent.update.mockResolvedValue({});
 
-    await startPaymentOutboxWorker();
+    await startPaymentOutboxWorker(database as never);
     await stopPaymentOutboxWorker();
 
     expect(database.outboxEvent.update).toHaveBeenNthCalledWith(1, {
@@ -202,7 +201,7 @@ describe('payment completed outbox dedupe', () => {
     expect(scheduledRetry.getTime()).toBe(new Date('2026-10-22T00:00:00.000Z').getTime() + 30_000);
     vi.setSystemTime(new Date(scheduledRetry.getTime() + 1));
 
-    await startPaymentOutboxWorker();
+    await startPaymentOutboxWorker(database as never);
     await stopPaymentOutboxWorker();
 
     expect(publishEvent).toHaveBeenCalledTimes(2);
@@ -211,5 +210,81 @@ describe('payment completed outbox dedupe', () => {
       data: expect.objectContaining({ status: 'PUBLISHED', lastError: null, publishedAt: expect.any(Date) }),
     });
     expect(database.outboxEvent.update).toHaveBeenCalledTimes(2);
+  });
+
+  it('drains an active publish and preserves the producer after a failed disconnect for retry', async () => {
+    const publishStarted = vi.fn();
+    let finishPublish!: () => void;
+    const publishGate = new Promise<void>((resolve) => { finishPublish = resolve; });
+    const producer = {
+      disconnect: vi.fn()
+        .mockRejectedValueOnce(new Error('temporary disconnect failure'))
+        .mockResolvedValueOnce(undefined),
+    };
+    const pending = {
+      id: '44444444-4444-4444-8444-444444444444',
+      topic: 'payment.order.completed',
+      eventKey: event.order_id,
+      dedupeKey: `payment.order.completed:${event.order_id}`,
+      payload: event,
+      traceId: 'trace-outbox-shutdown',
+      retryCount: 0,
+      status: 'PENDING',
+      updatedAt: new Date('2026-10-21T23:59:00.000Z'),
+    };
+    vi.mocked(createProducer).mockResolvedValue(producer as never);
+    vi.mocked(publishEvent).mockImplementation(async () => {
+      publishStarted();
+      await publishGate;
+    });
+    database.outboxEvent.updateMany.mockResolvedValue({ count: 1 });
+    database.outboxEvent.findMany.mockResolvedValue([pending]);
+    database.outboxEvent.update.mockResolvedValue({});
+
+    const starting = startPaymentOutboxWorker(database as never);
+    await vi.waitFor(() => expect(publishStarted).toHaveBeenCalledOnce());
+    const stopping = stopPaymentOutboxWorker();
+
+    expect(producer.disconnect).not.toHaveBeenCalled();
+    finishPublish();
+    await starting;
+    await expect(stopping).rejects.toThrow('PAYMENT_OUTBOX_SHUTDOWN_FAILED');
+    await expect(stopPaymentOutboxWorker()).resolves.toBeUndefined();
+
+    expect(database.outboxEvent.update).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: pending.id },
+      data: expect.objectContaining({ status: 'PUBLISHED' }),
+    }));
+    expect(producer.disconnect).toHaveBeenCalledTimes(2);
+  });
+
+  it('retries producer cleanup after publish recovery cannot disconnect it', async () => {
+    const producer = {
+      disconnect: vi.fn()
+        .mockRejectedValueOnce(new Error('temporary disconnect failure'))
+        .mockResolvedValueOnce(undefined),
+    };
+    const pending = {
+      id: '44444444-4444-4444-8444-444444444444',
+      topic: 'payment.order.completed',
+      eventKey: event.order_id,
+      dedupeKey: `payment.order.completed:${event.order_id}`,
+      payload: event,
+      traceId: 'trace-outbox-reconnect-cleanup',
+      retryCount: 0,
+      status: 'PENDING',
+      updatedAt: new Date('2026-10-21T23:59:00.000Z'),
+    };
+    vi.mocked(createProducer).mockResolvedValue(producer as never);
+    vi.mocked(publishEvent).mockRejectedValue(new Error('Kafka temporarily unavailable'));
+    database.outboxEvent.updateMany.mockResolvedValue({ count: 1 });
+    database.outboxEvent.findMany.mockResolvedValue([pending]);
+    database.outboxEvent.update.mockResolvedValue({});
+
+    await startPaymentOutboxWorker(database as never);
+    await vi.waitFor(() => expect(producer.disconnect).toHaveBeenCalledOnce());
+    await expect(stopPaymentOutboxWorker()).resolves.toBeUndefined();
+
+    expect(producer.disconnect).toHaveBeenCalledTimes(2);
   });
 });

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const replayPaymentOrderCompletedEvent = vi.hoisted(() => vi.fn());
+const prisma = {};
 
 vi.mock('../../src/lib/kafka-consumer.js', () => ({ replayPaymentOrderCompletedEvent }));
 
@@ -11,7 +12,7 @@ describe('Payment DLQ owner replay', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    controller = new DlqReplayController();
+    controller = new DlqReplayController(prisma as never);
   });
 
   it('dispatches only the Payment earnings owner to the real event handler', async () => {
@@ -25,7 +26,7 @@ describe('Payment DLQ owner replay', () => {
     });
 
     expect(result).toMatchObject({ success: true, code: 200, data: { replayed: true }, trace_id: 'trace-replay' });
-    expect(replayPaymentOrderCompletedEvent).toHaveBeenCalledWith(event);
+    expect(replayPaymentOrderCompletedEvent).toHaveBeenCalledWith(prisma, event);
   });
 
   it('rejects a different owner or topic without running a handler', async () => {

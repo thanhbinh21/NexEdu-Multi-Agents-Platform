@@ -54,7 +54,7 @@ export class DlqReplayController {
     const actorId = response.locals.userId as string;
     const id = request.params.id;
     try {
-      const result = await requeuePaymentOutbox(id, actorId, parsed.data.reason);
+      const result = await requeuePaymentOutbox(this.prisma, id, actorId, parsed.data.reason);
       await writeAuditLog({ actorId, actorRole: 'ADMIN', action: 'PAYMENT_OUTBOX_REQUEUED', resourceType: 'PAYMENT_OUTBOX', resourceId: result.id, targetLabel: result.topic, payload: { reasonProvided: true }, traceId });
       return response.status(200).json({ success: true, code: 200, message: 'Đã đưa sự kiện trở lại hàng đợi xử lý.', data: result, trace_id: traceId } satisfies ApiResponse<typeof result>);
     } catch (error) {
@@ -75,8 +75,8 @@ export class DlqReplayController {
       return { success: false, code: 400, message: 'Sự kiện này không thuộc phạm vi xử lý tại đây.', data: null, trace_id: traceId };
     }
     try {
-      if (allowedPathTopic) await replayCreatorPathOrderCompletedEvent(replay.event);
-      else await replayPaymentOrderCompletedEvent(replay.event);
+      if (allowedPathTopic) await replayCreatorPathOrderCompletedEvent(this.prisma, replay.event);
+      else await replayPaymentOrderCompletedEvent(this.prisma, replay.event);
       return { success: true, code: 200, message: 'Đã đưa sự kiện trở lại xử lý.', data: { replayed: true }, trace_id: traceId };
     } catch {
       return { success: false, code: 500, message: 'Chưa khôi phục được sự kiện. Hãy kiểm tra trạng thái rồi thử lại.', data: null, trace_id: traceId };
@@ -94,7 +94,7 @@ export class DlqReplayController {
       ? (body as { reason: string }).reason
       : '';
     try {
-      const result = await requeuePaymentOutbox(id, actorId, reason);
+      const result = await requeuePaymentOutbox(this.prisma, id, actorId, reason);
       return { success: true, code: 200, message: 'Đã đưa sự kiện trở lại hàng đợi xử lý.', data: result, trace_id: traceId };
     } catch (error) {
       const message = error instanceof Error ? error.message : 'OUTBOX_REQUEUE_FAILED';
