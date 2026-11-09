@@ -20,8 +20,8 @@ import {
   type PayoutStatusChangedEvent,
 } from '@lms/kafka-client';
 import { logger } from '@lms/logger';
-import prisma from './prisma.js';
-import type { Prisma } from '../generated/prisma/index.js';
+import type { Prisma, PrismaClient } from '../generated/prisma/index.js';
+import type { PrismaService } from '../prisma/prisma.service.js';
 
 const MAX_ATTEMPTS = 3;
 const POLL_INTERVAL_MS = Number(process.env.OUTBOX_POLL_INTERVAL_MS || 5_000);
@@ -29,7 +29,7 @@ const BATCH_SIZE = Number(process.env.OUTBOX_BATCH_SIZE || 20);
 const CLAIM_LEASE_MS = 60_000;
 const TERMINAL_RETRY_AT = new Date('9999-12-31T00:00:00.000Z');
 
-type PaymentOutboxTx = Pick<typeof prisma, 'outboxEvent'>;
+type PaymentOutboxTx = Pick<PrismaClient, 'outboxEvent'>;
 type FinanceNotificationTopic = typeof TOPICS.PAYMENT_EARNING_HELD
   | typeof TOPICS.PAYMENT_EARNING_AVAILABLE
   | typeof TOPICS.PAYOUT_REQUESTED
@@ -97,6 +97,14 @@ function isUuid(value: string): boolean {
 let outboxTimer: NodeJS.Timeout | null = null;
 let isPublishing = false;
 let producerPromise: ReturnType<typeof createProducer> | null = null;
+const pendingProducerDisconnects: Array<{
+  producer: ReturnType<typeof createProducer>;
+  disconnecting: Promise<void> | null;
+}> = [];
+let running: Promise<void> | null = null;
+let startPromise: Promise<void> | null = null;
+let stopPromise: Promise<void> | null = null;
+let stopping = false;
 
 function logProducerReconnectScheduled(reason: 'connect_failed' | 'publish_failed'): void {
   logger.warn(
@@ -105,15 +113,33 @@ function logProducerReconnectScheduled(reason: 'connect_failed' | 'publish_faile
   );
 }
 
+function removePendingProducerDisconnect(pending: (typeof pendingProducerDisconnects)[number]): void {
+  const index = pendingProducerDisconnects.indexOf(pending);
+  if (index !== -1) pendingProducerDisconnects.splice(index, 1);
+}
+
+function disconnectAfterPublishFailure(pendingProducer: ReturnType<typeof createProducer>): void {
+  const pending = { producer: pendingProducer, disconnecting: null as Promise<void> | null };
+  pendingProducerDisconnects.push(pending);
+  pending.disconnecting = pendingProducer.then(async (producer) => {
+    try {
+      await producer.disconnect();
+      removePendingProducerDisconnect(pending);
+    } catch {
+      pending.disconnecting = null;
+    }
+  }, () => {
+    removePendingProducerDisconnect(pending);
+  });
+}
+
 function resetProducerAfterPublishFailure(): void {
   const pendingProducer = producerPromise;
   producerPromise = null;
   logProducerReconnectScheduled('publish_failed');
 
   if (pendingProducer) {
-    void pendingProducer
-      .then((producer) => producer.disconnect())
-      .catch(() => undefined);
+    disconnectAfterPublishFailure(pendingProducer);
   }
 }
 
@@ -273,7 +299,7 @@ function getNextAttemptAt(retryCount: number): Date {
   return new Date(Date.now() + 30_000);
 }
 
-async function publishOutboxBatch(): Promise<void> {
+async function publishOutboxBatch(prisma: PrismaService): Promise<void> {
   if (isPublishing) return;
   isPublishing = true;
 
@@ -407,26 +433,48 @@ async function publishOutboxBatch(): Promise<void> {
   }
 }
 
-export async function startPaymentOutboxWorker(): Promise<void> {
-  if (outboxTimer) return;
-
-  const leaseExpiredAt = new Date(Date.now() - CLAIM_LEASE_MS);
-  await prisma.outboxEvent.updateMany({
-    where: { status: 'PROCESSING', updatedAt: { lte: leaseExpiredAt } },
-    data: { status: 'PENDING' },
+function runOutboxBatch(prisma: PrismaService): Promise<void> {
+  if (stopping) return Promise.resolve();
+  if (running) return running;
+  const active = Promise.resolve().then(() => publishOutboxBatch(prisma)).finally(() => {
+    if (running === active) running = null;
   });
-  await publishOutboxBatch();
+  running = active;
+  return active;
+}
 
-  outboxTimer = setInterval(() => {
-    publishOutboxBatch().catch(() =>
-      logger.error({ errorCode: 'OUTBOX_WORKER_TICK_FAILED', event: 'outbox.worker_tick_failed' }, 'Payment outbox worker tick failed'),
-    );
-  }, POLL_INTERVAL_MS);
+export function startPaymentOutboxWorker(prisma: PrismaService): Promise<void> {
+  if (stopping) return Promise.reject(new Error('PAYMENT_OUTBOX_STOPPING'));
+  if (outboxTimer) return Promise.resolve();
+  if (startPromise) return startPromise;
 
-  logger.info({ intervalMs: POLL_INTERVAL_MS }, 'Payment outbox worker started');
+  const starting = (async () => {
+    const leaseExpiredAt = new Date(Date.now() - CLAIM_LEASE_MS);
+    await prisma.outboxEvent.updateMany({
+      where: { status: 'PROCESSING', updatedAt: { lte: leaseExpiredAt } },
+      data: { status: 'PENDING' },
+    });
+    if (stopping) return;
+    await runOutboxBatch(prisma);
+    if (stopping) return;
+
+    outboxTimer = setInterval(() => {
+      runOutboxBatch(prisma).catch(() =>
+        logger.error({ errorCode: 'OUTBOX_WORKER_TICK_FAILED', event: 'outbox.worker_tick_failed' }, 'Payment outbox worker tick failed'),
+      );
+    }, POLL_INTERVAL_MS);
+
+    logger.info({ intervalMs: POLL_INTERVAL_MS }, 'Payment outbox worker started');
+  })();
+  startPromise = starting.catch((error) => {
+    if (!stopping) startPromise = null;
+    throw error;
+  });
+  return startPromise;
 }
 
 export async function requeuePaymentOutbox(
+  prisma: PrismaService,
   outboxId: string,
   actorId: string,
   reason: string,
@@ -465,19 +513,39 @@ export async function requeuePaymentOutbox(
   return { id: outboxId, status: 'PENDING', topic: event.topic };
 }
 
-export async function stopPaymentOutboxWorker(): Promise<void> {
+export function stopPaymentOutboxWorker(): Promise<void> {
+  if (stopPromise) return stopPromise;
+  stopping = true;
   if (outboxTimer) {
     clearInterval(outboxTimer);
     outboxTimer = null;
   }
-  if (producerPromise) {
+
+  const starting = startPromise;
+  const stopped = (async () => {
+    await starting?.catch(() => undefined);
+    await running?.catch(() => undefined);
+    for (const pending of [...pendingProducerDisconnects]) {
+      await pending.disconnecting;
+      if (!pendingProducerDisconnects.includes(pending)) continue;
+      const producer = await pending.producer;
+      await producer.disconnect();
+      removePendingProducerDisconnect(pending);
+    }
     const pendingProducer = producerPromise;
-    producerPromise = null;
-    try {
+    if (pendingProducer) {
       const producer = await pendingProducer;
       await producer.disconnect();
-    } catch {
-      // Producer co the dang fail connect khi service shutdown.
+      if (producerPromise === pendingProducer) producerPromise = null;
     }
-  }
+  })();
+  stopPromise = stopped.then(() => {
+    startPromise = null;
+    stopping = false;
+    stopPromise = null;
+  }).catch((error) => {
+    stopPromise = null;
+    throw new Error('PAYMENT_OUTBOX_SHUTDOWN_FAILED', { cause: error });
+  });
+  return stopPromise;
 }

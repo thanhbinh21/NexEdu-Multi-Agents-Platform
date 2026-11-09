@@ -1,13 +1,14 @@
 import { internalHeaders } from '@lms/nestjs-common';
 import { logger } from '@lms/logger';
-import prisma from './prisma.js';
 import { fetchWithTimeout } from './http.js';
+import type { PrismaClient } from '../generated/prisma/index.js';
+import type { PrismaService } from '../prisma/prisma.service.js';
 
 const POLL_INTERVAL_MS = Number(process.env.NOTIFICATION_OUTBOX_POLL_INTERVAL_MS || 5_000);
 const BATCH_SIZE = Number(process.env.NOTIFICATION_OUTBOX_BATCH_SIZE || 20);
 const CLAIM_LEASE_MS = 60_000;
 
-type NotificationOutboxClient = Pick<typeof prisma, 'notificationOutbox'>;
+type NotificationOutboxClient = Pick<PrismaClient, 'notificationOutbox'>;
 
 export type PaymentNotificationIntentInput = {
   eventId: string;
@@ -47,16 +48,14 @@ export async function enqueuePaymentNotificationIntent(
 }
 
 let timer: NodeJS.Timeout | null = null;
-let running = false;
+let running: Promise<void> | null = null;
 
 function nextAttemptAt(attemptCount: number): Date {
   const delayMs = Math.min(300_000, 5_000 * Math.max(1, 2 ** Math.min(attemptCount, 6)));
   return new Date(Date.now() + delayMs);
 }
 
-async function deliverBatch(): Promise<void> {
-  if (running) return;
-  running = true;
+async function deliverBatch(prisma: PrismaService): Promise<void> {
   try {
     const expiredLease = new Date(Date.now() - CLAIM_LEASE_MS);
     await prisma.notificationOutbox.updateMany({
@@ -115,19 +114,28 @@ async function deliverBatch(): Promise<void> {
     }
   } catch {
     logger.warn({ errorCode: 'NOTIFICATION_OUTBOX_TICK_FAILED' }, 'Payment notification outbox tick failed');
-  } finally {
-    running = false;
   }
 }
 
-export function startPaymentNotificationOutboxWorker(): void {
-  if (timer || process.env.NOTIFICATION_OUTBOX_ENABLED === 'false') return;
-  void deliverBatch();
-  timer = setInterval(() => { void deliverBatch(); }, POLL_INTERVAL_MS);
+function runDeliveryBatch(prisma: PrismaService): Promise<void> {
+  if (running) return running;
+  const active = Promise.resolve().then(() => deliverBatch(prisma)).finally(() => {
+    if (running === active) running = null;
+  });
+  running = active;
+  return active;
 }
 
-export function stopPaymentNotificationOutboxWorker(): void {
-  if (!timer) return;
-  clearInterval(timer);
-  timer = null;
+export function startPaymentNotificationOutboxWorker(prisma: PrismaService): void {
+  if (timer || process.env.NOTIFICATION_OUTBOX_ENABLED === 'false') return;
+  void runDeliveryBatch(prisma);
+  timer = setInterval(() => { void runDeliveryBatch(prisma); }, POLL_INTERVAL_MS);
+}
+
+export async function stopPaymentNotificationOutboxWorker(): Promise<void> {
+  if (timer) {
+    clearInterval(timer);
+    timer = null;
+  }
+  await running;
 }
