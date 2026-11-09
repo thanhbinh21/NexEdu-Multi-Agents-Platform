@@ -12,10 +12,11 @@ import {
   type CertificateIssuedEvent,
   type QaQuestionCreatedEvent,
   type QaAnswerCreatedEvent,
+  type Producer,
 } from '@lms/kafka-client';
 import { logger } from '@lms/logger';
-import prisma from './prisma.js';
-import type { Prisma } from '../generated/prisma/index.js';
+import type { Prisma, PrismaClient } from '../generated/prisma/index.js';
+import type { PrismaService } from '../prisma/prisma.service.js';
 import { correlationForOutboxEvent } from './event-lineage.js';
 
 const MAX_ATTEMPTS = 3;
@@ -24,7 +25,7 @@ const BATCH_SIZE = Number(process.env.OUTBOX_BATCH_SIZE || 20);
 const CLAIM_LEASE_MS = 60_000;
 const TERMINAL_RETRY_AT = new Date('9999-12-31T00:00:00.000Z');
 
-type LearningOutboxTx = Pick<typeof prisma, 'outboxEvent'>;
+type LearningOutboxTx = Pick<PrismaClient, 'outboxEvent'>;
 
 function validateLearningOutboxPayload(topic: string, payload: unknown) {
   const schema = topic === TOPICS.ENROLLMENT_CREATED
@@ -83,7 +84,11 @@ function identityMatches(event: { topic: string; eventKey: string | null; dedupe
 }
 
 let outboxTimer: NodeJS.Timeout | null = null;
-let isPublishing = false;
+let running: Promise<void> | null = null;
+let startPromise: Promise<void> | null = null;
+let stopPromise: Promise<void> | null = null;
+let stopping = false;
+let producer: Producer | null = null;
 let producerPromise: ReturnType<typeof createProducer> | null = null;
 
 function logProducerReconnectScheduled(reason: 'connect_failed' | 'publish_failed'): void {
@@ -93,21 +98,28 @@ function logProducerReconnectScheduled(reason: 'connect_failed' | 'publish_faile
   );
 }
 
-function resetProducerAfterPublishFailure(): void {
+async function resetProducerAfterPublishFailure(): Promise<void> {
   const pendingProducer = producerPromise;
-  producerPromise = null;
   logProducerReconnectScheduled('publish_failed');
 
-  if (pendingProducer) {
-    void pendingProducer
-      .then((producer) => producer.disconnect())
-      .catch(() => undefined);
+  if (!pendingProducer) return;
+  try {
+    const activeProducer = await pendingProducer;
+    await activeProducer.disconnect();
+    if (producer === activeProducer) producer = null;
+    if (producerPromise === pendingProducer) producerPromise = null;
+  } catch {
+    stopping = true;
+    logger.error({ errorCode: 'KAFKA_PRODUCER_DISCONNECT_FAILED' }, 'Learning outbox producer shutdown failed');
   }
 }
 
 function getProducer() {
   if (!producerPromise) {
-    producerPromise = createProducer().catch(() => {
+    producerPromise = createProducer().then((activeProducer) => {
+      producer = activeProducer;
+      return activeProducer;
+    }).catch(() => {
       // Cho phep tick sau ket noi lai khi Kafka tam thoi unavailable.
       producerPromise = null;
       logProducerReconnectScheduled('connect_failed');
@@ -254,162 +266,191 @@ function getNextAttemptAt(retryCount: number): Date {
   return new Date(Date.now() + 30_000);
 }
 
-async function publishOutboxBatch(): Promise<void> {
-  if (isPublishing) return;
-  isPublishing = true;
-
-  try {
-    const leaseExpiredAt = new Date(Date.now() - CLAIM_LEASE_MS);
-    await prisma.outboxEvent.updateMany({
-      where: { status: 'PROCESSING', updatedAt: { lte: leaseExpiredAt } },
-      data: { status: 'PENDING' },
-    });
-    const events = await prisma.outboxEvent.findMany({
-      where: {
-        OR: [
-          { status: 'PENDING' },
-          { status: 'FAILED', retryCount: { lt: MAX_ATTEMPTS } },
-        ],
-        nextAttemptAt: { lte: new Date() },
-      },
-      orderBy: { createdAt: 'asc' },
-      take: BATCH_SIZE,
-    });
-
-    if (events.length === 0) return;
-
-    for (const event of events) {
-      const claimed = await prisma.outboxEvent.updateMany({
-        where: { id: event.id, status: event.status, updatedAt: event.updatedAt },
-        data: { status: 'PROCESSING' },
-      });
-
-      if (claimed.count !== 1) continue;
-
-      const validation = validateLearningOutboxPayload(event.topic, event.payload);
-      const invalidIdentity = validation.success && !identityMatches(event, validation.data);
-      if (!validation.success || !isUuid(event.id) || invalidIdentity) {
-        const reason = !isUuid(event.id)
-          ? 'outbox event id is not a UUID'
-          : invalidIdentity
-            ? 'outbox event key or dedupe key does not match payload identity'
-            : validation.reason;
-        await prisma.outboxEvent.update({
-          where: { id: event.id },
-          data: {
-            status: 'FAILED',
-            retryCount: MAX_ATTEMPTS,
-            nextAttemptAt: TERMINAL_RETRY_AT,
-            lastError: 'INVALID_EVENT_PAYLOAD',
-          },
-        });
-        logger.error({ errorCode: 'INVALID_EVENT_PAYLOAD', event: 'outbox.invalid_payload', outboxId: event.id, topic: event.topic }, 'Learning outbox event rejected before publish');
-        continue;
-      }
-
-      let publishAttempted = false;
-      try {
-        const producer = await getProducer();
-        const options = {
-          traceId: event.traceId || undefined,
-          key: event.eventKey || undefined,
-          eventId: event.id,
-          correlationId: correlationForOutboxEvent(
-            event.topic,
-            event.payload,
-            event.eventKey || event.id,
-          ),
-          causationId: event.causationId || undefined,
-        };
-        if (event.topic === TOPICS.ENROLLMENT_CREATED) {
-          publishAttempted = true;
-          await publishEvent(producer, TOPICS.ENROLLMENT_CREATED, validation.data as EnrollmentCreatedEvent, options);
-        } else if (event.topic === TOPICS.COMPLETION_DECIDED) {
-          publishAttempted = true;
-          await publishEvent(producer, TOPICS.COMPLETION_DECIDED, validation.data as CompletionDecidedEvent, options);
-        } else if (event.topic === TOPICS.CERTIFICATE_ISSUED) {
-          publishAttempted = true;
-          await publishEvent(producer, TOPICS.CERTIFICATE_ISSUED, validation.data as CertificateIssuedEvent, options);
-        } else if (event.topic === TOPICS.QA_QUESTION_CREATED) {
-          publishAttempted = true;
-          await publishEvent(producer, TOPICS.QA_QUESTION_CREATED, validation.data as QaQuestionCreatedEvent, options);
-        } else if (event.topic === TOPICS.QA_ANSWER_CREATED) {
-          publishAttempted = true;
-          await publishEvent(producer, TOPICS.QA_ANSWER_CREATED, validation.data as QaAnswerCreatedEvent, options);
-        } else {
-          throw new Error(`Unsupported learning outbox topic: ${event.topic}`);
-        }
-
-        await prisma.outboxEvent.update({
-          where: { id: event.id },
-          data: {
-            status: 'PUBLISHED',
-            publishedAt: new Date(),
-            lastError: null,
-          },
-        });
-        logger.info({ event: 'outbox.published', outboxId: event.id, topic: event.topic }, 'Learning outbox event published');
-      } catch {
-        if (publishAttempted) {
-          resetProducerAfterPublishFailure();
-        }
-        const nextRetryCount = event.retryCount + 1;
-        const retryLimitReached = nextRetryCount >= MAX_ATTEMPTS;
-        await prisma.outboxEvent.update({
-          where: { id: event.id },
-          data: {
-            status: retryLimitReached ? 'FAILED' : 'PENDING',
-            retryCount: nextRetryCount,
-            nextAttemptAt: getNextAttemptAt(nextRetryCount),
-            lastError: 'OUTBOX_PUBLISH_FAILED',
-          },
-        });
-        logger.error({ errorCode: 'OUTBOX_PUBLISH_FAILED', event: 'outbox.publish_failed', outboxId: event.id, topic: event.topic }, 'Learning outbox publish failed');
-        if (publishAttempted) return;
-      }
-    }
-  } finally {
-    isPublishing = false;
-  }
-}
-
-export async function startLearningOutboxWorker(): Promise<void> {
-  if (outboxTimer) return;
-
+async function publishOutboxBatch(prisma: PrismaService): Promise<void> {
   const leaseExpiredAt = new Date(Date.now() - CLAIM_LEASE_MS);
   await prisma.outboxEvent.updateMany({
     where: { status: 'PROCESSING', updatedAt: { lte: leaseExpiredAt } },
     data: { status: 'PENDING' },
   });
-  await publishOutboxBatch();
+  const events = await prisma.outboxEvent.findMany({
+    where: {
+      OR: [
+        { status: 'PENDING' },
+        { status: 'FAILED', retryCount: { lt: MAX_ATTEMPTS } },
+      ],
+      nextAttemptAt: { lte: new Date() },
+    },
+    orderBy: { createdAt: 'asc' },
+    take: BATCH_SIZE,
+  });
 
-  outboxTimer = setInterval(() => {
-    publishOutboxBatch().catch(() =>
-      logger.error({ errorCode: 'OUTBOX_WORKER_TICK_FAILED', event: 'outbox.worker_tick_failed' }, 'Learning outbox worker tick failed'),
-    );
-  }, POLL_INTERVAL_MS);
+  if (events.length === 0) return;
 
-  logger.info({ intervalMs: POLL_INTERVAL_MS }, 'Learning outbox worker started');
-}
+  for (const event of events) {
+    const claimed = await prisma.outboxEvent.updateMany({
+      where: { id: event.id, status: event.status, updatedAt: event.updatedAt },
+      data: { status: 'PROCESSING' },
+    });
 
-export async function stopLearningOutboxWorker(): Promise<void> {
-  if (outboxTimer) {
-    clearInterval(outboxTimer);
-    outboxTimer = null;
-  }
-  if (producerPromise) {
-    const pendingProducer = producerPromise;
-    producerPromise = null;
+    if (claimed.count !== 1) continue;
+
+    const validation = validateLearningOutboxPayload(event.topic, event.payload);
+    const invalidIdentity = validation.success && !identityMatches(event, validation.data);
+    if (!validation.success || !isUuid(event.id) || invalidIdentity) {
+      await prisma.outboxEvent.update({
+        where: { id: event.id },
+        data: {
+          status: 'FAILED',
+          retryCount: MAX_ATTEMPTS,
+          nextAttemptAt: TERMINAL_RETRY_AT,
+          lastError: 'INVALID_EVENT_PAYLOAD',
+        },
+      });
+      logger.error({ errorCode: 'INVALID_EVENT_PAYLOAD', event: 'outbox.invalid_payload', outboxId: event.id, topic: event.topic }, 'Learning outbox event rejected before publish');
+      continue;
+    }
+
+    let publishAttempted = false;
     try {
-      const producer = await pendingProducer;
-      await producer.disconnect();
+      const activeProducer = await getProducer();
+      const options = {
+        traceId: event.traceId || undefined,
+        key: event.eventKey || undefined,
+        eventId: event.id,
+        correlationId: correlationForOutboxEvent(
+          event.topic,
+          event.payload,
+          event.eventKey || event.id,
+        ),
+        causationId: event.causationId || undefined,
+      };
+      if (event.topic === TOPICS.ENROLLMENT_CREATED) {
+        publishAttempted = true;
+        await publishEvent(activeProducer, TOPICS.ENROLLMENT_CREATED, validation.data as EnrollmentCreatedEvent, options);
+      } else if (event.topic === TOPICS.COMPLETION_DECIDED) {
+        publishAttempted = true;
+        await publishEvent(activeProducer, TOPICS.COMPLETION_DECIDED, validation.data as CompletionDecidedEvent, options);
+      } else if (event.topic === TOPICS.CERTIFICATE_ISSUED) {
+        publishAttempted = true;
+        await publishEvent(activeProducer, TOPICS.CERTIFICATE_ISSUED, validation.data as CertificateIssuedEvent, options);
+      } else if (event.topic === TOPICS.QA_QUESTION_CREATED) {
+        publishAttempted = true;
+        await publishEvent(activeProducer, TOPICS.QA_QUESTION_CREATED, validation.data as QaQuestionCreatedEvent, options);
+      } else if (event.topic === TOPICS.QA_ANSWER_CREATED) {
+        publishAttempted = true;
+        await publishEvent(activeProducer, TOPICS.QA_ANSWER_CREATED, validation.data as QaAnswerCreatedEvent, options);
+      } else {
+        throw new Error(`Unsupported learning outbox topic: ${event.topic}`);
+      }
+
+      await prisma.outboxEvent.update({
+        where: { id: event.id },
+        data: {
+          status: 'PUBLISHED',
+          publishedAt: new Date(),
+          lastError: null,
+        },
+      });
+      logger.info({ event: 'outbox.published', outboxId: event.id, topic: event.topic }, 'Learning outbox event published');
     } catch {
-      // Producer co the dang fail connect khi service shutdown.
+      if (publishAttempted) await resetProducerAfterPublishFailure();
+      const nextRetryCount = event.retryCount + 1;
+      const retryLimitReached = nextRetryCount >= MAX_ATTEMPTS;
+      await prisma.outboxEvent.update({
+        where: { id: event.id },
+        data: {
+          status: retryLimitReached ? 'FAILED' : 'PENDING',
+          retryCount: nextRetryCount,
+          nextAttemptAt: getNextAttemptAt(nextRetryCount),
+          lastError: 'OUTBOX_PUBLISH_FAILED',
+        },
+      });
+      logger.error({ errorCode: 'OUTBOX_PUBLISH_FAILED', event: 'outbox.publish_failed', outboxId: event.id, topic: event.topic }, 'Learning outbox publish failed');
+      if (publishAttempted) return;
     }
   }
 }
 
+function runOutboxBatch(prisma: PrismaService): Promise<void> {
+  if (stopping) return Promise.resolve();
+  if (running) return running;
+  const active = Promise.resolve().then(() => publishOutboxBatch(prisma)).finally(() => {
+    if (running === active) running = null;
+  });
+  running = active;
+  return active;
+}
+
+export function startLearningOutboxWorker(prisma: PrismaService): Promise<void> {
+  if (stopping) return Promise.reject(new Error('LEARNING_OUTBOX_STOPPING'));
+  if (startPromise) return startPromise;
+
+  const starting = (async () => {
+    const leaseExpiredAt = new Date(Date.now() - CLAIM_LEASE_MS);
+    await prisma.outboxEvent.updateMany({
+      where: { status: 'PROCESSING', updatedAt: { lte: leaseExpiredAt } },
+      data: { status: 'PENDING' },
+    });
+    if (stopping) return;
+    await runOutboxBatch(prisma);
+    if (stopping) return;
+
+    outboxTimer = setInterval(() => {
+      runOutboxBatch(prisma).catch(() =>
+        logger.error({ errorCode: 'OUTBOX_WORKER_TICK_FAILED', event: 'outbox.worker_tick_failed' }, 'Learning outbox worker tick failed'),
+      );
+    }, POLL_INTERVAL_MS);
+
+    logger.info({ intervalMs: POLL_INTERVAL_MS }, 'Learning outbox worker started');
+  })();
+  startPromise = starting.catch((error) => {
+    if (!stopping) startPromise = null;
+    throw error;
+  });
+  return startPromise;
+}
+
+export function stopLearningOutboxWorker(): Promise<void> {
+  if (stopPromise) return stopPromise;
+  stopping = true;
+  if (outboxTimer) {
+    clearInterval(outboxTimer);
+    outboxTimer = null;
+  }
+  const starting = startPromise;
+  stopPromise = (async () => {
+    let startFailed = false;
+    try {
+      await starting;
+    } catch {
+      startFailed = true;
+    }
+    let batchFailed = false;
+    try {
+      await running;
+    } catch {
+      batchFailed = true;
+    }
+
+    let producerFailed = false;
+    if (producerPromise) {
+      const pendingProducer = producerPromise;
+      try {
+        const activeProducer = await pendingProducer;
+        await activeProducer.disconnect();
+        if (producer === activeProducer) producer = null;
+        if (producerPromise === pendingProducer) producerPromise = null;
+      } catch {
+        producerFailed = true;
+      }
+    }
+    if (startFailed || batchFailed || producerFailed) throw new Error('LEARNING_OUTBOX_SHUTDOWN_FAILED');
+  })();
+  return stopPromise;
+}
+
 export async function requeueLearningOutbox(
+  prisma: PrismaService,
   outboxId: string,
   actorId: string,
   reason: string,
