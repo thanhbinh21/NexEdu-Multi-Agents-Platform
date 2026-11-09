@@ -147,6 +147,7 @@ Chạy check liên quan hẹp nhất trước; chỉ mở rộng khi risk hoặc
 - Service không đọc database của service khác. Mỗi service sở hữu Prisma schema và migration.
 - Kafka consumer phải idempotent. Payment-critical event dùng transactional outbox, retry và DLQ khi phù hợp.
 - API response giữ ApiResponse<T>: success, code, message, data và trace_id.
+- Backend refactor rules, owner map và feature disposition: [Backend Architecture Standards](docs/architecture/BACKEND-ARCHITECTURE-STANDARDS.md), [Service Ownership](docs/architecture/SERVICE-OWNERSHIP.md), [Feature Disposition Register](docs/architecture/FEATURE-DISPOSITION-REGISTER.md). Chúng chỉ áp dụng trong scope refactor đã được authorize và không thay authority sản phẩm của Master Plan/ADR.
 
 ## Secrets và Git
 
