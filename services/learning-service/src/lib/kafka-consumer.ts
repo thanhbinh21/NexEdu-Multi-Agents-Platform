@@ -24,7 +24,7 @@ import {
 import { createHash } from 'node:crypto';
 import { parseCreatorContentDocument } from '@lms/types';
 import { logger } from '@lms/logger';
-import prisma from './prisma.js';
+import type { PrismaService } from '../prisma/prisma.service.js';
 import { enqueueEnrollmentCreatedOutbox } from './outbox.js';
 import { getCourseVersionById } from './course-client.js';
 import { Prisma } from '../generated/prisma/index.js';
@@ -46,6 +46,20 @@ const CREATOR_PATH_GRANT_TRANSACTION_TIMEOUT_MS = 15_000;
 let consumer: Consumer | null = null;
 let producer: Producer | null = null;
 let startPromise: Promise<void> | null = null;
+let stopPromise: Promise<void> | null = null;
+let stopping = false;
+const activeHandlers = new Set<Promise<unknown>>();
+
+function runConsumerHandler<T>(handler: () => Promise<T>): Promise<T> {
+  if (stopping) return Promise.reject(new Error('LEARNING_KAFKA_CONSUMER_STOPPING'));
+  const active = Promise.resolve().then(handler).finally(() => activeHandlers.delete(active));
+  activeHandlers.add(active);
+  return active;
+}
+
+async function drainConsumerHandlers(): Promise<void> {
+  while (activeHandlers.size) await Promise.allSettled([...activeHandlers]);
+}
 
 export type PaymentOrderCompletedHandlingResult =
   | 'ENROLLMENT_CREATED'
@@ -86,7 +100,7 @@ export class InvalidPaymentOrderRefundedEventError extends Error {
   }
 }
 
-async function findExistingEnrollment(orderId: string, userId: string, courseId: string) {
+async function findExistingEnrollment(prisma: PrismaService, orderId: string, userId: string, courseId: string) {
   return prisma.enrollment.findFirst({
     where: {
       OR: [
@@ -111,6 +125,7 @@ async function upsertLegacyOrderSource(tx: Prisma.TransactionClient, input: {
 }
 
 export async function handlePaymentOrderCompletedEvent(
+  prisma: PrismaService,
   event: Pick<KafkaEventEnvelope<PaymentOrderCompletedEvent>, 'data' | 'event_id' | 'trace_id'>,
 ): Promise<PaymentOrderCompletedHandlingResult> {
   const validated = validateKafkaEvent(
@@ -127,7 +142,7 @@ export async function handlePaymentOrderCompletedEvent(
     '[learning-service] Consuming payment.order.completed',
   );
 
-  const existing = await findExistingEnrollment(order_id, user_id, course_id);
+  const existing = await findExistingEnrollment(prisma, order_id, user_id, course_id);
   if (existing) {
     if (existing.userId !== user_id || existing.courseId !== course_id) {
       throw new InvalidPaymentOrderCompletedEventError();
@@ -166,7 +181,7 @@ export async function handlePaymentOrderCompletedEvent(
         { enrollmentId: enrollment.id, orderId: order_id, userId: user_id, courseId: course_id, outboxId: outbox.id },
         'Enrollment reactivated after a new paid order',
       );
-      await new CompletionService(prisma as never).reconcileEnrollment(enrollment.id, event.trace_id);
+      await new CompletionService(prisma).reconcileEnrollment(enrollment.id, event.trace_id);
       return 'ENROLLMENT_REACTIVATED';
     }
     if (existing.orderId === order_id && !existing.revokedAt) {
@@ -176,7 +191,7 @@ export async function handlePaymentOrderCompletedEvent(
         grantedAt: paid_at ? new Date(paid_at) : new Date(),
       }));
       // A retry may follow committed reactivation even when the first reconciliation failed.
-      await new CompletionService(prisma as never).reconcileEnrollment(existing.id, event.trace_id);
+      await new CompletionService(prisma).reconcileEnrollment(existing.id, event.trace_id);
     } else if (!existing.revokedAt) {
       await prisma.$transaction((tx) => upsertLegacyOrderSource(tx, {
         enrollmentId: existing.id, orderId: order_id, courseId: course_id, courseVersionId: course_version_id,
@@ -241,7 +256,7 @@ export async function handlePaymentOrderCompletedEvent(
   } catch (err) {
     // Consumer co the nhan cung event song song; unique constraint la lop idempotency cuoi.
     if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
-      const existingAfterRace = await findExistingEnrollment(order_id, user_id, course_id);
+      const existingAfterRace = await findExistingEnrollment(prisma, order_id, user_id, course_id);
       if (existingAfterRace) {
         logger.info(
           { enrollmentId: existingAfterRace.id, orderId: order_id, userId: user_id, courseId: course_id },
@@ -255,6 +270,7 @@ export async function handlePaymentOrderCompletedEvent(
 }
 
 export async function handlePaymentOrderRefundedEvent(
+  prisma: PrismaService,
   event: Pick<KafkaEventEnvelope<PaymentOrderRefundedEvent>, 'data' | 'event_id' | 'trace_id'>,
 ): Promise<PaymentOrderRefundedHandlingResult> {
   const validated = validateKafkaEvent(
@@ -339,6 +355,7 @@ function pathOrderRequestHash(event: CreatorPathOrderCompletedEvent): string {
 }
 
 export async function handleCreatorPathOrderCompletedEvent(
+  prisma: PrismaService,
   event: Pick<KafkaEventEnvelope<CreatorPathOrderCompletedEvent>, 'data' | 'event_id' | 'trace_id'>,
 ): Promise<void> {
   const validated = validateKafkaEvent(CreatorPathOrderCompletedSchema, event.data, TOPICS.CREATOR_PATH_ORDER_COMPLETED, logger);
@@ -451,6 +468,7 @@ export async function handleCreatorPathOrderCompletedEvent(
 }
 
 export async function handleCreatorPathOrderRefundedEvent(
+  prisma: PrismaService,
   event: Pick<KafkaEventEnvelope<CreatorPathOrderRefundedEvent>, 'data' | 'event_id' | 'trace_id'>,
 ): Promise<void> {
   const validated = validateKafkaEvent(CreatorPathOrderRefundedSchema, event.data, TOPICS.CREATOR_PATH_ORDER_REFUNDED, logger);
@@ -485,16 +503,20 @@ export async function handleCreatorPathOrderRefundedEvent(
   });
 }
 
-export function startKafkaConsumers(): Promise<void> {
+export function startKafkaConsumers(prisma: PrismaService): Promise<void> {
+  if (stopping) return Promise.reject(new Error('LEARNING_KAFKA_CONSUMER_STOPPING'));
   if (startPromise) return startPromise;
   startPromise = (async () => {
     let nextProducer: Producer | null = null;
     let nextConsumer: Consumer | null = null;
     try {
       nextProducer = await createProducer();
+      producer = nextProducer;
+      if (stopping) return;
       nextConsumer = await createConsumer(HANDLER_GROUP);
       producer = nextProducer;
       consumer = nextConsumer;
+      if (stopping) return;
 
       const completedTopics: KafkaTopic[] = [
         TOPICS.PAYMENT_ORDER_COMPLETED,
@@ -529,8 +551,8 @@ export function startKafkaConsumers(): Promise<void> {
             schema: topic.startsWith('payment.creator-path.order.completed') ? CreatorPathOrderCompletedSchema : PaymentOrderCompletedSchema,
             retry: topic.startsWith('payment.creator-path.order.completed') ? CREATOR_PATH_ORDER_COMPLETED_RETRY : PAYMENT_ORDER_COMPLETED_RETRY,
             handler: topic.startsWith('payment.creator-path.order.completed')
-              ? async (event: KafkaEventEnvelope<CreatorPathOrderCompletedEvent>) => { await handleCreatorPathOrderCompletedEvent(event); }
-              : async (event: KafkaEventEnvelope<PaymentOrderCompletedEvent>) => { await handlePaymentOrderCompletedEvent(event); },
+              ? async (event: KafkaEventEnvelope<CreatorPathOrderCompletedEvent>) => { await runConsumerHandler(() => handleCreatorPathOrderCompletedEvent(prisma, event)); }
+              : async (event: KafkaEventEnvelope<PaymentOrderCompletedEvent>) => { await runConsumerHandler(() => handlePaymentOrderCompletedEvent(prisma, event)); },
             onError: () => logger.error({ errorCode: 'KAFKA_CONSUMER_HANDLER_FAILED', topic }, '[learning-service] Consumer handler failed'),
           })),
           ...refundedTopics.map((topic) => ({
@@ -539,8 +561,8 @@ export function startKafkaConsumers(): Promise<void> {
             schema: topic.startsWith('payment.creator-path.order.refunded') ? CreatorPathOrderRefundedSchema : PaymentOrderRefundedSchema,
             retry: topic.startsWith('payment.creator-path.order.refunded') ? CREATOR_PATH_ORDER_REFUNDED_RETRY : PAYMENT_ORDER_REFUNDED_RETRY,
             handler: topic.startsWith('payment.creator-path.order.refunded')
-              ? async (event: KafkaEventEnvelope<CreatorPathOrderRefundedEvent>) => { await handleCreatorPathOrderRefundedEvent(event); }
-              : async (event: KafkaEventEnvelope<PaymentOrderRefundedEvent>) => { await handlePaymentOrderRefundedEvent(event); },
+              ? async (event: KafkaEventEnvelope<CreatorPathOrderRefundedEvent>) => { await runConsumerHandler(() => handleCreatorPathOrderRefundedEvent(prisma, event)); }
+              : async (event: KafkaEventEnvelope<PaymentOrderRefundedEvent>) => { await runConsumerHandler(() => handlePaymentOrderRefundedEvent(prisma, event)); },
             onError: () => logger.error({ errorCode: 'KAFKA_CONSUMER_HANDLER_FAILED', topic }, '[learning-service] Refund consumer failed'),
           })),
         ],
@@ -548,23 +570,77 @@ export function startKafkaConsumers(): Promise<void> {
       });
       logger.info({ topics: [...completedTopics, ...refundedTopics] }, '[learning-service] Kafka consumers running');
     } catch (err) {
-      await nextConsumer?.disconnect().catch(() => undefined);
-      await nextProducer?.disconnect().catch(() => undefined);
-      consumer = null;
-      producer = null;
-      startPromise = null;
-      throw err;
+      let cleanupFailed = false;
+      let consumerQuiesced = !nextConsumer;
+      if (nextConsumer) {
+        try {
+          await nextConsumer.disconnect();
+          if (consumer === nextConsumer) consumer = null;
+          consumerQuiesced = true;
+        } catch {
+          consumer = nextConsumer;
+          cleanupFailed = true;
+        }
+      }
+      await drainConsumerHandlers();
+      if (nextProducer && consumerQuiesced) {
+        try {
+          await nextProducer.disconnect();
+          if (producer === nextProducer) producer = null;
+        } catch {
+          producer = nextProducer;
+          cleanupFailed = true;
+        }
+      } else if (nextProducer) {
+        producer = nextProducer;
+      }
+      if (cleanupFailed) stopping = true;
+      else if (!stopping) startPromise = null;
+      throw cleanupFailed ? new Error('KAFKA_START_CLEANUP_FAILED') : err;
     }
   })();
   return startPromise;
 }
 
-export async function stopKafkaConsumers(): Promise<void> {
-  const activeConsumer = consumer;
-  const activeProducer = producer;
-  consumer = null;
-  producer = null;
-  startPromise = null;
-  await activeConsumer?.disconnect().catch(() => undefined);
-  await activeProducer?.disconnect().catch(() => undefined);
+export function stopKafkaConsumers(): Promise<void> {
+  if (stopPromise) return stopPromise;
+  stopping = true;
+  const starting = startPromise;
+  stopPromise = (async () => {
+    let startFailed = false;
+    try {
+      await starting;
+    } catch {
+      startFailed = true;
+    }
+
+    let consumerFailed = false;
+    let consumerQuiesced = !consumer;
+    if (consumer) {
+      const activeConsumer = consumer;
+      try {
+        await activeConsumer.disconnect();
+        if (consumer === activeConsumer) consumer = null;
+        consumerQuiesced = true;
+      } catch {
+        consumerFailed = true;
+      }
+    }
+    await drainConsumerHandlers();
+
+    let producerFailed = false;
+    if (producer && consumerQuiesced) {
+      const activeProducer = producer;
+      try {
+        await activeProducer.disconnect();
+        if (producer === activeProducer) producer = null;
+      } catch {
+        producerFailed = true;
+      }
+    }
+    if (startFailed || consumerFailed || activeHandlers.size || producerFailed) {
+      throw new Error('KAFKA_CONSUMER_SHUTDOWN_FAILED');
+    }
+  })();
+  return stopPromise;
 }

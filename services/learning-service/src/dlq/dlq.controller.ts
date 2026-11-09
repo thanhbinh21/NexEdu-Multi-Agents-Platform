@@ -385,18 +385,18 @@ export class DlqController {
           logger.info({ eventId: id, consumerId: event.consumerId, topic: event.topic, traceId }, 'Admin retry handling payment.order.completed');
           const envelope = parseEnvelope<PaymentOrderCompletedEvent>(event.payload);
           if (envelope.event_type !== event.topic) throw new InvalidPaymentOrderCompletedEventError();
-          result = await handlePaymentOrderCompletedEvent(envelope);
+          result = await handlePaymentOrderCompletedEvent(this.prisma, envelope);
         } else if (event.topic === TOPICS.CREATOR_PATH_ORDER_COMPLETED) {
           logger.info({ eventId: id, consumerId: event.consumerId, topic: event.topic, traceId }, 'Admin retry handling creator path order completion');
           const envelope = parseEnvelope<CreatorPathOrderCompletedEvent>(event.payload, InvalidCreatorPathOrderCompletedEventError);
           const data = CreatorPathOrderCompletedSchema.safeParse(envelope.data);
           if (envelope.event_type !== event.topic || !data.success) throw new InvalidCreatorPathOrderCompletedEventError();
-          result = await handleCreatorPathOrderCompletedEvent({ data: data.data, event_id: envelope.event_id, trace_id: envelope.trace_id });
+          result = await handleCreatorPathOrderCompletedEvent(this.prisma, { data: data.data, event_id: envelope.event_id, trace_id: envelope.trace_id });
         } else {
           logger.info({ eventId: id, consumerId: event.consumerId, topic: event.topic, traceId }, 'Admin retry handling payment.order.refunded');
           const envelope = parseEnvelope<PaymentOrderRefundedEvent>(event.payload, InvalidPaymentOrderRefundedEventError);
           if (envelope.event_type !== event.topic) throw new InvalidPaymentOrderRefundedEventError();
-          result = await handlePaymentOrderRefundedEvent(envelope);
+          result = await handlePaymentOrderRefundedEvent(this.prisma, envelope);
         }
       } catch (error) {
         const failureReason = error instanceof ConsumerOwnerReplayError && error.statusCode === 503
@@ -600,7 +600,7 @@ export class DlqController {
       : '';
     if (!actorId || reason.length < 10 || reason.length > 500) return res.status(400).json({ success: false, code: 400, message: 'Nhập lý do khôi phục từ 10 đến 500 ký tự.', data: null, trace_id: traceId });
     try {
-      const result = await requeueLearningOutbox(req.params.id, actorId, reason);
+      const result = await requeueLearningOutbox(this.prisma, req.params.id, actorId, reason);
       await this.prisma.supportActionAudit.create({
         data: {
           actorId,
