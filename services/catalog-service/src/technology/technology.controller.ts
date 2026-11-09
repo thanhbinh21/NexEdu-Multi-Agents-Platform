@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { Controller, Get, Param, Patch, Post, Put, Req, Res, UseGuards } from '@nestjs/common';
+import { Controller, Get, OnModuleDestroy, Param, Patch, Post, Put, Req, Res, UseGuards } from '@nestjs/common';
 import { z } from 'zod';
 import type { Request, Response } from '../common/http.js';
 import type { ApiResponse } from '@lms/types';
@@ -193,10 +193,14 @@ function present(record: OpportunityRecord, includeOperations = false) {
 }
 
 @Controller('api/technology-opportunities')
-export class TechnologyController {
+export class TechnologyController implements OnModuleDestroy {
   private readonly feedCache = new TechnologyFeedCache<PublicFeedValue>(getCacheClient());
 
   constructor(private readonly prisma: PrismaService, private readonly ingestion: TechnologyIngestionService) {}
+
+  async onModuleDestroy(): Promise<void> {
+    await this.feedCache.close();
+  }
 
   @Get()
   async list(@Req() req: Request, @Res() res: Response) {

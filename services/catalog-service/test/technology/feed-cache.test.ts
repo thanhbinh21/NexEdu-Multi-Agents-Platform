@@ -2,6 +2,33 @@ import { describe, expect, it, vi } from 'vitest';
 import { TechnologyFeedCache, type TechnologyFeedCacheStore } from '../../src/technology/technology-feed-cache.js';
 
 describe('TechnologyFeedCache', () => {
+  it('drains active stale refreshes and suppresses new ones after close starts', async () => {
+    const cache = new TechnologyFeedCache<{ items: string[] }>();
+    const key = 'feed:v1:latest';
+    const nextKey = 'feed:v1:recommended';
+    const start = new Date('2026-10-07T00:00:00.000Z');
+    await cache.get(key, async () => ({ items: ['old'] }), start);
+    await cache.get(nextKey, async () => ({ items: ['old-next'] }), start);
+    let finishRefresh!: (value: { items: string[] }) => void;
+    const refresh = vi.fn(() => new Promise<{ items: string[] }>((resolve) => { finishRefresh = resolve; }));
+
+    const stale = await cache.get(key, refresh, new Date(start.getTime() + 16 * 60_000));
+    let closed = false;
+    const close = cache.close().then(() => { closed = true; });
+    const nextRefresh = vi.fn().mockResolvedValue({ items: ['too-late'] });
+    const staleDuringClose = await cache.get(nextKey, nextRefresh, new Date(start.getTime() + 17 * 60_000));
+
+    expect(stale).toMatchObject({ value: { items: ['old'] }, stale: true });
+    expect(refresh).toHaveBeenCalledOnce();
+    expect(closed).toBe(false);
+    expect(staleDuringClose).toMatchObject({ value: { items: ['old-next'] }, stale: true });
+    expect(nextRefresh).not.toHaveBeenCalled();
+
+    finishRefresh({ items: ['new'] });
+    await close;
+    expect(closed).toBe(true);
+  });
+
   it('serves a fresh cached projection without querying the database again', async () => {
     const cache = new TechnologyFeedCache<{ items: string[] }>();
     const firstLoad = vi.fn().mockResolvedValue({ items: ['one'] });

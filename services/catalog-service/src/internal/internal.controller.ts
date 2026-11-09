@@ -125,16 +125,16 @@ export class InternalController {
     const traceId = (req.headers['x-trace-id'] as string) || '';
     const body = req.body as { consumerId?: unknown; topic?: unknown; event?: unknown };
     if (body?.consumerId !== 'course-service.enrollment-count' || body.topic !== 'learning.enrollment.created') {
-      const response: ApiResponse<null> = { success: false, code: 400, message: 'Unsupported Course Service DLQ owner or topic', data: null, trace_id: traceId };
+      const response: ApiResponse<null> = { success: false, code: 400, message: 'Yêu cầu phát lại sự kiện chưa hợp lệ. Vui lòng kiểm tra thông tin yêu cầu và thử lại.', data: null, trace_id: traceId };
       return res.status(400).json(response);
     }
     try {
-      await replayEnrollmentCreatedEvent(body.event);
-      const response: ApiResponse<{ replayed: true }> = { success: true, code: 200, message: 'Course enrollment event replayed', data: { replayed: true }, trace_id: traceId };
+      await replayEnrollmentCreatedEvent(this.prisma, body.event);
+      const response: ApiResponse<{ replayed: true }> = { success: true, code: 200, message: 'Đã phát lại sự kiện thành công.', data: { replayed: true }, trace_id: traceId };
       return res.status(200).json(response);
-    } catch (error) {
-      logger.error({ error, traceId, topic: body.topic }, 'Internal Course Service DLQ replay failed');
-      const response: ApiResponse<null> = { success: false, code: 500, message: 'Course Service DLQ replay failed', data: null, trace_id: traceId };
+    } catch {
+      logger.error({ errorCode: 'CATALOG_DLQ_REPLAY_FAILED', traceId, topic: body.topic }, 'Internal Course Service DLQ replay failed');
+      const response: ApiResponse<null> = { success: false, code: 500, message: 'Không thể phát lại sự kiện lúc này. Vui lòng thử lại sau.', data: null, trace_id: traceId };
       return res.status(500).json(response);
     }
   }

@@ -29,6 +29,14 @@ describe('TechnologyController', () => {
     controller = new TechnologyController(prisma, { refresh: vi.fn() } as any);
   });
 
+  it('closes the public feed cache during module destruction', async () => {
+    const close = vi.spyOn((controller as any).feedCache, 'close').mockResolvedValue(undefined);
+
+    await controller.onModuleDestroy();
+
+    expect(close).toHaveBeenCalledOnce();
+  });
+
   it('creates a draft without making it public', async () => {
     prisma.technologyOpportunity.create.mockResolvedValue({ ...payload, id: 'opportunity-1', status: 'DRAFT', ownerId: 'creator-1' });
     const res = response();

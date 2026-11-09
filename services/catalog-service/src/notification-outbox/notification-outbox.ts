@@ -54,7 +54,8 @@ export async function enqueueCourseNotificationIntent(
 }
 
 let timer: NodeJS.Timeout | null = null;
-let running = false;
+let running: Promise<void> | null = null;
+let stopping = false;
 
 function nextAttemptAt(attemptCount: number): Date {
   const delayMs = Math.min(300_000, 5_000 * Math.max(1, 2 ** Math.min(attemptCount, 6)));
@@ -97,8 +98,6 @@ async function deliverToAdmin(
 }
 
 async function deliverBatch(prisma: PrismaClient): Promise<void> {
-  if (running) return;
-  running = true;
   try {
     const expiredLease = new Date(Date.now() - CLAIM_LEASE_MS);
     await prisma.notificationOutbox.updateMany({
@@ -138,19 +137,26 @@ async function deliverBatch(prisma: PrismaClient): Promise<void> {
     }
   } catch (error) {
     logger.warn({ errorCode: deliveryErrorCode(error) }, 'Course notification outbox tick failed');
-  } finally {
-    running = false;
   }
 }
 
-export function startCourseNotificationOutboxWorker(prisma: PrismaClient): void {
-  if (timer || process.env.NOTIFICATION_OUTBOX_ENABLED === 'false') return;
-  void deliverBatch(prisma);
-  timer = setInterval(() => { void deliverBatch(prisma); }, POLL_INTERVAL_MS);
+function runDeliveryBatch(prisma: PrismaClient): Promise<void> {
+  if (stopping) return Promise.resolve();
+  if (running) return running;
+  const active = Promise.resolve().then(() => deliverBatch(prisma));
+  running = active.finally(() => { running = null; });
+  return running;
 }
 
-export function stopCourseNotificationOutboxWorker(): void {
-  if (!timer) return;
-  clearInterval(timer);
+export function startCourseNotificationOutboxWorker(prisma: PrismaClient): void {
+  if (timer || stopping || process.env.NOTIFICATION_OUTBOX_ENABLED === 'false') return;
+  void runDeliveryBatch(prisma);
+  timer = setInterval(() => { void runDeliveryBatch(prisma); }, POLL_INTERVAL_MS);
+}
+
+export async function stopCourseNotificationOutboxWorker(): Promise<void> {
+  stopping = true;
+  if (timer) clearInterval(timer);
   timer = null;
+  await running;
 }

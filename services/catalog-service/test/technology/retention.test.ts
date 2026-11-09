@@ -53,6 +53,53 @@ describe('TechnologyRetentionService', () => {
     }
   });
 
+  it('drains an active scheduled cleanup before module destruction', async () => {
+    let finishCleanup!: () => void;
+    const cleanup = vi.spyOn(service, 'cleanup').mockReturnValue(new Promise((resolve) => {
+      finishCleanup = () => resolve({
+        wouldArchiveEvents: 0,
+        wouldArchiveStaleRepos: 0,
+        archivedEvents: 0,
+        archivedStaleRepos: 0,
+        totalWouldArchive: 0,
+        totalArchived: 0,
+        dryRun: true,
+        applied: false,
+      });
+    }));
+    const scheduled = service.scheduledCleanup();
+    let destroyed = false;
+    const destroy = service.onModuleDestroy().then(() => { destroyed = true; });
+
+    await Promise.resolve();
+    expect(cleanup).toHaveBeenCalledOnce();
+    expect(destroyed).toBe(false);
+
+    finishCleanup();
+    await Promise.all([scheduled, destroy]);
+    await service.scheduledCleanup();
+
+    expect(destroyed).toBe(true);
+    expect(cleanup).toHaveBeenCalledOnce();
+  });
+
+  it('logs stable diagnostics when scheduled cleanup fails', async () => {
+    const warn = vi.spyOn((service as any).logger, 'warn').mockImplementation(() => undefined);
+    vi.spyOn(service, 'cleanup').mockRejectedValue(new Error('raw database details'));
+
+    try {
+      await service.scheduledCleanup();
+
+      expect(warn).toHaveBeenCalledWith(
+        expect.objectContaining({ errorCode: 'TECHNOLOGY_RETENTION_FAILED', traceId: expect.any(String) }),
+        'Scheduled technology retention assessment failed',
+      );
+      expect(JSON.stringify(warn.mock.calls)).not.toContain('raw database details');
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it('archives bounded batches as reference-preserving tombstones when the gate is enabled', async () => {
     const previous = process.env.TECH_RADAR_RETENTION_MUTATION_ENABLED;
     process.env.TECH_RADAR_RETENTION_MUTATION_ENABLED = 'true';

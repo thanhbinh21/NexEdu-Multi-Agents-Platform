@@ -1,5 +1,6 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
+import { randomUUID } from 'node:crypto';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { TECHNOLOGY_ADMISSION_DAYS, TECHNOLOGY_REPOSITORY_RECENCY_DAYS } from './feed-policy.js';
 
@@ -20,20 +21,29 @@ export interface CleanupResult {
 }
 
 @Injectable()
-export class TechnologyRetentionService {
+export class TechnologyRetentionService implements OnModuleDestroy {
   private readonly logger = new Logger(TechnologyRetentionService.name);
+  private readonly scheduledCleanups = new Set<Promise<void>>();
+  private stopping = false;
 
   constructor(private readonly prisma: PrismaService) {}
 
+  async onModuleDestroy(): Promise<void> {
+    this.stopping = true;
+    await Promise.allSettled(this.scheduledCleanups);
+  }
+
   @Cron(CronExpression.EVERY_DAY_AT_MIDNIGHT)
-  async scheduledCleanup(): Promise<void> {
+  scheduledCleanup(): Promise<void> {
+    if (this.stopping) return Promise.resolve();
     const mutationEnabled = process.env.TECH_RADAR_RETENTION_MUTATION_ENABLED === 'true';
-    try {
-      const result = await this.cleanup({ dryRun: !mutationEnabled });
-      this.logger.log(`Technology retention assessment completed: ${JSON.stringify(result)}`);
-    } catch (error) {
-      this.logger.warn(`Scheduled technology retention assessment failed: ${error instanceof Error ? error.message : 'unknown error'}`);
-    }
+    const cleanup = this.cleanup({ dryRun: !mutationEnabled })
+      .then((result) => this.logger.log(`Technology retention assessment completed: ${JSON.stringify(result)}`))
+      .catch(() => {
+        this.logger.warn({ errorCode: 'TECHNOLOGY_RETENTION_FAILED', traceId: randomUUID() }, 'Scheduled technology retention assessment failed');
+      });
+    this.scheduledCleanups.add(cleanup);
+    return cleanup.finally(() => this.scheduledCleanups.delete(cleanup));
   }
 
   async cleanup(options: { dryRun?: boolean; now?: Date } = {}): Promise<CleanupResult> {

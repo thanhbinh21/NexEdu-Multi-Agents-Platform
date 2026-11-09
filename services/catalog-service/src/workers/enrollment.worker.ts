@@ -1,8 +1,12 @@
 import '../lib/load-env.js';
+import 'reflect-metadata';
+import { randomUUID } from 'node:crypto';
+import { NestFactory } from '@nestjs/core';
 import { logger } from '@lms/logger';
 import { disconnectProducer } from '../lib/kafka-producer.js';
 import { startKafkaConsumers, stopKafkaConsumers } from '../lib/kafka-consumer.js';
-import prisma from '../lib/prisma.js';
+import { PrismaModule } from '../prisma/prisma.module.js';
+import { PrismaService } from '../prisma/prisma.service.js';
 
 /**
  * Dedicated process: learning.enrollment.created → enrollmentCount / enrollmentSignal.
@@ -11,55 +15,93 @@ import prisma from '../lib/prisma.js';
  */
 async function bootstrap(): Promise<void> {
   if (!process.env.KAFKA_BROKER) {
-    logger.error('[course-enrollment-worker] KAFKA_BROKER is required');
+    logger.error({ errorCode: 'CATALOG_KAFKA_BROKER_REQUIRED', traceId: randomUUID() }, 'Catalog enrollment worker cannot start');
     process.exit(1);
+    return;
   }
 
-  await prisma.$connect();
-  logger.info('[course-enrollment-worker] Database connected');
+  const app = await NestFactory.createApplicationContext(PrismaModule, { logger: false });
+  const prisma = app.get(PrismaService);
+  try {
+    await prisma.$connect();
+  } catch (error) {
+    try {
+      await app.close();
+    } catch {
+      logger.error({ errorCode: 'CATALOG_WORKER_STARTUP_CLEANUP_FAILED', traceId: randomUUID() }, 'Catalog enrollment worker startup cleanup failed');
+    }
+    throw error;
+  }
+  logger.info('Catalog enrollment worker database connected');
 
+  let stopping = false;
+  let retryTimer: NodeJS.Timeout | null = null;
+  let shutdownPromise: Promise<void> | null = null;
   const startWithRetry = (): void => {
-    startKafkaConsumers().catch((err) => {
-      logger.error({ err }, '[course-enrollment-worker] start failed — retry in 10s');
-      setTimeout(startWithRetry, 10_000);
+    if (stopping) return;
+    void startKafkaConsumers(prisma).catch((error: unknown) => {
+      logger.error({ errorCode: 'CATALOG_KAFKA_START_FAILED', traceId: randomUUID() }, 'Catalog enrollment consumer start failed');
+      if (!stopping && !(error instanceof Error && error.message === 'KAFKA_START_CLEANUP_FAILED')) {
+        retryTimer = setTimeout(() => {
+          retryTimer = null;
+          startWithRetry();
+        }, 10_000);
+      }
     });
   };
   startWithRetry();
-  logger.info('[course-enrollment-worker] Running');
+  logger.info('Catalog enrollment worker is running');
 
-  const shutdown = async (signal: string) => {
-    logger.info({ signal }, '[course-enrollment-worker] Shutting down');
-    const forceExit = setTimeout(() => process.exit(1), 10_000);
-    try {
-      await stopKafkaConsumers();
-      await disconnectProducer();
-      await prisma.$disconnect();
+  const shutdown = (signal: string): Promise<void> => {
+    if (shutdownPromise) return shutdownPromise;
+    shutdownPromise = (async () => {
+      stopping = true;
+      logger.info({ signal }, 'Catalog enrollment worker is shutting down');
+      const forceExit = setTimeout(() => process.exit(1), 10_000);
+      if (retryTimer) clearTimeout(retryTimer);
+      retryTimer = null;
+      const failedSteps: string[] = [];
+      try {
+        await stopKafkaConsumers();
+      } catch {
+        failedSteps.push('KAFKA_DRAIN_FAILED');
+      }
+      try {
+        await disconnectProducer();
+      } catch {
+        failedSteps.push('KAFKA_PRODUCER_CLOSE_FAILED');
+      }
+      try {
+        // PrismaService owns disconnect when the Nest context closes.
+        await app.close();
+      } catch {
+        failedSteps.push('NEST_APP_CLOSE_FAILED');
+      }
       clearTimeout(forceExit);
+      if (failedSteps.length) {
+        logger.error({ errorCode: 'CATALOG_WORKER_SHUTDOWN_FAILED', traceId: randomUUID(), failedSteps }, 'Catalog enrollment worker shutdown failed');
+        process.exit(1);
+        return;
+      }
+      logger.info('Catalog enrollment worker closed');
       process.exit(0);
-    } catch (err) {
-      logger.error({ err }, '[course-enrollment-worker] Shutdown failed');
-      clearTimeout(forceExit);
-      process.exit(1);
-    }
+    })();
+    return shutdownPromise;
   };
 
-  process.on('SIGTERM', () => {
-    void shutdown('SIGTERM');
-  });
-  process.on('SIGINT', () => {
-    void shutdown('SIGINT');
-  });
-  process.on('uncaughtException', (err) => {
-    logger.fatal(err, '[course-enrollment-worker] uncaughtException');
+  process.once('SIGTERM', () => { void shutdown('SIGTERM'); });
+  process.once('SIGINT', () => { void shutdown('SIGINT'); });
+  process.on('uncaughtException', () => {
+    logger.fatal({ errorCode: 'CATALOG_WORKER_UNCAUGHT_EXCEPTION', traceId: randomUUID() }, 'Catalog enrollment worker encountered an uncaught exception');
     process.exit(1);
   });
-  process.on('unhandledRejection', (err) => {
-    logger.fatal({ err }, '[course-enrollment-worker] unhandledRejection');
+  process.on('unhandledRejection', () => {
+    logger.fatal({ errorCode: 'CATALOG_WORKER_UNHANDLED_REJECTION', traceId: randomUUID() }, 'Catalog enrollment worker encountered an unhandled rejection');
     process.exit(1);
   });
 }
 
-void bootstrap().catch((err) => {
-  logger.error({ err }, '[course-enrollment-worker] Failed to start');
+void bootstrap().catch(() => {
+  logger.error({ errorCode: 'CATALOG_WORKER_STARTUP_FAILED', traceId: randomUUID() }, 'Catalog enrollment worker failed to start');
   process.exit(1);
 });

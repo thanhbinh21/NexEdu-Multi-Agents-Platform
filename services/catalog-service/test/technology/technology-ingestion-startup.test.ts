@@ -24,6 +24,29 @@ describe('TechnologyIngestionService startup', () => {
     expect(refresh).not.toHaveBeenCalled();
   });
 
+  it('drains an active scheduled refresh before module destruction', async () => {
+    vi.stubEnv('TECH_RADAR_ENABLED', 'true');
+    let finishRefresh!: () => void;
+    const service = new TechnologyIngestionService({ technologySource: { upsert: vi.fn() } } as never);
+    const refresh = vi.spyOn(service, 'refresh').mockReturnValue(new Promise((resolve) => {
+      finishRefresh = () => resolve({ sources: 1, items: 0, failedSources: [], skipped: false });
+    }));
+    const scheduled = service.scheduledRefresh();
+    let destroyed = false;
+    const destroy = service.onModuleDestroy().then(() => { destroyed = true; });
+
+    await Promise.resolve();
+    expect(refresh).toHaveBeenCalledOnce();
+    expect(destroyed).toBe(false);
+
+    finishRefresh();
+    await Promise.all([scheduled, destroy]);
+    await service.scheduledRefresh();
+
+    expect(destroyed).toBe(true);
+    expect(refresh).toHaveBeenCalledOnce();
+  });
+
   it('preserves operator-owned source settings while creating missing defaults', async () => {
     vi.stubEnv('TECH_RADAR_BOOTSTRAP_DEFAULTS', 'true');
     const operatorSource = {
