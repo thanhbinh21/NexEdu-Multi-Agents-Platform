@@ -81,7 +81,7 @@ export {
 export { RolesGuard as RoleGuard } from './guards/roles.guard';
 
 // Filters
-export { ApiExceptionFilter, HttpExceptionFilter } from './filters/api-exception.filter';
+export { ApiExceptionFilter, HttpExceptionFilter, isApiErrorResponse, safeHttpExceptionMessage } from './filters/api-exception.filter';
 
 // Middleware
 export { LoggingMiddleware } from './middleware/logging.middleware';

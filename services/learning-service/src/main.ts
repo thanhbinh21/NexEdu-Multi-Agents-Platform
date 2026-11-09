@@ -125,7 +125,7 @@ async function bootstrap(): Promise<void> {
   });
 }
 
-void bootstrap().catch((err) => {
-  process.stderr.write(`${JSON.stringify({ code: 'LEARNING_STARTUP_FAILED', phase: startupPhase, errorType: err instanceof Error ? err.name : 'unknown' })}\n`);
+void bootstrap().catch(() => {
+  process.stderr.write(`${JSON.stringify({ errorCode: 'LEARNING_STARTUP_FAILED', phase: startupPhase })}\n`);
   process.exit(1);
 });

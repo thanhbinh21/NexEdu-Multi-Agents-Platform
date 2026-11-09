@@ -55,8 +55,17 @@ async function bootstrap() {
 
   process.on('SIGTERM', () => { void shutdown('SIGTERM'); });
   process.on('SIGINT', () => { void shutdown('SIGINT'); });
-  process.on('uncaughtException', (err) => { logger.fatal(err, 'Uncaught exception'); process.exit(1); });
-  process.on('unhandledRejection', (err) => { logger.fatal(err, 'Unhandled rejection'); process.exit(1); });
+  process.on('uncaughtException', () => {
+    logger.fatal({ errorCode: 'AUTH_UNCAUGHT_EXCEPTION' }, 'Auth service stopped after an unexpected failure');
+    process.exit(1);
+  });
+  process.on('unhandledRejection', () => {
+    logger.fatal({ errorCode: 'AUTH_UNHANDLED_REJECTION' }, 'Auth service stopped after an unexpected asynchronous failure');
+    process.exit(1);
+  });
 }
 
-bootstrap(); // Reloaded for new .env settings
+void bootstrap().catch(() => {
+  logger.error({ errorCode: 'AUTH_STARTUP_FAILED' }, 'Auth service failed to start');
+  process.exit(1);
+});

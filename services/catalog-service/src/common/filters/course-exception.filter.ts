@@ -1,20 +1,9 @@
 import { ArgumentsHost, Catch, ExceptionFilter, HttpException, HttpStatus } from '@nestjs/common';
 import { HttpAdapterHost } from '@nestjs/core';
-import { logger } from '@lms/logger';
+import { isApiErrorResponse } from '@lms/nestjs-common';
+import { logger, safeLogTraceId } from '@lms/logger';
 import type { ApiResponse } from '@lms/types';
 import { readHeaderValue, type Request } from '../http.js';
-
-function hasApiResponseShape(value: unknown): value is ApiResponse<unknown> {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    'success' in value &&
-    'code' in value &&
-    'message' in value &&
-    'data' in value &&
-    'trace_id' in value
-  );
-}
 
 @Catch()
 export class CourseExceptionFilter implements ExceptionFilter {
@@ -25,12 +14,13 @@ export class CourseExceptionFilter implements ExceptionFilter {
     const req = ctx.getRequest<Request>();
     const res = ctx.getResponse<unknown>();
     const traceId = readHeaderValue(req.headers['x-trace-id']);
+    const logTraceId = safeLogTraceId(req.headers['x-trace-id']);
     const statusCode = exception instanceof HttpException
       ? exception.getStatus()
       : isPayloadTooLargeError(exception) ? HttpStatus.PAYLOAD_TOO_LARGE : 500;
 
     if (statusCode >= 500) {
-      logger.error({ traceId, statusCode, method: req.method }, 'REQUEST_FAILED');
+      logger.error({ errorCode: 'REQUEST_FAILED', ...(logTraceId ? { traceId: logTraceId } : {}), statusCode, method: req.method }, 'REQUEST_FAILED');
       const response: ApiResponse<null> = {
         success: false,
         code: statusCode,
@@ -46,7 +36,7 @@ export class CourseExceptionFilter implements ExceptionFilter {
       const status = exception.getStatus();
       const body = exception.getResponse();
 
-      if (hasApiResponseShape(body)) {
+      if (isApiErrorResponse(body, status)) {
         this.adapterHost.httpAdapter.reply(res, body, status);
         return;
       }
