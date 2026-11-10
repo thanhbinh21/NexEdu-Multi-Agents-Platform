@@ -54,7 +54,7 @@ export class AdminController {
   constructor(
     private readonly prisma: PrismaService,
     reviewService?: CreatorReviewService,
-    private readonly moderationService = new AdminModerationService(prisma),
+    private readonly moderationService: AdminModerationService = new AdminModerationService(prisma),
   ) {
     this.reviewService = reviewService ?? new CreatorReviewService(prisma);
   }

@@ -87,7 +87,7 @@ async function checkEnrollment(userId: string, courseId: string, courseVersionId
 export class LessonController {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly lessonService = new LessonService(prisma),
+    private readonly lessonService: LessonService = new LessonService(prisma),
   ) {}
 
   /** POST - Them bai hoc vao chuong */

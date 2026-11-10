@@ -51,7 +51,7 @@ async function creatorMutationBlock(req: Request, res: Response, traceId: string
 @Roles('creator', 'admin')
 @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
 export class ChapterController {
-  constructor(prisma: PrismaService, private readonly chapterService = new ChapterService(prisma)) {}
+  constructor(prisma: PrismaService, private readonly chapterService: ChapterService = new ChapterService(prisma)) {}
 
   // Controller methods
   /** POST /api/courses/:courseId/chapters - Them chuong vao khoa hoc */

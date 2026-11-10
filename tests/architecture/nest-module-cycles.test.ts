@@ -46,6 +46,27 @@ describe('Nest module cycle guard helpers', () => {
   });
 });
 
+describe('Catalog controller DI metadata', () => {
+  it('emits concrete service tokens for constructor defaults', () => {
+    const cases = [
+      ['course/course.controller.ts', ['CourseQueryService', 'CourseManagementService']],
+      ['admin/admin.controller.ts', ['AdminModerationService']],
+      ['curriculum/api/chapter.controller.ts', ['ChapterService']],
+      ['curriculum/api/lesson.controller.ts', ['LessonService']],
+    ] as const;
+    for (const [file, tokens] of cases) {
+      const source = fs.readFileSync(path.join(rootDir, 'services/catalog-service/src/modules', file), 'utf8');
+      const emitted = ts.transpileModule(source, { compilerOptions: {
+        target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext,
+        experimentalDecorators: true, emitDecoratorMetadata: true,
+      } }).outputText;
+      const constructor = [...emitted.matchAll(/__metadata\("design:paramtypes", \[([^\]]*)\]\)/gu)].at(-1)?.[1];
+      expect(constructor, file).toBeDefined();
+      for (const token of tokens) expect(constructor, file).toMatch(new RegExp(`\\b${token}\\b`, 'u'));
+    }
+  });
+});
+
 describe('Nest module graph', () => {
   it('keeps static value imports and re-exports between module files acyclic', () => {
     const graph = getNestModuleGraph(path.join(rootDir, 'services'));

@@ -280,8 +280,8 @@ export class CourseController {
     private readonly prisma: PrismaService,
     courseVersionService: CourseVersionService,
     reviewService?: CreatorReviewService,
-    private readonly courseQueryService = new CourseQueryService(prisma),
-    private readonly courseManagementService = new CourseManagementService(prisma),
+    private readonly courseQueryService: CourseQueryService = new CourseQueryService(prisma),
+    private readonly courseManagementService: CourseManagementService = new CourseManagementService(prisma),
     coursePublishService?: CoursePublishService,
   ) {
     this.reviewService = reviewService ?? new CreatorReviewService(prisma);
