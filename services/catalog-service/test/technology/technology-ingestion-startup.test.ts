@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { TechnologyIngestionService } from '../../src/technology/technology-ingestion.service.js';
+import { TechnologyIngestionService } from '../../src/modules/technology/technology-ingestion.service.js';
 
 describe('TechnologyIngestionService startup', () => {
   afterEach(() => vi.unstubAllEnvs());

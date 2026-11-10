@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { TechnologyIngestionService } from '../../src/technology/technology-ingestion.service.js';
+import { TechnologyIngestionService } from '../../src/modules/technology/technology-ingestion.service.js';
 
 describe('Technology Ingestion Upsert Pipeline', () => {
   let service: TechnologyIngestionService;

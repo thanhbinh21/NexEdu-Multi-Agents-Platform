@@ -2,8 +2,8 @@ import crypto from 'node:crypto';
 import { BadRequestException, Controller, Get, HttpException, Param, Post, Req, Res, UseGuards } from '@nestjs/common';
 import { AuthGuard, RoleGuard, Roles } from '@lms/nestjs-common';
 import { z } from 'zod';
-import type { Request, Response } from '../common/http.js';
-import { ActiveAccountGuard } from '../auth/active-account.guard.js';
+import type { Request, Response } from '../../common/http.js';
+import { ActiveAccountGuard } from '../../auth/active-account.guard.js';
 import { commandSchema, createJobSchema } from './transcription-contract.js';
 import { TranscriptionService, saveTranscriptSchema, reviewTranscriptSchema } from './transcription.service.js';
 

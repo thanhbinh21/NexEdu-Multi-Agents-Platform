@@ -4,7 +4,7 @@ import {
   computeFreshnessScore,
   computeTrustScore,
   computeVelocityScore,
-} from '../../src/technology/pipeline/ranking.js';
+} from '../../src/modules/technology/pipeline/ranking.js';
 
 describe('Technology Ranking Engine', () => {
   const fixedNow = new Date('2026-09-24T12:00:00.000Z');

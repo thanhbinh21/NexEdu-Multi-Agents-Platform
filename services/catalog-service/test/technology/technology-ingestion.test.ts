@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GenericRssAdapter } from '../../src/technology/adapters/generic-rss.adapter.js';
+import { GenericRssAdapter } from '../../src/modules/technology/adapters/generic-rss.adapter.js';
 
 describe('Technology ingestion feed parsing', () => {
   const adapter = new GenericRssAdapter();

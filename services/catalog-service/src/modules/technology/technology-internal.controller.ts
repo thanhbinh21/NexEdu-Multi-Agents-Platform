@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { Body, Controller, Post, Req, Res, UseGuards } from '@nestjs/common';
 import { z } from 'zod';
-import type { Request, Response } from '../common/http.js';
+import type { Request, Response } from '../../common/http.js';
 import type { ApiResponse } from '@lms/types';
 import { InternalGuard } from '@lms/nestjs-common';
 import { TechnologyIngestionService } from './technology-ingestion.service.js';

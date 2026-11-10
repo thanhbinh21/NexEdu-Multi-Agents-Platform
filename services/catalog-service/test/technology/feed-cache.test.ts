@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { TechnologyFeedCache, type TechnologyFeedCacheStore } from '../../src/technology/technology-feed-cache.js';
+import { TechnologyFeedCache, type TechnologyFeedCacheStore } from '../../src/modules/technology/technology-feed-cache.js';
 
 describe('TechnologyFeedCache', () => {
   it('drains active stale refreshes and suppresses new ones after close starts', async () => {

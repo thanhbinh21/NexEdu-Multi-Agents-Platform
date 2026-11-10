@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { GithubReleaseAdapter } from '../../src/technology/adapters/github-release.adapter.js';
-import { GithubTrendingAdapter } from '../../src/technology/adapters/github-trending.adapter.js';
-import { AiOfficialBlogAdapter } from '../../src/technology/adapters/ai-official-blog.adapter.js';
-import { GenericRssAdapter } from '../../src/technology/adapters/generic-rss.adapter.js';
-import type { FetchContext, TechnologySourceRecord } from '../../src/technology/types/technology.types.js';
+import { GithubReleaseAdapter } from '../../src/modules/technology/adapters/github-release.adapter.js';
+import { GithubTrendingAdapter } from '../../src/modules/technology/adapters/github-trending.adapter.js';
+import { AiOfficialBlogAdapter } from '../../src/modules/technology/adapters/ai-official-blog.adapter.js';
+import { GenericRssAdapter } from '../../src/modules/technology/adapters/generic-rss.adapter.js';
+import type { FetchContext, TechnologySourceRecord } from '../../src/modules/technology/types/technology.types.js';
 
 describe('Technology Source Adapters', () => {
   const fixedNow = new Date('2026-09-24T12:00:00.000Z');

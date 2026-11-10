@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { TechnologyController } from '../../src/technology/technology.controller.js';
+import { TechnologyController } from '../../src/modules/technology/technology.controller.js';
 
 vi.mock('../../src/lib/auth-client.js', () => ({
   checkCreatorMutationEligibility: vi.fn(async () => ({ allowed: true })),

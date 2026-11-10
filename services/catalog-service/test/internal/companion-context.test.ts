@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { InternalController } from '../../src/internal/internal.controller.js';
+import { TranscriptQueryService } from '../../src/modules/transcription/application/transcript-query.service.js';
 
 function response() {
   const res = { statusCode: 200, body: undefined as unknown, status(code: number) { this.statusCode = code; return this; }, json(body: unknown) { this.body = body; return this; } };
@@ -19,7 +20,7 @@ describe('Course exact Companion lesson context', () => {
     };
     const res = response();
 
-    await new InternalController(prisma as never, undefined as never).getLessonCompanionContext({
+    await new InternalController(prisma as never, undefined as never, new TranscriptQueryService(prisma as never), undefined as never, undefined as never, undefined as never).getLessonCompanionContext({
       headers: {}, params: { courseVersionId: 'version-1', lessonVersionId: 'lesson-version-1' },
     } as never, res as never);
 
@@ -41,7 +42,7 @@ describe('Course exact Companion lesson context', () => {
     };
     const res = response();
 
-    await new InternalController(prisma as never, undefined as never).getLessonCompanionContext({
+    await new InternalController(prisma as never, undefined as never, new TranscriptQueryService(prisma as never), undefined as never, undefined as never, undefined as never).getLessonCompanionContext({
       headers: {}, params: { courseVersionId: 'version-1', lessonVersionId: 'lesson-version-1' },
     } as never, res as never);
 
@@ -62,7 +63,7 @@ describe('Course exact Companion lesson context', () => {
     };
     const res = response();
 
-    await new InternalController(prisma as never, undefined as never).getLessonCompanionContext({
+    await new InternalController(prisma as never, undefined as never, new TranscriptQueryService(prisma as never), undefined as never, undefined as never, undefined as never).getLessonCompanionContext({
       headers: {}, params: { courseVersionId: 'version-1', lessonVersionId: 'lesson-version-1' },
     } as never, res as never);
 
@@ -73,7 +74,7 @@ describe('Course exact Companion lesson context', () => {
     const prisma = { lessonVersion: { findFirst: vi.fn().mockResolvedValue(null) }, lessonTranscript: { findFirst: vi.fn() } };
     const res = response();
 
-    await new InternalController(prisma as never, undefined as never).getLessonCompanionContext({
+    await new InternalController(prisma as never, undefined as never, new TranscriptQueryService(prisma as never), undefined as never, undefined as never, undefined as never).getLessonCompanionContext({
       headers: {}, params: { courseVersionId: 'version-1', lessonVersionId: 'foreign-lesson' },
     } as never, res as never);
 

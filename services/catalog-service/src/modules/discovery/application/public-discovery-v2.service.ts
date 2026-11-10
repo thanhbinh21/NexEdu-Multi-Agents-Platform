@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import type { PublicDiscoveryV2Kind, PublicDiscoveryV2Page } from '@lms/types';
 import { LearningPathCatalogService } from '../../../catalog/learning-path-catalog.service.js';
 import { PrismaService } from '../../../prisma/prisma.service.js';
-import { selectPublicFeed } from '../../../technology/feed-policy.js';
+import { selectPublicFeed } from '../../technology/feed-policy.js';
 import { PublicDiscoveryService } from './public-discovery.service.js';
 import { normalizeDiscoveryText, rankPublicDiscoveryRecords, type PublicDiscoverySearchRecord } from '../domain/public-discovery.query.js';
 

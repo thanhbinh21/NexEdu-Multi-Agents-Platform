@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { selectDraftTranscripts } from '../../../transcription/transcription-contract.js';
+import { selectDraftTranscripts } from '../../transcription/transcription-contract.js';
 import { ConflictException, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
 import { CreatorSkillCompositionSchema, parseCreatorContentDocument, type CoursePromise, type CompletionPolicySnapshot, type CreatorContentDocument, type CreatorContentSnapshot, type CreatorSkillComposition, type LessonCompletionRule, type CourseOutcomeMapping } from '@lms/types';
 import type { Prisma } from '../../../generated/prisma/index.js';

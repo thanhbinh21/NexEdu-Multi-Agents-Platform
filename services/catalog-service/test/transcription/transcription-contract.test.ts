@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { readTranscriptionConfig, segmentsSchema, selectDraftTranscripts, groupWords } from '../../src/transcription/transcription-contract.js';
+import { readTranscriptionConfig, segmentsSchema, selectDraftTranscripts, groupWords } from '../../src/modules/transcription/transcription-contract.js';
 
 describe('Creator transcription contracts', () => {
   it('keeps transcription job creation development-only and disabled by default', () => {

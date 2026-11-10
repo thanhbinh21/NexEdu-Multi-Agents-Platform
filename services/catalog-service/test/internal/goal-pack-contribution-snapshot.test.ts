@@ -33,7 +33,7 @@ describe('Internal goal pack snapshot', () => {
     };
     Object.assign(version, { internalReview });
     const prisma = { goalLearningPackVersion: { findUnique: vi.fn().mockResolvedValue(version) } };
-    const controller = new InternalController(prisma as never, undefined as never);
+    const controller = new InternalController(prisma as never, undefined as never, undefined as never, undefined as never, undefined as never, undefined as never);
     const res = response();
 
     await controller.getGoalPackVersionSnapshot({ headers: { 'x-trace-id': 'trace-snapshot' }, params: { id: 'pack-v2' } } as any, res);
