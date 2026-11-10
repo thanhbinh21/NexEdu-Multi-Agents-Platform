@@ -8,7 +8,7 @@
 **RF-NAME-01 base HEAD:** `66ea160e3ac2dbee7d1f8044315634ccf340473e` (accepted D0-7 inventory)
 **Current base HEAD for RF-P1-01B:** `ae8fa2c15f87896705302ea338a376d051719c4a` (accepted RF-NAME-01 commit)
 **Checkpoint commit:** resolve with `git log -1 --format=%H -- docs/refactoring/EXECUTION-STATE.md`; the containing commit records this checkpoint without a circular self-hash. Use `git rev-parse HEAD` for current HEAD.
-**Status:** RF-P1-02A/B, RF-P1-03 and RF-P1-04 ACCEPTED. RF-P1-02C source ACCEPTED (`28440bd`), runtime acceptance PARTIAL because `instructor_earnings.creator_path_id` is absent until the P5-ordered Payment migrations; this remains the sole P1 gate. RF-C-01A/B, RF-C-02A/B/C and RF-C-03A/B/C/D/E are ACCEPTED; next is RF-C-03F. Continuous execution through P8 remains authorized. Preserve unrelated Auth/Media/Notification WIP, the AI-service deletion and other user-owned inputs. The former Learning P2021 stop below is historical and was resolved by the authorized Learning migrations.
+**Status:** RF-P1-02A/B, RF-P1-03 and RF-P1-04 ACCEPTED. RF-P1-02C source ACCEPTED (`28440bd`), runtime acceptance PARTIAL because `instructor_earnings.creator_path_id` is absent until the P5-ordered Payment migrations; this remains the sole P1 gate. RF-C-01A/B, RF-C-02A/B/C and RF-C-03A/B/C/D/E/F are source ACCEPTED; next is RF-C-04A. C03F's Kong/process/replay/drain integration evidence remains deferred to P8. Continuous execution through P8 remains authorized. Preserve unrelated Auth/Media/Notification WIP, the AI-service deletion and other user-owned inputs. The former Learning P2021 stop below is historical and was resolved by the authorized Learning migrations.
 
 ## P0 checkpoint
 
@@ -296,3 +296,11 @@ P1 includes the accepted protective guard plus remaining scoped Nest/Prisma/work
 - **Preserved invariants:** optional STT/ingestion startup and provider configuration, transcript provenance/language, `AUTO_CONTEXT` exclusion, same non-null media sibling overlay with exact-version precedence, private media ownership binding, unknown dispatch not replayed, and worker stop/drain without provider dispatch. The inherited formatting-only timeout WIP remains unstaged at the moved worker path.
 - **Verification:** Catalog build exited 0; 14 focused Catalog suites passed 53/53 (including worker lifecycle 2/2); Nest module-cycle suite passed 5/5; diff check was clean; independent review approved after closing claim/dispatch shutdown races. No DB, Kong/process, provider or real integration test ran; those boundaries remain for P8.
 - **Next:** RF-C-03F — Admin/reconciliation/infrastructure closure.
+
+### RF-C-03F source accepted — 2026-11-10
+
+- **Source commit:** `65ea333`. Admin and reconciliation now belong to `modules/`; Prisma, notification outbox, enrollment worker bootstrap, and Auth/Learning/Media/AI HTTP clients now belong to `infrastructure/{database,messaging,jobs,clients}`. Catalog imports and the dedicated enrollment consumer scripts point to the new owners.
+- **Responsibility:** Admin route validation, response/error handling and guards remain in the controller; the two moderation transactions and governance audit writes now live in `AdminModerationService`. Transaction isolation, command identity, audit hash, post-commit rating aggregation/cache invalidation, and route contracts were preserved.
+- **Verification:** Catalog build exited 0; focused Admin/Auth/client suites passed 60/60; notification outbox and Kafka consumer suites passed 8/8; Nest module-cycle suite passed 5/5; diff check was clean; independent review approved. No database, Kong, standalone process, replay/drain, or real cross-service runtime gate was run; all are deferred to P8.
+- **Working tree:** the pre-existing Catalog fault-injection formatting and transcription worker shutdown-formatting WIP remain unstaged; unrelated Auth/Media/Notification WIP, AI-service deletion, audit/plan inputs, and media DB test remain untouched.
+- **Next:** RF-C-04A — dead messaging culling, preserving FailedEvent history and replay ownership.
