@@ -31,7 +31,11 @@ export class TranscriptionWorker implements OnModuleInit, OnModuleDestroy {
     this.stopping = true;
     if (this.timer) clearInterval(this.timer);
     this.active?.abort();
-    while (this.running) await new Promise(resolve => setTimeout(resolve, 100));
+    while (this.running) {
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 100);
+      });
+    }
   }
 
   async tick() {

@@ -15,7 +15,9 @@ export class FaultInjectionMiddleware implements NestMiddleware {
     const delayMs = Number(process.env.COURSE_FAULT_DELAY_MS || 0);
     const path = req.path || req.url || '';
     if (isCourseFaultInjectionEnabled(process.env) && path.startsWith('/internal/courses/')) {
-      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, delayMs);
+      });
     }
     next();
   }
