@@ -5,7 +5,6 @@ import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { ApiResponse } from '@lms/types';
 import { handlePrismaError } from '../lib/prisma-errors.js';
-import { PrismaService } from '../prisma/prisma.service.js';
 import { StorageService } from '../storage/storage.service.js';
 import { AuthGuard, InternalGuard, Roles, RolesGuard } from '@lms/nestjs-common';
 import { CourseAttachmentAuthorizationService } from './course-attachment-authorization.service.js';
@@ -59,7 +58,6 @@ function formatVttTime(totalSeconds: number): string {
 @Controller()
 export class MediaController {
   constructor(
-    private readonly prisma: PrismaService,
     private readonly storage: StorageService,
     private readonly courseAuthorization: CourseAttachmentAuthorizationService,
     private readonly mediaService: MediaService,
@@ -226,7 +224,7 @@ export class MediaController {
   async ready(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const traceId = (req.headers['x-trace-id'] as string) || 'health-check';
     try {
-      await this.prisma.$queryRaw`SELECT 1`;
+      await this.mediaService.checkDatabase();
       return res.status(HttpStatus.OK).json({
         success: true,
         code: HttpStatus.OK,
@@ -252,10 +250,7 @@ export class MediaController {
     try {
       const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
       const storageKey = decodeURIComponent(req.params.storageKey);
-      const asset = await this.prisma.mediaAsset.findUnique({
-        where: { storageKey },
-        select: { id: true, type: true, status: true, uploaderId: true, courseId: true, accessClass: true },
-      });
+      const asset = await this.mediaService.findLocalFileAsset(storageKey);
       if (!asset || asset.status !== 'UPLOADED') {
         throw new Error('Local media asset is not available');
       }
@@ -302,10 +297,7 @@ export class MediaController {
       const storageKey = decodeURIComponent(req.params.storageKey);
       const expiresAtEpochSec = Number(req.query.expires);
       const signature = String(req.query.signature || '');
-      const asset = await this.prisma.mediaAsset.findUnique({
-        where: { storageKey },
-        select: { status: true, accessClass: true, type: true },
-      });
+      const asset = await this.mediaService.findSignedLocalFileAsset(storageKey);
       if (!asset || asset.status !== 'UPLOADED') {
         return res.status(404).json({ success: false, code: 404, message: 'File not found', data: null, trace_id: traceId } as ApiResponse<null>);
       }
@@ -356,13 +348,7 @@ export class MediaController {
           trace_id: traceId,
         } satisfies ApiResponse<null>);
       }
-      const media = await this.prisma.mediaAsset.findUnique({
-        where: { id: decision.mediaAssetId },
-        select: {
-          id: true, type: true, status: true, storageKey: true, size: true, mimeType: true,
-          accessClass: true, privateDeliveryProvenance: true,
-        },
-      });
+      const media = await this.mediaService.findPreviewAsset(decision.mediaAssetId);
       if (!media || media.status !== 'UPLOADED' || media.type !== decision.kind) {
         return res.status(HttpStatus.NOT_FOUND).json({
           success: false,
@@ -467,13 +453,7 @@ export class MediaController {
           trace_id: traceId,
         } satisfies ApiResponse<null>);
       }
-      const media = await this.prisma.mediaAsset.findUnique({
-        where: { id: mediaAssetId },
-        select: {
-          id: true, type: true, status: true, storageKey: true, size: true, mimeType: true,
-          accessClass: true, privateDeliveryProvenance: true,
-        },
-      });
+      const media = await this.mediaService.findPreviewAsset(mediaAssetId);
       if (!media || media.status !== 'UPLOADED' || media.type !== 'VIDEO' || decision.type !== 'VIDEO') {
         return res.status(HttpStatus.NOT_FOUND).json({
           success: false,
@@ -511,13 +491,7 @@ export class MediaController {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
     this.setPrivateNoStore(res);
     try {
-      const media = await this.prisma.mediaAsset.findUnique({
-        where: { id: req.params.id },
-        select: {
-          id: true, type: true, status: true, storageKey: true, size: true, mimeType: true,
-          url: true, uploaderId: true, courseId: true, accessClass: true, privateDeliveryProvenance: true,
-        },
-      });
+      const media = await this.mediaService.findForDelivery(req.params.id);
       if (!media || media.status !== 'UPLOADED') {
         return res.status(HttpStatus.NOT_FOUND).json({
           success: false, code: HttpStatus.NOT_FOUND, message: privateContentErrorMessage(HttpStatus.NOT_FOUND), data: null, trace_id: traceId,
@@ -693,13 +667,7 @@ export class MediaController {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
     this.setPrivateNoStore(res);
     try {
-      const media = await this.prisma.mediaAsset.findUnique({
-        where: { id: req.params.id },
-        select: {
-          id: true, type: true, status: true, storageKey: true, size: true, mimeType: true, url: true,
-          uploaderId: true, courseId: true, accessClass: true, privateDeliveryProvenance: true,
-        },
-      });
+      const media = await this.mediaService.findForDelivery(req.params.id);
       if (!media || media.status !== 'UPLOADED') {
         return res.status(404).json({ success: false, code: 404, message: 'Media asset is not ready', data: null, trace_id: traceId } as ApiResponse<null>);
       }
