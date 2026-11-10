@@ -1,6 +1,6 @@
 import { Injectable, OnApplicationShutdown } from '@nestjs/common';
 import { PrismaClient } from '../generated/prisma/index.js';
-import { createLearningPrismaAdapter } from '../lib/prisma-adapter.js';
+import { createLearningPrismaAdapter } from '../infrastructure/runtime/prisma-adapter.js';
 
 @Injectable()
 export class PrismaService extends PrismaClient implements OnApplicationShutdown {

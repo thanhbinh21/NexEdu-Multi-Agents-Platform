@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { executeCapture } from '../../src/measurement/capture.js';
+import { executeCapture } from '../../src/modules/measurement/capture.js';
 import type { MeasurementPopulationManifest, MeasurementRunManifest } from '@lms/types';
 
 describe('measurement practical capture', () => {

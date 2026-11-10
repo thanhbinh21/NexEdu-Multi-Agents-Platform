@@ -1,13 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { PrismaService } from '../../src/prisma/prisma.service.js';
-import { getCourseVersionById } from '../../src/lib/course-client.js';
+import { getCourseVersionById } from '../../src/infrastructure/clients/course-client.js';
 import {
   handleCreatorPathOrderCompletedEvent,
   handleCreatorPathOrderRefundedEvent,
-} from '../../src/lib/kafka-consumer.js';
+} from '../../src/infrastructure/messaging/kafka-consumer.js';
 
-vi.mock('../../src/lib/course-client.js', () => ({ getCourseVersionById: vi.fn() }));
+vi.mock('../../src/infrastructure/clients/course-client.js', () => ({ getCourseVersionById: vi.fn() }));
 
 const fixture = {
   userId: randomUUID(),

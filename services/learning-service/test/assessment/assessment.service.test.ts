@@ -18,7 +18,7 @@ vi.mock('@lms/logger', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 
-vi.mock('../../src/assessment/deterministic-grading.service.js', () => ({
+vi.mock('../../src/modules/assessment/deterministic-grading.service.js', () => ({
   DeterministicGradingService: class {
     gradeAttempt = regradeMocks.gradeAttempt;
     constructor(_prisma: unknown) {}
@@ -35,7 +35,7 @@ vi.mock('@lms/types', () => ({
 }));
 
 // Top-level await — Vitest ESM
-const { AssessmentService, QUIZ_PASS_SCORE } = await import('../../src/assessment/assessment.service.js');
+const { AssessmentService, QUIZ_PASS_SCORE } = await import('../../src/modules/assessment/assessment.service.js');
 
 // ─── Fake prisma dùng chung ────────────────────────────────────────────────────
 

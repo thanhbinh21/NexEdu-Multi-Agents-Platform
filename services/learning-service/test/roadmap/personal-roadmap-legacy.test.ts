@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { personalLegacyPreview, composePersonalLegacy } from '../../src/roadmap-knowledge/roadmap/personal-roadmap-legacy.js';
+import { personalLegacyPreview, composePersonalLegacy } from '../../src/modules/roadmap-knowledge/personal-roadmap-legacy.js';
 const source: any = { id: '01000000-0000-4000-8000-000000000001', ownerId: 'owner', title: 'Old path', revision: 2, unitRefs: [{ nodeId: 'node.html', title: 'HTML', contexts: [] }, { nodeId: 'node.css', title: 'CSS', contexts: [] }] };
 describe('voluntary personal roadmap legacy import', () => {
   it('requires owned source and leaves every row unmapped regardless of matching title', () => {

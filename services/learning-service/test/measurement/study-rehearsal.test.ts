@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { projectGoalPath } from '@lms/types';
-import { computeLearningMetrics } from '../../src/measurement/metrics.js';
-import { generateMarkdownReport } from '../../src/measurement/report.js';
+import { computeLearningMetrics } from '../../src/modules/measurement/metrics.js';
+import { generateMarkdownReport } from '../../src/modules/measurement/report.js';
 import type {
   MeasurementRunManifest,
   MeasurementPopulationManifest,

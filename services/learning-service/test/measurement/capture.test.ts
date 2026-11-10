@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { resolveEffectiveReviewsAtCutoff } from '../../src/measurement/capture.js';
+import { resolveEffectiveReviewsAtCutoff } from '../../src/modules/measurement/capture.js';
 
 describe('Measurement Capture - resolveEffectiveReviewsAtCutoff', () => {
   it('correctly selects standing review at cutoff and ignores later reviews or future supersessions', () => {

@@ -1,15 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 const authClientMock = vi.hoisted(() => ({ checkCreatorMutationEligibility: vi.fn() }));
-vi.mock('../../src/lib/auth-client.js', () => authClientMock);
-vi.mock('../../src/lib/course-client.js', () => ({
+vi.mock('../../src/infrastructure/clients/auth-client.js', () => authClientMock);
+vi.mock('../../src/infrastructure/clients/course-client.js', () => ({
   getGoalLearningPackVersionSnapshot: vi.fn(),
   getGoalPackVersionLifecycle: vi.fn(),
   getLearningPathVersionSnapshot: vi.fn(),
   getCurrentSkillFrameworkSnapshot: vi.fn(),
 }));
-import { FoundationController } from '../../src/roadmap-knowledge/foundation/foundation.controller.js';
-import { GoalJourneyService } from '../../src/roadmap-knowledge/foundation/goal-journey.service.js';
-import { getGoalLearningPackVersionSnapshot, getGoalPackVersionLifecycle } from '../../src/lib/course-client.js';
+import { FoundationController } from '../../src/modules/roadmap-knowledge/foundation.controller.js';
+import { GoalJourneyService } from '../../src/modules/roadmap-knowledge/goal-journey.service.js';
+import { getGoalLearningPackVersionSnapshot, getGoalPackVersionLifecycle } from '../../src/infrastructure/clients/course-client.js';
 
 function response() {
   const result: any = { statusCode: 0, body: null };

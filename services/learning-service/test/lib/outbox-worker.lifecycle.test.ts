@@ -10,7 +10,7 @@ vi.mock('@lms/kafka-client', async (importOriginal) => ({
 
 async function loadOutbox() {
   vi.resetModules();
-  return import('../../src/lib/outbox.js');
+  return import('../../src/infrastructure/messaging/outbox.js');
 }
 
 function deferred<T>() {

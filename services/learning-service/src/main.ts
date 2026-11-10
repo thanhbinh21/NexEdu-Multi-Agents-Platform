@@ -1,12 +1,12 @@
-import './lib/load-env.js';
+import './infrastructure/runtime/load-env.js';
 import 'reflect-metadata';
 import helmet from 'helmet';
 import { json as expressJson } from 'express';
 import { HttpAdapterHost, NestFactory } from '@nestjs/core';
 import { logger } from '@lms/logger';
-import { startKafkaConsumers, stopKafkaConsumers } from './lib/kafka-consumer.js';
-import { startDlqProcessor, stopDlqProcessor } from './lib/dlq-processor.js';
-import { startLearningOutboxWorker, stopLearningOutboxWorker } from './lib/outbox.js';
+import { startKafkaConsumers, stopKafkaConsumers } from './infrastructure/messaging/kafka-consumer.js';
+import { startDlqProcessor, stopDlqProcessor } from './infrastructure/messaging/dlq-processor.js';
+import { startLearningOutboxWorker, stopLearningOutboxWorker } from './infrastructure/messaging/outbox.js';
 import { AppModule } from './app.module.js';
 import { PrismaService } from './prisma/prisma.service.js';
 import { LearningExceptionFilter } from './common/filters/learning-exception.filter.js';

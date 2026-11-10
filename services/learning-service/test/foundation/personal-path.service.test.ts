@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ServiceUnavailableException } from '@nestjs/common';
-import { PersonalPathError, PersonalPathService } from '../../src/roadmap-knowledge/foundation/personal-path.service.js';
-import { getCatalogSelectionSnapshot, getCreatorResourceManifest, getGoalLearningPackVersionSnapshot } from '../../src/lib/course-client.js';
+import { PersonalPathError, PersonalPathService } from '../../src/modules/roadmap-knowledge/personal-path.service.js';
+import { getCatalogSelectionSnapshot, getCreatorResourceManifest, getGoalLearningPackVersionSnapshot } from '../../src/infrastructure/clients/course-client.js';
 
-vi.mock('../../src/lib/course-client.js', () => ({ getCatalogSelectionSnapshot: vi.fn(), getCreatorResourceManifest: vi.fn(), getGoalLearningPackVersionSnapshot: vi.fn() }));
+vi.mock('../../src/infrastructure/clients/course-client.js', () => ({ getCatalogSelectionSnapshot: vi.fn(), getCreatorResourceManifest: vi.fn(), getGoalLearningPackVersionSnapshot: vi.fn() }));
 
 const plan = {
   id: 'plan-1', userId: 'learner-1', goalId: 'FOUNDATION', status: 'ACTIVE', personalPath: null,

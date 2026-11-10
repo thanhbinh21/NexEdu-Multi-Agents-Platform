@@ -14,7 +14,7 @@ services/<owner>/src/
   common/                 # small, owner-local primitives only
 ```
 
-For the 2026-11-10 reduced closeout, Learning uses coarse business groups directly under `src`: `learning`, `enrollment`, `assessment`, `completion`, `roadmap-knowledge` and `agent-owner`, plus existing support modules. Existing controllers and DI module boundaries remain intact. Deeper decomposition is deferred until a concrete maintenance need.
+Learning's final structural consolidation keeps only `modules/`, `infrastructure/`, `common/`, `prisma/`, `generated/` and `scripts/` at the source root. Feature groups are shallow: Learning (progress/completion/practice), Enrollment, Assessment, Roadmap/Knowledge, AgentOwner, Community and Measurement. Technical clients, messaging/runtime, observability and recovery belong in infrastructure. Shared guards/filters remain in common. Prisma/generated/tooling paths stay stable. Do not add four technical layers within each feature by default. Completion and practice share LearningModule; DLQ and reconciliation share the recovery module with their original guards. Independent domain/security boundaries retain separate modules.
 
 The four feature folders are guidance, not a requirement to create empty layers. Controllers map transport to application operations. Application operations own workflow and transaction boundaries. Domain policies hold deterministic rules. Infrastructure implements database, messaging and external-service access. Keep dependencies one-way toward domain policy; do not add cycles or shared business logic across owners. Do not introduce a service or generic abstraction just to move files.
 

@@ -1,11 +1,11 @@
 import { operatorDecisionSchema } from '@lms/types';
 import { describe, expect, it, vi } from 'vitest';
-import { loadOperatorPolicy } from '../../src/agent-owner/learning-operator/operator-policy.js';
-import * as operatorProviderModule from '../../src/agent-owner/learning-operator/operator-provider.js';
-import { compactOperatorCheckpoint, OperatorProvider, OperatorProviderError } from '../../src/agent-owner/learning-operator/operator-provider.js';
+import { loadOperatorPolicy } from '../../src/modules/agent-owner/operator-policy.js';
+import * as operatorProviderModule from '../../src/modules/agent-owner/operator-provider.js';
+import { compactOperatorCheckpoint, OperatorProvider, OperatorProviderError } from '../../src/modules/agent-owner/operator-provider.js';
 import { readFileSync } from 'node:fs';
-import { OperatorTools, type OperatorToolContext } from '../../src/agent-owner/learning-operator/operator-tools.js';
-import { prepareSkillsCreate } from '../../src/roadmap-knowledge/roadmap/personal-roadmap-skills.js';
+import { OperatorTools, type OperatorToolContext } from '../../src/modules/agent-owner/operator-tools.js';
+import { prepareSkillsCreate } from '../../src/modules/roadmap-knowledge/personal-roadmap-skills.js';
 import type { RoadmapCatalogSnapshot } from '@lms/types';
 
 const loadedPolicy = loadOperatorPolicy({});

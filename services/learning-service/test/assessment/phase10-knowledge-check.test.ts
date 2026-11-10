@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CreateAssessmentSchema } from '../../src/assessment/assessment.dto.js';
+import { CreateAssessmentSchema } from '../../src/modules/assessment/assessment.dto.js';
 
 const item = {
   itemKey: 'Q1',

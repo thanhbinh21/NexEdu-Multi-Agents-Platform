@@ -8,9 +8,9 @@ const courseRoadmapClient = vi.hoisted(() => ({
   getPublicRoadmapItem: vi.fn(),
 }));
 
-vi.mock('../../src/roadmap-knowledge/roadmap/course-roadmap-client.js', () => courseRoadmapClient);
+vi.mock('../../src/modules/roadmap-knowledge/course-roadmap-client.js', () => courseRoadmapClient);
 
-import { isCompanionSourcePolicyConfigured, lookupCompanionRoadmaps, projectCompanionAnswer, rankCompanionItemIds, retrieveCompanionKnowledge } from '../../src/agent-owner/learning-companion/companion-grounding.js';
+import { isCompanionSourcePolicyConfigured, lookupCompanionRoadmaps, projectCompanionAnswer, rankCompanionItemIds, retrieveCompanionKnowledge } from '../../src/modules/agent-owner/companion-grounding.js';
 
 const source = (id: string, useBasis = 'approved-use'): RoadmapSource => ({
   id, title: `Source ${id}`, publisher: 'Publisher', url: `https://docs.example.test/${id}`,

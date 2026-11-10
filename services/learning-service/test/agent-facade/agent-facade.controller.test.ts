@@ -2,9 +2,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   LearningCompanionFacadeController,
   LearningOperatorFacadeController,
-} from '../../src/agent-owner/agent-facade/agent-facade.controller.js';
-import { AgentAiClientError } from '../../src/agent-owner/agent-facade/ai-client.js';
-import { PersonalRoadmapError } from '../../src/roadmap-knowledge/roadmap/personal-roadmap-command.js';
+} from '../../src/modules/agent-owner/agent-facade.controller.js';
+import { AgentAiClientError } from '../../src/modules/agent-owner/ai-service-client.js';
+import { PersonalRoadmapError } from '../../src/modules/roadmap-knowledge/personal-roadmap-command.js';
 
 describe('AgentFacade Controllers (Learning Service)', () => {
   beforeEach(() => {

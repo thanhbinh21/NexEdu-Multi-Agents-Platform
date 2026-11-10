@@ -31,9 +31,19 @@ Kong supplies authenticated identity headers. The receiving owner performs resou
 - AI's root registers current capabilities, Operator, Companion, transcription, and Prisma modules. Learning remains the native owner boundary for owner actions.
 - Each service keeps its own Prisma schema and migration history. Existing duplicate/legacy models and procedural clients are not permission for cross-owner access or schema cleanup.
 
-## Current reduced Learning structure ? 2026-11-10
+## Current Learning structure - final consolidation (2026-11-10)
 
-`learning/` holds progress/evidence and the existing controller; `completion/` holds completion service/evaluator without adding a DI wrapper. Enrollment and assessment keep their existing modules. `roadmap-knowledge/` groups Foundation, Knowledge, Roadmap and Career implementations; `agent-owner/` groups owner commands with facade and retained Companion/Operator compatibility helpers. Registration, routes, ownership and business logic are unchanged. Support modules remain at their existing paths.
+Source root: `modules`, `infrastructure`, `common`, `prisma`, `generated`, `scripts` (6 directories).
+
+- `modules/learning`: progress/evidence, completion/certificate policies and practice coach; one LearningModule registers the existing controllers/services.
+- `modules/enrollment`, `modules/assessment`: independent entitlement and grading boundaries.
+- `modules/roadmap-knowledge`: flat existing roadmap, knowledge, Foundation compatibility and Career files; their existing DI/authorization boundaries remain.
+- `modules/agent-owner`: flat owner/facade and retained Companion/Operator helpers; facade AI HTTP client named `ai-service-client.ts` to distinguish the legacy AI helper.
+- `modules/community`, `modules/measurement`: retained community and measurement/pilot responsibilities.
+- `infrastructure/{clients,messaging,runtime,observability,recovery}`: external clients, Kafka/outbox/DLQ workers, environment/Prisma adapter, health/operations metrics, and shared DLQ/reconciliation registration.
+- `common`: shared HTTP/filter contracts and account guards. Prisma/generated and executable script locations remain unchanged.
+
+No endpoint, transaction, owner schema, historical-read contract or Catalog contract changes. Removed empty legacy directories are not compatibility shims.
 
 ## Historical deep feature maps (DEFERRED)
 

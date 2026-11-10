@@ -4,8 +4,8 @@ import {
   type CompanionDraftAnswer,
   type CompanionGenerationInput,
 } from '@lms/types';
-import { CompanionProvider } from '../../src/agent-owner/learning-companion/companion-provider.js';
-import { GeminiOperatorProvider } from '../../src/agent-owner/learning-operator/gemini-operator-provider.js';
+import { CompanionProvider } from '../../src/modules/agent-owner/companion-provider.js';
+import { GeminiOperatorProvider } from '../../src/modules/agent-owner/gemini-operator-provider.js';
 
 const passage = {
   refId: '11111111-1111-4111-8111-111111111111',

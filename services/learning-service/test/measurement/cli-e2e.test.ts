@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { executeCapture, verifyBundleIntegrity } from '../../src/measurement/capture.js';
-import { computeLearningMetrics } from '../../src/measurement/metrics.js';
-import { writeReportArtifacts } from '../../src/measurement/report.js';
-import { validateManifestPair } from '../../src/measurement/schemas.js';
+import { executeCapture, verifyBundleIntegrity } from '../../src/modules/measurement/capture.js';
+import { computeLearningMetrics } from '../../src/modules/measurement/metrics.js';
+import { writeReportArtifacts } from '../../src/modules/measurement/report.js';
+import { validateManifestPair } from '../../src/modules/measurement/schemas.js';
 import type {
   MeasurementRunManifest,
   MeasurementPopulationManifest,

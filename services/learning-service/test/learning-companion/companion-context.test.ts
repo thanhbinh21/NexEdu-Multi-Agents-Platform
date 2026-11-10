@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { CompanionContextResolver } from '../../src/agent-owner/learning-companion/companion-context.js';
-import type { TaskActor } from '../../src/agent-owner/learning-operator/operator-task.service.js';
+import { CompanionContextResolver } from '../../src/modules/agent-owner/companion-context.js';
+import type { TaskActor } from '../../src/modules/agent-owner/operator-task.service.js';
 
 const actor: TaskActor = { userId: 'b4b1a1a2-1111-4000-8000-000000000001', userRole: 'learner', traceId: 'trace-1' };
 const signal = new AbortController().signal;
@@ -205,7 +205,7 @@ describe('Companion My Roadmap Chat Integration', () => {
   };
 
   it('allows creating a turn with MY_ROADMAP context reference and stores it in turn input', async () => {
-    const { CompanionService } = await import('../../src/agent-owner/learning-companion/companion.service.js');
+    const { CompanionService } = await import('../../src/modules/agent-owner/companion.service.js');
     let createdTurnData: any = null;
     const conversation = {
       id: conversationId,
@@ -270,7 +270,7 @@ describe('Companion My Roadmap Chat Integration', () => {
   });
 
   it('processes turn asking "học gì tiếp" locally and returns next steps without dispatching to provider', async () => {
-    const { CompanionService } = await import('../../src/agent-owner/learning-companion/companion.service.js');
+    const { CompanionService } = await import('../../src/modules/agent-owner/companion.service.js');
     const now = new Date();
     const row = {
       id: turnId,
@@ -397,7 +397,7 @@ describe('Companion My Roadmap Chat Integration', () => {
   });
 
   it('processes general technical question with MY_ROADMAP locally without dispatching to provider (R01 privacy isolation)', async () => {
-    const { CompanionService } = await import('../../src/agent-owner/learning-companion/companion.service.js');
+    const { CompanionService } = await import('../../src/modules/agent-owner/companion.service.js');
     const now = new Date();
     const row = {
       id: turnId,
@@ -504,7 +504,7 @@ describe('Companion My Roadmap Chat Integration', () => {
   });
 
   it('R01 regression: processes ITEM context locally and never calls Gemini provider', async () => {
-    const { CompanionService } = await import('../../src/agent-owner/learning-companion/companion.service.js');
+    const { CompanionService } = await import('../../src/modules/agent-owner/companion.service.js');
     const now = new Date();
     const itemId = 'item-java-core';
     const row = {
@@ -595,7 +595,7 @@ describe('Companion My Roadmap Chat Integration', () => {
   });
 
   it('R05 regression: turnView projects actionRecovery view when phase is PREPARED', async () => {
-    const { CompanionService } = await import('../../src/agent-owner/learning-companion/companion.service.js');
+    const { CompanionService } = await import('../../src/modules/agent-owner/companion.service.js');
     const now = new Date();
     const opReqId = 'b4b1a1a2-2222-4000-8000-000000000099';
     const row = {
@@ -641,7 +641,7 @@ describe('Companion My Roadmap Chat Integration', () => {
   });
 
   it('does not expose an expired PREPARED goal as recoverable', async () => {
-    const { CompanionService } = await import('../../src/agent-owner/learning-companion/companion.service.js');
+    const { CompanionService } = await import('../../src/modules/agent-owner/companion.service.js');
     const now = new Date();
     const row = {
       id: turnId,
@@ -678,7 +678,7 @@ describe('Companion My Roadmap Chat Integration', () => {
   });
 
   it.each(['GEMINI', 'SCRIPTED'] as const)('C4-01 / C4-02: %s fails closed when image policy is SAFE-OFF', async (mode) => {
-    const { CompanionService } = await import('../../src/agent-owner/learning-companion/companion.service.js');
+    const { CompanionService } = await import('../../src/modules/agent-owner/companion.service.js');
     const now = new Date();
     const attachId = 'a4b1a1a2-5555-4000-8000-000000000001';
     const row = {
@@ -729,7 +729,7 @@ describe('Companion My Roadmap Chat Integration', () => {
   });
 
   it('does not dispatch when current Media metadata no longer matches the accepted image binding', async () => {
-    const { CompanionService } = await import('../../src/agent-owner/learning-companion/companion.service.js');
+    const { CompanionService } = await import('../../src/modules/agent-owner/companion.service.js');
     const now = new Date();
     const attachmentId = 'a4b1a1a2-5555-4000-8000-000000000001';
     const acceptedHash = 'a'.repeat(64);
@@ -764,7 +764,7 @@ describe('Companion My Roadmap Chat Integration', () => {
 
   it.each(['image-purpose policy changes after image load', 'Media revokes the attachment after image load'])(
     'does not send image data when %s', async (change) => {
-      const { CompanionService } = await import('../../src/agent-owner/learning-companion/companion.service.js');
+      const { CompanionService } = await import('../../src/modules/agent-owner/companion.service.js');
       const now = new Date();
       const attachmentId = 'a4b1a1a2-5555-4000-8000-000000000001';
       const sha256 = 'a'.repeat(64);

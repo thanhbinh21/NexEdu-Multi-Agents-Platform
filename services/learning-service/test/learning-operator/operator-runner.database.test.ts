@@ -1,19 +1,19 @@
 import { randomUUID } from 'node:crypto';
 import { beforeAll, afterAll, describe, expect, it, vi } from 'vitest';
 import { PrismaService } from '../../src/prisma/prisma.service.js';
-import { PersonalRoadmapService } from '../../src/roadmap-knowledge/roadmap/personal-roadmap.service.js';
-import { OperatorTaskService } from '../../src/agent-owner/learning-operator/operator-task.service.js';
-import { OperatorWriteBoundary } from '../../src/agent-owner/learning-operator/operator-write-boundary.js';
-import { OperatorTools } from '../../src/agent-owner/learning-operator/operator-tools.js';
-import { OperatorRunnerService } from '../../src/agent-owner/learning-operator/operator-runner.service.js';
+import { PersonalRoadmapService } from '../../src/modules/roadmap-knowledge/personal-roadmap.service.js';
+import { OperatorTaskService } from '../../src/modules/agent-owner/operator-task.service.js';
+import { OperatorWriteBoundary } from '../../src/modules/agent-owner/operator-write-boundary.js';
+import { OperatorTools } from '../../src/modules/agent-owner/operator-tools.js';
+import { OperatorRunnerService } from '../../src/modules/agent-owner/operator-runner.service.js';
 import { fixtureCatalog, technicalPolicy, syntheticConsent } from './fixtures.js';
-import { loadOperatorPolicy, loadOperatorBudgetConfig } from '../../src/agent-owner/learning-operator/operator-policy.js';
-import { OperatorProviderError } from '../../src/agent-owner/learning-operator/operator-provider.js';
-import { GeminiOperatorProvider } from '../../src/agent-owner/learning-operator/gemini-operator-provider.js';
-import { OperatorBudgetService } from '../../src/agent-owner/learning-operator/operator-budget.service.js';
-import { personalFingerprint } from '../../src/roadmap-knowledge/roadmap/personal-roadmap-command.js';
+import { loadOperatorPolicy, loadOperatorBudgetConfig } from '../../src/modules/agent-owner/operator-policy.js';
+import { OperatorProviderError } from '../../src/modules/agent-owner/operator-provider.js';
+import { GeminiOperatorProvider } from '../../src/modules/agent-owner/gemini-operator-provider.js';
+import { OperatorBudgetService } from '../../src/modules/agent-owner/operator-budget.service.js';
+import { personalFingerprint } from '../../src/modules/roadmap-knowledge/personal-roadmap-command.js';
 
-vi.mock('../../src/roadmap-knowledge/roadmap/course-roadmap-client.js', () => ({
+vi.mock('../../src/modules/roadmap-knowledge/course-roadmap-client.js', () => ({
   getPublicRoadmapCatalog: vi.fn(async () => structuredClone(fixtureCatalog)), getPublicRoadmapItem: vi.fn(async () => null),
 }));
 

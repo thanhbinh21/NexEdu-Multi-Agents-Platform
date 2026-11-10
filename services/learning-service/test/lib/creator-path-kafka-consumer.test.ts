@@ -19,10 +19,10 @@ const mocks = vi.hoisted(() => ({
   getCourseVersionById: vi.fn(),
 }));
 
-vi.mock('../../src/lib/course-client.js', () => ({ getCourseVersionById: mocks.getCourseVersionById }));
+vi.mock('../../src/infrastructure/clients/course-client.js', () => ({ getCourseVersionById: mocks.getCourseVersionById }));
 vi.mock('@lms/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), fatal: vi.fn() } }));
 
-const { handleCreatorPathOrderCompletedEvent, handleCreatorPathOrderRefundedEvent } = await import('../../src/lib/kafka-consumer.js');
+const { handleCreatorPathOrderCompletedEvent, handleCreatorPathOrderRefundedEvent } = await import('../../src/infrastructure/messaging/kafka-consumer.js');
 const prisma = {
   creatorPathEnrollmentManifest: { findUnique: mocks.manifestFindUnique, create: mocks.manifestCreate },
   enrollment: { findUnique: mocks.enrollmentFindUnique, create: mocks.enrollmentCreate, updateMany: mocks.enrollmentUpdateMany },

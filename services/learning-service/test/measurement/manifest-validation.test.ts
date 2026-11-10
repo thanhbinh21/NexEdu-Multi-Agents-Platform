@@ -4,7 +4,7 @@ import {
   validatePopulationManifest,
   validateManifestPair,
   validateOutcomeSpecifications,
-} from '../../src/measurement/schemas.js';
+} from '../../src/modules/measurement/schemas.js';
 
 describe('18-A1: Manifest & Population Validation Schemas (M17-01, M17-02)', () => {
   const validRunManifest = {
