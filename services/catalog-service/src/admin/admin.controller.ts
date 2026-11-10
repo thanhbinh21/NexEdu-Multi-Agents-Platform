@@ -10,7 +10,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { handlePrismaError } from '../lib/prisma-errors.js';
 import { AuthGuard, RoleGuard, Roles, createGovernanceCommand, hashEvidence, GOVERNANCE_POLICY_VERSION } from '@lms/nestjs-common';
 import { ActiveAccountGuard } from '../auth/active-account.guard.js';
-import { CreatorReviewService } from '../course/creator-review.service.js';
+import { CreatorReviewService } from '../modules/course/application/creator-review.service.js';
 
 const reviewSubmissionBodySchema = z.object({
   commandId: z.string().min(1),

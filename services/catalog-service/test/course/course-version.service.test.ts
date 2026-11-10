@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { buildPublishedSnapshot, CourseVersionService, type PublishCourseVersionInput } from '../../src/course/course-version.service';
+import { buildPublishedSnapshot, CourseVersionService, type PublishCourseVersionInput } from '../../src/modules/course/application/course-version.service.js';
 
 const mocks = vi.hoisted(() => ({
   fetchInternalAssessmentVersion: vi.fn(),

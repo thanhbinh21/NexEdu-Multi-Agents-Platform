@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { PrismaService } from '../../src/prisma/prisma.service.js';
-import { CourseVersionService } from '../../src/course/course-version.service.js';
+import { CourseVersionService } from '../../src/modules/course/application/course-version.service.js';
 import { GoalPackController } from '../../src/goal-pack/goal-pack.controller.js';
 import * as learningClient from '../../src/lib/learning-client.js';
 
