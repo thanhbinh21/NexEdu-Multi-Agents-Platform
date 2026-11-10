@@ -10,8 +10,8 @@ const mocks = vi.hoisted(() => ({
   prisma: { enrollment: { findFirst: vi.fn() }, $transaction: vi.fn() },
 }));
 
-vi.mock('../../src/lib/outbox.js', () => ({ enqueueEnrollmentCreatedOutbox: mocks.enqueueEnrollmentCreatedOutbox }));
-vi.mock('../../src/lib/course-client.js', () => ({ getCourseVersionById: mocks.getCourseVersionById }));
+vi.mock('../../src/infrastructure/messaging/outbox.js', () => ({ enqueueEnrollmentCreatedOutbox: mocks.enqueueEnrollmentCreatedOutbox }));
+vi.mock('../../src/infrastructure/clients/course-client.js', () => ({ getCourseVersionById: mocks.getCourseVersionById }));
 vi.mock('@lms/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 vi.mock('@lms/kafka-client', async (importOriginal) => ({
   ...await importOriginal<typeof import('@lms/kafka-client')>(),
@@ -23,7 +23,7 @@ vi.mock('@lms/kafka-client', async (importOriginal) => ({
 
 async function loadKafkaConsumer() {
   vi.resetModules();
-  return import('../../src/lib/kafka-consumer.js');
+  return import('../../src/infrastructure/messaging/kafka-consumer.js');
 }
 
 function deferred<T>() {

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { executeCapture, verifyBundleIntegrity, sha256 } from '../../src/measurement/capture.js';
+import { executeCapture, verifyBundleIntegrity, sha256 } from '../../src/modules/measurement/capture.js';
 import type {
   MeasurementRunManifest,
   MeasurementPopulationManifest,

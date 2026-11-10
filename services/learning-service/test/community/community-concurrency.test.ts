@@ -1,13 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { CommunityService } from '../../src/community/community.service.js';
+import { CommunityService } from '../../src/modules/community/community.service.js';
 
 const { getUsersBatch } = vi.hoisted(() => ({ getUsersBatch: vi.fn() }));
 
-vi.mock('../../src/lib/course-client.js', () => ({
+vi.mock('../../src/infrastructure/clients/course-client.js', () => ({
   getCourseById: vi.fn(),
   getTechnologyOpportunityById: vi.fn(),
 }));
-vi.mock('../../src/lib/auth-client.js', () => ({ getUsersBatch }));
+vi.mock('../../src/infrastructure/clients/auth-client.js', () => ({ getUsersBatch }));
 
 describe('Community thread lock concurrency', () => {
   let prisma: any;

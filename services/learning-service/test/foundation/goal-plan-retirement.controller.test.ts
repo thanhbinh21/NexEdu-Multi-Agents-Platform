@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { FoundationController } from '../../src/roadmap-knowledge/foundation/foundation.controller.js';
+import { FoundationController } from '../../src/modules/roadmap-knowledge/foundation.controller.js';
 
 describe('legacy GoalPlan authoring route', () => {
   it('retires new selections without touching the historical GoalPlan owner', async () => {

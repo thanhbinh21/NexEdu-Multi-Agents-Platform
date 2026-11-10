@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createInternalToken } from '@lms/nestjs-common';
 import { DEFAULT_AGENT_ERROR_MESSAGE } from '@lms/types';
-import { AgentAiClient } from '../../src/agent-owner/agent-facade/ai-client.js';
+import { AgentAiClient } from '../../src/modules/agent-owner/ai-service-client.js';
 
 describe('AgentAiClient internal authentication', () => {
   afterEach(() => {

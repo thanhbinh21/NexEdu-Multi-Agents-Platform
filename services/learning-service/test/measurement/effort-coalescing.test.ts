@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { coalesceActiveSeconds, computeLearningMetrics } from '../../src/measurement/metrics.js';
+import { coalesceActiveSeconds, computeLearningMetrics } from '../../src/modules/measurement/metrics.js';
 import type {
   MeasurementRunManifest,
   MeasurementPopulationManifest,

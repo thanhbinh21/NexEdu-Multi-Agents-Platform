@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const authHttpMock = vi.hoisted(() => ({ fetchWithTimeout: vi.fn() }));
 
-vi.mock('../../src/lib/http.js', () => authHttpMock);
+vi.mock('../../src/infrastructure/clients/http.js', () => authHttpMock);
 vi.mock('@lms/nestjs-common', () => ({
   canonicalRole: (role: string | undefined) => {
     const normalized = String(role || '').trim().toLowerCase();
@@ -13,7 +13,7 @@ vi.mock('@lms/nestjs-common', () => ({
   internalHeaders: () => ({}),
 }));
 
-import { checkCreatorMutationEligibility } from '../../src/lib/auth-client.js';
+import { checkCreatorMutationEligibility } from '../../src/infrastructure/clients/auth-client.js';
 
 function authResponse(status: number, body: unknown) {
   return {

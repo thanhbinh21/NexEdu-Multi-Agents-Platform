@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ObservationController, MAX_HEARTBEAT_INTERVAL_SECONDS } from '../../src/roadmap-knowledge/foundation/observation.controller.js';
+import { ObservationController, MAX_HEARTBEAT_INTERVAL_SECONDS } from '../../src/modules/roadmap-knowledge/observation.controller.js';
 
 function response() {
   const result: any = { statusCode: 0, body: null };

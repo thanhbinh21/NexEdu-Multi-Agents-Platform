@@ -11,7 +11,7 @@ vi.mock('@lms/kafka-client', async (importOriginal) => ({
   createConsumer: mocks.createConsumer,
 }));
 
-const { startDlqProcessor, stopDlqProcessor } = await import('../../src/lib/dlq-processor.js');
+const { startDlqProcessor, stopDlqProcessor } = await import('../../src/infrastructure/messaging/dlq-processor.js');
 
 function deferred<T>() {
   let resolve!: (value: T) => void;

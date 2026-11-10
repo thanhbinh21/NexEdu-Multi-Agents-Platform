@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { OperationsMetricsController } from '../../src/observability/operations-metrics.controller.js';
+import { OperationsMetricsController } from '../../src/infrastructure/observability/operations-metrics.controller.js';
 
 describe('OperationsMetricsController', () => {
   it('returns only bounded owner-local outbox backlog metrics with traceability', async () => {

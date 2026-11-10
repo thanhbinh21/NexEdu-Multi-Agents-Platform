@@ -4,7 +4,7 @@ import {
   matchesLearnerReportFilter,
   normalizeLearnerReportQuery,
   type LearnerReportRow,
-} from '../../src/learning/learner-report.js';
+} from '../../src/modules/learning/learner-report.js';
 
 const baseRow: LearnerReportRow = {
   userId: 'student-1',

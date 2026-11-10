@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import type { CareerSkillSelection, RoadmapCatalogSnapshot } from '@lms/types';
-import { prepareSkillsCreate } from '../../src/roadmap-knowledge/roadmap/personal-roadmap-skills.js';
-import { OperatorTools, type OperatorToolContext } from '../../src/agent-owner/learning-operator/operator-tools.js';
+import { prepareSkillsCreate } from '../../src/modules/roadmap-knowledge/personal-roadmap-skills.js';
+import { OperatorTools, type OperatorToolContext } from '../../src/modules/agent-owner/operator-tools.js';
 
 const snapshot = JSON.parse(readFileSync(new URL('../../../../data/generated/CANONICAL-CORPUS.json', import.meta.url), 'utf8')) as RoadmapCatalogSnapshot['dataset'];
 const sql = snapshot.roadmaps.find(row => row.id === 'roadmap.sql')!;

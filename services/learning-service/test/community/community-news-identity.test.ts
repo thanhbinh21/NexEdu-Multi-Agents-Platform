@@ -1,16 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { CommunityService } from '../../src/community/community.service.js';
+import { CommunityService } from '../../src/modules/community/community.service.js';
 
 const { getTechnologyOpportunityById, getUsersBatch } = vi.hoisted(() => ({
   getTechnologyOpportunityById: vi.fn(),
   getUsersBatch: vi.fn(),
 }));
 
-vi.mock('../../src/lib/course-client.js', () => ({
+vi.mock('../../src/infrastructure/clients/course-client.js', () => ({
   getCourseById: vi.fn(),
   getTechnologyOpportunityById,
 }));
-vi.mock('../../src/lib/auth-client.js', () => ({ getUsersBatch }));
+vi.mock('../../src/infrastructure/clients/auth-client.js', () => ({ getUsersBatch }));
 
 describe('Community NEWS context identity', () => {
   let prisma: any;

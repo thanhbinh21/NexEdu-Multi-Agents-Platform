@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { escapeCsvField, generateCsvReport, generateMarkdownReport } from '../../src/measurement/report.js';
+import { escapeCsvField, generateCsvReport, generateMarkdownReport } from '../../src/modules/measurement/report.js';
 import type { MeasurementMetricResult, MeasurementRunManifest } from '@lms/types';
 
 describe('Measurement Report & CSV Sanitization (P17-05)', () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Request, Response } from 'express';
-import { HealthController } from '../../src/health/health.controller.js';
+import { HealthController } from '../../src/infrastructure/observability/health.controller.js';
 
 describe('HealthController', () => {
   it('returns the shared ApiResponse shape and propagates trace id', () => {

@@ -3,7 +3,7 @@ import {
   COMMUNITY_POST_TYPES,
   normalizeCommunityTags,
   parseCommunityListQuery,
-} from '../../src/community/community.policy.js';
+} from '../../src/modules/community/community.policy.js';
 
 describe('community policy', () => {
   it('normalizes tags to unique, bounded, trimmed values', () => {

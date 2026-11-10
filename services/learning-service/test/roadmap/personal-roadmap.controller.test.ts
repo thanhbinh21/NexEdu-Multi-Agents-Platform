@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { personalRoadmapCloneProposalViewSchema } from '@lms/types';
-import { PersonalRoadmapController } from '../../src/roadmap-knowledge/roadmap/personal-roadmap.controller.js';
-import { PersonalRoadmapError } from '../../src/roadmap-knowledge/roadmap/personal-roadmap-command.js';
+import { PersonalRoadmapController } from '../../src/modules/roadmap-knowledge/personal-roadmap.controller.js';
+import { PersonalRoadmapError } from '../../src/modules/roadmap-knowledge/personal-roadmap-command.js';
 
 function http() {
   const req: any = { headers: { 'x-user-id': 'learner-a', 'x-trace-id': 'trace-1' }, params: {}, query: {}, method: 'GET', url: '/' };

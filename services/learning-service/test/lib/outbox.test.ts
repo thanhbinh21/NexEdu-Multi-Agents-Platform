@@ -7,7 +7,7 @@ vi.mock('@lms/kafka-client', async (importOriginal) => ({
   publishEvent: vi.fn(),
 }));
 
-const { enqueueEnrollmentCreatedOutbox, enqueueCertificateIssuedOutbox } = await import('../../src/lib/outbox.js');
+const { enqueueEnrollmentCreatedOutbox, enqueueCertificateIssuedOutbox } = await import('../../src/infrastructure/messaging/outbox.js');
 
 describe('enrollment outbox lineage', () => {
   const findUnique = vi.fn();

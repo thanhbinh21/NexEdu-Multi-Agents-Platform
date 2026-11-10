@@ -10,10 +10,10 @@ const kafkaConsumerMock = vi.hoisted(() => ({
   InvalidPaymentOrderRefundedEventError: class InvalidPaymentOrderRefundedEventError extends Error {},
 }));
 
-vi.mock('../../src/lib/outbox.js', () => outboxMock);
-vi.mock('../../src/lib/kafka-consumer.js', () => kafkaConsumerMock);
+vi.mock('../../src/infrastructure/messaging/outbox.js', () => outboxMock);
+vi.mock('../../src/infrastructure/messaging/kafka-consumer.js', () => kafkaConsumerMock);
 
-const { DlqController } = await import('../../src/dlq/dlq.controller.js');
+const { DlqController } = await import('../../src/infrastructure/recovery/dlq.controller.js');
 
 function request() {
   return {

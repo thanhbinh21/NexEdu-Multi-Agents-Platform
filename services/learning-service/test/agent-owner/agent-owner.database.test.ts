@@ -2,12 +2,12 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { serviceBodyHash, type VerifiedUserIntent } from '@lms/nestjs-common';
 import { PrismaService } from '../../src/prisma/prisma.service.js';
-import { PersonalRoadmapService } from '../../src/roadmap-knowledge/roadmap/personal-roadmap.service.js';
-import { AgentOwnerService } from '../../src/agent-owner/agent-owner.service.js';
+import { PersonalRoadmapService } from '../../src/modules/roadmap-knowledge/personal-roadmap.service.js';
+import { AgentOwnerService } from '../../src/modules/agent-owner/agent-owner.service.js';
 import { fixtureCatalog, technicalPolicy } from '../learning-operator/fixtures.js';
-import * as sources from '../../src/roadmap-knowledge/roadmap/course-roadmap-client.js';
+import * as sources from '../../src/modules/roadmap-knowledge/course-roadmap-client.js';
 
-vi.mock('../../src/roadmap-knowledge/roadmap/course-roadmap-client.js', () => ({ getPublicRoadmapCatalog: vi.fn() }));
+vi.mock('../../src/modules/roadmap-knowledge/course-roadmap-client.js', () => ({ getPublicRoadmapCatalog: vi.fn() }));
 
 describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Learning agent owner boundary with the real owner database', () => {
   const owners = Array.from({ length: 8 }, () => randomUUID());

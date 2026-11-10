@@ -14,12 +14,12 @@ const enqueueEnrollmentCreatedOutbox = vi.fn();
 const getCourseById = vi.fn();
 const reconcileEnrollment = vi.hoisted(() => vi.fn());
 
-vi.mock('../../src/lib/outbox.js', () => ({
+vi.mock('../../src/infrastructure/messaging/outbox.js', () => ({
   enqueueEnrollmentCreatedOutbox,
 }));
 
-vi.mock('../../src/lib/course-client.js', () => ({ getCourseById }));
-vi.mock('../../src/completion/completion.service.js', () => ({
+vi.mock('../../src/infrastructure/clients/course-client.js', () => ({ getCourseById }));
+vi.mock('../../src/modules/learning/completion.service.js', () => ({
   CompletionService: class {
     reconcileEnrollment(...args: unknown[]) {
       return reconcileEnrollment(...args);
@@ -58,7 +58,7 @@ const {
   InvalidPaymentOrderCompletedEventError,
   InvalidPaymentOrderRefundedEventError,
 } = await import(
-  '../../src/lib/kafka-consumer.js'
+  '../../src/infrastructure/messaging/kafka-consumer.js'
 );
 
 const prisma = {

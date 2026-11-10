@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { resolveEffectiveReviewsAtCutoff } from '../../src/measurement/capture.js';
+import { resolveEffectiveReviewsAtCutoff } from '../../src/modules/measurement/capture.js';
 
 describe('18-A3: Cutoff Lineage & Provenance Integrity (M17-04)', () => {
   it('does not allow post-cutoff review to alter standing score or observedAt timestamp', () => {

@@ -1,9 +1,9 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { ServiceUnavailableException } from '@nestjs/common';
-import { EnrollmentController } from '../../src/enrollment/enrollment.controller.js';
-import * as courseClient from '../../src/lib/course-client.js';
+import { EnrollmentController } from '../../src/modules/enrollment/enrollment.controller.js';
+import * as courseClient from '../../src/infrastructure/clients/course-client.js';
 
-vi.mock('../../src/lib/course-client.js', () => ({
+vi.mock('../../src/infrastructure/clients/course-client.js', () => ({
   getCourseById: vi.fn(),
   getCourseVersionById: vi.fn(),
 }));

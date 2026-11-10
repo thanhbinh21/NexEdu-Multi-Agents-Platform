@@ -637,3 +637,7 @@ Documentation-only: kiểm ID/dependency consistency, D0–D8 coverage, source/t
 ## Reduced closeout result - 2026-11-10
 
 **CLOSED (structural source scope).** Catalog P2 stays accepted; Learning coarse groups and path rewiring are implemented, caller synchronization checked, and proven dead Web helper removed. Independent review and targeted compilation/unit results are recorded in EXECUTION-STATE.md. Deep P3-P8 WPs remain DEFERRED; historical runtime/integration PARTIAL/BLOCKED gates retain their actual status. This closes the current refactor only, with no production/full integration qualification claim.
+
+### Final Learning consolidation (2026-11-10)
+
+Follow-up to 7517229: source root reduced to six directories (`modules`, `infrastructure`, `common`, stable `prisma`, `generated`, `scripts`). Shallow feature groups replace scattered roots; practice/completion register in LearningModule, operational DLQ/reconciliation share recovery registration. Legacy config/evaluation/history consumers retained, empty folders and redundant module wrappers removed. Focused compilation/unit/module checks and independent review are recorded in EXECUTION-STATE.md. Deep P3-P8 and historical runtime gates remain unchanged.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { correlationForOutboxEvent } from '../../src/lib/event-lineage.js';
+import { correlationForOutboxEvent } from '../../src/infrastructure/messaging/event-lineage.js';
 
 describe('correlationForOutboxEvent', () => {
   it('uses the order business key for enrollment events even when Kafka partitions by user', () => {

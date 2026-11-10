@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ReconciliationController } from '../../src/reconciliation/reconciliation.controller.js';
+import { ReconciliationController } from '../../src/infrastructure/recovery/reconciliation.controller.js';
 
 describe('Learning reconciliation snapshots', () => {
   it('returns Path manifests with their order-owned entitlement sources only', async () => {

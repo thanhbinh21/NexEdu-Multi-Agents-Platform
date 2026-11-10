@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
-import '../lib/load-env.js';
+import '../infrastructure/runtime/load-env.js';
 import { PrismaClient, type Prisma } from '../generated/prisma/index.js';
-import { getCourseById, getCourseVersionById } from '../lib/course-client.js';
+import { getCourseById, getCourseVersionById } from '../infrastructure/clients/course-client.js';
 
 const prisma = new PrismaClient();
 const apply = process.argv.includes('--apply');
