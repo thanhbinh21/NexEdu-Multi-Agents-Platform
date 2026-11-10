@@ -1,6 +1,6 @@
 # Backend Refactoring Execution State
 
-**Scope:** RF-P1-02A/B, RF-NAME-01 and RF-P1-01B remain accepted; do not redo them. RF-P1-02C source is accepted and committed as `28440bd`; real earnings-release DB acceptance remains PARTIAL until the in-scope Payment migrations run at P5. RF-P1-03 source is accepted after independent review; next is its bounded local commit, then RF-P1-04. Keep P1 PARTIAL until its gates close.
+**Scope:** RF-P1-02A/B, RF-NAME-01, RF-P1-01B, RF-P1-03 and RF-P1-04 remain accepted; do not redo them. RF-P1-02C source is committed as `28440bd`; its real earnings-release DB acceptance remains PARTIAL until the in-scope Payment migrations run at P5. P1 remains PARTIAL only for that P5 runtime/schema prerequisite.
 **Branch:** `refactor/nexedu-backend-modularization-20261108`
 **Baseline HEAD:** `e8014dfd0e3e92cb548e92797923c706e33f9767`
 **Current base HEAD for RF-P1-01A:** `a4f076ac7b2fb05500a5d122b894e4be7f1edfde`
@@ -8,7 +8,7 @@
 **RF-NAME-01 base HEAD:** `66ea160e3ac2dbee7d1f8044315634ccf340473e` (accepted D0-7 inventory)
 **Current base HEAD for RF-P1-01B:** `ae8fa2c15f87896705302ea338a376d051719c4a` (accepted RF-NAME-01 commit)
 **Checkpoint commit:** resolve with `git log -1 --format=%H -- docs/refactoring/EXECUTION-STATE.md`; the containing commit records this checkpoint without a circular self-hash. Use `git rev-parse HEAD` for current HEAD.
-**Status:** RF-P1-02A and RF-P1-02B ACCEPTED; RF-P1-02C source ACCEPTED (`28440bd`), runtime acceptance PARTIAL because `instructor_earnings.creator_path_id` is absent until the P5-ordered Payment migrations. RF-P1-03 source ACCEPTED after independent review; P1 remains PARTIAL pending the RF-P1-02C runtime gate and RF-P1-04 foundations. RF-C-01A and RF-C-01B are ACCEPTED; next is RF-C-02A. The user has authorized continuous execution through P8, superseding older out-of-scope prose. Preserve unrelated Auth/Media/Notification WIP, the AI-service deletion and other user-owned inputs. The former Learning P2021 stop below is historical and was resolved by the explicitly authorized Learning migrations.
+**Status:** RF-P1-02A/B, RF-P1-03 and RF-P1-04 ACCEPTED. RF-P1-02C source ACCEPTED (`28440bd`), runtime acceptance PARTIAL because `instructor_earnings.creator_path_id` is absent until the P5-ordered Payment migrations; this is the sole remaining P1 gate. RF-C-01A, RF-C-01B and RF-C-02A are ACCEPTED; next is RF-C-02B. The user has authorized continuous execution through P8, superseding older out-of-scope prose. Preserve unrelated Auth/Media/Notification WIP, the AI-service deletion and other user-owned inputs. The former Learning P2021 stop below is historical and was resolved by the explicitly authorized Learning migrations.
 
 ## P0 checkpoint
 
@@ -240,3 +240,10 @@ P1 includes the accepted protective guard plus remaining scoped Nest/Prisma/work
 - **Ownership correction:** independent review caught that lesson update/delete did not constrain lesson lookup to the locked course. Both lookups now include the chapter's `courseId`; the focused regression failed before the fix and passes for both operations. No other review findings remain.
 - **Verification:** Catalog build and `tsc --noEmit` exited 0; ten focused suites passed 88/88; `git diff --cached --check` exited 0; independent review approved. No DB/runtime/migration operation was run; integration/E2E evidence is deferred to P8. The inherited `transcription.worker.ts` timeout WIP remains unstaged; only its moved import was committed.
 - **Next:** RF-C-02A — extract the sole publish/preflight/snapshot workflow into the Course application owner, preserving immutable version, price, transcript, permission and idempotency invariants. Starting HEAD is `17da15d57dc8b5629b7803793e7ccaa961c73abd`.
+
+### RF-C-02A accepted — 2026-11-10
+
+- **Source commit:** `5095c27`. CourseVersion and CreatorReview application services now live under `modules/course/application`; external direct publish and approved-submission publish share `CoursePublishService`, which also owns read-only guard and preflight orchestration. The publish input schema and cache invalidation helper are shared by the controller/service. No route or response contract changed.
+- **Preserved boundaries:** eligibility still checks the trusted request identity with the same header fallback as the previous mutation guard; ownership and review calls keep their original actor values. Version fingerprint/idempotency/retirement and immutable snapshots are unchanged. Existing tests cover native VIDEO without a transcript, approved verbatim transcript selection, and exclusion of `AUTO_CONTEXT`. The repository has no separate internal publish endpoint/caller to rewire; no new endpoint was added.
+- **Verification:** Catalog build and `tsc --noEmit` exited 0; seven focused suites passed 120/120; architecture guard passed 5 files/24 tests; `git diff --cached --check` exited 0; independent review found no remaining findings. No DB/runtime/migration operation was run; integration/E2E remains deferred to P8.
+- **Next:** RF-C-02B — move Creator Path controller/service/module and policies to their feature owner, keeping Path review separate from self-published Course/Skill and preserving provenance, revisions, fingerprints and price snapshots. Starting HEAD is `5095c27`.
