@@ -8,7 +8,7 @@
 **RF-NAME-01 base HEAD:** `66ea160e3ac2dbee7d1f8044315634ccf340473e` (accepted D0-7 inventory)
 **Current base HEAD for RF-P1-01B:** `ae8fa2c15f87896705302ea338a376d051719c4a` (accepted RF-NAME-01 commit)
 **Checkpoint commit:** resolve with `git log -1 --format=%H -- docs/refactoring/EXECUTION-STATE.md`; the containing commit records this checkpoint without a circular self-hash. Use `git rev-parse HEAD` for current HEAD.
-**Status:** RF-P1-02A/B, RF-P1-03 and RF-P1-04 ACCEPTED. RF-P1-02C source ACCEPTED (`28440bd`), runtime acceptance PARTIAL because `instructor_earnings.creator_path_id` is absent until the P5-ordered Payment migrations; this remains the sole P1 gate. RF-C-01A/B, RF-C-02A/B/C and RF-C-03A/B/C/D/E/F are source ACCEPTED; next is RF-C-04A. C03F's Kong/process/replay/drain integration evidence remains deferred to P8. Continuous execution through P8 remains authorized. Preserve unrelated Auth/Media/Notification WIP, the AI-service deletion and other user-owned inputs. The former Learning P2021 stop below is historical and was resolved by the authorized Learning migrations.
+**Status:** RF-P1-02A/B, RF-P1-03 and RF-P1-04 ACCEPTED. RF-P1-02C source ACCEPTED (`28440bd`), runtime acceptance PARTIAL because `instructor_earnings.creator_path_id` is absent until the P5-ordered Payment migrations; this remains the sole P1 gate. RF-C-01A/B, RF-C-02A/B/C and RF-C-03A/B/C/D/E/F and C04A are source ACCEPTED; next is RF-C-04B. C03F's Kong/process/replay/drain integration evidence and C04A's real replay/topic/process evidence remain deferred to P8. Continuous execution through P8 remains authorized. Preserve unrelated Auth/Media/Notification WIP, the AI-service deletion and other user-owned inputs. The former Learning P2021 stop below is historical and was resolved by the authorized Learning migrations.
 
 ## P0 checkpoint
 
@@ -304,3 +304,10 @@ P1 includes the accepted protective guard plus remaining scoped Nest/Prisma/work
 - **Verification:** Catalog build exited 0; focused Admin/Auth/client suites passed 60/60; notification outbox and Kafka consumer suites passed 8/8; Nest module-cycle suite passed 5/5; diff check was clean; independent review approved. No database, Kong, standalone process, replay/drain, or real cross-service runtime gate was run; all are deferred to P8.
 - **Working tree:** the pre-existing Catalog fault-injection formatting and transcription worker shutdown-formatting WIP remain unstaged; unrelated Auth/Media/Notification WIP, AI-service deletion, audit/plan inputs, and media DB test remain untouched.
 - **Next:** RF-C-04A — dead messaging culling, preserving FailedEvent history and replay ownership.
+
+### RF-C-04A accepted — 2026-11-10
+
+- **Source commit:** `dc22bc6`. Removed Catalog's `lib/kafka-producer.ts` and its shutdown-only imports/steps from HTTP and enrollment-worker entrypoints. Caller scan proved `getOrCreateProducer`, `publishEvent`, and `publishTypedEvent` had no callers; the only `disconnectProducer` callers were those two entrypoints. The active Kafka consumer retains its separate retry/dead-letter producer and lifecycle.
+- **Preserved ownership/history:** Catalog `DlqModule` routes, FailedEvent schema and historical rows/migrations remain. Learning remains the primary replay owner; Catalog's legacy retry route continues to reject replay so it cannot bypass the original consumer owner. No dead-letter topic or replay behavior was removed.
+- **Verification:** root Kafka contract and kafka-client suites passed 12/12; Catalog Kafka consumer/outbox suites passed 8/8; Learning DLQ owner/processor suites passed 9/9; Catalog build exited 0; no stale Catalog producer symbols remain; diff check was clean; independent review approved. No real broker/process/replay runtime check was run; deferred to P8.
+- **Next:** RF-C-04B — Catalog legacy retirement and P2 contract/phase gate; keep unapproved or uncertain compatibility candidates.
