@@ -1,0 +1,85 @@
+{
+  "date": "2026-11-10",
+  "sourceBase": "0975d92",
+  "driver": "Playwright MCP",
+  "classification": "technical development E2E; no human validation claim",
+  "roadmap": {
+    "verdict": "PASS",
+    "search": "Python",
+    "url": "/roadmaps/python",
+    "catalogRevision": 50,
+    "catalogPublication": "PUBLISHED",
+    "roadmapCoverage": "PREVIEW",
+    "preCloneDatabaseCapture": false
+  },
+  "myRoadmap": {
+    "verdict": "PASS",
+    "id": "9bd44048-d3f3-4945-9c08-7974e20e13c3",
+    "title": "RF final MCP Python 20261110-1046",
+    "ownerVerified": true,
+    "source": "roadmap.python",
+    "placements": 6,
+    "groups": 3,
+    "createHttp": 201,
+    "createReceipt": "5cc55efd-8e1d-4e04-b801-080346ee2bbf",
+    "createReceiptCount": 1,
+    "activeRevision": 1,
+    "activeReload": true,
+    "archiveHttp": 200,
+    "archiveReceiptCount": 1,
+    "finalStatus": "ARCHIVED",
+    "finalRevision": 2,
+    "archivedReload": true,
+    "catalogUnchangedAcrossArchive": true
+  },
+  "ai": {
+    "verdict": "BLOCKED",
+    "conversationId": "7b228b9f-c34c-4357-bbcc-52809c4c1cda",
+    "turnIds": [
+      "997d1136-daca-42c4-b34b-a6fd72d40a9f",
+      "acf45955-40fc-4473-a823-7452d807877d"
+    ],
+    "postTurnHttp": [
+      202,
+      202
+    ],
+    "result": [
+      "UNKNOWN",
+      "UNKNOWN"
+    ],
+    "providerFailure": "Gemini transport HTTP 503 during GENERATE",
+    "automaticRepeatGenerate": false,
+    "ownerProposals": 0,
+    "ownerCommands": 0,
+    "operatorTasks": 0,
+    "requestedNamedPlanCreated": false,
+    "falseSuccessObserved": false,
+    "unknownReload": true,
+    "conversationCleanupHttp": 200,
+    "usageLedgerRetained": true
+  },
+  "agentActions": {
+    "verdict": "BLOCKED",
+    "reason": "Provider did not complete response/proposal; confirmation/create/archive could not be reached; not accepted from manual My Roadmap flow"
+  },
+  "fix": {
+    "kind": "Catalog constructor DI tokens inferred as Object",
+    "explicitTypesAdded": 5,
+    "controllers": 4,
+    "compiledMetadataRedGreen": true,
+    "realUiRetest": "PASS for Roadmap/My Roadmap"
+  },
+  "limits": [
+    "No reset or migration",
+    "No push/merge/deploy/PR",
+    "Existing Payment/Media/integration gates unchanged",
+    "Notification unavailable due existing schema drift",
+    "No source DB comparison before clone",
+    "No full-system E2E qualification"
+  ],
+  "supplementalChecks": {
+    "catalogUnitPassed": 32,
+    "architecturePassed": 6,
+    "catalogBuildExit": 0
+  }
+}

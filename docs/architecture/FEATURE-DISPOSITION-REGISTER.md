@@ -21,7 +21,7 @@
 | Media assets, private delivery, upload and transcript/caption provenance | KEEP; future REFACTOR direction | PO refactor baseline; Media implementation is outside Stage 1 except compatibility wiring | Media owns asset/storage/delivery lifecycle. Preserve ownership checks, signed URL limits, binding and transcript provenance. No provider change is implied. |
 | Notification inbox, templates, email, broadcasts and event consumers | KEEP; future REFACTOR direction | PO refactor baseline; Notification implementation is outside Stage 1 except compatibility wiring | Notification owns delivery; source services own business decisions/audience authorization. Preserve retry, recipient snapshot, idempotency and delivery history. |
 
-The user's explicit authorization covers Stage 1 P0–P3 as ordered in the execution checkpoint: foundations, then rename and Catalog, then Learning. It does not authorize P4+ service modularization or blanket feature/data removal. Removal candidates require their owner, caller, historical-obligation, and product-scope gates. Where scope is open (Career), KEEP current behavior is enough to proceed with behavior-preserving Learning refactoring.
+The earlier authorization covered Stage 1 P0–P3 in the execution checkpoint. The 2026-11-10 reduced structural closeout supersedes its sequencing: deep P3–P8 work is DEFERRED, and this register does not authorize a new phase or blanket feature/data removal. Removal candidates require their owner, caller, historical-obligation, and product-scope gates. Where scope is open (Career), KEEP current behavior remains the disposition.
 
 ## Critical contract baseline
 

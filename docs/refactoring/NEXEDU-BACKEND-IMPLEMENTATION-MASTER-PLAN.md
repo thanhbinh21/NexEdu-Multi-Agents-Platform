@@ -1,13 +1,13 @@
-# NexEdu Backend Implementation Master Plan — tiếp nối đến P8
+# NexEdu Backend Implementation Master Plan — historical deep-work design
 
-> **Scope override ? 2026-11-10:** The user replaces deep P3?P8 execution with final Catalog stabilization, simplified Learning grouping, affected-caller synchronization and safe cleanup. Accepted P2 is frozen. All unimplemented deep WPs below are **DEFERRED**; their historical designs remain reference only. Runtime/integration gates retain their actual PARTIAL/BLOCKED/deferred status and do not block closing this reduced source refactor. No migrations, push, deployment or provider operations are included.
+> **Current disposition — 2026-11-10:** The reduced structural source refactor is CLOSED in commits `7517229` and `0975d92`; deep P3–P8 WPs below are **DEFERRED**, not the next authorized work. The plans and commands below are historical implementation design only. They do not authorize new source work, migration, production, provider operation, or full qualification. Runtime/integration gates keep their actual PARTIAL/BLOCKED status in [EXECUTION-STATE.md](EXECUTION-STATE.md). The bounded real UI E2E result and its limits are recorded there.
 
 
 > **For agentic workers:** dùng `executing-plans` để thực hiện từng WP; dùng `subagent-driven-development` khi phương thức đó được authorize. Không cần plan riêng cho từng phase.
 
-**Baseline:** 2026-11-09. **Trạng thái:** PLAN ONLY. File này không authorize source edits, P4–P8 execution, production, provider calls hoặc closure. Quyền migration bên dưới chỉ dùng ở bước implementation tương ứng, không dùng trong planning.
+**Baseline:** 2026-11-09. The phase/WP baselines below describe the earlier plan and are superseded for current sequencing by the disposition above and [EXECUTION-STATE.md](EXECUTION-STATE.md).
 
-**Goal:** hoàn tất structural refactoring trên bảy backend owners từ RF-P1-02B WIP đến technical acceptance P8, giữ business semantics và working contracts.
+**Historical goal:** hoàn tất structural refactoring trên bảy backend owners từ RF-P1-02B WIP đến technical acceptance P8, giữ business semantics và working contracts. This goal was replaced by the reduced source closeout; P3–P8 deep qualification is deferred.
 
 **Architecture:** MOVE → EXTRACT → REWIRE → VERIFY → CLEANUP. NestJS feature-first, application giữ workflow/transaction, domain giữ deterministic policy, infrastructure giữ I/O. Không bắt buộc bốn layer cho feature nhỏ; không thêm generic repository/command bus hoặc service mới. Stack giữ NestJS 11, TypeScript/ESM, Prisma/PostgreSQL, Redis, Kafka, pnpm/Vitest/Playwright hiện có.
 
