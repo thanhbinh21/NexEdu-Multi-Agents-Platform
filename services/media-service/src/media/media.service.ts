@@ -53,6 +53,44 @@ export class MediaService {
     }));
   }
 
+  checkDatabase() {
+    return this.prisma.$queryRaw`SELECT 1`;
+  }
+
+  findLocalFileAsset(storageKey: string) {
+    return this.prisma.mediaAsset.findUnique({
+      where: { storageKey },
+      select: { id: true, type: true, status: true, uploaderId: true, courseId: true, accessClass: true },
+    });
+  }
+
+  findSignedLocalFileAsset(storageKey: string) {
+    return this.prisma.mediaAsset.findUnique({
+      where: { storageKey },
+      select: { status: true, accessClass: true, type: true },
+    });
+  }
+
+  findPreviewAsset(id: string) {
+    return this.prisma.mediaAsset.findUnique({
+      where: { id },
+      select: {
+        id: true, type: true, status: true, storageKey: true, size: true, mimeType: true,
+        accessClass: true, privateDeliveryProvenance: true,
+      },
+    });
+  }
+
+  findForDelivery(id: string) {
+    return this.prisma.mediaAsset.findUnique({
+      where: { id },
+      select: {
+        id: true, type: true, status: true, storageKey: true, size: true, mimeType: true,
+        url: true, uploaderId: true, courseId: true, accessClass: true, privateDeliveryProvenance: true,
+      },
+    });
+  }
+
   findTranscriptionSource(id: string) {
     return this.prisma.mediaAsset.findUnique({ where: { id } });
   }

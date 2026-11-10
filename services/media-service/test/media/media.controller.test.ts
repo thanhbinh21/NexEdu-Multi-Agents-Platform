@@ -80,7 +80,6 @@ describe('MediaController', () => {
     };
 
     mediaController = new MediaController(
-      prismaMock,
       storageServiceMock,
       courseAuthorizationMock,
       new MediaService(prismaMock, courseAuthorizationMock, storageServiceMock),
