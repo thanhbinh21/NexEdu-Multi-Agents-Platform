@@ -1,12 +1,12 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { generateMetadata, metadataCapability, METADATA_PROMPT_VERSION, readMetadataCapabilityProfile, readMetadataProviderConfig } from './creator-metadata-generation.js';
-import { aiProviderClient } from '../lib/ai-client.js';
-import type { Prisma } from '../generated/prisma/index.js';
+import { aiProviderClient } from '../../../lib/ai-client.js';
+import type { Prisma } from '../../../generated/prisma/index.js';
 import { z } from 'zod';
-import { checkCreatorMutationEligibility } from '../lib/auth-client.js';
-import { PrismaService } from '../prisma/prisma.service.js';
-import { findExistingCreatorCommandReceipt, runCreatorWorkflowCommand, stableJsonStringify } from '../modules/creator-path/application/creator-workflow-command.js';
-import { computeEffectiveCourseMetadata, withCourseDraftLock } from '../modules/curriculum/application/course-authoring-command.js';
+import { checkCreatorMutationEligibility } from '../../../lib/auth-client.js';
+import { PrismaService } from '../../../prisma/prisma.service.js';
+import { findExistingCreatorCommandReceipt, runCreatorWorkflowCommand, stableJsonStringify } from '../../creator-path/application/creator-workflow-command.js';
+import { computeEffectiveCourseMetadata, withCourseDraftLock } from '../../curriculum/application/course-authoring-command.js';
 import {
   buildDeterministicMockPatch,
   canonicalMetadataTargets,

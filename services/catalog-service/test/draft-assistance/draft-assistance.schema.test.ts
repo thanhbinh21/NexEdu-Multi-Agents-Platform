@@ -4,7 +4,7 @@ import {
   draftAssistanceRequestSchema,
   hasUnsafeModelText,
   sourceIdForReference,
-} from '../../src/draft-assistance/draft-assistance.schema.js';
+} from '../../src/modules/creator-assistance/draft-assistance/draft-assistance.schema.js';
 
 const fields = {
   summary: 'A concise summary grounded in the approved source excerpt.',

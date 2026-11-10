@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('../../src/lib/auth-client.js', () => ({ checkCreatorMutationEligibility: vi.fn() }));
 import { checkCreatorMutationEligibility } from '../../src/lib/auth-client.js';
-import { DraftAssistanceController } from '../../src/draft-assistance/draft-assistance.controller.js';
+import { DraftAssistanceController } from '../../src/modules/creator-assistance/draft-assistance/draft-assistance.controller.js';
 
 function response() {
   const result: any = { statusCode: 0, body: null };

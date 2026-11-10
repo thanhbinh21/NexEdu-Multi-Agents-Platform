@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildMetadataPrompt, metadataOutputSchema, readMetadataProviderConfig } from '../../src/course/creator-metadata-generation.js';
+import { buildMetadataPrompt, metadataOutputSchema, readMetadataProviderConfig } from '../../src/modules/creator-assistance/course-metadata/creator-metadata-generation.js';
 
 describe('Creator metadata generation', () => {
   it('keeps writing instructions separate from the source, including the end of a long brief', () => {

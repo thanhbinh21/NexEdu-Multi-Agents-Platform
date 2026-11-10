@@ -2,10 +2,10 @@ import crypto from 'node:crypto';
 import { Controller, Get, Post, Req, Res, UseGuards } from '@nestjs/common';
 import type { ApiResponse } from '@lms/types';
 import { AuthGuard, RoleGuard, Roles } from '@lms/nestjs-common';
-import type { Request, Response } from '../common/http.js';
+import type { Request, Response } from '../../../common/http.js';
 import { DraftAssistanceError, DraftAssistanceService } from './draft-assistance.service.js';
-import { ActiveAccountGuard } from '../auth/active-account.guard.js';
-import { checkCreatorMutationEligibility } from '../lib/auth-client.js';
+import { ActiveAccountGuard } from '../../../auth/active-account.guard.js';
+import { checkCreatorMutationEligibility } from '../../../lib/auth-client.js';
 
 function traceId(req: Request): string {
   const value = req.headers['x-trace-id'];

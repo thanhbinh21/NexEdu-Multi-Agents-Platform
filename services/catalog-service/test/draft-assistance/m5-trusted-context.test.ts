@@ -1,5 +1,5 @@
 import { describe,it,expect,vi,afterEach } from 'vitest';
-import { DraftAssistanceService } from '../../src/draft-assistance/draft-assistance.service.js';
+import { DraftAssistanceService } from '../../src/modules/creator-assistance/draft-assistance/draft-assistance.service.js';
 const now=new Date('2026-10-04T12:00:00Z');
 const source={title:'Public source',uri:'https://example.org/http',version:'v1',excerpt:'A server sends a response to the client after processing a request.'};
 const body={packVersionId:'v',unitId:'u',expectedUpdatedAt:now.toISOString(),operation:'rewrite',selectedField:'summary',editIntent:'CLARIFY',allowSelectedFieldProcessing:true,claim:'PRIVATE CLAIM',unitOutline:'PRIVATE OUTLINE',learnerLevel:'BEGINNER',sourceBundle:[source]};

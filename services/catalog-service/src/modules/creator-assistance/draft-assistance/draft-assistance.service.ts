@@ -1,12 +1,12 @@
 import crypto from 'node:crypto';
 import { z } from 'zod';
 import { Injectable } from '@nestjs/common';
-import type { Prisma } from '../generated/prisma/index.js';
-import { aiProviderClient } from '../lib/ai-client.js';
+import type { Prisma } from '../../../generated/prisma/index.js';
+import { aiProviderClient } from '../../../lib/ai-client.js';
 import { resolveApprovedSources, SourcePolicyError, type ApprovedSourceResolution } from './source-policy.js';
-import { isDevelopmentOnlyGoalPack } from '../goal-pack/goal-pack-visibility.js';
-import { PrismaService } from '../prisma/prisma.service.js';
-import { lockGoalPackByVersionId } from '../goal-pack/goal-pack-lock.js';
+import { isDevelopmentOnlyGoalPack } from '../../../goal-pack/goal-pack-visibility.js';
+import { PrismaService } from '../../../prisma/prisma.service.js';
+import { lockGoalPackByVersionId } from '../../../goal-pack/goal-pack-lock.js';
 import {
   draftAssistanceApplySchema,
   draftAssistanceFieldsSchema,

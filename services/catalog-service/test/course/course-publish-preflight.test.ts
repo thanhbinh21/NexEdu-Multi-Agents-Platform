@@ -8,6 +8,14 @@ import { CreatorReviewService } from '../../src/modules/course/application/creat
 import { CreatorPathModule } from '../../src/modules/creator-path/creator-path.module.js';
 import { CreatorLearningPathController } from '../../src/modules/creator-path/api/creator-learning-path.controller.js';
 import { CreatorLearningPathService } from '../../src/modules/creator-path/application/creator-learning-path.service.js';
+import { CreatorAssistanceModule } from '../../src/modules/creator-assistance/creator-assistance.module.js';
+import { CourseMetadataAssistanceModule } from '../../src/modules/creator-assistance/course-metadata/course-metadata-assistance.module.js';
+import { CreatorMetadataAssistanceController } from '../../src/modules/creator-assistance/course-metadata/creator-metadata-assistance.controller.js';
+import { CreatorMetadataAssistanceService } from '../../src/modules/creator-assistance/course-metadata/creator-metadata-assistance.service.js';
+import { DraftAssistanceModule } from '../../src/modules/creator-assistance/draft-assistance/draft-assistance.module.js';
+import { DraftAssistanceController } from '../../src/modules/creator-assistance/draft-assistance/draft-assistance.controller.js';
+import { DraftAssistanceService } from '../../src/modules/creator-assistance/draft-assistance/draft-assistance.service.js';
+import { AppModule } from '../../src/app.module.js';
 
 vi.mock('@lms/cache', () => ({ cacheInvalidate: vi.fn(), cacheInvalidatePattern: vi.fn() }));
 vi.mock('../../src/lib/auth-client.js', () => ({
@@ -50,6 +58,17 @@ describe('Course publish preflight endpoint', () => {
     expect(Reflect.getMetadata(MODULE_METADATA.IMPORTS, CourseModule)).toContain(CreatorPathModule);
     expect(Reflect.getMetadata(MODULE_METADATA.CONTROLLERS, CreatorPathModule)).toContain(CreatorLearningPathController);
     expect(Reflect.getMetadata(MODULE_METADATA.PROVIDERS, CreatorPathModule)).toContain(CreatorLearningPathService);
+  });
+
+  it('keeps Creator assistance workflows in separate owner modules', () => {
+    expect(Reflect.getMetadata(MODULE_METADATA.IMPORTS, AppModule)).toContain(CreatorAssistanceModule);
+    expect(Reflect.getMetadata(MODULE_METADATA.IMPORTS, CreatorAssistanceModule)).toEqual(expect.arrayContaining([
+      DraftAssistanceModule, CourseMetadataAssistanceModule,
+    ]));
+    expect(Reflect.getMetadata(MODULE_METADATA.CONTROLLERS, DraftAssistanceModule)).toContain(DraftAssistanceController);
+    expect(Reflect.getMetadata(MODULE_METADATA.PROVIDERS, DraftAssistanceModule)).toContain(DraftAssistanceService);
+    expect(Reflect.getMetadata(MODULE_METADATA.CONTROLLERS, CourseMetadataAssistanceModule)).toContain(CreatorMetadataAssistanceController);
+    expect(Reflect.getMetadata(MODULE_METADATA.PROVIDERS, CourseMetadataAssistanceModule)).toContain(CreatorMetadataAssistanceService);
   });
 
   function request() {

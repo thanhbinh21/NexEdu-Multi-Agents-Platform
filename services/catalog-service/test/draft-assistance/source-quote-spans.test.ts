@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import crypto from 'node:crypto';
-import { buildSourceQuoteSpans } from '../../src/draft-assistance/source-quote-spans.js';
+import { buildSourceQuoteSpans } from '../../src/modules/creator-assistance/draft-assistance/source-quote-spans.js';
 
 function source(excerpt: string, locator?: string) {
   const sourceId = crypto.createHash('sha256').update('source:' + excerpt).digest('hex');

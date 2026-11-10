@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { resolveApprovedSources, SourcePolicyError } from '../../src/draft-assistance/source-policy.js';
+import { resolveApprovedSources, SourcePolicyError } from '../../src/modules/creator-assistance/draft-assistance/source-policy.js';
 
 const ownerId = 'creator-owner';
 const excerpt = 'Synthetic reviewed excerpt: clients retry only after checking the request result.';

@@ -3,8 +3,8 @@ import { BadRequestException, Controller, Get, HttpException, Param, Post, Req, 
 import { AuthGuard, RoleGuard, Roles } from '@lms/nestjs-common';
 import type { ApiResponse } from '@lms/types';
 import { z } from 'zod';
-import { ActiveAccountGuard } from '../auth/active-account.guard.js';
-import type { Request, Response } from '../common/http.js';
+import { ActiveAccountGuard } from '../../../auth/active-account.guard.js';
+import type { Request, Response } from '../../../common/http.js';
 import {
   applySelectionSchema,
   createMetadataProposalSchema,
