@@ -1,7 +1,7 @@
 import { Controller, Get, Param, Req, Res } from '@nestjs/common';
 import type { ApiResponse } from '@lms/types';
 import type { Request, Response } from '../common/http.js';
-import { RoadmapService } from './roadmap.service.js';
+import { RoadmapService } from '../modules/roadmap-catalog/application/roadmap.service.js';
 import {
   CreatorResourceResolver,
   CreatorResourceResolverError,

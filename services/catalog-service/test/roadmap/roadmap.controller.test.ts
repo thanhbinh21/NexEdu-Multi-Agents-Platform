@@ -2,11 +2,21 @@ import { describe, expect, it, vi } from 'vitest';
 import { PATH_METADATA } from '@nestjs/common/constants';
 import { GUARDS_METADATA } from '@nestjs/common/constants';
 import { SERVICE_PURPOSE_METADATA_KEY, SERVICE_SCOPES_METADATA_KEY, ServiceTokenGuard } from '@lms/nestjs-common';
-import { RoadmapController } from '../../src/roadmap/roadmap.controller.js';
-import { RoadmapError } from '../../src/roadmap/roadmap.service.js';
+import { RoadmapController } from '../../src/modules/roadmap-catalog/api/roadmap.controller.js';
+import { RoadmapError } from '../../src/modules/roadmap-catalog/application/roadmap.service.js';
+import { RoadmapModule } from '../../src/roadmap/roadmap.module.js';
+import { RoadmapCatalogModule } from '../../src/modules/roadmap-catalog/roadmap-catalog.module.js';
+import { RoadmapService } from '../../src/modules/roadmap-catalog/application/roadmap.service.js';
+import { MODULE_METADATA } from '@nestjs/common/constants';
 const request = (body?: unknown): any => ({headers:{'x-trace-id':'trace-roadmap','x-user-id':'editor'},body});
 function response(): any {return {statusCode:0,body:null,status(code:number){this.statusCode=code;return this;},json(body:unknown){this.body=body;return this;}};}
 describe('canonical Roadmap API',()=>{
+ it('registers canonical state and routes in RoadmapCatalogModule',()=>{
+  expect(Reflect.getMetadata(MODULE_METADATA.IMPORTS,RoadmapModule)).toContain(RoadmapCatalogModule);
+  expect(Reflect.getMetadata(MODULE_METADATA.CONTROLLERS,RoadmapCatalogModule)).toContain(RoadmapController);
+  expect(Reflect.getMetadata(MODULE_METADATA.PROVIDERS,RoadmapCatalogModule)).toContain(RoadmapService);
+  expect(Reflect.getMetadata(MODULE_METADATA.EXPORTS,RoadmapCatalogModule)).toContain(RoadmapService);
+ });
  it('serves one internal snapshot contract',async()=>{
   const snapshot={dataset:{id:'catalog'}};const service={getInternalSnapshot:vi.fn().mockResolvedValue(snapshot)};
   const controller=new RoadmapController(service as any);const res=response();await controller.internalSnapshot(request(),res);

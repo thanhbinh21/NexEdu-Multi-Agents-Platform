@@ -1,9 +1,9 @@
 import { Controller, Get, Param, Post, Put, Query, Req, Res, UseGuards } from '@nestjs/common';
 import { AuthGuard, InternalGuard, RoleGuard, Roles, ServicePurpose, ServiceScopes, ServiceTokenGuard } from '@lms/nestjs-common';
 import type { ApiResponse } from '@lms/types';
-import { ActiveAccountGuard } from '../auth/active-account.guard.js';
-import type { Request, Response } from '../common/http.js';
-import { RoadmapError, RoadmapService } from './roadmap.service.js';
+import { ActiveAccountGuard } from '../../../auth/active-account.guard.js';
+import type { Request, Response } from '../../../common/http.js';
+import { RoadmapError, RoadmapService } from '../application/roadmap.service.js';
 
 function actorId(req: Request): string {
   const value = req.headers['x-user-id'];

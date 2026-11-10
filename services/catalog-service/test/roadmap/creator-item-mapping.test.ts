@@ -19,7 +19,7 @@ vi.mock('@lms/cache', () => ({
 
 const { CreatorItemMappingController } = await import('../../src/roadmap/creator-item-mapping.controller.js');
 const { CreatorItemMappingService } = await import('../../src/roadmap/creator-item-mapping.service.js');
-const { RoadmapService } = await import('../../src/roadmap/roadmap.service.js');
+const { RoadmapService } = await import('../../src/modules/roadmap-catalog/application/roadmap.service.js');
 
 function responseRecorder() {
   const state: { status?: number; body?: any } = {};
