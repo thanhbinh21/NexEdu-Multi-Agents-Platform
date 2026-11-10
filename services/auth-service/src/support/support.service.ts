@@ -8,7 +8,7 @@ import { canonicalRole, hashEvidence, internalHeaders } from '@lms/nestjs-common
 import { enqueueAuthNotificationIntent } from '../notification-outbox/notification-outbox';
 import { contributionSupportContextSchema, verifyContributionSupportContext } from './contribution-context';
 
-const TICKET_SELECT = {
+export const SUPPORT_TICKET_SELECT = {
   id: true, userId: true, courseId: true, orderId: true, sourceRoute: true, traceId: true,
   subject: true, description: true, category: true,
   status: true, priority: true, createdAt: true, updatedAt: true, closedAt: true,
@@ -36,6 +36,15 @@ const createTicketSchema = z.object({
 const replySchema = z.object({
   commandId: z.string().uuid().optional(),
   message: z.string().trim().min(2, 'Noi dung phan hoi can it nhat 2 ky tu').max(5000),
+});
+
+const adminListSchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+  status: z.enum(['OPEN', 'IN_PROGRESS', 'CLOSED']).optional(),
+  category: z.enum(['PAYMENT', 'COURSE', 'ACCOUNT', 'SYSTEM', 'OTHER']).optional(),
+  role: z.enum(['LEARNER', 'CREATOR']).optional(),
+  search: z.string().trim().optional(),
 });
 
 function enrichTicket(ticket: any, userMap: Map<string, { id: string; name: string | null; email: string; role: string }>) {
@@ -130,6 +139,50 @@ export class SupportService {
     return new Map(users.map((user) => [user.id, user]));
   }
 
+  async enrichTickets(tickets: any[]) {
+    const userMap = await this.fetchUsers([
+      ...tickets.map((ticket) => ticket.userId),
+      ...tickets.flatMap((ticket) => ticket.replies.map((reply: any) => reply.authorId)),
+    ]);
+    return tickets.map((ticket) => enrichTicket(ticket, userMap));
+  }
+
+  async listAdmin(query: unknown, traceId: string) {
+    const parsed = adminListSchema.safeParse(query);
+    if (!parsed.success) {
+      throw new HttpException({ success: false, code: 400, message: parsed.error.issues[0]?.message || 'Query khong hop le', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.BAD_REQUEST);
+    }
+    const { page, limit, status, category, role, search } = parsed.data;
+    const where: Record<string, any> = {};
+    if (status) where.status = status;
+    if (category) where.category = category;
+    if (role) {
+      const requesters = await this.prisma.user.findMany({
+        where: { role: role === 'LEARNER' ? { in: ['LEARNER', 'STUDENT'] } : role },
+        select: { id: true },
+      });
+      where.userId = { in: requesters.map((requester: { id: string }) => requester.id) };
+    }
+    if (search) {
+      where.OR = [
+        { subject: { contains: search, mode: 'insensitive' } },
+        { description: { contains: search, mode: 'insensitive' } },
+      ];
+    }
+    const [tickets, total] = await Promise.all([
+      this.prisma.supportTicket.findMany({ where, skip: (page - 1) * limit, take: limit, orderBy: { createdAt: 'desc' }, select: SUPPORT_TICKET_SELECT }),
+      this.prisma.supportTicket.count({ where }),
+    ]);
+    const items = await this.enrichTickets(tickets);
+    return {
+      success: true,
+      code: 200,
+      message: 'Support tickets fetched',
+      data: { items, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } },
+      trace_id: traceId,
+    } as ApiResponse<any>;
+  }
+
   async create(body: any, userId: string, traceId: string) {
     const actor = await this.assertActiveAccount(userId, traceId);
     this.assertSupportRequester(actor.role, traceId);
@@ -140,7 +193,7 @@ export class SupportService {
     const { commandId, subject, description, category, priority, courseId, orderId, sourceRoute, traceId: contextTraceId, contributionContext } = parsed.data;
     const actorRole = canonicalRole(actor.role).toUpperCase() || 'LEARNER';
     if (commandId) {
-      const existing = await this.prisma.supportTicket.findUnique({ where: { id: commandId }, select: TICKET_SELECT });
+      const existing = await this.prisma.supportTicket.findUnique({ where: { id: commandId }, select: SUPPORT_TICKET_SELECT });
       if (existing) return this.replayCreate(existing, { userId, subject, description, category, priority, courseId, orderId, sourceRoute }, traceId);
     }
     if (contributionContext && (courseId || orderId)) throw new HttpException({success:false,code:400,message:'Contribution context cannot be combined with Course or Order context',data:null,trace_id:traceId},400);
@@ -150,7 +203,7 @@ export class SupportService {
     const [ticket, replayed] = await this.prisma.$transaction(async (tx) => {
       if (commandId) await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${commandId}, 0))`;
       if (commandId) {
-        const existing = await tx.supportTicket.findUnique({ where: { id: commandId }, select: TICKET_SELECT });
+        const existing = await tx.supportTicket.findUnique({ where: { id: commandId }, select: SUPPORT_TICKET_SELECT });
         if (existing) {
           this.assertCreateReplayMatches(existing, { userId, subject, description, category, priority, courseId, orderId, sourceRoute }, traceId);
           return [existing, true] as const;
@@ -171,7 +224,7 @@ export class SupportService {
             },
           },
         },
-        select: TICKET_SELECT,
+        select: SUPPORT_TICKET_SELECT,
       });
       if (typeof tx.user?.findMany === 'function') {
         const admins = await tx.user.findMany({ where: { role: 'ADMIN', status: 'ACTIVE' }, select: { id: true }, take: 100 });
@@ -226,7 +279,7 @@ export class SupportService {
     const actor = await this.assertActiveAccount(userId, traceId);
     this.assertSupportRequester(actor.role, traceId);
     const tickets = await this.prisma.supportTicket.findMany({
-      where: { userId }, orderBy: { createdAt: 'desc' }, select: TICKET_SELECT,
+      where: { userId }, orderBy: { createdAt: 'desc' }, select: SUPPORT_TICKET_SELECT,
     });
     const userMap = await this.fetchUsers([userId, ...tickets.flatMap((t) => t.replies.map((r) => r.authorId))]);
     return { success: true, code: 200, message: 'Support tickets fetched', data: tickets.map((t) => enrichTicket(t, userMap)), trace_id: traceId } as ApiResponse<any>;
@@ -235,7 +288,7 @@ export class SupportService {
   async get(id: string, userId: string, userRole: string, traceId: string) {
     const actor = await this.assertActiveAccount(userId, traceId, userRole);
     const role = actor.role.toUpperCase();
-    const ticket = await this.prisma.supportTicket.findUnique({ where: { id }, select: TICKET_SELECT });
+    const ticket = await this.prisma.supportTicket.findUnique({ where: { id }, select: SUPPORT_TICKET_SELECT });
     if (!ticket) throw new HttpException({ success: false, code: 404, message: 'Khong tim thay yeu cau ho tro', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.NOT_FOUND);
     if (canonicalRole(actor.role).toUpperCase() !== 'ADMIN') this.assertSupportRequester(actor.role, traceId);
     if (ticket.userId !== userId && role !== 'ADMIN') {
@@ -245,7 +298,14 @@ export class SupportService {
     return { success: true, code: 200, message: 'Support ticket fetched', data: enrichTicket(ticket, userMap), trace_id: traceId } as ApiResponse<any>;
   }
 
-  async reply(id: string, body: any, userId: string, userRole: string, traceId: string) {
+  async reply(
+    id: string,
+    body: any,
+    userId: string,
+    userRole: string,
+    traceId: string,
+    options: { notificationTitle?: string } = {},
+  ) {
     const parsed = replySchema.safeParse(body);
     if (!parsed.success) {
       throw new HttpException({ success: false, code: 400, message: parsed.error.issues[0]?.message || 'Du lieu khong hop le', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.BAD_REQUEST);
@@ -270,7 +330,7 @@ export class SupportService {
           if (existingReply.ticketId !== ticket.id || existingReply.authorId !== userId || existingReply.message !== parsed.data.message) {
             throw new HttpException({ success: false, code: 409, message: 'Reply command ID was already used for a different support reply', data: null, trace_id: traceId }, HttpStatus.CONFLICT);
           }
-          const currentTicket = await tx.supportTicket.findUniqueOrThrow({ where: { id: ticket.id }, select: TICKET_SELECT });
+          const currentTicket = await tx.supportTicket.findUniqueOrThrow({ where: { id: ticket.id }, select: SUPPORT_TICKET_SELECT });
           return [existingReply, currentTicket, true] as const;
         }
       }
@@ -288,7 +348,7 @@ export class SupportService {
       });
       const updatedTicket = await tx.supportTicket.findUniqueOrThrow({
         where: { id: ticket.id },
-        select: TICKET_SELECT,
+        select: SUPPORT_TICKET_SELECT,
       });
       await tx.supportCaseEvent.create({
         data: { ticketId: ticket.id, eventType: 'REPLY_ADDED', actorId: userId, actorRole: role, metadata: { replyId: createdReply.id } },
@@ -297,7 +357,7 @@ export class SupportService {
         await enqueueAuthNotificationIntent(tx, {
           recipientUserId: ticket.userId,
           type: 'SUPPORT_CASE_UPDATED',
-          title: 'Yêu cầu hỗ trợ có phản hồi mới',
+          title: options.notificationTitle || 'Yêu cầu hỗ trợ có phản hồi mới',
           body: parsed.data.message,
           eventId: `support-reply:${ticket.id}:${createdReply.id}`,
           metadata: { ticketId: ticket.id, route: `/support/${ticket.id}` },
