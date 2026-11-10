@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { selectDraftTranscripts } from '../../../transcription/transcription-contract.js';
+import { selectDraftTranscripts } from '../../transcription/transcription-contract.js';
 import {
   BadRequestException,
   ConflictException,

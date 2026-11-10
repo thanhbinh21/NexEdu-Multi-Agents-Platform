@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { TechnologyInternalController } from '../../src/technology/technology-internal.controller.js';
+import { TechnologyInternalController } from '../../src/modules/technology/technology-internal.controller.js';
 
 function mockResponse() {
   const res: any = { statusCode: 0, body: null };

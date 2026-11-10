@@ -24,7 +24,7 @@ describe('Goal pack lifecycle metadata', () => {
         findFirst: vi.fn().mockResolvedValue({ id: 'pack-v2', title: 'Web/API Foundation', version: 2, status: 'WITHDRAWN' }),
       },
     };
-    const controller = new InternalController(prisma as never, undefined as never);
+    const controller = new InternalController(prisma as never, undefined as never, undefined as never, undefined as never, undefined as never, undefined as never);
     const res = response();
 
     await controller.getGoalPackVersionLifecycle(request(), res);
@@ -51,7 +51,7 @@ describe('Goal pack lifecycle metadata', () => {
         findFirst: vi.fn().mockResolvedValue({ id: 'pack-v3', title: 'Web/API Foundation', version: 3, status: 'PUBLISHED' }),
       },
     };
-    const controller = new InternalController(prisma as never, undefined as never);
+    const controller = new InternalController(prisma as never, undefined as never, undefined as never, undefined as never, undefined as never, undefined as never);
     const res = response();
 
     await controller.getGoalPackVersionLifecycle(request(), res);
@@ -70,7 +70,7 @@ describe('Goal pack lifecycle metadata', () => {
         findFirst: vi.fn().mockResolvedValue(null),
       },
     };
-    const controller = new InternalController(prisma as never, undefined as never);
+    const controller = new InternalController(prisma as never, undefined as never, undefined as never, undefined as never, undefined as never, undefined as never);
     const res = response();
 
     await controller.getGoalPackVersionLifecycle(request(), res);

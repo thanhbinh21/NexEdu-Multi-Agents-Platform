@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { extractStructuredReadme } from '../../src/technology/pipeline/readme-extractor.js';
-import { detectReleaseType, extractNotableChanges } from '../../src/technology/pipeline/release-extractor.js';
-import { calculateRankScore, computeVelocityScore } from '../../src/technology/pipeline/ranking.js';
-import { enrichCandidate, deterministicEnrich } from '../../src/technology/pipeline/enricher.js';
-import { AiOfficialBlogAdapter } from '../../src/technology/adapters/ai-official-blog.adapter.js';
-import { GenericRssAdapter } from '../../src/technology/adapters/generic-rss.adapter.js';
-import type { CanonicalItemCandidate, FetchContext, TechnologySourceRecord } from '../../src/technology/types/technology.types.js';
+import { extractStructuredReadme } from '../../src/modules/technology/pipeline/readme-extractor.js';
+import { detectReleaseType, extractNotableChanges } from '../../src/modules/technology/pipeline/release-extractor.js';
+import { calculateRankScore, computeVelocityScore } from '../../src/modules/technology/pipeline/ranking.js';
+import { enrichCandidate, deterministicEnrich } from '../../src/modules/technology/pipeline/enricher.js';
+import { AiOfficialBlogAdapter } from '../../src/modules/technology/adapters/ai-official-blog.adapter.js';
+import { GenericRssAdapter } from '../../src/modules/technology/adapters/generic-rss.adapter.js';
+import type { CanonicalItemCandidate, FetchContext, TechnologySourceRecord } from '../../src/modules/technology/types/technology.types.js';
 
 describe('Enhanced Technology Radar Ingestion & Presentation Requirements', () => {
   const fixedNow = new Date('2026-09-24T12:00:00.000Z');

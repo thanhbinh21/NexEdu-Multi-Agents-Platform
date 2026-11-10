@@ -1,7 +1,7 @@
-import '../lib/load-env.js';
+import '../../lib/load-env.js';
 import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
-import { TranscriptionModule } from '../transcription/transcription.module.js';
+import { TranscriptionModule } from '../../modules/transcription/transcription.module.js';
 process.env.COURSE_TRANSCRIPTION_WORKER_MODE = 'standalone';
 const app = await NestFactory.createApplicationContext(TranscriptionModule);
 app.enableShutdownHooks();

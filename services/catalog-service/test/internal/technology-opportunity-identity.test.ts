@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { InternalController } from '../../src/internal/internal.controller.js';
+import { TechnologyContextQueryService } from '../../src/modules/technology/application/technology-context-query.service.js';
 
 function response() {
   const result: any = { statusCode: 0, body: null };
@@ -14,7 +15,7 @@ describe('internal Technology NEWS identity lookup', () => {
 
   beforeEach(() => {
     prisma = { technologyOpportunity: { findFirst: vi.fn() } };
-    controller = new InternalController(prisma, undefined as never);
+    controller = new InternalController(prisma, undefined as never, undefined as never, undefined as never, undefined as never, new TechnologyContextQueryService(prisma));
   });
 
   it('returns an archived ingested identity without treating it as available', async () => {

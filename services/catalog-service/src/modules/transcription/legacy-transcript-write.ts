@@ -1,10 +1,10 @@
 import { ConflictException, ForbiddenException, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
-import type { PrismaService } from '../prisma/prisma.service.js';
-import type { Prisma } from '../generated/prisma/index.js';
-import { checkCreatorMutationEligibility } from '../lib/auth-client.js';
-import { withCourseDraftLock } from '../modules/curriculum/application/course-authoring-command.js';
-import { fetchInternalMediaReadiness } from '../lib/media-client.js';
-import { runCreatorWorkflowCommand } from '../modules/creator-path/application/creator-workflow-command.js';
+import type { PrismaService } from '../../prisma/prisma.service.js';
+import type { Prisma } from '../../generated/prisma/index.js';
+import { checkCreatorMutationEligibility } from '../../lib/auth-client.js';
+import { withCourseDraftLock } from '../../modules/curriculum/application/course-authoring-command.js';
+import { fetchInternalMediaReadiness } from '../../lib/media-client.js';
+import { runCreatorWorkflowCommand } from '../../modules/creator-path/application/creator-workflow-command.js';
 
 /** Preserve legacy wire contracts while serializing every draft transcript mutation with publish. */
 export async function writeLegacyTranscript(

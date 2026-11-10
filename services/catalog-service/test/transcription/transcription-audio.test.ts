@@ -4,7 +4,7 @@ import { promisify } from 'node:util';
 import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { extractTranscriptionAudio, probeTranscriptionTools } from '../../src/transcription/transcription-audio.js';
+import { extractTranscriptionAudio, probeTranscriptionTools } from '../../src/modules/transcription/transcription-audio.js';
 const run = promisify(execFile);
 describe('Bounded local audio extraction with installed development tools', () => {
   let directory: string;

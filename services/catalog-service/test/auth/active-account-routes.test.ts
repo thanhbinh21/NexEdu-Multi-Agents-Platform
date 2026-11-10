@@ -14,8 +14,8 @@ import { AdminController } from '../../src/admin/admin.controller.js';
 import { AdminModule } from '../../src/admin/admin.module.js';
 import { CategoryController } from '../../src/modules/category/category.controller.js';
 import { CategoryModule } from '../../src/modules/category/category.module.js';
-import { TechnologyController } from '../../src/technology/technology.controller.js';
-import { TechnologyModule } from '../../src/technology/technology.module.js';
+import { TechnologyController } from '../../src/modules/technology/technology.controller.js';
+import { TechnologyModule } from '../../src/modules/technology/technology.module.js';
 
 function hasGuardAfterAuth(controller: Function, method: string, guard: Function): boolean {
   const handler = (controller as any).prototype[method];

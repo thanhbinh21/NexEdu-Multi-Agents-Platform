@@ -3,7 +3,7 @@ import {
   cleanCanonicalUrl,
   computeContentHash,
   generateExternalKey,
-} from '../../src/technology/pipeline/deduplicator.js';
+} from '../../src/modules/technology/pipeline/deduplicator.js';
 
 describe('Technology Deduplicator & Canonical URL', () => {
   it('strips tracking query params but preserves semantic params', () => {

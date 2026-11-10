@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { TechnologyRetentionService } from '../../src/technology/technology-retention.service.js';
+import { TechnologyRetentionService } from '../../src/modules/technology/technology-retention.service.js';
 
 describe('TechnologyRetentionService', () => {
   let service: TechnologyRetentionService;

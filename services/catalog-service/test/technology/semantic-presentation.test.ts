@@ -4,10 +4,10 @@ import {
   evaluateReleaseSignificance,
   detectReleaseChannel,
   sanitizeChangeLine,
-} from '../../src/technology/pipeline/release-evaluator.js';
-import { extractStructuredReadme } from '../../src/technology/pipeline/readme-extractor.js';
-import { TechnologyIngestionService } from '../../src/technology/technology-ingestion.service.js';
-import { TechnologyController } from '../../src/technology/technology.controller.js';
+} from '../../src/modules/technology/pipeline/release-evaluator.js';
+import { extractStructuredReadme } from '../../src/modules/technology/pipeline/readme-extractor.js';
+import { TechnologyIngestionService } from '../../src/modules/technology/technology-ingestion.service.js';
+import { TechnologyController } from '../../src/modules/technology/technology.controller.js';
 
 describe('Technology Radar Semantic Presentation & Significance Tests', () => {
   const fixedNow = new Date('2026-09-24T12:00:00.000Z');

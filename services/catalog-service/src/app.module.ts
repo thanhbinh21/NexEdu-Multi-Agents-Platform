@@ -14,13 +14,13 @@ import { CurriculumModule } from './modules/curriculum/curriculum.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
 import { FoundationModule } from './foundation/foundation.module.js';
 import { GoalPackModule } from './goal-pack/goal-pack.module.js';
-import { TechnologyModule } from './technology/technology.module.js';
+import { TechnologyModule } from './modules/technology/technology.module.js';
 import { CreatorAssistanceModule } from './modules/creator-assistance/creator-assistance.module.js';
 import { CatalogModule } from './catalog/catalog.module.js';
 import { KnowledgeModule } from './knowledge/knowledge.module.js';
 import { EditorialMappingModule } from './modules/editorial-mapping/editorial-mapping.module.js';
 import { ScheduleModule } from '@nestjs/schedule';
-import { TranscriptionModule } from './transcription/transcription.module.js';
+import { TranscriptionModule } from './modules/transcription/transcription.module.js';
 
 @Module({
   imports: [

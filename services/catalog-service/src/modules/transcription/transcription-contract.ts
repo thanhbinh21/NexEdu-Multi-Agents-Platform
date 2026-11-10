@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { pickBestVerbatimTranscript, type TranscriptCandidate } from '../lib/transcript-context.js';
+import { pickBestVerbatimTranscript, type TranscriptCandidate } from '../../lib/transcript-context.js';
 
 export const TRANSCRIPTION_VERSION = 'verbatim-caption-v3';
 export const MAX_VIDEO_SECONDS = 1800;

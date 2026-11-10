@@ -1,7 +1,7 @@
 import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { randomUUID } from 'node:crypto';
-import { PrismaService } from '../prisma/prisma.service.js';
+import { PrismaService } from '../../prisma/prisma.service.js';
 import { TECHNOLOGY_ADMISSION_DAYS, TECHNOLOGY_REPOSITORY_RECENCY_DAYS } from './feed-policy.js';
 
 const DAY_MS = 86_400_000;

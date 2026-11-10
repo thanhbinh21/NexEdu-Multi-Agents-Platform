@@ -3,7 +3,7 @@ import { InternalController } from '../../src/internal/internal.controller.js';
 import { InternalCourseQueryService } from '../../src/modules/internal/application/internal-course-query.service.js';
 
 function internalController(prisma: unknown) {
-  return new InternalController(prisma as never, new InternalCourseQueryService(prisma as never, {} as never));
+  return new InternalController(prisma as never, new InternalCourseQueryService(prisma as never, {} as never), undefined as never, undefined as never, undefined as never, undefined as never);
 }
 
 describe('Creator resource immutable version membership', () => {

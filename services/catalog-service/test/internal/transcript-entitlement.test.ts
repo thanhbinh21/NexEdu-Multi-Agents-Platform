@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { canDeliverLearnerTranscript } from '../../src/internal/transcript-entitlement.js';
+import { canDeliverLearnerTranscript } from '../../src/modules/transcription/domain/transcript-entitlement.js';
 
 function store(version: unknown, enrollment: unknown) {
   return {

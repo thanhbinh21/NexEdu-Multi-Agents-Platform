@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { admitCandidate, dueSourceAt, isSourceDue, selectPublicFeed } from '../../src/technology/feed-policy.js';
+import { admitCandidate, dueSourceAt, isSourceDue, selectPublicFeed } from '../../src/modules/technology/feed-policy.js';
 
 describe('technology feed policy', () => {
   const now = new Date('2026-10-07T12:00:00.000Z');

@@ -44,7 +44,7 @@ function versionFixture(overrides: Record<string, unknown> = {}) {
 }
 
 function internalController(prisma: unknown) {
-  return new InternalController(prisma as never, new InternalCourseQueryService(prisma as never, {} as never));
+  return new InternalController(prisma as never, new InternalCourseQueryService(prisma as never, {} as never), undefined as never, undefined as never, undefined as never, undefined as never);
 }
 
 describe('Course Creator resource manifest projection', () => {
