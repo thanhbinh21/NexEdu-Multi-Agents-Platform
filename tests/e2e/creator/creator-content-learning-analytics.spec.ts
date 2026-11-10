@@ -141,7 +141,7 @@ test('Creator Content analytics isolates questions and private notes, then publi
     const questionCard = creatorPage.locator('article').filter({ has: creatorPage.getByRole('heading', { name: questionTitle, exact: true }) });
     await expect(questionCard).toBeVisible();
     await expect(questionCard).toContainText('Đã trả lời');
-    await expect(creatorPage.getByRole('heading', { name: title, exact: true })).toBeVisible();
+    await expect(creatorPage.getByRole('link', { name: new RegExp(title) })).toBeVisible();
     await questionCard.getByLabel('Ghi chú riêng').fill(privateNote);
     await questionCard.getByRole('button', { name: 'Lưu ghi chú', exact: true }).click();
     await expect(creatorPage.getByRole('status').filter({ hasText: 'Đã lưu ghi chú riêng cho bạn.' })).toBeVisible();
@@ -152,7 +152,7 @@ test('Creator Content analytics isolates questions and private notes, then publi
     otherContext = await browser.newContext({ baseURL });
     const otherPage = await otherContext.newPage();
     await scenario.signIn(otherPage, otherCreator.email, '/creator/studio/learning-analytics');
-    await expect(otherPage.getByRole('heading', { name: 'Chưa có Content đã xuất bản', exact: true })).toBeVisible();
+    await expect(otherPage.getByRole('heading', { name: 'Chưa có hoạt động học theo lộ trình', exact: true })).toBeVisible();
     await expect(otherPage.getByText(questionTitle, { exact: true })).toHaveCount(0);
     const otherAnalytics = await scenario.ok(otherCreator.token, '/learning/api/creator/content-analytics?days=30');
     expect(otherAnalytics.contents).toEqual([]);

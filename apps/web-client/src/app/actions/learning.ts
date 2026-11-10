@@ -1,7 +1,7 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
-import type { CatalogSelectionSnapshot, ContentSourceReference, CreatorContentSnapshot, CreatorContentLearningAnalyticsDto, CourseSupportPromise, LearningPathCatalogDto, PersonalPathItem, PersonalPathSnapshot, SavePersonalPathInput, PublicContributionEditorialReview, CreatorContributionMetadata, StudyGuide } from '@lms/types';
+import type { CatalogSelectionSnapshot, ContentSourceReference, CreatorContentSnapshot, CreatorContentLearningAnalyticsDto, CreatorPathLearningAnalyticsDto, CourseSupportPromise, LearningPathCatalogDto, PersonalPathItem, PersonalPathSnapshot, SavePersonalPathInput, PublicContributionEditorialReview, CreatorContributionMetadata, StudyGuide } from '@lms/types';
 import { callApi, type ApiResponse } from '@/lib/server/api-client';
 import type { MediaDeliveryPayload } from '@/lib/learning/lesson-media-delivery';
 
@@ -726,6 +726,14 @@ export async function getCreatorContentAnalyticsAction(days: 7 | 30 | 90 = 30) {
   );
 }
 
+export async function getCreatorPathAnalyticsAction(days: 7 | 30 | 90 = 30) {
+  return callApi<CreatorPathLearningAnalyticsDto>(
+    `${LEARNING_API_PREFIX}/creator/path-analytics?days=${days}`,
+    { method: 'GET' },
+    true,
+  );
+}
+
 export async function saveCreatorQuestionNoteAction(questionId: string, note: string) {
   const result = await callApi<{ questionId: string; note: string | null }>(
     `${LEARNING_API_PREFIX}/creator/questions/${encodeURIComponent(questionId)}/note`,
@@ -757,7 +765,7 @@ export async function getCourseProgressAction(courseId: string) {
 
 export async function updateLessonProgressAction(
   lessonId: string,
-  data: { lastPosition: number; courseId: string; mediaDurationSec?: number } | boolean,
+  data: { lastPosition: number; courseId: string; mediaDurationSec?: number; creatorPathId?: string; creatorPathRevision?: number } | boolean,
   lastPosition = 0,
 ) {
   const payload = typeof data === 'boolean'
@@ -772,6 +780,8 @@ export async function updateLessonProgressAction(
           ),
         ),
         ...(data.courseId ? { courseId: data.courseId } : {}),
+        ...(data.creatorPathId ? { creatorPathId: data.creatorPathId } : {}),
+        ...(data.creatorPathRevision !== undefined ? { creatorPathRevision: data.creatorPathRevision } : {}),
         ...(typeof data.mediaDurationSec === 'number' && Number.isFinite(data.mediaDurationSec) && data.mediaDurationSec > 0
           ? { mediaDurationSec: Math.floor(data.mediaDurationSec) }
           : {}),

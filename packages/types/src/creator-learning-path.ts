@@ -81,6 +81,19 @@ export interface CreatorLearningPathOwnerDto {
   } | null;
 }
 
+export interface CreatorPathLearningAnalyticsDto {
+  from: string;
+  to: string;
+  days: 7 | 30 | 90;
+  paths: Array<{
+    pathId: string;
+    pathRevision: number;
+    title: string;
+    startedLearners: number;
+    completedLearners: number;
+  }>;
+}
+
 export interface CreatorLearningPathReferencesDto {
   courses: Array<{ id: string; title: string; slug: string; price: number }>;
   contents: Array<{ id: string; title: string; slug: string; price: number; courseVersionId: string }>;
