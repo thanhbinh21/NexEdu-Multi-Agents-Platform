@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { COMPANION_BOUNDS } from '@lms/types';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { CompanionService, type CompanionRuntimeConfig } from '../../src/learning-companion/companion.service.js';
-import { CompanionProvider } from '../../src/learning-companion/companion-provider.js';
+import { CompanionService, type CompanionRuntimeConfig } from '../../src/modules/agent-owner/companion.service.js';
+import { CompanionProvider } from '../../src/modules/agent-owner/companion-provider.js';
 import { PrismaService } from '../../src/prisma/prisma.service.js';
-import { OperatorTaskService } from '../../src/learning-operator/operator-task.service.js';
-import { OperatorBudgetService, type OperatorBudgetConfig } from '../../src/learning-operator/operator-budget.service.js';
+import { OperatorTaskService } from '../../src/modules/agent-owner/operator-task.service.js';
+import { OperatorBudgetService, type OperatorBudgetConfig } from '../../src/modules/agent-owner/operator-budget.service.js';
 import { technicalPolicy } from '../learning-operator/fixtures.js';
 
 const ownerId = `companion-db-${randomUUID()}`;

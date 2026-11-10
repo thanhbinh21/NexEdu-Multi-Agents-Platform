@@ -1,0 +1,174 @@
+import crypto from 'node:crypto';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { z } from 'zod';
+import { PrismaService } from '../../infrastructure/database/prisma.service.js';
+import { Prisma } from '../../generated/prisma/index.js';
+import { checkCreatorMutationEligibility } from '../../infrastructure/clients/auth-client.js';
+import { fetchInternalMediaReadiness } from '../../infrastructure/clients/media-client.js';
+import { withCourseDraftLock } from '../../modules/curriculum/application/course-authoring-command.js';
+import { findExistingCreatorCommandReceipt, runCreatorWorkflowCommand } from '../../modules/creator-path/application/creator-workflow-command.js';
+import { getAiTranscriptionProfile } from '../../infrastructure/clients/ai-transcription-client.js';
+import { commandSchema, createJobSchema, MAX_VIDEO_SECONDS, readTranscriptionConfig, segmentsSchema } from './transcription-contract.js';
+import { probeTranscriptionTools } from './transcription-audio.js';
+
+export interface TranscriptActor { userId: string; userRole: string; traceId?: string }
+export type JobRow = Prisma.TranscriptJobGetPayload<Record<string, never>>;
+export const jobDto = (row: JobRow) => ({ id: row.id, status: row.status, phase: row.phase, errorCode: row.lastError, transcriptId: row.transcriptId, createdAt: row.createdAt.toISOString() });
+export const saveTranscriptSchema = commandSchema.extend({ segments: z.array(z.object({ start: z.number(), end: z.number(), text: z.string() }).strict()).min(1).max(10000) }).strict();
+export const reviewTranscriptSchema = commandSchema.extend({ decision: z.enum(['APPROVED', 'REJECTED']) }).strict();
+
+@Injectable()
+export class TranscriptionService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async authorize(actor: TranscriptActor) {
+    if (actor.userRole.toUpperCase() !== 'CREATOR') throw new ForbiddenException('Cần tài khoản Creator.');
+    const decision = await checkCreatorMutationEligibility(actor.userId, 'CREATOR', actor.traceId);
+    if (!decision.allowed) {
+      if (decision.statusCode === 503) throw new ServiceUnavailableException('Chưa xác minh được quyền Creator.');
+      throw new ForbiddenException('Creator hoặc credential không hoạt động.');
+    }
+    const e = decision.eligibility;
+    if (e?.role !== 'CREATOR' || e.accountStatus !== 'ACTIVE' || !e.eligible || e.credentialStatus !== 'ACTIVE' || e.credential?.status !== 'ACTIVE') {
+      throw new ForbiddenException('Cần Creator và credential ACTIVE.');
+    }
+  }
+
+  async owned(courseId: string, lessonId: string, actor: TranscriptActor) {
+    await this.authorize(actor);
+    const lesson = await this.prisma.lesson.findFirst({ where: {
+      id: lessonId, draftRemovedAt: null, chapter: { courseId, draftRemovedAt: null, course: { instructorId: actor.userId } },
+    }, include: { chapter: { include: { course: true } } } });
+    if (!lesson) throw new NotFoundException('Không tìm thấy lesson của Creator.');
+    return lesson;
+  }
+
+  async capability(courseId: string, lessonId: string, actor: TranscriptActor) {
+    const lesson = await this.owned(courseId, lessonId, actor);
+    const config = readTranscriptionConfig();
+    const tools = config.enabled ? await probeTranscriptionTools() : false;
+    const aiProfile = config.enabled && config.mode === 'gemini' ? await getAiTranscriptionProfile(actor.traceId) : null;
+    const source = lesson.sourceType === 'UPLOAD' && Boolean(lesson.mediaAssetId);
+    const providerReady = config.mode !== 'gemini' || Boolean(aiProfile?.enabled && aiProfile.model);
+    const enabled = config.enabled && tools && source && providerReady;
+    return { enabled, mode: config.enabled ? config.mode : 'disabled', provider: aiProfile?.provider ?? config.provider, model: aiProfile?.model ?? config.model,
+      unqualifiedTest: enabled && Boolean(aiProfile?.unqualifiedTest),
+      maxDurationSec: MAX_VIDEO_SECONDS, actorDailySeconds: config.actorSeconds, projectDailySeconds: config.projectSeconds,
+      message: !source ? 'AI transcript chỉ hỗ trợ video upload đã lưu.' : !config.enabled ? 'AI transcript đang tắt hoặc chưa đạt qualification. Bạn vẫn có thể nhập transcript thủ công.'
+        : !tools ? 'Chưa có công cụ xử lý audio.' : config.mode === 'mock' ? 'Development mock: không gọi AI provider.'
+          : !aiProfile?.enabled ? 'Chưa thể tạo transcript tự động. Bạn vẫn có thể nhập transcript thủ công.'
+            : aiProfile.message };
+  }
+
+  async list(courseId: string, lessonId: string, actor: TranscriptActor) {
+    const lesson = await this.owned(courseId, lessonId, actor);
+    const [rows, job] = await Promise.all([
+      this.prisma.lessonTranscript.findMany({ where: { lessonId, lessonVersionId: null, contentKind: 'VERBATIM_TRANSCRIPT' }, orderBy: { createdAt: 'desc' } }),
+      this.prisma.transcriptJob.findFirst({ where: { lessonId, actorId: actor.userId }, orderBy: { createdAt: 'desc' } }),
+    ]);
+    const selections = (lesson.transcriptSelections || {}) as Record<string, string>;
+    return { revision: lesson.chapter.course.draftRevision, transcripts: rows.map(row => ({
+      id: row.id, language: row.language, sourceType: row.sourceType, provider: row.provider, model: row.model,
+      status: row.status, reviewStatus: row.reviewStatus, fullText: row.fullText, segments: Array.isArray(row.segments) ? row.segments : [],
+      durationSec: row.durationExactSec ?? row.durationSec, parentTranscriptId: row.parentTranscriptId, mediaAssetId: row.mediaAssetId,
+      selected: selections[row.language] === row.id, stale: row.status === 'STALE' || Boolean(row.mediaAssetId && row.mediaAssetId !== lesson.mediaAssetId),
+      createdAt: row.createdAt.toISOString(),
+    })), job: job ? jobDto(job) : null };
+  }
+
+  async readJob(courseId: string, lessonId: string, id: string, actor: TranscriptActor) {
+    await this.owned(courseId, lessonId, actor);
+    const row = await this.prisma.transcriptJob.findFirst({ where: { id, lessonId, actorId: actor.userId } });
+    if (!row) throw new NotFoundException('Không tìm thấy job.');
+    return jobDto(row);
+  }
+
+  async create(courseId: string, lessonId: string, input: z.infer<typeof createJobSchema>, actor: TranscriptActor) {
+    const lesson = await this.owned(courseId, lessonId, actor);
+    // Replay remains readable while disabled, but no new dispatch is allowed.
+    const receipt = await findExistingCreatorCommandReceipt<{ jobId: string; revision: number }>(this.prisma, actor.userId, input.commandId, {
+      operation: 'TRANSCRIPTION_CREATE', subjectType: 'LESSON_TRANSCRIPTION', subjectId: lessonId,
+      payload: { courseId, lessonId, ...input },
+    });
+    if (receipt) return { ...receipt.result, replayed: true };
+    const initialConfig = readTranscriptionConfig();
+    const aiProfile = initialConfig.mode === 'gemini' ? await getAiTranscriptionProfile(actor.traceId) : null;
+    if (!initialConfig.enabled || (initialConfig.mode === 'gemini' && (!aiProfile?.enabled || !aiProfile.model))) {
+      throw new ServiceUnavailableException('AI transcript chưa khả dụng.');
+    }
+    if (lesson.sourceType !== 'UPLOAD' || !lesson.mediaAssetId) throw new BadRequestException('Cần video upload đã lưu.');
+    const source = (await fetchInternalMediaReadiness([lesson.mediaAssetId], actor.traceId)).get(lesson.mediaAssetId);
+    const digest = source?.contentSha256;
+    if (!digest) throw new ServiceUnavailableException('Chưa xác minh được nội dung video.');
+    if (source.uploaderId !== actor.userId) throw new ForbiddenException('Video không thuộc Creator.');
+    if (source.courseId !== courseId || source.lessonId !== lessonId || source.type !== 'VIDEO' || !['UPLOADED', 'PROCESSED'].includes(source.status)) {
+      throw new BadRequestException('AI chỉ nhận video upload đã sẵn sàng và gắn trực tiếp với lesson này.');
+    }
+    return runCreatorWorkflowCommand(this.prisma, { actorId: actor.userId, commandId: input.commandId,
+      operation: 'TRANSCRIPTION_CREATE', subjectType: 'LESSON_TRANSCRIPTION', subjectId: lessonId, courseId,
+      payload: { courseId, lessonId, ...input }, traceId: actor.traceId }, async tx => {
+      const config = readTranscriptionConfig();
+      if (!config.enabled || !await probeTranscriptionTools()) throw new ServiceUnavailableException('AI transcript chưa khả dụng.');
+      if (config.mode === 'gemini' && (!aiProfile?.enabled || !aiProfile.model)) throw new ServiceUnavailableException('AI transcript chưa khả dụng.');
+      const locked = await withCourseDraftLock(tx, courseId, input.expectedRevision, actor);
+      if (locked.course.status === 'ARCHIVED') throw new ConflictException('Course đã archive.');
+      const current = await tx.lesson.findFirst({ where: { id: lessonId, draftRemovedAt: null, chapter: { courseId, draftRemovedAt: null } } });
+      if (!current || current.sourceType !== 'UPLOAD' || !current.mediaAssetId) throw new BadRequestException('Cần video upload đã lưu.');
+      if (current.mediaAssetId !== lesson.mediaAssetId) throw new ConflictException('STALE_MEDIA');
+      const active = await tx.transcriptJob.findFirst({ where: { lessonId, status: { in: ['QUEUED', 'PROCESSING'] } } });
+      if (active) throw new ConflictException('Lesson đang có job. Hãy chờ kết quả.');
+      // No network call under draft lock. Media ownership/readiness is verified by worker before dispatch.
+      const job = await tx.transcriptJob.create({ data: { lessonId, actorId: actor.userId, mediaAssetId: current.mediaAssetId,
+        sourceType: 'UPLOAD', language: input.language, provider: config.mode === 'mock' ? 'mock' : aiProfile!.provider,
+        model: config.mode === 'mock' ? config.model : aiProfile!.model!, phase: 'QUEUED',
+        sourceUrl: null, videoHash: digest, status: 'QUEUED' } });
+      return { result: { jobId: job.id, revision: lesson.chapter.course.draftRevision }, fromState: {}, toState: { jobId: job.id } };
+    });
+  }
+
+  async mutate(courseId: string, lessonId: string, id: string, operation: 'save' | 'select' | 'review',
+    input: z.infer<typeof commandSchema> & { segments?: unknown; decision?: 'APPROVED' | 'REJECTED' }, actor: TranscriptActor) {
+    const lesson = await this.owned(courseId, lessonId, actor);
+    const receipt = await findExistingCreatorCommandReceipt<{ transcriptId: string; revision: number }>(this.prisma, actor.userId, input.commandId, {
+      operation: `TRANSCRIPT_${operation.toUpperCase()}`, subjectType: 'LESSON_TRANSCRIPT', subjectId: id,
+      payload: { courseId, lessonId, transcriptId: id, ...input },
+    });
+    if (receipt) return { ...receipt.result, replayed: true };
+    // Resolve provider-independent source identity before entering the database transaction.
+    const assets = lesson.mediaAssetId ? await fetchInternalMediaReadiness([lesson.mediaAssetId], actor.traceId) : null;
+    const digest = assets?.get(lesson.mediaAssetId!)?.contentSha256;
+    return runCreatorWorkflowCommand(this.prisma, { actorId: actor.userId, commandId: input.commandId, operation: `TRANSCRIPT_${operation.toUpperCase()}`,
+      subjectType: 'LESSON_TRANSCRIPT', subjectId: id, courseId, payload: { courseId, lessonId, transcriptId: id, ...input }, traceId: actor.traceId }, async tx => {
+      const locked = await withCourseDraftLock(tx, courseId, input.expectedRevision, actor);
+      if (locked.course.status === 'ARCHIVED') throw new ConflictException('Course đã archive.');
+      const current = await tx.lesson.findFirst({ where: { id: lessonId, draftRemovedAt: null, chapter: { courseId, draftRemovedAt: null } } });
+      const row = await tx.lessonTranscript.findFirst({ where: { id, lessonId, lessonVersionId: null, contentKind: 'VERBATIM_TRANSCRIPT', status: 'READY' } });
+      if (!current || !row) throw new NotFoundException('Không có bản transcript có thể sửa.');
+      if (current.mediaAssetId !== lesson.mediaAssetId || (row.mediaAssetId && row.mediaAssetId !== current.mediaAssetId)
+        || (row.mediaAssetId && row.videoHash && (!digest || digest !== row.videoHash))) throw new ConflictException('STALE_MEDIA: Video đã thay đổi hoặc chưa xác minh được nguồn.');
+      let transcriptId = row.id;
+      if (operation === 'save') {
+        const parsed = segmentsSchema(row.durationExactSec ?? (row.durationSec || current.duration || MAX_VIDEO_SECONDS)).safeParse(input.segments);
+        if (!parsed.success) throw new BadRequestException(parsed.error.issues[0]?.message || 'Invalid segments');
+        const fullText = parsed.data.map(s => s.text).join(' ');
+        transcriptId = crypto.randomUUID();
+        await tx.lessonTranscript.create({ data: { lessonId, id: transcriptId, sourceType: row.sourceType, contentKind: 'VERBATIM_TRANSCRIPT',
+          language: row.language, provider: row.provider, model: row.model, mediaAssetId: row.mediaAssetId, parentTranscriptId: row.id,
+          status: 'READY', reviewStatus: 'PENDING', fullText, segments: parsed.data, durationSec: row.durationSec, durationExactSec: row.durationExactSec,
+          videoHash: row.videoHash, contentHash: crypto.createHash('sha256').update(JSON.stringify(parsed.data)).digest('hex'), jobId: row.jobId } });
+        const selections = { ...((current.transcriptSelections || {}) as Record<string, string>) };
+        if (selections[row.language] === row.id) {
+          selections[row.language] = transcriptId;
+          await tx.lesson.update({ where: { id: lessonId }, data: { transcriptSelections: selections } });
+        }
+      } else if (operation === 'select') {
+        const selections = { ...((current.transcriptSelections || {}) as Record<string, string>), [row.language]: row.id };
+        await tx.lesson.update({ where: { id: lessonId }, data: { transcriptSelections: selections } });
+      } else {
+        await tx.lessonTranscript.update({ where: { id: row.id }, data: { reviewStatus: input.decision, reviewedBy: actor.userId, reviewedAt: new Date() } });
+      }
+      await tx.course.update({ where: { id: courseId }, data: { draftRevision: locked.nextRevision, draftEditorIds: locked.editorIds } });
+      return { result: { transcriptId, revision: locked.nextRevision }, fromState: { transcriptId: row.id }, toState: { transcriptId } };
+    });
+  }
+}

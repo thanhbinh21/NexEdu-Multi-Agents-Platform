@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { KnowledgeStateService } from '../../src/foundation/knowledge-state.service.js';
+import { KnowledgeStateService } from '../../src/modules/roadmap-knowledge/knowledge-state.service.js';
 
 describe('KnowledgeStateService', () => {
   it('projects objective, practical and delayed recall evidence through one claim policy', async () => {

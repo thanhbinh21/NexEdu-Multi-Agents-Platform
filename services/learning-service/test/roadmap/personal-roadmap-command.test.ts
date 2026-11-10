@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { personalCommandHash, runPersonalCommand, PersonalRoadmapError } from '../../src/roadmap/personal-roadmap-command.js';
+import { personalCommandHash, runPersonalCommand, PersonalRoadmapError } from '../../src/modules/roadmap-knowledge/personal-roadmap-command.js';
 
 const commandId = 'f159aa8a-56e8-4493-844c-ce4736133e56';
 function store() {

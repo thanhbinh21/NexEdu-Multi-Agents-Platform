@@ -1,13 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   PracticeCoachController,
-} from '../../src/coach/practice-coach.controller.js';
+} from '../../src/modules/learning/practice-coach.controller.js';
 import {
   CANONICAL_COACH_EVALUATION_CASES,
   PracticeCoachError,
   PracticeCoachProvider,
   PracticeCoachService,
-} from '../../src/coach/practice-coach.service.js';
+} from '../../src/modules/learning/practice-coach.service.js';
 
 function mockPrisma() {
   return {

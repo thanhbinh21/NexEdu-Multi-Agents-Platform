@@ -25,7 +25,7 @@ describe('production deploy runtime contract', () => {
     const compose = fs.readFileSync(path.join(repositoryRoot, 'docker-compose.production.yml'), 'utf8').replace(/\r\n/g, '\n');
     const aiService = compose.match(/  ai-service:\n([\s\S]*?)(?=\n  [a-z][a-z0-9-]*:\n|\nnetworks:|$)/)?.[0] ?? '';
     const authService = compose.match(/  auth-service:\n([\s\S]*?)(?=\n  [a-z][a-z0-9-]*:\n|\nnetworks:|$)/)?.[0] ?? '';
-    const courseService = compose.match(/  course-service:\n([\s\S]*?)(?=\n  [a-z][a-z0-9-]*:\n|\nnetworks:|$)/)?.[0] ?? '';
+    const courseService = compose.match(/  catalog-service:\n([\s\S]*?)(?=\n  [a-z][a-z0-9-]*:\n|\nnetworks:|$)/)?.[0] ?? '';
     const learningService = compose.match(/  learning-service:\n([\s\S]*?)(?=\n  [a-z][a-z0-9-]*:\n|\nnetworks:|$)/)?.[0] ?? '';
     const dockerignore = fs.readFileSync(path.join(repositoryRoot, '.dockerignore'), 'utf8');
     const manifest = JSON.parse(fs.readFileSync(path.join(repositoryRoot, 'services/ai-service/package.json'), 'utf8')) as { scripts?: Record<string, string> };
@@ -38,7 +38,7 @@ describe('production deploy runtime contract', () => {
     expect(aiService).toContain('AI_PROVIDER_DISPATCH_ENABLED: "false"');
     expect(aiService).toContain('networks: [ai-internal]');
     expect(aiService).toContain('AUTH_SERVICE_URL: http://auth-service:3001');
-    expect(aiService).toContain('COURSE_SERVICE_URL: http://course-service:3002');
+    expect(aiService).toContain('COURSE_SERVICE_URL: http://catalog-service:3002');
     expect(aiService).toContain('LEARNING_SERVICE_URL: http://learning-service:3006');
     expect(authService).toContain('networks: [default, ai-internal]');
     expect(courseService).toContain('networks: [default, ai-internal]');

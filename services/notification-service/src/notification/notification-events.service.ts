@@ -33,7 +33,8 @@ import {
   type TopicConsumerRoute,
 } from '@lms/kafka-client';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { EmailDeliveryError, getEnrollmentCreatedTemplate, getPaymentSuccessTemplate, sendEmail } from '../lib/mailer.js';
+import { EmailDeliveryError, getEnrollmentCreatedTemplate, getPaymentSuccessTemplate } from './smtp.adapter.js';
+import { EmailDeliveryService } from './email-delivery.service.js';
 import { getAdminIds, getUserData } from '../lib/user.js';
 
 function notificationErrorCode(error: unknown): string {
@@ -63,9 +64,12 @@ export class NotificationEventsService implements OnModuleInit, OnApplicationShu
   private readonly consumers: Array<Awaited<ReturnType<typeof createConsumer>>> = [];
   private producer: Awaited<ReturnType<typeof createProducer>> | null = null;
   private startPromise: Promise<void> | null = null;
+  private retryTimer: NodeJS.Timeout | null = null;
+  private stopping = false;
+  private restartBlocked = false;
   private readonly replayHandlers = new Map<KafkaTopic, TopicConsumerRoute<any>>();
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService, private readonly emailDelivery: EmailDeliveryService) {}
 
   onModuleInit(): void {
     if (process.env.NOTIFICATION_EMBEDDED_WORKERS === 'false') {
@@ -77,28 +81,54 @@ export class NotificationEventsService implements OnModuleInit, OnApplicationShu
   }
 
   async onApplicationShutdown(): Promise<void> {
-    await Promise.all(this.consumers.map((consumer) => consumer.disconnect().catch(() => undefined)));
-    await this.producer?.disconnect().catch(() => undefined);
+    this.stopping = true;
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+    await this.startPromise?.catch(() => undefined);
+
+    const stopped = await Promise.allSettled(this.consumers.map((consumer) => consumer.disconnect()));
+    if (stopped.some((result) => result.status === 'rejected')) {
+      throw new Error('NOTIFICATION_CONSUMER_SHUTDOWN_FAILED');
+    }
+    this.consumers.length = 0;
+    if (this.producer) {
+      await this.producer.disconnect();
+      this.producer = null;
+    }
   }
 
   private startWithRetry(): void {
+    if (this.stopping || this.restartBlocked) return;
     void this.startConsumers().catch(() => {
+      if (this.stopping || this.restartBlocked) return;
       logger.error({ errorCode: 'CONSUMER_START_FAILED' }, '[NOTIFICATION-SERVICE] Consumer start failed - retry in 10s');
-      setTimeout(() => {
+      this.retryTimer = setTimeout(() => {
+        this.retryTimer = null;
         this.startWithRetry();
       }, 10_000);
+      this.retryTimer.unref();
     });
   }
 
   private async startConsumers(): Promise<void> {
+    if (this.stopping || this.restartBlocked) return;
     if (this.startPromise) return this.startPromise;
 
     this.startPromise = this.createConsumers().catch(async (err) => {
-      await Promise.all(this.consumers.map((consumer) => consumer.disconnect().catch(() => undefined)));
-      this.consumers.length = 0;
-      await this.producer?.disconnect().catch(() => undefined);
-      this.producer = null;
+      const consumers = [...this.consumers];
+      const stopped = await Promise.allSettled(consumers.map((consumer) => consumer.disconnect()));
+      this.consumers.splice(0, this.consumers.length, ...consumers.filter((_, index) => stopped[index]?.status === 'rejected'));
+      if (this.consumers.length > 0) this.restartBlocked = true;
+      if (!this.restartBlocked && this.producer) {
+        try {
+          await this.producer.disconnect();
+          this.producer = null;
+        } catch {
+          this.restartBlocked = true;
+        }
+      }
       this.startPromise = null;
+      if (this.restartBlocked) logger.error({ errorCode: 'CONSUMER_CLEANUP_FAILED' }, 'Notification consumer cleanup failed; automatic restart stopped');
       throw err;
     });
 
@@ -133,7 +163,7 @@ export class NotificationEventsService implements OnModuleInit, OnApplicationShu
         logger.warn({ attempt }, 'Demo transient email failure');
         throw new EmailDeliveryError();
       }
-      await sendEmail(params.to, params.subject, params.html);
+      await this.emailDelivery.sendNotificationEmail(params.to, params.subject, params.html);
       const sent = await withRetry(() => this.prisma.notification.updateMany({
         where: { id: params.notificationId, status: 'FAILED', lastError: 'EMAIL_DELIVERY_UNCERTAIN' },
         data: { status: 'SENT', sentAt: new Date(), lastError: null },

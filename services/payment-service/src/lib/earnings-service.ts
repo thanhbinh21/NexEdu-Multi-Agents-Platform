@@ -1,4 +1,3 @@
-import prisma from '../lib/prisma.js';
 import { calculateRevenueSplit } from './revenue-share.js';
 import { enqueueFinanceNotificationOutbox } from './outbox.js';
 import { TOPICS } from '@lms/kafka-client';
@@ -6,6 +5,7 @@ import type { Decimal } from '@prisma/client/runtime/library';
 import { writeAuditLog } from './audit.js';
 import { Prisma } from '../generated/prisma/index.js';
 import type { InstructorEarning, Order } from '../generated/prisma/index.js';
+import type { PrismaService } from '../prisma/prisma.service.js';
 
 function earningHoldHours(snapshot: Prisma.JsonValue | null): number {
   if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) return 0;
@@ -57,7 +57,7 @@ export async function createInstructorEarningForCompletedOrder(
   return created;
 }
 
-export async function releaseMatureInstructorEarnings(now = new Date()): Promise<number> {
+export async function releaseMatureInstructorEarnings(prisma: PrismaService, now = new Date()): Promise<number> {
   const candidates = await prisma.instructorEarning.findMany({
     where: { status: 'HELD', availableAt: { lte: now } },
     select: { id: true, orderId: true, instructorId: true, courseId: true, creatorPathId: true, netAmount: true },
@@ -102,26 +102,34 @@ export async function releaseMatureInstructorEarnings(now = new Date()): Promise
 }
 
 let releaseTimer: NodeJS.Timeout | null = null;
+let releasePromise: Promise<void> | null = null;
 
-export function startEarningReleaseWorker(): void {
+export function startEarningReleaseWorker(prisma: PrismaService): void {
   if (releaseTimer || process.env.EARNING_RELEASE_WORKER_ENABLED === 'false') return;
   const tick = () => {
-    void releaseMatureInstructorEarnings().catch(() => {
+    if (releasePromise) return;
+    const active = releaseMatureInstructorEarnings(prisma).then(() => undefined).catch(() => {
       // Keep diagnostics stable; raw persistence errors may contain query details.
       console.error(JSON.stringify({ event: 'payment.earning_release_failed', code: 'EARNING_RELEASE_FAILED' }));
+    }).finally(() => {
+      if (releasePromise === active) releasePromise = null;
     });
+    releasePromise = active;
   };
   tick();
   releaseTimer = setInterval(tick, 60_000);
 }
 
-export function stopEarningReleaseWorker(): void {
-  if (!releaseTimer) return;
-  clearInterval(releaseTimer);
-  releaseTimer = null;
+export async function stopEarningReleaseWorker(): Promise<void> {
+  if (releaseTimer) {
+    clearInterval(releaseTimer);
+    releaseTimer = null;
+  }
+  await releasePromise;
 }
 
 export async function createInstructorEarning(
+  prisma: PrismaService,
   orderId: string,
   instructorId: string,
   courseId: string | null,

@@ -1,5 +1,5 @@
 import { PrismaClient as AuthPrisma } from '../../services/auth-service/src/generated/prisma/index.js';
-import { PrismaClient as CoursePrisma } from '../../services/course-service/src/generated/prisma/index.js';
+import { PrismaClient as CoursePrisma } from '../../services/catalog-service/src/generated/prisma/index.js';
 import { PrismaClient as LearningPrisma } from '../../services/learning-service/src/generated/prisma/index.js';
 import { resolveDevelopmentTargets, verifyDevelopmentTargets } from '../lib/development-targets.mjs';
 

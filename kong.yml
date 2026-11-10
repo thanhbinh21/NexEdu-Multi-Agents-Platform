@@ -273,7 +273,7 @@ services:
               content_type: application/json
               body: '{"success":false,"code":401,"message":"Unauthorized","data":null,"trace_id":""}'
 
-  - name: course-service
+  - name: catalog-service
     url: http://host.docker.internal:3002
     connect_timeout: 2000
     # Canonical graph publish has a bounded 120s transaction + 15s acquisition.

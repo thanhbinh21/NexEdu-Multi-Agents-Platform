@@ -2,16 +2,16 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { logger } from '@lms/logger';
 import { PrismaService } from '../../src/prisma/prisma.service.js';
-import { PersonalRoadmapService } from '../../src/roadmap/personal-roadmap.service.js';
-import { OperatorTaskService, type TaskPolicy } from '../../src/learning-operator/operator-task.service.js';
-import { OperatorWriteBoundary } from '../../src/learning-operator/operator-write-boundary.js';
-import { OperatorTools } from '../../src/learning-operator/operator-tools.js';
-import { OperatorRunnerService } from '../../src/learning-operator/operator-runner.service.js';
-import { OperatorController } from '../../src/learning-operator/operator.controller.js';
-import { OperatorProviderError } from '../../src/learning-operator/operator-provider.js';
+import { PersonalRoadmapService } from '../../src/modules/roadmap-knowledge/personal-roadmap.service.js';
+import { OperatorTaskService, type TaskPolicy } from '../../src/modules/agent-owner/operator-task.service.js';
+import { OperatorWriteBoundary } from '../../src/modules/agent-owner/operator-write-boundary.js';
+import { OperatorTools } from '../../src/modules/agent-owner/operator-tools.js';
+import { OperatorRunnerService } from '../../src/modules/agent-owner/operator-runner.service.js';
+import { OperatorController } from '../../src/modules/agent-owner/operator.controller.js';
+import { OperatorProviderError } from '../../src/modules/agent-owner/operator-provider.js';
 import { fixtureCatalog, technicalPolicy, syntheticConsent } from './fixtures.js';
 
-vi.mock('../../src/roadmap/course-roadmap-client.js', () => ({
+vi.mock('../../src/modules/roadmap-knowledge/course-roadmap-client.js', () => ({
   getPublicRoadmapCatalog: vi.fn(async () => structuredClone(fixtureCatalog)), getPublicRoadmapItem: vi.fn(async () => null),
 }));
 

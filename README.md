@@ -6,7 +6,7 @@ NexEdu là nền tảng học công nghệ lấy roadmap làm trung tâm, kế t
 |---|---|---:|
 | `apps/web-client` | Next.js web/BFF | 3000 |
 | `auth-service` | Identity, role, session | 3001 |
-| `course-service` | Catalog, course và lesson | 3002 |
+| `catalog-service` | Catalog, course và lesson | 3002 |
 | `payment-service` | Order, SePay, earnings, payout | 3003 |
 | `media-service` | Upload và protected media delivery | 3004 |
 | `notification-service` | Notification | 3005 |
@@ -46,7 +46,7 @@ The pending entry is already present in the single-line `NEXEDU_GEMINI_PROJECTS_
 
 Before activation, replace the pending `projectId` with its confirmed, distinct Google project ID or project number (leave any active identity unchanged). Verify processing rights, Free Tier status and per-model quotas; set `verified`, `authorized`, `freeTier`, then `enabled` to `true` only when all are confirmed. Restart Learning and renew consent if its active route/profile fingerprint changes. Adding a key alone never activates a project. Disabled pending entries do not change the active route, its fingerprint or Project 1's credentials. Malformed entries, duplicate project IDs, duplicate key references or duplicate supplied keys still fail closed.
 
-Model roles and task choices live in `AI_POLICY.geminiRoles` / `geminiTasks` in Learning's `src/ai/ai-policy.ts`. Projects share these choices and the same per-feature prompts/context. Models are selected before dispatch and stay fixed for that request; the registry is not a fallback chain. Companion is pinned to Primary; its model ENV override is retired. Operator preserves explicit checkpoint project affinity; otherwise each feature uses the first approved project (Companion retains its explicit project selector). Quota/service errors never rotate to another project/model, and UNKNOWN reservations remain charged with no replacement request.
+Model roles and task choices live in `AI_POLICY.geminiRoles` / `geminiTasks` in Learning's `src/modules/agent-owner/ai-policy.ts`. Projects share these choices and the same per-feature prompts/context. Models are selected before dispatch and stay fixed for that request; the registry is not a fallback chain. Companion is pinned to Primary; its model ENV override is retired. Operator preserves explicit checkpoint project affinity; otherwise each feature uses the first approved project (Companion retains its explicit project selector). Quota/service errors never rotate to another project/model, and UNKNOWN reservations remain charged with no replacement request.
 
 | Function | Model | Reason |
 |---|---|---|
@@ -70,7 +70,7 @@ For Project 3/4 later, add `GEMINI_API_KEY_3`/`GEMINI_API_KEY_4` and append an e
 
 Career uses deterministic analysis by default. Gemini is a separate opt-in requiring current Gemini consent and confirmation that the reviewed input is non-sensitive and permitted for provider processing. Old Groq consent is not valid for Gemini. The API stores usage metadata, not CV/JD text.
 
-Learning's fixed AI policy lives in `services/learning-service/src/ai/ai-policy.ts`: qualified models, function/generation deadlines, token/protocol bounds, task capacity, accounting reservations, retention, consent terms and contract versions. `COMPANION_BOUNDS` remains the shared wire-contract authority for Companion bounds. The Operator and Companion loaders apply this policy; they do not reconstruct it from dozens of ENV values.
+Learning's fixed AI policy lives in `services/learning-service/src/modules/agent-owner/ai-policy.ts`: qualified models, function/generation deadlines, token/protocol bounds, task capacity, accounting reservations, retention, consent terms and contract versions. `COMPANION_BOUNDS` remains the shared wire-contract authority for Companion bounds. The Operator and Companion loaders apply this policy; they do not reconstruct it from dozens of ENV values.
 
 | Configuration class | Where it belongs |
 |---|---|

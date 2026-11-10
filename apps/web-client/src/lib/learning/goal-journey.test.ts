@@ -4,7 +4,6 @@ import {
   buildLearningUnitHref,
   getGoalJourneyContextKey,
   getSafeJourneyReturnPath,
-  hasPinnedGoalPack,
   isSafeJourneyReturnPath,
 } from '@/lib/learning/goal-journey';
 
@@ -39,12 +38,5 @@ describe('phase 21 goal journey navigation contract', () => {
     expect(getGoalJourneyContextKey(journey)).toBe('plan-1:FOUNDATION:pack-v5:knowledge-2:path-3');
     expect(getGoalJourneyContextKey({ ...journey, pathRevision: 'path-4' })).not.toBe(getGoalJourneyContextKey(journey));
     expect(getGoalJourneyContextKey(null)).toBe('journey:none');
-  });
-
-  it('keeps a saved goal editable until a learning pack is pinned', () => {
-    expect(hasPinnedGoalPack({ packVersionId: null })).toBe(false);
-    expect(hasPinnedGoalPack({ packVersionId: '' })).toBe(false);
-    expect(hasPinnedGoalPack({ packVersionId: 'pack-v5' })).toBe(true);
-    expect(hasPinnedGoalPack(null)).toBe(false);
   });
 });

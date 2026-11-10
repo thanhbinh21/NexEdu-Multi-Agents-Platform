@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { RoadmapProgressService } from '../../src/roadmap/roadmap-progress.service.js';
-import * as roadmapClient from '../../src/roadmap/course-roadmap-client.js';
+import { RoadmapProgressService } from '../../src/modules/roadmap-knowledge/roadmap-progress.service.js';
+import * as roadmapClient from '../../src/modules/roadmap-knowledge/course-roadmap-client.js';
 
 type Row = Record<string, any>;
 const roadmapRows = [

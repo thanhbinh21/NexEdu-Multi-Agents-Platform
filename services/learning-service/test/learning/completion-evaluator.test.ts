@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   evaluateCourseCompletion,
   generateCertificateNumber,
-} from '../../src/learning/completion-evaluator.js';
+} from '../../src/modules/learning/completion-evaluator.js';
 import type { CompletionPolicySnapshot } from '@lms/types';
 
 describe('Completion Evaluator & Reconciler (P2-08)', () => {

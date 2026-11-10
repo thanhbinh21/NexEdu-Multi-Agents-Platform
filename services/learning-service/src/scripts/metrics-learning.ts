@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import '../lib/load-env.js';
+import '../infrastructure/runtime/load-env.js';
 import { PrismaClient } from '../generated/prisma/index.js';
 import type {
   MeasurementRunManifest,
@@ -10,10 +10,10 @@ import type {
   MeasurementPopulationClass,
   MeasurementOutcomeSpecification,
 } from '@lms/types';
-import { executeCapture, verifyBundleIntegrity } from '../measurement/capture.js';
-import { computeLearningMetrics } from '../measurement/metrics.js';
-import { writeReportArtifacts } from '../measurement/report.js';
-import { validateManifestPair, validateOutcomeSpecifications, validatePopulationManifest, validateRunManifest } from '../measurement/schemas.js';
+import { executeCapture, verifyBundleIntegrity } from '../modules/measurement/capture.js';
+import { computeLearningMetrics } from '../modules/measurement/metrics.js';
+import { writeReportArtifacts } from '../modules/measurement/report.js';
+import { validateManifestPair, validateOutcomeSpecifications, validatePopulationManifest, validateRunManifest } from '../modules/measurement/schemas.js';
 
 function option(name: string): string | undefined {
   const prefix = `--${name}=`;

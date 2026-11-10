@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { resolveEffectiveObjectiveEvidenceAtCutoff } from '../../src/measurement/capture.js';
+import { resolveEffectiveObjectiveEvidenceAtCutoff } from '../../src/modules/measurement/capture.js';
 
 describe('18-A3: Objective Assessment Correction Lineage at Cutoff (R18-04)', () => {
   const cutoff = new Date('2026-09-09T12:00:00.000Z');

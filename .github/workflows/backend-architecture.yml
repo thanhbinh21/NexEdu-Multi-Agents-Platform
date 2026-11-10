@@ -1,0 +1,55 @@
+name: Backend architecture
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  architecture:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 8.15.0
+          run_install: false
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Generate owner Prisma clients
+        run: pnpm prisma:generate:all
+
+      - name: Validate owner Prisma schemas
+        env:
+          DATABASE_URL: postgresql://127.0.0.1:5432/schema_validation
+          DIRECT_URL: postgresql://127.0.0.1:5432/schema_validation
+          DATABASE_URL_AI: postgresql://127.0.0.1:5432/schema_validation
+          DIRECT_URL_AI: postgresql://127.0.0.1:5432/schema_validation
+        run: |
+          pnpm --filter @lms/auth-service exec prisma validate
+          pnpm --filter @lms/catalog-service exec prisma validate
+          pnpm --filter @lms/learning-service exec prisma validate
+          pnpm --filter @lms/payment-service exec prisma validate
+          pnpm --filter @lms/media-service exec prisma validate
+          pnpm --filter @lms/notification-service exec prisma validate
+          pnpm --filter @lms/ai-service exec prisma validate
+
+      - name: Typecheck backend owners
+        run: |
+          pnpm exec tsc -p services/auth-service/tsconfig.json --noEmit
+          pnpm exec tsc -p services/catalog-service/tsconfig.json --noEmit
+          pnpm exec tsc -p services/learning-service/tsconfig.json --noEmit
+          pnpm exec tsc -p services/payment-service/tsconfig.json --noEmit
+          pnpm exec tsc -p services/media-service/tsconfig.json --noEmit
+          pnpm exec tsc -p services/notification-service/tsconfig.json --noEmit
+          pnpm exec tsc -p services/ai-service/tsconfig.json --noEmit
+
+      - name: Lint backend service source
+        run: pnpm exec eslint --config eslint.backend.config.mjs "services/*-service/src/**/*.ts"
+
+      - run: pnpm exec vitest run tests/architecture

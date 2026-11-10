@@ -1,6 +1,6 @@
 /** @deprecated Historical canonical seed retained for evidence only. Use `pnpm dev:seed`. */
 import { PrismaClient as AuthPrisma } from '../services/auth-service/src/generated/prisma/index.js';
-import { PrismaClient as CoursePrisma } from '../services/course-service/src/generated/prisma/index.js';
+import { PrismaClient as CoursePrisma } from '../services/catalog-service/src/generated/prisma/index.js';
 import { PrismaClient as LearningPrisma } from '../services/learning-service/src/generated/prisma/index.js';
 import { PHASE22_CANONICAL_PACKS, type Phase22CanonicalPack, type Phase22CanonicalUnit } from './phase22-canonical-content.js';
 import fs from 'node:fs';
@@ -15,7 +15,8 @@ const developmentTargets = await resolveAndVerifyDevelopmentTargets(['auth', 'co
 const targetByService = new Map(developmentTargets.map((target) => [target.service, target]));
 
 function readEnv(service: string, key: string): string | undefined {
-  const file = path.join(ROOT, 'services', `${service}-service`, '.env');
+  const serviceDirectory = service === 'course' ? 'catalog-service' : `${service}-service`;
+  const file = path.join(ROOT, 'services', serviceDirectory, '.env');
   if (!fs.existsSync(file)) return undefined;
   const line = fs.readFileSync(file, 'utf8').split(/\r?\n/).find((value) => value.trim().startsWith(`${key}=`));
   return line?.slice(line.indexOf('=') + 1).trim().replace(/^['"]|['"]$/g, '');

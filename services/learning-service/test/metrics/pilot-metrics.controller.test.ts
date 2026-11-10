@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { PilotMetricsController } from '../../src/metrics/pilot-metrics.controller.js';
+import { PilotMetricsController } from '../../src/modules/measurement/pilot-metrics.controller.js';
 
 function response() {
   const result: any = { statusCode: 0, body: null };

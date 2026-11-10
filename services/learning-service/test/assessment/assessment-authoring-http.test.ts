@@ -5,8 +5,8 @@ import { NestFactory } from '@nestjs/core';
 import type { NextFunction, Request, Response } from 'express';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AssessmentAttemptService } from '../../src/assessment/assessment-attempt.service.js';
-import { AssessmentAttemptController, AssessmentAuthoringController } from '../../src/assessment/assessment.controller.js';
+import { AssessmentAttemptService } from '../../src/modules/assessment/assessment-attempt.service.js';
+import { AssessmentAttemptController, AssessmentAuthoringController } from '../../src/modules/assessment/assessment.controller.js';
 
 const attemptService = {
   startAttempt: vi.fn(),

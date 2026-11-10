@@ -1,9 +1,7 @@
 import { HttpException, HttpStatus, Injectable } from '@nestjs/common';
-import axios from 'axios';
 import bcrypt from 'bcryptjs';
 import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { ApiResponse, AuthSessionIssued, EmailVerificationPending, EmailVerificationResendResult, EmailVerificationResult, RegistrationPending } from '@lms/types';
-import { internalHeaders } from '@lms/nestjs-common';
 import { logger } from '@lms/logger';
 import { withRetry } from '@lms/db-prisma';
 import { z } from 'zod';
@@ -17,6 +15,7 @@ import { authException } from './auth-errors';
 import { consumeEmailActionBudget, takeChallengeResendCooldown } from './auth-rate-limit';
 import { generateUniqueUsername } from './username';
 import { newPasswordSchema } from './password-policy';
+import { postAuthEmailNotification } from './auth-email-notification';
 
 const OTP_TTL_MINUTES = 10;
 const RESEND_COOLDOWN_SECONDS = 60;
@@ -510,7 +509,6 @@ export class EmailVerificationService {
     traceId: string;
   }): Promise<void> {
     try {
-      const env = getEnv();
       const currentChallenge = await this.prisma.authChallenge.findUnique({
         where: { id: params.challengeId },
         select: { codeVersion: true, consumedAt: true, expiresAt: true },
@@ -518,21 +516,12 @@ export class EmailVerificationService {
       if (!currentChallenge || currentChallenge.codeVersion !== params.codeVersion || currentChallenge.consumedAt || currentChallenge.expiresAt <= new Date()) {
         return;
       }
-      const notificationUrl = (env.NOTIFICATION_SERVICE_URL || 'http://localhost:3005').replace(/\/$/, '');
-      const response = await axios.post(`${notificationUrl}/internal/email-verification`, {
+      const responseData = await postAuthEmailNotification('/internal/email-verification', {
         email: params.email,
         code: params.code,
         expiresInMinutes: OTP_TTL_MINUTES,
         purpose: params.purpose,
-      }, {
-        timeout: 20_000,
-        headers: {
-          ...internalHeaders('auth-service', params.traceId, env.INTERNAL_SERVICE_SECRET),
-          'Idempotency-Key': `auth-email-verification/${params.challengeId}/${params.codeVersion}`,
-          'Content-Type': 'application/json',
-        },
-      });
-      const responseData = response.data?.data;
+      }, `auth-email-verification/${params.challengeId}/${params.codeVersion}`, params.traceId);
       const messageId = typeof responseData?.messageId === 'string' && responseData.messageId.length <= 256 ? responseData.messageId : undefined;
       logger.info({ challengeId: params.challengeId, messageId, simulated: responseData?.simulated === true, traceId: params.traceId }, 'Auth verification email dispatch completed');
     } catch (error) {

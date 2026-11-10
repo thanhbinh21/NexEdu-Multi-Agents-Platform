@@ -106,7 +106,8 @@ export function assertDevelopmentTargetUrl(service, connectionString, { projectR
 }
 
 export function resolveDevelopmentTarget(service, { env = process.env, projectRoot = root, includeGenericOverrides = true, includeServiceOverride = true, useMigrationTarget = false } = {}) {
-  const serviceEnv = parseEnvFile(path.join(projectRoot, 'services', `${service}-service`, '.env'));
+  const serviceDirectory = service === 'course' ? 'catalog-service' : `${service}-service`;
+  const serviceEnv = parseEnvFile(path.join(projectRoot, 'services', serviceDirectory, '.env'));
   const processMode = env.NODE_ENV;
   if ((processMode && processMode !== 'development') || serviceEnv.NODE_ENV !== 'development') {
     throw new Error(`Refusing development workflow: ${service}-service must use NODE_ENV=development.`);

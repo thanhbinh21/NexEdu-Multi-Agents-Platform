@@ -3,8 +3,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { projectGoalPath } from '@lms/types';
 import type { MeasurementEvidenceRecord, MeasurementPopulationManifest, MeasurementRunManifest } from '@lms/types';
-import { computeLearningMetrics } from '../measurement/metrics.js';
-import { generateMarkdownReport } from '../measurement/report.js';
+import { computeLearningMetrics } from '../modules/measurement/metrics.js';
+import { generateMarkdownReport } from '../modules/measurement/report.js';
 
 type Arm = 'CONTROL' | 'TREATMENT';
 

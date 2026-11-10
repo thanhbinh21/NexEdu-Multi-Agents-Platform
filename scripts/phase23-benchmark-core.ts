@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import type { Phase22CanonicalPack, Phase22CanonicalUnit } from './phase22-canonical-content.ts';
-import { sourceIdForReference, type DraftAssistanceFields, type DraftAssistanceSourceBundleItem } from '../services/course-service/src/draft-assistance/draft-assistance.schema.ts';
+import { sourceIdForReference, type DraftAssistanceFields, type DraftAssistanceSourceBundleItem } from '../services/catalog-service/src/draft-assistance/draft-assistance.schema.ts';
 
 export const P23_BENCHMARK_VERSION = 'p23-03-v1';
 export const P23_PROTOCOL_VERSION = 'p23-01-freeze-2026-09-20';

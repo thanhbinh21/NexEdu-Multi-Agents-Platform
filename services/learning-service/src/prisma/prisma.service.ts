@@ -1,9 +1,9 @@
-import { Injectable, OnModuleDestroy } from '@nestjs/common';
+import { Injectable, OnApplicationShutdown } from '@nestjs/common';
 import { PrismaClient } from '../generated/prisma/index.js';
-import { createLearningPrismaAdapter } from '../lib/prisma-adapter.js';
+import { createLearningPrismaAdapter } from '../infrastructure/runtime/prisma-adapter.js';
 
 @Injectable()
-export class PrismaService extends PrismaClient implements OnModuleDestroy {
+export class PrismaService extends PrismaClient implements OnApplicationShutdown {
   constructor() {
     super({
       adapter: createLearningPrismaAdapter(),
@@ -11,7 +11,7 @@ export class PrismaService extends PrismaClient implements OnModuleDestroy {
     });
   }
 
-  async onModuleDestroy() {
+  async onApplicationShutdown() {
     await this.$disconnect();
   }
 }

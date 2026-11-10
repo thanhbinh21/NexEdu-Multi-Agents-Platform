@@ -3,12 +3,12 @@ import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
 import { loadDevelopmentIdentityEnv } from '../../../../scripts/lib/development-identities.cjs';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { PrismaService } from '../../src/prisma/prisma.service.js';
-import { appendOperatorTaskMessage, OperatorTaskService, operatorRequestHash, type TaskPolicy } from '../../src/learning-operator/operator-task.service.js';
-import { PersonalRoadmapService } from '../../src/roadmap/personal-roadmap.service.js';
-import { OperatorRunnerService } from '../../src/learning-operator/operator-runner.service.js';
-import { OperatorTools } from '../../src/learning-operator/operator-tools.js';
-import { OperatorWriteBoundary } from '../../src/learning-operator/operator-write-boundary.js';
-import { operatorTaskView } from '../../src/learning-operator/operator.controller.js';
+import { appendOperatorTaskMessage, OperatorTaskService, operatorRequestHash, type TaskPolicy } from '../../src/modules/agent-owner/operator-task.service.js';
+import { PersonalRoadmapService } from '../../src/modules/roadmap-knowledge/personal-roadmap.service.js';
+import { OperatorRunnerService } from '../../src/modules/agent-owner/operator-runner.service.js';
+import { OperatorTools } from '../../src/modules/agent-owner/operator-tools.js';
+import { OperatorWriteBoundary } from '../../src/modules/agent-owner/operator-write-boundary.js';
+import { operatorTaskView } from '../../src/modules/agent-owner/operator.controller.js';
 
 export function fixturePolicy(actors: string[]): TaskPolicy {
   return { enabled: true, allowApply: true, version: 'technical-fixture-v1', manifestVersion: 'fixture-v1', profileVersion: 'scripted-v1',
@@ -316,7 +316,7 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('operator real databa
     };
     const measureHttp = async (phase: 'baseline' | 'loaded') => {
       if (process.env.RUN_OPERATOR_HTTP_CAPACITY !== 'true') return undefined;
-      const { loadLocalEnv } = await import('../../src/lib/load-env.js');
+      const { loadLocalEnv } = await import('../../src/infrastructure/runtime/load-env.js');
       loadLocalEnv();
       loadDevelopmentIdentityEnv();
       const email = process.env.E2E_STUDENT_FREE_EMAIL;

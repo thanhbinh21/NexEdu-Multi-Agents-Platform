@@ -1,15 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { LearningController } from '../../src/learning/learning.controller.js';
-import * as courseClient from '../../src/lib/course-client.js';
-import * as authClient from '../../src/lib/auth-client.js';
+import { LearningController } from '../../src/modules/learning/learning.controller.js';
+import * as courseClient from '../../src/infrastructure/clients/course-client.js';
+import * as authClient from '../../src/infrastructure/clients/auth-client.js';
 
-vi.mock('../../src/lib/course-client.js', () => ({
+vi.mock('../../src/infrastructure/clients/course-client.js', () => ({
   getCourseById: vi.fn(),
   getLessonById: vi.fn(),
   getCourseVersionById: vi.fn(),
 }));
 
-vi.mock('../../src/lib/auth-client.js', () => ({
+vi.mock('../../src/infrastructure/clients/auth-client.js', () => ({
   getUserDisplayName: vi.fn(),
   getUsersBatch: vi.fn(),
 }));

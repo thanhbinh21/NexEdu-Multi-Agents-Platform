@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { computeLearningMetrics } from '../../src/measurement/metrics.js';
-import { generateMarkdownReport } from '../../src/measurement/report.js';
+import { computeLearningMetrics } from '../../src/modules/measurement/metrics.js';
+import { generateMarkdownReport } from '../../src/modules/measurement/report.js';
 import type {
   MeasurementRunManifest,
   MeasurementPopulationManifest,

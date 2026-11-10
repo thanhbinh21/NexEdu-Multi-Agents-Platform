@@ -19,25 +19,23 @@ const mocks = vi.hoisted(() => ({
   getCourseVersionById: vi.fn(),
 }));
 
-vi.mock('../../src/lib/prisma.js', () => ({
-  default: {
-    creatorPathEnrollmentManifest: { findUnique: mocks.manifestFindUnique, create: mocks.manifestCreate },
-    enrollment: { findUnique: mocks.enrollmentFindUnique, create: mocks.enrollmentCreate, updateMany: mocks.enrollmentUpdateMany },
-    enrollmentEntitlementSource: {
-      create: mocks.sourceCreate,
-      findUnique: mocks.sourceFindUnique,
-      updateMany: mocks.sourceUpdateMany,
-      count: mocks.sourceCount,
-    },
-    certificate: { updateMany: mocks.certificateUpdateMany },
-    outboxEvent: { findUnique: mocks.outboxFindUnique, upsert: mocks.outboxUpsert },
-    $transaction: mocks.transaction,
-  },
-}));
-vi.mock('../../src/lib/course-client.js', () => ({ getCourseVersionById: mocks.getCourseVersionById }));
+vi.mock('../../src/infrastructure/clients/course-client.js', () => ({ getCourseVersionById: mocks.getCourseVersionById }));
 vi.mock('@lms/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), fatal: vi.fn() } }));
 
-const { handleCreatorPathOrderCompletedEvent, handleCreatorPathOrderRefundedEvent } = await import('../../src/lib/kafka-consumer.js');
+const { handleCreatorPathOrderCompletedEvent, handleCreatorPathOrderRefundedEvent } = await import('../../src/infrastructure/messaging/kafka-consumer.js');
+const prisma = {
+  creatorPathEnrollmentManifest: { findUnique: mocks.manifestFindUnique, create: mocks.manifestCreate },
+  enrollment: { findUnique: mocks.enrollmentFindUnique, create: mocks.enrollmentCreate, updateMany: mocks.enrollmentUpdateMany },
+  enrollmentEntitlementSource: {
+    create: mocks.sourceCreate,
+    findUnique: mocks.sourceFindUnique,
+    updateMany: mocks.sourceUpdateMany,
+    count: mocks.sourceCount,
+  },
+  certificate: { updateMany: mocks.certificateUpdateMany },
+  outboxEvent: { findUnique: mocks.outboxFindUnique, upsert: mocks.outboxUpsert },
+  $transaction: mocks.transaction,
+} as never;
 
 const orderId = '11111111-1111-4111-8111-111111111111';
 const pathId = '22222222-2222-4222-8222-222222222222';
@@ -123,7 +121,7 @@ describe('Creator Path order entitlement consumer', () => {
   });
 
   it('grants a version-pinned Content line once and records an immutable Path manifest', async () => {
-    await handleCreatorPathOrderCompletedEvent(completedEvent());
+    await handleCreatorPathOrderCompletedEvent(prisma, completedEvent());
 
     expect(mocks.enrollmentCreate).toHaveBeenCalledWith({ data: expect.objectContaining({
       userId: 'learner-1', courseId: contentId, courseVersionId: versionId, orderId: null,
@@ -150,8 +148,8 @@ describe('Creator Path order entitlement consumer', () => {
       .mockResolvedValueOnce(null)
       .mockResolvedValueOnce({ requestHash });
 
-    await handleCreatorPathOrderCompletedEvent(event);
-    await handleCreatorPathOrderCompletedEvent(event);
+    await handleCreatorPathOrderCompletedEvent(prisma, event);
+    await handleCreatorPathOrderCompletedEvent(prisma, event);
 
     expect(mocks.transaction).toHaveBeenCalledOnce();
     expect(mocks.enrollmentCreate).toHaveBeenCalledOnce();
@@ -199,7 +197,7 @@ describe('Creator Path order entitlement consumer', () => {
       creatorContentDocument: contentDocument(),
     }));
 
-    await handleCreatorPathOrderCompletedEvent(event);
+    await handleCreatorPathOrderCompletedEvent(prisma, event);
 
     expect(mocks.enrollmentCreate).toHaveBeenCalledOnce();
     expect(mocks.enrollmentCreate).toHaveBeenCalledWith({ data: expect.objectContaining({
@@ -258,7 +256,7 @@ describe('Creator Path order entitlement consumer', () => {
       revokedAt: null,
     }));
 
-    await handleCreatorPathOrderCompletedEvent(event);
+    await handleCreatorPathOrderCompletedEvent(prisma, event);
 
     expect(mocks.enrollmentCreate).toHaveBeenCalledTimes(2);
     expect(mocks.outboxUpsert).toHaveBeenCalledTimes(2);
@@ -274,7 +272,7 @@ describe('Creator Path order entitlement consumer', () => {
     });
     mocks.sourceCount.mockResolvedValue(1);
 
-    await handleCreatorPathOrderRefundedEvent({
+    await handleCreatorPathOrderRefundedEvent(prisma, {
       event_id: 'path-refund-event-1',
       trace_id: 'trace-path-refund',
       data: {

@@ -1,20 +1,23 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NotificationEventsService } from '../../src/notification/notification-events.service.js';
+import { EmailDeliveryService } from '../../src/notification/email-delivery.service.js';
 import * as userLib from '../../src/lib/user.js';
-import * as mailerLib from '../../src/lib/mailer.js';
+import * as mailerLib from '../../src/notification/smtp.adapter.js';
 import { TOPICS } from '@lms/kafka-client';
 
 vi.mock('@lms/db-prisma', () => ({
   withRetry: (operation: () => unknown) => operation(),
 }));
 vi.mock('../../src/lib/user.js', () => ({ getUserData: vi.fn(), getAdminIds: vi.fn() }));
-vi.mock('../../src/lib/mailer.js', () => ({
+vi.mock('../../src/notification/smtp.adapter.js', () => ({
   EmailDeliveryError: class EmailDeliveryError extends Error {
     readonly code: string;
     constructor(code = 'EMAIL_DELIVERY_UNCERTAIN') { super(code); this.code = code; }
   },
   getEnrollmentCreatedTemplate: vi.fn().mockReturnValue('<p>Enrollment</p>'),
   getPaymentSuccessTemplate: vi.fn().mockReturnValue('<p>Payment</p>'),
+  closeMailTransports: vi.fn(),
+  sendAuthEmail: vi.fn(),
   sendEmail: vi.fn().mockResolvedValue(undefined),
 }));
 
@@ -49,10 +52,25 @@ describe('NotificationEventsService registered event handlers', () => {
         count: vi.fn().mockResolvedValue(1),
       },
     };
-    service = new NotificationEventsService(prisma as never);
+    service = new NotificationEventsService(prisma as never, new EmailDeliveryService());
   });
 
-  afterEach(() => vi.unstubAllEnvs());
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+  });
+
+  it('does not restart event consumers after shutdown starts', async () => {
+    vi.useFakeTimers();
+    const startConsumers = vi.spyOn(service as any, 'startConsumers').mockRejectedValue(new Error('private Kafka details'));
+
+    (service as any).startWithRetry();
+    await Promise.resolve();
+    await service.onApplicationShutdown();
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(startConsumers).toHaveBeenCalledOnce();
+  });
 
   it('skips embedded event consumers only when explicitly disabled', () => {
     vi.stubEnv('KAFKA_BROKER', 'localhost:9092');

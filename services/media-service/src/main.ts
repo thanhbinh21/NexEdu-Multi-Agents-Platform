@@ -39,8 +39,8 @@ async function bootstrap(): Promise<void> {
       clearTimeout(forceExitTimer);
       logger.info('Server closed');
       process.exit(0);
-    } catch (error) {
-      logger.error({ error }, 'Loi khi dong service');
+    } catch {
+      logger.error({ errorCode: 'MEDIA_SHUTDOWN_FAILED' }, 'Media service shutdown failed');
       clearTimeout(forceExitTimer);
       process.exit(1);
     }
@@ -52,17 +52,17 @@ async function bootstrap(): Promise<void> {
   process.on('SIGINT', () => {
     void shutdown('SIGINT');
   });
-  process.on('uncaughtException', (err) => {
-    logger.fatal(err, 'Uncaught exception');
+  process.on('uncaughtException', () => {
+    logger.fatal({ errorCode: 'MEDIA_UNCAUGHT_EXCEPTION' }, 'Media service stopped after an unexpected failure');
     process.exit(1);
   });
-  process.on('unhandledRejection', (err) => {
-    logger.fatal(err, 'Unhandled rejection');
+  process.on('unhandledRejection', () => {
+    logger.fatal({ errorCode: 'MEDIA_UNHANDLED_REJECTION' }, 'Media service stopped after an unexpected asynchronous failure');
     process.exit(1);
   });
 }
 
-void bootstrap().catch((err) => {
-  logger.error({ err }, '[MEDIA-SERVICE] Failed to start');
+void bootstrap().catch(() => {
+  logger.error({ errorCode: 'MEDIA_STARTUP_FAILED' }, '[MEDIA-SERVICE] Failed to start');
   process.exit(1);
 });

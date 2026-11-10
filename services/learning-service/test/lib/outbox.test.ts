@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('../../src/lib/prisma.js', () => ({ default: {} }));
 vi.mock('@lms/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 vi.mock('@lms/kafka-client', async (importOriginal) => ({
   ...await importOriginal<typeof import('@lms/kafka-client')>(),
@@ -8,7 +7,7 @@ vi.mock('@lms/kafka-client', async (importOriginal) => ({
   publishEvent: vi.fn(),
 }));
 
-const { enqueueEnrollmentCreatedOutbox, enqueueCertificateIssuedOutbox } = await import('../../src/lib/outbox.js');
+const { enqueueEnrollmentCreatedOutbox, enqueueCertificateIssuedOutbox } = await import('../../src/infrastructure/messaging/outbox.js');
 
 describe('enrollment outbox lineage', () => {
   const findUnique = vi.fn();

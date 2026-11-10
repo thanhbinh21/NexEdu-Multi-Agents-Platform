@@ -7,7 +7,6 @@ const database = vi.hoisted(() => ({
 }));
 const audit = vi.hoisted(() => ({ writeAuditLog: vi.fn() }));
 
-vi.mock('../../src/lib/prisma.js', () => ({ default: database }));
 vi.mock('../../src/lib/audit.js', () => audit);
 
 const { createInstructorEarning, createInstructorEarningForCompletedOrder, releaseMatureInstructorEarnings } = await import('../../src/lib/earnings-service.js');
@@ -59,7 +58,7 @@ describe('createInstructorEarning', () => {
   it('uses split captured on order and checks completed state under order lock', async () => {
     const tx = setup();
 
-      await createInstructorEarning('11111111-1111-4111-8111-111111111111', 'instructor-1', 'course-1', 100);
+    await createInstructorEarning(database as never, '11111111-1111-4111-8111-111111111111', 'instructor-1', 'course-1', 100);
 
     expect(tx.$queryRaw).toHaveBeenCalledOnce();
     expect(tx.instructorEarning.create).toHaveBeenCalledWith({ data: expect.objectContaining({
@@ -104,7 +103,7 @@ describe('createInstructorEarning', () => {
   it('ignores completion delivered after order refund', async () => {
     const tx = setup({ status: 'REFUNDED' });
 
-    await createInstructorEarning('11111111-1111-4111-8111-111111111111', 'instructor-1', 'course-1', 100);
+    await createInstructorEarning(database as never, '11111111-1111-4111-8111-111111111111', 'instructor-1', 'course-1', 100);
 
     expect(tx.instructorEarning.create).not.toHaveBeenCalled();
   });
@@ -112,7 +111,7 @@ describe('createInstructorEarning', () => {
   it.each(['PENDING', 'FAILED', 'EXPIRED', 'CANCELLED'])('does not accrue earnings for a %s order', async (status) => {
     const tx = setup({ status });
 
-    await expect(createInstructorEarning('11111111-1111-4111-8111-111111111111', 'instructor-1', 'course-1', 100))
+    await expect(createInstructorEarning(database as never, '11111111-1111-4111-8111-111111111111', 'instructor-1', 'course-1', 100))
       .rejects.toThrow(`Order 11111111-1111-4111-8111-111111111111 is not completed`);
 
     expect(tx.instructorEarning.create).not.toHaveBeenCalled();
@@ -121,7 +120,7 @@ describe('createInstructorEarning', () => {
   it('does not duplicate earning side effects on repeated delivery', async () => {
     const tx = setup({}, { id: 'earning-existing' });
 
-    await createInstructorEarning('11111111-1111-4111-8111-111111111111', 'instructor-1', 'course-1', 100);
+    await createInstructorEarning(database as never, '11111111-1111-4111-8111-111111111111', 'instructor-1', 'course-1', 100);
 
     expect(tx.instructorEarning.create).not.toHaveBeenCalled();
   });
@@ -129,7 +128,7 @@ describe('createInstructorEarning', () => {
   it('rejects a payment event that differs from accepted order', async () => {
     const tx = setup({ amount: { toNumber: () => 90 } });
 
-    await expect(createInstructorEarning('11111111-1111-4111-8111-111111111111', 'instructor-1', 'course-1', 100)).rejects.toThrow(/does not match accepted order/);
+    await expect(createInstructorEarning(database as never, '11111111-1111-4111-8111-111111111111', 'instructor-1', 'course-1', 100)).rejects.toThrow(/does not match accepted order/);
 
     expect(tx.instructorEarning.create).not.toHaveBeenCalled();
   });
@@ -146,7 +145,7 @@ describe('createInstructorEarning', () => {
     };
     database.$transaction.mockImplementation((callback) => callback(tx));
 
-    await expect(releaseMatureInstructorEarnings(new Date('2026-01-09T00:00:00.000Z'))).resolves.toBe(0);
+    await expect(releaseMatureInstructorEarnings(database as never, new Date('2026-01-09T00:00:00.000Z'))).resolves.toBe(0);
     expect(tx.$queryRaw).toHaveBeenCalledOnce();
     expect(tx.instructorEarning.updateMany).not.toHaveBeenCalled();
   });

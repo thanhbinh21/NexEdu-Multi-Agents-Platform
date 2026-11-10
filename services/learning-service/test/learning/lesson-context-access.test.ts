@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { resolveLearnerLessonContext } from '../../src/learning/lesson-context-access.js';
+import { resolveLearnerLessonContext } from '../../src/modules/learning/lesson-context-access.js';
 
 const actor = { userId: 'learner-1', userRole: 'student', traceId: 'trace-1' };
 const ref = { kind: 'LESSON' as const, courseId: 'course-1', lessonId: 'lesson-1' };

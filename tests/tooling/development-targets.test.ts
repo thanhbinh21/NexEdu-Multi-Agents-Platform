@@ -150,7 +150,7 @@ describe('development database target gate', () => {
 
   it('forces active Course commands to its local service URL despite process Neon overrides', () => {
     const projectRoot = fs.mkdtempSync(path.join(process.cwd(), '.tmp-course-target-'));
-    const courseEnv = path.join(projectRoot, 'services', 'course-service');
+    const courseEnv = path.join(projectRoot, 'services', 'catalog-service');
     fs.mkdirSync(courseEnv, { recursive: true });
     fs.writeFileSync(path.join(courseEnv, '.env'), [
       'NODE_ENV=development',

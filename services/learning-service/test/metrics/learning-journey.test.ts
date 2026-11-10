@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { buildMetricSnapshot, recordLearningJourneyEvent } from '../../src/metrics/learning-journey.js';
+import { buildMetricSnapshot, recordLearningJourneyEvent } from '../../src/modules/measurement/learning-journey.js';
 
 describe('learning journey metrics contracts', () => {
   it('returns NOT_AVAILABLE instead of a fake zero when the denominator is empty', () => {

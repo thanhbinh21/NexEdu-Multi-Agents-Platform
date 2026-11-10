@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module';
-import { simplifiedJavaBackendPack } from '../../services/course-service/src/scripts/data/java-backend-simplified.js';
-import { learningPathCatalogInputSchema, validateCatalogInput } from '../../services/course-service/src/catalog/learning-path-catalog.validation.js';
-import { learningPathManifests, resolveManifestReferences, type LearningPathManifest } from '../../services/course-service/src/scripts/data/learning-path-manifests.js';
+import { simplifiedJavaBackendPack } from '../../services/catalog-service/src/scripts/data/java-backend-simplified.js';
+import { learningPathCatalogInputSchema, validateCatalogInput } from '../../services/catalog-service/src/catalog/learning-path-catalog.validation.js';
+import { learningPathManifests, resolveManifestReferences, type LearningPathManifest } from '../../services/catalog-service/src/scripts/data/learning-path-manifests.js';
 
 type Api = <T>(method: string, route: string, token: string, body?: unknown) => Promise<T>;
 

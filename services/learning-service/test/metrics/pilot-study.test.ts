@@ -5,7 +5,7 @@ import {
   calculateIccAbsoluteAgreement,
   compareSupportGuardrail,
   compareDay28Recall,
-} from '../../src/metrics/pilot-study.js';
+} from '../../src/modules/measurement/pilot-study.js';
 
 describe('pilot study metrics', () => {
   it('calculates ICC(2,1) for absolute agreement', () => {

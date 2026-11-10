@@ -28,7 +28,8 @@ function broadcastMatches(broadcast: any, command: BroadcastCommand, adminId: st
 export class NotificationBroadcastService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(NotificationBroadcastService.name);
   private timer: NodeJS.Timeout | null = null;
-  private processingBatch = false;
+  private activeBatch: Promise<void> | null = null;
+  private stopping = false;
 
   constructor(private readonly prisma: PrismaService) {}
 
@@ -39,8 +40,10 @@ export class NotificationBroadcastService implements OnModuleInit, OnModuleDestr
     void this.processNextBatch();
   }
 
-  onModuleDestroy(): void {
+  async onModuleDestroy(): Promise<void> {
+    this.stopping = true;
     if (this.timer) clearInterval(this.timer);
+    await this.activeBatch;
   }
 
   async create(command: BroadcastCommand, adminId: string, traceId: string): Promise<NotificationBroadcastDto> {
@@ -125,8 +128,17 @@ export class NotificationBroadcastService implements OnModuleInit, OnModuleDestr
   }
 
   async processNextBatch(): Promise<void> {
-    if (this.processingBatch) return;
-    this.processingBatch = true;
+    if (this.stopping || this.activeBatch) return;
+    const activeBatch = this.processBatch();
+    this.activeBatch = activeBatch;
+    try {
+      await activeBatch;
+    } finally {
+      if (this.activeBatch === activeBatch) this.activeBatch = null;
+    }
+  }
+
+  private async processBatch(): Promise<void> {
     try {
       await this.recoverStaleClaims();
       const candidates = await this.prisma.notificationBroadcastRecipient.findMany({
@@ -182,14 +194,28 @@ export class NotificationBroadcastService implements OnModuleInit, OnModuleDestr
         });
       } catch {
         const now = Date.now();
+        const failedGroups = new Map<number, { ids: string[]; failed: boolean; nextAttemptAt: Date }>();
         for (const recipient of claimed) {
+          const attemptCount = recipient.attemptCount;
+          const group = failedGroups.get(attemptCount);
+          if (group) {
+            group.ids.push(recipient.id);
+            continue;
+          }
           const failed = recipient.attemptCount >= MAX_ATTEMPTS;
           const backoff = Math.min(RETRY_BASE_MS * (2 ** Math.max(recipient.attemptCount - 1, 0)), 5 * 60_000);
+          failedGroups.set(attemptCount, {
+            ids: [recipient.id],
+            failed,
+            nextAttemptAt: new Date(now + backoff),
+          });
+        }
+        for (const group of failedGroups.values()) {
           await this.prisma.notificationBroadcastRecipient.updateMany({
-            where: { id: recipient.id, status: 'PROCESSING', claimToken },
+            where: { id: { in: group.ids }, status: 'PROCESSING', claimToken },
             data: {
-              status: failed ? 'FAILED' : 'PENDING',
-              nextAttemptAt: new Date(now + backoff),
+              status: group.failed ? 'FAILED' : 'PENDING',
+              nextAttemptAt: group.nextAttemptAt,
               claimToken: null,
               claimedAt: null,
               lastErrorCode: 'BROADCAST_BATCH_DELIVERY_FAILED',
@@ -201,8 +227,6 @@ export class NotificationBroadcastService implements OnModuleInit, OnModuleDestr
       await this.refreshStatus(broadcastId);
     } catch {
       this.logger.error({ errorCode: 'BROADCAST_WORKER_BATCH_FAILED' }, 'Broadcast worker batch failed');
-    } finally {
-      this.processingBatch = false;
     }
   }
 
