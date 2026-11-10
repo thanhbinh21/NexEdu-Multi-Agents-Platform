@@ -1,95 +1,24 @@
 import { Controller, Get, Post, Req, Res, UseGuards, Param, Body } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { createNotificationBroadcastSchema, type ApiResponse } from '@lms/types';
-import { withRetry } from '@lms/db-prisma';
 import { logger } from '@lms/logger';
-import { AdminGuard, AuthGuard, canonicalRole, InternalGuard, InternalScopes } from '@lms/nestjs-common';
-import { PrismaService } from '../prisma/prisma.service.js';
+import { AdminGuard, AuthGuard, InternalGuard, InternalScopes } from '@lms/nestjs-common';
 import {
-  getAuthSecurityAlertTemplate,
   getEmailVerificationTemplate,
   getCreatorInvitationTemplate,
   getPasswordResetTemplate,
-  sendAuthEmail,
-  type AuthSecurityAlertEventType,
   type AuthEmailFailureReason,
 } from '../lib/mailer.js';
 import { NotificationEventsService, NotificationReplayError } from './notification-events.service.js';
 import { NotificationBroadcastService } from './notification-broadcast.service.js';
-import { getUserData, getUserStatus } from '../lib/user.js';
+import { NotificationService } from './notification.service.js';
+import { AuthSecurityEmailService } from './auth-security-email.service.js';
+import { EmailDeliveryService } from './email-delivery.service.js';
 
-const ALLOWED_INTERNAL_TYPES = new Set([
-  'PAYMENT_SUCCESS',
-  'ENROLLMENT_CREATED',
-  'COURSE_COMPLETED',
-  'LESSON_COMPLETED',
-  'SYSTEM',
-  'CREATOR_APPLICATION',
-  'CREATOR_CREDENTIAL',
-  'CREATOR_PATH_SUBMITTED',
-  'EARNING_AVAILABLE',
-  'EARNING_HELD',
-  'PAYOUT_UPDATED',
-  'SUPPORT_CASE_UPDATED',
-  'MODERATION_DECISION',
-]);
-
-const DURABLE_TYPES = new Set([
-  'CREATOR_APPLICATION',
-  'CREATOR_CREDENTIAL',
-  'CREATOR_PATH_SUBMITTED',
-  'EARNING_AVAILABLE',
-  'EARNING_HELD',
-  'PAYOUT_UPDATED',
-  'SUPPORT_CASE_UPDATED',
-  'MODERATION_DECISION',
-]);
-const DURABLE_SOURCE_SERVICES = new Set(['auth-service', 'payment-service', 'course-service', 'learning-service']);
-const INTERNAL_NOTIFICATION_TEMPLATES: Record<string, { title: string; body: string }> = {
-  CREATOR_PATH_SUBMITTED: {
-    title: 'Có lộ trình Creator chờ duyệt',
-    body: 'Một lộ trình mới đã được gửi để Admin xem xét.',
-  },
-};
 const EMAIL_VERIFICATION_PURPOSES = new Set(['REGISTER', 'EMAIL_VERIFY']);
 const PASSWORD_EMAIL_PURPOSES = new Set(['PASSWORD_RESET', 'PASSWORD_SETUP']);
-const AUTH_SECURITY_ALERT_TYPES = new Set<AuthSecurityAlertEventType>([
-  'PASSWORD_CHANGED',
-  'PASSWORD_SET',
-  'PASSWORD_RESET',
-  'GOOGLE_LINKED',
-  'REFRESH_REUSE',
-]);
-const MAX_AUTH_SECURITY_EMAIL_ATTEMPTS = 3;
-const AUTH_SECURITY_EVENT_CONFLICT = 'AUTH_SECURITY_NOTIFICATION_EVENT_CONFLICT';
-const AUTH_SECURITY_RECEIPT_RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
-const AUTH_SECURITY_FUTURE_SKEW_MS = 5 * 60 * 1000;
-
-const AUTH_SECURITY_NOTIFICATION_COPY: Record<AuthSecurityAlertEventType, { title: string; body: string }> = {
-  PASSWORD_CHANGED: {
-    title: 'Mật khẩu đã được thay đổi',
-    body: 'Mật khẩu NexEdu của bạn vừa được thay đổi. Nếu không phải bạn, hãy đặt lại mật khẩu.',
-  },
-  PASSWORD_SET: {
-    title: 'Mật khẩu đã được thiết lập',
-    body: 'Mật khẩu cho tài khoản NexEdu của bạn vừa được thiết lập. Nếu không phải bạn, hãy bảo vệ tài khoản.',
-  },
-  PASSWORD_RESET: {
-    title: 'Mật khẩu đã được đặt lại',
-    body: 'Mật khẩu NexEdu của bạn vừa được đặt lại. Nếu không phải bạn, hãy đặt lại mật khẩu lần nữa.',
-  },
-  GOOGLE_LINKED: {
-    title: 'Đã liên kết tài khoản Google',
-    body: 'Một tài khoản Google vừa được liên kết với tài khoản NexEdu của bạn. Nếu không phải bạn, hãy bảo vệ tài khoản.',
-  },
-  REFRESH_REUSE: {
-    title: 'Cảnh báo bảo mật phiên',
-    body: 'NexEdu phát hiện mã phiên đăng nhập được sử dụng lại và đã thu hồi phiên liên quan. Nếu không phải bạn, hãy bảo vệ tài khoản.',
-  },
-};
 
 type AuthEmailDelivery = { simulated: boolean; messageId?: string };
-type AuthSecurityEmailDelivery = 'SENT' | 'SIMULATED' | 'UNKNOWN' | 'FAILED' | 'RETRY';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -103,35 +32,6 @@ function normalizeEmail(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   const email = value.trim().toLowerCase();
   return email.length <= 254 && /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(email) ? email : null;
-}
-
-function normalizeAuthSecurityEmail(value: unknown): string | null {
-  if (typeof value !== 'string') return null;
-  const email = value.trim().toLowerCase();
-  return email.length <= 320 && !/[\r\n\0]/.test(email) && /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(email)
-    ? email
-    : null;
-}
-
-function parseAuthSecurityOccurredAt(value: unknown): Date | null {
-  if (typeof value !== 'string') return null;
-  const occurredAt = new Date(value);
-  return Number.isFinite(occurredAt.getTime()) && occurredAt.toISOString() === value ? occurredAt : null;
-}
-
-function matchesAuthSecurityReceipt(
-  receipt: unknown,
-  binding: { userId: string; eventType: AuthSecurityAlertEventType; channel: 'IN_APP' | 'EMAIL'; email?: string },
-): boolean {
-  if (!isRecord(receipt) || !isRecord(receipt.metadata)) return false;
-  return receipt.userId === binding.userId
-    && receipt.type === 'SYSTEM'
-    && receipt.channel === binding.channel
-    && receipt.sourceService === 'auth-service'
-    && receipt.sourceResourceType === 'USER'
-    && receipt.sourceResourceId === binding.userId
-    && receipt.metadata.securityEventType === binding.eventType
-    && (binding.channel !== 'EMAIL' || receipt.metadata.recipientEmailSnapshot === binding.email);
 }
 
 function readAuthIdempotencyKey(req: Request): string | null {
@@ -179,16 +79,6 @@ function respondAuthEmailAccepted(res: Response, traceId: string, delivery: Auth
   res.status(202).json(response);
 }
 
-function respondSecurityNotificationConflict(res: Response, traceId: string): void {
-  res.status(409).json({
-    success: false,
-    code: 409,
-    message: 'Security notification event conflicts with an existing receipt',
-    data: null,
-    trace_id: traceId,
-  } satisfies ApiResponse<null>);
-}
-
 function authEmailFailureReason(error: unknown): AuthEmailFailureReason {
   if (!(error instanceof Error)) return 'AUTH_EMAIL_DELIVERY_UNCERTAIN';
   if (error.message === 'AUTH_EMAIL_REJECTED') return 'AUTH_EMAIL_REJECTED';
@@ -224,69 +114,25 @@ function readUserRole(req: Request, res: Response): string {
 @Controller()
 export class NotificationController {
   constructor(
-    private readonly prisma: PrismaService,
+    private readonly notifications: NotificationService,
+    private readonly authSecurityEmail: AuthSecurityEmailService,
+    private readonly emailDelivery: EmailDeliveryService,
     private readonly events: NotificationEventsService,
     private readonly broadcasts: NotificationBroadcastService,
   ) {}
 
   private async requireActiveOwner(userId: string, traceId: string, res: Response): Promise<boolean> {
-    const owner = await getUserStatus(userId, traceId);
-    if (!owner.ok) {
-      const code = owner.reason === 'unavailable' ? 503 : 403;
-      res.status(code).json({
-        success: false,
-        code,
-        message: owner.reason === 'not-found'
-          ? 'Notification account is unavailable'
-          : owner.reason === 'forbidden'
-            ? 'Account is not authorized for private notifications'
-            : 'Account authorization is unavailable',
-        data: null,
-        trace_id: traceId,
-      } satisfies ApiResponse<null>);
-      return false;
-    }
-    if (owner.status !== 'ACTIVE') {
-      res.status(403).json({
-        success: false,
-        code: 403,
-        message: 'Account restricted; private notifications are unavailable',
-        data: null,
-        trace_id: traceId,
-      } satisfies ApiResponse<null>);
-      return false;
-    }
-    return true;
+    const failure = await this.notifications.requireActiveOwner(userId, traceId);
+    if (!failure) return true;
+    res.status(failure.code).json({ success: false, code: failure.code, message: failure.message, data: null, trace_id: traceId } satisfies ApiResponse<null>);
+    return false;
   }
 
   private async requireActiveAdmin(userId: string, claimedRole: string, traceId: string, res: Response): Promise<boolean> {
-    const admin = userId ? await getUserStatus(userId, traceId) : { ok: false as const, reason: 'not-found' as const };
-    if (!admin.ok) {
-      const code = admin.reason === 'unavailable' ? 503 : 403;
-      res.status(code).json({
-        success: false,
-        code,
-        message: admin.reason === 'not-found'
-          ? 'Admin account is unavailable'
-          : admin.reason === 'forbidden'
-            ? 'Admin account is not authorized'
-            : 'Account authorization is unavailable',
-        data: null,
-        trace_id: traceId,
-      } satisfies ApiResponse<null>);
-      return false;
-    }
-    if (admin.status !== 'ACTIVE' || canonicalRole(admin.role) !== 'admin' || canonicalRole(claimedRole) !== 'admin') {
-      res.status(403).json({
-        success: false,
-        code: 403,
-        message: 'Admin account role or status changed; Notification access is restricted',
-        data: null,
-        trace_id: traceId,
-      } satisfies ApiResponse<null>);
-      return false;
-    }
-    return true;
+    const failure = await this.notifications.requireActiveAdmin(userId, claimedRole, traceId);
+    if (!failure) return true;
+    res.status(failure.code).json({ success: false, code: failure.code, message: failure.message, data: null, trace_id: traceId } satisfies ApiResponse<null>);
+    return false;
   }
 
   @Post('internal/dlq/replay')
@@ -350,44 +196,13 @@ export class NotificationController {
     const cursor = req.query.cursor as string | undefined;
 
     try {
-      const [notifications, unreadCount] = await withRetry(() =>
-        Promise.all([
-          this.prisma.notification.findMany({
-            where: {
-              userId,
-              ...(unreadOnly ? { readAt: null } : {}),
-            },
-            orderBy: { createdAt: 'desc' },
-            take: limit + 1,
-            ...(cursor ? { skip: 1, cursor: { id: cursor } } : {}),
-          }),
-          this.prisma.notification.count({ where: { userId, readAt: null } }),
-        ]),
-      );
+      const data = await this.notifications.listMine(userId, unreadOnly, limit, cursor);
 
-      const hasMore = notifications.length > limit;
-      const items = (hasMore ? notifications.slice(0, limit) : notifications).map((notification) => {
-        if (
-          notification.channel !== 'EMAIL'
-          || notification.type !== 'SYSTEM'
-          || notification.sourceService !== 'auth-service'
-          || !isRecord(notification.metadata)
-        ) return notification;
-        const metadata = { ...notification.metadata };
-        delete metadata.recipientEmailSnapshot;
-        return { ...notification, metadata };
-      });
-      const nextCursor = hasMore ? items[items.length - 1].id : null;
-
-      const response: ApiResponse<{
-        items: typeof items;
-        unreadCount: number;
-        nextCursor: string | null;
-      }> = {
+      const response: ApiResponse<typeof data> = {
         success: true,
         code: 200,
         message: 'OK',
-        data: { items, unreadCount, nextCursor },
+        data,
         trace_id: traceId,
       };
       res.status(200).json(response);
@@ -413,18 +228,13 @@ export class NotificationController {
     if (!(await this.requireActiveOwner(userId, traceId, res))) return;
 
     try {
-      const updated = await withRetry(() =>
-        this.prisma.notification.updateMany({
-          where: { id, userId, readAt: null },
-          data: { readAt: new Date() },
-        }),
-      );
+      const updated = await this.notifications.markAsRead(id, userId);
 
       const response: ApiResponse<{ updated: number }> = {
         success: true,
         code: 200,
         message: 'OK',
-        data: { updated: updated.count },
+        data: { updated },
         trace_id: traceId,
       };
       res.status(200).json(response);
@@ -449,18 +259,13 @@ export class NotificationController {
     if (!(await this.requireActiveOwner(userId, traceId, res))) return;
 
     try {
-      const updated = await withRetry(() =>
-        this.prisma.notification.updateMany({
-          where: { userId, readAt: null },
-          data: { readAt: new Date() },
-        }),
-      );
+      const updated = await this.notifications.markAllAsRead(userId);
 
       const response: ApiResponse<{ updated: number }> = {
         success: true,
         code: 200,
         message: 'OK',
-        data: { updated: updated.count },
+        data: { updated },
         trace_id: traceId,
       };
       res.status(200).json(response);
@@ -490,44 +295,13 @@ export class NotificationController {
     const userId = (req.query.userId as string) || '';
 
     try {
-      const where: Record<string, unknown> = type ? { type } : { type: { not: 'ADMIN_BROADCAST' } };
-      if (status) where.status = status;
-      if (channel) where.channel = channel;
-      if (userId) where.userId = userId;
+      const data = await this.notifications.listAdmin(page, limit, { type, status, channel, userId });
 
-      const [items, total] = await withRetry(() =>
-        Promise.all([
-          this.prisma.notification.findMany({
-            where,
-            orderBy: { createdAt: 'desc' },
-            skip: (page - 1) * limit,
-            take: limit,
-          }),
-          this.prisma.notification.count({ where }),
-        ]),
-      );
-
-      const response: ApiResponse<{
-        items: typeof items;
-        pagination: {
-          page: number;
-          limit: number;
-          total: number;
-          totalPages: number;
-        };
-      }> = {
+      const response: ApiResponse<typeof data> = {
         success: true,
         code: 200,
         message: 'OK',
-        data: {
-          items,
-          pagination: {
-            page,
-            limit,
-            total,
-            totalPages: Math.ceil(total / limit),
-          },
-        },
+        data,
         trace_id: traceId,
       };
       res.status(200).json(response);
@@ -647,366 +421,92 @@ export class NotificationController {
     }
   }
 
-  private async deliverAuthSecurityEmail(params: {
-    eventId: string;
-    eventType: AuthSecurityAlertEventType;
-    userId: string;
-    email: string;
-    occurredAt: Date;
-    title: string;
-    body: string;
-    traceId: string;
-  }): Promise<AuthSecurityEmailDelivery> {
-    const emailEventId = `${params.eventId}:email`;
-    const receipt = await withRetry(() => this.prisma.notification.upsert({
-      where: { eventId: emailEventId },
-      create: {
-        userId: params.userId,
-        type: 'SYSTEM',
-        channel: 'EMAIL',
-        status: 'PENDING',
-        title: params.title,
-        body: params.body,
-        metadata: {
-          securityEventType: params.eventType,
-          recipientEmailSnapshot: params.email,
-        },
-        eventId: emailEventId,
-        createdAt: params.occurredAt,
-        traceId: params.traceId,
-        sourceService: 'auth-service',
-        sourceResourceType: 'USER',
-        sourceResourceId: params.userId,
-      },
-      update: {},
-    }));
-
-    if (!matchesAuthSecurityReceipt(receipt, {
-      userId: params.userId,
-      eventType: params.eventType,
-      channel: 'EMAIL',
-      email: params.email,
-    })) throw new Error(AUTH_SECURITY_EVENT_CONFLICT);
-
-    if (receipt.status === 'SENT') return 'SENT';
-    if (receipt.status === 'MOCKED') return 'SIMULATED';
-    if (receipt.status === 'FAILED' && receipt.lastError !== 'AUTH_EMAIL_UNAVAILABLE') {
-      return receipt.lastError === 'AUTH_EMAIL_DELIVERY_UNCERTAIN' ? 'UNKNOWN' : 'FAILED';
-    }
-    if (receipt.attemptCount >= MAX_AUTH_SECURITY_EMAIL_ATTEMPTS) return 'FAILED';
-
-    // Persist UNKNOWN before SMTP so a crash cannot blindly resend an accepted message.
-    const claimed = await withRetry(() => this.prisma.notification.updateMany({
-      where: {
-        id: receipt.id,
-        status: receipt.status,
-        attemptCount: receipt.attemptCount,
-        updatedAt: receipt.updatedAt,
-      },
-      data: {
-        status: 'FAILED',
-        attemptCount: { increment: 1 },
-        lastError: 'AUTH_EMAIL_DELIVERY_UNCERTAIN',
-      },
-    }));
-    if (claimed.count !== 1) return 'UNKNOWN';
-
-    const attemptCount = receipt.attemptCount + 1;
-    try {
-      const template = getAuthSecurityAlertTemplate(params.eventType);
-      const delivery = await sendAuthEmail({
-        to: params.email,
-        ...template,
-        idempotencyKey: emailEventId,
-      });
-      await withRetry(() => this.prisma.notification.update({
-        where: { id: receipt.id },
-        data: delivery.simulated
-          ? { status: 'MOCKED', lastError: null }
-          : { status: 'SENT', sentAt: new Date(), lastError: null },
-      }));
-      return delivery.simulated ? 'SIMULATED' : 'SENT';
-    } catch (error) {
-      const reason = authEmailFailureReason(error);
-      await withRetry(() => this.prisma.notification.update({
-        where: { id: receipt.id },
-        data: { status: 'FAILED', lastError: reason },
-      }));
-      if (reason === 'AUTH_EMAIL_UNAVAILABLE' && attemptCount < MAX_AUTH_SECURITY_EMAIL_ATTEMPTS) return 'RETRY';
-      return reason === 'AUTH_EMAIL_DELIVERY_UNCERTAIN' ? 'UNKNOWN' : 'FAILED';
-    }
-  }
-
-  private async createAuthSecurityNotification(
-    body: Record<string, unknown>,
-    internalCaller: string,
-    traceId: string,
-    res: Response,
-  ): Promise<void> {
-    if (internalCaller !== 'auth-service') {
+  private async respondAuthSecurityNotification(body: Record<string, unknown>, internalCaller: string, traceId: string, res: Response): Promise<void> {
+    const result = await this.authSecurityEmail.createNotification(body, internalCaller, traceId);
+    if (result.kind === 'forbidden') {
       res.status(403).json({ success: false, code: 403, message: 'Forbidden', data: null, trace_id: traceId } satisfies ApiResponse<null>);
       return;
     }
-
-    const eventType = body.securityEventType;
-    const userId = body.userId;
-    const email = normalizeAuthSecurityEmail(body.recipientEmailSnapshot);
-    const occurredAt = parseAuthSecurityOccurredAt(body.occurredAt);
-    const metadata = body.metadata;
-    const eventId = body.eventId;
-    if (
-      !hasOnlyKeys(body, [
-        'userId', 'type', 'metadata', 'eventId', 'sourceService', 'sourceResourceType', 'sourceResourceId',
-        'securityEventType', 'recipientEmailSnapshot', 'occurredAt',
-      ])
-      || typeof userId !== 'string'
-      || !userId
-      || body.type !== 'SYSTEM'
-      || typeof eventType !== 'string'
-      || !AUTH_SECURITY_ALERT_TYPES.has(eventType as AuthSecurityAlertEventType)
-      || !isRecord(metadata)
-      || !hasOnlyKeys(metadata, ['securityEventType'])
-      || metadata.securityEventType !== eventType
-      || typeof eventId !== 'string'
-      || !/^[A-Za-z0-9._:/-]{1,250}$/.test(eventId)
-      || !email
-      || !occurredAt
-      || body.sourceService !== 'auth-service'
-      || body.sourceResourceType !== 'USER'
-      || body.sourceResourceId !== userId
-    ) {
-      res.status(400).json({ success: false, code: 400, message: 'Invalid security notification payload', data: null, trace_id: traceId } satisfies ApiResponse<null>);
+    if (result.kind === 'invalid') {
+      res.status(400).json({ success: false, code: 400, message: result.message, data: null, trace_id: traceId } satisfies ApiResponse<null>);
       return;
     }
-
-    const sourceTime = occurredAt.getTime();
-    const now = Date.now();
-    if (sourceTime > now + AUTH_SECURITY_FUTURE_SKEW_MS) {
-      res.status(400).json({ success: false, code: 400, message: 'Invalid security notification source time', data: null, trace_id: traceId } satisfies ApiResponse<null>);
-      return;
-    }
-    if (sourceTime < now - AUTH_SECURITY_RECEIPT_RETENTION_MS) {
+    if (result.kind === 'expired') {
       res.status(410).json({ success: false, code: 410, message: 'Security notification intent has expired', data: null, trace_id: traceId } satisfies ApiResponse<null>);
       return;
     }
-
-    const typedEvent = eventType as AuthSecurityAlertEventType;
-    const copy = AUTH_SECURITY_NOTIFICATION_COPY[typedEvent];
-    try {
-      const emailEventId = `${eventId}:email`;
-      const [existingInApp, existingEmail] = await withRetry(() => Promise.all([
-        this.prisma.notification.findUnique({ where: { eventId } }),
-        this.prisma.notification.findUnique({ where: { eventId: emailEventId } }),
-      ]));
-      if (existingInApp && !matchesAuthSecurityReceipt(existingInApp, { userId, eventType: typedEvent, channel: 'IN_APP' })) {
-        respondSecurityNotificationConflict(res, traceId);
-        return;
-      }
-      if (existingEmail && !matchesAuthSecurityReceipt(existingEmail, { userId, eventType: typedEvent, channel: 'EMAIL', email })) {
-        respondSecurityNotificationConflict(res, traceId);
-        return;
-      }
-
-      const notification = await withRetry(() => this.prisma.notification.upsert({
-        where: { eventId },
-        create: {
-          userId,
-          type: 'SYSTEM',
-          channel: 'IN_APP',
-          status: 'SENT',
-          title: copy.title,
-          body: copy.body,
-          metadata: { securityEventType: typedEvent },
-          eventId,
-          traceId,
-          sourceService: 'auth-service',
-          sourceResourceType: 'USER',
-          sourceResourceId: userId,
-          createdAt: occurredAt,
-          sentAt: new Date(),
-        },
-        update: {},
-      }));
-      if (!matchesAuthSecurityReceipt(notification, { userId, eventType: typedEvent, channel: 'IN_APP' })) {
-        respondSecurityNotificationConflict(res, traceId);
-        return;
-      }
-      const inAppMetadata = isRecord(notification.metadata) ? notification.metadata : {};
-      if (
-        notification.title !== copy.title
-        || notification.body !== copy.body
-        || Object.keys(inAppMetadata).length !== 1
-      ) {
-        await withRetry(() => this.prisma.notification.update({
-          where: { id: notification.id },
-          data: { title: copy.title, body: copy.body, metadata: { securityEventType: typedEvent } },
-        }));
-      }
-      const emailDelivery = await this.deliverAuthSecurityEmail({
-        eventId,
-        eventType: typedEvent,
-        userId,
-        email,
-        occurredAt,
-        title: copy.title,
-        body: copy.body,
-        traceId,
-      });
-
-      if (emailDelivery === 'RETRY') {
-        res.status(503).json({
-          success: false,
-          code: 503,
-          message: 'Security alert email is temporarily unavailable',
-          data: { reason: 'AUTH_EMAIL_UNAVAILABLE' },
-          trace_id: traceId,
-        } satisfies ApiResponse<{ reason: AuthEmailFailureReason }>);
-        return;
-      }
-
-      res.status(201).json({
-        success: true,
-        code: 201,
-        message: 'Security notification recorded',
-        data: { notificationId: notification.id, emailDelivery },
-        trace_id: traceId,
-      } satisfies ApiResponse<{ notificationId: string; emailDelivery: Exclude<AuthSecurityEmailDelivery, 'RETRY'> }>);
-    } catch (error) {
-      if (error instanceof Error && error.message === AUTH_SECURITY_EVENT_CONFLICT) {
-        respondSecurityNotificationConflict(res, traceId);
-        return;
-      }
-      logger.error({ traceId }, 'Auth security notification persistence failed');
-      res.status(503).json({ success: false, code: 503, message: 'Security notification unavailable', data: null, trace_id: traceId } satisfies ApiResponse<null>);
+    if (result.kind === 'conflict') {
+      res.status(409).json({ success: false, code: 409, message: 'Security notification event conflicts with an existing receipt', data: null, trace_id: traceId } satisfies ApiResponse<null>);
+      return;
     }
+    if (result.kind === 'retry') {
+      res.status(503).json({
+        success: false,
+        code: 503,
+        message: 'Security alert email is temporarily unavailable',
+        data: { reason: 'AUTH_EMAIL_UNAVAILABLE' },
+        trace_id: traceId,
+      } satisfies ApiResponse<{ reason: AuthEmailFailureReason }>);
+      return;
+    }
+    if (result.kind === 'unavailable') {
+      res.status(503).json({ success: false, code: 503, message: 'Security notification unavailable', data: null, trace_id: traceId } satisfies ApiResponse<null>);
+      return;
+    }
+    res.status(201).json({
+      success: true,
+      code: 201,
+      message: 'Security notification recorded',
+      data: { notificationId: result.notificationId, emailDelivery: result.emailDelivery },
+      trace_id: traceId,
+    } satisfies ApiResponse<{ notificationId: string; emailDelivery: 'SENT' | 'SIMULATED' | 'UNKNOWN' | 'FAILED' }>);
   }
-
   @Post('internal/notifications')
   @UseGuards(InternalGuard)
   @InternalScopes('notification:write')
   async createInternalNotification(@Req() req: Request, @Res() res: Response): Promise<void> {
     const traceId = (req.headers['x-trace-id'] as string) || '';
-    const body = req.body as {
-      userId?: string;
-      type?: string;
-      title?: string;
-      body?: string;
-      metadata?: unknown;
-      eventId?: string;
-      recipientRole?: string;
-      sourceService?: string;
-      sourceResourceType?: string;
-      sourceResourceId?: string;
-    };
-
-    const type = body.type || 'SYSTEM';
-    const template = INTERNAL_NOTIFICATION_TEMPLATES[type];
-    const title = template?.title ?? body.title;
-    const content = template?.body ?? body.body;
+    const body = req.body;
     const internalCaller = String((req as Request & { internalCaller?: string }).internalCaller || '').trim();
     if (isRecord(body) && (
       Object.hasOwn(body, 'securityEventType')
       || Object.hasOwn(body, 'recipientEmailSnapshot')
       || (isRecord(body.metadata) && (Object.hasOwn(body.metadata, 'securityEventType') || Object.hasOwn(body.metadata, 'recipientEmailSnapshot')))
     )) {
-      await this.createAuthSecurityNotification(body as Record<string, unknown>, internalCaller, traceId, res);
+      await this.respondAuthSecurityNotification(body, internalCaller, traceId, res);
       return;
-    }
-    if (!body.userId || !title || !content || !ALLOWED_INTERNAL_TYPES.has(type)) {
-      const response: ApiResponse<null> = {
-        success: false,
-        code: 400,
-        message: 'Invalid notification payload',
-        data: null,
-        trace_id: traceId,
-      };
-      res.status(400).json(response);
-      return;
-    }
-
-    if (DURABLE_TYPES.has(type)) {
-      if (!body.eventId || !body.sourceService || !body.sourceResourceType || !body.sourceResourceId || !DURABLE_SOURCE_SERVICES.has(body.sourceService)) {
-        res.status(400).json({ success: false, code: 400, message: 'Durable notification source and event identity are required', data: null, trace_id: traceId } satisfies ApiResponse<null>);
-        return;
-      }
-      if (body.sourceService !== internalCaller) {
-        res.status(403).json({ success: false, code: 403, message: 'Notification source service does not match internal caller', data: null, trace_id: traceId } satisfies ApiResponse<null>);
-        return;
-      }
-      const recipient = await getUserData(body.userId);
-      if (!recipient) {
-        res.status(403).json({ success: false, code: 403, message: 'Notification recipient could not be verified', data: { reason: 'RECIPIENT_UNVERIFIED' }, trace_id: traceId });
-        return;
-      }
-      if (body.recipientRole && canonicalRole(recipient.role) !== canonicalRole(body.recipientRole)) {
-        res.status(403).json({ success: false, code: 403, message: 'Notification recipient role is not allowed', data: { reason: 'RECIPIENT_ROLE_NOT_ALLOWED' }, trace_id: traceId });
-        return;
-      }
     }
 
     try {
-      const notification = await withRetry(() => {
-        if (body.eventId) {
-          return this.prisma.notification.upsert({
-            where: { eventId: body.eventId },
-            create: {
-              userId: body.userId!,
-              type: type as never,
-              channel: 'IN_APP',
-              status: 'SENT',
-              title: title!,
-              body: content!,
-              metadata: (body.metadata || {}) as never,
-              eventId: body.eventId,
-              traceId,
-              sourceService: body.sourceService,
-              sourceResourceType: body.sourceResourceType,
-              sourceResourceId: body.sourceResourceId,
-              sentAt: new Date(),
-            },
-            update: {},
-          });
-        }
-
-        return this.prisma.notification.create({
-          data: {
-            userId: body.userId!,
-            type: type as never,
-            channel: 'IN_APP',
-            status: 'SENT',
-            title: title!,
-            body: content!,
-            metadata: (body.metadata || {}) as never,
-            traceId,
-            sourceService: body.sourceService,
-            sourceResourceType: body.sourceResourceType,
-            sourceResourceId: body.sourceResourceId,
-            sentAt: new Date(),
-          },
-        });
-      });
-
-      const response: ApiResponse<typeof notification> = {
+      const result = await this.notifications.createInternal(body, internalCaller, traceId);
+      if (!result.ok) {
+        res.status(result.code).json({
+          success: false,
+          code: result.code,
+          message: result.message,
+          data: result.data ?? null,
+          trace_id: traceId,
+        } satisfies ApiResponse<{ reason: string }>);
+        return;
+      }
+      res.status(201).json({
         success: true,
         code: 201,
         message: 'Notification created',
-        data: notification,
+        data: result.notification,
         trace_id: traceId,
-      };
-      res.status(201).json(response);
-    } catch (err) {
+      } satisfies ApiResponse<typeof result.notification>);
+    } catch {
       logger.error({ errorCode: 'NOTIFICATION_WRITE_FAILED', traceId }, 'createInternalNotification failed');
-      const response: ApiResponse<null> = {
+      res.status(500).json({
         success: false,
         code: 500,
         message: 'Internal error',
         data: null,
         trace_id: traceId,
-      };
-      res.status(500).json(response);
+      } satisfies ApiResponse<null>);
     }
   }
-
   @Post('internal/auth-security/cleanup')
   @UseGuards(InternalGuard)
   @InternalScopes('notification:write')
@@ -1023,24 +523,12 @@ export class NotificationController {
     }
 
     try {
-      const cutoff = new Date(Date.now() - AUTH_SECURITY_RECEIPT_RETENTION_MS);
-      const result = await withRetry(() => this.prisma.notification.deleteMany({
-        where: {
-          type: 'SYSTEM',
-          channel: { in: ['IN_APP', 'EMAIL'] },
-          sourceService: 'auth-service',
-          sourceResourceType: 'USER',
-          createdAt: { lt: cutoff },
-          OR: Array.from(AUTH_SECURITY_ALERT_TYPES, (eventType) => ({
-            metadata: { path: ['securityEventType'], equals: eventType },
-          })),
-        },
-      }));
+      const deletedCount = await this.notifications.cleanupAuthSecurityNotifications();
       res.status(200).json({
         success: true,
         code: 200,
         message: 'Auth security notification retention applied',
-        data: { deletedCount: result.count },
+        data: { deletedCount },
         trace_id: traceId,
       } satisfies ApiResponse<{ deletedCount: number }>);
     } catch {
@@ -1091,7 +579,7 @@ export class NotificationController {
         body.expiresInMinutes,
         body.purpose as 'REGISTER' | 'EMAIL_VERIFY',
       );
-      const delivery = await sendAuthEmail({
+      const delivery = await this.emailDelivery.sendAuthEmail({
         to: normalizeEmail(body.email)!,
         ...content,
         idempotencyKey,
@@ -1134,7 +622,7 @@ export class NotificationController {
 
     try {
       const invitationUrl = buildCreatorInvitationUrl(body.requestId);
-      const delivery = await sendAuthEmail({
+      const delivery = await this.emailDelivery.sendAuthEmail({
         to: normalizeEmail(body.email)!,
         ...getCreatorInvitationTemplate(invitationUrl, body.code, 7),
         idempotencyKey,
@@ -1185,7 +673,7 @@ export class NotificationController {
         body.expiresInMinutes,
         purpose as 'PASSWORD_RESET' | 'PASSWORD_SETUP',
       );
-      const delivery = await sendAuthEmail({
+      const delivery = await this.emailDelivery.sendAuthEmail({
         to: normalizeEmail(body.email)!,
         ...content,
         idempotencyKey,

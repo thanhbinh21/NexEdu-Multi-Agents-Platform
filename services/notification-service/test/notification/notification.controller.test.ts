@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { HealthController } from '../../src/health/health.controller.js';
 import { NotificationController } from '../../src/notification/notification.controller.js';
+import { NotificationService } from '../../src/notification/notification.service.js';
+import { AuthSecurityEmailService } from '../../src/notification/auth-security-email.service.js';
+import { EmailDeliveryService } from '../../src/notification/email-delivery.service.js';
 import * as userLib from '../../src/lib/user.js';
 
 const mailerMocks = vi.hoisted(() => ({
@@ -91,6 +94,17 @@ function installNotificationStore(prisma: any): Map<string, Record<string, any>>
   return rows;
 }
 
+function createController(prisma: any, events: any) {
+  const emailDelivery = new EmailDeliveryService();
+  return new NotificationController(
+    new NotificationService(prisma),
+    new AuthSecurityEmailService(prisma, emailDelivery),
+    emailDelivery,
+    events,
+    {} as any,
+  );
+}
+
 describe('NotificationController', () => {
   let notificationController: NotificationController;
   let prismaMock: any;
@@ -114,7 +128,7 @@ describe('NotificationController', () => {
     };
 
     eventsMock = { retryNotification: vi.fn() };
-    notificationController = new NotificationController(prismaMock, eventsMock, {} as any);
+    notificationController = createController(prismaMock, eventsMock);
     vi.spyOn(userLib, 'getUserStatus').mockResolvedValue({ ok: true, id: 'user-123', role: 'STUDENT', status: 'ACTIVE' });
     mailerMocks.sendEmail.mockResolvedValue(undefined);
     mailerMocks.sendAuthEmail.mockResolvedValue({ simulated: false, messageId: '<delivery-123@resend.dev>' });
@@ -713,6 +727,19 @@ describe('NotificationController', () => {
     getUserData.mockRestore();
   });
 
+  it('rejects a malformed event id instead of creating a non-idempotent notification', async () => {
+    const json = vi.fn();
+    const res: any = { status: vi.fn().mockReturnValue({ json }) };
+    await notificationController.createInternalNotification({
+      headers: {},
+      body: { userId: 'user-123', title: 'Notice', body: 'Content', eventId: 42 },
+      internalCaller: 'course-service',
+    } as any, res);
+
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(prismaMock.notification.create).not.toHaveBeenCalled();
+  });
+
   describe('createInternalNotification security alerts', () => {
     it('stores an in-app alert without the recipient snapshot and sends a separate idempotent email receipt', async () => {
       const rows = installNotificationStore(prismaMock);
@@ -885,7 +912,7 @@ describe('NotificationController', () => {
         attemptCount: 1,
       });
 
-      notificationController = new NotificationController(prismaMock, eventsMock, {} as any);
+      notificationController = createController(prismaMock, eventsMock);
       const replayJson = vi.fn();
       const replayRes: any = { status: vi.fn().mockReturnValue({ json: replayJson }) };
       await notificationController.createInternalNotification(req, replayRes);

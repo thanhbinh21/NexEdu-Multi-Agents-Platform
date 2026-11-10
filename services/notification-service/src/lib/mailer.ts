@@ -6,13 +6,50 @@ const host = process.env.SMTP_HOST || 'smtp.ethereal.email';
 const port = parseInt(process.env.SMTP_PORT || '587', 10);
 const user = process.env.SMTP_USER;
 const pass = process.env.SMTP_PASS;
+const SMTP_TIMEOUTS = {
+  connectionTimeout: 5_000,
+  greetingTimeout: 5_000,
+  socketTimeout: 10_000,
+} as const;
 
 export const transporter = nodemailer.createTransport({
   host,
   port,
   secure: port === 465, // true for 465, false for other ports
   auth: user && pass ? { user, pass } : undefined,
+  ...SMTP_TIMEOUTS,
 });
+
+type AuthSmtpConfig = { host: string; port: number; user: string; pass: string; secure: boolean; requireTLS: boolean };
+let authTransportCache: { config: AuthSmtpConfig; transport: ReturnType<typeof nodemailer.createTransport> } | null = null;
+
+function sameAuthSmtpConfig(left: AuthSmtpConfig, right: AuthSmtpConfig): boolean {
+  return left.host === right.host
+    && left.port === right.port
+    && left.user === right.user
+    && left.pass === right.pass
+    && left.secure === right.secure
+    && left.requireTLS === right.requireTLS;
+}
+
+function getAuthTransport(config: AuthSmtpConfig): ReturnType<typeof nodemailer.createTransport> {
+  if (authTransportCache && sameAuthSmtpConfig(authTransportCache.config, config)) return authTransportCache.transport;
+  authTransportCache?.transport.close?.();
+  authTransportCache = null;
+  try {
+    const transport = nodemailer.createTransport({ ...config, auth: { user: config.user, pass: config.pass }, ...SMTP_TIMEOUTS });
+    authTransportCache = { config, transport };
+    return transport;
+  } catch {
+    throw new Error('AUTH_EMAIL_UNAVAILABLE');
+  }
+}
+
+export function closeMailTransports(): void {
+  transporter?.close?.();
+  authTransportCache?.transport.close?.();
+  authTransportCache = null;
+}
 
 export type EmailDeliveryErrorCode = 'EMAIL_DELIVERY_UNCERTAIN' | 'EMAIL_DELIVERY_UNAVAILABLE' | 'EMAIL_DELIVERY_RETRYABLE';
 
@@ -53,12 +90,6 @@ export type AuthEmailFailureReason =
   | 'AUTH_EMAIL_REJECTED'
   | 'AUTH_EMAIL_DELIVERY_UNCERTAIN'
   | 'AUTH_EMAIL_UNAVAILABLE';
-
-const AUTH_SMTP_TIMEOUTS = {
-  connectionTimeout: 5_000,
-  greetingTimeout: 5_000,
-  socketTimeout: 10_000,
-} as const;
 
 function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (character) => ({
@@ -271,19 +302,7 @@ export async function sendAuthEmail(input: AuthEmailContent & {
   const secure = port === 465 || port === 2465;
   const isLocalDevSmtp = (process.env.NODE_ENV === 'development' || process.env.NODE_ENV === 'test')
     && ['localhost', '127.0.0.1', '::1'].includes(host.toLowerCase());
-  let authTransport: ReturnType<typeof nodemailer.createTransport>;
-  try {
-    authTransport = nodemailer.createTransport({
-      host,
-      port,
-      secure,
-      requireTLS: !secure && !isLocalDevSmtp,
-      auth: { user, pass },
-      ...AUTH_SMTP_TIMEOUTS,
-    });
-  } catch {
-    throw new Error('AUTH_EMAIL_UNAVAILABLE');
-  }
+  const authTransport = getAuthTransport({ host, port, user, pass, secure, requireTLS: !secure && !isLocalDevSmtp });
 
   try {
     const info = await authTransport.sendMail({
