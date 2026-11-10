@@ -7,7 +7,7 @@ const auth = vi.hoisted(() => ({
 
 vi.mock('../../src/lib/auth-client.js', () => auth);
 
-import { CreatorLearningPathService } from '../../src/course/creator-learning-path.service.js';
+import { CreatorLearningPathService } from '../../src/modules/creator-path/application/creator-learning-path.service.js';
 
 const actor = { id: 'creator-current', role: 'CREATOR', traceId: 'trace-1' };
 const emptyDocument = {

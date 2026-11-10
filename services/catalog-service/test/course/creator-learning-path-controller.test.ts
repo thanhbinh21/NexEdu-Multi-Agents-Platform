@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { parseCreatorLearningPathDocument, validateCreatorLearningPathForSubmission } from '@lms/types';
-import { CreatorLearningPathController } from '../../src/course/creator-learning-path.controller.js';
-import type { CreatorLearningPathService } from '../../src/course/creator-learning-path.service.js';
+import { CreatorLearningPathController } from '../../src/modules/creator-path/api/creator-learning-path.controller.js';
+import type { CreatorLearningPathService } from '../../src/modules/creator-path/application/creator-learning-path.service.js';
 import type { Request, Response } from '../../src/common/http.js';
 
 const document = {

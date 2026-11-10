@@ -5,7 +5,7 @@ import type { Prisma } from '../generated/prisma/index.js';
 import { z } from 'zod';
 import { checkCreatorMutationEligibility } from '../lib/auth-client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { findExistingCreatorCommandReceipt, runCreatorWorkflowCommand, stableJsonStringify } from './creator-workflow-command.js';
+import { findExistingCreatorCommandReceipt, runCreatorWorkflowCommand, stableJsonStringify } from '../modules/creator-path/application/creator-workflow-command.js';
 import { computeEffectiveCourseMetadata, withCourseDraftLock } from '../modules/curriculum/application/course-authoring-command.js';
 import {
   buildDeterministicMockPatch,
