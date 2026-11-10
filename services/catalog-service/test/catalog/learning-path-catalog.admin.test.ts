@@ -2,8 +2,8 @@ import { GUARDS_METADATA, PATH_METADATA } from '@nestjs/common/constants';
 import { describe, expect, it, vi } from 'vitest';
 import { AuthGuard, RoleGuard, ROLES_METADATA_KEY } from '@lms/nestjs-common';
 import { ActiveAccountGuard } from '../../src/auth/active-account.guard.js';
-import { LearningPathCatalogController } from '../../src/catalog/learning-path-catalog.controller.js';
-import { LearningPathCatalogService } from '../../src/catalog/learning-path-catalog.service.js';
+import { LearningPathCatalogController } from '../../src/modules/legacy-compat/learning-path-catalog/learning-path-catalog.controller.js';
+import { LearningPathCatalogService } from '../../src/modules/legacy-compat/learning-path-catalog/learning-path-catalog.service.js';
 
 const updatedAt = new Date('2026-10-07T12:00:00.000Z');
 

@@ -10,7 +10,7 @@ import type {
 } from '@lms/types';
 import { PrismaService } from '../../../infrastructure/database/prisma.service.js';
 import { CreatorContentSnapshotSchema } from '../../curriculum/domain/course-version.validator.js';
-import { KnowledgeService } from '../../../knowledge/knowledge.service.js';
+import { KnowledgeService } from '../../legacy-compat/knowledge/knowledge.service.js';
 import { KnowledgeResourceMappingContractError, normalizeKnowledgeResourceSource, parseKnowledgeResourceMappingInput } from './resource-mapping.contract.js';
 import { checkCreatorMutationEligibility } from '../../../infrastructure/clients/auth-client.js';
 

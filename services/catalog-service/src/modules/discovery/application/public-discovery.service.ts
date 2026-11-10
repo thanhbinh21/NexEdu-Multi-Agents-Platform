@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import type { PublicDiscoveryKind, PublicDiscoveryPage } from '@lms/types';
-import { isDevelopmentOnlyGoalPackKey } from '../../../goal-pack/goal-pack-visibility.js';
+import { isDevelopmentOnlyGoalPackKey } from '../../legacy-compat/goal-pack/goal-pack-visibility.js';
 import { fetchPublicCreators, type PublicCreatorProjection } from '../../../infrastructure/clients/auth-client.js';
 import { PrismaService } from '../../../infrastructure/database/prisma.service.js';
 import { publicCourseCatalogWhere, isPublicCourseVisible } from '../../../course/public-course-visibility.js';

@@ -4,7 +4,7 @@ const { fetchPublicCreators } = vi.hoisted(() => ({ fetchPublicCreators: vi.fn()
 
 vi.mock('../../src/infrastructure/clients/auth-client.js', () => ({ fetchPublicCreators }));
 
-import { LearningPathCatalogService } from '../../src/catalog/learning-path-catalog.service.js';
+import { LearningPathCatalogService } from '../../src/modules/legacy-compat/learning-path-catalog/learning-path-catalog.service.js';
 
 type CourseVersionRow = {
   id: string;

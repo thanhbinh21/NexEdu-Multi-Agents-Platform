@@ -6,7 +6,7 @@ import { CourseController } from '../../src/modules/course/course.controller.js'
 import { ChapterController } from '../../src/modules/curriculum/api/chapter.controller.js';
 import { CurriculumModule } from '../../src/modules/curriculum/curriculum.module.js';
 import { ChapterService } from '../../src/modules/curriculum/application/chapter.service.js';
-import { GoalPackController } from '../../src/goal-pack/goal-pack.controller.js';
+import { GoalPackController } from '../../src/modules/legacy-compat/goal-pack/goal-pack.controller.js';
 import { InstructorController } from '../../src/modules/instructor/instructor.controller.js';
 import { LessonController } from '../../src/modules/curriculum/api/lesson.controller.js';
 import { LessonService } from '../../src/modules/curriculum/application/lesson.service.js';

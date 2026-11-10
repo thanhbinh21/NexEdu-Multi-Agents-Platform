@@ -8,7 +8,7 @@ vi.mock('../../src/infrastructure/clients/learning-client.js', () => ({
   fetchGoalPackProducerPreflight: vi.fn(async () => ({ available: true, status: 'READY', blockers: [], resolved: { objective: [], practical: [], retrieval: [] } })),
 }));
 
-import { GoalPackController } from '../../src/goal-pack/goal-pack.controller.js';
+import { GoalPackController } from '../../src/modules/legacy-compat/goal-pack/goal-pack.controller.js';
 
 function response() {
   const result: any = { statusCode: 0, body: null };

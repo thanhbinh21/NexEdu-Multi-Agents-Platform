@@ -10,9 +10,9 @@ import { checkCreatorMutationEligibility, fetchInternalInstructors, fetchInterna
 import { ActiveAccountGuard } from '../../auth/active-account.guard.js';
 import { publicCourseCatalogWhere } from '../../course/public-course-visibility.js';
 import { AuthGuard, RoleGuard, Roles } from '@lms/nestjs-common';
-import { isDevelopmentOnlyGoalPack } from '../../goal-pack/goal-pack-visibility.js';
-import { parseCreatorContributionMetadata } from '../../goal-pack/contribution-metadata.js';
-import { validatedPublicContributionEditorialReview } from '../../goal-pack/contribution-review.js';
+import { isDevelopmentOnlyGoalPack } from '../legacy-compat/goal-pack/goal-pack-visibility.js';
+import { parseCreatorContributionMetadata } from '../legacy-compat/goal-pack/contribution-metadata.js';
+import { validatedPublicContributionEditorialReview } from '../legacy-compat/goal-pack/contribution-review.js';
 
 const listInstructorsQuerySchema = z.object({
   q: z.string().trim().optional(),

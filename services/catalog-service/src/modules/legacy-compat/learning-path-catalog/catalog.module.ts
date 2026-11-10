@@ -1,6 +1,6 @@
 import { Module } from '@nestjs/common';
 import { AuthGuard, InternalGuard, RoleGuard } from '@lms/nestjs-common';
-import { ActiveAccountGuard } from '../auth/active-account.guard.js';
+import { ActiveAccountGuard } from '../../../auth/active-account.guard.js';
 import { LearningPathCatalogController } from './learning-path-catalog.controller.js';
 import { LearningPathCatalogService } from './learning-path-catalog.service.js';
 

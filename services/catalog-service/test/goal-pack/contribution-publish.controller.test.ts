@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 vi.mock('../../src/infrastructure/clients/auth-client.js', () => ({ checkCreatorMutationEligibility: vi.fn(async () => ({ allowed: true })) }));
 vi.mock('../../src/infrastructure/clients/learning-client.js', () => ({ fetchGoalPackProducerPreflight: vi.fn() }));
-import { GoalPackController } from '../../src/goal-pack/goal-pack.controller.js';
-import { creatorContributionContentHash } from '../../src/goal-pack/contribution-review.js';
+import { GoalPackController } from '../../src/modules/legacy-compat/goal-pack/goal-pack.controller.js';
+import { creatorContributionContentHash } from '../../src/modules/legacy-compat/goal-pack/contribution-review.js';
 import { fetchGoalPackProducerPreflight } from '../../src/infrastructure/clients/learning-client.js';
 
 function version(): any {

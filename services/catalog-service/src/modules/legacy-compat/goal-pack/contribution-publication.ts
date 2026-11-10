@@ -1,5 +1,5 @@
 import type { CreatorContributionMetadata } from '@lms/types';
-import type { Prisma } from '../generated/prisma/index.js';
+import type { Prisma } from '../../../generated/prisma/index.js';
 import { parseCreatorContributionMetadata } from './contribution-metadata.js';
 import { creatorContributionContentHash, parseContributionEditorialReview } from './contribution-review.js';
 

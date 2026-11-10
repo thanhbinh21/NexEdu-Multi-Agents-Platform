@@ -1,6 +1,6 @@
 import '../lib/load-env.js';
 import { PrismaClient } from '../generated/prisma/index.js';
-import { validateGoalPackReadiness } from '../goal-pack/goal-pack.controller.js';
+import { validateGoalPackReadiness } from '../modules/legacy-compat/goal-pack/goal-pack.controller.js';
 
 const prisma = new PrismaClient();
 

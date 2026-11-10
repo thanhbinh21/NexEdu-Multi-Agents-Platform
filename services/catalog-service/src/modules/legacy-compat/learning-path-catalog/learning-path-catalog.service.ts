@@ -10,10 +10,10 @@ import {
   type LearningPathCatalogVersionDto,
   type CatalogSelectionSnapshot,
 } from '@lms/types';
-import { Prisma, type Prisma as PrismaTypes } from '../generated/prisma/index.js';
-import { PrismaService } from '../infrastructure/database/prisma.service.js';
-import { fetchPublicCreators } from '../infrastructure/clients/auth-client.js';
-import { isPublicCourseVisible } from '../course/public-course-visibility.js';
+import { Prisma, type Prisma as PrismaTypes } from '../../../generated/prisma/index.js';
+import { PrismaService } from '../../../infrastructure/database/prisma.service.js';
+import { fetchPublicCreators } from '../../../infrastructure/clients/auth-client.js';
+import { isPublicCourseVisible } from '../../../course/public-course-visibility.js';
 import {
   learningPathCatalogInputSchema,
   type LearningPathCatalogInput,

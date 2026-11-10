@@ -4,7 +4,7 @@ import {
   parseContributionEditorialReview,
   projectPublicContributionEditorialReview,
   validatedPublicContributionEditorialReview,
-} from '../../src/goal-pack/contribution-review.js';
+} from '../../src/modules/legacy-compat/goal-pack/contribution-review.js';
 
 const metadata = {
   schemaVersion: 1 as const,

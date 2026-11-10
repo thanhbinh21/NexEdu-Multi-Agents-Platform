@@ -8,8 +8,8 @@ const authMock = vi.hoisted(() => ({
 }));
 vi.mock('../../src/infrastructure/clients/auth-client.js', () => authMock);
 
-import { GoalPackController } from '../../src/goal-pack/goal-pack.controller.js';
-import { creatorContributionContentHash } from '../../src/goal-pack/contribution-review.js';
+import { GoalPackController } from '../../src/modules/legacy-compat/goal-pack/goal-pack.controller.js';
+import { creatorContributionContentHash } from '../../src/modules/legacy-compat/goal-pack/contribution-review.js';
 
 function response() {
   const result: any = { statusCode: 0, body: null };

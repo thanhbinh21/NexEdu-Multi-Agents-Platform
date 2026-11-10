@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('../../src/infrastructure/clients/auth-client.js', () => ({
   checkCreatorMutationEligibility: vi.fn(async () => ({ allowed: true })),
 }));
-import { GoalPackController } from '../../src/goal-pack/goal-pack.controller.js';
+import { GoalPackController } from '../../src/modules/legacy-compat/goal-pack/goal-pack.controller.js';
 
 const revisionAt = new Date('2026-10-03T10:00:00.000Z');
 const sourceReferences = [{

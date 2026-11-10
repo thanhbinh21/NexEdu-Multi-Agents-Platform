@@ -1,10 +1,10 @@
 import { Controller, Get, Post, Put, Req, Res, UseGuards } from '@nestjs/common';
 import { z } from 'zod';
 import { validateRequiresDag, type ApiResponse, type SkillAssociationInput } from '@lms/types';
-import type { Request, Response } from '../common/http.js';
+import type { Request, Response } from '../../../common/http.js';
 import { AuthGuard, InternalGuard, RoleGuard, Roles } from '@lms/nestjs-common';
-import { ActiveAccountGuard } from '../auth/active-account.guard.js';
-import { PrismaService } from '../infrastructure/database/prisma.service.js';
+import { ActiveAccountGuard } from '../../../auth/active-account.guard.js';
+import { PrismaService } from '../../../infrastructure/database/prisma.service.js';
 
 const GOALS = ['FOUNDATION', 'INTERVIEW', 'TECHNOLOGY_UPDATE'] as const;
 const pathItemSchema = z.object({

@@ -1,4 +1,4 @@
-import type { LearningPathCatalogInput } from '../../catalog/learning-path-catalog.validation.js';
+import type { LearningPathCatalogInput } from '../../modules/legacy-compat/learning-path-catalog/learning-path-catalog.validation.js';
 
 export type FoundationModuleRef = { packKey: string; packVersion: number; unitKey: string };
 export type DemoCourseRef = { manifestKey: string; reason: string; outcomeKeys: string[] };

@@ -1,8 +1,8 @@
 import { Controller, Get, Post, Put, Query, Req, Res, UseGuards } from '@nestjs/common';
 import { AuthGuard, InternalGuard, RoleGuard, Roles } from '@lms/nestjs-common';
 import type { ApiResponse } from '@lms/types';
-import { ActiveAccountGuard } from '../auth/active-account.guard.js';
-import type { Request, Response } from '../common/http.js';
+import { ActiveAccountGuard } from '../../../auth/active-account.guard.js';
+import type { Request, Response } from '../../../common/http.js';
 import { LearningPathCatalogError, LearningPathCatalogService } from './learning-path-catalog.service.js';
 
 @Controller()

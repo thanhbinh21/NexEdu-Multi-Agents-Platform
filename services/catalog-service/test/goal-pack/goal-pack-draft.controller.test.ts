@@ -4,7 +4,7 @@ vi.mock('../../src/infrastructure/clients/auth-client.js', () => ({
   fetchCreatorEligibility: vi.fn(),
   fetchInternalUsersBatch: vi.fn(async () => ({})),
 }));
-import { GoalPackController } from '../../src/goal-pack/goal-pack.controller.js';
+import { GoalPackController } from '../../src/modules/legacy-compat/goal-pack/goal-pack.controller.js';
 import { checkCreatorMutationEligibility, fetchInternalUsersBatch } from '../../src/infrastructure/clients/auth-client.js';
 
 function response() {
