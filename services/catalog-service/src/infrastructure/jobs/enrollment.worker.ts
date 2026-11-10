@@ -1,12 +1,12 @@
-import '../lib/load-env.js';
+import '../../lib/load-env.js';
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import { NestFactory } from '@nestjs/core';
 import { logger } from '@lms/logger';
-import { disconnectProducer } from '../lib/kafka-producer.js';
-import { startKafkaConsumers, stopKafkaConsumers } from '../lib/kafka-consumer.js';
-import { PrismaModule } from '../prisma/prisma.module.js';
-import { PrismaService } from '../prisma/prisma.service.js';
+import { disconnectProducer } from '../../lib/kafka-producer.js';
+import { startKafkaConsumers, stopKafkaConsumers } from '../../lib/kafka-consumer.js';
+import { PrismaModule } from '../database/prisma.module.js';
+import { PrismaService } from '../database/prisma.service.js';
 
 /**
  * Dedicated process: learning.enrollment.created → enrollmentCount / enrollmentSignal.

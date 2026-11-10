@@ -4,12 +4,12 @@ import type { Request, Response } from '../../../common/http.js';
 import { z } from 'zod';
 import type { ApiResponse } from '@lms/types';
 import { logger } from '@lms/logger';
-import { PrismaService } from '../../../prisma/prisma.service.js';
+import { PrismaService } from '../../../infrastructure/database/prisma.service.js';
 import { handlePrismaError } from '../../../lib/prisma-errors.js';
 import { fetchWithTimeout } from '../../../lib/http.js';
 import { AuthGuard, internalHeaders, RoleGuard, Roles } from '@lms/nestjs-common';
 import { ActiveAccountGuard } from '../../../auth/active-account.guard.js';
-import { checkCreatorMutationEligibility, checkCurrentAccountAccess } from '../../../lib/auth-client.js';
+import { checkCreatorMutationEligibility, checkCurrentAccountAccess } from '../../../infrastructure/clients/auth-client.js';
 import { LessonService } from '../application/lesson.service.js';
 import { inferSourceType, validateLessonVideoSource } from '../domain/lesson-media-policy.js';
 

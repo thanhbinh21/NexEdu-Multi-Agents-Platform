@@ -17,10 +17,10 @@ import {
   normalizeCreatorResourceSelector,
   parseCreatorItemMappingInput,
 } from '@lms/types';
-import { PrismaService } from '../../../prisma/prisma.service.js';
+import { PrismaService } from '../../../infrastructure/database/prisma.service.js';
 import { RoadmapService } from '../../roadmap-catalog/application/roadmap.service.js';
 import { CreatorContentSnapshotSchema } from '../../curriculum/domain/course-version.validator.js';
-import { checkCreatorMutationEligibility } from '../../../lib/auth-client.js';
+import { checkCreatorMutationEligibility } from '../../../infrastructure/clients/auth-client.js';
 import { findExistingCreatorCommandReceipt, runCreatorWorkflowCommand } from '../../creator-path/application/creator-workflow-command.js';
 import type { Prisma } from '../../../generated/prisma/index.js';
 

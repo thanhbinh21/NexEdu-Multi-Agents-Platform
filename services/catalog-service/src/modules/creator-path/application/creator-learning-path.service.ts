@@ -16,10 +16,10 @@ import type {
 } from '@lms/types';
 import { parseCreatorContentDocument } from '@lms/types';
 import { Prisma } from '../../../generated/prisma/index.js';
-import { fetchInternalUsersBatch, checkCreatorMutationEligibility } from '../../../lib/auth-client.js';
-import { PrismaService } from '../../../prisma/prisma.service.js';
+import { fetchInternalUsersBatch, checkCreatorMutationEligibility } from '../../../infrastructure/clients/auth-client.js';
+import { PrismaService } from '../../../infrastructure/database/prisma.service.js';
 import { RoadmapService } from '../../roadmap-catalog/application/roadmap.service.js';
-import { enqueueCourseNotificationIntent } from '../../../notification-outbox/notification-outbox.js';
+import { enqueueCourseNotificationIntent } from '../../../infrastructure/messaging/notification-outbox/notification-outbox.js';
 import {
   parseCreatorLearningPathDocument,
   validateCreatorLearningPathForSubmission,

@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { logger } from '@lms/logger';
-import { PrismaService } from '../../../prisma/prisma.service.js';
-import { fetchInternalMediaReadiness } from '../../../lib/media-client.js';
+import { PrismaService } from '../../../infrastructure/database/prisma.service.js';
+import { fetchInternalMediaReadiness } from '../../../infrastructure/clients/media-client.js';
 import { CreatorContentSnapshotSchema } from '../../curriculum/domain/course-version.validator.js';
 
 export type PreviewAccessResult = { statusCode: number; message: string; data: unknown | null };

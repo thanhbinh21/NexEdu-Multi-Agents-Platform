@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TechnologyController } from '../../src/modules/technology/technology.controller.js';
 
-vi.mock('../../src/lib/auth-client.js', () => ({
+vi.mock('../../src/infrastructure/clients/auth-client.js', () => ({
   checkCreatorMutationEligibility: vi.fn(async () => ({ allowed: true })),
 }));
 
@@ -46,7 +46,7 @@ describe('TechnologyController', () => {
   });
 
   it('blocks revoked Creator draft create and update before database access', async () => {
-    const { checkCreatorMutationEligibility } = await import('../../src/lib/auth-client.js');
+    const { checkCreatorMutationEligibility } = await import('../../src/infrastructure/clients/auth-client.js');
     vi.mocked(checkCreatorMutationEligibility)
       .mockResolvedValueOnce({ allowed: false, statusCode: 403, message: 'Creator account or credential is not eligible for mutation' })
       .mockResolvedValueOnce({ allowed: false, statusCode: 403, message: 'Creator account or credential is not eligible for mutation' });
@@ -67,7 +67,7 @@ describe('TechnologyController', () => {
   });
 
   it('allows an active pending Creator with no credential to create and edit private drafts', async () => {
-    const { checkCreatorMutationEligibility } = await import('../../src/lib/auth-client.js');
+    const { checkCreatorMutationEligibility } = await import('../../src/infrastructure/clients/auth-client.js');
     vi.mocked(checkCreatorMutationEligibility)
       .mockResolvedValueOnce({
         allowed: true,
@@ -102,7 +102,7 @@ describe('TechnologyController', () => {
   });
 
   it('fails closed with 503 when eligibility service is unavailable', async () => {
-    const { checkCreatorMutationEligibility } = await import('../../src/lib/auth-client.js');
+    const { checkCreatorMutationEligibility } = await import('../../src/infrastructure/clients/auth-client.js');
     vi.mocked(checkCreatorMutationEligibility).mockResolvedValueOnce({
       allowed: false, statusCode: 503, message: 'Creator eligibility service is unavailable; mutation remains blocked',
     });
@@ -124,7 +124,7 @@ describe('TechnologyController', () => {
   });
 
   it('rejects a pending Creator from publishing an otherwise valid opportunity', async () => {
-    const { checkCreatorMutationEligibility } = await import('../../src/lib/auth-client.js');
+    const { checkCreatorMutationEligibility } = await import('../../src/infrastructure/clients/auth-client.js');
     vi.mocked(checkCreatorMutationEligibility).mockResolvedValueOnce({
       allowed: false, statusCode: 403, message: 'Creator account or credential is not eligible for mutation',
     });
@@ -149,7 +149,7 @@ describe('TechnologyController', () => {
   });
 
   it('propagates unavailable eligibility for publish and performs no write', async () => {
-    const { checkCreatorMutationEligibility } = await import('../../src/lib/auth-client.js');
+    const { checkCreatorMutationEligibility } = await import('../../src/infrastructure/clients/auth-client.js');
     vi.mocked(checkCreatorMutationEligibility).mockResolvedValueOnce({
       allowed: false,
       statusCode: 503,
@@ -190,7 +190,7 @@ describe('TechnologyController', () => {
   });
 
   it('rechecks Creator eligibility before changing published opportunity content', async () => {
-    const { checkCreatorMutationEligibility } = await import('../../src/lib/auth-client.js');
+    const { checkCreatorMutationEligibility } = await import('../../src/infrastructure/clients/auth-client.js');
     vi.mocked(checkCreatorMutationEligibility)
       .mockResolvedValueOnce({ allowed: true })
       .mockResolvedValueOnce({
@@ -214,7 +214,7 @@ describe('TechnologyController', () => {
   });
 
   it('propagates malformed eligibility as unavailable before editing a published opportunity', async () => {
-    const { checkCreatorMutationEligibility } = await import('../../src/lib/auth-client.js');
+    const { checkCreatorMutationEligibility } = await import('../../src/infrastructure/clients/auth-client.js');
     vi.mocked(checkCreatorMutationEligibility)
       .mockResolvedValueOnce({ allowed: true })
       .mockResolvedValueOnce({
@@ -302,7 +302,7 @@ describe('TechnologyController', () => {
   });
 
   it('allows a pending Creator to save a private draft', async () => {
-    const { checkCreatorMutationEligibility } = await import('../../src/lib/auth-client.js');
+    const { checkCreatorMutationEligibility } = await import('../../src/infrastructure/clients/auth-client.js');
     vi.mocked(checkCreatorMutationEligibility).mockResolvedValueOnce({
       allowed: true,
       eligibility: {

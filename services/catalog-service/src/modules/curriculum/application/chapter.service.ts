@@ -1,7 +1,7 @@
 import { ConflictException, NotFoundException, Injectable } from '@nestjs/common';
 import type { Prisma } from '../../../generated/prisma/index.js';
 import { CreatorSkillCompositionSchema } from '@lms/types';
-import { PrismaService } from '../../../prisma/prisma.service.js';
+import { PrismaService } from '../../../infrastructure/database/prisma.service.js';
 import { withCourseDraftLock } from './course-authoring-command.js';
 import { planCourseChapterReorder } from '../domain/course-chapter-order.js';
 

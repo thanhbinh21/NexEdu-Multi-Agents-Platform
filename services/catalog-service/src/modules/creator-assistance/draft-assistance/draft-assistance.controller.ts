@@ -5,7 +5,7 @@ import { AuthGuard, RoleGuard, Roles } from '@lms/nestjs-common';
 import type { Request, Response } from '../../../common/http.js';
 import { DraftAssistanceError, DraftAssistanceService } from './draft-assistance.service.js';
 import { ActiveAccountGuard } from '../../../auth/active-account.guard.js';
-import { checkCreatorMutationEligibility } from '../../../lib/auth-client.js';
+import { checkCreatorMutationEligibility } from '../../../infrastructure/clients/auth-client.js';
 
 function traceId(req: Request): string {
   const value = req.headers['x-trace-id'];

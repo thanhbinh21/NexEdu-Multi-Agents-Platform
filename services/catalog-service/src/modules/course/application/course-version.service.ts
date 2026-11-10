@@ -3,10 +3,10 @@ import { selectDraftTranscripts } from '../../transcription/transcription-contra
 import { ConflictException, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
 import { CreatorSkillCompositionSchema, parseCreatorContentDocument, type CoursePromise, type CompletionPolicySnapshot, type CreatorContentDocument, type CreatorContentSnapshot, type CreatorSkillComposition, type LessonCompletionRule, type CourseOutcomeMapping } from '@lms/types';
 import type { Prisma } from '../../../generated/prisma/index.js';
-import { PrismaService } from '../../../prisma/prisma.service.js';
+import { PrismaService } from '../../../infrastructure/database/prisma.service.js';
 import { hasUsableLessonContent, validateCompletionPolicy, validateCoursePromise, validateCreatorContent } from '../../curriculum/domain/course-version.validator.js';
-import { fetchInternalAssessmentVersion } from '../../../lib/learning-client.js';
-import { fetchInternalMediaReadiness } from '../../../lib/media-client.js';
+import { fetchInternalAssessmentVersion } from '../../../infrastructure/clients/learning-client.js';
+import { fetchInternalMediaReadiness } from '../../../infrastructure/clients/media-client.js';
 import { computeEffectiveCourseMetadata } from '../../curriculum/application/course-authoring-command.js';
 
 type LegacyLesson = {

@@ -8,11 +8,11 @@ import type {
   PublicKnowledgeResourceMapping,
   ReviewKnowledgeResourceMappingInput,
 } from '@lms/types';
-import { PrismaService } from '../../../prisma/prisma.service.js';
+import { PrismaService } from '../../../infrastructure/database/prisma.service.js';
 import { CreatorContentSnapshotSchema } from '../../curriculum/domain/course-version.validator.js';
 import { KnowledgeService } from '../../../knowledge/knowledge.service.js';
 import { KnowledgeResourceMappingContractError, normalizeKnowledgeResourceSource, parseKnowledgeResourceMappingInput } from './resource-mapping.contract.js';
-import { checkCreatorMutationEligibility } from '../../../lib/auth-client.js';
+import { checkCreatorMutationEligibility } from '../../../infrastructure/clients/auth-client.js';
 
 type Row = Record<string, any>;
 type Version = Row & { course: Row; sections: Array<Row & { lessons: Row[] }> };

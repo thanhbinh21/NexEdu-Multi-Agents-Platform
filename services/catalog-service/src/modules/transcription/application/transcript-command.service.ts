@@ -1,7 +1,7 @@
 import { HttpException, Injectable } from '@nestjs/common';
 import { logger } from '@lms/logger';
 import { Prisma } from '../../../generated/prisma/index.js';
-import { PrismaService } from '../../../prisma/prisma.service.js';
+import { PrismaService } from '../../../infrastructure/database/prisma.service.js';
 import { computeContentHash } from '../../../lib/transcript-context.js';
 import { writeLegacyTranscript } from '../legacy-transcript-write.js';
 import { parseSubtitleContent } from '../subtitle-content.js';

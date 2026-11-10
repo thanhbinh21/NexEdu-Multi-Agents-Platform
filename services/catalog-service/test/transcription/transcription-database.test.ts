@@ -1,12 +1,12 @@
 import crypto from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 const auth = vi.hoisted(() => ({ checkCreatorMutationEligibility: vi.fn() }));
-vi.mock('../../src/lib/auth-client.js', () => auth);
-vi.mock('../../src/lib/media-client.js', () => ({ fetchInternalMediaReadiness: vi.fn() }));
-import { PrismaService } from '../../src/prisma/prisma.service.js';
+vi.mock('../../src/infrastructure/clients/auth-client.js', () => auth);
+vi.mock('../../src/infrastructure/clients/media-client.js', () => ({ fetchInternalMediaReadiness: vi.fn() }));
+import { PrismaService } from '../../src/infrastructure/database/prisma.service.js';
 import { TranscriptionService } from '../../src/modules/transcription/transcription.service.js';
 import { TranscriptionWorker } from '../../src/modules/transcription/transcription.worker.js';
-import { fetchInternalMediaReadiness } from '../../src/lib/media-client.js';
+import { fetchInternalMediaReadiness } from '../../src/infrastructure/clients/media-client.js';
 
 describe('Transcription commands on the normal development Course database', () => {
   const db = new PrismaService(), service = new TranscriptionService(db);

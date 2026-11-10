@@ -5,7 +5,7 @@ const auth = vi.hoisted(() => ({
   fetchInternalUsersBatch: vi.fn(),
 }));
 
-vi.mock('../../src/lib/auth-client.js', () => auth);
+vi.mock('../../src/infrastructure/clients/auth-client.js', () => auth);
 
 import { CreatorLearningPathService } from '../../src/modules/creator-path/application/creator-learning-path.service.js';
 

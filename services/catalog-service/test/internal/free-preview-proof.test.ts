@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const media = vi.hoisted(() => ({ fetchInternalMediaReadiness: vi.fn() }));
-vi.mock('../../src/lib/media-client.js', () => ({ fetchInternalMediaReadiness: media.fetchInternalMediaReadiness }));
+vi.mock('../../src/infrastructure/clients/media-client.js', () => ({ fetchInternalMediaReadiness: media.fetchInternalMediaReadiness }));
 
 const { InternalController } = await import('../../src/internal/internal.controller.js');
 const { PreviewAccessService } = await import('../../src/modules/transcription/application/preview-access.service.js');

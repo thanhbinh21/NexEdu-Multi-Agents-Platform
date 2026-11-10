@@ -1,13 +1,13 @@
 import crypto from 'node:crypto';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { z } from 'zod';
-import { PrismaService } from '../../prisma/prisma.service.js';
+import { PrismaService } from '../../infrastructure/database/prisma.service.js';
 import { Prisma } from '../../generated/prisma/index.js';
-import { checkCreatorMutationEligibility } from '../../lib/auth-client.js';
-import { fetchInternalMediaReadiness } from '../../lib/media-client.js';
+import { checkCreatorMutationEligibility } from '../../infrastructure/clients/auth-client.js';
+import { fetchInternalMediaReadiness } from '../../infrastructure/clients/media-client.js';
 import { withCourseDraftLock } from '../../modules/curriculum/application/course-authoring-command.js';
 import { findExistingCreatorCommandReceipt, runCreatorWorkflowCommand } from '../../modules/creator-path/application/creator-workflow-command.js';
-import { getAiTranscriptionProfile } from '../../lib/ai-transcription-client.js';
+import { getAiTranscriptionProfile } from '../../infrastructure/clients/ai-transcription-client.js';
 import { commandSchema, createJobSchema, MAX_VIDEO_SECONDS, readTranscriptionConfig, segmentsSchema } from './transcription-contract.js';
 import { probeTranscriptionTools } from './transcription-audio.js';
 

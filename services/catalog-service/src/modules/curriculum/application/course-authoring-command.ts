@@ -1,6 +1,6 @@
 import { ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import type { Prisma } from '../../../generated/prisma/index.js';
-import type { PrismaService } from '../../../prisma/prisma.service.js';
+import type { PrismaService } from '../../../infrastructure/database/prisma.service.js';
 
 export interface CourseDraftActor {
   userId: string;

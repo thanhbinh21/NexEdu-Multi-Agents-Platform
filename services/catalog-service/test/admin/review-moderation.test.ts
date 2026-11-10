@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { AdminController } from '../../src/admin/admin.controller.js';
+import { AdminController } from '../../src/modules/admin/admin.controller.js';
 import { CourseController } from '../../src/modules/course/course.controller.js';
 
 vi.mock('@lms/cache', () => ({

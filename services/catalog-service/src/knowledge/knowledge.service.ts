@@ -11,7 +11,7 @@ import {
   type KnowledgeRelationship,
   type KnowledgeSource,
 } from '@lms/types';
-import { PrismaService } from '../prisma/prisma.service.js';
+import { PrismaService } from '../infrastructure/database/prisma.service.js';
 
 type JsonRecord = Record<string, unknown>;
 type GraphState = {

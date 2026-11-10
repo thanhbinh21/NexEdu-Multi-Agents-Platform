@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { PrismaService } from '../../../prisma/prisma.service.js';
+import { PrismaService } from '../../../infrastructure/database/prisma.service.js';
 import { withCourseDraftLock } from './course-authoring-command.js';
 import { inferSourceType, validateLessonVideoSource } from '../domain/lesson-media-policy.js';
 

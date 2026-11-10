@@ -1,5 +1,5 @@
 import { internalHeaders } from '@lms/nestjs-common';
-import { fetchWithTimeout } from './http.js';
+import { fetchWithTimeout } from '../../lib/http.js';
 
 const AI_SERVICE_URL = (process.env.AI_SERVICE_URL || 'http://localhost:3007').replace(/\/$/, '');
 

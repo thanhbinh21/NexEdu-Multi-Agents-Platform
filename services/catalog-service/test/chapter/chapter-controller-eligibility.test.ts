@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const auth = vi.hoisted(() => ({ checkCreatorMutationEligibility: vi.fn() }));
-vi.mock('../../src/lib/auth-client.js', () => auth);
+vi.mock('../../src/infrastructure/clients/auth-client.js', () => auth);
 
 import { ChapterController } from '../../src/modules/curriculum/api/chapter.controller.js';
 

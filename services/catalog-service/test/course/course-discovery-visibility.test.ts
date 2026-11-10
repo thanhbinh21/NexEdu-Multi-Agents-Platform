@@ -10,7 +10,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@lms/cache', () => mocks);
 vi.mock('@lms/db-prisma', () => ({ withRetry: mocks.withRetry }));
-vi.mock('../../src/lib/auth-client.js', () => ({ fetchPublicCreators: mocks.publicCreators, checkCreatorMutationEligibility: vi.fn() }));
+vi.mock('../../src/infrastructure/clients/auth-client.js', () => ({ fetchPublicCreators: mocks.publicCreators, checkCreatorMutationEligibility: vi.fn() }));
 
 const { CourseController } = await import('../../src/modules/course/course.controller.js');
 

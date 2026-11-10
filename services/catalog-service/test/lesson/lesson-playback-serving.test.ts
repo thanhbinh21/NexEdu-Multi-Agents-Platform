@@ -5,7 +5,7 @@ const auth = vi.hoisted(() => ({
   checkCreatorMutationEligibility: vi.fn(),
   checkCurrentAccountAccess: vi.fn(),
 }));
-vi.mock('../../src/lib/auth-client.js', () => auth);
+vi.mock('../../src/infrastructure/clients/auth-client.js', () => auth);
 
 function responseMock() {
   const response: any = { status: vi.fn(), json: vi.fn() };

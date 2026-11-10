@@ -8,12 +8,12 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Prisma } from '../../../generated/prisma/index.js';
-import { PrismaService } from '../../../prisma/prisma.service.js';
+import { PrismaService } from '../../../infrastructure/database/prisma.service.js';
 import { buildPublishedSnapshot, type PublishCourseVersionInput } from './course-version.service.js';
 import { CreatorContentSnapshotSchema } from '../../curriculum/domain/course-version.validator.js';
 import { findExistingCreatorCommandReceipt, runCreatorWorkflowCommand } from '../../creator-path/application/creator-workflow-command.js';
-import { checkCreatorMutationEligibility } from '../../../lib/auth-client.js';
-import { fetchInternalMediaReadiness } from '../../../lib/media-client.js';
+import { checkCreatorMutationEligibility } from '../../../infrastructure/clients/auth-client.js';
+import { fetchInternalMediaReadiness } from '../../../infrastructure/clients/media-client.js';
 import { cacheInvalidate, cacheInvalidatePattern } from '@lms/cache';
 
 async function lockCourseRow(tx: Prisma.TransactionClient, courseId: string) {

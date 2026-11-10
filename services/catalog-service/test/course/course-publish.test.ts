@@ -1,12 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { CourseVersionService } from '../../src/modules/course/application/course-version.service.js';
-import * as learningClient from '../../src/lib/learning-client.js';
-import * as mediaClient from '../../src/lib/media-client.js';
+import * as learningClient from '../../src/infrastructure/clients/learning-client.js';
+import * as mediaClient from '../../src/infrastructure/clients/media-client.js';
 
-vi.mock('../../src/lib/learning-client.js', () => ({
+vi.mock('../../src/infrastructure/clients/learning-client.js', () => ({
   fetchInternalAssessmentVersion: vi.fn(),
 }));
-vi.mock('../../src/lib/media-client.js', () => ({
+vi.mock('../../src/infrastructure/clients/media-client.js', () => ({
   fetchInternalMediaReadiness: vi.fn(),
 }));
 

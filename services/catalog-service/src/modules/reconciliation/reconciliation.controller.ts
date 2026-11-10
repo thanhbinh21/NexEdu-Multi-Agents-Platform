@@ -1,8 +1,8 @@
 import { Body, Controller, Get, Post, Req, UseGuards } from '@nestjs/common';
 import { InternalGuard, InternalScopes, readHeaderValue } from '@lms/nestjs-common';
 import type { ApiResponse } from '@lms/types';
-import type { Request } from '../common/http.js';
-import { PrismaService } from '../prisma/prisma.service.js';
+import type { Request } from '../../common/http.js';
+import { PrismaService } from '../../infrastructure/database/prisma.service.js';
 
 type EnrollmentSignalSnapshot = {
   id: string;

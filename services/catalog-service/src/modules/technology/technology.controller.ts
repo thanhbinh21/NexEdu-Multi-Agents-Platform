@@ -6,9 +6,9 @@ import type { ApiResponse } from '@lms/types';
 import { AuthGuard, RoleGuard, Roles, GOVERNANCE_POLICY_VERSION, hashEvidence } from '@lms/nestjs-common';
 import { ActiveAccountGuard } from '../../auth/active-account.guard.js';
 import { getCacheClient } from '@lms/cache';
-import { PrismaService } from '../../prisma/prisma.service.js';
+import { PrismaService } from '../../infrastructure/database/prisma.service.js';
 import { handlePrismaError } from '../../lib/prisma-errors.js';
-import { checkCreatorMutationEligibility } from '../../lib/auth-client.js';
+import { checkCreatorMutationEligibility } from '../../infrastructure/clients/auth-client.js';
 import { TechnologyIngestionService } from './technology-ingestion.service.js';
 import {
   TECHNOLOGY_FEED_POLICY_VERSION,

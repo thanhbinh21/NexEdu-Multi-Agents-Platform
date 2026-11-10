@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
-import { PrismaService } from '../../../prisma/prisma.service.js';
+import { PrismaService } from '../../../infrastructure/database/prisma.service.js';
 import { buildLessonAiContext } from '../../../lib/lesson-ai-context.js';
-import { checkLearnerEnrollmentVersion } from '../../../lib/learning-client.js';
+import { checkLearnerEnrollmentVersion } from '../../../infrastructure/clients/learning-client.js';
 import { canDeliverLearnerTranscript } from '../domain/transcript-entitlement.js';
 import { computeContentHash, pickBestTranscript, pickBestVerbatimTranscript, type LessonForAiContext, type TranscriptCandidate } from '../../../lib/transcript-context.js';
 

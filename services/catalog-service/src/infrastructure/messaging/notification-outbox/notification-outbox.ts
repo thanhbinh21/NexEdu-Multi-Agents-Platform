@@ -1,9 +1,9 @@
 import { internalHeaders } from '@lms/nestjs-common';
 import { logger } from '@lms/logger';
-import { Prisma } from '../generated/prisma/index.js';
-import type { PrismaClient } from '../generated/prisma/index.js';
-import { fetchInternalAdminIds } from '../lib/auth-client.js';
-import { fetchWithTimeout } from '../lib/http.js';
+import { Prisma } from '../../../generated/prisma/index.js';
+import type { PrismaClient } from '../../../generated/prisma/index.js';
+import { fetchInternalAdminIds } from '../../clients/auth-client.js';
+import { fetchWithTimeout } from '../../../lib/http.js';
 
 const POLL_INTERVAL_MS = Number(process.env.NOTIFICATION_OUTBOX_POLL_INTERVAL_MS || 5_000);
 const BATCH_SIZE = Number(process.env.NOTIFICATION_OUTBOX_BATCH_SIZE || 20);

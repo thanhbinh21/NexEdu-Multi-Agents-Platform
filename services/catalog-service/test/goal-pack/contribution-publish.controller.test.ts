@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
-vi.mock('../../src/lib/auth-client.js', () => ({ checkCreatorMutationEligibility: vi.fn(async () => ({ allowed: true })) }));
-vi.mock('../../src/lib/learning-client.js', () => ({ fetchGoalPackProducerPreflight: vi.fn() }));
+vi.mock('../../src/infrastructure/clients/auth-client.js', () => ({ checkCreatorMutationEligibility: vi.fn(async () => ({ allowed: true })) }));
+vi.mock('../../src/infrastructure/clients/learning-client.js', () => ({ fetchGoalPackProducerPreflight: vi.fn() }));
 import { GoalPackController } from '../../src/goal-pack/goal-pack.controller.js';
 import { creatorContributionContentHash } from '../../src/goal-pack/contribution-review.js';
-import { fetchGoalPackProducerPreflight } from '../../src/lib/learning-client.js';
+import { fetchGoalPackProducerPreflight } from '../../src/infrastructure/clients/learning-client.js';
 
 function version(): any {
   const source = { uri: 'https://example.test/reference', title: 'Reference', version: '1', reviewedAt: '2026-10-03T00:00:00.000Z', useBasis: 'REFERENCE_LINK_ONLY', attribution: 'External linked source' };

@@ -3,9 +3,9 @@ import { Injectable } from '@nestjs/common';
 import type { Prisma } from '../../../generated/prisma/index.js';
 import { cacheGet } from '@lms/cache';
 import { withRetry } from '@lms/db-prisma';
-import { PrismaService } from '../../../prisma/prisma.service.js';
+import { PrismaService } from '../../../infrastructure/database/prisma.service.js';
 import { publicCourseCatalogWhere } from '../../../course/public-course-visibility.js';
-import { fetchPublicCreators } from '../../../lib/auth-client.js';
+import { fetchPublicCreators } from '../../../infrastructure/clients/auth-client.js';
 import { CreatorSkillCompositionSchema, type CreatorContentSnapshot } from '@lms/types';
 
 const SORT_MAP: Record<string, Prisma.CourseOrderByWithRelationInput> = {

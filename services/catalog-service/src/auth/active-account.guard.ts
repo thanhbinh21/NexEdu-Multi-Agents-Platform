@@ -2,7 +2,7 @@ import { CanActivate, ExecutionContext, HttpException, Injectable } from '@nestj
 import type { ApiResponse } from '@lms/types';
 import type { Request } from '../common/http.js';
 import { readHeaderValue } from '../common/http.js';
-import { checkCurrentAccountAccess } from '../lib/auth-client.js';
+import { checkCurrentAccountAccess } from '../infrastructure/clients/auth-client.js';
 
 function authorizationError(status: number, message: string, traceId: string): HttpException {
   const body: ApiResponse<null> = {

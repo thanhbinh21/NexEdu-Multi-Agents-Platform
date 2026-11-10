@@ -1,6 +1,6 @@
 import { ServiceUnavailableException } from '@nestjs/common';
 import { internalHeaders } from '@lms/nestjs-common';
-import { fetchWithTimeout } from './http.js';
+import { fetchWithTimeout } from '../../lib/http.js';
 import { z } from 'zod';
 
 const MEDIA_SERVICE_URL = (process.env.MEDIA_SERVICE_URL || 'http://localhost:3004').replace(/\/$/, '');

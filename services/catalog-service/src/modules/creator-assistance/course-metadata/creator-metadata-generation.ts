@@ -1,7 +1,7 @@
 import { BadRequestException, ServiceUnavailableException } from '@nestjs/common';
 import { serviceBodyHash, type AiCapabilityProfile } from '@lms/nestjs-common';
 import type { AiCapability } from '@lms/types';
-import { aiProviderClient } from '../../../lib/ai-client.js';
+import { aiProviderClient } from '../../../infrastructure/clients/ai-client.js';
 import { metadataTextPatchSchema, type CreatorMetadataBrief, type CreatorMetadataTarget } from './creator-metadata-assistance.contract.js';
 
 export const METADATA_PROMPT_VERSION = 'creator-metadata-brief-v2';

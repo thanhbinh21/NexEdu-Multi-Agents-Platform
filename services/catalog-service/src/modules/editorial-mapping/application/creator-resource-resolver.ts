@@ -8,8 +8,8 @@ import {
   creatorSelectorKey,
   normalizeCreatorResourceSelector,
 } from '@lms/types';
-import { PrismaService } from '../../../prisma/prisma.service.js';
-import { checkCreatorMutationEligibility } from '../../../lib/auth-client.js';
+import { PrismaService } from '../../../infrastructure/database/prisma.service.js';
+import { checkCreatorMutationEligibility } from '../../../infrastructure/clients/auth-client.js';
 import { CreatorContentSnapshotSchema } from '../../curriculum/domain/course-version.validator.js';
 
 export interface CreatorResourcePreviewLesson {

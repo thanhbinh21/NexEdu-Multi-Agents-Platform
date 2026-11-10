@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { Controller, Get, Post, Req, Res, UseGuards } from '@nestjs/common';
 import type { Request, Response } from '../common/http.js';
 import { type ApiResponse, type ContributionSupportEvidence, type GoalPackLifecycleDto } from '@lms/types';
-import { PrismaService } from '../prisma/prisma.service.js';
+import { PrismaService } from '../infrastructure/database/prisma.service.js';
 import { logger } from '@lms/logger';
 import { AuthGuard, InternalGuard, InternalScopes } from '@lms/nestjs-common';
 import { replayEnrollmentCreatedEvent } from '../lib/kafka-consumer.js';

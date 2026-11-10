@@ -12,7 +12,7 @@ import {
   type CreatorSkillImportResult,
 } from '@lms/types';
 import { logger } from '@lms/logger';
-import { PrismaService } from '../../prisma/prisma.service.js';
+import { PrismaService } from '../../infrastructure/database/prisma.service.js';
 import { handlePrismaError } from '../../lib/prisma-errors.js';
 import { invalidateCourseDiscoveryCaches } from './application/course-cache.js';
 import { fetchWithTimeout } from '../../lib/http.js';
@@ -23,8 +23,8 @@ import { CoursePublishService, type PublishGuardState } from './application/cour
 import { publishCourseSchema } from './application/course-publish.contract.js';
 import { CourseVersionService } from './application/course-version.service.js';
 import { CreatorReviewService } from './application/creator-review.service.js';
-import { checkCreatorMutationEligibility } from '../../lib/auth-client.js';
-import { fetchInternalMediaReadiness } from '../../lib/media-client.js';
+import { checkCreatorMutationEligibility } from '../../infrastructure/clients/auth-client.js';
+import { fetchInternalMediaReadiness } from '../../infrastructure/clients/media-client.js';
 import { runCreatorWorkflowCommand, stableJsonStringify } from '../creator-path/application/creator-workflow-command.js';
 import { withCourseDraftLock, computeEffectiveCourseMetadata, getDraftPreview } from '../curriculum/application/course-authoring-command.js';
 import { CreatorSkillImportError, planCreatorSkillImport } from './domain/creator-skill-composition.js';
