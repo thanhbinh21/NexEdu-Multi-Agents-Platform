@@ -1,6 +1,6 @@
-﻿import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PrismaService } from '../../src/prisma/prisma.service.js';
-import { DraftAssistanceService } from '../../src/draft-assistance/draft-assistance.service.js';
+import { DraftAssistanceService } from '../../src/modules/creator-assistance/draft-assistance/draft-assistance.service.js';
 
 // Full-field generation was superseded by the accepted M5 dispositions.
 // Selected-field rewrite invariants remain in s2-service.test.ts.

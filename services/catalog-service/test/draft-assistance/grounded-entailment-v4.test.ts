@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { serviceBodyHash } from '@lms/nestjs-common';
-import { verifyGroundedClaims } from '../../src/draft-assistance/grounded-entailment-v4.js';
+import { verifyGroundedClaims } from '../../src/modules/creator-assistance/draft-assistance/grounded-entailment-v4.js';
 
 const source = {
   sourceId: 'a'.repeat(64), title: 'Synthetic', uri: 'https://example.com/http', version: 'v1', locator: 'p1',

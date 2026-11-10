@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { sourceIdForReference } from '../../src/draft-assistance/draft-assistance.schema.js';
-import { buildSourceQuoteSpans } from '../../src/draft-assistance/source-quote-spans.js';
+import { sourceIdForReference } from '../../src/modules/creator-assistance/draft-assistance/draft-assistance.schema.js';
+import { buildSourceQuoteSpans } from '../../src/modules/creator-assistance/draft-assistance/source-quote-spans.js';
 import {
   buildS2Prompt,
   s2ResponseJsonSchema,
@@ -8,7 +8,7 @@ import {
   S2OutputValidationError,
   validateS2Output,
   type S2Claim,
-} from '../../src/draft-assistance/s2-operations.js';
+} from '../../src/modules/creator-assistance/draft-assistance/s2-operations.js';
 
 const source = {
   title: 'Request reservation flow',

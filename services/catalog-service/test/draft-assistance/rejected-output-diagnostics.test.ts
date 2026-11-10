@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { rejectedOutputDiagnostic } from '../../src/draft-assistance/rejected-output-diagnostics.js';
+import { rejectedOutputDiagnostic } from '../../src/modules/creator-assistance/draft-assistance/rejected-output-diagnostics.js';
 
 afterEach(() => vi.unstubAllEnvs());
 const input = { dataClass: 'PUBLIC_REVIEWED_RIGHTS_VERIFIED', output: '{"text":"public source claim"}', stage: 'LEXICAL_SUPPORT', reason: 'LOW_CONTENT_TERM_OVERLAP' };

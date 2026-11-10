@@ -7,7 +7,7 @@ import {
   metadataSourceHash,
   metadataTextPatchSchema,
   readMetadataAssistanceConfig,
-} from '../../src/course/creator-metadata-assistance.contract.js';
+} from '../../src/modules/creator-assistance/course-metadata/creator-metadata-assistance.contract.js';
 
 const sectionId = '85918a65-7807-4db6-990a-7da74dc3631b';
 

@@ -1,4 +1,4 @@
-import { publicSourceReferences } from '../draft-assistance/public-source-references.js';
+import { publicSourceReferences } from '../modules/creator-assistance/draft-assistance/public-source-references.js';
 import crypto from 'node:crypto';
 import { Controller, Get, Post, Put, Req, Res, UseGuards } from '@nestjs/common';
 import { z } from 'zod';

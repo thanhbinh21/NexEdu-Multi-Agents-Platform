@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { hashPayload } from '../modules/creator-path/application/creator-workflow-command.js';
+import { hashPayload } from '../../creator-path/application/creator-workflow-command.js';
 
 export const CREATOR_METADATA_SCHEMA_VERSION = 'creator-metadata-v1';
 export const CREATOR_METADATA_PROMPT_VERSION = 'creator-metadata-mock-v1';

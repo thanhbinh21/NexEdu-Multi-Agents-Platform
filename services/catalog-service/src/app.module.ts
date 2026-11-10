@@ -15,7 +15,7 @@ import { PrismaModule } from './prisma/prisma.module.js';
 import { FoundationModule } from './foundation/foundation.module.js';
 import { GoalPackModule } from './goal-pack/goal-pack.module.js';
 import { TechnologyModule } from './technology/technology.module.js';
-import { DraftAssistanceModule } from './draft-assistance/draft-assistance.module.js';
+import { CreatorAssistanceModule } from './modules/creator-assistance/creator-assistance.module.js';
 import { CatalogModule } from './catalog/catalog.module.js';
 import { KnowledgeModule } from './knowledge/knowledge.module.js';
 import { RoadmapModule } from './roadmap/roadmap.module.js';
@@ -37,7 +37,7 @@ import { TranscriptionModule } from './transcription/transcription.module.js';
     FoundationModule,
     GoalPackModule,
     TechnologyModule,
-    DraftAssistanceModule,
+    CreatorAssistanceModule,
     PublicDiscoveryModule,
     CatalogModule,
     KnowledgeModule,

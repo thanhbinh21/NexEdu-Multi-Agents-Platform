@@ -5,8 +5,8 @@ import { PrismaService } from '../../src/prisma/prisma.service.js';
 const aiClient = vi.hoisted(() => ({ getCapabilityProfile: vi.fn(), getCapabilityRequest: vi.fn() }));
 vi.mock('../../src/lib/ai-client.js', () => ({ aiProviderClient: aiClient }));
 
-import { DraftAssistanceError, DraftAssistanceService } from '../../src/draft-assistance/draft-assistance.service.js';
-import { sourceBundleHash, sourceIdForReference, type DraftAssistanceFields } from '../../src/draft-assistance/draft-assistance.schema.js';
+import { DraftAssistanceError, DraftAssistanceService } from '../../src/modules/creator-assistance/draft-assistance/draft-assistance.service.js';
+import { sourceBundleHash, sourceIdForReference, type DraftAssistanceFields } from '../../src/modules/creator-assistance/draft-assistance/draft-assistance.schema.js';
 
 const now = new Date('2026-10-04T10:00:00.000Z');
 const ownerId = 'creator-s2';

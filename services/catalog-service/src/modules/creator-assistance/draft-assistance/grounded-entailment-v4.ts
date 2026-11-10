@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { serviceBodyHash, type AiCapabilityProfile, type AiProviderClient } from '@lms/nestjs-common';
-import { aiProviderClient } from '../lib/ai-client.js';
+import { aiProviderClient } from '../../../lib/ai-client.js';
 import type { DraftAssistanceTrustedSource } from './source-policy.js';
 
 export type SupportedClaimV4 = { claimId: string; text: string; supports: Array<{ sourceId: string; version: string; locator?: string; quote: string }> };
