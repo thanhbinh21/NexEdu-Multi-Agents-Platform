@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { PublicDiscoveryV2Service } from '../../src/discovery/public-discovery-v2.service.js';
+import { PublicDiscoveryV2Service } from '../../src/modules/discovery/application/public-discovery-v2.service.js';
 
 describe('catalog discovery contract', () => {
   const legacyResult = { items: [{ kind: 'COURSE', id: 'course', versionId: 'c1', title: 'Java Collections', href: '/courses/java', snippet: 'Java', score: 10 }], hasMore: false, coverage: { unavailableKinds: [], byKind: {} } };

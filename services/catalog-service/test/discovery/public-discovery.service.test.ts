@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 const authProjection = vi.hoisted(() => ({ fetchPublicCreators: vi.fn() }));
 vi.mock('../../src/lib/auth-client.js', () => ({ fetchPublicCreators: authProjection.fetchPublicCreators }));
-import { PublicDiscoveryService } from '../../src/discovery/public-discovery.service.js';
+import { PublicDiscoveryService } from '../../src/modules/discovery/application/public-discovery.service.js';
 
 function course(id: string, title: string) {
   return {

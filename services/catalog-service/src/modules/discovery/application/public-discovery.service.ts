@@ -1,14 +1,14 @@
 import { Injectable } from '@nestjs/common';
 import type { PublicDiscoveryKind, PublicDiscoveryPage } from '@lms/types';
-import { isDevelopmentOnlyGoalPackKey } from '../goal-pack/goal-pack-visibility.js';
-import { fetchPublicCreators, type PublicCreatorProjection } from '../lib/auth-client.js';
-import { PrismaService } from '../prisma/prisma.service.js';
-import { publicCourseCatalogWhere, isPublicCourseVisible } from '../course/public-course-visibility.js';
+import { isDevelopmentOnlyGoalPackKey } from '../../../goal-pack/goal-pack-visibility.js';
+import { fetchPublicCreators, type PublicCreatorProjection } from '../../../lib/auth-client.js';
+import { PrismaService } from '../../../prisma/prisma.service.js';
+import { publicCourseCatalogWhere, isPublicCourseVisible } from '../../../course/public-course-visibility.js';
 import {
   rankPublicDiscoveryRecords,
   type PublicDiscoveryKind as SearchKind,
   type PublicDiscoverySearchRecord,
-} from './public-discovery.query.js';
+} from '../domain/public-discovery.query.js';
 
 const CANDIDATE_LIMIT = 500;
 const CREATOR_UNAVAILABLE_REASON = 'AUTH_ELIGIBILITY_PROJECTION_UNAVAILABLE' as const;

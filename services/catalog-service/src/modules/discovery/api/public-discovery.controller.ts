@@ -2,10 +2,10 @@ import crypto from 'node:crypto';
 import { Controller, Get, Req, Res } from '@nestjs/common';
 import { z } from 'zod';
 import type { ApiResponse, PublicDiscoveryPage } from '@lms/types';
-import type { Request, Response } from '../common/http.js';
-import { handlePrismaError } from '../lib/prisma-errors.js';
-import { PublicDiscoveryService } from './public-discovery.service.js';
-import { PublicDiscoveryV2Service } from './public-discovery-v2.service.js';
+import type { Request, Response } from '../../../common/http.js';
+import { handlePrismaError } from '../../../lib/prisma-errors.js';
+import { PublicDiscoveryService } from '../application/public-discovery.service.js';
+import { PublicDiscoveryV2Service } from '../application/public-discovery-v2.service.js';
 
 const searchQuerySchema = z.object({
   q: z.string().trim().min(1).max(160),
