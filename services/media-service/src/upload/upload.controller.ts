@@ -12,12 +12,11 @@ import { Prisma } from '../generated/prisma/index.js';
 import { handlePrismaError } from '../lib/prisma-errors.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { StorageService } from '../storage/storage.service.js';
-import { LocalStorageProvider } from '../storage/local.storage.js';
 import { AuthGuard, Roles, RolesGuard } from '@lms/nestjs-common';
 import { LocalUploadRoutesGuard } from '../common/guards/local-upload.guard.js';
 import { CourseAttachmentAuthorizationService } from '../media/course-attachment-authorization.service.js';
 import { MuxPlaybackService, type MuxPlaybackState } from '../media/mux-playback.service.js';
-import { isAllowlistedYoutubeUrl } from '../media/external-reference.js';
+import { UploadService } from './upload.service.js';
 import { parsePrivateDeliveryProvenance, resolveLegacyCloudinaryUploadExpiry, PrivateUploadConflictError, type PrivateDeliveryProvenance } from '../storage/storage.interface.js';
 import { hasPdfSignature, isSupportedCreatorEvidenceDescriptor, matchesCreatorEvidenceFileSignature, MAX_CREATOR_APPLICATION_EVIDENCE_BYTES } from './creator-evidence-file.js';
 
@@ -198,12 +197,6 @@ const externalMediaSchema = z.object({
   lessonId: z.string().uuid('Lesson ID khong hop le').optional(),
 });
 
-const ALLOWED_MIME_TYPES: Record<string, string[]> = {
-  VIDEO: ['video/mp4', 'video/webm', 'video/quicktime', 'video/x-msvideo'],
-  IMAGE: ['image/jpeg', 'image/png', 'image/webp', 'image/gif'],
-  DOCUMENT: ['application/pdf', 'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
-};
-
 const MAX_LOCAL_UPLOAD_BYTES = 100 * 1024 * 1024;
 const MAX_PRIVATE_UPLOAD_BYTES = 100 * 1024 * 1024;
 
@@ -227,6 +220,7 @@ export class UploadController {
     private readonly storage: StorageService,
     private readonly courseAuthorization: CourseAttachmentAuthorizationService,
     private readonly muxPlayback: MuxPlaybackService,
+    private readonly uploadService: UploadService,
   ) {}
   @Post('api/upload/presigned')
   @UseGuards(AuthGuard)
@@ -246,124 +240,17 @@ export class UploadController {
         return res.status(400).json(bad);
       }
 
-      const { filename, mimeType, size, type, courseId, lessonId } = parsed.data;
-      const accessClass = parsed.data.accessClass || (courseId ? 'COURSE_CONTENT' : 'PRIVATE_DRAFT');
-      const allowedTypes = ALLOWED_MIME_TYPES[type];
-      if (!allowedTypes || !allowedTypes.includes(mimeType)) {
-        const bad: ApiResponse<null> = {
-          success: false, code: 400,
-          message: `Invalid MIME type "${mimeType}" for ${type}. Allowed: ${allowedTypes?.join(', ') ?? 'none'}`,
-          data: null, trace_id: traceId,
-        };
-        return res.status(400).json(bad);
-      }
-
-      if (accessClass === 'CREATOR_APPLICATION_EVIDENCE'
-        && (type !== 'DOCUMENT' || courseId || lessonId || !isSupportedCreatorEvidenceDescriptor(filename, mimeType, size))) {
-        return res.status(400).json({
-          success: false, code: 400,
-          message: 'Creator evidence must be an unlinked PDF, DOC or DOCX document up to 10 MiB',
-          data: null, trace_id: traceId,
-        } satisfies ApiResponse<null>);
-      }
-
-      if (accessClass === 'PUBLIC_CATALOG' && (type !== 'IMAGE' || lessonId)) {
-        const bad: ApiResponse<null> = {
-          success: false, code: 400,
-          message: 'Public catalog media must be an image and cannot be attached to a lesson',
-          data: null, trace_id: traceId,
-        };
-        return res.status(400).json(bad);
-      }
-
-      const account = await this.courseAuthorization.authorizeActiveAccount(uploaderId, uploaderRole, traceId);
-      if (!account.allowed) {
-        return res.status(account.status!).json({
-          success: false, code: account.status!, message: account.message!, data: null, trace_id: traceId,
-        } satisfies ApiResponse<null>);
-      }
-      if (accessClass === 'CREATOR_APPLICATION_EVIDENCE') {
-        const evidenceAccess = await this.courseAuthorization.authorizeCreatorApplicationEvidence(uploaderId, uploaderRole, traceId);
-        if (!evidenceAccess.allowed) {
-          return res.status(evidenceAccess.status!).json({
-            success: false, code: evidenceAccess.status!, message: evidenceAccess.message!, data: null, trace_id: traceId,
-          } satisfies ApiResponse<null>);
-        }
-      } else if (accessClass !== 'PUBLIC_CATALOG') {
-        const creator = await this.courseAuthorization.authorizePrivateCreatorUpload(uploaderId, uploaderRole, traceId);
-        if (!creator.allowed) {
-          return res.status(creator.status!).json({
-            success: false, code: creator.status!, message: creator.message!, data: null, trace_id: traceId,
-          } satisfies ApiResponse<null>);
-        }
-      }
-
-      const attachment = await this.courseAuthorization.authorizeAttachment({
-        actorId: uploaderId, actorRole: uploaderRole, courseId, lessonId, traceId,
+      const upload = await this.uploadService.requestPresignedUpload({
+        upload: parsed.data,
+        uploaderId,
+        uploaderRole,
+        traceId,
       });
-      if (!attachment.allowed) {
-        const denied: ApiResponse<null> = {
-          success: false, code: attachment.status!, message: attachment.message!, data: null, trace_id: traceId,
-        };
-        return res.status(attachment.status!).json(denied);
-      }
-
-      const folder = courseId
-        ? `courses/${courseId}${lessonId ? `/lessons/${lessonId}` : ''}`
-        : `uploads/${uploaderId}`;
-
-      const storage = this.storage.getProvider();
-      const mediaId = crypto.randomUUID();
-      let uploadPayload: {
-        presignedUrl: string;
-        storageKey: string;
-        expiresAt: Date;
-        uploadMethod?: 'POST_FORM' | 'PUT';
-        uploadFields?: Record<string, string>;
-      };
-      try {
-        if (accessClass === 'PUBLIC_CATALOG') {
-          uploadPayload = await storage.generateUploadUrl({ filename, mimeType, folder, accessIntent: 'PUBLIC' });
-        } else {
-          const storageKey = storage.createPrivateStorageKey({ mediaAssetId: mediaId, filename, mimeType, folder });
-          uploadPayload = {
-            presignedUrl: `/api/media/${encodeURIComponent(mediaId)}/upload`,
-            storageKey,
-            expiresAt: new Date(Date.now() + 60 * 60 * 1000),
-            uploadMethod: 'PUT',
-          };
-        }
-      } catch {
-        return res.status(503).json({
-          success: false,
-          code: 503,
-          message: 'Configured media provider is unavailable',
-          data: null,
-          trace_id: traceId,
+      if (!upload.ok) {
+        return res.status(upload.status).json({
+          success: false, code: upload.status, message: upload.message, data: null, trace_id: traceId,
         } satisfies ApiResponse<null>);
       }
-
-      const { presignedUrl, storageKey, expiresAt, uploadMethod, uploadFields } = uploadPayload;
-      const media = await this.prisma.mediaAsset.create({
-        data: {
-          id: mediaId,
-          filename,
-          storageKey,
-          mimeType,
-          size,
-          type,
-          status: 'PENDING',
-          uploaderId,
-          courseId: courseId ?? null,
-          lessonId: lessonId ?? null,
-          accessClass,
-          presignedUrl,
-          presignedExp: expiresAt,
-          ...(accessClass !== 'PUBLIC_CATALOG'
-            ? { privateDeliveryProvenance: { sourceStorageKey: storageKey, urls: [] } }
-            : {}),
-        },
-      });
 
       const response: ApiResponse<{
         mediaId: string;
@@ -376,12 +263,12 @@ export class UploadController {
         success: true, code: 201,
         message: 'Presigned upload URL generated',
         data: {
-          mediaId: media.id,
-          presignedUrl,
-          expiresAt: expiresAt.toISOString(),
-          ...(accessClass === 'PUBLIC_CATALOG' ? { storageKey } : {}),
-          ...(uploadMethod ? { uploadMethod } : {}),
-          ...(accessClass === 'PUBLIC_CATALOG' && uploadFields ? { uploadFields } : {}),
+          mediaId: upload.mediaId,
+          presignedUrl: upload.presignedUrl,
+          expiresAt: upload.expiresAt.toISOString(),
+          ...(upload.accessClass === 'PUBLIC_CATALOG' ? { storageKey: upload.storageKey } : {}),
+          ...(upload.uploadMethod ? { uploadMethod: upload.uploadMethod } : {}),
+          ...(upload.accessClass === 'PUBLIC_CATALOG' && upload.uploadFields ? { uploadFields: upload.uploadFields } : {}),
         },
         trace_id: traceId,
       };
@@ -586,57 +473,17 @@ export class UploadController {
         return res.status(400).json(bad);
       }
 
-      const { filename, sourceType, externalUrl, courseId, lessonId } = parsed.data;
-
-      if (sourceType === 'YOUTUBE' && !isAllowlistedYoutubeUrl(externalUrl)) {
-        const bad: ApiResponse<null> = {
-          success: false,
-          code: 400,
-          message: 'YouTube URL khong hop le',
-          data: null,
-          trace_id: traceId,
-        };
-        return res.status(400).json(bad);
-      }
-
-      const account = await this.courseAuthorization.authorizeActiveAccount(uploaderId, uploaderRole, traceId);
-      if (!account.allowed) {
-        return res.status(account.status!).json({
-          success: false, code: account.status!, message: account.message!, data: null, trace_id: traceId,
+      const registration = await this.uploadService.registerExternalMedia({
+        ...parsed.data,
+        uploaderId,
+        uploaderRole,
+        traceId,
+      });
+      if (!registration.ok) {
+        return res.status(registration.status).json({
+          success: false, code: registration.status, message: registration.message, data: null, trace_id: traceId,
         } satisfies ApiResponse<null>);
       }
-      const creator = await this.courseAuthorization.authorizePrivateCreatorUpload(uploaderId, uploaderRole, traceId);
-      if (!creator.allowed) {
-        return res.status(creator.status!).json({
-          success: false, code: creator.status!, message: creator.message!, data: null, trace_id: traceId,
-        } satisfies ApiResponse<null>);
-      }
-
-      const attachment = await this.courseAuthorization.authorizeAttachment({
-        actorId: uploaderId, actorRole: uploaderRole, courseId, lessonId, traceId,
-      });
-      if (!attachment.allowed) {
-        const denied: ApiResponse<null> = {
-          success: false, code: attachment.status!, message: attachment.message!, data: null, trace_id: traceId,
-        };
-        return res.status(attachment.status!).json(denied);
-      }
-
-      const media = await this.prisma.mediaAsset.create({
-        data: {
-          filename,
-          storageKey: `external/${uploaderId}/${crypto.randomUUID()}`,
-          mimeType: 'text/uri-list',
-          size: 0,
-          type: 'VIDEO',
-          status: 'UPLOADED',
-          uploaderId,
-          courseId: courseId ?? null,
-          lessonId: lessonId ?? null,
-          accessClass: courseId ? 'COURSE_CONTENT' : 'PRIVATE_DRAFT',
-          url: externalUrl,
-        },
-      });
 
       const response: ApiResponse<{
         id: string; filename: string; sourceType: 'YOUTUBE'; status: string; url: string | null; lessonId: string | null;
@@ -645,12 +492,12 @@ export class UploadController {
         code: 201,
         message: 'External media registered successfully',
         data: {
-          id: media.id,
-          filename: media.filename,
+          id: registration.id,
+          filename: registration.filename,
           sourceType: 'YOUTUBE',
-          status: media.status,
-          url: externalUrl,
-          lessonId: media.lessonId,
+          status: registration.status,
+          url: registration.url,
+          lessonId: registration.lessonId,
         },
         trace_id: traceId,
       };
@@ -977,7 +824,6 @@ export class UploadController {
 
     try {
       const storageKey = decodeURIComponent(req.params.storageKey);
-      const localStorage = new LocalStorageProvider();
       const asset = await this.prisma.mediaAsset.findUnique({
         where: { storageKey },
         select: { status: true, presignedExp: true, presignedUrl: true },
@@ -1006,7 +852,7 @@ export class UploadController {
       }
 
       let fileSize = 0;
-      const targetPath = localStorage.getAbsolutePath(storageKey);
+      const targetPath = this.storage.getLocalAbsolutePath(storageKey);
       const targetDir = path.dirname(targetPath);
       await fs.mkdir(targetDir, { recursive: true });
 

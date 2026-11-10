@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { PassThrough, Readable } from 'node:stream';
 import { MediaController } from '../../src/media/media.controller.js';
+import { MediaService } from '../../src/media/media.service.js';
+import { PrivateDeliveryService } from '../../src/media/private-delivery.service.js';
 import { signLocalDelivery } from '../../src/media/delivery-signature.js';
 
 const { mockFs, mockGetAbsolutePath } = vi.hoisted(() => {
@@ -59,6 +61,7 @@ describe('MediaController', () => {
     storageServiceMock = {
       getProvider: vi.fn().mockReturnValue(storageProviderMock),
       getProviderForStorageKey: vi.fn().mockReturnValue(storageProviderMock),
+      getLocalAbsolutePath: mockGetAbsolutePath,
       shouldEnableLocalRoutes: vi.fn().mockReturnValue(false),
     };
     courseAuthorizationMock = {
@@ -76,7 +79,13 @@ describe('MediaController', () => {
       }),
     };
 
-    mediaController = new MediaController(prismaMock, storageServiceMock, courseAuthorizationMock, muxPlaybackMock);
+    mediaController = new MediaController(
+      prismaMock,
+      storageServiceMock,
+      courseAuthorizationMock,
+      new MediaService(prismaMock, courseAuthorizationMock, storageServiceMock),
+      new PrivateDeliveryService(prismaMock, muxPlaybackMock, storageServiceMock),
+    );
   });
 
   describe('transcription source boundary', () => {
@@ -1134,6 +1143,47 @@ describe('MediaController', () => {
       expect(courseAuthorizationMock.authorizeActiveAccount).toHaveBeenCalledWith('user-owner', 'instructor', expect.any(String));
       expect(courseAuthorizationMock.authorizePrivateCreatorUpload).toHaveBeenCalledWith('user-owner', 'CREATOR', expect.any(String));
       expect(storageProviderMock.deleteFile).toHaveBeenCalledWith('test-key');
+      expect(prismaMock.mediaAsset.delete).toHaveBeenCalledWith({ where: { id: 'media-123' } });
+      expect(res.status).toHaveBeenCalledWith(200);
+    });
+
+    it('retains the database asset when its storage provider cannot be resolved', async () => {
+      const req: any = { params: { id: 'media-123' }, headers: {} };
+      const jsonMock = vi.fn();
+      const res: any = {
+        status: vi.fn().mockReturnValue({ json: jsonMock }),
+        locals: { userId: 'user-owner', userRole: 'instructor' },
+      };
+      prismaMock.mediaAsset.findUnique.mockResolvedValue({
+        id: 'media-123', uploaderId: 'user-owner', storageKey: 'test-key',
+      });
+      storageServiceMock.getProviderForStorageKey.mockImplementationOnce(() => {
+        throw new Error('provider configuration detail');
+      });
+
+      await mediaController.deleteMediaAsset(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(500);
+      expect(jsonMock).toHaveBeenCalledWith(expect.objectContaining({
+        success: false, code: 500, message: 'Internal server error',
+      }));
+      expect(prismaMock.mediaAsset.delete).not.toHaveBeenCalled();
+    });
+
+    it('preserves orphan-file deletion policy after a provider is resolved', async () => {
+      const req: any = { params: { id: 'media-123' }, headers: {} };
+      const res: any = {
+        status: vi.fn().mockReturnValue({ json: vi.fn() }),
+        locals: { userId: 'user-owner', userRole: 'instructor' },
+      };
+      prismaMock.mediaAsset.findUnique.mockResolvedValue({
+        id: 'media-123', uploaderId: 'user-owner', storageKey: 'test-key',
+      });
+      storageProviderMock.deleteFile.mockRejectedValueOnce(new Error('storage temporarily unavailable'));
+
+      await mediaController.deleteMediaAsset(req, res);
+
+      expect(storageServiceMock.getProviderForStorageKey).toHaveBeenCalledWith('test-key');
       expect(prismaMock.mediaAsset.delete).toHaveBeenCalledWith({ where: { id: 'media-123' } });
       expect(res.status).toHaveBeenCalledWith(200);
     });
