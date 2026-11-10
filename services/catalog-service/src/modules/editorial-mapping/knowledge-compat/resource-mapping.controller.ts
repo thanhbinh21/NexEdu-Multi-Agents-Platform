@@ -1,8 +1,8 @@
 import { Controller, Get, Param, Post, Put, Req, Res, UseGuards } from '@nestjs/common';
 import { AuthGuard, RoleGuard, Roles } from '@lms/nestjs-common';
 import type { ApiResponse } from '@lms/types';
-import { ActiveAccountGuard } from '../auth/active-account.guard.js';
-import type { Request, Response } from '../common/http.js';
+import { ActiveAccountGuard } from '../../../auth/active-account.guard.js';
+import type { Request, Response } from '../../../common/http.js';
 import { KnowledgeResourceMappingError, KnowledgeResourceMappingService } from './resource-mapping.service.js';
 
 function actorId(req: Request): string {

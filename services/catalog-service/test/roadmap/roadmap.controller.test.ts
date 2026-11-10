@@ -4,18 +4,35 @@ import { GUARDS_METADATA } from '@nestjs/common/constants';
 import { SERVICE_PURPOSE_METADATA_KEY, SERVICE_SCOPES_METADATA_KEY, ServiceTokenGuard } from '@lms/nestjs-common';
 import { RoadmapController } from '../../src/modules/roadmap-catalog/api/roadmap.controller.js';
 import { RoadmapError } from '../../src/modules/roadmap-catalog/application/roadmap.service.js';
-import { RoadmapModule } from '../../src/roadmap/roadmap.module.js';
+import { EditorialMappingModule } from '../../src/modules/editorial-mapping/editorial-mapping.module.js';
 import { RoadmapCatalogModule } from '../../src/modules/roadmap-catalog/roadmap-catalog.module.js';
 import { RoadmapService } from '../../src/modules/roadmap-catalog/application/roadmap.service.js';
 import { MODULE_METADATA } from '@nestjs/common/constants';
+import { CreatorItemMappingController } from '../../src/modules/editorial-mapping/api/creator-item-mapping.controller.js';
+import { CreatorResourceController } from '../../src/modules/editorial-mapping/api/creator-resource.controller.js';
+import { CreatorItemMappingService } from '../../src/modules/editorial-mapping/application/creator-item-mapping.service.js';
+import { CreatorResourceResolver } from '../../src/modules/editorial-mapping/application/creator-resource-resolver.js';
+import { KnowledgeResourceCompatibilityModule } from '../../src/modules/editorial-mapping/knowledge-compat/knowledge-resource-compatibility.module.js';
+import { KnowledgeResourceMappingController } from '../../src/modules/editorial-mapping/knowledge-compat/resource-mapping.controller.js';
+import { KnowledgeResourceMappingService } from '../../src/modules/editorial-mapping/knowledge-compat/resource-mapping.service.js';
 const request = (body?: unknown): any => ({headers:{'x-trace-id':'trace-roadmap','x-user-id':'editor'},body});
 function response(): any {return {statusCode:0,body:null,status(code:number){this.statusCode=code;return this;},json(body:unknown){this.body=body;return this;}};}
 describe('canonical Roadmap API',()=>{
  it('registers canonical state and routes in RoadmapCatalogModule',()=>{
-  expect(Reflect.getMetadata(MODULE_METADATA.IMPORTS,RoadmapModule)).toContain(RoadmapCatalogModule);
+  expect(Reflect.getMetadata(MODULE_METADATA.IMPORTS,EditorialMappingModule)).toContain(RoadmapCatalogModule);
   expect(Reflect.getMetadata(MODULE_METADATA.CONTROLLERS,RoadmapCatalogModule)).toContain(RoadmapController);
   expect(Reflect.getMetadata(MODULE_METADATA.PROVIDERS,RoadmapCatalogModule)).toContain(RoadmapService);
   expect(Reflect.getMetadata(MODULE_METADATA.EXPORTS,RoadmapCatalogModule)).toContain(RoadmapService);
+  expect(Reflect.getMetadata(MODULE_METADATA.IMPORTS,RoadmapCatalogModule)).toContain(KnowledgeResourceCompatibilityModule);
+  expect(Reflect.getMetadata(MODULE_METADATA.IMPORTS,EditorialMappingModule)).toContain(KnowledgeResourceCompatibilityModule);
+  expect(Reflect.getMetadata(MODULE_METADATA.CONTROLLERS,EditorialMappingModule)).toEqual(expect.arrayContaining([
+   CreatorItemMappingController,CreatorResourceController,
+  ]));
+  expect(Reflect.getMetadata(MODULE_METADATA.PROVIDERS,EditorialMappingModule)).toEqual(expect.arrayContaining([
+   CreatorItemMappingService,CreatorResourceResolver,
+  ]));
+  expect(Reflect.getMetadata(MODULE_METADATA.CONTROLLERS,KnowledgeResourceCompatibilityModule)).toContain(KnowledgeResourceMappingController);
+  expect(Reflect.getMetadata(MODULE_METADATA.PROVIDERS,KnowledgeResourceCompatibilityModule)).toContain(KnowledgeResourceMappingService);
  });
  it('serves one internal snapshot contract',async()=>{
   const snapshot={dataset:{id:'catalog'}};const service={getInternalSnapshot:vi.fn().mockResolvedValue(snapshot)};

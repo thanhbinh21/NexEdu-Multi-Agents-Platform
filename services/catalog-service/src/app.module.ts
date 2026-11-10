@@ -18,7 +18,7 @@ import { TechnologyModule } from './technology/technology.module.js';
 import { CreatorAssistanceModule } from './modules/creator-assistance/creator-assistance.module.js';
 import { CatalogModule } from './catalog/catalog.module.js';
 import { KnowledgeModule } from './knowledge/knowledge.module.js';
-import { RoadmapModule } from './roadmap/roadmap.module.js';
+import { EditorialMappingModule } from './modules/editorial-mapping/editorial-mapping.module.js';
 import { ScheduleModule } from '@nestjs/schedule';
 import { TranscriptionModule } from './transcription/transcription.module.js';
 
@@ -41,7 +41,7 @@ import { TranscriptionModule } from './transcription/transcription.module.js';
     PublicDiscoveryModule,
     CatalogModule,
     KnowledgeModule,
-    RoadmapModule,
+    EditorialMappingModule,
     ScheduleModule.forRoot(),
   ],
   controllers: [HealthController],

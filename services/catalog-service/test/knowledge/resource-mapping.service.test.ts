@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { KnowledgeResourceMappingService } from '../../src/knowledge/resource-mapping.service.js';
+import { KnowledgeResourceMappingService } from '../../src/modules/editorial-mapping/knowledge-compat/resource-mapping.service.js';
 
 const lessonSource = { kind: 'LESSON', courseVersionId: 'cv-1', lessonVersionId: 'lesson-1' } as const;
 const moduleNode = { id: 'module.backend', kind: 'MODULE', title: 'Backend Foundations', summary: 'Backend', language: 'en' };

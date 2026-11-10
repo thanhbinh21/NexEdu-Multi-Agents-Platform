@@ -24,7 +24,7 @@ import { CreatorContentSnapshotSchema } from '../modules/curriculum/domain/cours
 import { fetchInternalMediaReadiness } from '../lib/media-client.js';
 import { checkLearnerEnrollmentVersion } from '../lib/learning-client.js';
 import { checkCreatorMutationEligibility } from '../lib/auth-client.js';
-import { CreatorResourceResolver, CreatorResourceResolverError } from '../roadmap/creator-resource-resolver.js';
+import { CreatorResourceResolver, CreatorResourceResolverError } from '../modules/editorial-mapping/application/creator-resource-resolver.js';
 
 type LessonTranscriptForContext = TranscriptCandidate & {
   lessonId?: string;

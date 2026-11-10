@@ -2,10 +2,10 @@ import { ConflictException, Controller, Get, Param, Post, Put, Req, Res, UseGuar
 import { AuthGuard, RoleGuard, Roles } from '@lms/nestjs-common';
 import { logger } from '@lms/logger';
 import type { ApiResponse } from '@lms/types';
-import { ActiveAccountGuard } from '../auth/active-account.guard.js';
-import type { Request, Response } from '../common/http.js';
-import { CreatorItemMappingError, CreatorItemMappingService } from './creator-item-mapping.service.js';
-import { RoadmapError } from '../modules/roadmap-catalog/application/roadmap.service.js';
+import { ActiveAccountGuard } from '../../../auth/active-account.guard.js';
+import type { Request, Response } from '../../../common/http.js';
+import { CreatorItemMappingError, CreatorItemMappingService } from '../application/creator-item-mapping.service.js';
+import { RoadmapError } from '../../roadmap-catalog/application/roadmap.service.js';
 
 function actorId(req: Request): string {
   const value = req.headers['x-user-id'];

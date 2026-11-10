@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { KnowledgeResourceMappingService } from '../../src/knowledge/resource-mapping.service.js';
+import { KnowledgeResourceMappingService } from '../../src/modules/editorial-mapping/knowledge-compat/resource-mapping.service.js';
 import { checkCreatorMutationEligibility } from '../../src/lib/auth-client.js';
 
 vi.mock('../../src/lib/auth-client.js', async importOriginal => ({
