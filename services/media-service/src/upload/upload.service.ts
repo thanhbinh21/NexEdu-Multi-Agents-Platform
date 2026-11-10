@@ -1,9 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import crypto from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { StorageService } from '../storage/storage.service.js';
 import { CourseAttachmentAuthorizationService } from '../media/course-attachment-authorization.service.js';
-import { isSupportedCreatorEvidenceDescriptor } from './creator-evidence-file.js';
+import { parsePrivateDeliveryProvenance, PrivateUploadConflictError } from '../storage/storage.interface.js';
+import { hasPdfSignature, isSupportedCreatorEvidenceDescriptor, matchesCreatorEvidenceFileSignature, MAX_CREATOR_APPLICATION_EVIDENCE_BYTES } from './creator-evidence-file.js';
 import { isAllowlistedYoutubeUrl } from '../media/external-reference.js';
 
 const ALLOWED_MIME_TYPES: Record<string, string[]> = {
@@ -153,6 +155,94 @@ export class UploadService {
       uploadFields,
       accessClass,
     };
+  }
+
+  async getPrivateUploadTarget(mediaId: string, actorId: string, actorRole: string, traceId: string) {
+    const media = await this.prisma.mediaAsset.findUnique({ where: { id: mediaId } });
+    if (!media || media.presignedUrl !== `/api/media/${encodeURIComponent(mediaId)}/upload` || media.accessClass === 'COMPANION_PRIVATE') {
+      return { ok: false as const, status: 404, message: 'Private upload target not found' };
+    }
+    if (media.uploaderId !== actorId) return { ok: false as const, status: 403, message: 'Forbidden - not your upload' };
+    if (media.accessClass === 'PUBLIC_CATALOG') return { ok: false as const, status: 409, message: 'Public catalog media uses provider-managed upload' };
+    const provenance = parsePrivateDeliveryProvenance(media.privateDeliveryProvenance);
+    if (!provenance || provenance.sourceStorageKey !== media.storageKey || provenance.urls.length !== 0) {
+      return { ok: false as const, status: 409, message: 'Private upload target provenance is invalid' };
+    }
+    if (media.status !== 'PENDING') return { ok: false as const, status: 409, message: `Upload already ${media.status.toLowerCase()}` };
+    if (!media.presignedExp || media.presignedExp < new Date()) return { ok: false as const, status: 410, message: 'Private upload URL has expired' };
+
+    const account = await this.courseAuthorization.authorizeActiveAccount(actorId, actorRole, traceId);
+    if (!account.allowed) return { ok: false as const, status: account.status!, message: account.message! };
+    const creator = media.accessClass === 'CREATOR_APPLICATION_EVIDENCE'
+      ? await this.courseAuthorization.authorizeCreatorApplicationEvidence(actorId, actorRole, traceId)
+      : await this.courseAuthorization.authorizePrivateCreatorUpload(actorId, actorRole, traceId);
+    if (!creator.allowed) return { ok: false as const, status: creator.status!, message: creator.message! };
+    const attachment = await this.courseAuthorization.authorizeAttachment({
+      actorId, actorRole, courseId: media.courseId ?? undefined, lessonId: media.lessonId ?? undefined, traceId,
+    });
+    if (!attachment.allowed) return { ok: false as const, status: attachment.status!, message: attachment.message! };
+    return { ok: true as const, media };
+  }
+
+  validatePrivateUploadDescriptor(media: NonNullable<Awaited<ReturnType<PrismaService['mediaAsset']['findUnique']>>>) {
+    if (media.accessClass === 'CREATOR_APPLICATION_EVIDENCE'
+      && (media.type !== 'DOCUMENT' || media.courseId || media.lessonId
+        || !isSupportedCreatorEvidenceDescriptor(media.filename, media.mimeType, media.size)
+        || media.size > MAX_CREATOR_APPLICATION_EVIDENCE_BYTES)) {
+      return { ok: false as const, status: 400, message: 'Creator evidence must be an unlinked PDF, DOC or DOCX document up to 10 MiB' };
+    }
+    return { ok: true as const };
+  }
+
+  async persistPrivateUpload(input: {
+    media: NonNullable<Awaited<ReturnType<PrismaService['mediaAsset']['findUnique']>>>;
+    actorId: string;
+    tempPath: string;
+    byteCount: number;
+    sha256: string;
+  }): Promise<{ ok: true } | { ok: false; status: number; message: string }> {
+    const { media, actorId, tempPath, byteCount, sha256 } = input;
+    if (media.accessClass === 'CREATOR_APPLICATION_EVIDENCE') {
+      try {
+        if (!matchesCreatorEvidenceFileSignature(media.filename, media.mimeType, await readFile(tempPath))) {
+          return { ok: false, status: 415, message: 'File content does not match the selected PDF, DOC or DOCX type' };
+        }
+      } catch {
+        return { ok: false, status: 503, message: 'Creator evidence could not be validated' };
+      }
+    }
+    if (media.type === 'DOCUMENT' && media.mimeType.toLowerCase() === 'application/pdf') {
+      try {
+        if (!hasPdfSignature(await readFile(tempPath))) {
+          return { ok: false, status: 415, message: 'Uploaded file does not contain a valid PDF signature' };
+        }
+      } catch {
+        return { ok: false, status: 503, message: 'PDF file could not be validated' };
+      }
+    }
+
+    try {
+      await this.storage.getProviderForStorageKey(media.storageKey).uploadPrivateFile(media.storageKey, {
+        filePath: tempPath, mimeType: media.mimeType, size: byteCount, sha256,
+      });
+      const storedMarker = await this.prisma.mediaAsset.updateMany({
+        where: { id: media.id, storageKey: media.storageKey, uploaderId: actorId, status: 'PENDING' },
+        data: {
+          privateDeliveryProvenance: {
+            sourceStorageKey: media.storageKey,
+            urls: [],
+            contentSha256: sha256,
+            contentSize: byteCount,
+            contentMimeType: media.mimeType,
+          },
+        },
+      });
+      if (storedMarker.count !== 1) return { ok: false, status: 409, message: 'Private upload target changed during upload' };
+      return { ok: true };
+    } catch (error) {
+      if (error instanceof PrivateUploadConflictError) return { ok: false, status: 409, message: 'Private upload ID already contains different bytes' };
+      return { ok: false, status: 503, message: 'Configured media provider could not verify the private upload' };
+    }
   }
 
   async registerExternalMedia(input: {

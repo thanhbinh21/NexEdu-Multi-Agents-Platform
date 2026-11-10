@@ -967,6 +967,28 @@ describe('UploadController', () => {
       req.destroy();
     });
 
+    it('rejects malformed optional private-delivery provenance before consuming upload bytes', async () => {
+      const req: any = Readable.from([Buffer.from('abc')]);
+      req.params = { mediaId };
+      req.headers = { 'content-type': 'video/mp4', 'content-length': '3' };
+      const jsonMock = vi.fn();
+      const res: any = {
+        status: vi.fn().mockReturnValue({ json: jsonMock }),
+        locals: { userId: 'user-owner', userRole: 'CREATOR' },
+      };
+      prismaMock.mediaAsset.findUnique.mockResolvedValue({
+        ...pendingPrivateAsset(),
+        privateDeliveryProvenance: { sourceStorageKey: storageKey, urls: [], contentSha256: 'invalid' },
+      });
+
+      await uploadController.uploadPrivateFile(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(409);
+      expect(storageProviderMock.uploadPrivateFile).not.toHaveBeenCalled();
+      expect(prismaMock.mediaAsset.updateMany).not.toHaveBeenCalled();
+      expect(jsonMock).toHaveBeenCalledWith(expect.objectContaining({ code: 409, data: null }));
+    });
+
     it('stores a server-computed checksum with the private upload marker', async () => {
       const req: any = Readable.from([Buffer.from('abc')]);
       req.params = { mediaId };
