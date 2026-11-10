@@ -174,12 +174,15 @@ export class InstructorController {
 
     try {
       const profile = await this.ensureInstructorProfile(userId);
+      const userMap = await fetchInternalUsersBatch([userId], traceId);
+      const user = userMap[userId];
+      const effectiveAvatar = user?.avatar || (user && !user.avatarCustomized ? profile.avatar : null);
 
-  const response: ApiResponse<typeof profile> = {
+      const response: ApiResponse<typeof profile & { effectiveAvatar: string | null }> = {
         success: true,
         code: 200,
         message: 'Ho so giang vien',
-        data: profile,
+        data: { ...profile, effectiveAvatar },
         trace_id: traceId,
       };
 
@@ -259,7 +262,7 @@ export class InstructorController {
           displayName: data.displayName.trim(),
           headline: data.headline?.trim() || null,
           bio: data.bio?.trim() || null,
-          avatar: data.avatar?.trim() || null,
+          ...(data.avatar !== undefined ? { avatar: data.avatar.trim() || null } : {}),
           slug: finalSlug || existing?.slug || `giang-vien-${userId.slice(0, 8)}`,
           socialLinks: sanitizeSocialLinks(data.socialLinks),
         },
@@ -611,8 +614,13 @@ export class InstructorController {
       const projection = await fetchPublicCreators(traceId);
       if (!projection.available) return res.status(503).json({ success: false, code: 503, message: 'Chưa tải được hồ sơ người sáng tạo.', data: null, trace_id: traceId });
       if (!projection.creatorIds.includes(profile.instructorId)) return res.status(404).json({ success: false, code: 404, message: 'Không tìm thấy hồ sơ công khai.', data: null, trace_id: traceId });
-      const creator = (await fetchInternalInstructors(traceId)).find((item) => item.id === profile.instructorId);
-      const enrichedProfile = { ...profile, creatorCredibility: creator?.creatorCredibility ?? null };
+      const [creator, accountUsers] = await Promise.all([
+        fetchInternalInstructors(traceId).then((items) => items.find((item) => item.id === profile.instructorId)),
+        fetchInternalUsersBatch([profile.instructorId], traceId),
+      ]);
+      const account = accountUsers[profile.instructorId];
+      const accountAvatar = account?.avatar || (account && !account.avatarCustomized ? profile.avatar : null);
+      const enrichedProfile = { ...profile, avatar: accountAvatar, creatorCredibility: creator?.creatorCredibility ?? null };
 
       const [courseStats, courses] = await this.prisma.$transaction([
         this.prisma.course.aggregate({

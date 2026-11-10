@@ -2,6 +2,7 @@ import { BadRequestException, Controller, Delete, Get, HttpException, NotFoundEx
 import { AuthGuard, InternalGuard, InternalScopes, RoleGuard, Roles } from '@lms/nestjs-common';
 import type { ApiResponse } from '@lms/types';
 import { CreatorLearningPathContractError } from '@lms/types';
+import { z } from 'zod';
 import { ActiveAccountGuard } from '../auth/active-account.guard.js';
 import type { Request, Response } from '../common/http.js';
 import { CreatorLearningPathService } from './creator-learning-path.service.js';
@@ -149,10 +150,13 @@ export class CreatorLearningPathController {
   }
 
   @Get('api/creator-learning-paths')
-  async listPublic(@Req() req: Request, @Res() res: Response, @Query('q') q?: string, @Query('limit') limit?: string): Promise<Response> {
+  async listPublic(@Req() req: Request, @Res() res: Response, @Query('q') q?: string, @Query('limit') limit?: string, @Query('creatorId') creatorId?: string): Promise<Response> {
     const parsedLimit = limit === undefined ? undefined : Number(limit);
     if (parsedLimit !== undefined && !Number.isSafeInteger(parsedLimit)) throw new BadRequestException('limit must be an integer');
-    return this.run(req, res, () => this.paths.listPublic({ q, limit: parsedLimit }, actor(req).traceId), 'Đã tải lộ trình Creator công khai');
+    if (creatorId !== undefined && !z.string().min(1).max(100).regex(/^[A-Za-z0-9_-]+$/).safeParse(creatorId).success) {
+      throw new BadRequestException('creatorId is invalid');
+    }
+    return this.run(req, res, () => this.paths.listPublic({ q, limit: parsedLimit, creatorId }, actor(req).traceId), 'Đã tải lộ trình Creator công khai');
   }
 
   @Get('api/creator-learning-paths/:slug')

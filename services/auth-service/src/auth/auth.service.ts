@@ -701,7 +701,7 @@ export class AuthService {
 
     const user = await this.prisma.user.update({
       where: { id: userId },
-      data: { avatar: parsed.data.avatarUrl || null },
+      data: { avatar: parsed.data.avatarUrl || null, avatarCustomized: true },
       select: { id: true, email: true, name: true, username: true, avatar: true, role: true },
     });
 

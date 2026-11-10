@@ -105,6 +105,8 @@ export default function LessonPage() {
   const deliveryRequestId = useRef(0);
   const loadRequestId = useRef(0);
   const courseVersionId = data?.course.courseVersionId;
+  const learnerPathId = creatorPathContext?.pathId ?? creatorPathId;
+  const learnerPathRevision = creatorPathContext?.pathRevision ?? creatorPathRevision;
 
   const normalizedLessonId = useMemo(() => {
     try {
@@ -344,11 +346,11 @@ export default function LessonPage() {
     setTogglingComplete(true);
     setCompletionError('');
     try {
-      const result = await completeLessonAction(lesson.id, courseId, undefined, creatorPathId, creatorPathRevision);
+      const result = await completeLessonAction(lesson.id, courseId, undefined, learnerPathId, learnerPathRevision);
       if (result.success) {
         window.dispatchEvent(new Event('lms:learn-progress-updated'));
-        if (creatorPathId) {
-          const manifest = await getLearnerCreatorPathManifestAction(creatorPathId, creatorPathRevision);
+        if (learnerPathId) {
+          const manifest = await getLearnerCreatorPathManifestAction(learnerPathId, learnerPathRevision);
           const manifestData = manifest.success ? manifest.data : null;
           if (manifestData) {
             setCreatorPathContext((current) => current ? {
@@ -598,6 +600,8 @@ export default function LessonPage() {
           <VideoPlayer
             lessonId={lesson.id}
             courseId={courseId}
+            creatorPathId={learnerPathId}
+            creatorPathRevision={learnerPathRevision}
             videoUrl={visibleMediaDelivery.source.url}
             sourceType={visibleMediaDelivery.source.sourceType}
             signedPlayback={visibleMediaDelivery.source.signedPlayback}
