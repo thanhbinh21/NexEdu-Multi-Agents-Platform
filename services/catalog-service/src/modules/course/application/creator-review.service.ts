@@ -11,7 +11,7 @@ import { Prisma } from '../../../generated/prisma/index.js';
 import { PrismaService } from '../../../prisma/prisma.service.js';
 import { buildPublishedSnapshot, type PublishCourseVersionInput } from './course-version.service.js';
 import { CreatorContentSnapshotSchema } from '../../curriculum/domain/course-version.validator.js';
-import { findExistingCreatorCommandReceipt, runCreatorWorkflowCommand } from '../../../course/creator-workflow-command.js';
+import { findExistingCreatorCommandReceipt, runCreatorWorkflowCommand } from '../../creator-path/application/creator-workflow-command.js';
 import { checkCreatorMutationEligibility } from '../../../lib/auth-client.js';
 import { fetchInternalMediaReadiness } from '../../../lib/media-client.js';
 import { cacheInvalidate, cacheInvalidatePattern } from '@lms/cache';

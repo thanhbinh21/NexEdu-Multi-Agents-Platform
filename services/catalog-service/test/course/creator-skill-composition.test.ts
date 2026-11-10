@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { planCreatorSkillImport } from '../../src/course/creator-skill-composition.js';
+import { planCreatorSkillImport } from '../../src/modules/course/domain/creator-skill-composition.js';
 
 const source = {
   course: { id: 'skill-1', title: 'TypeScript cơ bản', instructorId: 'creator-1', creatorResourceKind: 'SKILL', status: 'PUBLISHED' },

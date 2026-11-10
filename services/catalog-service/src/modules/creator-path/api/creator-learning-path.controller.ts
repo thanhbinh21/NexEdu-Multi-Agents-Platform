@@ -2,9 +2,9 @@ import { BadRequestException, Controller, Delete, Get, HttpException, NotFoundEx
 import { AuthGuard, InternalGuard, InternalScopes, RoleGuard, Roles } from '@lms/nestjs-common';
 import type { ApiResponse } from '@lms/types';
 import { CreatorLearningPathContractError } from '@lms/types';
-import { ActiveAccountGuard } from '../auth/active-account.guard.js';
-import type { Request, Response } from '../common/http.js';
-import { CreatorLearningPathService } from './creator-learning-path.service.js';
+import { ActiveAccountGuard } from '../../../auth/active-account.guard.js';
+import type { Request, Response } from '../../../common/http.js';
+import { CreatorLearningPathService } from '../application/creator-learning-path.service.js';
 
 function actor(req: Request) {
   const header = req.headers['x-user-id'];

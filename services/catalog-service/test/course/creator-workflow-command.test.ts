@@ -3,7 +3,7 @@ import {
   stableJsonStringify,
   hashPayload,
   runCreatorWorkflowCommand,
-} from '../../src/course/creator-workflow-command.js';
+} from '../../src/modules/creator-path/application/creator-workflow-command.js';
 import {
   withCourseDraftLock,
   computeEffectiveCourseMetadata,

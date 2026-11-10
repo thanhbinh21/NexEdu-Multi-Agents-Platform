@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { ConflictException } from '@nestjs/common';
-import type { Prisma } from '../generated/prisma/index.js';
-import type { PrismaService } from '../prisma/prisma.service.js';
+import type { Prisma } from '../../../generated/prisma/index.js';
+import type { PrismaService } from '../../../prisma/prisma.service.js';
 
 export function stableJsonStringify(value: unknown): string {
   if (value === null || typeof value !== 'object') {

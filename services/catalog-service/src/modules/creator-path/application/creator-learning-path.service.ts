@@ -15,11 +15,11 @@ import type {
   CreatorLearningPathReferencesDto,
 } from '@lms/types';
 import { parseCreatorContentDocument } from '@lms/types';
-import { Prisma } from '../generated/prisma/index.js';
-import { fetchInternalUsersBatch, checkCreatorMutationEligibility } from '../lib/auth-client.js';
-import { PrismaService } from '../prisma/prisma.service.js';
-import { RoadmapService } from '../roadmap/roadmap.service.js';
-import { enqueueCourseNotificationIntent } from '../notification-outbox/notification-outbox.js';
+import { Prisma } from '../../../generated/prisma/index.js';
+import { fetchInternalUsersBatch, checkCreatorMutationEligibility } from '../../../lib/auth-client.js';
+import { PrismaService } from '../../../prisma/prisma.service.js';
+import { RoadmapService } from '../../../roadmap/roadmap.service.js';
+import { enqueueCourseNotificationIntent } from '../../../notification-outbox/notification-outbox.js';
 import {
   parseCreatorLearningPathDocument,
   validateCreatorLearningPathForSubmission,

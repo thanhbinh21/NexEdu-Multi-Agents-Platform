@@ -5,6 +5,9 @@ import { CourseModule } from '../../src/modules/course/course.module.js';
 import { CoursePublishService } from '../../src/modules/course/application/course-publish.service.js';
 import { CourseVersionService } from '../../src/modules/course/application/course-version.service.js';
 import { CreatorReviewService } from '../../src/modules/course/application/creator-review.service.js';
+import { CreatorPathModule } from '../../src/modules/creator-path/creator-path.module.js';
+import { CreatorLearningPathController } from '../../src/modules/creator-path/api/creator-learning-path.controller.js';
+import { CreatorLearningPathService } from '../../src/modules/creator-path/application/creator-learning-path.service.js';
 
 vi.mock('@lms/cache', () => ({ cacheInvalidate: vi.fn(), cacheInvalidatePattern: vi.fn() }));
 vi.mock('../../src/lib/auth-client.js', () => ({
@@ -41,6 +44,12 @@ describe('Course publish preflight endpoint', () => {
       CoursePublishService, CourseVersionService, CreatorReviewService,
     ]));
     expect(Reflect.getMetadata('design:paramtypes', CourseController)[5]).toBe(CoursePublishService);
+  });
+
+  it('registers Creator Path routes and service in their owner module', () => {
+    expect(Reflect.getMetadata(MODULE_METADATA.IMPORTS, CourseModule)).toContain(CreatorPathModule);
+    expect(Reflect.getMetadata(MODULE_METADATA.CONTROLLERS, CreatorPathModule)).toContain(CreatorLearningPathController);
+    expect(Reflect.getMetadata(MODULE_METADATA.PROVIDERS, CreatorPathModule)).toContain(CreatorLearningPathService);
   });
 
   function request() {

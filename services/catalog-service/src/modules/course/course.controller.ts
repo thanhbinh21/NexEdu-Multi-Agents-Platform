@@ -25,9 +25,9 @@ import { CourseVersionService } from './application/course-version.service.js';
 import { CreatorReviewService } from './application/creator-review.service.js';
 import { checkCreatorMutationEligibility } from '../../lib/auth-client.js';
 import { fetchInternalMediaReadiness } from '../../lib/media-client.js';
-import { runCreatorWorkflowCommand, stableJsonStringify } from '../../course/creator-workflow-command.js';
+import { runCreatorWorkflowCommand, stableJsonStringify } from '../creator-path/application/creator-workflow-command.js';
 import { withCourseDraftLock, computeEffectiveCourseMetadata, getDraftPreview } from '../curriculum/application/course-authoring-command.js';
-import { CreatorSkillImportError, planCreatorSkillImport } from '../../course/creator-skill-composition.js';
+import { CreatorSkillImportError, planCreatorSkillImport } from './domain/creator-skill-composition.js';
 import { CourseQueryService } from './application/course-query.service.js';
 import { CourseManagementService } from './application/course-management.service.js';
 
