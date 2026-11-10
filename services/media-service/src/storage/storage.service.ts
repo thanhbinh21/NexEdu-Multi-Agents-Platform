@@ -1,7 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { StorageProvider } from './storage.interface.js';
 import { LocalStorageProvider } from './local.storage.js';
-import { ActiveStorage, CloudinaryStorageProvider, resolveStorageProvider } from './index.js';
+import { ActiveStorage, resolveStorageProvider } from './index.js';
+import { CloudinaryStorageProvider } from './cloudinary-storage.provider.js';
 import { S3StorageProvider } from './s3.storage.js';
 
 @Injectable()
@@ -42,6 +43,12 @@ export class StorageService {
         : new LocalStorageProvider();
     this.providers.set(storage, provider);
     return provider;
+  }
+
+  getLocalAbsolutePath(storageKey: string): string {
+    const provider = this.getProviderForStorageKey(storageKey);
+    if (!(provider instanceof LocalStorageProvider)) throw new Error('Local media storage is unavailable');
+    return provider.getAbsolutePath(storageKey);
   }
 
   getActiveProvider(): ActiveStorage {

@@ -3,6 +3,7 @@ import { Readable } from 'node:stream';
 import { Reflector } from '@nestjs/core';
 import { RoleGuard } from '@lms/nestjs-common';
 import { UploadController } from '../../src/upload/upload.controller.js';
+import { UploadService } from '../../src/upload/upload.service.js';
 
 const { mockFs, mockFileHandle, mockGetAbsolutePath } = vi.hoisted(() => {
   const fileHandle = {
@@ -102,6 +103,7 @@ describe('UploadController', () => {
     storageServiceMock = {
       getProvider: vi.fn().mockReturnValue(storageProviderMock),
       getProviderForStorageKey: vi.fn().mockReturnValue(storageProviderMock),
+      getLocalAbsolutePath: mockGetAbsolutePath,
       getActiveProvider: vi.fn().mockReturnValue('s3'),
     };
     courseAuthorizationMock = {
@@ -114,7 +116,13 @@ describe('UploadController', () => {
       provision: vi.fn().mockResolvedValue({ status: 'PROCESSING', uploadId: 'upload_id_12345678', assetId: 'asset_id_12345678' }),
     };
 
-    uploadController = new UploadController(prismaMock, storageServiceMock, courseAuthorizationMock, muxPlaybackMock);
+    uploadController = new UploadController(
+      prismaMock,
+      storageServiceMock,
+      courseAuthorizationMock,
+      muxPlaybackMock,
+      new UploadService(prismaMock, storageServiceMock, courseAuthorizationMock),
+    );
   });
 
   describe('requestPresignedUpload', () => {
