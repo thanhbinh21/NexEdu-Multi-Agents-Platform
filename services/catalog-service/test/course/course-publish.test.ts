@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { CourseVersionService } from '../../src/course/course-version.service.js';
+import { CourseVersionService } from '../../src/modules/course/application/course-version.service.js';
 import * as learningClient from '../../src/lib/learning-client.js';
 import * as mediaClient from '../../src/lib/media-client.js';
 

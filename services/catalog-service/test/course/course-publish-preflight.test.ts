@@ -1,5 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { UnprocessableEntityException } from '@nestjs/common';
+import { MODULE_METADATA } from '@nestjs/common/constants';
+import { CourseModule } from '../../src/modules/course/course.module.js';
+import { CoursePublishService } from '../../src/modules/course/application/course-publish.service.js';
+import { CourseVersionService } from '../../src/modules/course/application/course-version.service.js';
+import { CreatorReviewService } from '../../src/modules/course/application/creator-review.service.js';
 
 vi.mock('@lms/cache', () => ({ cacheInvalidate: vi.fn(), cacheInvalidatePattern: vi.fn() }));
 vi.mock('../../src/lib/auth-client.js', () => ({
@@ -29,6 +34,13 @@ describe('Course publish preflight endpoint', () => {
     };
     versionService = { preflight: vi.fn(), publish: vi.fn() };
     controller = new CourseController(prisma, versionService);
+  });
+
+  it('registers the sole publish workflow with its Course-owned dependencies', () => {
+    expect(Reflect.getMetadata(MODULE_METADATA.PROVIDERS, CourseModule)).toEqual(expect.arrayContaining([
+      CoursePublishService, CourseVersionService, CreatorReviewService,
+    ]));
+    expect(Reflect.getMetadata('design:paramtypes', CourseController)[5]).toBe(CoursePublishService);
   });
 
   function request() {

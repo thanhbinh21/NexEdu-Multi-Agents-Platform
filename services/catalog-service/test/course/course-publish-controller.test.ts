@@ -42,7 +42,7 @@ describe('Course publish command', () => {
 
   it('does not classify a canonical uploaded video without a public URL as an empty article', async () => {
     prisma.lesson.findMany.mockResolvedValue([{ title: 'Private video', content: null, sourceType: 'UPLOAD', mediaAssetId: 'asset-1' }]);
-    const guard = await (controller as any).computePublishGuard('course-1', 'cover.jpg', 0);
+    const guard = await (controller as any).coursePublishService.computeGuard('course-1', 'cover.jpg', 0);
     expect(guard.emptyArticleLessonTitles).toEqual([]);
   });
 
@@ -70,7 +70,7 @@ describe('Course publish command', () => {
       },
     };
 
-    const guard = await (controller as any).computePublishGuard('course-1', 'cover.jpg', 0, courseContext);
+    const guard = await (controller as any).coursePublishService.computeGuard('course-1', 'cover.jpg', 0, courseContext);
 
     expect(guard.emptyArticleLessonTitles).toEqual([]);
   });
@@ -376,7 +376,7 @@ describe('Course publish command', () => {
 
   it.each([null, '', ' \n\t', '\u00a0'])('classifies empty article %j in preflight guard', async (content) => {
     prisma.lesson.findMany.mockResolvedValue([{ title: 'Empty article', content }]);
-    const guard = await (controller as any).computePublishGuard('course-1', 'cover.jpg', 0);
+    const guard = await (controller as any).coursePublishService.computeGuard('course-1', 'cover.jpg', 0);
     expect(guard.emptyArticleLessonTitles).toEqual(['Empty article']);
   });
 
@@ -414,7 +414,7 @@ describe('Course publish command', () => {
       id: 'course-1', instructorId: 'owner-1', creatorResourceKind: 'COURSE',
       thumbnail: 'cover.jpg', price: 99000, draftPrice: 99000, draftRevision: 3,
     });
-    (controller as any).validateCourseBeforePublish = vi.fn().mockResolvedValue(null);
+    prisma.lesson.findMany.mockResolvedValue([]);
     publisher.preflight = vi.fn().mockResolvedValue({ ready: true, sourceFingerprint: 'a'.repeat(64), lessonCount: 1, assessmentCount: 1 });
     const res = response();
 
@@ -477,6 +477,26 @@ describe('Course publish command', () => {
     expect(res.statusCode).toBe(403);
     expect(res.body.message).toContain('Current Creator credential');
     expect(publisher.publish).not.toHaveBeenCalled();
+  });
+
+  it('uses the trusted identity headers for Creator eligibility when request identity fields are absent', async () => {
+    prisma.course.findUnique.mockResolvedValueOnce({
+      id: 'course-1', instructorId: 'owner-1', creatorResourceKind: 'COURSE',
+    });
+    reviewService.publishApprovedSubmission.mockResolvedValue({ publishedVersionId: 'version-1', versionNumber: 1 });
+    const res = response();
+
+    await controller.publishCourse({
+      headers: { 'x-user-id': 'admin-header', 'x-user-role': 'ADMIN', 'x-trace-id': 'trace-header-identity' },
+      params: { id: 'course-1' }, user: { userRole: 'ADMIN' },
+      body: { submissionId: 'submission-1' },
+    } as any, res);
+
+    expect(res.statusCode, JSON.stringify(res.body)).toBe(200);
+    expect(checkCreatorMutationEligibility).toHaveBeenCalledWith('admin-header', 'ADMIN', 'trace-header-identity');
+    expect(reviewService.publishApprovedSubmission).toHaveBeenCalledWith(
+      'course-1', '', 'ADMIN', expect.objectContaining({ submissionId: 'submission-1' }), 'trace-header-identity',
+    );
   });
 
   it('requires a preflight source fingerprint for direct Creator publication', async () => {

@@ -22,7 +22,7 @@ vi.mock('../../src/lib/media-client.js', () => ({ fetchInternalMediaReadiness: m
 
 const { CourseController } = await import('../../src/modules/course/course.controller.js');
 const { AdminController } = await import('../../src/admin/admin.controller.js');
-const { CreatorReviewService } = await import('../../src/course/creator-review.service.js');
+const { CreatorReviewService } = await import('../../src/modules/course/application/creator-review.service.js');
 
 function responseRecorder() {
   const state: { status?: number; body?: any } = {};

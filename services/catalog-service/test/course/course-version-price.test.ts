@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConflictException } from '@nestjs/common';
-import { buildPublishedSnapshot, CourseVersionService, type PublishCourseVersionInput } from '../../src/course/course-version.service.js';
+import { buildPublishedSnapshot, CourseVersionService, type PublishCourseVersionInput } from '../../src/modules/course/application/course-version.service.js';
 
 const mocks = vi.hoisted(() => ({ fetchInternalAssessmentVersion: vi.fn() }));
 vi.mock('../../src/lib/learning-client.js', () => ({ fetchInternalAssessmentVersion: mocks.fetchInternalAssessmentVersion }));
