@@ -7,7 +7,6 @@ import { HttpAdapterHost, NestFactory } from '@nestjs/core';
 import { logger } from '@lms/logger';
 import { validateCourseServiceEnv } from '@lms/env-validator';
 import { initCache, closeCache } from '@lms/cache';
-import { disconnectProducer } from './lib/kafka-producer.js';
 import { startKafkaConsumers, stopKafkaConsumers } from './lib/kafka-consumer.js';
 import { isCourseEmbeddedWorkersEnabled } from './lib/process-mode.js';
 import { startCourseNotificationOutboxWorker, stopCourseNotificationOutboxWorker } from './infrastructure/messaging/notification-outbox/notification-outbox.js';
@@ -122,11 +121,6 @@ async function bootstrap(): Promise<void> {
         await app.close();
       } catch {
         failedSteps.push('NEST_APP_CLOSE_FAILED');
-      }
-      try {
-        await disconnectProducer();
-      } catch {
-        failedSteps.push('KAFKA_PRODUCER_CLOSE_FAILED');
       }
       try {
         await closeCache();
