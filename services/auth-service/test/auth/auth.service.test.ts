@@ -149,6 +149,25 @@ describe('AuthService containment policy', () => {
     });
   });
 
+  it('records that an avatar was explicitly customized, including when it is cleared', async () => {
+    prisma.user.update.mockResolvedValue({
+      id: 'creator-1', email: 'creator@example.test', name: 'Creator', username: 'creator', avatar: null, role: 'CREATOR',
+    });
+    const req = { headers: { 'x-user-id': 'creator-1' } } as any;
+
+    await service.updateAvatar(req, { avatarUrl: 'https://media.example.test/avatar.webp' }, 'trace-avatar-set');
+    expect(prisma.user.update).toHaveBeenLastCalledWith(expect.objectContaining({
+      where: { id: 'creator-1' },
+      data: { avatar: 'https://media.example.test/avatar.webp', avatarCustomized: true },
+    }));
+
+    await service.updateAvatar(req, { avatarUrl: null }, 'trace-avatar-clear');
+    expect(prisma.user.update).toHaveBeenLastCalledWith(expect.objectContaining({
+      where: { id: 'creator-1' },
+      data: { avatar: null, avatarCustomized: true },
+    }));
+  });
+
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllEnvs();

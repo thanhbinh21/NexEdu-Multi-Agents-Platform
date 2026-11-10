@@ -86,6 +86,8 @@ function loadYouTubeIframeApi(): Promise<YouTubeIframeApi> {
 interface VideoPlayerProps {
   lessonId: string;
   courseId: string;
+  creatorPathId?: string;
+  creatorPathRevision?: number;
   videoUrl: string;
   sourceType: 'UPLOAD' | 'YOUTUBE';
   signedPlayback?: MuxSignedPlayback;
@@ -107,6 +109,8 @@ interface VideoPlayerProps {
 export function VideoPlayer({
   lessonId,
   courseId,
+  creatorPathId,
+  creatorPathRevision,
   videoUrl,
   sourceType,
   signedPlayback,
@@ -164,6 +168,8 @@ export function VideoPlayer({
         const result = await updateLessonProgressAction(lessonId, {
           lastPosition: position,
           courseId,
+          creatorPathId,
+          creatorPathRevision,
           mediaDurationSec: mediaDurationRef.current || undefined,
         });
         if (result.success) persistedPositionRef.current = position;
@@ -174,7 +180,7 @@ export function VideoPlayer({
     });
     progressQueueRef.current = save.then(() => undefined, () => undefined);
     return save;
-  }, [courseId, lessonId]);
+  }, [courseId, creatorPathId, creatorPathRevision, lessonId]);
 
   const updatePosition = useCallback((seconds: number, actualDuration?: number) => {
     if (typeof actualDuration === 'number') updateMediaDuration(actualDuration);
@@ -319,7 +325,7 @@ export function VideoPlayer({
         return;
       }
 
-      const result = await completeLessonAction(lessonId, courseId, mediaDurationRef.current || undefined);
+      const result = await completeLessonAction(lessonId, courseId, mediaDurationRef.current || undefined, creatorPathId, creatorPathRevision);
       if (!result.success || !result.data) {
         setCompletionError(result.message || 'Chưa đủ điều kiện hoàn thành bài học. Hãy tiếp tục học rồi thử lại.');
         return;
