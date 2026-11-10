@@ -7,7 +7,7 @@ const aiClient = vi.hoisted(() => ({ getCapabilityProfile: vi.fn(), getCapabilit
 
 vi.mock('../../src/lib/auth-client.js', () => auth);
 vi.mock('../../src/lib/ai-client.js', () => ({ aiProviderClient: aiClient }));
-vi.mock('../../src/course/course-authoring-command.js', () => authoring);
+vi.mock('../../src/modules/curriculum/application/course-authoring-command.js', () => authoring);
 vi.mock('../../src/course/creator-metadata-generation.js', async (original) => ({ ...await original<typeof import('../../src/course/creator-metadata-generation.js')>(), ...generator }));
 
 import { CreatorMetadataAssistanceService } from '../../src/course/creator-metadata-assistance.service.js';

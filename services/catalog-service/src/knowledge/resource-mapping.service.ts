@@ -9,7 +9,7 @@ import type {
   ReviewKnowledgeResourceMappingInput,
 } from '@lms/types';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { CreatorContentSnapshotSchema } from '../course/course-version.validator.js';
+import { CreatorContentSnapshotSchema } from '../modules/curriculum/domain/course-version.validator.js';
 import { KnowledgeService } from './knowledge.service.js';
 import { KnowledgeResourceMappingContractError, normalizeKnowledgeResourceSource, parseKnowledgeResourceMappingInput } from './resource-mapping.contract.js';
 import { checkCreatorMutationEligibility } from '../lib/auth-client.js';

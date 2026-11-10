@@ -19,7 +19,7 @@ import {
 } from '@lms/types';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { RoadmapService } from './roadmap.service.js';
-import { CreatorContentSnapshotSchema } from '../course/course-version.validator.js';
+import { CreatorContentSnapshotSchema } from '../modules/curriculum/domain/course-version.validator.js';
 import { checkCreatorMutationEligibility } from '../lib/auth-client.js';
 import { findExistingCreatorCommandReceipt, runCreatorWorkflowCommand } from '../course/creator-workflow-command.js';
 import type { Prisma } from '../generated/prisma/index.js';

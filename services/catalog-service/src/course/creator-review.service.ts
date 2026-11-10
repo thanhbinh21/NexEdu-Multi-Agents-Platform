@@ -10,7 +10,7 @@ import {
 import { Prisma } from '../generated/prisma/index.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { buildPublishedSnapshot, type PublishCourseVersionInput } from './course-version.service.js';
-import { CreatorContentSnapshotSchema } from './course-version.validator.js';
+import { CreatorContentSnapshotSchema } from '../modules/curriculum/domain/course-version.validator.js';
 import { findExistingCreatorCommandReceipt, runCreatorWorkflowCommand } from './creator-workflow-command.js';
 import { checkCreatorMutationEligibility } from '../lib/auth-client.js';
 import { fetchInternalMediaReadiness } from '../lib/media-client.js';

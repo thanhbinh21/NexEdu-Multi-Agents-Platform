@@ -7,7 +7,7 @@ import {
 import {
   withCourseDraftLock,
   computeEffectiveCourseMetadata,
-} from '../../src/course/course-authoring-command.js';
+} from '../../src/modules/curriculum/application/course-authoring-command.js';
 
 describe('creator-workflow-command', () => {
   it('computes deterministic payload hash regardless of key order', () => {

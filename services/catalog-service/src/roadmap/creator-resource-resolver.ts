@@ -10,7 +10,7 @@ import {
 } from '@lms/types';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { checkCreatorMutationEligibility } from '../lib/auth-client.js';
-import { CreatorContentSnapshotSchema } from '../course/course-version.validator.js';
+import { CreatorContentSnapshotSchema } from '../modules/curriculum/domain/course-version.validator.js';
 
 export interface CreatorResourcePreviewLesson {
   lessonVersionId: string;

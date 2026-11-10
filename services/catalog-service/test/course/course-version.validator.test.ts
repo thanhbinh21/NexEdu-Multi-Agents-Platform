@@ -3,7 +3,7 @@ import {
   validateCoursePromise,
   validateCompletionPolicy,
   validateCreatorContent,
-} from '../../src/course/course-version.validator.js';
+} from '../../src/modules/curriculum/domain/course-version.validator.js';
 
 describe('Course Version Validators (P2-02)', () => {
   it('should validate structured course promise', () => {

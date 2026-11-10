@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const auth = vi.hoisted(() => ({ checkCreatorMutationEligibility: vi.fn() }));
 vi.mock('../../src/lib/auth-client.js', () => auth);
 
-import { ChapterController } from '../../src/chapter/chapter.controller.js';
+import { ChapterController } from '../../src/modules/curriculum/api/chapter.controller.js';
 
 function responseMock() {
   const response: any = { status: vi.fn(), json: vi.fn() };

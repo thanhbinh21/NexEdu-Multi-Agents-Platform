@@ -2,7 +2,7 @@ import { ConflictException, ForbiddenException, NotFoundException, ServiceUnavai
 import type { PrismaService } from '../prisma/prisma.service.js';
 import type { Prisma } from '../generated/prisma/index.js';
 import { checkCreatorMutationEligibility } from '../lib/auth-client.js';
-import { withCourseDraftLock } from '../course/course-authoring-command.js';
+import { withCourseDraftLock } from '../modules/curriculum/application/course-authoring-command.js';
 import { fetchInternalMediaReadiness } from '../lib/media-client.js';
 import { runCreatorWorkflowCommand } from '../course/creator-workflow-command.js';
 

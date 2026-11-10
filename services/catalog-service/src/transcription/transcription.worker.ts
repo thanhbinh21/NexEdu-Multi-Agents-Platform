@@ -6,7 +6,7 @@ import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { internalHeaders } from '@lms/nestjs-common';
 import { logger } from '@lms/logger';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { withCourseDraftLock } from '../course/course-authoring-command.js';
+import { withCourseDraftLock } from '../modules/curriculum/application/course-authoring-command.js';
 import { fetchInternalMediaReadiness } from '../lib/media-client.js';
 import { isCourseEmbeddedWorkersEnabled } from '../lib/process-mode.js';
 import { AiTranscriptionClientError, deleteAiTranscriptionProviderFile, requestAiTranscription } from '../lib/ai-transcription-client.js';

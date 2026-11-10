@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ConflictException } from '@nestjs/common';
-import { planCourseChapterReorder } from '../../src/chapter/course-chapter-order.js';
+import { planCourseChapterReorder } from '../../src/modules/curriculum/domain/course-chapter-order.js';
 
 const composition = {
   schemaVersion: 1 as const,
