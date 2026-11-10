@@ -3,7 +3,7 @@ import { z } from 'zod';
 import crypto from 'node:crypto';
 import { Controller, Get, HttpException, Post, Req, Res, UseGuards } from '@nestjs/common';
 import type { Request, Response } from '../common/http.js';
-import { parseCreatorContentDocument, type ApiResponse, type ContributionSupportEvidence, type GoalPackLifecycleDto } from '@lms/types';
+import { type ApiResponse, type ContributionSupportEvidence, type GoalPackLifecycleDto } from '@lms/types';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { logger } from '@lms/logger';
 import { Prisma } from '../generated/prisma/index.js';
@@ -23,8 +23,7 @@ import { creatorContributionContentHash, validatedPublicContributionEditorialRev
 import { CreatorContentSnapshotSchema } from '../modules/curriculum/domain/course-version.validator.js';
 import { fetchInternalMediaReadiness } from '../lib/media-client.js';
 import { checkLearnerEnrollmentVersion } from '../lib/learning-client.js';
-import { checkCreatorMutationEligibility } from '../lib/auth-client.js';
-import { CreatorResourceResolver, CreatorResourceResolverError } from '../modules/editorial-mapping/application/creator-resource-resolver.js';
+import { InternalCourseQueryService } from '../modules/internal/application/internal-course-query.service.js';
 
 type LessonTranscriptForContext = TranscriptCandidate & {
   lessonId?: string;
@@ -116,7 +115,7 @@ function parseSubtitleContent(raw: string): { fullText: string; segments: Array<
 export class InternalController {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly creatorResourceResolver: CreatorResourceResolver,
+    private readonly courseQueries: InternalCourseQueryService,
   ) {}
 
   @Post('internal/dlq/replay')
@@ -144,188 +143,19 @@ export class InternalController {
    */
   @Get('internal/courses/:id')
   @UseGuards(InternalGuard)
-  async getCourseByIdInternal(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
+  async getCourseByIdInternal(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const traceId = (req.headers['x-trace-id'] as string) || '';
-    const { id } = req.params;
-
-    try {
-      const course = await this.prisma.course.findUnique({
-        where: { id },
-        select: {
-          id: true,
-          title: true,
-          slug: true,
-          creatorResourceKind: true,
-          price: true,
-          status: true,
-          saleStatus: true,
-          servingStatus: true,
-          instructorId: true,
-          totalLessons: true,
-          totalDuration: true,
-          level: true,
-          thumbnail: true,
-          versions: {
-            where: { status: 'PUBLISHED' },
-            orderBy: { versionNumber: 'desc' },
-            take: 1,
-            select: { id: true, versionNumber: true },
-          },
-        },
-      });
-
-      if (!course) {
-        const response: ApiResponse<null> = {
-          success: false,
-          code: 404,
-          message: 'Course not found',
-          data: null,
-          trace_id: traceId,
-        };
-        return res.status(404).json(response);
-      }
-
-      if (!['OPEN', 'STOPPED'].includes(course.saleStatus)) {
-        const unavailable: ApiResponse<null> = {
-          success: false, code: 503, message: 'Course sale status is unavailable', data: null, trace_id: traceId,
-        };
-        return res.status(503).json(unavailable);
-      }
-      if (!['AVAILABLE', 'UNAVAILABLE'].includes(course.servingStatus)) {
-        const unavailable: ApiResponse<null> = {
-          success: false, code: 503, message: 'Course serving status is unavailable', data: null, trace_id: traceId,
-        };
-        return res.status(503).json(unavailable);
-      }
-
-      const activeVersion = course.versions?.[0];
-      const serializedCourse = {
-        ...course,
-        price: course.price.toNumber(),
-        saleStatus: course.saleStatus,
-        servingStatus: course.servingStatus,
-        activeVersionId: activeVersion?.id ?? null,
-        activeVersionNumber: activeVersion?.versionNumber ?? null,
-      };
-
-      const response: ApiResponse<typeof serializedCourse> = {
-        success: true,
-        code: 200,
-        message: 'OK',
-        data: serializedCourse,
-        trace_id: traceId,
-      };
-      return res.status(200).json(response);
-    } catch (err) {
-      logger.error({ err, id }, 'getCourseByIdInternal error');
-      const response: ApiResponse<null> = {
-        success: false,
-        code: 500,
-        message: 'Internal Server Error',
-        data: null,
-        trace_id: traceId,
-      };
-      return res.status(500).json(response);
-    }
+    const outcome = await this.courseQueries.getCourseById(req.params.id, traceId);
+    return res.status(outcome.statusCode).json(outcome.body);
   }
-
-  /**
-   * Exact-version, sanitized Creator metadata for optional Learning path refs.
-   * This projection never grants access or exposes resource bodies.
-   */
   @Get('internal/courses/:id/creator-resources/:versionId')
   @UseGuards(InternalGuard)
   @InternalScopes('course:read')
   async getCreatorResourceManifest(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const traceId = (req.headers['x-trace-id'] as string) || '';
-    const { id: courseId, versionId } = req.params;
-    try {
-      const version = await this.prisma.courseVersion.findFirst({
-        where: { id: versionId, courseId, status: { in: ['PUBLISHED', 'RETIRED'] } },
-        select: {
-          id: true, versionNumber: true, status: true, price: true, title: true, creatorContent: true,
-          course: { select: {
-            id: true, slug: true, instructorId: true, status: true,
-            discoveryStatus: true, saleStatus: true, servingStatus: true,
-          } },
-        },
-      });
-      if (!version?.course) {
-        return res.status(404).json({ success: false, code: 404, message: 'Published Course version not found', data: null, trace_id: traceId });
-      }
-      const { course } = version;
-      if (!['PUBLISHED', 'RETIRED'].includes(version.status)
-        || !['DRAFT', 'PUBLISHED', 'ARCHIVED'].includes(course.status)
-        || !['VISIBLE', 'REMOVED'].includes(course.discoveryStatus)
-        || !['OPEN', 'STOPPED'].includes(course.saleStatus)
-        || !['AVAILABLE', 'UNAVAILABLE'].includes(course.servingStatus)) {
-        return res.status(503).json({ success: false, code: 503, message: 'Course resource lifecycle is unavailable', data: null, trace_id: traceId });
-      }
-      if (version.creatorContent === null || version.creatorContent === undefined) {
-        return res.status(409).json({ success: false, code: 409, message: 'Course version does not support Creator resources', data: null, trace_id: traceId });
-      }
-      const rawPrice = version.price as unknown;
-      if (rawPrice === null || rawPrice === undefined || typeof rawPrice === 'boolean'
-        || (typeof rawPrice === 'string' && rawPrice.trim().length === 0)
-        || !Number.isFinite(Number(rawPrice)) || Number(rawPrice) < 0) {
-        return res.status(503).json({ success: false, code: 503, message: 'Course resource manifest is unavailable', data: null, trace_id: traceId });
-      }
-      const parsed = CreatorContentSnapshotSchema.safeParse(version.creatorContent);
-      if (!parsed.success) {
-        return res.status(503).json({ success: false, code: 503, message: 'Course resource manifest is unavailable', data: null, trace_id: traceId });
-      }
-
-      const currentPublished = version.status === 'PUBLISHED'
-        ? await this.prisma.courseVersion.findFirst({
-            where: { courseId, status: 'PUBLISHED' }, orderBy: { versionNumber: 'desc' }, select: { id: true },
-          })
-        : null;
-      const courseCanServe = course.servingStatus === 'AVAILABLE';
-      const currentOffer = version.status === 'PUBLISHED'
-        && currentPublished?.id === version.id
-        && course.status === 'PUBLISHED'
-        && course.discoveryStatus === 'VISIBLE'
-        && course.saleStatus === 'OPEN'
-        && courseCanServe;
-      let creatorEligible = false;
-      let eligibilityUnavailable = false;
-      if (currentOffer) {
-        const eligibility = await checkCreatorMutationEligibility(course.instructorId, 'CREATOR', traceId);
-        creatorEligible = eligibility.allowed;
-        eligibilityUnavailable = !eligibility.allowed && eligibility.statusCode === 503;
-      }
-
-      const data = {
-        courseId: course.id,
-        slug: course.slug,
-        title: version.title,
-        courseVersionId: version.id,
-        versionNumber: version.versionNumber,
-        publicationStatus: version.status as 'PUBLISHED' | 'RETIRED',
-        saleStatus: course.saleStatus as 'OPEN' | 'STOPPED',
-        servingStatus: course.servingStatus as 'AVAILABLE' | 'UNAVAILABLE',
-        discoveryStatus: course.discoveryStatus as 'VISIBLE' | 'REMOVED',
-        price: Number(version.price),
-        access: Number(version.price) === 0 ? 'FREE' as const : 'ENROLLMENT_REQUIRED' as const,
-        newSelectable: currentOffer && creatorEligible,
-        retainedDeliverable: courseCanServe,
-        selectionReason: !currentOffer
-          ? courseCanServe ? 'VERSION_NOT_CURRENT_OR_OFFER_CLOSED' : 'COURSE_UNAVAILABLE'
-          : eligibilityUnavailable ? 'CREATOR_AUTH_UNAVAILABLE' : creatorEligible ? null : 'CREATOR_INELIGIBLE',
-        resources: parsed.data.resources.map((resource) => ({
-          resourceKey: resource.key,
-          kind: resource.kind,
-          title: resource.title,
-          summary: safeCreatorResourceSummary(resource.description),
-        })),
-      };
-      return res.status(200).json({ success: true, code: 200, message: 'Course resource manifest fetched', data, trace_id: traceId });
-    } catch (error) {
-      logger.warn({ error, courseId, versionId, traceId }, 'Course resource manifest unavailable');
-      return res.status(503).json({ success: false, code: 503, message: 'Course resource manifest is temporarily unavailable', data: null, trace_id: traceId });
-    }
+    const outcome = await this.courseQueries.getCreatorResourceManifest(req.params.id, req.params.versionId, traceId);
+    return res.status(outcome.statusCode).json(outcome.body);
   }
-
   @Get('internal/technology-opportunities/:id')
   @UseGuards(InternalGuard)
   async getTechnologyOpportunityInternal(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
@@ -430,168 +260,25 @@ export class InternalController {
 
   @Get('internal/course-versions/:id')
   @UseGuards(InternalGuard)
-  async getCourseVersionInternal(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
+  async getCourseVersionInternal(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const traceId = (req.headers['x-trace-id'] as string) || '';
-    const { id } = req.params;
-    try {
-      const version = await this.prisma.courseVersion.findUnique({
-        where: { id },
-        include: {
-          sections: {
-            orderBy: { order: 'asc' },
-            include: { lessons: { orderBy: { order: 'asc' } } },
-          },
-        },
-      });
-      if (!version || version.status === 'DRAFT') {
-        const response: ApiResponse<null> = {
-          success: false, code: 404, message: 'Course version not found', data: null, trace_id: traceId,
-        };
-        return res.status(404).json(response);
-      }
-      const response: ApiResponse<unknown> = {
-        success: true,
-        code: 200,
-        message: 'OK',
-        data: { ...version, price: Number(version.price) },
-        trace_id: traceId,
-      };
-      return res.status(200).json(response);
-    } catch (err) {
-      logger.error({ err, id }, 'getCourseVersionInternal error');
-      const response: ApiResponse<null> = {
-        success: false, code: 500, message: 'Internal Server Error', data: null, trace_id: traceId,
-      };
-      return res.status(500).json(response);
-    }
+    const outcome = await this.courseQueries.getCourseVersion(req.params.id, traceId);
+    return res.status(outcome.statusCode).json(outcome.body);
   }
-
   @Get('internal/course-versions/:id/resource-manifest')
   @UseGuards(InternalGuard)
   async getCourseVersionResourceManifest(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const traceId = (req.headers['x-trace-id'] as string) || '';
-    const { id } = req.params;
-    try {
-      const manifest = await this.creatorResourceResolver.buildGenericManifest(id, traceId);
-      const response: ApiResponse<typeof manifest> = {
-        success: true,
-        code: 200,
-        message: 'Course version resource manifest fetched',
-        data: manifest,
-        trace_id: traceId,
-      };
-      return res.status(200).json(response);
-    } catch (err: any) {
-      if (err instanceof CreatorResourceResolverError) {
-        const response: ApiResponse<null> = {
-          success: false,
-          code: err.statusCode,
-          message: err.message,
-          data: null,
-          trace_id: traceId,
-        };
-        return res.status(err.statusCode).json(response);
-      }
-      logger.error({ err, id }, 'getCourseVersionResourceManifest error');
-      const response: ApiResponse<null> = {
-        success: false,
-        code: 503,
-        message: 'Course version resource manifest unavailable',
-        data: null,
-        trace_id: traceId,
-      };
-      return res.status(503).json(response);
-    }
+    const outcome = await this.courseQueries.getCourseVersionResourceManifest(req.params.id, traceId);
+    return res.status(outcome.statusCode).json(outcome.body);
   }
-
   @Get('internal/media-assets/:id/course-versions')
   @UseGuards(InternalGuard)
   async getCourseVersionsForMediaAsset(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const traceId = (req.headers['x-trace-id'] as string) || '';
-    const versions = await this.prisma.lessonVersion.findMany({
-      where: {
-        mediaAssetId: req.params.id,
-        sectionVersion: { courseVersion: { status: { in: ['PUBLISHED', 'RETIRED'] } } },
-      },
-      select: {
-        isFree: true,
-        sectionVersion: {
-          select: { courseVersion: { select: {
-            id: true,
-            courseId: true,
-            status: true,
-            course: { select: { servingStatus: true } },
-          } } },
-        },
-      },
-    });
-    const byVersionId = new Map(versions.map(({ isFree, sectionVersion }) => {
-      const version = sectionVersion.courseVersion;
-      return [version.id, {
-        courseId: version.courseId,
-        courseVersionId: version.id,
-        servingStatus: version.course.servingStatus,
-        publicationStatus: version.status,
-        ...(isFree ? { isFree: true } : {}),
-      }] as const;
-    }));
-    const resourceVersions = await this.prisma.courseVersion.findMany({
-      where: {
-        status: { in: ['PUBLISHED', 'RETIRED'] },
-        creatorContent: { path: ['resources'], array_contains: [{ mediaAssetId: req.params.id }] },
-      },
-      select: { id: true, courseId: true, status: true, creatorContent: true, course: { select: { servingStatus: true } } },
-    });
-    for (const version of resourceVersions) {
-      const manifest = CreatorContentSnapshotSchema.safeParse(version.creatorContent);
-      if (manifest.success && manifest.data.resources.some((resource) => resource.mediaAssetId === req.params.id)) {
-        byVersionId.set(version.id, {
-          courseId: version.courseId,
-          courseVersionId: version.id,
-          servingStatus: version.course.servingStatus,
-          publicationStatus: version.status,
-        });
-      }
-    }
-    const contentVersions = await this.prisma.courseVersion.findMany({
-      where: {
-        creatorResourceKind: 'CONTENT',
-        status: { in: ['PUBLISHED', 'RETIRED'] },
-        OR: [
-          { creatorContentDocument: { path: ['lesson', 'source', 'mediaAssetId'], equals: req.params.id } },
-          { creatorContentDocument: { path: ['attachments'], array_contains: [{ mediaAssetId: req.params.id }] } },
-          { creatorContentDocument: { path: ['practice'], array_contains: [{ starterMaterials: [{ mediaAssetId: req.params.id }] }] } },
-        ],
-      },
-      select: { id: true, courseId: true, status: true, price: true, creatorContentDocument: true, course: { select: { servingStatus: true } } },
-    });
-    for (const version of contentVersions) {
-      let document;
-      try {
-        document = parseCreatorContentDocument(version.creatorContentDocument);
-      } catch {
-        continue;
-      }
-      const lessonSourceId = document.lesson.format === 'ARTICLE' && document.lesson.source.kind === 'PDF'
-        ? document.lesson.source.mediaAssetId
-        : null;
-      const attachmentMediaIds = document.attachments.map((attachment) => attachment.mediaAssetId);
-      const practiceSourceIds = document.practice.flatMap((practice) => practice.starterMaterials.map((material) => material.mediaAssetId));
-      if (lessonSourceId !== req.params.id && !attachmentMediaIds.includes(req.params.id) && !practiceSourceIds.includes(req.params.id)) continue;
-      byVersionId.set(version.id, {
-        courseId: version.courseId,
-        courseVersionId: version.id,
-        servingStatus: version.course.servingStatus,
-        publicationStatus: version.status,
-        ...(Number(version.price) === 0 ? { isFree: true } : {}),
-      });
-    }
-    return res.status(200).json({
-      success: true, code: 200, message: 'Media course versions fetched',
-      data: { versions: [...byVersionId.values()] }, trace_id: traceId,
-    });
+    const outcome = await this.courseQueries.getCourseVersionsForMediaAsset(req.params.id, traceId);
+    return res.status(outcome.statusCode).json(outcome.body);
   }
-
   @Get('internal/lessons/:id/preview-verification')
   @UseGuards(InternalGuard)
   async getLessonPreviewVerification(@Req() req: Request, @Res() res: Response): Promise<Response> {
@@ -1132,98 +819,11 @@ export class InternalController {
    */
   @Get('internal/courses/:id/curriculum')
   @UseGuards(InternalGuard)
-  async getCourseCurriculumInternal(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
+  async getCourseCurriculumInternal(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const traceId = (req.headers['x-trace-id'] as string) || '';
-    const { id } = req.params;
-
-    try {
-      const course = await this.prisma.course.findUnique({
-        where: { id },
-        select: {
-          id: true,
-          title: true,
-          description: true,
-          level: true,
-          category: { select: { name: true } },
-          instructorId: true,
-          chapters: {
-            where: { lessons: { some: { isPublished: true } } },
-            orderBy: { order: 'asc' },
-            select: {
-              id: true,
-              title: true,
-              order: true,
-              lessons: {
-                where: { isPublished: true },
-                orderBy: { order: 'asc' },
-                select: {
-                  id: true,
-                  title: true,
-                  order: true,
-                  content: true,
-                  videoUrl: true,
-                  sourceType: true,
-                  duration: true,
-                  isFree: true,
-                },
-              },
-            },
-          },
-        },
-      });
-
-      if (!course) {
-        const response: ApiResponse<null> = {
-          success: false,
-          code: 404,
-          message: 'Course not found',
-          data: null,
-          trace_id: traceId,
-        };
-        return res.status(404).json(response);
-      }
-
-      const response: ApiResponse<{
-        id: string;
-        title: string;
-        description: string | null;
-        level: string;
-        category: string;
-        instructorId: string;
-        instructorName?: string;
-        curriculum: typeof course.chapters;
-      }> = {
-        success: true,
-        code: 200,
-        message: 'OK',
-        data: {
-          id: course.id,
-          title: course.title,
-          description: course.description,
-          level: course.level,
-          category: course.category?.name || '',
-          instructorId: course.instructorId,
-          curriculum: course.chapters,
-        },
-        trace_id: traceId,
-      };
-      return res.status(200).json(response);
-    } catch (err) {
-      logger.error({ err, id }, 'getCourseCurriculumInternal error');
-      const response: ApiResponse<null> = {
-        success: false,
-        code: 500,
-        message: 'Internal Server Error',
-        data: null,
-        trace_id: traceId,
-      };
-      return res.status(500).json(response);
-    }
+    const outcome = await this.courseQueries.getCourseCurriculum(req.params.id, traceId);
+    return res.status(outcome.statusCode).json(outcome.body);
   }
-
-  /**
-   * GET /internal/lessons/:id
-   */
   @Get('internal/lessons/:id')
   @UseGuards(InternalGuard)
   async getLessonByIdInternal(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
@@ -1986,16 +1586,4 @@ export class InternalController {
       return res.status(500).json(response);
     }
   }
-}
-
-function safeCreatorResourceSummary(value: string | undefined): string | null {
-  if (!value) return null;
-  const summary = value
-    .replace(/\[[^\]]*\]\(\s*https?:\/\/[^)]+\)/gi, '')
-    .replace(/https?:\/\/\S+/gi, '')
-    .replace(/<[^>]*>/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 500);
-  return summary || null;
 }

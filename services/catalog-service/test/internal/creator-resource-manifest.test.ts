@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { InternalController } from '../../src/internal/internal.controller.js';
+import { InternalCourseQueryService } from '../../src/modules/internal/application/internal-course-query.service.js';
+import { InternalModule } from '../../src/internal/internal.module.js';
+import { MODULE_METADATA } from '@nestjs/common/constants';
 
 const auth = vi.hoisted(() => ({ checkCreatorMutationEligibility: vi.fn() }));
 vi.mock('../../src/lib/auth-client.js', () => auth);
@@ -40,15 +43,24 @@ function versionFixture(overrides: Record<string, unknown> = {}) {
   };
 }
 
+function internalController(prisma: unknown) {
+  return new InternalController(prisma as never, new InternalCourseQueryService(prisma as never, {} as never));
+}
+
 describe('Course Creator resource manifest projection', () => {
   beforeEach(() => vi.clearAllMocks());
+
+  it('registers the Course query owner in InternalModule', () => {
+    expect(Reflect.getMetadata(MODULE_METADATA.PROVIDERS, InternalModule)).toContain(InternalCourseQueryService);
+    expect(Reflect.getMetadata('design:paramtypes', InternalController)[1]).toBe(InternalCourseQueryService);
+  });
 
   it('returns exact current metadata without tips, URLs, or media asset identifiers', async () => {
     auth.checkCreatorMutationEligibility.mockResolvedValue({ allowed: true });
     const prisma = { courseVersion: { findFirst: vi.fn().mockResolvedValue(versionFixture()) } };
     const res = responseMock();
 
-    await new InternalController(prisma as never).getCreatorResourceManifest({
+    await internalController(prisma).getCreatorResourceManifest({
       headers: { 'x-trace-id': 'trace-manifest' }, params: { id: 'course-1', versionId: 'version-2' },
     } as any, res);
 
@@ -80,7 +92,7 @@ describe('Course Creator resource manifest projection', () => {
     const prisma = { courseVersion: { findFirst: vi.fn().mockResolvedValue(version) } };
     const res = responseMock();
 
-    await new InternalController(prisma as never).getCreatorResourceManifest({
+    await internalController(prisma).getCreatorResourceManifest({
       headers: {}, params: { id: 'course-1', versionId: 'version-2' },
     } as any, res);
 
@@ -97,7 +109,7 @@ describe('Course Creator resource manifest projection', () => {
     })) } };
     const res = responseMock();
 
-    await new InternalController(prisma as never).getCreatorResourceManifest({
+    await internalController(prisma).getCreatorResourceManifest({
       headers: {}, params: { id: 'course-1', versionId: 'version-2' },
     } as any, res);
 
@@ -109,7 +121,7 @@ describe('Course Creator resource manifest projection', () => {
     const prisma = { courseVersion: { findFirst: vi.fn().mockResolvedValue(versionFixture({ creatorContent: null })) } };
     const res = responseMock();
 
-    await new InternalController(prisma as never).getCreatorResourceManifest({
+    await internalController(prisma).getCreatorResourceManifest({
       headers: {}, params: { id: 'course-1', versionId: 'version-2' },
     } as any, res);
 
@@ -124,7 +136,7 @@ describe('Course Creator resource manifest projection', () => {
     })) } };
     const res = responseMock();
 
-    await new InternalController(prisma as never).getCreatorResourceManifest({
+    await internalController(prisma).getCreatorResourceManifest({
       headers: {}, params: { id: 'course-1', versionId: 'version-2' },
     } as any, res);
 
@@ -136,7 +148,7 @@ describe('Course Creator resource manifest projection', () => {
     const prisma = { courseVersion: { findFirst: vi.fn().mockResolvedValue(versionFixture({ price: null })) } };
     const res = responseMock();
 
-    await new InternalController(prisma as never).getCreatorResourceManifest({
+    await internalController(prisma).getCreatorResourceManifest({
       headers: {}, params: { id: 'course-1', versionId: 'version-2' },
     } as any, res);
 
