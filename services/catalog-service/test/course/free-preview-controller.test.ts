@@ -5,7 +5,7 @@ vi.mock('../../src/lib/auth-client.js', () => ({
   fetchPublicCreators: vi.fn(async () => ({ available: true, creatorIds: [] })),
 }));
 
-const { CourseController } = await import('../../src/course/course.controller.js');
+const { CourseController } = await import('../../src/modules/course/course.controller.js');
 
 function recorder() {
   const state: { status?: number; body?: any } = {};

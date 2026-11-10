@@ -8,7 +8,7 @@ vi.mock('../../src/lib/auth-client.js', () => ({
 const mocks = vi.hoisted(() => ({ cacheInvalidate: vi.fn(), cacheInvalidatePattern: vi.fn() }));
 vi.mock('@lms/cache', () => mocks);
 
-const { CourseController } = await import('../../src/course/course.controller.js');
+const { CourseController } = await import('../../src/modules/course/course.controller.js');
 
 function response() {
   const res: any = { statusCode: 0, body: null };

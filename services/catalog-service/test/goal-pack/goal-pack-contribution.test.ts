@@ -320,7 +320,7 @@ describe('Goal pack contribution metadata entry points', () => {
     };
     const res = response();
 
-    const { InstructorController } = await import('../../src/instructor/instructor.controller.js');
+    const { InstructorController } = await import('../../src/modules/instructor/instructor.controller.js');
     await new InstructorController(prisma).getInstructorBySlug({
       headers: { 'x-trace-id': 'trace-portfolio' }, params: { slug: 'creator-one' }, query: {}, method: 'GET', url: '/api/instructors/creator-one',
     } as any, res);
