@@ -1,11 +1,9 @@
 import { Injectable, HttpException, HttpStatus } from '@nestjs/common';
 import type { Request } from 'express';
 import bcrypt from 'bcryptjs';
-import axios from 'axios';
 import { z } from 'zod';
 import { logger } from '@lms/logger';
 import { googleOAuthPkceCookieName, normalizeGoogleOAuthOrigin, normalizeReturnIntent, type ApiResponse, type AuthSecurityHistory, type AuthSecurityHistoryItem, type AuthSessionList, type AuthSessionMethod, type AuthSessionRevocation, type AuthSessionSummary, type GoogleOAuthOrigin } from '@lms/types';
-import { internalHeaders } from '@lms/nestjs-common';
 import { PrismaService } from '../prisma/prisma.service';
 import { generateTokenPair, verifyToken } from '../lib/jwt';
 import { setSession, deleteSession, markRefreshTokenRotated, wasRefreshTokenRotated } from '../lib/redis';
@@ -29,6 +27,7 @@ import { authException } from './auth-errors';
 import type { Prisma } from '../generated/prisma';
 import { reserveLoginAttempt, clearLoginFailures, claimAuthFailureDiagnostic, consumeEmailActionBudget, recordLoginFailure } from './auth-rate-limit';
 import { newPasswordSchema } from './password-policy';
+import { postAuthEmailNotification } from './auth-email-notification';
 
 // ─── Schemas ────────────────────────────────────────────────────────────────────
 
@@ -383,7 +382,6 @@ export class AuthService {
     traceId: string;
   }): Promise<void> {
     try {
-      const env = getEnv();
       const currentRecord = await this.prisma.passwordResetToken.findUnique({
         where: { id: params.recordId },
         select: { usedAt: true, expiresAt: true },
@@ -391,21 +389,12 @@ export class AuthService {
       if (!currentRecord || currentRecord.usedAt || currentRecord.expiresAt <= new Date()) {
         return;
       }
-      const notificationServiceUrl = (env.NOTIFICATION_SERVICE_URL || 'http://localhost:3005').replace(/\/$/, '');
-      const response = await axios.post(notificationServiceUrl + '/internal/password-reset-email', {
+      const responseData = await postAuthEmailNotification('/internal/password-reset-email', {
         email: params.email,
         token: params.token,
         expiresInMinutes: RESET_TOKEN_MINUTES,
         purpose: params.purpose,
-      }, {
-        timeout: 20_000,
-        headers: {
-          ...internalHeaders('auth-service', params.traceId, env.INTERNAL_SERVICE_SECRET),
-          'Idempotency-Key': 'auth-password-reset/' + params.recordId,
-          'Content-Type': 'application/json',
-        },
-      });
-      const responseData = response.data?.data;
+      }, `auth-password-reset/${params.recordId}`, params.traceId);
       const messageId = typeof responseData?.messageId === 'string' && responseData.messageId.length <= 256 ? responseData.messageId : undefined;
       logger.info({ resetRecordId: params.recordId, messageId, simulated: responseData?.simulated === true, traceId: params.traceId }, 'Auth password email dispatch completed');
     } catch (error) {
