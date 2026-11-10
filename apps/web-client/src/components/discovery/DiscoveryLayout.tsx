@@ -14,6 +14,7 @@ type PriceFilter = 'ALL' | 'FREE' | 'PAID';
 
 interface DiscoveryLayoutProps {
   paths: CreatorLearningPathPublicDto[] | null;
+  creatorScoped?: boolean;
 }
 
 const learningSteps = [
@@ -22,7 +23,7 @@ const learningSteps = [
   { title: 'Content thực tế', description: 'Xem từng bài video hoặc bài đọc/PDF trước khi chọn.', Icon: BookOpen },
 ];
 
-export function DiscoveryLayout({ paths }: DiscoveryLayoutProps) {
+export function DiscoveryLayout({ paths, creatorScoped = false }: DiscoveryLayoutProps) {
   const router = useRouter();
   const [priceFilter, setPriceFilter] = useState<PriceFilter>('ALL');
 
@@ -98,7 +99,7 @@ export function DiscoveryLayout({ paths }: DiscoveryLayoutProps) {
         <div className="flex flex-col gap-4 border-b border-border/70 pb-5 lg:flex-row lg:items-end lg:justify-between">
           <div>
             <h2 id="creator-path-catalog-title" className="text-2xl font-bold tracking-tight sm:text-3xl">
-              Lộ trình dành cho mục tiêu của bạn
+              {creatorScoped ? 'Lộ trình của Creator này' : 'Lộ trình dành cho mục tiêu của bạn'}
             </h2>
             <p className="mt-2 text-sm text-muted-foreground">
               {paths === null ? 'Tìm lộ trình được Creator biên soạn.' : String(counts.all) + ' lộ trình Creator đang mở.'}

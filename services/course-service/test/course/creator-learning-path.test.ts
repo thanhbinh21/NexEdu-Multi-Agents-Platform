@@ -252,4 +252,20 @@ describe('Creator learning path owner API service', () => {
       where: { publishedAt: { not: null }, archivedAt: null },
     }));
   });
+
+  it('filters Creator-scoped public Content paths before applying the result limit', async () => {
+    const { service, prisma } = setup();
+
+    await service.listPublic({ creatorId: 'creator-1', limit: 6 }, 'trace-1');
+
+    expect(prisma.creatorLearningPath.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: {
+        publishedAt: { not: null },
+        archivedAt: null,
+        creatorId: 'creator-1',
+        publicSnapshot: { path: ['schemaVersion'], equals: 2 },
+      },
+      take: 6,
+    }));
+  });
 });

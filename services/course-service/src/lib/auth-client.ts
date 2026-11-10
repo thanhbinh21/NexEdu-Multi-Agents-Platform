@@ -30,6 +30,8 @@ export interface InternalInstructorUser {
 export interface InternalUserSummary {
   name: string;
   username: string | null;
+  avatar?: string | null;
+  avatarCustomized?: boolean;
 }
 
 export type PublicCreatorProjection =
