@@ -1,7 +1,7 @@
 import {afterEach,beforeEach,describe,it,expect,vi} from 'vitest';
 import {emptyRoadmapDataset,validateRoadmapDataset} from '@lms/types';
 import {ROADMAP_DATASET} from '../../../../data/canonical/dataset.js';
-import {RoadmapService} from '../../src/roadmap/roadmap.service.js';
+import {RoadmapService} from '../../src/modules/roadmap-catalog/application/roadmap.service.js';
 import {cacheGet,cacheInvalidate} from '@lms/cache';
 vi.mock('@lms/cache',()=>({cacheGet:vi.fn(async(_key:string,load:()=>Promise<unknown>)=>load()),cacheInvalidate:vi.fn(async()=>{})}));
 let state:any,service:RoadmapService,prisma:any;

@@ -15,8 +15,8 @@ import {
   type RoadmapResource,
   type RoadmapItemResourceMapping,
 } from '@lms/types';
-import { PrismaService } from '../prisma/prisma.service.js';
-import { KnowledgeResourceMappingService } from '../knowledge/resource-mapping.service.js';
+import { PrismaService } from '../../../prisma/prisma.service.js';
+import { KnowledgeResourceMappingService } from '../../../knowledge/resource-mapping.service.js';
 export class RoadmapError extends Error { constructor(readonly code:string, readonly statusCode:number, message:string){super(message);} }
 export function roadmapDraftHash(dataset:RoadmapDataset):string {
   const canonical=(v:unknown):string=>Array.isArray(v)?`[${v.map(canonical).join(',')}]`:v&&typeof v==='object'?`{${Object.entries(v).sort(([a],[b])=>a.localeCompare(b)).map(([k,v])=>`${JSON.stringify(k)}:${canonical(v)}`).join(',')}}`:JSON.stringify(v);
