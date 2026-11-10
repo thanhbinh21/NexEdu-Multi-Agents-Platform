@@ -113,7 +113,6 @@ describe('UploadController', () => {
     };
 
     uploadController = new UploadController(
-      prismaMock,
       storageServiceMock,
       new UploadService(prismaMock, storageServiceMock, courseAuthorizationMock, muxPlaybackMock),
     );

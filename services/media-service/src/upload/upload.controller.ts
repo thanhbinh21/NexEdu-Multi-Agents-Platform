@@ -10,7 +10,6 @@ import { logger, safeLogTraceId } from '@lms/logger';
 import { z } from 'zod';
 import type { ApiResponse } from '@lms/types';
 import { handlePrismaError } from '../lib/prisma-errors.js';
-import { PrismaService } from '../prisma/prisma.service.js';
 import { StorageService } from '../storage/storage.service.js';
 import { AuthGuard, Roles, RolesGuard } from '@lms/nestjs-common';
 import { LocalUploadRoutesGuard } from '../common/guards/local-upload.guard.js';
@@ -144,7 +143,6 @@ const uploadInterceptor = FileInterceptor('file', {
 @Controller()
 export class UploadController {
   constructor(
-    private readonly prisma: PrismaService,
     private readonly storage: StorageService,
     private readonly uploadService: UploadService,
   ) {}
@@ -381,31 +379,15 @@ export class UploadController {
 
     try {
       const storageKey = decodeURIComponent(req.params.storageKey);
-      const asset = await this.prisma.mediaAsset.findUnique({
-        where: { storageKey },
-        select: { status: true, presignedExp: true, presignedUrl: true },
-      });
-      if (
-        !asset
-        || asset.status !== 'PENDING'
-        || !asset.presignedUrl?.includes('/api/upload/local/')
-      ) {
+      const target = await this.uploadService.getLocalUploadTarget(storageKey);
+      if (!target.ok) {
         if (file?.path) await fs.unlink(file.path).catch(() => undefined);
-        const notFound: ApiResponse<null> = {
-          success: false, code: 404,
-          message: 'Upload target not found',
+        const failure: ApiResponse<null> = {
+          success: false, code: target.status,
+          message: target.message,
           data: null, trace_id: traceId,
         };
-        return res.status(404).json(notFound);
-      }
-      if (!asset.presignedExp || asset.presignedExp < new Date()) {
-        if (file?.path) await fs.unlink(file.path).catch(() => undefined);
-        const expired: ApiResponse<null> = {
-          success: false, code: 410,
-          message: 'Upload URL has expired',
-          data: null, trace_id: traceId,
-        };
-        return res.status(410).json(expired);
+        return res.status(target.status).json(failure);
       }
 
       let fileSize = 0;
@@ -476,10 +458,7 @@ export class UploadController {
         }
       }
 
-      await this.prisma.mediaAsset.updateMany({
-        where: { storageKey },
-        data: { size: fileSize },
-      });
+      await this.uploadService.completeLocalUpload(storageKey, fileSize);
 
       const response: ApiResponse<{ storageKey: string; size: number }> = {
         success: true, code: 200,

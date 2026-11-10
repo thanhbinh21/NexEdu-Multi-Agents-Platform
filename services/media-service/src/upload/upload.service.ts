@@ -307,6 +307,24 @@ export class UploadService {
     }), traceId);
   }
 
+  async getLocalUploadTarget(storageKey: string) {
+    const asset = await this.prisma.mediaAsset.findUnique({
+      where: { storageKey },
+      select: { status: true, presignedExp: true, presignedUrl: true },
+    });
+    if (!asset || asset.status !== 'PENDING' || !asset.presignedUrl?.includes('/api/upload/local/')) {
+      return { ok: false as const, status: 404, message: 'Upload target not found' };
+    }
+    if (!asset.presignedExp || asset.presignedExp < new Date()) {
+      return { ok: false as const, status: 410, message: 'Upload URL has expired' };
+    }
+    return { ok: true as const };
+  }
+
+  completeLocalUpload(storageKey: string, size: number) {
+    return this.prisma.mediaAsset.updateMany({ where: { storageKey }, data: { size } });
+  }
+
   async requestPresignedUpload(input: {
     upload: PresignedUploadInput;
     uploaderId: string;
