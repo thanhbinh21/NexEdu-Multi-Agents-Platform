@@ -1,5 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { PublicDiscoveryController } from '../../src/discovery/public-discovery.controller.js';
+import { PublicDiscoveryController } from '../../src/modules/discovery/api/public-discovery.controller.js';
+import { DiscoveryModule } from '../../src/modules/discovery/discovery.module.js';
+import { PublicDiscoveryService } from '../../src/modules/discovery/application/public-discovery.service.js';
+import { PublicDiscoveryV2Service } from '../../src/modules/discovery/application/public-discovery-v2.service.js';
+import { AppModule } from '../../src/app.module.js';
+import { MODULE_METADATA } from '@nestjs/common/constants';
 
 function response() {
   const result: any = { statusCode: 0, body: null };
@@ -9,6 +14,14 @@ function response() {
 }
 
 describe('PublicDiscoveryController', () => {
+  it('registers discovery v1/v2 routes and services in the feature module', () => {
+    expect(Reflect.getMetadata(MODULE_METADATA.IMPORTS, AppModule)).toContain(DiscoveryModule);
+    expect(Reflect.getMetadata(MODULE_METADATA.CONTROLLERS, DiscoveryModule)).toContain(PublicDiscoveryController);
+    expect(Reflect.getMetadata(MODULE_METADATA.PROVIDERS, DiscoveryModule)).toEqual(expect.arrayContaining([
+      PublicDiscoveryService, PublicDiscoveryV2Service,
+    ]));
+  });
+
   const service = { search: vi.fn() };
   let controller: PublicDiscoveryController;
 

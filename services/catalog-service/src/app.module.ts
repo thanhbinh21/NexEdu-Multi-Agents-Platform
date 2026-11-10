@@ -1,4 +1,4 @@
-import { PublicDiscoveryModule } from './discovery/public-discovery.module.js';
+import { DiscoveryModule } from './modules/discovery/discovery.module.js';
 import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { LoggingMiddleware } from '@lms/nestjs-common';
 import { AdminModule } from './admin/admin.module.js';
@@ -38,7 +38,7 @@ import { TranscriptionModule } from './transcription/transcription.module.js';
     GoalPackModule,
     TechnologyModule,
     CreatorAssistanceModule,
-    PublicDiscoveryModule,
+    DiscoveryModule,
     CatalogModule,
     KnowledgeModule,
     EditorialMappingModule,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { normalizeDiscoveryText, rankPublicDiscoveryRecords } from '../../src/discovery/public-discovery.query.js';
+import { normalizeDiscoveryText, rankPublicDiscoveryRecords } from '../../src/modules/discovery/domain/public-discovery.query.js';
 
 describe('public discovery lexical query', () => {
   it('browses deterministically and maps Java intent without promising readiness', () => {
