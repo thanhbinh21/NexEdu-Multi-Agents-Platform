@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthService } from '../../src/auth/auth.service.js';
 import { EmailVerificationService } from '../../src/auth/email-verification.service.js';
+import { AccountProfileService } from '../../src/auth/account-profile.service.js';
+import { AuthSessionService } from '../../src/auth/session.service.js';
+import { GoogleOAuthService } from '../../src/auth/google-oauth.service.js';
 import { hashOAuthSecret } from '../../src/auth/google-oauth.js';
 
 const mocks = vi.hoisted(() => ({
@@ -82,7 +85,14 @@ describe('AuthService Google OAuth boundary', () => {
     originalFetch = globalThis.fetch;
     vi.clearAllMocks();
     prisma = createPrismaMock();
-    service = new AuthService(prisma as never, new EmailVerificationService(prisma as never));
+    const sessions = new AuthSessionService(prisma as never);
+    service = new AuthService(
+      prisma as never,
+      new EmailVerificationService(prisma as never),
+      new AccountProfileService(prisma as never),
+      sessions,
+      new GoogleOAuthService(prisma as never, sessions),
+    );
     prisma.$transaction.mockImplementation(async (callback: (tx: typeof prisma) => unknown) => callback(prisma));
     mocks.createGoogleAuthorizationRequest.mockReturnValue({
       authorizationUrl: 'https://accounts.google.com/o/oauth2/v2/auth?state=raw-state',
@@ -338,7 +348,7 @@ describe('AuthService Google OAuth boundary', () => {
   });
 
   it('aggregates callback diagnostics for unknown attacker-controlled state values', async () => {
-    const diagnostic = vi.spyOn(service as any, 'writeAuthFailureDiagnostic').mockResolvedValue(undefined);
+    const diagnostic = vi.spyOn((service as any).googleOAuth, 'writeAuthFailureDiagnostic').mockResolvedValue(undefined);
     prisma.googleOAuthState.findUnique.mockResolvedValue(null);
 
     await service.googleCallbackFailureRedirect('callback_failed', 'untrusted-state-one', 'trace-google-invalid-one');
@@ -349,7 +359,7 @@ describe('AuthService Google OAuth boundary', () => {
   });
 
   it('keys LINK callback diagnostics by the stored account after looking up state', async () => {
-    const diagnostic = vi.spyOn(service as any, 'writeAuthFailureDiagnostic').mockResolvedValue(undefined);
+    const diagnostic = vi.spyOn((service as any).googleOAuth, 'writeAuthFailureDiagnostic').mockResolvedValue(undefined);
     prisma.googleOAuthState.findUnique.mockResolvedValue({
       id: 'link-state', intent: 'LINK', userId: 'user-1', origin: 'LOGIN', returnTo: '/profile?tab=security',
       expiresAt: new Date(Date.now() + 60_000), consumedAt: null,
@@ -763,7 +773,9 @@ describe('AuthService Google OAuth boundary', () => {
 
 
 it('public Google capabilities exposes availability without configuration names', () => {
-  const service = new AuthService(createPrismaMock() as never, {} as never);
+  const prisma = createPrismaMock();
+  const sessions = new AuthSessionService(prisma as never);
+  const service = new AuthService(prisma as never, {} as never, new AccountProfileService(prisma as never), sessions, new GoogleOAuthService(prisma as never, sessions));
   expect(service.googleOAuthCapabilities('trace')).toMatchObject({ data: { googleLoginEnabled: true } });
   expect(service.googleOAuthCapabilities('trace').data).not.toHaveProperty('missingConfiguration');
 });

@@ -59,7 +59,9 @@ function makeServices() {
   const state: { ticket: any | null } = { ticket: null };
   const prisma: any = {
     user: {
-      findUnique: vi.fn().mockResolvedValue({ id: 'learner-1', role: 'STUDENT', status: 'ACTIVE' }),
+      findUnique: vi.fn().mockImplementation(async ({ where }: any) => where.id === 'admin-1'
+        ? { id: 'admin-1', role: 'ADMIN', status: 'ACTIVE' }
+        : { id: 'learner-1', role: 'STUDENT', status: 'ACTIVE' }),
       findMany: vi.fn().mockResolvedValue([]),
     },
     auditLog: { create: vi.fn().mockResolvedValue({ id: 'audit-1' }) },
@@ -120,11 +122,12 @@ function makeServices() {
     $transaction: vi.fn(),
   };
   prisma.$transaction.mockImplementation(async (operation: any) => operation(prisma));
+  const support = new SupportService(prisma);
   return {
     prisma,
     state,
-    support: new SupportService(prisma),
-    admin: new AdminService(prisma),
+    support,
+    admin: new AdminService(prisma, support),
   };
 }
 

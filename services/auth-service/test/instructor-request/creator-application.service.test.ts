@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { InstructorRequestService } from '../../src/instructor-request/instructor-request.service';
+import { CreatorAccessService } from '../../src/auth/creator-access.service';
 import { InternalService } from '../../src/internal/internal.service';
 
 const mocks = vi.hoisted(() => ({
@@ -13,13 +14,17 @@ vi.mock('../../src/lib/audit', () => ({ writeAuditLog: mocks.writeAuditLog }));
 
 function prismaMock() {
   const prisma: any = {
-    user: { findUnique: vi.fn(), findMany: vi.fn().mockResolvedValue([]) },
+    user: { findUnique: vi.fn(), findFirst: vi.fn(), findMany: vi.fn().mockResolvedValue([]) },
     instructorRequest: { findUnique: vi.fn(), update: vi.fn(), updateMany: vi.fn(), findFirst: vi.fn(), create: vi.fn() },
     creatorCredential: { findUnique: vi.fn() },
     notificationOutbox: { upsert: vi.fn().mockResolvedValue({}) },
   };
   prisma.$transaction = vi.fn(async (work: (client: typeof prisma) => unknown) => work(prisma));
   return prisma;
+}
+
+function instructorRequestService(prisma: any) {
+  return new InstructorRequestService(prisma, new CreatorAccessService(prisma));
 }
 
 describe('Creator application lifecycle', () => {
@@ -35,7 +40,7 @@ describe('Creator application lifecycle', () => {
     prisma.user.findMany.mockResolvedValue([]);
     prisma.instructorRequest.findFirst.mockResolvedValue(null);
     prisma.instructorRequest.create.mockImplementation(async ({ data }: any) => ({ id: 'application-1', ...data }));
-    const service = new InstructorRequestService(prisma as any);
+    const service = instructorRequestService(prisma as any);
 
     const result = await service.create({
       fullName: 'Public Contributor',
@@ -63,7 +68,7 @@ describe('Creator application lifecycle', () => {
     prisma.user.findUnique.mockResolvedValue({ id: 'creator-1', email: 'creator@example.test', role: 'CREATOR' });
     prisma.instructorRequest.findFirst.mockResolvedValue(null);
     prisma.instructorRequest.create.mockImplementation(async ({ data }: any) => ({ id: 'application-1', ...data }));
-    const service = new InstructorRequestService(prisma as any);
+    const service = instructorRequestService(prisma as any);
 
     const result = await service.create({
       fullName: 'Public Contributor', phone: '0901234567', expertise: 'Web accessibility', experienceYears: 3,
@@ -101,7 +106,7 @@ describe('Creator application lifecycle', () => {
     prisma.user.findUnique.mockResolvedValue({ id: 'creator-1', email: 'creator@example.test', role: 'CREATOR' });
     prisma.instructorRequest.findFirst.mockResolvedValue(null);
     prisma.instructorRequest.create.mockImplementation(async ({ data }: any) => ({ id: 'application-1', ...data }));
-    const service = new InstructorRequestService(prisma as any);
+    const service = instructorRequestService(prisma as any);
 
     const result = await service.create({
       fullName: 'Public Contributor', phone: '0901234567', expertise: 'Web accessibility', experienceYears: 3,
@@ -137,7 +142,7 @@ describe('Creator application lifecycle', () => {
     const prisma = prismaMock();
     prisma.user.findUnique.mockResolvedValue({ id: 'creator-1', email: 'creator@example.test', role: 'CREATOR' });
     prisma.instructorRequest.findFirst.mockResolvedValue(null);
-    const service = new InstructorRequestService(prisma as any);
+    const service = instructorRequestService(prisma as any);
 
     await expect(service.create({
       fullName: 'Public Contributor', phone: '0901234567', expertise: 'Web accessibility', experienceYears: 3,
@@ -154,7 +159,7 @@ describe('Creator application lifecycle', () => {
     const prisma = prismaMock();
     prisma.user.findUnique.mockResolvedValue({ id: 'creator-1', email: 'creator@example.test', role: 'CREATOR' });
     prisma.instructorRequest.findFirst.mockResolvedValue(null);
-    const service = new InstructorRequestService(prisma as any);
+    const service = instructorRequestService(prisma as any);
 
     await expect(service.create({
       fullName: 'Public Contributor', phone: '0901234567', expertise: 'Web accessibility', experienceYears: 3,
@@ -170,7 +175,7 @@ describe('Creator application lifecycle', () => {
     ['signed reference', 'https://portfolio.example.test/cv.pdf?token=secret'],
   ])('rejects a %s without persisting an application', async (_label, cvFile) => {
     const prisma = prismaMock();
-    const service = new InstructorRequestService(prisma as any);
+    const service = instructorRequestService(prisma as any);
 
     await expect(service.create({
       fullName: 'Public Contributor', phone: '0901234567', expertise: 'Web accessibility', experienceYears: 3,
@@ -183,7 +188,7 @@ describe('Creator application lifecycle', () => {
 
   it('requires at least one teaching sample, project, or article on a new application', async () => {
     const prisma = prismaMock();
-    const service = new InstructorRequestService(prisma as any);
+    const service = instructorRequestService(prisma as any);
 
     await expect(service.create({
       fullName: 'Public Contributor', phone: '0901234567', expertise: 'Web accessibility', experienceYears: 3,
@@ -200,7 +205,7 @@ describe('Creator application lifecycle', () => {
     ['signed link', 'https://portfolio.example.test/sample?token=private'],
   ])('rejects a %s as professional evidence', async (_label, url) => {
     const prisma = prismaMock();
-    const service = new InstructorRequestService(prisma as any);
+    const service = instructorRequestService(prisma as any);
 
     await expect(service.create({
       fullName: 'Public Contributor', phone: '0901234567', expertise: 'Web accessibility', experienceYears: 3,
@@ -210,27 +215,31 @@ describe('Creator application lifecycle', () => {
     expect(prisma.instructorRequest.create).not.toHaveBeenCalled();
   });
 
-  it('does not let an existing Learner submit a Creator application', async () => {
+  it('lets a Learner submit a Creator application using a distinct invitation email', async () => {
     const prisma = prismaMock();
     prisma.user.findUnique.mockResolvedValue({ id: 'learner-1', email: 'learner@example.test', role: 'STUDENT' });
-    const service = new InstructorRequestService(prisma as any);
+    prisma.user.findFirst.mockResolvedValue(null);
+    prisma.instructorRequest.findFirst.mockResolvedValue(null);
+    prisma.instructorRequest.create.mockImplementation(async ({ data }: any) => ({ id: 'application-1', ...data }));
+    const service = instructorRequestService(prisma as any);
 
-    await expect(service.create({
+    const result = await service.create({
       fullName: 'Existing Learner',
       phone: '0901234567',
+      email: 'creator@example.test',
       expertise: 'Web accessibility',
       experienceYears: 3,
       bio: 'I write practical accessibility guides.',
       professionalEvidence: [{ kind: 'ARTICLE', url: 'https://portfolio.example.test/accessibility', description: 'Accessibility guide' }],
-    }, 'learner-1', 'trace-learner-creator')).rejects.toMatchObject({ status: 403 });
-    expect(prisma.instructorRequest.create).not.toHaveBeenCalled();
-    expect(mocks.writeAuditLog).not.toHaveBeenCalled();
+    }, 'learner-1', 'trace-learner-creator');
+    expect(result.data.email).toBe('creator@example.test');
+    expect(prisma.instructorRequest.create).toHaveBeenCalledOnce();
   });
 
   it('explains inactive Learner applications as an account-status restriction', async () => {
     const prisma = prismaMock();
     prisma.user.findUnique.mockResolvedValue({ id: 'learner-1', email: 'learner@example.test', role: 'LEARNER', status: 'SUSPENDED' });
-    const service = new InstructorRequestService(prisma as any);
+    const service = instructorRequestService(prisma as any);
 
     await expect(service.create({
       fullName: 'Existing Learner',
@@ -254,7 +263,7 @@ describe('Creator application lifecycle', () => {
     prisma.creatorCredential.findUnique.mockResolvedValue({
       id: 'credential-2', status: 'ACTIVE', version: 3, policyVersion: 'v1', reason: null, effectiveAt: new Date(), appealStatus: null,
     });
-    const service = new InstructorRequestService(prisma as any);
+    const service = instructorRequestService(prisma as any);
 
     const result = await service.getMyRequest('creator-2', 'trace-own-application');
 
@@ -270,20 +279,25 @@ describe('Creator application lifecycle', () => {
     });
   });
 
-  it('does not expose a historical Learner application through the Creator status endpoint', async () => {
+  it('returns only the Learner account’s own historical application status', async () => {
     const prisma = prismaMock();
     prisma.user.findUnique.mockResolvedValue({ id: 'learner-2', role: 'LEARNER', status: 'ACTIVE' });
-    const service = new InstructorRequestService(prisma as any);
+    prisma.instructorRequest.findFirst.mockImplementation(async ({ where }: any) => where.status === 'approved'
+      ? null
+      : { id: 'learner-application', userId: 'learner-2', requestType: 'APPLICATION', status: 'pending' });
+    const service = instructorRequestService(prisma as any);
 
-    await expect(service.getMyRequest('learner-2', 'trace-learner-status')).rejects.toMatchObject({ status: 403 });
-    expect(prisma.instructorRequest.findFirst).not.toHaveBeenCalled();
+    const result = await service.getMyRequest('learner-2', 'trace-learner-status');
+
+    expect(result.data.request).toMatchObject({ id: 'learner-application', userId: 'learner-2', status: 'pending' });
+    expect(prisma.instructorRequest.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { userId: 'learner-2' } }));
   });
 
   it('includes the applicant role for Admin review without exposing an account mutation', async () => {
     const prisma = prismaMock();
     prisma.instructorRequest.findUnique.mockResolvedValue({ id: 'legacy-application', userId: 'learner-2', status: 'pending' });
     prisma.user.findUnique.mockResolvedValue({ role: 'LEARNER' });
-    const service = new InstructorRequestService(prisma as any);
+    const service = instructorRequestService(prisma as any);
 
     const result = await service.getById('legacy-application', 'trace-admin-detail');
 
@@ -293,7 +307,7 @@ describe('Creator application lifecycle', () => {
 
   it('rejects a partial Course proposal while keeping a fully Course-free application valid', async () => {
     const prisma = prismaMock();
-    const service = new InstructorRequestService(prisma as any);
+    const service = instructorRequestService(prisma as any);
 
     await expect(service.create({
       fullName: 'Public Contributor',
@@ -324,7 +338,7 @@ describe('Creator application lifecycle', () => {
     };
     (prisma as any).$transaction = vi.fn(async (work: (client: typeof tx) => unknown) => work(tx));
     prisma.instructorRequest.findUnique.mockResolvedValue(request);
-    const service = new InstructorRequestService(prisma as any);
+    const service = instructorRequestService(prisma as any);
 
     await expect(service.approve('application-1', {}, 'admin-1', 'trace-1')).rejects.toMatchObject({ status: 409 });
     expect(tx.user.update).not.toHaveBeenCalled();
@@ -350,7 +364,7 @@ describe('Creator application lifecycle', () => {
     };
     (prisma as any).$transaction = vi.fn(async (work: (client: typeof tx) => unknown) => work(tx));
     prisma.instructorRequest.findUnique.mockResolvedValue(request);
-    const service = new InstructorRequestService(prisma as any);
+    const service = instructorRequestService(prisma as any);
 
     const result = await service.approve('application-creator', {}, 'admin-1', 'trace-creator');
 
@@ -377,7 +391,7 @@ describe('Creator application lifecycle', () => {
     };
     (prisma as any).$transaction = vi.fn(async (work: (client: typeof tx) => unknown) => work(tx));
     prisma.instructorRequest.findUnique.mockResolvedValue(request);
-    const service = new InstructorRequestService(prisma as any);
+    const service = instructorRequestService(prisma as any);
 
     const result = await service.approve('application-2', {}, 'admin-1', 'trace-revoked-credential');
 
@@ -411,7 +425,7 @@ describe('Creator application lifecycle', () => {
     };
     (prisma as any).$transaction = vi.fn(async (work: (client: typeof tx) => unknown) => work(tx));
     prisma.instructorRequest.findUnique.mockResolvedValue(request);
-    const service = new InstructorRequestService(prisma as any);
+    const service = instructorRequestService(prisma as any);
 
     const result = await service.approve('evidence-update-1', {}, 'admin-1', 'trace-evidence-update');
 
@@ -432,7 +446,7 @@ describe('Creator application lifecycle', () => {
     };
     (prisma as any).$transaction = vi.fn(async (work: (client: typeof tx) => unknown) => work(tx));
     prisma.instructorRequest.findUnique.mockResolvedValue(request);
-    const service = new InstructorRequestService(prisma as any);
+    const service = instructorRequestService(prisma as any);
 
     await expect(service.approve('application-1', {}, 'admin-1', 'trace-1')).rejects.toMatchObject({ status: 409 });
     expect(tx.user.update).not.toHaveBeenCalled();
@@ -444,7 +458,7 @@ describe('Creator application lifecycle', () => {
     prisma.instructorRequest.findUnique.mockResolvedValue({ id: 'application-1', userId: 'creator-1', status: 'pending', requestType: 'APPLICATION', fullName: 'Creator' });
     prisma.user.findUnique.mockResolvedValue({ id: 'creator-1', role: 'CREATOR', status: 'ACTIVE' });
     prisma.instructorRequest.updateMany.mockResolvedValue({ count: 0 });
-    const service = new InstructorRequestService(prisma as any);
+    const service = instructorRequestService(prisma as any);
 
     await expect(service.approve('application-1', {}, 'admin-2', 'trace-1')).rejects.toMatchObject({
       status: 409,
@@ -462,7 +476,7 @@ describe('Creator application lifecycle', () => {
       .mockResolvedValueOnce(null)
       .mockResolvedValueOnce({ id: 'application-1', status: 'approved', requestType: 'APPLICATION' });
     prisma.instructorRequest.create.mockImplementation(async ({ data }: any) => ({ id: 'evidence-update-1', ...data }));
-    const service = new InstructorRequestService(prisma as any);
+    const service = instructorRequestService(prisma as any);
 
     const result = await service.create({
       submissionType: 'EVIDENCE_UPDATE',

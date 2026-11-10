@@ -63,13 +63,15 @@ describe('support Nest services', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     supportService = new SupportService(prismaMock as any);
-    adminService = new AdminService(prismaMock as any);
+    adminService = new AdminService(prismaMock as any, supportService);
 
     prismaMock.user.findMany.mockResolvedValue([
       { id: 'user-1', name: 'Hoc vien', email: 'student@example.com', role: 'STUDENT' },
       { id: 'admin-1', name: 'Admin', email: 'admin@example.com', role: 'ADMIN' },
     ]);
-    prismaMock.user.findUnique.mockResolvedValue({ id: 'user-1', role: 'STUDENT', status: 'ACTIVE' });
+    prismaMock.user.findUnique.mockImplementation(async ({ where }: any) => where.id === 'admin-1'
+      ? { id: 'admin-1', role: 'ADMIN', status: 'ACTIVE' }
+      : { id: 'user-1', role: 'STUDENT', status: 'ACTIVE' });
     prismaMock.auditLog.create.mockResolvedValue({ id: 'audit-1' });
     prismaMock.$queryRaw.mockResolvedValue([]);
     prismaMock.$executeRaw.mockResolvedValue(1);
