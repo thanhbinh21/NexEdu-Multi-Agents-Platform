@@ -33,7 +33,7 @@ import {
   type TopicConsumerRoute,
 } from '@lms/kafka-client';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { EmailDeliveryError, getEnrollmentCreatedTemplate, getPaymentSuccessTemplate } from '../lib/mailer.js';
+import { EmailDeliveryError, getEnrollmentCreatedTemplate, getPaymentSuccessTemplate } from './smtp.adapter.js';
 import { EmailDeliveryService } from './email-delivery.service.js';
 import { getAdminIds, getUserData } from '../lib/user.js';
 

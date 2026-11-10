@@ -6,7 +6,7 @@ import {
   getAuthSecurityAlertTemplate,
   type AuthEmailFailureReason,
   type AuthSecurityAlertEventType,
-} from '../lib/mailer.js';
+} from './smtp.adapter.js';
 import { EmailDeliveryService } from './email-delivery.service.js';
 
 const AUTH_SECURITY_ALERT_TYPES = new Set<AuthSecurityAlertEventType>([

@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { closeMailTransports, sendAuthEmail, sendEmail, type AuthEmailContent } from '../lib/mailer.js';
+import { closeMailTransports, sendAuthEmail, sendEmail, type AuthEmailContent } from './smtp.adapter.js';
 
 @Injectable()
 export class EmailDeliveryService {

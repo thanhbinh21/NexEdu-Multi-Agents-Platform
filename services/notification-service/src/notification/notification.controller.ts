@@ -8,7 +8,7 @@ import {
   getCreatorInvitationTemplate,
   getPasswordResetTemplate,
   type AuthEmailFailureReason,
-} from '../lib/mailer.js';
+} from './smtp.adapter.js';
 import { NotificationEventsService, NotificationReplayError } from './notification-events.service.js';
 import { NotificationBroadcastService } from './notification-broadcast.service.js';
 import { NotificationService } from './notification.service.js';
