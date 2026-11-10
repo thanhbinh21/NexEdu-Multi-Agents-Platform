@@ -14,7 +14,7 @@ describe('internal Technology NEWS identity lookup', () => {
 
   beforeEach(() => {
     prisma = { technologyOpportunity: { findFirst: vi.fn() } };
-    controller = new InternalController(prisma);
+    controller = new InternalController(prisma, undefined as never);
   });
 
   it('returns an archived ingested identity without treating it as available', async () => {

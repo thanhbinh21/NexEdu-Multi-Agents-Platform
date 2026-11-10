@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { InternalController } from '../../src/internal/internal.controller.js';
+import { InternalCourseQueryService } from '../../src/modules/internal/application/internal-course-query.service.js';
+
+function internalController(prisma: unknown) {
+  return new InternalController(prisma as never, new InternalCourseQueryService(prisma as never, {} as never));
+}
 
 describe('Creator resource immutable version membership', () => {
   it('projects the current serving state with Course access data', async () => {
@@ -11,7 +16,7 @@ describe('Creator resource immutable version membership', () => {
     const prisma = { course: { findUnique: vi.fn().mockResolvedValue(course) } };
     const res: any = { status: vi.fn().mockReturnThis(), json: vi.fn() };
 
-    await new InternalController(prisma as never).getCourseByIdInternal({ headers: {}, params: { id: 'course-1' } } as any, res);
+    await internalController(prisma).getCourseByIdInternal({ headers: {}, params: { id: 'course-1' } } as any, res);
 
     expect(prisma.course.findUnique).toHaveBeenCalledWith(expect.objectContaining({ select: expect.objectContaining({ servingStatus: true }) }));
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ servingStatus: 'UNAVAILABLE' }) }));
@@ -26,7 +31,7 @@ describe('Creator resource immutable version membership', () => {
     const prisma = { course: { findUnique: vi.fn().mockResolvedValue(course) } };
     const res: any = { status: vi.fn().mockReturnThis(), json: vi.fn() };
 
-    await new InternalController(prisma as never).getCourseByIdInternal({ headers: {}, params: { id: 'course-1' } } as any, res);
+    await internalController(prisma).getCourseByIdInternal({ headers: {}, params: { id: 'course-1' } } as any, res);
 
     expect(res.status).toHaveBeenCalledWith(503);
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ success: false, code: 503, data: null }));
@@ -42,7 +47,7 @@ describe('Creator resource immutable version membership', () => {
     const prisma = { courseVersion: { findUnique: vi.fn().mockResolvedValue(version) } };
     const res: any = { status: vi.fn().mockReturnThis(), json: vi.fn() };
 
-    await new InternalController(prisma as never).getCourseVersionInternal({ headers: {}, params: { id: 'creator-v1' } } as any, res);
+    await internalController(prisma).getCourseVersionInternal({ headers: {}, params: { id: 'creator-v1' } } as any, res);
 
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
       success: true,
@@ -65,7 +70,7 @@ describe('Creator resource immutable version membership', () => {
         .mockResolvedValueOnce([]) },
     };
     const res: any = { status: vi.fn().mockReturnThis(), json: vi.fn() };
-    await new InternalController(prisma as never).getCourseVersionsForMediaAsset({ headers: {}, params: { id: assetId } } as any, res);
+    await internalController(prisma).getCourseVersionsForMediaAsset({ headers: {}, params: { id: assetId } } as any, res);
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ data: { versions: [
       { courseId: 'legacy', courseVersionId: 'legacy-v1', servingStatus: 'AVAILABLE', publicationStatus: 'RETIRED' },
       { courseId: 'creator', courseVersionId: 'creator-v1', servingStatus: 'AVAILABLE', publicationStatus: 'PUBLISHED' },

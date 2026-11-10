@@ -57,7 +57,7 @@ describe('Internal contribution support evidence', () => {
     const prisma = { goalLearningPackVersion: { findUnique: vi.fn().mockResolvedValue(version) } };
     const res = response();
 
-    await new InternalController(prisma as never).getContributionSupportEvidence(request(), res as any);
+    await new InternalController(prisma as never, undefined as never).getContributionSupportEvidence(request(), res as any);
 
     expect(res.statusCode).toBe(200);
     expect(res.body.data).toMatchObject({
@@ -77,7 +77,7 @@ describe('Internal contribution support evidence', () => {
   it('allows a Creator owner to resolve private DRAFT context and denies a different requester', async () => {
     const version = contributionVersion({ status: 'DRAFT' });
     const prisma = { goalLearningPackVersion: { findUnique: vi.fn().mockResolvedValue(version) } };
-    const controller = new InternalController(prisma as never);
+    const controller = new InternalController(prisma as never, undefined as never);
     const ownerResponse = response();
     const foreignResponse = response();
 
@@ -95,12 +95,12 @@ describe('Internal contribution support evidence', () => {
     const foundationVersion = contributionVersion({ pack: { id: 'pack-1', key: 'FOUNDATION_PACK', ownerId: 'platform', isFoundation: true } });
     const foundationPrisma = { goalLearningPackVersion: { findUnique: vi.fn().mockResolvedValue(foundationVersion) } };
     const foundationResponse = response();
-    await new InternalController(foundationPrisma as never).getContributionSupportEvidence(request(), foundationResponse as any);
+    await new InternalController(foundationPrisma as never, undefined as never).getContributionSupportEvidence(request(), foundationResponse as any);
     expect(foundationResponse.statusCode).toBe(404);
 
     const contributionPrisma = { goalLearningPackVersion: { findUnique: vi.fn().mockResolvedValue(contributionVersion()) } };
     const crossVersionResponse = response();
-    await new InternalController(contributionPrisma as never).getContributionSupportEvidence(request({ unitId: 'unit-v1' }), crossVersionResponse as any);
+    await new InternalController(contributionPrisma as never, undefined as never).getContributionSupportEvidence(request({ unitId: 'unit-v1' }), crossVersionResponse as any);
     expect(crossVersionResponse.statusCode).toBe(409);
     expect(contributionPrisma.goalLearningPackVersion.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'pack-v2' } }));
   });
@@ -114,7 +114,7 @@ describe('Internal contribution support evidence', () => {
     const prisma = { goalLearningPackVersion: { findUnique: vi.fn().mockResolvedValue(version) } };
     const res = response();
 
-    await new InternalController(prisma as never).getContributionSupportEvidence(request(), res as any);
+    await new InternalController(prisma as never, undefined as never).getContributionSupportEvidence(request(), res as any);
 
     expect(res.statusCode).toBe(409);
     expect(res.body.data).toBeNull();
@@ -125,7 +125,7 @@ describe('Internal contribution support evidence', () => {
     const prisma = { goalLearningPackVersion: { findUnique: vi.fn().mockResolvedValue(version) } };
     const res = response();
 
-    await new InternalController(prisma as never).getContributionSupportEvidence(request(), res as any);
+    await new InternalController(prisma as never, undefined as never).getContributionSupportEvidence(request(), res as any);
 
     expect(res.statusCode).toBe(200);
     expect(res.body.data).toMatchObject({ status: 'WITHDRAWN', contentAvailable: false, unitId: 'unit-v2', unitKey: 'REQUEST_RECOVERY' });
