@@ -5,7 +5,7 @@ import { RoleGuard } from '@lms/nestjs-common';
 import { UploadController } from '../../src/upload/upload.controller.js';
 import { UploadService } from '../../src/upload/upload.service.js';
 
-const { mockFs, mockFileHandle, mockGetAbsolutePath } = vi.hoisted(() => {
+const { mockFs, mockFileHandle, mockGetAbsolutePath, mockLogger, mockSafeLogTraceId } = vi.hoisted(() => {
   const fileHandle = {
     write: vi.fn().mockResolvedValue(undefined),
     close: vi.fn().mockResolvedValue(undefined),
@@ -24,6 +24,8 @@ const { mockFs, mockFileHandle, mockGetAbsolutePath } = vi.hoisted(() => {
     },
     mockFileHandle: fileHandle,
     mockGetAbsolutePath: vi.fn().mockReturnValue('/mock/uploads/path/file.mp4'),
+    mockLogger: { error: vi.fn(), warn: vi.fn(), info: vi.fn() },
+    mockSafeLogTraceId: vi.fn((value: unknown) => typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value) ? value : undefined),
   };
 });
 
@@ -40,13 +42,7 @@ vi.mock('../../src/storage/local.storage.js', () => {
 });
 
 vi.mock('@lms/logger', () => {
-  return {
-    logger: {
-      error: vi.fn(),
-      warn: vi.fn(),
-      info: vi.fn(),
-    },
-  };
+  return { logger: mockLogger, safeLogTraceId: mockSafeLogTraceId };
 });
 
 describe('UploadController', () => {
@@ -1149,6 +1145,26 @@ describe('UploadController', () => {
         data: { size: 11 },
       });
       expect(res.status).toHaveBeenCalledWith(200);
+    });
+
+    it('does not expose local storage errors in logs or the response', async () => {
+      const req: any = {
+        headers: { 'content-type': 'application/octet-stream', 'x-trace-id': '123e4567-e89b-12d3-a456-426614174000' },
+        params: { storageKey: 'test-key.mp4' },
+        [Symbol.asyncIterator]: async function* () { yield Buffer.from('content'); },
+      };
+      const jsonMock = vi.fn();
+      const res: any = { status: vi.fn().mockReturnValue({ json: jsonMock }) };
+      const storageError = new Error('private path and provider credentials');
+      mockFs.open.mockRejectedValueOnce(storageError);
+
+      await uploadController.uploadLocalFile(req, res, undefined);
+
+      expect(res.status).toHaveBeenCalledWith(500);
+      expect(JSON.stringify(jsonMock.mock.calls)).not.toContain(storageError.message);
+      expect(mockLogger.error).toHaveBeenCalledWith({
+        errorCode: 'MEDIA_LOCAL_UPLOAD_FAILED', traceId: '123e4567-e89b-12d3-a456-426614174000',
+      }, 'local upload error');
     });
   });
 });

@@ -6,6 +6,7 @@ import { Controller, Post, Put, Req, Res, UploadedFile, UseGuards, UseIntercepto
 import { FileInterceptor } from '@nestjs/platform-express';
 import multer from 'multer';
 import type { Request, Response } from 'express';
+import { logger, safeLogTraceId } from '@lms/logger';
 import { z } from 'zod';
 import type { ApiResponse } from '@lms/types';
 import { handlePrismaError } from '../lib/prisma-errors.js';
@@ -487,10 +488,10 @@ export class UploadController {
         trace_id: traceId,
       };
       return res.status(200).json(response);
-    } catch (err) {
+    } catch {
       if (file?.path) await fs.unlink(file.path).catch(() => undefined);
-      const { logger } = await import('@lms/logger');
-      logger.error({ err }, 'local upload error');
+      const logTraceId = safeLogTraceId(traceId);
+      logger.error({ errorCode: 'MEDIA_LOCAL_UPLOAD_FAILED', ...(logTraceId ? { traceId: logTraceId } : {}) }, 'local upload error');
       const serverError: ApiResponse<null> = {
         success: false, code: 500,
         message: 'Failed to save file',
