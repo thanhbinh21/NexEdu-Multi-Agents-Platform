@@ -10,6 +10,7 @@ vi.mock('nodemailer', () => ({
 }));
 
 import {
+  closeMailTransports,
   getEnrollmentCreatedTemplate,
   getCreatorInvitationTemplate,
   getEmailVerificationTemplate,
@@ -37,7 +38,10 @@ describe('authentication email delivery', () => {
     mailerMocks.createTransport.mockReturnValue({ sendMail: mailerMocks.sendMail });
   });
 
-  afterEach(() => vi.unstubAllEnvs());
+  afterEach(() => {
+    closeMailTransports();
+    vi.unstubAllEnvs();
+  });
 
   it('keeps payment receipt separate from learning access and escapes user-provided HTML', () => {
     const payment = getPaymentSuccessTemplate('<Learner>', 500_000, 'VND', '<order-1>');
@@ -96,6 +100,22 @@ describe('authentication email delivery', () => {
       html: content.html,
       headers: { 'Resend-Idempotency-Key': 'auth-email-verification/challenge-1/2' },
     }));
+  });
+
+  it('reuses an Auth SMTP transport until its effective connection config changes', async () => {
+    const firstTransport = { sendMail: mailerMocks.sendMail, close: vi.fn() };
+    const secondTransport = { sendMail: mailerMocks.sendMail, close: vi.fn() };
+    mailerMocks.createTransport.mockReturnValueOnce(firstTransport).mockReturnValueOnce(secondTransport);
+    const email = getEmailVerificationTemplate('004207', 10, 'REGISTER');
+
+    await sendAuthEmail({ to: 'learner@example.test', ...email, idempotencyKey: 'cache-1' });
+    await sendAuthEmail({ to: 'learner@example.test', ...email, idempotencyKey: 'cache-2' });
+    expect(mailerMocks.createTransport).toHaveBeenCalledOnce();
+
+    vi.stubEnv('SMTP_USER', 'rotated-user');
+    await sendAuthEmail({ to: 'learner@example.test', ...email, idempotencyKey: 'cache-3' });
+    expect(mailerMocks.createTransport).toHaveBeenCalledTimes(2);
+    expect(firstTransport.close).toHaveBeenCalledOnce();
   });
 
   it('allows plain SMTP auth only for a loopback development sink', async () => {

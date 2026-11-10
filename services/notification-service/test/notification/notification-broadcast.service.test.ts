@@ -114,9 +114,39 @@ describe('NotificationBroadcastService', () => {
     await service.processNextBatch();
 
     expect(prisma.notificationBroadcastRecipient.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { id: 'recipient-1', status: 'PROCESSING', claimToken: expect.any(String) },
+      where: { id: { in: ['recipient-1'] }, status: 'PROCESSING', claimToken: expect.any(String) },
       data: expect.objectContaining({ status: 'PENDING', lastErrorCode: 'BROADCAST_BATCH_DELIVERY_FAILED' }),
     }));
+  });
+
+  it('groups failed recipient recovery without changing attempt-based backoff', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-11-10T03:40:00.000Z'));
+    const prisma = makePrisma(true);
+    const claimed = [
+      { id: 'recipient-1', broadcastId: campaign.id, userId: learnerId, attemptCount: 2 },
+      { id: 'recipient-2', broadcastId: campaign.id, userId: 'learner-2', attemptCount: 2 },
+      { id: 'recipient-3', broadcastId: campaign.id, userId: 'learner-3', attemptCount: 5 },
+    ];
+    prisma.notificationBroadcastRecipient.findMany
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce(claimed.map(({ id, broadcastId }) => ({ id, broadcastId })))
+      .mockResolvedValueOnce(claimed);
+    prisma.$transaction.mockRejectedValueOnce(new Error('delivery failed'));
+    const service = new NotificationBroadcastService(prisma);
+
+    await service.processNextBatch();
+
+    const failureUpdates = prisma.notificationBroadcastRecipient.updateMany.mock.calls
+      .map(([args]: [any]) => args)
+      .filter((args: any) => args.where.status === 'PROCESSING');
+    expect(failureUpdates).toHaveLength(2);
+    const retryGroup = failureUpdates.find(({ where }: any) => where.id.in.includes('recipient-1'));
+    const exhaustedGroup = failureUpdates.find(({ where }: any) => where.id.in.includes('recipient-3'));
+    expect(retryGroup?.where).toMatchObject({ id: { in: ['recipient-1', 'recipient-2'] }, status: 'PROCESSING', claimToken: expect.any(String) });
+    expect(retryGroup?.data).toMatchObject({ status: 'PENDING', nextAttemptAt: new Date('2026-11-10T03:40:30.000Z') });
+    expect(exhaustedGroup?.where).toMatchObject({ id: { in: ['recipient-3'] }, status: 'PROCESSING', claimToken: expect.any(String) });
+    expect(exhaustedGroup?.data).toMatchObject({ status: 'FAILED', nextAttemptAt: new Date('2026-11-10T03:44:00.000Z') });
   });
 
   it('recovers a stale claim on a later worker cycle and resumes delivery after a restart', async () => {
@@ -162,5 +192,23 @@ describe('NotificationBroadcastService', () => {
     expect(result.status).toBe('QUEUED');
     expect(result.pendingCount).toBe(1);
     expect(prisma.notificationBroadcast.update).not.toHaveBeenCalled();
+  });
+
+  it('waits for the active delivery batch before module shutdown completes', async () => {
+    const service = new NotificationBroadcastService(makePrisma(true));
+    let resume!: () => void;
+    const blocked = new Promise<void>((resolve) => { resume = resolve; });
+    vi.spyOn(service as any, 'recoverStaleClaims').mockReturnValue(blocked);
+
+    const batch = service.processNextBatch();
+    let shutdownComplete = false;
+    const shutdown = Promise.resolve(service.onModuleDestroy()).then(() => { shutdownComplete = true; });
+    await Promise.resolve();
+    const completedBeforeBatch = shutdownComplete;
+    resume();
+    await Promise.all([batch, shutdown]);
+
+    expect(completedBeforeBatch).toBe(false);
+    expect(shutdownComplete).toBe(true);
   });
 });

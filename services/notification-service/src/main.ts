@@ -6,6 +6,7 @@ import { logger } from '@lms/logger';
 import { validateNotificationServiceEnv } from '@lms/env-validator';
 import { AppModule } from './app.module.js';
 import { NotificationExceptionFilter } from './common/filters/notification-exception.filter.js';
+import { EmailDeliveryService } from './notification/email-delivery.service.js';
 
 validateNotificationServiceEnv();
 
@@ -13,6 +14,7 @@ const PORT = process.env.PORT || 3005;
 
 async function bootstrap(): Promise<void> {
   const app = await NestFactory.create(AppModule, { logger: false });
+  const emailDelivery = app.get(EmailDeliveryService);
 
   app.use(helmet());
   app.enableCors({
@@ -29,10 +31,11 @@ async function bootstrap(): Promise<void> {
     const forceExit = setTimeout(() => process.exit(1), 10_000);
     try {
       await app.close();
+      emailDelivery.close();
       clearTimeout(forceExit);
       process.exit(0);
-    } catch (err) {
-      logger.error({ err }, 'notification-service shutdown failed');
+    } catch {
+      logger.error({ errorCode: 'NOTIFICATION_SHUTDOWN_FAILED' }, 'notification-service shutdown failed');
       clearTimeout(forceExit);
       process.exit(1);
     }
@@ -44,17 +47,17 @@ async function bootstrap(): Promise<void> {
   process.on('SIGINT', () => {
     void shutdown('SIGINT');
   });
-  process.on('uncaughtException', (err) => {
-    logger.fatal(err, 'uncaughtException');
+  process.on('uncaughtException', () => {
+    logger.fatal({ errorCode: 'NOTIFICATION_UNCAUGHT_EXCEPTION' }, 'notification-service received an uncaught exception');
     process.exit(1);
   });
-  process.on('unhandledRejection', (err) => {
-    logger.fatal({ err }, 'unhandledRejection');
+  process.on('unhandledRejection', () => {
+    logger.fatal({ errorCode: 'NOTIFICATION_UNHANDLED_REJECTION' }, 'notification-service received an unhandled rejection');
     process.exit(1);
   });
 }
 
-void bootstrap().catch((err) => {
-  logger.error({ err }, '[NOTIFICATION-SERVICE] Failed to start HTTP server');
+void bootstrap().catch(() => {
+  logger.error({ errorCode: 'NOTIFICATION_BOOTSTRAP_FAILED' }, '[NOTIFICATION-SERVICE] Failed to start HTTP server');
   process.exit(1);
 });
