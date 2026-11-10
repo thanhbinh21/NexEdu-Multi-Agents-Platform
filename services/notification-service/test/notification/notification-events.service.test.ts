@@ -2,14 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NotificationEventsService } from '../../src/notification/notification-events.service.js';
 import { EmailDeliveryService } from '../../src/notification/email-delivery.service.js';
 import * as userLib from '../../src/lib/user.js';
-import * as mailerLib from '../../src/lib/mailer.js';
+import * as mailerLib from '../../src/notification/smtp.adapter.js';
 import { TOPICS } from '@lms/kafka-client';
 
 vi.mock('@lms/db-prisma', () => ({
   withRetry: (operation: () => unknown) => operation(),
 }));
 vi.mock('../../src/lib/user.js', () => ({ getUserData: vi.fn(), getAdminIds: vi.fn() }));
-vi.mock('../../src/lib/mailer.js', () => ({
+vi.mock('../../src/notification/smtp.adapter.js', () => ({
   EmailDeliveryError: class EmailDeliveryError extends Error {
     readonly code: string;
     constructor(code = 'EMAIL_DELIVERY_UNCERTAIN') { super(code); this.code = code; }

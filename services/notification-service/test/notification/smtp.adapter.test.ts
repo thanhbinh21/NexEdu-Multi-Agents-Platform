@@ -18,8 +18,8 @@ import {
   getPaymentSuccessTemplate,
   isAllowedTestIdentity,
   sendAuthEmail,
-} from '../../src/lib/mailer.js';
-import * as mailer from '../../src/lib/mailer.js';
+} from '../../src/notification/smtp.adapter.js';
+import * as mailer from '../../src/notification/smtp.adapter.js';
 
 const getSecurityAlertTemplate = (mailer as Record<string, unknown>)
   .getAuthSecurityAlertTemplate as (eventType: string) => { subject: string; text: string; html: string };
@@ -278,7 +278,7 @@ describe('authentication email delivery', () => {
     vi.stubEnv('SMTP_PASS', '');
     vi.resetModules();
     mailerMocks.createTransport.mockReturnValue({ sendMail: mailerMocks.sendMail });
-    const notificationMailer = await import('../../src/lib/mailer.js');
+    const notificationMailer = await import('../../src/notification/smtp.adapter.js');
 
     await expect(notificationMailer.sendEmail('learner@example.test', 'Subject', '<p>Body</p>'))
       .rejects.toMatchObject({ code: 'EMAIL_DELIVERY_UNAVAILABLE' });
