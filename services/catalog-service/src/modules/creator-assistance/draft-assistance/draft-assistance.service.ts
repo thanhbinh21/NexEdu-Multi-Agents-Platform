@@ -4,9 +4,9 @@ import { Injectable } from '@nestjs/common';
 import type { Prisma } from '../../../generated/prisma/index.js';
 import { aiProviderClient } from '../../../infrastructure/clients/ai-client.js';
 import { resolveApprovedSources, SourcePolicyError, type ApprovedSourceResolution } from './source-policy.js';
-import { isDevelopmentOnlyGoalPack } from '../../../goal-pack/goal-pack-visibility.js';
+import { isDevelopmentOnlyGoalPack } from '../../legacy-compat/goal-pack/goal-pack-visibility.js';
 import { PrismaService } from '../../../infrastructure/database/prisma.service.js';
-import { lockGoalPackByVersionId } from '../../../goal-pack/goal-pack-lock.js';
+import { lockGoalPackByVersionId } from '../../legacy-compat/goal-pack/goal-pack-lock.js';
 import {
   draftAssistanceApplySchema,
   draftAssistanceFieldsSchema,

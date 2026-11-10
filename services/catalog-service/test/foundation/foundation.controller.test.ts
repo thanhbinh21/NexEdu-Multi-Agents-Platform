@@ -2,8 +2,8 @@ import { GUARDS_METADATA, MODULE_METADATA, PATH_METADATA } from '@nestjs/common/
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { RoleGuard, ROLES_METADATA_KEY, AuthGuard } from '@lms/nestjs-common';
 import { ActiveAccountGuard } from '../../src/auth/active-account.guard.js';
-import { FoundationController } from '../../src/foundation/foundation.controller.js';
-import { FoundationModule } from '../../src/foundation/foundation.module.js';
+import { FoundationController } from '../../src/modules/legacy-compat/foundation/foundation.controller.js';
+import { FoundationModule } from '../../src/modules/legacy-compat/foundation/foundation.module.js';
 
 function response() {
   const result: any = { statusCode: 0, body: null };

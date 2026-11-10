@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { contributionContentIssue, contributionReviewIssue, contributionRelationIssue } from '../../src/goal-pack/contribution-publication.js';
-import { creatorContributionContentHash } from '../../src/goal-pack/contribution-review.js';
+import { contributionContentIssue, contributionReviewIssue, contributionRelationIssue } from '../../src/modules/legacy-compat/goal-pack/contribution-publication.js';
+import { creatorContributionContentHash } from '../../src/modules/legacy-compat/goal-pack/contribution-review.js';
 
 function version() {
   const source = { uri: 'https://example.test/reference', title: 'Reference', version: '1', reviewedAt: '2026-10-03T00:00:00.000Z', useBasis: 'REFERENCE_LINK_ONLY', attribution: 'External linked source' };

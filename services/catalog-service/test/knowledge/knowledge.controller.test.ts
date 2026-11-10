@@ -2,7 +2,7 @@ import { GUARDS_METADATA, PATH_METADATA } from '@nestjs/common/constants';
 import { describe, expect, it, vi } from 'vitest';
 import { AuthGuard, InternalGuard, RoleGuard, ROLES_METADATA_KEY } from '@lms/nestjs-common';
 import { ActiveAccountGuard } from '../../src/auth/active-account.guard.js';
-import { KnowledgeController } from '../../src/knowledge/knowledge.controller.js';
+import { KnowledgeController } from '../../src/modules/legacy-compat/knowledge/knowledge.controller.js';
 
 describe('KnowledgeController route boundaries', () => {
   it('leaves published reads public and protects every canonical write for Admin', () => {

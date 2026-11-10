@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { InternalController } from '../../src/internal/internal.controller.js';
-import { creatorContributionContentHash } from '../../src/goal-pack/contribution-review.js';
+import { creatorContributionContentHash } from '../../src/modules/legacy-compat/goal-pack/contribution-review.js';
 
 function response() {
   const result: any = { statusCode: 0, body: null };

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { learningPathCatalogInputSchema, validateCatalogInput, validateCatalogUnitKnowledge } from '../../src/catalog/learning-path-catalog.validation.js';
+import { learningPathCatalogInputSchema, validateCatalogInput, validateCatalogUnitKnowledge } from '../../src/modules/legacy-compat/learning-path-catalog/learning-path-catalog.validation.js';
 
 const input = {
   key: 'java-foundations',

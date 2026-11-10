@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { KnowledgeService } from '../../src/knowledge/knowledge.service.js';
+import { KnowledgeService } from '../../src/modules/legacy-compat/knowledge/knowledge.service.js';
 
 type Row = Record<string, any>;
 

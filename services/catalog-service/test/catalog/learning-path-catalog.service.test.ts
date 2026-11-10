@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
-import { learningPathCatalogInputSchema } from '../../src/catalog/learning-path-catalog.validation.js';
-import { LearningPathCatalogService } from '../../src/catalog/learning-path-catalog.service.js';
+import { learningPathCatalogInputSchema } from '../../src/modules/legacy-compat/learning-path-catalog/learning-path-catalog.validation.js';
+import { LearningPathCatalogService } from '../../src/modules/legacy-compat/learning-path-catalog/learning-path-catalog.service.js';
 
 describe('Learning Path catalog publication', () => {
   it('resolves a deterministic owner snapshot by exact version ID and strips withdrawn module references', async () => {

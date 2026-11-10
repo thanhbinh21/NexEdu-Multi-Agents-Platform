@@ -1,8 +1,8 @@
 import { Controller, Delete, Get, Param, Post, Put, Req, Res, UseGuards } from '@nestjs/common';
 import { AuthGuard, InternalGuard, RoleGuard, Roles } from '@lms/nestjs-common';
 import { expandKnowledgeGraph, type ApiResponse, type KnowledgeExpansionOptions } from '@lms/types';
-import { ActiveAccountGuard } from '../auth/active-account.guard.js';
-import type { Request, Response } from '../common/http.js';
+import { ActiveAccountGuard } from '../../../auth/active-account.guard.js';
+import type { Request, Response } from '../../../common/http.js';
 import { KnowledgeError, KnowledgeService } from './knowledge.service.js';
 
 function actorId(req: Request): string {

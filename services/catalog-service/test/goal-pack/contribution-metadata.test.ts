@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   creatorContributionDraftMetadataSchema,
   parseCreatorContributionMetadata,
-} from '../../src/goal-pack/contribution-metadata.js';
+} from '../../src/modules/legacy-compat/goal-pack/contribution-metadata.js';
 
 const validCreatorDraft = {
   schemaVersion: 1,

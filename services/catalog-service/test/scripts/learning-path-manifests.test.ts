@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { validateCatalogInput, learningPathCatalogInputSchema } from '../../src/catalog/learning-path-catalog.validation.js';
+import { validateCatalogInput, learningPathCatalogInputSchema } from '../../src/modules/legacy-compat/learning-path-catalog/learning-path-catalog.validation.js';
 import { javaBackendUnits } from '../../src/scripts/data/java-backend-foundation.js';
 import { learningPathManifests, resolveManifestReferences } from '../../src/scripts/data/learning-path-manifests.js';
 
