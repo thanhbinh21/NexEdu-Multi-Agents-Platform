@@ -5,7 +5,7 @@ import { parseEnv } from 'node:util';
 // Compare bytes without ever reporting credential values or matching excerpts.
 const roots = ['apps', 'services', 'packages', 'scripts', 'tests', 'docs', 'tasks', '.playwright-mcp', 'test-results'];
 const excluded = new Set(['node_modules', 'dist', '.next', '.turbo', '.git', 'generated']);
-const envFiles = ['.env', 'apps/web-client/.env.local', ...['auth', 'course', 'learning', 'payment', 'media', 'notification'].map(owner => `services/${owner}-service/.env`)];
+const envFiles = ['.env', 'apps/web-client/.env.local', ...['auth', 'course', 'learning', 'payment', 'media', 'notification'].map(owner => `services/${owner === 'course' ? 'catalog' : owner}-service/.env`)];
 const secrets = [...new Set(envFiles.filter(file => fs.existsSync(file)).flatMap(file => Object.entries(parseEnv(fs.readFileSync(file, 'utf8')))
   .filter(([key, value]) => /SECRET|PASSWORD|API_KEY|PRIVATE_KEY/.test(key) && value.length >= 8)
   .map(([, value]) => value)))];

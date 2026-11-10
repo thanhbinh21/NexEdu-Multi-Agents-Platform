@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { verifyOperatorSnapshot } from '../../src/learning-operator/operator-write-boundary.js';
-import { personalFingerprint } from '../../src/roadmap/personal-roadmap-command.js';
+import { verifyOperatorSnapshot } from '../../src/modules/agent-owner/operator-write-boundary.js';
+import { personalFingerprint } from '../../src/modules/roadmap-knowledge/personal-roadmap-command.js';
 
 describe('operator readback version planes', () => {
   const document = { placements: ['canonical-item'] };

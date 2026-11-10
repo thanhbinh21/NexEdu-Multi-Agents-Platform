@@ -130,7 +130,7 @@ const listQuerySchema = z.object({
 export class InstructorRequestService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly creatorAccess: CreatorAccessService = new CreatorAccessService(prisma),
+    private readonly creatorAccess: CreatorAccessService,
   ) {}
 
   private async validateCreatorEvidenceFiles(mediaIds: string[], userId: string, traceId: string): Promise<void> {

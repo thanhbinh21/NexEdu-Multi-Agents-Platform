@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   computeEvidenceHash,
   validateLessonCompletionEvidence,
-} from '../../src/learning/lesson-evidence.js';
+} from '../../src/modules/learning/lesson-evidence.js';
 
 describe('Lesson Completion Evidence & Validation (P2-07)', () => {
   it('should validate watch threshold for VIDEO lessons', () => {

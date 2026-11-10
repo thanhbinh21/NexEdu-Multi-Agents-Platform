@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Request, Response } from '../../src/common/http.js';
-import { KnowledgeLearningController } from '../../src/knowledge/knowledge-learning.controller.js';
+import { KnowledgeLearningController } from '../../src/modules/roadmap-knowledge/knowledge-learning.controller.js';
 
 describe('KnowledgeLearningController legacy authoring', () => {
   it('retires new path creation while returning the standard API envelope', async () => {

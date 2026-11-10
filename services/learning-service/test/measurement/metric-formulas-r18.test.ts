@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { computeLearningMetrics } from '../../src/measurement/metrics.js';
+import { computeLearningMetrics } from '../../src/modules/measurement/metrics.js';
 import type {
   MeasurementRunManifest,
   MeasurementPopulationManifest,

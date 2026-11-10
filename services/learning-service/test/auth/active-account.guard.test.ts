@@ -3,16 +3,16 @@ import { GUARDS_METADATA, MODULE_METADATA } from '@nestjs/common/constants';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdminGuard, AuthGuard, RoleGuard } from '@lms/nestjs-common';
 import { logger } from '@lms/logger';
-import { ActiveAccountGuard, assertActiveLearningActor } from '../../src/auth/active-account.guard.js';
-import { AssessmentAttemptController, AssessmentAuthoringController, AssessmentQuizController, AdminAssessmentSupportController } from '../../src/assessment/assessment.controller.js';
-import { PracticeCoachController } from '../../src/coach/practice-coach.controller.js';
-import { FoundationController } from '../../src/foundation/foundation.controller.js';
-import { RetrievalDefinitionController } from '../../src/foundation/retrieval-definition.controller.js';
-import { DlqController } from '../../src/dlq/dlq.controller.js';
-import { DlqModule } from '../../src/dlq/dlq.module.js';
-import { PilotMetricsController } from '../../src/metrics/pilot-metrics.controller.js';
-import { MetricsModule } from '../../src/metrics/metrics.module.js';
-import { LearningController } from '../../src/learning/learning.controller.js';
+import { ActiveAccountGuard, assertActiveLearningActor } from '../../src/common/auth/active-account.guard.js';
+import { AssessmentAttemptController, AssessmentAuthoringController, AssessmentQuizController, AdminAssessmentSupportController } from '../../src/modules/assessment/assessment.controller.js';
+import { PracticeCoachController } from '../../src/modules/learning/practice-coach.controller.js';
+import { FoundationController } from '../../src/modules/roadmap-knowledge/foundation.controller.js';
+import { RetrievalDefinitionController } from '../../src/modules/roadmap-knowledge/retrieval-definition.controller.js';
+import { DlqController } from '../../src/infrastructure/recovery/dlq.controller.js';
+import { DlqModule } from '../../src/infrastructure/recovery/dlq.module.js';
+import { PilotMetricsController } from '../../src/modules/measurement/pilot-metrics.controller.js';
+import { MetricsModule } from '../../src/modules/measurement/metrics.module.js';
+import { LearningController } from '../../src/modules/learning/learning.controller.js';
 
 function makeContext(request: Record<string, unknown>): ExecutionContext {
   return {

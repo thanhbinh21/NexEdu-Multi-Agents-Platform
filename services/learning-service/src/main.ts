@@ -1,14 +1,14 @@
-import './lib/load-env.js';
+import './infrastructure/runtime/load-env.js';
 import 'reflect-metadata';
 import helmet from 'helmet';
 import { json as expressJson } from 'express';
 import { HttpAdapterHost, NestFactory } from '@nestjs/core';
 import { logger } from '@lms/logger';
-import { startKafkaConsumers, stopKafkaConsumers } from './lib/kafka-consumer.js';
-import { startDlqProcessor, stopDlqProcessor } from './lib/dlq-processor.js';
-import { startLearningOutboxWorker, stopLearningOutboxWorker } from './lib/outbox.js';
-import prisma from './lib/prisma.js';
+import { startKafkaConsumers, stopKafkaConsumers } from './infrastructure/messaging/kafka-consumer.js';
+import { startDlqProcessor, stopDlqProcessor } from './infrastructure/messaging/dlq-processor.js';
+import { startLearningOutboxWorker, stopLearningOutboxWorker } from './infrastructure/messaging/outbox.js';
 import { AppModule } from './app.module.js';
+import { PrismaService } from './prisma/prisma.service.js';
 import { LearningExceptionFilter } from './common/filters/learning-exception.filter.js';
 import { ResponseStatusInterceptor } from './common/http.js';
 
@@ -39,6 +39,7 @@ function boundedJson(limit: string, label: string) {
 
 async function bootstrap(): Promise<void> {
   const app = await NestFactory.create(AppModule, { logger: false, abortOnError: false });
+  const prisma = app.get(PrismaService);
 
   app.use('/api/my-roadmaps', boundedJson('512kb', 'My Roadmap JSON body exceeds 512 KB'));
   app.use('/api/roadmap-intelligence', boundedJson('128kb', 'Intelligence JSON body exceeds 128 KB'));
@@ -63,38 +64,68 @@ async function bootstrap(): Promise<void> {
   // workers are slow to initialize. Readiness remains responsible for reporting
   // dependencies that are not available yet.
   if (process.env.KAFKA_BROKER) {
-    startLearningOutboxWorker().catch(() => {
+    startLearningOutboxWorker(prisma).catch(() => {
       logger.error({ code: 'LEARNING_OUTBOX_START_FAILED' }, '[learning-service] Failed to start outbox worker');
     });
-    startKafkaConsumers().catch(() => {
+    startKafkaConsumers(prisma).catch(() => {
       logger.error({ code: 'LEARNING_KAFKA_CONSUMERS_START_FAILED' }, '[learning-service] Failed to start Kafka consumers');
     });
-    startDlqProcessor().catch(() => {
+    startDlqProcessor(prisma).catch(() => {
       logger.error({ code: 'LEARNING_DLQ_PROCESSOR_START_FAILED' }, '[learning-service] Failed to start DLQ processor');
     });
   } else {
     logger.warn('[learning-service] KAFKA_BROKER not set - skipping Kafka consumers');
   }
 
-  const gracefulShutdown = async (signal: string) => {
-    logger.info({ signal }, '[learning-service] Shutting down...');
-    await app.close();
-    await stopLearningOutboxWorker();
-    await stopKafkaConsumers();
-    await stopDlqProcessor();
-    await prisma.$disconnect();
-    process.exit(0);
+  let shutdownPromise: Promise<void> | null = null;
+  const gracefulShutdown = (signal: string): Promise<void> => {
+    if (shutdownPromise) return shutdownPromise;
+    shutdownPromise = (async () => {
+      logger.info({ signal }, '[learning-service] Shutting down...');
+      const forceExitTimer = setTimeout(() => process.exit(1), 10_000);
+      const failedSteps: string[] = [];
+      try {
+        await stopLearningOutboxWorker();
+      } catch {
+        failedSteps.push('OUTBOX_DRAIN_FAILED');
+      }
+      try {
+        await stopKafkaConsumers();
+      } catch {
+        failedSteps.push('KAFKA_DRAIN_FAILED');
+      }
+      try {
+        await stopDlqProcessor();
+      } catch {
+        failedSteps.push('DLQ_DRAIN_FAILED');
+      }
+      try {
+        // PrismaModule closes its owner pool after application workers and HTTP have drained.
+        await app.close();
+      } catch {
+        failedSteps.push('NEST_APP_CLOSE_FAILED');
+      }
+      clearTimeout(forceExitTimer);
+      if (failedSteps.length) {
+        logger.error({ code: 'LEARNING_SHUTDOWN_FAILED', failedSteps }, '[learning-service] Shutdown failed');
+        process.exit(1);
+        return;
+      }
+      logger.info('[learning-service] Service closed');
+      process.exit(0);
+    })();
+    return shutdownPromise;
   };
 
-  process.on('SIGTERM', () => {
+  process.once('SIGTERM', () => {
     void gracefulShutdown('SIGTERM');
   });
-  process.on('SIGINT', () => {
+  process.once('SIGINT', () => {
     void gracefulShutdown('SIGINT');
   });
 }
 
-void bootstrap().catch((err) => {
-  process.stderr.write(`${JSON.stringify({ code: 'LEARNING_STARTUP_FAILED', phase: startupPhase, errorType: err instanceof Error ? err.name : 'unknown' })}\n`);
+void bootstrap().catch(() => {
+  process.stderr.write(`${JSON.stringify({ errorCode: 'LEARNING_STARTUP_FAILED', phase: startupPhase })}\n`);
   process.exit(1);
 });

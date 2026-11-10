@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { ServiceUnavailableException } from '@nestjs/common';
-import { LearningController } from '../../src/learning/learning.controller.js';
+import { LearningController } from '../../src/modules/learning/learning.controller.js';
 
 const authClientMock = vi.hoisted(() => ({
   checkCreatorMutationEligibility: vi.fn(),
@@ -23,10 +23,10 @@ const outboxMock = vi.hoisted(() => ({
   enqueueQaAnswerCreatedOutbox: vi.fn(),
 }));
 
-vi.mock('../../src/lib/course-client.js', () => courseClientMock);
-vi.mock('../../src/lib/auth-client.js', () => authClientMock);
-vi.mock('../../src/lib/payment-client.js', () => paymentClientMock);
-vi.mock('../../src/lib/outbox.js', () => outboxMock);
+vi.mock('../../src/infrastructure/clients/course-client.js', () => courseClientMock);
+vi.mock('../../src/infrastructure/clients/auth-client.js', () => authClientMock);
+vi.mock('../../src/infrastructure/clients/payment-client.js', () => paymentClientMock);
+vi.mock('../../src/infrastructure/messaging/outbox.js', () => outboxMock);
 
 describe('LearningController Certificate & Invariant Evaluation (TDD / ARC-115)', () => {
   let controller: LearningController;

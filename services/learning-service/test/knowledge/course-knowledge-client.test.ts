@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ServiceUnavailableException } from '@nestjs/common';
-import { getKnowledgeGraphSnapshot } from '../../src/knowledge/course-knowledge-client.js';
+import { getKnowledgeGraphSnapshot } from '../../src/modules/roadmap-knowledge/course-knowledge-client.js';
 
 const source = { id: 'src.docs', title: 'Official docs', organization: 'Example', url: 'https://example.test/docs', version: 'current', accessedAt: '2026-10-09', useBasis: 'link-only' };
 const snapshot = {

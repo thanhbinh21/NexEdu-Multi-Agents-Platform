@@ -1,16 +1,21 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { hashEvidence } from '@lms/nestjs-common';
 import { AdminService } from '../../src/admin/admin.service';
+import { SupportService } from '../../src/support/support.service';
 
 const auditMock = vi.hoisted(() => ({ writeAuditLog: vi.fn(), deleteSession: vi.fn() }));
 vi.mock('../../src/lib/audit', () => auditMock);
 vi.mock('../../src/lib/redis', () => ({ deleteSession: auditMock.deleteSession }));
 
+function adminService(prisma: any) {
+  return new AdminService(prisma, new SupportService(prisma));
+}
+
 describe('AdminService Creator role policy', () => {
   const prisma = {
     user: { findUnique: vi.fn(), update: vi.fn() },
   };
-  const service = new AdminService(prisma as any);
+  const service = adminService(prisma as any);
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -75,7 +80,7 @@ describe('AdminService password reset session revocation', () => {
   const prisma = {
     $transaction: vi.fn(async (callback: (transaction: typeof tx) => unknown) => callback(tx)),
   };
-  const service = new AdminService(prisma as any);
+  const service = adminService(prisma as any);
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -162,7 +167,7 @@ describe('AdminService Creator credential lifecycle', () => {
     creatorCredential: { findUnique: vi.fn() },
     $transaction: vi.fn(async (callback: (transaction: typeof tx) => unknown) => callback(tx)),
   };
-  const service = new AdminService(prisma as any);
+  const service = adminService(prisma as any);
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -305,7 +310,7 @@ describe('AdminService account status lifecycle', () => {
     user: { findUnique: vi.fn() },
     $transaction: vi.fn(async (callback: (transaction: typeof tx) => unknown) => callback(tx)),
   };
-  const service = new AdminService(prisma as any);
+  const service = adminService(prisma as any);
 
   beforeEach(() => {
     vi.clearAllMocks();

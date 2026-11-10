@@ -1,4 +1,4 @@
-import '../lib/load-env.js';
+import '../infrastructure/runtime/load-env.js';
 import { PrismaClient } from '../generated/prisma/index.js';
 
 const prisma = new PrismaClient();

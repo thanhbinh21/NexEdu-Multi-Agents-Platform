@@ -2,9 +2,9 @@ import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { closeCache, getCacheClient, initCache } from '@lms/cache';
-import { RedisGeminiQuotaStore } from '../../src/learning-operator/gemini-quota-store.js';
+import { RedisGeminiQuotaStore } from '../../src/modules/agent-owner/gemini-quota-store.js';
 
-if (process.env.NEXEDU_RUN_REDIS_QUOTA_PROBE === 'true') await import('../../src/lib/load-env.js');
+if (process.env.NEXEDU_RUN_REDIS_QUOTA_PROBE === 'true') await import('../../src/infrastructure/runtime/load-env.js');
 
 const now = Date.parse('2026-10-23T06:59:58.000Z');
 const quota = {
@@ -83,10 +83,10 @@ describe('RedisGeminiQuotaStore', () => {
       `${base}:cooldown`,
     ];
     const childSource = `(async () => {
-      await import('./src/lib/load-env.js');
+      await import('./src/infrastructure/runtime/load-env.js');
       const { closeCache, getCacheClient, initCache } = await import('@lms/cache');
-      const { GeminiOperatorProvider } = await import('./src/learning-operator/gemini-operator-provider.js');
-      const { RedisGeminiQuotaStore } = await import('./src/learning-operator/gemini-quota-store.js');
+      const { GeminiOperatorProvider } = await import('./src/modules/agent-owner/gemini-operator-provider.js');
+      const { RedisGeminiQuotaStore } = await import('./src/modules/agent-owner/gemini-quota-store.js');
       const projectId = process.env.QUOTA_PROBE_PROJECT;
       const model = 'gemini-3.5-flash-lite';
       const fixedNow = Number(process.env.QUOTA_PROBE_NOW);

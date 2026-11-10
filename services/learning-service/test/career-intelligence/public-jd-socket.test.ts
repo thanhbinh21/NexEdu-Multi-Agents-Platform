@@ -25,7 +25,7 @@ vi.mock('node:https', async importOriginal => {
   } };
 });
 
-import { importPublicJdUrl } from '../../src/career-intelligence/public-jd-import.js';
+import { importPublicJdUrl } from '../../src/modules/roadmap-knowledge/public-jd-import.js';
 
 describe.runIf(process.env.CAREER_URL_NETWORK_TEST === 'true')('public JD real TLS connection', () => {
   it('connects the real authorized socket to the first validated address with no second DNS resolution', async () => {

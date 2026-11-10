@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HttpException } from '@nestjs/common';
-import { logger } from '@lms/logger';
+import { logger, safeLogTraceId } from '@lms/logger';
 import { ApiExceptionFilter } from '../../src/filters/api-exception.filter';
 import { LoggingMiddleware } from '../../src/middleware/logging.middleware';
 import {
@@ -10,15 +10,26 @@ import {
 } from '../../src/http/headers';
 
 describe('HTTP exception headers and proof privacy', () => {
-  it('omits query proofs from normal incoming-request logs', () => {
+  it('logs only allowlisted request metadata and drops an untrusted trace header', () => {
     const log = vi.spyOn(logger, 'info').mockImplementation(() => undefined);
     const next = vi.fn();
     try {
-      new LoggingMiddleware().use({ headers: {}, method: 'GET', url: '/google/callback?code=private-proof' } as any, {} as any, next);
-      expect(log.mock.calls[0][0]).toMatchObject({ url: '/google/callback' });
-      expect(JSON.stringify(log.mock.calls)).not.toContain('private-proof');
+      new LoggingMiddleware().use({
+        headers: { 'x-trace-id': 'eyJhbGciOiJIUzI1NiJ9.private-token.signature' },
+        method: 'GET',
+        url: '/google/callback/private-token?code=private-proof',
+      } as any, {} as any, next);
+      expect(log.mock.calls[0][0]).toEqual({ event: 'http.request.received', method: 'GET' });
+      expect(JSON.stringify(log.mock.calls)).not.toMatch(/private-token|private-proof|google\/callback/);
       expect(next).toHaveBeenCalledOnce();
     } finally { log.mockRestore(); }
+  });
+
+  it('allows only UUID trace IDs in log metadata', () => {
+    const traceId = '5cbf5ac7-3f07-4bcc-94bf-64cc147b4f3c';
+    expect(safeLogTraceId(traceId)).toBe(traceId);
+    expect(safeLogTraceId('private-token.signature')).toBeUndefined();
+    expect(safeLogTraceId('x'.repeat(256))).toBeUndefined();
   });
 
   it('sets Retry-After for owner throttling without changing its response envelope', () => {
@@ -38,9 +49,27 @@ describe('HTTP exception headers and proof privacy', () => {
     try {
       new ApiExceptionFilter().catch(new Error('Unavailable'), host);
       expect(log.mock.calls[0][0]).toMatchObject({ statusCode: 500, method: 'GET' });
+      expect(log.mock.calls[0][0]).toMatchObject({ errorCode: 'REQUEST_FAILED' });
       expect(JSON.stringify(log.mock.calls)).not.toContain('private-proof');
     } finally { log.mockRestore(); }
   });
+});
+
+it('replaces malformed error envelopes before returning them to the caller', () => {
+  const response: any = { status: vi.fn(() => response), json: vi.fn() };
+  const host: any = { switchToHttp: () => ({ getResponse: () => response,
+    getRequest: () => ({ headers: {}, url: '/payment', method: 'POST' }) }) };
+  const body = { success: false, code: 400, message: 'provider token private-token', data: { token: 'private-token' } };
+
+  new ApiExceptionFilter().catch(new HttpException(body, 400), host);
+
+  expect(response.json).toHaveBeenCalledWith(expect.objectContaining({
+    success: false,
+    code: 400,
+    data: null,
+    trace_id: '',
+  }));
+  expect(JSON.stringify(response.json.mock.calls)).not.toContain('private-token');
 });
 
 function makeJwt(payload: Record<string, unknown>): string {

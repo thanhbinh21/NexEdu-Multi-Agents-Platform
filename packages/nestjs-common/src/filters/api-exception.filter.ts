@@ -5,7 +5,26 @@ import {
   HttpException,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
-import { logger } from '@lms/logger';
+import { logger, safeLogTraceId } from '@lms/logger';
+import type { ApiResponse } from '@lms/types';
+import { readHeaderValue } from '../http/headers';
+
+export function isApiErrorResponse(value: unknown, statusCode: number): value is ApiResponse<unknown> {
+  return typeof value === 'object'
+    && value !== null
+    && 'success' in value && value.success === false
+    && 'code' in value && value.code === statusCode
+    && 'message' in value && typeof value.message === 'string'
+    && 'data' in value
+    && 'trace_id' in value && typeof value.trace_id === 'string';
+}
+
+export function safeHttpExceptionMessage(statusCode: number): string {
+  if (statusCode === 401) return 'Vui lòng đăng nhập lại để tiếp tục.';
+  if (statusCode === 403) return 'Bạn không có quyền thực hiện thao tác này.';
+  if (statusCode === 404) return 'Không tìm thấy nội dung bạn yêu cầu.';
+  return 'Yêu cầu không thể xử lý. Hãy kiểm tra lại thông tin rồi thử lại.';
+}
 
 @Catch()
 export class ApiExceptionFilter implements ExceptionFilter {
@@ -13,11 +32,12 @@ export class ApiExceptionFilter implements ExceptionFilter {
     const ctx = host.switchToHttp();
     const response = ctx.getResponse<Response>();
     const request = ctx.getRequest<Request>();
-    const traceId = (request.headers['x-trace-id'] as string) || '';
+    const traceId = readHeaderValue(request.headers['x-trace-id']);
+    const logTraceId = safeLogTraceId(request.headers['x-trace-id']);
 
     const statusCode = exception instanceof HttpException ? exception.getStatus() : 500;
     if (statusCode >= 500) {
-      logger.error({ traceId, statusCode, method: request.method }, 'REQUEST_FAILED');
+      logger.error({ errorCode: 'REQUEST_FAILED', ...(logTraceId ? { traceId: logTraceId } : {}), statusCode, method: request.method }, 'REQUEST_FAILED');
       response.status(statusCode).json({ success: false, code: statusCode,
         message: 'Không thể hoàn tất yêu cầu lúc này. Vui lòng thử lại sau.', data: null, trace_id: traceId });
       return;
@@ -27,13 +47,10 @@ export class ApiExceptionFilter implements ExceptionFilter {
       const status = exception.getStatus();
       const exceptionResponse = exception.getResponse();
 
-      if (
-        typeof exceptionResponse === 'object'
-        && exceptionResponse !== null
-        && 'success' in exceptionResponse
-        && 'code' in exceptionResponse
-      ) {
-        const retryAfter = (exceptionResponse as { data?: { retryAfterSeconds?: unknown } }).data?.retryAfterSeconds;
+      if (isApiErrorResponse(exceptionResponse, status)) {
+        const retryAfter = typeof exceptionResponse.data === 'object' && exceptionResponse.data !== null
+          ? (exceptionResponse.data as { retryAfterSeconds?: unknown }).retryAfterSeconds
+          : undefined;
         if (status === 429 && typeof retryAfter === 'number' && Number.isFinite(retryAfter) && retryAfter > 0) {
           response.setHeader('Retry-After', String(Math.ceil(retryAfter)));
         }
@@ -44,10 +61,7 @@ export class ApiExceptionFilter implements ExceptionFilter {
       response.status(status).json({
         success: false,
         code: status,
-        message: status === 401 ? 'Vui lòng đăng nhập lại để tiếp tục.'
-          : status === 403 ? 'Bạn không có quyền thực hiện thao tác này.'
-          : status === 404 ? 'Không tìm thấy nội dung bạn yêu cầu.'
-          : 'Yêu cầu không thể xử lý. Hãy kiểm tra lại thông tin rồi thử lại.',
+        message: safeHttpExceptionMessage(status),
         data: null,
         trace_id: traceId,
       });

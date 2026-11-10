@@ -18,10 +18,6 @@ export function getGoalJourneyContextKey(journey: GoalJourneyDto | null | undefi
   ].join(':');
 }
 
-export function hasPinnedGoalPack(selection: { packVersionId?: string | null } | null | undefined): boolean {
-  return Boolean(selection?.packVersionId);
-}
-
 export function isSafeJourneyReturnPath(value: string | null | undefined): value is string {
   if (!value || value.includes('..') || value.includes('\\')) return false;
   return Boolean(value && (

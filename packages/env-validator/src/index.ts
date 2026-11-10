@@ -134,9 +134,8 @@ export function validateEnv<T extends z.ZodRawShape>(
   const parsed = mergedSchema.safeParse(process.env);
 
   if (!parsed.success) {
-    console.error('Xac thuc bien moi truong that bai:');
-    console.error(JSON.stringify(parsed.error.format(), null, 2));
-    throw new Error('Bien moi truong khong hop le. Kiem tra log phia tren.');
+    console.error(JSON.stringify({ errorCode: 'ENV_VALIDATION_FAILED' }));
+    throw new Error('ENV_VALIDATION_FAILED');
   }
 
   return parsed.data as z.infer<z.ZodObject<T>>;

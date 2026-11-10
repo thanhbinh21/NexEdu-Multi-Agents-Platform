@@ -2,14 +2,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { BadRequestException } from '@nestjs/common';
 import {
   CreatorResourceAccessService,
-} from '../../src/roadmap/creator-resource-access.service.js';
+} from '../../src/modules/roadmap-knowledge/creator-resource-access.service.js';
 import {
   CreatorResourceAccessController,
-} from '../../src/roadmap/creator-resource-access.controller.js';
-import { getCourseVersionResourceManifest } from '../../src/lib/course-client.js';
+} from '../../src/modules/roadmap-knowledge/creator-resource-access.controller.js';
+import { getCourseVersionResourceManifest } from '../../src/infrastructure/clients/course-client.js';
 import type { CourseVersionResourceManifest } from '@lms/types';
 
-vi.mock('../../src/lib/course-client.js', () => ({
+vi.mock('../../src/infrastructure/clients/course-client.js', () => ({
   getCourseVersionResourceManifest: vi.fn(),
 }));
 

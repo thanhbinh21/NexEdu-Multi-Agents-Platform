@@ -3,6 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
 import { AuthService } from '../../src/auth/auth.service';
 import { EmailVerificationService } from '../../src/auth/email-verification.service';
+import { AccountProfileService } from '../../src/auth/account-profile.service';
+import { AuthSessionService } from '../../src/auth/session.service';
+import { GoogleOAuthService } from '../../src/auth/google-oauth.service';
 
 const authMocks = vi.hoisted(() => ({
   compare: vi.fn(),
@@ -114,7 +117,14 @@ describe('AuthService containment policy', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     prisma = createPrismaMock();
-    service = new AuthService(prisma as any, new EmailVerificationService(prisma as any));
+    const sessions = new AuthSessionService(prisma as any);
+    service = new AuthService(
+      prisma as any,
+      new EmailVerificationService(prisma as any),
+      new AccountProfileService(prisma as any),
+      sessions,
+      new GoogleOAuthService(prisma as any, sessions),
+    );
     authMocks.compare.mockResolvedValue(true);
     authMocks.hash.mockResolvedValue('hashed-new-password');
     authMocks.generateTokenPair.mockReturnValue({ accessToken: 'access', refreshToken: 'refresh' });

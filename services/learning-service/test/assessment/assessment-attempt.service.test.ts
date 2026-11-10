@@ -2,13 +2,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const getCourseById = vi.fn();
 const getCourseVersionById = vi.fn();
-vi.mock('../../src/lib/course-client.js', () => ({
+vi.mock('../../src/infrastructure/clients/course-client.js', () => ({
   getCourseById,
   getCourseVersionById,
 }));
 vi.mock('@lms/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 
-const { AssessmentAttemptService } = await import('../../src/assessment/assessment-attempt.service.js');
+const { AssessmentAttemptService } = await import('../../src/modules/assessment/assessment-attempt.service.js');
 
 describe('AssessmentAttemptService', () => {
   let prisma: any;

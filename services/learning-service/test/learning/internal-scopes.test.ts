@@ -7,11 +7,11 @@ import {
   InternalAssessmentQuizController,
   InternalAssessmentVersionController,
   InternalGoalPackProducerController,
-} from '../../src/assessment/assessment.controller.js';
-import { RetrievalDefinitionController } from '../../src/foundation/retrieval-definition.controller.js';
-import { LearningController } from '../../src/learning/learning.controller.js';
-import { OperationsMetricsController } from '../../src/observability/operations-metrics.controller.js';
-import { AgentOwnerController } from '../../src/agent-owner/agent-owner.controller.js';
+} from '../../src/modules/assessment/assessment.controller.js';
+import { RetrievalDefinitionController } from '../../src/modules/roadmap-knowledge/retrieval-definition.controller.js';
+import { LearningController } from '../../src/modules/learning/learning.controller.js';
+import { OperationsMetricsController } from '../../src/infrastructure/observability/operations-metrics.controller.js';
+import { AgentOwnerController } from '../../src/modules/agent-owner/agent-owner.controller.js';
 
 const uncoveredInternalHandlers = [
   ['assessment version read', InternalAssessmentVersionController, 'getAssessmentVersion', 'learning:assessment:read'],

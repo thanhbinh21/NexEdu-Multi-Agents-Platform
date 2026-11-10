@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { OperatorBudgetService, type OperatorBudgetConfig } from '../../src/learning-operator/operator-budget.service.js';
+import { OperatorBudgetService, type OperatorBudgetConfig } from '../../src/modules/agent-owner/operator-budget.service.js';
 import { PrismaService } from '../../src/prisma/prisma.service.js';
-import { OperatorTaskService } from '../../src/learning-operator/operator-task.service.js';
+import { OperatorTaskService } from '../../src/modules/agent-owner/operator-task.service.js';
 import { technicalPolicy } from './fixtures.js';
 
 const ownerId = `operator-budget-${randomUUID()}`;

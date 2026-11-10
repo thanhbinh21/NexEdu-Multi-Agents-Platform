@@ -1,11 +1,11 @@
 import { PrismaClient as AuthPrisma } from '../../services/auth-service/src/generated/prisma/index.js';
-import { PrismaClient as CoursePrisma } from '../../services/course-service/src/generated/prisma/index.js';
+import { PrismaClient as CoursePrisma } from '../../services/catalog-service/src/generated/prisma/index.js';
 import { PrismaClient as LearningPrisma } from '../../services/learning-service/src/generated/prisma/index.js';
 import { PrismaClient as PaymentPrisma } from '../../services/payment-service/src/generated/prisma/index.js';
 import { PrismaClient as MediaPrisma } from '../../services/media-service/src/generated/prisma/index.js';
 import { PrismaClient as NotificationPrisma } from '../../services/notification-service/src/generated/prisma/index.js';
-import { CourseVersionService } from '../../services/course-service/src/course/course-version.service.js';
-import { GoalPackController } from '../../services/course-service/src/goal-pack/goal-pack.controller.js';
+import { CourseVersionService } from '../../services/catalog-service/src/course/course-version.service.js';
+import { GoalPackController } from '../../services/catalog-service/src/goal-pack/goal-pack.controller.js';
 import crypto from 'node:crypto';
 import { CANONICAL_COURSES, type CatalogCourse } from './catalog.js';
 import { buildCanonicalCompletionAssessmentItems, buildCanonicalOutcomeMappings, selectCourseCompletionAssessmentVersion } from './canonical-course-mapping.js';

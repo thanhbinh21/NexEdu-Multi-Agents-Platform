@@ -10,10 +10,10 @@ const kafkaConsumerMock = vi.hoisted(() => ({
   InvalidPaymentOrderRefundedEventError: class InvalidPaymentOrderRefundedEventError extends Error {},
 }));
 
-vi.mock('../../src/lib/outbox.js', () => outboxMock);
-vi.mock('../../src/lib/kafka-consumer.js', () => kafkaConsumerMock);
+vi.mock('../../src/infrastructure/messaging/outbox.js', () => outboxMock);
+vi.mock('../../src/infrastructure/messaging/kafka-consumer.js', () => kafkaConsumerMock);
 
-const { DlqController } = await import('../../src/dlq/dlq.controller.js');
+const { DlqController } = await import('../../src/infrastructure/recovery/dlq.controller.js');
 
 function request() {
   return {
@@ -163,7 +163,7 @@ describe('Learning DLQ owner replay', () => {
       trace_id: 'trace-owner-replay',
       data: { result: 'PATH_ENTITLEMENT_GRANTED', verification: { verified: true } },
     });
-    expect(kafkaConsumerMock.handleCreatorPathOrderCompletedEvent).toHaveBeenCalledWith(expect.objectContaining({
+    expect(kafkaConsumerMock.handleCreatorPathOrderCompletedEvent).toHaveBeenCalledWith(prisma, expect.objectContaining({
       data: pathEvent.payload.data,
       trace_id: 'trace-creator-path-replay',
     }));
@@ -225,6 +225,7 @@ describe('Learning DLQ owner replay', () => {
       message: 'Đã đưa sự kiện trở lại hàng đợi xử lý.',
       trace_id: 'trace-owner-replay',
     });
+    expect(outboxMock.requeueLearningOutbox).toHaveBeenCalledWith(prisma, 'outbox-1', 'admin-1', 'Đã xác minh nguyên nhân và điều kiện xử lý.');
   });
 
   it('does not expose internal outbox errors when requeue fails', async () => {

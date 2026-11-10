@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const getCourseVersionById = vi.fn();
-vi.mock('../../src/lib/course-client.js', () => ({ getCourseVersionById }));
-vi.mock('../../src/lib/auth-client.js', () => ({ getUserDisplayName: vi.fn().mockResolvedValue('Nguyễn Văn A') }));
+vi.mock('../../src/infrastructure/clients/course-client.js', () => ({ getCourseVersionById }));
+vi.mock('../../src/infrastructure/clients/auth-client.js', () => ({ getUserDisplayName: vi.fn().mockResolvedValue('Nguyễn Văn A') }));
 vi.mock('@lms/logger', () => ({ logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn() } }));
 
-const { CompletionService } = await import('../../src/learning/completion.service.js');
+const { CompletionService } = await import('../../src/modules/learning/completion.service.js');
 
 function createPrismaMock() {
   const decisions: any[] = [];

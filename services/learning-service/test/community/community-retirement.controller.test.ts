@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Request, Response } from '../../src/common/http.js';
-import { CommunityController } from '../../src/community/community.controller.js';
+import { CommunityController } from '../../src/modules/community/community.controller.js';
 
 function response() {
   return {

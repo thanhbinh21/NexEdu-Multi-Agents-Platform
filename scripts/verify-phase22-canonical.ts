@@ -9,7 +9,8 @@ const courseUrl = (process.env.PHASE22_COURSE_SERVICE_URL || 'http://localhost:3
 const learningUrl = (process.env.PHASE22_LEARNING_SERVICE_URL || 'http://localhost:3006').replace(/\/$/, '');
 
 function localEnv(service: string, key: string): string | undefined {
-  const file = path.join(root, 'services', `${service}-service`, '.env');
+  const serviceDirectory = service === 'course' ? 'catalog-service' : `${service}-service`;
+  const file = path.join(root, 'services', serviceDirectory, '.env');
   if (!fs.existsSync(file)) return undefined;
   const line = fs.readFileSync(file, 'utf8').split(/\r?\n/).find((value) => value.trim().startsWith(`${key}=`));
   return line?.slice(line.indexOf('=') + 1).trim().replace(/^['"]|['"]$/g, '');

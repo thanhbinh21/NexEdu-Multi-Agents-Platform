@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { operatorDecisionSchema } from '@lms/types';
 import { closeCache, getCacheClient, initCache } from '@lms/cache';
-import { GeminiOperatorProvider, getPacificDayString } from '../../src/learning-operator/gemini-operator-provider.js';
-import { compactOperatorCheckpoint, OPERATOR_SYSTEM_PROMPT } from '../../src/learning-operator/operator-provider.js';
-import { RedisGeminiQuotaStore } from '../../src/learning-operator/gemini-quota-store.js';
-import { loadOperatorPolicy, type OperatorPolicy } from '../../src/learning-operator/operator-policy.js';
+import { GeminiOperatorProvider, getPacificDayString } from '../../src/modules/agent-owner/gemini-operator-provider.js';
+import { compactOperatorCheckpoint, OPERATOR_SYSTEM_PROMPT } from '../../src/modules/agent-owner/operator-provider.js';
+import { RedisGeminiQuotaStore } from '../../src/modules/agent-owner/gemini-quota-store.js';
+import { loadOperatorPolicy, type OperatorPolicy } from '../../src/modules/agent-owner/operator-policy.js';
 
 const policy = {
   providerEnabled: true,
@@ -345,7 +345,7 @@ describe('GeminiOperatorProvider', () => {
     it.skipIf(process.env.RUN_OPERATOR_GEMINI_LIVE_FAILOVER_TEST !== 'true')(
       'fails over from an injected pre-inference primary error to the approved live backup with revision context within 15 seconds',
       async () => {
-        await import('../../src/lib/load-env.js');
+        await import('../../src/infrastructure/runtime/load-env.js');
         const approvedPolicy = loadOperatorPolicy();
         const route = approvedPolicy.geminiRoute;
         const redisUrl = process.env.CACHE_REDIS_URL;

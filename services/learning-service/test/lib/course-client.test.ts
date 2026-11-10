@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ServiceUnavailableException } from '@nestjs/common';
-import { getCatalogSelectionSnapshot, getCreatorResourceManifest, getCourseById, getCourseCurriculum, getCourseVersionById, getGoalPackVersionLifecycle, getLessonCompanionContext } from '../../src/lib/course-client.js';
+import { getCatalogSelectionSnapshot, getCreatorResourceManifest, getCourseById, getCourseCurriculum, getCourseVersionById, getGoalPackVersionLifecycle, getLessonCompanionContext } from '../../src/infrastructure/clients/course-client.js';
 
 function response(status: number, data?: unknown) {
   return new Response(JSON.stringify({ success: status < 400, code: status, message: 'test response', data, trace_id: 'trace-course-test' }), {

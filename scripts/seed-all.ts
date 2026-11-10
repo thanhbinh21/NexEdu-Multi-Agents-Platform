@@ -16,7 +16,7 @@
  *   9. Tạo Thông báo (Notifications)
  */
 
-import { PrismaClient as CoursePrisma } from '../services/course-service/src/generated/prisma/index.js';
+import { PrismaClient as CoursePrisma } from '../services/catalog-service/src/generated/prisma/index.js';
 import { PrismaClient as AuthPrisma } from '../services/auth-service/src/generated/prisma/index.js';
 import { PrismaClient as PaymentPrisma } from '../services/payment-service/src/generated/prisma/index.js';
 import { PrismaClient as NotificationPrisma } from '../services/notification-service/src/generated/prisma/index.js';
@@ -26,7 +26,7 @@ import {
   buildAutoContextTranscriptId,
   computeContentHash,
   computeVideoHash,
-} from '../services/course-service/src/lib/transcript-context';
+} from '../services/catalog-service/src/lib/transcript-context';
 import bcrypt from 'bcryptjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -251,7 +251,7 @@ async function clearOldData() {
     await authPrisma.user.deleteMany();
 
     // 7. Redis
-    const redisUrl = readEnvVarFromFile(path.join(projectRoot, 'services/course-service/.env'), 'CACHE_REDIS_URL') || process.env.CACHE_REDIS_URL;
+    const redisUrl = readEnvVarFromFile(path.join(projectRoot, 'services/catalog-service/.env'), 'CACHE_REDIS_URL') || process.env.CACHE_REDIS_URL;
     if (redisUrl) {
       const redis = await connectRedis(redisUrl);
       await redis.flushAll();
@@ -1766,7 +1766,7 @@ async function connectRedis(redisUrl: string): Promise<RedisClientType> {
 }
 
 async function warmCourseDiscoveryReadModel() {
-  const redisUrl = readEnvVarFromFile(path.join(projectRoot, 'services/course-service/.env'), 'CACHE_REDIS_URL') || process.env.CACHE_REDIS_URL;
+  const redisUrl = readEnvVarFromFile(path.join(projectRoot, 'services/catalog-service/.env'), 'CACHE_REDIS_URL') || process.env.CACHE_REDIS_URL;
   if (!redisUrl) {
     console.log('Bo qua warmup Redis course read model vi chua co CACHE_REDIS_URL.');
     return;

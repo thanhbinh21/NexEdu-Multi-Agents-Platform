@@ -3,12 +3,12 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
-import { PrismaClient } from '../../services/course-service/src/generated/prisma/index.js';
-import { createCoursePrismaAdapter } from '../../services/course-service/src/lib/prisma-adapter.js';
-import { javaBackendPack, javaBackendUnits } from '../../services/course-service/src/scripts/data/java-backend-foundation.js';
-import { learningPathCatalogInputSchema, validateCatalogInput } from '../../services/course-service/src/catalog/learning-path-catalog.validation.js';
-import { learningPathManifests, resolveManifestReferences } from '../../services/course-service/src/scripts/data/learning-path-manifests.js';
-import { DRY_RUN_FOUNDATION_VERSION_ID, findJavaFoundationDraft, mergePublishedVersionCheckpoints } from '../../services/course-service/src/scripts/data/pre-m6-learning-path-population.js';
+import { PrismaClient } from '../../services/catalog-service/src/generated/prisma/index.js';
+import { createCoursePrismaAdapter } from '../../services/catalog-service/src/lib/prisma-adapter.js';
+import { javaBackendPack, javaBackendUnits } from '../../services/catalog-service/src/scripts/data/java-backend-foundation.js';
+import { learningPathCatalogInputSchema, validateCatalogInput } from '../../services/catalog-service/src/catalog/learning-path-catalog.validation.js';
+import { learningPathManifests, resolveManifestReferences } from '../../services/catalog-service/src/scripts/data/learning-path-manifests.js';
+import { DRY_RUN_FOUNDATION_VERSION_ID, findJavaFoundationDraft, mergePublishedVersionCheckpoints } from '../../services/catalog-service/src/scripts/data/pre-m6-learning-path-population.js';
 
 const require = createRequire(import.meta.url);
 const { loadDevelopmentIdentityEnv, resolveDevelopmentIdentities, createDevelopmentSession } = require('../lib/development-identities.cjs');
