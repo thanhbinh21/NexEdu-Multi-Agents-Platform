@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const auth = vi.hoisted(() => ({ checkCreatorMutationEligibility: vi.fn() }));
 const authoring = vi.hoisted(() => ({ withCourseDraftLock: vi.fn() }));
-vi.mock('../../src/lib/auth-client.js', () => auth);
+vi.mock('../../src/infrastructure/clients/auth-client.js', () => auth);
 vi.mock('../../src/modules/curriculum/application/course-authoring-command.js', () => authoring);
 
 import { ConflictException } from '@nestjs/common';

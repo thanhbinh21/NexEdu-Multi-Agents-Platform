@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { checkCreatorMutationEligibility, checkCurrentAccountAccess, fetchCreatorEligibility, fetchPublicCreators } from '../../src/lib/auth-client.js';
+import { checkCreatorMutationEligibility, checkCurrentAccountAccess, fetchCreatorEligibility, fetchPublicCreators } from '../../src/infrastructure/clients/auth-client.js';
 
 function authResponse(body: unknown, status = 200) {
   return { ok: status >= 200 && status < 300, status, json: async () => body };

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('../../src/lib/auth-client.js', () => ({
+vi.mock('../../src/infrastructure/clients/auth-client.js', () => ({
   checkCreatorMutationEligibility: vi.fn(async () => ({ allowed: true, statusCode: 200 })),
   fetchPublicCreators: vi.fn(async () => ({ available: true, creatorIds: [] })),
 }));
@@ -18,10 +18,10 @@ vi.mock('@lms/cache', () => ({
   cacheInvalidatePattern: cacheMocks.cacheInvalidatePattern,
 }));
 
-vi.mock('../../src/lib/media-client.js', () => ({ fetchInternalMediaReadiness: mediaMocks.fetchInternalMediaReadiness }));
+vi.mock('../../src/infrastructure/clients/media-client.js', () => ({ fetchInternalMediaReadiness: mediaMocks.fetchInternalMediaReadiness }));
 
 const { CourseController } = await import('../../src/modules/course/course.controller.js');
-const { AdminController } = await import('../../src/admin/admin.controller.js');
+const { AdminController } = await import('../../src/modules/admin/admin.controller.js');
 const { CreatorReviewService } = await import('../../src/modules/course/application/creator-review.service.js');
 
 function responseRecorder() {

@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 
-vi.mock('../../src/lib/learning-client.js', () => ({
+vi.mock('../../src/infrastructure/clients/learning-client.js', () => ({
   fetchGoalPackProducerPreflight: vi.fn(),
 }));
 
-import { fetchGoalPackProducerPreflight } from '../../src/lib/learning-client.js';
+import { fetchGoalPackProducerPreflight } from '../../src/infrastructure/clients/learning-client.js';
 import { GoalPackController } from '../../src/goal-pack/goal-pack.controller.js';
 
 function response() {

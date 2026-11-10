@@ -6,12 +6,12 @@ import { getFoundationCoverage, gradeFoundationPracticeAnswer, type ApiResponse,
 import type { Prisma } from '../generated/prisma/index.js';
 import type { Request, Response } from '../common/http.js';
 import { AuthGuard, canonicalRole, internalHeaders, RoleGuard, Roles } from '@lms/nestjs-common';
-import { PrismaService } from '../prisma/prisma.service.js';
+import { PrismaService } from '../infrastructure/database/prisma.service.js';
 import { fetchWithTimeout } from '../lib/http.js';
 import { handlePrismaError } from '../lib/prisma-errors.js';
-import { checkCreatorMutationEligibility, fetchInternalUsersBatch } from '../lib/auth-client.js';
+import { checkCreatorMutationEligibility, fetchInternalUsersBatch } from '../infrastructure/clients/auth-client.js';
 import { ActiveAccountGuard } from '../auth/active-account.guard.js';
-import { fetchGoalPackProducerPreflight, type GoalPackProducerPreflightInput } from '../lib/learning-client.js';
+import { fetchGoalPackProducerPreflight, type GoalPackProducerPreflightInput } from '../infrastructure/clients/learning-client.js';
 import { bindCreatorContributionMetadata, creatorContributionDraftMetadataSchema, parseCreatorContributionMetadata, type ContributionAuthorSnapshot } from './contribution-metadata.js';
 import { assertAdminCreatorMaintenanceAllowed } from './contribution-maintenance.js';
 import { contributionContentIssue, contributionRelationIssue, contributionReviewIssue } from './contribution-publication.js';

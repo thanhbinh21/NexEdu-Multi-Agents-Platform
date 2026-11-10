@@ -3,7 +3,7 @@ import { Controller, Delete, Get, Patch, Post, Req, Res, UseGuards } from '@nest
 import { z } from 'zod';
 import type { ApiResponse } from '@lms/types';
 import type { Response, Request } from '../../common/http.js';
-import { PrismaService } from '../../prisma/prisma.service.js';
+import { PrismaService } from '../../infrastructure/database/prisma.service.js';
 import { handlePrismaError } from '../../lib/prisma-errors.js';
 import { cacheGet, cacheInvalidate, cacheInvalidatePattern } from '@lms/cache';
 import { writeAuditLog } from '../../lib/audit.js';

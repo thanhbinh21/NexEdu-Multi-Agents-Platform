@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import '../lib/load-env.js';
 import { PrismaClient } from '../generated/prisma/index.js';
-import { PrismaService } from '../prisma/prisma.service.js';
+import { PrismaService } from '../infrastructure/database/prisma.service.js';
 import { CourseVersionService } from '../modules/course/application/course-version.service.js';
 
 const prisma = new PrismaClient();

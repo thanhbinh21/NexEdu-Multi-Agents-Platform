@@ -1,11 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
-vi.mock('../../src/lib/auth-client.js', () => ({
+vi.mock('../../src/infrastructure/clients/auth-client.js', () => ({
   checkCreatorMutationEligibility: vi.fn(async () => ({ allowed: true })),
   fetchCreatorEligibility: vi.fn(),
   fetchInternalUsersBatch: vi.fn(async () => ({})),
 }));
 import { GoalPackController } from '../../src/goal-pack/goal-pack.controller.js';
-import { checkCreatorMutationEligibility, fetchInternalUsersBatch } from '../../src/lib/auth-client.js';
+import { checkCreatorMutationEligibility, fetchInternalUsersBatch } from '../../src/infrastructure/clients/auth-client.js';
 
 function response() {
   const result: any = { statusCode: 0, body: null };

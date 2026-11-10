@@ -3,11 +3,11 @@ import { Controller, Delete, Post, Put, Req, Res, UseGuards } from '@nestjs/comm
 import type { Request, Response } from '../../../common/http.js';
 import { z } from 'zod';
 import type { ApiResponse } from '@lms/types';
-import { PrismaService } from '../../../prisma/prisma.service.js';
+import { PrismaService } from '../../../infrastructure/database/prisma.service.js';
 import { handlePrismaError } from '../../../lib/prisma-errors.js';
 import { AuthGuard, RoleGuard, Roles } from '@lms/nestjs-common';
 import { ActiveAccountGuard } from '../../../auth/active-account.guard.js';
-import { checkCreatorMutationEligibility } from '../../../lib/auth-client.js';
+import { checkCreatorMutationEligibility } from '../../../infrastructure/clients/auth-client.js';
 import { ChapterService } from '../application/chapter.service.js';
 
 const createChapterSchema = z.object({

@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 
-vi.mock('../../src/lib/auth-client.js', () => ({
+vi.mock('../../src/infrastructure/clients/auth-client.js', () => ({
   checkCreatorMutationEligibility: vi.fn(async () => ({ allowed: true })),
   fetchCreatorEligibility: vi.fn(async () => ({ eligible: true, role: 'CREATOR', applicationStatus: 'approved', applicationId: 'application-1' })),
 }));
-vi.mock('../../src/lib/learning-client.js', () => ({
+vi.mock('../../src/infrastructure/clients/learning-client.js', () => ({
   fetchGoalPackProducerPreflight: vi.fn(async () => ({ available: true, status: 'READY', blockers: [], resolved: { objective: [], practical: [], retrieval: [] } })),
 }));
 

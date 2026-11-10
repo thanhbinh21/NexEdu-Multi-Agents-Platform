@@ -1,8 +1,8 @@
 import crypto from 'node:crypto';
 import { BadRequestException, ForbiddenException, HttpException, Injectable, NotFoundException } from '@nestjs/common';
 import { CreatorContentDocumentSchema, type ApiResponse } from '@lms/types';
-import { PrismaService } from '../../../prisma/prisma.service.js';
-import { checkCreatorMutationEligibility } from '../../../lib/auth-client.js';
+import { PrismaService } from '../../../infrastructure/database/prisma.service.js';
+import { checkCreatorMutationEligibility } from '../../../infrastructure/clients/auth-client.js';
 import { hasUsableLessonContent } from '../../curriculum/domain/course-version.validator.js';
 import { CourseVersionService } from './course-version.service.js';
 import { CreatorReviewService } from './creator-review.service.js';

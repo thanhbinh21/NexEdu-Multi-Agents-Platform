@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-vi.mock('../../src/lib/auth-client.js', () => ({ checkCreatorMutationEligibility: vi.fn() }));
-import { checkCreatorMutationEligibility } from '../../src/lib/auth-client.js';
+vi.mock('../../src/infrastructure/clients/auth-client.js', () => ({ checkCreatorMutationEligibility: vi.fn() }));
+import { checkCreatorMutationEligibility } from '../../src/infrastructure/clients/auth-client.js';
 import { DraftAssistanceController } from '../../src/modules/creator-assistance/draft-assistance/draft-assistance.controller.js';
 
 function response() {

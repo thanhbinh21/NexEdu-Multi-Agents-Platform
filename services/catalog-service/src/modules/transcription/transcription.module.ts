@@ -1,6 +1,6 @@
 import { Module } from '@nestjs/common';
 import { AuthGuard, RoleGuard } from '@lms/nestjs-common';
-import { PrismaModule } from '../../prisma/prisma.module.js';
+import { PrismaModule } from '../../infrastructure/database/prisma.module.js';
 import { ActiveAccountGuard } from '../../auth/active-account.guard.js';
 import { TranscriptionController } from './transcription.controller.js';
 import { TranscriptionService } from './transcription.service.js';

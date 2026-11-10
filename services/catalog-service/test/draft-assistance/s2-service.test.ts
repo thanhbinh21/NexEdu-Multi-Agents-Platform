@@ -1,9 +1,9 @@
 import crypto from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { PrismaService } from '../../src/prisma/prisma.service.js';
+import { PrismaService } from '../../src/infrastructure/database/prisma.service.js';
 
 const aiClient = vi.hoisted(() => ({ getCapabilityProfile: vi.fn(), getCapabilityRequest: vi.fn() }));
-vi.mock('../../src/lib/ai-client.js', () => ({ aiProviderClient: aiClient }));
+vi.mock('../../src/infrastructure/clients/ai-client.js', () => ({ aiProviderClient: aiClient }));
 
 import { DraftAssistanceError, DraftAssistanceService } from '../../src/modules/creator-assistance/draft-assistance/draft-assistance.service.js';
 import { sourceBundleHash, sourceIdForReference, type DraftAssistanceFields } from '../../src/modules/creator-assistance/draft-assistance/draft-assistance.schema.js';

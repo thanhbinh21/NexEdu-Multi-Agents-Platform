@@ -5,9 +5,9 @@ import {
   sanitizeArticlePreview,
 } from '../../src/modules/editorial-mapping/application/creator-resource-resolver.js';
 import { CreatorResourceController } from '../../src/modules/editorial-mapping/api/creator-resource.controller.js';
-import { checkCreatorMutationEligibility } from '../../src/lib/auth-client.js';
+import { checkCreatorMutationEligibility } from '../../src/infrastructure/clients/auth-client.js';
 
-vi.mock('../../src/lib/auth-client.js', () => ({
+vi.mock('../../src/infrastructure/clients/auth-client.js', () => ({
   checkCreatorMutationEligibility: vi.fn(),
   fetchPublicCreators: vi.fn(async () => ({ available: true, creatorIds: [] })),
 }));

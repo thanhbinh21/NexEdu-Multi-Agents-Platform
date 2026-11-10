@@ -4,7 +4,7 @@ import { validateRequiresDag, type ApiResponse, type SkillAssociationInput } fro
 import type { Request, Response } from '../common/http.js';
 import { AuthGuard, InternalGuard, RoleGuard, Roles } from '@lms/nestjs-common';
 import { ActiveAccountGuard } from '../auth/active-account.guard.js';
-import { PrismaService } from '../prisma/prisma.service.js';
+import { PrismaService } from '../infrastructure/database/prisma.service.js';
 
 const GOALS = ['FOUNDATION', 'INTERVIEW', 'TECHNOLOGY_UPDATE'] as const;
 const pathItemSchema = z.object({

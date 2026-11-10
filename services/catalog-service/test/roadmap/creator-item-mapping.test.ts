@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { creatorResourceId, creatorSourceId } from '@lms/types';
 
-vi.mock('../../src/lib/auth-client.js', () => ({
+vi.mock('../../src/infrastructure/clients/auth-client.js', () => ({
   checkCreatorMutationEligibility: vi.fn(async () => ({ allowed: true, statusCode: 200 })),
   fetchPublicCreators: vi.fn(async () => ({ available: true, creatorIds: [] })),
 }));

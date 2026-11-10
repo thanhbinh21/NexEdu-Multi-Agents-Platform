@@ -2,9 +2,9 @@ import { Injectable } from '@nestjs/common';
 import type { ApiResponse } from '@lms/types';
 import { parseCreatorContentDocument } from '@lms/types';
 import { logger } from '@lms/logger';
-import { PrismaService } from '../../../prisma/prisma.service.js';
+import { PrismaService } from '../../../infrastructure/database/prisma.service.js';
 import { CreatorContentSnapshotSchema } from '../../curriculum/domain/course-version.validator.js';
-import { checkCreatorMutationEligibility } from '../../../lib/auth-client.js';
+import { checkCreatorMutationEligibility } from '../../../infrastructure/clients/auth-client.js';
 import { CreatorResourceResolver, CreatorResourceResolverError } from '../../editorial-mapping/application/creator-resource-resolver.js';
 
 export type InternalCourseQueryResult<T = unknown> = {

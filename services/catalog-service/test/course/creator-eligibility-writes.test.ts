@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@lms/cache', () => ({ cacheInvalidate: vi.fn(), cacheInvalidatePattern: vi.fn() }));
-vi.mock('../../src/lib/auth-client.js', () => ({
+vi.mock('../../src/infrastructure/clients/auth-client.js', () => ({
   checkCreatorMutationEligibility: vi.fn(async () => ({ allowed: true })),
   fetchCreatorEligibility: vi.fn(async () => null),
   fetchInternalInstructors: vi.fn(async () => []),
@@ -10,7 +10,7 @@ vi.mock('../../src/lib/auth-client.js', () => ({
 
 const { CourseController } = await import('../../src/modules/course/course.controller.js');
 const { InstructorController } = await import('../../src/modules/instructor/instructor.controller.js');
-import { checkCreatorMutationEligibility } from '../../src/lib/auth-client.js';
+import { checkCreatorMutationEligibility } from '../../src/infrastructure/clients/auth-client.js';
 
 function response() {
   const res: any = { statusCode: 0, body: null };

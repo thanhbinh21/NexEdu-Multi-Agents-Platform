@@ -3,7 +3,7 @@ import { Controller, Get, Post, Patch, Req, Res, UseGuards } from '@nestjs/commo
 import type { Request, Response } from '../common/http.js';
 import type { ApiResponse } from '@lms/types';
 import { logger } from '@lms/logger';
-import { PrismaService } from '../prisma/prisma.service.js';
+import { PrismaService } from '../infrastructure/database/prisma.service.js';
 import { handlePrismaError } from '../lib/prisma-errors.js';
 import { AuthGuard, RoleGuard, Roles } from '@lms/nestjs-common';
 

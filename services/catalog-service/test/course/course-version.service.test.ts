@@ -6,8 +6,8 @@ const mocks = vi.hoisted(() => ({
   fetchInternalMediaReadiness: vi.fn(),
 }));
 
-vi.mock('../../src/lib/learning-client.js', () => ({ fetchInternalAssessmentVersion: mocks.fetchInternalAssessmentVersion }));
-vi.mock('../../src/lib/media-client.js', () => ({ fetchInternalMediaReadiness: mocks.fetchInternalMediaReadiness }));
+vi.mock('../../src/infrastructure/clients/learning-client.js', () => ({ fetchInternalAssessmentVersion: mocks.fetchInternalAssessmentVersion }));
+vi.mock('../../src/infrastructure/clients/media-client.js', () => ({ fetchInternalMediaReadiness: mocks.fetchInternalMediaReadiness }));
 
 const course = {
   id: 'course-1', title: 'Retry foundations', description: 'Short course', thumbnail: 'https://example.test/cover.png',

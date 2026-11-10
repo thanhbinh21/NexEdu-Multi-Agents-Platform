@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { fetchPublicCreators } = vi.hoisted(() => ({ fetchPublicCreators: vi.fn() }));
 
-vi.mock('../../src/lib/auth-client.js', () => ({ fetchPublicCreators }));
+vi.mock('../../src/infrastructure/clients/auth-client.js', () => ({ fetchPublicCreators }));
 
 import { LearningPathCatalogService } from '../../src/catalog/learning-path-catalog.service.js';
 

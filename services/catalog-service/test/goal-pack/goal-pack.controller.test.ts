@@ -1,15 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-vi.mock('../../src/lib/auth-client.js', () => ({
+vi.mock('../../src/infrastructure/clients/auth-client.js', () => ({
   checkCreatorMutationEligibility: vi.fn(async () => ({ allowed: true })),
   fetchCreatorEligibility: vi.fn(async () => ({ eligible: true, role: 'CREATOR', applicationStatus: 'approved', applicationId: 'application-1' })),
 }));
-vi.mock('../../src/lib/learning-client.js', () => ({
+vi.mock('../../src/infrastructure/clients/learning-client.js', () => ({
   fetchGoalPackProducerPreflight: vi.fn(async () => ({ available: true, status: 'READY', blockers: [], resolved: { objective: ['assessment-version-1'], practical: [], retrieval: [] } })),
 }));
 import { GoalPackController, hasPrerequisiteCycle, validateGoalPackOutcomeContract, validateGoalPackReadiness, validateStructuredRequirements } from '../../src/goal-pack/goal-pack.controller.js';
 import { creatorContributionContentHash } from '../../src/goal-pack/contribution-review.js';
-import { checkCreatorMutationEligibility, fetchCreatorEligibility } from '../../src/lib/auth-client.js';
-import { fetchGoalPackProducerPreflight } from '../../src/lib/learning-client.js';
+import { checkCreatorMutationEligibility, fetchCreatorEligibility } from '../../src/infrastructure/clients/auth-client.js';
+import { fetchGoalPackProducerPreflight } from '../../src/infrastructure/clients/learning-client.js';
 
 function response() {
   const result: any = { statusCode: 0, body: null };

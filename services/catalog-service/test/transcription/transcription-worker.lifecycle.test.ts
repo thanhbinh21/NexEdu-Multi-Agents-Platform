@@ -9,8 +9,8 @@ const mocks = vi.hoisted(() => ({
   withDraftLock: vi.fn(),
 }));
 
-vi.mock('../../src/lib/media-client.js', () => ({ fetchInternalMediaReadiness: mocks.fetchMedia }));
-vi.mock('../../src/lib/ai-transcription-client.js', () => ({
+vi.mock('../../src/infrastructure/clients/media-client.js', () => ({ fetchInternalMediaReadiness: mocks.fetchMedia }));
+vi.mock('../../src/infrastructure/clients/ai-transcription-client.js', () => ({
   AiTranscriptionClientError: class AiTranscriptionClientError extends Error { code = 'PROVIDER_ERROR'; },
   deleteAiTranscriptionProviderFile: vi.fn(),
   requestAiTranscription: mocks.requestTranscript,

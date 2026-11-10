@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { UnprocessableEntityException } from '@nestjs/common';
-import { checkCreatorMutationEligibility } from '../../src/lib/auth-client.js';
+import { checkCreatorMutationEligibility } from '../../src/infrastructure/clients/auth-client.js';
 
 vi.mock('@lms/cache', () => ({ cacheInvalidate: vi.fn(), cacheInvalidatePattern: vi.fn() }));
-vi.mock('../../src/lib/auth-client.js', () => ({
+vi.mock('../../src/infrastructure/clients/auth-client.js', () => ({
   checkCreatorMutationEligibility: vi.fn().mockResolvedValue({ allowed: true }),
   fetchPublicCreators: vi.fn().mockResolvedValue({ available: true, creatorIds: [] }),
 }));

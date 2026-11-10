@@ -6,7 +6,7 @@ const outboxMocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@lms/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
-vi.mock('../../src/lib/auth-client.js', () => ({ fetchInternalAdminIds: outboxMocks.fetchInternalAdminIds }));
+vi.mock('../../src/infrastructure/clients/auth-client.js', () => ({ fetchInternalAdminIds: outboxMocks.fetchInternalAdminIds }));
 vi.mock('../../src/lib/http.js', () => ({ fetchWithTimeout: outboxMocks.fetchWithTimeout }));
 
 describe('Catalog notification outbox worker lifecycle', () => {
@@ -28,7 +28,7 @@ describe('Catalog notification outbox worker lifecycle', () => {
         update: vi.fn().mockResolvedValue(event),
       },
     };
-    const worker = await import('../../src/notification-outbox/notification-outbox.js');
+    const worker = await import('../../src/infrastructure/messaging/notification-outbox/notification-outbox.js');
     worker.startCourseNotificationOutboxWorker(prisma as never);
     await vi.waitFor(() => expect(outboxMocks.fetchWithTimeout).toHaveBeenCalledOnce());
 

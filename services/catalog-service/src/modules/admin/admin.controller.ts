@@ -1,16 +1,17 @@
 import crypto from 'node:crypto';
 import { Controller, Delete, Get, HttpException, Patch, Post, Req, Res, UseGuards } from '@nestjs/common';
-import type { Request, Response } from '../common/http.js';
+import type { Request, Response } from '../../common/http.js';
 import type { ApiResponse } from '@lms/types';
-import type { Prisma } from '../generated/prisma/index.js';
+import type { Prisma } from '../../generated/prisma/index.js';
 import { z } from 'zod';
 import { logger } from '@lms/logger';
 import { cacheInvalidate, cacheInvalidatePattern } from '@lms/cache';
-import { PrismaService } from '../prisma/prisma.service.js';
-import { handlePrismaError } from '../lib/prisma-errors.js';
-import { AuthGuard, RoleGuard, Roles, createGovernanceCommand, hashEvidence, GOVERNANCE_POLICY_VERSION } from '@lms/nestjs-common';
-import { ActiveAccountGuard } from '../auth/active-account.guard.js';
-import { CreatorReviewService } from '../modules/course/application/creator-review.service.js';
+import { PrismaService } from '../../infrastructure/database/prisma.service.js';
+import { handlePrismaError } from '../../lib/prisma-errors.js';
+import { AuthGuard, RoleGuard, Roles } from '@lms/nestjs-common';
+import { ActiveAccountGuard } from '../../auth/active-account.guard.js';
+import { CreatorReviewService } from '../course/application/creator-review.service.js';
+import { AdminModerationService } from './application/admin-moderation.service.js';
 
 const reviewSubmissionBodySchema = z.object({
   commandId: z.string().min(1),
@@ -53,6 +54,7 @@ export class AdminController {
   constructor(
     private readonly prisma: PrismaService,
     reviewService?: CreatorReviewService,
+    private readonly moderationService = new AdminModerationService(prisma),
   ) {
     this.reviewService = reviewService ?? new CreatorReviewService(prisma);
   }
@@ -280,54 +282,10 @@ export class AdminController {
       const actorId = String(req.user?.userId || req.headers['x-user-id'] || 'unknown');
       const actorRole = String(req.user?.userRole || req.headers['x-user-role'] || 'ADMIN').toUpperCase();
 
-      const command = createGovernanceCommand({
-        commandId: resolvedCommandId,
-        idempotencyKey: resolvedCommandId,
-        command: requestedReinstate ? 'course.reinstate' : 'course.remove_from_discovery',
-        actorId,
-        actorRole,
-        reason: normalizedReason,
-        traceId,
-        evidenceRefs: [`course:${id}`],
+      const course = await this.moderationService.applyCourseModeration({
+        id, previousStatus, nextStatus, reinstate: requestedReinstate, reason: normalizedReason,
+        commandId: resolvedCommandId, actorId, actorRole, traceId,
       });
-      const course = await this.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
-        const updated = await tx.course.update({
-          where: { id },
-          data: requestedReinstate
-            ? {
-                status: 'PUBLISHED',
-                discoveryStatus: 'VISIBLE',
-                saleStatus: 'OPEN',
-                servingStatus: 'AVAILABLE',
-                moderationVersion: { increment: 1 },
-                moderationReason: normalizedReason,
-              }
-            : {
-                status: 'ARCHIVED',
-                discoveryStatus: 'REMOVED',
-                saleStatus: 'STOPPED',
-                servingStatus: 'AVAILABLE',
-                moderationVersion: { increment: 1 },
-                moderationReason: normalizedReason,
-              },
-        });
-        await tx.courseModerationAction.create({
-          data: {
-            courseId: id,
-            actorId,
-            actorRole,
-            fromStatus: previousStatus,
-            toStatus: nextStatus,
-            reason: normalizedReason,
-            commandId: command.commandId,
-            action: requestedReinstate ? 'REINSTATE' : 'REMOVE_FROM_DISCOVERY',
-            policyVersion: command.policyVersion,
-            evidenceHash: hashEvidence({ courseId: id, previousStatus, nextStatus, reason: normalizedReason }),
-            traceId,
-          },
-        });
-        return updated;
-      }, { isolationLevel: 'Serializable' });
 
       logger.info({ courseId: id, previousStatus, status: nextStatus }, 'Admin applied course moderation command');
 
@@ -460,28 +418,9 @@ export class AdminController {
       if (existing.moderationStatus === nextStatus) {
         return res.status(200).json({ success: true, code: 200, message: 'Review moderation state already applied', data: existing, trace_id: traceId });
       }
-      const review = await this.prisma.$transaction(async (tx) => {
-        const updated = await tx.review.update({
-          where: { id },
-          data: { isFlagged, moderationStatus: nextStatus, moderationVersion: { increment: 1 }, moderationReason: reason, hiddenAt: isFlagged ? new Date() : null },
-          select: { id: true, courseId: true, isFlagged: true, moderationStatus: true, moderationVersion: true },
-        });
-        await tx.reviewModerationAction.create({
-          data: {
-            reviewId: id,
-            commandId,
-            action: isFlagged ? 'HIDE' : 'REINSTATE',
-            fromStatus: existing.moderationStatus,
-            toStatus: nextStatus,
-            actorId,
-            actorRole,
-            reason,
-            policyVersion: GOVERNANCE_POLICY_VERSION,
-            evidenceHash: hashEvidence({ reviewId: id, fromStatus: existing.moderationStatus, toStatus: nextStatus, reason }),
-            traceId,
-          },
-        });
-        return updated;
+      const review = await this.moderationService.applyReviewModeration({
+        id, isFlagged, existingStatus: existing.moderationStatus,
+        reason, commandId, actorId, actorRole, traceId,
       });
 
       const agg = await this.prisma.review.aggregate({

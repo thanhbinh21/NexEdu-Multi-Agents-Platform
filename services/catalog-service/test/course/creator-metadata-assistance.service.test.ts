@@ -5,8 +5,8 @@ const authoring = vi.hoisted(() => ({ withCourseDraftLock: vi.fn(), computeEffec
 const generator = vi.hoisted(() => ({ generateMetadata: vi.fn() }));
 const aiClient = vi.hoisted(() => ({ getCapabilityProfile: vi.fn(), getCapabilityRequest: vi.fn() }));
 
-vi.mock('../../src/lib/auth-client.js', () => auth);
-vi.mock('../../src/lib/ai-client.js', () => ({ aiProviderClient: aiClient }));
+vi.mock('../../src/infrastructure/clients/auth-client.js', () => auth);
+vi.mock('../../src/infrastructure/clients/ai-client.js', () => ({ aiProviderClient: aiClient }));
 vi.mock('../../src/modules/curriculum/application/course-authoring-command.js', () => authoring);
 vi.mock('../../src/modules/creator-assistance/course-metadata/creator-metadata-generation.js', async (original) => ({ ...await original<typeof import('../../src/modules/creator-assistance/course-metadata/creator-metadata-generation.js')>(), ...generator }));
 

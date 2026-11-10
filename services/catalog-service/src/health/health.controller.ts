@@ -2,7 +2,7 @@ import { Controller, Get, Req, Res, HttpStatus } from '@nestjs/common';
 import type { Request } from '../common/http.js';
 import type { Response } from 'express';
 import type { ApiResponse } from '@lms/types';
-import { PrismaService } from '../prisma/prisma.service.js';
+import { PrismaService } from '../infrastructure/database/prisma.service.js';
 
 @Controller()
 export class HealthController {

@@ -10,8 +10,8 @@ import { GoalPackController } from '../../src/goal-pack/goal-pack.controller.js'
 import { InstructorController } from '../../src/modules/instructor/instructor.controller.js';
 import { LessonController } from '../../src/modules/curriculum/api/lesson.controller.js';
 import { LessonService } from '../../src/modules/curriculum/application/lesson.service.js';
-import { AdminController } from '../../src/admin/admin.controller.js';
-import { AdminModule } from '../../src/admin/admin.module.js';
+import { AdminController } from '../../src/modules/admin/admin.controller.js';
+import { AdminModule } from '../../src/modules/admin/admin.module.js';
 import { CategoryController } from '../../src/modules/category/category.controller.js';
 import { CategoryModule } from '../../src/modules/category/category.module.js';
 import { TechnologyController } from '../../src/modules/technology/technology.controller.js';

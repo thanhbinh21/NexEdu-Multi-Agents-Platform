@@ -10,11 +10,11 @@ import { initCache, closeCache } from '@lms/cache';
 import { disconnectProducer } from './lib/kafka-producer.js';
 import { startKafkaConsumers, stopKafkaConsumers } from './lib/kafka-consumer.js';
 import { isCourseEmbeddedWorkersEnabled } from './lib/process-mode.js';
-import { startCourseNotificationOutboxWorker, stopCourseNotificationOutboxWorker } from './notification-outbox/notification-outbox.js';
+import { startCourseNotificationOutboxWorker, stopCourseNotificationOutboxWorker } from './infrastructure/messaging/notification-outbox/notification-outbox.js';
 import { AppModule } from './app.module.js';
 import { CourseExceptionFilter } from './common/filters/course-exception.filter.js';
 import { ResponseStatusInterceptor } from './common/http.js';
-import { PrismaService } from './prisma/prisma.service.js';
+import { PrismaService } from './infrastructure/database/prisma.service.js';
 
 validateCourseServiceEnv();
 

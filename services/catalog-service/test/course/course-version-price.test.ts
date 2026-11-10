@@ -3,8 +3,8 @@ import { ConflictException } from '@nestjs/common';
 import { buildPublishedSnapshot, CourseVersionService, type PublishCourseVersionInput } from '../../src/modules/course/application/course-version.service.js';
 
 const mocks = vi.hoisted(() => ({ fetchInternalAssessmentVersion: vi.fn() }));
-vi.mock('../../src/lib/learning-client.js', () => ({ fetchInternalAssessmentVersion: mocks.fetchInternalAssessmentVersion }));
-vi.mock('../../src/lib/media-client.js', () => ({ fetchInternalMediaReadiness: vi.fn().mockResolvedValue(new Map()) }));
+vi.mock('../../src/infrastructure/clients/learning-client.js', () => ({ fetchInternalAssessmentVersion: mocks.fetchInternalAssessmentVersion }));
+vi.mock('../../src/infrastructure/clients/media-client.js', () => ({ fetchInternalMediaReadiness: vi.fn().mockResolvedValue(new Map()) }));
 
 const baseCourse = {
   id: 'course-1', title: 'Retry foundations', description: 'A useful short course', thumbnail: 'https://example.test/cover.png',

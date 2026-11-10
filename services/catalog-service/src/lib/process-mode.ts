@@ -3,7 +3,7 @@
  *
  * - HTTP (`main.ts`): API only unless embedded workers enabled.
  * - Separate processes:
- *   - enrollment consumer (`workers/enrollment.worker.ts`)
+ *   - enrollment consumer (`infrastructure/jobs/enrollment.worker.ts`)
  *
  * COURSE_EMBEDDED_WORKERS:
  *   - "true"  → HTTP process also runs kafka enrollment

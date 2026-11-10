@@ -5,7 +5,7 @@ import { InternalModule } from '../../src/internal/internal.module.js';
 import { MODULE_METADATA } from '@nestjs/common/constants';
 
 const auth = vi.hoisted(() => ({ checkCreatorMutationEligibility: vi.fn() }));
-vi.mock('../../src/lib/auth-client.js', () => auth);
+vi.mock('../../src/infrastructure/clients/auth-client.js', () => auth);
 const log = vi.hoisted(() => ({ warn: vi.fn(), error: vi.fn() }));
 vi.mock('@lms/logger', () => ({ logger: log }));
 

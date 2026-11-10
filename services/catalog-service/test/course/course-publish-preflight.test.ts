@@ -18,12 +18,12 @@ import { DraftAssistanceService } from '../../src/modules/creator-assistance/dra
 import { AppModule } from '../../src/app.module.js';
 
 vi.mock('@lms/cache', () => ({ cacheInvalidate: vi.fn(), cacheInvalidatePattern: vi.fn() }));
-vi.mock('../../src/lib/auth-client.js', () => ({
+vi.mock('../../src/infrastructure/clients/auth-client.js', () => ({
   checkCreatorMutationEligibility: vi.fn(async () => ({ allowed: true })),
   fetchCreatorEligibility: vi.fn(async () => ({ eligible: true })),
 }));
 const { CourseController } = await import('../../src/modules/course/course.controller.js');
-import { checkCreatorMutationEligibility } from '../../src/lib/auth-client.js';
+import { checkCreatorMutationEligibility } from '../../src/infrastructure/clients/auth-client.js';
 
 function response() {
   const res: any = { statusCode: 0, body: null };

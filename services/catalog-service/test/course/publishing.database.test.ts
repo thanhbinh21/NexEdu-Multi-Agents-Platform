@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { PrismaService } from '../../src/prisma/prisma.service.js';
+import { PrismaService } from '../../src/infrastructure/database/prisma.service.js';
 import { CourseVersionService } from '../../src/modules/course/application/course-version.service.js';
 import { GoalPackController } from '../../src/goal-pack/goal-pack.controller.js';
-import * as learningClient from '../../src/lib/learning-client.js';
+import * as learningClient from '../../src/infrastructure/clients/learning-client.js';
 
-vi.mock('../../src/lib/learning-client.js', () => ({ fetchInternalAssessmentVersion: vi.fn() }));
+vi.mock('../../src/infrastructure/clients/learning-client.js', () => ({ fetchInternalAssessmentVersion: vi.fn() }));
 
 // Explicit opt-in: these tests create and remove only their own UUID fixtures.
 describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Publishing with the development database', () => {

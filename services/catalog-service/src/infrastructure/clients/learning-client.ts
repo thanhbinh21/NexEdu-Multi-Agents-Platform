@@ -1,5 +1,5 @@
 import { internalHeaders } from '@lms/nestjs-common';
-import { fetchWithTimeout } from './http.js';
+import { fetchWithTimeout } from '../../lib/http.js';
 
 const LEARNING_SERVICE_URL = (process.env.LEARNING_SERVICE_URL || 'http://localhost:3006').replace(/\/$/, '');
 
