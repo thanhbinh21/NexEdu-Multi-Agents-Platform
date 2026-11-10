@@ -8,8 +8,8 @@ vi.mock('../../src/lib/auth-client.js', () => ({
   fetchInternalUsersBatch: vi.fn(async () => ({})),
 }));
 
-const { CourseController } = await import('../../src/course/course.controller.js');
-const { InstructorController } = await import('../../src/instructor/instructor.controller.js');
+const { CourseController } = await import('../../src/modules/course/course.controller.js');
+const { InstructorController } = await import('../../src/modules/instructor/instructor.controller.js');
 import { checkCreatorMutationEligibility } from '../../src/lib/auth-client.js';
 
 function response() {

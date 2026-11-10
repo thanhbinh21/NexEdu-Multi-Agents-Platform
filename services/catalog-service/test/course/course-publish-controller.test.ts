@@ -7,7 +7,7 @@ vi.mock('../../src/lib/auth-client.js', () => ({
   checkCreatorMutationEligibility: vi.fn().mockResolvedValue({ allowed: true }),
   fetchPublicCreators: vi.fn().mockResolvedValue({ available: true, creatorIds: [] }),
 }));
-const { CourseController } = await import('../../src/course/course.controller.js');
+const { CourseController } = await import('../../src/modules/course/course.controller.js');
 
 const promise = {
   outcomes: ['Explain retry safety'], targetLearners: ['Backend developers'], prerequisites: [],
@@ -163,6 +163,46 @@ describe('Course publish command', () => {
     const mismatchedFormat = response();
     await controller.createCourse({ ...request, body: { ...request.body, contentFormat: contentFormat === 'VIDEO' ? 'ARTICLE' : 'VIDEO' } } as any, mismatchedFormat);
     expect(mismatchedFormat.statusCode).toBe(409);
+  });
+
+  it('replays a matching Content draft after a concurrent create wins the idempotency key', async () => {
+    const key = '55555555-5555-4555-8555-555555555555';
+    const committed = {
+      id: key, instructorId: 'owner-1', creatorResourceKind: 'CONTENT', title: 'HTTP basics',
+      description: 'Learn the HTTP request lifecycle.', price: 0,
+      authoringDraft: { creatorContentFormat: 'ARTICLE' },
+    };
+    const courseCreate = vi.fn().mockRejectedValue(new Error('unique conflict'));
+    const chapterCreate = vi.fn();
+    const lessonCreate = vi.fn();
+    const tx = {
+      course: { create: courseCreate, update: vi.fn() },
+      chapter: { create: chapterCreate },
+      lesson: { create: lessonCreate },
+    };
+    const findUnique = vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce(committed);
+    prisma = {
+      course: { findUnique, findMany: vi.fn().mockResolvedValue([]) },
+      $transaction: vi.fn(async (callback: (client: typeof tx) => unknown) => callback(tx)),
+    };
+    controller = new CourseController(prisma, publisher);
+    const res = response();
+
+    await controller.createCourse({
+      headers: {}, params: {}, user: { userId: 'owner-1', userRole: 'CREATOR' },
+      body: {
+        title: committed.title, description: committed.description, price: 0,
+        creatorResourceKind: 'CONTENT', contentFormat: 'ARTICLE', idempotencyKey: key,
+      },
+      query: {}, method: 'POST', url: '',
+    } as any, res);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toMatchObject({ success: true, message: 'Content draft already exists', data: { id: key } });
+    expect(findUnique).toHaveBeenCalledTimes(2);
+    expect(courseCreate).toHaveBeenCalledOnce();
+    expect(chapterCreate).not.toHaveBeenCalled();
+    expect(lessonCreate).not.toHaveBeenCalled();
   });
 
   it('does not allow a SINGLE_VIDEO draft update to drop its explicit format snapshot', async () => {

@@ -9,25 +9,25 @@ import {
   CreatorSkillImportCommandSchema,
   CreatorContentDocumentSchema,
   type ApiResponse,
-  type CreatorContentSnapshot,
   type CreatorSkillImportResult,
 } from '@lms/types';
 import { logger } from '@lms/logger';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { handlePrismaError } from '../../lib/prisma-errors.js';
-import { withRetry } from '@lms/db-prisma';
-import { cacheGet, cacheInvalidate, cacheInvalidatePattern } from '@lms/cache';
+import { cacheInvalidate, cacheInvalidatePattern } from '@lms/cache';
 import { fetchWithTimeout } from '../../lib/http.js';
 import { AuthGuard, internalHeaders, RoleGuard, Roles } from '@lms/nestjs-common';
 import { ActiveAccountGuard } from '../../auth/active-account.guard.js';
 import { CoursePromiseSchema, CourseOutcomeMappingSchema, CreatorContentSnapshotSchema, hasUsableLessonContent } from '../../course/course-version.validator.js';
 import { CourseVersionService } from '../../course/course-version.service.js';
 import { CreatorReviewService } from '../../course/creator-review.service.js';
-import { checkCreatorMutationEligibility, fetchPublicCreators } from '../../lib/auth-client.js';
+import { checkCreatorMutationEligibility } from '../../lib/auth-client.js';
 import { fetchInternalMediaReadiness } from '../../lib/media-client.js';
 import { runCreatorWorkflowCommand, stableJsonStringify } from '../../course/creator-workflow-command.js';
 import { withCourseDraftLock, computeEffectiveCourseMetadata, getDraftPreview } from '../../course/course-authoring-command.js';
 import { CreatorSkillImportError, planCreatorSkillImport } from '../../course/creator-skill-composition.js';
+import { CourseQueryService } from './application/course-query.service.js';
+import { CourseManagementService } from './application/course-management.service.js';
 
 const draftSaveSchema = z.object({
   commandId: z.string().uuid('Invalid commandId'),
@@ -228,25 +228,6 @@ async function invalidateCourseDiscoveryCaches(options: CourseCacheInvalidationO
   ]);
 }
 
-function buildCacheKey(prefix: string, params: Record<string, unknown>): string {
-  const sorted = Object.keys(params).sort().reduce((acc: Record<string, unknown>, k) => {
-    if (params[k] !== undefined && params[k] !== '') acc[k] = params[k];
-    return acc;
-  }, {});
-  const hash = crypto.createHash('md5').update(JSON.stringify(sorted)).digest('hex').slice(0, 12);
-  return `${prefix}:${hash}`;
-}
-
-import { publicCourseCatalogWhere } from '../../course/public-course-visibility.js';
-
-function generateSlug(title: string): string {
-  return title
-    .toLowerCase()
-    .trim()
-    .replace(/[^\w\s-]/g, '')
-    .replace(/[\s_-]+/g, '-')
-    .replace(/^-+|-+$/g, '');
-}
 
 function serializeCourse<T extends { price: unknown; draftPrice?: unknown; authoringDraft?: unknown }>(
   course: T,
@@ -342,14 +323,6 @@ async function getUserCourseCompletionState(userId: string, courseId: string, tr
   }
 }
 
-const SORT_MAP: Record<string, Prisma.CourseOrderByWithRelationInput> = {
-  newest: { createdAt: 'desc' },
-  popular: { enrollmentCount: 'desc' },
-  rating: { averageRating: 'desc' },
-  price_asc: { price: 'asc' },
-  price_desc: { price: 'desc' },
-};
-
 @Controller()
 export class CourseController {
   private readonly reviewService: CreatorReviewService;
@@ -358,6 +331,8 @@ export class CourseController {
     private readonly prisma: PrismaService,
     private readonly courseVersionService: CourseVersionService,
     reviewService?: CreatorReviewService,
+    private readonly courseQueryService = new CourseQueryService(prisma),
+    private readonly courseManagementService = new CourseManagementService(prisma),
   ) {
     this.reviewService = reviewService ?? new CreatorReviewService(prisma);
   }
@@ -374,31 +349,6 @@ export class CourseController {
       data: null,
       trace_id: traceId,
     } satisfies ApiResponse<null>);
-  }
-
-  private async generateUniqueSlug(title: string, excludeId?: string): Promise<string> {
-    const base = generateSlug(title);
-    const existingSlugs = await this.prisma.course.findMany({
-      where: {
-        slug: {
-          startsWith: base,
-        },
-        ...(excludeId ? { NOT: { id: excludeId } } : {}),
-      },
-      select: { slug: true },
-    });
-
-    const slugSet = new Set(existingSlugs.map((item) => item.slug));
-    if (!slugSet.has(base)) {
-      return base;
-    }
-
-    let counter = 1;
-    while (slugSet.has(`${base}-${counter}`)) {
-      counter += 1;
-    }
-
-    return `${base}-${counter}`;
   }
 
   private async computePublishGuard(
@@ -548,129 +498,8 @@ export class CourseController {
   async listCourses(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
     try {
-      const page = Math.max(1, Number(req.query.page) || 1);
-      const limit = Math.min(50, Math.max(1, Number(req.query.limit) || 12));
-      const skip = (page - 1) * limit;
-
-      const q = (req.query.q as string)?.trim() || '';
-      const categorySlug = (req.query.category as string)?.trim() || '';
-      const sortBy = (req.query.sortBy as string) || 'newest';
-      const search = (req.query.search as string)?.trim() || '';
-      const rating = req.query.rating !== undefined ? Number(req.query.rating) : undefined;
-      const minPrice = req.query.minPrice !== undefined ? Number(req.query.minPrice) : undefined;
-      const maxPrice = req.query.maxPrice !== undefined ? Number(req.query.maxPrice) : undefined;
-      const minRating = req.query.minRating !== undefined ? Number(req.query.minRating) : undefined;
-      const level = (req.query.level as string)?.toUpperCase() || '';
-
-      const where: Prisma.CourseWhereInput = { status: 'PUBLISHED', ...publicCourseCatalogWhere() };
-      const keyword = q || search;
-      const ratingFloor = minRating ?? rating;
-      const effectiveMinPrice = minPrice !== undefined && !isNaN(minPrice) ? minPrice : undefined;
-      const effectiveMaxPrice = maxPrice !== undefined && !isNaN(maxPrice) ? maxPrice : undefined;
-      const effectiveMinRating = ratingFloor !== undefined && !isNaN(ratingFloor) ? ratingFloor : undefined;
-      const effectiveLevel = level && ['BEGINNER', 'INTERMEDIATE', 'ADVANCED'].includes(level) ? level : '';
-
-      if (keyword) {
-        where.OR = [
-          { title: { contains: keyword, mode: 'insensitive' } },
-          { description: { contains: keyword, mode: 'insensitive' } },
-        ];
-      }
-      if (categorySlug) {
-        where.category = { slug: categorySlug };
-      }
-      if (effectiveMinPrice !== undefined) {
-        where.price = { ...(where.price as object), gte: effectiveMinPrice };
-      }
-      if (effectiveMaxPrice !== undefined) {
-        where.price = { ...(where.price as object), lte: effectiveMaxPrice };
-      }
-      if (effectiveMinRating !== undefined) {
-        where.averageRating = { gte: effectiveMinRating };
-      }
-      if (effectiveLevel) {
-        where.level = effectiveLevel as any;
-      }
-
-      const orderBy = SORT_MAP[sortBy] || SORT_MAP.newest;
-
-      const [categories, priceAgg] = await Promise.all([
-        cacheGet(
-          'cache:categories:public-v1',
-          () => this.prisma.category.findMany({
-            include: { _count: { select: { courses: { where: { status: 'PUBLISHED', ...publicCourseCatalogWhere() } } } } },
-            orderBy: { order: 'asc' },
-          }),
-          600,
-        ),
-        cacheGet(
-          'cache:courses:price-range:public-v1',
-          () => this.prisma.course.aggregate({
-            where: { status: 'PUBLISHED', ...publicCourseCatalogWhere() },
-            _min: { price: true },
-            _max: { price: true },
-          }),
-          600,
-        ),
-      ]);
-
-      const listCacheKey = buildCacheKey('cache:courses:list', {
-        publicCatalogPolicy: 'm1-fixture-exclusion-v2',
-        keyword, categorySlug, sortBy, minPrice: effectiveMinPrice, maxPrice: effectiveMaxPrice,
-        minRating: effectiveMinRating, level: effectiveLevel, page, limit,
-      });
-
-      const listResult = await cacheGet(
-        listCacheKey,
-        async () => {
-          const [c, t] = await withRetry(() =>
-            this.prisma.$transaction([
-              this.prisma.course.findMany({
-                where,
-                select: {
-                   id: true, title: true, slug: true, creatorResourceKind: true, description: true,
-                  thumbnail: true, price: true, level: true, instructorId: true,
-                  totalLessons: true, totalDuration: true, createdAt: true,
-                  averageRating: true, ratingCount: true, enrollmentCount: true,
-                  category: { select: { name: true, slug: true } },
-                },
-                orderBy,
-                skip,
-                take: limit,
-              }),
-              this.prisma.course.count({ where }),
-            ])
-          );
-          return { courses: c, total: t };
-        },
-        180,
-      );
-
-      const { courses, total } = listResult;
-
-      const response: ApiResponse<unknown> = {
-        success: true, code: 200, message: 'Courses fetched successfully',
-        data: {
-          courses: courses.map(serializeCourse),
-          total,
-          page,
-          limit,
-          filters: {
-            categories: categories.map((c) => ({
-              slug: c.slug,
-              name: c.name,
-              courseCount: c._count.courses,
-            })),
-            priceRange: {
-              min: Number(priceAgg._min.price ?? 0),
-              max: Number(priceAgg._max.price ?? 0),
-            },
-            levels: ['BEGINNER', 'INTERMEDIATE', 'ADVANCED'],
-          },
-        },
-        trace_id: traceId,
-      };
-      return res.status(200).json(response);
+      const data = await this.courseQueryService.listCourses(req.query as Record<string, unknown>);
+      return res.status(200).json({ success: true, code: 200, message: 'Courses fetched successfully', data, trace_id: traceId });
     } catch (err) {
       return handlePrismaError(err, res, traceId, 'listCourses');
     }
@@ -1017,209 +846,15 @@ export class CourseController {
   async getCourseBySlug(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
     try {
-      const course = await this.prisma.course.findFirst({
-        where: {
-          status: 'PUBLISHED',
-          OR: [{ slug: req.params.slug }, { id: req.params.slug }],
-        },
-        select: {
-          id: true,
-          slug: true,
-          categoryId: true,
-          instructorId: true,
-          status: true,
-          createdAt: true,
-          updatedAt: true,
-          averageRating: true,
-          ratingCount: true,
-          enrollmentCount: true,
-          totalLessons: true,
-          totalDuration: true,
-          category: { select: { name: true, slug: true } },
-          versions: {
-            where: { status: 'PUBLISHED' },
-            orderBy: { versionNumber: 'desc' },
-            take: 1,
-            select: {
-              id: true,
-              versionNumber: true,
-              title: true,
-              description: true,
-              thumbnail: true,
-              price: true,
-              level: true,
-              outcomes: true,
-              targetLearners: true,
-              prerequisites: true,
-              workload: true,
-              workloadBreakdown: true,
-              language: true,
-              completionSummary: true,
-              accessibilitySummary: true,
-              completionPolicy: true,
-              creatorContent: true,
-              creatorResourceKind: true,
-              creatorComposition: true,
-              sections: {
-                orderBy: { order: 'asc' },
-                select: {
-                  id: true,
-                  title: true,
-                  order: true,
-                  lessons: {
-                    orderBy: { order: 'asc' },
-                    select: {
-                      id: true,
-                      title: true,
-                      order: true,
-                      duration: true,
-                      isFree: true,
-                      videoSource: true,
-                      type: true,
-                      isRequired: true,
-                      completionRule: true,
-                    },
-                  },
-                },
-              },
-            },
-          },
-        },
-      });
-
-      if (!course) {
-        const notFound: ApiResponse<null> = {
-          success: false, code: 404, message: 'Course not found', data: null, trace_id: traceId,
-        };
-        return res.status(404).json(notFound);
+      const result = await this.courseQueryService.getCourseBySlug(req.params.slug, traceId);
+      if (result.kind === 'not-found') {
+        return res.status(404).json({ success: false, code: 404, message: 'Course not found', data: null, trace_id: traceId });
       }
-
-      const instructorProfile = await this.prisma.instructorProfile.findUnique({
-        where: { instructorId: course.instructorId },
-        select: { displayName: true, bio: true, avatar: true, slug: true },
-      });
-
-      const activeVersion = course.versions[0];
-      if (!activeVersion) {
+      if (result.kind === 'version-unavailable') {
         return res.status(409).json({ success: false, code: 409, message: 'Published course version is unavailable', data: null, trace_id: traceId });
       }
-      const creatorContent = activeVersion.creatorContent as CreatorContentSnapshot | null;
-      const composition = CreatorSkillCompositionSchema.safeParse(activeVersion.creatorComposition);
-      const includedSkills = composition.success ? composition.data.imports.map((entry) => ({
-        title: entry.sourceSkillTitle,
-        versionNumber: entry.sourceVersionNumber,
-        lessonCount: entry.targetLessonKeys.length,
-      })) : [];
-      const publicCreatorContent = creatorContent ? {
-        ...creatorContent,
-        tips: Number(activeVersion.price) > 0 ? [] : creatorContent.tips,
-        resources: creatorContent.resources.map(({ mediaAssetId: _mediaAssetId, ...resource }) => (
-          Number(activeVersion.price) > 0
-            ? { key: resource.key, title: resource.title, kind: resource.kind }
-            : resource
-        )),
-      } : null;
-      // A public course detail must be an explicit projection.  `course.versions`
-      // contains authoring-only lesson fields (content, video URLs and media ids),
-      // so never spread the Prisma record into this response.
-      const sanitizedCourse = {
-        id: course.id,
-        slug: course.slug,
-        categoryId: course.categoryId,
-        instructorId: course.instructorId,
-        status: course.status,
-        createdAt: course.createdAt,
-        updatedAt: course.updatedAt,
-        averageRating: course.averageRating,
-        ratingCount: course.ratingCount,
-        enrollmentCount: course.enrollmentCount,
-        totalLessons: course.totalLessons,
-        totalDuration: course.totalDuration,
-        category: course.category,
-        title: activeVersion.title,
-        description: activeVersion.description,
-        thumbnail: activeVersion.thumbnail,
-        price: Number(activeVersion.price),
-        level: activeVersion.level,
-        activeVersionId: activeVersion.id,
-        activeVersionNumber: activeVersion.versionNumber,
-        creatorResourceKind: activeVersion.creatorResourceKind,
-        includedSkills,
-        promise: {
-          outcomes: activeVersion.outcomes,
-          targetLearners: activeVersion.targetLearners,
-          prerequisites: activeVersion.prerequisites,
-          workload: activeVersion.workload,
-          workloadBreakdown: activeVersion.workloadBreakdown,
-          language: activeVersion.language,
-          completionSummary: activeVersion.completionSummary,
-          accessibilitySummary: activeVersion.accessibilitySummary,
-          supportPromise: (activeVersion.completionPolicy as any)?.supportPromise ?? null,
-          instructorRelevanceStatement: (activeVersion.completionPolicy as any)?.instructorRelevanceStatement ?? null,
-        },
-        completionPolicy: activeVersion.completionPolicy,
-        creatorContent: publicCreatorContent,
-        instructor: instructorProfile
-          ? {
-              id: course.instructorId,
-              displayName: instructorProfile.displayName,
-              bio: instructorProfile.bio,
-              avatar: instructorProfile.avatar,
-              slug: instructorProfile.slug,
-            }
-          : null,
-        chapters: activeVersion.sections.map((section) => ({
-          id: section.id,
-          title: section.title,
-          order: section.order,
-          isPublished: true,
-          lessons: section.lessons.map((lesson) => ({
-            id: lesson.id,
-            title: lesson.title,
-            order: lesson.order,
-            duration: lesson.duration,
-            isFree: lesson.isFree,
-            videoUrl: null,
-            sourceType: lesson.videoSource ?? 'UPLOAD',
-            type: lesson.type,
-            isRequired: lesson.isRequired,
-            completionRule: lesson.completionRule,
-          })),
-        })),
-      };
-
-      const relatedCreators = await fetchPublicCreators(traceId);
-      const relatedCoursesRaw = relatedCreators.available && relatedCreators.creatorIds.length > 0 ? await this.prisma.course.findMany({
-        where: {
-          status: 'PUBLISHED',
-          discoveryStatus: 'VISIBLE',
-          saleStatus: 'OPEN',
-          servingStatus: 'AVAILABLE',
-          instructorId: { in: relatedCreators.creatorIds },
-          ...publicCourseCatalogWhere(),
-          id: { not: course.id },
-          categoryId: course.categoryId ?? undefined,
-        },
-        orderBy: [{ enrollmentCount: 'desc' }, { averageRating: 'desc' }],
-        take: 8,
-        select: {
-          id: true,
-          slug: true,
-          title: true,
-          thumbnail: true,
-          price: true,
-          averageRating: true,
-          ratingCount: true,
-          description: true,
-          level: true,
-          totalLessons: true,
-          totalDuration: true,
-        },
-      }) : [];
-
       const response: ApiResponse<unknown> = {
-        success: true, code: 200, message: 'Course fetched successfully',
-        data: { ...sanitizedCourse, relatedCourses: relatedCoursesRaw.map(serializeCourse) }, trace_id: traceId,
+        success: true, code: 200, message: 'Course fetched successfully', data: result.data, trace_id: traceId,
       };
       return res.status(200).json(response);
     } catch (err) {
@@ -1232,73 +867,10 @@ export class CourseController {
   @UseGuards(AuthGuard, ActiveAccountGuard)
   async getInstructorCourses(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
-    const instructorId = req.user?.userId || '';
     try {
-      const courses = await withRetry(() => this.prisma.course.findMany({
-        where: { instructorId },
-        select: {
-          id: true, title: true, slug: true, creatorResourceKind: true, status: true, price: true,
-          thumbnail: true, enrollmentCount: true, totalLessons: true,
-          totalDuration: true, level: true, draftRevision: true,
-          updatedAt: true, createdAt: true,
-          _count: { select: { chapters: true } },
-          reviewSubmissions: {
-            orderBy: { createdAt: 'desc' },
-            take: 1,
-            select: { id: true, status: true, reason: true, revision: true },
-          },
-          versions: {
-            where: { status: 'PUBLISHED' },
-            orderBy: { versionNumber: 'desc' },
-            take: 1,
-            select: {
-              id: true,
-              versionNumber: true,
-              outcomes: true,
-              targetLearners: true,
-              prerequisites: true,
-              workload: true,
-              workloadBreakdown: true,
-              language: true,
-              completionSummary: true,
-              accessibilitySummary: true,
-              completionPolicy: true,
-              sections: {
-                orderBy: { order: 'asc' },
-                select: { lessons: { orderBy: { order: 'asc' }, select: { id: true, stableLessonKey: true, title: true } } },
-              },
-            },
-          },
-        },
-        orderBy: { updatedAt: 'desc' },
-      }));
-
+      const courses = await this.courseQueryService.listInstructorCourses(req.user?.userId || '');
       const response: ApiResponse<unknown> = {
-        success: true, code: 200, message: 'Instructor courses fetched',
-        data: courses.map((course) => {
-          const { versions, reviewSubmissions, ...summary } = course;
-          const activeVersion = versions[0];
-          const latestSubmission = reviewSubmissions?.[0] ?? null;
-          return {
-            ...serializeCourse(summary),
-            latestSubmission,
-            reviewStatus: latestSubmission?.status ?? null,
-            activeVersionId: activeVersion?.id ?? null,
-            activeVersionNumber: activeVersion?.versionNumber ?? null,
-            completionPolicy: activeVersion?.completionPolicy ?? null,
-            promise: activeVersion ? {
-              outcomes: activeVersion.outcomes,
-              targetLearners: activeVersion.targetLearners,
-              prerequisites: activeVersion.prerequisites,
-              workload: activeVersion.workload,
-              workloadBreakdown: activeVersion.workloadBreakdown,
-              language: activeVersion.language,
-              completionSummary: activeVersion.completionSummary,
-              accessibilitySummary: activeVersion.accessibilitySummary,
-            } : null,
-            publishedVersionLessons: activeVersion?.sections.flatMap((section) => section.lessons) ?? [],
-          };
-        }), trace_id: traceId,
+        success: true, code: 200, message: 'Instructor courses fetched', data: courses, trace_id: traceId,
       };
       return res.status(200).json(response);
     } catch (err) {
@@ -1311,55 +883,12 @@ export class CourseController {
   @UseGuards(AuthGuard, ActiveAccountGuard)
   async getInstructorCourseById(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
-    const instructorId = req.user?.userId || '';
-    const courseId = req.params.id;
     try {
-      const [course, publishedVersions] = await Promise.all([
-        this.prisma.course.findUnique({
-          where: { id: courseId, instructorId },
-          include: {
-            _count: { select: { chapters: true } },
-            versions: { where: { status: 'PUBLISHED' }, orderBy: { versionNumber: 'desc' }, take: 1 },
-          },
-        }),
-        this.prisma.courseVersion.findMany({
-          where: { courseId, publishedAt: { not: null } },
-          orderBy: { versionNumber: 'desc' },
-          take: 50,
-          select: { id: true, versionNumber: true, title: true, status: true, publishedAt: true },
-        }),
-      ]);
-
+      const course = await this.courseQueryService.getInstructorCourseById(req.params.id, req.user?.userId || '');
       if (!course) {
-        const notFound: ApiResponse<null> = {
-          success: false, code: 404, message: 'Course not found', data: null, trace_id: traceId,
-        };
-        return res.status(404).json(notFound);
+        return res.status(404).json({ success: false, code: 404, message: 'Course not found', data: null, trace_id: traceId } satisfies ApiResponse<null>);
       }
-
-      const response: ApiResponse<unknown> = {
-        success: true, code: 200, message: 'Course fetched',
-        data: {
-          ...serializeCourse(course),
-          authoringDraft: course.authoringDraft ?? null,
-          publishedVersions,
-          activeVersionId: course.versions[0]?.id ?? null,
-          activeVersionNumber: course.versions[0]?.versionNumber ?? null,
-          completionPolicy: course.versions[0]?.completionPolicy ?? null,
-          promise: course.versions[0] ? {
-            outcomes: course.versions[0].outcomes,
-            targetLearners: course.versions[0].targetLearners,
-            prerequisites: course.versions[0].prerequisites,
-            workload: course.versions[0].workload,
-            workloadBreakdown: course.versions[0].workloadBreakdown,
-            language: course.versions[0].language,
-            completionSummary: course.versions[0].completionSummary,
-            accessibilitySummary: course.versions[0].accessibilitySummary,
-            supportPromise: (course.versions[0].completionPolicy as any)?.supportPromise ?? null,
-            instructorRelevanceStatement: (course.versions[0].completionPolicy as any)?.instructorRelevanceStatement ?? null,
-          } : null,
-        }, trace_id: traceId,
-      };
+      const response: ApiResponse<unknown> = { success: true, code: 200, message: 'Course fetched', data: course, trace_id: traceId };
       return res.status(200).json(response);
     } catch (err) {
       return handlePrismaError(err, res, traceId, 'getInstructorCourseById');
@@ -1938,297 +1467,18 @@ export class CourseController {
         } satisfies ApiResponse<null>);
       }
 
-      if (validated.creatorResourceKind === 'SKILL') {
-        const idempotencyKey = validated.idempotencyKey!;
-        const matchesSkillRequest = (existing: any) => existing?.instructorId === instructorId
-          && existing.creatorResourceKind === 'SKILL'
-          && existing.title === validated.title
-          && existing.description === (validated.description ?? null)
-          && Number(existing.price) === validated.price;
-        const existing = await this.prisma.course.findUnique({ where: { id: idempotencyKey } });
-        if (existing) {
-          if (!matchesSkillRequest(existing)) {
-            return res.status(409).json({
-              success: false, code: 409, message: 'Skill creation key is already used by another resource.', data: null, trace_id: traceId,
-            } satisfies ApiResponse<null>);
-          }
-          return res.status(200).json({
-            success: true, code: 200, message: 'Skill draft already exists', data: serializeCourse(existing), trace_id: traceId,
-          } satisfies ApiResponse<unknown>);
-        }
-
-        const slug = await this.generateUniqueSlug(validated.title);
-        let course;
-        try {
-          course = await this.prisma.course.create({
-            data: {
-              id: idempotencyKey,
-              title: validated.title,
-              slug,
-              description: validated.description,
-              price: validated.price,
-              level: validated.level,
-              categoryId: validated.categoryId,
-              instructorId,
-              creatorResourceKind: 'SKILL',
-              authoringDraft: {
-                promise: {
-                  outcomes: [], targetLearners: [], prerequisites: [], workload: '',
-                  guidedLearningMinutes: null, optionalPracticeMinutes: null,
-                  language: 'vi', completionSummary: '',
-                },
-                completionPolicy: { requiredAssessmentKeys: [], outcomeMappings: [] },
-                creatorComposition: { schemaVersion: 1, imports: [] },
-              },
-            },
-          });
-        } catch (error) {
-          const replay = await this.prisma.course.findUnique({ where: { id: idempotencyKey } });
-          if (replay && matchesSkillRequest(replay)) {
-            return res.status(200).json({
-              success: true, code: 200, message: 'Skill draft already exists', data: serializeCourse(replay), trace_id: traceId,
-            } satisfies ApiResponse<unknown>);
-          }
-          if (replay) {
-            return res.status(409).json({
-              success: false, code: 409, message: 'Skill creation key is already used by another resource.', data: null, trace_id: traceId,
-            } satisfies ApiResponse<null>);
-          }
-          throw error;
-        }
-        await invalidateCourseDiscoveryCaches();
-        return res.status(201).json({
-          success: true, code: 201, message: 'Skill draft created successfully', data: serializeCourse(course), trace_id: traceId,
-        } satisfies ApiResponse<unknown>);
+      const result = await this.courseManagementService.createCourse({ instructorId, validated });
+      if (result.kind === 'conflict') {
+        return res.status(409).json({ success: false, code: 409, message: result.message, data: null, trace_id: traceId } satisfies ApiResponse<null>);
       }
-
-      if (validated.creatorResourceKind === 'CONTENT') {
-        const idempotencyKey = validated.idempotencyKey!;
-        const contentFormat = validated.contentFormat!;
-        const matchesContentRequest = (existing: any) => {
-          const authoringDraft = existing?.authoringDraft as Record<string, any> | null;
-          return existing?.instructorId === instructorId
-            && existing.creatorResourceKind === 'CONTENT'
-            && existing.title === validated.title
-            && existing.description === (validated.description ?? null)
-            && Number(existing.price) === validated.price
-            && authoringDraft?.creatorContentFormat === contentFormat;
-        };
-        const existing = await this.prisma.course.findUnique({ where: { id: idempotencyKey } });
-        if (existing) {
-          if (!matchesContentRequest(existing)) {
-            return res.status(409).json({
-              success: false, code: 409, message: 'Content creation key is already used by another resource.', data: null, trace_id: traceId,
-            } satisfies ApiResponse<null>);
-          }
-          return res.status(200).json({
-            success: true, code: 200, message: 'Content draft already exists', data: serializeCourse(existing), trace_id: traceId,
-          } satisfies ApiResponse<unknown>);
-        }
-
-        const slug = await this.generateUniqueSlug(validated.title);
-        let course;
-        try {
-          course = await this.prisma.$transaction(async (tx) => {
-            const created = await tx.course.create({
-              data: {
-                id: idempotencyKey,
-                title: validated.title,
-                slug,
-                description: validated.description,
-                price: validated.price,
-                level: validated.level,
-                categoryId: validated.categoryId,
-                instructorId,
-                creatorResourceKind: 'CONTENT',
-              },
-            });
-            const chapter = await tx.chapter.create({
-              data: { courseId: created.id, title: 'Nội dung chính', order: 0 },
-            });
-            await tx.lesson.create({
-              data: {
-                chapterId: chapter.id,
-                title: validated.title,
-                order: 0,
-                sourceType: 'UPLOAD',
-                content: null,
-                isFree: validated.price === 0,
-              },
-            });
-            const authoringDraft = {
-              creatorContentFormat: contentFormat,
-              promise: {
-                outcomes: [], targetLearners: ['Người học quan tâm đến chủ đề này'], prerequisites: [], workload: 'Một bài học',
-                guidedLearningMinutes: null, optionalPracticeMinutes: null,
-                language: 'vi', completionSummary: 'Xem hoặc đọc bài học chính.',
-              },
-              completionPolicy: { completionMode: 'CONTENT_ONLY', requiredAssessmentKeys: [], outcomeMappings: [] },
-            };
-            return tx.course.update({
-              where: { id: created.id },
-              data: { totalLessons: 1, authoringDraft: authoringDraft as Prisma.InputJsonValue },
-            });
-          });
-        } catch (error) {
-          const replay = await this.prisma.course.findUnique({ where: { id: idempotencyKey } });
-          if (replay && matchesContentRequest(replay)) {
-            return res.status(200).json({
-              success: true, code: 200, message: 'Content draft already exists', data: serializeCourse(replay), trace_id: traceId,
-            } satisfies ApiResponse<unknown>);
-          }
-          if (replay) {
-            return res.status(409).json({
-              success: false, code: 409, message: 'Content creation key is already used by another resource.', data: null, trace_id: traceId,
-            } satisfies ApiResponse<null>);
-          }
-          throw error;
-        }
-        await invalidateCourseDiscoveryCaches();
-        return res.status(201).json({
-          success: true, code: 201, message: 'Content draft created successfully', data: serializeCourse(course), trace_id: traceId,
-        } satisfies ApiResponse<unknown>);
-      }
-
-      if (validated.format === 'SINGLE_VIDEO') {
-        const idempotencyKey = validated.idempotencyKey!;
-        const existing = await this.prisma.course.findUnique({ where: { id: idempotencyKey } });
-        if (existing) {
-          const authoringDraft = existing.authoringDraft as Record<string, any> | null;
-          const isSameRequest = existing.instructorId === instructorId
-            && existing.creatorResourceKind === 'COURSE'
-            && existing.title === validated.title
-            && existing.description === (validated.description ?? null)
-            && Number(existing.draftPrice ?? existing.price) === validated.price
-            && authoringDraft?.creatorContent?.format === 'SINGLE_VIDEO'
-            && authoringDraft.creatorContent.primaryLessonKey?.startsWith('lesson:');
-          if (!isSameRequest) {
-            const conflict: ApiResponse<null> = {
-              success: false, code: 409, message: 'Single-video creation key is already used by another draft.',
-              data: null, trace_id: traceId,
-            };
-            return res.status(409).json(conflict);
-          }
-          const response: ApiResponse<unknown> = {
-            success: true, code: 200, message: 'Single-video draft already exists',
-            data: serializeCourse(existing), trace_id: traceId,
-          };
-          return res.status(200).json(response);
-        }
-
-        const slug = await this.generateUniqueSlug(validated.title);
-        let course;
-        try {
-          course = await this.prisma.$transaction(async (tx) => {
-            const created = await tx.course.create({
-              data: {
-                id: idempotencyKey,
-                title: validated.title,
-                slug,
-                description: validated.description,
-                price: validated.price,
-                level: validated.level,
-                categoryId: validated.categoryId,
-                instructorId,
-                creatorResourceKind: 'COURSE',
-              },
-            });
-            const chapter = await tx.chapter.create({
-              data: { courseId: created.id, title: 'Primary video', order: 0 },
-            });
-            const lesson = await tx.lesson.create({
-              data: {
-                chapterId: chapter.id,
-                title: validated.title,
-                order: 0,
-                sourceType: 'UPLOAD',
-                isFree: validated.price === 0,
-              },
-            });
-            const creatorContent = {
-              schemaVersion: 1,
-              format: 'SINGLE_VIDEO',
-              primaryLessonKey: `lesson:${lesson.id}`,
-              tips: [],
-              resources: [],
-              sources: [],
-              support: { mode: 'NONE' },
-            };
-            const authoringDraft = {
-              promise: {
-                outcomes: [], targetLearners: [], prerequisites: [], workload: '',
-                guidedLearningMinutes: null, optionalPracticeMinutes: null,
-                language: 'vi', completionSummary: '',
-              },
-              completionPolicy: { requiredAssessmentKeys: [], outcomeMappings: [] },
-              creatorContent,
-            };
-            return tx.course.update({
-              where: { id: created.id },
-              data: { totalLessons: 1, authoringDraft: authoringDraft as Prisma.InputJsonValue },
-            });
-          });
-        } catch (error) {
-          // Two requests can race after both observe the key as unused. Re-read the
-          // committed row so a retry of the same command receives the same draft.
-          const replay = await this.prisma.course.findUnique({ where: { id: idempotencyKey } });
-          const authoringDraft = replay?.authoringDraft as Record<string, any> | null;
-          if (replay?.instructorId === instructorId && replay.creatorResourceKind === 'COURSE' && replay.title === validated.title
-            && replay.description === (validated.description ?? null)
-            && Number(replay.draftPrice ?? replay.price) === validated.price
-            && authoringDraft?.creatorContent?.format === 'SINGLE_VIDEO'
-            && authoringDraft.creatorContent.primaryLessonKey?.startsWith('lesson:')) {
-            const response: ApiResponse<unknown> = {
-              success: true, code: 200, message: 'Single-video draft already exists',
-              data: serializeCourse(replay), trace_id: traceId,
-            };
-            return res.status(200).json(response);
-          }
-          if (replay) {
-            return res.status(409).json({ success: false, code: 409,
-              message: 'Single-video creation key is already used by another draft.',
-              data: null, trace_id: traceId } satisfies ApiResponse<null>);
-          }
-          throw error;
-        }
-
-        await invalidateCourseDiscoveryCaches();
-        const response: ApiResponse<unknown> = {
-          success: true, code: 201, message: 'Single-video draft created successfully',
-          data: serializeCourse(course), trace_id: traceId,
-        };
-        return res.status(201).json(response);
-      }
-
-      const slug = await this.generateUniqueSlug(validated.title);
-
-      const course = await this.prisma.course.create({
-        data: {
-          title: validated.title,
-          slug,
-          description: validated.description,
-          price: validated.price,
-          level: validated.level,
-          categoryId: validated.categoryId,
-          instructorId,
-          creatorResourceKind: 'COURSE',
-        },
-      });
-
-      const response: ApiResponse<unknown> = {
-        success: true, code: 201, message: 'Course created successfully',
-        data: serializeCourse(course), trace_id: traceId,
-      };
-
-      await invalidateCourseDiscoveryCaches();
-
-      return res.status(201).json(response);
+      return res.status(result.status).json({
+        success: true, code: result.status, message: result.message, data: serializeCourse(result.course), trace_id: traceId,
+      } satisfies ApiResponse<unknown>);
     } catch (err) {
       if (err instanceof z.ZodError) {
-        const bad: ApiResponse<null> = {
+        return res.status(400).json({
           success: false, code: 400, message: err.errors[0].message, data: null, trace_id: traceId,
-        };
-        return res.status(400).json(bad);
+        } satisfies ApiResponse<null>);
       }
       return handlePrismaError(err, res, traceId, 'createCourse');
     }
@@ -2244,125 +1494,51 @@ export class CourseController {
     const userRole = req.user?.userRole || '';
     try {
       const validated = updateCourseSchema.parse(req.body);
-      const { expectedRevision, ...validatedChanges } = validated;
-
-      // Direct publish via generic update is forbidden.
-      if (validated.status === 'PUBLISHED') {
-        const conflict: ApiResponse<null> = {
-          success: false,
-          code: 409,
+      const result = await this.courseManagementService.updateCourse({
+        courseId: req.params.id, instructorId, userRole, traceId, validated,
+      });
+      if (result.kind === 'publish-forbidden') {
+        return res.status(409).json({
+          success: false, code: 409,
           message: 'Direct status change to PUBLISHED is forbidden. Please use POST /api/courses/:id/publish command.',
-          data: null,
-          trace_id: traceId,
-        };
-        return res.status(409).json(conflict);
+          data: null, trace_id: traceId,
+        } satisfies ApiResponse<null>);
       }
-
-      const course = await this.prisma.course.findUnique({ where: { id: req.params.id } });
-      if (!course) {
-        const notFound: ApiResponse<null> = {
-          success: false, code: 404, message: 'Khong tim thay khoa hoc', data: null, trace_id: traceId,
-        };
-        return res.status(404).json(notFound);
+      if (result.kind === 'not-found') {
+        return res.status(404).json({ success: false, code: 404, message: 'Khong tim thay khoa hoc', data: null, trace_id: traceId });
       }
-
-      // Archive and restore transitions require the reasoned moderation command.
-      if (validated.status !== undefined && validated.status !== course.status) {
+      if (result.kind === 'status-forbidden') {
         return res.status(409).json({
           success: false, code: 409,
           message: 'Direct Course status changes are forbidden. Use the moderation lifecycle command.',
           data: null, trace_id: traceId,
         } satisfies ApiResponse<null>);
       }
-
-      if (course.instructorId !== instructorId && userRole?.toLowerCase() !== 'admin') {
-        const forbidden: ApiResponse<null> = {
+      if (result.kind === 'forbidden') {
+        return res.status(403).json({
           success: false, code: 403, message: 'Khong co quyen - khong phai khoa hoc cua ban', data: null, trace_id: traceId,
-        };
-        return res.status(403).json(forbidden);
+        } satisfies ApiResponse<null>);
       }
-
-      const blocked = await this.creatorMutationBlock(req, res, traceId);
-      if (blocked) return blocked;
-
-      const { updated, publicPriceChanged, categoryChanged } = await this.prisma.$transaction(async (tx) => {
-        const locked = await withCourseDraftLock(tx, req.params.id, expectedRevision, { userId: instructorId, userRole });
-        const current = locked.course;
-        const currentCreatorContent = (current.authoringDraft as Record<string, any> | null)?.creatorContent;
-        if (validated.authoringDraft && currentCreatorContent && !validated.authoringDraft.creatorContent) {
-          throw new BadRequestException('Single-video format metadata must remain in every saved Creator draft.');
-        }
-
-        const isPreviouslyPublished = current.status === 'PUBLISHED' || ((await tx.courseVersion?.count({
-          where: { courseId: current.id, publishedAt: { not: null } },
-        })) ?? 0) > 0;
-        let nextAuthoringDraft = current.authoringDraft ? { ...current.authoringDraft } : {};
-        if (validated.authoringDraft) nextAuthoringDraft = { ...nextAuthoringDraft, ...validated.authoringDraft };
-        const { price: requestedPrice, ...nonPriceChanges } = validatedChanges;
-        if (isPreviouslyPublished) {
-          const prevMetadata = nextAuthoringDraft.metadata && typeof nextAuthoringDraft.metadata === 'object'
-            ? { ...(nextAuthoringDraft.metadata as Record<string, unknown>) }
-            : {};
-          nextAuthoringDraft.metadata = {
-            ...prevMetadata,
-            ...(validatedChanges.title !== undefined ? { title: validatedChanges.title } : {}),
-            ...(validatedChanges.description !== undefined ? { description: validatedChanges.description } : {}),
-            ...(validatedChanges.thumbnail !== undefined ? { thumbnail: validatedChanges.thumbnail } : {}),
-            ...(validatedChanges.level !== undefined ? { level: validatedChanges.level } : {}),
-            ...(validatedChanges.categoryId !== undefined ? { categoryId: validatedChanges.categoryId } : {}),
-          };
-        }
-        const publicPriceChanged = !isPreviouslyPublished
-          && requestedPrice !== undefined && Number(requestedPrice) !== current.price;
-        const courseChanges: Prisma.CourseUncheckedUpdateInput = isPreviouslyPublished
-          ? {
-              ...(requestedPrice !== undefined ? { draftPrice: requestedPrice } : {}),
-              authoringDraft: nextAuthoringDraft as unknown as Prisma.InputJsonValue,
-              draftEditorIds: locked.editorIds,
-            }
-          : {
-              ...nonPriceChanges,
-              ...(requestedPrice === undefined ? {} : { price: requestedPrice }),
-              authoringDraft: nextAuthoringDraft as Prisma.InputJsonValue,
-              draftEditorIds: locked.editorIds,
-            };
-        const slug = !isPreviouslyPublished && validated.title && validated.title !== current.title
-          ? await this.generateUniqueSlug(validated.title, current.id)
-          : current.slug;
-        const updated = await tx.course.update({
-          where: { id: current.id },
-          data: { ...courseChanges, ...(isPreviouslyPublished ? {} : { slug }), draftRevision: locked.nextRevision },
-        });
-        return {
-          updated,
-          publicPriceChanged,
-          categoryChanged: !isPreviouslyPublished
-            && validatedChanges.categoryId !== undefined && validatedChanges.categoryId !== current.categoryId,
-        };
-      });
-
-      await invalidateCourseDiscoveryCaches({
-        includePriceRange: publicPriceChanged,
-        includeCategories: categoryChanged,
-      });
+      if (result.kind === 'creator-blocked') {
+        return res.status(result.statusCode).json({
+          success: false, code: result.statusCode, message: result.message, data: null, trace_id: traceId,
+        } satisfies ApiResponse<null>);
+      }
 
       const response: ApiResponse<unknown> = {
         success: true, code: 200, message: 'Course updated successfully',
-        data: { ...serializeCourse(updated), authoringDraft: updated.authoringDraft ?? null }, trace_id: traceId,
+        data: { ...serializeCourse(result.updated), authoringDraft: result.updated.authoringDraft ?? null }, trace_id: traceId,
       };
       return res.status(200).json(response);
     } catch (err) {
       if (err instanceof z.ZodError) {
-        const bad: ApiResponse<null> = {
+        return res.status(400).json({
           success: false, code: 400, message: err.errors[0].message, data: null, trace_id: traceId,
-        };
-        return res.status(400).json(bad);
+        } satisfies ApiResponse<null>);
       }
       if (err instanceof HttpException) {
         const status = err.getStatus();
-        return res.status(status).json({
-          success: false, code: status, message: err.message, data: null, trace_id: traceId,
-        } satisfies ApiResponse<null>);
+        return res.status(status).json({ success: false, code: status, message: err.message, data: null, trace_id: traceId } satisfies ApiResponse<null>);
       }
       return handlePrismaError(err, res, traceId, 'updateCourse');
     }
@@ -3483,83 +2659,43 @@ export class CourseController {
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async deleteCourse(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
-    const instructorId = req.user?.userId || '';
-    const userRole = req.user?.userRole || '';
     try {
-      const course = await this.prisma.course.findUnique({ where: { id: req.params.id } });
-      if (!course) {
-        const notFound: ApiResponse<null> = {
-          success: false, code: 404, message: 'Khong tim thay khoa hoc', data: null, trace_id: traceId,
-        };
-        return res.status(404).json(notFound);
+      const result = await this.courseManagementService.deleteDraftCourse({
+        courseId: req.params.id,
+        instructorId: req.user?.userId || '',
+        userRole: req.user?.userRole || '',
+        traceId,
+      });
+      if (result.kind === 'not-found') {
+        return res.status(404).json({ success: false, code: 404, message: 'Khong tim thay khoa hoc', data: null, trace_id: traceId });
       }
-      if (course.instructorId !== instructorId && userRole?.toLowerCase() !== 'admin') {
-        const forbidden: ApiResponse<null> = {
-          success: false, code: 403, message: 'Khong co quyen - khong phai khoa hoc cua ban', data: null, trace_id: traceId,
-        };
-        return res.status(403).json(forbidden);
+      if (result.kind === 'forbidden') {
+        return res.status(403).json({ success: false, code: 403, message: 'Khong co quyen - khong phai khoa hoc cua ban', data: null, trace_id: traceId });
       }
-      const blocked = await this.creatorMutationBlock(req, res, traceId);
-      if (blocked) return blocked;
-      if (course.status !== 'DRAFT') {
-        const bad: ApiResponse<null> = {
+      if (result.kind === 'creator-blocked') {
+        return res.status(result.statusCode).json({
+          success: false, code: result.statusCode, message: result.message, data: null, trace_id: traceId,
+        } satisfies ApiResponse<null>);
+      }
+      if (result.kind === 'status-forbidden') {
+        return res.status(409).json({
           success: false, code: 409,
           message: 'Only never-published draft Courses can be deleted; use the lifecycle command to hide published content.',
           data: null, trace_id: traceId,
-        };
-        return res.status(409).json(bad);
+        } satisfies ApiResponse<null>);
       }
-
-      const deletion = await this.prisma.$transaction(async (tx) => {
-        const locked = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM courses WHERE id = ${req.params.id} FOR UPDATE`;
-        if (locked.length !== 1) return 'NOT_FOUND' as const;
-
-        const current = await tx.course.findUnique({
-          where: { id: req.params.id },
-          select: {
-            id: true,
-            instructorId: true,
-            status: true,
-            versions: { where: { publishedAt: { not: null } }, take: 1, select: { id: true } },
-            enrollmentSignals: { take: 1, select: { id: true } },
-            reviews: { take: 1, select: { id: true } },
-            certificateTemplates: { take: 1, select: { id: true } },
-            learningPathVersionItems: { take: 1, select: { id: true } },
-            reviewSubmissions: { take: 1, select: { id: true } },
-            workflowCommands: { take: 1, select: { id: true } },
-          },
-        });
-        if (!current) return 'NOT_FOUND' as const;
-        if (current.instructorId !== instructorId && userRole?.toLowerCase() !== 'admin') return 'FORBIDDEN' as const;
-        if (current.status !== 'DRAFT'
-          || (current.versions?.length ?? 0) > 0
-          || (current.enrollmentSignals?.length ?? 0) > 0
-          || (current.reviews?.length ?? 0) > 0
-          || (current.certificateTemplates?.length ?? 0) > 0
-          || (current.learningPathVersionItems?.length ?? 0) > 0
-          || (current.reviewSubmissions?.length ?? 0) > 0
-          || (current.workflowCommands?.length ?? 0) > 0) return 'RETAINED' as const;
-
-        await tx.course.delete({ where: { id: req.params.id } });
-        return 'DELETED' as const;
-      });
-
-      if (deletion === 'NOT_FOUND') {
+      if (result.kind === 'not-found-race') {
         return res.status(404).json({ success: false, code: 404, message: 'Course not found', data: null, trace_id: traceId });
       }
-      if (deletion === 'FORBIDDEN') {
+      if (result.kind === 'ownership-changed') {
         return res.status(403).json({ success: false, code: 403, message: 'Course ownership changed; delete is forbidden', data: null, trace_id: traceId });
       }
-      if (deletion === 'RETAINED') {
+      if (result.kind === 'retained') {
         return res.status(409).json({ success: false, code: 409, message: 'Course history or retained references prevent hard deletion', data: null, trace_id: traceId });
       }
-
-      await invalidateCourseDiscoveryCaches();
-
-      const response: ApiResponse<null> = {
+      return res.status(200).json({
         success: true, code: 200, message: 'Course deleted successfully', data: null, trace_id: traceId,
-      };
-      return res.status(200).json(response);
+      } satisfies ApiResponse<null>);
     } catch (err) {
       return handlePrismaError(err, res, traceId, 'deleteCourse');
     }

@@ -12,7 +12,7 @@ vi.mock('@lms/cache', () => mocks);
 vi.mock('@lms/db-prisma', () => ({ withRetry: mocks.withRetry }));
 vi.mock('../../src/lib/auth-client.js', () => ({ fetchPublicCreators: mocks.publicCreators, checkCreatorMutationEligibility: vi.fn() }));
 
-const { CourseController } = await import('../../src/course/course.controller.js');
+const { CourseController } = await import('../../src/modules/course/course.controller.js');
 
 function response() {
   const res: any = { statusCode: 0, body: null };

@@ -20,7 +20,7 @@ vi.mock('@lms/cache', () => ({
 
 vi.mock('../../src/lib/media-client.js', () => ({ fetchInternalMediaReadiness: mediaMocks.fetchInternalMediaReadiness }));
 
-const { CourseController } = await import('../../src/course/course.controller.js');
+const { CourseController } = await import('../../src/modules/course/course.controller.js');
 const { AdminController } = await import('../../src/admin/admin.controller.js');
 const { CreatorReviewService } = await import('../../src/course/creator-review.service.js');
 

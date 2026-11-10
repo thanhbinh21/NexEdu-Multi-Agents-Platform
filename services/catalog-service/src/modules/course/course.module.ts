@@ -9,11 +9,13 @@ import { CreatorLearningPathController } from '../../course/creator-learning-pat
 import { CreatorLearningPathService } from '../../course/creator-learning-path.service.js';
 import { CreatorMetadataAssistanceController } from '../../course/creator-metadata-assistance.controller.js';
 import { CreatorMetadataAssistanceService } from '../../course/creator-metadata-assistance.service.js';
+import { CourseQueryService } from './application/course-query.service.js';
+import { CourseManagementService } from './application/course-management.service.js';
 
 @Module({
   imports: [RoadmapModule],
   controllers: [CourseController, CreatorLearningPathController, CreatorMetadataAssistanceController],
-  providers: [AuthGuard, InternalGuard, RoleGuard, ActiveAccountGuard, CourseVersionService, CreatorReviewService, CreatorLearningPathService, CreatorMetadataAssistanceService],
+  providers: [AuthGuard, InternalGuard, RoleGuard, ActiveAccountGuard, CourseVersionService, CreatorReviewService, CreatorLearningPathService, CreatorMetadataAssistanceService, CourseQueryService, CourseManagementService],
   exports: [CourseVersionService, CreatorReviewService],
 })
 export class CourseModule {}

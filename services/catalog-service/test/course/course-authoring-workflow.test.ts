@@ -16,7 +16,7 @@ vi.mock('@lms/cache', () => ({
   cacheInvalidatePattern: cacheMocks.cacheInvalidatePattern,
 }));
 
-const { CourseController } = await import('../../src/course/course.controller.js');
+const { CourseController } = await import('../../src/modules/course/course.controller.js');
 const { AdminController } = await import('../../src/admin/admin.controller.js');
 
 function responseRecorder() {

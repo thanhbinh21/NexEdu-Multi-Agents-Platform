@@ -6,7 +6,7 @@ vi.mock('../../src/lib/auth-client.js', () => ({
   checkCreatorMutationEligibility: vi.fn(async () => ({ allowed: true })),
   fetchCreatorEligibility: vi.fn(async () => ({ eligible: true })),
 }));
-const { CourseController } = await import('../../src/course/course.controller.js');
+const { CourseController } = await import('../../src/modules/course/course.controller.js');
 import { checkCreatorMutationEligibility } from '../../src/lib/auth-client.js';
 
 function response() {
