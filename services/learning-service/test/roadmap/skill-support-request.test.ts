@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { normalizeSkillSupportLabel } from '@lms/types';
-import { PersonalRoadmapService } from '../../src/roadmap/personal-roadmap.service.js';
-import * as catalogClient from '../../src/roadmap/course-roadmap-client.js';
+import { PersonalRoadmapService } from '../../src/roadmap-knowledge/roadmap/personal-roadmap.service.js';
+import * as catalogClient from '../../src/roadmap-knowledge/roadmap/course-roadmap-client.js';
 
 const firstCommand = 'f159aa8a-56e8-4493-844c-ce4736133e56';
 const secondCommand = 'f159aa8a-56e8-4493-844c-ce4736133e57';

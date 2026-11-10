@@ -1,12 +1,12 @@
 ﻿import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { PrismaService } from '../../src/prisma/prisma.service.js';
-import { PersonalRoadmapService } from '../../src/roadmap/personal-roadmap.service.js';
-import { personalFingerprint } from '../../src/roadmap/personal-roadmap-command.js';
-import { verifyOperatorSnapshot } from '../../src/learning-operator/operator-write-boundary.js';
+import { PersonalRoadmapService } from '../../src/roadmap-knowledge/roadmap/personal-roadmap.service.js';
+import { personalFingerprint } from '../../src/roadmap-knowledge/roadmap/personal-roadmap-command.js';
+import { verifyOperatorSnapshot } from '../../src/agent-owner/learning-operator/operator-write-boundary.js';
 import { fixtureCatalog } from './fixtures.js';
 
-vi.mock('../../src/roadmap/course-roadmap-client.js', () => ({
+vi.mock('../../src/roadmap-knowledge/roadmap/course-roadmap-client.js', () => ({
   getPublicRoadmapCatalog: vi.fn(async () => structuredClone(fixtureCatalog)),
   getPublicRoadmapItem: vi.fn(async () => null),
 }));

@@ -2,7 +2,7 @@ import { Injectable, HttpException, HttpStatus, Optional } from '@nestjs/common'
 import { createSuccessResponse, createErrorResponse } from '@lms/types';
 import { logger } from '@lms/logger';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { CompletionService } from '../learning/completion.service.js';
+import { CompletionService } from '../completion/completion.service.js';
 import type {
   SubmitQuizDto,
   QuizHistoryQuery,

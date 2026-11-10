@@ -8,7 +8,7 @@ import {
 } from '@nestjs/common';
 import { getCourseById, getCourseVersionById } from '../lib/course-client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { CompletionService } from '../learning/completion.service.js';
+import { CompletionService } from '../completion/completion.service.js';
 import { DeterministicGradingService } from './deterministic-grading.service.js';
 import type { CreateAssessmentDto, GoalPackProducerPreflightDto, SaveAssessmentAnswerDto, UpdateAssessmentDraftDto } from './assessment.dto.js';
 import { recordLearningJourneyEvent } from '../metrics/learning-journey.js';

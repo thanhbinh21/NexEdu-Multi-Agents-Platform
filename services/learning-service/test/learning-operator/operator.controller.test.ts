@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { operatorTaskView } from '../../src/learning-operator/operator.controller.js';
-import { maskOperatorGoal } from '../../src/learning-operator/operator-task.service.js';
+import { operatorTaskView } from '../../src/agent-owner/learning-operator/operator.controller.js';
+import { maskOperatorGoal } from '../../src/agent-owner/learning-operator/operator-task.service.js';
 
 describe('Operator API private projection', () => {
   it('exposes bounded fixture tool evidence only when the server explicitly authorizes its projection', () => {

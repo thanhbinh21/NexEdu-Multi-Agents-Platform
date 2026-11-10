@@ -7,8 +7,8 @@ vi.mock('../../src/lib/course-client.js', () => ({
   getLearningPathVersionSnapshot: vi.fn(),
   getCurrentSkillFrameworkSnapshot: vi.fn(),
 }));
-import { FoundationController } from '../../src/foundation/foundation.controller.js';
-import { GoalJourneyService } from '../../src/foundation/goal-journey.service.js';
+import { FoundationController } from '../../src/roadmap-knowledge/foundation/foundation.controller.js';
+import { GoalJourneyService } from '../../src/roadmap-knowledge/foundation/goal-journey.service.js';
 import { getGoalLearningPackVersionSnapshot, getGoalPackVersionLifecycle } from '../../src/lib/course-client.js';
 
 function response() {

@@ -53,3 +53,7 @@ Treat these as protected history during structural work. No candidate is eligibl
 ## Change and removal gate
 
 Classify source-only move/extract, API/event contract change, data/schema migration, and provider/operational change separately. Before active-code removal, inspect routes and clients, Kong/runtime config, workers and schedules, events/outboxes, tests/fixtures, historical reads, restore/replay paths and data obligations. Prefer stop-new-write/deprecate, then switch/verify readers, then remove active code. Data/schema archival or deletion is a separate owner-approved migration with backup/recovery proof. Never reset, drop, truncate, broadly delete, or silently rewrite historical data as refactor setup or cleanup.
+
+## Reduced closeout disposition ? 2026-11-10
+
+Removed only the unused Web `hasPinnedGoalPack` helper and its sole implementation assertion (no callers); the navigation/context regression remains. Creator Learning Path/Pack, My Roadmap, Foundation/Knowledge and G0 compatibility helpers retain active callers or history obligations. No route, worker, table, historical data or business invariant test was removed. Further detachment/culling WPs are DEFERRED, not acceptance requirements for this reduced refactor.

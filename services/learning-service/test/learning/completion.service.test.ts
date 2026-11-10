@@ -5,7 +5,7 @@ vi.mock('../../src/lib/course-client.js', () => ({ getCourseVersionById }));
 vi.mock('../../src/lib/auth-client.js', () => ({ getUserDisplayName: vi.fn().mockResolvedValue('Nguyễn Văn A') }));
 vi.mock('@lms/logger', () => ({ logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn() } }));
 
-const { CompletionService } = await import('../../src/learning/completion.service.js');
+const { CompletionService } = await import('../../src/completion/completion.service.js');
 
 function createPrismaMock() {
   const decisions: any[] = [];

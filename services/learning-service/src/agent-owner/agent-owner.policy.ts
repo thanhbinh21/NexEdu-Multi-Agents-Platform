@@ -1,4 +1,4 @@
-import { AI_POLICY } from '../ai/ai-policy.js';
+import { AI_POLICY } from './ai/ai-policy.js';
 
 const fixed = AI_POLICY.operator;
 

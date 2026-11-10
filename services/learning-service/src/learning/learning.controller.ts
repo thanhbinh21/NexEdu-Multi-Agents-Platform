@@ -8,8 +8,8 @@ import { getCourseById, getLessonById, getCourseVersionById, getCreatorPathPurch
 import { checkCreatorMutationEligibility, getUserDisplayName, getUsersBatch } from '../lib/auth-client.js';
 import { AdminGuard, AuthGuard, InternalGuard, InternalScopes, hashEvidence } from '@lms/nestjs-common';
 import { type Request, createResponseAdapter } from '../common/http.js';
-import { CompletionService } from './completion.service.js';
-import { generateCertificateNumber } from './completion-evaluator.js';
+import { CompletionService } from '../completion/completion.service.js';
+import { generateCertificateNumber } from '../completion/completion-evaluator.js';
 import { computeEvidenceHash, validateLessonCompletionEvidence } from './lesson-evidence.js';
 import { enqueueCertificateIssuedOutbox, enqueueQaAnswerCreatedOutbox, enqueueQaQuestionCreatedOutbox } from '../lib/outbox.js';
 import {

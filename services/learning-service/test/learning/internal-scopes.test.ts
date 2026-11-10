@@ -8,7 +8,7 @@ import {
   InternalAssessmentVersionController,
   InternalGoalPackProducerController,
 } from '../../src/assessment/assessment.controller.js';
-import { RetrievalDefinitionController } from '../../src/foundation/retrieval-definition.controller.js';
+import { RetrievalDefinitionController } from '../../src/roadmap-knowledge/foundation/retrieval-definition.controller.js';
 import { LearningController } from '../../src/learning/learning.controller.js';
 import { OperationsMetricsController } from '../../src/observability/operations-metrics.controller.js';
 import { AgentOwnerController } from '../../src/agent-owner/agent-owner.controller.js';

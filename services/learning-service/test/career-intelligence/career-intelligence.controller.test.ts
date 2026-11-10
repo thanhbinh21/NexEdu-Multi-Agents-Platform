@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { CareerIntelligenceController } from '../../src/career-intelligence/career-intelligence.controller.js';
-import { CareerIntelligenceError } from '../../src/career-intelligence/career-intelligence.service.js';
+import { CareerIntelligenceController } from '../../src/roadmap-knowledge/career-intelligence/career-intelligence.controller.js';
+import { CareerIntelligenceError } from '../../src/roadmap-knowledge/career-intelligence/career-intelligence.service.js';
 
 function http(role = 'STUDENT', body?: unknown) {
   const req: any = {

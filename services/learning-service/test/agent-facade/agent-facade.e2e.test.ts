@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { serviceBodyHash, deriveAgentTaskId, type VerifiedUserIntent } from '@lms/nestjs-common';
-import { PersonalRoadmapError } from '../../src/roadmap/personal-roadmap-command.js';
+import { PersonalRoadmapError } from '../../src/roadmap-knowledge/roadmap/personal-roadmap-command.js';
 import {
   LearningCompanionFacadeController,
   LearningOperatorFacadeController,
-} from '../../src/agent-facade/agent-facade.controller.js';
-import { AgentAiClient } from '../../src/agent-facade/ai-client.js';
+} from '../../src/agent-owner/agent-facade/agent-facade.controller.js';
+import { AgentAiClient } from '../../src/agent-owner/agent-facade/ai-client.js';
 
 describe('G1 WP08 End-to-End Inter-Process Integration & Safety Gates', () => {
   const userId = '11111111-1111-4111-8111-111111111111';

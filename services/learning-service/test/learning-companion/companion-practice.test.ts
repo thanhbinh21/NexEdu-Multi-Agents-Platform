@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseCompanionPractice, parseStoredCompanionPractice, projectCompanionPractice } from '../../src/learning-companion/companion-practice.js';
+import { parseCompanionPractice, parseStoredCompanionPractice, projectCompanionPractice } from '../../src/agent-owner/learning-companion/companion-practice.js';
 const raw = {questions: [{kind: 'MCQ', prompt: 'Choose a valid statement', options: ['One', 'Two', 'Three', 'Four'], answer: 1, hint: 'Think carefully', explanation: 'The second statement holds.', citationRefs: []}], groundingStatus: 'GENERAL'};
 describe('informal companion practice', () => {
   it('omits all answer keys before reveal and keeps reveal monotonic', () => {

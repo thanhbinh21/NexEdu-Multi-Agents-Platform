@@ -28,7 +28,7 @@ import type { PrismaService } from '../prisma/prisma.service.js';
 import { enqueueEnrollmentCreatedOutbox } from './outbox.js';
 import { getCourseVersionById } from './course-client.js';
 import { Prisma } from '../generated/prisma/index.js';
-import { CompletionService } from '../learning/completion.service.js';
+import { CompletionService } from '../completion/completion.service.js';
 
 /**
  * Learning-service Kafka consumers (Phase 2 refactor).

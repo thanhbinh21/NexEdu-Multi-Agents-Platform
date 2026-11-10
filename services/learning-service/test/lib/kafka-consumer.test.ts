@@ -19,7 +19,7 @@ vi.mock('../../src/lib/outbox.js', () => ({
 }));
 
 vi.mock('../../src/lib/course-client.js', () => ({ getCourseById }));
-vi.mock('../../src/learning/completion.service.js', () => ({
+vi.mock('../../src/completion/completion.service.js', () => ({
   CompletionService: class {
     reconcileEnrollment(...args: unknown[]) {
       return reconcileEnrollment(...args);

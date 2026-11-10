@@ -2,10 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AiProviderClientError, serviceBodyHash } from '@lms/nestjs-common';
 
 const { getPublicRoadmapCatalog, importPublicJdUrl } = vi.hoisted(() => ({ getPublicRoadmapCatalog: vi.fn(), importPublicJdUrl: vi.fn() }));
-vi.mock('../../src/roadmap/course-roadmap-client.js', () => ({ getPublicRoadmapCatalog }));
-vi.mock('../../src/career-intelligence/public-jd-import.js', () => ({ importPublicJdUrl }));
+vi.mock('../../src/roadmap-knowledge/roadmap/course-roadmap-client.js', () => ({ getPublicRoadmapCatalog }));
+vi.mock('../../src/roadmap-knowledge/career-intelligence/public-jd-import.js', () => ({ importPublicJdUrl }));
 
-import { CareerIntelligenceService } from '../../src/career-intelligence/career-intelligence.service.js';
+import { CareerIntelligenceService } from '../../src/roadmap-knowledge/career-intelligence/career-intelligence.service.js';
 
 const routeModel = 'gemini-3.5-flash-lite';
 const routeTerms = 'career-gemini-free-reviewed-v1:test-route-v1';

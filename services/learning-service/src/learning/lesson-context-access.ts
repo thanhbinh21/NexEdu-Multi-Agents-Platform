@@ -1,6 +1,6 @@
 import type { LessonCompanionContext, CourseBasicInfo, CourseVersionInfo } from '../lib/course-client.js';
 import { getCourseById, getCourseVersionById, getLessonCompanionContext } from '../lib/course-client.js';
-import type { TaskActor } from '../learning-operator/operator-task.service.js';
+import type { TaskActor } from '../agent-owner/learning-operator/operator-task.service.js';
 
 export type LessonContextRef = { kind: 'LESSON'; courseId: string; lessonId: string };
 

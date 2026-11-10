@@ -31,7 +31,11 @@ Kong supplies authenticated identity headers. The receiving owner performs resou
 - AI's root registers current capabilities, Operator, Companion, transcription, and Prisma modules. Learning remains the native owner boundary for owner actions.
 - Each service keeps its own Prisma schema and migration history. Existing duplicate/legacy models and procedural clients are not permission for cross-owner access or schema cleanup.
 
-## Planned feature maps (not yet implemented)
+## Current reduced Learning structure ? 2026-11-10
+
+`learning/` holds progress/evidence and the existing controller; `completion/` holds completion service/evaluator without adding a DI wrapper. Enrollment and assessment keep their existing modules. `roadmap-knowledge/` groups Foundation, Knowledge, Roadmap and Career implementations; `agent-owner/` groups owner commands with facade and retained Companion/Operator compatibility helpers. Registration, routes, ownership and business logic are unchanged. Support modules remain at their existing paths.
+
+## Historical deep feature maps (DEFERRED)
 
 These maps are target boundaries for the later Catalog and Learning WPs. They are not claims about current structure and do not authorize code removal before its caller/history gate.
 

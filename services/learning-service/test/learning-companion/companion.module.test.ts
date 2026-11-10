@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { AI_POLICY } from '../../src/ai/ai-policy.js';
-import { loadCompanionConfig } from '../../src/learning-companion/companion.module.js';
+import { AI_POLICY } from '../../src/agent-owner/ai/ai-policy.js';
+import { loadCompanionConfig } from '../../src/agent-owner/learning-companion/companion.module.js';
 
 const project = (projectId: string, apiKeyEnv: string) => ({ projectId, apiKeyEnv,
   enabled: true, verified: true, authorized: true, freeTier: true,
