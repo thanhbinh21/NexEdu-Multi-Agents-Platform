@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { LessonController } from '../../src/lesson/lesson.controller.js';
+import { LessonController } from '../../src/modules/curriculum/api/lesson.controller.js';
 
 const auth = vi.hoisted(() => ({
   checkCreatorMutationEligibility: vi.fn(),

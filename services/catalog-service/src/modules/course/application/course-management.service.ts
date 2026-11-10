@@ -2,7 +2,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import type { Prisma } from '../../../generated/prisma/index.js';
 import { cacheInvalidate, cacheInvalidatePattern } from '@lms/cache';
 import { PrismaService } from '../../../prisma/prisma.service.js';
-import { withCourseDraftLock } from '../../../course/course-authoring-command.js';
+import { withCourseDraftLock } from '../../curriculum/application/course-authoring-command.js';
 import { checkCreatorMutationEligibility } from '../../../lib/auth-client.js';
 
 @Injectable()

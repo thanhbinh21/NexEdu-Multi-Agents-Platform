@@ -4,10 +4,10 @@ import { ConflictException, Injectable, NotFoundException, UnprocessableEntityEx
 import { CreatorSkillCompositionSchema, parseCreatorContentDocument, type CoursePromise, type CompletionPolicySnapshot, type CreatorContentDocument, type CreatorContentSnapshot, type CreatorSkillComposition, type LessonCompletionRule, type CourseOutcomeMapping } from '@lms/types';
 import type { Prisma } from '../generated/prisma/index.js';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { hasUsableLessonContent, validateCompletionPolicy, validateCoursePromise, validateCreatorContent } from './course-version.validator.js';
+import { hasUsableLessonContent, validateCompletionPolicy, validateCoursePromise, validateCreatorContent } from '../modules/curriculum/domain/course-version.validator.js';
 import { fetchInternalAssessmentVersion } from '../lib/learning-client.js';
 import { fetchInternalMediaReadiness } from '../lib/media-client.js';
-import { computeEffectiveCourseMetadata } from './course-authoring-command.js';
+import { computeEffectiveCourseMetadata } from '../modules/curriculum/application/course-authoring-command.js';
 
 type LegacyLesson = {
   id: string;

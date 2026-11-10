@@ -20,7 +20,7 @@ import { canDeliverLearnerTranscript } from './transcript-entitlement.js';
 import { replayEnrollmentCreatedEvent } from '../lib/kafka-consumer.js';
 import { parseCreatorContributionMetadata } from '../goal-pack/contribution-metadata.js';
 import { creatorContributionContentHash, validatedPublicContributionEditorialReview } from '../goal-pack/contribution-review.js';
-import { CreatorContentSnapshotSchema } from '../course/course-version.validator.js';
+import { CreatorContentSnapshotSchema } from '../modules/curriculum/domain/course-version.validator.js';
 import { fetchInternalMediaReadiness } from '../lib/media-client.js';
 import { checkLearnerEnrollmentVersion } from '../lib/learning-client.js';
 import { checkCreatorMutationEligibility } from '../lib/auth-client.js';

@@ -3,12 +3,13 @@ import { describe, expect, it } from 'vitest';
 import { AuthGuard } from '@lms/nestjs-common';
 import { ActiveAccountGuard } from '../../src/auth/active-account.guard.js';
 import { CourseController } from '../../src/modules/course/course.controller.js';
-import { ChapterController } from '../../src/chapter/chapter.controller.js';
-import { ChapterModule } from '../../src/chapter/chapter.module.js';
+import { ChapterController } from '../../src/modules/curriculum/api/chapter.controller.js';
+import { CurriculumModule } from '../../src/modules/curriculum/curriculum.module.js';
+import { ChapterService } from '../../src/modules/curriculum/application/chapter.service.js';
 import { GoalPackController } from '../../src/goal-pack/goal-pack.controller.js';
 import { InstructorController } from '../../src/modules/instructor/instructor.controller.js';
-import { LessonController } from '../../src/lesson/lesson.controller.js';
-import { LessonModule } from '../../src/lesson/lesson.module.js';
+import { LessonController } from '../../src/modules/curriculum/api/lesson.controller.js';
+import { LessonService } from '../../src/modules/curriculum/application/lesson.service.js';
 import { AdminController } from '../../src/admin/admin.controller.js';
 import { AdminModule } from '../../src/admin/admin.module.js';
 import { CategoryController } from '../../src/modules/category/category.controller.js';
@@ -64,14 +65,17 @@ describe('Course active-account route boundary', () => {
     const routes = ['createLesson', 'updateLesson', 'deleteLesson', 'reorderLessons'];
     expect(routes.map((route) => hasGuardAfterAuth(LessonController, route, ActiveAccountGuard)))
       .toEqual(Array(routes.length).fill(true));
-    expect(Reflect.getMetadata('providers', LessonModule)).toContain(ActiveAccountGuard);
+    expect(Reflect.getMetadata('providers', CurriculumModule)).toContain(ActiveAccountGuard);
+    expect(Reflect.getMetadata(MODULE_METADATA.PROVIDERS, CurriculumModule)).toEqual(expect.arrayContaining([LessonService]));
   });
 
   it('checks the account on every protected chapter authoring route', () => {
     const routes = ['createChapter', 'updateChapter', 'deleteChapter', 'reorderChapters'];
     expect(routes.map((route) => hasGuardAfterAuth(ChapterController, route, ActiveAccountGuard)))
       .toEqual(Array(routes.length).fill(true));
-    expect(Reflect.getMetadata('providers', ChapterModule)).toContain(ActiveAccountGuard);
+    expect(Reflect.getMetadata('providers', CurriculumModule)).toContain(ActiveAccountGuard);
+    expect(Reflect.getMetadata(MODULE_METADATA.PROVIDERS, CurriculumModule)).toEqual(expect.arrayContaining([ChapterService]));
+    expect(Reflect.getMetadata(MODULE_METADATA.CONTROLLERS, CurriculumModule)).toEqual(expect.arrayContaining([ChapterController, LessonController]));
   });
 
   it('checks the account on Admin moderation routes', () => {
