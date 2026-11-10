@@ -3,7 +3,6 @@ import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import { NestFactory } from '@nestjs/core';
 import { logger } from '@lms/logger';
-import { disconnectProducer } from '../../lib/kafka-producer.js';
 import { startKafkaConsumers, stopKafkaConsumers } from '../../lib/kafka-consumer.js';
 import { PrismaModule } from '../database/prisma.module.js';
 import { PrismaService } from '../database/prisma.service.js';
@@ -65,11 +64,6 @@ async function bootstrap(): Promise<void> {
         await stopKafkaConsumers();
       } catch {
         failedSteps.push('KAFKA_DRAIN_FAILED');
-      }
-      try {
-        await disconnectProducer();
-      } catch {
-        failedSteps.push('KAFKA_PRODUCER_CLOSE_FAILED');
       }
       try {
         // PrismaService owns disconnect when the Nest context closes.
