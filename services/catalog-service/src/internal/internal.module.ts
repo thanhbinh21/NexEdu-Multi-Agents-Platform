@@ -1,10 +1,10 @@
 import { Module } from '@nestjs/common';
 import { AuthGuard, InternalGuard } from '@lms/nestjs-common';
 import { InternalController } from './internal.controller.js';
-import { RoadmapModule } from '../roadmap/roadmap.module.js';
+import { EditorialMappingModule } from '../modules/editorial-mapping/editorial-mapping.module.js';
 
 @Module({
-  imports: [RoadmapModule],
+  imports: [EditorialMappingModule],
   controllers: [InternalController],
   providers: [AuthGuard, InternalGuard],
 })

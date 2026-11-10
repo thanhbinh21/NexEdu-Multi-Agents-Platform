@@ -1,11 +1,11 @@
 import { Controller, Get, Param, Req, Res } from '@nestjs/common';
 import type { ApiResponse } from '@lms/types';
-import type { Request, Response } from '../common/http.js';
-import { RoadmapService } from '../modules/roadmap-catalog/application/roadmap.service.js';
+import type { Request, Response } from '../../../common/http.js';
+import { RoadmapService } from '../../roadmap-catalog/application/roadmap.service.js';
 import {
   CreatorResourceResolver,
   CreatorResourceResolverError,
-} from './creator-resource-resolver.js';
+} from '../application/creator-resource-resolver.js';
 
 function traceId(req: Request): string {
   const value = req.headers['x-trace-id'];

@@ -17,12 +17,12 @@ import {
   normalizeCreatorResourceSelector,
   parseCreatorItemMappingInput,
 } from '@lms/types';
-import { PrismaService } from '../prisma/prisma.service.js';
-import { RoadmapService } from '../modules/roadmap-catalog/application/roadmap.service.js';
-import { CreatorContentSnapshotSchema } from '../modules/curriculum/domain/course-version.validator.js';
-import { checkCreatorMutationEligibility } from '../lib/auth-client.js';
-import { findExistingCreatorCommandReceipt, runCreatorWorkflowCommand } from '../modules/creator-path/application/creator-workflow-command.js';
-import type { Prisma } from '../generated/prisma/index.js';
+import { PrismaService } from '../../../prisma/prisma.service.js';
+import { RoadmapService } from '../../roadmap-catalog/application/roadmap.service.js';
+import { CreatorContentSnapshotSchema } from '../../curriculum/domain/course-version.validator.js';
+import { checkCreatorMutationEligibility } from '../../../lib/auth-client.js';
+import { findExistingCreatorCommandReceipt, runCreatorWorkflowCommand } from '../../creator-path/application/creator-workflow-command.js';
+import type { Prisma } from '../../../generated/prisma/index.js';
 
 export class CreatorItemMappingError extends Error {
   constructor(

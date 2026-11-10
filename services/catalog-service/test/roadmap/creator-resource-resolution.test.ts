@@ -3,8 +3,8 @@ import {
   CreatorResourceResolver,
   CreatorResourceResolverError,
   sanitizeArticlePreview,
-} from '../../src/roadmap/creator-resource-resolver.js';
-import { CreatorResourceController } from '../../src/roadmap/creator-resource.controller.js';
+} from '../../src/modules/editorial-mapping/application/creator-resource-resolver.js';
+import { CreatorResourceController } from '../../src/modules/editorial-mapping/api/creator-resource.controller.js';
 import { checkCreatorMutationEligibility } from '../../src/lib/auth-client.js';
 
 vi.mock('../../src/lib/auth-client.js', () => ({

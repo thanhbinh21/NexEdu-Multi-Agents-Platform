@@ -2,7 +2,7 @@ import { GUARDS_METADATA, PATH_METADATA } from '@nestjs/common/constants';
 import { describe, expect, it, vi } from 'vitest';
 import { ActiveAccountGuard } from '../../src/auth/active-account.guard.js';
 import { AuthGuard, RoleGuard, ROLES_METADATA_KEY } from '@lms/nestjs-common';
-import { KnowledgeResourceMappingController } from '../../src/knowledge/resource-mapping.controller.js';
+import { KnowledgeResourceMappingController } from '../../src/modules/editorial-mapping/knowledge-compat/resource-mapping.controller.js';
 
 describe('KnowledgeResourceMappingController access boundaries', () => {
   it('keeps only the public resource projection unguarded', () => {

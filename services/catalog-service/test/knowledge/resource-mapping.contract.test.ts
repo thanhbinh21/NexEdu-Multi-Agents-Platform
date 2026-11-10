@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseKnowledgeResourceMappingInput, normalizeKnowledgeResourceSource } from '../../src/knowledge/resource-mapping.contract.js';
+import { parseKnowledgeResourceMappingInput, normalizeKnowledgeResourceSource } from '../../src/modules/editorial-mapping/knowledge-compat/resource-mapping.contract.js';
 
 describe('knowledge resource mapping selector contract', () => {
   it('accepts one exact pinned source selector', () => {

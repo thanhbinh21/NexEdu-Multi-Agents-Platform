@@ -17,8 +17,8 @@ vi.mock('@lms/cache', () => ({
   cacheInvalidatePattern: cacheMocks.cacheInvalidatePattern,
 }));
 
-const { CreatorItemMappingController } = await import('../../src/roadmap/creator-item-mapping.controller.js');
-const { CreatorItemMappingService } = await import('../../src/roadmap/creator-item-mapping.service.js');
+const { CreatorItemMappingController } = await import('../../src/modules/editorial-mapping/api/creator-item-mapping.controller.js');
+const { CreatorItemMappingService } = await import('../../src/modules/editorial-mapping/application/creator-item-mapping.service.js');
 const { RoadmapService } = await import('../../src/modules/roadmap-catalog/application/roadmap.service.js');
 
 function responseRecorder() {
