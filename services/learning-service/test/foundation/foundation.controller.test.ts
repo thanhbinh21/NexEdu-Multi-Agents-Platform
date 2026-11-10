@@ -8,7 +8,7 @@ vi.mock('../../src/lib/course-client.js', () => ({
   getCurrentSkillFrameworkSnapshot: vi.fn(),
 }));
 vi.mock('../../src/lib/auth-client.js', () => authClientMock);
-import { FoundationController, FoundationFeatureInterceptor } from '../../src/foundation/foundation.controller.js';
+import { FoundationController, FoundationFeatureInterceptor } from '../../src/roadmap-knowledge/foundation/foundation.controller.js';
 import { getCatalogSelectionSnapshot, getGoalLearningPackVersionSnapshot, getGoalPackVersionLifecycle, getLearningPathVersionSnapshot } from '../../src/lib/course-client.js';
 
 function response() {

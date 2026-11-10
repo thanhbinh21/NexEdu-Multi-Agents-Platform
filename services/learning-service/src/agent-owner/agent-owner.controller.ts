@@ -19,11 +19,11 @@ import {
 } from '@lms/types';
 import { InternalGuard, InternalScopes, RequireUserIntent, ServicePurpose, ServiceScopes, ServiceTokenGuard, type InternalScope, type VerifiedUserIntent } from '@lms/nestjs-common';
 import { z } from 'zod';
-import { PersonalRoadmapError } from '../roadmap/personal-roadmap-command.js';
-import { operatorError, type TaskActor } from '../learning-operator/operator-task.service.js';
+import { PersonalRoadmapError } from '../roadmap-knowledge/roadmap/personal-roadmap-command.js';
+import { operatorError, type TaskActor } from './learning-operator/operator-task.service.js';
 import { readHeaderValue, type Request, type Response } from '../common/http.js';
 import { AgentOwnerService } from './agent-owner.service.js';
-import { AgentAiClient, createOwnerUserIntent } from '../agent-facade/ai-client.js';
+import { AgentAiClient, createOwnerUserIntent } from './agent-facade/ai-client.js';
 
 type AgentOwnerRequest = Request & { userIntent?: VerifiedUserIntent };
 

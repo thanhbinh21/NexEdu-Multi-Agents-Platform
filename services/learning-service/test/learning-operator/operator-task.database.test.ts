@@ -3,12 +3,12 @@ import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
 import { loadDevelopmentIdentityEnv } from '../../../../scripts/lib/development-identities.cjs';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { PrismaService } from '../../src/prisma/prisma.service.js';
-import { appendOperatorTaskMessage, OperatorTaskService, operatorRequestHash, type TaskPolicy } from '../../src/learning-operator/operator-task.service.js';
-import { PersonalRoadmapService } from '../../src/roadmap/personal-roadmap.service.js';
-import { OperatorRunnerService } from '../../src/learning-operator/operator-runner.service.js';
-import { OperatorTools } from '../../src/learning-operator/operator-tools.js';
-import { OperatorWriteBoundary } from '../../src/learning-operator/operator-write-boundary.js';
-import { operatorTaskView } from '../../src/learning-operator/operator.controller.js';
+import { appendOperatorTaskMessage, OperatorTaskService, operatorRequestHash, type TaskPolicy } from '../../src/agent-owner/learning-operator/operator-task.service.js';
+import { PersonalRoadmapService } from '../../src/roadmap-knowledge/roadmap/personal-roadmap.service.js';
+import { OperatorRunnerService } from '../../src/agent-owner/learning-operator/operator-runner.service.js';
+import { OperatorTools } from '../../src/agent-owner/learning-operator/operator-tools.js';
+import { OperatorWriteBoundary } from '../../src/agent-owner/learning-operator/operator-write-boundary.js';
+import { operatorTaskView } from '../../src/agent-owner/learning-operator/operator.controller.js';
 
 export function fixturePolicy(actors: string[]): TaskPolicy {
   return { enabled: true, allowApply: true, version: 'technical-fixture-v1', manifestVersion: 'fixture-v1', profileVersion: 'scripted-v1',

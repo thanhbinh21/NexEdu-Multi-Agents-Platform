@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { KnowledgeLearningError, KnowledgeLearningService } from '../../src/knowledge/knowledge-learning.service.js';
-import { getKnowledgeGraphSnapshot } from '../../src/knowledge/course-knowledge-client.js';
+import { KnowledgeLearningError, KnowledgeLearningService } from '../../src/roadmap-knowledge/knowledge/knowledge-learning.service.js';
+import { getKnowledgeGraphSnapshot } from '../../src/roadmap-knowledge/knowledge/course-knowledge-client.js';
 
-vi.mock('../../src/knowledge/course-knowledge-client.js', () => ({ getKnowledgeGraphSnapshot: vi.fn() }));
+vi.mock('../../src/roadmap-knowledge/knowledge/course-knowledge-client.js', () => ({ getKnowledgeGraphSnapshot: vi.fn() }));
 
 const unitContent = {
   scope: 'SQL foundations', inScope: ['queries'], outOfScope: ['database administration'], outcomes: ['Read a query'],

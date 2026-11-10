@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { PrismaService } from '../../src/prisma/prisma.service.js';
-import { CompletionService } from '../../src/learning/completion.service.js';
+import { CompletionService } from '../../src/completion/completion.service.js';
 import { getCourseVersionById } from '../../src/lib/course-client.js';
 
 // Other owner services are external boundaries; score queries and reconciliation use real Prisma.

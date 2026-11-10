@@ -5,7 +5,7 @@
 
 ## Service and module structure
 
-Keep the seven existing backend owners. Organize new or moved code by bounded feature under the owning service. Use the existing service composition root (`src/app.module.ts`) to register modules. The target shape is:
+Keep the seven existing backend owners. Organize new or moved code by bounded feature under the owning service. Use the existing service composition root (`src/app.module.ts`) to register modules. The optional layered shape is:
 
 ```text
 services/<owner>/src/
@@ -13,6 +13,8 @@ services/<owner>/src/
   infrastructure/{database,messaging,clients,jobs}/
   common/                 # small, owner-local primitives only
 ```
+
+For the 2026-11-10 reduced closeout, Learning uses coarse business groups directly under `src`: `learning`, `enrollment`, `assessment`, `completion`, `roadmap-knowledge` and `agent-owner`, plus existing support modules. Existing controllers and DI module boundaries remain intact. Deeper decomposition is deferred until a concrete maintenance need.
 
 The four feature folders are guidance, not a requirement to create empty layers. Controllers map transport to application operations. Application operations own workflow and transaction boundaries. Domain policies hold deterministic rules. Infrastructure implements database, messaging and external-service access. Keep dependencies one-way toward domain policy; do not add cycles or shared business logic across owners. Do not introduce a service or generic abstraction just to move files.
 

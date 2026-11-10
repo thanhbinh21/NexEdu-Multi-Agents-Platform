@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { loadOperatorBudgetConfig, loadOperatorPolicy } from '../../src/learning-operator/operator-policy.js';
-import { operatorActorAllowed } from '../../src/learning-operator/operator-task.service.js';
+import { loadOperatorBudgetConfig, loadOperatorPolicy } from '../../src/agent-owner/learning-operator/operator-policy.js';
+import { operatorActorAllowed } from '../../src/agent-owner/learning-operator/operator-task.service.js';
 
 const compactEnv = () => ({
   NODE_ENV: 'development',

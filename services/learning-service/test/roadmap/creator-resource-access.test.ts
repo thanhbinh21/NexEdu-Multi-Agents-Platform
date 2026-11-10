@@ -2,10 +2,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { BadRequestException } from '@nestjs/common';
 import {
   CreatorResourceAccessService,
-} from '../../src/roadmap/creator-resource-access.service.js';
+} from '../../src/roadmap-knowledge/roadmap/creator-resource-access.service.js';
 import {
   CreatorResourceAccessController,
-} from '../../src/roadmap/creator-resource-access.controller.js';
+} from '../../src/roadmap-knowledge/roadmap/creator-resource-access.controller.js';
 import { getCourseVersionResourceManifest } from '../../src/lib/course-client.js';
 import type { CourseVersionResourceManifest } from '@lms/types';
 

@@ -6,7 +6,7 @@ import {
   getPublicRoadmapCatalog,
   getPublicRoadmapItem,
   invalidateRoadmapCatalogSnapshotCache,
-} from '../../src/roadmap/course-roadmap-client.js';
+} from '../../src/roadmap-knowledge/roadmap/course-roadmap-client.js';
 
 describe('course-roadmap-client', () => {
   beforeEach(() => {

@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { loadLocalEnv } from '../../src/lib/load-env.js';
-import { validateAiEnvironment } from '../../src/ai/ai-policy.js';
+import { validateAiEnvironment } from '../../src/agent-owner/ai/ai-policy.js';
 
 const testKey = `NEXEDU_LOAD_LOCAL_ENV_${process.pid}`;
 let originalCwd: string;

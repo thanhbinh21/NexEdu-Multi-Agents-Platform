@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { GoalJourneyService } from '../../src/foundation/goal-journey.service.js';
+import { GoalJourneyService } from '../../src/roadmap-knowledge/foundation/goal-journey.service.js';
 import { getCatalogSelectionSnapshot, getGoalLearningPackVersionSnapshot, getGoalPackVersionLifecycle } from '../../src/lib/course-client.js';
 
 vi.mock('../../src/lib/course-client.js', () => ({

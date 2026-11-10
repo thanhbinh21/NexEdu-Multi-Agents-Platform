@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { publicRoadmapDataset, validatePersonalRoadmapDocument } from '@lms/types';
 import { ROADMAP_DATASET } from '../../../../data/canonical/dataset.js';
-import { blankPersonalDocument, clonePersonalTemplate, preparePersonalRoadmapEditV1, reconcilePersonalDocument } from '../../src/roadmap/personal-roadmap-structure.js';
+import { blankPersonalDocument, clonePersonalTemplate, preparePersonalRoadmapEditV1, reconcilePersonalDocument } from '../../src/roadmap-knowledge/roadmap/personal-roadmap-structure.js';
 const template: any = {
   id: 'roadmap.web', title: 'Web', groups: [{ id: 'group.root', title: 'Root', order: 0 }, { id: 'group.child', title: 'Child', parentId: 'group.root', order: 0 }],
   branches: [{ id: 'branch.a', title: 'A', choiceSetId: 'choice.a' }],

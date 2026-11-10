@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({ lookup: vi.fn(), request: vi.fn() }));
 vi.mock('node:dns/promises', () => ({ lookup: mocks.lookup }));
 vi.mock('node:https', () => ({ request: mocks.request }));
-import { importPublicJdUrl, extractJdText, isPublicJdAddress } from '../../src/career-intelligence/public-jd-import.js';
+import { importPublicJdUrl, extractJdText, isPublicJdAddress } from '../../src/roadmap-knowledge/career-intelligence/public-jd-import.js';
 
 function respond(body: string | Buffer, headers: Record<string, string> = { 'content-type': 'text/html' }, statusCode = 200) {
   mocks.request.mockImplementationOnce((_url, options, callback) => {

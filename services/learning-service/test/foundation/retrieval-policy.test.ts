@@ -4,7 +4,7 @@ import {
   deterministicRetrievalGrader,
   nextFixedRetrievalState,
   type RetrievalPurpose,
-} from '../../src/foundation/retrieval-policy.js';
+} from '../../src/roadmap-knowledge/foundation/retrieval-policy.js';
 
 const now = new Date('2026-09-07T00:00:00.000Z');
 

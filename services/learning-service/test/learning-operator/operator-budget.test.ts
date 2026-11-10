@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { OperatorBudgetService, operatorUsageCost, type OperatorBudgetConfig } from '../../src/learning-operator/operator-budget.service.js';
+import { OperatorBudgetService, operatorUsageCost, type OperatorBudgetConfig } from '../../src/agent-owner/learning-operator/operator-budget.service.js';
 
 describe('operator integer monetary accounting', () => {
   it('rounds each token price up in micro dollars without floating point', () => {
