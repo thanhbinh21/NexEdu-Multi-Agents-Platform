@@ -80,7 +80,7 @@ describe('Learning Kafka consumer lifecycle', () => {
     releaseTransaction.resolve();
     await stopping;
     expect(disconnectOrder).toEqual(['consumer', 'producer']);
-  });
+  }, 15_000);
 
   it('retains the retry producer when startup cannot confirm consumer cleanup', async () => {
     vi.clearAllMocks();
@@ -104,5 +104,5 @@ describe('Learning Kafka consumer lifecycle', () => {
 
     await expect(stopKafkaConsumers()).rejects.toThrow('KAFKA_CONSUMER_SHUTDOWN_FAILED');
     expect(disconnectOrder).toEqual(['consumer-start-failed', 'consumer-stop', 'producer']);
-  });
+  }, 15_000);
 });

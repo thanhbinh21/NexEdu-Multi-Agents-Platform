@@ -31,7 +31,7 @@ export async function checkLearnerEnrollmentVersion(input: {
     const response = await fetchWithTimeout(`${LEARNING_SERVICE_URL}/internal/enrollment/check?${query.toString()}`, {
       method: 'GET',
       headers: internalHeaders('course-service', traceId),
-    });
+    }, 5_000, { dependency: 'learning', capability: 'enrollment', operation: 'READ' });
     if (!response.ok) return null;
 
     const payload = await response.json() as {
@@ -63,6 +63,7 @@ export async function fetchInternalAssessmentVersion(
           'Content-Type': 'application/json',
         },
       },
+      5_000, { dependency: 'learning', capability: 'assessment-version', operation: 'READ' },
     );
 
     if (!response.ok) {
@@ -109,7 +110,7 @@ export async function fetchGoalPackProducerPreflight(
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(input),
-    });
+    }, 5_000, { dependency: 'learning', capability: 'goal-pack-preflight', operation: 'READ' });
     if (!response.ok) return { available: false, status: 'UNAVAILABLE', blockers: [], resolved: { objective: [], practical: [], retrieval: [] } };
     const json = await response.json() as { success?: boolean; data?: Omit<GoalPackProducerPreflightResult, 'available'> };
     if (!json.success || !json.data) return { available: false, status: 'UNAVAILABLE', blockers: [], resolved: { objective: [], practical: [], retrieval: [] } };

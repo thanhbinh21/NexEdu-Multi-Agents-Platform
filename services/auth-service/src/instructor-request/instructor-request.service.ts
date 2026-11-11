@@ -1,3 +1,4 @@
+import { fetchWithTimeout } from '../lib/http';
 import { Injectable, HttpException, HttpStatus } from '@nestjs/common';
 import { z } from 'zod';
 import { isIP } from 'node:net';
@@ -148,7 +149,7 @@ export class InstructorRequestService {
       id: string; type: string; status: string; uploaderId: string; courseId: string | null; lessonId: string | null; accessClass: string;
     }>> | null;
     try {
-      response = await fetch(`${mediaServiceUrl}/internal/media-assets/readiness`, {
+      response = await fetchWithTimeout(`${mediaServiceUrl}/internal/media-assets/readiness`, {
         method: 'POST',
         headers: { ...internalHeaders('auth-service', traceId, internalSecret), 'Content-Type': 'application/json' },
         body: JSON.stringify({ mediaAssetIds: [...new Set(mediaIds)] }),

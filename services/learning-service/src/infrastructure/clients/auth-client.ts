@@ -22,7 +22,7 @@ export interface UserSummary {
 
 export async function getUserDisplayName(userId: string): Promise<string | null> {
   try {
-    const response = await fetch(`${AUTH_SERVICE_URL}/internal/users/${encodeURIComponent(userId)}`, {
+    const response = await fetchWithTimeout(`${AUTH_SERVICE_URL}/internal/users/${encodeURIComponent(userId)}`, {
       headers: internalHeaders('learning-service'),
       signal: AbortSignal.timeout(8000),
     });
@@ -38,7 +38,7 @@ export async function getUserDisplayName(userId: string): Promise<string | null>
 export async function getUsersBatch(userIds: string[]): Promise<Record<string, UserSummary>> {
   if (!userIds.length) return {};
   try {
-    const response = await fetch(`${AUTH_SERVICE_URL}/internal/users/batch`, {
+    const response = await fetchWithTimeout(`${AUTH_SERVICE_URL}/internal/users/batch`, {
       method: 'POST',
       headers: {
         ...internalHeaders('learning-service'),

@@ -13,6 +13,28 @@ describe('CompanionAttachmentService (C4-01)', () => {
   let records: any[];
   let png: Buffer;
 
+  it('awaits an active attachment cleanup pass before closing owner resources', async () => {
+    vi.useFakeTimers();
+    let release!: (count: number) => void;
+    const work = new Promise<number>((resolve) => { release = resolve; });
+    vi.spyOn(service, 'cleanupExpired').mockReturnValue(work);
+    service.onModuleInit();
+    try {
+      await vi.advanceTimersByTimeAsync(60_000);
+      let closed = false;
+      const closing = Promise.resolve(service.onModuleDestroy()).then(() => { closed = true; });
+      await Promise.resolve();
+      expect(closed).toBe(false);
+      release(0);
+      await closing;
+      expect(closed).toBe(true);
+    } finally {
+      release(0);
+      await service.onModuleDestroy();
+      vi.useRealTimers();
+    }
+  });
+
   const makeInput = (overrides: Record<string, unknown> = {}) => ({
     ownerId: 'owner-1',
     conversationId: '00000000-0000-4000-8000-000000000100',

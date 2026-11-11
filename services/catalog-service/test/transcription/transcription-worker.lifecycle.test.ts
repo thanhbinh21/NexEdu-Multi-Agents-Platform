@@ -47,6 +47,16 @@ function job() {
 }
 
 describe('transcription worker stop and drain', () => {
+  it('stops admission immediately and exposes an awaitable drain before resource closure', async () => {
+    const worker = new TranscriptionWorker({} as never, {} as never) as any;
+    const active = new AbortController(); worker.active = active;
+    const claim = vi.spyOn(worker, 'claim');
+    worker.stopAcceptingWork();
+    expect(active.signal.aborted).toBe(true);
+    await worker.tick();
+    await worker.drain();
+    expect(claim).not.toHaveBeenCalled();
+  });
   it('releases a claimed but undispatched job when shutdown starts during claim', async () => {
     const claimGate = deferred();
     const tx = { transcriptJob: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) } };

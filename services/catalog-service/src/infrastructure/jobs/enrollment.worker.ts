@@ -3,7 +3,9 @@ import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import { NestFactory } from '@nestjs/core';
 import { logger } from '@lms/logger';
-import { startKafkaConsumers, stopKafkaConsumers } from '../../lib/kafka-consumer.js';
+import { shutdownTelemetry } from '@lms/logger/telemetry';
+import { DrainTracker } from '@lms/nestjs-common';
+import { drainKafkaConsumers, startKafkaConsumers, stopAcceptingKafkaWork, stopKafkaConsumers } from '../../lib/kafka-consumer.js';
 import { PrismaModule } from '../database/prisma.module.js';
 import { PrismaService } from '../database/prisma.service.js';
 
@@ -21,6 +23,7 @@ async function bootstrap(): Promise<void> {
 
   const app = await NestFactory.createApplicationContext(PrismaModule, { logger: false });
   const prisma = app.get(PrismaService);
+  const drain = app.get(DrainTracker);
   try {
     await prisma.$connect();
   } catch (error) {
@@ -56,10 +59,23 @@ async function bootstrap(): Promise<void> {
     shutdownPromise = (async () => {
       stopping = true;
       logger.info({ signal }, 'Catalog enrollment worker is shutting down');
-      const forceExit = setTimeout(() => process.exit(1), 10_000);
+      const forceExit = setTimeout(() => process.exit(1), 25_000);
       if (retryTimer) clearTimeout(retryTimer);
       retryTimer = null;
       const failedSteps: string[] = [];
+      await drain.beginDrain();
+      stopAcceptingKafkaWork();
+      try {
+        const active = drain.track(drainKafkaConsumers());
+        if (!await drain.waitForDrain(20_000)) throw new Error('CATALOG_DRAIN_TIMEOUT');
+        await active;
+      } catch {
+        logger.error({ errorCode: 'CATALOG_WORKER_DRAIN_FAILED', traceId: randomUUID() }, 'Catalog enrollment worker could not drain safely');
+        clearTimeout(forceExit);
+        process.exit(1);
+        return;
+      }
+      await shutdownTelemetry();
       try {
         await stopKafkaConsumers();
       } catch {

@@ -1,3 +1,4 @@
+import { fetchWithTimeout } from '../../infrastructure/clients/http.js';
 import { ServiceUnavailableException } from '@nestjs/common';
 import { internalHeaders } from '@lms/nestjs-common';
 import { validateKnowledgeDataset } from '@lms/types';
@@ -70,7 +71,7 @@ export async function getKnowledgeGraphSnapshot(graphRevision?: number): Promise
   const url = new URL(`${COURSE_SERVICE_URL}/internal/knowledge/snapshot`);
   if (graphRevision !== undefined) url.searchParams.set('graphRevision', String(graphRevision));
   try {
-    const response = await fetch(url, {
+    const response = await fetchWithTimeout(url, {
       signal: AbortSignal.timeout(TIMEOUT_MS),
       headers: internalHeaders('learning-service'),
     });

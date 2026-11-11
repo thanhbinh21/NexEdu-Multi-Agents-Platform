@@ -1,6 +1,6 @@
 import { DiscoveryModule } from './modules/discovery/discovery.module.js';
 import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
-import { LoggingMiddleware } from '@lms/nestjs-common';
+import { DrainModule, LoggingMiddleware } from '@lms/nestjs-common';
 import { AdminModule } from './modules/admin/admin.module.js';
 import { CategoryModule } from './modules/category/category.module.js';
 import { FaultInjectionMiddleware } from './common/middleware/fault-injection.middleware.js';
@@ -24,6 +24,7 @@ import { TranscriptionModule } from './modules/transcription/transcription.modul
 
 @Module({
   imports: [
+    DrainModule,
     PrismaModule,
     TranscriptionModule,
     CourseModule,

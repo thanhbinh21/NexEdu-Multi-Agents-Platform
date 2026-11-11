@@ -1,3 +1,4 @@
+import { fetchWithTimeout } from '../lib/http';
 import { HttpException } from '@nestjs/common';
 import { z } from 'zod';
 import { hashEvidence, internalHeaders } from '@lms/nestjs-common';
@@ -32,7 +33,7 @@ export async function verifyContributionSupportContext(context:ContributionSuppo
   const base=(process.env.COURSE_SERVICE_URL||'http://localhost:3002').replace(/\/$/,'');
   let response:Response;
   try {
-    response=await fetch(`${base}/internal/contribution-pack-versions/${encodeURIComponent(context.packVersionId)}/support-evidence?${new URLSearchParams({unitId:context.unitId,userId})}`,{headers:internalHeaders('auth-service',traceId),signal:AbortSignal.timeout(8000)});
+    response=await fetchWithTimeout(`${base}/internal/contribution-pack-versions/${encodeURIComponent(context.packVersionId)}/support-evidence?${new URLSearchParams({unitId:context.unitId,userId})}`,{headers:internalHeaders('auth-service',traceId),signal:AbortSignal.timeout(8000)});
   } catch { return unavailable(503,'Course contribution evidence is unavailable; keep the report and retry verification',traceId); }
   const body=await response.json().catch(()=>null);
   if(!response.ok)return unavailable([400,403,404,409].includes(response.status)?response.status:503,'Exact contribution context cannot be verified by Course owner',traceId);

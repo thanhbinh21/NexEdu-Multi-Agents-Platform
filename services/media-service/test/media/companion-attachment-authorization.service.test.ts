@@ -14,6 +14,7 @@ describe('CompanionAttachmentAuthorizationService', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.useRealTimers();
     if (oldUrl === undefined) delete process.env.LEARNING_SERVICE_URL;
     else process.env.LEARNING_SERVICE_URL = oldUrl;
     if (oldSecret === undefined) delete process.env.INTERNAL_SERVICE_SECRET;
@@ -31,7 +32,16 @@ describe('CompanionAttachmentAuthorizationService', () => {
     expect(result.expiresAt?.toISOString()).toBe('2026-10-27T00:00:00.000Z');
     expect(fetchMock.mock.calls[0]?.[0]).toBe('http://learning.test/internal/learning-companion/attachment-authorization');
     expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toMatchObject({ ownerId: 'owner-1', operation: 'INIT' });
-    expect(fetchMock.mock.calls[0]?.[1]?.headers).toMatchObject({ 'x-internal-call': 'media-service' });
+    expect(Object.fromEntries(new Headers(fetchMock.mock.calls[0]?.[1]?.headers))).toMatchObject({ 'x-internal-call': 'media-service' });
+  });
+
+  it('fails closed when authorization headers arrive but the body stalls past the deadline', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(new ReadableStream({ start() {} }))));
+    const pending = service.authorize({ ownerId: 'owner-1', conversationId: 'conversation-1', operation: 'READ' });
+    const result = pending.catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(5_001);
+    expect(await result).toMatchObject({ code: 'AUTHORIZATION_UNAVAILABLE', statusCode: 503 });
   });
 
   it('fails closed when Learning denies or cannot be reached', async () => {

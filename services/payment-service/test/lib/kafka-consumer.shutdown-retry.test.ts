@@ -34,6 +34,8 @@ describe('Payment Kafka retry shutdown', () => {
     const activeDispatches = new Set<Promise<void>>();
     let eachMessage!: (payload: unknown) => Promise<void>;
     const consumer = {
+      events: { END_BATCH_PROCESS: 'END_BATCH_PROCESS', GROUP_JOIN: 'GROUP_JOIN', DISCONNECT: 'DISCONNECT', CRASH: 'CRASH', STOP: 'STOP' },
+      on: vi.fn(),
       subscribe: vi.fn().mockResolvedValue(undefined),
       run: vi.fn(async (options: { eachMessage: (payload: unknown) => Promise<void> }) => {
         eachMessage = options.eachMessage;

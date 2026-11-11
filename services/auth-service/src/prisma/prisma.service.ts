@@ -1,9 +1,9 @@
-import { Injectable, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
+import { Injectable, OnModuleInit, OnApplicationShutdown } from '@nestjs/common';
 import { PrismaClient } from '../generated/prisma';
 import { createAuthPrismaAdapter } from '../lib/prisma-adapter';
 
 @Injectable()
-export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
+export class PrismaService extends PrismaClient implements OnModuleInit, OnApplicationShutdown {
   constructor() {
     super({
       adapter: createAuthPrismaAdapter(),
@@ -11,9 +11,9 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     });
   }
   async onModuleInit() {
-    await this.$connect().catch((err) => {
-      console.warn('[PrismaService] Prisma failed to connect to database at startup. Will retry on demand.', err);
+    await this.$connect().catch(() => {
+      console.warn({ errorCode: 'AUTH_DATABASE_CONNECT_FAILED' }, 'Initial database connection deferred');
     });
   }
-  async onModuleDestroy() { await this.$disconnect(); }
+  async onApplicationShutdown() { await this.$disconnect(); }
 }

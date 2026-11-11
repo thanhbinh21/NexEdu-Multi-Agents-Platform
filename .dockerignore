@@ -12,6 +12,13 @@ build
 out
 .turbo
 **/src/generated/
+**/node_modules/
+**/.next/
+**/.cache/
+**/dist/
+**/build/
+**/out/
+**/.turbo/
 
 # Environment variables
 .env
@@ -62,5 +69,6 @@ temp
 .archify
 .codegraph
 .codex
+.agents
 *.md
 !README.md

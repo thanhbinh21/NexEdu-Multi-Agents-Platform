@@ -222,5 +222,6 @@ export type { AiPendingActionV1 } from './ai-harness.js';
 export * from './ai-service.js';
 export * from './ai-owner.js';
 export * from './ai-agent-job.js';
+export * from './ai-background-job.js';
 export * from './authentication.js';
 export * from './admin-notifications.js';

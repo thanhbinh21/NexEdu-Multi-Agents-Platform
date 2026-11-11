@@ -1,11 +1,13 @@
 import { createCipheriv, createDecipheriv, createHmac, createPrivateKey, randomBytes, randomUUID, sign } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { Injectable } from '@nestjs/common';
+import { fetchBounded } from '@lms/nestjs-common';
 import type { PrivateDeliveryProvenance } from '../storage/storage.interface.js';
 
 const MUX_API = 'https://api.mux.com/video/v1';
 const MAX_SOURCE_BYTES = 100 * 1024 * 1024;
 const API_TIMEOUT_MS = 30_000;
+const MAX_API_RESPONSE_BYTES = 64 * 1024;
 const UPLOAD_TIMEOUT_MS = 5 * 60_000;
 const PROVISION_LEASE_MS = 10 * 60_000;
 const SAFE_ID = /^[A-Za-z0-9_-]{8,128}$/;
@@ -158,27 +160,22 @@ export class MuxPlaybackService {
   }
 
   private async apiRequest(config: MuxConfig, path: string, init: RequestInit = {}): Promise<MuxJson> {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), API_TIMEOUT_MS);
     try {
-      const response = await fetch(`${MUX_API}${path}`, {
+      const response = await fetchBounded(`${MUX_API}${path}`, {
         ...init,
         redirect: 'error',
-        signal: controller.signal,
         headers: {
           Authorization: `Basic ${Buffer.from(`${config.tokenId}:${config.tokenSecret}`).toString('base64')}`,
           Accept: 'application/json',
           ...(init.body ? { 'Content-Type': 'application/json' } : {}),
           ...init.headers,
         },
-      });
+      }, { deadlineAt: Date.now() + API_TIMEOUT_MS, maxResponseBytes: MAX_API_RESPONSE_BYTES, dependency: 'mux', capability: 'media-provisioning' });
       if (!response.ok) throw new Error('Mux request failed');
       const payload = asObject(await response.json());
       return payload as MuxJson | null || {};
     } catch {
       throw new Error('Mux is unavailable');
-    } finally {
-      clearTimeout(timeout);
     }
   }
 

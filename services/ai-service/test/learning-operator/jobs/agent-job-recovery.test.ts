@@ -7,6 +7,7 @@ import { PrismaService } from '../../../src/infrastructure/prisma/prisma.service
 import { AI_AGENT_JOBS_RETRY } from '@lms/kafka-client';
 
 const row = {
+  schemaVersion: 1,
   id: '11111111-1111-4111-8111-111111111111', dedupeKey: 'owner-reconcile:22222222-2222-4222-8222-222222222222:33333333-3333-4333-8333-333333333333:2',
   job: { kind: 'RECONCILE_OWNER', taskId: '22222222-2222-4222-8222-222222222222',
     operationId: '33333333-3333-4333-8333-333333333333', recoveryRevision: 2,
@@ -61,7 +62,7 @@ describe('AI agent recovery outbox', () => {
 
     expect(boundary.resolveDispatch).not.toHaveBeenCalled();
     expect(updateMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { id: row.id, status: 'PUBLISHED' }, data: { lastErrorCode: 'KAFKA_JOB_MISMATCH' },
+      where: { schemaVersion: 1, id: row.id, status: 'PUBLISHED' }, data: { lastErrorCode: 'KAFKA_JOB_MISMATCH' },
     }));
   });
 
@@ -110,7 +111,7 @@ describe('AI agent recovery outbox', () => {
     await expect(service.handleJob(row.job, 'trace-recovery')).resolves.toBeUndefined();
 
     expect(updateMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { dedupeKey: row.dedupeKey, status: { in: ['PENDING', 'PROCESSING', 'PUBLISHED'] } },
+      where: { schemaVersion: 1, dedupeKey: row.dedupeKey, status: { in: ['PENDING', 'PROCESSING', 'PUBLISHED'] } },
       data: expect.objectContaining({ status: 'PENDING', lastErrorCode: 'OWNER_RECONCILIATION_FAILED' }),
     }));
     expect(JSON.stringify(updateMany.mock.calls)).not.toContain('private Owner response');
@@ -129,7 +130,7 @@ describe('AI agent recovery outbox', () => {
     expect(message.key).toBe(row.job.taskId);
     expect(JSON.parse(message.value)).toMatchObject({ event_id: row.id, event_type: 'ai.agent.jobs.v1', data: row.job });
     expect(prisma.aiAgentJobOutbox.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
-      where: { id: row.id, status: 'PROCESSING', claimToken: expect.any(String) },
+      where: { schemaVersion: 1, id: row.id, status: 'PROCESSING', claimToken: expect.any(String) },
       data: expect.objectContaining({ status: 'PUBLISHED', retryCount: { increment: 1 } }),
     }));
   });
@@ -142,7 +143,7 @@ describe('AI agent recovery outbox', () => {
     await service.publishOne(row);
 
     expect(prisma.aiAgentJobOutbox.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
-      where: { id: row.id, status: 'PROCESSING', claimToken: expect.any(String) },
+      where: { schemaVersion: 1, id: row.id, status: 'PROCESSING', claimToken: expect.any(String) },
       data: expect.objectContaining({ status: 'PENDING', lastErrorCode: 'KAFKA_PUBLISH_FAILED' }),
     }));
     expect(JSON.stringify(prisma.aiAgentJobOutbox.updateMany.mock.calls)).not.toContain('broker credentials');
@@ -158,14 +159,14 @@ describe('AI agent recovery outbox', () => {
 
     expect(send).not.toHaveBeenCalled();
     expect(updateMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { id: row.id, status: 'PUBLISHED', retryCount: AI_AGENT_JOBS_RETRY.retryChain.length + 1 },
+      where: { schemaVersion: 1, id: row.id, status: 'PUBLISHED', retryCount: AI_AGENT_JOBS_RETRY.retryChain.length + 1 },
       data: expect.objectContaining({ status: 'FAILED', lastErrorCode: 'RECOVERY_RETRY_EXHAUSTED' }),
     }));
 
     const requeue = vi.fn(async () => ({ count: 1 }));
     await retryOwnerReconcile({ aiAgentJobOutbox: { updateMany: requeue } } as never, row.job, 'OWNER_EVIDENCE_UNRESOLVED', true);
     expect(requeue).toHaveBeenCalledWith(expect.objectContaining({
-      where: { dedupeKey: row.dedupeKey, status: 'FAILED', lastErrorCode: 'RECOVERY_RETRY_EXHAUSTED' },
+      where: { schemaVersion: 1, dedupeKey: row.dedupeKey, status: 'FAILED', lastErrorCode: 'RECOVERY_RETRY_EXHAUSTED' },
       data: expect.objectContaining({ status: 'PENDING', retryCount: 0, lastErrorCode: 'USER_REQUESTED_RECHECK' }),
     }));
   });
@@ -177,7 +178,7 @@ describe('AI agent recovery outbox', () => {
     await retryOwnerReconcile({ aiAgentJobOutbox: { findUnique, updateMany } } as never, row.job, 'OWNER_EVIDENCE_UNRESOLVED');
     const retry = updateMany.mock.calls[0]?.[0].data.nextAttemptAt as Date;
     const delay = retry.getTime() - before;
-    expect(findUnique).toHaveBeenCalledWith({ where: { dedupeKey: row.dedupeKey }, select: { retryCount: true } });
+    expect(findUnique).toHaveBeenCalledWith({ where: { dedupeKey: row.dedupeKey, schemaVersion: 1 }, select: { retryCount: true } });
     expect(delay).toBeGreaterThanOrEqual(20_000);
     expect(delay).toBeLessThanOrEqual(30_100);
   });
@@ -220,10 +221,11 @@ describe('AI agent recovery outbox', () => {
       recoveryRevision: 2, taskRevision: 3, status: 'APPLY_QUEUED', leaseToken: 4, workerSlot: 1,
       leaseUntil: new Date(Date.now() + 30_000), heartbeatAt: new Date(), segmentStartedAt: null,
       activeUsedMs: 0, payload: null, controls: { ownerControlEpoch: 3 } };
+    const targetPlanId = '55555555-5555-4555-8555-555555555555';
     const operation = { id: row.job.operationId, taskId: row.job.taskId, ownerId: task.ownerId,
       commandId: row.job.ownerRequest.commandId, proposalRevision: row.job.ownerRequest.proposalRevision,
       recipeHash: row.job.ownerRequest.recipeHash, effectiveHash: row.job.ownerRequest.effectiveHash,
-      status: 'APPLYING', proof: null, receiptKey: null, planId: null };
+      status: 'APPLYING', proof: null, receiptKey: null, planId: targetPlanId };
     const tx = {
       $queryRaw: vi.fn(async () => []), $executeRaw: vi.fn(async () => 1),
       learningOperatorTask: { findUnique: vi.fn(async () => task), updateMany: vi.fn(async ({ data }) => {
@@ -243,7 +245,7 @@ describe('AI agent recovery outbox', () => {
 
     await expect(tasks.recordOwnerNoEffectFence(row.job, resolution)).resolves.toBe('FENCED');
 
-    expect(operation).toMatchObject({ status: 'CONFIRMED', proof: null, receiptKey: null, planId: null });
+    expect(operation).toMatchObject({ status: 'CONFIRMED', proof: null, receiptKey: null, planId: targetPlanId });
     expect(task).toMatchObject({ status: 'PARTIAL', taskRevision: 4, leaseToken: 5, workerSlot: null,
       leaseUntil: null, outcome: resolution });
     expect(tx.aiAgentJobOutbox.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({

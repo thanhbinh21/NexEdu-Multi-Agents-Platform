@@ -1,0 +1,13 @@
+global:
+  scrape_interval: 10s
+
+scrape_configs:
+  - job_name: nexedu-otel
+    static_configs:
+      - targets: [otel-collector:9464]
+
+storage:
+  tsdb:
+    retention:
+      time: 7d
+      size: 512MB

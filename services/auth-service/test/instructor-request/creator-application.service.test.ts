@@ -115,11 +115,12 @@ describe('Creator application lifecycle', () => {
     }, 'creator-1', 'trace-creator-media-evidence');
 
     expect(result.data).toMatchObject({ supportingDocumentMediaIds });
+    expect(Object.fromEntries(new Headers(fetchMock.mock.calls[0][1].headers))).toMatchObject({
+      'x-internal-call': 'auth-service', 'x-internal-secret': 'internal-test-secret', 'x-trace-id': 'trace-creator-media-evidence',
+    });
     expect(fetchMock).toHaveBeenCalledWith('http://media.test/internal/media-assets/readiness', expect.objectContaining({
       method: 'POST',
-      headers: expect.objectContaining({
-        'x-internal-call': 'auth-service', 'x-internal-secret': 'internal-test-secret', 'x-trace-id': 'trace-creator-media-evidence',
-      }),
+      headers: expect.any(Headers),
       body: JSON.stringify({ mediaAssetIds: supportingDocumentMediaIds }),
     }));
     expect(prisma.instructorRequest.create).toHaveBeenCalledWith(expect.objectContaining({

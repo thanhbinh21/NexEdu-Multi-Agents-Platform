@@ -76,15 +76,10 @@ describe('ActiveAccountGuard', () => {
       success: false, code: 403, data: null, trace_id: 'trace-account',
     });
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(fetchMock).toHaveBeenCalledWith(
-      'http://auth.test/internal/users/learner-1',
-      expect.objectContaining({
-        headers: expect.objectContaining({
-          'x-internal-call': 'learning-service',
-          'x-trace-id': 'trace-account',
-        }),
-      }),
-    );
+    expect(fetchMock.mock.calls[0][0]).toBe('http://auth.test/internal/users/learner-1');
+    const firstCallHeaders = new Headers(fetchMock.mock.calls[0][1]?.headers);
+    expect(firstCallHeaders.get('x-internal-call')).toBe('learning-service');
+    expect(firstCallHeaders.get('x-trace-id')).toBe('trace-account');
   });
 
   it('blocks a missing Auth owner as restricted', async () => {

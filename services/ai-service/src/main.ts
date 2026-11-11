@@ -4,9 +4,10 @@ import { fileURLToPath } from 'node:url';
 import 'reflect-metadata';
 import helmet from 'helmet';
 import { NestFactory } from '@nestjs/core';
+import { logger, shutdownTelemetry } from '@lms/logger';
+import { createDrainMiddleware, DrainInterceptor, DrainTracker } from '@lms/nestjs-common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
-import { AppModule } from './app.module.js';
-import { resolveAiServiceConfig } from './config.js';
+import { applyLocalEnvDefaults, resolveAiProcessRole } from './process-role.js';
 
 function loadLocalEnv(): void {
   const serviceDir = path.dirname(fileURLToPath(import.meta.url));
@@ -17,26 +18,65 @@ function loadLocalEnv(): void {
   ];
   const envPath = candidatePaths.find((p) => fs.existsSync(p));
   if (!envPath) return;
-  for (const line of fs.readFileSync(envPath, 'utf8').split(/\r?\n/)) {
-    const entry = line.trim();
-    if (!entry || entry.startsWith('#')) continue;
-    const separator = entry.indexOf('=');
-    if (separator <= 0) continue;
-    const key = entry.slice(0, separator).trim();
-    let value = entry.slice(separator + 1).trim();
-    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) value = value.slice(1, -1);
-    process.env[key] = value;
-  }
+  applyLocalEnvDefaults(fs.readFileSync(envPath, 'utf8'), process.env);
 }
 
 async function bootstrap(): Promise<void> {
   loadLocalEnv();
+  const processRole = resolveAiProcessRole();
+  if (processRole === 'api' || processRole === 'dispatcher') {
+    for (const key of Object.keys(process.env)) if (/^GEMINI_API_KEY(?:_[1-9][0-9]*)?$/u.test(key)) delete process.env[key];
+    delete process.env.NEXEDU_GEMINI_PROJECTS_JSON;
+    process.env.AI_PROVIDER_DISPATCH_ENABLED = 'false';
+  }
+  const [{ resolveAiServiceConfig }, { OperatorRunnerService }, { CompanionService }] = await Promise.all([
+    import('./config.js'), import('./learning-operator/operator-runner.service.js'),
+    import('./learning-companion/companion.service.js'),
+  ]);
   const config = resolveAiServiceConfig();
-  const app = await NestFactory.create<NestExpressApplication>(AppModule, { logger: false });
-  app.useBodyParser('json', { limit: '36mb' });
-  app.use(helmet());
-  app.enableShutdownHooks(['SIGINT', 'SIGTERM']);
-  await app.listen(config.port, '0.0.0.0');
+  const servesHttp = config.processRole === 'api' || config.processRole === 'combined';
+  const app = servesHttp
+    ? await NestFactory.create<NestExpressApplication>((await import('./app.module.js')).AppModule, { logger: false })
+    : await (await import('./worker.js')).bootstrapAiWorkerContext();
+  const httpApp = servesHttp ? app as NestExpressApplication : undefined;
+  const drain = httpApp?.get(DrainTracker, { strict: false });
+  if (httpApp && drain) {
+    httpApp.use(createDrainMiddleware(drain));
+    httpApp.useGlobalInterceptors(httpApp.get(DrainInterceptor, { strict: false }));
+    httpApp.useBodyParser('json', { limit: '36mb' });
+    httpApp.use(helmet());
+    await httpApp.listen(config.port, '0.0.0.0');
+  }
+
+  let shutdownPromise: Promise<void> | undefined;
+  const shutdown = (signal: string): Promise<void> => shutdownPromise ??= (async () => {
+    const watchdog = setTimeout(() => process.exit(1), 25_000);
+    try {
+      app.get(OperatorRunnerService, { strict: false }).beginDrain();
+      app.get(CompanionService, { strict: false }).beginDrain();
+      if (httpApp && drain) {
+        await drain.beginDrain();
+        const listenerClosed = new Promise<void>((resolve, reject) => {
+          httpApp.getHttpServer().close((error?: Error) => error ? reject(error) : resolve());
+        });
+        void listenerClosed.catch(() => undefined);
+        if (!await drain.waitForDrain(18_000)) throw new Error('DRAIN_TIMEOUT');
+        await listenerClosed;
+      }
+      await app.close();
+      await shutdownTelemetry();
+      clearTimeout(watchdog);
+      logger.info({ signal, processRole: config.processRole }, 'AI service closed');
+      process.exit(0);
+    } catch {
+      clearTimeout(watchdog);
+      logger.error({ errorCode: 'AI_SHUTDOWN_FAILED' }, 'AI service shutdown failed');
+      process.exit(1);
+    }
+  })();
+
+  process.once('SIGTERM', () => { void shutdown('SIGTERM'); });
+  process.once('SIGINT', () => { void shutdown('SIGINT'); });
 }
 
 void bootstrap().catch(() => {

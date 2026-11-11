@@ -1,4 +1,4 @@
-import { test, expect, type Locator, type Page } from '@playwright/test';
+import { test, expect, type APIResponse, type Locator, type Page } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -106,7 +106,9 @@ test('Companion UI recovery matrix uses synthetic responses without provider cal
   expect(turnPosts).toBe(0);
   await page.getByRole('button', { name: 'Gửi', exact: true }).click();
   await page.getByRole('button', { name: 'Đồng ý và tiếp tục', exact: true }).click();
-  await expect(page.getByRole('alert').filter({ hasText: 'Đã chạm giới hạn sử dụng' })).toBeVisible();
+  const quotaAlert = page.getByRole('alert').filter({ hasText: 'AI tạm thời chưa khả dụng.' });
+  await expect(quotaAlert).toContainText('Bản nháp được giữ');
+  await expect(quotaAlert).not.toContainText('PROVIDER_QUOTA_EXCEEDED');
   await expect(composer).toHaveValue('Giải thích Java');
   expect(turnPosts).toBe(1);
   quota = false;
@@ -144,7 +146,9 @@ test('Companion UI recovery matrix uses synthetic responses without provider cal
   expect(originalAction).toMatchObject({ goal: 'Lộ trình Backend Developer', operatorConsent: {
     termsVersion: operatorCapabilities.termsVersion, profileVersion: operatorCapabilities.profileVersion, accepted: true,
   } });
-  await expect(page.getByText('Chưa xác định được kết quả. Hãy kiểm tra trạng thái trước khi tiếp tục.', { exact: true })).toBeVisible();
+  const unknownActionAlert = page.getByRole('alert').filter({ hasText: 'Chưa xác định được kết quả chuẩn bị.' });
+  await expect(unknownActionAlert).toContainText('Hãy khôi phục cùng yêu cầu.');
+  await expect(unknownActionAlert).not.toContainText('UNKNOWN_OUTCOME');
   await page.reload();
   await expect(page.getByText('Đang chờ hoàn tất chuẩn bị lộ trình', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Tiếp tục chuẩn bị', exact: true }).click();
@@ -173,7 +177,6 @@ test('Companion UI recovery matrix uses synthetic responses without provider cal
   expect(actionRequests[2]).not.toHaveProperty('operatorConsent');
   await page.setViewportSize({ width: 360, height: 780 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await page.getByTitle('Thu gọn thanh bên').click();
   await page.getByRole('button', { name: 'Xóa hội thoại hiện tại', exact: true }).click();
   await page.getByRole('button', { name: 'Xóa hội thoại', exact: true }).click();
   await expect(page.locator('article')).toHaveCount(0);
@@ -399,6 +402,20 @@ async function login(page: Page) {
   }
 }
 
+async function findOwnedRoadmap(page: Page, title: string) {
+  for (const status of ['ACTIVE', 'ARCHIVED']) {
+    const response = await page.request.get(`/api/my-roadmaps?status=${status}&page=1&pageSize=50&search=${encodeURIComponent(title)}`);
+    if (!response.ok()) throw new Error(`Roadmap fixture lookup failed: ${response.status()}`);
+    const data = (await response.json()).data;
+    if (!Array.isArray(data?.entries) || !Number.isSafeInteger(data.total) || data.total !== data.entries.length) {
+      throw new Error('Roadmap fixture lookup was incomplete');
+    }
+    const entries = data.entries as Array<{ id: string; title: string; status: string; revision: number }>;
+    const match = entries.find((entry: { title: string }) => entry.title === title);
+    if (match) return match as { id: string; title: string; status: string; revision: number };
+  }
+}
+
 test('G1 native append preserves confirmation, replay, cancellation and owner readback on the real runtime', async ({ page }) => {
   test.skip(process.env.E2E_G1_OWNER !== 'true', 'Explicit development Owner acceptance; no provider generation.');
   test.setTimeout(150_000);
@@ -501,6 +518,326 @@ test('G1 native append preserves confirmation, replay, cancellation and owner re
       } });
       expect(archived.status()).toBe(200);
     }
+  }
+});
+
+test('G1 stale roadmap revision rejects Owner confirmation without applying the prepared append', async ({ page }) => {
+  test.skip(process.env.E2E_G1_STALE_REVISION !== 'true', 'Real Owner stale-revision acceptance; no provider generation.');
+  test.setTimeout(120_000);
+  await login(page);
+  await page.context().setExtraHTTPHeaders({ origin });
+  const title = `G1 stale revision ${randomUUID().slice(0, 8)}`;
+  const requestId = randomUUID();
+  let planId: string | undefined;
+  let taskId: string | undefined;
+  let taskInput: Record<string, unknown> | undefined;
+  try {
+    const capabilityResponse = await page.request.get('/api/learning-operator/capabilities');
+    expect(capabilityResponse.status()).toBe(200);
+    const capability = (await capabilityResponse.json()).data;
+    expect(capability.enabled).toBe(true);
+    const created = await page.request.post('/api/my-roadmaps', { data: {
+      commandId: randomUUID(), title, mode: 'BLANK',
+    } });
+    expect(created.status()).toBe(201);
+    planId = (await created.json()).data.planId as string;
+    const before = (await (await page.request.get(`/api/my-roadmaps/${planId}`)).json()).data;
+    const input = { requestId, kind: 'GOAL_TO_SKILLS', goal: 'Thêm Docker vào roadmap Backend của tôi',
+      consent: { accepted: true, termsVersion: capability.termsVersion, profileVersion: capability.profileVersion },
+      append: { planId, expectedRevision: before.revision, skillRoadmapId: 'roadmap.docker' } };
+    taskInput = input;
+    const accepted = await page.request.post('/api/learning-operator/tasks', { data: input });
+    expect(accepted.status()).toBe(202);
+    taskId = (await accepted.json()).data.taskId as string;
+    const getTask = async () => (await (await page.request.get(`/api/learning-operator/tasks/${taskId}`)).json()).data;
+    await expect.poll(async () => (await getTask()).status, { timeout: 30_000 }).toBe('WAITING_CONFIRMATION');
+    const prepared = await getTask();
+    const proposal = prepared.proposal;
+    expect(proposal.append).toMatchObject({ planId, skillRoadmapId: 'roadmap.docker' });
+
+    const archived = await page.request.post(`/api/my-roadmaps/${planId}/archive`, { data: {
+      commandId: randomUUID(), expectedRevision: before.revision,
+    } });
+    expect(archived.status()).toBe(200);
+    const archivedPlan = (await (await page.request.get(`/api/my-roadmaps/${planId}`)).json()).data;
+    const restored = await page.request.post(`/api/my-roadmaps/${planId}/restore`, { data: {
+      commandId: randomUUID(), expectedRevision: archivedPlan.revision,
+    } });
+    expect(restored.status()).toBe(200);
+    const current = (await (await page.request.get(`/api/my-roadmaps/${planId}`)).json()).data;
+    expect(current.status).toBe('ACTIVE');
+    expect(current.revision).toBeGreaterThan(before.revision);
+    expect(current.document).toEqual(before.document);
+
+    const rejection = await page.request.post(`/api/learning-operator/tasks/${taskId}/confirm`, { data: {
+      requestId: randomUUID(), expectedTaskRevision: prepared.revision, operationId: proposal.operationId,
+      proposalRevision: proposal.revision, recipeHash: proposal.recipeHash, effectiveHash: proposal.effectiveHash,
+    } });
+    expect(rejection.status()).toBe(409);
+    const failure = await rejection.json();
+    expect(failure).toMatchObject({ success: false, code: 409 });
+    expect(failure.message).not.toContain('STALE_PROPOSAL');
+    const after = (await (await page.request.get(`/api/my-roadmaps/${planId}`)).json()).data;
+    expect(after).toMatchObject({ status: 'ACTIVE', revision: current.revision, document: before.document });
+    const retained = await getTask();
+    expect(retained).toMatchObject({ status: 'WAITING_CONFIRMATION', proposal: {
+      operationId: proposal.operationId, revision: proposal.revision,
+    } });
+
+    const cancelled = await page.request.post(`/api/learning-operator/tasks/${taskId}/cancel`, { data: {
+      requestId: randomUUID(), expectedTaskRevision: retained.revision,
+    } });
+    expect(cancelled.status()).toBe(202);
+    await expect.poll(async () => (await getTask()).status, { timeout: 30_000 }).toBe('CANCELLED');
+    console.log(JSON.stringify({ evidence: 'REAL_WEB_KONG_OWNER_STALE_REVISION_NO_EFFECT',
+      taskId, planId, preparedRevision: before.revision, currentRevision: current.revision, outcome: 'CONFLICT_NO_WRITE' }));
+  } finally {
+    const cleanupFailures: Array<{ resource: string; id: string; status?: number }> = [];
+    let taskStatus = taskInput ? 'UNKNOWN' : 'ABSENT_VERIFIED';
+    let taskCleanupSafe = !taskInput;
+    let planStatus = 'UNKNOWN';
+    let planLookup = 'NOT_NEEDED';
+    const recordFailure = (resource: string, id: string, status?: number) => cleanupFailures.push({ resource, id, status });
+
+    if (!planId) {
+      try {
+        const ownedPlan = await findOwnedRoadmap(page, title);
+        planId = ownedPlan?.id;
+        planStatus = ownedPlan?.status ?? 'ABSENT_VERIFIED';
+        planLookup = ownedPlan ? 'RECOVERED_BY_TITLE' : 'ABSENCE_VERIFIED';
+      } catch {
+        planLookup = 'FAILED';
+        recordFailure('plan-lookup', title);
+      }
+    }
+
+    if (!taskId && taskInput) {
+      try {
+        const replay = await page.request.post('/api/learning-operator/tasks', { data: taskInput });
+        if (replay.status() === 202) {
+          const body = (await replay.json()).data;
+          if (typeof body?.taskId === 'string') taskId = body.taskId;
+          else recordFailure('task-replay', requestId, replay.status());
+        } else recordFailure('task-replay', requestId, replay.status());
+      } catch {
+        recordFailure('task-replay', requestId);
+      }
+    }
+
+    if (taskId) {
+      try {
+        const read = await page.request.get(`/api/learning-operator/tasks/${taskId}`);
+        if (read.status() === 404) {
+          taskStatus = 'ABSENT_VERIFIED';
+          taskCleanupSafe = true;
+        } else if (!read.ok()) {
+          taskStatus = `READ_FAILED_${read.status()}`;
+          recordFailure('task-readback', taskId, read.status());
+        } else {
+          let task = (await read.json()).data;
+          taskStatus = task?.status ?? 'UNKNOWN';
+          if (['QUEUED', 'RUNNING', 'WAITING_INPUT', 'WAITING_CONFIRMATION'].includes(taskStatus)) {
+            const cancelled = await page.request.post(`/api/learning-operator/tasks/${taskId}/cancel`, { data: {
+              requestId: randomUUID(), expectedTaskRevision: task.revision,
+            } });
+            if (cancelled.status() !== 202) recordFailure('task-cancel', taskId, cancelled.status());
+            else {
+              const deadline = Date.now() + 30_000;
+              while (Date.now() < deadline) {
+                const latest = await page.request.get(`/api/learning-operator/tasks/${taskId}`);
+                if (!latest.ok()) {
+                  recordFailure('task-readback', taskId, latest.status());
+                  break;
+                }
+                task = (await latest.json()).data;
+                taskStatus = task?.status ?? 'UNKNOWN';
+                if (taskStatus === 'CANCELLED' || !['QUEUED', 'RUNNING', 'WAITING_INPUT', 'WAITING_CONFIRMATION'].includes(taskStatus)) break;
+                await page.waitForTimeout(500);
+              }
+              if (taskStatus !== 'CANCELLED') recordFailure('task-cancel-confirmation', taskId);
+            }
+          }
+          taskCleanupSafe = taskStatus === 'CANCELLED';
+        }
+      } catch {
+        taskStatus = 'READ_OR_CANCEL_FAILED';
+        recordFailure('task-cleanup', taskId);
+      }
+    }
+
+    if (planId) {
+      try {
+        const read = await page.request.get(`/api/my-roadmaps/${planId}`);
+        if (!read.ok()) {
+          planStatus = `READ_FAILED_${read.status()}`;
+          recordFailure('plan-readback', planId, read.status());
+        } else {
+          const plan = (await read.json()).data;
+          planStatus = plan?.status ?? 'UNKNOWN';
+          if (!taskCleanupSafe) planStatus = `RETAINED_${planStatus}_TASK_UNCERTAIN`;
+          else if (planStatus === 'ACTIVE') {
+            const archived = await page.request.post(`/api/my-roadmaps/${planId}/archive`, { data: {
+              commandId: randomUUID(), expectedRevision: plan.revision,
+            } });
+            if (archived.status() !== 200) recordFailure('plan-archive', planId, archived.status());
+            else {
+              const archivedRead = await page.request.get(`/api/my-roadmaps/${planId}`);
+              if (!archivedRead.ok()) recordFailure('plan-readback-after-archive', planId, archivedRead.status());
+              else {
+                planStatus = (await archivedRead.json()).data?.status ?? 'UNKNOWN';
+                if (planStatus !== 'ARCHIVED') recordFailure('plan-archive-confirmation', planId);
+              }
+            }
+          }
+        }
+      } catch {
+        recordFailure('plan-cleanup', planId);
+      }
+    } else if (planLookup === 'NOT_NEEDED') planStatus = 'ABSENT_VERIFIED';
+
+    console.log(JSON.stringify({ evidence: 'G1_STALE_REVISION_FIXTURE_CLEANUP', taskId: taskId ?? null,
+      taskStatus, planId: planId ?? null, planStatus, planLookup, failures: cleanupFailures }));
+    expect(cleanupFailures).toEqual([]);
+  }
+});
+
+test('G1 fixed-workload baseline and candidate use the approved 5+30 route sample', async ({ page }) => {
+  const phase = process.env.E2E_G1_PERF_PHASE;
+  test.skip(phase !== 'baseline' && phase !== 'candidate', 'Run once with baseline and once with candidate; no provider calls.');
+  test.setTimeout(360_000);
+  await login(page);
+  await page.context().setExtraHTTPHeaders({ origin });
+  const runId = randomUUID();
+  const title = `G1 performance ${runId.slice(0, 8)}`;
+  let planId: string | undefined;
+  const originatingTurnId = randomUUID();
+  const proposalIds = new Set<string>();
+  const results: Array<{ route: string; p50Ms: number; p95Ms: number; p99Ms: number; failures: number; timeouts: number }> = [];
+  try {
+    const created = await page.request.post('/api/my-roadmaps', { data: {
+      commandId: randomUUID(), title, mode: 'BLANK',
+    } });
+    expect(created.status()).toBe(201);
+    planId = (await created.json()).data.planId as string;
+    const workloads = [
+      { name: 'capabilities_get', request: () => page.request.get('/api/learning-companion/capabilities') },
+      { name: 'owner_detail_get', request: () => page.request.get(`/api/my-roadmaps/${planId}`) },
+      { name: 'native_preview', request: () => page.request.post('/api/my-roadmaps/preview', { data: {
+        mode: 'CLONE', sourceRoadmapId: 'roadmap.data-engineer', selectedChoices: {}, originatingTurnId,
+      } }) },
+    ];
+    for (const workload of workloads) {
+      const call = async () => {
+        const startedAt = performance.now();
+        let response: APIResponse;
+        try { response = await workload.request(); }
+        catch { throw new Error(`G1 performance request timed out: ${workload.name}`); }
+        expect(response.status(), `${workload.name} status`).toBe(200);
+        if (workload.name === 'native_preview') proposalIds.add((await response.json()).data.proposalId as string);
+        const duration = performance.now() - startedAt;
+        await page.waitForTimeout(700);
+        return duration;
+      };
+      for (let i = 0; i < 5; i += 1) await call();
+      const samples: number[] = [];
+      for (let i = 0; i < 30; i += 1) samples.push(await call());
+      const sorted = [...samples].sort((a, b) => a - b);
+      const percentile = (value: number) => sorted[Math.ceil(value * sorted.length) - 1]!;
+      results.push({ route: workload.name, p50Ms: percentile(0.50), p95Ms: percentile(0.95), p99Ms: percentile(0.99), failures: 0, timeouts: 0 });
+    }
+    console.log(JSON.stringify({ evidence: 'G1_FIXED_WORKLOAD', phase, runId, samplesPerRoute: 30, warmupsPerRoute: 5, results }));
+  } finally {
+    const cleanupFailures: Array<{ resource: string; id: string; status?: number }> = [];
+    const afterRateWindow = () => page.waitForTimeout(60_000 - (Date.now() % 60_000) + 250);
+    let planLookup = 'NOT_NEEDED';
+    try {
+      const proposal = await page.request.get(`/api/my-roadmaps/proposals/by-turn/${originatingTurnId}`);
+      if (proposal.ok()) {
+        const proposalId = (await proposal.json()).data?.proposalId;
+        if (typeof proposalId === 'string') proposalIds.add(proposalId);
+      } else if (proposal.status() !== 404) cleanupFailures.push({ resource: 'proposal-readback', id: originatingTurnId, status: proposal.status() });
+    } catch { cleanupFailures.push({ resource: 'proposal-readback', id: originatingTurnId }); }
+    for (const proposalId of proposalIds) {
+      try {
+        const body = { requestId: randomUUID() };
+        let cancelled = await page.request.post(`/api/my-roadmaps/proposals/${proposalId}/cancel`, { data: body });
+        if (cancelled.status() === 429) {
+          await afterRateWindow();
+          cancelled = await page.request.post(`/api/my-roadmaps/proposals/${proposalId}/cancel`, { data: body });
+        }
+        if (cancelled.status() !== 200) cleanupFailures.push({ resource: 'proposal', id: proposalId, status: cancelled.status() });
+      } catch { cleanupFailures.push({ resource: 'proposal', id: proposalId }); }
+    }
+    try {
+      if (!planId) {
+        planId = (await findOwnedRoadmap(page, title))?.id;
+        planLookup = planId ? 'RECOVERED_BY_TITLE' : 'ABSENCE_VERIFIED';
+      }
+      if (planId) {
+        const currentResponse = await page.request.get(`/api/my-roadmaps/${planId}`);
+        if (!currentResponse.ok()) cleanupFailures.push({ resource: 'plan-readback', id: planId, status: currentResponse.status() });
+        else {
+          const current = (await currentResponse.json()).data;
+          if (current.status === 'ACTIVE') {
+            const body = { commandId: randomUUID(), expectedRevision: current.revision };
+            let archived = await page.request.post(`/api/my-roadmaps/${planId}/archive`, { data: body });
+            if (archived.status() === 429) {
+              await afterRateWindow();
+              const latest = (await (await page.request.get(`/api/my-roadmaps/${planId}`)).json()).data;
+              archived = await page.request.post(`/api/my-roadmaps/${planId}/archive`, { data: { ...body, expectedRevision: latest.revision } });
+            }
+            if (archived.status() !== 200) cleanupFailures.push({ resource: 'plan', id: planId, status: archived.status() });
+          }
+        }
+      }
+    } catch { cleanupFailures.push({ resource: 'plan', id: planId ?? title }); }
+    console.log(JSON.stringify({ evidence: 'G1_PERF_FIXTURE_CLEANUP', runId, planId: planId ?? null, planLookup,
+      proposalIds: [...proposalIds], failures: cleanupFailures }));
+    expect(cleanupFailures).toEqual([]);
+  }
+});
+
+test('G1 manual roadmap remains usable while the AI service is unavailable', async ({ page }) => {
+  test.skip(process.env.E2E_G1_MANUAL_DURING_AI_OUTAGE !== 'true', 'Run only with the AI service stopped and non-AI owners available.');
+  test.setTimeout(180_000);
+  await login(page);
+  await page.context().setExtraHTTPHeaders({ origin });
+  const title = `G1 manual during AI outage ${randomUUID().slice(0, 8)}`;
+  let planId: string | undefined;
+  try {
+    const created = await page.request.post('/api/my-roadmaps', { data: { commandId: randomUUID(), title, mode: 'BLANK' } });
+    expect(created.status()).toBe(201);
+    planId = (await created.json()).data.planId as string;
+    const read = await page.request.get(`/api/my-roadmaps/${planId}`);
+    expect(read.status()).toBe(200);
+    expect(await read.json()).toMatchObject({ success: true, data: { id: planId, title, status: 'ACTIVE' } });
+    await page.goto('/my-roadmaps');
+    await expect(page.getByRole('heading', { name: 'Lộ trình của tôi', exact: true })).toBeVisible();
+    await expect(page.getByText(title, { exact: true })).toBeVisible();
+  } finally {
+    const cleanupFailures: Array<{ resource: string; id: string; status?: number }> = [];
+    let planLookup = 'NOT_NEEDED';
+    try {
+      if (!planId) {
+        planId = (await findOwnedRoadmap(page, title))?.id;
+        planLookup = planId ? 'RECOVERED_BY_TITLE' : 'ABSENCE_VERIFIED';
+      }
+      if (planId) {
+        const current = await page.request.get(`/api/my-roadmaps/${planId}`);
+        if (!current.ok()) cleanupFailures.push({ resource: 'plan-readback', id: planId, status: current.status() });
+        else {
+          const roadmap = (await current.json()).data;
+          if (roadmap.status === 'ACTIVE') {
+            const archived = await page.request.post(`/api/my-roadmaps/${planId}/archive`, { data: {
+              commandId: randomUUID(), expectedRevision: roadmap.revision,
+            } });
+            if (archived.status() !== 200) cleanupFailures.push({ resource: 'plan-archive', id: planId, status: archived.status() });
+          }
+        }
+      }
+    } catch { cleanupFailures.push({ resource: 'plan-cleanup', id: planId ?? title }); }
+    console.log(JSON.stringify({ evidence: 'G1_MANUAL_OUTAGE_FIXTURE_CLEANUP', planId: planId ?? null, planLookup, failures: cleanupFailures }));
+    expect(cleanupFailures).toEqual([]);
   }
 });
 

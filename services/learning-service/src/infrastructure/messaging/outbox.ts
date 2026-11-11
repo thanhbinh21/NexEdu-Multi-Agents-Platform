@@ -15,6 +15,8 @@ import {
   type Producer,
 } from '@lms/kafka-client';
 import { logger } from '@lms/logger';
+import { currentTraceParent, recordOwnerOutboxPublishFailure } from '@lms/nestjs-common';
+import { refreshLearningOutboxMetrics } from '../observability/outbox-metrics.js';
 import type { Prisma, PrismaClient } from '../../generated/prisma/index.js';
 import type { PrismaService } from '../../prisma/prisma.service.js';
 import { correlationForOutboxEvent } from './event-lineage.js';
@@ -162,6 +164,7 @@ export async function enqueueEnrollmentCreatedOutbox(
       dedupeKey,
       payload: data as unknown as Prisma.InputJsonValue,
       traceId,
+      traceparent: currentTraceParent(),
       causationId,
     },
     update: {},
@@ -189,7 +192,7 @@ async function enqueueDomainOutbox(
   if (existing) return { id: existing.id, created: false };
   const outbox = await tx.outboxEvent.upsert({
     where: { dedupeKey },
-    create: { topic, eventKey, dedupeKey, payload: data, traceId, causationId },
+    create: { topic, eventKey, dedupeKey, payload: data, traceId, traceparent: currentTraceParent(), causationId },
     update: {},
     select: { id: true },
   });
@@ -272,6 +275,11 @@ async function publishOutboxBatch(prisma: PrismaService): Promise<void> {
     where: { status: 'PROCESSING', updatedAt: { lte: leaseExpiredAt } },
     data: { status: 'PENDING' },
   });
+  try {
+    await refreshLearningOutboxMetrics(prisma);
+  } catch {
+    logger.warn({ errorCode: 'OWNER_OUTBOX_METRICS_REFRESH_FAILED' }, 'Learning outbox metrics refresh failed');
+  }
   const events = await prisma.outboxEvent.findMany({
     where: {
       OR: [
@@ -287,6 +295,7 @@ async function publishOutboxBatch(prisma: PrismaService): Promise<void> {
   if (events.length === 0) return;
 
   for (const event of events) {
+    if (stopping) break;
     const claimed = await prisma.outboxEvent.updateMany({
       where: { id: event.id, status: event.status, updatedAt: event.updatedAt },
       data: { status: 'PROCESSING' },
@@ -311,10 +320,12 @@ async function publishOutboxBatch(prisma: PrismaService): Promise<void> {
     }
 
     let publishAttempted = false;
+    let publishSucceeded = false;
     try {
       const activeProducer = await getProducer();
       const options = {
         traceId: event.traceId || undefined,
+        traceParent: event.traceparent || undefined,
         key: event.eventKey || undefined,
         eventId: event.id,
         correlationId: correlationForOutboxEvent(
@@ -343,6 +354,7 @@ async function publishOutboxBatch(prisma: PrismaService): Promise<void> {
         throw new Error(`Unsupported learning outbox topic: ${event.topic}`);
       }
 
+      publishSucceeded = publishAttempted;
       await prisma.outboxEvent.update({
         where: { id: event.id },
         data: {
@@ -353,6 +365,7 @@ async function publishOutboxBatch(prisma: PrismaService): Promise<void> {
       });
       logger.info({ event: 'outbox.published', outboxId: event.id, topic: event.topic }, 'Learning outbox event published');
     } catch {
+      if (publishAttempted && !publishSucceeded) recordOwnerOutboxPublishFailure();
       if (publishAttempted) await resetProducerAfterPublishFailure();
       const nextRetryCount = event.retryCount + 1;
       const retryLimitReached = nextRetryCount >= MAX_ATTEMPTS;

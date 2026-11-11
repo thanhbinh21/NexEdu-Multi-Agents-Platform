@@ -20,7 +20,9 @@ import {
   type PayoutStatusChangedEvent,
 } from '@lms/kafka-client';
 import { logger } from '@lms/logger';
-import { Prisma, type PrismaClient } from '../generated/prisma/index.js';
+import { recordOwnerOutboxPublishFailure } from '@lms/nestjs-common';
+import { refreshPaymentOutboxMetrics } from '../observability/outbox-metrics.js';
+import type { Prisma, PrismaClient } from '../generated/prisma/index.js';
 import type { PrismaService } from '../prisma/prisma.service.js';
 
 const MAX_ATTEMPTS = 3;
@@ -395,6 +397,11 @@ async function publishOutboxBatch(prisma: PrismaService): Promise<void> {
       where: { status: 'PROCESSING', updatedAt: { lte: leaseExpiredAt } },
       data: { status: 'PENDING' },
     });
+    try {
+      await refreshPaymentOutboxMetrics(prisma);
+    } catch {
+      logger.warn({ errorCode: 'OWNER_OUTBOX_METRICS_REFRESH_FAILED' }, 'Payment outbox metrics refresh failed');
+    }
     const events = await prisma.outboxEvent.findMany({
       where: {
         OR: [
@@ -410,6 +417,7 @@ async function publishOutboxBatch(prisma: PrismaService): Promise<void> {
     if (events.length === 0) return;
 
     for (const event of events) {
+      if (stopping) break;
       const claimed = await prisma.outboxEvent.updateMany({
         where: { id: event.id, status: event.status, updatedAt: event.updatedAt },
         data: { status: 'PROCESSING' },
@@ -438,6 +446,7 @@ async function publishOutboxBatch(prisma: PrismaService): Promise<void> {
       }
 
       let publishAttempted = false;
+      let publishSucceeded = false;
       try {
         const producer = await getProducer();
         publishAttempted = true;
@@ -486,6 +495,7 @@ async function publishOutboxBatch(prisma: PrismaService): Promise<void> {
           );
         }
 
+        publishSucceeded = publishAttempted;
         await prisma.outboxEvent.update({
           where: { id: event.id },
           data: {
@@ -496,6 +506,7 @@ async function publishOutboxBatch(prisma: PrismaService): Promise<void> {
         });
         logger.info({ event: 'outbox.published', outboxId: event.id, topic: event.topic }, 'Payment outbox event published');
       } catch {
+        if (publishAttempted && !publishSucceeded) recordOwnerOutboxPublishFailure();
         if (publishAttempted) {
           resetProducerAfterPublishFailure();
         }

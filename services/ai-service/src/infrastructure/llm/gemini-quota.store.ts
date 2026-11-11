@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { Injectable } from '@nestjs/common';
-import { cachePing, getCacheClient, initCache } from '@lms/cache';
+import { Injectable, type OnModuleDestroy } from '@nestjs/common';
+import { cachePing, closeCache, getCacheClient, initCache } from '@lms/cache';
 import type { GeminiModel, GeminiModelLimits } from '../../agent-core/policies/ai-policy.js';
 
 const MAX_COOLDOWN_MS = 5 * 60_000;
@@ -181,8 +181,10 @@ function validBucketId(value: string | undefined): boolean {
 }
 
 @Injectable()
-export class RedisGeminiQuotaStore {
+export class RedisGeminiQuotaStore implements OnModuleDestroy {
   constructor(private readonly getClient: () => RedisQuotaClient | null = () => getCacheClient() as RedisQuotaClient | null) {}
+
+  async onModuleDestroy(): Promise<void> { await closeCache(); }
 
   async selectProjectIndex(routeIdentity: string, callerService: string, requestId: string, candidateCount: number): Promise<number> {
     if (!routeIdentity.trim() || !callerService.trim() || !requestId.trim() || !Number.isSafeInteger(candidateCount) || candidateCount < 1) {
