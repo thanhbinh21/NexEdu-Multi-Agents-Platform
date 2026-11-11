@@ -314,7 +314,7 @@ export default function InstructorStudioHomePage() {
 
       <div className="grid gap-4 md:grid-cols-2">
         {[
-          { href: '/creator/studio/learning-analytics', title: 'Học viên học gì', description: 'Xem Content được học nhiều và câu hỏi learner thường đặt.', icon: Users },
+          { href: '/creator/studio/learning-analytics', title: 'Hoạt động theo lộ trình', description: 'Theo dõi lượt học theo lộ trình và câu hỏi trên Content.', icon: Users },
           { href: '/creator/studio/analytics', title: 'Xem doanh thu', description: 'Theo dõi đơn hàng và doanh thu thực tế.', icon: TrendingUp },
           { href: '/creator/studio/qa', title: 'Hỏi đáp learner', description: 'Xem câu hỏi chưa trả lời và mở đúng bài học.', icon: CircleAlert },
         ].map((item) => (

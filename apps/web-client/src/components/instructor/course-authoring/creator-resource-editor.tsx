@@ -17,6 +17,7 @@ import { FocusTrap } from 'focus-trap-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { SoftSelect } from '@/components/ui/soft-select';
 import { StatusMessage } from '@/components/ui/status-message';
 import { toast } from '@/components/ui/toast';
 import { TranscriptReviewPanel } from '@/components/instructor/course-authoring/transcript-review-panel';
@@ -1986,26 +1987,47 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
                         <Plus className="size-3" /> Tạo mới
                       </button>
                     </div>
-                    <select id="course-category" className="h-12 w-full rounded-xl border border-input bg-background/80 px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
-                      <option value="">Chọn danh mục</option>
-                      {categories.map((cat) => <option key={cat.id} value={cat.id}>{cat.name}</option>)}
-                    </select>
+                    <SoftSelect
+                      key={draftLocked ? 'locked' : 'editable'}
+                      id="course-category"
+                      value={categoryId}
+                      onValueChange={setCategoryId}
+                      disabled={draftLocked}
+                      options={[
+                        { value: '', label: 'Chọn danh mục' },
+                        ...categories.map((cat) => ({ value: cat.id, label: cat.name })),
+                      ]}
+                    />
                   </div>
                   <div>
                     <label htmlFor="course-level" className="mb-1.5 block text-sm font-semibold text-foreground">Trình độ</label>
-                    <select id="course-level" className="h-12 w-full rounded-xl border border-input bg-background/80 px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" value={level} onChange={(e) => setLevel(e.target.value as LevelValue)}>
-                      <option value="BEGINNER">Người mới bắt đầu</option>
-                      <option value="INTERMEDIATE">Trung cấp</option>
-                      <option value="ADVANCED">Nâng cao</option>
-                    </select>
+                    <SoftSelect
+                      key={draftLocked ? 'locked' : 'editable'}
+                      id="course-level"
+                      value={level}
+                      onValueChange={(value) => setLevel(value as LevelValue)}
+                      disabled={draftLocked}
+                      options={[
+                        { value: 'BEGINNER', label: 'Người mới bắt đầu' },
+                        { value: 'INTERMEDIATE', label: 'Trung cấp' },
+                        { value: 'ADVANCED', label: 'Nâng cao' },
+                      ]}
+                    />
                   </div>
                   <div>
                     <label htmlFor="course-language" className="mb-1.5 block text-sm font-semibold text-foreground">Ngôn ngữ</label>
-                    <select id="course-language" className="h-12 w-full rounded-xl border border-input bg-background/80 px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" value={language} onChange={(e) => setLanguage(e.target.value)}>
-                      <option value="vi">Tiếng Việt</option>
-                      <option value="en">English</option>
-                      <option value="ja">Japanese</option>
-                    </select>
+                    <SoftSelect
+                      key={draftLocked ? 'locked' : 'editable'}
+                      id="course-language"
+                      value={language}
+                      onValueChange={setLanguage}
+                      disabled={draftLocked}
+                      options={[
+                        { value: 'vi', label: 'Tiếng Việt' },
+                        { value: 'en', label: 'English' },
+                        { value: 'ja', label: 'Japanese' },
+                      ]}
+                    />
                   </div>
                 </div>
                 <div className="flex justify-end pt-2">
