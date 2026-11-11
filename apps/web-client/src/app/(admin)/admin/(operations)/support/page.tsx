@@ -190,6 +190,7 @@ export default function AdminSupportPage() {
     [selectedId, tickets],
   );
   const hasAdminReply = selectedTicket?.replies.some((reply) => reply.authorRole === 'ADMIN') ?? false;
+  const closedTicketCannotReopen = selectedTicket?.status === 'CLOSED';
 
   const contributionContext = selectedTicket?.caseEvents?.find((event) => event.eventType === 'CASE_CREATED')?.metadata?.contributionContext;
   const contributionEvidence = selectedTicket?.caseEvents?.slice().reverse().find((event) => event.metadata?.contributionEvidence)?.metadata?.contributionEvidence;
@@ -240,7 +241,8 @@ export default function AdminSupportPage() {
   }
 
   async function updateTicket(status?: SupportTicketStatus, refresh = false) {
-    if (!selectedTicket || caseBusy || mutationInFlight.current || reconciliationTicketId === selectedTicket.id) return;
+    if (!selectedTicket || caseBusy || mutationInFlight.current || reconciliationTicketId === selectedTicket.id
+      || (closedTicketCannotReopen && status !== undefined && status !== 'CLOSED')) return;
     const ticketId = selectedTicket.id;
     const query = requestedTicketQuery;
     const filters = listQuery;
@@ -414,7 +416,7 @@ export default function AdminSupportPage() {
       />
 
       {message && <StatusMessage type={message.type} message={message.text} />}
-      {selectedTicket && (reconciliationTicketId === selectedTicket.id || replyCommands[selectedTicket.id]?.actorId === userId) && (
+      {!caseBusy && selectedTicket && (reconciliationTicketId === selectedTicket.id || replyCommands[selectedTicket.id]?.actorId === userId) && (
         <div className="flex flex-wrap items-center gap-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950" role="status">
           <span>Kết quả gửi chưa được xác minh. Đối chiếu ticket này trước khi thử lại cùng yêu cầu.</span>
           <Button variant="outline" size="sm" disabled={caseBusy} onClick={() => void reloadPendingTicket(selectedTicket.id)}>Tải lại ticket</Button>
@@ -532,13 +534,22 @@ export default function AdminSupportPage() {
                             variant={selectedTicket.status === status ? 'default' : 'outline'}
                             className="rounded-xl text-xs font-semibold shadow-xs"
                             onClick={() => updateTicket(status)}
-                            aria-describedby={status === 'CLOSED' && !hasAdminReply ? 'support-close-requirement' : undefined}
-                            disabled={caseBusy || reconciliationTicketId === selectedTicket.id || (status === 'CLOSED' && !hasAdminReply) || Boolean(contributionContext && (selectedTicket.caseVersion === undefined || (status !== 'IN_PROGRESS' && caseReason.trim().length < 5)))}
+                            aria-describedby={status === 'IN_PROGRESS' && closedTicketCannotReopen
+                              ? 'support-closed-ticket-reopen-locked'
+                              : status === 'CLOSED' && !hasAdminReply
+                                ? 'support-close-requirement'
+                                : undefined}
+                            disabled={caseBusy || reconciliationTicketId === selectedTicket.id || (closedTicketCannotReopen && status !== 'CLOSED') || (status === 'CLOSED' && !hasAdminReply) || Boolean(contributionContext && (selectedTicket.caseVersion === undefined || (status !== 'IN_PROGRESS' && caseReason.trim().length < 5)))}
                           >
                             {STATUS_LABEL[status]}
                           </Button>
                         ))}
                       </div>
+                      {closedTicketCannotReopen && (
+                        <p id="support-closed-ticket-reopen-locked" className="max-w-sm text-xs leading-relaxed text-muted-foreground">
+                          Yêu cầu đã đóng và không thể chuyển lại sang trạng thái đang xử lý.
+                        </p>
+                      )}
                       {!hasAdminReply && (
                         <p id="support-close-requirement" className="max-w-sm text-xs leading-relaxed text-muted-foreground">
                           Cần gửi ít nhất một phản hồi cho người dùng trước khi đóng yêu cầu.

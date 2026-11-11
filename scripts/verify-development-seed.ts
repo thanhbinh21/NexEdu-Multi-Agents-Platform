@@ -98,8 +98,14 @@ async function main() {
   if ((await notification.notification.count({ where: { id: { startsWith: 'nexedu-canonical-' } } })) < 2) fail('Notification fixtures are incomplete');
   if ((await course.failedEvent.count({ where: { id: 'nexedu-canonical-course-failed-event', status: 'PENDING' } })) !== 1) fail('Course recovery queue fixture is missing');
   if ((await learning.failedEvent.count({ where: { id: 'nexedu-canonical-learning-failed-event', status: 'PENDING' } })) !== 1) fail('Learning recovery queue fixture is missing');
-  const paymentEvents = await payment.outboxEvent.findMany({ where: { topic: { in: ['payment.order.completed', 'payment.order.refunded.v1'] }, status: { in: ['PENDING', 'PROCESSING', 'PUBLISHED'] } }, select: { topic: true, payload: true } });
+  const paymentEvents = await payment.outboxEvent.findMany({ where: { topic: { in: ['payment.order.completed', 'payment.order.refunded.v1'] }, status: { in: ['PENDING', 'PROCESSING', 'PUBLISHED', 'FAILED'] } }, select: { id: true, topic: true, dedupeKey: true, status: true, payload: true, payloadPrunedAt: true, publishedAt: true } });
   for (const event of paymentEvents) {
+    if (event.payloadPrunedAt) {
+      if (event.status !== 'PUBLISHED' || event.payload !== null || !event.publishedAt || !event.id || !event.dedupeKey) {
+        fail('Pruned payment outbox event must retain its published metadata and have a JSON null payload');
+      }
+      continue;
+    }
     const schema = event.topic === 'payment.order.completed' ? PaymentOrderCompletedSchema : PaymentOrderRefundedSchema;
     if (!schema.safeParse(event.payload).success) fail(`Publishable payment outbox event does not match ${event.topic} schema`);
   }
