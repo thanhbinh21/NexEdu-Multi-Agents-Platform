@@ -1,4 +1,6 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { createRequire } from 'node:module';
+import { context, logs, metrics, propagation, ROOT_CONTEXT, SpanKind, trace } from '@opentelemetry/api';
 import type { Consumer, EachMessagePayload, Producer } from 'kafkajs';
 import {
   TOPICS,
@@ -7,12 +9,26 @@ import {
   PayoutRequestedSchema,
   PAYOUT_REQUESTED_RETRY,
   consumeTopicRoutes,
+  calculateConsumerOffsetLag,
   ensureKafkaTopics,
+  ensureAiBackgroundTopics,
   kafka,
+  publishEvent,
   type KafkaEventEnvelope,
   type RetryPolicy,
 } from '../src/index';
 import { z } from 'zod';
+
+// Reuse the logger-owned SDK; these tests replace only broker I/O, never tracing.
+const require = createRequire(new URL('../../logger/package.json', import.meta.url));
+const { NodeSDK } = require('@opentelemetry/sdk-node');
+const { InMemorySpanExporter, SimpleSpanProcessor, AlwaysOnSampler } = require('@opentelemetry/sdk-trace');
+const { W3CTraceContextPropagator } = require('@opentelemetry/core');
+const telemetryExporter = new InMemorySpanExporter();
+const telemetrySdk = new NodeSDK({ autoDetectResources: false, metricReaders: [], logRecordProcessors: [], sampler: new AlwaysOnSampler(),
+  spanProcessors: [new SimpleSpanProcessor({ exporter: telemetryExporter })], textMapPropagator: new W3CTraceContextPropagator() });
+beforeAll(() => telemetrySdk.start());
+afterAll(async () => { await telemetrySdk.shutdown(); context.disable(); trace.disable(); metrics.disable(); propagation.disable(); logs.disable(); });
 
 function payload(topic: string, value: string, headers: Record<string, string> = {}): EachMessagePayload {
   return {
@@ -31,13 +47,17 @@ function payload(topic: string, value: string, headers: Record<string, string> =
 
 function fakeKafka() {
   let eachMessage: ((message: EachMessagePayload) => Promise<void>) | undefined;
+  const listeners = new Map<string, (event: any) => void>();
   const consumer = {
+    events: { END_BATCH_PROCESS: 'END_BATCH_PROCESS', GROUP_JOIN: 'GROUP_JOIN', DISCONNECT: 'DISCONNECT', CRASH: 'CRASH', STOP: 'STOP' },
+    on: vi.fn((event: string, listener: (event: any) => void) => { listeners.set(event, listener); return () => listeners.delete(event); }),
     subscribe: vi.fn().mockResolvedValue(undefined),
     run: vi.fn(async (options: { eachMessage: (message: EachMessagePayload) => Promise<void> }) => {
       eachMessage = options.eachMessage;
     }),
     commitOffsets: vi.fn().mockResolvedValue(undefined),
     dispatch: (message: EachMessagePayload) => eachMessage!(message),
+    emit: (event: string, payload: unknown = {}) => listeners.get(event)?.({ payload }),
   };
   const producer = { send: vi.fn().mockResolvedValue(undefined) };
   return { consumer, producer, dispatch: (message: EachMessagePayload) => consumer.dispatch(message) };
@@ -57,7 +77,96 @@ const event: KafkaEventEnvelope<{ id: string }> = {
   data: { id: 'entity-1' },
 };
 
+describe('Kafka telemetry', () => {
+  it('keeps Kafka broker diagnostics allowlisted even when the client logs a raw connection failure', () => {
+    const output = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      kafka.logger().error('private-broker-url?token=secret', { broker: 'private-broker', error: new Error('private-provider-error'), headers: { authorization: 'private-token' } });
+      expect(output).toHaveBeenCalledOnce();
+      expect(JSON.parse(output.mock.calls[0][0])).toEqual({ event: 'kafka.client', code: 'KAFKA_CLIENT_ERROR', level: 'error' });
+      expect(JSON.stringify(output.mock.calls)).not.toMatch(/private-|secret|authorization/);
+    } finally { output.mockRestore(); }
+  });
+
+  it('injects a producing span and links each fresh delivery while retaining business correlation through retry and DLQ', async () => {
+    telemetryExporter.reset();
+    const producer = { send: vi.fn().mockResolvedValue([]) };
+    const upstream = propagation.extract(ROOT_CONTEXT, { traceparent: '00-12345678901234567890123456789012-1234567890123456-01', tracestate: 'vendor=value' });
+    await context.with(upstream, () => publishEvent(producer as unknown as Producer, TOPICS.PAYMENT_ORDER_COMPLETED, { secret: 'private-body' } as any, {
+      eventId: 'event-preserved', traceId: '5cbf5ac7-3f07-4bcc-94bf-64cc147b4f3c', correlationId: 'correlation-preserved', causationId: 'cause-preserved',
+    }));
+    const produced = producer.send.mock.calls[0][0];
+    expect(produced.messages[0].headers).toMatchObject({ traceparent: expect.stringMatching(/^00-12345678901234567890123456789012-/), tracestate: 'vendor=value' });
+    const broker = fakeKafka();
+    await consumeTopicRoutes(broker.consumer as any, broker.producer as any, { routes: [
+      { topic: retry.mainTopic, consumerId: 'test.handler', retry, handler: async () => { throw new Error('private-handler-error'); } },
+      { topic: retry.retryChain[0].topic, consumerId: 'test.handler', retry, handler: async () => { throw new Error('private-handler-error'); } },
+    ] });
+    await broker.dispatch(payload(produced.topic, produced.messages[0].value, produced.messages[0].headers));
+    const retried = broker.producer.send.mock.calls[0][0];
+    await broker.dispatch(payload(retried.topic, retried.messages[0].value, retried.messages[0].headers));
+    const dead = broker.producer.send.mock.calls[1][0];
+    for (const record of [retried, dead]) {
+      expect(JSON.parse(record.messages[0].value)).toMatchObject({ event_id: 'event-preserved', trace_id: '5cbf5ac7-3f07-4bcc-94bf-64cc147b4f3c', correlation_id: 'correlation-preserved', causation_id: 'cause-preserved' });
+      expect(record.messages[0].headers.traceparent).toMatch(/^00-[a-f0-9]{32}-[a-f0-9]{16}-01$/);
+    }
+    await Promise.resolve();
+    const spans = telemetryExporter.getFinishedSpans();
+    expect(spans.filter((span: any) => span.kind === SpanKind.PRODUCER)).toHaveLength(3);
+    const deliveries = spans.filter((span: any) => span.kind === SpanKind.CONSUMER);
+    expect(deliveries).toHaveLength(2);
+    expect(deliveries[0].links[0].context.spanId).toBe(spans.find((span: any) => span.kind === SpanKind.PRODUCER).spanContext().spanId);
+    expect(deliveries[0].links[0].context.traceState.serialize()).toBe('vendor=value');
+    expect(deliveries[0].parentSpanContext).toBeUndefined();
+    expect(deliveries[0].spanContext().spanId).not.toBe(deliveries[1].spanContext().spanId);
+    expect(deliveries.map((span: any) => span.status.code)).toEqual([2, 2]);
+    expect(JSON.stringify(spans.map((span: any) => ({ attributes: span.attributes, events: span.events, status: span.status })))).not.toMatch(/private-body|private-handler-error|secret/);
+  });
+
+  it('ends failed producer spans while preserving broker rejection', async () => {
+    telemetryExporter.reset();
+    const error = new Error('private-broker-error');
+    await expect(publishEvent({ send: async () => { throw error; } } as any, TOPICS.PAYMENT_ORDER_COMPLETED, {} as any)).rejects.toBe(error);
+    await Promise.resolve();
+    expect(telemetryExporter.getFinishedSpans()[0]).toMatchObject({ kind: SpanKind.PRODUCER, status: { code: 2 } });
+    expect(JSON.stringify(telemetryExporter.getFinishedSpans()[0].attributes)).not.toContain('private-broker-error');
+  });
+
+  it('restores the persisted request context for a deferred outbox producer span', async () => {
+    telemetryExporter.reset();
+    const producer = { send: vi.fn().mockResolvedValue([]) };
+    const traceparent = '00-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb-01';
+    await publishEvent(producer as unknown as Producer, TOPICS.QA_QUESTION_CREATED, { id: 'fixture' } as any, { traceParent: traceparent });
+    await Promise.resolve();
+
+    const span = telemetryExporter.getFinishedSpans().find((item: any) => item.kind === SpanKind.PRODUCER)!;
+    expect(span.parentSpanContext).toMatchObject({ traceId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', spanId: 'bbbbbbbbbbbbbbbb' });
+    expect(producer.send.mock.calls[0][0].messages[0].headers.traceparent).toMatch(/^00-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-/);
+  });
+});
+
 describe('consumeTopicRoutes', () => {
+  it('calculates lag from committed offsets and topic high watermarks', () => {
+    expect(calculateConsumerOffsetLag([
+      { topic: 'topic-a', partitions: [{ partition: 0, offset: '7' }, { partition: 1, offset: '-1' }] },
+    ], [
+      { topic: 'topic-a', partitions: [{ partition: 0, high: '11' }, { partition: 1, high: '20' }] },
+    ])).toBe(4);
+    expect(calculateConsumerOffsetLag([
+      { topic: 'topic-a', partitions: [{ partition: 0, offset: '-1' }] },
+    ], [
+      { topic: 'topic-a', partitions: [{ partition: 0, high: '11' }] },
+    ])).toBeNull();
+  });
+
+  it('does not install broker sampling for consumers without a registered consumer group', async () => {
+    const kafka = fakeKafka();
+    await consumeTopicRoutes(kafka.consumer as unknown as Consumer, kafka.producer as unknown as Producer, {
+      routes: [{ topic: TOPICS.PAYMENT_ORDER_COMPLETED, consumerId: 'test.handler', handler: vi.fn() }],
+    });
+    expect(kafka.consumer.on).not.toHaveBeenCalled();
+  });
+
   it('validates finance notifications and rejects bank data from payout events', () => {
     expect(PaymentEarningHeldSchema.safeParse({
       earning_id: '123e4567-e89b-12d3-a456-426614174001',
@@ -363,6 +472,45 @@ describe('Kafka topic provisioning', () => {
       })),
       waitForLeaders: true,
     });
+    expect(admin.disconnect).toHaveBeenCalledOnce();
+    adminSpy.mockRestore();
+  });
+});
+
+describe('AI background Kafka topic provisioning', () => {
+  it('creates the v2 topics with the required partitions and seven-day retention', async () => {
+    const names = ['ai.background.jobs.v2', 'ai.background.jobs.v2.retry-30s', 'ai.background.jobs.v2.retry-30s-2', 'ai.background.jobs.v2.dlq'];
+    const admin = {
+      connect: vi.fn().mockResolvedValue(undefined),
+      createTopics: vi.fn().mockResolvedValue(true),
+      fetchTopicMetadata: vi.fn().mockResolvedValue({ topics: names.map((name) => ({ name, partitions: [0, 1, 2].map((partitionId) => ({
+        partitionId, replicas: [1], isr: [1], leader: 1,
+      })) })) }),
+      describeConfigs: vi.fn().mockResolvedValue({ resources: names.map((resourceName) => ({ resourceName, errorCode: 0,
+        configEntries: [{ configName: 'retention.ms', configValue: '604800000' }] })) }),
+      disconnect: vi.fn().mockResolvedValue(undefined),
+    };
+    const adminSpy = vi.spyOn(kafka, 'admin').mockReturnValue(admin as never);
+
+    await ensureAiBackgroundTopics();
+
+    expect(admin.createTopics).toHaveBeenCalledWith({
+      topics: [
+        { topic: 'ai.background.jobs.v2', numPartitions: 3, replicationFactor: 1,
+          configEntries: [{ name: 'retention.ms', value: '604800000' }] },
+        { topic: 'ai.background.jobs.v2.retry-30s', numPartitions: 3, replicationFactor: 1,
+          configEntries: [{ name: 'retention.ms', value: '604800000' }] },
+        { topic: 'ai.background.jobs.v2.retry-30s-2', numPartitions: 3, replicationFactor: 1,
+          configEntries: [{ name: 'retention.ms', value: '604800000' }] },
+        { topic: 'ai.background.jobs.v2.dlq', numPartitions: 3, replicationFactor: 1,
+          configEntries: [{ name: 'retention.ms', value: '604800000' }] },
+      ],
+      waitForLeaders: true,
+    });
+    expect(admin.fetchTopicMetadata).toHaveBeenCalledWith({ topics: names });
+    expect(admin.describeConfigs).toHaveBeenCalledWith({ resources: names.map((name) => ({
+      type: 2, name, configNames: ['retention.ms'],
+    })), includeSynonyms: true });
     expect(admin.disconnect).toHaveBeenCalledOnce();
     adminSpy.mockRestore();
   });

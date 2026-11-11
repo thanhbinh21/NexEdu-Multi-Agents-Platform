@@ -343,12 +343,17 @@ describe('Companion observation-driven READ', () => {
     const request = { requestId: '33333333-3333-4333-8333-333333333333', expectedRevision: 1, text: 'Explain event loops.' };
     test.provider.assertAvailableForNewWork = vi.fn(async () => undefined);
     test.prisma.learningCompanionTurn.findUnique = vi.fn(async () => null);
-    test.tx.$queryRaw = vi.fn(async () => [{ generation: 1, state: 'ACTIVE' }]);
+    test.tx.$queryRaw = vi.fn(async () => [{ generation: 1, state: 'ACTIVE', lane: 'DATABASE' }]);
     test.tx.learningCompanionTurn.findUnique = vi.fn(async () => null);
     test.tx.learningCompanionTurn.findFirst = vi.fn(async () => null);
     test.tx.learningCompanionTurn.count = vi.fn(async () => 0);
     test.tx.learningCompanionTurn.create = vi.fn(async ({ data }: any) => data);
     test.tx.learningOperatorTask.count = vi.fn(async () => 0);
+    let outboxRow: any;
+    test.tx.aiAgentJobOutbox = {
+      createMany: vi.fn(async ({ data }: any) => { outboxRow = { ...data, deliveryRevision: 1 }; return { count: 1 }; }),
+      findUnique: vi.fn(async () => outboxRow),
+    };
     const admittedLog = vi.spyOn(console, 'info').mockImplementation(() => undefined);
     let admissionEvent: unknown;
 
@@ -362,6 +367,10 @@ describe('Companion observation-driven READ', () => {
     const created = test.tx.learningCompanionTurn.create.mock.calls[0]?.[0].data;
     expect(created.input).toMatchObject({ text: request.text, traceId });
     expect(created.input).not.toHaveProperty('actorId');
+    expect(created.backgroundRevision).toBe(1);
+    expect(outboxRow).toMatchObject({ schemaVersion: 2, status: 'V2', deliveryState: 'PENDING',
+      dedupeKey: `v2:RUN_COMPANION:${created.id}:1`, job: { kind: 'RUN_COMPANION', targetId: created.id, targetRevision: 1,
+        writerGeneration: 1, profileVersion: 'profile-v1', deliveryRevision: 1 } });
     expect(created.requestHash).toBe(serviceBodyHash({ actorId: ownerId, conversationId, request }));
     expect(admissionEvent).toEqual(['[CompanionService] Turn admitted', expect.objectContaining({ code: 'TURN_ADMITTED', traceId })]);
   });

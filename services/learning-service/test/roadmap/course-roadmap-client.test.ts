@@ -1,5 +1,5 @@
 import { ServiceUnavailableException } from '@nestjs/common';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { emptyRoadmapDataset } from '@lms/types';
 import {
   getRoadmapCatalogSnapshot,
@@ -9,9 +9,18 @@ import {
 } from '../../src/modules/roadmap-knowledge/course-roadmap-client.js';
 
 describe('course-roadmap-client', () => {
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
   beforeEach(() => {
     invalidateRoadmapCatalogSnapshotCache();
     vi.restoreAllMocks();
+  });
+
+  it('fails a shared snapshot whose response body exceeds its bounded deadline', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', async () => new Response(new ReadableStream({ start() {} })));
+    const result = getRoadmapCatalogSnapshot().catch(error => error);
+    await vi.advanceTimersByTimeAsync(5_001);
+    expect(await result).toBeInstanceOf(ServiceUnavailableException);
   });
 
   it('coalesces concurrent snapshot requests but fetches the current snapshot on the next call', async () => {
@@ -113,6 +122,6 @@ describe('course-roadmap-client', () => {
     const notFound = await getPublicRoadmapItem('item-1');
     expect(notFound).toBeNull();
     await expect(getPublicRoadmapItem('item-1')).rejects.toBeInstanceOf(ServiceUnavailableException);
-    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
   });
 });

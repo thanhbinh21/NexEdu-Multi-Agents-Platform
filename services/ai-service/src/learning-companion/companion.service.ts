@@ -2,13 +2,17 @@ import { agentActorAllowed } from '../agent-core/policies/actor-policy.js';
 import { z } from 'zod';
 import { parseStoredCompanionPractice, projectCompanionPractice, type CompanionPracticeGenerationResult, type CompanionPracticeResult, type PracticeReveals } from './companion-practice.js';
 import { revealCompanionPracticeRequestSchema, type RevealCompanionPracticeRequest, companionProviderDispositionSchema } from '@lms/types';
-import type { AgentOwnedRoadmapReadArgsV1, AgentPublicRoadmapReadArgsV1, AgentRoadmapDetailArgsV1, AgentRoadmapEntityRefV1, AgentRoadmapReadSummaryV1, AgentReadObservationV1, AgentReadPageV1, CompanionReadDecisionInputV1, CompanionReadDecisionV1, CompanionReadViewV1, CompanionReadModelNarrativeV1, CompanionActionDecision, CompanionActionOptions, CompanionContextRef, CompanionContextResolution, CompanionContextSnapshot, CompanionKnowledgePassage, ResolvedCompanionContext, RoadmapCatalogSnapshot, OwnerAdmission } from '@lms/types';
+import type { AgentOwnedRoadmapReadArgsV1, AgentPublicRoadmapReadArgsV1, AgentRoadmapDetailArgsV1, AgentRoadmapEntityRefV1, AgentRoadmapReadSummaryV1, AgentReadObservationV1, AgentReadPageV1, AiBackgroundJob, CompanionReadDecisionInputV1, CompanionReadDecisionV1, CompanionReadViewV1, CompanionReadModelNarrativeV1, CompanionActionDecision, CompanionActionOptions, CompanionContextRef, CompanionContextResolution, CompanionContextSnapshot, CompanionKnowledgePassage, ResolvedCompanionContext, RoadmapCatalogSnapshot, OwnerAdmission } from '@lms/types';
 type CompanionProviderDisposition = z.infer<typeof companionProviderDispositionSchema>;
 import type { RemoteCompanionContextResolver } from './remote-companion-context.js';
 import { getPublicRoadmapCatalog, getPublicRoadmapPage, getPublicRoadmapDetailPage } from './course-roadmap.source.js';
 import { randomUUID } from 'node:crypto';
 import type { Readable } from 'node:stream';
 import { CompanionAttachmentClient } from '../integrations/media/companion-attachment.client.js';
+import { bindBackgroundJob, lockBackgroundJob } from '../learning-operator/jobs/background-job-claim.js';
+import { allowsBackgroundClaim, readBackgroundTransportLane } from '../learning-operator/jobs/background-job-lane.js';
+import { enqueueBackgroundJob } from '../learning-operator/jobs/background-job-outbox.js';
+import { canRunAiInlinePumps, resolveAiProcessRole } from '../config.js';
 import { companionAttachmentViewSchema, initCompanionAttachmentRequestSchema, type CompanionAttachmentView, type InitCompanionAttachmentRequest } from '@lms/types';
 import type { OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import type { InternalCompanionAttachmentView } from '../integrations/media/companion-attachment.client.js';
@@ -836,6 +840,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
   private cleanupTimer?: ReturnType<typeof setInterval>;
   private ticking = false;
   private stopping = false;
+  private currentTick?: Promise<void>;
   private readonly aborts = new Map<string, AbortController>();
 
   private readonly catalog: (signal?: AbortSignal) => Promise<RoadmapCatalogSnapshot>;
@@ -1616,6 +1621,14 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     return { snapshotHash, journal: reconciled, dispatchState: journalDispatchState(reconciled) };
   }
 
+  async getBackgroundDispatchProof(turnId: string): Promise<{ snapshotHash: string; dispatchState: CompanionDispatchState; journal?: unknown }> {
+    const turn = await this.prisma.learningCompanionTurn.findUnique({ where: { id: turnId } });
+    if (!turn) throw new Error('BACKGROUND_TURN_MISSING');
+    const reconciliation = await this.reconcileTurnDispatch(turn);
+    return { snapshotHash: reconciliation.snapshotHash, dispatchState: reconciliation.dispatchState,
+      ...(reconciliation.journal ? { journal: reconciliation.journal } : {}) };
+  }
+
   private reconciledTurnDispatch(turn: LearningCompanionTurn, reconciliation?: CompanionTurnReconciliation): CompanionTurnReconciliation {
     if (reconciliation && reconciliation.snapshotHash === serviceBodyHash(turn.usageJournal ?? null)) return reconciliation;
     const journal = parseBudgetJournal(turn.usageJournal);
@@ -2296,7 +2309,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       });
     }, 900_000);
     this.cleanupTimer.unref();
-    if (this.config.enabled) {
+    if (this.config.enabled && canRunAiInlinePumps(resolveAiProcessRole())) {
       this.timer = setInterval(() => {
         void this.tick().catch(() => {
           console.warn('[CompanionService] Worker tick failed', { code: 'WORKER_TICK_FAILED' });
@@ -2306,14 +2319,21 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  onModuleDestroy() {
+  beginDrain() {
     this.stopping = true;
     clearInterval(this.timer);
     clearInterval(this.cleanupTimer);
     for (const abort of this.aborts.values()) abort.abort();
   }
+  async onModuleDestroy() {
+    this.beginDrain();
+    await this.currentTick;
+  }
 
   abort(turnId: string) { this.aborts.get(turnId)?.abort(); }
+  runClaimed(lease: CompanionLease, signal: AbortSignal, activeDeadlineAt: Date): Promise<void> {
+    return this.run(lease, signal, activeDeadlineAt.toISOString());
+  }
 
   private assertAdmission(actor: TaskActor) {
     validRole(actor);
@@ -2850,6 +2870,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       }
       this.assertAdmission(actor);
       const writerGeneration = await this.activeGeneration(tx);
+      if (!await readBackgroundTransportLane(tx)) throw operatorError('UNAVAILABLE', 503);
       const conversation = await this.lockConversation(tx, conversationId);
       if (conversation.ownerId !== actor.userId) throw operatorError('NOT_FOUND', 404);
       if (conversation.status !== 'ACTIVE' || conversation.payloadExpiresAt <= new Date()) throw operatorError('EXPIRED');
@@ -2870,7 +2891,8 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       const nextRevision = conversation.revision + 1;
       const turn = await tx.learningCompanionTurn.create({ data: {
         id: admittedTurnId, conversationId, ownerId: actor.userId, requestId: request.requestId, requestHash,
-        sequence: conversation.nextSequence, conversationRevision: nextRevision, status: 'QUEUED', revision: 1, writerGeneration,
+        sequence: conversation.nextSequence, conversationRevision: nextRevision, backgroundRevision: 1,
+        status: 'QUEUED', revision: 1, writerGeneration,
         input: operatorJson({
           traceId: correlationId,
           text: maskOperatorGoal(request.text),
@@ -2888,6 +2910,9 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       await tx.learningCompanionConversation.update({ where: { id: conversation.id }, data: {
         revision: { increment: 1 }, nextSequence: { increment: 1 },
       } });
+      await enqueueBackgroundJob(tx, { kind: 'RUN_COMPANION', targetId: turn.id, targetRevision: turn.backgroundRevision,
+        writerGeneration: turn.writerGeneration, profileVersion: conversation.profileVersion, expiresAt: turn.payloadExpiresAt.toISOString(),
+        traceId: correlationId, causationId: request.requestId });
       created = true;
       return companionTurnAcceptedSchema.parse({ conversationId, turnId: turn.id, revision: nextRevision });
     }, { timeout: 15_000 });
@@ -4357,7 +4382,8 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     return result;
   }
 
-  async claim(): Promise<CompanionLease | null> {
+  async claim(turnId?: string, backgroundJob?: AiBackgroundJob): Promise<CompanionLease | null> {
+    if (backgroundJob && (backgroundJob.kind !== 'RUN_COMPANION' || backgroundJob.targetId !== turnId)) return null;
     const profileVersion = this.config.profileVersion;
     const termsVersion = this.config.termsVersion;
     const allowedActors = this.config.allowedActors;
@@ -4365,7 +4391,10 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     const preflight = await this.prisma.$transaction(async (tx) => {
       await operatorAdmissionLock(tx);
       let writerGeneration: number;
-      try { writerGeneration = await this.activeGeneration(tx); } catch { return undefined; }
+      try {
+        writerGeneration = await this.activeGeneration(tx);
+        if (!allowsBackgroundClaim(await readBackgroundTransportLane(tx), backgroundJob !== undefined)) return undefined;
+      } catch { return undefined; }
       const now = new Date();
       const expired = await tx.learningCompanionConversation.findMany({ where: { status: 'ACTIVE', payloadExpiresAt: { lte: now } }, take: 100 });
       const fenced = new Map<string, LearningCompanionTurn>();
@@ -4399,6 +4428,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     const result = await this.prisma.$transaction(async (tx) => {
       await operatorAdmissionLock(tx);
       const writerGeneration = await this.activeGeneration(tx);
+      if (!allowsBackgroundClaim(await readBackgroundTransportLane(tx), backgroundJob !== undefined)) return null;
       const now = new Date();
       const expired = await tx.learningCompanionConversation.findMany({ where: { status: 'ACTIVE', payloadExpiresAt: { lte: now } }, take: 100 });
       for (const candidate of expired) await this.expireConversation(tx, await this.lockConversation(tx, candidate.id), now, writerGeneration, reconciliations);
@@ -4440,11 +4470,15 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       const turn = await tx.learningCompanionTurn.findFirst({ where: { writerGeneration, status: 'QUEUED', workerSlot: null, payloadExpiresAt: { gt: now },
         ...(this.config.mode === 'SCRIPTED' ? { ownerId: { in: [...allowedActors] } } : {}),
         conversation: { status: 'ACTIVE', profileVersion, termsVersion } },
-        orderBy: [{ acceptedAt: 'asc' }, { id: 'asc' }] });
+        orderBy: [{ acceptedAt: 'asc' }, { id: 'asc' }], select: { id: true, ownerId: true, acceptedAt: true, leaseToken: true,
+          backgroundRevision: true, writerGeneration: true, conversation: { select: { profileVersion: true } } } });
       if (!turn) return null;
       const task = await tx.learningOperatorTask.findFirst({ where: { writerGeneration, workerSlot: null, expiresAt: { gt: now },
         status: { in: [...OPERATOR_EXECUTING_STATUSES] } }, orderBy: [{ acceptedAt: 'asc' }, { id: 'asc' }] });
       if (task && (task.acceptedAt < turn.acceptedAt || task.acceptedAt.getTime() === turn.acceptedAt.getTime() && task.id.localeCompare(turn.id) < 0)) return null;
+      if (turnId && (turn.id !== turnId || backgroundJob && (turn.backgroundRevision !== backgroundJob.targetRevision
+        || turn.writerGeneration !== backgroundJob.writerGeneration || turn.conversation.profileVersion !== backgroundJob.profileVersion
+        || Date.parse(backgroundJob.expiresAt) <= now.getTime()))) return null;
       if (await tx.learningOperatorTask.findFirst({ where: { writerGeneration, ownerId: turn.ownerId, status: { in: [...OPERATOR_EXECUTING_STATUSES] }, expiresAt: { gt: now } }, select: { id: true } })) return null;
 
       const claimedCount = await tx.learningCompanionTurn.updateMany({ where: { id: turn.id, writerGeneration,
@@ -4454,6 +4488,12 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       } });
       if (!claimedCount.count) return null;
       const claimed = await tx.learningCompanionTurn.findUniqueOrThrow({ where: { id: turn.id } });
+      if (backgroundJob && !await bindBackgroundJob(tx, backgroundJob, claimed.leaseToken)) {
+        await tx.learningCompanionTurn.updateMany({ where: { id: claimed.id, writerGeneration, leaseToken: claimed.leaseToken, workerSlot },
+          data: { status: 'QUEUED', revision: { decrement: 1 }, workerSlot: null, leaseToken: { increment: 1 },
+            heartbeatAt: null, leaseUntil: null } });
+        return null;
+      }
       return { turnId: claimed.id, conversationId: claimed.conversationId, ownerId: claimed.ownerId,
         leaseToken: claimed.leaseToken, workerSlot, writerGeneration };
     }, { timeout: 15_000 });
@@ -4461,31 +4501,114 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     return result;
   }
 
+  async deferBackgroundClaim(lease: CompanionLease, job: AiBackgroundJob, reason: string): Promise<boolean> {
+    if (job.kind !== 'RUN_COMPANION' || job.targetId !== lease.turnId) return false;
+    return this.prisma.$transaction(async tx => {
+      await operatorAdmissionLock(tx);
+      const generation = await this.activeGeneration(tx);
+      const turn = await lockCompanionTurn(tx, lease.turnId);
+      const now = new Date();
+      if (generation !== lease.writerGeneration || turn.writerGeneration !== generation || turn.leaseToken !== lease.leaseToken
+        || turn.workerSlot !== lease.workerSlot || !turn.leaseUntil || turn.leaseUntil <= now
+        || turn.backgroundRevision !== job.targetRevision || turn.payloadExpiresAt <= now
+        || Date.parse(job.expiresAt) <= now.getTime() || turn.status !== 'RUNNING') return false;
+      const conversation = await tx.learningCompanionConversation.findUnique({ where: { id: turn.conversationId },
+        select: { status: true, profileVersion: true, payloadExpiresAt: true } });
+      if (!conversation || conversation.status !== 'ACTIVE' || conversation.profileVersion !== job.profileVersion
+        || conversation.payloadExpiresAt <= now) return false;
+      const outbox = await lockBackgroundJob(tx, job);
+      if (!outbox || outbox.deliveryState !== 'CLAIMED' || outbox.boundLeaseToken !== lease.leaseToken
+        || outbox.boundWriterGeneration !== generation) return false;
+      const released = await tx.learningCompanionTurn.updateMany({ where: { id: turn.id, writerGeneration: generation,
+        leaseToken: lease.leaseToken, workerSlot: lease.workerSlot, status: 'RUNNING', backgroundRevision: job.targetRevision,
+        payloadExpiresAt: { gt: now } }, data: {
+        status: 'QUEUED', revision: { increment: 1 }, workerSlot: null, leaseToken: { increment: 1 },
+        heartbeatAt: null, leaseUntil: null,
+      } });
+      if (!released.count) return false;
+      await tx.aiAgentJobOutbox.update({ where: { id: outbox.id }, data: {
+        deliveryState: 'RETRY_WAIT', nextAttemptAt: new Date(Date.now() + 30_000), boundLeaseToken: null,
+        boundWriterGeneration: null, lastErrorCode: reason,
+      } });
+      return true;
+    }, { timeout: 15_000 });
+  }
+
+  async startBackgroundExecution(lease: CompanionLease, job: AiBackgroundJob): Promise<{
+    started: boolean; exhausted?: boolean; activeDeadlineAt?: Date;
+  }> {
+    if (job.kind !== 'RUN_COMPANION' || job.targetId !== lease.turnId) return { started: false };
+    return this.prisma.$transaction(async tx => {
+      await operatorAdmissionLock(tx);
+      const generation = await this.activeGeneration(tx);
+      const turn = await lockCompanionTurn(tx, lease.turnId);
+      const now = new Date();
+      if (generation !== lease.writerGeneration || turn.backgroundRevision !== job.targetRevision
+        || turn.writerGeneration !== job.writerGeneration || turn.payloadExpiresAt <= now
+        || Date.parse(job.expiresAt) <= now.getTime()) return { started: false };
+      assertCompanionLease(turn, lease, now);
+      const conversation = await tx.learningCompanionConversation.findUnique({ where: { id: turn.conversationId },
+        select: { status: true, profileVersion: true, payloadExpiresAt: true } });
+      if (!conversation || conversation.status !== 'ACTIVE' || conversation.profileVersion !== job.profileVersion
+        || conversation.payloadExpiresAt <= now) return { started: false };
+      const outbox = await lockBackgroundJob(tx, job);
+      if (!outbox || outbox.deliveryState !== 'CLAIMED' || outbox.boundLeaseToken !== lease.leaseToken
+        || outbox.boundWriterGeneration !== generation) return { started: false };
+      if (outbox.executionAttempts >= 3) {
+        const released = await tx.learningCompanionTurn.updateMany({ where: { id: turn.id, writerGeneration: generation,
+          leaseToken: lease.leaseToken, workerSlot: lease.workerSlot, status: 'RUNNING' }, data: {
+          status: 'FAILED', reason: 'UNAVAILABLE', revision: { increment: 1 }, workerSlot: null,
+          leaseToken: { increment: 1 }, heartbeatAt: null, leaseUntil: null,
+        } });
+        if (!released.count) return { started: false };
+        await tx.aiAgentJobOutbox.update({ where: { id: outbox.id }, data: {
+          deliveryState: 'DEAD_LETTER', boundLeaseToken: null, boundWriterGeneration: null,
+          lastErrorCode: 'EXECUTION_ATTEMPTS_EXHAUSTED',
+        } });
+        return { started: false, exhausted: true };
+      }
+      const activeDeadlineAt = outbox.activeDeadlineAt ?? new Date(Math.min(now.getTime() + this.config.turnTimeoutMs,
+        turn.payloadExpiresAt.getTime(), conversation.payloadExpiresAt.getTime(), Date.parse(job.expiresAt)));
+      await tx.aiAgentJobOutbox.update({ where: { id: outbox.id }, data: {
+        executionAttempts: { increment: 1 }, ...(outbox.activeDeadlineAt ? {} : { activeDeadlineAt }),
+      } });
+      return { started: true, activeDeadlineAt };
+    }, { timeout: 15_000 });
+  }
+
   async tick() {
     if (this.ticking || this.stopping || !this.config.enabled || this.config.mode === 'OFF') return;
     this.ticking = true;
-    try {
-      const active = new Set<Promise<void>>();
-      while (!this.stopping) {
-        while (!this.stopping && active.size < Math.min(this.config.maxSlots, 2)) {
-          const lease = await this.claim();
-          if (!lease) break;
-          const running = this.run(lease).finally(() => active.delete(running));
-          active.add(running);
-        }
-        if (!active.size) break;
-        await Promise.race(active);
-      }
-      await Promise.all(active);
-    } finally {
+    const currentTick = this.runTick();
+    this.currentTick = currentTick;
+    try { await currentTick; } finally {
       this.ticking = false;
+      if (this.currentTick === currentTick) this.currentTick = undefined;
     }
   }
 
-  private async run(lease: CompanionLease) {
+  private async runTick() {
+    const active = new Set<Promise<void>>();
+    while (!this.stopping) {
+      while (!this.stopping && active.size < Math.min(this.config.maxSlots, 2)) {
+        const lease = await this.claim();
+        if (!lease) break;
+        const running = this.run(lease).finally(() => active.delete(running));
+        active.add(running);
+      }
+      if (!active.size) break;
+      await Promise.race(active);
+    }
+    await Promise.all(active);
+  }
+
+  private async run(lease: CompanionLease, parentSignal?: AbortSignal, activeDeadlineAt?: string) {
     const controller = new AbortController();
+    const abortFromParent = () => controller.abort(parentSignal?.reason ?? new Error('Aborted'));
+    if (parentSignal?.aborted) abortFromParent();
+    else parentSignal?.addEventListener('abort', abortFromParent, { once: true });
     this.aborts.set(lease.turnId, controller);
-    const deadlineAt = new Date(Date.now() + this.config.turnTimeoutMs).toISOString();
+    const deadlineAt = activeDeadlineAt ?? new Date(Date.now() + this.config.turnTimeoutMs).toISOString();
     const heartbeat = setInterval(() => {
       void this.prisma.$transaction(async (tx) => {
         const turn = await lockCompanionTurn(tx, lease.turnId);
@@ -4518,6 +4641,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     } finally {
       clearTimeout(deadline);
       clearInterval(heartbeat);
+      parentSignal?.removeEventListener('abort', abortFromParent);
       this.aborts.delete(lease.turnId);
     }
   }

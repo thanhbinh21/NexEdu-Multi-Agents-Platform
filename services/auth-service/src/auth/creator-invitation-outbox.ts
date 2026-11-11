@@ -67,6 +67,8 @@ function decryptCreatorInvitationCode(requestId: string, invitationVersion: numb
 
 let timer: NodeJS.Timeout | null = null;
 let running = false;
+let stopping = false;
+let activeBatch: Promise<void> | null = null;
 
 function retryDelay(attemptCount: number): Date {
   const delayMs = Math.min(MAX_RETRY_DELAY_MS, 5_000 * (2 ** Math.max(0, attemptCount - 1)));
@@ -195,7 +197,7 @@ async function deliver(prisma: PrismaService, event: InvitationDelivery, leaseTo
 }
 
 async function deliverBatch(prisma: PrismaService): Promise<void> {
-  if (running) return;
+  if (running || stopping) return;
   running = true;
   try {
     const now = new Date();
@@ -208,6 +210,7 @@ async function deliverBatch(prisma: PrismaService): Promise<void> {
       orderBy: { createdAt: 'asc' }, take: BATCH_SIZE,
     });
     for (const row of rows) {
+      if (stopping) break;
       const event: InvitationDelivery = row;
       const leaseToken = randomUUID();
       const claimed = await prisma.creatorInvitationOutbox.updateMany({
@@ -233,15 +236,23 @@ async function deliverBatch(prisma: PrismaService): Promise<void> {
   }
 }
 
+function runBatch(prisma: PrismaService): Promise<void> {
+  if (stopping) return Promise.resolve();
+  if (!activeBatch) activeBatch = deliverBatch(prisma).finally(() => { activeBatch = null; });
+  return activeBatch;
+}
+
 export function startCreatorInvitationOutboxWorker(prisma: PrismaService): void {
   if (timer || process.env.CREATOR_INVITATION_OUTBOX_ENABLED === 'false') return;
-  void deliverBatch(prisma);
-  timer = setInterval(() => { void deliverBatch(prisma); }, POLL_INTERVAL_MS);
+  stopping = false;
+  void runBatch(prisma);
+  timer = setInterval(() => { void runBatch(prisma); }, POLL_INTERVAL_MS);
   timer.unref();
 }
 
-export function stopCreatorInvitationOutboxWorker(): void {
-  if (!timer) return;
-  clearInterval(timer);
+export async function stopCreatorInvitationOutboxWorker(): Promise<void> {
+  stopping = true;
+  if (timer) clearInterval(timer);
   timer = null;
+  await activeBatch;
 }

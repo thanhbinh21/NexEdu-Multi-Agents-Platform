@@ -212,7 +212,7 @@ describe('public Creator projection response contract', () => {
     });
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock.mock.calls[0]?.[0]).toBe('http://localhost:3001/internal/public-creators');
-    expect(fetchMock.mock.calls[0]?.[1].headers).toMatchObject({ 'x-trace-id': 'trace-creators' });
+    expect(new Headers(fetchMock.mock.calls[0]?.[1].headers).get('x-trace-id')).toBe('trace-creators');
   });
 
   it.each([
@@ -262,9 +262,10 @@ describe('conditional Course playback account authorization', () => {
 
     await expect(checkCurrentAccountAccess('learner-1', 'STUDENT', 'trace-playback-active'))
       .resolves.toEqual({ allowed: true });
-    expect(fetchMock).toHaveBeenCalledWith('http://localhost:3001/internal/users/learner-1', expect.objectContaining({
-      headers: expect.objectContaining({ 'x-internal-call': 'course-service', 'x-trace-id': 'trace-playback-active' }),
-    }));
+    expect(fetchMock.mock.calls[0][0]).toBe('http://localhost:3001/internal/users/learner-1');
+    const headers = new Headers(fetchMock.mock.calls[0][1].headers);
+    expect(headers.get('x-internal-call')).toBe('course-service');
+    expect(headers.get('x-trace-id')).toBe('trace-playback-active');
   });
 
   it.each([

@@ -649,10 +649,28 @@ export class AuthSessionService {
   async requireCurrentSession(req: Request, traceId: string): Promise<CurrentAuthSession> {
     const authorization = req.headers.authorization;
     const token = authorization?.startsWith('Bearer ') ? authorization.slice(7) : '';
-    const payload = token ? verifyToken(token, getEnv().JWT_SECRET) : null;
     const request = req as Request & { userId?: string };
     const actorId = request.userId || String(req.headers['x-user-id'] || '');
-    if (!payload || payload.type !== 'access' || !actorId || payload.userId !== actorId) {
+    return (await this.loadCurrentSession(token, actorId, traceId)).session;
+  }
+
+  async verifyCurrentAdminActor(accessToken: string, traceId: string): Promise<{ actorId: string; role: 'ADMIN'; active: true }> {
+    const current = await this.loadCurrentSession(accessToken, undefined, traceId, true);
+    if (current.tokenRole !== 'ADMIN' || current.session.role !== 'ADMIN') {
+      throw authException(HttpStatus.FORBIDDEN, 'PERMISSION_DENIED', 'Only a current Admin session is allowed', traceId);
+    }
+    return { actorId: current.session.userId, role: 'ADMIN', active: true };
+  }
+
+  private async loadCurrentSession(
+    token: string,
+    expectedActorId: string | undefined,
+    traceId: string,
+    requireLiveSession = false,
+  ): Promise<{ session: CurrentAuthSession; tokenRole?: string; sessionId?: string }> {
+    const payload = token ? verifyToken(token, getEnv().JWT_SECRET) : null;
+    const actorId = expectedActorId === undefined ? payload?.userId : expectedActorId;
+    if (!payload || payload.type !== 'access' || !actorId || payload.userId !== actorId || (requireLiveSession && !payload.sid)) {
       throw authException(401, 'SESSION_INVALID', 'Session is invalid or expired', traceId);
     }
 
@@ -671,17 +689,21 @@ export class AuthSessionService {
     }
 
     return {
-      userId: user.id,
-      email: user.email,
-      role: user.role,
-      status: user.status,
-      password: user.password,
-      passwordSetAt: user.passwordSetAt,
-      emailVerifiedAt: user.emailVerifiedAt,
-      authVersion: user.authVersion,
-      sessionRevision: createHash('sha256').update(token).digest('hex'),
-      sessionId: payload.sid ?? null,
-      accessExpiresAt: Number.isInteger(payload.exp) ? payload.exp! : null,
+      session: {
+        userId: user.id,
+        email: user.email,
+        role: user.role,
+        status: user.status,
+        password: user.password,
+        passwordSetAt: user.passwordSetAt,
+        emailVerifiedAt: user.emailVerifiedAt,
+        authVersion: user.authVersion,
+        sessionRevision: createHash('sha256').update(token).digest('hex'),
+        sessionId: payload.sid ?? null,
+        accessExpiresAt: Number.isInteger(payload.exp) ? payload.exp! : null,
+      },
+      tokenRole: payload.role,
+      sessionId: payload.sid,
     };
   }
 

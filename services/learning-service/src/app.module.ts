@@ -1,4 +1,5 @@
-import { Module } from '@nestjs/common';
+import { DrainModule, LoggingMiddleware } from '@lms/nestjs-common';
+import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { DlqModule } from './infrastructure/recovery/dlq.module.js';
 import { EnrollmentModule } from './modules/enrollment/enrollment.module.js';
 import { HealthController } from './infrastructure/observability/health.controller.js';
@@ -15,7 +16,11 @@ import { CareerIntelligenceModule } from './modules/roadmap-knowledge/career-int
 import { AgentFacadeModule } from './modules/agent-owner/agent-facade.module.js';
 
 @Module({
-  imports: [PrismaModule, EnrollmentModule, LearningModule, AssessmentModule, DlqModule, OperationsMetricsModule, FoundationModule, KnowledgeLearningModule, RoadmapProgressModule, CareerIntelligenceModule, AgentFacadeModule, MetricsModule, CommunityModule],
+  imports: [DrainModule,PrismaModule, EnrollmentModule, LearningModule, AssessmentModule, DlqModule, OperationsMetricsModule, FoundationModule, KnowledgeLearningModule, RoadmapProgressModule, CareerIntelligenceModule, AgentFacadeModule, MetricsModule, CommunityModule],
   controllers: [HealthController],
 })
-export class AppModule {}
+export class AppModule implements NestModule {
+  configure(consumer: MiddlewareConsumer): void {
+    consumer.apply(LoggingMiddleware).forRoutes('*');
+  }
+}

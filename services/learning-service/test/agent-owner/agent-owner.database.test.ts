@@ -103,6 +103,21 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Learning agent owner
     expect(await prisma.agentOwnerTaskFence.findUnique({ where: { taskId: blocked.taskId } })).toBeNull();
   });
 
+  it('returns the same Owner grant for concurrent exact confirmation requests', async () => {
+    const prepared = await prepareSkills(0);
+    const confirmation = { taskId: prepared.input.taskId, requestId: randomUUID(), expectedTaskRevision: 1,
+      operationId: prepared.proposal.operationId, proposalRevision: prepared.proposal.proposalRevision,
+      recipeHash: prepared.proposal.recipeHash, effectiveHash: prepared.proposal.effectiveHash, controlEpoch: 1 };
+    const proof = intent(prepared.ownerId, confirmation, 'agent-owner:confirm',
+      `/internal/agent-owner/tasks/${prepared.input.taskId}/confirm`);
+
+    const grants = await Promise.all([service.confirm(proof, confirmation), service.confirm(proof, confirmation)]);
+
+    expect(grants.map(grant => grant.replayed).sort()).toEqual([false, true]);
+    expect(new Set(grants.map(grant => `${grant.operationId}:${grant.controlEpoch}:${grant.expiresAt}`)).size).toBe(1);
+    expect(await prisma.agentOwnerCommand.count({ where: { taskId: prepared.input.taskId, state: 'CONFIRMED' } })).toBe(1);
+  }, 20_000);
+
   it('appends a public Skill once through exact confirmation, preserving private content and a native SAVE receipt', async () => {
     const ownerId = owners[7]!;
     const created = await owner.create(ownerId, { commandId: randomUUID(), title: 'Technical append fixture', mode: 'BLANK' });

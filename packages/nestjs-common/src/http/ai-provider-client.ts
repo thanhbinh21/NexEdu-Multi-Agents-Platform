@@ -10,7 +10,8 @@ import {
   type AiRequestReason,
   type AiRequestView,
 } from '@lms/types';
-import { createServiceAuthHeaders, fetchBounded, selectServiceAuthKey, serviceBodyHash } from './service-auth';
+import { childDeadlineAt, createServiceAuthHeaders, fetchBounded, selectServiceAuthKey, serviceBodyHash } from './service-auth';
+import { getDependencyRequestContext } from '../lifecycle/drain';
 
 const MAX_RESPONSE_BYTES = 512 * 1024;
 const PROFILE_TIMEOUT_MS = 5_000;
@@ -71,6 +72,11 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function callerDeadlineAt(deadlineAt: number): number {
+  const parent = getDependencyRequestContext();
+  return parent ? childDeadlineAt(parent.deadlineAt, deadlineAt) : deadlineAt;
+}
+
 export class AiProviderClient {
   constructor(private readonly callerService: 'course-service' | 'learning-service', private readonly audience = 'ai-service') {}
 
@@ -81,7 +87,7 @@ export class AiProviderClient {
     const path = `/internal/ai/capability-profiles/${capability}`;
     const data = await this.fetchData({
       method: 'GET', path, body: null, requestId, purpose: 'ai:capability:profile', capabilityScope: capabilityScopes[capability],
-      sharedScope: 'ai:capability:read', traceId, deadlineAt: Date.now() + PROFILE_TIMEOUT_MS,
+      sharedScope: 'ai:capability:read', traceId, deadlineAt: callerDeadlineAt(Date.now() + PROFILE_TIMEOUT_MS),
     });
     const profile = profileSchema.safeParse(data);
     if (!profile.success || profile.data.capability !== capability) throw new AiProviderClientError('AI_RESPONSE_INVALID');
@@ -93,19 +99,21 @@ export class AiProviderClient {
     if (!parsed.success || parsed.data.inputHash !== this.hashInput(parsed.data.input)) throw new AiProviderClientError('AI_REQUEST_INVALID');
     const capability = parsed.data.purpose;
     const path = `/internal/ai/capabilities/${capability}/requests`;
+    const deadlineAt = callerDeadlineAt(Date.parse(parsed.data.deadlineAt));
+    const submitted = { ...parsed.data, deadlineAt: new Date(deadlineAt).toISOString() };
     let view: AiRequestView;
     try {
       view = await this.readRequest(await this.fetchData({
-        method: 'POST', path, body: parsed.data, requestId: parsed.data.requestId, purpose: 'ai:capability:submit',
+        method: 'POST', path, body: submitted, requestId: parsed.data.requestId, purpose: 'ai:capability:submit',
         capabilityScope: capabilityScopes[capability], sharedScope: 'ai:capability:submit', traceId,
-        deadlineAt: Date.parse(parsed.data.deadlineAt),
+        deadlineAt,
       }), parsed.data.requestId);
     } catch (error) {
       if (!(error instanceof AiProviderClientError) || error.code !== 'AI_TRANSPORT_UNCERTAIN') throw error;
+      if (getDependencyRequestContext()?.signal.aborted) throw new AiProviderClientError('AI_SERVICE_UNAVAILABLE');
       view = await this.getRequest(capability, parsed.data.requestId, traceId);
     }
 
-    const deadlineAt = Date.parse(parsed.data.deadlineAt);
     while (view.status === 'PENDING' || view.status === 'RUNNING') {
       const remainingMs = deadlineAt - Date.now();
       if (remainingMs <= 0) break;
@@ -131,7 +139,7 @@ export class AiProviderClient {
     const path = `/internal/ai/capabilities/${capability}/requests/${encodeURIComponent(requestId)}`;
     const data = await this.fetchData({
       method: 'GET', path, body: null, requestId, purpose: 'ai:capability:get', capabilityScope: capabilityScopes[capability],
-      sharedScope: 'ai:capability:read', traceId, deadlineAt: Date.now() + LOOKUP_TIMEOUT_MS,
+      sharedScope: 'ai:capability:read', traceId, deadlineAt: callerDeadlineAt(Date.now() + LOOKUP_TIMEOUT_MS),
     });
     return this.readRequest(data, requestId);
   }
@@ -149,7 +157,8 @@ export class AiProviderClient {
     const key = selectServiceAuthKey(process.env.SERVICE_CLIENT_AUTH_KEYS, this.callerService, this.audience, input.capabilityScope, input.purpose);
     if (!key || !key.scopes?.includes(input.sharedScope)) throw new AiProviderClientError('AI_AUTH_UNAVAILABLE');
     const headers = {
-      ...createServiceAuthHeaders(key, { method: input.method, path: input.path, body: input.body, requestId: input.requestId, purpose: input.purpose }),
+      ...createServiceAuthHeaders(key, { method: input.method, path: input.path, body: input.body, requestId: input.requestId,
+        purpose: input.purpose, deadlineAtMs: input.deadlineAt }),
       ...safeTraceId(input.traceId),
       ...(input.body === null ? {} : { 'content-type': 'application/json' }),
     };
@@ -157,6 +166,7 @@ export class AiProviderClient {
     try {
       response = await fetchBounded(`${baseUrl()}${input.path}`, {
         method: input.method, headers, body: input.body === null ? null : JSON.stringify(input.body),
+        signal: getDependencyRequestContext()?.signal,
       }, { deadlineAt: input.deadlineAt, maxResponseBytes: MAX_RESPONSE_BYTES });
     } catch {
       throw new AiProviderClientError(input.method === 'POST' ? 'AI_TRANSPORT_UNCERTAIN' : 'AI_SERVICE_UNAVAILABLE');

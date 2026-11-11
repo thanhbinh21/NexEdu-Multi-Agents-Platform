@@ -1,4 +1,4 @@
-import { internalHeaders } from '@lms/nestjs-common';
+import { callDependency, childDeadlineAt, fetchBounded, getDependencyRequestContext, internalHeaders, normalizeDependencyName, resolveDependencyDeadline } from '@lms/nestjs-common';
 import { companionAttachmentViewSchema, type CompanionAttachmentView, type InitCompanionAttachmentRequest, type InitCompanionAttachmentResponse } from '@lms/types';
 import { z } from 'zod';
 import { AgentRuntimeError } from '../../agent-core/agent-runtime.error.js';
@@ -19,8 +19,21 @@ export class CompanionAttachmentClient {
   }
 
   private async json<T>(path: string, method: string, body: unknown, traceId: string): Promise<T> {
-    const response = await fetch(`${mediaUrl()}${path}`, {
-      method, headers: this.headers(traceId), body: JSON.stringify(body), signal: AbortSignal.timeout(8_000),
+    const url = `${mediaUrl()}${path}`;
+    const parent = getDependencyRequestContext();
+    const localDeadlineAt = Date.now() + 8_000;
+    const headers = new Headers(this.headers(traceId));
+    const deadlineAt = resolveDependencyDeadline({
+      serverDeadlineAt: parent ? childDeadlineAt(parent.deadlineAt, localDeadlineAt) : localDeadlineAt,
+      advisoryDeadline: headers.get('x-request-deadline') ?? undefined,
+    });
+    const signal = parent?.signal ?? undefined;
+    const response = await callDependency({
+      dependency: normalizeDependencyName(url), capability: 'internal-json',
+      operation: ['GET', 'HEAD'].includes(method.toUpperCase()) ? 'READ' : 'UNSAFE_WRITE', deadlineAt, signal,
+      execute: (_remainingMs, dependencySignal) => fetchBounded(url, {
+        method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: dependencySignal,
+      }, { deadlineAt, maxResponseBytes: 64 * 1024, dependency: normalizeDependencyName(url), capability: 'internal-json' }),
     });
     const envelope: any = await response.json().catch(() => undefined);
     if (!response.ok || envelope?.success !== true || envelope.code !== response.status) {

@@ -61,7 +61,7 @@ type ValidatedImage = {
 export class CompanionAttachmentService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(CompanionAttachmentService.name);
   private cleanupTimer?: NodeJS.Timeout;
-  private cleanupRunning = false;
+  private cleanupWork?: Promise<void>;
 
   constructor(
     private readonly storageService: StorageService,
@@ -70,17 +70,17 @@ export class CompanionAttachmentService implements OnModuleInit, OnModuleDestroy
 
   onModuleInit(): void {
     this.cleanupTimer = setInterval(() => {
-      if (this.cleanupRunning) return;
-      this.cleanupRunning = true;
-      void this.cleanupExpired().catch(() => {
+      if (this.cleanupWork) return;
+      this.cleanupWork = this.cleanupExpired().then(() => undefined).catch(() => {
         this.logger.warn('Companion attachment cleanup pass failed');
-      }).finally(() => { this.cleanupRunning = false; });
+      }).finally(() => { this.cleanupWork = undefined; });
     }, 60_000);
     this.cleanupTimer.unref();
   }
 
-  onModuleDestroy(): void {
+  async onModuleDestroy(): Promise<void> {
     if (this.cleanupTimer) clearInterval(this.cleanupTimer);
+    await this.cleanupWork;
   }
 
   async allocateAttachment(input: CompanionAttachmentInit): Promise<InitCompanionAttachmentResponse> {

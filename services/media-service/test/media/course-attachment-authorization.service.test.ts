@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { resetDependencyBreakers } from '@lms/nestjs-common';
 import { CourseAttachmentAuthorizationService } from '../../src/media/course-attachment-authorization.service.js';
 
 describe('CourseAttachmentAuthorizationService private media account status', () => {
@@ -9,6 +10,7 @@ describe('CourseAttachmentAuthorizationService private media account status', ()
   const service = new CourseAttachmentAuthorizationService();
 
   beforeEach(() => {
+    resetDependencyBreakers();
     process.env.AUTH_SERVICE_URL = 'http://auth.test';
     process.env.COURSE_SERVICE_URL = 'http://course.test';
     process.env.LEARNING_SERVICE_URL = 'http://learning.test';
@@ -16,6 +18,7 @@ describe('CourseAttachmentAuthorizationService private media account status', ()
   });
 
   afterEach(() => {
+    resetDependencyBreakers();
     vi.unstubAllGlobals();
     if (previousAuthUrl === undefined) delete process.env.AUTH_SERVICE_URL;
     else process.env.AUTH_SERVICE_URL = previousAuthUrl;
@@ -38,7 +41,7 @@ describe('CourseAttachmentAuthorizationService private media account status', ()
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock.mock.calls[0][0]).toBe('http://auth.test/internal/users/owner-1');
-    expect(fetchMock.mock.calls[0][1].headers).toMatchObject({ 'x-internal-call': 'media-service', 'x-trace-id': 'trace-media-1' });
+    expect(Object.fromEntries(new Headers(fetchMock.mock.calls[0][1].headers))).toMatchObject({ 'x-internal-call': 'media-service', 'x-trace-id': 'trace-media-1' });
   });
 
   it('keeps Companion attachments out of generic public and Creator media reads', async () => {
@@ -98,7 +101,7 @@ describe('CourseAttachmentAuthorizationService private media account status', ()
       mediaType: 'VIDEO', accessClass: 'COURSE_CONTENT', traceId: 'trace-media-3',
     })).resolves.toMatchObject({ allowed: false, status: 503 });
 
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it('fails closed when Auth returns another account or an unknown status', async () => {
@@ -173,13 +176,13 @@ describe('CourseAttachmentAuthorizationService private media account status', ()
     expect(fetchMock.mock.calls.filter(([url]) => String(url).includes('/internal/creators/'))).toHaveLength(1);
   });
 
-  it('does not allow a Learner account to use Creator application evidence upload', async () => {
+  it('allows an active Learner to upload evidence for the separate Creator application identity', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
       success: true, code: 200, data: { id: 'learner-1', role: 'LEARNER', status: 'ACTIVE' },
     }), { status: 200 })));
 
     await expect(service.authorizeCreatorApplicationEvidence('learner-1', 'LEARNER', 'trace-learner-evidence'))
-      .resolves.toMatchObject({ allowed: false, status: 403 });
+      .resolves.toEqual({ allowed: true });
   });
 
   it('allows a pending Creator to read only their own application evidence after current account verification', async () => {
@@ -220,7 +223,7 @@ describe('CourseAttachmentAuthorizationService private media account status', ()
     expect(String(fetchMock.mock.calls[0][0])).toBe(
       'http://course.test/internal/course-versions/version-v2/free-preview-proof?selectorType=LESSON&selectorId=lesson-v2',
     );
-    expect(fetchMock.mock.calls[0][1].headers).toMatchObject({
+    expect(Object.fromEntries(new Headers(fetchMock.mock.calls[0][1].headers))).toMatchObject({
       'x-internal-call': 'media-service',
       'x-trace-id': 'trace-free-preview',
       'x-internal-secret': 'test-internal-secret',

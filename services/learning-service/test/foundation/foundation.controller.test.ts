@@ -759,6 +759,7 @@ describe('FoundationController', () => {
       expect(res.statusCode).toBe(503);
       expect(res.body).toMatchObject({ success: false, code: 503, data: null, trace_id: 'trace-foundation' });
       expect(nextHandle).not.toHaveBeenCalled();
+      expect(new Headers(fetchSpy.mock.calls[0][1]?.headers).get('x-trace-id')).toBe('trace-foundation');
     } finally {
       fetchSpy.mockRestore();
     }
@@ -797,8 +798,9 @@ describe('FoundationController', () => {
         expect(nextHandle).not.toHaveBeenCalled();
       }
       expect(fetchSpy).toHaveBeenCalledWith(expect.stringContaining('/internal/users/student-1'), expect.objectContaining({
-        headers: expect.objectContaining({ 'x-trace-id': 'trace-foundation' }),
+        headers: expect.any(Headers),
       }));
+      expect(new Headers(fetchSpy.mock.calls[0][1]?.headers).get('x-trace-id')).toBe('trace-foundation');
     } finally {
       fetchSpy.mockRestore();
     }

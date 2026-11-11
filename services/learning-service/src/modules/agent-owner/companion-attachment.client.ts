@@ -1,3 +1,4 @@
+import { fetchWithTimeout } from '../../infrastructure/clients/http.js';
 import { internalHeaders } from '@lms/nestjs-common';
 import { companionAttachmentViewSchema, type CompanionAttachmentView, type InitCompanionAttachmentRequest, type InitCompanionAttachmentResponse } from '@lms/types';
 import { z } from 'zod';
@@ -19,7 +20,7 @@ export class CompanionAttachmentClient {
   }
 
   private async json<T>(path: string, method: string, body: unknown, traceId: string): Promise<T> {
-    const response = await fetch(`${mediaUrl()}${path}`, {
+    const response = await fetchWithTimeout(`${mediaUrl()}${path}`, {
       method, headers: this.headers(traceId), body: JSON.stringify(body), signal: AbortSignal.timeout(8_000),
     });
     const envelope: any = await response.json().catch(() => undefined);

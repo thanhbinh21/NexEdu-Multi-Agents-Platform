@@ -27,4 +27,4 @@ ARG SERVICE_FILTER
 ENV SERVICE_FILTER="${SERVICE_FILTER}"
 ENV NODE_ENV=production
 
-CMD ["sh", "-c", "pnpm --filter \"$SERVICE_FILTER\" start"]
+CMD ["sh", "-c", "case \"$SERVICE_FILTER\" in web-client) cd /app/apps/web-client && exec node node_modules/next/dist/bin/next start ;; @lms/*) cd \"/app/services/${SERVICE_FILTER#@lms/}\" && exec node --import /app/packages/logger/dist/telemetry.js dist/main.js ;; *) exit 64 ;; esac"]

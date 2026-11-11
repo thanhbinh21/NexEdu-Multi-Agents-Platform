@@ -65,8 +65,15 @@ describe('development startup process ownership', () => {
     const prepare = fs.readFileSync(path.resolve(import.meta.dirname, '../../scripts/prepare-dev.mjs'), 'utf8');
     expect(servicePorts).toContain(3007);
     expect(source).toContain("'@lms/ai-service'");
-    expect(source).toContain('ownerCommandEnvironment(owner, serviceEnv)');
+    expect(source).toContain('ownerCommandEnvironment(owner, {');
     expect(prepare).toContain('3007');
+  });
+
+  it('can supervise the existing development stack without AI for outage verification', () => {
+    const source = fs.readFileSync(path.resolve(import.meta.dirname, '../../scripts/dev-services.mjs'), 'utf8');
+    expect(source).toContain("const withoutAi = cliArgs.has('--without-ai');");
+    expect(source).toContain("const selectedServices = withoutAi ? services.filter(filter => filter !== '@lms/ai-service') : services;");
+    expect(source).toContain('selectedServices.slice(0, concurrency())');
   });
 
   it('prepares an existing development installation without automatically seeding or resetting data', () => {
@@ -77,16 +84,16 @@ describe('development startup process ownership', () => {
   });
 
   it('starts and stops only the required development containers without orphan removal', () => {
-    expect(packageManifest.scripts['docker:up']).toContain('docker compose up -d --wait course-db kafka kong');
+    expect(packageManifest.scripts['docker:up']).toContain('docker compose -p nexedu up -d --wait catalog-postgres kafka kong');
     expect(packageManifest.scripts['docker:up']).not.toContain('--remove-orphans');
-    expect(packageManifest.scripts['docker:down']).toContain('docker compose stop course-db kafka kong');
+    expect(packageManifest.scripts['docker:down']).toContain('docker compose -p nexedu stop catalog-postgres kafka kong');
     expect(packageManifest.scripts['docker:down']).not.toContain('down --remove-orphans');
   });
 
   it('checks configured targets, starts owned infrastructure, then verifies connectivity', () => {
     const source = fs.readFileSync(path.resolve(import.meta.dirname, '../../scripts/dev-services.mjs'), 'utf8');
     const configured = source.indexOf("run(process.execPath, ['scripts/assert-development-env.mjs']);");
-    const infrastructure = source.indexOf("run(pnpm, ['docker:up'])");
+    const infrastructure = source.indexOf("run(pnpm, [withObservability ? 'docker:up:observability' : 'docker:up']);");
     const connected = source.indexOf("run(process.execPath, ['scripts/assert-development-env.mjs', '--connect']);");
 
     expect(configured).toBeGreaterThanOrEqual(0);

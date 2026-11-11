@@ -97,6 +97,8 @@ describe('InternalGuard', () => {
   const prevSecret = process.env.INTERNAL_SERVICE_SECRET;
   const prevScopedToken = process.env.INTERNAL_REQUIRE_SCOPED_TOKEN;
   const prevScopes = process.env.INTERNAL_SERVICE_SCOPES;
+  const prevCallers = process.env.INTERNAL_SERVICE_CALLERS;
+  const prevCallerSecrets = process.env.INTERNAL_SERVICE_CALLER_SECRETS;
 
   afterEach(() => {
     if (prevSecret === undefined) delete process.env.INTERNAL_SERVICE_SECRET;
@@ -105,6 +107,10 @@ describe('InternalGuard', () => {
     else process.env.INTERNAL_REQUIRE_SCOPED_TOKEN = prevScopedToken;
     if (prevScopes === undefined) delete process.env.INTERNAL_SERVICE_SCOPES;
     else process.env.INTERNAL_SERVICE_SCOPES = prevScopes;
+    if (prevCallers === undefined) delete process.env.INTERNAL_SERVICE_CALLERS;
+    else process.env.INTERNAL_SERVICE_CALLERS = prevCallers;
+    if (prevCallerSecrets === undefined) delete process.env.INTERNAL_SERVICE_CALLER_SECRETS;
+    else process.env.INTERNAL_SERVICE_CALLER_SECRETS = prevCallerSecrets;
   });
 
   it('accepts a matching scoped caller token', () => {
@@ -142,6 +148,8 @@ describe('InternalGuard', () => {
     ['learning-service', 'media:companion-attachment:manage'],
     ['learning-service', 'ai:operator:use'],
     ['learning-service', 'ai:companion:use'],
+    ['learning-service', 'learning:ops-metrics:read'],
+    ['payment-service', 'payment:ops-metrics:read'],
     ['course-service', 'ai:transcription:generate'],
     ['learning-service', 'course:creator-path:manifest:read'],
     ['payment-service', 'course:creator-path:manifest:read'],
@@ -265,6 +273,72 @@ describe('InternalGuard', () => {
       expect(body.code).toBe(403);
       expect(body.trace_id).toBe('trace-403');
     }
+  });
+
+  it('allows AI Auth actor proof without dropping existing AI scopes', () => {
+    process.env.INTERNAL_SERVICE_SECRET = 'shared-secret';
+    process.env.INTERNAL_SERVICE_CALLERS = 'ai-service';
+    process.env.INTERNAL_SERVICE_CALLER_SECRETS = JSON.stringify({});
+    process.env.INTERNAL_REQUIRE_SCOPED_TOKEN = 'true';
+    delete process.env.INTERNAL_SERVICE_SCOPES;
+
+    const actorProofGuard = new InternalGuard({ getAllAndOverride: () => ['auth:admin-actor:verify'] } as any);
+    const aiService = createHttpContext({
+      'x-internal-secret': 'shared-secret',
+      'x-internal-call': 'ai-service',
+      'x-internal-token': createInternalToken('ai-service', 'shared-secret'),
+    });
+    expect(actorProofGuard.canActivate(aiService.context)).toBe(true);
+    expect(aiService.req.internalScopes).toContain('auth:admin-actor:verify');
+    expect(aiService.req.internalScopes).toContain('agent-owner:admit');
+  });
+
+  it('gives the replay operator only its scope and requires its dedicated secret', () => {
+    process.env.INTERNAL_SERVICE_SECRET = 'shared-secret';
+    process.env.INTERNAL_SERVICE_CALLERS = 'ai-replay-operator';
+    process.env.INTERNAL_SERVICE_CALLER_SECRETS = JSON.stringify({ 'ai-replay-operator': 'operator-secret' });
+    delete process.env.INTERNAL_SERVICE_SCOPES;
+    const replayReflector = { getAllAndOverride: () => ['ai:jobs:replay'] } as any;
+    const replayGuard = new InternalGuard(replayReflector);
+    const allowed = createHttpContext({
+      'x-internal-secret': 'operator-secret',
+      'x-internal-call': 'ai-replay-operator',
+      'x-internal-token': createInternalToken('ai-replay-operator', 'operator-secret'),
+    });
+
+    expect(replayGuard.canActivate(allowed.context)).toBe(true);
+    expect(allowed.req.internalScopes).toEqual(['ai:jobs:replay']);
+
+    const spoofed = createHttpContext({
+      'x-internal-secret': 'shared-secret',
+      'x-internal-call': 'ai-replay-operator',
+      'x-internal-token': createInternalToken('ai-replay-operator', 'shared-secret'),
+    });
+    expect(() => replayGuard.canActivate(spoofed.context)).toThrow();
+
+    const actorProofGuard = new InternalGuard({ getAllAndOverride: () => ['auth:admin-actor:verify'] } as any);
+    expect(() => actorProofGuard.canActivate(allowed.context)).toThrow('internal scope is not allowed');
+
+    delete process.env.INTERNAL_SERVICE_CALLERS;
+    const notAllowlisted = createHttpContext({
+      'x-internal-secret': 'operator-secret',
+      'x-internal-call': 'ai-replay-operator',
+      'x-internal-token': createInternalToken('ai-replay-operator', 'operator-secret'),
+    });
+    expect(() => replayGuard.canActivate(notAllowlisted.context)).toThrow('invalid scoped internal caller');
+  });
+
+  it('fails closed for a mapped caller when its secret map is invalid', () => {
+    process.env.INTERNAL_SERVICE_SECRET = 'shared-secret';
+    process.env.INTERNAL_SERVICE_CALLERS = 'ai-replay-operator';
+    process.env.INTERNAL_SERVICE_CALLER_SECRETS = '{invalid';
+    const replayGuard = new InternalGuard({ getAllAndOverride: () => ['ai:jobs:replay'] } as any);
+    const { context } = createHttpContext({
+      'x-internal-secret': 'shared-secret',
+      'x-internal-call': 'ai-replay-operator',
+      'x-internal-token': createInternalToken('ai-replay-operator', 'shared-secret'),
+    });
+    expect(() => replayGuard.canActivate(context)).toThrow();
   });
 });
 

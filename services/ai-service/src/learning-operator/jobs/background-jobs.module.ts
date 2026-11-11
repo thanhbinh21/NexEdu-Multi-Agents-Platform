@@ -1,0 +1,46 @@
+import { Module } from '@nestjs/common';
+import { InternalGuard, ServiceTokenGuard } from '@lms/nestjs-common';
+import { PrismaModule } from '../../infrastructure/prisma/prisma.module.js';
+import { PrismaService } from '../../infrastructure/prisma/prisma.service.js';
+import { CapabilitiesModule } from '../../capabilities/capabilities.module.js';
+import { AiCapabilityService } from '../../capabilities/ai-capability.service.js';
+import { IntegrationsModule } from '../../integrations/integrations.module.js';
+import { AdminActorClient } from '../../integrations/auth/admin-actor.client.js';
+import { OperatorModule } from '../operator.module.js';
+import { OperatorTaskService } from '../operator-task.service.js';
+import { CompanionModule } from '../../learning-companion/companion.module.js';
+import { CompanionService } from '../../learning-companion/companion.service.js';
+import { BackgroundJobsController } from './background-jobs.controller.js';
+import { BackgroundJobRecoveryService } from './background-job-recovery.service.js';
+import { BackgroundJobDispatcherService } from './background-job-dispatcher.service.js';
+import { BackgroundJobWorkerService } from './background-job-worker.service.js';
+import { OperatorRunnerService } from '../operator-runner.service.js';
+import { resolveAiProcessRole } from '../../process-role.js';
+
+@Module({
+  imports: [PrismaModule, CapabilitiesModule, IntegrationsModule, OperatorModule, CompanionModule],
+  controllers: [BackgroundJobsController],
+  providers: [ServiceTokenGuard, InternalGuard,
+    {
+      provide: BackgroundJobRecoveryService,
+      inject: [PrismaService, AdminActorClient, AiCapabilityService, OperatorTaskService, CompanionService],
+      useFactory: (prisma: PrismaService, auth: AdminActorClient, capabilities: AiCapabilityService,
+        tasks: OperatorTaskService, companion: CompanionService) =>
+        new BackgroundJobRecoveryService(prisma, auth, capabilities, tasks, companion),
+    },
+    {
+      provide: BackgroundJobDispatcherService,
+      inject: [PrismaService, BackgroundJobRecoveryService],
+      useFactory: (prisma: PrismaService, recovery: BackgroundJobRecoveryService) =>
+        new BackgroundJobDispatcherService(prisma, undefined, undefined, resolveAiProcessRole(), recovery),
+    },
+    {
+      provide: BackgroundJobWorkerService,
+      inject: [PrismaService, OperatorTaskService, CompanionService, OperatorRunnerService, BackgroundJobRecoveryService],
+      useFactory: (prisma: PrismaService, tasks: OperatorTaskService, companion: CompanionService,
+        runner: OperatorRunnerService, recovery: BackgroundJobRecoveryService) =>
+        new BackgroundJobWorkerService(prisma, tasks, companion, runner, undefined, recovery, resolveAiProcessRole()),
+    },
+  ],
+})
+export class BackgroundJobsModule {}

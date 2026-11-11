@@ -9,7 +9,7 @@ const audit = vi.hoisted(() => ({ writeAuditLog: vi.fn() }));
 
 vi.mock('../../src/lib/audit.js', () => audit);
 
-const { createInstructorEarning, createInstructorEarningForCompletedOrder, releaseMatureInstructorEarnings } = await import('../../src/lib/earnings-service.js');
+const { createInstructorEarning, createInstructorEarningForCompletedOrder, releaseMatureInstructorEarnings, startEarningReleaseWorker, stopEarningReleaseWorker } = await import('../../src/lib/earnings-service.js');
 
 function setup(orderOverrides: Record<string, unknown> = {}, existingEarning: unknown = null) {
   const tx = {
@@ -148,5 +148,20 @@ describe('createInstructorEarning', () => {
     await expect(releaseMatureInstructorEarnings(database as never, new Date('2026-01-09T00:00:00.000Z'))).resolves.toBe(0);
     expect(tx.$queryRaw).toHaveBeenCalledOnce();
     expect(tx.instructorEarning.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('leaves unclaimed held earnings for the next worker when shutdown begins during its query', async () => {
+    let release!: (rows: unknown[]) => void;
+    let entered!: () => void;
+    const started = new Promise<void>(resolve => { entered = resolve; });
+    database.instructorEarning.findMany.mockImplementation(() => { entered(); return new Promise(resolve => { release = resolve; }); });
+    database.order.findMany.mockResolvedValue([{ id: 'order-1' }]);
+    database.$transaction.mockResolvedValue(0);
+    startEarningReleaseWorker(database as never);
+    await started;
+    const stopping = stopEarningReleaseWorker();
+    release([{ id: 'earning-1', orderId: 'order-1' }]);
+    await stopping;
+    expect(database.$transaction).not.toHaveBeenCalled();
   });
 });

@@ -57,7 +57,7 @@ export async function createInstructorEarningForCompletedOrder(
   return created;
 }
 
-export async function releaseMatureInstructorEarnings(prisma: PrismaService, now = new Date()): Promise<number> {
+export async function releaseMatureInstructorEarnings(prisma: PrismaService, now = new Date(), signal?: AbortSignal): Promise<number> {
   const candidates = await prisma.instructorEarning.findMany({
     where: { status: 'HELD', availableAt: { lte: now } },
     select: { id: true, orderId: true, instructorId: true, courseId: true, creatorPathId: true, netAmount: true },
@@ -72,6 +72,7 @@ export async function releaseMatureInstructorEarnings(prisma: PrismaService, now
   const completedOrderIds = new Set(completedOrders.map((order) => order.id));
   let released = 0;
   for (const earning of candidates) {
+    if (signal?.aborted) break;
     if (!completedOrderIds.has(earning.orderId)) continue;
     const changed = await prisma.$transaction(async (tx) => {
       await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM "orders" WHERE id = ${earning.orderId} FOR UPDATE`;
@@ -103,12 +104,14 @@ export async function releaseMatureInstructorEarnings(prisma: PrismaService, now
 
 let releaseTimer: NodeJS.Timeout | null = null;
 let releasePromise: Promise<void> | null = null;
+let releaseControl: AbortController | undefined;
 
 export function startEarningReleaseWorker(prisma: PrismaService): void {
   if (releaseTimer || process.env.EARNING_RELEASE_WORKER_ENABLED === 'false') return;
+  releaseControl = new AbortController();
   const tick = () => {
     if (releasePromise) return;
-    const active = releaseMatureInstructorEarnings(prisma).then(() => undefined).catch(() => {
+    const active = releaseMatureInstructorEarnings(prisma, new Date(), releaseControl?.signal).then(() => undefined).catch(() => {
       // Keep diagnostics stable; raw persistence errors may contain query details.
       console.error(JSON.stringify({ event: 'payment.earning_release_failed', code: 'EARNING_RELEASE_FAILED' }));
     }).finally(() => {
@@ -121,6 +124,7 @@ export function startEarningReleaseWorker(prisma: PrismaService): void {
 }
 
 export async function stopEarningReleaseWorker(): Promise<void> {
+  releaseControl?.abort();
   if (releaseTimer) {
     clearInterval(releaseTimer);
     releaseTimer = null;

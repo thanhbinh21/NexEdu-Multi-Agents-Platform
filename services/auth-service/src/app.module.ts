@@ -9,10 +9,10 @@ import { InternalModule } from './internal/internal.module';
 import { InstructorRequestModule } from './instructor-request/instructor-request.module';
 import { SupportModule } from './support/support.module';
 import { CleanupModule } from './cleanup/cleanup.module';
-import { LoggingMiddleware } from '@lms/nestjs-common';
+import { DrainModule, LoggingMiddleware } from '@lms/nestjs-common';
 
 @Module({
-  imports: [
+  imports: [DrainModule,
     ConfigModule.forRoot({ isGlobal: true }),
     ScheduleModule.forRoot(),
     PrismaModule,

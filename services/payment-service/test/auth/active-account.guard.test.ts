@@ -54,12 +54,10 @@ describe('Payment ActiveAccountGuard', () => {
     expect(fetchMock).toHaveBeenCalledWith(
       'http://auth.test/internal/users/creator-1',
       expect.objectContaining({
-        headers: expect.objectContaining({
-          'x-internal-call': 'payment-service',
-          'x-trace-id': 'trace-active-account',
-        }),
+        headers: expect.any(Headers),
       }),
     );
+    expect(Object.fromEntries(new Headers(fetchMock.mock.calls[0][1].headers))).toMatchObject({ 'x-internal-call': 'payment-service', 'x-trace-id': 'trace-active-account' });
   });
 
   it.each(['SUSPENDED', 'BANNED'])('denies a current %s account', async (status) => {

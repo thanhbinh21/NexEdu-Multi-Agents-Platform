@@ -111,16 +111,41 @@ export const AI_POLICY = {
   },
 } as const;
 
-const runtimeKeys = new Set([
-  'NEXEDU_OPERATOR_ENABLED', 'NEXEDU_OPERATOR_ALLOW_APPLY',
+const runtimeOperatorKeys = new Set([
+  'NEXEDU_OPERATOR_ENABLED',
+  'NEXEDU_OPERATOR_ALLOW_APPLY',
   'NEXEDU_OPERATOR_APPROVED_POLICY',
+  'NEXEDU_OPERATOR_PROVIDER_OPERATION_APPROVED',
+  'NEXEDU_OPERATOR_ALLOWED_ACTORS',
+]);
+
+const retiredCompanionKeys = new Set([
+  'NEXEDU_COMPANION_POLICY_APPROVED',
+  'NEXEDU_COMPANION_BUDGET_APPROVED',
+  'NEXEDU_COMPANION_RETENTION_APPROVED',
+  'NEXEDU_COMPANION_PAYLOAD_RETENTION_DAYS',
+  'NEXEDU_COMPANION_METADATA_RETENTION_DAYS',
+  'NEXEDU_COMPANION_POLICY_VERSION',
+  'NEXEDU_COMPANION_TERMS_VERSION',
+  'NEXEDU_COMPANION_TURNS_PER_ACTOR_DAY',
+  'NEXEDU_COMPANION_TURNS_PER_PROFILE_DAY',
+  'NEXEDU_COMPANION_GEMINI_MODEL',
 ]);
 type Env = Record<string, string | undefined>;
 
 export function invalidAiEnvironmentKeys(env: Env): string[] {
-  const invalid = Object.keys(env).filter(key => env[key] !== undefined
-    && /^NEXEDU_OPERATOR_/.test(key) && !runtimeKeys.has(key));
-  for (const key of runtimeKeys) {
+  const invalid: string[] = [];
+  for (const key of Object.keys(env)) {
+    if (env[key] === undefined) continue;
+    if (/^NEXEDU_OPERATOR_/.test(key) && !runtimeOperatorKeys.has(key)) {
+      invalid.push(key);
+    }
+    if (retiredCompanionKeys.has(key)) {
+      invalid.push(key);
+    }
+  }
+
+  for (const key of runtimeOperatorKeys) {
     const value = env[key]?.trim();
     if (value && /(?:_ENABLED|_APPROVED|_ALLOW_APPLY)$/.test(key) && !['true', 'false'].includes(value)) invalid.push(key);
   }
@@ -128,6 +153,12 @@ export function invalidAiEnvironmentKeys(env: Env): string[] {
   if (operatorApproval && ![AI_POLICY.operator.approvalVersion, AI_POLICY.operator.publicGoalCatalog.approvalVersion]
     .some(approval => approval === operatorApproval)) {
     invalid.push('NEXEDU_OPERATOR_APPROVED_POLICY');
+  }
+  if (env.COMPANION_APPROVED_SOURCE_USE_BASES !== undefined) {
+    try {
+      const bases: unknown = JSON.parse(env.COMPANION_APPROVED_SOURCE_USE_BASES);
+      if (!Array.isArray(bases) || bases.length) invalid.push('COMPANION_APPROVED_SOURCE_USE_BASES');
+    } catch { invalid.push('COMPANION_APPROVED_SOURCE_USE_BASES'); }
   }
   return [...new Set(invalid)].sort();
 }

@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const database = vi.hoisted(() => ({
+  recordPublishFailure: vi.fn(),
+  refreshOutboxMetrics: vi.fn(),
   outboxEvent: {
     updateMany: vi.fn(),
     findMany: vi.fn(),
@@ -11,6 +13,8 @@ const database = vi.hoisted(() => ({
 vi.mock('@lms/logger', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
+vi.mock('@lms/nestjs-common', () => ({ recordOwnerOutboxPublishFailure: database.recordPublishFailure }));
+vi.mock('../../src/observability/outbox-metrics.js', () => ({ refreshPaymentOutboxMetrics: database.refreshOutboxMetrics }));
 vi.mock('@lms/kafka-client', async (importOriginal) => ({
   ...await importOriginal<typeof import('@lms/kafka-client')>(),
   createProducer: vi.fn(),
@@ -189,6 +193,8 @@ describe('payment completed outbox dedupe', () => {
 
     await startPaymentOutboxWorker(database as never);
     await stopPaymentOutboxWorker();
+    expect(database.recordPublishFailure).toHaveBeenCalledOnce();
+    expect(database.refreshOutboxMetrics).toHaveBeenCalledOnce();
 
     expect(database.outboxEvent.update).toHaveBeenNthCalledWith(1, {
       where: { id: eventId },

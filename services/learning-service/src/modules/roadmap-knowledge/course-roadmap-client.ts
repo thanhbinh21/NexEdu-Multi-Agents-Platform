@@ -1,5 +1,6 @@
+import { fetchWithTimeout } from '../../infrastructure/clients/http.js';
 import { ServiceUnavailableException } from '@nestjs/common';
-import { internalHeaders } from '@lms/nestjs-common';
+import { callDependency, fetchBounded, internalHeaders, normalizeDependencyName } from '@lms/nestjs-common';
 import { publicRoadmapDataset, validateRoadmapDataset } from '@lms/types';
 import type { RoadmapCatalogSnapshot, RoadmapItemView } from '@lms/types';
 
@@ -55,7 +56,15 @@ export async function getRoadmapCatalogSnapshot(signal?: AbortSignal): Promise<R
     current.promise = (async () => {
       try {
         const url = new URL(`${COURSE_SERVICE_URL}/internal/roadmaps/snapshot`);
-        const response = await fetch(url, { signal: fetchSignal(controller.signal, 8_000), headers: internalHeaders('learning-service') });
+        const dependency = normalizeDependencyName(url);
+        // Shared subscribers own cancellation together; one HTTP caller cannot abort another's snapshot.
+        const deadlineAt = Date.now() + 5_000;
+        const response = await callDependency({
+          dependency, capability: 'roadmap-snapshot', operation: 'READ', deadlineAt, signal: controller.signal,
+          execute: (_remainingMs, signal) => fetchBounded(url, { signal, headers: internalHeaders('learning-service') }, {
+            deadlineAt, maxResponseBytes: 8 * 1024 * 1024, dependency, capability: 'roadmap-snapshot',
+          }),
+        });
         const envelope: unknown = await response.json();
         if (!response.ok || !record(envelope) || envelope.success !== true || envelope.code !== response.status || !record(envelope.data)
           || !record(envelope.data.dataset)
@@ -81,7 +90,7 @@ export async function getPublicRoadmapCatalog(signal?: AbortSignal): Promise<Roa
 export async function getPublicRoadmapItem(itemId: string, signal?: AbortSignal): Promise<RoadmapItemView | null> {
   const url = new URL(`${COURSE_SERVICE_URL}/api/public/roadmap-items/${encodeURIComponent(itemId)}`);
   try {
-    const response = await fetch(url, { signal: fetchSignal(signal, 8_000) });
+    const response = await fetchWithTimeout(url, { signal: fetchSignal(signal, 8_000) });
     if (response.status === 404) return null;
     const envelope: unknown = await response.json();
     if (!response.ok || !record(envelope) || envelope.success !== true || envelope.code !== response.status || !record(envelope.data)) throw new Error('Invalid Course Item response');

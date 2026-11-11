@@ -20,6 +20,24 @@ vi.mock('@lms/kafka-client', async (importOriginal) => {
 vi.mock('@lms/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 
 describe('Course Service Kafka Consumer DLQ & Event Handling (IMP-030)', () => {
+  it('pauses fetches and drains active handlers without closing producer resources early', async () => {
+    vi.resetModules(); vi.clearAllMocks();
+    let finish!: () => void;
+    const consumer = { pause: vi.fn(), stop: vi.fn(() => new Promise<void>((resolve) => { finish = resolve; })), disconnect: vi.fn() };
+    const producer = { disconnect: vi.fn() };
+    kafkaMocks.createConsumer.mockResolvedValue(consumer); kafkaMocks.createProducer.mockResolvedValue(producer);
+    kafkaMocks.consumeTopicRoutes.mockResolvedValue(undefined);
+    const worker = await import('../../src/lib/kafka-consumer.js');
+    await worker.startKafkaConsumers({} as never);
+    worker.stopAcceptingKafkaWork();
+    expect(consumer.pause.mock.calls[0][0]).toHaveLength(5);
+    let done = false;
+    const draining = worker.drainKafkaConsumers().then(() => { done = true; });
+    await vi.waitFor(() => expect(consumer.stop).toHaveBeenCalled());
+    expect(done).toBe(false); expect(producer.disconnect).not.toHaveBeenCalled();
+    finish(); await draining;
+    expect(consumer.disconnect).not.toHaveBeenCalled();
+  });
   it('should validate valid learning.enrollment.created event data', () => {
     const validData = {
       order_id: 'order-123',
