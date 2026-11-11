@@ -5,15 +5,20 @@ import express from 'express';
 import helmet from 'helmet';
 import { HttpAdapterHost, NestFactory } from '@nestjs/core';
 import { logger } from '@lms/logger';
+import { shutdownTelemetry } from '@lms/logger/telemetry';
+import { createDrainMiddleware, DrainInterceptor, DrainTracker } from '@lms/nestjs-common';
 import { validateCourseServiceEnv } from '@lms/env-validator';
 import { initCache, closeCache } from '@lms/cache';
-import { startKafkaConsumers, stopKafkaConsumers } from './lib/kafka-consumer.js';
+import { drainKafkaConsumers, startKafkaConsumers, stopAcceptingKafkaWork, stopKafkaConsumers } from './lib/kafka-consumer.js';
 import { isCourseEmbeddedWorkersEnabled } from './lib/process-mode.js';
 import { startCourseNotificationOutboxWorker, stopCourseNotificationOutboxWorker } from './infrastructure/messaging/notification-outbox/notification-outbox.js';
 import { AppModule } from './app.module.js';
 import { CourseExceptionFilter } from './common/filters/course-exception.filter.js';
 import { ResponseStatusInterceptor } from './common/http.js';
 import { PrismaService } from './infrastructure/database/prisma.service.js';
+import { TranscriptionWorker } from './modules/transcription/transcription.worker.js';
+import { TechnologyIngestionService } from './modules/technology/technology-ingestion.service.js';
+import { TechnologyRetentionService } from './modules/technology/technology-retention.service.js';
 
 validateCourseServiceEnv();
 
@@ -70,7 +75,12 @@ function startEmbeddedBackgroundServices(prisma: PrismaService): () => void {
 async function bootstrap(): Promise<void> {
   const app = await NestFactory.create(AppModule, { logger: false, bodyParser: false });
   const prisma = app.get(PrismaService);
+  const drain = app.get(DrainTracker);
+  const transcription = app.get(TranscriptionWorker);
+  const ingestion = app.get(TechnologyIngestionService);
+  const retention = app.get(TechnologyRetentionService);
 
+  app.use(createDrainMiddleware(drain));
   // Roadmap teaching bodies are bounded to 8 MB by the catalog validator; apply that finite limit only to draft replacement.
   app.use('/api/admin/roadmaps/draft', express.json({ limit: '8mb' }));
   // Other Source-backed Foundation drafts keep the existing service-wide bound.
@@ -79,7 +89,7 @@ async function bootstrap(): Promise<void> {
   app.use(helmet());
   app.enableCors({ origin: process.env.CORS_ORIGIN || 'http://localhost:3000', credentials: true });
   app.useGlobalFilters(new CourseExceptionFilter(app.get(HttpAdapterHost)));
-  app.useGlobalInterceptors(new ResponseStatusInterceptor(app.get(HttpAdapterHost)));
+  app.useGlobalInterceptors(app.get(DrainInterceptor), new ResponseStatusInterceptor(app.get(HttpAdapterHost)));
 
   // Cache is part of HTTP read path (course discovery), not a Kafka worker.
   if (process.env.CACHE_REDIS_URL) {
@@ -102,15 +112,27 @@ async function bootstrap(): Promise<void> {
     if (shutdownPromise) return shutdownPromise;
     shutdownPromise = (async () => {
       logger.info({ signal }, 'Catalog service is shutting down');
-      const forceExitTimer = setTimeout(() => process.exit(1), 10_000);
+      const forceExitTimer = setTimeout(() => process.exit(1), 25_000);
       const failedSteps: string[] = [];
 
+      await drain.beginDrain();
       stopEmbeddedBackgroundServices();
+      transcription.stopAcceptingWork();
+      stopAcceptingKafkaWork();
       try {
-        await stopCourseNotificationOutboxWorker();
+        const workers = drain.track(Promise.all([
+          stopCourseNotificationOutboxWorker(), drainKafkaConsumers(), transcription.drain(),
+          ingestion.onModuleDestroy(), retention.onModuleDestroy(),
+        ]));
+        if (!await drain.waitForDrain(20_000)) throw new Error('CATALOG_DRAIN_TIMEOUT');
+        await workers;
       } catch {
-        failedSteps.push('OUTBOX_DRAIN_FAILED');
+        logger.error({ errorCode: 'CATALOG_DRAIN_FAILED', traceId: randomUUID() }, 'Catalog work could not drain safely');
+        clearTimeout(forceExitTimer);
+        process.exit(1);
+        return;
       }
+      await shutdownTelemetry();
       try {
         await stopKafkaConsumers();
       } catch {

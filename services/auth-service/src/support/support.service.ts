@@ -1,3 +1,4 @@
+import { fetchWithTimeout } from '../lib/http';
 import { Injectable, HttpException, HttpStatus } from '@nestjs/common';
 import type { ApiResponse } from '@lms/types';
 import { logger } from '@lms/logger';
@@ -93,7 +94,7 @@ export class SupportService {
       const params = new URLSearchParams({ userId: input.userId });
       let response: Response;
       try {
-        response = await fetch(`${baseUrl}/internal/orders/${encodeURIComponent(input.orderId)}/support-evidence?${params.toString()}`, {
+        response = await fetchWithTimeout(`${baseUrl}/internal/orders/${encodeURIComponent(input.orderId)}/support-evidence?${params.toString()}`, {
           headers: internalHeaders('auth-service', input.traceId),
           signal: AbortSignal.timeout(8000),
         });
@@ -115,7 +116,7 @@ export class SupportService {
     const params = new URLSearchParams({ userId: input.userId, courseId: input.courseId! });
     let response: Response;
     try {
-      response = await fetch(`${baseUrl}/internal/enrollment/check?${params.toString()}`, {
+      response = await fetchWithTimeout(`${baseUrl}/internal/enrollment/check?${params.toString()}`, {
         headers: internalHeaders('auth-service', input.traceId),
         signal: AbortSignal.timeout(8000),
       });

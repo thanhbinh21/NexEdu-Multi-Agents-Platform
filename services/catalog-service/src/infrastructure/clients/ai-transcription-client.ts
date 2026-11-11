@@ -36,7 +36,7 @@ export async function getAiTranscriptionProfile(traceId?: string): Promise<AiTra
   try {
     const response = await fetchWithTimeout(`${AI_SERVICE_URL}/internal/ai/transcriptions/profile`, {
       method: 'GET', headers: internalHeaders('course-service', traceId),
-    }, 5_000);
+    }, 5_000, { dependency: 'ai', capability: 'transcription-profile', operation: 'READ' });
     const envelope = await response.json() as { success?: unknown; code?: unknown; data?: unknown };
     if (!response.ok || envelope.success !== true || envelope.code !== response.status || !isProfile(envelope.data)) return null;
     return envelope.data;
@@ -52,15 +52,19 @@ export async function requestAiTranscription(input: {
   language: 'vi' | 'en' | 'auto';
   expectedModel: string;
   traceId?: string;
+  signal?: AbortSignal;
+  deadlineAt?: number;
 }): Promise<{ provider: 'gemini'; model: string; fullText: string; segments: Array<{ start: number; end: number; text: string }> }> {
   let response: Response;
   try {
     response = await fetchWithTimeout(`${AI_SERVICE_URL}/internal/ai/transcriptions/generate`, {
       method: 'POST',
+      signal: input.signal,
       headers: { ...internalHeaders('course-service', input.traceId), 'Content-Type': 'application/json' },
       body: JSON.stringify({ requestId: input.requestId, audioBase64: input.audio.toString('base64'),
         duration: input.duration, language: input.language, expectedModel: input.expectedModel }),
-    }, 600_000);
+    }, Math.min(600_000, (input.deadlineAt ?? Date.now() + 600_000) - Date.now()),
+    { dependency: 'ai', capability: 'transcription-generate', operation: 'UNSAFE_WRITE', maxRequestBytes: 36 * 1024 * 1024 });
   } catch {
     throw new AiTranscriptionClientError();
   }
@@ -87,7 +91,7 @@ export async function deleteAiTranscriptionProviderFile(name: string, traceId?: 
     const response = await fetchWithTimeout(`${AI_SERVICE_URL}/internal/ai/transcriptions/provider-files/delete`, {
       method: 'POST', headers: { ...internalHeaders('course-service', traceId), 'Content-Type': 'application/json' },
       body: JSON.stringify({ name }),
-    }, 15_000);
+    }, 15_000, { dependency: 'ai', capability: 'transcription-file-delete', operation: 'UNSAFE_WRITE' });
     const envelope = await response.json() as { success?: unknown; code?: unknown; data?: { deleted?: unknown } };
     return response.ok && envelope.success === true && envelope.code === response.status && envelope.data?.deleted === true;
   } catch {

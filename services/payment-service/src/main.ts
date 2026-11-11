@@ -1,9 +1,10 @@
+import { createDrainMiddleware, DrainInterceptor, DrainTracker } from '@lms/nestjs-common';
 import './lib/load-env.js';
 import 'reflect-metadata';
 import express from 'express';
 import helmet from 'helmet';
 import { NestFactory } from '@nestjs/core';
-import { logger } from '@lms/logger';
+import { logger, shutdownTelemetry } from '@lms/logger';
 import { validatePaymentServiceEnv } from '@lms/env-validator';
 import { loadSePayConfig } from './lib/sepay.js';
 import { startPaymentOutboxWorker, stopPaymentOutboxWorker } from './lib/outbox.js';
@@ -29,6 +30,9 @@ async function bootstrap(): Promise<void> {
   // parser so signature verification is never performed over re-serialized JSON.
   const app = await NestFactory.create(AppModule, { logger: false, bodyParser: false });
   const prisma = app.get(PrismaService);
+  const drain = app.get(DrainTracker);
+  app.use(createDrainMiddleware(drain));
+  app.useGlobalInterceptors(app.get(DrainInterceptor));
 
   app.use(helmet());
   app.enableCors({
@@ -58,39 +62,31 @@ async function bootstrap(): Promise<void> {
     });
   }
 
-  let shutdownPromise: Promise<void> | null = null;
+  let shutdownPromise: Promise<void> | undefined;
   const shutdown = (signal: string): Promise<void> => {
     if (shutdownPromise) return shutdownPromise;
     shutdownPromise = (async () => {
-      logger.info(`${signal} - shutting down payment-service`);
-      const forceExit = setTimeout(() => process.exit(1), 10_000);
-      const failedSteps: string[] = [];
-      for (const [step, stop] of [
-        ['KAFKA_CONSUMER_DRAIN_FAILED', stopKafkaConsumers],
-        ['EARNING_WORKER_DRAIN_FAILED', stopEarningReleaseWorker],
-        ['OUTBOX_WORKER_DRAIN_FAILED', stopPaymentOutboxWorker],
-        ['NOTIFICATION_OUTBOX_DRAIN_FAILED', stopPaymentNotificationOutboxWorker],
-      ] as const) {
-        try {
-          await stop();
-        } catch {
-          failedSteps.push(step);
-        }
-      }
-      if (failedSteps.length) {
-        logger.error({ errorCode: 'PAYMENT_SHUTDOWN_FAILED', failedSteps }, 'Payment service shutdown failed');
-        clearTimeout(forceExit);
-        process.exit(1);
-        return;
-      }
+      const watchdog = setTimeout(() => process.exit(1), 25_000);
       try {
+        await drain.beginDrain();
+        const listenerClosed = new Promise<void>((resolve, reject) => {
+          app.getHttpServer().close((error?: Error) => error ? reject(error) : resolve());
+        });
+        void listenerClosed.catch(() => undefined);
+        const workers = drain.track(Promise.allSettled([
+          stopKafkaConsumers, stopEarningReleaseWorker, stopPaymentOutboxWorker, stopPaymentNotificationOutboxWorker
+        ].map(stop => stop())));
+        if (!await drain.waitForDrain(18_000)) throw new Error('DRAIN_TIMEOUT');
+        if ((await workers).some(result => result.status === 'rejected')) throw new Error('WORKER_DRAIN_FAILED');
+        await listenerClosed;
+        await shutdownTelemetry();
         await app.close();
-        clearTimeout(forceExit);
-        logger.info('payment-service closed');
+        clearTimeout(watchdog);
+        logger.info({ signal }, 'Service closed');
         process.exit(0);
       } catch {
-        logger.error({ errorCode: 'PAYMENT_SHUTDOWN_FAILED', failedSteps: ['NEST_APP_CLOSE_FAILED'] }, 'Payment service shutdown failed');
-        clearTimeout(forceExit);
+        clearTimeout(watchdog);
+        logger.error({ errorCode: 'PAYMENT_SHUTDOWN_FAILED' }, 'Service shutdown failed');
         process.exit(1);
       }
     })();

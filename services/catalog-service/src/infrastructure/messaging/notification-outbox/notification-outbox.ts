@@ -85,6 +85,7 @@ async function deliverToAdmin(
       }),
     },
     5_000,
+    { dependency: 'notification', capability: 'create', operation: 'UNSAFE_WRITE' },
   );
   const payload = await response.json().catch(() => null) as { success?: unknown; data?: { reason?: unknown } | null } | null;
   if (response.ok && payload?.success === true) return;
@@ -104,6 +105,7 @@ async function deliverBatch(prisma: PrismaClient): Promise<void> {
       where: { status: 'PROCESSING', updatedAt: { lte: expiredLease } },
       data: { status: 'PENDING', nextAttemptAt: new Date() },
     });
+    if (stopping) return;
 
     const events = await prisma.notificationOutbox.findMany({
       where: { status: { in: ['PENDING', 'FAILED'] }, nextAttemptAt: { lte: new Date() } },
@@ -112,6 +114,7 @@ async function deliverBatch(prisma: PrismaClient): Promise<void> {
     });
 
     for (const event of events) {
+      if (stopping) return;
       const claimed = await prisma.notificationOutbox.updateMany({
         where: { id: event.id, status: event.status, updatedAt: event.updatedAt },
         data: { status: 'PROCESSING', attemptCount: { increment: 1 } },

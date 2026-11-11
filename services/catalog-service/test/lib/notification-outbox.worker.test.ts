@@ -10,6 +10,19 @@ vi.mock('../../src/infrastructure/clients/auth-client.js', () => ({ fetchInterna
 vi.mock('../../src/lib/http.js', () => ({ fetchWithTimeout: outboxMocks.fetchWithTimeout }));
 
 describe('Catalog notification outbox worker lifecycle', () => {
+  it('does not claim a new intent if shutdown begins during pending discovery', async () => {
+    vi.resetModules();
+    let complete!: (events: any[]) => void;
+    const prisma = { notificationOutbox: { updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+      findMany: vi.fn(() => new Promise<any[]>((resolve) => { complete = resolve; })), update: vi.fn() } };
+    const worker = await import('../../src/infrastructure/messaging/notification-outbox/notification-outbox.js');
+    worker.startCourseNotificationOutboxWorker(prisma as never);
+    await vi.waitFor(() => expect(prisma.notificationOutbox.findMany).toHaveBeenCalled());
+    const stop = worker.stopCourseNotificationOutboxWorker();
+    complete([{ id: 'new-intent', status: 'PENDING', updatedAt: new Date() }]);
+    await stop;
+    expect(prisma.notificationOutbox.updateMany.mock.calls.filter(([input]: any[]) => input.data.status === 'PROCESSING')).toHaveLength(0);
+  });
   it('waits for the active batch to finish before stop resolves', async () => {
     vi.resetModules();
     let releaseDelivery!: (response: { ok: boolean; json: () => Promise<{ success: boolean }> }) => void;

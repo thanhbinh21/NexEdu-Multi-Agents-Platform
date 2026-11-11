@@ -102,6 +102,8 @@ export async function enqueueAuthNotificationIntent(
 
 let timer: NodeJS.Timeout | null = null;
 let running = false;
+let stopping = false;
+let activeBatch: Promise<void> | null = null;
 
 function nextAttemptAt(attemptCount: number): Date {
   const delayMs = Math.min(300_000, 5_000 * Math.max(1, 2 ** Math.min(attemptCount, 6)));
@@ -119,7 +121,7 @@ function readOutboxStartAfter(): Date | undefined {
 }
 
 async function deliverBatch(prisma: PrismaService, startAfter?: Date): Promise<void> {
-  if (running) return;
+  if (running || stopping) return;
   running = true;
   try {
     const expiredLease = new Date(Date.now() - CLAIM_LEASE_MS);
@@ -143,6 +145,7 @@ async function deliverBatch(prisma: PrismaService, startAfter?: Date): Promise<v
     });
 
     for (const event of events) {
+      if (stopping) break;
       const metadata = event.metadata && typeof event.metadata === 'object' && !Array.isArray(event.metadata)
         ? event.metadata as Record<string, unknown>
         : {};
@@ -232,26 +235,31 @@ async function deliverBatch(prisma: PrismaService, startAfter?: Date): Promise<v
             });
             continue;
           }
-          throw new Error(responseBody?.message || `Notification service returned HTTP ${response.status}`);
+          throw new Error('AUTH_NOTIFICATION_DELIVERY_FAILED');
         }
         await prisma.notificationOutbox.update({
           where: { id: event.id },
           data: { status: 'DELIVERED', deliveredAt: new Date(), lastError: null },
         });
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
+      } catch {
         await prisma.notificationOutbox.update({
           where: { id: event.id },
-          data: { status: 'FAILED', nextAttemptAt: nextAttemptAt(event.attemptCount + 1), lastError: message },
+          data: { status: 'FAILED', nextAttemptAt: nextAttemptAt(event.attemptCount + 1), lastError: 'AUTH_NOTIFICATION_DELIVERY_FAILED' },
         });
-        logger.warn({ error, eventId: event.eventId }, 'Auth notification intent delivery failed; will retry');
+        logger.warn({ errorCode: 'AUTH_NOTIFICATION_DELIVERY_FAILED', eventId: event.eventId }, 'Auth notification intent delivery failed; will retry');
       }
     }
-  } catch (error) {
-    logger.warn({ error }, 'Auth notification outbox tick failed');
+  } catch {
+    logger.warn({ errorCode: 'AUTH_NOTIFICATION_OUTBOX_TICK_FAILED' }, 'Auth notification outbox tick failed');
   } finally {
     running = false;
   }
+}
+
+function runBatch(prisma: PrismaService, startAfter?: Date): Promise<void> {
+  if (stopping) return Promise.resolve();
+  if (!activeBatch) activeBatch = deliverBatch(prisma, startAfter).finally(() => { activeBatch = null; });
+  return activeBatch;
 }
 
 export function startAuthNotificationOutboxWorker(prisma: PrismaService): void {
@@ -263,12 +271,14 @@ export function startAuthNotificationOutboxWorker(prisma: PrismaService): void {
     logger.warn({ setting: 'NOTIFICATION_OUTBOX_START_AFTER' }, 'Auth notification outbox worker not started due to an invalid cutover timestamp');
     return;
   }
-  void deliverBatch(prisma, startAfter);
-  timer = setInterval(() => { void deliverBatch(prisma, startAfter); }, POLL_INTERVAL_MS);
+  stopping = false;
+  void runBatch(prisma, startAfter);
+  timer = setInterval(() => { void runBatch(prisma, startAfter); }, POLL_INTERVAL_MS);
 }
 
-export function stopAuthNotificationOutboxWorker(): void {
-  if (!timer) return;
-  clearInterval(timer);
+export async function stopAuthNotificationOutboxWorker(): Promise<void> {
+  stopping = true;
+  if (timer) clearInterval(timer);
   timer = null;
+  await activeBatch;
 }

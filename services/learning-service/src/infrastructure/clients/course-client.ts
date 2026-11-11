@@ -1,3 +1,4 @@
+import { fetchWithTimeout } from './http.js';
 import { logger } from '@lms/logger';
 import { internalHeaders } from '@lms/nestjs-common';
 import { ServiceUnavailableException } from '@nestjs/common';
@@ -276,7 +277,7 @@ export async function getCourseById(courseId: string, options: CourseLookupOptio
     else options.signal?.addEventListener('abort', abort, { once: true });
 
     try {
-      const res = await fetch(`${COURSE_SERVICE_URL}/internal/courses/${courseId}`, {
+      const res = await fetchWithTimeout(`${COURSE_SERVICE_URL}/internal/courses/${courseId}`, {
         signal: controller.signal,
         headers: internalHeaders('learning-service'),
       });
@@ -321,7 +322,7 @@ export async function getCourseById(courseId: string, options: CourseLookupOptio
 
 export async function getTechnologyOpportunityById(id: string): Promise<TechnologyOpportunityInfo | null> {
   try {
-    const res = await fetch(`${COURSE_SERVICE_URL}/internal/technology-opportunities/${encodeURIComponent(id)}`, {
+    const res = await fetchWithTimeout(`${COURSE_SERVICE_URL}/internal/technology-opportunities/${encodeURIComponent(id)}`, {
       signal: AbortSignal.timeout(TIMEOUT_MS),
       headers: internalHeaders('learning-service'),
     });
@@ -342,7 +343,7 @@ export async function getCourseVersionById(versionId: string, options: CourseLoo
     if (options.signal?.aborted) abort();
     else options.signal?.addEventListener('abort', abort, { once: true });
     try {
-      const res = await fetch(`${COURSE_SERVICE_URL}/internal/course-versions/${encodeURIComponent(versionId)}`, {
+      const res = await fetchWithTimeout(`${COURSE_SERVICE_URL}/internal/course-versions/${encodeURIComponent(versionId)}`, {
         signal: controller.signal,
         headers: internalHeaders('learning-service'),
       });
@@ -391,7 +392,7 @@ export async function getCreatorPathPurchaseManifest(
   options: CourseLookupOptions = {},
 ): Promise<CreatorLearningPathPurchaseCatalog | null> {
   try {
-    const res = await fetch(`${COURSE_SERVICE_URL}/internal/creator-learning-paths/${encodeURIComponent(pathId)}/purchase-manifest`, {
+    const res = await fetchWithTimeout(`${COURSE_SERVICE_URL}/internal/creator-learning-paths/${encodeURIComponent(pathId)}/purchase-manifest`, {
       signal: AbortSignal.timeout(TIMEOUT_MS),
       headers: internalHeaders('learning-service'),
     });
@@ -453,7 +454,7 @@ export async function getLessonCompanionContext(
   signal: AbortSignal,
 ): Promise<LessonCompanionContext | null> {
   try {
-    const res = await fetch(`${COURSE_SERVICE_URL}/internal/course-versions/${encodeURIComponent(courseVersionId)}/lessons/${encodeURIComponent(lessonVersionId)}/companion-context`, {
+    const res = await fetchWithTimeout(`${COURSE_SERVICE_URL}/internal/course-versions/${encodeURIComponent(courseVersionId)}/lessons/${encodeURIComponent(lessonVersionId)}/companion-context`, {
       signal: AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]),
       headers: internalHeaders('learning-service'),
     });
@@ -481,7 +482,7 @@ export async function getCourseVersionResourceManifest(
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
     try {
-      const res = await fetch(`${COURSE_SERVICE_URL}/internal/course-versions/${encodeURIComponent(versionId)}/resource-manifest`, {
+      const res = await fetchWithTimeout(`${COURSE_SERVICE_URL}/internal/course-versions/${encodeURIComponent(versionId)}/resource-manifest`, {
         signal: controller.signal,
         headers: internalHeaders('learning-service'),
       });
@@ -507,7 +508,7 @@ export async function getLearningPathVersionSnapshot(pathVersionId: string): Pro
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
-    const res = await fetch(`${COURSE_SERVICE_URL}/internal/learning-path-versions/${encodeURIComponent(pathVersionId)}/snapshot`, {
+    const res = await fetchWithTimeout(`${COURSE_SERVICE_URL}/internal/learning-path-versions/${encodeURIComponent(pathVersionId)}/snapshot`, {
       signal: controller.signal,
       headers: internalHeaders('learning-service'),
     });
@@ -525,7 +526,7 @@ export async function getCurrentSkillFrameworkSnapshot(): Promise<SkillFramework
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
-    const res = await fetch(`${COURSE_SERVICE_URL}/internal/skill-frameworks/current`, {
+    const res = await fetchWithTimeout(`${COURSE_SERVICE_URL}/internal/skill-frameworks/current`, {
       signal: controller.signal,
       headers: internalHeaders('learning-service'),
     });
@@ -541,7 +542,7 @@ export async function getCurrentSkillFrameworkSnapshot(): Promise<SkillFramework
 
 export async function getGoalLearningPackVersionSnapshot(versionId: string): Promise<GoalLearningPackVersionSnapshot | null> {
   try {
-    const res = await fetch(`${COURSE_SERVICE_URL}/internal/goal-pack-versions/${encodeURIComponent(versionId)}/snapshot`, {
+    const res = await fetchWithTimeout(`${COURSE_SERVICE_URL}/internal/goal-pack-versions/${encodeURIComponent(versionId)}/snapshot`, {
       signal: AbortSignal.timeout(TIMEOUT_MS),
       headers: internalHeaders('learning-service'),
     });
@@ -562,7 +563,7 @@ export async function getCatalogSelectionSnapshot(
   options: CatalogSnapshotLookupOptions = {},
 ): Promise<CatalogSelectionSnapshot | null> {
   try {
-    const res = await fetch(`${COURSE_SERVICE_URL}/internal/learning-path-catalog/versions/${encodeURIComponent(versionId)}/snapshot`, {
+    const res = await fetchWithTimeout(`${COURSE_SERVICE_URL}/internal/learning-path-catalog/versions/${encodeURIComponent(versionId)}/snapshot`, {
       signal: AbortSignal.timeout(TIMEOUT_MS),
       headers: internalHeaders('learning-service'),
     });
@@ -581,7 +582,7 @@ export async function getCatalogSelectionSnapshot(
 /** Exact Creator metadata only; URLs and media asset IDs never cross this boundary. */
 export async function getCreatorResourceManifest(courseId: string, versionId: string): Promise<CreatorResourceManifestLookup> {
   try {
-    const response = await fetch(`${COURSE_SERVICE_URL}/internal/courses/${encodeURIComponent(courseId)}/creator-resources/${encodeURIComponent(versionId)}`, {
+    const response = await fetchWithTimeout(`${COURSE_SERVICE_URL}/internal/courses/${encodeURIComponent(courseId)}/creator-resources/${encodeURIComponent(versionId)}`, {
       signal: AbortSignal.timeout(TIMEOUT_MS),
       headers: internalHeaders('learning-service'),
     });
@@ -649,7 +650,7 @@ function isCatalogSelectionSnapshot(value: unknown, versionId: string): value is
 /** A withdrawn version remains traceable without exposing its withdrawn content. */
 export async function getGoalPackVersionLifecycle(versionId: string): Promise<GoalPackLifecycleDto | null> {
   try {
-    const res = await fetch(`${COURSE_SERVICE_URL}/internal/goal-pack-versions/${encodeURIComponent(versionId)}/lifecycle`, {
+    const res = await fetchWithTimeout(`${COURSE_SERVICE_URL}/internal/goal-pack-versions/${encodeURIComponent(versionId)}/lifecycle`, {
       signal: AbortSignal.timeout(TIMEOUT_MS),
       headers: internalHeaders('learning-service'),
     });
@@ -679,7 +680,7 @@ export async function getLessonById(lessonId: string): Promise<LessonBasicInfo |
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
 
-    const res = await fetch(`${COURSE_SERVICE_URL}/internal/lessons/${lessonId}`, {
+    const res = await fetchWithTimeout(`${COURSE_SERVICE_URL}/internal/lessons/${lessonId}`, {
       signal: controller.signal,
       headers: internalHeaders('learning-service'),
     });
@@ -706,7 +707,7 @@ export async function getCourseCurriculum(
     const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
 
     try {
-      const res = await fetch(`${COURSE_SERVICE_URL}/internal/courses/${courseId}/curriculum`, {
+      const res = await fetchWithTimeout(`${COURSE_SERVICE_URL}/internal/courses/${courseId}/curriculum`, {
         signal: controller.signal,
         headers: internalHeaders('learning-service'),
       });
@@ -733,7 +734,7 @@ export async function getCourseCurriculum(
 
 export async function getCreatorContentCatalog(creatorId: string, traceId = ''): Promise<CreatorContentCatalogEntry[]> {
   try {
-    const response = await fetch(`${COURSE_SERVICE_URL}/internal/instructors/${encodeURIComponent(creatorId)}/courses`, {
+    const response = await fetchWithTimeout(`${COURSE_SERVICE_URL}/internal/instructors/${encodeURIComponent(creatorId)}/courses`, {
       headers: internalHeaders('learning-service', traceId),
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });

@@ -1,17 +1,117 @@
-import { Kafka, Producer, Consumer, Partitioners, EachMessagePayload } from 'kafkajs';
+import { Kafka, Producer, Consumer, Partitioners, EachMessagePayload, logLevel } from 'kafkajs';
 import { createHash, randomUUID } from 'crypto';
 import { z } from 'zod';
+import { context, metrics, propagation, ROOT_CONTEXT, SpanKind, SpanStatusCode, trace, type Context } from '@opentelemetry/api';
 
 // ─── Kafka client (shared) ────────────────────────────────────────────────────
 
 const kafka = new Kafka({
   clientId: process.env.KAFKA_CLIENT_ID || 'lms-platform',
   brokers: (process.env.KAFKA_BROKER || 'localhost:9092').split(',').map((b) => b.trim()),
+  logCreator: () => ({ level }) => {
+    const severity = level === logLevel.ERROR ? 'error' : level === logLevel.WARN ? 'warn' : level === logLevel.DEBUG ? 'debug' : 'info';
+    console[severity](JSON.stringify({ event: 'kafka.client', code: `KAFKA_CLIENT_${severity.toUpperCase()}`, level: severity }));
+  },
   retry: {
     initialRetryTime: 500,
     retries: 2, // Giam retry de khong spam log va khong block khi Kafka chua khoi dong
   },
 });
+
+type CommittedTopicOffsets = Array<{ topic: string; partitions: Array<{ partition: number; offset: string }> }>;
+type HighWatermarks = Array<{ topic: string; partitions: Array<{ partition: number; high: string }> }>;
+interface ConsumerLagState { groupId: string; topics: string[]; lag?: number; reachable?: boolean; sampling: boolean; timer?: NodeJS.Timeout }
+
+export function calculateConsumerOffsetLag(committed: CommittedTopicOffsets, highWatermarks: HighWatermarks): number | null {
+  const highByTopic = new Map(highWatermarks.map(({ topic, partitions }) => [topic,
+    new Map(partitions.map(({ partition, high }) => [partition, Number(high)]))]));
+  let total = 0;
+  let samples = 0;
+  for (const { topic, partitions } of committed) for (const { partition, offset } of partitions) {
+    const committedOffset = Number(offset);
+    const high = highByTopic.get(topic)?.get(partition);
+    if (!Number.isSafeInteger(committedOffset) || committedOffset < 0 || !Number.isSafeInteger(high) || high! < committedOffset) continue;
+    total += high! - committedOffset;
+    samples++;
+  }
+  return samples > 0 ? total : null;
+}
+
+const consumerGroups = new WeakMap<Consumer, string>();
+const activeConsumerLag = new Map<Consumer, ConsumerLagState>();
+metrics.getMeter('@lms/kafka-client').createObservableGauge('kafka.consumer.offset_lag', {
+  unit: '{message}',
+  description: 'Committed-versus-high-watermark offset lag for active consumer groups in this process.',
+}).addCallback((result) => {
+  let total = 0;
+  let samples = 0;
+  for (const state of activeConsumerLag.values()) if (state.lag !== undefined) { total += state.lag; samples++; }
+  if (samples) result.observe(total);
+});
+metrics.getMeter('@lms/kafka-client').createObservableGauge('kafka.broker.available', {
+  unit: '{broker}', description: 'Kafka Admin connectivity sample for active consumer groups.',
+}).addCallback((result) => {
+  const samples = [...activeConsumerLag.values()].filter((state) => state.reachable !== undefined);
+  if (samples.length) result.observe(samples.every((state) => state.reachable) ? 1 : 0);
+});
+
+async function sampleConsumerGroup(state: ConsumerLagState): Promise<void> {
+  if (state.sampling) return;
+  state.sampling = true;
+  const admin = kafka.admin({ retry: { retries: 0 } });
+  let timeout: NodeJS.Timeout | undefined;
+  try {
+    const sample = async () => {
+      await admin.connect();
+      const committed = await admin.fetchOffsets({ groupId: state.groupId, topics: state.topics });
+      const highWatermarks = await Promise.all(state.topics.map(async (topic) => ({
+        topic,
+        partitions: await admin.fetchTopicOffsets(topic),
+      })));
+      state.lag = calculateConsumerOffsetLag(committed, highWatermarks) ?? undefined;
+      state.reachable = true;
+    };
+    await Promise.race([sample(), new Promise<never>((_, reject) => {
+      timeout = setTimeout(() => { void admin.disconnect().catch(() => undefined); reject(new Error('KAFKA_METRICS_SAMPLE_TIMEOUT')); }, 5_000);
+      timeout.unref();
+    })]);
+  } catch {
+    state.lag = undefined;
+    state.reachable = false;
+  } finally {
+    if (timeout) clearTimeout(timeout);
+    await admin.disconnect().catch(() => undefined);
+    state.sampling = false;
+  }
+}
+
+function trackConsumerLag(consumer: Consumer, topics: string[]): void {
+  const groupId = consumerGroups.get(consumer);
+  if (!groupId) return;
+  const state: ConsumerLagState = { groupId, topics, sampling: false };
+  activeConsumerLag.set(consumer, state);
+  const sample = () => { void sampleConsumerGroup(state); };
+  const startTimer = () => {
+    if (state.timer) return;
+    state.timer = setInterval(sample, 30_000);
+    state.timer.unref();
+  };
+  const clear = () => {
+    if (state.timer) clearInterval(state.timer);
+    state.timer = undefined;
+    activeConsumerLag.delete(consumer);
+  };
+  const events = consumer.events;
+  consumer.on(events.GROUP_JOIN, () => {
+    state.lag = undefined;
+    if (!activeConsumerLag.has(consumer)) activeConsumerLag.set(consumer, state);
+    sample();
+    startTimer();
+  });
+  for (const event of [events.DISCONNECT, events.CRASH, events.STOP]) consumer.on(event, clear);
+  sample();
+  startTimer();
+}
 
 let topicsReadyPromise: Promise<void> | null = null;
 
@@ -75,6 +175,7 @@ export const createConsumer = async (groupId: string): Promise<Consumer> => {
     heartbeatInterval: 3_000,
   });
   await consumer.connect();
+  consumerGroups.set(consumer, groupId);
   return consumer;
 };
 
@@ -141,6 +242,40 @@ export const TOPICS = {
 } as const;
 
 export type KafkaTopic = (typeof TOPICS)[keyof typeof TOPICS];
+
+const telemetryTopics = new Set<string>(Object.values(TOPICS));
+const messagingMeter = metrics.getMeter('@lms/kafka-client');
+const retryPublished = messagingMeter.createCounter('messaging.kafka.retry.published');
+const deadLetterPublished = messagingMeter.createCounter('messaging.kafka.dlq.published');
+
+async function sendWithTelemetry(producer: Producer, record: Parameters<Producer['send']>[0], parentContext: Context = context.active()): Promise<void> {
+  const topic = telemetryTopics.has(record.topic) ? record.topic : 'unknown';
+  const span = trace.getTracer('@lms/kafka-client').startSpan(`publish ${topic}`, {
+    kind: SpanKind.PRODUCER,
+    attributes: { 'messaging.system': 'kafka', 'messaging.destination.name': topic },
+  }, parentContext);
+  await context.with(trace.setSpan(parentContext, span), async () => {
+    try {
+      const carrier: Record<string, string> = {};
+      propagation.inject(context.active(), carrier);
+      await producer.send({ ...record, messages: record.messages.map((message) => ({
+        ...message, headers: { ...message.headers, ...carrier },
+      })) });
+      if (topic === TOPICS.DEAD_LETTER) deadLetterPublished.add(1, { outcome: 'published' });
+      else if (topic.includes('.retry-')) retryPublished.add(1, { outcome: 'published' });
+    } catch (error) {
+      span.setStatus({ code: SpanStatusCode.ERROR });
+      span.setAttribute('error.type', 'KAFKA_PUBLISH_FAILED');
+      throw error;
+    } finally { span.end(); }
+  });
+}
+
+function deliveryFailure(code: string): void {
+  const span = trace.getSpan(context.active());
+  span?.setStatus({ code: SpanStatusCode.ERROR });
+  span?.setAttribute('error.type', code);
+}
 
 // ─── Zod Schemas for Kafka Event Validation ───────────────────────────────────
 
@@ -632,6 +767,7 @@ export async function publishEvent<T extends KafkaTopic>(
     eventId?: string;
     correlationId?: string;
     causationId?: string;
+    traceParent?: string;
     headers?: Record<string, string>;
   } = {},
 ): Promise<void> {
@@ -647,7 +783,10 @@ export async function publishEvent<T extends KafkaTopic>(
     data,
   };
 
-  await producer.send({
+  const parentContext = options.traceParent
+    ? propagation.extract(ROOT_CONTEXT, { traceparent: options.traceParent })
+    : context.active();
+  await sendWithTelemetry(producer, {
     topic,
     messages: [
       {
@@ -664,7 +803,7 @@ export async function publishEvent<T extends KafkaTopic>(
         },
       },
     ],
-  });
+  }, parentContext);
 }
 
 // ─── Retry + DLQ consumer wrapper ─────────────────────────────────────────────
@@ -770,7 +909,7 @@ async function publishDeadLetter(
   retryCount: number,
   failureCode: string,
 ): Promise<void> {
-  await producer.send({
+  await sendWithTelemetry(producer, {
     topic: retry.deadLetterTopic,
     messages: [{
       key: payload.message.key,
@@ -838,6 +977,7 @@ async function processRoutedMessage(
   try {
     envelope = JSON.parse(value) as KafkaEventEnvelope<any>;
   } catch {
+    deliveryFailure('INVALID_EVENT_JSON');
     if (retry) {
       await publishDeadLetter(consumer, producer, retry, route, payload, value, eventIdFromHeader, traceIdFromHeader, retryCount, 'INVALID_EVENT_JSON');
       console.warn(JSON.stringify({
@@ -853,6 +993,7 @@ async function processRoutedMessage(
 
   const envelopeResult = KafkaEventEnvelopeSchema.safeParse(envelope);
   if (!envelopeResult.success) {
+    deliveryFailure('INVALID_EVENT_ENVELOPE');
     if (retry) {
       await publishDeadLetter(consumer, producer, retry, route, payload, value, eventIdFromHeader, traceIdFromHeader, retryCount, 'INVALID_EVENT_ENVELOPE');
       return;
@@ -863,6 +1004,7 @@ async function processRoutedMessage(
   if (route.schema) {
     const payloadResult = route.schema.safeParse(envelope.data);
     if (!payloadResult.success) {
+      deliveryFailure('INVALID_EVENT_PAYLOAD');
       if (retry) {
         await publishDeadLetter(
           consumer,
@@ -888,6 +1030,7 @@ async function processRoutedMessage(
     await commitMessage(consumer, payload);
   } catch (err) {
     const failureCode = stableFailureCode(err);
+    deliveryFailure(failureCode);
     onError?.(new Error(failureCode), payload);
     if (!retry) throw err;
 
@@ -915,7 +1058,7 @@ async function processRoutedMessage(
     }
 
     const dueAt = new Date(Date.now() + nextStep.delayMs).toISOString();
-    await producer.send({
+    await sendWithTelemetry(producer, {
       topic: nextStep.topic,
       messages: [{
         key: payload.message.key,
@@ -951,6 +1094,7 @@ export async function consumeTopicRoutes(
   options: ConsumeTopicRoutesOptions,
 ): Promise<void> {
   if (options.routes.length === 0) throw new Error('At least one Kafka consumer route is required');
+  trackConsumerLag(consumer, [...new Set(options.routes.map(({ topic }) => topic))]);
   const routes = new Map<KafkaTopic, TopicConsumerRoute<any>>();
   for (const route of options.routes) {
     if (routes.has(route.topic)) throw new Error(`Duplicate Kafka consumer route: ${route.topic}`);
@@ -965,7 +1109,21 @@ export async function consumeTopicRoutes(
     eachMessage: async (payload: EachMessagePayload) => {
       const route = routes.get(payload.topic as KafkaTopic);
       if (!route) throw new Error(`No Kafka consumer route configured for ${payload.topic}`);
-      await processRoutedMessage(consumer, producer, route, payload);
+      const producingContext = propagation.extract(ROOT_CONTEXT, {
+        traceparent: getHeader(payload, 'traceparent'), tracestate: getHeader(payload, 'tracestate'),
+      });
+      const producingSpan = trace.getSpanContext(producingContext);
+      const topic = telemetryTopics.has(route.topic) ? route.topic : 'unknown';
+      const span = trace.getTracer('@lms/kafka-client').startSpan(`process ${topic}`, {
+        kind: SpanKind.CONSUMER,
+        attributes: { 'messaging.system': 'kafka', 'messaging.destination.name': topic },
+        links: producingSpan ? [{ context: producingSpan }] : [],
+      }, ROOT_CONTEXT);
+      await context.with(trace.setSpan(ROOT_CONTEXT, span), async () => {
+        try { await processRoutedMessage(consumer, producer, route, payload); }
+        catch (error) { deliveryFailure('KAFKA_CONSUME_FAILED'); throw error; }
+        finally { span.end(); }
+      });
     },
   });
 }

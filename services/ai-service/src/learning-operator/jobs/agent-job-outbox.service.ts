@@ -83,18 +83,18 @@ export class AgentJobOutboxService implements OnModuleInit, OnModuleDestroy {
     let job: AiAgentJob | undefined;
     try {
       const outbox = await this.prisma.aiAgentJobOutbox.findUnique({
-        where: { dedupeKey: ownerReconcileDedupeKey(eventJob.taskId, eventJob.operationId, eventJob.recoveryRevision) },
+        where: { schemaVersion: 1, dedupeKey: ownerReconcileDedupeKey(eventJob.taskId, eventJob.operationId, eventJob.recoveryRevision) },
         select: { id: true, status: true, job: true },
       });
       if (!outbox || outbox.status === 'COMPLETED' || outbox.status === 'FAILED') return;
       const storedJob = aiAgentJobSchema.safeParse(outbox.job);
       if (!storedJob.success) {
-        await this.prisma.aiAgentJobOutbox.updateMany({ where: { id: outbox.id, status: outbox.status },
+        await this.prisma.aiAgentJobOutbox.updateMany({ where: { schemaVersion: 1, id: outbox.id, status: outbox.status },
           data: { status: 'FAILED', claimToken: null, lockedUntil: null, lastErrorCode: 'INVALID_AGENT_JOB' } });
         return;
       }
       if (serviceBodyHash(eventJob) !== serviceBodyHash(storedJob.data)) {
-        await this.prisma.aiAgentJobOutbox.updateMany({ where: { id: outbox.id, status: outbox.status },
+        await this.prisma.aiAgentJobOutbox.updateMany({ where: { schemaVersion: 1, id: outbox.id, status: outbox.status },
           data: { lastErrorCode: 'KAFKA_JOB_MISMATCH' } });
         return;
       }
@@ -156,11 +156,11 @@ export class AgentJobOutboxService implements OnModuleInit, OnModuleDestroy {
       await this.ensureConnected();
       const now = new Date();
       await this.prisma.aiAgentJobOutbox.updateMany({
-        where: { status: 'PROCESSING', lockedUntil: { lte: now } },
+        where: { schemaVersion: 1, status: 'PROCESSING', lockedUntil: { lte: now } },
         data: { status: 'PENDING', claimToken: null, lockedUntil: null, lastErrorCode: 'PUBLISH_LEASE_EXPIRED' },
       });
       const rows = await this.prisma.aiAgentJobOutbox.findMany({
-        where: { status: { in: ['PENDING', 'PUBLISHED'] }, nextAttemptAt: { lte: now } },
+        where: { schemaVersion: 1, status: { in: ['PENDING', 'PUBLISHED'] }, nextAttemptAt: { lte: now } },
         orderBy: [{ nextAttemptAt: 'asc' }, { createdAt: 'asc' }], take: BATCH_SIZE,
       });
       for (const row of rows) await this.publishOne(row);
@@ -171,24 +171,25 @@ export class AgentJobOutboxService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private async publishOne(row: { id: string; dedupeKey: string; job: unknown; status: string; retryCount: number; nextAttemptAt: Date;
+  private async publishOne(row: { id: string; schemaVersion: number; dedupeKey: string; job: unknown; status: string; retryCount: number; nextAttemptAt: Date;
     traceId: string | null; causationId: string | null }) {
+    if (row.schemaVersion !== 1) return;
     if (row.retryCount >= MAX_RECOVERY_ATTEMPTS) {
       await this.prisma.aiAgentJobOutbox.updateMany({
-        where: { id: row.id, status: row.status, retryCount: row.retryCount },
+        where: { schemaVersion: 1, id: row.id, status: row.status, retryCount: row.retryCount },
         data: { status: 'FAILED', claimToken: null, lockedUntil: null, lastErrorCode: 'RECOVERY_RETRY_EXHAUSTED' },
       });
       return;
     }
     const claimToken = randomUUID();
     const claimed = await this.prisma.aiAgentJobOutbox.updateMany({
-      where: { id: row.id, status: row.status, retryCount: row.retryCount, nextAttemptAt: row.nextAttemptAt },
+      where: { schemaVersion: 1, id: row.id, status: row.status, retryCount: row.retryCount, nextAttemptAt: row.nextAttemptAt },
       data: { status: 'PROCESSING', claimToken, lockedUntil: new Date(Date.now() + PUBLISH_LEASE_MS) },
     });
     if (!claimed.count) return;
     const parsed = aiAgentJobSchema.safeParse(row.job);
     if (!parsed.success) {
-      await this.prisma.aiAgentJobOutbox.updateMany({ where: { id: row.id, status: 'PROCESSING', claimToken },
+      await this.prisma.aiAgentJobOutbox.updateMany({ where: { schemaVersion: 1, id: row.id, status: 'PROCESSING', claimToken },
         data: { status: 'FAILED', claimToken: null, lockedUntil: null, lastErrorCode: 'INVALID_AGENT_JOB' } });
       return;
     }
@@ -197,14 +198,14 @@ export class AgentJobOutboxService implements OnModuleInit, OnModuleDestroy {
         traceId: row.traceId ?? undefined, eventId: row.id, key: parsed.data.taskId,
         correlationId: parsed.data.taskId, causationId: row.causationId ?? undefined,
       });
-      await this.prisma.aiAgentJobOutbox.updateMany({ where: { id: row.id, status: 'PROCESSING', claimToken },
+      await this.prisma.aiAgentJobOutbox.updateMany({ where: { schemaVersion: 1, id: row.id, status: 'PROCESSING', claimToken },
         data: { status: 'PUBLISHED', retryCount: { increment: 1 }, publishedAt: new Date(),
           nextAttemptAt: new Date(Date.now() + DELIVERY_TIMEOUT_MS), claimToken: null, lockedUntil: null, lastErrorCode: null } });
     } catch {
       await this.resetConnections();
       const retryCount = row.retryCount + 1;
       const delay = Math.min(60_000, 5_000 * (2 ** Math.min(retryCount, 4)));
-      await this.prisma.aiAgentJobOutbox.updateMany({ where: { id: row.id, status: 'PROCESSING', claimToken },
+      await this.prisma.aiAgentJobOutbox.updateMany({ where: { schemaVersion: 1, id: row.id, status: 'PROCESSING', claimToken },
         data: { status: 'PENDING', retryCount: { increment: 1 }, nextAttemptAt: new Date(Date.now() + delay),
           claimToken: null, lockedUntil: null, lastErrorCode: 'KAFKA_PUBLISH_FAILED' } });
     }

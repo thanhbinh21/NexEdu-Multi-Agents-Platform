@@ -1,4 +1,4 @@
-import { Injectable, OnApplicationShutdown, OnModuleInit } from '@nestjs/common';
+import { Injectable, OnApplicationShutdown, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { logger } from '@lms/logger';
 import { withRetry } from '@lms/db-prisma';
 import {
@@ -59,13 +59,14 @@ export class NotificationReplayError extends Error {
 }
 
 @Injectable()
-export class NotificationEventsService implements OnModuleInit, OnApplicationShutdown {
+export class NotificationEventsService implements OnModuleInit, OnModuleDestroy, OnApplicationShutdown {
   private readonly demoEmailAttempts = new Map<string, number>();
   private readonly consumers: Array<Awaited<ReturnType<typeof createConsumer>>> = [];
   private producer: Awaited<ReturnType<typeof createProducer>> | null = null;
   private startPromise: Promise<void> | null = null;
   private retryTimer: NodeJS.Timeout | null = null;
   private stopping = false;
+  private drainPromise: Promise<void> | null = null;
   private restartBlocked = false;
   private readonly replayHandlers = new Map<KafkaTopic, TopicConsumerRoute<any>>();
 
@@ -80,11 +81,30 @@ export class NotificationEventsService implements OnModuleInit, OnApplicationShu
     this.startWithRetry();
   }
 
-  async onApplicationShutdown(): Promise<void> {
+  stopAcceptingWork(): void {
+    if (this.stopping) return;
     this.stopping = true;
     if (this.retryTimer) clearTimeout(this.retryTimer);
     this.retryTimer = null;
-    await this.startPromise?.catch(() => undefined);
+    const topics = [...this.replayHandlers.keys()].map((topic) => ({ topic }));
+    for (const consumer of this.consumers) {
+      try { consumer.pause(topics); }
+      catch { /* A consumer still starting cannot pause; drain awaits startup then stops it. */ }
+    }
+  }
+
+  drain(): Promise<void> {
+    this.stopAcceptingWork();
+    return this.drainPromise ??= (async () => {
+      await this.startPromise?.catch(() => undefined);
+      await Promise.all(this.consumers.map((consumer) => consumer.stop()));
+    })();
+  }
+
+  onModuleDestroy(): Promise<void> { return this.drain(); }
+
+  async onApplicationShutdown(): Promise<void> {
+    await this.drain();
 
     const stopped = await Promise.allSettled(this.consumers.map((consumer) => consumer.disconnect()));
     if (stopped.some((result) => result.status === 'rejected')) {
@@ -682,8 +702,10 @@ export class NotificationEventsService implements OnModuleInit, OnApplicationShu
 
     const producer = await createProducer();
     this.producer = producer;
+    if (this.stopping) return;
     const consumer = await createConsumer('notification-service.events.v1');
     this.consumers.push(consumer);
+    if (this.stopping) return;
     await consumeTopicRoutes(consumer, producer, {
       routes,
       partitionsConsumedConcurrently: routes.length,

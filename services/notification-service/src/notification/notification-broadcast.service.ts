@@ -40,11 +40,18 @@ export class NotificationBroadcastService implements OnModuleInit, OnModuleDestr
     void this.processNextBatch();
   }
 
-  async onModuleDestroy(): Promise<void> {
+  stopAcceptingWork(): void {
     this.stopping = true;
     if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+  }
+
+  async drain(): Promise<void> {
+    this.stopAcceptingWork();
     await this.activeBatch;
   }
+
+  onModuleDestroy(): Promise<void> { return this.drain(); }
 
   async create(command: BroadcastCommand, adminId: string, traceId: string): Promise<NotificationBroadcastDto> {
     const existing = await this.prisma.notificationBroadcast.findUnique({ where: { commandId: command.commandId } });
@@ -141,6 +148,7 @@ export class NotificationBroadcastService implements OnModuleInit, OnModuleDestr
   private async processBatch(): Promise<void> {
     try {
       await this.recoverStaleClaims();
+      if (this.stopping) return;
       const candidates = await this.prisma.notificationBroadcastRecipient.findMany({
         where: {
           status: 'PENDING',
@@ -151,11 +159,12 @@ export class NotificationBroadcastService implements OnModuleInit, OnModuleDestr
         take: BATCH_SIZE,
         select: { id: true, broadcastId: true },
       });
-      if (candidates.length === 0) return;
+      if (this.stopping || candidates.length === 0) return;
 
       const broadcastId = candidates[0]!.broadcastId;
       const selected = candidates.filter((candidate: { broadcastId: string }) => candidate.broadcastId === broadcastId);
       const claimToken = randomUUID();
+      if (this.stopping) return;
       await this.prisma.notificationBroadcastRecipient.updateMany({
         where: { id: { in: selected.map((item: { id: string }) => item.id) }, status: 'PENDING' },
         data: { status: 'PROCESSING', claimToken, claimedAt: new Date(), attemptCount: { increment: 1 } },
@@ -238,6 +247,7 @@ export class NotificationBroadcastService implements OnModuleInit, OnModuleDestr
         `${baseUrl}/internal/users/notification-audience?audience=${encodeURIComponent(audience)}`,
         { headers: internalHeaders('notification-service', traceId) },
         Number(process.env.INTERNAL_HTTP_TIMEOUT_MS || '5000'),
+        'READ',
       );
     } catch {
       this.logger.warn({ errorCode: 'AUTH_AUDIENCE_UNAVAILABLE', traceId }, 'Broadcast audience lookup failed');
@@ -312,7 +322,7 @@ export class NotificationBroadcastService implements OnModuleInit, OnModuleDestr
         method: 'POST',
         headers: { ...internalHeaders('notification-service', traceId), 'content-type': 'application/json' },
         body: JSON.stringify({ userIds: ids.slice(0, 100) }),
-      }, Number(process.env.INTERNAL_HTTP_TIMEOUT_MS || '5000'));
+      }, Number(process.env.INTERNAL_HTTP_TIMEOUT_MS || '5000'), 'READ');
       const envelope = await response.json().catch(() => null) as ApiResponse<{ users?: unknown }> | null;
       const users = envelope?.success && envelope.code === response.status && envelope.data?.users
         && typeof envelope.data.users === 'object' && !Array.isArray(envelope.data.users)

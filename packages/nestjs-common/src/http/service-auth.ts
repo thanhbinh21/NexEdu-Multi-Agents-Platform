@@ -1,8 +1,12 @@
 import crypto from 'node:crypto';
+import { context, metrics, propagation, SpanKind, SpanStatusCode, trace } from '@opentelemetry/api';
+import { DependencyCallError, type DependencyEffect } from './dependency-policy';
 
 export const SERVICE_AUTH_MAX_LIFETIME_SECONDS = 60;
 export const SERVICE_AUTH_CLOCK_SKEW_SECONDS = 5;
 export const SERVICE_AUTH_BODY_MAX_BYTES = 512 * 1024;
+const verifiedVersions = metrics.getMeter('nexedu.http').createCounter('nexedu.service_auth.verified');
+const invalidDeadlineExtensions = metrics.getMeter('nexedu.http').createCounter('nexedu.deadline.invalid_extensions');
 
 export interface ServiceAuthRequest {
   method: string;
@@ -10,6 +14,7 @@ export interface ServiceAuthRequest {
   body?: unknown;
   requestId: string;
   purpose: string;
+  deadlineAtMs?: number;
 }
 
 export interface ServiceAuthKey {
@@ -36,15 +41,18 @@ export interface VerifiedServiceAuth extends ServiceAuthRequest {
 export interface VerifiedUserIntent extends VerifiedServiceAuth { actorId: string; taskId: string }
 
 interface SignedClaims {
-  v: 1; typ: 'service' | 'user-intent'; kid: string; iss: string; aud: string; method: string; path: string;
+  v: 1 | 2; typ: 'service' | 'user-intent'; kid: string; iss: string; aud: string; method: string; path: string;
   bodyHash: string; requestId: string; purpose: string; iat: number; exp: number; actorId?: string; taskId?: string;
+  deadlineAtMs?: number;
 }
 const NAME = /^[a-z0-9][a-z0-9._:-]{0,119}$/u;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 const HASH = /^[a-f0-9]{64}$/u;
-const CLAIM_KEYS = ['v', 'typ', 'kid', 'iss', 'aud', 'method', 'path', 'bodyHash', 'requestId', 'purpose', 'iat', 'exp', 'actorId', 'taskId'];
+const CLAIM_KEYS = ['v', 'typ', 'kid', 'iss', 'aud', 'method', 'path', 'bodyHash', 'requestId', 'purpose', 'iat', 'exp', 'actorId', 'taskId', 'deadlineAtMs'];
 const SIGNING_KEY_KEYS = ['keyId', 'issuer', 'audience', 'secret'];
 const SERVICE_KEY_KEYS = [...SIGNING_KEY_KEYS, 'scopes', 'purposes'];
+const SAFE_NETWORK_CODES = new Set(['ECONNRESET', 'ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ETIMEDOUT', 'EHOSTUNREACH', 'ENETUNREACH', 'EPIPE',
+  'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT']);
 
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -57,12 +65,14 @@ function isName(value: unknown): value is string { return typeof value === 'stri
 function parseSignedClaims(value: unknown): SignedClaims | null {
   if (!record(value) || !exactKeys(value, CLAIM_KEYS, CLAIM_KEYS.slice(0, 12))) return null;
   if (value.actorId !== undefined && !UUID.test(String(value.actorId)) || value.taskId !== undefined && !UUID.test(String(value.taskId))) return null;
-  if (value.v !== 1 || value.typ !== 'service' && value.typ !== 'user-intent' || !isName(value.kid) || !isName(value.iss) || !isName(value.aud)
+  if (value.v !== 1 && value.v !== 2 || value.typ !== 'service' && value.typ !== 'user-intent' || !isName(value.kid) || !isName(value.iss) || !isName(value.aud)
     || typeof value.method !== 'string' || !/^[A-Z]{1,12}$/u.test(value.method)
     || typeof value.path !== 'string' || !value.path.startsWith('/') || value.path.length > 2048
     || typeof value.bodyHash !== 'string' || !HASH.test(value.bodyHash) || typeof value.requestId !== 'string' || !UUID.test(value.requestId)
     || !isName(value.purpose) || !Number.isSafeInteger(value.iat) || (value.iat as number) < 0
     || !Number.isSafeInteger(value.exp) || (value.exp as number) <= 0) return null;
+  if (value.v === 2 && (value.typ !== 'service' || !Number.isSafeInteger(value.deadlineAtMs) || (value.deadlineAtMs as number) <= 0)
+    || value.v === 1 && Object.prototype.hasOwnProperty.call(value, 'deadlineAtMs')) return null;
   return value as unknown as SignedClaims;
 }
 function isStringList(value: unknown, min = 0): value is string[] {
@@ -108,6 +118,7 @@ function sign(claims: SignedClaims, secret: string): string {
 function validTime(claims: SignedClaims, nowMs: number): boolean {
   const now = Math.floor(nowMs / 1000);
   return claims.iat <= now + SERVICE_AUTH_CLOCK_SKEW_SECONDS
+    && (claims.v === 1 || claims.deadlineAtMs! > nowMs)
     && claims.exp > now
     && claims.exp > claims.iat
     && claims.exp - claims.iat <= SERVICE_AUTH_MAX_LIFETIME_SECONDS;
@@ -124,10 +135,11 @@ function signedClaimsFor(
   if (!signingKey) throw new TypeError('INVALID_SERVICE_AUTH_KEY');
   const issuedAt = Math.floor(nowMs / 1000);
   const claims = parseSignedClaims({
-    v: 1, typ: type, kid: signingKey.keyId, iss: signingKey.issuer, aud: signingKey.audience,
+    v: type === 'service' && request.deadlineAtMs !== undefined ? 2 : 1, typ: type, kid: signingKey.keyId, iss: signingKey.issuer, aud: signingKey.audience,
     method: request.method.toUpperCase(), path: request.path, bodyHash: serviceBodyHash(request.body),
     requestId: request.requestId, purpose: request.purpose, iat: issuedAt,
     exp: issuedAt + SERVICE_AUTH_MAX_LIFETIME_SECONDS, ...identity,
+    ...(type === 'service' && request.deadlineAtMs !== undefined ? { deadlineAtMs: request.deadlineAtMs } : {}),
   });
   if (!claims) throw new TypeError('INVALID_SERVICE_AUTH_CLAIMS');
   return sign(claims, signingKey.secret);
@@ -181,11 +193,13 @@ export function verifyServiceAuthToken(
 ): VerifiedServiceAuth | null {
   const claims = verify(token, 'service', keys, request, nowMs);
   if (!claims) return null;
+  verifiedVersions.add(1, { version: claims.v });
   return {
     keyId: claims.kid,
     issuer: claims.iss, audience: claims.aud, method: claims.method, path: claims.path,
     body: request.body, requestId: claims.requestId, purpose: claims.purpose, bodyHash: claims.bodyHash,
     issuedAt: claims.iat, expiresAt: claims.exp,
+    ...(claims.v === 2 ? { deadlineAtMs: claims.deadlineAtMs } : {}),
   };
 }
 
@@ -234,9 +248,27 @@ export function parseUserIntentKeys(raw = process.env.SERVICE_INTENT_KEYS): User
   } catch { return []; }
 }
 
-export class BoundedHttpError extends Error {
-  constructor(readonly code: 'DEADLINE_EXCEEDED' | 'REQUEST_ABORTED' | 'REQUEST_TOO_LARGE' | 'RESPONSE_TOO_LARGE', readonly httpStatus?: number) {
-    super(code);
+/** Advisory headers can only reduce a locally capped, authenticated budget. */
+export function resolveDependencyDeadline(input: { serverDeadlineAt: number; verifiedDeadlineAtMs?: number; advisoryDeadline?: string }): number {
+  if (!Number.isSafeInteger(input.serverDeadlineAt) || input.serverDeadlineAt <= 0
+    || input.verifiedDeadlineAtMs !== undefined && (!Number.isSafeInteger(input.verifiedDeadlineAtMs) || input.verifiedDeadlineAtMs <= 0)) {
+    throw new TypeError('INVALID_DEADLINE');
+  }
+  const advisory = input.advisoryDeadline && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/u.test(input.advisoryDeadline)
+    ? Date.parse(input.advisoryDeadline) : NaN;
+  if (Number.isFinite(advisory) && input.verifiedDeadlineAtMs !== undefined && advisory > input.verifiedDeadlineAtMs) invalidDeadlineExtensions.add(1);
+  return Math.min(input.serverDeadlineAt, input.verifiedDeadlineAtMs ?? Infinity, Number.isFinite(advisory) ? advisory : Infinity);
+}
+
+export function childDeadlineAt(parentDeadlineAt: number, localDeadlineAt: number): number {
+  if (!Number.isSafeInteger(parentDeadlineAt) || !Number.isSafeInteger(localDeadlineAt)) throw new TypeError('INVALID_DEADLINE');
+  return Math.min(localDeadlineAt, parentDeadlineAt - 250);
+}
+
+export class BoundedHttpError extends DependencyCallError {
+  constructor(readonly code: 'DEADLINE_EXCEEDED' | 'REQUEST_ABORTED' | 'REQUEST_TOO_LARGE' | 'RESPONSE_TOO_LARGE', readonly httpStatus?: number,
+    readonly effect: DependencyEffect = 'UNKNOWN', readonly responseStarted = false) {
+    super(code, { httpStatus, effect, responseStarted });
     this.name = 'BoundedHttpError';
   }
 }
@@ -246,6 +278,8 @@ export interface BoundedFetchOptions {
   maxResponseBytes: number;
   maxRequestBytes?: number;
   now?: () => number;
+  dependency?: string;
+  capability?: string;
 }
 
 function requestBytes(body: BodyInit | null | undefined): number | null {
@@ -275,26 +309,55 @@ async function readWithAbort(reader: ReadableStreamDefaultReader<Uint8Array>, si
 }
 
 export async function fetchBounded(input: string | URL, init: RequestInit, options: BoundedFetchOptions): Promise<Response> {
+  const method = (init.method ?? 'GET').toUpperCase();
+  const name = (value?: string) => value && /^[a-z0-9][a-z0-9._:-]{0,119}$/u.test(value) ? value : 'unknown';
+  return trace.getTracer('nexedu.http').startActiveSpan('dependency.http', {
+    kind: SpanKind.CLIENT,
+    attributes: {
+      'http.request.method': ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'].includes(method) ? method : '_OTHER',
+      'dependency.name': name(options.dependency), 'dependency.capability': name(options.capability),
+    },
+  }, async (span) => {
+    try {
+      const response = await fetchBoundedResponse(input, init, options);
+      span.setAttribute('http.response.status_code', response.status);
+      if (response.status >= 400) span.setStatus({ code: SpanStatusCode.ERROR });
+      return response;
+    } catch (error) {
+      const safeCode = error instanceof BoundedHttpError || error instanceof DependencyCallError ? error.code : 'REQUEST_INVALID';
+      span.setAttribute('error.type', safeCode);
+      span.setStatus({ code: SpanStatusCode.ERROR });
+      throw error;
+    } finally { span.end(); }
+  });
+}
+
+async function fetchBoundedResponse(input: string | URL, init: RequestInit, options: BoundedFetchOptions): Promise<Response> {
   if (typeof input !== 'string' && !(input instanceof URL)) throw new TypeError('REQUEST_INPUT_UNSUPPORTED');
   const now = options.now ?? Date.now;
-  if (!Number.isFinite(options.deadlineAt)) throw new TypeError('INVALID_DEADLINE');
+  if (!Number.isSafeInteger(options.deadlineAt) || options.deadlineAt <= 0) throw new TypeError('INVALID_DEADLINE');
   const remainingMs = options.deadlineAt - now();
-  if (remainingMs <= 0) throw new BoundedHttpError('DEADLINE_EXCEEDED');
+  if (remainingMs <= 0) throw new BoundedHttpError('DEADLINE_EXCEEDED', undefined, 'NOT_SENT');
   if (!Number.isSafeInteger(options.maxResponseBytes) || options.maxResponseBytes < 1) throw new TypeError('INVALID_RESPONSE_BUDGET');
   const bodySize = requestBytes(init.body);
-  if (bodySize === null || bodySize > (options.maxRequestBytes ?? SERVICE_AUTH_BODY_MAX_BYTES)) throw new BoundedHttpError('REQUEST_TOO_LARGE');
-  if (init.signal?.aborted) throw new BoundedHttpError('REQUEST_ABORTED');
+  if (bodySize === null || bodySize > (options.maxRequestBytes ?? SERVICE_AUTH_BODY_MAX_BYTES)) throw new BoundedHttpError('REQUEST_TOO_LARGE', undefined, 'NOT_SENT');
+  if (init.signal?.aborted) throw new BoundedHttpError('REQUEST_ABORTED', undefined, 'NOT_SENT');
 
   const controller = new AbortController();
   const abortFromCaller = () => controller.abort();
   init.signal?.addEventListener('abort', abortFromCaller, { once: true });
   let expired = false;
-  const timer = setTimeout(() => { expired = true; controller.abort(); }, remainingMs);
+  const timer = setTimeout(() => { expired = true; controller.abort(); }, Math.min(remainingMs, 2_147_483_647));
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  let responseStarted = false;
+  let httpStatus: number | undefined;
   try {
     const headers = new Headers(init.headers);
     headers.set('x-request-deadline', new Date(options.deadlineAt).toISOString());
+    propagation.inject(context.active(), headers, { set(carrier, key, value) { if (key === 'traceparent' || key === 'tracestate') carrier.set(key, value); } });
     const response = await fetch(input, { ...init, headers, redirect: 'error', signal: controller.signal });
+    responseStarted = true;
+    httpStatus = response.status;
     if (!response.body) return response;
     reader = response.body.getReader();
     const chunks: Uint8Array[] = [];
@@ -305,7 +368,7 @@ export async function fetchBounded(input: string | URL, init: RequestInit, optio
       total += part.value.byteLength;
       if (total > options.maxResponseBytes) {
         void reader.cancel();
-        throw new BoundedHttpError('RESPONSE_TOO_LARGE', response.status);
+        throw new BoundedHttpError('RESPONSE_TOO_LARGE', response.status, 'UNKNOWN', true);
       }
       chunks.push(part.value);
     }
@@ -317,12 +380,15 @@ export async function fetchBounded(input: string | URL, init: RequestInit, optio
     return new Response([204, 205, 304].includes(response.status) ? null : bytes, { status: response.status, statusText: response.statusText, headers: responseHeaders });
   } catch (error) {
     if (error instanceof BoundedHttpError) {
-      if (expired && error.code === 'REQUEST_ABORTED') throw new BoundedHttpError('DEADLINE_EXCEEDED');
+      if (error.code === 'REQUEST_ABORTED') throw new BoundedHttpError(expired ? 'DEADLINE_EXCEEDED' : 'REQUEST_ABORTED', httpStatus, 'UNKNOWN', responseStarted);
       throw error;
     }
-    if (init.signal?.aborted) throw new BoundedHttpError('REQUEST_ABORTED');
-    if (expired) throw new BoundedHttpError('DEADLINE_EXCEEDED');
-    throw error;
+    if (init.signal?.aborted) throw new BoundedHttpError('REQUEST_ABORTED', httpStatus, 'UNKNOWN', responseStarted);
+    if (expired) throw new BoundedHttpError('DEADLINE_EXCEEDED', httpStatus, 'UNKNOWN', responseStarted);
+    const failure = new DependencyCallError('TRANSPORT_ERROR', { effect: 'UNKNOWN', responseStarted, httpStatus });
+    const cause = record(error) && record(error.cause) ? error.cause : undefined;
+    if (typeof cause?.code === 'string' && SAFE_NETWORK_CODES.has(cause.code)) Object.defineProperty(failure, 'cause', { value: { code: cause.code } });
+    throw failure;
   } finally {
     clearTimeout(timer);
     init.signal?.removeEventListener('abort', abortFromCaller);

@@ -1,0 +1,26 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { requestAiTranscription } from '../../src/infrastructure/clients/ai-transcription-client.js';
+
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+describe('Catalog AI transcription worker transport', () => {
+  it('preserves its worker budget and audio payload bound, then cancels without replaying generation', async () => {
+    vi.useFakeTimers();
+    const controller = new AbortController();
+    let cancelled = false;
+    const dispatch = vi.fn().mockResolvedValue(new Response(new ReadableStream({ cancel() { cancelled = true; } })));
+    vi.stubGlobal('fetch', dispatch);
+    let settled = false;
+    const pending = requestAiTranscription({ requestId: 'job-original', audio: Buffer.alloc(1024 * 1024), duration: 5,
+      language: 'en', expectedModel: 'model', signal: controller.signal, deadlineAt: Date.now() + 600_000 }).catch((error: unknown) => { settled = true; return error; });
+    await vi.advanceTimersByTimeAsync(15_000);
+    const stillRunning = !settled;
+    controller.abort();
+    const error = await pending;
+    expect(stillRunning).toBe(true);
+    expect(error).toMatchObject({ code: 'AI_TRANSCRIPTION_UNAVAILABLE' });
+    expect(cancelled).toBe(true);
+    expect(dispatch).toHaveBeenCalledOnce();
+    expect(JSON.parse(dispatch.mock.calls[0][1].body).requestId).toBe('job-original');
+  });
+});

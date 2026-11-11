@@ -48,4 +48,8 @@ export function createLoggerOptions(nodeEnv = process.env.NODE_ENV) {
 
 export const logger = pino(createLoggerOptions());
 
+export function shutdownTelemetry(): Promise<void> {
+  return import('./telemetry').then(({ shutdownTelemetry: shutdown }) => shutdown());
+}
+
 export default logger;

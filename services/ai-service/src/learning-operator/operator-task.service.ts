@@ -831,7 +831,8 @@ export class OperatorTaskService {
         await completeOwnerReconcile(tx, job);
         return 'FENCED';
       }
-      if (!['APPLYING', 'UNKNOWN'].includes(operation.status) || operation.proof || operation.receiptKey || operation.planId) {
+      // Append and archive operations store their target plan before any Owner write.
+      if (!['APPLYING', 'UNKNOWN'].includes(operation.status) || operation.proof || operation.receiptKey) {
         await failOwnerReconcile(tx, job, 'RECOVERY_STATE_MISMATCH');
         return 'QUARANTINED';
       }

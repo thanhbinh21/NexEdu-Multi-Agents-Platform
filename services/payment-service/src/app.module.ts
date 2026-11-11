@@ -1,5 +1,5 @@
 import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
-import { LoggingMiddleware } from '@lms/nestjs-common';
+import { DrainModule, LoggingMiddleware } from '@lms/nestjs-common';
 import { EarningsModule } from './earnings/earnings.module.js';
 import { EventHistoryModule } from './event-history/event-history.module.js';
 import { HealthController } from './health/health.controller.js';
@@ -12,7 +12,7 @@ import { DlqReplayModule } from './dlq-replay/dlq-replay.module.js';
 import { ReconciliationModule } from './reconciliation/reconciliation.module.js';
 
 @Module({
-  imports: [
+  imports: [DrainModule,
     PrismaModule,
     OrderModule,
     SePayModule,

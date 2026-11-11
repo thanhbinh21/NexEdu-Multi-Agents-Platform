@@ -470,6 +470,7 @@ model OutboxEvent {
   dedupeKey     String       @unique @map("dedupe_key")
   payload       Json
   traceId       String?      @map("trace_id")
+  traceparent   String?      @map("traceparent")
   causationId   String?      @map("causation_id")
   status        OutboxStatus @default(PENDING)
   retryCount    Int          @default(0) @map("retry_count")

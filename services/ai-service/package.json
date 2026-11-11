@@ -19,6 +19,7 @@
     "@lms/cache": "workspace:*",
     "@lms/env-validator": "workspace:*",
     "@lms/kafka-client": "workspace:*",
+    "@lms/logger": "workspace:*",
     "@lms/nestjs-common": "workspace:*",
     "@lms/types": "workspace:*",
     "@nestjs/common": "^11.0.0",

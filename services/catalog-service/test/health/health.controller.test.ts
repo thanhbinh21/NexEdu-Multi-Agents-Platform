@@ -1,7 +1,18 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+import { DrainTracker } from '@lms/nestjs-common';
 import { HealthController } from '../../src/health/health.controller.js';
 
 describe('HealthController (course-service)', () => {
+  it('reports drain as unavailable without querying the owner database', async () => {
+    const tracker = new DrainTracker(); await tracker.beginDrain();
+    const prisma = { $queryRaw: vi.fn().mockResolvedValue([]) };
+    const status = vi.fn();
+    const result = await new HealthController(prisma as any, tracker).ready({ headers: {} } as any, { status } as any);
+    expect(status).toHaveBeenCalledWith(503);
+    expect(result).toMatchObject({ success: false, code: 503, data: { ready: false } });
+    expect(result.message).not.toMatch(/database|ready|prisma/i);
+    expect(prisma.$queryRaw).not.toHaveBeenCalled();
+  });
   it('should return standard ApiResponse envelope for health check', () => {
     const controller = new HealthController();
     const req = {

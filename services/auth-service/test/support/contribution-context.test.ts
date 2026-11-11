@@ -255,7 +255,7 @@ describe('Auth contribution Support context', () => {
       contributionContext: context,
     }, 'learner-1', 'trace-owner-outage'), 503);
 
-    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(prisma.supportTicket.create).not.toHaveBeenCalled();
   });
 

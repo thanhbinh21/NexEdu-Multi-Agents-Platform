@@ -1,3 +1,4 @@
+import { fetchWithTimeout } from '../lib/http.js';
 import { Injectable } from '@nestjs/common';
 import { internalHeaders } from '@lms/nestjs-common';
 import { CompanionAttachmentError } from './companion-attachment.service.js';
@@ -18,12 +19,11 @@ export class CompanionAttachmentAuthorizationService {
     if (!baseUrl) throw new CompanionAttachmentError('AUTHORIZATION_UNAVAILABLE', 503);
     let response: Response;
     try {
-      response = await fetch(`${baseUrl}/internal/learning-companion/attachment-authorization`, {
+      response = await fetchWithTimeout(`${baseUrl}/internal/learning-companion/attachment-authorization`, {
         method: 'POST',
         headers: { ...internalHeaders('media-service'), 'content-type': 'application/json' },
         body: JSON.stringify(input),
-        signal: AbortSignal.timeout(5_000),
-      });
+      }, 5_000);
     } catch {
       throw new CompanionAttachmentError('AUTHORIZATION_UNAVAILABLE', 503);
     }

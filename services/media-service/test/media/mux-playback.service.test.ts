@@ -175,6 +175,22 @@ describe('Mux signed playback', () => {
     expect(checkpoint).not.toHaveBeenCalled();
   });
 
+  it('rejects oversized provider JSON responses before parsing them', async () => {
+    const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    vi.stubEnv('MUX_TOKEN_ID', 'mux-test-id');
+    vi.stubEnv('MUX_TOKEN_SECRET', 'mux-test-secret');
+    vi.stubEnv('MUX_SIGNING_KEY_ID', 'signing_key_12345678');
+    vi.stubEnv('MUX_SIGNING_PRIVATE_KEY_BASE64', Buffer.from(privateKey.export({ type: 'pkcs8', format: 'pem' }).toString()).toString('base64'));
+    vi.stubEnv('MEDIA_WATERMARK_SECRET_BASE64', Buffer.alloc(32, 7).toString('base64'));
+    vi.stubEnv('MUX_UPLOAD_URL_ENCRYPTION_KEY_BASE64', Buffer.alloc(32, 9).toString('base64'));
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ data: {}, padding: 'x'.repeat(70 * 1024) }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const service = new MuxPlaybackService();
+
+    await expect((service as any).apiRequest((service as any).config(), '/uploads/upload_id_12345678')).rejects.toThrow('Mux is unavailable');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it('fails closed without signing configuration and rejects malformed private provider URLs', () => {
     vi.stubEnv('MUX_TOKEN_ID', '');
     const service = new MuxPlaybackService();

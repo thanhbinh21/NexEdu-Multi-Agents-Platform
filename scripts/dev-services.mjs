@@ -2,7 +2,7 @@
 
 import { spawn, spawnSync } from 'node:child_process';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ownerCommandEnvironment, serviceOrchestrationEnvironment, webRuntimeEnvironment } from './lib/runtime-environment.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -10,6 +10,8 @@ const pnpm = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
 const cliArgs = new Set(process.argv.slice(2));
 const bootstrap = cliArgs.has('--bootstrap') || cliArgs.has('--setup');
 const withWeb = cliArgs.has('--with-web');
+const withoutAi = cliArgs.has('--without-ai');
+const withObservability = cliArgs.has('--with-observability');
 
 function concurrency() {
   const cliValue = process.argv.find((arg) => arg.startsWith('--concurrency='))?.split('=')[1];
@@ -36,7 +38,7 @@ run(process.execPath, ['scripts/assert-development-env.mjs']);
 run(process.execPath, ['scripts/prepare-dev.mjs', '--scope', withWeb ? 'all' : 'services']);
 
 // Reuse the repository's existing infrastructure, database and migration flow.
-run(pnpm, ['docker:up']);
+run(pnpm, [withObservability ? 'docker:up:observability' : 'docker:up']);
 run(process.execPath, ['scripts/assert-development-env.mjs', '--connect']);
 if (bootstrap) {
   console.log('[dev:services] bootstrap: warmup, migrations, Prisma clients and shared packages');
@@ -59,18 +61,31 @@ const services = [
   '@lms/payment-service',
 ];
 if (withWeb) services.push('web-client');
+const selectedServices = withoutAi ? services.filter(filter => filter !== '@lms/ai-service') : services;
 
 const serviceEnv = serviceOrchestrationEnvironment();
+if (withObservability) {
+  serviceEnv.NODE_ENV = 'development';
+  serviceEnv.OTEL_EXPORTER_OTLP_ENDPOINT = 'http://127.0.0.1:4318';
+  serviceEnv.OTEL_TRACES_SAMPLER_ARG = '1';
+  const preload = `--import=${pathToFileURL(path.join(root, 'packages/logger/dist/telemetry.js')).href}`;
+  if (!serviceEnv.NODE_OPTIONS?.split(/\s+/u).includes(preload)) {
+    serviceEnv.NODE_OPTIONS = [serviceEnv.NODE_OPTIONS, preload].filter(Boolean).join(' ');
+  }
+}
 const children = [];
 let stopping = false;
 let exitCode = 0;
-for (const filter of services.slice(0, concurrency())) {
+for (const filter of selectedServices.slice(0, concurrency())) {
   const packageOwner = filter.replace(/^@lms\//, '').replace(/-service$/, '');
   const owner = packageOwner === 'catalog' ? 'course' : packageOwner;
   const child = spawn(pnpm, ['--filter', filter, 'dev'], {
     cwd: root,
     stdio: 'inherit',
-    env: owner === 'web-client' ? webRuntimeEnvironment(serviceEnv) : ownerCommandEnvironment(owner, serviceEnv),
+    env: owner === 'web-client' ? webRuntimeEnvironment(serviceEnv) : ownerCommandEnvironment(owner, {
+      ...serviceEnv,
+      ...(withObservability ? { OTEL_SERVICE_NAME: filter.replace(/^@lms\//, ''), NEXEDU_PROCESS_ROLE: 'api' } : {}),
+    }),
     shell: process.platform === 'win32',
   });
   children.push(child);

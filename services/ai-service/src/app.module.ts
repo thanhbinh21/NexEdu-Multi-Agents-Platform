@@ -1,4 +1,6 @@
 import { Module } from '@nestjs/common';
+import type { MiddlewareConsumer, NestModule } from '@nestjs/common';
+import { DrainModule, LoggingMiddleware } from '@lms/nestjs-common';
 import { HealthController } from './health/health.controller.js';
 import { PrismaModule } from './infrastructure/prisma/prisma.module.js';
 import { CapabilitiesModule } from './capabilities/capabilities.module.js';
@@ -7,7 +9,11 @@ import { CompanionModule } from './learning-companion/companion.module.js';
 import { TranscriptionModule } from './transcription/transcription.module.js';
 
 @Module({
-  imports: [PrismaModule, CapabilitiesModule, OperatorModule, CompanionModule, TranscriptionModule],
+  imports: [DrainModule, PrismaModule, CapabilitiesModule, OperatorModule, CompanionModule, TranscriptionModule],
   controllers: [HealthController],
 })
-export class AppModule {}
+export class AppModule implements NestModule {
+  configure(consumer: MiddlewareConsumer): void {
+    consumer.apply(LoggingMiddleware).forRoutes('*');
+  }
+}

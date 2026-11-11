@@ -13,6 +13,25 @@ describe('production deploy runtime contract', () => {
     expect(dockerfile).not.toContain('node:20-alpine');
   });
 
+  it('runs the service process directly so stop signals reach its shutdown hooks', () => {
+    const dockerfile = fs.readFileSync(path.join(repositoryRoot, 'Dockerfile.service'), 'utf8');
+
+    expect(dockerfile).toContain('exec node --import /app/packages/logger/dist/telemetry.js dist/main.js');
+    expect(dockerfile).toContain('exec node node_modules/next/dist/bin/next start');
+  });
+
+  it('rejects a conflicting Compose project name before any repo Compose script runs', () => {
+    const conflict = spawnSync(process.execPath, ['scripts/assert-compose-project.mjs'], {
+      cwd: repositoryRoot, env: { ...process.env, COMPOSE_PROJECT_NAME: 'unexpected-project' }, encoding: 'utf8',
+    });
+    expect(conflict.status).toBe(1);
+    expect(conflict.stderr).toContain('COMPOSE_PROJECT_NAME must be nexedu');
+    const target = spawnSync(process.execPath, ['scripts/assert-compose-project.mjs'], {
+      cwd: repositoryRoot, env: { ...process.env, COMPOSE_PROJECT_NAME: 'nexedu' }, encoding: 'utf8',
+    });
+    expect(target.status).toBe(0);
+  });
+
   it('blocks deployment until an authorized production migration entrypoint exists', () => {
     const deployScript = fs.readFileSync(path.join(repositoryRoot, 'scripts/deploy-lightsail.sh'), 'utf8');
 
@@ -48,6 +67,10 @@ describe('production deploy runtime contract', () => {
     expect(aiService).not.toContain('ports:');
     expect(aiService).not.toContain('KAFKA_BROKER');
     expect(dockerignore).toMatch(/(^|\n)\.env\*/);
+    expect(dockerignore).toContain('**/node_modules/');
+    expect(dockerignore).toContain('**/.next/');
+    expect(dockerignore).toContain('.playwright-mcp');
+    expect(dockerignore).toContain('.tmp');
     expect(manifest.scripts?.['prisma:migrate:deploy']).toContain('prisma-migrate-retry.js');
   });
 
@@ -66,5 +89,53 @@ describe('production deploy runtime contract', () => {
     if (result.error && (result.error as NodeJS.ErrnoException).code === 'ENOENT') return;
     expect(result.error?.message).toBeUndefined();
     expect(result.status, result.stderr).toBe(0);
+  });
+
+  it('keeps observability private, bounded, digest-pinned, and opt-in in the existing Development Compose project', () => {
+    const compose = fs.readFileSync(path.join(repositoryRoot, 'docker-compose.yml'), 'utf8').replace(/\r\n/g, '\n');
+    const observabilityCompose = fs.readFileSync(path.join(repositoryRoot, 'docker-compose.observability.yml'), 'utf8').replace(/\r\n/g, '\n');
+    const collector = fs.readFileSync(path.join(repositoryRoot, 'observability/otel-collector.yaml'), 'utf8').replace(/\r\n/g, '\n');
+    const prometheus = fs.readFileSync(path.join(repositoryRoot, 'observability/prometheus.yaml'), 'utf8').replace(/\r\n/g, '\n');
+    const devServices = fs.readFileSync(path.join(repositoryRoot, 'scripts/dev-services.mjs'), 'utf8');
+    const dockerfile = fs.readFileSync(path.join(repositoryRoot, 'Dockerfile.service'), 'utf8');
+    const production = fs.readFileSync(path.join(repositoryRoot, 'docker-compose.production.yml'), 'utf8');
+    const aiAppModule = fs.readFileSync(path.join(repositoryRoot, 'services/ai-service/src/app.module.ts'), 'utf8');
+    const manifest = JSON.parse(fs.readFileSync(path.join(repositoryRoot, 'package.json'), 'utf8')) as { scripts?: Record<string, string> };
+
+    expect(compose).toContain('profiles: [observability]');
+    expect(compose).toContain('otel/opentelemetry-collector-contrib:0.165.0@sha256:e40d61f10c9a617cca1ffd1be4d7e2b3a4b0f0001798ff07e58cabe82e618cea');
+    expect(compose).toContain('jaegertracing/jaeger:2.23.0@sha256:3823829974ccfc2485d2e48b165579091f32295022ae80ca49704e2f4834116e');
+    expect(observabilityCompose).toContain('grafana/grafana:13.2.5@sha256:9f7aa1e1e3246aade5792d35a738049f7f32f89cd51d1956cf426a4e86268a84');
+    expect(compose).toContain('prom/prometheus:v3.13.2@sha256:508729e0e2d18e11fd742a5a5ca70e557b940a93948c3c95fd0123a6fd538b69');
+    expect(compose).toContain('127.0.0.1:4318:4318');
+    expect(compose).toContain('127.0.0.1:16686:16686');
+    expect(compose).toContain('127.0.0.1:9090:9090');
+    expect(compose).toContain('./observability/jaeger.yaml:/etc/jaeger/jaeger.yaml:ro');
+    expect(observabilityCompose).toContain('GF_AUTH_ANONYMOUS_ENABLED: "false"');
+    expect(observabilityCompose).toContain('GF_FEATURE_TOGGLES_jaegerEnableGrpcEndpoint: "true"');
+    expect(aiAppModule).toContain('LoggingMiddleware');
+    expect(aiAppModule).toMatch(/consumer\.apply\(LoggingMiddleware\)\.forRoutes\('\*'\)/);
+    expect(compose).toContain('name: nexedu_kafka-kraft-data');
+    expect(compose).toContain('name: lms-network');
+    expect(prometheus).toContain('time: 7d');
+    expect(collector).toContain('jaeger:4317');
+    expect(collector).toContain('0.0.0.0:9464');
+    expect(collector).not.toMatch(/^\s+(?:debug|logging):/m);
+    expect(collector).not.toMatch(/^\s+logs:/m);
+    expect(devServices).toContain('--with-observability');
+    expect(manifest.scripts?.['docker:up:observability']).toBeDefined();
+    expect(dockerfile).toContain('node --import /app/packages/logger/dist/telemetry.js dist/main.js');
+    expect(production).toContain('stop_grace_period: 35s');
+    expect(production).toContain('OTEL_SERVICE_NAME: catalog-enrollment-worker');
+    expect(production).toContain('NEXEDU_PROCESS_ROLE: enrollment-worker');
+
+    const config = spawnSync('docker', ['compose', '-p', 'nexedu', '-f', 'docker-compose.yml', '-f', 'docker-compose.observability.yml', '--profile', 'observability', 'config', '--quiet'], {
+      cwd: repositoryRoot,
+      env: { ...process.env, GRAFANA_ADMIN_USER: 'development-check', GRAFANA_ADMIN_PASSWORD: 'temporary-check-only' },
+      encoding: 'utf8',
+    });
+    if (config.error && (config.error as NodeJS.ErrnoException).code === 'ENOENT') return;
+    expect(config.error?.message).toBeUndefined();
+    expect(config.status, config.stderr).toBe(0);
   });
 });

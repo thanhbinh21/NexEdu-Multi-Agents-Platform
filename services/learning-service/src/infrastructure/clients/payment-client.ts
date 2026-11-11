@@ -1,3 +1,4 @@
+import { fetchWithTimeout } from './http.js';
 import { internalHeaders } from '@lms/nestjs-common';
 
 const PAYMENT_SERVICE_URL = (process.env.PAYMENT_SERVICE_URL || 'http://localhost:3003').replace(/\/$/, '');
@@ -24,7 +25,7 @@ export async function getPaymentCreatorPathOrderTitle(input: {
 }): Promise<string | null> {
   try {
     const params = new URLSearchParams({ userId: input.userId, creatorPathId: input.creatorPathId });
-    const response = await fetch(`${PAYMENT_SERVICE_URL}/internal/orders/${encodeURIComponent(input.orderId)}/creator-path-title?${params.toString()}`, {
+    const response = await fetchWithTimeout(`${PAYMENT_SERVICE_URL}/internal/orders/${encodeURIComponent(input.orderId)}/creator-path-title?${params.toString()}`, {
       headers: { ...internalHeaders('learning-service', input.traceId) },
       signal: AbortSignal.timeout(8000),
     });
@@ -49,7 +50,7 @@ export async function getPaymentEntitlementEvidence(input: {
 }): Promise<{ ok: true; data: PaymentEntitlementEvidence } | { ok: false; status: number; message: string }> {
   try {
     const params = new URLSearchParams({ userId: input.userId, courseId: input.courseId, courseVersionId: input.courseVersionId });
-    const response = await fetch(`${PAYMENT_SERVICE_URL}/internal/orders/${encodeURIComponent(input.orderId)}/entitlement-evidence?${params.toString()}`, {
+    const response = await fetchWithTimeout(`${PAYMENT_SERVICE_URL}/internal/orders/${encodeURIComponent(input.orderId)}/entitlement-evidence?${params.toString()}`, {
       headers: { ...internalHeaders('learning-service', input.traceId) },
       signal: AbortSignal.timeout(8000),
     });

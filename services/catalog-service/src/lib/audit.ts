@@ -21,7 +21,7 @@ export async function writeAuditLog(input: {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(input),
-    });
+    }, 10_000, { dependency: 'auth', capability: 'audit', operation: 'UNSAFE_WRITE' });
   } catch {
     // Audit logging should never block category operations.
   }

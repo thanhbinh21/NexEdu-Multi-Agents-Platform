@@ -45,6 +45,7 @@ export type InternalScope =
   | 'course:reconciliation:read'
   | 'course:reconciliation:repair'
   | 'payment:order:read'
+  | 'payment:ops-metrics:read'
   | 'media:storage:remediate'
   | 'media:companion-attachment:manage'
   | 'notification:write'
