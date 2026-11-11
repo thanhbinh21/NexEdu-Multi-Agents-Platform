@@ -1,3 +1,4 @@
+import { fetchWithTimeout } from '../lib/http.js';
 import { Injectable } from '@nestjs/common';
 import { canonicalRole, internalHeaders } from '@lms/nestjs-common';
 
@@ -424,15 +425,12 @@ export class CourseAttachmentAuthorizationService {
   }
 
   private async fetchJson<T>(url: string, traceId: string): Promise<{ ok: boolean; status: number; data: T }> {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.getInternalTimeoutMs());
     try {
-      const response = await fetch(url, {
-        signal: controller.signal,
+      const response = await fetchWithTimeout(url, {
         headers: {
           ...internalHeaders('media-service', traceId),
         },
-      });
+      }, this.getInternalTimeoutMs());
       if (!response.ok) return { ok: false, status: response.status, data: {} as T };
       const payload = await response.json() as { success?: unknown; code?: unknown; data?: T };
       if (payload.success !== true || payload.code !== response.status || !payload.data || typeof payload.data !== 'object') {
@@ -441,8 +439,6 @@ export class CourseAttachmentAuthorizationService {
       return { ok: true, status: response.status, data: payload.data };
     } catch {
       return { ok: false, status: 503, data: {} as T };
-    } finally {
-      clearTimeout(timer);
     }
   }
 

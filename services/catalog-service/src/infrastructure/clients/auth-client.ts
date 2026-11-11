@@ -77,7 +77,7 @@ export async function fetchPublicCreators(traceId?: string): Promise<PublicCreat
         ...internalHeaders('course-service', traceId),
         'Content-Type': 'application/json',
       },
-    });
+    }, 5_000, { dependency: 'auth', capability: 'public-creators', operation: 'READ' });
     if (!response.ok) {
       return { available: false, reason: 'AUTH_ELIGIBILITY_PROJECTION_UNAVAILABLE' };
     }
@@ -106,7 +106,7 @@ export async function fetchInternalInstructors(traceId?: string): Promise<Intern
         ...internalHeaders('course-service', traceId),
         'Content-Type': 'application/json',
       },
-    });
+    }, 5_000, { dependency: 'auth', capability: 'instructors', operation: 'READ' });
 
     if (!response.ok) {
       return [];
@@ -141,7 +141,7 @@ export async function fetchInternalUsersBatch(
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({ userIds }),
-    });
+    }, 5_000, { dependency: 'auth', capability: 'users', operation: 'READ' });
 
     if (!response.ok) return {};
 
@@ -166,7 +166,7 @@ export async function fetchInternalAdminIds(traceId?: string): Promise<string[]>
       ...internalHeaders('course-service', traceId),
       'Content-Type': 'application/json',
     },
-  }, 5_000);
+  }, 5_000, { dependency: 'auth', capability: 'admins', operation: 'READ' });
   if (!response.ok) throw new Error(`Admin recipient lookup failed (${response.status})`);
 
   const payload: unknown = await response.json();
@@ -210,6 +210,7 @@ export async function checkCurrentAccountAccess(
   userId: string,
   userRole: string | undefined,
   traceId = '',
+  context?: { deadlineAt: number; signal: AbortSignal },
 ): Promise<CurrentAccountDecision> {
   const id = userId.trim();
   const gatewayRole = userRole?.trim() ?? '';
@@ -218,8 +219,8 @@ export async function checkCurrentAccountAccess(
   try {
     const response = await fetchWithTimeout(
       `${(process.env.AUTH_SERVICE_URL || 'http://localhost:3001').replace(/\/$/, '')}/internal/users/${encodeURIComponent(id)}`,
-      { headers: internalHeaders('course-service', traceId) },
-      8_000,
+      { headers: internalHeaders('course-service', traceId), signal: context?.signal },
+      5_000, { dependency: 'auth', capability: 'account', operation: 'READ', parentDeadlineAt: context?.deadlineAt },
     );
     if (response.status === 404) {
       return { allowed: false, statusCode: 403, message: 'Account unavailable; Course access is restricted' };
@@ -299,7 +300,7 @@ export async function fetchCreatorEligibility(userId: string, traceId?: string):
         ...internalHeaders('course-service', traceId),
         'Content-Type': 'application/json',
       },
-    });
+    }, 5_000, { dependency: 'auth', capability: 'creator-eligibility', operation: 'READ' });
     if (!response.ok) return null;
     const json = (await response.json()) as { success?: unknown; data?: unknown };
     return json.success === true && isCreatorEligibility(json.data) ? json.data : null;
@@ -325,7 +326,7 @@ export async function checkCreatorMutationEligibility(
         ...internalHeaders('course-service', traceId),
         'Content-Type': 'application/json',
       },
-    });
+    }, 5_000, { dependency: 'auth', capability: 'creator-eligibility', operation: 'READ' });
     if (!response.ok) {
       return {
         allowed: false,

@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { EventEmitter } from 'node:events';
+import { defer, firstValueFrom } from 'rxjs';
 import { verifyServiceAuthToken, serviceBodyHash, type ServiceAuthKey } from '../../src/http/service-auth';
 import { AiProviderClient } from '../../src/http/ai-provider-client';
+import { createDrainMiddleware, DrainInterceptor, DrainTracker } from '../../src/lifecycle/drain';
 
 const key: ServiceAuthKey = {
   keyId: 'learning-ai-test', issuer: 'learning-service', audience: 'ai-service', secret: 'test-service-auth-secret-0123456789abcdef',
@@ -21,6 +24,66 @@ const request = {
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
 describe('AiProviderClient', () => {
+  it('signs the trusted parent deadline and shortens the accepted request body', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
+    vi.stubEnv('AI_SERVICE_URL', 'http://ai-service.test');
+    const courseKey = { ...key, keyId: 'course-ai-test', issuer: 'course-service' };
+    vi.stubEnv('SERVICE_CLIENT_AUTH_KEYS', JSON.stringify([courseKey]));
+    const bodyRequest = { ...request, deadlineAt: new Date(1_180_000).toISOString() };
+    const fetcher = vi.fn(async () => new Response(JSON.stringify({
+      success: true, code: 200,
+      data: { requestId: bodyRequest.requestId, status: 'SETTLED', usage: { inputTokens: 3, outputTokens: 2 },
+        result: { text: '{"mentions":[]}', model: 'gemini-3.5-flash-lite', providerCalls: 1 },
+        expiresAt: new Date(1_200_000).toISOString() }, trace_id: 'trace-fixture',
+    }), { status: 200, headers: { 'content-type': 'application/json' } }));
+    vi.stubGlobal('fetch', fetcher);
+    const tracker = new DrainTracker();
+    const req = Object.assign(new EventEmitter(), { path: '/api/creator/courses/course-1/metadata-assistance/proposals', method: 'POST', headers: {}, aborted: false });
+    const res = Object.assign(new EventEmitter(), { writableFinished: false });
+    const execution = { switchToHttp: () => ({ getRequest: () => req, getResponse: () => res }) } as any;
+    createDrainMiddleware(tracker)(req as any, res as any, vi.fn());
+    const result = await firstValueFrom(new DrainInterceptor(tracker).intercept(execution, {
+      handle: () => defer(() => new AiProviderClient('course-service').generateCapability(bodyRequest, 'trace-fixture')),
+    }));
+    expect(result).toMatchObject({ status: 'SETTLED' });
+    const [url, init] = fetcher.mock.calls[0]!;
+    const postPath = '/internal/ai/capabilities/career-intelligence/requests';
+    expect(url).toBe(`http://ai-service.test${postPath}`);
+    const submitted = JSON.parse(String(init?.body));
+    const deadlineAtMs = 1_119_750;
+    expect(submitted.deadlineAt).toBe(new Date(deadlineAtMs).toISOString());
+    expect(new Headers(init?.headers).get('x-request-deadline')).toBe(new Date(deadlineAtMs).toISOString());
+    expect(verifyServiceAuthToken(new Headers(init?.headers).get('x-service-auth') ?? '', [courseKey], {
+      method: 'POST', path: postPath, body: submitted, requestId: bodyRequest.requestId,
+      purpose: 'ai:capability:submit', nowMs: 1_000_000,
+    })).toMatchObject({ deadlineAtMs });
+    res.emit('finish');
+  });
+
+  it('propagates caller disconnect to the signed AI write without a follow-up status request', async () => {
+    vi.stubEnv('AI_SERVICE_URL', 'http://ai-service.test');
+    vi.stubEnv('SERVICE_CLIENT_AUTH_KEYS', JSON.stringify([key]));
+    let signal: AbortSignal | undefined;
+    const fetcher = vi.fn((_url: unknown, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+      signal = init?.signal as AbortSignal;
+      signal.addEventListener('abort', () => reject(new Error('socket closed')), { once: true });
+    }));
+    vi.stubGlobal('fetch', fetcher);
+    const tracker = new DrainTracker();
+    const req = Object.assign(new EventEmitter(), { path: '/api/creator/courses/course-1/metadata-assistance/proposals', method: 'POST', headers: {}, aborted: false });
+    const res = Object.assign(new EventEmitter(), { writableFinished: false });
+    const execution = { switchToHttp: () => ({ getRequest: () => req, getResponse: () => res }) } as any;
+    createDrainMiddleware(tracker)(req as any, res as any, vi.fn());
+    const result = firstValueFrom(new DrainInterceptor(tracker).intercept(execution, {
+      handle: () => defer(() => new AiProviderClient('learning-service').generateCapability(request, 'trace-fixture')),
+    })).catch((error: unknown) => error);
+    while (!signal) await Promise.resolve();
+    res.emit('close');
+    await expect(result).resolves.toMatchObject({ code: 'AI_SERVICE_UNAVAILABLE' });
+    expect(signal?.aborted).toBe(true);
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+
   it('looks up the same accepted request after a lost submit response without resubmitting', async () => {
     vi.stubEnv('AI_SERVICE_URL', 'http://ai-service.test');
     vi.stubEnv('SERVICE_CLIENT_AUTH_KEYS', JSON.stringify([key]));

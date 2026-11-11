@@ -35,6 +35,24 @@ let producer: Producer | null = null;
 let startPromise: Promise<void> | null = null;
 let stopPromise: Promise<void> | null = null;
 let stopping = false;
+let drainPromise: Promise<void> | null = null;
+const enrollmentTopics: KafkaTopic[] = [TOPICS.ENROLLMENT_CREATED, TOPICS.ENROLLMENT_CREATED_RETRY_5S,
+  TOPICS.ENROLLMENT_CREATED_RETRY_30S, TOPICS.ENROLLMENT_CREATED_RETRY_30S_2, TOPICS.ENROLLMENT_CREATED_RETRY_1M];
+
+export function stopAcceptingKafkaWork(): void {
+  stopping = true;
+  try {
+    consumer?.pause(enrollmentTopics.map((topic) => ({ topic })));
+  } catch { /* Startup may not have initialized the group; drain waits then stops it. */ }
+}
+
+export function drainKafkaConsumers(): Promise<void> {
+  stopAcceptingKafkaWork();
+  return drainPromise ??= (async () => {
+    await startPromise;
+    await consumer?.stop();
+  })();
+}
 
 async function handleEnrollmentCreatedEvent(
   prisma: PrismaClient,
@@ -132,13 +150,7 @@ export function startKafkaConsumers(prisma: PrismaClient): Promise<void> {
       producer = nextProducer;
       consumer = nextConsumer;
 
-      const topics: KafkaTopic[] = [
-        TOPICS.ENROLLMENT_CREATED,
-        TOPICS.ENROLLMENT_CREATED_RETRY_5S,
-        TOPICS.ENROLLMENT_CREATED_RETRY_30S,
-        TOPICS.ENROLLMENT_CREATED_RETRY_30S_2,
-        TOPICS.ENROLLMENT_CREATED_RETRY_1M,
-      ];
+      const topics = enrollmentTopics;
 
       await consumeTopicRoutes(nextConsumer, nextProducer, {
         routes: topics.map((topic) => ({
@@ -168,7 +180,7 @@ export function startKafkaConsumers(prisma: PrismaClient): Promise<void> {
 
 export function stopKafkaConsumers(): Promise<void> {
   if (stopPromise) return stopPromise;
-  stopping = true;
+  stopAcceptingKafkaWork();
   const starting = startPromise;
   stopPromise = (async () => {
     let startFailed = false;

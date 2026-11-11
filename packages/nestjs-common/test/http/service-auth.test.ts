@@ -1,10 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createHash } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
+import { propagation, SpanKind, SpanStatusCode, trace, type Span } from '@opentelemetry/api';
+import { callDependency, DependencyCallError } from '../../src/http/dependency-policy';
 import {
   BoundedHttpError,
   createServiceAuthHeaders,
   createUserIntentProof,
   fetchBounded,
+  resolveDependencyDeadline,
+  childDeadlineAt,
   parseServiceAuthKeys,
   parseUserIntentKeys,
   selectServiceAuthKey,
@@ -35,6 +39,38 @@ const intentKey: UserIntentKey = {
 };
 
 describe('service authentication signatures', () => {
+  it('signs v2 deadlines, rejects expiry and tampering, and keeps v1 service and intent compatibility', () => {
+    const bounded = { ...request, deadlineAtMs: now + 5_000 };
+    const token = createServiceAuthHeaders(serviceKey, bounded, now)['x-service-auth']!;
+    const [payload, signature] = token.split('.');
+    const claims = JSON.parse(Buffer.from(payload!, 'base64url').toString());
+    expect(claims.v).toBe(2);
+    expect(verifyServiceAuthToken(token, [serviceKey], request, now)?.deadlineAtMs).toBe(now + 5_000);
+    expect(verifyServiceAuthToken(token, [serviceKey], request, now + 5_000)).toBeNull();
+    const changed = Buffer.from(JSON.stringify({ ...claims, deadlineAtMs: now + 50_000 })).toString('base64url');
+    expect(verifyServiceAuthToken(`${changed}.${signature}`, [serviceKey], request, now)).toBeNull();
+    expect(verifyServiceAuthToken(createServiceAuthHeaders(serviceKey, request, now)['x-service-auth']!, [serviceKey], request, now)?.deadlineAtMs).toBeUndefined();
+    const intent = createUserIntentProof(intentKey, { ...bounded, actorId: requestId, taskId: requestId }, now);
+    expect(JSON.parse(Buffer.from(intent.split('.')[0]!, 'base64url').toString()).v).toBe(1);
+  });
+
+  it.each([0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, '1798000005000', null, undefined])('rejects malformed signed v2 deadline %s', (deadlineAtMs) => {
+    const token = createServiceAuthHeaders(serviceKey, request, now)['x-service-auth']!;
+    const claims = JSON.parse(Buffer.from(token.split('.')[0]!, 'base64url').toString());
+    const payload = Buffer.from(JSON.stringify({ ...claims, v: 2, deadlineAtMs })).toString('base64url');
+    const signature = createHmac('sha256', serviceKey.secret).update(payload).digest('base64url');
+    expect(verifyServiceAuthToken(`${payload}.${signature}`, [serviceKey], request, now)).toBeNull();
+  });
+
+  it('never accepts deadline extensions, ignores malformed advisory, and reserves each child budget', () => {
+    expect(resolveDependencyDeadline({ serverDeadlineAt: now + 10_000, verifiedDeadlineAtMs: now + 5_000, advisoryDeadline: new Date(now + 20_000).toISOString() })).toBe(now + 5_000);
+    expect(resolveDependencyDeadline({ serverDeadlineAt: now + 10_000, advisoryDeadline: 'invalid' })).toBe(now + 10_000);
+    expect(resolveDependencyDeadline({ serverDeadlineAt: now + 10_000, advisoryDeadline: '2026' })).toBe(now + 10_000);
+    expect(resolveDependencyDeadline({ serverDeadlineAt: now + 10_000, advisoryDeadline: new Date(now + 1_000).toISOString() })).toBe(now + 1_000);
+    const child = childDeadlineAt(now + 5_000, now + 10_000);
+    expect(child).toBe(now + 4_750);
+    expect(childDeadlineAt(child, now + 10_000)).toBe(now + 4_500);
+  });
   it('hashes the JSON wire shape with the same canonical rules as personalFingerprint', () => {
     const expected = createHash('sha256').update('{"a":1}').digest('hex');
     expect(serviceBodyHash({ a: 1, optional: undefined })).toBe(expected);
@@ -103,6 +139,74 @@ describe('service authentication signatures', () => {
 
 describe('fetchBounded', () => {
   afterEach(() => vi.restoreAllMocks());
+
+  it('classifies failed dispatch and body failure separately so only pre-result reads retry', async () => {
+    let attempts = 0;
+    vi.stubGlobal('fetch', async () => { if (++attempts === 1) throw new TypeError('private host and token'); return new Response('ok'); });
+    const result = await callDependency({
+      dependency: 'unit-transport-owner', capability: 'snapshot', operation: 'READ', deadlineAt: now + 5_000, now: () => now, random: () => 0,
+      execute: () => fetchBounded('https://service.test/secret-path?token=private', {}, { deadlineAt: now + 5_000, maxResponseBytes: 10, now: () => now }),
+    });
+    expect(await result.text()).toBe('ok');
+    expect(attempts).toBe(2);
+    vi.stubGlobal('fetch', async () => new Response(new ReadableStream({ start(controller) { controller.error(new Error('private body failure')); } })));
+    await expect(fetchBounded('https://service.test/read', {}, { deadlineAt: now + 5_000, maxResponseBytes: 10, now: () => now }))
+      .rejects.toMatchObject({ code: 'TRANSPORT_ERROR', responseStarted: true, effect: 'UNKNOWN', message: 'TRANSPORT_ERROR' });
+  });
+
+  it('marks local rejection NOT_SENT but body deadline UNKNOWN', async () => {
+    await expect(fetchBounded('https://service.test/read', {}, { deadlineAt: now, maxResponseBytes: 10, now: () => now }))
+      .rejects.toMatchObject({ code: 'DEADLINE_EXCEEDED', effect: 'NOT_SENT' });
+    vi.stubGlobal('fetch', async () => new Response(new ReadableStream({ pull() { return new Promise<void>(() => {}); } })));
+    await expect(fetchBounded('https://service.test/read', {}, { deadlineAt: Date.now() + 10, maxResponseBytes: 10 }))
+      .rejects.toMatchObject({ code: 'DEADLINE_EXCEEDED', effect: 'UNKNOWN' });
+  });
+
+  it('preserves only allowlisted network codes without retaining raw transport exceptions', async () => {
+    vi.stubGlobal('fetch', async () => { throw Object.assign(new Error('private connection details'), { cause: { code: 'ECONNRESET', token: 'private' } }); });
+    const allowed = await fetchBounded('https://service.test/read', {}, { deadlineAt: now + 5_000, maxResponseBytes: 10, now: () => now }).catch((error) => error);
+    expect(allowed).toMatchObject({ code: 'TRANSPORT_ERROR', cause: { code: 'ECONNRESET' } });
+    expect(JSON.stringify(allowed)).not.toMatch(/private|token|details/u);
+    vi.stubGlobal('fetch', async () => { throw Object.assign(new Error('private'), { cause: { code: 'private-host' } }); });
+    const unknown = await fetchBounded('https://service.test/read', {}, { deadlineAt: now + 5_000, maxResponseBytes: 10, now: () => now }).catch((error) => error);
+    expect(unknown.cause).toBeUndefined();
+  });
+
+  it('keeps the client span through body consumption and injects trace context without sensitive fields', async () => {
+    const span = { setAttribute: vi.fn(), setStatus: vi.fn(), end: vi.fn(), recordException: vi.fn() };
+    const start = vi.fn((_name, _options, callback) => callback(span as unknown as Span));
+    vi.spyOn(trace, 'getTracer').mockReturnValue({ startActiveSpan: start } as never);
+    vi.spyOn(propagation, 'inject').mockImplementation((_context, carrier, setter) => {
+      setter!.set(carrier, 'traceparent', '00-11111111111111111111111111111111-2222222222222222-01');
+      setter!.set(carrier, 'baggage', 'private-user=secret');
+    });
+    let finish!: () => void;
+    let sentHeaders!: Headers;
+    vi.stubGlobal('fetch', async (_input: string, init: RequestInit) => {
+      sentHeaders = new Headers(init.headers);
+      return new Response(new ReadableStream({ start(controller) { finish = () => { controller.enqueue(new TextEncoder().encode('ok')); controller.close(); }; } }));
+    });
+    const pending = fetchBounded('https://service.test/private-path?token=private', { method: 'POST', body: 'private body' }, {
+      deadlineAt: now + 5_000, maxResponseBytes: 10, now: () => now, dependency: 'learning-service', capability: 'receipt',
+    });
+    await Promise.resolve();
+    expect(span.end).not.toHaveBeenCalled();
+    finish();
+    expect(await (await pending).text()).toBe('ok');
+    expect(start.mock.calls[0]![1]).toMatchObject({ kind: SpanKind.CLIENT, attributes: { 'http.request.method': 'POST', 'dependency.name': 'learning-service', 'dependency.capability': 'receipt' } });
+    expect(sentHeaders.get('traceparent')).toBe('00-11111111111111111111111111111111-2222222222222222-01');
+    expect(sentHeaders.get('baggage')).toBeNull();
+    expect(span.end).toHaveBeenCalledOnce();
+    expect(span.setAttribute).toHaveBeenCalledWith('http.response.status_code', 200);
+    expect(JSON.stringify([start.mock.calls[0]?.slice(0, 2), span.setAttribute.mock.calls])).not.toMatch(/private|secret|token|service\.test/u);
+    expect(span.recordException).not.toHaveBeenCalled();
+    vi.stubGlobal('fetch', async () => { throw new Error('private provider exception'); });
+    await expect(fetchBounded('https://service.test/private', {}, { deadlineAt: now + 5_000, maxResponseBytes: 10, now: () => now }))
+      .rejects.toBeInstanceOf(DependencyCallError);
+    expect(span.setStatus).toHaveBeenLastCalledWith({ code: SpanStatusCode.ERROR });
+    expect(span.setAttribute).toHaveBeenCalledWith('error.type', 'TRANSPORT_ERROR');
+    expect(span.recordException).not.toHaveBeenCalled();
+  });
 
   it('stops while streaming a response once the byte budget is exceeded', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(new ReadableStream({

@@ -1,0 +1,23 @@
+{
+  "annotations": {"list": []},
+  "editable": false,
+  "panels": [
+    {
+      "datasource": {"type": "datasource", "uid": "-- Grafana --"},
+      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 0},
+      "id": 1,
+      "options": {"content": "G3 background dispatch and worker roles are not activated. Queue depth, age, leases, permits, recovery, provider admission, and UNKNOWN panels will be added only when the owner exposes and verifies those measurements. No data does not mean healthy or empty.", "mode": "markdown"},
+      "title": "G3 metrics unavailable — not activated",
+      "type": "text"
+    }
+  ],
+  "refresh": "30s",
+  "schemaVersion": 39,
+  "tags": ["nexedu", "development", "agent"],
+  "templating": {"list": []},
+  "time": {"from": "now-1h", "to": "now"},
+  "timezone": "browser",
+  "title": "NexEdu Agent Background",
+  "uid": "nexedu-agent-background",
+  "version": 1
+}

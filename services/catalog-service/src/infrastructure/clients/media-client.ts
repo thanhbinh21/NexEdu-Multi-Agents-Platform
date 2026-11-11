@@ -31,7 +31,7 @@ export async function fetchInternalMediaReadiness(mediaAssetIds: string[], trace
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({ mediaAssetIds }),
-    });
+    }, 5_000, { dependency: 'media', capability: 'readiness', operation: 'READ' });
     if (!response.ok) throw new Error(`Media service returned ${response.status}`);
 
     const payload = await response.json() as { success?: boolean; data?: unknown };

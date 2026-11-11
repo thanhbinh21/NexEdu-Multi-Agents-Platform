@@ -20,7 +20,7 @@ export async function getUserStatus(userId: string, traceId = ''): Promise<UserS
     const timeoutMs = Number(process.env.INTERNAL_HTTP_TIMEOUT_MS || '2000');
     const res = await fetchWithTimeout(`${baseUrl}/internal/users/${encodeURIComponent(userId)}`, {
       headers: internalHeaders('notification-service', traceId),
-    }, timeoutMs);
+    }, timeoutMs, 'READ');
 
     if (res.status === 404) return { ok: false, reason: 'not-found' };
     if (res.status === 403) return { ok: false, reason: 'forbidden' };
@@ -58,7 +58,7 @@ export async function getUserData(userId: string, traceId = ''): Promise<UserInt
     const timeoutMs = Number(process.env.INTERNAL_HTTP_TIMEOUT_MS || '2000');
     const res = await fetchWithTimeout(`${baseUrl}/internal/users/${encodeURIComponent(userId)}`, {
       headers: internalHeaders('notification-service', traceId),
-    }, timeoutMs);
+    }, timeoutMs, 'READ');
 
     if (!res.ok) {
       logger.warn({ errorCode: 'AUTH_USER_LOOKUP_FAILED', status: res.status, traceId }, 'Internal user details could not be resolved');
@@ -83,7 +83,7 @@ export async function getAdminIds(traceId = ''): Promise<string[]> {
     const timeoutMs = Number(process.env.INTERNAL_HTTP_TIMEOUT_MS || '2000');
     const response = await fetchWithTimeout(`${baseUrl}/internal/admins`, {
       headers: internalHeaders('notification-service', traceId),
-    }, timeoutMs);
+    }, timeoutMs, 'READ');
     if (!response.ok) throw new Error('NOTIFICATION_RECIPIENT_UNAVAILABLE');
     const payload: unknown = await response.json();
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('NOTIFICATION_RECIPIENT_UNAVAILABLE');

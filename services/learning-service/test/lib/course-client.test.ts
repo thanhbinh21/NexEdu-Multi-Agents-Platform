@@ -1,6 +1,13 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ServiceUnavailableException } from '@nestjs/common';
-import { getCatalogSelectionSnapshot, getCreatorResourceManifest, getCourseById, getCourseCurriculum, getCourseVersionById, getGoalPackVersionLifecycle, getLessonCompanionContext } from '../../src/infrastructure/clients/course-client.js';
+vi.mock('@lms/logger', () => ({ logger: { warn: vi.fn() } }));
+let scenario = 0;
+let { getCatalogSelectionSnapshot, getCourseById, getCourseCurriculum, getCourseVersionById, getCreatorResourceManifest, getGoalPackVersionLifecycle, getLessonCompanionContext } = await import('../../src/infrastructure/clients/course-client.js');
+beforeEach(async () => {
+  vi.stubEnv('COURSE_SERVICE_URL', `http://course-scenario-${++scenario}.test`);
+  vi.resetModules();
+  ({ getCatalogSelectionSnapshot, getCourseById, getCourseCurriculum, getCourseVersionById, getCreatorResourceManifest, getGoalPackVersionLifecycle, getLessonCompanionContext } = await import('../../src/infrastructure/clients/course-client.js'));
+});
 
 function response(status: number, data?: unknown) {
   return new Response(JSON.stringify({ success: status < 400, code: status, message: 'test response', data, trace_id: 'trace-course-test' }), {
@@ -10,7 +17,7 @@ function response(status: number, data?: unknown) {
 }
 
 describe('Course client availability semantics', () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
   it('reads a strict exact Creator manifest and distinguishes missing, legacy-unsupported and owner failure', async () => {
     const manifest = {
@@ -28,7 +35,7 @@ describe('Course client availability semantics', () => {
 
     await expect(getCreatorResourceManifest('course-1', 'version-1')).resolves.toEqual({ status: 'AVAILABLE', manifest });
     expect(String(fetchMock.mock.calls[0]?.[0])).toContain('/internal/courses/course-1/creator-resources/version-1');
-    expect(fetchMock.mock.calls[0]?.[1]?.headers).toMatchObject({ 'x-internal-call': 'learning-service' });
+    expect(Object.fromEntries(new Headers(fetchMock.mock.calls[0]?.[1]?.headers))).toMatchObject({ 'x-internal-call': 'learning-service' });
     await expect(getCreatorResourceManifest('course-1', 'missing')).resolves.toEqual({ status: 'MISSING' });
     await expect(getCreatorResourceManifest('course-1', 'legacy')).resolves.toEqual({ status: 'UNSUPPORTED' });
     await expect(getCreatorResourceManifest('course-1', 'version-1')).rejects.toBeInstanceOf(ServiceUnavailableException);
@@ -83,7 +90,8 @@ describe('Course client availability semantics', () => {
 
     await expect(getLessonCompanionContext('version-1', 'lesson-version-1', signal)).resolves.toEqual(data);
     expect(String(fetchMock.mock.calls[0]?.[0])).toContain('/internal/course-versions/version-1/lessons/lesson-version-1/companion-context');
-    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ signal, headers: { 'x-internal-call': 'learning-service' } });
+    expect(Object.fromEntries(new Headers(fetchMock.mock.calls[0]?.[1]?.headers))).toMatchObject({ 'x-internal-call': 'learning-service' });
+    expect((fetchMock.mock.calls[0]?.[1]?.signal as AbortSignal).aborted).toBe(false);
   });
 
   it('rejects a Course context payload with mismatched exact identifiers', async () => {

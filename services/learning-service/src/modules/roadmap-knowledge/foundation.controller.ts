@@ -1,3 +1,4 @@
+import { fetchWithTimeout } from '../../infrastructure/clients/http.js';
 import crypto from 'node:crypto';
 import { CallHandler, Controller, ExecutionContext, Get, Injectable, NestInterceptor, Optional, Patch, Post, Req, Res, ServiceUnavailableException, UseGuards, UseInterceptors } from '@nestjs/common';
 import { of, from, mergeMap, type Observable } from 'rxjs';
@@ -217,7 +218,7 @@ export class FoundationFeatureInterceptor implements NestInterceptor {
     return from((async () => {
       const response = context.switchToHttp().getResponse<Response>();
       try {
-        const owner = await fetch(`${(process.env.AUTH_SERVICE_URL || 'http://localhost:3001').replace(/\/$/, '')}/internal/users/${encodeURIComponent(actor)}`, { headers: internalHeaders('learning-service', traceId(request)), signal: AbortSignal.timeout(8000) });
+        const owner = await fetchWithTimeout(`${(process.env.AUTH_SERVICE_URL || 'http://localhost:3001').replace(/\/$/, '')}/internal/users/${encodeURIComponent(actor)}`, { headers: internalHeaders('learning-service', traceId(request)), signal: AbortSignal.timeout(8000) });
         if (owner.status === 404) return response.status(403).json({ success: false, code: 403, message: 'Account unavailable; private history retained', data: null, trace_id: traceId(request) });
         if (!owner.ok) throw new Error('Auth dependency unavailable');
         const body: unknown = await owner.json();

@@ -142,6 +142,8 @@ describe('InternalGuard', () => {
     ['learning-service', 'media:companion-attachment:manage'],
     ['learning-service', 'ai:operator:use'],
     ['learning-service', 'ai:companion:use'],
+    ['learning-service', 'learning:ops-metrics:read'],
+    ['payment-service', 'payment:ops-metrics:read'],
     ['course-service', 'ai:transcription:generate'],
     ['learning-service', 'course:creator-path:manifest:read'],
     ['payment-service', 'course:creator-path:manifest:read'],

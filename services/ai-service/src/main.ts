@@ -4,9 +4,13 @@ import { fileURLToPath } from 'node:url';
 import 'reflect-metadata';
 import helmet from 'helmet';
 import { NestFactory } from '@nestjs/core';
+import { logger, shutdownTelemetry } from '@lms/logger';
+import { createDrainMiddleware, DrainInterceptor, DrainTracker } from '@lms/nestjs-common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule } from './app.module.js';
 import { resolveAiServiceConfig } from './config.js';
+import { OperatorRunnerService } from './learning-operator/operator-runner.service.js';
+import { CompanionService } from './learning-companion/companion.service.js';
 
 function loadLocalEnv(): void {
   const serviceDir = path.dirname(fileURLToPath(import.meta.url));
@@ -33,10 +37,40 @@ async function bootstrap(): Promise<void> {
   loadLocalEnv();
   const config = resolveAiServiceConfig();
   const app = await NestFactory.create<NestExpressApplication>(AppModule, { logger: false });
+  const drain = app.get(DrainTracker);
+  app.use(createDrainMiddleware(drain));
+  app.useGlobalInterceptors(app.get(DrainInterceptor));
   app.useBodyParser('json', { limit: '36mb' });
   app.use(helmet());
-  app.enableShutdownHooks(['SIGINT', 'SIGTERM']);
   await app.listen(config.port, '0.0.0.0');
+
+  let shutdownPromise: Promise<void> | undefined;
+  const shutdown = (signal: string): Promise<void> => shutdownPromise ??= (async () => {
+    const watchdog = setTimeout(() => process.exit(1), 25_000);
+    try {
+      app.get(OperatorRunnerService, { strict: false }).beginDrain();
+      app.get(CompanionService, { strict: false }).beginDrain();
+      await drain.beginDrain();
+      const listenerClosed = new Promise<void>((resolve, reject) => {
+        app.getHttpServer().close((error?: Error) => error ? reject(error) : resolve());
+      });
+      void listenerClosed.catch(() => undefined);
+      if (!await drain.waitForDrain(18_000)) throw new Error('DRAIN_TIMEOUT');
+      await listenerClosed;
+      await app.close();
+      await shutdownTelemetry();
+      clearTimeout(watchdog);
+      logger.info({ signal }, 'AI service closed');
+      process.exit(0);
+    } catch {
+      clearTimeout(watchdog);
+      logger.error({ errorCode: 'AI_SHUTDOWN_FAILED' }, 'AI service shutdown failed');
+      process.exit(1);
+    }
+  })();
+
+  process.once('SIGTERM', () => { void shutdown('SIGTERM'); });
+  process.once('SIGINT', () => { void shutdown('SIGINT'); });
 }
 
 void bootstrap().catch(() => {

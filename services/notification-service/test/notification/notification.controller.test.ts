@@ -27,6 +27,32 @@ vi.mock('@lms/logger', () => ({
 }));
 
 import { logger } from '@lms/logger';
+import { DrainTracker } from '@lms/nestjs-common';
+
+it('keeps authentication email work tracked until its provider result settles', async () => {
+  const tracker = new DrainTracker();
+  let complete!: () => void;
+  mailerMocks.sendAuthEmail.mockImplementationOnce(() => new Promise((resolve) => { complete = () => resolve({ simulated: false }); }));
+  const delivery = new EmailDeliveryService(tracker);
+  const pending = delivery.sendAuthEmail({ to: 'learner@example.test', idempotencyKey: 'test-only-command', subject: 'Test', text: 'Test', html: '<p>Test</p>' });
+  await tracker.beginDrain();
+  const drainedEarly = await tracker.waitForDrain(0);
+  complete();
+  await pending;
+  expect(drainedEarly).toBe(false);
+  await expect(tracker.waitForDrain(0)).resolves.toBe(true);
+});
+
+it('reports unready during drain without issuing a database query', async () => {
+  const tracker = new DrainTracker();
+  await tracker.beginDrain();
+  const prisma = { $queryRaw: vi.fn().mockResolvedValue([]) };
+  const res: any = { status: vi.fn(() => res), json: vi.fn() };
+  await new HealthController(prisma as any, tracker).ready({ headers: {} } as any, res);
+  expect(res.status).toHaveBeenCalledWith(503);
+  expect(res.json.mock.calls[0][0]).toMatchObject({ success: false, code: 503, data: { ready: false } });
+  expect(prisma.$queryRaw).not.toHaveBeenCalled();
+});
 
 const authSecurityRequest = {
   userId: 'user-123',
@@ -95,7 +121,7 @@ function installNotificationStore(prisma: any): Map<string, Record<string, any>>
 }
 
 function createController(prisma: any, events: any) {
-  const emailDelivery = new EmailDeliveryService();
+  const emailDelivery = new EmailDeliveryService(new DrainTracker());
   return new NotificationController(
     new NotificationService(prisma),
     new AuthSecurityEmailService(prisma, emailDelivery),

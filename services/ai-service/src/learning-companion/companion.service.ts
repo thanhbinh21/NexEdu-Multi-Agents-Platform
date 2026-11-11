@@ -836,6 +836,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
   private cleanupTimer?: ReturnType<typeof setInterval>;
   private ticking = false;
   private stopping = false;
+  private currentTick?: Promise<void>;
   private readonly aborts = new Map<string, AbortController>();
 
   private readonly catalog: (signal?: AbortSignal) => Promise<RoadmapCatalogSnapshot>;
@@ -2306,11 +2307,15 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  onModuleDestroy() {
+  beginDrain() {
     this.stopping = true;
     clearInterval(this.timer);
     clearInterval(this.cleanupTimer);
     for (const abort of this.aborts.values()) abort.abort();
+  }
+  async onModuleDestroy() {
+    this.beginDrain();
+    await this.currentTick;
   }
 
   abort(turnId: string) { this.aborts.get(turnId)?.abort(); }
@@ -4464,22 +4469,27 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
   async tick() {
     if (this.ticking || this.stopping || !this.config.enabled || this.config.mode === 'OFF') return;
     this.ticking = true;
-    try {
-      const active = new Set<Promise<void>>();
-      while (!this.stopping) {
-        while (!this.stopping && active.size < Math.min(this.config.maxSlots, 2)) {
-          const lease = await this.claim();
-          if (!lease) break;
-          const running = this.run(lease).finally(() => active.delete(running));
-          active.add(running);
-        }
-        if (!active.size) break;
-        await Promise.race(active);
-      }
-      await Promise.all(active);
-    } finally {
+    const currentTick = this.runTick();
+    this.currentTick = currentTick;
+    try { await currentTick; } finally {
       this.ticking = false;
+      if (this.currentTick === currentTick) this.currentTick = undefined;
     }
+  }
+
+  private async runTick() {
+    const active = new Set<Promise<void>>();
+    while (!this.stopping) {
+      while (!this.stopping && active.size < Math.min(this.config.maxSlots, 2)) {
+        const lease = await this.claim();
+        if (!lease) break;
+        const running = this.run(lease).finally(() => active.delete(running));
+        active.add(running);
+      }
+      if (!active.size) break;
+      await Promise.race(active);
+    }
+    await Promise.all(active);
   }
 
   private async run(lease: CompanionLease) {

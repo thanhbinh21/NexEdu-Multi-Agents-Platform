@@ -48,6 +48,8 @@ export {
   createServiceAuthHeaders,
   createUserIntentProof,
   fetchBounded,
+  resolveDependencyDeadline,
+  childDeadlineAt,
   parseServiceAuthKeys,
   selectServiceAuthKey,
   parseUserIntentKeys,
@@ -62,6 +64,16 @@ export {
   type VerifiedServiceAuth,
   type VerifiedUserIntent,
 } from './http/service-auth';
+export {
+  callDependency,
+  DependencyCallError,
+  parseRetryAfter,
+  type DependencyCall,
+  type DependencyEffect,
+  type DependencyErrorCode,
+  type DependencyOperation,
+} from './http/dependency-policy';
+export { normalizeDependencyName } from './http/dependency-metrics';
 export {
   AiProviderClient,
   AiProviderClientError,
@@ -85,6 +97,10 @@ export { ApiExceptionFilter, HttpExceptionFilter, isApiErrorResponse, safeHttpEx
 
 // Middleware
 export { LoggingMiddleware } from './middleware/logging.middleware';
+export { createDrainMiddleware, DrainInterceptor, DrainModule, DrainTracker, getDependencyRequestContext, type DependencyRequestContext } from './lifecycle/drain';
+export { createOwnerOutboxMetricRecorder, createOwnerOutboxPublishFailureCounter, recordOwnerOutboxMetrics,
+  recordOwnerOutboxPublishFailure, type OwnerOutboxSnapshot } from './observability/owner-outbox-metrics';
+export { currentTraceParent } from './observability/trace-context';
 
 // Decorators
 export { UserId } from './decorators/user-id.decorator';

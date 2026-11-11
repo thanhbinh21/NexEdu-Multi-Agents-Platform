@@ -27,16 +27,21 @@ export class TranscriptionWorker implements OnModuleInit, OnModuleDestroy {
       this.timer.unref();
     }
   }
-  async onModuleDestroy() {
+  stopAcceptingWork(): void {
     this.stopping = true;
     if (this.timer) clearInterval(this.timer);
+    this.timer = undefined;
     this.active?.abort();
+  }
+  async drain(): Promise<void> {
+    this.stopAcceptingWork();
     while (this.running) {
       await new Promise<void>((resolve) => {
         setTimeout(resolve, 100);
       });
     }
   }
+  onModuleDestroy(): Promise<void> { return this.drain(); }
 
   async tick() {
     if (this.running || this.stopping) return;
@@ -167,7 +172,8 @@ export class TranscriptionWorker implements OnModuleInit, OnModuleDestroy {
         const audioBytes = await readFile(audio);
         if (control.signal.aborted || this.stopping || !readTranscriptionConfig().enabled) throw new Error('TRANSCRIPTION_DISABLED');
         const result = await requestAiTranscription({ requestId: job.id, audio: audioBytes, duration,
-          language: job.language as 'vi' | 'en' | 'auto', expectedModel: job.model });
+          language: job.language as 'vi' | 'en' | 'auto', expectedModel: job.model,
+          signal: control.signal, deadlineAt: startedAt + 600_000 });
         if (result.model !== job.model) throw new Error('AI_TRANSCRIPTION_MODEL_CHANGED');
         fullText = result.fullText;
         segments = result.segments;

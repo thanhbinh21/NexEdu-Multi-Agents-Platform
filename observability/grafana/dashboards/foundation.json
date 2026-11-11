@@ -1,0 +1,369 @@
+{
+  "annotations": {
+    "list": []
+  },
+  "editable": false,
+  "graphTooltip": 1,
+  "panels": [
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "nexedu-prometheus"
+      },
+      "description": "Instrument http.server.request.duration -> http_server_request_duration_seconds_count; labels service_name and normalized http_route were observed in the Development scrape.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 0
+      },
+      "id": 1,
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "single"
+        }
+      },
+      "targets": [
+        {
+          "expr": "sum by (service_name, http_route) (rate(http_server_request_duration_seconds_count[5m]))",
+          "legendFormat": "{{service_name}} {{http_route}}",
+          "refId": "A"
+        }
+      ],
+      "title": "HTTP request rate by service and route",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "nexedu-prometheus"
+      },
+      "description": "Instrument http.server.request.duration -> http_server_request_duration_seconds_bucket; observed labels service_name and http_route. p95 is descriptive and follows the shared middleware histogram buckets.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 0
+      },
+      "id": 2,
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "single"
+        }
+      },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum by (service_name, http_route, le) (rate(http_server_request_duration_seconds_bucket[5m])))",
+          "legendFormat": "{{service_name}} {{http_route}}",
+          "refId": "A"
+        }
+      ],
+      "title": "HTTP p95 latency by service and route",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "nexedu-prometheus"
+      },
+      "description": "5xx ratio by service and normalized route. Zero is inferred only when the denominator has a real traffic series; absent request instrumentation remains no-data.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 0,
+        "y": 8
+      },
+      "id": 3,
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "single"
+        }
+      },
+      "targets": [
+        {
+          "expr": "(sum by (service_name, http_route) (rate(http_server_request_duration_seconds_count{http_response_status_code=~\"5..\"}[5m])) or on (service_name, http_route) (0 * sum by (service_name, http_route) (rate(http_server_request_duration_seconds_count[5m])))) / (sum by (service_name, http_route) (rate(http_server_request_duration_seconds_count[5m])) > 0)",
+          "legendFormat": "{{service_name}} {{http_route}}",
+          "refId": "A"
+        }
+      ],
+      "title": "HTTP 5xx ratio by service and route",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "nexedu-prometheus"
+      },
+      "description": "Metered shared HTTP dependency policy. Instrument to expected Prometheus mapping: attempts -> nexedu_http_dependency_attempts_total; failures -> nexedu_http_dependency_failures_total{outcome}; retries -> nexedu_http_dependency_retries_total; timeouts -> nexedu_http_dependency_timeouts_total{effect}; breaker open -> nexedu_http_dependency_breaker_open_total{effect}; duration -> nexedu_http_dependency_duration_seconds_bucket. service_name comes from the process resource, dependency is a bounded logical owner name. No real retry, timeout or breaker transition has occurred in this verification run; those series correctly remain no-data.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 12,
+        "y": 8
+      },
+      "id": 4,
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "single"
+        }
+      },
+      "targets": [
+        {
+          "expr": "sum by (service_name, dependency) (rate(nexedu_http_dependency_attempts_total[5m]))",
+          "legendFormat": "attempt {{service_name}} -> {{dependency}}",
+          "refId": "A"
+        },
+        {
+          "expr": "sum by (service_name, dependency, outcome) (rate(nexedu_http_dependency_failures_total[5m]))",
+          "legendFormat": "failure {{service_name}} -> {{dependency}} ({{outcome}})",
+          "refId": "B"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum by (service_name, dependency, le) (rate(nexedu_http_dependency_duration_seconds_bucket[5m])))",
+          "legendFormat": "p95 {{service_name}} -> {{dependency}}",
+          "refId": "C"
+        },
+        {
+          "expr": "sum by (service_name, dependency) (rate(nexedu_http_dependency_retries_total[5m]))",
+          "legendFormat": "retry {{service_name}} -> {{dependency}}",
+          "refId": "D"
+        },
+        {
+          "expr": "sum by (service_name, dependency, effect) (rate(nexedu_http_dependency_timeouts_total[5m]))",
+          "legendFormat": "timeout {{service_name}} -> {{dependency}} ({{effect}})",
+          "refId": "E"
+        },
+        {
+          "expr": "sum by (service_name, dependency, effect) (rate(nexedu_http_dependency_breaker_open_total[5m]))",
+          "legendFormat": "breaker open {{service_name}} -> {{dependency}} ({{effect}})",
+          "refId": "F"
+        }
+      ],
+      "title": "HTTP dependency attempts, failures and retries",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "nexedu-prometheus"
+      },
+      "description": "Kafka Admin samples committed consumer offsets against topic high watermarks every 30 seconds and exports aggregate kafka_consumer_offset_lag. kafka_broker_available reports Admin connectivity for active groups. No per-topic or group labels.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 0,
+        "y": 15
+      },
+      "id": 5,
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "single"
+        }
+      },
+      "targets": [
+        {
+          "expr": "kafka_consumer_offset_lag",
+          "legendFormat": "lag {{service_name}}",
+          "refId": "A"
+        },
+        {
+          "expr": "kafka_broker_available",
+          "legendFormat": "broker {{service_name}}",
+          "refId": "B"
+        }
+      ],
+      "title": "Kafka consumer offset lag",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "nexedu-prometheus"
+      },
+      "description": "Learning and Payment worker ticks refresh the snapshot from each service's own OutboxEvent table every 5 seconds; the authenticated owner snapshot endpoint shares this query. Exported as nexedu_owner_outbox_* with service_name; no cross-owner database reads.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 12,
+        "y": 15
+      },
+      "id": 6,
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "single"
+        }
+      },
+      "targets": [
+        {
+          "expr": "nexedu_owner_outbox_open",
+          "legendFormat": "open {{service_name}}",
+          "refId": "A"
+        },
+        {
+          "expr": "nexedu_owner_outbox_failed",
+          "legendFormat": "failed {{service_name}}",
+          "refId": "B"
+        },
+        {
+          "expr": "nexedu_owner_outbox_oldest_age_seconds",
+          "legendFormat": "oldest seconds {{service_name}}",
+          "refId": "C"
+        }
+      ],
+      "title": "Owner outbox status (Learning and Payment)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "datasource",
+        "uid": "-- Grafana --"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 24,
+        "x": 0,
+        "y": 22
+      },
+      "id": 7,
+      "options": {
+        "content": "Open Explore -> Jaeger to follow sampled HTTP traces and linked Kafka consumer spans. HTTP latency and request panels use observed normalized routes. Jaeger development storage is disposable and has a 24-hour maximum TTL. Agent background-worker/provider metrics are not activated by this G2 dashboard.",
+        "mode": "markdown"
+      },
+      "title": "Trace exploration and scope",
+      "type": "text"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "nexedu-prometheus"
+      },
+      "description": "One bounded sample per active service process from the SDK's observable heartbeat. It confirms the process exports telemetry; it does not assert dependency readiness. Missing samples are not replaced with zero.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "max": 1
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 24,
+        "x": 0,
+        "y": 29
+      },
+      "id": 8,
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "single"
+        }
+      },
+      "targets": [
+        {
+          "expr": "nexedu_service_process_heartbeat",
+          "legendFormat": "{{service_name}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Active service process heartbeat",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "nexedu-prometheus" },
+      "description": "Currently active inbound requests by service. This is a gauge; no-data is preserved when a service has not exported the instrument.",
+      "fieldConfig": { "defaults": { "unit": "short", "min": 0 }, "overrides": [] },
+      "gridPos": { "h": 6, "w": 12, "x": 12, "y": 35 },
+      "id": 9,
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom" },
+        "tooltip": { "mode": "single" }
+      },
+      "targets": [
+        { "expr": "sum by (service_name) (http_server_active_requests)", "legendFormat": "{{service_name}}", "refId": "A" }
+      ],
+      "title": "Active HTTP requests by service",
+      "type": "timeseries"
+    }
+  ],
+  "refresh": "30s",
+  "schemaVersion": 39,
+  "tags": [
+    "nexedu",
+    "development"
+  ],
+  "templating": {
+    "list": []
+  },
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "timezone": "browser",
+  "title": "NexEdu Foundation",
+  "uid": "nexedu-foundation",
+  "version": 4
+}

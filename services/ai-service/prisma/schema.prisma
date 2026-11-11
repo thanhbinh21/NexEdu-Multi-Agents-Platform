@@ -72,6 +72,7 @@ model LearningOperatorTask {
   kind               String
   status             String   @default("QUEUED")
   taskRevision       Int      @default(1)
+  backgroundRevision Int      @default(0) @map("background_revision")
   recoveryRevision   Int      @default(1) @map("recovery_revision")
   writerGeneration   Int      @default(1) @map("writer_generation")
   executionMode      String   @default("OPERATOR")
@@ -211,6 +212,7 @@ model LearningCompanionTurn {
   requestHash       String
   sequence          Int
   conversationRevision Int
+  backgroundRevision Int      @default(0) @map("background_revision")
   status            String   @default("QUEUED")
   revision          Int      @default(1)
   input             Json?
@@ -352,6 +354,16 @@ model AiAgentJobOutbox {
   traceId        String?  @map("trace_id")
   causationId    String?  @map("causation_id")
   status         String   @default("PENDING")
+  schemaVersion  Int      @default(1) @map("schema_version")
+  deliveryRevision Int    @default(1) @map("delivery_revision")
+  publishAttempts Int     @default(0) @map("publish_attempts")
+  executionAttempts Int   @default(0) @map("execution_attempts")
+  deliveryState  String?  @map("delivery_state")
+  lastDeliveredAt DateTime? @map("last_delivered_at")
+  deadLetteredAt DateTime? @map("dead_lettered_at")
+  boundLeaseToken Int?    @map("bound_lease_token")
+  boundWriterGeneration Int? @map("bound_writer_generation")
+  activeDeadlineAt DateTime? @map("active_deadline_at")
   retryCount     Int      @default(0) @map("retry_count")
   nextAttemptAt  DateTime @default(now()) @map("next_attempt_at")
   claimToken     String?  @map("claim_token")
@@ -360,8 +372,47 @@ model AiAgentJobOutbox {
   lastErrorCode  String?  @map("last_error_code")
   createdAt      DateTime @default(now()) @map("created_at")
   updatedAt      DateTime @updatedAt @map("updated_at")
+  replays        AiBackgroundJobReplay[]
 
   @@index([status, nextAttemptAt])
+  @@index([schemaVersion, deliveryState, nextAttemptAt, id], map: "ai_job_delivery_due_idx")
   @@index([lockedUntil])
   @@map("ai_agent_job_outbox")
+}
+
+model AiBackgroundJobReplay {
+  id             String   @id @default(uuid())
+  jobId          String   @map("job_id")
+  actorId        String   @map("actor_id")
+  idempotencyKey String   @map("idempotency_key")
+  requestHash    String   @map("request_hash")
+  fromRevision   Int      @map("from_revision")
+  toRevision     Int      @map("to_revision")
+  reasonCode     String   @map("reason_code")
+  createdAt      DateTime @default(now()) @map("created_at")
+  job            AiAgentJobOutbox @relation(fields: [jobId], references: [id], onDelete: Restrict)
+
+  @@unique([actorId, idempotencyKey])
+  @@index([jobId, createdAt])
+  @@map("ai_background_job_replays")
+}
+
+model AiJobQuarantine {
+  id              String   @id @default(uuid())
+  sourceTopic     String   @map("source_topic")
+  sourcePartition Int      @map("source_partition")
+  sourceOffset    String   @map("source_offset")
+  payloadHash     String   @map("payload_hash")
+  reasonCode      String   @map("reason_code")
+  traceId         String?  @map("trace_id")
+  createdAt       DateTime @default(now()) @map("created_at")
+  publishedAt     DateTime? @map("published_at")
+  publishAttempts Int      @default(0) @map("publish_attempts")
+  nextAttemptAt   DateTime @default(now()) @map("next_attempt_at")
+  claimToken      String?  @map("claim_token")
+  lockedUntil     DateTime? @map("locked_until")
+
+  @@unique([sourceTopic, sourcePartition, sourceOffset], map: "ai_quarantine_source_key")
+  @@index([publishedAt, nextAttemptAt])
+  @@map("ai_job_quarantines")
 }

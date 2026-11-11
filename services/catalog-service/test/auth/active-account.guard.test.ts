@@ -1,6 +1,7 @@
 import { HttpException, type ExecutionContext } from '@nestjs/common';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ActiveAccountGuard } from '../../src/auth/active-account.guard.js';
+import { EventEmitter } from 'node:events';
 
 function makeContext(request: Record<string, unknown>): ExecutionContext {
   return {
@@ -24,8 +25,36 @@ describe('Course ActiveAccountGuard', () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
+  });
+
+  it('rejects an expired child budget before the guard dispatches to Auth', async () => {
+    fetchMock.mockResolvedValue(accountResponse('ACTIVE'));
+    await expect(guard.canActivate(makeContext({ user: { userId: 'creator-1', userRole: 'CREATOR' }, headers: {},
+      serviceAuth: { deadlineAtMs: Date.now() + 100 } }))).rejects.toMatchObject({ status: 503 });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('cancels a guard lookup body when the client disconnects before interceptors run', async () => {
+    vi.useFakeTimers();
+    let cancelled = false;
+    fetchMock.mockResolvedValue(new Response(new ReadableStream({ cancel() { cancelled = true; } })));
+    const request = Object.assign(new EventEmitter(), { method: 'GET', user: { userId: 'creator-1', userRole: 'CREATOR' }, headers: {} });
+    const response = Object.assign(new EventEmitter(), { writableFinished: false });
+    const execution = { switchToHttp: () => ({ getRequest: () => request, getResponse: () => response }) } as unknown as ExecutionContext;
+    let settled = false;
+    const outcome = guard.canActivate(execution).catch((error: unknown) => { settled = true; return error; });
+    await vi.advanceTimersByTimeAsync(0);
+    response.emit('close');
+    await vi.advanceTimersByTimeAsync(0);
+    const cancelledImmediately = settled;
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(await outcome).toMatchObject({ status: 503 });
+    expect(cancelledImmediately).toBe(true);
+    expect(cancelled).toBe(true);
+    expect(fetchMock).toHaveBeenCalledOnce();
   });
 
   it('checks the current Auth account and allows ACTIVE Creator identity without requiring an active credential', async () => {
@@ -37,15 +66,10 @@ describe('Course ActiveAccountGuard', () => {
     }))).resolves.toBe(true);
 
     expect(fetchMock).toHaveBeenCalledOnce();
-    expect(fetchMock).toHaveBeenCalledWith(
-      'http://auth.test/internal/users/creator-1',
-      expect.objectContaining({
-        headers: expect.objectContaining({
-          'x-internal-call': 'course-service',
-          'x-trace-id': 'trace-active-account',
-        }),
-      }),
-    );
+    expect(fetchMock.mock.calls[0][0]).toBe('http://auth.test/internal/users/creator-1');
+    const headers = new Headers(fetchMock.mock.calls[0][1].headers);
+    expect(headers.get('x-internal-call')).toBe('course-service');
+    expect(headers.get('x-trace-id')).toBe('trace-active-account');
   });
 
   it('rejects a stale gateway Creator role after Auth changes the current account role', async () => {

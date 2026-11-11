@@ -1,9 +1,10 @@
+import { createDrainMiddleware, DrainInterceptor, DrainTracker } from '@lms/nestjs-common';
 import './infrastructure/runtime/load-env.js';
 import 'reflect-metadata';
 import helmet from 'helmet';
 import { json as expressJson } from 'express';
 import { HttpAdapterHost, NestFactory } from '@nestjs/core';
-import { logger } from '@lms/logger';
+import { logger, shutdownTelemetry } from '@lms/logger';
 import { startKafkaConsumers, stopKafkaConsumers } from './infrastructure/messaging/kafka-consumer.js';
 import { startDlqProcessor, stopDlqProcessor } from './infrastructure/messaging/dlq-processor.js';
 import { startLearningOutboxWorker, stopLearningOutboxWorker } from './infrastructure/messaging/outbox.js';
@@ -40,6 +41,9 @@ function boundedJson(limit: string, label: string) {
 async function bootstrap(): Promise<void> {
   const app = await NestFactory.create(AppModule, { logger: false, abortOnError: false });
   const prisma = app.get(PrismaService);
+  const drain = app.get(DrainTracker);
+  app.use(createDrainMiddleware(drain));
+  app.useGlobalInterceptors(app.get(DrainInterceptor));
 
   app.use('/api/my-roadmaps', boundedJson('512kb', 'My Roadmap JSON body exceeds 512 KB'));
   app.use('/api/roadmap-intelligence', boundedJson('128kb', 'Intelligence JSON body exceeds 128 KB'));
@@ -77,42 +81,33 @@ async function bootstrap(): Promise<void> {
     logger.warn('[learning-service] KAFKA_BROKER not set - skipping Kafka consumers');
   }
 
-  let shutdownPromise: Promise<void> | null = null;
+  let shutdownPromise: Promise<void> | undefined;
   const gracefulShutdown = (signal: string): Promise<void> => {
     if (shutdownPromise) return shutdownPromise;
     shutdownPromise = (async () => {
-      logger.info({ signal }, '[learning-service] Shutting down...');
-      const forceExitTimer = setTimeout(() => process.exit(1), 10_000);
-      const failedSteps: string[] = [];
+      const watchdog = setTimeout(() => process.exit(1), 25_000);
       try {
-        await stopLearningOutboxWorker();
-      } catch {
-        failedSteps.push('OUTBOX_DRAIN_FAILED');
-      }
-      try {
-        await stopKafkaConsumers();
-      } catch {
-        failedSteps.push('KAFKA_DRAIN_FAILED');
-      }
-      try {
-        await stopDlqProcessor();
-      } catch {
-        failedSteps.push('DLQ_DRAIN_FAILED');
-      }
-      try {
-        // PrismaModule closes its owner pool after application workers and HTTP have drained.
+        await drain.beginDrain();
+        const listenerClosed = new Promise<void>((resolve, reject) => {
+          app.getHttpServer().close((error?: Error) => error ? reject(error) : resolve());
+        });
+        void listenerClosed.catch(() => undefined);
+        const workers = drain.track(Promise.allSettled([
+          stopLearningOutboxWorker, stopKafkaConsumers, stopDlqProcessor
+        ].map(stop => stop())));
+        if (!await drain.waitForDrain(18_000)) throw new Error('DRAIN_TIMEOUT');
+        if ((await workers).some(result => result.status === 'rejected')) throw new Error('WORKER_DRAIN_FAILED');
+        await listenerClosed;
+        await shutdownTelemetry();
         await app.close();
+        clearTimeout(watchdog);
+        logger.info({ signal }, 'Service closed');
+        process.exit(0);
       } catch {
-        failedSteps.push('NEST_APP_CLOSE_FAILED');
-      }
-      clearTimeout(forceExitTimer);
-      if (failedSteps.length) {
-        logger.error({ code: 'LEARNING_SHUTDOWN_FAILED', failedSteps }, '[learning-service] Shutdown failed');
+        clearTimeout(watchdog);
+        logger.error({ errorCode: 'LEARNING_SHUTDOWN_FAILED' }, 'Service shutdown failed');
         process.exit(1);
-        return;
       }
-      logger.info('[learning-service] Service closed');
-      process.exit(0);
     })();
     return shutdownPromise;
   };

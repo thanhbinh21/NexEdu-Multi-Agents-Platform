@@ -1,3 +1,4 @@
+import { fetchWithTimeout } from '../clients/http.js';
 import { Controller, Get, Patch, Post, Req, UseGuards } from '@nestjs/common';
 import crypto from 'node:crypto';
 import type { ApiResponse } from '@lms/types';
@@ -95,7 +96,7 @@ function remoteOwnerUrl(consumerId: string, topic: string): string | null {
 async function replayAtConsumerOwner(url: string, event: { consumerId: string; topic: string; payload: unknown; traceId: string }): Promise<unknown> {
   let response: globalThis.Response;
   try {
-    response = await fetch(`${url}/internal/dlq/replay`, {
+    response = await fetchWithTimeout(`${url}/internal/dlq/replay`, {
       method: 'POST',
       headers: {
         ...internalHeaders('learning-service', event.traceId),
@@ -677,7 +678,7 @@ async function verifyReplay(prisma: PrismaService, event: { topic: string; consu
   if (event.consumerId === 'course-service.enrollment-count' && event.topic === TOPICS.ENROLLMENT_CREATED) {
     const url = `${(process.env.COURSE_SERVICE_URL || 'http://localhost:3002').replace(/\/$/, '')}/internal/reconciliation/enrollment-signals?orderIds=${encodeURIComponent(String(data.order_id))}`;
     try {
-      const response = await fetch(url, { headers: internalHeaders('learning-service', envelope.trace_id), signal: AbortSignal.timeout(8_000) });
+      const response = await fetchWithTimeout(url, { headers: internalHeaders('learning-service', envelope.trace_id), signal: AbortSignal.timeout(8_000) });
       const body = await response.json() as { success?: boolean; data?: { items?: Array<{ orderId?: string; courseId?: string; courseVersionId?: string }> } };
       const courseSignal = body.data?.items?.some((item) => item.orderId === String(data.order_id)
         && item.courseId === String(data.course_id)
@@ -692,7 +693,7 @@ async function verifyReplay(prisma: PrismaService, event: { topic: string; consu
   if (event.consumerId === 'payment-service.earnings-writer' && [TOPICS.PAYMENT_ORDER_COMPLETED, TOPICS.CREATOR_PATH_ORDER_COMPLETED].includes(event.topic as never)) {
     const url = `${(process.env.PAYMENT_SERVICE_URL || 'http://localhost:3003').replace(/\/$/, '')}/internal/orders/${encodeURIComponent(String(data.order_id))}/earning-evidence`;
     try {
-      const response = await fetch(url, { headers: internalHeaders('learning-service', envelope.trace_id), signal: AbortSignal.timeout(8_000) });
+      const response = await fetchWithTimeout(url, { headers: internalHeaders('learning-service', envelope.trace_id), signal: AbortSignal.timeout(8_000) });
       const body = await response.json() as { success?: boolean; data?: unknown };
       return response.ok && body.success ? { verified: true, checks: { earning: true } } : { verified: false, reason: 'earning projection is still missing' };
     } catch {
@@ -714,7 +715,7 @@ async function verifyReplay(prisma: PrismaService, event: { topic: string; consu
   ].includes(event.topic as never)) {
     const url = `${(process.env.NOTIFICATION_SERVICE_URL || 'http://localhost:3005').replace(/\/$/, '')}/internal/dlq/verify`;
     try {
-      const response = await fetch(url, {
+      const response = await fetchWithTimeout(url, {
         method: 'POST',
         headers: { ...internalHeaders('learning-service', envelope.trace_id), 'Content-Type': 'application/json' },
         body: JSON.stringify({ consumerId: event.consumerId, topic: event.topic, eventId: envelope.event_id }),

@@ -24,6 +24,27 @@ describe('auth security notification outbox', () => {
     vi.restoreAllMocks();
   });
 
+  it('stores a safe failure code instead of a downstream response message', async () => {
+    const event = {
+      id: 'safe-failure', eventId: 'safe-failure-event', createdAt: new Date(), updatedAt: new Date(),
+      recipientUserId: 'user-123', recipientRole: 'STUDENT', type: 'SYSTEM', title: 'Notice', body: 'Notice',
+      metadata: {}, sourceService: 'auth-service', sourceResourceType: 'USER', sourceResourceId: 'user-123',
+      traceId: null, status: 'PENDING', attemptCount: 0,
+    };
+    const client = {
+      updateMany: vi.fn().mockResolvedValue({ count: 1 }), findMany: vi.fn().mockResolvedValue([event]),
+      update: vi.fn().mockResolvedValue({}),
+    };
+    httpMocks.fetchWithTimeout.mockResolvedValueOnce(new Response(JSON.stringify({ success: false, message: 'private downstream diagnostics' }), { status: 503 }));
+    startWorker({ notificationOutbox: client });
+    await vi.waitFor(() => expect(client.update).toHaveBeenCalled());
+    await notificationOutbox.stopAuthNotificationOutboxWorker();
+    expect(client.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({
+      status: 'FAILED', lastError: 'AUTH_NOTIFICATION_DELIVERY_FAILED',
+    }) }));
+    expect(JSON.stringify(client.update.mock.calls)).not.toContain('private downstream diagnostics');
+  });
+
   it('persists a fixed SYSTEM intent with a private normalized recipient snapshot', async () => {
     expect(enqueueSecurity).toBeTypeOf('function');
     const upsert = vi.fn().mockResolvedValue({});

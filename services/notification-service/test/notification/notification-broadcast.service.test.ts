@@ -211,4 +211,42 @@ describe('NotificationBroadcastService', () => {
     expect(completedBeforeBatch).toBe(false);
     expect(shutdownComplete).toBe(true);
   });
+
+  it('stops claiming new broadcasts immediately while allowing its active batch to finish', async () => {
+    const service = new NotificationBroadcastService(makePrisma(true));
+    let completeBatch!: () => void;
+    const active = new Promise<void>((resolve) => { completeBatch = resolve; });
+    const recovery = vi.spyOn(service as any, 'recoverStaleClaims').mockReturnValue(active);
+    const batch = service.processNextBatch();
+    service.stopAcceptingWork();
+    await service.processNextBatch();
+    expect(recovery).toHaveBeenCalledOnce();
+    let finished = false;
+    const draining = service.drain().then(() => { finished = true; });
+    await Promise.resolve();
+    expect(finished).toBe(false);
+    completeBatch();
+    await Promise.all([batch, draining]);
+    expect(finished).toBe(true);
+  });
+
+  it.each(['stale', 'pending'])('does not claim a new batch if drain starts during %s discovery', async (stage) => {
+    const prisma = makePrisma(true);
+    const service = new NotificationBroadcastService(prisma);
+    let resume!: (value: any) => void;
+    const discovered = new Promise<any>((resolve) => { resume = resolve; });
+    if (stage === 'stale') vi.spyOn(service as any, 'recoverStaleClaims').mockReturnValue(discovered);
+    else {
+      vi.spyOn(service as any, 'recoverStaleClaims').mockResolvedValue(undefined);
+      prisma.notificationBroadcastRecipient.findMany.mockReturnValue(discovered);
+    }
+    const batch = service.processNextBatch();
+    if (stage === 'pending') await vi.waitFor(() => expect(prisma.notificationBroadcastRecipient.findMany).toHaveBeenCalled());
+    service.stopAcceptingWork();
+    resume([{ id: 'new-recipient', broadcastId: campaign.id }]);
+    await batch;
+    if (stage === 'stale') expect(prisma.notificationBroadcastRecipient.findMany).not.toHaveBeenCalled();
+    expect(prisma.notificationBroadcastRecipient.updateMany.mock.calls.filter(([input]: any[]) => input.data.status === 'PROCESSING')).toHaveLength(0);
+    expect(prisma.tx.notification.createMany).not.toHaveBeenCalled();
+  });
 });

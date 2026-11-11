@@ -5,19 +5,19 @@ import { CleanupService } from '../../src/cleanup/cleanup.service';
 const limiter = vi.hoisted(() => ({ ready: vi.fn() }));
 vi.mock('../../src/auth/auth-rate-limit', () => ({ isAuthRateLimiterReady: limiter.ready }));
 const cleanupMocks = vi.hoisted(() => ({
-  post: vi.fn(),
+  fetchWithTimeout: vi.fn(),
   internalHeaders: vi.fn(() => ({ 'x-internal-service': 'auth-service', authorization: 'Bearer test-internal-secret' })),
   loggerError: vi.fn(),
 }));
-vi.mock('axios', () => ({ default: { post: cleanupMocks.post } }));
+vi.mock('../../src/lib/http', () => ({ fetchWithTimeout: cleanupMocks.fetchWithTimeout }));
 vi.mock('../../src/lib/env', () => ({ getEnv: () => ({ NOTIFICATION_SERVICE_URL: 'http://localhost:3005', INTERNAL_SERVICE_SECRET: 'test-internal-secret' }) }));
-vi.mock('@lms/nestjs-common', () => ({ internalHeaders: cleanupMocks.internalHeaders }));
+vi.mock('@lms/nestjs-common', async (importOriginal) => ({ ...await importOriginal<object>(), internalHeaders: cleanupMocks.internalHeaders }));
 vi.mock('@lms/logger', () => ({ logger: { info: vi.fn(), error: cleanupMocks.loggerError } }));
 
 describe('Auth lifecycle maintenance', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    cleanupMocks.post.mockResolvedValue({ status: 200 });
+    cleanupMocks.fetchWithTimeout.mockResolvedValue(new Response(null, { status: 200 }));
   });
 
   it('reports unready when the abuse limiter is unavailable even with a healthy database', async () => {
@@ -39,6 +39,12 @@ describe('Auth lifecycle maintenance', () => {
     query.mockRejectedValueOnce(new Error('Database unavailable'));
     expect((await controller.ready({ headers: {} } as any, { status } as any)).success).toBe(false);
     expect(status).toHaveBeenLastCalledWith(503);
+  });
+
+  it('does not start scheduled owner cleanup after process draining begins', async () => {
+    const db = { refreshToken: { deleteMany: vi.fn() } };
+    await new CleanupService(db as never, { isDraining: () => true } as never).cleanupExpiredRefreshTokens();
+    expect(db.refreshToken.deleteMany).not.toHaveBeenCalled();
   });
 
   it('bounds proof retention and never schedules removal of accounts or live proofs', async () => {
@@ -96,9 +102,9 @@ describe('Auth lifecycle maintenance', () => {
     expect(db.notificationOutbox.deleteMany).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({ sourceService: 'auth-service', type: 'SYSTEM', createdAt: { lt: expect.any(Date) } }),
     }));
-    expect(cleanupMocks.post).toHaveBeenCalledWith(
-      'http://localhost:3005/internal/auth-security/cleanup', {},
-      expect.objectContaining({ headers: expect.objectContaining({ 'x-internal-service': 'auth-service' }) }),
+    expect(cleanupMocks.fetchWithTimeout).toHaveBeenCalledWith(
+      'http://localhost:3005/internal/auth-security/cleanup',
+      expect.objectContaining({ method: 'POST', body: '{}', headers: expect.objectContaining({ 'x-internal-service': 'auth-service' }) }), 5_000,
     );
   });
 
@@ -107,7 +113,7 @@ describe('Auth lifecycle maintenance', () => {
       ['refreshToken', 'passwordResetToken', 'authChallenge', 'googleOAuthState', 'googleOAuthHandoff', 'auditLog', 'authSession', 'notificationOutbox']
         .map(name => [name, { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) }]),
     );
-    cleanupMocks.post.mockRejectedValueOnce({
+    cleanupMocks.fetchWithTimeout.mockRejectedValueOnce({
       code: 'ERR_BAD_REQUEST', response: { status: 401 },
       config: { headers: { authorization: 'Bearer leaked-token', 'x-internal-secret': 'leaked-secret' } },
     });

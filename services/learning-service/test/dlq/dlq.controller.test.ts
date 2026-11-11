@@ -81,9 +81,10 @@ describe('Learning DLQ owner replay', () => {
     expect(result).toMatchObject({ success: true, code: 200, data: { result: { replayed: true } }, trace_id: 'trace-owner-replay' });
     expect(fetchMock).toHaveBeenCalledWith(`${paymentUrl}/internal/dlq/replay`, expect.objectContaining({
       method: 'POST',
-      headers: expect.objectContaining({ 'x-internal-call': 'learning-service', 'x-trace-id': 'trace-owner-replay' }),
+      headers: expect.any(Headers),
       body: JSON.stringify({ consumerId: event.consumerId, topic: event.topic, event: event.payload }),
     }));
+    expect(Object.fromEntries(new Headers(fetchMock.mock.calls[0][1].headers))).toMatchObject({ 'x-internal-call': 'learning-service', 'x-trace-id': 'trace-owner-replay' });
     expect(prisma.failedEvent.updateMany).toHaveBeenCalledWith(expect.objectContaining({
       where: { id: event.id, status: { in: ['PENDING', 'FAILED_AGAIN'] } },
       data: expect.objectContaining({ status: 'CLAIMED' }),

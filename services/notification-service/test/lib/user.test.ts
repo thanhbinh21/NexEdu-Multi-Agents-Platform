@@ -34,6 +34,7 @@ describe('getUserStatus', () => {
       'http://auth.test/internal/users/admin-123',
       expect.objectContaining({ headers: expect.any(Object) }),
       2000,
+      'READ',
     );
   });
 

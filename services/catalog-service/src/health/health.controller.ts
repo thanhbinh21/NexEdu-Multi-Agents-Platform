@@ -3,10 +3,11 @@ import type { Request } from '../common/http.js';
 import type { Response } from 'express';
 import type { ApiResponse } from '@lms/types';
 import { PrismaService } from '../infrastructure/database/prisma.service.js';
+import { DrainTracker } from '@lms/nestjs-common';
 
 @Controller()
 export class HealthController {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService, private readonly drain: DrainTracker) {}
 
   @Get(['health', 'livez'])
   health(@Req() req: Request): ApiResponse<{ service: string }> {
@@ -24,6 +25,7 @@ export class HealthController {
   async ready(@Req() req: Request, @Res({ passthrough: true }) res: Response): Promise<ApiResponse<{ service: string; ready: boolean }>> {
     const traceId = (req.headers['x-trace-id'] as string) || '';
     try {
+      if (this.drain.isDraining()) throw new Error('SERVICE_DRAINING');
       await this.prisma.$queryRaw`SELECT 1`;
       res.status(HttpStatus.OK);
       return {
@@ -38,7 +40,7 @@ export class HealthController {
       return {
         success: false,
         code: HttpStatus.SERVICE_UNAVAILABLE,
-        message: 'Course database is not ready',
+        message: 'Hiện chưa thể tiếp nhận yêu cầu. Vui lòng thử lại sau.',
         data: { service: 'course-service', ready: false },
         trace_id: traceId,
       };

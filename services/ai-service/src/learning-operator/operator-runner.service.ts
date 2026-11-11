@@ -65,6 +65,7 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
   private cleanupTimer?: ReturnType<typeof setInterval>;
   private ticking = false;
   private stopping = false;
+  private currentTick?: Promise<void>;
   private readonly aborts = new Map<string, AbortController>();
   private providerCooldownUntil = 0;
   constructor(readonly tasks: OperatorTaskService, readonly tools: OperatorTools, readonly provider: DecisionProvider,
@@ -90,26 +91,42 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
       this.timer.unref();
     }
   }
-  onModuleDestroy() { this.stopping = true; clearInterval(this.timer); clearInterval(this.cleanupTimer); for (const abort of this.aborts.values()) abort.abort(); }
+  beginDrain() {
+    this.stopping = true;
+    clearInterval(this.timer);
+    clearInterval(this.cleanupTimer);
+    for (const abort of this.aborts.values()) abort.abort();
+  }
+  async onModuleDestroy() {
+    this.beginDrain();
+    await this.currentTick;
+  }
   abort(taskId: string) { this.aborts.get(taskId)?.abort(); }
 
   async tick() {
     if (this.ticking || this.stopping) return;
     this.ticking = true;
-    try {
-      const active = new Set<Promise<void>>();
-      while (!this.stopping) {
-        while (!this.stopping && active.size < this.tasks.policy.maxSlots) {
-          const lease = await this.tasks.claim();
-          if (!lease) break;
-          const running = this.run(lease).finally(() => active.delete(running));
-          active.add(running);
-        }
-        if (!active.size) break;
-        await Promise.race(active);
+    const currentTick = this.runTick();
+    this.currentTick = currentTick;
+    try { await currentTick; } finally {
+      this.ticking = false;
+      if (this.currentTick === currentTick) this.currentTick = undefined;
+    }
+  }
+
+  private async runTick() {
+    const active = new Set<Promise<void>>();
+    while (!this.stopping) {
+      while (!this.stopping && active.size < this.tasks.policy.maxSlots) {
+        const lease = await this.tasks.claim();
+        if (!lease) break;
+        const running = this.run(lease).finally(() => active.delete(running));
+        active.add(running);
       }
-      await Promise.all(active);
-    } finally { this.ticking = false; }
+      if (!active.size) break;
+      await Promise.race(active);
+    }
+    await Promise.all(active);
   }
 
   private async waitForProviderCooldown(signal: AbortSignal, remainingMs: number) {

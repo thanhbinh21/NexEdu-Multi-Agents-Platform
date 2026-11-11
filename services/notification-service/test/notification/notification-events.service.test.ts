@@ -4,6 +4,7 @@ import { EmailDeliveryService } from '../../src/notification/email-delivery.serv
 import * as userLib from '../../src/lib/user.js';
 import * as mailerLib from '../../src/notification/smtp.adapter.js';
 import { TOPICS } from '@lms/kafka-client';
+import { DrainTracker } from '@lms/nestjs-common';
 
 vi.mock('@lms/db-prisma', () => ({
   withRetry: (operation: () => unknown) => operation(),
@@ -52,7 +53,7 @@ describe('NotificationEventsService registered event handlers', () => {
         count: vi.fn().mockResolvedValue(1),
       },
     };
-    service = new NotificationEventsService(prisma as never, new EmailDeliveryService());
+    service = new NotificationEventsService(prisma as never, new EmailDeliveryService(new DrainTracker()));
   });
 
   afterEach(() => {
@@ -70,6 +71,39 @@ describe('NotificationEventsService registered event handlers', () => {
     await vi.advanceTimersByTimeAsync(10_000);
 
     expect(startConsumers).toHaveBeenCalledOnce();
+  });
+
+  it('pauses new Kafka fetches immediately and drains handlers before closing their producer', async () => {
+    let completeHandler!: () => void;
+    const handler = new Promise<void>((resolve) => { completeHandler = resolve; });
+    const consumer = { pause: vi.fn(), stop: vi.fn(() => handler), disconnect: vi.fn().mockResolvedValue(undefined) };
+    const producer = { disconnect: vi.fn().mockResolvedValue(undefined) };
+    await (service as any).createConsumers(false);
+    (service as any).consumers.push(consumer);
+    (service as any).producer = producer;
+
+    service.stopAcceptingWork();
+    expect(consumer.pause).toHaveBeenCalledWith(expect.arrayContaining([{ topic: TOPICS.PAYMENT_ORDER_COMPLETED }]));
+    let drained = false;
+    const draining = service.drain().then(() => { drained = true; });
+    await Promise.resolve();
+    expect(drained).toBe(false);
+    expect(producer.disconnect).not.toHaveBeenCalled();
+    completeHandler();
+    await draining;
+    expect(drained).toBe(true);
+    expect(consumer.disconnect).not.toHaveBeenCalled();
+    await service.onApplicationShutdown();
+    expect(consumer.disconnect).toHaveBeenCalledOnce();
+    expect(producer.disconnect).toHaveBeenCalledOnce();
+  });
+
+  it('still drains a consumer whose startup has not initialized its pause support', async () => {
+    const consumer = { pause: () => { throw new Error('Consumer group was not initialized'); }, stop: vi.fn().mockResolvedValue(undefined) };
+    (service as any).consumers.push(consumer);
+    expect(() => service.stopAcceptingWork()).not.toThrow();
+    await service.drain();
+    expect(consumer.stop).toHaveBeenCalledOnce();
   });
 
   it('skips embedded event consumers only when explicitly disabled', () => {

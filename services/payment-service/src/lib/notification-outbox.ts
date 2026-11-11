@@ -49,6 +49,7 @@ export async function enqueuePaymentNotificationIntent(
 
 let timer: NodeJS.Timeout | null = null;
 let running: Promise<void> | null = null;
+let stopping = false;
 
 function nextAttemptAt(attemptCount: number): Date {
   const delayMs = Math.min(300_000, 5_000 * Math.max(1, 2 ** Math.min(attemptCount, 6)));
@@ -69,6 +70,7 @@ async function deliverBatch(prisma: PrismaService): Promise<void> {
     });
 
     for (const event of events) {
+      if (stopping) break;
       const claimed = await prisma.notificationOutbox.updateMany({
         where: { id: event.id, status: event.status, updatedAt: event.updatedAt },
         data: { status: 'PROCESSING', attemptCount: { increment: 1 } },
@@ -118,6 +120,7 @@ async function deliverBatch(prisma: PrismaService): Promise<void> {
 }
 
 function runDeliveryBatch(prisma: PrismaService): Promise<void> {
+  if (stopping) return Promise.resolve();
   if (running) return running;
   const active = Promise.resolve().then(() => deliverBatch(prisma)).finally(() => {
     if (running === active) running = null;
@@ -128,11 +131,13 @@ function runDeliveryBatch(prisma: PrismaService): Promise<void> {
 
 export function startPaymentNotificationOutboxWorker(prisma: PrismaService): void {
   if (timer || process.env.NOTIFICATION_OUTBOX_ENABLED === 'false') return;
+  stopping = false;
   void runDeliveryBatch(prisma);
   timer = setInterval(() => { void runDeliveryBatch(prisma); }, POLL_INTERVAL_MS);
 }
 
 export async function stopPaymentNotificationOutboxWorker(): Promise<void> {
+  stopping = true;
   if (timer) {
     clearInterval(timer);
     timer = null;
