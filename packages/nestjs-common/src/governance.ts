@@ -23,6 +23,8 @@ export type InternalScope =
   | 'auth:user:broadcast-read'
   | 'auth:creator:read'
   | 'auth:audit:write'
+  | 'auth:admin-actor:verify'
+  | 'ai:jobs:replay'
   | 'course:read'
   | 'course:creator-path:manifest:read'
   | 'learning:read'

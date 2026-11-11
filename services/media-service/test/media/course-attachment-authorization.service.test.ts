@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { resetDependencyBreakers } from '@lms/nestjs-common';
 import { CourseAttachmentAuthorizationService } from '../../src/media/course-attachment-authorization.service.js';
 
 describe('CourseAttachmentAuthorizationService private media account status', () => {
@@ -9,6 +10,7 @@ describe('CourseAttachmentAuthorizationService private media account status', ()
   const service = new CourseAttachmentAuthorizationService();
 
   beforeEach(() => {
+    resetDependencyBreakers();
     process.env.AUTH_SERVICE_URL = 'http://auth.test';
     process.env.COURSE_SERVICE_URL = 'http://course.test';
     process.env.LEARNING_SERVICE_URL = 'http://learning.test';
@@ -16,6 +18,7 @@ describe('CourseAttachmentAuthorizationService private media account status', ()
   });
 
   afterEach(() => {
+    resetDependencyBreakers();
     vi.unstubAllGlobals();
     if (previousAuthUrl === undefined) delete process.env.AUTH_SERVICE_URL;
     else process.env.AUTH_SERVICE_URL = previousAuthUrl;

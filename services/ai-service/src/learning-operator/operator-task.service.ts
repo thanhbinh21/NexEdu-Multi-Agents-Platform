@@ -8,13 +8,16 @@ import { operatorDecisionSchema, ownerPrepareRequestSchema } from '@lms/types';
 import { ownerAdmissionSchema, ownerCommandAckSchema, ownerControlAckSchema, ownerGrantAckSchema, ownerInvalidateRequestSchema,
   ownerDispatchResolutionSchema, ownerReadbackOutcomeSchema, ownerRecoveryEvidenceSchema } from '@lms/types';
 import type { OperatorReadbackOutcome, OperatorTaskMessage, OwnerAdmission, OwnerDispatchResolution, OwnerRecoveryEvidence } from '@lms/types';
-import type { AiAgentJob } from '@lms/types';
+import type { AiAgentJob, AiBackgroundJob } from '@lms/types';
 import { PrismaService } from '../infrastructure/prisma/prisma.service.js';
 import { deriveAgentTaskId, serviceBodyHash } from '@lms/nestjs-common';
 import { AI_POLICY } from '../agent-core/policies/ai-policy.js';
 import { agentActorAllowed } from '../agent-core/policies/actor-policy.js';
 import { AgentRuntimeError } from '../agent-core/agent-runtime.error.js';
 import { completeOwnerReconcile, failOwnerReconcile, retryOwnerReconcile } from './jobs/agent-job-outbox.js';
+import { bindBackgroundJob, lockBackgroundJob } from './jobs/background-job-claim.js';
+import { allowsBackgroundClaim, readBackgroundTransportLane } from './jobs/background-job-lane.js';
+import { enqueueBackgroundJob } from './jobs/background-job-outbox.js';
 import { stableOwnerCommandId, stableOwnerOperationId } from './operator-tools.js';
 
 export const LIVE_OPERATOR_STATUSES = ['QUEUED', 'RUNNING', 'WAITING_INPUT', 'WAITING_CONFIRMATION', 'APPLY_QUEUED', 'VERIFYING'];
@@ -263,6 +266,7 @@ export class OperatorTaskService {
         return prior;
       }
       const writerGeneration = await this.activeGeneration(tx);
+      if (!await readBackgroundTransportLane(tx)) throw operatorError('UNAVAILABLE', 503);
       this.assertAdmission(actor, taskInput.kind !== 'EDIT_OWNED_ROADMAP' || 'goal' in taskInput);
       if (taskInput.kind === 'GOAL_TO_SKILLS' && this.policy.fixtureTextHashes
         && !this.policy.fixtureTextHashes.includes(serviceBodyHash(taskInput.goal))) throw operatorError('OUTSIDE_SCOPE', 403);
@@ -327,9 +331,9 @@ export class OperatorTaskService {
         if (!op?.proof || op.kind !== 'GOAL_TO_SKILLS' || op.status !== 'COMMITTED') throw operatorError('NOT_FOUND', 404);
       }
       const ownerExpiry = Date.parse(admission.expiresAt);
-      return tx.learningOperatorTask.create({ data: {
+      const task = await tx.learningOperatorTask.create({ data: {
         id: admission.taskId, ownerId: actor.userId, requestId: taskInput.requestId, requestHash: hash, kind: taskInput.kind,
-        writerGeneration,
+        writerGeneration, backgroundRevision: 1,
         controls: operatorJson({ ownerControlEpoch: admission.controlEpoch, ownerAdmissionExpiresAt: admission.expiresAt, traceId,
           ...(admission.operations ? { ownerEditOperations: admission.operations } : {}), ...(compositionChild ? { compositionChild } : {}) }),
         payload: operatorJson(storedInput), policyVersion: this.policy.version, manifestVersion: this.policy.manifestVersion,
@@ -340,6 +344,10 @@ export class OperatorTaskService {
         expiresAt: new Date(Math.min(now.getTime() + this.policy.taskTtlMs, ownerExpiry)), workingExpiresAt: new Date(now.getTime() + this.policy.workingTtlMs),
         metadataExpiresAt: new Date(now.getTime() + this.policy.taskTtlMs + this.policy.metadataTtlMs),
       } });
+      await enqueueBackgroundJob(tx, { kind: 'RUN_OPERATOR', targetId: task.id, targetRevision: task.backgroundRevision,
+        writerGeneration: task.writerGeneration, profileVersion: task.profileVersion, expiresAt: task.expiresAt.toISOString(),
+        traceId, causationId: task.requestId });
+      return task;
     }, { timeout: 15_000 });
   }
 
@@ -382,11 +390,14 @@ export class OperatorTaskService {
     };
   }
 
-  async claim(): Promise<OperatorLease | null> {
+  async claim(taskId?: string, backgroundJob?: AiBackgroundJob): Promise<OperatorLease | null> {
     if (!this.policy.enabled) return null;
+    if (backgroundJob && (backgroundJob.kind !== 'RUN_OPERATOR' || backgroundJob.targetId !== taskId)) return null;
     return this.prisma.$transaction(async tx => {
       await operatorAdmissionLock(tx);
       const writerGeneration = await this.activeGeneration(tx);
+      const lane = await readBackgroundTransportLane(tx);
+      if (!allowsBackgroundClaim(lane, backgroundJob !== undefined)) return null;
       const now = new Date();
       const expired = await tx.learningOperatorTask.findMany({ where: { writerGeneration, status: { in: LIVE_OPERATOR_STATUSES }, expiresAt: { lte: now } }, take: this.policy.maxLiveTasks });
       for (const candidate of expired) {
@@ -456,6 +467,9 @@ export class OperatorTaskService {
         const turn = await tx.learningCompanionTurn.findFirst({ where: { writerGeneration, workerSlot: null, status: 'QUEUED', payloadExpiresAt: { gt: now } },
         orderBy: [{ acceptedAt: 'asc' }, { id: 'asc' }], select: { id: true, ownerId: true, acceptedAt: true } });
       if (turn && (turn.acceptedAt < task.acceptedAt || turn.acceptedAt.getTime() === task.acceptedAt.getTime() && turn.id.localeCompare(task.id) < 0)) return null;
+      if (taskId && (task.id !== taskId || backgroundJob && (task.backgroundRevision !== backgroundJob.targetRevision
+        || task.writerGeneration !== backgroundJob.writerGeneration || task.profileVersion !== backgroundJob.profileVersion
+        || Date.parse(backgroundJob.expiresAt) <= now.getTime()))) return null;
         const claimed = await tx.learningOperatorTask.updateMany({ where: { id: task.id, ownerId: task.ownerId, writerGeneration,
           leaseToken: task.leaseToken, workerSlot: null }, data: {
         status: task.status === 'QUEUED' ? 'RUNNING' : task.status, workerSlot: slot, leaseToken: { increment: 1 },
@@ -463,6 +477,11 @@ export class OperatorTaskService {
         } });
         if (!claimed.count) return null;
         const row = await tx.learningOperatorTask.findUniqueOrThrow({ where: { id: task.id } });
+        if (backgroundJob && !await bindBackgroundJob(tx, backgroundJob, row.leaseToken)) {
+          await tx.learningOperatorTask.updateMany({ where: { id: row.id, writerGeneration, leaseToken: row.leaseToken, workerSlot: slot },
+            data: { status: task.status, workerSlot: null, leaseToken: { increment: 1 }, leaseUntil: null, segmentStartedAt: null } });
+          return null;
+        }
         const controls = row.controls && typeof row.controls === 'object' && !Array.isArray(row.controls)
           ? row.controls as Record<string, unknown> : {};
         return { taskId: row.id, ownerId: row.ownerId, leaseToken: row.leaseToken, workerSlot: slot, writerGeneration,
@@ -490,6 +509,68 @@ export class OperatorTaskService {
       if (!updated.count) throw operatorError('STALE_TASK');
       return tx.learningOperatorTask.findUniqueOrThrow({ where: { id: task.id } });
     });
+  }
+
+  async deferBackgroundClaim(lease: OperatorLease, job: AiBackgroundJob, reason: string): Promise<boolean> {
+    if (job.kind !== 'RUN_OPERATOR' || job.targetId !== lease.taskId) return false;
+    return this.prisma.$transaction(async tx => {
+      await operatorAdmissionLock(tx);
+      const generation = await this.activeGeneration(tx);
+      const task = await lockOperatorTask(tx, lease.taskId);
+      if (generation !== lease.writerGeneration || task.writerGeneration !== generation || task.leaseToken !== lease.leaseToken
+        || task.workerSlot !== lease.workerSlot || !task.leaseUntil || task.leaseUntil <= new Date()
+        || task.backgroundRevision !== job.targetRevision || task.profileVersion !== job.profileVersion
+        || task.expiresAt <= new Date() || Date.parse(job.expiresAt) <= Date.now()
+        || task.status !== 'RUNNING' && task.status !== 'APPLY_QUEUED' && task.status !== 'VERIFYING') return false;
+      const outbox = await lockBackgroundJob(tx, job);
+      if (!outbox || outbox.deliveryState !== 'CLAIMED' || outbox.boundLeaseToken !== lease.leaseToken
+        || outbox.boundWriterGeneration !== generation) return false;
+      const released = await tx.learningOperatorTask.updateMany({ where: { id: task.id, writerGeneration: generation,
+        leaseToken: lease.leaseToken, workerSlot: lease.workerSlot, backgroundRevision: job.targetRevision,
+        profileVersion: job.profileVersion, expiresAt: { gt: new Date() } }, data: {
+        status: task.status === 'RUNNING' ? 'QUEUED' : task.status, workerSlot: null, leaseToken: { increment: 1 },
+        leaseUntil: null, heartbeatAt: null, segmentStartedAt: null,
+      } });
+      if (!released.count) return false;
+      await tx.aiAgentJobOutbox.update({ where: { id: outbox.id }, data: {
+        deliveryState: 'RETRY_WAIT', nextAttemptAt: new Date(Date.now() + 30_000), boundLeaseToken: null,
+        boundWriterGeneration: null, lastErrorCode: reason,
+      } });
+      return true;
+    }, { timeout: 15_000 });
+  }
+
+  async startBackgroundExecution(lease: OperatorLease, job: AiBackgroundJob): Promise<{ started: boolean; exhausted?: boolean }> {
+    if (job.kind !== 'RUN_OPERATOR' || job.targetId !== lease.taskId) return { started: false };
+    return this.prisma.$transaction(async tx => {
+      await operatorAdmissionLock(tx);
+      const generation = await this.activeGeneration(tx);
+      const task = await lockOperatorTask(tx, lease.taskId);
+      const now = new Date();
+      if (generation !== lease.writerGeneration || task.backgroundRevision !== job.targetRevision
+        || task.writerGeneration !== job.writerGeneration || task.profileVersion !== job.profileVersion
+        || Math.min(task.expiresAt.getTime(), Date.parse(job.expiresAt)) <= now.getTime()) return { started: false };
+      assertOperatorLease(task, lease, now);
+      const outbox = await lockBackgroundJob(tx, job);
+      if (!outbox || outbox.deliveryState !== 'CLAIMED' || outbox.boundLeaseToken !== lease.leaseToken
+        || outbox.boundWriterGeneration !== generation) return { started: false };
+      if (outbox.executionAttempts >= 3) {
+        const released = await tx.learningOperatorTask.updateMany({ where: { id: task.id, writerGeneration: generation,
+          leaseToken: lease.leaseToken, workerSlot: lease.workerSlot }, data: {
+          status: 'PARTIAL', outcome: operatorJson({ reason: 'WORKER_ATTEMPTS_EXHAUSTED' }), workerSlot: null,
+          leaseToken: { increment: 1 }, leaseUntil: null, heartbeatAt: null, segmentStartedAt: null,
+          metadataExpiresAt: this.metadataExpiry(task, now),
+        } });
+        if (!released.count) return { started: false };
+        await tx.aiAgentJobOutbox.update({ where: { id: outbox.id }, data: {
+          deliveryState: 'DEAD_LETTER', boundLeaseToken: null, boundWriterGeneration: null,
+          lastErrorCode: 'EXECUTION_ATTEMPTS_EXHAUSTED',
+        } });
+        return { started: false, exhausted: true };
+      }
+      await tx.aiAgentJobOutbox.update({ where: { id: outbox.id }, data: { executionAttempts: { increment: 1 } } });
+      return { started: true };
+    }, { timeout: 15_000 });
   }
 
   async recordCapabilityRequest(lease: OperatorLease, requestId: string, status: 'PENDING' | 'UNKNOWN' | 'SETTLED' | 'FAILED',
@@ -700,13 +781,20 @@ export class OperatorTaskService {
       }
       const confirmPayload = action === 'confirm' ? appendOperatorTaskMessage(oldPayload, { id: requestId, role: 'user',
         text: 'Xác nhận thao tác đã xem trước.', createdAt: now.toISOString() }) : undefined;
-      return tx.learningOperatorTask.update({ where: { id }, data: { status: action === 'confirm' ? 'APPLY_QUEUED' : 'QUEUED',
+      if (!await readBackgroundTransportLane(tx)) throw operatorError('UNAVAILABLE', 503);
+      const backgroundRevision = task.backgroundRevision + 1;
+      const updated = await tx.learningOperatorTask.update({ where: { id }, data: { status: action === 'confirm' ? 'APPLY_QUEUED' : 'QUEUED',
+        backgroundRevision: { increment: 1 },
         taskRevision: { increment: 1 }, leaseToken: { increment: 1 }, controls: operatorJson({ ...controls,
           ...(ownerControlEpoch === undefined ? {} : { ownerControlEpoch }), [requestId]: { hash } }),
         ...(confirmPayload ? { payload: operatorJson(confirmPayload) } : {}),
         ...(action !== 'confirm' ? { currentOperationId: null, payload: operatorJson(nextPayload),
           ...(nextCheckpoint ? { checkpoint: operatorJson(nextCheckpoint) } : {}),
           workingExpiresAt: new Date(now.getTime() + this.policy.workingTtlMs) } : {}) } });
+      await enqueueBackgroundJob(tx, { kind: 'RUN_OPERATOR', targetId: task.id, targetRevision: backgroundRevision,
+        writerGeneration: task.writerGeneration, profileVersion: task.profileVersion, expiresAt: task.expiresAt.toISOString(),
+        traceId: safeTraceId(actor.traceId) ?? 'unknown', causationId: requestId });
+      return updated;
     });
   }
 
@@ -967,8 +1055,14 @@ export class OperatorTaskService {
           || task.manifestVersion !== this.policy.manifestVersion || task.profileVersion !== this.policy.profileVersion
           || this.policy.providerEnabled && task.consentVersion !== this.policy.provider?.termsVersion
           || task.expiresAt <= now || task.workingExpiresAt <= now || uncertainAttempt || otherUnknownWrite) throw operatorError('UNKNOWN_OUTCOME');
+        if (!await readBackgroundTransportLane(tx)) throw operatorError('UNAVAILABLE', 503);
+        const backgroundRevision = task.backgroundRevision + 1;
         const updated = await tx.learningOperatorTask.update({ where: { id }, data: { status: 'QUEUED', outcome: Prisma.DbNull,
-          taskRevision: { increment: 1 }, controls: operatorJson({ ...controls, [requestId]: { hash, action: 'RESUMED' } }) } });
+          backgroundRevision: { increment: 1 }, taskRevision: { increment: 1 },
+          controls: operatorJson({ ...controls, [requestId]: { hash, action: 'RESUMED' } }) } });
+        await enqueueBackgroundJob(tx, { kind: 'RUN_OPERATOR', targetId: task.id, targetRevision: backgroundRevision,
+          writerGeneration: task.writerGeneration, profileVersion: task.profileVersion, expiresAt: task.expiresAt.toISOString(),
+          traceId: safeTraceId(actor.traceId) ?? 'unknown', causationId: requestId });
         return { task: updated, action: 'RESUMED' };
       });
     }
@@ -1009,9 +1103,14 @@ export class OperatorTaskService {
             || this.policy.providerEnabled && task.consentVersion !== this.policy.provider?.termsVersion
             || !currentOperation.grantExpiresAt || currentOperation.grantExpiresAt <= now
             || currentOperation.grantPolicy !== this.policy.version) throw operatorError('UNKNOWN_OUTCOME');
+          if (!await readBackgroundTransportLane(tx)) throw operatorError('UNAVAILABLE', 503);
+          const backgroundRevision = task.backgroundRevision + 1;
           const updated = await tx.learningOperatorTask.update({ where: { id }, data: { status: 'APPLY_QUEUED',
-            outcome: Prisma.DbNull, taskRevision: { increment: 1 },
+            outcome: Prisma.DbNull, backgroundRevision: { increment: 1 }, taskRevision: { increment: 1 },
             controls: operatorJson({ ...controls, [requestId]: { hash, action: 'RESUMED' } }) } });
+          await enqueueBackgroundJob(tx, { kind: 'RUN_OPERATOR', targetId: task.id, targetRevision: backgroundRevision,
+            writerGeneration: task.writerGeneration, profileVersion: task.profileVersion, expiresAt: task.expiresAt.toISOString(),
+            traceId: safeTraceId(actor.traceId) ?? 'unknown', causationId: requestId });
           return { task: updated, action: 'RESUMED' };
         });
       }
@@ -1111,6 +1210,8 @@ export class OperatorTaskService {
       const uncertainAttempt = await tx.learningOperatorUsageAttempt.findFirst({ where: { taskId: id, status: { in: ['PENDING', 'UNKNOWN'] } }, select: { id: true } });
       const otherUnknownWrite = await tx.learningOperatorOperation.findFirst({ where: { ownerId: actor.userId, status: { in: ['UNKNOWN', 'APPLYING'] } }, select: { id: true } });
       if (uncertainAttempt || otherUnknownWrite) throw operatorError('UNKNOWN_OUTCOME');
+      if (!await readBackgroundTransportLane(tx)) throw operatorError('UNAVAILABLE', 503);
+      const backgroundRevision = task.backgroundRevision + 1;
       const nextCheckpoint = checkpoint ? { ...checkpoint } : undefined;
       if (nextCheckpoint) {
         delete nextCheckpoint.pendingAiRequestId;
@@ -1121,7 +1222,11 @@ export class OperatorTaskService {
       }
       const updated = await tx.learningOperatorTask.update({ where: { id }, data: { status: 'QUEUED', outcome: Prisma.DbNull,
         ...(nextCheckpoint ? { checkpoint: operatorJson(nextCheckpoint) } : {}),
-        taskRevision: { increment: 1 }, controls: operatorJson({ ...controls, [requestId]: { hash, action: 'RESUMED' } }) } });
+        backgroundRevision: { increment: 1 }, taskRevision: { increment: 1 },
+        controls: operatorJson({ ...controls, [requestId]: { hash, action: 'RESUMED' } }) } });
+      await enqueueBackgroundJob(tx, { kind: 'RUN_OPERATOR', targetId: task.id, targetRevision: backgroundRevision,
+        writerGeneration: task.writerGeneration, profileVersion: task.profileVersion, expiresAt: task.expiresAt.toISOString(),
+        traceId: safeTraceId(actor.traceId) ?? 'unknown', causationId: requestId });
       return { task: updated, action: 'RESUMED' };
     });
   }

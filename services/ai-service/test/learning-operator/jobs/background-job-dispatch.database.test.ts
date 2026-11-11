@@ -53,6 +53,37 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('AI background mixed-
     } finally { connect.mockRestore(); clock.mockRestore(); await prisma.$disconnect(); }
   });
 
+  it('does not publish or count an attempt when the publish lease expires during producer connection', async () => {
+    const prisma = new PrismaService();
+    const id = randomUUID();
+    const rollback = new Error('ROLLBACK_LEASE_EXPIRY');
+    const current = Date.now();
+    const expiresAt = new Date(current + 10 * 60_000);
+    const send = vi.fn(async () => undefined);
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(current);
+    const connect = vi.spyOn(kafka, 'createProducer').mockImplementation(async () => {
+      clock.mockReturnValue(current + 40_000);
+      return { send, disconnect: async () => undefined } as never;
+    });
+    try {
+      await expect(prisma.$transaction(async tx => {
+        await tx.learningOperatorTask.create({ data: { id, ownerId: randomUUID(), requestId: randomUUID(), requestHash: 'fixture',
+          kind: 'CREATE', consentVersion: 'fixture', profileVersion: 'fixture', manifestVersion: 'fixture', policyVersion: 'fixture',
+          backgroundRevision: 1, expiresAt, workingExpiresAt: expiresAt, metadataExpiresAt: expiresAt } });
+        const locator = await enqueueBackgroundJob(tx, { kind: 'RUN_OPERATOR', targetId: id, targetRevision: 1, writerGeneration: 1,
+          profileVersion: 'fixture', expiresAt: expiresAt.toISOString(), traceId: 'lease-expiry-fixture' });
+        await tx.aiAgentJobOutbox.update({ where: { id: locator.jobId }, data: { nextAttemptAt: new Date(current) } });
+        const dispatcher = new BackgroundJobDispatcherService(fixtureStore(tx, locator.jobId));
+        await dispatcher.dispatchDue(new Date(current + 1_000));
+        expect(connect).toHaveBeenCalledOnce();
+        expect(send).not.toHaveBeenCalled();
+        expect(await tx.aiAgentJobOutbox.findUniqueOrThrow({ where: { id: locator.jobId } })).toMatchObject({
+          deliveryState: 'PENDING', publishAttempts: 0 });
+        throw rollback;
+      }, { timeout: 15_000 })).rejects.toBe(rollback);
+    } finally { connect.mockRestore(); clock.mockRestore(); await prisma.$disconnect(); }
+  });
+
   it('terminalizes malformed canonical JSON once with metadata-only quarantine', async () => {
     const prisma = new PrismaService();
     const id = randomUUID();

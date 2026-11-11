@@ -26,9 +26,12 @@ export class InternalGuard implements CanActivate {
     const headers = request.headers as Record<string, HeaderValue>;
     const traceId = readTraceId(headers);
     const providedSecret = readHeaderValue(headers['x-internal-secret']);
-    const expected = process.env.INTERNAL_SERVICE_SECRET || '';
     const caller = readHeaderValue(headers['x-internal-call']);
     const providedToken = readHeaderValue(headers['x-internal-token']);
+    const callerSecrets = readCallerSecrets();
+    const requiredCallerSecret = caller === 'ai-replay-operator';
+    const callerSecret = caller && callerSecrets.valid ? callerSecrets.secrets.get(caller) : undefined;
+    const expected = callerSecret ?? (requiredCallerSecret || !callerSecrets.valid ? '' : process.env.INTERNAL_SERVICE_SECRET || '');
     const requiredScopes = this.reflector?.getAllAndOverride<InternalScope[]>(INTERNAL_SCOPES_METADATA_KEY, [
       context.getHandler(),
       context.getClass(),
@@ -87,6 +90,23 @@ function readCallerScopes(caller: string): { explicit: boolean; scopes: Set<stri
   }
 }
 
+function readCallerSecrets(): { valid: boolean; secrets: Map<string, string> } {
+  const rawValue = process.env.INTERNAL_SERVICE_CALLER_SECRETS;
+  if (rawValue === undefined || rawValue === '') return { valid: true, secrets: new Map() };
+  try {
+    const raw: unknown = JSON.parse(rawValue);
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { valid: false, secrets: new Map() };
+    const secrets = new Map<string, string>();
+    for (const [caller, secret] of Object.entries(raw)) {
+      if (!caller || typeof secret !== 'string' || secret.length < 1) return { valid: false, secrets: new Map() };
+      secrets.set(caller, secret);
+    }
+    return { valid: true, secrets };
+  } catch {
+    return { valid: false, secrets: new Map() };
+  }
+}
+
 function defaultCallerScopes(caller: string): Set<InternalScope> {
   const map: Record<string, InternalScope[]> = {
     'auth-service': ['notification:write', 'auth:audit:write', 'payment:order:read', 'learning:enrollment:check', 'course:read'],
@@ -103,7 +123,9 @@ function defaultCallerScopes(caller: string): Set<InternalScope> {
     'media-service': ['auth:user:read', 'auth:creator:read', 'course:read', 'learning:enrollment:check', 'media:storage:remediate', 'learning:companion-attachment:authorize'],
     'notification-service': ['auth:user:read', 'auth:user:broadcast-read'],
     'ai-service': ['agent-owner:admit', 'agent-owner:prepare', 'agent-owner:confirm', 'agent-owner:execute',
-      'agent-owner:receipt', 'agent-owner:readback', 'agent-owner:invalidate', 'agent-owner:clone-cancel', 'agent-owner:context'],
+      'agent-owner:receipt', 'agent-owner:readback', 'agent-owner:invalidate', 'agent-owner:clone-cancel', 'agent-owner:context',
+      'auth:admin-actor:verify'],
+    'ai-replay-operator': ['ai:jobs:replay'],
   };
   return new Set(map[caller] || []);
 }

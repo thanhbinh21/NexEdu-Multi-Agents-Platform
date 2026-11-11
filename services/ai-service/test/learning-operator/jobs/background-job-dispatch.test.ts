@@ -1,8 +1,156 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import * as kafka from '@lms/kafka-client';
 import { BackgroundJobDispatcherService } from '../../../src/learning-operator/jobs/background-job-dispatcher.service.js';
 
-describe('inactive AI background dispatcher', () => {
-  it('has no startup hook that could schedule work before cutover', () => {
-    expect(BackgroundJobDispatcherService.prototype).not.toHaveProperty('onModuleInit');
+describe('AI background dispatcher role gate', () => {
+  it('has a startup hook but the default API role never schedules dispatch', () => {
+    expect(BackgroundJobDispatcherService.prototype.onModuleInit).toBeTypeOf('function');
+    expect(() => new BackgroundJobDispatcherService({} as never, undefined, undefined, 'api').onModuleInit()).not.toThrow();
+  });
+});
+
+function dispatcherFixture(changeClaimOnFinalRead = false, advanceClockAfterPublishCas = false, lane = 'KAFKA') {
+  const now = Date.now();
+  let clock = now;
+  let connected = false;
+  let targetReads = 0;
+  const events: string[] = [];
+  const id = '11111111-1111-4111-8111-111111111111';
+  const targetId = '22222222-2222-4222-8222-222222222222';
+  const expiresAt = new Date(now + 120_000);
+  const row = {
+    id, schemaVersion: 2, status: 'V2', deliveryRevision: 1, claimToken: null, deliveryState: 'PENDING',
+    nextAttemptAt: new Date(now - 1_000), lockedUntil: null, executionAttempts: 0, publishAttempts: 0,
+    traceId: 'dispatcher-unit', causationId: null,
+    job: { schemaVersion: 2, jobId: id, kind: 'RUN_OPERATOR', targetId, targetRevision: 1, deliveryRevision: 1,
+      writerGeneration: 1, profileVersion: 'profile-v1', expiresAt: expiresAt.toISOString() },
+  } as any;
+  const updateMany = vi.fn(async (args: any) => {
+    if (args.data.claimToken && args.data.lockedUntil) {
+      events.push('claim');
+      row.claimToken = args.data.claimToken;
+      row.lockedUntil = args.data.lockedUntil;
+      return { count: 1 };
+    }
+    if (args.data.publishAttempts?.increment) {
+      events.push('publish-cas');
+      if (args.where.claimToken !== row.claimToken || row.lockedUntil?.getTime() <= args.where.lockedUntil?.gt?.getTime()) return { count: 0 };
+      row.publishAttempts += 1;
+      if (advanceClockAfterPublishCas) {
+        clock = now + 30_000 - 5;
+        advanceClockOnNextRead = true;
+      }
+      return { count: 1 };
+    }
+    if (args.data.deliveryState === 'DELIVERED') events.push('delivered');
+    return { count: 0 };
+  });
+  const store = {
+    aiRuntimeAuthority: { findUnique: vi.fn(async () => ({ state: 'ACTIVE', backgroundTransportLane: lane })) },
+    aiAgentJobOutbox: { findMany: vi.fn(async () => [row]), updateMany },
+    learningOperatorTask: { findUnique: vi.fn(async () => {
+      targetReads += 1;
+      events.push('target');
+      if (changeClaimOnFinalRead && targetReads === 2) row.claimToken = 'newer-dispatcher-claim';
+      return { backgroundRevision: 1, writerGeneration: 1, status: 'QUEUED', expiresAt, profileVersion: 'profile-v1' };
+    }) },
+    learningCompanionTurn: { findUnique: vi.fn() },
+  };
+  const send = vi.fn(async () => { events.push('send'); });
+  const producer = { send, disconnect: vi.fn(async () => undefined) };
+  const createProducer = vi.spyOn(kafka, 'createProducer').mockImplementation(async () => {
+    connected = true;
+    return producer as never;
+  });
+  let advanceClockOnNextRead = false;
+  const clockSpy = vi.spyOn(Date, 'now').mockImplementation(() => {
+    const sampled = clock;
+    if (advanceClockOnNextRead) {
+      advanceClockOnNextRead = false;
+      clock = now + 30_000 + 500;
+    }
+    return sampled;
+  });
+  return { now, events, row, producer, createProducer, clockSpy,
+    dispatcher: new BackgroundJobDispatcherService(store as never) };
+}
+
+describe('AI background dispatcher publish fencing', () => {
+  it('does not dispatch or publish while the durable transport lane remains DATABASE', async () => {
+    const fixture = dispatcherFixture(false, false, 'DATABASE');
+    try {
+      await fixture.dispatcher.dispatchDue(new Date(fixture.now), 1);
+      expect(fixture.producer.send).not.toHaveBeenCalled();
+      expect(fixture.row.publishAttempts).toBe(0);
+    } finally {
+      fixture.createProducer.mockRestore();
+      fixture.clockSpy.mockRestore();
+    }
+  });
+
+  it('does not publish after the claim changes during the final target check', async () => {
+    const fixture = dispatcherFixture(true);
+    try {
+      await fixture.dispatcher.dispatchDue(new Date(fixture.now), 1);
+      const lastTargetRead = fixture.events.lastIndexOf('target');
+      const publishCas = fixture.events.indexOf('publish-cas');
+      expect(publishCas).toBeGreaterThan(lastTargetRead);
+      expect(fixture.producer.send).not.toHaveBeenCalled();
+      expect(fixture.row.publishAttempts).toBe(0);
+    } finally {
+      fixture.createProducer.mockRestore();
+      fixture.clockSpy.mockRestore();
+    }
+  });
+
+  it('bounds each Kafka send to the existing 30 second dispatcher lease', async () => {
+    const fixture = dispatcherFixture();
+    try {
+      await fixture.dispatcher.dispatchDue(new Date(fixture.now), 1);
+      expect(fixture.producer.send).toHaveBeenCalledWith(expect.objectContaining({ timeout: 30_000 }));
+      expect(fixture.events.indexOf('send')).toBeGreaterThan(fixture.events.indexOf('publish-cas'));
+    } finally {
+      fixture.createProducer.mockRestore();
+      fixture.clockSpy.mockRestore();
+    }
+  });
+
+  it('uses one lease-time sample for the send timeout', async () => {
+    const fixture = dispatcherFixture(false, true);
+    try {
+      await fixture.dispatcher.dispatchDue(new Date(fixture.now), 1);
+      expect(fixture.producer.send).toHaveBeenCalledWith(expect.objectContaining({ timeout: 5 }));
+    } finally {
+      fixture.createProducer.mockRestore();
+      fixture.clockSpy.mockRestore();
+    }
+  });
+});
+
+describe('AI poison quarantine publisher', () => {
+  it('publishes only the durable hash and source locator, then records acknowledgement', async () => {
+    const now = new Date();
+    const quarantine = { id: 'quarantine-1', sourceTopic: 'ai.background.jobs.v2', sourcePartition: 2,
+      sourceOffset: '19', payloadHash: 'a'.repeat(64), reasonCode: 'INVALID_BACKGROUND_ENVELOPE', traceId: 'trace-safe',
+      publishedAt: null, publishAttempts: 0, nextAttemptAt: new Date(now.getTime() - 1000), claimToken: null, lockedUntil: null };
+    const rows = { aiRuntimeAuthority: { findUnique: vi.fn(async () => ({ state: 'ACTIVE', backgroundTransportLane: 'KAFKA' })) },
+      aiAgentJobOutbox: {}, learningOperatorTask: {}, learningCompanionTurn: {},
+      aiJobQuarantine: { findMany: vi.fn(async () => [quarantine]), updateMany: vi.fn(async ({ data }: any) => {
+        Object.assign(quarantine, data, data.publishedAt ? {} : {});
+        if (data.publishAttempts?.increment) quarantine.publishAttempts += data.publishAttempts.increment;
+        return { count: 1 };
+      }) } };
+    const publish = vi.fn(async () => undefined);
+    const dispatcher = new BackgroundJobDispatcherService(rows as never, undefined, publish as never);
+
+    await dispatcher.dispatchQuarantineDue(now, 1);
+
+    expect(publish).toHaveBeenCalledOnce();
+    expect(publish.mock.calls[0]?.[0]).toMatchObject({ event_type: 'ai.background.jobs.v2.quarantine', data: {
+      source_topic: quarantine.sourceTopic, source_partition: 2, source_offset: '19', payload_hash: 'a'.repeat(64),
+      reason_code: 'INVALID_BACKGROUND_ENVELOPE',
+    } });
+    expect(JSON.stringify(publish.mock.calls[0]?.[0])).not.toContain('raw');
+    expect(rows.aiJobQuarantine.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ publishedAt: expect.any(Date) }) }));
   });
 });

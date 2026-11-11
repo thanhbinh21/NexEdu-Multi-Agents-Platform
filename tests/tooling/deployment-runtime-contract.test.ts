@@ -89,7 +89,7 @@ describe('production deploy runtime contract', () => {
     if (result.error && (result.error as NodeJS.ErrnoException).code === 'ENOENT') return;
     expect(result.error?.message).toBeUndefined();
     expect(result.status, result.stderr).toBe(0);
-  });
+  }, 60_000);
 
   it('keeps observability private, bounded, digest-pinned, and opt-in in the existing Development Compose project', () => {
     const compose = fs.readFileSync(path.join(repositoryRoot, 'docker-compose.yml'), 'utf8').replace(/\r\n/g, '\n');

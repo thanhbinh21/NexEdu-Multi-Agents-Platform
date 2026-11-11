@@ -1,0 +1,39 @@
+import { describe, expect, it, vi } from 'vitest';
+import { RedisBackgroundWorkerPermitStore } from '../../../src/learning-operator/jobs/background-worker-permit.store.js';
+
+const identity = { ownerId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', targetId: '11111111-1111-4111-8111-111111111111', leaseToken: 8, writerGeneration: 3 };
+
+describe('AI background worker permits', () => {
+  it('atomically reserves a global and owner-scoped permit without exposing owner IDs in Redis keys', async () => {
+    const evalScript = vi.fn(async () => 1);
+    const store = new RedisBackgroundWorkerPermitStore(() => ({ eval: evalScript }));
+    await expect(store.reserve(identity, 2, 30_000)).resolves.toBe(true);
+    const [, { keys, arguments: args }] = evalScript.mock.calls[0]!;
+    expect(keys).toHaveLength(2);
+    expect(keys.every(key => key.startsWith('nexedu:ai:background-worker-permits:v1:{global}'))).toBe(true);
+    expect(keys.join(':')).not.toContain(identity.ownerId);
+    expect(args).toHaveLength(3);
+    expect(args[1]).toBe('2');
+    expect(args[2]).toBe('30000');
+  });
+
+  it('fails closed on full capacity and unavailable Redis', async () => {
+    const denied = new RedisBackgroundWorkerPermitStore(() => ({ eval: vi.fn(async () => 0) }));
+    await expect(denied.reserve(identity, 2, 30_000)).resolves.toBe(false);
+    const missing = new RedisBackgroundWorkerPermitStore(() => null);
+    await expect(missing.reserve(identity, 2, 30_000)).rejects.toMatchObject({ code: 'BACKGROUND_PERMIT_UNAVAILABLE' });
+    const broken = new RedisBackgroundWorkerPermitStore(() => ({ eval: vi.fn(async () => { throw new Error('private Redis response'); }) }));
+    await expect(broken.reserve(identity, 2, 30_000)).rejects.toMatchObject({ code: 'BACKGROUND_PERMIT_UNAVAILABLE' });
+  });
+
+  it('renews and releases only the same lease token and writer generation', async () => {
+    const evalScript = vi.fn().mockResolvedValueOnce(1).mockResolvedValueOnce(0).mockResolvedValueOnce(1);
+    const store = new RedisBackgroundWorkerPermitStore(() => ({ eval: evalScript }));
+    await expect(store.renew(identity, 30_000)).resolves.toBe(true);
+    await expect(store.renew({ ...identity, leaseToken: 7 }, 30_000)).resolves.toBe(false);
+    await expect(store.release(identity)).resolves.toBeUndefined();
+    expect(evalScript).toHaveBeenCalledTimes(3);
+    expect(evalScript.mock.calls[0]?.[1].arguments[0]).not.toBe(evalScript.mock.calls[1]?.[1].arguments[0]);
+    expect(evalScript.mock.calls[2]?.[1].arguments[0]).toBe(evalScript.mock.calls[0]?.[1].arguments[0]);
+  });
+});

@@ -45,6 +45,10 @@ interface DependencyState { failures: number[]; openUntil: number; probe: boolea
 const states = new Map<string, DependencyState>();
 const TRANSIENT_STATUSES = new Set([502, 503, 504]);
 
+export function resetDependencyBreakers(): void {
+  states.clear();
+}
+
 function wait(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     const finish = (aborted = false) => {

@@ -14,7 +14,7 @@
     "prisma:migrate:deploy": "node ../../scripts/prisma-migrate-retry.js",
     "prisma:migrate:status": "node ../../scripts/with-development-database.mjs --service media -- prisma migrate status",
     "prisma:studio": "node ../../scripts/with-development-database.mjs --service media -- prisma studio",
-    "test": "vitest run --exclude \"dist/**\""
+    "test": "node ../../scripts/with-development-database.mjs --service media -- vitest run --exclude \"dist/**\""
   },
   "dependencies": {
     "@lms/nestjs-common": "workspace:*",

@@ -1,9 +1,29 @@
 import { describe, expect, it } from 'vitest';
-import { resolveAiServiceConfig } from '../src/config.js';
+import { applyLocalEnvDefaults, canConsumeAiJobs, canDispatchAiJobs, canRunAiInlinePumps,
+  resolveAiProcessRole, resolveAiServiceConfig } from '../src/config.js';
 
 const databaseUrl = (host: string) => `postgresql://user:password@${host}/neondb?sslmode=require&schema=public`;
 
 describe('AI service runtime configuration', () => {
+  it('selects one role and restricts combined execution to development', () => {
+    expect(resolveAiProcessRole({})).toBe('api');
+    expect(resolveAiProcessRole({ AI_PROCESS_ROLE: 'dispatcher' })).toBe('dispatcher');
+    expect(resolveAiProcessRole({ AI_PROCESS_ROLE: 'worker' })).toBe('worker');
+    expect(resolveAiProcessRole({ AI_PROCESS_ROLE: 'combined', NODE_ENV: 'development' })).toBe('combined');
+    expect(() => resolveAiProcessRole({ AI_PROCESS_ROLE: 'combined', NODE_ENV: 'production' })).toThrow('AI_COMBINED_ROLE_DEVELOPMENT_ONLY');
+    expect(() => resolveAiProcessRole({ AI_PROCESS_ROLE: 'unexpected' })).toThrow('INVALID_AI_PROCESS_ROLE');
+    expect(canRunAiInlinePumps('api')).toBe(false);
+    expect(canRunAiInlinePumps('combined')).toBe(true);
+    expect(canDispatchAiJobs('worker')).toBe(false);
+    expect(canConsumeAiJobs('dispatcher')).toBe(false);
+  });
+
+  it('does not let a local env file override the selected process role or forced provider-off value', () => {
+    const env: NodeJS.ProcessEnv = { AI_PROCESS_ROLE: 'worker', AI_PROVIDER_DISPATCH_ENABLED: 'false' };
+    applyLocalEnvDefaults('AI_PROCESS_ROLE=combined\nAI_PROVIDER_DISPATCH_ENABLED=true\nLOCAL_DEFAULT=loaded', env);
+    expect(env).toEqual({ AI_PROCESS_ROLE: 'worker', AI_PROVIDER_DISPATCH_ENABLED: 'false', LOCAL_DEFAULT: 'loaded' });
+  });
+
   it('requires owner-specific URLs and refuses generic database fallback', () => {
     expect(() => resolveAiServiceConfig({
       DATABASE_URL: databaseUrl('ep-red-resonance-a1s78pyx-pooler.ap-southeast-1.aws.neon.tech'),

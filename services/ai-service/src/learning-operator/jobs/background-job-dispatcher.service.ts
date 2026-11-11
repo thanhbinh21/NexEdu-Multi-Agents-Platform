@@ -1,4 +1,4 @@
-import type { OnModuleDestroy } from '@nestjs/common';
+import type { OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { serviceBodyHash } from '@lms/nestjs-common';
 import { createProducer, type Producer } from '@lms/kafka-client';
@@ -6,19 +6,40 @@ import { aiBackgroundJobSchema, parseAiBackgroundJobEnvelope, type AiBackgroundJ
 import type { AiAgentJobOutbox } from '../../generated/prisma/index.js';
 import type { PrismaService } from '../../infrastructure/prisma/prisma.service.js';
 import { AI_BACKGROUND_TOPICS } from './background-job-outbox.js';
+import type { BackgroundJobRecoveryService } from './background-job-recovery.service.js';
+import { canDispatchAiJobs, resolveAiProcessRole, type AiProcessRole } from '../../process-role.js';
 
-type DispatchStore = Pick<PrismaService, '$transaction' | 'aiAgentJobOutbox' | 'aiJobQuarantine' | 'learningOperatorTask' | 'learningCompanionTurn'>;
+type DispatchStore = Pick<PrismaService, '$transaction' | 'aiAgentJobOutbox' | 'aiJobQuarantine' | 'aiRuntimeAuthority' | 'learningOperatorTask' | 'learningCompanionTurn'>;
 type Publisher = (envelope: AiBackgroundJobEnvelope, key: string) => Promise<void>;
+type QuarantineEvent = { event_id: string; event_type: 'ai.background.jobs.v2.quarantine'; schema_version: 1;
+  timestamp: string; trace_id?: string; data: { source_topic: string; source_partition: number; source_offset: string;
+    payload_hash: string; reason_code: string } };
+type QuarantinePublisher = (event: QuarantineEvent, key: string) => Promise<void>;
 const PUBLISH_LEASE_MS = 30_000;
 const DELIVERY_REPAIR_MS = 120_000;
+const safeTraceId = (value: unknown): string | undefined => typeof value === 'string'
+  && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(value) ? value : undefined;
 
 // Deliberately unregistered: role/cutover wiring owns scheduling after the G2 safety gates.
-export class BackgroundJobDispatcherService implements OnModuleDestroy {
+export class BackgroundJobDispatcherService implements OnModuleInit, OnModuleDestroy {
   private producer?: Producer;
   private running?: Promise<void>;
+  private cycle?: Promise<void>;
+  private timer?: NodeJS.Timeout;
   private stopping = false;
 
-  constructor(private readonly prisma: DispatchStore, private readonly publisher?: Publisher) {}
+  constructor(private readonly prisma: DispatchStore, private readonly publisher?: Publisher,
+    private readonly quarantinePublisher?: QuarantinePublisher, private readonly role: AiProcessRole = resolveAiProcessRole(),
+    private readonly recovery?: Pick<BackgroundJobRecoveryService, 'sweepStaleBindings'>) {}
+
+  async onModuleInit(): Promise<void> {
+    if (!canDispatchAiJobs(this.role)) return;
+    if (!process.env.KAFKA_BROKER) throw new Error('AI_DISPATCHER_KAFKA_REQUIRED');
+    if (!this.publisher || !this.quarantinePublisher) this.producer = await createProducer({ allowAutoTopicCreation: false });
+    this.timer = setInterval(() => { void this.runCycle(); }, 5_000);
+    this.timer.unref();
+    void this.runCycle();
+  }
 
   dispatchDue(now = new Date(), limit = 100): Promise<void> {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new Error('INVALID_BACKGROUND_BATCH_LIMIT');
@@ -30,10 +51,79 @@ export class BackgroundJobDispatcherService implements OnModuleDestroy {
 
   async onModuleDestroy(): Promise<void> {
     this.stopping = true;
-    try { await this.running; } finally { await this.producer?.disconnect(); }
+    if (this.timer) clearInterval(this.timer);
+    try { await Promise.all([this.running, this.cycle]); } finally { await this.producer?.disconnect(); }
+  }
+
+  private async runCycle(): Promise<void> {
+    if (this.stopping || this.cycle) return;
+    this.cycle = (async () => {
+      if (!await this.kafkaLaneActive()) return;
+      const now = new Date();
+      await this.dispatchDue(now, 100);
+      await this.dispatchQuarantineDue(now, 100);
+      if (await this.kafkaLaneActive()) await this.recovery?.sweepStaleBindings(now, 100);
+    })().catch(() => {
+      console.warn(JSON.stringify({ event: 'ai.background_dispatcher.retry', reason: 'DISPATCH_CYCLE_FAILED' }));
+    }).finally(() => { this.cycle = undefined; });
+    return this.cycle;
+  }
+
+  private async kafkaLaneActive(): Promise<boolean> {
+    const authority = await this.prisma.aiRuntimeAuthority.findUnique({ where: { id: 'ai' },
+      select: { state: true, backgroundTransportLane: true } });
+    return authority?.state === 'ACTIVE' && authority.backgroundTransportLane === 'KAFKA';
+  }
+
+  async dispatchQuarantineDue(now = new Date(), limit = 100): Promise<void> {
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new Error('INVALID_BACKGROUND_BATCH_LIMIT');
+    if (this.stopping || !await this.kafkaLaneActive()) return;
+    const rows = await this.prisma.aiJobQuarantine.findMany({ where: { publishedAt: null, nextAttemptAt: { lte: now },
+      OR: [{ lockedUntil: null }, { lockedUntil: { lte: now } }] }, orderBy: [{ nextAttemptAt: 'asc' }, { id: 'asc' }], take: limit });
+    for (const row of rows) {
+      if (this.stopping) break;
+      await this.publishQuarantine(row, now);
+    }
+  }
+
+  private async publishQuarantine(row: Awaited<ReturnType<DispatchStore['aiJobQuarantine']['findMany']>>[number], now: Date): Promise<void> {
+    const claimToken = randomUUID();
+    const claimed = await this.prisma.aiJobQuarantine.updateMany({ where: { id: row.id, publishedAt: null,
+      claimToken: row.claimToken, nextAttemptAt: row.nextAttemptAt,
+      OR: [{ lockedUntil: null }, { lockedUntil: { lte: new Date(Date.now()) } }] },
+      data: { claimToken, lockedUntil: new Date(now.getTime() + PUBLISH_LEASE_MS) } });
+    if (!claimed.count) return;
+    const startedAt = Date.now();
+    const sending = await this.prisma.aiJobQuarantine.updateMany({ where: { id: row.id, publishedAt: null, claimToken,
+      lockedUntil: { gt: new Date(startedAt) } }, data: { publishAttempts: { increment: 1 } } });
+    if (!sending.count) return;
+    const event: QuarantineEvent = { event_id: `${row.sourceTopic}:${row.sourcePartition}:${row.sourceOffset}`,
+      event_type: 'ai.background.jobs.v2.quarantine', schema_version: 1, timestamp: now.toISOString(),
+      ...(safeTraceId(row.traceId) ? { trace_id: safeTraceId(row.traceId) } : {}),
+      data: { source_topic: row.sourceTopic, source_partition: row.sourcePartition, source_offset: row.sourceOffset,
+        payload_hash: row.payloadHash, reason_code: row.reasonCode } };
+    const remainingLeaseMs = now.getTime() + PUBLISH_LEASE_MS - Date.now();
+    if (remainingLeaseMs <= 0 || this.stopping) return;
+    try {
+      if (this.quarantinePublisher) await this.quarantinePublisher(event, row.sourceTopic);
+      else {
+        this.producer ??= await createProducer({ allowAutoTopicCreation: false });
+        await this.producer.send({ topic: event.event_type, acks: -1, timeout: remainingLeaseMs,
+          messages: [{ key: row.sourceOffset, value: JSON.stringify(event),
+            headers: { ...(event.trace_id ? { 'x-trace-id': event.trace_id } : {}), 'x-event-id': event.event_id } }] });
+      }
+      await this.prisma.aiJobQuarantine.updateMany({ where: { id: row.id, publishedAt: null, claimToken,
+        lockedUntil: { gt: new Date(Date.now()) } }, data: { publishedAt: new Date(Date.now()), claimToken: null, lockedUntil: null } });
+    } catch {
+      await this.prisma.aiJobQuarantine.updateMany({ where: { id: row.id, publishedAt: null, claimToken }, data: {
+        claimToken: null, lockedUntil: null,
+        nextAttemptAt: new Date(Date.now() + Math.min(30_000, 1_000 * (2 ** Math.min(row.publishAttempts, 5))
+          + Math.floor(Math.random() * 1_000))) } });
+    }
   }
 
   private async dispatchBatch(now: Date, limit: number): Promise<void> {
+    if (!await this.kafkaLaneActive()) return;
     const rows = await this.prisma.aiAgentJobOutbox.findMany({
       where: { schemaVersion: 2, status: 'V2', nextAttemptAt: { lte: now },
         AND: [{ OR: [{ lockedUntil: null }, { lockedUntil: { lte: now } }] },
@@ -106,7 +196,7 @@ export class BackgroundJobDispatcherService implements OnModuleDestroy {
       event_type: topic, schema_version: 1, timestamp: now.toISOString(), trace_id: row.traceId || row.id,
       correlation_id: job.targetId, ...(row.causationId ? { causation_id: row.causationId } : {}), data: job }));
     try {
-      if (!this.publisher) this.producer ??= await createProducer();
+      if (!this.publisher) this.producer ??= await createProducer({ allowAutoTopicCreation: false });
       if (row.deliveryState !== 'DEAD_LETTER') {
         const reason = await this.targetDisposition(job);
         if (reason) {
@@ -120,23 +210,15 @@ export class BackgroundJobDispatcherService implements OnModuleDestroy {
         data: { publishAttempts: { increment: 1 } },
       });
       if (!sending.count) return;
-      if (row.deliveryState !== 'DEAD_LETTER') {
-        const reason = await this.targetDisposition(job);
-        if (reason) {
-          await this.prisma.aiAgentJobOutbox.updateMany({ where: { ...binding, deliveryState: row.deliveryState }, data: {
-            deliveryState: 'COMPLETE', claimToken: null, lockedUntil: null, lastErrorCode: reason,
-            publishAttempts: { decrement: 1 } } });
-          return;
-        }
-      }
-      if (Date.now() >= now.getTime() + PUBLISH_LEASE_MS || this.stopping) {
+      const remainingLeaseMs = now.getTime() + PUBLISH_LEASE_MS - Date.now();
+      if (remainingLeaseMs <= 0 || this.stopping) {
         await this.prisma.aiAgentJobOutbox.updateMany({ where: { ...binding, deliveryState: row.deliveryState }, data: {
           claimToken: null, lockedUntil: null, publishAttempts: { decrement: 1 } } });
         return;
       }
       if (this.publisher) await this.publisher(envelope, job.targetId);
       else {
-        await this.producer!.send({ topic, acks: -1, messages: [{ key: job.targetId, value: JSON.stringify(envelope),
+        await this.producer!.send({ topic, acks: -1, timeout: remainingLeaseMs, messages: [{ key: job.targetId, value: JSON.stringify(envelope),
           headers: { 'x-trace-id': envelope.trace_id, 'x-event-id': envelope.event_id } }] });
       }
     } catch {

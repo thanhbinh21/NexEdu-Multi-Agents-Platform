@@ -337,12 +337,13 @@ model AiProviderDailyUsage {
 }
 
 model AiRuntimeAuthority {
-  id         String   @id @default("ai")
-  generation Int      @default(1)
-  epoch      Int      @default(1)
-  state      AiRuntimeAuthorityState @default(FROZEN)
-  quotaCheckpoint Json @default("{\"version\":1,\"pools\":{}}") @map("quota_checkpoint")
-  updatedAt  DateTime @updatedAt @map("updated_at")
+  id                     String   @id @default("ai")
+  generation             Int      @default(1)
+  epoch                  Int      @default(1)
+  state                  AiRuntimeAuthorityState @default(FROZEN)
+  backgroundTransportLane String @default("DATABASE") @map("background_transport_lane")
+  quotaCheckpoint        Json     @default("{\"version\":1,\"pools\":{}}") @map("quota_checkpoint")
+  updatedAt              DateTime @updatedAt @map("updated_at")
 
   @@map("ai_runtime_authorities")
 }

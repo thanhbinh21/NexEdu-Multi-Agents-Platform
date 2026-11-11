@@ -8,6 +8,7 @@ import { PrismaService } from '../../infrastructure/prisma/prisma.service.js';
 import { OperatorTaskService } from '../operator-task.service.js';
 import { RemoteOperatorWriteBoundary } from '../remote-operator-write.boundary.js';
 import { completeOwnerReconcile, failOwnerReconcile, ownerReconcileDedupeKey, retryOwnerReconcile } from './agent-job-outbox.js';
+import { canConsumeAiJobs, canDispatchAiJobs, resolveAiProcessRole } from '../../process-role.js';
 
 const POLL_INTERVAL_MS = 5_000;
 const PUBLISH_LEASE_MS = 30_000;
@@ -20,7 +21,8 @@ export class AgentJobOutboxService implements OnModuleInit, OnModuleDestroy {
   private timer: NodeJS.Timeout | null = null;
   private producer: Producer | null = null;
   private consumer: Consumer | null = null;
-  private connecting: Promise<void> | null = null;
+  private producerConnecting: Promise<void> | null = null;
+  private consumerConnecting: Promise<void> | null = null;
   private publishing = false;
 
   constructor(
@@ -29,11 +31,18 @@ export class AgentJobOutboxService implements OnModuleInit, OnModuleDestroy {
     private readonly boundary: RemoteOperatorWriteBoundary,
   ) {}
 
-  onModuleInit(): void {
-    if (!process.env.KAFKA_BROKER) return;
-    this.timer = setInterval(() => { void this.tick(); }, POLL_INTERVAL_MS);
+  async onModuleInit(): Promise<void> {
+    const role = resolveAiProcessRole();
+    if (!canDispatchAiJobs(role) && !canConsumeAiJobs(role)) return;
+    if (!process.env.KAFKA_BROKER) throw new Error('AI_AGENT_OUTBOX_KAFKA_REQUIRED');
+    if (canDispatchAiJobs(role)) await this.ensureProducer();
+    if (canConsumeAiJobs(role)) await this.ensureRecoveryConsumer();
+    this.timer = setInterval(() => {
+      if (canDispatchAiJobs(role)) void this.tick();
+      if (canConsumeAiJobs(role)) void this.ensureRecoveryConsumer().catch(() => undefined);
+    }, POLL_INTERVAL_MS);
     this.timer.unref();
-    void this.tick();
+    if (canDispatchAiJobs(role)) void this.tick();
   }
 
   async onModuleDestroy(): Promise<void> {
@@ -49,11 +58,19 @@ export class AgentJobOutboxService implements OnModuleInit, OnModuleDestroy {
     await Promise.all([consumer?.disconnect().catch(() => undefined), producer?.disconnect().catch(() => undefined)]);
   }
 
-  private async ensureConnected(): Promise<void> {
-    if (this.producer && this.consumer) return;
-    if (this.connecting) return this.connecting;
-    this.connecting = (async () => {
-      this.producer ??= await createProducer();
+  private async ensureProducer(): Promise<void> {
+    if (this.producer) return;
+    if (this.producerConnecting) return this.producerConnecting;
+    this.producerConnecting = (async () => { this.producer ??= await createProducer(); })()
+      .finally(() => { this.producerConnecting = null; });
+    return this.producerConnecting;
+  }
+
+  private async ensureRecoveryConsumer(): Promise<void> {
+    if (this.consumer || !process.env.KAFKA_BROKER) return;
+    if (this.consumerConnecting) return this.consumerConnecting;
+    this.consumerConnecting = (async () => {
+      await this.ensureProducer();
       if (this.consumer) return;
       const consumer = await createConsumer('ai-agent-recovery-v1');
       this.consumer = consumer;
@@ -72,8 +89,8 @@ export class AgentJobOutboxService implements OnModuleInit, OnModuleDestroy {
         this.consumer = null;
         void stopped?.disconnect().catch(() => undefined);
       });
-    })().finally(() => { this.connecting = null; });
-    return this.connecting;
+    })().finally(() => { this.consumerConnecting = null; });
+    return this.consumerConnecting;
   }
 
   private async handleJob(input: unknown, traceId: string): Promise<void> {
@@ -150,10 +167,11 @@ export class AgentJobOutboxService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async tick(): Promise<void> {
+    if (!canDispatchAiJobs(resolveAiProcessRole())) return;
     if (this.publishing) return;
     this.publishing = true;
     try {
-      await this.ensureConnected();
+      await this.ensureProducer();
       const now = new Date();
       await this.prisma.aiAgentJobOutbox.updateMany({
         where: { schemaVersion: 1, status: 'PROCESSING', lockedUntil: { lte: now } },
