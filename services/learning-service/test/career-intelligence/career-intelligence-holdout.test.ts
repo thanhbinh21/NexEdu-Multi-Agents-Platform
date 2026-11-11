@@ -83,8 +83,8 @@ describe('career intelligence holdout corpus', () => {
     expect(allSources.every((source) => !v1Sources.has(source))).toBe(true);
     expect(createHash('sha256').update(bytes).digest('hex')).toBe(readFileSync(independentHashUrl, 'utf8').trim());
     expect(independent.catalogSha256).toBe(createHash('sha256').update(catalogBytes).digest('hex'));
-    expect(publicRoadmaps).toHaveLength(20);
-    expect(publicItemIds.size).toBe(78);
+    expect(publicRoadmaps).toHaveLength(61);
+    expect(publicItemIds.size).toBe(130);
 
     const counts = (key: 'slice' | 'language') => Object.fromEntries([...new Set(independent.cases.map((testCase) => key === 'slice' ? testCase.slice : testCase.tags.find((tag) => ['EN', 'VI'].includes(tag)) ?? ''))]
       .map((value) => [value, independent.cases.filter((testCase) => key === 'slice' ? testCase.slice === value : testCase.tags.includes(value)).length]));

@@ -12,6 +12,7 @@ import { OperatorTaskService, appendOperatorTaskMessage, maskOperatorGoal, opera
 import { stableOwnerCommandId, stableOwnerOperationId, type OperatorTools, type OperatorToolContext, type PendingOwnerPrepare, type RemotePreparedEdit } from './operator-tools.js';
 import { OwnerDispatchNotStartedError, type RemoteOperatorWriteBoundary } from './remote-operator-write.boundary.js';
 import type { RemoteOwnerClient } from '../integrations/learning/remote-owner.client.js';
+import { canRunAiInlinePumps, resolveAiProcessRole } from '../config.js';
 
 export interface DecisionProvider {
   decide(input: { actorId?: string; reviewedGoal: string; checkpoint: unknown; toolSchemas: Record<string, unknown>[]; sourceRefs: string[];
@@ -82,7 +83,7 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
       });
     }, 900_000);
     this.cleanupTimer.unref();
-    if (this.tasks.policy.enabled) {
+    if (this.tasks.policy.enabled && canRunAiInlinePumps(resolveAiProcessRole())) {
       this.timer = setInterval(() => {
         void this.tick().catch(() => {
           console.warn('[AgentOperator] worker tick failed', { code: 'WORKER_TICK_FAILED' });
@@ -102,6 +103,7 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
     await this.currentTick;
   }
   abort(taskId: string) { this.aborts.get(taskId)?.abort(); }
+  runClaimed(lease: OperatorLease, signal: AbortSignal): Promise<void> { return this.run(lease, signal); }
 
   async tick() {
     if (this.ticking || this.stopping) return;
@@ -160,8 +162,12 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
     return this.tasks.updateLease(lease, { status, taskRevision: { increment: 1 }, ...(outcome ? { outcome: operatorJson(outcome) } : {}) }, true);
   }
 
-  private async run(lease: OperatorLease) {
-    const controller = new AbortController(); this.aborts.set(lease.taskId, controller);
+  private async run(lease: OperatorLease, parentSignal?: AbortSignal) {
+    const controller = new AbortController();
+    const abortFromParent = () => controller.abort(parentSignal?.reason ?? new Error('Aborted'));
+    if (parentSignal?.aborted) abortFromParent();
+    else parentSignal?.addEventListener('abort', abortFromParent, { once: true });
+    this.aborts.set(lease.taskId, controller);
     const actor = this.actor(lease);
     let pendingOwnerPrepareInFlight = false;
     const heartbeat = setInterval(() => void this.tasks.updateLease(lease, {}).then(
@@ -526,6 +532,7 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
     } finally {
       clearInterval(heartbeat);
       await this.boundary.revokeWriter(actor, lease).catch(() => undefined);
+      parentSignal?.removeEventListener('abort', abortFromParent);
       this.aborts.delete(lease.taskId);
     }
   }

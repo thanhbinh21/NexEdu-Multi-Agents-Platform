@@ -86,6 +86,6 @@ import { AgentJobOutboxService } from './jobs/agent-job-outbox.service.js';
         ),
     },
   ],
-  exports: [OperatorTaskService],
+  exports: [OperatorTaskService, OperatorRunnerService],
 })
 export class OperatorModule {}

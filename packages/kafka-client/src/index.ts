@@ -1,4 +1,4 @@
-import { Kafka, Producer, Consumer, Partitioners, EachMessagePayload, logLevel } from 'kafkajs';
+import { Kafka, Producer, Consumer, Partitioners, EachMessagePayload, ConfigResourceTypes, logLevel } from 'kafkajs';
 import { createHash, randomUUID } from 'crypto';
 import { z } from 'zod';
 import { context, metrics, propagation, ROOT_CONTEXT, SpanKind, SpanStatusCode, trace, type Context } from '@opentelemetry/api';
@@ -114,6 +114,16 @@ function trackConsumerLag(consumer: Consumer, topics: string[]): void {
 }
 
 let topicsReadyPromise: Promise<void> | null = null;
+let aiBackgroundTopicsReadyPromise: Promise<void> | null = null;
+
+export const AI_BACKGROUND_TOPICS = {
+  JOBS: 'ai.background.jobs.v2',
+  RETRY_30S: 'ai.background.jobs.v2.retry-30s',
+  RETRY_30S_2: 'ai.background.jobs.v2.retry-30s-2',
+  DEAD_LETTER: 'ai.background.jobs.v2.dlq',
+} as const;
+const AI_BACKGROUND_TOPIC_NAMES = Object.values(AI_BACKGROUND_TOPICS);
+const AI_BACKGROUND_RETENTION_MS = '604800000';
 
 /**
  * Provision the platform topics before a consumer subscribes to them.
@@ -150,10 +160,49 @@ export async function ensureKafkaTopics(): Promise<void> {
   return topicsReadyPromise;
 }
 
-export const createProducer = async (): Promise<Producer> => {
+/** Explicitly provision and verify the v2 topics; never rely on broker auto-creation. */
+export async function ensureAiBackgroundTopics(): Promise<void> {
+  if (aiBackgroundTopicsReadyPromise) return aiBackgroundTopicsReadyPromise;
+  aiBackgroundTopicsReadyPromise = (async () => {
+    const admin = kafka.admin();
+    await admin.connect();
+    try {
+      await admin.createTopics({
+        topics: AI_BACKGROUND_TOPIC_NAMES.map((topic) => ({ topic, numPartitions: 3, replicationFactor: 1,
+          configEntries: [{ name: 'retention.ms', value: AI_BACKGROUND_RETENTION_MS }] })),
+        waitForLeaders: true,
+      });
+      const metadata = await admin.fetchTopicMetadata({ topics: AI_BACKGROUND_TOPIC_NAMES });
+      for (const topic of AI_BACKGROUND_TOPIC_NAMES) {
+        const actual = metadata.topics.find((candidate) => candidate.name === topic);
+        if (!actual || actual.partitions.length !== 3 || actual.partitions.some((partition) => partition.replicas.length !== 1)) {
+          throw new Error('AI_BACKGROUND_TOPIC_PARTITION_CONFIG_MISMATCH');
+        }
+      }
+      const configs = await admin.describeConfigs({ resources: AI_BACKGROUND_TOPIC_NAMES.map((name) => ({
+        type: ConfigResourceTypes.TOPIC, name, configNames: ['retention.ms'],
+      })), includeSynonyms: true });
+      for (const resource of configs.resources) {
+        const retention = resource.configEntries.find((entry) => entry.configName === 'retention.ms');
+        if (resource.errorCode !== 0 || retention?.configValue !== AI_BACKGROUND_RETENTION_MS) {
+          throw new Error('AI_BACKGROUND_TOPIC_RETENTION_MISMATCH');
+        }
+      }
+    } finally {
+      await admin.disconnect().catch(() => undefined);
+    }
+  })().catch((error) => {
+    aiBackgroundTopicsReadyPromise = null;
+    throw error;
+  });
+  return aiBackgroundTopicsReadyPromise;
+}
+
+export const createProducer = async (options: { allowAutoTopicCreation?: boolean } = {}): Promise<Producer> => {
+  if (options.allowAutoTopicCreation === false) await ensureAiBackgroundTopics();
   const producer = kafka.producer({
     createPartitioner: Partitioners.LegacyPartitioner,
-    allowAutoTopicCreation: true,
+    allowAutoTopicCreation: options.allowAutoTopicCreation ?? true,
     idempotent: false,
   });
   try {
@@ -270,6 +319,15 @@ async function sendWithTelemetry(producer: Producer, record: Parameters<Producer
     } finally { span.end(); }
   });
 }
+
+export const createAiBackgroundConsumer = async (groupId: string): Promise<Consumer> => {
+  await ensureAiBackgroundTopics();
+  const consumer = kafka.consumer({ groupId, allowAutoTopicCreation: false,
+    sessionTimeout: 30_000, heartbeatInterval: 3_000 });
+  await consumer.connect();
+  consumerGroups.set(consumer, groupId);
+  return consumer;
+};
 
 function deliveryFailure(code: string): void {
   const span = trace.getSpan(context.active());

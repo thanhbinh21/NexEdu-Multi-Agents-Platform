@@ -3,8 +3,8 @@
   "split": "HOLDOUT",
   "rubricVersion": "career-extraction-v1",
   "rubricStatus": "APPROVED",
-  "catalogSnapshot": "20 PREVIEW roadmaps, 78 public Items; SHA-256 aaa5dc5f8e913273251ada30a44bd321564de67fd4ca99e884b71fb3dee3df87",
-  "catalogSha256": "aaa5dc5f8e913273251ada30a44bd321564de67fd4ca99e884b71fb3dee3df87",
+  "catalogSnapshot": "61 PREVIEW roadmaps, 130 public Items; SHA-256 31172f0908ba23d780d94f21677ab027d347b01c1cb8e90f932280ead9ca13a7",
+  "catalogSha256": "31172f0908ba23d780d94f21677ab027d347b01c1cb8e90f932280ead9ca13a7",
   "cases": [
     {
       "id": "supported-en-01",

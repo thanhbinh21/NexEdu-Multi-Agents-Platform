@@ -66,6 +66,7 @@ export {
 } from './http/service-auth';
 export {
   callDependency,
+  resetDependencyBreakers,
   DependencyCallError,
   parseRetryAfter,
   type DependencyCall,

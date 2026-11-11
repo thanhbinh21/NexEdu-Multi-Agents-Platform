@@ -11,6 +11,6 @@ import { GoogleOAuthService } from './google-oauth.service';
 @Module({
   controllers: [AuthController, CreatorAccessController, AdminCreatorAccessController],
   providers: [AuthService, EmailVerificationService, CreatorAccessService, AccountProfileService, AuthSessionService, GoogleOAuthService],
-  exports: [AuthService, CreatorAccessService],
+  exports: [AuthService, AuthSessionService, CreatorAccessService],
 })
 export class AuthModule {}

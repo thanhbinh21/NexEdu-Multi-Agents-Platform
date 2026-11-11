@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ServiceUnavailableException } from '@nestjs/common';
+import { resetDependencyBreakers } from '@lms/nestjs-common';
 vi.mock('@lms/logger', () => ({ logger: { warn: vi.fn() } }));
 let scenario = 0;
 let { getCatalogSelectionSnapshot, getCourseById, getCourseCurriculum, getCourseVersionById, getCreatorResourceManifest, getGoalPackVersionLifecycle, getLessonCompanionContext } = await import('../../src/infrastructure/clients/course-client.js');
 beforeEach(async () => {
+  resetDependencyBreakers();
   vi.stubEnv('COURSE_SERVICE_URL', `http://course-scenario-${++scenario}.test`);
   vi.resetModules();
   ({ getCatalogSelectionSnapshot, getCourseById, getCourseCurriculum, getCourseVersionById, getCreatorResourceManifest, getGoalPackVersionLifecycle, getLessonCompanionContext } = await import('../../src/infrastructure/clients/course-client.js'));
@@ -160,13 +162,16 @@ describe('Course client availability semantics', () => {
 
   it('aborts an in-flight Course lookup when its caller deadline expires', async () => {
     let requestSignal: AbortSignal | undefined;
+    let resolveStarted!: () => void;
+    const started = new Promise<void>((r) => { resolveStarted = r; });
     vi.stubGlobal('fetch', vi.fn((_url: string, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
       requestSignal = init?.signal as AbortSignal;
+      resolveStarted();
       requestSignal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
     })));
     const controller = new AbortController();
     const lookup = getCourseById('course-1', { throwOnUnavailable: true, signal: controller.signal });
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await started;
 
     expect(requestSignal?.aborted).toBe(false);
     controller.abort();
@@ -207,6 +212,7 @@ describe('Course client availability semantics', () => {
       expect(error).toBeInstanceOf(ServiceUnavailableException);
       expect(error.getStatus()).toBe(503);
     }
+    resetDependencyBreakers();
     await expect(getCourseById('course-7', { throwOnUnavailable: true })).resolves.toMatchObject({
       id: 'course-7',
       title: 'Course',
