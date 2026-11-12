@@ -76,6 +76,20 @@ describe('development startup process ownership', () => {
     expect(source).toContain('selectedServices.slice(0, concurrency())');
   });
 
+  it('can start API, dispatcher, and two AI workers in the existing development stack', () => {
+    const source = fs.readFileSync(path.resolve(import.meta.dirname, '../../scripts/dev-services.mjs'), 'utf8');
+    expect(source).toContain("process.argv.filter((arg) => arg.startsWith('--ai-role='))");
+    expect(source).toContain('...aiRoles.map(() => \'@lms/ai-service\')');
+    expect(source).toContain('AI_PROCESS_ROLE: currentAiRole');
+    expect(source).toContain('(withWeb ? 8 : 7) + aiRoles.length - 1');
+    expect(source).not.toContain("childEnv.AI_PROVIDER_DISPATCH_ENABLED = 'true';");
+    expect(source).toContain("if (owner === 'ai' && currentAiRole === 'dispatcher') {");
+    const aiManifest = JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, '../../services/ai-service/package.json'), 'utf8')) as {
+      scripts: Record<string, string>;
+    };
+    expect(aiManifest.scripts['ai:background:pause']).toContain('--pause');
+  });
+
   it('prepares an existing development installation without automatically seeding or resetting data', () => {
     for (const name of ['setup', 'setup:db', 'dev:services', 'dev:services:bootstrap']) {
       expect(packageManifest.scripts[name]).toBeDefined();

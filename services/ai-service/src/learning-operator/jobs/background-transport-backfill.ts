@@ -113,7 +113,7 @@ export async function backfillAiBackgroundTargets(prisma: PrismaService, input: 
         const changed = await tx.learningOperatorTask.updateMany({ where: { id, backgroundRevision: 0,
           writerGeneration: task.writerGeneration, status: 'QUEUED', currentOperationId: null,
           leaseToken: task.leaseToken, workerSlot: null, leaseUntil: null, expiresAt: task.expiresAt,
-          workingExpiresAt: task.workingExpiresAt, checkpoint: task.checkpoint ?? Prisma.DbNull },
+          workingExpiresAt: task.workingExpiresAt, checkpoint: { equals: task.checkpoint ?? Prisma.DbNull } },
           data: { backgroundRevision: 1, writerGeneration: input.expectedGeneration, leaseToken: { increment: 1 } } });
         if (changed.count !== 1) throw new Error('BACKGROUND_BACKFILL_CAS_CONFLICT');
         await enqueueBackgroundJob(tx, { kind: 'RUN_OPERATOR', targetId: id, targetRevision: 1,
@@ -143,7 +143,7 @@ export async function backfillAiBackgroundTargets(prisma: PrismaService, input: 
       items.push({ kind: 'RUN_COMPANION', id, disposition: 'READY' });
       if (input.apply) {
         const changed = await tx.learningCompanionTurn.updateMany({ where: { id, backgroundRevision: 0,
-          writerGeneration: turn.writerGeneration, status: 'QUEUED', dispatchState: 'NOT_SENT', usageJournal: Prisma.DbNull,
+          writerGeneration: turn.writerGeneration, status: 'QUEUED', dispatchState: 'NOT_SENT', usageJournal: { equals: Prisma.DbNull },
           leaseToken: turn.leaseToken, workerSlot: null, leaseUntil: null, payloadExpiresAt: turn.payloadExpiresAt },
           data: { backgroundRevision: 1, writerGeneration: input.expectedGeneration, leaseToken: { increment: 1 } } });
         if (changed.count !== 1) throw new Error('BACKGROUND_BACKFILL_CAS_CONFLICT');

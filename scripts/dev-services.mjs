@@ -13,22 +13,26 @@ const withWeb = cliArgs.has('--with-web');
 const withoutAi = cliArgs.has('--without-ai');
 const withObservability = cliArgs.has('--with-observability');
 const useBuilt = cliArgs.has('--built');
-const aiRoleArg = process.argv.find((arg) => arg.startsWith('--ai-role='));
-const aiRole = aiRoleArg?.slice('--ai-role='.length) ?? 'api';
-if (!['api', 'dispatcher', 'worker', 'combined'].includes(aiRole)) {
-  console.error('[dev:services] --ai-role must be api, dispatcher, worker, or combined');
+const aiRoleArgs = process.argv.filter((arg) => arg.startsWith('--ai-role='));
+const aiRoles = aiRoleArgs.length ? aiRoleArgs.map((arg) => arg.slice('--ai-role='.length)) : ['api'];
+const roleCounts = new Map();
+for (const role of aiRoles) roleCounts.set(role, (roleCounts.get(role) ?? 0) + 1);
+if (aiRoles.length > 4 || aiRoles.some((role) => !['api', 'dispatcher', 'worker', 'combined'].includes(role))
+  || [...roleCounts].some(([role, count]) => role !== 'worker' && count > 1) || (roleCounts.get('worker') ?? 0) > 2
+  || roleCounts.has('combined') && aiRoles.length > 1) {
+  console.error('[dev:services] use one API, one dispatcher, up to two workers, or one Development-only combined role');
   process.exit(2);
 }
-if (aiRole === 'combined') console.log('[dev:services] combined AI role is limited to Development');
+if (roleCounts.has('combined')) console.log('[dev:services] combined AI role is limited to Development');
 
 function concurrency() {
   const cliValue = process.argv.find((arg) => arg.startsWith('--concurrency='))?.split('=')[1];
-  const fallback = withWeb ? 8 : 7;
+  const fallback = Math.min(16, (withWeb ? 8 : 7) + aiRoles.length - 1);
   const value = Number(cliValue ?? process.env.NEXEDU_DEV_CONCURRENCY ?? fallback);
   if (!Number.isInteger(value) || value <= 0 || value > 16) return fallback;
-  if (withWeb && value < 8) {
-    console.warn(`[dev:services] Turbo requires concurrency 8 for all services plus web; raising ${value} to 8`);
-    return 8;
+  if (value < fallback) {
+    console.warn(`[dev:services] raising concurrency from ${value} to ${fallback} for the selected service roles`);
+    return fallback;
   }
   return value;
 }
@@ -61,7 +65,7 @@ if (bootstrap) {
 }
 const services = [
   '@lms/auth-service',
-  '@lms/ai-service',
+  ...aiRoles.map(() => '@lms/ai-service'),
   '@lms/catalog-service',
   '@lms/learning-service',
   '@lms/media-service',
@@ -84,15 +88,17 @@ if (withObservability) {
 const children = [];
 let stopping = false;
 let exitCode = 0;
+let nextAiRole = 0;
 for (const filter of selectedServices.slice(0, concurrency())) {
   const packageOwner = filter.replace(/^@lms\//, '').replace(/-service$/, '');
   const owner = packageOwner === 'catalog' ? 'course' : packageOwner;
+  const currentAiRole = owner === 'ai' ? aiRoles[nextAiRole++] : undefined;
   const childEnv = owner === 'web-client' ? webRuntimeEnvironment(serviceEnv) : ownerCommandEnvironment(owner, {
     ...serviceEnv,
-    ...(withObservability ? { OTEL_SERVICE_NAME: filter.replace(/^@lms\//, ''), NEXEDU_PROCESS_ROLE: 'api' } : {}),
-    ...(owner === 'ai' ? { AI_PROCESS_ROLE: aiRole, ...(aiRole === 'combined' ? { NODE_ENV: 'development' } : {}) } : {}),
+    ...(withObservability ? { OTEL_SERVICE_NAME: filter.replace(/^@lms\//, ''), NEXEDU_PROCESS_ROLE: currentAiRole ?? 'api' } : {}),
+    ...(currentAiRole ? { AI_PROCESS_ROLE: currentAiRole, ...(currentAiRole === 'combined' ? { NODE_ENV: 'development' } : {}) } : {}),
   });
-  if (owner === 'ai' && (aiRole === 'api' || aiRole === 'dispatcher')) {
+  if (owner === 'ai' && currentAiRole === 'dispatcher') {
     for (const key of Object.keys(childEnv)) if (/^GEMINI_API_KEY(?:_[1-9][0-9]*)?$/u.test(key)) delete childEnv[key];
     delete childEnv.NEXEDU_GEMINI_PROJECTS_JSON;
     childEnv.AI_PROVIDER_DISPATCH_ENABLED = 'false';

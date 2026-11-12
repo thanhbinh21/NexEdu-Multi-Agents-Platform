@@ -365,3 +365,17 @@ Existing PARTIAL/BLOCKED runtime/integration gates and deferred deep WPs retain 
 
 
 **Git handoff / stop:** local containing commit includes the five Catalog DI annotations, focused regression, this checkpoint/plan/disposition update and curated screenshots/observations. Resolve its hash with the checkpoint commit command above. Pre-existing WIP remains unstaged: Catalog fault-injection middleware/transcription worker, malformed AI/Learning artifact deletions, untracked structural audit and `docs/refactor/`, `r.name`, and Media concurrency DB test. No push, merge, deployment or PR. Runtime started using normal development scripts and remains available for manual review (Notification unavailable as noted). Stop here for the user's final code review; no automatic follow-on phase or provider retries.
+
+## NEXEDU-REPO-HOUSEKEEPING-01 — 2026-11-12
+
+**Baseline:** HEAD `7d036d5`, branch `refactor/nexedu-backend-modularization-20261108`; working tree was clean. No accepted refactor work was reopened.
+
+**Result: PARTIAL.** Reviewed the existing `scripts/{fixtures,knowledge-foundation,lib,migrations,research,roadmap-centric,seed}` groups and repository-root temporary/runtime locations. No source or script move/removal met the low-risk evidence bar in this pass: script entrypoints may carry operational/history contracts, while `.tmp`, `tmp`, `logs`, `test-results`, and `.playwright-mcp` contain runtime/review/fingerprint artifacts with unclear ownership or active use. Preserved them. No service source folders changed; prior accepted Catalog/Learning consolidations remain intact.
+
+**Verification:** final check limited to Git baseline/status, existing script grouping/README, and the architecture ownership/disposition conventions. No imports or references changed; no tests/build/runtime commands were run. Verification is housekeeping-only and does not qualify service behavior. No files moved, grouped, or removed; `git diff --check` was not needed because this checkpoint-only edit is the sole task change.
+
+### Continuation — 2026-11-12
+
+Grouped `scripts/pre-m6-history-diagnostic.mjs` under `scripts/_review/legacy/` and added `scripts/_review/README.md` to explain manual-review status. Script contents were not changed. A repository search found no direct package, test, or documentation caller for the diagnostic; no active reference required rewriting. The old `pre-m6-secret-scan.mjs` and `pre-m6-source-check.mjs` remain in place because the rename inventory records retained tooling/path obligations. Frozen M5 runners, fixtures, hashes/history, seed/migration tools, and service source trees were preserved; existing large feature folders inspected (`creator-assistance`, `technology`, `agent-owner`) already have responsibility-based grouping, so no accepted source organization was redone.
+
+**Final verification:** `git status --short --branch`, `git diff --stat`, `git diff --check`, and stale-path search for the moved diagnostic completed; no old active reference remains. No tests/build/runtime/database/provider operation was run because the only code change is a path-only move of an unreferenced diagnostic script; service behavior is not qualified by this housekeeping check.

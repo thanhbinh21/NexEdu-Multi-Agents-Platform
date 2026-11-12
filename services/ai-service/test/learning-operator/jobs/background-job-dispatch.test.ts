@@ -7,6 +7,21 @@ describe('AI background dispatcher role gate', () => {
     expect(BackgroundJobDispatcherService.prototype.onModuleInit).toBeTypeOf('function');
     expect(() => new BackgroundJobDispatcherService({} as never, undefined, undefined, 'api').onModuleInit()).not.toThrow();
   });
+
+  it('sweeps due recovery before the dispatcher can terminalize an expired target', async () => {
+    const order: string[] = [];
+    const recovery = { sweepStaleBindings: vi.fn(async () => { order.push('recovery'); }) };
+    const prisma = { aiRuntimeAuthority: { findUnique: vi.fn(async () => ({ state: 'ACTIVE', backgroundTransportLane: 'KAFKA' })) } };
+    const dispatcher = new BackgroundJobDispatcherService(prisma as never, undefined, undefined, 'dispatcher', recovery as never);
+    Object.assign(dispatcher, {
+      dispatchDue: vi.fn(async () => { order.push('dispatch'); }),
+      dispatchQuarantineDue: vi.fn(async () => { order.push('quarantine'); }),
+    });
+
+    await (dispatcher as any).runCycle();
+
+    expect(order).toEqual(['recovery', 'dispatch', 'quarantine']);
+  });
 });
 
 function dispatcherFixture(changeClaimOnFinalRead = false, advanceClockAfterPublishCas = false, lane = 'KAFKA') {

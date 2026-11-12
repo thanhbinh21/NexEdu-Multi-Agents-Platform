@@ -12,7 +12,7 @@ export const operatorExecutionModeSchema = z.enum(['OPERATOR', 'DETERMINISTIC', 
 export type OperatorExecutionMode = z.infer<typeof operatorExecutionModeSchema>;
 export const operatorTaskStatusSchema = z.enum([
   'QUEUED', 'RUNNING', 'WAITING_INPUT', 'WAITING_CONFIRMATION', 'APPLY_QUEUED', 'VERIFYING',
-  'COMPLETED', 'PARTIAL', 'FAILED', 'CANCELLED', 'EXPIRED',
+  'COMPLETED', 'PARTIAL', 'FAILED', 'UNKNOWN', 'CANCELLED', 'EXPIRED',
 ]);
 export type OperatorTaskStatus = z.infer<typeof operatorTaskStatusSchema>;
 export const operatorOperationStatusSchema = z.enum(['DRAFT', 'CONFIRMED', 'APPLYING', 'COMMITTED', 'UNKNOWN', 'REJECTED', 'REVOKED']);

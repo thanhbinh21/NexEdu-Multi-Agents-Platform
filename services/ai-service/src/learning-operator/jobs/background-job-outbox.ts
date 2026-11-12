@@ -8,6 +8,7 @@ export const AI_BACKGROUND_TOPICS = {
   retry: 'ai.background.jobs.v2.retry-30s',
   retry2: 'ai.background.jobs.v2.retry-30s-2',
   dlq: 'ai.background.jobs.v2.dlq',
+  quarantine: 'ai.background.jobs.v2.quarantine',
 } as const;
 
 type BackgroundJobInput = Omit<AiBackgroundJob, 'jobId' | 'schemaVersion' | 'deliveryRevision'> & {

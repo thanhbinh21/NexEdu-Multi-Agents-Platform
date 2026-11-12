@@ -7,7 +7,8 @@ import { NestFactory } from '@nestjs/core';
 import { logger, shutdownTelemetry } from '@lms/logger';
 import { createDrainMiddleware, DrainInterceptor, DrainTracker } from '@lms/nestjs-common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
-import { applyLocalEnvDefaults, resolveAiProcessRole } from './process-role.js';
+import { loadServiceAuthConfig, loadServiceClientAuthConfig } from './integrations/service-client-auth.config.js';
+import { applyLocalEnvDefaults, applyProviderDispatchForRole, resolveAiProcessRole } from './process-role.js';
 
 function loadLocalEnv(): void {
   const serviceDir = path.dirname(fileURLToPath(import.meta.url));
@@ -23,11 +24,15 @@ function loadLocalEnv(): void {
 
 async function bootstrap(): Promise<void> {
   loadLocalEnv();
+  const inboundAuth = loadServiceAuthConfig(process.env);
+  process.env.SERVICE_AUTH_AUDIENCE = inboundAuth.audience;
+  process.env.SERVICE_AUTH_KEYS = inboundAuth.keys;
+  process.env.SERVICE_CLIENT_AUTH_KEYS = loadServiceClientAuthConfig(process.env);
   const processRole = resolveAiProcessRole();
-  if (processRole === 'api' || processRole === 'dispatcher') {
+  applyProviderDispatchForRole(processRole, process.env);
+  if (processRole === 'dispatcher') {
     for (const key of Object.keys(process.env)) if (/^GEMINI_API_KEY(?:_[1-9][0-9]*)?$/u.test(key)) delete process.env[key];
     delete process.env.NEXEDU_GEMINI_PROJECTS_JSON;
-    process.env.AI_PROVIDER_DISPATCH_ENABLED = 'false';
   }
   const [{ resolveAiServiceConfig }, { OperatorRunnerService }, { CompanionService }] = await Promise.all([
     import('./config.js'), import('./learning-operator/operator-runner.service.js'),

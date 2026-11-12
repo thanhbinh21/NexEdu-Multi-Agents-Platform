@@ -1,5 +1,7 @@
 # AI Service: module ownership
 
+Environment ownership, retained security gates, override precedence and process roles are documented in the [configuration inventory](../../docs/refactoring/ENV-CONFIGURATION-INVENTORY.md). Stable application defaults remain in `src/agent-core/policies/ai-policy.ts`; local `.env` and launcher overrides retain credentials and operational approvals.
+
 This is the source organization guide for `services/ai-service`, updated 2026-11-04. Product direction remains in the [Master Product Plan](../../docs/roadmap/MASTER-PRODUCT-PLAN.md); Agent invariants and stage authorization remain in the [Architecture Standards](../../docs/ai-agent/NEXEDU-AGENT-ARCHITECTURE-STANDARDS.md) and [A1/A2 plan](../../docs/ai-agent/implementation/A1-A2-HARNESS-AND-READ-IMPLEMENTATION-PLAN.md). Moving existing code does not authorize another stage or change historical acceptance.
 
 ```text
@@ -44,6 +46,7 @@ src/
 - **Capabilities** owns provider request identity, durable attempts, admission, immutable project assignment, dispatch certainty, settlement and retention. `AiProviderRegistry` prepares/extracts provider payloads; `RedisGeminiQuotaStore` handles atomic project selection and project/model/window accounting; `GeminiProviderTransport` handles bounded provider HTTP. They are one existing provider manager, not competing feature implementations.
 - **Agent Core** contains the existing shared policy/error/tool vocabulary. `capability-definitions.ts` is the source of executor schemas and provider declarations. The Operator protocol keeps its specific name because its prompt/envelope are specific; shared consumers reuse its parsing/error helpers. This folder is not a new runtime, task engine or framework.
 - **Integrations** owns service authentication, bounded HTTP and remote response validation. Clients do not read another owner's DB or own business authorization decisions. Auth eligibility remains distinct from actor admission policy and Gateway/service-token verification.
+- Inbound and outbound service-auth `keyId`/issuer/audience/scope/purpose contracts live in `src/integrations/service-client-auth.config.ts`; `.env` holds only referenced signing secrets. `main.ts` builds the runtime key lists without changing signed claims.
 - **Infrastructure** owns AI persistence and provider transport/accounting implementation. Policy values are consumed from Core; schema generation still targets `src/generated/prisma`, with build copying it to `dist/generated/prisma`.
 
 Learning facade/Kong request → feature controller → feature service/runner → capability service → provider registry/quota/transport. A tool read or confirmed write goes through the appropriate integration client to its owner. Domain owners retain grading, mastery, entitlement, payment, certificates and publishing.

@@ -35,7 +35,8 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
     const consumer = await this.consumerFactory('ai-background-worker-v2');
     this.consumer = consumer;
     try {
-      for (const topic of Object.values(AI_BACKGROUND_TOPICS)) await consumer.subscribe({ topic, fromBeginning: false });
+      for (const topic of [AI_BACKGROUND_TOPICS.jobs, AI_BACKGROUND_TOPICS.retry, AI_BACKGROUND_TOPICS.retry2,
+        AI_BACKGROUND_TOPICS.dlq]) await consumer.subscribe({ topic, fromBeginning: false });
       await consumer.run({ autoCommit: false, eachBatchAutoResolve: false, partitionsConsumedConcurrently: 2,
         eachBatch: async ({ batch, resolveOffset, heartbeat, isRunning, isStale }) => {
           for (const message of batch.messages) {

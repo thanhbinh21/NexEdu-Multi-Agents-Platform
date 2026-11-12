@@ -95,6 +95,25 @@ describe('AI-owned provider policy', () => {
     expect(policy.companion).toMatchObject({ enabled: false, providerEnabled: false, mode: 'OFF' });
   });
 
+  it('keeps the internal provider capability profile available to the API and worker roles', () => {
+    const env = { ...configuredEnv(), AI_PROCESS_ROLE: 'api', AI_PROVIDER_DISPATCH_ENABLED: 'true',
+      NEXEDU_COMPANION_ENABLED: 'true', NEXEDU_COMPANION_PROVIDER: 'gemini',
+      NEXEDU_COMPANION_APPROVED_POLICY: AI_POLICY.companion.approvalVersion,
+      NEXEDU_COMPANION_PROVIDER_OPERATION_APPROVED: 'true' };
+    const apiPolicy = loadAiPolicy(env, true);
+    const workerPolicy = loadAiPolicy({ ...env, AI_PROCESS_ROLE: 'worker' }, true);
+
+    expect(apiPolicy.operator).toMatchObject({ enabled: true, providerEnabled: true,
+      profileVersion: workerPolicy.operator.profileVersion });
+    expect(apiPolicy.companion).toMatchObject({ enabled: true, providerEnabled: true, mode: 'GEMINI',
+      profileVersion: workerPolicy.companion.profileVersion });
+    expect(apiPolicy.profiles.filter(profile => profile.capability === 'companion-text' || profile.capability === 'operator-decision')
+      .map(profile => profile.enabled)).toEqual(workerPolicy.profiles
+      .filter(profile => profile.capability === 'companion-text' || profile.capability === 'operator-decision')
+      .map(profile => profile.enabled));
+    expect(apiPolicy.profiles.some(profile => profile.capability === 'companion-text' && profile.enabled)).toBe(true);
+  });
+
   it('defaults provider dispatch off outside development while retaining approved development defaults', () => {
     const policy = loadAiPolicy({ ...configuredEnv(), NODE_ENV: 'production', CAREER_AI_ENABLED: 'true' }, true);
 

@@ -43,7 +43,8 @@ function fixture() {
   const prisma = { ...tx, $transaction: vi.fn(async (work: (value: unknown) => unknown) => work(tx)) };
   const auth = { verifyAdminActor: vi.fn(async () => ({ actorId, role: 'ADMIN', active: true as const })) };
   const capabilities = { getUsageProjection: vi.fn() };
-  const tasks = { policy: { enabled: true, providerEnabled: true, version: 'policy-v1', profileVersion: 'profile-v1', allowedActors: [actorId] } };
+  const tasks = { policy: { enabled: true, providerEnabled: true, version: 'policy-v1', profileVersion: 'profile-v1',
+    allowedActors: [actorId], maxActiveMs: 120_000 } };
   const companion: any = { config: {} };
   return { row, task, tx, prisma, auth, capabilities, companion,
     service: new BackgroundJobRecoveryService(prisma as never, auth as never, capabilities as never, tasks as never, companion as never) };
@@ -167,14 +168,18 @@ describe('BackgroundJobRecoveryService replay', () => {
   it('requeues a stale binding only after safe proof and preserves the attempt budget', async () => {
     const f = fixture();
     const now = new Date();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now.getTime());
     Object.assign(f.row, { deliveryState: 'CLAIMED', boundLeaseToken: 10, boundWriterGeneration: 5, executionAttempts: 1 });
     Object.assign(f.task, { status: 'RUNNING', outcome: null, workerSlot: 1, leaseUntil: new Date(now.getTime() - 100),
       segmentStartedAt: new Date(now.getTime() - 1000) });
 
-    await expect(f.service.sweepStaleBindings(now, 1)).resolves.toEqual({ requeued: 1, deadLettered: 0, held: 0, completed: 0 });
+    try {
+      await expect(f.service.sweepStaleBindings(now, 1)).resolves.toEqual({ requeued: 1, deadLettered: 0, held: 0, completed: 0 });
+    } finally { clock.mockRestore(); }
     expect(f.row).toMatchObject({ deliveryState: 'RETRY_WAIT', deliveryRevision: 4, executionAttempts: 1,
       lastErrorCode: 'EXECUTION_NOT_SENT_RETRY' });
     expect(f.task).toMatchObject({ status: 'QUEUED', workerSlot: null, leaseUntil: null, leaseToken: 11 });
+    expect(f.task.activeUsedMs).toBe(900);
   });
 
   it('completes an uncertain stale binding without publishing another delivery', async () => {
@@ -208,17 +213,41 @@ describe('BackgroundJobRecoveryService replay', () => {
     expect(f.task).toMatchObject({ writerGeneration: 5, status: 'QUEUED' });
   });
 
+  it('selects an expired generation hold and releases its target before dispatch can complete it', async () => {
+    const f = fixture();
+    const now = new Date();
+    const expiredAt = new Date(now.getTime() - 1_000);
+    Object.assign(f.row, { deliveryState: 'RETRY_WAIT', nextAttemptAt: expiredAt,
+      lastErrorCode: 'GENERATION_RECOVERY_REQUIRED', boundLeaseToken: null, boundWriterGeneration: null });
+    f.row.job.expiresAt = expiredAt.toISOString();
+    Object.assign(f.task, { status: 'RUNNING', outcome: null, expiresAt: expiredAt, workingExpiresAt: expiredAt,
+      workerSlot: 1, leaseUntil: new Date(now.getTime() + 60_000), segmentStartedAt: new Date(now.getTime() - 1_000) });
+    f.tx.aiRuntimeAuthority.findUnique.mockResolvedValue({ state: 'ACTIVE', generation: 6 } as never);
+
+    await expect(f.service.sweepStaleBindings(now, 1)).resolves.toMatchObject({ completed: 1 });
+
+    expect(f.prisma.aiAgentJobOutbox.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({
+      OR: expect.arrayContaining([expect.objectContaining({ deliveryState: 'RETRY_WAIT',
+        lastErrorCode: 'GENERATION_RECOVERY_REQUIRED', nextAttemptAt: { lte: now } })]),
+    }) }));
+    expect(f.row).toMatchObject({ deliveryState: 'COMPLETE', lastErrorCode: 'TARGET_EXPIRED' });
+    expect(f.task).toMatchObject({ status: 'EXPIRED', workerSlot: null, leaseUntil: null });
+  });
+
   it('sends the third stale NOT_SENT execution directly to the pending DLQ', async () => {
     const f = fixture();
     const now = new Date();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now.getTime());
     Object.assign(f.row, { deliveryState: 'CLAIMED', boundLeaseToken: 10, boundWriterGeneration: 5, executionAttempts: 3 });
     Object.assign(f.task, { status: 'RUNNING', outcome: null, workerSlot: 1, leaseUntil: new Date(now.getTime() - 100),
       segmentStartedAt: new Date(now.getTime() - 1000) });
 
-    await expect(f.service.sweepStaleBindings(now, 1)).resolves.toMatchObject({ deadLettered: 1 });
+    try { await expect(f.service.sweepStaleBindings(now, 1)).resolves.toMatchObject({ deadLettered: 1 }); }
+    finally { clock.mockRestore(); }
     expect(f.row).toMatchObject({ deliveryState: 'DEAD_LETTER', deliveryRevision: 3, executionAttempts: 3,
       deadLetteredAt: null, lastErrorCode: 'EXECUTION_ATTEMPTS_EXHAUSTED' });
     expect(f.task).toMatchObject({ status: 'PARTIAL', outcome: { reason: 'WORKER_ATTEMPTS_EXHAUSTED' }, workerSlot: null });
+    expect(f.task.activeUsedMs).toBe(900);
 
     const companion = failedCompanionFixture(3, 'RUNNING');
     await expect(companion.service.sweepStaleBindings(now, 1)).resolves.toMatchObject({ deadLettered: 1 });

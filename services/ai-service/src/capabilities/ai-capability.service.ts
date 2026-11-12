@@ -1077,6 +1077,15 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     const safeFieldOutcome = safeFields.length ? `|FIELDS=${safeFields.join(',')}` : '';
     const diagnosticCode = error instanceof GeminiProviderError ? error.diagnosticCode : undefined;
     const diagnosticOutcome = diagnosticCode ? `|DIAG=${diagnosticCode}` : '';
+    const googleStatusOutcome = error instanceof GeminiProviderError && error.googleStatus ? `|GOOGLE_STATUS=${error.googleStatus}` : '';
+    const shape = error instanceof GeminiProviderError ? error.requestShape : undefined;
+    const shapeOutcome = shape ? `|SHAPE_BYTES=${shape.bodyBytes}|SHAPE_TOOLS=${shape.toolCount}`
+      + `|SHAPE_DECLARATIONS=${shape.functionDeclarationCount}|SHAPE_DUPLICATE_NAMES=${shape.duplicateFunctionNames}`
+      + `|SHAPE_ALLOWED_MATCH=${shape.allowedFunctionNamesMatch}|SHAPE_ALLOWED_NAMES=${shape.allowedFunctionNameCount}`
+      + `|SHAPE_CALLING_MODE=${shape.functionCallingMode ?? 'NONE'}|SHAPE_SCHEMA_BYTES=${shape.schemaBytes}`
+      + `|SHAPE_ANYOF=${shape.anyOfCount}|SHAPE_PARAMETER_CONFLICTS=${shape.parameterSchemaConflictCount}`
+      + `|SHAPE_THINKING_CONFLICT=${shape.thinkingConfigConflict}`
+      + `|SHAPE_MAX_OUTPUT_TOKENS=${shape.maxOutputTokens ?? 'NONE'}|SHAPE_THINKING_LEVEL=${shape.thinkingLevel ?? 'NONE'}` : '';
     const hop = providerError ? 'AI_GEMINI_TRANSPORT' : error instanceof AiProviderInputError ? 'AI_PROVIDER_REGISTRY' : 'AI_CAPABILITY_SERVICE';
     const abortCause = providerError && ['LOCAL_DEADLINE_EXCEEDED', 'CALLER_ABORTED', 'TASK_LEASE_RENEWAL_FAILED', 'OWNER_WRITER_RENEWAL_FAILED']
       .includes(providerError.category) ? providerError.category : 'NONE';
@@ -1094,7 +1103,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     const diagnostics = `|ORIGIN=${origin}|HOP=${hop}|HTTP=${providerError?.providerStatus ?? 'NONE'}`
       + `|NETWORK=${providerError?.networkCode ?? 'NONE'}|ABORT=${abortCause}|ELAPSED_MS=${elapsed}|REMAINING_MS=${remainingMs}`
       + `|REQUEST_ID=${requestId}|ATTEMPT_ID=${attempt.attemptId}${safeTrace ? `|TRACE_ID=${safeTrace}` : ''}|CERTAINTY=${certainty}`;
-    const outcome = `${baseOutcome}${cooldownOutcome}${safeFieldOutcome}${diagnosticOutcome}${diagnostics}`;
+    const outcome = `${baseOutcome}${cooldownOutcome}${safeFieldOutcome}${diagnosticOutcome}${googleStatusOutcome}${shapeOutcome}${diagnostics}`;
     let recorded = false;
     try {
       await this.updateAttempt(row, attempt, generation, failedBeforeDispatch ? 'NOT_SENT' : 'UNKNOWN',

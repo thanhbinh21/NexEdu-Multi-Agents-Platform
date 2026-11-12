@@ -21,6 +21,8 @@ const replayInputSchema = z.object({
 const record = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 const safeTrace = (value: unknown): string | undefined => typeof value === 'string'
   && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(value) ? value : undefined;
+const elapsedInLease = (target: any, now: Date): number => target.segmentStartedAt
+  ? Math.max(0, Math.min(now.getTime(), target.leaseUntil?.getTime() ?? now.getTime()) - target.segmentStartedAt.getTime()) : 0;
 const RETRY_DELAY_MS = 30_000;
 
 type RecoveryInspection = {
@@ -72,14 +74,14 @@ export class BackgroundJobRecoveryService {
         || !await this.matchesInspectionSnapshot(tx, job, currentTarget, inspection.snapshotHash)) return 'NONE' as const;
 
       if (unknownTarget || inspection.action === 'COMPLETE_UNKNOWN') {
-        if (currentTarget.status !== 'UNKNOWN' && !await this.releaseStaleTarget(tx, job, currentTarget, 'UNKNOWN')) return 'NONE' as const;
+        if (currentTarget.status !== 'UNKNOWN' && !await this.releaseStaleTarget(tx, job, currentTarget, 'UNKNOWN', now)) return 'NONE' as const;
         await tx.aiAgentJobOutbox.update({ where: { id: current.id }, data: { deliveryState: 'COMPLETE',
           claimToken: null, lockedUntil: null, boundLeaseToken: null, boundWriterGeneration: null,
           lastErrorCode: 'UNKNOWN_OUTCOME' } });
         return 'HANDLED' as const;
       }
       if (inspection.action === 'COMPLETE_EXPIRED') {
-        if (!await this.releaseStaleTarget(tx, job, currentTarget, job.kind === 'RUN_OPERATOR' ? 'EXPIRED' : 'CANCELLED')) return 'NONE' as const;
+        if (!await this.releaseStaleTarget(tx, job, currentTarget, job.kind === 'RUN_OPERATOR' ? 'EXPIRED' : 'CANCELLED', now)) return 'NONE' as const;
         await tx.aiAgentJobOutbox.update({ where: { id: current.id }, data: { deliveryState: 'COMPLETE',
           claimToken: null, lockedUntil: null, boundLeaseToken: null, boundWriterGeneration: null,
           lastErrorCode: 'TARGET_EXPIRED' } });
@@ -100,7 +102,7 @@ export class BackgroundJobRecoveryService {
         }, data: { status: 'FAILED', outcome: 'CENTRAL_REQUEST_FAILED', settledAt: now } });
       }
       const targetChanged = deadLetter ? await this.markExhaustedTarget(tx, job, currentTarget, now)
-        : await this.requeueStaleTarget(tx, job, currentTarget);
+        : await this.requeueStaleTarget(tx, job, currentTarget, now);
       if (!targetChanged) return 'NONE' as const;
 
       await tx.aiAgentJobOutbox.update({ where: { id: current.id }, data: {
@@ -170,7 +172,7 @@ export class BackgroundJobRecoveryService {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new Error('INVALID_BACKGROUND_BATCH_LIMIT');
     const eligible: Prisma.AiAgentJobOutboxWhereInput = { schemaVersion: 2, status: 'V2', OR: [
       { deliveryState: 'CLAIMED', boundLeaseToken: { not: null } },
-      { deliveryState: 'RETRY_WAIT', lastErrorCode: 'GENERATION_RECOVERY_REQUIRED', nextAttemptAt: { gt: now } },
+      { deliveryState: 'RETRY_WAIT', lastErrorCode: 'GENERATION_RECOVERY_REQUIRED', nextAttemptAt: { lte: now } },
     ] };
     const cursor = this.recoveryCursor;
     let rows = await this.prisma.aiAgentJobOutbox.findMany({ where: {
@@ -208,7 +210,7 @@ export class BackgroundJobRecoveryService {
         const generationHold = current.deliveryState === 'RETRY_WAIT' && current.lastErrorCode === 'GENERATION_RECOVERY_REQUIRED';
         if (!generationHold && !stale) return 'NONE' as const;
         if (inspection.action === 'HOLD_GENERATION') {
-          if (stale && !await this.releaseStaleTarget(tx, job, target, 'QUEUED')) return 'NONE' as const;
+          if (stale && !await this.releaseStaleTarget(tx, job, target, 'QUEUED', now)) return 'NONE' as const;
           if (!generationHold) await tx.aiAgentJobOutbox.update({ where: { id: row.id }, data: {
             deliveryState: 'RETRY_WAIT', nextAttemptAt: new Date(job.expiresAt), claimToken: null, lockedUntil: null,
             boundLeaseToken: null, boundWriterGeneration: null, lastErrorCode: 'GENERATION_RECOVERY_REQUIRED',
@@ -217,7 +219,7 @@ export class BackgroundJobRecoveryService {
         }
         if (inspection.action === 'COMPLETE_UNKNOWN' || inspection.action === 'COMPLETE_EXPIRED') {
           if (!await this.releaseStaleTarget(tx, job, target, inspection.action === 'COMPLETE_UNKNOWN' ? 'UNKNOWN'
-            : job.kind === 'RUN_OPERATOR' ? 'EXPIRED' : 'CANCELLED')) return 'NONE' as const;
+            : job.kind === 'RUN_OPERATOR' ? 'EXPIRED' : 'CANCELLED', now)) return 'NONE' as const;
           await tx.aiAgentJobOutbox.update({ where: { id: row.id }, data: { deliveryState: 'COMPLETE',
             claimToken: null, lockedUntil: null, boundLeaseToken: null, boundWriterGeneration: null,
             lastErrorCode: inspection.action === 'COMPLETE_UNKNOWN' ? 'UNKNOWN_OUTCOME' : 'TARGET_EXPIRED' } });
@@ -233,7 +235,7 @@ export class BackgroundJobRecoveryService {
         const deadLetter = inspection.action === 'DEAD_LETTER';
         const targetReleased = deadLetter
           ? await this.markExhaustedTarget(tx, job, target, now)
-          : await this.requeueStaleTarget(tx, job, target);
+          : await this.requeueStaleTarget(tx, job, target, now);
         if (!targetReleased) return 'NONE' as const;
         await tx.aiAgentJobOutbox.update({ where: { id: row.id }, data: {
           deliveryState: deadLetter ? 'DEAD_LETTER' : 'RETRY_WAIT',
@@ -376,8 +378,8 @@ export class BackgroundJobRecoveryService {
     return { snapshotHash: serviceBodyHash({ target: targetSnapshot, proofSnapshotHash, dispatchState }), dispatchState };
   }
 
-  private async requeueStaleTarget(tx: any, job: AiBackgroundJob, target: any): Promise<boolean> {
-    if (target.status === 'RUNNING') return this.releaseStaleTarget(tx, job, target, 'QUEUED');
+  private async requeueStaleTarget(tx: any, job: AiBackgroundJob, target: any, now: Date): Promise<boolean> {
+    if (target.status === 'RUNNING') return this.releaseStaleTarget(tx, job, target, 'QUEUED', now);
     if (!this.isSafeFailure(job, target)) return false;
     if (job.kind === 'RUN_OPERATOR') {
       const changed = await tx.learningOperatorTask.updateMany({ where: { id: target.id, status: 'PARTIAL',
@@ -395,7 +397,7 @@ export class BackgroundJobRecoveryService {
 
   private async markExhaustedTarget(tx: any, job: AiBackgroundJob, target: any, now: Date): Promise<boolean> {
     if (job.kind === 'RUN_OPERATOR') {
-      const elapsed = target.segmentStartedAt ? Math.max(0, now.getTime() - target.segmentStartedAt.getTime()) : 0;
+      const elapsed = elapsedInLease(target, now);
       const changed = await tx.learningOperatorTask.updateMany({ where: { id: target.id, status: target.status,
         backgroundRevision: job.targetRevision, writerGeneration: job.writerGeneration,
         leaseToken: target.leaseToken, workerSlot: target.workerSlot ?? null, leaseUntil: target.leaseUntil ?? null }, data: {
@@ -412,9 +414,9 @@ export class BackgroundJobRecoveryService {
     return changed.count === 1;
   }
 
-  private async releaseStaleTarget(tx: any, job: AiBackgroundJob, target: any, status: string): Promise<boolean> {
+  private async releaseStaleTarget(tx: any, job: AiBackgroundJob, target: any, status: string, now: Date): Promise<boolean> {
     if (job.kind === 'RUN_OPERATOR') {
-      const elapsed = target.segmentStartedAt ? Math.max(0, Date.now() - target.segmentStartedAt.getTime()) : 0;
+      const elapsed = elapsedInLease(target, now);
       const changed = await tx.learningOperatorTask.updateMany({ where: { id: target.id, leaseToken: target.leaseToken,
         workerSlot: target.workerSlot ?? null, leaseUntil: target.leaseUntil ?? null,
         backgroundRevision: job.targetRevision, writerGeneration: job.writerGeneration }, data: {
