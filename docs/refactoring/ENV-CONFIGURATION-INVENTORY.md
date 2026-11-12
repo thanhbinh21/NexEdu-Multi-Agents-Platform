@@ -177,12 +177,12 @@ Each row is an individual variable. Source includes maintenance/evaluation scrip
 
 | Variable | Classification | Source reference |
 | --- | --- | --- |
-| `AI_SERVICE_URL` | INFRASTRUCTURE | `services/learning-service/src/modules/agent-owner/ai-service-client.ts` |
+| `AI_SERVICE_URL` | INFRASTRUCTURE | `services/learning-service/src/modules/agent-owner/clients/ai-service-client.ts` |
 | `AUTH_SERVICE_URL` | INFRASTRUCTURE | `services/learning-service/src/common/auth/active-account.guard.ts`, `services/learning-service/src/infrastructure/clients/auth-client.ts` |
-| `CACHE_REDIS_URL` | SECRET | `services/learning-service/src/modules/agent-owner/companion.module.ts` |
+| `CACHE_REDIS_URL` | SECRET | `services/learning-service/src/modules/agent-owner/companion/companion.module.ts` |
 | `CAREER_AI_ENABLED` | OPERATIONAL_SECURITY_GATE | `services/learning-service/src/modules/roadmap-knowledge/career-intelligence.service.ts` |
 | `CAREER_JD_URL_ENABLED` | OPERATIONAL_SECURITY_GATE | `services/learning-service/src/modules/roadmap-knowledge/career-intelligence.service.ts` |
-| `COMPANION_APPROVED_SOURCE_USE_BASES` | OPERATIONAL_SECURITY_GATE | `services/learning-service/src/modules/agent-owner/ai-policy.ts`, `services/learning-service/src/modules/agent-owner/companion-grounding.ts` |
+| `COMPANION_APPROVED_SOURCE_USE_BASES` | OPERATIONAL_SECURITY_GATE | `services/learning-service/src/modules/agent-owner/policies/ai-policy.ts`, `services/learning-service/src/modules/agent-owner/companion/companion-grounding.ts` |
 | `CORS_ORIGIN` | INFRASTRUCTURE | `services/learning-service/src/main.ts` |
 | `COURSE_SERVICE_URL` | INFRASTRUCTURE | `services/learning-service/src/infrastructure/clients/course-client.ts`, `services/learning-service/src/infrastructure/recovery/dlq.controller.ts` |
 | `DATABASE_URL` | SECRET | `services/learning-service/src/infrastructure/runtime/prisma-adapter.ts`, `services/learning-service/src/main.ts` |
@@ -191,28 +191,28 @@ Each row is an individual variable. Source includes maintenance/evaluation scrip
 | `KAFKA_BROKER` | INFRASTRUCTURE | `services/learning-service/src/main.ts` |
 | `LEARNING_FOUNDATION_ENABLED` | OPERATIONAL_SECURITY_GATE | `services/learning-service/src/modules/roadmap-knowledge/foundation.controller.ts`, `services/learning-service/src/modules/roadmap-knowledge/personal-path.controller.ts` |
 | `LOG_LEVEL` | INFRASTRUCTURE | `packages/env-validator/src/index.ts`, `packages/logger/src/index.ts` |
-| `MEDIA_SERVICE_URL` | INFRASTRUCTURE | `services/learning-service/src/modules/agent-owner/companion-attachment.client.ts` |
-| `NEXEDU_COMPANION_ALLOWED_ACTORS` | OPERATIONAL_SECURITY_GATE | `services/learning-service/src/modules/agent-owner/companion.module.ts` |
-| `NEXEDU_COMPANION_APPROVED_POLICY` | OPERATIONAL_SECURITY_GATE | `services/learning-service/src/modules/agent-owner/companion.module.ts` |
-| `NEXEDU_COMPANION_GEMINI_PROJECT_ID` | INFRASTRUCTURE | `services/learning-service/src/modules/agent-owner/companion.module.ts` |
-| `NEXEDU_COMPANION_PROVIDER` | INFRASTRUCTURE | `services/learning-service/src/modules/agent-owner/companion.module.ts` |
-| `NEXEDU_OPERATOR_ALLOW_APPLY` | OPERATIONAL_SECURITY_GATE | `services/learning-service/src/modules/agent-owner/agent-owner.policy.ts`, `services/learning-service/src/modules/agent-owner/ai-policy.ts` |
-| `NEXEDU_OPERATOR_APPROVED_POLICY` | OPERATIONAL_SECURITY_GATE | `services/learning-service/src/modules/agent-owner/agent-owner.policy.ts`, `services/learning-service/src/modules/agent-owner/ai-policy.ts` |
-| `NEXEDU_OPERATOR_ENABLED` | OPERATIONAL_SECURITY_GATE | `services/learning-service/src/modules/agent-owner/agent-owner.policy.ts`, `services/learning-service/src/modules/agent-owner/ai-policy.ts` |
-| `NODE_ENV` | INFRASTRUCTURE | `services/learning-service/src/modules/agent-owner/agent-owner.policy.ts`, `services/learning-service/src/modules/agent-owner/companion.module.ts` |
+| `MEDIA_SERVICE_URL` | INFRASTRUCTURE | `services/learning-service/src/modules/agent-owner/clients/companion-attachment.client.ts` |
+| `NEXEDU_COMPANION_ALLOWED_ACTORS` | OPERATIONAL_SECURITY_GATE | `services/learning-service/src/modules/agent-owner/companion/companion.module.ts` |
+| `NEXEDU_COMPANION_APPROVED_POLICY` | OPERATIONAL_SECURITY_GATE | `services/learning-service/src/modules/agent-owner/companion/companion.module.ts` |
+| `NEXEDU_COMPANION_GEMINI_PROJECT_ID` | INFRASTRUCTURE | `services/learning-service/src/modules/agent-owner/companion/companion.module.ts` |
+| `NEXEDU_COMPANION_PROVIDER` | INFRASTRUCTURE | `services/learning-service/src/modules/agent-owner/companion/companion.module.ts` |
+| `NEXEDU_OPERATOR_ALLOW_APPLY` | OPERATIONAL_SECURITY_GATE | `services/learning-service/src/modules/agent-owner/policies/agent-owner.policy.ts`, `services/learning-service/src/modules/agent-owner/policies/ai-policy.ts` |
+| `NEXEDU_OPERATOR_APPROVED_POLICY` | OPERATIONAL_SECURITY_GATE | `services/learning-service/src/modules/agent-owner/policies/agent-owner.policy.ts`, `services/learning-service/src/modules/agent-owner/policies/ai-policy.ts` |
+| `NEXEDU_OPERATOR_ENABLED` | OPERATIONAL_SECURITY_GATE | `services/learning-service/src/modules/agent-owner/policies/agent-owner.policy.ts`, `services/learning-service/src/modules/agent-owner/policies/ai-policy.ts` |
+| `NODE_ENV` | INFRASTRUCTURE | `services/learning-service/src/modules/agent-owner/policies/agent-owner.policy.ts`, `services/learning-service/src/modules/agent-owner/companion/companion.module.ts` |
 | `NOTIFICATION_SERVICE_URL` | INFRASTRUCTURE | `services/learning-service/src/infrastructure/recovery/dlq.controller.ts` |
 | `OUTBOX_BATCH_SIZE` | INFRASTRUCTURE | `services/learning-service/src/infrastructure/messaging/outbox.ts` |
 | `OUTBOX_POLL_INTERVAL_MS` | INFRASTRUCTURE | `services/learning-service/src/infrastructure/messaging/outbox.ts` |
 | `PAYMENT_SERVICE_URL` | INFRASTRUCTURE | `services/learning-service/src/infrastructure/clients/payment-client.ts`, `services/learning-service/src/infrastructure/recovery/dlq.controller.ts` |
 | `PHASE16_CREATOR_ID` | INFRASTRUCTURE | `services/learning-service/src/scripts/seed-phase16-foundation.ts` |
-| `PHASE18_REHEARSAL_OUT` | INFRASTRUCTURE | `services/learning-service/src/scripts/rehearse-phase18.ts` |
+| `PHASE18_REHEARSAL_OUT` | INFRASTRUCTURE | `services/learning-service/src/scripts/measurement/rehearse-phase18.ts` |
 | `PORT` | INFRASTRUCTURE | `services/learning-service/src/infrastructure/clients/course-client.ts`, `services/learning-service/src/main.ts` |
 | `SERVICE_AUTH_AUDIENCE` | OPERATIONAL_SECURITY_GATE | `packages/nestjs-common/src/guards/service-token.guard.ts` |
 | `SERVICE_AUTH_KEYS` | SECRET | `packages/nestjs-common/src/http/service-auth.ts` |
-| `SERVICE_CLIENT_AUTH_KEYS` | SECRET | `services/learning-service/src/modules/agent-owner/ai-service-client.ts` |
+| `SERVICE_CLIENT_AUTH_KEYS` | SECRET | `services/learning-service/src/modules/agent-owner/clients/ai-service-client.ts` |
 | `SERVICE_INTENT_AUDIENCE` | OPERATIONAL_SECURITY_GATE | `packages/nestjs-common/src/guards/service-token.guard.ts` |
 | `SERVICE_INTENT_KEYS` | SECRET | `packages/nestjs-common/src/http/service-auth.ts` |
-| `SOURCE_REVISION` | INFRASTRUCTURE | `services/learning-service/src/scripts/rehearse-phase18.ts` |
+| `SOURCE_REVISION` | INFRASTRUCTURE | `services/learning-service/src/scripts/measurement/rehearse-phase18.ts` |
 
 ### media-service
 

@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { TaskActor } from '../../src/modules/agent-owner/operator-task.service.js';
+import type { TaskActor } from '../../src/modules/agent-owner/operator/operator-task.service.js';
 import type { ResolvedCompanionContext } from '@lms/types';
 import { AgentOwnerService } from '../../src/modules/agent-owner/agent-owner.service.js';
 import { AgentOwnerController } from '../../src/modules/agent-owner/agent-owner.controller.js';
-import { AgentAiClient } from '../../src/modules/agent-owner/ai-service-client.js';
-import { personalFingerprint, PersonalRoadmapError } from '../../src/modules/roadmap-knowledge/personal-roadmap-command.js';
+import { AgentAiClient } from '../../src/modules/agent-owner/clients/ai-service-client.js';
+import { personalFingerprint, PersonalRoadmapError } from '../../src/modules/roadmap-knowledge/roadmap/personal-roadmap-command.js';
 
 const actorId = 'f876bf29-50fb-4ff3-b1dc-a1fb2a087a23';
 const traceId = 'trace-owner-context';

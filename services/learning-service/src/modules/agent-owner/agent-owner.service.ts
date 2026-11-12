@@ -59,21 +59,21 @@ import { serviceBodyHash as hashSignedBody, type VerifiedUserIntent } from '@lms
 import type { AiCapabilityProfile } from '@lms/nestjs-common';
 import type { Prisma, AgentOwnerCommand, AgentOwnerTaskFence } from '../../generated/prisma/index.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
-import { CompanionContextResolver } from './companion-context.js';
-import { operatorError, operatorJson, type TaskActor } from './operator-task.service.js';
-import { verifyOperatorSnapshot, type OperatorProof } from './operator-write-boundary.js';
+import { CompanionContextResolver } from './companion/companion-context.js';
+import { operatorError, operatorJson, type TaskActor } from './operator/operator-task.service.js';
+import { verifyOperatorSnapshot, type OperatorProof } from './operator/operator-write-boundary.js';
 import {
   personalCommandHash,
   personalFingerprint,
   type CommandAck,
   type PersonalCommandBoundary,
-} from '../roadmap-knowledge/personal-roadmap-command.js';
-import type { OwnerArchivePreparation, PersonalRoadmapService, PreparedAgentEdit, PreparedSkillAppend } from '../roadmap-knowledge/personal-roadmap.service.js';
-import type { PreparedSkillsCreate, SkillsCreateRecipe } from '../roadmap-knowledge/personal-roadmap-skills.js';
+} from '../roadmap-knowledge/roadmap/personal-roadmap-command.js';
+import type { OwnerArchivePreparation, PersonalRoadmapService, PreparedAgentEdit, PreparedSkillAppend } from '../roadmap-knowledge/roadmap/personal-roadmap.service.js';
+import type { PreparedSkillsCreate, SkillsCreateRecipe } from '../roadmap-knowledge/roadmap/personal-roadmap-skills.js';
 
 type ServiceActor = { traceId: string };
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
-export type AgentOwnerPolicy = Pick<import('./operator-task.service.js').TaskPolicy,
+export type AgentOwnerPolicy = Pick<import('./operator/operator-task.service.js').TaskPolicy,
   'enabled' | 'allowApply' | 'version' | 'manifestVersion' | 'profileVersion' | 'taskTtlMs'>;
 type OwnerJournalProof = OperatorProof & { payloadHash: string; ownerEpoch: number };
 type PreparedOwnerEffect = PreparedSkillsCreate | PreparedSkillAppend | OwnerArchivePreparation | PreparedAgentEdit;

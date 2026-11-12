@@ -61,8 +61,8 @@ async function stopOwnedListener(child: ChildProcess): Promise<void> {
 
 describe('development startup process ownership', () => {
   it('includes the provider-off AI service in the owned service runtime on port 3007', () => {
-    const source = fs.readFileSync(path.resolve(import.meta.dirname, '../../scripts/dev-services.mjs'), 'utf8');
-    const prepare = fs.readFileSync(path.resolve(import.meta.dirname, '../../scripts/prepare-dev.mjs'), 'utf8');
+    const source = fs.readFileSync(path.resolve(import.meta.dirname, '../../scripts/development/dev-services.mjs'), 'utf8');
+    const prepare = fs.readFileSync(path.resolve(import.meta.dirname, '../../scripts/development/prepare-dev.mjs'), 'utf8');
     expect(servicePorts).toContain(3007);
     expect(source).toContain("'@lms/ai-service'");
     expect(source).toContain('ownerCommandEnvironment(owner, {');
@@ -70,14 +70,14 @@ describe('development startup process ownership', () => {
   });
 
   it('can supervise the existing development stack without AI for outage verification', () => {
-    const source = fs.readFileSync(path.resolve(import.meta.dirname, '../../scripts/dev-services.mjs'), 'utf8');
+    const source = fs.readFileSync(path.resolve(import.meta.dirname, '../../scripts/development/dev-services.mjs'), 'utf8');
     expect(source).toContain("const withoutAi = cliArgs.has('--without-ai');");
     expect(source).toContain("const selectedServices = withoutAi ? services.filter(filter => filter !== '@lms/ai-service') : services;");
     expect(source).toContain('selectedServices.slice(0, concurrency())');
   });
 
   it('can start API, dispatcher, and two AI workers in the existing development stack', () => {
-    const source = fs.readFileSync(path.resolve(import.meta.dirname, '../../scripts/dev-services.mjs'), 'utf8');
+    const source = fs.readFileSync(path.resolve(import.meta.dirname, '../../scripts/development/dev-services.mjs'), 'utf8');
     expect(source).toContain("process.argv.filter((arg) => arg.startsWith('--ai-role='))");
     expect(source).toContain('...aiRoles.map(() => \'@lms/ai-service\')');
     expect(source).toContain('AI_PROCESS_ROLE: currentAiRole');
@@ -105,7 +105,7 @@ describe('development startup process ownership', () => {
   });
 
   it('checks configured targets, starts owned infrastructure, then verifies connectivity', () => {
-    const source = fs.readFileSync(path.resolve(import.meta.dirname, '../../scripts/dev-services.mjs'), 'utf8');
+    const source = fs.readFileSync(path.resolve(import.meta.dirname, '../../scripts/development/dev-services.mjs'), 'utf8');
     const configured = source.indexOf("run(process.execPath, ['scripts/assert-development-env.mjs']);");
     const infrastructure = source.indexOf("run(pnpm, [withObservability ? 'docker:up:observability' : 'docker:up']);");
     const connected = source.indexOf("run(process.execPath, ['scripts/assert-development-env.mjs', '--connect']);");
@@ -116,7 +116,7 @@ describe('development startup process ownership', () => {
   });
 
   it('keeps the local Course PostgreSQL out of Neon cold-start warmup', () => {
-    const source = fs.readFileSync(path.resolve(import.meta.dirname, '../../scripts/warmup-neon-db.js'), 'utf8');
+    const source = fs.readFileSync(path.resolve(import.meta.dirname, '../../scripts/development/warmup-neon-db.js'), 'utf8');
     expect(source).toContain('serviceName === "catalog-service" && env.DATABASE_TARGET_MODE === "local"');
   });
 
@@ -124,7 +124,7 @@ describe('development startup process ownership', () => {
     const port = servicePorts[0]!;
     const owner = await startOwnedListener(port);
     try {
-      const result = spawn(process.execPath, ['scripts/prepare-dev.mjs', '--scope', 'services'], {
+      const result = spawn(process.execPath, ['scripts/development/prepare-dev.mjs', '--scope', 'services'], {
         stdio: ['ignore', 'pipe', 'pipe'],
       });
       let output = '';

@@ -1,5 +1,5 @@
 // Legacy compatibility seed. The canonical development source of truth is
-// canonical-development.ts, invoked by scripts/dev-seed.mjs.
+// canonical-development.ts, invoked by scripts/development/dev-seed.mjs.
 import { PrismaClient as AuthPrisma } from '../../services/auth-service/src/generated/prisma/index.js';
 import { PrismaClient as CoursePrisma } from '../../services/catalog-service/src/generated/prisma/index.js';
 import { PrismaClient as LearningPrisma } from '../../services/learning-service/src/generated/prisma/index.js';

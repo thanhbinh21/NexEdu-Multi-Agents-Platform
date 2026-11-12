@@ -3,7 +3,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { driveEvaluationScenario } from './learning-operator-evaluation-scenarios.js';
-import { AI_POLICY } from '../src/modules/agent-owner/ai-policy.js';
+import { AI_POLICY } from '../src/modules/agent-owner/policies/ai-policy.js';
 
 type Case = {
   id: string; stage: 'GROUNDING' | 'TASK'; split: 'DEV' | 'HOLDOUT'; category: string;
@@ -297,15 +297,15 @@ export function evaluateStage(manifest: Manifest, cases: Case[], rows: Row[], st
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const root = resolve(scriptDir, '../../..');
 const frozenSourcePaths = ['services/learning-service/scripts/evaluate-learning-operator.ts',
-  'services/learning-service/src/modules/agent-owner/ai-policy.ts',
+  'services/learning-service/src/modules/agent-owner/policies/ai-policy.ts',
   'services/learning-service/scripts/learning-operator-evaluation-scenarios.ts',
   'services/learning-service/scripts/learning-operator-quota.ts',
-  'services/learning-service/src/modules/agent-owner/operator-runner.service.ts',
-  'services/learning-service/src/modules/agent-owner/operator-tools.ts', 'services/learning-service/src/modules/agent-owner/operator-policy.ts',
-  'services/learning-service/src/modules/agent-owner/operator-provider.ts', 'services/learning-service/src/modules/agent-owner/operator-write-boundary.ts',
-  'services/learning-service/src/modules/agent-owner/operator-budget.service.ts', 'services/learning-service/src/modules/agent-owner/operator-task.service.ts',
-  'services/learning-service/src/modules/agent-owner/operator.controller.ts', 'services/learning-service/src/modules/roadmap-knowledge/personal-roadmap-skills.ts',
-  'services/learning-service/src/modules/roadmap-knowledge/course-roadmap-client.ts', 'services/auth-service/src/auth/auth.controller.ts',
+  'services/learning-service/src/modules/agent-owner/operator/operator-runner.service.ts',
+  'services/learning-service/src/modules/agent-owner/operator/operator-tools.ts', 'services/learning-service/src/modules/agent-owner/policies/operator-policy.ts',
+  'services/learning-service/src/modules/agent-owner/operator/operator-provider.ts', 'services/learning-service/src/modules/agent-owner/operator/operator-write-boundary.ts',
+  'services/learning-service/src/modules/agent-owner/operator/operator-budget.service.ts', 'services/learning-service/src/modules/agent-owner/operator/operator-task.service.ts',
+  'services/learning-service/src/modules/agent-owner/operator/operator.controller.ts', 'services/learning-service/src/modules/roadmap-knowledge/roadmap/personal-roadmap-skills.ts',
+  'services/learning-service/src/modules/roadmap-knowledge/clients/course-roadmap-client.ts', 'services/auth-service/src/auth/auth.controller.ts',
   'packages/types/src/learning-operator.ts', 'kong.yml'];
 async function profileContext() {
   const file = resolve(root, 'services/learning-service/.env');
