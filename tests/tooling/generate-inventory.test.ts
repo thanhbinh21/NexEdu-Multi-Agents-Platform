@@ -3,7 +3,7 @@ import {
   extractControllerRoutes,
   scanKafkaTopics,
   generateInventory,
-} from '../../scripts/generate-inventory.js';
+} from '../../scripts/verification/generate-inventory.js';
 
 describe('Inventory Scanner', () => {
   it('parses a single string prefix in @Controller("api/health")', () => {
