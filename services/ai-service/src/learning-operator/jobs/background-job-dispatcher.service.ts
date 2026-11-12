@@ -60,9 +60,9 @@ export class BackgroundJobDispatcherService implements OnModuleInit, OnModuleDes
     this.cycle = (async () => {
       if (!await this.kafkaLaneActive()) return;
       const now = new Date();
+      if (await this.kafkaLaneActive()) await this.recovery?.sweepStaleBindings(now, 100);
       await this.dispatchDue(now, 100);
       await this.dispatchQuarantineDue(now, 100);
-      if (await this.kafkaLaneActive()) await this.recovery?.sweepStaleBindings(now, 100);
     })().catch(() => {
       console.warn(JSON.stringify({ event: 'ai.background_dispatcher.retry', reason: 'DISPATCH_CYCLE_FAILED' }));
     }).finally(() => { this.cycle = undefined; });

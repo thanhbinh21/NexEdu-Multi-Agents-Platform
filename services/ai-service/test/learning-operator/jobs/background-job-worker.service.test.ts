@@ -49,6 +49,7 @@ describe('AI background job worker', () => {
       await fixture.worker.onModuleInit();
       expect(options).toMatchObject({ autoCommit: false, eachBatchAutoResolve: false, partitionsConsumedConcurrently: 2 });
       expect(consumer.subscribe).toHaveBeenCalledTimes(4);
+      expect(consumer.subscribe.mock.calls.map(([entry]) => entry.topic)).not.toContain('ai.background.jobs.v2.quarantine');
       const heartbeat = vi.fn(async () => undefined);
       const resolveOffset = vi.fn();
       await options.eachBatch({ batch: { topic: envelope.event_type, partition: 1, messages: [

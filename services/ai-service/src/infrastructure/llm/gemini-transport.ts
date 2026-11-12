@@ -33,6 +33,25 @@ export type GeminiProviderDiagnosticCode =
   | 'SCHEMA_FIELD_SEMANTICS'
   | 'OTHER_REDACTED';
 
+export type GeminiGoogleStatus = 'OK' | 'CANCELLED' | 'UNKNOWN' | 'INVALID_ARGUMENT' | 'DEADLINE_EXCEEDED' | 'NOT_FOUND'
+  | 'ALREADY_EXISTS' | 'PERMISSION_DENIED' | 'RESOURCE_EXHAUSTED' | 'FAILED_PRECONDITION' | 'ABORTED' | 'OUT_OF_RANGE'
+  | 'UNAUTHENTICATED' | 'INTERNAL' | 'UNAVAILABLE' | 'DATA_LOSS';
+export type GeminiRequestShape = {
+  bodyBytes: number;
+  toolCount: number;
+  functionDeclarationCount: number;
+  duplicateFunctionNames: boolean;
+  allowedFunctionNamesMatch: boolean;
+  allowedFunctionNameCount: number;
+  functionCallingMode?: 'AUTO' | 'ANY' | 'NONE';
+  schemaBytes: number;
+  anyOfCount: number;
+  parameterSchemaConflictCount: number;
+  thinkingConfigConflict: boolean;
+  maxOutputTokens?: number;
+  thinkingLevel?: 'MINIMAL' | 'LOW' | 'MEDIUM' | 'HIGH';
+};
+
 export type GeminiNetworkErrorCode = 'ECONNRESET' | 'ECONNREFUSED' | 'ENOTFOUND' | 'EAI_AGAIN' | 'ETIMEDOUT'
   | 'EHOSTUNREACH' | 'ENETUNREACH' | 'EPIPE' | 'UND_ERR_CONNECT_TIMEOUT' | 'UND_ERR_HEADERS_TIMEOUT' | 'UND_ERR_BODY_TIMEOUT';
 
@@ -47,6 +66,8 @@ export class GeminiProviderError extends Error {
     readonly diagnosticCode?: GeminiProviderDiagnosticCode,
     readonly networkCode?: GeminiNetworkErrorCode,
     readonly dispatchCertainty?: GeminiDispatchCertainty,
+    readonly googleStatus?: GeminiGoogleStatus,
+    readonly requestShape?: GeminiRequestShape,
   ) {
     super(`Gemini provider request failed (${phase}${providerStatus ? `:${providerStatus}` : ''})`);
     this.name = 'GeminiProviderError';
@@ -66,7 +87,7 @@ function safeNetworkErrorCode(error: unknown): GeminiNetworkErrorCode | undefine
   return typeof code === 'string' && SAFE_NETWORK_ERROR_CODES.has(code) ? code as GeminiNetworkErrorCode : undefined;
 }
 
-const SAFE_PROVIDER_FIELD_PATH = /^[A-Za-z][A-Za-z0-9_]*(?:\[\d+\])*(?:\.[A-Za-z][A-Za-z0-9_]*(?:\[\d+\])*)*$/u;
+const SAFE_PROVIDER_FIELD_PATH = /^(?:tools\[\d+\]|tools\[\d+\]\.function_declarations\[\d+\]|tools\[\d+\]\.functionDeclarations\[\d+\])\.(?:parameters|parametersJsonSchema|parameters_json_schema)(?:\.(?:type|properties|required|items|enum|format|minLength|maxLength|minItems|maxItems|minimum|maximum|pattern|anyOf|additionalProperties|[A-Za-z][A-Za-z0-9_]*)(?:\[\d+\])?)*$|^(?:toolConfig\.functionCallingConfig|tool_config\.function_calling_config)\.(?:mode|allowedFunctionNames|allowed_function_names)$|^(?:generationConfig\.(?:maxOutputTokens|thinkingConfig\.(?:thinkingLevel|thinkingBudget))|generation_config\.(?:max_output_tokens|thinking_config\.(?:thinking_level|thinking_budget)))$/u;
 
 function safeProviderFieldPaths(details: unknown): string[] {
   if (!Array.isArray(details)) return [];
@@ -98,6 +119,83 @@ function providerDiagnosticCode(message: string): GeminiProviderDiagnosticCode {
   return 'OTHER_REDACTED';
 }
 
+function safeGoogleStatus(value: unknown): GeminiGoogleStatus | undefined {
+  return typeof value === 'string' && ['OK', 'CANCELLED', 'UNKNOWN', 'INVALID_ARGUMENT', 'DEADLINE_EXCEEDED', 'NOT_FOUND',
+    'ALREADY_EXISTS', 'PERMISSION_DENIED', 'RESOURCE_EXHAUSTED', 'FAILED_PRECONDITION', 'ABORTED', 'OUT_OF_RANGE',
+    'UNAUTHENTICATED', 'INTERNAL', 'UNAVAILABLE', 'DATA_LOSS'].includes(value)
+    ? value as GeminiGoogleStatus : undefined;
+}
+
+function requestShape(body: string): GeminiRequestShape {
+  let parsed: Record<string, unknown>;
+  try {
+    const value: unknown = JSON.parse(body);
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return {
+      bodyBytes: Buffer.byteLength(body), toolCount: 0, functionDeclarationCount: 0, duplicateFunctionNames: false,
+      allowedFunctionNamesMatch: false, allowedFunctionNameCount: 0, schemaBytes: 0, anyOfCount: 0,
+      parameterSchemaConflictCount: 0, thinkingConfigConflict: false,
+    };
+    parsed = value as Record<string, unknown>;
+  } catch {
+    return { bodyBytes: Buffer.byteLength(body), toolCount: 0, functionDeclarationCount: 0, duplicateFunctionNames: false,
+      allowedFunctionNamesMatch: false, allowedFunctionNameCount: 0, schemaBytes: 0, anyOfCount: 0,
+      parameterSchemaConflictCount: 0, thinkingConfigConflict: false };
+  }
+  const tools = Array.isArray(parsed.tools) ? parsed.tools : [];
+  const declarations = tools.flatMap((tool) => tool && typeof tool === 'object' && !Array.isArray(tool)
+    && Array.isArray((tool as Record<string, unknown>).functionDeclarations)
+    ? (tool as { functionDeclarations: unknown[] }).functionDeclarations : []);
+  const names = declarations.flatMap((declaration) => declaration && typeof declaration === 'object' && !Array.isArray(declaration)
+    && typeof (declaration as Record<string, unknown>).name === 'string' ? [(declaration as { name: string }).name] : []);
+  const config = parsed.toolConfig && typeof parsed.toolConfig === 'object' ? (parsed.toolConfig as Record<string, unknown>).functionCallingConfig : undefined;
+  const allowed = config && typeof config === 'object' && Array.isArray((config as Record<string, unknown>).allowedFunctionNames)
+    ? (config as { allowedFunctionNames: unknown[] }).allowedFunctionNames : [];
+  const allowedNames = allowed.filter((name): name is string => typeof name === 'string');
+  const mode = config && typeof config === 'object' ? (config as Record<string, unknown>).mode : undefined;
+  const generation = parsed.generationConfig && typeof parsed.generationConfig === 'object'
+    ? parsed.generationConfig as Record<string, unknown> : {};
+  let schemaBytes = 0;
+  let anyOfCount = 0;
+  let parameterSchemaConflictCount = 0;
+  const scan = (value: unknown) => {
+    if (!value || typeof value !== 'object') return;
+    if (Array.isArray(value)) { value.forEach(scan); return; }
+    const row = value as Record<string, unknown>;
+    if ('anyOf' in row) anyOfCount += 1;
+    Object.values(row).forEach(scan);
+  };
+  tools.forEach((tool) => {
+    if (!tool || typeof tool !== 'object' || Array.isArray(tool)) return;
+    const declarations = (tool as Record<string, unknown>).functionDeclarations;
+    if (!Array.isArray(declarations)) return;
+    for (const declaration of declarations) {
+      if (!declaration || typeof declaration !== 'object' || Array.isArray(declaration)) continue;
+      const row = declaration as Record<string, unknown>;
+      if (row.parameters !== undefined && row.parametersJsonSchema !== undefined) parameterSchemaConflictCount += 1;
+      for (const schema of [row.parameters, row.parametersJsonSchema]) {
+        if (schema !== undefined) schemaBytes += Buffer.byteLength(JSON.stringify(schema));
+      }
+      scan(row.parameters ?? row.parametersJsonSchema);
+    }
+  });
+  return {
+    bodyBytes: Buffer.byteLength(body), toolCount: tools.length, functionDeclarationCount: declarations.length,
+    duplicateFunctionNames: new Set(names).size !== names.length,
+    allowedFunctionNamesMatch: names.length === allowedNames.length && new Set(names).size === new Set(allowedNames).size
+      && names.every((name) => allowedNames.includes(name)),
+    allowedFunctionNameCount: allowed.length,
+    ...(mode === 'AUTO' || mode === 'ANY' || mode === 'NONE' ? { functionCallingMode: mode } : {}),
+    schemaBytes, anyOfCount, parameterSchemaConflictCount,
+    thinkingConfigConflict: Boolean(generation.thinkingConfig && typeof generation.thinkingConfig === 'object'
+      && 'thinkingLevel' in (generation.thinkingConfig as Record<string, unknown>)
+      && 'thinkingBudget' in (generation.thinkingConfig as Record<string, unknown>)),
+    ...(Number.isSafeInteger(generation.maxOutputTokens) ? { maxOutputTokens: generation.maxOutputTokens as number } : {}),
+    ...(generation.thinkingConfig && typeof generation.thinkingConfig === 'object'
+      && ['MINIMAL', 'LOW', 'MEDIUM', 'HIGH'].includes(String((generation.thinkingConfig as Record<string, unknown>).thinkingLevel))
+      ? { thinkingLevel: (generation.thinkingConfig as Record<string, 'MINIMAL' | 'LOW' | 'MEDIUM' | 'HIGH'>).thinkingLevel } : {}),
+  };
+}
+
 export type GeminiGenerationResponse = { body: unknown; responseHash: string };
 
 function abortCategory(signal?: AbortSignal): GeminiErrorCategory {
@@ -115,20 +213,22 @@ function retryAfterMs(response: Response): number | undefined {
   return Number.isFinite(delay) ? Math.min(300_000, Math.max(1_000, Math.ceil(delay))) : undefined;
 }
 
-async function parseErrorResponse(response: Response, phase: 'COUNT_TOKENS' | 'GENERATE'): Promise<GeminiProviderError> {
+async function parseErrorResponse(response: Response, phase: 'COUNT_TOKENS' | 'GENERATE', shape: GeminiRequestShape): Promise<GeminiProviderError> {
   const retryAfter = retryAfterMs(response);
   const status = response.status;
   let category: GeminiErrorCategory = 'UNKNOWN';
   let structuredReason: string | undefined;
   let safeFieldPaths: string[] = [];
   let diagnosticCode: GeminiProviderDiagnosticCode | undefined = status === 400 ? 'OTHER_REDACTED' : undefined;
+  let googleErrorStatus: GeminiGoogleStatus | undefined;
 
   try {
     const errorText = await response.text();
     const parsed = JSON.parse(errorText) as unknown;
     if (typeof parsed === 'object' && parsed !== null && 'error' in parsed) {
       const errObj = (parsed as { error: Record<string, unknown> }).error;
-      const googleStatus = typeof errObj?.status === 'string' ? errObj.status : undefined;
+      googleErrorStatus = safeGoogleStatus(errObj?.status);
+      const googleStatus = googleErrorStatus;
       const googleMessage = typeof errObj?.message === 'string' ? errObj.message : '';
       if (status === 400) {
         safeFieldPaths = safeProviderFieldPaths(errObj?.details);
@@ -161,7 +261,8 @@ async function parseErrorResponse(response: Response, phase: 'COUNT_TOKENS' | 'G
     else if (status >= 500) category = 'TRANSIENT_SERVER_ERROR';
   }
 
-  return new GeminiProviderError(phase, status, retryAfter, category, structuredReason, safeFieldPaths, diagnosticCode, undefined, 'SENT');
+  return new GeminiProviderError(phase, status, retryAfter, category, structuredReason, safeFieldPaths, diagnosticCode,
+    undefined, 'SENT', googleErrorStatus, shape);
 }
 
 @Injectable()
@@ -169,8 +270,9 @@ export class GeminiProviderTransport {
   constructor(private readonly boundedFetch: typeof fetchBounded = fetchBounded) {}
 
   async countTokens(profile: ProviderProfile, body: string, deadlineAt: number, signal?: AbortSignal): Promise<number> {
+    const shape = requestShape(body);
     const response = await this.post(profile, 'COUNT_TOKENS', 'countTokens', body, deadlineAt, AI_REQUEST_MAX_BYTES, signal);
-    if (!response.ok) throw await parseErrorResponse(response, 'COUNT_TOKENS');
+    if (!response.ok) throw await parseErrorResponse(response, 'COUNT_TOKENS', shape);
     let parsed: unknown;
     try { parsed = await response.json(); } catch {
       throw new GeminiProviderError('COUNT_TOKENS', response.status, undefined, 'MALFORMED_RESPONSE', undefined, [], undefined, undefined, 'SENT');
@@ -184,8 +286,9 @@ export class GeminiProviderTransport {
   }
 
   async generate(profile: ProviderProfile, body: string, deadlineAt: number, signal?: AbortSignal): Promise<GeminiGenerationResponse> {
+    const shape = requestShape(body);
     const response = await this.post(profile, 'GENERATE', 'generateContent', body, deadlineAt, AI_REQUEST_MAX_BYTES, signal);
-    if (!response.ok) throw await parseErrorResponse(response, 'GENERATE');
+    if (!response.ok) throw await parseErrorResponse(response, 'GENERATE', shape);
     let text: string;
     let parsed: unknown;
     try { text = await response.text(); parsed = JSON.parse(text) as unknown; }

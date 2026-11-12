@@ -916,6 +916,48 @@ describe('central AI capability requests', () => {
     expect(JSON.stringify(result)).not.toContain('SCHEMA_FIELD_SEMANTICS');
   });
 
+  it('builds a consistent serialized Operator GenerateContent request for Gemini 3', () => {
+    const prepared = new AiProviderRegistry().prepare(operatorOwnedEditRequest(), {
+      ...profile('synthetic-project'), policyVersion: 'policy-v1', thinkingLevel: 'MINIMAL',
+    } as any);
+    const body = JSON.parse(prepared.generationBody) as any;
+    const declarations = body.tools.flatMap((tool: any) => tool.functionDeclarations);
+    const names = declarations.map((declaration: any) => declaration.name);
+    const allowed = body.toolConfig.functionCallingConfig.allowedFunctionNames;
+
+    expect(body.tools).toHaveLength(1);
+    expect(names).toEqual(['prepare_remove_placements', 'ask_user', 'reply_to_user', 'stop_operator']);
+    expect(new Set(names).size).toBe(names.length);
+    expect(new Set(names)).toEqual(new Set(allowed));
+    expect(body.toolConfig.functionCallingConfig.mode).toBe('ANY');
+    expect(body.generationConfig).toEqual({ maxOutputTokens: 128, thinkingConfig: { thinkingLevel: 'MINIMAL' } });
+    expect(body.generationConfig.thinkingConfig).not.toHaveProperty('thinkingBudget');
+    expect(declarations.every((declaration: any) => declaration.parameters && !declaration.parametersJsonSchema)).toBe(true);
+    expect(Buffer.byteLength(prepared.generationBody)).toBeLessThanOrEqual(profile('synthetic-project').maxPromptBytes);
+  });
+
+  it('persists only allowlisted Google status and serialized request-shape metadata for provider failures', async () => {
+    const shape = { bodyBytes: 1_024, toolCount: 1, functionDeclarationCount: 8, duplicateFunctionNames: false,
+      allowedFunctionNamesMatch: true, allowedFunctionNameCount: 8, functionCallingMode: 'ANY' as const,
+      schemaBytes: 768, anyOfCount: 0, parameterSchemaConflictCount: 0, thinkingConfigConflict: false,
+      maxOutputTokens: 2_000, thinkingLevel: 'MINIMAL' as const };
+    const { service, attempts } = setup({ generate: async () => {
+      throw new GeminiProviderError('GENERATE', 400, undefined, 'BAD_REQUEST', 'INVALID_ARGUMENT', [], 'OTHER_REDACTED',
+        undefined, 'SENT', 'INVALID_ARGUMENT', shape);
+    } });
+
+    const result = await service.submitCapability('course-service', request(), ['ai:metadata:generate']);
+    const outcome = attempts.find(({ phase }) => phase === 'GENERATE')?.outcome as string;
+
+    expect(result.harness?.dispatchCertainty).toBe('SENT');
+    expect(outcome).toContain('|DIAG=OTHER_REDACTED|GOOGLE_STATUS=INVALID_ARGUMENT');
+    expect(outcome).toContain('|SHAPE_BYTES=1024|SHAPE_TOOLS=1|SHAPE_DECLARATIONS=8|SHAPE_DUPLICATE_NAMES=false');
+    expect(outcome).toContain('|SHAPE_ALLOWED_MATCH=true|SHAPE_ALLOWED_NAMES=8|SHAPE_CALLING_MODE=ANY');
+    expect(outcome).toContain('|SHAPE_PARAMETER_CONFLICTS=0|SHAPE_THINKING_CONFLICT=false|SHAPE_MAX_OUTPUT_TOKENS=2000|SHAPE_THINKING_LEVEL=MINIMAL');
+    expect(outcome).not.toContain('search_skills');
+    expect(outcome).not.toContain('private');
+  });
+
   it('classifies a received COUNT_TOKENS quota rejection without retrying or refunding its reservation', async () => {
     const { service, transport, attempts, quota, requests } = setup({
       countTokens: async () => { throw new GeminiProviderError('COUNT_TOKENS', 429, 30_000, 'DAILY_QUOTA_EXCEEDED', 'RESOURCE_EXHAUSTED'); },

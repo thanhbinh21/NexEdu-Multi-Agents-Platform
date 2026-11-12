@@ -71,10 +71,12 @@ export class AgentJobOutboxService implements OnModuleInit, OnModuleDestroy {
     if (this.consumerConnecting) return this.consumerConnecting;
     this.consumerConnecting = (async () => {
       await this.ensureProducer();
+      const producer = this.producer;
+      if (!producer) throw new Error('AI_AGENT_OUTBOX_PRODUCER_UNAVAILABLE');
       if (this.consumer) return;
       const consumer = await createConsumer('ai-agent-recovery-v1');
       this.consumer = consumer;
-      void consumeTopicRoutes(consumer, this.producer, {
+      void consumeTopicRoutes(consumer, producer, {
         routes: [TOPICS.AI_AGENT_JOBS, ...AI_AGENT_JOBS_RETRY.retryChain.map(step => step.topic)].map(topic => ({
           topic,
           consumerId: 'ai-agent-recovery-v1',
