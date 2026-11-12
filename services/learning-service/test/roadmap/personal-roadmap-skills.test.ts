@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { appendSkillRoadmapDocument, prepareSkillsCreate } from '../../src/modules/roadmap-knowledge/personal-roadmap-skills.js';
-import { countPublicCanonicalItems, projectAgentRoadmapDetail } from '../../src/modules/roadmap-knowledge/personal-roadmap.service.js';
+import { appendSkillRoadmapDocument, prepareSkillsCreate } from '../../src/modules/roadmap-knowledge/roadmap/personal-roadmap-skills.js';
+import { countPublicCanonicalItems, projectAgentRoadmapDetail } from '../../src/modules/roadmap-knowledge/roadmap/personal-roadmap.service.js';
 
 const item = { id: 'item.sql', title: 'SQL', aliases: [], tags: [], summary: '', content: { scope: '', inScope: [], outOfScope: [], outcomes: [] } };
 const dataset: any = { id: 'catalog', items: [item], sources: [], resources: [], itemResourceMappings: [], roadmaps: [{

@@ -21,19 +21,19 @@ describe('production deploy runtime contract', () => {
   });
 
   it('rejects a conflicting Compose project name before any repo Compose script runs', () => {
-    const conflict = spawnSync(process.execPath, ['scripts/assert-compose-project.mjs'], {
+    const conflict = spawnSync(process.execPath, ['scripts/development/assert-compose-project.mjs'], {
       cwd: repositoryRoot, env: { ...process.env, COMPOSE_PROJECT_NAME: 'unexpected-project' }, encoding: 'utf8',
     });
     expect(conflict.status).toBe(1);
     expect(conflict.stderr).toContain('COMPOSE_PROJECT_NAME must be nexedu');
-    const target = spawnSync(process.execPath, ['scripts/assert-compose-project.mjs'], {
+    const target = spawnSync(process.execPath, ['scripts/development/assert-compose-project.mjs'], {
       cwd: repositoryRoot, env: { ...process.env, COMPOSE_PROJECT_NAME: 'nexedu' }, encoding: 'utf8',
     });
     expect(target.status).toBe(0);
   });
 
   it('blocks deployment until an authorized production migration entrypoint exists', () => {
-    const deployScript = fs.readFileSync(path.join(repositoryRoot, 'scripts/deploy-lightsail.sh'), 'utf8');
+    const deployScript = fs.readFileSync(path.join(repositoryRoot, 'scripts/operations/deploy-lightsail.sh'), 'utf8');
 
     expect(deployScript).toContain('production migration entrypoint is not configured');
     expect(deployScript).not.toContain('pnpm prisma:migrate:deploy:all');
@@ -96,7 +96,7 @@ describe('production deploy runtime contract', () => {
     const observabilityCompose = fs.readFileSync(path.join(repositoryRoot, 'docker-compose.observability.yml'), 'utf8').replace(/\r\n/g, '\n');
     const collector = fs.readFileSync(path.join(repositoryRoot, 'observability/otel-collector.yaml'), 'utf8').replace(/\r\n/g, '\n');
     const prometheus = fs.readFileSync(path.join(repositoryRoot, 'observability/prometheus.yaml'), 'utf8').replace(/\r\n/g, '\n');
-    const devServices = fs.readFileSync(path.join(repositoryRoot, 'scripts/dev-services.mjs'), 'utf8');
+    const devServices = fs.readFileSync(path.join(repositoryRoot, 'scripts/development/dev-services.mjs'), 'utf8');
     const dockerfile = fs.readFileSync(path.join(repositoryRoot, 'Dockerfile.service'), 'utf8');
     const production = fs.readFileSync(path.join(repositoryRoot, 'docker-compose.production.yml'), 'utf8');
     const aiAppModule = fs.readFileSync(path.join(repositoryRoot, 'services/ai-service/src/app.module.ts'), 'utf8');

@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { COMPANION_BOUNDS } from '@lms/types';
-import { CompanionService, type CompanionRuntimeConfig } from '../../src/modules/agent-owner/companion.service.js';
-import * as companionServiceModule from '../../src/modules/agent-owner/companion.service.js';
-import { operatorError } from '../../src/modules/agent-owner/operator-task.service.js';
+import { CompanionService, type CompanionRuntimeConfig } from '../../src/modules/agent-owner/companion/companion.service.js';
+import * as companionServiceModule from '../../src/modules/agent-owner/companion/companion.service.js';
+import { operatorError } from '../../src/modules/agent-owner/operator/operator-task.service.js';
 
 const actor = { userId: 'learner-fixture', userRole: 'learner', traceId: 'companion-read-test' };
 const conversationId = 'c6d087ea-8bd2-4c44-aeb3-4e5d8d9a4210';
@@ -1192,7 +1192,7 @@ describe('Plan 3 purpose admission', () => {
 });
 
 it('projects practice without hidden fields and purges it after expiry', async () => {
-  const {parseCompanionPractice} = await import('../../src/modules/agent-owner/companion-practice.js');
+  const {parseCompanionPractice} = await import('../../src/modules/agent-owner/companion/companion-practice.js');
   const practice = parseCompanionPractice({questions: [{kind: 'SHORT_ANSWER', prompt: 'Explain a concept', answer: 'Hidden answer',
     hint: 'Hidden hint', explanation: 'Hidden explanation', citationRefs: []}], groundingStatus: 'GENERAL'}, {count: 1, format: 'SHORT_ANSWER'});
   const row = {id: turnId, conversationId, ownerId: actor.userId, sequence: 1, status: 'COMPLETED', revision: 1,
@@ -1215,7 +1215,7 @@ it('projects practice without hidden fields and purges it after expiry', async (
 });
 
 it('reveals monotonically under the owner lock and replays before stale revision', async () => {
-  const {parseCompanionPractice} = await import('../../src/modules/agent-owner/companion-practice.js');
+  const {parseCompanionPractice} = await import('../../src/modules/agent-owner/companion/companion-practice.js');
   const practice = parseCompanionPractice({questions: [{kind: 'SHORT_ANSWER', prompt: 'Concept?', answer: 'Answer', hint: 'Hint', explanation: 'Why', citationRefs: []}], groundingStatus: 'GENERAL'}, {count: 1, format: 'SHORT_ANSWER'});
   const conversation = {id: conversationId, ownerId: actor.userId, status: 'ACTIVE', revision: 2, payloadExpiresAt: new Date(Date.now()+100000)};
   const row = {id: turnId, conversationId, ownerId: actor.userId, sequence: 1, status: 'COMPLETED', revision: 1, acceptedAt: new Date(), payloadExpiresAt: conversation.payloadExpiresAt,

@@ -12,4 +12,7 @@ After M5 §20, the only current M5 script entry point is `m5-final-verification.
 
 All other `scripts/m5-*` runners and `fixtures/m5-*` experiment artifacts are historical provenance, retained only for frozen hashes, evidence, replay guards or source/test/document references. They are not startup commands or a maintained benchmark suite. Exact families, pinning and current commands: [M5 tooling history](M5-HISTORY.md). This cleanup does not change M5 disposition or authorize another provider run.
 
-Repository cleanup removed the orphaned bulk seed, Plan 2 fixture writers, database debug probes, four unpinned M5 v7 runners and obsolete Phase 2/7 metrics collectors. Existing fixture data and frozen outcomes remain untouched. Use `metrics:learning` for the maintained Learning metrics CLI; canonical Roadmap data imports use `data/canonical/` directly.
+Repository cleanup removed the retired bulk/Phase 7/Phase 22 seed workflows, Plan 2 fixture writers, database debug probes, four unpinned M5 v7 runners and obsolete Phase 2/7 metrics collectors. The active DLQ demo seed lives under `seed/`; Kong renderers and deployment tools live under `operations/`. Existing fixture data and frozen outcomes remain untouched. Use `metrics:learning` for the maintained Learning metrics CLI; canonical Roadmap data imports use `data/canonical/` directly.
+
+
+Retired pre-M6 source/secret scanners, the Phase 23 provider runner and Phase 7.2 target checker were removed; their historical evidence remains. The baseline comparison helper is now `verification/pre-m6-history.mjs` (manual, never automatic). Phase 23 regression tests still use phase23-benchmark-core.ts and phase22-canonical-content.ts.

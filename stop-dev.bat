@@ -3,7 +3,7 @@ title NexEdu Dev Stopper
 cd /d "%~dp0"
 
 echo [1/2] Stopping dev servers and freeing ports...
-node scripts/kill-dev-ports.mjs --port=3000 --port=3001 --port=3002 --port=3003 --port=3004 --port=3005 --port=3006 --port=3007 --port=3101
+node scripts/development/kill-dev-ports.mjs --port=3000 --port=3001 --port=3002 --port=3003 --port=3004 --port=3005 --port=3006 --port=3007 --port=3101
 
 echo [2/2] Stopping Docker containers...
 docker compose down --remove-orphans

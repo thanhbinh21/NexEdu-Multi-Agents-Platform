@@ -127,4 +127,12 @@ describe('runtime environment ownership', () => {
     for (const owner of ['learning', 'auth', 'media', 'payment', 'notification']) expect(ownerCommandEnvironment(owner, env)).toEqual({});
     expect(webRuntimeEnvironment(env)).toEqual({});
   });
+
+  it('keeps AI outbound service-auth signing secrets inside the AI process', () => {
+    const env = { AI_SERVICE_AUTH_SECRET_LEARNING: 'learning-fixture', AI_SERVICE_AUTH_SECRET_AUTH_ELIGIBILITY: 'auth-fixture' };
+    expect(ownerCommandEnvironment('ai', env)).toEqual(env);
+    for (const owner of ['auth', 'course', 'learning', 'media', 'notification', 'payment']) {
+      expect(ownerCommandEnvironment(owner, env)).toEqual({});
+    }
+  });
 });

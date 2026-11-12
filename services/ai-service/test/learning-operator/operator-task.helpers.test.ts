@@ -1194,6 +1194,18 @@ describe('AI Operator task helpers', () => {
     expect(JSON.stringify(view)).not.toContain('PROVIDER_HTTP_ERROR');
   });
 
+  it('reads back an UNKNOWN task with its uncertainty intact', () => {
+    const task = { id: '11111111-1111-4111-8111-111111111111', taskRevision: 2, kind: 'GOAL_TO_SKILLS', status: 'UNKNOWN',
+      executionMode: 'OPERATOR', acceptedAt: new Date(), payload: { goal: 'Learn SQL' }, checkpoint: { pendingAiRequestId: '22222222-2222-4222-8222-222222222222' },
+      reservedUsdMicros: 4n, actualUsdMicros: 0n, decisionCount: 1, toolCount: 0, outcome: { reason: 'UNKNOWN_OUTCOME' } };
+    const view = operatorTaskView(task as never, null, undefined, false, {
+      requestId: '22222222-2222-4222-8222-222222222222', certainty: 'UNKNOWN',
+    });
+
+    expect(view).toMatchObject({ taskId: task.id, status: 'UNKNOWN', budget: { reservedUsdMicros: '4', actualUsdMicros: '0' },
+      harness: { state: 'UNKNOWN', availability: 'UNKNOWN', dispatchCertainty: 'UNKNOWN', resultStatus: 'UNKNOWN' } });
+  });
+
   it.each([
     ['INVALID_INPUT', 'AVAILABLE'],
     ['OUTSIDE_SCOPE', 'AVAILABLE'],
