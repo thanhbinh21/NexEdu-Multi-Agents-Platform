@@ -67,6 +67,47 @@ async function archiveCreatedPlan(page: Page, sourceTaskId: string) {
   await waitForOperatorTask(page, archiveTaskId, ['COMPLETED']);
 }
 
+test('G3 live Operator admission is idempotent and reaches a persisted checkpoint', async ({ page }) => {
+  test.skip(process.env.E2E_G3_OPERATOR_LIVE !== 'true', 'One bounded real-provider Operator request; no confirmation or owner write.');
+  test.setTimeout(180_000);
+  let taskId: string | undefined;
+  try {
+    await login(page);
+    const capabilitiesResponse = await page.request.get('/api/learning-operator/capabilities');
+    expect(capabilitiesResponse.status()).toBe(200);
+    const capabilities = (await capabilitiesResponse.json()).data;
+    expect(capabilities.providerEnabled).toBe(true);
+    expect(capabilities.provider).toBe('gemini');
+    const request = { requestId: randomUUID(), kind: 'GOAL_TO_SKILLS',
+      goal: 'I am new to programming. Help me choose a first skill to study.',
+      consent: { accepted: true, termsVersion: capabilities.termsVersion, profileVersion: capabilities.profileVersion } };
+    const started = await page.request.post('/api/learning-operator/tasks', { headers: { Origin: origin }, data: request });
+    expect(started.status()).toBe(202);
+    taskId = (await started.json()).data.taskId as string;
+    const duplicate = await page.request.post('/api/learning-operator/tasks', { headers: { Origin: origin }, data: request });
+    expect(duplicate.status()).toBe(202);
+    expect((await duplicate.json()).data.taskId).toBe(taskId);
+    const task = await waitForOperatorTask(page, taskId, ['WAITING_INPUT', 'WAITING_CONFIRMATION', 'PARTIAL', 'FAILED'], 120_000);
+    console.log(JSON.stringify({ evidence: 'G3_OPERATOR_LIVE', taskId, status: task.status,
+      executionMode: task.executionMode, decisions: task.counters?.decisions, tools: task.counters?.tools }));
+    expect(task.status).toMatch(/^(WAITING_INPUT|WAITING_CONFIRMATION)$/u);
+    expect(task.executionMode).toBe('OPERATOR');
+    expect(task.counters.decisions + task.counters.tools).toBeGreaterThan(0);
+  } finally {
+    if (taskId) {
+      const current = await page.request.get(`/api/learning-operator/tasks/${encodeURIComponent(taskId)}`);
+      if (current.ok()) {
+        const task = (await current.json()).data;
+        if (['QUEUED', 'RUNNING', 'WAITING_INPUT', 'WAITING_CONFIRMATION'].includes(task.status)) {
+          await page.request.post(`/api/learning-operator/tasks/${encodeURIComponent(taskId)}/cancel`, {
+            headers: { Origin: origin }, data: { requestId: randomUUID(), expectedTaskRevision: task.revision },
+          });
+        }
+      }
+    }
+  }
+});
+
 test('proposal correction to confirmed roadmap uses owner readback and preserves the task receipt', async ({ page, browser }) => {
   const taskCandidate = randomUUID();
   let taskId: string | undefined;

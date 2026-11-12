@@ -29,9 +29,9 @@ export async function initCache(redisUrl: string): Promise<void> {
           },
         }) as RedisClientType;
 
-        cacheClient.on('error', (err: Error) => {
+        cacheClient.on('error', () => {
           // Log loi nhung khong throw — cache loi khong duoc crash service
-          logger.error({ err: err.message }, '[Cache] Redis error');
+          logger.error({ code: 'CACHE_REDIS_ERROR' }, 'Cache Redis error');
           isConnected = false;
         });
 
@@ -60,9 +60,8 @@ export async function initCache(redisUrl: string): Promise<void> {
       );
 
       await Promise.race([cacheClient.connect(), timeoutPromise]);
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : String(err);
-      logger.warn({ err: message }, '[Cache] Redis initial connect failed or timed out; will retry in background');
+    } catch {
+      logger.warn({ code: 'CACHE_REDIS_INITIAL_CONNECT_FAILED' }, 'Cache Redis initial connection failed; background retry continues');
       isConnected = false;
     } finally {
       initPromise = null;

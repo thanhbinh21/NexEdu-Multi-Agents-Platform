@@ -2,14 +2,14 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { PrismaService } from '../../src/prisma/prisma.service.js';
 import { Prisma } from '../../src/generated/prisma/index.js';
-import { PersonalRoadmapService } from '../../src/modules/roadmap-knowledge/personal-roadmap.service.js';
-import { OperatorTaskService, operatorJson } from '../../src/modules/agent-owner/operator-task.service.js';
-import { OperatorWriteBoundary } from '../../src/modules/agent-owner/operator-write-boundary.js';
-import { personalFingerprint } from '../../src/modules/roadmap-knowledge/personal-roadmap-command.js';
+import { PersonalRoadmapService } from '../../src/modules/roadmap-knowledge/roadmap/personal-roadmap.service.js';
+import { OperatorTaskService, operatorJson } from '../../src/modules/agent-owner/operator/operator-task.service.js';
+import { OperatorWriteBoundary } from '../../src/modules/agent-owner/operator/operator-write-boundary.js';
+import { personalFingerprint } from '../../src/modules/roadmap-knowledge/roadmap/personal-roadmap-command.js';
 import { fixtureCatalog, syntheticConsent, technicalPolicy } from './fixtures.js';
-import * as sources from '../../src/modules/roadmap-knowledge/course-roadmap-client.js';
+import * as sources from '../../src/modules/roadmap-knowledge/clients/course-roadmap-client.js';
 
-vi.mock('../../src/modules/roadmap-knowledge/course-roadmap-client.js', () => ({ getPublicRoadmapCatalog: vi.fn(), getPublicRoadmapItem: vi.fn() }));
+vi.mock('../../src/modules/roadmap-knowledge/clients/course-roadmap-client.js', () => ({ getPublicRoadmapCatalog: vi.fn(), getPublicRoadmapItem: vi.fn() }));
 
 describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('atomic Operator grants with the real owner database', () => {
   const owners = Array.from({ length: 6 }, () => `operator-grant-${randomUUID()}`);

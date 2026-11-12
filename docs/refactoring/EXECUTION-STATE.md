@@ -365,3 +365,161 @@ Existing PARTIAL/BLOCKED runtime/integration gates and deferred deep WPs retain 
 
 
 **Git handoff / stop:** local containing commit includes the five Catalog DI annotations, focused regression, this checkpoint/plan/disposition update and curated screenshots/observations. Resolve its hash with the checkpoint commit command above. Pre-existing WIP remains unstaged: Catalog fault-injection middleware/transcription worker, malformed AI/Learning artifact deletions, untracked structural audit and `docs/refactor/`, `r.name`, and Media concurrency DB test. No push, merge, deployment or PR. Runtime started using normal development scripts and remains available for manual review (Notification unavailable as noted). Stop here for the user's final code review; no automatic follow-on phase or provider retries.
+
+## NEXEDU-REPO-HOUSEKEEPING-01 — 2026-11-12
+
+**Baseline:** HEAD `7d036d5`, branch `refactor/nexedu-backend-modularization-20261108`; working tree was clean. No accepted refactor work was reopened.
+
+**Result: PARTIAL.** Reviewed the existing `scripts/{fixtures,knowledge-foundation,lib,migrations,research,roadmap-centric,seed}` groups and repository-root temporary/runtime locations. No source or script move/removal met the low-risk evidence bar in this pass: script entrypoints may carry operational/history contracts, while `.tmp`, `tmp`, `logs`, `test-results`, and `.playwright-mcp` contain runtime/review/fingerprint artifacts with unclear ownership or active use. Preserved them. No service source folders changed; prior accepted Catalog/Learning consolidations remain intact.
+
+**Verification:** final check limited to Git baseline/status, existing script grouping/README, and the architecture ownership/disposition conventions. No imports or references changed; no tests/build/runtime commands were run. Verification is housekeeping-only and does not qualify service behavior. No files moved, grouped, or removed; `git diff --check` was not needed because this checkpoint-only edit is the sole task change.
+
+### Continuation — 2026-11-12
+
+Grouped `scripts/pre-m6-history-diagnostic.mjs` under `scripts/_review/legacy/` and added `scripts/_review/README.md` to explain manual-review status. Script contents were not changed. A repository search found no direct package, test, or documentation caller for the diagnostic; no active reference required rewriting. The old `pre-m6-secret-scan.mjs` and `pre-m6-source-check.mjs` remain in place because the rename inventory records retained tooling/path obligations. Frozen M5 runners, fixtures, hashes/history, seed/migration tools, and service source trees were preserved; existing large feature folders inspected (`creator-assistance`, `technology`, `agent-owner`) already have responsibility-based grouping, so no accepted source organization was redone.
+
+**Final verification:** `git status --short --branch`, `git diff --stat`, `git diff --check`, and stale-path search for the moved diagnostic completed; no old active reference remains. No tests/build/runtime/database/provider operation was run because the only code change is a path-only move of an unreferenced diagnostic script; service behavior is not qualified by this housekeeping check.
+
+
+## NEXEDU-HOUSEKEEPING-01 - 2026-11-12
+
+Implemented source-only MOVE/GROUP/REWIRE using GPT-6 Luna High subagents. Clean baseline; accepted 7517229/0975d92 preserved.
+
+Moves (paths relative to Learning src):
+
+- `modules/agent-owner/ai-client.ts` -> `modules/agent-owner/clients/ai-client.ts`
+- `modules/agent-owner/ai-service-client.ts` -> `modules/agent-owner/clients/ai-service-client.ts`
+- `modules/agent-owner/companion-attachment.client.ts` -> `modules/agent-owner/clients/companion-attachment.client.ts`
+- `modules/agent-owner/companion-context.ts` -> `modules/agent-owner/companion/companion-context.ts`
+- `modules/agent-owner/companion-grounding.ts` -> `modules/agent-owner/companion/companion-grounding.ts`
+- `modules/agent-owner/companion-practice.ts` -> `modules/agent-owner/companion/companion-practice.ts`
+- `modules/agent-owner/companion-provider.ts` -> `modules/agent-owner/companion/companion-provider.ts`
+- `modules/agent-owner/companion.controller.ts` -> `modules/agent-owner/companion/companion.controller.ts`
+- `modules/agent-owner/companion.module.ts` -> `modules/agent-owner/companion/companion.module.ts`
+- `modules/agent-owner/companion.service.ts` -> `modules/agent-owner/companion/companion.service.ts`
+- `modules/agent-owner/agent-facade.controller.ts` -> `modules/agent-owner/facade/agent-facade.controller.ts`
+- `modules/agent-owner/agent-facade.module.ts` -> `modules/agent-owner/facade/agent-facade.module.ts`
+- `modules/agent-owner/gemini-operator-provider.ts` -> `modules/agent-owner/operator/gemini-operator-provider.ts`
+- `modules/agent-owner/gemini-quota-store.ts` -> `modules/agent-owner/operator/gemini-quota-store.ts`
+- `modules/agent-owner/operator-budget.service.ts` -> `modules/agent-owner/operator/operator-budget.service.ts`
+- `modules/agent-owner/operator-provider.ts` -> `modules/agent-owner/operator/operator-provider.ts`
+- `modules/agent-owner/operator-runner.service.ts` -> `modules/agent-owner/operator/operator-runner.service.ts`
+- `modules/agent-owner/operator-task.service.ts` -> `modules/agent-owner/operator/operator-task.service.ts`
+- `modules/agent-owner/operator-tools.ts` -> `modules/agent-owner/operator/operator-tools.ts`
+- `modules/agent-owner/operator-write-boundary.ts` -> `modules/agent-owner/operator/operator-write-boundary.ts`
+- `modules/agent-owner/operator.controller.ts` -> `modules/agent-owner/operator/operator.controller.ts`
+- `modules/agent-owner/operator.module.ts` -> `modules/agent-owner/operator/operator.module.ts`
+- `modules/agent-owner/agent-owner.policy.ts` -> `modules/agent-owner/policies/agent-owner.policy.ts`
+- `modules/agent-owner/ai-policy.ts` -> `modules/agent-owner/policies/ai-policy.ts`
+- `modules/agent-owner/operator-policy.ts` -> `modules/agent-owner/policies/operator-policy.ts`
+- `scripts/evaluate-phase19.ts` -> `scripts/measurement/evaluate-phase19.ts`
+- `scripts/metrics-learning.ts` -> `scripts/measurement/metrics-learning.ts`
+- `scripts/rehearse-phase18.ts` -> `scripts/measurement/rehearse-phase18.ts`
+
+Rewired source/test imports, evaluator imports/fingerprint paths, three Learning package commands and current ENV inventory. Four AgentOwner core files remain at root. No business or DI registration changes.
+
+Verification: Learning tsc --noEmit exit 0 after correcting relocated relative imports. Focused Vitest: 4 files passed, 66 passed / 1 skipped (AgentOwner context, Companion module, Operator policy, Gemini quota store); exit 0. git diff --check clean. Static/unit evidence only; no DB/dependency fixtures or runtime qualification.
+
+Protected/skipped: backfill, uncertain seed writers, root operational/recovery scripts, M5 runners/fixtures/hashes, migrations, AI-service ownership. No provider, runtime startup, E2E, full build, commit or push. Moves remain unstaged: deleted old paths and untracked destinations must be staged together later.
+
+Independent Luna review found an unintended holdout test import suffix; restored that unrelated test byte-for-byte from HEAD. Follow-up holdout run resolved import but returned 18 passed / 2 failed on frozen corpus SHA-256 mismatch (exit 1); corpus/sidecar unchanged by this task, not repaired or re-frozen. No other material review finding reported.
+
+
+## NEXEDU-REPO-HOUSEKEEPING-02 - 2026-11-12
+
+Scope: actual MOVE/GROUP/REWIRE continued from the accepted dirty HOUSEKEEPING-01 tree; inherited AgentOwner/measurement work preserved. GPT-6 Luna High subagents handled root scripts, Learning, other-service candidate checks, and independent integrated review. No new stage/deep refactor.
+
+P0: root scripts/files reduced from 57 to 43; 14 tools grouped into development (9), verification (3), maintenance (2). P1: flat roadmap-knowledge files grouped into roadmap (11), knowledge (6), foundation (6), career-intelligence (4), clients (2). No business logic or module registration changes.
+
+New moves (old -> new):
+
+- `scripts/assert-compose-project.mjs` -> `scripts/development/assert-compose-project.mjs`
+- `scripts/dev-seed.mjs` -> `scripts/development/dev-seed.mjs`
+- `scripts/dev-services.mjs` -> `scripts/development/dev-services.mjs`
+- `scripts/kill-dev-ports.mjs` -> `scripts/development/kill-dev-ports.mjs`
+- `scripts/kill-dev-ports.ps1` -> `scripts/development/kill-dev-ports.ps1`
+- `scripts/prepare-dev.mjs` -> `scripts/development/prepare-dev.mjs`
+- `scripts/prepare-transcription-fixtures.ps1` -> `scripts/development/prepare-transcription-fixtures.ps1`
+- `scripts/warmup-neon-db.js` -> `scripts/development/warmup-neon-db.js`
+- `scripts/with-web-environment.mjs` -> `scripts/development/with-web-environment.mjs`
+- `scripts/generate-inventory.ts` -> `scripts/verification/generate-inventory.ts`
+- `scripts/verify-canonical.ts` -> `scripts/verification/verify-canonical.ts`
+- `scripts/verify-development-seed.ts` -> `scripts/verification/verify-development-seed.ts`
+- `scripts/clean-node-modules.ps1` -> `scripts/maintenance/clean-node-modules.ps1`
+- `scripts/cleanup-turbo-cache.mjs` -> `scripts/maintenance/cleanup-turbo-cache.mjs`
+- `services/learning-service/src/modules/roadmap-knowledge/career-intelligence.controller.ts` -> `services/learning-service/src/modules/roadmap-knowledge/career-intelligence/career-intelligence.controller.ts`
+- `services/learning-service/src/modules/roadmap-knowledge/career-intelligence.module.ts` -> `services/learning-service/src/modules/roadmap-knowledge/career-intelligence/career-intelligence.module.ts`
+- `services/learning-service/src/modules/roadmap-knowledge/career-intelligence.service.ts` -> `services/learning-service/src/modules/roadmap-knowledge/career-intelligence/career-intelligence.service.ts`
+- `services/learning-service/src/modules/roadmap-knowledge/public-jd-import.ts` -> `services/learning-service/src/modules/roadmap-knowledge/career-intelligence/public-jd-import.ts`
+- `services/learning-service/src/modules/roadmap-knowledge/course-knowledge-client.ts` -> `services/learning-service/src/modules/roadmap-knowledge/clients/course-knowledge-client.ts`
+- `services/learning-service/src/modules/roadmap-knowledge/course-roadmap-client.ts` -> `services/learning-service/src/modules/roadmap-knowledge/clients/course-roadmap-client.ts`
+- `services/learning-service/src/modules/roadmap-knowledge/foundation.controller.ts` -> `services/learning-service/src/modules/roadmap-knowledge/foundation/foundation.controller.ts`
+- `services/learning-service/src/modules/roadmap-knowledge/foundation.module.ts` -> `services/learning-service/src/modules/roadmap-knowledge/foundation/foundation.module.ts`
+- `services/learning-service/src/modules/roadmap-knowledge/goal-journey.service.ts` -> `services/learning-service/src/modules/roadmap-knowledge/foundation/goal-journey.service.ts`
+- `services/learning-service/src/modules/roadmap-knowledge/observation.controller.ts` -> `services/learning-service/src/modules/roadmap-knowledge/foundation/observation.controller.ts`
+- `services/learning-service/src/modules/roadmap-knowledge/personal-path.controller.ts` -> `services/learning-service/src/modules/roadmap-knowledge/foundation/personal-path.controller.ts`
+- `services/learning-service/src/modules/roadmap-knowledge/personal-path.service.ts` -> `services/learning-service/src/modules/roadmap-knowledge/foundation/personal-path.service.ts`
+- `services/learning-service/src/modules/roadmap-knowledge/knowledge-learning.controller.ts` -> `services/learning-service/src/modules/roadmap-knowledge/knowledge/knowledge-learning.controller.ts`
+- `services/learning-service/src/modules/roadmap-knowledge/knowledge-learning.module.ts` -> `services/learning-service/src/modules/roadmap-knowledge/knowledge/knowledge-learning.module.ts`
+- `services/learning-service/src/modules/roadmap-knowledge/knowledge-learning.service.ts` -> `services/learning-service/src/modules/roadmap-knowledge/knowledge/knowledge-learning.service.ts`
+- `services/learning-service/src/modules/roadmap-knowledge/knowledge-state.service.ts` -> `services/learning-service/src/modules/roadmap-knowledge/knowledge/knowledge-state.service.ts`
+- `services/learning-service/src/modules/roadmap-knowledge/retrieval-definition.controller.ts` -> `services/learning-service/src/modules/roadmap-knowledge/knowledge/retrieval-definition.controller.ts`
+- `services/learning-service/src/modules/roadmap-knowledge/retrieval-policy.ts` -> `services/learning-service/src/modules/roadmap-knowledge/knowledge/retrieval-policy.ts`
+- `services/learning-service/src/modules/roadmap-knowledge/creator-resource-access.controller.ts` -> `services/learning-service/src/modules/roadmap-knowledge/roadmap/creator-resource-access.controller.ts`
+- `services/learning-service/src/modules/roadmap-knowledge/creator-resource-access.service.ts` -> `services/learning-service/src/modules/roadmap-knowledge/roadmap/creator-resource-access.service.ts`
+- `services/learning-service/src/modules/roadmap-knowledge/personal-roadmap-command.ts` -> `services/learning-service/src/modules/roadmap-knowledge/roadmap/personal-roadmap-command.ts`
+- `services/learning-service/src/modules/roadmap-knowledge/personal-roadmap-legacy.ts` -> `services/learning-service/src/modules/roadmap-knowledge/roadmap/personal-roadmap-legacy.ts`
+- `services/learning-service/src/modules/roadmap-knowledge/personal-roadmap-skills.ts` -> `services/learning-service/src/modules/roadmap-knowledge/roadmap/personal-roadmap-skills.ts`
+- `services/learning-service/src/modules/roadmap-knowledge/personal-roadmap-structure.ts` -> `services/learning-service/src/modules/roadmap-knowledge/roadmap/personal-roadmap-structure.ts`
+- `services/learning-service/src/modules/roadmap-knowledge/personal-roadmap.controller.ts` -> `services/learning-service/src/modules/roadmap-knowledge/roadmap/personal-roadmap.controller.ts`
+- `services/learning-service/src/modules/roadmap-knowledge/personal-roadmap.service.ts` -> `services/learning-service/src/modules/roadmap-knowledge/roadmap/personal-roadmap.service.ts`
+- `services/learning-service/src/modules/roadmap-knowledge/roadmap-progress.controller.ts` -> `services/learning-service/src/modules/roadmap-knowledge/roadmap/roadmap-progress.controller.ts`
+- `services/learning-service/src/modules/roadmap-knowledge/roadmap-progress.module.ts` -> `services/learning-service/src/modules/roadmap-knowledge/roadmap/roadmap-progress.module.ts`
+- `services/learning-service/src/modules/roadmap-knowledge/roadmap-progress.service.ts` -> `services/learning-service/src/modules/roadmap-knowledge/roadmap/roadmap-progress.service.ts`
+
+References: root package commands, stop-dev.bat, tooling imports/assertions, moved-script imports/root calculations/child calls, Learning source/tests/mock paths, AppModule and evaluator fingerprint paths rewired. Policy guards remain at root. Both deleted old paths and untracked destinations must be staged together later; no staging/commit performed.
+
+KEEP/SKIP: root assert-development-env and with-development-database are literal policy entrypoints; Prisma postinstall/retry hooks retain package/Docker/migration obligations. M5/pre-M6/frozen runners, hashes, fixtures, migration/recovery/settlement tools, phase23 benchmark and phase72 target checker retained. Uncertain seed/disposable writers and ignored temporary files retained. Existing lib/seed/research/migrations groups remain. _review README records manual-review status; no script deleted or presumed unused.
+
+P1 KEEP: common and infrastructure already grouped by auth/filters, clients/messaging/observability/recovery/runtime; remaining data-operation CLI paths retained. P2: six other backend services classified KEEP: AI Companion adapters and Operator write boundary have documented domain ownership, providers/jobs already grouped; Catalog Creator Assistance/Technology already grouped, shared feature policies/cache stay with feature and active historical CLI paths retained; Auth/Payment/Media/Notification already domain-grouped, root app/main are stable entrypoints. No safe misplaced loose source found there; no forced P2 move. P3: root executable launchers retained, stop-dev caller rewired; no global cleanup.
+
+Consolidated verification (static/unit only, no real dependencies or fixtures): Learning tsc --noEmit exit 0. Learning focused six suites (roadmap structure, two Course clients, retrieval policy, Foundation controller, public JD import): 149/149 passed, exit 0. Root generate-inventory and deployment-runtime-contract: 12/12 passed, exit 0. Moved JS node --check and PowerShell parser checks passed without executing tools. Relative-import resolution and old literal path scan for all 43 new moves found no unresolved imports or active old references outside docs. git status --short --branch, diff --stat, diff --summary and diff --check inspected; diff check exit 0. Git still represents unstaged relocations as deletions + untracked destinations, so raw stat excludes added destinations and includes inherited work.
+
+Limitations: no runtime startup/restart, DB/reset/seed/migration, provider, E2E/full build, deployment or git commit/push. Inherited frozen holdout hash mismatch (prior 18 passed / 2 failed) not rerun or modified. Historical docs remain unchanged per checkpoint-only scope; inherited ENV inventory still has old flat roadmap-knowledge paths (career intelligence/Foundation/Personal Path), recorded as documentation follow-up. No runtime acceptance claimed.
+
+
+## NEXEDU-HOUSEKEEPING-03 - 2026-11-12
+
+Scripts-only cleanup implemented with GPT-6 Luna High subagents; inherited HOUSEKEEPING-01/02 dirty work preserved. Root files: 43 -> 28 (includes README, frozen history and ignored WIP). Eleven obsolete scripts deleted, five useful scripts moved; no merge/replacement or compatibility wrapper was needed.
+
+DELETE (no active package/CI/test/runtime callers or frozen source/hash requirement):
+
+- `scripts/pre-m6-source-check.mjs`: retired milestone source checker.
+- `scripts/pre-m6-secret-scan.mjs`: retired scanner; checkpoint-era workflow mentions are historical, not a current caller or output obligation. Existing scan evidence retained.
+- `scripts/_review/legacy/pre-m6-history-diagnostic.mjs`: unreferenced historical diagnostic.
+- `scripts/phase23-benchmark.ts`: retired provider benchmark runner; core regression helper remains.
+- `scripts/verify-phase72-target.ts`: obsolete phase-specific target checker, no current caller.
+- `scripts/seed-all.ts`: deprecated bulk simulator/old-data writer, superseded by explicit maintained seed flows.
+- `scripts/seed-phase7-pilot.ts`: retired Phase 7 pilot provisioning.
+- `scripts/seed-phase22-canonical.ts`: retired Phase 22 provisioning workflow.
+- `scripts/seed-phase22-disposable.ts`: retired disposable fixture writer.
+- `scripts/cleanup-phase22-disposable.ts`: retired matching cleanup workflow.
+- `scripts/verify-phase22-canonical.ts`: retired matching verification workflow.
+
+MOVE (old -> new):
+
+- `scripts/pre-m6-history.mjs` -> `scripts/verification/pre-m6-history.mjs`: useful manual baseline comparison retained; library import/usage rewired, local baseline unchanged.
+- `scripts/seed-dlq-demo.ts` -> `scripts/seed/seed-dlq-demo.ts`: active package command retained, Prisma/library/repository-root paths rewired.
+- `scripts/render-kong-config.mjs` -> `scripts/operations/render-kong-config.mjs`: repository-root calculation/usage rewired.
+- `scripts/render-kong-production.sh` -> `scripts/operations/render-kong-production.sh`: root directory and renderer invocation rewired.
+- `scripts/deploy-lightsail.sh` -> `scripts/operations/deploy-lightsail.sh`: existing safety-blocked command preserved unchanged.
+
+KEEP: M5 runners/M5-HISTORY/fixtures/hash lineage; phase23-benchmark-core and phase22-canonical-content remain because Catalog regression tests/Vitest import them. Root database guard/wrapper and Prisma hooks remain active stable policy/package/Docker entrypoints. Recovery course-network-audit retained. Existing development/verification/seed/research/lib groups retained; no redundant active helper found needing merge. SKIP: setup-skills-link touches Claude machine-local configuration outside this task, and the two ignored temporary probes have user-owned WIP status; neither executed or changed. No eligible root legacy candidate left unprocessed merely due its milestone name.
+
+References updated: root package seed/deploy/Kong commands, deployment contract test, operations wrapper invocation, moved-script imports/root paths, scripts README and _review README, AI implementation-plan renderer link. Rename inventory now explicitly marks old TOOL retention decisions historical/superseded by this PO-authorized cleanup; original historical evidence descriptions retained. Earlier checkpoints are history, superseded here for current script disposition.
+
+Consolidated verification: `pnpm exec vitest run tests/tooling/deployment-runtime-contract.test.ts services/catalog-service/test/draft-assistance/phase23-benchmark-core.test.ts` exit 0, 2 files / 12 passed, no skipped tests. Moved JS `node --check`, shell `bash -n`, relative-import existence and active old-path scan passed; no old active references outside historical docs. All 131 M5/fixture inventory paths retained identical SHA-256 before/after. Git status/diff stat/summary/check inspected; diff check exit 0. Raw Git diff includes inherited work and shows unstaged moves as old deletions + new untracked destinations; all sides must be staged together later. No staging/commit/push performed.
+
+Limits: static/unit source evidence only; no DB mutation/seed/cleanup/provider/deployment/runtime command executed. Frozen corpus and inherited holdout mismatches untouched and not rerun. No backend refactor. Independent review result recorded below.
+
+Independent Luna review: no remaining material code-path/deletion/frozen-artifact finding. Corrected reviewed stale README disposition, renderer usage text and a README control-character typo; final documentation control-character check clean.

@@ -2,15 +2,15 @@ import { Module } from '@nestjs/common';
 import { InternalGuard, ServiceTokenGuard } from '@lms/nestjs-common';
 import { AiProviderClient } from '@lms/nestjs-common';
 import { PrismaService } from '../../prisma/prisma.service.js';
-import { PersonalRoadmapService } from '../roadmap-knowledge/personal-roadmap.service.js';
-import { RoadmapProgressModule } from '../roadmap-knowledge/roadmap-progress.module.js';
-import { getPublicRoadmapCatalog, getPublicRoadmapItem } from '../roadmap-knowledge/course-roadmap-client.js';
+import { PersonalRoadmapService } from '../roadmap-knowledge/roadmap/personal-roadmap.service.js';
+import { RoadmapProgressModule } from '../roadmap-knowledge/roadmap/roadmap-progress.module.js';
+import { getPublicRoadmapCatalog, getPublicRoadmapItem } from '../roadmap-knowledge/clients/course-roadmap-client.js';
 import { resolveLearnerLessonContext } from '../learning/lesson-context-access.js';
-import { CompanionContextResolver } from './companion-context.js';
+import { CompanionContextResolver } from './companion/companion-context.js';
 import { assertAgentLearningActor } from '../../common/auth/active-account.guard.js';
 import { AgentOwnerController } from './agent-owner.controller.js';
 import { AgentOwnerService } from './agent-owner.service.js';
-import { loadAgentOwnerPolicy } from './agent-owner.policy.js';
+import { loadAgentOwnerPolicy } from './policies/agent-owner.policy.js';
 
 @Module({
   imports: [RoadmapProgressModule],

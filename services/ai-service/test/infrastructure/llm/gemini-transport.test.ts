@@ -45,7 +45,20 @@ describe('central Gemini transport', () => {
     const transport = new GeminiProviderTransport(vi.fn(async () => new Response(JSON.stringify({
       error: { status: googleStatus, message: 'provider-only diagnostic' },
     }), { status: Number(status) })) as unknown as typeof fetchBounded);
-    await expect(transport.generate(profile, '{}', Date.now() + 1_000)).rejects.toMatchObject({ category: 'PRECONDITION_FAILED' });
+    await expect(transport.generate(profile, '{}', Date.now() + 1_000)).rejects.toMatchObject({ category: 'PRECONDITION_FAILED',
+      googleStatus, structuredReason: 'FAILED_PRECONDITION' });
+  });
+
+  it('drops provider status values outside the Google RPC enum allowlist', async () => {
+    const transport = new GeminiProviderTransport(vi.fn(async () => new Response(JSON.stringify({
+      error: { status: 'PRIVATE_PROVIDER_VALUE', message: 'provider-only diagnostic' },
+    }), { status: 400 })) as unknown as typeof fetchBounded);
+    let failure: unknown;
+    try { await transport.generate(profile, '{}', Date.now() + 1_000); } catch (error) { failure = error; }
+
+    expect(failure).toMatchObject({ providerStatus: 400, category: 'BAD_REQUEST' });
+    expect((failure as any).googleStatus).toBeUndefined();
+    expect(JSON.stringify(failure)).not.toContain('PRIVATE_PROVIDER_VALUE');
   });
 
   it('classifies 400 bad request and 503 transient server errors', async () => {
@@ -74,16 +87,47 @@ describe('central Gemini transport', () => {
     const transport = new GeminiProviderTransport(vi.fn(async () => new Response(JSON.stringify({ error: {
       status: 'INVALID_ARGUMENT', message: 'private provider message', details: [{ fieldViolations: [
         { field: 'tools[0].functionDeclarations[0].parameters.properties.calls', description: 'private value' },
+        { field: 'generationConfig.thinkingConfig.thinkingBudget', description: 'private value' },
         { field: 'tools[0].parameters.value=private', description: 'private value' },
       ] }],
     } }), { status: 400 })) as unknown as typeof fetchBounded);
     let failure: unknown;
     try { await transport.countTokens(profile, '{}', Date.now() + 1_000); } catch (error) { failure = error; }
 
-    expect(failure).toMatchObject({ safeFieldPaths: ['tools[0].functionDeclarations[0].parameters.properties.calls'] });
+    expect(failure).toMatchObject({ safeFieldPaths: ['tools[0].functionDeclarations[0].parameters.properties.calls',
+      'generationConfig.thinkingConfig.thinkingBudget'] });
     expect(failure).toMatchObject({ diagnosticCode: 'OTHER_REDACTED' });
     expect((failure as Error).message).not.toContain('private');
     expect(JSON.stringify(failure)).not.toContain('private');
+  });
+
+  it('retains allowlisted Google status and serialized request-shape metadata without provider content', async () => {
+    const body = JSON.stringify({
+      systemInstruction: { parts: [{ text: 'synthetic-private-prompt' }] },
+      contents: [{ role: 'user', parts: [{ text: 'synthetic-private-prompt' }] }],
+      tools: [{ functionDeclarations: [{ name: 'search_skills', parameters: { type: 'object', properties: { query: { type: 'string' } } } }] }],
+      toolConfig: { functionCallingConfig: { mode: 'ANY', allowedFunctionNames: ['search_skills'] } },
+      generationConfig: { maxOutputTokens: 2000, thinkingConfig: { thinkingLevel: 'MINIMAL' } },
+    });
+    const transport = new GeminiProviderTransport(vi.fn(async () => new Response(JSON.stringify({ error: {
+      status: 'INVALID_ARGUMENT', message: 'private provider response detail', details: [{ fieldViolations: [
+        { field: 'tools[0].functionDeclarations[0].parameters.properties.query', description: 'private user content' },
+      ] }],
+    } }), { status: 400 })) as unknown as typeof fetchBounded);
+    let failure: unknown;
+    try { await transport.generate(profile, body, Date.now() + 1_000); } catch (error) { failure = error; }
+
+    expect(failure).toMatchObject({
+      providerStatus: 400, googleStatus: 'INVALID_ARGUMENT', category: 'BAD_REQUEST', structuredReason: 'INVALID_ARGUMENT',
+      safeFieldPaths: ['tools[0].functionDeclarations[0].parameters.properties.query'],
+      requestShape: { bodyBytes: Buffer.byteLength(body), toolCount: 1, functionDeclarationCount: 1,
+        duplicateFunctionNames: false, allowedFunctionNamesMatch: true, allowedFunctionNameCount: 1,
+        functionCallingMode: 'ANY', maxOutputTokens: 2000, thinkingLevel: 'MINIMAL', thinkingConfigConflict: false },
+    });
+    expect(JSON.stringify(failure)).not.toContain('synthetic-private-prompt');
+    expect(JSON.stringify(failure)).not.toContain('private provider response detail');
+    expect(JSON.stringify(failure)).not.toContain('private user content');
+    expect(JSON.stringify(failure)).not.toContain('not-a-real-key');
   });
 
   it.each([

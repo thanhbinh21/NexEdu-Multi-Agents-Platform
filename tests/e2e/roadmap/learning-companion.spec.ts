@@ -938,12 +938,21 @@ test('A2 live Gemini discovers and grounds an exact public Skill', async ({ page
   let completed = false;
   try {
     const current = (await (await page.request.get(`/api/learning-companion/conversations/${conversationId}`)).json()).data;
+    const requestId = randomUUID();
     const admitted = await page.request.post(`/api/learning-companion/conversations/${conversationId}/turns`, { data: {
-      requestId: randomUUID(), expectedRevision: current.revision,
+      requestId, expectedRevision: current.revision,
       text: 'Tìm chính xác Skill Java trong catalog NexEdu và cho biết các chủ đề chính trong lộ trình.',
     } });
     expect(admitted.status()).toBe(202);
-    const turnId = (await admitted.json()).data.turnId as string;
+    const admittedBody = await admitted.json();
+    const turnId = admittedBody.data.turnId as string;
+    const duplicate = await page.request.post(`/api/learning-companion/conversations/${conversationId}/turns`, { data: {
+      requestId,
+      expectedRevision: current.revision,
+      text: 'Tìm chính xác Skill Java trong catalog NexEdu và cho biết các chủ đề chính trong lộ trình.',
+    } });
+    expect(duplicate.status()).toBe(202);
+    expect((await duplicate.json()).data.turnId).toBe(turnId);
     let turn: ReturnType<typeof companionTurnViewSchema.parse>;
     await expect.poll(async () => {
       const response = await page.request.get(`/api/learning-companion/conversations/${conversationId}/turns/${turnId}`);

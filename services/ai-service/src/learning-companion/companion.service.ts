@@ -2300,15 +2300,17 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
   }
 
   onModuleInit() {
-    void this.cleanupExpired().catch(() => {
-      console.warn('[CompanionService] Startup cleanup failed', { code: 'CLEANUP_FAILED' });
-    });
-    this.cleanupTimer = setInterval(() => {
+    if (resolveAiProcessRole() !== 'dispatcher') {
       void this.cleanupExpired().catch(() => {
-        console.warn('[CompanionService] Periodic cleanup failed', { code: 'CLEANUP_FAILED' });
+        console.warn('[CompanionService] Startup cleanup failed', { code: 'CLEANUP_FAILED' });
       });
-    }, 900_000);
-    this.cleanupTimer.unref();
+      this.cleanupTimer = setInterval(() => {
+        void this.cleanupExpired().catch(() => {
+          console.warn('[CompanionService] Periodic cleanup failed', { code: 'CLEANUP_FAILED' });
+        });
+      }, 900_000);
+      this.cleanupTimer.unref();
+    }
     if (this.config.enabled && canRunAiInlinePumps(resolveAiProcessRole())) {
       this.timer = setInterval(() => {
         void this.tick().catch(() => {

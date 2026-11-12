@@ -1642,7 +1642,7 @@ describe('Companion lifecycle with versioned READ dispatch journals', () => {
     harness.row.leaseUntil = new Date(Date.now() - 1_000);
     harness.prisma.learningCompanionConversation.findMany.mockResolvedValueOnce([]);
     harness.prisma.learningCompanionTurn.findMany.mockResolvedValueOnce([{ ...harness.row }]);
-    harness.tx.$queryRaw.mockResolvedValue([{ generation: 1, state: 'ACTIVE' }]);
+    harness.tx.$queryRaw.mockResolvedValue([{ generation: 1, state: 'ACTIVE', lane: 'DATABASE' }]);
     harness.tx.learningCompanionConversation.findMany.mockResolvedValueOnce([]);
     harness.tx.learningCompanionConversation.findMany.mockResolvedValueOnce([]);
     harness.tx.learningCompanionTurn.findMany.mockResolvedValueOnce([{ ...harness.row }])
@@ -1675,5 +1675,18 @@ describe('Companion lifecycle with versioned READ dispatch journals', () => {
     expect(harness.row.usageJournal).toMatchObject({ phase: 'NOT_SENT' });
     expect(controller.signal.aborted).toBe(true);
     expect(harness.provider.getUsageProjection).toBeUndefined();
+  });
+
+  it('does not let the Kafka dispatcher terminalize provider jobs during cleanup', () => {
+    const harness = createHarness({ text: 'Explain event loops.', lifecycle: true });
+    const cleanup = vi.spyOn(harness.service, 'cleanupExpired').mockResolvedValue({} as any);
+    vi.stubEnv('AI_PROCESS_ROLE', 'dispatcher');
+    try {
+      harness.service.onModuleInit();
+      expect(cleanup).not.toHaveBeenCalled();
+    } finally {
+      harness.service.onModuleDestroy();
+      vi.unstubAllEnvs();
+    }
   });
 });

@@ -418,7 +418,8 @@ export class OperatorTaskService {
       for (const candidate of stale) {
         const task = await lockOperatorTask(tx, candidate.id);
         if (!task.workerSlot || !task.leaseUntil || task.leaseUntil > now) continue;
-        const elapsed = task.segmentStartedAt ? Math.max(0, now.getTime() - task.segmentStartedAt.getTime()) : 0;
+        const elapsed = task.segmentStartedAt
+          ? Math.max(0, Math.min(now.getTime(), task.leaseUntil.getTime()) - task.segmentStartedAt.getTime()) : 0;
         const activeUsedMs = Math.min(this.policy.maxActiveMs, task.activeUsedMs + elapsed);
         const exhausted = activeUsedMs >= this.policy.maxActiveMs || !task.currentOperationId && (task.decisionCount >= this.policy.maxCalls || task.toolCount >= this.policy.maxTools);
         const unresolvedAttempt = await tx.learningOperatorUsageAttempt.findFirst({
