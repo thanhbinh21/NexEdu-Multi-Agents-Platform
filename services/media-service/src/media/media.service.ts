@@ -28,6 +28,9 @@ export class MediaService {
     if (media.accessClass === 'COURSE_CONTENT' || media.courseId || media.lessonId) {
       return { code: 409, message: 'Course content media is retained to protect published course versions' };
     }
+    if (media.creatorPathId) {
+      return { code: 409, message: 'Creator Path thumbnail media is retained to protect reviewed and published snapshots' };
+    }
 
     const provider = this.storage.getProviderForStorageKey(media.storageKey);
     try {
@@ -43,8 +46,8 @@ export class MediaService {
     const assets = await this.prisma.mediaAsset.findMany({
       where: { id: { in: [...new Set(mediaAssetIds)] }, accessClass: { not: 'COMPANION_PRIVATE' } },
       select: {
-        id: true, type: true, status: true, courseId: true, lessonId: true, uploaderId: true,
-        accessClass: true, privateDeliveryProvenance: true,
+        id: true, type: true, status: true, courseId: true, lessonId: true, creatorPathId: true, uploaderId: true,
+        accessClass: true, url: true, privateDeliveryProvenance: true,
       },
     });
     return assets.map(({ privateDeliveryProvenance, ...asset }) => ({

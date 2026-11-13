@@ -12,8 +12,10 @@ export interface InternalMediaReadiness {
   status: 'PENDING' | 'UPLOADED' | 'PROCESSED' | 'FAILED';
   courseId: string | null;
   lessonId: string | null;
+  creatorPathId?: string | null;
   uploaderId: string;
   accessClass?: 'COURSE_CONTENT' | 'PUBLIC_CATALOG' | 'PRIVATE_DRAFT';
+  url?: string | null;
   contentSha256?: string | null;
 }
 
@@ -43,8 +45,10 @@ export async function fetchInternalMediaReadiness(mediaAssetIds: string[], trace
         status: z.enum(['PENDING', 'UPLOADED', 'PROCESSED', 'FAILED']),
         courseId: z.string().nullable(),
         lessonId: z.string().nullable(),
+        creatorPathId: z.string().nullable().optional(),
         uploaderId: z.string(),
         accessClass: z.enum(['COURSE_CONTENT', 'PUBLIC_CATALOG', 'PRIVATE_DRAFT']).optional(),
+        url: z.string().nullable().optional(),
         contentSha256: z.string().regex(/^[a-f0-9]{64}$/i).nullable().optional(),
       })),
     }).safeParse(payload);

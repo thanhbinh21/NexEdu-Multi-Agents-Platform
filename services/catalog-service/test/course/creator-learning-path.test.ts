@@ -5,7 +5,10 @@ const auth = vi.hoisted(() => ({
   fetchInternalUsersBatch: vi.fn(),
 }));
 
-vi.mock('../../src/infrastructure/clients/auth-client.js', () => auth);
+vi.mock('../../src/infrastructure/clients/auth-client.js', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../src/infrastructure/clients/auth-client.js')>(),
+  ...auth,
+}));
 
 import { CreatorLearningPathService } from '../../src/modules/creator-path/application/creator-learning-path.service.js';
 
@@ -49,6 +52,7 @@ function setup() {
       findMany: vi.fn().mockResolvedValue([]),
     },
     course: { findMany: vi.fn().mockResolvedValue([]) },
+    instructorProfile: { findMany: vi.fn().mockResolvedValue([]) },
     courseVersion: { findMany: vi.fn().mockResolvedValue([]) },
     $transaction: vi.fn(async (callback: (value: any) => Promise<unknown>) => callback(tx)),
   };
@@ -198,6 +202,8 @@ describe('Creator learning path owner API service', () => {
 
   it('publishes the stable lesson key needed to resume owned Content from a Path', async () => {
     const { service, prisma, path } = setup();
+    const avatar = '/demo/avatars/current.svg';
+    auth.fetchInternalUsersBatch.mockResolvedValue({ [path.creatorId]: { name: 'Creator', avatar } });
     const contentId = '11111111-1111-4111-8111-111111111111';
     const courseVersionId = '22222222-2222-4222-8222-222222222222';
     prisma.creatorLearningPath.findFirst.mockResolvedValue({
@@ -221,6 +227,7 @@ describe('Creator learning path owner API service', () => {
 
     const result = await service.getPublic('creator-path', 'trace-1');
 
+    expect(result?.creatorAvatar).toBe(avatar);
     expect(result?.stages[0].entries[0]).toMatchObject({
       kind: 'CONTENT', contentId, courseVersionId, lessonKey: 'lesson:http-basics',
     });
@@ -250,6 +257,33 @@ describe('Creator learning path owner API service', () => {
 
     expect(prisma.creatorLearningPath.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: { publishedAt: { not: null }, archivedAt: null },
+    }));
+  });
+
+  it('resolves public Creator avatars in batches and keeps a removed avatar cleared', async () => {
+    const { service, prisma, path } = setup();
+    const published = { ...path, publishedAt: new Date(), publicSnapshot: emptyDocument };
+    const currentAvatar = '/demo/avatars/current.svg';
+    const legacyAvatar = '/demo/avatars/legacy.svg';
+    auth.fetchInternalUsersBatch.mockResolvedValue({
+      [path.creatorId]: { name: 'Current Creator', avatar: currentAvatar, avatarCustomized: true },
+      'legacy-creator': { name: 'Legacy Creator', avatar: null, avatarCustomized: false },
+      'cleared-creator': { name: 'Cleared Creator', avatar: null, avatarCustomized: true },
+    });
+    prisma.creatorLearningPath.findMany.mockResolvedValue([
+      published,
+      { ...published, id: 'path-2' },
+      { ...published, id: 'path-3', creatorId: 'legacy-creator' },
+      { ...published, id: 'path-4', creatorId: 'cleared-creator' },
+    ]);
+    prisma.instructorProfile.findMany.mockResolvedValue([{ instructorId: 'legacy-creator', avatar: legacyAvatar }]);
+
+    const views = await service.listPublic({}, 'trace-1');
+
+    expect(views.map(({ creatorAvatar }) => creatorAvatar)).toEqual([currentAvatar, currentAvatar, legacyAvatar, null]);
+    expect(auth.fetchInternalUsersBatch).toHaveBeenCalledExactlyOnceWith([path.creatorId, 'legacy-creator', 'cleared-creator'], 'trace-1');
+    expect(prisma.instructorProfile.findMany).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      where: { instructorId: { in: ['legacy-creator'] } },
     }));
   });
 

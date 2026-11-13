@@ -34,6 +34,27 @@ describe('Creator Learning Path contract', () => {
     expect(() => validateCreatorLearningPathForSubmission(validDocument)).not.toThrow();
   });
 
+  it('accepts a path thumbnail reference while keeping published URLs optional for drafts', () => {
+    const document = parseCreatorLearningPathDocument({
+      ...validDocument,
+      thumbnailMediaId: '11111111-1111-4111-8111-111111111111',
+    });
+    expect(document.thumbnailMediaId).toBe('11111111-1111-4111-8111-111111111111');
+    expect(document).not.toHaveProperty('thumbnailUrl');
+
+    expect(parseCreatorLearningPathDocument({
+      ...document,
+      thumbnailUrl: 'https://cdn.example.com/creator-paths/banner.webp',
+    }).thumbnailUrl).toBe('https://cdn.example.com/creator-paths/banner.webp');
+  });
+
+  it('rejects malformed thumbnail media references and unsafe thumbnail URLs', () => {
+    expect(() => parseCreatorLearningPathDocument({ ...validDocument, thumbnailMediaId: 'not-a-uuid' }))
+      .toThrow(/INVALID_THUMBNAIL/);
+    expect(() => parseCreatorLearningPathDocument({ ...validDocument, thumbnailUrl: 'javascript:alert(1)' }))
+      .toThrow(/INVALID_THUMBNAIL/);
+  });
+
   it('rejects external links that are not public HTTPS URLs', () => {
     expect(() => parseCreatorLearningPathDocument({
       ...validDocument,
