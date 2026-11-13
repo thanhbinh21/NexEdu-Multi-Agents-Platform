@@ -3,7 +3,7 @@ import { safeCreatorActionError } from '@/lib/creator/safe-action-error';
 
 import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowLeft, ArrowUp, ExternalLink, Plus, Save, Send, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowUp, ExternalLink, Image as ImageIcon, Plus, Save, Send, Sparkles, Trash2 } from 'lucide-react';
 import type {
   CreatorLearningPathDocument,
   CreatorLearningPathEntry,
@@ -16,14 +16,36 @@ import {
   getCreatorLearningPathAction,
   getCreatorLearningPathReferencesAction,
   publishCreatorLearningPathAction,
+  generateCreatorPathThumbnailAction,
   saveCreatorLearningPathAction,
   submitCreatorLearningPathAction,
 } from '@/app/actions/creator-learning-path';
+import { confirmMediaUploadAction, requestCreatorPathThumbnailUploadAction } from '@/app/actions/instructor/media';
+import { CreatorThumbnailPicker } from '@/components/instructor/course-authoring/creator-thumbnail-picker';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { SoftSelect } from '@/components/ui/soft-select';
 import { Textarea } from '@/components/ui/textarea';
+
+function uploadWithPresigned(presignedUrl: string, file: File, fields?: Record<string, string>) {
+  return new Promise<boolean>((resolve) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open(fields ? 'POST' : 'PUT', presignedUrl);
+    if (!fields) xhr.setRequestHeader('Content-Type', file.type);
+    xhr.onload = () => resolve(xhr.status >= 200 && xhr.status < 300);
+    xhr.onerror = () => resolve(false);
+    xhr.onabort = () => resolve(false);
+    xhr.ontimeout = () => resolve(false);
+    xhr.timeout = 60_000;
+    if (fields) {
+      const formData = new FormData();
+      Object.entries(fields).forEach(([key, value]) => formData.append(key, value));
+      formData.append('file', file);
+      xhr.send(formData);
+    } else xhr.send(file);
+  });
+}
 
 const EMPTY_DOCUMENT: CreatorLearningPathDocument = {
   schemaVersion: 2,
@@ -87,12 +109,20 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
   const [error, setError] = useState<string | null>(null);
   const [referenceError, setReferenceError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [thumbnailUrl, setThumbnailUrl] = useState<string | null>(null);
+  const [thumbnailError, setThumbnailError] = useState<string | null>(null);
+  const [thumbnailUploading, setThumbnailUploading] = useState(false);
+  const [thumbnailGenerating, setThumbnailGenerating] = useState(false);
+  const [generatedThumbnail, setGeneratedThumbnail] = useState<{ file: File; url: string; title: string } | null>(null);
   const [conflict, setConflict] = useState<CreatorLearningPathOwnerDto | null>(null);
   const [attempt, setAttempt] = useState(0);
   const pendingSave = useRef<{ commandId: string; documentJson: string } | null>(null);
   const pendingSubmit = useRef<{ commandId: string; revision: number } | null>(null);
   const pendingPublish = useRef<{ commandId: string; key: string } | null>(null);
   const pendingArchive = useRef<{ commandId: string; key: string } | null>(null);
+  const pendingThumbnailRequest = useRef<{ requestId: string; pathId: string; title: string; revision: number } | null>(null);
+  const generationSequence = useRef(0);
+  const titleRef = useRef(document.title);
   const documentJson = useMemo(() => JSON.stringify(document), [document]);
 
   useEffect(() => {
@@ -100,9 +130,19 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
     void Promise.all([getCreatorLearningPathAction(pathId), getCreatorLearningPathReferencesAction()]).then(([pathResult, referenceResult]) => {
       if (!active) return;
       if (pathResult.success && pathResult.data) {
+        const pending = pendingThumbnailRequest.current;
+        if (pending && (pending.pathId !== pathResult.data.id || pending.revision !== pathResult.data.draftRevision
+          || pending.title !== pathResult.data.document.title.trim())) {
+          pendingThumbnailRequest.current = null;
+          generationSequence.current += 1;
+          setThumbnailGenerating(false);
+          setGeneratedThumbnail(null);
+        }
         setError(null);
         setPath(pathResult.data);
         setDocument(pathResult.data.document);
+        titleRef.current = pathResult.data.document.title;
+        setThumbnailUrl(pathResult.data.thumbnailUrl ?? null);
         pendingSave.current = null;
         pendingSubmit.current = null;
         setConflict(null);
@@ -122,6 +162,10 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
     return () => { active = false; };
   }, [pathId, attempt]);
 
+  useEffect(() => () => {
+    if (generatedThumbnail?.url) URL.revokeObjectURL(generatedThumbnail.url);
+  }, [generatedThumbnail?.url]);
+
   function updateDocument(update: (current: CreatorLearningPathDocument) => CreatorLearningPathDocument) {
     pendingSave.current = null;
     setCanRetrySave(false);
@@ -129,8 +173,108 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
     setDocument(update);
   }
 
+  function updateTitle(value: string) {
+    if (titleRef.current.trim() !== value.trim()) {
+      invalidateThumbnailRequest();
+      setThumbnailError(null);
+    }
+    titleRef.current = value;
+    if (generatedThumbnail && generatedThumbnail.title !== value.trim()) setGeneratedThumbnail(null);
+    updateDocument((current) => ({ ...current, title: value }));
+  }
+
+  function invalidateThumbnailRequest() {
+    pendingThumbnailRequest.current = null;
+    generationSequence.current += 1;
+    setThumbnailGenerating(false);
+  }
+
+  async function generateThumbnail() {
+    if (!path || thumbnailGenerating || thumbnailUploading || saving || submitting) return;
+    const title = document.title.trim();
+    if (title.length < 3 || title.length > 150) {
+      setThumbnailError('Nhập tên lộ trình từ 3 đến 150 ký tự trước khi tạo ảnh.');
+      return;
+    }
+    const previous = pendingThumbnailRequest.current;
+    const pending = previous?.pathId === path.id && previous.title === title && previous.revision === path.draftRevision
+      ? previous
+      : { requestId: crypto.randomUUID(), pathId: path.id, title, revision: path.draftRevision };
+    pendingThumbnailRequest.current = pending;
+    const sequence = ++generationSequence.current;
+    setThumbnailGenerating(true);
+    setThumbnailError(null);
+    try {
+      const result = await generateCreatorPathThumbnailAction(path.id, {
+        requestId: pending.requestId, expectedRevision: pending.revision, title,
+      });
+      if (sequence !== generationSequence.current || titleRef.current.trim() !== title) return;
+      if (!result.success || !result.data) {
+        if ([400, 409, 410, 422, 429].includes(result.code)) pendingThumbnailRequest.current = null;
+        const fallback = 'Chưa thể tạo ảnh bìa. Bạn có thể tải ảnh lên hoặc thử lại sau.';
+        setThumbnailError(result.code === 429 ? 'Tạm hết lượt tạo ảnh. Bạn có thể tải ảnh lên hoặc thử lại sau.'
+          : result.code === 410 ? 'Ảnh xem trước đã hết hạn. Hãy tạo ảnh mới.'
+          : result.code === 422 || result.code >= 500 ? fallback : safeCreatorActionError(result.code, fallback));
+        return;
+      }
+      const { mimeType, imageBase64 } = result.data;
+      const bytes = Uint8Array.from(atob(imageBase64), (character) => character.charCodeAt(0));
+      const file = new File([bytes], `creator-path-thumbnail.${mimeType.slice('image/'.length)}`, { type: mimeType });
+      setGeneratedThumbnail({ file, url: URL.createObjectURL(file), title });
+      pendingThumbnailRequest.current = null;
+    } catch {
+      if (sequence === generationSequence.current && titleRef.current.trim() === title) {
+        setThumbnailError('Chưa thể tạo ảnh bìa. Bạn có thể tải ảnh lên hoặc thử lại sau.');
+      }
+    } finally {
+      if (sequence === generationSequence.current) setThumbnailGenerating(false);
+    }
+  }
+
+  async function attachThumbnail(file: File): Promise<boolean> {
+    if (!path || thumbnailUploading || saving || submitting) return false;
+    invalidateThumbnailRequest();
+    setThumbnailUploading(true);
+    setThumbnailError(null);
+    try {
+      const request = await requestCreatorPathThumbnailUploadAction({
+        filename: file.name, mimeType: file.type || 'image/webp', size: file.size, creatorPathId: path.id,
+      });
+      if (!request.success || !request.data) {
+        setThumbnailError(request.code === 404
+          ? 'Không thể xác minh lộ trình để cấp quyền tải ảnh. Hãy tải lại lộ trình rồi thử lại.'
+          : safeCreatorActionError(request.code, 'Chưa tải được ảnh bìa. Hãy thử lại.'));
+        return false;
+      }
+      const uploaded = await uploadWithPresigned(request.data.presignedUrl, file,
+        request.data.uploadMethod === 'POST_FORM' ? request.data.uploadFields : undefined);
+      if (!uploaded) {
+        setThumbnailError('Chưa tải được ảnh lên. Hãy kiểm tra kết nối rồi thử lại.');
+        return false;
+      }
+      const confirmed = await confirmMediaUploadAction(request.data.mediaId);
+      if (!confirmed.success || !confirmed.data?.url) {
+        setThumbnailError(confirmed.code === 404
+          ? 'Ảnh chưa được hệ thống ghi nhận. Hãy chọn ảnh và tải lên lại.'
+          : safeCreatorActionError(confirmed.code, 'Ảnh chưa sẵn sàng. Hãy thử tải ảnh lên lại.'));
+        return false;
+      }
+      const confirmedMedia = confirmed.data;
+      updateDocument((current) => ({ ...current, thumbnailMediaId: confirmedMedia.id }));
+      setThumbnailUrl(confirmedMedia.url ?? null);
+      setGeneratedThumbnail(null);
+      setNotice('Đã thêm ảnh bìa. Hãy lưu bản nháp để áp dụng thay đổi.');
+      return true;
+    } catch {
+      setThumbnailError('Chưa tải được ảnh bìa. Hãy thử lại sau.');
+      return false;
+    } finally {
+      setThumbnailUploading(false);
+    }
+  }
+
   async function saveDraft(): Promise<boolean> {
-    if (!path || saving) return false;
+    if (!path || saving || thumbnailUploading) return false;
     const invalidCourseReference = findInvalidCourseReference(document);
     if (invalidCourseReference) {
       setError(`Chặng ${invalidCourseReference.stageNumber}, mục ${invalidCourseReference.entryNumber}: hãy chọn nội dung hợp lệ hoặc xóa mục này trước khi lưu.`);
@@ -160,7 +304,9 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
         setError(safeCreatorActionError(result.code, 'Chưa lưu được bản nháp. Nội dung đang nhập vẫn được giữ lại.'));
         return false;
       }
+      if (result.data.draftRevision !== path.draftRevision) invalidateThumbnailRequest();
       setPath(result.data);
+      setThumbnailUrl(result.data.thumbnailUrl ?? null);
       pendingSave.current = null;
       setCanRetrySave(false);
       setConflict(null);
@@ -176,7 +322,7 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
   }
 
   async function submitForReview() {
-    if (!path || submitting || path.status === 'SUBMITTED') return;
+    if (!path || submitting || thumbnailUploading || path.status === 'SUBMITTED') return;
     setSubmitting(true);
     setError(null);
     setNotice(null);
@@ -280,15 +426,55 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
         {conflict && <Card className="border-amber-700/30 bg-amber-50/85"><CardHeader><CardTitle className="text-lg">Có bản mới hơn trên máy chủ</CardTitle></CardHeader><CardContent className="space-y-3">
           <p className="text-sm">Bản trên máy chủ là revision {conflict.draftRevision}. Nội dung đang nhập của bạn vẫn được giữ để so sánh.</p>
           <details><summary className="cursor-pointer font-medium">Xem bản máy chủ</summary><pre className="mt-3 max-h-72 overflow-auto rounded bg-white/80 p-3 text-xs">{JSON.stringify(conflict.document, null, 2)}</pre></details>
-          <Button variant="outline" onClick={() => { setPath(conflict); setDocument(conflict.document); pendingSave.current = null; setCanRetrySave(false); setConflict(null); setError(null); }}>Nạp revision {conflict.draftRevision} vào biểu mẫu</Button>
+          <Button variant="outline" onClick={() => {
+            titleRef.current = conflict.document.title;
+            invalidateThumbnailRequest();
+            setGeneratedThumbnail(null);
+            setThumbnailUrl(conflict.thumbnailUrl ?? null);
+            setPath(conflict); setDocument(conflict.document); pendingSave.current = null; setCanRetrySave(false); setConflict(null); setError(null);
+          }}>Nạp revision {conflict.draftRevision} vào biểu mẫu</Button>
         </CardContent></Card>}
 
         {referenceError && <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-700/25 bg-amber-50 p-4 text-sm text-amber-950"><span>{referenceError}</span><Button variant="outline" size="sm" onClick={() => setAttempt((value) => value + 1)}>Tải lại danh sách</Button></div>}
 
         <Card className="border-white/70 bg-white/65 shadow-sm"><CardHeader><CardTitle>Thông tin lộ trình</CardTitle></CardHeader><CardContent className="grid gap-4 sm:grid-cols-2">
           <label className="space-y-1.5 text-sm font-medium sm:col-span-2">Tên lộ trình
-            <Input value={document.title} maxLength={150} onChange={(event) => updateDocument((current) => ({ ...current, title: event.target.value }))} placeholder="Ví dụ: Nền tảng phát triển Frontend" />
+            <Input value={document.title} maxLength={150} onChange={(event) => updateTitle(event.target.value)} placeholder="Ví dụ: Nền tảng phát triển Frontend" />
           </label>
+          <div className="space-y-3 sm:col-span-2">
+            <div className="space-y-1.5">
+              <p className="text-sm font-medium">Ảnh bìa lộ trình</p>
+              <p className="text-xs text-muted-foreground">Tải ảnh bìa lên hoặc dùng tiêu đề lộ trình để tạo ảnh bằng AI.</p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <CreatorThumbnailPicker aspectRatio={15 / 4} outputWidth={1200} filename="creator-path-thumbnail.webp" showUploadFailure={false} disabled={thumbnailUploading || saving || submitting} onConfirm={attachThumbnail} />
+              <Button type="button" variant="outline" disabled={thumbnailGenerating || thumbnailUploading || saving || submitting || document.title.trim().length < 3} onClick={() => void generateThumbnail()}>
+                <Sparkles className="mr-2 size-4" aria-hidden="true" />{thumbnailGenerating ? 'Đang tạo ảnh…' : 'Tạo ảnh từ tiêu đề'}
+              </Button>
+            </div>
+            {thumbnailGenerating && <p role="status" className="text-sm text-muted-foreground">AI đang tạo ảnh bìa. Bạn vẫn có thể tiếp tục chỉnh sửa.</p>}
+            {thumbnailError && <p role="alert" className="text-sm text-destructive">{thumbnailError}</p>}
+            {generatedThumbnail ? (
+              <div className="space-y-2 rounded-xl border border-primary/20 bg-white/70 p-3">
+                <p className="text-sm font-medium">Xem trước ảnh gợi ý · chưa áp dụng vào bản nháp</p>
+                <img src={generatedThumbnail.url} alt={`Ảnh gợi ý cho lộ trình ${generatedThumbnail.title}`} className="aspect-[15/4] w-full rounded-lg object-cover" />
+                <div className="flex flex-wrap gap-2">
+                  <Button type="button" loading={thumbnailUploading} disabled={thumbnailUploading || saving || submitting} onClick={() => void attachThumbnail(generatedThumbnail.file)}><ImageIcon className="mr-2 size-4" aria-hidden="true" />Dùng ảnh này</Button>
+                  <Button type="button" variant="ghost" disabled={thumbnailUploading} onClick={() => setGeneratedThumbnail(null)}>Bỏ gợi ý</Button>
+                </div>
+              </div>
+            ) : thumbnailUrl ? (
+              <div className="space-y-2 rounded-xl border border-border/70 bg-white/60 p-3">
+                <img src={thumbnailUrl} alt="Ảnh bìa hiện tại của lộ trình" className="aspect-[15/4] w-full rounded-lg object-cover" />
+                <Button type="button" size="sm" variant="ghost" disabled={thumbnailUploading || saving || submitting} onClick={() => {
+                  invalidateThumbnailRequest();
+                  updateDocument((current) => { const next = { ...current }; delete next.thumbnailMediaId; return next; });
+                  setThumbnailUrl(null);
+                  setNotice('Đã gỡ ảnh bìa khỏi bản nháp. Hãy lưu để áp dụng thay đổi.');
+                }}><Trash2 className="mr-2 size-4" aria-hidden="true" />Gỡ ảnh bìa</Button>
+              </div>
+            ) : null}
+          </div>
           <label className="space-y-1.5 text-sm font-medium sm:col-span-2">Mô tả
             <Textarea value={document.description} maxLength={2000} rows={3} onChange={(event) => updateDocument((current) => ({ ...current, description: event.target.value }))} placeholder="Lộ trình giúp người học hiểu và thực hành điều gì?" />
           </label>
@@ -402,8 +588,8 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
           <div className="flex flex-wrap gap-2">
             {path.publicFingerprint && !path.archivedAt && <Button asChild variant="ghost" size="sm"><Link href={`/creator-paths/${encodeURIComponent(path.slug)}`}><ExternalLink className="mr-2 size-4" aria-hidden="true" />Xem bản công khai</Link></Button>}
             {path.latestSubmission?.status === 'APPROVED' && <Button onClick={publishApproved} size="sm">Xuất bản bản đã duyệt</Button>}
-            {path.status !== 'SUBMITTED' && <Button onClick={submitForReview} disabled={submitting || saving} variant="outline" size="sm"><Send className="mr-2 size-4" aria-hidden="true" />{submitting ? 'Đang gửi…' : 'Gửi Admin duyệt'}</Button>}
-            <Button onClick={saveDraft} disabled={saving || submitting} size="sm"><Save className="mr-2 size-4" aria-hidden="true" />{saving ? 'Đang lưu…' : canRetrySave ? 'Thử lưu lại' : 'Lưu bản nháp'}</Button>
+            {path.status !== 'SUBMITTED' && <Button onClick={submitForReview} disabled={submitting || saving || thumbnailUploading} variant="outline" size="sm"><Send className="mr-2 size-4" aria-hidden="true" />{submitting ? 'Đang gửi…' : 'Gửi Admin duyệt'}</Button>}
+            <Button onClick={saveDraft} disabled={saving || submitting || thumbnailUploading} size="sm"><Save className="mr-2 size-4" aria-hidden="true" />{saving ? 'Đang lưu…' : canRetrySave ? 'Thử lưu lại' : 'Lưu bản nháp'}</Button>
             {path.publicFingerprint && !path.archivedAt && <Button onClick={archivePath} variant="ghost" size="sm">Ẩn lộ trình</Button>}
           </div>
         </div>

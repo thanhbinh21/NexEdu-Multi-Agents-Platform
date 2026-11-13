@@ -25,6 +25,7 @@ export type PresignedUploadInput = {
   accessClass?: 'PUBLIC_CATALOG' | 'CREATOR_APPLICATION_EVIDENCE';
   courseId?: string;
   lessonId?: string;
+  creatorPathId?: string;
 };
 
 export type PresignedUploadResult =
@@ -136,6 +137,12 @@ export class UploadService {
         ? await this.courseAuthorization.authorizeCreatorApplicationEvidence(uploaderId, uploaderRole, traceId)
         : await this.courseAuthorization.authorizePrivateCreatorUpload(uploaderId, uploaderRole, traceId);
       if (!creator.allowed) return uploadFailure(creator.status!, creator.message!, traceId);
+    }
+    if (media.creatorPathId) {
+      const creator = await this.courseAuthorization.authorizePrivateCreatorUpload(uploaderId, uploaderRole, traceId);
+      if (!creator.allowed) return uploadFailure(creator.status!, creator.message!, traceId);
+      const pathAccess = await this.courseAuthorization.authorizeCreatorPathUpload(uploaderId, media.creatorPathId, traceId);
+      if (!pathAccess.allowed) return uploadFailure(pathAccess.status!, pathAccess.message!, traceId);
     }
 
     if (media.status !== 'PENDING') {
@@ -331,7 +338,7 @@ export class UploadService {
     uploaderRole: string;
     traceId: string;
   }): Promise<PresignedUploadResult> {
-    const { filename, mimeType, size, type, courseId, lessonId } = input.upload;
+    const { filename, mimeType, size, type, courseId, lessonId, creatorPathId } = input.upload;
     const accessClass = input.upload.accessClass || (courseId ? 'COURSE_CONTENT' : 'PRIVATE_DRAFT');
     const allowedTypes = ALLOWED_MIME_TYPES[type];
     if (!allowedTypes?.includes(mimeType)) {
@@ -350,6 +357,12 @@ export class UploadService {
     if (accessClass === 'PUBLIC_CATALOG' && (type !== 'IMAGE' || lessonId)) {
       return { ok: false, status: 400, message: 'Public catalog media must be an image and cannot be attached to a lesson' };
     }
+    if (creatorPathId && (accessClass !== 'PUBLIC_CATALOG' || type !== 'IMAGE' || courseId || lessonId)) {
+      return { ok: false, status: 400, message: 'Creator Path thumbnails must be unlinked public catalog images' };
+    }
+    if (creatorPathId && size > 10 * 1024 * 1024) {
+      return { ok: false, status: 400, message: 'Creator Path thumbnails must not exceed 10 MiB' };
+    }
 
     const account = await this.courseAuthorization.authorizeActiveAccount(input.uploaderId, input.uploaderRole, input.traceId);
     if (!account.allowed) return { ok: false, status: account.status!, message: account.message! };
@@ -357,6 +370,11 @@ export class UploadService {
     if (accessClass === 'CREATOR_APPLICATION_EVIDENCE') {
       const evidenceAccess = await this.courseAuthorization.authorizeCreatorApplicationEvidence(input.uploaderId, input.uploaderRole, input.traceId);
       if (!evidenceAccess.allowed) return { ok: false, status: evidenceAccess.status!, message: evidenceAccess.message! };
+    } else if (creatorPathId) {
+      const creator = await this.courseAuthorization.authorizePrivateCreatorUpload(input.uploaderId, input.uploaderRole, input.traceId);
+      if (!creator.allowed) return { ok: false, status: creator.status!, message: creator.message! };
+      const pathAccess = await this.courseAuthorization.authorizeCreatorPathUpload(input.uploaderId, creatorPathId, input.traceId);
+      if (!pathAccess.allowed) return { ok: false, status: pathAccess.status!, message: pathAccess.message! };
     } else if (accessClass !== 'PUBLIC_CATALOG') {
       const creator = await this.courseAuthorization.authorizePrivateCreatorUpload(input.uploaderId, input.uploaderRole, input.traceId);
       if (!creator.allowed) return { ok: false, status: creator.status!, message: creator.message! };
@@ -371,9 +389,11 @@ export class UploadService {
     });
     if (!attachment.allowed) return { ok: false, status: attachment.status!, message: attachment.message! };
 
-    const folder = courseId
-      ? `courses/${courseId}${lessonId ? `/lessons/${lessonId}` : ''}`
-      : `uploads/${input.uploaderId}`;
+    const folder = creatorPathId
+      ? `creator-paths/${creatorPathId}`
+      : courseId
+        ? `courses/${courseId}${lessonId ? `/lessons/${lessonId}` : ''}`
+        : `uploads/${input.uploaderId}`;
     const storage = this.storage.getProvider();
     const mediaId = crypto.randomUUID();
     let uploadPayload: {
@@ -412,6 +432,7 @@ export class UploadService {
         uploaderId: input.uploaderId,
         courseId: courseId ?? null,
         lessonId: lessonId ?? null,
+        creatorPathId: creatorPathId ?? null,
         accessClass,
         presignedUrl,
         presignedExp: expiresAt,

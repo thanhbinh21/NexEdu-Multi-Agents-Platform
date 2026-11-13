@@ -5,6 +5,8 @@ import type {
   CreatorLearningPathOwnerDto,
   CreatorLearningPathPublicDto,
   CreatorLearningPathReferencesDto,
+  CreatorPathThumbnailImage,
+  CreatorPathThumbnailInput,
 } from '@lms/types';
 import { callApi } from '@/lib/server/api-client';
 
@@ -18,6 +20,12 @@ export async function listCreatorLearningPathsAction() {
 
 export async function getCreatorLearningPathAction(pathId: string) {
   return callApi<CreatorLearningPathOwnerDto>(`${OWNER}/${encodeURIComponent(pathId)}`, { method: 'GET', cache: 'no-store' }, true);
+}
+
+export async function generateCreatorPathThumbnailAction(pathId: string, input: CreatorPathThumbnailInput) {
+  return callApi<CreatorPathThumbnailImage>(`${OWNER}/${encodeURIComponent(pathId)}/thumbnail-suggestion`, {
+    method: 'POST', body: JSON.stringify(input), cache: 'no-store', signal: AbortSignal.timeout(35_000),
+  }, true);
 }
 
 export async function getCreatorLearningPathReferencesAction() {
