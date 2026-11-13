@@ -110,6 +110,7 @@ const presignedUploadSchema = z.object({
   accessClass: z.enum(['PUBLIC_CATALOG', 'CREATOR_APPLICATION_EVIDENCE']).optional(),
   courseId: z.string().uuid('Course ID khong hop le').optional(),
   lessonId: z.string().uuid('Lesson ID khong hop le').optional(),
+  creatorPathId: z.string().uuid('Creator Path ID khong hop le').optional(),
 });
 
 const confirmUploadSchema = z.object({

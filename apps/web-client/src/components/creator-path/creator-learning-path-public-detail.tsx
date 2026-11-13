@@ -15,6 +15,7 @@ import {
 } from '@/app/actions/payment';
 import { getEnrollmentStatusAction, getLearnerCreatorPathManifestAction, registerFreeCreatorPathAction } from '@/app/actions/learning';
 import { enrollCourseAction } from '@/app/actions/student';
+import { InstructorAvatar } from '@/components/creator-directory/instructor-avatar';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import type { CreatorPathPurchaseQuoteDto } from '@lms/types';
@@ -443,7 +444,17 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
         {!path ? (
           <div role="alert" className="space-y-3 rounded-xl border border-destructive/30 bg-white/65 p-6"><h1 className="text-xl font-semibold">Chưa tải được lộ trình</h1><p className="text-sm text-muted-foreground">{pathError || 'Lộ trình này không còn công khai.'}</p><div className="flex flex-wrap gap-2"><Button variant="outline" disabled={refreshing} onClick={refreshPage}><RefreshCw className="mr-2 size-4" aria-hidden="true" />{refreshing ? 'Đang tải lại…' : 'Thử lại'}</Button><Button asChild variant="ghost"><Link href="/creator-paths">Quay lại Lộ trình Creator</Link></Button></div></div>
         ) : <>
-          <header className="space-y-3"><span className="inline-flex rounded-full bg-primary/10 px-3 py-1 text-xs font-semibold text-primary">{path.schemaVersion === 2 ? 'Lộ trình Content Creator' : 'Lộ trình Creator lịch sử'}</span><h1 className="text-3xl font-bold tracking-tight sm:text-5xl">{path.title}</h1><p className="max-w-3xl text-muted-foreground">{path.description}</p><p className="text-sm text-muted-foreground">{path.creatorName ? `Tác giả: ${path.creatorName}` : 'Tác giả Creator'}{path.targetAudience ? ` · Dành cho ${path.targetAudience}` : ''}</p></header>
+          <header className="space-y-3">
+            <span className="inline-flex rounded-full bg-primary/10 px-3 py-1 text-xs font-semibold text-primary">{path.schemaVersion === 2 ? 'Lộ trình Content Creator' : 'Lộ trình Creator lịch sử'}</span>
+            <h1 className="text-3xl font-bold tracking-tight sm:text-5xl">{path.title}</h1>
+            <p className="max-w-3xl text-muted-foreground">{path.description}</p>
+            <div className="flex items-center gap-3">
+              <span className="grid size-9 shrink-0 place-items-center overflow-hidden rounded-full bg-primary text-sm font-bold text-primary-foreground" aria-hidden="true">
+                <InstructorAvatar src={path.creatorAvatar} alt="" fallback={path.creatorName?.trim().charAt(0).toLocaleUpperCase() || 'C'} />
+              </span>
+              <p className="text-sm text-muted-foreground">{path.creatorName ? `Tác giả: ${path.creatorName}` : 'Tác giả Creator'}{path.targetAudience ? ` · Dành cho ${path.targetAudience}` : ''}</p>
+            </div>
+          </header>
           {path.schemaVersion === 2 && <section aria-labelledby="path-purchase-title" className="rounded-2xl border border-primary/20 bg-white/80 p-5 shadow-sm sm:p-6">
               {accessChecking ? (
                 <h2 id="path-purchase-title" role="status" className="font-medium text-muted-foreground">Đang kiểm tra quyền học…</h2>

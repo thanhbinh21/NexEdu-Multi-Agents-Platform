@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { UserCircle } from 'lucide-react';
 
 interface InstructorAvatarProps {
@@ -8,6 +8,7 @@ interface InstructorAvatarProps {
   alt: string;
   className?: string;
   fallbackClassName?: string;
+  fallback?: ReactNode;
 }
 
 export function InstructorAvatar({
@@ -15,12 +16,12 @@ export function InstructorAvatar({
   alt,
   className = 'size-full object-cover',
   fallbackClassName = 'size-full text-primary/30',
+  fallback,
 }: InstructorAvatarProps) {
-  const [error, setError] = useState(false);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
 
-  // Nếu không có nguồn ảnh hoặc tải ảnh bị lỗi, hiển thị icon fallback ngay lập tức
-  if (!src || error) {
-    return <UserCircle className={fallbackClassName} />;
+  if (!src || failedSrc === src) {
+    return fallback ?? <UserCircle className={fallbackClassName} />;
   }
 
   return (
@@ -28,7 +29,7 @@ export function InstructorAvatar({
       src={src}
       alt={alt}
       className={className}
-      onError={() => setError(true)}
+      onError={() => setFailedSrc(src)}
     />
   );
 }

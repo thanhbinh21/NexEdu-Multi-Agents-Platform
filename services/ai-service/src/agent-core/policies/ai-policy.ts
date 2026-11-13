@@ -107,7 +107,7 @@ export type ProviderProfile = {
   thinkingLevel?: string;
   agentRoutingEnabled?: boolean;
   pricing: { version: string; inputMicrosPerMillion: bigint; outputMicrosPerMillion: bigint; requestMicros: bigint;
-    actorDailyUsdMicros: bigint; projectDailyUsdMicros: bigint; globalDailyUsdMicros: bigint };
+    actorDailyUsdMicros: bigint; projectDailyUsdMicros: bigint; globalDailyUsdMicros: bigint; textOutputMicrosPerMillion?: bigint };
   disclosure: string;
 };
 

@@ -49,6 +49,7 @@ model MediaAsset {
   uploaderId    String       @map("uploader_id")  // x-user-id from Gateway
   courseId      String?      @map("course_id")     // Referenced, not FK
   lessonId      String?      @map("lesson_id")     // Referenced, not FK
+  creatorPathId String?      @map("creator_path_id") // Referenced, not FK; Course-owned Creator Path thumbnail
 
   // Storage URLs
   url           String?                            // Public/CDN URL after upload completes
@@ -70,6 +71,7 @@ model MediaAsset {
   @@index([uploaderId])
   @@index([courseId])
   @@index([lessonId])
+  @@index([creatorPathId])
   @@index([status])
   @@index([accessClass])
   @@unique([uploaderId, companionRequestId])
