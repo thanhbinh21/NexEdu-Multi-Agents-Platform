@@ -56,6 +56,7 @@ export type InternalScope =
   | 'ai:operator:use'
   | 'ai:metadata:generate'
   | 'ai:transcription:generate'
+  | 'ai:creator-path-thumbnail:generate'
   | 'ai:career:generate'
   | 'ai:draft-assistance:generate'
   | 'ai:capability:read'

@@ -59,6 +59,22 @@ export async function requestCourseThumbnailUploadAction(params: {
   });
 }
 
+export async function requestCreatorPathThumbnailUploadAction(params: {
+  filename: string;
+  mimeType: string;
+  size: number;
+  creatorPathId: string;
+}) {
+  return requestMediaUploadAction({
+    filename: params.filename,
+    mimeType: params.mimeType,
+    size: params.size,
+    type: 'IMAGE',
+    accessClass: 'PUBLIC_CATALOG',
+    creatorPathId: params.creatorPathId,
+  });
+}
+
 export async function requestMediaUploadAction(params: MediaUploadRequestInput, expectedUserId?: string) {
   const payload: Record<string, string | number> = {
     filename: params.filename,
@@ -77,6 +93,10 @@ export async function requestMediaUploadAction(params: MediaUploadRequestInput, 
 
   if (params.lessonId) {
     payload.lessonId = params.lessonId;
+  }
+
+  if (params.creatorPathId) {
+    payload.creatorPathId = params.creatorPathId;
   }
 
   return callApi<PresignedUploadDto>(

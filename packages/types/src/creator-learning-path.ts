@@ -1,3 +1,5 @@
+import { z } from 'zod';
+
 export interface CreatorLearningPathCourseEntry {
   id: string;
   kind: 'COURSE';
@@ -51,6 +53,9 @@ export interface CreatorLearningPathDocument {
   targetAudience: string;
   prerequisites: string[];
   estimatedHours: number | null;
+  thumbnailMediaId?: string;
+  /** Present only in a review or published snapshot. */
+  thumbnailUrl?: string;
   stages: CreatorLearningPathStage[];
 }
 
@@ -66,6 +71,7 @@ export interface CreatorLearningPathOwnerDto {
   status: 'DRAFT' | 'SUBMITTED' | 'CHANGES_REQUESTED' | 'REJECTED' | 'APPROVED' | 'PUBLISHED' | 'ARCHIVED' | 'DELETED';
   draftRevision: number;
   document: CreatorLearningPathDocument;
+  thumbnailUrl?: string | null;
   canDelete?: boolean;
   publicRevision: number | null;
   publicFingerprint: string | null;
@@ -80,6 +86,21 @@ export interface CreatorLearningPathOwnerDto {
     reason: string | null;
   } | null;
 }
+
+export const creatorPathThumbnailInputSchema = z.object({
+  requestId: z.string().uuid(),
+  expectedRevision: z.number().int().min(0).max(2_147_483_647),
+  title: z.string().trim().min(3).max(150).regex(/^[^\u0000-\u001f\u007f]+$/u),
+}).strict();
+export type CreatorPathThumbnailInput = z.infer<typeof creatorPathThumbnailInputSchema>;
+
+export const CREATOR_PATH_THUMBNAIL_MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
+export const creatorPathThumbnailImageSchema = z.object({
+  mimeType: z.enum(['image/png', 'image/jpeg', 'image/webp']),
+  imageBase64: z.string().min(16).max(CREATOR_PATH_THUMBNAIL_MAX_RESPONSE_BYTES - 1024)
+    .regex(/^[A-Za-z0-9+/]+={0,2}$/u).refine((value) => value.length % 4 === 0),
+}).strict();
+export type CreatorPathThumbnailImage = z.infer<typeof creatorPathThumbnailImageSchema>;
 
 export interface CreatorPathLearningAnalyticsDto {
   from: string;
@@ -129,6 +150,7 @@ export interface CreatorLearningPathPublicDto {
   revision: number;
   creatorId: string;
   creatorName: string | null;
+  creatorAvatar?: string | null;
   schemaVersion?: 2;
   learningMode: 'FREE' | 'SEQUENTIAL';
   title: string;
@@ -137,6 +159,7 @@ export interface CreatorLearningPathPublicDto {
   targetAudience: string;
   prerequisites: string[];
   estimatedHours: number | null;
+  thumbnailUrl?: string | null;
   stages: CreatorLearningPathPublicStageView[];
   publishedAt: string;
   fingerprint: string;
@@ -217,6 +240,19 @@ function publicHttpsUrl(value: unknown): string {
   return value;
 }
 
+function safeThumbnailUrl(value: unknown): string {
+  if (typeof value !== 'string' || value.length > 2_048) {
+    throw new CreatorLearningPathContractError('INVALID_THUMBNAIL', 'Thumbnail URL is invalid');
+  }
+  try {
+    const parsed = new URL(value);
+    if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) throw new Error();
+    return value;
+  } catch {
+    throw new CreatorLearningPathContractError('INVALID_THUMBNAIL', 'Thumbnail URL is invalid');
+  }
+}
+
 function parseEntry(value: unknown, path: string): CreatorLearningPathEntry {
   if (!isRecord(value)) throw new CreatorLearningPathContractError('INVALID_ENTRY', `${path} must be an object`);
   const id = boundedId(value.id, `${path}.id`);
@@ -254,7 +290,7 @@ function parseEntry(value: unknown, path: string): CreatorLearningPathEntry {
 
 export function parseCreatorLearningPathDocument(value: unknown): CreatorLearningPathDocument {
   if (!isRecord(value)) throw new CreatorLearningPathContractError('INVALID_DOCUMENT', 'document must be an object');
-  assertKeys(value, ['schemaVersion', 'learningMode', 'title', 'description', 'goal', 'targetAudience', 'prerequisites', 'estimatedHours', 'stages'], 'document');
+  assertKeys(value, ['schemaVersion', 'learningMode', 'title', 'description', 'goal', 'targetAudience', 'prerequisites', 'estimatedHours', 'thumbnailMediaId', 'thumbnailUrl', 'stages'], 'document');
   if (value.schemaVersion !== undefined && value.schemaVersion !== 2) {
     throw new CreatorLearningPathContractError('INVALID_SCHEMA_VERSION', 'Only Creator path schema version 2 is supported for new documents');
   }
@@ -297,6 +333,12 @@ export function parseCreatorLearningPathDocument(value: unknown): CreatorLearnin
   if (value.estimatedHours === null) estimatedHours = null;
   else if (typeof value.estimatedHours === 'number' && Number.isFinite(value.estimatedHours) && value.estimatedHours >= 0 && value.estimatedHours <= 10_000) estimatedHours = value.estimatedHours;
   else throw new CreatorLearningPathContractError('INVALID_ESTIMATE', 'estimatedHours must be null or from 0 to 10000');
+  const thumbnailMediaId = value.thumbnailMediaId === undefined
+    ? undefined
+    : UUID_PATTERN.test(String(value.thumbnailMediaId))
+      ? String(value.thumbnailMediaId)
+      : (() => { throw new CreatorLearningPathContractError('INVALID_THUMBNAIL', 'Thumbnail media reference is invalid'); })();
+  const thumbnailUrl = value.thumbnailUrl === undefined ? undefined : safeThumbnailUrl(value.thumbnailUrl);
 
   return {
     ...(value.schemaVersion === 2 ? { schemaVersion: 2 as const } : {}),
@@ -307,6 +349,8 @@ export function parseCreatorLearningPathDocument(value: unknown): CreatorLearnin
     targetAudience: boundedText(value.targetAudience, 'targetAudience', 0, 1_000, true),
     prerequisites,
     estimatedHours,
+    ...(thumbnailMediaId ? { thumbnailMediaId } : {}),
+    ...(thumbnailUrl ? { thumbnailUrl } : {}),
     stages,
   };
 }

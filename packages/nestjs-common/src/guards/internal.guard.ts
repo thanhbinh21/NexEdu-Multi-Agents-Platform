@@ -115,6 +115,7 @@ function defaultCallerScopes(caller: string): Set<InternalScope> {
       'learning:read', 'learning:assessment:read', 'learning:producer:preflight',
       'learning:ai:metadata',
       'ai:transcription:generate',
+      'ai:creator-path-thumbnail:generate',
       'learning:completion:read', 'learning:enrollment:check',
       'course:read', 'course:creator-path:manifest:read', 'course:reconciliation:read',
     ],
