@@ -118,6 +118,22 @@ describe('SePay payment and webhook boundary', () => {
     });
   });
 
+  it('builds an order-specific Test Mode QR for the explicitly selected sandbox recipient', () => {
+    const info = buildSePayPaymentInfo({ ...config, webhookMode: 'test', sandboxQrAccount: config.accountNumber }, {
+      orderCode: 'NEXEDU-ORDER-123', amount: 3_000,
+    });
+    const url = new URL(info.qrCodeUrl!);
+    expect(url.origin).toBe('https://vietqr.app');
+    expect(url.searchParams.get('acc')).toBe(config.accountNumber);
+    expect(url.searchParams.get('amount')).toBe('3000');
+    expect(url.searchParams.get('des')).toBe('NEXEDU-ORDER-123');
+    expect(info.environment).toBe('test');
+    expect(info).toMatchObject({ accountNumber: config.accountNumber, bankName: config.bankName, accountName: config.accountName });
+    expect(buildSePayPaymentInfo({ ...config, webhookMode: 'test', sandboxQrAccount: 'another-account' }, {
+      orderCode: 'NEXEDU-ORDER-123', amount: 3_000,
+    }).qrCodeUrl).toBeNull();
+  });
+
   it('rejects invalid payment amounts instead of emitting a transferable QR', () => {
     expect(() => buildSePayPaymentInfo(config, { orderCode: 'NEXEDU-ORDER-123', amount: 1.5 })).toThrow('integer VND');
   });
