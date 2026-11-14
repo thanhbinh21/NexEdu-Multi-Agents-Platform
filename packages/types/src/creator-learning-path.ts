@@ -151,6 +151,7 @@ export interface CreatorLearningPathPublicDto {
   creatorId: string;
   creatorName: string | null;
   creatorAvatar?: string | null;
+  creatorProfileSlug?: string | null;
   schemaVersion?: 2;
   learningMode: 'FREE' | 'SEQUENTIAL';
   title: string;
