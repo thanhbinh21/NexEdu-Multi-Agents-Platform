@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const auth = vi.hoisted(() => ({
   checkCreatorMutationEligibility: vi.fn(),
   fetchInternalUsersBatch: vi.fn(),
+  fetchPublicCreators: vi.fn(),
 }));
 
 vi.mock('../../src/infrastructure/clients/auth-client.js', async (importOriginal) => ({
@@ -52,7 +53,7 @@ function setup() {
       findMany: vi.fn().mockResolvedValue([]),
     },
     course: { findMany: vi.fn().mockResolvedValue([]) },
-    instructorProfile: { findMany: vi.fn().mockResolvedValue([]) },
+    instructorProfile: { findMany: vi.fn().mockResolvedValue([]), findUnique: vi.fn().mockResolvedValue(null) },
     courseVersion: { findMany: vi.fn().mockResolvedValue([]) },
     $transaction: vi.fn(async (callback: (value: any) => Promise<unknown>) => callback(tx)),
   };
@@ -64,6 +65,7 @@ describe('Creator learning path owner API service', () => {
   beforeEach(() => {
     auth.checkCreatorMutationEligibility.mockReset().mockResolvedValue({ allowed: true });
     auth.fetchInternalUsersBatch.mockReset().mockResolvedValue({});
+    auth.fetchPublicCreators.mockReset().mockResolvedValue({ available: true, creatorIds: [] });
   });
 
   it('creates using the authenticated Creator identity and replays the same create command without duplication', async () => {
@@ -204,6 +206,8 @@ describe('Creator learning path owner API service', () => {
     const { service, prisma, path } = setup();
     const avatar = '/demo/avatars/current.svg';
     auth.fetchInternalUsersBatch.mockResolvedValue({ [path.creatorId]: { name: 'Creator', avatar } });
+    auth.fetchPublicCreators.mockResolvedValue({ available: true, creatorIds: [path.creatorId] });
+    prisma.instructorProfile.findUnique.mockResolvedValue({ slug: 'creator-public' });
     const contentId = '11111111-1111-4111-8111-111111111111';
     const courseVersionId = '22222222-2222-4222-8222-222222222222';
     prisma.creatorLearningPath.findFirst.mockResolvedValue({
@@ -228,9 +232,13 @@ describe('Creator learning path owner API service', () => {
     const result = await service.getPublic('creator-path', 'trace-1');
 
     expect(result?.creatorAvatar).toBe(avatar);
+    expect(result?.creatorProfileSlug).toBe('creator-public');
+    expect(prisma.instructorProfile.findUnique).toHaveBeenCalledExactlyOnceWith({ where: { instructorId: path.creatorId }, select: { slug: true } });
     expect(result?.stages[0].entries[0]).toMatchObject({
       kind: 'CONTENT', contentId, courseVersionId, lessonKey: 'lesson:http-basics',
     });
+    auth.fetchPublicCreators.mockResolvedValue({ available: true, creatorIds: ['different-creator'] });
+    expect((await service.getPublic('creator-path', 'trace-1'))?.creatorProfileSlug).toBeNull();
   });
 
   it('invalidates approval when the Creator changes the draft after review', async () => {

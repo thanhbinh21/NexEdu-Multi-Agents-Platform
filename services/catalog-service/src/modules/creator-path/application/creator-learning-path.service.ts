@@ -18,7 +18,7 @@ import type {
 } from '@lms/types';
 import { parseCreatorContentDocument } from '@lms/types';
 import { Prisma } from '../../../generated/prisma/index.js';
-import { fetchInternalUsersBatch, checkCreatorMutationEligibility, resolveCreatorAvatar } from '../../../infrastructure/clients/auth-client.js';
+import { fetchInternalUsersBatch, fetchPublicCreators, checkCreatorMutationEligibility, resolveCreatorAvatar } from '../../../infrastructure/clients/auth-client.js';
 import { PrismaService } from '../../../infrastructure/database/prisma.service.js';
 import { RoadmapService } from '../../roadmap-catalog/application/roadmap.service.js';
 import { enqueueCourseNotificationIntent } from '../../../infrastructure/messaging/notification-outbox/notification-outbox.js';
@@ -30,7 +30,7 @@ import {
 } from '@lms/types';
 
 type Actor = { id: string; role: string; traceId: string };
-type PublicPathAuthor = { creatorName: string | null; creatorAvatar: string | null };
+type PublicPathAuthor = { creatorName: string | null; creatorAvatar: string | null; creatorProfileSlug?: string | null };
 type CreateInput = { commandId: string; expectedRevision: number; document: unknown };
 type SaveInput = { commandId: string; expectedRevision: number; document: unknown };
 type SubmitInput = { commandId: string; expectedRevision: number };
@@ -724,8 +724,19 @@ export class CreatorLearningPathService {
     const path = await this.prisma.creatorLearningPath.findFirst({ where: { slug, publishedAt: { not: null }, archivedAt: null } });
     if (!path) return null;
     const doc = parseCreatorLearningPathDocument(path.publicSnapshot);
-    const authors = await this.loadPublicAuthors([path.creatorId], traceId);
-    return this.toPublicView(path as unknown as PathRecord, doc, authors.get(path.creatorId));
+    const [authors, projection] = await Promise.all([
+      this.loadPublicAuthors([path.creatorId], traceId),
+      fetchPublicCreators(traceId),
+    ]);
+    const profile = projection.available && projection.creatorIds.includes(path.creatorId)
+      ? await this.prisma.instructorProfile.findUnique({ where: { instructorId: path.creatorId }, select: { slug: true } })
+      : null;
+    const author = authors.get(path.creatorId);
+    return this.toPublicView(path as unknown as PathRecord, doc, {
+      creatorName: author?.creatorName ?? null,
+      creatorAvatar: author?.creatorAvatar ?? null,
+      creatorProfileSlug: profile?.slug ?? null,
+    });
   }
 
   private async loadPublicAuthors(creatorIds: string[], traceId: string): Promise<Map<string, PublicPathAuthor>> {
@@ -817,6 +828,7 @@ export class CreatorLearningPathService {
       id: path.id, slug: path.slug, revision: path.publicRevision ?? path.draftRevision, creatorId: path.creatorId,
       creatorName: author?.creatorName ?? null,
       creatorAvatar: author?.creatorAvatar ?? null,
+      ...(author?.creatorProfileSlug === undefined ? {} : { creatorProfileSlug: author.creatorProfileSlug }),
       ...(document.schemaVersion === 2 ? { schemaVersion: 2 as const } : {}),
       learningMode: document.learningMode ?? 'FREE',
       title: document.title, description: document.description, goal: document.goal,

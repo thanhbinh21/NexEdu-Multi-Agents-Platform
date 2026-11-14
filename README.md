@@ -113,7 +113,7 @@ pnpm dev:reset
 pnpm test
 ```
 
-`pnpm dev:services` chạy daily mode: dùng Docker Compose cho Kafka/Kong, kiểm tra target development rồi khởi động sáu core service mà không lặp warmup database, migration, Prisma generate hoặc build shared. Dùng `pnpm dev:services:bootstrap` sau khi pull migration/dependency; `pnpm dev:services:daily` giới hạn Turbo concurrency ở mức 3 để giảm RAM.
+`pnpm dev:services` chạy daily mode: khởi động PostgreSQL, Kafka và Kong qua Docker Compose, kiểm tra target development rồi chạy các backend service. Dùng `pnpm dev:services:bootstrap` sau khi pull migration/dependency. Trên Windows, chạy `start-dev.bat` để khởi động cả backend và web trong cùng terminal, hoặc `start-dev.bat --bootstrap` để chạy thêm bước bootstrap.
 
 `pnpm dev:seed` và `pnpm dev:reset` là công cụ bootstrap/reset development lịch sử, không phải bước chuẩn bị Manual UAT R1–R7. `dev:reset` xóa application tables của sáu owner rồi reseed; không chạy khi cần bảo toàn canonical data, CourseVersion, enrollment, payment hoặc progress. Task stabilization hiện tại chỉ dùng account synchronization và demo updates có phạm vi rõ, không broad seed/reset. Product direction hiện tại theo Master Plan; Goal/Pack creation đã retired.
 
@@ -154,7 +154,7 @@ When an explicitly authorized development setup uses different Neon endpoints, c
 }
 ```
 
-For a fresh local Course volume, initialize PostgreSQL using an ignored `docker-compose.override.yml` with `POSTGRES_USER=course_user`, `POSTGRES_DB=course_db` and a development-only `POSTGRES_PASSWORD` matching the Course owner ENV. The external volume name is declared in `docker-compose.yml`; create it before the first start. Preserve or import existing development data before applying migrations; startup does not copy data from Neon.
+For a fresh local Course volume, set `POSTGRES_USER=course_user`, `POSTGRES_DB=course_db` and a matching development-only `POSTGRES_PASSWORD` under `services.catalog-postgres.environment` in the ignored `docker-compose.override.yml`. If an older override uses `services.course-db`, rename that key to `catalog-postgres` and keep its values. The PostgreSQL volume name is declared in `docker-compose.yml`. For an existing Kafka broker on a different volume, set `NEXEDU_KAFKA_DATA_VOLUME` in the local root `.env` to the volume already mounted at `/var/lib/kafka/data` before switching Compose projects. Stop the legacy PostgreSQL, Kafka, and Kong containers before starting the replacement containers on the same ports and volumes. Preserve existing development data before applying migrations.
 
 ## Documentation
 
