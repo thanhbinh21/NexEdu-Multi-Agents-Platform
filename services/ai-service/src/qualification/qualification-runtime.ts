@@ -1,0 +1,128 @@
+import { z } from 'zod';
+import { deriveAgentTaskId } from '@lms/nestjs-common';
+import { createCompanionConversationRequestSchema, createCompanionTurnRequestSchema, startOperatorTaskInputSchema,
+  type CompanionContextRef } from '@lms/types';
+import { QualificationCallBudget, QUALIFICATION_CALL_BUDGET } from '../capabilities/qualification-call-budget.js';
+
+const uuid = z.string().uuid();
+function validUtf8(value: unknown): boolean {
+  if (typeof value === 'string') return !value.includes('\uFFFD') && Buffer.from(value, 'utf8').toString('utf8') === value;
+  return value === null || typeof value !== 'object' || Object.values(value).every(validUtf8);
+}
+const manifestSchema = z.object({
+  version: z.literal(1),
+  runId: uuid,
+  actorId: z.string().trim().min(1).max(120),
+  mode: z.enum(['CHECK', 'LIVE']),
+  scope: z.enum(['OPERATOR_ONLY', 'COMPANION_ONLY']).optional(),
+  ownerApply: z.literal(true).optional(),
+  operatorDialogue: z.object({ replies: z.array(z.object({ requestId: uuid,
+    answer: z.string().trim().min(1).max(4000) }).strict()).max(3),
+  changedGoal: z.object({ requestId: uuid, text: z.string().trim().min(1).max(4000) }).strict().optional() }).strict().optional(),
+  draftCancel: z.object({ requestId: uuid }).strict().optional(),
+  admissions: z.object({
+    operator: startOperatorTaskInputSchema.refine(input => input.kind === 'GOAL_TO_SKILLS').optional(),
+    conversation: createCompanionConversationRequestSchema.optional(),
+    companion: z.tuple([createCompanionTurnRequestSchema, createCompanionTurnRequestSchema]).optional(),
+  }).strict().optional(),
+  requestIds: z.object({
+    conversationCreate: uuid,
+    companion: z.tuple([uuid, uuid]),
+    operator: uuid,
+  }).strict(),
+  resources: z.object({ conversationId: uuid.optional(), turnIds: z.array(uuid).min(1).max(2).optional(), taskId: uuid.optional() })
+    .strict().optional(),
+  limits: z.object({
+    maxPhysicalCalls: z.number().int().min(1).max(12),
+    maxOperatorCalls: z.number().int().min(1).max(6),
+    maxOperatorTools: z.number().int().min(1).max(8),
+    maxCompanionGenerationsPerTurn: z.number().int().min(1).max(3),
+  }).strict(),
+  allowance: z.object({ id: z.string().trim().min(1).max(120), maxPhysicalCalls: z.number().int().min(1).max(12) }).strict().optional(),
+}).strict().superRefine((manifest, ctx) => {
+  const inputs = manifest.admissions;
+  const ids = [manifest.requestIds.conversationCreate, ...manifest.requestIds.companion, manifest.requestIds.operator,
+    ...(manifest.operatorDialogue?.replies.map(reply => reply.requestId) ?? []),
+    ...(manifest.operatorDialogue?.changedGoal ? [manifest.operatorDialogue.changedGoal.requestId] : []),
+    ...(manifest.draftCancel ? [manifest.draftCancel.requestId] : [])];
+  const companionOnly = manifest.scope === 'COMPANION_ONLY';
+  const operatorOnly = manifest.scope === 'OPERATOR_ONLY';
+  const publicContextOnly = (input: z.infer<typeof createCompanionTurnRequestSchema>) =>
+    !input.contextRefs?.some((ref: CompanionContextRef) => ref.kind === 'MY_ROADMAP' || ref.kind === 'LESSON');
+  if (manifest.ownerApply && (manifest.mode !== 'LIVE' || manifest.scope !== 'OPERATOR_ONLY' || !manifest.operatorDialogue
+      || manifest.resources?.taskId !== deriveAgentTaskId(manifest.actorId, manifest.requestIds.operator))
+    || manifest.draftCancel && (manifest.mode !== 'LIVE' || !operatorOnly || !manifest.operatorDialogue || manifest.ownerApply
+      || manifest.resources?.taskId !== deriveAgentTaskId(manifest.actorId, manifest.requestIds.operator))
+    || companionOnly && (manifest.operatorDialogue || manifest.draftCancel || manifest.ownerApply)
+    || manifest.operatorDialogue && (manifest.scope !== 'OPERATOR_ONLY' || !validUtf8(manifest.operatorDialogue))
+    || !manifest.operatorDialogue && !companionOnly && (manifest.limits.maxOperatorCalls !== 1 || manifest.limits.maxPhysicalCalls > 6 || (manifest.allowance?.maxPhysicalCalls ?? 0) > 6)
+    || manifest.limits.maxCompanionGenerationsPerTurn > 1 && !companionOnly
+    || new Set(ids).size !== ids.length || inputs && (inputs.operator && inputs.operator.requestId !== manifest.requestIds.operator
+    || inputs.conversation && inputs.conversation.requestId !== manifest.requestIds.conversationCreate
+    || inputs.companion?.some((input, index) => input.requestId !== manifest.requestIds.companion[index])
+    || inputs.companion?.some(input => !publicContextOnly(input))
+    || operatorOnly && inputs && (inputs.conversation || inputs.companion || !inputs.operator)
+    || companionOnly && (!inputs || inputs.operator || !inputs.conversation || !inputs.companion)
+    || !manifest.scope && (!inputs.operator || !inputs.conversation || !inputs.companion)
+    || !validUtf8(inputs))) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'INVALID_AI_QUALIFICATION_MANIFEST' });
+  }
+  if (manifest.mode === 'LIVE' && !manifest.allowance) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'AI_QUALIFICATION_LIVE_ALLOWANCE_REQUIRED' });
+  }
+  if (manifest.mode === 'LIVE' && manifest.allowance && manifest.allowance.maxPhysicalCalls > manifest.limits.maxPhysicalCalls) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'INVALID_AI_QUALIFICATION_MANIFEST' });
+  }
+});
+
+export type QualificationManifest = z.infer<typeof manifestSchema>;
+export type AiQualificationRuntimeConfig = {
+  manifest: QualificationManifest;
+  budget: QualificationCallBudget;
+  mode: QualificationManifest['mode'];
+};
+export const AI_QUALIFICATION_RUNTIME = Symbol('AI_QUALIFICATION_RUNTIME');
+export { QUALIFICATION_CALL_BUDGET };
+
+export function parseQualificationManifest(raw: string): QualificationManifest {
+  try {
+    const value = JSON.parse(raw) as unknown;
+    if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
+      const candidate = value as Record<string, unknown>;
+      if (candidate.mode === 'LIVE' && !candidate.allowance) throw new TypeError('AI_QUALIFICATION_LIVE_ALLOWANCE_REQUIRED');
+    }
+    const parsed = manifestSchema.safeParse(value);
+    if (!parsed.success) {
+      if (parsed.error.issues.some(issue => issue.message === 'AI_QUALIFICATION_LIVE_ALLOWANCE_REQUIRED')) {
+        throw new TypeError('AI_QUALIFICATION_LIVE_ALLOWANCE_REQUIRED');
+      }
+      throw new TypeError('INVALID_AI_QUALIFICATION_MANIFEST');
+    }
+    return parsed.data;
+  } catch (error) {
+    if (error instanceof TypeError && ['AI_QUALIFICATION_LIVE_ALLOWANCE_REQUIRED', 'INVALID_AI_QUALIFICATION_MANIFEST'].includes(error.message)) throw error;
+    throw new TypeError('INVALID_AI_QUALIFICATION_MANIFEST');
+  }
+}
+
+export function resolveQualificationCommand(argv: readonly string[], manifest: QualificationManifest): { mode: QualificationManifest['mode'] } {
+  if (argv.length !== 1 || argv[0] !== '--check' && argv[0] !== '--live') throw new TypeError('INVALID_AI_QUALIFICATION_COMMAND');
+  const mode = argv[0] === '--check' ? 'CHECK' : 'LIVE';
+  if (manifest.mode !== mode) throw new TypeError('AI_QUALIFICATION_MODE_MISMATCH');
+  if (mode === 'LIVE' && !manifest.allowance) throw new TypeError('AI_QUALIFICATION_LIVE_ALLOWANCE_REQUIRED');
+  return { mode };
+}
+
+export function resolveAiQualificationRuntime(env: NodeJS.ProcessEnv = process.env): AiQualificationRuntimeConfig | undefined {
+  const mode = env.AI_QUALIFICATION_MODE;
+  if (mode === undefined) {
+    if (env.NEXEDU_AI_QUALIFICATION_MANIFEST_JSON !== undefined) throw new TypeError('INVALID_AI_QUALIFICATION_RUNTIME');
+    return undefined;
+  }
+  if (env.NODE_ENV !== 'development' || mode !== 'CHECK' && mode !== 'LIVE') throw new TypeError('INVALID_AI_QUALIFICATION_RUNTIME');
+  const manifest = parseQualificationManifest(env.NEXEDU_AI_QUALIFICATION_MANIFEST_JSON ?? '');
+  if (manifest.mode !== mode) throw new TypeError('AI_QUALIFICATION_MODE_MISMATCH');
+  const limits = { ...manifest.limits, maxPhysicalCalls: Math.min(manifest.limits.maxPhysicalCalls,
+    manifest.allowance?.maxPhysicalCalls ?? manifest.limits.maxPhysicalCalls) };
+  return { manifest, mode, budget: new QualificationCallBudget(limits) };
+}

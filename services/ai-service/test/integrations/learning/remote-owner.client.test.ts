@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { verifyServiceAuthToken } from '../../../../../packages/nestjs-common/src/http/service-auth.js';
 import { createInternalToken } from '../../../../../packages/nestjs-common/src/governance.js';
+import { deriveAgentTaskId } from '@lms/nestjs-common';
 import { RemoteOwnerClient } from '../../../src/integrations/learning/remote-owner.client.js';
 
 const key = {
@@ -37,6 +38,147 @@ describe('RemoteOwnerClient', () => {
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
     vi.restoreAllMocks();
+  });
+
+  it('blocks native Owner write routes before any request in qualification mode', async () => {
+    vi.stubEnv('AI_QUALIFICATION_MODE', 'CHECK');
+    const fetcher = vi.fn();
+    vi.stubGlobal('fetch', fetcher);
+    const client = new RemoteOwnerClient();
+
+    await expect(client.prepare({ taskId, operationId: commandId } as any, { traceId: 'trace-1' }))
+      .rejects.toMatchObject({ code: 'OUTSIDE_SCOPE' });
+    await expect(client.confirm({ taskId, requestId: commandId } as any, { traceId: 'trace-1' }, 'intent'))
+      .rejects.toMatchObject({ code: 'OUTSIDE_SCOPE' });
+    await expect(client.execute({ taskId, commandId } as any, { traceId: 'trace-1' }))
+      .rejects.toMatchObject({ code: 'OUTSIDE_SCOPE' });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it('allows only the exact dialogue task SKILLS prepare with Apply disabled', async () => {
+    const actorId = 'learner-1';
+    const boundTaskId = deriveAgentTaskId(actorId, taskId);
+    const manifest = { version: 1, runId: commandId, actorId, mode: 'LIVE', scope: 'OPERATOR_ONLY',
+      operatorDialogue: { replies: [] }, resources: { taskId: boundTaskId },
+      admissions: { operator: { kind: 'GOAL_TO_SKILLS', requestId: taskId, goal: 'SQL',
+        consent: { accepted: true, termsVersion: 'terms-unit', profileVersion: 'profile-unit' } } },
+      requestIds: { operator: taskId, conversationCreate: commandId,
+        companion: ['33333333-3333-4333-8333-333333333333', '44444444-4444-4444-8444-444444444444'] },
+      limits: { maxPhysicalCalls: 12, maxOperatorCalls: 6, maxOperatorTools: 8, maxCompanionGenerationsPerTurn: 1 },
+      allowance: { id: 'unit-only', maxPhysicalCalls: 12 } };
+    const body = { taskId: boundTaskId, operationId: commandId, proposalRevision: 1, expectedControlEpoch: 1,
+      recipe: { commandId, mode: 'SKILLS', title: 'SQL', sourceFingerprint: 'a'.repeat(64),
+        skills: [{ id: 'skill.roadmap.sql', label: 'SQL', priority: 'UNSPECIFIED', catalogRef: { kind: 'ROADMAP', id: 'roadmap.sql' } }] } };
+    vi.stubEnv('AI_QUALIFICATION_MODE', 'LIVE');
+    vi.stubEnv('NEXEDU_OPERATOR_ALLOW_APPLY', 'false');
+    vi.stubEnv('NEXEDU_AI_QUALIFICATION_MANIFEST_JSON', JSON.stringify(manifest));
+    vi.stubEnv('SERVICE_CLIENT_AUTH_KEYS', JSON.stringify([{ ...key,
+      scopes: ['agent-owner:prepare', 'agent-owner:context'], purposes: ['agent-owner:prepare', 'agent-owner:context'] }]));
+    const fetcher = vi.fn(async () => { throw new Error('unit transport unavailable'); });
+    vi.stubGlobal('fetch', fetcher);
+    const client = new RemoteOwnerClient();
+    await expect(client.prepare(body as any, { traceId: 'trace-unit' })).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    expect(fetcher).toHaveBeenCalledOnce();
+    fetcher.mockClear();
+    for (const rejected of [{ ...body, taskId: commandId }, { ...body, recipe: { ...body.recipe, mode: 'ARCHIVE' } }]) {
+    await expect(client.prepare(rejected as any, { traceId: 'trace-unit' })).rejects.toMatchObject({ code: 'OUTSIDE_SCOPE' });
+    }
+    await expect(client.confirm({ taskId, requestId: commandId } as any, { traceId: 'trace-unit' }, 'intent')).rejects.toMatchObject({ code: 'OUTSIDE_SCOPE' });
+    await expect(client.execute({ taskId, commandId } as any, { traceId: 'trace-unit' })).rejects.toMatchObject({ code: 'OUTSIDE_SCOPE' });
+    const request = { method: 'POST', path: `/internal/agent-owner/tasks/${boundTaskId}/prepare`, requestId: boundTaskId,
+      purpose: 'agent-owner:prepare', scope: 'agent-owner:prepare', body, traceId: 'trace-unit' };
+    for (const mismatch of [{ path: '/internal/agent-owner/tasks/admit' }, { purpose: 'agent-owner:execute' },
+      { scope: 'agent-owner:execute' }, { requestId: commandId }]) {
+      await expect((client as any).request({ ...request, ...mismatch }, (value: unknown) => value))
+        .rejects.toMatchObject({ code: 'OUTSIDE_SCOPE' });
+    }
+    const context = { ...request, path: '/internal/agent-owner/roadmaps/query', purpose: 'agent-owner:context',
+      scope: 'agent-owner:context', body: { actorId: manifest.actorId } };
+    for (const mismatch of [{ path: `/internal/agent-owner/tasks/${taskId}/execute` },
+      { scope: 'agent-owner:execute' }, { body: { actorId: manifest.actorId, unexpected: true } },
+      { body: { actorId: 'someone-else' } }, { requestId: 'invalid' }]) {
+      await expect((client as any).request({ ...context, ...mismatch }, (value: unknown) => value))
+        .rejects.toMatchObject({ code: 'OUTSIDE_SCOPE' });
+    }
+    vi.stubEnv('NEXEDU_AI_QUALIFICATION_MANIFEST_JSON', JSON.stringify({ actorId: manifest.actorId }));
+    await expect(client.queryUserRoadmaps(manifest.actorId, { traceId: 'trace-unit' })).rejects.toMatchObject({ code: 'OUTSIDE_SCOPE' });
+    vi.stubEnv('NEXEDU_AI_QUALIFICATION_MANIFEST_JSON', JSON.stringify(manifest));
+    expect(fetcher).not.toHaveBeenCalled();
+    await expect(client.queryUserRoadmaps(manifest.actorId, { traceId: 'trace-unit' })).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    expect(fetcher).toHaveBeenCalledOnce();
+    fetcher.mockClear();
+    for (const allowed of [
+      { path: '/internal/agent-owner/contexts/resolve', body: { actorId: manifest.actorId, refs: [{ kind: 'MY_ROADMAP', id: commandId }] } },
+      { path: '/internal/agent-owner/roadmaps/detail', body: { actorId: manifest.actorId, roadmapId: commandId } },
+      { path: `/internal/agent-owner/roadmap-proposals/${commandId}/read`, body: { actorId: manifest.actorId } },
+    ]) {
+      await expect((client as any).request({ ...context, ...allowed }, (value: unknown) => value))
+        .rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    }
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    fetcher.mockClear();
+    for (const invalid of ['{}', JSON.stringify({ ...manifest, admissions: undefined }),
+      JSON.stringify({ ...manifest, resources: {} }), JSON.stringify({ ...manifest, mode: 'CHECK' })]) {
+      vi.stubEnv('NEXEDU_AI_QUALIFICATION_MANIFEST_JSON', invalid);
+      await expect(client.prepare(body as any, { traceId: 'trace-unit' })).rejects.toMatchObject({ code: 'OUTSIDE_SCOPE' });
+    }
+    vi.stubEnv('NEXEDU_AI_QUALIFICATION_MANIFEST_JSON', JSON.stringify(manifest));
+    for (const mode of ['CHECK', 'LIVE']) {
+      vi.stubEnv('AI_QUALIFICATION_MODE', mode);
+      vi.stubEnv('NEXEDU_OPERATOR_ALLOW_APPLY', mode === 'LIVE' ? 'true' : 'false');
+      await expect(client.prepare(body as any, { traceId: 'trace-unit' })).rejects.toMatchObject({ code: 'OUTSIDE_SCOPE' });
+    }
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it('allows only the bound Owner Apply calls for a LIVE operator qualification grant', async () => {
+    const actorId = 'learner-1';
+    const boundTaskId = deriveAgentTaskId(actorId, taskId);
+    const manifest = { version: 1, runId: commandId, actorId, mode: 'LIVE', scope: 'OPERATOR_ONLY', ownerApply: true,
+      operatorDialogue: { replies: [] }, resources: { taskId: boundTaskId }, admissions: { operator: { kind: 'GOAL_TO_SKILLS', requestId: taskId, goal: 'SQL',
+        consent: { accepted: true, termsVersion: 'terms-unit', profileVersion: 'profile-unit' } } },
+      requestIds: { operator: taskId, conversationCreate: commandId,
+        companion: ['33333333-3333-4333-8333-333333333333', '44444444-4444-4444-8444-444444444444'] },
+      limits: { maxPhysicalCalls: 12, maxOperatorCalls: 6, maxOperatorTools: 8, maxCompanionGenerationsPerTurn: 1 },
+      allowance: { id: 'unit-only', maxPhysicalCalls: 12 } };
+    vi.stubEnv('AI_QUALIFICATION_MODE', 'LIVE');
+    vi.stubEnv('NEXEDU_OPERATOR_ALLOW_APPLY', 'true');
+    vi.stubEnv('NEXEDU_AI_QUALIFICATION_MANIFEST_JSON', JSON.stringify(manifest));
+    vi.stubEnv('SERVICE_CLIENT_AUTH_KEYS', JSON.stringify([{ ...key, scopes: ['agent-owner:prepare', 'agent-owner:confirm', 'agent-owner:execute'],
+      purposes: ['agent-owner:prepare', 'agent-owner:confirm', 'agent-owner:execute'] }]));
+    const fetcher = vi.fn(async () => new Response(JSON.stringify({ success: true, code: 200, data: {} }), { status: 200 }));
+    vi.stubGlobal('fetch', fetcher);
+    const client = new RemoteOwnerClient() as any;
+    const confirmBody = { taskId: boundTaskId, requestId: '55555555-5555-4555-8555-555555555555', expectedTaskRevision: 2, operationId: commandId,
+      proposalRevision: 1, recipeHash: 'a'.repeat(64), effectiveHash: 'b'.repeat(64), controlEpoch: 1 };
+    const executeBody = { taskId: boundTaskId, commandId, operationId: commandId, proposalRevision: 1,
+      recipeHash: 'a'.repeat(64), effectiveHash: 'b'.repeat(64), controlEpoch: 1,
+      writerPermit: { taskId: boundTaskId, writerGeneration: 1, leaseToken: 1, permitId: '66666666-6666-4666-8666-666666666666',
+        expiresAt: '2026-11-14T10:00:00.000Z' } };
+    const calls = [
+      { path: `/internal/agent-owner/tasks/${boundTaskId}/confirm`, requestId: confirmBody.requestId, purpose: 'agent-owner:confirm', scope: 'agent-owner:confirm', body: confirmBody },
+      { path: `/internal/agent-owner/tasks/${boundTaskId}/execute`, requestId: commandId, purpose: 'agent-owner:execute', scope: 'agent-owner:execute', body: executeBody },
+      ...(['activate', 'renew', 'revoke'] as const).map((action, index) => {
+        const requestId = `7777777${index}-7777-4777-8777-777777777777`;
+        return { path: `/internal/agent-owner/tasks/${boundTaskId}/writer/${action}`, requestId, purpose: 'agent-owner:execute', scope: 'agent-owner:execute',
+          body: { taskId: boundTaskId, requestId, writerGeneration: 1, leaseToken: 1, permitId: executeBody.writerPermit.permitId,
+            ...(action === 'revoke' ? {} : { leaseExpiresAt: '2026-11-14T10:00:00.000Z' }) } };
+      }),
+    ];
+    for (const call of calls) await client.request({ method: 'POST', ...call, traceId: 'trace-unit' }, (value: unknown) => value);
+    expect(fetcher).toHaveBeenCalledTimes(calls.length);
+    fetcher.mockClear();
+    for (const call of calls) {
+      for (const mismatch of [{ path: call.path.replace(boundTaskId, commandId) }, { requestId: '99999999-9999-4999-8999-999999999999' },
+        { purpose: 'agent-owner:receipt' }, { scope: 'agent-owner:receipt' }, { body: { ...call.body, taskId: commandId } }]) {
+        await expect(client.request({ method: 'POST', ...call, traceId: 'trace-unit', ...mismatch }, (value: unknown) => value))
+          .rejects.toMatchObject({ code: 'OUTSIDE_SCOPE' });
+      }
+    }
+    await expect(client.request({ method: 'POST', path: `/internal/agent-owner/tasks/${boundTaskId}/commands/${commandId}/resolve-dispatch`,
+      requestId: commandId, purpose: 'agent-owner:execute', scope: 'agent-owner:execute', body: executeBody, traceId: 'trace-unit' },
+    (value: unknown) => value)).rejects.toMatchObject({ code: 'OUTSIDE_SCOPE' });
+    expect(fetcher).not.toHaveBeenCalled();
   });
 
   it('reads only the actor-bound original clone with the scoped context signature', async () => {

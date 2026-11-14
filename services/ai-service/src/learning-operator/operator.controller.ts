@@ -461,7 +461,8 @@ export class OperatorController {
       return {
         success: true,
         code: HttpStatus.OK,
-        message: 'Operator task cancelled',
+        message: task.status === 'UNKNOWN' ? 'Yêu cầu dừng đã ghi nhận; kết quả thao tác đang được đối soát.'
+          : task.status === 'CANCELLED' ? 'Đã hủy tác vụ Operator.' : 'Yêu cầu dừng đã được ghi nhận. Hãy kiểm tra kết quả thao tác.',
         data,
         trace_id: actor.traceId,
       };

@@ -451,7 +451,8 @@ export class OperatorTaskService {
           if (receipt.hash !== hash) throw operatorError('REQUEST_MISMATCH');
           return { task, action: receipt.action ?? 'VERIFIED' };
         }
-        if (task.taskRevision !== expectedTaskRevision || task.status !== 'PARTIAL' || task.currentOperationId !== unresolved.id) throw operatorError('STALE_TASK');
+        const recoverableStatus = initial.status === 'UNKNOWN' ? 'UNKNOWN' : 'PARTIAL';
+        if (task.taskRevision !== expectedTaskRevision || task.status !== recoverableStatus || task.currentOperationId !== unresolved.id) throw operatorError('STALE_TASK');
         const resolved = ['COMPLETE', 'APPLIED_THEN_CHANGED', 'APPLIED_THEN_LEARNING_CHANGED'].includes(outcome.kind);
         const action = resolved ? 'VERIFIED' : 'UNRESOLVED';
         if (resolved && unresolved.status !== 'COMMITTED') await tx.learningOperatorOperation.update({ where: { id: unresolved.id }, data: {
@@ -459,7 +460,7 @@ export class OperatorTaskService {
         const assistantText = resolved ? 'Đã xác minh lại trạng thái lộ trình trong My Roadmap.' : 'Kết quả thao tác vẫn chưa thể xác minh. Tôi chưa gửi lại hoặc tạo lộ trình thay thế.';
         const nextPayload = task.payload && typeof task.payload === 'object' && !Array.isArray(task.payload)
           ? appendOperatorTaskMessage(task.payload as Record<string, unknown>, { id: randomUUID(), role: 'assistant', text: assistantText, createdAt: new Date().toISOString() }) : task.payload;
-        const updated = await tx.learningOperatorTask.update({ where: { id }, data: { status: resolved ? 'COMPLETED' : 'PARTIAL',
+        const updated = await tx.learningOperatorTask.update({ where: { id }, data: { status: resolved ? 'COMPLETED' : recoverableStatus,
           outcome: operatorJson(outcome), taskRevision: { increment: 1 }, controls: operatorJson({ ...controls, [requestId]: { hash, action } }),
           ...(nextPayload ? { payload: operatorJson(nextPayload) } : {}) } });
         return { task: updated, action };

@@ -24,6 +24,8 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { PublicPageHeader, PublicPageShell, PublicState } from '@/components/shared/public-page';
 import { cn } from '@/lib/utils';
 import { usePersonalActorId } from '../editor/personal-draft-provider';
+import { useAppSelector } from '@/lib/redux/hooks';
+import { useHydrated } from '@/hooks/use-hydrated';
 import { PersonalRoadmapGraph } from '../learning/personal-roadmap-graph';
 import { newPersonalCommandId, notifyPersonalRoadmapMutation, personalApi } from '../personal-client';
 import { canConfirmOperatorTask, canResumeOperatorTask, canSendOperatorFeedback, isOperatorAuthContextChanged, isOperatorTaskActive, operatorAutoPollDelay, operatorCommandErrorMessage, operatorCommandHasTask, operatorCommandRejectionMessage, operatorStorageKey, operatorTaskNeedsRecovery, operatorTraceSummary, operatorVisibleStatus, readOperatorRecovery, type OperatorCapabilities, type OperatorPendingCommand } from './learning-operator-state';
@@ -114,6 +116,10 @@ function EditPreview({ edit, dataset, labels }: {
 
 export function LearningOperatorPanel({ initialTaskId, dataset }: { initialTaskId?: string; dataset: RoadmapDataset | null }) {
   const actorId = usePersonalActorId();
+  const hydrated = useHydrated();
+  const authLoading = useAppSelector((state) => state.auth.isLoading);
+  const authReady = hydrated && !authLoading;
+  if (!authReady) return <PublicPageShell><PublicState variant="loading" title="Đang kiểm tra phiên đăng nhập" /></PublicPageShell>;
   return <LearningOperatorPanelForActor key={actorId ?? 'guest'} actorId={actorId} initialTaskId={initialTaskId} dataset={dataset} />;
 }
 
@@ -426,6 +432,9 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
     if (commandInFlight.current) return;
     if (pendingCommandRef.current && pendingCommandRef.current !== command && !command.path.endsWith('/cancel')) return;
     const requestId = typeof command.body.requestId === 'string' ? command.body.requestId : '';
+    const clearAcceptedDraft = () => {
+      if (command.submittedDraft !== undefined) setComposer(current => current === command.submittedDraft ? '' : current);
+    };
     commandInFlight.current = requestId || 'command';
     pendingCommandRef.current = command;
     setBusy(true); setError(''); setCommandError(''); setPending(command);
@@ -452,13 +461,12 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
     }
     pendingCommandRef.current = null; setPending(null);
     const data = result.data;
+    if (command.path.endsWith('/messages') || command.path === '/api/learning-operator/tasks') clearAcceptedDraft();
     if (!operatorCommandHasTask(data)) {
       if (command.path.endsWith('/messages')) {
-        setComposer('');
         void loadTask(actor, data.taskId, run);
         return;
       }
-      if (command.path === '/api/learning-operator/tasks') setComposer('');
       rememberTask(data.taskId);
       taskRef.current = null; setTask(null);
       void loadTask(actor, data.taskId, run);
@@ -469,9 +477,9 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
     void loadTask(actor, data.taskId, run);
   }
 
-  function command(path: string, body: Record<string, unknown>) {
+  function command(path: string, body: Record<string, unknown>, submittedDraft?: string) {
     if (!actorId) return;
-    void send({ path, body }, actorId, generation.current);
+    void send({ path, body, ...(submittedDraft === undefined ? {} : { submittedDraft }) }, actorId, generation.current);
   }
 
   async function startGoal() {
@@ -482,7 +490,7 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
       consent: { accepted: true, profileVersion: capabilities.profileVersion, termsVersion: capabilities.termsVersion },
     };
     try { window.sessionStorage.setItem(operatorStorageKey(actorId), JSON.stringify({ requestId: body.requestId })); } catch { /* The requestId remains in memory and can be retried while this tab stays open. */ }
-    await send({ path: '/api/learning-operator/tasks', body: body as unknown as Record<string, unknown> }, actorId, generation.current);
+    await send({ path: '/api/learning-operator/tasks', body: body as unknown as Record<string, unknown>, submittedDraft: composer }, actorId, generation.current);
   }
 
   const loadOwnedEditPlans = useCallback(async (page = 1, append = false) => {
@@ -623,7 +631,7 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
     if (!actorId || !task || !composer.trim() || !canSendOperatorFeedback(task)) return;
     command(`/api/learning-operator/tasks/${encodeURIComponent(task.taskId)}/messages`, {
       requestId: newPersonalCommandId(), expectedTaskRevision: task.revision, text: composer.trim(),
-    });
+    }, composer);
   }
 
   function reviseProposal() {
@@ -816,7 +824,6 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
                     value={composer}
                     onChange={(event) => setComposer(event.target.value)}
                     autoComplete="off"
-                    disabled={busy || !!pending}
                     placeholder="Nhắn tin cho Trợ lý AI… Ví dụ: Tôi muốn học Java từ con số 0."
                     className="min-h-20 resize-y rounded-xl"
                   />
@@ -1044,7 +1051,7 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
                   </CardTitle>
                   {task && (
                     <span className="inline-flex items-center gap-1.5 rounded-full bg-primary/10 px-3 py-1 text-xs font-semibold text-primary">
-                      <span className={cn('size-2 rounded-full bg-primary', isOperatorTaskActive(task) && 'animate-ping')} aria-hidden="true" />
+                      <span className={cn('size-2 rounded-full bg-primary', isOperatorTaskActive(task) && operatorVisibleStatus(task) !== 'UNKNOWN' && 'motion-safe:animate-ping')} aria-hidden="true" />
                       {statusLabels[operatorVisibleStatus(task)]}
                     </span>
                   )}
@@ -1497,7 +1504,7 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
                           onKeyDown={(event) => {
                             if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); sendMessage(); }
                           }}
-                          disabled={busy || !!pending || !capabilities?.enabled || taskLookupTerminal}
+                          disabled={!capabilities?.enabled || taskLookupTerminal}
                           placeholder={!canSendOperatorFeedback(task) ? 'Bạn có thể soạn tin nhắn trong lúc chờ…' : task.status === 'WAITING_CONFIRMATION' ? 'Nhắn điều bạn muốn thay đổi, hoặc hỏi về đề xuất…' : 'Trả lời Trợ lý AI…'}
                           className="min-h-16 resize-y rounded-xl" />
                         <Button type="submit" className="justify-self-end rounded-xl" disabled={busy || !!pending || !capabilities?.enabled || taskLookupTerminal || !canSendOperatorFeedback(task) || !composer.trim()} loading={busy}>

@@ -8,7 +8,7 @@ import { PrismaService } from '../../infrastructure/prisma/prisma.service.js';
 import { OperatorTaskService } from '../operator-task.service.js';
 import { RemoteOperatorWriteBoundary } from '../remote-operator-write.boundary.js';
 import { completeOwnerReconcile, failOwnerReconcile, ownerReconcileDedupeKey, retryOwnerReconcile } from './agent-job-outbox.js';
-import { canConsumeAiJobs, canDispatchAiJobs, resolveAiProcessRole } from '../../process-role.js';
+import { canConsumeAiJobs, canDispatchAiJobs, isAiQualificationRuntime, resolveAiProcessRole } from '../../process-role.js';
 
 const POLL_INTERVAL_MS = 5_000;
 const PUBLISH_LEASE_MS = 30_000;
@@ -32,6 +32,7 @@ export class AgentJobOutboxService implements OnModuleInit, OnModuleDestroy {
   ) {}
 
   async onModuleInit(): Promise<void> {
+    if (isAiQualificationRuntime()) return;
     const role = resolveAiProcessRole();
     if (!canDispatchAiJobs(role) && !canConsumeAiJobs(role)) return;
     if (!process.env.KAFKA_BROKER) throw new Error('AI_AGENT_OUTBOX_KAFKA_REQUIRED');

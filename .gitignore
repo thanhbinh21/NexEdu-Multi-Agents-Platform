@@ -128,3 +128,4 @@ Thumbs.db
 /tasks/plans/creator/content-path/*
 !/tasks/plans/creator/content-path/*.md
 /services/learning-service/test
+AGENT-POLICY.md 

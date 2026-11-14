@@ -25,6 +25,19 @@ const request: AiCapabilityRequest = {
 };
 
 describe('Companion Gemini tool routing', () => {
+  it('builds the production actorless GENERAL request for qualification without submitting it', async () => {
+    const submitCapability = vi.fn();
+    const provider = new AiCompanionProvider({ getCapabilityProfile: async () => ({ enabled: true,
+      termsVersion: 'terms-v1', profileVersion: 'profile-v1', maxOutputTokens: 1000 }), submitCapability } as any);
+    const turnId = '528253b1-4717-4ff3-b460-bf21c3f58a22';
+    const context = { actorId: 'learner-1', conversationId: turnId, turnId,
+      requestId: deriveCompanionCapabilityRequestId('learner-1', turnId), turnRevision: 1 };
+    const built = await provider.buildCapabilityRequest(request.input as any, new AbortController().signal, undefined, context);
+    expect(built.request).toMatchObject({ purpose: 'companion-text', dataPolicy: 'GENERAL',
+      resource: { id: turnId }, provenance: { source: 'SYSTEM', turnId, conversationId: turnId } });
+    expect(built.request.provenance.actorId).toBeUndefined();
+    expect(submitCapability).not.toHaveBeenCalled();
+  });
   it('attaches only the server run id for an allowlisted verified actor', async () => {
     vi.stubEnv('NODE_ENV', 'development');
     vi.stubEnv('NEXEDU_AGENT_ROUTING_QUALIFICATION_RUN_ID', 'b3a09166-ae65-4ea3-9278-768e0ca091e4');
@@ -410,6 +423,47 @@ describe('Companion Gemini tool routing', () => {
       groundingStatus: 'GROUNDED',
     });
     expect(normalizeCompanionReadProviderAnswer({ ...providerAnswer, sourceTitle: 'untrusted' })).toBeUndefined();
+  });
+
+  it.each([
+    { passageAvailable: true, groundingStatus: 'GROUNDED' },
+    { passageAvailable: false, groundingStatus: 'GROUNDED' },
+    { passageAvailable: false, groundingStatus: 'GENERAL' },
+  ] as const)('does not downgrade unsupported grounding to GENERAL (%o)', async ({ passageAvailable, groundingStatus }) => {
+    const turnId = '80ca9a0c-3f03-4e08-aea8-ece79f82ab10';
+    const validRef = '31111111-1111-4111-8111-111111111111';
+    const input = { ...(request.input as any), passages: passageAvailable ? [{ refId: validRef,
+      target: { kind: 'ITEM', itemId: 'skill.http' }, locator: 'item.summary', text: 'HTTP content', sourceIds: ['roadmap.http'],
+      contentHash: 'b'.repeat(64), retrievedAt: '2026-10-31T00:00:00.000Z', access: 'PUBLIC', providerUseEligible: true }] : [],
+      retrievalReason: passageAvailable ? 'MATCH' : 'NO_MATCH' };
+    const capabilities = {
+      getCapabilityProfile: async () => ({ enabled: true, profileVersion: 'profile-v1', termsVersion: 'terms-v1', maxOutputTokens: 1000, model: 'gemini-3.5-flash-lite' }),
+      submitCapability: async () => ({ status: 'SETTLED', usage: { inputTokens: 42, outputTokens: 6 }, result: {
+        functionCall: { name: 'answer_learning', args: { groundingStatus, blocks: [{ text: 'HTTP has this property.',
+          evidence: 'GROUNDED', citationRefs: ['31111111-1111-4111-8111-111111111112'] }] } },
+        model: 'gemini-3.5-flash-lite', projectId: 'fixture-project',
+      } }),
+    };
+
+    await expect(new AiCompanionProvider(capabilities as any).generateCompanionAnswer(input,
+      new AbortController().signal, undefined, { actorId: 'learner-1', conversationId: 'f395a798-da34-4623-801c-6eca4166183c',
+        turnId, requestId: deriveCompanionCapabilityRequestId('learner-1', turnId), turnRevision: 1 }))
+      .rejects.toMatchObject({ code: 'PROVIDER_RESPONSE_INVALID' });
+  });
+
+  it('rejects a model answer that ends with leaked tool-argument structure', async () => {
+    const turnId = '80ca9a0c-3f03-4e08-aea8-ece79f82ab10';
+    const capabilities = {
+      getCapabilityProfile: async () => ({ enabled: true, profileVersion: 'profile-v1', termsVersion: 'terms-v1', maxOutputTokens: 1000 }),
+      submitCapability: async () => ({ status: 'SETTLED', usage: { inputTokens: 42, outputTokens: 6 }, result: {
+        functionCall: { name: 'answer_learning', args: { groundingStatus: 'GENERAL',
+          blocks: [{ text: 'Here is the answer. "}],groundingStatus:', evidence: 'GENERAL', citationRefs: [] }] } },
+      } }),
+    };
+    await expect(new AiCompanionProvider(capabilities as any).generateCompanionAnswer(request.input as any,
+      new AbortController().signal, undefined, { actorId: 'learner-1', conversationId: 'f395a798-da34-4623-801c-6eca4166183c',
+        turnId, requestId: deriveCompanionCapabilityRequestId('learner-1', turnId), turnRevision: 1 }))
+      .rejects.toMatchObject({ code: 'PROVIDER_RESPONSE_INVALID' });
   });
 
   it('returns the model-selected personal-read tool as a typed server handoff', async () => {

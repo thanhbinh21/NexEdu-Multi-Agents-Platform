@@ -9,10 +9,12 @@ import { operatorGreetingLanguage, OperatorProviderError, compactOperatorCheckpo
 import { deriveOperatorCapabilityRequestId } from './providers/ai-decision.provider.js';
 import { OperatorTaskService, appendOperatorTaskMessage, maskOperatorGoal, operatorJson, operatorError, lockOperatorTask, assertOperatorLease,
   operatorTaskBudget, parseOperatorEditIntentInput, type OperatorLease, type TaskActor } from './operator-task.service.js';
+import { safeAgentErrorReason } from '../agent-core/agent-runtime.error.js';
 import { stableOwnerCommandId, stableOwnerOperationId, type OperatorTools, type OperatorToolContext, type PendingOwnerPrepare, type RemotePreparedEdit } from './operator-tools.js';
 import { OwnerDispatchNotStartedError, type RemoteOperatorWriteBoundary } from './remote-operator-write.boundary.js';
 import type { RemoteOwnerClient } from '../integrations/learning/remote-owner.client.js';
-import { canRunAiInlinePumps, resolveAiProcessRole } from '../config.js';
+import { canRunAiInlinePumps, isAiQualificationRuntime, resolveAiProcessRole } from '../config.js';
+import type { QualificationCallBudget } from '../capabilities/qualification-call-budget.js';
 
 export interface DecisionProvider {
   decide(input: { actorId?: string; reviewedGoal: string; checkpoint: unknown; toolSchemas: Record<string, unknown>[]; sourceRefs: string[];
@@ -71,9 +73,10 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
   private providerCooldownUntil = 0;
   constructor(readonly tasks: OperatorTaskService, readonly tools: OperatorTools, readonly provider: DecisionProvider,
     readonly boundary: RemoteOperatorWriteBoundary, readonly owner: RemoteOwnerClient,
-    readonly assertActive: (actor: TaskActor) => Promise<void>) {}
+    readonly assertActive: (actor: TaskActor) => Promise<void>, readonly qualificationBudget?: QualificationCallBudget) {}
 
   onModuleInit() {
+    if (isAiQualificationRuntime()) return;
     void this.tasks.cleanupExpired().catch(() => {
       console.warn('[AgentOperator] cleanup failed', { code: 'CLEANUP_FAILED' });
     });
@@ -142,7 +145,8 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
   private budget(task: LearningOperatorTask) {
     const controls = task.controls && typeof task.controls === 'object' && !Array.isArray(task.controls)
       ? task.controls as Record<string, unknown> : {};
-    return operatorTaskBudget(this.tasks.policy, controls.compositionChild);
+    const budget = operatorTaskBudget(this.tasks.policy, controls.compositionChild);
+    return this.qualificationBudget?.operatorBudget(budget) ?? budget;
   }
   private async reserveOwnerRead(lease: OperatorLease, checkpoint: Checkpoint) {
     const current = await this.tasks.get(this.actor(lease), lease.taskId); assertOperatorLease(current, lease);
@@ -341,7 +345,7 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
         const requestId = await this.capabilityRequestId(task, checkpoint);
         if (!checkpoint.pendingAiRequestId) {
           checkpoint.pendingAiRequestId = requestId;
-          await this.tasks.updateLease(lease, { decisionCount: { increment: 1 }, checkpoint: operatorJson(checkpoint) });
+          await this.tasks.updateLease(lease, { decisionCount: { increment: 1 }, checkpoint: operatorJson(checkpoint) }, false, 15_000);
         }
         let decision: OperatorDecision;
         let result: ProviderDecisionResult | undefined;
@@ -430,8 +434,9 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
             || error instanceof OperatorProviderError && error.notDispatched
             || (!projection && !requestWasPending && !providerCallStarted);
           await this.tasks.recordCapabilityRequest(lease, requestId, definitelyNotSent ? 'FAILED' : 'UNKNOWN', projection).catch(() => undefined);
-          if (error instanceof OperatorProviderError) console.warn('[AgentOperator] decision failed', { taskId: task.id, code: error.code });
-          if (controller.signal.aborted || !retryableProviderFailure(error) || (checkpoint.providerRetries ?? 0) >= 2) throw error;
+          if (error instanceof OperatorProviderError) console.warn('[AgentOperator] decision failed', { taskId: task.id, code: safeAgentErrorReason(error.code) });
+          if (isAiQualificationRuntime() || controller.signal.aborted || !retryableProviderFailure(error)
+            || (checkpoint.providerRetries ?? 0) >= 2) throw error;
           const current = await this.tasks.get(actor, task.id); assertOperatorLease(current, lease);
           await this.assertActive(actor);
           this.assertProviderConsent(current);
@@ -525,7 +530,7 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
         } else {
           const code = (error as { code?: string }).code;
           const reason = pendingOwnerPrepareInFlight ? 'UNKNOWN_OUTCOME' : error instanceof OperatorProviderError && !error.notDispatched
-            && ['LOCAL_QUOTA_DENIED', 'UNAVAILABLE'].includes(error.code) ? 'UNKNOWN_OUTCOME' : code ?? 'UNAVAILABLE';
+            && ['LOCAL_QUOTA_DENIED', 'PROVIDER_HTTP_ERROR', 'UNAVAILABLE'].includes(error.code) ? 'UNKNOWN_OUTCOME' : safeAgentErrorReason(code ?? 'UNAVAILABLE');
           await this.release(lease, 'PARTIAL', { reason });
         }
       } catch { /* Fenced worker. */ }

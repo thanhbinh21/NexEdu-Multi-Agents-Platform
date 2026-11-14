@@ -1,0 +1,123 @@
+import { describe, expect, it } from 'vitest';
+import { deriveAgentTaskId } from '@lms/nestjs-common';
+import { parseQualificationManifest, resolveAiQualificationRuntime, resolveQualificationCommand } from '../../src/qualification/qualification-runtime.js';
+
+const manifest = {
+  version: 1,
+  runId: 'b3a09166-ae65-4ea3-9278-768e0ca091e4',
+  actorId: 'learner-1',
+  mode: 'CHECK',
+  requestIds: {
+    conversationCreate: '8d53da02-ccea-4da6-b31b-8a9bd0a1dc9d',
+    companion: ['adbc0b6e-b185-4a73-9cfe-d50f55e58238', 'a06e21f9-99a2-4c6d-a514-80b8e498d699'],
+    operator: '31701444-c204-4403-8392-c9f2d46519c8',
+  },
+  limits: { maxPhysicalCalls: 6, maxOperatorCalls: 1, maxOperatorTools: 8, maxCompanionGenerationsPerTurn: 1 },
+};
+const liveResources = { conversationId: '6434fb8c-80b5-46a5-841f-bf93aa4681fa',
+  turnIds: ['e7cfbf4f-c5a6-4b67-8297-07b5d5aa06ef', '34b0bef8-b003-4cc5-a7df-7d62c21ed2de'],
+  taskId: '7941cbfd-797a-4f56-8d14-364ad2b52689' };
+
+describe('qualification runtime manifest', () => {
+  it('supports a Companion-only pair with immutable public context snapshots', () => {
+    const refs = [{ kind: 'PUBLIC_ROADMAP', id: 'roadmap.sql' }];
+    const companionOnly = { ...manifest, scope: 'COMPANION_ONLY', admissions: {
+      conversation: { requestId: manifest.requestIds.conversationCreate, consent: { accepted: true, termsVersion: 'terms-v1', profileVersion: 'profile-v1' } },
+      companion: [
+      { requestId: manifest.requestIds.companion[0], expectedRevision: 1, text: 'Explain this roadmap', contextRefs: refs,
+        contextSnapshot: [{ ref: refs[0], contentHash: 'a'.repeat(64) }] },
+      { requestId: manifest.requestIds.companion[1], expectedRevision: 2, text: 'Explain that part' },
+    ] } };
+    expect(parseQualificationManifest(JSON.stringify(companionOnly))).toMatchObject(companionOnly);
+    expect(() => parseQualificationManifest(JSON.stringify({ ...companionOnly, admissions: { ...companionOnly.admissions,
+      companion: [{ ...companionOnly.admissions.companion[0], contextRefs: [{ kind: 'MY_ROADMAP', id: manifest.runId }] }, companionOnly.admissions.companion[1]] } }))).toThrow();
+  });
+
+  it('binds draft-only cancellation and one changed-goal message without enabling Apply', () => {
+    const input = { ...manifest, mode: 'LIVE', scope: 'OPERATOR_ONLY',
+      operatorDialogue: { replies: [], changedGoal: { requestId: '5d18f11f-9e16-4dd3-b510-11e812d1c7bb', text: 'Use PostgreSQL instead' } },
+      draftCancel: { requestId: 'cba984bf-2877-4c41-9820-7ce33e878aa9' },
+      resources: { taskId: deriveAgentTaskId(manifest.actorId, manifest.requestIds.operator) },
+      allowance: { id: 'draft-cancel-only', maxPhysicalCalls: 12 },
+      limits: { ...manifest.limits, maxPhysicalCalls: 12, maxOperatorCalls: 6 },
+      admissions: { operator: { requestId: manifest.requestIds.operator, kind: 'GOAL_TO_SKILLS', goal: 'Learn SQL',
+        consent: { accepted: true, termsVersion: 'terms-v1', profileVersion: 'profile-v1' } } } };
+    expect(parseQualificationManifest(JSON.stringify(input))).toMatchObject(input);
+    expect(() => parseQualificationManifest(JSON.stringify({ ...input, draftCancel: undefined }))).not.toThrow();
+  });
+
+  it('accepts real Apply only for a bound LIVE Operator dialogue', () => {
+    const input = { ...manifest, mode: 'LIVE', scope: 'OPERATOR_ONLY', ownerApply: true,
+      operatorDialogue: { replies: [] }, resources: { taskId: deriveAgentTaskId(manifest.actorId, manifest.requestIds.operator) },
+      allowance: { id: 'real-owner-unit', maxPhysicalCalls: 6 } };
+    expect(parseQualificationManifest(JSON.stringify(input))).toMatchObject(input);
+    for (const mismatch of [{ mode: 'CHECK' }, { scope: undefined }, { operatorDialogue: undefined }, { resources: undefined }, { resources: liveResources }]) {
+      expect(() => parseQualificationManifest(JSON.stringify({ ...input, ...mismatch }))).toThrow();
+    }
+  });
+  it('allows a bounded Operator dialogue with immutable clarification identities only in Operator-only scope', () => {
+    const dialogue = { ...manifest, scope: 'OPERATOR_ONLY', operatorDialogue: { replies: [{ requestId: manifest.runId,
+      answer: 'Tôi mới bắt đầu, học SQL với PostgreSQL bốn giờ mỗi tuần.' }] },
+      limits: { ...manifest.limits, maxPhysicalCalls: 12, maxOperatorCalls: 6 } };
+    expect(parseQualificationManifest(JSON.stringify(dialogue))).toMatchObject(dialogue);
+    expect(() => parseQualificationManifest(JSON.stringify({ ...dialogue, scope: undefined }))).toThrow();
+    expect(() => parseQualificationManifest(JSON.stringify({ ...dialogue, limits: { ...dialogue.limits, maxOperatorCalls: 7 } }))).toThrow();
+    expect(() => parseQualificationManifest(JSON.stringify({ ...dialogue, operatorDialogue: { replies: [
+      { requestId: manifest.requestIds.operator, answer: 'different' }] } }))).toThrow();
+  });
+  it('accepts an Operator-only run and binds its reviewed goal and consent to the original request', () => {
+    const operator = { kind: 'GOAL_TO_SKILLS', requestId: manifest.requestIds.operator, goal: 'Tôi muốn học SQL',
+      consent: { accepted: true, termsVersion: 'terms-v1', profileVersion: 'profile-v1' } };
+    const input = { ...manifest, scope: 'OPERATOR_ONLY', admissions: { operator } };
+    expect(parseQualificationManifest(JSON.stringify(input))).toMatchObject(input);
+    expect(() => parseQualificationManifest(JSON.stringify({ ...input, admissions: { operator: { ...operator, requestId: manifest.runId } } })))
+      .toThrow('INVALID_AI_QUALIFICATION_MANIFEST');
+    expect(() => parseQualificationManifest(JSON.stringify({ ...input, admissions: { operator: { ...operator, goal: 'SQL\uFFFD' } } })))
+      .toThrow('INVALID_AI_QUALIFICATION_MANIFEST');
+    expect(() => parseQualificationManifest(JSON.stringify({ ...input, admissions: { operator: { ...operator, goal: 'SQL\ud800' } } })))
+      .toThrow('INVALID_AI_QUALIFICATION_MANIFEST');
+  });
+  it('accepts only the bounded check manifest shape', () => {
+    expect(parseQualificationManifest(JSON.stringify(manifest))).toEqual(manifest);
+    expect(() => parseQualificationManifest(JSON.stringify({ ...manifest, extra: true }))).toThrow('INVALID_AI_QUALIFICATION_MANIFEST');
+  });
+
+  it('requires explicit bounded allowance for live mode', () => {
+    expect(() => parseQualificationManifest(JSON.stringify({ ...manifest, mode: 'LIVE', resources: liveResources })))
+      .toThrow('AI_QUALIFICATION_LIVE_ALLOWANCE_REQUIRED');
+    expect(parseQualificationManifest(JSON.stringify({ ...manifest, mode: 'LIVE', resources: liveResources,
+      allowance: { id: 'approved-run-1', maxPhysicalCalls: 6 } })).mode)
+      .toBe('LIVE');
+    expect(() => parseQualificationManifest(JSON.stringify({ ...manifest, mode: 'LIVE', resources: liveResources,
+      allowance: { id: 'approved-run-1', maxPhysicalCalls: 7 } })))
+      .toThrow('INVALID_AI_QUALIFICATION_MANIFEST');
+  });
+
+  it('clamps the shared physical-call budget to the approved allowance', () => {
+    const live = { ...manifest, mode: 'LIVE', resources: liveResources, allowance: { id: 'approved-run-1', maxPhysicalCalls: 2 } };
+    expect(parseQualificationManifest(JSON.stringify(live)).allowance?.maxPhysicalCalls).toBe(2);
+    const config = resolveAiQualificationRuntime({ NODE_ENV: 'development', AI_QUALIFICATION_MODE: 'LIVE',
+      NEXEDU_AI_QUALIFICATION_MANIFEST_JSON: JSON.stringify(live) } as NodeJS.ProcessEnv);
+    expect(config?.budget.limits.maxPhysicalCalls).toBe(2);
+  });
+
+  it('fails closed when a manifest is present without the runtime mode', () => {
+    expect(() => resolveAiQualificationRuntime({ NODE_ENV: 'development',
+      NEXEDU_AI_QUALIFICATION_MANIFEST_JSON: JSON.stringify(manifest) } as NodeJS.ProcessEnv))
+      .toThrow('INVALID_AI_QUALIFICATION_RUNTIME');
+  });
+
+  it('requires the CLI mode to match the manifest and prevents accidental live starts', () => {
+    expect(resolveQualificationCommand(['--check'], manifest)).toEqual({ mode: 'CHECK' });
+    expect(() => resolveQualificationCommand(['--live'], manifest)).toThrow('AI_QUALIFICATION_MODE_MISMATCH');
+    expect(() => resolveQualificationCommand(['--check', '--live'], manifest)).toThrow('INVALID_AI_QUALIFICATION_COMMAND');
+    expect(() => resolveQualificationCommand([], manifest)).toThrow('INVALID_AI_QUALIFICATION_COMMAND');
+  });
+
+  it('accepts staged resource binding for live mode without predeclaring future admissions', () => {
+    const partial = { ...manifest, resources: { conversationId: manifest.runId, turnIds: [manifest.requestIds.companion[0]] } };
+    expect(parseQualificationManifest(JSON.stringify(partial)).resources?.turnIds).toHaveLength(1);
+    const live = { ...partial, mode: 'LIVE', allowance: { id: 'approved-run-1', maxPhysicalCalls: 2 } };
+    expect(parseQualificationManifest(JSON.stringify(live)).resources?.turnIds).toHaveLength(1);
+  });
+});
