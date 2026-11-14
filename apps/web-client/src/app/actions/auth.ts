@@ -195,7 +195,9 @@ export async function loginAction(data: LoginInput): Promise<AuthResponse> {
     const session = normalizeSessionMetadata(result.data?.session);
     if (!response.ok || !result.success || typeof accessToken !== 'string'
       || typeof refreshToken !== 'string' || !session) {
-      const fallback = 'Tài khoản hoặc mật khẩu không chính xác.';
+      const fallback = response.status >= 500
+        ? 'Không thể đăng nhập lúc này. Vui lòng thử lại.'
+        : 'Tài khoản hoặc mật khẩu không chính xác.';
       return {
         success: false,
         code: response.status,

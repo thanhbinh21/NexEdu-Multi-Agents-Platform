@@ -23,10 +23,12 @@ const providerOwners = [
   [/^(CLOUDINARY_URL|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|AWS_SESSION_TOKEN|S3_.*|MEDIA_DELIVERY_SECRET)$/, ['media']],
 ];
 const genericServiceCredentials = /^SERVICE_(AUTH|INTENT)_(KEYS|AUDIENCE)$/;
+const serviceClientCredentialOwners = new Set(['ai', 'learning', 'course']);
 
 export function ownerCommandEnvironment(owner, env = process.env) {
   return Object.fromEntries(Object.entries(env).filter(([key, value]) => {
     if (value === undefined) return false;
+    if (key === 'SERVICE_CLIENT_AUTH_KEYS' && !serviceClientCredentialOwners.has(owner)) return false;
     if (owner === 'ai' && /^(DATABASE_URL|DIRECT_URL)$/i.test(key)) return false;
     if (owner === 'ai' && key === 'DIRECT_URL_AI') return false;
     if (genericServiceCredentials.test(key)) return false;

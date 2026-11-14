@@ -74,6 +74,15 @@ describe('learning operator UI state', () => {
     expect(canResumeOperatorTask(unresolved)).toBe(false);
   });
 
+  it('keeps an UNKNOWN task in lookup-only recovery even without optional harness metadata', () => {
+    const unresolved = task({ status: 'UNKNOWN', outcome: undefined });
+    expect(isOperatorTaskActive(unresolved)).toBe(true);
+    expect(operatorTaskNeedsRecovery(unresolved)).toBe(true);
+    expect(operatorAutoPollDelay(unresolved, 0)).toBe(15_000);
+    expect(canResumeOperatorTask(unresolved)).toBe(false);
+    expect(canConfirmOperatorTask(unresolved, true)).toBe(false);
+  });
+
   it('uses the shared harness UNKNOWN state to preserve recovery before another task can start', () => {
     const unresolved = task({ status: 'FAILED', outcome: { reason: 'UNAVAILABLE' },
       harness: { version: 1, runId: task().taskId, phase: 'OPERATOR', state: 'UNKNOWN', availability: 'UNKNOWN',

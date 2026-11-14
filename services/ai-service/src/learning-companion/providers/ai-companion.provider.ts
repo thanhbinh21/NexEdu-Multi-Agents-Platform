@@ -99,8 +99,8 @@ export class AiCompanionProvider {
     }
   }
 
-  async generateCompanionAnswer(input: CompanionGenerationInput, signal: AbortSignal,
-    imagePart?: { mimeType: string; dataBase64: string }, context?: CompanionCapabilityContext): Promise<CompanionProviderResult> {
+  async buildCapabilityRequest(input: CompanionGenerationInput, signal: AbortSignal,
+    imagePart?: { mimeType: string; dataBase64: string }, context?: CompanionCapabilityContext) {
     const parsed = companionGenerationInputSchema.safeParse(input);
     if (!parsed.success || !context || imagePart
       || context.phase !== undefined && context.phase !== 'INITIAL' && context.phase !== 'INITIAL_ADVANCED'
@@ -165,6 +165,13 @@ export class AiCompanionProvider {
       options: { maxOutputTokens: Math.min(COMPANION_BOUNDS.answerTokens, profile.maxOutputTokens) },
       deadlineAt: new Date(Math.min(outerDeadline, now + AI_POLICY.geminiFunctionTimeoutMs)).toISOString(),
     });
+    return { request, profile, safeInput, routingRequirements };
+  }
+
+  async generateCompanionAnswer(input: CompanionGenerationInput, signal: AbortSignal,
+    imagePart?: { mimeType: string; dataBase64: string }, context?: CompanionCapabilityContext): Promise<CompanionProviderResult> {
+    if (!context) throw new OperatorProviderError('INPUT_TOO_LARGE', undefined, undefined, undefined, undefined, true);
+    const { request, profile, safeInput, routingRequirements } = await this.buildCapabilityRequest(input, signal, imagePart, context);
     let view: Awaited<ReturnType<AiCapabilityService['submitCapability']>>;
     try { view = await this.capabilities.submitCapability('ai-service', request, ['ai:companion:use'], signal); }
     catch (error) {
@@ -273,6 +280,17 @@ export class AiCompanionProvider {
       const hasGroundedBlock = Array.isArray(raw.blocks) && raw.blocks.some((block) => asRecord(block) && block.evidence === 'GROUNDED');
       const validPassageRefs = new Set(safeInput.passages.map((p) => p.refId));
       const canGround = hasGroundedBlock && safeInput.passages.length > 0;
+      const rawBlocks = Array.isArray(raw.blocks) ? raw.blocks.filter(asRecord) : [];
+      const rawGroundedBlocks = rawBlocks.filter((block): block is Record<string, unknown> => block.evidence === 'GROUNDED');
+      if (rawBlocks.some((block) => typeof block.text === 'string' && /"\}\],\s*groundingStatus\s*:\s*$/u.test(block.text))) {
+        throw new OperatorProviderError('PROVIDER_RESPONSE_INVALID', usage, undefined, undefined, undefined, false);
+      }
+      const claimsGrounding = raw.groundingStatus === 'GROUNDED' || rawGroundedBlocks.length > 0;
+      if (claimsGrounding && (raw.groundingStatus !== 'GROUNDED' || rawGroundedBlocks.length === 0 || !canGround
+        || rawGroundedBlocks.some((block) => !Array.isArray(block.citationRefs)
+          || !block.citationRefs.some((ref: unknown) => typeof ref === 'string' && validPassageRefs.has(ref))))) {
+        throw new OperatorProviderError('PROVIDER_RESPONSE_INVALID', usage, undefined, undefined, undefined, false);
+      }
       const groundingStatus: CompanionDraftAnswer['groundingStatus'] =
         raw.groundingStatus === 'SOURCE_UNAVAILABLE' && safeInput.retrievalReason === 'SOURCE_UNAVAILABLE'
           ? 'SOURCE_UNAVAILABLE'

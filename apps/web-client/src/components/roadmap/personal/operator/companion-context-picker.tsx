@@ -69,7 +69,7 @@ function formatOmittedFields(fields: string[]): string {
   return `Không đưa vào ngữ cảnh: ${localized.join(', ')}.`;
 }
 
-function formatContextScope(kind: string, scope: string): string {
+export function formatContextScope(kind: string, scope: string): string {
   if (kind === 'MY_ROADMAP') {
     const match = scope.match(/(\d+)\s+canonical/i);
     const count = match ? match[1] : '0';
@@ -78,7 +78,7 @@ function formatContextScope(kind: string, scope: string): string {
   if (scope.includes('Published NexEdu metadata')) {
     return 'Dữ liệu lộ trình chuẩn trên NexEdu.';
   }
-  return scope;
+  return 'Thông tin đã được kiểm tra.';
 }
 
 export function CompanionContextPicker({

@@ -31,6 +31,7 @@ import {
   getAuthSecurityHistoryAction,
   getAuthSessionsAction,
   logoutAction,
+  loginAction,
   registerAction,
   revokeAuthSessionAction,
   revokeAllAuthSessionsAction,
@@ -48,6 +49,14 @@ describe('logout recovery', () => {
     vi.clearAllMocks();
     callApiMock.mockReset();
     session.values.clear();
+  });
+
+  it('reports an unavailable sign-in without blaming credentials or exposing backend diagnostics', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ success: false, code: 500,
+      message: 'Prisma private-database-detail', data: null }, { status: 500 })));
+    const result = await loginAction({ email: 'learner@example.test', password: 'test-password', rememberMe: false });
+    expect(result).toEqual({ success: false, code: 500, message: 'Không thể đăng nhập lúc này. Vui lòng thử lại.' });
+    expect(session.set).not.toHaveBeenCalled();
   });
 
   it('clears the browser session when the Auth owner cannot be reached', async () => {

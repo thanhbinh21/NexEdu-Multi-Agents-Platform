@@ -1,17 +1,21 @@
 import { serviceBodyHash } from '@lms/nestjs-common';
-import { AI_BACKGROUND_MAX_ENVELOPE_BYTES, parseAiBackgroundJobEnvelope, type AiBackgroundJob, type AiBackgroundJobEnvelope } from '@lms/types';
+import { AI_BACKGROUND_MAX_ENVELOPE_BYTES, aiBackgroundJobSchema, parseAiBackgroundJobEnvelope,
+  type AiBackgroundJob, type AiBackgroundJobEnvelope } from '@lms/types';
 import { createAiBackgroundConsumer } from '@lms/kafka-client';
 import type { OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import type { Prisma } from '../../generated/prisma/index.js';
 import type { PrismaService } from '../../infrastructure/prisma/prisma.service.js';
 import { CompanionService, type CompanionLease } from '../../learning-companion/companion.service.js';
-import { operatorAdmissionLock, OperatorTaskService, type OperatorLease } from '../operator-task.service.js';
+import { lockCompanionTurn, lockOperatorTask, maskOperatorGoal, operatorAdmissionLock, OperatorTaskService, type OperatorLease } from '../operator-task.service.js';
 import { OperatorRunnerService } from '../operator-runner.service.js';
 import { RedisBackgroundWorkerPermitStore, type BackgroundWorkerPermit } from './background-worker-permit.store.js';
 import { backgroundJobRefsMatch, lockBackgroundJob } from './background-job-claim.js';
 import type { BackgroundJobRecoveryService } from './background-job-recovery.service.js';
 import { canConsumeAiJobs, resolveAiProcessRole, type AiProcessRole } from '../../process-role.js';
+import { AI_QUALIFICATION_RUNTIME, type AiQualificationRuntimeConfig } from '../../qualification/qualification-runtime.js';
 import { AI_BACKGROUND_TOPICS } from './background-job-outbox.js';
+import { deriveCompanionCapabilityRequestId, deriveCompanionReadRequestId } from '../../learning-companion/providers/ai-companion.provider.js';
+import { deriveOperatorCapabilityRequestId } from '../providers/ai-decision.provider.js';
 
 type WorkerSource = { topic: string; partition: number; offset: string; heartbeat?: () => Promise<void>; traceId?: string };
 const EXECUTION_RETRY_MS = 30_000;
@@ -22,12 +26,18 @@ const activeOperatorStatuses = ['RUNNING', 'APPLY_QUEUED', 'VERIFYING'];
 export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy {
   private consumer?: Awaited<ReturnType<typeof createAiBackgroundConsumer>>;
   private stopping = false;
+  private qualificationRunStarted = false;
+  private qualificationRunStopped = false;
+  private qualificationOperatorProgress?: { taskId: string; decisions: number; revision: number; leaseToken: number; status: string; replyIndex: number; operationId?: string };
+  private qualificationPreparedOperation?: { id: string; taskId: string; commandId: string; proposalRevision: number; recipeHash: string; effectiveHash: string };
+  private qualificationApplyStarted = false;
   constructor(private readonly prisma: PrismaService, private readonly tasks: OperatorTaskService,
     private readonly companion: CompanionService, private readonly operatorRunner: OperatorRunnerService,
     private readonly permits = new RedisBackgroundWorkerPermitStore(),
     private readonly recovery?: Pick<BackgroundJobRecoveryService, 'afterRun'>,
     private readonly role: AiProcessRole = resolveAiProcessRole(),
-    private readonly consumerFactory: typeof createAiBackgroundConsumer = createAiBackgroundConsumer) {}
+    private readonly consumerFactory: typeof createAiBackgroundConsumer = createAiBackgroundConsumer,
+    private readonly qualificationRuntime?: AiQualificationRuntimeConfig) {}
 
   async onModuleInit(): Promise<void> {
     if (!canConsumeAiJobs(this.role)) return;
@@ -96,15 +106,375 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
     if (!['PENDING', 'DELIVERED', 'RETRY_WAIT', 'CLAIMED'].includes(row.deliveryState ?? '')) {
       return this.quarantine(encoded, source, 'BACKGROUND_STATE_INVALID', envelope.trace_id);
     }
+    return this.executeCurrentJob(job, row, source.heartbeat);
+  }
+
+  /** Internal staged runner entry. It takes only a persisted job ref, never Kafka metadata. */
+  async executeExactQualificationJob(job: AiBackgroundJob, parentSignal?: AbortSignal): Promise<'ACK'> {
+    const runtime = this.qualificationRuntime;
+    if (!runtime || runtime.mode !== 'LIVE') throw new Error('AI_QUALIFICATION_LIVE_REQUIRED');
+    const manifest = runtime.manifest;
+    parentSignal?.throwIfAborted();
+    if (this.qualificationRunStopped) throw new Error('QUALIFICATION_RUN_STOPPED');
+    if (job.kind !== 'RUN_OPERATOR' && job.kind !== 'RUN_COMPANION'
+      || manifest.scope === 'OPERATOR_ONLY' && job.kind !== 'RUN_OPERATOR') {
+      throw new Error('QUALIFICATION_JOB_SCOPE_DENIED');
+    }
+    const row = await this.prisma.aiAgentJobOutbox.findUnique({ where: { id: job.jobId } });
+    if (!row || !backgroundJobRefsMatch(row, job) || row.deliveryRevision !== job.deliveryRevision
+      || !['PENDING', 'DELIVERED'].includes(row.deliveryState ?? '') || row.executionAttempts !== 0 || row.retryCount !== 0) {
+      throw new Error('QUALIFICATION_JOB_NOT_FRESH');
+    }
+    if (!this.qualificationRunStarted) await this.assertFreshQualificationRun(manifest);
+    parentSignal?.throwIfAborted();
+    const authority = await this.prisma.aiRuntimeAuthority.findUnique({ where: { id: 'ai' }, select: { generation: true, state: true } });
+    if (job.kind === 'RUN_OPERATOR') {
+      const task = await this.prisma.learningOperatorTask.findUnique({ where: { id: job.targetId }, select: {
+        id: true, ownerId: true, requestId: true, kind: true, currentOperationId: true, status: true,
+        backgroundRevision: true, writerGeneration: true, decisionCount: true, toolCount: true, leaseToken: true, checkpoint: true,
+      } });
+      const attempts = task ? await this.prisma.learningOperatorUsageAttempt.count({ where: { taskId: job.targetId } }) : -1;
+      const checkpoint = task?.checkpoint && typeof task.checkpoint === 'object' && !Array.isArray(task.checkpoint)
+        ? task.checkpoint as Record<string, unknown> : undefined;
+      const previous = manifest.operatorDialogue ? this.qualificationOperatorProgress : undefined;
+      const prepared = this.qualificationPreparedOperation;
+      const invalidatedOperation = manifest.operatorDialogue?.changedGoal && previous?.status === 'WAITING_CONFIRMATION' && previous.operationId
+        ? await this.prisma.learningOperatorOperation.findUnique({ where: { id: previous.operationId } }) : undefined;
+      const operation = manifest.ownerApply && task?.currentOperationId
+        ? await this.prisma.learningOperatorOperation.findUnique({ where: { id: task.currentOperationId } }) : undefined;
+      const applying = Boolean(manifest.ownerApply && !this.qualificationApplyStarted && prepared && operation && previous && task
+        && previous.status === 'WAITING_CONFIRMATION' && previous.taskId === task.id
+        && task.status === 'APPLY_QUEUED' && task.currentOperationId === prepared.id
+        && operation.status === 'CONFIRMED' && operation.taskId === task.id
+        && operation.id === prepared.id && operation.commandId === prepared.commandId
+        && operation.proposalRevision === prepared.proposalRevision && operation.recipeHash === prepared.recipeHash && operation.effectiveHash === prepared.effectiveHash
+        && task.decisionCount === previous.decisions && task.backgroundRevision === previous.revision + 1
+        && task.leaseToken > previous.leaseToken && attempts === task.decisionCount
+        && checkpoint?.pendingOwnerPrepare === undefined && typeof checkpoint?.pendingAiRequestId !== 'string'
+        && await this.qualificationRequestsSettled(Array.from({ length: task.decisionCount }, (_, index) => deriveOperatorCapabilityRequestId(task.id, index + 1))));
+      const continued = previous && task && previous.taskId === task.id && previous.status === 'WAITING_INPUT'
+        && row.causationId === manifest.operatorDialogue?.replies[previous.replyIndex]?.requestId
+        && task.decisionCount === previous.decisions && task.backgroundRevision === previous.revision + 1
+        && task.leaseToken > previous.leaseToken && task.decisionCount < manifest.limits.maxOperatorCalls
+        && task.toolCount < manifest.limits.maxOperatorTools && attempts === task.decisionCount
+        && await this.qualificationRequestsSettled(Array.from({ length: task.decisionCount }, (_, index) => deriveOperatorCapabilityRequestId(task.id, index + 1)));
+      const changedGoalContinued = previous && task && previous.taskId === task.id && previous.status === 'WAITING_CONFIRMATION'
+        && Boolean(previous.operationId && invalidatedOperation?.id === previous.operationId && invalidatedOperation.taskId === task.id
+          && invalidatedOperation.status === 'REJECTED')
+        && row.causationId === manifest.operatorDialogue?.changedGoal?.requestId && task.currentOperationId === null
+        && task.decisionCount === previous.decisions && task.backgroundRevision === previous.revision + 1
+        && task.leaseToken > previous.leaseToken && task.decisionCount < manifest.limits.maxOperatorCalls
+        && task.toolCount < manifest.limits.maxOperatorTools && attempts === task.decisionCount
+        && await this.qualificationRequestsSettled(Array.from({ length: task.decisionCount }, (_, index) => deriveOperatorCapabilityRequestId(task.id, index + 1)));
+      if (!task || manifest.resources?.taskId && manifest.resources.taskId !== task.id
+        || task.ownerId !== manifest.actorId || task.requestId !== manifest.requestIds.operator
+        || task.kind !== 'GOAL_TO_SKILLS' || !applying && (task.currentOperationId !== null
+        || task.status !== 'QUEUED' || (previous ? !continued && !changedGoalContinued : task.decisionCount !== 0 || task.leaseToken !== 0 || attempts !== 0))
+        || typeof checkpoint?.pendingAiRequestId === 'string'
+        || task.backgroundRevision !== job.targetRevision || task.writerGeneration !== job.writerGeneration
+        || authority?.state !== 'ACTIVE' || authority.generation !== job.writerGeneration) {
+        throw new Error('QUALIFICATION_JOB_SCOPE_DENIED');
+      }
+      if (applying) this.qualificationApplyStarted = true;
+      else await this.assertNoPriorProviderRequest(deriveOperatorCapabilityRequestId(task.id, task.decisionCount + 1));
+    } else {
+      const turn = await this.prisma.learningCompanionTurn.findUnique({ where: { id: job.targetId }, include: { conversation: true } });
+      const turnIndex = manifest.requestIds.companion.indexOf(turn?.requestId ?? '');
+      const turnIdBound = manifest.resources?.turnIds?.[turnIndex];
+      const input = turn?.input && typeof turn.input === 'object' && !Array.isArray(turn.input)
+        ? turn.input as Record<string, unknown> : undefined;
+      const admitted = manifest.admissions?.companion?.[turnIndex];
+      const inputBound = admitted && input && typeof input.text === 'string' && input.text === maskOperatorGoal(admitted.text)
+        && serviceBodyHash(input.contextRefs) === serviceBodyHash(admitted.contextRefs)
+        && serviceBodyHash(input.contextSnapshot) === serviceBodyHash(admitted.contextSnapshot)
+        && input.imageRefs === undefined && input.mode !== 'PRACTICE'
+        && Object.keys(input).every(key => ['text', 'traceId', 'contextRefs', 'contextSnapshot'].includes(key));
+      if (!turn || !manifest.requestIds.companion.includes(turn.requestId)
+        || turnIdBound && turnIdBound !== turn.id
+        || turn.ownerId !== manifest.actorId || turn.status !== 'QUEUED' || turn.dispatchState !== 'NOT_SENT'
+        || turn.leaseToken !== 0 || turn.usageJournal !== null
+        || turn.sequence !== turnIndex + 1 || !inputBound
+        || turn.backgroundRevision !== job.targetRevision || turn.writerGeneration !== job.writerGeneration
+        || turn.conversation.ownerId !== manifest.actorId || turn.conversation.requestId !== manifest.requestIds.conversationCreate
+        || manifest.resources?.conversationId && manifest.resources.conversationId !== turn.conversationId
+        || authority?.state !== 'ACTIVE' || authority.generation !== job.writerGeneration) {
+        throw new Error('QUALIFICATION_JOB_SCOPE_DENIED');
+      }
+      if (turnIndex === 1) {
+        const firstTurn = await this.prisma.learningCompanionTurn.findFirst({ where: { ownerId: manifest.actorId,
+          conversationId: turn.conversationId, sequence: 1 }, select: { requestId: true, status: true } });
+        if (!firstTurn || firstTurn.requestId !== manifest.requestIds.companion[0] || firstTurn.status !== 'COMPLETED') {
+          throw new Error('QUALIFICATION_STAGE_ORDER_INVALID');
+        }
+      }
+      const requestId = deriveCompanionCapabilityRequestId(turn.ownerId, turn.id);
+      await this.assertNoPriorProviderRequest(requestId);
+    }
+    this.qualificationRunStarted = true;
+    try {
+      const result = await this.executeCurrentJob(job, row, undefined, true, parentSignal);
+      if (job.kind === 'RUN_OPERATOR' && manifest.operatorDialogue) {
+        const task = await this.prisma.learningOperatorTask.findUnique({ where: { id: job.targetId } });
+        if (!task) throw new Error('QUALIFICATION_RESOURCE_NOT_FOUND');
+        let proposalOperationId: string | undefined;
+        if (manifest.operatorDialogue.changedGoal && task.status === 'WAITING_CONFIRMATION') {
+          const operation = task.currentOperationId ? await this.prisma.learningOperatorOperation.findUnique({ where: { id: task.currentOperationId } }) : null;
+          if (!operation || operation.taskId !== task.id || operation.status !== 'DRAFT') throw new Error('QUALIFICATION_PROPOSAL_NOT_BOUND');
+          proposalOperationId = operation.id;
+        }
+        if (manifest.ownerApply && task.status === 'WAITING_CONFIRMATION') {
+          const operation = task.currentOperationId ? await this.prisma.learningOperatorOperation.findUnique({ where: { id: task.currentOperationId } }) : null;
+          if (!operation || operation.taskId !== task.id || operation.status !== 'DRAFT') throw new Error('QUALIFICATION_PROPOSAL_NOT_BOUND');
+          this.qualificationPreparedOperation = { id: operation.id, taskId: task.id, commandId: operation.commandId,
+            proposalRevision: operation.proposalRevision, recipeHash: operation.recipeHash, effectiveHash: operation.effectiveHash };
+        }
+        this.qualificationOperatorProgress = { taskId: task.id, decisions: task.decisionCount, revision: task.backgroundRevision,
+          leaseToken: task.leaseToken, status: task.status, replyIndex: this.qualificationOperatorProgress ? this.qualificationOperatorProgress.replyIndex + 1 : 0,
+          ...(proposalOperationId ? { operationId: proposalOperationId } : {}) };
+      }
+      return result;
+    }
+    catch (error) { this.qualificationRunStopped = true; throw error; }
+  }
+
+  private async assertFreshQualificationRun(manifest: AiQualificationRuntimeConfig['manifest']): Promise<void> {
+    const [turns, task] = await Promise.all([
+      manifest.scope === 'OPERATOR_ONLY' ? Promise.resolve([]) : this.prisma.learningCompanionTurn.findMany({ where: { ownerId: manifest.actorId, requestId: { in: [...manifest.requestIds.companion] } },
+        select: { id: true, ownerId: true, requestId: true } }),
+      this.prisma.learningOperatorTask.findFirst({ where: { ownerId: manifest.actorId, requestId: manifest.requestIds.operator },
+        select: { id: true, ownerId: true, requestId: true, checkpoint: true } }),
+    ]);
+    const requestIds = [
+      ...turns.map((turn) => deriveCompanionCapabilityRequestId(turn.ownerId, turn.id)),
+      ...(task ? [deriveOperatorCapabilityRequestId(task.id, 1)] : []),
+      ...(task?.checkpoint && typeof task.checkpoint === 'object' && !Array.isArray(task.checkpoint)
+        && typeof (task.checkpoint as Record<string, unknown>).pendingAiRequestId === 'string'
+        ? [(task.checkpoint as Record<string, unknown>).pendingAiRequestId as string] : []),
+    ];
+    if (requestIds.length) {
+      const prior = await this.prisma.aiProviderRequest.findFirst({ where: { requestId: { in: requestIds } }, select: { id: true } });
+      if (prior) throw new Error('QUALIFICATION_RUN_ALREADY_ATTEMPTED');
+    }
+  }
+
+  private async assertNoPriorProviderRequest(requestId: string): Promise<void> {
+    const prior = await this.prisma.aiProviderRequest.findFirst({ where: { requestId }, select: { id: true } });
+    if (prior) throw new Error('QUALIFICATION_RUN_ALREADY_ATTEMPTED');
+  }
+
+  async stopQualificationRun(): Promise<{ stopped: number }> {
+    const manifest = this.qualificationRuntime?.mode === 'LIVE' ? this.qualificationRuntime.manifest : undefined;
+    if (!manifest) throw new Error('AI_QUALIFICATION_LIVE_REQUIRED');
+    this.qualificationRunStopped = true;
+    let stopped = 0;
+    const turns = manifest.scope === 'OPERATOR_ONLY' ? [] : await this.prisma.learningCompanionTurn.findMany({ where: { ownerId: manifest.actorId,
+      requestId: { in: [...manifest.requestIds.companion] } }, select: { id: true, backgroundRevision: true } });
+    for (const turn of turns) {
+      const job = await this.persistedQualificationJob('RUN_COMPANION', turn.id, turn.backgroundRevision);
+      if (job && await this.terminalizeExactQualificationJob(job)) stopped++;
+    }
+    const task = await this.prisma.learningOperatorTask.findFirst({ where: { ownerId: manifest.actorId,
+      requestId: manifest.requestIds.operator }, select: { id: true, backgroundRevision: true } });
+    if (task) {
+      const job = await this.persistedQualificationJob('RUN_OPERATOR', task.id, task.backgroundRevision);
+      if (job && await this.terminalizeExactQualificationJob(job)) stopped++;
+    }
+    return { stopped };
+  }
+
+  private async persistedQualificationJob(kind: AiBackgroundJob['kind'], targetId: string, revision: number): Promise<AiBackgroundJob | undefined> {
+    const row = await this.prisma.aiAgentJobOutbox.findUnique({ where: { dedupeKey: `v2:${kind}:${targetId}:${revision}` } });
+    if (!row) return undefined;
+    const parsed = aiBackgroundJobSchema.safeParse(row.job);
+    return parsed.success && parsed.data.jobId === row.id && parsed.data.kind === kind
+      && parsed.data.targetId === targetId && parsed.data.targetRevision === revision ? parsed.data : undefined;
+  }
+
+  private async terminalizeExactQualificationJob(job: AiBackgroundJob, lease?: OperatorLease | CompanionLease): Promise<boolean> {
+    const runtime = this.qualificationRuntime;
+    if (!runtime || runtime.mode !== 'LIVE') return false;
+    const manifest = runtime.manifest;
+    if (manifest.scope === 'OPERATOR_ONLY' && job.kind !== 'RUN_OPERATOR') return false;
+    return this.prisma.$transaction(async tx => {
+      await operatorAdmissionLock(tx);
+      const authority = await tx.aiRuntimeAuthority.findUnique({ where: { id: 'ai' }, select: { state: true, generation: true } });
+      if (authority?.state !== 'ACTIVE' || authority.generation !== job.writerGeneration) return false;
+      const states = lease ? ['CLAIMED'] : ['PENDING', 'DELIVERED'];
+      let providerRequestIds: string[];
+      let updateTarget: () => Promise<boolean>;
+      if (job.kind === 'RUN_OPERATOR') {
+        const task = await lockOperatorTask(tx, job.targetId);
+        if (task.ownerId !== manifest.actorId || task.requestId !== manifest.requestIds.operator || task.kind !== 'GOAL_TO_SKILLS'
+          || manifest.resources?.taskId && manifest.resources.taskId !== task.id
+          || task.backgroundRevision !== job.targetRevision || task.writerGeneration !== job.writerGeneration || task.profileVersion !== job.profileVersion
+          || task.currentOperationId !== null) return false;
+        const checkpoint = task.checkpoint && typeof task.checkpoint === 'object' && !Array.isArray(task.checkpoint)
+          ? task.checkpoint as Record<string, unknown> : undefined;
+        const pendingRequestId = checkpoint?.pendingAiRequestId;
+        const dialogue = Boolean(manifest.operatorDialogue);
+        const priorDecisions = dialogue ? task.decisionCount - (typeof pendingRequestId === 'string' ? 1 : 0) : 0;
+        if (dialogue && (priorDecisions < 0 || task.decisionCount > manifest.limits.maxOperatorCalls
+          || checkpoint?.pendingOwnerPrepare !== undefined
+          || !await this.qualificationRequestsSettled(Array.from({ length: priorDecisions }, (_, index) => deriveOperatorCapabilityRequestId(task.id, index + 1)), tx))) return false;
+        const requestId = deriveOperatorCapabilityRequestId(task.id, priorDecisions + 1);
+        if (dialogue && typeof pendingRequestId === 'string' && pendingRequestId !== requestId) return false;
+        const progress = this.qualificationOperatorProgress;
+        const resumedQueue = dialogue && progress?.taskId === task.id && progress.status === 'WAITING_INPUT'
+          && task.backgroundRevision === progress.revision + 1 && task.leaseToken > progress.leaseToken;
+        const activeClaim = lease && task.status === 'RUNNING' && task.leaseToken === lease.leaseToken
+          && task.workerSlot === lease.workerSlot;
+        const terminalNotSent = lease && task.status === 'PARTIAL'
+          && ['CAPACITY_UNAVAILABLE', 'QUOTA_EXCEEDED', 'PROVIDER_RATE_LIMITED', 'UNAVAILABLE'].includes(
+            String((task.outcome as Record<string, unknown> | null)?.reason))
+          && task.leaseToken !== lease.leaseToken && task.workerSlot === null
+          && (pendingRequestId === undefined || pendingRequestId === requestId);
+        if (lease ? !activeClaim && !terminalNotSent
+          : task.status !== 'QUEUED' || (!resumedQueue && task.leaseToken !== 0) || task.workerSlot !== null) return false;
+        const usageCount = await tx.learningOperatorUsageAttempt.count({ where: { taskId: task.id } });
+        if (dialogue ? usageCount < priorDecisions || usageCount > priorDecisions + 1
+          : activeClaim && (typeof pendingRequestId === 'string' || usageCount !== 0) || terminalNotSent && usageCount > 1) return false;
+        providerRequestIds = [...new Set([requestId, ...(typeof pendingRequestId === 'string' ? [pendingRequestId] : [])])];
+        updateTarget = terminalNotSent ? async () => true : async () => (await tx.learningOperatorTask.updateMany({
+          where: { id: task.id, ownerId: manifest.actorId, writerGeneration: job.writerGeneration,
+            backgroundRevision: job.targetRevision,
+            ...(lease ? { status: 'RUNNING', leaseToken: lease.leaseToken, workerSlot: lease.workerSlot }
+              : { status: 'QUEUED', leaseToken: task.leaseToken, workerSlot: null }) }, data: {
+            status: 'CANCELLED', taskRevision: { increment: 1 }, leaseToken: { increment: 1 }, workerSlot: null,
+            leaseUntil: null, segmentStartedAt: null, heartbeatAt: null,
+          } })).count === 1;
+      } else {
+        const turn = await lockCompanionTurn(tx, job.targetId);
+        const conversation = await tx.learningCompanionConversation.findUnique({ where: { id: turn.conversationId } });
+        const index = manifest.requestIds.companion.indexOf(turn?.requestId ?? '');
+        const expectedTurnId = manifest.resources?.turnIds?.[index];
+        if (!turn || !manifest.requestIds.companion.includes(turn.requestId) || expectedTurnId && expectedTurnId !== turn.id
+          || turn.ownerId !== manifest.actorId || !conversation || conversation.ownerId !== manifest.actorId
+          || conversation.requestId !== manifest.requestIds.conversationCreate
+          || manifest.resources?.conversationId && manifest.resources.conversationId !== turn.conversationId
+          || turn.backgroundRevision !== job.targetRevision || turn.writerGeneration !== job.writerGeneration
+          || conversation.profileVersion !== job.profileVersion) return false;
+        const activeClaim = lease && turn.status === 'RUNNING' && turn.leaseToken === lease.leaseToken
+          && turn.workerSlot === lease.workerSlot && turn.dispatchState === 'NOT_SENT' && turn.usageJournal === null;
+        const terminalNotSent = lease && turn.status === 'FAILED' && turn.dispatchState === 'NOT_SENT'
+          && turn.leaseToken !== lease.leaseToken && turn.workerSlot === null;
+        if (lease ? !activeClaim && !terminalNotSent : turn.status !== 'QUEUED' || turn.leaseToken !== 0
+          || turn.workerSlot !== null || turn.dispatchState !== 'NOT_SENT' || turn.usageJournal !== null) return false;
+        providerRequestIds = [deriveCompanionCapabilityRequestId(turn.ownerId, turn.id)];
+        updateTarget = terminalNotSent ? async () => true : async () => (await tx.learningCompanionTurn.updateMany({
+          where: { id: turn.id, ownerId: manifest.actorId, writerGeneration: job.writerGeneration,
+            backgroundRevision: job.targetRevision,
+            ...(lease ? { status: 'RUNNING', leaseToken: lease.leaseToken, workerSlot: lease.workerSlot }
+              : { status: 'QUEUED', leaseToken: 0, workerSlot: null }) }, data: {
+            status: 'CANCELLED', dispatchState: 'NOT_SENT', revision: { increment: 1 }, leaseToken: { increment: 1 },
+            workerSlot: null, leaseUntil: null, heartbeatAt: null,
+          } })).count === 1;
+      }
+      const outbox = await lockBackgroundJob(tx, job);
+      if (!outbox || !states.includes(outbox.deliveryState ?? '') || outbox.retryCount !== 0
+        || (lease ? outbox.boundLeaseToken !== lease.leaseToken || outbox.boundWriterGeneration !== lease.writerGeneration
+          || outbox.executionAttempts > 1 : outbox.executionAttempts !== 0)) return false;
+      const pending = await tx.aiProviderRequest.findMany({ where: { callerService: 'ai-service', requestId: { in: providerRequestIds } },
+        select: { status: true, attempts: { select: { dispatchState: true } } } });
+      if (pending.some(request => !['ADMITTED', 'FAILED'].includes(request.status)
+        || request.attempts.some(attempt => attempt.dispatchState !== 'NOT_SENT'))) return false;
+      if (!await updateTarget()) return false;
+      await tx.aiAgentJobOutbox.update({ where: { id: outbox.id }, data: { deliveryState: 'COMPLETE',
+        boundLeaseToken: null, boundWriterGeneration: null, lastErrorCode: 'QUALIFICATION_STOPPED' } });
+      return true;
+    }, { timeout: 15_000 });
+  }
+
+  private async cancelExactQualificationClaim(job: AiBackgroundJob, lease: OperatorLease | CompanionLease): Promise<boolean> {
+    return this.terminalizeExactQualificationJob(job, lease);
+  }
+
+  private async qualificationResultSettled(job: AiBackgroundJob,
+    manifest: AiQualificationRuntimeConfig['manifest']): Promise<boolean> {
+    let requestIds: string[];
+    if (job.kind === 'RUN_OPERATOR') {
+      const task = await this.prisma.learningOperatorTask.findUnique({ where: { id: job.targetId }, select: {
+        ownerId: true, kind: true, status: true, decisionCount: true, toolCount: true, activeUsedMs: true,
+        outcome: true, checkpoint: true, currentOperationId: true,
+      } });
+      const outcome = task?.outcome && typeof task.outcome === 'object' && !Array.isArray(task.outcome)
+        ? task.outcome as Record<string, unknown> : undefined;
+      const checkpoint = task?.checkpoint && typeof task.checkpoint === 'object' && !Array.isArray(task.checkpoint)
+        ? task.checkpoint as Record<string, unknown> : undefined;
+      const applied = manifest.ownerApply && this.qualificationApplyStarted && task?.status === 'COMPLETED'
+        && task.currentOperationId === this.qualificationPreparedOperation?.id
+        && task.decisionCount === this.qualificationOperatorProgress?.decisions;
+      if (applied) {
+        const operation = await this.prisma.learningOperatorOperation.findUnique({ where: { id: task.currentOperationId! } });
+        if (!operation || operation.status !== 'COMMITTED' || !operation.receiptKey) return false;
+      }
+      const localLimitPartial = task?.status === 'PARTIAL' && task.decisionCount === 1
+        && ['QUOTA_EXCEEDED', 'PROVIDER_RATE_LIMITED'].includes(String(outcome?.reason))
+        && task.toolCount < manifest.limits.maxOperatorTools && task.activeUsedMs < this.tasks.policy.maxActiveMs
+        && task.currentOperationId === null && typeof checkpoint?.pendingAiRequestId !== 'string';
+      if (!task || task.ownerId !== manifest.actorId || task.kind !== 'GOAL_TO_SKILLS'
+        || (manifest.operatorDialogue ? task.decisionCount < 1 || task.decisionCount > manifest.limits.maxOperatorCalls
+          || !['WAITING_INPUT', 'WAITING_CONFIRMATION'].includes(task.status) && !applied : task.decisionCount !== 1)
+        || task.toolCount > manifest.limits.maxOperatorTools
+        || !['COMPLETED', 'WAITING_INPUT', 'WAITING_CONFIRMATION'].includes(task.status) && !localLimitPartial) return false;
+      requestIds = Array.from({ length: task.decisionCount }, (_, index) => deriveOperatorCapabilityRequestId(job.targetId, index + 1));
+    } else {
+      const turn = await this.prisma.learningCompanionTurn.findUnique({ where: { id: job.targetId }, include: { conversation: true } });
+      if (!turn || turn.ownerId !== manifest.actorId || turn.conversation.ownerId !== manifest.actorId
+        || turn.status !== 'COMPLETED' || turn.dispatchState !== 'SENT') return false;
+      const journal = turn.usageJournal && typeof turn.usageJournal === 'object' && !Array.isArray(turn.usageJournal)
+        ? turn.usageJournal as Record<string, unknown> : undefined;
+      if (!journal) return false;
+      if (journal.version === 2 && Array.isArray(journal.requests)) {
+        const phases = ['DECIDE', 'REFINE', 'SYNTHESIZE', 'INITIAL_ADVANCED'] as const;
+        const requests = journal.requests as Record<string, unknown>[];
+        requestIds = [];
+        for (const request of requests) {
+          if (!request || typeof request !== 'object' || !phases.includes(request.phase as typeof phases[number])
+            || request.dispatchCertainty !== 'SENT') return false;
+          const requestId = deriveCompanionReadRequestId(turn.ownerId, turn.id, request.phase as typeof phases[number]);
+          if (request.requestId !== requestId || requestIds.includes(requestId)) return false;
+          requestIds.push(requestId);
+        }
+        if (!requestIds.length) return false;
+      } else {
+        const legacyRequestId = deriveCompanionCapabilityRequestId(turn.ownerId, turn.id);
+        if (journal.phase !== 'SENT' || journal.requestId !== legacyRequestId) return false;
+        requestIds = [legacyRequestId];
+      }
+    }
+    return this.qualificationRequestsSettled(requestIds);
+  }
+
+  private async qualificationRequestsSettled(requestIds: string[], store: Pick<PrismaService, 'aiProviderRequest'> = this.prisma): Promise<boolean> {
+    for (const requestId of requestIds) {
+    const request = await store.aiProviderRequest.findFirst({ where: { callerService: 'ai-service', requestId },
+      select: { status: true, attempts: { select: { phase: true, dispatchState: true, settledAt: true } } } });
+    if (!(request?.status === 'SETTLED' && request.attempts.length >= 2
+      && request.attempts.every((attempt) => attempt.dispatchState === 'SETTLED' && attempt.settledAt !== null)
+      && request.attempts.some((attempt) => attempt.phase === 'COUNT_TOKENS')
+      && request.attempts.some((attempt) => attempt.phase === 'GENERATE'))) return false;
+    }
+    return true;
+  }
+
+  private async executeCurrentJob(job: AiBackgroundJob,
+    row: { deliveryRevision: number; deliveryState: string | null; nextAttemptAt: Date }, heartbeat?: WorkerSource['heartbeat'],
+    qualification = false, parentSignal?: AbortSignal): Promise<'ACK'> {
     if (row.deliveryState === 'CLAIMED' && await this.hasLiveBinding(job)) return 'ACK';
     if (row.deliveryState === 'RETRY_WAIT' && row.nextAttemptAt > new Date()) return 'ACK';
+    parentSignal?.throwIfAborted();
 
     const lease = job.kind === 'RUN_OPERATOR' ? await this.tasks.claim(job.targetId, job)
       : await this.companion.claim(job.targetId, job);
     if (!lease) {
+      if (qualification) throw new Error('QUALIFICATION_CLAIM_NOT_AVAILABLE');
       if (await this.hasLiveBinding(job)) return 'ACK';
       if (!await this.deferUnclaimed(job, 'CLAIM_NOT_AVAILABLE')) throw new Error('BACKGROUND_DEFER_NOT_DURABLE');
       return 'ACK';
+    }
+    if (qualification && parentSignal?.aborted) {
+      if (await this.cancelExactQualificationClaim(job, lease)) throw new Error('QUALIFICATION_ABORTED');
+      throw new Error('QUALIFICATION_ABORT_UNCERTAIN');
     }
     const permit: BackgroundWorkerPermit = { ownerId: lease.ownerId, targetId: job.targetId,
       leaseToken: lease.leaseToken, writerGeneration: lease.writerGeneration };
@@ -114,12 +484,25 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
     try { reserved = await this.permits.reserve(permit, maxSlots, leaseMs); }
     catch {
       await this.permits.release(permit).catch(() => undefined);
+      if (qualification) {
+        const stopped = await this.cancelExactQualificationClaim(job, lease);
+        throw new Error(stopped ? 'QUALIFICATION_PERMIT_UNAVAILABLE' : 'QUALIFICATION_PERMIT_UNCERTAIN');
+      }
       if (!await this.deferClaim(job, lease, 'WORKER_PERMIT_UNAVAILABLE')) throw new Error('BACKGROUND_DEFER_NOT_DURABLE');
       return 'ACK';
     }
     if (!reserved) {
+      if (qualification) {
+        const stopped = await this.cancelExactQualificationClaim(job, lease);
+        throw new Error(stopped ? 'QUALIFICATION_CAPACITY_BUSY' : 'QUALIFICATION_CAPACITY_UNCERTAIN');
+      }
       if (!await this.deferClaim(job, lease, 'WORKER_CAPACITY_BUSY')) throw new Error('BACKGROUND_DEFER_NOT_DURABLE');
       return 'ACK';
+    }
+    if (qualification && parentSignal?.aborted) {
+      await this.permits.release(permit).catch(() => undefined);
+      if (await this.cancelExactQualificationClaim(job, lease)) throw new Error('QUALIFICATION_ABORTED');
+      throw new Error('QUALIFICATION_ABORT_UNCERTAIN');
     }
 
     let started: { started: boolean; exhausted?: boolean; activeDeadlineAt?: Date };
@@ -129,26 +512,54 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
         : await this.companion.startBackgroundExecution(lease as CompanionLease, job);
     } catch (error) {
       await this.permits.release(permit).catch(() => undefined);
+      if (qualification) {
+        const stopped = await this.cancelExactQualificationClaim(job, lease);
+        throw new Error(stopped ? 'QUALIFICATION_START_FAILED' : 'QUALIFICATION_START_UNCERTAIN');
+      }
       throw error;
     }
     if (!started.started) {
       await this.permits.release(permit).catch(() => undefined);
+      if (qualification) {
+        const stopped = await this.cancelExactQualificationClaim(job, lease);
+        throw new Error(stopped ? 'QUALIFICATION_CLAIM_NOT_CURRENT' : 'QUALIFICATION_CLAIM_UNCERTAIN');
+      }
       if (started.exhausted || await this.hasLiveBinding(job)) return 'ACK';
       if (!await this.deferUnclaimed(job, 'CLAIM_NOT_CURRENT')) throw new Error('BACKGROUND_DEFER_NOT_DURABLE');
       return 'ACK';
     }
+    if (parentSignal?.aborted) {
+      await this.permits.release(permit).catch(() => undefined);
+      if (qualification && await this.cancelExactQualificationClaim(job, lease)) throw new Error('QUALIFICATION_ABORTED');
+      if (qualification) throw new Error('QUALIFICATION_ABORT_UNCERTAIN');
+      parentSignal.throwIfAborted();
+    }
 
     const controller = new AbortController();
-    const finishRenewal = this.renewLease(job, lease, permit, leaseMs, source.heartbeat, controller);
+    const runSignal = parentSignal ? AbortSignal.any([controller.signal, parentSignal]) : controller.signal;
+    const finishRenewal = this.renewLease(job, lease, permit, leaseMs, heartbeat, controller);
     try {
-      if (job.kind === 'RUN_OPERATOR') await this.operatorRunner.runClaimed(lease as OperatorLease, controller.signal);
-      else await this.companion.runClaimed(lease as CompanionLease, controller.signal, started.activeDeadlineAt!);
-      if (await this.hasLiveBinding(job)) return 'ACK';
-      const recovered = await this.recovery?.afterRun(job, lease);
+      if (job.kind === 'RUN_OPERATOR') await this.operatorRunner.runClaimed(lease as OperatorLease, runSignal);
+      else await this.companion.runClaimed(lease as CompanionLease, runSignal, started.activeDeadlineAt!);
+      if (await this.hasLiveBinding(job)) {
+        if (qualification) throw new Error('QUALIFICATION_RESULT_UNCERTAIN');
+        return 'ACK';
+      }
+      if (qualification && !await this.qualificationResultSettled(job, this.qualificationRuntime!.manifest)) {
+        throw new Error('QUALIFICATION_RESULT_UNCERTAIN');
+      }
+      const recovered = qualification ? undefined : await this.recovery?.afterRun(job, lease);
       if (recovered === 'HOLD') throw new Error('BACKGROUND_RECOVERY_NOT_DURABLE');
       if (recovered === 'HANDLED') return 'ACK';
       if (!await this.completeClaim(job, lease)) throw new Error('BACKGROUND_RESULT_NOT_DURABLE');
       return 'ACK';
+    } catch (error) {
+      if (qualification && parentSignal?.aborted) {
+        if (await this.cancelExactQualificationClaim(job, lease)) throw new Error('QUALIFICATION_ABORTED');
+        throw new Error('QUALIFICATION_ABORT_UNCERTAIN');
+      }
+      if (qualification) await this.cancelExactQualificationClaim(job, lease);
+      throw error;
     } finally {
       await finishRenewal();
       await this.permits.release(permit).catch(() => undefined);
@@ -301,11 +712,25 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
     return this.prisma.$transaction(async tx => {
       await operatorAdmissionLock(tx);
       const target = job.kind === 'RUN_OPERATOR'
-        ? await tx.learningOperatorTask.findUnique({ where: { id: job.targetId }, select: { leaseToken: true, workerSlot: true, status: true } })
-        : await tx.learningCompanionTurn.findUnique({ where: { id: job.targetId }, select: { leaseToken: true, workerSlot: true, status: true } });
+        ? await tx.learningOperatorTask.findUnique({ where: { id: job.targetId } })
+        : await tx.learningCompanionTurn.findUnique({ where: { id: job.targetId }, include: { conversation: true } });
       const row = await lockBackgroundJob(tx, job);
       if (!row || row.deliveryState !== 'CLAIMED' || row.boundLeaseToken !== lease.leaseToken
         || row.boundWriterGeneration !== lease.writerGeneration) return false;
+      if (target && (job.kind === 'RUN_COMPANION' || target.status === 'COMPLETED')) {
+        const turn = target as any;
+        const companionLease = lease as CompanionLease;
+        const authority = await tx.aiRuntimeAuthority.findUnique({ where: { id: 'ai' }, select: { generation: true, state: true } });
+        if (authority?.state !== 'ACTIVE' || authority.generation !== job.writerGeneration
+          || turn.writerGeneration !== lease.writerGeneration || turn.writerGeneration !== job.writerGeneration
+          || turn.backgroundRevision !== job.targetRevision
+          || turn.leaseToken !== lease.leaseToken + (job.kind === 'RUN_COMPANION' ? 1 : 0)
+          || turn.workerSlot != null || turn.leaseUntil !== null || turn.ownerId !== lease.ownerId) return false;
+        if (job.kind === 'RUN_OPERATOR' ? turn.profileVersion !== job.profileVersion
+          : turn.conversationId !== companionLease.conversationId || turn.conversation?.id !== turn.conversationId
+          || turn.conversation?.ownerId !== turn.ownerId || turn.conversation?.profileVersion !== job.profileVersion
+          || !['COMPLETED', 'FAILED', 'CANCELLED', 'UNKNOWN'].includes(turn.status)) return false;
+      }
       if (target && target.leaseToken === lease.leaseToken && target.workerSlot !== null && target.workerSlot !== undefined
         && (job.kind === 'RUN_OPERATOR' ? activeOperatorStatuses.includes(target.status) : target.status === 'RUNNING')) return false;
       await tx.aiAgentJobOutbox.update({ where: { id: row.id }, data: {

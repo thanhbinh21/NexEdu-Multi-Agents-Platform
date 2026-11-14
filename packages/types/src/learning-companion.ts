@@ -759,6 +759,7 @@ export type CompanionKnowledgePassage = z.infer<typeof companionKnowledgePassage
 export const companionRetrievalReasonSchema = z.enum(['MATCH', 'NO_MATCH', 'SOURCE_UNAVAILABLE']);
 export const companionKnowledgeBundleSchema = z.object({
   query: boundedText,
+  relatedResourceQuery: boundedText.optional(),
   passages: z.array(companionKnowledgePassageSchema).max(COMPANION_BOUNDS.passages),
   relatedResources: z.array(companionRelatedResourceCardSchema).max(COMPANION_BOUNDS.relatedCards),
   relatedLearning: z.array(companionRelatedLearningCardSchema).max(COMPANION_BOUNDS.relatedCards).optional(),
@@ -1009,7 +1010,7 @@ export const companionCapabilitiesSchema = z.object({
   if (!capabilities.enabled && capabilities.reason === 'READY') {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['reason'], message: 'READY capabilities must be enabled' });
   }
-  if (!capabilities.enabled && Object.values(capabilities.features).some(Boolean)) {
+  if (!capabilities.enabled && Object.entries(capabilities.features).some(([feature, available]) => feature !== 'history' && available)) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['features'], message: 'Disabled capabilities cannot expose enabled features' });
   }
 });

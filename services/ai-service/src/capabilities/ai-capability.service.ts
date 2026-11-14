@@ -14,6 +14,8 @@ import { AiProviderInputError, AiProviderRegistry, sanitizeCapabilityProfile, ty
 import { geminiQuotaPoolKey, geminiQuotaWindow, GeminiQuotaStoreUnavailableError, RedisGeminiQuotaStore,
   type GeminiQuotaCapacityResult, type GeminiQuotaRecovery } from '../infrastructure/llm/gemini-quota.store.js';
 import { GeminiProviderError, GeminiProviderTransport, type GeminiErrorCategory } from '../infrastructure/llm/gemini-transport.js';
+import { QualificationCallBudget, QualificationCallLimitError, QUALIFICATION_CALL_BUDGET } from './qualification-call-budget.js';
+import { AI_QUALIFICATION_RUNTIME, type AiQualificationRuntimeConfig } from '../qualification/qualification-runtime.js';
 
 const RESULT_TTL_MS = 60 * 60_000;
 const PROVIDER_SETTLEMENT_RESERVE_MS = 2_000;
@@ -40,6 +42,11 @@ export class AiCapabilityError extends Error {
 }
 
 export type AiProviderFailureDiagnostic = { phase: 'COUNT_TOKENS' | 'GENERATE'; category: GeminiErrorCategory; providerStatus?: number };
+export type AiCapabilityPreparation =
+  | { status: 'PREPARED'; dispatchCertainty: 'NOT_SENT'; requestId: string; purpose: AiCapability; resource: AiCapabilityRequest['resource'];
+      profileVersion: string; model: string; requestBytes: { countTokens: number; generation: number } }
+  | { status: 'REJECTED'; code: 'REQUEST_EXISTS' }
+  | { status: 'NOT_SENT'; dispatchCertainty?: 'NOT_SENT'; code: AiCapabilityError['code'] };
 export type AiUsageProjection = { attemptIds: string[]; reservedUsdMicros: string; actualUsdMicros: string;
   physicalPhases?: { attemptId: string; phase: 'COUNT_TOKENS' | 'GENERATE'; state: 'SENT' | 'UNKNOWN' }[];
   generateDispatchState: 'NOT_SENT' | 'SENT' | 'UNKNOWN'; dispatchCertainty: 'NOT_SENT' | 'SENT' | 'UNKNOWN'; providerFailure?: AiProviderFailureDiagnostic };
@@ -66,6 +73,8 @@ function providerFailureDiagnostic(phase: unknown, outcome: unknown): AiProvider
 }
 
 type Authority = { generation: number; state: 'ACTIVE' | 'DRAINING' | 'FROZEN' };
+type PersistedCapabilityOwner = { ownerId: string; requestId: string; revision: number; conversationRequestId?: string;
+  decisionCount?: number; checkpoint?: unknown };
 type AttemptPhase = 'COUNT_TOKENS' | 'GENERATE';
 type ScopeLimit = { scopeKey: string; limit: bigint };
 type BudgetReservation = { day: Date; amount: bigint; scopes: ScopeLimit[] };
@@ -142,6 +151,13 @@ function aggregateDispatchCertainty(attempts: readonly { dispatchState?: string;
 }
 function safeTraceId(value: unknown): string | undefined {
   return typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(value) ? value : undefined;
+}
+function capabilityRequestId(seed: string): string {
+  const digest = createHash('sha256').update(seed).digest().subarray(0, 16);
+  digest[6] = (digest[6]! & 0x0f) | 0x80;
+  digest[8] = (digest[8]! & 0x3f) | 0x80;
+  const hex = digest.toString('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 function requestPayloadHash(request: AiCapabilityRequest, routingPolicyVersion?: string): string {
   const provenance = { ...request.provenance };
@@ -228,6 +244,7 @@ function errorReason(error: unknown): AiRequestReason {
 
 @Injectable()
 export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
+  private qualificationOperatorProfile?: string;
   private resultCleanupTimer?: ReturnType<typeof setInterval>;
 
   constructor(
@@ -236,6 +253,8 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     private readonly quota: RedisGeminiQuotaStore = new RedisGeminiQuotaStore(),
     private readonly transport: GeminiProviderTransport = new GeminiProviderTransport(),
     @Optional() @Inject(AI_CLOCK) private readonly now: () => number = Date.now,
+    @Optional() @Inject(QUALIFICATION_CALL_BUDGET) readonly qualificationBudget?: QualificationCallBudget,
+    @Optional() @Inject(AI_QUALIFICATION_RUNTIME) readonly qualificationRuntime?: AiQualificationRuntimeConfig,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -244,11 +263,13 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     if (process.env.CACHE_REDIS_URL?.trim()) {
       try { await this.quota.initialize(); } catch { /* Provider admission fails closed; status reads remain available. */ }
     }
-    void this.purgeExpiredResults().catch(() => console.warn('[AiCapabilityService] result cleanup failed', { code: 'RESULT_RETENTION_CLEANUP_FAILED' }));
-    this.resultCleanupTimer = setInterval(() => {
+    if (!this.qualificationRuntime) {
       void this.purgeExpiredResults().catch(() => console.warn('[AiCapabilityService] result cleanup failed', { code: 'RESULT_RETENTION_CLEANUP_FAILED' }));
-    }, 900_000);
-    this.resultCleanupTimer.unref();
+      this.resultCleanupTimer = setInterval(() => {
+        void this.purgeExpiredResults().catch(() => console.warn('[AiCapabilityService] result cleanup failed', { code: 'RESULT_RETENTION_CLEANUP_FAILED' }));
+      }, 900_000);
+      this.resultCleanupTimer.unref();
+    }
   }
 
   onModuleDestroy(): void {
@@ -405,7 +426,49 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       capabilities: profiles.map(sanitizeCapabilityProfile) };
   }
 
+  async prepareCapability(callerService: string, rawRequest: unknown, scopes: readonly string[], scope?: {
+    runId: string; actorId: string; resource: { kind: string; id: string; revision?: number }; requestId: string; mode: 'CHECK' | 'LIVE';
+  }): Promise<AiCapabilityPreparation> {
+    try {
+      const prepared = await this.prepareCapabilityPipeline(callerService, rawRequest, scopes, false, scope);
+      if (prepared.prior) return { status: 'REJECTED', code: 'REQUEST_EXISTS' };
+      if (!prepared.providerRequest || !prepared.profile?.model) return { status: 'NOT_SENT', dispatchCertainty: 'NOT_SENT', code: 'UNAVAILABLE' };
+      return { status: 'PREPARED', dispatchCertainty: 'NOT_SENT', requestId: prepared.request.requestId, purpose: prepared.request.purpose,
+        resource: prepared.request.resource, profileVersion: prepared.profile.profileVersion, model: prepared.profile.model,
+        requestBytes: { countTokens: Buffer.byteLength(prepared.providerRequest.countTokensBody, 'utf8'),
+          generation: Buffer.byteLength(prepared.providerRequest.generationBody, 'utf8') } };
+    } catch (error) {
+      return { status: 'NOT_SENT', dispatchCertainty: 'NOT_SENT', code: error instanceof AiCapabilityError ? error.code : 'UNAVAILABLE' };
+    }
+  }
+
   async submitCapability(callerService: string, rawRequest: unknown, scopes: readonly string[], signal?: AbortSignal): Promise<AiRequestView> {
+    if (this.qualificationRuntime?.mode === 'CHECK') throw new AiCapabilityError('FORBIDDEN');
+    const capability = await this.prepareCapabilityPipeline(callerService, rawRequest, scopes, true);
+    const { request, payloadHash, authority, profile, providerRequest, actorHash, qualificationExpiresAt, skippedCandidates, prior } = capability;
+    if (prior) return this.replay(prior, payloadHash);
+    if (!authority || !profile) throw new AiCapabilityError('UNAVAILABLE');
+    const now = new Date(this.now());
+    const row = await this.createRequest(callerService, request, payloadHash, profile, authority, now, actorHash, skippedCandidates);
+    if (!row.created) return this.replay(row.request, payloadHash);
+    if (Date.parse(request.deadlineAt) <= now.getTime()) return this.finishWithoutDispatch(row.request, 'FAILED', 'EXPIRED');
+    if (!profile.enabled || !providerRequest) {
+      const reason: AiRequestReason = request.purpose === 'draft-assistance' || request.dataPolicy !== 'GENERAL' ? 'POLICY_DENIED'
+        : profile.configured ? 'POLICY_DENIED' : 'UNAVAILABLE';
+      return this.finishWithoutDispatch(row.request, 'FAILED', reason);
+    }
+    const deadlineAt = Math.min(Date.parse(request.deadlineAt), now.getTime() + profile.timeoutMs,
+      qualificationExpiresAt ?? Number.MAX_SAFE_INTEGER);
+    if (deadlineAt <= this.now()) return this.finishWithoutDispatch(row.request, 'FAILED', 'EXPIRED');
+    return this.dispatch(row.request, request, profile, providerRequest, authority, deadlineAt, signal);
+  }
+
+  private async prepareCapabilityPipeline(callerService: string, rawRequest: unknown, scopes: readonly string[], forDispatch: boolean,
+    scope?: { runId: string; actorId: string; resource: { kind: string; id: string; revision?: number }; requestId: string; mode: 'CHECK' | 'LIVE' }): Promise<{
+      request: AiCapabilityRequest; payloadHash: string; authority?: Authority; profile?: ProviderProfile; providerRequest?: PreparedProviderRequest;
+      actorHash?: string; qualificationExpiresAt?: number; skippedCandidates: Array<{ alias: string; state: CapacityState }>;
+      prior?: any;
+    }> {
     const parsed = aiCapabilityRequestSchema.safeParse(rawRequest);
     if (!parsed.success) throw new AiCapabilityError('INVALID_INPUT');
     const request = parsed.data;
@@ -415,11 +478,23 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     const priorPolicyVersion = isRecord(prior?.routingSnapshot) && typeof prior.routingSnapshot.policyVersion === 'string'
       ? prior.routingSnapshot.policyVersion : undefined;
     const payloadHash = requestPayloadHash(request, priorPolicyVersion);
-    if (prior) return this.replay(prior, payloadHash);
+    if (prior) {
+      if (!forDispatch) return { request, payloadHash, prior, skippedCandidates: [] };
+      if (prior.inputHash !== payloadHash) throw new AiCapabilityError('REQUEST_MISMATCH');
+      if (this.qualificationRuntime || scope) {
+        const owner = await this.persistedCapabilityOwner(request);
+        await this.assertQualificationManifest(request, scope, forDispatch, owner, owner?.ownerId);
+      }
+      return { request, payloadHash, prior, skippedCandidates: [] };
+    }
 
     const authority = await this.authority();
     if (!authority) throw new AiCapabilityError('UNAVAILABLE');
     if (authority.state !== 'ACTIVE') throw new AiCapabilityError('UNAVAILABLE');
+    if (scope && (scope.requestId !== request.requestId || scope.resource.kind !== request.resource?.kind
+      || scope.resource.id !== request.resource?.id || scope.resource.revision !== request.resource?.revision)) throw new AiCapabilityError('FORBIDDEN');
+    if (scope?.mode === 'CHECK' && forDispatch) throw new AiCapabilityError('FORBIDDEN');
+    let persistedOwner: PersistedCapabilityOwner | undefined;
     let qualificationActorId: string | undefined;
     const qualification = request.routingQualificationV1 ? loadAgentRoutingQualification(process.env, this.now()) : undefined;
     if (request.routingQualificationV1) {
@@ -428,18 +503,26 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       }
       if (request.purpose === 'operator-decision' && request.resource?.kind === 'OPERATOR_TASK'
         && request.provenance.taskId === request.resource.id) {
-        const task = await this.prisma.learningOperatorTask.findUnique({ where: { id: request.resource.id }, select: { ownerId: true } });
-        qualificationActorId = task?.ownerId;
+        persistedOwner = await this.persistedCapabilityOwner(request);
+        qualificationActorId = persistedOwner?.ownerId;
       } else if (request.purpose === 'companion-text' && request.resource?.kind === 'COMPANION_TURN'
         && request.provenance.turnId === request.resource.id) {
-        const turn = await this.prisma.learningCompanionTurn.findUnique({ where: { id: request.resource.id },
-          select: { ownerId: true, conversationId: true, conversation: { select: { ownerId: true } } } });
-        if (turn?.ownerId === turn?.conversation?.ownerId && turn?.conversationId === request.provenance.conversationId) {
-          qualificationActorId = turn?.ownerId;
-        }
+        persistedOwner = await this.persistedCapabilityOwner(request);
+        qualificationActorId = persistedOwner?.ownerId;
       }
       if (!qualificationActorId || !qualification.allowedActors.includes(qualificationActorId)) throw new AiCapabilityError('FORBIDDEN');
     }
+    if (request.purpose === 'companion-text' && request.resource?.kind === 'COMPANION_TURN' && !request.routingQualificationV1) {
+      persistedOwner = await this.persistedCapabilityOwner(request);
+      qualificationActorId = persistedOwner?.ownerId;
+      if (!qualificationActorId) throw new AiCapabilityError('FORBIDDEN');
+    }
+    if (request.purpose === 'operator-decision' && request.resource?.kind === 'OPERATOR_TASK' && !request.routingQualificationV1) {
+      persistedOwner = await this.persistedCapabilityOwner(request);
+      qualificationActorId = persistedOwner?.ownerId;
+      if (!qualificationActorId) throw new AiCapabilityError('FORBIDDEN');
+    }
+    await this.assertQualificationManifest(request, scope, forDispatch, persistedOwner, qualificationActorId);
     const routing = request.routingRequirements ? { decision: resolveAgentRouting(request.routingRequirements),
       agentCapability: request.purpose === 'operator-decision' ? 'OPERATOR' as const
         : request.inputSchema === 'companion.read.v1' ? 'COMPANION_READ' as const : 'COMPANION_INITIAL' as const,
@@ -468,7 +551,14 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       catch { throw new AiCapabilityError('INVALID_INPUT'); }
       if (serviceBodyHash(expected) !== serviceBodyHash(request.routingRequirements)) throw new AiCapabilityError('FORBIDDEN');
     }
-    let candidates = this.registry.getCapabilityCandidates(request.purpose, true, routing);
+    const pinDialogue = forDispatch && this.qualificationRuntime?.mode === 'LIVE'
+      && this.qualificationRuntime.manifest.scope === 'OPERATOR_ONLY'
+      && this.qualificationRuntime.manifest.operatorDialogue && request.purpose === 'operator-decision';
+    const profileIdentity = (profile: ProviderProfile) => serviceBodyHash({ projectId: profile.projectId, model: profile.model,
+      profileVersion: profile.profileVersion, keyHash: createHash('sha256').update(profile.apiKey ?? '').digest('hex') });
+    const inDialogue = (profile: ProviderProfile) => !pinDialogue || !this.qualificationOperatorProfile
+      || profileIdentity(profile) === this.qualificationOperatorProfile;
+    let candidates = this.registry.getCapabilityCandidates(request.purpose, true, routing).filter(inDialogue);
     if (!routing && (request.purpose === 'companion-text' || request.purpose === 'operator-decision')
       && candidates.some(candidate => candidate.agentRoutingEnabled)) throw new AiCapabilityError('INVALID_INPUT');
     const initialProfile = candidates[0];
@@ -478,26 +568,31 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       throw new AiCapabilityError('CONSENT_STALE');
     }
     this.assertDataPolicy(callerService, request);
-    const actorHash = await this.budgetActorHash(request);
+    const actorHash = qualificationActorId
+      ? createHash('sha256').update(qualificationActorId).digest('hex') : await this.budgetActorHash(request);
     let prepared: PreparedProviderRequest | undefined;
     let startIndex = 0;
     const routeProfile = candidates.find((candidate) => candidate.enabled && candidate.routeVersion);
     const projectCount = routing ? new Set(candidates.filter(candidate => candidate.enabled).map(candidate => candidate.projectId)).size : candidates.length;
-    if (routeProfile && projectCount > 1) {
+    if (forDispatch && routeProfile && projectCount > 1) {
       try { startIndex = await this.quota.selectProjectIndex(routeProfile.routeVersion!, callerService, request.requestId, projectCount); }
       catch { throw new AiCapabilityError('UNAVAILABLE'); }
     }
     if (routing) {
-      candidates = this.registry.getCapabilityCandidates(request.purpose, true, { ...routing, projectStartIndex: startIndex });
+      candidates = this.registry.getCapabilityCandidates(request.purpose, true, { ...routing, projectStartIndex: startIndex }).filter(inDialogue);
       startIndex = 0;
     }
     const resolution = await this.resolveCapabilityProfile(request.purpose, true, candidates, startIndex);
     if (candidates.some((candidate) => candidate.enabled) && resolution.state !== 'AVAILABLE') {
-      this.recordCapacityFailure(request.purpose, request.requestId, resolution);
+      if (forDispatch) this.recordCapacityFailure(request.purpose, request.requestId, resolution);
       throw new AiCapabilityError(resolution.state === 'PROJECT_QUOTA_EXCEEDED' || resolution.state === 'GLOBAL_SPEND_SAFETY'
         ? 'QUOTA_EXCEEDED' : 'UNAVAILABLE');
     }
     const profile = resolution.profile;
+    if (pinDialogue) {
+      if (!inDialogue(profile)) throw new AiCapabilityError('FORBIDDEN');
+      this.qualificationOperatorProfile = profileIdentity(profile);
+    }
     if (qualification && (profile.eligibilityState !== 'QUALIFICATION_ONLY' || profile.qualificationVersion !== qualification.version
       || profile.projectId !== qualification.projectId || profile.model !== qualification.model)) throw new AiCapabilityError('FORBIDDEN');
     if (routing && (!profile.enabled || !profile.routingGroup || !profile.routingReason
@@ -515,23 +610,86 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
         throw new AiCapabilityError('INVALID_INPUT');
       }
     }
-    const now = new Date(this.now());
-    const row = await this.createRequest(callerService, request, payloadHash, profile, authority, now, actorHash,
-      resolution.candidates.filter(candidate => candidate.state !== 'AVAILABLE').slice(0, 4));
-    if (!row.created) return this.replay(row.request, payloadHash);
-    if (Date.parse(request.deadlineAt) <= now.getTime()) {
-      return this.finishWithoutDispatch(row.request, 'FAILED', 'EXPIRED');
+    if (prepared && !forDispatch) {
+      const prepareDeadline = Math.min(Date.parse(request.deadlineAt), this.now() + profile.timeoutMs,
+        qualification ? Date.parse(qualification.expiresAt) : Number.MAX_SAFE_INTEGER) - PROVIDER_SETTLEMENT_RESERVE_MS;
+      try {
+        this.transport.assertReady?.(profile, prepared.countTokensBody, 'COUNT_TOKENS', prepareDeadline);
+        this.transport.assertReady?.(profile, prepared.generationBody, 'GENERATE', prepareDeadline);
+      } catch { throw new AiCapabilityError('UNAVAILABLE'); }
     }
-    if (!profile.enabled || !prepared) {
-      const reason: AiRequestReason = request.purpose === 'draft-assistance' || request.dataPolicy !== 'GENERAL' ? 'POLICY_DENIED'
-        : profile.configured ? 'POLICY_DENIED' : 'UNAVAILABLE';
-      return this.finishWithoutDispatch(row.request, 'FAILED', reason);
-    }
+    return { request, payloadHash, authority, profile, ...(prepared ? { providerRequest: prepared } : {}), actorHash,
+      qualificationExpiresAt: qualification?.expiresAt ? Date.parse(qualification.expiresAt) : undefined,
+      skippedCandidates: resolution.candidates.filter(candidate => candidate.state !== 'AVAILABLE').slice(0, 4) };
+  }
 
-    const deadlineAt = Math.min(Date.parse(request.deadlineAt), now.getTime() + profile.timeoutMs,
-      qualification ? Date.parse(qualification.expiresAt) : Number.MAX_SAFE_INTEGER);
-    if (deadlineAt <= this.now()) return this.finishWithoutDispatch(row.request, 'FAILED', 'EXPIRED');
-    return this.dispatch(row.request, request, profile, prepared, authority, deadlineAt, signal);
+  private async assertQualificationManifest(request: AiCapabilityRequest, scope: {
+    runId: string; actorId: string; resource: { kind: string; id: string; revision?: number }; requestId: string; mode: 'CHECK' | 'LIVE';
+  } | undefined, forDispatch: boolean, owner: PersistedCapabilityOwner | undefined, ownerId?: string): Promise<void> {
+    const runtime = this.qualificationRuntime;
+    const qualificationScoped = Boolean(runtime || request.routingQualificationV1 || scope);
+    if (qualificationScoped && (!owner || request.resource?.revision !== owner.revision
+      || request.purpose === 'operator-decision' && request.provenance.actorId !== owner.ownerId)) throw new AiCapabilityError('FORBIDDEN');
+    if (!runtime) {
+      if (scope) throw new AiCapabilityError('FORBIDDEN');
+      return;
+    }
+    const { manifest, mode } = runtime;
+    if (manifest.scope === 'OPERATOR_ONLY' && request.purpose !== 'operator-decision') throw new AiCapabilityError('FORBIDDEN');
+    if (mode === 'CHECK' && forDispatch) throw new AiCapabilityError('FORBIDDEN');
+    if (!owner || owner.ownerId !== manifest.actorId || !ownerId || ownerId !== manifest.actorId) throw new AiCapabilityError('FORBIDDEN');
+    let expectedRequestId: string | undefined;
+    if (request.purpose === 'operator-decision' && owner.requestId === manifest.requestIds.operator) {
+      const pendingId = isRecord(owner.checkpoint) && typeof owner.checkpoint.pendingAiRequestId === 'string'
+        ? owner.checkpoint.pendingAiRequestId : undefined;
+      const attemptCount = await this.prisma.learningOperatorUsageAttempt.count({ where: { taskId: request.resource!.id } });
+      const decisionNumber = Math.max((owner.decisionCount ?? 0) + 1, attemptCount + 1);
+      expectedRequestId = pendingId ?? capabilityRequestId(`nexedu.operator-capability.v1\0${request.resource!.id}\0${decisionNumber}`);
+    } else if (request.purpose === 'companion-text' && manifest.requestIds.companion.includes(owner.requestId)
+      && owner.conversationRequestId === manifest.requestIds.conversationCreate) {
+      const input = isRecord(request.input) ? request.input : {};
+      const phase = request.inputSchema === 'companion.read.v1' && ['DECIDE', 'REFINE', 'SYNTHESIZE', 'INITIAL_ADVANCED'].includes(String(input.phase))
+        ? String(input.phase) : undefined;
+      expectedRequestId = phase
+        ? capabilityRequestId(`nexedu.companion-read.v1\0${manifest.actorId}\0${request.resource!.id}\0${phase}`)
+        : capabilityRequestId(`nexedu.companion-capability.v1\0${manifest.actorId}\0${request.resource!.id}`);
+    }
+    if (!expectedRequestId || request.requestId !== expectedRequestId) throw new AiCapabilityError('FORBIDDEN');
+    if (scope && (scope.runId !== manifest.runId || scope.actorId !== manifest.actorId || scope.mode !== mode
+      || scope.requestId !== request.requestId || scope.resource.kind !== request.resource?.kind
+      || scope.resource.id !== request.resource.id || scope.resource.revision !== request.resource.revision)) throw new AiCapabilityError('FORBIDDEN');
+    const resources = manifest.resources;
+    if (resources) {
+      const turnIds = resources.turnIds;
+      const resourceId = request.purpose === 'operator-decision' ? resources.taskId
+        : turnIds?.[manifest.requestIds.companion.indexOf(owner.requestId)];
+      if (resourceId !== undefined && request.resource?.id !== resourceId) throw new AiCapabilityError('FORBIDDEN');
+    }
+  }
+
+  private async persistedCapabilityOwner(request: AiCapabilityRequest): Promise<PersistedCapabilityOwner | undefined> {
+    if (request.purpose === 'companion-text' && request.resource?.kind === 'COMPANION_TURN'
+    ) {
+      if (request.provenance.turnId !== request.resource.id) throw new AiCapabilityError('FORBIDDEN');
+      const turn = await this.prisma.learningCompanionTurn.findUnique({ where: { id: request.resource.id },
+        select: { ownerId: true, requestId: true, revision: true, conversationId: true,
+          conversation: { select: { ownerId: true, requestId: true } } } });
+      if (turn?.ownerId && turn.ownerId === turn.conversation?.ownerId && turn.conversationId === request.provenance.conversationId
+        && (!request.provenance.actorId || request.provenance.actorId === turn.ownerId)) return { ownerId: turn.ownerId, requestId: turn.requestId,
+          revision: turn.revision,
+          conversationRequestId: turn.conversation.requestId };
+      throw new AiCapabilityError('FORBIDDEN');
+    }
+    if (request.purpose === 'operator-decision' && request.resource?.kind === 'OPERATOR_TASK'
+    ) {
+      if (request.provenance.taskId !== request.resource.id) throw new AiCapabilityError('FORBIDDEN');
+      const task = await this.prisma.learningOperatorTask.findUnique({ where: { id: request.resource.id },
+        select: { ownerId: true, requestId: true, taskRevision: true, decisionCount: true, checkpoint: true } });
+      if (task?.ownerId && (!request.provenance.actorId || request.provenance.actorId === task.ownerId)) return { ownerId: task.ownerId,
+        requestId: task.requestId, revision: task.taskRevision, decisionCount: task.decisionCount, checkpoint: task.checkpoint };
+      throw new AiCapabilityError('FORBIDDEN');
+    }
+    return undefined;
   }
 
   async getCapabilityRequest(callerService: string, capabilityValue: string, requestId: string, scopes: readonly string[]): Promise<AiRequestView> {
@@ -623,9 +781,12 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     const hasOwnedView = input?.generation.readView?.candidates.some(({ scope }) => scope === 'OWNED')
       || legacyCompanionInput?.success && legacyCompanionInput.data.readView?.candidates.some(({ scope }) => scope === 'OWNED')
       || false;
+    const hasPrivateDerivedPassage = [...(input?.generation.passages ?? []), ...(legacyCompanionInput?.success
+      ? legacyCompanionInput.data.passages : [])]
+      .some((passage) => passage.target.kind === 'CONTEXT' && passage.target.ref.kind === 'MY_ROADMAP');
     const hasOwnerProjection = ownerPages.length > 0;
     if (request.dataPolicy === 'GENERAL') {
-      if (hasOwnedView || hasOwnerProjection) throw new AiCapabilityError('FORBIDDEN');
+      if (hasOwnedView || hasOwnerProjection || hasPrivateDerivedPassage) throw new AiCapabilityError('FORBIDDEN');
       return;
     }
 
@@ -702,22 +863,45 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     authority: Authority, deadlineAt: number, signal?: AbortSignal): Promise<AiRequestView> {
     const providerDeadlineAt = deadlineAt - PROVIDER_SETTLEMENT_RESERVE_MS;
     if (providerDeadlineAt <= this.now()) return this.finishWithoutDispatch(row, 'FAILED', 'EXPIRED');
-    const countAttempt = await this.createAttempt(row, profile, authority, 'COUNT_TOKENS', new Date(providerDeadlineAt));
-    const countAdmission = await this.admit(countAttempt, row, profile, 0, providerDeadlineAt, signal);
-    if (!countAdmission.ok) return this.finishWithoutDispatch(row, 'FAILED', countAdmission.reason);
+    try { this.qualificationBudget?.reserve(request, 'COUNT_TOKENS'); }
+    catch (error) {
+      if (error instanceof QualificationCallLimitError) return this.finishWithoutDispatch(row, 'FAILED', 'QUOTA_EXCEEDED');
+      throw error;
+    }
+    let countAttempt: any;
+    let countAdmission: Awaited<ReturnType<typeof this.admit>>;
+    try {
+      countAttempt = await this.createAttempt(row, profile, authority, 'COUNT_TOKENS', new Date(providerDeadlineAt));
+      countAdmission = await this.admit(countAttempt, row, profile, 0, providerDeadlineAt, signal);
+    } catch (error) {
+      this.qualificationBudget?.release(request, 'COUNT_TOKENS');
+      throw error;
+    }
+    if (!countAdmission.ok) {
+      this.qualificationBudget?.release(request, 'COUNT_TOKENS');
+      return this.finishWithoutDispatch(row, 'FAILED', countAdmission.reason);
+    }
     let countedTokens: number;
     let countResponseReceived = false;
     let countDispatchStarted = false;
     let countStartedAt = this.now();
     try {
-      await this.markDispatched(row, countAttempt, authority.generation);
-      countDispatchStarted = true;
-      countStartedAt = this.now();
-      countedTokens = await this.transport.countTokens(profile, prepared.countTokensBody, providerDeadlineAt, signal);
+      countedTokens = await this.transport.countTokens(profile, prepared.countTokensBody, providerDeadlineAt, signal,
+        async () => {
+          this.qualificationBudget?.assertReserved(request, 'COUNT_TOKENS');
+          await this.markDispatched(row, countAttempt, authority.generation);
+          countDispatchStarted = true;
+          countStartedAt = this.now();
+        });
       countResponseReceived = true;
       await this.updateAttempt(row, countAttempt, authority.generation, 'SETTLED', { outcome: 'COUNTED', observedInputTokens: countedTokens, settledAt: new Date(this.now()) }, true);
     } catch (error) {
       const failedBeforeDispatch = !countDispatchStarted;
+      if (failedBeforeDispatch) this.qualificationBudget?.release(request, 'COUNT_TOKENS');
+      if (error instanceof QualificationCallLimitError) {
+        await this.updateAttempt(row, countAttempt, authority.generation, 'NOT_SENT', { outcome: 'QUALIFICATION_CALL_LIMIT' }, false);
+        return this.finishWithoutDispatch(row, 'FAILED', 'QUOTA_EXCEEDED');
+      }
       const receivedProviderFailure = error instanceof GeminiProviderError && error.providerStatus !== undefined;
       const recorded = await this.recordUnknown(row, countAttempt, authority.generation, error, 'COUNT_TOKENS', request.requestId,
         request.provenance.traceId, providerDeadlineAt, this.now() - countStartedAt, countResponseReceived, failedBeforeDispatch);
@@ -734,13 +918,25 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       const generateAttempt = await this.createAttempt(row, profile, authority, 'GENERATE', new Date(providerDeadlineAt), { outcome: 'INPUT_TOKENS_EXCEEDED' });
       return this.finishWithoutDispatch(row, 'FAILED', 'POLICY_DENIED');
     }
-    const generateAttempt = await this.createAttempt(row, profile, authority, 'GENERATE', new Date(providerDeadlineAt), {
-      reservedInputTokens: countedTokens, reservedOutputTokens: prepared.maxOutputTokens,
-    });
+    try { this.qualificationBudget?.reserve(request, 'GENERATE'); }
+    catch (error) {
+      if (error instanceof QualificationCallLimitError) return this.finishWithoutDispatch(row, 'FAILED', 'QUOTA_EXCEEDED');
+      throw error;
+    }
+    let generateAttempt: any;
+    try {
+      generateAttempt = await this.createAttempt(row, profile, authority, 'GENERATE', new Date(providerDeadlineAt), {
+        reservedInputTokens: countedTokens, reservedOutputTokens: prepared.maxOutputTokens,
+      });
+    } catch (error) {
+      this.qualificationBudget?.release(request, 'GENERATE');
+      throw error;
+    }
     let budget: BudgetReservation;
     try {
       budget = await this.reserveBudget(row, generateAttempt, profile, request, authority.generation, countedTokens, prepared.maxOutputTokens);
     } catch (error) {
+      this.qualificationBudget?.release(request, 'GENERATE');
       if (error instanceof BudgetLimitError) {
         await this.updateAttempt(row, generateAttempt, authority.generation, 'NOT_SENT', { outcome: 'BUDGET_DENIED' }, false);
         return this.finishWithoutDispatch(row, 'FAILED', 'QUOTA_EXCEEDED');
@@ -748,8 +944,16 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       await this.updateAttempt(row, generateAttempt, authority.generation, 'NOT_SENT', { outcome: 'BUDGET_UNAVAILABLE' }, false);
       return this.finishWithoutDispatch(row, 'FAILED', 'UNAVAILABLE');
     }
-    const generationAdmission = await this.admit(generateAttempt, row, profile, countedTokens, providerDeadlineAt, signal);
+    let generationAdmission: Awaited<ReturnType<typeof this.admit>>;
+    try { generationAdmission = await this.admit(generateAttempt, row, profile, countedTokens, providerDeadlineAt, signal); }
+    catch (error) {
+      this.qualificationBudget?.release(request, 'GENERATE');
+      await this.releaseBudget(row, generateAttempt, authority.generation, budget);
+      await this.updateAttempt(row, generateAttempt, authority.generation, 'NOT_SENT', { outcome: 'ADMISSION_FAILED' }, false);
+      throw error;
+    }
     if (!generationAdmission.ok) {
+      this.qualificationBudget?.release(request, 'GENERATE');
       await this.releaseBudget(row, generateAttempt, authority.generation, budget);
       await this.updateAttempt(row, generateAttempt, authority.generation, generationAdmission.quotaUnknown ? 'RESERVED' : 'NOT_SENT', {
         reservedUsdMicros: 0n, ...(!generationAdmission.quotaUnknown ? { reservationId: null, quotaPool: null,
@@ -764,10 +968,13 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     let generationResponseReceived = false;
     let generationDispatchStarted = false;
     try {
-      await this.markDispatched(row, generateAttempt, authority.generation);
-      generationDispatchStarted = true;
-      generationStartedAt = this.now();
-      generated = await this.transport.generate(profile, prepared.generationBody, providerDeadlineAt, signal);
+      generated = await this.transport.generate(profile, prepared.generationBody, providerDeadlineAt, signal,
+        async () => {
+          this.qualificationBudget?.assertReserved(request, 'GENERATE');
+          await this.markDispatched(row, generateAttempt, authority.generation);
+          generationDispatchStarted = true;
+          generationStartedAt = this.now();
+        });
       generationResponseReceived = true;
       extracted = this.registry.extract(request, profile, prepared, generated.body);
       const encoded = JSON.stringify(extracted.result);
@@ -797,6 +1004,12 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       return this.toView(fresh ?? { ...row, status: 'UNKNOWN', result: { reason: 'UNKNOWN_OUTCOME' }, attempts: [] });
     } catch (error) {
       const failedBeforeDispatch = !generationDispatchStarted;
+      if (failedBeforeDispatch) this.qualificationBudget?.release(request, 'GENERATE');
+      if (error instanceof QualificationCallLimitError) {
+        await this.updateAttempt(row, generateAttempt, authority.generation, 'NOT_SENT', { outcome: 'QUALIFICATION_CALL_LIMIT' }, false);
+        await this.releaseBudget(row, generateAttempt, authority.generation, budget);
+        return this.finishWithoutDispatch(row, 'FAILED', 'QUOTA_EXCEEDED');
+      }
       const recorded = await this.recordUnknown(row, generateAttempt, authority.generation, error, 'GENERATE', request.requestId,
         request.provenance.traceId, providerDeadlineAt, this.now() - generationStartedAt, generationResponseReceived, failedBeforeDispatch);
       if (failedBeforeDispatch) {
@@ -1028,7 +1241,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       if (!result.count) return false;
       await tx.aiProviderRequest.updateMany({ where: { id: row.id, dispatchGeneration: generation }, data: { status: 'RUNNING' } });
       return true;
-    });
+    }, { timeout: 15_000 });
     if (!changed) throw new AiCapabilityError('UNAVAILABLE');
   }
 
@@ -1053,7 +1266,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
         status, result: result as Prisma.InputJsonValue, ...(expiresAt ? { resultExpiresAt: expiresAt } : {}),
       } });
       if (!updated.count) throw new AiCapabilityError('UNAVAILABLE');
-    });
+    }, { timeout: 15_000 });
   }
 
   private async recordUnknown(row: any, attempt: any, generation: number, error: unknown, phase: 'COUNT_TOKENS' | 'GENERATE',

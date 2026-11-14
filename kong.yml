@@ -27,7 +27,7 @@ services:
       - name: request-transformer
         config:
           remove:
-            headers: [x-user-id, x-user-role, x-user-email]
+            headers: [x-user-id, x-user-role, x-user-email, x-internal-secret, x-internal-call, x-internal-token, x-service-auth, x-service-intent]
     routes:
       - name: auth-session-public-route
         paths:
@@ -90,7 +90,10 @@ services:
               access:
                 - |
                   local method = kong.request.get_method()
-                  local path = kong.request.get_path()
+                  local path = ngx.unescape_uri(ngx.unescape_uri(kong.request.get_path())):gsub("/+", "/")
+                  if path == "/auth/internal" or path:match("^/auth/internal/") then
+                    return kong.response.exit(404, { success = false, code = 404, message = "Not found", data = ngx.null, trace_id = kong.request.get_header("x-trace-id") or "" })
+                  end
                   if method == "POST" then
                     if path == "/auth/login"
                       or path == "/auth/register"
@@ -127,6 +130,11 @@ services:
                   - x-user-id
                   - x-user-role
                   - x-user-email
+                  - x-internal-secret
+                  - x-internal-call
+                  - x-internal-token
+                  - x-service-auth
+                  - x-service-intent
 
       - name: auth-protected-route
         paths:
@@ -156,6 +164,19 @@ services:
                   - x-user-id
                   - x-user-role
                   - x-user-email
+                  - x-internal-secret
+                  - x-internal-call
+                  - x-internal-token
+                  - x-service-auth
+                  - x-service-intent
+          - name: pre-function
+            config:
+              access:
+                - |
+                  local path = ngx.unescape_uri(ngx.unescape_uri(kong.request.get_path())):gsub("/+", "/")
+                  if path == "/auth/internal" or path:match("^/auth/internal/") then
+                    return kong.response.exit(404, { success = false, code = 404, message = "Not found", data = ngx.null, trace_id = kong.request.get_header("x-trace-id") or "" })
+                  end
           - name: post-function
             config:
               access:
@@ -220,6 +241,19 @@ services:
                   - x-user-id
                   - x-user-role
                   - x-user-email
+                  - x-internal-secret
+                  - x-internal-call
+                  - x-internal-token
+                  - x-service-auth
+                  - x-service-intent
+          - name: pre-function
+            config:
+              access:
+                - |
+                  local path = ngx.unescape_uri(ngx.unescape_uri(kong.request.get_path())):gsub("/+", "/")
+                  if path == "/instructor/internal" or path:match("^/instructor/internal/") then
+                    return kong.response.exit(404, { success = false, code = 404, message = "Not found", data = ngx.null, trace_id = kong.request.get_header("x-trace-id") or "" })
+                  end
           - name: post-function
             config:
               access:
@@ -309,6 +343,19 @@ services:
                   - x-user-id
                   - x-user-role
                   - x-user-email
+                  - x-internal-secret
+                  - x-internal-call
+                  - x-internal-token
+                  - x-service-auth
+                  - x-service-intent
+          - name: pre-function
+            config:
+              access:
+                - |
+                  local path = ngx.unescape_uri(ngx.unescape_uri(kong.request.get_path())):gsub("/+", "/")
+                  if path == "/course/internal" or path:match("^/course/internal/") then
+                    return kong.response.exit(404, { success = false, code = 404, message = "Not found", data = ngx.null, trace_id = kong.request.get_header("x-trace-id") or "" })
+                  end
           - name: post-function
             config:
               access:
@@ -360,11 +407,20 @@ services:
                   - x-user-id
                   - x-user-role
                   - x-user-email
+                  - x-internal-secret
+                  - x-internal-call
+                  - x-internal-token
+                  - x-service-auth
+                  - x-service-intent
           - name: pre-function
             config:
               access:
                 - |
                   local method = kong.request.get_method()
+                  local path = ngx.unescape_uri(ngx.unescape_uri(kong.request.get_path())):gsub("/+", "/")
+                  if path == "/course/internal" or path:match("^/course/internal/") then
+                    return kong.response.exit(404, { success = false, code = 404, message = "Not found", data = ngx.null, trace_id = kong.request.get_header("x-trace-id") or "" })
+                  end
                   if method == "OPTIONS" then
                     return
                   end
@@ -447,6 +503,19 @@ services:
                   - x-user-id
                   - x-user-role
                   - x-user-email
+                  - x-internal-secret
+                  - x-internal-call
+                  - x-internal-token
+                  - x-service-auth
+                  - x-service-intent
+          - name: pre-function
+            config:
+              access:
+                - |
+                  local path = ngx.unescape_uri(ngx.unescape_uri(kong.request.get_path())):gsub("/+", "/")
+                  if path == "/learning/internal" or path:match("^/learning/internal/") then
+                    return kong.response.exit(404, { success = false, code = 404, message = "Not found", data = ngx.null, trace_id = kong.request.get_header("x-trace-id") or "" })
+                  end
           - name: post-function
             config:
               access:
@@ -494,11 +563,20 @@ services:
                   - x-user-id
                   - x-user-role
                   - x-user-email
+                  - x-internal-secret
+                  - x-internal-call
+                  - x-internal-token
+                  - x-service-auth
+                  - x-service-intent
           - name: pre-function
             config:
               access:
                 - |
                   local method = kong.request.get_method()
+                  local path = ngx.unescape_uri(ngx.unescape_uri(kong.request.get_path())):gsub("/+", "/")
+                  if path == "/learning/internal" or path:match("^/learning/internal/") then
+                    return kong.response.exit(404, { success = false, code = 404, message = "Not found", data = ngx.null, trace_id = kong.request.get_header("x-trace-id") or "" })
+                  end
                   if method == "OPTIONS" then
                     return
                   end
@@ -555,6 +633,19 @@ services:
                   - x-user-id
                   - x-user-role
                   - x-user-email
+                  - x-internal-secret
+                  - x-internal-call
+                  - x-internal-token
+                  - x-service-auth
+                  - x-service-intent
+          - name: pre-function
+            config:
+              access:
+                - |
+                  local path = ngx.unescape_uri(ngx.unescape_uri(kong.request.get_path())):gsub("/+", "/")
+                  if path == "/payment/internal" or path:match("^/payment/internal/") then
+                    return kong.response.exit(404, { success = false, code = 404, message = "Not found", data = ngx.null, trace_id = kong.request.get_header("x-trace-id") or "" })
+                  end
           - name: post-function
             config:
               access:
@@ -602,11 +693,20 @@ services:
                   - x-user-id
                   - x-user-role
                   - x-user-email
+                  - x-internal-secret
+                  - x-internal-call
+                  - x-internal-token
+                  - x-service-auth
+                  - x-service-intent
           - name: pre-function
             config:
               access:
                 - |
                   local method = kong.request.get_method()
+                  local path = ngx.unescape_uri(ngx.unescape_uri(kong.request.get_path())):gsub("/+", "/")
+                  if path == "/payment/internal" or path:match("^/payment/internal/") then
+                    return kong.response.exit(404, { success = false, code = 404, message = "Not found", data = ngx.null, trace_id = kong.request.get_header("x-trace-id") or "" })
+                  end
                   if method == "OPTIONS" then
                     return
                   end
@@ -657,6 +757,19 @@ services:
                   - x-user-id
                   - x-user-role
                   - x-user-email
+                  - x-internal-secret
+                  - x-internal-call
+                  - x-internal-token
+                  - x-service-auth
+                  - x-service-intent
+          - name: pre-function
+            config:
+              access:
+                - |
+                  local path = ngx.unescape_uri(ngx.unescape_uri(kong.request.get_path())):gsub("/+", "/")
+                  if path == "/media/internal" or path:match("^/media/internal/") then
+                    return kong.response.exit(404, { success = false, code = 404, message = "Not found", data = ngx.null, trace_id = kong.request.get_header("x-trace-id") or "" })
+                  end
           - name: post-function
             config:
               access:
@@ -704,11 +817,20 @@ services:
                   - x-user-id
                   - x-user-role
                   - x-user-email
+                  - x-internal-secret
+                  - x-internal-call
+                  - x-internal-token
+                  - x-service-auth
+                  - x-service-intent
           - name: pre-function
             config:
               access:
                 - |
                   local method = kong.request.get_method()
+                  local path = ngx.unescape_uri(ngx.unescape_uri(kong.request.get_path())):gsub("/+", "/")
+                  if path == "/media/internal" or path:match("^/media/internal/") then
+                    return kong.response.exit(404, { success = false, code = 404, message = "Not found", data = ngx.null, trace_id = kong.request.get_header("x-trace-id") or "" })
+                  end
                   if method == "OPTIONS" then
                     return
                   end
@@ -788,6 +910,19 @@ services:
                   - x-user-id
                   - x-user-role
                   - x-user-email
+                  - x-internal-secret
+                  - x-internal-call
+                  - x-internal-token
+                  - x-service-auth
+                  - x-service-intent
+          - name: pre-function
+            config:
+              access:
+                - |
+                  local path = ngx.unescape_uri(ngx.unescape_uri(kong.request.get_path())):gsub("/+", "/")
+                  if path == "/notification/internal" or path:match("^/notification/internal/") then
+                    return kong.response.exit(404, { success = false, code = 404, message = "Not found", data = ngx.null, trace_id = kong.request.get_header("x-trace-id") or "" })
+                  end
           - name: post-function
             config:
               access:
@@ -835,11 +970,20 @@ services:
                   - x-user-id
                   - x-user-role
                   - x-user-email
+                  - x-internal-secret
+                  - x-internal-call
+                  - x-internal-token
+                  - x-service-auth
+                  - x-service-intent
           - name: pre-function
             config:
               access:
                 - |
                   local method = kong.request.get_method()
+                  local path = ngx.unescape_uri(ngx.unescape_uri(kong.request.get_path())):gsub("/+", "/")
+                  if path == "/notification/internal" or path:match("^/notification/internal/") then
+                    return kong.response.exit(404, { success = false, code = 404, message = "Not found", data = ngx.null, trace_id = kong.request.get_header("x-trace-id") or "" })
+                  end
                   if method == "OPTIONS" then
                     return
                   end
