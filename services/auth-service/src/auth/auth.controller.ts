@@ -11,8 +11,10 @@ export class AuthController {
 
   @Post('register')
   @HttpCode(202)
-  async register(@Body() body: any, @TraceId() traceId: string) {
-    return this.authService.register(body, traceId);
+  async register(@Body() body: any, @Res({ passthrough: true }) res: Response, @TraceId() traceId: string) {
+    const response = await this.authService.register(body, traceId);
+    res.status(response.code);
+    return response;
   }
 
   @Post('login')
