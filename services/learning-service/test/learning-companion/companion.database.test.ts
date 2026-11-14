@@ -450,66 +450,26 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Learning Companion d
       .resolves.toMatchObject({ reservedUsdMicros });
   }, 60_000);
 
-  it('persists scripted practice through hidden GET, reveal, reload, and deletion without official learning writes', async () => {
+  it('safe-offs new practice turns before provider or persistence work', async () => {
     const provider = new CompanionProvider({ mode: 'scripted', nodeEnv: 'development', scriptModeApproved: true });
     const generatePractice = vi.spyOn(provider, 'generateCompanionPractice');
     const practiceCompanion = new CompanionService(prisma, config, provider, {
       retrieveCompanionKnowledge: async (query) => ({ query, passages: [], relatedResources: [], retrievalReason: 'NO_MATCH' }),
       projectCompanionAnswer: async () => { throw new Error('Practice must not project a chat answer'); },
     });
-    const before = {
-      progress: await prisma.lessonProgress.count({ where: { userId: ownerId } }),
-      spacedReview: await prisma.spacedReviewAttempt.count({ where: { userId: ownerId } }),
-      knowledgeReview: await prisma.knowledgeReviewAttempt.count({ where: { userId: ownerId } }),
-      enrollments: await prisma.enrollment.count({ where: { userId: ownerId } }),
-    };
     const conversation = await practiceCompanion.createConversation(actor, { requestId: randomUUID(), consent: {
       termsVersion: config.termsVersion!, profileVersion, accepted: true,
     } });
     createdConversationIds.push(conversation.conversationId);
-    const accepted = await practiceCompanion.createTurn(actor, conversation.conversationId, {
+    const turnCount = await prisma.learningCompanionTurn.count({ where: { conversationId: conversation.conversationId } });
+
+    await expect(practiceCompanion.createTurn(actor, conversation.conversationId, {
       requestId: randomUUID(), expectedRevision: conversation.revision, text: 'Check a new technology concept',
       mode: 'PRACTICE', practice: { count: 3, format: 'MCQ' },
-    });
+    })).rejects.toMatchObject({ code: 'UNAVAILABLE' });
 
-    await practiceCompanion.tick();
-    expect(generatePractice).toHaveBeenCalledOnce();
-    const persisted = await prisma.learningCompanionTurn.findUniqueOrThrow({ where: { id: accepted.turnId } });
-    expect(persisted).toMatchObject({ status: 'COMPLETED', dispatchState: 'NOT_SENT' });
-    expect(persisted.result).toMatchObject({ truncated: true, practice: { requestedCount: 3, groundingStatus: 'GENERAL' } });
-    const hidden = await practiceCompanion.getTurn(actor, conversation.conversationId, accepted.turnId);
-    const hiddenQuestion = hidden.practice?.questions[0];
-    expect(hidden).toMatchObject({ status: 'COMPLETED', answerOrigin: 'SCRIPTED', mode: 'PRACTICE', truncated: true });
-    expect(hiddenQuestion).toMatchObject({ revealedStage: 'QUESTION' });
-    expect(hiddenQuestion).not.toHaveProperty('hint');
-    expect(hiddenQuestion).not.toHaveProperty('answer');
-    expect(hiddenQuestion).not.toHaveProperty('explanation');
-    expect(JSON.stringify(hidden)).not.toMatch(/Explaining the idea|Gợi ý:|Đáp án:/u);
-
-    const revealed = await practiceCompanion.revealCompanionPractice(actor, conversation.conversationId, accepted.turnId, {
-      requestId: randomUUID(), expectedRevision: accepted.revision,
-      questionId: hiddenQuestion!.id,
-      stage: 'EXPLANATION',
-    });
-    expect(revealed.turn.practice?.questions[0]).toMatchObject({
-      revealedStage: 'EXPLANATION', answer: hiddenQuestion!.options![0]!.id,
-      hint: 'Try to connect the concept to an example.',
-      explanation: 'Explaining the idea and applying it to an example helps reveal what you understand.',
-    });
-    const reloaded = await practiceCompanion.getConversation(actor, conversation.conversationId);
-    expect(reloaded.turns[0]?.practice?.questions[0]).toMatchObject({ revealedStage: 'EXPLANATION' });
-
-    await expect(practiceCompanion.deleteConversation(actor, conversation.conversationId)).resolves.toMatchObject({ status: 'DELETED', turns: [] });
-    await practiceCompanion.tick();
-    await expect(prisma.learningCompanionTurn.findUniqueOrThrow({ where: { id: accepted.turnId } }))
-      .resolves.toMatchObject({ status: 'COMPLETED', input: null, result: null, dispatchState: 'NOT_SENT' });
-    expect((await practiceCompanion.getTurn(actor, conversation.conversationId, accepted.turnId)).practice).toBeUndefined();
-    expect(generatePractice).toHaveBeenCalledOnce();
-    expect({
-      progress: await prisma.lessonProgress.count({ where: { userId: ownerId } }),
-      spacedReview: await prisma.spacedReviewAttempt.count({ where: { userId: ownerId } }),
-      knowledgeReview: await prisma.knowledgeReviewAttempt.count({ where: { userId: ownerId } }),
-      enrollments: await prisma.enrollment.count({ where: { userId: ownerId } }),
-    }).toEqual(before);
+    expect(generatePractice).not.toHaveBeenCalled();
+    await expect(prisma.learningCompanionTurn.count({ where: { conversationId: conversation.conversationId } }))
+      .resolves.toBe(turnCount);
   }, 60_000);
 });

@@ -55,4 +55,42 @@ describe('QualificationCallBudget', () => {
     budget.reserve(request('decision-1'), 'GENERATE');
     expect(budget.physicalCalls).toBe(2);
   });
+
+  it('reserves campaign token and USD ceilings before generation and settles only actual usage', () => {
+    const budget = new QualificationCallBudget({ maxPhysicalCalls: 4, maxOperatorCalls: 2, maxOperatorTools: 8,
+      maxCompanionGenerationsPerTurn: 1, maxInputTokens: 10, maxOutputTokens: 8, maxUsdMicros: 50 });
+    budget.reserve(request('decision-1'), 'COUNT_TOKENS');
+    budget.reserve(request('decision-1'), 'GENERATE', { inputTokens: 6, outputTokens: 5, usdMicros: 40 });
+    budget.settle(request('decision-1'), 'GENERATE', { inputTokens: 4, outputTokens: 3, usdMicros: 30 });
+    budget.reserve(request('decision-2'), 'COUNT_TOKENS');
+    expect(() => budget.reserve(request('decision-2'), 'GENERATE', { inputTokens: 7, outputTokens: 1, usdMicros: 1 }))
+      .toThrow('QUALIFICATION_CALL_LIMIT');
+    expect(budget.physicalCalls).toBe(3);
+  });
+
+  it('replaces a generation reservation with settled usage and releases NOT_SENT reservations', () => {
+    const budget = new QualificationCallBudget({ maxPhysicalCalls: 4, maxOperatorCalls: 2, maxOperatorTools: 8,
+      maxCompanionGenerationsPerTurn: 1, maxInputTokens: 10, maxOutputTokens: 10, maxUsdMicros: 10 });
+    const first = request('decision-1');
+    budget.reserve(first, 'GENERATE', { inputTokens: 8, outputTokens: 8, usdMicros: 8 });
+    budget.settle(first, 'GENERATE', { inputTokens: 2, outputTokens: 3, usdMicros: 4 });
+
+    const second = request('decision-2');
+    budget.reserve(second, 'GENERATE', { inputTokens: 8, outputTokens: 7, usdMicros: 6 });
+    budget.release(second, 'GENERATE');
+    expect(budget.physicalCalls).toBe(1);
+
+    const third = request('decision-3');
+    expect(() => budget.reserve(third, 'GENERATE', { inputTokens: 8, outputTokens: 7, usdMicros: 6 }))
+      .not.toThrow();
+  });
+
+  it('blocks all provider reservations while leaving bounded Operator decisions available', () => {
+    const budget = new QualificationCallBudget({ maxPhysicalCalls: 6, maxOperatorCalls: 1, maxOperatorTools: 8,
+      maxCompanionGenerationsPerTurn: 1 }, false);
+    expect(budget.operatorBudget({ generationSlots: 4, readSlots: 3, toolSlots: 5, activeMs: 20_000 }))
+      .toEqual({ generationSlots: 1, readSlots: 3, toolSlots: 5, activeMs: 20_000 });
+    expect(() => budget.reserve(request('decision-1'), 'COUNT_TOKENS')).toThrow('QUALIFICATION_CALL_LIMIT');
+    expect(budget.physicalCalls).toBe(0);
+  });
 });

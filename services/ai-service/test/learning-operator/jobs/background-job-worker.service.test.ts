@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { BackgroundJobWorkerService } from '../../../src/learning-operator/jobs/background-job-worker.service.js';
 import { QualificationCallBudget } from '../../../src/capabilities/qualification-call-budget.js';
+import { deriveOperatorCapabilityRequestId } from '../../../src/learning-operator/providers/ai-decision.provider.js';
 
 const job = { schemaVersion: 2, jobId: '11111111-1111-4111-8111-111111111111', kind: 'RUN_OPERATOR',
   targetId: '22222222-2222-4222-8222-222222222222', targetRevision: 3, deliveryRevision: 1,
@@ -346,6 +347,207 @@ describe('AI background job worker', () => {
       { phase: 'GENERATE', dispatchState: 'SETTLED', settledAt: new Date() },
     ] } as never);
     await expect((fixture.worker as any).qualificationResultSettled(companionJob, liveCompanionRuntime().manifest)).resolves.toBe(true);
+  });
+  it('reports central UNKNOWN as unresolved even when every captured provider attempt is settled', async () => {
+    const runtime: any = liveRuntime();
+    runtime.manifest.scope = 'OPERATOR_ONLY';
+    runtime.manifest.operatorDialogue = { replies: [] };
+    runtime.manifest.limits.maxOperatorCalls = 6;
+    const fixture = workerFixture(undefined, 'api', undefined, runtime);
+    const requestId = deriveOperatorCapabilityRequestId(job.targetId, 1);
+    const task = { id: job.targetId, ownerId: lease.ownerId, requestId: runtime.manifest.requestIds.operator,
+      kind: 'GOAL_TO_SKILLS', status: 'PARTIAL', currentOperationId: null, decisionCount: 1, toolCount: 1,
+      outcome: { reason: 'UNAVAILABLE' }, checkpoint: {}, activeUsedMs: 100, profileVersion: job.profileVersion };
+    fixture.tx.learningOperatorTask.findFirst.mockResolvedValue(task as never);
+    fixture.tx.learningOperatorTask.findUnique.mockResolvedValue(task as never);
+    fixture.tx.learningOperatorUsageAttempt.count.mockResolvedValue(0);
+    const attempts = [
+      { id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', attemptId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+        phase: 'COUNT_TOKENS', dispatchState: 'SETTLED', settledAt: new Date(), observedInputTokens: 10 },
+      { id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', attemptId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+        phase: 'GENERATE', dispatchState: 'SETTLED', settledAt: new Date(), observedInputTokens: 10,
+        observedOutputTokens: 2, observedUsdMicros: 3 },
+    ];
+    fixture.tx.aiProviderRequest.findFirst.mockResolvedValue({ status: 'UNKNOWN', attempts } as never);
+    fixture.tx.aiProviderRequest.findMany.mockResolvedValue([{ requestId, status: 'UNKNOWN', attempts }] as never);
+    (fixture.worker as any).qualificationJobs = [{ ...job, kind: 'RUN_OPERATOR' }];
+
+    await expect(fixture.worker.readQualificationCaseSummary()).resolves.toMatchObject({
+      runId: runtime.manifest.runId, jobIds: [job.jobId], requestIds: [requestId],
+      attemptIds: attempts.map(attempt => attempt.attemptId), settlement: 'UNRESOLVED', physicalCalls: 2,
+      pendingOwnerOutcome: false, ownerEffectObserved: false, caseOutcome: 'HARNESS_FAILURE',
+    });
+    expect(fixture.tx.aiProviderRequest.findMany).toHaveBeenCalledWith({ where: { callerService: 'ai-service', requestId: { in: [requestId] } },
+      select: { requestId: true, status: true, attempts: { select: { attemptId: true, phase: true, dispatchState: true,
+        settledAt: true, observedInputTokens: true, observedOutputTokens: true, observedUsdMicros: true } } } });
+  });
+  it.each([
+    { phaseState: 'NOT_SENT', settlement: 'SETTLED', outcome: 'FUNCTIONAL_FAIL', physicalCalls: 1 },
+    { phaseState: 'UNKNOWN', settlement: 'UNRESOLVED', outcome: 'HARNESS_FAILURE', physicalCalls: 2 },
+  ])('distinguishes a terminal failed request from a failed request with uncertainty: $phaseState', async expected => {
+    const runtime: any = liveRuntime();
+    runtime.manifest.scope = 'OPERATOR_ONLY';
+    runtime.manifest.operatorDialogue = { replies: [] };
+    runtime.manifest.limits.maxOperatorCalls = 6;
+    const fixture = workerFixture(undefined, 'api', undefined, runtime);
+    const requestId = deriveOperatorCapabilityRequestId(job.targetId, 1);
+    const task = { id: job.targetId, ownerId: lease.ownerId, requestId: runtime.manifest.requestIds.operator,
+      kind: 'GOAL_TO_SKILLS', status: 'PARTIAL', currentOperationId: null, decisionCount: 1, toolCount: 1,
+      outcome: { reason: 'UNSUPPORTED_COVERAGE' }, checkpoint: {}, activeUsedMs: 100, profileVersion: job.profileVersion };
+    fixture.tx.learningOperatorTask.findFirst.mockResolvedValue(task as never);
+    fixture.tx.learningOperatorTask.findUnique.mockResolvedValue(task as never);
+    fixture.tx.learningOperatorUsageAttempt.count.mockResolvedValue(1);
+    const attempts = [
+      { attemptId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', phase: 'COUNT_TOKENS', dispatchState: 'SETTLED',
+        settledAt: new Date(), observedInputTokens: 10, observedUsdMicros: 1 },
+      { attemptId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', phase: 'GENERATE', dispatchState: expected.phaseState,
+        settledAt: expected.phaseState === 'NOT_SENT' ? null : new Date(), observedInputTokens: expected.phaseState === 'UNKNOWN' ? 10 : null,
+        observedOutputTokens: expected.phaseState === 'UNKNOWN' ? 2 : null, observedUsdMicros: expected.phaseState === 'UNKNOWN' ? 3 : null },
+    ];
+    const request = { requestId, status: 'FAILED', attempts };
+    fixture.tx.aiProviderRequest.findMany.mockResolvedValue([request] as never);
+    (fixture.worker as any).qualificationJobs = [{ ...job, kind: 'RUN_OPERATOR' }];
+
+    await expect(fixture.worker.readQualificationCaseSummary()).resolves.toMatchObject({
+      settlement: expected.settlement, caseOutcome: expected.outcome, physicalCalls: expected.physicalCalls,
+      requestIds: [requestId], attemptIds: attempts.map(attempt => attempt.attemptId),
+    });
+  });
+  it('captures a prevalidated job before a settled terminal failure is thrown to the runner', async () => {
+    const runtime: any = liveRuntime();
+    runtime.manifest.scope = 'OPERATOR_ONLY';
+    runtime.manifest.operatorDialogue = { replies: [] };
+    runtime.manifest.limits.maxOperatorCalls = 6;
+    const fixture = workerFixture(undefined, 'api', undefined, runtime);
+    const requestId = deriveOperatorCapabilityRequestId(job.targetId, 1);
+    const task: any = { id: job.targetId, ownerId: lease.ownerId, requestId: runtime.manifest.requestIds.operator,
+      kind: 'GOAL_TO_SKILLS', status: 'QUEUED', currentOperationId: null, backgroundRevision: job.targetRevision,
+      writerGeneration: job.writerGeneration, decisionCount: 0, toolCount: 0, leaseToken: 0, checkpoint: null,
+      activeUsedMs: 0, profileVersion: job.profileVersion };
+    fixture.tx.learningOperatorTask.findFirst.mockResolvedValue(task);
+    fixture.tx.learningOperatorTask.findUnique.mockImplementation(async () => task);
+    fixture.tx.learningOperatorUsageAttempt.count.mockResolvedValue(0);
+    vi.spyOn(fixture.worker as any, 'executeCurrentJob').mockImplementation(async () => {
+      Object.assign(task, { status: 'PARTIAL', decisionCount: 1, toolCount: 1, outcome: { reason: 'UNSUPPORTED_COVERAGE' } });
+      throw new Error('QUALIFICATION_RESULT_UNCERTAIN');
+    });
+    fixture.tx.aiProviderRequest.findMany.mockResolvedValue([{ requestId, status: 'FAILED', attempts: [
+      { attemptId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', phase: 'COUNT_TOKENS', dispatchState: 'SETTLED',
+        settledAt: new Date(), observedInputTokens: 10, observedUsdMicros: 1 },
+      { attemptId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', phase: 'GENERATE', dispatchState: 'NOT_SENT',
+        settledAt: null, observedInputTokens: null, observedOutputTokens: null, observedUsdMicros: null },
+    ] }] as never);
+    fixture.tx.aiProviderRequest.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce(null).mockResolvedValue({ status: 'FAILED', attempts: [
+      { phase: 'COUNT_TOKENS', dispatchState: 'SETTLED', settledAt: new Date() },
+      { phase: 'GENERATE', dispatchState: 'NOT_SENT', settledAt: null },
+    ] } as never);
+
+    await expect(fixture.worker.executeExactQualificationJob(job as never)).rejects.toThrow('QUALIFICATION_RESULT_UNCERTAIN');
+    await expect(fixture.worker.readQualificationCaseSummary()).resolves.toMatchObject({
+      jobIds: [job.jobId], requestIds: [requestId], settlement: 'SETTLED', caseOutcome: 'FUNCTIONAL_FAIL',
+    });
+  });
+  it('keeps a nonterminal operator task unresolved despite settled provider accounting', async () => {
+    const runtime: any = liveRuntime();
+    runtime.manifest.scope = 'OPERATOR_ONLY';
+    runtime.manifest.operatorDialogue = { replies: [] };
+    runtime.manifest.limits.maxOperatorCalls = 6;
+    const fixture = workerFixture(undefined, 'api', undefined, runtime);
+    const requestId = deriveOperatorCapabilityRequestId(job.targetId, 1);
+    const task = { id: job.targetId, ownerId: lease.ownerId, requestId: runtime.manifest.requestIds.operator,
+      kind: 'GOAL_TO_SKILLS', status: 'RUNNING', currentOperationId: null, decisionCount: 1, toolCount: 1,
+      outcome: null, checkpoint: {}, activeUsedMs: 100, profileVersion: job.profileVersion };
+    fixture.tx.learningOperatorTask.findUnique.mockResolvedValue(task as never);
+    fixture.tx.aiProviderRequest.findMany.mockResolvedValue([{ requestId, status: 'SETTLED', attempts: [
+      { attemptId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', phase: 'COUNT_TOKENS', dispatchState: 'SETTLED',
+        settledAt: new Date(), observedInputTokens: 10, observedUsdMicros: 1 },
+      { attemptId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', phase: 'GENERATE', dispatchState: 'SETTLED',
+        settledAt: new Date(), observedInputTokens: 10, observedOutputTokens: 2, observedUsdMicros: 3 },
+    ] }] as never);
+    fixture.tx.aiProviderRequest.findFirst.mockResolvedValue({ status: 'SETTLED', attempts: [
+      { phase: 'COUNT_TOKENS', dispatchState: 'SETTLED', settledAt: new Date() },
+      { phase: 'GENERATE', dispatchState: 'SETTLED', settledAt: new Date() },
+    ] } as never);
+    (fixture.worker as any).qualificationJobs = [{ ...job, kind: 'RUN_OPERATOR' }];
+
+    await expect(fixture.worker.readQualificationCaseSummary()).resolves.toMatchObject({
+      settlement: 'SETTLED', caseOutcome: 'HARNESS_FAILURE',
+    });
+  });
+  it('aggregates one final Operator task once while retaining every dialogue job ID', async () => {
+    const runtime: any = liveRuntime();
+    runtime.manifest.scope = 'OPERATOR_ONLY';
+    runtime.manifest.operatorDialogue = { replies: [{ requestId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', answer: 'SQL beginner' }] };
+    runtime.manifest.limits.maxOperatorCalls = 6;
+    const fixture = workerFixture(undefined, 'api', undefined, runtime);
+    const requestIds = [1, 2].map(index => deriveOperatorCapabilityRequestId(job.targetId, index));
+    const task = { id: job.targetId, ownerId: lease.ownerId, requestId: runtime.manifest.requestIds.operator,
+      kind: 'GOAL_TO_SKILLS', status: 'WAITING_CONFIRMATION', currentOperationId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      decisionCount: 2, toolCount: 3, outcome: null, checkpoint: {}, activeUsedMs: 100, profileVersion: job.profileVersion };
+    fixture.tx.learningOperatorTask.findUnique.mockResolvedValue(task as never);
+    fixture.tx.learningOperatorOperation.findUnique.mockResolvedValue({ id: task.currentOperationId, taskId: task.id, status: 'DRAFT' } as never);
+    const attempts = requestIds.flatMap((requestId, index) => [
+      { attemptId: `bbbbbbbb-bbbb-4bbb-8bbb-${String(index + 1).padStart(12, '0')}`, phase: 'COUNT_TOKENS',
+        dispatchState: 'SETTLED', settledAt: new Date(), observedInputTokens: 10, observedUsdMicros: 1 },
+      { attemptId: `cccccccc-cccc-4ccc-8ccc-${String(index + 1).padStart(12, '0')}`, phase: 'GENERATE',
+        dispatchState: 'SETTLED', settledAt: new Date(), observedInputTokens: 10, observedOutputTokens: 2, observedUsdMicros: 3 },
+    ]);
+    fixture.tx.aiProviderRequest.findMany.mockResolvedValue(requestIds.map((requestId, index) => ({ requestId, status: 'SETTLED',
+      attempts: attempts.slice(index * 2, index * 2 + 2) })) as never);
+    fixture.tx.aiProviderRequest.findFirst.mockResolvedValue({ status: 'SETTLED', attempts: [
+      { phase: 'COUNT_TOKENS', dispatchState: 'SETTLED', settledAt: new Date() },
+      { phase: 'GENERATE', dispatchState: 'SETTLED', settledAt: new Date() },
+    ] } as never);
+    const secondJob = { ...job, jobId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', targetRevision: job.targetRevision + 1 };
+    (fixture.worker as any).qualificationJobs = [{ ...job, kind: 'RUN_OPERATOR' }, { ...secondJob, kind: 'RUN_OPERATOR' }];
+
+    await expect(fixture.worker.readQualificationCaseSummary()).resolves.toMatchObject({
+      jobIds: [job.jobId, secondJob.jobId], requestIds, attemptIds: attempts.map(attempt => attempt.attemptId),
+      settlement: 'SETTLED', caseOutcome: 'SUCCESS',
+    });
+
+    task.checkpoint = { pendingAiRequestId: requestIds[1] };
+    await expect(fixture.worker.readQualificationCaseSummary()).resolves.toMatchObject({
+      jobIds: [job.jobId, secondJob.jobId], requestIds, settlement: 'UNRESOLVED', caseOutcome: 'HARNESS_FAILURE',
+    });
+  });
+  it('stops a draft-cancel case with a still-DRAFT proposal after its final cancellation stage was skipped', async () => {
+    const runtime: any = liveRuntime();
+    runtime.manifest.scope = 'OPERATOR_ONLY';
+    runtime.manifest.operatorDialogue = { replies: [] };
+    runtime.manifest.draftCancel = { requestId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' };
+    runtime.manifest.limits.maxOperatorCalls = 6;
+    const fixture = workerFixture(undefined, 'api', undefined, runtime);
+    const requestId = deriveOperatorCapabilityRequestId(job.targetId, 1);
+    const task = { id: job.targetId, ownerId: lease.ownerId, requestId: runtime.manifest.requestIds.operator,
+      kind: 'GOAL_TO_SKILLS', status: 'WAITING_CONFIRMATION', currentOperationId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+      decisionCount: 1, toolCount: 2, outcome: null, checkpoint: {}, activeUsedMs: 100, profileVersion: job.profileVersion };
+    const attempts = [
+      { attemptId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', phase: 'COUNT_TOKENS', dispatchState: 'SETTLED', settledAt: new Date(), observedInputTokens: 10, observedUsdMicros: 1 },
+      { attemptId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', phase: 'GENERATE', dispatchState: 'SETTLED', settledAt: new Date(), observedInputTokens: 10,
+        observedOutputTokens: 2, observedUsdMicros: 3 },
+    ];
+    fixture.tx.learningOperatorTask.findUnique.mockResolvedValue(task as never);
+    fixture.tx.learningOperatorOperation.findUnique.mockResolvedValue({ id: task.currentOperationId, taskId: task.id, status: 'DRAFT' } as never);
+    fixture.tx.aiProviderRequest.findMany.mockResolvedValue([{ requestId, status: 'SETTLED', attempts }] as never);
+    fixture.tx.aiProviderRequest.findFirst.mockResolvedValue({ status: 'SETTLED', attempts } as never);
+    (fixture.worker as any).qualificationJobs = [{ ...job, kind: 'RUN_OPERATOR' }];
+
+    await expect(fixture.worker.readQualificationCaseSummary()).resolves.toMatchObject({
+      requestIds: [requestId], attemptIds: attempts.map(attempt => attempt.attemptId), physicalCalls: 2,
+      settlement: 'UNRESOLVED', pendingOwnerOutcome: true, caseOutcome: 'HARNESS_FAILURE',
+    });
+    expect(fixture.tx.learningOperatorOperation.update).toBeUndefined();
+  });
+  it('does not report zero calls when a known job cannot be read for final accounting', async () => {
+    const runtime: any = liveRuntime();
+    runtime.manifest.scope = 'OPERATOR_ONLY';
+    runtime.manifest.operatorDialogue = { replies: [] };
+    const fixture = workerFixture(undefined, 'api', undefined, runtime);
+    (fixture.worker as any).qualificationJobs = [{ ...job, kind: 'RUN_OPERATOR' }];
+    fixture.tx.learningOperatorTask.findUnique.mockRejectedValue(new Error('database unavailable') as never);
+
+    await expect(fixture.worker.readQualificationCaseSummary()).rejects.toThrow('QUALIFICATION_SUMMARY_UNAVAILABLE');
   });
   it('settles every Companion public-read phase from its turn journal, without requiring a legacy request', async () => {
     const fixture = workerFixture(undefined, 'api', undefined, liveCompanionRuntime());

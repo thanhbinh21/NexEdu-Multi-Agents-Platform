@@ -210,6 +210,10 @@ export class OperatorTaskService {
       || evaluation.mode === 'AI_WORKFLOW' && !this.policy.providerEnabled)) throw operatorError('UNAVAILABLE', 503);
   }
 
+  private assertMvpTask(taskInput: { kind: string; append?: unknown }) {
+    if (taskInput.kind !== 'GOAL_TO_SKILLS' || taskInput.append) throw operatorError('OUTSIDE_SCOPE', 403);
+  }
+
   async assertStartAvailable(actor: TaskActor, input: unknown) {
     const parsed = startOperatorTaskInputSchema.safeParse(input);
     if (!parsed.success) throw operatorError('INVALID_INPUT', 400);
@@ -224,6 +228,7 @@ export class OperatorTaskService {
       if (prior.id !== taskId || prior.requestHash !== operatorRequestHash(taskInput)) throw operatorError('REQUEST_MISMATCH');
       return;
     }
+    this.assertMvpTask(taskInput);
     this.assertAdmission(actor, taskInput.kind !== 'EDIT_OWNED_ROADMAP' || 'goal' in taskInput);
     if (taskInput.kind === 'GOAL_TO_SKILLS' && !taskInput.append) await this.assertCapacityAvailable();
     if (taskInput.kind === 'EDIT_OWNED_ROADMAP' && 'goal' in taskInput) await this.assertCapacityAvailable();
@@ -269,6 +274,7 @@ export class OperatorTaskService {
             && serviceBodyHash(priorControls.ownerEditOperations ?? null) !== serviceBodyHash(admission.operations)) throw operatorError('REQUEST_MISMATCH');
         return prior;
       }
+      this.assertMvpTask(taskInput);
       const writerGeneration = await this.activeGeneration(tx);
       if (!await readBackgroundTransportLane(tx)) throw operatorError('UNAVAILABLE', 503);
       this.assertAdmission(actor, taskInput.kind !== 'EDIT_OWNED_ROADMAP' || 'goal' in taskInput);
@@ -845,9 +851,13 @@ export class OperatorTaskService {
         const draft = op?.payload as { title?: string; skills?: { catalogRef?: { kind?: string; id?: string } }[] } | null;
         const context = checkpoint.context as Record<string, unknown> | undefined;
         nextCheckpoint = { ...checkpoint,
-          ...(context ? { context: { ...context, candidates: {} } } : {}),
-          ...(Array.isArray(checkpoint.observations) ? { observations: checkpoint.observations.filter(row =>
-            typeof row !== 'object' || row === null || !('name' in row) || row.name !== 'preview_skills') } : {}),
+          ...(context ? { context: { ...context, candidates: {}, ...(task.kind === 'GOAL_TO_SKILLS'
+            ? { observedSkills: {}, observedRefs: [], observedItems: [], readSkills: [],
+              observedSkillSnapshots: {}, observedSkillItems: {} } : {}) } } : {}),
+          ...(task.kind === 'GOAL_TO_SKILLS'
+            ? { observations: [], workflowSelectionAttempted: false, reviewedGoal: acceptedMessage!.text }
+            : Array.isArray(checkpoint.observations) ? { observations: checkpoint.observations.filter(row =>
+              typeof row !== 'object' || row === null || !('name' in row) || row.name !== 'preview_skills') } : {}),
           ...(op ? { currentProposal: { title: draft?.title,
             skillRoadmapIds: draft?.skills?.flatMap(skill => skill.catalogRef?.kind === 'ROADMAP' && typeof skill.catalogRef.id === 'string' ? [skill.catalogRef.id] : []) ?? [] } } : {}),
         };

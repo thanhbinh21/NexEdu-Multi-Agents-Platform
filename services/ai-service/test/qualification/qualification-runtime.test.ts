@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { deriveAgentTaskId } from '@lms/nestjs-common';
-import { parseQualificationManifest, resolveAiQualificationRuntime, resolveQualificationCommand } from '../../src/qualification/qualification-runtime.js';
+import { parseQualificationManifest, qualificationContextMatches, resolveAiQualificationRuntime, resolveQualificationCommand } from '../../src/qualification/qualification-runtime.js';
 
 const manifest = {
   version: 1,
@@ -19,6 +19,12 @@ const liveResources = { conversationId: '6434fb8c-80b5-46a5-841f-bf93aa4681fa',
   taskId: '7941cbfd-797a-4f56-8d14-364ad2b52689' };
 
 describe('qualification runtime manifest', () => {
+  it('compares admitted context canonically while preserving array order', () => {
+    expect(qualificationContextMatches({ ref: { kind: 'PUBLIC_ROADMAP', id: 'roadmap.sql' }, hash: 'a'.repeat(64) },
+      { hash: 'a'.repeat(64), ref: { id: 'roadmap.sql', kind: 'PUBLIC_ROADMAP' } })).toBe(true);
+    expect(qualificationContextMatches([{ id: 'first' }, { id: 'second' }], [{ id: 'second' }, { id: 'first' }])).toBe(false);
+  });
+
   it('supports a Companion-only pair with immutable public context snapshots', () => {
     const refs = [{ kind: 'PUBLIC_ROADMAP', id: 'roadmap.sql' }];
     const companionOnly = { ...manifest, scope: 'COMPANION_ONLY', admissions: {
@@ -45,6 +51,29 @@ describe('qualification runtime manifest', () => {
     expect(parseQualificationManifest(JSON.stringify(input))).toMatchObject(input);
     expect(() => parseQualificationManifest(JSON.stringify({ ...input, draftCancel: undefined }))).not.toThrow();
   });
+  it('accepts draft-only integration only for an exact CHECK Operator draft-and-cancel scope', () => {
+    const input = { ...manifest, scope: 'OPERATOR_ONLY', draftOnlyIntegration: true,
+      authorizationRef: 'cp4-draft-only', operatorDialogue: { replies: [] },
+      draftCancel: { requestId: 'cba984bf-2877-4c41-9820-7ce33e878aa9' },
+      resources: { taskId: deriveAgentTaskId(manifest.actorId, manifest.requestIds.operator) },
+      admissions: { operator: { requestId: manifest.requestIds.operator, kind: 'GOAL_TO_SKILLS', goal: 'Learn SQL',
+        consent: { accepted: true, termsVersion: 'terms-v1', profileVersion: 'profile-v1' } } } };
+    expect(parseQualificationManifest(JSON.stringify(input))).toMatchObject(input);
+    const runtime = resolveAiQualificationRuntime({ NODE_ENV: 'development', AI_QUALIFICATION_MODE: 'CHECK',
+      NEXEDU_AI_QUALIFICATION_MANIFEST_JSON: JSON.stringify(input) } as NodeJS.ProcessEnv);
+    expect(runtime?.budget.providerDispatchAllowed).toBe(false);
+    expect(() => runtime?.budget.reserve({ requestId: manifest.requestIds.operator, purpose: 'operator-decision' } as any, 'COUNT_TOKENS'))
+      .toThrow('QUALIFICATION_CALL_LIMIT');
+    for (const mismatch of [
+      { mode: 'LIVE', allowance: { id: 'no-live', maxPhysicalCalls: 6 } },
+      { scope: 'COMPANION_ONLY' },
+      { resources: { taskId: manifest.runId } },
+      { operatorDialogue: undefined },
+      { draftCancel: undefined },
+      { ownerApply: true },
+      { allowance: { id: 'no-live', maxPhysicalCalls: 6 } },
+    ]) expect(() => parseQualificationManifest(JSON.stringify({ ...input, ...mismatch }))).toThrow();
+  });
 
   it('accepts real Apply only for a bound LIVE Operator dialogue', () => {
     const input = { ...manifest, mode: 'LIVE', scope: 'OPERATOR_ONLY', ownerApply: true,
@@ -65,6 +94,21 @@ describe('qualification runtime manifest', () => {
     expect(() => parseQualificationManifest(JSON.stringify({ ...dialogue, operatorDialogue: { replies: [
       { requestId: manifest.requestIds.operator, answer: 'different' }] } }))).toThrow();
   });
+  it('fails closed before COUNT when a corpus requires ALL_PHASES USD accounting without a COUNT cost bound', () => {
+    const corpusChild = { ...manifest, mode: 'LIVE', usdAccountingBasis: 'ALL_PHASES', resources: liveResources,
+      allowance: { id: 'corpus-child', maxPhysicalCalls: 6, maxUsdMicros: 1_000 } };
+    const runtime = resolveAiQualificationRuntime({ NODE_ENV: 'development', AI_QUALIFICATION_MODE: 'LIVE',
+      NEXEDU_AI_QUALIFICATION_MANIFEST_JSON: JSON.stringify(corpusChild) } as NodeJS.ProcessEnv);
+    expect(runtime?.budget.providerDispatchAllowed).toBe(false);
+    expect(() => runtime?.budget.reserve({ requestId: manifest.requestIds.operator, purpose: 'operator-decision' } as any, 'COUNT_TOKENS'))
+      .toThrow('QUALIFICATION_CALL_LIMIT');
+
+    const legacy = { ...manifest, mode: 'LIVE', resources: liveResources, allowance: { id: 'legacy-live', maxPhysicalCalls: 6 } };
+    const legacyRuntime = resolveAiQualificationRuntime({ NODE_ENV: 'development', AI_QUALIFICATION_MODE: 'LIVE',
+      NEXEDU_AI_QUALIFICATION_MANIFEST_JSON: JSON.stringify(legacy) } as NodeJS.ProcessEnv);
+    expect(legacyRuntime?.budget.providerDispatchAllowed).toBe(true);
+  });
+
   it('accepts an Operator-only run and binds its reviewed goal and consent to the original request', () => {
     const operator = { kind: 'GOAL_TO_SKILLS', requestId: manifest.requestIds.operator, goal: 'Tôi muốn học SQL',
       consent: { accepted: true, termsVersion: 'terms-v1', profileVersion: 'profile-v1' } };

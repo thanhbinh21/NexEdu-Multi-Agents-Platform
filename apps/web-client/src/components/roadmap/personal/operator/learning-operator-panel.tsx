@@ -526,7 +526,8 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
     }
   }, [actorId, ownedEditLoading, invalidateSession]);
 
-  const editRequested = searchParams.get('edit') === '1' && searchParams.get('view') === 'tasks';
+  const editRequested = searchParams.get('edit') === '1' && searchParams.get('view') === 'tasks'
+    && capabilities?.supportedKinds?.includes('EDIT_OWNED_ROADMAP') === true;
   const assistedEditRequested = searchParams.get('assisted') === '1';
   const requestedEditMode = searchParams.get('operation');
   useEffect(() => {
@@ -771,7 +772,7 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
             </Alert>
           )}
 
-          {!taskId && !requestRecoveryId && capabilities?.enabled && (
+          {!taskId && !requestRecoveryId && capabilities?.enabled && capabilities.supportedKinds?.includes('EDIT_OWNED_ROADMAP') && (
             <Card className="glass-panel overflow-hidden border-primary/20 shadow-md">
               <CardHeader className="bg-gradient-to-r from-primary/5 via-primary/[0.02] to-transparent border-b border-border/40 pb-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1387,9 +1388,9 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
                               <ArrowRight className="ml-1.5 size-4" />
                             </Link>
                           </Button>
-                          <Button variant="outline" className="rounded-xl" disabled={busy || !capabilities?.enabled || taskLookupTerminal} onClick={() => command('/api/learning-operator/tasks', { requestId: newPersonalCommandId(), kind: 'ARCHIVE_CREATED_PLAN', sourceTaskId: task.taskId })}>
+                          {capabilities?.supportedKinds?.includes('ARCHIVE_CREATED_PLAN') && <Button variant="outline" className="rounded-xl" disabled={busy || !capabilities?.enabled || taskLookupTerminal} onClick={() => command('/api/learning-operator/tasks', { requestId: newPersonalCommandId(), kind: 'ARCHIVE_CREATED_PLAN', sourceTaskId: task.taskId })}>
                             Lưu trữ lộ trình đã tạo
-                          </Button>
+                          </Button>}
                           <Button variant="ghost" className="rounded-xl" onClick={startAnotherTask}>
                             Tạo yêu cầu mới
                           </Button>

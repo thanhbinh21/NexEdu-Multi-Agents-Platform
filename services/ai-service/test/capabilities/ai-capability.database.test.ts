@@ -61,6 +61,12 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('AI capability reques
     await prisma.$disconnect();
   });
 
+  function waitForLock(ready: Promise<void>, holder: Promise<unknown>): Promise<void> {
+    return Promise.race([ready, holder.then(() => {
+      throw new Error('Lock holder completed before acquiring the row lock');
+    }, error => Promise.reject(error))]);
+  }
+
   it('keeps dispatch fencing atomic across a six-second authority lock without calling a provider', async () => {
     const target = resolveDevelopmentTarget('ai');
     await verifyDevelopmentTarget(target);
@@ -76,7 +82,6 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('AI capability reques
       await tx.$queryRaw`SELECT id FROM ai_runtime_authorities WHERE id = 'ai' FOR UPDATE`;
       locked(); await held;
     }, { timeout: 20_000 });
-    await ready;
     const timer = setTimeout(release, 6_500);
     const port = { $transaction: (work: (tx: unknown) => Promise<unknown>, options: unknown) => prisma!.$transaction(async tx => {
       await tx.aiProviderRequest.create({ data: { id: rowId, callerService: caller, requestId: randomUUID(), inputHash: 'a'.repeat(64),
@@ -88,6 +93,7 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('AI capability reques
       throw rollback;
     }, options as never) };
     try {
+      await waitForLock(ready, holder);
       await expect((AiCapabilityService.prototype as any).markDispatched.call({ prisma: port }, { id: rowId }, { id: attemptId }, authority.generation))
         .rejects.toBe(rollback);
     } finally { clearTimeout(timer); release(); await holder; }
@@ -111,9 +117,9 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('AI capability reques
       await tx.$queryRaw`SELECT id FROM ai_provider_requests WHERE id = ${rowId} FOR UPDATE`;
       locked(); await held;
     }, { timeout: 20_000 });
-    await ready;
     const timer = setTimeout(release, 6_500);
     try {
+      await waitForLock(ready, holder);
       await (AiCapabilityService.prototype as any).writeRequestResult.call({ prisma: databasePort }, rowId, 1, 'SETTLED', {
         payload: { functionCall: { name: 'answer_learning', args: { blocks: [] } } }, usage: { inputTokens: 4, outputTokens: 2 },
       }, new Date(Date.now() + 60_000));

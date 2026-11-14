@@ -33,11 +33,13 @@ interface Checkpoint {
   question?: string;
   consumedMessageId?: string;
   currentProposal?: { title?: string; skillRoadmapIds?: string[] };
+  reviewedGoal?: string;
   pendingOwnerPrepare?: PendingOwnerPrepare;
   ownerReadSlotsReserved?: number;
   editToolReserved?: boolean;
   pendingAiRequestId?: string;
   workflowSelectionAttempted?: boolean;
+  workflowClarificationUsed?: boolean;
   providerRetries?: number;
   projectId?: string;
   activeModel?: string;
@@ -55,7 +57,38 @@ function waitFor(ms: number, signal: AbortSignal): Promise<void> {
     signal.addEventListener('abort', abort, { once: true });
   });
 }
-const normalize = (value: string) => value.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase().trim();
+const normalize = (value: string) => value.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase().replace(/đ/gu, 'd').trim();
+const operatorSearchStopwords = new Set(`i want to learn study build create make small a an the for in on with from my app application website program programming coding code software technology tech hour hours week weeks month months day days during within over and or of about three each every contact email which skill prepare per can spend time web data general development developer hoc minh toi muon tim hieu lo trinh trong gio tuan thang ngay moi bat dau dau mot voi de cac cong nghe ky nang lap nhung chua ro nen chon hay du lieu`.split(' '));
+export const operatorSearchTerms = (value: string) => [...new Set((value.match(/[\p{L}\p{N}+#.-]{2,}/gu) ?? [])
+  .map(term => term.replace(/^[#+.-]+|[#+.-]+$/gu, ''))
+  .filter(term => !!term && !operatorSearchStopwords.has(normalize(term))
+    && !/^\d+(?:h|hr|hrs|hour|hours|w|wk|wks|week|weeks|d|day|days|mo|month|months)$/iu.test(term)))].slice(0, 6);
+export function operatorSearchQueries(goal: string, answer: string | undefined, searched: readonly string[]): string[] {
+  const query = (answer && operatorSearchTerms(answer).length ? answer : goal).trim().replace(/\s+/gu, ' ').slice(0, 200);
+  return query.length >= 2 && !searched.includes(query) ? [query] : [];
+}
+export function operatorNoMatchResponse(goal: string, answer?: string) {
+  const needsClarification = operatorSearchTerms(goal).length === 0 && operatorSearchTerms(answer ?? '').length === 0;
+  return { needsClarification, message: needsClarification
+    ? 'Bạn muốn học công nghệ hoặc lĩnh vực nào? Hãy cho mình biết tên cụ thể để tìm Skill phù hợp.'
+    : 'Hiện chưa tìm thấy Skill phù hợp trong Catalog công khai. Bạn có thể thử một công nghệ khác đang có Skill.' };
+}
+export function operatorTechnologyCompatible(goal: string, title: string, answer = ''): boolean {
+  const goalText = normalize(goal);
+  const answerText = normalize(answer);
+  const titleText = normalize(title);
+  const has = (text: string, technology: string) => new RegExp(`(^|[^\\p{L}\\p{N}])${technology}($|[^\\p{L}\\p{N}])`, 'iu').test(text);
+  const goalJava = has(goalText, 'java');
+  const goalJavaScript = has(goalText, 'javascript');
+  const answerJava = has(answerText, 'java');
+  const answerJavaScript = has(answerText, 'javascript');
+  const titleJava = has(titleText, 'java');
+  const titleJavaScript = has(titleText, 'javascript');
+  const requireJava = goalJava && !goalJavaScript || !goalJava && !goalJavaScript && answerJava && !answerJavaScript;
+  const requireJavaScript = goalJavaScript && !goalJava || !goalJava && !goalJavaScript && answerJavaScript && !answerJava;
+  return !(requireJava && titleJavaScript && !titleJava)
+    && !(requireJavaScript && titleJava && !titleJavaScript);
+}
 const record = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 function safeToolArgs(args: Record<string, unknown>): Record<string, unknown> {
   return Object.fromEntries(Object.entries(args).map(([key, value]) => [key,
@@ -326,7 +359,7 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
         checkpoint.consumedMessageId = newMessage.id;
         await this.tasks.updateLease(lease, { checkpoint: operatorJson(checkpoint) });
       }
-      if (task.executionMode !== 'OPERATOR') { await this.runEvaluationBaseline(actor, task, lease, checkpoint, controller.signal); return; }
+      if (task.kind === 'GOAL_TO_SKILLS') { await this.runEvaluationBaseline(actor, task, lease, checkpoint, controller.signal); return; }
       while (!controller.signal.aborted) {
         task = await this.tasks.get(actor, task.id); assertOperatorLease(task, lease);
         const budget = this.budget(task);
@@ -545,28 +578,63 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
   private async runEvaluationBaseline(actor: TaskActor, task: LearningOperatorTask, lease: OperatorLease, checkpoint: Checkpoint, signal: AbortSignal) {
     const payload = task.payload as Record<string, unknown> | null;
     if (!payload || typeof payload.goal !== 'string') throw operatorError('EXPIRED');
-    const goal = payload.goal;
     const answers = Array.isArray(payload.answers) ? payload.answers as Record<string, unknown>[] : [];
-    const answer = answers.at(-1)?.answer;
-    const alreadySearched = checkpoint.observations.some(row => row.name === 'search_skills');
-    if (!alreadySearched) {
-      const terms = [...new Set(goal.match(/[\p{L}\p{N}+#.-]{2,}/gu) ?? [])].slice(0, 6);
-      for (const query of terms) {
-        if (signal.aborted) throw operatorError('STALE_TASK');
-        const observation = await this.evaluationTool(lease, checkpoint, { kind: 'tool', name: 'search_skills', args: { query, page: 1, limit: 8 } });
-        if (observation.status === 'unavailable') throw operatorError('UNAVAILABLE', 503);
+    const answer = checkpoint.conversation?.at(-1)?.answer ?? answers.at(-1)?.answer;
+    const goal = checkpoint.reviewedGoal ?? payload.goal;
+    if (checkpoint.workflowSelectionAttempted && checkpoint.workflowClarificationUsed === undefined && typeof answer === 'string') {
+      checkpoint.workflowClarificationUsed = true;
+    }
+    const searched = new Set(checkpoint.observations.filter(row => row.name === 'search_skills' && typeof row.args?.query === 'string'
+      && (!record(row.observation) || row.observation.status !== 'unavailable'))
+      .map(row => row.args!.query as string));
+    const searchAnswer = typeof answer === 'string'
+      ? checkpoint.reviewedGoal && answer !== goal ? `${goal} ${answer}` : answer : undefined;
+    const queries = operatorSearchQueries(goal, searchAnswer, [...searched]);
+    for (const query of queries) {
+      if (signal.aborted) throw operatorError('STALE_TASK');
+      const observation = await this.evaluationTool(lease, checkpoint, { kind: 'tool', name: 'search_skills', args: { query, page: 1, limit: 8 } });
+      if (observation.status === 'unavailable') throw operatorError('UNAVAILABLE', 503);
+      searched.add(query);
+    }
+    const rejected = new Set<string>();
+    for (const [id, skill] of Object.entries(checkpoint.context.observedSkills)) {
+      if (skill.catalogRef?.kind === 'ROADMAP' && !operatorTechnologyCompatible(goal, skill.label,
+        typeof answer === 'string' ? answer : '')) {
+        rejected.add(skill.catalogRef.id);
+        delete checkpoint.context.observedSkills[id];
+        delete checkpoint.context.observedSkillSnapshots?.[skill.catalogRef.id];
       }
+    }
+    if (rejected.size) {
+      checkpoint.context.observedRefs = checkpoint.context.observedRefs.filter(ref => !ref.startsWith('ROADMAP:') || !rejected.has(ref.slice(8)));
+      checkpoint.observations = checkpoint.observations.map(row => {
+        if (row.name !== 'search_skills' || !record(row.observation)) return row;
+        const observation = row.observation as Record<string, unknown>;
+        const data = record(observation.data) ? observation.data : undefined;
+        if (!data || !Array.isArray(data.results)) return row;
+        const results = data.results.filter(result => !record(result) || typeof result.roadmapId !== 'string' || !rejected.has(result.roadmapId));
+        return { ...row, observation: { ...observation, data: { ...data, results },
+          sourceRefs: Array.isArray(observation.sourceRefs) ? observation.sourceRefs.filter(ref => typeof ref !== 'string'
+            || !ref.startsWith('ROADMAP:') || !rejected.has(ref.slice(8))) : observation.sourceRefs } };
+      });
     }
     let roadmapIds = [...new Set(Object.values(checkpoint.context.observedSkills)
       .flatMap(skill => skill.catalogRef?.kind === 'ROADMAP' ? [skill.catalogRef.id] : []))].slice(0, 3);
-    if (!roadmapIds.length && typeof answer === 'string') {
-      await this.evaluationTool(lease, checkpoint, { kind: 'tool', name: 'search_skills', args: { query: answer, page: 1, limit: 8 } });
-      roadmapIds = [...new Set(Object.values(checkpoint.context.observedSkills)
-        .flatMap(skill => skill.catalogRef?.kind === 'ROADMAP' ? [skill.catalogRef.id] : []))].slice(0, 3);
-    }
     if (!roadmapIds.length) {
-      checkpoint.question = 'I could not find a matching published Skill. Add a Skill title from the current catalog to continue.';
-      await this.tasks.updateLease(lease, { checkpoint: operatorJson(checkpoint), status: 'WAITING_INPUT', taskRevision: { increment: 1 } }, true); return;
+      const { needsClarification, message: question } = operatorNoMatchResponse(goal, typeof answer === 'string' ? answer : undefined);
+      const currentPayload = task.payload as Record<string, unknown>;
+      const payloadWithMessage = appendOperatorTaskMessage(currentPayload, { id: randomUUID(), role: 'assistant', text: question,
+        createdAt: new Date().toISOString() });
+      if (needsClarification && !checkpoint.workflowClarificationUsed) {
+        checkpoint.workflowClarificationUsed = true;
+        checkpoint.question = question;
+        await this.tasks.updateLease(lease, { payload: operatorJson(payloadWithMessage), checkpoint: operatorJson(checkpoint),
+          status: 'WAITING_INPUT', taskRevision: { increment: 1 } }, true);
+      } else {
+        await this.tasks.updateLease(lease, { payload: operatorJson(payloadWithMessage), checkpoint: operatorJson(checkpoint) });
+        await this.release(lease, 'PARTIAL', { reason: 'OUTSIDE_SCOPE' });
+      }
+      return;
     }
     for (const roadmapId of roadmapIds) {
       const previous = checkpoint.observations.filter(row => row.name === 'read_skill'
@@ -580,7 +648,9 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
       }
     }
 
-    let selected: string[];
+    let selected: string[] | undefined;
+    const exactAnswer = typeof answer === 'string' ? roadmapIds.filter(id =>
+      normalize(checkpoint.context.observedSkills[`skill.${id}`]?.label ?? '') === normalize(answer)) : [];
     if (task.executionMode === 'DETERMINISTIC') {
       selected = roadmapIds.filter(id => {
         const skill = checkpoint.context.observedSkills[`skill.${id}`];
@@ -598,10 +668,18 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
         return;
       }
     } else {
-      if (checkpoint.workflowSelectionAttempted) {
-        selected = typeof answer === 'string' ? roadmapIds.filter(id => normalize(checkpoint.context.observedSkills[`skill.${id}`]?.label ?? '') === normalize(answer)) : [];
-        if (selected.length !== 1) { await this.release(lease, 'PARTIAL', { reason: 'WORKFLOW_SELECTION_INCOMPLETE' }); return; }
-      } else {
+      if (checkpoint.workflowSelectionAttempted && checkpoint.workflowClarificationUsed) {
+        if (exactAnswer.length === 1) {
+          selected = exactAnswer;
+          const preview = await this.evaluationTool(lease, checkpoint, { kind: 'tool', name: 'preview_skills', args: { roadmapIds: selected } });
+          if (!preview.candidateId) throw operatorError('OUTSIDE_SCOPE');
+          await this.present(actor, await this.tasks.get(actor, task.id), lease, checkpoint,
+            { kind: 'present', candidateId: preview.candidateId, reasonClaims: [] });
+          return;
+        }
+        checkpoint.workflowSelectionAttempted = false;
+      }
+      if (!checkpoint.workflowSelectionAttempted) {
       const current = await this.tasks.get(actor, task.id); assertOperatorLease(current, lease);
       const budget = this.budget(current);
       if (current.decisionCount >= budget.generationSlots || current.activeUsedMs
@@ -615,7 +693,7 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
       const requestId = await this.capabilityRequestId(task, checkpoint);
       if (!checkpoint.pendingAiRequestId) {
         checkpoint.pendingAiRequestId = requestId;
-        await this.tasks.updateLease(lease, { decisionCount: { increment: 1 }, checkpoint: operatorJson(checkpoint) });
+        await this.tasks.updateLease(lease, { decisionCount: { increment: 1 }, checkpoint: operatorJson(checkpoint) }, false, 15_000);
       }
       let decision: OperatorDecision;
       let providerCallStarted = false;
@@ -649,6 +727,8 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
       }
       await this.assertActive(actor);
       if (decision.kind === 'ask') {
+        if (checkpoint.workflowClarificationUsed) { await this.release(lease, 'PARTIAL', { reason: 'WORKFLOW_SELECTION_INCOMPLETE' }); return; }
+        checkpoint.workflowClarificationUsed = true;
         checkpoint.question = decision.question;
         await this.tasks.updateLease(lease, { checkpoint: operatorJson(checkpoint), status: 'WAITING_INPUT', taskRevision: { increment: 1 } }, true); return;
       }
@@ -657,6 +737,7 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
       selected = decision.args.roadmapIds;
       }
     }
+    if (!selected?.length) throw operatorError('WORKFLOW_SELECTION_INCOMPLETE');
     const preview = await this.evaluationTool(lease, checkpoint, { kind: 'tool', name: 'preview_skills', args: { roadmapIds: selected } });
     if (!preview.candidateId) throw operatorError('OUTSIDE_SCOPE');
     await this.present(actor, await this.tasks.get(actor, task.id), lease, checkpoint,
@@ -713,7 +794,7 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
         documentHash: prepared.documentHash, initStateHash: prepared.initStateHash, commandId: prepared.commandId } });
       const currentPayload = (current.payload ?? {}) as Record<string, unknown>;
       const nextPayload = appendOperatorTaskMessage(currentPayload, { id: randomUUID(), role: 'assistant',
-        text: 'Mình đã chuẩn bị bản xem trước. Bạn có thể xem nội dung, xác nhận tạo lộ trình hoặc nhắn điều chỉnh.', createdAt: new Date().toISOString() });
+        text: 'Mình đã chuẩn bị các Skill liên quan có trong Catalog. Hãy kiểm tra phạm vi từng Skill; đề xuất này chưa lập lịch học theo tuần. Bạn có thể xác nhận tạo lộ trình hoặc nhắn điều chỉnh.', createdAt: new Date().toISOString() });
       if (consumeProposalCorrections) {
         const answers: unknown[] = Array.isArray(nextPayload.answers) ? nextPayload.answers : [];
         const remaining = answers.filter((answer: unknown) => typeof answer !== 'object' || answer === null || Array.isArray(answer)

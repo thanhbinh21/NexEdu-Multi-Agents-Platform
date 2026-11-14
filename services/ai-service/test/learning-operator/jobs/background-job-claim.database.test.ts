@@ -121,9 +121,11 @@ async function qualificationBoundaryHashes(prisma: PrismaService, excluded: Reco
 }
 
 function liveQualificationRuntime(actorId: string, requestIds: { conversationCreate: string; companion: [string, string]; operator: string },
-  resources: { conversationId?: string; turnIds?: string[]; taskId?: string }): AiQualificationRuntimeConfig {
-  const manifest = parseQualificationManifest(JSON.stringify({ version: 1, runId: randomUUID(), actorId, mode: 'LIVE', requestIds,
-    resources, limits: { maxPhysicalCalls: 1, maxOperatorCalls: 1, maxOperatorTools: 1, maxCompanionGenerationsPerTurn: 1 },
+  resources: { conversationId?: string; turnIds?: string[]; taskId?: string },
+  scope: 'OPERATOR_ONLY' | 'COMPANION_ONLY',
+  admissions: NonNullable<AiQualificationRuntimeConfig['manifest']['admissions']>): AiQualificationRuntimeConfig {
+  const manifest = parseQualificationManifest(JSON.stringify({ version: 1, runId: randomUUID(), actorId, mode: 'LIVE', scope, requestIds,
+    resources, admissions, limits: { maxPhysicalCalls: 1, maxOperatorCalls: 1, maxOperatorTools: 1, maxCompanionGenerationsPerTurn: 1 },
     allowance: { id: randomUUID(), maxPhysicalCalls: 1 } }));
   return { manifest, mode: 'LIVE', budget: new QualificationCallBudget(manifest.limits) };
 }
@@ -536,10 +538,18 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('AI background target
             undefined, 'api', undefined,
             kind === 'RUN_OPERATOR'
               ? liveQualificationRuntime(operatorOwner, { conversationCreate: randomUUID(), companion: [randomUUID(), randomUUID()], operator: task.requestId },
-                { taskId: task.id })
+                { taskId: task.id }, 'OPERATOR_ONLY', { operator: { requestId: task.requestId, kind: 'GOAL_TO_SKILLS', goal: 'Learn SQL',
+                  consent: { accepted: true, termsVersion: 'fixture', profileVersion: 'fixture' } } })
               : liveQualificationRuntime(companionOwner, { conversationCreate: turn.conversationRequestId,
                 companion: [turn.requestId, pendingTurnRequestId], operator: randomUUID() },
-                { conversationId: turn.conversationId, turnIds: [turn.id] }));
+                { conversationId: turn.conversationId, turnIds: [turn.id] }, 'COMPANION_ONLY', {
+                  conversation: { requestId: turn.conversationRequestId,
+                    consent: { accepted: true, termsVersion: 'claim-fixture', profileVersion: 'claim-fixture' } },
+                  companion: [
+                    { requestId: turn.requestId, expectedRevision: 1, text: 'Explain SQL INNER JOIN and LEFT JOIN with a small example.' },
+                    { requestId: pendingTurnRequestId, expectedRevision: 2, text: 'Give one more short SQL join example.' },
+                  ],
+                }));
           const job = kind === 'RUN_OPERATOR' ? task.job : turn.job;
 
           if (kind === 'RUN_OPERATOR') {

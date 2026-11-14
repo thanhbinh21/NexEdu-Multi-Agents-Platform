@@ -80,6 +80,18 @@ describe('RemoteOwnerClient', () => {
     await expect(client.prepare(body as any, { traceId: 'trace-unit' })).rejects.toMatchObject({ code: 'UNAVAILABLE' });
     expect(fetcher).toHaveBeenCalledOnce();
     fetcher.mockClear();
+    vi.stubEnv('AI_QUALIFICATION_MODE', 'CHECK');
+    vi.stubEnv('NEXEDU_AI_QUALIFICATION_MANIFEST_JSON', JSON.stringify({ ...manifest, mode: 'CHECK',
+      allowance: undefined, draftOnlyIntegration: true,
+      draftCancel: { requestId: '55555555-5555-4555-8555-555555555555' } }));
+    await expect(client.prepare(body as any, { traceId: 'trace-unit' })).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    expect(fetcher).toHaveBeenCalledOnce();
+    fetcher.mockClear();
+    await expect(client.confirm({ taskId: boundTaskId, requestId: commandId } as any, { traceId: 'trace-unit' }, 'intent'))
+      .rejects.toMatchObject({ code: 'OUTSIDE_SCOPE' });
+    expect(fetcher).not.toHaveBeenCalled();
+    vi.stubEnv('AI_QUALIFICATION_MODE', 'LIVE');
+    vi.stubEnv('NEXEDU_AI_QUALIFICATION_MANIFEST_JSON', JSON.stringify(manifest));
     for (const rejected of [{ ...body, taskId: commandId }, { ...body, recipe: { ...body.recipe, mode: 'ARCHIVE' } }]) {
     await expect(client.prepare(rejected as any, { traceId: 'trace-unit' })).rejects.toMatchObject({ code: 'OUTSIDE_SCOPE' });
     }

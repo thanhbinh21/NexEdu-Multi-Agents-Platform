@@ -117,6 +117,10 @@ export class OperatorTaskService {
       || evaluation.mode === 'AI_WORKFLOW' && !this.policy.providerEnabled)) throw operatorError('UNAVAILABLE', 503);
   }
 
+  private assertMvpTask(taskInput: { kind: string; append?: unknown }) {
+    if (taskInput.kind !== 'GOAL_TO_SKILLS' || taskInput.append) throw operatorError('OUTSIDE_SCOPE', 403);
+  }
+
   async start(actor: TaskActor, input: { requestId: string; kind: string; goal?: string; consent?: unknown; sourceTaskId?: string }, binding?: CompanionTaskBinding) {
     const parsed = startOperatorTaskInputSchema.safeParse(input);
     if (!parsed.success) throw operatorError('INVALID_INPUT', 400);
@@ -135,6 +139,7 @@ export class OperatorTaskService {
           || priorPayload?.goal !== goal && priorPayload?.goal !== maskOperatorGoal(goal))) throw operatorError('REQUEST_MISMATCH');
         return prior;
       }
+      this.assertMvpTask(taskInput);
       this.assertAdmission(actor);
       if (taskInput.kind === 'GOAL_TO_SKILLS' && this.policy.fixtureTextHashes
         && !this.policy.fixtureTextHashes.includes(personalFingerprint(taskInput.goal))) throw operatorError('OUTSIDE_SCOPE', 403);

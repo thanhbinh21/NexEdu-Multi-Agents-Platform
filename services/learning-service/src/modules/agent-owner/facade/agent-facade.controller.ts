@@ -309,6 +309,7 @@ export class LearningOperatorFacadeController {
       const data = await this.ai.request({
         method: 'POST',
         path: `/internal/learning-operator/tasks/${encodeURIComponent(parsedId)}/messages`,
+        timeoutMs: 30_000,
         requestId: parsedBody.requestId,
         purpose: 'ai:operator:use',
         scope: 'ai:operator:use',

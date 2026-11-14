@@ -615,6 +615,7 @@ function CompanionTurnArticle({
   conversation,
   catalog,
   operatorCapabilities,
+  companionActionsEnabled,
   cloneFlows,
   busy,
   actionPending,
@@ -648,6 +649,7 @@ function CompanionTurnArticle({
   conversation: CompanionConversationView | null;
   catalog?: RoadmapCatalogSnapshot | null;
   operatorCapabilities: OperatorCapabilities | null;
+  companionActionsEnabled: boolean;
   cloneFlows: Record<string, CompanionCloneFlow>;
   busy: boolean;
   actionPending: boolean;
@@ -870,13 +872,13 @@ function CompanionTurnArticle({
             <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
               Mở lại bản xem trước cho đúng yêu cầu này. Bạn vẫn cần kiểm tra và xác nhận trước khi lưu vào My Roadmap.
             </p>
-            <Button type="button" size="sm" className="mt-3" disabled={busy || actionPending || activeTurnPending || hasPending}
+            {companionActionsEnabled ? <Button type="button" size="sm" className="mt-3" disabled={busy || actionPending || activeTurnPending || hasPending}
               loading={busy} onClick={() => void handlePrepareClone(conversationId, turn.turnId,
                 selectedComposedClone.sourceRoadmapId, selectedComposedClone.sourceTitle)}>
               Tiếp tục xem trước
-            </Button>
+            </Button> : <p role="status" className="mt-3 text-xs text-muted-foreground">Để chuẩn bị đề xuất My Roadmap, hãy dùng Agent Operator.</p>}
           </section>
-        ) : decision ? (
+        ) : decision && companionActionsEnabled ? (
           <section aria-label="Đề xuất My Roadmap" className="mr-auto w-full max-w-lg rounded-2xl border border-primary/30 bg-primary/5 p-4 shadow-2xs">
             <p className="text-sm font-medium text-foreground">
               {append
@@ -945,6 +947,7 @@ function CompanionTurnArticle({
         <CompanionPracticeCard
           practice={turn.practice}
           busy={busy}
+          interactive={false}
           onReveal={(questionId, stage) => void handlePracticeReveal(turn.turnId, questionId, stage)}
         />
       )}
@@ -1147,11 +1150,11 @@ function CompanionTurnArticle({
                   <p className="break-words text-sm font-medium text-foreground">{candidate.title}</p>
                   <p className="mt-0.5 text-xs text-muted-foreground">{candidate.kind === 'SKILL_BASED' ? 'Lộ trình kỹ năng' : 'Lộ trình nghề nghiệp'}</p>
                 </div>
-                <Button type="button" size="sm" disabled={busy || actionPending || activeTurnPending || hasPending}
+                {companionActionsEnabled && <Button type="button" size="sm" disabled={busy || actionPending || activeTurnPending || hasPending}
                   loading={busy} onClick={() => void handleSelectComposedClone(turn, candidate.id)}>
                   Sao chép lộ trình: {candidate.title}
-                </Button>
-                {operatorCapabilities?.enabled && (
+                </Button>}
+                {companionActionsEnabled && operatorCapabilities?.enabled && (
                   <div className="flex flex-wrap gap-2">
                     <Button type="button" size="sm" variant="outline" disabled={busy || actionPending || activeTurnPending || hasPending}
                       onClick={() => handleOpenComposedOperatorSelection(turn, candidate.id, 'CREATE')}>
@@ -1168,6 +1171,7 @@ function CompanionTurnArticle({
               </li>
             ))}
           </ul>
+          {!companionActionsEnabled && <p role="status" className="mt-3 text-xs text-muted-foreground">Kết quả chỉ để tham khảo. Để lập My Roadmap, hãy dùng Agent Operator.</p>}
         </section>
       )}
 
@@ -2578,7 +2582,7 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
   }, [conversation?.conversationId, persistContextCleared]);
 
   const handlePracticeReveal = useCallback(async (turnId: string, questionId: string, stage: string) => {
-    if (commandLock.current || !conversation) return;
+    if (commandLock.current || !conversation || !capabilities?.features.practice) return;
     commandLock.current = true;
     setBusy(true);
     const id = conversation.conversationId;
@@ -2594,7 +2598,7 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
       commandLock.current = false;
       if (alive.current) setBusy(false);
     }
-  }, [conversation, api, refresh]);
+  }, [conversation, capabilities?.features.practice, api, refresh]);
 
   const handleOpenRoadmapAction = useCallback((turn: CompanionTurnView, decision: Extract<CompanionActionDecision, { kind: 'PREPARE_ROADMAP' }>, cloneTitle: string | null) => {
     const clone = decision.destination.kind === 'CLONE' ? decision.destination : null;
@@ -3154,6 +3158,11 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
                   <AlertDescription>Trợ lý AI hiện chưa thể trả lời. Bạn vẫn có thể khám phá nguồn học NexEdu bên dưới.</AlertDescription>
                 </Alert>
               )}
+              {!loading && capabilities?.enabled && !capabilities.features.actions && (
+                <Alert className="mb-2">
+                  <AlertDescription>Companion hỗ trợ hỏi đáp công nghệ và tra cứu Skill công khai. Để lập hoặc thay đổi My Roadmap, hãy dùng Agent Operator.</AlertDescription>
+                </Alert>
+              )}
               {capabilities?.developmentPreview && (
                 <Alert className="mb-2">
                   <AlertDescription>Một số câu trả lời được soạn sẵn để minh họa. Liên kết học thêm được lấy từ NexEdu.</AlertDescription>
@@ -3211,6 +3220,7 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
                   conversation={conversation}
                   catalog={catalog}
                   operatorCapabilities={operatorCapabilities}
+                  companionActionsEnabled={capabilities?.features.actions === true}
                   cloneFlows={cloneFlows}
                   busy={busy}
                   actionPending={actionPending}
@@ -3360,7 +3370,7 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
                 <Textarea
                   ref={composer}
                   id="companion-question"
-                  placeholder={feedbackTask ? 'Nhập yêu cầu điều chỉnh lộ trình (ví dụ: bổ sung Docker, tập trung vào REST API)...' : 'Hỏi NexEdu một câu về công nghệ hoặc yêu cầu tạo lộ trình…'}
+                  placeholder={feedbackTask ? 'Nhập yêu cầu điều chỉnh lộ trình (ví dụ: bổ sung Docker, tập trung vào REST API)...' : 'Hỏi về công nghệ hoặc tìm Skill công khai trong NexEdu…'}
                   value={draft}
                   maxLength={4000}
                   disabled={busy || hasPending || hasPendingFeedback || !actorId}

@@ -2,6 +2,7 @@ import type { OperatorTaskView } from '@lms/types';
 
 export type OperatorCapabilities = {
   enabled: boolean;
+  supportedKinds?: Array<'GOAL_TO_SKILLS' | 'EDIT_OWNED_ROADMAP' | 'ARCHIVE_CREATED_PLAN'>;
   allowApply: boolean;
   providerEnabled: boolean;
   provider: string;

@@ -653,7 +653,7 @@ export class AgentOwnerService {
     const profile = request.action !== 'CANCEL' && (fence.kind === 'GOAL_TO_SKILLS' || fence.kind === 'EDIT_OWNED_ROADMAP')
       ? await this.currentOperatorProfile() : undefined;
     if (request.action !== 'CANCEL') {
-      this.assertCurrentPolicy(fence, profile);
+      this.assertCurrentPolicy(fence, profile, false);
       this.assertConsent(fence, profile);
     }
     for (let attempt = 0; attempt < 3; attempt++) {
@@ -669,7 +669,7 @@ export class AgentOwnerService {
       }
       if (request.controlEpoch !== current.controlEpoch) throw operatorError('STALE_TASK');
       if (request.action !== 'CANCEL') {
-        this.assertCurrentPolicy(current, profile);
+        this.assertCurrentPolicy(current, profile, false);
         this.assertConsent(current, profile);
       }
       if (Object.keys(controls).length >= 32) throw operatorError('QUOTA_EXCEEDED', 429);

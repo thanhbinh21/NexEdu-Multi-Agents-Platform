@@ -1,8 +1,72 @@
+import { createReadStream, readFileSync } from 'node:fs';
+
 export const QUALIFICATION_STAGES = ['conversation', 'companion:0', 'companion:1', 'operator'] as const;
 export type QualificationStage = typeof QUALIFICATION_STAGES[number] | 'operator:admit' | 'operator:apply' | 'operator:cancel'
   | 'companion:readback';
 export type QualificationStageResult = { status: 'ADMISSION_REQUIRED' | 'ADMITTED' | 'EXECUTED' | 'DECISION_SETTLED' | 'PROPOSAL_READY';
   code?: string; dispatchCertainty?: 'MAY_HAVE_BEEN_SENT'; resourceId?: string; taskStatus?: string };
+
+export function onQualificationParentDisconnect(onDisconnect: () => void, heartbeatTimeoutMs = 2_000): () => void {
+  const channel = (process.env.NEXEDU_AI_QUALIFICATION_PARENT_PIPE === '3'
+    ? createReadStream('fd:3', { fd: 3, autoClose: false })
+    : (process as NodeJS.Process & { stdio?: Array<NodeJS.ReadWriteStream | null> }).stdio?.[3]) as NodeJS.ReadWriteStream | undefined;
+  const parentPid = Number(process.env.NEXEDU_AI_QUALIFICATION_PARENT_PID);
+  const hasParentPid = Number.isSafeInteger(parentPid) && parentPid > 0 && parentPid !== process.pid;
+  const heartbeatPath = process.env.NEXEDU_AI_QUALIFICATION_PARENT_HEARTBEAT_FILE;
+  if ((!channel || typeof channel.on !== 'function') && !hasParentPid && !heartbeatPath) return () => undefined;
+  let stopped = false;
+  let lastHeartbeat = Date.now();
+  let lastParentHeartbeat: string | undefined;
+  let lastParentHeartbeatAt = Date.now();
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    clearInterval(timer);
+    channel?.off('data', receiveHeartbeat);
+    channel?.off('end', stop);
+    channel?.off('error', stop);
+    process.off('disconnect', stop);
+    onDisconnect();
+  };
+  const receiveHeartbeat = (data: Buffer | string) => {
+    const message = data.toString();
+    if (message.includes('QUALIFICATION_STOP')) stop();
+    else if (message.includes('QUALIFICATION_HEARTBEAT')) lastHeartbeat = Date.now();
+  };
+  const parentAlive = () => {
+    if (heartbeatPath) {
+      try {
+        const heartbeat = readFileSync(heartbeatPath, 'utf8').trim();
+        if (!heartbeat) return false;
+        if (heartbeat !== lastParentHeartbeat) {
+          lastParentHeartbeat = heartbeat;
+          lastParentHeartbeatAt = Date.now();
+        }
+        return Date.now() - lastParentHeartbeatAt <= heartbeatTimeoutMs;
+      }
+      catch { return false; }
+    }
+    if (!hasParentPid) return true;
+    try { process.kill(parentPid, 0); return true; }
+    catch (error) { return (error as NodeJS.ErrnoException).code !== 'ESRCH'; }
+  };
+  const timer = setInterval(() => {
+    if (!parentAlive() || channel && Date.now() - lastHeartbeat > heartbeatTimeoutMs) stop();
+  }, Math.min(250, Math.max(50, Math.floor(heartbeatTimeoutMs / 4))));
+  timer.unref();
+  channel?.on('data', receiveHeartbeat);
+  channel?.once('end', stop);
+  channel?.once('error', stop);
+  process.once('disconnect', stop);
+  return () => {
+    stopped = true;
+    clearInterval(timer);
+    channel?.off('data', receiveHeartbeat);
+    channel?.off('end', stop);
+    channel?.off('error', stop);
+    process.off('disconnect', stop);
+  };
+}
 
 export async function runQualificationStageProtocol(lines: AsyncIterable<string>, run: (stage: QualificationStage) => Promise<QualificationStageResult>,
   emit: (value: Record<string, unknown>) => void, runId: string, signal?: AbortSignal, scope?: 'OPERATOR_ONLY' | 'COMPANION_ONLY', dialogue = false, ownerApply = false,

@@ -1044,6 +1044,35 @@ describe('central AI capability requests', () => {
     expect(attempts.map(({ phase, dispatchState }) => [phase, dispatchState])).toEqual([['COUNT_TOKENS', 'SETTLED'], ['GENERATE', 'UNKNOWN']]);
   });
 
+  it('retries a closed result-write transaction after provider settlement without redispatching', async () => {
+    const { service, prisma, requests, attempts, usage, transport } = setup();
+    const persistRequestUpdate = prisma.aiProviderRequest.updateMany.getMockImplementation()!;
+    let resultWriteAttempts = 0;
+    prisma.aiProviderRequest.updateMany.mockImplementation(async (args: any) => {
+      if (args.data.status === 'SETTLED' && ++resultWriteAttempts === 1) {
+        throw Object.assign(new Error('Transaction already closed'), { code: 'P2028' });
+      }
+      return persistRequestUpdate(args);
+    });
+    const body = request();
+
+    const first = await service.submitCapability('course-service', body, ['ai:metadata:generate']);
+    const replay = await service.submitCapability('course-service', body, ['ai:metadata:generate']);
+    const generation = attempts.find(attempt => attempt.phase === 'GENERATE')!;
+
+    expect(first).toMatchObject({ status: 'SETTLED', result: { text: '{"title":"Intro"}' },
+      harness: { dispatchCertainty: 'SENT', resultStatus: 'ANSWER' } });
+    expect(replay).toEqual(first);
+    expect(requests[0]).toMatchObject({ status: 'SETTLED', result: { payload: { text: '{"title":"Intro"}', providerCalls: 1 } } });
+    expect(attempts.map(({ phase, dispatchState }) => [phase, dispatchState]))
+      .toEqual([['COUNT_TOKENS', 'SETTLED'], ['GENERATE', 'SETTLED']]);
+    expect(usage.length).toBeGreaterThan(0);
+    expect(usage.every(row => row.reservedUsdMicros === 0n && row.actualUsdMicros === generation.observedUsdMicros)).toBe(true);
+    expect(transport.countTokens).toHaveBeenCalledOnce();
+    expect(transport.generate).toHaveBeenCalledOnce();
+    expect(resultWriteAttempts).toBe(2);
+  });
+
   it('shares one provider deadline and reserves settlement time inside the caller deadline', async () => {
     const { service, transport } = setup();
     const body = { ...request(), deadlineAt: new Date(Date.now() + 60_000).toISOString() };

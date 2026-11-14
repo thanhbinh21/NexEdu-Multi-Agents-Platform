@@ -25,6 +25,19 @@ const request: AiCapabilityRequest = {
 };
 
 describe('Companion Gemini tool routing', () => {
+  it('does not offer read loops or roadmap actions in ordinary Companion generation', () => {
+    const prepared = new AiProviderRegistry().prepare(request, {
+      model: 'gemini-3.5-flash-lite', maxOutputTokens: 1000, maxPromptBytes: 24_000, maxInputTokens: 12_000,
+    } as any);
+    const names = JSON.parse(prepared.generationBody).toolConfig.functionCallingConfig.allowedFunctionNames;
+
+    expect(names).toEqual(['answer_learning']);
+    expect(names).not.toContain('read_roadmaps');
+    expect(names).not.toContain('prepare_roadmap');
+    expect(names).not.toContain('read_my_roadmaps');
+    expect(JSON.stringify(prepared.generationBody)).not.toContain('actionOptions');
+  });
+
   it('builds the production actorless GENERAL request for qualification without submitting it', async () => {
     const submitCapability = vi.fn();
     const provider = new AiCompanionProvider({ getCapabilityProfile: async () => ({ enabled: true,
@@ -72,24 +85,20 @@ describe('Companion Gemini tool routing', () => {
     expect((captured[0] as AiCapabilityRequest).deadlineAt).toBe(deadlineAt);
   });
 
-  it('offers REQUEST_ADVANCED only to a v1 Lightweight initial decision', () => {
+  it('keeps Companion generation to one answer call for every route', () => {
     const registry = new AiProviderRegistry();
     const lightweightRequirements = deriveAgentRoutingRequirements('COMPANION_INITIAL', 'companion.generation.v1', request.input);
     const lightweight = registry.prepare({ ...request, routingRequirements: lightweightRequirements }, {
       model: 'gemini-3.5-flash-lite', maxOutputTokens: 1000, maxPromptBytes: 24_000, maxInputTokens: 12_000,
     } as any);
     const body = JSON.parse(lightweight.generationBody);
-    expect(body.toolConfig.functionCallingConfig.allowedFunctionNames).toContain('request_advanced');
-    const declaration = body.tools[0].functionDeclarations.find((item: { name: string }) => item.name === 'request_advanced');
-    expect(declaration.parameters).toEqual({ type: 'object', properties: {
-      reason: { type: 'string', enum: ['MULTI_CONSTRAINT_REASONING'] },
-    }, required: ['reason'] });
+    expect(body.toolConfig.functionCallingConfig.allowedFunctionNames).toEqual(['answer_learning']);
 
     const advancedRequirements = deriveAgentRoutingRequirements('COMPANION_INITIAL', 'companion.generation.v1', request.input, true);
     const advanced = registry.prepare({ ...request, routingRequirements: advancedRequirements }, {
       model: 'gemini-3.8-flash', maxOutputTokens: 1000, maxPromptBytes: 24_000, maxInputTokens: 12_000,
     } as any);
-    expect(JSON.parse(advanced.generationBody).toolConfig.functionCallingConfig.allowedFunctionNames).not.toContain('request_advanced');
+    expect(JSON.parse(advanced.generationBody).toolConfig.functionCallingConfig.allowedFunctionNames).toEqual(['answer_learning']);
   });
 
   it('prepares bounded read guidance with only the server-approved read tools', () => {
@@ -379,41 +388,18 @@ describe('Companion Gemini tool routing', () => {
     expect(capabilities.submitCapability).toHaveBeenCalledOnce();
   });
 
-  it('offers distinct answer, personal-read, and roadmap-prepare decisions for natural turns', () => {
+  it('offers only the read-only answer tool for natural Companion turns', () => {
     const prepared = new AiProviderRegistry().prepare(request, {
       model: 'gemini-3.5-flash-lite', maxOutputTokens: 1000, maxPromptBytes: 24_000, maxInputTokens: 12_000,
     } as any);
     const body = JSON.parse(prepared.generationBody);
 
-    expect(body.toolConfig.functionCallingConfig).toEqual({ mode: 'ANY',
-      allowedFunctionNames: ['answer_learning', 'read_roadmaps', 'read_my_roadmaps', 'prepare_roadmap', 'clarify_intent', 'report_unsupported'] });
+    expect(body.toolConfig.functionCallingConfig).toEqual({ mode: 'ANY', allowedFunctionNames: ['answer_learning'] });
     expect(body.tools[0].functionDeclarations.map((declaration: { name: string }) => declaration.name))
-      .toEqual(['answer_learning', 'read_roadmaps', 'read_my_roadmaps', 'prepare_roadmap', 'clarify_intent', 'report_unsupported']);
-    const readCalls = body.tools[0].functionDeclarations.find((declaration: { name: string }) => declaration.name === 'read_roadmaps')
-      .parameters.properties.calls;
-    expect(readCalls).toMatchObject({ minItems: 1, maxItems: 1 });
-    expect(readCalls.items).not.toHaveProperty('anyOf');
-    expect(readCalls.items).not.toHaveProperty('additionalProperties');
-    const readDeclaration = body.tools[0].functionDeclarations.find((declaration: { name: string }) => declaration.name === 'read_roadmaps');
-    expect(readDeclaration.description).toMatch(/request one read.*initial lookup.*one call.*wait for its result/i);
-    expect(readDeclaration.parameters).not.toHaveProperty('additionalProperties');
-    expect(JSON.stringify(readDeclaration)).not.toContain('"additionalProperties"');
-    expect(body.systemInstruction.parts[0].text).toMatch(/initial roadmap lookup.*call read_roadmaps once.*wait for its result/i);
-    expect(Object.keys(readCalls.items.properties)).toEqual(['search_public_roadmaps', 'read_public_roadmap',
-      'search_owned_roadmaps', 'read_owned_roadmap']);
-    expect(readCalls.items.properties.search_owned_roadmaps.properties).not.toHaveProperty('kind');
-    expect(readCalls.items.properties.search_public_roadmaps.properties.kind.enum).toEqual(['ROLE_BASED', 'SKILL_BASED']);
-    expect(readCalls.items.properties.read_public_roadmap).toMatchObject({ required: ['roadmapId'], properties: {
-      roadmapId: { maxLength: 120 }, cursor: { maxLength: 512 }, limit: { maximum: 20 },
-    } });
-    expect(readCalls.items.properties.read_public_roadmap.properties.roadmapId).not.toHaveProperty('pattern');
-    expect(body.tools[0].functionDeclarations.find((declaration: { name: string }) => declaration.name === 'read_roadmaps')
-      .description).toContain('read_public_roadmap: roadmapId (required)');
-    expect(body.tools[0].functionDeclarations.find((declaration: { name: string }) => declaration.name === 'prepare_roadmap')
-      .parameters.properties.destination.properties.sourceRoadmapId)
-      .toEqual({ type: 'string', enum: ['roadmap.backend'] });
-    expect(JSON.stringify(body)).not.toContain('"format":"uuid"');
-    expect(JSON.parse(body.contents[0].parts[0].text).actionOptions).toEqual(request.input.actionOptions);
+      .toEqual(['answer_learning']);
+    expect(JSON.stringify(body)).not.toContain('actionOptions');
+    expect(JSON.stringify(body)).not.toContain('read_my_roadmaps');
+    expect(JSON.stringify(body)).not.toContain('prepare_roadmap');
   });
 
   it('normalizes only the shallow grounded answer fields and rejects extra provider fields', () => {
@@ -451,7 +437,7 @@ describe('Companion Gemini tool routing', () => {
       .rejects.toMatchObject({ code: 'PROVIDER_RESPONSE_INVALID' });
   });
 
-  it('rejects a model answer that ends with leaked tool-argument structure', async () => {
+  it('cleans a model answer that ends with leaked tool-argument structure', async () => {
     const turnId = '80ca9a0c-3f03-4e08-aea8-ece79f82ab10';
     const capabilities = {
       getCapabilityProfile: async () => ({ enabled: true, profileVersion: 'profile-v1', termsVersion: 'terms-v1', maxOutputTokens: 1000 }),
@@ -463,7 +449,59 @@ describe('Companion Gemini tool routing', () => {
     await expect(new AiCompanionProvider(capabilities as any).generateCompanionAnswer(request.input as any,
       new AbortController().signal, undefined, { actorId: 'learner-1', conversationId: 'f395a798-da34-4623-801c-6eca4166183c',
         turnId, requestId: deriveCompanionCapabilityRequestId('learner-1', turnId), turnRevision: 1 }))
-      .rejects.toMatchObject({ code: 'PROVIDER_RESPONSE_INVALID' });
+      .resolves.toMatchObject({ answer: { blocks: [{ text: 'Here is the answer.' }] } });
+  });
+
+  it('cleans malformed terminal serialization on both answer paths without rewriting code examples', async () => {
+    const turnId = '80ca9a0c-3f03-4e08-aea8-ece79f82ab10';
+    const conversationId = 'f395a798-da34-4623-801c-6eca4166183c';
+    const passageRef = '31111111-1111-4111-8111-111111111111';
+    const malformedText = 'Here is the answer. "}],groundingStatus:';
+    const codeText = 'const payload = { items: [1, 2], status: "ok" };\nconsole.log(payload.status);';
+    const passage = { refId: passageRef, target: { kind: 'CONTEXT' as const,
+      ref: { kind: 'SKILL_ROADMAP' as const, id: 'skill.javascript' }, fingerprint: 'a'.repeat(64) },
+      locator: 'skill.summary', text: 'JavaScript fundamentals', contentHash: 'b'.repeat(64),
+      retrievedAt: '2026-11-14T00:00:00.000Z', access: 'PUBLIC' as const, providerUseEligible: true as const };
+    const readInput = { version: 1 as const, phase: 'SYNTHESIZE' as const,
+      generation: { approvedProfile: { id: 'companion.default', version: 'profile-v1' }, query: 'Explain this JavaScript Skill',
+        messages: [], passages: [passage], retrievalReason: 'MATCH' as const },
+      displayedRefs: [{ kind: 'SKILL_ROADMAP' as const, id: 'skill.javascript' }], observations: [], allowedTools: [] };
+    const initialAnswer = (text: string) => ({ groundingStatus: 'GENERAL',
+      blocks: [{ text, evidence: 'GENERAL', citationRefs: [] }] });
+    const readAnswer = (text: string) => ({ kind: 'ANSWER', answer: { groundingStatus: 'GROUNDED',
+      blocks: [{ text, evidence: 'GROUNDED', citationRefs: [passageRef] }] } });
+    const settled = (result: unknown) => ({ status: 'SETTLED', usage: { inputTokens: 42, outputTokens: 6 }, result: {
+      ...result as object, model: 'gemini-3.5-flash-lite', projectId: 'fixture-project' } });
+    const capabilities = {
+      getCapabilityProfile: async () => ({ enabled: true, profileVersion: 'profile-v1', termsVersion: 'terms-v1',
+        maxOutputTokens: 1000, model: 'gemini-3.5-flash-lite' }),
+      submitCapability: vi.fn()
+        .mockResolvedValueOnce(settled({ functionCall: { name: 'answer_learning', args: initialAnswer(malformedText) } }))
+        .mockResolvedValueOnce(settled({ decision: readAnswer(malformedText) }))
+        .mockResolvedValueOnce(settled({ functionCall: { name: 'answer_learning', args: initialAnswer(codeText) } }))
+        .mockResolvedValueOnce(settled({ decision: readAnswer(codeText) })),
+    };
+    const provider = new AiCompanionProvider(capabilities as any);
+    const signal = new AbortController().signal;
+
+    const initial = await provider.generateCompanionAnswer(request.input as any, signal, undefined, {
+      actorId: 'learner-1', conversationId, turnId, requestId: deriveCompanionCapabilityRequestId('learner-1', turnId), turnRevision: 1,
+    });
+    expect(initial.answer.blocks[0]?.text).toBe('Here is the answer.');
+    const read = await provider.generateReadDecision(readInput, signal, { actorId: 'learner-1', conversationId, turnId,
+      requestId: deriveCompanionReadRequestId('learner-1', turnId, 'SYNTHESIZE'), turnRevision: 1,
+      generation: 3, dataPolicy: 'GENERAL' });
+    expect(read.decision.kind === 'ANSWER' && read.decision.answer.blocks[0]?.text).toBe('Here is the answer.');
+
+    const initialCode = await provider.generateCompanionAnswer(request.input as any, signal, undefined, {
+      actorId: 'learner-1', conversationId, turnId, requestId: deriveCompanionCapabilityRequestId('learner-1', turnId), turnRevision: 1,
+    });
+    expect(initialCode.answer.blocks[0]?.text).toBe(codeText);
+    const readCode = await provider.generateReadDecision(readInput, signal, { actorId: 'learner-1', conversationId, turnId,
+      requestId: deriveCompanionReadRequestId('learner-1', turnId, 'SYNTHESIZE'), turnRevision: 1,
+      generation: 3, dataPolicy: 'GENERAL' });
+    expect(readCode.decision).toEqual(readAnswer(codeText));
+    expect(capabilities.submitCapability).toHaveBeenCalledTimes(4);
   });
 
   it('returns the model-selected personal-read tool as a typed server handoff', async () => {

@@ -18,6 +18,24 @@ const qualificationManifest = JSON.stringify({ version: 1, runId: manifestRunId,
   limits: { maxPhysicalCalls: 6 } });
 
 describe('Learning qualification policy derivation', () => {
+  it('permits exact draft cancellation in CHECK integration while denying confirmation and malformed grants', () => {
+    const base = JSON.parse(qualificationManifest);
+    const task = deriveAgentTaskId(base.actorId, base.requestIds.operator);
+    const cancelId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const manifest = { ...base, scope: 'OPERATOR_ONLY', draftOnlyIntegration: true,
+      admissions: { operator: { requestId: base.requestIds.operator, kind: 'GOAL_TO_SKILLS', goal: 'SQL',
+        consent: { accepted: true, termsVersion: 'unit-terms', profileVersion: 'unit-profile' } } },
+      operatorDialogue: { replies: [] }, draftCancel: { requestId: cancelId }, resources: { taskId: task } };
+    const policy = deriveLearningQualificationPolicy(JSON.stringify(manifest));
+    const guard = new AgentQualificationGuard(policy, new CompanionQualificationBindings(policy));
+    expect(guard.canActivate(context({ method: 'POST', path: `/api/learning-operator/tasks/${task}/cancel`,
+      actor: base.actorId, requestedRun: manifestRunId, body: { requestId: cancelId, expectedTaskRevision: 2 } }))).toBe(true);
+    expect(() => guard.canActivate(context({ method: 'POST', path: `/api/learning-operator/tasks/${task}/confirm`,
+      actor: base.actorId, requestedRun: manifestRunId, body: { requestId: cancelId, expectedTaskRevision: 2 } }))).toThrow();
+    for (const invalid of [{ mode: 'LIVE' }, { ownerApply: true }, { draftCancel: undefined }, { admissions: undefined }, { resources: { taskId } }]) {
+      expect(() => deriveLearningQualificationPolicy(JSON.stringify({ ...manifest, ...invalid }))).toThrow();
+    }
+  });
   it('allows only declared clarification request IDs on the original task input route', () => {
     const replyId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
     const policy = deriveLearningQualificationPolicy(JSON.stringify({ ...JSON.parse(qualificationManifest), scope: 'OPERATOR_ONLY',

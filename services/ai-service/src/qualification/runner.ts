@@ -1,11 +1,17 @@
 import 'reflect-metadata';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { mkdtemp, readFile, rmdir, unlink } from 'node:fs/promises';
+import { writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { NestFactory } from '@nestjs/core';
 import { aiBackgroundJobSchema, companionGenerationInputSchema } from '@lms/types';
 import { AppModule } from '../app.module.js';
 import { AiCapabilityService } from '../capabilities/ai-capability.service.js';
 import { AI_QUALIFICATION_RUNTIME, QUALIFICATION_CALL_BUDGET, parseQualificationManifest,
-  resolveAiQualificationRuntime, resolveQualificationCommand } from './qualification-runtime.js';
+  qualificationContextMatches, resolveAiQualificationRuntime, resolveQualificationCommand } from './qualification-runtime.js';
 import { configureAiRuntimeEnvironment, loadLocalEnv } from '../runtime-bootstrap.js';
 import { PrismaService } from '../infrastructure/prisma/prisma.service.js';
 import { AiDecisionProvider, deriveOperatorCapabilityRequestId } from '../learning-operator/providers/ai-decision.provider.js';
@@ -17,9 +23,14 @@ import { OperatorRunnerService } from '../learning-operator/operator-runner.serv
 import { CompanionService } from '../learning-companion/companion.service.js';
 import { AI_POLICY } from '../agent-core/policies/ai-policy.js';
 import { createAiHttpRuntime } from '../http-runtime.js';
-import { runQualificationStageProtocol, type QualificationStage } from './stage-protocol.js';
+import { onQualificationParentDisconnect, runQualificationStageProtocol, type QualificationStage } from './stage-protocol.js';
 import { createQualificationAdmission } from './admission.js';
 import { runOperatorDialogue } from './operator-dialogue.js';
+import { assertQualificationAiDatabaseIdentity, assertQualificationAiRuntimeTarget, parseQualificationCorpus,
+  qualificationCaseExitCode, requireQualificationCorpusApprovalBinding, runQualificationChildProcess,
+  runQualificationCorpus } from './corpus.js';
+import type { QualificationCaseSummary } from './corpus.js';
+import type { DevelopmentTarget } from '../../../../scripts/lib/development-targets.mjs';
 
 type SafePrepared = { status: 'PREPARED'; dispatchCertainty: 'NOT_SENT'; model: string; profileVersion: string;
   requestBytes: { countTokens: number; generation: number } };
@@ -92,8 +103,8 @@ async function prepareCompanion(app: Awaited<ReturnType<typeof NestFactory.creat
   const admittedTurn = manifest.admissions?.companion?.[turnIndex];
   if (turn.requestId !== manifest.requestIds.companion[turnIndex]
     || !admittedTurn || typeof turnInput.text !== 'string' || turnInput.text !== maskOperatorGoal(admittedTurn.text)
-    || JSON.stringify(turnInput.contextRefs) !== JSON.stringify(admittedTurn.contextRefs)
-    || JSON.stringify(turnInput.contextSnapshot) !== JSON.stringify(admittedTurn.contextSnapshot)
+    || !qualificationContextMatches(turnInput.contextRefs, admittedTurn.contextRefs)
+    || !qualificationContextMatches(turnInput.contextSnapshot, admittedTurn.contextSnapshot)
     || turnInput.imageRefs !== undefined
     || turnInput.mode === 'PRACTICE' || turnInput.kind !== undefined) return { status: 'DENIED', code: 'RESOURCE_SCOPE_DENIED' };
   const abort = new AbortController();
@@ -147,6 +158,14 @@ async function runCheck(app: Awaited<ReturnType<typeof NestFactory.createApplica
 }
 
 type QualificationApp = Awaited<ReturnType<typeof NestFactory.createApplicationContext>>;
+
+async function assertPrismaAiTarget(app: QualificationApp, aiTarget: DevelopmentTarget): Promise<void> {
+  const prisma = app.get(PrismaService, { strict: false });
+  const [actual] = await prisma.$queryRaw<Array<{ database: string; schema: string }>>`
+    SELECT current_database()::text AS database, current_schema()::text AS schema
+  `;
+  assertQualificationAiDatabaseIdentity(aiTarget, actual);
+}
 
 type LiveBindings = { conversationId?: string; turnIds: [string?, string?]; taskId?: string; operationId?: string };
 
@@ -221,11 +240,14 @@ async function assertLiveAppReady(app: QualificationApp, manifest: ReturnType<ty
 }
 
 async function runLiveStages(app: QualificationApp, manifest: ReturnType<typeof parseQualificationManifest>,
-  admit: ReturnType<typeof createQualificationAdmission>): Promise<void> {
+  admit: ReturnType<typeof createQualificationAdmission>): Promise<0 | 1> {
   const bound: LiveBindings = { turnIds: [] };
   const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
   const controller = new AbortController();
+  let closing = false;
   const closeInput = () => {
+    if (closing) return;
+    closing = true;
     controller.abort();
     process.exitCode = 1;
     app.get(OperatorRunnerService, { strict: false }).beginDrain();
@@ -234,6 +256,7 @@ async function runLiveStages(app: QualificationApp, manifest: ReturnType<typeof 
   };
   process.once('SIGINT', closeInput);
   process.once('SIGTERM', closeInput);
+  const removeDisconnectListener = onQualificationParentDisconnect(closeInput);
   let result: 0 | 1;
   const emit = (value: Record<string, unknown>) => process.stdout.write(`${JSON.stringify(value)}\n`);
   try {
@@ -318,14 +341,210 @@ async function runLiveStages(app: QualificationApp, manifest: ReturnType<typeof 
     input.close();
     process.off('SIGINT', closeInput);
     process.off('SIGTERM', closeInput);
+    removeDisconnectListener();
   }
   if (result !== 0) process.exitCode = result;
+  return result;
+}
+
+function waitForProcessClose(child: ChildProcess): Promise<void> {
+  if ((child as ChildProcess & { qualificationClosed?: boolean }).qualificationClosed) return Promise.resolve();
+  return new Promise(resolve => child.once('close', () => resolve()));
+}
+
+async function stopLearningSupervisor(child: ChildProcess): Promise<void> {
+  const supervisor = child as ChildProcess & { qualificationStopProof?: boolean; qualificationExitProof?: boolean;
+    qualificationClosed?: boolean };
+  if (supervisor.qualificationClosed) {
+    if (child.exitCode !== 0 || child.signalCode !== null || supervisor.qualificationStopProof !== true
+      || supervisor.qualificationExitProof !== true) throw new Error('LEARNING_QUALIFICATION_STOP_UNCONFIRMED');
+    return;
+  }
+  try { (child.stdio[3] as NodeJS.WritableStream | null)?.write('QUALIFICATION_STOP\n'); } catch { /* The wrapper will detect pipe loss. */ }
+  if (process.platform !== 'win32') child.kill('SIGTERM');
+  await Promise.race([waitForProcessClose(child), new Promise(resolve => setTimeout(resolve, 40_000))]);
+  if (!supervisor.qualificationClosed) child.kill('SIGKILL');
+  await waitForProcessClose(child);
+  if (child.exitCode !== 0 || child.signalCode !== null || supervisor.qualificationStopProof !== true
+    || supervisor.qualificationExitProof !== true) throw new Error('LEARNING_QUALIFICATION_STOP_UNCONFIRMED');
+}
+
+async function startLearningSupervisor(manifest: ReturnType<typeof parseQualificationManifest>,
+  target: DevelopmentTarget, baseEnvironment: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<ChildProcess> {
+  signal?.throwIfAborted();
+  const { targetEnvironment } = await import('../../../../scripts/lib/development-targets.mjs');
+  const env = targetEnvironment(target, baseEnvironment);
+  delete env.NEXEDU_AGENT_QUALIFICATION_POLICY_JSON;
+  delete env.NEXEDU_AI_QUALIFICATION_ACCESS_TOKEN;
+  delete env.AI_PROCESS_ROLE;
+  delete env.AI_PROVIDER_DISPATCH_ENABLED;
+  env.NEXEDU_AI_QUALIFICATION_PARENT_PIPE = '3';
+  env.NEXEDU_AI_QUALIFICATION_PARENT_PID = String(process.pid);
+  env.NEXEDU_AI_QUALIFICATION_PARENT_HEARTBEAT_FILE = process.env.NEXEDU_AI_QUALIFICATION_PARENT_HEARTBEAT_FILE ?? '';
+  env.AI_QUALIFICATION_MODE = manifest.mode;
+  env.NEXEDU_AI_QUALIFICATION_MANIFEST_JSON = JSON.stringify(manifest);
+  env.NEXEDU_OPERATOR_ALLOW_APPLY = 'false';
+  const script = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../scripts/qualification-learning-supervisor.mjs');
+  const child = spawn(process.execPath, [script], { cwd: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../'),
+    env, stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'], windowsHide: true });
+  child.once('close', () => {
+    (child as ChildProcess & { qualificationClosed?: boolean }).qualificationClosed = true;
+  });
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let statusBuffer = '';
+    let timer: NodeJS.Timeout | undefined;
+    let abort: () => void = () => undefined;
+    const livenessPipe = child.stdio[3] as NodeJS.WritableStream;
+    const statusPipe = child.stdio[4] as NodeJS.ReadableStream;
+    const finish = (error?: Error) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      signal?.removeEventListener('abort', abort);
+      if (error) void stopLearningSupervisor(child).then(() => reject(error), () => reject(error));
+      else resolve(child);
+    };
+    const sendHeartbeat = () => {
+      try { livenessPipe.write('QUALIFICATION_HEARTBEAT\n'); }
+      catch { finish(new Error('LEARNING_QUALIFICATION_PROCESS_LOST')); }
+    };
+    const heartbeat = setInterval(sendHeartbeat, 500);
+    heartbeat.unref();
+    sendHeartbeat();
+    abort = () => finish(new Error('QUALIFICATION_PARENT_ABORTED'));
+    const onMessage = (message: unknown) => {
+      const record = message && typeof message === 'object' ? message as Record<string, unknown> : {};
+      const event = record.event;
+      if (event === 'READY') finish();
+      else if (event === 'FAILED') finish(new Error('LEARNING_QUALIFICATION_START_FAILED'));
+      else if (event === 'STOPPED') {
+        (child as ChildProcess & { qualificationStopProof?: boolean }).qualificationStopProof = record.drained === true;
+      }
+      else if (event === 'EXITED') {
+        const supervisor = child as ChildProcess & { qualificationExited?: boolean; qualificationExitProof?: boolean;
+          qualificationStopProof?: boolean };
+        supervisor.qualificationExited = true;
+        supervisor.qualificationExitProof = record.drained === true && record.exitCode === 0
+          && supervisor.qualificationStopProof === true;
+        child.emit('message', message);
+      }
+    };
+    const onStatusData = (chunk: Buffer | string) => {
+      statusBuffer += chunk.toString();
+      if (Buffer.byteLength(statusBuffer) > 4_096) return finish(new Error('LEARNING_QUALIFICATION_STATUS_INVALID'));
+      const lines = statusBuffer.split(/\r?\n/u);
+      statusBuffer = lines.pop() ?? '';
+      for (const line of lines) {
+        if (!line) continue;
+        try { onMessage(JSON.parse(line)); }
+        catch { finish(new Error('LEARNING_QUALIFICATION_STATUS_INVALID')); return; }
+      }
+    };
+    const onError = () => {
+      if (settled) {
+        (child as ChildProcess & { qualificationExited?: boolean }).qualificationExited = true;
+        child.emit('message', { event: 'EXITED' });
+      }
+      else finish(new Error('LEARNING_QUALIFICATION_START_FAILED'));
+    };
+    const onExit = () => {
+      if (settled) {
+        (child as ChildProcess & { qualificationExited?: boolean }).qualificationExited = true;
+        child.emit('message', { event: 'EXITED' });
+      } else finish(new Error('LEARNING_QUALIFICATION_START_FAILED'));
+    };
+    timer = setTimeout(() => finish(new Error('LEARNING_QUALIFICATION_START_TIMEOUT')), 30_000);
+    signal?.addEventListener('abort', abort, { once: true });
+    statusPipe.setEncoding('utf8');
+    statusPipe.on('data', onStatusData);
+    child.once('error', onError);
+    child.once('exit', onExit);
+    child.on('close', () => clearInterval(heartbeat));
+    if (signal?.aborted) abort();
+  });
+}
+
+async function runCorpusChild(manifest: ReturnType<typeof parseQualificationManifest>, childRunner: string,
+  learningTarget: DevelopmentTarget, baseEnvironment: NodeJS.ProcessEnv, aiEnvironment: NodeJS.ProcessEnv, signal?: AbortSignal) {
+  const learning = await startLearningSupervisor(manifest, learningTarget, baseEnvironment, signal);
+  const childController = new AbortController();
+  const abortChild = () => childController.abort(signal?.reason);
+  const onLearningExit = (message: unknown) => {
+    if (message && typeof message === 'object' && (message as Record<string, unknown>).event === 'EXITED') {
+      childController.abort(new Error('LEARNING_QUALIFICATION_PROCESS_LOST'));
+    }
+  };
+  signal?.addEventListener('abort', abortChild, { once: true });
+  learning.on('message', onLearningExit);
+  if ((learning as ChildProcess & { qualificationExited?: boolean }).qualificationExited) onLearningExit({ event: 'EXITED' });
+  if (signal?.aborted) abortChild();
+  try {
+    if (learning.exitCode !== null || learning.signalCode !== null) return { exitCode: null };
+    return await runQualificationChildProcess(process.execPath, [childRunner, '--live'], manifest, childController.signal, aiEnvironment);
+  } finally {
+    signal?.removeEventListener('abort', abortChild);
+    learning.off('message', onLearningExit);
+    await stopLearningSupervisor(learning);
+  }
+}
+
+async function runCorpusSupervisor(corpusPath: string, baseEnvironment: NodeJS.ProcessEnv): Promise<void> {
+  if (process.argv.slice(2).length !== 2 || !corpusPath.trim()) throw new TypeError('INVALID_AI_QUALIFICATION_CORPUS_COMMAND');
+  const corpus = parseQualificationCorpus(await readFile(corpusPath, 'utf8'));
+  requireQualificationCorpusApprovalBinding();
+  const childRunner = process.argv[1];
+  if (!childRunner) throw new TypeError('QUALIFICATION_RUNNER_PATH_REQUIRED');
+  const { resolveDevelopmentTarget, targetEnvironment, verifyDevelopmentTarget } = await import('../../../../scripts/lib/development-targets.mjs');
+  const learningTarget = resolveDevelopmentTarget('learning', { env: baseEnvironment, includeGenericOverrides: false });
+  await verifyDevelopmentTarget(learningTarget);
+  const aiTarget = resolveDevelopmentTarget('ai', { env: process.env, includeGenericOverrides: false });
+  await verifyDevelopmentTarget(aiTarget);
+  const aiEnvironment = targetEnvironment(aiTarget, process.env);
+  assertQualificationAiRuntimeTarget(aiTarget, aiEnvironment);
+  const heartbeatDirectory = await mkdtemp(path.join(tmpdir(), 'nexedu-ai-qualification-'));
+  const heartbeatPath = path.join(heartbeatDirectory, 'parent.heartbeat');
+  let heartbeatSequence = 0;
+  writeFileSync(heartbeatPath, '0'.repeat(16));
+  const previousHeartbeatPath = process.env.NEXEDU_AI_QUALIFICATION_PARENT_HEARTBEAT_FILE;
+  process.env.NEXEDU_AI_QUALIFICATION_PARENT_HEARTBEAT_FILE = heartbeatPath;
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  process.once('SIGINT', abort);
+  process.once('SIGTERM', abort);
+  const pulse = setInterval(() => {
+    try { writeFileSync(heartbeatPath, String(++heartbeatSequence).padStart(16, '0'), { flag: 'r+' }); }
+    catch { abort(); }
+  }, 500);
+  pulse.unref();
+  let result: Awaited<ReturnType<typeof runQualificationCorpus>>;
+  try {
+    result = await runQualificationCorpus(corpus, (manifest, signal) => runCorpusChild(
+      manifest, childRunner, learningTarget, baseEnvironment, aiEnvironment, signal), controller.signal);
+  } finally {
+    clearInterval(pulse);
+    process.off('SIGINT', abort);
+    process.off('SIGTERM', abort);
+    if (previousHeartbeatPath === undefined) delete process.env.NEXEDU_AI_QUALIFICATION_PARENT_HEARTBEAT_FILE;
+    else process.env.NEXEDU_AI_QUALIFICATION_PARENT_HEARTBEAT_FILE = previousHeartbeatPath;
+    await unlink(heartbeatPath).catch(() => undefined);
+    await rmdir(heartbeatDirectory).catch(() => undefined);
+  }
+  process.stdout.write(`${JSON.stringify({ event: 'CORPUS_SUMMARY', ...result })}\n`);
+  if (result.status === 'STOPPED') process.exitCode = 1;
 }
 
 async function main(): Promise<void> {
+  const baseEnvironment = { ...process.env };
   loadLocalEnv();
+  const args = process.argv.slice(2);
+  if (args[0] === '--corpus') {
+    if (args.length !== 2) throw new TypeError('INVALID_AI_QUALIFICATION_CORPUS_COMMAND');
+    await runCorpusSupervisor(args[1], baseEnvironment);
+    return;
+  }
   const manifest = parseQualificationManifest(process.env.NEXEDU_AI_QUALIFICATION_MANIFEST_JSON ?? '');
-  const command = resolveQualificationCommand(process.argv.slice(2), manifest);
+  const command = resolveQualificationCommand(args, manifest);
   const admit = command.mode === 'LIVE'
     ? createQualificationAdmission(manifest, process.env.NEXEDU_AI_QUALIFICATION_ACCESS_TOKEN ?? '') : undefined;
   process.env.AI_QUALIFICATION_MODE = command.mode;
@@ -337,9 +556,17 @@ async function main(): Promise<void> {
   if (command.mode === 'LIVE' && config.processRole !== 'api' && config.processRole !== 'combined') {
     throw new TypeError('AI_QUALIFICATION_HTTP_ROLE_REQUIRED');
   }
+  const developmentTargets = await import('../../../../scripts/lib/development-targets.mjs');
+  const aiTarget = developmentTargets.resolveDevelopmentTarget('ai', { env: process.env, includeGenericOverrides: false });
+  assertQualificationAiRuntimeTarget(aiTarget, process.env);
+  await developmentTargets.verifyDevelopmentTarget(aiTarget);
   const httpRuntime = command.mode === 'LIVE' ? await createAiHttpRuntime(config, false) : undefined;
   const app = httpRuntime?.app ?? await NestFactory.createApplicationContext(AppModule, { logger: false });
+  let caseSummary: QualificationCaseSummary | undefined;
+  let liveStageResult: 0 | 1 = 1;
+  let liveStagesStarted = false;
   try {
+    await assertPrismaAiTarget(app, aiTarget);
     app.get(AI_QUALIFICATION_RUNTIME, { strict: false });
     if (command.mode === 'CHECK') {
       const result = await runCheck(app, manifest);
@@ -348,25 +575,36 @@ async function main(): Promise<void> {
     } else {
       await assertLiveAppReady(app, manifest);
       await httpRuntime!.listen();
-      await runLiveStages(app, manifest, admit!);
+      liveStagesStarted = true;
+      liveStageResult = await runLiveStages(app, manifest, admit!);
     }
   } finally {
     if (httpRuntime) {
-      app.get(OperatorRunnerService, { strict: false }).beginDrain();
-      app.get(CompanionService, { strict: false }).beginDrain();
       try {
-        if (httpRuntime.drain) {
-          await httpRuntime.drain.beginDrain();
-          if (!await httpRuntime.drain.waitForDrain(18_000)) throw new Error('QUALIFICATION_ADMISSION_DRAIN_FAILED');
+        if (liveStagesStarted) {
+          app.get(OperatorRunnerService, { strict: false }).beginDrain();
+          app.get(CompanionService, { strict: false }).beginDrain();
+          if (httpRuntime.drain) {
+            await httpRuntime.drain.beginDrain();
+            if (!await httpRuntime.drain.waitForDrain(18_000)) throw new Error('QUALIFICATION_ADMISSION_DRAIN_FAILED');
+          }
+          const worker = app.get((await import('../learning-operator/jobs/background-job-worker.service.js')).BackgroundJobWorkerService,
+            { strict: false });
+          await worker.stopQualificationRun();
+          caseSummary = await worker.readQualificationCaseSummary();
         }
-        await app.get((await import('../learning-operator/jobs/background-job-worker.service.js')).BackgroundJobWorkerService,
-          { strict: false }).stopQualificationRun();
       } finally { await httpRuntime.close(); }
     } else await app.close();
   }
+  if (caseSummary) {
+    process.stdout.write(`${JSON.stringify({ event: 'CASE_SUMMARY', ...caseSummary })}\n`);
+    if (qualificationCaseExitCode(liveStageResult, caseSummary) !== 0) process.exitCode = 1;
+  }
 }
 
-void main().catch(() => {
-  process.stderr.write('[ai-service] Qualification check failed (AI_QUALIFICATION_CHECK_FAILED).\n');
+void main().catch((error: unknown) => {
+  const code = error instanceof TypeError && error.message === 'G_L_APPROVAL_BINDING_REQUIRED'
+    ? 'G_L_APPROVAL_BINDING_REQUIRED' : 'AI_QUALIFICATION_CHECK_FAILED';
+  process.stderr.write(`[ai-service] Qualification check failed (${code}).\n`);
   process.exitCode = 1;
 });

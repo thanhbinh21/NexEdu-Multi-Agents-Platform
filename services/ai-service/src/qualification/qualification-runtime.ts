@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { deriveAgentTaskId } from '@lms/nestjs-common';
+import { deriveAgentTaskId, serviceBodyHash } from '@lms/nestjs-common';
 import { createCompanionConversationRequestSchema, createCompanionTurnRequestSchema, startOperatorTaskInputSchema,
   type CompanionContextRef } from '@lms/types';
 import { QualificationCallBudget, QUALIFICATION_CALL_BUDGET } from '../capabilities/qualification-call-budget.js';
@@ -13,9 +13,12 @@ const manifestSchema = z.object({
   version: z.literal(1),
   runId: uuid,
   actorId: z.string().trim().min(1).max(120),
+  authorizationRef: z.string().trim().min(1).max(120).optional(),
   mode: z.enum(['CHECK', 'LIVE']),
   scope: z.enum(['OPERATOR_ONLY', 'COMPANION_ONLY']).optional(),
+  usdAccountingBasis: z.enum(['ALL_PHASES', 'GENERATION_LEDGER']).optional(),
   ownerApply: z.literal(true).optional(),
+  draftOnlyIntegration: z.literal(true).optional(),
   operatorDialogue: z.object({ replies: z.array(z.object({ requestId: uuid,
     answer: z.string().trim().min(1).max(4000) }).strict()).max(3),
   changedGoal: z.object({ requestId: uuid, text: z.string().trim().min(1).max(4000) }).strict().optional() }).strict().optional(),
@@ -38,7 +41,10 @@ const manifestSchema = z.object({
     maxOperatorTools: z.number().int().min(1).max(8),
     maxCompanionGenerationsPerTurn: z.number().int().min(1).max(3),
   }).strict(),
-  allowance: z.object({ id: z.string().trim().min(1).max(120), maxPhysicalCalls: z.number().int().min(1).max(12) }).strict().optional(),
+  allowance: z.object({ id: z.string().trim().min(1).max(120), maxPhysicalCalls: z.number().int().min(1).max(12),
+    maxInputTokens: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).optional(),
+    maxOutputTokens: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).optional(),
+    maxUsdMicros: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).optional() }).strict().optional(),
 }).strict().superRefine((manifest, ctx) => {
   const inputs = manifest.admissions;
   const ids = [manifest.requestIds.conversationCreate, ...manifest.requestIds.companion, manifest.requestIds.operator,
@@ -51,8 +57,14 @@ const manifestSchema = z.object({
     !input.contextRefs?.some((ref: CompanionContextRef) => ref.kind === 'MY_ROADMAP' || ref.kind === 'LESSON');
   if (manifest.ownerApply && (manifest.mode !== 'LIVE' || manifest.scope !== 'OPERATOR_ONLY' || !manifest.operatorDialogue
       || manifest.resources?.taskId !== deriveAgentTaskId(manifest.actorId, manifest.requestIds.operator))
-    || manifest.draftCancel && (manifest.mode !== 'LIVE' || !operatorOnly || !manifest.operatorDialogue || manifest.ownerApply
+    || manifest.draftCancel && (manifest.mode !== 'LIVE' && !(manifest.mode === 'CHECK' && manifest.draftOnlyIntegration)
+      || !operatorOnly || !manifest.operatorDialogue || manifest.ownerApply
       || manifest.resources?.taskId !== deriveAgentTaskId(manifest.actorId, manifest.requestIds.operator))
+    || manifest.draftOnlyIntegration && (manifest.mode !== 'CHECK' || !operatorOnly || manifest.ownerApply
+      || !manifest.operatorDialogue || !manifest.draftCancel || manifest.allowance !== undefined
+      || manifest.resources?.taskId !== deriveAgentTaskId(manifest.actorId, manifest.requestIds.operator)
+      || !inputs?.operator || inputs.conversation !== undefined || inputs.companion !== undefined
+      || manifest.resources?.conversationId !== undefined || manifest.resources?.turnIds !== undefined)
     || companionOnly && (manifest.operatorDialogue || manifest.draftCancel || manifest.ownerApply)
     || manifest.operatorDialogue && (manifest.scope !== 'OPERATOR_ONLY' || !validUtf8(manifest.operatorDialogue))
     || !manifest.operatorDialogue && !companionOnly && (manifest.limits.maxOperatorCalls !== 1 || manifest.limits.maxPhysicalCalls > 6 || (manifest.allowance?.maxPhysicalCalls ?? 0) > 6)
@@ -105,6 +117,11 @@ export function parseQualificationManifest(raw: string): QualificationManifest {
   }
 }
 
+export function qualificationContextMatches(actual: unknown, expected: unknown): boolean {
+  try { return serviceBodyHash(actual) === serviceBodyHash(expected); }
+  catch { return false; }
+}
+
 export function resolveQualificationCommand(argv: readonly string[], manifest: QualificationManifest): { mode: QualificationManifest['mode'] } {
   if (argv.length !== 1 || argv[0] !== '--check' && argv[0] !== '--live') throw new TypeError('INVALID_AI_QUALIFICATION_COMMAND');
   const mode = argv[0] === '--check' ? 'CHECK' : 'LIVE';
@@ -123,6 +140,12 @@ export function resolveAiQualificationRuntime(env: NodeJS.ProcessEnv = process.e
   const manifest = parseQualificationManifest(env.NEXEDU_AI_QUALIFICATION_MANIFEST_JSON ?? '');
   if (manifest.mode !== mode) throw new TypeError('AI_QUALIFICATION_MODE_MISMATCH');
   const limits = { ...manifest.limits, maxPhysicalCalls: Math.min(manifest.limits.maxPhysicalCalls,
-    manifest.allowance?.maxPhysicalCalls ?? manifest.limits.maxPhysicalCalls) };
-  return { manifest, mode, budget: new QualificationCallBudget(limits) };
+    manifest.allowance?.maxPhysicalCalls ?? manifest.limits.maxPhysicalCalls),
+  ...(manifest.allowance?.maxInputTokens ? { maxInputTokens: manifest.allowance.maxInputTokens } : {}),
+  ...(manifest.allowance?.maxOutputTokens ? { maxOutputTokens: manifest.allowance.maxOutputTokens } : {}),
+  ...(manifest.allowance?.maxUsdMicros ? { maxUsdMicros: manifest.allowance.maxUsdMicros } : {}) };
+  const boundedUsdAccounting = manifest.usdAccountingBasis !== undefined && manifest.allowance?.maxUsdMicros !== undefined;
+  const providerDispatchAllowed = !manifest.draftOnlyIntegration
+    && !(boundedUsdAccounting && manifest.usdAccountingBasis === 'ALL_PHASES');
+  return { manifest, mode, budget: new QualificationCallBudget(limits, providerDispatchAllowed) };
 }

@@ -178,6 +178,7 @@ export class OperatorController {
       message: 'Operator capabilities loaded',
       data: {
         enabled: policy.enabled && agentActorAllowed(policy, actor.userId) && evaluationAllowed && modeReady,
+        supportedKinds: ['GOAL_TO_SKILLS'],
         allowApply: policy.allowApply,
         providerEnabled: policy.providerEnabled ?? false,
         provider: policy.provider?.id ?? 'disabled',
