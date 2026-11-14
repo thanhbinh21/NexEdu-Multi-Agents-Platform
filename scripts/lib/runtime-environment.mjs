@@ -2,6 +2,7 @@
 const providerOwners = [
   [/^AUTH_OTP_SECRET$/, ['auth']],
   [/^AUTH_EMAIL_MODE$/, ['notification']],
+  [/^CREATOR_GMAIL_(?:USER|APP_PASSWORD)$/i, ['notification']],
   [/^REDIS_URL$/, ['auth']],
   [/^CACHE_REDIS_URL$/, ['course', 'ai']],
   [/^JWT_SECRET$/, ['auth']],

@@ -1,6 +1,7 @@
 import { Controller, Get, Post, Req, Res, UseGuards, Param, Body } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { createNotificationBroadcastSchema, type ApiResponse } from '@lms/types';
+import { isDevelopmentLoopbackWebAppUrl, isPublicHttpsWebAppUrl } from '@lms/env-validator';
 import { logger } from '@lms/logger';
 import { AdminGuard, AuthGuard, InternalGuard, InternalScopes } from '@lms/nestjs-common';
 import {
@@ -58,10 +59,13 @@ function buildPasswordResetUrl(token: string): string {
 
 function buildCreatorInvitationUrl(requestId: string): string {
   const configuredUrl = process.env.WEB_APP_URL;
-  if (!configuredUrl) throw new Error('WEB_APP_URL_INVALID');
+  if (!configuredUrl) throw new Error('AUTH_EMAIL_UNAVAILABLE');
   let webUrl: URL;
-  try { webUrl = new URL(configuredUrl); } catch { throw new Error('WEB_APP_URL_INVALID'); }
-  if (!['http:', 'https:'].includes(webUrl.protocol) || webUrl.username || webUrl.password) throw new Error('WEB_APP_URL_INVALID');
+  try { webUrl = new URL(configuredUrl); } catch { throw new Error('AUTH_EMAIL_UNAVAILABLE'); }
+  const nodeEnv = process.env.NODE_ENV || '';
+  if (!isPublicHttpsWebAppUrl(configuredUrl) && !isDevelopmentLoopbackWebAppUrl(configuredUrl, nodeEnv)) {
+    throw new Error('AUTH_EMAIL_UNAVAILABLE');
+  }
   const invitationUrl = new URL('/register/creator', webUrl.origin);
   invitationUrl.searchParams.set('requestId', requestId);
   return invitationUrl.toString();
@@ -610,10 +614,11 @@ export class NotificationController {
       res.status(403).json({ success: false, code: 403, message: 'Forbidden', data: null, trace_id: traceId } satisfies ApiResponse<null>);
       return;
     }
-    if (!isRecord(body) || !hasOnlyKeys(body, ['email', 'requestId', 'code', 'expiresInDays'])
+    if (!isRecord(body) || !hasOnlyKeys(body, ['email', 'requestId', 'code', 'otp', 'expiresInDays'])
       || !normalizeEmail(body.email) || typeof body.requestId !== 'string'
       || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.requestId)
       || typeof body.code !== 'string' || !/^[a-f0-9]{64}$/i.test(body.code)
+      || typeof body.otp !== 'string' || !/^\d{6}$/.test(body.otp)
       || body.expiresInDays !== 7 || !idempotencyKey
       || !new RegExp(`^creator-invitation/${body.requestId}/[1-9][0-9]*$`).test(idempotencyKey)) {
       res.status(400).json({ success: false, code: 400, message: 'Invalid Creator invitation payload', data: null, trace_id: traceId } satisfies ApiResponse<null>);
@@ -622,9 +627,9 @@ export class NotificationController {
 
     try {
       const invitationUrl = buildCreatorInvitationUrl(body.requestId);
-      const delivery = await this.emailDelivery.sendAuthEmail({
+      const delivery = await this.emailDelivery.sendCreatorInvitationEmail({
         to: normalizeEmail(body.email)!,
-        ...getCreatorInvitationTemplate(invitationUrl, body.code, 7),
+        ...getCreatorInvitationTemplate(invitationUrl, body.code, body.otp, 7),
         idempotencyKey,
       });
       respondAuthEmailAccepted(res, traceId, delivery);

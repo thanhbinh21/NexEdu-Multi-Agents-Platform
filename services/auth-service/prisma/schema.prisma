@@ -357,6 +357,7 @@ model CreatorAccessRequest {
   reviewedAt            DateTime? @map("reviewed_at")
   rejectionReason       String?  @map("rejection_reason")
   invitationCodeHash    String?  @map("invitation_code_hash")
+  invitationOtpHash     String?  @map("invitation_otp_hash")
   invitationVersion     Int      @default(0) @map("invitation_version")
   invitationAttemptCount Int    @default(0) @map("invitation_attempt_count")
   invitationExpiresAt   DateTime? @map("invitation_expires_at")
@@ -373,6 +374,7 @@ model CreatorAccessRequest {
 
   @@index([status, createdAt(sort: Desc)])
   @@index([emailDeliveryStatus, updatedAt])
+  @@index([invitationCodeHash])
   @@map("creator_access_requests")
 }
 
