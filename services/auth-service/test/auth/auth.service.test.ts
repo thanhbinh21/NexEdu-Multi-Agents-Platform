@@ -15,7 +15,7 @@ const authMocks = vi.hoisted(() => ({
   setSession: vi.fn(),
   deleteSession: vi.fn(),
   writeAuditLog: vi.fn(),
-  axiosPost: vi.fn(),
+  postAuthEmailNotification: vi.fn(),
   redisEval: vi.fn(),
   redisGet: vi.fn(),
   redisTtl: vi.fn(),
@@ -58,7 +58,9 @@ vi.mock('../../src/lib/env', () => ({
   }),
 }));
 vi.mock('../../src/lib/audit', () => ({ writeAuditLog: authMocks.writeAuditLog }));
-vi.mock('axios', () => ({ default: { post: authMocks.axiosPost } }));
+vi.mock('../../src/auth/auth-email-notification', () => ({
+  postAuthEmailNotification: authMocks.postAuthEmailNotification,
+}));
 vi.mock('@lms/logger', () => ({ logger: {
   info: authMocks.loggerInfo,
   warn: authMocks.loggerWarn,
@@ -128,7 +130,7 @@ describe('AuthService containment policy', () => {
     authMocks.compare.mockResolvedValue(true);
     authMocks.hash.mockResolvedValue('hashed-new-password');
     authMocks.generateTokenPair.mockReturnValue({ accessToken: 'access', refreshToken: 'refresh' });
-    authMocks.axiosPost.mockResolvedValue({ status: 202 });
+    authMocks.postAuthEmailNotification.mockResolvedValue({ messageId: 'mail-1', simulated: false });
     authMocks.redisEval.mockResolvedValue([1, 1, 900, 86400]);
     authMocks.redisGet.mockResolvedValue('0');
     authMocks.redisTtl.mockResolvedValue(300);
@@ -467,7 +469,7 @@ describe('AuthService containment policy', () => {
     expect(prisma.passwordResetToken.create).toHaveBeenCalledWith({ data: expect.objectContaining({
       userId: 'user-1', purpose: 'PASSWORD_SETUP', tokenHash: expect.stringMatching(/^[a-f0-9]{64}$/), expiresAt: expect.any(Date),
     }), select: { id: true } });
-    expect(authMocks.axiosPost).not.toHaveBeenCalled();
+    expect(authMocks.postAuthEmailNotification).not.toHaveBeenCalled();
     vi.useRealTimers();
   });
 
@@ -940,15 +942,13 @@ describe('AuthService containment policy', () => {
       expect(res.success).toBe(true);
       expect(res.code).toBe(200);
       expect(prisma.passwordResetToken.create).toHaveBeenCalled();
-      expect(authMocks.axiosPost).not.toHaveBeenCalled();
+      expect(authMocks.postAuthEmailNotification).not.toHaveBeenCalled();
       await vi.runAllTimersAsync();
-      expect(authMocks.axiosPost).toHaveBeenCalledWith(
-        'http://localhost:3005/internal/password-reset-email',
+      expect(authMocks.postAuthEmailNotification).toHaveBeenCalledWith(
+        '/internal/password-reset-email',
         expect.objectContaining({ email: 'user@example.test', token: expect.stringMatching(/^[a-f0-9]{64}$/), expiresInMinutes: 15, purpose: 'PASSWORD_RESET' }),
-        expect.objectContaining({ timeout: 20_000, headers: expect.objectContaining({
-          'x-internal-secret': 'internal-test-secret',
-          'Idempotency-Key': 'auth-password-reset/pr-1',
-        }) }),
+        'auth-password-reset/pr-1',
+        'trace-reset',
       );
       vi.useRealTimers();
     });
@@ -960,7 +960,7 @@ describe('AuthService containment policy', () => {
       expect(res.success).toBe(true);
       expect(res.code).toBe(200);
       expect(prisma.passwordResetToken.create).not.toHaveBeenCalled();
-      expect(authMocks.axiosPost).not.toHaveBeenCalled();
+      expect(authMocks.postAuthEmailNotification).not.toHaveBeenCalled();
     });
 
     it('retains the reset token when delivery status is uncertain', async () => {
@@ -969,12 +969,12 @@ describe('AuthService containment policy', () => {
       prisma.passwordResetToken.create.mockResolvedValue({ id: 'pr-1' });
       prisma.passwordResetToken.findUnique.mockResolvedValue({ usedAt: null, expiresAt: new Date(Date.now() + 60_000) });
       prisma.user.findUnique.mockResolvedValue({ id: 'user-1', email: 'user@example.test', role: 'LEARNER', status: 'ACTIVE', passwordSetAt: new Date() });
-      authMocks.axiosPost.mockImplementationOnce((_url: string, payload: Record<string, unknown>) => {
+      authMocks.postAuthEmailNotification.mockImplementationOnce((_path: string, payload: Record<string, unknown>) => {
         const error = new Error('notification unavailable');
         Object.assign(error, {
-          code: 'ERR_BAD_RESPONSE',
+          code: 'HTTP_502',
           config: { data: JSON.stringify(payload) },
-          response: { status: 502 },
+          response: { status: 502, data: { data: { reason: 'AUTH_EMAIL_DELIVERY_UNCERTAIN' } } },
         });
         return Promise.reject(error);
       });
@@ -990,7 +990,7 @@ describe('AuthService containment policy', () => {
       expect(prisma.passwordResetToken.updateMany).not.toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'pr-1', usedAt: null } }));
       vi.useRealTimers();
       expect(authMocks.loggerWarn).toHaveBeenCalledWith({
-        resetRecordId: 'pr-1', responseStatus: 502, reason: undefined, errorCode: 'ERR_BAD_RESPONSE', traceId: 'trace-reset',
+        resetRecordId: 'pr-1', responseStatus: 502, reason: 'AUTH_EMAIL_DELIVERY_UNCERTAIN', errorCode: 'HTTP_502', traceId: 'trace-reset',
       }, 'Auth password email delivery failed');
       const serializedLogs = JSON.stringify(authMocks.loggerError.mock.calls);
       expect(serializedLogs).not.toContain('user@example.test');
@@ -1007,7 +1007,7 @@ describe('AuthService containment policy', () => {
         purpose: 'PASSWORD_RESET', traceId: 'trace-stale-reset',
       });
 
-      expect(authMocks.axiosPost).not.toHaveBeenCalled();
+      expect(authMocks.postAuthEmailNotification).not.toHaveBeenCalled();
     });
 
     it('invalidates the exact reset record after a permanent mail rejection', async () => {
@@ -1015,8 +1015,8 @@ describe('AuthService containment policy', () => {
         usedAt: null, expiresAt: new Date(Date.now() + 60_000),
       });
       prisma.passwordResetToken.updateMany.mockResolvedValue({ count: 1 });
-      authMocks.axiosPost.mockRejectedValueOnce({
-        response: { status: 503, data: { data: { reason: 'AUTH_EMAIL_REJECTED' } } },
+      authMocks.postAuthEmailNotification.mockRejectedValueOnce({
+        code: 'HTTP_503', response: { status: 503, data: { data: { reason: 'AUTH_EMAIL_REJECTED' } } },
       });
 
       await (service as any).sendPasswordResetEmail({
@@ -1038,4 +1038,10 @@ it('Auth errors use approved messages without echoing technical diagnostics', ()
   expect(JSON.stringify(response)).not.toMatch(/SQL|provider|configuration|private/);
   expect(authException(429, 'RATE_LIMITED', 'internal limiter', 'trace', { retryAfterSeconds: 30 }).getResponse())
     .toMatchObject({ code: 429, data: { reason: 'RATE_LIMITED', retryAfterSeconds: 30 } });
+  expect(authException(409, 'CREATOR_PROFILE_REQUIRED', 'internal details', 'trace-profile').getResponse())
+    .toMatchObject({
+      code: 409,
+      message: 'Hãy mở hồ sơ Creator đầy đủ trong danh sách ứng viên để duyệt hoặc cấp lại lời mời.',
+      data: { reason: 'CREATOR_PROFILE_REQUIRED' },
+    });
 });

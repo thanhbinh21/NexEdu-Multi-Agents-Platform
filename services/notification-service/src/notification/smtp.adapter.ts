@@ -156,18 +156,21 @@ export function getEmailVerificationTemplate(
   );
 }
 
-export function getCreatorInvitationTemplate(invitationUrl: string, code: string, expiresInDays: number): AuthEmailContent {
+export function getCreatorInvitationTemplate(invitationUrl: string, code: string, otp: string, expiresInDays: number): AuthEmailContent {
   const safeUrl = escapeHtml(invitationUrl);
   const safeCode = escapeHtml(code);
+  const safeOtp = escapeHtml(otp);
   const message = `<p style="margin:0 0 20px;font-size:16px;line-height:1.65;color:#334155;">Admin NexEdu đã duyệt yêu cầu đăng ký tài khoản Creator cho email này.</p>
 <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 22px;"><tr><td align="center" bgcolor="#2563eb" style="border-radius:8px;">
   <a href="${safeUrl}" style="display:inline-block;padding:13px 22px;border:1px solid #2563eb;border-radius:8px;font-size:15px;font-weight:700;line-height:1.2;color:#ffffff;text-decoration:none;">Mở biểu mẫu đăng ký Creator</a>
 </td></tr></table>
-<p style="margin:0 0 8px;font-size:14px;line-height:1.6;color:#58677c;">Nhập mã mời sau khi mở biểu mẫu:</p>
+<p style="margin:0 0 8px;font-size:14px;line-height:1.6;font-weight:700;color:#334155;">Mã mời (64 ký tự)</p>
 <p style="margin:0 0 18px;padding:15px;background:#f1f7ff;border:1px solid #d6e8ff;border-radius:12px;text-align:center;font-family:monospace;font-size:20px;letter-spacing:2px;color:#174ea6;">${safeCode}</p>
-<p style="margin:0;font-size:14px;line-height:1.6;color:#58677c;">Mã có hiệu lực trong <strong>${expiresInDays} ngày</strong>, chỉ dùng một lần và chỉ áp dụng cho email nhận thư này. Nếu bạn không gửi yêu cầu, hãy bỏ qua email.</p>`;
+<p style="margin:0 0 8px;font-size:14px;line-height:1.6;font-weight:700;color:#334155;">Mã OTP (6 chữ số)</p>
+<p style="margin:0 0 18px;padding:15px;background:#f1f7ff;border:1px solid #d6e8ff;border-radius:12px;text-align:center;font-family:monospace;font-size:24px;font-weight:700;letter-spacing:8px;color:#174ea6;">${safeOtp}</p>
+<p style="margin:0;font-size:14px;line-height:1.6;color:#58677c;">Mã mời có hiệu lực trong <strong>${expiresInDays} ngày</strong>, chỉ dùng một lần và chỉ áp dụng cho email nhận thư này. Nếu bạn không gửi yêu cầu, hãy bỏ qua email.</p>`;
   return renderAuthEmail('Lời mời đăng ký Creator NexEdu', message,
-    `Admin đã duyệt yêu cầu đăng ký Creator. Mở biểu mẫu: ${invitationUrl}\nMã mời: ${code}\nMã có hiệu lực trong ${expiresInDays} ngày, chỉ dùng một lần và chỉ áp dụng cho email nhận thư này.`);
+    `Admin đã duyệt yêu cầu đăng ký Creator. Mở biểu mẫu: ${invitationUrl}\nMã mời (64 ký tự): ${code}\nMã OTP (6 chữ số): ${otp}\nMã mời có hiệu lực trong ${expiresInDays} ngày, chỉ dùng một lần và chỉ áp dụng cho email nhận thư này.`);
 }
 
 export function getPasswordResetTemplate(
@@ -341,6 +344,56 @@ export async function sendAuthEmail(input: AuthEmailContent & {
     if (details?.permanent === true || (responseCode !== undefined && responseCode >= 500)) {
       throw new Error('AUTH_EMAIL_REJECTED');
     }
+    throw new Error('AUTH_EMAIL_DELIVERY_UNCERTAIN');
+  }
+}
+
+export async function sendCreatorInvitationEmail(input: AuthEmailContent & {
+  to: string;
+  idempotencyKey: string;
+}): Promise<{ simulated: false; messageId: string }> {
+  const user = process.env.CREATOR_GMAIL_USER?.trim();
+  const pass = process.env.CREATOR_GMAIL_APP_PASSWORD?.replace(/\s/gu, '');
+  if (!user || !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(user) || !pass) {
+    throw new Error('AUTH_EMAIL_UNAVAILABLE');
+  }
+
+  const transport = getAuthTransport({
+    host: 'smtp.gmail.com', port: 465, user, pass, secure: true, requireTLS: false,
+  });
+  try {
+    const info = await transport.sendMail({
+      from: user,
+      to: input.to,
+      subject: input.subject,
+      text: input.text,
+      html: input.html,
+    });
+    const accepted = Array.isArray(info.accepted) && info.accepted.some((recipient: unknown) => {
+      const address = typeof recipient === 'string'
+        ? recipient
+        : typeof recipient === 'object' && recipient !== null && 'address' in recipient
+          ? String((recipient as { address: unknown }).address)
+          : '';
+      return address.trim().toLowerCase() === input.to.trim().toLowerCase();
+    });
+    const messageId = typeof info.messageId === 'string' ? info.messageId : '';
+    if (!accepted || !/^[A-Za-z0-9._@<>+-]{1,255}$/.test(messageId)) {
+      throw new Error('AUTH_EMAIL_DELIVERY_UNCERTAIN');
+    }
+    return { simulated: false, messageId };
+  } catch (error) {
+    if (error instanceof Error && error.message === 'AUTH_EMAIL_DELIVERY_UNCERTAIN') throw error;
+    const details = typeof error === 'object' && error !== null ? error as { permanent?: unknown; responseCode?: unknown } : undefined;
+    const responseCode = typeof details?.responseCode === 'number'
+      ? details.responseCode
+      : typeof details?.responseCode === 'string' && /^\d{3}$/.test(details.responseCode)
+        ? Number(details.responseCode)
+        : undefined;
+    if (details?.permanent === true || (responseCode !== undefined && responseCode >= 500)) {
+      throw new Error('AUTH_EMAIL_REJECTED');
+    }
+    if (responseCode !== undefined && responseCode >= 400) throw new Error('AUTH_EMAIL_UNAVAILABLE');
     throw new Error('AUTH_EMAIL_DELIVERY_UNCERTAIN');
   }
 }

@@ -115,7 +115,7 @@ describe('production deploy runtime contract', () => {
     expect(observabilityCompose).toContain('GF_FEATURE_TOGGLES_jaegerEnableGrpcEndpoint: "true"');
     expect(aiAppModule).toContain('LoggingMiddleware');
     expect(aiAppModule).toMatch(/consumer\.apply\(LoggingMiddleware\)\.forRoutes\('\*'\)/);
-    expect(compose).toContain('name: nexedu_kafka-kraft-data');
+    expect(compose).toContain('name: ${NEXEDU_KAFKA_DATA_VOLUME:-nexedu_kafka-kraft-data}');
     expect(compose).toContain('name: lms-network');
     expect(prometheus).toContain('time: 7d');
     expect(collector).toContain('jaeger:4317');
