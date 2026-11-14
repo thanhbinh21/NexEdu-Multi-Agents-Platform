@@ -918,7 +918,9 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       const generateAttempt = await this.createAttempt(row, profile, authority, 'GENERATE', new Date(providerDeadlineAt), { outcome: 'INPUT_TOKENS_EXCEEDED' });
       return this.finishWithoutDispatch(row, 'FAILED', 'POLICY_DENIED');
     }
-    try { this.qualificationBudget?.reserve(request, 'GENERATE'); }
+    const reservedUsdMicros = reserveMicros(profile, countedTokens, prepared.maxOutputTokens);
+    try { this.qualificationBudget?.reserve(request, 'GENERATE', { inputTokens: countedTokens,
+      outputTokens: prepared.maxOutputTokens, usdMicros: Number(reservedUsdMicros) }); }
     catch (error) {
       if (error instanceof QualificationCallLimitError) return this.finishWithoutDispatch(row, 'FAILED', 'QUOTA_EXCEEDED');
       throw error;
@@ -991,9 +993,13 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
           observedInputTokens: extracted.usage.inputTokens, observedOutputTokens: extracted.usage.outputTokens,
           observedUsdMicros: actual, responseHash: generated.responseHash, settledAt: new Date(this.now()),
         }, false);
+        this.qualificationBudget?.settle(request, 'GENERATE', { inputTokens: extracted.usage.inputTokens,
+          outputTokens: extracted.usage.outputTokens, usdMicros: Number(actual) });
         return this.finishWithoutDispatch(row, 'UNKNOWN', 'UNKNOWN_OUTCOME');
       }
       await this.settleBudget(row, generateAttempt, authority.generation, budget, actual, extracted, generated.responseHash);
+      this.qualificationBudget?.settle(request, 'GENERATE', { inputTokens: extracted.usage.inputTokens,
+        outputTokens: extracted.usage.outputTokens, usdMicros: Number(actual) });
       const expiresAt = new Date(this.now() + RESULT_TTL_MS);
       try {
         await this.writeRequestResult(row.id, authority.generation, 'SETTLED', { payload: extracted.result, usage: extracted.usage }, expiresAt);
@@ -1259,14 +1265,22 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async writeRequestResult(rowId: string, generation: number, status: string, result: SafeStoredResult, expiresAt?: Date): Promise<void> {
-    await this.prisma.$transaction(async (tx) => {
-      const authority = await tx.aiRuntimeAuthority.findUnique({ where: { id: 'ai' }, select: { generation: true, state: true } });
-      if (!authority || authority.generation !== generation || authority.state === 'FROZEN') throw new AiCapabilityError('UNAVAILABLE');
-      const updated = await tx.aiProviderRequest.updateMany({ where: { id: rowId, dispatchGeneration: generation }, data: {
-        status, result: result as Prisma.InputJsonValue, ...(expiresAt ? { resultExpiresAt: expiresAt } : {}),
-      } });
-      if (!updated.count) throw new AiCapabilityError('UNAVAILABLE');
-    }, { timeout: 15_000 });
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        await this.prisma.$transaction(async (tx) => {
+          const authority = await tx.aiRuntimeAuthority.findUnique({ where: { id: 'ai' }, select: { generation: true, state: true } });
+          if (!authority || authority.generation !== generation || authority.state === 'FROZEN') throw new AiCapabilityError('UNAVAILABLE');
+          const updated = await tx.aiProviderRequest.updateMany({ where: { id: rowId, dispatchGeneration: generation }, data: {
+            status, result: result as Prisma.InputJsonValue, ...(expiresAt ? { resultExpiresAt: expiresAt } : {}),
+          } });
+          if (!updated.count) throw new AiCapabilityError('UNAVAILABLE');
+        }, { timeout: 15_000 });
+        return;
+      } catch (error) {
+        const closedTransaction = typeof error === 'object' && error !== null && 'code' in error && error.code === 'P2028';
+        if (status !== 'SETTLED' || attempt !== 0 || !closedTransaction) throw error;
+      }
+    }
   }
 
   private async recordUnknown(row: any, attempt: any, generation: number, error: unknown, phase: 'COUNT_TOKENS' | 'GENERATE',

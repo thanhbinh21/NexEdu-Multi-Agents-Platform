@@ -240,6 +240,7 @@ describe('AgentFacade Controllers (Learning Service)', () => {
       action: 'FEEDBACK', controlEpoch: 4 }));
     expect(dummyAi.request).toHaveBeenCalledWith(expect.objectContaining({
       path: '/internal/learning-operator/tasks/33333333-3333-4333-8333-333333333333/messages',
+      timeoutMs: 30_000,
       body: expect.objectContaining({ input: body, ownerAck: expect.objectContaining({ status: 'INVALIDATED', controlEpoch: 5 }) }),
     }));
     expect(res.status).toHaveBeenCalledWith(202);

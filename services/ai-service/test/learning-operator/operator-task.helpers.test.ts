@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { operatorError, operatorRequestHash, maskOperatorGoal, operatorTaskBudget, OperatorTaskService } from '../../src/learning-operator/operator-task.service.js';
-import { OperatorRunnerService } from '../../src/learning-operator/operator-runner.service.js';
+import { OperatorRunnerService, operatorNoMatchResponse, operatorSearchQueries, operatorSearchTerms, operatorTechnologyCompatible } from '../../src/learning-operator/operator-runner.service.js';
 import { operatorTaskView } from '../../src/learning-operator/operator-task-view.js';
 import { deriveOperatorCapabilityRequestId } from '../../src/learning-operator/providers/ai-decision.provider.js';
 import { OperatorProviderError } from '../../src/agent-core/tools/operator-provider-protocol.js';
@@ -16,7 +16,149 @@ function backgroundOutbox() {
   };
 }
 
+function availableOperatorCatalogTools() {
+  return { execute: vi.fn(async (context: any, decision: any) => {
+    if (decision.name === 'search_skills') {
+      const roadmapId = 'roadmap.python';
+      const skillId = 'skill.python';
+      context.observedSkills[skillId] = { id: skillId, label: 'Python', catalogRef: { kind: 'ROADMAP', id: roadmapId } };
+      if (!context.observedRefs.includes(`ROADMAP:${roadmapId}`)) context.observedRefs.push(`ROADMAP:${roadmapId}`);
+      return { status: 'data', data: { results: [{ id: skillId, label: 'Python', roadmapId }] },
+        sourceRefs: [`ROADMAP:${roadmapId}`], truncated: false };
+    }
+    if (decision.name === 'read_skill') {
+      const roadmapId = decision.args.roadmapId;
+      const itemId = 'item.python.basics';
+      context.readSkills.push(roadmapId);
+      context.observedSkillSnapshots ??= {};
+      context.observedSkillSnapshots[roadmapId] = 'snapshot-v1';
+      context.observedSkillItems ??= {};
+      context.observedSkillItems[roadmapId] = [itemId];
+      context.observedItems.push(itemId);
+      if (!context.observedRefs.includes(`ITEM:${itemId}`)) context.observedRefs.push(`ITEM:${itemId}`);
+      return { status: 'data', data: { roadmapId, items: [{ id: itemId, title: 'Python basics' }] },
+        sourceRefs: [`ROADMAP:${roadmapId}`, `ITEM:${itemId}`], truncated: false };
+    }
+    return { status: 'data', sourceRefs: [], truncated: false };
+  }) };
+}
+
 describe('AI Operator task helpers', () => {
+  it('searches named technologies without treating schedule details and JavaScript as Java', () => {
+    const vietnameseGoal = 'T\u00f4i m\u1edbi b\u1eaft \u0111\u1ea7u h\u1ecdc SQL/PostgreSQL, 4 gi\u1edd/tu\u1ea7n trong 6 tu\u1ea7n';
+    expect(operatorSearchTerms(vietnameseGoal)).toEqual(['SQL', 'PostgreSQL']);
+    expect(operatorSearchTerms('Learn programming, 4h/week for 6 weeks')).toEqual([]);
+    const vagueVietnameseGoal = 'T\u00f4i mu\u1ed1n h\u1ecdc l\u1eadp tr\u00ecnh nh\u01b0ng ch\u01b0a r\u00f5 n\u00ean ch\u1ecdn web hay d\u1eef li\u1ec7u.';
+    expect(operatorNoMatchResponse(vagueVietnameseGoal).needsClarification).toBe(true);
+    expect(operatorSearchQueries(vietnameseGoal, undefined, [])).toEqual([vietnameseGoal]);
+    const changedGoal = 'Tôi đổi mục tiêu sang JavaScript nền tảng để học web, năm giờ mỗi tuần trong sáu tuần; chưa lưu.';
+    expect(operatorSearchQueries(vietnameseGoal, changedGoal, [vietnameseGoal])).toEqual([changedGoal]);
+    const sixPriorTerms = ['programming', 'web', 'application', 'website', 'design', 'data'];
+    expect(operatorSearchQueries('I want to learn programming for web data', 'Java', sixPriorTerms)).toEqual(['Java']);
+    expect(operatorSearchQueries('HTML CSS React Python SQL PostgreSQL', undefined, []))
+      .toEqual(['HTML CSS React Python SQL PostgreSQL']);
+    expect(operatorSearchQueries('HTML CSS React Python SQL PostgreSQL', 'Java', ['HTML', 'CSS', 'React', 'Python']))
+      .toEqual(['Java']);
+    expect(operatorNoMatchResponse('Learn programming').needsClarification).toBe(true);
+    expect(operatorNoMatchResponse('Learn Java').needsClarification).toBe(false);
+    expect(operatorTechnologyCompatible('Learn Java', 'Java')).toBe(true);
+    expect(operatorTechnologyCompatible('Learn Java', 'JavaScript')).toBe(false);
+    expect(operatorTechnologyCompatible('Learn Java', 'JavaScript', 'JavaScript')).toBe(false);
+    expect(operatorTechnologyCompatible('Learn JavaScript', 'Java')).toBe(false);
+    expect(operatorTechnologyCompatible('Learn Java and JavaScript', 'JavaScript')).toBe(true);
+    expect(operatorTechnologyCompatible('Learn programming', 'JavaScript', 'Java')).toBe(false);
+  });
+  it('uses explicit proposal feedback as the reviewed goal and prepares its newly observed JavaScript candidate', async () => {
+    const taskId = '11111111-1111-4111-8111-111111111111';
+    const ownerId = 'learner-1';
+    const roadmapId = 'roadmap.javascript';
+    const itemId = 'item.javascript.basics';
+    const candidateId = '22222222-2222-4222-8222-222222222222';
+    const operationId = stableOwnerOperationId(taskId, 2);
+    const commandId = stableOwnerCommandId(taskId, 2);
+    const changedGoal = 'Change the goal to JavaScript';
+    const clarification = 'Beginner';
+    const task: Record<string, any> = { id: taskId, ownerId, taskRevision: 2, writerGeneration: 1, backgroundRevision: 2,
+      kind: 'GOAL_TO_SKILLS', status: 'RUNNING', executionMode: 'OPERATOR', expiresAt: new Date(Date.now() + 60_000),
+      acceptedAt: new Date(), metadataExpiresAt: new Date(Date.now() + 60_000), currentOperationId: null,
+      controls: { ownerControlEpoch: 2, traceId: 'trace-changed-goal' }, payload: { goal: 'Learn Java', messages: [
+        { id: '33333333-3333-4333-8333-333333333333', role: 'user', text: changedGoal },
+        { id: '44444444-4444-4444-8444-444444444444', role: 'user', text: clarification },
+      ] }, checkpoint: { context: { observedRefs: [], observedSkills: {}, observedItems: [], readSkills: [], candidates: {} },
+        observations: [], currentProposal: { title: 'Java', skillRoadmapIds: ['roadmap.java'] }, reviewedGoal: 'Learn JavaScript',
+        consumedMessageId: '33333333-3333-4333-8333-333333333333',
+        conversation: [{ question: 'Would you like to keep this proposal or change it?', answer: changedGoal }],
+        question: 'What experience level?', workflowSelectionAttempted: false, workflowClarificationUsed: true },
+      decisionCount: 2, toolCount: 5, activeUsedMs: 0, leaseToken: 2, workerSlot: 1,
+      leaseUntil: new Date(Date.now() + 60_000), segmentStartedAt: null,
+      policyVersion: 'policy-v1', manifestVersion: 'manifest-v1', profileVersion: 'profile-v1', consentVersion: 'terms-v1' };
+    const lease = { taskId, ownerId, leaseToken: 2, workerSlot: 1, writerGeneration: 1, executionMode: 'OPERATOR', traceId: 'trace-changed-goal' };
+    const prepared = { operationId, proposalRevision: 2, controlEpoch: 2, commandId,
+      recipe: { mode: 'SKILLS' as const, commandId, title: 'JavaScript roadmap', skills: [
+        { id: 'skill.javascript', label: 'JavaScript', priority: 'UNSPECIFIED' as const,
+          catalogRef: { kind: 'ROADMAP' as const, id: roadmapId } },
+      ], sourceFingerprint: 'a'.repeat(64) }, recipeHash: 'b'.repeat(64), effectiveHash: 'c'.repeat(64),
+      sourceFingerprint: 'a'.repeat(64), documentHash: 'd'.repeat(64), initStateHash: 'e'.repeat(64),
+      projection: { title: 'JavaScript roadmap', document: { title: 'JavaScript roadmap' } },
+      publicSources: { roadmapIds: [roadmapId], itemIds: [itemId] }, gaps: [] };
+    const tx = { $queryRaw: vi.fn(async () => []), learningOperatorTask: {
+      findUnique: vi.fn(async () => task), update: vi.fn(async ({ data }: any) => { Object.assign(task, data); return task; }),
+    }, learningOperatorOperation: { create: vi.fn(async ({ data }: any) => ({ id: data.id, ...data })) } };
+    const tasks = { policy: { enabled: true, allowApply: false, providerEnabled: true, version: 'policy-v1',
+      manifestVersion: 'manifest-v1', profileVersion: 'profile-v1', allowedActors: [], maxCalls: 8, maxTools: 12,
+      maxActiveMs: 120_000, maxSlots: 1, provider: { termsVersion: 'terms-v1', profileVersion: 'profile-v1' } },
+      get: vi.fn(async () => task), updateLease: vi.fn(async (_lease: unknown, patch: Record<string, any>) => {
+        for (const [key, value] of Object.entries(patch)) {
+          if (value && typeof value === 'object' && 'increment' in value) task[key] += value.increment;
+          else task[key] = value;
+        }
+      }), recordCapabilityRequest: vi.fn(async () => undefined),
+      prisma: { learningOperatorOperation: { count: vi.fn(async () => 1) }, learningOperatorUsageAttempt: { count: vi.fn(async () => 1) },
+        $transaction: vi.fn(async (work: (value: unknown) => unknown) => work(tx as never)) } };
+    const provider = { decide: vi.fn(async () => ({ decision: { kind: 'tool', name: 'preview_skills', args: { roadmapIds: [roadmapId] } } })) };
+    const tools = { execute: vi.fn(async (context: any, decision: any, persistOwnerPrepare: (pending: any) => Promise<void>) => {
+      if (decision.name === 'search_skills') {
+        if (!/javascript/iu.test(decision.args.query)) {
+          return { status: 'data', data: { results: [] }, sourceRefs: [], truncated: false };
+        }
+        context.observedSkills['skill.javascript'] = { id: 'skill.javascript', label: 'JavaScript', catalogRef: { kind: 'ROADMAP', id: roadmapId } };
+        context.observedRefs.push(`ROADMAP:${roadmapId}`);
+        return { status: 'data', data: { results: [{ id: 'skill.javascript', label: 'JavaScript', roadmapId }] },
+          sourceRefs: [`ROADMAP:${roadmapId}`], truncated: false };
+      }
+      if (decision.name === 'read_skill') {
+        context.readSkills.push(roadmapId);
+        context.observedSkillSnapshots ??= {};
+        context.observedSkillSnapshots[roadmapId] = 'snapshot-v1';
+        context.observedSkillItems ??= {};
+        context.observedSkillItems[roadmapId] = [itemId];
+        context.observedItems.push(itemId);
+        context.observedRefs.push(`ITEM:${itemId}`);
+        return { status: 'data', data: { roadmapId, items: [{ id: itemId, title: 'JavaScript basics' }] },
+          sourceRefs: [`ROADMAP:${roadmapId}`, `ITEM:${itemId}`], truncated: false };
+      }
+      await persistOwnerPrepare({ request: { taskId, operationId, proposalRevision: 2, expectedControlEpoch: 2,
+        recipe: prepared.recipe }, requestHash: 'request-hash', args: decision.args });
+      context.candidates[candidateId] = prepared;
+      return { status: 'data', candidateId, sourceRefs: [`ROADMAP:${roadmapId}`], truncated: false };
+    }) };
+    const boundary = { renewWriter: vi.fn().mockResolvedValue(undefined), revokeWriter: vi.fn().mockResolvedValue(undefined) };
+    const runner = new OperatorRunnerService(tasks as never, tools as never, provider as never, boundary as never, {} as never,
+      async () => undefined);
+
+    await runner.runClaimed(lease as never, new AbortController().signal);
+
+    expect(tasks.updateLease).toHaveBeenCalledWith(lease,
+      expect.objectContaining({ decisionCount: { increment: 1 } }), false, 15_000);
+    expect(provider.decide.mock.calls[0]?.[0]).toMatchObject({ reviewedGoal: 'Learn JavaScript' });
+    expect(tools.execute.mock.calls.map(([, decision]) => decision.name)).toEqual(['search_skills', 'read_skill', 'preview_skills']);
+    expect(tools.execute.mock.calls[0]?.[1].args.query).toBe('Learn JavaScript Beginner');
+    expect(tx.learningOperatorOperation.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ payload: expect.objectContaining({ skills: [expect.objectContaining({
+        catalogRef: { kind: 'ROADMAP', id: roadmapId },
+      })] }) }),
+    }));
+  });
   it('uses the shared canonical hash and keeps safe error codes stable', () => {
     expect(operatorRequestHash({ b: 2, a: 1 })).toBe('43258cff783fe7036d8a43033f830adfc60ec037382473548ac742b888292777');
     expect(operatorError('UNKNOWN_OUTCOME').code).toBe('UNKNOWN_OUTCOME');
@@ -53,8 +195,14 @@ describe('AI Operator task helpers', () => {
 
     await expect(service.assertStartAvailable(actor, { ...input, append: {
       planId: '11111111-1111-4111-8111-111111111111', expectedRevision: 1, skillRoadmapId: 'roadmap.docker',
-    } })).resolves.toBeUndefined();
+    } })).rejects.toMatchObject({ code: 'OUTSIDE_SCOPE' });
     expect(capacity).toHaveBeenCalledOnce();
+
+    await expect(service.assertStartAvailable(actor, { requestId: input.requestId, kind: 'ARCHIVE_CREATED_PLAN',
+      sourceTaskId: '11111111-1111-4111-8111-111111111111' })).rejects.toMatchObject({ code: 'OUTSIDE_SCOPE' });
+    await expect(service.assertStartAvailable(actor, { requestId: input.requestId, kind: 'EDIT_OWNED_ROADMAP',
+      operations: ['RENAME_TITLE'], recipe: { mode: 'RENAME_TITLE', planId: '11111111-1111-4111-8111-111111111111',
+        expectedRevision: 1, title: 'New title' }, consent: input.consent })).rejects.toMatchObject({ code: 'OUTSIDE_SCOPE' });
 
     prior = { id: deriveAgentTaskId(actor.userId, input.requestId), requestHash: operatorRequestHash(input) };
     await expect(service.assertStartAvailable(actor, input)).resolves.toBeUndefined();
@@ -287,7 +435,7 @@ describe('AI Operator task helpers', () => {
     expect(tasks.updateLease).toHaveBeenCalledWith(lease, expect.objectContaining({ status: 'WAITING_CONFIRMATION' }), true);
   });
 
-  it('carries a public Skill read through clarification, learner input, and a native preview proposal', async () => {
+  it('preloads public Skill evidence before selection and carries one clarification into the proposal', async () => {
     const taskId = '11111111-1111-4111-8111-111111111111';
     const ownerId = 'learner-1';
     const roadmapId = 'roadmap.python';
@@ -331,9 +479,7 @@ describe('AI Operator task helpers', () => {
         learningOperatorUsageAttempt: { count: vi.fn(async () => 0) },
         $transaction: vi.fn(async (work: (value: unknown) => unknown) => work(tx as never)) } };
     const provider = { decide: vi.fn()
-      .mockResolvedValueOnce({ decision: { kind: 'tool', name: 'search_skills', args: { query: 'Python', page: 1, limit: 8 } } })
-      .mockResolvedValueOnce({ decision: { kind: 'tool', name: 'read_skill', args: { roadmapId, page: 1 } } })
-      .mockResolvedValueOnce({ decision: { kind: 'ask', question: 'How much time can you spend each week?' } })
+      .mockResolvedValueOnce({ decision: { kind: 'ask', question: 'Which Skill should I prepare?' } })
       .mockResolvedValueOnce({ decision: { kind: 'tool', name: 'preview_skills', args: { roadmapIds: [roadmapId] } } }) };
     const owner = { prepare: vi.fn(async (request: any) => ({ taskId, operationId, proposalRevision: 1, controlEpoch: 3, commandId,
       recipeHash: serviceBodyHash(request.recipe), effectiveHash: 'c'.repeat(64), sourceFingerprint: request.recipe.sourceFingerprint,
@@ -368,37 +514,87 @@ describe('AI Operator task helpers', () => {
       execute: vi.fn(), reconcile: vi.fn() };
     const runner = new OperatorRunnerService(tasks as never, tools as never, provider as never, boundary as never, {} as never,
       async () => undefined);
+    const controlOutbox = backgroundOutbox();
+    const controlTx = {
+      $queryRaw: vi.fn(async () => [{ generation: 1, state: 'ACTIVE', lane: 'DATABASE' }]),
+      $executeRaw: vi.fn(async () => 1),
+      aiAgentJobOutbox: controlOutbox,
+      learningOperatorTask: {
+        findUnique: vi.fn(async () => task),
+        update: vi.fn(async ({ data }: any) => {
+          const next = { ...data };
+          for (const key of ['taskRevision', 'leaseToken', 'backgroundRevision']) {
+            if (data[key]?.increment) next[key] = task[key] + data[key].increment;
+          }
+          Object.assign(task, next);
+          return task;
+        }),
+      },
+      learningCompanionTurn: { findFirst: vi.fn(async () => null) },
+    };
+    const taskService = new OperatorTaskService({ $transaction: vi.fn(async work => work(controlTx as never)) } as never, {
+      enabled: true, allowApply: false, providerEnabled: true, version: 'policy-v1', manifestVersion: 'manifest-v1', profileVersion: 'profile-v1',
+      allowedActors: [], workingTtlMs: 60_000,
+    } as never);
 
     await runner.runClaimed(lease);
     expect(task.status).toBe('WAITING_INPUT');
-    expect(task.checkpoint.question).toBe('How much time can you spend each week?');
+    expect(task.checkpoint.question).toBe('Which Skill should I prepare?');
     expect(task.checkpoint.observations.map((row: any) => row.name)).toEqual(['search_skills', 'read_skill']);
+    expect(provider.decide).toHaveBeenCalledOnce();
+    expect(task.checkpoint.workflowSelectionAttempted).toBe(true);
+    delete task.checkpoint.workflowClarificationUsed;
+    expect(provider.decide.mock.calls[0]?.[0].toolSchemas.map(({ name }: any) => name)).toEqual(['preview_skills']);
     expect(owner.prepare).not.toHaveBeenCalled();
     expect(opCreate).not.toHaveBeenCalled();
 
-    task.payload.messages = [{ id: '33333333-3333-4333-8333-333333333333', role: 'user',
-      text: 'About three hours each week.', createdAt: new Date().toISOString() }];
-    task.status = 'RUNNING';
-    await runner.runClaimed(lease);
+    const replyId = '33333333-3333-4333-8333-333333333333';
+    const replyInput = { requestId: replyId, expectedTaskRevision: task.taskRevision,
+      answer: 'About three hours each week; contact learner@example.com' };
+    const replied = await taskService.control({ userId: ownerId, userRole: 'learner', traceId: 'trace-composed-run' },
+      taskId, replyId, replyInput, 'input');
+    expect(replied.status).toBe('QUEUED');
+    expect(task.payload.messages.at(-1)).toMatchObject({ id: replyId, role: 'user',
+      text: 'About three hours each week; contact [email]' });
+    const revisionAfterReply = task.taskRevision;
+    const decisionsAfterReply = task.decisionCount;
+    const replay = await taskService.control({ userId: ownerId, userRole: 'learner', traceId: 'trace-composed-run' },
+      taskId, replyId, replyInput, 'input');
+    expect(replay.taskRevision).toBe(revisionAfterReply);
+    expect(task.decisionCount).toBe(decisionsAfterReply);
+    expect(controlTx.learningOperatorTask.update).toHaveBeenCalledOnce();
+    expect(controlOutbox.createMany).toHaveBeenCalledOnce();
+    await expect(taskService.control({ userId: 'other-learner', userRole: 'learner', traceId: 'trace-other' },
+      taskId, replyId, replyInput, 'input')).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(taskService.control({ userId: ownerId, userRole: 'learner', traceId: 'trace-composed-run' }, taskId,
+      '44444444-4444-4444-8444-444444444444', { expectedTaskRevision: revisionAfterReply - 1, answer: 'Stale reply' }, 'input'))
+      .rejects.toMatchObject({ code: 'STALE_TASK' });
+    await expect(taskService.control({ userId: ownerId, userRole: 'learner', traceId: 'trace-composed-run' }, taskId,
+      '55555555-5555-4555-8555-555555555555', { ...replyInput, requestId: replyId }, 'input'))
+      .rejects.toMatchObject({ code: 'INVALID_INPUT' });
 
-    expect(provider.decide).toHaveBeenCalledTimes(4);
+    task.status = 'RUNNING';
+    const resumedLease = { ...lease, leaseToken: task.leaseToken };
+    await runner.runClaimed(resumedLease);
+
+    expect(provider.decide).toHaveBeenCalledTimes(2);
     const decisions = provider.decide.mock.calls.map(([input]) => input);
-    expect(decisions.map(({ requestId }) => requestId)).toEqual([1, 2, 3, 4]
+    expect(decisions.map(({ requestId }) => requestId)).toEqual([1, 2]
       .map(decisionNumber => deriveOperatorCapabilityRequestId(taskId, decisionNumber)));
     expect(decisions.map(({ actorId, taskId: decidedTaskId, taskRevision, traceId, profileVersion, termsVersion }) =>
       ({ actorId, taskId: decidedTaskId, taskRevision, traceId, profileVersion, termsVersion }))).toEqual([
       { actorId: ownerId, taskId, taskRevision: 1, traceId: 'trace-composed-run', profileVersion: 'profile-v1', termsVersion: 'terms-v1' },
-      { actorId: ownerId, taskId, taskRevision: 1, traceId: 'trace-composed-run', profileVersion: 'profile-v1', termsVersion: 'terms-v1' },
-      { actorId: ownerId, taskId, taskRevision: 1, traceId: 'trace-composed-run', profileVersion: 'profile-v1', termsVersion: 'terms-v1' },
-      { actorId: ownerId, taskId, taskRevision: 2, traceId: 'trace-composed-run', profileVersion: 'profile-v1', termsVersion: 'terms-v1' },
+      { actorId: ownerId, taskId, taskRevision: revisionAfterReply, traceId: 'trace-composed-run', profileVersion: 'profile-v1', termsVersion: 'terms-v1' },
     ]);
-    expect(provider.decide.mock.calls[3]?.[0].checkpoint.conversation).toEqual([
-      { question: 'How much time can you spend each week?', answer: 'About three hours each week.' },
-    ]);
-    expect(provider.decide.mock.calls[3]?.[0].checkpoint.skills).toEqual(expect.arrayContaining([
-      expect.objectContaining({ roadmapId, scopeRead: true, sourceRefs: [sourceRef], facts: expect.any(Object) }),
+    expect(provider.decide.mock.calls[1]?.[0].checkpoint.conversation).toEqual(expect.arrayContaining([
+      expect.objectContaining({ question: 'Which Skill should I prepare?', answer: 'About three hours each week; contact [email]' }),
     ]));
-    expect(tools.execute.mock.calls.map(([_, decision]) => decision.name)).toEqual(['search_skills', 'read_skill', 'preview_skills']);
+    expect(provider.decide.mock.calls[1]?.[0].checkpoint.observations).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: 'read_skill' }),
+    ]));
+    expect(tools.execute.mock.calls[0]?.[1].name).toBe('search_skills');
+    expect(tools.execute.mock.calls[1]?.[1].name).toBe('read_skill');
+    expect(tools.execute.mock.calls.at(-1)?.[1].name).toBe('preview_skills');
     expect(owner.prepare).toHaveBeenCalledOnce();
     expect(owner.prepare.mock.calls[0]?.[0]).toMatchObject({ taskId, operationId, expectedControlEpoch: 3,
       recipe: { skills: [{ catalogRef: { kind: 'ROADMAP', id: roadmapId } }] } });
@@ -407,10 +603,11 @@ describe('AI Operator task helpers', () => {
       payload: { commandId, skills: [{ catalogRef: { kind: 'ROADMAP', id: roadmapId } }] } });
     expect(task).toMatchObject({ status: 'WAITING_CONFIRMATION', currentOperationId: operationId });
     expect(boundary.execute).not.toHaveBeenCalled();
-    expect(tasks.updateLease).not.toHaveBeenCalledWith(lease, expect.objectContaining({ status: 'APPLY_QUEUED' }), expect.anything());
+    expect(tasks.updateLease).toHaveBeenCalledWith(resumedLease, expect.objectContaining({ decisionCount: { increment: 1 } }), false, 15_000);
+    expect(tasks.updateLease).not.toHaveBeenCalledWith(resumedLease, expect.objectContaining({ status: 'APPLY_QUEUED' }), expect.anything());
   });
 
-  it('stops before repeating an identical unavailable read', async () => {
+  it('stops safely after one unavailable automatic Catalog lookup', async () => {
     const taskId = '11111111-1111-4111-8111-111111111111';
     const task = { id: taskId, ownerId: 'learner-1', taskRevision: 1, writerGeneration: 1, kind: 'GOAL_TO_SKILLS',
       status: 'RUNNING', executionMode: 'OPERATOR', expiresAt: new Date(Date.now() + 60_000), acceptedAt: new Date(),
@@ -435,15 +632,10 @@ describe('AI Operator task helpers', () => {
 
     await runner.tick();
 
-    expect(provider.decide).toHaveBeenCalledTimes(2);
-    expect(provider.decide.mock.calls[0]?.[0]).toMatchObject({ traceId: 'trace-runner-1' });
-    expect(Date.parse(provider.decide.mock.calls[0]?.[0].deadlineAt ?? '')).toBeGreaterThan(Date.now());
-    expect(provider.decide.mock.calls[0]?.[0].toolSchemas.map(tool => tool.name)).toEqual([
-      'search_skills', 'read_skill', 'read_item', 'preview_skills', 'present_candidate', 'ask_user', 'reply_to_user', 'stop_operator',
-    ]);
+    expect(provider.decide).not.toHaveBeenCalled();
     expect(tools.execute).toHaveBeenCalledOnce();
     expect(tasks.updateLease).toHaveBeenCalledWith(lease, expect.objectContaining({ status: 'PARTIAL',
-      outcome: { reason: 'SOURCE_UNAVAILABLE' } }), true);
+      outcome: { reason: 'UNAVAILABLE' } }), true);
   });
 
   it('recovers a pure read outage for one new read without resetting task budgets', async () => {
@@ -497,8 +689,7 @@ describe('AI Operator task helpers', () => {
       recordCapabilityRequest: vi.fn().mockResolvedValue(undefined),
       prisma: { learningOperatorOperation: { count: vi.fn().mockResolvedValue(0) },
         learningOperatorUsageAttempt: { count: vi.fn().mockResolvedValue(0) } } };
-    const provider = { decide: vi.fn().mockResolvedValueOnce({ decision: unavailableDecision })
-      .mockResolvedValueOnce({ decision: { kind: 'reply', text: 'I found the current Skill list.' } }) };
+    const provider = { decide: vi.fn() };
     const tools = { execute: vi.fn().mockResolvedValue({ status: 'data', data: { results: [] }, sourceRefs: [], truncated: false }) };
     const boundary = { renewWriter: vi.fn().mockResolvedValue(undefined), revokeWriter: vi.fn().mockResolvedValue(undefined) };
     const runner = new OperatorRunnerService(runtimeTasks as never, tools as never, provider as never, boundary as never, {} as never,
@@ -507,8 +698,9 @@ describe('AI Operator task helpers', () => {
     await runner.tick();
 
     expect(tools.execute).toHaveBeenCalledOnce();
-    expect(provider.decide).toHaveBeenCalledTimes(2);
-    expect(runtimeTasks.updateLease).toHaveBeenCalledWith(lease, expect.objectContaining({ status: 'WAITING_INPUT' }), true);
+    expect(provider.decide).not.toHaveBeenCalled();
+    expect(runtimeTasks.updateLease).toHaveBeenCalledWith(lease, expect.objectContaining({ status: 'PARTIAL',
+      outcome: { reason: 'OUTSIDE_SCOPE' } }), true);
     expect(task).toMatchObject({ decisionCount: 3, toolCount: 2, activeUsedMs: 5_000 });
 
     for (const [index, mutate] of [
@@ -563,7 +755,7 @@ describe('AI Operator task helpers', () => {
         getUsageProjection: vi.fn().mockResolvedValue({ attemptIds: ['attempt-1'], reservedUsdMicros: '1', actualUsdMicros: '0',
           generateDispatchState: 'UNKNOWN', dispatchCertainty: 'UNKNOWN' }),
       };
-      const tools = { execute: vi.fn() };
+      const tools = availableOperatorCatalogTools();
       const boundary = { execute: vi.fn(), renewWriter: vi.fn(async () => {
         if (renewalFailure === 'owner') throw operatorError('STALE_TASK');
       }), revokeWriter: vi.fn(async () => {}) };
@@ -579,7 +771,7 @@ describe('AI Operator task helpers', () => {
       expect(decisionSignal?.reason).toBe(reason);
       expect(statuses).toEqual(['PENDING', 'UNKNOWN']);
       expect(provider.decide).toHaveBeenCalledOnce();
-      expect(tools.execute).not.toHaveBeenCalled();
+      expect(tools.execute.mock.calls.map(([, decision]) => decision.name)).toEqual(['search_skills', 'read_skill']);
       expect(boundary.execute).not.toHaveBeenCalled();
       if (renewalFailure === 'owner') expect(boundary.renewWriter).toHaveBeenCalledOnce();
       else expect(boundary.renewWriter).not.toHaveBeenCalled();
@@ -621,7 +813,7 @@ describe('AI Operator task helpers', () => {
     const provider = { decide: vi.fn().mockRejectedValue(new OperatorProviderError(errorCode ?? 'UNAVAILABLE', undefined,
       errorCode === 'PROVIDER_HTTP_ERROR' ? 400 : undefined, undefined, undefined, notDispatched)), getUsageProjection: vi.fn().mockResolvedValue({ attemptIds: ['attempt-1'], reservedUsdMicros: '0',
       actualUsdMicros: '0', generateDispatchState: dispatch, ...(certainty ? { dispatchCertainty: certainty } : {}) }) };
-    const tools = { execute: vi.fn() };
+    const tools = availableOperatorCatalogTools();
     const boundary = { execute: vi.fn(), revokeWriter: vi.fn(async () => {}) };
     const runner = new OperatorRunnerService(tasks as never, tools as never, provider as never, boundary as never, {} as never, async () => {});
     const warning = errorCode === 'P2028' ? vi.spyOn(console, 'warn').mockImplementation(() => undefined) : undefined;
@@ -632,13 +824,13 @@ describe('AI Operator task helpers', () => {
     expect(tasks.recordCapabilityRequest.mock.calls[1]?.[1]).toBe(tasks.recordCapabilityRequest.mock.calls[0]?.[1]);
     expect(provider.decide).toHaveBeenCalledOnce();
     expect(provider.decide.mock.calls[0]?.[0].requestId).toBe(deriveOperatorCapabilityRequestId(taskId, ordinal));
-    expect(tools.execute).not.toHaveBeenCalled();
+    expect(tools.execute.mock.calls.map(([, decision]) => decision.name)).toEqual(['search_skills', 'read_skill']);
     expect(boundary.execute).not.toHaveBeenCalled();
     if (expectedOutcomeReason || errorCode === 'PROVIDER_HTTP_ERROR') expect(tasks.updateLease).toHaveBeenCalledWith(lease, expect.objectContaining({
       status: 'PARTIAL', outcome: { reason: expectedOutcomeReason ?? 'UNKNOWN_OUTCOME' },
     }), true);
     if (warning) {
-      expect(warning).toHaveBeenCalledWith('[AgentOperator] decision failed', { taskId, code: 'UNAVAILABLE' });
+      expect(warning).toHaveBeenCalledWith('[AgentOperator] evaluation decision failed', { taskId, code: 'P2028' });
       warning.mockRestore();
     }
   });
@@ -992,17 +1184,21 @@ describe('AI Operator task helpers', () => {
     vi.unstubAllEnvs();
   });
 
-  it('persists the owner fence epoch with accepted proposal feedback and requires its matching invalidation ack', async () => {
+  it('invalidates the old draft on proposal feedback and rejects stale confirmation after an exact replay', async () => {
     const taskId = '11111111-1111-4111-8111-111111111111';
     const operationId = '22222222-2222-4222-8222-222222222222';
     const requestId = '33333333-3333-4333-8333-333333333333';
     const task = { id: taskId, ownerId: 'learner-1', taskRevision: 1, backgroundRevision: 0, writerGeneration: 1, kind: 'GOAL_TO_SKILLS',
       status: 'WAITING_CONFIRMATION', executionMode: 'OPERATOR', expiresAt: new Date(Date.now() + 60_000),
       acceptedAt: new Date(), metadataExpiresAt: new Date(Date.now() + 60_000), profileVersion: 'profile-v1', currentOperationId: operationId,
-      controls: { ownerControlEpoch: 4 }, payload: { goal: 'Learn SQL', messages: [] }, checkpoint: { observations: [] },
+      controls: { ownerControlEpoch: 4 }, payload: { goal: 'Learn SQL', messages: [] }, checkpoint: {
+        context: { observedSkills: { sql: { label: 'SQL' } }, observedRefs: ['ROADMAP:roadmap.sql'],
+          observedItems: ['sql'], readSkills: ['roadmap.sql'], observedSkillSnapshots: { 'roadmap.sql': 'old' },
+          observedSkillItems: { 'roadmap.sql': ['sql'] }, candidates: { old: {} } },
+        observations: [{ name: 'search_skills', args: { query: 'Learn SQL' } }], workflowSelectionAttempted: true },
       decisionCount: 1, toolCount: 1, reservedUsdMicros: 0n, actualUsdMicros: 0n };
     const operation = { id: operationId, taskId, ownerId: task.ownerId, proposalRevision: 1, status: 'DRAFT',
-      payload: { title: 'SQL', skills: [] }, projection: {} };
+      recipeHash: 'a'.repeat(64), effectiveHash: 'b'.repeat(64), payload: { title: 'SQL', skills: [] }, projection: {} };
     let persisted: Record<string, unknown> | undefined;
     const outbox = backgroundOutbox();
     const tx = {
@@ -1010,8 +1206,18 @@ describe('AI Operator task helpers', () => {
         ? [{ generation: 1, state: 'ACTIVE', lane: 'DATABASE' }] : []),
       $executeRaw: vi.fn(async () => 1),
       aiAgentJobOutbox: outbox,
-      learningOperatorTask: { findUnique: vi.fn(async () => task), update: vi.fn(async ({ data }) => { persisted = data; return { ...task, ...data }; }) },
-      learningOperatorOperation: { findFirst: vi.fn(async () => operation), update: vi.fn(async () => operation), updateMany: vi.fn(async () => ({ count: 1 })) },
+      learningOperatorTask: { findUnique: vi.fn(async () => task), update: vi.fn(async ({ data }) => {
+        persisted = data;
+        const next = { ...data };
+        for (const key of ['taskRevision', 'leaseToken', 'backgroundRevision']) {
+          if (data[key]?.increment) next[key] = task[key] + data[key].increment;
+        }
+        Object.assign(task, next);
+        return task;
+      }) },
+      learningOperatorOperation: { findFirst: vi.fn(async () => operation), update: vi.fn(async ({ data }) => {
+        Object.assign(operation, data); return operation;
+      }), updateMany: vi.fn(async () => ({ count: 1 })) },
       learningCompanionTurn: { findFirst: vi.fn(async () => null) },
     };
     const service = new OperatorTaskService({ $transaction: vi.fn(async work => work(tx as never)) } as never, {
@@ -1020,7 +1226,7 @@ describe('AI Operator task helpers', () => {
       taskTtlMs: 60_000, workingTtlMs: 60_000, metadataTtlMs: 60_000, leaseMs: 30_000,
     } as never);
     const actor = { userId: task.ownerId, userRole: 'learner', traceId: 'trace-1' };
-    const input = { requestId, expectedTaskRevision: 1, text: 'Use a shorter title' };
+    const input = { requestId, expectedTaskRevision: 1, text: 'Change the goal to JavaScript analytics' };
     const invalidation = { taskId, requestId, expectedTaskRevision: 1, operationId, proposalRevision: 1, action: 'FEEDBACK', controlEpoch: 4 };
     const ownerAck = { taskId, requestId, action: 'FEEDBACK', status: 'INVALIDATED', expectedTaskRevision: 1, controlEpoch: 5, replayed: false };
 
@@ -1028,10 +1234,40 @@ describe('AI Operator task helpers', () => {
     expect(tx.learningOperatorTask.update).not.toHaveBeenCalled();
     await service.control(actor, taskId, requestId, input, 'message', ownerAck, invalidation);
     expect(persisted?.controls).toMatchObject({ ownerControlEpoch: 5, [requestId]: { hash: expect.any(String) } });
+    expect(task).toMatchObject({ status: 'QUEUED', taskRevision: 2, currentOperationId: null,
+      controls: { ownerControlEpoch: 5, [requestId]: { hash: expect.any(String) } } });
+    expect(task.payload.messages).toEqual([expect.objectContaining({ id: requestId, role: 'user', text: input.text })]);
+    expect(operation.status).toBe('REJECTED');
+    expect(task.checkpoint).toMatchObject({ observations: [], workflowSelectionAttempted: false,
+      context: { observedSkills: {}, observedRefs: [], observedItems: [], readSkills: [],
+        observedSkillSnapshots: {}, observedSkillItems: {}, candidates: {} } });
+    expect(task.checkpoint.reviewedGoal).toBe(input.text);
+    expect(task.decisionCount).toBe(1);
+    expect(task.toolCount).toBe(1);
     expect(outbox.createMany).toHaveBeenCalledOnce();
     expect(outbox.createMany.mock.calls[0]?.[0].data).toMatchObject({ dedupeKey: `v2:RUN_OPERATOR:${taskId}:1`,
       job: { targetId: taskId, targetRevision: 1, profileVersion: 'profile-v1' }, traceId: actor.traceId, causationId: requestId });
     expect(tx.learningOperatorOperation.update).toHaveBeenCalledWith({ where: { id: operationId }, data: { status: 'REJECTED' } });
+
+    const revisionAfterInvalidation = task.taskRevision;
+    const replay = await service.control(actor, taskId, requestId, input, 'message');
+    expect(replay.taskRevision).toBe(revisionAfterInvalidation);
+    expect(tx.learningOperatorTask.update).toHaveBeenCalledOnce();
+    expect(outbox.createMany).toHaveBeenCalledOnce();
+    await expect(service.control({ ...actor, userId: 'other-learner' }, taskId, requestId, input, 'message'))
+      .rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(service.control(actor, taskId, '44444444-4444-4444-8444-444444444444',
+      { expectedTaskRevision: 1, text: 'A stale new message' }, 'message')).rejects.toMatchObject({ code: 'STALE_TASK' });
+    await expect(service.control(actor, taskId, '55555555-5555-4555-8555-555555555555',
+      { ...input, requestId }, 'message')).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+    await expect(service.control(actor, taskId, '66666666-6666-4666-8666-666666666666', {
+      expectedTaskRevision: revisionAfterInvalidation, operationId, proposalRevision: 1,
+      recipeHash: operation.recipeHash, effectiveHash: operation.effectiveHash,
+    }, 'confirm', { taskId, requestId: '66666666-6666-4666-8666-666666666666', operationId,
+      proposalRevision: 1, controlEpoch: 5, expiresAt: new Date(Date.now() + 60_000).toISOString(), replayed: false }))
+      .rejects.toMatchObject({ code: 'STALE_PROPOSAL' });
+    expect(operation.status).toBe('REJECTED');
+    expect(operation.grantAt).toBeUndefined();
   });
 
   it.each([{ taskStatus: 'APPLY_QUEUED', operationStatus: 'CONFIRMED', taskRevision: 2 },

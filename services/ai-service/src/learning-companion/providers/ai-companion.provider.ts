@@ -47,6 +47,13 @@ function asRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function cleanCompanionAnswerText(value: unknown): unknown {
+  if (!asRecord(value) || !Array.isArray(value.blocks)) return value;
+  return { ...value, blocks: value.blocks.map((block) => asRecord(block) && typeof block.text === 'string'
+    ? { ...block, text: block.text.replace(/"\}\],\s*groundingStatus\s*:\s*$/u, '').trimEnd() }
+    : block) };
+}
+
 function safeUsage(value: unknown): { inputTokens: number; outputTokens: number } | undefined {
   if (!asRecord(value) || !Number.isSafeInteger(value.inputTokens) || Number(value.inputTokens) < 0
     || Number(value.inputTokens) > COMPANION_BOUNDS.inputTokens
@@ -282,9 +289,6 @@ export class AiCompanionProvider {
       const canGround = hasGroundedBlock && safeInput.passages.length > 0;
       const rawBlocks = Array.isArray(raw.blocks) ? raw.blocks.filter(asRecord) : [];
       const rawGroundedBlocks = rawBlocks.filter((block): block is Record<string, unknown> => block.evidence === 'GROUNDED');
-      if (rawBlocks.some((block) => typeof block.text === 'string' && /"\}\],\s*groundingStatus\s*:\s*$/u.test(block.text))) {
-        throw new OperatorProviderError('PROVIDER_RESPONSE_INVALID', usage, undefined, undefined, undefined, false);
-      }
       const claimsGrounding = raw.groundingStatus === 'GROUNDED' || rawGroundedBlocks.length > 0;
       if (claimsGrounding && (raw.groundingStatus !== 'GROUNDED' || rawGroundedBlocks.length === 0 || !canGround
         || rawGroundedBlocks.some((block) => !Array.isArray(block.citationRefs)
@@ -300,8 +304,9 @@ export class AiCompanionProvider {
               ? 'GROUNDED'
               : 'GENERAL';
 
-      const normalizedBlocks = Array.isArray(raw.blocks)
-        ? raw.blocks.map((block) => {
+      const cleaned = cleanCompanionAnswerText(raw) as Record<string, unknown>;
+      const normalizedBlocks = Array.isArray(cleaned.blocks)
+        ? cleaned.blocks.map((block) => {
             if (!asRecord(block)) return block;
             const isGrounded = groundingStatus === 'GROUNDED' && block.evidence === 'GROUNDED';
             const citations = Array.isArray(block.citationRefs)
@@ -320,7 +325,7 @@ export class AiCompanionProvider {
         : (groundingStatus === 'GROUNDED' ? 'GENERAL' : groundingStatus);
 
       const normalized = companionDraftAnswerSchema.safeParse({
-        ...raw,
+        ...cleaned,
         groundingStatus: effectiveGroundingStatus,
         blocks: normalizedBlocks,
       });
@@ -434,7 +439,9 @@ export class AiCompanionProvider {
     }
 
     const result = view.result;
-    const decision = companionReadDecisionV1Schema.safeParse(result.decision);
+    const decisionInput = asRecord(result.decision) && result.decision.kind === 'ANSWER'
+      ? { ...result.decision, answer: cleanCompanionAnswerText(result.decision.answer) } : result.decision;
+    const decision = companionReadDecisionV1Schema.safeParse(decisionInput);
     if (!decision.success || !usage
       || decision.data.kind === 'READ' && (decision.data.calls.some((readCall) => !safeInput.allowedTools.includes(readCall.name))
         || safeInput.phase === 'SYNTHESIZE')

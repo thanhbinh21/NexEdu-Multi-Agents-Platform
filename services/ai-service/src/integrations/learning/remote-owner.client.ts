@@ -129,7 +129,9 @@ export class RemoteOwnerClient {
         const parsed = parseQualificationManifest(runtime ?? '');
         actorId = parsed.actorId;
         const boundTaskId = deriveAgentTaskId(parsed.actorId, parsed.requestIds.operator);
-        if (process.env.AI_QUALIFICATION_MODE === 'LIVE' && parsed.mode === 'LIVE'
+        const draftIntegration = parsed.draftOnlyIntegration === true && parsed.mode === 'CHECK'
+          && process.env.AI_QUALIFICATION_MODE === 'CHECK' && process.env.NEXEDU_OPERATOR_ALLOW_APPLY === 'false';
+        if ((process.env.AI_QUALIFICATION_MODE === 'LIVE' && parsed.mode === 'LIVE' || draftIntegration)
           && parsed.scope === 'OPERATOR_ONLY' && parsed.operatorDialogue && parsed.admissions?.operator?.kind === 'GOAL_TO_SKILLS'
           && parsed.resources?.taskId === boundTaskId) {
           if (process.env.NEXEDU_OPERATOR_ALLOW_APPLY === 'false' || parsed.ownerApply === true

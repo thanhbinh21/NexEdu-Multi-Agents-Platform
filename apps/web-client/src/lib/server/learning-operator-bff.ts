@@ -40,7 +40,9 @@ export async function parseOperatorBody<T>(request: NextRequest, schema: ZodType
 
 export async function proxyOperator<T>(request: NextRequest, path: string, method: 'GET' | 'POST', body?: unknown): Promise<NextResponse<ApiResponse<T>>> {
   const expectedUserId = request.headers.get('x-expected-user-id') ?? undefined;
-  const result = await callApi<T>(path, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }, true, undefined, expectedUserId);
+  // Commands include Owner control before the separately bounded AI admission and projection.
+  const result = await callApi<T>(path, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    ...(method === 'POST' ? { signal: AbortSignal.any([request.signal, AbortSignal.timeout(45_000)]) } : {}) }, true, undefined, expectedUserId);
   return NextResponse.json(result, { status: result.code, headers: PRIVATE_HEADERS });
 }
 

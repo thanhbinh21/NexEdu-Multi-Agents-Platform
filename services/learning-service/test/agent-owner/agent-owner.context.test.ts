@@ -155,6 +155,30 @@ describe('AgentOwnerService retained admission fence', () => {
   });
 });
 
+describe('Learning Operator MVP admission', () => {
+  it('rejects new append, edit, and archive tasks before writing a task or Owner effect', async () => {
+    const actor = { userId: actorId, userRole: 'learner', traceId };
+    const tx = { $executeRaw: vi.fn(async () => undefined), learningOperatorTask: {
+      findUnique: vi.fn(async () => null), create: vi.fn(),
+    } };
+    const transaction = vi.fn(async (work: (value: unknown) => unknown) => work(tx));
+    const tasks = new OperatorTaskService({ $transaction: transaction } as any, technicalPolicy([actorId]));
+    const common = { consent: syntheticConsent };
+    const requestId = '44444444-4444-4444-8444-444444444444';
+
+    await expect(tasks.start(actor, { requestId, kind: 'GOAL_TO_SKILLS', goal: 'SQL', ...common,
+      append: { planId: '22222222-2222-4222-8222-222222222222', expectedRevision: 1, skillRoadmapId: 'roadmap.sql' } }))
+      .rejects.toMatchObject({ code: 'OUTSIDE_SCOPE' });
+    await expect(tasks.start(actor, { requestId, kind: 'EDIT_OWNED_ROADMAP', operations: ['RENAME_TITLE'],
+      recipe: { mode: 'RENAME_TITLE', planId: '22222222-2222-4222-8222-222222222222', expectedRevision: 1, title: 'SQL' }, ...common }))
+      .rejects.toMatchObject({ code: 'OUTSIDE_SCOPE' });
+    await expect(tasks.start(actor, { requestId, kind: 'ARCHIVE_CREATED_PLAN',
+      sourceTaskId: '33333333-3333-4333-8333-333333333333' }))
+      .rejects.toMatchObject({ code: 'OUTSIDE_SCOPE' });
+    expect(tx.learningOperatorTask.create).not.toHaveBeenCalled();
+  });
+});
+
 describe('AgentOwnerService synthetic lifecycle', () => {
   it.each([true, false])('prepares safely and gates native confirmation/execution on Apply (%s)', async allowApply => {
     const taskId = '11111111-1111-4111-8111-111111111111';
@@ -252,6 +276,17 @@ describe('AgentOwnerService synthetic lifecycle', () => {
       expect(state.commands[0].state).toBe('PREPARED');
       await expect(service.confirm(confirmIntent, confirmation)).rejects.toMatchObject({ code: 'UNAVAILABLE' });
       await expect(service.activateWriter({ traceId }, permitRequest)).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+      expect(state.permits).toHaveLength(0); expect(state.effects).toBe(0);
+      const feedback = { taskId, requestId: '99999999-9999-4999-8999-999999999991', expectedTaskRevision: 1,
+        operationId: proposal.operationId, proposalRevision: 1, controlEpoch: 1, action: 'FEEDBACK' as const };
+      const feedbackIntent = intent(feedback.requestId, 'agent-owner:invalidate', `/internal/agent-owner/tasks/${taskId}/invalidate`, feedback);
+      state.fence.consentTermsVersion = 'stale-terms';
+      await expect(service.invalidate(feedbackIntent, feedback)).rejects.toMatchObject({ code: 'CONSENT_STALE' });
+      state.fence.consentTermsVersion = profile.termsVersion;
+      await expect(service.invalidate(feedbackIntent, feedback)).resolves.toMatchObject({ status: 'INVALIDATED', controlEpoch: 2 });
+      await expect(service.invalidate(feedbackIntent, feedback)).resolves.toMatchObject({ replayed: true, controlEpoch: 2 });
+      expect(state.commands[0].state).toBe('REVOKED');
+      expect(state.fence.currentOperationId).toBeNull();
       expect(state.permits).toHaveLength(0); expect(state.effects).toBe(0);
       return;
     }

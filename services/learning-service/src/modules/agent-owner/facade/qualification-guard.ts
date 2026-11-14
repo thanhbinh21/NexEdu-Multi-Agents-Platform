@@ -25,6 +25,7 @@ const policySchema = z.object({
 type QualificationPolicy = z.infer<typeof policySchema>;
 const qualificationManifestSchema = z.object({
   version: z.literal(1),
+  draftOnlyIntegration: z.literal(true).optional(),
   runId: z.string().uuid(),
   mode: z.enum(['CHECK', 'LIVE']),
   scope: z.enum(['OPERATOR_ONLY', 'COMPANION_ONLY']).optional(),
@@ -97,9 +98,14 @@ export function deriveLearningQualificationPolicy(rawManifest: string): Qualific
     const operatorOnly = manifest.scope === 'OPERATOR_ONLY';
     const taskId = deriveAgentTaskId(manifest.actorId, manifest.requestIds.operator);
     const taskIds = companionOnly ? [] : [taskId];
+    if (manifest.draftOnlyIntegration && (manifest.mode !== 'CHECK' || !operatorOnly || manifest.ownerApply
+      || !manifest.operatorDialogue || !manifest.draftCancel || manifest.resources?.taskId !== taskId
+      || manifest.admissions?.operator?.kind !== 'GOAL_TO_SKILLS')) {
+      throw new Error('Invalid Learning qualification manifest');
+    }
     if (manifest.ownerApply && (manifest.mode !== 'LIVE' || manifest.scope !== 'OPERATOR_ONLY'
       || !manifest.operatorDialogue || manifest.resources?.taskId !== taskId)) throw new Error('Invalid Learning qualification manifest');
-    if (manifest.draftCancel && (manifest.mode !== 'LIVE' || !operatorOnly || !manifest.operatorDialogue || manifest.ownerApply
+    if (manifest.draftCancel && (manifest.mode !== 'LIVE' && !manifest.draftOnlyIntegration || !operatorOnly || !manifest.operatorDialogue || manifest.ownerApply
       || manifest.resources?.taskId !== taskId)) throw new Error('Invalid Learning qualification manifest');
     if (companionOnly && (manifest.operatorDialogue || manifest.ownerApply || manifest.draftCancel
       || !manifest.admissions?.conversation || !manifest.admissions.companion || manifest.admissions.operator)) {
