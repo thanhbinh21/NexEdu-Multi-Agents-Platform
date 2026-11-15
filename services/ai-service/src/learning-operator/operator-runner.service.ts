@@ -8,13 +8,14 @@ import { serviceBodyHash } from '@lms/nestjs-common';
 import { operatorGreetingLanguage, OperatorProviderError, compactOperatorCheckpoint } from '../agent-core/tools/operator-provider-protocol.js';
 import { deriveOperatorCapabilityRequestId } from './providers/ai-decision.provider.js';
 import { OperatorTaskService, appendOperatorTaskMessage, maskOperatorGoal, operatorJson, operatorError, lockOperatorTask, assertOperatorLease,
-  operatorTaskBudget, parseOperatorEditIntentInput, type OperatorLease, type TaskActor } from './operator-task.service.js';
+  operatorTaskBudget, parseOperatorEditIntentInput, projectOperatorCheckpointSkills, type OperatorLease, type TaskActor } from './operator-task.service.js';
 import { safeAgentErrorReason } from '../agent-core/agent-runtime.error.js';
 import { stableOwnerCommandId, stableOwnerOperationId, type OperatorTools, type OperatorToolContext, type PendingOwnerPrepare, type RemotePreparedEdit } from './operator-tools.js';
 import { OwnerDispatchNotStartedError, type RemoteOperatorWriteBoundary } from './remote-operator-write.boundary.js';
 import type { RemoteOwnerClient } from '../integrations/learning/remote-owner.client.js';
 import { canRunAiInlinePumps, isAiQualificationRuntime, resolveAiProcessRole } from '../config.js';
 import type { QualificationCallBudget } from '../capabilities/qualification-call-budget.js';
+import type { AiQualificationRuntimeConfig } from '../qualification/qualification-runtime.js';
 
 export interface DecisionProvider {
   decide(input: { actorId?: string; reviewedGoal: string; checkpoint: unknown; toolSchemas: Record<string, unknown>[]; sourceRefs: string[];
@@ -106,7 +107,8 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
   private providerCooldownUntil = 0;
   constructor(readonly tasks: OperatorTaskService, readonly tools: OperatorTools, readonly provider: DecisionProvider,
     readonly boundary: RemoteOperatorWriteBoundary, readonly owner: RemoteOwnerClient,
-    readonly assertActive: (actor: TaskActor) => Promise<void>, readonly qualificationBudget?: QualificationCallBudget) {}
+    readonly assertActive: (actor: TaskActor) => Promise<void>, readonly qualificationBudget?: QualificationCallBudget,
+    readonly qualificationRuntime?: AiQualificationRuntimeConfig) {}
 
   onModuleInit() {
     if (isAiQualificationRuntime()) return;
@@ -195,8 +197,8 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
     const attempts = await this.tasks.prisma.learningOperatorUsageAttempt.count({ where: { taskId: task.id } });
     return deriveOperatorCapabilityRequestId(task.id, Math.max(task.decisionCount + 1, attempts + 1));
   }
-  private async release(lease: OperatorLease, status: string, outcome?: unknown) {
-    return this.tasks.updateLease(lease, { status, taskRevision: { increment: 1 }, ...(outcome ? { outcome: operatorJson(outcome) } : {}) }, true);
+  private async release(lease: OperatorLease, status: string, outcome?: unknown, checkpoint?: Checkpoint) {
+    return this.tasks.updateLease(lease, { status, taskRevision: { increment: 1 }, ...(outcome ? { outcome: operatorJson(outcome) } : {}), ...(checkpoint !== undefined ? { checkpoint: operatorJson(checkpoint) } : {}) }, true);
   }
 
   private async run(lease: OperatorLease, parentSignal?: AbortSignal) {
@@ -420,22 +422,9 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
             question: maskOperatorGoal(turn.question), answer: maskOperatorGoal(turn.answer),
           })).filter(turn => !messages.some(message => message.role === 'assistant' && message.text === turn.question)
             || !messages.some(message => message.role === 'user' && message.text === turn.answer));
-          const skills: Array<{ roadmapId: string; title: string; scopeRead: boolean; facts?: Record<string, unknown>;
-            fingerprint?: string; sourceRefs: string[] }> = [];
-          for (const skill of Object.values(checkpoint.context.observedSkills)) {
-            const ref = skill.catalogRef;
-            if (ref?.kind !== 'ROADMAP' || skills.some(row => row.roadmapId === ref.id)) continue;
-            const title = typeof skill.label === 'string' ? maskOperatorGoal(skill.label).trim().slice(0, 120) : '';
-            if (!title) continue;
-            const read = [...checkpoint.observations].reverse().find(row => row.name === 'read_skill'
-              && record(row.args) && row.args.roadmapId === ref.id && record(row.observation) && row.observation.status === 'data');
-            const data = record(read?.observation) && record(read.observation.data) ? read.observation.data : undefined;
-            const fingerprint = checkpoint.context.observedSkillSnapshots?.[ref.id];
-            skills.push({ roadmapId: ref.id, title, scopeRead: checkpoint.context.readSkills.includes(ref.id),
-              ...(data ? { facts: data } : {}), ...(fingerprint ? { fingerprint } : {}),
-              sourceRefs: [`ROADMAP:${ref.id}`] });
-            if (skills.length === 8) break;
-          }
+          const skills = projectOperatorCheckpointSkills(checkpoint as unknown as {
+            context: Record<string, unknown>; observations: unknown[];
+          });
           const currentProposal = checkpoint.currentProposal ? { ...checkpoint.currentProposal,
             ...(typeof checkpoint.currentProposal.title === 'string' ? { title: maskOperatorGoal(checkpoint.currentProposal.title) } : {}) } : undefined;
           providerCallStarted = true;
@@ -499,13 +488,13 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
         const fingerprint = serviceBodyHash(decision);
         checkpoint.repeated = checkpoint.lastAction === fingerprint ? (checkpoint.repeated ?? 0) + 1 : 0;
         checkpoint.lastAction = fingerprint;
-        if (checkpoint.repeated >= 2) { await this.release(lease, 'PARTIAL', { reason: 'NO_PROGRESS' }); return; }
+        if (checkpoint.repeated >= 2) { await this.release(lease, 'PARTIAL', { reason: 'NO_PROGRESS' }, checkpoint); return; }
         const previousTool = checkpoint.observations.at(-1);
         const duplicateUnavailableRead = (checkpoint.repeated ?? 0) > 0 && decision.kind === 'tool' && decision.name !== 'preview_skills'
           && previousTool?.name === decision.name && record(previousTool.observation)
           && ['unavailable', 'retryable'].includes(String(previousTool.observation.status))
           && serviceBodyHash(safeToolArgs(decision.args)) === serviceBodyHash(record(previousTool.args) ? safeToolArgs(previousTool.args) : {});
-        if (duplicateUnavailableRead) { await this.release(lease, 'PARTIAL', { reason: 'SOURCE_UNAVAILABLE' }); return; }
+        if (duplicateUnavailableRead) { await this.release(lease, 'PARTIAL', { reason: 'SOURCE_UNAVAILABLE' }, checkpoint); return; }
         if (decision.kind === 'tool') {
           await this.tasks.updateLease(lease, { toolCount: { increment: 1 } });
           const observation = await this.tools.execute(checkpoint.context, decision, async pending => {
@@ -517,7 +506,7 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
           // Persist tool observations before another decision; a crash never refreshes counters.
           if (decision.name === 'preview_skills' && checkpoint.pendingOwnerPrepare) {
             if (observation.status !== 'data' || !observation.candidateId) {
-              await this.release(lease, 'PARTIAL', { reason: 'UNKNOWN_OUTCOME' }); return;
+              await this.release(lease, 'PARTIAL', { reason: 'UNKNOWN_OUTCOME' }, checkpoint); return;
             }
             await this.present(actor, current, lease, checkpoint, { kind: 'present', candidateId: observation.candidateId, reasonClaims: [] });
             pendingOwnerPrepareInFlight = false;
@@ -526,7 +515,7 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
           if (decision.name === 'prepare_remove_placements' || decision.name === 'prepare_rename_title'
             || decision.name === 'prepare_reorder_placements') {
             if (observation.status !== 'data' || !observation.candidateId) {
-              if (checkpoint.pendingOwnerPrepare) { await this.release(lease, 'PARTIAL', { reason: 'UNKNOWN_OUTCOME' }); return; }
+              if (checkpoint.pendingOwnerPrepare) { await this.release(lease, 'PARTIAL', { reason: 'UNKNOWN_OUTCOME' }, checkpoint); return; }
             } else {
               const prepared = checkpoint.context.editCandidates?.[observation.candidateId];
               if (!prepared) throw operatorError('INTEGRITY_FAILURE', 500);
@@ -548,7 +537,7 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
             id: randomUUID(), role: 'assistant', text: maskOperatorGoal(decision.text), createdAt: new Date().toISOString(),
           });
           await this.tasks.updateLease(lease, { payload: operatorJson(nextPayload), checkpoint: operatorJson(checkpoint), status: 'WAITING_INPUT', taskRevision: { increment: 1 } }, true); return;
-        } else if (decision.kind === 'stop') { await this.release(lease, 'PARTIAL', { reason: decision.reason }); return; }
+        } else if (decision.kind === 'stop') { await this.release(lease, 'PARTIAL', { reason: decision.reason }, checkpoint); return; }
         else { await this.present(actor, current, lease, checkpoint, decision); return; }
       }
     } catch (error) {
@@ -618,8 +607,15 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
             || !ref.startsWith('ROADMAP:') || !rejected.has(ref.slice(8))) : observation.sourceRefs } };
       });
     }
-    let roadmapIds = [...new Set(Object.values(checkpoint.context.observedSkills)
-      .flatMap(skill => skill.catalogRef?.kind === 'ROADMAP' ? [skill.catalogRef.id] : []))].slice(0, 3);
+    const observedRoadmapIds = new Set(Object.values(checkpoint.context.observedSkills)
+      .flatMap(skill => skill.catalogRef?.kind === 'ROADMAP' ? [skill.catalogRef.id] : []));
+    const searchObservations = checkpoint.observations.filter(row => row.name === 'search_skills');
+    const orderedSearchIds = checkpoint.observations.filter(row => row.name === 'search_skills' && record(row.observation)
+      && row.observation.status === 'data' && record(row.observation.data) && Array.isArray(row.observation.data.results))
+      .flatMap(row => (row.observation as { data: { results: unknown[] } }).data.results
+        .flatMap(result => record(result) && typeof result.roadmapId === 'string' ? [result.roadmapId] : []));
+    const roadmapIds = [...new Set(searchObservations.length ? orderedSearchIds : observedRoadmapIds)]
+      .filter(id => observedRoadmapIds.has(id) && checkpoint.context.observedRefs.includes(`ROADMAP:${id}`)).slice(0, 3);
     if (!roadmapIds.length) {
       const { needsClarification, message: question } = operatorNoMatchResponse(goal, typeof answer === 'string' ? answer : undefined);
       const currentPayload = task.payload as Record<string, unknown>;
@@ -632,7 +628,7 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
           status: 'WAITING_INPUT', taskRevision: { increment: 1 } }, true);
       } else {
         await this.tasks.updateLease(lease, { payload: operatorJson(payloadWithMessage), checkpoint: operatorJson(checkpoint) });
-        await this.release(lease, 'PARTIAL', { reason: 'OUTSIDE_SCOPE' });
+        await this.release(lease, 'PARTIAL', { reason: needsClarification ? 'INVALID_INPUT' : 'NO_MATCHING_SKILL' });
       }
       return;
     }
@@ -703,8 +699,25 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
         const remainingMs = budget.activeMs - current.activeUsedMs
           - (current.segmentStartedAt ? Date.now() - current.segmentStartedAt.getTime() : 0);
         const deadlineAt = new Date(Date.now() + Math.max(1, Math.min(AI_POLICY.geminiFunctionTimeoutMs, remainingMs))).toISOString();
+        const arm = this.qualificationRuntime?.manifest.qualificationArm;
+        const rawSkills = roadmapIds.flatMap(roadmapId => {
+          const skill = Object.values(checkpoint.context.observedSkills).find(row => row.catalogRef?.kind === 'ROADMAP'
+            && row.catalogRef.id === roadmapId);
+          const ref = `ROADMAP:${roadmapId}`;
+          if (!skill || !checkpoint.context.observedRefs.includes(ref)) return [];
+          const title = typeof skill.label === 'string' ? maskOperatorGoal(skill.label).trim().slice(0, 120) : '';
+          if (!title) return [];
+          const read = [...checkpoint.observations].reverse().find(row => row.name === 'read_skill'
+            && row.args?.roadmapId === roadmapId && record(row.observation) && row.observation.status === 'data');
+          return [{ roadmapId, title, scopeRead: checkpoint.context.readSkills.includes(roadmapId),
+            ...(record(read?.observation) && record(read.observation.data) ? { facts: read.observation.data } : {}),
+            ...(checkpoint.context.observedSkillSnapshots?.[roadmapId]
+              ? { fingerprint: checkpoint.context.observedSkillSnapshots[roadmapId] } : {}), sourceRefs: [ref] }];
+        });
+        const skills = arm === 'B0' || arm === 'Q' ? [] : rawSkills;
         const result = await this.provider.decide({ actorId: actor.userId, reviewedGoal: goal, checkpoint: { observations: checkpoint.observations,
-          conversation: checkpoint.conversation ?? [] }, toolSchemas: [{ name: 'preview_skills', args: { roadmapIds: 'observed Skill IDs only' } }],
+          conversation: checkpoint.conversation ?? [], ...(skills.length ? { skills } : {}) }, toolSchemas: [
+            { name: 'preview_skills', args: { roadmapIds: 'observed Skill IDs only' } }, { name: 'ask_user' }],
           sourceRefs: checkpoint.context.observedRefs, policyVersion: task.policyVersion, requestId, taskId: task.id,
           taskRevision: task.taskRevision, profileVersion: task.profileVersion,
           termsVersion: this.tasks.policy.provider?.termsVersion ?? AI_POLICY.operator.provider.termsVersion,
@@ -727,7 +740,7 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
       }
       await this.assertActive(actor);
       if (decision.kind === 'ask') {
-        if (checkpoint.workflowClarificationUsed) { await this.release(lease, 'PARTIAL', { reason: 'WORKFLOW_SELECTION_INCOMPLETE' }); return; }
+        if (checkpoint.workflowClarificationUsed) { await this.release(lease, 'PARTIAL', { reason: 'WORKFLOW_SELECTION_INCOMPLETE' }, checkpoint); return; }
         checkpoint.workflowClarificationUsed = true;
         checkpoint.question = decision.question;
         await this.tasks.updateLease(lease, { checkpoint: operatorJson(checkpoint), status: 'WAITING_INPUT', taskRevision: { increment: 1 } }, true); return;

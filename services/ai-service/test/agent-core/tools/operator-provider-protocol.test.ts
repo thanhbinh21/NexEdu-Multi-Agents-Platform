@@ -1,5 +1,6 @@
+import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { compactOperatorCheckpoint, normalizeOptionalFields, operatorFunctionDeclarations, parseGeminiFunctionCallEnvelope } from '../../../src/agent-core/tools/operator-provider-protocol.js';
+import { compactOperatorCheckpoint, normalizeOptionalFields, OPERATOR_SYSTEM_PROMPT, operatorFunctionDeclarations, operatorSystemPromptForArm, parseGeminiFunctionCallEnvelope, PRE_Q_OPERATOR_SYSTEM_PROMPT } from '../../../src/agent-core/tools/operator-provider-protocol.js';
 import { getCapabilityDefinitions, parseOperatorProviderCall, projectOperatorProviderDeclarations, projectProviderSchema } from '../../../src/agent-core/tools/capability-definitions.js';
 
 const legacySchemaKeywords = new Set(['type', 'format', 'title', 'description', 'nullable', 'enum', 'items', 'maxItems', 'minItems',
@@ -19,6 +20,10 @@ function expectLegacySchema(value: unknown) {
 }
 
 describe('AI-local Operator Gemini protocol', () => {
+  it('guides targeted clarification (prompt contract only; model improvement not evaluated)', () => {
+    expect(OPERATOR_SYSTEM_PROMPT).toContain('Ask one concise question only for an unresolved, action-relevant learner preference: name observed candidate titles/refs and ask which fits; use catalog read tools only when offered, never ask the learner to supply missing catalog facts or invent facts; honor explicit or delegated choices, reuse answered preferences, and keep exact write confirmation separate.');
+  });
+
   it('moves Operator decoding bounds to guidance while enforcing them on every returned call', () => {
     const structuralKeys = new Set(['type', 'description', 'enum', 'properties', 'required', 'items', 'anyOf']);
     const check = (schema: Record<string, any>) => {
@@ -186,5 +191,20 @@ describe('AI-local Operator Gemini protocol', () => {
   it('normalizes only the existing optional Gemini null fields', () => {
     expect(normalizeOptionalFields({ kind: 'present', candidateId: 'candidate', reasonClaims: [{ text: 'Fits', sourceRefs: ['ref'], locators: null }] }))
       .toEqual({ kind: 'present', candidateId: 'candidate', reasonClaims: [{ text: 'Fits', sourceRefs: ['ref'] }] });
+  });
+
+  it('preserves exact pre-Q and current Q OPERATOR_SYSTEM_PROMPT byte identities and arm selection', () => {
+    const sha256 = (value: string) => createHash('sha256').update(value, 'utf8').digest('hex');
+
+    expect(Buffer.byteLength(PRE_Q_OPERATOR_SYSTEM_PROMPT, 'utf8')).toBe(1637);
+    expect(sha256(PRE_Q_OPERATOR_SYSTEM_PROMPT)).toBe('16ff5ce7c41807a55720bdf0bcbaecb5842560c00130b909a561f0d3aaa107bb');
+    expect(Buffer.byteLength(OPERATOR_SYSTEM_PROMPT, 'utf8')).toBe(1967);
+    expect(sha256(OPERATOR_SYSTEM_PROMPT)).toBe('669a8c799049f728ef731aad9d3e79841bb8ebbff18a9b16eb7ba03614870e25');
+
+    expect(operatorSystemPromptForArm(undefined)).toBe(OPERATOR_SYSTEM_PROMPT);
+    expect(operatorSystemPromptForArm('B0')).toBe(PRE_Q_OPERATOR_SYSTEM_PROMPT);
+    expect(operatorSystemPromptForArm('P')).toBe(PRE_Q_OPERATOR_SYSTEM_PROMPT);
+    expect(operatorSystemPromptForArm('Q')).toBe(OPERATOR_SYSTEM_PROMPT);
+    expect(operatorSystemPromptForArm('PQ')).toBe(OPERATOR_SYSTEM_PROMPT);
   });
 });

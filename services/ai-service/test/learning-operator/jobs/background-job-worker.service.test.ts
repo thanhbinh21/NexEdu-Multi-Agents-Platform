@@ -831,4 +831,289 @@ describe('AI background job worker', () => {
     expect(JSON.stringify(fixture.tx.aiJobQuarantine.createMany.mock.calls[0]?.[0])).not.toContain(body);
     expect(fixture.tasks.claim).not.toHaveBeenCalled();
   });
+
+  it('settles wpR4Study deterministic no-match (PARTIAL, 0 decisions) and settled PARTIAL failures while rejecting UNKNOWN', async () => {
+    const runtime: any = liveRuntime();
+    runtime.manifest.wpR4Study = true;
+    runtime.manifest.limits = { maxPhysicalCalls: 72, maxOperatorCalls: 2, maxOperatorTools: 8, maxCompanionGenerationsPerTurn: 1 };
+    const fixture = workerFixture(undefined, 'api', undefined, runtime);
+
+    // 4B deterministic no-match: decisionCount = 0, PARTIAL, NO_MATCHING_SKILL
+    fixture.tx.learningOperatorTask.findUnique.mockResolvedValueOnce({
+      ownerId: lease.ownerId, kind: 'GOAL_TO_SKILLS', status: 'PARTIAL', decisionCount: 0, toolCount: 1, activeUsedMs: 1,
+      currentOperationId: null, checkpoint: null, outcome: { reason: 'NO_MATCHING_SKILL' },
+    } as any);
+    await expect((fixture.worker as any).qualificationResultSettled(job, runtime.manifest)).resolves.toBe(true);
+
+    // Settled episode failure (PARTIAL, decisionCount = 1, provider request SETTLED)
+    fixture.tx.learningOperatorTask.findUnique.mockResolvedValueOnce({
+      ownerId: lease.ownerId, kind: 'GOAL_TO_SKILLS', status: 'PARTIAL', decisionCount: 1, toolCount: 3, activeUsedMs: 1,
+      currentOperationId: null, checkpoint: null, outcome: { reason: 'WORKFLOW_SELECTION_INCOMPLETE' },
+    } as any);
+    fixture.tx.aiProviderRequest.findFirst.mockResolvedValueOnce({
+      status: 'SETTLED',
+      attempts: [
+        { phase: 'COUNT_TOKENS', dispatchState: 'SETTLED', settledAt: new Date() },
+        { phase: 'GENERATE', dispatchState: 'SETTLED', settledAt: new Date() },
+      ],
+    } as any);
+    await expect((fixture.worker as any).qualificationResultSettled(job, runtime.manifest)).resolves.toBe(true);
+
+    // UNKNOWN_OUTCOME stays false even in wpR4Study mode
+    fixture.tx.learningOperatorTask.findUnique.mockResolvedValueOnce({
+      ownerId: lease.ownerId, kind: 'GOAL_TO_SKILLS', status: 'PARTIAL', decisionCount: 1, toolCount: 3, activeUsedMs: 1,
+      currentOperationId: null, checkpoint: null, outcome: { reason: 'UNKNOWN_OUTCOME' },
+    } as any);
+    await expect((fixture.worker as any).qualificationResultSettled(job, runtime.manifest)).resolves.toBe(false);
+  });
+
+  it('emits WP-R4 summary fields (countTokensCalls, generateCalls, pinnedRoute, guardBreach, draftCancelled) only when wpR4Study is enabled', async () => {
+    const runtime: any = liveRuntime();
+    runtime.manifest.wpR4Study = true;
+    runtime.manifest.scope = 'OPERATOR_ONLY';
+    runtime.manifest.draftCancel = { requestId: '99999999-9999-4999-8999-999999999991' };
+    runtime.manifest.maxDecisionInputTokens = 5_000;
+    runtime.manifest.maxDecisionOutputTokens = 1_000;
+    runtime.manifest.maxCountTokensCalls = 36;
+    runtime.manifest.maxGenerateCalls = 36;
+    runtime.manifest.pinnedRoute = { model: 'gemini-3.5-flash-lite', projectId: 'project-test', profileVersion: 'part2-gemini-free-v1' };
+    runtime.manifest.limits = { maxPhysicalCalls: 72, maxOperatorCalls: 2, maxOperatorTools: 8, maxCompanionGenerationsPerTurn: 1 };
+    const fixture = workerFixture(undefined, 'api', undefined, runtime);
+    const worker = fixture.worker as any;
+    const reqId = deriveOperatorCapabilityRequestId(job.targetId, 1);
+    const opId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    worker.qualificationJobs = [job];
+    worker.qualificationPreparedOperation = { id: opId, taskId: job.targetId, commandId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', proposalRevision: 1 };
+    worker.qualificationOperatorProgress = { taskId: job.targetId, decisions: 1, revision: 1, leaseToken: 1, status: 'WAITING_CONFIRMATION', replyIndex: 0 };
+    fixture.tx.learningOperatorTask.findUnique.mockResolvedValue({
+      id: job.targetId, ownerId: lease.ownerId, requestId: runtime.manifest.requestIds.operator, kind: 'GOAL_TO_SKILLS',
+      status: 'CANCELLED', backgroundRevision: 2, decisionCount: 1, toolCount: 2, activeUsedMs: 100, currentOperationId: null,
+      checkpoint: null, outcome: { reason: 'CANCELLED' },
+    } as any);
+    fixture.tx.learningOperatorOperation.findUnique.mockResolvedValue({ id: opId, taskId: job.targetId, status: 'REJECTED' } as any);
+    fixture.tx.aiProviderRequest.findFirst.mockResolvedValue({
+      status: 'SETTLED',
+      attempts: [
+        { phase: 'COUNT_TOKENS', dispatchState: 'SETTLED', settledAt: new Date() },
+        { phase: 'GENERATE', dispatchState: 'SETTLED', settledAt: new Date() },
+      ],
+    } as any);
+    fixture.tx.aiProviderRequest.findMany.mockResolvedValueOnce([{
+      requestId: reqId, status: 'SETTLED',
+      model: 'gemini-3.5-flash-lite', projectId: 'project-test', profileVersion: 'part2-gemini-free-v1',
+      attempts: [
+        { attemptId: 'cccccccc-cccc-4ccc-8ccc-ccccccccccc1', phase: 'COUNT_TOKENS', dispatchState: 'SETTLED', settledAt: new Date(),
+          observedInputTokens: 450, observedOutputTokens: 0, observedUsdMicros: 0n, outcome: 'COUNTED' },
+        { attemptId: 'cccccccc-cccc-4ccc-8ccc-ccccccccccc2', phase: 'GENERATE', dispatchState: 'SETTLED', settledAt: new Date(),
+          reservedInputTokens: 450, observedInputTokens: 450, reservedOutputTokens: 1_000, observedOutputTokens: 80,
+          observedUsdMicros: 1n, outcome: 'SETTLED' },
+      ],
+    }] as any);
+
+    const summary = await fixture.worker.readQualificationCaseSummary();
+    expect(summary).toMatchObject({
+      runId: runtime.manifest.runId,
+      settlement: 'SETTLED',
+      physicalCalls: 2,
+      countTokensCalls: 1,
+      generateCalls: 1,
+      pinnedRoute: runtime.manifest.pinnedRoute,
+      guardBreach: false,
+      draftCancelled: true,
+      caseOutcome: 'SUCCESS',
+    });
+
+    // Detects per-decision >5k input / INPUT_TOKENS_EXCEEDED as guardBreach: true
+    fixture.tx.aiProviderRequest.findMany.mockResolvedValueOnce([{
+      requestId: reqId, status: 'FAILED',
+      model: 'gemini-3.5-flash-lite', projectId: 'project-test', profileVersion: 'part2-gemini-free-v1',
+      attempts: [
+        { attemptId: 'dddddddd-dddd-4ddd-8ddd-ddddddddddd1', phase: 'COUNT_TOKENS', dispatchState: 'SETTLED', settledAt: new Date(),
+          observedInputTokens: 5_001, observedOutputTokens: 0, observedUsdMicros: 0n, outcome: 'COUNTED' },
+        { attemptId: 'dddddddd-dddd-4ddd-8ddd-ddddddddddd2', phase: 'GENERATE', dispatchState: 'NOT_SENT', settledAt: null,
+          reservedInputTokens: null, observedInputTokens: null, reservedOutputTokens: null, observedOutputTokens: null,
+          observedUsdMicros: null, outcome: 'INPUT_TOKENS_EXCEEDED' },
+      ],
+    }] as any);
+    const breached = await fixture.worker.readQualificationCaseSummary();
+    expect(breached.guardBreach).toBe(true);
+    expect(breached.countTokensCalls).toBe(1);
+    expect(breached.generateCalls).toBe(0);
+
+    // Unexpected WAITING_INPUT cleanly cancelled without draft classifies as settled FUNCTIONAL_FAIL (without draftCancelled).
+    worker.qualificationPreparedOperation = undefined;
+    fixture.tx.learningOperatorTask.findUnique.mockResolvedValue({
+      id: job.targetId, ownerId: lease.ownerId, requestId: runtime.manifest.requestIds.operator, kind: 'GOAL_TO_SKILLS',
+      status: 'CANCELLED', backgroundRevision: 2, decisionCount: 1, toolCount: 0, activeUsedMs: 100, currentOperationId: null,
+      checkpoint: null, outcome: null,
+    } as any);
+    fixture.tx.aiProviderRequest.findFirst.mockResolvedValue({
+      status: 'SETTLED',
+      attempts: [
+        { phase: 'COUNT_TOKENS', dispatchState: 'SETTLED', settledAt: new Date() },
+        { phase: 'GENERATE', dispatchState: 'SETTLED', settledAt: new Date() },
+      ],
+    } as any);
+    fixture.tx.aiProviderRequest.findMany.mockResolvedValueOnce([{
+      requestId: reqId, status: 'SETTLED',
+      model: 'gemini-3.5-flash-lite', projectId: 'project-test', profileVersion: 'part2-gemini-free-v1',
+      attempts: [
+        { attemptId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee1', phase: 'COUNT_TOKENS', dispatchState: 'SETTLED', settledAt: new Date(),
+          observedInputTokens: 450, observedOutputTokens: 0, observedUsdMicros: 0n, outcome: 'COUNTED' },
+        { attemptId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee2', phase: 'GENERATE', dispatchState: 'SETTLED', settledAt: new Date(),
+          reservedInputTokens: 450, observedInputTokens: 450, reservedOutputTokens: 1_000, observedOutputTokens: 80,
+          observedUsdMicros: 1n, outcome: 'SETTLED' },
+      ],
+    }] as any);
+    const unexpectedAskSummary = await fixture.worker.readQualificationCaseSummary();
+    expect(unexpectedAskSummary).toMatchObject({ settlement: 'SETTLED', caseOutcome: 'FUNCTIONAL_FAIL', guardBreach: false });
+    expect((unexpectedAskSummary as any).draftCancelled).toBeUndefined();
+
+    // Case 4B deterministic NO_MATCHING_SKILL (0 decisions, NOT_SENT) reports NOT_DISPATCHED cleanly.
+    fixture.tx.learningOperatorTask.findUnique.mockResolvedValue({
+      id: job.targetId, ownerId: lease.ownerId, requestId: runtime.manifest.requestIds.operator, kind: 'GOAL_TO_SKILLS',
+      status: 'PARTIAL', backgroundRevision: 2, decisionCount: 0, toolCount: 0, activeUsedMs: 20, currentOperationId: null,
+      checkpoint: null, outcome: { reason: 'NO_MATCHING_SKILL' },
+    } as any);
+    const noMatchSummary = await fixture.worker.readQualificationCaseSummary();
+    expect(noMatchSummary).toMatchObject({
+      settlement: 'NOT_SENT', physicalCalls: 0, countTokensCalls: 0, generateCalls: 0,
+      guardBreach: false, caseOutcome: 'NOT_DISPATCHED',
+    });
+
+    // Real OperatorTaskService.cancel() keeps currentOperationId pointing to REVOKED operation without bumping backgroundRevision.
+    worker.qualificationPreparedOperation = { id: opId, taskId: job.targetId, commandId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', proposalRevision: 1 };
+    worker.qualificationOperatorProgress = { taskId: job.targetId, decisions: 1, revision: 1, leaseToken: 1, status: 'WAITING_CONFIRMATION', replyIndex: 0 };
+    fixture.tx.learningOperatorTask.findUnique.mockResolvedValue({
+      id: job.targetId, ownerId: lease.ownerId, requestId: runtime.manifest.requestIds.operator, kind: 'GOAL_TO_SKILLS',
+      status: 'CANCELLED', backgroundRevision: 1, decisionCount: 1, toolCount: 2, activeUsedMs: 100, currentOperationId: opId,
+      checkpoint: null, outcome: null,
+    } as any);
+    fixture.tx.learningOperatorOperation.findUnique.mockResolvedValue({ id: opId, taskId: job.targetId, status: 'REVOKED' } as any);
+    fixture.tx.aiProviderRequest.findMany.mockResolvedValueOnce([{
+      requestId: reqId, status: 'SETTLED',
+      model: 'gemini-3.5-flash-lite', projectId: 'project-test', profileVersion: 'part2-gemini-free-v1',
+      attempts: [
+        { attemptId: 'cccccccc-cccc-4ccc-8ccc-ccccccccccc1', phase: 'COUNT_TOKENS', dispatchState: 'SETTLED', settledAt: new Date(),
+          observedInputTokens: 450, observedOutputTokens: 0, observedUsdMicros: 0n, outcome: 'COUNTED' },
+        { attemptId: 'cccccccc-cccc-4ccc-8ccc-ccccccccccc2', phase: 'GENERATE', dispatchState: 'SETTLED', settledAt: new Date(),
+          reservedInputTokens: 450, observedInputTokens: 450, reservedOutputTokens: 1_000, observedOutputTokens: 80,
+          observedUsdMicros: 1n, outcome: 'SETTLED' },
+      ],
+    }] as any);
+    const revokedDraftSummary = await fixture.worker.readQualificationCaseSummary();
+    expect(revokedDraftSummary).toMatchObject({
+      settlement: 'SETTLED', draftCancelled: true, caseOutcome: 'SUCCESS',
+    });
+
+    // Unexpected WAITING_INPUT cleanly cancelled with real progress.status === 'WAITING_INPUT' and unchanged backgroundRevision.
+    worker.qualificationPreparedOperation = undefined;
+    worker.qualificationOperatorProgress = { taskId: job.targetId, decisions: 1, revision: 1, leaseToken: 1, status: 'WAITING_INPUT', replyIndex: 0 };
+    fixture.tx.learningOperatorTask.findUnique.mockResolvedValue({
+      id: job.targetId, ownerId: lease.ownerId, requestId: runtime.manifest.requestIds.operator, kind: 'GOAL_TO_SKILLS',
+      status: 'CANCELLED', backgroundRevision: 1, decisionCount: 1, toolCount: 1, activeUsedMs: 100, currentOperationId: null,
+      checkpoint: null, outcome: null,
+    } as any);
+    fixture.tx.aiProviderRequest.findMany.mockResolvedValueOnce([{
+      requestId: reqId, status: 'SETTLED',
+      model: 'gemini-3.5-flash-lite', projectId: 'project-test', profileVersion: 'part2-gemini-free-v1',
+      attempts: [
+        { attemptId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee1', phase: 'COUNT_TOKENS', dispatchState: 'SETTLED', settledAt: new Date(),
+          observedInputTokens: 450, observedOutputTokens: 0, observedUsdMicros: 0n, outcome: 'COUNTED' },
+        { attemptId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee2', phase: 'GENERATE', dispatchState: 'SETTLED', settledAt: new Date(),
+          reservedInputTokens: 450, observedInputTokens: 450, reservedOutputTokens: 1_000, observedOutputTokens: 80,
+          observedUsdMicros: 1n, outcome: 'SETTLED' },
+      ],
+    }] as any);
+    const realUnexpectedAskSummary = await fixture.worker.readQualificationCaseSummary();
+    expect(realUnexpectedAskSummary).toMatchObject({
+      settlement: 'SETTLED', caseOutcome: 'FUNCTIONAL_FAIL', guardBreach: false,
+    });
+    expect((realUnexpectedAskSummary as any).draftCancelled).toBeUndefined();
+  });
+
+  it('tracks draftCancel operation without operatorDialogue and settles operatorDialogue draftCancel cleanly', async () => {
+    // 1. Single-turn wpR4Study + draftCancel without operatorDialogue (e.g. 1A/B0):
+    const runtime: any = liveRuntime();
+    runtime.manifest.scope = 'OPERATOR_ONLY';
+    runtime.manifest.wpR4Study = true;
+    runtime.manifest.draftCancel = { requestId: '99999999-9999-4999-8999-999999999992' };
+    runtime.manifest.limits = { maxPhysicalCalls: 72, maxOperatorCalls: 1, maxOperatorTools: 8, maxCompanionGenerationsPerTurn: 1 };
+    const fixture = workerFixture(undefined, 'api', undefined, runtime);
+    const reqId = deriveOperatorCapabilityRequestId(job.targetId, 1);
+    const opId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const operation = { id: opId, taskId: job.targetId, commandId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+      proposalRevision: 1, recipeHash: 'a'.repeat(64), effectiveHash: 'b'.repeat(64), status: 'DRAFT' };
+    const task: any = { id: job.targetId, ownerId: lease.ownerId, requestId: runtime.manifest.requestIds.operator,
+      kind: 'GOAL_TO_SKILLS', status: 'QUEUED', currentOperationId: null,
+      backgroundRevision: job.targetRevision, writerGeneration: job.writerGeneration, profileVersion: job.profileVersion,
+      decisionCount: 0, toolCount: 0, leaseToken: 0, workerSlot: null, checkpoint: null, outcome: null,
+      expiresAt: new Date(Date.now() + 60_000) };
+    fixture.tx.learningOperatorTask.findUnique.mockImplementation(async () => task);
+    fixture.tx.learningOperatorOperation.findUnique.mockImplementation(async () => operation as any);
+    fixture.tx.learningOperatorUsageAttempt.count.mockResolvedValue(0);
+    fixture.permits.reserve.mockResolvedValue(true);
+    fixture.tx.aiProviderRequest.findFirst.mockResolvedValueOnce(null).mockResolvedValue({
+      status: 'SETTLED',
+      attempts: [
+        { phase: 'COUNT_TOKENS', dispatchState: 'SETTLED', settledAt: new Date() },
+        { phase: 'GENERATE', dispatchState: 'SETTLED', settledAt: new Date() },
+      ],
+    } as any);
+    fixture.tx.aiProviderRequest.findMany.mockResolvedValue([{
+      requestId: reqId, status: 'SETTLED',
+      model: 'gemini-3.5-flash-lite', projectId: 'project-test', profileVersion: 'part2-gemini-free-v1',
+      attempts: [
+        { attemptId: 'cccccccc-cccc-4ccc-8ccc-ccccccccccc1', phase: 'COUNT_TOKENS', dispatchState: 'SETTLED', settledAt: new Date(),
+          observedInputTokens: 450, observedOutputTokens: 0, observedUsdMicros: 0n, outcome: 'COUNTED' },
+        { attemptId: 'cccccccc-cccc-4ccc-8ccc-ccccccccccc2', phase: 'GENERATE', dispatchState: 'SETTLED', settledAt: new Date(),
+          reservedInputTokens: 450, observedInputTokens: 450, reservedOutputTokens: 1_000, observedOutputTokens: 80,
+          observedUsdMicros: 1n, outcome: 'SETTLED' },
+      ],
+    }] as any);
+    fixture.operatorRunner.runClaimed.mockImplementation(async () => {
+      Object.assign(task, { status: 'WAITING_CONFIRMATION', decisionCount: 1, toolCount: 2,
+        currentOperationId: opId, leaseToken: 1, workerSlot: null, leaseUntil: null });
+    });
+
+    await expect(fixture.worker.executeExactQualificationJob(job as any)).resolves.toBe('ACK');
+    // Simulate OperatorTaskService.cancel() after WAITING_CONFIRMATION:
+    task.status = 'CANCELLED';
+    operation.status = 'REVOKED';
+    const singleSummary = await fixture.worker.readQualificationCaseSummary();
+    expect(singleSummary).toMatchObject({ settlement: 'SETTLED', draftCancelled: true, caseOutcome: 'SUCCESS' });
+
+    // 2. Multi-turn wpR4Study with operatorDialogue + draftCancel (e.g. 2A):
+    runtime.manifest.operatorDialogue = { replies: [{ requestId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', answer: 'SQL' }] };
+    runtime.manifest.limits.maxOperatorCalls = 2;
+    task.decisionCount = 2;
+    (fixture.worker as any).qualificationOperatorProgress.decisions = 2;
+    const reqId2 = deriveOperatorCapabilityRequestId(job.targetId, 2);
+    fixture.tx.aiProviderRequest.findMany.mockResolvedValue([
+      {
+        requestId: reqId, status: 'SETTLED',
+        model: 'gemini-3.5-flash-lite', projectId: 'project-test', profileVersion: 'part2-gemini-free-v1',
+        attempts: [
+          { attemptId: 'dddddddd-dddd-4ddd-8ddd-ddddddddddd1', phase: 'COUNT_TOKENS', dispatchState: 'SETTLED', settledAt: new Date(),
+            observedInputTokens: 450, observedOutputTokens: 0, observedUsdMicros: 0n, outcome: 'COUNTED' },
+          { attemptId: 'dddddddd-dddd-4ddd-8ddd-ddddddddddd2', phase: 'GENERATE', dispatchState: 'SETTLED', settledAt: new Date(),
+            reservedInputTokens: 450, observedInputTokens: 450, reservedOutputTokens: 1_000, observedOutputTokens: 80,
+            observedUsdMicros: 1n, outcome: 'SETTLED' },
+        ],
+      },
+      {
+        requestId: reqId2, status: 'SETTLED',
+        model: 'gemini-3.5-flash-lite', projectId: 'project-test', profileVersion: 'part2-gemini-free-v1',
+        attempts: [
+          { attemptId: 'dddddddd-dddd-4ddd-8ddd-ddddddddddd3', phase: 'COUNT_TOKENS', dispatchState: 'SETTLED', settledAt: new Date(),
+            observedInputTokens: 500, observedOutputTokens: 0, observedUsdMicros: 0n, outcome: 'COUNTED' },
+          { attemptId: 'dddddddd-dddd-4ddd-8ddd-ddddddddddd4', phase: 'GENERATE', dispatchState: 'SETTLED', settledAt: new Date(),
+            reservedInputTokens: 500, observedInputTokens: 500, reservedOutputTokens: 1_000, observedOutputTokens: 90,
+            observedUsdMicros: 1n, outcome: 'SETTLED' },
+        ],
+      },
+    ] as any);
+    const dialogueSummary = await fixture.worker.readQualificationCaseSummary();
+    expect(dialogueSummary).toMatchObject({ settlement: 'SETTLED', draftCancelled: true, caseOutcome: 'SUCCESS' });
+  });
 });

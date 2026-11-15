@@ -114,9 +114,11 @@ export class AiDecisionProvider {
       if (view.status === 'UNKNOWN' || view.status === 'RUNNING' || view.status === 'PENDING') {
         throw new OperatorProviderError('PROVIDER_TIMEOUT', undefined, undefined, undefined, undefined, notDispatched);
       }
-      const code = view.reason === 'QUOTA_EXCEEDED' ? 'LOCAL_QUOTA_DENIED'
-        : view.reason === 'CONSENT_STALE' ? 'POLICY_MISMATCH'
-          : 'UNAVAILABLE';
+      if (view.reason === 'POLICY_DENIED' || view.reason === 'CONSENT_STALE') {
+        const generateNotDispatched = (view.reason === 'POLICY_DENIED' && projection?.generateDispatchState === 'NOT_SENT') || notDispatched;
+        throw new OperatorProviderError('POLICY_MISMATCH', view.usage, undefined, undefined, undefined, generateNotDispatched);
+      }
+      const code = view.reason === 'QUOTA_EXCEEDED' ? 'LOCAL_QUOTA_DENIED' : 'UNAVAILABLE';
       throw new OperatorProviderError(notDispatched && ['QUOTA_EXCEEDED', 'UNAVAILABLE'].includes(String(view.reason))
         ? 'CAPACITY_UNAVAILABLE' : code, view.usage, undefined, undefined, undefined, notDispatched);
     }

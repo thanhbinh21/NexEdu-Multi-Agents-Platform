@@ -93,4 +93,68 @@ describe('QualificationCallBudget', () => {
     expect(() => budget.reserve(request('decision-1'), 'COUNT_TOKENS')).toThrow('QUALIFICATION_CALL_LIMIT');
     expect(budget.physicalCalls).toBe(0);
   });
+
+  it('enforces WP-R4 phase caps (36 COUNT_TOKENS, 36 GENERATE, 72 physical), per-decision 5k/1k, no-retry, expiry, COUNT_TOKENS isolation, and cross-manifest continuity', () => {
+    const now = 1_700_000_000_000;
+    const budget = new QualificationCallBudget({
+      maxPhysicalCalls: 72,
+      maxCountTokensCalls: 36,
+      maxGenerateCalls: 36,
+      maxOperatorCalls: 2,
+      maxOperatorTools: 8,
+      maxCompanionGenerationsPerTurn: 1,
+      maxDecisionInputTokens: 5_000,
+      maxDecisionOutputTokens: 1_000,
+      maxInputTokens: 180_000,
+      maxOutputTokens: 36_000,
+      maxUsdMicros: 1_000_000,
+      noRetry: true,
+      expiresAtMs: now + 45 * 60_000,
+    }, true);
+
+    // Per-decision 5k input and 1k output caps fail closed before GENERATE dispatch.
+    budget.reserve(request('over-in'), 'COUNT_TOKENS', { inputTokens: 0, outputTokens: 0, usdMicros: 0 }, now);
+    budget.settle(request('over-in'), 'COUNT_TOKENS', { inputTokens: 0, outputTokens: 0, usdMicros: 0 });
+    expect(() => budget.reserve(request('over-in'), 'GENERATE', { inputTokens: 5_001, outputTokens: 500, usdMicros: 0 }, now))
+      .toThrow('QUALIFICATION_CALL_LIMIT');
+    expect(() => budget.reserve(request('over-out'), 'GENERATE', { inputTokens: 500, outputTokens: 1_001, usdMicros: 0 }, now))
+      .toThrow('QUALIFICATION_CALL_LIMIT');
+
+    // COUNT_TOKENS counts toward physicalCalls & usdMicros without adding into GENERATE inputTokens.
+    budget.reserve(request('d-1'), 'COUNT_TOKENS', { inputTokens: 0, outputTokens: 0, usdMicros: 10 }, now);
+    budget.settle(request('d-1'), 'COUNT_TOKENS', { inputTokens: 0, outputTokens: 0, usdMicros: 10 });
+    expect((budget as any).countTokensCalls).toBe(2);
+    expect((budget as any).usage.inputTokens).toBe(0);
+    expect((budget as any).usage.usdMicros).toBe(10);
+
+    budget.reserve(request('d-1'), 'GENERATE', { inputTokens: 4_000, outputTokens: 1_000, usdMicros: 5 }, now);
+    budget.settle(request('d-1'), 'GENERATE', { inputTokens: 3_200, outputTokens: 400, usdMicros: 5 });
+    expect((budget as any).generateCalls).toBe(1);
+    expect(budget.physicalCalls).toBe(3);
+    expect((budget as any).usage).toMatchObject({ inputTokens: 3_200, outputTokens: 400, usdMicros: 15 });
+
+    // Cross-manifest sequential continuity carries usage, phase counts, expiry, and seen request IDs.
+    const carried = new QualificationCallBudget({
+      maxPhysicalCalls: 72, maxCountTokensCalls: 36, maxGenerateCalls: 36,
+      maxOperatorCalls: 2, maxOperatorTools: 8, maxCompanionGenerationsPerTurn: 1,
+      maxDecisionInputTokens: 5_000, maxDecisionOutputTokens: 1_000,
+      maxInputTokens: 180_000, maxOutputTokens: 36_000, maxUsdMicros: 1_000_000,
+      noRetry: true, expiresAtMs: now + 45 * 60_000,
+    }, true, (budget as any).snapshot());
+
+    expect(carried.physicalCalls).toBe(3);
+    expect((carried as any).countTokensCalls).toBe(2);
+    expect((carried as any).generateCalls).toBe(1);
+    expect(() => carried.reserve(request('d-1'), 'COUNT_TOKENS', undefined, now)).toThrow('QUALIFICATION_CALL_LIMIT');
+    expect(() => carried.reserve(request('d-2'), 'COUNT_TOKENS', undefined, now + 45 * 60_000)).toThrow('QUALIFICATION_CALL_LIMIT');
+
+    // Separate COUNT_TOKENS ceiling (36) stops before GENERATE when reached.
+    for (let index = 0; index < 34; index++) {
+      const id = `ct-${index}`;
+      carried.reserve(request(id, 'operator-decision', `task-${index}`), 'COUNT_TOKENS', { inputTokens: 0, outputTokens: 0, usdMicros: 0 }, now);
+      carried.settle(request(id, 'operator-decision', `task-${index}`), 'COUNT_TOKENS', { inputTokens: 0, outputTokens: 0, usdMicros: 0 });
+    }
+    expect((carried as any).countTokensCalls).toBe(36);
+    expect(() => carried.reserve(request('ct-34', 'operator-decision', 'task-34'), 'COUNT_TOKENS', undefined, now)).toThrow('QUALIFICATION_CALL_LIMIT');
+  });
 });

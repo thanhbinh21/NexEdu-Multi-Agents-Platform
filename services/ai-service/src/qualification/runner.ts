@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdtemp, readFile, rmdir, unlink } from 'node:fs/promises';
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -18,7 +18,7 @@ import { AiDecisionProvider, deriveOperatorCapabilityRequestId } from '../learni
 import { AiCompanionProvider, deriveCompanionCapabilityRequestId } from '../learning-companion/providers/ai-companion.provider.js';
 import { CompanionGrounding } from '../learning-companion/companion-grounding.js';
 import { projectOperatorProviderDeclarations } from '../agent-core/tools/capability-definitions.js';
-import { maskOperatorGoal, OperatorTaskService, type TaskActor } from '../learning-operator/operator-task.service.js';
+import { maskOperatorGoal, OperatorTaskService, projectOperatorCheckpointSkills, type TaskActor } from '../learning-operator/operator-task.service.js';
 import { OperatorRunnerService } from '../learning-operator/operator-runner.service.js';
 import { CompanionService } from '../learning-companion/companion.service.js';
 import { AI_POLICY } from '../agent-core/policies/ai-policy.js';
@@ -30,10 +30,14 @@ import { assertQualificationAiDatabaseIdentity, assertQualificationAiRuntimeTarg
   qualificationCaseExitCode, requireQualificationCorpusApprovalBinding, runQualificationChildProcess,
   runQualificationCorpus } from './corpus.js';
 import type { QualificationCaseSummary } from './corpus.js';
+import { parseWpR4StudySchedule, requireWpR4ApprovalBinding, resolveWpR4AccessToken, runWpR4QualificationStudy, wpR4MinutePacingWaitMs } from './wp-r4-study.js';
 import type { DevelopmentTarget } from '../../../../scripts/lib/development-targets.mjs';
 
 type SafePrepared = { status: 'PREPARED'; dispatchCertainty: 'NOT_SENT'; model: string; profileVersion: string;
-  requestBytes: { countTokens: number; generation: number } };
+  requestBytes: { countTokens: number; generation: number };
+  requestHashes?: { countTokens: string; generation: string };
+  qualificationArm?: 'B0' | 'P' | 'Q' | 'PQ';
+  systemPromptHash?: string };
 type LaneResult = SafePrepared | { status: 'ADMISSION_REQUIRED' | 'PREPARATION_PENDING' | 'DENIED'; code: string };
 
 function safeResult(value: unknown): LaneResult {
@@ -42,10 +46,23 @@ function safeResult(value: unknown): LaneResult {
   if (row.status === 'PREPARED' && row.dispatchCertainty === 'NOT_SENT' && typeof row.model === 'string'
     && typeof row.profileVersion === 'string' && typeof row.requestBytes === 'object' && row.requestBytes !== null) {
     const bytes = row.requestBytes as Record<string, unknown>;
-    if (Number.isSafeInteger(bytes.countTokens) && Number.isSafeInteger(bytes.generation)) return {
-      status: 'PREPARED', dispatchCertainty: 'NOT_SENT', model: row.model, profileVersion: row.profileVersion,
-      requestBytes: { countTokens: bytes.countTokens as number, generation: bytes.generation as number },
-    };
+    if (Number.isSafeInteger(bytes.countTokens) && Number.isSafeInteger(bytes.generation)) {
+      const hashes = typeof row.requestHashes === 'object' && row.requestHashes !== null
+        ? row.requestHashes as Record<string, unknown> : undefined;
+      const requestHashes = hashes && typeof hashes.countTokens === 'string' && typeof hashes.generation === 'string'
+        ? { countTokens: hashes.countTokens, generation: hashes.generation } : undefined;
+      const qualificationArm = typeof row.qualificationArm === 'string'
+        && ['B0', 'P', 'Q', 'PQ'].includes(row.qualificationArm)
+        ? row.qualificationArm as SafePrepared['qualificationArm'] : undefined;
+      const systemPromptHash = typeof row.systemPromptHash === 'string' ? row.systemPromptHash : undefined;
+      return {
+        status: 'PREPARED', dispatchCertainty: 'NOT_SENT', model: row.model, profileVersion: row.profileVersion,
+        requestBytes: { countTokens: bytes.countTokens as number, generation: bytes.generation as number },
+        ...(requestHashes ? { requestHashes } : {}),
+        ...(qualificationArm ? { qualificationArm } : {}),
+        ...(systemPromptHash ? { systemPromptHash } : {}),
+      };
+    }
   }
   const code = typeof row.code === 'string' && /^[A-Z_]{2,50}$/u.test(row.code) ? row.code : 'PREPARATION_UNAVAILABLE';
   return { status: code === 'ADMISSION_REQUIRED' ? 'ADMISSION_REQUIRED' : 'DENIED', code };
@@ -67,8 +84,14 @@ async function prepareOperator(app: Awaited<ReturnType<typeof NestFactory.create
     ? task.controls as Record<string, unknown> : {};
   const ownerControlEpoch = Number.isSafeInteger(controls.ownerControlEpoch) ? controls.ownerControlEpoch as number : 1;
   const traceId = typeof controls.traceId === 'string' && controls.traceId.length > 0 ? controls.traceId : manifest.runId;
-  const checkpoint = stored ?? { context: { actorId: task.ownerId, taskId: task.id, traceId, ownerControlEpoch,
+  const rawCheckpoint = stored ?? { context: { actorId: task.ownerId, taskId: task.id, traceId, ownerControlEpoch,
     nextProposalRevision: 1, observedRefs: [], observedSkills: {}, observedItems: [], readSkills: [], candidates: {} }, observations: [] };
+  const rawSkills = !Array.isArray(rawCheckpoint.skills)
+    ? projectOperatorCheckpointSkills(rawCheckpoint as { context?: Record<string, unknown>; observations?: unknown[] })
+    : undefined;
+  const checkpoint = manifest.qualificationArm === 'B0' || manifest.qualificationArm === 'Q'
+    ? (({ skills: _omitted, ...rest }) => rest)(rawCheckpoint)
+    : rawSkills?.length ? { ...rawCheckpoint, skills: rawSkills } : rawCheckpoint;
   const context = checkpoint.context && typeof checkpoint.context === 'object' && !Array.isArray(checkpoint.context)
     ? checkpoint.context as Record<string, unknown> : {};
   const decisionCount = await prisma.learningOperatorUsageAttempt.count({ where: { taskId: task.id } });
@@ -287,6 +310,13 @@ async function runLiveStages(app: QualificationApp, manifest: ReturnType<typeof 
           const outcome = await liveJob(app, manifest, 'operator', bound, controller.signal);
           if (outcome.resourceId !== taskId) throw new TypeError('QUALIFICATION_RESOURCE_SCOPE_DENIED');
         }, emit, controller.signal);
+        if (manifest.wpR4Study && !view.proposal && (view.status === 'PARTIAL' || view.status === 'WAITING_INPUT')) {
+          emit({ mode: 'LIVE', runId: manifest.runId,
+            event: view.status === 'WAITING_INPUT' ? 'OPERATOR_UNEXPECTED_CLARIFICATION' : 'OPERATOR_PARTIAL',
+            taskId, counters: view.counters,
+            physicalCalls: app.get(QUALIFICATION_CALL_BUDGET, { strict: false }).physicalCalls });
+          return { status: 'EXECUTED' as const, taskStatus: view.status, resourceId: taskId };
+        }
         emit({ mode: 'LIVE', runId: manifest.runId, event: 'OPERATOR_PROPOSAL', taskId, counters: view.counters,
           operationId: view.proposal!.operationId, physicalCalls: app.get(QUALIFICATION_CALL_BUDGET, { strict: false }).physicalCalls });
         bound.operationId = view.proposal!.operationId;
@@ -309,6 +339,22 @@ async function runLiveStages(app: QualificationApp, manifest: ReturnType<typeof 
       if (stage === 'operator:cancel') {
         if (!manifest.draftCancel || !bound.taskId) throw new TypeError('QUALIFICATION_DRAFT_CANCEL_NOT_BOUND');
         const before = await admit.readTask(bound.taskId, controller.signal);
+        if (manifest.wpR4Study && before.status === 'PARTIAL' && !before.proposal) {
+          emit({ mode: 'LIVE', runId: manifest.runId, event: 'OPERATOR_DRAFT_CANCEL_SKIPPED', taskId: bound.taskId,
+            taskStatus: before.status, physicalCalls: app.get(QUALIFICATION_CALL_BUDGET, { strict: false }).physicalCalls });
+          return { status: 'EXECUTED' as const, resourceId: bound.taskId, taskStatus: before.status };
+        }
+        if (manifest.wpR4Study && before.status === 'WAITING_INPUT' && !before.proposal) {
+          await admit.cancel(bound.taskId, before.revision, controller.signal);
+          const after = await admit.readTask(bound.taskId, controller.signal);
+          if (after.status !== 'CANCELLED' || after.revision <= before.revision
+            || after.counters.decisions !== before.counters.decisions || after.counters.tools !== before.counters.tools) {
+            throw new TypeError('QUALIFICATION_CLARIFICATION_CANCEL_NOT_VERIFIED');
+          }
+          emit({ mode: 'LIVE', runId: manifest.runId, event: 'OPERATOR_CLARIFICATION_CANCELLED', taskId: bound.taskId,
+            revision: after.revision, physicalCalls: app.get(QUALIFICATION_CALL_BUDGET, { strict: false }).physicalCalls });
+          return { status: 'EXECUTED' as const, resourceId: bound.taskId, taskStatus: after.status };
+        }
         if (before.status !== 'WAITING_CONFIRMATION' || before.proposal?.operationStatus !== 'DRAFT'
           || !before.proposal.operationId) throw new TypeError('QUALIFICATION_DRAFT_CANCEL_REQUIRES_DRAFT');
         await admit.cancel(bound.taskId, before.revision, controller.signal);
@@ -489,10 +535,17 @@ async function runCorpusChild(manifest: ReturnType<typeof parseQualificationMani
   }
 }
 
-async function runCorpusSupervisor(corpusPath: string, baseEnvironment: NodeJS.ProcessEnv): Promise<void> {
-  if (process.argv.slice(2).length !== 2 || !corpusPath.trim()) throw new TypeError('INVALID_AI_QUALIFICATION_CORPUS_COMMAND');
-  const corpus = parseQualificationCorpus(await readFile(corpusPath, 'utf8'));
-  requireQualificationCorpusApprovalBinding();
+async function withQualificationSupervisorContext<T>(
+  baseEnvironment: NodeJS.ProcessEnv,
+  run: (ctx: {
+    childRunner: string;
+    learningTarget: DevelopmentTarget;
+    aiEnvironment: NodeJS.ProcessEnv;
+    signal: AbortSignal;
+  }) => Promise<T>,
+  verifyApproval: () => void = requireQualificationCorpusApprovalBinding,
+): Promise<T> {
+  verifyApproval();
   const childRunner = process.argv[1];
   if (!childRunner) throw new TypeError('QUALIFICATION_RUNNER_PATH_REQUIRED');
   const { resolveDevelopmentTarget, targetEnvironment, verifyDevelopmentTarget } = await import('../../../../scripts/lib/development-targets.mjs');
@@ -517,10 +570,8 @@ async function runCorpusSupervisor(corpusPath: string, baseEnvironment: NodeJS.P
     catch { abort(); }
   }, 500);
   pulse.unref();
-  let result: Awaited<ReturnType<typeof runQualificationCorpus>>;
   try {
-    result = await runQualificationCorpus(corpus, (manifest, signal) => runCorpusChild(
-      manifest, childRunner, learningTarget, baseEnvironment, aiEnvironment, signal), controller.signal);
+    return await run({ childRunner, learningTarget, aiEnvironment, signal: controller.signal });
   } finally {
     clearInterval(pulse);
     process.off('SIGINT', abort);
@@ -530,7 +581,68 @@ async function runCorpusSupervisor(corpusPath: string, baseEnvironment: NodeJS.P
     await unlink(heartbeatPath).catch(() => undefined);
     await rmdir(heartbeatDirectory).catch(() => undefined);
   }
+}
+
+async function runCorpusSupervisor(corpusPath: string, baseEnvironment: NodeJS.ProcessEnv): Promise<void> {
+  if (process.argv.slice(2).length !== 2 || !corpusPath.trim()) throw new TypeError('INVALID_AI_QUALIFICATION_CORPUS_COMMAND');
+  const corpus = parseQualificationCorpus(await readFile(corpusPath, 'utf8'));
+  const result = await withQualificationSupervisorContext(baseEnvironment, ({ childRunner, learningTarget, aiEnvironment, signal }) =>
+    runQualificationCorpus(corpus, (manifest, childSignal) => runCorpusChild(
+      manifest, childRunner, learningTarget, baseEnvironment, aiEnvironment, childSignal), signal));
   process.stdout.write(`${JSON.stringify({ event: 'CORPUS_SUMMARY', ...result })}\n`);
+  if (result.status === 'STOPPED') process.exitCode = 1;
+}
+
+function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve(); }, ms);
+    const onAbort = () => { clearTimeout(timer); reject(signal?.reason ?? new Error('Aborted')); };
+    if (signal?.aborted) { clearTimeout(timer); reject(signal.reason ?? new Error('Aborted')); return; }
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+async function runWpR4Supervisor(schedulePath: string, baseEnvironment: NodeJS.ProcessEnv): Promise<void> {
+  if (process.argv.slice(2).length !== 2 || !schedulePath.trim()) throw new TypeError('INVALID_AI_QUALIFICATION_CORPUS_COMMAND');
+  const schedule = parseWpR4StudySchedule(await readFile(schedulePath, 'utf8'));
+  let minuteWindow: number | undefined;
+  let callsInMinute = 0;
+  const result = await withQualificationSupervisorContext(baseEnvironment, ({ childRunner, learningTarget, aiEnvironment, signal }) =>
+    runWpR4QualificationStudy(schedule, async (cell, budgetSnapshot, cellSignal) => {
+      const waitMs = wpR4MinutePacingWaitMs({
+        minuteWindow,
+        callsInMinute,
+        expectedNextCalls: cell.caseSpec.maxDecisions * 2,
+        nowMs: Date.now(),
+        windowDeadlineMs: budgetSnapshot.windowDeadlineMs ?? Date.parse(schedule.expiresAt),
+      });
+      if (waitMs === null) return { exitCode: null, preLaunchStopReason: 'AUTHORIZATION_EXPIRED' };
+      const effectiveSignal = cellSignal ?? signal;
+      if (waitMs > 0) {
+        try { await sleepAbortable(waitMs, effectiveSignal); }
+        catch { return { exitCode: null, preLaunchStopReason: signal.aborted ? 'PARENT_ABORTED' : 'AUTHORIZATION_EXPIRED' }; }
+      }
+      if (effectiveSignal.aborted) {
+        return { exitCode: null, preLaunchStopReason: signal.aborted ? 'PARENT_ABORTED' : 'AUTHORIZATION_EXPIRED' };
+      }
+      const resolvedAccessToken = resolveWpR4AccessToken(baseEnvironment, filePath => readFileSync(filePath, 'utf8'));
+      const cellAiEnv: NodeJS.ProcessEnv = {
+        ...aiEnvironment,
+        ...(resolvedAccessToken !== undefined ? { NEXEDU_AI_QUALIFICATION_ACCESS_TOKEN: resolvedAccessToken } : {}),
+        NEXEDU_AI_QUALIFICATION_BUDGET_SNAPSHOT_JSON: JSON.stringify(budgetSnapshot),
+      };
+      delete cellAiEnv.NEXEDU_AI_QUALIFICATION_ACCESS_TOKEN_FILE;
+      const outcome = await runCorpusChild(cell.manifest, childRunner, learningTarget, baseEnvironment, cellAiEnv, effectiveSignal) as Awaited<
+        ReturnType<Parameters<typeof runWpR4QualificationStudy>[1]>
+      >;
+      const settledMinute = Math.floor(Date.now() / 60_000);
+      const cellCalls = outcome.summary?.physicalCalls ?? (cell.caseSpec.maxDecisions * 2);
+      callsInMinute = minuteWindow === settledMinute ? callsInMinute + cellCalls : cellCalls;
+      minuteWindow = settledMinute;
+      return outcome;
+    }, () => Date.now(), signal), () => { requireWpR4ApprovalBinding(schedule, baseEnvironment.NEXEDU_WP_R4_APPROVAL_RECORD_JSON); });
+  process.stdout.write(`${JSON.stringify({ event: 'WP_R4_STUDY_SUMMARY', ...result })}\n`);
   if (result.status === 'STOPPED') process.exitCode = 1;
 }
 
@@ -541,6 +653,11 @@ async function main(): Promise<void> {
   if (args[0] === '--corpus') {
     if (args.length !== 2) throw new TypeError('INVALID_AI_QUALIFICATION_CORPUS_COMMAND');
     await runCorpusSupervisor(args[1], baseEnvironment);
+    return;
+  }
+  if (args[0] === '--wp-r4') {
+    if (args.length !== 2) throw new TypeError('INVALID_AI_QUALIFICATION_CORPUS_COMMAND');
+    await runWpR4Supervisor(args[1], baseEnvironment);
     return;
   }
   const manifest = parseQualificationManifest(process.env.NEXEDU_AI_QUALIFICATION_MANIFEST_JSON ?? '');
@@ -598,7 +715,7 @@ async function main(): Promise<void> {
   }
   if (caseSummary) {
     process.stdout.write(`${JSON.stringify({ event: 'CASE_SUMMARY', ...caseSummary })}\n`);
-    if (qualificationCaseExitCode(liveStageResult, caseSummary) !== 0) process.exitCode = 1;
+    if (qualificationCaseExitCode(liveStageResult, caseSummary, Boolean(manifest.wpR4Study)) !== 0) process.exitCode = 1;
   }
 }
 

@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import { describe, expect, it, vi } from 'vitest';
 import { runQualificationStageProtocol } from '../../src/qualification/stage-protocol.js';
 
@@ -106,5 +107,21 @@ describe('qualification stage protocol', () => {
     expect(run).not.toHaveBeenCalled();
     await expect(runQualificationStageProtocol(lines(['conversation'], []), run, emit, 'incomplete')).resolves.toBe(1);
     expect(run).toHaveBeenCalledOnce();
+  });
+
+  it('releases the fd:3 parent-pipe ReadStream on cleanup so the child event loop exits cleanly', async () => {
+    const helperUrl = new URL('../../src/qualification/stage-protocol.ts', import.meta.url).href;
+    const script = `import { onQualificationParentDisconnect } from ${JSON.stringify(helperUrl)};
+      const cleanup = onQualificationParentDisconnect(() => {});
+      setTimeout(() => cleanup(), 100);`;
+    const child = spawn(process.execPath, ['-e', script], {
+      stdio: ['pipe', 'pipe', 'ignore', 'pipe'],
+      env: { ...process.env, NEXEDU_AI_QUALIFICATION_PARENT_PIPE: '3' },
+    });
+    const exited = await new Promise<number | null>(resolve => {
+      const timer = setTimeout(() => { child.kill('SIGKILL'); resolve(null); }, 2_000);
+      child.once('close', code => { clearTimeout(timer); resolve(code); });
+    });
+    expect(exited).toBe(0);
   });
 });

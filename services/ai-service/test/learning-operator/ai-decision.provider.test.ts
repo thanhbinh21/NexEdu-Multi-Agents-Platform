@@ -238,4 +238,31 @@ describe('AiDecisionProvider capability request', () => {
 
     await expect(provider.decide(decisionInput(profile))).rejects.toMatchObject({ code: 'CAPACITY_UNAVAILABLE', notDispatched: true });
   });
+
+  it('classifies POLICY_DENIED after settled COUNT_TOKENS (GENERATE NOT_SENT) as POLICY_MISMATCH with notDispatched: true', async () => {
+    const profile = operatorProfile();
+    const provider = new AiDecisionProvider({
+      getCapabilityProfile: async () => profile,
+      submitCapability: async () => ({
+        status: 'FAILED',
+        reason: 'POLICY_DENIED',
+        harness: {
+          version: 1, runId: 'd8a24623-eca3-8ff1-b98c-d7d6012bc290', requestId: 'd8a24623-eca3-8ff1-b98c-d7d6012bc290',
+          phase: 'PROVIDER', state: 'FAILED', availability: 'UNAVAILABLE', dispatchCertainty: 'SENT', resultStatus: 'FAILED',
+        },
+      }),
+      getUsageProjection: async () => ({
+        attemptIds: ['ct-1', 'gen-1'],
+        reservedUsdMicros: '0',
+        actualUsdMicros: '0',
+        dispatchCertainty: 'SENT' as const,
+        generateDispatchState: 'NOT_SENT' as const,
+      }),
+    } as any);
+
+    await expect(provider.decide(decisionInput(profile))).rejects.toMatchObject({
+      code: 'POLICY_MISMATCH',
+      notDispatched: true,
+    });
+  });
 });

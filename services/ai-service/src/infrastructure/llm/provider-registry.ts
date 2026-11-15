@@ -8,8 +8,8 @@ import {
 } from '@lms/types';
 import { buildGeminiCountTokensBody, isValidProviderJsonSchema, serviceBodyHash, type DraftTextProviderRequest, type ProviderJsonSchema } from '@lms/nestjs-common';
 import { AI_POLICY, loadAiPolicy, resolveAgentRouting, type AgentRoutingCandidateRequest, type ProviderProfile } from '../../agent-core/policies/ai-policy.js';
-import { compactOperatorCheckpoint, normalizeOptionalFields, OPERATOR_SYSTEM_PROMPT,
-  parseGeminiFunctionCallEnvelope } from '../../agent-core/tools/operator-provider-protocol.js';
+import { compactOperatorCheckpoint, normalizeOptionalFields, OPERATOR_SYSTEM_PROMPT, operatorSystemPromptForArm,
+  parseGeminiFunctionCallEnvelope, type QualificationArm } from '../../agent-core/tools/operator-provider-protocol.js';
 import { normalizeCompanionReadProviderAnswer, parseOperatorProviderCall,
   projectCompanionReadProviderDeclarations, projectOperatorProviderDeclarations, unflattenCompanionReadProviderCalls } from '../../agent-core/tools/capability-definitions.js';
 
@@ -193,9 +193,16 @@ export class AiProviderRegistry {
     return this.getCapabilityCandidates(capability, authorityActive)[0]!;
   }
 
-  prepare(request: AiCapabilityRequest, profile: ProviderProfile): PreparedProviderRequest {
-    const maxOutputTokens = Math.min(request.options.maxOutputTokens, profile.maxOutputTokens);
-    if (!Number.isSafeInteger(maxOutputTokens) || maxOutputTokens < 1 || !profile.model) throw new AiProviderInputError('POLICY_DENIED');
+  prepare(request: AiCapabilityRequest, profile: ProviderProfile,
+    qualificationOptions?: { qualificationArm?: QualificationArm; maxOutputTokens?: number }): PreparedProviderRequest {
+    const maxOutputTokens = Math.min(request.options.maxOutputTokens, profile.maxOutputTokens,
+      qualificationOptions?.maxOutputTokens ?? Number.MAX_SAFE_INTEGER);
+    if (!Number.isSafeInteger(maxOutputTokens) || maxOutputTokens < 1 || !profile.model
+      || qualificationOptions?.maxOutputTokens !== undefined
+        && (!Number.isSafeInteger(qualificationOptions.maxOutputTokens) || qualificationOptions.maxOutputTokens < 1
+          || maxOutputTokens > qualificationOptions.maxOutputTokens)) {
+      throw new AiProviderInputError('POLICY_DENIED');
+    }
     if (request.purpose === 'creator-metadata' || request.purpose === 'creator-metadata-titles' || request.purpose === 'career-intelligence') {
       if (request.inputSchema !== 'gemini.text.v1') throw new AiProviderInputError();
       const input = textInputSchema.safeParse(request.input);
@@ -233,9 +240,10 @@ export class AiProviderRegistry {
       }
       const prompt = { reviewedGoal: input.data.reviewedGoal, checkpoint: compactOperatorCheckpoint(input.data.checkpoint) };
       const declarations = projectOperatorProviderDeclarations(input.data.toolSchemas.map(({ name }) => name));
+      const basePrompt = operatorSystemPromptForArm(qualificationOptions?.qualificationArm);
       const systemPrompt = hasOwnedRead
-        ? `${OPERATOR_SYSTEM_PROMPT} For an admitted My Roadmap edit, use only a listed prepare_* operation and exact placement IDs from the current owner read. The target plan and revision are fixed by that read. If the owner read is incomplete, never treat its placement list as complete: do not remove or reorder placements; tell the learner to open My Roadmaps and choose exact items in the edit form. A title rename may use the exact fixed target without placement IDs. If a requested name matches multiple placements, ask the learner which exact placement to change; never choose the first match. Whole-roadmap deletion, archive, or arbitrary content changes are outside scope. Preparing a tool only creates a preview; the learner must review and confirm it.`
-        : OPERATOR_SYSTEM_PROMPT;
+        ? `${basePrompt} For an admitted My Roadmap edit, use only a listed prepare_* operation and exact placement IDs from the current owner read. The target plan and revision are fixed by that read. If the owner read is incomplete, never treat its placement list as complete: do not remove or reorder placements; tell the learner to open My Roadmaps and choose exact items in the edit form. A title rename may use the exact fixed target without placement IDs. If a requested name matches multiple placements, ask the learner which exact placement to change; never choose the first match. Whole-roadmap deletion, archive, or arbitrary content changes are outside scope. Preparing a tool only creates a preview; the learner must review and confirm it.`
+        : basePrompt;
       const bodies = functionPayload(systemPrompt, prompt, declarations, declarations.map(({ name }) => name), profile, maxOutputTokens);
       if (Math.max(Buffer.byteLength(bodies.countTokensBody), Buffer.byteLength(bodies.generationBody)) > profile.maxPromptBytes) throw new AiProviderInputError();
       return { kind: 'OPERATOR', ...bodies, maxOutputTokens };

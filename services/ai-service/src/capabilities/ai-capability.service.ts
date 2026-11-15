@@ -15,6 +15,7 @@ import { geminiQuotaPoolKey, geminiQuotaWindow, GeminiQuotaStoreUnavailableError
   type GeminiQuotaCapacityResult, type GeminiQuotaRecovery } from '../infrastructure/llm/gemini-quota.store.js';
 import { GeminiProviderError, GeminiProviderTransport, type GeminiErrorCategory } from '../infrastructure/llm/gemini-transport.js';
 import { QualificationCallBudget, QualificationCallLimitError, QUALIFICATION_CALL_BUDGET } from './qualification-call-budget.js';
+import { operatorSystemPromptForArm, type QualificationArm } from '../agent-core/tools/operator-provider-protocol.js';
 import { AI_QUALIFICATION_RUNTIME, type AiQualificationRuntimeConfig } from '../qualification/qualification-runtime.js';
 
 const RESULT_TTL_MS = 60 * 60_000;
@@ -44,7 +45,8 @@ export class AiCapabilityError extends Error {
 export type AiProviderFailureDiagnostic = { phase: 'COUNT_TOKENS' | 'GENERATE'; category: GeminiErrorCategory; providerStatus?: number };
 export type AiCapabilityPreparation =
   | { status: 'PREPARED'; dispatchCertainty: 'NOT_SENT'; requestId: string; purpose: AiCapability; resource: AiCapabilityRequest['resource'];
-      profileVersion: string; model: string; requestBytes: { countTokens: number; generation: number } }
+      profileVersion: string; model: string; requestBytes: { countTokens: number; generation: number };
+      requestHashes?: { countTokens: string; generation: string }; qualificationArm?: QualificationArm; systemPromptHash?: string }
   | { status: 'REJECTED'; code: 'REQUEST_EXISTS' }
   | { status: 'NOT_SENT'; dispatchCertainty?: 'NOT_SENT'; code: AiCapabilityError['code'] };
 export type AiUsageProjection = { attemptIds: string[]; reservedUsdMicros: string; actualUsdMicros: string;
@@ -433,10 +435,17 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       const prepared = await this.prepareCapabilityPipeline(callerService, rawRequest, scopes, false, scope);
       if (prepared.prior) return { status: 'REJECTED', code: 'REQUEST_EXISTS' };
       if (!prepared.providerRequest || !prepared.profile?.model) return { status: 'NOT_SENT', dispatchCertainty: 'NOT_SENT', code: 'UNAVAILABLE' };
+      const arm = this.qualificationRuntime?.manifest.qualificationArm;
       return { status: 'PREPARED', dispatchCertainty: 'NOT_SENT', requestId: prepared.request.requestId, purpose: prepared.request.purpose,
         resource: prepared.request.resource, profileVersion: prepared.profile.profileVersion, model: prepared.profile.model,
         requestBytes: { countTokens: Buffer.byteLength(prepared.providerRequest.countTokensBody, 'utf8'),
-          generation: Buffer.byteLength(prepared.providerRequest.generationBody, 'utf8') } };
+          generation: Buffer.byteLength(prepared.providerRequest.generationBody, 'utf8') },
+        requestHashes: {
+          countTokens: createHash('sha256').update(prepared.providerRequest.countTokensBody, 'utf8').digest('hex'),
+          generation: createHash('sha256').update(prepared.providerRequest.generationBody, 'utf8').digest('hex'),
+        },
+        ...(arm !== undefined ? { qualificationArm: arm,
+          systemPromptHash: createHash('sha256').update(operatorSystemPromptForArm(arm), 'utf8').digest('hex') } : {}) };
     } catch (error) {
       return { status: 'NOT_SENT', dispatchCertainty: 'NOT_SENT', code: error instanceof AiCapabilityError ? error.code : 'UNAVAILABLE' };
     }
@@ -558,7 +567,19 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       profileVersion: profile.profileVersion, keyHash: createHash('sha256').update(profile.apiKey ?? '').digest('hex') });
     const inDialogue = (profile: ProviderProfile) => !pinDialogue || !this.qualificationOperatorProfile
       || profileIdentity(profile) === this.qualificationOperatorProfile;
-    let candidates = this.registry.getCapabilityCandidates(request.purpose, true, routing).filter(inDialogue);
+    const wpR4Manifest = this.qualificationRuntime?.manifest;
+    const filterWpR4Pinned = (pool: ProviderProfile[]): ProviderProfile[] => {
+      const dialoguePool = pool.filter(inDialogue);
+      if (!(wpR4Manifest?.wpR4Study && wpR4Manifest.pinnedRoute) || dialoguePool.length === 0) return dialoguePool;
+      const pinned = wpR4Manifest.pinnedRoute;
+      const matched = dialoguePool.filter(candidate =>
+        candidate.model === pinned.model
+        && candidate.projectId === pinned.projectId
+        && candidate.profileVersion === pinned.profileVersion);
+      if (matched.length === 0) throw new AiCapabilityError('FORBIDDEN');
+      return matched;
+    };
+    let candidates = filterWpR4Pinned(this.registry.getCapabilityCandidates(request.purpose, true, routing));
     if (!routing && (request.purpose === 'companion-text' || request.purpose === 'operator-decision')
       && candidates.some(candidate => candidate.agentRoutingEnabled)) throw new AiCapabilityError('INVALID_INPUT');
     const initialProfile = candidates[0];
@@ -579,7 +600,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       catch { throw new AiCapabilityError('UNAVAILABLE'); }
     }
     if (routing) {
-      candidates = this.registry.getCapabilityCandidates(request.purpose, true, { ...routing, projectStartIndex: startIndex }).filter(inDialogue);
+      candidates = filterWpR4Pinned(this.registry.getCapabilityCandidates(request.purpose, true, { ...routing, projectStartIndex: startIndex }));
       startIndex = 0;
     }
     const resolution = await this.resolveCapabilityProfile(request.purpose, true, candidates, startIndex);
@@ -595,6 +616,28 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     }
     if (qualification && (profile.eligibilityState !== 'QUALIFICATION_ONLY' || profile.qualificationVersion !== qualification.version
       || profile.projectId !== qualification.projectId || profile.model !== qualification.model)) throw new AiCapabilityError('FORBIDDEN');
+    const wpR4DeadlineMs = wpR4Manifest?.wpR4Study ? Math.min(
+      wpR4Manifest.expiresAt !== undefined ? Date.parse(wpR4Manifest.expiresAt) : Number.MAX_SAFE_INTEGER,
+      this.qualificationBudget?.limits.expiresAtMs ?? Number.MAX_SAFE_INTEGER,
+    ) : undefined;
+    if (wpR4Manifest?.wpR4Study) {
+      if (wpR4DeadlineMs !== undefined && wpR4DeadlineMs !== Number.MAX_SAFE_INTEGER && this.now() >= wpR4DeadlineMs) {
+        throw new AiCapabilityError('FORBIDDEN');
+      }
+      const maxFreeInputMicros = BigInt(AI_POLICY.operator.budget.inputMicrosPerMillion);
+      const maxFreeOutputMicros = BigInt(AI_POLICY.operator.budget.outputMicrosPerMillion);
+      if (wpR4Manifest.freeTierOnly && (profile.freeTier !== true
+        || profile.pricing.requestMicros > 0n
+        || profile.pricing.inputMicrosPerMillion > maxFreeInputMicros
+        || profile.pricing.outputMicrosPerMillion > maxFreeOutputMicros)) {
+        throw new AiCapabilityError('FORBIDDEN');
+      }
+      if (wpR4Manifest.pinnedRoute && (profile.model !== wpR4Manifest.pinnedRoute.model
+        || profile.projectId !== wpR4Manifest.pinnedRoute.projectId
+        || profile.profileVersion !== wpR4Manifest.pinnedRoute.profileVersion)) {
+        throw new AiCapabilityError('FORBIDDEN');
+      }
+    }
     if (routing && (!profile.enabled || !profile.routingGroup || !profile.routingReason
       || profile.routingPolicyVersion !== routing.decision.policyVersion || profile.routingGroup !== routing.decision.group
       || !profile.quotaBucketId || !profile.qualificationVersion)) {
@@ -604,22 +647,33 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       throw new AiCapabilityError('CONSENT_STALE');
     }
     if (profile.enabled) {
-      try { prepared = this.registry.prepare(request, profile); }
+      const arm = this.qualificationRuntime?.manifest.qualificationArm;
+      const maxDecisionOutputTokens = this.qualificationRuntime?.manifest.maxDecisionOutputTokens
+        ?? this.qualificationBudget?.limits.maxDecisionOutputTokens;
+      const qualificationOptions = arm !== undefined || maxDecisionOutputTokens !== undefined
+        ? { ...(arm !== undefined ? { qualificationArm: arm } : {}),
+            ...(maxDecisionOutputTokens !== undefined ? { maxOutputTokens: maxDecisionOutputTokens } : {}) }
+        : undefined;
+      try { prepared = qualificationOptions ? this.registry.prepare(request, profile, qualificationOptions) : this.registry.prepare(request, profile); }
       catch (error) {
         if (error instanceof AiProviderInputError) throw new AiCapabilityError(error.code === 'POLICY_DENIED' ? 'FORBIDDEN' : 'INVALID_INPUT');
         throw new AiCapabilityError('INVALID_INPUT');
       }
     }
+    const effectiveQualExpiresAt = Math.min(
+      qualification ? Date.parse(qualification.expiresAt) : Number.MAX_SAFE_INTEGER,
+      wpR4DeadlineMs ?? Number.MAX_SAFE_INTEGER,
+    );
     if (prepared && !forDispatch) {
       const prepareDeadline = Math.min(Date.parse(request.deadlineAt), this.now() + profile.timeoutMs,
-        qualification ? Date.parse(qualification.expiresAt) : Number.MAX_SAFE_INTEGER) - PROVIDER_SETTLEMENT_RESERVE_MS;
+        effectiveQualExpiresAt) - PROVIDER_SETTLEMENT_RESERVE_MS;
       try {
         this.transport.assertReady?.(profile, prepared.countTokensBody, 'COUNT_TOKENS', prepareDeadline);
         this.transport.assertReady?.(profile, prepared.generationBody, 'GENERATE', prepareDeadline);
       } catch { throw new AiCapabilityError('UNAVAILABLE'); }
     }
     return { request, payloadHash, authority, profile, ...(prepared ? { providerRequest: prepared } : {}), actorHash,
-      qualificationExpiresAt: qualification?.expiresAt ? Date.parse(qualification.expiresAt) : undefined,
+      qualificationExpiresAt: effectiveQualExpiresAt !== Number.MAX_SAFE_INTEGER ? effectiveQualExpiresAt : undefined,
       skippedCandidates: resolution.candidates.filter(candidate => candidate.state !== 'AVAILABLE').slice(0, 4) };
   }
 
@@ -863,7 +917,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     authority: Authority, deadlineAt: number, signal?: AbortSignal): Promise<AiRequestView> {
     const providerDeadlineAt = deadlineAt - PROVIDER_SETTLEMENT_RESERVE_MS;
     if (providerDeadlineAt <= this.now()) return this.finishWithoutDispatch(row, 'FAILED', 'EXPIRED');
-    try { this.qualificationBudget?.reserve(request, 'COUNT_TOKENS'); }
+    try { this.qualificationBudget?.reserve(request, 'COUNT_TOKENS', undefined, this.now()); }
     catch (error) {
       if (error instanceof QualificationCallLimitError) return this.finishWithoutDispatch(row, 'FAILED', 'QUOTA_EXCEEDED');
       throw error;
@@ -894,7 +948,9 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
           countStartedAt = this.now();
         });
       countResponseReceived = true;
-      await this.updateAttempt(row, countAttempt, authority.generation, 'SETTLED', { outcome: 'COUNTED', observedInputTokens: countedTokens, settledAt: new Date(this.now()) }, true);
+      this.qualificationBudget?.settle(request, 'COUNT_TOKENS', { inputTokens: 0, outputTokens: 0, usdMicros: 0 });
+      await this.updateAttempt(row, countAttempt, authority.generation, 'SETTLED',
+        { outcome: 'COUNTED', observedInputTokens: countedTokens, observedUsdMicros: 0n, settledAt: new Date(this.now()) }, true);
     } catch (error) {
       const failedBeforeDispatch = !countDispatchStarted;
       if (failedBeforeDispatch) this.qualificationBudget?.release(request, 'COUNT_TOKENS');
@@ -914,13 +970,16 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       return this.finishWithoutDispatch(row, receivedProviderFailure ? 'FAILED' : 'UNKNOWN', errorReason(error));
     }
 
-    if (countedTokens > profile.maxInputTokens || countedTokens > (profile.limits?.tpm ?? 0)) {
+    const maxDecisionInputTokens = this.qualificationRuntime?.manifest.maxDecisionInputTokens
+      ?? this.qualificationBudget?.limits.maxDecisionInputTokens;
+    if (countedTokens > profile.maxInputTokens || countedTokens > (profile.limits?.tpm ?? 0)
+      || (maxDecisionInputTokens !== undefined && countedTokens > maxDecisionInputTokens)) {
       const generateAttempt = await this.createAttempt(row, profile, authority, 'GENERATE', new Date(providerDeadlineAt), { outcome: 'INPUT_TOKENS_EXCEEDED' });
       return this.finishWithoutDispatch(row, 'FAILED', 'POLICY_DENIED');
     }
     const reservedUsdMicros = reserveMicros(profile, countedTokens, prepared.maxOutputTokens);
     try { this.qualificationBudget?.reserve(request, 'GENERATE', { inputTokens: countedTokens,
-      outputTokens: prepared.maxOutputTokens, usdMicros: Number(reservedUsdMicros) }); }
+      outputTokens: prepared.maxOutputTokens, usdMicros: Number(reservedUsdMicros) }, this.now()); }
     catch (error) {
       if (error instanceof QualificationCallLimitError) return this.finishWithoutDispatch(row, 'FAILED', 'QUOTA_EXCEEDED');
       throw error;

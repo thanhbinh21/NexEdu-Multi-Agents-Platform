@@ -46,4 +46,45 @@ describe('bounded Operator dialogue (synthetic boundaries)', () => {
     expect(execute).toHaveBeenCalledTimes(2);
     expect(result.proposal?.operationId).toBe('new-operation');
   });
+
+  it('allows settled PARTIAL deterministic no-match (0 decisions) and settled PARTIAL failure in wpR4Study mode while stopping on UNKNOWN/FAILED', async () => {
+    const wpR4Manifest: any = { ...manifest, wpR4Study: true, limits: { maxOperatorCalls: 2, maxOperatorTools: 8 } };
+
+    // Case 4B deterministic no-match: PARTIAL with 0 model decisions returns cleanly without crashing.
+    const noMatchClient = {
+      readTask: vi.fn().mockResolvedValueOnce(view('QUEUED', 0, 1)).mockResolvedValueOnce(view('PARTIAL', 0, 2)),
+      reply: vi.fn(),
+    };
+    const noMatchResult = await runOperatorDialogue(wpR4Manifest, taskId, noMatchClient as any, async () => undefined, vi.fn());
+    expect(noMatchResult).toMatchObject({ status: 'PARTIAL', counters: { decisions: 0 } });
+    expect(noMatchClient.reply).not.toHaveBeenCalled();
+
+    // Settled episode failure (PARTIAL after 1 model decision) also returns cleanly so draft/run summary settles.
+    const failClient = {
+      readTask: vi.fn().mockResolvedValueOnce(view('QUEUED', 0, 1)).mockResolvedValueOnce(view('PARTIAL', 1, 2)),
+      reply: vi.fn(),
+    };
+    const failResult = await runOperatorDialogue(wpR4Manifest, taskId, failClient as any, async () => undefined, vi.fn());
+    expect(failResult).toMatchObject({ status: 'PARTIAL', counters: { decisions: 1 } });
+
+    // UNKNOWN and FAILED must STILL throw to trigger campaign stop.
+    for (const status of ['UNKNOWN', 'FAILED']) {
+      const stopClient = {
+        readTask: vi.fn().mockResolvedValueOnce(view('QUEUED', 0, 1)).mockResolvedValueOnce(view(status, 1, 2)),
+        reply: vi.fn(),
+      };
+      await expect(runOperatorDialogue(wpR4Manifest, taskId, stopClient as any, async () => undefined, vi.fn()))
+        .rejects.toThrow();
+    }
+
+    // Unexpected ask_user (WAITING_INPUT when replies: [] is empty in WP-R4 single-turn cases) returns WAITING_INPUT cleanly instead of HARNESS_FAILURE throw.
+    const singleTurnWpR4: any = { ...wpR4Manifest, operatorDialogue: { replies: [] } };
+    const unexpectedAskClient = {
+      readTask: vi.fn().mockResolvedValueOnce(view('QUEUED', 0, 1)).mockResolvedValueOnce(view('WAITING_INPUT', 1, 2, { question: 'Which skill?' })),
+      reply: vi.fn(),
+    };
+    const askResult = await runOperatorDialogue(singleTurnWpR4, taskId, unexpectedAskClient as any, async () => undefined, vi.fn());
+    expect(askResult).toMatchObject({ status: 'WAITING_INPUT', counters: { decisions: 1 } });
+    expect(unexpectedAskClient.reply).not.toHaveBeenCalled();
+  });
 });
